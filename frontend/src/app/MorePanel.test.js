@@ -100,6 +100,12 @@ describe('MorePanel', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
     wrapper.unmount()
   })
+  it('does not duplicate the 3D playback gunfire setting', async () => {
+    const { wrapper } = mountPanel()
+    await wrapper.setProps({ open: true })
+    expect(wrapper.get('[data-testid="more-panel-feedback"]').findAll('[role="switch"]')).toHaveLength(2)
+    wrapper.unmount()
+  })
   it('does not duplicate the primary broadcast entry or leave an empty tools group', async () => {
     const { wrapper } = mountPanel()
     await wrapper.setProps({ open: true })

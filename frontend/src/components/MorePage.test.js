@@ -114,6 +114,12 @@ describe('MorePage language switcher', () => {
     wrapper.unmount()
   })
 
+  it('does not duplicate the 3D playback gunfire setting in 更多', () => {
+    const { wrapper } = mountPage()
+    expect(wrapper.find('[data-testid="more-battle-sound"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('does not duplicate Replay capabilities in 更多', () => {
     const { wrapper } = mountPage()
     for (const view of ['agent-replay', 'agent-shots']) {

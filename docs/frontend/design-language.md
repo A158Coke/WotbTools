@@ -363,7 +363,7 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 
 `--z-base: 0` · `--z-sticky: 100` · `--z-header: 200` · `--z-drawer: 300` · `--z-sheet: 400` · `--z-menu: 500` · `--z-dialog: 600` · `--z-tooltip: 650` · `--z-toast: 700`
 
-**当前动效实现基线**：`--duration-fast: 120ms`、`--duration-base: 200ms`、`--duration-slow: 300ms`、`--ease-standard: cubic-bezier(.2, 0, 0, 1)`。`prefers-reduced-motion: reduce` 目前令三个时长归零，JS 侧（motion-v）通过 `shared/motion/motionPolicy.ts` 读取这些 token；overlay 进出场沿用现有 CSS keyframes。桌面侧栏折叠/展开由 `--sidebar-w`（`@property` 注册为可插值 `<length>`）过渡，所有消费方同步；过渡只在 `:root[data-sidebar-motion]` 上生效，由 `useSidebar.toggle()` 的手动切换添加并在结束后移除，视口 / 指针 / 方向换档直接跳到断点值、不产生过渡；reduced-motion 下瞬时。这描述**已实现行为**，不再禁止未来有证据支持的 Spring Physics、手势中断、velocity handoff 或回放表现层动效。扩展时必须沿用单一 motion ownership，并以真实设备、回放事实一致性及性能回归作为 Outside Judge。
+**当前动效实现基线**：`--duration-fast: 120ms`、`--duration-base: 200ms`、`--duration-slow: 300ms`、`--ease-standard: cubic-bezier(.2, 0, 0, 1)`。`prefers-reduced-motion: reduce` 目前令三个时长归零，JS 侧（motion-v）通过 `shared/motion/motionPolicy.ts` 读取这些 token；overlay 进出场沿用现有 CSS keyframes；侧边抽屉入场从屏幕边缘滑入，侧边出入场用 `--duration-slow` 的 1.4 倍（约 420ms），底部 sheet 仍为 300ms 淡入、dialog 仍为 200ms 淡入。桌面侧栏折叠/展开由 `--sidebar-w`（`@property` 注册为可插值 `<length>`）过渡，所有消费方同步；过渡只在 `:root[data-sidebar-motion]` 上生效，由 `useSidebar.toggle()` 的手动切换添加并在结束后移除，视口 / 指针 / 方向换档直接跳到断点值、不产生过渡；reduced-motion 下瞬时。这描述**已实现行为**，不再禁止未来有证据支持的 Spring Physics、手势中断、velocity handoff 或回放表现层动效。扩展时必须沿用单一 motion ownership，并以真实设备、回放事实一致性及性能回归作为 Outside Judge。
 
 场景型工作台（2D / 3D 回放、装甲查看器）内部的叠放用 `isolation: isolate` 建立局部层叠上下文，内部只用 1–9，不参与全局竞争。**隔离必须真的写出来**：`position: relative` 与 `overflow: hidden` 都不建立层叠上下文，少了 `isolation: isolate` 时局部的 1–9 会和页面里任何裸 z-index 在外壳的上下文里裸比大小，"局部刻度"只是错觉。当前隔离点：`.playback-workspace`（工作台根）与 `.pb-map`（2D 场景）。
 
@@ -515,7 +515,7 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 | **DataTable** | — | 数字右对齐 + 等宽数字；表头吸顶；首列可冻结（手机上只冻结一列）；可排序列用 `<button>` 并带 `aria-sort`；容器 < 560px 时自动切换成卡片列表 |
 | **Stat** | — | 标签（caption）+ 数值（h2，等宽数字）+ 可选的变化量 |
 | **Dialog** | 确认 / 表单 | 焦点陷阱，Esc 关闭，关闭后焦点回到触发元素，`aria-modal`；同时打开多个时按打开顺序叠放，后打开的在上层；手机上变为底部 sheet；**禁止 `window.confirm`**。交互机制由 `AppDialog`（内部 Reka Dialog）提供，页面只用 `AppDialog` |
-| **Sheet** | 底部 / 侧边 | 手机上的筛选、详情、面板都用 `AppSheet`（内部 Reka Drawer，统一 `--z-sheet`、`--color-scrim`、安全区与下滑关闭）；关闭走 `data-state="closed"` 的 CSS keyframes 退场（Reka Presence 等它 `animationend` 再卸载），swipe 释放后从当前位移继续滑出（时长随 `--drawer-swipe-strength` 匹配释放速度），reduced-motion 下不做动画等待直接关闭；吸附高度只在有产品场景时启用 |
+| **Sheet** | 底部 / 侧边 | 手机上的筛选、详情、面板都用 `AppSheet`（内部 Reka Drawer，统一 `--z-sheet`、`--color-scrim`、安全区与下滑关闭）；底部 sheet 入场只淡入，侧边抽屉（`side="start"` / `"end"`）入场从对应屏幕边缘滑入，侧边出入场时长为 `--duration-slow` 的 1.4 倍（约 420ms）；关闭走 `data-state="closed"` 的 CSS keyframes 退场（Reka Presence 等它 `animationend` 再卸载），swipe 释放后从当前位移继续滑出（时长随 `--drawer-swipe-strength` 匹配释放速度），reduced-motion 下不做动画等待直接关闭；吸附高度只在有产品场景时启用 |
 | **Drawer** | — | 桌面上是常驻侧栏，平板上是推开式侧栏（不遮盖内容），手机上变成全屏 sheet |
 | **Menu** | — | 下拉菜单，支持方向键导航和 Esc 关闭；由 `MenuButton`（内部 Reka DropdownMenu）提供 |
 | **Tooltip** | — | icon-only 按钮必须有 `aria-label`，并用 `AppTooltip`（内部 Reka Tooltip，`--z-tooltip`）补充悬停 / 聚焦提示；触屏不依赖 tooltip 传达信息 |
