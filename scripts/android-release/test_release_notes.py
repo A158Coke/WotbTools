@@ -117,6 +117,37 @@ class ExtractReleaseNotesTest(unittest.TestCase):
             extract_release_notes(markdown), "• 修复回放\n• 第二条"
         )
 
+    def test_strips_blockquotes_emphasis_and_strikethrough(self):
+        markdown = """## 更新内容
+
+> - 修复 *回放* 与 _导入_
+> - 去掉 ~~旧界面~~ 与 ***粗斜体***
+> - 保留 snake_case_name
+"""
+        self.assertEqual(
+            extract_release_notes(markdown),
+            "• 修复 回放 与 导入\n• 去掉 旧界面 与 粗斜体\n• 保留 snake_case_name",
+        )
+
+    def test_inline_code_is_literal(self):
+        markdown = """## 更新内容
+
+- 修改 `a*b*c` 与 `**x**`，保留 11.21.0_1
+"""
+        self.assertEqual(
+            extract_release_notes(markdown),
+            "• 修改 a*b*c 与 **x**，保留 11.21.0_1",
+        )
+
+    def test_blockquoted_comment_only_fails(self):
+        markdown = """## 更新内容
+
+> <!-- TODO -->
+"""
+        with self.assertRaises(ReleaseNotesError) as caught:
+            extract_release_notes(markdown)
+        self.assertIn("为空", str(caught.exception))
+
     def test_heading_inside_fenced_code_is_not_the_section(self):
         markdown = """# Android 9.9.9
 

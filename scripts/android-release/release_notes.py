@@ -8,7 +8,9 @@ section fails closed there; the release identity test rejects an existing record
 section is missing or empty.
 
 HTML comments and fenced code blocks are not release content: they cannot provide the
-section, cannot end it, and are removed before the body is normalized.
+section, cannot end it, and are removed before the body is normalized. Blockquote
+markers and inline emphasis/strikethrough delimiters are stripped from the published
+plain text; inline code is kept literal.
 """
 from __future__ import annotations
 
@@ -64,20 +66,37 @@ def _is_empty_list_item(line: str) -> bool:
     return re.match(r"^\s*(?:[-*+]|\d+[.)])\s*$", line) is not None
 
 
+def _strip_blockquote_markers(line: str) -> str:
+    """Drop one or more leading blockquote markers, keeping the quoted text."""
+    return re.sub(r"^\s*(?:>\s*)+", "", line)
+
+
 def _strip_inline_markup(line: str) -> str:
+    """Return plain text: keep code/link text, drop syntax and emphasis markers."""
+    inline_code: list[str] = []
+
+    def stash_code(match: re.Match[str]) -> str:
+        inline_code.append(match.group(1))
+        return f"\x00{len(inline_code) - 1}\x00"
+
+    # Inline code is literal: protect it from the emphasis/link/HTML rewrites.
+    line = re.sub(r"`([^`]*)`", stash_code, line)
     line = re.sub(r"<[^>]+>", "", line)
     line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
     line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
     line = re.sub(r"\*\*(.*?)\*\*", r"\1", line)
     line = re.sub(r"__(.*?)__", r"\1", line)
-    line = re.sub(r"`([^`]*)`", r"\1", line)
+    line = re.sub(r"~~(.+?)~~", r"\1", line)
+    line = re.sub(r"(?<!\*)\*(?!\*)(?=\S)(.+?)(?<=\S)\*(?!\*)", r"\1", line)
+    line = re.sub(r"(?<![\w])_(?=\S)(.+?)(?<=\S)_(?![\w])", r"\1", line)
+    line = re.sub(r"\x00(\d+)\x00", lambda match: inline_code[int(match.group(1))], line)
     return line.rstrip()
 
 
 def _normalise_body(lines: list[str]) -> str:
     out: list[str] = []
     for raw in lines:
-        line = raw.replace("\t", "    ").rstrip()
+        line = _strip_blockquote_markers(raw.replace("\t", "    ").rstrip())
         if _is_empty_list_item(line):
             continue
         bullet = re.match(r"^\s*[-*+]\s+(.*)$", line)
