@@ -84,6 +84,79 @@ class ExtractReleaseNotesTest(unittest.TestCase):
         markdown = "## 更新内容  \r\n\r\n- 第一条   \r\n- 第二条\r\n"
         self.assertEqual(extract_release_notes(markdown), "• 第一条\n• 第二条")
 
+    def test_comment_only_template_fails(self):
+        markdown = """# Android 9.9.9
+
+## 更新内容
+
+- <!-- TODO: 补充用户可见更新 -->
+
+## 发布记录
+
+- 内部记录
+"""
+        with self.assertRaises(ReleaseNotesError) as caught:
+            extract_release_notes(markdown)
+        self.assertIn("为空", str(caught.exception))
+
+    def test_emphasized_comment_only_bullet_fails(self):
+        markdown = "## 更新内容\n\n- **<!-- TODO -->**\n"
+        with self.assertRaises(ReleaseNotesError) as caught:
+            extract_release_notes(markdown)
+        self.assertIn("为空", str(caught.exception))
+
+    def test_multiline_comment_is_not_published(self):
+        markdown = """## 更新内容
+
+- 修复回放 <!--
+内部备注：不要发布
+-->
+- 第二条
+"""
+        self.assertEqual(
+            extract_release_notes(markdown), "• 修复回放\n• 第二条"
+        )
+
+    def test_heading_inside_fenced_code_is_not_the_section(self):
+        markdown = """# Android 9.9.9
+
+```
+## 更新内容
+
+- 代码示例
+```
+
+## 更新内容
+
+- 真正内容
+"""
+        self.assertEqual(extract_release_notes(markdown), "• 真正内容")
+
+    def test_only_fenced_heading_fails(self):
+        markdown = """```
+## 更新内容
+
+- 代码示例
+```
+"""
+        with self.assertRaises(ReleaseNotesError):
+            extract_release_notes(markdown)
+
+    def test_heading_inside_fence_does_not_truncate_body(self):
+        markdown = """## 更新内容
+
+- 第一条
+
+```
+## 内部标题
+```
+
+- 第二条
+"""
+        self.assertEqual(
+            extract_release_notes(markdown), "• 第一条\n\n• 第二条"
+        )
+
 
 class CliTest(unittest.TestCase):
     def run_cli(self, *args, stdin=None):

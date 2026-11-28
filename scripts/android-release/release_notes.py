@@ -6,9 +6,13 @@ entry point for the release notes that end up in version.json:releaseNotes. This
 is the only parser: stage preflight and publish both call it, so a missing/empty/oversized
 section fails closed there; the release identity test rejects an existing record whose
 section is missing or empty.
+
+HTML comments and fenced code blocks are not release content: they cannot provide the
+section, cannot end it, and are removed before the body is normalized.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -21,40 +25,68 @@ class ReleaseNotesError(Exception):
 
 
 def _section_heading_pattern():
-    import re
-
     return re.compile(r"^##\s+" + SECTION_TITLE + r"\s*$")
 
 
 def _next_heading_pattern():
-    import re
-
     return re.compile(r"^#{1,6}\s+\S")
 
 
-def _strip_inline_markup(line: str) -> str:
-    import re
+def _strip_html_comments(markdown: str) -> str:
+    """Remove HTML comments so their content never reaches the notes."""
+    return re.sub(r"<!--.*?(?:-->|$)", "", markdown, flags=re.DOTALL)
 
+
+def _drop_fenced_blocks(lines: list[str]) -> list[str]:
+    """Drop fenced code blocks, including headings that only exist inside them."""
+    out: list[str] = []
+    fence = None
+    for line in lines:
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence is None:
+            if not match:
+                out.append(line)
+                continue
+            marker, info = match.groups()
+            if marker[0] == "`" and "`" in info:
+                out.append(line)
+                continue
+            fence = (marker[0], len(marker))
+            continue
+        if match:
+            marker, info = match.groups()
+            if marker[0] == fence[0] and len(marker) >= fence[1] and not info.strip():
+                fence = None
+    return out
+
+
+def _is_empty_list_item(line: str) -> bool:
+    return re.match(r"^\s*(?:[-*+]|\d+[.)])\s*$", line) is not None
+
+
+def _strip_inline_markup(line: str) -> str:
     line = re.sub(r"<[^>]+>", "", line)
     line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
-    line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
-    line = re.sub(r"\*\*(.+?)\*\*", r"\1", line)
-    line = re.sub(r"__(.+?)__", r"\1", line)
-    line = re.sub(r"`([^`]+)`", r"\1", line)
+    line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
+    line = re.sub(r"\*\*(.*?)\*\*", r"\1", line)
+    line = re.sub(r"__(.*?)__", r"\1", line)
+    line = re.sub(r"`([^`]*)`", r"\1", line)
     return line.rstrip()
 
 
 def _normalise_body(lines: list[str]) -> str:
-    import re
-
     out: list[str] = []
     for raw in lines:
         line = raw.replace("\t", "    ").rstrip()
+        if _is_empty_list_item(line):
+            continue
         bullet = re.match(r"^\s*[-*+]\s+(.*)$", line)
         if bullet:
             line = "• " + bullet.group(1)
-        line = _strip_inline_markup(line)
-        out.append(line.strip())
+        line = _strip_inline_markup(line).strip()
+        if line == "•":
+            continue
+        out.append(line)
     text = "\n".join(out)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text
@@ -63,7 +95,7 @@ def _normalise_body(lines: list[str]) -> str:
 def extract_release_notes(markdown: str, source: str = "release record") -> str:
     """Return the plain-text notes from the '## 更新内容' section."""
     normalised = markdown.replace("\r\n", "\n").replace("\r", "\n")
-    lines = normalised.split("\n")
+    lines = _drop_fenced_blocks(_strip_html_comments(normalised).split("\n"))
     heading = _section_heading_pattern()
     next_heading = _next_heading_pattern()
 
