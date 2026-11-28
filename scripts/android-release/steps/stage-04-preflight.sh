@@ -57,6 +57,11 @@ echo "Production state: $PROD_STATE"
 case "$PROD_STATE" in
   prod_absent|prod_older)
     echo "No conflicting production version; proceeding to release."
+    NOTE_PATH="docs/android/releases/$VERSION_NAME.md"
+    if ! git show "HEAD:$NOTE_PATH" | python3 scripts/android-release/release_notes.py - >/dev/null; then
+      echo "::error::Stage preflight blocked: every version bump must ship a non-empty「## 更新内容」section in $NOTE_PATH at HEAD" >&2
+      exit 1
+    fi
     echo "releaseAction=publish" >> "$GITHUB_OUTPUT"
     ;;
   prod_equal_ok)

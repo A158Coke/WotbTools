@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Unit tests for the release-notes resolver (scripts/android-release/release_notes.py)."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR))
+
+from release_notes import (  # noqa: E402
+    MAX_CHARS,
+    ReleaseNotesError,
+    extract_release_notes,
+)
+
+SCRIPT = SCRIPT_DIR / "release_notes.py"
+
+
+class ExtractReleaseNotesTest(unittest.TestCase):
+    def test_extracts_section_until_next_heading(self):
+        markdown = """# Android 9.9.9
+
+- versionName：9.9.9
+
+## 更新内容
+
+- 修复回放导入
+
+## 其他
+
+- 内部记录
+"""
+        self.assertEqual(extract_release_notes(markdown), "• 修复回放导入")
+
+    def test_strips_inline_markup_but_keeps_identifiers(self):
+        markdown = """## 更新内容
+
+- 对比 `11.21.0_1` 与 **新版本**，见 [说明](https://example.com/a)
+- 图片 ![封面](https://example.com/a.png) 与 <b>粗体</b>
+"""
+        self.assertEqual(
+            extract_release_notes(markdown),
+            "• 对比 11.21.0_1 与 新版本，见 说明\n• 图片 封面 与 粗体",
+        )
+
+    def test_numbered_items_are_kept_and_blank_lines_collapsed(self):
+        markdown = """## 更新内容
+
+1. 第一项
+
+
+2. 第二项
+
+"""
+        self.assertEqual(
+            extract_release_notes(markdown), "1. 第一项\n\n2. 第二项"
+        )
+
+    def test_missing_section_fails(self):
+        with self.assertRaises(ReleaseNotesError) as caught:
+            extract_release_notes("# Android 9.9.9\n\n- versionName：9.9.9\n")
+        self.assertIn("更新内容", str(caught.exception))
+
+    def test_third_level_heading_is_not_the_section(self):
+        with self.assertRaises(ReleaseNotesError):
+            extract_release_notes("### 更新内容\n\n- 不算\n")
+
+    def test_empty_section_fails(self):
+        with self.assertRaises(ReleaseNotesError) as caught:
+            extract_release_notes("## 更新内容\n\n## 下一节\n\n- x\n")
+        self.assertIn("为空", str(caught.exception))
+
+    def test_oversized_section_fails(self):
+        markdown = "## 更新内容\n\n- " + ("很长的更新内容" * 200) + "\n"
+        with self.assertRaises(ReleaseNotesError) as caught:
+            extract_release_notes(markdown)
+        self.assertIn(str(MAX_CHARS), str(caught.exception))
+
+    def test_crlf_and_trailing_spaces(self):
+        markdown = "## 更新内容  \r\n\r\n- 第一条   \r\n- 第二条\r\n"
+        self.assertEqual(extract_release_notes(markdown), "• 第一条\n• 第二条")
+
+
+class CliTest(unittest.TestCase):
+    def run_cli(self, *args, stdin=None):
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            input=stdin,
+            capture_output=True,
+            env=env,
+            check=False,
+        )
+
+    def test_cli_prints_plain_text(self):
+        result = self.run_cli("-", stdin="## 更新内容\n\n- 站点更新\n".encode("utf-8"))
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        self.assertEqual(result.stdout.decode("utf-8").strip(), "• 站点更新")
+
+    def test_cli_fails_closed_and_reports_error(self):
+        result = self.run_cli("-", stdin="# 无小节\n".encode("utf-8"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("更新内容", result.stderr.decode("utf-8", "replace"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
