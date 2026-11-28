@@ -370,6 +370,7 @@ const chromeBinary = findChrome()
 const dataset = id => ({
   id, label: id, game_version: id, release: `${id}-fixture`,
   manifest_sha256: 'a'.repeat(64), status: 'active',
+  content_digest: 'sha256:' + 'b'.repeat(64),
 })
 const middleware = (request, response, next) => {
   const path = request.url?.split('?')[0]
