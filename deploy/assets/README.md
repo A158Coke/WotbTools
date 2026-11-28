@@ -168,7 +168,7 @@ replicas. Production GO and Android device acceptance remain open on #801.
 
 `/compare/v1/<from>/<fromRelease>/<to>/<toRelease>/summary.json` 由 Compose 的 `compare`
 服务处理，逐车与逐图使用同前缀的 `tanks/<id>.json`、`maps/<id>.json`。服务读取同一个
-`/srv/wotb-assets/versions.json` 和 `datasets/<id>/{version,manifest}.json`。发布一个新 dataset
+`/srv/wotb-assets/versions.json` 和 `datasets/<id>/{version,manifest}.json`。已发布版本同时提供首页版本变更入口的默认对比。发布一个新 dataset
 后，目录内的版本可直接比较。已有 `/diffs` 路由继续服务旧版客户端。
 
 从本次采用的 WoT-Blitz-Agent 源代码打包比较器，归档内保留以下相对路径。

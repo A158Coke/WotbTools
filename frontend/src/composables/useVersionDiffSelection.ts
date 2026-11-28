@@ -2,7 +2,19 @@ import { computed, onMounted, ref, watch } from 'vue'
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import { compareDatasetVersionDesc, orderDatasetsForDisplay } from '../utils/datasetOrder.js'
 import { createDiffPair, loadVersionDiffCatalog, versionDiffCatalogState } from './useVersionDiff.js'
-import type { DiffPair } from './useVersionDiff.js'
+import type { CatalogState, DiffPair } from './useVersionDiff.js'
+
+export function resolveComparisonVersions(catalog: CatalogState, from?: unknown, to?: unknown) {
+  if (catalog.status !== 'ready' || catalog.versions.length < 2) return null
+  const available = orderDatasetsForDisplay(catalog.versions)
+  const target = available.find(version => version.id === to)
+    ?? available.find(version => version.id === catalog.defaultId) ?? available[0]
+  const alternatives = available.filter(version => version.id !== target.id)
+  const baseline = alternatives.find(version => version.id === from)
+    ?? alternatives.filter(version => !version.variant && compareDatasetVersionDesc(version, target) > 0).sort(compareDatasetVersionDesc)[0]
+    ?? alternatives.find(version => !version.variant) ?? alternatives[0]
+  return { from: baseline, to: target }
+}
 
 export function useVersionDiffSelection(route: RouteLocationNormalizedLoaded, router: Router) {
   const catalog = versionDiffCatalogState
@@ -23,15 +35,8 @@ export function useVersionDiffSelection(route: RouteLocationNormalizedLoaded, ro
   }
 
   function selectInitialPair() {
-    if (catalog.value.status !== 'ready' || versions.value.length < 2) return
-    const available = versions.value
-    const target = available.find(version => version.id === route.query.to)
-      ?? available.find(version => version.id === catalog.value.defaultId) ?? available[0]
-    const alternatives = available.filter(version => version.id !== target.id)
-    const baseline = alternatives.find(version => version.id === route.query.from)
-      ?? alternatives.filter(version => !version.variant && compareDatasetVersionDesc(version, target) > 0).sort(compareDatasetVersionDesc)[0]
-      ?? alternatives.find(version => !version.variant) ?? alternatives[0]
-    selectPair(baseline.id, target.id)
+    const selection = resolveComparisonVersions(catalog.value, route.query.from, route.query.to)
+    if (selection) selectPair(selection.from.id, selection.to.id)
   }
 
   function selectVersion(side: 'from' | 'to', dataset: string) {

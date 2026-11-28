@@ -367,11 +367,9 @@ async function runMobileNavigation(env) {
 }
 
 const chromeBinary = findChrome()
-const comparison = (from, to) => ({
-  id: `${from}__${to}`, path: `${from}__${to}`,
-  from: { dataset: from, release: `${from}-fixture` },
-  to: { dataset: to, release: `${to}-fixture` },
-  counts: {},
+const dataset = id => ({
+  id, label: id, game_version: id, release: `${id}-fixture`,
+  manifest_sha256: 'a'.repeat(64), status: 'active',
 })
 const middleware = (request, response, next) => {
   const path = request.url?.split('?')[0]
@@ -380,9 +378,9 @@ const middleware = (request, response, next) => {
     response.end(JSON.stringify({ items: [], page: 1, size: 1, totalItems: 0, totalPages: 0 }))
     return
   }
-  if (request.method !== 'GET' || path !== '/diffs/index.json') { next(); return }
+  if (request.method !== 'GET' || path !== '/versions.json') { next(); return }
   response.setHeader('Content-Type', 'application/json')
-  response.end(JSON.stringify({ schema: 1, pairs: [comparison('11.21.0_1', '11.22.0'), comparison('11.21.0', '11.21.0_1')] }))
+  response.end(JSON.stringify({ schema: 1, default: '11.22.0', datasets: ['11.21.0', '11.22.0', '11.21.0_1'].map(dataset) }))
 }
 const { server, origin } = await startFixtureServer({ middleware })
 let chromeCdp = null
