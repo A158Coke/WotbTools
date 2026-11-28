@@ -179,17 +179,19 @@ classify_prod() {
 # or stale releaseNotes would otherwise pass preflight and leave the download
 # page without update notes.
 guard_release_notes() {
-  local target="$1" note_path="$2" manifest="$3" notes published guard_dir
+  local target="$1" note_path="$2" manifest="$3" notes guard_dir
   guard_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   git cat-file -e "$target:$note_path" 2>/dev/null \
     || { guard_error "Immutable tag target $target has no release record $note_path."; return 1; }
   notes="$(git show "$target:$note_path" | python3 "$guard_dir/release_notes.py" -)" \
     || { guard_error "Release record $note_path at $target has no publishable「## 更新内容」section"; return 1; }
-  published="$(jq -er '.releaseNotes | strings' "$manifest" 2>/dev/null)" \
+  # Compare inside jq: command substitution strips trailing newlines, so reading
+  # production releaseNotes into a shell variable could hide a byte-level mismatch.
+  jq -e '(.releaseNotes | type) == "string"' "$manifest" >/dev/null 2>&1 \
     || { guard_error "Production version.json has no string releaseNotes; refusing to report already-published."; return 1; }
-  [ -n "$published" ] \
+  jq -e '(.releaseNotes | length) > 0' "$manifest" >/dev/null 2>&1 \
     || { guard_error "Production version.json releaseNotes is empty; refusing to report already-published."; return 1; }
-  [ "$published" = "$notes" ] \
+  jq -e --arg notes "$notes" '.releaseNotes == $notes' "$manifest" >/dev/null 2>&1 \
     || { guard_error "Production releaseNotes differ from the「## 更新内容」section at $target; refusing to report already-published."; return 1; }
 }
 

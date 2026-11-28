@@ -42,7 +42,8 @@ HTML 注释和围栏代码块不是发布内容：解析器先排除它们，再
 `stage-04-preflight.sh` 在产生任何不可变候选前对缺失或为空直接阻断；publish 的
 `publish-09-write-version-json.sh` 从 immutable tag 读取同一小节；`publish-10-verify-version-json.sh`
 回读 production 并逐字比对；`publish-06-preflight.sh` 在判定「已发布且元数据一致」时也解析
-immutable tag 的同一小节并与 production 逐字比对，缺失、为空或不一致时不再返回 no-op 成功。
+immutable tag 的同一小节并与 production 逐字比对（JSON 字符串级逐字节相等，包括首尾换行），
+缺失、为空或不一致时不再返回 no-op 成功。
 因此新版本没写小节会在 stage 阶段失败；已产生 tag 的版本不能 repoint，只能发更高版本。
 
 历史版本不回填；从 5.8.2 起本要求生效。5.8.1 及更早的记录没有该小节，因此对它们的

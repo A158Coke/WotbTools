@@ -44,6 +44,18 @@ jq '.releaseNotes = "旧内容"' "$TMP/manifest-ok.json" > "$TMP/manifest-stale.
 if ( cd "$REPO" && guard_release_notes "$TARGET" "$NOTE" "$TMP/manifest-stale.json" ); then
   fail "stale releaseNotes must fail closed"
 fi
+jq -n --arg notes "$NOTES" '{releaseNotes: ($notes + "\n")}' > "$TMP/manifest-trailing-newline.json"
+if ( cd "$REPO" && guard_release_notes "$TARGET" "$NOTE" "$TMP/manifest-trailing-newline.json" ); then
+  fail "a trailing newline in releaseNotes must fail closed"
+fi
+jq -n --arg notes "$NOTES" '{releaseNotes: ("\n" + $notes)}' > "$TMP/manifest-leading-newline.json"
+if ( cd "$REPO" && guard_release_notes "$TARGET" "$NOTE" "$TMP/manifest-leading-newline.json" ); then
+  fail "a leading newline in releaseNotes must fail closed"
+fi
+jq -n --arg notes "$NOTES" '{releaseNotes: ($notes + "x")}' > "$TMP/manifest-extra-char.json"
+if ( cd "$REPO" && guard_release_notes "$TARGET" "$NOTE" "$TMP/manifest-extra-char.json" ); then
+  fail "an extra character in releaseNotes must fail closed"
+fi
 if ( cd "$REPO" && guard_release_notes "$TARGET" docs/android/releases/9.9.8.md "$TMP/manifest-ok.json" ); then
   fail "missing release record at the tag must fail closed"
 fi
@@ -60,4 +72,4 @@ if ( cd "$REPO" && guard_release_notes "$NO_SECTION_TARGET" docs/android/release
   fail "release record without「## 更新内容」must fail closed"
 fi
 
-echo "releaseNotes guard: PASS (match allows no-op, missing/empty/stale/absent section fail closed)"
+echo "releaseNotes guard: PASS (match allows no-op; missing/empty/stale/newline/extra-char/absent-section fail closed)"
