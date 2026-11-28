@@ -104,6 +104,18 @@ describe('AppSheet', () => {
     }
   })
 
+  it('进场源码契约：侧边抽屉从对应屏幕边缘滑入，底部 sheet 只淡入，侧边进退场比底部慢', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/components/AppSheet.vue'), 'utf8')
+    const style = source.slice(source.indexOf('<style'))
+    expect(style).toContain('--sheet-motion-duration: var(--duration-slow);')
+    expect(style).toContain('--sheet-motion-duration: calc(var(--duration-slow) * 1.4);')
+    expect(style).toContain('.sheet[data-state="open"] { animation: sheet-in var(--sheet-motion-duration)')
+    expect(style).toContain('.sheet.is-start[data-state="open"] { animation-name: sheet-in-start; }')
+    expect(style).toContain('.sheet.is-end[data-state="open"] { animation-name: sheet-in-end; }')
+    expect(style).toContain('@keyframes sheet-in-start { from { transform: translateX(calc(var(--drawer-swipe-movement-x, 0px) - 100%)); } }')
+    expect(style).toContain('@keyframes sheet-in-end { from { transform: translateX(calc(var(--drawer-swipe-movement-x, 0px) + 100%)); } }')
+  })
+
   it('退场动画源码契约：closed 态各方向有从实时位移变量起手的退场 keyframes，reduced-motion 下不做动画等待', () => {
     const source = readFileSync(resolve(process.cwd(), 'src/components/AppSheet.vue'), 'utf8')
     const style = source.slice(source.indexOf('<style'))
@@ -111,7 +123,7 @@ describe('AppSheet', () => {
     expect(style).toContain('.sheet.is-start[data-state="closed"] { animation-name: sheet-out-start; }')
     expect(style).toContain('.sheet.is-end[data-state="closed"] { animation-name: sheet-out-end; }')
     expect(style).toContain('.sheet-scrim[data-state="closed"] { animation: sheet-scrim-out')
-    expect(style).toContain('calc(var(--duration-slow) * var(--drawer-swipe-strength, 1))')
+    expect(style).toContain('calc(var(--sheet-motion-duration) * var(--drawer-swipe-strength, 1))')
     expect(style).not.toContain('var(--duration-slow) /')
     expect(style).toContain('translateY(calc(var(--drawer-swipe-movement-y, 0px) + 100%))')
     expect(style).toContain('translateX(calc(var(--drawer-swipe-movement-x, 0px) - 100%))')

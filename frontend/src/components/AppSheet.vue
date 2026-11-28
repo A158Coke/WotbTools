@@ -63,6 +63,7 @@ watch(() => props.open, async (open) => {
 .sheet-scrim[data-state="open"] { animation: sheet-scrim-in var(--duration-slow) var(--ease-standard); }
 
 .sheet {
+  --sheet-motion-duration: var(--duration-slow);
   position: fixed;
   right: 0;
   bottom: 0;
@@ -104,8 +105,12 @@ watch(() => props.open, async (open) => {
   transform: translateX(var(--drawer-swipe-movement-x, 0px));
 }
 .sheet.is-end .sheet-body { display: flex; flex-direction: column; padding-inline-end: 0; overflow: hidden; }
-.sheet[data-state="open"] { animation: sheet-in var(--duration-slow) var(--ease-standard); }
-.sheet[data-state="closed"] { animation: sheet-out calc(var(--duration-slow) * var(--drawer-swipe-strength, 1)) var(--ease-standard) forwards; }
+.sheet.is-start,
+.sheet.is-end { --sheet-motion-duration: calc(var(--duration-slow) * 1.4); }
+.sheet[data-state="open"] { animation: sheet-in var(--sheet-motion-duration) var(--ease-standard); }
+.sheet.is-start[data-state="open"] { animation-name: sheet-in-start; }
+.sheet.is-end[data-state="open"] { animation-name: sheet-in-end; }
+.sheet[data-state="closed"] { animation: sheet-out calc(var(--sheet-motion-duration) * var(--drawer-swipe-strength, 1)) var(--ease-standard) forwards; }
 .sheet.is-start[data-state="closed"] { animation-name: sheet-out-start; }
 .sheet.is-end[data-state="closed"] { animation-name: sheet-out-end; }
 .sheet-scrim[data-state="closed"] { animation: sheet-scrim-out var(--duration-slow) var(--ease-standard) forwards; }
@@ -125,6 +130,8 @@ watch(() => props.open, async (open) => {
 
 @keyframes sheet-scrim-in { from { opacity: 0; } }
 @keyframes sheet-in { from { opacity: 0; } }
+@keyframes sheet-in-start { from { transform: translateX(calc(var(--drawer-swipe-movement-x, 0px) - 100%)); } }
+@keyframes sheet-in-end { from { transform: translateX(calc(var(--drawer-swipe-movement-x, 0px) + 100%)); } }
 @keyframes sheet-out { to { transform: translateY(calc(var(--drawer-swipe-movement-y, 0px) + 100%)); } }
 @keyframes sheet-out-start { to { transform: translateX(calc(var(--drawer-swipe-movement-x, 0px) - 100%)); } }
 @keyframes sheet-out-end { to { transform: translateX(calc(var(--drawer-swipe-movement-x, 0px) + 100%)); } }
