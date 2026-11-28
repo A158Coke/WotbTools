@@ -278,6 +278,8 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
 恢复同一射手模型时也复用车辆 JSON，避免重复请求。
 同时覆盖普通检视的配置弹表来源、深链选弹与无效下标回退、受击方换主炮不影响
 射击方弹表（同车型也一样），以及单发复现的射手 `scfg` 弹表与回放选弹隔离。
+突击弹场景在距离滑杆启用且显示突击弹伤害倍率后才输入 51 m。模型就绪与距离状态
+更新各自异步完成。距离操作后继续检查中心距预估、实际命中距离及两处伤害倍率。
 这条门禁由 `ci-frontend.yml` 的 `browser-medium` job 执行，随前端 PR 自动运行。
 这条门禁负责异步初始化与销毁，独立于瞄准手势和移动端布局门禁，不做 3D 画面验收。
 macOS 可指定 `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'`。
