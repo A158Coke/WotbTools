@@ -20,6 +20,8 @@
  * @param {(fullscreen: boolean) => void} [options.onChange] 全屏状态变化后的布局反应
  *        （2D 需要在新形态下重算几何）。**唯一的 fullscreenchange 监听点就在这里**——
  *        调用方不要再自己 addEventListener，否则同一事件会有两个监听、且退出解锁路径分叉。
+ * @param {boolean} [options.hostsNav] 全屏会话本身是否托管应用导航（隐藏外壳浮动 nav）。
+ *        回放场景开启：即使 UI 全隐藏、Toolbar 被卸载，全屏期间也不回退到 AppShell 的浮动按钮。
  */
 import { computed, inject, onScopeDispose, readonly, ref } from 'vue'
 import { SHELL_CHROME_KEY } from '../shared/shellChrome.js'
@@ -34,13 +36,14 @@ export interface PlaybackFullscreenOptions {
   isActive?: () => boolean
   onChange?: (fullscreen: boolean) => void
   pseudoFallback?: boolean
+  hostsNav?: boolean
   auto?: () => { token: number; key: unknown; ready: boolean; active: boolean }
 }
 
 const PSEUDO_FALLBACK_DELAY_MS = 700
 const PSEUDO_SCROLL_LOCK_ATTR = 'data-pb-pseudo-fullscreen'
 
-export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, onChange, auto, pseudoFallback = false }: PlaybackFullscreenOptions) {
+export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, onChange, auto, pseudoFallback = false, hostsNav = false }: PlaybackFullscreenOptions) {
   const nativeFullscreen = ref(ownsFullscreen())
   const pseudoFullscreen = ref(false)
   const isFullscreen = computed(() => nativeFullscreen.value || pseudoFullscreen.value)
@@ -87,6 +90,10 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
     } catch { /* unsupported browsers may throw */ }
   }
 
+  function syncNavHost() {
+    if (hostsNav) shellChrome?.hostNav(owner, isFullscreen.value)
+  }
+
   function onFullscreenChange() {
     nativeFullscreen.value = ownsFullscreen()
     if (!nativeFullscreen.value) {
@@ -94,6 +101,7 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
       unlockOrientation()
     }
     if (nativeFullscreen.value && pseudoFullscreen.value) { setPseudoFullscreen(false); return }
+    syncNavHost()
     onChange?.(isFullscreen.value)
   }
 
@@ -103,6 +111,7 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
     if (on && (!el || typeof document === 'undefined')) return
     pseudoFullscreen.value = on
     shellChrome?.request(owner, on)
+    syncNavHost()
     if (typeof document !== 'undefined') {
       if (on) {
         document.documentElement.setAttribute(PSEUDO_SCROLL_LOCK_ATTR, '')
@@ -124,6 +133,7 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
     if (typeof document !== 'undefined') document.removeEventListener('fullscreenchange', onFullscreenChange)
     cancelPendingRequest()
     setPseudoFullscreen(false)
+    if (hostsNav) shellChrome?.hostNav(owner, false)
     unlockOrientation()
   })
 

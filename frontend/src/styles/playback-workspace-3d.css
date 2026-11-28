@@ -128,21 +128,11 @@
   top: auto;
   bottom: calc(max(var(--space-2), var(--pb-safe-bottom)) + var(--hit-min-comfortable) + var(--space-2));
   right: max(var(--space-2), var(--pb-safe-right));
-  display: grid;
-  grid-template-columns: auto var(--space-2) auto;
-  grid-template-rows: auto;
-  align-items: center;
-  justify-items: center;
-  gap: var(--space-1);
 }
+/* 手机横屏仍用横排标签，避免竖向标签把已经很窄的右侧通道继续加宽。 */
 .pb-root.playback-workspace.phone-form:not(.portrait-flow) .scene-dist .scene-dist-label {
   writing-mode: horizontal-tb;
   text-orientation: mixed;
-  line-height: var(--line-height-caption);
-  white-space: nowrap;
-}
-.pb-root.playback-workspace.phone-form:not(.portrait-flow) .scene-dist .scene-dist-track {
-  height: min(max(48px, 14dvh), 72px);
 }
 .pb-root.playback-workspace.transport-docked:not(.portrait-flow) {
   display: flex;
@@ -150,7 +140,7 @@
   gap: var(--space-2);
   border: 0;
   border-radius: 0;
-  background: transparent;
+  background: var(--color-canvas);
 }
 .pb-root.playback-workspace.transport-docked:not(.portrait-flow) > .pb-stage {
   position: relative;
@@ -186,10 +176,14 @@
   align-self: center;
 }
 .pb-root.playback-workspace.transport-docked:not(.portrait-flow) > .controls.controls-docked {
-  inset: auto;
+  position: absolute;
+  inset-block-start: auto;
+  inset-block-end: max(var(--space-2), var(--pb-safe-bottom, 0px));
+  inset-inline-start: auto;
+  inset-inline-end: max(var(--space-2), var(--pb-safe-right, 0px));
+  z-index: var(--pb-z-hud);
   inline-size: fit-content;
-  margin-inline-start: auto;
-  margin-inline-end: 0;
+  margin: 0;
 }
 .pb-root.playback-workspace.transport-docked.phone-form:not(.portrait-flow) > .controls {
   inline-size: auto;
@@ -198,7 +192,7 @@
 }
 .pb-root.playback-workspace.transport-docked.phone-form:not(.portrait-flow) > .controls.controls-docked {
   inline-size: fit-content;
-  margin-inline-start: auto;
+  margin: 0;
 }
 .battle-playback.playback-workspace .pb-replay-mode-bar {
   padding-block: var(--space-1);

@@ -40,8 +40,9 @@ const navOwner = Symbol('playback-transport-nav')
 const alive = ref(true)
 onActivated(() => { alive.value = true })
 onDeactivated(() => { alive.value = false })
-const hostsNav = computed(() => alive.value && props.navEligible && !!openNav && !!shellChrome?.immersive.value)
-watch(hostsNav, (on) => shellChrome?.hostNav(navOwner, on), { immediate: true })
+const navHosted = computed(() => alive.value && !!openNav && !!shellChrome?.immersive.value)
+const hostsNav = computed(() => navHosted.value && props.navEligible)
+watch(navHosted, (on) => shellChrome?.hostNav(navOwner, on), { immediate: true })
 onBeforeUnmount(() => shellChrome?.hostNav(navOwner, false))
 const emit = defineEmits(['toggle-play', 'step', 'set-speed', 'seek', 'scrub-start', 'scrub-end', 'toggle-fullscreen', 'toggle-display', 'toggle-annotation', 'toggle-roster'])
 
@@ -197,7 +198,7 @@ const total = computed(() => Number(props.duration) - Number(props.startTime))
 
 .pb-icon { flex: none; }
 .pb-unavailable { flex-basis: 100%; color: var(--color-text-tertiary); font: var(--type-caption); }
-.pb-time { margin-inline: auto; color: var(--color-text-secondary); font: var(--type-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pb-time { margin-inline: auto; color: var(--color-text-primary); font: var(--type-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .pb-controls.phone-form { justify-content: center; }
 .phone-form .pb-btn { padding: 0 var(--space-1); }

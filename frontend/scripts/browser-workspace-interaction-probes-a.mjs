@@ -543,8 +543,8 @@ export function sceneDistanceViolations(dist, scenario, viewport) {
   const errors = []
   if (!dist.present || !dist.root) return ['distance slider missing']
   if (dist.rows !== 7) errors.push(`expected 7 enemy rows, got ${dist.rows}`)
-  if (!dist.slider || dist.slider.h > 64) errors.push(`slider too tall: ${JSON.stringify(dist.slider)}`)
-  if (!dist.track || dist.track.h < 40) errors.push(`slider track too short for touch: ${JSON.stringify(dist.track)}`)
+  if (!dist.slider || dist.slider.h > 240) errors.push(`slider taller than the enlarged phone track allows: ${JSON.stringify(dist.slider)}`)
+  if (!dist.track || dist.track.h < 120) errors.push(`enlarged slider track must stay at least 120px long: ${JSON.stringify(dist.track)}`)
   if (dist.rowOverlap.length) errors.push(`slider overlaps roster rows ${JSON.stringify(dist.rowOverlap)}`)
   if (dist.labelOverlap.length) errors.push(`slider labels overlap roster rows ${JSON.stringify(dist.labelOverlap)}`)
   if (dist.hpOverlap.length) errors.push(`slider overlaps HP bars of rows ${JSON.stringify(dist.hpOverlap)}`)

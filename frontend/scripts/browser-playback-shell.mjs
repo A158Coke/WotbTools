@@ -408,20 +408,11 @@ async function runPlaybackShellNavScenario(env, scenario) {
   const collapsed = await page.probe(playbackShellNavProbe)
   check(failures, collapsed.controls.play.every(r => !r.visible), 'collapsing must hide the primary transport controls')
   check(failures, collapsed.controls.toggle.some(r => r.visible && r.hitSelf), 'the collapsed restore entry must stay reachable')
-  check(failures, collapsed.navCount === 1 && collapsed.navFallbackVisible && collapsed.controls.nav.some(r => r.hitSelf),
-    `collapsed state must return navigation ownership to AppShell (count=${collapsed.navCount} fallback=${collapsed.navFallbackVisible})`)
+  check(failures, collapsed.navCount === 0 && !collapsed.navFallbackVisible,
+    `collapsed state must not expose any navigation entry, including the shell fallback (count=${collapsed.navCount} fallback=${collapsed.navFallbackVisible})`)
   check(failures, collapsed.clock === clockBefore, 'collapsing must not move the clock')
   check(failures, collapsed.map.width >= expanded.map.width - 1,
     `collapsing must not shrink the map square (expanded=${expanded.map.width} collapsed=${collapsed.map.width})`)
-
-  const fallbackClick = await hit('.immersive-nav')
-  check(failures, fallbackClick?.testId === 'nav-menu', `fallback nav tap missed: ${JSON.stringify(fallbackClick)}`)
-  await page.waitFor(() => !!document.querySelector('[data-testid="nav-drawer"]'), { timeout: 5000, label: 'nav drawer open from fallback' })
-  check(failures, (await page.probe(playbackShellNavProbe)).navCount === 1, 'exactly one nav entry while the fallback opens the drawer')
-  await page.client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, page.sessionId)
-  await page.client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, page.sessionId)
-  await page.waitFor(() => !document.querySelector('[data-testid="nav-drawer"]'), { timeout: 5000, label: 'fallback drawer unmount after Escape' })
-  check(failures, await page.evaluate(`!document.querySelector('[data-testid="nav-drawer"]')`), 'Escape must close the drawer opened from the fallback')
 
   await hit('[data-test="pb-transport-toggle"]')
   await alignWorkspace()

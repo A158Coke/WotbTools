@@ -318,6 +318,7 @@ watch([controlsEl, hudEl], (elements) => {
 
 const { isFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, exitOwnedFullscreen } = usePlaybackFullscreen({
   target: () => rootEl.value,
+  hostsNav: true,
   isPhone: S.isPhone,
   isActive: () => props.active,
   auto: () => ({ token: props.autoFullscreenToken, key: props.file, active: props.active, ready: !!props.file && !props.blockedReason && props.file === startedFile.value && !S.store.err && !!S.store.hasData }), // 成功就绪（非 paneReady：终态错误时它也为 true）

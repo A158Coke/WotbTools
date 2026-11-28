@@ -98,7 +98,7 @@ function onWideLayoutChange(event: MediaQueryListEvent | null): void {
   wideLayout.value = !!(event && event.matches)
 }
 const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen, exitOwnedFullscreen } = usePlaybackFullscreen({
-  target: () => pbRoot.value, pseudoFallback: true,
+  target: () => pbRoot.value, pseudoFallback: true, hostsNav: true,
   isPhone: isMobileDevice,
   isActive: () => playbackLifecycleActive && props.active && lifecycleVisible.value,
   onChange: () => nextTick(() => fitViewIfReady(true)),
