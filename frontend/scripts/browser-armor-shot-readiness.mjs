@@ -353,8 +353,12 @@ try {
     response = trayAmmo
     targetResponse = null
     await page.goto(`${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shell=0&scfg=0&assets=${encodeURIComponent(assets.origin)}`)
-    await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"]') && !document.querySelector('[data-testid="scene3d-error"]') && window.__armorRicochet?.info().meshCount > 0,
-      { timeout: 30000, label: 'TrayShell static viewer ready' })
+    await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"]')
+      && !document.querySelector('[data-testid="scene3d-error"]')
+      && document.querySelector('[data-testid="hud-distance"]')?.disabled === false
+      && !!document.querySelector('[data-testid="hud-multiplier"]')
+      && window.__armorRicochet?.info().meshCount > 0,
+    { timeout: 30000, label: 'TrayShell viewer and distance control ready' })
     await page.evaluate(`(() => {
       const input = document.querySelector('[data-testid="hud-distance"]');
       input.value = '51';
