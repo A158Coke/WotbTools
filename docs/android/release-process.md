@@ -38,14 +38,17 @@ PR B 的初始候选版本是 **2.0.1 / 2000001**。2026-10-03 的只读审计�
 `version.json:releaseNotes` 的**唯一来源**，其余小节（例如 `## 发布记录`）不进入 manifest。
 HTML 注释和围栏代码块不是发布内容：解析器先排除它们，再定位小节；清理后为空的列表项也会丢弃，所以用注释占位不能通过校验。Markdown 标记会被剥离成纯文本，该小节渲染后上限 1200 字符；缺失、为空或超限一律 fail-closed。
 
-校验点分布在四处：PR 的 `test-release-identity.sh` 会在发布记录存在时校验小节；stage 的
+校验点分布在五处：PR 的 `test-release-identity.sh` 会在发布记录存在时校验小节；stage 的
 `stage-04-preflight.sh` 在产生任何不可变候选前对缺失或为空直接阻断；publish 的
 `publish-09-write-version-json.sh` 从 immutable tag 读取同一小节；`publish-10-verify-version-json.sh`
-回读 production 并逐字比对。因此新版本没写小节会在 stage 阶段失败；已产生 tag 的版本不能
-repoint，只能发更高版本。
+回读 production 并逐字比对；`publish-06-preflight.sh` 在判定「已发布且元数据一致」时也解析
+immutable tag 的同一小节并与 production 逐字比对，缺失、为空或不一致时不再返回 no-op 成功。
+因此新版本没写小节会在 stage 阶段失败；已产生 tag 的版本不能 repoint，只能发更高版本。
 
-历史版本不回填；从 5.8.2 起本要求生效。站点只展示中文原文，不翻译为 en/ru，这是当前
-轻量方案的已知限制。Agent 在递增 `wotbVersion` 时必须同时写该小节，空着会导致发布失败。
+历史版本不回填；从 5.8.2 起本要求生效。5.8.1 及更早的记录没有该小节，因此对它们的
+已发布重跑会 fail closed（不再得到 no-op 成功），需要变更时只能发更高版本。站点只展示中文原文，
+不翻译为 en/ru，这是当前轻量方案的已知限制。Agent 在递增 `wotbVersion` 时必须同时写该小节，
+空着会导致发布失败。
 
 ## 版本号递增规则（major / minor / patch）
 

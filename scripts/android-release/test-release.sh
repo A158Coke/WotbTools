@@ -40,6 +40,7 @@ for test_script in \
   test-release-publish-simulation.sh \
   test-release-candidate-scheduling.sh \
   test-release-stage-job.sh \
-  test-release-classifiers.sh; do
+  test-release-classifiers.sh \
+  test-release-release-notes-guard.sh; do
   bash "$ROOT/scripts/android-release/$test_script"
 done
