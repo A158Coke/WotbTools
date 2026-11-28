@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Fail-closed readiness check for the bundled version-diff page (Android 5.8.0+).
 
-The APK embeds the frontend bundle; `?view=agent-version-diff` reads the production
-asset origin's /diffs tree. Documentation is not a release gate, so this check runs in
-the stage preflight (before any immutable candidate exists) and again in publish
-readiness:
+The check runs at Android stage preflight and again in publish readiness. Version
+5.9.0 and later load /versions.json and verify a request-time /compare/v1 summary.
+Versions 5.8.x read the static /diffs tree and validate it as follows:
 
   - /diffs/index.json must be HTTP 200, schema 1 and contain at least one pair;
   - every pair's summary.json must be HTTP 200 with schema 1 and its own
@@ -18,11 +17,13 @@ Usage: check_agent_diffs_ready.py <assetOrigin> <wotbVersion>
 from __future__ import annotations
 
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
 
 VERSION_DIFF_MIN = (5, 8, 0)
+LIVE_COMPARE_MIN = (5, 9, 0)
 TIMEOUT_SECONDS = 20
 
 
@@ -54,6 +55,38 @@ def fetch_json(url: str, label: str) -> dict:
     return doc
 
 
+def check_live_compare(origin: str) -> int:
+    catalog = fetch_json(f"{origin}/versions.json", "version catalog")
+    datasets = catalog.get("datasets")
+    if catalog.get("schema") != 1 or not isinstance(datasets, list):
+        raise SystemExit("::error::Live comparison needs a valid version catalog.")
+    versions = {}
+    for entry in datasets:
+        if not isinstance(entry, dict) or entry.get("status") not in ("active", "deprecated"):
+            continue
+        dataset, release, sha = (entry.get(key) for key in ("id", "release", "manifest_sha256"))
+        if (not isinstance(dataset, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?", dataset)
+                or not isinstance(release, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", release)
+                or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha) or dataset in versions):
+            raise SystemExit("::error::Invalid dataset identity for live comparison.")
+        versions[dataset] = {"dataset": dataset, "release": release, "manifestSha256": sha}
+    target = versions.get(catalog.get("default"))
+    baseline = next((version for version in versions.values() if version is not target), None)
+    if baseline is None or target is None:
+        raise SystemExit("::error::Live comparison needs two different dataset releases.")
+    route = "/".join([baseline["dataset"], baseline["release"], target["dataset"], target["release"]])
+    summary = fetch_json(f"{origin}/compare/v1/{route}/summary.json", "live comparison summary")
+    pair = summary.get("pair")
+    if summary.get("schema") != 1 or not isinstance(pair, dict) or not isinstance(summary.get("counts"), dict):
+        raise SystemExit("::error::Live comparison returned an invalid summary.")
+    for side, expected in (("from", baseline), ("to", target)):
+        stamp = pair.get(side)
+        if not isinstance(stamp, dict) or any(stamp.get(key) != value for key, value in expected.items()):
+            raise SystemExit(f"::error::Live comparison {side} identity does not match the catalog.")
+    print(f"agent live comparison readiness: OK ({origin})")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         raise SystemExit("usage: check_agent_diffs_ready.py <assetOrigin> <wotbVersion>")
@@ -63,6 +96,8 @@ def main(argv: list[str]) -> int:
         print(f"agent /diffs gate: wotbVersion {version} predates the version-diff page; skip")
         return 0
 
+    if version_tuple(version) >= LIVE_COMPARE_MIN:
+        return check_live_compare(origin)
     index = fetch_json(f"{origin}/diffs/index.json", "agent /diffs/index.json")
     pairs = index.get("pairs")
     if index.get("schema") != 1 or not isinstance(pairs, list) or not pairs:

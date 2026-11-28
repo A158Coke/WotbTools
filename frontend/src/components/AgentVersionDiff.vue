@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { ArrowRight, ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-vue-next'
+import { ArrowLeftRight, ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-vue-next'
 import AppButton from './AppButton.vue'
 import AppSelectMenu from './AppSelectMenu.vue'
 import VersionDiffReading from './version-diff/VersionDiffReading.vue'
 import VersionDiffVehicle from './version-diff/VersionDiffVehicle.vue'
+import VersionDiffItemChanges from './version-diff/VersionDiffItemChanges.vue'
 import TankDiffDialog from './version-diff/TankDiffDialog.vue'
 import ArmorDiffDialog from './version-diff/ArmorDiffDialog.vue'
 import ArmorChangeList from './version-diff/ArmorChangeList.vue'
@@ -14,7 +15,7 @@ import { datasetTankImageUrl } from '../composables/useVersionDiff.js'
 import { useVersionDiffPage } from '../composables/useVersionDiffPage.js'
 import type { DiffMapRow, DiffTankRow } from '../composables/useVersionDiffPage.js'
 import {
-  diffPathLabel, diffStatValues, fmtDiffValue, isPitchChange, pairLabel, parameterRows, statusLabel, tankRows as detailRows,
+  diffPathLabel, diffStatValues, fmtDiffValue, isPitchChange, parameterRows, statusLabel, tankRows as detailRows,
 } from './version-diff/versionDiffFormat.js'
 import type { DiffConfigKey } from './version-diff/versionDiffFormat.js'
 import { shellLabel } from '../scene/tankMeta.js'
@@ -23,13 +24,13 @@ import { defaultShellIndex, gunCycleOf } from '../replay-local/compute/tankSetup
 import { calculateGunDamageRate } from '../replay-local/compute/gunCharacteristics.js'
 import './version-diff/version-diff.css'
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 const {
-  catalog, selectedPairId, summary, summaryState, summaryError, releaseMismatch, armorVerification,
+  catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
   paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery, tankDialog, armorDialog, mapDialog,
   pair, lineup, armorTanks, statTanks, otherTanks, synopsis, allMaps, mapRows,
   techTree, presentation, artifacts, unresolved, gameplayItems, techTreeChanged, itemSchemas, hasData,
-  selectPair, tankDataset, loadSummary, armorDetailFor, openTank, openArmor, openMap,
+  selectVersion, swapVersions, tankDataset, armorDetailFor, openTank, openArmor, openMap,
   setArmorSelection, armorSelectionKeys, armorSelectionConfigKey, openVersion, openArmorViewer, openMapVersion,
   retryCatalog, schemaEntries,
 } = useVersionDiffPage()
@@ -94,9 +95,12 @@ function compareGroups(row: DiffTankRow): CompareGroup[] {
     if (change.path?.startsWith('armor.') || change.path?.startsWith('armorModel.')) return false
     return change.old !== 'changed' || change.new !== 'changed'
   })
-  const identity = visible.filter(change => change.category === 'identity')
-  const pitch = visible.filter(isPitchChange)
-  const featured = [...identity, ...pitch, ...visible.filter(change => change.category !== 'identity' && !isPitchChange(change))].slice(0, 4)
+  const loadout = visible.filter(change => change.path?.startsWith('loadout.'))
+  const combat = visible.filter(change => !change.path?.startsWith('loadout.'))
+  const identity = combat.filter(change => change.category === 'identity')
+  const pitch = combat.filter(isPitchChange)
+  const featured = [...identity, ...pitch, ...combat.filter(change => change.category !== 'identity' && !isPitchChange(change))].slice(0, 4)
+  featured.push(...loadout)
   for (const change of featured) {
     const config = change.config
     const key = config ? JSON.stringify([
@@ -104,7 +108,7 @@ function compareGroups(row: DiffTankRow): CompareGroup[] {
     ]) : ''
     if (!groups.has(key)) groups.set(key, { key, name: configName(config), changes: [] })
     const path = change.displayPath || change.changePath || change.path || ''
-    groups.get(key)!.changes.push({ path, ...diffStatValues(path, change.old, change.new, t, paramFormat.value, te) })
+    groups.get(key)!.changes.push({ path, ...diffStatValues(path, change.old, change.new, t, paramFormat.value, te, locale?.value) })
   }
   return [...groups.values()]
 }
@@ -162,21 +166,22 @@ function itemFileLabel(name: string): string {
         <h1 class="vd-title">{{ pair ? t('versionDiff.log.title', { version: pair.to.dataset }) : t('versionDiff.title') }}</h1>
       </div>
       <div v-if="pair" class="vd-pair-picker">
-        <span id="vd-pair-label" class="vd-pair-label">{{ t('versionDiff.pair') }}</span>
-        <AppSelectMenu
-          class="vd-pair-trigger"
-          aria-labelledby="vd-pair-label vd-pair-value"
-          :model-value="selectedPairId"
-          :options="[...catalog.pairs].reverse().map(item => ({ value: item.id, label: pairLabel(item) }))"
-          @update:model-value="id => selectPair(catalog.pairs.find(item => item.id === id) ?? null)"
-        >
-          <span id="vd-pair-value" class="vd-pair-versions">
-            <span>{{ pair.from.dataset }}</span>
-            <ArrowRight :size="16" aria-hidden="true" />
-            <strong>{{ pair.to.dataset }}</strong>
-          </span>
-          <ChevronDown :size="16" aria-hidden="true" />
-        </AppSelectMenu>
+        <div v-for="side in (['from', 'to'] as const)" :key="side" class="vd-pair-side">
+          <span :id="`vd-${side}-label`" class="vd-pair-label">{{ t(`versionDiff.${side}Version`) }}</span>
+          <AppSelectMenu class="vd-pair-trigger" :data-side="side" :aria-labelledby="`vd-${side}-label vd-${side}-value`"
+            :model-value="pair[side].dataset"
+            :options="versions.filter(version => version.id !== pair?.[side === 'from' ? 'to' : 'from'].dataset)
+              .map(version => ({ value: version.id, label: version.label }))"
+            @update:model-value="id => selectVersion(side, id)">
+            <span :id="`vd-${side}-value`" class="vd-pair-value" :title="pair[side].label || pair[side].dataset">
+              {{ pair[side].label || pair[side].dataset }}
+            </span>
+            <ChevronDown :size="16" aria-hidden="true" />
+          </AppSelectMenu>
+        </div>
+        <AppButton class="vd-swap-versions" variant="secondary" :aria-label="t('versionDiff.swapVersions')" @click="swapVersions">
+          <ArrowLeftRight :size="16" aria-hidden="true" />
+        </AppButton>
       </div>
     </header>
 
@@ -188,7 +193,7 @@ function itemFileLabel(name: string): string {
       <p class="vd-muted">{{ catalog.error }}</p>
       <AppButton variant="secondary" @click="retryCatalog"><RefreshCw :size="16" />{{ t('versionDiff.retry') }}</AppButton>
     </section>
-    <section v-else-if="!catalog.pairs.length" class="vd-state ui-card">
+    <section v-else-if="versions.length < 2" class="vd-state ui-card">
       <p class="vd-muted">{{ t('versionDiff.empty') }}</p>
     </section>
 
@@ -200,7 +205,7 @@ function itemFileLabel(name: string): string {
       <p v-if="summaryState === 'loading'" class="vd-muted vd-state ui-card" role="status">{{ t('versionDiff.loading') }}</p>
       <div v-else-if="summaryState === 'error'" class="vd-state ui-card">
         <p class="vd-error">{{ summaryError }}</p>
-        <AppButton variant="secondary" @click="loadSummary(pair)">{{ t('versionDiff.retry') }}</AppButton>
+        <AppButton variant="secondary" @click="retryCatalog">{{ t('versionDiff.retry') }}</AppButton>
       </div>
 
       <p v-else-if="summary && !synopsis.length && !hasData" class="vd-muted vd-state ui-card">{{ t('versionDiff.empty') }}</p>
@@ -298,7 +303,7 @@ function itemFileLabel(name: string): string {
                 <p v-if="group.name" class="vd-config-label">{{ group.name }}</p>
                 <dl class="vd-comparison">
                   <div v-for="change in group.changes" :key="change.path">
-                    <dt>{{ fieldName(change.path) }}</dt>
+                    <dt><img v-if="change.icon" :src="change.icon" alt="" class="vd-item-icon" />{{ change.label || fieldName(change.path) }}</dt>
                     <dd><VersionDiffReading :before="change.old" :value="change.new" :unit="change.unit" :delta="change.delta" :good="change.good" /></dd>
                   </div>
                 </dl>
@@ -323,10 +328,14 @@ function itemFileLabel(name: string): string {
               <h3 class="vd-block-title">{{ t('versionDiff.items.title') }}</h3>
               <ul v-if="gameplayItems.length" class="vd-list">
                 <li v-for="file in gameplayItems" :key="file.name">
-                  {{ itemFileLabel(file.name) }} ·
-                  <span v-if="file.added">{{ t('versionDiff.added') }} {{ file.added }} </span>
-                  <span v-if="file.removed">{{ t('versionDiff.removed') }} {{ file.removed }} </span>
-                  <span v-if="file.changed">{{ t('versionDiff.log.changedFields', { n: file.changed }) }}</span>
+                  <span>{{ itemFileLabel(file.name) }}</span>
+                  <VersionDiffItemChanges v-if="summary.itemChanges?.[file.name]?.length"
+                    :kind="file.name" :changes="summary.itemChanges[file.name]" />
+                  <template v-else>
+                    · <span v-if="file.added">{{ t('versionDiff.added') }} {{ file.added }}</span>
+                    <span v-if="file.removed">{{ t('versionDiff.removed') }} {{ file.removed }}</span>
+                    <span v-if="file.changed">{{ t('versionDiff.log.changedFields', { n: file.changed }) }}</span>
+                  </template>
                 </li>
               </ul>
               <p v-if="techTreeChanged" class="vd-muted">

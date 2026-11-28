@@ -164,6 +164,31 @@ replicas. Production GO and Android device acceptance remain open on #801.
 
 资产 origin 按游戏版本维护 dataset。可选版本与默认版本以 [线上目录](https://assets.wotbtools.com/versions.json) 为准。超测版本须显式选择。
 
+### 即时版本比较
+
+`/compare/v1/<from>/<fromRelease>/<to>/<toRelease>/summary.json` 由 Compose 的 `compare`
+服务处理，逐车与逐图使用同前缀的 `tanks/<id>.json`、`maps/<id>.json`。服务读取同一个
+`/srv/wotb-assets/versions.json` 和 `datasets/<id>/{version,manifest}.json`。发布一个新 dataset
+后，目录内的版本可直接比较。已有 `/diffs` 路由继续服务旧版客户端。
+
+从本次采用的 WoT-Blitz-Agent 源代码打包比较器，归档内保留以下相对路径。
+
+```sh
+tar -czf version-compare.tar.gz map_index.json tools/asset_release.py tools/version_diff.py tools/serve_version_compare.py
+```
+
+在资产主机将归档解到新的 `/srv/wotb-compare/releases/<code-id>`，确认 UID 65534 对归档内容和
+已发布资产有读取权限，然后将 `/srv/wotb-compare/current` 原子切换到新代码目录。用本目录
+`docker compose up -d compare caddy` 创建或更新服务，后续更换代码目录后用
+`docker compose up -d --force-recreate compare` 挂载新代码版本。`compare` 只在 Compose 网络内监听，
+公开请求由 Caddy 处理。保留上一个代码目录给回滚。
+
+部署后在 WotbTools 应用仓根目录对公网运行 Android 就绪检查，`5.9.0` 起检查在线摘要和两端发布身份。
+
+```sh
+python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbtools.com 5.9.0
+```
+
 超测目录只列最新一项「超测服 11.4.0.138」。其公开 ID 为 `11.4.0.138-r5`，release 为 `t11r3-20261113-r6`，保留了 8 张 XI 车辆新图。原先的 `11.4.0.130` 和 `11.4.0.138` 现在都是该公开 ID 的同级相对符号链接，旧书签也能访问最新数据。目录按规范 ID 生成，历史 release 留在源站供回退。
 
 预览换代时先用 `dataset.sh link` 发布并校验新路径，再用 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 让旧路径指向新数据。已有别名也应直接指向最新规范 ID，避免别名链。新版 `asset_release.py` 会在生成目录时核查这些路径及对应 release 的身份。

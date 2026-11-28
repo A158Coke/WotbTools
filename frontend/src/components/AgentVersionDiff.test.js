@@ -3,13 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { DIALOG_INLINE_KEY } from '../shared/dialog.js'
+import featureMessages from '../locales/feature-messages.json'
 
+const VERSIONS = [
+  { id: '11.21.0_1', label: '11.21.0_1', release: '20261125-ui1', manifest_sha256: 'a'.repeat(64), status: 'active' },
+  { id: '11.22.0', label: '11.22.0', release: '20261126-mechanics1', manifest_sha256: 'b'.repeat(64), status: 'active' },
+  { id: '11.4.0.138-r5', label: 'Preview', release: 't11r3', manifest_sha256: 'c'.repeat(64), variant: 'test', status: 'active' },
+]
 const PAIR = {
   id: '11.21.0_1__11.22.0',
-  from: { dataset: '11.21.0_1', release: '20261125-ui1' },
-  to: { dataset: '11.22.0', release: '20261126-mechanics1' },
-  path: '11.21.0_1__11.22.0/20261125-ui1__20261126-mechanics1',
-  counts: { tanks: { added: 3, removed: 0, changed: 19 }, maps: { changed: 36 } },
+  from: { dataset: '11.21.0_1', label: '11.21.0_1', release: '20261125-ui1', manifestSha256: VERSIONS[0].manifest_sha256 },
+  to: { dataset: '11.22.0', label: '11.22.0', release: '20261126-mechanics1', manifestSha256: VERSIONS[1].manifest_sha256 },
+  path: '11.21.0_1/20261125-ui1/11.22.0/20261126-mechanics1', counts: {},
 }
 
 const TANK_ROW = {
@@ -124,15 +129,16 @@ vi.mock('../composables/useDataVersion.js', async importOriginal => ({
   navigateToDataset: mocks.navigateToDataset,
 }))
 
-vi.mock('../composables/useVersionDiff.js', async () => {
+vi.mock('../composables/useVersionDiff.js', async importOriginal => {
+  const { createDiffPair } = await importOriginal()
   const { ref } = await import('vue')
-  mocks.state = ref({ status: 'loading', pairs: [], error: null })
+  mocks.state = ref({ status: 'loading', versions: [], defaultId: null, error: null })
   mocks.loadVersionDiffCatalog.mockImplementation(async () => mocks.state.value)
   mocks.fetchPairSummary.mockImplementation(async () => SUMMARY)
   mocks.fetchTankDiff.mockImplementation(async () => TANK_DETAIL)
   mocks.fetchMapDiff.mockImplementation(async () => MAP_DETAIL)
   return {
-    versionDiffCatalogState: mocks.state,
+    createDiffPair, versionDiffCatalogState: mocks.state,
     loadVersionDiffCatalog: mocks.loadVersionDiffCatalog,
     fetchPairSummary: mocks.fetchPairSummary,
     fetchTankDiff: mocks.fetchTankDiff,
@@ -160,10 +166,12 @@ vi.mock('vue-i18n', () => ({
   useI18n: () => ({
     t: (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key),
     te: () => false,
+    locale: { value: 'zh' },
   }),
 }))
 
 import AgentVersionDiff from './AgentVersionDiff.vue'
+import AppSelectMenu from './AppSelectMenu.vue'
 import ArmorComparisonViewport from './version-diff/ArmorComparisonViewport.vue'
 
 async function openAt(query = {}) {
@@ -191,12 +199,10 @@ beforeEach(() => {
   mocks.fetchTankDiff.mockClear()
   mocks.fetchMapDiff.mockClear()
   mocks.navigateToDataset.mockClear()
-  mocks.state.value = { status: 'ready', pairs: [PAIR], error: null }
+  mocks.state.value = { status: 'ready', versions: VERSIONS, defaultId: '11.22.0', error: null }
   vi.stubGlobal('fetch', vi.fn(async (url) => ({
     ok: true,
-    json: async () => ({
-      release: String(url).includes('/v/11.22.0/') ? '20261126-mechanics1' : '20261125-ui1',
-    }),
+    json: async () => VERSIONS.find(version => String(url).includes(`/v/${version.id}/`)),
   })))
 })
 
@@ -208,8 +214,8 @@ describe('AgentVersionDiff', () => {
   it('shows stat changes and uses the encyclopedia identity on new vehicles', async () => {
     const { wrapper } = await openAt()
     expect(wrapper.get('.vd-title').text()).toContain('11.22.0')
-    expect(wrapper.get('.vd-pair-versions > span').text()).toBe('11.21.0_1')
-    expect(wrapper.get('.vd-pair-versions > strong').text()).toBe('11.22.0')
+    expect(wrapper.get('#vd-from-value').text()).toBe('11.21.0_1')
+    expect(wrapper.get('#vd-to-value').text()).toBe('11.22.0')
     expect(wrapper.get('#vd-section-added').text()).toContain('TBT')
     expect(wrapper.get('#vd-section-added').text()).toContain('2050')
     expect(wrapper.find('#vd-section-removed').exists()).toBe(false)
@@ -231,6 +237,46 @@ describe('AgentVersionDiff', () => {
     expect(wrapper.find('.vd-warning').exists()).toBe(false)
   })
 
+  it('shows a loadout-only tank with the localized item name and a translated dialog tab', async () => {
+    const change = { path: 'loadout.consumables.newAutoloader', category: 'loadout', old: null,
+      new: { stem: 'newAutoloader', icon: 'reload', name_en: 'Shell Reload Boost', 'name_zh-Hans': '炮弹装填加速' } }
+    const row = { ...TANK_ROW, categories: ['loadout'], chips: [change] }
+    mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, tanks: [row] })
+    mocks.fetchTankDiff.mockResolvedValueOnce({ ...TANK_DETAIL, changes: [change], configs: { configs: [] } })
+    const { wrapper } = await openAt()
+    const section = wrapper.get('#vd-section-tanks')
+    expect(section.get('.vd-comparison').text()).toContain('炮弹装填加速')
+    expect(section.get('.vd-item-icon').attributes('src')).toContain('reload.webp')
+    const itemRow = section.get('.vd-item-icon').element.closest('dt').parentElement
+    expect(itemRow.textContent).toContain('versionDiff.loadoutAdded')
+    expect(itemRow.querySelector('.vd-reading-arrow')).toBeNull()
+    await section.get('.vd-identity-action').trigger('click')
+    await flushPromises()
+    const tabs = wrapper.findAll('.vd-tank .vd-tab')
+    for (const button of tabs) {
+      const key = button.text().split('.').at(-1)
+      for (const language of ['zh', 'en', 'ru']) {
+        expect(featureMessages[language].versionDiff.tabs[key]).toBeTruthy()
+      }
+    }
+    await tabs.find(button => button.text() === 'versionDiff.tabs.loadout').trigger('click')
+    expect(wrapper.get('.vd-tank').text()).toContain('炮弹装填加速')
+  })
+
+  it('shows catalog field values and filter changes alongside the item image', async () => {
+    const item = { stem: 'newAutoloader', icon: 'reload', 'name_zh-Hans': '炮弹装填加速' }
+    mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, itemChanges: { consumables: [
+      { id: '29', field: 'filter.include', status: 'changed', item,
+        vehicles: { added: [{ id: 'france:Alby', name: 'Lorraine 120 Alby' }], removed: [] } },
+      { id: '29', field: 'script.params.cooldown', status: 'changed', item, old: 75, new: 65 },
+    ] } })
+    const { wrapper } = await openAt()
+    const items = wrapper.get('.vd-item-changes')
+    expect(items.text()).toContain('Lorraine 120 Alby')
+    expect(items.text()).toContain('75→65')
+    expect(items.get('.vd-item-icon').attributes('src')).toContain('reload.webp')
+  })
+
   it('opens the new dataset tankopedia detail from an armor card', async () => {
     const { wrapper } = await openAt({ assets: 'https://assets.test', localuser: '1' })
     await wrapper.get('#vd-section-armor .vd-armor-action').trigger('click')
@@ -250,6 +296,33 @@ describe('AgentVersionDiff', () => {
       view: 'agent-version-diff', from: '11.21.0_1', to: '11.22.0',
     })
     expect(mocks.fetchPairSummary).toHaveBeenCalledWith(PAIR)
+  })
+
+  it('loads a non-adjacent preview and swaps the request direction immediately', async () => {
+    const { wrapper, router } = await openAt()
+    expect(wrapper.find('.vd-compare-versions').exists()).toBe(false)
+    wrapper.findAllComponents(AppSelectMenu)[0].vm.$emit('update:modelValue', '11.4.0.138-r5')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ from: '11.4.0.138-r5', to: '11.22.0' })
+    expect(mocks.fetchPairSummary).toHaveBeenLastCalledWith(expect.objectContaining({
+      path: '11.4.0.138-r5/t11r3/11.22.0/20261126-mechanics1',
+    }))
+    await wrapper.get('.vd-swap-versions').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ from: '11.22.0', to: '11.4.0.138-r5' })
+    expect(mocks.fetchPairSummary).toHaveBeenLastCalledWith(expect.objectContaining({
+      path: '11.22.0/20261126-mechanics1/11.4.0.138-r5/t11r3',
+    }))
+  })
+
+  it('keeps the latest selection when two swaps happen before the URL updates', async () => {
+    const { wrapper, router } = await openAt()
+    const swap = wrapper.get('.vd-swap-versions').element
+    swap.click()
+    swap.click()
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ from: PAIR.from.dataset, to: PAIR.to.dataset })
+    expect(wrapper.get('#vd-to-value').text()).toBe(PAIR.to.label)
   })
 
   it('includes presentation-only maps in the map list and count', async () => {

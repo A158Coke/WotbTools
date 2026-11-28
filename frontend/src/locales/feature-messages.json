@@ -199,6 +199,11 @@
       "title": "版本变更",
       "subtitle": "对比相邻主线版本的坦克数据、装甲、研究、物品与地图改动。",
       "pair": "版本对",
+      "fromVersion": "基准版本",
+      "toVersion": "对比版本",
+      "swapVersions": "交换版本",
+      "loadoutAdded": "新增{kind}",
+      "loadoutRemoved": "移除{kind}",
       "loading": "正在加载…",
       "loadFailed": "版本变更目录加载失败",
       "retry": "重试",
@@ -218,7 +223,7 @@
         "modelOnly": "仅模型/贴图",
         "technicalOnly": "仅技术字段"
       },
-      "tabs": { "tanks": "坦克", "maps": "地图", "items": "物品与研究", "data": "数据与产物" },
+      "tabs": { "tanks": "坦克", "maps": "地图", "items": "物品与研究", "data": "数据与产物", "summary": "摘要", "firepower": "火力", "mobility": "机动", "survivability": "生存", "loadout": "装配", "armor": "装甲", "research": "研发" },
       "filters": {
         "all": "全部",
         "changed": "有变化",
@@ -315,7 +320,9 @@
         "devices": "装备",
         "skills": "乘员技能",
         "camouflage": "涂装",
-        "consumables_default": "默认消耗品"
+        "consumables_default": "默认消耗品",
+        "includeVehicles": "适用车辆",
+        "excludeVehicles": "排除车辆"
       },
       "map": {
         "compareAction": "前后对比",
@@ -1479,6 +1486,11 @@
       "title": "Version changes",
       "subtitle": "Compare tank data, armor, research, items and maps between adjacent mainline versions.",
       "pair": "Version pair",
+      "fromVersion": "Baseline",
+      "toVersion": "Comparison version",
+      "swapVersions": "Swap versions",
+      "loadoutAdded": "{kind} added",
+      "loadoutRemoved": "{kind} removed",
       "loading": "Loading…",
       "loadFailed": "Failed to load the version change catalog",
       "retry": "Retry",
@@ -1498,7 +1510,7 @@
         "modelOnly": "Model only",
         "technicalOnly": "Technical only"
       },
-      "tabs": { "tanks": "Tanks", "maps": "Maps", "items": "Items & research", "data": "Data & artifacts" },
+      "tabs": { "tanks": "Tanks", "maps": "Maps", "items": "Items & research", "data": "Data & artifacts", "summary": "Summary", "firepower": "Firepower", "mobility": "Mobility", "survivability": "Survivability", "loadout": "Loadout", "armor": "Armor", "research": "Research" },
       "filters": {
         "all": "All",
         "changed": "Changed",
@@ -1595,7 +1607,9 @@
         "devices": "Devices",
         "skills": "Crew skills",
         "camouflage": "Camouflage",
-        "consumables_default": "Default consumables"
+        "consumables_default": "Default consumables",
+        "includeVehicles": "Eligible vehicles",
+        "excludeVehicles": "Excluded vehicles"
       },
       "map": {
         "compareAction": "Compare versions",
@@ -2759,6 +2773,11 @@
       "title": "Изменения версий",
       "subtitle": "Сравнение данных танков, брони, исследований, предметов и карт между соседними основными версиями.",
       "pair": "Пара версий",
+      "fromVersion": "Базовая версия",
+      "toVersion": "Сравниваемая версия",
+      "swapVersions": "Поменять версии",
+      "loadoutAdded": "{kind} · добавлено",
+      "loadoutRemoved": "{kind} · удалено",
       "loading": "Загрузка…",
       "loadFailed": "Не удалось загрузить каталог изменений версий",
       "retry": "Повторить",
@@ -2778,7 +2797,7 @@
         "modelOnly": "Только модель",
         "technicalOnly": "Только технические поля"
       },
-      "tabs": { "tanks": "Танки", "maps": "Карты", "items": "Предметы и исследования", "data": "Данные и артефакты" },
+      "tabs": { "tanks": "Танки", "maps": "Карты", "items": "Предметы и исследования", "data": "Данные и артефакты", "summary": "Сводка", "firepower": "Огневая мощь", "mobility": "Подвижность", "survivability": "Живучесть", "loadout": "Оснащение", "armor": "Броня", "research": "Исследования" },
       "filters": {
         "all": "Все",
         "changed": "Изменённые",
@@ -2875,7 +2894,9 @@
         "devices": "Оборудование",
         "skills": "Навыки экипажа",
         "camouflage": "Камуфляж",
-        "consumables_default": "Расходники по умолчанию"
+        "consumables_default": "Расходники по умолчанию",
+        "includeVehicles": "Подходящие машины",
+        "excludeVehicles": "Исключённые машины"
       },
       "map": {
         "compareAction": "Сравнить версии",

@@ -231,7 +231,11 @@ function researchPathLabel(body: string, t: Translate, te: Exists): string {
 }
 
 export function diffPathLabel(path: string, t: Translate, te: Exists, shellLabelFn?: (type: string) => string): string {
+  const loadoutKind = /^loadout\.(consumables|provisions|devices)\./.exec(path)?.[1]
+  if (loadoutKind) return t(`versionDiff.items.${loadoutKind}`)
   const exact: Record<string, string> = {
+    'loadout.consumableSlots': 'versionDiff.fields.consumableSlots',
+    'loadout.provisionSlots': 'versionDiff.fields.provisionSlots',
     hp: 'agentTanks.params.maxHealth',
     speed_forward: 'agentTanks.params.maxFrontSpeed',
     speed_reverse: 'agentTanks.params.maxBackSpeed',

@@ -93,6 +93,19 @@ class AgentDiffsReadyTest(unittest.TestCase):
             "/v/11.22.0/version.json": (200, {"release": to_release}),
         }
 
+    def test_live_release_probes_version_catalog_and_request_time_summary(self) -> None:
+        old = {"id": "old", "status": "active", "release": "old-r1", "manifest_sha256": "a" * 64}
+        new = {"id": "new", "status": "active", "release": "new-r1", "manifest_sha256": "b" * 64}
+        route = "/compare/v1/old/old-r1/new/new-r1/summary.json"
+        routes = {"/versions.json": (200, {"schema": 1, "default": "new", "datasets": [new, old]})}
+        routes[route] = (200, {"schema": 1, "counts": {}, "pair": {
+            side: {"dataset": stamp["id"], "release": stamp["release"], "manifestSha256": stamp["manifest_sha256"]}
+            for side, stamp in (("from", old), ("to", new))
+        }})
+        self.assertEqual(self.check(routes, "5.9.0").returncode, 0)
+        routes[route][1]["pair"]["to"]["manifestSha256"] = "c" * 64
+        self.assertNotEqual(self.check(routes, "5.9.0").returncode, 0)
+
     def test_valid_channel_passes(self) -> None:
         result = self.check(self.routes())
         self.assertEqual(result.returncode, 0, result.stderr)
