@@ -78,6 +78,21 @@ try {
       { label: `${surface} feedback ready at ${width}px` })
     const siteExpression = `(async () => {
       const wait = ms => new Promise(r => setTimeout(r, ms))
+      const openDetailDrawer = async () => {
+        document.querySelector('[data-testid=feedback-row-open]').click()
+        let drawer = null
+        let lastRight = Infinity
+        for (let i = 0; i < 30; i++) {
+          await wait(50)
+          const el = document.querySelector('[data-testid=admin-detail-drawer]')
+          if (!el) continue
+          const right = el.getBoundingClientRect().right
+          if (right <= innerWidth + 1 && Math.abs(right - lastRight) < 0.5) { drawer = el; break }
+          lastRight = right
+        }
+        if (!drawer) throw Error('detail drawer missing')
+        return drawer
+      }
       window.openSite(); await wait(100)
       let dialog = document.querySelector('[role=dialog]'); if (!dialog) throw Error('dialog missing')
       const rect = dialog.getBoundingClientRect(); if (rect.left < -1 || rect.right > innerWidth + 1) throw Error('dialog overflows viewport ' + JSON.stringify({left:rect.left,right:rect.right,width:innerWidth}))
@@ -111,8 +126,7 @@ try {
       }
       await filterSelect()
       if (!window.requests.some(x => x.url.includes('/api/admin/site-feedback?') && x.url.includes('reason=OTHER'))) throw Error('filter missing')
-      document.querySelector('[data-testid=feedback-row-open]').click(); await wait(150)
-      const drawer = document.querySelector('[data-testid=admin-detail-drawer]'); if (!drawer) throw Error('detail drawer missing')
+      const drawer = await openDetailDrawer()
       const drawerRect = drawer.getBoundingClientRect(); if (drawerRect.left < -1 || drawerRect.right > innerWidth + 1) throw Error('drawer overflows viewport')
       if (innerWidth >= 768 && Math.abs(drawerRect.right - innerWidth) > 1) throw Error('drawer is not docked to the right edge')
       if (![...drawer.querySelectorAll('pre')].some(x => x.textContent === 'note')) throw Error('detail mismatch')
@@ -121,7 +135,7 @@ try {
       let drawerGone = false
       for (let i = 0; i < 30 && !drawerGone; i++) { await wait(50); drawerGone = !document.querySelector('[data-testid=admin-detail-drawer]') }
       if (!drawerGone) throw Error('drawer did not close')
-      document.querySelector('[data-testid=feedback-row-open]').click(); await wait(150)
+      await openDetailDrawer()
       document.querySelector('[data-testid=admin-danger-start]').click(); await wait(100)
       const confirm = document.querySelector('[data-testid=admin-danger-confirm]'); if (!confirm) throw Error('delete confirmation missing'); confirm.click()
       await wait(150); if (!window.requests.some(x => x.options.method === 'DELETE')) throw Error('delete missing')
@@ -148,6 +162,21 @@ try {
       if (textarea.value !== 'preserve' || !form.querySelector('[role=alert]')) throw Error('failed form was not preserved')
       form.querySelector('.dialog-close').click(); await new Promise(r => setTimeout(r, 100))
       const sleep = ms => new Promise(r => setTimeout(r, ms))
+      const openDetailDrawer = async () => {
+        document.querySelector('[data-testid=feedback-row-open]').click()
+        let drawer = null
+        let lastRight = Infinity
+        for (let i = 0; i < 30; i++) {
+          await sleep(50)
+          const el = document.querySelector('[data-testid=admin-detail-drawer]')
+          if (!el) continue
+          const right = el.getBoundingClientRect().right
+          if (right <= innerWidth + 1 && Math.abs(right - lastRight) < 0.5) { drawer = el; break }
+          lastRight = right
+        }
+        if (!drawer) throw Error('detail drawer missing')
+        return drawer
+      }
       const filterSelect = async () => {
         let select = document.querySelector('[data-testid=feedback-reason-filter]')
         if (!select) { document.querySelector('[data-testid=filter-toggle]').click(); await sleep(150); select = document.querySelector('[data-testid=feedback-reason-filter]') }
@@ -157,8 +186,7 @@ try {
       }
       await filterSelect()
       if (!window.requests.some(x => x.url.includes('reason=OTHER'))) throw Error('filter missing')
-      document.querySelector('[data-testid=feedback-row-open]').click(); await sleep(150)
-      const drawer = document.querySelector('[data-testid=admin-detail-drawer]'); if (!drawer) throw Error('detail drawer missing')
+      const drawer = await openDetailDrawer()
       const drawerRect = drawer.getBoundingClientRect(); if (drawerRect.left < -1 || drawerRect.right > innerWidth + 1) throw Error('drawer overflows viewport')
       if (innerWidth >= 768 && Math.abs(drawerRect.right - innerWidth) > 1) throw Error('drawer is not docked to the right edge')
       if (![...drawer.querySelectorAll('pre')].some(x => x.textContent === 'exact\\nreply')) throw Error('detail mismatch')
@@ -167,7 +195,7 @@ try {
       let drawerGone = false
       for (let i = 0; i < 30 && !drawerGone; i++) { await sleep(50); drawerGone = !document.querySelector('[data-testid=admin-detail-drawer]') }
       if (!drawerGone) throw Error('drawer did not close')
-      document.querySelector('[data-testid=feedback-row-open]').click(); await sleep(150)
+      await openDetailDrawer()
       document.querySelector('[data-testid=admin-danger-start]').click(); await sleep(100)
       const confirm = document.querySelector('[data-testid=admin-danger-confirm]'); if (!confirm) throw Error('delete confirmation missing'); confirm.click()
       await sleep(150); if (!window.requests.some(x => x.options.method === 'DELETE')) throw Error('delete missing')
