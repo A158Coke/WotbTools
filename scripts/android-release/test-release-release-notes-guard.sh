@@ -12,6 +12,8 @@ fi
 
 grep -q 'guard_release_notes "$TAG_TARGET"' "$ROOT/scripts/android-release/steps/publish-06-preflight.sh" \
   || fail "preflight must call guard_release_notes on the already-published path"
+grep -q 'guard_release_notes "$COMMIT_SHA"' "$ROOT/scripts/android-release/steps/stage-04-preflight.sh" \
+  || fail "stage preflight must call guard_release_notes on the equal-version path"
 
 REPO="$TMP/release-notes-guard"
 git init -q "$REPO"
