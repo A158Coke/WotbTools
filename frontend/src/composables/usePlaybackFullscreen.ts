@@ -20,10 +20,11 @@
  * @param {(fullscreen: boolean) => void} [options.onChange] 全屏状态变化后的布局反应
  *        （2D 需要在新形态下重算几何）。**唯一的 fullscreenchange 监听点就在这里**——
  *        调用方不要再自己 addEventListener，否则同一事件会有两个监听、且退出解锁路径分叉。
- * @param {boolean} [options.hostsNav] 全屏会话本身是否托管应用导航（隐藏外壳浮动 nav）。
- *        回放场景开启：即使 UI 全隐藏、Toolbar 被卸载，全屏期间也不回退到 AppShell 的浮动按钮。
+ * @param {boolean} [options.hostsNav] 全屏会话本身是否托管应用 chrome 与导航。
+ *        回放场景开启：全屏期间由本会话请求沉浸外壳并隐藏外壳浮动 nav；即使 UI 全隐藏、
+ *        Toolbar 被卸载，也不回退到 AppShell 的浮动按钮。
  */
-import { computed, inject, onScopeDispose, readonly, ref } from 'vue'
+import { computed, inject, onScopeDispose, readonly, ref, watch } from 'vue'
 import { SHELL_CHROME_KEY } from '../shared/shellChrome.js'
 import type { Ref } from 'vue'
 import { useReplayAutoFullscreen } from './useReplayAutoFullscreen.js'
@@ -90,9 +91,15 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
     } catch { /* unsupported browsers may throw */ }
   }
 
-  function syncNavHost() {
-    if (hostsNav) shellChrome?.hostNav(owner, isFullscreen.value)
+  function syncShellChrome() {
+    if (!hostsNav) return
+    const on = isFullscreen.value
+    shellChrome?.request(owner, on)
+    shellChrome?.hostNav(owner, on)
   }
+  // 原生全屏（桌面 / 平板）不经过 setPseudoFullscreen；托管导航的会话必须同时请求沉浸外壳，
+  // 否则 PlaybackTransport 与 AppShell 的导航都因 immersive=false 而不渲染。
+  watch(isFullscreen, syncShellChrome, { immediate: true })
 
   function onFullscreenChange() {
     nativeFullscreen.value = ownsFullscreen()
@@ -101,7 +108,6 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
       unlockOrientation()
     }
     if (nativeFullscreen.value && pseudoFullscreen.value) { setPseudoFullscreen(false); return }
-    syncNavHost()
     onChange?.(isFullscreen.value)
   }
 
@@ -110,8 +116,9 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
     const el = target()
     if (on && (!el || typeof document === 'undefined')) return
     pseudoFullscreen.value = on
-    shellChrome?.request(owner, on)
-    syncNavHost()
+    // hostsNav 会话由下面的 isFullscreen watch 统一请求 chrome；这里再请求会在
+    // 伪全屏切到原生全屏时提前释放仍然有效的沉浸外壳。
+    if (!hostsNav) shellChrome?.request(owner, on)
     if (typeof document !== 'undefined') {
       if (on) {
         document.documentElement.setAttribute(PSEUDO_SCROLL_LOCK_ATTR, '')
@@ -133,7 +140,10 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
     if (typeof document !== 'undefined') document.removeEventListener('fullscreenchange', onFullscreenChange)
     cancelPendingRequest()
     setPseudoFullscreen(false)
-    if (hostsNav) shellChrome?.hostNav(owner, false)
+    if (hostsNav) {
+      shellChrome?.request(owner, false)
+      shellChrome?.hostNav(owner, false)
+    }
     unlockOrientation()
   })
 
