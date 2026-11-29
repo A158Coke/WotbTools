@@ -19,6 +19,7 @@ const SOURCE = `# 项目历史
 describe('MarkdownDocPage（审计 PG-14：长文档目录）', () => {
   it('二级标题生成目录，标题带锚点，链接指向锚点', () => {
     const wrapper = mount(MarkdownDocPage, { props: { source: SOURCE }, global: { mocks: { $t: key => key } } })
+    expect(wrapper.get('[data-testid="doc-toc"]').classes()).toContain('ui-card')
     const links = wrapper.findAll('[data-testid="doc-toc"] a')
     expect(links.map(a => a.text())).toEqual(['2026-06-23 — 开始', '2026-06-24 — 继续'])
     expect(links.map(a => a.attributes('href'))).toEqual(['#section-1', '#section-2'])
