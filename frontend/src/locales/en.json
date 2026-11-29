@@ -130,6 +130,8 @@
     "check": "Check for updates",
     "download": "Download update",
     "replaceDownload": "Download supported version",
+    "restartDownload": "Download again",
+    "restartHint": "The system cannot resume this download. Downloading again discards the partial file and starts over.",
     "install": "Install now",
     "allowInstall": "Allow installation and continue",
     "later": "Later",

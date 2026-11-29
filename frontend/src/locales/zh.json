@@ -130,6 +130,8 @@
     "check": "检查更新",
     "download": "下载更新",
     "replaceDownload": "下载受支持版本",
+    "restartDownload": "重新下载更新",
+    "restartHint": "系统长时间无法恢复此下载。重新下载会清除已下载的部分并从头开始。",
     "install": "立即安装",
     "allowInstall": "允许安装并继续",
     "later": "稍后",

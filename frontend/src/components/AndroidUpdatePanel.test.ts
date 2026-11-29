@@ -136,6 +136,33 @@ describe('Android update panel', () => {
     wrapper.unmount()
   })
 
+  it('offers an explicit restart with a progress-loss warning for a stalled system pause', async () => {
+    const update = controller('mandatory')
+    if (update.snapshot.value) update.snapshot.value.download = { ...update.snapshot.value.download,
+      state: 'paused', failureReason: 'waitingRetry', downloadedBytes: 1024, totalBytes: null }
+    const wrapper = render(update)
+    expect(wrapper.find('[data-testid="update-download-action"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="update-restart-hint"]').text()).toBe(messages.en.androidUpdate.restartHint)
+    await wrapper.get('[data-testid="update-restart-action"]').trigger('click')
+    expect(update.download).toHaveBeenCalledTimes(1)
+    expect(update.install).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('treats an opaque pause as restartable but keeps resumable network pauses untouched', () => {
+    const update = controller('optional')
+    if (update.snapshot.value) update.snapshot.value.download = { ...update.snapshot.value.download, state: 'paused',
+      failureReason: 'pausedUnknown' }
+    const wrapper = render(update)
+    expect(wrapper.find('[data-testid="update-restart-action"]').exists()).toBe(true)
+    if (update.snapshot.value) update.snapshot.value.download.failureReason = 'waitingNetwork'
+    return wrapper.vm.$nextTick().then(() => {
+      expect(wrapper.find('[data-testid="update-restart-action"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="update-restart-hint"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+  })
+
   it('does not leave a spinner after an RPC failure with a cached checking snapshot', () => {
     const update = controller()
     if (update.snapshot.value) update.snapshot.value.checkState = 'checking'
