@@ -189,6 +189,68 @@ class AgentDiffsReadyTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Invalid dataset identity", result.stderr)
 
+    @staticmethod
+    def entry(dataset: str, release: str, sha_seed: str, variant: str | None = None) -> dict:
+        doc = {"id": dataset, "label": dataset, "content_digest": f"sha256:{dataset}",
+               "status": "active", "release": release, "manifest_sha256": sha_seed * 64}
+        if variant is not None:
+            doc["variant"] = variant
+        return doc
+
+    def catalog_routes(
+        self,
+        entries: list[dict],
+        default: str,
+        summaries: list[tuple[dict, dict]],
+    ) -> dict[str, tuple[int, dict]]:
+        routes: dict[str, tuple[int, dict]] = {
+            "/versions.json": (200, {"schema": 1, "default": default, "datasets": entries}),
+        }
+        for entry in entries:
+            routes[f"/v/{entry['id']}/version.json"] = (200, {
+                "dataset_id": entry["id"], "release": entry["release"],
+                "manifest_sha256": entry["manifest_sha256"],
+            })
+        for frm, to in summaries:
+            route = f"/compare/v1/{frm['id']}/{frm['release']}/{to['id']}/{to['release']}/summary.json"
+            routes[route] = (200, {"schema": 1, "counts": {}, "pair": {
+                "from": {"dataset": frm["id"], "release": frm["release"], "manifestSha256": frm["manifest_sha256"]},
+                "to": {"dataset": to["id"], "release": to["release"], "manifestSha256": to["manifest_sha256"]},
+            }})
+        return routes
+
+    def test_live_default_pair_matches_frontend_selection(self) -> None:
+        # 目录按 11.20/11.21/11.22 排列（非显示序）；前端首开请求最近的较旧正式版
+        # 11.21.0 → 11.22.0，而不是门禁旧规则的"第一个非 target"11.20.0。
+        entries = [self.entry("11.20.0", "11.20.0-r1", "a"),
+                   self.entry("11.21.0", "11.21.0-r1", "b"),
+                   self.entry("11.22.0", "11.22.0-r1", "c")]
+        old_gate_pick = (entries[0], entries[2])
+        page_default = (entries[1], entries[2])
+        routes = self.catalog_routes(entries, "11.22.0", [old_gate_pick])
+        result = self.check(routes, "5.9.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("HTTP 404", result.stderr)
+        routes = self.catalog_routes(entries, "11.22.0", [page_default])
+        self.assertEqual(self.check(routes, "5.9.0").returncode, 0)
+
+    def test_live_default_pair_falls_back_to_display_order(self) -> None:
+        # target 是最旧版本：没有更旧的正式版时，基准取显示序第一个非超测备选（最新正式版）。
+        entries = [self.entry("11.20.0", "11.20.0-r1", "a"),
+                   self.entry("11.21.0", "11.21.0-r1", "b"),
+                   self.entry("11.22.0", "11.22.0-r1", "c")]
+        routes = self.catalog_routes(entries, "11.20.0", [(entries[2], entries[0])])
+        self.assertEqual(self.check(routes, "5.9.0").returncode, 0)
+
+    def test_live_default_pair_skips_variant_for_baseline(self) -> None:
+        # 比 target 旧的超测（11.21.0_1）不作为默认基准：基准取最新的非超测正式版 11.21.0。
+        entries = [self.entry("11.20.0", "11.20.0-r1", "a"),
+                   self.entry("11.21.0", "11.21.0-r1", "b"),
+                   self.entry("11.21.0_1", "11.21.0_1-r2", "d", variant="t11p2"),
+                   self.entry("11.22.0", "11.22.0-r1", "c")]
+        routes = self.catalog_routes(entries, "11.22.0", [(entries[1], entries[3])])
+        self.assertEqual(self.check(routes, "5.9.0").returncode, 0)
+
     def test_valid_channel_passes(self) -> None:
         result = self.check(self.routes())
         self.assertEqual(result.returncode, 0, result.stderr)
