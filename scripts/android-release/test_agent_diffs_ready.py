@@ -251,6 +251,17 @@ class AgentDiffsReadyTest(unittest.TestCase):
         routes = self.catalog_routes(entries, "11.22.0", [(entries[1], entries[3])])
         self.assertEqual(self.check(routes, "5.9.0").returncode, 0)
 
+    def test_live_default_pair_skips_revoked_baseline(self) -> None:
+        # revoked 条目不进入可比版本集：11.21.0 已下线时，默认基准回退到 11.20.0，
+        # 页面首开请求 11.20.0 → 11.22.0 而不是 404 的 11.21.0 → 11.22.0。
+        revoked = self.entry("11.21.0", "11.21.0-r1", "b")
+        revoked["status"] = "revoked"
+        entries = [self.entry("11.20.0", "11.20.0-r1", "a"),
+                   revoked,
+                   self.entry("11.22.0", "11.22.0-r1", "c")]
+        routes = self.catalog_routes(entries, "11.22.0", [(entries[0], entries[2])])
+        self.assertEqual(self.check(routes, "5.9.0").returncode, 0)
+
     def test_valid_channel_passes(self) -> None:
         result = self.check(self.routes())
         self.assertEqual(result.returncode, 0, result.stderr)
