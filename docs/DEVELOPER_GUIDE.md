@@ -392,7 +392,7 @@ APK 由自带 GeckoView 渲染同一套 Vue 产品，从固定 loopback `http://
 - **应用更新**：Native 管理可恢复的系统下载、增量重建与安装前 SHA 校验；增量条件不满足或校验失败时回退完整包。构建需要固定版本的 Android NDK 和 CMake，发布产物与不可变补丁的校验和保留规则见 [`Android 版本清单`](android/version-manifest.md) 与 [`发布流程`](android/release-process.md)。
 - **资产**：Tier X 车型图位于 `frontend/src/assets/tank-portraits/tier-x/<tankId>.webp`，由 BlitzKit 确定性生成，production 不访问 BlitzKit；规则见 [`assets/tier-x-models/README.md`](assets/tier-x-models/README.md)。
 
-发布与 Bridge 契约见 [`android/release-process.md`](android/release-process.md)；逐版本发布说明在 `docs/android/releases/`。
+发布与 Bridge 契约见 [`android/release-process.md`](android/release-process.md)；逐版本发布说明在 `docs/android/releases/`，每个递增版本必须写「## 更新内容」小节（发布时生成 `version.json:releaseNotes`，缺失或为空会阻断 stage/publish）。
 
 ---
 

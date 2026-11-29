@@ -173,6 +173,28 @@ classify_prod() {
   return 0
 }
 
+# guard_release_notes <tag_target> <note_path> <manifest_json>
+# The already-published no-op path must prove production carries the exact notes
+# recorded at the immutable tag. A schema-coherent manifest with missing, empty
+# or stale releaseNotes would otherwise pass preflight and leave the download
+# page without update notes.
+guard_release_notes() {
+  local target="$1" note_path="$2" manifest="$3" notes guard_dir
+  guard_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  git cat-file -e "$target:$note_path" 2>/dev/null \
+    || { guard_error "Immutable tag target $target has no release record $note_path."; return 1; }
+  notes="$(git show "$target:$note_path" | python3 "$guard_dir/release_notes.py" -)" \
+    || { guard_error "Release record $note_path at $target has no publishable「## 更新内容」section"; return 1; }
+  # Compare inside jq: command substitution strips trailing newlines, so reading
+  # production releaseNotes into a shell variable could hide a byte-level mismatch.
+  jq -e '(.releaseNotes | type) == "string"' "$manifest" >/dev/null 2>&1 \
+    || { guard_error "Production version.json has no string releaseNotes; refusing to report already-published."; return 1; }
+  jq -e '(.releaseNotes | length) > 0' "$manifest" >/dev/null 2>&1 \
+    || { guard_error "Production version.json releaseNotes is empty; refusing to report already-published."; return 1; }
+  jq -e --arg notes "$notes" '.releaseNotes == $notes' "$manifest" >/dev/null 2>&1 \
+    || { guard_error "Production releaseNotes differ from the「## 更新内容」section at $target; refusing to report already-published."; return 1; }
+}
+
 # classify_prod_apk <prod_apk_sha> <build_sha>
 # Sets APK_STATE:
 #   apk_absent      no production APK            -> upload
