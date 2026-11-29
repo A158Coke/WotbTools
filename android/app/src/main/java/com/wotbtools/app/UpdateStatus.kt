@@ -1,6 +1,32 @@
 package com.wotbtools.app
 
+import android.app.DownloadManager
 import org.json.JSONObject
+
+/** 系统可以无限期暂停下载；仅这些原因允许显式放弃旧任务并重新入队。 */
+internal fun restartablePausedDownload(state: String, failureReason: String?): Boolean =
+    state == "paused" && failureReason in setOf("waitingRetry", "pausedUnknown")
+
+/** 将系统下载状态/原因映射为 UI 与桥接层共用的稳定失败原因。 */
+internal fun downloadFailureReason(status: Int, code: Int): String? = when (status) {
+    DownloadManager.STATUS_PAUSED -> when (code) {
+        DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "waitingNetwork"
+        DownloadManager.PAUSED_WAITING_TO_RETRY -> "waitingRetry"
+        DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "waitingWifi"
+        else -> "pausedUnknown"
+    }
+    DownloadManager.STATUS_FAILED -> when (code) {
+        DownloadManager.ERROR_INSUFFICIENT_SPACE -> "insufficientStorage"
+        DownloadManager.ERROR_DEVICE_NOT_FOUND -> "storageUnavailable"
+        DownloadManager.ERROR_FILE_ERROR, DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "fileIo"
+        DownloadManager.ERROR_CANNOT_RESUME -> "cannotResume"
+        DownloadManager.ERROR_HTTP_DATA_ERROR -> "network"
+        DownloadManager.ERROR_UNHANDLED_HTTP_CODE, DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "http"
+        in 400..599 -> "http"
+        else -> "unknown"
+    }
+    else -> null
+}
 
 internal data class UpdateDownloadSnapshot(
     val taskToken: String? = null,
@@ -13,6 +39,8 @@ internal data class UpdateDownloadSnapshot(
     val failureReason: String? = null,
     val packageType: String? = null,
 ) {
+    fun canRestartDownload(): Boolean = restartablePausedDownload(state, failureReason)
+
     fun toJson(): JSONObject = JSONObject()
         .put("taskToken", taskToken ?: JSONObject.NULL)
         .put("versionName", versionName ?: JSONObject.NULL)
