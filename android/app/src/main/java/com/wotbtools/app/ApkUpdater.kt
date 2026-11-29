@@ -86,6 +86,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
                 val report = query(existing)
                 val restartPaused = retry && restartablePausedDownload(report.state, report.reason)
                 if (report.state != "downloadFailed" && !restartPaused) return report.task
+                if (restartPaused && !stillRestartablePaused(existing)) return report.task
                 if (!retry) {
                     // 崩溃发生在 intent 保存后、enqueue 前：排除所有尚未确定 destination 的候选后才可续入队。
                     if (existing.downloadId == null && rows(existing).none { it.localUri == null || matches(existing, it) } &&
@@ -365,6 +366,15 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
         if (result.parentFile != directory.canonicalFile) throw Failure("fileIo")
         return result
     }
+
+    /**
+     * paused 恢复前再确认一次真实状态，避免系统在首次 query 后自行恢复或完成时误删任务。
+     * query 与 remove 不是原子操作，只能缩小竞争窗口，不能消除。
+     */
+    private fun stillRestartablePaused(task: Task): Boolean = try {
+        val current = query(task)
+        restartablePausedDownload(current.state, current.reason)
+    } catch (_: Exception) { false }
 
     /** 只清本 token 精确 destination；未确定 destination 的 orphan 不猜测归属。 */
     fun cleanup(task: Task) {

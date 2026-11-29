@@ -24,10 +24,11 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDownloadManager
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE, shadows = [ApkUpdaterTest.InitialDestinationShadow::class])
+@Config(sdk = [34], manifest = Config.NONE,
+    shadows = [ApkUpdaterTest.PausedRestartRaceShadow::class])
 class ApkUpdaterTest {
     @Implements(DownloadManager::class)
-    class InitialDestinationShadow : ShadowDownloadManager() {
+    open class InitialDestinationShadow : ShadowDownloadManager() {
         companion object { var destinationUnknown = false }
 
         @Implementation
@@ -37,6 +38,45 @@ class ApkUpdaterTest {
                 override fun getString(columnIndex: Int): String? =
                     if (destinationUnknown && columnIndex == getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)) null
                     else super.getString(columnIndex)
+            }
+        }
+    }
+
+    /** 第一次 query 看到 paused，第二次 query（cleanup 前）切换到指定状态。 */
+    @Implements(DownloadManager::class)
+    class PausedRestartRaceShadow : InitialDestinationShadow() {
+        private var armed = false
+        private var armedId = -1L
+        private var queryCalls = 0
+        private var nextStatus = DownloadManager.STATUS_PAUSED
+        private var nextReason = DownloadManager.PAUSED_WAITING_TO_RETRY
+
+        fun armNext(downloadId: Long, status: Int, reason: Int) {
+            Shadow.extract<ShadowDownloadManager.ShadowRequest>(getRequest(downloadId)).status = DownloadManager.STATUS_PAUSED
+            armedId = downloadId
+            nextStatus = status
+            nextReason = reason
+            queryCalls = 0
+            armed = true
+        }
+
+        @Implementation
+        protected override fun query(query: DownloadManager.Query): Cursor {
+            val cursor = super.query(query)
+            if (!armed) return cursor
+            val call = ++queryCalls
+            return object : CursorWrapper(cursor) {
+                override fun getInt(columnIndex: Int): Int {
+                    val rowId = super.getLong(super.getColumnIndexOrThrow(DownloadManager.COLUMN_ID))
+                    if (call < 2 || rowId != armedId) return super.getInt(columnIndex)
+                    val statusIndex = super.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+                    val reasonIndex = super.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)
+                    return when (columnIndex) {
+                        statusIndex -> nextStatus
+                        reasonIndex -> nextReason
+                        else -> super.getInt(columnIndex)
+                    }
+                }
             }
         }
     }
@@ -208,6 +248,47 @@ class ApkUpdaterTest {
         assertFalse(source(task).exists())
         assertEquals(retry, updater.loadTask())
         assertEquals(1, shadow.requestCount)
+    }
+
+    private fun assertPausedRestartKeepsTaskWhenCleanupSees(status: Int, reason: Int) {
+        val task = updater.begin(manifest())
+        val file = source(task).apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val race = Shadow.extract<PausedRestartRaceShadow>(context.getSystemService(Context.DOWNLOAD_SERVICE))
+        race.armNext(task.downloadId!!, status, reason)
+        val preserved = updater.begin(manifest(), retry = true)
+        assertEquals(task.token, preserved.token)
+        assertEquals(task.downloadId, preserved.downloadId)
+        assertEquals(task, updater.loadTask())
+        assertEquals(1, shadow.requestCount)
+        assertNotNull(shadow.getRequest(task.downloadId!!))
+        assertTrue(file.isFile)
+        assertEquals(listOf<Byte>(1, 2, 3), file.readBytes().toList())
+    }
+
+    @Test fun pausedRestartRacingRunningTaskKeepsOriginalDownload() =
+        assertPausedRestartKeepsTaskWhenCleanupSees(DownloadManager.STATUS_RUNNING, 0)
+
+    @Test fun pausedRestartRacingSuccessfulTaskKeepsOriginalDownload() =
+        assertPausedRestartKeepsTaskWhenCleanupSees(DownloadManager.STATUS_SUCCESSFUL, 0)
+
+    @Test fun pausedRestartRacingNetworkWaitKeepsOriginalDownload() =
+        assertPausedRestartKeepsTaskWhenCleanupSees(
+            DownloadManager.STATUS_PAUSED, DownloadManager.PAUSED_WAITING_FOR_NETWORK)
+
+    @Test fun pausedRestartStillReplacesExplicitRetryablePause() {
+        val task = updater.begin(manifest())
+        val file = source(task).apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        val race = Shadow.extract<PausedRestartRaceShadow>(context.getSystemService(Context.DOWNLOAD_SERVICE))
+        race.armNext(task.downloadId!!, DownloadManager.STATUS_PAUSED, DownloadManager.PAUSED_WAITING_TO_RETRY)
+        val replacement = updater.begin(manifest(), retry = true)
+        assertNotEquals(task.token, replacement.token)
+        assertNotEquals(task.downloadId, replacement.downloadId)
+        assertEquals(1, shadow.requestCount)
+        assertNull(shadow.getRequest(task.downloadId!!))
+        assertFalse(file.exists())
+        Shadow.extract<ShadowDownloadManager.ShadowRequest>(shadow.getRequest(replacement.downloadId!!)).status =
+            DownloadManager.STATUS_PENDING
+        assertEquals("queued", updater.query(replacement).state)
     }
 
     @Test fun retryDoesNotDiscardATaskThatIsStillMakingProgress() {
