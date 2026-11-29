@@ -66,7 +66,13 @@ assets.wotbtools.com {
 		file_server
 	}
 
-	# Diff pairs are independent of the default dataset and retain their release paths.
+	# Request-time comparison reads the same read-only versions and manifests as /v.
+	handle /compare/v1/* {
+		header Cache-Control "no-store"
+		reverse_proxy compare:8135
+	}
+
+	# Keep static comparisons available for older bundled clients.
 	handle /diffs/index.json {
 		root * /srv/wotb-assets
 		header Cache-Control "public, max-age=60, must-revalidate"

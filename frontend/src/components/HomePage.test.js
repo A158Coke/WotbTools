@@ -19,7 +19,7 @@ vi.mock('../composables/usePlatformBridge.js', async importOriginal => ({
 vi.mock('../composables/useVersionDiff.js', async () => {
   const { ref } = await import('vue')
   return {
-    versionDiffCatalogState: ref({ status: 'idle', pairs: [] }),
+    versionDiffCatalogState: ref({ status: 'idle', versions: [], defaultId: null }),
     loadVersionDiffCatalog: vi.fn(),
   }
 })
@@ -72,14 +72,14 @@ function queryOf(link) {
   return new URL(link.attributes('href'), 'https://wotbtools.com').searchParams
 }
 
-function comparison(from, to) {
-  return { from: { dataset: from }, to: { dataset: to } }
+function dataset(id, variant = null) {
+  return { id, label: id, game_version: id, variant }
 }
 
 beforeEach(() => {
   platform.android = false
   api.hofList.mockClear()
-  versionDiffCatalogState.value = { status: 'idle', pairs: [] }
+  versionDiffCatalogState.value = { status: 'idle', versions: [], defaultId: null }
   loadVersionDiffCatalog.mockClear()
 })
 
@@ -89,7 +89,8 @@ describe('home version changes', () => {
     expect(loadVersionDiffCatalog).toHaveBeenCalledTimes(1)
     versionDiffCatalogState.value = {
       status: 'ready',
-      pairs: [comparison('11.21.0_1', '11.22.0'), comparison('11.21.0', '11.21.0_1')],
+      defaultId: '11.22.0',
+      versions: [dataset('11.21.0'), dataset('11.22.0'), dataset('11.23.0', 'preview'), dataset('11.21.0_1')],
     }
     await flushPromises()
     const update = wrapper.get('.home-update')
@@ -103,10 +104,11 @@ describe('home version changes', () => {
     wrapper.unmount()
   })
 
-  it('keeps the version viewer reachable when the catalog has two endpoints', () => {
+  it('keeps the version viewer reachable when the catalog has only one version', () => {
     versionDiffCatalogState.value = {
       status: 'ready',
-      pairs: [comparison('11.21.0_1', '11.22.0'), comparison('11.21.0_1', '11.22.1')],
+      defaultId: '11.22.0',
+      versions: [dataset('11.22.0')],
     }
     const wrapper = mountPage()
     expect(wrapper.find('[data-testid="home-update-versions"]').exists()).toBe(false)
@@ -116,8 +118,8 @@ describe('home version changes', () => {
     wrapper.unmount()
   })
 
-  it.each(['loading', 'error', 'ready'])('keeps the version viewer reachable with a %s catalog and no pairs', status => {
-    versionDiffCatalogState.value = { status, pairs: [] }
+  it.each(['loading', 'error', 'ready'])('keeps the version viewer reachable with a %s catalog and no versions', status => {
+    versionDiffCatalogState.value = { status, versions: [], defaultId: null }
     const wrapper = mountPage()
     expect(wrapper.find('[data-testid="home-update-versions"]').exists()).toBe(false)
     expect(Object.fromEntries(queryOf(wrapper.get('[data-testid="home-version-diff"]')))).toEqual({

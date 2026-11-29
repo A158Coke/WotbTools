@@ -97,6 +97,18 @@ try {
       await page.tapSelector(entry, true)
       await page.waitFor(() => document.querySelector('.vd-title')?.textContent.includes('11.22.0') && !!document.querySelector('.vd-armor-preview'))
       await page.waitFor(() => !document.querySelector('[data-testid="nav-drawer"]'))
+      const pickerRow = await page.probe(() => {
+        const picker = document.querySelector('.vd-pair-picker').getBoundingClientRect()
+        return [...document.querySelectorAll('.vd-pair-trigger, .vd-swap-versions')].map(control => {
+          const box = control.getBoundingClientRect()
+          return { top: box.top, bottom: box.bottom, width: box.width, height: box.height,
+            inside: box.left >= picker.left - 0.5 && box.right <= picker.right + 0.5 }
+        })
+      })
+      assert.equal(pickerRow.length, 3, JSON.stringify(pickerRow))
+      assert.ok(pickerRow.every(box => box.inside && box.width >= 43.99 && box.height >= 43.99
+        && Math.abs(box.top - pickerRow[0].top) <= 0.5
+        && Math.abs(box.bottom - pickerRow[0].bottom) <= 0.5), JSON.stringify(pickerRow))
       await page.tapSelector('.vd-pair-trigger', true)
       await page.waitFor(() => !!document.querySelector('.app-select-menu [aria-selected="true"]'),
         { label: 'version pair popup and selected row' })
@@ -190,7 +202,6 @@ try {
       }))
       await page.tapSelector('[role="dialog"] .dialog-close', true)
       await page.waitFor(() => !document.querySelector('[role="dialog"] .vd-tank'))
-
       await page.tapSelector('#vd-section-maps summary', true)
       await page.tapSelector('#vd-section-maps .vd-map-row', true)
       const mapHandle = '[role="dialog"] .vd-map-compare .vd-compare-handle'
@@ -277,13 +288,11 @@ try {
       assert.ok(rect.w >= 44 && rect.h >= 44, JSON.stringify(rect))
       assert.ok(await page.callWith(unit => [...document.querySelectorAll('#vd-section-tanks .tp-param-unit')].some(el => el.textContent === unit), unit))
       if (theme === 'winter') {
-        await page.tapSelector('.vd-pair-trigger', true)
-        await page.tapSelector('.app-select-menu [role="option"]:nth-child(2)', true)
+        await page.tapSelector('.vd-swap-versions', true)
         await page.waitFor(() => new URLSearchParams(location.search).get('to') === '11.21.0_1'
-          && !!document.querySelector('.vd-changes') && !document.querySelector('.vd-armor-action'),
-        { label: 'older version pair summary rendered' })
-        await page.tapSelector('.vd-pair-trigger', true)
-        await page.tapSelector('.app-select-menu [role="option"]:first-child', true)
+          && !!document.querySelector('.vd-changes') && !!document.querySelector('.vd-armor-action'),
+        { label: 'reversed version pair summary rendered' })
+        await page.tapSelector('.vd-swap-versions', true)
         await page.waitFor(() => new URLSearchParams(location.search).get('to') === '11.22.0'
           && !!document.querySelector('.vd-armor-action'), { label: 'newer version pair summary rendered' })
         await page.tapSelector('.vd-armor-action', true)

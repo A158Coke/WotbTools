@@ -8,6 +8,7 @@ import { mapLabel } from '../utils/helpers.js'
 import { RouterLink, useRoute } from 'vue-router'
 import { locationForView } from '../app/navigation.js'
 import { loadVersionDiffCatalog, versionDiffCatalogState } from '../composables/useVersionDiff.js'
+import { resolveComparisonVersions } from '../composables/useVersionDiffSelection.js'
 import { FEEDBACK_KEY } from '../shared/feedback.js'
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { Feature } from '../app/featureCapabilities.js'
@@ -33,19 +34,12 @@ const recordTotalDisplay = computed(() => {
   return Number.isFinite(total) ? formatCount(total) : '--'
 })
 
-const latestPair = computed(() => {
-  const { status, pairs } = versionDiffCatalogState.value
-  if (status !== 'ready') return undefined
-  // The upstream catalog contains adjacent comparisons from an explicit mainline.
-  const predecessors = new Set(pairs.map(pair => pair.from.dataset))
-  const terminalPairs = pairs.filter(pair => !predecessors.has(pair.to.dataset))
-  return terminalPairs.length === 1 ? terminalPairs[0] : undefined
-})
+const latestPair = computed(() => resolveComparisonVersions(versionDiffCatalogState.value))
 const versionDiffTarget = computed(() => {
   const target = locationForView('agent-version-diff', route)
   return {
     ...target,
-    query: { ...target.query, from: latestPair.value?.from.dataset, to: latestPair.value?.to.dataset },
+    query: { ...target.query, from: latestPair.value?.from.id, to: latestPair.value?.to.id },
   }
 })
 onMounted(() => { void loadVersionDiffCatalog() })
@@ -114,7 +108,7 @@ function formatCount(value) { return countFormatter.value.format(Math.round(valu
           <p>{{ $t('home.versionDescription') }}</p>
         </div>
         <p v-if="latestPair" class="home-update-versions" data-testid="home-update-versions">
-          {{ latestPair.from.dataset }} → {{ latestPair.to.dataset }}
+          {{ latestPair.from.id }} → {{ latestPair.to.id }}
         </p>
         <ArrowRight class="home-update-icon" :size="18" aria-hidden="true" />
       </RouterLink>

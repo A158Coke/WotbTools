@@ -1,17 +1,13 @@
 import { ref } from 'vue'
 import { assetOrigin, stripDatasetSuffix } from '../scene/assetBase.js'
 import { matchingTopConfig } from '../components/version-diff/versionDiffParameterRows.js'
+import { loadDataVersionCatalog } from './useDataVersion.js'
+import type { DatasetEntry } from './useDataVersion.js'
 
-/**
- * 版本变更页的静态 diff 数据源。
- *
- * 目录：`<asset origin>/diffs/index.json`（WoT-Blitz-Agent `tools/version_diff.py`
- * 生成）；逐对明细在 `diffs/<pair.path>/summary.json` 与 `tanks|maps/<id>.json`。
- * 与 `useDataVersion` 一样，目录只拉一次；pair 文件本身不可变，打开弹窗时再取。
- */
+/** Request-time comparisons use the versions and manifests published by the asset origin. */
 const CATALOG_SCHEMA = 1
 
-export interface DiffPairSide { dataset: string; release?: string; label?: string; [key: string]: unknown }
+export interface DiffPairSide { dataset: string; release?: string; label?: string; manifestSha256?: string; [key: string]: unknown }
 export interface DiffPair {
   id: string
   path: string
@@ -21,9 +17,10 @@ export interface DiffPair {
   [key: string]: unknown
 }
 export type CatalogStatus = 'idle' | 'loading' | 'ready' | 'error'
-export interface CatalogState { status: CatalogStatus; pairs: DiffPair[]; error: string | null }
+export interface ComparisonVersion extends DatasetEntry { release: string; manifest_sha256: string }
+export interface CatalogState { status: CatalogStatus; versions: ComparisonVersion[]; defaultId: string | null; error: string | null }
 
-const state = ref<CatalogState>({ status: 'idle', pairs: [], error: null })
+const state = ref<CatalogState>({ status: 'idle', versions: [], defaultId: null, error: null })
 let inflight: Promise<CatalogState> | null = null
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -56,24 +53,22 @@ export function datasetCoverUrl(datasetId: string, key: string) {
 
 export function pairAssetUrl(pair: { path?: string } | null | undefined, rel: string) {
   const path = String(pair?.path || '').split('/').filter(Boolean).map(encodeURIComponent).join('/')
-  return `${diffOrigin()}/diffs/${path}/${rel}`
+  return `${diffOrigin()}/compare/v1/${path}/${rel}`
 }
 
-function releaseStamp(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0
+function comparableVersion(entry: DatasetEntry): entry is ComparisonVersion {
+  return typeof entry.release === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(entry.release)
+    && typeof entry.manifest_sha256 === 'string' && /^[0-9a-f]{64}$/.test(entry.manifest_sha256)
 }
 
-function validPair(pair: unknown): pair is DiffPair {
-  if (!isRecord(pair) || !isRecord(pair.from) || !isRecord(pair.to)) return false
-  return typeof pair.id === 'string'
-    && typeof pair.from.dataset === 'string'
-    && typeof pair.to.dataset === 'string'
-    // 与 Android 门禁同一口径：release 必须是两侧的非空字符串；缺省时 undefined===undefined
-    // 会让目录与 summary 的身份校验互相「对上」，旧数据就能冒充当前版本。
-    && releaseStamp(pair.from.release)
-    && releaseStamp(pair.to.release)
-    && typeof pair.path === 'string'
-    && isRecord(pair.counts)
+export function createDiffPair(from: ComparisonVersion, to: ComparisonVersion): DiffPair {
+  return {
+    id: `${from.id}__${to.id}`,
+    path: `${from.id}/${from.release}/${to.id}/${to.release}`,
+    from: { dataset: from.id, release: from.release, label: from.label, manifestSha256: from.manifest_sha256 },
+    to: { dataset: to.id, release: to.release, label: to.label, manifestSha256: to.manifest_sha256 },
+    counts: {},
+  }
 }
 
 async function fetchJson(url: string): Promise<unknown> {
@@ -83,40 +78,22 @@ async function fetchJson(url: string): Promise<unknown> {
 }
 
 export function loadVersionDiffCatalog({ force = false }: { force?: boolean } = {}): Promise<CatalogState> {
+  if (inflight) return inflight
   if (state.value.status === 'ready' && !force) return Promise.resolve(state.value)
-  if (inflight && !force) return inflight
   state.value = { ...state.value, status: 'loading', error: null }
-  let url: string
-  try {
-    url = `${diffOrigin()}/diffs/index.json`
-  } catch (error) {
-    state.value = {
-      status: 'error',
-      pairs: [],
-      error: error instanceof Error ? error.message : String(error),
+  inflight = loadDataVersionCatalog({ force }).then(catalog => {
+    if (catalog.status !== 'ready') throw new Error(catalog.error || 'asset origin is not configured')
+    const visible = catalog.datasets.filter(entry => entry.status !== 'revoked')
+    const versions = visible.filter(comparableVersion)
+    if (versions.length !== visible.length || versions.length !== new Set(versions.map(entry => entry.id)).size) {
+      throw new Error('versions.json 含无效或重复的比较版本')
     }
-    return Promise.resolve(state.value)
-  }
-  inflight = fetchJson(url)
-    .then((doc) => {
-      if (!isRecord(doc) || doc.schema !== CATALOG_SCHEMA || !Array.isArray(doc.pairs)) {
-        throw new Error('diffs/index.json schema 不支持')
-      }
-      const rawPairs = doc.pairs as unknown[]
-      const pairs = rawPairs.filter(validPair)
-      if (pairs.length !== rawPairs.length) throw new Error('diffs/index.json 含非法 pair')
-      state.value = { status: 'ready', pairs, error: null }
-      return state.value
-    })
-    .catch((error) => {
-      state.value = {
-        status: 'error',
-        pairs: [],
-        error: error instanceof Error ? error.message : String(error),
-      }
-      return state.value
-    })
-    .finally(() => { inflight = null })
+    state.value = { status: 'ready', versions, defaultId: catalog.defaultId, error: null }
+    return state.value
+  }).catch((error: unknown) => {
+    state.value = { status: 'error', versions: [], defaultId: null, error: String(error instanceof Error ? error.message : error) }
+    return state.value
+  }).finally(() => { inflight = null })
   return inflight
 }
 
@@ -129,7 +106,8 @@ export function fetchPairSummary(pair: DiffPair): Promise<Record<string, unknown
     for (const side of ['from', 'to'] as const) {
       const stamped = meta && isRecord(meta[side]) ? meta[side] as Record<string, unknown> : null
       const expected = pair[side]
-      if (!stamped || stamped.dataset !== expected.dataset || stamped.release !== expected.release) {
+      if (!stamped || !expected.release || stamped.dataset !== expected.dataset || stamped.release !== expected.release
+        || !expected.manifestSha256 || stamped.manifestSha256 !== expected.manifestSha256) {
         throw new Error(`summary.json ${side} 版本身份与目录不一致`)
       }
     }
@@ -176,7 +154,7 @@ export function fetchMapDiff(pair: DiffPair, mapId: string | number): Promise<un
 }
 
 export function __resetVersionDiffForTests() {
-  state.value = { status: 'idle', pairs: [], error: null }
+  state.value = { status: 'idle', versions: [], defaultId: null, error: null }
   inflight = null
 }
 
