@@ -98,7 +98,7 @@ function onWideLayoutChange(event: MediaQueryListEvent | null): void {
   wideLayout.value = !!(event && event.matches)
 }
 const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen, exitOwnedFullscreen } = usePlaybackFullscreen({
-  target: () => pbRoot.value, pseudoFallback: true,
+  target: () => pbRoot.value, pseudoFallback: true, hostsNav: true,
   isPhone: isMobileDevice,
   isActive: () => playbackLifecycleActive && props.active && lifecycleVisible.value,
   onChange: () => nextTick(() => fitViewIfReady(true)),
@@ -180,8 +180,12 @@ function writeSquareAvailHeight(): void {
   root.style.setProperty('--pb-workspace-h', `${workspaceH}px`)
   const main = battlefieldWorkspaceEl.value
   const above = main ? Math.max(0, main.getBoundingClientRect().top - rootRect.top) : 0
-  const content = transport?.closest?.('.pb-mobile-overlay-content')
-  const controlsH = content?.getBoundingClientRect().height || transport?.getBoundingClientRect().height || 0
+  // 抽屉只在手机竖屏以外脱离布局流；手机竖屏仍保留流内恢复手柄，必须继续计入预算。
+  const drawerCollapsed = controlsCollapsed.value && (!isMobileDevice.value || phoneLandscape.value)
+  const content = drawerCollapsed ? null : transport?.closest?.('.pb-mobile-overlay-content')
+  const controlsH = drawerCollapsed
+    ? 0
+    : content?.getBoundingClientRect().height || transport?.getBoundingClientRect().height || 0
   const gap = parseFloat(style.getPropertyValue('--space-1')) || 4
   const bottom = parseFloat(style.paddingBottom) || 0
   const hudH = hud?.getBoundingClientRect().height || 0
@@ -190,6 +194,7 @@ function writeSquareAvailHeight(): void {
 }
 
 const shellChrome = inject(SHELL_CHROME_KEY, null)
+watch(controlsCollapsed, () => nextTick(writeSquareAvailHeight))
 watch(() => shellChrome?.immersive.value, () => nextTick(() => { writeSquareAvailHeight(); fitViewIfReady(true) }))
 
 watch(() => mapStageEl.value, (el) => {

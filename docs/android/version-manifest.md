@@ -16,7 +16,7 @@
   "apkUrl": "https://wotbtools.com/download/android/wotbtools-android-v2.0.0.apk",
   "sha256": "<64-char lowercase hex>",
   "publishedAt": "2026-01-01T00:00:00Z",
-  "releaseNotes": ""
+  "releaseNotes": "• 修复回放场次筛选；• 改进版本变更页键盘焦点"
 }
 ```
 
@@ -24,6 +24,10 @@
 直接从已发布版本到该目标版本的条目。条目包含 `fromVersionCode`、`fromSha256`、
 `algorithm`（`xdelta3-vcdiff`）、`url`、`sha256` 和 `size`。客户端仍以完整 APK 的
 `sha256` 为最终身份；缺少或无效的增量字段只使用完整 APK。历史 staging evidence 不补造字段。
+
+`releaseNotes` 自 5.8.2 起由 `docs/android/releases/<版本>.md` 的「## 更新内容」小节生成：
+publish 从 immutable tag target 读取该小节，并由 verifier 回读 production 逐字比对；缺失、
+为空或超过 1200 字符会在 stage/publish fail-closed。不要直接手写 manifest 的这个字段。
 
 stage 只考虑当前 production 中 4.0.0 或更高版本，校验包名、版本、签名和 SHA 后以
 xdelta3 3.2.2 的 `-A -a -S none` 生成并重建验证；只有补丁不超过目标 APK 的 10% 才发布。
@@ -108,7 +112,7 @@ stage 和 publish 都要求两节点 evidence 一致并通过远端 artifact 校
 | `apkUrl` | ✓ | APK 同源地址 |
 | `sha256` | ✓ | APK 完整性校验值 |
 | `publishedAt` | ✓ | ISO-8601 UTC |
-| `releaseNotes` | ✗ | 展示用发布说明 |
+| `releaseNotes` | ✓（5.8.2 起） | 由 `docs/android/releases/<版本>.md` 的「## 更新内容」生成；纯文本，≤1200 字符 |
 
 production 比较为：候选版本（stage 来自 committed source，publish 来自显式版本的 immutable tag）
 大于 manifest 才发布；相同版本核验不可变 APK 与 manifest 一致性后 no-op；候选版本

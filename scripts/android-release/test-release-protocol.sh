@@ -286,6 +286,13 @@ assert "sha256sum" in publish_runs, "publish must re-verify the staged APK bytes
 assert "refs/tags/" in publish_runs, "publish must resolve the immutable release tag"
 assert "guard_min_supported" in publish_runs, "publish must verify minSupportedVersionCode"
 assert "guard_bridge_covered" in publish_runs, "publish must verify the bridge cutover coverage"
+preflight_step = next(step for step in publish["steps"]
+                      if step.get("run_path", "").endswith("/publish-06-preflight.sh"))
+assert (preflight_step.get("env") or {}).get("TAG_TARGET") == \
+    "${{ steps.stagedref.outputs.tagTarget }}", \
+    "the already-published no-op path must resolve release notes from the immutable tag"
+assert "guard_release_notes" in (preflight_step.get("run") or ""), \
+    "preflight must compare production releaseNotes with the tagged 更新内容"
 assert "protocol/openid-connect/auth" in publish_runs, "publish must re-verify the Keycloak client"
 assert "android_contract.py bundle" in publish_runs, "publish must validate the APK manifest/auth identity"
 assert "--evidence" in publish_runs and "--output" in stage_runs, "stage and publish must share evidence validation"

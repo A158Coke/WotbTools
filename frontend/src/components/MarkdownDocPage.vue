@@ -104,7 +104,7 @@ onBeforeUnmount(() => {
       <article ref="body" class="doc-body ui-card" @click="onBodyClick" v-html="doc.html"></article>
     </div>
 
-    <nav v-if="doc.toc.length > 1" class="doc-toc" :aria-label="$t('doc.toc')" data-testid="doc-toc">
+    <nav v-if="doc.toc.length > 1" class="doc-toc ui-card" :aria-label="$t('doc.toc')" data-testid="doc-toc">
       <p class="doc-toc-title">{{ $t('doc.toc') }}</p>
       <ol class="doc-toc-list">
         <li v-for="item in doc.toc" :key="item.id">
@@ -167,22 +167,23 @@ onBeforeUnmount(() => {
   grid-column: 2;
   align-self: start;
   max-height: calc(100dvh - var(--header-h) - var(--space-8));
-  padding-inline-start: var(--space-3);
+  padding: var(--space-2);
   overflow-y: auto;
   /* 全页只保留窗口一个可见滚动条；目录超高时滚轮仍可滚动 */
   scrollbar-width: none;
-  border-inline-start: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border-subtle);
 }
 
-.doc-toc-title { margin: 0 0 var(--space-2); color: var(--color-text-primary); font: var(--type-caption); font-weight: 600; }
-.doc-toc-list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.doc-toc-title { margin: 0 0 var(--space-1); color: var(--color-text-primary); font: var(--type-caption); font-weight: 600; }
+.doc-toc-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .doc-toc-list a {
   display: block;
-  padding: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   min-height: var(--control-h-md);
   border-radius: var(--radius-sm);
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
   font: var(--type-caption);
+  font-weight: 500;
   text-decoration: none;
 }
 .doc-toc-list a.is-active { background: var(--color-surface-2); color: var(--color-accent-text); font-weight: 600; }
@@ -213,6 +214,10 @@ onBeforeUnmount(() => {
 
 @media (hover: hover) {
   .doc-toc-list a:hover { background: var(--color-surface-2); color: var(--color-text-primary); }
+}
+
+@media (pointer: coarse) {
+  .doc-toc-list a { min-height: var(--hit-min-comfortable); padding-block: var(--space-2); }
 }
 
 @media (width < 1200px) {

@@ -488,6 +488,7 @@ export function sceneDistanceProbe() {
   out.pageScroll = { x: scrollX, y: scrollY }
   out.slider = box(slider)
   out.track = box(slider.querySelector('.scene-dist-track'))
+  out.thumb = box(slider.querySelector('.scene-dist-thumb'))
   out.controls = box(root.querySelector('.controls'))
   out.fps = box(root.querySelector('.pb-fps'))
   out.labels = [...slider.querySelectorAll('.scene-dist-label')].map((el) => {
@@ -543,8 +544,10 @@ export function sceneDistanceViolations(dist, scenario, viewport) {
   const errors = []
   if (!dist.present || !dist.root) return ['distance slider missing']
   if (dist.rows !== 7) errors.push(`expected 7 enemy rows, got ${dist.rows}`)
-  if (!dist.slider || dist.slider.h > 64) errors.push(`slider too tall: ${JSON.stringify(dist.slider)}`)
-  if (!dist.track || dist.track.h < 40) errors.push(`slider track too short for touch: ${JSON.stringify(dist.track)}`)
+  if (!dist.slider || dist.slider.h > 320) errors.push(`slider taller than the enlarged phone track allows: ${JSON.stringify(dist.slider)}`)
+  if (!dist.slider || dist.slider.w < 39.5) errors.push(`enlarged slider hit target must stay at least 40px wide: ${JSON.stringify(dist.slider)}`)
+  if (!dist.track || dist.track.h < 159.5 || dist.track.h > 260.5) errors.push(`enlarged slider track must stay within 160-260px: ${JSON.stringify(dist.track)}`)
+  if (!dist.thumb || dist.thumb.w < 25.5 || dist.thumb.h < 25.5) errors.push(`enlarged slider thumb must stay at least 26px: ${JSON.stringify(dist.thumb)}`)
   if (dist.rowOverlap.length) errors.push(`slider overlaps roster rows ${JSON.stringify(dist.rowOverlap)}`)
   if (dist.labelOverlap.length) errors.push(`slider labels overlap roster rows ${JSON.stringify(dist.labelOverlap)}`)
   if (dist.hpOverlap.length) errors.push(`slider overlaps HP bars of rows ${JSON.stringify(dist.hpOverlap)}`)

@@ -162,7 +162,7 @@ describe('PlaybackTransport', () => {
     wrapper.unmount()
   })
 
-  it('宿主用 v-show 收起控制条 / 能力切走（navEligible=false）时交还菜单入口，展开后重新托管', async () => {
+  it('收起工具栏（navEligible=false）时只隐藏按钮、仍保留托管，避免外壳在全屏里补画悬浮菜单', async () => {
     const hosted = new Set()
     const shellChrome = { immersive: ref(true), request() {}, navHosted: ref(false), hostNav: vi.fn((owner, on) => { if (on) hosted.add(owner); else hosted.delete(owner) }) }
     const eligible = ref(true)
@@ -172,12 +172,15 @@ describe('PlaybackTransport', () => {
     const wrapper = mount(Host, { global: { mocks: { $t: (k) => k }, provide: { [SHELL_CHROME_KEY]: shellChrome, [OPEN_NAV_DRAWER_KEY]: () => {} } } })
     await nextTick()
     expect(hosted.size).toBe(1)
+    expect(wrapper.find('[data-testid="nav-menu"]').exists()).toBe(true)
     eligible.value = false
     await nextTick()
-    expect(hosted.size).toBe(0)
+    expect(hosted.size).toBe(1)
+    expect(wrapper.find('[data-testid="nav-menu"]').exists()).toBe(false)
     eligible.value = true
     await nextTick()
     expect(hosted.size).toBe(1)
+    expect(wrapper.find('[data-testid="nav-menu"]').exists()).toBe(true)
     shellChrome.immersive.value = false
     await nextTick()
     expect(hosted.size).toBe(0)

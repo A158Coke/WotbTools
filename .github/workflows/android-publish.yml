@@ -77,6 +77,7 @@ jobs:
         STEP_STAGED_STAGEDSOURCE: ${{ steps.staged.outputs.stagedSource }}
         STEP_STAGED_VERSIONCODE: ${{ steps.staged.outputs.versionCode }}
         STEP_STAGED_VERSIONNAME: ${{ steps.staged.outputs.versionName }}
+        TAG_TARGET: ${{ steps.stagedref.outputs.tagTarget }}
     - name: Verify the wotbtools-android runtime client (readiness, rerun)
       if: steps.pubpreflight.outputs.publishAction == 'publish'
       shell: bash
@@ -106,6 +107,7 @@ jobs:
         STEP_STAGED_STAGEDSOURCE: ${{ steps.staged.outputs.stagedSource }}
         STEP_STAGED_VERSIONCODE: ${{ steps.staged.outputs.versionCode }}
         STEP_STAGED_VERSIONNAME: ${{ steps.staged.outputs.versionName }}
+        TAG_TARGET: ${{ steps.stagedref.outputs.tagTarget }}
     - name: Mirror release manifest to TX1 rollback runtime
       if: steps.pubpreflight.outputs.publishAction == 'publish'
       uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345
@@ -139,6 +141,7 @@ jobs:
         STEP_STAGED_STAGEDSOURCE: ${{ steps.staged.outputs.stagedSource }}
         STEP_STAGED_VERSIONCODE: ${{ steps.staged.outputs.versionCode }}
         STEP_STAGED_VERSIONNAME: ${{ steps.staged.outputs.versionName }}
+        TAG_TARGET: ${{ steps.stagedref.outputs.tagTarget }}
     - name: Write publish summary
       if: always()
       shell: bash

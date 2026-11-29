@@ -13,6 +13,8 @@ if [ -f "$RELEASE_NOTE" ]; then
   grep -q "versionName：$COMMITTED_VERSION" "$RELEASE_NOTE" || fail "release note versionName mismatch"
   grep -q "versionCode：$EXPECTED_CODE" "$RELEASE_NOTE" || fail "release note versionCode mismatch"
   grep -q "Native Bridge：v$EXPECTED_BRIDGE" "$RELEASE_NOTE" || fail "release note Native Bridge mismatch"
+  python3 "$ROOT/scripts/android-release/release_notes.py" "$RELEASE_NOTE" >/dev/null \
+    || fail "release note must contain a non-empty「## 更新内容」section"
   grep -q "releases/$COMMITTED_VERSION.md" "$ROOT/docs/android/release-process.md" || fail "release-process is missing the current release note link"
 else
   echo "release note archived/removed; skipping temporary note checks for $COMMITTED_VERSION"

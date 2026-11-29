@@ -1,6 +1,6 @@
 import { measureOcclusion, measurePaintOrder, measureReachability } from './browser-occlusion.mjs'
 import { join, resolve } from 'node:path'
-import { closePageTarget, captureMobileReview, Page, check, clickElement, clicked, confirmCollectionRemove, dragPointer, enterReplay3d, fakeAnalysisOrigin, openCollectionRemove, results, sceneHitTarget, setLastPage } from './browser-workspace-interaction-core.mjs'
+import { closePageTarget, captureMobileReview, Page, check, clickElement, clicked, confirmCollectionRemove, delay, dragPointer, enterReplay3d, fakeAnalysisOrigin, openCollectionRemove, results, sceneHitTarget, setLastPage } from './browser-workspace-interaction-core.mjs'
 import { check3DDrawingSurface, checkPhoneSafeArea, displayPanelProbe, rosterGeometryProbe, sceneDistanceProbe, sceneDistanceViolations, waitForStableLayout, workspaceColumnsProbe } from './browser-workspace-interaction-probes-a.mjs'
 
 export async function runRosterGeometryScenario(env, scenario) {
@@ -81,6 +81,37 @@ export async function runRosterGeometryScenario(env, scenario) {
     }))
   })()`)
   await waitForStableLayout(page)
+  if (scenario.profile === 'winter') {
+    const contrast = await page.evaluate(`(() => {
+      const parse = (value) => (value.match(/[\\d.]+/g) || []).slice(0, 4).map(Number)
+      const luminance = (rgb) => {
+        const channels = rgb.slice(0, 3).map((channel) => {
+          const value = channel / 255
+          return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4)
+        })
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+      }
+      const root = document.querySelector('.pb-root')
+      const background = getComputedStyle(root).backgroundColor
+      const foreground = getComputedStyle(root).color
+      const bg = parse(background)
+      const fg = parse(foreground)
+      const light = Math.max(luminance(bg), luminance(fg))
+      const dark = Math.min(luminance(bg), luminance(fg))
+      return {
+        background,
+        foreground,
+        alpha: bg.length > 3 ? bg[3] : 1,
+        ratio: (light + 0.05) / (dark + 0.05),
+        sceneSurface: root.hasAttribute('data-scene-surface'),
+      }
+    })()`)
+    console.log('[winter-scene-contrast]', JSON.stringify(contrast))
+    check(failures, contrast.sceneSurface, '3D playback root must keep data-scene-surface for scene token overrides')
+    check(failures, contrast.alpha === 1, '3D winter playback root must paint an opaque scene background, got ' + contrast.background)
+    check(failures, contrast.ratio >= 4.5,
+      '3D winter scene text contrast must be >= 4.5:1 (fg=' + contrast.foreground + ' bg=' + contrast.background + ' ratio=' + contrast.ratio.toFixed(2) + ')')
+  }
   let sceneHit = await sceneHitTarget(page)
 
   if (scenario.rotateTo) {
@@ -110,7 +141,10 @@ export async function runRosterGeometryScenario(env, scenario) {
 
   const toolbarSelector = '[data-testid="replay3d-controls-toggle"]'
   const controlsFootprint = "(() => { const r = document.querySelector('.controls').getBoundingClientRect(); return r.width * r.height })()"
+  const stageFootprint = "(() => { const r = document.querySelector('.pb-stage').getBoundingClientRect(); return { height: r.height, bottom: r.bottom } })()"
   const expandedFootprint = await page.evaluate(controlsFootprint)
+  const expandedStage = await page.evaluate(stageFootprint)
+  const portraitFlow = await page.evaluate("document.querySelector('.pb-root').classList.contains('portrait-flow')")
   const sessionBeforeCollapse = await page.evaluate('JSON.stringify({ time: window.__pbPane.store.time, speed: window.__pbPane.store.speed, cam: window.__pbPane.store.cam, playing: window.__pbPane.store.playing })')
   for (const collapsed of [true, false]) {
     await page.evaluate(`document.querySelector(${JSON.stringify(toolbarSelector)}).scrollIntoView({ block: 'center' })`)
@@ -134,6 +168,24 @@ export async function runRosterGeometryScenario(env, scenario) {
       `toolbar must shrink and restore its footprint: expanded=${expandedFootprint}, actual=${footprint}`)
     check(failures, await page.evaluate("getComputedStyle(document.querySelector('.controls-content')).display === 'none'") === collapsed,
       'collapsed content must leave layout and keyboard navigation')
+    if (collapsed && !portraitFlow) {
+      const collapsedStage = await page.evaluate(stageFootprint)
+      check(failures, collapsedStage.height >= expandedStage.height + 20,
+        'collapsed toolbar must hand its row back to the 3D stage (' + expandedStage.height + ' -> ' + collapsedStage.height + ')')
+      const rootBottom = await page.evaluate("document.querySelector('.pb-root').getBoundingClientRect().bottom")
+      // 原生全屏时 OnboardingHost 会 Teleport 到场景根，零高度锚点仍占一个 flex gap 槽（6–8px）；
+      // 允许一个 gap token，仍能抓住工具栏行没有退出布局造成的上百像素空档。
+      check(failures, Math.abs(collapsedStage.bottom - rootBottom) <= 8,
+        'collapsed 3D stage must reach the workspace bottom: stage=' + collapsedStage.bottom + ' root=' + rootBottom)
+      const dock = await page.evaluate(`(() => {
+        const root = document.querySelector('.pb-root').getBoundingClientRect()
+        const controls = document.querySelector('.controls').getBoundingClientRect()
+        return { rootRight: root.right, rootBottom: root.bottom, right: controls.right, bottom: controls.bottom }
+      })()`)
+      check(failures, dock.right <= dock.rootRight && dock.right >= dock.rootRight - 60 &&
+        dock.bottom <= dock.rootBottom && dock.bottom >= dock.rootBottom - 60,
+        'collapsed 3D drawer must dock at the bottom-right corner: ' + JSON.stringify(dock))
+    }
     check(failures, await page.evaluate('window.__sceneMarker === window.__pbPane.sceneApi'), 'toolbar disclosure rebuilt the scene')
     check(failures, await page.evaluate('JSON.stringify({ time: window.__pbPane.store.time, speed: window.__pbPane.store.speed, cam: window.__pbPane.store.cam, playing: window.__pbPane.store.playing })') === sessionBeforeCollapse,
       'toolbar disclosure changed playback or camera state')
@@ -201,8 +253,18 @@ export async function runRosterGeometryScenario(env, scenario) {
       })()`)
       check(failures, !!fsButton, `${scenario.name} distance slider: fullscreen entry missing`)
       if (fsButton) {
+        // 先确认按钮真的可点（被吸顶外壳/动画遮挡时先等布局稳定），再点击；
+        // 无头 Chrome 在负载下进入全屏可能超过 5s，这里只验证“能进入全屏”，不验证过渡耗时。
+        await page.waitFor(() => {
+          const el = document.querySelector('[data-test="pb-fullscreen"]')
+          if (!el) return false
+          const r = el.getBoundingClientRect()
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+          return r.width > 0 && r.height > 0 && !!hit && (hit === el || el.contains(hit))
+        }, { timeout: 3000, label: 'distance fullscreen entry hit-testable' })
+        await delay(150)
         await page.tap({ ...fsButton, touch: scenario.touch })
-        await page.waitFor(() => !!document.fullscreenElement, { timeout: 5000, label: 'distance fullscreen on' })
+        await page.waitFor(() => !!document.fullscreenElement, { timeout: 10000, label: 'distance fullscreen on' })
         await waitForStableLayout(page)
         await checkDistance(' fullscreen')
 

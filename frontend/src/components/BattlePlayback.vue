@@ -202,7 +202,7 @@ defineExpose({
         @close="closeSidebar"
       />
 
-      <PlaybackMobileOverlay v-if="!uiHidden" ref="mobileOverlay" :paused="!playing" :fullscreen="isFullscreen">
+      <PlaybackMobileOverlay v-if="!uiHidden" ref="mobileOverlay" :class="{ 'pb-overlay-collapsed': controlsCollapsed }" :paused="!playing" :fullscreen="isFullscreen">
         <div ref="transportEl" class="pb-transport-slot" data-test="pb-transport-slot">
         <div v-show="!compactAnnotation" class="pb-transport-row">
         <Transition name="pb-transport-slide"

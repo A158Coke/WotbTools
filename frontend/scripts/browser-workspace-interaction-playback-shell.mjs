@@ -10,6 +10,7 @@ export const PLAYBACK_COLLAPSE_SCENARIOS = [
   { name: 'pb-collapse-1280x900-fullscreen', width: 1280, height: 900, touch: false, duration: 60, fullscreen: true },
   { name: 'pb-collapse-390x844-portrait-coarse', width: 390, height: 844, touch: true, duration: 60 },
   { name: 'pb-collapse-1280x900-desktop', width: 1280, height: 900, touch: false, duration: 60 },
+  { name: 'pb-collapse-1280x900-winter-desktop', width: 1280, height: 900, touch: false, duration: 60, profile: 'winter' },
 ]
 
 export function playbackCollapseProbe() {
@@ -52,6 +53,7 @@ export function playbackCollapseProbe() {
     selectedRows: document.querySelectorAll('[data-test="pb-roster-row"][aria-pressed="true"]').length,
     transportContentHidden: transportContent ? getComputedStyle(transportContent).display === 'none' : null,
     contentHeight: transportContent?.getBoundingClientRect().height,
+    availH: parseFloat(getComputedStyle(root).getPropertyValue('--pb-square-avail-h')) || 0,
     contentTop: transportContent?.getBoundingClientRect().top,
     contentInlineHeight: transportContent?.style.height,
     toggleRect: rect(toggle),
@@ -102,6 +104,44 @@ export async function runPlaybackCollapseScenario(env, scenario) {
   check(failures, base.found, 'fixture must mount the production BattlePlayback')
   check(failures, base.pageScrollWidth <= base.viewportWidth + 1,
     'page-level horizontal overflow at default state: ' + base.pageScrollWidth + ' > ' + base.viewportWidth)
+
+  if (scenario.profile === 'winter') {
+    const contrast = await page.evaluate(`(() => {
+      const parse = (value) => (value.match(/[\\d.]+/g) || []).slice(0, 4).map(Number)
+      const luminance = (rgb) => {
+        const channels = rgb.slice(0, 3).map((channel) => {
+          const value = channel / 255
+          return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4)
+        })
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+      }
+      const root = document.querySelector('[data-test="battle-playback"]')
+      const time = document.querySelector('[data-test="pb-time"]')
+      const background = getComputedStyle(root).backgroundColor
+      const foreground = getComputedStyle(time).color
+      const bg = parse(background)
+      const fg = parse(foreground)
+      const light = Math.max(luminance(bg), luminance(fg))
+      const dark = Math.min(luminance(bg), luminance(fg))
+      return {
+        background,
+        foreground,
+        alpha: bg.length > 3 ? bg[3] : 1,
+        ratio: (light + 0.05) / (dark + 0.05),
+        timeVisible: !!time && time.getBoundingClientRect().width > 0,
+        sceneSurface: root.hasAttribute('data-scene-surface'),
+      }
+    })()`)
+    console.log('[winter-contrast]', JSON.stringify(contrast))
+    check(failures, contrast.sceneSurface, 'winter playback root must keep data-scene-surface for scene token overrides')
+    check(failures, contrast.alpha === 1, 'winter playback root must paint an opaque scene background, got ' + contrast.background)
+    // 窄视口按设计隐藏 transport 时钟、只留 HUD 时钟；那里的文字对比度由 HUD 场景断言覆盖。
+    if (scenario.width >= 768) {
+      check(failures, contrast.timeVisible, 'winter collapse fixture must expose the transport clock')
+      check(failures, contrast.ratio >= 4.5,
+        'winter transport clock contrast must be >= 4.5:1 (fg=' + contrast.foreground + ' bg=' + contrast.background + ' ratio=' + contrast.ratio.toFixed(2) + ')')
+    }
+  }
 
   if (base.phoneLandscape) {
     check(failures, base.lanes === false, 'phone landscape must collapse the roster overlay by default (map first)')
@@ -186,6 +226,17 @@ export async function runPlaybackCollapseScenario(env, scenario) {
   check(failures, frames.every(frame => frame.inert), 'collapsing content must immediately reject focus and input')
   check(failures, frames.every(frame => Math.abs(frame.right - beforeCollapse.toggleRect.right) <= 1), 'toggle must not jump horizontally during collapse')
   check(failures, Math.abs(collapsed.toggleRect.right - collapsed.transportRect.right) <= 1, 'restore entry must stay at the right edge of its slot')
+  if (!portrait) {
+    check(failures, collapsed.stageRect.height >= beforeCollapse.stageRect.height + 20,
+      'collapsed drawer must hand its row back to the map stage (' + beforeCollapse.stageRect.height + ' -> ' + collapsed.stageRect.height + ')')
+    const reclaimed = collapsed.availH - beforeCollapse.availH
+    check(failures, reclaimed >= (beforeCollapse.contentHeight || 0) - 2,
+      'collapsed drawer must return its whole height to the 2D square budget (' + beforeCollapse.availH + ' -> ' + collapsed.availH + '; content=' + beforeCollapse.contentHeight + ')')
+  } else {
+    const reclaimed = collapsed.availH - beforeCollapse.availH
+    check(failures, reclaimed <= Math.max(0, (beforeCollapse.contentHeight || 0) - 20),
+      'portrait collapse must keep its in-flow restore handle in the 2D square budget (' + beforeCollapse.availH + ' -> ' + collapsed.availH + '; content=' + beforeCollapse.contentHeight + ')')
+  }
   const intermediate = frames.some(frame => frame.height > 0 && frame.height < beforeCollapse.contentHeight - 0.5)
   check(failures, scenario.reduced ? !intermediate : intermediate, 'height interpolation must follow reduced-motion preference')
   check(failures, collapsed.transportToggle.expanded === 'false' && collapsed.transportToggle.hitSelf === true,
@@ -407,20 +458,11 @@ export async function runPlaybackShellNavScenario(env, scenario) {
   const collapsed = await page.probe(playbackShellNavProbe)
   check(failures, collapsed.controls.play.every(r => !r.visible), 'collapsing must hide the primary transport controls')
   check(failures, collapsed.controls.toggle.some(r => r.visible && r.hitSelf), 'the collapsed restore entry must stay reachable')
-  check(failures, collapsed.navCount === 1 && collapsed.navFallbackVisible && collapsed.controls.nav.some(r => r.hitSelf),
-    `collapsed state must return navigation ownership to AppShell (count=${collapsed.navCount} fallback=${collapsed.navFallbackVisible})`)
+  check(failures, collapsed.navCount === 0 && !collapsed.navFallbackVisible,
+    `collapsed state must not expose any navigation entry, including the shell fallback (count=${collapsed.navCount} fallback=${collapsed.navFallbackVisible})`)
   check(failures, collapsed.clock === clockBefore, 'collapsing must not move the clock')
   check(failures, collapsed.map.width >= expanded.map.width - 1,
     `collapsing must not shrink the map square (expanded=${expanded.map.width} collapsed=${collapsed.map.width})`)
-
-  const fallbackClick = await hit('.immersive-nav')
-  check(failures, fallbackClick?.testId === 'nav-menu', `fallback nav tap missed: ${JSON.stringify(fallbackClick)}`)
-  await page.waitFor(() => !!document.querySelector('[data-testid="nav-drawer"]'), { timeout: 5000, label: 'nav drawer open from fallback' })
-  check(failures, (await page.probe(playbackShellNavProbe)).navCount === 1, 'exactly one nav entry while the fallback opens the drawer')
-  await page.client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, page.sessionId)
-  await page.client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, page.sessionId)
-  await page.waitFor(() => !document.querySelector('[data-testid="nav-drawer"]'), { timeout: 5000, label: 'fallback drawer unmount after Escape' })
-  check(failures, await page.evaluate(`!document.querySelector('[data-testid="nav-drawer"]')`), 'Escape must close the drawer opened from the fallback')
 
   await hit('[data-test="pb-transport-toggle"]')
   await alignWorkspace()
