@@ -407,15 +407,15 @@ class ApkUpdaterTest {
     }
 
     @Test fun systemReasonsAreBoundedAndOnlyReadForFailedOrPausedStates() {
-        assertEquals("waitingNetwork", ApkUpdater.reason(DownloadManager.STATUS_PAUSED, DownloadManager.PAUSED_WAITING_FOR_NETWORK))
-        assertEquals("waitingRetry", ApkUpdater.reason(DownloadManager.STATUS_PAUSED, DownloadManager.PAUSED_WAITING_TO_RETRY))
-        assertEquals("waitingWifi", ApkUpdater.reason(DownloadManager.STATUS_PAUSED, DownloadManager.PAUSED_QUEUED_FOR_WIFI))
-        assertEquals("pausedUnknown", ApkUpdater.reason(DownloadManager.STATUS_PAUSED, -1))
-        assertEquals("insufficientStorage", ApkUpdater.reason(DownloadManager.STATUS_FAILED, DownloadManager.ERROR_INSUFFICIENT_SPACE))
-        assertEquals("storageUnavailable", ApkUpdater.reason(DownloadManager.STATUS_FAILED, DownloadManager.ERROR_DEVICE_NOT_FOUND))
-        assertEquals("cannotResume", ApkUpdater.reason(DownloadManager.STATUS_FAILED, DownloadManager.ERROR_CANNOT_RESUME))
-        assertEquals("http", ApkUpdater.reason(DownloadManager.STATUS_FAILED, 503))
-        assertEquals("unknown", ApkUpdater.reason(DownloadManager.STATUS_FAILED, -999))
-        assertNull(ApkUpdater.reason(DownloadManager.STATUS_RUNNING, DownloadManager.ERROR_INSUFFICIENT_SPACE))
+        assertEquals("waitingNetwork", downloadFailureReason(DownloadManager.STATUS_PAUSED, DownloadManager.PAUSED_WAITING_FOR_NETWORK))
+        assertEquals("waitingRetry", downloadFailureReason(DownloadManager.STATUS_PAUSED, DownloadManager.PAUSED_WAITING_TO_RETRY))
+        assertEquals("waitingWifi", downloadFailureReason(DownloadManager.STATUS_PAUSED, DownloadManager.PAUSED_QUEUED_FOR_WIFI))
+        assertEquals("pausedUnknown", downloadFailureReason(DownloadManager.STATUS_PAUSED, -1))
+        assertEquals("insufficientStorage", downloadFailureReason(DownloadManager.STATUS_FAILED, DownloadManager.ERROR_INSUFFICIENT_SPACE))
+        assertEquals("storageUnavailable", downloadFailureReason(DownloadManager.STATUS_FAILED, DownloadManager.ERROR_DEVICE_NOT_FOUND))
+        assertEquals("cannotResume", downloadFailureReason(DownloadManager.STATUS_FAILED, DownloadManager.ERROR_CANNOT_RESUME))
+        assertEquals("http", downloadFailureReason(DownloadManager.STATUS_FAILED, 503))
+        assertEquals("unknown", downloadFailureReason(DownloadManager.STATUS_FAILED, -999))
+        assertNull(downloadFailureReason(DownloadManager.STATUS_RUNNING, DownloadManager.ERROR_INSUFFICIENT_SPACE))
     }
 }

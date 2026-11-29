@@ -173,7 +173,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
             DownloadManager.STATUS_SUCCESSFUL -> "verifying"
             else -> "downloadFailed"
         }
-        return Report(restored, state, row.downloaded, row.total, reason(row.status, row.reason))
+        return Report(restored, state, row.downloaded, row.total, downloadFailureReason(row.status, row.reason))
     }
 
     private fun rows(task: Task): List<Row> = try {
@@ -396,7 +396,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
         if (requireRestartablePaused) {
             val current = candidates.firstOrNull { it.id == task.downloadId } ?: return false
             if (current.status != DownloadManager.STATUS_PAUSED ||
-                !restartablePausedDownload("paused", reason(current.status, current.reason))) return false
+                !restartablePausedDownload("paused", downloadFailureReason(current.status, current.reason))) return false
         }
         val ids = candidates.filter { matches(task, it) || (it.id == task.downloadId && it.localUri == null) }.map { it.id }
         if (ids.isNotEmpty() && downloads.remove(*ids.toLongArray()) != ids.size) throw Failure("taskMissing")
@@ -479,24 +479,5 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
         internal const val MAX_DELTA_RATIO_DENOMINATOR = 10
         internal const val TASK_KEY = "downloadTask"
         private val SHA256 = Regex("^[0-9a-fA-F]{64}$")
-        internal fun reason(status: Int, code: Int): String? = when (status) {
-            DownloadManager.STATUS_PAUSED -> when (code) {
-                DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "waitingNetwork"
-                DownloadManager.PAUSED_WAITING_TO_RETRY -> "waitingRetry"
-                DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "waitingWifi"
-                else -> "pausedUnknown"
-            }
-            DownloadManager.STATUS_FAILED -> when (code) {
-                DownloadManager.ERROR_INSUFFICIENT_SPACE -> "insufficientStorage"
-                DownloadManager.ERROR_DEVICE_NOT_FOUND -> "storageUnavailable"
-                DownloadManager.ERROR_FILE_ERROR, DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "fileIo"
-                DownloadManager.ERROR_CANNOT_RESUME -> "cannotResume"
-                DownloadManager.ERROR_HTTP_DATA_ERROR -> "network"
-                DownloadManager.ERROR_UNHANDLED_HTTP_CODE, DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "http"
-                in 400..599 -> "http"
-                else -> "unknown"
-            }
-            else -> null
-        }
     }
 }
