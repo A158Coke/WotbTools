@@ -84,7 +84,9 @@ function setupShotDebug(extraRefresh: ((on: boolean) => void) | null): void {
             window.__debugSetVisible = function(on: boolean) {
                 window.__debugOn = on;
                 if (window.__worldAnno) window.__worldAnno.visible = on;
-                if (window.__moveAnno) window.__moveAnno.visible = on;
+                if (window.__worldSegGroup) window.__worldSegGroup.visible = on;
+                // 红色弹着点是 __worldAnno 的子对象：父组可见不会显示自身 visible=false 的子对象，需单独同步
+                if (window.__worldImpactMk) window.__worldImpactMk.visible = on;
                 if (window.__shooterMuzzleMk) window.__shooterMuzzleMk.visible = on;
                 if (window.__shooterMuzzleLine) window.__shooterMuzzleLine.visible = on;
                 if (extraRefresh) extraRefresh(on);
