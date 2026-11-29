@@ -93,18 +93,101 @@ class AgentDiffsReadyTest(unittest.TestCase):
             "/v/11.22.0/version.json": (200, {"release": to_release}),
         }
 
-    def test_live_release_probes_version_catalog_and_request_time_summary(self) -> None:
-        old = {"id": "old", "status": "active", "release": "old-r1", "manifest_sha256": "a" * 64}
-        new = {"id": "new", "status": "active", "release": "new-r1", "manifest_sha256": "b" * 64}
+    def live_routes(
+        self,
+        datasets: list[dict] | None = None,
+        stamps: dict[str, tuple[int, dict]] | None = None,
+    ) -> tuple[dict[str, tuple[int, dict]], str]:
+        old = {"id": "old", "label": "old", "content_digest": "sha256:old", "status": "active",
+               "release": "old-r1", "manifest_sha256": "a" * 64}
+        new = {"id": "new", "label": "new", "content_digest": "sha256:new", "status": "active",
+               "release": "new-r1", "manifest_sha256": "b" * 64}
         route = "/compare/v1/old/old-r1/new/new-r1/summary.json"
-        routes = {"/versions.json": (200, {"schema": 1, "default": "new", "datasets": [new, old]})}
+        routes = {"/versions.json": (200, {"schema": 1, "default": "new", "datasets": datasets or [new, old]})}
         routes[route] = (200, {"schema": 1, "counts": {}, "pair": {
             side: {"dataset": stamp["id"], "release": stamp["release"], "manifestSha256": stamp["manifest_sha256"]}
             for side, stamp in (("from", old), ("to", new))
         }})
+        routes["/v/old/version.json"] = (200, {
+            "dataset_id": "old", "release": "old-r1", "manifest_sha256": "a" * 64,
+        })
+        routes["/v/new/version.json"] = (200, {
+            "dataset_id": "new", "release": "new-r1", "manifest_sha256": "b" * 64,
+        })
+        routes.update(stamps or {})
+        return routes, route
+
+    def test_live_release_probes_version_catalog_and_request_time_summary(self) -> None:
+        routes, route = self.live_routes()
         self.assertEqual(self.check(routes, "5.9.0").returncode, 0)
         routes[route][1]["pair"]["to"]["manifestSha256"] = "c" * 64
         self.assertNotEqual(self.check(routes, "5.9.0").returncode, 0)
+
+    def test_live_missing_public_stamp_fails(self) -> None:
+        routes, _ = self.live_routes()
+        del routes["/v/new/version.json"]
+        result = self.check(routes, "5.9.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("HTTP 404", result.stderr)
+
+    def test_live_stale_public_stamp_release_fails(self) -> None:
+        routes, _ = self.live_routes(stamps={"/v/new/version.json": (
+            200, {"dataset_id": "new", "release": "new-r0-stale", "manifest_sha256": "b" * 64},
+        )})
+        result = self.check(routes, "5.9.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("public version stamp", result.stderr)
+
+    def test_live_public_stamp_sha_mismatch_fails(self) -> None:
+        routes, _ = self.live_routes(stamps={"/v/new/version.json": (
+            200, {"dataset_id": "new", "release": "new-r1", "manifest_sha256": "c" * 64},
+        )})
+        result = self.check(routes, "5.9.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("public version stamp", result.stderr)
+
+    def test_live_public_stamp_foreign_dataset_fails(self) -> None:
+        routes, _ = self.live_routes(stamps={"/v/new/version.json": (
+            200, {"dataset_id": "other", "release": "new-r1", "manifest_sha256": "b" * 64},
+        )})
+        result = self.check(routes, "5.9.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("public version stamp", result.stderr)
+
+    def test_live_malformed_catalog_entry_fails(self) -> None:
+        entries = [
+            {"id": "new", "label": "new", "content_digest": "sha256:new", "status": "active",
+             "release": "new-r1", "manifest_sha256": "b" * 64},
+            {"id": "old", "label": "", "content_digest": "sha256:old", "status": "active",
+             "release": "old-r1", "manifest_sha256": "a" * 64},
+        ]
+        routes, _ = self.live_routes(datasets=entries)
+        result = self.check(routes, "5.9.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid dataset identity", result.stderr)
+
+    def test_live_malformed_revoked_entry_fails(self) -> None:
+        entries = [
+            {"id": "new", "label": "new", "content_digest": "sha256:new", "status": "active",
+             "release": "new-r1", "manifest_sha256": "b" * 64},
+            {"id": "old", "label": "old", "status": "revoked"},  # revoked 仍需完整结构
+        ]
+        routes, _ = self.live_routes(datasets=entries)
+        result = self.check(routes, "5.9.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid dataset identity", result.stderr)
+
+    def test_live_unknown_status_entry_fails(self) -> None:
+        entries = [
+            {"id": "new", "label": "new", "content_digest": "sha256:new", "status": "active",
+             "release": "new-r1", "manifest_sha256": "b" * 64},
+            {"id": "old", "label": "old", "content_digest": "sha256:old", "status": "archived",
+             "release": "old-r1", "manifest_sha256": "a" * 64},
+        ]
+        routes, _ = self.live_routes(datasets=entries)
+        result = self.check(routes, "5.9.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid dataset identity", result.stderr)
 
     def test_valid_channel_passes(self) -> None:
         result = self.check(self.routes())
