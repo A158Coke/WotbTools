@@ -374,6 +374,9 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         setupShotDebug(function() {
                             if (window.__updateAnchorMarkers) window.__updateAnchorMarkers();
                         });
+                        // ?debug=1 直开命中回放：与 MISS 路径一致地激活调试标注。
+                        // 仅在显式请求时开启，不在默认路径强制关闭（MISS 判定的命中弹保留其默认弹道标注）。
+                        if (QP.get('debug') === '1') window.__debugSetVisible?.(true);
                         installViewSwitch({ QP, L, tankModel, armorModel, getCamera, getControls,
                             setWorldOverviewMode: (on) => deps.setWorldOverviewMode(on) });
                         installTimeScrubHandler({
