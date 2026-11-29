@@ -199,6 +199,7 @@ export function buildTrajectoryAnnotation(
                     new THREE.MeshBasicMaterial({ color: ANNOTATION_COLORS.impact, transparent: true, opacity: 0.95, depthTest: false, toneMapped: false }));
                 imk.position.copy(iHits[0].point);
                 imk.renderOrder = 998;
+                imk.visible = !!window.__debugOn; // 红色弹着点标记仅调试模式可见
                 window.__worldAnno!.add(imk);
                 window.__worldImpactMk = imk;
                 dbgInfo('dbg-impact', cssHex(ANNOTATION_COLORS.impact), '弹着点',

@@ -84,7 +84,7 @@ function setupShotDebug(extraRefresh: ((on: boolean) => void) | null): void {
             window.__debugSetVisible = function(on: boolean) {
                 window.__debugOn = on;
                 if (window.__worldAnno) window.__worldAnno.visible = on;
-                if (window.__moveAnno) window.__moveAnno.visible = on;
+                if (window.__worldSegGroup) window.__worldSegGroup.visible = on;
                 if (window.__shooterMuzzleMk) window.__shooterMuzzleMk.visible = on;
                 if (window.__shooterMuzzleLine) window.__shooterMuzzleLine.visible = on;
                 if (extraRefresh) extraRefresh(on);

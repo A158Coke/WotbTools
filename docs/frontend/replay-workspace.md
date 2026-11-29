@@ -88,8 +88,9 @@
 - 射击条目与详情突出双方车型及类型符号，昵称作为次要身份信息。车型名优先使用 playback roster，缺失时从已有本地 tankopedia 补全；名字解析不调用远程资产服务。`utils/shotPresentation.js` 是车型呈现与记录结果徽标的共享 owner，不重算伤害或击穿。
 - 命中结果徽标与 3D 射击复现头部共用 `utils/shotResultClass.js`：`game_hit_result=4` 的语义未定，统一显示「结果未定（4）」，不映射跳弹/履带/击穿；`0/255` 显示结果未知；作者 `hit_flags` 位图优先。解析层给出 `quality.target_dead`（开火前受击方已死亡）时，射击按未命中处理并在质量提示中标注「残骸命中」。
 - 3D 射击复现的 hash6 解码盒只取坦克数据里的客户端 `collision_boxes`（Parameters YAML 的部件代理盒，也是服务器量化框）；盒缺失时设置 `__segBoxMissing` 并在统一判定入口阻断（world 初始化、时间轴重判、换弹都覆盖，清除旧结果；普通相机点击不受影响），同时在常显 `#shot-replay-error` 错误条展示原因（不进入 debug details/隐藏面板），**不从 collision.glb 的装甲网格自算 AABB**——网格 AABB 与客户端量化框不是同一份数据。
+- 「查看弹着点 / 世界视图」切换（`installViewSwitch`）：查看弹着点**每次点击都重新吸附**（拖动后再点不再是空操作）——目标取弹着点证据优先级 DecodeShotSegment P1 > 弹着点标注 > 几何射线求交 > 射线投影兜底（保证镜头-目标轴始终沿弹道来向、目标距镜头 15 m，与 `browser-armor-shot-readiness` 门禁口径一致）；世界视图恢复进入弹着点视角前的机位（重复吸附不覆盖该快照）。命中弹默认场景**无任何场景标注**：弹道弦/发射点/速度向量/服务器终点维持 MISS 结果才显示，红色弹着点标记、DecodeShotSegment P1/P2 段校验标记、炮闩/基准点等仅 debug 模式可见，移动方向标注（行进箭头 + tick 路径）已删除。
 - 无主装甲门禁（`require_primary`）命中时 `penetration.js` 返回 `blocked_no_primary`，结果卡同步禁用概率链与满伤回填：保持 BLOCKED/0%，不会重新显示「可能击穿」或满伤；续飞路径同样传递该标记。
-- 射击面板按容器宽度使用 Master–Detail（expanded 常驻详情 / medium 有界双栏 / compact 模态详情）；窄屏详情保留焦点约束与关闭后焦点恢复。命中弹「在装甲查看器里打开」通过既有本地交接通道只保存当前筛选内可检查的命中弹，保留原始索引与时间，随后经注入的 `navigate` 打开装甲页。
+- 射击面板按容器宽度使用 Master–Detail（expanded 常驻详情 / medium 有界双栏 / compact 模态详情）；窄屏详情保留焦点约束与关闭后焦点恢复。expanded / medium 双栏下详情卡 `position: sticky` 吸附在应用顶栏之下（`max-block-size` 封顶 + 内部滚动），列表滚到很深时详情卡保持可见。命中弹「在装甲查看器里打开」通过既有本地交接通道只保存当前筛选内可检查的命中弹，保留原始索引与时间，随后经注入的 `navigate` 打开装甲页。
 - 装甲页逐发导航复用 `scene/agentData.ts` 的 `shotViewerQuery` 和 Router：上一发 / 下一发保持当前命中快照，返回恢复列表。相同页面 query 更新时先销毁旧场景再重建 DOM 契约；迟到的 snapshot、模型加载、计时器和状态回调不能覆盖下一发。页面顶部展示双方车型、记录时间、结果和伤害；模拟参数与记录结果明确分开，技术证据默认折叠。
 - AI/Playback 详细接口与回放管线以以下文档为准，不在本索引重复维护：
   - [`docs/architecture/ai-review.md`](../architecture/ai-review.md)
