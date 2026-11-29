@@ -42,18 +42,20 @@ class ApkUpdaterTest {
         }
     }
 
-    /** 第一次 query 看到 paused，第二次 query（cleanup 前）切换到指定状态。 */
+    /** 第 flipAt 次 query 起返回指定状态；用于让状态在真正 cleanup 前才变化。 */
     @Implements(DownloadManager::class)
     class PausedRestartRaceShadow : InitialDestinationShadow() {
         private var armed = false
         private var armedId = -1L
         private var queryCalls = 0
+        private var flipAt = 2
         private var nextStatus = DownloadManager.STATUS_PAUSED
         private var nextReason = DownloadManager.PAUSED_WAITING_TO_RETRY
 
-        fun armNext(downloadId: Long, status: Int, reason: Int) {
+        fun armNext(downloadId: Long, status: Int, reason: Int, flipAt: Int = 2) {
             Shadow.extract<ShadowDownloadManager.ShadowRequest>(getRequest(downloadId)).status = DownloadManager.STATUS_PAUSED
             armedId = downloadId
+            this.flipAt = flipAt
             nextStatus = status
             nextReason = reason
             queryCalls = 0
@@ -68,7 +70,7 @@ class ApkUpdaterTest {
             return object : CursorWrapper(cursor) {
                 override fun getInt(columnIndex: Int): Int {
                     val rowId = super.getLong(super.getColumnIndexOrThrow(DownloadManager.COLUMN_ID))
-                    if (call < 2 || rowId != armedId) return super.getInt(columnIndex)
+                    if (call < flipAt || rowId != armedId) return super.getInt(columnIndex)
                     val statusIndex = super.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
                     val reasonIndex = super.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)
                     return when (columnIndex) {
@@ -254,7 +256,7 @@ class ApkUpdaterTest {
         val task = updater.begin(manifest())
         val file = source(task).apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val race = Shadow.extract<PausedRestartRaceShadow>(context.getSystemService(Context.DOWNLOAD_SERVICE))
-        race.armNext(task.downloadId!!, status, reason)
+        race.armNext(task.downloadId!!, status, reason, flipAt = 3)
         val preserved = updater.begin(manifest(), retry = true)
         assertEquals(task.token, preserved.token)
         assertEquals(task.downloadId, preserved.downloadId)
@@ -279,7 +281,8 @@ class ApkUpdaterTest {
         val task = updater.begin(manifest())
         val file = source(task).apply { writeBytes(byteArrayOf(4, 5, 6)) }
         val race = Shadow.extract<PausedRestartRaceShadow>(context.getSystemService(Context.DOWNLOAD_SERVICE))
-        race.armNext(task.downloadId!!, DownloadManager.STATUS_PAUSED, DownloadManager.PAUSED_WAITING_TO_RETRY)
+        race.armNext(task.downloadId!!, DownloadManager.STATUS_PAUSED,
+            DownloadManager.PAUSED_WAITING_TO_RETRY, flipAt = 3)
         val replacement = updater.begin(manifest(), retry = true)
         assertNotEquals(task.token, replacement.token)
         assertNotEquals(task.downloadId, replacement.downloadId)

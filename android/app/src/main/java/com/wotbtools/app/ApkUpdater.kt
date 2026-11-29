@@ -79,12 +79,13 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
     fun begin(manifest: VersionManifest, retry: Boolean = false): Task {
         val existing = loadTask()
         var forceFullRetry = false
+        var restartPaused = false
         if (existing != null) {
             val same = existing.versionCode == manifest.latestVersionCode &&
                 existing.sha256.equals(manifest.sha256, true) && existing.apkUrl == manifest.apkUrl
             if (same) {
                 val report = query(existing)
-                val restartPaused = retry && restartablePausedDownload(report.state, report.reason)
+                restartPaused = retry && restartablePausedDownload(report.state, report.reason)
                 if (report.state != "downloadFailed" && !restartPaused) return report.task
                 if (restartPaused && !stillRestartablePaused(existing)) return report.task
                 if (!retry) {
@@ -97,7 +98,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
                 throw Failure("taskMissing")
             }
             forceFullRetry = same && existing.fallback
-            cleanup(existing)
+            if (!cleanup(existing, restartPaused)) return loadTask() ?: existing
         }
         val full = Task(UUID.randomUUID().toString(), manifest.latestVersionCode,
             manifest.latestVersionName, manifest.sha256, manifest.apkUrl)
@@ -377,22 +378,32 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
     } catch (_: Exception) { false }
 
     /** 只清本 token 精确 destination；未确定 destination 的 orphan 不猜测归属。 */
-    fun cleanup(task: Task) {
-        cleanupOwnedFiles(task)
+    fun cleanup(task: Task) { cleanup(task, false) }
+
+    /** 返回 false 表示删除前发现任务已不在可重试暂停态，调用方应保留任务并重新 reconcile。 */
+    private fun cleanup(task: Task, requireRestartablePaused: Boolean): Boolean {
+        if (!cleanupOwnedFiles(task, requireRestartablePaused)) return false
         if (loadTask()?.token == task.token && !preferences.edit().remove(TASK_KEY).commit()) throw Failure("fileIo")
+        return true
     }
 
-    private fun cleanupOwnedFiles(task: Task) {
+    private fun cleanupOwnedFiles(task: Task, requireRestartablePaused: Boolean = false): Boolean {
         validate(task)
         val candidates = rows(task)
         if (candidates.any { it.localUri == null && it.id != task.downloadId }) throw Failure("taskMissing")
         if (candidates.any { it.id == task.downloadId && it.localUri != null && !matches(task, it) })
             throw Failure("taskMissing")
+        if (requireRestartablePaused) {
+            val current = candidates.firstOrNull { it.id == task.downloadId } ?: return false
+            if (current.status != DownloadManager.STATUS_PAUSED ||
+                !restartablePausedDownload("paused", reason(current.status, current.reason))) return false
+        }
         val ids = candidates.filter { matches(task, it) || (it.id == task.downloadId && it.localUri == null) }.map { it.id }
         if (ids.isNotEmpty() && downloads.remove(*ids.toLongArray()) != ids.size) throw Failure("taskMissing")
         for (file in listOf(externalFile(task), privateFile(task), privateTemp(task), privatePatch(task))) {
             if (file.exists() && !file.delete()) throw Failure("fileIo")
         }
+        return true
     }
 
     private fun invalidate(task: Task) {

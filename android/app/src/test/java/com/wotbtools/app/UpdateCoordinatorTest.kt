@@ -355,11 +355,11 @@ class UpdateCoordinatorTest {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val downloads: ShadowDownloadManager = Shadow.extract(manager)
         val race = Shadow.extract<ApkUpdaterTest.PausedRestartRaceShadow>(manager)
-        race.armNext(task.downloadId!!, DownloadManager.STATUS_RUNNING, 0)
+        race.armNext(task.downloadId!!, DownloadManager.STATUS_RUNNING, 0, flipAt = 3)
         coordinator.reconcile()
         finish(state, io)
         assertTrue(coordinator.status.download.canRestartDownload())
-        race.armNext(task.downloadId!!, DownloadManager.STATUS_RUNNING, 0)
+        race.armNext(task.downloadId!!, DownloadManager.STATUS_RUNNING, 0, flipAt = 3)
         var accepted = false
         coordinator.beginDownload(3028000) { accepted = it }
         finish(state, io)
