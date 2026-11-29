@@ -53,6 +53,7 @@ export function playbackCollapseProbe() {
     selectedRows: document.querySelectorAll('[data-test="pb-roster-row"][aria-pressed="true"]').length,
     transportContentHidden: transportContent ? getComputedStyle(transportContent).display === 'none' : null,
     contentHeight: transportContent?.getBoundingClientRect().height,
+    availH: parseFloat(getComputedStyle(root).getPropertyValue('--pb-square-avail-h')) || 0,
     contentTop: transportContent?.getBoundingClientRect().top,
     contentInlineHeight: transportContent?.style.height,
     toggleRect: rect(toggle),
@@ -228,6 +229,13 @@ export async function runPlaybackCollapseScenario(env, scenario) {
   if (!portrait) {
     check(failures, collapsed.stageRect.height >= beforeCollapse.stageRect.height + 20,
       'collapsed drawer must hand its row back to the map stage (' + beforeCollapse.stageRect.height + ' -> ' + collapsed.stageRect.height + ')')
+    const reclaimed = collapsed.availH - beforeCollapse.availH
+    check(failures, reclaimed >= (beforeCollapse.contentHeight || 0) - 2,
+      'collapsed drawer must return its whole height to the 2D square budget (' + beforeCollapse.availH + ' -> ' + collapsed.availH + '; content=' + beforeCollapse.contentHeight + ')')
+  } else {
+    const reclaimed = collapsed.availH - beforeCollapse.availH
+    check(failures, reclaimed <= Math.max(0, (beforeCollapse.contentHeight || 0) - 20),
+      'portrait collapse must keep its in-flow restore handle in the 2D square budget (' + beforeCollapse.availH + ' -> ' + collapsed.availH + '; content=' + beforeCollapse.contentHeight + ')')
   }
   const intermediate = frames.some(frame => frame.height > 0 && frame.height < beforeCollapse.contentHeight - 0.5)
   check(failures, scenario.reduced ? !intermediate : intermediate, 'height interpolation must follow reduced-motion preference')
