@@ -84,7 +84,8 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
                 existing.sha256.equals(manifest.sha256, true) && existing.apkUrl == manifest.apkUrl
             if (same) {
                 val report = query(existing)
-                if (report.state != "downloadFailed") return report.task
+                val restartPaused = retry && restartablePausedDownload(report.state, report.reason)
+                if (report.state != "downloadFailed" && !restartPaused) return report.task
                 if (!retry) {
                     // 崩溃发生在 intent 保存后、enqueue 前：排除所有尚未确定 destination 的候选后才可续入队。
                     if (existing.downloadId == null && rows(existing).none { it.localUri == null || matches(existing, it) } &&

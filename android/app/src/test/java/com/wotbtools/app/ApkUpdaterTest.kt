@@ -198,6 +198,28 @@ class ApkUpdaterTest {
         assertEquals(1, shadow.requestCount)
     }
 
+    @Test fun retryReplacesPausedTaskThatTheSystemWillNotResume() {
+        val task = updater.begin(manifest())
+        request(task).status = DownloadManager.STATUS_PAUSED
+        source(task).writeBytes(byteArrayOf(1, 2, 3))
+        val retry = updater.begin(manifest(), retry = true)
+        assertNotEquals(task.token, retry.token)
+        assertNotEquals(task.downloadId, retry.downloadId)
+        assertFalse(source(task).exists())
+        assertEquals(retry, updater.loadTask())
+        assertEquals(1, shadow.requestCount)
+    }
+
+    @Test fun retryDoesNotDiscardATaskThatIsStillMakingProgress() {
+        val task = updater.begin(manifest())
+        request(task).status = DownloadManager.STATUS_PENDING
+        source(task).writeBytes(byteArrayOf(1, 2, 3))
+        val untouched = updater.begin(manifest(), retry = true)
+        assertEquals(task, untouched)
+        assertTrue(source(task).exists())
+        assertEquals(1, shadow.requestCount)
+    }
+
     @Test fun renamedPersistedRowCannotBeAbandonedByCleanupOrRetry() {
         val task = updater.begin(manifest())
         request(task).status = DownloadManager.STATUS_RUNNING

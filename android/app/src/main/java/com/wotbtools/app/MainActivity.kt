@@ -132,6 +132,7 @@ class MainActivity : Activity() {
     internal lateinit var versionProgress: ProgressBar
     internal lateinit var versionStatus: TextView
     internal lateinit var versionBytes: TextView
+    internal lateinit var versionRestartHint: TextView
     internal lateinit var updateCoordinator: UpdateCoordinator
     internal var updateForeground = false
     internal var legacyInstallVersionCode: Int? = null
@@ -204,6 +205,7 @@ class MainActivity : Activity() {
         versionProgress = findViewById(R.id.versionProgress)
         versionStatus = findViewById(R.id.versionStatus)
         versionBytes = findViewById(R.id.versionBytes)
+        versionRestartHint = findViewById(R.id.versionRestartHint)
 
         apkUpdater = ApkUpdater(applicationContext)
         updateCoordinator = UpdateCoordinator.get(applicationContext)

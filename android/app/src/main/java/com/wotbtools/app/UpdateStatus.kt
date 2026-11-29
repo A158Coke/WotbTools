@@ -2,6 +2,10 @@ package com.wotbtools.app
 
 import org.json.JSONObject
 
+/** 系统可以无限期暂停下载；仅这些原因允许显式放弃旧任务并重新入队。 */
+internal fun restartablePausedDownload(state: String, failureReason: String?): Boolean =
+    state == "paused" && failureReason in setOf("waitingRetry", "pausedUnknown")
+
 internal data class UpdateDownloadSnapshot(
     val taskToken: String? = null,
     val versionName: String? = null,
@@ -13,6 +17,8 @@ internal data class UpdateDownloadSnapshot(
     val failureReason: String? = null,
     val packageType: String? = null,
 ) {
+    fun canRestartDownload(): Boolean = restartablePausedDownload(state, failureReason)
+
     fun toJson(): JSONObject = JSONObject()
         .put("taskToken", taskToken ?: JSONObject.NULL)
         .put("versionName", versionName ?: JSONObject.NULL)

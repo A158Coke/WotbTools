@@ -312,6 +312,35 @@ class UpdateCoordinatorTest {
         assertEquals("paused", coordinator.snapshot().getJSONObject("download").getString("state"))
     }
 
+    @Test fun pausedDownloadCanBeRestartedFromTheNativeEntryPoint() {
+        val state = QueueExecutor()
+        val io = QueueExecutor()
+        val coordinator = UpdateCoordinator(context, 3027002, "3.27.2", { StartupGate.Result.Ok(manifest()) }, state, io)
+        coordinator.refresh(true)
+        finish(state, io)
+        coordinator.beginDownload(3028000) { assertTrue(it) }
+        finish(state, io)
+        val updater = ApkUpdater(context)
+        val stalled = updater.loadTask()!!
+        val downloads: ShadowDownloadManager = Shadow.extract(context.getSystemService(Context.DOWNLOAD_SERVICE))
+        Shadow.extract<ShadowDownloadManager.ShadowRequest>(downloads.getRequest(stalled.downloadId!!)).status = DownloadManager.STATUS_PAUSED
+        coordinator.reconcile()
+        finish(state, io)
+        assertEquals("paused", coordinator.status.download.state)
+        assertTrue(coordinator.status.download.canRestartDownload())
+        var accepted = false
+        coordinator.beginDownload(3028000) { accepted = it }
+        finish(state, io)
+        val started = updater.loadTask()!!
+        Shadow.extract<ShadowDownloadManager.ShadowRequest>(downloads.getRequest(started.downloadId!!)).status =
+            DownloadManager.STATUS_PENDING
+        finish(state, io)
+        assertTrue(accepted)
+        assertNotEquals(stalled.token, started.token)
+        assertEquals(1, downloads.requestCount)
+        assertEquals("queued", coordinator.status.download.state)
+    }
+
     @Test fun completedTaskIsPinnedReverifiedAndTamperingNeverProducesInstallFile() {
         val bytes = "independent controlled APK bytes".toByteArray()
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
