@@ -334,6 +334,7 @@ class UpdateCoordinatorTest {
         val started = updater.loadTask()!!
         Shadow.extract<ShadowDownloadManager.ShadowRequest>(downloads.getRequest(started.downloadId!!)).status =
             DownloadManager.STATUS_PENDING
+        coordinator.reconcile()
         finish(state, io)
         assertTrue(accepted)
         assertNotEquals(stalled.token, started.token)
