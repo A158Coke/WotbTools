@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { effectScope } from 'vue'
+import { createApp, effectScope, h } from 'vue'
 import { PLAYBACK_MOBILE_QUERY } from '../shared/breakpoints.js'
+import { createShellChrome } from '../app/shellChrome.js'
+import { SHELL_CHROME_KEY } from '../shared/shellChrome.js'
+import { usePlaybackFullscreen } from './usePlaybackFullscreen.ts'
 import { PLAYBACK_PHONE_QUERY, usePlaybackPhoneForm } from './usePlaybackPhoneForm.ts'
 import { flush, mountFullscreen, stubBrowserApis, stubMatchMedia } from '../test/usePlaybackFullscreenTestHelpers.js'
 afterEach(() => {
@@ -249,6 +252,39 @@ describe('usePlaybackFullscreen：手机一键全屏 + 横屏锁', () => {
     expect(calls.unlock).toBe(0)
     stop()
     expect(calls.unlock).toBe(1)
+  })
+
+  it('hostsNav：全屏会话同时请求沉浸外壳并托管导航，退出与销毁都释放', async () => {
+    stubMatchMedia({})
+    const { root } = stubBrowserApis()
+    const shellChrome = createShellChrome()
+    let api
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      setup() {
+        api = usePlaybackFullscreen({ target: () => root, hostsNav: true })
+        return () => h('div')
+      },
+    })
+    app.provide(SHELL_CHROME_KEY, shellChrome)
+    app.mount(host)
+    api.toggleFullscreen()
+    await flush()
+    expect(api.isFullscreen.value).toBe(true)
+    expect(shellChrome.immersive.value).toBe(true)
+    expect(shellChrome.navHosted.value).toBe(true)
+    api.exitOwnedFullscreen()
+    await flush()
+    expect(shellChrome.immersive.value).toBe(false)
+    expect(shellChrome.navHosted.value).toBe(false)
+    api.toggleFullscreen()
+    await flush()
+    expect(shellChrome.immersive.value).toBe(true)
+    expect(shellChrome.navHosted.value).toBe(true)
+    app.unmount()
+    expect(shellChrome.immersive.value).toBe(false)
+    expect(shellChrome.navHosted.value).toBe(false)
   })
 
   it('exitOwnedFullscreen 只退出本回放根拥有的全屏，别的元素的全屏不碰', async () => {

@@ -2,6 +2,7 @@
   position: relative;
   container-type: inline-size;
   isolation: isolate;
+  background-color: var(--color-canvas);
 }
 
 .pb-quick-action {
@@ -99,6 +100,29 @@
   display: block;
   margin: 0;
   padding: 0;
+  pointer-events: auto;
+}
+/* 工具栏收起时退化为抽屉手柄：整层脱离栅格流，手柄贴场景右下角，不占布局高度。 */
+.battle-playback.playback-workspace:is(:not(.pb-device-mobile), .pb-phone-landscape) .pb-main > .pb-mobile-overlay.pb-overlay-collapsed {
+  position: absolute;
+  inset: 0;
+  z-index: var(--pb-z-hud);
+  pointer-events: none;
+}
+.battle-playback.playback-workspace:is(:not(.pb-device-mobile), .pb-phone-landscape) .pb-mobile-overlay.pb-overlay-collapsed .pb-mobile-overlay-content {
+  display: contents;
+}
+.battle-playback.playback-workspace:is(:not(.pb-device-mobile), .pb-phone-landscape) .pb-mobile-overlay.pb-overlay-collapsed .pb-transport-slot {
+  position: absolute;
+  inset-block-end: max(var(--space-1), env(safe-area-inset-bottom));
+  inset-inline: 0;
+  padding-block-end: 0;
+  pointer-events: none;
+}
+.battle-playback.playback-workspace:is(:not(.pb-device-mobile), .pb-phone-landscape) .pb-mobile-overlay.pb-overlay-collapsed .pb-transport-row {
+  justify-content: flex-end;
+}
+.battle-playback.playback-workspace:is(:not(.pb-device-mobile), .pb-phone-landscape) .pb-mobile-overlay.pb-overlay-collapsed .pb-transport-toggle {
   pointer-events: auto;
 }
 .battle-playback.playback-workspace .pb-hud {

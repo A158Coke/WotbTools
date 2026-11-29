@@ -123,7 +123,7 @@ const percentNow = computed(() => Math.round(v.value * 100))
 <style scoped>
 .scene-dist {
   position: absolute;
-  min-inline-size: var(--hit-min);
+  min-inline-size: var(--hit-min-comfortable);
   box-sizing: border-box;
   top: var(--scene-fs-bottom, calc(var(--space-2) + var(--control-h-sm) + var(--space-2)));
   right: var(--space-2);
@@ -131,8 +131,8 @@ const percentNow = computed(() => Math.round(v.value * 100))
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-1);
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-full);
   corner-shape: round;
@@ -153,8 +153,8 @@ const percentNow = computed(() => Math.round(v.value * 100))
 
 .scene-dist-track {
   position: relative;
-  width: var(--space-2);
-  height: min(max(96px, 22dvh), 200px);
+  width: var(--space-3);
+  height: min(max(160px, 30dvh), 260px);
   border-radius: var(--radius-full);
   corner-shape: round;
   background: var(--color-surface-3);
@@ -164,8 +164,8 @@ const percentNow = computed(() => Math.round(v.value * 100))
   position: absolute;
   left: 50%;
   transform: translate(-50%, 50%);
-  width: calc(var(--space-4) + var(--space-1));
-  height: calc(var(--space-4) + var(--space-1));
+  width: clamp(1.625rem, calc(var(--space-5) + var(--space-2)), 2rem);
+  height: clamp(1.625rem, calc(var(--space-5) + var(--space-2)), 2rem);
   border-radius: var(--radius-full);
   corner-shape: round;
   background: var(--color-accent);
