@@ -4,7 +4,13 @@ import com.wotb.web.config.ApiErrorTestConfig;
 import com.wotb.web.config.SecurityConfig;
 import com.wotb.web.exceptionhandler.GlobalExceptionHandler;
 import com.wotb.web.sitefeedback.controller.SiteFeedbackController;
+import com.wotb.web.sitefeedback.dto.MySiteFeedbackPage;
+import com.wotb.web.sitefeedback.dto.MySiteFeedbackThread;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackCreated;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackReply;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackStatus;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackReplyAuthorRole;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackUnreadCount;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackPage;
 import com.wotb.web.sitefeedback.service.SiteFeedbackService;
 import org.junit.jupiter.api.AfterEach;
@@ -53,8 +59,8 @@ class SiteFeedbackHttpTest {
 
     @Test void authenticatedCreationAndAdminAuthorization() throws Exception {
         final var service = context.getBean(SiteFeedbackService.class);
-        when(service.createFromStream(any())).thenReturn(new SiteFeedbackCreated("1", Instant.parse("2026-01-01T00:00:00Z")));
-        when(service.list(eq(0), eq(25), eq(null))).thenReturn(new SiteFeedbackPage(List.of(), 0, 25, 0, 0));
+        when(service.createFromStream(any(), any())).thenReturn(new SiteFeedbackCreated("1", Instant.parse("2026-01-01T00:00:00Z")));
+        when(service.list(eq(0), eq(25), eq((String) null))).thenReturn(new SiteFeedbackPage(List.of(), 0, 25, 0, 0));
         final String body = "{\"reasonCodes\":[\"BUG\"]}";
         final var admin = new SimpleGrantedAuthority("ROLE_wotbtools-admin");
         mvc.perform(post("/api/site-feedback").contentType("application/json").content(body))
@@ -88,6 +94,51 @@ class SiteFeedbackHttpTest {
                 .andExpect(status().isNoContent());
         mvc.perform(get("/api/admin/site-feedback").with(jwt().authorities(admin)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isArray());
+    }
+
+    @Test void authorThreadEndpointsAuthorizeByAuthenticationAndAdminByRole() throws Exception {
+        final var service = context.getBean(SiteFeedbackService.class);
+        final var reply = new SiteFeedbackReply("7", SiteFeedbackReplyAuthorRole.ADMIN, null, "received",
+                Instant.parse("2026-01-02T00:00:00Z"));
+        when(service.listMine(any(), eq(0), eq(25))).thenReturn(new MySiteFeedbackPage(List.of(), 0, 25, 0, 0));
+        when(service.myUnreadCount(any())).thenReturn(new SiteFeedbackUnreadCount(2));
+        when(service.myThread(any(), eq("5"))).thenReturn(new MySiteFeedbackThread("5", List.of(), "note", "hof",
+                Instant.parse("2026-01-01T00:00:00Z"), SiteFeedbackStatus.REPLIED, List.of(reply), 2));
+        when(service.replyAsAuthor(any(), any(), any(), eq("5"), any())).thenReturn(reply);
+        when(service.replyAsAdmin(any(), eq("9"), any())).thenReturn(reply);
+
+        // 作者侧：仅要求登录，不要求角色
+        mvc.perform(get("/api/users/site-feedback")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/users/site-feedback").with(jwt()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isArray());
+        mvc.perform(get("/api/users/site-feedback/unread-count")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/users/site-feedback/unread-count").with(jwt()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.count").value(2));
+        mvc.perform(get("/api/users/site-feedback/5").with(jwt()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REPLIED"))
+                .andExpect(jsonPath("$.replies[0].authorRole").value("ADMIN"));
+        mvc.perform(post("/api/users/site-feedback/5/replies").with(jwt()).contentType("application/json")
+                        .content("{\"body\":\"补充说明\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.authorRole").value("ADMIN"));
+        mvc.perform(post("/api/users/site-feedback/5/read").with(jwt()))
+                .andExpect(status().isNoContent());
+
+        // 管理员回复/已读：ADMIN_PATTERN 下要求 wotbtools-admin
+        final var admin = new SimpleGrantedAuthority("ROLE_wotbtools-admin");
+        mvc.perform(post("/api/admin/site-feedback/9/replies").with(jwt()).contentType("application/json")
+                        .content("{\"body\":\"received\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/admin/site-feedback/9/replies")
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_content-admin")))
+                        .contentType("application/json").content("{\"body\":\"received\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/admin/site-feedback/9/replies").with(jwt().authorities(admin))
+                        .contentType("application/json").content("{\"body\":\"received\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value("7"));
+        mvc.perform(post("/api/admin/site-feedback/9/read").with(jwt().authorities(admin)))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/admin/site-feedback/9/read").with(jwt()))
+                .andExpect(status().isForbidden());
     }
 
     @Configuration

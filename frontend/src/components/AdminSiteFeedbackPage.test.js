@@ -7,7 +7,8 @@ import AdminSiteFeedbackPage from './AdminSiteFeedbackPage.vue'
 
 const api = vi.hoisted(() => ({
   listSiteFeedback: vi.fn(), getSiteFeedback: vi.fn(), deleteSiteFeedback: vi.fn(), updateSiteFeedbackStatus: vi.fn(),
-  siteFeedbackReasons: ['BUG', 'OTHER'], feedbackStatuses: ['PENDING', 'FIXED'],
+  createAdminFeedbackReply: vi.fn(), markAdminFeedbackRead: vi.fn(),
+  siteFeedbackReasons: ['BUG', 'OTHER'], siteFeedbackStatuses: ['PENDING', 'REPLIED', 'FIXED', 'CLOSED'],
 }))
 const gate = vi.hoisted(() => ({ status: null }))
 vi.mock('../api/site-feedback.js', () => api)
@@ -16,7 +17,7 @@ vi.mock('../composables/useFeatureGate.js', () => ({ useFeatureGate: () => ({
   requireFeature: () => gate.status.value.available,
   availability: () => gate.status.value,
 }) }))
-const row = { id: '1', reasonCodes: ['BUG'], feedbackText: 'feedback', pageView: 'hof', createdAt: '2026-01-01T00:00:00Z', status: 'PENDING' }
+const row = { id: '1', reasonCodes: ['BUG'], feedbackText: 'feedback', pageView: 'hof', createdAt: '2026-01-01T00:00:00Z', status: 'PENDING', hasAuthor: true, authorUsername: 'alice', authorDisplayName: null, replyCount: 0, unreadAuthorReplies: 0, replies: [] }
 const globalOptions = { mocks: { $t: key => key }, provide: { [DIALOG_INLINE_KEY]: true } }
 const detailStatusText = wrapper => {
   const node = wrapper.find('[data-testid="feedback-detail-status"]')
@@ -31,6 +32,8 @@ beforeEach(() => {
   api.getSiteFeedback.mockResolvedValue(row)
   api.deleteSiteFeedback.mockResolvedValue(undefined)
   api.updateSiteFeedbackStatus.mockResolvedValue(undefined)
+  api.createAdminFeedbackReply.mockResolvedValue({ id: '9', authorRole: 'ADMIN', authorDisplay: null, body: 'r', createdAt: '2026-01-02T00:00:00Z' })
+  api.markAdminFeedbackRead.mockResolvedValue(undefined)
 })
 
 it('loads exactly once when initial connectivity settles online', async () => {
@@ -286,4 +289,39 @@ it('卸载后迟到的 PATCH 不再重发详情读取', async () => {
   resolveUpdate()
   await flushPromises()
   expect(api.getSiteFeedback).toHaveBeenCalledTimes(1)
+})
+
+it('发送管理员回复后行状态变为 REPLIED 并刷新线程', async () => {
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  api.getSiteFeedback.mockResolvedValueOnce({ ...row, status: 'REPLIED', replyCount: 1, unreadAuthorReplies: 0, replies: [{ id: '9', authorRole: 'ADMIN', authorDisplay: null, body: 'r', createdAt: '2026-01-02T00:00:00Z' }] })
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('已收到')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createAdminFeedbackReply).toHaveBeenCalledWith('1', '已收到')
+  expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('REPLIED')
+  expect(wrapper.find('[data-testid="feedback-thread"]').exists()).toBe(true)
+})
+
+it('打开带未读作者回复的详情时自动标记已读并清空角标', async () => {
+  api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, unreadAuthorReplies: 2 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  const wrapper = mountPage()
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('2')
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(api.markAdminFeedbackRead).toHaveBeenCalledWith('1')
+  expect(wrapper.find('[data-testid="feedback-unread-chip"]').exists()).toBe(false)
+})
+
+it('匿名历史反馈不显示回复输入，显示匿名提示', async () => {
+  api.getSiteFeedback.mockResolvedValue({ ...row, hasAuthor: false, authorUsername: null, authorDisplayName: null })
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('[data-testid="feedback-reply-form"]').exists()).toBe(false)
+  expect(wrapper.get('[data-testid="feedback-anonymous-hint"]').text()).toBe('siteFeedback.anonymousHint')
 })

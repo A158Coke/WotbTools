@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { siteFeedbackReasons, feedbackStatuses, listSiteFeedback, getSiteFeedback, deleteSiteFeedback, updateSiteFeedbackStatus, type FeedbackStatus, type SiteFeedbackReason } from '../api/site-feedback.js'
+import {
+  siteFeedbackReasons, siteFeedbackStatuses, listSiteFeedback, getSiteFeedback, deleteSiteFeedback,
+  updateSiteFeedbackStatus, createAdminFeedbackReply, markAdminFeedbackRead,
+  type SiteFeedbackStatus, type SiteFeedbackReason,
+} from '../api/site-feedback.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { apiErrorLabel } from '../utils/display.js'
@@ -29,12 +33,13 @@ const returnFocus = ref<HTMLElement | null>(null)
 const dangerZone = ref<InstanceType<typeof AdminDangerZone> | null>(null)
 const loaded = ref(false), savingStatus = ref<Record<string, boolean>>({})
 const pendingDetailId = ref<FeedbackItem['id'] | null>(null)
+const replyText = ref(''), sendingReply = ref(false), replyError = ref('')
 let hasLoadedOnce = false
 let blockedInitialLoad = false
 let generation = 0
 let detailGeneration = 0
 let statusEpoch = 0
-const confirmedStatuses = new Map<string, { status: FeedbackStatus; epoch: number }>()
+const confirmedStatuses = new Map<string, { status: SiteFeedbackStatus; epoch: number }>()
 const detailVersions = new Map<string, number>()
 
 function isDefiniteStatusRejection(cause: unknown): boolean {
@@ -95,10 +100,15 @@ function reasonChips() {
 }
 
 function statusOptions(id: string) {
-  return feedbackStatuses.map(value => ({ value, label: t('siteFeedback.status.' + value), disabled: !!savingStatus.value[id] }))
+  return siteFeedbackStatuses.map(value => ({ value, label: t('siteFeedback.status.' + value), disabled: !!savingStatus.value[id] }))
 }
 
-function applyStatus(id: string, status: FeedbackStatus): void {
+function authorLabel(item: { hasAuthor: boolean; authorDisplayName: string | null; authorUsername: string | null }): string {
+  if (!item.hasAuthor) return t('siteFeedback.anonymous')
+  return item.authorDisplayName || item.authorUsername || t('siteFeedback.anonymous')
+}
+
+function applyStatus(id: string, status: SiteFeedbackStatus): void {
   statusEpoch++
   invalidateDetailRequests(id)
   confirmedStatuses.set(id, { status, epoch: statusEpoch })
@@ -108,7 +118,49 @@ function applyStatus(id: string, status: FeedbackStatus): void {
   if (detail.value && detail.value.id === id) detail.value = { ...detail.value, status }
   else if (pendingDetailId.value === id && selected.value?.id === id) void loadDetail(id)
 }
-async function changeStatus(item: FeedbackItem, next: FeedbackStatus): Promise<void> {
+function applyRepliedLocally(id: string): void {
+  const target = items.value.find(entry => entry.id === id)
+  if (target) {
+    target.replyCount += 1
+    applyStatus(id, 'REPLIED')
+  }
+  if (detail.value && detail.value.id === id) {
+    detail.value = {
+      ...detail.value,
+      status: 'REPLIED',
+      replyCount: detail.value.replyCount + 1,
+      unreadAuthorReplies: 0,
+    }
+  }
+}
+async function sendReply(): Promise<void> {
+  const target = selected.value
+  const text = replyText.value.trim()
+  if (!target || !text || sendingReply.value || text.length > 4000) return
+  sendingReply.value = true
+  replyError.value = ''
+  try {
+    await createAdminFeedbackReply(target.id, text)
+    replyText.value = ''
+    applyRepliedLocally(target.id)
+    await loadDetail(target.id)
+  } catch (cause) { replyError.value = apiErrorLabel(t, te, cause) }
+  finally { sendingReply.value = false }
+}
+
+async function markRowRead(item: FeedbackItem): Promise<void> {
+  if (item.unreadAuthorReplies <= 0) return
+  try {
+    await markAdminFeedbackRead(item.id)
+    const target = items.value.find(entry => entry.id === item.id)
+    if (target) target.unreadAuthorReplies = 0
+    if (selected.value && selected.value.id === item.id) selected.value = { ...selected.value, unreadAuthorReplies: 0 }
+  } catch {
+    // 已读标记 best-effort：失败保留未读角标，下次打开重试
+  }
+}
+
+async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promise<void> {
   if (next === item.status || savingStatus.value[item.id] || !requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
   savingStatus.value = { ...savingStatus.value, [item.id]: true }
   error.value = ''
@@ -157,9 +209,11 @@ async function loadDetail(id: FeedbackItem['id']): Promise<void> {
 function openDetail(item: FeedbackItem, event?: Event) {
   returnFocus.value = event ? rowOpenTarget(event) : null
   selected.value = item; detail.value = null; deleting.value = false
+  replyText.value = ''; replyError.value = ''
   dangerZone.value?.reset()
   pendingDetailId.value = item.id
   void loadDetail(item.id)
+  void markRowRead(item)
 }
 function onRowClick(item: FeedbackItem, event: Event) { if (!isRowControlClick(event)) void openDetail(item, event) }
 function closeDetail() { if (deleting.value) return; detailGeneration++; selected.value = null; detail.value = null; pendingDetailId.value = null }
@@ -204,12 +258,17 @@ onBeforeUnmount(() => { generation++; detailGeneration++; pendingDetailId.value 
     <p v-else-if="loaded && !items.length" class="admin-list-empty">{{ $t('siteFeedback.empty') }}</p>
     <div v-if="items.length" class="admin-list-table-wrap">
       <table class="admin-list-table">
-        <thead><tr><th>{{ $t('siteFeedback.created') }}</th><th>{{ $t('siteFeedback.filter') }}</th><th>{{ $t('siteFeedback.comment') }}</th><th>{{ $t('siteFeedback.page') }}</th><th>{{ $t('siteFeedback.statusLabel') }}</th></tr></thead>
+        <thead><tr><th>{{ $t('siteFeedback.created') }}</th><th>{{ $t('siteFeedback.author') }}</th><th>{{ $t('siteFeedback.filter') }}</th><th>{{ $t('siteFeedback.comment') }}</th><th>{{ $t('siteFeedback.page') }}</th><th>{{ $t('siteFeedback.statusLabel') }}</th></tr></thead>
         <tbody>
           <tr v-for="item in items" :key="item.id" class="is-clickable" :class="{ 'is-active': selected?.id === item.id }" @click="onRowClick(item, $event)">
             <td class="cell-primary"><button type="button" class="admin-list-open" data-testid="feedback-row-open" @click="openDetail(item, $event)">{{ fmtTime(item.createdAt) }}</button></td>
+            <td :data-label="$t('siteFeedback.author')">{{ authorLabel(item) }}</td>
             <td :data-label="$t('siteFeedback.filter')">{{ reasonLabels(item.reasonCodes) }}</td>
-            <td class="is-wrap" :data-label="$t('siteFeedback.comment')">{{ previewText(item.feedbackText) }}</td>
+            <td class="is-wrap" :data-label="$t('siteFeedback.comment')">
+              {{ previewText(item.feedbackText) }}
+              <span v-if="item.unreadAuthorReplies > 0" class="feedback-unread-chip" data-testid="feedback-unread-chip">{{ item.unreadAuthorReplies }}</span>
+              <span v-if="item.replyCount > 0" class="admin-list-muted"> · {{ $t('siteFeedback.replyCount', { count: item.replyCount }) }}</span>
+            </td>
             <td :data-label="$t('siteFeedback.page')">{{ item.pageView || '—' }}</td>
             <td class="feedback-status-cell" :data-label="$t('siteFeedback.statusLabel')">
               <SegmentedControl :model-value="item.status" :options="statusOptions(item.id)" wrap
@@ -233,6 +292,7 @@ onBeforeUnmount(() => { generation++; detailGeneration++; pendingDetailId.value 
         <section class="admin-list-section">
           <dl class="admin-list-dl">
             <dt>{{ $t('siteFeedback.created') }}</dt><dd>{{ fmtTime(selected.createdAt) }}</dd>
+            <dt>{{ $t('siteFeedback.author') }}</dt><dd>{{ authorLabel(selected) }}</dd>
             <dt>{{ $t('siteFeedback.page') }}</dt><dd>{{ selected.pageView || '—' }}</dd>
             <dt>{{ $t('siteFeedback.filter') }}</dt><dd>{{ reasonLabels(selected.reasonCodes) }}</dd>
           </dl>
@@ -241,6 +301,30 @@ onBeforeUnmount(() => { generation++; detailGeneration++; pendingDetailId.value 
         <template v-if="detail">
           <p class="admin-list-muted" data-testid="feedback-detail-status">{{ $t('siteFeedback.statusLabel') }}: {{ $t('siteFeedback.status.' + detail.status) }}</p>
           <section class="admin-list-section"><h3 class="admin-list-section-title">{{ $t('siteFeedback.comment') }}</h3><pre class="admin-list-pre">{{ detail.feedbackText || '—' }}</pre></section>
+          <section v-if="detail.replies.length" class="admin-list-section" data-testid="feedback-thread">
+            <h3 class="admin-list-section-title">{{ $t('siteFeedback.threadTitle') }}</h3>
+            <ol class="feedback-thread-list">
+              <li v-for="reply in detail.replies" :key="reply.id" class="feedback-thread-item" :class="reply.authorRole === 'ADMIN' ? 'is-admin' : 'is-author'">
+                <span class="feedback-thread-role">{{ reply.authorRole === 'ADMIN' ? $t('siteFeedback.threadAdminLabel') : authorLabel(detail) }}</span>
+                <pre class="admin-list-pre feedback-thread-body">{{ reply.body }}</pre>
+                <time class="admin-list-muted">{{ fmtTime(reply.createdAt) }}</time>
+              </li>
+            </ol>
+          </section>
+          <section v-if="detail.hasAuthor" class="admin-list-section" data-testid="feedback-reply-form">
+            <h3 class="admin-list-section-title">{{ $t('siteFeedback.replyPrompt') }}</h3>
+            <label class="admin-list-field">
+              <span>{{ $t('siteFeedback.reply') }}</span>
+              <textarea v-model="replyText" rows="3" class="admin-list-input" data-testid="feedback-reply-input"
+                :disabled="sendingReply" :placeholder="$t('siteFeedback.replyPlaceholder')" />
+            </label>
+            <p v-if="replyText.length > 4000" class="admin-list-error" role="alert">{{ $t('siteFeedback.tooLong') }}</p>
+            <p v-if="replyError" class="admin-list-error" role="alert">{{ replyError }}</p>
+            <AppButton size="sm" data-testid="feedback-reply-send" :disabled="sendingReply || !replyText.trim() || replyText.length > 4000" @click="sendReply">
+              {{ $t('siteFeedback.replySend') }}
+            </AppButton>
+          </section>
+          <p v-else class="admin-list-muted" data-testid="feedback-anonymous-hint">{{ $t('siteFeedback.anonymousHint') }}</p>
         </template>
       </template>
       <template #footer>

@@ -6081,7 +6081,12 @@ export default {
         "feedbackText",
         "pageView",
         "createdAt",
-        "status"
+        "status",
+        "hasAuthor",
+        "authorUsername",
+        "authorDisplayName",
+        "replyCount",
+        "unreadAuthorReplies"
       ],
       "properties": {
         "id": {
@@ -6113,9 +6118,35 @@ export default {
           "format": "date-time"
         },
         "status": {
-          "$ref": "#/$defs/FeedbackStatus"
+          "$ref": "#/$defs/SiteFeedbackStatus"
+        },
+        "hasAuthor": {
+          "type": "boolean"
+        },
+        "authorUsername": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "authorDisplayName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "replyCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unreadAuthorReplies": {
+          "type": "integer",
+          "minimum": 0
         }
-      }
+      },
+      "description": "hasAuthor is false for legacy submissions created before author capture; those threads cannot receive replies."
     },
     "AdminSiteFeedbackDetail": {
       "type": "object",
@@ -6126,7 +6157,13 @@ export default {
         "feedbackText",
         "pageView",
         "createdAt",
-        "status"
+        "status",
+        "hasAuthor",
+        "authorUsername",
+        "authorDisplayName",
+        "replyCount",
+        "unreadAuthorReplies",
+        "replies"
       ],
       "properties": {
         "id": {
@@ -6158,7 +6195,38 @@ export default {
           "format": "date-time"
         },
         "status": {
-          "$ref": "#/$defs/FeedbackStatus"
+          "$ref": "#/$defs/SiteFeedbackStatus"
+        },
+        "hasAuthor": {
+          "type": "boolean"
+        },
+        "authorUsername": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "authorDisplayName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "replyCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unreadAuthorReplies": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SiteFeedbackReply"
+          }
         }
       }
     },
@@ -6193,6 +6261,247 @@ export default {
           "minimum": 0
         },
         "totalPages": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "SiteFeedbackStatus": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "REPLIED",
+        "FIXED",
+        "CLOSED"
+      ]
+    },
+    "UpdateSiteFeedbackStatusRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/SiteFeedbackStatus"
+        }
+      }
+    },
+    "SiteFeedbackReplyAuthorRole": {
+      "type": "string",
+      "enum": [
+        "AUTHOR",
+        "ADMIN"
+      ]
+    },
+    "SiteFeedbackReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "authorRole",
+        "authorDisplay",
+        "body",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "authorRole": {
+          "$ref": "#/$defs/SiteFeedbackReplyAuthorRole"
+        },
+        "authorDisplay": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "One message in a site feedback thread. authorDisplay is the author-side display snapshot; ADMIN replies are rendered with a localized site label."
+    },
+    "CreateSiteFeedbackReplyRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "body"
+      ],
+      "properties": {
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "description": "Reply text is stored without modification. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text."
+    },
+    "SiteFeedbackUnreadCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "MySiteFeedbackListItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "reasonCodes",
+        "feedbackText",
+        "pageView",
+        "createdAt",
+        "status",
+        "replyCount",
+        "unreadCount"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "reasonCodes": {
+          "type": "array",
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/SiteFeedbackReason"
+          }
+        },
+        "feedbackText": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pageView": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "$ref": "#/$defs/SiteFeedbackStatus"
+        },
+        "replyCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unreadCount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "MySiteFeedbackPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "page",
+        "size",
+        "totalItems",
+        "totalPages"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MySiteFeedbackListItem"
+          }
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "totalItems": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalPages": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "MySiteFeedbackThread": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "reasonCodes",
+        "feedbackText",
+        "pageView",
+        "createdAt",
+        "status",
+        "replies",
+        "unreadCount"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "reasonCodes": {
+          "type": "array",
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/SiteFeedbackReason"
+          }
+        },
+        "feedbackText": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pageView": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "$ref": "#/$defs/SiteFeedbackStatus"
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SiteFeedbackReply"
+          }
+        },
+        "unreadCount": {
           "type": "integer",
           "minimum": 0
         }

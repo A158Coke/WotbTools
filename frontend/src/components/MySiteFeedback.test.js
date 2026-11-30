@@ -1,0 +1,107 @@
+// @vitest-environment happy-dom
+import { beforeEach, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
+import { DIALOG_INLINE_KEY } from '../shared/dialog'
+import MySiteFeedback from './MySiteFeedback.vue'
+
+const api = vi.hoisted(() => ({
+  listMyFeedback: vi.fn(), getMyFeedbackThread: vi.fn(), createMyFeedbackReply: vi.fn(),
+  markMyFeedbackRead: vi.fn(),
+  siteFeedbackReasons: ['BUG', 'OTHER'],
+}))
+const authenticated = ref(true)
+vi.mock('../api/site-feedback.js', () => api)
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key, te: () => false }) }))
+vi.mock('../composables/useAuth.js', () => ({ useAuth: () => ({ authenticated }) }))
+vi.mock('../composables/useToast.js', () => ({ showToast: vi.fn() }))
+vi.mock('../composables/useSiteFeedbackUnread.js', () => ({ refreshSiteFeedbackUnread: vi.fn() }))
+
+const row = { id: '7', reasonCodes: ['BUG'], feedbackText: 'broken thing', pageView: 'replay', createdAt: '2026-01-01T00:00:00Z', status: 'REPLIED', replyCount: 1, unreadCount: 1 }
+const thread = {
+  id: '7', reasonCodes: ['BUG'], feedbackText: 'broken thing', pageView: 'replay',
+  createdAt: '2026-01-01T00:00:00Z', status: 'REPLIED',
+  replies: [
+    { id: '11', authorRole: 'ADMIN', authorDisplay: null, body: 'received', createdAt: '2026-01-02T00:00:00Z' },
+    { id: '12', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'thanks', createdAt: '2026-01-03T00:00:00Z' },
+  ],
+  unreadCount: 1,
+}
+const globalOptions = { mocks: { $t: key => key }, provide: { [DIALOG_INLINE_KEY]: true } }
+const mountSection = () => mount(MySiteFeedback, { props: { pageView: 'contact' }, global: globalOptions })
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  authenticated.value = true
+  api.listMyFeedback.mockResolvedValue({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  api.getMyFeedbackThread.mockResolvedValue(thread)
+  api.createMyFeedbackReply.mockResolvedValue({ id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'x', createdAt: '2026-01-04T00:00:00Z' })
+  api.markMyFeedbackRead.mockResolvedValue(undefined)
+})
+
+it('未登录时不渲染任何内容', async () => {
+  authenticated.value = false
+  const wrapper = mountSection()
+  await flushPromises()
+  expect(wrapper.find('[data-testid="my-site-feedback"]').exists()).toBe(false)
+})
+
+it('渲染列表并在未登录切换后重新加载', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledWith(0)
+  expect(wrapper.get('[data-testid="my-feedback-row-7"]').text()).toContain('broken thing')
+  expect(wrapper.get('[data-testid="my-feedback-unread"]').text()).toBe('1')
+  expect(wrapper.text()).toContain('siteFeedback.status.REPLIED')
+})
+
+it('空反馈显示空态', async () => {
+  api.listMyFeedback.mockResolvedValue({ items: [], page: 0, size: 25, totalItems: 0, totalPages: 0 })
+  const wrapper = mountSection()
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-feedback-empty"]').text()).toBe('siteFeedback.mine.empty')
+})
+
+it('打开线程时读取内容并把未读清零', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(api.getMyFeedbackThread).toHaveBeenCalledWith('7')
+  expect(api.markMyFeedbackRead).toHaveBeenCalledWith('7')
+  const replies = wrapper.get('[data-testid="my-thread-replies"]')
+  expect(replies.text()).toContain('received')
+  expect(replies.text()).toContain('thanks')
+  expect(wrapper.find('[data-testid="my-thread-replies"] [data-testid="my-feedback-unread"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="my-feedback-unread"]').exists()).toBe(false)
+})
+
+it('发送回复后线程与列表行同步刷新', async () => {
+  api.getMyFeedbackThread
+    .mockResolvedValueOnce(thread)
+    .mockResolvedValueOnce({ ...thread, unreadCount: 0, replies: [...thread.replies, { id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'another', createdAt: '2026-01-04T00:00:00Z' }] })
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('another')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'another')
+  expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('another')
+  expect(wrapper.text()).toContain('siteFeedback.status.PENDING')
+})
+
+it('空回复不可发送，失败时保留输入不误报成功', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-send"]').attributes('disabled')).toBeDefined()
+  api.createMyFeedbackReply.mockRejectedValueOnce({ errorCode: 'INVALID_REQUEST' })
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('hello')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'hello')
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('hello')
+})

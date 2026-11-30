@@ -545,10 +545,26 @@
   },
   {
     "schema": "AdminSiteFeedbackDetail",
-    "value": { "id": "123", "reasonCodes": ["BUG"], "feedbackText": "note", "pageView": "hof", "createdAt": "2026-10-01T12:00:00Z", "status": "PENDING" }
+    "value": { "id": "123", "reasonCodes": ["BUG"], "feedbackText": "note", "pageView": "hof", "createdAt": "2026-10-01T12:00:00Z", "status": "REPLIED", "hasAuthor": true, "authorUsername": "fixture-login", "authorDisplayName": null, "replyCount": 1, "unreadAuthorReplies": 1, "replies": [{ "id": "501", "authorRole": "ADMIN", "authorDisplay": null, "body": "received", "createdAt": "2026-10-02T12:00:00Z" }] }
   },
   {
     "schema": "AdminSiteFeedbackPage",
-    "value": { "items": [{ "id": "123", "reasonCodes": ["BUG"], "feedbackText": "note", "pageView": "hof", "createdAt": "2026-10-01T12:00:00Z", "status": "PENDING" }], "page": 0, "size": 25, "totalItems": 1, "totalPages": 1 }
+    "value": { "items": [{ "id": "123", "reasonCodes": ["BUG"], "feedbackText": "note", "pageView": "hof", "createdAt": "2026-10-01T12:00:00Z", "status": "REPLIED", "hasAuthor": true, "authorUsername": "fixture-login", "authorDisplayName": null, "replyCount": 1, "unreadAuthorReplies": 1 }], "page": 0, "size": 25, "totalItems": 1, "totalPages": 1 }
+  },
+  {
+    "schema": "MySiteFeedbackPage",
+    "value": { "items": [{ "id": "123", "reasonCodes": ["BUG"], "feedbackText": "note", "pageView": "hof", "createdAt": "2026-10-01T12:00:00Z", "status": "REPLIED", "replyCount": 1, "unreadCount": 1 }], "page": 0, "size": 25, "totalItems": 1, "totalPages": 1 }
+  },
+  {
+    "schema": "MySiteFeedbackThread",
+    "value": { "id": "123", "reasonCodes": ["BUG"], "feedbackText": "note", "pageView": "hof", "createdAt": "2026-10-01T12:00:00Z", "status": "REPLIED", "replies": [{ "id": "501", "authorRole": "ADMIN", "authorDisplay": null, "body": "received", "createdAt": "2026-10-02T12:00:00Z" }, { "id": "502", "authorRole": "AUTHOR", "authorDisplay": "fixture-display", "body": "thanks", "createdAt": "2026-10-03T12:00:00Z" }], "unreadCount": 0 }
+  },
+  {
+    "schema": "SiteFeedbackReply",
+    "value": { "id": "501", "authorRole": "ADMIN", "authorDisplay": null, "body": "received", "createdAt": "2026-10-02T12:00:00Z" }
+  },
+  {
+    "schema": "SiteFeedbackUnreadCount",
+    "value": { "count": 2 }
   }
 ]

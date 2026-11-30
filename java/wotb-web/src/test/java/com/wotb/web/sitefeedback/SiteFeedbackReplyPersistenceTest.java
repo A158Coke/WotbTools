@@ -1,0 +1,163 @@
+package com.wotb.web.sitefeedback;
+
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.PortBinding;
+import com.github.dockerjava.api.model.Ports;
+import com.wotb.web.sitefeedback.dto.MySiteFeedbackThread;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackAuthor;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackRecord;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackReplyAuthorRole;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackStatus;
+import com.wotb.web.sitefeedback.repository.SiteFeedbackRepository;
+import com.wotb.web.sitefeedback.service.SiteFeedbackService;
+import com.wotb.web.util.apierror.ApiErrorCode;
+import com.wotb.web.util.apierror.ApiException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Testcontainers
+class SiteFeedbackReplyPersistenceTest {
+    @Container static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18-alpine")
+            .withDatabaseName("wotb").withUsername("wotb").withPassword("test-only")
+            .withCreateContainerCmdModifier(command -> command.getHostConfig().withPortBindings(
+                    new PortBinding(Ports.Binding.bindIp("127.0.0.1"), new ExposedPort(5432))));
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final SiteFeedbackAuthor ALICE = new SiteFeedbackAuthor("kc-alice", "alice", "Alice");
+    private static final SiteFeedbackAuthor ADMIN = new SiteFeedbackAuthor("kc-admin", "admin", null);
+    private SiteFeedbackService service;
+    private JdbcTemplate jdbc;
+
+    @BeforeEach void setup() throws Exception {
+        final var ds = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        jdbc = new JdbcTemplate(ds);
+        jdbc.execute("DROP TABLE IF EXISTS site_feedback_reply");
+        jdbc.execute("DROP TABLE IF EXISTS site_feedback");
+        jdbc.execute("DROP TABLE IF EXISTS ai_review_feedback");
+        try (final var connection = ds.getConnection()) {
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V46__create_ai_review_feedback.sql"));
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V48__create_site_feedback.sql"));
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V49__add_feedback_status.sql"));
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V50__site_feedback_replies.sql"));
+        }
+        service = new SiteFeedbackService(new SiteFeedbackRepository(jdbc));
+    }
+
+    private String createAsAlice() {
+        return service.create(JSON.readTree("{\"reasonCodes\":[\"BUG\"],\"feedbackText\":\"note\",\"pageView\":\"hof\"}"),
+                ALICE).id();
+    }
+
+    @Test void adminReplyMovesStatusToRepliedAndAuthorReadClearsUnread() {
+        final String id = createAsAlice();
+        final var adminReply = service.replyAsAdmin(ADMIN.keycloakUserId(), id,
+                stream("{\"body\":\"received\"}"));
+        assertEquals(SiteFeedbackReplyAuthorRole.ADMIN, adminReply.authorRole());
+        assertEquals("received", adminReply.body());
+        final var afterAdmin = service.get(id);
+        assertEquals(SiteFeedbackStatus.REPLIED, afterAdmin.status());
+        assertEquals(1, afterAdmin.replyCount());
+        assertEquals(0, afterAdmin.unreadAuthorReplies());
+        assertEquals(1, service.myUnreadCount(ALICE.keycloakUserId()).count());
+
+        final var thread = service.myThread(ALICE.keycloakUserId(), id);
+        assertEquals(1, thread.replies().size());
+        assertEquals(1, thread.unreadCount());
+        service.markMineRead(ALICE.keycloakUserId(), id);
+        assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
+        assertEquals(0, service.myThread(ALICE.keycloakUserId(), id).unreadCount());
+
+        final var authorReply = service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
+                id, stream("{\"body\":\"thanks\"}"));
+        assertEquals(SiteFeedbackReplyAuthorRole.AUTHOR, authorReply.authorRole());
+        assertEquals("Alice", authorReply.authorDisplay());
+        final var afterAuthor = service.get(id);
+        assertEquals(SiteFeedbackStatus.PENDING, afterAuthor.status());
+        assertEquals(2, afterAuthor.replyCount());
+        assertEquals(1, afterAuthor.unreadAuthorReplies());
+        assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
+        final var mine = service.listMine(ALICE.keycloakUserId(), 0, 25);
+        assertEquals(1, mine.totalItems());
+        assertEquals(2, mine.items().getFirst().replyCount());
+        assertEquals(0, mine.items().getFirst().unreadCount());
+    }
+
+    @Test void legacyAnonymousRowRejectsAdminReplyAndShowsNoAuthor() {
+        jdbc.update("""
+                INSERT INTO site_feedback (id, reason_codes, feedback_text, page_view, created_at, status)
+                VALUES (11, CAST('["BUG"]' AS jsonb), 'legacy site', 'hof', TIMESTAMPTZ '2026-01-01T00:00:00Z', 'PENDING')
+                """);
+        final var legacy = service.get("11");
+        assertTrue(!legacy.hasAuthor());
+        final var ex = assertThrows(ApiException.class,
+                () -> service.replyAsAdmin(ADMIN.keycloakUserId(), "11", stream("{\"body\":\"hi\"}")));
+        assertEquals(ApiErrorCode.INVALID_REQUEST, ex.errorCode());
+        assertEquals(0, service.list(0, 25, null).items().getFirst().replyCount());
+    }
+
+    @Test void authorScopeIsEnforcedPerUser() {
+        final String id = createAsAlice();
+        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, apiError(() -> service.myThread("kc-bob", id)));
+        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, apiError(() -> service.markMineRead("kc-bob", id)));
+        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND,
+                apiError(() -> service.replyAsAuthor("kc-bob", "bob", null, id, stream("{\"body\":\"hi\"}"))));
+        assertEquals(0, service.listMine("kc-bob", 0, 25).totalItems());
+        assertEquals(0, service.myUnreadCount("kc-bob").count());
+    }
+
+    @Test void deletingFeedbackCascadesReplies() {
+        final String id = createAsAlice();
+        service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"received\"}"));
+        service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(), id, stream("{\"body\":\"thanks\"}"));
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT count(*) FROM site_feedback_reply WHERE feedback_id = ?", Integer.class, Long.parseLong(id)));
+        service.delete(id);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM site_feedback_reply", Integer.class));
+    }
+
+    @Test void replyBodyValidationAndStatusStamping() {
+        final String id = createAsAlice();
+        for (final String body : List.of(
+                "{\"body\":\"  \"}",
+                "{}",
+                "{\"body\":\"bad\\u0000text\"}",
+                "{\"body\":\"" + "a".repeat(4001) + "\"}",
+                "{\"body\":\"hi\",\"extra\":1}",
+                "not-json")) {
+            assertThrows(ApiException.class,
+                    () -> service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream(body)), body);
+        }
+        assertEquals(0, service.get(id).replyCount());
+        final var ex = assertThrows(ApiException.class,
+                () -> service.replyAsAdmin(ADMIN.keycloakUserId(), "999999999", stream("{\"body\":\"hi\"}")));
+        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, ex.errorCode());
+    }
+
+    private ApiException apiError(final Runnable action) {
+        try {
+            action.run();
+        } catch (final ApiException ex) {
+            return ex;
+        }
+        throw new AssertionError("expected ApiException");
+    }
+
+    private static ByteArrayInputStream stream(final String body) {
+        return new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8));
+    }
+}

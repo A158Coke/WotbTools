@@ -1,15 +1,22 @@
 package com.wotb.web.sitefeedback.service;
 
+import com.wotb.web.sitefeedback.dto.MySiteFeedbackPage;
+import com.wotb.web.sitefeedback.dto.MySiteFeedbackThread;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackAuthor;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackCreated;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackPage;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackReason;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackRecord;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackReply;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackReplyAuthorRole;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackStatus;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackUnreadCount;
 import com.wotb.web.sitefeedback.repository.SiteFeedbackRepository;
 import com.wotb.web.util.apierror.ApiErrorCode;
 import com.wotb.web.util.apierror.ApiException;
 import com.wotb.web.util.text.UserText;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -24,6 +31,7 @@ import java.util.regex.Pattern;
 @Service
 public class SiteFeedbackService {
     private static final Set<String> FIELDS = Set.of("reasonCodes", "feedbackText", "pageView");
+    private static final Set<String> REPLY_FIELDS = Set.of("body");
     private static final Pattern PAGE_VIEW = Pattern.compile("[a-z0-9-]{1,64}");
     private static final int MAX_REQUEST_BYTES = 64 * 1024;
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -33,19 +41,11 @@ public class SiteFeedbackService {
 
     public SiteFeedbackService(final SiteFeedbackRepository repository) { this.repository = repository; }
 
-    public SiteFeedbackCreated createFromStream(final InputStream input) {
-        final JsonNode body;
-        try {
-            final byte[] bytes = input.readNBytes(MAX_REQUEST_BYTES + 1);
-            require(bytes.length <= MAX_REQUEST_BYTES);
-            body = JSON.readTree(bytes);
-        } catch (final IOException | tools.jackson.core.JacksonException ex) {
-            throw invalid();
-        }
-        return create(body);
+    public SiteFeedbackCreated createFromStream(final InputStream input, final SiteFeedbackAuthor author) {
+        return create(parseBody(input), author);
     }
 
-    public SiteFeedbackCreated create(final JsonNode body) {
+    public SiteFeedbackCreated create(final JsonNode body, final SiteFeedbackAuthor author) {
         require(body != null && body.isObject());
         body.propertyNames().forEach(name -> require(FIELDS.contains(name)));
         final var codes = body.get("reasonCodes");
@@ -60,20 +60,81 @@ public class SiteFeedbackService {
         final String feedback = text(body.get("feedbackText"));
         final String pageView = pageView(body.get("pageView"));
         require(!reasons.isEmpty() || UserText.hasText(feedback));
-        try { return repository.insert(reasons, UserText.hasText(feedback) ? feedback : null, pageView); }
+        try { return repository.insert(reasons, UserText.hasText(feedback) ? feedback : null, pageView, author); }
+        catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
+    }
+
+    /** 作者回复：未读戳回到已读，状态回到 PENDING。 */
+    @Transactional
+    public SiteFeedbackReply replyAsAuthor(final String keycloakUserId, final String username,
+            final String displayName, final String rawId, final InputStream input) {
+        final long id = id(rawId);
+        final String body = replyBody(parseBody(input));
+        if (repository.findOwnedThread(id, keycloakUserId).isEmpty()) { throw notFound(); }
+        try {
+            final var reply = repository.insertReply(id, SiteFeedbackReplyAuthorRole.AUTHOR,
+                    keycloakUserId, display(username, displayName), body);
+            repository.updateStatus(id, SiteFeedbackStatus.PENDING);
+            repository.markAuthorRead(id, keycloakUserId);
+            return reply;
+        } catch (final ApiException ex) { throw ex; }
+        catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
+    }
+
+    /** 管理员回复：历史匿名行不可回复；状态推进到 REPLIED。 */
+    @Transactional
+    public SiteFeedbackReply replyAsAdmin(final String keycloakUserId, final String rawId, final InputStream input) {
+        final long id = id(rawId);
+        final String body = replyBody(parseBody(input));
+        final SiteFeedbackRecord record;
+        try { record = repository.find(id).orElseThrow(() -> notFound()); }
+        catch (final ApiException ex) { throw ex; }
+        catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
+        if (!record.hasAuthor()) { throw invalid(); }
+        try {
+            final var reply = repository.insertReply(id, SiteFeedbackReplyAuthorRole.ADMIN, keycloakUserId, null, body);
+            repository.updateStatus(id, SiteFeedbackStatus.REPLIED);
+            repository.markAdminRead(id);
+            return reply;
+        } catch (final ApiException ex) { throw ex; }
+        catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
+    }
+
+    public void markMineRead(final String keycloakUserId, final String rawId) {
+        final long id = id(rawId);
+        try { if (!repository.markAuthorRead(id, keycloakUserId)) { throw notFound(); } }
+        catch (final ApiException ex) { throw ex; }
+        catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
+    }
+
+    public void markAdminRead(final String rawId) {
+        final long id = id(rawId);
+        try { if (!repository.markAdminRead(id)) { throw notFound(); } }
+        catch (final ApiException ex) { throw ex; }
+        catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
+    }
+
+    public MySiteFeedbackThread myThread(final String keycloakUserId, final String rawId) {
+        final long id = id(rawId);
+        try { return repository.findOwnedThread(id, keycloakUserId).orElseThrow(() -> notFound()); }
+        catch (final ApiException ex) { throw ex; }
+        catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
+    }
+
+    public MySiteFeedbackPage listMine(final String keycloakUserId, final int page, final int size) {
+        require(page >= 0 && size >= 1 && size <= 100);
+        try { return repository.listOwned(keycloakUserId, page, size); }
+        catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
+    }
+
+    public SiteFeedbackUnreadCount myUnreadCount(final String keycloakUserId) {
+        try { return new SiteFeedbackUnreadCount(repository.countUnreadByAuthor(keycloakUserId)); }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 
     public void updateStatus(final String rawId, final InputStream input) {
         final long id = id(rawId);
-        final JsonNode body;
-        try {
-            final byte[] bytes = input.readNBytes(MAX_REQUEST_BYTES + 1);
-            require(bytes.length <= MAX_REQUEST_BYTES);
-            body = JSON.readTree(bytes);
-        } catch (final IOException | tools.jackson.core.JacksonException ex) {
-            throw invalid();
-        }
+        final JsonNode body = parseBody(input);
         require(body != null && body.isObject());
         body.propertyNames().forEach(name -> require("status".equals(name)));
         final var value = body.get("status");
@@ -81,7 +142,7 @@ public class SiteFeedbackService {
         final SiteFeedbackStatus status;
         try { status = SiteFeedbackStatus.from(value.asString()); }
         catch (final IllegalArgumentException ex) { throw invalid(); }
-        try { if (!repository.updateStatus(id, status)) { throw new ApiException(ApiErrorCode.RESOURCE_NOT_FOUND); } }
+        try { if (!repository.updateStatus(id, status)) { throw notFound(); } }
         catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
@@ -99,16 +160,42 @@ public class SiteFeedbackService {
 
     public SiteFeedbackRecord get(final String rawId) {
         final long id = id(rawId);
-        try { return repository.find(id).orElseThrow(() -> new ApiException(ApiErrorCode.RESOURCE_NOT_FOUND)); }
+        try { return repository.find(id).orElseThrow(SiteFeedbackService::notFound); }
         catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 
     public void delete(final String rawId) {
         final long id = id(rawId);
-        try { if (!repository.delete(id)) { throw new ApiException(ApiErrorCode.RESOURCE_NOT_FOUND); } }
+        try { if (!repository.delete(id)) { throw notFound(); } }
         catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
+    }
+
+    private JsonNode parseBody(final InputStream input) {
+        final JsonNode body;
+        try {
+            final byte[] bytes = input.readNBytes(MAX_REQUEST_BYTES + 1);
+            require(bytes.length <= MAX_REQUEST_BYTES);
+            body = JSON.readTree(bytes);
+        } catch (final IOException | tools.jackson.core.JacksonException ex) {
+            throw invalid();
+        }
+        return body;
+    }
+
+    /** 回复体：仅允许 body 字段，非空白、可入库、≤4000。 */
+    private static String replyBody(final JsonNode body) {
+        require(body != null && body.isObject());
+        body.propertyNames().forEach(name -> require(REPLY_FIELDS.contains(name)));
+        final var value = body.get("body");
+        require(value != null && value.isString() && UserText.hasText(value.asString())
+                && UserText.isStorable(value.asString(), 4000));
+        return value.asString();
+    }
+
+    private static String display(final String username, final String displayName) {
+        return UserText.hasText(displayName) ? displayName : username;
     }
 
     private static long id(final String value) {
@@ -133,4 +220,5 @@ public class SiteFeedbackService {
 
     private static void require(final boolean valid) { if (!valid) { throw invalid(); } }
     private static ApiException invalid() { return new ApiException(ApiErrorCode.INVALID_REQUEST); }
+    private static ApiException notFound() { return new ApiException(ApiErrorCode.RESOURCE_NOT_FOUND); }
 }
