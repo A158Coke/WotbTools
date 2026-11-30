@@ -1131,3 +1131,77 @@ it('列表 GET 在途期间不可用：释放加载态并在恢复后重新拉�
   await flushPromises()
   expect(api.listSiteFeedback).toHaveBeenCalledTimes(2)
 })
+
+it('管理员已读 POST 在途转不可用：恢复后重读详情并补做已读', async () => {
+  const withUnread = {
+    ...row, unreadAuthorReplies: 1,
+    replies: [{ id: '11', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'x', createdAt: '2026-01-02T00:00:00Z' }],
+  }
+  api.getSiteFeedback.mockResolvedValue(withUnread)
+  api.markAdminFeedbackRead.mockImplementationOnce(() => new Promise(() => {}))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(api.markAdminFeedbackRead).toHaveBeenCalledTimes(1)
+  gate.status.value = { available: false, pending: false }
+  await flushPromises()
+  gate.status.value = { available: true, pending: false }
+  await flushPromises()
+  expect(api.markAdminFeedbackRead).toHaveBeenCalledTimes(2)
+})
+
+it('管理员回复 POST 成功但详情刷新挂起：立即释放输入框', async () => {
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  // 打开详情的读取完成后，让发送成功后的刷新挂起
+  api.getSiteFeedback.mockImplementationOnce(() => new Promise(() => {}))
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('reply text')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createAdminFeedbackReply).toHaveBeenCalledTimes(1)
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').attributes('disabled')).toBeUndefined()
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').element.value).toBe('')
+})
+
+it('管理员回复 POST 在途转不可用：释放发送态并保留草稿', async () => {
+  let resolvePost
+  api.createAdminFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { resolvePost = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('draft text')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').attributes('disabled')).toBeDefined()
+  gate.status.value = { available: false, pending: false }
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').attributes('disabled')).toBeUndefined()
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').element.value).toBe('draft text')
+  gate.status.value = { available: true, pending: false }
+  await flushPromises()
+  resolvePost({ id: '93', authorRole: 'ADMIN', authorDisplay: null, body: 'draft text', createdAt: '2026-01-04T00:00:00Z' })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').element.value).toBe('draft text')
+})
+
+it('分页 GET 在途转不可用：恢复后按当前页与筛选重新拉取', async () => {
+  api.listSiteFeedback
+    .mockResolvedValueOnce({ items: [row], page: 0, size: 25, totalItems: 2, totalPages: 2 })
+    .mockImplementationOnce(() => new Promise(() => {}))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.findAll('button').find(button => button.text() === 'siteFeedback.next').trigger('click')
+  await flushPromises()
+  expect(api.listSiteFeedback).toHaveBeenCalledTimes(2)
+  gate.status.value = { available: false, pending: false }
+  await flushPromises()
+  gate.status.value = { available: true, pending: false }
+  await flushPromises()
+  expect(api.listSiteFeedback).toHaveBeenCalledTimes(3)
+  expect(api.listSiteFeedback.mock.calls[2]).toEqual([1, ''])
+  expect(wrapper.text()).toContain('feedback')
+})

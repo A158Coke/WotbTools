@@ -41,6 +41,8 @@ const openedButton = ref<HTMLElement | null>(null)
 let generation = 0
 let threadGeneration = 0
 let sendGeneration = 0
+/** 线程加载（含已读推进）被不可用边沿打断：恢复后必须重开线程补做读取/已读。 */
+let threadRecoveryPending = false
 /** 当前草稿的幂等键：同文本重试复用，换文本/成功后重置。 */
 let replyAttempt: { text: string; key: string } | null = null
 let unmounted = false
@@ -71,6 +73,7 @@ function resetAll(): void {
   threadGeneration += 1
   threadLoading.value = false
   threadError.value = ''
+  threadRecoveryPending = false
   // 旧账号的在途回复可能永不返回；发送态属于线程实例，换账号必须释放，
   // 否则新账号的回复输入框会一直保持 disabled。同时作废旧发送的所有权。
   sending.value = false
@@ -94,6 +97,8 @@ watch(() => isAvailable(Feature.SITE_FEEDBACK), available => {
     generation += 1
     threadGeneration += 1
     loading.value = false
+    // 线程加载（GET→已读 POST→回读）被作废：即使 thread 已填充，恢复后也要重开补做已读
+    if (threadLoading.value) threadRecoveryPending = true
     threadLoading.value = false
     // 在途回复可能永不返回：释放发送态并作废旧所有权；草稿与幂等键保留，
     // 恢复后重试同文本会复用同一 key，不会重复入库。
@@ -103,7 +108,9 @@ watch(() => isAvailable(Feature.SITE_FEEDBACK), available => {
   }
   if (!authenticated.value) return
   if (items.value.length === 0 && !loading.value) void load(true)
-  else if (openedId.value !== null && thread.value === null && !threadLoading.value) {
+  else if (openedId.value !== null && !threadLoading.value
+      && (thread.value === null || threadRecoveryPending)) {
+    threadRecoveryPending = false
     void loadThread(openedId.value)
   }
 })
@@ -192,6 +199,7 @@ async function loadThread(id: string): Promise<void> {
     threadError.value = t('siteFeedback.offline')
     return
   }
+  threadRecoveryPending = false
   const current = ++threadGeneration
   threadLoading.value = true
   threadError.value = ''
@@ -240,6 +248,7 @@ function lastReplyIdOfRole(replies: SiteFeedbackReply[], role: SiteFeedbackReply
 function closeThread(): void {
   openedId.value = null
   thread.value = null
+  threadRecoveryPending = false
   replyText.value = ''
   sendError.value = ''
   // 关闭线程即释放发送态：在途 POST 可能永不返回，不能锁住下一条线程的输入框；

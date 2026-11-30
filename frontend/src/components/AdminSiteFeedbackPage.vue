@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   siteFeedbackReasons, siteFeedbackStatuses, listSiteFeedback, getSiteFeedback, deleteSiteFeedback,
-  updateSiteFeedbackStatus, createAdminFeedbackReply, markAdminFeedbackRead,
+  updateSiteFeedbackStatus, markAdminFeedbackRead,
   type SiteFeedbackStatus, type SiteFeedbackReason,
 } from '../api/site-feedback.js'
 import { Feature } from '../app/featureCapabilities.js'
@@ -12,7 +12,7 @@ import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { apiErrorLabel } from '../utils/display.js'
 import { createRevisionGuard } from '../shared/revisionGuard.js'
 import { authorLabelOf, fmtTime, isDefiniteStatusRejection, lastAuthorReplyIdOf, previewText, reasonLabels, statusOptions } from './adminSiteFeedbackLogic.js'
-import { newIdempotencyKey } from '../shared/idempotencyKey.js'
+import { useAdminFeedbackReply } from './useAdminFeedbackReply.js'
 import AdminDangerZone from './AdminDangerZone.vue'
 import AdminDetailDrawer from './AdminDetailDrawer.vue'
 import AdminFilterBar from './AdminFilterBar.vue'
@@ -39,25 +39,32 @@ const returnFocus = ref<HTMLElement | null>(null)
 const dangerZone = ref<InstanceType<typeof AdminDangerZone> | null>(null)
 const loaded = ref(false), savingStatus = ref<Record<string, boolean>>({})
 const pendingDetailId = ref<FeedbackItem['id'] | null>(null)
-const replyText = ref(''), sendingReply = ref(false), replyError = ref('')
-/** 与契约/后端 UserText.isStorable 一致：按 Unicode 码点计数（emoji 不被算成两个）。 */
-const replyTooLong = computed(() => [...replyText.value].length > 4000)
-const replyBlank = computed(() => replyText.value.trim() === '')
+const {
+  replyText, sendingReply, replyError, replyTooLong, replyBlank, sendReply, releaseSlot, reset: resetReply,
+} = useAdminFeedbackReply({
+  canUse: () => requireFeature(Feature.ADMIN_SITE_FEEDBACK),
+  isAlive: () => !unmounted,
+  activeId: () => selected.value?.id ?? null,
+  dialogToken: () => drawerGeneration,
+  refreshThread: feedbackId => loadDetail(feedbackId),
+  reconcileRow: feedbackId => reconcileRow(feedbackId),
+  errorText: cause => apiErrorLabel(t, te, cause),
+})
 let hasLoadedOnce = false
 let unmounted = false
 let generation = 0
 /** 抽屉实例代次：关闭/重开同一条反馈也算新实例；回复错误与已读完成只回填原实例。 */
 let drawerGeneration = 0
-/** 回复发送代次：切换抽屉即释放发送态，旧请求不得解除新抽屉的发送态。 */
-let replySendGeneration = 0
-/** 当前草稿的幂等键：同文本重试复用，换文本/成功后重置。 */
-let replyAttempt: { text: string; key: string } | null = null
 /** 状态/删除操作的账号代次：切账号或转不可用时作废在途续体。 */
 let statusEpoch = 0
 let deleteEpoch = 0
 /** 行与详情各一条修订守卫：同一反馈的所有回读/写入共享同一套失效机制。 */
 const rowRevisions = createRevisionGuard()
 const detailRevisions = createRevisionGuard()
+/** 列表请求被不可用边沿作废：恢复后按当前页/筛选补拉一次。 */
+let listResumePending = false
+/** 已读推进在途时被不可用边沿打断：恢复后重读当前详情并补做已读。 */
+let detailRecoveryPending = false
 
 async function load(): Promise<void> {
   const current = ++generation
@@ -66,6 +73,7 @@ async function load(): Promise<void> {
     loading.value = false
     return
   }
+  listResumePending = false
   loading.value = true; error.value = ''
   try {
     const result = await listSiteFeedback(page.value, reason.value)
@@ -115,51 +123,6 @@ function applyStatus(id: string, status: SiteFeedbackStatus, options: { claim?: 
   if (detail.value && detail.value.id === id) detail.value = { ...detail.value, status }
   else if (pendingDetailId.value === id && selected.value?.id === id) void loadDetail(id)
 }
-async function sendReply(): Promise<void> {
-  const target = selected.value
-  // 空白仅用于判定「是否为空」；提交保留原始文本（含首尾空白/缩进），与契约承诺和渲染一致
-  if (!target || replyBlank.value || sendingReply.value || replyTooLong.value
-      || !requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
-  sendingReply.value = true
-  replyError.value = ''
-  const replyTargetId = target.id
-  // 失败归属发起时的对话框实例：仅比较反馈 ID 会把「关闭后重开同一条」的旧错误放回来
-  const dialogToken = drawerGeneration
-  const sendToken = ++replySendGeneration
-  const text = replyText.value
-  // 同一次发送的失败重试复用 key；换草稿内容才换 key。服务端按键幂等。
-  const attempt = replyAttempt && replyAttempt.text === text
-    ? replyAttempt
-    : { text, key: newIdempotencyKey() }
-  replyAttempt = attempt
-  try {
-    await createAdminFeedbackReply(replyTargetId, text, attempt.key)
-    if (!unmounted && selected.value?.id === replyTargetId && dialogToken === drawerGeneration
-        && sendToken === replySendGeneration) {
-      // 只有仍拥有当前抽屉/发送的所有权才清输入框：A 晚到时不得清掉 B 的新草稿
-      replyAttempt = null
-      replyText.value = ''
-      // 幂等回放与首发成功都只回读权威详情：本地 +1 会让丢失 201 后的重试多算一条，
-      // 且回读失败时错误计数无法被纠正。
-      await loadDetail(replyTargetId)
-    } else {
-      // 已切走/关闭/重开：不做本地 +1/REPLIED（可能覆盖更新的行数据），也不认领新抽屉的详情代次，
-      // 直接回读服务端校准列表行
-      await reconcileRow(replyTargetId)
-    }
-  } catch (cause) {
-    // 失败也只在发起它的对话框实例仍有效时显示，避免把 A 的失败写进 B 或重开的 A
-    if (!unmounted && selected.value?.id === replyTargetId && dialogToken === drawerGeneration
-        && sendToken === replySendGeneration) {
-      replyError.value = apiErrorLabel(t, te, cause)
-    }
-  }
-  finally {
-    // 只有仍持有发送所有权的请求才能解除发送态（后一次发送可能已开始）
-    if (sendToken === replySendGeneration) sendingReply.value = false
-  }
-}
-
 async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promise<void> {
   if (next === item.status || savingStatus.value[item.id] || !requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
   savingStatus.value = { ...savingStatus.value, [item.id]: true }
@@ -275,6 +238,8 @@ async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
   const lastReplyId = lastAuthorReplyId(authoritative)
   // 以详情响应的权威未读数判定：列表缓存可能早于详情（作者在两步之间发了回复）
   if (authoritative.unreadAuthorReplies <= 0 || lastReplyId === null) return
+  // 已读推进可能悬挂在 POST/回读上：不可用边沿保留此标记，恢复后重读详情补做
+  detailRecoveryPending = true
   // 已读完成归属发起时的抽屉实例：关闭重开同一条后，旧实例不得认领新抽屉的详情代次
   const drawerToken = drawerGeneration
   try {
@@ -287,19 +252,19 @@ async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
     } else {
       await reconcileRow(authoritative.id)
     }
+    if (requireFeature(Feature.ADMIN_SITE_FEEDBACK)) detailRecoveryPending = false
   } catch {
-    // 已读标记 best-effort：失败保留未读角标，下次打开重试
+    // 已读标记 best-effort：失败保留未读角标，下次打开重试；断网期间则等恢复补做
+    if (requireFeature(Feature.ADMIN_SITE_FEEDBACK)) detailRecoveryPending = false
   }
 }
 
 async function openDetail(item: FeedbackItem, event?: Event) {
   drawerGeneration += 1
-  replySendGeneration += 1
-  sendingReply.value = false
-  replyAttempt = null
+  resetReply()
+  detailRecoveryPending = false
   returnFocus.value = event ? rowOpenTarget(event) : null
   selected.value = item; detail.value = null; deleting.value = false
-  replyText.value = ''; replyError.value = ''
   dangerZone.value?.reset()
   pendingDetailId.value = item.id
   // 仅在详情成功加载且仍停留在该条时推进已读；GET 失败不清未读
@@ -310,11 +275,19 @@ function onRowClick(item: FeedbackItem, event: Event) { if (!isRowControlClick(e
 function closeDetail() {
   if (deleting.value) return
   drawerGeneration += 1
-  replySendGeneration += 1
-  sendingReply.value = false
-  replyAttempt = null
+  releaseSlot()
+  detailRecoveryPending = false
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null; detail.value = null; pendingDetailId.value = null
+}
+/** 恢复后重读选中详情并补做已读（不可用可能打断了 GET 或已读推进）。 */
+function recoverSelectedDetail(): void {
+  const target = selected.value
+  if (!target) return
+  detailRecoveryPending = false
+  void loadDetail(target.id).then(loaded => {
+    if (loaded && !unmounted && selected.value?.id === loaded.id) void markRowRead(loaded)
+  })
 }
 async function remove() {
   const target = selected.value
@@ -338,15 +311,13 @@ onMounted(load)
 function resetForAccount(): void {
   generation += 1
   drawerGeneration += 1
-  replySendGeneration += 1
+  resetReply()
   statusEpoch += 1
   deleteEpoch += 1
+  listResumePending = false
+  detailRecoveryPending = false
   savingStatus.value = {}
   deleting.value = false
-  replyText.value = ''
-  replyError.value = ''
-  sendingReply.value = false
-  replyAttempt = null
   pendingDetailId.value = null
   selected.value = null
   detail.value = null
@@ -362,30 +333,38 @@ watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
   if (!available) {
     // 列表 GET/写操作可能永不返回：作废在途续体并释放控件，恢复后才能重新发起
     generation += 1
+    if (loading.value) listResumePending = true
     loading.value = false
     statusEpoch += 1
     deleteEpoch += 1
     savingStatus.value = {}
     deleting.value = false
+    // 作废在途发送并释放输入框；草稿与幂等键保留，恢复后重试同文本复用同一 key
+    releaseSlot(true)
     if (pendingDetailId.value !== null) {
       detailRevisions.claim(pendingDetailId.value)
       pendingDetailId.value = null
     }
     return
   }
-  if (!hasLoadedOnce && !loading.value) void load()
-  // 恢复后补拉已打开但未加载出详情的抽屉（不可用期间 pending 已被清理）
-  else if (selected.value && detail.value === null && pendingDetailId.value === null) {
-    void loadDetail(selected.value.id)
+  // 初次加载或被作废的分页/筛选请求都按当前页与筛选补拉一次
+  if (!loading.value && (listResumePending || !hasLoadedOnce)) {
+    listResumePending = false
+    void load()
   }
+  // 恢复后补拉未加载出的详情，或重读被打断的已读推进
+  if (selected.value && pendingDetailId.value === null
+      && (detail.value === null || detailRecoveryPending)) recoverSelectedDetail()
 })
 onBeforeUnmount(() => {
   unmounted = true
   generation++
   drawerGeneration += 1
-  replySendGeneration += 1
+  releaseSlot(true)
   statusEpoch += 1
   deleteEpoch += 1
+  listResumePending = false
+  detailRecoveryPending = false
   // 作废在途详情：卸载后迟到的详情不得触发已读推进或回填已关闭的抽屉
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null

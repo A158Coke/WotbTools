@@ -677,3 +677,18 @@ it('回复 POST 在途期间不可用：释放发送态、保留草稿并在恢�
   resolvePost({ id: '14', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'draft text', createdAt: '2026-01-05T00:00:00Z' })
   await flushPromises()
 })
+
+it('已读 POST 在途转不可用：恢复后重开线程并补做已读', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  api.markMyFeedbackRead.mockImplementationOnce(() => new Promise(() => {}))
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(api.markMyFeedbackRead).toHaveBeenCalledTimes(1)
+  gate.available.value = false
+  await flushPromises()
+  gate.available.value = true
+  await flushPromises()
+  // 线程已填充也不能跳过恢复：重开线程重新 GET 并补做已读
+  expect(api.markMyFeedbackRead).toHaveBeenCalledTimes(2)
+})
