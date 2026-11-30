@@ -95,6 +95,10 @@ watch(() => isAvailable(Feature.SITE_FEEDBACK), available => {
     threadGeneration += 1
     loading.value = false
     threadLoading.value = false
+    // 在途回复可能永不返回：释放发送态并作废旧所有权；草稿与幂等键保留，
+    // 恢复后重试同文本会复用同一 key，不会重复入库。
+    sendGeneration += 1
+    sending.value = false
     return
   }
   if (!authenticated.value) return
@@ -271,6 +275,8 @@ async function sendReply(): Promise<void> {
     await createMyFeedbackReply(id, text, attempt.key)
     // POST 成功即发送成功：清空输入并提示，后续刷新失败不回滚也不报发送错误。
     if (!ownsComposer(sendToken, id, dialogToken)) return
+    // POST 已成功：立即释放输入框，后续线程回读即使挂起/失败也不影响继续发送
+    sending.value = false
     replyAttempt = null
     replyText.value = ''
     showToast({ id: 'site-feedback-reply', tone: 'success', titleKey: 'siteFeedback.thread.replySent' })

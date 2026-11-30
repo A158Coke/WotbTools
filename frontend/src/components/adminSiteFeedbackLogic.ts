@@ -20,3 +20,20 @@ export function lastAuthorReplyIdOf(detail: { replies: Array<{ id: string; autho
   }
   return null
 }
+
+type Translate = (key: string) => string
+
+export function previewText(value: string | null, max = 120): string {
+  const chars = [...(value || '')]
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : (value || '—')
+}
+
+export function reasonLabels(t: Translate, codes: readonly string[]): string {
+  return codes.map(code => t(`siteFeedback.reasons.${code}`)).join(', ')
+}
+
+export function fmtTime(value: string): string { return new Date(value).toLocaleString() }
+
+export function statusOptions(t: Translate, statuses: readonly string[], saving: boolean) {
+  return statuses.map(value => ({ value, label: t('siteFeedback.status.' + value), disabled: saving }))
+}

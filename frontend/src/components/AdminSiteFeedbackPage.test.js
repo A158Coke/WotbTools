@@ -1058,3 +1058,76 @@ it('管理员详情 GET 在途期间不可用：恢复后重新补拉', async ()
   expect(api.getSiteFeedback).toHaveBeenCalledTimes(2)
   expect(detailStatusText(wrapper)).toContain('siteFeedback.status.PENDING')
 })
+
+it('旧账号的删除成功续体不关闭新账号已打开的抽屉', async () => {
+  let resolveDelete
+  api.deleteSiteFeedback.mockImplementationOnce(() => new Promise(resolve => { resolveDelete = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="admin-danger-start"]').trigger('click')
+  await wrapper.get('[data-testid="admin-danger-confirm"]').trigger('click')
+  await flushPromises()
+  tokenParsed.value = { sub: 'admin-b' }
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  const listCalls = api.listSiteFeedback.mock.calls.length
+  resolveDelete()
+  await flushPromises()
+  // 旧账号的删除回调不得关闭新账号的抽屉，也不得替它刷新列表
+  expect(wrapper.find('[data-testid="admin-detail-drawer"]').exists()).toBe(true)
+  expect(api.listSiteFeedback).toHaveBeenCalledTimes(listCalls)
+})
+
+it('旧账号的状态 PATCH 成功不落地到新账号的抽屉', async () => {
+  let resolveUpdate
+  api.updateSiteFeedbackStatus.mockImplementationOnce(() => new Promise(resolve => { resolveUpdate = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('tbody [data-value=FIXED]').trigger('click')
+  await flushPromises()
+  tokenParsed.value = { sub: 'admin-b' }
+  await flushPromises()
+  // B 的详情快照为 PENDING；旧续体若落地会先把抽屉改成 FIXED 并重发详情读取
+  api.getSiteFeedback.mockResolvedValueOnce({ ...row, replies: [] })
+    .mockImplementationOnce(() => new Promise(() => {}))
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  resolveUpdate()
+  await flushPromises()
+  expect(detailStatusText(wrapper)).toContain('siteFeedback.status.PENDING')
+  expect(api.getSiteFeedback).toHaveBeenCalledTimes(1)
+})
+
+it('状态 PATCH 在途转不可用：释放状态控件且旧响应不落地', async () => {
+  let resolveUpdate
+  api.updateSiteFeedbackStatus.mockImplementationOnce(() => new Promise(resolve => { resolveUpdate = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('tbody [data-value=FIXED]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('tbody [data-value=FIXED]').element.disabled).toBe(true)
+  gate.status.value = { available: false, pending: false }
+  await flushPromises()
+  expect(wrapper.get('tbody [data-value=FIXED]').element.disabled).toBe(false)
+  resolveUpdate()
+  await flushPromises()
+  expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('PENDING')
+  expect(api.getSiteFeedback).not.toHaveBeenCalled()
+})
+
+it('列表 GET 在途期间不可用：释放加载态并在恢复后重新拉取', async () => {
+  api.listSiteFeedback.mockImplementationOnce(() => new Promise(() => {}))
+  const wrapper = mountPage()
+  await flushPromises()
+  expect(api.listSiteFeedback).toHaveBeenCalledTimes(1)
+  expect(wrapper.text()).toContain('siteFeedback.loading')
+  gate.status.value = { available: false, pending: false }
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('siteFeedback.loading')
+  gate.status.value = { available: true, pending: false }
+  await flushPromises()
+  expect(api.listSiteFeedback).toHaveBeenCalledTimes(2)
+})

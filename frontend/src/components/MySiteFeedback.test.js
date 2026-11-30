@@ -635,3 +635,45 @@ it('线程请求在途期间不可用：释放线程加载态并在恢复后重�
   expect(api.getMyFeedbackThread.mock.calls.length).toBeGreaterThanOrEqual(2)
   expect(api.getMyFeedbackThread).toHaveBeenCalledTimes(3)
 })
+
+it('回复 POST 成功但线程刷新挂起：立即释放输入框', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  // 打开线程的读取完成后，再让发送后的回读挂起（GET 从不返回）
+  api.getMyFeedbackThread.mockImplementation(() => new Promise(() => {}))
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('another')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createMyFeedbackReply).toHaveBeenCalledTimes(1)
+  // POST 已成功，后续线程回读挂起不能把输入框锁死
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').attributes('disabled')).toBeUndefined()
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('')
+})
+
+it('回复 POST 在途期间不可用：释放发送态、保留草稿并在恢复后复用幂等键', async () => {
+  let resolvePost
+  api.createMyFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { resolvePost = resolve }))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('draft text')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').attributes('disabled')).toBeDefined()
+  gate.available.value = false
+  await flushPromises()
+  // 在途 POST 可能永不返回：释放发送态但保留草稿与幂等键
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').attributes('disabled')).toBeUndefined()
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('draft text')
+  gate.available.value = true
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createMyFeedbackReply).toHaveBeenCalledTimes(2)
+  expect(api.createMyFeedbackReply.mock.calls[0][2]).toBe(api.createMyFeedbackReply.mock.calls[1][2])
+  resolvePost({ id: '14', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'draft text', createdAt: '2026-01-05T00:00:00Z' })
+  await flushPromises()
+})

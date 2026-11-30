@@ -11,7 +11,7 @@ import { useAuthIdentity } from '../composables/useAuth.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { apiErrorLabel } from '../utils/display.js'
 import { createRevisionGuard } from '../shared/revisionGuard.js'
-import { authorLabelOf, isDefiniteStatusRejection, lastAuthorReplyIdOf } from './adminSiteFeedbackLogic.js'
+import { authorLabelOf, fmtTime, isDefiniteStatusRejection, lastAuthorReplyIdOf, previewText, reasonLabels, statusOptions } from './adminSiteFeedbackLogic.js'
 import { newIdempotencyKey } from '../shared/idempotencyKey.js'
 import AdminDangerZone from './AdminDangerZone.vue'
 import AdminDetailDrawer from './AdminDetailDrawer.vue'
@@ -44,7 +44,6 @@ const replyText = ref(''), sendingReply = ref(false), replyError = ref('')
 const replyTooLong = computed(() => [...replyText.value].length > 4000)
 const replyBlank = computed(() => replyText.value.trim() === '')
 let hasLoadedOnce = false
-let blockedInitialLoad = false
 let unmounted = false
 let generation = 0
 /** 抽屉实例代次：关闭/重开同一条反馈也算新实例；回复错误与已读完成只回填原实例。 */
@@ -53,6 +52,9 @@ let drawerGeneration = 0
 let replySendGeneration = 0
 /** 当前草稿的幂等键：同文本重试复用，换文本/成功后重置。 */
 let replyAttempt: { text: string; key: string } | null = null
+/** 状态/删除操作的账号代次：切账号或转不可用时作废在途续体。 */
+let statusEpoch = 0
+let deleteEpoch = 0
 /** 行与详情各一条修订守卫：同一反馈的所有回读/写入共享同一套失效机制。 */
 const rowRevisions = createRevisionGuard()
 const detailRevisions = createRevisionGuard()
@@ -61,11 +63,9 @@ async function load(): Promise<void> {
   const current = ++generation
   const rowSequenceAtStart = rowRevisions.sequence()
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) {
-    if (!hasLoadedOnce) blockedInitialLoad = true
     loading.value = false
     return
   }
-  blockedInitialLoad = false
   loading.value = true; error.value = ''
   try {
     const result = await listSiteFeedback(page.value, reason.value)
@@ -98,24 +98,8 @@ function clearResults() { items.value = []; totalPages.value = 0; totalItems.val
 function filterChanged() { page.value = 0; clearResults(); void load() }
 function removeReasonChip() { reason.value = ''; filterChanged() }
 function move(delta: number) { page.value += delta; clearResults(); void load() }
-function previewText(value: string | null) {
-  const chars = [...(value || '')]
-  return chars.length > 120 ? `${chars.slice(0, 120).join('')}…` : (value || '—')
-}
-function reasonLabels(codes: readonly SiteFeedbackReason[]) {
-  return codes.map(code => t(`siteFeedback.reasons.${code}`)).join(', ')
-}
-function fmtTime(value: string) { return new Date(value).toLocaleString() }
 function reasonChips() {
   return reason.value ? [{ key: 'reason', label: `${t('siteFeedback.filter')}: ${t(`siteFeedback.reasons.${reason.value}`)}` }] : []
-}
-
-function statusOptions(id: string) {
-  return siteFeedbackStatuses.map(value => ({ value, label: t('siteFeedback.status.' + value), disabled: !!savingStatus.value[id] }))
-}
-
-function authorLabel(item: { hasAuthor: boolean; authorDisplayName: string | null; authorUsername: string | null }): string {
-  return authorLabelOf(t, item)
 }
 
 function applyStatus(id: string, status: SiteFeedbackStatus, options: { claim?: boolean } = {}): void {
@@ -182,36 +166,41 @@ async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promi
   error.value = ''
   // 写入失败归属发起时的抽屉实例：A 的失败不得显示在已切到的 B 上（列表级无抽屉时仍显示）
   const drawerToken = drawerGeneration
+  const epoch = statusEpoch
   try {
     await updateSiteFeedbackStatus(item.id, next)
+    if (epoch !== statusEpoch) return
     applyStatus(item.id, next)
-    // 写成功后发起权威读：抽屉开着走详情刷新，否则只回填行。
-    // 不用客户端发起顺序推断快照新旧——PATCH 提交后的读才是"实际序列化"后的状态。
-    // applyStatus 在初次详情仍未落地时已接管一次 loadDetail（pendingDetailId 分支），
-    // 这里不能再发第二次：双重认领会丢弃两个成功响应且 winner 静默失败时抽屉永久加载。
+    // 写成功后发起权威读：抽屉开着走详情刷新，否则只回填行；不按客户端发起顺序推断快照新旧。
+    // applyStatus 在初次详情未落地时已接管一次 loadDetail（pendingDetailId），这里不能再发第二次。
     if (unmounted) return
     if (selected.value?.id === item.id) {
       if (pendingDetailId.value !== item.id) void loadDetail(item.id, { silent: true })
     } else void reconcileRow(item.id)
   } catch (cause) {
+    if (epoch !== statusEpoch) return
     if (isDefiniteStatusRejection(cause)) {
       if (!unmounted && (selected.value === null
           || (selected.value.id === item.id && drawerToken === drawerGeneration))) {
         error.value = apiErrorLabel(t, te, cause)
       }
     } else {
-      await reconcileStatus(item, drawerToken)
+      await reconcileStatus(item, drawerToken, epoch)
     }
   } finally {
-    const rest = { ...savingStatus.value }
-    delete rest[item.id]
-    savingStatus.value = rest
+    if (epoch === statusEpoch) {
+      const rest = { ...savingStatus.value }
+      delete rest[item.id]
+      savingStatus.value = rest
+    }
   }
 }
-async function reconcileStatus(item: FeedbackItem, drawerToken: number = drawerGeneration): Promise<void> {
+async function reconcileStatus(item: FeedbackItem, drawerToken: number = drawerGeneration,
+    epoch: number = statusEpoch): Promise<void> {
   const rowToken = rowRevisions.claim(item.id)
   try {
     const result = await getSiteFeedback(item.id)
+    if (epoch !== statusEpoch) return
     // 歧义回读只认领行修订：详情修订归详情加载所有。若在这里认领详情，
     // 在途的初次详情会被丢弃且无法清理 pendingDetailId，抽屉永久停在加载态。
     // 所有会落地详情的写入/回读（loadDetail/applyStatus/reconcileRow）都会先认领行修订，
@@ -219,7 +208,7 @@ async function reconcileStatus(item: FeedbackItem, drawerToken: number = drawerG
     if (!rowRevisions.holds(item.id, rowToken)) return
     applyStatus(item.id, result.status, { claim: false })
   } catch {
-    if (!unmounted && (selected.value === null
+    if (epoch === statusEpoch && !unmounted && (selected.value === null
         || (selected.value.id === item.id && drawerToken === drawerGeneration))) {
       error.value = t('siteFeedback.statusUnconfirmed')
     }
@@ -331,14 +320,18 @@ async function remove() {
   const target = selected.value
   if (deleting.value || !target || !requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
   deleting.value = true; error.value = ''
+  const epoch = deleteEpoch
   try {
     await deleteSiteFeedback(target.id)
+    if (epoch !== deleteEpoch) return
     returnFocus.value = pageRoot.value
     deleting.value = false
     closeDetail()
     await load()
-  } catch (cause) { error.value = apiErrorLabel(t, te, cause) }
-  finally { deleting.value = false }
+  } catch (cause) {
+    if (epoch === deleteEpoch) error.value = apiErrorLabel(t, te, cause)
+  }
+  finally { if (epoch === deleteEpoch) deleting.value = false }
 }
 onMounted(load)
 /** 账号替换：作废在途列表/详情/发送，清掉抽屉与草稿，按新管理员重载。 */
@@ -346,7 +339,10 @@ function resetForAccount(): void {
   generation += 1
   drawerGeneration += 1
   replySendGeneration += 1
+  statusEpoch += 1
+  deleteEpoch += 1
   savingStatus.value = {}
+  deleting.value = false
   replyText.value = ''
   replyError.value = ''
   sendingReply.value = false
@@ -357,7 +353,6 @@ function resetForAccount(): void {
   error.value = ''
   items.value = []
   hasLoadedOnce = false
-  blockedInitialLoad = false
 }
 watch([authenticated, subject], ([value]) => {
   resetForAccount()
@@ -365,14 +360,20 @@ watch([authenticated, subject], ([value]) => {
 })
 watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
   if (!available) {
-    // 详情 GET 可能永不返回：作废并清 pending，恢复后才能重新发起
+    // 列表 GET/写操作可能永不返回：作废在途续体并释放控件，恢复后才能重新发起
+    generation += 1
+    loading.value = false
+    statusEpoch += 1
+    deleteEpoch += 1
+    savingStatus.value = {}
+    deleting.value = false
     if (pendingDetailId.value !== null) {
       detailRevisions.claim(pendingDetailId.value)
       pendingDetailId.value = null
     }
     return
   }
-  if (blockedInitialLoad && !hasLoadedOnce && !loading.value) void load()
+  if (!hasLoadedOnce && !loading.value) void load()
   // 恢复后补拉已打开但未加载出详情的抽屉（不可用期间 pending 已被清理）
   else if (selected.value && detail.value === null && pendingDetailId.value === null) {
     void loadDetail(selected.value.id)
@@ -383,6 +384,8 @@ onBeforeUnmount(() => {
   generation++
   drawerGeneration += 1
   replySendGeneration += 1
+  statusEpoch += 1
+  deleteEpoch += 1
   // 作废在途详情：卸载后迟到的详情不得触发已读推进或回填已关闭的抽屉
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null
@@ -416,8 +419,8 @@ onBeforeUnmount(() => {
         <tbody>
           <tr v-for="item in items" :key="item.id" class="is-clickable" :class="{ 'is-active': selected?.id === item.id }" @click="onRowClick(item, $event)">
             <td class="cell-primary"><button type="button" class="admin-list-open" data-testid="feedback-row-open" @click="openDetail(item, $event)">{{ fmtTime(item.createdAt) }}</button></td>
-            <td :data-label="$t('siteFeedback.author')">{{ authorLabel(item) }}</td>
-            <td :data-label="$t('siteFeedback.filter')">{{ reasonLabels(item.reasonCodes) }}</td>
+            <td :data-label="$t('siteFeedback.author')">{{ authorLabelOf(t, item) }}</td>
+            <td :data-label="$t('siteFeedback.filter')">{{ reasonLabels(t, item.reasonCodes) }}</td>
             <td class="is-wrap" :data-label="$t('siteFeedback.comment')">
               {{ previewText(item.feedbackText) }}
               <span v-if="item.unreadAuthorReplies > 0" class="feedback-unread-chip" data-testid="feedback-unread-chip">{{ item.unreadAuthorReplies }}</span>
@@ -425,7 +428,7 @@ onBeforeUnmount(() => {
             </td>
             <td :data-label="$t('siteFeedback.page')">{{ item.pageView || '—' }}</td>
             <td class="feedback-status-cell" :data-label="$t('siteFeedback.statusLabel')">
-              <SegmentedControl :model-value="item.status" :options="statusOptions(item.id)" wrap
+              <SegmentedControl :model-value="item.status" :options="statusOptions(t, siteFeedbackStatuses, !!savingStatus[item.id])" wrap
                 :ariaLabel="$t('siteFeedback.statusLabel')" @update:model-value="changeStatus(item, $event)" />
             </td>
           </tr>
@@ -446,9 +449,9 @@ onBeforeUnmount(() => {
         <section class="admin-list-section">
           <dl class="admin-list-dl">
             <dt>{{ $t('siteFeedback.created') }}</dt><dd>{{ fmtTime(selected.createdAt) }}</dd>
-            <dt>{{ $t('siteFeedback.author') }}</dt><dd>{{ authorLabel(selected) }}</dd>
+            <dt>{{ $t('siteFeedback.author') }}</dt><dd>{{ authorLabelOf(t, selected) }}</dd>
             <dt>{{ $t('siteFeedback.page') }}</dt><dd>{{ selected.pageView || '—' }}</dd>
-            <dt>{{ $t('siteFeedback.filter') }}</dt><dd>{{ reasonLabels(selected.reasonCodes) }}</dd>
+            <dt>{{ $t('siteFeedback.filter') }}</dt><dd>{{ reasonLabels(t, selected.reasonCodes) }}</dd>
           </dl>
         </section>
         <p v-if="!detail && !error" class="admin-list-muted" role="status">{{ $t('siteFeedback.loading') }}</p>
@@ -459,7 +462,7 @@ onBeforeUnmount(() => {
             <h3 class="admin-list-section-title">{{ $t('siteFeedback.threadTitle') }}</h3>
             <ol class="feedback-thread-list">
               <li v-for="reply in detail.replies" :key="reply.id" class="feedback-thread-item" :class="reply.authorRole === 'ADMIN' ? 'is-admin' : 'is-author'">
-                <span class="feedback-thread-role">{{ reply.authorRole === 'ADMIN' ? $t('siteFeedback.threadAdminLabel') : authorLabel(detail) }}</span>
+                <span class="feedback-thread-role">{{ reply.authorRole === 'ADMIN' ? $t('siteFeedback.threadAdminLabel') : authorLabelOf(t, detail) }}</span>
                 <pre class="admin-list-pre feedback-thread-body">{{ reply.body }}</pre>
                 <time class="admin-list-muted">{{ fmtTime(reply.createdAt) }}</time>
               </li>
