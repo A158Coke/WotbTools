@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -176,6 +177,25 @@ class SiteFeedbackReplyPersistenceTest {
         assertEquals(List.of(first), page1.items().stream().map(item -> item.id()).toList());
         // 无 beforeId 的首屏刷新看到最新行（新插入的 newer 不进入游标页）
         assertEquals(newer, service.listMine(ALICE.keycloakUserId(), 0, 2).items().getFirst().id());
+    }
+
+    @Test void hasMoreReflectsCursorRowsNotWholeTableCount() {
+        final String first = createAsAlice();
+        final String second = createAsAlice();
+        final String third = createAsAlice();
+        final String fourth = createAsAlice();
+        final String fifth = createAsAlice();
+        final var page0 = service.listMine(ALICE.keycloakUserId(), 0, 2);
+        assertEquals(List.of(fifth, fourth), page0.items().stream().map(item -> item.id()).toList());
+        assertTrue(page0.hasMore());
+        // 删除已加载行：全库 count 降到 4（totalPages=2），但游标后仍有 3,2,1
+        jdbc.update("DELETE FROM site_feedback WHERE id = ?", Long.parseLong(fifth));
+        final var page1 = service.listMine(ALICE.keycloakUserId(), 1, 2, Long.parseLong(fourth));
+        assertEquals(List.of(third, second), page1.items().stream().map(item -> item.id()).toList());
+        assertTrue(page1.hasMore());
+        final var page2 = service.listMine(ALICE.keycloakUserId(), 2, 2, Long.parseLong(second));
+        assertEquals(List.of(first), page2.items().stream().map(item -> item.id()).toList());
+        assertFalse(page2.hasMore());
     }
 
     @Test void readMarkersOnlyAcceptOpponentRoleReplies() {

@@ -174,23 +174,28 @@ describe('useSiteFeedbackUnread', () => {
     expect(unreadCount.value).toBe(4)
   })
 
-  it('功能不可用立即释放身份槽，不等下一轮轮询', async () => {
+  it('功能不可用立即释放身份槽并清角标，不等下一轮轮询', async () => {
     const pending: { resolve?: (value: number) => void } = {}
     api.getMyUnreadCount
+      .mockResolvedValueOnce(5)
       .mockImplementationOnce(() => new Promise<number>(resolve => { pending.resolve = resolve }))
       .mockResolvedValueOnce(7)
     const { start, unreadCount } = useSiteFeedbackUnread()
     start()
     await flushMicrotasks()
-    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
-    // 请求挂死期间功能短暂不可用（OFFLINE/DEGRADED/SERVICE_UNAVAILABLE）并在下一轮 tick 前恢复：
-    // 不可用边沿必须立即失效在途请求，不能等 60s tick
-    gate.available.value = false
-    await flushMicrotasks()
-    gate.available.value = true
+    expect(unreadCount.value).toBe(5)
+    // 第二轮请求挂死期间功能短暂不可用并在下一轮 tick 前恢复
     await vi.advanceTimersByTimeAsync(60_000)
     await flushMicrotasks()
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
+    gate.available.value = false
+    await flushMicrotasks()
+    // 不可用边沿立即清角标，不能保留已发布的旧计数到下一轮
+    expect(unreadCount.value).toBe(0)
+    gate.available.value = true
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(3)
     expect(unreadCount.value).toBe(7)
   })
 })

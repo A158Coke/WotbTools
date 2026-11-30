@@ -6437,7 +6437,8 @@ export default {
         "page",
         "size",
         "totalItems",
-        "totalPages"
+        "totalPages",
+        "hasMore"
       ],
       "properties": {
         "items": {
@@ -6462,6 +6463,10 @@ export default {
         "totalPages": {
           "type": "integer",
           "minimum": 0
+        },
+        "hasMore": {
+          "type": "boolean",
+          "description": "True when another page exists after the returned rows, determined by fetching size+1 rows. Authoritative for cursor paging (totalPages reflects the whole-table count and may shrink after deletes)."
         }
       }
     },

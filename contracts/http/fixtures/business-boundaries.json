@@ -553,7 +553,7 @@
   },
   {
     "schema": "MySiteFeedbackPage",
-    "value": { "items": [{ "id": "123", "reasonCodes": ["BUG"], "feedbackText": "note", "pageView": "hof", "createdAt": "2026-10-01T12:00:00Z", "status": "REPLIED", "replyCount": 1, "unreadCount": 1 }], "page": 0, "size": 25, "totalItems": 1, "totalPages": 1 }
+    "value": { "items": [{ "id": "123", "reasonCodes": ["BUG"], "feedbackText": "note", "pageView": "hof", "createdAt": "2026-10-01T12:00:00Z", "status": "REPLIED", "replyCount": 1, "unreadCount": 1 }], "page": 0, "size": 25, "totalItems": 1, "totalPages": 1, "hasMore": true }
   },
   {
     "schema": "MySiteFeedbackThread",

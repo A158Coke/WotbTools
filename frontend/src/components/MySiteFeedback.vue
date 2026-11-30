@@ -21,7 +21,8 @@ const subject = computed(() => tokenParsed.value?.sub ?? null)
 
 const items = ref<MySiteFeedbackItem[]>([])
 const page = ref(0)
-const totalPages = ref(0)
+/** 游标是否还有下一页：由服务端按 size+1 实取判定，不能用全库 totalPages（删除会让它缩小）。 */
+const hasMore = ref(false)
 const loading = ref(false)
 const error = ref('')
 const openedId = ref<string | null>(null)
@@ -53,7 +54,7 @@ onBeforeUnmount(() => {
 function reset(): void {
   items.value = []
   page.value = 0
-  totalPages.value = 0
+  hasMore.value = false
   error.value = ''
   if (openedId.value !== null) closeThread()
 }
@@ -94,7 +95,7 @@ async function load(reset: boolean): Promise<void> {
       if (current !== generation) return
       applyListSnapshot(result.items, rowSequenceAtStart)
       page.value = result.page
-      totalPages.value = result.totalPages
+      hasMore.value = result.hasMore
       return
     }
     // 继续翻页用 id 游标而不是 OFFSET：以已加载最后一条为界，新插入的更高 id 不会移动边界，
@@ -107,7 +108,7 @@ async function load(reset: boolean): Promise<void> {
     items.value = [...items.value, ...additions]
     for (const entry of additions) rowRevisions.claim(entry.id)
     page.value = result.page
-    totalPages.value = result.totalPages
+    hasMore.value = result.hasMore
   } catch (cause) { if (current === generation) error.value = apiErrorLabel(t, te, cause) }
   finally { if (current === generation) loading.value = false }
 }
@@ -195,6 +196,10 @@ function closeThread(): void {
   thread.value = null
   replyText.value = ''
   sendError.value = ''
+  // 关闭线程即释放发送态：在途 POST 可能永不返回，不能锁住下一条线程的输入框；
+  // 推进发送代号后旧请求的成功/失败/收尾都不再拥有输入框。
+  sendGeneration += 1
+  sending.value = false
   openedButton.value?.focus()
   openedButton.value = null
 }
@@ -279,7 +284,7 @@ function statusLabel(status: SiteFeedbackStatus): string { return t(`siteFeedbac
         </button>
       </li>
     </ul>
-    <div v-if="page + 1 < totalPages" class="my-feedback-more">
+    <div v-if="hasMore" class="my-feedback-more">
       <button type="button" data-testid="my-feedback-more" :disabled="loading" @click="load(false)">
         {{ $t('siteFeedback.mine.loadMore') }}
       </button>

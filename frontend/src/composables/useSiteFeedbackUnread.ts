@@ -79,6 +79,8 @@ function start(): void {
       generation += 1
       inFlight = null
       rerunPending = false
+      // 与 poll() 的不可用分支同口径：立即清角标，不能留旧计数到下一轮
+      unreadCount.value = 0
     })
     stopAuthWatch = () => { stop(); stopUnavailable() }
   }

@@ -138,7 +138,7 @@ class ApiContractTest {
         cases.add(new WireCase("MySiteFeedbackPage", new MySiteFeedbackPage(
                 List.of(new MySiteFeedbackListItem("123", siteReasons, "note", "hof", created,
                         SiteFeedbackStatus.REPLIED, 1, 1)),
-                0, 25, 1, 1)));
+                0, 25, 1, 1, true)));
         cases.add(new WireCase("MySiteFeedbackThread", new MySiteFeedbackThread("123", siteReasons, "note", "hof",
                 created, SiteFeedbackStatus.REPLIED,
                 List.of(adminReply, new SiteFeedbackReply("502", SiteFeedbackReplyAuthorRole.AUTHOR,

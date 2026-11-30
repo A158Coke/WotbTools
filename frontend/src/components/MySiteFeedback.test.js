@@ -48,7 +48,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   authenticated.value = true
   tokenParsed.value = { sub: 'user-a' }
-  api.listMyFeedback.mockResolvedValue({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  api.listMyFeedback.mockResolvedValue({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1, hasMore: false })
   api.getMyFeedbackThread.mockResolvedValue(thread)
   api.createMyFeedbackReply.mockResolvedValue({ id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'x', createdAt: '2026-01-04T00:00:00Z' })
   api.markMyFeedbackRead.mockResolvedValue(undefined)
@@ -71,7 +71,7 @@ it('渲染列表并在未登录切换后重新加载', async () => {
 })
 
 it('空反馈显示空态', async () => {
-  api.listMyFeedback.mockResolvedValue({ items: [], page: 0, size: 25, totalItems: 0, totalPages: 0 })
+  api.listMyFeedback.mockResolvedValue({ items: [], page: 0, size: 25, totalItems: 0, totalPages: 0, hasMore: false })
   const wrapper = mountSection()
   await flushPromises()
   expect(wrapper.get('[data-testid="my-feedback-empty"]').text()).toBe('siteFeedback.mine.empty')
@@ -160,8 +160,8 @@ it('空回复不可发送，失败时保留输入不误报成功', async () => {
 })
 
 it('已登录时账号切换会重置旧账号数据并按新账号重载', async () => {
-  api.listMyFeedback.mockResolvedValueOnce({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
-  api.listMyFeedback.mockResolvedValueOnce({ items: [], page: 0, size: 25, totalItems: 0, totalPages: 0 })
+  api.listMyFeedback.mockResolvedValueOnce({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1, hasMore: false })
+  api.listMyFeedback.mockResolvedValueOnce({ items: [], page: 0, size: 25, totalItems: 0, totalPages: 0, hasMore: false })
   const wrapper = mountSection()
   await flushPromises()
   await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
@@ -181,7 +181,7 @@ it('已登录时账号切换会重置旧账号数据并按新账号重载', asyn
 it('账号切换时旧账号进行中的列表请求不会落地到新账号视图', async () => {
   let resolveOld
   api.listMyFeedback.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
-  api.listMyFeedback.mockResolvedValueOnce({ items: [], page: 0, size: 25, totalItems: 0, totalPages: 0 })
+  api.listMyFeedback.mockResolvedValueOnce({ items: [], page: 0, size: 25, totalItems: 0, totalPages: 0, hasMore: false })
   const wrapper = mountSection()
   await flushPromises()
   tokenParsed.value = { sub: 'user-b' }
@@ -250,7 +250,7 @@ it('发送请求挂起期间切到另一线程时不为旧线程认领代际，�
   const secondThread = { ...secondRow, replies: [], unreadCount: 0 }
   const pendingReply = {}
   const pendingThreadB = {}
-  api.listMyFeedback.mockResolvedValue({ items: [row, secondRow], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  api.listMyFeedback.mockResolvedValue({ items: [row, secondRow], page: 0, size: 25, totalItems: 2, totalPages: 1, hasMore: false })
   api.createMyFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { pendingReply.resolve = resolve }))
   api.getMyFeedbackThread
     .mockResolvedValueOnce(thread)
@@ -322,7 +322,7 @@ it('卸载后迟到的线程不推进已读', async () => {
 
 it('回复失败时已切到另一线程：错误不显示在新线程', async () => {
   const secondRow = { id: '8', reasonCodes: ['BUG'], feedbackText: 'second thing', pageView: 'replay', createdAt: '2026-01-02T00:00:00Z', status: 'PENDING', replyCount: 0, unreadCount: 0 }
-  api.listMyFeedback.mockResolvedValue({ items: [row, secondRow], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  api.listMyFeedback.mockResolvedValue({ items: [row, secondRow], page: 0, size: 25, totalItems: 2, totalPages: 1, hasMore: false })
   let rejectReply
   api.createMyFeedbackReply.mockImplementationOnce(() => new Promise((_, reject) => { rejectReply = reject }))
   const wrapper = mountSection()
@@ -441,9 +441,9 @@ it('加载更多用 id 游标，插入新反馈不重复旧边界也不漏行', 
   const a3 = mk('3')
   const a2 = mk('2')
   api.listMyFeedback
-    .mockResolvedValueOnce({ items: [a3, a2], page: 0, size: 2, totalItems: 3, totalPages: 2 })
+    .mockResolvedValueOnce({ items: [a3, a2], page: 0, size: 2, totalItems: 3, totalPages: 2, hasMore: true })
     // 期间插入 id=4：游标仍以已加载最后一条（2）为界，下一页只可能是更旧的 1
-    .mockResolvedValueOnce({ items: [mk('1')], page: 1, size: 2, totalItems: 4, totalPages: 2 })
+    .mockResolvedValueOnce({ items: [mk('1')], page: 1, size: 2, totalItems: 4, totalPages: 2, hasMore: false })
   const wrapper = mountSection()
   await flushPromises()
   expect(wrapper.findAll('[data-testid^="my-feedback-row-"]').length).toBe(2)
@@ -452,6 +452,52 @@ it('加载更多用 id 游标，插入新反馈不重复旧边界也不漏行', 
   expect(api.listMyFeedback).toHaveBeenLastCalledWith(1, '2')
   const ids = wrapper.findAll('[data-testid^="my-feedback-row-"]').map(node => node.attributes('data-testid'))
   expect(ids).toEqual(['my-feedback-row-3', 'my-feedback-row-2', 'my-feedback-row-1'])
+})
+
+it('删除已加载行后 hasMore 仍由实取判定，末页可达', async () => {
+  const mk = (id) => ({ ...row, id, feedbackText: `feedback-${id}` })
+  api.listMyFeedback
+    // 5 条场景的缩影：先取最新 2 条，随后管理员删掉已加载的 id=5
+    .mockResolvedValueOnce({ items: [mk('5'), mk('4')], page: 0, size: 2, totalItems: 5, totalPages: 3, hasMore: true })
+    // 全库 count 已降到 4（totalPages=2），但游标后仍有 3,2
+    .mockResolvedValueOnce({ items: [mk('3'), mk('2')], page: 1, size: 2, totalItems: 4, totalPages: 2, hasMore: true })
+    .mockResolvedValueOnce({ items: [mk('1')], page: 2, size: 2, totalItems: 4, totalPages: 2, hasMore: false })
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-more"]').trigger('click')
+  await flushPromises()
+  // totalPages=2 时若用页数判断会在此隐藏按钮，末条 id=1 将永久不可达
+  expect(wrapper.find('[data-testid="my-feedback-more"]').exists()).toBe(true)
+  await wrapper.get('[data-testid="my-feedback-more"]').trigger('click')
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenLastCalledWith(2, '2')
+  const ids = wrapper.findAll('[data-testid^="my-feedback-row-"]').map(node => node.attributes('data-testid'))
+  // 已加载的 id=5 仍留在本地视图（下次刷新消失），关键是末条 id=1 必须可达
+  expect(ids).toEqual(['my-feedback-row-5', 'my-feedback-row-4', 'my-feedback-row-3', 'my-feedback-row-2', 'my-feedback-row-1'])
+  expect(wrapper.find('[data-testid="my-feedback-more"]').exists()).toBe(false)
+})
+
+it('A 的发送在途时关闭并打开 B：B 输入框可用', async () => {
+  const secondRow = { ...row, id: '8', feedbackText: 'second feedback' }
+  api.listMyFeedback.mockResolvedValue({ items: [row, secondRow], page: 0, size: 25, totalItems: 2, totalPages: 1, hasMore: false })
+  let resolveA
+  api.createMyFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { resolveA = resolve }))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('A draft')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('.dialog-close').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-8"]').trigger('click')
+  await flushPromises()
+  // 关闭线程即释放发送态：B 的输入框不等待 A
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').attributes('disabled')).toBeUndefined()
+  resolveA({ id: '98', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'A draft', createdAt: '2026-01-06T00:00:00Z' })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').attributes('disabled')).toBeUndefined()
 })
 
 it('A 的发送晚到不清 B 的草稿或发送态', async () => {

@@ -123,26 +123,30 @@ public class SiteFeedbackRepository {
     public MySiteFeedbackPage listOwned(final String keycloakUserId, final int page, final int size, final Long beforeId) {
         final Long count = jdbc.queryForObject(
                 "SELECT count(*) FROM site_feedback WHERE author_keycloak_user_id = ?", Long.class, keycloakUserId);
-        final List<MySiteFeedbackListItem> items;
+        final List<MySiteFeedbackListItem> fetched;
         if (beforeId == null) {
-            items = jdbc.query(AUTHOR_ROW
+            fetched = jdbc.query(AUTHOR_ROW
                             + " WHERE f.author_keycloak_user_id = ? ORDER BY f.id DESC LIMIT ? OFFSET ?",
                     (rs, row) -> new MySiteFeedbackListItem(Long.toString(rs.getLong("id")), reasons(rs),
                             rs.getString("feedback_text"), rs.getString("page_view"),
                             rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                             SiteFeedbackStatus.valueOf(rs.getString("status")), rs.getInt("reply_count"),
-                            rs.getInt("unread_count")), keycloakUserId, size, (long) page * size);
+                            rs.getInt("unread_count")), keycloakUserId, size + 1, (long) page * size);
         } else {
-            items = jdbc.query(AUTHOR_ROW
+            fetched = jdbc.query(AUTHOR_ROW
                             + " WHERE f.author_keycloak_user_id = ? AND f.id < ? ORDER BY f.id DESC LIMIT ?",
                     (rs, row) -> new MySiteFeedbackListItem(Long.toString(rs.getLong("id")), reasons(rs),
                             rs.getString("feedback_text"), rs.getString("page_view"),
                             rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                             SiteFeedbackStatus.valueOf(rs.getString("status")), rs.getInt("reply_count"),
-                            rs.getInt("unread_count")), keycloakUserId, beforeId, size);
+                            rs.getInt("unread_count")), keycloakUserId, beforeId, size + 1);
         }
+        // hasMore 由实际取到的行数判定（多取一条）：删除已加载行会让全库 count/totalPages 变小，
+        // 不能用它决定游标是否还有下一页。
+        final boolean hasMore = fetched.size() > size;
+        final List<MySiteFeedbackListItem> items = hasMore ? List.copyOf(fetched.subList(0, size)) : fetched;
         final long total = count == null ? 0 : count;
-        return new MySiteFeedbackPage(items, page, size, total, (total + size - 1) / size);
+        return new MySiteFeedbackPage(items, page, size, total, (total + size - 1) / size, hasMore);
     }
 
     public long countUnreadByAuthor(final String keycloakUserId) {

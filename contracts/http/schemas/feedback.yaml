@@ -183,13 +183,16 @@ MySiteFeedbackListItem:
 MySiteFeedbackPage:
   type: object
   additionalProperties: false
-  required: [items, page, size, totalItems, totalPages]
+  required: [items, page, size, totalItems, totalPages, hasMore]
   properties:
     items: { type: array, items: { $ref: '../openapi.yaml#/components/schemas/MySiteFeedbackListItem' } }
     page: { type: integer, minimum: 0 }
     size: { type: integer, minimum: 1, maximum: 100 }
     totalItems: { type: integer, minimum: 0 }
     totalPages: { type: integer, minimum: 0 }
+    hasMore:
+      type: boolean
+      description: True when another page exists after the returned rows, determined by fetching size+1 rows. Authoritative for cursor paging (totalPages reflects the whole-table count and may shrink after deletes).
 MySiteFeedbackThread:
   type: object
   additionalProperties: false

@@ -882,3 +882,27 @@ it('已读完成时已关闭并重开同一条：不认领新抽屉的详情加�
   await flushPromises()
   expect(wrapper.get('pre').text()).toBe('reopened detail')
 })
+
+it('A 的回复在途时关闭并打开 B：B 的回复框可用', async () => {
+  const second = { ...row, id: '2', feedbackText: 'second feedback' }
+  api.listSiteFeedback.mockResolvedValue({ items: [row, second], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  let resolvePost
+  api.createAdminFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { resolvePost = resolve }))
+  api.getSiteFeedback.mockResolvedValueOnce({ ...row, replies: [] }).mockResolvedValueOnce({ ...second, replies: [] })
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('answer')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="admin-drawer-close"]').trigger('click')
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  // 切换抽屉即释放发送态：B 的输入框不等待 A
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').attributes('disabled')).toBeUndefined()
+  resolvePost({ id: '92', authorRole: 'ADMIN', authorDisplay: null, body: 'answer', createdAt: '2026-01-03T00:00:00Z' })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').attributes('disabled')).toBeUndefined()
+})

@@ -3460,6 +3460,8 @@ export interface components {
             size: number;
             totalItems: number;
             totalPages: number;
+            /** @description True when another page exists after the returned rows, determined by fetching size+1 rows. Authoritative for cursor paging (totalPages reflects the whole-table count and may shrink after deletes). */
+            hasMore: boolean;
         };
         MySiteFeedbackThread: {
             id: string;

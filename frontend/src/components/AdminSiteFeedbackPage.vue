@@ -44,6 +44,8 @@ let unmounted = false
 let generation = 0
 /** 抽屉实例代次：关闭/重开同一条反馈也算新实例；回复错误与已读完成只回填原实例。 */
 let drawerGeneration = 0
+/** 回复发送代次：切换抽屉即释放发送态，旧请求不得解除新抽屉的发送态。 */
+let replySendGeneration = 0
 /** 行与详情各一条修订守卫：同一反馈的所有回读/写入共享同一套失效机制。 */
 const rowRevisions = createRevisionGuard()
 const detailRevisions = createRevisionGuard()
@@ -151,10 +153,12 @@ async function sendReply(): Promise<void> {
   const replyTargetId = target.id
   // 失败归属发起时的对话框实例：仅比较反馈 ID 会把「关闭后重开同一条」的旧错误放回来
   const dialogToken = drawerGeneration
+  const sendToken = ++replySendGeneration
   try {
     await createAdminFeedbackReply(replyTargetId, replyText.value)
     replyText.value = ''
-    if (!unmounted && selected.value?.id === replyTargetId && dialogToken === drawerGeneration) {
+    if (!unmounted && selected.value?.id === replyTargetId && dialogToken === drawerGeneration
+        && sendToken === replySendGeneration) {
       applyRepliedLocally(replyTargetId)
       await loadDetail(replyTargetId)
     } else {
@@ -164,11 +168,15 @@ async function sendReply(): Promise<void> {
     }
   } catch (cause) {
     // 失败也只在发起它的对话框实例仍有效时显示，避免把 A 的失败写进 B 或重开的 A
-    if (!unmounted && selected.value?.id === replyTargetId && dialogToken === drawerGeneration) {
+    if (!unmounted && selected.value?.id === replyTargetId && dialogToken === drawerGeneration
+        && sendToken === replySendGeneration) {
       replyError.value = apiErrorLabel(t, te, cause)
     }
   }
-  finally { sendingReply.value = false }
+  finally {
+    // 只有仍持有发送所有权的请求才能解除发送态（后一次发送可能已开始）
+    if (sendToken === replySendGeneration) sendingReply.value = false
+  }
 }
 
 async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promise<void> {
@@ -288,6 +296,8 @@ async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
 
 async function openDetail(item: FeedbackItem, event?: Event) {
   drawerGeneration += 1
+  replySendGeneration += 1
+  sendingReply.value = false
   returnFocus.value = event ? rowOpenTarget(event) : null
   selected.value = item; detail.value = null; deleting.value = false
   replyText.value = ''; replyError.value = ''
@@ -301,6 +311,8 @@ function onRowClick(item: FeedbackItem, event: Event) { if (!isRowControlClick(e
 function closeDetail() {
   if (deleting.value) return
   drawerGeneration += 1
+  replySendGeneration += 1
+  sendingReply.value = false
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null; detail.value = null; pendingDetailId.value = null
 }
@@ -325,6 +337,7 @@ onBeforeUnmount(() => {
   unmounted = true
   generation++
   drawerGeneration += 1
+  replySendGeneration += 1
   // 作废在途详情：卸载后迟到的详情不得触发已读推进或回填已关闭的抽屉
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null
