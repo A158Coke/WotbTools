@@ -254,7 +254,13 @@ async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } 
   if (unmounted) return null
   const rowToken = rowRevisions.claim(id)
   const detailToken = detailRevisions.claim(id)
-  if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return null
+  if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) {
+    // 不可用时不得留下 pendingDetailId（openDetail 已置位），否则抽屉永久停在加载态；
+    // 给出 offline 错误，等可用性恢复后由 watch 重试选中详情。
+    if (pendingDetailId.value === id && detailRevisions.holds(id, detailToken)) pendingDetailId.value = null
+    if (!options.silent && selected.value?.id === id) error.value = t('siteFeedback.offline')
+    return null
+  }
   error.value = ''
   try {
     const result = await getSiteFeedback(id)
@@ -342,7 +348,12 @@ async function remove() {
 }
 onMounted(load)
 watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
-  if (available && blockedInitialLoad && !hasLoadedOnce && !loading.value) void load()
+  if (!available) return
+  if (blockedInitialLoad && !hasLoadedOnce && !loading.value) void load()
+  // 恢复后补拉已打开但未加载出详情的抽屉（不可用期间 pending 已被清理）
+  else if (selected.value && detail.value === null && pendingDetailId.value === null) {
+    void loadDetail(selected.value.id)
+  }
 })
 onBeforeUnmount(() => {
   unmounted = true

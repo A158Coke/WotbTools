@@ -996,3 +996,21 @@ it('状态成功且初次详情在途时只发起一次替换刷新', async () =
   await flushPromises()
   expect(detailStatusText(wrapper)).toContain('siteFeedback.status.FIXED')
 })
+
+it('功能不可用打开详情不留加载态，恢复后补拉', async () => {
+  const wrapper = mountPage()
+  await flushPromises()
+  gate.status.value = { available: false, pending: false }
+  await flushPromises()
+  api.getSiteFeedback.mockClear()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(api.getSiteFeedback).not.toHaveBeenCalled()
+  // 抽屉显示 offline 错误而不是永久加载
+  expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+  expect(wrapper.text()).not.toContain('siteFeedback.loading')
+  gate.status.value = { available: true, pending: false }
+  await flushPromises()
+  expect(api.getSiteFeedback).toHaveBeenCalledTimes(1)
+  expect(detailStatusText(wrapper)).toContain('siteFeedback.status.PENDING')
+})
