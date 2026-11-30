@@ -158,7 +158,11 @@ public class SiteFeedbackRepository {
         return count == null ? 0 : count;
     }
 
-    public SiteFeedbackReply insertReply(final long feedbackId, final SiteFeedbackReplyAuthorRole authorRole,
+    /** 插入结果：created=false 表示 clientKey 幂等回放（返回已存在的原回复，调用方不得再推进状态）。 */
+    public record ReplyInsertResult(SiteFeedbackReply reply, boolean created) {
+    }
+
+    public ReplyInsertResult insertReply(final long feedbackId, final SiteFeedbackReplyAuthorRole authorRole,
             final String keycloakUserId, final String authorDisplay, final String body, final String clientKey) {
         final var inserted = jdbc.query("""
                 INSERT INTO site_feedback_reply
@@ -170,15 +174,16 @@ public class SiteFeedbackRepository {
                 body, rs.getObject("created_at", OffsetDateTime.class).toInstant()),
                 feedbackId, authorRole.name(), keycloakUserId, authorDisplay, body, clientKey)
                 .stream().findFirst();
-        if (inserted.isPresent()) return inserted.get();
+        if (inserted.isPresent()) return new ReplyInsertResult(inserted.get(), true);
         // 幂等重试：同一发送方用同一 clientKey 再次提交（可能 201 丢失）→ 返回已存在的原回复
-        return jdbc.queryForObject("""
+        final var existing = jdbc.queryForObject("""
                 SELECT id, author_display, body, created_at FROM site_feedback_reply
                 WHERE feedback_id = ? AND author_role = ? AND author_keycloak_user_id = ? AND client_key = ?
                 """, (rs, row) -> new SiteFeedbackReply(Long.toString(rs.getLong("id")), authorRole,
                 rs.getString("author_display"), rs.getString("body"),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant()),
                 feedbackId, authorRole.name(), keycloakUserId, clientKey);
+        return new ReplyInsertResult(existing, false);
     }
 
     /** 读位置单调推进到指定管理员回复的 id；reply 必须属于该反馈、是对方角色，作者侧还要求属于本人，否则 0 行。 */

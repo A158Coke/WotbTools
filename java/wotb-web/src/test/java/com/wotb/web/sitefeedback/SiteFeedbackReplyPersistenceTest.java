@@ -302,6 +302,17 @@ class SiteFeedbackReplyPersistenceTest {
         final var authorRetried = service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
                 id, stream("{\"body\":\"thanks\",\"clientKey\":\"author-retry-1\"}"));
         assertEquals(authorFirst.id(), authorRetried.id());
+        // 幂等回放不得再次推进状态：管理员侧重试不覆盖期间改成的新状态
+        jdbc.update("UPDATE site_feedback SET status = 'FIXED' WHERE id = ?", Long.parseLong(id));
+        service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"once\",\"clientKey\":\"admin-retry-1\"}"));
+        assertEquals("FIXED", jdbc.queryForObject(
+                "SELECT status FROM site_feedback WHERE id = ?", String.class, Long.parseLong(id)));
+        // 作者侧重试不覆盖 CLOSED
+        jdbc.update("UPDATE site_feedback SET status = 'CLOSED' WHERE id = ?", Long.parseLong(id));
+        service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
+                id, stream("{\"body\":\"thanks\",\"clientKey\":\"author-retry-1\"}"));
+        assertEquals("CLOSED", jdbc.queryForObject(
+                "SELECT status FROM site_feedback WHERE id = ?", String.class, Long.parseLong(id)));
     }
 
     @Test void replyBodyValidationAndStatusStamping() {

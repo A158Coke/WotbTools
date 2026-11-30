@@ -8,6 +8,8 @@ import {
   type SiteFeedbackReply, type SiteFeedbackReplyAuthorRole,
 } from '../api/site-feedback.js'
 import { apiErrorLabel } from '../utils/display.js'
+import { Feature } from '../app/featureCapabilities.js'
+import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { showToast } from '../composables/useToast.js'
 import { refreshSiteFeedbackUnread } from '../composables/useSiteFeedbackUnread.js'
 import { createRevisionGuard } from '../shared/revisionGuard.js'
@@ -17,6 +19,7 @@ import AppDialog from './AppDialog.vue'
 const props = defineProps<{ pageView: string | null }>()
 const { t, te } = useI18n()
 const { authenticated, tokenParsed } = useAuth()
+const { isAvailable } = useFeatureGate()
 /** 身份主体：账号在保持登录态下被替换（A→B）时也要重置视图，不能只看 authenticated 布尔。 */
 const subject = computed(() => tokenParsed.value?.sub ?? null)
 
@@ -76,16 +79,29 @@ function resetAll(): void {
   reset()
 }
 
-onMounted(() => { if (authenticated.value) void load(true) })
+onMounted(() => {
+  if (authenticated.value && isAvailable(Feature.SITE_FEEDBACK)) void load(true)
+})
 watch([authenticated, subject], ([value]) => {
   resetAll()
-  if (value) void load(true)
+  if (value && isAvailable(Feature.SITE_FEEDBACK)) void load(true)
+})
+// SITE_FEEDBACK 是 ONLINE_REQUIRED：可用性恢复后补拉；不可用期间不发业务 HTTP
+watch(() => isAvailable(Feature.SITE_FEEDBACK), available => {
+  if (available && authenticated.value && items.value.length === 0 && !loading.value) void load(true)
 })
 
 const replyTooLong = computed(() => [...replyText.value].length > 4000)
 const canSend = computed(() => replyText.value.trim() !== '' && !replyTooLong.value && !sending.value)
 
 async function load(reset: boolean): Promise<void> {
+  // 功能不可用（OFFLINE/DEGRADED/SERVICE_UNAVAILABLE/权限未就绪）时 fail-closed：
+  // 不发起 listMyFeedback，等可用性 watch 恢复后补拉。
+  if (!isAvailable(Feature.SITE_FEEDBACK)) {
+    generation += 1
+    loading.value = false
+    return
+  }
   const current = ++generation
   const rowSequenceAtStart = rowRevisions.sequence()
   // 列表为空时「加载更多」等同首屏重建，避免用不存在的尾 id 发游标请求

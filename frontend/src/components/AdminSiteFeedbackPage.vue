@@ -133,20 +133,6 @@ function applyStatus(id: string, status: SiteFeedbackStatus, options: { claim?: 
   if (detail.value && detail.value.id === id) detail.value = { ...detail.value, status }
   else if (pendingDetailId.value === id && selected.value?.id === id) void loadDetail(id)
 }
-function applyRepliedLocally(id: string): void {
-  const target = items.value.find(entry => entry.id === id)
-  if (target) {
-    target.replyCount += 1
-    applyStatus(id, 'REPLIED')
-  }
-  if (detail.value && detail.value.id === id) {
-    detail.value = {
-      ...detail.value,
-      status: 'REPLIED',
-      replyCount: detail.value.replyCount + 1,
-    }
-  }
-}
 async function sendReply(): Promise<void> {
   const target = selected.value
   // 空白仅用于判定「是否为空」；提交保留原始文本（含首尾空白/缩进），与契约承诺和渲染一致
@@ -170,7 +156,8 @@ async function sendReply(): Promise<void> {
       // 只有仍拥有当前抽屉/发送的所有权才清输入框：A 晚到时不得清掉 B 的新草稿
       replyAttempt = null
       replyText.value = ''
-      applyRepliedLocally(replyTargetId)
+      // 幂等回放与首发成功都只回读权威详情：本地 +1 会让丢失 201 后的重试多算一条，
+      // 且回读失败时错误计数无法被纠正。
       await loadDetail(replyTargetId)
     } else {
       // 已切走/关闭/重开：不做本地 +1/REPLIED（可能覆盖更新的行数据），也不认领新抽屉的详情代次，
@@ -194,20 +181,27 @@ async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promi
   if (next === item.status || savingStatus.value[item.id] || !requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
   savingStatus.value = { ...savingStatus.value, [item.id]: true }
   error.value = ''
+  // 写入失败归属发起时的抽屉实例：A 的失败不得显示在已切到的 B 上（列表级无抽屉时仍显示）
+  const drawerToken = drawerGeneration
   try {
     await updateSiteFeedbackStatus(item.id, next)
     applyStatus(item.id, next)
     // 写成功后发起权威读：抽屉开着走详情刷新，否则只回填行。
     // 不用客户端发起顺序推断快照新旧——PATCH 提交后的读才是"实际序列化"后的状态。
-    // 组件已卸载时不得再发请求。
+    // applyStatus 在初次详情仍未落地时已接管一次 loadDetail（pendingDetailId 分支），
+    // 这里不能再发第二次：双重认领会丢弃两个成功响应且 winner 静默失败时抽屉永久加载。
     if (unmounted) return
-    if (selected.value?.id === item.id) void loadDetail(item.id, { silent: true })
-    else void reconcileRow(item.id)
+    if (selected.value?.id === item.id) {
+      if (pendingDetailId.value !== item.id) void loadDetail(item.id, { silent: true })
+    } else void reconcileRow(item.id)
   } catch (cause) {
     if (isDefiniteStatusRejection(cause)) {
-      error.value = apiErrorLabel(t, te, cause)
+      if (!unmounted && (selected.value === null
+          || (selected.value.id === item.id && drawerToken === drawerGeneration))) {
+        error.value = apiErrorLabel(t, te, cause)
+      }
     } else {
-      await reconcileStatus(item)
+      await reconcileStatus(item, drawerToken)
     }
   } finally {
     const rest = { ...savingStatus.value }
@@ -215,7 +209,7 @@ async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promi
     savingStatus.value = rest
   }
 }
-async function reconcileStatus(item: FeedbackItem): Promise<void> {
+async function reconcileStatus(item: FeedbackItem, drawerToken: number = drawerGeneration): Promise<void> {
   const rowToken = rowRevisions.claim(item.id)
   try {
     const result = await getSiteFeedback(item.id)
@@ -226,7 +220,10 @@ async function reconcileStatus(item: FeedbackItem): Promise<void> {
     if (!rowRevisions.holds(item.id, rowToken)) return
     applyStatus(item.id, result.status, { claim: false })
   } catch {
-    error.value = t('siteFeedback.statusUnconfirmed')
+    if (!unmounted && (selected.value === null
+        || (selected.value.id === item.id && drawerToken === drawerGeneration))) {
+      error.value = t('siteFeedback.statusUnconfirmed')
+    }
   }
 }
 

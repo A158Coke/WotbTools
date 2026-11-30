@@ -958,3 +958,41 @@ it('管理员发送失败后重试同一草稿复用同一幂等键', async () =
   expect(api.createAdminFeedbackReply.mock.calls[0][2]).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
   expect(api.createAdminFeedbackReply.mock.calls[0][2]).toBe(api.createAdminFeedbackReply.mock.calls[1][2])
 })
+
+it('A 的状态 PATCH 失败不显示在已切到的 B', async () => {
+  const second = { ...row, id: '2', feedbackText: 'second feedback' }
+  api.listSiteFeedback.mockResolvedValue({ items: [row, second], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  let rejectStatus
+  api.updateSiteFeedbackStatus.mockImplementationOnce(() => new Promise((_, reject) => { rejectStatus = reject }))
+  api.getSiteFeedback.mockResolvedValueOnce({ ...row, replies: [] }).mockResolvedValueOnce({ ...second, replies: [] })
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('tbody [data-value=FIXED]').trigger('click')
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  rejectStatus({ status: 400, errorCode: 'INVALID_REQUEST' })
+  await flushPromises()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+it('状态成功且初次详情在途时只发起一次替换刷新', async () => {
+  let resolveUpdate
+  let resolveInitial
+  api.updateSiteFeedbackStatus.mockImplementationOnce(() => new Promise(resolve => { resolveUpdate = resolve }))
+  api.getSiteFeedback
+    .mockImplementationOnce(() => new Promise(resolve => { resolveInitial = resolve }))
+    .mockResolvedValueOnce({ ...row, status: 'FIXED', replies: [] })
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('tbody [data-value=FIXED]').trigger('click')
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  resolveUpdate()
+  await flushPromises()
+  // applyStatus 已通过 pendingDetailId 分支接管一次替换刷新，不得再发第二次
+  expect(api.getSiteFeedback).toHaveBeenCalledTimes(2)
+  resolveInitial({ ...row, status: 'PENDING', replies: [] })
+  await flushPromises()
+  expect(detailStatusText(wrapper)).toContain('siteFeedback.status.FIXED')
+})

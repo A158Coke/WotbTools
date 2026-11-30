@@ -77,8 +77,9 @@ public class SiteFeedbackService {
             if (!repository.lockOwnedFeedback(id, keycloakUserId)) { throw notFound(); }
             final var created = repository.insertReply(id, SiteFeedbackReplyAuthorRole.AUTHOR,
                     keycloakUserId, display(username, displayName), reply.body(), reply.clientKey());
-            repository.updateStatus(id, SiteFeedbackStatus.PENDING);
-            return created;
+            // 幂等回放不得再次推进状态（期间管理员可能已回复/手动关闭）
+            if (created.created()) repository.updateStatus(id, SiteFeedbackStatus.PENDING);
+            return created.reply();
         } catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
@@ -93,8 +94,8 @@ public class SiteFeedbackService {
             if (!hasAuthor) { throw invalid(); }
             final var created = repository.insertReply(id, SiteFeedbackReplyAuthorRole.ADMIN, keycloakUserId, null,
                     reply.body(), reply.clientKey());
-            repository.updateStatus(id, SiteFeedbackStatus.REPLIED);
-            return created;
+            if (created.created()) repository.updateStatus(id, SiteFeedbackStatus.REPLIED);
+            return created.reply();
         } catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }

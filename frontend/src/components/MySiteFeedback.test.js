@@ -10,11 +10,14 @@ const api = vi.hoisted(() => ({
   markMyFeedbackRead: vi.fn(),
   siteFeedbackReasons: ['BUG', 'OTHER'],
 }))
+const gate = vi.hoisted(() => ({ available: undefined }))
 const authenticated = ref(true)
 const tokenParsed = ref({ sub: 'user-a' })
+gate.available = ref(true)
 vi.mock('../api/site-feedback.js', () => api)
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key, te: () => false }) }))
 vi.mock('../composables/useAuth.js', () => ({ useAuth: () => ({ authenticated, tokenParsed }) }))
+vi.mock('../composables/useFeatureGate.js', () => ({ useFeatureGate: () => ({ isAvailable: () => gate.available.value }) }))
 vi.mock('../composables/useToast.js', () => ({ showToast: vi.fn() }))
 vi.mock('../composables/useSiteFeedbackUnread.js', () => ({ refreshSiteFeedbackUnread: vi.fn() }))
 
@@ -48,6 +51,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   authenticated.value = true
   tokenParsed.value = { sub: 'user-a' }
+  gate.available.value = true
   api.listMyFeedback.mockResolvedValue({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1, hasMore: false })
   api.getMyFeedbackThread.mockResolvedValue(thread)
   api.createMyFeedbackReply.mockResolvedValue({ id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'x', createdAt: '2026-01-04T00:00:00Z' })
@@ -552,4 +556,14 @@ it('发送失败后重试同一草稿复用同一幂等键', async () => {
   expect(api.createMyFeedbackReply.mock.calls[0][2]).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
   expect(api.createMyFeedbackReply.mock.calls[0][2]).toBe(api.createMyFeedbackReply.mock.calls[1][2])
   expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('')
+})
+
+it('SITE_FEEDBACK 不可用时不发列表请求，恢复后补拉', async () => {
+  gate.available.value = false
+  mountSection()
+  await flushPromises()
+  expect(api.listMyFeedback).not.toHaveBeenCalled()
+  gate.available.value = true
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(1)
 })
