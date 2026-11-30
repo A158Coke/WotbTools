@@ -40,7 +40,7 @@ afterEach(() => {
   // 组件在 tokenParsed 变化时重载；未卸载的残留组件会干扰后续用例的调用计数与断言
   while (mounted.length) {
     const wrapper = mounted.pop()
-    wrapper.unmount()
+    try { wrapper.unmount() } catch { /* 用例内已手动卸载 */ }
   }
 })
 
@@ -305,4 +305,36 @@ it('没有管理员回复时打开线程也回写列表行状态', async () => {
   expect(api.markMyFeedbackRead).not.toHaveBeenCalled()
   // 线程响应是权威：即使没有管理员回复也回写行的状态/回复数
   expect(wrapper.get('[data-testid="my-feedback-row-7"] .my-feedback-status').text()).toBe('siteFeedback.status.FIXED')
+})
+
+it('卸载后迟到的线程不推进已读', async () => {
+  let resolveThread
+  api.getMyFeedbackThread.mockImplementationOnce(() => new Promise(resolve => { resolveThread = resolve }))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  wrapper.unmount()
+  // 详情带管理员回复：若守卫失效会触发 markMyFeedbackRead
+  resolveThread(thread)
+  await flushPromises()
+  expect(api.markMyFeedbackRead).not.toHaveBeenCalled()
+})
+
+it('回复失败时已切到另一线程：错误不显示在新线程', async () => {
+  const secondRow = { id: '8', reasonCodes: ['BUG'], feedbackText: 'second thing', pageView: 'replay', createdAt: '2026-01-02T00:00:00Z', status: 'PENDING', replyCount: 0, unreadCount: 0 }
+  api.listMyFeedback.mockResolvedValue({ items: [row, secondRow], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  let rejectReply
+  api.createMyFeedbackReply.mockImplementationOnce(() => new Promise((_, reject) => { rejectReply = reject }))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('hello')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  // 回复挂起期间切到另一线程
+  await wrapper.get('[data-testid="my-feedback-row-8"]').trigger('click')
+  await flushPromises()
+  rejectReply(new TypeError('offline'))
+  await flushPromises()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })

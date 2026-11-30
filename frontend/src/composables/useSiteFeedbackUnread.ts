@@ -11,29 +11,37 @@ const unreadCount = ref(0)
 let subscribers = 0
 let timer: ReturnType<typeof setInterval> | null = null
 let stopAuthWatch: (() => void) | null = null
-let inFlight = false
+type PollSlot = { identity: string | null }
+let inFlight: PollSlot | null = null
 let rerunPending = false
 let generation = 0
 
 async function poll(): Promise<void> {
   const current = ++generation
-  const { authenticated } = useAuth()
+  const { authenticated, tokenParsed } = useAuth()
   const { isAvailable } = useFeatureGate()
   // 登出或功能不可用：清零；认证初始化中同样视为未登录，等待 watch 触发补拉。
   if (!authenticated.value || !isAvailable(Feature.SITE_FEEDBACK)) {
     unreadCount.value = 0
     return
   }
-  if (inFlight) { rerunPending = true; return }
-  inFlight = true
+  const identity = tokenParsed.value?.sub ?? 'authenticated'
+  // 同一身份已有请求在飞：合并为一次收尾补拉。
+  // 身份已变化时允许并发——旧身份的请求可能永远不返回，不能把新身份一起卡住。
+  if (inFlight !== null && inFlight.identity === identity) { rerunPending = true; return }
+  const slot: PollSlot = { identity }
+  inFlight = slot
   try {
     const count = await getMyUnreadCount()
     if (current === generation) unreadCount.value = count
   } catch {
     // best-effort：失败保留旧值，等下一轮或显式 refresh；登出由 watch 清零。
   } finally {
-    inFlight = false
-    if (rerunPending) { rerunPending = false; void poll() }
+    // 只有仍持有槽位的请求负责收尾补拉；旧身份的迟到响应不得触发新一轮
+    if (inFlight === slot) {
+      inFlight = null
+      if (rerunPending) { rerunPending = false; void poll() }
+    }
   }
 }
 
@@ -69,7 +77,7 @@ function stop(): void {
   clearInterval(timer)
   timer = null
   generation += 1
-  inFlight = false
+  inFlight = null
   rerunPending = false
   unreadCount.value = 0
 }

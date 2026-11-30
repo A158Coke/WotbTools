@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuth } from '../composables/useAuth.js'
 import {
@@ -34,6 +34,17 @@ const openedButton = ref<HTMLElement | null>(null)
 
 let generation = 0
 let threadGeneration = 0
+let unmounted = false
+
+onBeforeUnmount(() => {
+  unmounted = true
+  // 作废在途线程/列表请求：卸载后迟到的线程不得触发已读推进
+  generation += 1
+  threadGeneration += 1
+  openedId.value = null
+  thread.value = null
+  threadLoading.value = false
+})
 
 function reset(): void {
   items.value = []
@@ -83,6 +94,7 @@ async function openThread(item: MySiteFeedbackItem, event: Event): Promise<void>
 }
 
 async function loadThread(id: string): Promise<void> {
+  if (unmounted) return
   const current = ++threadGeneration
   threadLoading.value = true
   threadError.value = ''
@@ -137,6 +149,8 @@ async function sendReply(): Promise<void> {
   if (!id || !canSend.value) return
   sending.value = true
   sendError.value = ''
+  // 回复失败只在发起该回复的对话框实例仍有效时显示（关闭重开/切走/卸载后丢弃）
+  const dialogToken = threadGeneration
   // 空白仅用于判定「是否为空」；提交保留原始文本（含首尾空白/缩进）
   const text = replyText.value
   try {
@@ -157,7 +171,11 @@ async function sendReply(): Promise<void> {
         ? { ...item, status: value.status, replyCount: value.replies.length, unreadCount: value.unreadCount }
         : item)
     } catch { /* 刷新失败保留原列表行；发送本身已成功 */ }
-  } catch (cause) { sendError.value = apiErrorLabel(t, te, cause) }
+  } catch (cause) {
+    if (!unmounted && openedId.value === id && dialogToken === threadGeneration) {
+      sendError.value = apiErrorLabel(t, te, cause)
+    }
+  }
   finally { sending.value = false }
 }
 

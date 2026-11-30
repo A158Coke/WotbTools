@@ -110,20 +110,27 @@ describe('useSiteFeedbackUnread', () => {
     stop()
   })
 
-  it('账号切换（保持登录）清零并作废旧身份结果，随后按新身份重拉', async () => {
-    const pending: { resolve?: (value: number) => void } = {}
-    api.getMyUnreadCount.mockImplementationOnce(() => new Promise<number>(resolve => { pending.resolve = resolve }))
-    api.getMyUnreadCount.mockResolvedValueOnce(3)
+  it('账号切换（保持登录）不被旧身份未完成请求卡住，旧结果不覆盖新身份', async () => {
+    const pendingA: { resolve?: (value: number) => void } = {}
+    const pendingB: { resolve?: (value: number) => void } = {}
+    api.getMyUnreadCount
+      .mockImplementationOnce(() => new Promise<number>(resolve => { pendingA.resolve = resolve }))
+      .mockImplementationOnce(() => new Promise<number>(resolve => { pendingB.resolve = resolve }))
     const { start, unreadCount } = useSiteFeedbackUnread()
     start()
     await flushMicrotasks()
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
     tokenParsed.value = { sub: 'user-b' }
     await flushMicrotasks()
-    expect(unreadCount.value).toBe(0)
-    pending.resolve?.(9)
-    await flushMicrotasks()
+    // 旧身份请求未返回也允许新身份立即发起请求（不排队等待）
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
+    expect(unreadCount.value).toBe(0)
+    pendingB.resolve?.(3)
+    await flushMicrotasks()
+    expect(unreadCount.value).toBe(3)
+    // 旧身份的迟到结果不得覆盖
+    pendingA.resolve?.(9)
+    await flushMicrotasks()
     expect(unreadCount.value).toBe(3)
   })
 
