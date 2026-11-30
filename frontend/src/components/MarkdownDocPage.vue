@@ -6,6 +6,7 @@ import MarkdownIt from 'markdown-it'
 import DOMPurify from 'dompurify'
 import { ArrowUp, ListTree } from 'lucide-vue-next'
 import ShowcaseHero from './ShowcaseHero.vue'
+import { getScrollRoot, scrollRootTo } from '../shared/scrollRoot.js'
 
 const props = defineProps({
   source: { type: String, required: true },
@@ -63,16 +64,22 @@ const showBackToTop = ref(false)
 let observer = null
 const body = ref(null)
 
+let scrollRoot = null
+
 function onScroll() {
-  showBackToTop.value = window.scrollY > window.innerHeight
+  const root = getScrollRoot()
+  showBackToTop.value = root ? root.scrollTop > root.clientHeight : window.scrollY > window.innerHeight
 }
 
 function scrollToTop() {
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  if (!scrollRootTo(0, 'smooth')) window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 onMounted(() => {
   window.addEventListener('scroll', onScroll, { passive: true })
+  // 桌面端固定外壳下滚动的是 .app-main，不是 window
+  scrollRoot = getScrollRoot()
+  scrollRoot?.addEventListener('scroll', onScroll, { passive: true })
   decorateCodeBlocks()
   if (typeof IntersectionObserver !== 'function' || !body.value) return
   observer = new IntersectionObserver((entries) => {
@@ -84,6 +91,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', onScroll)
+  scrollRoot?.removeEventListener('scroll', onScroll)
   observer?.disconnect()
 })
 </script>

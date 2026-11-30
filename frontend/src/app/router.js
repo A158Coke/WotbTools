@@ -3,15 +3,23 @@ import { isAndroidRuntime } from '../platform/runtime.js'
 import AppShell from './AppShell.vue'
 import ViewHost from './ViewHost.vue'
 import { canonicalView, LEGACY_VIEW_ALIASES, primarySection } from './navigation.js'
+import { getScrollRoot } from '../shared/scrollRoot.js'
 
 export function createAppRouter(history = createWebHistory()) {
   const router = createRouter({
     history,
     scrollBehavior(to, from, savedPosition) {
-      if (savedPosition) return savedPosition
       const samePage = to.path === from.path
         && (to.query.view === from.query.view
           || (primarySection(to.query.view) === 'replay' && primarySection(from.query.view) === 'replay'))
+      // 桌面端固定外壳：window 不滚动，滚动容器是 .app-main
+      const scrollRoot = getScrollRoot()
+      if (scrollRoot) {
+        if (savedPosition) scrollRoot.scrollTo({ top: savedPosition.top })
+        else if (!samePage) scrollRoot.scrollTo({ top: 0 })
+        return false
+      }
+      if (savedPosition) return savedPosition
       return samePage ? false : { top: 0 }
     },
     routes: [

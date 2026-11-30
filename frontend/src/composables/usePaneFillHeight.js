@@ -1,4 +1,5 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { getScrollRoot } from '../shared/scrollRoot.js'
 
 export function bottomSafeAreaHeight(doc = typeof document !== 'undefined' ? document : null) {
   if (!doc?.body) return 0
@@ -22,7 +23,9 @@ export function usePaneFillHeight(targetRef) {
       return
     }
     const top = el.getBoundingClientRect().top
-    height.value = `${Math.max(240, Math.floor(viewportH - top - bottomSafeAreaHeight()))}px`
+    // 桌面端固定外壳：底栏固定占高，以主区域底边为界
+    const bottom = Math.min(viewportH, getScrollRoot()?.getBoundingClientRect().bottom ?? viewportH)
+    height.value = `${Math.max(240, Math.floor(bottom - top - bottomSafeAreaHeight()))}px`
   }
 
   let observer = null

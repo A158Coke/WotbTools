@@ -10,6 +10,8 @@ import { useError } from '../composables/useError.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { provideCreatorAvailability } from '../composables/useCreatorAvailability.js'
 import { useBreakpoint } from '../composables/useBreakpoint.js'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+import { DESKTOP_SHELL_CLASS } from '../shared/scrollRoot.js'
 import { useOnboarding } from '../composables/useOnboarding.js'
 import { useUiProfile } from '../composables/useUiProfile.js'
 import { provideHofPendingCount } from '../composables/useHofPendingCount.js'
@@ -137,6 +139,12 @@ watch(() => androidUpdate.showPrompt.value && androidUpdate.snapshot.value?.late
   if (!version) return
   notify({ id: `app-update-${version}`, kind: 'app-update', titleKey: 'notifications.appUpdate', bodyKey: 'notifications.appUpdateBody', params: { version }, view: 'more' })
 }, { immediate: true })
+const desktopShell = useDesktopFill()
+watchEffect(() => {
+  document.documentElement.classList.toggle(DESKTOP_SHELL_CLASS, desktopShell.value)
+})
+onUnmounted(() => document.documentElement.classList.remove(DESKTOP_SHELL_CLASS))
+
 watchEffect(() => {
   if (shellChrome.immersive.value) document.documentElement.dataset.shellChrome = 'immersive'
   else delete document.documentElement.dataset.shellChrome
