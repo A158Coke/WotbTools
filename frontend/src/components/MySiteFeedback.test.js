@@ -338,3 +338,24 @@ it('回复失败时已切到另一线程：错误不显示在新线程', async (
   await flushPromises()
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
+
+it('线程更新过的行不被较早发起的列表刷新写回旧值', async () => {
+  const thread2 = {
+    ...thread, status: 'FIXED', unreadCount: 0,
+    replies: [{ id: '12', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'thanks', createdAt: '2026-01-03T00:00:00Z' }],
+  }
+  api.getMyFeedbackThread.mockResolvedValue(thread2)
+  const wrapper = mountSection()
+  await flushPromises()
+  let resolveList
+  api.listMyFeedback.mockImplementationOnce(() => new Promise(resolve => { resolveList = resolve }))
+  await wrapper.get('[data-testid="my-feedback-refresh"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-feedback-row-7"] .my-feedback-status').text()).toBe('siteFeedback.status.FIXED')
+  // 旧列表快照最后返回：不得把行写回 PENDING
+  resolveList({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-feedback-row-7"] .my-feedback-status').text()).toBe('siteFeedback.status.FIXED')
+})

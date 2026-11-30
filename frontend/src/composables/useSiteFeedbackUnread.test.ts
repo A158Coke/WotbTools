@@ -150,4 +150,25 @@ describe('useSiteFeedbackUnread', () => {
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
     expect(unreadCount.value).toBe(6)
   })
+
+  it('离线期间未完成的请求不阻塞同账号重连后的补拉', async () => {
+    const pendingA: { resolve?: (value: number) => void } = {}
+    api.getMyUnreadCount
+      .mockImplementationOnce(() => new Promise<number>(resolve => { pendingA.resolve = resolve }))
+      .mockResolvedValueOnce(4)
+    const { start, unreadCount } = useSiteFeedbackUnread()
+    start()
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
+    gate.available.value = false
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flushMicrotasks()
+    expect(unreadCount.value).toBe(0)
+    // 重连后下一轮必须能发出新请求，而不是排在旧请求之后
+    gate.available.value = true
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
+    expect(unreadCount.value).toBe(4)
+  })
 })

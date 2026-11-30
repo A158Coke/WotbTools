@@ -10,6 +10,7 @@ import {
 import { apiErrorLabel } from '../utils/display.js'
 import { showToast } from '../composables/useToast.js'
 import { refreshSiteFeedbackUnread } from '../composables/useSiteFeedbackUnread.js'
+import { createRevisionGuard } from '../shared/revisionGuard.js'
 import AppDialog from './AppDialog.vue'
 
 const props = defineProps<{ pageView: string | null }>()
@@ -35,6 +36,8 @@ const openedButton = ref<HTMLElement | null>(null)
 let generation = 0
 let threadGeneration = 0
 let unmounted = false
+/** 行级修订：线程响应写入行后，较早发起、较晚返回的列表响应不得把它写回旧值。 */
+const rowRevisions = createRevisionGuard()
 
 onBeforeUnmount(() => {
   unmounted = true
@@ -74,13 +77,27 @@ const canSend = computed(() => replyText.value.trim() !== '' && !replyTooLong.va
 
 async function load(reset: boolean): Promise<void> {
   const current = ++generation
+  const rowSequenceAtStart = rowRevisions.sequence()
   const target = reset ? 0 : page.value + 1
   loading.value = true
   error.value = ''
   try {
     const result = await listMyFeedback(target)
     if (current !== generation) return
-    items.value = reset ? result.items : [...items.value, ...result.items]
+    if (reset) {
+      const previous = items.value
+      // 拉列表期间线程响应已更新的行：保留行级新值，旧列表不得覆盖
+      items.value = result.items.map(item => {
+        if (rowRevisions.advancedSince(item.id, rowSequenceAtStart)) {
+          const local = previous.find(entry => entry.id === item.id)
+          if (local) return local
+        }
+        return item
+      })
+    } else {
+      items.value = [...items.value, ...result.items]
+    }
+    for (const item of result.items) rowRevisions.claim(item.id)
     page.value = result.page
     totalPages.value = result.totalPages
   } catch (cause) { if (current === generation) error.value = apiErrorLabel(t, te, cause) }
@@ -123,6 +140,8 @@ async function loadThread(id: string): Promise<void> {
 }
 
 function applyThreadToRow(id: string, value: MySiteFeedbackThread): void {
+  // 线程响应是行的最新权威：认领修订，作废更早发起的列表响应
+  rowRevisions.claim(id)
   items.value = items.value.map(item => item.id === id
     ? { ...item, status: value.status, replyCount: value.replies.length, unreadCount: value.unreadCount }
     : item)
@@ -167,9 +186,7 @@ async function sendReply(): Promise<void> {
       if (current !== threadGeneration || openedId.value !== id) return
       thread.value = value
       // 列表行以权威线程响应为准（status/replyCount/unreadCount），不用本地推算。
-      items.value = items.value.map(item => item.id === id
-        ? { ...item, status: value.status, replyCount: value.replies.length, unreadCount: value.unreadCount }
-        : item)
+      applyThreadToRow(id, value)
     } catch { /* 刷新失败保留原列表行；发送本身已成功 */ }
   } catch (cause) {
     if (!unmounted && openedId.value === id && dialogToken === threadGeneration) {

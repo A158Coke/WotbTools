@@ -113,10 +113,13 @@ function authorLabel(item: { hasAuthor: boolean; authorDisplayName: string | nul
   return item.authorDisplayName || item.authorUsername || t('siteFeedback.anonymous')
 }
 
-function applyStatus(id: string, status: SiteFeedbackStatus): void {
-  // 写入成功：认领该条目的行/详情修订，作废所有在途旧回读
-  rowRevisions.claim(id)
-  detailRevisions.claim(id)
+function applyStatus(id: string, status: SiteFeedbackStatus, options: { claim?: boolean } = {}): void {
+  // 写入成功：认领该条目的行/详情修订，作废所有在途旧回读。
+  // 已按请求代次校验过的回读（reconcileStatus）不再重复认领。
+  if (options.claim !== false) {
+    rowRevisions.claim(id)
+    detailRevisions.claim(id)
+  }
   const target = items.value.find(entry => entry.id === id)
   if (target) target.status = status
   if (selected.value && selected.value.id === id) selected.value = { ...selected.value, status }
@@ -188,9 +191,13 @@ async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promi
   }
 }
 async function reconcileStatus(item: FeedbackItem): Promise<void> {
+  const rowToken = rowRevisions.claim(item.id)
+  const detailToken = detailRevisions.claim(item.id)
   try {
     const result = await getSiteFeedback(item.id)
-    applyStatus(item.id, result.status)
+    // 歧义回读也参与修订守卫：期间已有更新的写入/回读落地时，旧快照不得覆盖
+    if (!rowRevisions.holds(item.id, rowToken) || !detailRevisions.holds(item.id, detailToken)) return
+    applyStatus(item.id, result.status, { claim: false })
   } catch {
     error.value = t('siteFeedback.statusUnconfirmed')
   }

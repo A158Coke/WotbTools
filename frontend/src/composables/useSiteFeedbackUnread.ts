@@ -23,6 +23,9 @@ async function poll(): Promise<void> {
   // 登出或功能不可用：清零；认证初始化中同样视为未登录，等待 watch 触发补拉。
   if (!authenticated.value || !isAvailable(Feature.SITE_FEEDBACK)) {
     unreadCount.value = 0
+    // 释放身份槽：离线期间旧请求可能永不返回，不能阻塞同账号重连后的补拉
+    inFlight = null
+    rerunPending = false
     return
   }
   const identity = tokenParsed.value?.sub ?? 'authenticated'

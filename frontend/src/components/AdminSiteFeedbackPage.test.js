@@ -753,3 +753,34 @@ it('卸载后迟到的详情不推进已读', async () => {
   await flushPromises()
   expect(api.markAdminFeedbackRead).not.toHaveBeenCalled()
 })
+
+it('歧义状态回读的旧快照不覆盖期间完成的回复刷新', async () => {
+  const detail = { ...row, unreadAuthorReplies: 1, replies: [
+    { id: '91', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'q', createdAt: '2026-01-02T00:00:00Z' },
+  ] }
+  const replied = {
+    ...detail, status: 'REPLIED', replyCount: 2, unreadAuthorReplies: 0,
+    replies: [...detail.replies, { id: '92', authorRole: 'ADMIN', authorDisplay: null, body: 'answer', createdAt: '2026-01-03T00:00:00Z' }],
+  }
+  let resolveReconcile
+  api.getSiteFeedback
+    .mockResolvedValueOnce(detail)
+    .mockImplementationOnce(() => new Promise(resolve => { resolveReconcile = resolve }))
+    .mockResolvedValueOnce(replied)
+  api.updateSiteFeedbackStatus.mockRejectedValueOnce(new TypeError('ambiguous'))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('tbody [data-value=FIXED]').trigger('click')
+  await flushPromises()
+  // 歧义回读挂起期间完成一次管理员回复（权威状态 REPLIED）
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('answer')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('REPLIED')
+  // 迟到的歧义回读返回旧 PENDING：守卫应丢弃
+  resolveReconcile({ ...detail, status: 'PENDING' })
+  await flushPromises()
+  expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('REPLIED')
+})
