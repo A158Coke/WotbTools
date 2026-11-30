@@ -906,3 +906,37 @@ it('A 的回复在途时关闭并打开 B：B 的回复框可用', async () => {
   await flushPromises()
   expect(wrapper.get('[data-testid="feedback-reply-input"]').attributes('disabled')).toBeUndefined()
 })
+
+it('A 的发送晚到不清 B 的草稿（B 正在发送）', async () => {
+  const second = { ...row, id: '2', feedbackText: 'second feedback' }
+  api.listSiteFeedback.mockResolvedValue({ items: [row, second], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  let resolveA
+  let resolveB
+  api.createAdminFeedbackReply
+    .mockImplementationOnce(() => new Promise(resolve => { resolveA = resolve }))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveB = resolve }))
+  api.getSiteFeedback.mockResolvedValueOnce({ ...row, replies: [] }).mockResolvedValueOnce({ ...second, replies: [] })
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('A draft')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="admin-drawer-close"]').trigger('click')
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('B draft')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  // A 先成功：不得清 B 的草稿，也不得解除 B 的发送态
+  resolveA({ id: '92', authorRole: 'ADMIN', authorDisplay: null, body: 'A draft', createdAt: '2026-01-03T00:00:00Z' })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').element.value).toBe('B draft')
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').attributes('disabled')).toBeDefined()
+  resolveB({ id: '93', authorRole: 'ADMIN', authorDisplay: null, body: 'B draft', createdAt: '2026-01-03T00:00:01Z' })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').element.value).toBe('')
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').attributes('disabled')).toBeUndefined()
+})

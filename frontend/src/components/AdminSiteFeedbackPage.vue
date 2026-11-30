@@ -156,9 +156,10 @@ async function sendReply(): Promise<void> {
   const sendToken = ++replySendGeneration
   try {
     await createAdminFeedbackReply(replyTargetId, replyText.value)
-    replyText.value = ''
     if (!unmounted && selected.value?.id === replyTargetId && dialogToken === drawerGeneration
         && sendToken === replySendGeneration) {
+      // 只有仍拥有当前抽屉/发送的所有权才清输入框：A 晚到时不得清掉 B 的新草稿
+      replyText.value = ''
       applyRepliedLocally(replyTargetId)
       await loadDetail(replyTargetId)
     } else {
