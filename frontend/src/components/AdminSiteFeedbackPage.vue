@@ -39,6 +39,7 @@ const replyTooLong = computed(() => [...replyText.value].length > 4000)
 const replyBlank = computed(() => replyText.value.trim() === '')
 let hasLoadedOnce = false
 let blockedInitialLoad = false
+let unmounted = false
 let generation = 0
 let detailGeneration = 0
 let statusEpoch = 0
@@ -162,6 +163,12 @@ async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promi
   try {
     await updateSiteFeedbackStatus(item.id, next)
     applyStatus(item.id, next)
+    // 写成功后发起权威读：抽屉开着走详情刷新，否则只回填行。
+    // 不用客户端发起顺序推断快照新旧——PATCH 提交后的读才是"实际序列化"后的状态。
+    // 组件已卸载时不得再发请求。
+    if (unmounted) return
+    if (selected.value?.id === item.id) void loadDetail(item.id, { silent: true })
+    else void reconcileRow(item.id)
   } catch (cause) {
     if (isDefiniteStatusRejection(cause)) {
       error.value = apiErrorLabel(t, te, cause)
@@ -202,34 +209,32 @@ function claimRowWrite(id: FeedbackItem['id']): number {
 
 /** 后台回填列表行：不占用 detailGeneration、不回填抽屉，避免作废其他条目的前台加载。 */
 async function reconcileRow(id: FeedbackItem['id']): Promise<void> {
+  if (unmounted) return
   const rowVersion = claimRowWrite(id)
   const detailVersion = detailVersions.get(id) ?? 0
-  const statusEpochAtStart = statusEpoch
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
   try {
     const result = await getSiteFeedback(id)
-    if (rowWrites.get(id) !== rowVersion || detailVersions.get(id) !== detailVersion) return
-    // 保留比回查发起时更新的已确认状态：PATCH 成功会推进 statusEpoch 并作废 detailVersions，
-    // 迟到的旧 PENDING 快照不得把列表写回旧值
-    const confirmed = confirmedStatuses.get(result.id)
-    const resolved = confirmed && confirmed.epoch > statusEpochAtStart ? { ...result, status: confirmed.status } : result
-    applyDetailToRow(resolved)
+    // 两侧统一默认 0：未初始化过的条目也必须能正常回填
+    if (rowWrites.get(id) !== rowVersion || (detailVersions.get(id) ?? 0) !== detailVersion) return
+    applyDetailToRow(result)
   } catch { /* best-effort：失败保留旧行数据 */ }
 }
 
 /** 加载详情；返回最终展示的 detail，失败或被更新的请求取代时返回 null。 */
 async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } = {}): Promise<FeedbackDetail | null> {
+  if (unmounted) return null
   const current = ++detailGeneration
   const detailVersion = detailVersions.get(id) ?? 0
-  const statusEpochAtStart = statusEpoch
   const rowVersion = claimRowWrite(id)
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return null
   error.value = ''
   try {
     const result = await getSiteFeedback(id)
     if (current !== detailGeneration || detailVersion !== (detailVersions.get(id) ?? 0)) return null
-    const confirmed = confirmedStatuses.get(result.id)
-    const resolved = confirmed && confirmed.epoch > statusEpochAtStart ? { ...result, status: confirmed.status } : result
+    // 服务端响应即权威；PATCH 之后的正确性由"写成功后发起权威读"+ 本代次守卫保证，
+    // 不用客户端发起时的 statusEpoch 去覆盖更新鲜的快照
+    const resolved = result
     // 行回填独立于抽屉代次：只接受按该条目最近一次发起的回读结果
     if (rowWrites.get(resolved.id) === rowVersion) applyDetailToRow(resolved)
     // 详情对象只回填当前打开的抽屉；关闭期间的刷新只同步列表行
@@ -300,7 +305,7 @@ onMounted(load)
 watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
   if (available && blockedInitialLoad && !hasLoadedOnce && !loading.value) void load()
 })
-onBeforeUnmount(() => { generation++; detailGeneration++; pendingDetailId.value = null })
+onBeforeUnmount(() => { unmounted = true; generation++; detailGeneration++; pendingDetailId.value = null })
 </script>
 
 <template>

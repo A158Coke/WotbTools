@@ -292,3 +292,17 @@ it('读 POST 期间新到的管理员回复保持未读并出现在线程里', a
   expect(wrapper.get('[data-testid="my-feedback-unread"]').text()).toBe('1')
   expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('during read')
 })
+
+it('没有管理员回复时打开线程也回写列表行状态', async () => {
+  api.getMyFeedbackThread.mockResolvedValue({
+    ...thread, status: 'FIXED', unreadCount: 0,
+    replies: [{ id: '12', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'thanks', createdAt: '2026-01-03T00:00:00Z' }],
+  })
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(api.markMyFeedbackRead).not.toHaveBeenCalled()
+  // 线程响应是权威：即使没有管理员回复也回写行的状态/回复数
+  expect(wrapper.get('[data-testid="my-feedback-row-7"] .my-feedback-status').text()).toBe('siteFeedback.status.FIXED')
+})

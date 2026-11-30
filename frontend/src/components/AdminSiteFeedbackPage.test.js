@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { DIALOG_INLINE_KEY } from '../shared/dialog'
@@ -23,10 +23,24 @@ const detailStatusText = wrapper => {
   const node = wrapper.find('[data-testid="feedback-detail-status"]')
   return node.exists() ? node.text() : undefined
 }
-const mountPage = () => mount(AdminSiteFeedbackPage, { global: globalOptions })
+const mounted = []
+const mountPage = () => {
+  const wrapper = mount(AdminSiteFeedbackPage, { global: globalOptions })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+afterEach(() => {
+  // 卸载残留组件：避免它们的在途请求/结算干扰后续用例
+  while (mounted.length) {
+    const wrapper = mounted.pop()
+    wrapper.unmount()
+  }
+})
 beforeEach(() => {
-  vi.clearAllMocks()
-  row.status = 'PENDING'
+  // reset 而非 clear：清掉上一个用例可能残留的 mockResolvedValueOnce 队列
+  vi.resetAllMocks()
+  Object.assign(row, { status: 'PENDING', unreadAuthorReplies: 0, replyCount: 0, replies: [] })
   gate.status = ref({ available: true, pending: false })
   api.listSiteFeedback.mockResolvedValue({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
   api.getSiteFeedback.mockResolvedValue(row)
@@ -84,6 +98,8 @@ it('does not send a status update when the admin feedback feature is unavailable
 })
 
 it('displays the server status, saves a confirmed change and re-reads it on refresh', async () => {
+  // PATCH 成功后跟随一次权威读（抽屉关闭 → 只回填行）
+  api.getSiteFeedback.mockResolvedValue({ ...row, status: 'FIXED' })
   const wrapper = mountPage()
   await flushPromises()
   expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('PENDING')
@@ -256,7 +272,7 @@ it('keeps another record detail loading when an ambiguous status is reconciled',
   expect(wrapper.get('pre').text()).toBe('second exact feedback')
 })
 
-it('关闭抽屉后迟到的 PATCH 不再为已关闭详情重发读取，也不把错误写进列表页', async () => {
+it('关闭抽屉后迟到的 PATCH 只做行回填，不重发详情读取也不把错误写进列表页', async () => {
   let resolveUpdate
   let resolveDetail
   api.updateSiteFeedbackStatus.mockImplementationOnce(() => new Promise(resolve => { resolveUpdate = resolve }))
@@ -271,7 +287,8 @@ it('关闭抽屉后迟到的 PATCH 不再为已关闭详情重发读取，也不
   resolveUpdate()
   resolveDetail({ ...row, status: 'PENDING' })
   await flushPromises()
-  expect(api.getSiteFeedback).toHaveBeenCalledTimes(1)
+  // 已关闭的详情不再读取；PATCH 成功后仍有一次后台行回填（第二个 GET）
+  expect(api.getSiteFeedback).toHaveBeenCalledTimes(2)
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
 
@@ -525,6 +542,7 @@ it('PATCH 先完成、旧后台回查后返回不会把状态写回旧值', asyn
     .mockResolvedValueOnce(detailA)
     .mockResolvedValueOnce(detailB)
     .mockImplementationOnce(() => new Promise(resolve => { pendingReconcile.resolve = resolve }))
+    .mockResolvedValueOnce({ ...detailA, status: 'FIXED' }) // PATCH 成功后的权威读
   const wrapper = mountPage()
   await flushPromises()
   await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click')
@@ -535,7 +553,7 @@ it('PATCH 先完成、旧后台回查后返回不会把状态写回旧值', asyn
   // A 的 POST 完成 → 后台回查 A 挂起（携带旧 PENDING 快照）
   pendingRead.resolve()
   await flushPromises()
-  // 管理员把 A 改为 FIXED 并收到成功
+  // 管理员把 A 改为 FIXED 并收到成功（随后跟随一次权威读）
   await wrapper.get('tbody [data-value=FIXED]').trigger('click')
   await flushPromises()
   expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('FIXED')
@@ -543,6 +561,36 @@ it('PATCH 先完成、旧后台回查后返回不会把状态写回旧值', asyn
   pendingReconcile.resolve(detailA)
   await flushPromises()
   expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('FIXED')
+})
+
+it('不改状态、不刷新列表时后台回查仍正常回填未读角标', async () => {
+  const rowA = { ...row, unreadAuthorReplies: 1, replyCount: 1 }
+  const rowB = { ...row, id: '2', feedbackText: 'second feedback', unreadAuthorReplies: 0, replyCount: 0 }
+  const detailA = { ...rowA, replies: [
+    { id: '91', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'a', createdAt: '2026-01-02T00:00:00Z' },
+  ] }
+  const detailB = { ...rowB, replies: [] }
+  api.listSiteFeedback.mockResolvedValue({ items: [rowA, rowB], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  const pendingRead = {}
+  const pendingReconcile = {}
+  api.markAdminFeedbackRead.mockImplementationOnce(() => new Promise(resolve => { pendingRead.resolve = resolve }))
+  api.getSiteFeedback
+    .mockResolvedValueOnce(detailA)
+    .mockResolvedValueOnce(detailB)
+    .mockImplementationOnce(() => new Promise(resolve => { pendingReconcile.resolve = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click')
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  pendingRead.resolve()
+  await flushPromises()
+  // 服务端已读完成：回查返回未读 0，行必须正常回填（不能因未初始化版本被丢弃）
+  pendingReconcile.resolve({ ...detailA, unreadAuthorReplies: 0 })
+  await flushPromises()
+  expect(wrapper.find('[data-testid="feedback-unread-chip"]').exists()).toBe(false)
 })
 
 it('列表刷新后返回的旧后台回查不会覆盖新行数据', async () => {

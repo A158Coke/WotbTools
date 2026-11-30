@@ -92,6 +92,8 @@ async function loadThread(id: string): Promise<void> {
     // 读请求与响应之间新到的回复不会被误清。
     if (current !== threadGeneration || openedId.value !== id) return
     thread.value = value
+    // 线程响应是权威：即使没有管理员回复，也要把状态/回复数/未读回写到列表行
+    applyThreadToRow(id, value)
     const lastAdminReplyId = lastReplyIdOfRole(value.replies, 'ADMIN')
     if (lastAdminReplyId !== null) {
       await markMyFeedbackRead(id, lastAdminReplyId)
@@ -101,13 +103,17 @@ async function loadThread(id: string): Promise<void> {
       const refreshed = await getMyFeedbackThread(id)
       if (current !== threadGeneration || openedId.value !== id) return
       thread.value = refreshed
-      items.value = items.value.map(item => item.id === id
-        ? { ...item, status: refreshed.status, replyCount: refreshed.replies.length, unreadCount: refreshed.unreadCount }
-        : item)
+      applyThreadToRow(id, refreshed)
       refreshSiteFeedbackUnread()
     }
   } catch (cause) { if (current === threadGeneration) threadError.value = apiErrorLabel(t, te, cause) }
   finally { if (current === threadGeneration) threadLoading.value = false }
+}
+
+function applyThreadToRow(id: string, value: MySiteFeedbackThread): void {
+  items.value = items.value.map(item => item.id === id
+    ? { ...item, status: value.status, replyCount: value.replies.length, unreadCount: value.unreadCount }
+    : item)
 }
 
 function lastReplyIdOfRole(replies: SiteFeedbackReply[], role: SiteFeedbackReplyAuthorRole): string | null {
