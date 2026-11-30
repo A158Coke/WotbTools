@@ -189,9 +189,9 @@ watch(() => props.open, async (open) => {
   margin-left: auto;
   min-width: var(--space-5);
   padding: 0 var(--space-2);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--color-accent);
-  color: var(--color-accent-contrast, #fff);
+  color: var(--color-on-accent);
   font: var(--type-caption);
   font-weight: 600;
   line-height: var(--space-5);

@@ -213,21 +213,21 @@ function statusLabel(status: SiteFeedbackStatus): string { return t(`siteFeedbac
 .my-feedback-row { display: flex; align-items: center; gap: var(--space-3); width: 100%; padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-1); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .my-feedback-main { display: grid; gap: var(--space-1); min-width: 0; flex: 1; }
 .my-feedback-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.my-feedback-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); color: var(--color-text-muted); font-size: 0.85em; }
+.my-feedback-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); color: var(--color-text-muted); font: var(--type-caption); }
 .my-feedback-status { padding: 0 var(--space-2); border-radius: var(--radius-full, 999px); border: 1px solid var(--color-border); }
 .my-feedback-status.is-replied { border-color: var(--color-accent); color: var(--color-accent-text); }
 .my-feedback-status.is-pending { color: inherit; }
 .my-feedback-status.is-fixed, .my-feedback-status.is-closed { color: var(--color-text-muted); }
-.my-feedback-unread { min-width: 1.5em; padding: 0 var(--space-2); border-radius: var(--radius-full, 999px); background: var(--color-accent); color: var(--color-accent-contrast, #fff); text-align: center; font-weight: 600; }
+.my-feedback-unread { min-width: 1.5em; padding: 0 var(--space-2); border-radius: var(--radius-full, 999px); background: var(--color-accent); color: var(--color-on-accent); text-align: center; font-weight: 600; }
 .my-feedback-more { margin-top: var(--space-3); text-align: center; }
 .my-thread-original { padding: var(--space-3) var(--space-4); border-left: 3px solid var(--color-accent); background: var(--color-surface-1); }
 .my-thread-replies { list-style: none; margin: var(--space-3) 0; padding: 0; display: grid; gap: var(--space-2); }
 .my-thread-reply { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-surface-1); }
 .my-thread-reply.is-admin { border-left: 3px solid var(--color-accent); }
 .my-thread-reply.is-author { border-left: 3px solid var(--color-border); }
-.my-thread-role { font-size: 0.8em; color: var(--color-text-muted); }
+.my-thread-role { font: var(--type-caption); color: var(--color-text-muted); }
 .my-thread-body { margin: 0; white-space: pre-wrap; }
-.my-thread-time { font-size: 0.8em; color: var(--color-text-muted); }
+.my-thread-time { font: var(--type-caption); color: var(--color-text-muted); }
 .my-thread-empty { color: var(--color-text-muted); }
 .my-thread-label { display: block; margin: var(--space-3) 0 var(--space-1); }
 .my-thread-label + textarea { display: block; width: 100%; box-sizing: border-box; }

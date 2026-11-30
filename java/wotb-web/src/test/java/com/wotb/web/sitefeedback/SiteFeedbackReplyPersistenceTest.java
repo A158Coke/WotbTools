@@ -101,11 +101,24 @@ class SiteFeedbackReplyPersistenceTest {
         final String id = createAsAlice();
         final var first = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"first\"}"));
         final var second = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"second\"}"));
+        // 同事务的 CURRENT_TIMESTAMP 相同，错开两条回复的时间使读位置语义可区分
+        jdbc.update("UPDATE site_feedback_reply SET created_at = created_at + interval '1 second' WHERE id = ?",
+                Long.parseLong(second.id()));
         // 作者只读到第一条：第二条保持未读
         service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + first.id() + "\"}"));
         assertEquals(1, service.myUnreadCount(ALICE.keycloakUserId()).count());
         assertEquals(1, service.myThread(ALICE.keycloakUserId(), id).unreadCount());
         service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + second.id() + "\"}"));
+        assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
+        // 乱序重试：更早的读位置不得让已推进的位置回退
+        service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + first.id() + "\"}"));
+        assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
+        // 已有旧读位置时直接回复：兜底把位置推进到线程内最后一条管理员回复，不留下虚假未读
+        final var third = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"third\"}"));
+        jdbc.update("UPDATE site_feedback_reply SET created_at = created_at + interval '2 seconds' WHERE id = ?",
+                Long.parseLong(third.id()));
+        service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
+                id, stream("{\"body\":"acknowledged\"}"));
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
         // 回复前的兜底戳：未设置读位置直接回复时，读到线程内最后一条管理员回复
         final String other = createAsAlice();
@@ -114,6 +127,9 @@ class SiteFeedbackReplyPersistenceTest {
                 other, stream("{\"body\":\"got it\"}"));
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
         // lastReplyId 不属于该反馈（或该用户）→ 404，不产生副作用
+        final var crossThread = assertThrows(ApiException.class,
+                () -> service.markMineRead(ALICE.keycloakUserId(), other, stream("{\"lastReplyId\":\"" + first.id() + "\"}")));
+        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, crossThread.errorCode());
         final var foreign = assertThrows(ApiException.class,
                 () -> service.markMineRead("kc-bob", other, stream("{\"lastReplyId\":\"" + first.id() + "\"}")));
         assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, foreign.errorCode());
@@ -179,11 +195,11 @@ class SiteFeedbackReplyPersistenceTest {
         assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, ex.errorCode());
     }
 
-    private ApiException apiError(final Runnable action) {
+    private ApiErrorCode apiError(final Runnable action) {
         try {
             action.run();
         } catch (final ApiException ex) {
-            return ex;
+            return ex.errorCode();
         }
         throw new AssertionError("expected ApiException");
     }

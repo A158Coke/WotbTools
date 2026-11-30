@@ -100,19 +100,19 @@ public class SiteFeedbackService {
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 
-    /** 作者已读：读位置推进到指定管理员回复（其后新到的回复保持未读）。 */
+    /** 作者已读：读位置单调推进到指定管理员回复（其后新到的回复保持未读）；reply 必须属于寻址的反馈。 */
     public void markMineRead(final String keycloakUserId, final String rawId, final InputStream input) {
-        id(rawId);
+        final long feedbackId = id(rawId);
         final long lastReplyId = readPosition(parseBody(input));
-        try { if (!repository.markAuthorRead(keycloakUserId, lastReplyId)) { throw notFound(); } }
+        try { if (!repository.markAuthorRead(keycloakUserId, feedbackId, lastReplyId)) { throw notFound(); } }
         catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 
     public void markAdminRead(final String rawId, final InputStream input) {
-        id(rawId);
+        final long feedbackId = id(rawId);
         final long lastReplyId = readPosition(parseBody(input));
-        try { if (!repository.markAdminRead(lastReplyId)) { throw notFound(); } }
+        try { if (!repository.markAdminRead(feedbackId, lastReplyId)) { throw notFound(); } }
         catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }

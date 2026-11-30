@@ -134,39 +134,39 @@ public class SiteFeedbackRepository {
                 feedbackId, authorRole.name(), keycloakUserId, authorDisplay, body);
     }
 
-    /** 读位置推进到指定回复的 created_at：其后的回复保持未读；reply 不属于本反馈（作者侧还要求属于本人）时 0 行。 */
-    public boolean markAuthorRead(final String keycloakUserId, final long lastReplyId) {
+    /** 读位置单调推进到指定回复的 created_at；reply 必须属于寻址的反馈（作者侧还要求属于本人），否则 0 行。 */
+    public boolean markAuthorRead(final String keycloakUserId, final long feedbackId, final long lastReplyId) {
         return jdbc.update("""
-                UPDATE site_feedback f SET author_last_read_at = r.created_at
+                UPDATE site_feedback f SET author_last_read_at = GREATEST(COALESCE(f.author_last_read_at, '-infinity'::timestamptz), r.created_at)
                 FROM site_feedback_reply r
-                WHERE r.id = ? AND r.feedback_id = f.id AND f.author_keycloak_user_id = ?
-                """, lastReplyId, keycloakUserId) != 0;
+                WHERE r.id = ? AND r.feedback_id = f.id AND f.id = ? AND f.author_keycloak_user_id = ?
+                """, lastReplyId, feedbackId, keycloakUserId) != 0;
     }
 
-    public boolean markAdminRead(final long lastReplyId) {
+    public boolean markAdminRead(final long feedbackId, final long lastReplyId) {
         return jdbc.update("""
-                UPDATE site_feedback f SET admin_last_read_at = r.created_at
+                UPDATE site_feedback f SET admin_last_read_at = GREATEST(COALESCE(f.admin_last_read_at, '-infinity'::timestamptz), r.created_at)
                 FROM site_feedback_reply r
-                WHERE r.id = ? AND r.feedback_id = f.id
-                """, lastReplyId) != 0;
+                WHERE r.id = ? AND r.feedback_id = f.id AND f.id = ?
+                """, lastReplyId, feedbackId) != 0;
     }
 
-    /** 发回复时的兜底：从未设置过读位置则推到线程内最后一条对方回复，避免把已读内容误计为未读。 */
+    /** 发回复时的兜底：把读位置单调推到线程内最后一条对方回复（若尚无对方回复则保持不变）。 */
     public boolean stampAuthorReadOnReply(final long feedbackId, final String keycloakUserId) {
         return jdbc.update("""
-                UPDATE site_feedback f SET author_last_read_at = COALESCE(f.author_last_read_at, positions.last_opponent)
+                UPDATE site_feedback f SET author_last_read_at = GREATEST(COALESCE(f.author_last_read_at, '-infinity'::timestamptz), positions.last_opponent)
                 FROM (SELECT max(created_at) AS last_opponent FROM site_feedback_reply
                       WHERE feedback_id = ? AND author_role = 'ADMIN') positions
-                WHERE f.id = ? AND f.author_keycloak_user_id = ?
+                WHERE f.id = ? AND f.author_keycloak_user_id = ? AND positions.last_opponent IS NOT NULL
                 """, feedbackId, feedbackId, keycloakUserId) != 0;
     }
 
     public boolean stampAdminReadOnReply(final long feedbackId) {
         return jdbc.update("""
-                UPDATE site_feedback f SET admin_last_read_at = COALESCE(f.admin_last_read_at, positions.last_opponent)
+                UPDATE site_feedback f SET admin_last_read_at = GREATEST(COALESCE(f.admin_last_read_at, '-infinity'::timestamptz), positions.last_opponent)
                 FROM (SELECT max(created_at) AS last_opponent FROM site_feedback_reply
                       WHERE feedback_id = ? AND author_role = 'AUTHOR') positions
-                WHERE f.id = ?
+                WHERE f.id = ? AND positions.last_opponent IS NOT NULL
                 """, feedbackId, feedbackId) != 0;
     }
 
