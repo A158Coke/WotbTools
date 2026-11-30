@@ -155,7 +155,10 @@ async function sendReply(): Promise<void> {
       // 已切走/关闭：不做本地 +1/REPLIED（可能覆盖更新的行数据），直接回读服务端校准
       await reconcileRow(replyTargetId)
     }
-  } catch (cause) { replyError.value = apiErrorLabel(t, te, cause) }
+  } catch (cause) {
+    // 失败也只在仍停留在原反馈时显示，避免把 A 的失败写进 B 的回复表单
+    if (selected.value?.id === replyTargetId) replyError.value = apiErrorLabel(t, te, cause)
+  }
   finally { sendingReply.value = false }
 }
 
@@ -230,7 +233,7 @@ async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } 
     if (selected.value?.id === result.id) detail.value = result
     return result
   } catch (cause) {
-    if (!options.silent && detailRevisions.holds(id, detailToken)) error.value = apiErrorLabel(t, te, cause)
+    if (!options.silent && selected.value?.id === id && detailRevisions.holds(id, detailToken)) error.value = apiErrorLabel(t, te, cause)
     return null
   } finally {
     if (pendingDetailId.value === id && detailRevisions.holds(id, detailToken)) pendingDetailId.value = null
@@ -247,6 +250,7 @@ function lastAuthorReplyId(detail: FeedbackDetail): string | null {
 
 /** 已读推进到本次详情里最后一条作者回复；其后的新回复保持未读。 */
 async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
+  if (unmounted) return
   const lastReplyId = lastAuthorReplyId(authoritative)
   // 以详情响应的权威未读数判定：列表缓存可能早于详情（作者在两步之间发了回复）
   if (authoritative.unreadAuthorReplies <= 0 || lastReplyId === null) return
@@ -273,7 +277,7 @@ async function openDetail(item: FeedbackItem, event?: Event) {
   pendingDetailId.value = item.id
   // 仅在详情成功加载且仍停留在该条时推进已读；GET 失败不清未读
   const loaded = await loadDetail(item.id)
-  if (loaded && selected.value?.id === item.id) void markRowRead(loaded)
+  if (!unmounted && loaded && selected.value?.id === item.id) void markRowRead(loaded)
 }
 function onRowClick(item: FeedbackItem, event: Event) { if (!isRowControlClick(event)) void openDetail(item, event) }
 function closeDetail() {
@@ -298,7 +302,15 @@ onMounted(load)
 watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
   if (available && blockedInitialLoad && !hasLoadedOnce && !loading.value) void load()
 })
-onBeforeUnmount(() => { unmounted = true; generation++; pendingDetailId.value = null })
+onBeforeUnmount(() => {
+  unmounted = true
+  generation++
+  // 作废在途详情：卸载后迟到的详情不得触发已读推进或回填已关闭的抽屉
+  if (selected.value) detailRevisions.claim(selected.value.id)
+  selected.value = null
+  detail.value = null
+  pendingDetailId.value = null
+})
 </script>
 
 <template>

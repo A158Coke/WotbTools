@@ -703,3 +703,53 @@ it('整表旧响应晚到不会覆盖已应用的行级新结果，并重新对�
   await flushPromises()
   expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
 })
+
+it('回复失败时已切走：不把错误显示在新抽屉的回复表单', async () => {
+  const second = { ...row, id: '2', feedbackText: 'second feedback' }
+  api.listSiteFeedback.mockResolvedValue({ items: [row, second], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  let rejectReply
+  api.createAdminFeedbackReply.mockImplementationOnce(() => new Promise((_, reject) => { rejectReply = reject }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('answer')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  rejectReply(new TypeError('offline'))
+  await flushPromises()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+it('A 的详情失败在打开 B 后不显示在 B 的抽屉', async () => {
+  const second = { ...row, id: '2', feedbackText: 'second feedback' }
+  api.listSiteFeedback.mockResolvedValue({ items: [row, second], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  let rejectA
+  api.getSiteFeedback
+    .mockImplementationOnce(() => new Promise((_, reject) => { rejectA = reject }))
+    .mockResolvedValueOnce({ ...second, replies: [] })
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click') // A 请求挂起
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click') // 打开 B
+  await flushPromises()
+  rejectA(new TypeError('offline'))
+  await flushPromises()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.get('pre').text()).toBe('second feedback')
+})
+
+it('卸载后迟到的详情不推进已读', async () => {
+  let resolveDetail
+  api.getSiteFeedback.mockImplementationOnce(() => new Promise(resolve => { resolveDetail = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  wrapper.unmount()
+  resolveDetail({ ...row, unreadAuthorReplies: 1, replies: [
+    { id: '91', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'unseen', createdAt: '2026-01-02T00:00:00Z' },
+  ] })
+  await flushPromises()
+  expect(api.markAdminFeedbackRead).not.toHaveBeenCalled()
+})

@@ -105,7 +105,6 @@ const helpLinks = computed(() => aboutLinks.value.filter(link => link.view !== '
   max-width: calc(var(--reading-measure) + var(--gutter) * 2);
 }
 
-.more-section + .more-section,
 .more-feedback-badge {
   margin-left: auto;
   min-width: var(--space-5);
@@ -118,6 +117,8 @@ const helpLinks = computed(() => aboutLinks.value.filter(link => link.view !== '
   font-weight: 600;
   text-align: center;
 }
+
+.more-section + .more-section { margin-top: var(--space-6); }
 
 .more-support + .more-section { margin-top: var(--space-6); }
 
