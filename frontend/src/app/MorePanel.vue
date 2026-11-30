@@ -190,6 +190,7 @@ watch(() => props.open, async (open) => {
   min-width: var(--space-5);
   padding: 0 var(--space-2);
   border-radius: var(--radius-full);
+  corner-shape: round;
   background: var(--color-accent);
   color: var(--color-on-accent);
   font: var(--type-caption);

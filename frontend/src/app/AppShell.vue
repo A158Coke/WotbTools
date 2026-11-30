@@ -80,7 +80,7 @@ watch(() => viewFromRoute(route), () => dismissTransientToasts())
 const { connectivity, start: startConnectivity } = useConnectivity()
 const { requireFeature } = useFeatureGate()
 provideCreatorAvailability()
-const { start: startSiteFeedbackUnread } = useSiteFeedbackUnread()
+const { start: startSiteFeedbackUnread, stop: stopSiteFeedbackUnread } = useSiteFeedbackUnread()
 onMounted(() => {
   void startConnectivity()
   startSiteFeedbackUnread()
@@ -144,7 +144,7 @@ watchEffect(() => {
   if (shellChrome.immersive.value) document.documentElement.dataset.shellChrome = 'immersive'
   else delete document.documentElement.dataset.shellChrome
 })
-onUnmounted(() => { delete document.documentElement.dataset.shellChrome })
+onUnmounted(() => { delete document.documentElement.dataset.shellChrome; stopSiteFeedbackUnread() })
 const onboarding = useOnboarding({
   navigate,
   view: computed(() => viewFromRoute(route)),

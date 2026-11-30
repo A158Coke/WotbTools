@@ -118,7 +118,7 @@ class SiteFeedbackReplyPersistenceTest {
         jdbc.update("UPDATE site_feedback_reply SET created_at = created_at + interval '2 seconds' WHERE id = ?",
                 Long.parseLong(third.id()));
         service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
-                id, stream("{\"body\":"acknowledged\"}"));
+                id, stream("{\"body\":\"acknowledged\"}"));
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
         // 回复前的兜底戳：未设置读位置直接回复时，读到线程内最后一条管理员回复
         final String other = createAsAlice();
