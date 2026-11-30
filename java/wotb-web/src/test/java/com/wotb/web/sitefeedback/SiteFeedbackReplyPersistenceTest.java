@@ -69,7 +69,7 @@ class SiteFeedbackReplyPersistenceTest {
     @Test void adminReplyMovesStatusToRepliedAndAuthorReadClearsUnread() {
         final String id = createAsAlice();
         final var adminReply = service.replyAsAdmin(ADMIN.keycloakUserId(), id,
-                stream("{\"body\":\"received\",\"clientKey\":\"key001\"}"));
+                stream("{\"body\":\"received\",\"clientKey\":\"clientkey001\"}"));
         assertEquals(SiteFeedbackReplyAuthorRole.ADMIN, adminReply.authorRole());
         assertEquals("received", adminReply.body());
         final var afterAdmin = service.get(id);
@@ -86,7 +86,7 @@ class SiteFeedbackReplyPersistenceTest {
         assertEquals(0, service.myThread(ALICE.keycloakUserId(), id).unreadCount());
 
         final var authorReply = service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
-                id, stream("{\"body\":\"thanks\",\"clientKey\":\"key002\"}"));
+                id, stream("{\"body\":\"thanks\",\"clientKey\":\"clientkey002\"}"));
         assertEquals(SiteFeedbackReplyAuthorRole.AUTHOR, authorReply.authorRole());
         assertEquals("Alice", authorReply.authorDisplay());
         final var afterAuthor = service.get(id);
@@ -102,8 +102,8 @@ class SiteFeedbackReplyPersistenceTest {
 
     @Test void readPositionAdvancesOnlyToTheGivenReply() {
         final String id = createAsAlice();
-        final var first = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"first\",\"clientKey\":\"key003\"}"));
-        final var second = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"second\",\"clientKey\":\"key004\"}"));
+        final var first = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"first\",\"clientKey\":\"clientkey003\"}"));
+        final var second = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"second\",\"clientKey\":\"clientkey004\"}"));
         // 作者只读到第一条：第二条保持未读（读位置按回复 id，不依赖事务时间戳）
         service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + first.id() + "\"}"));
         assertEquals(1, service.myUnreadCount(ALICE.keycloakUserId()).count());
@@ -115,9 +115,9 @@ class SiteFeedbackReplyPersistenceTest {
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
         // 管理员发来第 3 条后，作者从旧快照（只读到第 2 条）直接回复：
         // 回复不代读，未见过的第 3 条必须仍计入线程与总未读
-        final var third = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"third\",\"clientKey\":\"key005\"}"));
+        final var third = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"third\",\"clientKey\":\"clientkey005\"}"));
         service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
-                id, stream("{\"body\":\"acknowledged\",\"clientKey\":\"key006\"}"));
+                id, stream("{\"body\":\"acknowledged\",\"clientKey\":\"clientkey006\"}"));
         assertEquals(1, service.myUnreadCount(ALICE.keycloakUserId()).count());
         assertEquals(1, service.myThread(ALICE.keycloakUserId(), id).unreadCount());
         // 显式读到第 3 条后才清零
@@ -125,9 +125,9 @@ class SiteFeedbackReplyPersistenceTest {
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
         // 从未标记已读直接回复：未见的对方回复同样保持未读，直到显式读到
         final String other = createAsAlice();
-        final var only = service.replyAsAdmin(ADMIN.keycloakUserId(), other, stream("{\"body\":\"only\",\"clientKey\":\"key007\"}"));
+        final var only = service.replyAsAdmin(ADMIN.keycloakUserId(), other, stream("{\"body\":\"only\",\"clientKey\":\"clientkey007\"}"));
         service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
-                other, stream("{\"body\":\"got it\",\"clientKey\":\"key008\"}"));
+                other, stream("{\"body\":\"got it\",\"clientKey\":\"clientkey008\"}"));
         assertEquals(1, service.myUnreadCount(ALICE.keycloakUserId()).count());
         assertEquals(1, service.myThread(ALICE.keycloakUserId(), other).unreadCount());
         service.markMineRead(ALICE.keycloakUserId(), other, stream("{\"lastReplyId\":\"" + only.id() + "\"}"));
@@ -153,10 +153,10 @@ class SiteFeedbackReplyPersistenceTest {
         final String id = createAsAlice();
         // 作者发来一条：管理员未读 1（尚未打开线程）
         final var authorReply = service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
-                id, stream("{\"body\":\"question\",\"clientKey\":\"key009\"}"));
+                id, stream("{\"body\":\"question\",\"clientKey\":\"clientkey009\"}"));
         assertEquals(1, service.get(id).unreadAuthorReplies());
         // 管理员从旧快照直接回复：不得把未见的作者回复标记为已读
-        service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"answer\",\"clientKey\":\"key010\"}"));
+        service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"answer\",\"clientKey\":\"clientkey010\"}"));
         assertEquals(1, service.get(id).unreadAuthorReplies());
         // 显式读到该条后才清零
         service.markAdminRead(id, stream("{\"lastReplyId\":\"" + authorReply.id() + "\"}"));
@@ -201,9 +201,9 @@ class SiteFeedbackReplyPersistenceTest {
 
     @Test void readMarkersOnlyAcceptOpponentRoleReplies() {
         final String id = createAsAlice();
-        final var adminReply = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"seen?\",\"clientKey\":\"key011\"}"));
+        final var adminReply = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"seen?\",\"clientKey\":\"clientkey011\"}"));
         final var authorReply = service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
-                id, stream("{\"body\":\"echo\",\"clientKey\":\"key012\"}"));
+                id, stream("{\"body\":\"echo\",\"clientKey\":\"clientkey012\"}"));
         // 作者侧读位置指向自己的回复 → 404，管理员未读仍为 1 条
         assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, apiError(
                 () -> service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + authorReply.id() + "\"}"))));
@@ -256,7 +256,7 @@ class SiteFeedbackReplyPersistenceTest {
         final var legacy = service.get("11");
         assertTrue(!legacy.hasAuthor());
         final var ex = assertThrows(ApiException.class,
-                () -> service.replyAsAdmin(ADMIN.keycloakUserId(), "11", stream("{\"body\":\"hi\",\"clientKey\":\"key013\"}")));
+                () -> service.replyAsAdmin(ADMIN.keycloakUserId(), "11", stream("{\"body\":\"hi\",\"clientKey\":\"clientkey013\"}")));
         assertEquals(ApiErrorCode.INVALID_REQUEST, ex.errorCode());
         assertEquals(0, service.list(0, 25, null).items().getFirst().replyCount());
     }
@@ -267,15 +267,15 @@ class SiteFeedbackReplyPersistenceTest {
         assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND,
                 apiError(() -> service.markMineRead("kc-bob", id, stream("{\"lastReplyId\":\"1\"}"))));
         assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND,
-                apiError(() -> service.replyAsAuthor("kc-bob", "bob", null, id, stream("{\"body\":\"hi\",\"clientKey\":\"key014\"}"))));
+                apiError(() -> service.replyAsAuthor("kc-bob", "bob", null, id, stream("{\"body\":\"hi\",\"clientKey\":\"clientkey014\"}"))));
         assertEquals(0, service.listMine("kc-bob", 0, 25).totalItems());
         assertEquals(0, service.myUnreadCount("kc-bob").count());
     }
 
     @Test void deletingFeedbackCascadesReplies() {
         final String id = createAsAlice();
-        service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"received\",\"clientKey\":\"key015\"}"));
-        service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(), id, stream("{\"body\":\"thanks\",\"clientKey\":\"key016\"}"));
+        service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"received\",\"clientKey\":\"clientkey015\"}"));
+        service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(), id, stream("{\"body\":\"thanks\",\"clientKey\":\"clientkey016\"}"));
         assertEquals(2, jdbc.queryForObject(
                 "SELECT count(*) FROM site_feedback_reply WHERE feedback_id = ?", Integer.class, Long.parseLong(id)));
         service.delete(id);
@@ -320,7 +320,7 @@ class SiteFeedbackReplyPersistenceTest {
         }
         assertEquals(0, service.get(id).replyCount());
         final var ex = assertThrows(ApiException.class,
-                () -> service.replyAsAdmin(ADMIN.keycloakUserId(), "999999999", stream("{\"body\":\"hi\",\"clientKey\":\"key017\"}")));
+                () -> service.replyAsAdmin(ADMIN.keycloakUserId(), "999999999", stream("{\"body\":\"hi\",\"clientKey\":\"clientkey017\"}")));
         assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, ex.errorCode());
     }
 

@@ -151,7 +151,7 @@ class SiteFeedbackIntegrationTest {
                         .content("{\"body\":\"received\"}"))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/admin/site-feedback/" + id + "/replies").with(adminJwt)
-                        .contentType("application/json").content("{\"body\":\"received\"}"))
+                        .contentType("application/json").content("{\"body\":\"received\",\"clientKey\":\"integration-admin-1\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.authorRole").value("ADMIN"));
         mvc.perform(get("/api/admin/site-feedback/" + id).with(adminJwt))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REPLIED"))
@@ -178,7 +178,7 @@ class SiteFeedbackIntegrationTest {
 
         // 作者回复：状态回到 PENDING，管理员侧出现未读
         mvc.perform(post("/api/users/site-feedback/" + id + "/replies").with(alice)
-                        .contentType("application/json").content("{\"body\":\"thanks\"}"))
+                        .contentType("application/json").content("{\"body\":\"thanks\",\"clientKey\":\"integration-author-1\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.authorRole").value("AUTHOR"));
         mvc.perform(get("/api/admin/site-feedback/" + id).with(adminJwt))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
