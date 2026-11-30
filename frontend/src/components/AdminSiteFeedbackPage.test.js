@@ -803,3 +803,26 @@ it('歧义状态回读的旧快照不覆盖期间完成的回复刷新', async (
   await flushPromises()
   expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('REPLIED')
 })
+
+it('歧义状态回读不夺取详情加载：回读失败后初次详情仍落地', async () => {
+  let resolveDetail
+  let rejectReconcile
+  api.getSiteFeedback
+    .mockImplementationOnce(() => new Promise(resolve => { resolveDetail = resolve }))
+    .mockImplementationOnce(() => new Promise((_, reject) => { rejectReconcile = reject }))
+  api.updateSiteFeedbackStatus.mockRejectedValueOnce(new TypeError('ambiguous'))
+  const wrapper = mountPage()
+  await flushPromises()
+  // 打开 A：初次详情 GET 在途
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  // PATCH 网络错误触发歧义回读
+  await wrapper.get('tbody [data-value=FIXED]').trigger('click')
+  await flushPromises()
+  rejectReconcile(new TypeError('offline'))
+  await flushPromises()
+  // 初次详情随后返回：不得被歧义回读作废（否则抽屉永远停在加载态）
+  resolveDetail({ ...row, replies: [] })
+  await flushPromises()
+  expect(detailStatusText(wrapper)).toContain('siteFeedback.status.PENDING')
+})

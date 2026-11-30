@@ -198,11 +198,13 @@ async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promi
 }
 async function reconcileStatus(item: FeedbackItem): Promise<void> {
   const rowToken = rowRevisions.claim(item.id)
-  const detailToken = detailRevisions.claim(item.id)
   try {
     const result = await getSiteFeedback(item.id)
-    // 歧义回读也参与修订守卫：期间已有更新的写入/回读落地时，旧快照不得覆盖
-    if (!rowRevisions.holds(item.id, rowToken) || !detailRevisions.holds(item.id, detailToken)) return
+    // 歧义回读只认领行修订：详情修订归详情加载所有。若在这里认领详情，
+    // 在途的初次详情会被丢弃且无法清理 pendingDetailId，抽屉永久停在加载态。
+    // 所有会落地详情的写入/回读（loadDetail/applyStatus/reconcileRow）都会先认领行修订，
+    // 因此行守卫足以判定「期间是否有更新的写入或回读落地」。
+    if (!rowRevisions.holds(item.id, rowToken)) return
     applyStatus(item.id, result.status, { claim: false })
   } catch {
     error.value = t('siteFeedback.statusUnconfirmed')

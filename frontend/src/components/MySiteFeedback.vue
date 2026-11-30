@@ -86,22 +86,38 @@ async function load(reset: boolean): Promise<void> {
     if (current !== generation) return
     if (reset) {
       const previous = items.value
+      const preserved: MySiteFeedbackItem['id'][] = []
       // 拉列表期间线程响应已更新的行：保留行级新值，旧列表不得覆盖
       items.value = result.items.map(item => {
         if (rowRevisions.advancedSince(item.id, rowSequenceAtStart)) {
           const local = previous.find(entry => entry.id === item.id)
-          if (local) return local
+          if (local) { preserved.push(item.id); return local }
         }
         return item
       })
+      for (const item of result.items) rowRevisions.claim(item.id)
+      // 保留行不采信任何一方：列表查询可能已观察到比线程响应更新的服务端快照，
+      // 用权威线程回读重新校准（对齐管理员列表保留后的行对账）。
+      for (const id of preserved) void reconcileThreadRow(id)
     } else {
       items.value = [...items.value, ...result.items]
+      for (const item of result.items) rowRevisions.claim(item.id)
     }
-    for (const item of result.items) rowRevisions.claim(item.id)
     page.value = result.page
     totalPages.value = result.totalPages
   } catch (cause) { if (current === generation) error.value = apiErrorLabel(t, te, cause) }
   finally { if (current === generation) loading.value = false }
+}
+
+/** 列表返回后对账：被保留下来的行以权威线程重新校准（列表快照可能更新，也可能更旧）。 */
+async function reconcileThreadRow(id: MySiteFeedbackItem['id']): Promise<void> {
+  if (unmounted) return
+  const token = rowRevisions.claim(id)
+  try {
+    const value = await getMyFeedbackThread(id)
+    if (!rowRevisions.holds(id, token)) return
+    applyThreadToRow(id, value)
+  } catch { /* best-effort：失败保留当前行 */ }
 }
 
 async function openThread(item: MySiteFeedbackItem, event: Event): Promise<void> {
@@ -178,9 +194,10 @@ async function sendReply(): Promise<void> {
     replyText.value = ''
     showToast({ id: 'site-feedback-reply', tone: 'success', titleKey: 'siteFeedback.thread.replySent' })
     try {
-      // 先确认用户仍停留在本条线程：否则认领代际会作废刚打开的另一线程的加载
-      if (openedId.value !== id) return
-      // 认领最新一代线程状态：期间关闭重开或再次加载时，迟到的旧快照不得覆盖新结果
+      // 先确认仍停留在本条线程且仍是发起回复的那个对话框实例：
+      // 关闭重开同一条会推进 threadGeneration，旧实例不得认领新代际（会作废新对话的加载）
+      if (unmounted || openedId.value !== id || dialogToken !== threadGeneration) return
+      // 认领最新一代线程状态：期间再次加载时，迟到的旧快照不得覆盖新结果
       const current = ++threadGeneration
       const value = await getMyFeedbackThread(id)
       if (current !== threadGeneration || openedId.value !== id) return

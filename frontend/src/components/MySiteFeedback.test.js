@@ -359,3 +359,58 @@ it('线程更新过的行不被较早发起的列表刷新写回旧值', async (
   await flushPromises()
   expect(wrapper.get('[data-testid="my-feedback-row-7"] .my-feedback-status').text()).toBe('siteFeedback.status.FIXED')
 })
+
+it('列表快照比线程响应更新时，保留行经权威线程重新校准', async () => {
+  const stale = {
+    ...thread, status: 'PENDING', unreadCount: 0,
+    replies: [{ id: '31', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'old', createdAt: '2026-01-02T00:00:00Z' }],
+  }
+  const fresh = { ...thread, status: 'REPLIED', unreadCount: 0, replies: [] }
+  api.getMyFeedbackThread.mockResolvedValueOnce(stale).mockResolvedValueOnce(fresh)
+  const wrapper = mountSection()
+  await flushPromises()
+  let resolveList
+  api.listMyFeedback.mockImplementationOnce(() => new Promise(resolve => { resolveList = resolve }))
+  await wrapper.get('[data-testid="my-feedback-refresh"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-feedback-row-7"] .my-feedback-status').text()).toBe('siteFeedback.status.PENDING')
+  // 列表查询观察到更新的服务端快照（REPLIED）：保留行必须回读线程校准，不能停在旧线程结果
+  resolveList({ items: [{ ...row, status: 'REPLIED', replyCount: 2 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-feedback-row-7"] .my-feedback-status').text()).toBe('siteFeedback.status.REPLIED')
+})
+
+it('关闭并重开同一线程后，旧发送实例的刷新不接管新对话', async () => {
+  const reopened = {
+    ...thread, unreadCount: 0,
+    replies: [{ id: '21', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'reopened', createdAt: '2026-01-05T00:00:00Z' }],
+  }
+  let resolvePost
+  let resolveReopen
+  api.createMyFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { resolvePost = resolve }))
+  api.getMyFeedbackThread
+    .mockResolvedValueOnce(thread)
+    .mockResolvedValueOnce({ ...thread, unreadCount: 0 })
+    .mockImplementationOnce(() => new Promise(resolve => { resolveReopen = resolve }))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('another')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('.dialog-close').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  // 旧实例的 POST 此时才成功：不得认领新代际/丢弃重开的加载
+  resolvePost({ id: '22', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'sent', createdAt: '2026-01-06T00:00:00Z' })
+  await flushPromises()
+  resolveReopen(reopened)
+  await flushPromises()
+  // 旧实例不得发起发送后刷新：只有初次打开+已读回读、重开共 3 次线程读取
+  expect(api.getMyFeedbackThread).toHaveBeenCalledTimes(3)
+  expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('reopened')
+})
