@@ -11,7 +11,9 @@ import SegmentedControl from './SegmentedControl.vue'
 import ThemePicker from './ThemePicker.vue'
 import AppSwitch from './AppSwitch.vue'
 import { feedbackPrefs, setFeedbackPref } from '../composables/useFeedbackPrefs.js'
+import { useSiteFeedbackUnread } from '../composables/useSiteFeedbackUnread.js'
 
+const { unreadCount } = useSiteFeedbackUnread()
 const navigate = inject(NAVIGATE_VIEW_KEY)
 const { setLocale, aboutLinks, openGuide, openFeedback, openAndroidUpdate } = useMoreMenu()
 const { state: dataVersionState } = useDataVersion()
@@ -30,6 +32,7 @@ const helpLinks = computed(() => aboutLinks.value.filter(link => link.view !== '
       <button type="button" class="more-feedback-card" data-testid="more-link-feedback" @click="openFeedback?.()">
         <MessageSquare :size="20" aria-hidden="true" />
         <span class="more-support-text"><strong>{{ $t('app.feedback') }}</strong><span>{{ $t('home.feedbackDesc') }}</span></span>
+        <span v-if="unreadCount > 0" class="more-feedback-badge" data-testid="more-feedback-unread">{{ unreadCount }}</span>
         <ChevronRight :size="20" aria-hidden="true" />
       </button>
     </section>
@@ -103,6 +106,19 @@ const helpLinks = computed(() => aboutLinks.value.filter(link => link.view !== '
 }
 
 .more-section + .more-section,
+.more-feedback-badge {
+  margin-left: auto;
+  min-width: var(--space-5);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font: var(--type-caption);
+  font-weight: 600;
+  text-align: center;
+}
+
 .more-support + .more-section { margin-top: var(--space-6); }
 
 .more-support { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }

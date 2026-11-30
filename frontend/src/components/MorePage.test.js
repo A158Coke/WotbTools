@@ -12,6 +12,8 @@ import { ANDROID_UPDATE_KEY } from '../shared/androidUpdate.js'
 import MorePage from './MorePage.vue'
 import { CREATOR_AVAILABILITY_KEY } from '../composables/useCreatorAvailability.js'
 const menuRole = vi.hoisted(() => ({ tournament: false, content: false, authenticated: null }))
+const unreadCount = ref(0)
+vi.mock('../composables/useSiteFeedbackUnread.js', () => ({ useSiteFeedbackUnread: () => ({ unreadCount }) }))
 
 vi.mock('../composables/useAuth.js', async () => {
   const { ref } = await import('vue')
@@ -139,5 +141,17 @@ describe('MorePage language switcher', () => {
     expect(i18n.global.locale).toBe('en')
     expect(localStorage.getItem('wotb-lang')).toBe('en')
     expect(english.attributes('aria-checked')).toBe('true')
+  })
+})
+
+describe('site feedback unread badge', () => {
+  it('反馈入口显示未读角标，清零后隐藏', async () => {
+    unreadCount.value = 2
+    const { wrapper } = mountPage()
+    const entry = wrapper.get('[data-testid="more-link-feedback"]')
+    expect(entry.find('[data-testid="more-feedback-unread"]').text()).toBe('2')
+    unreadCount.value = 0
+    await wrapper.vm.$nextTick()
+    expect(entry.find('[data-testid="more-feedback-unread"]').exists()).toBe(false)
   })
 })

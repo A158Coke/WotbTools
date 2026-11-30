@@ -67,6 +67,7 @@ function applyConfirmedStatuses(list: FeedbackItem[], startedEpoch: number): Fee
 async function load(): Promise<void> {
   const current = ++generation
   const statusEpochAtStart = statusEpoch
+  const rowSequenceAtStart = rowWriteSequence
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) {
     if (!hasLoadedOnce) blockedInitialLoad = true
     loading.value = false
@@ -82,9 +83,22 @@ async function load(): Promise<void> {
       await load()
       return
     }
-    items.value = applyConfirmedStatuses(result.items, statusEpochAtStart); totalPages.value = result.totalPages; totalItems.value = result.totalItems
+    const incoming = applyConfirmedStatuses(result.items, statusEpochAtStart)
+    const previous = items.value
+    // 拉列表期间已有行级结果落地（打开详情/回复/后台回查）：保留行级新数据，旧列表不得覆盖，
+    // 随后对受影响行重新对账（服务端最新状态）
+    const preserved: string[] = []
+    items.value = incoming.map(item => {
+      if ((rowWrites.get(item.id) ?? 0) > rowSequenceAtStart) {
+        const local = previous.find(entry => entry.id === item.id)
+        if (local) { preserved.push(item.id); return local }
+      }
+      return item
+    })
+    totalPages.value = result.totalPages; totalItems.value = result.totalItems
     // 列表整体刷新视为每行的最新代次：刷新前发起、刷新后返回的详情/后台回查不得覆盖新行数据
     for (const item of items.value) claimRowWrite(item.id)
+    for (const id of preserved) void reconcileRow(id)
     loaded.value = true; hasLoadedOnce = true
   } catch (cause) { if (current === generation) error.value = apiErrorLabel(t, te, cause) }
   finally { if (current === generation) loading.value = false }
@@ -149,9 +163,13 @@ async function sendReply(): Promise<void> {
   try {
     await createAdminFeedbackReply(replyTargetId, replyText.value)
     replyText.value = ''
-    applyRepliedLocally(replyTargetId)
-    // 期间切换到别的反馈或关闭抽屉时，不为旧条目重发详情读取
-    if (selected.value?.id === replyTargetId) await loadDetail(replyTargetId)
+    if (selected.value?.id === replyTargetId) {
+      applyRepliedLocally(replyTargetId)
+      await loadDetail(replyTargetId)
+    } else {
+      // 已切走/关闭：不做本地 +1/REPLIED（可能覆盖更新的行数据），直接回读服务端校准
+      await reconcileRow(replyTargetId)
+    }
   } catch (cause) { replyError.value = apiErrorLabel(t, te, cause) }
   finally { sendingReply.value = false }
 }
@@ -199,10 +217,11 @@ function applyDetailToRow(detail: FeedbackDetail): void {
   target.unreadAuthorReplies = detail.unreadAuthorReplies
 }
 
-/** 行回填的顺序守卫：按反馈 ID 记录最近一次发起的回读，较早发起、较晚返回的快照不得覆盖。 */
+/** 行回填的顺序守卫：全局单调序号，记录每个反馈最近一次行级回读的发起顺序。 */
 const rowWrites = new Map<string, number>()
+let rowWriteSequence = 0
 function claimRowWrite(id: FeedbackItem['id']): number {
-  const version = (rowWrites.get(id) ?? 0) + 1
+  const version = ++rowWriteSequence
   rowWrites.set(id, version)
   return version
 }

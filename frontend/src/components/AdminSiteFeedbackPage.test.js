@@ -396,7 +396,7 @@ it('详情加载失败时保留未读角标且不推进已读', async () => {
   expect(wrapper.get('[data-testid="feedback-unread-chip"]').exists()).toBe(true)
 })
 
-it('发送回复期间切换到另一条反馈时不为旧条目重发详情读取', async () => {
+it('发送回复期间切换到另一条反馈时不为旧条目重读详情，但会回读列表行', async () => {
   const second = { ...row, id: '2', feedbackText: 'second' }
   api.listSiteFeedback.mockResolvedValue({ items: [row, second], page: 0, size: 25, totalItems: 2, totalPages: 1 })
   let resolveReply
@@ -413,7 +413,9 @@ it('发送回复期间切换到另一条反馈时不为旧条目重发详情读�
   expect(api.getSiteFeedback).toHaveBeenCalledWith('2')
   resolveReply({ id: '9', authorRole: 'ADMIN', authorDisplay: null, body: 'r', createdAt: '2026-01-02T00:00:00Z' })
   await flushPromises()
-  expect(api.getSiteFeedback).toHaveBeenCalledTimes(2)
+  // 不再重读旧条目的详情；改为一次后台行回读（第 3 次 GET）
+  expect(api.getSiteFeedback).toHaveBeenCalledTimes(3)
+  expect(api.getSiteFeedback).toHaveBeenLastCalledWith('1')
 })
 
 it('匿名历史反馈不显示回复输入，显示匿名提示', async () => {
@@ -625,6 +627,79 @@ it('列表刷新后返回的旧后台回查不会覆盖新行数据', async () =
   expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
   // 旧回查（未读 0 / 回复数 1）此刻才返回：不得回退新行数据
   pendingReconcile.resolve(staleA)
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
+})
+
+it('回复完成时已切走：不做本地 +1/REPLIED，以服务端回读校准行', async () => {
+  const rowA = { ...row, unreadAuthorReplies: 0, replyCount: 1 }
+  const rowB = { ...row, id: '2', feedbackText: 'second feedback', unreadAuthorReplies: 0, replyCount: 0 }
+  const detailA = { ...rowA, replies: [
+    { id: '91', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'a', createdAt: '2026-01-02T00:00:00Z' },
+  ] }
+  const detailB = { ...rowB, replies: [] }
+  api.listSiteFeedback.mockResolvedValue({ items: [rowA, rowB], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  const pendingReply = {}
+  const pendingReconcile = {}
+  api.createAdminFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { pendingReply.resolve = resolve }))
+  api.getSiteFeedback
+    .mockResolvedValueOnce(detailA)
+    .mockResolvedValueOnce(detailB)
+    .mockImplementationOnce(() => new Promise(resolve => { pendingReconcile.resolve = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('answer')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  // 回复挂起期间切到 B
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  pendingReply.resolve({ id: '92', authorRole: 'ADMIN', authorDisplay: null, body: 'answer', createdAt: '2026-01-03T00:00:00Z' })
+  await flushPromises()
+  // 服务端权威：作者随后又回复 → PENDING/3 条/未读 1（本地硬编码会写成 REPLIED/+1/0）
+  pendingReconcile.resolve({ ...detailA, status: 'PENDING', replyCount: 3, unreadAuthorReplies: 1 })
+  await flushPromises()
+  expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('PENDING')
+  expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
+})
+
+it('整表旧响应晚到不会覆盖已应用的行级新结果，并重新对账', async () => {
+  const rowA = { ...row, unreadAuthorReplies: 0, replyCount: 1 }
+  const rowB = { ...row, id: '2', feedbackText: 'second feedback', unreadAuthorReplies: 0, replyCount: 0 }
+  const detailA = { ...rowA, unreadAuthorReplies: 1, replies: [
+    { id: '91', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'a', createdAt: '2026-01-02T00:00:00Z' },
+  ] }
+  const detailB = { ...rowB, replies: [] }
+  const fresh = { ...detailA, status: 'PENDING', replyCount: 2, unreadAuthorReplies: 1 }
+  api.listSiteFeedback.mockResolvedValueOnce({ items: [rowA, rowB], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  const pendingRead = {}
+  const pendingReconcile = {}
+  const pendingList = {}
+  api.markAdminFeedbackRead.mockImplementationOnce(() => new Promise(resolve => { pendingRead.resolve = resolve }))
+  api.getSiteFeedback
+    .mockResolvedValueOnce(detailA)
+    .mockResolvedValueOnce(detailB)
+    .mockImplementationOnce(() => new Promise(resolve => { pendingReconcile.resolve = resolve }))
+    .mockResolvedValueOnce(fresh) // 列表返回后对受影响行的重新对账
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click')
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  // 整表刷新请求先挂起（携带旧快照）
+  api.listSiteFeedback.mockImplementationOnce(() => new Promise(resolve => { pendingList.resolve = resolve }))
+  await wrapper.findAll('button').find(button => button.text() === 'siteFeedback.refresh').trigger('click')
+  await flushPromises()
+  // 期间行级回查落地新值
+  pendingRead.resolve()
+  await flushPromises()
+  pendingReconcile.resolve(fresh)
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
+  // 旧列表最后返回：不得覆盖行级新结果
+  pendingList.resolve({ items: [{ ...rowA, status: 'REPLIED', replyCount: 1, unreadAuthorReplies: 0 }, rowB], page: 0, size: 25, totalItems: 2, totalPages: 1 })
   await flushPromises()
   expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
 })
