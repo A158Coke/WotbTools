@@ -1504,7 +1504,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Administrator reply; moves the feedback status to REPLIED and marks author replies read
+         * Administrator reply; moves the feedback status to REPLIED. Does not advance the read position.
          * @description Refused when the feedback has no captured author (legacy anonymous rows).
          */
         post: operations["createAdminSiteFeedbackReply"];
@@ -1597,7 +1597,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Author reply; resets the feedback status to PENDING and marks administrator replies read */
+        /** Author reply; resets the feedback status to PENDING. Does not advance the read position. */
         post: operations["createMySiteFeedbackReply"];
         delete?: never;
         options?: never;
