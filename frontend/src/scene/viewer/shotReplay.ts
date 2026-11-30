@@ -7,7 +7,7 @@ import { neutralizeDefaultMetalness } from '../glbRig.js'
 import { fetchTankData, assetProvider } from '../agentData.js'
 import { buildTrajectoryAnnotation, installAnchorMarkers, installShooterMuzzleMarker, placeImpactCamera } from './shotReplaySeg.js'
 import { disposeOverlayObject } from './overlayStroke.js'
-import { autoSelectReplayShell, buildMoveAnnotation, buildWorldPanelHtml, installMoveToggle, installViewSwitch } from './shotReplayPanel.js'
+import { autoSelectReplayShell, buildWorldPanelHtml, installViewSwitch } from './shotReplayPanel.js'
 import { installTimeScrubHandler } from './shotReplayScrub.js'
 import { installSegmentJudgment } from './segmentJudgment.js'
 export { decodeB255 } from './segmentJudgment.js'
@@ -356,7 +356,6 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         window.__worldPenMode = true;
                         deps.setWorldOverviewMode(true);
                         window.__shotIsHit = true;
-                        buildMoveAnnotation({ s, tPos, cx, cy, cz, getScene });
 
                         window.__worldTickCtx = {
                             launch: ctxLaunch, lvDir: ctxLvDir, lvSpd: ctxLvSpd, rayFar: ctxRayFar,
@@ -370,12 +369,14 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                             s, shotErrorHtml, eqBadge, shellIdParts, decodeModules,
                             srQualityIssues, sTS,
                         });
-                        installMoveToggle();
                         const stEl = document.getElementById('turret-controls');
                         if (stEl) stEl.style.display = 'none';
                         setupShotDebug(function() {
                             if (window.__updateAnchorMarkers) window.__updateAnchorMarkers();
                         });
+                        // ?debug=1 直开命中回放：与 MISS 路径一致地激活调试标注。
+                        // 仅在显式请求时开启，不在默认路径强制关闭（MISS 判定的命中弹保留其默认弹道标注）。
+                        if (QP.get('debug') === '1') window.__debugSetVisible?.(true);
                         installViewSwitch({ QP, L, tankModel, armorModel, getCamera, getControls,
                             setWorldOverviewMode: (on) => deps.setWorldOverviewMode(on) });
                         installTimeScrubHandler({

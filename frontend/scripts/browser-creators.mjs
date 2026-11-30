@@ -312,7 +312,9 @@ async function videoLifecycle(page, origin, scenario) {
   if (scenario.width >= 768) assert.equal(await page.evaluate('!!document.querySelector("[data-testid=nav-creators]")'), true)
 }
 const { server, origin } = await startFixtureServer({ middleware, allowedHosts: ['wotbtools.com'] }), chrome = await launchChromeForCdp(findChrome(), { extraArgs: ['--host-resolver-rules=MAP wotbtools.com 127.0.0.1', '--no-proxy-server'] })
-const scenarios = ['summer', 'winter'].flatMap(profile => [
+// 断言只读布局/可达性/请求与状态机；profile 仅确认 `data-ui-profile` 生效，且 `full` 场景内部
+// 会主动切到相反主题再切回并断言状态保持——主题切换路径已覆盖，保留 summer 全矩阵即可。
+const scenarios = ['summer'].flatMap(profile => [
   ...['UP', 'VIDEO'].flatMap(cardType => [1920, 1600, 1024, 390, 320].map(width => ({ name: `${profile}-cards-${cardType}-${width}`, profile, cardType, width, height: 1000, touch: width < 1200, locale: 'zh' }))),
   ...['en', 'ru'].map(locale => ({ name: `${profile}-cards-VIDEO-${locale}-1280`, profile, cardType: 'VIDEO', width: 1280, height: 1000, touch: false, locale })),
   ...[1440, 1024, 390, 360, 767, 768, 1199, 1200].map(width => ({ name: `${profile}-${width}`, profile, width, height: 1000, touch: width < 1200, full: [1440, 1024, 390].includes(width), locale: width === 1024 ? 'zh' : width === 390 ? 'ru' : 'en' })),

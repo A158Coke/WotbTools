@@ -79,12 +79,15 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
     fun begin(manifest: VersionManifest, retry: Boolean = false): Task {
         val existing = loadTask()
         var forceFullRetry = false
+        var restartPaused = false
         if (existing != null) {
             val same = existing.versionCode == manifest.latestVersionCode &&
                 existing.sha256.equals(manifest.sha256, true) && existing.apkUrl == manifest.apkUrl
             if (same) {
                 val report = query(existing)
-                if (report.state != "downloadFailed") return report.task
+                restartPaused = retry && restartablePausedDownload(report.state, report.reason)
+                if (report.state != "downloadFailed" && !restartPaused) return report.task
+                if (restartPaused && !stillRestartablePaused(existing)) return report.task
                 if (!retry) {
                     // 崩溃发生在 intent 保存后、enqueue 前：排除所有尚未确定 destination 的候选后才可续入队。
                     if (existing.downloadId == null && rows(existing).none { it.localUri == null || matches(existing, it) } &&
@@ -95,7 +98,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
                 throw Failure("taskMissing")
             }
             forceFullRetry = same && existing.fallback
-            cleanup(existing)
+            if (!cleanup(existing, restartPaused)) return loadTask() ?: existing
         }
         val full = Task(UUID.randomUUID().toString(), manifest.latestVersionCode,
             manifest.latestVersionName, manifest.sha256, manifest.apkUrl)
@@ -170,7 +173,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
             DownloadManager.STATUS_SUCCESSFUL -> "verifying"
             else -> "downloadFailed"
         }
-        return Report(restored, state, row.downloaded, row.total, reason(row.status, row.reason))
+        return Report(restored, state, row.downloaded, row.total, downloadFailureReason(row.status, row.reason))
     }
 
     private fun rows(task: Task): List<Row> = try {
@@ -365,23 +368,42 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
         return result
     }
 
+    /**
+     * paused 恢复前再确认一次真实状态，避免系统在首次 query 后自行恢复或完成时误删任务。
+     * query 与 remove 不是原子操作，只能缩小竞争窗口，不能消除。
+     */
+    private fun stillRestartablePaused(task: Task): Boolean = try {
+        val current = query(task)
+        restartablePausedDownload(current.state, current.reason)
+    } catch (_: Exception) { false }
+
     /** 只清本 token 精确 destination；未确定 destination 的 orphan 不猜测归属。 */
-    fun cleanup(task: Task) {
-        cleanupOwnedFiles(task)
+    fun cleanup(task: Task) { cleanup(task, false) }
+
+    /** 返回 false 表示删除前发现任务已不在可重试暂停态，调用方应保留任务并重新 reconcile。 */
+    private fun cleanup(task: Task, requireRestartablePaused: Boolean): Boolean {
+        if (!cleanupOwnedFiles(task, requireRestartablePaused)) return false
         if (loadTask()?.token == task.token && !preferences.edit().remove(TASK_KEY).commit()) throw Failure("fileIo")
+        return true
     }
 
-    private fun cleanupOwnedFiles(task: Task) {
+    private fun cleanupOwnedFiles(task: Task, requireRestartablePaused: Boolean = false): Boolean {
         validate(task)
         val candidates = rows(task)
         if (candidates.any { it.localUri == null && it.id != task.downloadId }) throw Failure("taskMissing")
         if (candidates.any { it.id == task.downloadId && it.localUri != null && !matches(task, it) })
             throw Failure("taskMissing")
+        if (requireRestartablePaused) {
+            val current = candidates.firstOrNull { it.id == task.downloadId } ?: return false
+            if (current.status != DownloadManager.STATUS_PAUSED ||
+                !restartablePausedDownload("paused", downloadFailureReason(current.status, current.reason))) return false
+        }
         val ids = candidates.filter { matches(task, it) || (it.id == task.downloadId && it.localUri == null) }.map { it.id }
         if (ids.isNotEmpty() && downloads.remove(*ids.toLongArray()) != ids.size) throw Failure("taskMissing")
         for (file in listOf(externalFile(task), privateFile(task), privateTemp(task), privatePatch(task))) {
             if (file.exists() && !file.delete()) throw Failure("fileIo")
         }
+        return true
     }
 
     private fun invalidate(task: Task) {
@@ -457,24 +479,5 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
         internal const val MAX_DELTA_RATIO_DENOMINATOR = 10
         internal const val TASK_KEY = "downloadTask"
         private val SHA256 = Regex("^[0-9a-fA-F]{64}$")
-        internal fun reason(status: Int, code: Int): String? = when (status) {
-            DownloadManager.STATUS_PAUSED -> when (code) {
-                DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "waitingNetwork"
-                DownloadManager.PAUSED_WAITING_TO_RETRY -> "waitingRetry"
-                DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "waitingWifi"
-                else -> "pausedUnknown"
-            }
-            DownloadManager.STATUS_FAILED -> when (code) {
-                DownloadManager.ERROR_INSUFFICIENT_SPACE -> "insufficientStorage"
-                DownloadManager.ERROR_DEVICE_NOT_FOUND -> "storageUnavailable"
-                DownloadManager.ERROR_FILE_ERROR, DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "fileIo"
-                DownloadManager.ERROR_CANNOT_RESUME -> "cannotResume"
-                DownloadManager.ERROR_HTTP_DATA_ERROR -> "network"
-                DownloadManager.ERROR_UNHANDLED_HTTP_CODE, DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "http"
-                in 400..599 -> "http"
-                else -> "unknown"
-            }
-            else -> null
-        }
     }
 }

@@ -20,7 +20,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDownloadManager
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], shadows = [ApkUpdaterTest.PausedRestartRaceShadow::class])
 class UpdateCoordinatorTest {
     private lateinit var context: Context
 
@@ -310,6 +310,63 @@ class UpdateCoordinatorTest {
         assertContract(first)
         first.getJSONObject("download").put("state", "ready")
         assertEquals("paused", coordinator.snapshot().getJSONObject("download").getString("state"))
+    }
+
+    @Test fun pausedDownloadCanBeRestartedFromTheNativeEntryPoint() {
+        val state = QueueExecutor()
+        val io = QueueExecutor()
+        val coordinator = UpdateCoordinator(context, 3027002, "3.27.2", { StartupGate.Result.Ok(manifest()) }, state, io)
+        coordinator.refresh(true)
+        finish(state, io)
+        coordinator.beginDownload(3028000) { assertTrue(it) }
+        finish(state, io)
+        val updater = ApkUpdater(context)
+        val stalled = updater.loadTask()!!
+        val downloads: ShadowDownloadManager = Shadow.extract(context.getSystemService(Context.DOWNLOAD_SERVICE))
+        Shadow.extract<ShadowDownloadManager.ShadowRequest>(downloads.getRequest(stalled.downloadId!!)).status = DownloadManager.STATUS_PAUSED
+        coordinator.reconcile()
+        finish(state, io)
+        assertEquals("paused", coordinator.status.download.state)
+        assertTrue(coordinator.status.download.canRestartDownload())
+        var accepted = false
+        coordinator.beginDownload(3028000) { accepted = it }
+        finish(state, io)
+        val started = updater.loadTask()!!
+        Shadow.extract<ShadowDownloadManager.ShadowRequest>(downloads.getRequest(started.downloadId!!)).status =
+            DownloadManager.STATUS_PENDING
+        coordinator.reconcile()
+        finish(state, io)
+        assertTrue(accepted)
+        assertNotEquals(stalled.token, started.token)
+        assertEquals(1, downloads.requestCount)
+        assertEquals("queued", coordinator.status.download.state)
+    }
+
+    @Test fun pausedRestartThatResumesBeforeCleanupKeepsTaskAndReconcilesRunning() {
+        val state = QueueExecutor()
+        val io = QueueExecutor()
+        val coordinator = UpdateCoordinator(context, 3027002, "3.27.2", { StartupGate.Result.Ok(manifest()) }, state, io)
+        coordinator.refresh(true)
+        finish(state, io)
+        coordinator.beginDownload(3028000) { assertTrue(it) }
+        finish(state, io)
+        val updater = ApkUpdater(context)
+        val task = updater.loadTask()!!
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val downloads: ShadowDownloadManager = Shadow.extract(manager)
+        val race = Shadow.extract<ApkUpdaterTest.PausedRestartRaceShadow>(manager)
+        race.armNext(task.downloadId!!, DownloadManager.STATUS_RUNNING, 0, flipAt = 3)
+        coordinator.reconcile()
+        finish(state, io)
+        assertTrue(coordinator.status.download.canRestartDownload())
+        race.armNext(task.downloadId!!, DownloadManager.STATUS_RUNNING, 0, flipAt = 3)
+        var accepted = false
+        coordinator.beginDownload(3028000) { accepted = it }
+        finish(state, io)
+        assertTrue(accepted)
+        assertEquals(task.token, updater.loadTask()!!.token)
+        assertEquals(1, downloads.requestCount)
+        assertEquals("downloading", coordinator.status.download.state)
     }
 
     @Test fun completedTaskIsPinnedReverifiedAndTamperingNeverProducesInstallFile() {

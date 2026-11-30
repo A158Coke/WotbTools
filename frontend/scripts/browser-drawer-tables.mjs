@@ -1,7 +1,8 @@
 import { Page } from './browser-page.mjs'
 import { measureReachability, measureTouchTargets } from './browser-occlusion.mjs'
 
-export const DRAWER_TABLE_SCENARIOS = ['summer', 'winter'].flatMap(profile => [
+// 表格滚动/抽屉可达性断言与配色无关；主题维度由专用的主题值断言场景代表。
+export const DRAWER_TABLE_SCENARIOS = ['summer'].flatMap(profile => [
   { width: 390, height: 844, touch: true },
   { width: 740, height: 360, touch: true },
   { width: 1024, height: 768, touch: true },

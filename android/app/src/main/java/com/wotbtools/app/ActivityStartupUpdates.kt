@@ -98,15 +98,8 @@ internal fun MainActivity.showMandatoryUpdate(snapshot: UpdateStatus) {
     versionCurrent.text = getString(R.string.update_current_version, updateCoordinator.currentVersionName)
     versionLatest.text = getString(R.string.update_latest_version, snapshot.manifest?.latestVersionName.orEmpty())
     val download = snapshot.download
-    val active = download.state in setOf("selectingPackage", "queued", "downloading", "downloadingDelta", "paused", "verifying", "verifyingDelta", "applyingDelta", "verifyingTargetApk", "fallbackFull", "installRequested")
-    versionPrimaryButton.isEnabled = (!active || download.failureReason == "unsupportedArtifact") && preparingInstallToken == null
-    versionPrimaryButton.text = getString(when {
-        download.failureReason == "unsupportedArtifact" -> R.string.update_replace_download
-        download.state == "installPermissionRequired" -> R.string.update_allow_install
-        download.state in setOf("ready", "installRequestFailed") -> R.string.update_install
-        download.state in setOf("downloadFailed", "verifyFailed") -> R.string.update_retry
-        else -> R.string.update_now
-    })
+    versionPrimaryButton.isEnabled = UpdateGatePolicy.updatePrimaryEnabled(download, preparingInstallToken != null)
+    versionPrimaryButton.text = getString(UpdateGatePolicy.updatePrimaryLabel(download))
     versionStatus.text = getString(download.failureReason?.let(::updateFailureText) ?: when (download.state) {
         "selectingPackage" -> R.string.update_selecting
         "queued" -> R.string.update_queued
@@ -139,6 +132,8 @@ internal fun MainActivity.showMandatoryUpdate(snapshot: UpdateStatus) {
         else -> android.text.format.Formatter.formatShortFileSize(this, download.downloadedBytes)
     }
     versionBytes.visibility = if (versionBytes.text.isEmpty()) View.GONE else View.VISIBLE
+    versionRestartHint.text = getString(R.string.update_restart_hint)
+    versionRestartHint.visibility = if (download.canRestartDownload()) View.VISIBLE else View.GONE
 }
 
 internal fun MainActivity.updateFailureText(reason: String): Int = when (reason) {

@@ -4,17 +4,18 @@ import { closePageTarget, captureMobileReview, PARSE_LIFECYCLE_BRIDGE, Page, che
 import { capabilityHitProbe, capabilityLayoutProbe, capabilityStateProbe } from './browser-workspace-interaction-probes-a.mjs'
 
 export const APP_SCENARIOS = [
-  { name: 'capability-375x812-portrait-coarse', width: 375, height: 812, touch: true, authenticated: true, login: 'resolve' },
+  // capability 基础流只保留代表形态：竖屏 coarse（390）、短横屏 coarse（740）与桌面 fine（1600）。
+  // 375/1024 与保留视口属同一断言类别，且 1024 由 capability-wrap 在 1024 宽度上完整覆盖。
   { name: 'capability-390x844-portrait-coarse', width: 390, height: 844, touch: true, authenticated: true, login: 'resolve' },
   { name: 'capability-740x360-landscape-coarse', width: 740, height: 360, touch: true, authenticated: true, login: 'resolve' },
-  { name: 'capability-1024x768-tablet', width: 1024, height: 768, touch: false, authenticated: true, login: 'resolve' },
   { name: 'capability-1600x900-desktop', width: 1600, height: 900, touch: false, authenticated: true, login: 'resolve' },
   { name: 'anonymous-390x844-coarse', width: 390, height: 844, touch: true, authenticated: false, login: 'reject' },
   { name: 'auth-init-pending-390x844-coarse', width: 390, height: 844, touch: true, authenticated: false, login: 'resolve', authInit: 'pending', authTimeout: 120_000 },
   { name: 'auth-init-reject-390x844-coarse', width: 390, height: 844, touch: true, authenticated: false, login: 'resolve', authInit: 'reject', authTimeout: 120_000 },
   { name: 'admin-1600x900-desktop', width: 1600, height: 900, touch: false, authenticated: true, login: 'resolve', roles: ['wotbtools-admin'] },
   { name: 'admin-390x844-portrait-coarse', width: 390, height: 844, touch: true, authenticated: true, login: 'resolve', roles: ['wotbtools-admin'] },
-  ...['zh', 'en', 'ru'].flatMap(locale => ['summer', 'winter'].flatMap(profile => [
+  // locale 是断言输入（标签宽度/换行）；主题只影响配色，保留 summer 全 locale × 视口矩阵。
+  ...['zh', 'en', 'ru'].flatMap(locale => ['summer'].flatMap(profile => [
     { width: 320, height: 812, touch: true },
     { width: 390, height: 844, touch: true },
     { width: 767, height: 900, touch: true },
@@ -35,7 +36,7 @@ export const AUTH_CAPABILITY_SCENARIOS = [
   { name: 'capability-normal-shots-armor-handoff-mobile', cap: 'shots', view: 'agent-shots', authenticated: true, width: 390, height: 844, touch: true, reconstruct: true },
   { name: 'capability-normal-shots-armor-handoff-tablet', cap: 'shots', view: 'agent-shots', authenticated: true, width: 1024, height: 768, touch: false, reconstruct: true },
   { name: 'capability-normal-shots-fullscreen-landscape-740x360', profile: 'summer', cap: 'shots', view: 'agent-shots', authenticated: true, width: 740, height: 360, touch: true, shotsFullscreen: true },
-  ...['summer', 'winter'].map(profile => ({ name: `capability-normal-shots-armor-handoff-landscape-${profile}`, profile, cap: 'shots', view: 'agent-shots', authenticated: true, width: 740, height: 360, touch: true, reconstruct: true })),
+  { name: 'capability-normal-shots-armor-handoff-landscape-summer', profile: 'summer', cap: 'shots', view: 'agent-shots', authenticated: true, width: 740, height: 360, touch: true, reconstruct: true },
 ]
 
 export async function runAuthCapabilityScenario(env, scenario) {
@@ -243,21 +244,19 @@ export const ROSTER_GEOMETRY_SCENARIOS = [
   { name: 'roster-geometry-844x390-fullscreen-coarse', width: 844, height: 390, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', fullscreen: true },
   { name: 'roster-geometry-portrait-to844x390-coarse', width: 390, height: 844, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', rotateTo: { width: 844, height: 390 } },
   { name: 'roster-geometry-667x375-landscape-coarse', width: 667, height: 375, touch: true, players: 7, unknown: 0, killfeed: 0 },
+  // distance 断言读取 locale 标签与滑块几何；相机模式（free/top）不参与断言，保留一个
+  // top 代表（ru 740x360）覆盖 `cam === 'top'` 的可见性分支，其余 top 变体由同视口 free 覆盖。
   { name: 'roster-geometry-740x360-distance-ru-free', width: 740, height: 360, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'ru', camera: 'free', toggleFullscreen: true },
   { name: 'roster-geometry-740x360-distance-ru-top', width: 740, height: 360, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'ru', camera: 'top' },
   { name: 'roster-geometry-844x390-distance-ru-free', width: 844, height: 390, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'ru', camera: 'free', toggleFullscreen: true },
-  { name: 'roster-geometry-844x390-distance-ru-top', width: 844, height: 390, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'ru', camera: 'top' },
   { name: 'roster-geometry-740x360-distance-ru-free-fullscreen', width: 740, height: 360, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'ru', camera: 'free', fullscreen: true },
   { name: 'roster-geometry-844x390-distance-ru-free-fullscreen', width: 844, height: 390, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'ru', camera: 'free', fullscreen: true },
   { name: 'roster-geometry-740x360-distance-zh-free', width: 740, height: 360, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'zh', camera: 'free' },
-  { name: 'roster-geometry-740x360-distance-zh-top', width: 740, height: 360, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'zh', camera: 'top' },
   { name: 'roster-geometry-740x360-distance-en-free', width: 740, height: 360, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'en', camera: 'free' },
-  { name: 'roster-geometry-740x360-distance-en-top', width: 740, height: 360, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'en', camera: 'top' },
   { name: 'roster-geometry-844x390-distance-zh-free', width: 844, height: 390, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'zh', camera: 'free' },
+  // 冬季对比度断言（>=4.5:1、不透明场景底色、data-scene-surface）只在此场景读取主题值 → 必须保留 winter。
   { name: 'roster-geometry-844x390-distance-winter-free', width: 844, height: 390, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'zh', camera: 'free', profile: 'winter' },
-  { name: 'roster-geometry-844x390-distance-zh-top', width: 844, height: 390, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'zh', camera: 'top' },
   { name: 'roster-geometry-844x390-distance-en-free', width: 844, height: 390, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'en', camera: 'free' },
-  { name: 'roster-geometry-844x390-distance-en-top', width: 844, height: 390, touch: true, players: 7, unknown: 0, killfeed: 1, layout: 'side', locale: 'en', camera: 'top' },
   { name: 'roster-geometry-1280x720-desktop', width: 1280, height: 720, touch: false, players: 7, unknown: 2, killfeed: 0 },
   { name: 'roster-geometry-1280x800-desktop', width: 1280, height: 800, touch: false, players: 7, unknown: 2, killfeed: 0, killfeedRows: 1 },
   { name: 'roster-geometry-1280x704-desktop', width: 1280, height: 704, touch: false, players: 7, unknown: 2, killfeed: 0, killfeedRows: 3 },
@@ -273,10 +272,10 @@ export const PLAYBACK_SCENARIOS = [
   { name: 'play-1440x900-desktop', width: 1440, height: 900, touch: false, duration: 60, form: 'pb-form-pc' },
   { name: 'play-1366x1024-tablet-coarse', width: 1366, height: 1024, touch: true, duration: 60, form: 'pb-form-pc' },
   { name: 'duration-zero-390x844-coarse', width: 390, height: 844, touch: true, duration: 0, form: 'pb-form-mobile' },
+  // 事件标记是视图无关的 DOM 断言（层数/射击/击杀标记 + seek 不失效）；form factor 断言由
+  // play-1024x768-tablet 与 play-740x360-landscape-coarse 各自覆盖，标记只保留 hidden/visible 对照对。
   { name: 'play-markers-hidden-1440x900', width: 1440, height: 900, touch: false, duration: 120, form: 'pb-form-pc', query: 'ticks=1', markers: 'hidden' },
   { name: 'play-markers-visible-1440x900', width: 1440, height: 900, touch: false, duration: 120, form: 'pb-form-pc', query: 'ticks=1&markers=1', markers: 'visible' },
-  { name: 'play-markers-visible-1024x768-tablet', width: 1024, height: 768, touch: false, duration: 120, form: 'pb-form-tablet', query: 'ticks=1&markers=1', markers: 'visible' },
-  { name: 'play-markers-visible-740x360-landscape-coarse', width: 740, height: 360, touch: true, duration: 120, form: 'pb-form-mobile', query: 'ticks=1&markers=1', markers: 'visible' },
 ]
 
 export const ROTATION_SCENARIO = {
@@ -601,7 +600,8 @@ export async function runRotationScenario(env, scenario) {
   results.push({ name: scenario.name, failures, viewport: `rotate ${scenario.width}x${scenario.height} -> ${scenario.rotateTo.width}x${scenario.rotateTo.height}` })
 }
 
-export const ONBOARDING_SCENARIOS = [...['zh', 'en', 'ru'].flatMap(language => ['summer', 'winter'].flatMap(profile =>
+// language 是断言输入（卡片/导航文本长度与定位）；主题只影响配色，保留 summer 全 locale × 视口矩阵。
+export const ONBOARDING_SCENARIOS = [...['zh', 'en', 'ru'].flatMap(language => ['summer'].flatMap(profile =>
   [{ width: 1600, height: 1000, touch: false }, { width: 1024, height: 900, touch: false }, { width: 390, height: 844, touch: true }]
     .map(viewport => ({ ...viewport, language, profile, name: `onboarding-${language}-${profile}-${viewport.width}` })))),
   { name: 'onboarding-fullscreen-844', width: 844, height: 390, touch: true, language: 'zh', profile: 'summer', fullscreen: true },
@@ -782,7 +782,8 @@ export async function runOnboardingScenario(env, scenario) {
   results.push({ name: scenario.name, failures: [...failures, ...page.consoleErrors], viewport: `${scenario.width}x${scenario.height}` })
 }
 
-export const MENU_VIEWPORT_SCENARIOS = ['summer', 'winter'].flatMap(profile => [
+// 菜单边界/键盘/滚动断言与主题无关，保留 summer 全视口矩阵（含 240px 短视口）。
+export const MENU_VIEWPORT_SCENARIOS = ['summer'].flatMap(profile => [
   { width: 360, height: 640, touch: true },
   { width: 740, height: 360, touch: true },
   { width: 740, height: 240, touch: true },

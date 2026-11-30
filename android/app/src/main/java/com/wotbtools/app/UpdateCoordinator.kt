@@ -319,7 +319,8 @@ internal class UpdateCoordinator internal constructor(
                 notifyListeners(); mainHandler.post { reply(false) }; return@execute
             }
             downloadBusy = true
-            val retry = status.download.state in setOf("downloadFailed", "verifyFailed")
+            val retry = status.download.state in setOf("downloadFailed", "verifyFailed") ||
+                status.download.canRestartDownload()
             publishDownload(status.download.copy(state = "selectingPackage", failureReason = null))
             ioExecutor.execute {
                 var task: ApkUpdater.Task? = null

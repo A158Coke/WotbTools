@@ -391,3 +391,27 @@ describe('renderMissShotAnnotation async guard (P2-F)', () => {
     expect(poseShooterTurretGun).not.toHaveBeenCalled()
   })
 })
+
+describe('hit path ?debug=1 wiring (review P2)', () => {
+  it('applies the debug query after installing the debug setter', async () => {
+    agentMocks.fetchReplayShots.mockResolvedValue({ shots: [makeShot()] })
+    const { deps } = makeHarness()
+    deps.QP = new URLSearchParams('shot=1&shooter=123&debug=1')
+
+    runShotReplay(deps)
+
+    await vi.waitFor(() => expect(deps.jc.setShotRay).toHaveBeenCalled())
+    expect(window.__debugSetVisible).toHaveBeenCalledWith(true)
+  })
+
+  it('does not force debug state off on the default hit view', async () => {
+    agentMocks.fetchReplayShots.mockResolvedValue({ shots: [makeShot()] })
+    const { deps } = makeHarness()
+
+    runShotReplay(deps)
+
+    await vi.waitFor(() => expect(deps.jc.setShotRay).toHaveBeenCalled())
+    expect(window.__debugSetVisible).not.toHaveBeenCalled()
+  })
+})
+
