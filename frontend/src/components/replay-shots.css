@@ -130,6 +130,15 @@
 
 .shots-split.is-medium.has-detail { grid-template-columns: minmax(0, 1fr) minmax(0, var(--shot-detail-w)); }
 
+/* 双列布局：列表滚动时详情卡片吸附在视口内，保持可见 */
+.shots-split.is-expanded .shot-detail,
+.shots-split.is-medium.has-detail .shot-detail {
+  position: sticky;
+  top: calc(var(--header-h) + var(--space-3));
+  max-block-size: calc(100dvh - var(--header-h) - 2 * var(--space-3));
+  overflow-y: auto;
+}
+
 .shots-split.is-compact .shot-detail {
   position: fixed;
   inset: 0;

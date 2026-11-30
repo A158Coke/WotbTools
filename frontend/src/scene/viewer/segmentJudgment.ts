@@ -83,6 +83,8 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
             window.__worldSegGroup.add(mkP1);
             window.__worldSegGroup.add(mkP2);
             window.__worldSegGroup.add(segLine);
+            // 段校验标记（P1/P2）属调试证据，默认隐藏，仅调试模式可见。
+            window.__worldSegGroup.visible = !!window.__debugOn;
             getScene().add(window.__worldSegGroup);
             const placePt = function(q: number[]): THREE.Vector3 | null {
                 const pl = new THREE.Vector3(qc(q[0], 0), qc(q[1], 1), qc(q[2], 2));
