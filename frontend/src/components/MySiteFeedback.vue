@@ -137,6 +137,8 @@ async function sendReply(): Promise<void> {
     replyText.value = ''
     showToast({ id: 'site-feedback-reply', tone: 'success', titleKey: 'siteFeedback.thread.replySent' })
     try {
+      // 先确认用户仍停留在本条线程：否则认领代际会作废刚打开的另一线程的加载
+      if (openedId.value !== id) return
       // 认领最新一代线程状态：期间关闭重开或再次加载时，迟到的旧快照不得覆盖新结果
       const current = ++threadGeneration
       const value = await getMyFeedbackThread(id)

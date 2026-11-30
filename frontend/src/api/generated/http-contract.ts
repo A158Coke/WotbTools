@@ -3436,7 +3436,7 @@ export interface components {
         CreateSiteFeedbackReplyRequest: {
             body: string;
         };
-        /** @description Advance the caller's read position to this reply's createdAt; replies arriving after it stay unread. The reply must belong to the addressed feedback. */
+        /** @description Advance the caller's read position to this reply ID (monotonic with thread order); replies with a larger ID arriving later stay unread. The reply must belong to the addressed feedback and be written by the other side (ADMIN for an author caller, AUTHOR for an admin caller). */
         MarkSiteFeedbackReadRequest: {
             lastReplyId: string;
         };

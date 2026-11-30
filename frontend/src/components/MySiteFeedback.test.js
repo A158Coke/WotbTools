@@ -239,3 +239,32 @@ it('回复上限按 Unicode 码点计数（emoji 不按两个计）', async () =
   expect(wrapper.get('[data-testid="my-thread-send"]').attributes('disabled')).toBeDefined()
   expect(wrapper.text()).toContain('siteFeedback.tooLong')
 })
+
+it('发送请求挂起期间切到另一线程时不为旧线程认领代际，新线程正常加载', async () => {
+  const secondRow = { id: '8', reasonCodes: ['BUG'], feedbackText: 'second thing', pageView: 'replay', createdAt: '2026-01-02T00:00:00Z', status: 'PENDING', replyCount: 0, unreadCount: 0 }
+  const secondThread = { ...secondRow, replies: [], unreadCount: 0 }
+  const pendingReply = {}
+  const pendingThreadB = {}
+  api.listMyFeedback.mockResolvedValue({ items: [row, secondRow], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  api.createMyFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { pendingReply.resolve = resolve }))
+  api.getMyFeedbackThread
+    .mockResolvedValueOnce(thread)
+    .mockImplementationOnce(() => new Promise(resolve => { pendingThreadB.resolve = resolve }))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('hello')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  // A 的 POST 还挂着时打开 B（B 的 loadThread 挂起）
+  await wrapper.get('[data-testid="my-feedback-row-8"]').trigger('click')
+  await flushPromises()
+  // A 的 POST 这时完成：不得为 A 认领新代际或发起刷新
+  pendingReply.resolve({ id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'hello', createdAt: '2026-01-04T00:00:00Z' })
+  await flushPromises()
+  expect(api.getMyFeedbackThread).toHaveBeenCalledTimes(2)
+  pendingThreadB.resolve(secondThread)
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-original"]').text()).toContain('second thing')
+})
