@@ -96,8 +96,14 @@ async function loadThread(id: string): Promise<void> {
     if (lastAdminReplyId !== null) {
       await markMyFeedbackRead(id, lastAdminReplyId)
       if (current !== threadGeneration || openedId.value !== id) return
-      thread.value = { ...thread.value, unreadCount: 0 }
-      clearRowUnread(id)
+      // 读位置只推进到 lastAdminReplyId：POST 期间新到的管理员回复仍服务端未读。
+      // 回读权威线程，不能本地清零（本列表无轮询，清零会隐藏新回复）。
+      const refreshed = await getMyFeedbackThread(id)
+      if (current !== threadGeneration || openedId.value !== id) return
+      thread.value = refreshed
+      items.value = items.value.map(item => item.id === id
+        ? { ...item, status: refreshed.status, replyCount: refreshed.replies.length, unreadCount: refreshed.unreadCount }
+        : item)
       refreshSiteFeedbackUnread()
     }
   } catch (cause) { if (current === threadGeneration) threadError.value = apiErrorLabel(t, te, cause) }
@@ -109,10 +115,6 @@ function lastReplyIdOfRole(replies: SiteFeedbackReply[], role: SiteFeedbackReply
     if (replies[index]?.authorRole === role) return replies[index]?.id ?? null
   }
   return null
-}
-
-function clearRowUnread(id: string): void {
-  items.value = items.value.map(item => item.id === id ? { ...item, unreadCount: 0 } : item)
 }
 
 function closeThread(): void {

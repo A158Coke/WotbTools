@@ -191,7 +191,7 @@ function applyDetailToRow(detail: FeedbackDetail): void {
 }
 
 /** 加载详情；返回最终展示的 detail，失败或被更新的请求取代时返回 null。 */
-async function loadDetail(id: FeedbackItem['id']): Promise<FeedbackDetail | null> {
+async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } = {}): Promise<FeedbackDetail | null> {
   const current = ++detailGeneration
   const detailVersion = detailVersions.get(id) ?? 0
   const statusEpochAtStart = statusEpoch
@@ -201,11 +201,13 @@ async function loadDetail(id: FeedbackItem['id']): Promise<FeedbackDetail | null
     const result = await getSiteFeedback(id)
     if (current !== detailGeneration || detailVersion !== (detailVersions.get(id) ?? 0)) return null
     const confirmed = confirmedStatuses.get(result.id)
-    detail.value = confirmed && confirmed.epoch > statusEpochAtStart ? { ...result, status: confirmed.status } : result
-    applyDetailToRow(detail.value)
-    return detail.value
+    const resolved = confirmed && confirmed.epoch > statusEpochAtStart ? { ...result, status: confirmed.status } : result
+    applyDetailToRow(resolved)
+    // 详情对象只回填当前打开的抽屉；关闭期间的刷新只同步列表行
+    if (selected.value?.id === resolved.id) detail.value = resolved
+    return resolved
   } catch (cause) {
-    if (current === detailGeneration && detailVersion === (detailVersions.get(id) ?? 0)) error.value = apiErrorLabel(t, te, cause)
+    if (!options.silent && current === detailGeneration && detailVersion === (detailVersions.get(id) ?? 0)) error.value = apiErrorLabel(t, te, cause)
     return null
   } finally {
     if (pendingDetailId.value === id && current === detailGeneration) pendingDetailId.value = null
@@ -228,12 +230,9 @@ async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
   try {
     await markAdminFeedbackRead(authoritative.id, lastReplyId)
     // 读位置只推进到 lastReplyId：POST 期间新到的作者回复仍服务端未读。
-    // 本页无轮询，回读权威值，不能本地清零（清零会让该通知不可见）。
-    const result = await getSiteFeedback(authoritative.id)
-    const target = items.value.find(entry => entry.id === authoritative.id)
-    if (target) target.unreadAuthorReplies = result.unreadAuthorReplies
-    if (selected.value?.id === authoritative.id) selected.value = { ...selected.value, unreadAuthorReplies: result.unreadAuthorReplies }
-    if (detail.value?.id === authoritative.id) detail.value = { ...detail.value, unreadAuthorReplies: result.unreadAuthorReplies }
+    // 回读与普通详情刷新共用按条目代次守卫，完整应用权威 status/replyCount/unread；
+    // 本页无轮询，不能本地清零或只回填未读数（会隐藏新回复或其状态变化）。
+    await loadDetail(authoritative.id, { silent: true })
   } catch {
     // 已读标记 best-effort：失败保留未读角标，下次打开重试
   }

@@ -78,6 +78,8 @@ it('空反馈显示空态', async () => {
 })
 
 it('打开线程时读取内容并把已读推进到最后一条管理员回复', async () => {
+  // 第二次 GET 是已读 POST 后的权威回读：服务端未读已清零
+  api.getMyFeedbackThread.mockResolvedValueOnce(thread).mockResolvedValueOnce({ ...thread, unreadCount: 0 })
   const wrapper = mountSection()
   await flushPromises()
   await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
@@ -104,6 +106,7 @@ it('线程没有管理员回复时不发送已读请求', async () => {
 it('发送回复后线程与列表行同步刷新', async () => {
   api.getMyFeedbackThread
     .mockResolvedValueOnce(thread)
+    .mockResolvedValueOnce({ ...thread, unreadCount: 0 })
     .mockResolvedValueOnce({
       ...thread, status: 'PENDING', unreadCount: 0,
       replies: [...thread.replies, { id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'another', createdAt: '2026-01-04T00:00:00Z' }],
@@ -125,6 +128,7 @@ it('发送回复后线程与列表行同步刷新', async () => {
 it('发送成功后刷新线程失败不误报发送错误且保留列表行', async () => {
   api.getMyFeedbackThread
     .mockResolvedValueOnce(thread)
+    .mockResolvedValueOnce({ ...thread, unreadCount: 0 })
     .mockRejectedValueOnce(new TypeError('offline'))
   const wrapper = mountSection()
   await flushPromises()
@@ -192,6 +196,7 @@ it('发送后的迟到线程刷新不会覆盖重开后的新结果', async () =
   const pending = {}
   api.getMyFeedbackThread
     .mockResolvedValueOnce(thread)
+    .mockResolvedValueOnce({ ...thread, unreadCount: 0 })
     .mockImplementationOnce(() => new Promise(resolve => { pending.stale = resolve }))
     .mockResolvedValueOnce({
       ...thread, status: 'PENDING', unreadCount: 0,
@@ -249,6 +254,7 @@ it('发送请求挂起期间切到另一线程时不为旧线程认领代际，�
   api.createMyFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { pendingReply.resolve = resolve }))
   api.getMyFeedbackThread
     .mockResolvedValueOnce(thread)
+    .mockResolvedValueOnce({ ...thread, unreadCount: 0 })
     .mockImplementationOnce(() => new Promise(resolve => { pendingThreadB.resolve = resolve }))
   const wrapper = mountSection()
   await flushPromises()
@@ -260,11 +266,29 @@ it('发送请求挂起期间切到另一线程时不为旧线程认领代际，�
   // A 的 POST 还挂着时打开 B（B 的 loadThread 挂起）
   await wrapper.get('[data-testid="my-feedback-row-8"]').trigger('click')
   await flushPromises()
-  // A 的 POST 这时完成：不得为 A 认领新代际或发起刷新
+  // A 的 POST 这时完成：不得为 A 认领新代际或发起刷新（打开 A 初载 + 已读回读 + 打开 B = 3 次）
   pendingReply.resolve({ id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'hello', createdAt: '2026-01-04T00:00:00Z' })
   await flushPromises()
-  expect(api.getMyFeedbackThread).toHaveBeenCalledTimes(2)
+  expect(api.getMyFeedbackThread).toHaveBeenCalledTimes(3)
   pendingThreadB.resolve(secondThread)
   await flushPromises()
   expect(wrapper.get('[data-testid="my-thread-original"]').text()).toContain('second thing')
+})
+
+it('读 POST 期间新到的管理员回复保持未读并出现在线程里', async () => {
+  // 读位置只推进到 11；GET 与 POST 之间新到的 14 仍服务端未读
+  const duringRead = {
+    ...thread,
+    replies: [...thread.replies, { id: '14', authorRole: 'ADMIN', authorDisplay: null, body: 'during read', createdAt: '2026-01-05T00:00:00Z' }],
+    unreadCount: 1,
+  }
+  api.getMyFeedbackThread.mockResolvedValueOnce(thread).mockResolvedValueOnce(duringRead)
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(api.markMyFeedbackRead).toHaveBeenCalledWith('7', '11')
+  // 不得本地清零：角标保持 1，回读线程包含新回复
+  expect(wrapper.get('[data-testid="my-feedback-unread"]').text()).toBe('1')
+  expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('during read')
 })

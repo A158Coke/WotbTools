@@ -452,3 +452,30 @@ it('发送回复后列表行状态与回复数以刷新详情为准', async () =
   expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
   expect(detailStatusText(wrapper)).toContain('siteFeedback.status.PENDING')
 })
+
+it('同反馈重开时倒序完成的已读回查不会写回旧未读', async () => {
+  const detail = { ...row, unreadAuthorReplies: 1, replies: [
+    { id: '81', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'first', createdAt: '2026-01-04T00:00:00Z' },
+  ] }
+  const pendingA = {}
+  const pendingB = {}
+  api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, unreadAuthorReplies: 1, replyCount: 1 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  api.getSiteFeedback
+    .mockResolvedValueOnce(detail)
+    .mockImplementationOnce(() => new Promise(resolve => { pendingA.resolve = resolve }))
+    .mockImplementationOnce(() => new Promise(resolve => { pendingB.resolve = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  // 第一次已读回查（A）挂起；重开同一条反馈发起第二次详情加载（B）
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  pendingB.resolve({ ...detail, unreadAuthorReplies: 0 })
+  await flushPromises()
+  expect(wrapper.find('[data-testid="feedback-unread-chip"]').exists()).toBe(false)
+  // 较早发起的回查（A）此刻才返回旧快照：必须被共享代次守卫丢弃
+  pendingA.resolve(detail)
+  await flushPromises()
+  expect(wrapper.find('[data-testid="feedback-unread-chip"]').exists()).toBe(false)
+})
