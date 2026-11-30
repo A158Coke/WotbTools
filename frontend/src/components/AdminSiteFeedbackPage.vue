@@ -7,6 +7,7 @@ import {
   type SiteFeedbackStatus, type SiteFeedbackReason,
 } from '../api/site-feedback.js'
 import { Feature } from '../app/featureCapabilities.js'
+import { useAuth } from '../composables/useAuth.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { apiErrorLabel } from '../utils/display.js'
 import { normalizeApiError } from '../utils/http.js'
@@ -26,6 +27,9 @@ type FeedbackItem = FeedbackPage['items'][number]
 type FeedbackDetail = Awaited<ReturnType<typeof getSiteFeedback>>
 
 const { t, te } = useI18n()
+const { authenticated, tokenParsed } = useAuth()
+/** 账号主体：管理员 A→B 时 ViewHost 保持组件挂载，必须重置抽屉/发送状态。 */
+const subject = computed(() => tokenParsed.value?.sub ?? null)
 const { requireFeature, availability } = useFeatureGate()
 const items = ref<FeedbackItem[]>([]), page = ref(0), totalPages = ref(0), totalItems = ref(0), reason = ref<SiteFeedbackReason | ''>('')
 const loading = ref(false), error = ref(''), deleting = ref(false)
@@ -347,8 +351,37 @@ async function remove() {
   finally { deleting.value = false }
 }
 onMounted(load)
+/** 账号替换：作废在途列表/详情/发送，清掉抽屉与草稿，按新管理员重载。 */
+function resetForAccount(): void {
+  generation += 1
+  drawerGeneration += 1
+  replySendGeneration += 1
+  savingStatus.value = {}
+  replyText.value = ''
+  replyError.value = ''
+  sendingReply.value = false
+  replyAttempt = null
+  pendingDetailId.value = null
+  selected.value = null
+  detail.value = null
+  error.value = ''
+  items.value = []
+  hasLoadedOnce = false
+  blockedInitialLoad = false
+}
+watch([authenticated, subject], ([value]) => {
+  resetForAccount()
+  if (value) void load()
+})
 watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
-  if (!available) return
+  if (!available) {
+    // 详情 GET 可能永不返回：作废并清 pending，恢复后才能重新发起
+    if (pendingDetailId.value !== null) {
+      detailRevisions.claim(pendingDetailId.value)
+      pendingDetailId.value = null
+    }
+    return
+  }
   if (blockedInitialLoad && !hasLoadedOnce && !loading.value) void load()
   // 恢复后补拉已打开但未加载出详情的抽屉（不可用期间 pending 已被清理）
   else if (selected.value && detail.value === null && pendingDetailId.value === null) {

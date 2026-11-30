@@ -86,9 +86,22 @@ watch([authenticated, subject], ([value]) => {
   resetAll()
   if (value && isAvailable(Feature.SITE_FEEDBACK)) void load(true)
 })
-// SITE_FEEDBACK 是 ONLINE_REQUIRED：可用性恢复后补拉；不可用期间不发业务 HTTP
+// SITE_FEEDBACK 是 ONLINE_REQUIRED：可用性恢复后补拉；不可用期间不发业务 HTTP。
+// 不可用边沿同时作废在途列表/线程（请求可能永不返回），否则 loading 会永久卡住并
+// 让恢复后的重试被 !loading 抑制。
 watch(() => isAvailable(Feature.SITE_FEEDBACK), available => {
-  if (available && authenticated.value && items.value.length === 0 && !loading.value) void load(true)
+  if (!available) {
+    generation += 1
+    threadGeneration += 1
+    loading.value = false
+    threadLoading.value = false
+    return
+  }
+  if (!authenticated.value) return
+  if (items.value.length === 0 && !loading.value) void load(true)
+  else if (openedId.value !== null && thread.value === null && !threadLoading.value) {
+    void loadThread(openedId.value)
+  }
 })
 
 const replyTooLong = computed(() => [...replyText.value].length > 4000)

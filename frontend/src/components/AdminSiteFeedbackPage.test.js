@@ -11,8 +11,11 @@ const api = vi.hoisted(() => ({
   siteFeedbackReasons: ['BUG', 'OTHER'], siteFeedbackStatuses: ['PENDING', 'REPLIED', 'FIXED', 'CLOSED'],
 }))
 const gate = vi.hoisted(() => ({ status: null }))
+const authenticated = ref(true)
+const tokenParsed = ref({ sub: 'admin-a' })
 vi.mock('../api/site-feedback.js', () => api)
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key, te: () => false }) }))
+vi.mock('../composables/useAuth.js', () => ({ useAuth: () => ({ authenticated, tokenParsed }) }))
 vi.mock('../composables/useFeatureGate.js', () => ({ useFeatureGate: () => ({
   requireFeature: () => gate.status.value.available,
   availability: () => gate.status.value,
@@ -42,6 +45,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   Object.assign(row, { status: 'PENDING', unreadAuthorReplies: 0, replyCount: 0, replies: [] })
   gate.status = ref({ available: true, pending: false })
+  authenticated.value = true
+  tokenParsed.value = { sub: 'admin-a' }
   api.listSiteFeedback.mockResolvedValue({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
   api.getSiteFeedback.mockResolvedValue(row)
   api.deleteSiteFeedback.mockResolvedValue(undefined)
@@ -1012,5 +1017,42 @@ it('功能不可用打开详情不留加载态，恢复后补拉', async () => {
   gate.status.value = { available: true, pending: false }
   await flushPromises()
   expect(api.getSiteFeedback).toHaveBeenCalledTimes(1)
+  expect(detailStatusText(wrapper)).toContain('siteFeedback.status.PENDING')
+})
+
+it('管理员账号替换重置抽屉与发送态，旧请求不落到新账号', async () => {
+  let resolvePost
+  api.createAdminFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { resolvePost = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('A draft')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  tokenParsed.value = { sub: 'admin-b' }
+  await flushPromises()
+  expect(api.listSiteFeedback).toHaveBeenCalledTimes(2)
+  expect(wrapper.find('[data-testid="feedback-reply-input"]').exists()).toBe(false)
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').attributes('disabled')).toBeUndefined()
+  resolvePost({ id: '92', authorRole: 'ADMIN', authorDisplay: null, body: 'A draft', createdAt: '2026-01-03T00:00:00Z' })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-reply-input"]').element.value).toBe('')
+})
+
+it('管理员详情 GET 在途期间不可用：恢复后重新补拉', async () => {
+  api.getSiteFeedback.mockImplementationOnce(() => new Promise(() => {}))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(api.getSiteFeedback).toHaveBeenCalledTimes(1)
+  gate.status.value = { available: false, pending: false }
+  await flushPromises()
+  gate.status.value = { available: true, pending: false }
+  await flushPromises()
+  expect(api.getSiteFeedback).toHaveBeenCalledTimes(2)
   expect(detailStatusText(wrapper)).toContain('siteFeedback.status.PENDING')
 })

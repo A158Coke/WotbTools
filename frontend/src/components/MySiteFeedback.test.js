@@ -607,3 +607,31 @@ it('详情 GET 在途期间不可用：不再发已读 POST 和回读 GET', asyn
   expect(api.markMyFeedbackRead).not.toHaveBeenCalled()
   expect(api.getMyFeedbackThread).toHaveBeenCalledTimes(1)
 })
+
+it('列表请求在途期间不可用：释放加载态并在恢复后重试', async () => {
+  api.listMyFeedback.mockImplementationOnce(() => new Promise(() => {}))
+  mountSection()
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(1)
+  gate.available.value = false
+  await flushPromises()
+  gate.available.value = true
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(2)
+})
+
+it('线程请求在途期间不可用：释放线程加载态并在恢复后重试', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  api.getMyFeedbackThread.mockImplementationOnce(() => new Promise(() => {}))
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(api.getMyFeedbackThread).toHaveBeenCalledTimes(1)
+  gate.available.value = false
+  await flushPromises()
+  gate.available.value = true
+  await flushPromises()
+  // 第 2 次是恢复后的重试；第 3 次是该线程的已读后权威回读
+  expect(api.getMyFeedbackThread.mock.calls.length).toBeGreaterThanOrEqual(2)
+  expect(api.getMyFeedbackThread).toHaveBeenCalledTimes(3)
+})
