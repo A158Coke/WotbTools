@@ -479,3 +479,33 @@ it('同反馈重开时倒序完成的已读回查不会写回旧未读', async (
   await flushPromises()
   expect(wrapper.find('[data-testid="feedback-unread-chip"]').exists()).toBe(false)
 })
+
+it('已读 POST 挂起时打开另一条反馈，旧条目的静默回查不作废新抽屉加载', async () => {
+  const detailA = { ...row, unreadAuthorReplies: 1, replyCount: 1, replies: [
+    { id: '91', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'a', createdAt: '2026-01-02T00:00:00Z' },
+  ] }
+  const rowB = { ...row, id: '2', feedbackText: 'second feedback' }
+  const detailB = { ...rowB, replies: [] }
+  api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, unreadAuthorReplies: 1, replyCount: 1 }, rowB], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  const pendingRead = {}
+  const pendingB = {}
+  api.markAdminFeedbackRead.mockImplementationOnce(() => new Promise(resolve => { pendingRead.resolve = resolve }))
+  api.getSiteFeedback
+    .mockResolvedValueOnce(detailA)
+    .mockImplementationOnce(() => new Promise(resolve => { pendingB.resolve = resolve }))
+    .mockResolvedValueOnce(detailA) // A 的后台回查
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click')
+  await flushPromises()
+  // A 的已读 POST 仍挂着时打开 B
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  // A 的 POST 此刻返回：静默回查只回填行，不得抢占 B 的详情代次
+  pendingRead.resolve()
+  await flushPromises()
+  expect(api.getSiteFeedback).toHaveBeenCalledTimes(3)
+  pendingB.resolve(detailB)
+  await flushPromises()
+  expect(wrapper.get('pre').text()).toBe('second feedback')
+})

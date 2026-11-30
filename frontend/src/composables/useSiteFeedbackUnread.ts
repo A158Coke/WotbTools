@@ -3,6 +3,7 @@ import { getMyUnreadCount } from '../api/site-feedback.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from './useFeatureGate.js'
 import { useAuth } from './useAuth.js'
+import { useConnectivity } from './useConnectivity.js'
 
 const POLL_MS = 60_000
 
@@ -45,10 +46,13 @@ function start(): void {
     const { authenticated, tokenParsed } = useAuth()
     // 身份主体：账号在保持登录态下被替换（A→B）也要清零重拉，不能只看 authenticated 布尔
     const subject = computed(() => tokenParsed.value?.sub ?? null)
+    // 连接状态：挂载时 connectivity 可能仍未 settle（pending → 清零返回），settle 后必须立即补拉，
+    // 不能等 60s 轮询（AppShell 启动 connectivity 时不等待）。
+    const { connectivity } = useConnectivity()
     const stop = watch(
-      [authenticated, subject],
+      [authenticated, subject, connectivity],
       ([value]) => {
-        // 作废进行中的旧身份请求，避免 A 的结果在切换后发布
+        // 作废进行中的旧身份请求，避免 A/离线时的结果在切换后发布
         generation += 1
         unreadCount.value = 0
         if (value && timer !== null) void poll()

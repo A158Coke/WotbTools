@@ -7,11 +7,13 @@ const gate = vi.hoisted(() => ({ available: { value: true } }))
 vi.mock('../api/site-feedback.js', () => api)
 vi.mock('./useAuth.js', () => ({ useAuth: () => ({ authenticated, tokenParsed }) }))
 vi.mock('./useFeatureGate.js', () => ({ useFeatureGate: () => ({ isAvailable: () => gate.available.value }) }))
+vi.mock('./useConnectivity.js', () => ({ useConnectivity: () => ({ connectivity }) }))
 
 import { useSiteFeedbackUnread } from './useSiteFeedbackUnread.js'
 
 const authenticated = ref(true)
 const tokenParsed = ref({ sub: 'user-a' })
+const connectivity = ref('unknown')
 
 async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 8; i += 1) await Promise.resolve()
@@ -23,6 +25,7 @@ describe('useSiteFeedbackUnread', () => {
     vi.clearAllMocks()
     authenticated.value = true
     tokenParsed.value = { sub: 'user-a' }
+    connectivity.value = 'unknown'
     gate.available.value = true
   })
   afterEach(() => {
@@ -122,5 +125,21 @@ describe('useSiteFeedbackUnread', () => {
     await flushMicrotasks()
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
     expect(unreadCount.value).toBe(3)
+  })
+
+  it('已登录挂载时连接未 settle 的待定态会在 settle 后立即补拉', async () => {
+    api.getMyUnreadCount.mockResolvedValue(6)
+    gate.available.value = false
+    const { start, unreadCount } = useSiteFeedbackUnread()
+    start()
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).not.toHaveBeenCalled()
+    expect(unreadCount.value).toBe(0)
+    // connectivity settle 后功能可用：watch 立即补拉，不等 60s 轮询
+    gate.available.value = true
+    connectivity.value = 'online'
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
+    expect(unreadCount.value).toBe(6)
   })
 })

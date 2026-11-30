@@ -190,11 +190,30 @@ function applyDetailToRow(detail: FeedbackDetail): void {
   target.unreadAuthorReplies = detail.unreadAuthorReplies
 }
 
+/** 行回填的顺序守卫：按反馈 ID 记录最近一次发起的回读，较早发起、较晚返回的快照不得覆盖。 */
+const rowWrites = new Map<string, number>()
+function claimRowWrite(id: FeedbackItem['id']): number {
+  const version = (rowWrites.get(id) ?? 0) + 1
+  rowWrites.set(id, version)
+  return version
+}
+
+/** 后台回填列表行：不占用 detailGeneration、不回填抽屉，避免作废其他条目的前台加载。 */
+async function reconcileRow(id: FeedbackItem['id']): Promise<void> {
+  const rowVersion = claimRowWrite(id)
+  if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
+  try {
+    const result = await getSiteFeedback(id)
+    if (rowWrites.get(id) === rowVersion) applyDetailToRow(result)
+  } catch { /* best-effort：失败保留旧行数据 */ }
+}
+
 /** 加载详情；返回最终展示的 detail，失败或被更新的请求取代时返回 null。 */
 async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } = {}): Promise<FeedbackDetail | null> {
   const current = ++detailGeneration
   const detailVersion = detailVersions.get(id) ?? 0
   const statusEpochAtStart = statusEpoch
+  const rowVersion = claimRowWrite(id)
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return null
   error.value = ''
   try {
@@ -202,7 +221,8 @@ async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } 
     if (current !== detailGeneration || detailVersion !== (detailVersions.get(id) ?? 0)) return null
     const confirmed = confirmedStatuses.get(result.id)
     const resolved = confirmed && confirmed.epoch > statusEpochAtStart ? { ...result, status: confirmed.status } : result
-    applyDetailToRow(resolved)
+    // 行回填独立于抽屉代次：只接受按该条目最近一次发起的回读结果
+    if (rowWrites.get(resolved.id) === rowVersion) applyDetailToRow(resolved)
     // 详情对象只回填当前打开的抽屉；关闭期间的刷新只同步列表行
     if (selected.value?.id === resolved.id) detail.value = resolved
     return resolved
@@ -230,9 +250,13 @@ async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
   try {
     await markAdminFeedbackRead(authoritative.id, lastReplyId)
     // 读位置只推进到 lastReplyId：POST 期间新到的作者回复仍服务端未读。
-    // 回读与普通详情刷新共用按条目代次守卫，完整应用权威 status/replyCount/unread；
-    // 本页无轮询，不能本地清零或只回填未读数（会隐藏新回复或其状态变化）。
-    await loadDetail(authoritative.id, { silent: true })
+    // 仍在看该条目：走共代次守卫的前台刷新，完整应用权威 status/replyCount/unread。
+    // 已关闭或切到别的条目：只后台回填列表行，绝不能抢占/作废其他入口的前台加载代次。
+    if (selected.value?.id === authoritative.id) {
+      await loadDetail(authoritative.id, { silent: true })
+    } else {
+      await reconcileRow(authoritative.id)
+    }
   } catch {
     // 已读标记 best-effort：失败保留未读角标，下次打开重试
   }
