@@ -201,3 +201,9 @@
 .hof-review-empty { display: grid; place-items: center; min-block-size: calc(var(--form-field-min) * 1.5); margin: 0; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-lg); color: var(--color-text-tertiary); }
 @media (width < 1200px) { .hof-review-layout { grid-template-columns: minmax(0, 1fr); } .hof-review-empty { display: none; } }
 @media (width < 768px) { .hof-admin-filters { grid-template-columns: minmax(0, 1fr); } }
+
+/* 桌面端固定外壳（records / audit 标签页）：表格在固定区块内滚动 */
+.app-main > .hof-admin.page-fill { padding-bottom: var(--space-4); }
+.hof-admin.page-fill > .hof-admin-section { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
+.hof-admin.page-fill > .hof-admin-section > * { flex: none; }
+.hof-admin.page-fill > .hof-admin-section > .tablewrap { flex: 0 1 auto; min-height: 0; overscroll-behavior: contain; }

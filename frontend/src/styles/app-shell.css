@@ -200,3 +200,14 @@ tbody tr.t2 td { background: color-mix(in oklab, var(--color-team-enemy) 8%, var
   .scroll-hint { display: block; text-align: center; color: var(--color-text-tertiary); font: var(--type-caption); margin: var(--space-2) 0 0; padding-bottom: var(--space-1); }
   .lb-toolbar { flex-wrap: wrap; gap: var(--space-2); }
 }
+
+/* 桌面端“固定外壳”（由 useDesktopFill 在页面根节点加 .page-fill 触发）：
+   整页不滚动，只有表格 / 列表区域在固定区块内滚动；分页器、筛选栏始终可见。 */
+#app:has(.page-fill) { height: 100dvh; overflow: hidden; }
+#app:has(.page-fill) > .app-main { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
+.page-fill { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
+.page-fill > * { flex: none; }
+.page-fill > .page-fill { flex: 1 1 0; }
+/* 行少时按内容高度，行多时收缩并在内部滚动 */
+.page-fill > :is(.admin-list-table-wrap, .tablewrap) { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.techtree.page-fill > :is(.tt-scroll, .tt-tiers) { flex: 1 1 0; block-size: auto; min-block-size: 0; }

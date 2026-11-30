@@ -218,3 +218,7 @@
   .admin-list-truncate { max-width: none; }
   .admin-list-pagination { justify-content: center; }
 }
+
+/* 桌面端固定外壳（.page-fill 由 useDesktopFill 加上，通用规则见 styles/app-shell.css） */
+.admin-page.page-fill { padding-bottom: var(--space-4); }
+.admin-page.page-fill .admin-list-table th { position: sticky; top: 0; }

@@ -16,6 +16,8 @@ import ShowcaseHero from './ShowcaseHero.vue'
 import HofPager from './HofPager.vue'
 import HofHundredSubmitDialog from './HofHundredSubmitDialog.vue'
 import VehiclePicker from './VehiclePicker.vue'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+const fill = useDesktopFill()
 
 type LeaderboardItem = components['schemas']['HundredLeaderboardItem']
 type SubmissionSummary = components['schemas']['HundredSubmissionSummary']
@@ -198,7 +200,7 @@ defineExpose({
 
 <template>
   <div ref="pane" class="h100-pane" data-hof-pane="hundred">
-    <ShowcaseHero v-if="active" section="hof" :kicker="$t('hof.btn')" :title="$t('hundred.tab')" :description="$t('hundred.subtitle')">
+    <ShowcaseHero v-if="active" :compact="fill" section="hof" :kicker="$t('hof.btn')" :title="$t('hundred.tab')" :description="$t('hundred.subtitle')">
       <template v-if="totalItems != null" #stats><div><span class="lb-hero-stat-label">{{ $t('hof.heroTotal') }}</span><strong>{{ totalItems.toLocaleString(locale) }}</strong></div></template>
       <template #actions>
       <div class="lb-submit-row">

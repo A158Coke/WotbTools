@@ -13,6 +13,8 @@ import ShowcaseHero from './ShowcaseHero.vue'
 import HoFAdminAudit from './HoFAdminAudit.vue'
 import HoFAdminModeration from './HoFAdminModeration.vue'
 import HoFAdminRecords from './HoFAdminRecords.vue'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+const fill = useDesktopFill()
 
 const { initPromise, isAuthenticated, tokenParsed, login } = useAuth()
 const { availability, requireFeature } = useFeatureGate()
@@ -82,7 +84,7 @@ watch(() => hofAvailability.value.available, (available, previous) => {
 </script>
 
 <template>
-  <div class="hof-admin" :style="{ '--hof-tabs-height': tabsHeight + 'px' }" :class="{ 'uses-drawer': isDrawerShell }">
+  <div class="hof-admin" :style="{ '--hof-tabs-height': tabsHeight + 'px' }" :class="{ 'uses-drawer': isDrawerShell, 'page-fill': fill && (activeTab === 'records' || activeTab === 'audit') }">
     <Banner v-if="!hofAvailability.pending && !hofAvailability.available" tone="info" data-testid="hof-admin-connectivity"><p>{{ $t(hofAvailability.messageKey ?? '') }}</p></Banner>
     <div v-if="authPhase === 'login'" class="hof-admin-login muted">{{ $t('hofAdmin.login') }}</div>
 

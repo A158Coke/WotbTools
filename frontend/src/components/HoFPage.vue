@@ -7,6 +7,8 @@ import Banner from './Banner.vue'
 import HofSingleBoard from './HofSingleBoard.vue'
 import HofHundredBoard from './HofHundredBoard.vue'
 import HofMark3Board from './HofMark3Board.vue'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+const fill = useDesktopFill()
 
 const { hofAvailability, requireHofOnline } = useHofAccess()
 
@@ -84,7 +86,7 @@ watch(() => hofAvailability.value.available, (available, previous) => {
 </script>
 
 <template>
-  <div ref="boardTop" class="lb-wrap" data-tour="hof-workspace">
+  <div ref="boardTop" class="lb-wrap" :class="{ 'page-fill': fill }" data-tour="hof-workspace">
     <Banner v-if="!hofAvailability.pending && !hofAvailability.available" tone="info" data-testid="hof-connectivity">
       <p>{{ $t(hofAvailability.messageKey) }}</p>
     </Banner>

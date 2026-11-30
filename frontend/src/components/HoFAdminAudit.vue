@@ -49,7 +49,7 @@ defineExpose({ reload: load })
 </script>
 
 <template>
-  <div>
+  <div class="hof-admin-section">
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="loading" class="muted">{{ $t('hofAdmin.loading') }}</p>
     <p v-else-if="!rows.length" class="muted">{{ $t('hofAdmin.auditEmpty') }}</p>

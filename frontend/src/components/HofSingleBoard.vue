@@ -20,6 +20,8 @@ import ShowcaseHero from './ShowcaseHero.vue'
 import HofPodium from './HofPodium.vue'
 import HofPager from './HofPager.vue'
 import VehiclePicker from './VehiclePicker.vue'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+const fill = useDesktopFill()
 
 type HofRecord = components['schemas']['HallOfFameRecord']
 type VehicleOption = components['schemas']['HofVehicleOption']
@@ -261,7 +263,7 @@ defineExpose({
 
 <template>
   <div ref="pane" data-hof-pane="single">
-    <ShowcaseHero v-if="active" section="hof" :kicker="$t('hof.btn')" :title="$t('hof.title')" :description="$t('hof.subtitle')">
+    <ShowcaseHero v-if="active" :compact="fill" section="hof" :kicker="$t('hof.btn')" :title="$t('hof.title')" :description="$t('hof.subtitle')">
       <template v-if="totalItems != null" #stats><div><span class="lb-hero-stat-label">{{ $t('hof.heroTotal') }}</span><strong>{{ totalItems.toLocaleString(locale) }}</strong></div></template>
       <template #actions>
       <div class="lb-submit-row">

@@ -13,6 +13,8 @@ import AppButton from './AppButton.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import TankCatalogIcon from './TankCatalogIcon.vue'
 import AgentTechTreeCanvas from './AgentTechTreeCanvas.vue'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+const fill = useDesktopFill()
 
 const VIEW = 'agent-techtree'
 const NATIONS = techTreeNations()
@@ -168,7 +170,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="techtree" data-testid="techtree">
+  <section class="techtree" :class="{ 'page-fill': fill }" data-testid="techtree">
     <header class="tt-header ui-card">
       <h1>{{ t('research.title') }}</h1>
       <AppButton variant="secondary" size="sm" data-testid="techtree-tankopedia" @click="openTankopedia">

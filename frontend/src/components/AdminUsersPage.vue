@@ -24,6 +24,8 @@ import { createAdminUsersGate } from './admin-users/adminUsersGate.ts'
 import { apiErrorLabel } from '../utils/display.js'
 import { createAdminUsersRowPresenter } from './admin-users/adminUsersRow.ts'
 import './admin-list.css'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+const fill = useDesktopFill()
 
 const { t, te, locale } = useI18n()
 const { rowName, rowState, fmtTime } = createAdminUsersRowPresenter(t)
@@ -146,7 +148,7 @@ onBeforeUnmount(() => {
 
 </script>
 <template>
-  <div class="admin-page admin-users">
+  <div class="admin-page admin-users" :class="{ 'page-fill': fill }">
     <ShowcaseHero compact section="admin" :kicker="$t('admin.kicker')" :title="$t('admin.title')">
       <template #actions>
         <SegmentedControl

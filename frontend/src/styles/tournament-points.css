@@ -200,3 +200,9 @@
   .tournament-sticky-bar { padding-inline: var(--space-4); }
   .tournament-sticky-bar .app-button { flex: 1 1 auto; }
 }
+
+/* 桌面端固定外壳：积分榜表格在固定区块内滚动，取消整页滚动 */
+.tournament-page.page-fill { padding-bottom: var(--space-4); }
+.tournament-page.page-fill > .tournament-board { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
+.tournament-page.page-fill > .tournament-board > * { flex: none; }
+.tournament-page.page-fill > .tournament-board > .tournament-table-wrap { flex: 0 1 auto; min-height: 0; max-block-size: none; }

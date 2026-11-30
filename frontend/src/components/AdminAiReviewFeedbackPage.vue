@@ -14,6 +14,8 @@ import AppButton from './AppButton.vue'
 import ShowcaseHero from './ShowcaseHero.vue'
 import { isRowControlClick, rowOpenTarget } from './adminListRow'
 import './admin-list.css'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+const fill = useDesktopFill()
 
 type FeedbackPage = Awaited<ReturnType<typeof listFeedback>>
 type FeedbackItem = FeedbackPage['items'][number]
@@ -184,7 +186,7 @@ onBeforeUnmount(() => { generation++; detailGeneration++; pendingDetailId.value 
 </script>
 
 <template>
-  <section ref="pageRoot" class="feedback-admin admin-page" tabindex="-1" :aria-label="$t('aiFeedback.adminTitle')">
+  <section ref="pageRoot" class="feedback-admin admin-page" :class="{ 'page-fill': fill }" tabindex="-1" :aria-label="$t('aiFeedback.adminTitle')">
     <ShowcaseHero compact section="admin" :kicker="$t('aiFeedback.adminKicker')" :title="$t('aiFeedback.adminTitle')">
       <template #actions>
         <AppButton size="sm" :disabled="loading" @click="load">{{ $t('aiFeedback.refresh') }}</AppButton>

@@ -204,7 +204,7 @@ defineExpose({ reload: loadRecords })
 </script>
 
 <template>
-  <div>
+  <div class="hof-admin-section">
     <AdminFilterBar :chips="filterChips" :remove-disabled="loading" @remove="removeChip">
       <template #default="{ compact }">
         <div class="hof-admin-filters">

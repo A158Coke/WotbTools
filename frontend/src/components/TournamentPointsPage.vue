@@ -16,6 +16,8 @@ import { isAndroidApp } from '../composables/usePlatformBridge.js'
 import { downloadBlob } from '../utils/exportReplayPng.js'
 import { projectTournamentPoints, createTournamentPointsXlsx, printTournamentPoints } from '../utils/tournamentPointsExport.js'
 import '../styles/tournament-points.css'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+const fill = useDesktopFill()
 const { t, te, locale } = useI18n()
 const { availability } = useFeatureGate()
 const network = computed(() => availability(Feature.TOURNAMENT_POINTS))
@@ -127,8 +129,8 @@ watch(() => network.value.available, available => {
 onScopeDispose(() => { generation++; controller.abort() })
 </script>
 <template>
-  <div class="tournament-page tournament-stack">
-    <ShowcaseHero section="events" :kicker="$t('nav.groups.events')" :title="$t('tournament.title')" :description="$t('tournament.heroDescription')"><template #actions>
+  <div class="tournament-page tournament-stack" :class="{ 'page-fill': fill }">
+    <ShowcaseHero :compact="fill" section="events" :kicker="$t('nav.groups.events')" :title="$t('tournament.title')" :description="$t('tournament.heroDescription')"><template #actions>
       <MenuButton :label="$t(exporting ? 'tournament.exporting' : 'tournament.export')" :items="exportItems" :disabled="exportDisabled" data-testid="tournament-export" data-tour="tournament-export" @select="exportBoard" />
       <AppButton :disabled="loading || !network.available" @click="eventId ? loadBoard() : loadEvents(true)">{{ $t('tournament.refresh') }}</AppButton>
     </template></ShowcaseHero>
