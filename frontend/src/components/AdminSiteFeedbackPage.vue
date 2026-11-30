@@ -11,6 +11,7 @@ import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { apiErrorLabel } from '../utils/display.js'
 import { normalizeApiError } from '../utils/http.js'
 import { createRevisionGuard } from '../shared/revisionGuard.js'
+import { newIdempotencyKey } from '../shared/idempotencyKey.js'
 import AdminDangerZone from './AdminDangerZone.vue'
 import AdminDetailDrawer from './AdminDetailDrawer.vue'
 import AdminFilterBar from './AdminFilterBar.vue'
@@ -46,6 +47,8 @@ let generation = 0
 let drawerGeneration = 0
 /** 回复发送代次：切换抽屉即释放发送态，旧请求不得解除新抽屉的发送态。 */
 let replySendGeneration = 0
+/** 当前草稿的幂等键：同文本重试复用，换文本/成功后重置。 */
+let replyAttempt: { text: string; key: string } | null = null
 /** 行与详情各一条修订守卫：同一反馈的所有回读/写入共享同一套失效机制。 */
 const rowRevisions = createRevisionGuard()
 const detailRevisions = createRevisionGuard()
@@ -154,11 +157,18 @@ async function sendReply(): Promise<void> {
   // 失败归属发起时的对话框实例：仅比较反馈 ID 会把「关闭后重开同一条」的旧错误放回来
   const dialogToken = drawerGeneration
   const sendToken = ++replySendGeneration
+  const text = replyText.value
+  // 同一次发送的失败重试复用 key；换草稿内容才换 key。服务端按键幂等。
+  const attempt = replyAttempt && replyAttempt.text === text
+    ? replyAttempt
+    : { text, key: newIdempotencyKey() }
+  replyAttempt = attempt
   try {
-    await createAdminFeedbackReply(replyTargetId, replyText.value)
+    await createAdminFeedbackReply(replyTargetId, text, attempt.key)
     if (!unmounted && selected.value?.id === replyTargetId && dialogToken === drawerGeneration
         && sendToken === replySendGeneration) {
       // 只有仍拥有当前抽屉/发送的所有权才清输入框：A 晚到时不得清掉 B 的新草稿
+      replyAttempt = null
       replyText.value = ''
       applyRepliedLocally(replyTargetId)
       await loadDetail(replyTargetId)
@@ -299,6 +309,7 @@ async function openDetail(item: FeedbackItem, event?: Event) {
   drawerGeneration += 1
   replySendGeneration += 1
   sendingReply.value = false
+  replyAttempt = null
   returnFocus.value = event ? rowOpenTarget(event) : null
   selected.value = item; detail.value = null; deleting.value = false
   replyText.value = ''; replyError.value = ''
@@ -314,6 +325,7 @@ function closeDetail() {
   drawerGeneration += 1
   replySendGeneration += 1
   sendingReply.value = false
+  replyAttempt = null
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null; detail.value = null; pendingDetailId.value = null
 }

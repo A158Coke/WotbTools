@@ -49,11 +49,11 @@ export async function getMyFeedbackThread(id: string): Promise<MySiteFeedbackThr
   return value as MySiteFeedbackThread
 }
 
-export async function createMyFeedbackReply(id: string, body: string): Promise<SiteFeedbackReply> {
+export async function createMyFeedbackReply(id: string, body: string, clientKey: string): Promise<SiteFeedbackReply> {
   const value = await request(`/api/users/site-feedback/${encodeURIComponent(id)}/replies`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ body } satisfies components['schemas']['CreateSiteFeedbackReplyRequest']),
+    body: JSON.stringify({ body, clientKey } satisfies components['schemas']['CreateSiteFeedbackReplyRequest']),
   })
   if (!siteFeedbackReplyValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
   return value as SiteFeedbackReply
@@ -91,11 +91,11 @@ export async function getSiteFeedback(id: string): Promise<SiteFeedbackDetail> {
   return value as SiteFeedbackDetail
 }
 
-export async function createAdminFeedbackReply(id: string, body: string): Promise<SiteFeedbackReply> {
+export async function createAdminFeedbackReply(id: string, body: string, clientKey: string): Promise<SiteFeedbackReply> {
   const value = await request(`/api/admin/site-feedback/${encodeURIComponent(id)}/replies`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ body } satisfies components['schemas']['CreateSiteFeedbackReplyRequest']),
+    body: JSON.stringify({ body, clientKey } satisfies components['schemas']['CreateSiteFeedbackReplyRequest']),
   })
   if (!siteFeedbackReplyValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
   return value as SiteFeedbackReply

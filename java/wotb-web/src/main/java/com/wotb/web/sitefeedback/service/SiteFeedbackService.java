@@ -31,8 +31,10 @@ import java.util.regex.Pattern;
 @Service
 public class SiteFeedbackService {
     private static final Set<String> FIELDS = Set.of("reasonCodes", "feedbackText", "pageView");
-    private static final Set<String> REPLY_FIELDS = Set.of("body");
+    private static final Set<String> REPLY_FIELDS = Set.of("body", "clientKey");
     private static final Pattern PAGE_VIEW = Pattern.compile("[a-z0-9-]{1,64}");
+    /** 客户端幂等键：发送方生成，重试时必须复用；按 (feedback, role, sender, key) 唯一。 */
+    private static final Pattern CLIENT_KEY = Pattern.compile("[A-Za-z0-9_-]{8,64}");
     private static final int MAX_REQUEST_BYTES = 64 * 1024;
     private static final JsonMapper JSON = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -69,14 +71,14 @@ public class SiteFeedbackService {
     public SiteFeedbackReply replyAsAuthor(final String keycloakUserId, final String username,
             final String displayName, final String rawId, final InputStream input) {
         final long id = id(rawId);
-        final String body = replyBody(parseBody(input));
+        final ReplyInput reply = reply(parseBody(input));
         try {
             // FOR UPDATE：与同一反馈的其他回复/状态更新串行，保证回复 id 顺序即事务提交顺序。
             if (!repository.lockOwnedFeedback(id, keycloakUserId)) { throw notFound(); }
-            final var reply = repository.insertReply(id, SiteFeedbackReplyAuthorRole.AUTHOR,
-                    keycloakUserId, display(username, displayName), body);
+            final var created = repository.insertReply(id, SiteFeedbackReplyAuthorRole.AUTHOR,
+                    keycloakUserId, display(username, displayName), reply.body(), reply.clientKey());
             repository.updateStatus(id, SiteFeedbackStatus.PENDING);
-            return reply;
+            return created;
         } catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
@@ -85,13 +87,14 @@ public class SiteFeedbackService {
     @Transactional
     public SiteFeedbackReply replyAsAdmin(final String keycloakUserId, final String rawId, final InputStream input) {
         final long id = id(rawId);
-        final String body = replyBody(parseBody(input));
+        final ReplyInput reply = reply(parseBody(input));
         try {
             final boolean hasAuthor = repository.lockFeedbackForAdmin(id).orElseThrow(SiteFeedbackService::notFound);
             if (!hasAuthor) { throw invalid(); }
-            final var reply = repository.insertReply(id, SiteFeedbackReplyAuthorRole.ADMIN, keycloakUserId, null, body);
+            final var created = repository.insertReply(id, SiteFeedbackReplyAuthorRole.ADMIN, keycloakUserId, null,
+                    reply.body(), reply.clientKey());
             repository.updateStatus(id, SiteFeedbackStatus.REPLIED);
-            return reply;
+            return created;
         } catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
@@ -188,14 +191,19 @@ public class SiteFeedbackService {
         return body;
     }
 
-    /** 回复体：仅允许 body 字段，非空白、可入库、≤4000。 */
-    private static String replyBody(final JsonNode body) {
+    /** 回复请求：body/clientKey 两字段；正文非空白、可入库、≤4000；key 为发送方生成的幂等键。 */
+    private static ReplyInput reply(final JsonNode body) {
         require(body != null && body.isObject());
         body.propertyNames().forEach(name -> require(REPLY_FIELDS.contains(name)));
         final var value = body.get("body");
         require(value != null && value.isString() && UserText.hasText(value.asString())
                 && UserText.isStorable(value.asString(), 4000));
-        return value.asString();
+        final var key = body.get("clientKey");
+        require(key != null && key.isString() && CLIENT_KEY.matcher(key.asString()).matches());
+        return new ReplyInput(value.asString(), key.asString());
+    }
+
+    private record ReplyInput(String body, String clientKey) {
     }
 
     /** 读位置请求体：仅允许 lastReplyId 字段，格式同反馈 id。 */

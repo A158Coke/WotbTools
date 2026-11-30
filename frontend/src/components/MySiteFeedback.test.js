@@ -118,7 +118,7 @@ it('发送回复后线程与列表行同步刷新', async () => {
   await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('another')
   await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
   await flushPromises()
-  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'another')
+  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'another', expect.any(String))
   expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('another')
   // 列表行状态与回复数取服务端权威响应（作者回复后回到 PENDING），不用本地推算
   expect(wrapper.get('[data-testid="my-feedback-row-7"] .my-feedback-status').text()).toBe('siteFeedback.status.PENDING')
@@ -137,7 +137,7 @@ it('发送成功后刷新线程失败不误报发送错误且保留列表行', a
   await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('another')
   await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
   await flushPromises()
-  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'another')
+  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'another', expect.any(String))
   // POST 成功即成功：输入清空、无发送错误、列表行保留原状态
   expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('')
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
@@ -155,7 +155,7 @@ it('空回复不可发送，失败时保留输入不误报成功', async () => {
   await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('hello')
   await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
   await flushPromises()
-  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'hello')
+  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'hello', expect.any(String))
   expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('hello')
 })
 
@@ -229,7 +229,7 @@ it('提交保留首尾空白，只把纯空白视为空', async () => {
   await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('  indented\nline  ')
   await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
   await flushPromises()
-  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', '  indented\nline  ')
+  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', '  indented\nline  ', expect.any(String))
 })
 
 it('回复上限按 Unicode 码点计数（emoji 不按两个计）', async () => {
@@ -531,4 +531,25 @@ it('A 的发送晚到不清 B 的草稿或发送态', async () => {
   await flushPromises()
   expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('')
   expect(wrapper.get('[data-testid="my-thread-reply-input"]').attributes('disabled')).toBeUndefined()
+})
+
+it('发送失败后重试同一草稿复用同一幂等键', async () => {
+  api.createMyFeedbackReply
+    .mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValueOnce({ id: '98', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'retry me', createdAt: '2026-01-06T00:00:00Z' })
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('retry me')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  // 失败保留草稿；重试必须复用同一 clientKey，服务端才能返回原回复而不是重复入库
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('retry me')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createMyFeedbackReply).toHaveBeenCalledTimes(2)
+  expect(api.createMyFeedbackReply.mock.calls[0][2]).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+  expect(api.createMyFeedbackReply.mock.calls[0][2]).toBe(api.createMyFeedbackReply.mock.calls[1][2])
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('')
 })

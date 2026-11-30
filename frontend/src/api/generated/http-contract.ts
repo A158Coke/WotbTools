@@ -3435,6 +3435,8 @@ export interface components {
         /** @description Reply text is stored without modification (surrounding whitespace is preserved); whitespace-only bodies are invalid. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text. */
         CreateSiteFeedbackReplyRequest: {
             body: string;
+            /** @description Client-generated idempotency key. Retrying the same send (e.g. after a lost 201) must reuse it; unique per feedback, author role and sender, so the retry resolves to the original reply. */
+            clientKey: string;
         };
         /** @description Advance the caller's read position to this reply ID (monotonic with thread order); replies with a larger ID arriving later stay unread. The reply must belong to the addressed feedback and be written by the other side (ADMIN for an author caller, AUTHOR for an admin caller). */
         MarkSiteFeedbackReadRequest: {

@@ -159,13 +159,26 @@ public class SiteFeedbackRepository {
     }
 
     public SiteFeedbackReply insertReply(final long feedbackId, final SiteFeedbackReplyAuthorRole authorRole,
-            final String keycloakUserId, final String authorDisplay, final String body) {
-        return jdbc.queryForObject("""
-                INSERT INTO site_feedback_reply (feedback_id, author_role, author_keycloak_user_id, author_display, body)
-                VALUES (?, ?, ?, ?, ?) RETURNING id, created_at
+            final String keycloakUserId, final String authorDisplay, final String body, final String clientKey) {
+        final var inserted = jdbc.query("""
+                INSERT INTO site_feedback_reply
+                        (feedback_id, author_role, author_keycloak_user_id, author_display, body, client_key)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (feedback_id, author_role, author_keycloak_user_id, client_key) DO NOTHING
+                RETURNING id, created_at
                 """, (rs, row) -> new SiteFeedbackReply(Long.toString(rs.getLong("id")), authorRole, authorDisplay,
                 body, rs.getObject("created_at", OffsetDateTime.class).toInstant()),
-                feedbackId, authorRole.name(), keycloakUserId, authorDisplay, body);
+                feedbackId, authorRole.name(), keycloakUserId, authorDisplay, body, clientKey)
+                .stream().findFirst();
+        if (inserted.isPresent()) return inserted.get();
+        // 幂等重试：同一发送方用同一 clientKey 再次提交（可能 201 丢失）→ 返回已存在的原回复
+        return jdbc.queryForObject("""
+                SELECT id, author_display, body, created_at FROM site_feedback_reply
+                WHERE feedback_id = ? AND author_role = ? AND author_keycloak_user_id = ? AND client_key = ?
+                """, (rs, row) -> new SiteFeedbackReply(Long.toString(rs.getLong("id")), authorRole,
+                rs.getString("author_display"), rs.getString("body"),
+                rs.getObject("created_at", OffsetDateTime.class).toInstant()),
+                feedbackId, authorRole.name(), keycloakUserId, clientKey);
     }
 
     /** 读位置单调推进到指定管理员回复的 id；reply 必须属于该反馈、是对方角色，作者侧还要求属于本人，否则 0 行。 */

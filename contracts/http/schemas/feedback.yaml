@@ -156,10 +156,14 @@ MarkSiteFeedbackReadRequest:
 CreateSiteFeedbackReplyRequest:
   type: object
   additionalProperties: false
-  required: [body]
+  required: [body, clientKey]
   properties:
     # 至少一个非空白字符：后端 UserText.hasText 会拒绝纯空白，契约必须同样拒绝
     body: { type: string, minLength: 1, maxLength: 4000, pattern: '\S' }
+    clientKey:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{8,64}$'
+      description: Client-generated idempotency key. Retrying the same send (e.g. after a lost 201) must reuse it; unique per feedback, author role and sender, so the retry resolves to the original reply.
   description: Reply text is stored without modification (surrounding whitespace is preserved); whitespace-only bodies are invalid. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text.
 SiteFeedbackUnreadCount:
   type: object

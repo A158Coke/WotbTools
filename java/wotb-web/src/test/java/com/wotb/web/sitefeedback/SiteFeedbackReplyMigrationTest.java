@@ -47,6 +47,7 @@ class SiteFeedbackReplyMigrationTest {
                 """);
         try (final var connection = ds.getConnection()) {
             ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V51__site_feedback_replies.sql"));
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V52__site_feedback_reply_client_key.sql"));
         }
     }
 

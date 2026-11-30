@@ -11,6 +11,7 @@ import { apiErrorLabel } from '../utils/display.js'
 import { showToast } from '../composables/useToast.js'
 import { refreshSiteFeedbackUnread } from '../composables/useSiteFeedbackUnread.js'
 import { createRevisionGuard } from '../shared/revisionGuard.js'
+import { newIdempotencyKey } from '../shared/idempotencyKey.js'
 import AppDialog from './AppDialog.vue'
 
 const props = defineProps<{ pageView: string | null }>()
@@ -37,6 +38,8 @@ const openedButton = ref<HTMLElement | null>(null)
 let generation = 0
 let threadGeneration = 0
 let sendGeneration = 0
+/** 当前草稿的幂等键：同文本重试复用，换文本/成功后重置。 */
+let replyAttempt: { text: string; key: string } | null = null
 let unmounted = false
 /** 行级修订：线程响应写入行后，较早发起、较晚返回的列表响应不得把它写回旧值。 */
 const rowRevisions = createRevisionGuard()
@@ -69,6 +72,7 @@ function resetAll(): void {
   // 否则新账号的回复输入框会一直保持 disabled。同时作废旧发送的所有权。
   sending.value = false
   sendGeneration += 1
+  replyAttempt = null
   reset()
 }
 
@@ -200,6 +204,7 @@ function closeThread(): void {
   // 推进发送代号后旧请求的成功/失败/收尾都不再拥有输入框。
   sendGeneration += 1
   sending.value = false
+  replyAttempt = null
   openedButton.value?.focus()
   openedButton.value = null
 }
@@ -214,10 +219,16 @@ async function sendReply(): Promise<void> {
   // 重置账号、关闭重开或后一次发送都会推进代号，旧请求不得清走新草稿或发送态。
   const dialogToken = threadGeneration
   const text = replyText.value
+  // 同一次发送的失败重试复用 key；换草稿内容才换 key。服务端按键幂等，丢失 201 后重试不会重复入库。
+  const attempt = replyAttempt && replyAttempt.text === text
+    ? replyAttempt
+    : { text, key: newIdempotencyKey() }
+  replyAttempt = attempt
   try {
-    await createMyFeedbackReply(id, text)
+    await createMyFeedbackReply(id, text, attempt.key)
     // POST 成功即发送成功：清空输入并提示，后续刷新失败不回滚也不报发送错误。
     if (!ownsComposer(sendToken, id, dialogToken)) return
+    replyAttempt = null
     replyText.value = ''
     showToast({ id: 'site-feedback-reply', tone: 'success', titleKey: 'siteFeedback.thread.replySent' })
     try {

@@ -6335,7 +6335,8 @@ export default {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "body"
+        "body",
+        "clientKey"
       ],
       "properties": {
         "body": {
@@ -6343,6 +6344,11 @@ export default {
           "minLength": 1,
           "maxLength": 4000,
           "pattern": "\\S"
+        },
+        "clientKey": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$",
+          "description": "Client-generated idempotency key. Retrying the same send (e.g. after a lost 201) must reuse it; unique per feedback, author role and sender, so the retry resolves to the original reply."
         }
       },
       "description": "Reply text is stored without modification (surrounding whitespace is preserved); whitespace-only bodies are invalid. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text."
