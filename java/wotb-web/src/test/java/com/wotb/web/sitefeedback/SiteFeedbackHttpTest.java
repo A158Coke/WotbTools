@@ -120,7 +120,7 @@ class SiteFeedbackHttpTest {
         mvc.perform(post("/api/users/site-feedback/5/replies").with(jwt()).contentType("application/json")
                         .content("{\"body\":\"补充说明\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.authorRole").value("ADMIN"));
-        mvc.perform(post("/api/users/site-feedback/5/read").with(jwt()))
+        mvc.perform(post("/api/users/site-feedback/5/read").with(jwt()).contentType("application/json").content("{\"lastReplyId\":\"3\"}"))
                 .andExpect(status().isNoContent());
 
         // 管理员回复/已读：ADMIN_PATTERN 下要求 wotbtools-admin
@@ -135,9 +135,9 @@ class SiteFeedbackHttpTest {
         mvc.perform(post("/api/admin/site-feedback/9/replies").with(jwt().authorities(admin))
                         .contentType("application/json").content("{\"body\":\"received\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value("7"));
-        mvc.perform(post("/api/admin/site-feedback/9/read").with(jwt().authorities(admin)))
+        mvc.perform(post("/api/admin/site-feedback/9/read").with(jwt().authorities(admin)).contentType("application/json").content("{\"lastReplyId\":\"4\"}"))
                 .andExpect(status().isNoContent());
-        mvc.perform(post("/api/admin/site-feedback/9/read").with(jwt()))
+        mvc.perform(post("/api/admin/site-feedback/9/read").with(jwt()).contentType("application/json").content("{\"lastReplyId\":\"4\"}"))
                 .andExpect(status().isForbidden());
     }
 

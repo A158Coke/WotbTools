@@ -1525,7 +1525,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark author replies of a feedback as read for administrators */
+        /** Advance the administrator read position to the given author reply */
         post: operations["markAdminSiteFeedbackRead"];
         delete?: never;
         options?: never;
@@ -1616,7 +1616,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark administrator replies of an owned feedback as read */
+        /** Advance the author's read position to the given administrator reply */
         post: operations["markMySiteFeedbackRead"];
         delete?: never;
         options?: never;
@@ -3435,6 +3435,10 @@ export interface components {
         /** @description Reply text is stored without modification. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text. */
         CreateSiteFeedbackReplyRequest: {
             body: string;
+        };
+        /** @description Advance the caller's read position to this reply's createdAt; replies arriving after it stay unread. The reply must belong to the addressed feedback. */
+        MarkSiteFeedbackReadRequest: {
+            lastReplyId: string;
         };
         SiteFeedbackUnreadCount: {
             count: number;
@@ -8960,7 +8964,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkSiteFeedbackReadRequest"];
+            };
+        };
         responses: {
             /** @description Marked read */
             204: {
@@ -9188,7 +9196,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkSiteFeedbackReadRequest"];
+            };
+        };
         responses: {
             /** @description Marked read */
             204: {

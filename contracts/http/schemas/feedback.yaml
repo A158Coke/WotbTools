@@ -146,6 +146,13 @@ SiteFeedbackReply:
     body: { type: string, minLength: 1, maxLength: 4000 }
     createdAt: { type: string, format: date-time }
   description: One message in a site feedback thread. authorDisplay is the author-side display snapshot; ADMIN replies are rendered with a localized site label.
+MarkSiteFeedbackReadRequest:
+  type: object
+  additionalProperties: false
+  required: [lastReplyId]
+  properties:
+    lastReplyId: { type: string, pattern: '^[1-9][0-9]*$' }
+  description: Advance the caller's read position to this reply's createdAt; replies arriving after it stay unread. The reply must belong to the addressed feedback.
 CreateSiteFeedbackReplyRequest:
   type: object
   additionalProperties: false

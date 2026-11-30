@@ -62,18 +62,28 @@ it('空反馈显示空态', async () => {
   expect(wrapper.get('[data-testid="my-feedback-empty"]').text()).toBe('siteFeedback.mine.empty')
 })
 
-it('打开线程时读取内容并把未读清零', async () => {
+it('打开线程时读取内容并把已读推进到最后一条管理员回复', async () => {
   const wrapper = mountSection()
   await flushPromises()
   await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
   await flushPromises()
   expect(api.getMyFeedbackThread).toHaveBeenCalledWith('7')
-  expect(api.markMyFeedbackRead).toHaveBeenCalledWith('7')
+  expect(api.markMyFeedbackRead).toHaveBeenCalledWith('7', '11')
   const replies = wrapper.get('[data-testid="my-thread-replies"]')
   expect(replies.text()).toContain('received')
   expect(replies.text()).toContain('thanks')
   expect(wrapper.find('[data-testid="my-thread-replies"] [data-testid="my-feedback-unread"]').exists()).toBe(false)
   expect(wrapper.find('[data-testid="my-feedback-unread"]').exists()).toBe(false)
+})
+
+it('线程没有管理员回复时不发送已读请求', async () => {
+  api.getMyFeedbackThread.mockResolvedValue({ ...thread, replies: [thread.replies[1]], unreadCount: 0 })
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(api.getMyFeedbackThread).toHaveBeenCalledWith('7')
+  expect(api.markMyFeedbackRead).not.toHaveBeenCalled()
 })
 
 it('发送回复后线程与列表行同步刷新', async () => {

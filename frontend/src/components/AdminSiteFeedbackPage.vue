@@ -139,25 +139,15 @@ async function sendReply(): Promise<void> {
   if (!target || !text || sendingReply.value || text.length > 4000) return
   sendingReply.value = true
   replyError.value = ''
+  const replyTargetId = target.id
   try {
-    await createAdminFeedbackReply(target.id, text)
+    await createAdminFeedbackReply(replyTargetId, text)
     replyText.value = ''
-    applyRepliedLocally(target.id)
-    await loadDetail(target.id)
+    applyRepliedLocally(replyTargetId)
+    // 期间切换到别的反馈或关闭抽屉时，不为旧条目重发详情读取
+    if (selected.value?.id === replyTargetId) await loadDetail(replyTargetId)
   } catch (cause) { replyError.value = apiErrorLabel(t, te, cause) }
   finally { sendingReply.value = false }
-}
-
-async function markRowRead(item: FeedbackItem): Promise<void> {
-  if (item.unreadAuthorReplies <= 0) return
-  try {
-    await markAdminFeedbackRead(item.id)
-    const target = items.value.find(entry => entry.id === item.id)
-    if (target) target.unreadAuthorReplies = 0
-    if (selected.value && selected.value.id === item.id) selected.value = { ...selected.value, unreadAuthorReplies: 0 }
-  } catch {
-    // 已读标记 best-effort：失败保留未读角标，下次打开重试
-  }
 }
 
 async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promise<void> {
@@ -188,32 +178,59 @@ async function reconcileStatus(item: FeedbackItem): Promise<void> {
   }
 }
 
-async function loadDetail(id: FeedbackItem['id']): Promise<void> {
+/** 加载详情；返回最终展示的 detail，失败或被更新的请求取代时返回 null。 */
+async function loadDetail(id: FeedbackItem['id']): Promise<FeedbackDetail | null> {
   const current = ++detailGeneration
   const detailVersion = detailVersions.get(id) ?? 0
   const statusEpochAtStart = statusEpoch
-  if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
+  if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return null
   error.value = ''
   try {
     const result = await getSiteFeedback(id)
-    if (current !== detailGeneration || detailVersion !== (detailVersions.get(id) ?? 0)) return
+    if (current !== detailGeneration || detailVersion !== (detailVersions.get(id) ?? 0)) return null
     const confirmed = confirmedStatuses.get(result.id)
     detail.value = confirmed && confirmed.epoch > statusEpochAtStart ? { ...result, status: confirmed.status } : result
+    return detail.value
   } catch (cause) {
     if (current === detailGeneration && detailVersion === (detailVersions.get(id) ?? 0)) error.value = apiErrorLabel(t, te, cause)
+    return null
   } finally {
     if (pendingDetailId.value === id && current === detailGeneration) pendingDetailId.value = null
   }
 }
 
-function openDetail(item: FeedbackItem, event?: Event) {
+function lastAuthorReplyId(detail: FeedbackDetail): string | null {
+  for (let index = detail.replies.length - 1; index >= 0; index -= 1) {
+    const reply = detail.replies[index]
+    if (reply.authorRole === 'AUTHOR') return reply.id
+  }
+  return null
+}
+
+/** 已读推进到本次详情里最后一条作者回复；其后的新回复保持未读。 */
+async function markRowRead(detail: FeedbackDetail): Promise<void> {
+  const item = items.value.find(entry => entry.id === detail.id)
+  const lastReplyId = lastAuthorReplyId(detail)
+  if (!item || item.unreadAuthorReplies <= 0 || lastReplyId === null) return
+  try {
+    await markAdminFeedbackRead(detail.id, lastReplyId)
+    const target = items.value.find(entry => entry.id === detail.id)
+    if (target) target.unreadAuthorReplies = 0
+    if (selected.value && selected.value.id === detail.id) selected.value = { ...selected.value, unreadAuthorReplies: 0 }
+  } catch {
+    // 已读标记 best-effort：失败保留未读角标，下次打开重试
+  }
+}
+
+async function openDetail(item: FeedbackItem, event?: Event) {
   returnFocus.value = event ? rowOpenTarget(event) : null
   selected.value = item; detail.value = null; deleting.value = false
   replyText.value = ''; replyError.value = ''
   dangerZone.value?.reset()
   pendingDetailId.value = item.id
-  void loadDetail(item.id)
-  void markRowRead(item)
+  // 仅在详情成功加载且仍停留在该条时推进已读；GET 失败不清未读
+  const loaded = await loadDetail(item.id)
+  if (loaded && selected.value?.id === item.id) void markRowRead(loaded)
 }
 function onRowClick(item: FeedbackItem, event: Event) { if (!isRowControlClick(event)) void openDetail(item, event) }
 function closeDetail() { if (deleting.value) return; detailGeneration++; selected.value = null; detail.value = null; pendingDetailId.value = null }

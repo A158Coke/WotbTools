@@ -64,7 +64,7 @@ public class SiteFeedbackService {
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 
-    /** 作者回复：未读戳回到已读，状态回到 PENDING。 */
+    /** 作者回复：状态回到 PENDING；未设置过读位置时补推到线程内最后一条管理员回复。 */
     @Transactional
     public SiteFeedbackReply replyAsAuthor(final String keycloakUserId, final String username,
             final String displayName, final String rawId, final InputStream input) {
@@ -75,13 +75,13 @@ public class SiteFeedbackService {
             final var reply = repository.insertReply(id, SiteFeedbackReplyAuthorRole.AUTHOR,
                     keycloakUserId, display(username, displayName), body);
             repository.updateStatus(id, SiteFeedbackStatus.PENDING);
-            repository.markAuthorRead(id, keycloakUserId);
+            repository.stampAuthorReadOnReply(id, keycloakUserId);
             return reply;
         } catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 
-    /** 管理员回复：历史匿名行不可回复；状态推进到 REPLIED。 */
+    /** 管理员回复：历史匿名行不可回复；状态推进到 REPLIED；未设置过读位置时补推到线程内最后一条作者回复。 */
     @Transactional
     public SiteFeedbackReply replyAsAdmin(final String keycloakUserId, final String rawId, final InputStream input) {
         final long id = id(rawId);
@@ -94,22 +94,25 @@ public class SiteFeedbackService {
         try {
             final var reply = repository.insertReply(id, SiteFeedbackReplyAuthorRole.ADMIN, keycloakUserId, null, body);
             repository.updateStatus(id, SiteFeedbackStatus.REPLIED);
-            repository.markAdminRead(id);
+            repository.stampAdminReadOnReply(id);
             return reply;
         } catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 
-    public void markMineRead(final String keycloakUserId, final String rawId) {
-        final long id = id(rawId);
-        try { if (!repository.markAuthorRead(id, keycloakUserId)) { throw notFound(); } }
+    /** 作者已读：读位置推进到指定管理员回复（其后新到的回复保持未读）。 */
+    public void markMineRead(final String keycloakUserId, final String rawId, final InputStream input) {
+        id(rawId);
+        final long lastReplyId = readPosition(parseBody(input));
+        try { if (!repository.markAuthorRead(keycloakUserId, lastReplyId)) { throw notFound(); } }
         catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 
-    public void markAdminRead(final String rawId) {
-        final long id = id(rawId);
-        try { if (!repository.markAdminRead(id)) { throw notFound(); } }
+    public void markAdminRead(final String rawId, final InputStream input) {
+        id(rawId);
+        final long lastReplyId = readPosition(parseBody(input));
+        try { if (!repository.markAdminRead(lastReplyId)) { throw notFound(); } }
         catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
@@ -192,6 +195,15 @@ public class SiteFeedbackService {
         require(value != null && value.isString() && UserText.hasText(value.asString())
                 && UserText.isStorable(value.asString(), 4000));
         return value.asString();
+    }
+
+    /** 读位置请求体：仅允许 lastReplyId 字段，格式同反馈 id。 */
+    private static long readPosition(final JsonNode body) {
+        require(body != null && body.isObject());
+        body.propertyNames().forEach(name -> require("lastReplyId".equals(name)));
+        final var value = body.get("lastReplyId");
+        require(value != null && value.isString());
+        return id(value.asString());
     }
 
     private static String display(final String username, final String displayName) {

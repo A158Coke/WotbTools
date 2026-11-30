@@ -134,13 +134,40 @@ public class SiteFeedbackRepository {
                 feedbackId, authorRole.name(), keycloakUserId, authorDisplay, body);
     }
 
-    public boolean markAuthorRead(final long id, final String keycloakUserId) {
-        return jdbc.update("UPDATE site_feedback SET author_last_read_at = CURRENT_TIMESTAMP"
-                + " WHERE id = ? AND author_keycloak_user_id = ?", id, keycloakUserId) != 0;
+    /** 读位置推进到指定回复的 created_at：其后的回复保持未读；reply 不属于本反馈（作者侧还要求属于本人）时 0 行。 */
+    public boolean markAuthorRead(final String keycloakUserId, final long lastReplyId) {
+        return jdbc.update("""
+                UPDATE site_feedback f SET author_last_read_at = r.created_at
+                FROM site_feedback_reply r
+                WHERE r.id = ? AND r.feedback_id = f.id AND f.author_keycloak_user_id = ?
+                """, lastReplyId, keycloakUserId) != 0;
     }
 
-    public boolean markAdminRead(final long id) {
-        return jdbc.update("UPDATE site_feedback SET admin_last_read_at = CURRENT_TIMESTAMP WHERE id = ?", id) != 0;
+    public boolean markAdminRead(final long lastReplyId) {
+        return jdbc.update("""
+                UPDATE site_feedback f SET admin_last_read_at = r.created_at
+                FROM site_feedback_reply r
+                WHERE r.id = ? AND r.feedback_id = f.id
+                """, lastReplyId) != 0;
+    }
+
+    /** 发回复时的兜底：从未设置过读位置则推到线程内最后一条对方回复，避免把已读内容误计为未读。 */
+    public boolean stampAuthorReadOnReply(final long feedbackId, final String keycloakUserId) {
+        return jdbc.update("""
+                UPDATE site_feedback f SET author_last_read_at = COALESCE(f.author_last_read_at, positions.last_opponent)
+                FROM (SELECT max(created_at) AS last_opponent FROM site_feedback_reply
+                      WHERE feedback_id = ? AND author_role = 'ADMIN') positions
+                WHERE f.id = ? AND f.author_keycloak_user_id = ?
+                """, feedbackId, feedbackId, keycloakUserId) != 0;
+    }
+
+    public boolean stampAdminReadOnReply(final long feedbackId) {
+        return jdbc.update("""
+                UPDATE site_feedback f SET admin_last_read_at = COALESCE(f.admin_last_read_at, positions.last_opponent)
+                FROM (SELECT max(created_at) AS last_opponent FROM site_feedback_reply
+                      WHERE feedback_id = ? AND author_role = 'AUTHOR') positions
+                WHERE f.id = ?
+                """, feedbackId, feedbackId) != 0;
     }
 
     public boolean updateStatus(final long id, final SiteFeedbackStatus status) {

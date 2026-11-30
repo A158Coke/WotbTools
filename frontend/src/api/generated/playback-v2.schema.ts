@@ -6346,6 +6346,20 @@ export default {
       },
       "description": "Reply text is stored without modification. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text."
     },
+    "MarkSiteFeedbackReadRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lastReplyId"
+      ],
+      "properties": {
+        "lastReplyId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        }
+      },
+      "description": "Advance the caller's read position to this reply's createdAt; replies arriving after it stay unread. The reply must belong to the addressed feedback."
+    },
     "SiteFeedbackUnreadCount": {
       "type": "object",
       "additionalProperties": false,

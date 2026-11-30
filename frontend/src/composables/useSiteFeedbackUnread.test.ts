@@ -1,64 +1,107 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { ref } from 'vue'
 
 const api = vi.hoisted(() => ({ getMyUnreadCount: vi.fn() }))
-const auth = vi.hoisted(() => ({ authenticated: { value: true } }))
 const gate = vi.hoisted(() => ({ available: { value: true } }))
 
 vi.mock('../api/site-feedback.js', () => api)
-vi.mock('./useAuth.js', () => ({ useAuth: () => ({ authenticated: auth.authenticated }) }))
+vi.mock('./useAuth.js', () => ({ useAuth: () => ({ authenticated }) }))
 vi.mock('./useFeatureGate.js', () => ({ useFeatureGate: () => ({ isAvailable: () => gate.available.value }) }))
 
 import { useSiteFeedbackUnread } from './useSiteFeedbackUnread.js'
+
+const authenticated = ref(true)
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve()
+}
 
 describe('useSiteFeedbackUnread', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.clearAllMocks()
-    auth.authenticated.value = true
+    authenticated.value = true
     gate.available.value = true
   })
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => {
+    useSiteFeedbackUnread().stop()
+    vi.useRealTimers()
+  })
 
   it('未登录或功能不可用时不请求且计数清零', async () => {
     api.getMyUnreadCount.mockResolvedValue(5)
     const { start, stop, unreadCount } = useSiteFeedbackUnread()
-    auth.authenticated.value = false
+    authenticated.value = false
     start()
-    await vi.advanceTimersByTimeAsync(0)
+    await flushMicrotasks()
     expect(api.getMyUnreadCount).not.toHaveBeenCalled()
     expect(unreadCount.value).toBe(0)
     stop()
 
     gate.available.value = false
     start()
-    await vi.advanceTimersByTimeAsync(0)
+    await flushMicrotasks()
     expect(api.getMyUnreadCount).not.toHaveBeenCalled()
     stop()
+  })
+
+  it('认证从未就绪变为登录后立即补拉，不等下一分钟', async () => {
+    authenticated.value = false
+    api.getMyUnreadCount.mockResolvedValue(4)
+    const { start, unreadCount } = useSiteFeedbackUnread()
+    start()
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).not.toHaveBeenCalled()
+    authenticated.value = true
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
+    expect(unreadCount.value).toBe(4)
   })
 
   it('订阅后立即拉取并按分钟轮询，退订后清零停表', async () => {
     api.getMyUnreadCount.mockResolvedValue(3)
     const { start, stop, unreadCount } = useSiteFeedbackUnread()
     start()
-    await vi.advanceTimersByTimeAsync(0)
+    await flushMicrotasks()
     expect(unreadCount.value).toBe(3)
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(60_000)
+    await flushMicrotasks()
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
 
     stop()
     expect(unreadCount.value).toBe(0)
     await vi.advanceTimersByTimeAsync(120_000)
+    await flushMicrotasks()
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
   })
 
-  it('请求失败保留计数为 0 且不抛出', async () => {
-    api.getMyUnreadCount.mockRejectedValue(new TypeError('offline'))
+  it('轮询进行中的 refresh 合并为一次收尾补拉而不是被丢弃', async () => {
+    const pending: { resolve?: (value: number) => void } = {}
+    api.getMyUnreadCount.mockImplementationOnce(() => new Promise<number>(resolve => { pending.resolve = resolve }))
+    api.getMyUnreadCount.mockResolvedValueOnce(7)
+    const { start, refresh, unreadCount } = useSiteFeedbackUnread()
+    start()
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
+    void refresh()
+    await flushMicrotasks()
+    pending.resolve?.(2)
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
+    expect(unreadCount.value).toBe(7)
+  })
+
+  it('请求失败保留旧计数且不抛出', async () => {
+    api.getMyUnreadCount.mockResolvedValue(2)
     const { start, stop, unreadCount } = useSiteFeedbackUnread()
     start()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(unreadCount.value).toBe(0)
+    await flushMicrotasks()
+    expect(unreadCount.value).toBe(2)
+    api.getMyUnreadCount.mockRejectedValueOnce(new TypeError('offline'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flushMicrotasks()
+    expect(unreadCount.value).toBe(2)
     stop()
   })
 })

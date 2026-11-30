@@ -1,4 +1,4 @@
-import { readonly, ref } from 'vue'
+import { readonly, ref, watch } from 'vue'
 import { getMyUnreadCount } from '../api/site-feedback.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from './useFeatureGate.js'
@@ -9,26 +9,31 @@ const POLL_MS = 60_000
 const unreadCount = ref(0)
 let subscribers = 0
 let timer: ReturnType<typeof setInterval> | null = null
-let polling = false
+let stopAuthWatch: (() => void) | null = null
+let inFlight = false
+let rerunPending = false
 let generation = 0
 
 async function poll(): Promise<void> {
   const current = ++generation
   const { authenticated } = useAuth()
   const { isAvailable } = useFeatureGate()
+  // 登出或功能不可用：清零；认证初始化中同样视为未登录，等待 watch 触发补拉。
   if (!authenticated.value || !isAvailable(Feature.SITE_FEEDBACK)) {
     unreadCount.value = 0
     return
   }
-  if (polling) return
-  polling = true
+  if (inFlight) { rerunPending = true; return }
+  inFlight = true
   try {
     const count = await getMyUnreadCount()
     if (current === generation) unreadCount.value = count
   } catch {
-    // best-effort：轮询失败保留旧值，不打扰用户
-    if (current === generation) unreadCount.value = 0
-  } finally { polling = false }
+    // best-effort：失败保留旧值，等下一轮或显式 refresh；登出由 watch 清零。
+  } finally {
+    inFlight = false
+    if (rerunPending) { rerunPending = false; void poll() }
+  }
 }
 
 function start(): void {
@@ -36,6 +41,17 @@ function start(): void {
   if (timer !== null) return
   void poll()
   timer = setInterval(() => { void poll() }, POLL_MS)
+  if (stopAuthWatch === null) {
+    const { authenticated } = useAuth()
+    const stop = watch(
+      authenticated,
+      value => {
+        if (!value) { unreadCount.value = 0; return }
+        if (timer !== null) void poll()
+      },
+    )
+    stopAuthWatch = () => { stop() }
+  }
 }
 
 function stop(): void {
@@ -44,16 +60,17 @@ function stop(): void {
   clearInterval(timer)
   timer = null
   generation += 1
-  polling = false
+  inFlight = false
+  rerunPending = false
   unreadCount.value = 0
 }
 
-/** 订阅者的未读角标：登录且站点反馈功能可用时每 60s 轮询一次。 */
+/** 订阅者的未读角标：登录且站点反馈功能可用时每 60s 轮询一次，登录态变化立即同步。 */
 export function useSiteFeedbackUnread() {
   return { unreadCount: readonly(unreadCount), start, stop, refresh: poll }
 }
 
-/** 已在别处订阅轮询时（如线程页标记已读后）手动刷新共享计数。 */
+/** 已有订阅在跑时（如线程页标记已读后）手动刷新共享计数；无订阅时是 no-op。 */
 export function refreshSiteFeedbackUnread(): void {
   if (timer !== null) void poll()
 }

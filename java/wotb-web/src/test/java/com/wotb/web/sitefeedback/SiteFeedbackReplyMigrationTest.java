@@ -46,7 +46,7 @@ class SiteFeedbackReplyMigrationTest {
                         TIMESTAMPTZ '2026-01-02T00:00:00Z', 'PENDING')
                 """);
         try (final var connection = ds.getConnection()) {
-            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V50__site_feedback_replies.sql"));
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V51__site_feedback_replies.sql"));
         }
     }
 

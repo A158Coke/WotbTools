@@ -56,8 +56,13 @@ export async function createMyFeedbackReply(id: string, body: string): Promise<S
   return value as SiteFeedbackReply
 }
 
-export async function markMyFeedbackRead(id: string): Promise<void> {
-  const value = await request(`/api/users/site-feedback/${encodeURIComponent(id)}/read`, { method: 'POST' })
+/** 读位置推进到指定管理员回复；其后的新回复保持未读。 */
+export async function markMyFeedbackRead(id: string, lastReplyId: string): Promise<void> {
+  const value = await request(`/api/users/site-feedback/${encodeURIComponent(id)}/read`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lastReplyId } satisfies components['schemas']['MarkSiteFeedbackReadRequest']),
+  })
   if (value !== null) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
 }
 
@@ -93,8 +98,13 @@ export async function createAdminFeedbackReply(id: string, body: string): Promis
   return value as SiteFeedbackReply
 }
 
-export async function markAdminFeedbackRead(id: string): Promise<void> {
-  const value = await request(`/api/admin/site-feedback/${encodeURIComponent(id)}/read`, { method: 'POST' })
+/** 读位置推进到指定作者回复；其后的新回复保持未读。 */
+export async function markAdminFeedbackRead(id: string, lastReplyId: string): Promise<void> {
+  const value = await request(`/api/admin/site-feedback/${encodeURIComponent(id)}/read`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lastReplyId } satisfies components['schemas']['MarkSiteFeedbackReadRequest']),
+  })
   if (value !== null) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
 }
 

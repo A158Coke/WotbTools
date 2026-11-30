@@ -168,8 +168,9 @@
     - { name: id, in: path, required: true, schema: { type: string, pattern: '^[1-9][0-9]*$' } }
   post:
     operationId: markMySiteFeedbackRead
-    summary: Mark administrator replies of an owned feedback as read
+    summary: Advance the author's read position to the given administrator reply
     security: [{ bearerAuth: [] }]
+    requestBody: { required: true, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/MarkSiteFeedbackReadRequest' } } } }
     responses:
       '204': { description: Marked read }
       '400': { description: Invalid id, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
@@ -195,8 +196,9 @@
     - { name: id, in: path, required: true, schema: { type: string, pattern: '^[1-9][0-9]*$' } }
   post:
     operationId: markAdminSiteFeedbackRead
-    summary: Mark author replies of a feedback as read for administrators
+    summary: Advance the administrator read position to the given author reply
     security: [{ bearerAuth: [] }]
+    requestBody: { required: true, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/MarkSiteFeedbackReadRequest' } } } }
     responses:
       '204': { description: Marked read }
       '400': { description: Invalid id, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }

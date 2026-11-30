@@ -277,6 +277,7 @@ components:
     SiteFeedbackReplyAuthorRole: { $ref: './schemas/feedback.yaml#/SiteFeedbackReplyAuthorRole' }
     SiteFeedbackReply: { $ref: './schemas/feedback.yaml#/SiteFeedbackReply' }
     CreateSiteFeedbackReplyRequest: { $ref: './schemas/feedback.yaml#/CreateSiteFeedbackReplyRequest' }
+    MarkSiteFeedbackReadRequest: { $ref: './schemas/feedback.yaml#/MarkSiteFeedbackReadRequest' }
     SiteFeedbackUnreadCount: { $ref: './schemas/feedback.yaml#/SiteFeedbackUnreadCount' }
     MySiteFeedbackListItem: { $ref: './schemas/feedback.yaml#/MySiteFeedbackListItem' }
     MySiteFeedbackPage: { $ref: './schemas/feedback.yaml#/MySiteFeedbackPage' }

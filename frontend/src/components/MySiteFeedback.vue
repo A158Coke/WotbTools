@@ -5,6 +5,7 @@ import { useAuth } from '../composables/useAuth.js'
 import {
   listMyFeedback, getMyFeedbackThread, createMyFeedbackReply, markMyFeedbackRead,
   type MySiteFeedbackItem, type MySiteFeedbackThread, type SiteFeedbackStatus,
+  type SiteFeedbackReply, type SiteFeedbackReplyAuthorRole,
 } from '../api/site-feedback.js'
 import { apiErrorLabel } from '../utils/display.js'
 import { showToast } from '../composables/useToast.js'
@@ -73,17 +74,27 @@ async function loadThread(id: string): Promise<void> {
   threadError.value = ''
   try {
     const value = await getMyFeedbackThread(id)
-    if (current !== threadGeneration) return
+    // 详情成功加载且仍停留在该线程时才推进已读；位置取本次响应里最后一条管理员回复，
+    // 读请求与响应之间新到的回复不会被误清。
+    if (current !== threadGeneration || openedId.value !== id) return
     thread.value = value
-    if (value.unreadCount > 0) {
-      await markMyFeedbackRead(id)
-      if (current !== threadGeneration) return
-      thread.value = { ...value, unreadCount: 0 }
+    const lastAdminReplyId = lastReplyIdOfRole(value.replies, 'ADMIN')
+    if (lastAdminReplyId !== null) {
+      await markMyFeedbackRead(id, lastAdminReplyId)
+      if (current !== threadGeneration || openedId.value !== id) return
+      thread.value = { ...thread.value, unreadCount: 0 }
       clearRowUnread(id)
       refreshSiteFeedbackUnread()
     }
   } catch (cause) { if (current === threadGeneration) threadError.value = apiErrorLabel(t, te, cause) }
   finally { if (current === threadGeneration) threadLoading.value = false }
+}
+
+function lastReplyIdOfRole(replies: SiteFeedbackReply[], role: SiteFeedbackReplyAuthorRole): string | null {
+  for (let index = replies.length - 1; index >= 0; index -= 1) {
+    if (replies[index]?.authorRole === role) return replies[index]?.id ?? null
+  }
+  return null
 }
 
 function clearRowUnread(id: string): void {

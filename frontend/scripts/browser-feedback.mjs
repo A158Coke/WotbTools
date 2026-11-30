@@ -47,9 +47,11 @@ try {
       if (options.method === 'POST') return Response.json({ id: '1', createdAt: '2026-01-01T00:00:00Z' }, { status: 201 })
       if (options.method === 'DELETE') return new Response(null, { status: 204 })
       const row = site
-        ? { id: '1', reasonCodes: ['OTHER'], feedbackText: 'note', pageView: 'hof', createdAt: '2026-01-01T00:00:00Z', status: 'PENDING' }
+        ? { id: '1', reasonCodes: ['OTHER'], feedbackText: 'note', pageView: 'hof', createdAt: '2026-01-01T00:00:00Z', status: 'PENDING', hasAuthor: true, authorUsername: 'alice', authorDisplayName: null, replyCount: 0, unreadAuthorReplies: 0 }
         : { id: '1', reasonCodes: ['OTHER'], feedbackText: 'note', model: null, createdAt: '2026-01-01T00:00:00Z', status: 'PENDING' }
-      if (String(url).includes('/1')) return Response.json(site ? row : { ...row, aiResponseText: 'exact\\nreply' })
+      if (String(url).includes('/1')) return Response.json(site
+        ? { ...row, replies: [{ id: '2', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'note', createdAt: '2026-01-01T00:00:00Z' }] }
+        : { ...row, aiResponseText: 'exact\\nreply' })
       return Response.json({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
     }
     const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: { ...messages.en, recon: { copy_footer: 'footer', copy: 'Copy', analysis_title_player: 'Review', collapse: 'Collapse' }, app: { close: 'Close' } } } })

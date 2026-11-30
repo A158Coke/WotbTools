@@ -61,9 +61,10 @@ public class SiteFeedbackController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
-    @PostMapping(ApiPaths.USERS_SITE_FEEDBACK_READ)
-    public ResponseEntity<Void> markMineRead(@PathVariable(name = "id") final String id) {
-        service.markMineRead(JwtUtil.requireUserId(), id);
+    @PostMapping(value = ApiPaths.USERS_SITE_FEEDBACK_READ, consumes = "application/json")
+    public ResponseEntity<Void> markMineRead(@PathVariable(name = "id") final String id,
+            final HttpServletRequest request) throws IOException {
+        service.markMineRead(JwtUtil.requireUserId(), id, request.getInputStream());
         return ResponseEntity.noContent().build();
     }
 
@@ -86,9 +87,10 @@ public class SiteFeedbackController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
-    @PostMapping(ApiPaths.ADMIN_SITE_FEEDBACK_READ)
-    public ResponseEntity<Void> markAdminRead(@PathVariable(name = "id") final String id) {
-        service.markAdminRead(id);
+    @PostMapping(value = ApiPaths.ADMIN_SITE_FEEDBACK_READ, consumes = "application/json")
+    public ResponseEntity<Void> markAdminRead(@PathVariable(name = "id") final String id,
+            final HttpServletRequest request) throws IOException {
+        service.markAdminRead(id, request.getInputStream());
         return ResponseEntity.noContent().build();
     }
 

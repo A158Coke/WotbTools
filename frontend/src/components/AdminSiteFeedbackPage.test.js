@@ -305,15 +305,61 @@ it('发送管理员回复后行状态变为 REPLIED 并刷新线程', async () =
   expect(wrapper.find('[data-testid="feedback-thread"]').exists()).toBe(true)
 })
 
-it('打开带未读作者回复的详情时自动标记已读并清空角标', async () => {
+it('详情成功加载且停留时才推进已读，位置为最后一条作者回复', async () => {
   api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, unreadAuthorReplies: 2 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  api.getSiteFeedback.mockResolvedValue({ ...row, unreadAuthorReplies: 2, replies: [
+    { id: '31', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'first', createdAt: '2026-01-02T00:00:00Z' },
+    { id: '32', authorRole: 'ADMIN', authorDisplay: null, body: 'reply', createdAt: '2026-01-03T00:00:00Z' },
+    { id: '33', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'second', createdAt: '2026-01-04T00:00:00Z' },
+  ] })
   const wrapper = mountPage()
   await flushPromises()
   expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('2')
   await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
   await flushPromises()
-  expect(api.markAdminFeedbackRead).toHaveBeenCalledWith('1')
+  expect(api.markAdminFeedbackRead).toHaveBeenCalledWith('1', '33')
   expect(wrapper.find('[data-testid="feedback-unread-chip"]').exists()).toBe(false)
+})
+
+it('没有作者回复时不发送已读请求', async () => {
+  api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, unreadAuthorReplies: 1 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  api.getSiteFeedback.mockResolvedValue({ ...row, unreadAuthorReplies: 1, replies: [{ id: '41', authorRole: 'ADMIN', authorDisplay: null, body: 'reply', createdAt: '2026-01-02T00:00:00Z' }] })
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(api.markAdminFeedbackRead).not.toHaveBeenCalled()
+})
+
+it('详情加载失败时保留未读角标且不推进已读', async () => {
+  api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, unreadAuthorReplies: 2 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  api.getSiteFeedback.mockRejectedValue(new TypeError('offline'))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(api.markAdminFeedbackRead).not.toHaveBeenCalled()
+  expect(wrapper.get('[data-testid="feedback-unread-chip"]').exists()).toBe(true)
+})
+
+it('发送回复期间切换到另一条反馈时不为旧条目重发详情读取', async () => {
+  const second = { ...row, id: '2', feedbackText: 'second' }
+  api.listSiteFeedback.mockResolvedValue({ items: [row, second], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  let resolveReply
+  api.createAdminFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { resolveReply = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(api.getSiteFeedback).toHaveBeenCalledWith('1')
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('pending reply')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  expect(api.getSiteFeedback).toHaveBeenCalledWith('2')
+  resolveReply({ id: '9', authorRole: 'ADMIN', authorDisplay: null, body: 'r', createdAt: '2026-01-02T00:00:00Z' })
+  await flushPromises()
+  expect(api.getSiteFeedback).toHaveBeenCalledTimes(2)
 })
 
 it('匿名历史反馈不显示回复输入，显示匿名提示', async () => {

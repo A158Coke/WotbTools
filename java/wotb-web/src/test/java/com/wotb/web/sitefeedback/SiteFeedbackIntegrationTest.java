@@ -163,10 +163,16 @@ class SiteFeedbackIntegrationTest {
                 .andExpect(jsonPath("$.items[0].unreadCount").value(1));
         mvc.perform(get("/api/users/site-feedback/unread-count").with(alice))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.count").value(1));
-        mvc.perform(get("/api/users/site-feedback/" + id).with(alice))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.replies[0].body").value("received"));
-        mvc.perform(post("/api/users/site-feedback/" + id + "/read").with(alice))
+        final String thread = mvc.perform(get("/api/users/site-feedback/" + id).with(alice))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.replies[0].body").value("received"))
+                .andReturn().getResponse().getContentAsString();
+        final String lastReplyId = JsonMapper.builder().build().readTree(thread).get("replies").get(0).get("id").asString();
+        mvc.perform(post("/api/users/site-feedback/" + id + "/read").with(alice).contentType("application/json")
+                        .content("{\"lastReplyId\":\"" + lastReplyId + "\"}"))
                 .andExpect(status().isNoContent());
+        mvc.perform(post("/api/users/site-feedback/" + id + "/read").with(alice).contentType("application/json")
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
         mvc.perform(get("/api/users/site-feedback/unread-count").with(alice))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.count").value(0));
 

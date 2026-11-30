@@ -53,7 +53,7 @@ class SiteFeedbackReplyPersistenceTest {
             ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V46__create_ai_review_feedback.sql"));
             ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V48__create_site_feedback.sql"));
             ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V49__add_feedback_status.sql"));
-            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V50__site_feedback_replies.sql"));
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V51__site_feedback_replies.sql"));
         }
         service = new SiteFeedbackService(new SiteFeedbackRepository(jdbc));
     }
@@ -78,7 +78,7 @@ class SiteFeedbackReplyPersistenceTest {
         final var thread = service.myThread(ALICE.keycloakUserId(), id);
         assertEquals(1, thread.replies().size());
         assertEquals(1, thread.unreadCount());
-        service.markMineRead(ALICE.keycloakUserId(), id);
+        service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + adminReply.id() + "\"}"));
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
         assertEquals(0, service.myThread(ALICE.keycloakUserId(), id).unreadCount());
 
@@ -97,6 +97,36 @@ class SiteFeedbackReplyPersistenceTest {
         assertEquals(0, mine.items().getFirst().unreadCount());
     }
 
+    @Test void readPositionAdvancesOnlyToTheGivenReply() {
+        final String id = createAsAlice();
+        final var first = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"first\"}"));
+        final var second = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"second\"}"));
+        // 作者只读到第一条：第二条保持未读
+        service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + first.id() + "\"}"));
+        assertEquals(1, service.myUnreadCount(ALICE.keycloakUserId()).count());
+        assertEquals(1, service.myThread(ALICE.keycloakUserId(), id).unreadCount());
+        service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + second.id() + "\"}"));
+        assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
+        // 回复前的兜底戳：未设置读位置直接回复时，读到线程内最后一条管理员回复
+        final String other = createAsAlice();
+        service.replyAsAdmin(ADMIN.keycloakUserId(), other, stream("{\"body\":\"only\"}"));
+        service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
+                other, stream("{\"body\":\"got it\"}"));
+        assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
+        // lastReplyId 不属于该反馈（或该用户）→ 404，不产生副作用
+        final var foreign = assertThrows(ApiException.class,
+                () -> service.markMineRead("kc-bob", other, stream("{\"lastReplyId\":\"" + first.id() + "\"}")));
+        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, foreign.errorCode());
+        final var unknown = assertThrows(ApiException.class,
+                () -> service.markAdminRead("999999999", stream("{\"lastReplyId\":\"" + first.id() + "\"}")));
+        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, unknown.errorCode());
+        for (final String body : List.of("{}", "{\"lastReplyId\":\"0\"}", "{\"lastReplyId\":\"nope\"}", "{\"lastReplyId\":1}", "not-json", "")) {
+            assertThrows(ApiException.class,
+                    () -> service.markMineRead(ALICE.keycloakUserId(), id, stream(body)), body);
+        }
+        assertThrows(ApiException.class, () -> service.markMineRead(ALICE.keycloakUserId(), id, stream("")));
+    }
+
     @Test void legacyAnonymousRowRejectsAdminReplyAndShowsNoAuthor() {
         jdbc.update("""
                 INSERT INTO site_feedback (id, reason_codes, feedback_text, page_view, created_at, status)
@@ -113,7 +143,8 @@ class SiteFeedbackReplyPersistenceTest {
     @Test void authorScopeIsEnforcedPerUser() {
         final String id = createAsAlice();
         assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, apiError(() -> service.myThread("kc-bob", id)));
-        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, apiError(() -> service.markMineRead("kc-bob", id)));
+        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND,
+                apiError(() -> service.markMineRead("kc-bob", id, stream("{\"lastReplyId\":\"1\"}"))));
         assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND,
                 apiError(() -> service.replyAsAuthor("kc-bob", "bob", null, id, stream("{\"body\":\"hi\"}"))));
         assertEquals(0, service.listMine("kc-bob", 0, 25).totalItems());
