@@ -1205,3 +1205,42 @@ it('分页 GET 在途转不可用：恢复后按当前页与筛选重新拉取',
   expect(api.listSiteFeedback.mock.calls[2]).toEqual([1, ''])
   expect(wrapper.text()).toContain('feedback')
 })
+
+it('管理员同一抽屉连续成功发送同文本使用不同幂等键', async () => {
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('same text')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('same text')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createAdminFeedbackReply).toHaveBeenCalledTimes(2)
+  expect(api.createAdminFeedbackReply.mock.calls[0][2])
+    .not.toBe(api.createAdminFeedbackReply.mock.calls[1][2])
+})
+
+it('管理员发送成功后的详情刷新被断网打断：恢复后重读', async () => {
+  const updated = {
+    ...row, status: 'REPLIED', replyCount: 1,
+    replies: [{ id: '12', authorRole: 'ADMIN', authorDisplay: null, body: 'accepted', createdAt: '2026-01-03T00:00:00Z' }],
+  }
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  api.getSiteFeedback.mockImplementationOnce(() => new Promise(() => {}))
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('accepted')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createAdminFeedbackReply).toHaveBeenCalledTimes(1)
+  expect(wrapper.find('[data-testid="feedback-thread"]').exists()).toBe(false)
+  api.getSiteFeedback.mockResolvedValue(updated)
+  gate.status.value = { available: false, pending: false }
+  await flushPromises()
+  gate.status.value = { available: true, pending: false }
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-thread"]').text()).toContain('accepted')
+})

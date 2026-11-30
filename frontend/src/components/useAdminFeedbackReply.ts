@@ -65,6 +65,8 @@ export function useAdminFeedbackReply(deps: ReplyDeps) {
       }
       // POST 已成功：先释放发送态，后续详情回读即使挂起也不影响继续回复
       sendingReply.value = false
+      // 确认成功后丢弃旧幂等键：同一抽屉再发同样一句必须插入新回复而不是复用旧结果
+      replyAttempt = null
       clearDraft()
       await deps.refreshThread(targetId)
     } catch (cause) {

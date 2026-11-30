@@ -692,3 +692,25 @@ it('已读 POST 在途转不可用：恢复后重开线程并补做已读', asyn
   // 线程已填充也不能跳过恢复：重开线程重新 GET 并补做已读
   expect(api.markMyFeedbackRead).toHaveBeenCalledTimes(2)
 })
+
+it('发送成功后的线程刷新被断网打断：恢复后重读线程', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  api.getMyFeedbackThread.mockImplementationOnce(() => new Promise(() => {}))
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('another')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createMyFeedbackReply).toHaveBeenCalledTimes(1)
+  expect(wrapper.get('[data-testid="my-thread-replies"]').text()).not.toContain('another')
+  api.getMyFeedbackThread.mockResolvedValue({
+    ...thread, status: 'PENDING',
+    replies: [...thread.replies, { id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'another', createdAt: '2026-01-04T00:00:00Z' }],
+  })
+  gate.available.value = false
+  await flushPromises()
+  gate.available.value = true
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('another')
+})

@@ -46,7 +46,13 @@ const {
   isAlive: () => !unmounted,
   activeId: () => selected.value?.id ?? null,
   dialogToken: () => drawerGeneration,
-  refreshThread: feedbackId => loadDetail(feedbackId),
+  refreshThread: async feedbackId => {
+    // 发送成功后的详情刷新不走 pendingDetailId：标记后断网打断也能在恢复时重读
+    detailRefreshPending = true
+    const loaded = await loadDetail(feedbackId)
+    if (requireFeature(Feature.ADMIN_SITE_FEEDBACK)) detailRefreshPending = false
+    return loaded
+  },
   reconcileRow: feedbackId => reconcileRow(feedbackId),
   errorText: cause => apiErrorLabel(t, te, cause),
 })
@@ -65,6 +71,8 @@ const detailRevisions = createRevisionGuard()
 let listResumePending = false
 /** 已读推进在途时被不可用边沿打断：恢复后重读当前详情并补做已读。 */
 let detailRecoveryPending = false
+/** 发送成功后的详情刷新在途/被打断：恢复后重读，避免已接受回复一直不显示。 */
+let detailRefreshPending = false
 
 async function load(): Promise<void> {
   const current = ++generation
@@ -263,6 +271,7 @@ async function openDetail(item: FeedbackItem, event?: Event) {
   drawerGeneration += 1
   resetReply()
   detailRecoveryPending = false
+  detailRefreshPending = false
   returnFocus.value = event ? rowOpenTarget(event) : null
   selected.value = item; detail.value = null; deleting.value = false
   dangerZone.value?.reset()
@@ -277,6 +286,7 @@ function closeDetail() {
   drawerGeneration += 1
   releaseSlot()
   detailRecoveryPending = false
+  detailRefreshPending = false
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null; detail.value = null; pendingDetailId.value = null
 }
@@ -285,6 +295,7 @@ function recoverSelectedDetail(): void {
   const target = selected.value
   if (!target) return
   detailRecoveryPending = false
+  detailRefreshPending = false
   void loadDetail(target.id).then(loaded => {
     if (loaded && !unmounted && selected.value?.id === loaded.id) void markRowRead(loaded)
   })
@@ -316,6 +327,7 @@ function resetForAccount(): void {
   deleteEpoch += 1
   listResumePending = false
   detailRecoveryPending = false
+  detailRefreshPending = false
   savingStatus.value = {}
   deleting.value = false
   pendingDetailId.value = null
@@ -354,7 +366,7 @@ watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
   }
   // 恢复后补拉未加载出的详情，或重读被打断的已读推进
   if (selected.value && pendingDetailId.value === null
-      && (detail.value === null || detailRecoveryPending)) recoverSelectedDetail()
+      && (detail.value === null || detailRecoveryPending || detailRefreshPending)) recoverSelectedDetail()
 })
 onBeforeUnmount(() => {
   unmounted = true
@@ -365,6 +377,7 @@ onBeforeUnmount(() => {
   deleteEpoch += 1
   listResumePending = false
   detailRecoveryPending = false
+  detailRefreshPending = false
   // 作废在途详情：卸载后迟到的详情不得触发已读推进或回填已关闭的抽屉
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null

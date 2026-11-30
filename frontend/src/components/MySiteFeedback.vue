@@ -291,16 +291,25 @@ async function sendReply(): Promise<void> {
     showToast({ id: 'site-feedback-reply', tone: 'success', titleKey: 'siteFeedback.thread.replySent' })
     try {
       if (unmounted || openedId.value !== id || dialogToken !== threadGeneration) return
-      // POST 期间功能不可用：不再发起后续线程回读
-      if (!isAvailable(Feature.SITE_FEEDBACK)) return
+      // POST 期间功能不可用：不再发起后续线程回读；恢复后必须补做这次刷新
+      if (!isAvailable(Feature.SITE_FEEDBACK)) {
+        threadRecoveryPending = true
+        return
+      }
       // 认领最新一代线程状态：期间再次加载时，迟到的旧快照不得覆盖新结果
       const current = ++threadGeneration
+      // 发送后的刷新不走 loadThread：单独标记，断网打断时恢复后仍会重开线程
+      threadRecoveryPending = true
       const value = await getMyFeedbackThread(id)
       if (current !== threadGeneration || openedId.value !== id) return
       thread.value = value
       // 列表行以权威线程响应为准（status/replyCount/unreadCount），不用本地推算。
       applyThreadToRow(id, value)
-    } catch { /* 刷新失败保留原列表行；发送本身已成功 */ }
+      threadRecoveryPending = false
+    } catch {
+      /* 刷新失败保留原列表行；发送本身已成功。断网期间保留恢复标记，恢复后重读 */
+      if (isAvailable(Feature.SITE_FEEDBACK)) threadRecoveryPending = false
+    }
   } catch (cause) {
     if (ownsComposer(sendToken, id, dialogToken)) {
       sendError.value = apiErrorLabel(t, te, cause)
