@@ -100,7 +100,7 @@ class SiteFeedbackHttpTest {
         final var service = context.getBean(SiteFeedbackService.class);
         final var reply = new SiteFeedbackReply("7", SiteFeedbackReplyAuthorRole.ADMIN, null, "received",
                 Instant.parse("2026-01-02T00:00:00Z"));
-        when(service.listMine(any(), eq(0), eq(25))).thenReturn(new MySiteFeedbackPage(List.of(), 0, 25, 0, 0));
+        when(service.listMine(any(), eq(0), eq(25), any())).thenReturn(new MySiteFeedbackPage(List.of(), 0, 25, 0, 0));
         when(service.myUnreadCount(any())).thenReturn(new SiteFeedbackUnreadCount(2));
         when(service.myThread(any(), eq("5"))).thenReturn(new MySiteFeedbackThread("5", List.of(), "note", "hof",
                 Instant.parse("2026-01-01T00:00:00Z"), SiteFeedbackStatus.REPLIED, List.of(reply), 2));
@@ -110,6 +110,9 @@ class SiteFeedbackHttpTest {
         // 作者侧：仅要求登录，不要求角色
         mvc.perform(get("/api/users/site-feedback")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/users/site-feedback").with(jwt()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isArray());
+        // beforeId 游标参数被控制器接受并转交 service
+        mvc.perform(get("/api/users/site-feedback").param("beforeId", "42").with(jwt()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isArray());
         mvc.perform(get("/api/users/site-feedback/unread-count")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/users/site-feedback/unread-count").with(jwt()))
