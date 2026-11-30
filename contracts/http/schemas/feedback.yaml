@@ -158,8 +158,9 @@ CreateSiteFeedbackReplyRequest:
   additionalProperties: false
   required: [body]
   properties:
-    body: { type: string, minLength: 1, maxLength: 4000 }
-  description: Reply text is stored without modification. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text.
+    # 至少一个非空白字符：后端 UserText.hasText 会拒绝纯空白，契约必须同样拒绝
+    body: { type: string, minLength: 1, maxLength: 4000, pattern: '\S' }
+  description: Reply text is stored without modification (surrounding whitespace is preserved); whitespace-only bodies are invalid. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text.
 SiteFeedbackUnreadCount:
   type: object
   additionalProperties: false

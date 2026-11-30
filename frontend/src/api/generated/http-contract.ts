@@ -3432,7 +3432,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        /** @description Reply text is stored without modification. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text. */
+        /** @description Reply text is stored without modification (surrounding whitespace is preserved); whitespace-only bodies are invalid. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text. */
         CreateSiteFeedbackReplyRequest: {
             body: string;
         };
