@@ -16,7 +16,7 @@ const plugin = {
     if (source.endsWith('/composables/useFeatureGate.js')) return '\0feedback-gate'
   },
   load(id) {
-    if (id === '\0feedback-auth') return 'export const useAuth = () => ({ token: () => "test", ensureToken: async () => true })'
+    if (id === '\0feedback-auth') return 'import { ref } from "vue"; const authenticated = ref(false); const tokenParsed = ref(null); export const useAuthIdentity = () => ({ authenticated, tokenParsed }); export const useAuth = () => ({ token: () => "test", ensureToken: async () => true, authenticated, tokenParsed })'
     if (id === '\0feedback-gate') return 'export const useFeatureGate = () => ({ requireFeature: () => window.testOnline !== false, availability: () => ({ available: window.testOnline !== false }) })'
   },
 }

@@ -213,3 +213,7 @@ export function useAuth() {
     displayName: computed(displayName),
   }
 }
+
+export function useAuthIdentity() {
+  return { authenticated, tokenParsed }
+}
