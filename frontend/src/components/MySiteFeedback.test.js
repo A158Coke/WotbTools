@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { DIALOG_INLINE_KEY } from '../shared/dialog'
@@ -11,9 +11,10 @@ const api = vi.hoisted(() => ({
   siteFeedbackReasons: ['BUG', 'OTHER'],
 }))
 const authenticated = ref(true)
+const tokenParsed = ref({ sub: 'user-a' })
 vi.mock('../api/site-feedback.js', () => api)
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key, te: () => false }) }))
-vi.mock('../composables/useAuth.js', () => ({ useAuth: () => ({ authenticated }) }))
+vi.mock('../composables/useAuth.js', () => ({ useAuth: () => ({ authenticated, tokenParsed }) }))
 vi.mock('../composables/useToast.js', () => ({ showToast: vi.fn() }))
 vi.mock('../composables/useSiteFeedbackUnread.js', () => ({ refreshSiteFeedbackUnread: vi.fn() }))
 
@@ -28,11 +29,25 @@ const thread = {
   unreadCount: 1,
 }
 const globalOptions = { mocks: { $t: key => key }, provide: { [DIALOG_INLINE_KEY]: true } }
-const mountSection = () => mount(MySiteFeedback, { props: { pageView: 'contact' }, global: globalOptions })
+const mounted = []
+const mountSection = () => {
+  const wrapper = mount(MySiteFeedback, { props: { pageView: 'contact' }, global: globalOptions })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+afterEach(() => {
+  // 组件在 tokenParsed 变化时重载；未卸载的残留组件会干扰后续用例的调用计数与断言
+  while (mounted.length) {
+    const wrapper = mounted.pop()
+    wrapper.unmount()
+  }
+})
 
 beforeEach(() => {
   vi.clearAllMocks()
   authenticated.value = true
+  tokenParsed.value = { sub: 'user-a' }
   api.listMyFeedback.mockResolvedValue({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
   api.getMyFeedbackThread.mockResolvedValue(thread)
   api.createMyFeedbackReply.mockResolvedValue({ id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'x', createdAt: '2026-01-04T00:00:00Z' })
@@ -138,4 +153,65 @@ it('空回复不可发送，失败时保留输入不误报成功', async () => {
   await flushPromises()
   expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'hello')
   expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('hello')
+})
+
+it('已登录时账号切换会重置旧账号数据并按新账号重载', async () => {
+  api.listMyFeedback.mockResolvedValueOnce({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  api.listMyFeedback.mockResolvedValueOnce({ items: [], page: 0, size: 25, totalItems: 0, totalPages: 0 })
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-replies"]').exists()).toBe(true)
+  expect(wrapper.text()).toContain('broken thing')
+  api.getMyFeedbackThread.mockResolvedValue({ ...thread, replies: [], unreadCount: 0 })
+  tokenParsed.value = { sub: 'user-b' }
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(2)
+  // 旧账号的线程被关闭，列表按新账号重建
+  expect(wrapper.find('[data-testid="my-thread-replies"]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('broken thing')
+  expect(wrapper.find('[data-testid="my-feedback-empty"]').exists()).toBe(true)
+})
+
+it('账号切换时旧账号进行中的列表请求不会落地到新账号视图', async () => {
+  let resolveOld
+  api.listMyFeedback.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+  api.listMyFeedback.mockResolvedValueOnce({ items: [], page: 0, size: 25, totalItems: 0, totalPages: 0 })
+  const wrapper = mountSection()
+  await flushPromises()
+  tokenParsed.value = { sub: 'user-b' }
+  await flushPromises()
+  resolveOld({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  await flushPromises()
+  expect(wrapper.find('[data-testid="my-feedback-row-7"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="my-feedback-empty"]').exists()).toBe(true)
+})
+
+it('发送后的迟到线程刷新不会覆盖重开后的新结果', async () => {
+  const pending = {}
+  api.getMyFeedbackThread
+    .mockResolvedValueOnce(thread)
+    .mockImplementationOnce(() => new Promise(resolve => { pending.stale = resolve }))
+    .mockResolvedValueOnce({
+      ...thread, status: 'PENDING', unreadCount: 0,
+      replies: [{ id: '14', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'newer', createdAt: '2026-01-05T00:00:00Z' }],
+    })
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('another')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  // 关闭重开同一反馈：新的 loadThread 已拿到新结果
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('newer')
+  // 旧的发送后刷新此时才返回：不得覆盖新结果，也不得恢复旧未读
+  pending.stale({ ...thread, replies: [{ id: '15', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'stale', createdAt: '2026-01-06T00:00:00Z' }], unreadCount: 9 })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('newer')
+  expect(wrapper.get('[data-testid="my-thread-replies"]').text()).not.toContain('stale')
+  expect(wrapper.find('[data-testid="my-feedback-unread"]').exists()).toBe(false)
 })

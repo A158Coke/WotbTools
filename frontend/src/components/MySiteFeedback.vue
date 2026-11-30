@@ -14,7 +14,9 @@ import AppDialog from './AppDialog.vue'
 
 const props = defineProps<{ pageView: string | null }>()
 const { t, te } = useI18n()
-const { authenticated } = useAuth()
+const { authenticated, tokenParsed } = useAuth()
+/** 身份主体：账号在保持登录态下被替换（A→B）时也要重置视图，不能只看 authenticated 布尔。 */
+const subject = computed(() => tokenParsed.value?.sub ?? null)
 
 const items = ref<MySiteFeedbackItem[]>([])
 const page = ref(0)
@@ -41,8 +43,20 @@ function reset(): void {
   if (openedId.value !== null) closeThread()
 }
 
+/** 作废两代在途请求并清空视图：旧账号的列表/线程响应不得落到新账号。 */
+function resetAll(): void {
+  generation += 1
+  threadGeneration += 1
+  threadLoading.value = false
+  threadError.value = ''
+  reset()
+}
+
 onMounted(() => { if (authenticated.value) void load(true) })
-watch(authenticated, (value) => { if (value) void load(true); else reset() })
+watch([authenticated, subject], ([value]) => {
+  resetAll()
+  if (value) void load(true)
+})
 
 const replyTooLong = computed(() => [...replyText.value].length > 4000)
 const canSend = computed(() => replyText.value.trim() !== '' && !replyTooLong.value && !sending.value)
@@ -122,8 +136,10 @@ async function sendReply(): Promise<void> {
     replyText.value = ''
     showToast({ id: 'site-feedback-reply', tone: 'success', titleKey: 'siteFeedback.thread.replySent' })
     try {
+      // 认领最新一代线程状态：期间关闭重开或再次加载时，迟到的旧快照不得覆盖新结果
+      const current = ++threadGeneration
       const value = await getMyFeedbackThread(id)
-      if (openedId.value !== id) return
+      if (current !== threadGeneration || openedId.value !== id) return
       thread.value = value
       // 列表行以权威线程响应为准（status/replyCount/unreadCount），不用本地推算。
       items.value = items.value.map(item => item.id === id

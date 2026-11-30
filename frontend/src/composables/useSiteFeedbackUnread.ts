@@ -1,4 +1,4 @@
-import { readonly, ref, watch } from 'vue'
+import { computed, readonly, ref, watch } from 'vue'
 import { getMyUnreadCount } from '../api/site-feedback.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from './useFeatureGate.js'
@@ -42,12 +42,16 @@ function start(): void {
   void poll()
   timer = setInterval(() => { void poll() }, POLL_MS)
   if (stopAuthWatch === null) {
-    const { authenticated } = useAuth()
+    const { authenticated, tokenParsed } = useAuth()
+    // 身份主体：账号在保持登录态下被替换（A→B）也要清零重拉，不能只看 authenticated 布尔
+    const subject = computed(() => tokenParsed.value?.sub ?? null)
     const stop = watch(
-      authenticated,
-      value => {
-        if (!value) { unreadCount.value = 0; return }
-        if (timer !== null) void poll()
+      [authenticated, subject],
+      ([value]) => {
+        // 作废进行中的旧身份请求，避免 A 的结果在切换后发布
+        generation += 1
+        unreadCount.value = 0
+        if (value && timer !== null) void poll()
       },
     )
     stopAuthWatch = () => { stop() }

@@ -5,12 +5,13 @@ const api = vi.hoisted(() => ({ getMyUnreadCount: vi.fn() }))
 const gate = vi.hoisted(() => ({ available: { value: true } }))
 
 vi.mock('../api/site-feedback.js', () => api)
-vi.mock('./useAuth.js', () => ({ useAuth: () => ({ authenticated }) }))
+vi.mock('./useAuth.js', () => ({ useAuth: () => ({ authenticated, tokenParsed }) }))
 vi.mock('./useFeatureGate.js', () => ({ useFeatureGate: () => ({ isAvailable: () => gate.available.value }) }))
 
 import { useSiteFeedbackUnread } from './useSiteFeedbackUnread.js'
 
 const authenticated = ref(true)
+const tokenParsed = ref({ sub: 'user-a' })
 
 async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 8; i += 1) await Promise.resolve()
@@ -21,6 +22,7 @@ describe('useSiteFeedbackUnread', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
     authenticated.value = true
+    tokenParsed.value = { sub: 'user-a' }
     gate.available.value = true
   })
   afterEach(() => {
@@ -103,5 +105,22 @@ describe('useSiteFeedbackUnread', () => {
     await flushMicrotasks()
     expect(unreadCount.value).toBe(2)
     stop()
+  })
+
+  it('账号切换（保持登录）清零并作废旧身份结果，随后按新身份重拉', async () => {
+    const pending: { resolve?: (value: number) => void } = {}
+    api.getMyUnreadCount.mockImplementationOnce(() => new Promise<number>(resolve => { pending.resolve = resolve }))
+    api.getMyUnreadCount.mockResolvedValueOnce(3)
+    const { start, unreadCount } = useSiteFeedbackUnread()
+    start()
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
+    tokenParsed.value = { sub: 'user-b' }
+    await flushMicrotasks()
+    expect(unreadCount.value).toBe(0)
+    pending.resolve?.(9)
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
+    expect(unreadCount.value).toBe(3)
   })
 })

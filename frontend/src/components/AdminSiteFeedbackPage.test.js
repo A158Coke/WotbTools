@@ -331,6 +331,20 @@ it('没有作者回复时不发送已读请求', async () => {
   expect(api.markAdminFeedbackRead).not.toHaveBeenCalled()
 })
 
+it('列表缓存未读为 0 而详情权威未读为正时仍推进已读', async () => {
+  // 作者回复在列表加载之后、详情打开之前到达：缓存的 unreadAuthorReplies 仍是 0
+  api.listSiteFeedback.mockResolvedValue({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  api.getSiteFeedback.mockResolvedValue({ ...row, unreadAuthorReplies: 1, replies: [
+    { id: '51', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'late', createdAt: '2026-01-04T00:00:00Z' },
+  ] })
+  const wrapper = mountPage()
+  await flushPromises()
+  expect(wrapper.find('[data-testid="feedback-unread-chip"]').exists()).toBe(false)
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(api.markAdminFeedbackRead).toHaveBeenCalledWith('1', '51')
+})
+
 it('详情加载失败时保留未读角标且不推进已读', async () => {
   api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, unreadAuthorReplies: 2 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
   api.getSiteFeedback.mockRejectedValue(new TypeError('offline'))

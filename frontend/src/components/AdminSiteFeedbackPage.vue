@@ -209,9 +209,9 @@ function lastAuthorReplyId(detail: FeedbackDetail): string | null {
 
 /** 已读推进到本次详情里最后一条作者回复；其后的新回复保持未读。 */
 async function markRowRead(detail: FeedbackDetail): Promise<void> {
-  const item = items.value.find(entry => entry.id === detail.id)
   const lastReplyId = lastAuthorReplyId(detail)
-  if (!item || item.unreadAuthorReplies <= 0 || lastReplyId === null) return
+  // 以详情响应的权威未读数判定：列表缓存可能早于详情（作者在两步之间发了回复）
+  if (detail.unreadAuthorReplies <= 0 || lastReplyId === null) return
   try {
     await markAdminFeedbackRead(detail.id, lastReplyId)
     const target = items.value.find(entry => entry.id === detail.id)
