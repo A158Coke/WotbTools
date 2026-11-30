@@ -7,11 +7,11 @@ import {
   type SiteFeedbackStatus, type SiteFeedbackReason,
 } from '../api/site-feedback.js'
 import { Feature } from '../app/featureCapabilities.js'
-import { useAuth } from '../composables/useAuth.js'
+import { useAuthIdentity } from '../composables/useAuth.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { apiErrorLabel } from '../utils/display.js'
-import { normalizeApiError } from '../utils/http.js'
 import { createRevisionGuard } from '../shared/revisionGuard.js'
+import { authorLabelOf, isDefiniteStatusRejection, lastAuthorReplyIdOf } from './adminSiteFeedbackLogic.js'
 import { newIdempotencyKey } from '../shared/idempotencyKey.js'
 import AdminDangerZone from './AdminDangerZone.vue'
 import AdminDetailDrawer from './AdminDetailDrawer.vue'
@@ -27,7 +27,7 @@ type FeedbackItem = FeedbackPage['items'][number]
 type FeedbackDetail = Awaited<ReturnType<typeof getSiteFeedback>>
 
 const { t, te } = useI18n()
-const { authenticated, tokenParsed } = useAuth()
+const { authenticated, tokenParsed } = useAuthIdentity()
 /** 账号主体：管理员 A→B 时 ViewHost 保持组件挂载，必须重置抽屉/发送状态。 */
 const subject = computed(() => tokenParsed.value?.sub ?? null)
 const { requireFeature, availability } = useFeatureGate()
@@ -56,11 +56,6 @@ let replyAttempt: { text: string; key: string } | null = null
 /** 行与详情各一条修订守卫：同一反馈的所有回读/写入共享同一套失效机制。 */
 const rowRevisions = createRevisionGuard()
 const detailRevisions = createRevisionGuard()
-
-function isDefiniteStatusRejection(cause: unknown): boolean {
-  const status = normalizeApiError(cause).status
-  return status !== null && status >= 400 && status < 500
-}
 
 async function load(): Promise<void> {
   const current = ++generation
@@ -120,8 +115,7 @@ function statusOptions(id: string) {
 }
 
 function authorLabel(item: { hasAuthor: boolean; authorDisplayName: string | null; authorUsername: string | null }): string {
-  if (!item.hasAuthor) return t('siteFeedback.anonymous')
-  return item.authorDisplayName || item.authorUsername || t('siteFeedback.anonymous')
+  return authorLabelOf(t, item)
 }
 
 function applyStatus(id: string, status: SiteFeedbackStatus, options: { claim?: boolean } = {}): void {
@@ -283,11 +277,7 @@ async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } 
 }
 
 function lastAuthorReplyId(detail: FeedbackDetail): string | null {
-  for (let index = detail.replies.length - 1; index >= 0; index -= 1) {
-    const reply = detail.replies[index]
-    if (reply.authorRole === 'AUTHOR') return reply.id
-  }
-  return null
+  return lastAuthorReplyIdOf(detail)
 }
 
 /** 已读推进到本次详情里最后一条作者回复；其后的新回复保持未读。 */

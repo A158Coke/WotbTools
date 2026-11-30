@@ -15,7 +15,9 @@ const authenticated = ref(true)
 const tokenParsed = ref({ sub: 'admin-a' })
 vi.mock('../api/site-feedback.js', () => api)
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key, te: () => false }) }))
-vi.mock('../composables/useAuth.js', () => ({ useAuth: () => ({ authenticated, tokenParsed }) }))
+vi.mock('../composables/useAuth.js', () => ({
+  useAuthIdentity: () => ({ authenticated, tokenParsed }),
+}))
 vi.mock('../composables/useFeatureGate.js', () => ({ useFeatureGate: () => ({
   requireFeature: () => gate.status.value.available,
   availability: () => gate.status.value,
