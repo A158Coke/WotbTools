@@ -826,3 +826,59 @@ it('歧义状态回读不夺取详情加载：回读失败后初次详情仍落�
   await flushPromises()
   expect(detailStatusText(wrapper)).toContain('siteFeedback.status.PENDING')
 })
+
+it('发送成功时已关闭并重开同一条：不认领新抽屉的详情刷新', async () => {
+  let resolvePost
+  let resolveReopen
+  api.createAdminFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { resolvePost = resolve }))
+  const initial = { ...row, replies: [] }
+  const reopened = { ...row, feedbackText: 'reopened detail', replies: [] }
+  api.getSiteFeedback
+    .mockResolvedValueOnce(initial)
+    .mockImplementationOnce(() => new Promise(resolve => { resolveReopen = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('answer')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await wrapper.get('[data-testid="admin-drawer-close"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  // 旧实例的 POST 此时才成功：不得走本地 +1/REPLIED 前台刷新
+  resolvePost({ id: '92', authorRole: 'ADMIN', authorDisplay: null, body: 'answer', createdAt: '2026-01-03T00:00:00Z' })
+  await flushPromises()
+  resolveReopen(reopened)
+  await flushPromises()
+  // 重开抽屉的详情加载必须存活并展示自己的结果
+  expect(wrapper.get('pre').text()).toBe('reopened detail')
+})
+
+it('已读完成时已关闭并重开同一条：不认领新抽屉的详情加载', async () => {
+  let resolveRead
+  let resolveReopen
+  api.markAdminFeedbackRead.mockImplementationOnce(() => new Promise(resolve => { resolveRead = resolve }))
+  const detail = { ...row, unreadAuthorReplies: 1, replies: [
+    { id: '91', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'q', createdAt: '2026-01-02T00:00:00Z' },
+  ] }
+  const reopened = { ...detail, feedbackText: 'reopened detail', unreadAuthorReplies: 0 }
+  api.getSiteFeedback
+    .mockResolvedValueOnce(detail)
+    .mockImplementationOnce(() => new Promise(resolve => { resolveReopen = resolve }))
+    .mockRejectedValueOnce(new TypeError('offline'))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="admin-drawer-close"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  // 旧实例的已读 POST 此时才完成：只能回填行，不得认领重开抽屉的在途详情
+  resolveRead()
+  await flushPromises()
+  resolveReopen(reopened)
+  await flushPromises()
+  expect(wrapper.get('pre').text()).toBe('reopened detail')
+})

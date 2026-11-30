@@ -111,16 +111,24 @@ class SiteFeedbackReplyPersistenceTest {
         // 乱序重试：更早的读位置不得让已推进的位置回退
         service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + first.id() + "\"}"));
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
-        // 已有旧读位置时直接回复：兜底把位置推进到线程内最后一条管理员回复，不留下虚假未读
-        service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"third\"}"));
+        // 管理员发来第 3 条后，作者从旧快照（只读到第 2 条）直接回复：
+        // 回复不代读，未见过的第 3 条必须仍计入线程与总未读
+        final var third = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"third\"}"));
         service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
                 id, stream("{\"body\":\"acknowledged\"}"));
+        assertEquals(1, service.myUnreadCount(ALICE.keycloakUserId()).count());
+        assertEquals(1, service.myThread(ALICE.keycloakUserId(), id).unreadCount());
+        // 显式读到第 3 条后才清零
+        service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + third.id() + "\"}"));
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
-        // 回复前的兜底戳：未设置读位置直接回复时，读到线程内最后一条管理员回复
+        // 从未标记已读直接回复：未见的对方回复同样保持未读，直到显式读到
         final String other = createAsAlice();
-        service.replyAsAdmin(ADMIN.keycloakUserId(), other, stream("{\"body\":\"only\"}"));
+        final var only = service.replyAsAdmin(ADMIN.keycloakUserId(), other, stream("{\"body\":\"only\"}"));
         service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
                 other, stream("{\"body\":\"got it\"}"));
+        assertEquals(1, service.myUnreadCount(ALICE.keycloakUserId()).count());
+        assertEquals(1, service.myThread(ALICE.keycloakUserId(), other).unreadCount());
+        service.markMineRead(ALICE.keycloakUserId(), other, stream("{\"lastReplyId\":\"" + only.id() + "\"}"));
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
         // lastReplyId 不属于该反馈（或该用户）→ 404，不产生副作用
         final var crossThread = assertThrows(ApiException.class,
@@ -137,6 +145,20 @@ class SiteFeedbackReplyPersistenceTest {
                     () -> service.markMineRead(ALICE.keycloakUserId(), id, stream(body)), body);
         }
         assertThrows(ApiException.class, () -> service.markMineRead(ALICE.keycloakUserId(), id, stream("")));
+    }
+
+    @Test void adminReplyDoesNotStampAuthorRepliesItDidNotRead() {
+        final String id = createAsAlice();
+        // 作者发来一条：管理员未读 1（尚未打开线程）
+        final var authorReply = service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
+                id, stream("{\"body\":\"question\"}"));
+        assertEquals(1, service.get(id).unreadAuthorReplies());
+        // 管理员从旧快照直接回复：不得把未见的作者回复标记为已读
+        service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"answer\"}"));
+        assertEquals(1, service.get(id).unreadAuthorReplies());
+        // 显式读到该条后才清零
+        service.markAdminRead(id, stream("{\"lastReplyId\":\"" + authorReply.id() + "\"}"));
+        assertEquals(0, service.get(id).unreadAuthorReplies());
     }
 
     @Test void readMarkersOnlyAcceptOpponentRoleReplies() {

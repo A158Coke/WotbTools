@@ -64,7 +64,7 @@ public class SiteFeedbackService {
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 
-    /** 作者回复：状态回到 PENDING；未设置过读位置时补推到线程内最后一条管理员回复。 */
+    /** 作者回复：状态回到 PENDING。读位置只由显式已读端点按「已看到的回复」推进，回复本身不代读。 */
     @Transactional
     public SiteFeedbackReply replyAsAuthor(final String keycloakUserId, final String username,
             final String displayName, final String rawId, final InputStream input) {
@@ -76,13 +76,12 @@ public class SiteFeedbackService {
             final var reply = repository.insertReply(id, SiteFeedbackReplyAuthorRole.AUTHOR,
                     keycloakUserId, display(username, displayName), body);
             repository.updateStatus(id, SiteFeedbackStatus.PENDING);
-            repository.stampAuthorReadOnReply(id, keycloakUserId);
             return reply;
         } catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 
-    /** 管理员回复：历史匿名行不可回复；状态推进到 REPLIED；未设置过读位置时补推到线程内最后一条作者回复。 */
+    /** 管理员回复：历史匿名行不可回复；状态推进到 REPLIED。读位置同样只由显式已读端点推进。 */
     @Transactional
     public SiteFeedbackReply replyAsAdmin(final String keycloakUserId, final String rawId, final InputStream input) {
         final long id = id(rawId);
@@ -92,7 +91,6 @@ public class SiteFeedbackService {
             if (!hasAuthor) { throw invalid(); }
             final var reply = repository.insertReply(id, SiteFeedbackReplyAuthorRole.ADMIN, keycloakUserId, null, body);
             repository.updateStatus(id, SiteFeedbackStatus.REPLIED);
-            repository.stampAdminReadOnReply(id);
             return reply;
         } catch (final ApiException ex) { throw ex; }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }

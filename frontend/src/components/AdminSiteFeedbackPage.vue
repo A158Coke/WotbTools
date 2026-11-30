@@ -42,8 +42,8 @@ let hasLoadedOnce = false
 let blockedInitialLoad = false
 let unmounted = false
 let generation = 0
-/** 回复对话框实例代次：关闭/重开同一条反馈也算新实例，旧实例的失败不得回填。 */
-let replyGeneration = 0
+/** 抽屉实例代次：关闭/重开同一条反馈也算新实例；回复错误与已读完成只回填原实例。 */
+let drawerGeneration = 0
 /** 行与详情各一条修订守卫：同一反馈的所有回读/写入共享同一套失效机制。 */
 const rowRevisions = createRevisionGuard()
 const detailRevisions = createRevisionGuard()
@@ -139,7 +139,6 @@ function applyRepliedLocally(id: string): void {
       ...detail.value,
       status: 'REPLIED',
       replyCount: detail.value.replyCount + 1,
-      unreadAuthorReplies: 0,
     }
   }
 }
@@ -151,20 +150,21 @@ async function sendReply(): Promise<void> {
   replyError.value = ''
   const replyTargetId = target.id
   // 失败归属发起时的对话框实例：仅比较反馈 ID 会把「关闭后重开同一条」的旧错误放回来
-  const dialogToken = replyGeneration
+  const dialogToken = drawerGeneration
   try {
     await createAdminFeedbackReply(replyTargetId, replyText.value)
     replyText.value = ''
-    if (selected.value?.id === replyTargetId) {
+    if (!unmounted && selected.value?.id === replyTargetId && dialogToken === drawerGeneration) {
       applyRepliedLocally(replyTargetId)
       await loadDetail(replyTargetId)
     } else {
-      // 已切走/关闭：不做本地 +1/REPLIED（可能覆盖更新的行数据），直接回读服务端校准
+      // 已切走/关闭/重开：不做本地 +1/REPLIED（可能覆盖更新的行数据），也不认领新抽屉的详情代次，
+      // 直接回读服务端校准列表行
       await reconcileRow(replyTargetId)
     }
   } catch (cause) {
     // 失败也只在发起它的对话框实例仍有效时显示，避免把 A 的失败写进 B 或重开的 A
-    if (!unmounted && selected.value?.id === replyTargetId && dialogToken === replyGeneration) {
+    if (!unmounted && selected.value?.id === replyTargetId && dialogToken === drawerGeneration) {
       replyError.value = apiErrorLabel(t, te, cause)
     }
   }
@@ -269,12 +269,14 @@ async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
   const lastReplyId = lastAuthorReplyId(authoritative)
   // 以详情响应的权威未读数判定：列表缓存可能早于详情（作者在两步之间发了回复）
   if (authoritative.unreadAuthorReplies <= 0 || lastReplyId === null) return
+  // 已读完成归属发起时的抽屉实例：关闭重开同一条后，旧实例不得认领新抽屉的详情代次
+  const drawerToken = drawerGeneration
   try {
     await markAdminFeedbackRead(authoritative.id, lastReplyId)
     // 读位置只推进到 lastReplyId：POST 期间新到的作者回复仍服务端未读。
-    // 仍在看该条目：走共代次守卫的前台刷新，完整应用权威 status/replyCount/unread。
-    // 已关闭或切到别的条目：只后台回填列表行，绝不能抢占/作废其他入口的前台加载代次。
-    if (selected.value?.id === authoritative.id) {
+    // 仍是同一个抽屉实例：走共代次守卫的前台刷新，完整应用权威 status/replyCount/unread。
+    // 已关闭/切走/重开：只后台回填列表行，绝不能抢占/作废其他入口的前台加载代次。
+    if (!unmounted && selected.value?.id === authoritative.id && drawerToken === drawerGeneration) {
       await loadDetail(authoritative.id, { silent: true })
     } else {
       await reconcileRow(authoritative.id)
@@ -285,7 +287,7 @@ async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
 }
 
 async function openDetail(item: FeedbackItem, event?: Event) {
-  replyGeneration += 1
+  drawerGeneration += 1
   returnFocus.value = event ? rowOpenTarget(event) : null
   selected.value = item; detail.value = null; deleting.value = false
   replyText.value = ''; replyError.value = ''
@@ -298,7 +300,7 @@ async function openDetail(item: FeedbackItem, event?: Event) {
 function onRowClick(item: FeedbackItem, event: Event) { if (!isRowControlClick(event)) void openDetail(item, event) }
 function closeDetail() {
   if (deleting.value) return
-  replyGeneration += 1
+  drawerGeneration += 1
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null; detail.value = null; pendingDetailId.value = null
 }
@@ -322,7 +324,7 @@ watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
 onBeforeUnmount(() => {
   unmounted = true
   generation++
-  replyGeneration += 1
+  drawerGeneration += 1
   // 作废在途详情：卸载后迟到的详情不得触发已读推进或回填已关闭的抽屉
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null

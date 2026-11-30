@@ -163,25 +163,6 @@ public class SiteFeedbackRepository {
                 """, lastReplyId, feedbackId) != 0;
     }
 
-    /** 发回复时的兜底：把读位置单调推到线程内最后一条对方回复 id（若尚无对方回复则保持不变）。 */
-    public boolean stampAuthorReadOnReply(final long feedbackId, final String keycloakUserId) {
-        return jdbc.update("""
-                UPDATE site_feedback f SET author_last_read_id = GREATEST(COALESCE(f.author_last_read_id, 0), positions.last_opponent)
-                FROM (SELECT max(id) AS last_opponent FROM site_feedback_reply
-                      WHERE feedback_id = ? AND author_role = 'ADMIN') positions
-                WHERE f.id = ? AND f.author_keycloak_user_id = ? AND positions.last_opponent IS NOT NULL
-                """, feedbackId, feedbackId, keycloakUserId) != 0;
-    }
-
-    public boolean stampAdminReadOnReply(final long feedbackId) {
-        return jdbc.update("""
-                UPDATE site_feedback f SET admin_last_read_id = GREATEST(COALESCE(f.admin_last_read_id, 0), positions.last_opponent)
-                FROM (SELECT max(id) AS last_opponent FROM site_feedback_reply
-                      WHERE feedback_id = ? AND author_role = 'AUTHOR') positions
-                WHERE f.id = ? AND positions.last_opponent IS NOT NULL
-                """, feedbackId, feedbackId) != 0;
-    }
-
     /** 回复事务串行化：锁住自己的反馈行，使同一反馈的回复插入与状态更新按加锁顺序进行。 */
     public boolean lockOwnedFeedback(final long feedbackId, final String keycloakUserId) {
         return !jdbc.query("SELECT id FROM site_feedback WHERE id = ? AND author_keycloak_user_id = ? FOR UPDATE",
