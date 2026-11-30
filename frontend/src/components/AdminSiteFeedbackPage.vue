@@ -136,7 +136,8 @@ function applyStatus(id: string, status: SiteFeedbackStatus, options: { claim?: 
 async function sendReply(): Promise<void> {
   const target = selected.value
   // 空白仅用于判定「是否为空」；提交保留原始文本（含首尾空白/缩进），与契约承诺和渲染一致
-  if (!target || replyBlank.value || sendingReply.value || replyTooLong.value) return
+  if (!target || replyBlank.value || sendingReply.value || replyTooLong.value
+      || !requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
   sendingReply.value = true
   replyError.value = ''
   const replyTargetId = target.id

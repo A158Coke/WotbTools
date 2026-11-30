@@ -152,7 +152,7 @@ function applyListSnapshot(snapshot: MySiteFeedbackItem[], rowSequenceAtStart: n
 
 /** 列表返回后对账：被保留下来的行以权威线程重新校准（列表快照可能更新，也可能更旧）。 */
 async function reconcileThreadRow(id: MySiteFeedbackItem['id']): Promise<void> {
-  if (unmounted) return
+  if (unmounted || !isAvailable(Feature.SITE_FEEDBACK)) return
   const token = rowRevisions.claim(id)
   try {
     const value = await getMyFeedbackThread(id)
@@ -169,6 +169,12 @@ async function openThread(item: MySiteFeedbackItem, event: Event): Promise<void>
 
 async function loadThread(id: string): Promise<void> {
   if (unmounted) return
+  // 缓存列表可离线展示，但每次打开详情都是新的业务请求：不可用时 fail-closed
+  if (!isAvailable(Feature.SITE_FEEDBACK)) {
+    threadLoading.value = false
+    threadError.value = t('siteFeedback.offline')
+    return
+  }
   const current = ++threadGeneration
   threadLoading.value = true
   threadError.value = ''
@@ -180,10 +186,13 @@ async function loadThread(id: string): Promise<void> {
     thread.value = value
     // 线程响应是权威：即使没有管理员回复，也要把状态/回复数/未读回写到列表行
     applyThreadToRow(id, value)
+    // GET 在途期间功能已不可用：展示已拿到的快照，但不再发已读 POST / 回读 GET
+    if (!isAvailable(Feature.SITE_FEEDBACK)) return
     const lastAdminReplyId = lastReplyIdOfRole(value.replies, 'ADMIN')
     if (lastAdminReplyId !== null) {
       await markMyFeedbackRead(id, lastAdminReplyId)
       if (current !== threadGeneration || openedId.value !== id) return
+      if (!isAvailable(Feature.SITE_FEEDBACK)) return
       // 读位置只推进到 lastAdminReplyId：POST 期间新到的管理员回复仍服务端未读。
       // 回读权威线程，不能本地清零（本列表无轮询，清零会隐藏新回复）。
       const refreshed = await getMyFeedbackThread(id)
@@ -228,6 +237,11 @@ function closeThread(): void {
 async function sendReply(): Promise<void> {
   const id = openedId.value
   if (!id || !canSend.value) return
+  // 发送是新的业务请求：不可用时 fail-closed，保留草稿
+  if (!isAvailable(Feature.SITE_FEEDBACK)) {
+    sendError.value = t('siteFeedback.offline')
+    return
+  }
   const sendToken = ++sendGeneration
   sending.value = true
   sendError.value = ''
@@ -249,6 +263,8 @@ async function sendReply(): Promise<void> {
     showToast({ id: 'site-feedback-reply', tone: 'success', titleKey: 'siteFeedback.thread.replySent' })
     try {
       if (unmounted || openedId.value !== id || dialogToken !== threadGeneration) return
+      // POST 期间功能不可用：不再发起后续线程回读
+      if (!isAvailable(Feature.SITE_FEEDBACK)) return
       // 认领最新一代线程状态：期间再次加载时，迟到的旧快照不得覆盖新结果
       const current = ++threadGeneration
       const value = await getMyFeedbackThread(id)

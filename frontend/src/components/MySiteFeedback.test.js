@@ -567,3 +567,43 @@ it('SITE_FEEDBACK 不可用时不发列表请求，恢复后补拉', async () =>
   await flushPromises()
   expect(api.listMyFeedback).toHaveBeenCalledTimes(1)
 })
+
+it('功能不可用后点击缓存行不发详情请求', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  gate.available.value = false
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(api.getMyFeedbackThread).not.toHaveBeenCalled()
+})
+
+it('功能不可用后发送 fail-closed 并保留草稿', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  gate.available.value = false
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('draft')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createMyFeedbackReply).not.toHaveBeenCalled()
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('draft')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+})
+
+it('详情 GET 在途期间不可用：不再发已读 POST 和回读 GET', async () => {
+  let resolveThread
+  api.getMyFeedbackThread.mockImplementationOnce(() => new Promise(resolve => { resolveThread = resolve }))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  gate.available.value = false
+  await flushPromises()
+  resolveThread(thread)
+  await flushPromises()
+  expect(api.markMyFeedbackRead).not.toHaveBeenCalled()
+  expect(api.getMyFeedbackThread).toHaveBeenCalledTimes(1)
+})
