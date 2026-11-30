@@ -26,24 +26,33 @@ import java.util.Optional;
 @Repository
 public class SiteFeedbackRepository {
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    /** 管理员行投影：身份快照、总回复数、未读作者回复数（回复 id 单调对应插入顺序，与读位置比较）。 */
-    private static final String ADMIN_ROW = """
-            SELECT f.id, f.reason_codes, f.feedback_text, f.page_view, f.created_at, f.status,
-                   (f.author_keycloak_user_id IS NOT NULL) AS has_author,
-                   f.author_username, f.author_display_name,
-                   (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id) AS reply_count,
-                   (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id AND r.author_role = 'AUTHOR'
-                      AND r.id > COALESCE(f.admin_last_read_id, 0)) AS unread_author_replies
-            FROM site_feedback f
+    /** 管理员行投影列：身份快照、总回复数、未读作者回复数（回复 id 单调对应插入顺序，与读位置比较）。 */
+    private static final String ADMIN_COLUMNS = """
+            f.id, f.reason_codes, f.feedback_text, f.page_view, f.created_at, f.status,
+            (f.author_keycloak_user_id IS NOT NULL) AS has_author,
+            f.author_username, f.author_display_name,
+            (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id) AS reply_count,
+            (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id AND r.author_role = 'AUTHOR'
+               AND r.id > COALESCE(f.admin_last_read_id, 0)) AS unread_author_replies
             """;
-    /** 作者行投影：总回复数、未读管理员回复数（按回复 id 与读位置比较）。 */
-    private static final String AUTHOR_ROW = """
-            SELECT f.id, f.reason_codes, f.feedback_text, f.page_view, f.created_at, f.status,
-                   (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id) AS reply_count,
-                   (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id AND r.author_role = 'ADMIN'
-                      AND r.id > COALESCE(f.author_last_read_id, 0)) AS unread_count
-            FROM site_feedback f
+    /** 作者行投影列：总回复数、未读管理员回复数（按回复 id 与读位置比较）。 */
+    private static final String AUTHOR_COLUMNS = """
+            f.id, f.reason_codes, f.feedback_text, f.page_view, f.created_at, f.status,
+            (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id) AS reply_count,
+            (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id AND r.author_role = 'ADMIN'
+               AND r.id > COALESCE(f.author_last_read_id, 0)) AS unread_count
             """;
+    /** 回复列表在同一语句内聚合：详情的状态/计数与 replies 必须来自同一快照，不拆成第二条 SQL。 */
+    private static final String REPLIES_AGG = """
+            COALESCE((SELECT json_agg(json_build_object(
+                    'id', r.id::text, 'authorRole', r.author_role, 'authorDisplay', r.author_display,
+                    'body', r.body, 'createdAt', r.created_at) ORDER BY r.id)
+                FROM site_feedback_reply r WHERE r.feedback_id = f.id), '[]'::json) AS replies
+            """;
+    private static final String ADMIN_ROW = "SELECT " + ADMIN_COLUMNS + " FROM site_feedback f\n";
+    private static final String AUTHOR_ROW = "SELECT " + AUTHOR_COLUMNS + " FROM site_feedback f\n";
+    private static final String ADMIN_DETAIL = "SELECT " + ADMIN_COLUMNS + ",\n" + REPLIES_AGG + " FROM site_feedback f\n";
+    private static final String AUTHOR_DETAIL = "SELECT " + AUTHOR_COLUMNS + ",\n" + REPLIES_AGG + " FROM site_feedback f\n";
     private final JdbcTemplate jdbc;
 
     public SiteFeedbackRepository(final JdbcTemplate jdbc) { this.jdbc = jdbc; }
@@ -83,21 +92,22 @@ public class SiteFeedbackRepository {
     }
 
     public Optional<SiteFeedbackRecord> find(final long id) {
-        return jdbc.query(ADMIN_ROW + " WHERE f.id = ?", (rs, row) -> new SiteFeedbackRecord(
+        return jdbc.query(ADMIN_DETAIL + " WHERE f.id = ?", (rs, row) -> new SiteFeedbackRecord(
                 Long.toString(rs.getLong("id")), reasons(rs), rs.getString("feedback_text"),
                 rs.getString("page_view"), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 SiteFeedbackStatus.valueOf(rs.getString("status")), rs.getBoolean("has_author"),
                 rs.getString("author_username"), rs.getString("author_display_name"),
-                rs.getInt("reply_count"), rs.getInt("unread_author_replies"), replies(id)),
+                rs.getInt("reply_count"), rs.getInt("unread_author_replies"), replies(rs.getString("replies"))),
                 id).stream().findFirst();
     }
 
     public Optional<MySiteFeedbackThread> findOwnedThread(final long id, final String keycloakUserId) {
-        return jdbc.query(AUTHOR_ROW + " WHERE f.id = ? AND f.author_keycloak_user_id = ?",
+        return jdbc.query(AUTHOR_DETAIL + " WHERE f.id = ? AND f.author_keycloak_user_id = ?",
                 (rs, row) -> new MySiteFeedbackThread(Long.toString(rs.getLong("id")), reasons(rs),
                         rs.getString("feedback_text"), rs.getString("page_view"),
                         rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                        SiteFeedbackStatus.valueOf(rs.getString("status")), replies(id), rs.getInt("unread_count")),
+                        SiteFeedbackStatus.valueOf(rs.getString("status")), replies(rs.getString("replies")),
+                        rs.getInt("unread_count")),
                 id, keycloakUserId).stream().findFirst();
     }
 
@@ -192,13 +202,17 @@ public class SiteFeedbackRepository {
         return jdbc.update("DELETE FROM site_feedback WHERE id = ?", id) != 0;
     }
 
-    private List<SiteFeedbackReply> replies(final long feedbackId) {
-        return jdbc.query("SELECT id, author_role, author_display, body, created_at FROM site_feedback_reply"
-                        + " WHERE feedback_id = ? ORDER BY id",
-                (rs, row) -> new SiteFeedbackReply(Long.toString(rs.getLong("id")),
-                        SiteFeedbackReplyAuthorRole.valueOf(rs.getString("author_role")), rs.getString("author_display"),
-                        rs.getString("body"), rs.getObject("created_at", OffsetDateTime.class).toInstant()),
-                feedbackId);
+    /** 解析同语句聚合出的 replies JSON（createdAt 由 Postgres 以 ISO-8601 偏移格式输出）。 */
+    private static List<SiteFeedbackReply> replies(final String json) {
+        final var node = JSON.readTree(json);
+        final var result = new ArrayList<SiteFeedbackReply>();
+        node.forEach(item -> result.add(new SiteFeedbackReply(
+                item.get("id").asString(),
+                SiteFeedbackReplyAuthorRole.valueOf(item.get("authorRole").asString()),
+                item.get("authorDisplay").isNull() ? null : item.get("authorDisplay").asString(),
+                item.get("body").asString(),
+                OffsetDateTime.parse(item.get("createdAt").asString()).toInstant())));
+        return List.copyOf(result);
     }
 
     private static List<SiteFeedbackReason> reasons(final ResultSet rs) throws SQLException {

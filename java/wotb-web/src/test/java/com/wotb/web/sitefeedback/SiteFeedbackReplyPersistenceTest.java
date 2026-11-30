@@ -42,9 +42,10 @@ class SiteFeedbackReplyPersistenceTest {
     private static final SiteFeedbackAuthor ADMIN = new SiteFeedbackAuthor("kc-admin", "admin", null);
     private SiteFeedbackService service;
     private JdbcTemplate jdbc;
+    private DriverManagerDataSource ds;
 
     @BeforeEach void setup() throws Exception {
-        final var ds = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        ds = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         jdbc = new JdbcTemplate(ds);
         jdbc.execute("DROP TABLE IF EXISTS site_feedback_reply");
         jdbc.execute("DROP TABLE IF EXISTS site_feedback");
@@ -154,6 +155,37 @@ class SiteFeedbackReplyPersistenceTest {
         // 指向对方角色（作者回复）→ 正常推进并清空管理员未读
         service.markAdminRead(id, stream("{\"lastReplyId\":\"" + authorReply.id() + "\"}"));
         assertEquals(0, service.get(id).unreadAuthorReplies());
+    }
+
+    @Test void threadDetailNeverMixesRepliesWithStaleStateUnderConcurrentCommit() throws Exception {
+        final String id = createAsAlice();
+        try (final var writer = ds.getConnection()) {
+            writer.setAutoCommit(false);
+            try (final var statement = writer.createStatement()) {
+                statement.executeUpdate("INSERT INTO site_feedback_reply"
+                        + " (feedback_id, author_role, author_keycloak_user_id, body)"
+                        + " VALUES (" + id + ", 'ADMIN', 'kc-admin', 'racy')");
+                statement.executeUpdate("UPDATE site_feedback SET status = 'REPLIED' WHERE id = " + id);
+            }
+            // 回复事务未提交：详情（状态/计数/replies 取自同一语句快照）整体停在回复前
+            final var authorBefore = service.myThread(ALICE.keycloakUserId(), id);
+            assertEquals(0, authorBefore.replies().size());
+            assertEquals(0, authorBefore.unreadCount());
+            assertEquals(SiteFeedbackStatus.PENDING, authorBefore.status());
+            final var adminBefore = service.get(id);
+            assertEquals(0, adminBefore.replyCount());
+            assertEquals(0, adminBefore.replies().size());
+            writer.commit();
+        }
+        // 提交后：整体是回复后状态，reply_count 与 replies 数组长度一致，绝不出现混合快照
+        final var authorAfter = service.myThread(ALICE.keycloakUserId(), id);
+        assertEquals(1, authorAfter.replies().size());
+        assertEquals(1, authorAfter.unreadCount());
+        assertEquals(SiteFeedbackStatus.REPLIED, authorAfter.status());
+        final var adminAfter = service.get(id);
+        assertEquals(1, adminAfter.replyCount());
+        assertEquals(1, adminAfter.replies().size());
+        assertEquals(SiteFeedbackStatus.REPLIED, adminAfter.status());
     }
 
     @Test void legacyAnonymousRowRejectsAdminReplyAndShowsNoAuthor() {
