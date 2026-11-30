@@ -10,6 +10,7 @@ import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { apiErrorLabel } from '../utils/display.js'
 import { normalizeApiError } from '../utils/http.js'
+import { createRevisionGuard } from '../shared/revisionGuard.js'
 import AdminDangerZone from './AdminDangerZone.vue'
 import AdminDetailDrawer from './AdminDetailDrawer.vue'
 import AdminFilterBar from './AdminFilterBar.vue'
@@ -41,33 +42,18 @@ let hasLoadedOnce = false
 let blockedInitialLoad = false
 let unmounted = false
 let generation = 0
-let detailGeneration = 0
-let statusEpoch = 0
-const confirmedStatuses = new Map<string, { status: SiteFeedbackStatus; epoch: number }>()
-const detailVersions = new Map<string, number>()
+/** 行与详情各一条修订守卫：同一反馈的所有回读/写入共享同一套失效机制。 */
+const rowRevisions = createRevisionGuard()
+const detailRevisions = createRevisionGuard()
 
 function isDefiniteStatusRejection(cause: unknown): boolean {
   const status = normalizeApiError(cause).status
   return status !== null && status >= 400 && status < 500
 }
 
-function invalidateDetailRequests(id: string): void {
-  detailVersions.set(id, (detailVersions.get(id) ?? 0) + 1)
-}
-
-function applyConfirmedStatuses(list: FeedbackItem[], startedEpoch: number): FeedbackItem[] {
-  return list.map(item => {
-    const confirmed = confirmedStatuses.get(item.id)
-    if (!confirmed) return item
-    if (confirmed.epoch <= startedEpoch) { confirmedStatuses.delete(item.id); return item }
-    return { ...item, status: confirmed.status }
-  })
-}
-
 async function load(): Promise<void> {
   const current = ++generation
-  const statusEpochAtStart = statusEpoch
-  const rowSequenceAtStart = rowWriteSequence
+  const rowSequenceAtStart = rowRevisions.sequence()
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) {
     if (!hasLoadedOnce) blockedInitialLoad = true
     loading.value = false
@@ -83,13 +69,12 @@ async function load(): Promise<void> {
       await load()
       return
     }
-    const incoming = applyConfirmedStatuses(result.items, statusEpochAtStart)
     const previous = items.value
     // 拉列表期间已有行级结果落地（打开详情/回复/后台回查）：保留行级新数据，旧列表不得覆盖，
     // 随后对受影响行重新对账（服务端最新状态）
     const preserved: string[] = []
-    items.value = incoming.map(item => {
-      if ((rowWrites.get(item.id) ?? 0) > rowSequenceAtStart) {
+    items.value = result.items.map(item => {
+      if (rowRevisions.advancedSince(item.id, rowSequenceAtStart)) {
         const local = previous.find(entry => entry.id === item.id)
         if (local) { preserved.push(item.id); return local }
       }
@@ -97,7 +82,7 @@ async function load(): Promise<void> {
     })
     totalPages.value = result.totalPages; totalItems.value = result.totalItems
     // 列表整体刷新视为每行的最新代次：刷新前发起、刷新后返回的详情/后台回查不得覆盖新行数据
-    for (const item of items.value) claimRowWrite(item.id)
+    for (const item of items.value) rowRevisions.claim(item.id)
     for (const id of preserved) void reconcileRow(id)
     loaded.value = true; hasLoadedOnce = true
   } catch (cause) { if (current === generation) error.value = apiErrorLabel(t, te, cause) }
@@ -129,9 +114,9 @@ function authorLabel(item: { hasAuthor: boolean; authorDisplayName: string | nul
 }
 
 function applyStatus(id: string, status: SiteFeedbackStatus): void {
-  statusEpoch++
-  invalidateDetailRequests(id)
-  confirmedStatuses.set(id, { status, epoch: statusEpoch })
+  // 写入成功：认领该条目的行/详情修订，作废所有在途旧回读
+  rowRevisions.claim(id)
+  detailRevisions.claim(id)
   const target = items.value.find(entry => entry.id === id)
   if (target) target.status = status
   if (selected.value && selected.value.id === id) selected.value = { ...selected.value, status }
@@ -217,25 +202,14 @@ function applyDetailToRow(detail: FeedbackDetail): void {
   target.unreadAuthorReplies = detail.unreadAuthorReplies
 }
 
-/** 行回填的顺序守卫：全局单调序号，记录每个反馈最近一次行级回读的发起顺序。 */
-const rowWrites = new Map<string, number>()
-let rowWriteSequence = 0
-function claimRowWrite(id: FeedbackItem['id']): number {
-  const version = ++rowWriteSequence
-  rowWrites.set(id, version)
-  return version
-}
-
-/** 后台回填列表行：不占用 detailGeneration、不回填抽屉，避免作废其他条目的前台加载。 */
+/** 后台回填列表行：不占用详情修订、不回填抽屉，避免作废其他条目的前台加载。 */
 async function reconcileRow(id: FeedbackItem['id']): Promise<void> {
   if (unmounted) return
-  const rowVersion = claimRowWrite(id)
-  const detailVersion = detailVersions.get(id) ?? 0
+  const token = rowRevisions.claim(id)
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
   try {
     const result = await getSiteFeedback(id)
-    // 两侧统一默认 0：未初始化过的条目也必须能正常回填
-    if (rowWrites.get(id) !== rowVersion || (detailVersions.get(id) ?? 0) !== detailVersion) return
+    if (!rowRevisions.holds(id, token)) return
     applyDetailToRow(result)
   } catch { /* best-effort：失败保留旧行数据 */ }
 }
@@ -243,27 +217,23 @@ async function reconcileRow(id: FeedbackItem['id']): Promise<void> {
 /** 加载详情；返回最终展示的 detail，失败或被更新的请求取代时返回 null。 */
 async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } = {}): Promise<FeedbackDetail | null> {
   if (unmounted) return null
-  const current = ++detailGeneration
-  const detailVersion = detailVersions.get(id) ?? 0
-  const rowVersion = claimRowWrite(id)
+  const rowToken = rowRevisions.claim(id)
+  const detailToken = detailRevisions.claim(id)
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return null
   error.value = ''
   try {
     const result = await getSiteFeedback(id)
-    if (current !== detailGeneration || detailVersion !== (detailVersions.get(id) ?? 0)) return null
-    // 服务端响应即权威；PATCH 之后的正确性由"写成功后发起权威读"+ 本代次守卫保证，
-    // 不用客户端发起时的 statusEpoch 去覆盖更新鲜的快照
-    const resolved = result
-    // 行回填独立于抽屉代次：只接受按该条目最近一次发起的回读结果
-    if (rowWrites.get(resolved.id) === rowVersion) applyDetailToRow(resolved)
+    // 详情/行各自只接受未被更新请求或写入取代的结果
+    if (!detailRevisions.holds(id, detailToken)) return null
+    if (rowRevisions.holds(id, rowToken)) applyDetailToRow(result)
     // 详情对象只回填当前打开的抽屉；关闭期间的刷新只同步列表行
-    if (selected.value?.id === resolved.id) detail.value = resolved
-    return resolved
+    if (selected.value?.id === result.id) detail.value = result
+    return result
   } catch (cause) {
-    if (!options.silent && current === detailGeneration && detailVersion === (detailVersions.get(id) ?? 0)) error.value = apiErrorLabel(t, te, cause)
+    if (!options.silent && detailRevisions.holds(id, detailToken)) error.value = apiErrorLabel(t, te, cause)
     return null
   } finally {
-    if (pendingDetailId.value === id && current === detailGeneration) pendingDetailId.value = null
+    if (pendingDetailId.value === id && detailRevisions.holds(id, detailToken)) pendingDetailId.value = null
   }
 }
 
@@ -306,7 +276,11 @@ async function openDetail(item: FeedbackItem, event?: Event) {
   if (loaded && selected.value?.id === item.id) void markRowRead(loaded)
 }
 function onRowClick(item: FeedbackItem, event: Event) { if (!isRowControlClick(event)) void openDetail(item, event) }
-function closeDetail() { if (deleting.value) return; detailGeneration++; selected.value = null; detail.value = null; pendingDetailId.value = null }
+function closeDetail() {
+  if (deleting.value) return
+  if (selected.value) detailRevisions.claim(selected.value.id)
+  selected.value = null; detail.value = null; pendingDetailId.value = null
+}
 async function remove() {
   const target = selected.value
   if (deleting.value || !target || !requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
@@ -324,7 +298,7 @@ onMounted(load)
 watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
   if (available && blockedInitialLoad && !hasLoadedOnce && !loading.value) void load()
 })
-onBeforeUnmount(() => { unmounted = true; generation++; detailGeneration++; pendingDetailId.value = null })
+onBeforeUnmount(() => { unmounted = true; generation++; pendingDetailId.value = null })
 </script>
 
 <template>
