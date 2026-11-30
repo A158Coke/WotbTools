@@ -63,6 +63,9 @@ function resetAll(): void {
   threadGeneration += 1
   threadLoading.value = false
   threadError.value = ''
+  // 旧账号的在途回复可能永不返回；发送态属于线程实例，换账号必须释放，
+  // 否则新账号的回复输入框会一直保持 disabled
+  sending.value = false
   reset()
 }
 
@@ -82,31 +85,55 @@ async function load(reset: boolean): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const result = await listMyFeedback(target)
-    if (current !== generation) return
     if (reset) {
-      const previous = items.value
-      const preserved: MySiteFeedbackItem['id'][] = []
-      // 拉列表期间线程响应已更新的行：保留行级新值，旧列表不得覆盖
-      items.value = result.items.map(item => {
-        if (rowRevisions.advancedSince(item.id, rowSequenceAtStart)) {
-          const local = previous.find(entry => entry.id === item.id)
-          if (local) { preserved.push(item.id); return local }
-        }
-        return item
-      })
-      for (const item of result.items) rowRevisions.claim(item.id)
-      // 保留行不采信任何一方：列表查询可能已观察到比线程响应更新的服务端快照，
-      // 用权威线程回读重新校准（对齐管理员列表保留后的行对账）。
-      for (const id of preserved) void reconcileThreadRow(id)
-    } else {
-      items.value = [...items.value, ...result.items]
-      for (const item of result.items) rowRevisions.claim(item.id)
+      const result = await listMyFeedback(0)
+      if (current !== generation) return
+      applyListSnapshot(result.items, rowSequenceAtStart)
+      page.value = result.page
+      totalPages.value = result.totalPages
+      return
     }
-    page.value = result.page
-    totalPages.value = result.totalPages
+    // 继续翻页不 append：OFFSET 分页在插入/删除后会移动页边界，直接拼接会重复旧边界行
+    // 或永久漏行（同页提交新反馈后点「加载更多」即可触发）。从第 0 页重建到目标页并
+    // 按 id 去重，本轮不信任上一次的页边界。
+    const collected: MySiteFeedbackItem[] = []
+    const seen = new Set<string>()
+    let lastPage = 0
+    let lastTotalPages = 0
+    for (let index = 0; index <= target; index += 1) {
+      const result = await listMyFeedback(index)
+      if (current !== generation) return
+      for (const item of result.items) {
+        if (seen.has(item.id)) continue
+        seen.add(item.id)
+        collected.push(item)
+      }
+      lastPage = result.page
+      lastTotalPages = result.totalPages
+      if (index + 1 >= result.totalPages) break
+    }
+    applyListSnapshot(collected, rowSequenceAtStart)
+    page.value = lastPage
+    totalPages.value = lastTotalPages
   } catch (cause) { if (current === generation) error.value = apiErrorLabel(t, te, cause) }
   finally { if (current === generation) loading.value = false }
+}
+
+/** 用一份服务端列表快照替换列表；期间线程响应已更新的行保留本地值并重新对账。 */
+function applyListSnapshot(snapshot: MySiteFeedbackItem[], rowSequenceAtStart: number): void {
+  const previous = items.value
+  const preserved: MySiteFeedbackItem['id'][] = []
+  items.value = snapshot.map(item => {
+    if (rowRevisions.advancedSince(item.id, rowSequenceAtStart)) {
+      const local = previous.find(entry => entry.id === item.id)
+      if (local) { preserved.push(item.id); return local }
+    }
+    return item
+  })
+  for (const item of snapshot) rowRevisions.claim(item.id)
+  // 保留行不采信任何一方：列表查询可能已观察到比线程响应更新的快照，
+  // 用权威线程回读重新校准（对齐管理员列表保留后的行对账）。
+  for (const id of preserved) void reconcileThreadRow(id)
 }
 
 /** 列表返回后对账：被保留下来的行以权威线程重新校准（列表快照可能更新，也可能更旧）。 */

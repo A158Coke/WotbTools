@@ -1,6 +1,7 @@
 import { computed, readonly, ref, watch } from 'vue'
 import { getMyUnreadCount } from '../api/site-feedback.js'
 import { Feature } from '../app/featureCapabilities.js'
+import { ConnectivityState } from '../platform/connectivity.js'
 import { useFeatureGate } from './useFeatureGate.js'
 import { useAuth } from './useAuth.js'
 import { useConnectivity } from './useConnectivity.js'
@@ -60,7 +61,7 @@ function start(): void {
     // 初次 settle：挂载时 connectivity 可能仍未 settle（pending → 清零返回），settle 后必须立即补拉，
     // 不能等 60s 轮询。只跟随 settled 边沿，不跟随每次 connectivity 变化——否则重连会立即发业务
     // 请求，触发 offline/reconnect 浏览器门禁（矩阵期间禁止业务 HTTP）。
-    const { settled } = useConnectivity()
+    const { settled, connectivity } = useConnectivity()
     const stop = watch(
       [authenticated, subject, settled],
       ([value]) => {
@@ -70,7 +71,15 @@ function start(): void {
         if (value && timer !== null) void poll()
       },
     )
-    stopAuthWatch = () => { stop() }
+    // 断网即本地失效：在途请求可能永不返回，不能等下一次 60s tick 才走 unavailable 分支释放槽。
+    // 只做本地失效，不在连接变化时发请求——offline/reconnect 浏览器门禁禁止矩阵期间业务 HTTP。
+    const stopOffline = watch(connectivity, value => {
+      if (value !== ConnectivityState.OFFLINE) return
+      generation += 1
+      inFlight = null
+      rerunPending = false
+    })
+    stopAuthWatch = () => { stop(); stopOffline() }
   }
 }
 

@@ -414,3 +414,42 @@ it('关闭并重开同一线程后，旧发送实例的刷新不接管新对话'
   expect(api.getMyFeedbackThread).toHaveBeenCalledTimes(3)
   expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('reopened')
 })
+
+it('账号切换释放在途回复的发送态，新账号输入框可用', async () => {
+  let resolvePost
+  api.createMyFeedbackReply.mockImplementationOnce(() => new Promise(resolve => { resolvePost = resolve }))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('hello')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').attributes('disabled')).toBeDefined()
+  // A 的 POST 仍挂起时切到 B：发送态必须随账号重置
+  tokenParsed.value = { sub: 'user-b' }
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').attributes('disabled')).toBeUndefined()
+  resolvePost({ id: '99', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'hello', createdAt: '2026-01-06T00:00:00Z' })
+  await flushPromises()
+})
+
+it('加载更多从第 0 页重建，插入后不重复旧边界行、不漏行', async () => {
+  const mk = (id) => ({ ...row, id, feedbackText: `feedback-${id}` })
+  const a3 = mk('3')
+  const a2 = mk('2')
+  api.listMyFeedback
+    .mockResolvedValueOnce({ items: [a3, a2], page: 0, size: 2, totalItems: 3, totalPages: 2 })
+    // 期间插入 id=4：第 0 页变为 [4,3]，第 1 页变为 [2,1]
+    .mockResolvedValueOnce({ items: [mk('4'), a3], page: 0, size: 2, totalItems: 4, totalPages: 2 })
+    .mockResolvedValueOnce({ items: [a2, mk('1')], page: 1, size: 2, totalItems: 4, totalPages: 2 })
+  const wrapper = mountSection()
+  await flushPromises()
+  expect(wrapper.findAll('[data-testid^="my-feedback-row-"]').length).toBe(2)
+  await wrapper.get('[data-testid="my-feedback-more"]').trigger('click')
+  await flushPromises()
+  const ids = wrapper.findAll('[data-testid^="my-feedback-row-"]').map(node => node.attributes('data-testid'))
+  expect(ids).toEqual(['my-feedback-row-4', 'my-feedback-row-3', 'my-feedback-row-2', 'my-feedback-row-1'])
+})
