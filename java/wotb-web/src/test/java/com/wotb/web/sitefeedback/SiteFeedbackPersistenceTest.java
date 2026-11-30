@@ -45,6 +45,8 @@ class SiteFeedbackPersistenceTest {
     @BeforeEach void setup() throws Exception {
         final var ds = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         jdbc = new JdbcTemplate(ds);
+        // V51 的 site_feedback_reply.feedback_id 外键依赖 site_feedback，先删子表
+        jdbc.execute("DROP TABLE IF EXISTS site_feedback_reply");
         jdbc.execute("DROP TABLE IF EXISTS site_feedback");
         jdbc.execute("DROP TABLE IF EXISTS ai_review_feedback");
         try (final var connection = ds.getConnection()) {

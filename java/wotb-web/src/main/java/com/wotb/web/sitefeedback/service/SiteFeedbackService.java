@@ -70,8 +70,9 @@ public class SiteFeedbackService {
             final String displayName, final String rawId, final InputStream input) {
         final long id = id(rawId);
         final String body = replyBody(parseBody(input));
-        if (repository.findOwnedThread(id, keycloakUserId).isEmpty()) { throw notFound(); }
         try {
+            // FOR UPDATE：与同一反馈的其他回复/状态更新串行，保证回复 id 顺序即事务提交顺序。
+            if (!repository.lockOwnedFeedback(id, keycloakUserId)) { throw notFound(); }
             final var reply = repository.insertReply(id, SiteFeedbackReplyAuthorRole.AUTHOR,
                     keycloakUserId, display(username, displayName), body);
             repository.updateStatus(id, SiteFeedbackStatus.PENDING);
@@ -86,12 +87,9 @@ public class SiteFeedbackService {
     public SiteFeedbackReply replyAsAdmin(final String keycloakUserId, final String rawId, final InputStream input) {
         final long id = id(rawId);
         final String body = replyBody(parseBody(input));
-        final SiteFeedbackRecord record;
-        try { record = repository.find(id).orElseThrow(() -> notFound()); }
-        catch (final ApiException ex) { throw ex; }
-        catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
-        if (!record.hasAuthor()) { throw invalid(); }
         try {
+            final boolean hasAuthor = repository.lockFeedbackForAdmin(id).orElseThrow(SiteFeedbackService::notFound);
+            if (!hasAuthor) { throw invalid(); }
             final var reply = repository.insertReply(id, SiteFeedbackReplyAuthorRole.ADMIN, keycloakUserId, null, body);
             repository.updateStatus(id, SiteFeedbackStatus.REPLIED);
             repository.stampAdminReadOnReply(id);

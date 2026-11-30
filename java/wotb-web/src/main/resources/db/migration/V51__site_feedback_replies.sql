@@ -2,8 +2,8 @@ ALTER TABLE site_feedback
     ADD COLUMN author_keycloak_user_id VARCHAR(64),
     ADD COLUMN author_username VARCHAR(128),
     ADD COLUMN author_display_name VARCHAR(64),
-    ADD COLUMN author_last_read_at TIMESTAMPTZ,
-    ADD COLUMN admin_last_read_at TIMESTAMPTZ;
+    ADD COLUMN author_last_read_id BIGINT,
+    ADD COLUMN admin_last_read_id BIGINT;
 
 CREATE INDEX site_feedback_author_idx ON site_feedback (author_keycloak_user_id, created_at DESC);
 

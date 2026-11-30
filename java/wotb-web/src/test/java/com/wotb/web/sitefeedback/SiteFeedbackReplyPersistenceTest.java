@@ -101,10 +101,7 @@ class SiteFeedbackReplyPersistenceTest {
         final String id = createAsAlice();
         final var first = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"first\"}"));
         final var second = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"second\"}"));
-        // 同事务的 CURRENT_TIMESTAMP 相同，错开两条回复的时间使读位置语义可区分
-        jdbc.update("UPDATE site_feedback_reply SET created_at = created_at + interval '1 second' WHERE id = ?",
-                Long.parseLong(second.id()));
-        // 作者只读到第一条：第二条保持未读
+        // 作者只读到第一条：第二条保持未读（读位置按回复 id，不依赖事务时间戳）
         service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + first.id() + "\"}"));
         assertEquals(1, service.myUnreadCount(ALICE.keycloakUserId()).count());
         assertEquals(1, service.myThread(ALICE.keycloakUserId(), id).unreadCount());
@@ -114,9 +111,7 @@ class SiteFeedbackReplyPersistenceTest {
         service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + first.id() + "\"}"));
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
         // 已有旧读位置时直接回复：兜底把位置推进到线程内最后一条管理员回复，不留下虚假未读
-        final var third = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"third\"}"));
-        jdbc.update("UPDATE site_feedback_reply SET created_at = created_at + interval '2 seconds' WHERE id = ?",
-                Long.parseLong(third.id()));
+        service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"third\"}"));
         service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
                 id, stream("{\"body\":\"acknowledged\"}"));
         assertEquals(0, service.myUnreadCount(ALICE.keycloakUserId()).count());
@@ -141,6 +136,24 @@ class SiteFeedbackReplyPersistenceTest {
                     () -> service.markMineRead(ALICE.keycloakUserId(), id, stream(body)), body);
         }
         assertThrows(ApiException.class, () -> service.markMineRead(ALICE.keycloakUserId(), id, stream("")));
+    }
+
+    @Test void readMarkersOnlyAcceptOpponentRoleReplies() {
+        final String id = createAsAlice();
+        final var adminReply = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"seen?\"}"));
+        final var authorReply = service.replyAsAuthor(ALICE.keycloakUserId(), ALICE.username(), ALICE.displayName(),
+                id, stream("{\"body\":\"echo\"}"));
+        // 作者侧读位置指向自己的回复 → 404，管理员未读仍为 1 条
+        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, apiError(
+                () -> service.markMineRead(ALICE.keycloakUserId(), id, stream("{\"lastReplyId\":\"" + authorReply.id() + "\"}"))));
+        assertEquals(1, service.get(id).unreadAuthorReplies());
+        // 管理员侧读位置指向管理员自己的回复 → 404，未读不被清空
+        assertEquals(ApiErrorCode.RESOURCE_NOT_FOUND, apiError(
+                () -> service.markAdminRead(id, stream("{\"lastReplyId\":\"" + adminReply.id() + "\"}"))));
+        assertEquals(1, service.get(id).unreadAuthorReplies());
+        // 指向对方角色（作者回复）→ 正常推进并清空管理员未读
+        service.markAdminRead(id, stream("{\"lastReplyId\":\"" + authorReply.id() + "\"}"));
+        assertEquals(0, service.get(id).unreadAuthorReplies());
     }
 
     @Test void legacyAnonymousRowRejectsAdminReplyAndShowsNoAuthor() {

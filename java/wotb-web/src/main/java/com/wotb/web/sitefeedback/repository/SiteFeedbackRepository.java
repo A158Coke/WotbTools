@@ -26,22 +26,22 @@ import java.util.Optional;
 @Repository
 public class SiteFeedbackRepository {
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    /** 管理员行投影：身份快照、总回复数、相对 admin_last_read_at 的未读作者回复数。 */
+    /** 管理员行投影：身份快照、总回复数、未读作者回复数（回复 id 单调对应插入顺序，与读位置比较）。 */
     private static final String ADMIN_ROW = """
             SELECT f.id, f.reason_codes, f.feedback_text, f.page_view, f.created_at, f.status,
                    (f.author_keycloak_user_id IS NOT NULL) AS has_author,
                    f.author_username, f.author_display_name,
                    (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id) AS reply_count,
                    (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id AND r.author_role = 'AUTHOR'
-                      AND (f.admin_last_read_at IS NULL OR r.created_at > f.admin_last_read_at)) AS unread_author_replies
+                      AND r.id > COALESCE(f.admin_last_read_id, 0)) AS unread_author_replies
             FROM site_feedback f
             """;
-    /** 作者行投影：总回复数、相对 author_last_read_at 的未读管理员回复数。 */
+    /** 作者行投影：总回复数、未读管理员回复数（按回复 id 与读位置比较）。 */
     private static final String AUTHOR_ROW = """
             SELECT f.id, f.reason_codes, f.feedback_text, f.page_view, f.created_at, f.status,
                    (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id) AS reply_count,
                    (SELECT count(*) FROM site_feedback_reply r WHERE r.feedback_id = f.id AND r.author_role = 'ADMIN'
-                      AND (f.author_last_read_at IS NULL OR r.created_at > f.author_last_read_at)) AS unread_count
+                      AND r.id > COALESCE(f.author_last_read_id, 0)) AS unread_count
             FROM site_feedback f
             """;
     private final JdbcTemplate jdbc;
@@ -119,7 +119,7 @@ public class SiteFeedbackRepository {
         final Long count = jdbc.queryForObject("""
                 SELECT count(*) FROM site_feedback_reply r JOIN site_feedback f ON f.id = r.feedback_id
                 WHERE f.author_keycloak_user_id = ? AND r.author_role = 'ADMIN'
-                  AND (f.author_last_read_at IS NULL OR r.created_at > f.author_last_read_at)
+                  AND r.id > COALESCE(f.author_last_read_id, 0)
                 """, Long.class, keycloakUserId);
         return count == null ? 0 : count;
     }
@@ -134,28 +134,30 @@ public class SiteFeedbackRepository {
                 feedbackId, authorRole.name(), keycloakUserId, authorDisplay, body);
     }
 
-    /** 读位置单调推进到指定回复的 created_at；reply 必须属于寻址的反馈（作者侧还要求属于本人），否则 0 行。 */
+    /** 读位置单调推进到指定管理员回复的 id；reply 必须属于该反馈、是对方角色，作者侧还要求属于本人，否则 0 行。 */
     public boolean markAuthorRead(final String keycloakUserId, final long feedbackId, final long lastReplyId) {
         return jdbc.update("""
-                UPDATE site_feedback f SET author_last_read_at = GREATEST(COALESCE(f.author_last_read_at, '-infinity'::timestamptz), r.created_at)
+                UPDATE site_feedback f SET author_last_read_id = GREATEST(COALESCE(f.author_last_read_id, 0), r.id)
                 FROM site_feedback_reply r
                 WHERE r.id = ? AND r.feedback_id = f.id AND f.id = ? AND f.author_keycloak_user_id = ?
+                  AND r.author_role = 'ADMIN'
                 """, lastReplyId, feedbackId, keycloakUserId) != 0;
     }
 
     public boolean markAdminRead(final long feedbackId, final long lastReplyId) {
         return jdbc.update("""
-                UPDATE site_feedback f SET admin_last_read_at = GREATEST(COALESCE(f.admin_last_read_at, '-infinity'::timestamptz), r.created_at)
+                UPDATE site_feedback f SET admin_last_read_id = GREATEST(COALESCE(f.admin_last_read_id, 0), r.id)
                 FROM site_feedback_reply r
                 WHERE r.id = ? AND r.feedback_id = f.id AND f.id = ?
+                  AND r.author_role = 'AUTHOR'
                 """, lastReplyId, feedbackId) != 0;
     }
 
-    /** 发回复时的兜底：把读位置单调推到线程内最后一条对方回复（若尚无对方回复则保持不变）。 */
+    /** 发回复时的兜底：把读位置单调推到线程内最后一条对方回复 id（若尚无对方回复则保持不变）。 */
     public boolean stampAuthorReadOnReply(final long feedbackId, final String keycloakUserId) {
         return jdbc.update("""
-                UPDATE site_feedback f SET author_last_read_at = GREATEST(COALESCE(f.author_last_read_at, '-infinity'::timestamptz), positions.last_opponent)
-                FROM (SELECT max(created_at) AS last_opponent FROM site_feedback_reply
+                UPDATE site_feedback f SET author_last_read_id = GREATEST(COALESCE(f.author_last_read_id, 0), positions.last_opponent)
+                FROM (SELECT max(id) AS last_opponent FROM site_feedback_reply
                       WHERE feedback_id = ? AND author_role = 'ADMIN') positions
                 WHERE f.id = ? AND f.author_keycloak_user_id = ? AND positions.last_opponent IS NOT NULL
                 """, feedbackId, feedbackId, keycloakUserId) != 0;
@@ -163,11 +165,23 @@ public class SiteFeedbackRepository {
 
     public boolean stampAdminReadOnReply(final long feedbackId) {
         return jdbc.update("""
-                UPDATE site_feedback f SET admin_last_read_at = GREATEST(COALESCE(f.admin_last_read_at, '-infinity'::timestamptz), positions.last_opponent)
-                FROM (SELECT max(created_at) AS last_opponent FROM site_feedback_reply
+                UPDATE site_feedback f SET admin_last_read_id = GREATEST(COALESCE(f.admin_last_read_id, 0), positions.last_opponent)
+                FROM (SELECT max(id) AS last_opponent FROM site_feedback_reply
                       WHERE feedback_id = ? AND author_role = 'AUTHOR') positions
                 WHERE f.id = ? AND positions.last_opponent IS NOT NULL
                 """, feedbackId, feedbackId) != 0;
+    }
+
+    /** 回复事务串行化：锁住自己的反馈行，使同一反馈的回复插入与状态更新按加锁顺序进行。 */
+    public boolean lockOwnedFeedback(final long feedbackId, final String keycloakUserId) {
+        return !jdbc.query("SELECT id FROM site_feedback WHERE id = ? AND author_keycloak_user_id = ? FOR UPDATE",
+                (rs, row) -> rs.getLong("id"), feedbackId, keycloakUserId).isEmpty();
+    }
+
+    /** 锁住反馈行供管理员回复；Optional.empty=反馈不存在，值=false 表示历史匿名行（不可回复）。 */
+    public Optional<Boolean> lockFeedbackForAdmin(final long feedbackId) {
+        return jdbc.query("SELECT (author_keycloak_user_id IS NOT NULL) AS has_author FROM site_feedback WHERE id = ? FOR UPDATE",
+                (rs, row) -> rs.getBoolean("has_author"), feedbackId).stream().findFirst();
     }
 
     public boolean updateStatus(final long id, final SiteFeedbackStatus status) {

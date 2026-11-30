@@ -117,16 +117,19 @@ async function sendReply(): Promise<void> {
   sendError.value = ''
   const text = replyText.value.trim()
   try {
-    const reply = await createMyFeedbackReply(id, text)
+    await createMyFeedbackReply(id, text)
+    // POST 成功即发送成功：清空输入并提示，后续刷新失败不回滚也不报发送错误。
     replyText.value = ''
     showToast({ id: 'site-feedback-reply', tone: 'success', titleKey: 'siteFeedback.thread.replySent' })
-    const value = await getMyFeedbackThread(id)
-    if (openedId.value !== id) return
-    thread.value = value
-    items.value = items.value.map(item => item.id === id
-      ? { ...item, status: 'PENDING' as SiteFeedbackStatus, replyCount: item.replyCount + 1, unreadCount: 0 }
-      : item)
-    void reply
+    try {
+      const value = await getMyFeedbackThread(id)
+      if (openedId.value !== id) return
+      thread.value = value
+      // 列表行以权威线程响应为准（status/replyCount/unreadCount），不用本地推算。
+      items.value = items.value.map(item => item.id === id
+        ? { ...item, status: value.status, replyCount: value.replies.length, unreadCount: value.unreadCount }
+        : item)
+    } catch { /* 刷新失败保留原列表行；发送本身已成功 */ }
   } catch (cause) { sendError.value = apiErrorLabel(t, te, cause) }
   finally { sending.value = false }
 }

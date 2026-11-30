@@ -89,7 +89,10 @@ it('线程没有管理员回复时不发送已读请求', async () => {
 it('发送回复后线程与列表行同步刷新', async () => {
   api.getMyFeedbackThread
     .mockResolvedValueOnce(thread)
-    .mockResolvedValueOnce({ ...thread, unreadCount: 0, replies: [...thread.replies, { id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'another', createdAt: '2026-01-04T00:00:00Z' }] })
+    .mockResolvedValueOnce({
+      ...thread, status: 'PENDING', unreadCount: 0,
+      replies: [...thread.replies, { id: '13', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'another', createdAt: '2026-01-04T00:00:00Z' }],
+    })
   const wrapper = mountSection()
   await flushPromises()
   await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
@@ -99,7 +102,28 @@ it('发送回复后线程与列表行同步刷新', async () => {
   await flushPromises()
   expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'another')
   expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('another')
-  expect(wrapper.text()).toContain('siteFeedback.status.PENDING')
+  // 列表行状态与回复数取服务端权威响应（作者回复后回到 PENDING），不用本地推算
+  expect(wrapper.get('[data-testid="my-feedback-row-7"] .my-feedback-status').text()).toBe('siteFeedback.status.PENDING')
+  expect(wrapper.get('[data-testid="my-feedback-row-7"]').text()).toContain('siteFeedback.mine.replyCount')
+})
+
+it('发送成功后刷新线程失败不误报发送错误且保留列表行', async () => {
+  api.getMyFeedbackThread
+    .mockResolvedValueOnce(thread)
+    .mockRejectedValueOnce(new TypeError('offline'))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('another')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', 'another')
+  // POST 成功即成功：输入清空、无发送错误、列表行保留原状态
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.get('[data-testid="my-feedback-row-7"]').exists()).toBe(true)
+  expect(wrapper.get('[data-testid="my-feedback-row-7"] .my-feedback-status').text()).toBe('siteFeedback.status.REPLIED')
 })
 
 it('空回复不可发送，失败时保留输入不误报成功', async () => {

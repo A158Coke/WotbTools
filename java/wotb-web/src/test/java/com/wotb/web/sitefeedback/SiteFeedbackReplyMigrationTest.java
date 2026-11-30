@@ -54,8 +54,8 @@ class SiteFeedbackReplyMigrationTest {
         assertNull(jdbc.queryForObject("SELECT author_keycloak_user_id FROM site_feedback WHERE id = 11", String.class));
         assertNull(jdbc.queryForObject("SELECT author_username FROM site_feedback WHERE id = 11", String.class));
         assertNull(jdbc.queryForObject("SELECT author_display_name FROM site_feedback WHERE id = 11", String.class));
-        assertNull(jdbc.queryForObject("SELECT author_last_read_at FROM site_feedback WHERE id = 11", java.time.OffsetDateTime.class));
-        assertNull(jdbc.queryForObject("SELECT admin_last_read_at FROM site_feedback WHERE id = 11", java.time.OffsetDateTime.class));
+        assertNull(jdbc.queryForObject("SELECT author_last_read_id FROM site_feedback WHERE id = 11", Long.class));
+        assertNull(jdbc.queryForObject("SELECT admin_last_read_id FROM site_feedback WHERE id = 11", Long.class));
 
         jdbc.update("""
                 INSERT INTO site_feedback (reason_codes, author_keycloak_user_id, author_username, author_display_name)
