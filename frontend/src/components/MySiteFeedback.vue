@@ -35,6 +35,7 @@ const openedButton = ref<HTMLElement | null>(null)
 
 let generation = 0
 let threadGeneration = 0
+let sendGeneration = 0
 let unmounted = false
 /** 行级修订：线程响应写入行后，较早发起、较晚返回的列表响应不得把它写回旧值。 */
 const rowRevisions = createRevisionGuard()
@@ -64,8 +65,9 @@ function resetAll(): void {
   threadLoading.value = false
   threadError.value = ''
   // 旧账号的在途回复可能永不返回；发送态属于线程实例，换账号必须释放，
-  // 否则新账号的回复输入框会一直保持 disabled
+  // 否则新账号的回复输入框会一直保持 disabled。同时作废旧发送的所有权。
   sending.value = false
+  sendGeneration += 1
   reset()
 }
 
@@ -81,11 +83,13 @@ const canSend = computed(() => replyText.value.trim() !== '' && !replyTooLong.va
 async function load(reset: boolean): Promise<void> {
   const current = ++generation
   const rowSequenceAtStart = rowRevisions.sequence()
-  const target = reset ? 0 : page.value + 1
+  // 列表为空时「加载更多」等同首屏重建，避免用不存在的尾 id 发游标请求
+  const rebuild = reset || items.value.length === 0
+  const target = rebuild ? 0 : page.value + 1
   loading.value = true
   error.value = ''
   try {
-    if (reset) {
+    if (rebuild) {
       const result = await listMyFeedback(0)
       if (current !== generation) return
       applyListSnapshot(result.items, rowSequenceAtStart)
@@ -93,28 +97,17 @@ async function load(reset: boolean): Promise<void> {
       totalPages.value = result.totalPages
       return
     }
-    // 继续翻页不 append：OFFSET 分页在插入/删除后会移动页边界，直接拼接会重复旧边界行
-    // 或永久漏行（同页提交新反馈后点「加载更多」即可触发）。从第 0 页重建到目标页并
-    // 按 id 去重，本轮不信任上一次的页边界。
-    const collected: MySiteFeedbackItem[] = []
-    const seen = new Set<string>()
-    let lastPage = 0
-    let lastTotalPages = 0
-    for (let index = 0; index <= target; index += 1) {
-      const result = await listMyFeedback(index)
-      if (current !== generation) return
-      for (const item of result.items) {
-        if (seen.has(item.id)) continue
-        seen.add(item.id)
-        collected.push(item)
-      }
-      lastPage = result.page
-      lastTotalPages = result.totalPages
-      if (index + 1 >= result.totalPages) break
-    }
-    applyListSnapshot(collected, rowSequenceAtStart)
-    page.value = lastPage
-    totalPages.value = lastTotalPages
+    // 继续翻页用 id 游标而不是 OFFSET：以已加载最后一条为界，新插入的更高 id 不会移动边界，
+    // 删除也不会把后续行前移，因此返回页可以安全拼接（防御性去重，正常不会命中）。
+    const lastId = items.value[items.value.length - 1]?.id
+    const result = await listMyFeedback(target, lastId)
+    if (current !== generation) return
+    const known = new Set(items.value.map(entry => entry.id))
+    const additions = result.items.filter(entry => !known.has(entry.id))
+    items.value = [...items.value, ...additions]
+    for (const entry of additions) rowRevisions.claim(entry.id)
+    page.value = result.page
+    totalPages.value = result.totalPages
   } catch (cause) { if (current === generation) error.value = apiErrorLabel(t, te, cause) }
   finally { if (current === generation) loading.value = false }
 }
@@ -209,20 +202,20 @@ function closeThread(): void {
 async function sendReply(): Promise<void> {
   const id = openedId.value
   if (!id || !canSend.value) return
+  const sendToken = ++sendGeneration
   sending.value = true
   sendError.value = ''
-  // 回复失败只在发起该回复的对话框实例仍有效时显示（关闭重开/切走/卸载后丢弃）
+  // 回复结果只在发起该次发送仍持有所有权（同一账号/对话框实例）时回填。
+  // 重置账号、关闭重开或后一次发送都会推进代号，旧请求不得清走新草稿或发送态。
   const dialogToken = threadGeneration
-  // 空白仅用于判定「是否为空」；提交保留原始文本（含首尾空白/缩进）
   const text = replyText.value
   try {
     await createMyFeedbackReply(id, text)
     // POST 成功即发送成功：清空输入并提示，后续刷新失败不回滚也不报发送错误。
+    if (!ownsComposer(sendToken, id, dialogToken)) return
     replyText.value = ''
     showToast({ id: 'site-feedback-reply', tone: 'success', titleKey: 'siteFeedback.thread.replySent' })
     try {
-      // 先确认仍停留在本条线程且仍是发起回复的那个对话框实例：
-      // 关闭重开同一条会推进 threadGeneration，旧实例不得认领新代际（会作废新对话的加载）
       if (unmounted || openedId.value !== id || dialogToken !== threadGeneration) return
       // 认领最新一代线程状态：期间再次加载时，迟到的旧快照不得覆盖新结果
       const current = ++threadGeneration
@@ -233,11 +226,20 @@ async function sendReply(): Promise<void> {
       applyThreadToRow(id, value)
     } catch { /* 刷新失败保留原列表行；发送本身已成功 */ }
   } catch (cause) {
-    if (!unmounted && openedId.value === id && dialogToken === threadGeneration) {
+    if (ownsComposer(sendToken, id, dialogToken)) {
       sendError.value = apiErrorLabel(t, te, cause)
     }
   }
-  finally { sending.value = false }
+  finally {
+    // 只有仍持有发送所有权的请求才能解除发送态（后一次发送可能已开始）
+    if (sendToken === sendGeneration) sending.value = false
+  }
+}
+
+/** 该次发送是否仍拥有当前账号/对话框实例的输入框。 */
+function ownsComposer(sendToken: number, id: string, dialogToken: number): boolean {
+  return sendToken === sendGeneration && !unmounted
+    && openedId.value === id && dialogToken === threadGeneration
 }
 
 function preview(item: MySiteFeedbackItem): string {

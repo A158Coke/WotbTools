@@ -121,8 +121,13 @@ public class SiteFeedbackService {
     }
 
     public MySiteFeedbackPage listMine(final String keycloakUserId, final int page, final int size) {
-        require(page >= 0 && size >= 1 && size <= 100);
-        try { return repository.listOwned(keycloakUserId, page, size); }
+        return listMine(keycloakUserId, page, size, null);
+    }
+
+    /** beforeId 非空时按稳定 id 游标翻页（忽略 OFFSET），见 repository.listOwned。 */
+    public MySiteFeedbackPage listMine(final String keycloakUserId, final int page, final int size, final Long beforeId) {
+        require(page >= 0 && size >= 1 && size <= 100 && (beforeId == null || beforeId >= 1));
+        try { return repository.listOwned(keycloakUserId, page, size, beforeId); }
         catch (final RuntimeException ex) { throw new ApiException(ApiErrorCode.INTERNAL_ERROR); }
     }
 

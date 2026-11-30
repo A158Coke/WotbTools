@@ -161,6 +161,23 @@ class SiteFeedbackReplyPersistenceTest {
         assertEquals(0, service.get(id).unreadAuthorReplies());
     }
 
+    @Test void cursorPagingStaysStableAcrossConcurrentInsertAndDelete() {
+        final String first = createAsAlice();
+        final String second = createAsAlice();
+        final String third = createAsAlice();
+        // 首页（新→旧）：third, second
+        final var page0 = service.listMine(ALICE.keycloakUserId(), 0, 2);
+        assertEquals(List.of(third, second), page0.items().stream().map(item -> item.id()).toList());
+        // 翻页期间插入更新的 feedback、删除已加载的 second：id 游标仍只返回更旧的 first，
+        // 不重复已加载行，也不因删除前移而漏行
+        final String newer = createAsAlice();
+        jdbc.update("DELETE FROM site_feedback WHERE id = ?", Long.parseLong(second));
+        final var page1 = service.listMine(ALICE.keycloakUserId(), 1, 2, Long.parseLong(second));
+        assertEquals(List.of(first), page1.items().stream().map(item -> item.id()).toList());
+        // 无 beforeId 的首屏刷新看到最新行（新插入的 newer 不进入游标页）
+        assertEquals(newer, service.listMine(ALICE.keycloakUserId(), 0, 2).items().getFirst().id());
+    }
+
     @Test void readMarkersOnlyAcceptOpponentRoleReplies() {
         final String id = createAsAlice();
         final var adminReply = service.replyAsAdmin(ADMIN.keycloakUserId(), id, stream("{\"body\":\"seen?\"}"));

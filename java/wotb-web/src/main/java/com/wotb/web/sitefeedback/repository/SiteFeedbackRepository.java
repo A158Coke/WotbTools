@@ -112,15 +112,35 @@ public class SiteFeedbackRepository {
     }
 
     public MySiteFeedbackPage listOwned(final String keycloakUserId, final int page, final int size) {
+        return listOwned(keycloakUserId, page, size, null);
+    }
+
+    /**
+     * 作者侧列表。beforeId 非空时按 id 游标翻页（id 是插入顺序的权威标识）：
+     * 新插入的更高 id 不会移动既有页边界，删除也不会把后续行前移，因此翻页可安全拼接；
+     * beforeId 为空时保留 page/size 的 OFFSET 语义供首屏与刷新使用。
+     */
+    public MySiteFeedbackPage listOwned(final String keycloakUserId, final int page, final int size, final Long beforeId) {
         final Long count = jdbc.queryForObject(
                 "SELECT count(*) FROM site_feedback WHERE author_keycloak_user_id = ?", Long.class, keycloakUserId);
-        final List<MySiteFeedbackListItem> items = jdbc.query(AUTHOR_ROW
-                        + " WHERE f.author_keycloak_user_id = ? ORDER BY f.created_at DESC, f.id DESC LIMIT ? OFFSET ?",
-                (rs, row) -> new MySiteFeedbackListItem(Long.toString(rs.getLong("id")), reasons(rs),
-                        rs.getString("feedback_text"), rs.getString("page_view"),
-                        rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                        SiteFeedbackStatus.valueOf(rs.getString("status")), rs.getInt("reply_count"),
-                        rs.getInt("unread_count")), keycloakUserId, size, (long) page * size);
+        final List<MySiteFeedbackListItem> items;
+        if (beforeId == null) {
+            items = jdbc.query(AUTHOR_ROW
+                            + " WHERE f.author_keycloak_user_id = ? ORDER BY f.id DESC LIMIT ? OFFSET ?",
+                    (rs, row) -> new MySiteFeedbackListItem(Long.toString(rs.getLong("id")), reasons(rs),
+                            rs.getString("feedback_text"), rs.getString("page_view"),
+                            rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                            SiteFeedbackStatus.valueOf(rs.getString("status")), rs.getInt("reply_count"),
+                            rs.getInt("unread_count")), keycloakUserId, size, (long) page * size);
+        } else {
+            items = jdbc.query(AUTHOR_ROW
+                            + " WHERE f.author_keycloak_user_id = ? AND f.id < ? ORDER BY f.id DESC LIMIT ?",
+                    (rs, row) -> new MySiteFeedbackListItem(Long.toString(rs.getLong("id")), reasons(rs),
+                            rs.getString("feedback_text"), rs.getString("page_view"),
+                            rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                            SiteFeedbackStatus.valueOf(rs.getString("status")), rs.getInt("reply_count"),
+                            rs.getInt("unread_count")), keycloakUserId, beforeId, size);
+        }
         final long total = count == null ? 0 : count;
         return new MySiteFeedbackPage(items, page, size, total, (total + size - 1) / size);
     }

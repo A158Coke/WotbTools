@@ -2,19 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
 const api = vi.hoisted(() => ({ getMyUnreadCount: vi.fn() }))
-const gate = vi.hoisted(() => ({ available: { value: true } }))
+const gate = vi.hoisted(() => ({ available: undefined as unknown as { value: boolean } }))
 
 vi.mock('../api/site-feedback.js', () => api)
 vi.mock('./useAuth.js', () => ({ useAuth: () => ({ authenticated, tokenParsed }) }))
 vi.mock('./useFeatureGate.js', () => ({ useFeatureGate: () => ({ isAvailable: () => gate.available.value }) }))
-vi.mock('./useConnectivity.js', () => ({ useConnectivity: () => ({ settled, connectivity }) }))
+vi.mock('./useConnectivity.js', () => ({ useConnectivity: () => ({ settled }) }))
 
 import { useSiteFeedbackUnread } from './useSiteFeedbackUnread.js'
 
 const authenticated = ref(true)
 const tokenParsed = ref({ sub: 'user-a' })
 const settled = ref(true)
-const connectivity = ref('online')
+// 单例 gate ref：composable 的可用性 watch 会跨用例存活，不能每个用例替换 ref 对象
+gate.available = ref(true)
 
 async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 8; i += 1) await Promise.resolve()
@@ -28,7 +29,6 @@ describe('useSiteFeedbackUnread', () => {
     tokenParsed.value = { sub: 'user-a' }
     settled.value = true
     gate.available.value = true
-    connectivity.value = 'online'
   })
   afterEach(() => {
     useSiteFeedbackUnread().stop()
@@ -174,7 +174,7 @@ describe('useSiteFeedbackUnread', () => {
     expect(unreadCount.value).toBe(4)
   })
 
-  it('断网立即释放身份槽，不等下一轮轮询', async () => {
+  it('功能不可用立即释放身份槽，不等下一轮轮询', async () => {
     const pending: { resolve?: (value: number) => void } = {}
     api.getMyUnreadCount
       .mockImplementationOnce(() => new Promise<number>(resolve => { pending.resolve = resolve }))
@@ -183,10 +183,11 @@ describe('useSiteFeedbackUnread', () => {
     start()
     await flushMicrotasks()
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
-    // 请求挂死期间短暂断网并在下一轮 tick 前恢复：离线边沿必须立即失效在途请求
-    connectivity.value = 'offline'
+    // 请求挂死期间功能短暂不可用（OFFLINE/DEGRADED/SERVICE_UNAVAILABLE）并在下一轮 tick 前恢复：
+    // 不可用边沿必须立即失效在途请求，不能等 60s tick
+    gate.available.value = false
     await flushMicrotasks()
-    connectivity.value = 'online'
+    gate.available.value = true
     await vi.advanceTimersByTimeAsync(60_000)
     await flushMicrotasks()
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)

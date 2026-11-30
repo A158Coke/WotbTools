@@ -34,8 +34,11 @@ export async function createSiteFeedback(body: Request): Promise<Created> {
 
 // ---- 作者侧（自己的反馈与回复线程）----
 
-export async function listMyFeedback(page: number): Promise<MySiteFeedbackPage> {
-  const value = await request(`/api/users/site-feedback?${new URLSearchParams({ page: String(page), size: '25' })}`)
+export async function listMyFeedback(page: number, beforeId?: string): Promise<MySiteFeedbackPage> {
+  const params = new URLSearchParams({ page: String(page), size: '25' })
+  // 稳定游标：只取比已加载最后一条更旧的反馈，插入/删除不会移动页边界
+  if (beforeId !== undefined) params.set('beforeId', beforeId)
+  const value = await request(`/api/users/site-feedback?${params}`)
   if (!mySiteFeedbackPageValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
   return value as MySiteFeedbackPage
 }

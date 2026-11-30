@@ -436,20 +436,53 @@ it('账号切换释放在途回复的发送态，新账号输入框可用', asyn
   await flushPromises()
 })
 
-it('加载更多从第 0 页重建，插入后不重复旧边界行、不漏行', async () => {
+it('加载更多用 id 游标，插入新反馈不重复旧边界也不漏行', async () => {
   const mk = (id) => ({ ...row, id, feedbackText: `feedback-${id}` })
   const a3 = mk('3')
   const a2 = mk('2')
   api.listMyFeedback
     .mockResolvedValueOnce({ items: [a3, a2], page: 0, size: 2, totalItems: 3, totalPages: 2 })
-    // 期间插入 id=4：第 0 页变为 [4,3]，第 1 页变为 [2,1]
-    .mockResolvedValueOnce({ items: [mk('4'), a3], page: 0, size: 2, totalItems: 4, totalPages: 2 })
-    .mockResolvedValueOnce({ items: [a2, mk('1')], page: 1, size: 2, totalItems: 4, totalPages: 2 })
+    // 期间插入 id=4：游标仍以已加载最后一条（2）为界，下一页只可能是更旧的 1
+    .mockResolvedValueOnce({ items: [mk('1')], page: 1, size: 2, totalItems: 4, totalPages: 2 })
   const wrapper = mountSection()
   await flushPromises()
   expect(wrapper.findAll('[data-testid^="my-feedback-row-"]').length).toBe(2)
   await wrapper.get('[data-testid="my-feedback-more"]').trigger('click')
   await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenLastCalledWith(1, '2')
   const ids = wrapper.findAll('[data-testid^="my-feedback-row-"]').map(node => node.attributes('data-testid'))
-  expect(ids).toEqual(['my-feedback-row-4', 'my-feedback-row-3', 'my-feedback-row-2', 'my-feedback-row-1'])
+  expect(ids).toEqual(['my-feedback-row-3', 'my-feedback-row-2', 'my-feedback-row-1'])
+})
+
+it('A 的发送晚到不清 B 的草稿或发送态', async () => {
+  let resolveA
+  let resolveB
+  api.createMyFeedbackReply
+    .mockImplementationOnce(() => new Promise(resolve => { resolveA = resolve }))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveB = resolve }))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('A draft')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  // A 在途时切到 B，B 也发起发送
+  tokenParsed.value = { sub: 'user-b' }
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('B draft')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  // A 的 POST 先返回：不得清 B 的草稿，也不得解除 B 的发送态
+  resolveA({ id: '98', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'A draft', createdAt: '2026-01-06T00:00:00Z' })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('B draft')
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').attributes('disabled')).toBeDefined()
+  // B 完成后才清草稿并解除发送态
+  resolveB({ id: '99', authorRole: 'AUTHOR', authorDisplay: 'me', body: 'B draft', createdAt: '2026-01-06T00:00:00Z' })
+  await flushPromises()
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').element.value).toBe('')
+  expect(wrapper.get('[data-testid="my-thread-reply-input"]').attributes('disabled')).toBeUndefined()
 })

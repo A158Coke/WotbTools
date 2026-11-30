@@ -1540,7 +1540,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the authenticated user's own site feedback with reply counters */
+        /** List the authenticated user's own site feedback with reply counters; pass beforeId for stable id-cursor paging */
         get: operations["listMySiteFeedback"];
         put?: never;
         post?: never;
@@ -9020,6 +9020,8 @@ export interface operations {
             query?: {
                 page?: number;
                 size?: number;
+                /** @description Return only feedback older than this id (id is insertion order). Stable under concurrent inserts/deletes; page is echoed for display but not used as an OFFSET. */
+                beforeId?: number;
             };
             header?: never;
             path?: never;

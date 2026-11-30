@@ -39,8 +39,9 @@ public class SiteFeedbackController {
 
     @GetMapping(ApiPaths.USERS_SITE_FEEDBACK)
     public MySiteFeedbackPage listMine(@RequestParam(name = "page", defaultValue = "0") final int page,
-            @RequestParam(name = "size", defaultValue = "25") final int size) {
-        return service.listMine(JwtUtil.requireUserId(), page, size);
+            @RequestParam(name = "size", defaultValue = "25") final int size,
+            @RequestParam(name = "beforeId", required = false) final Long beforeId) {
+        return service.listMine(JwtUtil.requireUserId(), page, size, beforeId);
     }
 
     @GetMapping(ApiPaths.USERS_SITE_FEEDBACK_UNREAD_COUNT)
