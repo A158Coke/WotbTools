@@ -42,6 +42,8 @@ let hasLoadedOnce = false
 let blockedInitialLoad = false
 let unmounted = false
 let generation = 0
+/** 回复对话框实例代次：关闭/重开同一条反馈也算新实例，旧实例的失败不得回填。 */
+let replyGeneration = 0
 /** 行与详情各一条修订守卫：同一反馈的所有回读/写入共享同一套失效机制。 */
 const rowRevisions = createRevisionGuard()
 const detailRevisions = createRevisionGuard()
@@ -148,6 +150,8 @@ async function sendReply(): Promise<void> {
   sendingReply.value = true
   replyError.value = ''
   const replyTargetId = target.id
+  // 失败归属发起时的对话框实例：仅比较反馈 ID 会把「关闭后重开同一条」的旧错误放回来
+  const dialogToken = replyGeneration
   try {
     await createAdminFeedbackReply(replyTargetId, replyText.value)
     replyText.value = ''
@@ -159,8 +163,10 @@ async function sendReply(): Promise<void> {
       await reconcileRow(replyTargetId)
     }
   } catch (cause) {
-    // 失败也只在仍停留在原反馈时显示，避免把 A 的失败写进 B 的回复表单
-    if (selected.value?.id === replyTargetId) replyError.value = apiErrorLabel(t, te, cause)
+    // 失败也只在发起它的对话框实例仍有效时显示，避免把 A 的失败写进 B 或重开的 A
+    if (!unmounted && selected.value?.id === replyTargetId && dialogToken === replyGeneration) {
+      replyError.value = apiErrorLabel(t, te, cause)
+    }
   }
   finally { sendingReply.value = false }
 }
@@ -277,6 +283,7 @@ async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
 }
 
 async function openDetail(item: FeedbackItem, event?: Event) {
+  replyGeneration += 1
   returnFocus.value = event ? rowOpenTarget(event) : null
   selected.value = item; detail.value = null; deleting.value = false
   replyText.value = ''; replyError.value = ''
@@ -289,6 +296,7 @@ async function openDetail(item: FeedbackItem, event?: Event) {
 function onRowClick(item: FeedbackItem, event: Event) { if (!isRowControlClick(event)) void openDetail(item, event) }
 function closeDetail() {
   if (deleting.value) return
+  replyGeneration += 1
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null; detail.value = null; pendingDetailId.value = null
 }
@@ -312,6 +320,7 @@ watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
 onBeforeUnmount(() => {
   unmounted = true
   generation++
+  replyGeneration += 1
   // 作废在途详情：卸载后迟到的详情不得触发已读推进或回填已关闭的抽屉
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null

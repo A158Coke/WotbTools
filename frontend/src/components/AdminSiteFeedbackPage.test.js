@@ -722,6 +722,25 @@ it('回复失败时已切走：不把错误显示在新抽屉的回复表单', a
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
 
+it('回复失败时已关闭并重开同一条：旧实例的错误不回填新抽屉', async () => {
+  let rejectReply
+  api.createAdminFeedbackReply.mockImplementationOnce(() => new Promise((_, reject) => { rejectReply = reject }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('answer')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await wrapper.get('[data-testid="admin-drawer-close"]').trigger('click')
+  await flushPromises()
+  // 重开同一条反馈：新抽屉实例
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  rejectReply(new TypeError('offline'))
+  await flushPromises()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
 it('A 的详情失败在打开 B 后不显示在 B 的抽屉', async () => {
   const second = { ...row, id: '2', feedbackText: 'second feedback' }
   api.listSiteFeedback.mockResolvedValue({ items: [row, second], page: 0, size: 25, totalItems: 2, totalPages: 1 })
