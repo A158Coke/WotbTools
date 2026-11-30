@@ -181,6 +181,15 @@ async function reconcileStatus(item: FeedbackItem): Promise<void> {
   }
 }
 
+/** 详情是权威：同步列表行的状态/回复数/未读数（列表可能早于详情，作者回复会改变三者）。 */
+function applyDetailToRow(detail: FeedbackDetail): void {
+  const target = items.value.find(entry => entry.id === detail.id)
+  if (!target) return
+  target.status = detail.status
+  target.replyCount = detail.replyCount
+  target.unreadAuthorReplies = detail.unreadAuthorReplies
+}
+
 /** 加载详情；返回最终展示的 detail，失败或被更新的请求取代时返回 null。 */
 async function loadDetail(id: FeedbackItem['id']): Promise<FeedbackDetail | null> {
   const current = ++detailGeneration
@@ -193,6 +202,7 @@ async function loadDetail(id: FeedbackItem['id']): Promise<FeedbackDetail | null
     if (current !== detailGeneration || detailVersion !== (detailVersions.get(id) ?? 0)) return null
     const confirmed = confirmedStatuses.get(result.id)
     detail.value = confirmed && confirmed.epoch > statusEpochAtStart ? { ...result, status: confirmed.status } : result
+    applyDetailToRow(detail.value)
     return detail.value
   } catch (cause) {
     if (current === detailGeneration && detailVersion === (detailVersions.get(id) ?? 0)) error.value = apiErrorLabel(t, te, cause)
@@ -211,15 +221,19 @@ function lastAuthorReplyId(detail: FeedbackDetail): string | null {
 }
 
 /** 已读推进到本次详情里最后一条作者回复；其后的新回复保持未读。 */
-async function markRowRead(detail: FeedbackDetail): Promise<void> {
-  const lastReplyId = lastAuthorReplyId(detail)
+async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
+  const lastReplyId = lastAuthorReplyId(authoritative)
   // 以详情响应的权威未读数判定：列表缓存可能早于详情（作者在两步之间发了回复）
-  if (detail.unreadAuthorReplies <= 0 || lastReplyId === null) return
+  if (authoritative.unreadAuthorReplies <= 0 || lastReplyId === null) return
   try {
-    await markAdminFeedbackRead(detail.id, lastReplyId)
-    const target = items.value.find(entry => entry.id === detail.id)
-    if (target) target.unreadAuthorReplies = 0
-    if (selected.value && selected.value.id === detail.id) selected.value = { ...selected.value, unreadAuthorReplies: 0 }
+    await markAdminFeedbackRead(authoritative.id, lastReplyId)
+    // 读位置只推进到 lastReplyId：POST 期间新到的作者回复仍服务端未读。
+    // 本页无轮询，回读权威值，不能本地清零（清零会让该通知不可见）。
+    const result = await getSiteFeedback(authoritative.id)
+    const target = items.value.find(entry => entry.id === authoritative.id)
+    if (target) target.unreadAuthorReplies = result.unreadAuthorReplies
+    if (selected.value?.id === authoritative.id) selected.value = { ...selected.value, unreadAuthorReplies: result.unreadAuthorReplies }
+    if (detail.value?.id === authoritative.id) detail.value = { ...detail.value, unreadAuthorReplies: result.unreadAuthorReplies }
   } catch {
     // 已读标记 best-effort：失败保留未读角标，下次打开重试
   }

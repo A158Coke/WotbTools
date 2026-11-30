@@ -306,12 +306,14 @@ it('发送管理员回复后行状态变为 REPLIED 并刷新线程', async () =
 })
 
 it('详情成功加载且停留时才推进已读，位置为最后一条作者回复', async () => {
-  api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, unreadAuthorReplies: 2 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
-  api.getSiteFeedback.mockResolvedValue({ ...row, unreadAuthorReplies: 2, replies: [
+  const detail = { ...row, unreadAuthorReplies: 2, replies: [
     { id: '31', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'first', createdAt: '2026-01-02T00:00:00Z' },
     { id: '32', authorRole: 'ADMIN', authorDisplay: null, body: 'reply', createdAt: '2026-01-03T00:00:00Z' },
     { id: '33', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'second', createdAt: '2026-01-04T00:00:00Z' },
-  ] })
+  ] }
+  api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, unreadAuthorReplies: 2 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  // 第二次 GET 是已读 POST 后的权威回读：服务端此时未读为 0（无新回复）
+  api.getSiteFeedback.mockResolvedValueOnce(detail).mockResolvedValueOnce({ ...detail, unreadAuthorReplies: 0 })
   const wrapper = mountPage()
   await flushPromises()
   expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('2')
@@ -334,15 +336,36 @@ it('没有作者回复时不发送已读请求', async () => {
 it('列表缓存未读为 0 而详情权威未读为正时仍推进已读', async () => {
   // 作者回复在列表加载之后、详情打开之前到达：缓存的 unreadAuthorReplies 仍是 0
   api.listSiteFeedback.mockResolvedValue({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
-  api.getSiteFeedback.mockResolvedValue({ ...row, unreadAuthorReplies: 1, replies: [
+  const detail = { ...row, unreadAuthorReplies: 1, replies: [
     { id: '51', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'late', createdAt: '2026-01-04T00:00:00Z' },
-  ] })
+  ] }
+  api.getSiteFeedback.mockResolvedValueOnce(detail).mockResolvedValueOnce({ ...detail, unreadAuthorReplies: 0 })
   const wrapper = mountPage()
   await flushPromises()
   expect(wrapper.find('[data-testid="feedback-unread-chip"]').exists()).toBe(false)
   await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
   await flushPromises()
   expect(api.markAdminFeedbackRead).toHaveBeenCalledWith('1', '51')
+  expect(wrapper.find('[data-testid="feedback-unread-chip"]').exists()).toBe(false)
+})
+
+it('读 POST 期间新到的作者回复保持服务端未读', async () => {
+  api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, unreadAuthorReplies: 1 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  const detail = { ...row, unreadAuthorReplies: 1, replies: [
+    { id: '81', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'first', createdAt: '2026-01-04T00:00:00Z' },
+  ] }
+  // 已读 POST 完成后的回读：POST 期间又到了一条作者回复，服务端未读数仍为 1
+  api.getSiteFeedback.mockResolvedValueOnce(detail).mockResolvedValueOnce({ ...detail, replies: [
+    ...detail.replies,
+    { id: '82', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'during read', createdAt: '2026-01-05T00:00:00Z' },
+  ] })
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  expect(api.markAdminFeedbackRead).toHaveBeenCalledWith('1', '81')
+  // 不能本地清零：迟到的作者回复必须保持可见
+  expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
 })
 
 it('详情加载失败时保留未读角标且不推进已读', async () => {
@@ -404,4 +427,28 @@ it('管理员回复保留首尾空白，并按 Unicode 码点判定上限', asyn
   await input.setValue('😀'.repeat(4001))
   expect(wrapper.get('[data-testid="feedback-reply-send"]').attributes('disabled')).toBeDefined()
   expect(wrapper.text()).toContain('siteFeedback.tooLong')
+})
+
+it('发送回复后列表行状态与回复数以刷新详情为准', async () => {
+  api.listSiteFeedback.mockResolvedValue({ items: [{ ...row, replyCount: 1 }], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  const initial = { ...row, status: 'PENDING', replyCount: 1, unreadAuthorReplies: 0, replies: [
+    { id: '71', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'q', createdAt: '2026-01-02T00:00:00Z' },
+  ] }
+  // 管理员 POST 之后、详情刷新之前作者又回了一条：权威详情为 PENDING、3 条回复、未读 1
+  const refreshed = { ...row, status: 'PENDING', replyCount: 3, unreadAuthorReplies: 1, replies: [
+    { id: '71', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'q', createdAt: '2026-01-02T00:00:00Z' },
+    { id: '72', authorRole: 'ADMIN', authorDisplay: null, body: 'admin answer', createdAt: '2026-01-03T00:00:00Z' },
+    { id: '73', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'during refresh', createdAt: '2026-01-04T00:00:00Z' },
+  ] }
+  api.getSiteFeedback.mockResolvedValueOnce(initial).mockResolvedValueOnce(refreshed)
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-reply-input"]').setValue('admin answer')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  // 不得保留本地 REPLIED/+1/0：行同步权威详情
+  expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
+  expect(detailStatusText(wrapper)).toContain('siteFeedback.status.PENDING')
 })
