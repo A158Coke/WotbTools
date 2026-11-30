@@ -129,7 +129,8 @@ async function sendReply(): Promise<void> {
   if (!id || !canSend.value) return
   sending.value = true
   sendError.value = ''
-  const text = replyText.value.trim()
+  // 空白仅用于判定「是否为空」；提交保留原始文本（含首尾空白/缩进）
+  const text = replyText.value
   try {
     await createMyFeedbackReply(id, text)
     // POST 成功即发送成功：清空输入并提示，后续刷新失败不回滚也不报发送错误。

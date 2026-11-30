@@ -385,3 +385,23 @@ it('匿名历史反馈不显示回复输入，显示匿名提示', async () => {
   expect(wrapper.find('[data-testid="feedback-reply-form"]').exists()).toBe(false)
   expect(wrapper.get('[data-testid="feedback-anonymous-hint"]').text()).toBe('siteFeedback.anonymousHint')
 })
+
+it('管理员回复保留首尾空白，并按 Unicode 码点判定上限', async () => {
+  api.getSiteFeedback.mockResolvedValue({ ...row, unreadAuthorReplies: 1, replies: [
+    { id: '61', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'q', createdAt: '2026-01-02T00:00:00Z' },
+  ] })
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  const input = wrapper.get('[data-testid="feedback-reply-input"]')
+  await input.setValue('  indented\nline  ')
+  await wrapper.get('[data-testid="feedback-reply-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createAdminFeedbackReply).toHaveBeenCalledWith('1', '  indented\nline  ')
+  await input.setValue('😀'.repeat(4000))
+  expect(wrapper.get('[data-testid="feedback-reply-send"]').attributes('disabled')).toBeUndefined()
+  await input.setValue('😀'.repeat(4001))
+  expect(wrapper.get('[data-testid="feedback-reply-send"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.text()).toContain('siteFeedback.tooLong')
+})

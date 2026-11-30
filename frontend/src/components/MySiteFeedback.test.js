@@ -215,3 +215,27 @@ it('发送后的迟到线程刷新不会覆盖重开后的新结果', async () =
   expect(wrapper.get('[data-testid="my-thread-replies"]').text()).not.toContain('stale')
   expect(wrapper.find('[data-testid="my-feedback-unread"]').exists()).toBe(false)
 })
+
+it('提交保留首尾空白，只把纯空白视为空', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('  indented\nline  ')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  expect(api.createMyFeedbackReply).toHaveBeenCalledWith('7', '  indented\nline  ')
+})
+
+it('回复上限按 Unicode 码点计数（emoji 不按两个计）', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  const input = wrapper.get('[data-testid="my-thread-reply-input"]')
+  await input.setValue('😀'.repeat(4000))
+  expect(wrapper.get('[data-testid="my-thread-send"]').attributes('disabled')).toBeUndefined()
+  await input.setValue('😀'.repeat(4001))
+  expect(wrapper.get('[data-testid="my-thread-send"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.text()).toContain('siteFeedback.tooLong')
+})

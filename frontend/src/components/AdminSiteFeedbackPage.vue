@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   siteFeedbackReasons, siteFeedbackStatuses, listSiteFeedback, getSiteFeedback, deleteSiteFeedback,
@@ -34,6 +34,9 @@ const dangerZone = ref<InstanceType<typeof AdminDangerZone> | null>(null)
 const loaded = ref(false), savingStatus = ref<Record<string, boolean>>({})
 const pendingDetailId = ref<FeedbackItem['id'] | null>(null)
 const replyText = ref(''), sendingReply = ref(false), replyError = ref('')
+/** 与契约/后端 UserText.isStorable 一致：按 Unicode 码点计数（emoji 不被算成两个）。 */
+const replyTooLong = computed(() => [...replyText.value].length > 4000)
+const replyBlank = computed(() => replyText.value.trim() === '')
 let hasLoadedOnce = false
 let blockedInitialLoad = false
 let generation = 0
@@ -135,13 +138,13 @@ function applyRepliedLocally(id: string): void {
 }
 async function sendReply(): Promise<void> {
   const target = selected.value
-  const text = replyText.value.trim()
-  if (!target || !text || sendingReply.value || text.length > 4000) return
+  // 空白仅用于判定「是否为空」；提交保留原始文本（含首尾空白/缩进），与契约承诺和渲染一致
+  if (!target || replyBlank.value || sendingReply.value || replyTooLong.value) return
   sendingReply.value = true
   replyError.value = ''
   const replyTargetId = target.id
   try {
-    await createAdminFeedbackReply(replyTargetId, text)
+    await createAdminFeedbackReply(replyTargetId, replyText.value)
     replyText.value = ''
     applyRepliedLocally(replyTargetId)
     // 期间切换到别的反馈或关闭抽屉时，不为旧条目重发详情读取
@@ -335,9 +338,9 @@ onBeforeUnmount(() => { generation++; detailGeneration++; pendingDetailId.value 
               <textarea v-model="replyText" rows="3" class="admin-list-input" data-testid="feedback-reply-input"
                 :disabled="sendingReply" :placeholder="$t('siteFeedback.replyPlaceholder')" />
             </label>
-            <p v-if="replyText.length > 4000" class="admin-list-error" role="alert">{{ $t('siteFeedback.tooLong') }}</p>
+            <p v-if="replyTooLong" class="admin-list-error" role="alert">{{ $t('siteFeedback.tooLong') }}</p>
             <p v-if="replyError" class="admin-list-error" role="alert">{{ replyError }}</p>
-            <AppButton size="sm" data-testid="feedback-reply-send" :disabled="sendingReply || !replyText.trim() || replyText.length > 4000" @click="sendReply">
+            <AppButton size="sm" data-testid="feedback-reply-send" :disabled="sendingReply || replyBlank || replyTooLong" @click="sendReply">
               {{ $t('siteFeedback.replySend') }}
             </AppButton>
           </section>
