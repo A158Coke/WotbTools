@@ -509,3 +509,74 @@ it('已读 POST 挂起时打开另一条反馈，旧条目的静默回查不作�
   await flushPromises()
   expect(wrapper.get('pre').text()).toBe('second feedback')
 })
+
+it('PATCH 先完成、旧后台回查后返回不会把状态写回旧值', async () => {
+  const rowA = { ...row, unreadAuthorReplies: 1, replyCount: 1 }
+  const rowB = { ...row, id: '2', feedbackText: 'second feedback' }
+  const detailA = { ...rowA, replies: [
+    { id: '91', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'a', createdAt: '2026-01-02T00:00:00Z' },
+  ] }
+  const detailB = { ...rowB, replies: [] }
+  api.listSiteFeedback.mockResolvedValue({ items: [rowA, rowB], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  const pendingRead = {}
+  const pendingReconcile = {}
+  api.markAdminFeedbackRead.mockImplementationOnce(() => new Promise(resolve => { pendingRead.resolve = resolve }))
+  api.getSiteFeedback
+    .mockResolvedValueOnce(detailA)
+    .mockResolvedValueOnce(detailB)
+    .mockImplementationOnce(() => new Promise(resolve => { pendingReconcile.resolve = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click')
+  await flushPromises()
+  // A 的已读 POST 挂着时切到 B
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  // A 的 POST 完成 → 后台回查 A 挂起（携带旧 PENDING 快照）
+  pendingRead.resolve()
+  await flushPromises()
+  // 管理员把 A 改为 FIXED 并收到成功
+  await wrapper.get('tbody [data-value=FIXED]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('FIXED')
+  // 旧回查此刻才返回：不得覆盖已确认状态
+  pendingReconcile.resolve(detailA)
+  await flushPromises()
+  expect(wrapper.get('tbody [aria-checked=true]').attributes('data-value')).toBe('FIXED')
+})
+
+it('列表刷新后返回的旧后台回查不会覆盖新行数据', async () => {
+  const rowA = { ...row, unreadAuthorReplies: 1, replyCount: 1 }
+  const rowB = { ...row, id: '2', feedbackText: 'second feedback' }
+  const detailA = { ...rowA, replies: [
+    { id: '91', authorRole: 'AUTHOR', authorDisplay: 'alice', body: 'a', createdAt: '2026-01-02T00:00:00Z' },
+  ] }
+  const detailB = { ...rowB, replies: [] }
+  const staleA = { ...detailA, unreadAuthorReplies: 0, replyCount: 1 }
+  api.listSiteFeedback.mockResolvedValueOnce({ items: [rowA, rowB], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  const pendingRead = {}
+  const pendingReconcile = {}
+  api.markAdminFeedbackRead.mockImplementationOnce(() => new Promise(resolve => { pendingRead.resolve = resolve }))
+  api.getSiteFeedback
+    .mockResolvedValueOnce(detailA)
+    .mockResolvedValueOnce(detailB)
+    .mockImplementationOnce(() => new Promise(resolve => { pendingReconcile.resolve = resolve }))
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(0).trigger('click')
+  await flushPromises()
+  await wrapper.findAll('[data-testid="feedback-row-open"]').at(1).trigger('click')
+  await flushPromises()
+  // A 的已读 POST 完成 → 后台回查 A 挂起
+  pendingRead.resolve()
+  await flushPromises()
+  // 手动刷新列表：服务端已有新作者回复（未读 1、回复数 2）
+  api.listSiteFeedback.mockResolvedValueOnce({ items: [{ ...rowA, unreadAuthorReplies: 1, replyCount: 2 }, rowB], page: 0, size: 25, totalItems: 2, totalPages: 1 })
+  await wrapper.findAll('button').find(button => button.text() === 'siteFeedback.refresh').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
+  // 旧回查（未读 0 / 回复数 1）此刻才返回：不得回退新行数据
+  pendingReconcile.resolve(staleA)
+  await flushPromises()
+  expect(wrapper.get('[data-testid="feedback-unread-chip"]').text()).toBe('1')
+})

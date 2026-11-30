@@ -82,6 +82,8 @@ async function load(): Promise<void> {
       return
     }
     items.value = applyConfirmedStatuses(result.items, statusEpochAtStart); totalPages.value = result.totalPages; totalItems.value = result.totalItems
+    // 列表整体刷新视为每行的最新代次：刷新前发起、刷新后返回的详情/后台回查不得覆盖新行数据
+    for (const item of items.value) claimRowWrite(item.id)
     loaded.value = true; hasLoadedOnce = true
   } catch (cause) { if (current === generation) error.value = apiErrorLabel(t, te, cause) }
   finally { if (current === generation) loading.value = false }
@@ -201,10 +203,17 @@ function claimRowWrite(id: FeedbackItem['id']): number {
 /** 后台回填列表行：不占用 detailGeneration、不回填抽屉，避免作废其他条目的前台加载。 */
 async function reconcileRow(id: FeedbackItem['id']): Promise<void> {
   const rowVersion = claimRowWrite(id)
+  const detailVersion = detailVersions.get(id) ?? 0
+  const statusEpochAtStart = statusEpoch
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) return
   try {
     const result = await getSiteFeedback(id)
-    if (rowWrites.get(id) === rowVersion) applyDetailToRow(result)
+    if (rowWrites.get(id) !== rowVersion || detailVersions.get(id) !== detailVersion) return
+    // 保留比回查发起时更新的已确认状态：PATCH 成功会推进 statusEpoch 并作废 detailVersions，
+    // 迟到的旧 PENDING 快照不得把列表写回旧值
+    const confirmed = confirmedStatuses.get(result.id)
+    const resolved = confirmed && confirmed.epoch > statusEpochAtStart ? { ...result, status: confirmed.status } : result
+    applyDetailToRow(resolved)
   } catch { /* best-effort：失败保留旧行数据 */ }
 }
 
