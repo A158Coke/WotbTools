@@ -10,6 +10,9 @@ export const PLAYBACK_COLLAPSE_SCENARIOS = [
   { name: 'pb-collapse-1280x900-fullscreen', width: 1280, height: 900, touch: false, duration: 60, fullscreen: true },
   { name: 'pb-collapse-390x844-portrait-coarse', width: 390, height: 844, touch: true, duration: 60 },
   { name: 'pb-collapse-1280x900-desktop', width: 1280, height: 900, touch: false, duration: 60 },
+  // 冬季对比度断言按视口宽度分档：>=768 才断言 transport 时钟的对比度/可见性，窄视口只断言
+  // 场景底色与 data-scene-surface。两档各保留一个 winter：本场景覆盖宽档时钟对比度，
+  // 375x812-winter-reduced 覆盖窄档 + reduced motion。
   { name: 'pb-collapse-1280x900-winter-desktop', width: 1280, height: 900, touch: false, duration: 60, profile: 'winter' },
 ]
 

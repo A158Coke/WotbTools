@@ -2,7 +2,9 @@ import { Page } from './browser-page.mjs'
 import { measureOcclusion, measureReachability, measureTouchTargets, measureViewportSafety } from './browser-occlusion.mjs'
 import { primaryNavItems } from '../src/app/navigation.js'
 
-export const SHELL_OVERLAY_SCENARIOS = ['summer', 'winter'].flatMap(profile => [
+// 主题只影响配色，不参与遮挡/可达性/导航矩阵/侧栏动画断言；winter 的主题值断言由读取
+// 主题的专用场景承担（catalog docs 桌面冬季对比度、3D roster 冬季对比度、pb-collapse 冬季对比度）。
+export const SHELL_OVERLAY_SCENARIOS = ['summer'].flatMap(profile => [
   { width: 390, height: 844, touch: true },
   { width: 740, height: 360, touch: true },
   { width: 844, height: 340, touch: true },
