@@ -5,17 +5,22 @@ const provider = vi.hoisted(() => ({
   bytes: vi.fn(),
   json: vi.fn(async () => null),
   configured: () => true,
+  url: (path: string) => 'https://assets.test/v/dataset' + path,
 }))
 vi.mock('../assetProvider.js', () => ({ assetProvider: provider }))
-const gltfMock = vi.hoisted(() => ({ mode: 'error' as 'error' | 'empty-scene' }))
-vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
-  GLTFLoader: class {
-    parse(_bytes: ArrayBuffer, _path: string, onLoad: (g: { scene: THREE.Object3D }) => void, onError: (e: unknown) => void) {
-      if (gltfMock.mode === 'error') onError(new Error('stub parse failure'))
-      else onLoad({ scene: new THREE.Group() })
-    }
-  },
-}))
+const gltfMock = vi.hoisted(() => ({ mode: 'error' as 'error' | 'empty-scene' | 'real' }))
+vi.mock('three/examples/jsm/loaders/GLTFLoader.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('three/examples/jsm/loaders/GLTFLoader.js')>()
+  return {
+    GLTFLoader: class {
+      parse(_bytes: ArrayBuffer, _path: string, onLoad: (g: { scene: THREE.Object3D }) => void, onError: (e: unknown) => void) {
+        if (gltfMock.mode === 'real') new real.GLTFLoader().parse(_bytes, _path, onLoad, onError)
+        else if (gltfMock.mode === 'error') onError(new Error('stub parse failure'))
+        else onLoad({ scene: new THREE.Group() })
+      }
+    },
+  }
+})
 
 import { createVehicleRuntime } from './vehicleRuntime.js'
 import type { VehicleRuntimeDeps } from './vehicleRuntime.js'
@@ -60,12 +65,67 @@ function makeRuntime() {
 }
 
 beforeEach(() => {
+  gltfMock.mode = 'error'
   provider.bytes.mockReset()
   provider.json.mockReset().mockResolvedValue(null)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
 describe('createVehicleRuntime GLB 装载失败路径', () => {
+  it('使用真实 GLB 解码器解析同车型共享模板，外部 buffer 取自当前数据版本的模型目录', async () => {
+    gltfMock.mode = 'real'
+    const doc = JSON.stringify({
+      asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+      buffers: [{ uri: 'coords.bin', byteLength: 36 }], bufferViews: [{ buffer: 0, byteLength: 36 }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0,0,0], max: [1,1,0] }],
+    })
+    const json = new TextEncoder().encode(doc.padEnd(Math.ceil(doc.length / 4) * 4))
+    const bytes = new Uint8Array(20 + json.length)
+    new Uint32Array(bytes.buffer, 0, 5).set([0x46546c67, 2, bytes.length, json.length, 0x4e4f534a])
+    bytes.set(json, 20)
+    provider.bytes.mockResolvedValue(bytes)
+    provider.json.mockRejectedValue(new Error('optional metadata unavailable'))
+    const fetchBuffer = vi.spyOn(THREE.FileLoader.prototype, 'load').mockImplementation((_url, complete) => {
+      complete?.(new ArrayBuffer(36))
+    })
+    const { deps } = makeDeps()
+    const rt = createVehicleRuntime(deps)
+    try {
+      const [a, b] = await Promise.all([rt.loadGlb(7), rt.loadGlb(7)])
+      expect(a?.template.children.length).toBe(1)
+      expect(a).toBe(b)
+      expect(provider.bytes).toHaveBeenCalledTimes(1)
+      expect(fetchBuffer.mock.calls[0][0]).toBe('https://assets.test/v/dataset/glb/7/coords.bin')
+      expect(rt.assetCounts().templates).toBe(1)
+      rt.dispose()
+      rt.dispose()
+      await Promise.resolve()
+      expect(deps.disposeObject3D).toHaveBeenCalledExactlyOnceWith(a!.template)
+    } finally { fetchBuffer.mockRestore() }
+  })
+  it('换场撤销独占请求，前四个迟到后不派发旧场剩余车型', async () => {
+    const { deps, data } = makeDeps()
+    let gen = 1
+    deps.sessionGen = () => gen
+    data.vehicles = Array.from({ length: 9 }, (_, i) => ({
+      ...data.vehicles[0], tank_id: i + 1, eid: i + 1,
+    }))
+    const rt = createVehicleRuntime(deps)
+    rt.buildVehicles()
+    let release!: (bytes: Uint8Array) => void
+    const pending = new Promise<Uint8Array>((resolve) => { release = resolve })
+    provider.bytes.mockReturnValue(pending)
+    const a = rt.applyGlbToggle(true)
+    await vi.waitFor(() => expect(provider.bytes).toHaveBeenCalledTimes(4))
+    gen++
+    rt.dispose()
+    const firstSignal = provider.bytes.mock.calls[0][1]?.signal
+    release(new Uint8Array(4))
+    await a
+    expect(provider.bytes).toHaveBeenCalledTimes(4)
+    expect(firstSignal?.aborted).toBe(true)
+  })
   it('GLB fetch reject：warn 含 tank_id 与原始错误，代理车保留（v.glb 不落库）', async () => {
     const { rt, v } = makeRuntime()
     provider.bytes.mockRejectedValue(new Error('404 model.glb'))
@@ -82,12 +142,13 @@ describe('createVehicleRuntime GLB 装载失败路径', () => {
     rt.dispose()
   })
 
-  it('GLB 解析返回空场景：warn "解析返回空 tank_id=..."，代理车保留', async () => {
+  it('GLB 解码错误保留诊断和代理车', async () => {
     const { rt, v } = makeRuntime()
     provider.bytes.mockResolvedValue(new ArrayBuffer(8))
     await rt.applyGlbToggle(true)
     const warns = (console.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))
-    expect(warns.some((w) => w.includes('[playback] 坦克 GLB 解析返回空 tank_id=10001'))).toBe(true)
+    expect(warns.some((w) => w.includes('tank_id=10001'))).toBe(true)
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('tank_id=10001'), expect.objectContaining({ message: 'stub parse failure' }))
     expect(v.glb).toBeUndefined()
     expect(v.meshHull.visible).toBe(true)
     rt.dispose()

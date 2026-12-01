@@ -5,6 +5,7 @@ import PlaybackChatFeed from './PlaybackChatFeed.vue'
 import { ref, watch } from 'vue'
 import { shadowQualityEligible } from '../scene/playback/quality.js'
 import { usePlaybackPortraitViewport } from '../composables/usePlaybackPortraitViewport.js'
+import { sceneStageMessage, sceneStageProgress } from '../scene/playbackStore.js'
 import Scene3DStatus from './Scene3DStatus.vue'
 import PlaybackTransport from './PlaybackTransport.vue'
 import SceneFullscreenButton from './SceneFullscreenButton.vue'
@@ -52,14 +53,12 @@ const S = {}
 S.emitResumeConsumed = () => emit('resume-consumed')
 let sceneApi = null
 let jumpBase = null
-let lastFile = null
 let portraitGeneration = 0
 let parseController = null
 let loadedFile = null
 let laneBoundsObserver = null
 Object.defineProperty(S, 'sceneApi', { get: () => sceneApi, set: (v) => { sceneApi = v }, configurable: true })
 Object.defineProperty(S, 'jumpBase', { get: () => jumpBase, set: (v) => { jumpBase = v }, configurable: true })
-Object.defineProperty(S, 'lastFile', { get: () => lastFile, set: (v) => { lastFile = v }, configurable: true })
 Object.defineProperty(S, 'portraitGeneration', { get: () => portraitGeneration, set: (v) => { portraitGeneration = v }, configurable: true })
 Object.defineProperty(S, 'parseController', { get: () => parseController, set: (v) => { parseController = v }, configurable: true })
 Object.defineProperty(S, 'loadedFile', { get: () => loadedFile, set: (v) => { loadedFile = v }, configurable: true })
@@ -81,10 +80,10 @@ const {
   commitAnnotationFromScene, eraseFromScene, openAnnotation, closeAnnotation, resetAnnotationState, annotationToolbarProps, annotationToolbarHandlers, playbackFacet,
   markerKindLabels, facetShots, facetKills, timelineHighlightEid, shotTicks, killTicks, jumpShot, rideRoster,
   rideAllyTeam, rideVehicle, transport, renderActive, fly, webgl, pushLabelPrefs, consumedSeekId,
-  lastFileName, loadingMessage, paneReady, qualityBadge, mapTitle, recorderUnavailableReason, CAMERAS, QUALITY_ORDER,
+  loadingMessage, paneReady, qualityBadge, mapTitle, recorderUnavailableReason, CAMERAS, QUALITY_ORDER,
   hudFriendlyHp, hudEnemyHp, hudHealth, teamColors, rosterLanes, selectedRow, detailPlayback, gunMarks,
   battleTimeLabel, detailTime, selectedTrack, selectedLife, selLastKnownSec, selCurStats, selDamageLog, selectedPortraitUrl,
-  selectedDetailState, selectedHealth, bannerColor, abortParse, loadFile, retryLoad, bannerText, killfeedVerb,
+  selectedDetailState, selectedHealth, bannerColor, abortParse, loadFile, retryLoad, dismissLoadError, bannerText, killfeedVerb,
   destroyScene, shouldHaveScene, ensureScene, startedFile, qualityOptions, startReplay, reconcileScene, rootEl,
   hudEl, controlsEl, SHORT_WORKSPACE_MAX_H, KILLFEED_MAX_LINES, KILLFEED_ROW_BORDER_PX, killfeedMaxLines, visibleKillfeed, shortWorkspace,
   measurePresentationBounds, observeLaneBounds, isFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, exitOwnedFullscreen, onViewportResize,
@@ -383,19 +382,20 @@ watch(() => props.settingsRequest, (request) => {
       </div>
 
       <Scene3DStatus
-        v-if="!uiHidden && store.loading"
+        v-if="store.loading || store.loadStage === 'first-frame'"
         mode="loading"
-        :progress="store.assetStage ? store.assetProgress : null"
+        :progress="sceneStageProgress(store.loadStage, store.assetProgress)"
         :message="loadingMessage"
       />
       <Scene3DStatus
-        v-else-if="!uiHidden && store.err"
+        v-else-if="store.err"
         mode="error"
-        :message="t('agentReplay.error_load', { msg: store.err })"
-        :retryable="!!lastFileName"
+        :message="t('agentReplay.error_load', { msg: store.loadError ? t(sceneStageMessage(store.loadError.stage)) : store.err })"
+        :detail="store.loadError ? (store.loadError.code === store.loadError.detail ? store.loadError.code : store.loadError.code + ' · ' + store.loadError.detail) : ''"
+        :retryable="!!file"
         dismissible
         @retry="retryLoad"
-        @dismiss="store.err = ''"
+        @dismiss="dismissLoadError"
       />
       <div
         v-if="!uiHidden && store.hasData && store.assetDegraded"
@@ -405,7 +405,14 @@ watch(() => props.settingsRequest, (request) => {
         aria-live="polite"
       >
         <TriangleAlert :size="16" aria-hidden="true" />
-        <span>{{ t('agentReplay.asset_degraded') }}</span>
+        <div>
+          <span>{{ t('agentReplay.asset_degraded') }}</span>
+          <details v-if="store.assetIssues.length" class="asset-degraded-details">
+            <summary>{{ t('agentReplay.load_details') }}</summary>
+            <ul><li v-for="(issue, index) in store.assetIssues" :key="index">{{ issue.key }} · {{ issue.status }} {{ issue.detail }}</li></ul>
+            <AppButton data-testid="scene3d-retry-assets" @click="retryLoad">{{ t('scene3d.retry') }}</AppButton>
+          </details>
+        </div>
       </div>
     </div>
   </div>

@@ -13,6 +13,21 @@ export interface LoadProgressSnapshot {
 
 export type LoadProgressOnChange = (snapshot: LoadProgressSnapshot) => void
 
+export async function readAssetBuffer(response: Response, onBytes?: (loaded: number, total: number) => void): Promise<ArrayBuffer> {
+  if (!response.body || !onBytes) return response.arrayBuffer()
+  const total = Number(response.headers.get('X-File-Size') || response.headers.get('Content-Length'))
+  let loaded = 0
+  // 单次消费响应体；透传原始 chunk，不 clone 响应或在应用层再拼一份完整 GLB。
+  const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, output) {
+      loaded += chunk.byteLength
+      onBytes(loaded, total)
+      output.enqueue(chunk)
+    },
+  }))
+  return new Response(stream).arrayBuffer()
+}
+
 function itemFraction(item: LoadItem): number {
   if (item.done) return 1
   if (item.total > 0) return Math.min(1, Math.max(0, item.loaded / item.total))

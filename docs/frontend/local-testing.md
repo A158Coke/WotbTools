@@ -340,6 +340,18 @@ __pbPerf.report()
 严格比较前记录构建 SHA、WASM 身份、回放内容摘要与时间区间、相机路径、画质、viewport/DPR、设备及 GPU、资产版本。资产版本未自动取得时人工核验并记录来源；身份不完整时不能声称条件一致。首次使用与预热稳态分别采集；稳态预热后每组测 60 秒、至少重复三次，`armorhl=0/1` 同片段交替运行，同时记录温度和电源状态；另做 `?perf` 开关对照评估探针开销。Browser 和 Android 真机的画面、后台恢复与资源变化需人工验收，mock 或自动化测试不能替代。
 
 
+### 验证批量 3D 切场
+
+在已准备真实 WASM 和地图、车模资产的本机测试服务上打开工作台。下面的命令在 `frontend/` 运行，`$files` 按希望测试的打开顺序传入不同回放的绝对路径，输出目录须尚未存在。测试服务可以替换登录边界，解析器、资产请求和 WebGL 渲染器须保持真实。
+
+```powershell
+node scripts/browser-replay-batch-lifecycle.mjs --origin http://127.0.0.1:5190 --out ../tmp/batch-run-1 --rounds 2 --deadline 200000 @files
+```
+
+每轮正序再反序，重合端点只计一次实际加载。单文件运行可先检验独播。采集器通过文件管理列表匹配源文件，逐场核对 SHA-256、Ultra、当前会话的首帧事件及画布采样，保存 JSON 和 CSV。错误、超时、身份不符、降级或无法取得画布样本会使进程返回非零。比较同一回放的耗时前须核对浏览器、资产版本、缓存状态和探针模式，并复核可选资产问题。画布多色采样只证明有内容绘制，地图和车辆显示是否正确由真机复核。
+
+在手动诊断中，`?perf` 下的 `window.__pbPerf.loadSnapshot()` 可读取本场阶段事件、工作台重条目、车模模板和地图/车模物理任务数量。切场后仍占槽的旧任务计入 `draining`；`active` 包含它们。完整帧统计仍由 `snapshot()` 提供。
+
 ### 复测跟随视角的 CPU 长帧
 
 准备与 `deploy/agent/source.json` 匹配的 WASM 于 `common/assets/wasm/<ref>/`，并在 `frontend` 安装锁定的依赖。从 `frontend` 启动本地页面，以下为 PowerShell 示例。

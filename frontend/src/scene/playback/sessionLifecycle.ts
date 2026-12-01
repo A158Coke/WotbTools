@@ -1,5 +1,7 @@
+import { watch } from 'vue'
 import type { useReplayWorkspace } from '../../composables/useReplayWorkspace'
 import { loadPlaybackData, resolveMapKey } from '../replaySource.js'
+import type { SceneLoadStage, SceneLoadError } from '../playbackStore'
 import { createPerf } from './perf.ts'
 
 type PerfHandle = ReturnType<typeof createPerf>
@@ -15,10 +17,15 @@ export interface SessionPlaybackData {
 }
 
 export interface SessionStore {
+  playing: boolean
   hasData: boolean
   mapReady: boolean
   err: string
   loading: boolean
+  loadStage: SceneLoadStage
+  loadError: SceneLoadError | null
+  assetDegraded: boolean
+  assetIssues: unknown[]
   assetStage: boolean
   assetProgress: number | null
   playbackSession: unknown
@@ -61,12 +68,12 @@ export interface SessionLifecycleDeps {
   setCam(mode: string): void
   clampCameraTarget(): void
   constrainFreeCameraAltitude(): void
-  loadMapImage(): Promise<void>
+  loadMapImage(signal?: AbortSignal, onProgress?: (stage: 'map-assets' | 'texture-decode' | 'scenery-build') => void): Promise<void>
   buildBases(): void
   buildSpawns(): void
   buildVehicles(): void
   setupContactShadows(): void
-  applyGlbToggle(on: boolean): Promise<void>
+  applyGlbToggle(on: boolean, signal?: AbortSignal, onProgress?: () => void): Promise<void>
   buildRoster(): void
   buildMarkers?(): void
   prepareResolvers(): void
@@ -92,95 +99,186 @@ export interface SessionLifecycleDeps {
 export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   const store = deps.store
   let sessionGen = 0;
-  let loadGeneration = 0;
   let sessionEpoch = 0;
   let SESSION_MODE: 'replay' | 'map' = 'replay';
-  let perfLoadingStart = 0, perfLoadingEpoch = 0, perfFirstSubmitted = false, perfReadySession: number | null = null;
+  let workspaceDiagnostics: (() => unknown) | undefined;
+  let owner: AbortController | null = null;
+  let detachSource: (() => void) | undefined;
+  let perfLoadingStart = 0, perfLoadingEpoch = 0, readyEpoch: number | null = null;
 
-  async function loadData(source: LoadSource) {
-    const perf = deps.perf();
-    if (perf) { perf.interrupt('file-change'); perf.beginSession(); perf.setIdentity({ sessionMode: 'replay', mapId: null, replayDigest: null }); perfReadySession = null; perfLoadingStart = performance.now(); perfLoadingEpoch = perf.epoch; perfFirstSubmitted = false; }
-    const gen = ++sessionGen;
-    const epoch = ++sessionEpoch;
-    const loadGen = ++loadGeneration;
-    const ownsLoading = () => !deps.destroyed() && loadGen === loadGeneration;
-    store.hasData = false;
-    deps.clearCanonicalClock();
-    store.err = '';
-    store.loading = true;
-    store.assetStage = false;
+  // 延用本地解析 watchdog 的 120s 容错预算；地图阶段持续有进展时续期。
+  const stallBudgetMs = 120_000;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let latestProgressAt = 0;
+  let timerStart = 0, remaining = stallBudgetMs;
+  let hostActive = true, contextAvailable = true;
+
+  function stopTimer() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  }
+
+  function armTimer() {
+    stopTimer();
+    if (store.loadStage === 'first-frame' && (!hostActive || !contextAvailable)) return;
+    const epoch = sessionEpoch;
+    timerStart = performance.now();
+    timer = setTimeout(() => {
+      if (epoch !== sessionEpoch || deps.destroyed()) return;
+      if (store.assetStage) {
+        const idleMs = performance.now() - latestProgressAt;
+        if (idleMs < stallBudgetMs) {
+          remaining = stallBudgetMs - idleMs;
+          armTimer();
+          return;
+        }
+      }
+      finishError(new DOMException('LOAD_TIMEOUT', 'TimeoutError'));
+    }, remaining);
+  }
+
+  function setStage(stage: SceneLoadStage) {
+    stopTimer();
+    store.loadStage = stage;
     store.assetProgress = null;
-    const diagnosticEpoch = perf?.epoch;
-    try {
-      const observer: SessionPerfObserver | undefined = perf ? (event) => {
-        if (ownsLoading() && gen === sessionGen && diagnosticEpoch === perf.epoch && event.stage === 'replay.identity' && event.digest) perf.setIdentity({ replayDigest: event.digest });
-        if (ownsLoading() && gen === sessionGen) perf.event({ stage: event.stage, durationMs: event.durationMs ?? null,
-          status: event.status ?? null, digest: event.digest ?? null }, diagnosticEpoch);
-      } : undefined;
-      const data = source?.session
-        ? await (observer ? source.session.loadScene(source.file as File, observer) : source.session.loadScene(source.file as File))
-        : await loadPlaybackData(observer ? { ...source, observer } : source);
-      const playbackSession = source?.session ? source.session.getState(source.file as File) : null;
-      if (gen !== sessionGen) return;
-      if (perf && playbackSession?.replayDigest && ownsLoading() && diagnosticEpoch === perf.epoch) {
-        perf.setIdentity({ replayDigest: playbackSession.replayDigest });
-      }
-      deps.teardownSession();
-      deps.publishSessionData(data, playbackSession);
-      deps.loadRecorderCamera(source, epoch);
-      const ready = await startPlayback(epoch);
-      if (!ready || !ownsLoading()) return;
-      store.hasData = true;
-      if (perf) { perfReadySession = epoch; deps.invalidate(); }
-    } catch (e) {
-      if (ownsLoading()) {
-        if (perf) perf.event({ stage: 'replay.load', status: 'error' }, diagnosticEpoch);
-        store.err = String((e as { message?: unknown })?.message || e || 'unknown');
-      }
-    } finally {
-      if (ownsLoading()) store.loading = false;
+    store.assetStage = stage === 'map-assets' || stage === 'texture-decode' || stage === 'scenery-build' || stage === 'vehicle-models';
+    deps.perf()?.event({ stage: 'load.' + stage, status: 'entered' }, perfLoadingEpoch);
+    if (stage === 'replay-read' || stage === 'map-resolve' || store.assetStage || stage === 'first-frame') {
+      remaining = stallBudgetMs;
+      latestProgressAt = performance.now();
+      armTimer();
     }
   }
 
-  /**
-   * 地图预览会话（MapPreview3DPane）：不依赖回放文件，只按地图 id 装载地图面资产
-   * （ground/terrain/lighting/IBL/scenery/destructibles 完好预状态），无车辆、无传输。
-   *
-   * 会话纪律与 `loadData` 完全同构（gen/epoch/loadGen 三计数 + ownsLoading 归属判定），
-   * 差异只有两处：数据是 stub（`minimalData` 同款形状，空车队已被内核测试证明安全），
-   * 且 `startPlayback` 在地图资产就绪后按 `SESSION_MODE === 'map'` 提前收口——就绪标记落
-   * `store.mapReady`，`store.hasData` 保持 false（传输/阵容/HUD 门控天然禁用）。
-   *
-   * @param opts 资产面数字地图 id（resolveMapKey 'id='）
-   * @returns {Promise<void>} 就绪/失败都写 store（err / mapReady / assetStage），不抛
-   */
-  async function loadMapOnly({ mapId, mapName = '' }: LoadMapOnlyOptions) {
+  function updateRenderActivity(active: boolean, context: boolean) {
+    if (hostActive === active && contextAvailable === context) return;
+    hostActive = active;
+    contextAvailable = context;
+    if (store.loadStage !== 'first-frame') return;
+    if (timer !== null) remaining = Math.max(0, remaining - (performance.now() - timerStart));
+    armTimer();
+    if (active && context) deps.invalidate();
+  }
+
+  function releaseOwner() {
+    ++sessionEpoch;
+    readyEpoch = null;
+    stopTimer();
+    detachSource?.();
+    detachSource = undefined;
+    owner?.abort();
+    owner = null;
+    workspaceDiagnostics = undefined;
+  }
+
+  function finishError(error: unknown) {
+    const e = error as { name?: string; message?: string } | null;
+    const stage = store.loadStage, epoch = sessionEpoch;
+    const wasReplay = SESSION_MODE === 'replay';
+    releaseOwner();
+    deps.teardownSession();
+    if (store.playing) deps.setPlaying(false);
+    store.loading = false;
+    if (e?.name === 'AbortError') {
+      setStage('cancelled');
+      return;
+    }
+    if (wasReplay) deps.perf()?.event({ stage: 'replay.load', status: 'error' }, perfLoadingEpoch);
+    const code = e?.name === 'TimeoutError' ? 'LOAD_TIMEOUT'
+      : stage === 'replay-read' || stage === 'replay-parse' ? 'REPLAY_PARSE_FAILED' : 'SCENE_LOAD_FAILED';
+    store.err = String(e?.message || error || code).slice(0, 240);
+    store.loadError = { code, stage, sessionEpoch: epoch, detail: store.err };
+    setStage('failed');
+  }
+
+  async function loadSession(mode: 'replay' | 'map', source?: LoadSource, map?: LoadMapOnlyOptions) {
+    releaseOwner();
+    const epoch = sessionEpoch;
     const perf = deps.perf();
-    if (perf) { perf.interrupt('map-change'); perf.beginSession(); perf.setIdentity({ sessionMode: 'map', mapId, replayDigest: null }); perfReadySession = null; perfLoadingStart = performance.now(); perfLoadingEpoch = perf.epoch; perfFirstSubmitted = false; }
-    const gen = ++sessionGen;
-    const epoch = ++sessionEpoch;
-    const loadGen = ++loadGeneration;
-    const ownsLoading = () => !deps.destroyed() && loadGen === loadGeneration;
+    if (perf) {
+      perf.interrupt(mode === 'map' ? 'map-change' : 'file-change');
+      perf.beginSession();
+      perf.setIdentity({ sessionMode: mode, mapId: map?.mapId ?? null, replayDigest: null });
+      perfLoadingStart = performance.now();
+      perfLoadingEpoch = perf.epoch;
+    }
+    // 直接重试或重复 loadData 同样立即释放上一场，避免等待解析时继续渲染旧数据。
+    deps.teardownSession();
+    if (store.playing) deps.setPlaying(false);
+    deps.clearCanonicalClock();
+    SESSION_MODE = mode;
     store.hasData = false;
     store.mapReady = false;
-    deps.clearCanonicalClock();
     store.err = '';
+    store.loadError = null;
+    store.assetIssues = [];
+    store.assetDegraded = false;
     store.loading = true;
-    store.assetStage = false;
-    store.assetProgress = null;
+    const ctrl = new AbortController();
+    owner = ctrl;
+    const signal = ctrl.signal;
+    workspaceDiagnostics = source?.session?.diagnostics;
+    if (source?.signal) {
+      const external = source.signal;
+      const cancel = () => { if (epoch === sessionEpoch) finishError(new DOMException('Cancelled', 'AbortError')); };
+      external.addEventListener('abort', cancel, { once: true });
+      detachSource = () => external.removeEventListener('abort', cancel);
+      if (external.aborted) { cancel(); return; }
+    }
+    const current = () => epoch === sessionEpoch && !deps.destroyed();
+    let onAbort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      onAbort = () => reject(new DOMException('Cancelled', 'AbortError'));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    let stopReadingWatch: (() => void) | undefined;
+    async function prepare() {
+      if (source) {
+        setStage('replay-read');
+        const diagnosticEpoch = perf?.epoch;
+        const observer: SessionPerfObserver | undefined = perf ? event => {
+          if (!current() || diagnosticEpoch !== perf.epoch) return;
+          if (event.stage === 'replay.identity' && event.digest) perf.setIdentity({ replayDigest: event.digest });
+          perf.event({ stage: event.stage, durationMs: event.durationMs ?? null,
+            status: event.status ?? null, digest: event.digest ?? null }, diagnosticEpoch);
+        } : undefined;
+        const file = source.file as File;
+        const playbackSession = source.session?.getState(file) ?? null;
+        const onRead = () => {
+          if (current() && store.loadStage === 'replay-read') setStage('replay-parse');
+        };
+        // 共享在途解析也可能已越过文件读取。只在等待本次结果期间订阅稳定的 state。
+        if (playbackSession) stopReadingWatch = watch(() => playbackSession.sceneBytesRead,
+          read => { if (read) onRead(); }, { immediate: true, flush: 'sync' });
+        const data = source.session
+          ? await source.session.loadScene(file, { observer, signal })
+          : await loadPlaybackData({ ...source, signal, observer, onRead });
+        stopReadingWatch?.();
+        if (!current()) return;
+        if (perf && diagnosticEpoch === perf.epoch) {
+          perf.setIdentity({ mapId: data.meta.map_id ?? null });
+          if (playbackSession?.replayDigest) perf.setIdentity({ replayDigest: playbackSession.replayDigest });
+        }
+        deps.publishSessionData(data, playbackSession);
+        deps.loadRecorderCamera({ ...source, signal }, epoch);
+      } else if (map) {
+        deps.publishMapOnlyData(map.mapId, map.mapName ?? '');
+      }
+      if (!await startPlayback(epoch) || !current()) return;
+      store.hasData = mode === 'replay';
+      store.mapReady = mode === 'map';
+      readyEpoch = epoch;
+      setStage('first-frame');
+      deps.invalidate();
+    }
     try {
-      if (gen !== sessionGen) return;
-      deps.teardownSession();
-      SESSION_MODE = 'map';
-      deps.publishMapOnlyData(mapId, mapName);
-      const ready = await startPlayback(epoch);
-      if (!ready || !ownsLoading()) return;
-      store.mapReady = true;
-      if (perf) { perfReadySession = epoch; deps.invalidate(); }
+      await Promise.race([prepare(), cancelled]);
     } catch (e) {
-      if (ownsLoading()) store.err = String((e as { message?: unknown })?.message || e || 'unknown');
+      if (current()) finishError(e);
     } finally {
-      if (ownsLoading()) store.loading = false;
+      stopReadingWatch?.();
+      signal.removeEventListener('abort', onAbort);
+      if (current()) store.loading = false;
     }
   }
 
@@ -197,6 +295,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   async function startPlayback(epoch: number): Promise<boolean> {
     const current = () => epoch === sessionEpoch && !deps.destroyed();
     if (!current()) return false;
+    setStage('map-resolve');
     deps.ensureRenderer();
     const dataAtStart = deps.data();
     store.mapName = dataAtStart.meta.map_name || ('map_' + dataAtStart.meta.map_id);
@@ -215,16 +314,20 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     deps.buildWorld();
     if (deps.topViewOnLoad() || deps.cam() === 'top') deps.setCam('top');
     else if (deps.cam() === 'free') { deps.clampCameraTarget(); deps.constrainFreeCameraAltitude(); }
-    store.assetStage = true;
-    store.assetProgress = null;
+    setStage('map-assets');
     const perf = deps.perf();
     const perfMapAt = perf ? performance.now() : 0;
     try {
-      await deps.loadMapImage();
+      await deps.loadMapImage(owner?.signal, (stage) => {
+        if (!current()) return;
+        if (store.loadStage !== stage) setStage(stage);
+        latestProgressAt = performance.now();
+      });
     } catch (e) {
+      if (!current()) return false;
+      store.assetDegraded = true;
+      store.assetIssues.push({ key: 'map', status: 'failed', detail: String(e).slice(0, 240) });
       console.warn('地图资产加载失败（回退网格）:', e);
-    } finally {
-      if (current()) store.assetStage = false;
     }
     if (perf && current()) perf.event({ stage: 'map-assets-aggregate', durationMs: performance.now() - perfMapAt }, perfLoadingEpoch);
     if (!current()) return false;
@@ -242,11 +345,21 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     if (perf && current()) perf.event({ stage: 'vehicle-construction', durationMs: performance.now() - perfVehiclesAt }, perfLoadingEpoch);
     const perfGlbAt = perf ? performance.now() : 0;
     if (deps.getGlbOn()) {
-      const attach = deps.applyGlbToggle(true);
-      if (deps.forceGlb()) {
-        store.assetStage = true;
-        try { await attach; } finally { if (current()) store.assetStage = false; }
+      const required = deps.forceGlb();
+      if (required) setStage('vehicle-models');
+      const attach = deps.applyGlbToggle(true, required ? owner?.signal : undefined, () => {
+        if (current() && store.loadStage === 'vehicle-models') latestProgressAt = performance.now();
+      });
+      if (required) {
+        await attach;
         if (!current()) return false;
+      } else {
+        void attach.catch((error: unknown) => {
+          if (!current()) return;
+          store.assetDegraded = true;
+          store.assetIssues.push({ key: 'vehicle', status: 'failed', detail: String(error).slice(0, 240) });
+          if (store.loadStage === 'ready') setStage('degraded');
+        });
       }
     }
     if (perf && current()) perf.event({ stage: 'glb-wait', durationMs: deps.getGlbOn() && deps.forceGlb() ? performance.now() - perfGlbAt : null, status: !deps.getGlbOn() ? 'skipped' : deps.forceGlb() ? 'complete' : 'background-pending' }, perfLoadingEpoch);
@@ -264,6 +377,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     deps.resetSessionCursors();
     if (deps.debug) deps.exposeVehicles();
     const perfWarmAt = perf ? performance.now() : 0;
+    setStage('shader-prepare');
     deps.prewarmShaders();
     if (perf && current()) perf.event({ stage: 'shader-prewarm', durationMs: performance.now() - perfWarmAt }, perfLoadingEpoch);
     store.startTime = start;
@@ -278,27 +392,31 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   }
 
   return {
-    loadData,
-    loadMapOnly,
+    loadData: (source: LoadSource) => loadSession('replay', source),
+    loadMapOnly: (map: LoadMapOnlyOptions) => loadSession('map', undefined, map),
     startPlayback,
     bumpSessionGen() { sessionGen++; },
-    invalidateLoadingTokens() { loadGeneration++; sessionEpoch++; },
-    invalidateForDestroy() { loadGeneration++; sessionEpoch++; },
+    invalidateLoadingTokens() { releaseOwner(); setStage('cancelled'); store.loadError = null; },
+    invalidateForDestroy() { releaseOwner(); setStage('cancelled'); store.loadError = null; },
     sessionGen: () => sessionGen,
     sessionEpoch: () => sessionEpoch,
     sessionMode: () => SESSION_MODE,
     setSessionMode(mode: 'replay' | 'map') { SESSION_MODE = mode; },
-    readySession: () => perfReadySession,
-    loadingEpoch: () => perfLoadingEpoch,
+    setHostActive(active: boolean) { updateRenderActivity(active, contextAvailable); },
+    setContextAvailable(available: boolean) { updateRenderActivity(hostActive, available); },
+    workspaceDiagnostics: () => workspaceDiagnostics?.() ?? null,
     tryMarkFirstReadyFrame(now: number) {
+      if (readyEpoch !== sessionEpoch || store.loadStage !== 'first-frame' || !hostActive || !contextAvailable) return;
       const perf = deps.perf();
-      if (!perf || perfFirstSubmitted || !(store.hasData || store.mapReady)) return;
-      if (perfReadySession !== sessionEpoch || perfLoadingEpoch !== perf.epoch) return;
-      perfFirstSubmitted = true;
-      perf.event({ stage: 'firstReadyFrameSubmittedMs', durationMs: now - perfLoadingStart }, perfLoadingEpoch);
+      if (perf && perfLoadingEpoch === perf.epoch) perf.event({ stage: 'firstReadyFrameSubmittedMs', durationMs: now - perfLoadingStart }, perfLoadingEpoch);
+      setStage(store.assetDegraded ? 'degraded' : 'ready');
     },
-    isReadySession: () => perfReadySession === sessionEpoch,
-    clearReadySession() { perfReadySession = null; },
+    handleFirstRenderError(error: unknown) {
+      if (store.loadStage !== 'first-frame') return false;
+      finishError(error);
+      return true;
+    },
+    isReadySession: () => readyEpoch === sessionEpoch,
+    clearReadySession() { readyEpoch = null; },
   };
 }
-

@@ -152,6 +152,7 @@ function track(d) {
 
 
 beforeEach(() => {
+  vi.spyOn(assetProvider, 'url').mockImplementation(path => 'https://assets.test' + path)
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('unit tests run without network'))))
   vi.spyOn(assetProvider, 'fetch').mockImplementation((...args) => fetch(...args))
   source.loadPlaybackData.mockReset()
@@ -605,15 +606,18 @@ describe('destroyed vehicle visuals in the real scene lifecycle', () => {
   it('GLB completion after session replacement cannot attach or allocate instance material clones', async () => {
     window.history.replaceState(null, '', '/?debug&q=mid')
     const parked = track(deferred())
-    vi.spyOn(assetProvider, 'bytes').mockReturnValue(parked.promise)
+    vi.spyOn(assetProvider, 'bytes').mockResolvedValue(new Uint8Array([1]))
     vi.spyOn(assetProvider, 'json').mockResolvedValue(null)
     const material = new THREE.MeshStandardMaterial(), geometry = new THREE.BoxGeometry()
     const template = new THREE.Group()
     template.add(new THREE.Mesh(geometry, material))
     const clone = vi.spyOn(material, 'clone'), dispose = vi.spyOn(material, 'dispose')
-    vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementation((_bytes, _path, done) => done({ scene: template }))
+    const parser = vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementation((_bytes, _path, done) => {
+      parked.promise.then(() => done({ scene: template }))
+    })
     const { api, vehicles } = await load([vehicle()])
     api.setGlb(true)
+    await vi.waitFor(() => expect(parser).toHaveBeenCalledTimes(1))
     const nextSession = { loadScene: vi.fn().mockResolvedValue(dataFor([])), getState: () => ({ canonical: null }) }
     await api.loadData({ kind: 'local', file: new File(['next'], 'next.wotbreplay'), session: nextSession })
     parked.resolve(new Uint8Array([1]))

@@ -22,6 +22,9 @@
   pointer-events: none;
 }
 
+.asset-degraded-details { pointer-events: auto; }
+.asset-degraded-details ul { max-block-size: 25dvh; overflow: auto; overflow-wrap: anywhere; }
+
 .pb-note { margin: var(--space-4) 0; color: var(--color-text-secondary); font: var(--type-body); }
 
 .pb-root.roster-side .roster-surface {

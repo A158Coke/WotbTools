@@ -162,7 +162,7 @@ export interface GlbCacheEntry {
 }
 
 export interface VehicleRuntimeDeps {
-  store: { glbOn: boolean; lastKnownOn: boolean }
+  store: { glbOn: boolean; lastKnownOn: boolean; loadStage?: string; assetIssues?: { key: string; status: string; detail: string }[]; assetDegraded?: boolean }
   destroyed(): boolean
   sessionGen(): number
   getScene(): THREE.Scene | null
@@ -191,7 +191,8 @@ export interface VehicleRuntimeHandle {
   getVehicles(): RuntimeVehicle[]
   buildVehicles(): void
   loadGlb(tankId: number): Promise<GlbCacheEntry | null>
-  applyGlbToggle(on: boolean): Promise<void>
+  applyGlbToggle(on: boolean, signal?: AbortSignal, onProgress?: () => void): Promise<void>
+  assetCounts(): { active: number; waiting: number; draining: number; templates: number }
   glbOn(): boolean
   setLowPoly(v: RuntimeVehicle, show: boolean): void
   applyPose(v: RuntimeVehicle): void

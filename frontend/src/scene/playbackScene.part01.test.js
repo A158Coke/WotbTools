@@ -152,6 +152,7 @@ function track(d) {
 
 
 beforeEach(() => {
+  vi.spyOn(assetProvider, 'url').mockImplementation(path => 'https://assets.test' + path)
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('unit tests run without network'))))
   vi.spyOn(assetProvider, 'fetch').mockImplementation((...args) => fetch(...args))
   source.loadPlaybackData.mockReset()
@@ -307,6 +308,23 @@ describe('opt-in profiler ownership', () => {
     expect(secondHandle.snapshot().gpu.status).toBe('not-initialized')
   })
 
+  it('后台完成资产加载后，只在恢复并绘制当前回放时结束首帧等待', async () => {
+    window.history.replaceState(null, '', '/?q=low')
+    const frame = stubFrames()
+    source.loadPlaybackData.mockResolvedValue(minimalData())
+    const { api, store } = createScene()
+    api.setPaused(true)
+    await api.loadData({ kind: 'local', file: new File(['x'], 'paused.wotbreplay') })
+    frame()
+    expect(window.__pbPerf).toBeUndefined()
+    expect(store.hasData).toBe(true)
+    expect(store.loadStage).toBe('first-frame')
+    api.setPlaying(false)
+    api.setPaused(false)
+    expect(store.loadStage).toBe(store.assetDegraded ? 'degraded' : 'ready')
+    expect(store.playing).toBe(false)
+  })
+
   it('records map ready submission only after an actual render', async () => {
     window.history.replaceState(null, '', '/?perf&q=low')
     const frame = stubFrames()
@@ -344,6 +362,7 @@ describe('opt-in profiler ownership', () => {
     const { api, store } = createScene()
     await api.loadData({ kind: 'local', file: new File(['x'], 'x') })
     expect(store.hasData).toBe(true)
+    expect(window.__pbPerf.snapshot().identity.mapId).toBe(minimalData().meta.map_id)
     expect(window.__pbPerf.snapshot().events.some(e => e.stage === 'firstReadyFrameSubmittedMs')).toBe(false)
     frame()
     const readyEvents = window.__pbPerf.snapshot().events.filter(e => e.stage === 'firstReadyFrameSubmittedMs')
@@ -402,9 +421,10 @@ describe('opt-in profiler ownership', () => {
     window.history.replaceState(null, '', '/?perf&q=low')
     const frame = stubFrames()
     const render = vi.spyOn(THREE.WebGLRenderer.prototype, 'render').mockImplementation(() => { throw new Error('render failed') })
-    const { api } = createScene()
+    const { api, store } = createScene()
     await api.loadMapOnly({ mapId: 1 })
-    expect(frame).toThrow('render failed')
+    frame()
+    expect(store.loadError).toMatchObject({ stage: 'first-frame', detail: 'render failed' })
     expect(render.mock.instances[0].info.autoReset).toBe(true)
   })
 
@@ -477,7 +497,7 @@ describe('opt-in profiler ownership', () => {
     const { api } = createScene()
     let observer
     const pendingLoad = track(deferred())
-    const session = { loadScene: vi.fn((_file, cb) => { observer = cb; return pendingLoad.promise }), getState: () => null }
+    const session = { loadScene: vi.fn((_file, cb) => { observer = cb.observer; return pendingLoad.promise }), getState: () => null }
     const task = api.loadData({ kind: 'local', file: new File(['x'], 'x'), session })
     observer({ stage: 'first', durationMs: 1 })
     expect(window.__pbPerf.snapshot().events.some(e => e.stage === 'first')).toBe(true)
@@ -495,7 +515,7 @@ describe('playbackScene 会话代数契约', () => {
     const session = { loadScene: vi.fn().mockResolvedValue(result.scenePlayback), getState: () => result }
     const file = new File(['x'], 'shared.wotbreplay')
     await api.loadData({ kind: 'local', file, session })
-    expect(session.loadScene).toHaveBeenCalledWith(file)
+    expect(session.loadScene).toHaveBeenCalledWith(file, expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(source.loadPlaybackData).not.toHaveBeenCalled()
     expect(store.hasData).toBe(true)
     expect(store.playbackSession.canonical.dataset).toEqual(result.canonical.dataset)

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { registerTextureDependency } from '../materialDispose.js'
 import type { Group, InstancedMesh, Mesh, Object3D, ShaderMaterial, Texture } from 'three'
 import { sceneHasSkyFlags, strictSurfacesOf, isWaterNode as isWaterNodeRule } from '../sceneryAssemblyRules.js'
 import { resolveSceneryExtras, makeTexResolvers, assembleSceneryMaterials } from '../sceneryAssembly.js'
@@ -94,7 +95,8 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
       ? '导出器标记变体映射不完整，已 fail-closed 隐藏带标记节点'
       : '变体映射缺失/未知，已隐藏全部带标记节点');
   }
-  const sceneryExtras = await resolveSceneryExtras(gltf);
+  const sceneryExtras = await resolveSceneryExtras(gltf, ctx.stale,
+    error => ctx.noteAsset('scenery-textures', 'failed', String(error).slice(0, 200)));
   if (ctx.stale()) { ctx.disposeObject3D(gltf.scene); return { stale: true, writes }; }
   const strictSurfaces = strictSurfacesOf(gltf.scene);
   const isWaterNode = (name: string, mat: import('../sceneryAssemblyRules.js').SurfaceMaterial | null | undefined) =>
@@ -120,6 +122,7 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
           depthBits,
         });
         writes.waterTexDispose = waterCoast.heightTex;
+        if (waterCoast.heightTex) registerTextureDependency(gltf.scene, waterCoast.heightTex)
         if (DEBUG) window.__waterCoast = { present: true, span: waterCoast.mapSpan, materials: 0 };
       }
     } catch (e) { console.warn('水面海岸线高度场创建失败（按不淡出继续）:', e); }

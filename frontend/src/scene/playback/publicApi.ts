@@ -166,6 +166,7 @@ export function createPlaybackApi(S: Host) {
         try { S.controls.dispose(); } catch (_) {}
       }
       if (S.renderer) {
+        S.detachContextEvents?.();
         S.gpu?.dispose();
         S.renderer.dispose();
         try { S.renderer.forceContextLoss(); } catch (_) {}

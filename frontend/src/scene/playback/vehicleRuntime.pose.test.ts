@@ -39,6 +39,7 @@ const provider = vi.hoisted(() => ({
   bytes: vi.fn(),
   json: vi.fn(),
   configured: () => true,
+  url: (path: string) => 'https://assets.test/v/dataset' + path,
 }))
 vi.mock('../assetProvider.js', () => ({ assetProvider: provider }))
 vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({

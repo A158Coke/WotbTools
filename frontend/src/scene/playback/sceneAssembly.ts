@@ -55,6 +55,16 @@ export function installSceneAssembly(S: Host) {
       setFollow: (eid: number | null) => S.cameraRuntime.setFollow(eid),
     });
     S.scene = core.scene; S.camera = core.camera; S.renderer = core.renderer;
+    S.session.setContextAvailable(true);
+    const lost = () => S.session.setContextAvailable(false);
+    const restored = () => { S.session.setContextAvailable(true); S.invalidate(); };
+    const canvas = core.renderer.domElement;
+    canvas.addEventListener('webglcontextlost', lost);
+    canvas.addEventListener('webglcontextrestored', restored);
+    S.detachContextEvents = () => {
+      canvas.removeEventListener('webglcontextlost', lost);
+      canvas.removeEventListener('webglcontextrestored', restored);
+    };
     S.controls = core.controls; S.clock = core.clock; S.raycaster = core.raycaster;
     S.perfProbe?.attachRenderer?.(S.renderer);
     S.gpu?.attach(S.renderer);

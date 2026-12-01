@@ -1,4 +1,4 @@
-import { createPlaybackStore } from '../scene/playbackStore.js'
+import { createPlaybackStore, sceneStageMessage } from '../scene/playbackStore.js'
 import type { Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { SceneApiLike } from './replay3dPaneA.js'
@@ -156,10 +156,9 @@ watch((): [R3dBProps['pendingSeek'], boolean, boolean] => [props.pendingSeek, pr
 })
 
 
-const lastFileName = ref('')
-const loadingMessage = computed(() => S.t(store.assetStage ? 'agentReplay.loading_assets' : 'agentReplay.parsing'))
+const loadingMessage = computed(() => S.t(sceneStageMessage(store.loadStage)))
 const paneReady = computed(() => !props.file || !!props.blockedReason || !S.online.value.available
-  || !webgl.supported || !!store.err || !!store.hasData
+  || !webgl.supported || !!store.err || (store.hasData && store.loadStage !== 'first-frame')
   || props.file !== S.startedFile.value)
 
 const qualityBadge = computed(() =>
@@ -261,7 +260,6 @@ watch(detailPlayback, (canonical) => S.sceneApi?.setBattleClock?.(canonical?.clo
     pushLabelPrefs,
     markerPrefs3d,
     consumedSeekId,
-    lastFileName,
     loadingMessage,
     paneReady,
     qualityBadge,

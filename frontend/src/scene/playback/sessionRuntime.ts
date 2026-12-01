@@ -80,6 +80,7 @@ export function installSessionRuntime(S: Host) {
     if (S.renderer) {
       try { S.renderer.domElement.removeEventListener('pointerdown', S.cameraRuntime.onScenePointerDown); } catch (_) {}
       try { S.renderer.domElement.removeEventListener('pointerup', S.cameraRuntime.onScenePointerUp); } catch (_) {}
+      S.detachContextEvents?.();
       S.gpu?.detach();
       S.renderer.dispose();
       try { S.renderer.forceContextLoss(); } catch (_) {}
@@ -158,12 +159,12 @@ export function createPlaybackSession(S: Host) {
     setCam: (mode) => S.cameraRuntime.setCam(mode),
     clampCameraTarget: S.clampCameraTarget,
     constrainFreeCameraAltitude: () => S.cameraRuntime.constrainFreeCameraAltitude(),
-    loadMapImage: () => S.mapWorld.loadMapImage(),
+    loadMapImage: (signal, onProgress) => S.mapWorld.loadMapImage(signal, onProgress),
     buildBases: S.buildBases,
     buildSpawns: S.buildSpawns,
     buildVehicles: () => S.vehicles.buildVehicles(),
     setupContactShadows: () => S.contactShadowCtl.setup(),
-    applyGlbToggle: (on) => S.vehicles.applyGlbToggle(on),
+    applyGlbToggle: (on, signal, onProgress) => S.vehicles.applyGlbToggle(on, signal, onProgress),
     buildRoster: () => S.labels.buildRoster(),
     buildMarkers: () => S.rebuildMarkersWithIdentitySnapshot(),
     prepareResolvers: S.prepareResolvers,

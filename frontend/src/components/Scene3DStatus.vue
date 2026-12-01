@@ -11,6 +11,7 @@ const props = defineProps({
   mode: { type: String, required: true, validator: v => ['unsupported', 'loading', 'error'].includes(v) },
   progress: { type: Number, default: null },
   message: { type: String, default: '' },
+  detail: { type: String, default: '' },
   webglStatus: { type: String, default: WEBGL_STATUS.UNAVAILABLE },
   retryable: { type: Boolean, default: true },
   dismissible: { type: Boolean, default: false },
@@ -42,6 +43,10 @@ const unsupportedDescription = computed(() => t(
       :title="t('scene3d.error_title')"
       :description="message || t('scene3d.error_generic')"
     >
+      <details v-if="detail" class="scene-status-detail">
+        <summary>{{ t('agentReplay.load_details') }}</summary>
+        {{ detail }}
+      </details>
       <AppButton v-if="retryable" variant="primary" data-testid="scene3d-retry" @click="emit('retry')">
         <RotateCcw :size="16" aria-hidden="true" />
         {{ t('scene3d.retry') }}
@@ -88,6 +93,8 @@ const unsupportedDescription = computed(() => t(
 }
 
 .scene-status-card { inline-size: min(100%, 480px); box-shadow: var(--elevation-3); }
+
+.scene-status-detail { max-inline-size: 100%; overflow-wrap: anywhere; }
 
 .scene-status-progress {
   display: grid;

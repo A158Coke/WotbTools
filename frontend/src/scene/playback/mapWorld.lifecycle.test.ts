@@ -16,7 +16,7 @@ vi.mock('../assetProvider.js', () => ({ assetProvider: provider }))
 const gltfMock = vi.hoisted(() => ({ mode: 'idle' as 'idle' | 'load-scene' }))
 vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
   GLTFLoader: class {
-    load(_url: string, onLoad: (g: { scene: THREE.Object3D }) => void, _onProgress: unknown, onError: (e: unknown) => void) {
+    parse(_bytes: ArrayBuffer, _path: string, onLoad: (g: { scene: THREE.Object3D }) => void, onError: (e: unknown) => void) {
       if (gltfMock.mode === 'load-scene') onLoad({ scene: new THREE.Group() })
       else onError?.(new Error('stub: no scenery'))
     }
@@ -43,6 +43,7 @@ vi.mock('./mapAssets.js', async (importOriginal) => {
 })
 
 import { createPerf } from './perf.ts'
+import { disposeObject3D } from '../materialDispose.ts'
 import { createMapWorld } from './mapWorld.js'
 import type { MapWorldDeps } from './mapWorld.js'
 import { assembleMapScenery } from './mapAssets.js'
@@ -120,7 +121,7 @@ describe('mapWorld dispose（会话 teardown 资源卫生）', () => {
     }
     urls.map = { scenery: 'http://assets/scenery.glb', destructibles: 'http://assets/destructibles.json' }
     gltfMock.mode = 'load-scene'
-    provider.fetch.mockResolvedValue({ ok: true, json: async () => ({ instances: [{ id: 1, pos: [10, 10, 0] }] }) })
+    provider.fetch.mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(4), json: async () => ({ instances: [{ id: 1, pos: [10, 10, 0] }] }) })
     await handle.loadMapImage()
     expect(handle.meshOwner()).not.toBeNull()
     expect(handle.destruct()).not.toBeNull()
@@ -132,7 +133,7 @@ describe('mapWorld dispose（会话 teardown 资源卫生）', () => {
     expect(handle.destructPickList()).toBeNull()
     expect(handle.mapScenery()).toBeNull()
     expect(handle.occlGrid()).toBeNull()
-    expect(deps.disposeObject3D).toHaveBeenCalledWith(group)
+    expect(deps.disposeObject3D).toHaveBeenCalledWith(group, expect.any(Set))
     expect(scene.children.length).toBe(0)
   })
 })
@@ -176,6 +177,25 @@ describe('assembleMapScenery 会话失效复查（每个 await 之后）', () =>
     expect(ctx.disposeObject3D).toHaveBeenCalledWith(gltf.scene)
     expect('mapScenery' in result.writes).toBe(false)
     expect('occlGrid' in result.writes).toBe(false)
+  })
+
+  it('切场后停止 extras 纹理派发，已完成的 callback-only 纹理并入原 GLTF 的释放集合', async () => {
+    const texture = new THREE.Texture()
+    const dispose = vi.spyOn(texture, 'dispose')
+    let finish!: (texture: THREE.Texture) => void
+    const first = new Promise<THREE.Texture>(resolve => { finish = resolve })
+    const getDependency = vi.fn().mockReturnValueOnce(first).mockResolvedValue(texture)
+    const gltf = { scene: new THREE.Group(), parser: {
+      json: { materials: [{ extras: { maskTexture: 1, lightmap: 2 } }] }, getDependency,
+    } }
+    const { ctx, setStale } = makeCtx({ disposeObject3D })
+    const loading = assembleMapScenery(gltf, ctx)
+    expect(getDependency).toHaveBeenCalledTimes(1)
+    setStale(true)
+    finish(texture)
+    expect((await loading).stale).toBe(true)
+    expect(getDependency).toHaveBeenCalledTimes(1)
+    expect(dispose).toHaveBeenCalledTimes(1)
   })
 
   it('destructDoc 晚 resolve + stale：只返回空 writes，不摘除已挂载宿主布景', async () => {
