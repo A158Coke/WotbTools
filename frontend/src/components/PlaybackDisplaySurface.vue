@@ -163,6 +163,22 @@ watch(() => [props.open, props.portrait, props.dropdown, props.wide, props.host,
   measure()
 }, { flush: 'post' })
 watch(() => props.open, (open) => syncFocus(open), { flush: 'post' })
+// Toolbar items can move an open dropdown's anchor without resizing the button or host.
+watch(() => props.open && props.dropdown && props.anchor, (anchor, _, onCleanup) => {
+  if (!anchor) return
+  let previous = anchor.getBoundingClientRect()
+  let frame
+  function trackAnchor() {
+    const current = anchor.getBoundingClientRect()
+    if (current.left !== previous.left || current.top !== previous.top) {
+      previous = current
+      measure()
+    }
+    frame = requestAnimationFrame(trackAnchor)
+  }
+  frame = requestAnimationFrame(trackAnchor)
+  onCleanup(() => cancelAnimationFrame(frame))
+}, { flush: 'post', immediate: true })
 onMounted(() => {
   if (typeof ResizeObserver !== 'undefined') observer = new ResizeObserver(measure)
   nextTick(() => {

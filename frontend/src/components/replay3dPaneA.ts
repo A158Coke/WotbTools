@@ -12,7 +12,6 @@ import type { Ref } from 'vue'
 import { createPlaybackStore } from '../scene/playbackStore.js'
 import { feedbackPrefs, setFeedbackPref } from '../composables/useFeedbackPrefs.js'
 import { replaySettingsDiff, type Replay3DSettings } from '../scene/playback/renderSettings.js'
-import type { RenderSettingsPatch } from '../scene/playback/renderSettings.js'
 import { discardReloadReplay, stageReplayForReload } from '../replay-local/replayReloadCache.js'
 import { showToast } from '../composables/useToast.js'
 import type { initPlayback } from '../scene/playbackScene.js'
@@ -23,6 +22,7 @@ export type SceneApiLike = ReturnType<typeof initPlayback>
 
 export interface R3dAParts {
   store: Store
+  settingsLocked: Ref<boolean>
   rootEl: Ref<HTMLElement | null>
   webgl: { supported: boolean }
   closeAnnotation: () => void
@@ -30,7 +30,7 @@ export interface R3dAParts {
   shortWorkspace: Ref<boolean>
   CAMERAS: Ref<ReadonlyArray<{ id: string; label: string }> | string[]>
   sceneApi: SceneApiLike | null
-  stageReloadReplay?: (contactShadows?: boolean) => Promise<void>
+  stageReloadReplay?: (contactShadows?: boolean, isCurrent?: () => boolean) => Promise<void>
   resumePending?: Ref<boolean>
   claimResume?: () => boolean
   consumeResume?: () => void
@@ -70,7 +70,6 @@ const { labelPrefs, hpPrefs, markerPrefs, uiPrefs, lastKnownPrefs, declutterActi
 const uiHidden = ref(false)
 const settingsOpen = ref(false)
 const settingsAnchor = ref<HTMLElement | null>(null)
-let queuedRenderSettings: { file: unknown; revision: number | undefined; patch: RenderSettingsPatch } | null = null
 const settingsDraft = ref<Replay3DSettings>({
   qualityKey: 'high',
   logdepth: false,
@@ -79,6 +78,7 @@ const settingsDraft = ref<Replay3DSettings>({
   contactShadows: false,
   battleSound: feedbackPrefs.value.battleSound,
 })
+let settingsBaseline: Replay3DSettings
 function currentSettings(): Replay3DSettings {
   return {
     qualityKey: S.store.qualityKey as Replay3DSettings['qualityKey'],
@@ -94,7 +94,8 @@ function toggleSettings(anchor: HTMLElement | null): void {
   if (uiHidden.value) setUiHidden(false)
   displayOpen.value = false
   S.closeAnnotation()
-  settingsDraft.value = { ...currentSettings(), ...queuedRenderSettings?.patch }
+  settingsBaseline = { ...currentSettings(), ...S.sceneApi?.pendingSettings?.() }
+  settingsDraft.value = { ...settingsBaseline }
   settingsAnchor.value = anchor
   settingsOpen.value = true
 }
@@ -106,43 +107,27 @@ function setDraftQuality(key: Replay3DSettings['qualityKey']): void {
   }
 }
 async function saveSettings(): Promise<void> {
-  const diff = replaySettingsDiff(settingsDraft.value, currentSettings())
+  const diff = replaySettingsDiff(settingsDraft.value, settingsBaseline)
   settingsOpen.value = false
-  if (!diff.changed && !queuedRenderSettings) return
+  if (!diff.changed) return
   if (diff.live.armorHighlight !== undefined) S.sceneApi?.setArmorHighlight?.(diff.live.armorHighlight)
   if (diff.live.battleSound !== undefined) setFeedbackPref('battleSound', diff.live.battleSound)
-  if (S.store.loading) {
-    queuedRenderSettings = diff.render
-      ? { file: props.file, revision: props.selectionRevision, patch: diff.render }
-      : null
-    return
-  }
-  queuedRenderSettings = null
   if (diff.render) await S.sceneApi?.applyRenderSettings?.(diff.render)
 }
 
-onMounted(() => {
-  watch([
-    () => props.file, () => props.selectionRevision, () => props.active,
-    () => S.store.loading, () => S.store.hasData, () => S.store.err,
-  ], async ([file, revision, active, loading, ready, error]) => {
-    const queued = queuedRenderSettings
-    if (!queued) return
-    if (queued.file !== file || queued.revision !== revision || !active || error) {
-      queuedRenderSettings = null
-    } else if (!loading && ready) {
-      queuedRenderSettings = null
-      await S.sceneApi?.applyRenderSettings?.(queued.patch)
-    }
-  }, { flush: 'post' })
+watch([() => props.file, () => props.selectionRevision, () => props.active], ([file, revision, active], [oldFile, oldRevision]) => {
+  if (!active || file !== oldFile || revision !== oldRevision) {
+    closeSettings()
+    S.sceneApi?.discardLoadingSettings()
+  }
 })
 
 function sameReplayFiles(next: readonly unknown[], previous: readonly File[]): boolean {
   return next.length === previous.length && next.every((file, index) => file === previous[index])
 }
-async function stageReloadReplay(contactShadows?: boolean): Promise<void> {
+async function stageReloadReplay(contactShadows?: boolean, isCurrent = () => true): Promise<void> {
   const file = props.file
-  if (!(file instanceof File)) return
+  if (!(file instanceof File)) throw new Error('No replay selected')
   const capturedFiles = (props.replayFiles ?? []).filter((item): item is File => item instanceof File)
   const files = capturedFiles.includes(file) ? capturedFiles : [file, ...capturedFiles]
   const selectionRevision = props.selectionRevision
@@ -152,7 +137,7 @@ async function stageReloadReplay(contactShadows?: boolean): Promise<void> {
     reloadId = await stageReplayForReload({
       files, currentIndex: files.indexOf(file), demo: !!props.demo, contactShadows: shadowTarget,
     })
-    const unchanged = props.selectionRevision === selectionRevision
+    const unchanged = isCurrent() && props.selectionRevision === selectionRevision
       && props.file === file
       && sameReplayFiles(props.replayFiles ?? [], capturedFiles)
     if (!unchanged) throw new Error('Replay selection changed before reload')
@@ -254,6 +239,7 @@ const detailsOpen = ref(false)
 const detailsSide = ref('right')
 
 function followFromRoster(eid: number): void {
+  if (S.settingsLocked.value) return
   selectedEid.value = eid
   displayOpen.value = false
   followUnlessRecorder(eid)
@@ -262,6 +248,7 @@ function followUnlessRecorder(eid: number): void {
   if (S.store.cam !== 'recorder') S.sceneApi?.setFollow?.(eid)
 }
 function handleSceneSelect(eid: number | null, event: MouseEvent | null = null): void {
+  if (S.settingsLocked.value) return
   if (eid == null) { closeDetails(); return }
   selectVehicle(eid, event)
   followUnlessRecorder(eid)

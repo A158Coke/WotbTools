@@ -392,6 +392,7 @@ export async function runPlaybackFullscreenSettingsScenario(env, scenario) {
   }
   const trigger = '[data-testid="replay3d-settings-entry-fullscreen"]'
   const dialog = '[data-testid="replay3d-settings"]'
+  const quality = '[data-testid="replay3d-settings-quality"] button'
   const sound = '[data-testid="settings-battle-sound"]'
   const isChecked = () => page.evaluate(`document.querySelector(${JSON.stringify(sound)})?.checked`)
   const prefix = '/fixture-replay-settings-assets'
@@ -408,7 +409,7 @@ export async function runPlaybackFullscreenSettingsScenario(env, scenario) {
         if (path === `${prefix}/index.json`) {
           response.setHeader('Content-Type', 'application/json')
           response.end(JSON.stringify({ maps: { 43: { key: 'rift' } } }))
-        } else if (path.endsWith('/ground.webp')) {
+        } else if (path.endsWith('/ground.webp') && !terrainResponse) {
           terrainResponse = response
         } else {
           response.writeHead(404).end()
@@ -417,7 +418,7 @@ export async function runPlaybackFullscreenSettingsScenario(env, scenario) {
     })
     assetServer = server
     const assets = `${origin}${prefix}`
-    await page.goto(`${origin}/?view=agent-replay&ws-auth=1&ws-login=resolve&ws-3d-manual-start=1&debug&assets=${encodeURIComponent(assets)}`)
+    await page.goto(`${origin}/?view=agent-replay&ws-auth=1&ws-login=resolve&ws-3d-manual-start=1&debug&perf&q=low&logdepth=0&assets=${encodeURIComponent(assets)}`)
     await page.waitFor(() => !!document.querySelector('[data-testid="select-files-input"]'), { label: 'replay file input' })
     await send('DOM.enable')
     const { root } = await send('DOM.getDocument')
@@ -430,6 +431,19 @@ export async function runPlaybackFullscreenSettingsScenario(env, scenario) {
     await click('.replay3d-floating-fullscreen')
     await page.waitFor(() => document.fullscreenElement === document.querySelector('.pb-root'), { label: '3D native fullscreen while loading' })
     await click(`${trigger}.replay3d-floating-settings`)
+    await click(`${quality}[data-value="high"]`)
+    await click('[data-testid="settings-logdepth"]')
+    await click('[data-testid="replay3d-settings-save"]', { reveal: true })
+    await click(`${trigger}.replay3d-floating-settings`)
+    check(failures, await page.evaluate(`document.querySelector('[data-testid="settings-logdepth"]').checked`),
+      'reopening before assets finish must show the previously saved depth setting')
+    await click(`${quality}[data-value="mid"]`)
+    await click('[data-testid="replay3d-settings-save"]', { reveal: true })
+    check(failures, await page.probe(() => window.__pbPane.store.loading
+      && window.__pbPane.store.qualityKey === 'low' && !window.__pbPane.store.logdepth
+      && new URL(location.href).searchParams.get('q') === 'low'),
+    'loading saves must keep the confirmed renderer and URL until the scene is ready')
+    await click(`${trigger}.replay3d-floating-settings`)
     const original = await isChecked()
     await click(sound)
     const draft = await isChecked()
@@ -438,23 +452,47 @@ export async function runPlaybackFullscreenSettingsScenario(env, scenario) {
     if (!terrainResponse) throw new Error('the replay terrain request must still be pending with the draft open')
     terrainResponse.writeHead(404).end()
     await page.waitFor(() => window.__pbPane?.store.hasData && !window.__pbPane.store.loading, { label: '3D playback ready' })
+    await page.waitFor(() => window.__pbPane.store.qualityKey === 'mid' && window.__pbPane.store.logdepth
+      && window.__pbPane.store.settingsPhase === 'idle' && new URL(location.href).searchParams.get('q') === 'mid',
+    { label: 'ready scene commits the latest quality and retained depth setting' })
+    const builds = await page.probe(() => window.__pbPerf.snapshot().events.filter(event =>
+      event.stage === 'render-settings.build' && event.status === 'start').length)
+    check(failures, builds === 1, `loading saves must rebuild the ready scene exactly once, saw ${builds}`)
     await page.waitForValue(clickCenterExpression(`.controls ${trigger}`, { reveal: false }), Boolean, { label: 'inline settings button replaces the floating button' })
     check(failures, await isChecked() === draft, 'the open dialog must preserve the edited draft after playback is ready')
-    const anchored = await page.callWith((panelSelector, buttonSelector) => {
+    const placement = await page.callWith(async (panelSelector, buttonSelector) => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       const panel = document.querySelector(panelSelector)?.getBoundingClientRect()
       const button = document.querySelector(buttonSelector)?.getBoundingClientRect()
-      if (!panel || !button) return false
+      if (!panel || !button) return null
       const gap = parseFloat(getComputedStyle(document.fullscreenElement).getPropertyValue('--space-1')) || 4
-      return Math.abs(panel.right - button.right) <= 2
-        && (Math.abs(panel.top - button.bottom - gap) <= 2 || Math.abs(button.top - panel.bottom - gap) <= 2)
+      return { rightOffset: panel.right - button.right, aboveGap: button.top - panel.bottom,
+        belowGap: panel.top - button.bottom, gap }
     }, dialog, trigger)
-    check(failures, anchored, 'the open dialog must align with the visible inline settings button after the handoff')
+    check(failures, placement && Math.abs(placement.rightOffset) <= 2
+      && (Math.abs(placement.aboveGap - placement.gap) <= 2 || Math.abs(placement.belowGap - placement.gap) <= 2),
+    `the open dialog must align with the visible inline settings button after the handoff: ${JSON.stringify(placement)}`)
     for (const type of ['keyDown', 'keyUp']) {
       await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
     }
     await page.waitForValue(`!document.querySelector(${JSON.stringify(dialog)})`, Boolean, { label: 'Escape closes settings' })
     check(failures, await page.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(trigger)}) && !!document.fullscreenElement`),
       'Escape must restore focus to the visible settings button while staying in fullscreen')
+    const warning = '[data-testid="scene3d-asset-degraded"]'
+    const warningClear = await page.callWith(selector => {
+      const root = document.fullscreenElement
+      const notice = root.querySelector(selector).getBoundingClientRect()
+      return ['.topbar', '.controls'].every(other => {
+        const rect = root.querySelector(other).getBoundingClientRect()
+        return notice.top >= rect.bottom || notice.bottom <= rect.top || notice.left >= rect.right || notice.right <= rect.left
+      })
+    }, warning)
+    check(failures, warningClear, 'the asset warning must clear the score HUD and transport controls')
+    await click('[data-testid="scene3d-asset-degraded-dismiss"]')
+    check(failures, await page.evaluate(`!document.querySelector(${JSON.stringify(warning)}) && window.__pbPane.store.assetDegraded`),
+      'dismissing the warning must preserve the degraded scene')
+    await click('.pb-root [data-testid="playback-fullscreen"]')
+    await page.waitFor(() => !document.fullscreenElement, { label: 'exit native fullscreen after the scene is ready' })
   } finally {
     if (terrainResponse && !terrainResponse.writableEnded) terrainResponse.writeHead(404).end()
     await closePageTarget(env.chrome, targetId)

@@ -203,14 +203,29 @@ export async function runRosterGeometryScenario(env, scenario) {
   }
 
   await captureMobileReview(page, scenario)
-  await page.evaluate('window.scrollTo(0, 0)')
-  await waitForStableLayout(page)
-  if (['roster-geometry-1600x900-desktop', 'roster-geometry-844x390-landscape-coarse'].includes(scenario.name)) {
-    const floating = await page.probe(fullscreenCenter)
-    check(failures, floating?.floating && await page.evaluate(`(() => {
+  const checkClippedTransport = ['roster-geometry-1600x900-desktop', 'roster-geometry-844x390-landscape-coarse'].includes(scenario.name)
+  const portBottom = await page.callWith(clipTransport => {
+    const desktop = document.documentElement.classList.contains('desktop-shell')
+    const root = desktop ? document.querySelector('#main') : document.scrollingElement
+    const bottom = desktop ? root.getBoundingClientRect().bottom : innerHeight
+    let top = 0
+    if (clipTransport) {
+      // Place the transport halfway across the actual scrollport edge before testing the floating button.
       const row = document.querySelector('.pb-root .pb-controls').getBoundingClientRect()
-      return row.bottom > innerHeight && document.querySelectorAll('.pb-root [data-test="pb-fullscreen"]').length === 1
-    })()`), 'partially offscreen transport must offer exactly one hit-testable floating fullscreen button')
+      top = root.scrollTop + row.top + row.height / 2 - bottom
+    }
+    root.scrollTo({ top, behavior: 'instant' })
+    return bottom
+  }, checkClippedTransport)
+  await waitForStableLayout(page)
+  if (checkClippedTransport) {
+    const transport = await page.probe(() => {
+      const row = document.querySelector('.pb-root .pb-controls').getBoundingClientRect()
+      return { top: row.top, bottom: row.bottom, buttons: document.querySelectorAll('.pb-root [data-test="pb-fullscreen"]').length }
+    })
+    const floating = await page.probe(fullscreenCenter)
+    check(failures, transport.top < portBottom && transport.bottom > portBottom && transport.buttons === 1 && floating?.floating,
+      `partially offscreen transport must offer exactly one hit-testable floating fullscreen button: ${JSON.stringify({ transport, portBottom, floating })}`)
   }
   if (scenario.layout !== 'portrait') await reveal3DTransport(page)
   const geometry = await page.probe(rosterGeometryProbe)

@@ -33,7 +33,7 @@ export function normalizeId(id) {
 
 export function authBoundaryStubPlugin({ realReplay = false, fakeAnalysis = false } = {}) {
   const normalizedStubs = new Map([...AUTH_BOUNDARY_STUBS, ...(fakeAnalysis ? LOCAL_ANALYSIS_STUBS : [])]
-    .filter(([, to]) => !realReplay || /use-(auth|business-user-bootstrap)-stub\.js$/.test(to))
+    .filter(([, to]) => !realReplay || /use-(auth|business-user-bootstrap)-stub\.js$/.test(normalizeId(to)))
     .map(([from, to]) => [normalizeId(from), to]))
   return {
     name: 'wotb-browser-fixture-boundary',
@@ -55,9 +55,10 @@ export async function startFixtureServer({ realReplay = false, fakeAnalysis = fa
     root: frontendRoot,
     cacheDir: resolve(frontendRoot, 'node_modules/.vite-browser-interaction'),
     logLevel: 'error',
-    plugins: [authBoundaryStubPlugin({ realReplay, fakeAnalysis }), middleware && {
+    // Vite hashes plugin names when reusing the shared dependency cache.
+    plugins: [authBoundaryStubPlugin({ realReplay, fakeAnalysis }), {
       name: 'wotb-browser-workspace-fixture-http',
-      configureServer(instance) { instance.middlewares.use(middleware) },
+      configureServer(instance) { if (middleware) instance.middlewares.use(middleware) },
     }],
     define: { __BUILD_COMMIT__: '"browser-fixture"', __BUILD_TIME__: '"browser-fixture"' },
     publicDir: resolve(frontendRoot, '../common/assets'),

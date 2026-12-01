@@ -91,6 +91,21 @@ describe('PlaybackDisplaySurface', () => {
     expect(style.maxHeight).toBe('148px')
   })
 
+  it('follows an anchor that moves without resizing and stops tracking when closed', async () => {
+    const frames = vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(27)
+    const cancel = vi.spyOn(globalThis, 'cancelAnimationFrame')
+    const { wrapper, anchor } = await openSurface(rect(20, 80, 600, 44), rect(560, 80, 44, 44), { dropdown: true })
+    const { style } = wrapper.get('section').element
+    expect(style.left).toBe('284px')
+    anchor.getBoundingClientRect = () => rect(480, 120, 44, 44)
+    frames.mock.lastCall[0]()
+    await wrapper.vm.$nextTick()
+    expect(style.left).toBe('204px')
+    expect(style.top).toBe('88px')
+    await wrapper.setProps({ open: false })
+    expect(cancel).toHaveBeenCalledWith(27)
+  })
+
   it('dismisses on Escape/outside while preserving anchor clicks', async () => {
     const { wrapper, anchor } = await openSurface(rect(20, 20, 600, 600), rect(200, 400, 44, 44))
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))

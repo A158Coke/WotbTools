@@ -1,11 +1,10 @@
-import { confirm as appConfirm } from '../../composables/useConfirm.js'
 import { createVehicleLife } from './vehicleLife.ts'
 import { spansContainAt } from '../trackInterp.js'
 import { makeReplacedAt } from './identity.ts'
 import { GRID_DT } from './util.js'
-import { QUALITY_PRESETS, shadowQualityEligible } from './quality.js'
-import { boolPref, persistBoolPref, resolveQualityKey } from './preferences.ts'
-import { buildRenderSettingsReloadUrl, type RenderSettingsPatch } from './renderSettings.ts'
+import { QUALITY_PRESETS } from './quality.js'
+import { boolPref, resolveQualityKey } from './preferences.ts'
+import { buildRenderSettingsReloadUrl, type RenderSettingsPatch, type RenderTarget } from './renderSettings.ts'
 import { createContactShadowControl } from './contactShadowControl.ts'
 import type { Host } from '../playbackScene.js'
 import { bind } from '../hostBind.ts'
@@ -19,16 +18,10 @@ function persistedContactShadows(S: Host): boolean {
   return !!S.CONTACT_SHADOWS_PREF
 }
 
-function resolveContactPref(S: Host, patch: RenderSettingsPatch, qualityChanged: boolean): boolean {
-  if (patch.contactShadows !== undefined) return !!patch.contactShadows
-  if (qualityChanged) return persistedContactShadows(S)
-  return !!S.CONTACT_SHADOWS_PREF
-}
-
 export function installSceneState(S: Host, contactShadowOverride?: boolean) {
   Object.assign(S, {
-    setQuality: bind(S, setQuality),
-    applyRenderSettings: bind(S, applyRenderSettings),
+    setQuality: (qualityKey: keyof typeof QUALITY_PRESETS) => S.applyRenderSettings({ qualityKey }),
+    applyRenderSettings: (patch: RenderSettingsPatch) => S.session.applySettings(patch),
     applyGlbGate: bind(S, applyGlbGate),
     idxOf: bind(S, idxOf),
     hpAt: bind(S, hpAt),
@@ -90,99 +83,54 @@ export function installSceneState(S: Host, contactShadowOverride?: boolean) {
   S.contactShadowCtl.setEnabled(S.CONTACT_SHADOWS_PREF);
   S.applyQualityFeatures = () => {};
   S.requestWaterReflectionRefresh = () => {};
-  function setQuality(S: Host, k: keyof typeof QUALITY_PRESETS) {
-    if (!QUALITY_PRESETS[k] || k === S.QKEY) return;
-    const apply = () => {
-      if (S.perf) S.perf.interrupt('quality-change');
-      S.QKEY = k; S.Q = QUALITY_PRESETS[k];
-      try { localStorage.setItem('pb_quality', k); } catch (e) {}
-      S.store.qualityKey = S.QKEY;
-      S.store.qualityLabel = '画质 · ' + S.Q.label;
-      if (!shadowQualityEligible(k)) S.contactShadowCtl.setEnabled(false);
-      else S.contactShadowCtl.setEnabled(!!S.CONTACT_SHADOWS_PREF);
-      S.applyQualityFeatures();
-      S.applyGlbGate();
-    };
-    if (S.DATA) {
-      const reload = async () => {
-        const contactShadows = persistedContactShadows(S)
-        try { await S.stageReloadReplay?.(contactShadows); } catch (e) { return; }
-        if (S.perf) S.perf.interrupt('quality-change');
-        try { localStorage.setItem('pb_quality', k); } catch (e) {}
-        location.replace(buildRenderSettingsReloadUrl(location.href, {
-          qualityKey: k, armorHighlight: S.ARMOR_HIGHLIGHT, contactShadows,
-        }));
-      };
-      if (window.__TAURI__) { void reload(); return; }
-      appConfirm({
-        title: '切换画质',
-        message: '切换到「' + QUALITY_PRESETS[k].label + '」画质将重新加载回放，继续？',
-      }).then((ok) => { if (ok) void reload(); });
-      return;
+  S.confirmedSettings = (): RenderTarget => ({
+    qualityKey: S.store.qualityKey, logdepth: S.store.logdepth,
+    dynres: S.store.dynres, contactShadows: S.store.contactShadowsPref,
+  })
+  S.resolveSettings = (patch: RenderSettingsPatch, pending?: RenderTarget): RenderTarget => {
+    const base: RenderTarget = pending ?? S.confirmedSettings()
+    const qualityKey = patch.qualityKey && Object.hasOwn(QUALITY_PRESETS, patch.qualityKey)
+      ? patch.qualityKey : base.qualityKey
+    return {
+      qualityKey, logdepth: patch.logdepth ?? base.logdepth, dynres: patch.dynres ?? base.dynres,
+      contactShadows: patch.contactShadows ?? (!pending && qualityKey !== base.qualityKey
+        ? persistedContactShadows(S) : base.contactShadows),
     }
-    apply();
   }
-  async function applyRenderSettings(S: Host, patch: RenderSettingsPatch): Promise<boolean> {
-    const quality = patch.qualityKey;
-    const qualityChanged = quality !== undefined && !!QUALITY_PRESETS[quality] && quality !== S.QKEY;
-    const logdepthChanged = patch.logdepth !== undefined && !!patch.logdepth !== S.LOGDEPTH;
-    const dynresChanged = patch.dynres !== undefined && !!patch.dynres !== S.DYNRES;
-    const nextQuality = qualityChanged && quality ? quality : S.QKEY;
-    const nextContactPref = resolveContactPref(S, patch, qualityChanged);
-    const contactPrefChanged = nextContactPref !== !!S.CONTACT_SHADOWS_PREF;
-    const contactTarget = nextContactPref && shadowQualityEligible(nextQuality);
-    const contactShadowsChanged = contactTarget !== S.store.contactShadows;
-    const needsReload = qualityChanged || logdepthChanged || dynresChanged || contactShadowsChanged;
-    if (!needsReload && !contactPrefChanged) return false;
-    if (S.DATA && needsReload) {
-      try { await S.stageReloadReplay?.(nextContactPref); } catch (e) { return false; }
+  S.configureRenderer = (target: RenderTarget) => {
+    S.QKEY = target.qualityKey
+    S.Q = QUALITY_PRESETS[target.qualityKey]
+    S.LOGDEPTH = target.logdepth
+    S.DYNRES = target.dynres
+    S.contactShadowCtl.setEnabled(target.contactShadows)
+    S.applyGlbGate()
+    S.applyQualityFeatures()
+  }
+  S.commitSettings = (target: RenderTarget) => {
+    const previous: RenderTarget = S.confirmedSettings()
+    const patch: RenderSettingsPatch = { armorHighlight: S.ARMOR_HIGHLIGHT }
+    let saved = true
+    function save(key: string, value: string) {
+      try { localStorage.setItem(key, value) } catch { saved = false }
     }
-    if (contactPrefChanged) {
-      S.CONTACT_SHADOWS_PREF = nextContactPref;
-      S.store.contactShadowsPref = nextContactPref;
-      persistBoolPref('pb_contact_shadows', nextContactPref);
-      try {
-        const url = new URL(location.href);
-        if (url.searchParams.has('contactshadows')) {
-          url.searchParams.delete('contactshadows');
-          window.history.replaceState(window.history.state, '', url);
-        }
-      } catch (e) {}
+    if (previous.qualityKey !== target.qualityKey) {
+      patch.qualityKey = target.qualityKey
+      patch.contactShadows = target.contactShadows
+      save('pb_quality', target.qualityKey)
     }
-    if (logdepthChanged) {
-      S.LOGDEPTH = !!patch.logdepth;
-      persistBoolPref('pb_logdepth', !!patch.logdepth);
-      S.store.logdepth = !!patch.logdepth;
+    for (const key of ['logdepth', 'dynres', 'contactShadows'] as const) {
+      if (target[key] === previous[key]) continue
+      patch[key] = target[key]
+      save(key === 'contactShadows' ? 'pb_contact_shadows' : 'pb_' + key, target[key] ? '1' : '0')
     }
-    if (dynresChanged) {
-      S.DYNRES = !!patch.dynres;
-      persistBoolPref('pb_dynres', !!patch.dynres);
-      S.store.dynres = !!patch.dynres;
-    }
-    if (!S.DATA) {
-      if (qualityChanged && quality) setQuality(S, quality);
-      if (contactTarget !== S.store.contactShadows) S.contactShadowCtl.setEnabled(contactTarget);
-      return false;
-    }
-    if (!needsReload) return false;
-    if (S.perf) S.perf.interrupt('render-settings-change');
-    const patchForUrl: RenderSettingsPatch = {};
-    if (contactPrefChanged || qualityChanged) patchForUrl.contactShadows = nextContactPref;
-    if (qualityChanged && quality) {
-      S.QKEY = quality;
-      S.Q = QUALITY_PRESETS[quality];
-      try { localStorage.setItem('pb_quality', quality); } catch (e) {}
-      S.store.qualityKey = quality;
-      S.store.qualityLabel = '画质 · ' + S.Q.label;
-      if (!shadowQualityEligible(quality)) S.contactShadowCtl.setEnabled(false);
-      patchForUrl.qualityKey = quality;
-    }
-    if (contactTarget !== S.store.contactShadows) S.contactShadowCtl.setEnabled(contactTarget);
-    if (logdepthChanged) patchForUrl.logdepth = !!patch.logdepth;
-    if (dynresChanged) patchForUrl.dynres = !!patch.dynres;
-    patchForUrl.armorHighlight = !!S.ARMOR_HIGHLIGHT;
-    location.replace(buildRenderSettingsReloadUrl(location.href, patchForUrl));
-    return true;
+    Object.assign(S.store, { qualityKey: target.qualityKey, qualityLabel: '画质 · ' + S.Q.label,
+      logdepth: target.logdepth, dynres: target.dynres, contactShadowsPref: target.contactShadows })
+    S.CONTACT_SHADOWS_PREF = target.contactShadows
+    try {
+      const url = buildRenderSettingsReloadUrl(location.href, patch)
+      if (url.href !== location.href) history.replaceState(history.state, '', url)
+    } catch { saved = false }
+    return saved ? 'saved' : 'warning'
   }
   function applyGlbGate(S: Host) {
     S.store.glbAllowed = S.Q.allowGlb && !S.Q.forceGlb;

@@ -34,6 +34,10 @@ export async function runWorkspace2DScenario(env, scenario) {
   setLastPage(page)
   await page.enable()
   await page.emulate(scenario)
+  // These scenarios persist the HP mode and roster visibility across pages on the same fixture origin.
+  await env.chrome.client.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: "localStorage.removeItem('wotb.pb.hp-prefs'); localStorage.removeItem('wotb.pb.ui-prefs')",
+  }, sessionId)
   await page.goto(`${env.origin}/scripts/browser-fixtures/playback-controls.html?duration=60&players=7&recorder=${scenario.recorder || 1}&marks=1${scenario.minMap ? '&shell=immersive' : ''}${scenario.hudStress ? `&hud=${scenario.hudStress}` : ''}`)
   await page.waitFor(() => !!document.querySelector('[data-test="pb-transport-toggle"]'), { label: '2D transport toggle' })
   const defaultLanes = await page.evaluate(`!!document.querySelector('[data-test="pb-team-lane-left"]')`)

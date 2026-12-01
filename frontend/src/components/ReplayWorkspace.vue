@@ -395,6 +395,7 @@ watch(() => props.initialCapability, (val) => {
               :replay-files="files" :selection-revision="selectionRevision" :shadow-request="replayShadowRequest"
               :resume-request="replayResumeRequest"
               @resume-consumed="replayResumeRequest = null"
+              @switch-to-2d="setViewerMode('2d')"
               @settings-open="on3dSettingsOpen"
             />
           </template>

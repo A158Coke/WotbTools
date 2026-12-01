@@ -1,3 +1,4 @@
+import { createRenderBuildRunner, changedRenderSettings, requiresRenderBuild, type SettingsPhase, type SessionRenderSettings, type RenderTarget, type RenderSettingsPatch, type ApplyResult } from './renderSettings'
 import type { useReplayWorkspace } from '../../composables/useReplayWorkspace'
 import { loadPlaybackData, resolveMapKey } from '../replaySource.js'
 import { createPerf } from './perf.ts'
@@ -15,6 +16,9 @@ export interface SessionPlaybackData {
 }
 
 export interface SessionStore {
+  settingsPhase?: SettingsPhase
+  settingsError?: string
+  settingsSaveWarning?: boolean
   hasData: boolean
   mapReady: boolean
   err: string
@@ -47,7 +51,8 @@ export interface SessionLifecycleDeps {
   store: SessionStore
   destroyed(): boolean
   perf(): PerfHandle | null
-  teardownSession(): void
+  teardownSession(keepPresentation?: boolean): void
+  settings: SessionRenderSettings
   publishSessionData(data: SessionPlaybackData, playbackSession: unknown): void
   publishMapOnlyData(mapId: number, mapName: string): void
   ensureRenderer(): void
@@ -97,7 +102,175 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   let SESSION_MODE: 'replay' | 'map' = 'replay';
   let perfLoadingStart = 0, perfLoadingEpoch = 0, perfFirstSubmitted = false, perfReadySession: number | null = null;
 
+  const runRenderBuild = createRenderBuildRunner()
+  let stopWaiting: (() => void) | undefined
+  let activeBuild: Promise<ApplyResult> | undefined
+  let assetRequests: AbortController | undefined
+  function renewAssetRequests() {
+    assetRequests?.abort()
+    assetRequests = new AbortController()
+    return assetRequests.signal
+  }
+  let pending: RenderTarget | undefined
+  let pendingLoadGeneration: number | undefined
+  let snapshot: ReturnType<SessionLifecycleDeps['settings']['capture']> | undefined
+  let replaySource: LoadSource | undefined
+
+  function cancelSettings() {
+    stopWaiting?.()
+    stopWaiting = undefined
+    activeBuild = undefined
+    assetRequests?.abort()
+    const interrupted = !!snapshot
+    if (interrupted) {
+      deps.teardownSession(true)
+      deps.settings.disposeCore()
+    }
+    if (pending) deps.settings.configure(deps.settings.confirmed())
+    pending = undefined
+    snapshot = undefined
+    store.settingsPhase = 'idle'
+    store.settingsError = ''
+    store.settingsSaveWarning = false
+    if (interrupted && !deps.destroyed()) deps.settings.thaw()
+  }
+
+  function failSettings(error: unknown): ApplyResult {
+    assetRequests?.abort()
+    sessionGen++
+    sessionEpoch++
+    deps.teardownSession(true)
+    deps.settings.disposeCore()
+    store.assetStage = false
+    store.assetProgress = null
+    store.settingsPhase = 'failed'
+    store.settingsError = error instanceof Error ? error.message : String(error)
+    deps.perf()?.event({ stage: 'render-settings.build', status: 'error' })
+    return { status: 'failed', message: store.settingsError }
+  }
+
+  function finishSettings(): ApplyResult {
+    if (!pending || !snapshot) return { status: 'noop' }
+    if (!deps.settings.drawable()) {
+      store.settingsPhase = 'inactive'
+      return { status: 'deferred', reason: 'inactive' }
+    }
+    let handoff
+    try {
+      handoff = deps.settings.prepareHandoff()
+      deps.settings.draw()
+    } catch (error) { return failSettings(error) }
+    handoff?.commit()
+    deps.perf()?.event({ stage: 'render-settings.first-frame', status: 'complete' })
+    const persistence = deps.settings.commit(pending)
+    const playing = handoff?.playing ?? snapshot.playing
+    pending = undefined
+    snapshot = undefined
+    store.settingsPhase = 'idle'
+    store.settingsSaveWarning = persistence === 'warning'
+    if (SESSION_MODE === 'replay') deps.setPlaying(playing)
+    perfReadySession = sessionEpoch
+    deps.settings.thaw()
+    return { status: 'applied', mode: 'rebuilt', persistence }
+  }
+
+  async function applySettings(patch: RenderSettingsPatch, retry = false): Promise<ApplyResult> {
+    if (deps.destroyed()) return { status: 'superseded' }
+    const settings = deps.settings
+    const confirmed = settings.confirmed()
+    const target = settings.resolve(patch, pending)
+    const base = pending ?? confirmed
+    if (!retry && !Object.keys(changedRenderSettings(target, base)).length) return { status: 'noop' }
+    pending = target
+    if (store.loading) {
+      pendingLoadGeneration = loadGeneration
+      store.settingsPhase = 'loading'
+      return { status: 'deferred', reason: 'loading' }
+    }
+    if (!snapshot && (!(store.hasData || store.mapReady) || !requiresRenderBuild(confirmed, target))) {
+      settings.configure(target)
+      if (store.hasData || store.mapReady) settings.refreshLive()
+      const persistence = settings.commit(target)
+      pending = undefined
+      store.settingsPhase = 'idle'
+      store.settingsSaveWarning = persistence === 'warning'
+      return { status: 'applied', mode: 'live', persistence }
+    }
+
+    if (activeBuild) {
+      store.settingsPhase = 'queued'
+      // Revoke ownership before waking the old waiter; only the latest target may restart.
+      sessionEpoch++
+      sessionGen++
+      assetRequests?.abort()
+      stopWaiting?.()
+      await activeBuild
+      if (pending !== target || deps.destroyed()) return { status: 'superseded' }
+    }
+    const build = rebuildSettings(target)
+    activeBuild = build
+    try { return await build } finally { if (activeBuild === build) activeBuild = undefined }
+  }
+
+  async function rebuildSettings(target: RenderTarget): Promise<ApplyResult> {
+    const settings = deps.settings
+    const epoch = ++sessionEpoch
+    loadGeneration++
+    const signal = renewAssetRequests()
+    store.settingsPhase = 'building'
+    store.settingsError = ''
+    const current = () => epoch === sessionEpoch && !deps.destroyed()
+    let cancelWait: (() => void) | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      snapshot ??= settings.capture()
+      settings.freeze()
+      deps.teardownSession(true)
+      settings.disposeCore()
+      settings.configure(target)
+      if (replaySource && settings.recorderPending()) deps.loadRecorderCamera(replaySource, epoch)
+      const deadline = new Promise<never>((_, reject) => {
+        cancelWait = () => reject(new Error('Session replaced'))
+        stopWaiting = cancelWait
+        timer = setTimeout(() => reject(new Error('3D scene build timed out')), 120_000)
+      })
+      deps.perf()?.event({ stage: 'render-settings.build', status: 'start' })
+      const ready = await Promise.race([runRenderBuild(signal, () => startPlayback(epoch, true)), deadline])
+      if (!ready || !current() || pending !== target) return { status: 'superseded' }
+      snapshot.restore()
+      return finishSettings()
+    } catch (error) {
+      return current() && pending === target ? failSettings(error) : { status: 'superseded' }
+    } finally {
+      if (stopWaiting === cancelWait) stopWaiting = undefined
+      clearTimeout(timer)
+    }
+  }
+
+  function discardLoadingSettings() {
+    if (!store.loading || pendingLoadGeneration !== loadGeneration) return
+    pending = undefined
+    store.settingsPhase = 'idle'
+  }
+
+  async function settleLoad() {
+    store.loading = false
+    if (!pending) return
+    if (store.err) cancelSettings()
+    else await applySettings({}, true)
+  }
+
   async function loadData(source: LoadSource) {
+    // Only an already-started settings rebuild may pass its preferences to the next file.
+    const previous = pendingLoadGeneration === loadGeneration ? undefined : pending
+    const confirmed = previous && deps.settings.confirmed()
+    cancelSettings()
+    if (previous && confirmed) {
+      pending = deps.settings.resolve(changedRenderSettings(previous, confirmed))
+      store.settingsPhase = 'loading'
+    }
+    renewAssetRequests()
+    replaySource = source
     const perf = deps.perf();
     if (perf) { perf.interrupt('file-change'); perf.beginSession(); perf.setIdentity({ sessionMode: 'replay', mapId: null, replayDigest: null }); perfReadySession = null; perfLoadingStart = performance.now(); perfLoadingEpoch = perf.epoch; perfFirstSubmitted = false; }
     const gen = ++sessionGen;
@@ -138,7 +311,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
         store.err = String((e as { message?: unknown })?.message || e || 'unknown');
       }
     } finally {
-      if (ownsLoading()) store.loading = false;
+      if (ownsLoading()) await settleLoad()
     }
   }
 
@@ -155,6 +328,9 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
    * @returns {Promise<void>} 就绪/失败都写 store（err / mapReady / assetStage），不抛
    */
   async function loadMapOnly({ mapId, mapName = '' }: LoadMapOnlyOptions) {
+    cancelSettings()
+    renewAssetRequests()
+    replaySource = undefined
     const perf = deps.perf();
     if (perf) { perf.interrupt('map-change'); perf.beginSession(); perf.setIdentity({ sessionMode: 'map', mapId, replayDigest: null }); perfReadySession = null; perfLoadingStart = performance.now(); perfLoadingEpoch = perf.epoch; perfFirstSubmitted = false; }
     const gen = ++sessionGen;
@@ -180,7 +356,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     } catch (e) {
       if (ownsLoading()) store.err = String((e as { message?: unknown })?.message || e || 'unknown');
     } finally {
-      if (ownsLoading()) store.loading = false;
+      if (ownsLoading()) await settleLoad()
     }
   }
 
@@ -194,7 +370,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
    * @param epoch loadData 提交数据后领取的会话身份（见 loadData 注释）
    * @returns {boolean} true = 本会话仍是当前会话，可以落成就绪态；false = 已过期，调用方必须放弃
    */
-  async function startPlayback(epoch: number): Promise<boolean> {
+  async function startPlayback(epoch: number, restoring = false): Promise<boolean> {
     const current = () => epoch === sessionEpoch && !deps.destroyed();
     if (!current()) return false;
     deps.ensureRenderer();
@@ -211,10 +387,10 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
       if (!current()) return false;
       deps.setMapKey(resolvedKey);
     }
-    deps.prepareSessionCamera();
+    if (!restoring) deps.prepareSessionCamera();
     deps.buildWorld();
-    if (deps.topViewOnLoad() || deps.cam() === 'top') deps.setCam('top');
-    else if (deps.cam() === 'free') { deps.clampCameraTarget(); deps.constrainFreeCameraAltitude(); }
+    if (!restoring && (deps.topViewOnLoad() || deps.cam() === 'top')) deps.setCam('top');
+    else if (!restoring && deps.cam() === 'free') { deps.clampCameraTarget(); deps.constrainFreeCameraAltitude(); }
     store.assetStage = true;
     store.assetProgress = null;
     const perf = deps.perf();
@@ -258,6 +434,11 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     deps.publishSceneClock();
     const [start, end] = deps.battleRange();
     deps.setClockRange(start, end);
+    if (restoring) {
+      if (deps.debug) deps.exposeVehicles()
+      deps.prewarmShaders()
+      return current()
+    }
     const t = start;
     deps.setTime(t);
     deps.transients.rewindBursts(t);
@@ -277,13 +458,28 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     return true;
   }
 
+  function invalidateLoadingTokens() {
+    loadGeneration++
+    sessionEpoch++
+    cancelSettings()
+    replaySource = undefined
+  }
+
   return {
     loadData,
+    applySettings,
+    discardLoadingSettings,
+    pendingSettings: () => pending,
+    assetSignal: () => assetRequests?.signal,
+    retrySettings: (): Promise<ApplyResult> => store.settingsPhase === 'failed'
+      ? applySettings({}, true) : Promise.resolve({ status: 'noop' }),
+    resumeSettings: () => store.settingsPhase === 'inactive' && finishSettings(),
     loadMapOnly,
     startPlayback,
     bumpSessionGen() { sessionGen++; },
-    invalidateLoadingTokens() { loadGeneration++; sessionEpoch++; },
-    invalidateForDestroy() { loadGeneration++; sessionEpoch++; },
+    invalidateLoadingTokens,
+    invalidateForDestroy: invalidateLoadingTokens,
+
     sessionGen: () => sessionGen,
     sessionEpoch: () => sessionEpoch,
     sessionMode: () => SESSION_MODE,
