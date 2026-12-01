@@ -118,8 +118,15 @@ jobs:
           bash -n scripts/android-release/resolve-version.sh
           bash -n scripts/android-release/check-release-guards.sh
           bash -n scripts/android-release/test-release.sh
-      - name: Release helper unit tests
-        run: bash scripts/android-release/test-release.sh
+      - name: Test release helpers with the pinned production encoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_DELTA_TEST_ARCHIVE="$RUNNER_TEMP/xdelta3.tar.gz"
+          url=$(PYTHONPATH=scripts/android-release python3 -c 'from delta_artifact import TOOL_ARCHIVE_URL; print(TOOL_ARCHIVE_URL)')
+          curl --fail --silent --show-error --location --retry 2 --connect-timeout 10 --max-time 60 \
+            --output "$ANDROID_DELTA_TEST_ARCHIVE" "$url"
+          bash scripts/android-release/test-release.sh
   android_contract:
     name: Android contract
     runs-on: ubuntu-latest

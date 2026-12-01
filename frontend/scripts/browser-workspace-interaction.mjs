@@ -13,8 +13,8 @@ import {
 } from './browser-workspace-interaction-app-auth.mjs'
 import { runRosterGeometryScenario } from './browser-workspace-interaction-roster.mjs'
 import {
-  PLAYBACK_COLLAPSE_SCENARIOS, PLAYBACK_SHELLNAV_SCENARIOS, closeShellNavServer,
-  runPlaybackCollapseScenario, runPlaybackShellNavScenario,
+  PLAYBACK_COLLAPSE_SCENARIOS, PLAYBACK_FULLSCREEN_SETTINGS_SCENARIO, PLAYBACK_SHELLNAV_SCENARIOS, closeShellNavServer,
+  runPlaybackCollapseScenario, runPlaybackFullscreenSettingsScenario, runPlaybackShellNavScenario,
 } from './browser-workspace-interaction-playback-shell.mjs'
 import {
   ARMOR_FORCED_LANDSCAPE_SCENARIOS, FORCED_LANDSCAPE_SCENARIOS, LIFECYCLE_SCENARIOS,
@@ -67,6 +67,7 @@ try {
     ...MOBILE_FULLSCREEN_SCENARIOS.map((scenario) => ({ scenario, run: () => runMobileFullscreenScenario(env, scenario) })),
     ...settingsScenarios.map(scenario => ({ scenario, run: () => runRenderSettings(env, scenario) })),
     ...WORKSPACE_2D_SCENARIOS.map((scenario) => ({ scenario, run: () => runWorkspace2DScenario(env, scenario) })),
+    { scenario: PLAYBACK_FULLSCREEN_SETTINGS_SCENARIO, run: () => runPlaybackFullscreenSettingsScenario(env, PLAYBACK_FULLSCREEN_SETTINGS_SCENARIO) },
   ]
   const scenarioArgs = parseScenarioArgs(process.argv.slice(2))
   const { nameFilter } = scenarioArgs

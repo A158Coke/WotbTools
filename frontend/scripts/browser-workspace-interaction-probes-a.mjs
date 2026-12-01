@@ -762,8 +762,13 @@ export async function waitForStableLayout(page, { timeout = 10_000 } = {}) {
   return previous
 }
 
+export async function reveal3DTransport(page) {
+  await page.evaluate("document.querySelector('.pb-root .controls')?.scrollIntoView({ block: 'center', inline: 'nearest' })")
+  await waitForStableLayout(page)
+}
+
 export async function check3DDrawingSurface(page, failures, scenario, viewport, sceneHit) {
-  const probe = (touch, portrait) => {
+  const probe = (portrait) => {
     const ids = portrait
       ? ['pb-back5', 'pb-play', 'pb-fwd5', 'pb-speed-current', 'pb-secondary-entry']
       : ['pb-back5', 'pb-play', 'pb-fwd5', 'pb-speed-current', 'pb-fullscreen', 'pb-secondary-entry']
@@ -776,7 +781,6 @@ export async function check3DDrawingSurface(page, failures, scenario, viewport, 
     const entry = document.querySelector('[data-testid="replay3d-drawing-entry"]')
     let entryInfo = null
     if (entry) {
-      entry.scrollIntoView({ block: 'center', inline: 'nearest' })
       const r = entry.getBoundingClientRect()
       const hit = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2))
       entryInfo = { reachable: entry.contains(hit), width: r.width, height: r.height }
@@ -799,7 +803,8 @@ export async function check3DDrawingSurface(page, failures, scenario, viewport, 
   }
   const compactBar = await page.evaluate(`document.querySelector('.pb-root').classList.contains('compact-bar')`)
   const portrait = scenario.layout === 'portrait'
-  const before = await page.callWith(probe, scenario.touch, portrait)
+  await reveal3DTransport(page)
+  const before = await page.callWith(probe, portrait)
   const label = viewport.width + 'x' + viewport.height
   check(failures, !!before.entry && before.entry.reachable, label + ': Drawing entry must be hit-testable in the 3D tool-row')
   if (before.entry) {
@@ -817,7 +822,8 @@ export async function check3DDrawingSurface(page, failures, scenario, viewport, 
   check(failures, openedByClick, label + ': Drawing entry click failed')
   if (!openedByClick) return
   await page.waitFor(() => !!document.querySelector('[data-test="pb-annot-toolbar"]'), { label: '3D drawing toolbar' })
-  const opened = await page.callWith(probe, scenario.touch, portrait)
+  await reveal3DTransport(page)
+  const opened = await page.callWith(probe, portrait)
   check(failures, opened.toolbar && !opened.toolRow, label + ': Drawing must replace the tool-row with AnnotationToolbar')
   check(failures, await page.evaluate(`!document.querySelector('[data-testid="display-panel"]')`), label + ': Drawing and Display are mutually exclusive')
   check(failures, await page.evaluate('window.__sceneMarker === window.__pbPane.sceneApi'), label + ': opening Drawing must not rebuild the scene')
@@ -853,7 +859,8 @@ export async function check3DDrawingSurface(page, failures, scenario, viewport, 
   check(failures, closedByClick, label + ': Drawing close failed')
   if (!closedByClick) return
   await page.waitFor(() => !document.querySelector('[data-test="pb-annot-toolbar"]'), { label: '3D drawing toolbar closed' })
-  const restored = await page.callWith(probe, scenario.touch, portrait)
+  await reveal3DTransport(page)
+  const restored = await page.callWith(probe, portrait)
   check(failures, !!restored.entry && !!restored.toolRow && !restored.toolbar, label + ': original tool-row must return after Drawing closes')
   check(failures, await page.evaluate(`!!document.querySelector('.controls [data-testid="replay3d-camera"]') && !!document.querySelector('.controls [data-testid="disp-glb"]')`),
     label + ': Camera and GLB must stay in the toolbar')

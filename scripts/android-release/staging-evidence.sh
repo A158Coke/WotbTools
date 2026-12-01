@@ -53,7 +53,7 @@ if [ "$mode" = collect-required ] && { [ ! -f "$tmp/tx1" ] || [ ! -f "$tmp/tx2" 
   echo 'both origins must contain immutable evidence' >&2; exit 1
 fi
 if [ -f "$tmp/tx1" ] && [ -f "$tmp/tx2" ]; then
-  cmp -s "$tmp/tx1" "$tmp/tx2" || { echo 'CONFLICT: origin staging evidence differs' >&2; exit 1; }
+  cmp -s "$tmp/tx1" "$tmp/tx2" || { echo 'CONFLICT: origin staging evidence differs' >&2; exit 3; }
 fi
 if [ "$mode" = collect-required ]; then
   python3 - "$tmp/tx1" > "$tmp/patches" <<'PY'
