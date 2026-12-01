@@ -11,7 +11,7 @@
  */
 export type RequestScope = ReturnType<typeof createRequestScope>
 
-type KeyState = { version: number; inFlight: number }
+type KeyState = { version: number; inFlight: Set<number> }
 
 export function createRequestScope() {
   const state = new Map<string, KeyState>()
@@ -20,7 +20,7 @@ export function createRequestScope() {
   function entry(key: string): KeyState {
     let current = state.get(key)
     if (!current) {
-      current = { version: 0, inFlight: 0 }
+      current = { version: 0, inFlight: new Set() }
       state.set(key, current)
     }
     return current
@@ -30,15 +30,17 @@ export function createRequestScope() {
   function begin(key: string): number {
     const current = entry(key)
     current.version += 1
-    current.inFlight += 1
+    // 同一 key 只有最新操作参与恢复登记：旧操作即使迟到收尾也不得影响新操作
+    current.inFlight.clear()
+    current.inFlight.add(current.version)
     // 新的请求已覆盖该 key 的旧恢复需求
     recovery.delete(key)
     return current.version
   }
 
-  function settle(key: string): void {
-    const current = state.get(key)
-    if (current && current.inFlight > 0) current.inFlight -= 1
+  /** 只结算自己的 token：旧请求的 finally 不能清掉新请求的在途记录。 */
+  function settle(key: string, token: number): void {
+    state.get(key)?.inFlight.delete(token)
   }
 
   function isCurrent(key: string, token: number): boolean {
@@ -48,8 +50,10 @@ export function createRequestScope() {
   /** 作废全部在途操作；仍在途的 key 进入恢复集合，等可用性/账号稳定后补做。 */
   function invalidate(): void {
     for (const [key, current] of state) {
+      if (current.inFlight.size > 0) recovery.add(key)
       current.version += 1
-      if (current.inFlight > 0) recovery.add(key)
+      // 本次失效已登记恢复；旧 token 作废，不再参与后续失效判定
+      current.inFlight.clear()
     }
   }
 
@@ -58,7 +62,7 @@ export function createRequestScope() {
     const current = state.get(key)
     if (!current) return
     current.version += 1
-    current.inFlight = 0
+    current.inFlight.clear()
     recovery.delete(key)
   }
 
@@ -75,7 +79,7 @@ export function createRequestScope() {
     // 重置后新请求的 token 相同，迟到的续体重新获得“当前”身份。
     for (const current of state.values()) {
       current.version += 1
-      current.inFlight = 0
+      current.inFlight.clear()
     }
     recovery.clear()
   }

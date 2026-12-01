@@ -714,3 +714,27 @@ it('发送成功后的线程刷新被断网打断：恢复后重读线程', asyn
   await flushPromises()
   expect(wrapper.get('[data-testid="my-thread-replies"]').text()).toContain('another')
 })
+
+it('列表与线程同时被打断：恢复时两个分支都补做', async () => {
+  api.listMyFeedback
+    .mockResolvedValueOnce({ items: [row], page: 0, size: 25, totalItems: 2, totalPages: 2, hasMore: true })
+    .mockImplementationOnce(() => new Promise(() => {}))
+  api.markMyFeedbackRead.mockImplementationOnce(() => new Promise(() => {}))
+  const wrapper = mountSection()
+  await flushPromises()
+  // 加载更多挂起
+  await wrapper.get('[data-testid="my-feedback-more"]').trigger('click')
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(2)
+  // 线程已读 POST 挂起
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  expect(api.markMyFeedbackRead).toHaveBeenCalledTimes(1)
+  gate.available.value = false
+  await flushPromises()
+  gate.available.value = true
+  await flushPromises()
+  // 列表按当前页补拉，线程重开并补做已读——不能只恢复其中一个
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(3)
+  expect(api.markMyFeedbackRead).toHaveBeenCalledTimes(2)
+})

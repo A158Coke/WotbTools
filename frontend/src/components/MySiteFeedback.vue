@@ -111,8 +111,9 @@ watch(() => isAvailable(Feature.SITE_FEEDBACK), available => {
   }
   if (!authenticated.value) return
   const pending = takeRecovery()
+  // 列表与线程是独立恢复分支：同时被打断时两者都要补做
   if (pending.has('list') || (items.value.length === 0 && !loading.value)) void load(true)
-  else if (openedId.value !== null && !threadLoading.value
+  if (openedId.value !== null && !threadLoading.value
       && (pending.has('thread') || pending.has('send') || thread.value === null)) {
     void loadThread(openedId.value)
   }
@@ -160,7 +161,7 @@ async function load(reset: boolean): Promise<void> {
     if (feedScope.isCurrent('list', token)) error.value = apiErrorLabel(t, te, cause)
   } finally {
     if (feedScope.isCurrent('list', token)) loading.value = false
-    feedScope.settle('list')
+    feedScope.settle('list', token)
   }
 }
 
@@ -237,7 +238,7 @@ async function loadThread(id: string): Promise<void> {
     if (threadScope.isCurrent('thread', token)) threadError.value = apiErrorLabel(t, te, cause)
   } finally {
     if (threadScope.isCurrent('thread', token)) threadLoading.value = false
-    threadScope.settle('thread')
+    threadScope.settle('thread', token)
   }
 }
 
@@ -316,7 +317,7 @@ async function sendReply(): Promise<void> {
     } catch {
       /* 刷新失败保留原列表行；发送本身已成功 */
     } finally {
-      threadScope.settle('thread')
+      threadScope.settle('thread', token)
     }
   } catch (cause) {
     if (ownsComposer(token, id, dialogToken)) {
@@ -326,7 +327,7 @@ async function sendReply(): Promise<void> {
   finally {
     // 只有仍持有发送所有权的请求才能解除发送态（后一次发送可能已开始）
     if (sendScope.isCurrent('send', token)) sending.value = false
-    sendScope.settle('send')
+    sendScope.settle('send', token)
   }
 }
 

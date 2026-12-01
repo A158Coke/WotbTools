@@ -68,7 +68,7 @@ const {
       if (!detailScope.isCurrent('refresh', token)) return null
       return await loadDetail(feedbackId)
     } finally {
-      detailScope.settle('refresh')
+      detailScope.settle('refresh', token)
     }
   },
   reconcileRow: feedbackId => reconcileRow(feedbackId),
@@ -113,7 +113,7 @@ async function load(): Promise<void> {
     if (listScope.isCurrent('list', token)) error.value = apiErrorLabel(t, te, cause)
   } finally {
     if (listScope.isCurrent('list', token)) loading.value = false
-    listScope.settle('list')
+    listScope.settle('list', token)
   }
 }
 function clearResults() { items.value = []; totalPages.value = 0; totalItems.value = 0; loaded.value = false; error.value = '' }
@@ -169,7 +169,7 @@ async function changeStatus(item: FeedbackItem, next: SiteFeedbackStatus): Promi
       delete rest[item.id]
       savingStatus.value = rest
     }
-    mutationScope.settle(key)
+    mutationScope.settle(key, token)
   }
 }
 async function reconcileStatus(item: FeedbackItem, drawerToken: number, key: string,
@@ -221,7 +221,7 @@ async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } 
     // 不可用时清掉 pendingDetailId 并给 offline 错误，等恢复后由 watch 重试选中详情。
     if (pendingDetailId.value === id && detailRevisions.holds(id, detailToken)) pendingDetailId.value = null
     if (!options.silent && selected.value?.id === id) error.value = t('siteFeedback.offline')
-    detailScope.settle('load')
+    detailScope.settle('load', token)
     return null
   }
   error.value = ''
@@ -241,7 +241,7 @@ async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } 
     return null
   } finally {
     if (pendingDetailId.value === id && detailRevisions.holds(id, detailToken)) pendingDetailId.value = null
-    detailScope.settle('load')
+    detailScope.settle('load', token)
   }
 }
 
@@ -274,7 +274,7 @@ async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
   } catch {
     // 已读标记 best-effort：失败保留未读角标，下次打开重试；断网期间等作用域恢复补做
   } finally {
-    detailScope.settle('read')
+    detailScope.settle('read', token)
   }
 }
 
@@ -324,7 +324,7 @@ async function remove() {
   }
   finally {
     if (mutationScope.isCurrent('delete', token)) deleting.value = false
-    mutationScope.settle('delete')
+    mutationScope.settle('delete', token)
   }
 }
 onMounted(load)

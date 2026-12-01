@@ -12,7 +12,7 @@ type ReplyDeps = {
   /** 发送操作的请求作用域：断网/账号切换由上层统一作废并登记恢复。 */
   sendScope: {
     begin: (key: string) => number
-    settle: (key: string) => void
+    settle: (key: string, token: number) => void
     isCurrent: (key: string, token: number) => boolean
     cancel: (key: string) => void
   }
@@ -84,7 +84,7 @@ export function useAdminFeedbackReply(deps: ReplyDeps) {
     } finally {
       // 只有仍持有发送所有权的请求才能解除发送态（后一次发送可能已开始）
       if (deps.sendScope.isCurrent('send', token)) sendingReply.value = false
-      deps.sendScope.settle('send')
+      deps.sendScope.settle('send', token)
     }
   }
 
