@@ -14,7 +14,8 @@ docker run -d --name "$label-registry" -p 127.0.0.1::5000 \
   registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e >/dev/null
 host="$(docker port "$label-registry" 5000/tcp)"
 repo="$host/ai-service"
-curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "http://$host/v2/" >/dev/null
+curl -fsS --retry 15 --retry-all-errors --retry-delay 1 --retry-max-time 30 --max-time 5 \
+  "http://$host/v2/" >/dev/null
 
 # The second image changes only the build revision, producing a distinct manifest and image ID.
 previous="$(printf '9%.0s' {1..40})"

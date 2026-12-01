@@ -66,8 +66,11 @@ grafana="$(endpoint grafana 3000)"
 loki="$(endpoint loki 3100)"
 export WOTB_HEALTH_DRILL_CONTROL="$control" WOTB_HEALTH_GRAFANA_URL="$grafana"
 export WOTB_HEALTH_TOKEN_FILE="$tmp/viewer"
-curl --retry 40 --retry-connrefused --retry-delay 2 -fsS "$grafana/api/health" >/dev/null
-curl --retry 40 --retry-connrefused --retry-delay 2 -fsS "$loki/ready" >/dev/null
+# Docker can publish the port before the service accepts HTTP (including TCP resets).
+for ready_url in "$grafana/api/health" "$loki/ready"; do
+  curl --retry 40 --retry-all-errors --retry-delay 2 --retry-max-time 90 --max-time 5 \
+    -fsS "$ready_url" >/dev/null
+done
 python3 "$health/tests/drill_setup.py" "$grafana" "$loki" "$WOTB_HEALTH_TOKEN_FILE"
 python3 "$health/tests/check_drill_boundary.py"
 python3 "$health/drill.py"
