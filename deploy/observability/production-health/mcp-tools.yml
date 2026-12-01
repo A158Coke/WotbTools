@@ -1,0 +1,15 @@
+# Grafana MCP v2.4.0. The client checks the resulting tools/list on every launch.
+tools:
+  categories: [prometheus, loki]
+  mode: read-only
+  deny:
+    - list_prometheus_metric_metadata
+    - list_prometheus_metric_names
+    - list_prometheus_label_names
+    - list_prometheus_label_values
+    - query_prometheus_histogram
+    - list_loki_label_names
+    - list_loki_label_values
+    - query_loki_stats
+    - query_loki_patterns
+    - analyze_loki_labels

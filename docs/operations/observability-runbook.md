@@ -109,6 +109,34 @@ COMMIT;
 
 子表由 FK ON DELETE CASCADE 同事务删除；应用回滚只关闭/revert Collector，不降级 Flyway、不删除表或 dataset。
 
+## DSH 生产健康调查
+
+Prometheus 每 15 秒评估 `wotb-production-anomalies`。当两个预期业务 job 中任一抓取失败持续 2 分钟，或某个 job 全部消失持续 2 分钟，分别产生不可达和缺测告警。核对抓取端和服务端可以区分二者。业务 HTTP 在同一组非探针 URI 上先按序列计算 5 分钟增量，再求和。Prometheus 的 `increase` 会按抓取间隔外推，报告中的请求增量可以是小数。以下为首版阈值。
+
+| 告警 | 触发条件 | 证据和解释 |
+| --- | --- | --- |
+| WotbBackendHighErrorRate | 5xx 占比 >5%，至少 20 次请求，持续 5 分钟 | 保留 5xx 增量和请求增量。低流量时检查样本量。 |
+| WotbBackendHighLatency | p95 >2 秒，同口径至少 20 次请求，持续 5 分钟 | 核对 histogram bucket。缺失或覆盖不足时，p95 无法判断。 |
+| WotbAiQueuePressure | 同一抓取目标队列深度与工作中任务数均 >0，持续 5 分钟 | 代表积压持续存在。排查 worker 完成速率与依赖延迟。 |
+
+**受管任务。** 从经审查的 Git 提交装载 `deploy/observability/production-health/`。在 DSH 内部任务登记该提交、官方 MCP 版本及安装摘要，任务入口是固定的 Linux 命令。运行时使用 Python 3.11 或更高版本，工作目录和程序由维护者管理，运行账号只写自己的状态目录与内部报告目的地。用现有 DSH 定时器每 5 分钟运行一次，单实例，60 秒超时，错过的轮次直接跳过。标准输出是一条 JSON，非零退出或超时应报告调查不可用。报告保存期限沿用已有内部目的地的短期策略。
+
+```sh
+python3 investigate.py --state-dir /var/lib/wotb-health
+```
+
+Linux x86-64 运行环境使用官方 v2.4.0 的 `mcp-grafana_Linux_x86_64.tar.gz`，归档 SHA-256 为 `6758ec29de0c300f662a4c74682048e7ab34722515296095928dd0d9c9bfc01f`。先校验归档，再由维护者解压并设置只读安装路径。每次启动调查都核对可执行文件摘要、协议版本和实际工具清单。[官方发行包](https://github.com/grafana/mcp-grafana/releases/tag/v2.4.0)
+
+为专用 Grafana Viewer 服务账户创建只读令牌，放入仅可信任务账号可读的凭据文件。为任务配置 `WOTB_HEALTH_TOKEN_FILE`、`WOTB_HEALTH_GRAFANA_URL` 和 `WOTB_HEALTH_MCP_BINARY`。Grafana 连接使用私有路由和受信 TLS 或本机出口。调查器以 stdio 启动固定的官方 MCP，允许的工具只有 `query_prometheus` 和 `query_loki_logs`。生产 datasource UID 分别为 `prometheus` 和 `loki`。模型只消费投影后的 JSON，在其执行环境关闭 shell、网络、文件访问与 MCP 工具。启动前从模型运行环境核对上述限制，尤其是原始 Grafana 路由与 Loki；普通 Grafana Viewer 在其他客户端仍可能查询整个单租户数据源，因此令牌和对应网络访问必须留在可信桥侧。私有运行环境无法提供边界时，调度保持关闭。
+
+**读取与报告。** 第一个数据查询固定为 `ALERTS{alertstate="firing"}`，由可信桥直接调用 Grafana 的 Prometheus 数据源 instant API。官方 MCP v2.4.0 会为原生空向量额外读取标签，使用固定首查可以保证空告警只向数据源发出一次读取。后续证据通过 stdio MCP 取得。Loki 的索引开销预检和空结果统计使用相同的流选择器与时间窗，共享该次证据读取的 5 秒时限。空向量返回 `no_alerts`。认证、超时及协议错误返回 `monitor_unavailable`。当报告为空时还要关注独立的规则组与抓取健康检查。未知告警登记稳定指纹供维护者与内部告警列表核对。每轮最多深查三个告警，每个最多两次指标读取、一次普通事件读取和一次实例版本读取。默认回看 15 分钟，上限 30 分钟。每次读取上限 5 秒。日志最多 50 条，投影上限 16 KiB。报告中的 target 是脱敏抓取目标标识。Business API 和 AI 部署在各自的部署锁内等待就绪，再核对运行容器的 image ID、镜像仓库 RepoDigest 和内置 BUILD_COMMIT。应用通过只读挂载的 `/run/wotb/deployment-facts/<hostname>.properties` 核对进程身份并输出 `wotb_deployment_timestamp_seconds`，同一容器重复验证保留原部署时间。版本列出每个可观察实例的部署时间、观测时间、revision、digest 和来源。抓取过期、身份缺失或冲突时查部署 owner；混合版本按实例核查。时间接近一次发布仅提供调查线索。
+
+手动运行生产部署脚本时，在宿主准备 Python 3，暂存与该次发布同版的 `deploy/record-running-deployment.py`。TX 的 `deploy/tx/` 和 Yecao 的 Compose 输入均按原发布目录结构暂存。Business API 传入已核验的 `TX_BUSINESS_API_IMAGE_REF`，AI 传入构建流程冻结的 `WOTB_AI_DEPLOY_DIGEST`，两者均使用同次发布的 `WOTB_DEPLOY_CONFIG_SHA`。
+
+**演练与灰度。** 在隔离 Linux 主机运行 `bash deploy/test-production-health.sh`，检查双哨兵和两轮触发、持续、恢复的调用轨迹。CI 中的部署身份测试独立核对运行镜像与管理指标。首次启用前由 DSH owner 在保留窗口内回放候选规则，记录同口径分母、触发时段和误报，在受控端比对当前服务实例与报告。保留 UTC、规则与任务提交、MCP 版本及脱敏结果。确认同一调查身份能看到普通哨兵且看不到独立控制身份已确认存在的安全哨兵。确认后开启调度；公开回执只放脱敏汇总。生产 DSH 的实际绑定、灰度日期和运行证据由该环境 owner 登记。
+
+**回滚。** 停止 DSH 周期任务并撤销专用令牌。规则或挂载异常时由 observability 发布流程恢复上一版，重新检查七个抓取 job、六个看板与 Loki 留存。版本记录异常时停止投影并按未知处理，保留审计记录。
+
 ## 校验脚本契约与 gate 分层（canonical 摘要）
 
 - **Gate 分层**：blocking production health 只有 Yecao `ai-service` readiness

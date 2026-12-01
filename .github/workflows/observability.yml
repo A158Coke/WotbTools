@@ -12,7 +12,11 @@ on:
       - deploy/tofu-local-state-backup.sh
       - deploy/verify-observability.sh
       - deploy/list-image-tags.sh
-      - deploy/observability/**
+      - deploy/observability/alloy/**
+      - deploy/observability/dev-metrics/**
+      - deploy/observability/grafana/**
+      - deploy/observability/loki/**
+      - deploy/observability/prometheus/**
       - infra/tofu/grafana/**
   workflow_dispatch:
     inputs:
@@ -48,7 +52,11 @@ env:
     deploy/tofu-local-state-backup.sh
     deploy/verify-observability.sh
     deploy/list-image-tags.sh
-    deploy/observability/**
+    deploy/observability/alloy/**
+    deploy/observability/dev-metrics/**
+    deploy/observability/grafana/**
+    deploy/observability/loki/**
+    deploy/observability/prometheus/**
     infra/tofu/grafana/**
 
 jobs:
@@ -116,6 +124,7 @@ jobs:
                   deploy/observability/grafana/provisioning/*) add_service grafana ;;
                   deploy/observability/grafana/dashboards/*|infra/tofu/grafana/*)
                     ;;
+                  deploy/observability/production-health/*) ;; # Loaded by the private DSH owner.
                   deploy/observability/*) add_all ;;
                   deploy/grafana-api-request.sh) add_service grafana ;;
                 esac
@@ -368,6 +377,19 @@ jobs:
               test -n "$container_id" || { echo "$service container is missing." >&2; exit 1; }
               state="$(docker inspect --format '{{.State.Status}}' "$container_id")"
               [[ "$state" == running ]] || { echo "$service container is not running: $state" >&2; exit 1; }
+              if [[ "$service" == prometheus ]]; then
+                # deploy.sh also runs legacy best-effort checks. Require affirmative
+                # evidence for this detector before marking its reconcile successful.
+                for attempt in $(seq 1 36); do
+                  if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$container_id")" == healthy ]] &&
+                    docker exec "$container_id" wget -qO- http://127.0.0.1:9090/api/v1/rules |
+                      jq -e -f /opt/wotb/deploy/observability/prometheus/loaded-rules.jq >/dev/null; then
+                    break
+                  fi
+                  [[ "$attempt" -lt 36 ]] || { echo 'Production detector rules or scrapes unhealthy.' >&2; exit 1; }
+                  sleep 5
+                done
+              fi
               echo "$service container: PASS"
             done
             grafana_url="${GRAFANA_ROOT_URL%/}"

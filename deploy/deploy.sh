@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 readonly WOTB_DIR="${WOTB_DIR:-/opt/wotb}"
 readonly INCOMING_DIR="${WOTB_INCOMING_DIR:-$WOTB_DIR/deploy.incoming}"
+readonly FACT_WRITER="$INCOMING_DIR/deploy/record-running-deployment.py"
 readonly LIVE_DEPLOY_DIR="$WOTB_DIR/deploy"
 readonly LIVE_COMPOSE="$WOTB_DIR/docker-compose.yml"
 readonly HEALTH_ATTEMPTS="${WOTB_HEALTH_ATTEMPTS:-60}"
@@ -62,6 +63,7 @@ validate_inputs() {
   done
   if is_selected ai-service; then
     require_env AI_API_KEY
+    [[ "${WOTB_AI_DEPLOY_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "missing frozen AI deployment digest."
   fi
 
   if is_selected grafana; then
@@ -97,13 +99,20 @@ stage_and_validate() {
   if ! docker compose -f "$EFFECTIVE_COMPOSE" config >/dev/null; then
     die "staged compose config is invalid; live deployment was not changed."
   fi
-  local observability_selected=false service
+  local observability_selected=false service source
   for service in "${DEPLOY_SERVICES[@]}"; do
     case "$service" in
       prometheus|loki|alloy|grafana|node-exporter|dev-metrics-exporter) observability_selected=true ;;
     esac
   done
   if [ "$observability_selected" = true ]; then
+    for source in check-detector.sh loaded-rules.jq; do
+      [ -r "$INCOMING_DIR/deploy/observability/prometheus/$source" ] || die "staged Prometheus check missing: $source"
+    done
+    docker run --rm --entrypoint promtool \
+      -v "$INCOMING_DIR/deploy/observability/prometheus:/etc/prometheus:ro" \
+      prom/prometheus:v2.55.1 check config /etc/prometheus/prometheus.yml \
+      || die "staged Prometheus config or rules failed validation; live deployment was not changed."
     [ -f "$INCOMING_DIR/deploy/validate-alloy-config.sh" ] || die "staged Alloy validator is missing."
     bash "$INCOMING_DIR/deploy/validate-alloy-config.sh" \
       "$INCOMING_DIR/deploy/observability/alloy/config.alloy" \
@@ -289,6 +298,10 @@ stop_failed_service() {
 
 main() {
   validate_inputs
+  if is_selected ai-service; then
+    [ -f "$FACT_WRITER" ] && [ -r "$FACT_WRITER" ] && python3 "$FACT_WRITER" --help >/dev/null \
+      || die "Python 3 and a readable staged record-running-deployment.py are required."
+  fi
   mkdir -p "$WOTB_DIR" "$INCOMING_DIR"
   command -v docker >/dev/null 2>&1 || die "docker is required."
   command -v flock >/dev/null 2>&1 || die "flock is required to serialize production deployments."
@@ -303,6 +316,9 @@ main() {
   cd "$WOTB_DIR"
 
   stage_and_validate
+  if is_selected ai-service; then
+    install -d -m 0755 "$WOTB_DIR/deployment-facts/ai-service"
+  fi
   pull_images || {
     echo "ERROR: target image pull failed; live deployment was not changed." >&2
     exit 1
@@ -321,6 +337,11 @@ main() {
     stop_failed_service
     echo "ERROR: ai-service readiness failed; no automatic application recovery was attempted." >&2
     exit 1
+  fi
+  if is_selected ai-service; then
+    python3 "$FACT_WRITER" "$WOTB_DIR/deployment-facts/ai-service" ai-service \
+      "$(docker compose -f "$LIVE_COMPOSE" ps -q ai-service)" "$CONFIG_SHA_VALUE" \
+      "ghcr.io/a158coke/ai-service@$WOTB_AI_DEPLOY_DIGEST"
   fi
   run_observability_checks
   rm -f -- "$INCOMING_DIR/docker-compose.effective.yml"

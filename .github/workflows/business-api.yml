@@ -20,6 +20,7 @@ on:
       - contracts/http/**
       - deploy/dependency-readiness.sh
       - deploy/dependency-readiness.py
+      - deploy/record-running-deployment.py
       - deploy/tx/business-api.compose.yml
       - deploy/tx/build-business-api-from-gitee.sh
       - deploy/tx/deploy.sh
@@ -51,6 +52,7 @@ env:
     contracts/http/**
     deploy/dependency-readiness.sh
     deploy/dependency-readiness.py
+    deploy/record-running-deployment.py
     deploy/tx/business-api.compose.yml
     deploy/tx/build-business-api-from-gitee.sh
     deploy/tx/deploy.sh
@@ -262,7 +264,7 @@ jobs:
           username: ${{ secrets.TX_VPS_USER }}
           port: ${{ secrets.TX_VPS_PORT }}
           key: ${{ secrets.TX_VPS_SSH_KEY }}
-          source: deploy/tx,deploy/dependency-readiness.sh,deploy/dependency-readiness.py
+          source: deploy/tx,deploy/dependency-readiness.sh,deploy/dependency-readiness.py,deploy/record-running-deployment.py
           target: /opt/wotb-tx/deploy.incoming
           overwrite: true
       - name: Reject stale main before TX mutation
