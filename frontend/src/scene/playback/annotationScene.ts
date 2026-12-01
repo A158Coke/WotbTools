@@ -59,7 +59,7 @@ export interface AnnotationSceneHandle {
   rebuildAnnotationProjection(): void
   reprojectAnnotationHeights(): void
   clearSessionProjection(): void
-  dispose(): void
+  dispose(keepAnnotations?: boolean): void
   restoreTouches(): void
   setRaycasterFromClient(clientX: number, clientY: number, rect: DOMRect, rc?: THREE.Raycaster): void
   raycastAnnotationGround(clientX: number, clientY: number, rect: DOMRect): { point: THREE.Vector3; distance: number } | null
@@ -172,7 +172,7 @@ export function createAnnotationScene(deps: AnnotationSceneDeps): AnnotationScen
     rebuildAnnotationProjection: () => layer.rebuildAnnotationProjection(),
     reprojectAnnotationHeights: () => layer.reprojectAnnotationHeights(),
     clearSessionProjection: () => layer.clearSessionProjection(),
-    dispose: () => layer.dispose(),
+    dispose: keepAnnotations => layer.dispose(keepAnnotations),
     restoreTouches: () => gesture.restoreTouches(),
     setRaycasterFromClient: (clientX, clientY, rect, rc) => picker.setRaycasterFromClient(clientX, clientY, rect, rc),
     raycastAnnotationGround: (clientX, clientY, rect) => picker.raycastAnnotationGround(clientX, clientY, rect),

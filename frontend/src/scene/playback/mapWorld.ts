@@ -220,6 +220,9 @@ export function createMapWorld(deps: MapWorldDeps) {
     if (decalAtlas) { decalAtlas.dispose(); decalAtlas = null; }
     if (grassLayer) { scene?.remove(grassLayer.group); grassLayer.dispose(); grassLayer = null; }
     if (grassProtoScene) { disposeObject3D(grassProtoScene); grassProtoScene = null; }
+    waterTexDispose?.dispose()
+    waterTexDispose = null
+    terrainRefineMask = null
     annotationSurfaceGrid = null;
     occlGrid = null;
     terrain.disposeTerrain();
