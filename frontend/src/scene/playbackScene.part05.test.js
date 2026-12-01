@@ -152,6 +152,7 @@ function track(d) {
 
 
 beforeEach(() => {
+  vi.spyOn(assetProvider, 'url').mockImplementation(path => 'https://assets.test' + path)
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('unit tests run without network'))))
   vi.spyOn(assetProvider, 'fetch').mockImplementation((...args) => fetch(...args))
   source.loadPlaybackData.mockReset()

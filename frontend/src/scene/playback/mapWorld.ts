@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { disposeOnce } from '../materialDispose.js'
 import type { Texture, ShaderMaterial } from 'three'
 import { playableBounds } from '../../data/playableBounds.js'
 import { treeFrame } from '../destructibles.js'
@@ -133,7 +134,7 @@ export function createMapWorld(deps: MapWorldDeps) {
   }
   const terrain = createMapWorldTerrain(deps, mapLoadState)
   const { sampleHeight, sampleRenderedTerrainHeight, annotationSurfaceHeightAt, terrainSpanOf, maybeRebuildTerrainLod, rebuildGround, groundY, terrainCounters, resetTerrainCounters } = terrain
-  const { loadMapImage } = createMapWorldLoader(deps, mapLoadState, {
+  const { loadMapImage, cancelLoad, assetCounts } = createMapWorldLoader(deps, mapLoadState, {
     resetTerrainLifecycle: terrain.resetTerrainLifecycle, invalidateTerrainLod: terrain.invalidateTerrainLod,
     applyMapLighting, rebuildGround, terrainSpanOf, maybeRebuildTerrainLod, sampleHeight,
   })
@@ -210,32 +211,33 @@ export function createMapWorld(deps: MapWorldDeps) {
   }
 
   function dispose() {
+    cancelLoad();
     const scene = deps.getScene()
     const disposeObject3D = deps.disposeObject3D
+    const released = new Set<object>()
     for (const o of [mapPlane, terrainMesh, mapScenery, groundMesh, gridHelper]) {
-      if (o) { scene?.remove(o); disposeObject3D(o); }
+      if (o) { scene?.remove(o); disposeObject3D(o, released); }
     }
     mapPlane = null; terrainMesh = null; mapScenery = null; groundMesh = null; gridHelper = null;
     if (decalGroup) { scene?.remove(decalGroup.group); decalGroup.dispose(); decalGroup = null; }
-    if (decalAtlas) { decalAtlas.dispose(); decalAtlas = null; }
+    disposeOnce(decalAtlas, released); decalAtlas = null;
     if (grassLayer) { scene?.remove(grassLayer.group); grassLayer.dispose(); grassLayer = null; }
-    if (grassProtoScene) { disposeObject3D(grassProtoScene); grassProtoScene = null; }
-    waterTexDispose?.dispose()
-    waterTexDispose = null
-    terrainRefineMask = null
+    if (grassProtoScene) { disposeObject3D(grassProtoScene, released); grassProtoScene = null; }
     annotationSurfaceGrid = null;
     occlGrid = null;
     terrain.disposeTerrain();
     clearSceneryMatCache();
-    if (mapTexture) { mapTexture.dispose(); mapTexture = null; }
+    disposeOnce(mapTexture, released); mapTexture = null;
     if (scene) {
       scene.environment = null;
       scene.environmentIntensity = 1;
     }
-    if (envTexture) { envTexture.dispose(); envTexture = null; }
-    if (groundLayers) { for (const k in groundLayers.texs) groundLayers.texs[k]?.dispose?.(); }
+    disposeOnce(envTexture, released); envTexture = null;
+    disposeOnce(waterTexDispose, released); waterTexDispose = null;
+    if (groundLayers) for (const texture of Object.values(groundLayers.texs)) disposeOnce(texture, released);
     groundLayers = null;
     heightField = null; heightMeta = null; mapMetaInfo = null;
+    terrainRefineMask = null;
     destruct = null;
     destructPickList = null;
     meshOwner = null;
@@ -251,6 +253,7 @@ export function createMapWorld(deps: MapWorldDeps) {
     setAnnotationSurfaceGrid(grid: unknown) { annotationSurfaceGrid = grid; },
     buildWorld,
     loadMapImage,
+    assetCounts,
     sampleHeight,
     sampleRenderedTerrainHeight,
     annotationSurfaceHeightAt,

@@ -35,6 +35,17 @@ function playback(query: string, storedContact?: string, override?: boolean) {
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); history.replaceState(null, '', '/') })
 
+function pendingReplay(name: string) {
+  let finish!: () => void
+  let fail!: (error: Error) => void
+  const parsed = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject })
+  const loadScene = vi.fn(async () => {
+    await parsed
+    return { meta: { map_id: 12 }, vehicles: [] }
+  })
+  return { file: new File([], name), session: { loadScene, getState: () => ({}) }, finish, fail }
+}
+
 describe('same-replay render settings', () => {
   it('combines quality, depth and effective shadows in one restored world, then commits without navigation', async () => {
     const { api, settings, restore, buildVehicles, store } = playback('?q=high&logdepth=0&contactshadows=0&shadows=1&unrelated=x', '1')
@@ -137,10 +148,14 @@ describe('same-replay render settings', () => {
     const { api, settings, session, store } = playback('?q=high')
     vi.mocked(settings.drawable).mockReturnValueOnce(false)
     expect(await api.setQuality('low')).toEqual({ status: 'deferred', reason: 'inactive' })
+    api.discardLoadingSettings()
     expect(store.qualityKey).toBe('high')
+    expect(store.loadStage).toBe('first-frame')
+    expect(settings.draw).not.toHaveBeenCalled()
     const commit = vi.fn()
     vi.mocked(settings.prepareHandoff).mockReturnValue({ playing: false, commit })
     session.resumeSettings()
+    expect(store.loadStage).toBe('ready')
     expect(commit).toHaveBeenCalledOnce()
     expect(store.qualityKey).toBe('low')
   })
@@ -173,17 +188,97 @@ describe('same-replay render settings', () => {
 
   it('accepts saves while a new file is parsing and builds from that file without reparsing', async () => {
     const { api, settings, store } = playback('?q=high')
-    let loaded!: (data: unknown) => void
-    const loadScene = vi.fn(() => new Promise(resolve => { loaded = resolve }))
-    const load = api.loadData({ file: new File([], 'b'), session: { loadScene, getState: () => ({}) } })
-    expect(await api.setQuality('mid')).toEqual({ status: 'deferred', reason: 'loading' })
+    const file = pendingReplay('a')
+    const fileOwner = new AbortController()
+    const load = api.loadData({ ...file, signal: fileOwner.signal })
+    expect(await api.applyRenderSettings({ qualityKey: 'mid', logdepth: true })).toEqual({ status: 'deferred', reason: 'loading' })
     expect(await api.setQuality('low')).toEqual({ status: 'deferred', reason: 'loading' })
+    expect(api.pendingSettings()).toMatchObject({ qualityKey: 'low', logdepth: true })
     expect(settings.capture).not.toHaveBeenCalled()
-    loaded({ meta: { map_id: 12 }, vehicles: [] })
+    expect(localStorage.getItem('pb_quality')).toBe('high')
+    file.finish()
     await load
-    expect(loadScene).toHaveBeenCalledOnce()
+    expect(file.session.loadScene).toHaveBeenCalledOnce()
+    expect(store.qualityKey).toBe('low')
+    expect(store.logdepth).toBe(true)
+    expect(localStorage.getItem('pb_quality')).toBe('low')
+    expect(settings.draw).toHaveBeenCalledOnce()
+    expect(store.loadStage).toBe('ready')
+    fileOwner.abort()
+    expect(store.loadStage).toBe('cancelled')
+    expect(store.settingsPhase).toBe('idle')
+  })
+
+  it('discarding a loading draft leaves asset requests alive and lets the same replay finish', async () => {
+    const { api, session, store, settings } = playback('?q=high')
+    const file = pendingReplay('a')
+    const load = api.loadData(file)
+    const signal = session.assetSignal()
+    await api.setQuality('low')
+    api.discardLoadingSettings()
+    expect(signal.aborted).toBe(false)
+    expect(store.loading).toBe(true)
+    expect(api.pendingSettings()).toBeUndefined()
+    file.finish()
+    await load
+    expect(store.hasData).toBe(true)
+    expect(store.qualityKey).toBe('high')
+    expect(settings.draw).not.toHaveBeenCalled()
+    expect(location.search).toBe('?q=high')
+  })
+
+  it('replacing a loading replay discards its saved target before the new replay starts', async () => {
+    const { api, settings, store } = playback('?q=high')
+    const first = pendingReplay('a')
+    const second = pendingReplay('b')
+    const firstLoad = api.loadData(first)
+    await api.setQuality('low')
+    const secondLoad = api.loadData(second)
+    expect(api.pendingSettings()).toBeUndefined()
+    second.finish()
+    await secondLoad
+    first.finish()
+    await firstLoad
+    expect(store.hasData).toBe(true)
+    expect(store.qualityKey).toBe('high')
+    expect(settings.draw).not.toHaveBeenCalled()
+  })
+
+  it('a failed initial load discards saved settings before retrying', async () => {
+    const { api, settings, store } = playback('?q=high')
+    const file = pendingReplay('a')
+    const load = api.loadData(file)
+    await api.setQuality('low')
+    file.fail(new Error('bad replay'))
+    await load
+    expect(store.err).toBe('bad replay')
+    expect(api.pendingSettings()).toBeUndefined()
+    const retry = pendingReplay('a')
+    const retried = api.loadData(retry)
+    retry.finish()
+    await retried
+    expect(store.qualityKey).toBe('high')
+    expect(settings.draw).not.toHaveBeenCalled()
+  })
+
+  it('a replacement replay can inherit an already-started rebuild without restoring the previous snapshot', async () => {
+    const { api, loadMapImage, restore, settings, store } = playback('?q=high')
+    let finishOldWorld!: () => void
+    loadMapImage.mockImplementationOnce(() => new Promise<void>(resolve => { finishOldWorld = resolve }))
+    const rebuild = api.setQuality('low')
+    await vi.waitFor(() => expect(loadMapImage).toHaveBeenCalledOnce())
+    const file = pendingReplay('b')
+    const load = api.loadData(file)
+    api.discardLoadingSettings()
+    expect(api.pendingSettings()).toMatchObject({ qualityKey: 'low' })
+    finishOldWorld()
+    expect(await rebuild).toEqual({ status: 'superseded' })
+    expect(restore).not.toHaveBeenCalled()
+    file.finish()
+    await load
     expect(store.qualityKey).toBe('low')
     expect(settings.draw).toHaveBeenCalledOnce()
+    expect(store.loadStage).toBe('ready')
   })
 
   it('only explicit recovery navigates and failed staging leaves the replay in place', async () => {

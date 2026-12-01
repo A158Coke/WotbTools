@@ -8,7 +8,17 @@ function duckProps(src: unknown): Record<string, TexturedValue | undefined> {
   return src as Record<string, TexturedValue | undefined>
 }
 
+// shader 回调和 GLTF extras 的纹理可能不在最终网格的材质属性中。
+const textureDependencies = new WeakMap<Material | Object3D, Set<Texture>>()
+
+export function registerTextureDependency(owner: Material | Object3D, texture: Texture): void {
+  const textures = textureDependencies.get(owner) ?? new Set<Texture>()
+  textures.add(texture)
+  textureDependencies.set(owner, textures)
+}
+
 export function collectMaterialTextures(m: Material, out: Set<Texture> = new Set()): Set<Texture> {
+  for (const texture of textureDependencies.get(m) ?? []) out.add(texture)
   const props = duckProps(m)
   for (const k in props) {
     const v = props[k]
@@ -31,10 +41,16 @@ interface DisposableObject extends Object3D {
   material?: Material | Material[] | null
 }
 
-export function disposeObject3D(root: Object3D, shared: unknown = null): void {
+export function disposeOnce(resource: { dispose(): void } | null | undefined, released: Set<object>): void {
+  if (!resource || released.has(resource)) return
+  released.add(resource)
+  resource.dispose()
+}
+
+export function disposeObject3D(root: Object3D, released = new Set<object>()): void {
   const geos = new Set<{ dispose(): void }>(), mats = new Set<Material>(), texs = new Set<Texture>();
-  void shared;
   root.traverse((o) => {
+    for (const texture of textureDependencies.get(o) ?? []) texs.add(texture)
     const obj = o as DisposableObject;
     if (obj.isInstancedMesh) obj.dispose?.();
     if (obj.geometry) geos.add(obj.geometry);
@@ -44,7 +60,7 @@ export function disposeObject3D(root: Object3D, shared: unknown = null): void {
       collectMaterialTextures(m, texs);
     }
   });
-  for (const t of texs) t.dispose();
-  for (const m of mats) m.dispose();
-  for (const g of geos) g.dispose();
+  for (const t of texs) disposeOnce(t, released);
+  for (const m of mats) disposeOnce(m, released);
+  for (const g of geos) disposeOnce(g, released);
 }

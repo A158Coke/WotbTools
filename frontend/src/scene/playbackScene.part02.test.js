@@ -407,17 +407,61 @@ describe('playbackScene 资产发布顺序', () => {
     source.loadPlaybackData.mockResolvedValue(minimalData())
     source.resolveMapKey.mockResolvedValue('probe_map')
     source.mapStaticUrl.mockImplementation((kind) => kinds.includes(kind) ? '/assets/' + kind : null)
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url === '/assets/scenery') return { ok: true, arrayBuffer: async () => new ArrayBuffer(4) }
+      return { ok: false, status: 404 }
+    }))
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:asset')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   }
+
+  it('地图 GLTF 外部 buffer 分块下载超过停滞预算后仍可完成该场景', async () => {
+    window.history.replaceState(null, '', '/?debug&q=low')
+    prepareAssets(['scenery'])
+    stubFrames()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      const model = {
+        asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
+        buffers: [{ uri: 'coords.bin', byteLength: 36 }], bufferViews: [{ buffer: 0, byteLength: 36 }],
+      }
+      const body = new TransformStream()
+      const writer = body.writable.getWriter()
+      let signal
+      vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+        if (url === '/assets/scenery') return new Response(JSON.stringify(model))
+        if (url === '/assets/coords.bin') {
+          signal = init.signal
+          return new Response(body.readable)
+        }
+        return new Response(null, { status: 404 })
+      }))
+      const { api, store } = createScene()
+      const load = api.loadMapOnly({ mapId: 1, mapName: 'probe_map' })
+      await vi.waitFor(() => expect(signal).toBeDefined())
+      await vi.advanceTimersByTimeAsync(90_000)
+      await writer.write(new Uint8Array(12))
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(signal.aborted).toBe(false)
+      await writer.write(new Uint8Array(24))
+      await writer.close()
+      await load
+      expect(store.mapReady).toBe(true)
+      expect(store.loadStage).toBe('first-frame')
+      expect(store.loadError).toBeNull()
+      expect(store.assetIssues.some(issue => issue.key === 'scenery')).toBe(false)
+    } finally { vi.useRealTimers() }
+  })
 
   it.each(['low', 'mid'])('%s 加载并挂载场景；reset 后撤下场景', async (quality) => {
     window.history.replaceState(null, '', `/?debug&q=${quality}`)
     prepareAssets(['scenery'])
     const root = new THREE.Group()
-    vi.spyOn(GLTFLoader.prototype, 'parseAsync').mockResolvedValueOnce({
+    vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementationOnce((_bytes, _base, onLoad) => onLoad({
       scene: root, parser: { json: { materials: [] }, associations: new Map() },
-    })
+    }))
     const { api, store } = createScene()
     await api.loadMapOnly({ mapId: 1, mapName: 'probe_map' })
     expect(store.mapReady).toBe(true)
@@ -431,7 +475,7 @@ describe('playbackScene 资产发布顺序', () => {
   it.each(['low', 'mid'])('%s 场景资源失败时记录降级并完成会话', async (quality) => {
     window.history.replaceState(null, '', `/?debug&q=${quality}`)
     prepareAssets(['scenery'])
-    vi.spyOn(GLTFLoader.prototype, 'parseAsync').mockRejectedValueOnce(new Error('missing'))
+    vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementationOnce((_bytes, _base, _ok, onError) => onError(new Error('missing')))
     const { api, store } = createScene()
     await api.loadMapOnly({ mapId: 1, mapName: 'probe_map' })
     expect(store.mapReady).toBe(true)
@@ -461,14 +505,14 @@ describe('playbackScene 资产发布顺序', () => {
     expect(groundB).toBeDefined()
     parked.resolve(textureA)
     await loadA
-    expect(disposeA).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(disposeA).toHaveBeenCalledTimes(1))
     expect(disposeB).not.toHaveBeenCalled()
     expect(groundB.material.map).toBe(textureB)
     expect(store.hasData).toBe(true)
     expect(store.err).toBe('')
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
     api.destroy()
-    expect(disposeB).toHaveBeenCalledTimes(2)
+    expect(disposeB).toHaveBeenCalledTimes(1)
     created = []
   })
 
@@ -565,9 +609,9 @@ describe('playbackScene 资产发布顺序', () => {
     const tagged = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial())
     tagged.userData.mdVariant = 'md1'
     root.add(tagged)
-    vi.spyOn(GLTFLoader.prototype, 'parseAsync').mockResolvedValueOnce({
+    vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementationOnce((_bytes, _base, onLoad) => onLoad({
       scene: root, parser: { json: { materials: [] }, associations: new Map() },
-    })
+    }))
     const { api, store } = createScene()
     await api.loadData({ kind: 'local', file: new File(['a'], 'a') })
     expect(store.hasData).toBe(true)
@@ -583,9 +627,9 @@ describe('playbackScene 资产发布顺序', () => {
     const tagged = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial())
     tagged.userData.mdVariant = 'md2'
     root.add(tagged)
-    vi.spyOn(GLTFLoader.prototype, 'parseAsync').mockResolvedValueOnce({
+    vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementationOnce((_bytes, _base, onLoad) => onLoad({
       scene: root, parser: { json: { materials: [] }, associations: new Map() },
-    })
+    }))
     const { api, store } = createScene()
     await api.loadData({ kind: 'local', file: new File(['a'], 'a') })
     expect(store.hasData).toBe(true)
@@ -605,9 +649,9 @@ describe('playbackScene 资产发布顺序', () => {
       if (u.includes('groundtex')) return { ok: true, status: 200, blob: async () => new Blob(['x']) }
       return { ok: true, status: 200, headers: new Headers(), blob: async () => new Blob(['map']) }
     }))
-    vi.spyOn(GLTFLoader.prototype, 'parseAsync').mockResolvedValueOnce({
+    vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementationOnce((_bytes, _base, onLoad) => onLoad({
       scene: new THREE.Group(), parser: { json: { materials: [] }, associations: new Map() },
-    })
+    }))
     const { api, store } = createScene()
     await api.loadData({ kind: 'local', file: new File(['a'], 'a') })
     expect(store.hasData).toBe(true)
@@ -621,10 +665,10 @@ describe('playbackScene 资产发布顺序', () => {
     prepareAssets(['scenery'])
     const boom = new THREE.Group()
     boom.traverse = () => { throw new Error('assembly boom') }
-    vi.spyOn(GLTFLoader.prototype, 'parseAsync').mockResolvedValueOnce({
+    vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementationOnce((_bytes, _base, onLoad) => onLoad({
       scene: boom,
       parser: { json: { materials: [] }, associations: new Map() },
-    })
+    }))
     const { api, store } = createScene()
     await api.loadData({ kind: 'local', file: new File(['a'], 'a') })
     expect(store.hasData).toBe(true)
@@ -673,19 +717,19 @@ describe('playbackScene 资产发布顺序', () => {
     const disposeGeo = vi.spyOn(geometryA, 'dispose')
     const disposeMat = vi.spyOn(materialA, 'dispose')
     const disposeTex = vi.spyOn(textureA, 'dispose')
-    const decode = track(deferred())
-    const loader = vi.spyOn(GLTFLoader.prototype, 'parseAsync')
-      .mockReturnValueOnce(decode.promise)
-      .mockImplementation(async () => ({ scene: new THREE.Group() }))
+    let finishA
+    const loader = vi.spyOn(GLTFLoader.prototype, 'parse')
+      .mockImplementationOnce((_bytes, _base, onLoad) => { finishA = onLoad })
+      .mockImplementation((_bytes, _base, onLoad) => onLoad({ scene: new THREE.Group() }))
     const { api, store } = createScene()
     const loadA = api.loadData({ kind: 'local', file: new File(['a'], 'a') })
     await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(1))
     await api.loadData({ kind: 'local', file: new File(['b'], 'b') })
     const currentProgress = store.assetProgress
-    decode.resolve({ scene: gltfA })
+    finishA({ scene: gltfA })
     await loadA
     expect(gltfA.parent).toBeNull()
-    expect(disposeGeo).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(disposeGeo).toHaveBeenCalledTimes(1))
     expect(disposeMat).toHaveBeenCalledTimes(1)
     expect(disposeTex).toHaveBeenCalledTimes(1)
     expect(store.hasData).toBe(true)
@@ -695,8 +739,8 @@ describe('playbackScene 资产发布顺序', () => {
   it.each(['download', 'decode'])('a second Save rebuilds while an obsolete scenery GLB %s is pending', async phase => {
     window.history.replaceState(null, '', '/?debug&q=low')
     prepareAssets(['scenery'])
-    const parse = vi.spyOn(GLTFLoader.prototype, 'parseAsync')
-      .mockImplementation(async () => ({ scene: new THREE.Group() }))
+    const parse = vi.spyOn(GLTFLoader.prototype, 'parse')
+      .mockImplementation((_bytes, _path, done) => done({ scene: new THREE.Group() }))
     const { api, store } = createScene()
     await api.loadData({ kind: 'local', file: new File(['a'], 'settings.wotbreplay') })
     const stage = window.__renderer.domElement.parentElement
@@ -709,7 +753,7 @@ describe('playbackScene 资产发布顺序', () => {
     fetch.mockClear()
     parse.mockClear()
     if (phase === 'download') fetch.mockReturnValueOnce(late.promise)
-    else parse.mockReturnValueOnce(late.promise)
+    else parse.mockImplementationOnce((_bytes, _path, done) => { late.promise.then(done) })
     const first = api.setQuality('mid')
     await vi.waitFor(() => expect(phase === 'download' ? fetch : parse).toHaveBeenCalledOnce())
     const signal = fetch.mock.calls.at(-1)[1].signal
@@ -759,7 +803,7 @@ describe('playbackScene 资产发布顺序', () => {
     const progressB = store.assetProgress
     parked.resolve(lateTexture)
     await loadA
-    expect(disposeLate).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(disposeLate).toHaveBeenCalledTimes(1))
     for (const { dispose } of localTextures) expect(dispose).toHaveBeenCalledTimes(1)
     expect(window.__gdbg.layers).toBe(false)
     expect(store.assetProgress).toBe(progressB)

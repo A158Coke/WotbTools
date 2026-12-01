@@ -152,6 +152,7 @@ function track(d) {
 
 
 beforeEach(() => {
+  vi.spyOn(assetProvider, 'url').mockImplementation(path => 'https://assets.test' + path)
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('unit tests run without network'))))
   vi.spyOn(assetProvider, 'fetch').mockImplementation((...args) => fetch(...args))
   source.loadPlaybackData.mockReset()
@@ -307,6 +308,71 @@ describe('opt-in profiler ownership', () => {
     expect(secondHandle.snapshot().gpu.status).toBe('not-initialized')
   })
 
+  it('后台完成资产加载后，只在恢复并绘制当前回放时结束首帧等待', async () => {
+    window.history.replaceState(null, '', '/?q=low')
+    const frame = stubFrames()
+    source.loadPlaybackData.mockResolvedValue(minimalData())
+    const { api, store } = createScene()
+    api.setPaused(true)
+    await api.loadData({ kind: 'local', file: new File(['x'], 'paused.wotbreplay') })
+    frame()
+    expect(window.__pbPerf).toBeUndefined()
+    expect(store.hasData).toBe(true)
+    expect(store.loadStage).toBe('first-frame')
+    api.setPlaying(false)
+    api.setPaused(false)
+    expect(store.loadStage).toBe(store.assetDegraded ? 'degraded' : 'ready')
+    expect(store.playing).toBe(false)
+  })
+
+  it('首帧前上下文未恢复时只计前台等待，重试重建 renderer，旧 canvas 事件无效', async () => {
+    vi.useFakeTimers()
+    try {
+      const frame = stubFrames()
+      const { api, store } = createScene()
+      await api.loadMapOnly({ mapId: 1 })
+      const oldCanvas = window.__renderer.domElement
+      const lost = new Event('webglcontextlost', { cancelable: true })
+      oldCanvas.dispatchEvent(lost)
+      expect(lost.defaultPrevented).toBe(true)
+      vi.advanceTimersByTime(20_000)
+      api.setPaused(true)
+      vi.advanceTimersByTime(180_000)
+      expect(store.loadStage).toBe('first-frame')
+      api.setPaused(false)
+      vi.advanceTimersByTime(99_999)
+      expect(store.loadError).toBeNull()
+      vi.advanceTimersByTime(1)
+      expect(store.loadStage).toBe('failed')
+      expect(store.loadError).toMatchObject({ stage: 'first-frame', code: 'WEBGL_CONTEXT_LOST' })
+
+      await api.loadMapOnly({ mapId: 1 })
+      expect(window.__renderer.domElement).not.toBe(oldCanvas)
+      expect(oldCanvas.isConnected).toBe(false)
+      oldCanvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+      frame()
+      expect(store.loadStage).toBe(store.assetDegraded ? 'degraded' : 'ready')
+      expect(store.loadError).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('短暂丢失后在原 canvas 恢复，仅上报一次首帧', async () => {
+    window.history.replaceState(null, '', '/?perf&debug&q=low')
+    const frame = stubFrames()
+    const { api, store } = createScene()
+    await api.loadMapOnly({ mapId: 1 })
+    const canvas = window.__renderer.domElement
+    canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+    frame()
+    expect(store.loadStage).toBe('first-frame')
+    canvas.dispatchEvent(new Event('webglcontextrestored'))
+    frame()
+    frame()
+    expect(window.__renderer.domElement).toBe(canvas)
+    expect(store.loadStage).toBe(store.assetDegraded ? 'degraded' : 'ready')
+    expect(window.__pbPerf.snapshot().events.filter(e => e.stage === 'firstReadyFrameSubmittedMs')).toHaveLength(1)
+  })
+
   it('records map ready submission only after an actual render', async () => {
     window.history.replaceState(null, '', '/?perf&q=low')
     const frame = stubFrames()
@@ -344,6 +410,7 @@ describe('opt-in profiler ownership', () => {
     const { api, store } = createScene()
     await api.loadData({ kind: 'local', file: new File(['x'], 'x') })
     expect(store.hasData).toBe(true)
+    expect(window.__pbPerf.snapshot().identity.mapId).toBe(minimalData().meta.map_id)
     expect(window.__pbPerf.snapshot().events.some(e => e.stage === 'firstReadyFrameSubmittedMs')).toBe(false)
     frame()
     const readyEvents = window.__pbPerf.snapshot().events.filter(e => e.stage === 'firstReadyFrameSubmittedMs')
@@ -402,9 +469,10 @@ describe('opt-in profiler ownership', () => {
     window.history.replaceState(null, '', '/?perf&q=low')
     const frame = stubFrames()
     const render = vi.spyOn(THREE.WebGLRenderer.prototype, 'render').mockImplementation(() => { throw new Error('render failed') })
-    const { api } = createScene()
+    const { api, store } = createScene()
     await api.loadMapOnly({ mapId: 1 })
-    expect(frame).toThrow('render failed')
+    frame()
+    expect(store.loadError).toMatchObject({ stage: 'first-frame', detail: 'render failed' })
     expect(render.mock.instances[0].info.autoReset).toBe(true)
   })
 
@@ -477,7 +545,7 @@ describe('opt-in profiler ownership', () => {
     const { api } = createScene()
     let observer
     const pendingLoad = track(deferred())
-    const session = { loadScene: vi.fn((_file, cb) => { observer = cb; return pendingLoad.promise }), getState: () => null }
+    const session = { loadScene: vi.fn((_file, cb) => { observer = cb.observer; return pendingLoad.promise }), getState: () => null }
     const task = api.loadData({ kind: 'local', file: new File(['x'], 'x'), session })
     observer({ stage: 'first', durationMs: 1 })
     expect(window.__pbPerf.snapshot().events.some(e => e.stage === 'first')).toBe(true)
@@ -495,7 +563,7 @@ describe('playbackScene 会话代数契约', () => {
     const session = { loadScene: vi.fn().mockResolvedValue(result.scenePlayback), getState: () => result }
     const file = new File(['x'], 'shared.wotbreplay')
     await api.loadData({ kind: 'local', file, session })
-    expect(session.loadScene).toHaveBeenCalledWith(file)
+    expect(session.loadScene).toHaveBeenCalledWith(file, expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(source.loadPlaybackData).not.toHaveBeenCalled()
     expect(store.hasData).toBe(true)
     expect(store.playbackSession.canonical.dataset).toEqual(result.canonical.dataset)

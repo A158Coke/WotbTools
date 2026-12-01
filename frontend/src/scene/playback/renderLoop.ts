@@ -33,7 +33,7 @@ export function installRenderLoop(S: Host) {
     if (S.destroyed) return;
     if (S.paused) { S.rafId = 0; return; }
     S.rafId = requestAnimationFrame(S.animate);
-    if (!S.renderer) return;
+    if (!S.renderer || S.store.loadStage === 'failed') return;
     const cpuStarted = S.PERF ? performance.now() : 0;
     if (S.PERF) S.perfStages = Object.create(null);
     const dt = Math.min(S.clock.getDelta(), 0.1);
@@ -146,13 +146,17 @@ export function installRenderLoop(S: Host) {
       const mainStarted = S.PERF ? performance.now() : 0;
       const gpuMainStarted = S.gpu?.begin('main') ?? false;
       try { S.renderer.render(S.scene, S.camera); } finally { if (gpuMainStarted) S.gpu.end(); }
-      S.session.tryMarkFirstReadyFrame(performance.now());
       const perfR0 = S.PERF ? performance.now() : 0;
       S.cameraRuntime.renderArmorHighlight();
+      if (S.store.loadStage === 'first-frame' && !S.renderer.getContext?.()?.isContextLost?.()) {
+        S.session.tryMarkFirstReadyFrame(performance.now());
+      }
       S.gpu?.submitFrame();
       const perfR1 = S.PERF ? performance.now() : 0;
       if (S.PERF && S.session.isReadySession()) S.perfProbe.perfFrame(perfT1 - perfT0, perfR0 - terrainFinished, perfR1 - perfR0, S.cameraRuntime.armorStats(), { ...(S.perfStages || {}), cpuFrameMs: perfR1 - cpuStarted, tickMs: tickFinished - cpuStarted, cameraMs: cameraFinished - tickFinished, terrainCheckInclusiveMs: terrainFinished - perfT1, reflectionUpdateMs: mainStarted - reflectionStarted, mainSubmitMs: perfR0 - mainStarted, gpuFrameId, gpu_total_ms: null });
       S.gpu?.recorded(gpuFrameId);
+    } catch (error) {
+      if (!S.session.handleFirstRenderError(error)) throw error;
     } finally {
       if (S.PERF) S.renderer.info.autoReset = perfAutoReset;
       S.gpu?.abortFrame();
@@ -183,6 +187,13 @@ export function installPerfProbe(S: Host) {
     annotationStats: () => S.annotationScene.stats(),
     armorStats: () => S.cameraRuntime.armorStats(),
     contactShadowsCount: () => S.contactShadowCtl.count(),
+    getLoadState: () => ({
+      stage: S.store.loadStage, sessionEpoch: S.session.sessionEpoch(),
+      error: S.store.loadError ? { code: S.store.loadError.code, stage: S.store.loadError.stage, sessionEpoch: S.store.loadError.sessionEpoch } : null,
+      degraded: S.store.assetDegraded, issueCount: S.store.assetIssues.length,
+      issues: S.store.assetIssues.slice(0, 12).map(({ key, status }: { key: string; status: string }) => ({ key, status })),
+      workspace: S.session.workspaceDiagnostics(), vehicles: S.vehicles.assetCounts(), map: S.mapWorld.assetCounts(),
+    }),
   });
   S.PERF = S.perfProbe.PERF;
   S.perf = S.perfProbe.perf;
