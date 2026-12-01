@@ -1,5 +1,6 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useResizeObserver } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { Shield } from 'lucide-vue-next'
 import ReplayCapabilityAuthGate from '../components/ReplayCapabilityAuthGate.vue'
@@ -10,8 +11,13 @@ import { useAuth } from '../composables/useAuth.js'
 import { locationForView, viewFromRoute } from './navigation.js'
 import { replayInitialCapability, VIEW_COMPONENTS } from './viewRegistry.js'
 
+const main = ref(null)
+useResizeObserver(main, ([entry]) => {
+  // 页脚换行、提示条开关也会改变主区域高度，无需猜测页脚像素值。
+  main.value?.style.setProperty('--app-main-height', `${entry.contentRect.height}px`)
+})
 const route = useRoute(), router = useRouter()
-const { authenticated, isAdmin, isTournamentAdmin, isContentAdmin } = useAuth()
+const { authenticated, tokenParsed, isAdmin, isTournamentAdmin, isContentAdmin } = useAuth()
 const activeView = computed(() => viewFromRoute(route))
 const { typeAvailable, typeVisible, available: creatorsAvailable, directoryVisible, contentKnown, error: creatorsError, loading: creatorsChecking, refresh: retryCreators } = useCreatorAvailability()
 const recommendationType = computed(() => activeView.value === 'recommended-videos' ? 'VIDEO'
@@ -40,6 +46,10 @@ const adminCopy = computed(() => {
   }
   return { allowed: isTournamentAdmin.value, title: 'tournament.adminTitle', login: 'tournament.loginRequired', denied: 'tournament.adminRequired' }
 })
+// 已登录主体或权限变化时，丢弃旧后台页面的行、草稿和未完成请求。
+const listIdentity = computed(() => ['admin-users', 'admin-site-feedback', 'admin-ai-review-feedback', 'hof-admin'].includes(activeView.value)
+  ? JSON.stringify([activeView.value, tokenParsed?.value?.sub, [...(tokenParsed?.value?.realm_access?.roles ?? [])].sort()])
+  : undefined)
 const adminAllowed = computed(() => adminCopy.value.allowed)
 const adminNeedsLogin = computed(() => adminView.value && !authenticated.value)
 const adminDenied = computed(() => adminView.value && authenticated.value && !adminAllowed.value)
@@ -52,7 +62,7 @@ const initialCapability = computed(() => replayInitialCapability(activeView.valu
 </script>
 
 <template>
-  <main id="main" class="app-main">
+  <main id="main" ref="main" class="app-main" data-scroll-id="main">
     <ReplayCapabilityAuthGate
       v-if="adminNeedsLogin"
       :icon="Shield"
@@ -67,7 +77,7 @@ const initialCapability = computed(() => replayInitialCapability(activeView.valu
       <AppButton v-if="recommendationList && activeView !== 'recommendations'" data-testid="recommendations-back" @click="router.push(locationForView('recommendations', route))">{{ $t('creators.backToTypes') }}</AppButton>
     </Banner>
     <KeepAlive :include="['ReplayWorkspace']">
-      <component v-if="!adminNeedsLogin && !adminDenied && !creatorUnavailable" :is="currentView" :initial-capability="initialCapability" v-bind="recommendationList ? { type: recommendationType } : {}" />
+      <component v-if="!adminNeedsLogin && !adminDenied && !creatorUnavailable" :is="currentView" :key="listIdentity" :initial-capability="initialCapability" v-bind="recommendationList ? { type: recommendationType } : {}" />
     </KeepAlive>
   </main>
 </template>

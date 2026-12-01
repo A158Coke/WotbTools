@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useAdminFeedbackListQuery } from './useAdminFeedbackListQuery.js'
 import { useI18n } from 'vue-i18n'
 import { feedbackReasons, feedbackStatuses, listFeedback, getFeedback, deleteFeedback, updateFeedbackStatus, type FeedbackReason, type FeedbackStatus } from '../api/ai-review-feedback.js'
 import { Feature } from '../app/featureCapabilities.js'
@@ -14,6 +15,7 @@ import AppButton from './AppButton.vue'
 import ShowcaseHero from './ShowcaseHero.vue'
 import { isRowControlClick, rowOpenTarget } from './adminListRow'
 import './admin-list.css'
+import { useTableFill } from '../composables/useDesktopFill.js'
 
 type FeedbackPage = Awaited<ReturnType<typeof listFeedback>>
 type FeedbackItem = FeedbackPage['items'][number]
@@ -21,7 +23,10 @@ type FeedbackDetail = Awaited<ReturnType<typeof getFeedback>>
 
 const { t, te } = useI18n()
 const { requireFeature, availability } = useFeatureGate()
-const items = ref<FeedbackItem[]>([]), page = ref(0), totalPages = ref(0), totalItems = ref(0), reason = ref<FeedbackReason | ''>('')
+const items = ref<FeedbackItem[]>([]), totalPages = ref(0), totalItems = ref(0)
+const { page, reason, requestScroll, filterChanged, removeReasonChip, move } = useAdminFeedbackListQuery(
+  'admin-ai-feedback:list', feedbackReasons, clearResults, load,
+)
 const loading = ref(false), error = ref(''), deleting = ref(false)
 const selected = ref<FeedbackItem | null>(null), detail = ref<FeedbackDetail | null>(null)
 const pageRoot = ref<HTMLElement | null>(null)
@@ -66,7 +71,9 @@ async function load(): Promise<void> {
   blockedInitialLoad = false
   loading.value = true; error.value = ''
   try {
+    const scrollRequest = requestScroll()
     const result = await listFeedback(page.value, reason.value)
+    if (!scrollRequest.current()) return
     if (current !== generation) return
     if (result.page > 0 && result.items.length === 0 && result.page >= result.totalPages) {
       page.value = Math.max(0, result.totalPages - 1)
@@ -74,14 +81,12 @@ async function load(): Promise<void> {
       return
     }
     items.value = applyConfirmedStatuses(result.items, statusEpochAtStart); totalPages.value = result.totalPages; totalItems.value = result.totalItems
+    scrollRequest.commit()
     loaded.value = true; hasLoadedOnce = true
   } catch (cause) { if (current === generation) error.value = apiErrorLabel(t, te, cause) }
   finally { if (current === generation) loading.value = false }
 }
 function clearResults() { items.value = []; totalPages.value = 0; totalItems.value = 0; loaded.value = false; error.value = '' }
-function filterChanged() { page.value = 0; clearResults(); void load() }
-function removeReasonChip() { reason.value = ''; filterChanged() }
-function move(delta: number) { page.value += delta; clearResults(); void load() }
 function previewText(value: string | null) {
   const chars = [...(value || '')]
   return chars.length > 120 ? `${chars.slice(0, 120).join('')}…` : (value || '—')
@@ -181,11 +186,12 @@ watch(() => availability(Feature.ADMIN_AI_FEEDBACK).available, available => {
   if (available && blockedInitialLoad && !hasLoadedOnce && !loading.value) void load()
 })
 onBeforeUnmount(() => { generation++; detailGeneration++; pendingDetailId.value = null })
+const { desktop: fill, mode } = useTableFill(pageRoot, 'admin-ai-feedback:list')
 </script>
 
 <template>
-  <section ref="pageRoot" class="feedback-admin admin-page" tabindex="-1" :aria-label="$t('aiFeedback.adminTitle')">
-    <ShowcaseHero compact section="admin" :kicker="$t('aiFeedback.adminKicker')" :title="$t('aiFeedback.adminTitle')">
+  <section ref="pageRoot" class="feedback-admin admin-page" :data-scroll-mode="mode" :class="{ 'page-fill': mode === 'pane' }" tabindex="-1" :aria-label="$t('aiFeedback.adminTitle')">
+    <ShowcaseHero :height-mode="fill ? 'content' : 'showcase'" compact section="admin" :kicker="$t('aiFeedback.adminKicker')" :title="$t('aiFeedback.adminTitle')">
       <template #actions>
         <AppButton size="sm" :disabled="loading" @click="load">{{ $t('aiFeedback.refresh') }}</AppButton>
       </template>
@@ -199,14 +205,14 @@ onBeforeUnmount(() => { generation++; detailGeneration++; pendingDetailId.value 
         </select>
       </label>
     </AdminFilterBar>
-    <p v-if="error && !selected" class="admin-list-status is-error" role="alert">{{ error }}</p>
-    <p v-if="loading" class="admin-list-empty" role="status">{{ $t('aiFeedback.loading') }}</p>
-    <p v-else-if="loaded && !items.length" class="admin-list-empty">{{ $t('aiFeedback.empty') }}</p>
-    <div v-if="items.length" class="admin-list-table-wrap">
-      <table class="admin-list-table">
+    <div class="admin-list-table-wrap" data-scroll-id="admin-ai-feedback:list">
+      <p v-if="error && !selected" class="admin-list-status is-error" role="alert">{{ error }}</p>
+      <p v-if="loading" class="admin-list-empty" role="status">{{ $t('aiFeedback.loading') }}</p>
+      <p v-else-if="loaded && !items.length" class="admin-list-empty">{{ $t('aiFeedback.empty') }}</p>
+      <table v-if="items.length" class="admin-list-table">
         <thead><tr><th>{{ $t('aiFeedback.created') }}</th><th>{{ $t('aiFeedback.filter') }}</th><th>{{ $t('aiFeedback.comment') }}</th><th>{{ $t('aiFeedback.model') }}</th><th>{{ $t('aiFeedback.statusLabel') }}</th></tr></thead>
         <tbody>
-          <tr v-for="item in items" :key="item.id" class="is-clickable" :class="{ 'is-active': selected?.id === item.id }" @click="onRowClick(item, $event)">
+          <tr v-for="item in items" :key="item.id" :data-scroll-anchor="item.id" class="is-clickable" :class="{ 'is-active': selected?.id === item.id }" @click="onRowClick(item, $event)">
             <td class="cell-primary"><button type="button" class="admin-list-open" data-testid="feedback-row-open" @click="openDetail(item, $event)">{{ fmtTime(item.createdAt) }}</button></td>
             <td :data-label="$t('aiFeedback.filter')">{{ reasonLabels(item.reasonCodes) }}</td>
             <td class="is-wrap" :data-label="$t('aiFeedback.comment')">{{ previewText(item.feedbackText) }}</td>
@@ -219,6 +225,7 @@ onBeforeUnmount(() => { generation++; detailGeneration++; pendingDetailId.value 
         </tbody>
       </table>
     </div>
+
     <div v-if="loaded || page > 0" class="admin-list-pagination">
       <span v-if="loaded">{{ page + 1 }} / {{ Math.max(totalPages, 1) }} · {{ totalItems }}</span>
       <span v-else>{{ page + 1 }}</span>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onScopeDispose, ref, watch, computed } from 'vue'
+import { usePageScrollScope } from '../composables/usePageScrollScope.js'
 import { useI18n } from 'vue-i18n'
 import ShowcaseHero from './ShowcaseHero.vue'
 import AppButton from './AppButton.vue'
@@ -16,11 +17,15 @@ import { isAndroidApp } from '../composables/usePlatformBridge.js'
 import { downloadBlob } from '../utils/exportReplayPng.js'
 import { projectTournamentPoints, createTournamentPointsXlsx, printTournamentPoints } from '../utils/tournamentPointsExport.js'
 import '../styles/tournament-points.css'
+import { useTableFill } from '../composables/useDesktopFill.js'
 const { t, te, locale } = useI18n()
 const { availability } = useFeatureGate()
 const network = computed(() => availability(Feature.TOURNAMENT_POINTS))
 const events = ref<TournamentEvent[]>([])
-const eventId = ref<number | null>(null)
+const pageScroll = usePageScrollScope<{ eventId: number }>('tournament:standings', {
+  accept: q => Number.isSafeInteger(q.eventId) && q.eventId > 0,
+})
+const eventId = ref<number | null>(pageScroll.initial?.eventId ?? null)
 const standings = ref<TournamentStandings | null>(null)
 const dataSource = ref<TournamentDataSource | null>(null)
 const dataSourceError = ref<unknown>(null)
@@ -82,11 +87,13 @@ async function loadEvents(selectInitial = !initialSelectionDone) {
     const values = await listTournamentEvents(false, controller.signal)
     if (gen !== generation) return
     events.value = values
+    if (eventId.value !== null && !values.some(event => event.id === eventId.value)) eventId.value = null
     if (selectInitial && eventId.value === null) {
       noInitialStandings.value = false
       const initial = await findInitialStandings(values, controller.signal)
       if (gen !== generation || eventId.value !== null) return
       standings.value = initial
+      if (initial) pageScroll.request({ eventId: initial.event.id }).commit()
       eventId.value = initial?.event.id ?? null
       initialSelectionDone = true
       noInitialStandings.value = eventId.value === null && values.length > 0
@@ -109,26 +116,29 @@ async function loadBoard() {
   loading.value = false
   if (!eventId.value || !network.value.available) return
   const id = eventId.value
+  const scrollRequest = pageScroll.request({ eventId: id })
   loading.value = true
   void loadDataSource(id, gen, controller.signal)
   try {
     const result = await getTournamentStandings(id, controller.signal)
-    if (gen === generation) standings.value = result
+    if (gen === generation) { standings.value = result; scrollRequest.commit() }
   } catch (value) { if (gen === generation) error.value = value }
   finally { if (gen === generation) loading.value = false }
 }
 watch(eventId, id => {
-  if (standings.value?.event.id !== id) void loadBoard()
+  if (id !== null && standings.value?.event.id !== id) void loadBoard()
 })
 watch(() => network.value.available, available => {
   if (available) void loadEvents(!initialSelectionDone || noInitialStandings.value)
   else { generation++; controller.abort(); loading.value = false; dataSource.value = null; dataSourceError.value = null; standings.value = null }
 }, { immediate: true })
 onScopeDispose(() => { generation++; controller.abort() })
+const fillRoot = ref<HTMLElement | null>(null)
+const { desktop: fill, mode } = useTableFill(fillRoot, 'tournament:standings')
 </script>
 <template>
-  <div class="tournament-page tournament-stack">
-    <ShowcaseHero section="events" :kicker="$t('nav.groups.events')" :title="$t('tournament.title')" :description="$t('tournament.heroDescription')"><template #actions>
+  <div class="tournament-page tournament-stack" ref="fillRoot" :data-scroll-mode="mode" :class="{ 'page-fill': mode === 'pane' }">
+    <ShowcaseHero :height-mode="fill ? 'content' : 'showcase'" :compact="fill" section="events" :kicker="$t('nav.groups.events')" :title="$t('tournament.title')" :description="$t('tournament.heroDescription')"><template #actions>
       <MenuButton :label="$t(exporting ? 'tournament.exporting' : 'tournament.export')" :items="exportItems" :disabled="exportDisabled" data-testid="tournament-export" data-tour="tournament-export" @select="exportBoard" />
       <AppButton :disabled="loading || !network.available" @click="eventId ? loadBoard() : loadEvents(true)">{{ $t('tournament.refresh') }}</AppButton>
     </template></ShowcaseHero>
@@ -140,9 +150,12 @@ onScopeDispose(() => { generation++; controller.abort() })
     <div v-if="dataSource?.csvImported && dataSource.attribution" class="tournament-actions" data-testid="tournament-data-source">
       <span>{{ $t('tournament.dataSource') }}</span><AppButton :href="dataSource.attribution.url" target="_blank" rel="noopener noreferrer" size="sm">{{ dataSource.attribution.name }}</AppButton>
     </div>
-    <p v-if="loading" role="status">{{ $t('tournament.loading') }}</p>
-    <p v-else-if="!events.length" class="tournament-muted">{{ $t('tournament.noEvents') }}</p>
-    <p v-else-if="!eventId" class="tournament-muted">{{ $t(noInitialStandings ? 'tournament.empty' : 'tournament.selectEvent') }}</p>
+    <div v-if="!standings" data-scroll-id="tournament:standings">
+      <p v-if="loading" role="status">{{ $t('tournament.loading') }}</p>
+      <p v-else-if="!events.length" class="tournament-muted">{{ $t('tournament.noEvents') }}</p>
+      <p v-else-if="!eventId" class="tournament-muted">{{ $t(noInitialStandings ? 'tournament.empty' : 'tournament.selectEvent') }}</p>
+    </div>
+    <p v-else-if="loading" role="status">{{ $t('tournament.loading') }}</p>
     <TournamentPointsTable data-tour="tournament-standings" v-if="standings" :standings="standings" public-view />
   </div>
 </template>
