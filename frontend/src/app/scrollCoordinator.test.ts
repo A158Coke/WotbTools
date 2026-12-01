@@ -107,6 +107,84 @@ it('migrates a stable row in both directions using its offset rather than copyin
   } finally { stop(); Reflect.deleteProperty(doc, 'clientHeight') }
 })
 
+it('restores anchorless reading progress after Back remounts an asynchronous ordinary page in document mode', () => {
+  const { coordinator: c, tick, frames } = setup()
+  const main = document.querySelector('main')!
+  Object.defineProperties(main, { clientHeight: { value: 600 }, scrollHeight: { value: 2600 } })
+  main.scrollTop = 750
+  c.leave()
+  main.replaceChildren()
+  c.arrive(2, '/detail', 'push', false)
+  c.leave()
+  c.arrive(1, '/list', 'pop', false)
+  document.documentElement.classList.remove('desktop-shell')
+  const doc = (document.scrollingElement ?? document.documentElement) as HTMLElement
+  let height = 700
+  Object.defineProperties(doc, {
+    clientHeight: { configurable: true, value: 700 },
+    scrollHeight: { configurable: true, get: () => height },
+  })
+  try {
+    doc.scrollTop = 0
+    c.restore(c.takeDestination()!)
+    tick(500)
+    const profile = document.createElement('section')
+    profile.setAttribute('aria-busy', 'true')
+    main.append(profile)
+    height = 800
+    tick(800)
+    expect(doc.scrollTop).toBe(0)
+    expect(frames.size).toBe(1)
+    height = 4700
+    profile.setAttribute('aria-busy', 'false')
+    tick()
+    expect(doc.scrollTop).toBe(1500)
+    expect(frames.size).toBe(0)
+  } finally {
+    Reflect.deleteProperty(doc, 'clientHeight')
+    Reflect.deleteProperty(doc, 'scrollHeight')
+  }
+})
+
+it.each([true, false])('restores an independently scrollable table after Back with surviving anchor = %s', survives => {
+  const { coordinator: c, list } = setup()
+  const old = list('list')
+  const makeRow = () => {
+    const row = document.createElement('div')
+    row.dataset.scrollAnchor = 'captain-42'
+    return row
+  }
+  const first = makeRow()
+  old.root.append(first)
+  vi.spyOn(document, 'elementFromPoint').mockReturnValue(first)
+  vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 30, 400, 40))
+  Object.defineProperty(old.root, 'scrollHeight', { value: 1700 })
+  old.root.scrollTo({ top: 350, left: 91 })
+  c.leave()
+  old.unregister()
+  old.root.replaceWith(Object.assign(document.createElement('div'), { id: 'list' }))
+  c.arrive(2, '/detail', 'push', false)
+  c.leave()
+  c.arrive(1, '/list', 'pop', false)
+
+  const next = list('list')
+  next.root.parentElement!.dataset.scrollMode = 'main'
+  const main = document.querySelector('main')!
+  Object.defineProperties(main, { clientHeight: { value: 700 }, scrollHeight: { value: 2700 } })
+  if (survives) {
+    const row = makeRow()
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 900, 400, 40))
+    next.root.append(row)
+  }
+  // 模拟浏览器在窄表横向范围已缩小时的原生夹取。
+  let left = 0
+  Object.defineProperty(next.root, 'scrollLeft', { get: () => left, set: value => { left = Math.min(survives ? 91 : 45, value) } })
+  c.restore(c.takeDestination()!)
+  expect(main.scrollTop).toBe(survives ? 870 : 700)
+  expect(next.root.scrollLeft).toBe(survives ? 91 : 45)
+  expect(main.scrollLeft).toBe(0)
+})
+
 it('keeps input after a page commit when the layout returns from the short loading state to pane in the same frame', async () => {
   const { coordinator: c, list } = setup()
   const pane = list('list'), page = pane.root.parentElement!

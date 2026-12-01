@@ -190,4 +190,23 @@ export async function historyAndBreakpoint(page, rows, directory, delayNext) {
     result => result.visible && result.mode === (width < 768 ? 'document' : 'pane'), { label: 'same row ' + anchor + ' visible after resize to ' + width })
     rows.push({ width, anchor, view: 'admin-users', errors: [] })
   }
+  // Leave the wide table, change only the height on another route, then remount with Back.
+  await page.callWith(sel => {
+    const pane = document.querySelector(sel)
+    pane.scrollLeft = pane.scrollWidth
+  }, users)
+  const { left } = await geometry(page, users)
+  assert.ok(left > 2)
+  await page.navigateViaShell('admin-site-feedback', false)
+  await page.waitForValue('!!document.querySelector("[data-testid=feedback-row-open]")', Boolean)
+  await page.emulate({ width: 900, height: 699, touch: false, deviceScaleFactor: 1 })
+  await page.evaluate('history.back()')
+  await page.waitForValue('document.querySelector(' + JSON.stringify(userButton) + ')?.textContent.trim()', s => s === 'fixture-51')
+  const migrated = await page.waitForValue(`(() => {
+    const pane = document.querySelector(${JSON.stringify(users)})
+    return { mode: pane.closest('[data-scroll-mode]').dataset.scrollMode, left: pane.scrollLeft,
+      maxLeft: pane.scrollWidth - pane.clientWidth }
+  })()`, result => result.mode === 'document' && result.maxLeft > 2 && Math.abs(result.left - Math.min(left, result.maxLeft)) < 2,
+    { label: 'horizontal offset after Back into document mode' })
+  rows.push({ view: 'admin-users', restoredAcrossModes: migrated, errors: [] })
 }

@@ -10,6 +10,7 @@ interface Snapshot {
   context: ScrollContext
   protected: boolean
   top: number
+  progress: number
   left: number
   anchor?: Anchor
 }
@@ -100,8 +101,10 @@ export function createScrollCoordinator(deps: RestoreScrollDeps = {}) {
     if (!port || (scope && (!data || !port.root.clientHeight))) return
     const id = scope?.id ?? 'main'
     const anchor = anchorAt(port, scope?.element() ?? port.root)
+    const range = port.root.scrollHeight - port.root.clientHeight
     return {
       id, mode: port.mode, top: port.root.scrollTop, left: (scope?.element() ?? port.root).scrollLeft,
+      progress: range > 0 ? Math.max(0, Math.min(1, port.root.scrollTop / range)) : 0,
       key: data?.key ?? '', context: data?.context ?? {}, protected: scope?.protected ?? false,
       anchor: anchor ?? (recent?.id === id && recent.mode === port.mode && recent.key === (data?.key ?? '') ? recent.anchor : undefined),
     }
@@ -122,17 +125,23 @@ export function createScrollCoordinator(deps: RestoreScrollDeps = {}) {
       const data = scope?.rendered()
       if (scope && (!data || data.key !== snapshot.key || (afterVersion !== undefined && data.version <= afterVersion))) return null
       const body = scope?.element() ?? port.root
-      if (port.mode === snapshot.mode) {
-        if (body !== port.root) body.scrollLeft = snapshot.left
-        return { root: port.root, top: snapshot.top, left: body === port.root ? snapshot.left : 0, complete: !!scope }
-      }
+      // document/main 可以承担纵滚，而表格继续独立横滚；由当前横向容器负责原生夹取。
+      if (body !== port.root) body.scrollLeft = snapshot.left
+      const target = { root: port.root, left: body === port.root ? snapshot.left : 0 }
+      if (port.mode === snapshot.mode) return { ...target, top: snapshot.top, complete: !!scope }
       if (snapshot.anchor) {
         for (const anchor of [snapshot.anchor, ...(snapshot.anchor.nearby ?? [])]) {
           const node = body.querySelector<HTMLElement>('[data-scroll-anchor="' + CSS.escape(anchor.id) + '"]')
-          if (node) return { root: port.root, top: port.root.scrollTop + node.getBoundingClientRect().top - portTop(port) - anchor.offset, complete: true }
+          if (node) return { ...target, top: port.root.scrollTop + node.getBoundingClientRect().top - portTop(port) - anchor.offset, complete: true }
         }
       }
-      return { root: port.root, top: 0, complete: true }
+      // 不同容器的像素不可直接搬运。无锚点或记录已删除时，用新滚动范围还原阅读进度。
+      const range = Math.max(0, port.root.scrollHeight - port.root.clientHeight)
+      if (!scope && snapshot.top > 0) {
+        const page = document.querySelector('#app > .app-main > :first-child')
+        if (!range || !page || page.getAttribute('aria-busy') === 'true') return null
+      }
+      return { ...target, top: snapshot.progress * range, complete: true }
     }, deps, applied => {
       restoring = undefined
       // 在用户刚 Back 就调整窗口时，下一次 scroll 事件可能已在新断点内。
