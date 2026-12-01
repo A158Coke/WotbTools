@@ -28,6 +28,15 @@ internal fun downloadFailureReason(status: Int, code: Int): String? = when (stat
     else -> null
 }
 
+internal fun ApkUpdater.Task.snapshot(state: String, bytes: Long?, total: Long?, reason: String?,
+                                      minSupportedCode: Int?): UpdateDownloadSnapshot {
+    val unsupported = minSupportedCode != null && versionCode < minSupportedCode
+    val displayedState = if (packageType == "delta" && state == "downloading") "downloadingDelta" else state
+    return UpdateDownloadSnapshot(token, versionName, versionCode, displayedState, bytes, total,
+        if (bytes != null && total != null && total > 0) ((bytes.toDouble() / total * 100).toInt().coerceIn(0, 100)) else null,
+        if (unsupported) "unsupportedArtifact" else reason, packageType)
+}
+
 internal data class UpdateDownloadSnapshot(
     val taskToken: String? = null,
     val versionName: String? = null,

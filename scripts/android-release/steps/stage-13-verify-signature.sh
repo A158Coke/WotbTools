@@ -9,12 +9,7 @@ test -s "$APK" || { echo "::error::APK is empty" >&2; exit 1; }
 APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
 "$APKSIGNER" verify --verbose --print-certs "$APK"
 
-CERT_FP="$( "$APKSIGNER" verify --print-certs "$APK" 2>/dev/null \
-  | grep -i 'SHA-256 digest' \
-  | head -n1 \
-  | grep -oiE '[0-9a-fA-F]{64}' \
-  | head -n1 \
-  | tr 'a-f' 'A-F' )"
+CERT_FP="$(python3 scripts/android-release/apk_signer.py "$APKSIGNER" "$APK" | tr 'a-f' 'A-F')"
 EXPECTED_FP="$(printf '%s' "$ANDROID_SIGNING_CERT_SHA256" | tr -d ':' | tr 'a-f' 'A-F')"
 
 if [ -z "$EXPECTED_FP" ]; then
@@ -29,4 +24,6 @@ if [ "$CERT_FP" != "$EXPECTED_FP" ]; then
   echo "::error::Android signing certificate mismatch: expected $ANDROID_SIGNING_CERT_SHA256, got $CERT_FP" >&2
   exit 1
 fi
+source scripts/android-release/delta-observe.sh
+delta_diag identity --cert-sha "$CERT_FP"
 echo "Signing certificate SHA-256 verified (public fingerprint)."
