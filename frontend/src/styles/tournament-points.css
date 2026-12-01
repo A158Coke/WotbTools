@@ -201,8 +201,10 @@
   .tournament-sticky-bar .app-button { flex: 1 1 auto; }
 }
 
-/* 桌面端固定外壳：积分榜表格在固定区块内滚动，取消整页滚动 */
-.tournament-page.page-fill { padding-bottom: var(--space-4); }
+/* 桌面端固定外壳：积分榜表格在固定区块内滚动，取消整页滚动。
+   .tournament-stack 的 display:grid 与本文件同为懒加载样式，会覆盖全局 .page-fill 的 flex，
+   这里用更高优先级把根节点固定为 flex 列，否则下面的 flex 尺寸规则不生效。 */
+.tournament-page.page-fill { display: flex; flex-direction: column; min-height: 0; padding-bottom: var(--space-4); }
 .tournament-page.page-fill > .tournament-board { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
 .tournament-page.page-fill > .tournament-board > * { flex: none; }
 .tournament-page.page-fill > .tournament-board > .tournament-table-wrap { flex: 0 1 auto; min-height: 0; max-block-size: none; }
