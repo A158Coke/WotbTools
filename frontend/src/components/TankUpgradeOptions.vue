@@ -6,9 +6,8 @@ import AppButton from './AppButton.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import TankMechanicSummary from './TankMechanicSummary.vue'
 import { formatUpgradeValue } from '../utils/formatUpgradeValue'
-import { fullResearchXp, boundAbility, resolveUpgradeSelection, mechanicParameterGroups } from '../replay-local/compute/tankUpgrades'
+import { fullResearchXp, boundAbility, installedUpgradeIds, resolveUpgradeSelection, mechanicParameterGroups } from '../replay-local/compute/tankUpgrades'
 import { parseAugmentProgression, researchGroupChoice } from '../replay-local/compute/tankAugmentTree'
-import type { SetupSelection } from '../replay-local/compute/tankSetupTypes'
 import type { UpgradeGroup, UpgradeSelection } from '../replay-local/compute/tankUpgradeTypes'
 
 interface MechanicMessage { stem?: string; item?: { script?: { params?: { maxBoostToMaxAlpha?: unknown } } }; name: string; description: string }
@@ -19,7 +18,7 @@ const asAbilityOption = (option: unknown) => option as AbilityOption
 
 const props = defineProps<{
   detail: { tier?: number | string }; modules: { vehicleAbilities?: string[]; tankId?: number | string }
-  selection: SetupSelection; catalog: object; upgrades: UpgradeSelection; embedded?: boolean; showUpgradeDetails?: boolean
+  catalog: object; upgrades: UpgradeSelection; embedded?: boolean; showUpgradeDetails?: boolean
   itemName: (item: unknown) => string
 }>()
 const emit = defineEmits(['update', 'reset'])
@@ -91,9 +90,9 @@ function choiceStatus(group: AbilityGroup) {
   return t(`${cfg}.${key}`, { n: String(group.number).padStart(2, '0') })
 }
 function selectAbility(group: AbilityGroup, value: string) {
-  if (props.selection.upgrade === 'custom') {
+  if (upgrades.value.mode === 'custom') {
     const progression = parseAugmentProgression(props.modules)
-    const installed = new Set(props.selection.abilities || [])
+    const installed = new Set(upgrades.value.abilities)
     const next = progression
       ? researchGroupChoice(progression, group.id, Number(value), installed)
       : installed
@@ -101,8 +100,27 @@ function selectAbility(group: AbilityGroup, value: string) {
     return
   }
   const choices = { ...upgrades.value.choices, [group.id]: Number(value) }
-  const next = resolveUpgradeSelection(props.modules, props.selection.upgrade, choices)
+  const next = resolveUpgradeSelection(props.modules, upgrades.value.mode, choices)
   emit('update', { abilities: next.abilities })
+}
+function clearAbility(group: AbilityGroup) {
+  const selection = upgrades.value
+  const preview = selection.mode === 'stock'
+  const ids = preview ? selection.abilities : installedUpgradeIds(selection)
+  emit('update', {
+    upgrade: preview ? 'stock' : 'custom',
+    abilities: ids.filter(id => !group.choices.includes(id)),
+  })
+}
+function onAbilityKeydown(event: KeyboardEvent) {
+  // The segmented control already selects on arrow focus. Keep Reka's window
+  // listener from generating a second click that would clear the new choice.
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+    event.stopPropagation()
+  } else if (event.key === 'Enter' && !event.repeat && event.target instanceof HTMLButtonElement) {
+    // Reka radios prevent the native Enter click. Activate this card once.
+    event.target.click()
+  }
 }
 
 </script>
@@ -129,8 +147,9 @@ function selectAbility(group: AbilityGroup, value: string) {
             <span class="tp-ability-status" aria-live="polite">{{ choiceStatus(group) }}</span>
           </header>
           <SegmentedControl class="tp-ability-options" presentation="tiles" :ariaLabel="group.label"
-            :options="group.options" :model-value="String(upgrades.choices[group.id])"
-            @update:model-value="selectAbility(group, $event)">
+            :options="group.options" :model-value="String(upgrades.choices[group.id] ?? '')"
+            @update:model-value="selectAbility(group, $event)" @reselect="clearAbility(group)"
+            @keydown="onAbilityKeydown">
             <template #option="{ option, index, selected }">
             <span class="tp-ability-content">
               <span class="tp-ability-top"><span class="tp-ability-number">{{ String(index + 1).padStart(2, '0') }}</span>
@@ -202,7 +221,9 @@ function selectAbility(group: AbilityGroup, value: string) {
   text-align: start;
   cursor: pointer;
 }
-.tp-ability-options :deep(.segmented-option:hover) { border-color: var(--color-border-strong); }
+@media (hover: hover) {
+  .tp-ability-options :deep(.segmented-option:hover) { border-color: var(--color-border-strong); }
+}
 .tp-ability-options :deep(.segmented-option.is-active) { border-color: var(--color-accent); }
 .tp-ability-content { display: flex; flex-direction: column; gap: var(--space-2); block-size: 100%; }
 .tp-ability-options :deep(.segmented-label) { flex: 1; }

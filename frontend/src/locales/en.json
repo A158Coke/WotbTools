@@ -1982,9 +1982,9 @@
           "scope": "Time to full charge"
         }
       },
-      "choice_preview": "Option {n} · pending",
+      "choice_preview": "Option {n} · preview only",
       "choice_applied": "Option {n} · active",
-      "choice_unresearched": "No option researched",
+      "choice_unresearched": "No enhancement selected. The base mechanic remains active without a bonus from this group.",
       "choice_unavailable": "Upgrade status unavailable",
       "choice_number": "Option {n}",
       "missing_mechanic_values": "A dash marks a base value missing from this dataset.",

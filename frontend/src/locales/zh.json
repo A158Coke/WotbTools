@@ -1982,9 +1982,9 @@
           "scope": "缩短蓄满所需时间"
         }
       },
-      "choice_preview": "选项 {n} · 待生效",
+      "choice_preview": "选项 {n} · 仅预览",
       "choice_applied": "选项 {n} · 已生效",
-      "choice_unresearched": "尚未研发强化选项",
+      "choice_unresearched": "未强化，保留基础机制，不应用本组强化。",
       "choice_unavailable": "强化状态未知",
       "choice_number": "选项 {n}",
       "missing_mechanic_values": "当前数据缺少部分基础值，表中以 — 标记。",
