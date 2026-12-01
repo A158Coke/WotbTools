@@ -18,6 +18,7 @@ function makeDeps(overrides: Partial<SessionLifecycleDeps> = {}) {
   const data = { meta: { map_id: 6, map_name: 'malinovka' }, vehicles: [] } as never
   const deps: SessionLifecycleDeps = {
     store,
+    get settings(): SessionLifecycleDeps['settings'] { throw new Error('unexpected settings access') },
     destroyed: () => false,
     perf: () => null,
     teardownSession: track('teardownSession'),

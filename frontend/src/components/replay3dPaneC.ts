@@ -50,6 +50,7 @@ export interface R3dCParts {
   resetAnnotationState: () => void
   commitAnnotationFromScene: (annotation: MapAnnotation) => void
   eraseFromScene: (path: SceneErasePath) => void
+  consumedSeekId: Ref<number | null>
   pushAnnotationProjection: () => void
   pushAnnotationInteraction: () => void
   pushAnnotationVisibility: () => void
@@ -57,7 +58,7 @@ export interface R3dCParts {
   recorderReticle: Ref<HTMLElement | null>
   labelOverlay: Ref<HTMLElement | null>
   stage: Ref<HTMLElement | null>
-  stageReloadReplay?: (contactShadows?: boolean) => Promise<void>
+  stageReloadReplay?: (contactShadows?: boolean, isCurrent?: () => boolean) => Promise<void>
   resumePending?: Ref<boolean>
   claimResume?: () => boolean
   consumeResume?: () => void
@@ -79,6 +80,7 @@ export interface R3dCParts {
 
 export interface R3dCProps {
   active: boolean
+  pendingSeek?: { id: number; sec: number; speed?: number; playing?: boolean } | null
   autoFullscreenToken: number
   blockedReason: string
   file: File | null
@@ -193,6 +195,11 @@ function ensureScene(): boolean {
   const stageEl = S.stage.value
   if (!stageEl) return false
   S.sceneApi = initPlayback(stageEl, S.store, S.labelOverlay.value, {
+    restoreSeek() {
+      const request = props.pendingSeek
+      if (!props.active || !request || request.id === S.consumedSeekId.value) return
+      return { ...request, commit: () => { S.consumedSeekId.value = request.id } }
+    },
     onVehicleSelect: S.handleSceneSelect,
     onAnnotationCommit: S.commitAnnotationFromScene,
     onAnnotationErase: S.eraseFromScene,

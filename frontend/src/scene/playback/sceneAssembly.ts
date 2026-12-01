@@ -49,18 +49,20 @@ export function installSceneAssembly(S: Host) {
 
   function initScene(S: Host) {
     const core = createSceneCore({
-      container: S.container, quality: S.Q, logdepth: S.LOGDEPTH, dynres: S.DYNRES, stencil: S.contactShadowCtl.wantsStencil(), debug: S.DEBUG,
+      container: S.container, qualityKey: S.QKEY, quality: S.Q, logdepth: S.LOGDEPTH, dynres: S.DYNRES, stencil: S.contactShadowCtl.wantsStencil(), debug: S.DEBUG,
       envTexture: S.mapWorld.envTexture(), envMultiplier: S.mapWorld.envMultiplier(),
       onResize: S.onResize, onPointerDown: S.cameraRuntime.onScenePointerDown, onPointerUp: S.cameraRuntime.onScenePointerUp,
       setFollow: (eid: number | null) => S.cameraRuntime.setFollow(eid),
     });
     S.scene = core.scene; S.camera = core.camera; S.renderer = core.renderer;
     S.controls = core.controls; S.clock = core.clock; S.raycaster = core.raycaster;
+    S.rendererCaps = core.rendererCaps;
+    S.sizeObserver = core.sizeObserver;
     S.perfProbe?.attachRenderer?.(S.renderer);
     S.gpu?.attach(S.renderer);
     S.cameraRuntime.applyMobileTouchControls();
     S.hemiLight = core.hemiLight; S.sunLight = core.sunLight;
-    S.dynResCtl = core.dynResCtl; S.sizeObserver = core.sizeObserver; S.rendererCaps = core.rendererCaps;
+    S.dynResCtl = core.dynResCtl;
     S.annotationScene.attachListeners();
     S.cameraRuntime.attachListeners();
     if (S.cameraRuntime.cam() === 'free') S.cameraRuntime.flyLookApplyMode('free');
@@ -72,6 +74,7 @@ export function installSceneAssembly(S: Host) {
     S.camera.aspect = w / h;
     S.camera.updateProjectionMatrix();
     S.renderer.setSize(w, h);
+    S.session?.resumeSettings();
     S.requestWaterReflectionRefresh();
     S.invalidate();
   }
@@ -85,6 +88,7 @@ export function installSceneAssembly(S: Host) {
   function reportPick(S: Host, e: PointerEvent) { S.pickReporter.reportPick(e, S.pickCtx()); }
 
   S.mapWorld = createMapWorld({
+    assetSignal: () => S.session.assetSignal(),
     store: S.store,
     debug: S.DEBUG,
     perf: () => S.perf,
@@ -135,6 +139,7 @@ export function installSceneAssembly(S: Host) {
     store: S.store,
     destroyed: () => S.destroyed,
     sessionGen: () => S.session.sessionGen(),
+    assetSignal: () => S.session.assetSignal(),
     getScene: () => S.scene,
     getT: () => S.T,
     getData: () => S.DATA,

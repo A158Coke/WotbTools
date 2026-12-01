@@ -1,4 +1,4 @@
-import type { QualityKey } from './quality.js'
+import { shadowQualityEligible, type QualityKey } from './quality.js'
 
 export interface Replay3DSettings {
   qualityKey: QualityKey
@@ -17,6 +17,34 @@ export interface RenderSettingsPatch {
   armorHighlight?: boolean
 }
 
+export type RenderTarget = Required<Pick<RenderSettingsPatch, 'qualityKey' | 'logdepth' | 'dynres' | 'contactShadows'>>
+
+export type SettingsPhase = 'idle' | 'loading' | 'queued' | 'building' | 'inactive' | 'failed'
+
+export function renderSettingsLocked(phase: SettingsPhase): boolean {
+  return phase === 'queued' || phase === 'building' || phase === 'inactive' || phase === 'failed'
+}
+
+export function changedRenderSettings(target: RenderTarget, previous: RenderTarget): RenderSettingsPatch {
+  const patch: RenderSettingsPatch = {}
+  if (target.qualityKey !== previous.qualityKey) patch.qualityKey = target.qualityKey
+  if (target.logdepth !== previous.logdepth) patch.logdepth = target.logdepth
+  if (target.dynres !== previous.dynres) patch.dynres = target.dynres
+  if (target.contactShadows !== previous.contactShadows) patch.contactShadows = target.contactShadows
+  return patch
+}
+
+export type ApplyResult =
+  | { status: 'noop' | 'superseded' }
+  | { status: 'applied'; mode: 'live' | 'rebuilt'; persistence: 'saved' | 'warning' }
+  | { status: 'deferred'; reason: 'inactive' | 'loading' }
+  | { status: 'failed'; message: string }
+
+export function requiresRenderBuild(a: RenderTarget, b: RenderTarget): boolean {
+  return a.qualityKey !== b.qualityKey || a.logdepth !== b.logdepth
+    || (a.contactShadows !== b.contactShadows && shadowQualityEligible(b.qualityKey))
+}
+
 export interface ReplaySettingsLive {
   armorHighlight?: boolean
   battleSound?: boolean
@@ -29,18 +57,13 @@ export interface ReplaySettingsDiff {
 }
 
 export function replaySettingsDiff(draft: Replay3DSettings, current: Replay3DSettings): ReplaySettingsDiff {
-  const render: RenderSettingsPatch = {}
-  if (draft.qualityKey !== current.qualityKey) render.qualityKey = draft.qualityKey
-  if (draft.logdepth !== current.logdepth) render.logdepth = draft.logdepth
-  if (draft.dynres !== current.dynres) render.dynres = draft.dynres
-  if (draft.contactShadows !== current.contactShadows) render.contactShadows = draft.contactShadows
+  const render = changedRenderSettings(draft, current)
 
   const live: ReplaySettingsLive = {}
   if (draft.armorHighlight !== current.armorHighlight) live.armorHighlight = draft.armorHighlight
   if (draft.battleSound !== current.battleSound) live.battleSound = draft.battleSound
 
-  const renderChanged = render.qualityKey !== undefined || render.logdepth !== undefined
-    || render.dynres !== undefined || render.contactShadows !== undefined
+  const renderChanged = Object.keys(render).length > 0
   return {
     changed: renderChanged || live.armorHighlight !== undefined || live.battleSound !== undefined,
     live,

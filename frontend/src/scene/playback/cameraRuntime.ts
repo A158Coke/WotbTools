@@ -295,6 +295,29 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
     attachListeners,
     detachListeners,
     resetSessionState,
+    releaseCore() {
+      flyInput.releaseInput()
+      cameraArmor.dispose()
+      recorder.releaseVehicle()
+    },
+    captureView() {
+      const camera = deps.getCamera(), controls = deps.getControls()
+      const position = camera.position.clone(), orientation = camera.quaternion.clone()
+      const target = controls.target.clone(), fov = camera.fov
+      const orbit = { enabled: controls.enabled, enablePan: controls.enablePan, enableDamping: controls.enableDamping,
+        minDistance: controls.minDistance, maxDistance: controls.maxDistance,
+        minPolarAngle: controls.minPolarAngle, maxPolarAngle: controls.maxPolarAngle }
+      return () => {
+        const next = deps.getCamera(), nextControls = deps.getControls()
+        Object.assign(nextControls, orbit)
+        nextControls.target.copy(target)
+        next.position.copy(position)
+        next.quaternion.copy(orientation)
+        next.fov = fov
+        next.updateProjectionMatrix()
+        if (flyMode()) flyLookSyncFromCamera('settings', true)
+      }
+    },
     discardTouchGesture: flyInput.discardTouchGesture,
     setMobileTouch: flyInput.setMobileTouch,
     applyMobileTouchControls,

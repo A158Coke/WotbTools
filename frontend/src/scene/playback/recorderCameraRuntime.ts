@@ -64,7 +64,7 @@ export function createRecorderCamera(deps: CameraRuntimeDeps, hooks: {
   function leaveRecorderView() {
     const camera = deps.getCamera();
     cameraBlend = null;
-    fovRestore = camera.fov === BASE_FOV_DEG ? null : { fov: camera.fov, elapsed: 0 };
+    fovRestore = !camera || camera.fov === BASE_FOV_DEG ? null : { fov: camera.fov, elapsed: 0 };
     const hidden = scopedHiddenEid ? deps.vehicles.vehicleByEid(scopedHiddenEid) : null;
     scopedHiddenEid = 0;
     if (hidden) setScopedLayer(hidden, false);
@@ -215,5 +215,6 @@ export function createRecorderCamera(deps: CameraRuntimeDeps, hooks: {
     stepFovRestore, driveRecorderCamera, recorderAimPoint, recorderSample,
     scopedHiddenEid: () => scopedHiddenEid, cameraBlend: () => cameraBlend, fovRestore: () => fovRestore,
     recorderModeUnknown: () => !!recorderCamera && recorderModeAt(recorderCamera, deps.getT()) === CAMERA_MODE.UNKNOWN,
+    releaseVehicle: () => { scopedHiddenEid = 0 },
     reset: () => { recorderCamera = null } }
 }

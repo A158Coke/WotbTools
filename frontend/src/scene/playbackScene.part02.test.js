@@ -1058,15 +1058,19 @@ describe('Free Camera terrain floor', () => {
       const { api } = await loadScene()
       api.setCam('free')
       expect(api.flyTick(0.1, new Set(['KeyW']))).toBe(true)
-      api.setLogdepth(true)
-      try {
-        await expectPoseKept(api)
-        const before = window.__camera.position.clone()
-        expect(api.flyTick(0.1, new Set(['KeyW']))).toBe(true)
-        expect(window.__camera.position.distanceTo(before)).toBeGreaterThan(0.01)
-      } finally {
-        api.setLogdepth(false)
-      }
+      const oldCamera = window.__camera
+      const position = oldCamera.position.clone(), target = window.__controls.target.clone()
+      const host = window.__renderer.domElement.parentElement
+      Object.defineProperties(host, { clientWidth: { value: 800 }, clientHeight: { value: 600 } })
+      vi.spyOn(THREE.WebGLRenderer.prototype, 'getContext').mockReturnValue({ isContextLost: () => false })
+      expect(await api.setLogdepth(true)).toMatchObject({ mode: 'rebuilt' })
+      expect(window.__camera).not.toBe(oldCamera)
+      expect(window.__camera.position.distanceTo(position)).toBeLessThan(0.01)
+      expect(window.__controls.target.distanceTo(target)).toBeLessThan(0.01)
+      await expectPoseKept(api)
+      const before = window.__camera.position.clone()
+      expect(api.flyTick(0.1, new Set(['KeyW']))).toBe(true)
+      expect(window.__camera.position.distanceTo(before)).toBeGreaterThan(0.01)
     })
 
     it('a kept pose still obeys the next map terrain floor', async () => {

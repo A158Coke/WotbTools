@@ -32,7 +32,7 @@ export interface AnnotationLayerHandle {
   rebuildAnnotationProjection(): void
   reprojectAnnotationHeights(): void
   clearSessionProjection(): void
-  dispose(): void
+  dispose(keepAnnotations?: boolean): void
   setAnnotations(annotations: unknown): void
   setAnnotationsVisible(visible: boolean): void
   visible(): boolean
@@ -284,7 +284,9 @@ export function createAnnotationLayer(deps: AnnotationLayerDeps): AnnotationLaye
     annotationStats.lastPickMs = 0
   }
 
-  function disposeAnnotationLayer() {
+  function disposeAnnotationLayer(keepAnnotations = false) {
+    if (!keepAnnotations) projectedAnnotations = []
+    annotationRibbons = new WeakMap()
     if (!annotationGroup) return
     annotationGroup.traverse((object) => {
       const geometry = (object as THREE.Mesh).geometry
@@ -303,7 +305,6 @@ export function createAnnotationLayer(deps: AnnotationLayerDeps): AnnotationLaye
     annotationMaterial = null
     annotationRingMaterial = null
     annotationRingOutlineMaterial = null
-    projectedAnnotations = []
     if (deps.debug) delete debugWindow.__annotationLayer
   }
 
