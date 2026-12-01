@@ -2,6 +2,11 @@
 # Extracted from .github/workflows/android-release.yml (stage step 28: Upload Android delta to Tsinghua Cloud).
 # Behavior is preserved; edit this script, not the workflow YAML.
 set -euo pipefail
+if [[ -n ${DELTA_DIAGNOSTICS:-} ]]; then
+  source scripts/android-release/delta-observe.sh
+  delta_diag record delta_cloud started
+  trap 'delta_diag_exit delta_cloud "$?"' EXIT
+fi
 name="$STEP_DELTA_PATCHNAME"
 expected="$(jq -r '.patches[0].sha256' "$RUNNER_TEMP/delta-metadata.json")"
 repo="a757b2fa-9bc9-42f9-bc90-d6a2c0a94ed0"
