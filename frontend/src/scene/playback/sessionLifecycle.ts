@@ -162,6 +162,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     return assetRequests.signal
   }
   let pending: RenderTarget | undefined
+  let pendingLoadEpoch: number | undefined
   let snapshot: ReturnType<SessionLifecycleDeps['settings']['capture']> | undefined
   let replaySource: LoadSource | undefined
 
@@ -242,6 +243,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     if (!retry && !Object.keys(changedRenderSettings(target, base)).length) return { status: 'noop' }
     pending = target
     if (store.loading) {
+      pendingLoadEpoch = sessionEpoch
       store.settingsPhase = 'loading'
       return { status: 'deferred', reason: 'loading' }
     }
@@ -306,6 +308,12 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
   }
 
+  function discardLoadingSettings() {
+    if (!store.loading || pendingLoadEpoch !== sessionEpoch) return
+    pending = undefined
+    store.settingsPhase = 'idle'
+  }
+
   async function settleLoad() {
     store.loading = false
     if (!pending) return
@@ -314,8 +322,8 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   }
 
   async function loadSession(mode: 'replay' | 'map', source?: LoadSource, map?: LoadMapOnlyOptions) {
-    // A replacement file may inherit preferences, never the old file's pose or clock.
-    const previous = mode === 'replay' ? pending : undefined
+    // Only a rebuild already in progress may pass its preferences to the next replay.
+    const previous = mode === 'replay' && pendingLoadEpoch !== sessionEpoch ? pending : undefined
     const confirmed = previous && deps.settings.confirmed()
     cancelSettings()
     if (previous && confirmed) {
@@ -433,6 +441,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   return {
     loadData: (source: LoadSource) => loadSession('replay', source),
     applySettings,
+    discardLoadingSettings,
     pendingSettings: () => pending,
     assetSignal,
     retrySettings: (): Promise<ApplyResult> => store.settingsPhase === 'failed'

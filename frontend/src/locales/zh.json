@@ -1831,6 +1831,7 @@
     "settings_title": "画面性能设置",
     "settings_sound": "炮声",
     "settings_sound_hint": "回放中车辆开炮的空间音效，音量随镜头距离变化；只改这个开关，不会重建渲染器。",
+    "settings_apply_when_ready": "保存后，炮声和装甲高亮立即生效。本场回放加载完成后会应用最后一次保存的渲染设置。",
     "settings_reload_note": "画质、对数深度和接地阴影在当前 3D 舞台内应用，保留回放进度。动态分辨率立即生效。",
     "settings_applying": "正在应用 3D 设置…",
     "settings_pending": "3D 设置待应用",
