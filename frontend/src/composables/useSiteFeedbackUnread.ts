@@ -68,6 +68,8 @@ function start(): void {
         // 作废进行中的旧身份请求，避免 A 的结果在切换后发布
         generation += 1
         unreadCount.value = 0
+        // 登出必须释放身份槽：挂起请求可能永不返回，否则同账号重新登录会被它永久卡住
+        if (!value) { inFlight = null; rerunPending = false }
         if (value && timer !== null) void poll()
       },
     )

@@ -198,4 +198,24 @@ describe('useSiteFeedbackUnread', () => {
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(3)
     expect(unreadCount.value).toBe(7)
   })
+
+  it('登出释放悬挂身份槽，同账号重新登录立即补拉', async () => {
+    const pending: { resolve?: (value: number) => void } = {}
+    api.getMyUnreadCount
+      .mockImplementationOnce(() => new Promise<number>(resolve => { pending.resolve = resolve }))
+      .mockResolvedValueOnce(6)
+    const { start, unreadCount } = useSiteFeedbackUnread()
+    start()
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
+    // 请求挂死期间登出：必须释放身份槽并清角标
+    authenticated.value = false
+    await flushMicrotasks()
+    expect(unreadCount.value).toBe(0)
+    // 同账号重新登录：立即补拉，不能排在永不返回的旧请求之后
+    authenticated.value = true
+    await flushMicrotasks()
+    expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
+    expect(unreadCount.value).toBe(6)
+  })
 })

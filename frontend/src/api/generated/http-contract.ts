@@ -9025,7 +9025,7 @@ export interface operations {
                 page?: number;
                 size?: number;
                 /** @description Return only feedback older than this id (id is insertion order). Stable under concurrent inserts/deletes; page is echoed for display but not used as an OFFSET. */
-                beforeId?: number;
+                beforeId?: string;
             };
             header?: never;
             path?: never;
