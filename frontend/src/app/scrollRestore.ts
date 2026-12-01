@@ -67,7 +67,9 @@ export function restoreScroll(
     }
     if (--remaining <= 0) return stop()
     frame = requestFrame(step)
+    if (!frame) stop()
   }
   frame = requestFrame(step)
+  if (!frame) stop()
   return { cancel: stop }
 }
