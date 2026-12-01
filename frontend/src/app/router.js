@@ -4,13 +4,15 @@ import AppShell from './AppShell.vue'
 import ViewHost from './ViewHost.vue'
 import { canonicalView, LEGACY_VIEW_ALIASES, primarySection } from './navigation.js'
 import { getScrollRoot } from '../shared/scrollRoot.js'
+import { restoreScroll } from './scrollRestore.js'
 
-export function createAppRouter(history = createWebHistory()) {
+export function createAppRouter(history = createWebHistory(), restoreDeps = {}) {
   // 桌面外壳下 window 不滚动，Vue Router 的 savedPosition 只会是 window 的 0。
   // 这里按 history entry（history.state.position）记录 .app-main 的 scrollTop，
   // 前进/后退时优先恢复该条目自己的位置。
   const scrollMemory = new Map()
   let activeEntryKey = null
+  let restoreHandle = null
   const statePosition = () => history.state?.value?.position ?? history.state?.position
   const entryKey = route => {
     const position = statePosition()
@@ -25,6 +27,11 @@ export function createAppRouter(history = createWebHistory()) {
     if (scrollMemory.size > 50) scrollMemory.delete(scrollMemory.keys().next().value)
   }
 
+  function scrollRootTo(root, top) {
+    restoreHandle?.cancel()
+    restoreHandle = restoreScroll(root, top, restoreDeps)
+  }
+
   const router = createRouter({
     history,
     scrollBehavior(to, from, savedPosition) {
@@ -35,8 +42,8 @@ export function createAppRouter(history = createWebHistory()) {
       const scrollRoot = getScrollRoot()
       if (scrollRoot) {
         const remembered = scrollMemory.get(entryKey(to))
-        if (savedPosition) scrollRoot.scrollTo({ top: remembered ?? savedPosition.top ?? 0 })
-        else if (!samePage) scrollRoot.scrollTo({ top: 0 })
+        if (savedPosition) scrollRootTo(scrollRoot, remembered ?? savedPosition.top ?? 0)
+        else if (!samePage) scrollRootTo(scrollRoot, 0)
         return false
       }
       if (savedPosition) return savedPosition
@@ -63,6 +70,8 @@ export function createAppRouter(history = createWebHistory()) {
   })
 
   router.beforeEach((to) => {
+    restoreHandle?.cancel()
+    restoreHandle = null
     rememberScroll()
     const view = to.query.view
     if (isAndroidRuntime() && view === 'home') {

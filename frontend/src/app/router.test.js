@@ -45,11 +45,17 @@ describe('Android route canonicalization', () => {
 })
 
 describe('scrollBehavior', () => {
-  function mountShell() {
+  function mountShell({ contentHeight = 4000, viewportHeight = 800 } = {}) {
     document.body.innerHTML = '<div id="app"><main class="app-main"></main></div>'
     const main = document.querySelector('#app > .app-main')
+    let height = contentHeight
+    Object.defineProperty(main, 'scrollHeight', { configurable: true, get: () => height })
+    Object.defineProperty(main, 'clientHeight', { configurable: true, get: () => viewportHeight })
     Object.defineProperty(main, 'scrollTop', { configurable: true, writable: true, value: 0 })
-    main.scrollTo = vi.fn()
+    main.scrollTo = vi.fn(({ top }) => {
+      main.scrollTop = Math.max(0, Math.min(top, Math.max(0, height - viewportHeight)))
+    })
+    main.setContentHeight = value => { height = value }
     return main
   }
 
@@ -104,5 +110,61 @@ describe('scrollBehavior', () => {
 
     expect(options.scrollBehavior({ path: '/', query: { view: 'hof' }, fullPath: '/?view=hof' }, { path: '/', query: { view: 'home' }, fullPath: '/?view=home' }, { top: 0 })).toBe(false)
     expect(main.scrollTo).toHaveBeenCalledWith({ top: 320 })
+  })
+
+  function manualFrames() {
+    const frames = []
+    return {
+      frames,
+      deps: {
+        requestFrame: callback => { frames.push(callback); return frames.length },
+        cancelFrame: () => {},
+      },
+      flush() { while (frames.length) frames.shift()() },
+    }
+  }
+
+  it('桌面外壳：目标内容后到时在有界帧内重试恢复位置', () => {
+    const main = mountShell({ contentHeight: 800 })
+    document.documentElement.classList.add('desktop-shell')
+    const { deps, flush } = manualFrames()
+    const { options } = createAppRouter(createMemoryHistory(), deps)
+
+    // 加载态：滚动区还不够高，浏览器把 640 夹到 0。
+    expect(options.scrollBehavior({ path: '/', query: { view: 'profile' } }, from, { top: 640 })).toBe(false)
+    expect(main.scrollTop).toBe(0)
+
+    // 数据到达，滚动区变高；重试帧把位置补回来。
+    main.setContentHeight(3000)
+    flush()
+    expect(main.scrollTop).toBe(640)
+  })
+
+  it('桌面外壳：新导航取消尚未完成的位置恢复', async () => {
+    const main = mountShell({ contentHeight: 800 })
+    document.documentElement.classList.add('desktop-shell')
+    const { deps, flush } = manualFrames()
+    const router = createAppRouter(createMemoryHistory(), deps)
+
+    router.options.scrollBehavior({ path: '/', query: { view: 'profile' } }, from, { top: 640 })
+    main.setContentHeight(3000)
+    await router.push({ path: '/', query: { view: 'home' } })
+
+    flush()
+    expect(main.scrollTop).toBe(0)
+  })
+
+  it('桌面外壳：用户滚动取消尚未完成的位置恢复', () => {
+    const main = mountShell({ contentHeight: 800 })
+    document.documentElement.classList.add('desktop-shell')
+    const { deps, flush } = manualFrames()
+    const { options } = createAppRouter(createMemoryHistory(), deps)
+
+    options.scrollBehavior({ path: '/', query: { view: 'profile' } }, from, { top: 640 })
+    main.dispatchEvent(new Event('wheel'))
+    main.setContentHeight(3000)
+
+    flush()
+    expect(main.scrollTop).toBe(0)
   })
 })
