@@ -34,6 +34,22 @@ export function changedRenderSettings(target: RenderTarget, previous: RenderTarg
   return patch
 }
 
+export interface SessionRenderSettings {
+  confirmed(): RenderTarget
+  resolve(patch: RenderSettingsPatch, pending?: RenderTarget): RenderTarget
+  configure(target: RenderTarget): void
+  commit(target: RenderTarget): 'saved' | 'warning'
+  capture(): { restore(): void; playing: boolean }
+  disposeCore(): void
+  refreshLive(): void
+  freeze(): void
+  thaw(): void
+  drawable(): boolean
+  prepareHandoff(): { playing?: boolean; commit(): void } | undefined
+  draw(): void
+  recorderPending(): boolean
+}
+
 export type ApplyResult =
   | { status: 'noop' | 'superseded' }
   | { status: 'applied'; mode: 'live' | 'rebuilt'; persistence: 'saved' | 'warning' }

@@ -1,4 +1,4 @@
-import { changedRenderSettings, requiresRenderBuild, type SettingsPhase, type RenderTarget, type RenderSettingsPatch, type ApplyResult } from './renderSettings'
+import { changedRenderSettings, requiresRenderBuild, type SettingsPhase, type SessionRenderSettings, type RenderTarget, type RenderSettingsPatch, type ApplyResult } from './renderSettings'
 import type { useReplayWorkspace } from '../../composables/useReplayWorkspace'
 import { loadPlaybackData, resolveMapKey } from '../replaySource.js'
 import { createPerf } from './perf.ts'
@@ -52,21 +52,7 @@ export interface SessionLifecycleDeps {
   destroyed(): boolean
   perf(): PerfHandle | null
   teardownSession(keepPresentation?: boolean): void
-  settings: {
-    confirmed(): RenderTarget
-    resolve(patch: RenderSettingsPatch, pending?: RenderTarget): RenderTarget
-    configure(target: RenderTarget): void
-    commit(target: RenderTarget): 'saved' | 'warning'
-    capture(): { restore(): void; playing: boolean }
-    disposeCore(): void
-    refreshLive(): void
-    freeze(): void
-    thaw(): void
-    drawable(): boolean
-    prepareHandoff(): { playing?: boolean; commit(): void } | undefined
-    draw(): void
-    recorderPending(): boolean
-  }
+  settings: SessionRenderSettings
   publishSessionData(data: SessionPlaybackData, playbackSession: unknown): void
   publishMapOnlyData(mapId: number, mapName: string): void
   ensureRenderer(): void
