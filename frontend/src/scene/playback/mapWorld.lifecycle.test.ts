@@ -99,6 +99,19 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('routes terrain fetches through the asset provider with the owning session cancellation signal', async () => {
+  const controller = new AbortController()
+  const { handle } = makeWorld({ assetSignal: () => controller.signal })
+  const { loadTerrain } = await import('../groundPass.js')
+  await handle.loadMapImage()
+  const options = vi.mocked(loadTerrain).mock.lastCall?.[0]
+  expect(options).toBeDefined()
+  await options!.fetchFn('/map/plant/terrain.u16.bin')
+  expect(provider.fetch).toHaveBeenCalledWith('/map/plant/terrain.u16.bin', { signal: controller.signal })
+  controller.abort()
+  expect(options!.stale()).toBe(true)
+})
+
 describe('mapWorld dispose（会话 teardown 资源卫生）', () => {
   it('dispose 释放 meshOwner / destructPickList / destruct：getter 归 null，宿主布景随场景摘除', async () => {
     const { handle, deps, scene } = makeWorld()
