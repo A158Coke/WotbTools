@@ -862,7 +862,9 @@ const PICKER_TANK_CACHE = {
   })),
 }
 const PICKER_PAGE_SIZE = 48
-const PICKER_SCENARIOS = ['summer', 'winter'].flatMap(profile => [
+// picker 断言只读裁切/命中/滚动几何；profile 仅用于确认 `data-ui-profile` 生效，
+// 由 summer 全视口矩阵代表即可，主题值断言在其他专用场景（docs 桌面 / 3D roster）承担。
+const PICKER_SCENARIOS = ['summer'].flatMap(profile => [
   { name: `armor-picker-390x844-${profile}`, width: 390, height: 844, touch: true, profile },
   { name: `armor-picker-1024x768-${profile}`, width: 1024, height: 768, touch: false, profile },
   { name: `armor-picker-1440x900-${profile}`, width: 1440, height: 900, touch: false, profile },

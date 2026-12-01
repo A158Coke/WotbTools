@@ -2,13 +2,16 @@ import assert from 'node:assert/strict'
 import { Page } from './browser-page.mjs'
 import { measureReachability, measureTouchTargets } from './browser-occlusion.mjs'
 
-export const CATALOG_HOF_DOC_SCENARIOS = ['summer', 'winter'].flatMap(profile => [
+// 主题维度只在断言读取主题值的地方保留：docs 桌面（>=1200）分支的冬季卡片对比度/不透明度/
+// 字重断言。其余 catalog/hof/docs 紧凑形态与 tankopedia 的几何/可达性断言与配色无关，
+// 只保留 summer（locale/视口维度不变）。
+export const CATALOG_HOF_DOC_SCENARIOS = ['summer'].flatMap(profile => [
   { width: 390, height: 844 }, { width: 740, height: 360 },
 ].flatMap(size => ['catalog', 'hof', 'docs', 'dialog'].map(mode => ({
   ...size, profile, mode, touch: true, name: `overlay-${mode}-${profile}-${size.width}x${size.height}`,
 })))).concat(['summer', 'winter'].map(profile => ({
   width: 1440, height: 900, touch: false, profile, mode: 'docs', name: `overlay-docs-${profile}-1440x900`,
-}))).concat(['summer', 'winter'].flatMap(profile => [
+}))).concat(['summer'].flatMap(profile => [
   { width: 360, height: 800, touch: true }, { width: 390, height: 844, touch: true },
   { width: 1024, height: 768, touch: true }, { width: 1440, height: 900, touch: false },
 ].flatMap(size => ['params', 'tank-config'].map(mode => ({
