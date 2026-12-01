@@ -70,6 +70,12 @@ it('cancel 只作废指定 key 且不登记恢复', () => {
   expect(scope.takePending()).toEqual(['list'])
 })
 
+it('need 登记没有在途请求的恢复需求', () => {
+  const scope = createRequestScope()
+  scope.need('list')
+  expect(scope.takePending()).toEqual(['list'])
+})
+
 it('reset/cancel 后旧请求迟到收尾不会抹掉新请求的恢复登记', () => {
   const scope = createRequestScope()
   const stale = scope.begin('thread')

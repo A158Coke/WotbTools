@@ -1271,3 +1271,19 @@ it('删除已提交但响应丢失：恢复后列表移除并关闭抽屉', asyn
   resolveDelete(undefined)
   await flushPromises()
 })
+
+it('功能不可用期间改筛选：恢复后按新筛选补拉', async () => {
+  const wrapper = mountPage()
+  await flushPromises()
+  expect(api.listSiteFeedback).toHaveBeenCalledTimes(1)
+  gate.status.value = { available: false, pending: false }
+  await flushPromises()
+  // 不可用时切筛选：请求被 fail-closed 拦下，但必须登记恢复意图
+  await wrapper.get('[data-testid="feedback-reason-filter"]').setValue('BUG')
+  await flushPromises()
+  expect(api.listSiteFeedback).toHaveBeenCalledTimes(1)
+  gate.status.value = { available: true, pending: false }
+  await flushPromises()
+  expect(api.listSiteFeedback).toHaveBeenCalledTimes(2)
+  expect(api.listSiteFeedback.mock.calls[1]).toEqual([0, 'BUG'])
+})

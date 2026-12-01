@@ -80,7 +80,7 @@ const {
 function takeRecovery(): Set<string> { return new Set([...listScope.takePending(), ...detailScope.takePending(), ...mutationScope.takePending()]) }
 async function load(): Promise<void> {
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) {
-    listScope.invalidate()
+    listScope.invalidate(); listScope.need('list') // 不可用期间的筛选/翻页/刷新恢复后补拉
     loading.value = false
     return
   }

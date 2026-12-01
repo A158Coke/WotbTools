@@ -66,6 +66,11 @@ export function createRequestScope() {
     recovery.delete(key)
   }
 
+  /** 登记一次“需要在恢复后补做”的操作（不可用时被 fail-closed 提前拦截的请求）。 */
+  function need(key: string): void {
+    recovery.add(key)
+  }
+
   /** 取出并清空恢复集合：调用方负责按 key 补拉。 */
   function takePending(): string[] {
     const keys = [...recovery]
@@ -84,5 +89,5 @@ export function createRequestScope() {
     recovery.clear()
   }
 
-  return { begin, settle, isCurrent, cancel, invalidate, takePending, reset }
+  return { begin, settle, isCurrent, cancel, need, invalidate, takePending, reset }
 }

@@ -136,6 +136,9 @@ async function load(reset: boolean): Promise<void> {
   // 不发起 listMyFeedback，等可用性 watch 恢复后补拉。
   if (!isAvailable(Feature.SITE_FEEDBACK)) {
     feedScope.invalidate()
+    // 不可用期间的手动刷新/翻页：恢复后按原意图补拉
+    feedScope.need('list')
+    listIntent = { reset }
     loading.value = false
     return
   }

@@ -792,3 +792,17 @@ it('翻页被打断后恢复重放原游标页，而不是丢掉已加载页重�
   expect(wrapper.get('[data-testid="my-feedback-row-7"]').exists()).toBe(true)
   expect(wrapper.get('[data-testid="my-feedback-row-8"]').exists()).toBe(true)
 })
+
+it('不可用期间手动刷新：恢复后按刷新意图重拉列表', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(1)
+  gate.available.value = false
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-refresh"]').trigger('click')
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(1)
+  gate.available.value = true
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(2)
+})
