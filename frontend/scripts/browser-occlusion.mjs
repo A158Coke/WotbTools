@@ -475,11 +475,17 @@ export async function measureViewportSafety(page, { insets, chrome = [] }) {
         ? fragments.map(f => [f.left + f.width / 2, f.top + f.height / 2])
         : [[0.5, 0.5], [0.2, 0.25], [0.8, 0.25], [0.2, 0.75], [0.8, 0.75]].map(([fx, fy]) => [r.left + r.width * fx, r.top + r.height * fy])
       let blocker = null
+      let blockerEl = null
       for (const [x, y] of samples) {
         const hit = document.elementFromPoint(x, y)
-        if (!hit || !(hit === el || el.contains(hit) || hit.contains(el))) { blocker = describe(hit); break }
+        if (!hit || !(hit === el || el.contains(hit) || hit.contains(el))) { blocker = describe(hit); blockerEl = hit; break }
       }
-      if (blocker) failures.push(`${name(el)} 被 ${blocker} 盖住`)
+      if (blocker) {
+        // 滚动时表格行会从 sticky 表头下面经过，这是表格的正常状态，不算遮挡。
+        const header = blockerEl.closest?.('th')
+        if (header && getComputedStyle(header).position === 'sticky') continue
+        failures.push(`${name(el)} 被 ${blocker} 盖住`)
+      }
     }
     return { checked, mainChecked, failures: [...new Set(failures)], scrollWidth: document.documentElement.scrollWidth, viewport: vw }
   })

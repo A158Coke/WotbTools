@@ -291,6 +291,22 @@ async function rendering(size, page, rows) {
 async function layout(size, page, rows) {
   const insets = { top: 0, right: 0, bottom: 0, left: 0, ...size.insets }
   await chrome.client.send('Emulation.setSafeAreaInsetsOverride', { insets }, page.sessionId)
+  // 桌面固定外壳下 window 不滚动：普通页面滚 #app > .app-main；HoF 后台这种 .page-fill
+  // 页面把纵向滚动交给内部固定区块（.hof-admin-section），扫描必须跟着实际容器走。
+  const scrollPort = `(() => {
+    const shell = document.documentElement.classList.contains('desktop-shell')
+    const main = document.querySelector('#app > .app-main')
+    if (!shell || !main) return document.scrollingElement
+    if (main.scrollHeight > main.clientHeight + 1) return main
+    // 只有 .page-fill 页面会把纵向滚动交给内部固定区块；普通页面的表格滚动条不算页面滚动。
+    const fill = main.querySelector('.page-fill')
+    if (!fill) return main
+    return [...fill.querySelectorAll('*')].find(el => {
+      const style = getComputedStyle(el)
+      return (style.overflowY === 'auto' || style.overflowY === 'scroll')
+        && el.clientHeight > 100 && el.scrollHeight > el.clientHeight + 1
+    }) || main
+  })()`
   for (const view of Object.keys(views)) {
     const actor = actors.find(a => a.allowed.includes(view))
     const problems = new Set()
@@ -300,11 +316,9 @@ async function layout(size, page, rows) {
       await waitElement(page, views[view])
       await page.waitForValue('document.querySelector(' + JSON.stringify(views[view]) + ')?.getBoundingClientRect().width', n => n > 0)
       if (view.startsWith('tournament-')) await selectTournament(page, view, size.touch)
-      // 桌面固定外壳下 window 不滚动，真正滚动的容器是 #app > .app-main。
+      // 固定外壳下 window 不滚动，滚动容器可能是 .app-main，也可能是内部固定区块。
       await page.evaluate(`(() => {
-        const main = document.querySelector('#app > .app-main')
-        const root = document.documentElement.classList.contains('desktop-shell') && main ? main : document.scrollingElement
-        root.scrollTo(0, 0)
+        (${scrollPort}).scrollTo(0, 0)
       })()`)
       await page.animationsSettled()
       const state = await page.probe(() => {
@@ -336,8 +350,7 @@ async function layout(size, page, rows) {
         checked += probe.checked
         mainChecked += probe.mainChecked
         done = await page.evaluate(`(() => {
-          const main = document.querySelector('#app > .app-main')
-          const root = document.documentElement.classList.contains('desktop-shell') && main ? main : document.scrollingElement
+          const root = ${scrollPort}
           const old = root.scrollTop
           root.scrollBy(0, Math.round(innerHeight * 0.6))
           return old === root.scrollTop
