@@ -52,7 +52,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
       })
       signal.throwIfAborted()
       const base = THREE.LoaderUtils.extractUrlBase(response.url || url)
-      const gltf = await parsePlaybackGltf(bytes, base, signal)
+      const gltf = await parsePlaybackGltf(bytes, base, signal, heartbeat)
       if (!gltf.scene) throw new Error('GLTF scene missing')
       return gltf
     }

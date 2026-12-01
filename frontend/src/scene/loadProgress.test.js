@@ -4,6 +4,7 @@ import { createLoadProgress, progressPercent, readAssetBuffer } from './loadProg
 it('分块读取 GLB 不改变字节，没有长度时仍报告前进且保留未知分母', async () => {
   const response = new Response(new ReadableStream({
     start(controller) {
+      controller.enqueue(new Uint8Array(0))
       controller.enqueue(new Uint8Array([1, 2]))
       controller.enqueue(new Uint8Array([3]))
       controller.close()

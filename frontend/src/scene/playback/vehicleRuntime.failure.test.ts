@@ -133,6 +133,33 @@ describe('createVehicleRuntime GLB 装载失败路径', () => {
       expect(deps.disposeObject3D).toHaveBeenCalledExactlyOnceWith(a!.template)
     } finally { fetchBuffer.mockRestore() }
   })
+  it('外部车模 buffer 持续传输超过 120 秒仍保留请求，停止传输满 120 秒才撤销', async () => {
+    vi.useFakeTimers()
+    gltfMock.mode = 'real'
+    provider.bytes.mockResolvedValue(triangleGlb('coords.bin'))
+    const body = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = body.writable.getWriter()
+    const fetch = vi.spyOn(provider, 'fetch').mockResolvedValue(new Response(body.readable))
+    const { rt } = makeRuntime()
+    try {
+      const load = rt.applyGlbToggle(true)
+      await vi.advanceTimersByTimeAsync(0)
+      const signal = fetch.mock.calls[0][1]!.signal!
+      for (let chunk = 0; chunk < 2; chunk++) {
+        await vi.advanceTimersByTimeAsync(100_000)
+        expect(signal.aborted).toBe(false)
+        await writer.write(new Uint8Array(12))
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      await vi.advanceTimersByTimeAsync(119_999)
+      expect(signal.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await load
+      expect(signal.aborted).toBe(true)
+      await expect(writer.closed).rejects.toMatchObject({ name: 'TimeoutError' })
+    } finally { rt.dispose(); fetch.mockRestore(); vi.useRealTimers() }
+  })
+
   it('换场撤销独占请求，前四个迟到后不派发旧场剩余车型', async () => {
     const { deps, data } = makeDeps()
     let gen = 1

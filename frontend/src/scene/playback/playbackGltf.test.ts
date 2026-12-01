@@ -52,6 +52,34 @@ describe('GLTF 外部资源生命周期', () => {
     expect(decoded).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['buffer', 'image'])('%s 分块下载在响应结束前报告进展，并保留原始内容', async kind => {
+    const isBuffer = kind === 'buffer'
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])
+    const payload = isBuffer ? new Uint8Array(positions.buffer) : new Uint8Array([1, 2, 3, 4])
+    const decode = vi.fn(async (blob: Blob) => {
+      expect(blob.type).toBe('image/png')
+      expect(new Uint8Array(await blob.arrayBuffer())).toEqual(payload)
+      return { close: vi.fn() }
+    })
+    vi.stubGlobal('createImageBitmap', decode)
+    const body = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = body.writable.getWriter()
+    vi.spyOn(assetProvider, 'fetch').mockResolvedValue(new Response(body.readable, {
+      headers: { 'Content-Type': isBuffer ? 'application/octet-stream' : 'image/png' },
+    }))
+    const progress = vi.fn()
+    const loading = parsePlaybackGltf(model({ buffer: isBuffer, unused: isBuffer }), base, new AbortController().signal, progress)
+    await writer.write(payload.subarray(0, 2))
+    await vi.waitFor(() => expect(progress).toHaveBeenCalledTimes(1))
+    await writer.write(payload.subarray(2))
+    await vi.waitFor(() => expect(progress).toHaveBeenCalledTimes(2))
+    expect(decode).not.toHaveBeenCalled()
+    await writer.close()
+    const mesh = (await loading).scene.children[0] as Mesh
+    if (isBuffer) expect(mesh.geometry.getAttribute('position').array).toEqual(positions)
+    else expect(decode).toHaveBeenCalledOnce()
+  })
+
   it('并行 buffer 失败时等待已启动的 bitmap 解码和释放，再归还物理槽', async () => {
     let finish!: (image: { close(): void }) => void
     const bitmap = { close: vi.fn() }

@@ -41,7 +41,7 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
       const sd = staticData.status === 'fulfilled' ? staticData.value : null
       const susp = suspension.status === 'fulfilled' ? suspension.value : null
       const base = assetProvider.url(`/glb/${tankId}/`)
-      const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, signal)
+      const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, signal, onProgress)
       try {
         if (!signal.aborted) {
           model.scale.setScalar(1)

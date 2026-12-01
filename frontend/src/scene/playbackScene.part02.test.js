@@ -415,6 +415,46 @@ describe('playbackScene 资产发布顺序', () => {
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   }
 
+  it('地图 GLTF 外部 buffer 分块下载超过停滞预算后仍可完成该场景', async () => {
+    window.history.replaceState(null, '', '/?debug&q=low')
+    prepareAssets(['scenery'])
+    stubFrames()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      const model = {
+        asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
+        buffers: [{ uri: 'coords.bin', byteLength: 36 }], bufferViews: [{ buffer: 0, byteLength: 36 }],
+      }
+      const body = new TransformStream()
+      const writer = body.writable.getWriter()
+      let signal
+      vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+        if (url === '/assets/scenery') return new Response(JSON.stringify(model))
+        if (url === '/assets/coords.bin') {
+          signal = init.signal
+          return new Response(body.readable)
+        }
+        return new Response(null, { status: 404 })
+      }))
+      const { api, store } = createScene()
+      const load = api.loadMapOnly({ mapId: 1, mapName: 'probe_map' })
+      await vi.waitFor(() => expect(signal).toBeDefined())
+      await vi.advanceTimersByTimeAsync(90_000)
+      await writer.write(new Uint8Array(12))
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(signal.aborted).toBe(false)
+      await writer.write(new Uint8Array(24))
+      await writer.close()
+      await load
+      expect(store.mapReady).toBe(true)
+      expect(store.loadStage).toBe('first-frame')
+      expect(store.loadError).toBeNull()
+      expect(store.assetIssues.some(issue => issue.key === 'scenery')).toBe(false)
+    } finally { vi.useRealTimers() }
+  })
+
   it.each(['low', 'mid'])('%s 加载并挂载场景；reset 后撤下场景', async (quality) => {
     window.history.replaceState(null, '', `/?debug&q=${quality}`)
     prepareAssets(['scenery'])

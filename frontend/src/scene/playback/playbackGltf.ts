@@ -1,11 +1,12 @@
 import { Loader, LoadingManager, Texture } from 'three'
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { assetProvider } from '../assetProvider.js'
+import { withAssetProgress } from '../loadProgress.js'
 import { disposeObject3D } from '../materialDispose.js'
 
 const external = /^(?!blob:|data:).+/i
 
-export async function parsePlaybackGltf(bytes: ArrayBuffer, base: string, owner: AbortSignal): Promise<GLTF> {
+export async function parsePlaybackGltf(bytes: ArrayBuffer, base: string, owner: AbortSignal, onProgress?: () => void): Promise<GLTF> {
   owner.throwIfAborted()
   const failed = new AbortController()
   const signal = AbortSignal.any([owner, failed.signal])
@@ -21,7 +22,7 @@ export async function parsePlaybackGltf(bytes: ArrayBuffer, base: string, owner:
       signal.throwIfAborted()
       const response = await assetProvider.fetch(url, { signal })
       if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`)
-      const result = await read(response)
+      const result = await read(withAssetProgress(response, onProgress, signal))
       done?.(result)
     } catch (error) { fail?.(error) }
     finally { manager.itemEnd(url) }
