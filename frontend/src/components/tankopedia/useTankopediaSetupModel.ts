@@ -4,6 +4,7 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { SetupSelection } from '../../replay-local/compute/tankSetup'
 import type { TankCharacteristics } from '../../replay-local/compute/characteristics'
 import type { useTankopediaDetailData } from './useTankopediaDetailData'
+import { installedUpgradeIds } from '../../replay-local/compute/tankUpgrades'
 import { moduleTreeLayout } from '../../utils/techTreeLayout.js'
 import { computeCharacteristics, penetrationCoefficient } from '../../replay-local/compute/characteristics'
 import { shellLabel, normType, isPremiumShell, fmtNum } from '../../scene/tankMeta.js'
@@ -38,17 +39,7 @@ export function useTankopediaSetupModel({ detailId, writeState, data, cache, rou
   const researchOpen = ref(false)
   const isXiResearch = computed(() => !!modules.value?.upgradeProgression)
 
-  const augmentInstalled = computed(() => {
-    if (!isXiResearch.value) return []
-    const sel = upgradeSelection.value
-    if (!sel.available) return []
-    if (sel.mode === 'custom') return sel.abilities
-    if (sel.mode !== 'top') return []
-    return [
-      ...sel.nodes.filter(n => n.type !== 'NODETYPE_ALTERNATIVE_MECHANIC').map(n => n.id),
-      ...sel.abilities,
-    ]
-  })
+  const augmentInstalled = computed(() => installedUpgradeIds(upgradeSelection.value))
   const augmentChosen = computed(() => {
     const sel = upgradeSelection.value
     if (!sel.available) return {}

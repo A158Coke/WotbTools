@@ -82,6 +82,8 @@ export function installSessionRuntime(S: Host) {
     S.cameraRuntime.releaseCore()
     S.annotationScene.dispose(!S.destroyed)
     S.perfProbe?.attachRenderer(null)
+    S.detachContextEvents?.()
+    S.detachContextEvents = undefined
     S.gpu?.detach()
     S.sizeObserver?.disconnect()
     removeEventListener('resize', S.onResize)
@@ -105,10 +107,10 @@ export function installSessionRuntime(S: Host) {
     }
   }
 
-  function ensureRenderer(S: Host) {
+  function ensureRenderer(S: Host, replaceLostContext = false) {
     const caps = S.rendererCaps
     let restoreView: (() => void) | undefined
-    if (caps && (caps.qualityKey !== S.QKEY || caps.logdepth !== S.LOGDEPTH
+    if (caps && (replaceLostContext || S.renderer.getContext?.()?.isContextLost?.() || caps.qualityKey !== S.QKEY || caps.logdepth !== S.LOGDEPTH
       || caps.stencil !== S.contactShadowCtl.wantsStencil())) {
       restoreView = S.cameraRuntime.captureView()
       S.disposeCore()
@@ -211,12 +213,12 @@ export function createPlaybackSession(S: Host) {
     setCam: (mode) => S.cameraRuntime.setCam(mode),
     clampCameraTarget: S.clampCameraTarget,
     constrainFreeCameraAltitude: () => S.cameraRuntime.constrainFreeCameraAltitude(),
-    loadMapImage: () => S.mapWorld.loadMapImage(),
+    loadMapImage: (signal, onProgress) => S.mapWorld.loadMapImage(signal, onProgress),
     buildBases: S.buildBases,
     buildSpawns: S.buildSpawns,
     buildVehicles: () => S.vehicles.buildVehicles(),
     setupContactShadows: () => S.contactShadowCtl.setup(),
-    applyGlbToggle: (on) => S.vehicles.applyGlbToggle(on),
+    applyGlbToggle: (on, signal, onProgress) => S.vehicles.applyGlbToggle(on, signal, onProgress),
     buildRoster: () => S.labels.buildRoster(),
     buildMarkers: () => S.rebuildMarkersWithIdentitySnapshot(),
     prepareResolvers: S.prepareResolvers,

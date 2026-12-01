@@ -1,7 +1,5 @@
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type * as THREE from 'three'
 import { mapStaticUrl } from '../replaySource.js'
-import { assetProvider } from '../assetProvider.js'
 import { buildGrassMeshes, extractGrassPrototypes, parseGrassBin, type GrassDoc } from './mapGrass.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
 import { errorMessage } from './mapWorldLoadState.js'
@@ -9,6 +7,7 @@ import type { MapWorldDeps } from './mapWorldLoadState.js'
 
 type GrassLayer = ReturnType<typeof buildGrassMeshes>
 export function loadMapGrass(deps: MapWorldDeps, ctx: {
+  fetchAsset: (url: string) => Promise<Response>; loadGltf: (url: string) => Promise<ParsedGltf>
   grassBudget: number; resolvedKey: string | null; stale: () => boolean; scene: THREE.Scene; sampleHeight: (x: number, z: number) => number
   hasHeightField: () => boolean; publish: (layer: GrassLayer, prototype: THREE.Object3D) => void
   noteAsset: (key: string, status: string, detail: unknown, options: { optional: boolean }) => void
@@ -24,7 +23,7 @@ export function loadMapGrass(deps: MapWorldDeps, ctx: {
       grassStage('urls=' + Boolean(gdocUrl) + '/' + Boolean(gbinUrl) + '/' + Boolean(gprotoUrl));
       if (gdocUrl && gbinUrl && gprotoUrl) return (async () => {
         const [dresp, bresp] = await Promise.all([
-          assetProvider.fetch(gdocUrl), assetProvider.fetch(gbinUrl),
+          ctx.fetchAsset(gdocUrl), ctx.fetchAsset(gbinUrl),
         ]);
         if (stale()) return;
         grassStage('fetch=' + dresp.status + '/' + bresp.status);
@@ -35,9 +34,7 @@ export function loadMapGrass(deps: MapWorldDeps, ctx: {
           const instances = gdoc ? parseGrassBin(gdoc, gbin) : null;
           grassStage('parsed=' + (gdoc ? 'doc' : 'nodoc') + ':' + (instances ? instances.length : 'null'));
           if (gdoc && instances && instances.length) {
-            const protoGltf = await new Promise<ParsedGltf | null>((res) => {
-              new GLTFLoader().load(gprotoUrl, (g) => res(g), undefined, () => res(null));
-            });
+            const protoGltf = await ctx.loadGltf(gprotoUrl);
             if (stale()) {
               if (protoGltf?.scene) deps.disposeObject3D(protoGltf.scene);
               return;
@@ -86,6 +83,7 @@ export function loadMapGrass(deps: MapWorldDeps, ctx: {
     }
     return undefined
     function handleError(e: unknown) {
+      if (stale()) return;
       grassStage('error=' + errorMessage(e));
       console.warn('草层加载失败（已跳过）:', e);
       noteAsset('grass', 'failed', errorMessage(e), { optional: true });
