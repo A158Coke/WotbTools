@@ -300,7 +300,12 @@ async function layout(size, page, rows) {
       await waitElement(page, views[view])
       await page.waitForValue('document.querySelector(' + JSON.stringify(views[view]) + ')?.getBoundingClientRect().width', n => n > 0)
       if (view.startsWith('tournament-')) await selectTournament(page, view, size.touch)
-      await page.evaluate('scrollTo(0,0)')
+      // 桌面固定外壳下 window 不滚动，真正滚动的容器是 #app > .app-main。
+      await page.evaluate(`(() => {
+        const main = document.querySelector('#app > .app-main')
+        const root = document.documentElement.classList.contains('desktop-shell') && main ? main : document.scrollingElement
+        root.scrollTo(0, 0)
+      })()`)
       await page.animationsSettled()
       const state = await page.probe(() => {
         const marker = document.createElement('div')
@@ -330,7 +335,13 @@ async function layout(size, page, rows) {
         for (const error of probe.failures) problems.add(error)
         checked += probe.checked
         mainChecked += probe.mainChecked
-        done = await page.evaluate('(() => { const old = scrollY; scrollBy(0, Math.round(innerHeight * 0.6)); return old === scrollY })()')
+        done = await page.evaluate(`(() => {
+          const main = document.querySelector('#app > .app-main')
+          const root = document.documentElement.classList.contains('desktop-shell') && main ? main : document.scrollingElement
+          const old = root.scrollTop
+          root.scrollBy(0, Math.round(innerHeight * 0.6))
+          return old === root.scrollTop
+        })()`)
         if (!done && steps === 119) problems.add('scan did not reach the end')
       }
       if (!mainChecked) problems.add('no controls sampled inside main')

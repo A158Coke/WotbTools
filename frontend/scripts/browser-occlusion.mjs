@@ -421,9 +421,11 @@ export async function measureViewportSafety(page, { insets, chrome = [] }) {
     }
     // 普通流里的控件只有完整滚进每层滚动容器，才参与本轮五点命中。
     // hidden/clip 造成的不可达，以及定位元素或吸顶层的遮挡，仍交给原探针报告。
-    function outsideScrollport(el, rect, pinned) {
+    function outsideScrollport(el, rect) {
       for (let child = el; child.parentElement && child.parentElement !== document.body; child = child.parentElement) {
-        if (child === pinned || getComputedStyle(child).position === 'absolute') return false
+        // 吸顶/吸底的控件自己不会滚走，但它仍会被外层滚动容器裁掉（例如表格里的 sticky
+        // 操作列滚出 .tablewrap 后落到页脚上），所以继续按普通元素检查每一层滚动容器。
+        if (getComputedStyle(child).position === 'absolute') return false
         const port = child.parentElement
         const style = getComputedStyle(port)
         const scrollsX = /^(auto|scroll)$/.test(style.overflowX) && port.scrollWidth > port.clientWidth + tol
@@ -456,7 +458,7 @@ export async function measureViewportSafety(page, { insets, chrome = [] }) {
       const pinnedX = style && (style.position === 'fixed' || style.left !== 'auto' || style.right !== 'auto')
       if (!pinnedY && (r.top < chromeBottom - tol || r.bottom > vh - safe.bottom + tol)) continue
       if (!pinnedX && (r.left < -tol || r.right > vw + tol)) continue
-      if (outsideScrollport(el, r, owner)) continue
+      if (outsideScrollport(el, r)) continue
       if (owner && (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw)) continue
       checked += 1
       if (el.closest('main')) mainChecked += 1
