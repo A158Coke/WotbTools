@@ -49,14 +49,23 @@ export async function bottomRight(page, selector) {
   // Send independent wheel gestures. Chromium can latch a diagonal gesture to its dominant axis.
   for (const horizontal of [true, false]) {
     const axis = horizontal ? 'left' : 'top'
-    for (let attempt = 0; attempt < 4; attempt++) {
+    const field = horizontal ? 'scrollLeft' : 'scrollTop'
+    const readOffset = 'document.querySelector(' + JSON.stringify(selector) + ').' + field
+    const maxAttempts = 4
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const current = await geometry(page, selector)
       const extent = horizontal ? current.scrollWidth - current.clientWidth : current.scrollHeight - current.clientHeight
       if (Math.abs(extent - current[axis]) <= 2) break
       await wheel(page, selector, horizontal ? extent : 0, horizontal ? 0 : extent)
-      const field = horizontal ? 'scrollLeft' : 'scrollTop'
-      await page.waitForValue('document.querySelector(' + JSON.stringify(selector) + ').' + field,
-        value => Math.abs(value - current[axis]) > 1, { label: 'real wheel moved ' + axis + ' in ' + selector + ': ' + JSON.stringify(current) })
+      // After a responsive layout switch the first wheel may leave the pane stationary.
+      // Re-hit-test and send real input again. A stationary pane must still fail.
+      try {
+        await page.waitForValue(readOffset, value => value > current[axis] + 1, {
+          timeout: 1000, label: 'real wheel moved ' + axis + ' in ' + selector + ': ' + JSON.stringify(current),
+        })
+      } catch (error) {
+        if (attempt === maxAttempts) throw error
+      }
     }
   }
   const after = await geometry(page, selector)
