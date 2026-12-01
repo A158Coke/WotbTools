@@ -1,4 +1,4 @@
-import * as THREE from 'three'
+import type { Object3D } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { neutralizeDefaultMetalness, dropDuplicateGunMasks } from '../glbRig.js'
 import { assetProvider } from '../assetProvider.js'
@@ -29,11 +29,10 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
     const cached = cache.entries.get(tankId)
     if (cached) return cached
     const load = slots.run(signal, async () => {
-      const modelPath = `/glb/${tankId}/model.glb`
       const metadata = new AbortController()
       const init = { signal: AbortSignal.any([signal, metadata.signal]) }
       const [modelBytes, staticData, suspension] = await Promise.allSettled([
-        assetProvider.bytes(modelPath, { signal }, onProgress).catch(error => { metadata.abort(); throw error }),
+        assetProvider.bytes(`/glb/${tankId}/model.glb`, { signal }, onProgress).catch(error => { metadata.abort(); throw error }),
         assetProvider.json<GlbStaticData | null>(`/tank/${tankId}.json`, init),
         assetProvider.json<SuspensionJson | null>(`/suspension/${tankId}.json`, init),
       ])
@@ -42,8 +41,8 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
       const bytes = modelBytes.value
       const sd = staticData.status === 'fulfilled' ? staticData.value : null
       const susp = suspension.status === 'fulfilled' ? suspension.value : null
-      const base = THREE.LoaderUtils.extractUrlBase(assetProvider.url(modelPath))
-      const model = await new Promise<THREE.Object3D>((resolve, reject) =>
+      const base = assetProvider.url(`/glb/${tankId}/`)
+      const model = await new Promise<Object3D>((resolve, reject) =>
         new GLTFLoader().parse(bytes.buffer as ArrayBuffer, base, (g) => resolve(g.scene), reject))
       try {
         if (!signal.aborted) {
