@@ -73,7 +73,10 @@ services:
       - --storage.tsdb.retention.time=168h
       - --storage.tsdb.retention.size=2GB
     volumes:
-      - ./deploy/observability/prometheus:/etc/prometheus:ro
+      # File binds survive replacement of the host deploy tree until this service is recreated.
+      - ./deploy/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observability/prometheus/production-anomalies.yml:/etc/prometheus/production-anomalies.yml:ro
+      - ./deploy/observability/prometheus/check-detector.sh:/etc/prometheus/check-detector.sh:ro
       - prometheus_data:/prometheus
     healthcheck:
       test: [CMD, sh, /etc/prometheus/check-detector.sh]

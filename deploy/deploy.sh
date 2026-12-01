@@ -293,7 +293,7 @@ stop_failed_service() {
     return 0
   fi
   echo "Stopping failed affected service: $service"
-  docker compose -f "$LIVE_COMPOSE" stop "$service" || true
+  docker compose -f "$LIVE_COMPOSE" stop "$service" || die "could not stop $service; check the running container immediately."
 }
 
 main() {
@@ -339,9 +339,14 @@ main() {
     exit 1
   fi
   if is_selected ai-service; then
-    python3 "$FACT_WRITER" "$WOTB_DIR/deployment-facts/ai-service" ai-service \
+    if ! python3 "$FACT_WRITER" "$WOTB_DIR/deployment-facts/ai-service" ai-service \
       "$(docker compose -f "$LIVE_COMPOSE" ps -q ai-service)" "$CONFIG_SHA_VALUE" \
-      "ghcr.io/a158coke/ai-service@$WOTB_AI_DEPLOY_DIGEST"
+      "ghcr.io/a158coke/ai-service@$WOTB_AI_DEPLOY_DIGEST"; then
+      FAILED_SERVICE=ai-service
+      stop_failed_service
+      diagnostics
+      die "ai-service deployment identity could not be recorded."
+    fi
   fi
   run_observability_checks
   rm -f -- "$INCOMING_DIR/docker-compose.effective.yml"

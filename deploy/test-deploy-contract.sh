@@ -98,13 +98,16 @@ sed -i "s|^    image: \${DEV_METRICS_IMAGE:-ghcr.io/a158coke/dev-metrics-exporte
 deploy_run ai-service AI_API_KEY=test >/dev/null
 grep -Fq "image: $exporter_image" "$WORK/docker-compose.yml"
 [ "$(cat "$record")" = "$before" ]
+if grep -q '^stop ' "$WORK/docker.log"; then echo 'healthy deployment stopped a service' >&2; exit 1; fi
 candidate="$(printf 'd%.0s' {1..64})"
 for failure in "FAKE_FAIL_HEALTH=1" "FAKE_IMAGE_REVISION=$(printf 'f%.0s' {1..40})" \
     "FAKE_IMAGE_DIGEST=sha256:$candidate" "FAKE_AMBIGUOUS_DIGEST=sha256:$candidate"; do
+  : > "$WORK/docker.log"
   if deploy_run ai-service AI_API_KEY=test FAKE_CONTAINER="$candidate" "$failure" >/dev/null 2>&1; then
     echo "Failed deployment or ambiguous identity produced a record: $failure" >&2
     exit 1
   fi
+  [ "$(grep '^stop ' "$WORK/docker.log")" = 'stop ai-service' ]
   [ ! -f "$WORK/deployment-facts/ai-service/${candidate:0:12}.properties" ]
   [ "$(cat "$record")" = "$before" ]
 done

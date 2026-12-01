@@ -21,7 +21,7 @@ AI Review HTTP 边界分布在 `review.controller` / `review.converter` / `revie
 - 镜像构建缓存：`docker/Dockerfile.ai-service` 的依赖单独成层（`dependency:go-offline`），只有 `java/**/pom.xml` 或 `java/settings-docker.xml` 变化才重新下载。`ai-service.yml` 读写 `type=gha,scope=ai-service`；PR 的 `ci-ai-service.yml` 只读，不写共享 scope。两个 Maven 步骤各最多试 3 次，带 `-U` 绕过本地记录的「找不到」。
 - `deploy/docker-compose.prod.yml` 仅将容器 `8080` 映射到 Yecao WireGuard 地址 `10.20.0.2:8089`。不添加公网映射，也不代理到 Business Backend；TX 侧唯一的反向代理是 `deploy/tx/nginx/frontend.conf.template` 里更具体的 `location ^~ /api/ai/`，upstream 为 `${AI_UPSTREAM}`（`TX_AI_UPSTREAM`，默认 `http://10.20.0.2:8089`，在 `deploy/tx/deploy.sh` fail-closed），不重写 path，`proxy_read/send_timeout 1120s`。资源上限为 1.5 CPU、1536 MiB；并发和队列默认各 2，后续用负载数据调节。
 - Yecao 运行时注入 `AI_API_KEY`；`AI_BASE_URL`、`AI_MODEL`、`KEYCLOAK_ISSUER_URI` 等非秘密项经 GitHub Variables/Compose 默认值配置。不得把 JWT、prompt、completion 或密钥写入仓库及日志。AI 服务不持有 PostgreSQL、RabbitMQ、MinIO 或 replay job 凭据。
-- 手动调用 `deploy/deploy.sh` 时，随同一版部署树暂存 `deploy/record-running-deployment.py`，并提供构建流程已核验的 `WOTB_DEPLOY_CONFIG_SHA` 与 `WOTB_AI_DEPLOY_DIGEST`（`sha256:<64 位小写十六进制>`）。脚本在变更前使用宿主 Python 3 预检记录程序。容器拉起后从宿主检查 `http://10.20.0.2:8089/actuator/health/readiness`，就绪失败会停止该服务。就绪成功后才核对镜像并记录实例版本。
+- 手动调用 `deploy/deploy.sh` 时，随同一版部署树暂存 `deploy/record-running-deployment.py`，并提供构建流程已核验的 `WOTB_DEPLOY_CONFIG_SHA` 与 `WOTB_AI_DEPLOY_DIGEST`（`sha256:<64 位小写十六进制>`）。脚本在变更前使用宿主 Python 3 预检记录程序。容器拉起后从宿主检查 `http://10.20.0.2:8089/actuator/health/readiness`，就绪后核对镜像并记录实例版本。就绪检查、身份核对或记录写入失败时，发布脚本停止本次 AI 容器并返回失败。
 - **AI 请求只在 `/api/ai/**` 路由上离开 TX**：`/api/ai/` 由 `location ^~ /api/ai/` 反代到 WireGuard 的 `10.20.0.2:8089`，其余 `/api/` 一律终结在 TX-internal `business-api`。因此「AI 复盘不可用」既可能是本服务故障，也可能是**请求根本没离开浏览器**——排障必须先确认本服务有没有收到请求，不要先假定上游挂了。
 
 ## 排障：AI 复盘在生产不可用时
