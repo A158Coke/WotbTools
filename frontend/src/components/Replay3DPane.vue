@@ -96,6 +96,8 @@ const {
 const loadingStatus = ref(null)
 const stageSquare = ref(null)
 const floatingFullscreenButton = ref(null)
+const floatingSettingsEntry = ref(null)
+const inlineSettingsEntry = ref(null)
 const floatingBounds = ref({ inset: 0, bottom: 0 })
 const assetWarningDismissed = ref(false)
 const controlsInViewport = ref(true)
@@ -107,6 +109,10 @@ const transportUnavailable = computed(() => !store.hasData || uiHidden.value
 const floatingFullscreen = computed(() => transportUnavailable.value || (isPhone.value && isPortrait.value))
 const floatingSettings = computed(() => isFullscreen.value && !uiHidden.value
   && (transportUnavailable.value || annotationOpen.value))
+watch([floatingSettingsEntry, inlineSettingsEntry], ([floating, inline]) => {
+  const entry = floating || inline
+  if (isFullscreen.value && settingsOpen.value && entry) settingsAnchor.value = entry.$el
+}, { flush: 'post' })
 function measureFloatingViewportInset() {
   if (!floatingFullscreen.value && !floatingSettings.value) return
   const stageBounds = stageSquare.value?.getBoundingClientRect()
@@ -164,6 +170,7 @@ watch(() => props.settingsRequest, (request) => {
       />
       <Replay3DSettingsEntry
         v-if="floatingSettings"
+        ref="floatingSettingsEntry"
         class="replay3d-floating-settings"
         compact
         :open="settingsOpen"
@@ -299,7 +306,7 @@ watch(() => props.settingsRequest, (request) => {
             >
               <PencilRuler :size="16" aria-hidden="true" /> {{ t('recon.map.playback.annot.mode') }}
             </button>
-            <Replay3DSettingsEntry v-if="isFullscreen && !floatingSettings" compact :open="settingsOpen" @toggle="toggleSettings($event.currentTarget)"
+            <Replay3DSettingsEntry v-if="isFullscreen && !floatingSettings" ref="inlineSettingsEntry" compact :open="settingsOpen" @toggle="toggleSettings($event.currentTarget)"
               data-testid="replay3d-settings-entry-fullscreen" data-test="pb-settings-entry-fullscreen" />
           </ReplayCameraTools>
           <PlaybackTransport

@@ -1,7 +1,28 @@
 import { measureOcclusion, measurePaintOrder, measureReachability } from './browser-occlusion.mjs'
 import { join, resolve } from 'node:path'
 import { closePageTarget, captureMobileReview, Page, check, clickElement, clicked, confirmCollectionRemove, delay, dragPointer, enterReplay3d, fakeAnalysisOrigin, openCollectionRemove, results, sceneHitTarget, setLastPage } from './browser-workspace-interaction-core.mjs'
-import { check3DDrawingSurface, checkPhoneSafeArea, displayPanelProbe, rosterGeometryProbe, sceneDistanceProbe, sceneDistanceViolations, waitForStableLayout, workspaceColumnsProbe } from './browser-workspace-interaction-probes-a.mjs'
+import { check3DDrawingSurface, checkPhoneSafeArea, displayPanelProbe, reveal3DTransport, rosterGeometryProbe, sceneDistanceProbe, sceneDistanceViolations, waitForStableLayout, workspaceColumnsProbe } from './browser-workspace-interaction-probes-a.mjs'
+
+function fullscreenCenter() {
+  const button = document.querySelector('.pb-root [data-test="pb-fullscreen"]')
+  if (!button) return null
+  const rect = button.getBoundingClientRect()
+  const x = rect.left + rect.width / 2
+  const y = rect.top + rect.height / 2
+  return rect.width > 0 && rect.height > 0 && button.contains(document.elementFromPoint(x, y))
+    ? { x, y, floating: button.classList.contains('floating') }
+    : null
+}
+
+async function tapFullscreen(page, scenario) {
+  const visible = await page.probe(fullscreenCenter)
+  if (!visible) {
+    await page.evaluate("document.querySelector('.pb-root .pb-stage').scrollIntoView({ block: 'center' })")
+  }
+  await waitForStableLayout(page)
+  const center = await page.waitForValue(`(${fullscreenCenter.toString()})()`, Boolean, { label: 'hit-testable 3D fullscreen button' })
+  await page.tap({ ...center, touch: scenario.touch })
+}
 
 export async function runRosterGeometryScenario(env, scenario) {
   const failures = []
@@ -124,19 +145,9 @@ export async function runRosterGeometryScenario(env, scenario) {
   const viewport = scenario.rotateTo || scenario
   const sceneBefore = await page.evaluate('(window.__sceneMarker = window.__pbPane.sceneApi, true)')
   if (scenario.fullscreen) {
-    const fsButton = await page.evaluate(`(() => {
-      const el = document.querySelector('[data-test="pb-fullscreen"]')
-      if (!el) return null
-      el.scrollIntoView({ block: 'center' })
-      const r = el.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-    })()`)
-    check(failures, !!fsButton, '3D fullscreen control missing')
-    if (fsButton) {
-      await page.tap({ ...fsButton, touch: scenario.touch })
-      await page.waitFor(() => !!document.fullscreenElement, { timeout: 5000, label: '3D document.fullscreenElement' })
-      await waitForStableLayout(page)
-    }
+    await tapFullscreen(page, scenario)
+    await page.waitFor(() => document.fullscreenElement === document.querySelector('.pb-root'), { timeout: 5000, label: '3D document.fullscreenElement' })
+    await waitForStableLayout(page)
   }
 
   const toolbarSelector = '[data-testid="replay3d-controls-toggle"]'
@@ -194,6 +205,14 @@ export async function runRosterGeometryScenario(env, scenario) {
   await captureMobileReview(page, scenario)
   await page.evaluate('window.scrollTo(0, 0)')
   await waitForStableLayout(page)
+  if (['roster-geometry-1600x900-desktop', 'roster-geometry-844x390-landscape-coarse'].includes(scenario.name)) {
+    const floating = await page.probe(fullscreenCenter)
+    check(failures, floating?.floating && await page.evaluate(`(() => {
+      const row = document.querySelector('.pb-root .pb-controls').getBoundingClientRect()
+      return row.bottom > innerHeight && document.querySelectorAll('.pb-root [data-test="pb-fullscreen"]').length === 1
+    })()`), 'partially offscreen transport must offer exactly one hit-testable floating fullscreen button')
+  }
+  if (scenario.layout !== 'portrait') await reveal3DTransport(page)
   const geometry = await page.probe(rosterGeometryProbe)
   if (scenario.name.includes('distance-')) {
     if (!scenario.fullscreen) {
@@ -244,41 +263,16 @@ export async function runRosterGeometryScenario(env, scenario) {
     await waitForStableLayout(page)
 
     if (scenario.toggleFullscreen) {
-      const fsButton = await page.evaluate(`(() => {
-        const el = document.querySelector('[data-test="pb-fullscreen"]')
-        if (!el) return null
-        el.scrollIntoView({ block: 'center' })
-        const r = el.getBoundingClientRect()
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-      })()`)
-      check(failures, !!fsButton, `${scenario.name} distance slider: fullscreen entry missing`)
-      if (fsButton) {
-        // 先确认按钮真的可点（被吸顶外壳/动画遮挡时先等布局稳定），再点击；
-        // 无头 Chrome 在负载下进入全屏可能超过 5s，这里只验证“能进入全屏”，不验证过渡耗时。
-        await page.waitFor(() => {
-          const el = document.querySelector('[data-test="pb-fullscreen"]')
-          if (!el) return false
-          const r = el.getBoundingClientRect()
-          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-          return r.width > 0 && r.height > 0 && !!hit && (hit === el || el.contains(hit))
-        }, { timeout: 3000, label: 'distance fullscreen entry hit-testable' })
-        await delay(150)
-        await page.tap({ ...fsButton, touch: scenario.touch })
-        await page.waitFor(() => !!document.fullscreenElement, { timeout: 10000, label: 'distance fullscreen on' })
-        await waitForStableLayout(page)
-        await checkDistance(' fullscreen')
+      await tapFullscreen(page, scenario)
+      await page.waitFor(() => !!document.fullscreenElement, { timeout: 10000, label: 'distance fullscreen on' })
+      await waitForStableLayout(page)
+      await checkDistance(' fullscreen')
 
-        const exitCenter = await page.evaluate(`(() => {
-          const el = document.querySelector('[data-test="pb-fullscreen"]')
-          const r = el.getBoundingClientRect()
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-        })()`)
-        await page.tap({ ...exitCenter, touch: scenario.touch })
-        await page.waitFor(() => !document.fullscreenElement, { timeout: 5000, label: 'distance fullscreen off' })
-        await page.evaluate("document.querySelector('.pb-root').scrollIntoView({ block: 'start' })")
-        await waitForStableLayout(page)
-        await checkDistance(' restored')
-      }
+      await tapFullscreen(page, scenario)
+      await page.waitFor(() => !document.fullscreenElement, { timeout: 5000, label: 'distance fullscreen off' })
+      await page.evaluate("document.querySelector('.pb-root').scrollIntoView({ block: 'start' })")
+      await waitForStableLayout(page)
+      await checkDistance(' restored')
     }
   }
   if (scenario.touch && scenario.layout !== 'portrait') {
