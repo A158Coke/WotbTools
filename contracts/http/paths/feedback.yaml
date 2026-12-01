@@ -111,10 +111,102 @@
     operationId: updateAdminSiteFeedbackStatus
     summary: Update the status of a site feedback record
     security: [{ bearerAuth: [] }]
-    requestBody: { required: true, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/UpdateFeedbackStatusRequest' } } } }
+    requestBody: { required: true, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/UpdateSiteFeedbackStatusRequest' } } } }
     responses:
       '204': { description: Status updated }
       '400': { description: Invalid id or status, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '401': { description: Authentication required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '403': { description: Administrator required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '404': { description: Feedback not found, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+/api/users/site-feedback:
+  get:
+    operationId: listMySiteFeedback
+    summary: List the authenticated user's own site feedback with reply counters; pass beforeId for stable id-cursor paging
+    security: [{ bearerAuth: [] }]
+    parameters:
+      - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      - name: beforeId
+        in: query
+        required: false
+        description: Return only feedback older than this id (id is insertion order). Stable under concurrent inserts/deletes; page is echoed for display but not used as an OFFSET.
+        schema: { type: string, pattern: '^[1-9][0-9]*$' }
+    responses:
+      '200': { description: Own feedback page, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/MySiteFeedbackPage' } } } }
+      '400': { description: Invalid page, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '401': { description: Authentication required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+/api/users/site-feedback/unread-count:
+  get:
+    operationId: getMySiteFeedbackUnreadCount
+    summary: Total unread administrator replies across the user's own feedback
+    security: [{ bearerAuth: [] }]
+    responses:
+      '200': { description: Unread count, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/SiteFeedbackUnreadCount' } } } }
+      '401': { description: Authentication required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+/api/users/site-feedback/{id}:
+  parameters:
+    - { name: id, in: path, required: true, schema: { type: string, pattern: '^[1-9][0-9]*$' } }
+  get:
+    operationId: getMySiteFeedbackThread
+    summary: Feedback thread visible only to its author
+    security: [{ bearerAuth: [] }]
+    responses:
+      '200': { description: Feedback thread, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/MySiteFeedbackThread' } } } }
+      '400': { description: Invalid id, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '401': { description: Authentication required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '404': { description: Feedback not owned by the caller or not found, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+/api/users/site-feedback/{id}/replies:
+  parameters:
+    - { name: id, in: path, required: true, schema: { type: string, pattern: '^[1-9][0-9]*$' } }
+  post:
+    operationId: createMySiteFeedbackReply
+    summary: Author reply; resets the feedback status to PENDING. Does not advance the read position.
+    security: [{ bearerAuth: [] }]
+    requestBody: { required: true, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/CreateSiteFeedbackReplyRequest' } } } }
+    responses:
+      '201': { description: Created reply, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/SiteFeedbackReply' } } } }
+      '400': { description: Invalid id or body, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '401': { description: Authentication required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '404': { description: Feedback not owned by the caller or not found, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+/api/users/site-feedback/{id}/read:
+  parameters:
+    - { name: id, in: path, required: true, schema: { type: string, pattern: '^[1-9][0-9]*$' } }
+  post:
+    operationId: markMySiteFeedbackRead
+    summary: Advance the author's read position to the given administrator reply
+    security: [{ bearerAuth: [] }]
+    requestBody: { required: true, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/MarkSiteFeedbackReadRequest' } } } }
+    responses:
+      '204': { description: Marked read }
+      '400': { description: Invalid id, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '401': { description: Authentication required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '404': { description: Feedback not owned by the caller or not found, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+/api/admin/site-feedback/{id}/replies:
+  parameters:
+    - { name: id, in: path, required: true, schema: { type: string, pattern: '^[1-9][0-9]*$' } }
+  post:
+    operationId: createAdminSiteFeedbackReply
+    summary: Administrator reply; moves the feedback status to REPLIED. Does not advance the read position.
+    description: Refused when the feedback has no captured author (legacy anonymous rows).
+    security: [{ bearerAuth: [] }]
+    requestBody: { required: true, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/CreateSiteFeedbackReplyRequest' } } } }
+    responses:
+      '201': { description: Created reply, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/SiteFeedbackReply' } } } }
+      '400': { description: 'Invalid id, body, or feedback without author', content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '401': { description: Authentication required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '403': { description: Administrator required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+      '404': { description: Feedback not found, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
+/api/admin/site-feedback/{id}/read:
+  parameters:
+    - { name: id, in: path, required: true, schema: { type: string, pattern: '^[1-9][0-9]*$' } }
+  post:
+    operationId: markAdminSiteFeedbackRead
+    summary: Advance the administrator read position to the given author reply
+    security: [{ bearerAuth: [] }]
+    requestBody: { required: true, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/MarkSiteFeedbackReadRequest' } } } }
+    responses:
+      '204': { description: Marked read }
+      '400': { description: Invalid id, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
       '401': { description: Authentication required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
       '403': { description: Administrator required, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }
       '404': { description: Feedback not found, content: { application/json: { schema: { $ref: '../openapi.yaml#/components/schemas/ApiError' } } } }

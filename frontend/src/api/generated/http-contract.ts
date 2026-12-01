@@ -1492,6 +1492,138 @@ export interface paths {
         patch: operations["updateAdminSiteFeedbackStatus"];
         trace?: never;
     };
+    "/api/admin/site-feedback/{id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Administrator reply; moves the feedback status to REPLIED. Does not advance the read position.
+         * @description Refused when the feedback has no captured author (legacy anonymous rows).
+         */
+        post: operations["createAdminSiteFeedbackReply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/site-feedback/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Advance the administrator read position to the given author reply */
+        post: operations["markAdminSiteFeedbackRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/site-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the authenticated user's own site feedback with reply counters; pass beforeId for stable id-cursor paging */
+        get: operations["listMySiteFeedback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/site-feedback/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Total unread administrator replies across the user's own feedback */
+        get: operations["getMySiteFeedbackUnreadCount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/site-feedback/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Feedback thread visible only to its author */
+        get: operations["getMySiteFeedbackThread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/site-feedback/{id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Author reply; resets the feedback status to PENDING. Does not advance the read position. */
+        post: operations["createMySiteFeedbackReply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/site-feedback/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Advance the author's read position to the given administrator reply */
+        post: operations["markMySiteFeedbackRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users": {
         parameters: {
             query?: never;
@@ -3247,6 +3379,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /** @description hasAuthor is false for legacy submissions created before author capture; those threads cannot receive replies. */
         AdminSiteFeedbackListItem: {
             id: string;
             reasonCodes: components["schemas"]["SiteFeedbackReason"][];
@@ -3254,7 +3387,12 @@ export interface components {
             pageView: string | null;
             /** Format: date-time */
             createdAt: string;
-            status: components["schemas"]["FeedbackStatus"];
+            status: components["schemas"]["SiteFeedbackStatus"];
+            hasAuthor: boolean;
+            authorUsername: string | null;
+            authorDisplayName: string | null;
+            replyCount: number;
+            unreadAuthorReplies: number;
         };
         AdminSiteFeedbackDetail: {
             id: string;
@@ -3263,7 +3401,13 @@ export interface components {
             pageView: string | null;
             /** Format: date-time */
             createdAt: string;
-            status: components["schemas"]["FeedbackStatus"];
+            status: components["schemas"]["SiteFeedbackStatus"];
+            hasAuthor: boolean;
+            authorUsername: string | null;
+            authorDisplayName: string | null;
+            replyCount: number;
+            unreadAuthorReplies: number;
+            replies: components["schemas"]["SiteFeedbackReply"][];
         };
         AdminSiteFeedbackPage: {
             items: components["schemas"]["AdminSiteFeedbackListItem"][];
@@ -3271,6 +3415,66 @@ export interface components {
             size: number;
             totalItems: number;
             totalPages: number;
+        };
+        /** @enum {string} */
+        SiteFeedbackStatus: "PENDING" | "REPLIED" | "FIXED" | "CLOSED";
+        UpdateSiteFeedbackStatusRequest: {
+            status: components["schemas"]["SiteFeedbackStatus"];
+        };
+        /** @enum {string} */
+        SiteFeedbackReplyAuthorRole: "AUTHOR" | "ADMIN";
+        /** @description One message in a site feedback thread. authorDisplay is the author-side display snapshot; ADMIN replies are rendered with a localized site label. */
+        SiteFeedbackReply: {
+            id: string;
+            authorRole: components["schemas"]["SiteFeedbackReplyAuthorRole"];
+            authorDisplay: string | null;
+            body: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description Reply text is stored without modification (surrounding whitespace is preserved); whitespace-only bodies are invalid. NUL and unpaired surrogates are invalid because they cannot round-trip through PostgreSQL UTF-8 text. */
+        CreateSiteFeedbackReplyRequest: {
+            body: string;
+            /** @description Client-generated idempotency key. Retrying the same send (e.g. after a lost 201) must reuse it; unique per feedback, author role and sender, so the retry resolves to the original reply. */
+            clientKey: string;
+        };
+        /** @description Advance the caller's read position to this reply ID (monotonic with thread order); replies with a larger ID arriving later stay unread. The reply must belong to the addressed feedback and be written by the other side (ADMIN for an author caller, AUTHOR for an admin caller). */
+        MarkSiteFeedbackReadRequest: {
+            lastReplyId: string;
+        };
+        SiteFeedbackUnreadCount: {
+            count: number;
+        };
+        MySiteFeedbackListItem: {
+            id: string;
+            reasonCodes: components["schemas"]["SiteFeedbackReason"][];
+            feedbackText: string | null;
+            pageView: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            status: components["schemas"]["SiteFeedbackStatus"];
+            replyCount: number;
+            unreadCount: number;
+        };
+        MySiteFeedbackPage: {
+            items: components["schemas"]["MySiteFeedbackListItem"][];
+            page: number;
+            size: number;
+            totalItems: number;
+            totalPages: number;
+            /** @description True when another page exists after the returned rows, determined by fetching size+1 rows. Authoritative for cursor paging (totalPages reflects the whole-table count and may shrink after deletes). */
+            hasMore: boolean;
+        };
+        MySiteFeedbackThread: {
+            id: string;
+            reasonCodes: components["schemas"]["SiteFeedbackReason"][];
+            feedbackText: string | null;
+            pageView: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            status: components["schemas"]["SiteFeedbackStatus"];
+            replies: components["schemas"]["SiteFeedbackReply"][];
+            unreadCount: number;
         };
         AdminUserPage: {
             items: components["schemas"]["AdminUserListItem"][];
@@ -8644,7 +8848,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateFeedbackStatusRequest"];
+                "application/json": components["schemas"]["UpdateSiteFeedbackStatusRequest"];
             };
         };
         responses: {
@@ -8683,6 +8887,353 @@ export interface operations {
                 };
             };
             /** @description Feedback not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    createAdminSiteFeedbackReply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSiteFeedbackReplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Created reply */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteFeedbackReply"];
+                };
+            };
+            /** @description Invalid id, body, or feedback without author */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Administrator required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Feedback not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    markAdminSiteFeedbackRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkSiteFeedbackReadRequest"];
+            };
+        };
+        responses: {
+            /** @description Marked read */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Administrator required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Feedback not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    listMySiteFeedback: {
+        parameters: {
+            query?: {
+                page?: number;
+                size?: number;
+                /** @description Return only feedback older than this id (id is insertion order). Stable under concurrent inserts/deletes; page is echoed for display but not used as an OFFSET. */
+                beforeId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Own feedback page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySiteFeedbackPage"];
+                };
+            };
+            /** @description Invalid page */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getMySiteFeedbackUnreadCount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unread count */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteFeedbackUnreadCount"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getMySiteFeedbackThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Feedback thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySiteFeedbackThread"];
+                };
+            };
+            /** @description Invalid id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Feedback not owned by the caller or not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    createMySiteFeedbackReply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSiteFeedbackReplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Created reply */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteFeedbackReply"];
+                };
+            };
+            /** @description Invalid id or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Feedback not owned by the caller or not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    markMySiteFeedbackRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkSiteFeedbackReadRequest"];
+            };
+        };
+        responses: {
+            /** @description Marked read */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Feedback not owned by the caller or not found */
             404: {
                 headers: {
                     [name: string]: unknown;

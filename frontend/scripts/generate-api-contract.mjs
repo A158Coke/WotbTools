@@ -71,6 +71,7 @@ for (const name of ['BattleDataRequest', 'BattleDataAdminSummary', 'BattleDataAd
   'UserProfile', 'AdminUserPage', 'AdminUserDetail', 'DeleteUsersResponse',
   'CreateAiReviewFeedbackResponse', 'AdminAiReviewFeedbackPage', 'AdminAiReviewFeedbackDetail',
   'CreateSiteFeedbackResponse', 'AdminSiteFeedbackPage', 'AdminSiteFeedbackDetail',
+  'MySiteFeedbackPage', 'MySiteFeedbackThread', 'SiteFeedbackReply', 'SiteFeedbackUnreadCount',
   'HundredLeaderboardPage', 'HundredCreateResult', 'HundredSubmissionSummary', 'HundredUserStatus',
   'HundredAdminPage', 'HundredAdminDetail', 'HundredReplayEvidence', 'BulkDeleteResult',
   'CreatorLevel', 'CreatorNameRequest', 'BackendHealth',

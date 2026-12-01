@@ -16,6 +16,7 @@ import { useOnboarding } from '../composables/useOnboarding.js'
 import { useUiProfile } from '../composables/useUiProfile.js'
 import { provideHofPendingCount } from '../composables/useHofPendingCount.js'
 import { useSiteFeedback } from '../composables/useSiteFeedback.js'
+import { useSiteFeedbackUnread } from '../composables/useSiteFeedbackUnread.js'
 import { useUsageTelemetry } from '../composables/useUsageTelemetry.js'
 import { isAndroidApp } from '../composables/usePlatformBridge.js'
 import { useAndroidUpdate } from '../composables/useAndroidUpdate.js'
@@ -81,8 +82,10 @@ watch(() => viewFromRoute(route), () => dismissTransientToasts())
 const { connectivity, start: startConnectivity } = useConnectivity()
 const { requireFeature } = useFeatureGate()
 provideCreatorAvailability()
+const { start: startSiteFeedbackUnread, stop: stopSiteFeedbackUnread } = useSiteFeedbackUnread()
 onMounted(() => {
   void startConnectivity()
+  startSiteFeedbackUnread()
 })
 
 const { authInitState, authenticated, tokenParsed, authEpoch } = useAuth()
@@ -149,7 +152,7 @@ watchEffect(() => {
   if (shellChrome.immersive.value) document.documentElement.dataset.shellChrome = 'immersive'
   else delete document.documentElement.dataset.shellChrome
 })
-onUnmounted(() => { delete document.documentElement.dataset.shellChrome })
+onUnmounted(() => { delete document.documentElement.dataset.shellChrome; stopSiteFeedbackUnread() })
 const onboarding = useOnboarding({
   navigate,
   view: computed(() => viewFromRoute(route)),

@@ -14,7 +14,9 @@ export function createAdminDirectory(userCount = 27) {
     Array.from({ length: 26 }, (_, index) => ({
       id: String(index + 1), reasonCodes: ['OTHER'], status: 'PENDING',
       createdAt: '2026-11-10T00:00:00Z', feedbackText: 'Fixture feedback ' + (index + 1),
-      ...(domain === 'site-feedback' ? { pageView: 'hof' } : { model: null }),
+      ...(domain === 'site-feedback'
+        ? { pageView: 'hof', hasAuthor: true, authorUsername: 'alice', authorDisplayName: null, replyCount: 0, unreadAuthorReplies: 0 }
+        : { model: null }),
     })),
   ]))
   let rejectFirstDelete = true
@@ -51,7 +53,9 @@ export function createAdminDirectory(userCount = 27) {
     const rows = feedback.get(domain)
     if (rows && !id && req.method === 'GET') return list(rows)
     const row = rows?.find(item => item.id === id)
-    if (row && !action && req.method === 'GET') return send(domain === 'site-feedback' ? row : { ...row, aiResponseText: 'fixture reply' })
+    if (row && !action && req.method === 'GET') return send(domain === 'site-feedback'
+      ? { ...row, replies: [] }
+      : { ...row, aiResponseText: 'fixture reply' })
     if (row && action === 'status' && req.method === 'PATCH') {
       if (rejectFirstStatus) { rejectFirstStatus = false; return send({}, 409) }
       row.status = body.status

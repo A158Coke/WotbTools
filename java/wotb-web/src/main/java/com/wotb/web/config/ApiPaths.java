@@ -55,5 +55,13 @@ public final class ApiPaths {
     public static final String ADMIN_AI_REVIEW_FEEDBACK = "/api/admin/ai-review-feedback";
     public static final String SITE_FEEDBACK = "/api/site-feedback";
     public static final String ADMIN_SITE_FEEDBACK = "/api/admin/site-feedback";
+    public static final String ADMIN_SITE_FEEDBACK_STATUS = ADMIN_SITE_FEEDBACK + "/{id}/status";
+    public static final String ADMIN_SITE_FEEDBACK_REPLIES = ADMIN_SITE_FEEDBACK + "/{id}/replies";
+    public static final String ADMIN_SITE_FEEDBACK_READ = ADMIN_SITE_FEEDBACK + "/{id}/read";
+    public static final String USERS_SITE_FEEDBACK = "/api/users/site-feedback";
+    public static final String USERS_SITE_FEEDBACK_UNREAD_COUNT = USERS_SITE_FEEDBACK + "/unread-count";
+    public static final String USERS_SITE_FEEDBACK_ITEM = USERS_SITE_FEEDBACK + "/{id}";
+    public static final String USERS_SITE_FEEDBACK_REPLIES = USERS_SITE_FEEDBACK_ITEM + "/replies";
+    public static final String USERS_SITE_FEEDBACK_READ = USERS_SITE_FEEDBACK_ITEM + "/read";
     public static final String ADMIN_PATTERN = "/api/admin/**";
 }
