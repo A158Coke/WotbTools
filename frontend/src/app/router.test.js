@@ -120,6 +120,7 @@ describe('scrollBehavior', () => {
         requestFrame: callback => { frames.push(callback); return frames.length },
         cancelFrame: () => {},
       },
+      step() { frames.shift()?.() },
       flush() { while (frames.length) frames.shift()() },
     }
   }
@@ -138,6 +139,39 @@ describe('scrollBehavior', () => {
     main.setContentHeight(3000)
     flush()
     expect(main.scrollTop).toBe(640)
+  })
+
+  it('桌面外壳：数据晚于 120 帧、仍在毫秒预算内时继续重试', () => {
+    const main = mountShell({ contentHeight: 800 })
+    document.documentElement.classList.add('desktop-shell')
+    const { deps, step } = manualFrames()
+    let clock = 0
+    const { options } = createAppRouter(createMemoryHistory(), { ...deps, now: () => clock })
+
+    // 120 Hz 屏幕：120 帧只有 1 秒；这里模拟数据 1.2 秒后才到。
+    options.scrollBehavior({ path: '/', query: { view: 'profile' } }, from, { top: 640 })
+    for (let i = 0; i < 150; i++) { clock += 8; step() }
+    expect(main.scrollTop).toBe(0)
+
+    main.setContentHeight(3000)
+    clock += 8
+    step()
+    expect(main.scrollTop).toBe(640)
+  })
+
+  it('桌面外壳：超过毫秒预算后停止重试，不再追随后续内容', () => {
+    const main = mountShell({ contentHeight: 800 })
+    document.documentElement.classList.add('desktop-shell')
+    const { frames, deps, step, flush } = manualFrames()
+    let clock = 0
+    const { options } = createAppRouter(createMemoryHistory(), { ...deps, now: () => clock })
+
+    options.scrollBehavior({ path: '/', query: { view: 'profile' } }, from, { top: 640 })
+    for (let i = 0; i < 10; i++) { clock += 1000; step() }
+    expect(frames.length).toBe(0)
+    main.setContentHeight(3000)
+    flush()
+    expect(main.scrollTop).toBe(0)
   })
 
   it('桌面外壳：新导航取消尚未完成的位置恢复', async () => {
