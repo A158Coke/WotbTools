@@ -92,7 +92,7 @@ export class CdpClient {
   }
 }
 
-export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false } = {}) {
+export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false, desktopBenchmark = false } = {}) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'wotb-cdp-'))
   let child
   let stderr = ''
@@ -116,10 +116,9 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
     try { rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch { /* best effort */ }
   }
   try {
-    child = spawn(chrome, [
-      '--headless=new',
-      '--no-sandbox',
-      ...(gpu ? ['--ignore-gpu-blocklist'] : ['--disable-gpu', '--enable-unsafe-swiftshader']),
+    const launchArgs = [
+      ...(desktopBenchmark ? [] : ['--headless=new', '--no-sandbox',
+        ...(gpu ? ['--ignore-gpu-blocklist'] : ['--disable-gpu', '--enable-unsafe-swiftshader'])]),
       '--no-first-run',
       '--no-default-browser-check',
       '--disable-extensions',
@@ -127,11 +126,13 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
       '--disable-component-update',
       '--disable-sync',
       '--mute-audio',
+      '--remote-debugging-address=127.0.0.1',
       '--remote-debugging-port=0',
       `--user-data-dir=${userDataDir}`,
       ...extraArgs,
       'about:blank',
-    ], { stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' })
+    ]
+    child = spawn(chrome, launchArgs, { stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' })
     child.on('error', error => { spawnError = error })
     child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-stderrLimit) })
     const deadline = Date.now() + 30_000
@@ -164,8 +165,18 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
 
     return {
       client,
+      pid: child.pid,
+      launchArgs: launchArgs.map(arg => arg.replace(userDataDir, '<temporary-profile>')),
       async openPage() {
-        const { targetId } = await client.send('Target.createTarget', { url: 'about:blank' })
+        let targetId
+        if (desktopBenchmark) {
+          const { targetInfos } = await client.send('Target.getTargets')
+          const windows = targetInfos.filter(target => target.type === 'page')
+          if (windows.length !== 1 || windows[0].url !== 'about:blank') throw new Error('Expected one clean benchmark window')
+          targetId = windows[0].targetId
+        } else {
+          targetId = (await client.send('Target.createTarget', { url: 'about:blank' })).targetId
+        }
         const { sessionId } = await client.send('Target.attachToTarget', { targetId, flatten: true })
         return { targetId, sessionId }
       },

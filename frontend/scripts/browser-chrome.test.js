@@ -37,6 +37,19 @@ describe('Chrome startup failure', () => {
     expect(error.message).toContain('profile=present portFile=missing')
     expect(existsSync(profile)).toBe(false)
   })
+  it('keeps normal GPU protections and uses a headed isolated profile for desktop comparisons', async () => {
+    const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
+    let args
+    mocks.spawn.mockImplementation((_exe, options) => {
+      args = options
+      setTimeout(() => child.emit('error', new Error('mock startup')), 0)
+      return child
+    })
+    await expect(launchChromeForCdp('test-browser', { desktopBenchmark: true })).rejects.toThrow()
+    expect(args).toContain('--remote-debugging-address=127.0.0.1')
+    expect(args.some(arg => arg.startsWith('--user-data-dir='))).toBe(true)
+    expect(args.filter(arg => /headless|no-sandbox|ignore-gpu-blocklist|disable-gpu|swiftshader/.test(arg))).toEqual([])
+  })
   it('cleans up a timed-out process and its profile', async () => {
     vi.useFakeTimers()
     const child = Object.assign(new EventEmitter(), { pid: 123457, exitCode: null, signalCode: null, stderr: new EventEmitter(), kill: vi.fn() })
