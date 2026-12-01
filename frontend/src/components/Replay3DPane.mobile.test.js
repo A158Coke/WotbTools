@@ -719,6 +719,26 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
     wrapper.unmount()
   })
 
+  it('dismisses a degraded asset notice without clearing the scene state and re-arms on the next load', async () => {
+    mockWebGL('webgl2')
+    const wrapper = mountPane()
+    const { store } = playback.api
+    store.hasData = true
+    store.assetDegraded = true
+    await nextTick()
+    await wrapper.get('[data-testid="scene3d-asset-degraded-dismiss"]').trigger('click')
+    expect(wrapper.find('[data-testid="scene3d-asset-degraded"]').exists()).toBe(false)
+    expect(store.assetDegraded).toBe(true)
+    store.loading = true
+    store.hasData = false
+    await nextTick()
+    store.loading = false
+    store.hasData = true
+    await nextTick()
+    expect(wrapper.find('[data-testid="scene3d-asset-degraded"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('collapses only the toolbar and preserves the session across UI and fullscreen transitions', async () => {
     mockWebGL('webgl2')
     const wrapper = mountPane()

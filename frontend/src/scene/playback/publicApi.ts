@@ -117,6 +117,7 @@ export function createPlaybackApi(S: Host) {
     setQuality: S.setQuality,
     applyRenderSettings: (patch: RenderSettingsPatch): Promise<ApplyResult> => S.applyRenderSettings(patch),
     pendingSettings: (): RenderTarget | undefined => S.session.pendingSettings(),
+    discardLoadingSettings: (): void => S.session.discardLoadingSettings(),
     retrySettings: (): Promise<ApplyResult> => S.session.retrySettings(),
     async reloadAfterSettingsFailure() {
       if (!S.stageReloadReplay || S.store.settingsPhase !== 'failed') return

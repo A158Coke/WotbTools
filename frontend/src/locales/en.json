@@ -1831,6 +1831,7 @@
     "settings_title": "Graphics & performance",
     "settings_sound": "Gunfire sound",
     "settings_sound_hint": "Spatial gunfire from vehicles firing in the replay; volume follows camera distance. Only this switch changes — the renderer is not rebuilt.",
+    "settings_apply_when_ready": "After you save, gunfire sound and armor highlighting update immediately. The latest rendering settings apply when this replay finishes loading.",
     "settings_reload_note": "Quality, log depth and contact shadows rebuild the 3D scene at the current time. Dynamic resolution applies immediately.",
     "settings_applying": "Applying 3D settings…",
     "settings_pending": "3D settings pending",
