@@ -84,6 +84,8 @@ class DeltaApplierDeviceTest {
     @Test fun benchmarksOfficialDeltaWhenFixtureProvided() {
         val args = InstrumentationRegistry.getArguments()
         val basePath = args.getString("benchmarkBasePath")
+        if (args.getString("requireBenchmarkFixture") == "true")
+            assertFalse("Acceptance requires benchmarkBasePath", basePath.isNullOrBlank())
         assumeTrue("Provide verified official delta fixtures", basePath != null)
         val patch = File(requireNotNull(args.getString("benchmarkPatchPath")))
         val targetSize = requireNotNull(args.getString("benchmarkTargetSize")).toLong()

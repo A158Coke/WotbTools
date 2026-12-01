@@ -2,6 +2,8 @@ package com.wotbtools.app
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.os.Environment
 import android.os.Looper
 import java.io.File
@@ -18,12 +20,25 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDownloadManager
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class DeltaUpdateCoordinatorTest {
+    @Implements(DownloadManager::class)
+    class EnqueueFailureShadow : ShadowDownloadManager() {
+        var refuse = false
+        @Implementation
+        protected override fun enqueue(request: DownloadManager.Request): Long {
+            if (refuse) throw IllegalStateException("injected enqueue failure")
+            return super.enqueue(request)
+        }
+    }
+
     private class QueueExecutor : Executor {
         private val tasks = ArrayDeque<Runnable>()
         override fun execute(command: Runnable) { tasks.add(command) }
@@ -90,6 +105,83 @@ class DeltaUpdateCoordinatorTest {
     private fun request(task: ApkUpdater.Task): ShadowDownloadManager.ShadowRequest =
         Shadow.extract(downloads.getRequest(task.downloadId!!))
 
+    private fun events(task: ApkUpdater.Task): List<JSONObject> = ShadowLog.getLogsForTag("WotbUpdate")
+        .map { it.msg }.filter { it.startsWith("update_delta ") }
+        .map { JSONObject(it.removePrefix("update_delta ")) }.filter { it.getString("task") == task.token }
+
+    @Test fun selectionRecordsOnlyReachedChecksAndOneDecisionPerNewTask() {
+        val update = manifest()
+        val full = ApkUpdater.Task(java.util.UUID.randomUUID().toString(), update.latestVersionCode,
+            update.latestVersionName, update.sha256, update.apkUrl)
+        fun select(candidate: VersionManifest = update, device: Context = context, hash: (File) -> String = { sha(it.readBytes()) },
+                   privateSpace: () -> Long = { 1200L }, externalSpace: () -> Long? = { 1200L }): Pair<String?, DeltaSelection> {
+            val decision = DeltaSelection(candidate)
+            val selected = decision.decide(full, device, false, hash, privateSpace, externalSpace)
+            return selected.selectionReason to decision
+        }
+        val (match, metrics) = select()
+        assertEquals("delta_selected", match)
+        assertEquals(1200L, metrics.requiredBytes)
+        assertEquals(true, metrics.hashMatched)
+        assertEquals("base_hash_mismatch", select(hash = { "b".repeat(64) }).first)
+        assertEquals("base_read_failed", select(hash = { throw java.io.IOException() }).first)
+        assertEquals("insufficient_private_space", select(privateSpace = { 1199L }, externalSpace = { error("unexpected") }).first)
+        assertEquals("insufficient_external_space", select(externalSpace = { 1199L }).first)
+        assertEquals("private_storage_unavailable", select(privateSpace = { throw java.io.IOException() }).first)
+        assertEquals("external_storage_unavailable", select(externalSpace = { null }).first)
+        assertEquals("patch_too_large", select(manifest(patchSize = 101), hash = { error("unexpected hash") }).first)
+        assertEquals("target_size_unsupported", select(update.copy(apkSizeBytes = Int.MAX_VALUE.toLong() + 1)).first)
+        val unknownPackage = object : ContextWrapper(context) { override fun getPackageName() = "missing.installed.package" }
+        assertEquals("installed_code_unavailable", select(device = unknownPackage, hash = { error("unexpected hash") }).first)
+        val skipped = update.copy(patches = listOf(update.patches.single().copy(fromVersionCode = installed - 1)))
+        assertEquals("no_patch_for_base", select(skipped, hash = { error("unexpected hash") }).first)
+        val info = context.applicationInfo
+        val splits = info.splitSourceDirs
+        try {
+            info.splitSourceDirs = arrayOf("split")
+            assertEquals("unsupported_split", select(hash = { error("unexpected hash") }).first)
+            info.splitSourceDirs = null
+            info.sourceDir = null
+            assertEquals("source_dir_unavailable", select().first)
+            info.sourceDir = context.cacheDir.path
+            assertEquals("base_unreadable", select().first)
+        } finally { info.splitSourceDirs = splits; info.sourceDir = base.path }
+
+        val (coordinator, task) = start(update)
+        repeat(2) { coordinator.beginDownload(update.latestVersionCode) {}; finish() }
+        val selection = events(task).single { it.getString("event") == "selection" }
+        assertEquals("delta_selected", selection.getString("reason"))
+        assertEquals(installed, selection.getInt("installedCode"))
+        assertEquals(100L, selection.getLong("patchBytes"))
+        assertFalse(selection.toString().contains(base.path))
+        assertFalse(selection.toString().contains(update.sha256))
+    }
+
+    @Config(shadows = [ApkUpdaterTest.PausedRestartRaceShadow::class])
+    @Test fun pausedDeltaWaitsForNetworkAndTerminalFailureKeepsDetailAcrossSingleFallback() {
+        val (coordinator, delta) = start(manifest())
+        val controlled = downloads as ApkUpdaterTest.PausedRestartRaceShadow
+        controlled.armNext(delta.downloadId!!, DownloadManager.STATUS_PAUSED, DownloadManager.PAUSED_WAITING_FOR_NETWORK, flipAt = 1)
+        repeat(2) { coordinator.reconcile(); finish() }
+        assertEquals("paused", coordinator.status.download.state)
+        assertEquals(listOf("selection"), events(delta).map { it.getString("event") })
+        controlled.armNext(delta.downloadId!!, DownloadManager.STATUS_FAILED, 404, flipAt = 1)
+        coordinator.reconcile(); finish()
+        val log = events(delta)
+        assertEquals(listOf("selection", "delta_download_terminal", "fallback_attempt", "fallback_intent_committed",
+            "fallback_enqueued"), log.map { it.getString("event") })
+        assertEquals("patchDownloadFailed", log[1].getString("reason"))
+        assertEquals("http", log[1].getString("detailReason"))
+        val full = ApkUpdater(context).loadTask()!!
+        request(full).status = DownloadManager.STATUS_FAILED
+        coordinator.reconcile(); finish()
+        coordinator.beginDownload(full.versionCode) {}; finish()
+        val retry = ApkUpdater(context).loadTask()!!
+        assertNotEquals(delta.token, retry.token)
+        assertEquals("full", retry.packageType)
+        assertEquals("fallback_full_retry", events(retry).single { it.getString("event") == "selection" }.getString("reason"))
+    }
+
     @Test fun wrongBaseAndInsufficientSavingsChooseFullWhileThresholdBoundaryAllowsDelta() {
         val cases = listOf(
             Triple(sha("wrong".toByteArray()), 100L, "full"),
@@ -125,6 +217,107 @@ class DeltaUpdateCoordinatorTest {
         repeat(3) { coordinator.reconcile(); finish() }
         assertEquals("downloadFailed", coordinator.status.download.state)
         assertEquals(full.downloadId, ApkUpdater(context).loadTask()!!.downloadId)
+        assertEquals(1, downloads.requestCount)
+    }
+
+    @Test fun failedFallbackCleanupDoesNotCommitOrEnqueueFull() {
+        val (coordinator, delta) = start(manifest())
+        val temp = File(context.filesDir, "updates/${delta.token}.tmp")
+        assertTrue(temp.mkdir())
+        File(temp, "busy").writeText("cannot remove non-empty directory")
+        request(delta).status = DownloadManager.STATUS_FAILED
+        coordinator.reconcile(); finish()
+        val stages = events(delta).map { it.getString("event") }
+        assertTrue(stages.contains("fallback_cleanup_failed"))
+        assertFalse(stages.contains("fallback_intent_committed"))
+        assertFalse(stages.contains("fallback_enqueued"))
+        assertEquals("delta", ApkUpdater(context).loadTask()!!.packageType)
+    }
+
+    @Test fun failedFullIntentSaveNeverReportsCommittedOrEnqueued() {
+        var rejectCommit = false
+        val wrapped = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val actual = super.getSharedPreferences(name, mode)
+                return object : SharedPreferences by actual {
+                    override fun edit(): SharedPreferences.Editor {
+                        val actualEditor = actual.edit()
+                        return object : SharedPreferences.Editor by actualEditor {
+                            override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                                actualEditor.putString(key, value)
+                                return this
+                            }
+                            override fun commit() = !rejectCommit && actualEditor.commit()
+                        }
+                    }
+                }
+            }
+        }
+        val (coordinator, delta) = start(manifest(), ApkUpdater(wrapped))
+        rejectCommit = true
+        request(delta).status = DownloadManager.STATUS_FAILED
+        coordinator.reconcile(); finish()
+        val stages = events(delta).map { it.getString("event") }
+        assertTrue(stages.contains("fallback_intent_failed"))
+        assertFalse(stages.contains("fallback_intent_committed"))
+        assertFalse(stages.contains("fallback_enqueued"))
+    }
+
+    @Config(shadows = [EnqueueFailureShadow::class])
+    @Test fun failedFallbackEnqueueRequiresExplicitRetry() {
+        val (coordinator, delta) = start(manifest())
+        (downloads as EnqueueFailureShadow).refuse = true
+        request(delta).status = DownloadManager.STATUS_FAILED
+        repeat(3) { coordinator.reconcile(); finish() }
+        val stages = events(delta).map { it.getString("event") }
+        assertEquals(1, stages.count { it == "fallback_attempt" })
+        assertEquals(1, stages.count { it == "fallback_intent_committed" })
+        assertEquals(1, stages.count { it == "fallback_enqueue_failed" })
+        assertFalse(stages.contains("fallback_enqueued"))
+        assertTrue(ApkUpdater(context).loadTask()!!.fallbackEnqueueFailed)
+    }
+
+    @Test fun thrownDecoderFallsBackFromApplyAndNeverPublishesReady() {
+        val updater = ApkUpdater(context) { _, _, _, _ -> throw java.io.IOException("private detail") }
+        val (coordinator, delta) = start(manifest(patchSize = 2), updater)
+        File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "updates/${delta.token}.apk")
+            .writeBytes(byteArrayOf(1, 2))
+        request(delta).status = DownloadManager.STATUS_SUCCESSFUL
+        coordinator.reconcile(); finish()
+        val log = events(delta)
+        assertEquals("patchApplyFailed", log.single { it.getString("event") == "delta_apply_terminal" }.getString("reason"))
+        assertFalse(log.toString().contains("private detail"))
+        assertFalse(log.any { it.getString("event") == "ready" })
+        assertTrue(updater.loadTask()!!.fallback)
+    }
+
+    @Test fun corruptFallbackFullStaysRejectedAcrossRestartAndExplicitRetryUsesFull() {
+        val update = manifest()
+        val (first, delta) = start(update)
+        request(delta).status = DownloadManager.STATUS_FAILED
+        first.reconcile(); finish()
+        val full = ApkUpdater(context).loadTask()!!
+        assertTrue(full.fallback)
+        File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "updates/${full.token}.apk")
+            .writeBytes("wrong full".toByteArray())
+        request(full).status = DownloadManager.STATUS_SUCCESSFUL
+        first.reconcile(); finish()
+        assertEquals("verifyFailed", first.status.download.state)
+        assertFalse(ApkUpdater(context).privateFile(full).exists())
+        val restarted = coordinator(update)
+        restarted.refresh(true); finish()
+        repeat(2) { restarted.reconcile(); finish() }
+        assertEquals("verifyFailed", restarted.status.download.state)
+        assertEquals("hashMismatch", restarted.status.download.failureReason)
+        assertEquals(0, downloads.requestCount)
+        assertFalse(events(full).any { it.getString("event") == "ready" })
+        restarted.beginDownload(update.latestVersionCode) {}; finish()
+        val retry = ApkUpdater(context).loadTask()!!
+        assertEquals("full", retry.packageType)
+        assertEquals("fallback_full_retry", retry.selectionReason)
+        assertFalse(retry.fallbackFullHashRejected)
+        assertNotEquals(full.token, retry.token)
         assertEquals(1, downloads.requestCount)
     }
 
@@ -181,6 +374,10 @@ class DeltaUpdateCoordinatorTest {
         assertEquals(update.sha256, sha(updater.privateFile(delta).readBytes()))
         assertEquals("ready", coordinator.status.download.state)
         assertEquals(1, notifications.activeNotifications.size)
+        val restarted = coordinator(update, updater)
+        restarted.reconcile(); finish()
+        val ready = events(delta).last { it.getString("event") == "ready" }
+        assertFalse("A recovered target APK length is not downloaded patch payload", ready.has("downloadedBytes"))
     }
 
     @Test fun tamperedReadyDeltaFallsBackBeforeInstallerHandoff() {
@@ -216,10 +413,15 @@ class DeltaUpdateCoordinatorTest {
         val preferences = context.getSharedPreferences("android-updates", Context.MODE_PRIVATE)
         val persisted = JSONObject(preferences.getString(ApkUpdater.TASK_KEY, null)!!)
         preferences.edit().putString(ApkUpdater.TASK_KEY, persisted.put("downloadId", JSONObject.NULL).toString()).commit()
+        persisted.remove("selectionReason")
+        preferences.edit().putString(ApkUpdater.TASK_KEY, persisted.toString()).commit()
         val restarted = coordinator(update)
         repeat(3) { restarted.reconcile(); finish() }
         val restored = ApkUpdater(context).loadTask()!!
         assertEquals(full.downloadId, restored.downloadId)
+        val restore = events(full).single { it.getString("event") == "restored" }
+        assertEquals("legacy_unknown", restore.getString("reason"))
+        assertEquals(1, events(full).count { it.getString("event") == "selection" })
         assertEquals(full.token, restored.token)
         assertEquals("full", restarted.status.download.packageType)
         assertEquals(1, downloads.requestCount)
