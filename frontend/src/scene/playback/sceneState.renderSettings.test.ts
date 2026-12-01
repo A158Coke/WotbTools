@@ -150,9 +150,12 @@ describe('same-replay render settings', () => {
     expect(await api.setQuality('low')).toEqual({ status: 'deferred', reason: 'inactive' })
     api.discardLoadingSettings()
     expect(store.qualityKey).toBe('high')
+    expect(store.loadStage).toBe('first-frame')
+    expect(settings.draw).not.toHaveBeenCalled()
     const commit = vi.fn()
     vi.mocked(settings.prepareHandoff).mockReturnValue({ playing: false, commit })
     session.resumeSettings()
+    expect(store.loadStage).toBe('ready')
     expect(commit).toHaveBeenCalledOnce()
     expect(store.qualityKey).toBe('low')
   })
@@ -186,7 +189,8 @@ describe('same-replay render settings', () => {
   it('accepts saves while a new file is parsing and builds from that file without reparsing', async () => {
     const { api, settings, store } = playback('?q=high')
     const file = pendingReplay('a')
-    const load = api.loadData(file)
+    const fileOwner = new AbortController()
+    const load = api.loadData({ ...file, signal: fileOwner.signal })
     expect(await api.applyRenderSettings({ qualityKey: 'mid', logdepth: true })).toEqual({ status: 'deferred', reason: 'loading' })
     expect(await api.setQuality('low')).toEqual({ status: 'deferred', reason: 'loading' })
     expect(api.pendingSettings()).toMatchObject({ qualityKey: 'low', logdepth: true })
@@ -199,6 +203,10 @@ describe('same-replay render settings', () => {
     expect(store.logdepth).toBe(true)
     expect(localStorage.getItem('pb_quality')).toBe('low')
     expect(settings.draw).toHaveBeenCalledOnce()
+    expect(store.loadStage).toBe('ready')
+    fileOwner.abort()
+    expect(store.loadStage).toBe('cancelled')
+    expect(store.settingsPhase).toBe('idle')
   })
 
   it('discarding a loading draft leaves asset requests alive and lets the same replay finish', async () => {
@@ -270,6 +278,7 @@ describe('same-replay render settings', () => {
     await load
     expect(store.qualityKey).toBe('low')
     expect(settings.draw).toHaveBeenCalledOnce()
+    expect(store.loadStage).toBe('ready')
   })
 
   it('only explicit recovery navigates and failed staging leaves the replay in place', async () => {

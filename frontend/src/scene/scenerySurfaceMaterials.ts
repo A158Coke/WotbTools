@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { registerTextureDependency } from './materialDispose.js'
 import type { MeshLambertMaterial, MeshStandardMaterial, ShaderMaterial, Texture } from 'three'
 import type { GltfSceneMaterial } from './sceneryMaterialTypes.js'
 
@@ -89,6 +90,7 @@ export function patchTankMaterial(m: THREE.Material | null | undefined): THREE.M
 export function patchSceneryDetail(m: MeshLambertMaterial | null | undefined, detailTex: Texture | null | undefined, scale?: ArrayLike<number> | null): MeshLambertMaterial | null | undefined {
   if (!m || !detailTex) return m;
   if (m.userData && m.userData.__sceneryDetail) return m;
+  registerTextureDependency(m, detailTex);
   if (m.userData) m.userData.__sceneryDetail = true;
   detailTex.colorSpace = THREE.NoColorSpace;
   detailTex.needsUpdate = true;

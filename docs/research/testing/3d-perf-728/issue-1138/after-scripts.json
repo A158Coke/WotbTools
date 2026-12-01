@@ -1,0 +1,6 @@
+{
+  "/src/composables/useReplayWorkspace.ts": "cfb3ddb277276e486d6d0372dfa83802d8fffaf17609bca040d202aa7ac71e6f",
+  "/src/scene/playback/sessionLifecycle.ts": "ca4365c6cba8e855a427ac802dd961002ca65064acb627820cdb15db2979cc61",
+  "/src/scene/playback/mapWorldLoader.ts": "d5521b0cd8a8ded9eda6c74f386ee58d8dab4a53e0b4177a07c9fc86d2423a30",
+  "/src/scene/playback/vehicleModelAssets.ts": "7faf76db13a845ed54f9a739724e4b05aeb60e393e85ea923d32b3bbf90a0301"
+}

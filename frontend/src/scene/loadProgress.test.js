@@ -1,5 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createLoadProgress, progressPercent } from './loadProgress.ts'
+import { createLoadProgress, progressPercent, readAssetBuffer } from './loadProgress.ts'
+
+it('分块读取 GLB 不改变字节，没有长度时仍报告前进且保留未知分母', async () => {
+  const response = new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(0))
+      controller.enqueue(new Uint8Array([1, 2]))
+      controller.enqueue(new Uint8Array([3]))
+      controller.close()
+    },
+  }))
+  const progress = vi.fn()
+  expect(new Uint8Array(await readAssetBuffer(response, progress))).toEqual(new Uint8Array([1, 2, 3]))
+  expect(progress.mock.calls).toEqual([[2, 0], [3, 0]])
+})
 
 describe('createLoadProgress', () => {
   it('没有登记任何项时进度未知', () => {

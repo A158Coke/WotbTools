@@ -3,17 +3,50 @@ import { reactive } from 'vue'
 import type { WorkspacePlayback } from '../composables/useReplayWorkspace'
 import type { RosterRow, RosterRuntime } from './rosterState'
 
+export type SceneLoadStage = 'idle' | 'replay-read' | 'replay-parse' | 'map-resolve' | 'map-assets' | 'texture-decode' | 'scenery-build' | 'vehicle-models'
+  | 'shader-prepare' | 'first-frame' | 'ready' | 'degraded' | 'failed' | 'cancelled'
+
+export interface SceneAssetIssue { key: string; status: string; detail: string }
+
+export interface SceneLoadError {
+  code: 'WEBGL_CONTEXT_LOST' | 'LOAD_TIMEOUT' | 'REPLAY_PARSE_FAILED' | 'SCENE_LOAD_FAILED'
+  stage: SceneLoadStage
+  sessionEpoch: number
+  detail: string
+}
+
+export function sceneStageMessage(stage: SceneLoadStage): string {
+  switch (stage) {
+    case 'replay-read': return 'agentReplay.reading_replay'
+    case 'map-resolve': return 'agentReplay.resolving_map'
+    case 'map-assets': return 'agentReplay.loading_assets'
+    case 'texture-decode': return 'agentReplay.decoding_textures'
+    case 'scenery-build': return 'agentReplay.building_scenery'
+    case 'vehicle-models': return 'agentReplay.preparing_vehicles'
+    case 'shader-prepare':
+    case 'first-frame': return 'agentReplay.preparing_frame'
+    default: return 'agentReplay.parsing'
+  }
+}
+
+// 聚合追踪器的 100% 只表示地图任务完成，此时下一阶段仍可能等待。
+export function sceneStageProgress(stage: SceneLoadStage, progress: number | null) {
+  return stage === 'map-assets' && progress !== null && Math.round(progress * 100) < 100 ? progress : null
+}
+
 export function createPlaybackStore() {
   return reactive({
     filePath: '',
     playbackSession: null as WorkspacePlayback | null,
     loading: false,
+    loadStage: 'idle' as SceneLoadStage,
+    loadError: null as SceneLoadError | null,
     settingsPhase: 'idle' as SettingsPhase,
     settingsError: '',
     settingsSaveWarning: false,
     assetStage: false,
-    assetProgress: null,
-    assetIssues: [],
+    assetProgress: null as number | null,
+    assetIssues: [] as SceneAssetIssue[],
     assetDegraded: false,
     err: '',
     qualityKey: '',

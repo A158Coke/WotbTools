@@ -170,11 +170,13 @@ Display 是锚定在 Gear 上、不可拖动的工作台面；空间允许时在
 
 ### 3D Details canonical parity
 
-`useReplayWorkspace.playbackSession` 是 2D / 3D Playback 解析的唯一 owner，按 selection 中的 File 身份复用在途及完成结果；两个 Pane 经显式 prop 消费。接口分为 `loadScene(file)`、`loadCanonical(file)` 和 `getState(file)`，共享状态分别记录 scene / canonical 的 readiness 与错误。
+`useReplayWorkspace.playbackSession` 持有当前 File 的 scene 与 canonical 投影。2D、3D 和事件流共用稳定的 `getState(file)` 状态句柄，同一文件的消费者复用在途任务与完成结果。切场、清空与工作台销毁会撤销旧任务，清除重数据及缓存的 Promise。原始 File 和战绩列表仍由批次管理，跨场回看时重新解析。
 
 首次进入 2D 或启动 3D 时才加载；原始 Playback 经既有 Worker 入口只解析一次。`loadScene` 仅等待 raw 数据，3D 立即进入场景资产与建场流程，不等 canonical。session 后台启动 `parseLocalPlayback(file, { playback })`，复用 raw 数据投影 canonical dataset / overview；2D 可以等待 `loadCanonical`。canonical 后到时更新稳定的响应式 state，已打开的 3D Details 自动增强，不要求重新点击车辆或重建场景。canonical 失败只留下基础详情，2D 显示自己的错误；不阻塞 3D。
 
-切换 renderer、布局、Details 不重跑 parser。`invalidateCanonical` 仅撤下并重试 canonical，不动成功的 scene 数据或 3D 场景；raw 失败时显式 `invalidate` 可重试整个 session。换 selection / 工作台销毁真实 abort 在途 Worker；canonical parser 无 AbortSignal，使用 generation guard 丢弃迟到投影，不能声称物理取消了 WASM。
+切换 renderer、布局、Details 时沿用当前 File 的结果。`invalidateCanonical` 和 `invalidateScene` 可分别重试失败的一侧；`invalidate` 撤下两种结果。3D 通过 `loadScene(file, { signal, observer })` 撤销自己的等待。仍有事件流等其他消费者时，底层 scene 解析继续。最后一个消费者离开时撤销该 scene 请求；独立使用同一解析 Worker 的录像者镜头请求可继续完成。
+
+canonical Worker 由各工作台独占，切场时终止在途投影，工作台销毁时终止空闲实例。读取中的 Blob 可能稍后才完成，旧任务在投递前重新检查取消状态。Worker 无法创建或投递时可退回本地解析；业务错误、崩溃、反序列化失败、120 秒未回包均结束该请求，由显式重试恢复。
 
 场景名册保留 `accountId` / `tankId`；选择动作仍以 3D `eid` 为键，详情按账号匹配 track。查询时间为 `store.time - clock.startRaw`，不能用 render-grid 的 `startTime` 代替 AI-derived origin；rich Details 不以 reload telemetry 是否存在为前提。
 

@@ -182,7 +182,7 @@ export function createPickReporter() {
     pickMarker.position.copy(p);
     scene.add(pickMarker);
   }
-  function dispose({ scene, disposeObject3D }: { scene: Scene; disposeObject3D: (root: Object3D, shared?: unknown) => void }): void {
+  function dispose({ scene, disposeObject3D }: { scene: Scene; disposeObject3D: (root: Object3D) => void }): void {
     if (pickMarker) { scene.remove(pickMarker); disposeObject3D(pickMarker); pickMarker = null; }
     if (pickPanel) { pickPanel.remove(); pickPanel = null; }
   }

@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, effectScope } from 'vue'
+import { nextTick, effectScope, watch } from 'vue'
 import { useReplayWorkspace } from './useReplayWorkspace.js'
 import { useReplaySession } from './useReplaySession.js'
 
 const holder = vi.hoisted(() => ({ state: null }))
 const parser = vi.hoisted(() => ({ raw: vi.fn(), project: vi.fn() }))
-vi.mock('../scene/replaySource.js', () => ({ loadFromLocalFile: parser.raw }))
+vi.mock('../scene/replaySource.js', () => ({ loadFromLocalFile: parser.raw, playbackParserDiagnostics: () => ({workerRequests: 0, cachedJsonEntries: 0}) }))
 vi.mock('../replay-local/playback/index.js', () => ({ parseLocalPlayback: parser.project }))
 
 vi.mock('./useReplay.js', () => ({
@@ -37,6 +37,89 @@ function battle(sourceId, mapName = 'Lagoon') {
 }
 
 describe('useReplayWorkspace', () => {
+  it('withdraws canonical while reading without dispatching a stale projection', async () => {
+    const ws = useReplayWorkspace()
+    const [a,b] = makeFiles(2)
+    holder.state.session.replaceSelection([a])
+    const read = Promise.withResolvers()
+    const arrayBuffer = vi.spyOn(a, 'arrayBuffer').mockReturnValueOnce(read.promise)
+    const discarded = expect(ws.playbackSession.loadCanonical(a)).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.waitFor(() => expect(arrayBuffer).toHaveBeenCalledOnce())
+    holder.state.session.replaceSelection([b])
+    read.resolve(new ArrayBuffer(1))
+    await discarded
+    expect(parser.project).not.toHaveBeenCalled()
+  })
+
+  it('does not launch canonical when the file changes as soon as scene becomes ready', async () => {
+    const ws = useReplayWorkspace()
+    const [a, b] = makeFiles(2)
+    holder.state.session.replaceSelection([a])
+    const state = ws.playbackSession.getState(a)
+    const stop = watch(() => state.sceneState, readiness => {
+      if (readiness === 'ready') holder.state.session.replaceSelection([b])
+    }, { flush: 'sync' })
+    try {
+      await expect(ws.playbackSession.loadScene(a)).rejects.toMatchObject({name:'AbortError'})
+      expect(parser.project).not.toHaveBeenCalled()
+      expect(state).toMatchObject({sceneState:'idle', scenePlayback:null, canonicalState:'idle'})
+      expect(ws.playbackSession.diagnostics()).toMatchObject({heavyEntries:0, scenePending:0, canonicalPending:0, canonicalWorkerRequests:0})
+    } finally { stop() }
+  })
+
+  it('isolates the new A from late digest and failure of A1 after A → B → A', async () => {
+    const ws = useReplayWorkspace()
+    const [a,b] = makeFiles(2)
+    holder.state.session.replaceSelection([a])
+    let staleDigest
+    const stale = Promise.withResolvers()
+    parser.raw.mockImplementationOnce((_file, _signal, _observer, onDigest) => {
+      staleDigest = onDigest
+      return stale.promise
+    })
+    const discarded = expect(ws.playbackSession.loadScene(a)).rejects.toBeTruthy()
+    await vi.waitFor(() => expect(staleDigest).toBeTypeOf('function'))
+    holder.state.session.replaceSelection([b])
+    holder.state.session.replaceSelection([a])
+    parser.raw.mockImplementationOnce(async (_file, _signal, _observer, onDigest) => {
+      onDigest('new A')
+      return {vehicles: []}
+    })
+    const scene = await ws.playbackSession.loadScene(a)
+    staleDigest('stale A')
+    stale.reject(Error('late A'))
+    await discarded
+    expect(ws.playbackSession.getState(a)).toMatchObject({replayDigest: 'new A', scenePlayback: scene, sceneError: null, sceneState: 'ready'})
+    await ws.playbackSession.loadCanonical(a)
+  })
+
+  it('keeps the active file hot across panes, releases completed entries on selection, clear and disposal', async () => {
+    const scope = effectScope()
+    const ws = scope.run(() => useReplayWorkspace())
+    const files = makeFiles(16)
+    holder.state.session.replaceSelection(files)
+    holder.state.session.commitReadyResult({battles: files.map((_,i) => battle('r' + i))})
+    const states = files.map(file => ws.playbackSession.getState(file))
+    for (const index of [...files.keys(), 0]) {
+      ws.selectBattle('r' + index)
+      const file = files[index]
+      await ws.playbackSession.loadScene(file)
+      await ws.playbackSession.loadCanonical(file)
+      expect(states.filter(s => s.scenePlayback || s.canonical)).toEqual([states[index]])
+      expect(ws.playbackSession.getState(file)).toBe(states[index])
+      expect(ws.replayBatch.value).toHaveLength(16)
+    }
+    expect(parser.raw).toHaveBeenCalledTimes(17)
+    holder.state.session.replaceSelection([])
+    expect(states.every(s => !s.scenePlayback && !s.canonical)).toBe(true)
+    holder.state.session.replaceSelection([files[0]])
+    await ws.playbackSession.loadScene(files[0])
+    await ws.playbackSession.loadCanonical(files[0])
+    scope.stop()
+    expect(states[0]).toMatchObject({scenePlayback: null, canonical: null, sceneState: 'idle', canonicalState: 'idle'})
+    await expect(ws.playbackSession.loadScene(files[0])).rejects.toMatchObject({name: 'AbortError'})
+  })
+
   it('opens local 2D without starting network-dependent scene parsing', async () => {
     const ws = useReplayWorkspace()
     const file = makeFiles(1)[0]
@@ -45,6 +128,38 @@ describe('useReplayWorkspace', () => {
     expect(parser.raw).not.toHaveBeenCalled()
     expect(ws.playbackSession.getState(file).sceneState).toBe('idle')
   })
+
+  it('withdraws only the cancelled scene consumer, preserving shared canonical and the event stream', async () => {
+    const ws = useReplayWorkspace()
+    const [file] = makeFiles(1)
+    const canonical = await ws.playbackSession.loadCanonical(file)
+    const read = Promise.withResolvers()
+    let parserSignal
+    parser.raw.mockImplementationOnce((_file, signal) => { parserSignal = signal; return read.promise })
+    const controller = new AbortController()
+    const scene = ws.playbackSession.loadScene(file, {signal: controller.signal})
+    const stream = ws.playbackSession.loadScene(file)
+    await vi.waitFor(() => expect(parserSignal).toBeDefined())
+    const cancelled = expect(scene).rejects.toMatchObject({name: 'AbortError'})
+    controller.abort()
+    await cancelled
+    expect(parserSignal.aborted).toBe(false)
+    read.resolve({vehicles: []})
+    await stream
+    ws.playbackSession.invalidateScene(file)
+    expect(await ws.playbackSession.loadCanonical(file)).toBe(canonical)
+    const only = new AbortController()
+    const tail = Promise.withResolvers()
+    parser.raw.mockImplementationOnce((_file, signal) => { parserSignal = signal; return tail.promise })
+    const abandoned = expect(ws.playbackSession.loadScene(file, {signal: only.signal})).rejects.toMatchObject({name: 'AbortError'})
+    await vi.waitFor(() => expect(parser.raw).toHaveBeenCalledTimes(2))
+    only.abort()
+    await abandoned
+    expect(parserSignal.aborted).toBe(true)
+    expect(ws.playbackSession.getState(file)).toMatchObject({sceneState:'idle',canonicalState:'ready',canonical})
+    tail.resolve({vehicles: ['stale']})
+  })
+
 
   it('canonical is ready while a concurrently requested scene is still waiting on assets', async () => {
     const ws = useReplayWorkspace()
@@ -143,6 +258,7 @@ describe('useReplayWorkspace', () => {
     await rejected
     expect(signal.aborted).toBe(true)
     expect(await ws.playbackSession.loadCanonical(next)).toBeTruthy()
+    holder.state.session.replaceSelection([file])
     parser.raw.mockRejectedValueOnce(new Error('raw failed'))
     await expect(ws.playbackSession.loadScene(file)).rejects.toThrow('raw failed')
     expect(ws.playbackSession.getState(file).sceneState).toBe('error')
@@ -391,6 +507,7 @@ describe('useReplayWorkspace', () => {
 
 
 it('诊断订阅共享相同 Promise，失效后忽略迟到事件', async () => {
+  holder.state = newReplay()
   const ws = useReplayWorkspace()
   const file = makeFiles(1)[0]
   let report, finish
