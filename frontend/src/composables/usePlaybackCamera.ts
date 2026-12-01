@@ -42,6 +42,12 @@ export function usePlaybackCamera(
     return mapSize.value.h || (mapEl.value ? mapEl.value.clientHeight : 0)
   }
 
+  function availableHeight() {
+    const height = mapHeight()
+    const stage = mapStageEl.value
+    return stage ? Math.min(stage.clientHeight, height || stage.clientHeight) : height
+  }
+
   function mapRenderRect() {
     const width = mapWidth()
     const ratio = mapView.value.H / mapView.value.W
@@ -53,8 +59,7 @@ export function usePlaybackCamera(
 
   function applyView(next: { scale: number; tx: number; ty: number }, userGesture = false) {
     const stageW = mapWidth()
-    const fullH = mapStageEl.value ? mapStageEl.value.clientHeight : mapHeight()
-    const safeH = Math.max(0, fullH)
+    const safeH = availableHeight()
     const rect = mapRenderRect()
     const clamped = clampViewPan(next, stageW, safeH, rect.width, rect.height)
     if (userGesture && (clamped.scale !== view.scale || clamped.tx !== view.tx || clamped.ty !== view.ty)) {
@@ -79,15 +84,12 @@ export function usePlaybackCamera(
     return { x: clientX - rect.left, y: clientY - rect.top }
   }
 
-  const FIT_MARGIN = 0.98
-
   function fitScale() {
     const stageW = mapWidth()
-    const fullH = mapStageEl.value ? mapStageEl.value.clientHeight : mapHeight()
-    const safeH = Math.max(0, fullH)
+    const safeH = availableHeight()
     const rect = mapRenderRect()
     if (stageW > 0 && safeH > 0 && rect.width > 0 && rect.height > 0) {
-      return Math.min(stageW / rect.width, safeH / rect.height) * FIT_MARGIN
+      return Math.min(stageW / rect.width, safeH / rect.height)
     }
     return 1
   }
@@ -95,8 +97,7 @@ export function usePlaybackCamera(
   function resetView() {
     cameraUserModified = false
     const stageW = mapWidth()
-    const fullH = mapStageEl.value ? mapStageEl.value.clientHeight : mapHeight()
-    const safeH = Math.max(0, fullH)
+    const safeH = availableHeight()
     const rect = mapRenderRect()
     if (stageW > 0 && safeH > 0 && rect.width > 0 && rect.height > 0) {
       const scale = fitScale()
@@ -112,8 +113,7 @@ export function usePlaybackCamera(
   function fitViewIfReady(force = false) {
     if (force) lastFitSignature = ''
     const stageW = mapWidth()
-    const fullH = mapStageEl.value ? mapStageEl.value.clientHeight : mapHeight()
-    const safeH = Math.max(0, fullH)
+    const safeH = availableHeight()
     const rect = mapRenderRect()
     if (stageW <= 0 || safeH <= 0 || rect.width <= 0 || rect.height <= 0) return
     const signature = [host.isFullscreen(), host.wideLayout(), host.isMobileDevice(), stageW, safeH, rect.width, rect.height].join('|')

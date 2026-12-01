@@ -131,12 +131,21 @@ export function computeLabelLayout(items, opts = {}) {
   const placed = []
 
   for (const entry of ordered) {
-    let bestDy = 0
+    const boxes = [entry.tankBox, entry.playerBox, entry.hpBox].filter(Boolean)
+    const top = Math.min(...boxes.map(box => box.y))
+    const bottom = Math.max(...boxes.map(box => box.y + box.h))
+    const markerBottom = entry.coreBox.y + entry.coreBox.h
+    const below = markerBottom + LABEL_GAP_PX - top
+    // Keep the unit at its true projected position. Put its label below it when
+    // the upper map edge would cut the name and there is room on the other side.
+    const baseDy = entry.y >= 0 && top < 0 && bottom + below <= vh ? below : 0
+    let bestDy = baseDy
     let bestScore = Number.POSITIVE_INFINITY
 
-    for (const laneDy of LABEL_LANES_PX) {
-      const candidateBoxes = [moved(entry.tankBox, laneDy), moved(entry.playerBox, laneDy), moved(entry.hpBox, laneDy)]
-        .filter(Boolean)
+    for (const offset of LABEL_LANES_PX) {
+      const laneDy = baseDy + offset
+      if (entry.y >= 0 && entry.y <= vh && (top + laneDy < 0 || bottom + laneDy > vh)) continue
+      const candidateBoxes = boxes.map(box => moved(box, laneDy))
       let score = 0
       for (const candidate of candidateBoxes) {
         for (const other of placed) {

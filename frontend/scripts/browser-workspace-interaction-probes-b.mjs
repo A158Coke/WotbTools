@@ -1,6 +1,6 @@
 import { measurePaintOrder, measureReachability } from './browser-occlusion.mjs'
 import { join } from 'node:path'
-import { captureMobileReview, check, clickCenterExpression, clickElement, clicked, delay, dragPointer } from './browser-workspace-interaction-core.mjs'
+import { captureMobileReview, check, clickCenterExpression, clickElement, clicked, delay, dragPointer, tapElement } from './browser-workspace-interaction-core.mjs'
 import { waitForStableLayout } from './browser-workspace-interaction-probes-a.mjs'
 
 export function workspace2dProbe(touch = false) {
@@ -85,7 +85,6 @@ export function workspace2dProbe(touch = false) {
     right: lane('right'),
     inline: box(inline),
     inlineRosterIds: inline ? [...inline.querySelectorAll('[data-test="pb-roster-row"]')].map((r) => Number(r.dataset.accountId)) : [],
-    inlineHasDetails: !!inline?.querySelector('[data-test="pb-info"]'),
     details: box(details),
     detailsCount: document.querySelectorAll('[data-test="pb-info"]').length,
     detailsParentIsMain: !!details && details.parentElement === main,
@@ -331,6 +330,7 @@ export async function checkPlaybackDeclutter(page, failures, scenario) {
       players: count('.pb-vehicle [data-test="pb-label-player"]'), reload: count('.pb-vehicle [data-test="pb-reload"]'),
       statuses: count('.pb-vehicle .pb-recorder-badge, .pb-vehicle .pb-death, .pb-vehicle .pb-selected-mark'),
       roster: count('[data-test="pb-roster-row"]'),
+      rosterEntry: count('[data-test="pb-roster-entry"]'),
       active: document.querySelector('[data-test="pb-declutter"]')?.getAttribute('aria-pressed'),
       // 2D 的名册开关是 Display 面里的复选框（#727 后地图上不再有常驻 quick actions）
       expanded: document.querySelector('[data-test="pb-show-roster"]') ? String(document.querySelector('[data-test="pb-show-roster"]').checked) : undefined,
@@ -382,7 +382,7 @@ export async function checkPlaybackDeclutter(page, failures, scenario) {
     `declutter must restore the previous presentation: before=${JSON.stringify(before)} after=${JSON.stringify(restored)}`)
   await ensureDisplayOpen()
   await tap('[data-test="pb-show-roster"]')
-  const hidden = await page.waitForValue(state, s => s.expanded === 'false' && s.roster === 0, { label: 'roster hidden' })
+  const hidden = await page.waitForValue(state, s => s.expanded === 'false' && s.roster === 0 && !s.rosterEntry, { label: 'roster hidden' })
   check(failures, hidden.mapWidth >= before.mapWidth - 1 && !hidden.overflow, 'hiding teams must preserve or expand the usable map without overflow')
   if (before.stageWidth && before.stageWidth < before.mainWidth - 2) {
     check(failures, hidden.stageWidth > before.stageWidth + 1, 'collapsing team lanes must return their width to the map stage')
@@ -392,7 +392,7 @@ export async function checkPlaybackDeclutter(page, failures, scenario) {
   }
   await ensureDisplayOpen()
   await tap('[data-test="pb-show-roster"]')
-  const shown = await page.waitForValue(state, s => s.expanded === 'true' && s.roster === before.roster, { label: 'roster restored' })
+  const shown = await page.waitForValue(state, s => s.expanded === 'true' && s.roster === before.roster && s.rosterEntry === before.rosterEntry, { label: 'roster restored' })
   check(failures, shown.time === before.time, 'display shortcuts must not change playback time')
   await page.evaluate(`document.querySelector('[data-testid="display-close"]')?.click()`)
   await page.waitFor(() => !document.querySelector('[data-testid="display-panel"]'), { label: 'Display surface closed' })
@@ -567,7 +567,7 @@ export async function checkCompactAnnotationFullscreen(page, failures, scenario)
     `closing compact annotation must restore exactly one inline fullscreen entry: ${JSON.stringify(closed)}`)
 }
 
-export async function checkAnnotationDrag(page, failures) {
+export async function checkAnnotationDrag(page, failures, scenario) {
   if (await page.evaluate(`!!document.querySelector('[data-test="pb-sb-close"]')`)) {
     await clickElement(page, '[data-test="pb-sb-close"]')
     await delay(200)
@@ -594,7 +594,75 @@ export async function checkAnnotationDrag(page, failures) {
   check(failures, after.arrows >= 1, `annotation drag starting on a vehicle must draw an arrow: ${JSON.stringify(after)}`)
   check(failures, after.details === 0, `annotation drag must not select the vehicle under the pointer: ${JSON.stringify(after)}`)
   check(failures, !after.selection, `annotation drag must not create a browser selection: ${JSON.stringify(after)}`)
+  const verifyCamera = scenario.name === 'ws2d-1280x720-desktop'
+  const committed = verifyCamera ? await page.probe(annotationCameraState) : null
   await clickElement(page, '[data-test="pb-annot-close"]')
   await delay(150)
+  if (verifyCamera) await checkAnnotationCameraContinuity(page, failures, scenario, committed)
 }
 
+
+function annotationCameraState() {
+  const viewport = document.querySelector('[data-test="pb-viewport"]')
+  const image = document.querySelector('[data-test="pb-basemap"]').getBoundingClientRect()
+  const line = viewport.querySelector('[data-annotation-type="arrow"] line')
+  const points = line && [[line.x1, line.y1], [line.x2, line.y2]].flatMap(([x, y]) => {
+    const p = new DOMPoint(x.baseVal.value, y.baseVal.value).matrixTransform(line.getScreenCTM())
+    return [(p.x - image.left) / image.width, (p.y - image.top) / image.height]
+  })
+  return {
+    points, scale: viewport.style.width, translation: viewport.style.transform,
+    selected: document.querySelector('.pb-selected-mark')?.closest('.pb-vehicle')?.dataset.test,
+    time: document.querySelector('[data-test="pb-time"]').textContent,
+  }
+}
+
+async function checkAnnotationCameraContinuity(page, failures, scenario, committed) {
+  const tap = async selector => {
+    if (!await tapElement(page, selector)) throw new Error(`unreachable camera/annotation control: ${selector}`)
+  }
+  const checkAnchors = (label, state) => {
+    check(failures, committed.points && state.points && committed.points.every((value, i) => Math.abs(value - state.points[i]) < 0.002),
+      `${label}: committed arrow moved relative to the basemap: ${JSON.stringify(state)}`)
+    check(failures, committed.selected && committed.selected === state.selected && state.time === committed.time,
+      `${label}: selected vehicle or paused clock changed: ${JSON.stringify(state)}`)
+  }
+  await waitForStableLayout(page)
+  const fit = await page.probe(annotationCameraState)
+  checkAnchors('exit marking', fit)
+  const gesture = await page.evaluate(`(() => {
+    const map = document.querySelector('[data-test="pb-map"]').getBoundingClientRect()
+    return { x: map.left + map.width / 2, y: map.top + map.height / 2 }
+  })()`)
+  await page.client.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...gesture, deltaX: 0, deltaY: -100, modifiers: 2 }, page.sessionId)
+  await page.waitForValue(`(${annotationCameraState.toString()})().scale`, value => parseFloat(value) > parseFloat(committed.scale), { label: 'wheel zoom' })
+  const zoomed = await page.probe(annotationCameraState)
+  await dragPointer(page, gesture, { x: gesture.x + 22, y: gesture.y + 18 })
+  const panned = await page.probe(annotationCameraState)
+  check(failures, panned.translation !== zoomed.translation, 'map drag at user zoom must pan the map')
+  await tap('[data-test="pb-transport-toggle"]')
+  await page.waitFor(() => !document.querySelector('[data-test="pb-transport-controls"]').getClientRects().length, { label: 'toolbar collapsed' })
+  checkAnchors('toolbar collapsed', await page.probe(annotationCameraState))
+  await tap('[data-test="pb-transport-toggle"]')
+  for (const viewport of [{ width: 390, height: 844, touch: true }, scenario]) {
+    await page.emulate(viewport)
+    await waitForStableLayout(page)
+    const resized = await page.probe(annotationCameraState)
+    checkAnchors('viewport change', resized)
+    check(failures, resized.scale === panned.scale && resized.translation === panned.translation,
+      `viewport change discarded the manual camera: ${JSON.stringify({ panned, resized })}`)
+  }
+  await tap('[data-test="pb-secondary-entry"]')
+  await tap('[data-test="pb-panel-reset"]')
+  await tap('[data-testid="display-close"]')
+  await waitForStableLayout(page)
+  const reset = await page.probe(annotationCameraState)
+  check(failures, reset.scale === fit.scale && reset.translation === fit.translation,
+    `explicit reset did not restore the original fit: ${JSON.stringify({ fit, reset })}`)
+  checkAnchors('reset camera', reset)
+  await tap('[data-test="pb-annotation-entry"]')
+  await tap('[data-test="pb-annot-undo"]')
+  await page.waitFor(() => !document.querySelector('[data-annotation-type="arrow"]'), { label: 'undo removed committed arrow' })
+  check(failures, !await page.evaluate('document.querySelector(\'[data-test="pb-annot-redo"]\').disabled'), 'undone arrow can be redone')
+  await tap('[data-test="pb-annot-close"]')
+}

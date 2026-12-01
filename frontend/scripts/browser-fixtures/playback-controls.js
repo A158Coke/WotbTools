@@ -22,7 +22,9 @@ import BattlePlayback from '../../src/components/BattlePlayback.vue'
 import { makeBattlePlaybackDataset } from '../../src/test/playbackV2TestUtil.js'
 
 const params = new URLSearchParams(window.location.search)
-const dataset = makeBattlePlaybackDataset()
+const dataset = params.has('realBattle')
+  ? (await import('../../src/replay-local/__golden__/java-playback.json')).default['random-battle-example.wotbreplay'].battlePlaybackV2
+  : makeBattlePlaybackDataset()
 if (params.has('duration')) dataset.durationSec = Number(params.get('duration'))
 
 const players = Number(params.get('players') || 0)
@@ -78,7 +80,7 @@ if (hudStress) {
   }))
 }
 if (params.get('shell') === 'immersive') document.documentElement.dataset.shellChrome = 'immersive'
-const recorderTeam = Number(params.get('recorder') || 1)
+const recorderTeam = Number(params.get('recorder') || dataset.friendlyTeam)
 dataset.friendlyTeam = recorderTeam
 if (players > 0 && recorderTeam === 2) dataset.recorderAccountId = 2002
 dataset.vehicles = dataset.vehicles.map((vehicle) => ({ ...vehicle, friendly: vehicle.team === recorderTeam }))

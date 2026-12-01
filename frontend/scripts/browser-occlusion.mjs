@@ -72,7 +72,16 @@ const occlusionProbe = () => {
 
   const primaryEl = document.querySelector(input.primary)
   if (!primaryEl) return { failures: [`primary content not found: ${input.primary}`], items: [] }
-  const primary = box(primaryEl)
+  let primary = box(primaryEl)
+  if (input.projectedContent) {
+    const image = primaryEl.querySelector(input.projectedContent)
+    if (!image) return { failures: ['projected content missing'], items: [] }
+    const view = window.visualViewport
+    const left = view?.offsetLeft ?? 0, top = view?.offsetTop ?? 0
+    primary = intersect(intersect(primary, box(image)), {
+      left, top, right: left + (view?.width ?? innerWidth), bottom: top + (view?.height ?? innerHeight),
+    })
+  }
   const primaryArea = area(primary)
   if (primaryArea <= 0) return { failures: [`primary content has no area: ${input.primary}`], items: [] }
 
@@ -159,7 +168,7 @@ const occlusionProbe = () => {
   if (!input.overlayHud && totalPct > limits.maxPrimaryCoveragePct) {
     failures.push(`常驻控件共遮挡主内容 ${totalPct}%（上限 ${limits.maxPrimaryCoveragePct}%）：${items.map((i) => `${i.label} ${i.pct}%`).join(' + ')}`)
   }
-  return { primary, primaryArea: +primaryArea.toFixed(1), totalPct, items, gridSampled, failures }
+  return { primary, primaryArea: +primaryArea.toFixed(1), usableArea: +(primaryArea - coveredArea).toFixed(1), totalPct, items, gridSampled, failures }
 }
 
 const reachabilityProbe = () => {
@@ -298,8 +307,8 @@ const reachabilityProbe = () => {
  * @param overlayHud game-style overlay HUD（§5 例外）：不适用面积上限，仍判中心保护区
  * @param edgeDocked overlayHud 下享受中心侵入上限的贴边面。只有紧凑形态才该传，其余形态留空即严格判定
  */
-export async function measureOcclusion(page, { primary, persistent = [], ignore = [], overlayHud = false, edgeDocked = [] }) {
-  const input = { primary, persistent, ignore, overlayHud, edgeDocked, interactive: INTERACTIVE_SELECTOR, limits: OCCLUSION_LIMITS }
+export async function measureOcclusion(page, { primary, persistent = [], ignore = [], overlayHud = false, edgeDocked = [], projectedContent }) {
+  const input = { primary, persistent, ignore, overlayHud, edgeDocked, projectedContent, interactive: INTERACTIVE_SELECTOR, limits: OCCLUSION_LIMITS }
   await page.evaluate(`window.__occlusionInput = ${JSON.stringify(input)}`)
   return page.probe(occlusionProbe)
 }

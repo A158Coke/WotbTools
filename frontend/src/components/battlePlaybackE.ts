@@ -160,7 +160,6 @@ export function bpE(S: BpEParts, props: BpEProps): void {
     (props.playbackV2?.vehicles || []).filter(vehicle => healthDisplayAt(vehicle, S.currentTime.value)?.destroyed === true).map(vehicle => vehicle.accountId)))
 
   const rosterLanes = computed(() => S.showRosterPresentation.value && !S.isPhonePortrait.value && S.rosterLanesOpen.value)
-  const rosterEntryVisible = computed(() => S.showRosterPresentation.value && !S.isPhonePortrait.value)
   const hudClockVisible = computed(() => !S.uiHidden.value && S.uiPrefs.showTopbar === true)
   const inlineStack = computed(() => S.isPhonePortrait.value)
   const detailsFloating = computed(() => !S.isPhonePortrait.value)
@@ -345,7 +344,6 @@ export function bpE(S: BpEParts, props: BpEProps): void {
     rosterTeams,
     destroyedNow,
     rosterLanes,
-    rosterEntryVisible,
     hudClockVisible,
     inlineStack,
     detailsFloating,
