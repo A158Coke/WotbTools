@@ -22,11 +22,15 @@ vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
     }
   },
 }))
+const terrainLoad = vi.hoisted(() => vi.fn(async (_options: {
+  fetchFn(url: string): Promise<Response>; stale(): boolean
+}) => ({ field: new Float32Array(64).fill(2), meta: { size: 8, span: 600, terrainLayout: 2 },
+  metaStatus: 200, binStatus: 200 })))
 vi.mock('../groundPass.js', async (importOriginal) => {
   const actual = await importOriginal() as Record<string, unknown>
   return {
     ...actual,
-    loadTerrain: vi.fn(async () => ({ field: new Float32Array(64).fill(2), meta: { size: 8, span: 600, terrainLayout: 2 }, metaStatus: 200, binStatus: 200 })),
+    loadTerrain: terrainLoad,
     buildGroundGeometry: vi.fn(() => new THREE.BufferGeometry()),
     makeGroundMaterial: vi.fn(() => new THREE.MeshBasicMaterial()),
     groundLayerKeys: vi.fn(() => []),
@@ -92,6 +96,7 @@ beforeEach(() => {
   urls.map = {}
   asmMock.impl = null
   gltfMock.mode = 'idle'
+  terrainLoad.mockClear()
   provider.fetch.mockReset()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -102,14 +107,13 @@ afterEach(() => {
 it('routes terrain fetches through the asset provider with the owning session cancellation signal', async () => {
   const controller = new AbortController()
   const { handle } = makeWorld({ assetSignal: () => controller.signal })
-  const { loadTerrain } = await import('../groundPass.js')
   await handle.loadMapImage()
-  const options = vi.mocked(loadTerrain).mock.lastCall?.[0]
-  expect(options).toBeDefined()
-  await options!.fetchFn('/map/plant/terrain.u16.bin')
+  expect(terrainLoad).toHaveBeenCalled()
+  const [options] = terrainLoad.mock.lastCall!
+  await options.fetchFn('/map/plant/terrain.u16.bin')
   expect(provider.fetch).toHaveBeenCalledWith('/map/plant/terrain.u16.bin', { signal: controller.signal })
   controller.abort()
-  expect(options!.stale()).toBe(true)
+  expect(options.stale()).toBe(true)
 })
 
 describe('mapWorld dispose（会话 teardown 资源卫生）', () => {
