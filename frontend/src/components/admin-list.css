@@ -218,3 +218,26 @@
   .admin-list-truncate { max-width: none; }
   .admin-list-pagination { justify-content: center; }
 }
+
+/* site feedback replies */
+.feedback-unread-chip {
+  display: inline-block;
+  min-width: var(--space-5);
+  margin-inline-start: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font: var(--type-caption);
+  font-weight: 600;
+  line-height: var(--space-5);
+  text-align: center;
+  vertical-align: middle;
+}
+.feedback-thread-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.feedback-thread-item { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-surface-1); }
+.feedback-thread-item.is-admin { border-inline-start: 3px solid var(--color-accent); }
+.feedback-thread-item.is-author { border-inline-start: 3px solid var(--color-border); }
+.feedback-thread-role { color: var(--color-text-secondary); font: var(--type-caption); }
+.feedback-thread-body { white-space: pre-wrap; }

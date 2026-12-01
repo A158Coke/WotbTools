@@ -3,7 +3,9 @@ import { showToast } from '../composables/useToast.js'
 import { inject, ref } from 'vue'
 import { ArrowRight, Check, Copy, Gamepad2, MessageCircle, MessageSquare, MessageSquareText } from 'lucide-vue-next'
 import { FEEDBACK_KEY } from '../shared/feedback.js'
+import { useAuth } from '../composables/useAuth.js'
 import AppButton from './AppButton.vue'
+import MySiteFeedback from './MySiteFeedback.vue'
 import ShowcaseHero from './ShowcaseHero.vue'
 import { copyText } from '../utils/clipboard.js'
 
@@ -14,6 +16,7 @@ const contacts = [
 ]
 const copiedKey = ref(null)
 const openFeedback = inject(FEEDBACK_KEY, null)
+const { authenticated } = useAuth()
 
 async function copyContact(contact) {
   const ok = await copyText(contact.value)
@@ -35,6 +38,8 @@ async function copyContact(contact) {
       <span class="contact-feedback-text"><strong>{{ $t('contact.fastestTitle') }}</strong><span>{{ $t('contact.fastestDesc') }}</span></span>
       <ArrowRight :size="20" aria-hidden="true" />
     </button>
+
+    <MySiteFeedback v-if="authenticated" page-view="contact" />
 
     <div class="contact-grid">
       <div v-for="c in contacts" :key="c.key" class="contact-card">

@@ -61,7 +61,8 @@ class NoCascadeGuardTest {
                             + "order by tc.constraint_name");
             assertEquals(List.of(
                             "battle_data_vehicle_battle_id_fkey:battle_data_vehicle.battle_id->battle_data_battle.id",
-                            "creator_category_link_creator_id_fkey:creator_category_link.creator_id->creator.id"),
+                            "creator_category_link_creator_id_fkey:creator_category_link.creator_id->creator.id",
+                            "site_feedback_reply_feedback_id_fkey:site_feedback_reply.feedback_id->site_feedback.id"),
                     cascades,
                     "出现新的级联删除关系时必须显式评审：IAM / HoF 路径禁止级联删除");
 

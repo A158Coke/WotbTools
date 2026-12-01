@@ -47,7 +47,7 @@ class BattleDataPersistenceTest {
                 .connectRetries(5).load();
         flyway.migrate();
         flyway.validate();
-        assertEquals("50", flyway.info().current().getVersion().toString());
+        assertEquals("52", flyway.info().current().getVersion().toString());
     }
 
     @BeforeEach void setup() {

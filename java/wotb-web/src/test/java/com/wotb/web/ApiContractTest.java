@@ -10,7 +10,13 @@ import com.wotb.web.aireviewfeedback.dto.FeedbackPage;
 import com.wotb.web.aireviewfeedback.dto.FeedbackReason;
 import com.wotb.web.aireviewfeedback.dto.FeedbackRecord;
 import com.wotb.web.aireviewfeedback.dto.FeedbackStatus;
+import com.wotb.web.sitefeedback.dto.MySiteFeedbackListItem;
+import com.wotb.web.sitefeedback.dto.MySiteFeedbackPage;
+import com.wotb.web.sitefeedback.dto.MySiteFeedbackThread;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackCreated;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackReply;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackReplyAuthorRole;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackUnreadCount;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackListItem;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackPage;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackReason;
@@ -120,12 +126,26 @@ class ApiContractTest {
         cases.add(new WireCase("AdminAiReviewFeedbackPage", new FeedbackPage(
                 List.of(new FeedbackListItem("123", reasons, "note", null, created, FeedbackStatus.PENDING)), 0, 25, 1, 1)));
         final var siteReasons = List.of(SiteFeedbackReason.BUG);
+        final var adminReply = new SiteFeedbackReply("501", SiteFeedbackReplyAuthorRole.ADMIN, null, "received",
+                Instant.parse("2026-10-02T12:00:00Z"));
         cases.add(new WireCase("CreateSiteFeedbackResponse", new SiteFeedbackCreated("123", created)));
-        cases.add(new WireCase("AdminSiteFeedbackDetail",
-                new SiteFeedbackRecord("123", siteReasons, "note", "hof", created, SiteFeedbackStatus.PENDING)));
+        cases.add(new WireCase("AdminSiteFeedbackDetail", new SiteFeedbackRecord("123", siteReasons, "note", "hof",
+                created, SiteFeedbackStatus.REPLIED, true, "fixture-login", null, 1, 1, List.of(adminReply))));
         cases.add(new WireCase("AdminSiteFeedbackPage", new SiteFeedbackPage(
-                List.of(new SiteFeedbackListItem("123", siteReasons, "note", "hof", created, SiteFeedbackStatus.PENDING)),
+                List.of(new SiteFeedbackListItem("123", siteReasons, "note", "hof", created, SiteFeedbackStatus.REPLIED,
+                        true, "fixture-login", null, 1, 1)),
                 0, 25, 1, 1)));
+        cases.add(new WireCase("MySiteFeedbackPage", new MySiteFeedbackPage(
+                List.of(new MySiteFeedbackListItem("123", siteReasons, "note", "hof", created,
+                        SiteFeedbackStatus.REPLIED, 1, 1)),
+                0, 25, 1, 1, true)));
+        cases.add(new WireCase("MySiteFeedbackThread", new MySiteFeedbackThread("123", siteReasons, "note", "hof",
+                created, SiteFeedbackStatus.REPLIED,
+                List.of(adminReply, new SiteFeedbackReply("502", SiteFeedbackReplyAuthorRole.AUTHOR,
+                        "fixture-display", "thanks", Instant.parse("2026-10-03T12:00:00Z"))),
+                0)));
+        cases.add(new WireCase("SiteFeedbackReply", adminReply));
+        cases.add(new WireCase("SiteFeedbackUnreadCount", new SiteFeedbackUnreadCount(2)));
         final Path fixture = Path.of("../../contracts/http/fixtures/business-boundaries.json");
         assertThat(objectMapper.readTree(objectMapper.writeValueAsString(cases)))
                 .isEqualTo(objectMapper.readTree(Files.readString(fixture)));
