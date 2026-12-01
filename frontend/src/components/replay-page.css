@@ -83,6 +83,9 @@
   --exp-t2-bg: #fce4ec;
   --exp-alive: #28a745;
   --exp-destroyed: #dc3545;
+  --exp-status-ok-bg: #d9e8e0;
+  --exp-status-ok-fg: #11703f;
+  --exp-hero-scrim: rgba(255, 255, 255, .86);
 }
 
 .replay-export-root.replay-export-dark {
@@ -96,6 +99,9 @@
   --exp-t2-bg: #5c2a3a;
   --exp-alive: #4caf50;
   --exp-destroyed: #ef5350;
+  --exp-status-ok-bg: #28382e;
+  --exp-status-ok-fg: #5cc280;
+  --exp-hero-scrim: rgba(30, 30, 30, .86);
 }
 
 .replay-export-root {
@@ -113,6 +119,7 @@
   z-index: auto !important;
 }
 .replay-export-root .league-overview {
+  --league-hero-scrim: var(--exp-hero-scrim) !important;
   border: 1px solid var(--exp-border);
   border-radius: 8px;
   padding: 12px 14px;
@@ -137,6 +144,10 @@
 .replay-export-root .mvp-badge {
   background: var(--exp-header-bg);
   color: var(--exp-text);
+}
+.replay-export-root .team-best-badge {
+  background: var(--exp-status-ok-bg) !important;
+  color: var(--exp-status-ok-fg) !important;
 }
 .replay-export-root .league-summary-title {
   color: var(--exp-text);
