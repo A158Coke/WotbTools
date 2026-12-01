@@ -2,6 +2,13 @@
 # Stage and Repair upload the already verified release-staging bytes.
 # The dedicated SSH key is limited to the host installer's --receive command.
 set -Eeuo pipefail
+observe_delta=false
+if [[ -n ${DELTA_DIAGNOSTICS:-} && ${DOWNLOAD_NAME:-} == *.vcdiff ]]; then
+  source scripts/android-release/delta-observe.sh
+  observe_delta=true
+  delta_diag record delta_aliyun started
+  trap 'delta_diag_exit delta_aliyun "$?"' EXIT
+fi
 umask 077
 : "${ALI_HOST:?}" "${ALI_USER:?}" "${ALI_KEY:?}" "${ALI_HOST_KEY:?}"
 [[ $ALI_HOST_KEY =~ ^ssh-ed25519\ [A-Za-z0-9+/]+=*$ ]]
@@ -14,7 +21,12 @@ file="release-staging/$name"
 size=$(stat -c %s "$file")
 [[ $size -gt 0 && ! -L $file && -f $file ]]
 tmp=$(mktemp -d "${RUNNER_TEMP:?}/aliyun-upload.XXXXXXXX")
-trap 'rm -rf -- "$tmp"' EXIT
+cleanup() {
+  local rc=$?
+  rm -rf -- "$tmp"
+  if [[ $observe_delta == true ]]; then delta_diag_exit delta_aliyun "$rc"; fi
+}
+trap cleanup EXIT
 printf '%s\n' "$ALI_KEY" > "$tmp/key"
 unset ALI_KEY
 printf 'android-download-origin %s\n' "$ALI_HOST_KEY" > "$tmp/known_hosts"

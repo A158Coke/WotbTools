@@ -17,7 +17,7 @@ import workflow_model
 work = tmp / "immutable-workflow"
 for directory in ("scripts/android-release", "contracts", "deploy/agent", "release-staging", "bin", "tx1", "tx2", "runner", "android/app/build/outputs/apk/release"):
     (work / directory).mkdir(parents=True, exist_ok=True)
-for name in ("android_contract.py", "delta_artifact.py", "staging-evidence.sh"):
+for name in ("android_contract.py", "apk_signer.py", "delta_artifact.py", "delta_diagnostics.py", "delta-observe.sh", "staging-evidence.sh"):
     shutil.copyfile(root / "scripts/android-release" / name, work / "scripts/android-release" / name)
 shutil.copyfile(tmp / "contract.json", work / "contracts/android-native-bridge.json")
 shutil.copyfile(tmp / "pin.json", work / "deploy/agent/source.json")
@@ -112,11 +112,24 @@ def run(text, success=True, env_extra=None, **overrides):
     result = subprocess.run([bash, "-c", text], cwd=work, env=env | (env_extra or {}) | overrides, text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert (result.returncode == 0) == success, (result.stdout or "") + (result.stderr or "")
     return result
+diagnostic_path = runner / "delta-stage.json"
+env["DELTA_DIAGNOSTICS"] = str(diagnostic_path)
+env["DELTA_PHASE"] = "stage"
+diag_cli = [sys.executable, str(root / "scripts/android-release/delta_diagnostics.py")]
+def start_attempt():
+    diagnostic_path.unlink(missing_ok=True)
+    subprocess.run(diag_cli + ["record", "stage", "started"], env=env, check=True)
+def diagnostic():
+    return json.loads(diagnostic_path.read_text())
+start_attempt()
 # A1: partial E[P], public E=404 and base fetch unavailable. Reuse E[P], no patch regeneration.
 (work / "tx1" / name).write_bytes(original)
 run(budget, env_extra=budget_env)
 run(delta, env_extra=delta_env, EXISTING_EVIDENCE="200")
 assert (runner / "delta-existing-staging.json").read_bytes() == original
+assert diagnostic()["effectivePatchBase"]["versionCode"] == 4000000
+assert diagnostic()["effectivePatchBase"]["baseSource"] == "immutable_patch_reuse"
+assert diagnostic()["result"]["reason"] == "existing_patch_reused"
 assert not ".staging.json" in (work / "curl.log").read_text()
 run(staging, env_extra=step_env(staging_step, {"steps.delta_budget.outputs.existingEvidence": "200"}))
 assert (work / "release-staging" / name).read_bytes() == original
@@ -128,6 +141,7 @@ assert (work / "tx1" / name).read_bytes() == original
 slow_clock = str(10000 + (210 - 28) * 60)
 result = run(budget, False, env_extra=budget_env, CLOCK_EPOCH=slow_clock)
 assert "Insufficient Stage time for the immutable staged patch" in result.stderr
+assert diagnostic()["result"]["reason"] == "time_budget_exhausted"
 assert (work / "tx1" / name).read_bytes() == original
 # A2: even semantically equal JSON with different bytes is a conflict.
 (work / "tx2" / name).write_text(json.dumps(evidence))
@@ -149,6 +163,22 @@ run(budget, False, env_extra=budget_env, UNREACHABLE_NODE="tx2")
     "apkUrl":"https://wotbtools.com/download/android/wotbtools-android-v4.0.0.apk"}))
 run(budget, env_extra=budget_env)
 run(delta, env_extra=delta_env, EXISTING_EVIDENCE="404")
+assert diagnostic()["result"]["reason"] == "base_staging_fetch_failed"
+manifest = {"latestVersionCode":4000000, "sha256":"b"*64,
+            "apkUrl":"https://wotbtools.com/download/android/wotbtools-android-v4.0.0.apk"}
+for update, expected in [({"latestVersionCode":3999999},"base_too_old"),
+                         ({"latestVersionCode":4000001},"base_not_older"),
+                         ({"latestVersionCode":4000002},"base_not_older"),
+                         ({"sha256":"invalid"},"base_manifest_invalid")]:
+    start_attempt()
+    (runner / "prod-version.json").write_text(json.dumps(manifest | update))
+    run(delta, env_extra=delta_env, EXISTING_EVIDENCE="404")
+    assert diagnostic()["result"]["reason"] == expected
+    assert diagnostic()["effectivePatchBase"] is None and diagnostic()["candidate"] is None
+start_attempt()
+run(delta, env_extra=delta_env, EXISTING_EVIDENCE="404", BASE_STATUS="404")
+assert diagnostic()["result"]["reason"] == "no_base"
+(runner / "prod-version.json").write_text(json.dumps(manifest))
 # Exactly one unit fits above the checkout + finish + runner reserves.
 (work / "output").write_text("")
 run(budget, env_extra=budget_env, CLOCK_EPOCH=str(10000 + (210 - 39) * 60))

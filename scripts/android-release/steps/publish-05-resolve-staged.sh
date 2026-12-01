@@ -2,6 +2,8 @@
 # Extracted from .github/workflows/android-release.yml (publish step 5: Resolve the staged release identity from the immutable tag (no rebuild)).
 # Behavior is preserved; edit this script, not the workflow YAML.
 set -euo pipefail
+source scripts/android-release/delta-observe.sh
+delta_diag_step publish_resolve staged_identity_failed
 . scripts/android-release/check-release-guards.sh
 
 APK_NAME="$STEP_STAGEDREF_APKNAME"
@@ -78,3 +80,8 @@ ASSET_ORIGIN="$(python3 scripts/android-release/android_contract.py asset-origin
   --native-source "$RUNNER_TEMP/android/app/src/main/java/com/wotbtools/app/AgentAssetProxy.kt")"
 echo "assetOrigin=$ASSET_ORIGIN" >> "$GITHUB_OUTPUT"
 echo "apkSha=$ACTUAL_APK_SHA" >> "$GITHUB_OUTPUT"
+delta_diag identity --source "$TAG_TARGET" --tag "$TAG" \
+  --target-code "$STAGED_VERSION_CODE" --target-sha "$ACTUAL_APK_SHA" --target-bytes "$(stat -c %s "$RUNNER_TEMP/staged.apk")"
+if [[ -n $PATCH_URL ]]; then
+  delta_diag base immutable_patch_reuse "$STAGING"
+fi

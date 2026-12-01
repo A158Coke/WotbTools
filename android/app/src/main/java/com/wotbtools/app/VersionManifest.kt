@@ -20,6 +20,9 @@ data class VersionManifest(
     val releaseNotes: String?,
     val patches: List<Patch> = emptyList(),
     val apkSizeBytes: Long? = null,
+    internal val patchDiagnostics: PatchParseDiagnostics = if (patches.isEmpty())
+        PatchParseDiagnostics("absent", DeltaReason.legacy_manifest_no_patches.name, null, 0)
+    else PatchParseDiagnostics("usable", "usable", patches.size, patches.size),
 ) {
     /** 只描述一个已签名基础 APK 到当前完整包的直接增量。 */
     data class Patch(
@@ -29,6 +32,13 @@ data class VersionManifest(
         val url: String,
         val sha256: String,
         val size: Long,
+    )
+
+    data class PatchParseDiagnostics(
+        val state: String,
+        val reason: String,
+        val advertisedCount: Int?,
+        val usableCount: Int,
     )
 
     companion object {
@@ -58,6 +68,7 @@ data class VersionManifest(
                 throw IllegalArgumentException("invalid version manifest")
             }
             val apkSize = positiveSize(o.opt("apkSizeBytes"))
+            val (patches, diagnostics) = parsePatches(o, latestCode, apkSize)
             return VersionManifest(
                 schemaVersion = SUPPORTED_SCHEMA,
                 latestVersionCode = latestCode,
@@ -68,7 +79,8 @@ data class VersionManifest(
                 sha256 = sha256,
                 publishedAt = optionalText(o, "publishedAt"),
                 releaseNotes = optionalText(o, "releaseNotes"),
-                patches = if (apkSize == null) emptyList() else patches(o, latestCode),
+                patches = patches,
+                patchDiagnostics = diagnostics,
                 apkSizeBytes = apkSize,
             )
         }
@@ -94,33 +106,40 @@ data class VersionManifest(
         }?.takeIf { it in 1..MAX_SAFE_SIZE }
 
         /** 增量是可选优化；元数据非法或基础版本有歧义时只禁用增量，保留完整包。 */
-        private fun patches(json: JSONObject, latestCode: Int): List<Patch> {
-            if (!json.has("patches")) return emptyList()
-            val array = json.opt("patches") as? org.json.JSONArray ?: return emptyList()
-            if (array.length() > MAX_PATCHES) return emptyList()
-            return try {
-                val result = ArrayList<Patch>(array.length())
-                val seen = HashSet<Int>()
-                for (i in 0 until array.length()) {
-                    val entry = array.opt(i) as? JSONObject ?: return emptyList()
-                    val code = integer(entry, "fromVersionCode")
-                    val fromSha = text(entry, "fromSha256")
-                    val algorithm = text(entry, "algorithm")
-                    val url = text(entry, "url")
-                    val patchSha = text(entry, "sha256")
-                    val size = positiveSize(entry.opt("size")) ?: return emptyList()
-                    val uri = java.net.URI(url)
-                    if (code < 0 || code >= latestCode || !seen.add(code) ||
-                        !SHA256.matcher(fromSha).matches() || !SHA256.matcher(patchSha).matches() ||
-                        algorithm != SUPPORTED_PATCH_ALGORITHM || uri.scheme != "https" ||
-                        uri.host.isNullOrBlank() || uri.userInfo != null
-                    ) return emptyList()
-                    result.add(Patch(code, fromSha, algorithm, url, patchSha, size))
+        private fun parsePatches(json: JSONObject, latestCode: Int, targetSize: Long?):
+            Pair<List<Patch>, PatchParseDiagnostics> {
+            val array = json.opt("patches") as? org.json.JSONArray
+            val count = array?.length()
+            fun disabled(reason: String, state: String = "rejected"): Pair<List<Patch>, PatchParseDiagnostics> =
+                emptyList<Patch>() to PatchParseDiagnostics(state, reason, count, 0)
+            if (!json.has("patches")) return disabled(DeltaReason.legacy_manifest_no_patches.name, "absent")
+            if (array == null) return disabled(DeltaReason.invalid_patch_list.name)
+            if (array.length() == 0) return disabled(DeltaReason.manifest_full_only.name, "empty")
+            if (array.length() > MAX_PATCHES) return disabled(DeltaReason.too_many_patches.name)
+            if (targetSize == null) return disabled(if (json.has("apkSizeBytes")) DeltaReason.invalid_target_size.name else DeltaReason.missing_target_size.name)
+            val result = ArrayList<Patch>(array.length())
+            val seen = HashSet<Int>()
+            for (i in 0 until array.length()) {
+                val entry = array.opt(i) as? JSONObject ?: return disabled(DeltaReason.invalid_patch_entry.name)
+                val code = try { integer(entry, "fromVersionCode") } catch (_: IllegalArgumentException) {
+                    return disabled(DeltaReason.invalid_base_code.name)
                 }
-                result
-            } catch (_: Exception) {
-                emptyList()
+                if (code < 0 || code >= latestCode) return disabled(DeltaReason.invalid_base_code.name)
+                if (!seen.add(code)) return disabled(DeltaReason.duplicate_base.name)
+                val fromSha = entry.opt("fromSha256") as? String
+                val patchSha = entry.opt("sha256") as? String
+                if (fromSha == null || patchSha == null || !SHA256.matcher(fromSha).matches() ||
+                    !SHA256.matcher(patchSha).matches()) return disabled(DeltaReason.invalid_patch_sha.name)
+                val algorithm = entry.opt("algorithm") as? String
+                if (algorithm != SUPPORTED_PATCH_ALGORITHM) return disabled(DeltaReason.unsupported_algorithm.name)
+                val url = entry.opt("url") as? String ?: return disabled(DeltaReason.invalid_patch_url.name)
+                val uri = try { java.net.URI(url) } catch (_: java.net.URISyntaxException) { return disabled(DeltaReason.invalid_patch_url.name) }
+                if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null)
+                    return disabled(DeltaReason.invalid_patch_url.name)
+                val size = positiveSize(entry.opt("size")) ?: return disabled(DeltaReason.invalid_patch_size.name)
+                result.add(Patch(code, fromSha, algorithm, url, patchSha, size))
             }
+            return result to PatchParseDiagnostics("usable", "usable", count, result.size)
         }
     }
 }

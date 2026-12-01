@@ -194,13 +194,8 @@ internal class UpdateCoordinator internal constructor(
     }
 
     private fun taskSnapshot(task: ApkUpdater.Task, state: String, bytes: Long? = null,
-                             total: Long? = null, reason: String? = null): UpdateDownloadSnapshot {
-        val unsupported = status.manifest?.let { task.versionCode < it.minSupportedVersionCode } == true
-        val displayedState = if (task.packageType == "delta" && state == "downloading") "downloadingDelta" else state
-        return UpdateDownloadSnapshot(task.token, task.versionName, task.versionCode, displayedState, bytes, total,
-            if (bytes != null && total != null && total > 0) ((bytes.toDouble() / total * 100).toInt().coerceIn(0, 100)) else null,
-            if (unsupported) "unsupportedArtifact" else reason, task.packageType)
-    }
+                             total: Long? = null, reason: String? = null): UpdateDownloadSnapshot =
+        task.snapshot(state, bytes, total, reason, status.manifest?.minSupportedVersionCode)
 
     private fun publishDownload(next: UpdateDownloadSnapshot) {
         if (status.download != next) publish(status.copy(download = next))
@@ -221,9 +216,11 @@ internal class UpdateCoordinator internal constructor(
                 try {
                     task = updater.loadTask()
                     if (task != null) {
-                        if (status.download.taskToken != task.token) Log.i(TAG, "update_download_restored code=${task.versionCode}")
+                        if (status.download.taskToken != task.token)
+                            UpdateDiagnostics.record("restored", task, task.selectionReason ?: "legacy_unknown")
                         if (task.versionCode <= currentVersionCode) {
                             updater.cleanup(task)
+                            UpdateDiagnostics.record("installed_observed", task, observedCode = currentVersionCode)
                             installed = true
                         } else {
                             task = updater.recoverFallback(task)
@@ -243,6 +240,7 @@ internal class UpdateCoordinator internal constructor(
                                 }
                                 verifiedToken = task.token
                                 Log.i(TAG, "update_verify_success")
+                                UpdateDiagnostics.record("ready", task, downloaded = report.payloadBytes)
                             }
                         }
                     }
@@ -251,18 +249,18 @@ internal class UpdateCoordinator internal constructor(
                     val failedTask = task
                     if (failedTask?.packageType == "delta" && failure in setOf("patchDownloadFailed", "patchHashMismatch",
                             "baseHashMismatch", "patchApplyFailed", "targetHashMismatch", "hashMismatch", "insufficientStorage", "storageUnavailable", "fileIo", "artifactMissing")) {
-                        val fallbackReason = failure
+                        val fallbackReason = requireNotNull(failure)
                         stateExecutor.execute { publishDownload(taskSnapshot(failedTask, "fallbackFull")) }
-                        Log.i(TAG, "delta_fallback_full reason=$fallbackReason")
+                        UpdateDiagnostics.terminal(failedTask, fallbackReason, report)
                         try {
-                            task = updater.fallbackToFull(failedTask)
+                            task = updater.fallbackToFull(failedTask, fallbackReason)
                             report = updater.query(task)
                             verifiedToken = null
                             failure = null
                         } catch (fallbackError: Exception) { failure = reason(fallbackError) }
                     } else if (failure == "hashMismatch") {
                         Log.i(TAG, "update_verify_failed reason=hashMismatch")
-                        task?.let { try { updater.cleanup(it) } catch (_: Exception) { } }
+                        task?.let { try { updater.discardCorruptFull(it) } catch (_: Exception) { } }
                         verifiedToken = null
                     }
                 }
@@ -420,11 +418,12 @@ internal class UpdateCoordinator internal constructor(
                     if (failedTask?.packageType == "delta") {
                         stateExecutor.execute { publishDownload(taskSnapshot(failedTask, "fallbackFull")) }
                         try {
-                            fallback = updater.fallbackToFull(failedTask)
+                            UpdateDiagnostics.terminal(failedTask, "hashMismatch", null)
+                            fallback = updater.fallbackToFull(failedTask, "hashMismatch")
                             failure = null
                         } catch (error: Exception) { failure = reason(error) }
                     } else {
-                        failedTask?.let { try { updater.cleanup(it) } catch (_: Exception) { } }
+                        failedTask?.let { try { updater.discardCorruptFull(it) } catch (_: Exception) { } }
                     }
                     verifiedToken = null
                 }
