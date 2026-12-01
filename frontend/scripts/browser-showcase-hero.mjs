@@ -300,7 +300,10 @@ try {
     try {
       const probe = heroProbe
       const desktop = await page.probe(probe)
-      assert.ok(!desktop.compact, `desktop full hero on ${view} must not be compact`)
+      // 桌面固定外壳下，带 page-fill 的榜单页（HoF / 积分榜）使用紧凑主视觉，
+      // league-broadcasts 仍保持完整主视觉。
+      const compact = view !== 'league-broadcasts'
+      assert.equal(desktop.compact, compact, `desktop hero on ${view} must ${compact ? '' : 'not '}be compact`)
       assert.ok(desktop.height === 480, `desktop full hero on ${view} must use the shared section height at 1440: ${desktop.height}`)
       assert.ok(desktop.titleBottom <= desktop.heroBottom, `desktop ${view} title must stay inside the banner`)
       const text = await page.probe(fullTextProbe)
@@ -394,7 +397,7 @@ try {
         await page.evaluate('document.fonts.ready')
         await page.animationsSettled()
         for (const selector of ['.showcase-hero-title', '.showcase-hero-kicker']) {
-          const sample = await page.callWith(sel => {
+          const sample = await page.callWith(({ sel, siblings }) => {
             const node = document.querySelector(sel)
             const style = getComputedStyle(node)
             const range = document.createRange()
@@ -402,12 +405,22 @@ try {
             const rect = range.getBoundingClientRect()
             const color = style.color.match(/[\d.]+/g).map(Number)
             const large = parseFloat(style.fontSize) >= 24 || (Number(style.fontWeight) >= 700 && parseFloat(style.fontSize) >= 18.667)
-            node.style.visibility = 'hidden'
+            // 只隐藏被采样的文字本身：相邻文字（如标题上方金色 kicker）会压进
+            // 标题的 range 矩形，若不隐藏会把文字像素当成背景。
+            for (const other of siblings) {
+              const el = document.querySelector(other)
+              if (el) el.style.visibility = 'hidden'
+            }
             return { color, threshold: large ? 3 : 4.5, clip: { x: rect.x + scrollX, y: rect.y + scrollY, width: rect.width, height: rect.height, scale: 1 } }
-          }, selector)
+          }, { sel: selector, siblings: ['.showcase-hero-title', '.showcase-hero-kicker'] })
           await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
           const { data } = await page.client.send('Page.captureScreenshot', { format: 'png', clip: sample.clip }, page.sessionId)
-          await page.callWith(sel => { document.querySelector(sel).style.visibility = '' }, selector)
+          await page.callWith(siblings => {
+            for (const other of siblings) {
+              const el = document.querySelector(other)
+              if (el) el.style.visibility = ''
+            }
+          }, ['.showcase-hero-title', '.showcase-hero-kicker'])
           const { default: sharp } = await import('sharp')
           const { data: pixels, info } = await sharp(Buffer.from(data, 'base64')).raw().toBuffer({ resolveWithObject: true })
           const textLum = relativeLuminance(sample.color)

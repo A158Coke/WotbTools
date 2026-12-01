@@ -81,7 +81,7 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
 .showcase-hero-stats :deep(strong) { display: block; color: var(--theme-hero-stat-color, var(--color-accent-text)); font: var(--type-display); font-variant-numeric: tabular-nums; }
 .showcase-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: var(--space-3); }
 
-.showcase-hero-host.is-compact-host { display: grid; gap: var(--space-2); margin-block-end: var(--space-4); }
+.showcase-hero-host.is-compact-host { display: grid; align-items: start; gap: var(--space-2); margin-block-end: var(--space-4); }
 .showcase-hero-host.is-compact-host .showcase-hero { margin-block-end: 0; }
 .showcase-hero-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .showcase-hero.is-compact .showcase-hero-title { font: var(--type-h2); }
