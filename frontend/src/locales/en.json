@@ -1826,7 +1826,7 @@
     "q_mid": "Mid",
     "q_high": "High",
     "q_ultra": "Ultra",
-    "q_title": "Quality: pick it before loading, or change it anytime in Graphics & performance (reloads the replay from the start); URL ?q=low|mid|high|ultra also works",
+    "q_title": "Choose the quality before loading, or change it during playback in Graphics & performance. Changing quality keeps your place in the replay. You can also set it in the URL with ?q=low|mid|high|ultra.",
     "q_desc": "Low = minimap ground (box models) · Mid = baked overhead view (buildings & trees) + real models + AA · High = layered ground + buildings · Ultra = max fill rate (DPR 2, 512 terrain)",
     "settings_title": "Graphics & performance",
     "settings_sound": "Gunfire sound",
