@@ -244,14 +244,18 @@ describe('真实客户端 XI 节点选择', () => {
     expect(projected.modules).not.toBe(modules)
   })
 
-  it.each(TANKS)('$modules.name 显式 stock 仍保留但不应用', ({ modules, detail }) => {
+  it.each(TANKS)('$modules.name 初始配置只预览显式选项', ({ modules, detail }) => {
     const selection = resolveUpgradeSelection(modules, 'stock')
     expect(selection.available).toBe(true)
     expect(selection.supported).toBe(true)
     expect(selection.mode).toBe('stock')
     expect(selection.attributes).toEqual({})
-    expect(selection.abilities).toEqual(modules.upgradeProgression.alternativeGroups.map(g => g.choices[0]))
-    const projected = projectTankUpgrades(detail, modules, 'stock')
+    expect(selection.abilities).toEqual([])
+    expect(selection.choices).toEqual({})
+    const preview = modules.upgradeProgression.alternativeGroups.map(group => group.choices[1]!)
+    const projected = projectTankUpgrades(detail, modules, 'stock', preview)
+    expect(projected.selection.abilities).toEqual(preview)
+    expect(projected.selection.attributes).toEqual({})
     expect(projected.detail).toBe(detail)
     expect(projected.modules).toBe(modules)
   })
