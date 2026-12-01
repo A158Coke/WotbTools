@@ -11,7 +11,7 @@ const unreadCount = ref(0)
 let subscribers = 0
 let timer: ReturnType<typeof setInterval> | null = null
 let stopAuthWatch: (() => void) | null = null
-type PollSlot = { identity: string | null }
+type PollSlot = { identity: string | null; startedAt: number }
 let inFlight: PollSlot | null = null
 let rerunPending = false
 let generation = 0
@@ -29,10 +29,14 @@ async function poll(): Promise<void> {
     return
   }
   const identity = tokenParsed.value?.sub ?? 'authenticated'
-  // 同一身份已有请求在飞：合并为一次收尾补拉。
-  // 身份已变化时允许并发——旧身份的请求可能永远不返回，不能把新身份一起卡住。
-  if (inFlight !== null && inFlight.identity === identity) { rerunPending = true; return }
-  const slot: PollSlot = { identity }
+  // 同一身份已有请求在飞：合并为一次收尾补拉；超过一轮仍挂起则放弃旧槽并重发
+  if (inFlight !== null && inFlight.identity === identity) {
+    if (Date.now() - inFlight.startedAt < POLL_MS) { rerunPending = true; return }
+    // 后端连接挂起且连接态仍 ONLINE：旧请求可能永不收尾，不能让角标永久卡住
+    inFlight = null
+    rerunPending = false
+  }
+  const slot: PollSlot = { identity, startedAt: Date.now() }
   inFlight = slot
   try {
     const count = await getMyUnreadCount()

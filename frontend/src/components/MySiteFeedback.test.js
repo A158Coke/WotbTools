@@ -738,3 +738,20 @@ it('列表与线程同时被打断：恢复时两个分支都补做', async () =
   expect(api.listMyFeedback).toHaveBeenCalledTimes(3)
   expect(api.markMyFeedbackRead).toHaveBeenCalledTimes(2)
 })
+
+it('发送成功且刷新完成后，断线恢复不重复重读线程', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-row-7"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="my-thread-reply-input"]').setValue('done')
+  await wrapper.get('[data-testid="my-thread-send"]').trigger('click')
+  await flushPromises()
+  const threadCalls = api.getMyFeedbackThread.mock.calls.length
+  gate.available.value = false
+  await flushPromises()
+  gate.available.value = true
+  await flushPromises()
+  // 刷新已用自己的 token 结算，断线不应登记幽灵线程恢复
+  expect(api.getMyFeedbackThread.mock.calls.length).toBe(threadCalls)
+})

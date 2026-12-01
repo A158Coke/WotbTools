@@ -218,4 +218,20 @@ describe('useSiteFeedbackUnread', () => {
     expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
     expect(unreadCount.value).toBe(6)
   })
+
+  it('连接仍在线但轮询请求挂起超过一轮：下一轮放弃旧槽并重发', async () => {
+  const pending: { resolve?: (value: number) => void } = {}
+  api.getMyUnreadCount
+    .mockImplementationOnce(() => new Promise<number>(resolve => { pending.resolve = resolve }))
+    .mockResolvedValueOnce(9)
+  const { start, unreadCount } = useSiteFeedbackUnread()
+  start()
+  await flushMicrotasks()
+  expect(api.getMyUnreadCount).toHaveBeenCalledTimes(1)
+  // 后端连接挂起、连接态仍 ONLINE：下一轮不能只设置 rerunPending
+  await vi.advanceTimersByTimeAsync(60_000)
+  await flushMicrotasks()
+  expect(api.getMyUnreadCount).toHaveBeenCalledTimes(2)
+  expect(unreadCount.value).toBe(9)
+})
 })

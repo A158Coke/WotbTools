@@ -317,7 +317,7 @@ async function sendReply(): Promise<void> {
     } catch {
       /* 刷新失败保留原列表行；发送本身已成功 */
     } finally {
-      threadScope.settle('thread', token)
+      threadScope.settle('thread', refreshToken)
     }
   } catch (cause) {
     if (ownsComposer(token, id, dialogToken)) {

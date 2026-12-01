@@ -10,6 +10,7 @@ import { Feature } from '../app/featureCapabilities.js'
 import { useAuthIdentity } from '../composables/useAuth.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { apiErrorLabel } from '../utils/display.js'
+import { normalizeApiError } from '../utils/http.js'
 import { createRevisionGuard } from '../shared/revisionGuard.js'
 import { createRequestScope } from '../shared/requestScope.js'
 import { authorLabelOf, fmtTime, isDefiniteStatusRejection, lastAuthorReplyIdOf, previewText, reasonLabels, statusOptions } from './adminSiteFeedbackLogic.js'
@@ -178,8 +179,7 @@ async function reconcileStatus(item: FeedbackItem, drawerToken: number, key: str
   try {
     const result = await getSiteFeedback(item.id)
     if (!mutationScope.isCurrent(key, token)) return
-    // 歧义回读只认领行修订（详情修订归详情加载所有）：所有会落地详情的写入/回读都会先认领行修订，
-    // 因此行守卫足以判定「期间是否有更新的写入或回读落地」，且不会作废在途首次详情。
+    // 歧义回读只认领行修订：所有会落地详情的写入/回读都会先认领行修订，足以判定新旧。
     if (!rowRevisions.holds(item.id, rowToken)) return
     applyStatus(item.id, result.status, { claim: false })
   } catch {
@@ -234,10 +234,11 @@ async function loadDetail(id: FeedbackItem['id'], options: { silent?: boolean } 
     if (selected.value?.id === result.id) detail.value = result
     return result
   } catch (cause) {
-    if (!options.silent && detailScope.isCurrent('load', token)
-        && selected.value?.id === id && detailRevisions.holds(id, detailToken)) {
-      error.value = apiErrorLabel(t, te, cause)
-    }
+    const owned = detailScope.isCurrent('load', token)
+      && selected.value?.id === id && detailRevisions.holds(id, detailToken)
+    // DELETE 已提交但响应丢失：关闭抽屉并刷新列表，不能留下永久 404 抽屉
+    if (normalizeApiError(cause).status === 404 && owned) { closeDetail(); void load() }
+    else if (owned && !options.silent) error.value = apiErrorLabel(t, te, cause)
     return null
   } finally {
     if (pendingDetailId.value === id && detailRevisions.holds(id, detailToken)) pendingDetailId.value = null
@@ -263,8 +264,7 @@ async function markRowRead(authoritative: FeedbackDetail): Promise<void> {
     await markAdminFeedbackRead(authoritative.id, lastReplyId)
     // 换账号：旧账号的已读续体不得回填新账号视图
     if (identityToken !== identityEpoch) return
-    // 读位置只推进到 lastReplyId，POST 期间新到的回复仍未读；同抽屉且代次有效才前台刷新，
-    // 已关闭/切走/重开/过期只后台回填行，不能抢占其他入口的前台加载代次。
+    // 读位置只推进到 lastReplyId；同抽屉且代次有效才前台刷新，否则只后台回填行。
     if (!unmounted && selected.value?.id === authoritative.id && drawerToken === drawerGeneration
         && detailScope.isCurrent('read', token)) {
       await loadDetail(authoritative.id, { silent: true })

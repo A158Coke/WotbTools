@@ -1244,3 +1244,30 @@ it('管理员发送成功后的详情刷新被断网打断：恢复后重读', a
   await flushPromises()
   expect(wrapper.get('[data-testid="feedback-thread"]').text()).toContain('accepted')
 })
+
+it('删除已提交但响应丢失：恢复后列表移除并关闭抽屉', async () => {
+  let resolveDelete
+  api.deleteSiteFeedback.mockImplementationOnce(() => new Promise(resolve => { resolveDelete = resolve }))
+  api.listSiteFeedback
+    .mockResolvedValue({ items: [], page: 0, size: 25, totalItems: 0, totalPages: 0 })
+    .mockResolvedValueOnce({ items: [row], page: 0, size: 25, totalItems: 1, totalPages: 1 })
+  api.getSiteFeedback
+    .mockResolvedValueOnce(row)
+    .mockRejectedValueOnce({ status: 404, errorCode: 'RESOURCE_NOT_FOUND' })
+  const wrapper = mountPage()
+  await flushPromises()
+  await wrapper.get('[data-testid="feedback-row-open"]').trigger('click')
+  await flushPromises()
+  await wrapper.get('[data-testid="admin-danger-start"]').trigger('click')
+  await wrapper.get('[data-testid="admin-danger-confirm"]').trigger('click')
+  await flushPromises()
+  // DELETE 已提交但响应永不返回，期间断网
+  gate.status.value = { available: false, pending: false }
+  await flushPromises()
+  gate.status.value = { available: true, pending: false }
+  await flushPromises()
+  // 恢复列表已无该行，详情权威 404：抽屉必须关闭，不能留下永久错误态
+  expect(wrapper.find('[data-testid="admin-detail-drawer"]').exists()).toBe(false)
+  resolveDelete(undefined)
+  await flushPromises()
+})
