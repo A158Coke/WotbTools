@@ -219,6 +219,9 @@
   .admin-list-pagination { justify-content: center; }
 }
 
+/* 数据区降级为主区滚动时保留相同的固定区预算。 */
+.admin-page[data-scroll-mode]:not([data-scroll-mode='document']) { padding-bottom: var(--space-4); }
+.admin-page.page-fill .admin-list-table th { position: sticky; top: 0; }
 /* site feedback replies */
 .feedback-unread-chip {
   display: inline-block;

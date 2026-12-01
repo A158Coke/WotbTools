@@ -25,7 +25,7 @@ const layer = ref(0)
 let opener = null
 function restoreOpener(panel = content.value?.$el) {
   const activeModal = document.activeElement?.closest('[role="dialog"][aria-modal="true"]')
-  if (opener?.isConnected && typeof opener.focus === 'function' && (!activeModal || activeModal === panel)) opener.focus()
+  if (opener?.isConnected && typeof opener.focus === 'function' && (!activeModal || activeModal === panel)) opener.focus({ preventScroll: true })
   opener = null
 }
 

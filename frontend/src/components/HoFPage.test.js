@@ -213,15 +213,15 @@ describe('HoFPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     const board = wrapper.find('[data-hof-pane="single"] [data-hof-board]')
-    const scrollIntoView = vi.fn()
-    board.element.scrollIntoView = scrollIntoView
+    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
     board.element.getBoundingClientRect = () => ({ top: -200, bottom: 300, left: 0, right: 0, width: 0, height: 500 })
 
     let resolveNext
     lbApi.hofList.mockReturnValueOnce(new Promise(resolve => { resolveNext = resolve }))
     await wrapper.find('[data-testid="hof-pager"] > button:last-child').trigger('click')
     await flushPromises()
-    expect(scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'start' }))
+    expect(scrollBy).toHaveBeenCalledWith(expect.objectContaining({ top: -200 }))
+    scrollBy.mockRestore()
     expect(wrapper.find('[data-hof-pane="single"] .tablewrap').classes()).toContain('is-stale')
     expect(wrapper.findAll('[data-hof-pane="single"] tbody tr')).toHaveLength(1)
     resolveNext({ items: [makeRow({ id: 3 })], page: 2, size: 50, totalItems: 60, totalPages: 2 })

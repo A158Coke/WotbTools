@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { usePageScrollScope } from '../composables/usePageScrollScope.js'
 import { useI18n } from 'vue-i18n'
 import { createReusableTemplate } from '@vueuse/core'
 import { confirm } from '../composables/useConfirm.js'
-import { useBreakpoint } from '../composables/useBreakpoint.js'
 import { apiErrorLabel } from '../utils/display.js'
 import { HUNDRED_VEHICLES } from '../utils/hundredVehicles.js'
 import * as api from '../api/hall-of-fame.js'
 import type { components } from '../api/generated/http-contract.js'
-import { findVehicleStatus, fmtDate, formatHofNumber, formatHofWinRate, pageTotalItems, rankClass, scrollBoardIntoView, tierXPickerOption, uniqueValues, useHofAccess, useHofEpoch, vehicleChips, vehicleValueLabel as valueLabel, type HofQuery } from './hofBoardShared.js'
+import { findVehicleStatus, fmtDate, formatHofNumber, formatHofWinRate, pageTotalItems, rankClass, scrollBoardIntoView, tierXPickerOption, uniqueValues, useHofAccess, useHofBoardLayout, useHofEpoch, vehicleChips, vehicleValueLabel as valueLabel, type HofQuery } from './hofBoardShared.js'
 import FilterChips from './FilterChips.vue'
 import AppSheet from './AppSheet.vue'
 import AppButton from './AppButton.vue'
@@ -20,11 +20,12 @@ import VehiclePicker from './VehiclePicker.vue'
 type LeaderboardItem = components['schemas']['Mark3LeaderboardItem']
 type SubmissionSummary = components['schemas']['Mark3SubmissionSummary']
 
-defineProps<{ active?: boolean, filterOpen?: boolean, sheetTarget?: HTMLElement | null }>()
+const props = defineProps<{ active?: boolean, filterOpen?: boolean, sheetTarget?: HTMLElement | null }>()
+const pageScroll = usePageScrollScope('hof:mark3', { active: () => !!props.active })
 const emit = defineEmits<{ 'query-change': [], 'toggle-filters': [], 'close-filters': [] }>()
 
 const { locale, t, te } = useI18n()
-const { isCompact } = useBreakpoint()
+const { fill, isCompact, useFilterSheet } = useHofBoardLayout()
 const { hofAvailability, isAuthenticated, requireHofOnline } = useHofAccess()
 const [DefineFilters, ReuseFilters] = createReusableTemplate()
 const pane = ref<HTMLElement | null>(null)
@@ -80,10 +81,12 @@ async function loadList() {
       vehicleType: vehicleType.value,
       vehicleId: vehicleId.value,
     }
+    const scrollRequest = pageScroll.request(params)
     const res = await api.hofMark3List(params)
     if (epoch !== currentEpoch()) return
     if (generation !== loadGeneration) return
     rows.value = res.items || []
+    scrollRequest.commit()
     totalPages.value = res.totalPages || 0
     totalItems.value = pageTotalItems(res)
   } catch (e) {
@@ -196,7 +199,7 @@ defineExpose({
 
 <template>
   <div ref="pane" class="h100-pane mark3-pane" data-hof-pane="mark3">
-    <ShowcaseHero v-if="active" section="mark3" :kicker="$t('hof.btn')" :title="$t('mark3.tab')" :description="$t('mark3.subtitle')">
+    <ShowcaseHero v-if="active" :compact="fill" :height-mode="fill ? 'content' : 'showcase'" section="mark3" :kicker="$t('hof.btn')" :title="$t('mark3.tab')" :description="$t('mark3.subtitle')">
       <template v-if="totalItems != null" #stats><div><span class="lb-hero-stat-label">{{ $t('hof.heroTotal') }}</span><strong>{{ totalItems.toLocaleString(locale) }}</strong></div></template>
       <template #actions>
       <div class="lb-submit-row">
@@ -208,10 +211,10 @@ defineExpose({
       </template>
     </ShowcaseHero>
 
-    <FilterChips data-tour="hof-filters" v-if="isCompact" :chips="chips" :open="filterOpen" @toggle="emit('toggle-filters')" @remove="removeFilter" />
+    <FilterChips data-tour="hof-filters" v-if="useFilterSheet" :chips="chips" :open="filterOpen" @toggle="emit('toggle-filters')" @remove="removeFilter" />
     <DefineFilters>
-    <div class="lb-toolbar-host" :data-tour="isCompact ? 'hof-filter-options' : 'hof-filters'" :class="{ 'is-sheet': isCompact }">
-      <div v-if="isCompact" class="lb-sheet-head">
+    <div class="lb-toolbar-host" :data-tour="useFilterSheet ? 'hof-filter-options' : 'hof-filters'" :class="{ 'is-sheet': useFilterSheet }">
+      <div v-if="useFilterSheet" class="lb-sheet-head">
         <strong>{{ $t('filters.title') }}</strong>
         <AppButton variant="primary" data-testid="filter-done" @click="emit('close-filters')">{{ $t('filters.done') }}</AppButton>
       </div>
@@ -229,7 +232,7 @@ defineExpose({
         </select>
       </label>
       <div class="lb-limit mark3-vehicle-filter"><label class="lb-label" for="hof-mark3-vehicle">{{ $t('mark3.selectVehicle') }}</label>
-        <VehiclePicker :model-value="vehicleId ?? undefined" @update:model-value="vehicleId = $event" class="mark3-vehicle-select" input-id="hof-mark3-vehicle"
+        <VehiclePicker :inline="useFilterSheet" :model-value="vehicleId ?? undefined" @update:model-value="vehicleId = $event" class="mark3-vehicle-select" input-id="hof-mark3-vehicle"
                        :options="pickerOptions" :null-label="$t('mark3.default')" :fallback-label="vehicleLabel"
                        @change="onVehicleChange" />
       </div>
@@ -239,83 +242,85 @@ defineExpose({
     </div>
     </div>
     </DefineFilters>
-    <AppSheet v-if="isCompact" :portal-to="sheetTarget" :open="filterOpen" :title="$t('filters.title')" @close="emit('close-filters')"><ReuseFilters /></AppSheet>
+    <AppSheet v-if="useFilterSheet" :portal-to="sheetTarget" :open="filterOpen" :title="$t('filters.title')" @close="emit('close-filters')"><ReuseFilters /></AppSheet>
     <ReuseFilters v-else />
 
-    <p v-if="vehicleId && !isCompact" class="lb-filter-hint">
-      {{ $t('mark3.selectVehicle') }}: <strong>{{ vehicleLabel }}</strong>
-    </p>
+    <div class="hof-board-body" data-scroll-id="hof:mark3">
+      <p v-if="vehicleId && !isCompact" class="lb-filter-hint">
+        {{ $t('mark3.selectVehicle') }}: <strong>{{ vehicleLabel }}</strong>
+      </p>
 
-    <div v-if="selectedCurrent" class="h100-pending-card mark3-current-card">
-      <div class="h100-pending-body">
-        <div class="h100-pending-title">{{ $t('mark3.currentTitle', { vehicle: selectedCurrent.vehicleName || vehicleName }) }}</div>
-        <div class="h100-pending-meta">
-          <span>{{ $t('mark3.currentBattles') }}: <strong>{{ formatHofNumber(selectedCurrent.approvedBattleCount ?? selectedCurrent.claimedBattleCount) }}</strong></span>
-          <span>{{ $t('mark3.currentDamage') }}: <strong>{{ formatHofNumber(selectedCurrent.approvedAverageDamage ?? selectedCurrent.claimedAverageDamage) }}</strong></span>
-          <span>{{ $t('mark3.currentWinRate') }}: <strong>{{ formatHofWinRate(selectedCurrent.approvedWinRate ?? selectedCurrent.claimedWinRate) }}</strong></span>
+      <div v-if="selectedCurrent" class="h100-pending-card mark3-current-card">
+        <div class="h100-pending-body">
+          <div class="h100-pending-title">{{ $t('mark3.currentTitle', { vehicle: selectedCurrent.vehicleName || vehicleName }) }}</div>
+          <div class="h100-pending-meta">
+            <span>{{ $t('mark3.currentBattles') }}: <strong>{{ formatHofNumber(selectedCurrent.approvedBattleCount ?? selectedCurrent.claimedBattleCount) }}</strong></span>
+            <span>{{ $t('mark3.currentDamage') }}: <strong>{{ formatHofNumber(selectedCurrent.approvedAverageDamage ?? selectedCurrent.claimedAverageDamage) }}</strong></span>
+            <span>{{ $t('mark3.currentWinRate') }}: <strong>{{ formatHofWinRate(selectedCurrent.approvedWinRate ?? selectedCurrent.claimedWinRate) }}</strong></span>
+          </div>
         </div>
       </div>
-    </div>
-    <div v-else-if="selectedPending" class="h100-pending-card">
-      <div class="h100-pending-body">
-        <div class="h100-pending-title">{{ $t('mark3.pendingTitle', { vehicle: selectedPending.vehicleName || vehicleName }) }}</div>
-        <div class="h100-pending-meta">
-          <span>{{ $t('mark3.pendingBattles') }}: <strong>{{ formatHofNumber(selectedPending.claimedBattleCount) }}</strong></span>
-          <span>{{ $t('mark3.pendingDamage') }}: <strong>{{ formatHofNumber(selectedPending.claimedAverageDamage) }}</strong></span>
-          <span>{{ $t('mark3.pendingWinRate') }}: <strong>{{ formatHofWinRate(selectedPending.claimedWinRate) }}</strong></span>
-          <span class="h100-pending-time">{{ $t('mark3.pendingTime') }}: {{ fmtDate(selectedPending.submittedAt) || '-' }}</span>
+      <div v-else-if="selectedPending" class="h100-pending-card">
+        <div class="h100-pending-body">
+          <div class="h100-pending-title">{{ $t('mark3.pendingTitle', { vehicle: selectedPending.vehicleName || vehicleName }) }}</div>
+          <div class="h100-pending-meta">
+            <span>{{ $t('mark3.pendingBattles') }}: <strong>{{ formatHofNumber(selectedPending.claimedBattleCount) }}</strong></span>
+            <span>{{ $t('mark3.pendingDamage') }}: <strong>{{ formatHofNumber(selectedPending.claimedAverageDamage) }}</strong></span>
+            <span>{{ $t('mark3.pendingWinRate') }}: <strong>{{ formatHofWinRate(selectedPending.claimedWinRate) }}</strong></span>
+            <span class="h100-pending-time">{{ $t('mark3.pendingTime') }}: {{ fmtDate(selectedPending.submittedAt) || '-' }}</span>
+          </div>
         </div>
+        <button type="button" class="ghost sm danger" :disabled="withdrawingId === selectedPending.id" @click="withdrawPending(selectedPending)">
+          {{ withdrawingId === selectedPending.id ? $t('mark3.withdrawing') : $t('mark3.withdraw') }}
+        </button>
       </div>
-      <button type="button" class="ghost sm danger" :disabled="withdrawingId === selectedPending.id" @click="withdrawPending(selectedPending)">
-        {{ withdrawingId === selectedPending.id ? $t('mark3.withdrawing') : $t('mark3.withdraw') }}
-      </button>
-    </div>
 
-    <p v-if="msg" class="lb-upload-msg" :class="{ err: msgErr }">{{ msg }}</p>
+      <p v-if="msg" class="lb-upload-msg" :class="{ err: msgErr }">{{ msg }}</p>
 
-    <p v-if="error" class="error">{{ error }}</p>
-    <p v-else-if="loading && !rows.length" class="muted">{{ $t('mark3.loading') }}</p>
-    <div v-else-if="!rows.length" class="lb-empty" data-testid="mark3-empty">
-      <p class="lb-empty-title">{{ $t(vehicleId ? 'mark3.empty' : 'mark3.emptyDefault') }}</p>
-      <p class="lb-empty-how">{{ $t('hofHowTo.mark3', { action: $t('mark3.submit') }) }}</p>
+      <p v-if="error" class="error">{{ error }}</p>
+      <p v-else-if="loading && !rows.length" class="muted">{{ $t('mark3.loading') }}</p>
+      <div v-else-if="!rows.length" class="lb-empty" data-testid="mark3-empty">
+        <p class="lb-empty-title">{{ $t(vehicleId ? 'mark3.empty' : 'mark3.emptyDefault') }}</p>
+        <p class="lb-empty-how">{{ $t('hofHowTo.mark3', { action: $t('mark3.submit') }) }}</p>
+      </div>
+      <div v-else-if="!isCompact" class="tablewrap" data-hof-board data-tour="hof-records" :class="{ 'is-stale': loading }" :aria-busy="loading">
+        <table>
+          <thead>
+            <tr>
+              <th>{{ $t('mark3.rank') }}</th>
+              <th>{{ $t('mark3.vehicle') }}</th>
+              <th>{{ $t('mark3.nickname') }}</th>
+              <th>{{ $t('mark3.battleCount') }}</th>
+              <th>{{ $t('mark3.avgDamage') }}</th>
+              <th>{{ $t('mark3.winRate') }}</th>
+              <th>{{ $t('mark3.approvedAt') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in rows" :key="row.id" :data-scroll-anchor="row.id">
+              <td><span class="rk" :class="rankClass(row.rank)">{{ row.rank }}</span></td>
+              <td>{{ row.vehicleName }}</td>
+              <td>{{ row.nickname }}</td>
+              <td class="lb-dmg">{{ formatHofNumber(row.approvedBattleCount) }}</td>
+              <td>{{ formatHofNumber(row.approvedAverageDamage) }}</td>
+              <td>{{ formatHofWinRate(row.approvedWinRate) }}</td>
+              <td class="lb-time">{{ fmtDate(row.approvedAt) || '-' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <ol v-else class="lb-cards" data-hof-board data-tour="hof-records" :class="{ 'is-stale': loading }" :aria-busy="loading" data-testid="mark3-cards">
+        <li v-for="row in rows" :key="row.id" :data-scroll-anchor="row.id" class="lb-card">
+          <span class="rk" :class="rankClass(row.rank)">{{ row.rank }}</span>
+          <div class="lb-card-main">
+            <strong class="lb-card-name">{{ row.nickname }}</strong>
+            <span class="lb-card-tank">{{ row.vehicleName }}</span>
+            <span class="lb-card-meta">{{ $t('mark3.battleCount') }} {{ formatHofNumber(row.approvedBattleCount) }} · {{ $t('mark3.winRate') }} {{ formatHofWinRate(row.approvedWinRate) }} · {{ fmtDate(row.approvedAt) || '-' }}</span>
+          </div>
+          <span class="lb-card-value">{{ formatHofNumber(row.approvedAverageDamage) }}<small>{{ $t('mark3.avgDamage') }}</small></span>
+        </li>
+      </ol>
     </div>
-    <div v-else-if="!isCompact" class="tablewrap" data-hof-board data-tour="hof-records" :class="{ 'is-stale': loading }" :aria-busy="loading">
-      <table>
-        <thead>
-          <tr>
-            <th>{{ $t('mark3.rank') }}</th>
-            <th>{{ $t('mark3.vehicle') }}</th>
-            <th>{{ $t('mark3.nickname') }}</th>
-            <th>{{ $t('mark3.battleCount') }}</th>
-            <th>{{ $t('mark3.avgDamage') }}</th>
-            <th>{{ $t('mark3.winRate') }}</th>
-            <th>{{ $t('mark3.approvedAt') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in rows" :key="row.id">
-            <td><span class="rk" :class="rankClass(row.rank)">{{ row.rank }}</span></td>
-            <td>{{ row.vehicleName }}</td>
-            <td>{{ row.nickname }}</td>
-            <td class="lb-dmg">{{ formatHofNumber(row.approvedBattleCount) }}</td>
-            <td>{{ formatHofNumber(row.approvedAverageDamage) }}</td>
-            <td>{{ formatHofWinRate(row.approvedWinRate) }}</td>
-            <td class="lb-time">{{ fmtDate(row.approvedAt) || '-' }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <ol v-else class="lb-cards" data-hof-board data-tour="hof-records" :class="{ 'is-stale': loading }" :aria-busy="loading" data-testid="mark3-cards">
-      <li v-for="row in rows" :key="row.id" class="lb-card">
-        <span class="rk" :class="rankClass(row.rank)">{{ row.rank }}</span>
-        <div class="lb-card-main">
-          <strong class="lb-card-name">{{ row.nickname }}</strong>
-          <span class="lb-card-tank">{{ row.vehicleName }}</span>
-          <span class="lb-card-meta">{{ $t('mark3.battleCount') }} {{ formatHofNumber(row.approvedBattleCount) }} · {{ $t('mark3.winRate') }} {{ formatHofWinRate(row.approvedWinRate) }} · {{ fmtDate(row.approvedAt) || '-' }}</span>
-        </div>
-        <span class="lb-card-value">{{ formatHofNumber(row.approvedAverageDamage) }}<small>{{ $t('mark3.avgDamage') }}</small></span>
-      </li>
-    </ol>
     <HofPager v-if="rows.length && !error" data-testid="mark3-pager" :page="page" :total-pages="totalPages" :total-items="totalItems"
               prev-key="mark3.prev" next-key="mark3.next" @go="goPage" />
 
