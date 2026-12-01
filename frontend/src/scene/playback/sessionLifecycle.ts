@@ -112,6 +112,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     return assetRequests.signal
   }
   let pending: RenderTarget | undefined
+  let pendingLoadGeneration: number | undefined
   let snapshot: ReturnType<SessionLifecycleDeps['settings']['capture']> | undefined
   let replaySource: LoadSource | undefined
 
@@ -182,6 +183,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     if (!retry && !Object.keys(changedRenderSettings(target, base)).length) return { status: 'noop' }
     pending = target
     if (store.loading) {
+      pendingLoadGeneration = loadGeneration
       store.settingsPhase = 'loading'
       return { status: 'deferred', reason: 'loading' }
     }
@@ -245,6 +247,12 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
   }
 
+  function discardLoadingSettings() {
+    if (!store.loading || pendingLoadGeneration !== loadGeneration) return
+    pending = undefined
+    store.settingsPhase = 'idle'
+  }
+
   async function settleLoad() {
     store.loading = false
     if (!pending) return
@@ -253,8 +261,8 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   }
 
   async function loadData(source: LoadSource) {
-    // A replacement file may inherit preferences, never the old file's pose or clock.
-    const previous = pending
+    // Only an already-started settings rebuild may pass its preferences to the next file.
+    const previous = pendingLoadGeneration === loadGeneration ? undefined : pending
     const confirmed = previous && deps.settings.confirmed()
     cancelSettings()
     if (previous && confirmed) {
@@ -460,6 +468,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   return {
     loadData,
     applySettings,
+    discardLoadingSettings,
     pendingSettings: () => pending,
     assetSignal: () => assetRequests?.signal,
     retrySettings: (): Promise<ApplyResult> => store.settingsPhase === 'failed'

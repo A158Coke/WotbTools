@@ -155,7 +155,7 @@ describe('Replay3DPane 回放设置（Draft / Save）', () => {
     wrapper.unmount()
   })
 
-  it('多项渲染设置一次 Save：合并成一次 applyRenderSettings（最多一次重载）', async () => {
+  it('合并提交同一草稿中的画质、深度和动态分辨率', async () => {
     const { wrapper } = await startedPane()
     await openSettings(wrapper)
     await wrapper.get('[data-testid="replay3d-settings-quality"] button[data-value="low"]').trigger('click')
@@ -169,7 +169,7 @@ describe('Replay3DPane 回放设置（Draft / Save）', () => {
     wrapper.unmount()
   })
 
-  it('live 项立即下发；接地阴影与 render 项合并成一次重载应用', async () => {
+  it('立即应用装甲高亮，与深度一起提交接地阴影设置', async () => {
     const { wrapper, store } = await startedPane()
     await openSettings(wrapper)
     await wrapper.get('[data-testid="settings-armor-highlight"]').setValue(true)
@@ -185,7 +185,44 @@ describe('Replay3DPane 回放设置（Draft / Save）', () => {
     wrapper.unmount()
   })
 
-  it('只改接地阴影：走一次 applyRenderSettings（重载后装配），不直接改当前场景', async () => {
+  it('加载中立即保存炮声，重开草稿以场景待应用的设置为基准', async () => {
+    const { wrapper, store } = await startedPane()
+    store.loading = true
+    await openSettings(wrapper)
+    await wrapper.get('[data-testid="replay3d-settings-quality"] button[data-value="low"]').trigger('click')
+    await wrapper.get('[data-testid="settings-battle-sound"]').setValue(false)
+    await wrapper.get('[data-testid="replay3d-settings-save"]').trigger('click')
+    expect(feedback()).toMatchObject({ battleSound: false })
+    expect(playback.api.applyRenderSettings).toHaveBeenCalledExactlyOnceWith({ qualityKey: 'low' })
+
+    playback.api.pendingSettings.mockReturnValue({ qualityKey: 'low' })
+    await openSettings(wrapper)
+    expect(wrapper.get('[data-testid="replay3d-settings-quality"] button[data-value="low"]').classes()).toContain('is-active')
+    await wrapper.get('[data-testid="settings-logdepth"]').setValue(true)
+    await wrapper.get('[data-testid="replay3d-settings-save"]').trigger('click')
+    expect(playback.api.applyRenderSettings).toHaveBeenLastCalledWith({ logdepth: true })
+    store.loading = false
+    store.hasData = true
+    await nextTick()
+    expect(playback.api.applyRenderSettings).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it.each(['换场', '选择版本变化', '失活'])('加载中%s时关闭草稿并通知场景丢弃本次加载的设置', async (reason) => {
+    const { wrapper, store } = await startedPane()
+    store.loading = true
+    await openSettings(wrapper)
+    const previousApi = playback.api
+    if (reason === '换场') await wrapper.setProps({ file: mkFile('next.wotbreplay') })
+    if (reason === '选择版本变化') await wrapper.setProps({ selectionRevision: 1 })
+    if (reason === '失活') await wrapper.setProps({ active: false })
+    await nextTick()
+    expect(previousApi.discardLoadingSettings).toHaveBeenCalledOnce()
+    expect(wrapper.find('[data-testid="replay3d-settings"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('接地阴影由场景应用渲染设置时装配', async () => {
     const { wrapper } = await startedPane()
     await openSettings(wrapper)
     await wrapper.get('[data-testid="settings-contact-shadows"]').setValue(true)

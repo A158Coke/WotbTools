@@ -115,6 +115,13 @@ async function saveSettings(): Promise<void> {
   if (diff.render) await S.sceneApi?.applyRenderSettings?.(diff.render)
 }
 
+watch([() => props.file, () => props.selectionRevision, () => props.active], ([file, revision, active], [oldFile, oldRevision]) => {
+  if (!active || file !== oldFile || revision !== oldRevision) {
+    closeSettings()
+    S.sceneApi?.discardLoadingSettings()
+  }
+})
+
 function sameReplayFiles(next: readonly unknown[], previous: readonly File[]): boolean {
   return next.length === previous.length && next.every((file, index) => file === previous[index])
 }

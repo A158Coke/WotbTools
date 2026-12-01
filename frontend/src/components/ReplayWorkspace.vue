@@ -360,7 +360,7 @@ watch(() => props.initialCapability, (val) => {
               :auto-fullscreen-token="autoFullscreenToken"
             />
           </template>
-          <template #viewer-3d="{ showEventMarkers }">
+          <template #viewer-3d="{ showEventMarkers, settingsHost }">
             <template v-if="!threeAvailability.available">
               <Banner v-if="!threeAvailability.pending" tone="info" data-testid="ws-3d-connectivity">
                 <p>{{ $t(threeAvailability.messageKey) }}</p>
@@ -382,6 +382,7 @@ watch(() => props.initialCapability, (val) => {
             <Replay3DPane
               v-if="canUseDemoCapabilities && threeMounted && !threeLoadError"
               :settings-request="settingsRequest"
+              :settings-host="settingsHost"
               :playback-session="workspace.playbackSession"
               :file="targetFile"
               :active="pageActive && viewerActive && viewerMode === '3d' && threeAvailability.available"
