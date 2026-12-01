@@ -1,3 +1,4 @@
+import type { QualityKey } from './quality'
 import * as THREE from 'three'
 import type { PerspectiveCamera, Scene, Texture, WebGLRenderer } from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -9,6 +10,7 @@ export type QualityPreset = typeof import('./quality.js').QUALITY_PRESETS['high'
 
 export interface SceneCoreOptions {
   container: HTMLElement
+  qualityKey: QualityKey
   quality: QualityPreset
   logdepth: boolean
   dynres: boolean
@@ -23,6 +25,7 @@ export interface SceneCoreOptions {
 }
 
 export interface RendererCaps {
+  qualityKey: QualityKey
   logdepth: boolean
   dynres: boolean
   stencil: boolean
@@ -81,58 +84,76 @@ export interface SceneCore {
  * @param {unknown} [opts.setFollow] 诊断钩子（宿主闭包内函数声明，提升后传入）
  */
 export function createSceneCore({
-  container, quality: Q, logdepth: LOGDEPTH, dynres: DYNRES, stencil: STENCIL = false, debug: DEBUG,
+  container, qualityKey, quality: Q, logdepth: LOGDEPTH, dynres: DYNRES, stencil: STENCIL = false, debug: DEBUG,
   envTexture = null, envMultiplier = 1,
   onResize, onPointerDown, onPointerUp, setFollow,
 }: SceneCoreOptions): SceneCore {
   const scene = createPlaybackSceneRoot();
   scene.background = new THREE.Color(0x11161d);
-  if (DEBUG) window.__scene = scene;
-  const camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.5, 4000);
+
+  const camera = new THREE.PerspectiveCamera(55, Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight), 0.5, 4000);
   camera.position.set(0, 180, 220);
   const softwareGL = isSoftwareRasterizer();
-  const renderer = new THREE.WebGLRenderer({
-    antialias: Q.antialias && !softwareGL,
-    logarithmicDepthBuffer: LOGDEPTH,
-    stencil: STENCIL,
-    powerPreference: 'high-performance',
-  });
-  const rendererCaps: RendererCaps = { logdepth: LOGDEPTH, dynres: DYNRES, stencil: STENCIL };
-  renderer.setSize(container.clientWidth, container.clientHeight);
-  const baseDpr = Math.min(devicePixelRatio, Q.maxDpr);
-  renderer.setPixelRatio(baseDpr);
-  const dynResCtl = DYNRES && baseDpr > 1
-    ? createDynRes({ ceilDpr: baseDpr })
-    : null;
-  if (DEBUG) window.__renderer = renderer;
-  if (DEBUG) window.__camera = camera;
-  renderer.toneMapping = THREE.LinearToneMapping;
-  renderer.toneMappingExposure = 1.0;
-  container.appendChild(renderer.domElement);
-  const controls = new OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true; controls.maxPolarAngle = Math.PI / 2 - 0.02;
-  if (DEBUG) window.__controls = controls;
-  if (DEBUG) window.__setFollow = setFollow;
-  const clock = new THREE.Clock();
-  const raycaster = new THREE.Raycaster();
-  const hemiLight = new THREE.HemisphereLight(DEFAULT_HEMI_SKY, DEFAULT_HEMI_GROUND, DEFAULT_HEMI_INTENSITY);
-  scene.add(hemiLight);
-  const sunLight = new THREE.DirectionalLight(0xffffff, DEFAULT_SUN_INTENSITY);
-  sunLight.position.set(120, 260, 80);
-  scene.add(sunLight);
-  scene.add(sunLight.target);
-  sunLight.target.position.set(0, 0, 0);
-  if (envTexture) {
-    scene.environment = envTexture;
-    scene.environmentIntensity = envMultiplier;
+  const canvas = document.createElement('canvas')
+  let renderer: WebGLRenderer
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas, antialias: Q.antialias && !softwareGL, logarithmicDepthBuffer: LOGDEPTH,
+      stencil: STENCIL, powerPreference: 'high-performance',
+    })
+  } catch (error) {
+    canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+    throw error
   }
-  addEventListener('resize', onResize);
-  let sizeObserver: ResizeObserver | null = null;
-  if (typeof ResizeObserver !== 'undefined') {
-    sizeObserver = new ResizeObserver(onResize);
-    sizeObserver.observe(container);
+  let controls: OrbitControls | undefined
+  let sizeObserver: ResizeObserver | null = null
+  try {
+    const rendererCaps: RendererCaps = { qualityKey, logdepth: LOGDEPTH, dynres: DYNRES, stencil: STENCIL };
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    const baseDpr = Math.min(devicePixelRatio, Q.maxDpr);
+    renderer.setPixelRatio(baseDpr);
+    const dynResCtl = DYNRES && baseDpr > 1
+      ? createDynRes({ ceilDpr: baseDpr })
+      : null;
+
+    renderer.toneMapping = THREE.LinearToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    container.appendChild(renderer.domElement);
+    controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true; controls.maxPolarAngle = Math.PI / 2 - 0.02;
+
+    const clock = new THREE.Clock();
+    const raycaster = new THREE.Raycaster();
+    const hemiLight = new THREE.HemisphereLight(DEFAULT_HEMI_SKY, DEFAULT_HEMI_GROUND, DEFAULT_HEMI_INTENSITY);
+    scene.add(hemiLight);
+    const sunLight = new THREE.DirectionalLight(0xffffff, DEFAULT_SUN_INTENSITY);
+    sunLight.position.set(120, 260, 80);
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+    sunLight.target.position.set(0, 0, 0);
+    if (envTexture) {
+      scene.environment = envTexture;
+      scene.environmentIntensity = envMultiplier;
+    }
+    addEventListener('resize', onResize);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      sizeObserver = new ResizeObserver(onResize);
+      sizeObserver.observe(container);
+    }
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+    if (DEBUG) Object.assign(window, { __renderer: renderer, __scene: scene, __camera: camera, __controls: controls, __setFollow: setFollow })
+    return { scene, camera, renderer, controls, clock, raycaster, hemiLight, sunLight, dynResCtl, sizeObserver, rendererCaps };
+  } catch (error) {
+    sizeObserver?.disconnect()
+    removeEventListener('resize', onResize)
+    renderer.domElement.removeEventListener('pointerdown', onPointerDown)
+    renderer.domElement.removeEventListener('pointerup', onPointerUp)
+    controls?.dispose()
+    renderer.dispose()
+    renderer.forceContextLoss()
+    renderer.domElement.remove()
+    throw error
   }
-  renderer.domElement.addEventListener('pointerdown', onPointerDown);
-  renderer.domElement.addEventListener('pointerup', onPointerUp);
-  return { scene, camera, renderer, controls, clock, raycaster, hemiLight, sunLight, dynResCtl, sizeObserver, rendererCaps };
 }

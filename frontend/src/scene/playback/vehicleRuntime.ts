@@ -144,6 +144,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     if (on) {
       if (!scene) return;
       await mapLimit(V.filter(v => v.def.tank_id > 0), ASSET_CONCURRENCY, async (v) => {
+        if (gen !== deps.sessionGen()) return;
         if (!v.glb) {
           const loaded = await loadGlb(v.def.tank_id);
           if (gen !== deps.sessionGen()) return;

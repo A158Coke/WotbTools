@@ -93,7 +93,7 @@ function turretlessArmorParts() {
 }
 
 
-function buildGlb(parts) {
+function buildGlb(parts, resources = {}) {
   const bufferViews = []
   const accessors = []
   const meshes = []
@@ -120,7 +120,7 @@ function buildGlb(parts) {
     accessors.push({ bufferView: bufferViews.length - 1, componentType: 5123, count: idx.length, type: 'SCALAR' })
     meshes.push({
       name: part.mesh,
-      primitives: [{ attributes: { POSITION: accessors.length - 2 }, indices: accessors.length - 1 }],
+      primitives: [{ attributes: { POSITION: accessors.length - 2 }, indices: accessors.length - 1, material: part.material }],
     })
     binChunks.push(posBytes, Buffer.alloc(posPad), idxBytes, Buffer.alloc(idxPad))
     byteOffset += posBytes.length + posPad + idxBytes.length + idxPad
@@ -139,6 +139,7 @@ function buildGlb(parts) {
     }
   })
   const json = {
+    ...resources,
     asset: { version: '2.0', generator: 'wotbtools-browser-fixture' },
     scene: 0,
     scenes: [{ nodes: [0] }],
@@ -164,6 +165,17 @@ function buildGlb(parts) {
   binHeader.writeUInt32LE(binChunk.length, 0)
   binHeader.writeUInt32LE(0x004E4942, 4)
   return Buffer.concat([header, jsonHeader, jsonChunk, binHeader, binChunk])
+}
+
+export function buildReplaySceneryGlb(texturePng) {
+  return buildGlb([
+    { node: 'building', mesh: 'building', geo: boxMesh(40, 15, 5, 8, 10, 10), wrap: false },
+    { node: 'water', mesh: 'water', geo: boxMesh(0, 0, -0.2, 900, 900, 0.1), material: 0, wrap: false },
+  ], {
+    images: [{ uri: 'data:image/png;base64,' + texturePng.toString('base64') }],
+    textures: [{ source: 0 }],
+    materials: [{ name: 'water', extras: { water: { normal: 0, cube: 0 } } }],
+  })
 }
 
 export const FIXTURE_ARMOR_GLB = buildGlb(armorParts())
