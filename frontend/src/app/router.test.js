@@ -48,6 +48,7 @@ describe('scrollBehavior', () => {
   function mountShell() {
     document.body.innerHTML = '<div id="app"><main class="app-main"></main></div>'
     const main = document.querySelector('#app > .app-main')
+    Object.defineProperty(main, 'scrollTop', { configurable: true, writable: true, value: 0 })
     main.scrollTo = vi.fn()
     return main
   }
@@ -88,5 +89,20 @@ describe('scrollBehavior', () => {
     const { options } = createAppRouter(createMemoryHistory())
     expect(options.scrollBehavior({ path: '/', query: { view: 'hof' } }, from, { top: 240 })).toBe(false)
     expect(main.scrollTo).toHaveBeenCalledWith({ top: 240 })
+  })
+
+  it('桌面外壳：按 history entry 记录 .app-main 的位置，前进后退优先用它覆盖 window 的 savedPosition', async () => {
+    const main = mountShell()
+    document.documentElement.classList.add('desktop-shell')
+    const router = createAppRouter(createMemoryHistory())
+    const { options } = router
+
+    await router.push({ path: '/', query: { view: 'hof' } })
+    main.scrollTop = 320
+    await router.push({ path: '/', query: { view: 'home' } })
+    main.scrollTo.mockClear()
+
+    expect(options.scrollBehavior({ path: '/', query: { view: 'hof' }, fullPath: '/?view=hof' }, { path: '/', query: { view: 'home' }, fullPath: '/?view=home' }, { top: 0 })).toBe(false)
+    expect(main.scrollTo).toHaveBeenCalledWith({ top: 320 })
   })
 })
