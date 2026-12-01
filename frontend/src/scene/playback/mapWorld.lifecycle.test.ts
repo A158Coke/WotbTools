@@ -16,6 +16,7 @@ vi.mock('../assetProvider.js', () => ({ assetProvider: provider }))
 const gltfMock = vi.hoisted(() => ({ mode: 'idle' as 'idle' | 'load-scene' }))
 vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
   GLTFLoader: class {
+    register() { return this }
     parse(_bytes: ArrayBuffer, _path: string, onLoad: (g: { scene: THREE.Object3D }) => void, onError: (e: unknown) => void) {
       if (gltfMock.mode === 'load-scene') onLoad({ scene: new THREE.Group() })
       else onError?.(new Error('stub: no scenery'))

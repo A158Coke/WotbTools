@@ -56,7 +56,10 @@ export function installSceneAssembly(S: Host) {
     });
     S.scene = core.scene; S.camera = core.camera; S.renderer = core.renderer;
     S.session.setContextAvailable(true);
-    const lost = () => S.session.setContextAvailable(false);
+    const lost = (event: Event) => {
+      event.preventDefault();
+      S.session.setContextAvailable(false);
+    };
     const restored = () => { S.session.setContextAvailable(true); S.invalidate(); };
     const canvas = core.renderer.domElement;
     canvas.addEventListener('webglcontextlost', lost);

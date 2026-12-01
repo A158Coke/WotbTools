@@ -3,6 +3,7 @@ import * as THREE from 'three'
 
 const provider = vi.hoisted(() => ({
   bytes: vi.fn(),
+  fetch: vi.fn((url: string, init?: RequestInit) => fetch(url, init)),
   json: vi.fn(async () => null),
   configured: () => true,
   url: (path: string) => 'https://assets.test/v/dataset' + path,
@@ -12,11 +13,12 @@ const gltfMock = vi.hoisted(() => ({ mode: 'error' as 'error' | 'empty-scene' | 
 vi.mock('three/examples/jsm/loaders/GLTFLoader.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('three/examples/jsm/loaders/GLTFLoader.js')>()
   return {
-    GLTFLoader: class {
-      parse(_bytes: ArrayBuffer, _path: string, onLoad: (g: { scene: THREE.Object3D }) => void, onError: (e: unknown) => void) {
-        if (gltfMock.mode === 'real') new real.GLTFLoader().parse(_bytes, _path, onLoad, onError)
-        else if (gltfMock.mode === 'error') onError(new Error('stub parse failure'))
-        else onLoad({ scene: new THREE.Group() })
+    GLTFLoader: class extends real.GLTFLoader {
+      override parse(...args: Parameters<typeof real.GLTFLoader.prototype.parse>) {
+        const [, , onLoad] = args
+        if (gltfMock.mode === 'real') super.parse(...args)
+        else if (gltfMock.mode === 'error') throw new Error('stub parse failure')
+        else onLoad({ scene: new THREE.Group() } as Parameters<typeof onLoad>[0])
       }
     },
   }
@@ -64,6 +66,20 @@ function makeRuntime() {
   return { rt, v, scene }
 }
 
+function triangleGlb(uri: string) {
+  const doc = JSON.stringify({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ uri, byteLength: 36 }], bufferViews: [{ buffer: 0, byteLength: 36 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0,0,0], max: [1,1,0] }],
+  })
+  const json = new TextEncoder().encode(doc.padEnd(Math.ceil(doc.length / 4) * 4))
+  const bytes = new Uint8Array(20 + json.length)
+  new Uint32Array(bytes.buffer, 0, 5).set([0x46546c67, 2, bytes.length, json.length, 0x4e4f534a])
+  bytes.set(json, 20)
+  return bytes
+}
+
 beforeEach(() => {
   gltfMock.mode = 'error'
   provider.bytes.mockReset()
@@ -72,23 +88,36 @@ beforeEach(() => {
 })
 
 describe('createVehicleRuntime GLB 装载失败路径', () => {
+  it('四个车模的外部 buffer 卡住后切场，旧请求撤销，新场同 URL 可再次加载', async () => {
+    gltfMock.mode = 'real'
+    provider.bytes.mockResolvedValue(triangleGlb('https://assets.test/shared.bin'))
+    const rt = createVehicleRuntime(makeDeps().deps)
+    const requests: AbortSignal[] = []
+    let available = false
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo, init?: RequestInit) => {
+      const request = new Request(url, init)
+      expect(request.url).toBe('https://assets.test/shared.bin')
+      requests.push(request.signal)
+      if (available) return new Response(new ArrayBuffer(36))
+      return new Promise<Response>((_, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason)))
+    }))
+    try {
+      const abandoned = Promise.all([1, 2, 3, 4].map(id => rt.loadGlb(id)))
+      await vi.waitFor(() => expect(requests).toHaveLength(4))
+      rt.dispose()
+      available = true
+      const next = rt.loadGlb(1)
+      await expect(abandoned).resolves.toEqual([null, null, null, null])
+      expect(requests.slice(0, 4).filter(signal => signal.aborted)).toHaveLength(4)
+      await expect(next).resolves.toMatchObject({ template: { isGroup: true } })
+      expect(rt.assetCounts()).toEqual({ active: 0, waiting: 0, draining: 0, templates: 1 })
+    } finally { rt.dispose(); vi.unstubAllGlobals() }
+  })
   it('使用真实 GLB 解码器解析同车型共享模板，外部 buffer 取自当前数据版本的模型目录', async () => {
     gltfMock.mode = 'real'
-    const doc = JSON.stringify({
-      asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
-      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
-      buffers: [{ uri: 'coords.bin', byteLength: 36 }], bufferViews: [{ buffer: 0, byteLength: 36 }],
-      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0,0,0], max: [1,1,0] }],
-    })
-    const json = new TextEncoder().encode(doc.padEnd(Math.ceil(doc.length / 4) * 4))
-    const bytes = new Uint8Array(20 + json.length)
-    new Uint32Array(bytes.buffer, 0, 5).set([0x46546c67, 2, bytes.length, json.length, 0x4e4f534a])
-    bytes.set(json, 20)
-    provider.bytes.mockResolvedValue(bytes)
+    provider.bytes.mockResolvedValue(triangleGlb('coords.bin'))
     provider.json.mockRejectedValue(new Error('optional metadata unavailable'))
-    const fetchBuffer = vi.spyOn(THREE.FileLoader.prototype, 'load').mockImplementation((_url, complete) => {
-      complete?.(new ArrayBuffer(36))
-    })
+    const fetchBuffer = vi.spyOn(provider, 'fetch').mockResolvedValue(new Response(new ArrayBuffer(36)))
     const { deps } = makeDeps()
     const rt = createVehicleRuntime(deps)
     try {

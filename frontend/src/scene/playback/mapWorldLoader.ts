@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Texture } from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { parsePlaybackGltf } from './playbackGltf.js'
 import { mapStaticUrl, resolveMapKey } from '../replaySource.js'
 import { mapBases } from '../../data/mapBases.js'
 import { basesForVariant, type MapBasesEntry } from './bases.js'
@@ -8,7 +8,6 @@ import { loadTerrain, groundLayerKeys, setupGroundTextures } from '../groundPass
 import { buildDecalMeshes, type DecalDoc } from './deferredDecals.js'
 import { loadMapGrass } from './mapWorldGrass.js'
 import { assembleMapScenery } from './mapAssets.js'
-import type { ParsedGltf } from '../sceneryAssembly.js'
 import { ASSET_CONCURRENCY, createAssetSlots, mapLimit } from './util.js'
 import { assetProvider } from '../assetProvider.js'
 import { createLoadProgress, readAssetBuffer } from '../loadProgress.js'
@@ -52,10 +51,8 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
         if (!stale()) { onBytes?.(loaded, total); heartbeat() }
       })
       signal.throwIfAborted()
-      // 外部资源仍相对 GLB 所在目录解析；共享的 Three 依赖请求由 loader 收尾。
       const base = THREE.LoaderUtils.extractUrlBase(response.url || url)
-      const gltf = await new Promise<ParsedGltf>((resolve, reject) =>
-        new GLTFLoader().parse(bytes, base, resolve, reject))
+      const gltf = await parsePlaybackGltf(bytes, base, signal)
       if (!gltf.scene) throw new Error('GLTF scene missing')
       return gltf
     }

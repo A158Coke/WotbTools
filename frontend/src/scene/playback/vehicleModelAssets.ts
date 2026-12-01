@@ -1,5 +1,4 @@
-import type { Object3D } from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { parsePlaybackGltf } from './playbackGltf.js'
 import { neutralizeDefaultMetalness, dropDuplicateGunMasks } from '../glbRig.js'
 import { assetProvider } from '../assetProvider.js'
 import { ASSET_CONCURRENCY, createAssetSlots } from './util.js'
@@ -42,8 +41,7 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
       const sd = staticData.status === 'fulfilled' ? staticData.value : null
       const susp = suspension.status === 'fulfilled' ? suspension.value : null
       const base = assetProvider.url(`/glb/${tankId}/`)
-      const model = await new Promise<Object3D>((resolve, reject) =>
-        new GLTFLoader().parse(bytes.buffer as ArrayBuffer, base, (g) => resolve(g.scene), reject))
+      const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, signal)
       try {
         if (!signal.aborted) {
           model.scale.setScalar(1)

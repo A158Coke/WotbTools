@@ -8,7 +8,7 @@ export type SceneLoadStage = 'idle' | 'replay-read' | 'replay-parse' | 'map-reso
 export interface SceneAssetIssue { key: string; status: string; detail: string }
 
 export interface SceneLoadError {
-  code: 'LOAD_TIMEOUT' | 'REPLAY_PARSE_FAILED' | 'SCENE_LOAD_FAILED'
+  code: 'WEBGL_CONTEXT_LOST' | 'LOAD_TIMEOUT' | 'REPLAY_PARSE_FAILED' | 'SCENE_LOAD_FAILED'
   stage: SceneLoadStage
   sessionEpoch: number
   detail: string

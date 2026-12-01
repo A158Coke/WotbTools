@@ -95,8 +95,9 @@ export function installSessionRuntime(S: Host) {
     S.camera.lookAt(S.controls.target);
   }
 
-  function ensureRenderer(S: Host) {
+  function ensureRenderer(S: Host, replaceLostContext: boolean) {
     if (!S.renderer) S.initScene();
+    else if (replaceLostContext || S.renderer.getContext?.()?.isContextLost?.()) S.rebuildRenderer();
     if (S.DEBUG && S.renderer) installDebugProbes({ renderer: S.renderer, scene: S.scene, camera: S.camera, controls: S.controls, cameraRuntime: S.cameraRuntime });
     if (S.rendererCaps && (S.rendererCaps.logdepth !== S.LOGDEPTH || S.rendererCaps.dynres !== S.DYNRES
       || S.rendererCaps.stencil !== S.contactShadowCtl.wantsStencil())) {

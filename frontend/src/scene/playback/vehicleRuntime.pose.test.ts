@@ -44,6 +44,7 @@ const provider = vi.hoisted(() => ({
 vi.mock('../assetProvider.js', () => ({ assetProvider: provider }))
 vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
   GLTFLoader: class {
+    register() { return this }
     parse(_bytes: ArrayBuffer, _path: string, onLoad: (g: { scene: THREE.Object3D }) => void, onError: (e: unknown) => void) {
       if (gltfMock.mode === 'error') { onError(new Error('stub parse failure')); return }
       onLoad({ scene: suspTank(gltfMock.mode === 'mismatch' ? 2 : 1) })

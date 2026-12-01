@@ -325,6 +325,54 @@ describe('opt-in profiler ownership', () => {
     expect(store.playing).toBe(false)
   })
 
+  it('首帧前上下文未恢复时只计前台等待，重试重建 renderer，旧 canvas 事件无效', async () => {
+    vi.useFakeTimers()
+    try {
+      const frame = stubFrames()
+      const { api, store } = createScene()
+      await api.loadMapOnly({ mapId: 1 })
+      const oldCanvas = window.__renderer.domElement
+      const lost = new Event('webglcontextlost', { cancelable: true })
+      oldCanvas.dispatchEvent(lost)
+      expect(lost.defaultPrevented).toBe(true)
+      vi.advanceTimersByTime(20_000)
+      api.setPaused(true)
+      vi.advanceTimersByTime(180_000)
+      expect(store.loadStage).toBe('first-frame')
+      api.setPaused(false)
+      vi.advanceTimersByTime(99_999)
+      expect(store.loadError).toBeNull()
+      vi.advanceTimersByTime(1)
+      expect(store.loadStage).toBe('failed')
+      expect(store.loadError).toMatchObject({ stage: 'first-frame', code: 'WEBGL_CONTEXT_LOST' })
+
+      await api.loadMapOnly({ mapId: 1 })
+      expect(window.__renderer.domElement).not.toBe(oldCanvas)
+      expect(oldCanvas.isConnected).toBe(false)
+      oldCanvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+      frame()
+      expect(store.loadStage).toBe(store.assetDegraded ? 'degraded' : 'ready')
+      expect(store.loadError).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('短暂丢失后在原 canvas 恢复，仅上报一次首帧', async () => {
+    window.history.replaceState(null, '', '/?perf&debug&q=low')
+    const frame = stubFrames()
+    const { api, store } = createScene()
+    await api.loadMapOnly({ mapId: 1 })
+    const canvas = window.__renderer.domElement
+    canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+    frame()
+    expect(store.loadStage).toBe('first-frame')
+    canvas.dispatchEvent(new Event('webglcontextrestored'))
+    frame()
+    frame()
+    expect(window.__renderer.domElement).toBe(canvas)
+    expect(store.loadStage).toBe(store.assetDegraded ? 'degraded' : 'ready')
+    expect(window.__pbPerf.snapshot().events.filter(e => e.stage === 'firstReadyFrameSubmittedMs')).toHaveLength(1)
+  })
+
   it('records map ready submission only after an actual render', async () => {
     window.history.replaceState(null, '', '/?perf&q=low')
     const frame = stubFrames()

@@ -161,7 +161,7 @@ describe('加载停滞与撤销', () => {
       expect(deps.store.loadStage).toBe('ready')
     } finally { vi.useRealTimers() }
   })
-  it('宿主隐藏和 context 丢失时暂停首帧预算，恢复不会覆盖播放意图', async () => {
+  it('隐藏宿主暂停首帧预算，前台上下文恢复后可提交首帧并保留播放意图', async () => {
     vi.useFakeTimers()
     try {
       const { deps } = makeDeps()
@@ -176,11 +176,13 @@ describe('加载停滞与撤销', () => {
       handle.setHostActive(true)
       vi.advanceTimersByTime(80_000)
       handle.setContextAvailable(false)
-      vi.advanceTimersByTime(180_000)
+      vi.advanceTimersByTime(30_000)
+      handle.tryMarkFirstReadyFrame(performance.now())
+      expect(deps.store.loadStage).toBe('first-frame')
       expect(deps.store.loadError).toBeNull()
       playing.mockClear()
       handle.setContextAvailable(true)
-      vi.advanceTimersByTime(39_999)
+      vi.advanceTimersByTime(9_999)
       handle.tryMarkFirstReadyFrame(performance.now())
       vi.advanceTimersByTime(120_000)
       expect(deps.store.loadStage).toBe('ready')

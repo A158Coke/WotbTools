@@ -57,7 +57,7 @@ export interface SessionLifecycleDeps {
   teardownSession(): void
   publishSessionData(data: SessionPlaybackData, playbackSession: unknown): void
   publishMapOnlyData(mapId: number, mapName: string): void
-  ensureRenderer(): void
+  ensureRenderer(replaceLostContext: boolean): void
   battleRange(): [number, number]
   publishSceneClock(): void
   clearCanonicalClock(): void
@@ -120,7 +120,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
   function armTimer() {
     stopTimer();
-    if (store.loadStage === 'first-frame' && (!hostActive || !contextAvailable)) return;
+    if (store.loadStage === 'first-frame' && !hostActive) return;
     const epoch = sessionEpoch;
     timerStart = performance.now();
     timer = setTimeout(() => {
@@ -133,7 +133,8 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
           return;
         }
       }
-      finishError(new DOMException('LOAD_TIMEOUT', 'TimeoutError'));
+      const reason = store.loadStage === 'first-frame' && !contextAvailable ? 'WEBGL_CONTEXT_LOST' : 'LOAD_TIMEOUT';
+      finishError(new DOMException(reason, 'TimeoutError'), reason);
     }, remaining);
   }
 
@@ -171,7 +172,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     workspaceDiagnostics = undefined;
   }
 
-  function finishError(error: unknown) {
+  function finishError(error: unknown, codeOverride?: SceneLoadError['code']) {
     const e = error as { name?: string; message?: string } | null;
     const stage = store.loadStage, epoch = sessionEpoch;
     const wasReplay = SESSION_MODE === 'replay';
@@ -184,8 +185,8 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
       return;
     }
     if (wasReplay) deps.perf()?.event({ stage: 'replay.load', status: 'error' }, perfLoadingEpoch);
-    const code = e?.name === 'TimeoutError' ? 'LOAD_TIMEOUT'
-      : stage === 'replay-read' || stage === 'replay-parse' ? 'REPLAY_PARSE_FAILED' : 'SCENE_LOAD_FAILED';
+    const code = codeOverride ?? (e?.name === 'TimeoutError' ? 'LOAD_TIMEOUT'
+      : stage === 'replay-read' || stage === 'replay-parse' ? 'REPLAY_PARSE_FAILED' : 'SCENE_LOAD_FAILED');
     store.err = String(e?.message || error || code).slice(0, 240);
     store.loadError = { code, stage, sessionEpoch: epoch, detail: store.err };
     setStage('failed');
@@ -296,7 +297,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const current = () => epoch === sessionEpoch && !deps.destroyed();
     if (!current()) return false;
     setStage('map-resolve');
-    deps.ensureRenderer();
+    deps.ensureRenderer(!contextAvailable);
     const dataAtStart = deps.data();
     store.mapName = dataAtStart.meta.map_name || ('map_' + dataAtStart.meta.map_id);
     {
