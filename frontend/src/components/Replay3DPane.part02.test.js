@@ -47,6 +47,12 @@ describe('Replay3DPane', () => {
     store.assetDegraded = true
     await flush()
     expect(wrapper.get('[data-testid="scene3d-asset-degraded"]').text()).toContain('agentReplay.asset_degraded')
+    store.assetIssues = [{ key: 'terrain', status: 'http-404', detail: 'terrain.u16.bin' }]
+    await flush()
+    expect(wrapper.get('[data-testid="scene3d-asset-degraded"] details').text()).toContain('http-404')
+    const loads = playback.api.loadData.mock.calls.length
+    await wrapper.get('[data-testid="scene3d-retry-assets"]').trigger('click')
+    expect(playback.api.loadData).toHaveBeenCalledTimes(loads + 1)
     store.assetDegraded = false
     await flush()
     expect(wrapper.find('[data-testid="scene3d-asset-degraded"]').exists()).toBe(false)
@@ -425,11 +431,18 @@ describe('Replay3DPane', () => {
     expect(wrapper.get('[data-testid="scene3d-loading"]').text()).toContain('agentReplay.parsing')
     expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()
 
+    store.loadStage = 'map-assets'
     store.assetStage = true
     store.assetProgress = 0.3
     await nextTick()
     expect(wrapper.get('[data-testid="scene3d-loading"]').text()).toContain('agentReplay.loading_assets')
     expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('30')
+
+    store.loadStage = 'vehicle-models'
+    store.assetProgress = null
+    await nextTick()
+    expect(wrapper.get('[data-testid="scene3d-loading"]').text()).toContain('agentReplay.preparing_vehicles')
+    expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()
 
     store.err = 'bad replay'
     store.assetStage = false

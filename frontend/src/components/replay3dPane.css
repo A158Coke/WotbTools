@@ -1,34 +1,5 @@
 .pb-pane { display: block; }
 
-.asset-degraded {
-  position: absolute;
-  inset-block-end: max(var(--space-3), var(--pb-safe-bottom, 0px));
-  inset-inline: 0;
-  z-index: var(--pb-z-transient);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  inline-size: max-content;
-  max-inline-size: calc(100% - max(var(--space-6), var(--pb-safe-left, 0px) + var(--pb-safe-right, 0px)));
-  margin-inline: auto;
-  padding-inline: var(--space-3) var(--space-1);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  corner-shape: round;
-  background: var(--color-surface-2);
-  box-shadow: var(--elevation-2);
-  color: var(--color-text-secondary);
-  font: var(--type-caption);
-  pointer-events: none;
-}
-.asset-degraded > svg { flex: none; }
-.asset-degraded .asset-degraded-dismiss {
-  flex: none;
-  min-inline-size: var(--hit-min-comfortable);
-  min-block-size: var(--hit-min-comfortable);
-  pointer-events: auto;
-}
-
 .pb-root.playback-workspace .replay3d-floating-fullscreen,
 .pb-root.playback-workspace .replay3d-floating-settings {
   inset-block-start: clamp(

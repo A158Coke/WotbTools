@@ -47,6 +47,7 @@ export function installTransport(S: Host) {
     const value = !!next;
     if (value === S.paused) return;
     S.paused = value;
+    S.session.setHostActive(!value);
     if (S.paused) {
       if (S.perf) { S.perf.idle(); S.perf.interrupt('background'); }
       S.perfProbe.stopWatchdog();
