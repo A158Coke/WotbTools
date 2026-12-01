@@ -1,0 +1,209 @@
+---
+- name: Resolve artifact metadata from the existing Periphery release manifest
+  ansible.builtin.set_fact:
+    worker_agents_sha256: "{{ lookup('ansible.builtin.ini', 'PERIPHERY_SHA256', type='properties', file=worker_agents_source + '/periphery.release') }}"
+    worker_agents_url: "{{ lookup('ini', 'PERIPHERY_URL', type='properties', file=worker_agents_source + '/periphery.release') }}"
+    worker_agents_cache: "{{ lookup('ansible.builtin.env', 'HOME') }}/.cache/wotb-worker/periphery"
+
+- name: Prepare the release cache on the controller
+  ansible.builtin.file:
+    path: "{{ worker_agents_cache }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+
+- name: Download and verify the repository-pinned Periphery release on the controller
+  ansible.builtin.get_url:
+    url: "{{ worker_agents_url }}"
+    dest: "{{ worker_agents_cache }}/{{ worker_agents_sha256 }}"
+    checksum: "sha256:{{ worker_agents_sha256 }}"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+
+- name: Prepare private host and commit-specific staging directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ worker_agents_root }}"
+    - "{{ worker_agents_root }}/periphery"
+    - "{{ worker_agents_root }}/periphery/incoming"
+    - "{{ worker_agents_runtime }}"
+    - "{{ worker_agents_runtime }}/targets"
+    - "{{ worker_agents_runtime }}/targets/{{ worker_name }}"
+    - "{{ worker_agents_root }}/alloy"
+    - "{{ worker_agents_root }}/alloy/data"
+    - /etc/komodo
+    - /etc/komodo/keys
+
+- name: Establish the legacy Periphery installation lock without touching its timestamps on rerun
+  ansible.builtin.file:
+    path: "{{ worker_agents_root }}/.deploy.lock"
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+    modification_time: preserve
+    access_time: preserve
+
+- name: Stage the shared Periphery installation and verification inputs
+  ansible.builtin.copy:
+    src: "{{ worker_agents_source }}/{{ item }}"
+    dest: "{{ worker_agents_runtime }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: [lib.sh, install.sh, verify.sh, periphery.release, periphery.service]
+
+- name: Stage the digest-verified release
+  ansible.builtin.copy:
+    src: "{{ worker_agents_cache }}/{{ worker_agents_sha256 }}"
+    dest: "{{ worker_agents_runtime }}/periphery-x86_64"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Render the restricted target profile from inventory
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ worker_agents_runtime }}/targets/{{ worker_name }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: [target.env, periphery.config.toml]
+
+- name: Protect key creation in the shared Periphery unit
+  ansible.builtin.file:
+    path: /etc/systemd/system/periphery.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the fresh enrollment login probe
+  ansible.builtin.copy:
+    src: wait-enrolled.sh
+    dest: "{{ worker_agents_root }}/periphery/wait-enrolled.sh"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Require private key permissions and a completed Noise login at onboarding
+  ansible.builtin.template:
+    src: worker-start.conf.j2
+    dest: /etc/systemd/system/periphery.service.d/worker-start.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload worker systemd units
+
+- name: Pin the independently verified Core public key before enrollment
+  ansible.builtin.copy:
+    content: |
+      -----BEGIN PUBLIC KEY-----
+      {{ worker_core_public_key | regex_replace('-----[^\n]*-----', '') | regex_replace('\s', '') | wordwrap(64, true) }}
+      -----END PUBLIC KEY-----
+    dest: /etc/komodo/keys/core.pub
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/bin/openssl pkey -pubin -in %s -noout
+
+- name: Run the existing one-time onboarding state machine using standard input for the credential
+  ansible.builtin.command:
+    argv:
+      - /bin/bash
+      - -ec
+      - |
+        IFS= read -r KOMODO_PERIPHERY_ONBOARDING_KEY
+        export KOMODO_PERIPHERY_ONBOARDING_KEY
+        exec /bin/bash "$1/install.sh" "$2" "$3" "$1" "$1/periphery-x86_64"
+      - worker-onboarding
+      - "{{ worker_agents_runtime }}"
+      - "{{ worker_name }}"
+      - "{{ worker_sha }}"
+    stdin: "{{ (lookup('ansible.builtin.file', worker_secret_file) | from_json).onboarding_key }}"
+  changed_when: true
+  when: not (worker_agents_identity.stdout | from_json).complete
+  no_log: true
+  diff: false
+
+- name: Repair only changed installed Periphery inputs on a previously enrolled worker
+  ansible.builtin.copy:
+    src: "{{ worker_agents_runtime }}/{{ item.source }}"
+    remote_src: true
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  when: (worker_agents_identity.stdout | from_json).complete
+  loop:
+    - { source: periphery-x86_64, dest: /usr/local/bin/periphery, mode: "0755" }
+    - { source: "targets/{{ worker_name }}/periphery.config.toml", dest: /etc/komodo/periphery.config.toml, mode: "0600" }
+    - { source: periphery.service, dest: /etc/systemd/system/periphery.service, mode: "0644" }
+  notify: Restart worker Periphery
+
+- name: Apply Periphery changes before attempting Alloy downloads
+  ansible.builtin.meta: flush_handlers
+
+- name: Check whether the pinned Alloy image is already present
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "{{ worker_agents_alloy_image }}"]
+  register: worker_agents_local_image
+  changed_when: false
+  failed_when: worker_agents_local_image.rc not in [0, 1]
+
+- name: Pull the immutable Alloy release
+  ansible.builtin.command:
+    argv: [docker, pull, "{{ worker_agents_alloy_image }}"]
+  when: worker_agents_local_image.rc != 0
+  changed_when: true
+
+- name: Resolve the host journal mounts
+  ansible.builtin.import_tasks: journals.yml
+
+- name: Parse the worker Alloy configuration before replacing the active file
+  ansible.builtin.template:
+    src: config.alloy.j2
+    dest: "{{ worker_agents_root }}/alloy/config.alloy"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: >-
+      /usr/bin/docker run --rm --network none --mount type=bind,source=%s,target=/candidate.alloy,readonly
+      --entrypoint alloy {{ worker_agents_alloy_image }} fmt /candidate.alloy
+  notify: Restart worker Alloy
+
+- name: Install the worker Alloy unit
+  ansible.builtin.template:
+    src: wotb-worker-alloy.service.j2
+    dest: /etc/systemd/system/wotb-worker-alloy.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart worker Alloy
+
+- name: Install the journal heartbeat source
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [wotb-worker-canary.service, wotb-worker-canary.timer]
+  notify: Restart worker heartbeat timer
+
+- name: Apply changed unit files before checking the running services
+  ansible.builtin.meta: flush_handlers
+
+- name: Keep the worker agents enabled and healthy
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [periphery.service, wotb-worker-alloy.service, wotb-worker-canary.timer]

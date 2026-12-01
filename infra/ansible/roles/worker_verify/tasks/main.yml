@@ -1,0 +1,135 @@
+---
+- name: Resolve the expected host journal mounts even during verify-only
+  ansible.builtin.include_role:
+    name: worker_agents
+    tasks_from: journals
+
+- name: Verify the active agent files and the shell inputs the shared verifier will execute
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop:
+    - { path: "{{ worker_agents_runtime }}/lib.sh", source: "{{ worker_agents_source }}/lib.sh", mode: "0600" }
+    - { path: "{{ worker_agents_runtime }}/verify.sh", source: "{{ worker_agents_source }}/verify.sh", mode: "0600" }
+    - { path: "{{ worker_agents_runtime }}/periphery.release", source: "{{ worker_agents_source }}/periphery.release", mode: "0600" }
+    - { path: "{{ worker_agents_runtime }}/targets/{{ worker_name }}/target.env", template: target.env.j2, mode: "0600" }
+    - { path: "{{ worker_agents_runtime }}/targets/{{ worker_name }}/periphery.config.toml", template: periphery.config.toml.j2, mode: "0600" }
+    - { path: /etc/komodo/periphery.config.toml, template: periphery.config.toml.j2, mode: "0600" }
+    - { path: /etc/systemd/system/periphery.service, source: "{{ worker_agents_source }}/periphery.service", mode: "0644" }
+    - { path: /etc/systemd/system/periphery.service.d/worker-start.conf, template: worker-start.conf.j2, mode: "0644" }
+    - { path: "{{ worker_agents_root }}/periphery/wait-enrolled.sh", source: "{{ playbook_dir }}/roles/worker_agents/files/wait-enrolled.sh", mode: "0600" }
+    - { path: "{{ worker_agents_root }}/alloy/config.alloy", template: config.alloy.j2, mode: "0644" }
+    - { path: /etc/systemd/system/wotb-worker-alloy.service, template: wotb-worker-alloy.service.j2, mode: "0644" }
+  register: worker_verify_source
+  vars:
+    worker_verify_templates: "{{ playbook_dir }}/roles/worker_agents/templates"
+    worker_verify_expected: >-
+      {{ lookup('ansible.builtin.template', worker_verify_templates + '/' + item.template)
+         if 'template' in item else lookup('ansible.builtin.file', item.source, rstrip=false) }}
+  failed_when: >-
+    not (worker_verify_source.stat.isreg | default(false)) or worker_verify_source.stat.uid != 0 or
+    worker_verify_source.stat.mode != item.mode or worker_verify_source.stat.checksum != (worker_verify_expected | hash('sha256'))
+
+- name: Prove local Docker, systemd, Periphery identity and listener readiness
+  ansible.builtin.shell: |
+    set -euo pipefail
+    test "$(id -u)" = 0
+    docker compose version --short | grep -E '^v?2\.'
+    docker info >/dev/null
+    test -d /var/lib/docker
+    for unit in docker periphery wotb-worker-alloy wotb-worker-canary.timer; do
+      systemctl is-enabled --quiet "$unit"
+      systemctl is-active --quiet "$unit"
+    done
+    runtime={{ worker_agents_runtime | quote }}
+    source "$runtime/lib.sh"
+    load_release_manifest "$runtime/periphery.release"
+    echo "$PERIPHERY_SHA256  $periphery_bin" | sha256sum --check --status
+    test "$(periphery_marker_state)" = valid
+    periphery_identity_present
+    periphery_core_pub_present
+    test ! -e "$periphery_bootstrap_env"
+    pid=$(main_pid)
+    test "$pid" -gt 0
+    process_env_is_clean "$pid"
+    test -z "$(listener_on_8120)"
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Report host readiness independently of control-plane acceptance
+  ansible.builtin.debug:
+    msg: "Host ready: {{ worker_name }} at {{ worker_sha }} (Docker, Compose, systemd agents, credential-free Periphery)."
+
+- name: Check registration, Core trust and Loki independently after reporting host readiness
+  ansible.builtin.include_role:
+    name: worker_agents
+    tasks_from: control_preflight
+  when: worker_mode == 'verify'
+
+- name: Verify the shared credential-free Periphery transport contract
+  ansible.builtin.command:
+    argv: [/bin/bash, "{{ worker_agents_runtime }}/verify.sh", "{{ worker_name }}", "{{ worker_agents_runtime }}"]
+  changed_when: false
+
+- name: Read this host's Docker bridge identity independently of Core
+  ansible.builtin.command:
+    argv: [docker, network, inspect, --format, "{{ '{{.Id}}' }}", bridge]
+  register: worker_verify_bridge
+  changed_when: false
+
+- name: Record the established Periphery transport before independent checks
+  ansible.builtin.shell: &worker_verify_transport |
+    set -euo pipefail
+    pid=$(systemctl show -p MainPID --value periphery)
+    socket=$(ss -Htnp state established '( dst 10.20.0.2 and dport = :9120 )' | awk -v proc="pid=$pid," 'index($0, proc) {print $3, $4}')
+    test -n "$socket"
+    printf '%s\n' "$socket"
+  args:
+    executable: /bin/bash
+  register: worker_verify_before
+  changed_when: false
+
+- name: Observe a new heartbeat produced after the start of this verification
+  ansible.builtin.shell: |
+    set -eu
+    start=$(date +%s.%6N)
+    for attempt in $(seq 1 25); do
+      line=$(journalctl --no-pager --quiet -t wotb-worker-canary --since="@$start" -o json -n 1)
+      if [ -n "$line" ]; then printf '%s\n' "$line"; exit 0; fi
+      sleep 1
+    done
+    echo "No new wotb-worker-canary journal entry; check the timer" >&2
+    exit 1
+  changed_when: false
+  register: worker_verify_heartbeat
+
+- name: Match repeated live Core RPCs and the fresh journal heartbeat from the controller
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ role_path }}/files/control_plane.py"
+      - verify
+      - "{{ worker_name }}"
+      - "{{ worker_core_url }}"
+      - "{{ worker_loki_query_url }}"
+      - "{{ worker_secret_file }}"
+      - "{{ worker_verify_bridge.stdout }}"
+      - "{{ worker_verify_heartbeat.stdout }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  register: worker_verify_control
+
+- name: Check the same Periphery transport survived all RPC samples
+  ansible.builtin.shell: *worker_verify_transport
+  args:
+    executable: /bin/bash
+  register: worker_verify_after
+  changed_when: false
+  failed_when: worker_verify_after.rc != 0 or worker_verify_after.stdout != worker_verify_before.stdout
+
+- name: Report independent enrollment evidence
+  ansible.builtin.debug:
+    msg: "{{ worker_verify_control.stdout }}"

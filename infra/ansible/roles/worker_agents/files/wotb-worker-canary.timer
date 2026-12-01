@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodically verify the worker journal pipeline
+
+[Timer]
+OnBootSec=5s
+OnUnitActiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

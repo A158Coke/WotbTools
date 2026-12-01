@@ -1,0 +1,10 @@
+[Interface]
+Address = {{ worker_wg_address }}
+PrivateKey = {{ (lookup('ansible.builtin.file', worker_secret_file) | from_json).wg_private_key }}
+MTU = {{ worker_mtu }}
+
+[Peer]
+PublicKey = {{ worker_peer_public_key }}
+AllowedIPs = {{ worker_peer_address }}/32
+Endpoint = {{ worker_peer_endpoint }}
+PersistentKeepalive = 25

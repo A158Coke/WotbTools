@@ -1,0 +1,12 @@
+loki.source.journal "worker" {
+	matches    = "SYSLOG_IDENTIFIER=wotb-worker-canary"
+	max_age    = "5m"
+	labels     = { node = "{{ worker_name }}", job = "wotb-worker" }
+	forward_to = [loki.write.control_plane.receiver]
+}
+
+loki.write "control_plane" {
+	endpoint {
+		url = {{ worker_loki_push_url | to_json }}
+	}
+}
