@@ -7,10 +7,16 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
+
+from delta_diagnostics import record, update
 from urllib.parse import urlsplit
 
 ALGORITHM = "xdelta3-vcdiff"
 MAX_DELTA_RATIO_DENOMINATOR = 10
+ENCODE_OPTIONS = ("-e", "-A", "-a", "-S", "none")
+TOOL_ARCHIVE_URL = "https://github.com/jmacd/xdelta/releases/download/v3.2.2/xdelta3-3.2.2-linux-x86_64.tar.gz"
+TOOL_ARCHIVE_SHA256 = "a8ce7d2c943ae2b3d308942643cb36d4805a1f16775abe1be64fee292d7c2506"
 MIN_BASE_CODE = 4_000_000
 BASE_URL = "https://wotbtools.com/download/android/"
 SHA = re.compile(r"^[0-9a-f]{64}$")
@@ -70,13 +76,17 @@ def validate(meta, target_code, target_sha, target_size):
     return patches
 
 
+class ReleaseIdentityError(ValueError):
+    """A different target or a conflicting immutable file cannot be downgraded."""
+
+
 def build(args):
     target = Path(args.target)
     target_size = target.stat().st_size
     target_sha = digest(target)
     metadata = {"apkSizeBytes": target_size, "patches": []}
     if target_sha != args.target_sha or not integer(args.target_code) or not integer(target_size):
-        raise ValueError("target artifact identity mismatch")
+        raise ReleaseIdentityError("target artifact identity mismatch")
     if args.base_manifest and args.base_file:
         base = json.loads(Path(args.base_manifest).read_text(encoding="utf-8"))
         code, sha = base.get("latestVersionCode"), base.get("sha256")
@@ -84,30 +94,83 @@ def build(args):
             if digest(args.base_file) != sha:
                 raise ValueError("base artifact sha mismatch")
             with tempfile.TemporaryDirectory(prefix="android-delta-", dir=args.output_dir) as temp:
-                patch = Path(temp) / "delta.vcdiff"
-                rebuilt = Path(temp) / "target.apk"
-                subprocess.run([args.xdelta, "-e", "-A", "-a", "-S", "none", "-s", args.base_file, str(target), str(patch)], check=True)
-                with patch.open("rb") as stream:
-                    header = stream.read(5)
-                if header != bytes.fromhex("d6c3c40000"):
-                    raise ValueError("patch uses an unsupported VCDIFF header")
-                if patch.stat().st_size * MAX_DELTA_RATIO_DENOMINATOR <= target_size:
-                    subprocess.run([args.xdelta, "-d", "-s", args.base_file, str(patch), str(rebuilt)], check=True)
-                    if rebuilt.stat().st_size != target_size or digest(rebuilt) != target_sha:
-                        raise ValueError("reconstructed target differs from signed APK")
-                    patch_sha = digest(patch)
-                    name = f"wotbtools-android-delta-{code}-{args.target_code}-{patch_sha}.vcdiff"
-                    dest = Path(args.output_dir) / name
-                    try:
-                        os.link(patch, dest)
-                    except FileExistsError:
-                        if dest.stat().st_size != patch.stat().st_size or digest(dest) != patch_sha:
-                            raise ValueError("immutable patch conflict")
-                    metadata["patches"].append({"fromVersionCode": code, "fromSha256": sha,
-                        "algorithm": ALGORITHM, "url": BASE_URL + name, "sha256": patch_sha,
-                        "size": patch.stat().st_size})
+                patch = build_patch(args, Path(temp), code, sha, target_size)
+                if patch:
+                    metadata["patches"].append(patch)
     validate(metadata, args.target_code, target_sha, target_size)
     Path(args.output).write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+
+
+def build_patch(args, temp, code, sha, target_size):
+    measured = getattr(args, "measurements", {})
+    measured.clear()
+    measured.update(toolVersion="3.2.2", archiveSha256=TOOL_ARCHIVE_SHA256, algorithm=ALGORITHM,
+                    options=list(ENCODE_OPTIONS), baseBytes=Path(args.base_file).stat().st_size,
+                    targetBytes=target_size, maxPatchBytes=target_size // MAX_DELTA_RATIO_DENOMINATOR,
+                    encodeMs=None, decodeMs=None, decodeStatus="not_run", reconstructionVerified=None)
+    patch, rebuilt = temp / "delta.vcdiff", temp / "target.apk"
+    deadline = getattr(args, "deadline", None)
+    if deadline is None:
+        deadline = time.monotonic() + 1200
+
+    def observe(step, outcome, reason=None, exit_code=None):
+        if reason:
+            measured["reason"] = reason
+        def checkpoint(report):
+            record(report, step, outcome, reason, exit_code)
+            report["candidate"] = dict(measured)
+        update(checkpoint)
+
+    def run(operation, arguments):
+        observe(operation, "started")
+        start = time.monotonic()
+        timeout = max(deadline - start, 0)
+        reason, exit_code = None, None
+        try:
+            if not timeout:
+                raise subprocess.TimeoutExpired(operation, timeout)
+            subprocess.run([args.xdelta, *arguments], check=True, timeout=timeout)
+            if not Path(arguments[-1]).is_file():
+                reason = operation + "_failed"
+        except subprocess.TimeoutExpired:
+            reason = operation + "_timeout"
+        except (subprocess.CalledProcessError, OSError) as error:
+            reason, exit_code = operation + "_failed", getattr(error, "returncode", None)
+        measured[operation + "Ms"] = round((time.monotonic() - start) * 1000)
+        if operation == "decode":
+            measured["decodeStatus"] = "failure" if reason else "success"
+        observe(operation, "failure" if reason else "success", reason, exit_code)
+        if reason:
+            raise ValueError(reason)
+
+    run("encode", [*ENCODE_OPTIONS, "-s", args.base_file, args.target, str(patch)])
+    patch_size = patch.stat().st_size
+    patch_sha = digest(patch)
+    measured.update(patchBytes=patch_size, patchSha256=patch_sha, ratio=patch_size / target_size)
+    with patch.open("rb") as stream:
+        if stream.read(5) != bytes.fromhex("d6c3c40000"):
+            observe("header", "failure", "unsupported_header")
+            raise ValueError("patch uses an unsupported VCDIFF header")
+    if patch_size * MAX_DELTA_RATIO_DENOMINATOR > target_size:
+        observe("candidate", "skipped", "patch_too_large")
+        return None
+    run("decode", ["-d", "-s", args.base_file, str(patch), str(rebuilt)])
+    measured.update(rebuiltBytes=rebuilt.stat().st_size, rebuiltSha256=digest(rebuilt))
+    measured["reconstructionVerified"] = measured["rebuiltBytes"] == target_size and measured["rebuiltSha256"] == args.target_sha
+    if not measured["reconstructionVerified"]:
+        observe("reconstruct", "failure", "reconstruction_mismatch")
+        raise ValueError("reconstructed target differs from signed APK")
+    name = f"wotbtools-android-delta-{code}-{args.target_code}-{patch_sha}.vcdiff"
+    dest = Path(args.output_dir) / name
+    try:
+        os.link(patch, dest)
+    except FileExistsError:
+        if dest.stat().st_size != patch_size or digest(dest) != patch_sha:
+            observe("candidate", "failure", "immutable_conflict")
+            raise ReleaseIdentityError("immutable patch conflict")
+    observe("candidate", "success", "candidate_ready")
+    return {"fromVersionCode": code, "fromSha256": sha, "algorithm": ALGORITHM,
+            "url": BASE_URL + name, "sha256": patch_sha, "size": patch_size}
 
 
 def check(args):
@@ -137,6 +200,7 @@ def main():
     gen.add_argument("--target-code", type=int, required=True)
     gen.add_argument("--base-manifest")
     gen.add_argument("--base-file")
+    gen.add_argument("--deadline", type=float)
     gen.set_defaults(func=build)
     verify = commands.add_parser("verify")
     for flag in ("target", "target-sha", "evidence"):
@@ -147,6 +211,8 @@ def main():
     args = p.parse_args()
     try:
         args.func(args)
+    except ReleaseIdentityError as exc:
+        p.exit(65, f"delta artifact: {exc}\n")
     except (OSError, ValueError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
         p.exit(1, f"delta artifact: {exc}\n")
 

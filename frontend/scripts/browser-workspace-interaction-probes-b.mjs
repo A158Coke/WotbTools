@@ -338,19 +338,26 @@ export async function checkPlaybackDeclutter(page, failures, scenario) {
       overflow: document.documentElement.scrollWidth > innerWidth + 1,
     }
   })()`
+  await page.installInputTrace()
   const tap = async selector => {
-    const center = await page.evaluate(clickCenterExpression(selector))
-    check(failures, !!center, `${selector} must be visible and hit-testable`)
-    if (!center) return
-    await page.installInputTrace()
+    const hitCenter = clickCenterExpression(selector, { reveal: false })
+    if (!await page.evaluate(hitCenter)) await page.revealControl(selector)
+    await page.resetInputTrace()
+    let last
+    const center = await page.waitForValue(hitCenter, point => {
+      const stable = point && point.x === last?.x && point.y === last?.y
+      last = point
+      return stable
+    }, { label: `stable, hit-testable ${selector}` })
     await page.tap({ ...center, touch: scenario.touch })
-    const trace = await page.inputTrace()
-    check(failures, selector.includes(trace?.click?.test) || selector.includes(trace?.click?.testId), `${selector} real click missed: ${JSON.stringify(trace?.click)}`)
+    const { click } = await page.inputTrace()
+    if (selector !== `[data-test="${click?.test}"]` && selector !== `[data-testid="${click?.testId}"]`) {
+      throw new Error(`${selector} real click missed: ${JSON.stringify(click)}`)
+    }
   }
-  const before = await page.evaluate(state)
+  const before = await page.waitForValue(state, value => value.hp > 0 && value.rings === 0, { label: 'default HP bars' })
   await tap('[data-test="pb-secondary-entry"]')
   await page.waitFor(() => !!document.querySelector('[data-testid="pb-hp-mode-ring"]'), { label: 'HP mode display controls' })
-  await page.evaluate(`document.querySelector('[data-testid="pb-hp-mode-ring"]').scrollIntoView({ block: 'nearest' })`)
   await tap('[data-testid="pb-hp-mode-ring"]')
   const manualRing = await page.waitForValue(state, value => value.rings > 0 && value.hp === 0, { label: 'ring mode selected' })
   check(failures, manualRing.reload === 0 && !manualRing.overflow, 'ring mode hides reload without overflowing the page')

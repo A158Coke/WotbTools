@@ -222,10 +222,6 @@
   inset-inline-start: max(var(--space-2), var(--pb-safe-left));
   inset-block-end: calc(max(var(--space-2), var(--pb-safe-bottom)) + var(--control-h-sm) + var(--space-4));
 }
-.pb-root.playback-workspace.phone-form:not(.portrait-flow) .scene-fs-btn.floating {
-  top: max(var(--space-2), var(--pb-safe-top));
-  right: max(var(--space-2), var(--pb-safe-right));
-}
 .pb-root.playback-workspace.phone-form:not(.portrait-flow) .ui-restore {
   top: max(var(--space-2), var(--pb-safe-top));
   right: max(var(--space-2), var(--pb-safe-right));

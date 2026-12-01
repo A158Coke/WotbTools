@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MonitorX, RotateCcw, TriangleAlert } from 'lucide-vue-next'
 import EmptyState from './EmptyState.vue'
@@ -14,9 +14,12 @@ const props = defineProps({
   webglStatus: { type: String, default: WEBGL_STATUS.UNAVAILABLE },
   retryable: { type: Boolean, default: true },
   dismissible: { type: Boolean, default: false },
+  passive: { type: Boolean, default: false },
 })
 const emit = defineEmits(['retry', 'dismiss'])
 const { t } = useI18n()
+const progressCard = ref(null)
+defineExpose({ progressCard })
 
 const percent = computed(() => progressPercent(props.progress))
 const unsupportedDescription = computed(() => t(
@@ -50,8 +53,8 @@ const unsupportedDescription = computed(() => t(
     </EmptyState>
   </div>
 
-  <div v-else class="scene-status-overlay" data-testid="scene3d-loading">
-    <div class="scene-status-progress" role="status" aria-live="polite">
+  <div v-else class="scene-status-overlay" :class="{ 'is-passive': passive }" data-testid="scene3d-loading">
+    <div ref="progressCard" class="scene-status-progress" role="status" aria-live="polite">
       <span class="scene-status-label">{{ message || t('scene3d.loading') }}</span>
       <div
         class="progress-track"
@@ -102,6 +105,7 @@ const unsupportedDescription = computed(() => t(
   box-shadow: var(--elevation-2);
   pointer-events: auto;
 }
+.is-passive .scene-status-progress { pointer-events: none; }
 
 .scene-status-label { grid-column: 1 / -1; color: var(--color-text-primary); font: var(--type-body); }
 .scene-status-percent { color: var(--color-text-secondary); font: var(--type-caption); font-variant-numeric: tabular-nums; }
