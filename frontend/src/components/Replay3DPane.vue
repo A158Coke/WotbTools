@@ -105,6 +105,9 @@ useIntersectionObserver(controlsEl, ([entry]) => {
 }, { threshold: [0, 0.99] })
 const transportUnavailable = computed(() => !store.hasData || uiHidden.value
   || controlsCollapsed.value || !controlsInViewport.value)
+// 远近滑块的显示条件：模板里的 SceneDistanceSlider 与根节点 .scene-dist-edge（全屏时给滑块让列）共用这一份
+const sceneDistVisible = computed(() => isPhone.value && !isPortrait.value && !uiHidden.value
+  && (store.cam === 'free' || store.cam === 'top'))
 const floatingFullscreen = computed(() => transportUnavailable.value || (isPhone.value && isPortrait.value))
 const floatingSettings = computed(() => isFullscreen.value && !uiHidden.value
   && (transportUnavailable.value || annotationOpen.value))
@@ -156,7 +159,7 @@ watch(() => props.settingsRequest, (request) => {
     <Scene3DStatus v-else-if="!webgl.supported" mode="unsupported" :webgl-status="webgl.status" />
     <p v-else-if="blockedReason" class="pb-note" data-testid="replay3d-blocked">{{ blockedReason }}</p>
     <p v-else-if="!file" class="pb-note" data-testid="replay3d-empty">{{ $t('agentReplay.no_file') }}</p>
-    <div v-else class="pb-root playback-workspace transport-docked" ref="rootEl" :class="{ 'phone-form': isPhone, 'portrait-flow': portraitFlow, 'roster-side': showRoster && !portraitFlow, 'compact-bar': compactBar }" :style="[playbackTeamCssVars, { '--pb-floating-inset': `${floatingBounds.inset}px`, '--pb-floating-bottom': `${floatingBounds.bottom}px` }]" data-testid="replay3d-root" data-scene-surface data-tour="replay3d-workspace">
+    <div v-else class="pb-root playback-workspace transport-docked" ref="rootEl" :class="{ 'phone-form': isPhone, 'portrait-flow': portraitFlow, 'roster-side': showRoster && !portraitFlow, 'compact-bar': compactBar, 'scene-dist-edge': isFullscreen && sceneDistVisible }" :style="[playbackTeamCssVars, { '--pb-floating-inset': `${floatingBounds.inset}px`, '--pb-floating-bottom': `${floatingBounds.bottom}px` }]" data-testid="replay3d-root" data-scene-surface data-tour="replay3d-workspace">
       <SceneFullscreenButton
         v-if="fullscreenSupported && floatingFullscreen"
         ref="floatingFullscreenButton"
@@ -179,7 +182,7 @@ watch(() => props.settingsRequest, (request) => {
       />
       <SceneDistanceSlider
         :get-scene-api="() => sceneApi"
-        :visible="isPhone && !isPortrait && !uiHidden && (store.cam === 'free' || store.cam === 'top')"
+        :visible="sceneDistVisible"
       />
       <div class="pb-stage" data-testid="replay3d-stage" :data-quality="store.qualityKey" :data-camera="store.cam">
         <div ref="stageSquare" class="stage-square">

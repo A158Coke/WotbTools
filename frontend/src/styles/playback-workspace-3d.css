@@ -75,7 +75,7 @@
 }
 .pb-root.playback-workspace.roster-side:not(.portrait-flow).phone-form { --pb-overlay-lane-w: clamp(8.25rem, 17vw, 9rem); }
 .pb-root.playback-workspace.roster-side:not(.portrait-flow).phone-form > .hud {
-  max-inline-size: min(calc(100% - 2 * var(--pb-overlay-lane-w) - var(--space-4)), 520px);
+  max-inline-size: min(calc(100% - 2 * var(--pb-overlay-lane-w) - 2 * var(--pb-scene-dist-col, 0px) - var(--space-4)), 520px);
 }
 
 @media (orientation: landscape) {
@@ -113,7 +113,7 @@
 .pb-root.playback-workspace.phone-form:not(.portrait-flow) > .hud {
   inset-block-start: max(var(--space-1), var(--pb-safe-top));
   max-inline-size: min(
-    calc(100% - 2 * (max(var(--space-1), var(--pb-safe-left), var(--pb-safe-right)) + var(--pb-overlay-lane-w, 0px) + var(--space-1))),
+    calc(100% - 2 * (max(var(--space-1), var(--pb-safe-left), var(--pb-safe-right)) + var(--pb-overlay-lane-w, 0px) + var(--pb-scene-dist-col, 0px) + var(--space-1))),
     520px);
 }
 .pb-root.playback-workspace.phone-form:not(.portrait-flow) > .controls {
@@ -214,9 +214,17 @@
 .pb-root.playback-workspace.transport-docked.phone-form:not(.portrait-flow) .scene-dist {
   bottom: calc(var(--pb-controls-dock-h, 0px) + max(var(--space-2), var(--pb-safe-bottom)) + var(--space-2));
 }
-/* 远近滑块贴最右端（沿用上面的 right: max(space-2, safe-right)）；右侧队伍栏整体左移，为滑块让出一列。 */
-.pb-root.playback-workspace.compact-bar.roster-side.phone-form:not(.portrait-flow) .team-lane.side-right {
-  inset-inline-end: calc(max(var(--space-2), var(--pb-safe-right)) + var(--hit-min-comfortable) + var(--space-1));
+/* 全屏且远近滑块实际显示（根节点 .scene-dist-edge，条件与 Replay3DPane 里的滑块 visible 同源）时：
+   滑块保持第 127 行的 right（最右端 + 安全边距），右侧队伍栏与顶部 HUD 共用 --pb-scene-dist-col 为它让出一列。
+   非全屏或滑块不显示时不改变名册与 HUD 边距；非全屏横屏沿用原来的“滑块在队伍栏左侧”。 */
+.pb-root.playback-workspace.compact-bar.roster-side.phone-form.scene-dist-edge:not(.portrait-flow) {
+  --pb-scene-dist-col: calc(var(--hit-min-comfortable) + var(--space-1));
+}
+.pb-root.playback-workspace.compact-bar.roster-side.phone-form.scene-dist-edge:not(.portrait-flow) .team-lane.side-right {
+  inset-inline-end: calc(max(var(--space-2), var(--pb-safe-right)) + var(--pb-scene-dist-col));
+}
+.pb-root.playback-workspace.compact-bar.roster-side.phone-form:not(.portrait-flow, .scene-dist-edge) .scene-dist {
+  right: calc(var(--space-1) + var(--pb-overlay-lane-w) + var(--space-2));
 }
 .pb-root.playback-workspace.phone-form:not(.portrait-flow) .pb-fps {
   inset-inline-end: auto;
