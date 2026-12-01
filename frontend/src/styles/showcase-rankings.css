@@ -69,8 +69,10 @@
   .lb-wrap .lb-toolbar.h100-toolbar > button:nth-child(5) { grid-area: 3 / 2; }
 }
 
-/* 桌面端固定外壳：排行榜表格在固定区块内滚动，取消整页滚动 */
+/* 桌面端固定外壳：排行榜表格在固定区块内滚动，取消整页滚动。
+   矮窗口（768–1199px 宽、约 700px 高）里领奖台 + 筛选栏本身就可能高于可用高度，
+   因此面板自己保留纵向滚动兜底；表格再设最小高度，避免被压成 0 后分页器和页脚把控件盖住。 */
 .app-main > .lb-wrap.page-fill { width: 100%; padding-bottom: var(--space-4); }
-.lb-wrap.page-fill > [data-hof-pane] { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
+.lb-wrap.page-fill > [data-hof-pane] { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .lb-wrap.page-fill > [data-hof-pane] > * { flex: none; }
-.lb-wrap.page-fill > [data-hof-pane] > .tablewrap { flex: 0 1 auto; min-height: 0; max-height: none; }
+.lb-wrap.page-fill > [data-hof-pane] > .tablewrap { flex: 0 1 auto; min-height: 12rem; max-height: none; }

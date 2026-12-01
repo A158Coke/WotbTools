@@ -202,8 +202,10 @@
 @media (width < 1200px) { .hof-review-layout { grid-template-columns: minmax(0, 1fr); } .hof-review-empty { display: none; } }
 @media (width < 768px) { .hof-admin-filters { grid-template-columns: minmax(0, 1fr); } }
 
-/* 桌面端固定外壳（records / audit 标签页）：表格在固定区块内滚动 */
+/* 桌面端固定外壳（records / audit 标签页）：表格在固定区块内滚动。
+   紧凑主视觉已经占掉大半高度，区块本身必须保留纵向滚动兜底，否则筛选栏之后的行、
+   下载/删除按钮和分页器会落到 #app 的 overflow:hidden 之外被页脚盖住。 */
 .app-main > .hof-admin.page-fill { padding-bottom: var(--space-4); }
-.hof-admin.page-fill > .hof-admin-section { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
+.hof-admin.page-fill > .hof-admin-section { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .hof-admin.page-fill > .hof-admin-section > * { flex: none; }
-.hof-admin.page-fill > .hof-admin-section > .tablewrap { flex: 0 1 auto; min-height: 0; overscroll-behavior: contain; }
+.hof-admin.page-fill > .hof-admin-section > .tablewrap { flex: 0 1 auto; min-height: 12rem; overscroll-behavior: contain; }
