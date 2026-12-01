@@ -235,6 +235,28 @@ export async function runCatalogHofDocScenario(env, scenario) {
       await tap('[data-testid=doc-back-to-top]')
       await page.waitForValue('window.scrollY < 2', Boolean)
     }
+    if (scenario.mode === 'docs' && scenario.width >= 1200 && scenario.profile === 'summer') {
+      // 独立组件夹具使用 window；真实路由必须在 main 内定位、回顶并且能完整打印。
+      await page.goto(`${env.origin}/?view=history#section-4`)
+      await page.waitForValue(`(() => {
+        const main = document.querySelector('#main'), heading = document.getElementById('section-4')
+        if (!main || !heading || main.scrollTop === 0 || window.scrollY !== 0) return false
+        const { top, bottom } = heading.getBoundingClientRect()
+        return top >= main.getBoundingClientRect().top - 1 && bottom <= main.getBoundingClientRect().bottom
+      })()`, Boolean, { label: 'history deep link inside main' })
+      const position = await page.evaluate('history.state.position')
+      const lastLink = '[data-testid=doc-toc] li:last-child a'
+      await tap(lastLink)
+      await page.waitForValue('history.state.position', value => value === position + 1)
+      await page.waitForValue(`document.querySelector('${lastLink}').getAttribute('aria-current') === 'location'`, Boolean)
+      await tap('[data-testid=doc-back-to-top]')
+      await page.waitForValue('document.querySelector("#main").scrollTop <= 1 && window.scrollY === 0', Boolean)
+      await cdp('Emulation.setEmulatedMedia', { media: 'print' })
+      const pages = await cdp('Page.printToPDF', {})
+      assert.ok((Buffer.from(pages.data, 'base64').toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length > 1,
+        '长文档应能输出多页')
+      await cdp('Emulation.setEmulatedMedia', { media: 'screen' })
+    }
     assert.ok(await page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), '页面不得产生横向溢出')
     if (scenario.touch !== false) {
       const touch = await measureTouchTargets(page)

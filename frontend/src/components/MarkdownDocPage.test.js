@@ -64,4 +64,25 @@ describe('MarkdownDocPage（审计 PG-14：长文档目录）', () => {
       else Reflect.deleteProperty(window, 'scrollY')
     }
   })
+
+  it('窄屏挂载后再切换到固定外壳：.app-main 的滚动仍然显示回顶钮', async () => {
+    document.body.innerHTML = '<div id="app"><main class="app-main"></main></div>'
+    const main = document.querySelector('#app > .app-main')
+    Object.defineProperty(main, 'clientHeight', { configurable: true, value: 400 })
+    Object.defineProperty(main, 'scrollTop', { configurable: true, writable: true, value: 0 })
+    try {
+      // 挂载时还是窄屏（没有 desktop-shell 类）。
+      const wrapper = mount(MarkdownDocPage, { props: { source: SOURCE }, global: { mocks: { $t: key => key } } })
+      // 窗口放大后 AppShell 切换外壳，滚动容器变成 .app-main。
+      document.documentElement.classList.add('desktop-shell')
+      main.scrollTop = 1200
+      main.dispatchEvent(new Event('scroll'))
+      await nextTick()
+      expect(wrapper.find('[data-testid="doc-back-to-top"]').exists()).toBe(true)
+      wrapper.unmount()
+    } finally {
+      document.documentElement.classList.remove('desktop-shell')
+      document.body.innerHTML = ''
+    }
+  })
 })

@@ -145,26 +145,24 @@ async function main() {
     for (const scenario of scenarios) {
       await page.emulate(scenario)
       await openMapPreview(page, origin)
-      const g = await page.probe(mapPreviewGeometryProbe)
+      const g = await page.waitForValue(`(${mapPreviewGeometryProbe.toString()})()`, result => result?.ready,
+        { label: 'map stage, square and controls rendered' })
       const problems = []
-      if (!g.ready) problems.push('map2d not rendered')
-      else {
-        if (g.isPhoneLayout !== scenario.phone) problems.push(`phone layout=${g.isPhoneLayout} expected=${scenario.phone}`)
-        if (g.centerXError > 2) problems.push(`square centerX error ${g.centerXError.toFixed(1)}px`)
-        if (g.aspectError > 1) problems.push(`square not square (${g.square.width}x${g.square.height})`)
-        if (scenario.phone && g.widthError > 1) problems.push(`square width ${g.square.width.toFixed(1)} != stage width ${g.stage.width.toFixed(1)}`)
-        if (g.horizontalOverflow) problems.push('horizontal overflow')
-        if (scenario.phone && g.mapToControlsGap > 2) problems.push(`map→controls gap ${g.mapToControlsGap.toFixed(1)}px`)
-        if (!scenario.phone && Math.abs(g.bodyFillContractError) > 1) {
-          problems.push(`desktop body-fill contract error ${g.bodyFillContractError?.toFixed(1)}px`)
-        }
-        if (!g.fullscreenHit) problems.push('fullscreen button not hit-testable')
-        if (g.fullscreenTopRight && (Math.abs(g.fullscreenTopRight.topError - 8) > 4 || Math.abs(g.fullscreenTopRight.rightError - 8) > 4)) {
-          problems.push(`fullscreen button not top-right (top ${g.fullscreenTopRight.topError.toFixed(1)}px, right ${g.fullscreenTopRight.rightError.toFixed(1)}px)`)
-        }
-        for (const btn of g.toolButtons) {
-          if (!btn.hit) problems.push(`button ${btn.id} not hit-testable`)
-        }
+      if (g.isPhoneLayout !== scenario.phone) problems.push(`phone layout=${g.isPhoneLayout} expected=${scenario.phone}`)
+      if (g.centerXError > 2) problems.push(`square centerX error ${g.centerXError.toFixed(1)}px`)
+      if (g.aspectError > 1) problems.push(`square not square (${g.square.width}x${g.square.height})`)
+      if (scenario.phone && g.widthError > 1) problems.push(`square width ${g.square.width.toFixed(1)} != stage width ${g.stage.width.toFixed(1)}`)
+      if (g.horizontalOverflow) problems.push('horizontal overflow')
+      if (scenario.phone && g.mapToControlsGap > 2) problems.push(`map→controls gap ${g.mapToControlsGap.toFixed(1)}px`)
+      if (!scenario.phone && Math.abs(g.bodyFillContractError) > 1) {
+        problems.push(`desktop body-fill contract error ${g.bodyFillContractError?.toFixed(1)}px`)
+      }
+      if (!g.fullscreenHit) problems.push('fullscreen button not hit-testable')
+      if (g.fullscreenTopRight && (Math.abs(g.fullscreenTopRight.topError - 8) > 4 || Math.abs(g.fullscreenTopRight.rightError - 8) > 4)) {
+        problems.push(`fullscreen button not top-right (top ${g.fullscreenTopRight.topError.toFixed(1)}px, right ${g.fullscreenTopRight.rightError.toFixed(1)}px)`)
+      }
+      for (const btn of g.toolButtons) {
+        if (!btn.hit) problems.push(`button ${btn.id} not hit-testable`)
       }
       if (problems.length) {
         failed++
@@ -173,6 +171,22 @@ async function main() {
         console.log(`[PASS] ${scenario.name} square=${g.square.width.toFixed(0)}x${g.square.height.toFixed(0)} gap=${g.mapToControlsGap?.toFixed(1)}`)
       }
 
+      if (!scenario.phone) {
+        // 模拟页脚文案换行，不调整 window，确认地图会让出新占用的空间。
+        const original = await page.probe(() => {
+          const footer = document.querySelector('.app-footer')
+          const height = document.querySelector('.map2d-body').clientHeight
+          const extra = document.createElement('p')
+          extra.textContent = footer.innerText
+          extra.style.flexBasis = '100%'
+          footer.append(extra)
+          return height
+        })
+        await page.waitForValue(`(() => {
+          const map = document.querySelector('.map2d-body'), footer = document.querySelector('.app-footer')
+          return map.clientHeight < ${original} && map.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top + 2
+        })()`, Boolean, { label: '地图在页脚换行后仍位于主区域内' })
+      }
       if (scenario.phone && g.controls.bottom <= scenario.height) {
         let entryPoint = null
         for (let i = 0; i < 20; i++) {

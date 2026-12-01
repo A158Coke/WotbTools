@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue'
+import { usePageScrollScope } from '../composables/usePageScrollScope.js'
 import { useI18n } from 'vue-i18n'
 import { createReusableTemplate } from '@vueuse/core'
 import { useHofReplayUpload } from '../composables/useHofReplayUpload.js'
-import { useBreakpoint } from '../composables/useBreakpoint.js'
 import { mapLabel } from '../utils/helpers.js'
 import { apiErrorLabel, formatDateTimeMinute } from '../utils/display.js'
 import { HUNDRED_VEHICLES } from '../utils/hundredVehicles.js'
@@ -11,7 +11,7 @@ import { formatGameVersion } from '../utils/gameVersion.js'
 import { resolveVehicleName, vehicleNameIndex } from '../utils/hofVehicles.js'
 import * as api from '../api/hall-of-fame.js'
 import type { components } from '../api/generated/http-contract.js'
-import { compactChips, pageTotalItems, rankClass, scrollBoardIntoView, uniqueValues, useHofAccess, useHofEpoch, vehicleChips, vehicleHint, vehicleValueLabel as valueLabel, type HofQuery, type PickerOption } from './hofBoardShared.js'
+import { compactChips, pageTotalItems, rankClass, scrollBoardIntoView, uniqueValues, useHofAccess, useHofBoardLayout, useHofEpoch, vehicleChips, vehicleHint, vehicleValueLabel as valueLabel, type HofQuery, type PickerOption } from './hofBoardShared.js'
 import FilterChips from './FilterChips.vue'
 import AppSheet from './AppSheet.vue'
 import AppDialog from './AppDialog.vue'
@@ -24,11 +24,12 @@ import VehiclePicker from './VehiclePicker.vue'
 type HofRecord = components['schemas']['HallOfFameRecord']
 type VehicleOption = components['schemas']['HofVehicleOption']
 
-defineProps<{ active?: boolean, filterOpen?: boolean, sheetTarget?: HTMLElement | null }>()
+const props = defineProps<{ active?: boolean, filterOpen?: boolean, sheetTarget?: HTMLElement | null }>()
+const pageScroll = usePageScrollScope('hof:single', { active: () => !!props.active })
 const emit = defineEmits<{ 'query-change': [], 'toggle-filters': [], 'close-filters': [] }>()
 
 const { locale, t, te } = useI18n()
-const { isCompact } = useBreakpoint()
+const { fill, isCompact, useFilterSheet } = useHofBoardLayout()
 const { hofAvailability, requireLogin } = useHofAccess()
 const [DefineFilters, ReuseFilters] = createReusableTemplate()
 const pane = ref<HTMLElement | null>(null)
@@ -112,10 +113,12 @@ async function load() {
       tier: vehicleTier.value,
       nickname: nickname.value.trim(),
     }
+    const scrollRequest = pageScroll.request(params)
     const res = await api.hofList(params)
     if (epoch !== currentEpoch()) return
     if (generation !== loadGeneration) return
     rows.value = res.items || []
+    scrollRequest.commit()
     totalPages.value = res.totalPages || 0
     totalItems.value = pageTotalItems(res)
   } catch (e) {
@@ -261,7 +264,7 @@ defineExpose({
 
 <template>
   <div ref="pane" data-hof-pane="single">
-    <ShowcaseHero v-if="active" section="hof" :kicker="$t('hof.btn')" :title="$t('hof.title')" :description="$t('hof.subtitle')">
+    <ShowcaseHero v-if="active" :compact="fill" :height-mode="fill ? 'content' : 'showcase'" section="hof" :kicker="$t('hof.btn')" :title="$t('hof.title')" :description="$t('hof.subtitle')">
       <template v-if="totalItems != null" #stats><div><span class="lb-hero-stat-label">{{ $t('hof.heroTotal') }}</span><strong>{{ totalItems.toLocaleString(locale) }}</strong></div></template>
       <template #actions>
       <div class="lb-submit-row">
@@ -273,7 +276,7 @@ defineExpose({
       </template>
     </ShowcaseHero>
 
-    <HofPodium v-if="page === 1 && rows.length >= 3 && !error" :rows="podiumRows" :compact="isCompact" :locale="locale" />
+    <HofPodium v-if="!fill && page === 1 && rows.length >= 3 && !error" :rows="podiumRows" :compact="isCompact" :locale="locale" />
 
     <AppDialog :open="showUploadModal" :title="$t('hof.upload_title')" class="hof-upload-modal" @close="showUploadModal = false">
         <section class="hof-rules" data-testid="hof-rules-single">
@@ -301,10 +304,10 @@ defineExpose({
         </section>
     </AppDialog>
 
-    <FilterChips data-tour="hof-filters" v-if="isCompact" :chips="chips" :open="filterOpen" @toggle="emit('toggle-filters')" @remove="removeFilter" />
+    <FilterChips data-tour="hof-filters" v-if="useFilterSheet" :chips="chips" :open="filterOpen" @toggle="emit('toggle-filters')" @remove="removeFilter" />
     <DefineFilters>
-    <div class="lb-toolbar-host" :data-tour="isCompact ? 'hof-filter-options' : 'hof-filters'" :class="{ 'is-sheet': isCompact }">
-      <div v-if="isCompact" class="lb-sheet-head">
+    <div class="lb-toolbar-host" :data-tour="useFilterSheet ? 'hof-filter-options' : 'hof-filters'" :class="{ 'is-sheet': useFilterSheet }">
+      <div v-if="useFilterSheet" class="lb-sheet-head">
         <strong>{{ $t('filters.title') }}</strong>
         <AppButton variant="primary" data-testid="filter-done" @click="emit('close-filters')">{{ $t('filters.done') }}</AppButton>
       </div>
@@ -328,7 +331,7 @@ defineExpose({
         </select>
       </label>
       <div class="lb-limit"><label class="lb-label" for="hof-single-vehicle">{{ $t('hof.selectVehicle') }}</label>
-        <VehiclePicker :model-value="selectedTankId ?? undefined" @update:model-value="selectedTankId = $event" class="hof-vehicle-select" input-id="hof-single-vehicle"
+        <VehiclePicker :inline="useFilterSheet" :model-value="selectedTankId ?? undefined" @update:model-value="selectedTankId = $event" class="hof-vehicle-select" input-id="hof-single-vehicle"
                        :options="pickerOptions" :null-label="$t('hof.all_tanks')" :fallback-label="selectedTankLabel"
                        :disabled="vehicleOptionsLoading" @change="onVehicleChange" />
       </div>
@@ -362,93 +365,96 @@ defineExpose({
 
     </div>
     </DefineFilters>
-    <AppSheet v-if="isCompact" :portal-to="sheetTarget" :open="filterOpen" :title="$t('filters.title')" @close="emit('close-filters')"><ReuseFilters /></AppSheet>
+    <AppSheet v-if="useFilterSheet" :portal-to="sheetTarget" :open="filterOpen" :title="$t('filters.title')" @close="emit('close-filters')"><ReuseFilters /></AppSheet>
     <ReuseFilters v-else />
-    <p v-if="selectedTankId && !isCompact" class="lb-filter-hint">
-      {{ $t('hof.filter_tank') }}: <strong>{{ selectedTankLabel }}</strong>
-    </p>
+    <div class="hof-board-body" data-scroll-id="hof:single">
+      <HofPodium v-if="fill && page === 1 && rows.length >= 3 && !error" :rows="podiumRows" :compact="isCompact" :locale="locale" />
+      <p v-if="selectedTankId && !isCompact" class="lb-filter-hint">
+        {{ $t('hof.filter_tank') }}: <strong>{{ selectedTankLabel }}</strong>
+      </p>
 
-    <p v-if="downloadErr" class="lb-upload-msg err">{{ downloadErr }}</p>
-    <p v-if="error" class="error">{{ $t('hof.error') }}: {{ error }}</p>
-    <p v-else-if="loading && !rows.length" class="muted">{{ $t('hof.loading') }}</p>
-    <p v-else-if="!rows.length" class="muted">{{ $t('hof.empty') }}</p>
-    <div v-else-if="!isCompact" class="tablewrap" data-hof-board data-tour="hof-records" :class="{ 'is-stale': loading }" :aria-busy="loading">
-      <table>
-        <thead>
-          <tr>
-            <th>{{ $t('hof.rank') }}</th>
-            <th>{{ $t('hof.nickname') }}</th>
-            <th>{{ $t('hof.tank_name') }}</th>
-            <th>{{ $t('hof.battleTypeLabel') }}</th>
-            <th>{{ $t('hof.damage_dealt') }}</th>
-            <th>{{ $t('hof.map') }}</th>
-            <th>{{ $t('hof.version') }}</th>
-            <th>{{ $t('hof.battle_time') }}</th>
-            <th>{{ $t('hof.upload_time') }}</th>
-            <th>{{ $t('hof.replay') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="r in rows" :key="r.id">
-            <td><span class="rk" :class="rankClass(r.rank)">{{ r.rank }}</span></td>
-            <td>{{ r.nickname }}</td>
-            <td>
-              <button
-                v-if="!selectedTankId"
-                type="button"
-                class="lb-tank-link"
-                :title="$t('hof.filter_by_tank')"
-                @click="filterByTank(r.tankId, r.tankName)"
-              >{{ r.tankName }}</button>
-              <span v-else>{{ r.tankName }}</span>
-            </td>
-            <td><span class="bt-badge" :class="r.battleType === 'RATING' ? 'bt-rating' : 'bt-random'">{{ battleTypeLabel(r.battleType) }}</span></td>
-            <td class="lb-dmg">{{ r.damageDealt.toLocaleString() }}</td>
-            <td>{{ mapLabel(r.mapName, locale) }}</td>
-            <td class="lb-version">{{ fmtVersion(r.version) }}</td>
-            <td class="lb-time">{{ fmtTime(r.battleTime) || '-' }}</td>
-            <td class="lb-time">{{ fmtTime(r.createdAt) }}</td>
-            <td class="lb-replay">
-              <button
-                v-if="r.replayAvailable"
-                type="button"
-                class="lb-download"
-                :disabled="downloadingId === r.id"
-                :title="downloadingId === r.id ? $t('hof.downloading') : $t('hof.download')"
-                :aria-label="downloadingId === r.id ? $t('hof.downloading') : $t('hof.download')"
-                @click="download(r.id)"
-              >
-                <svg class="ic" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M8 15l4 4 4-4M12 3v16" /></svg>
-              </button>
-              <span v-else class="lb-no-replay">—</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <p v-if="downloadErr" class="lb-upload-msg err">{{ downloadErr }}</p>
+      <p v-if="error" class="error">{{ $t('hof.error') }}: {{ error }}</p>
+      <p v-else-if="loading && !rows.length" class="muted">{{ $t('hof.loading') }}</p>
+      <p v-else-if="!rows.length" class="muted">{{ $t('hof.empty') }}</p>
+      <div v-else-if="!isCompact" class="tablewrap" data-hof-board data-tour="hof-records" :class="{ 'is-stale': loading }" :aria-busy="loading">
+        <table>
+          <thead>
+            <tr>
+              <th>{{ $t('hof.rank') }}</th>
+              <th>{{ $t('hof.nickname') }}</th>
+              <th>{{ $t('hof.tank_name') }}</th>
+              <th>{{ $t('hof.battleTypeLabel') }}</th>
+              <th>{{ $t('hof.damage_dealt') }}</th>
+              <th>{{ $t('hof.map') }}</th>
+              <th>{{ $t('hof.version') }}</th>
+              <th>{{ $t('hof.battle_time') }}</th>
+              <th>{{ $t('hof.upload_time') }}</th>
+              <th>{{ $t('hof.replay') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in rows" :key="r.id" :data-scroll-anchor="r.id">
+              <td><span class="rk" :class="rankClass(r.rank)">{{ r.rank }}</span></td>
+              <td>{{ r.nickname }}</td>
+              <td>
+                <button
+                  v-if="!selectedTankId"
+                  type="button"
+                  class="lb-tank-link"
+                  :title="$t('hof.filter_by_tank')"
+                  @click="filterByTank(r.tankId, r.tankName)"
+                >{{ r.tankName }}</button>
+                <span v-else>{{ r.tankName }}</span>
+              </td>
+              <td><span class="bt-badge" :class="r.battleType === 'RATING' ? 'bt-rating' : 'bt-random'">{{ battleTypeLabel(r.battleType) }}</span></td>
+              <td class="lb-dmg">{{ r.damageDealt.toLocaleString() }}</td>
+              <td>{{ mapLabel(r.mapName, locale) }}</td>
+              <td class="lb-version">{{ fmtVersion(r.version) }}</td>
+              <td class="lb-time">{{ fmtTime(r.battleTime) || '-' }}</td>
+              <td class="lb-time">{{ fmtTime(r.createdAt) }}</td>
+              <td class="lb-replay">
+                <button
+                  v-if="r.replayAvailable"
+                  type="button"
+                  class="lb-download"
+                  :disabled="downloadingId === r.id"
+                  :title="downloadingId === r.id ? $t('hof.downloading') : $t('hof.download')"
+                  :aria-label="downloadingId === r.id ? $t('hof.downloading') : $t('hof.download')"
+                  @click="download(r.id)"
+                >
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M8 15l4 4 4-4M12 3v16" /></svg>
+                </button>
+                <span v-else class="lb-no-replay">—</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <ol v-else class="lb-cards" data-hof-board data-tour="hof-records" :class="{ 'is-stale': loading }" :aria-busy="loading" data-testid="hof-cards">
+        <li v-for="r in rows" :key="r.id" :data-scroll-anchor="r.id" class="lb-card">
+          <span class="rk" :class="rankClass(r.rank)">{{ r.rank }}</span>
+          <div class="lb-card-main">
+            <strong class="lb-card-name">{{ r.nickname }}</strong>
+            <button v-if="!selectedTankId" type="button" class="lb-card-tank" @click="filterByTank(r.tankId, r.tankName)">{{ r.tankName }}</button>
+            <span v-else class="lb-card-tank">{{ r.tankName }}</span>
+            <span class="lb-card-meta">
+              <span class="bt-badge" :class="r.battleType === 'RATING' ? 'bt-rating' : 'bt-random'">{{ battleTypeLabel(r.battleType) }}</span>
+              {{ mapLabel(r.mapName, locale) }} · {{ fmtTime(r.battleTime) || '-' }}
+            </span>
+          </div>
+          <span class="lb-card-value">{{ r.damageDealt.toLocaleString() }}<small>{{ $t('hof.damage_dealt') }}</small></span>
+          <button
+            v-if="r.replayAvailable"
+            type="button"
+            class="lb-card-download"
+            :disabled="downloadingId === r.id"
+            :aria-label="downloadingId === r.id ? $t('hof.downloading') : $t('hof.download')"
+            @click="download(r.id)"
+          ><svg class="ic" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M8 15l4 4 4-4M12 3v16" /></svg></button>
+        </li>
+      </ol>
     </div>
-    <ol v-else class="lb-cards" data-hof-board data-tour="hof-records" :class="{ 'is-stale': loading }" :aria-busy="loading" data-testid="hof-cards">
-      <li v-for="r in rows" :key="r.id" class="lb-card">
-        <span class="rk" :class="rankClass(r.rank)">{{ r.rank }}</span>
-        <div class="lb-card-main">
-          <strong class="lb-card-name">{{ r.nickname }}</strong>
-          <button v-if="!selectedTankId" type="button" class="lb-card-tank" @click="filterByTank(r.tankId, r.tankName)">{{ r.tankName }}</button>
-          <span v-else class="lb-card-tank">{{ r.tankName }}</span>
-          <span class="lb-card-meta">
-            <span class="bt-badge" :class="r.battleType === 'RATING' ? 'bt-rating' : 'bt-random'">{{ battleTypeLabel(r.battleType) }}</span>
-            {{ mapLabel(r.mapName, locale) }} · {{ fmtTime(r.battleTime) || '-' }}
-          </span>
-        </div>
-        <span class="lb-card-value">{{ r.damageDealt.toLocaleString() }}<small>{{ $t('hof.damage_dealt') }}</small></span>
-        <button
-          v-if="r.replayAvailable"
-          type="button"
-          class="lb-card-download"
-          :disabled="downloadingId === r.id"
-          :aria-label="downloadingId === r.id ? $t('hof.downloading') : $t('hof.download')"
-          @click="download(r.id)"
-        ><svg class="ic" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M8 15l4 4 4-4M12 3v16" /></svg></button>
-      </li>
-    </ol>
     <HofPager v-if="rows.length && !error" data-testid="hof-pager" :page="page" :total-pages="totalPages" :total-items="totalItems"
               prev-key="hof.prev" next-key="hof.next" @go="goPage" />
   </div>

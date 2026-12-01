@@ -163,6 +163,17 @@
 
 .page-size { display: inline-flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); color: var(--color-text-secondary); }
 
+.desktop-shell .hof-records-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+}
+.desktop-shell .hof-records-pagination .pagination { padding-block: 0; }
+.desktop-shell .hof-records-pagination .page-size { margin-block-start: 0; }
+
 .error {
   display: inline-block;
   padding: var(--space-2) var(--space-3);
@@ -196,7 +207,7 @@
   --review-top: calc(var(--hof-tabs-top) + var(--hof-tabs-height) + var(--space-2));
   position: sticky;
   top: var(--review-top);
-  max-block-size: calc(100dvh - var(--review-top) - var(--space-4));
+  max-block-size: calc(var(--scrollport-height, 100dvh) - var(--review-top) - var(--space-4));
 }
 .hof-review-empty { display: grid; place-items: center; min-block-size: calc(var(--form-field-min) * 1.5); margin: 0; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-lg); color: var(--color-text-tertiary); }
 @media (width < 1200px) { .hof-review-layout { grid-template-columns: minmax(0, 1fr); } .hof-review-empty { display: none; } }
