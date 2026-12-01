@@ -37,6 +37,8 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
         val targetSize: Long? = null,
         val fallback: Boolean = false,
         val fallbackEnqueueFailed: Boolean = false,
+        val selectionReason: String? = null,
+        val fallbackFullHashRejected: Boolean = false,
     )
 
     data class Report(
@@ -45,7 +47,10 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
         val downloadedBytes: Long? = null,
         val totalBytes: Long? = null,
         val reason: String? = null,
-    )
+        val fromDownloadManager: Boolean = false,
+    ) {
+        val payloadBytes: Long? get() = downloadedBytes.takeIf { fromDownloadManager }
+    }
 
     class Failure(val reason: String) : IOException(reason)
 
@@ -66,7 +71,8 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
                 nullableString(json, "baseSha256"),
                 if (json.has("baseVersionCode") && !json.isNull("baseVersionCode")) json.getInt("baseVersionCode") else null,
                 if (json.has("targetSize") && !json.isNull("targetSize")) json.getLong("targetSize") else null,
-                json.optBoolean("fallback", false), json.optBoolean("fallbackEnqueueFailed", false))
+                json.optBoolean("fallback", false), json.optBoolean("fallbackEnqueueFailed", false),
+                DeltaReason.known(json.optString("selectionReason")), json.optBoolean("fallbackFullHashRejected", false))
                 .also(::validate)
         } catch (failure: Failure) {
             throw failure
@@ -86,7 +92,8 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
             if (same) {
                 val report = query(existing)
                 restartPaused = retry && restartablePausedDownload(report.state, report.reason)
-                if (report.state != "downloadFailed" && !restartPaused) return report.task
+                if (report.state == "verifyFailed" && !retry) return report.task
+                if (report.state !in setOf("downloadFailed", "verifyFailed") && !restartPaused) return report.task
                 if (restartPaused && !stillRestartablePaused(existing)) return report.task
                 if (!retry) {
                     // 崩溃发生在 intent 保存后、enqueue 前：排除所有尚未确定 destination 的候选后才可续入队。
@@ -102,58 +109,48 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
         }
         val full = Task(UUID.randomUUID().toString(), manifest.latestVersionCode,
             manifest.latestVersionName, manifest.sha256, manifest.apkUrl)
-        val task = if (forceFullRetry) full.copy(fallback = true) else selectPackage(full, manifest)
+        val decision = DeltaSelection(manifest)
+        val task = decision.decide(full, appContext, forceFullRetry, ::hash, { privateDirectory().usableSpace })
         validate(task)
-        externalFile(task) // 在保存 intent 前确认目标目录可用。
-        save(task)
+        try { externalFile(task) } catch (error: Exception) {
+            UpdateDiagnostics.record("selection_rejected", task, task.selectionReason, "destination_unavailable", decision = decision)
+            throw error
+        }
+        try { save(task) } catch (error: Exception) {
+            UpdateDiagnostics.record("selection_rejected", task, task.selectionReason, "intent_save_failed", decision = decision)
+            throw error
+        }
+        UpdateDiagnostics.record("selection", task, task.selectionReason, decision = decision)
         return enqueue(task)
     }
 
     private fun downloadUrl(task: Task): String = if (task.packageType == "delta") requireNotNull(task.patchUrl) else task.apkUrl
 
-    /** 只在正式 base identity、收益和空间均可证明时使用 delta。 */
-    private fun selectPackage(full: Task, manifest: VersionManifest): Task {
-        val targetSize = manifest.apkSizeBytes ?: return full
-        if (targetSize > Int.MAX_VALUE.toLong()) return full
-        val info = appContext.applicationInfo
-        if (!info.splitSourceDirs.isNullOrEmpty()) return full
-        @Suppress("DEPRECATION")
-        val installed = try { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionCode } catch (_: Exception) { return full }
-        val patch = manifest.patches.singleOrNull { it.fromVersionCode == installed } ?: return full
-        if (patch.algorithm != "xdelta3-vcdiff" || patch.size > targetSize / MAX_DELTA_RATIO_DENOMINATOR) return full
-        val base = File(info.sourceDir ?: return full)
-        return try {
-            if (!base.isFile || !patch.fromSha256.equals(hash(base), true)) return full
-            val readyDir = privateDirectory()
-            val external = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return full
-            val required = Math.addExact(targetSize, Math.multiplyExact(patch.size, 2))
-            if (readyDir.usableSpace < required || external.usableSpace < required) return full
-            full.copy(packageType = "delta", patchUrl = patch.url, patchSha256 = patch.sha256,
-                patchSize = patch.size, baseSha256 = patch.fromSha256, baseVersionCode = patch.fromVersionCode,
-                targetSize = targetSize)
-        } catch (_: Exception) { full }
-    }
-
     private fun enqueue(task: Task): Task {
-        return try {
+        val id = try {
             val request = DownloadManager.Request(Uri.parse(downloadUrl(task)))
                 .setTitle("WotBTools " + task.versionName)
                 .setMimeType("application/octet-stream")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                 .setDestinationInExternalFilesDir(appContext, Environment.DIRECTORY_DOWNLOADS, "updates/${task.token}.apk")
-            val id = downloads.enqueue(request)
-            task.copy(downloadId = id).also(::save)
-        } catch (failure: Failure) {
-            // enqueue 后 ID commit 失败也保留先前 durable intent，恢复时按精确 URL/destination 认领。
-            throw failure
+            downloads.enqueue(request)
         } catch (error: Exception) {
+            if (task.fallback) UpdateDiagnostics.record("fallback_enqueue_failed", task)
             throw Failure("unknown").apply { initCause(error) }
         }
+        if (task.fallback) UpdateDiagnostics.record("fallback_enqueued", task)
+        val owned = task.copy(downloadId = id)
+        try { save(owned) } catch (error: Exception) {
+            if (task.fallback) UpdateDiagnostics.record("fallback_id_save_failed", task)
+            throw if (error is Failure) error else Failure("unknown").apply { initCause(error) }
+        }
+        return owned
     }
 
     /** 系统 SUCCESSFUL 与私有文件存在都只返回 verifying，绝不直接认定 ready。 */
     fun query(task: Task): Report {
         validate(task)
+        if (task.fallbackFullHashRejected) return Report(task, "verifyFailed", reason = "hashMismatch")
         val readyFile = privateFile(task)
         if (readyFile.isFile) return Report(task, "verifying", readyFile.length(), readyFile.length().takeIf { it > 0 })
         externalFile(task)
@@ -173,7 +170,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
             DownloadManager.STATUS_SUCCESSFUL -> "verifying"
             else -> "downloadFailed"
         }
-        return Report(restored, state, row.downloaded, row.total, downloadFailureReason(row.status, row.reason))
+        return Report(restored, state, row.downloaded, row.total, downloadFailureReason(row.status, row.reason), fromDownloadManager = true)
     }
 
     private fun rows(task: Task): List<Row> = try {
@@ -209,6 +206,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
     /** 已有 private ready 也重新 hash；复制阶段 hash 的是即将安装的私有副本。 */
     fun verify(task: Task, phase: (String) -> Unit = {}): File {
         validate(task)
+        if (task.fallbackFullHashRejected) throw Failure("hashMismatch")
         val ready = privateFile(task)
         val temporary = privateTemp(task)
         if (task.packageType == "delta" && !ready.isFile) return verifyDelta(task, temporary, ready, phase)
@@ -256,6 +254,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
     /** 先验证 base/patch，再应用并核对目标 full SHA；进程重启可从已下载 patch 重做。 */
     private fun verifyDelta(task: Task, temporary: File, ready: File, phase: (String) -> Unit): File {
         try {
+            UpdateDiagnostics.record("verification_phase", task, "verifyingBase")
             val info = appContext.applicationInfo
             @Suppress("DEPRECATION")
             val installed = appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionCode
@@ -266,7 +265,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
             val patch = privatePatch(task)
             val patchSize = requireNotNull(task.patchSize)
             val targetSize = requireNotNull(task.targetSize)
-            phase("verifyingDelta")
+            UpdateDiagnostics.phase(task, "verifyingDelta", phase)
             if (!sourcePatch.isFile || sourcePatch.length() != patchSize) throw Failure("patchHashMismatch")
             if (ready.parentFile!!.usableSpace < Math.addExact(targetSize, patchSize))
                 throw Failure("insufficientStorage")
@@ -291,7 +290,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
             if (copied != patchSize || !requireNotNull(task.patchSha256).equals(hex(digest.digest()), true))
                 throw Failure("patchHashMismatch")
             if (temporary.exists() && !temporary.delete()) throw Failure("fileIo")
-            phase("applyingDelta")
+            UpdateDiagnostics.phase(task, "applyingDelta", phase)
             try {
                 applyDelta(base, patch, temporary, targetSize)
             } catch (_: LinkageError) {
@@ -301,7 +300,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
             } catch (_: Exception) {
                 throw Failure("patchApplyFailed")
             }
-            phase("verifyingTargetApk")
+            UpdateDiagnostics.phase(task, "verifyingTargetApk", phase)
             if (temporary.length() != targetSize || !task.sha256.equals(hash(temporary), true)) throw Failure("targetHashMismatch")
             if (!temporary.renameTo(ready)) throw Failure("fileIo")
             patch.delete()
@@ -314,12 +313,20 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
     }
 
     /** 先安全清掉旧 patch，再持久化 full intent；崩溃恢复不重复入队。 */
-    fun fallbackToFull(task: Task): Task {
+    fun fallbackToFull(task: Task, reason: String? = null): Task {
         if (task.packageType != "delta") throw Failure("taskMissing")
-        cleanupOwnedFiles(task)
+        UpdateDiagnostics.record("fallback_attempt", task, reason)
+        try { cleanupOwnedFiles(task) } catch (error: Exception) {
+            UpdateDiagnostics.record("fallback_cleanup_failed", task)
+            throw error
+        }
         val full = task.copy(downloadId = null, packageType = "full", patchUrl = null, patchSha256 = null,
             patchSize = null, baseSha256 = null, baseVersionCode = null, fallback = true)
-        save(full)
+        try { save(full) } catch (error: Exception) {
+            UpdateDiagnostics.record("fallback_intent_failed", task)
+            throw error
+        }
+        UpdateDiagnostics.record("fallback_intent_committed", full)
         return enqueueFallback(full)
     }
 
@@ -331,7 +338,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
     }
 
     fun recoverFallback(task: Task): Task {
-        if (!task.fallback || task.fallbackEnqueueFailed || task.downloadId != null || task.packageType != "full") return task
+        if (!task.fallback || task.fallbackEnqueueFailed || task.fallbackFullHashRejected || task.downloadId != null || task.packageType != "full") return task
         val report = query(task)
         if (report.state != "downloadFailed") return report.task
         if (rows(task).none { it.localUri == null || matches(task, it) } && !externalFile(task).exists()) return enqueueFallback(task)
@@ -406,6 +413,13 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
         return true
     }
 
+    /** Keep the fallback choice after a bad full download, including across process death. */
+    fun discardCorruptFull(task: Task) {
+        if (!task.fallback) return cleanup(task)
+        save(task.copy(fallbackFullHashRejected = true))
+        cleanupOwnedFiles(task)
+    }
+
     private fun invalidate(task: Task) {
         // 校验失败时先去掉所有本任务产物；任何清理异常都不能把失败变成可安装。
         listOf(privateFile(task), privateTemp(task)).forEach { it.delete() }
@@ -426,6 +440,7 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             appContext.startActivity(intent)
+            UpdateDiagnostics.record("install_requested", task)
             true
         }
     } catch (_: Exception) { false }
@@ -439,7 +454,8 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
             .put("patchSha256", task.patchSha256 ?: JSONObject.NULL).put("patchSize", task.patchSize ?: JSONObject.NULL)
             .put("baseSha256", task.baseSha256 ?: JSONObject.NULL).put("baseVersionCode", task.baseVersionCode ?: JSONObject.NULL)
             .put("targetSize", task.targetSize ?: JSONObject.NULL).put("fallback", task.fallback)
-            .put("fallbackEnqueueFailed", task.fallbackEnqueueFailed)
+            .put("fallbackEnqueueFailed", task.fallbackEnqueueFailed).put("selectionReason", task.selectionReason)
+            .put("fallbackFullHashRejected", task.fallbackFullHashRejected)
         if (!preferences.edit().putString(TASK_KEY, json.toString()).commit()) throw Failure("fileIo")
     }
 
@@ -453,7 +469,8 @@ class ApkUpdater(context: Context, private val applyDelta: (File, File, File, Lo
             task.baseVersionCode?.let { it >= 0 && it < task.versionCode } == true && !task.fallback)
         if (!tokenValid || task.versionCode < 0 || task.versionName.isBlank() || !SHA256.matches(task.sha256) ||
             url?.scheme != "https" || url.host.isNullOrBlank() || (task.downloadId != null && task.downloadId < 0) ||
-            task.packageType !in setOf("full", "delta") || !deltaValid)
+            task.packageType !in setOf("full", "delta") || !deltaValid ||
+            (task.fallbackFullHashRejected && (!task.fallback || task.packageType != "full")))
             throw Failure("fileIo")
     }
 

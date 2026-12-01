@@ -2,6 +2,8 @@
 # Extracted from .github/workflows/android-release.yml (publish step 6: Preflight publication state and cutover guards (idempotent)).
 # Behavior is preserved; edit this script, not the workflow YAML.
 set -euo pipefail
+source scripts/android-release/delta-observe.sh
+delta_diag_step publish_preflight publish_preflight_failed
 . scripts/android-release/check-release-guards.sh
 VERSION_CODE="$STEP_STAGED_VERSIONCODE"
 VERSION_NAME="$STEP_STAGED_VERSIONNAME"
@@ -18,6 +20,7 @@ case "$CODE" in
     PROD_STATE="prod_absent"
     ;;
   200)
+    delta_diag snapshot "$PROD_JSON"
     PROD_BRIDGE="$(jq -r '.nativeBridgeVersion // empty' "$PROD_JSON" 2>/dev/null || true)"
     classify_prod "$PROD_JSON" "$VERSION_CODE" "$VERSION_NAME" "$APK_NAME" \
       "$ANDROID_MIN_SUPPORTED_VERSION_CODE" "$BRIDGE_VERSION" "$SOURCE_SHA"
