@@ -198,6 +198,11 @@
   top: var(--review-top);
   max-block-size: calc(100dvh - var(--review-top) - var(--space-4));
 }
+/* 桌面固定外壳下 .app-main 的高度还要减去页脚，否则 sticky 审核面板的底部
+   （决定按钮/驳回表单）会落到页脚下面被裁掉。 */
+html.desktop-shell .hof-review-layout > :deep(.hof-review-pane) {
+  max-block-size: calc(100dvh - var(--review-top) - var(--space-4) - 5rem);
+}
 .hof-review-empty { display: grid; place-items: center; min-block-size: calc(var(--form-field-min) * 1.5); margin: 0; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-lg); color: var(--color-text-tertiary); }
 @media (width < 1200px) { .hof-review-layout { grid-template-columns: minmax(0, 1fr); } .hof-review-empty { display: none; } }
 @media (width < 768px) { .hof-admin-filters { grid-template-columns: minmax(0, 1fr); } }
