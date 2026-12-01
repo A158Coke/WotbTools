@@ -95,7 +95,7 @@ watch([() => props.mode, narrow], () => nextTick(measureReserve), { flush: 'post
       <slot name="viewer-2d" :show-event-markers="showEventDetails" />
     </div>
     <div v-show="mode === '3d'" class="viewer-mode" data-testid="ws-3d">
-      <slot name="viewer-3d" :show-event-markers="showEventDetails" />
+      <slot name="viewer-3d" :show-event-markers="showEventDetails" :settings-host="headEl" />
     </div>
 
     <section v-show="showEventDetails" class="viewer-events" data-testid="ws-events">
@@ -117,6 +117,7 @@ watch([() => props.mode, narrow], () => nextTick(measureReserve), { flush: 'post
   min-inline-size: 0;
 }
 .viewer-head {
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: wrap;

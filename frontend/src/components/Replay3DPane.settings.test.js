@@ -185,6 +185,48 @@ describe('Replay3DPane 回放设置（Draft / Save）', () => {
     wrapper.unmount()
   })
 
+  it('加载中保存后立即应用炮声，并在场景就绪后一次性应用已保存的渲染设置', async () => {
+    const { wrapper, store } = await startedPane()
+    store.loading = true
+    await openSettings(wrapper)
+    await wrapper.get('[data-testid="replay3d-settings-quality"] button[data-value="low"]').trigger('click')
+    await wrapper.get('[data-testid="settings-battle-sound"]').setValue(false)
+    await wrapper.get('[data-testid="replay3d-settings-save"]').trigger('click')
+    expect(feedback()).toMatchObject({ battleSound: false })
+    expect(playback.api.applyRenderSettings).not.toHaveBeenCalled()
+
+    await openSettings(wrapper)
+    expect(wrapper.get('[data-testid="replay3d-settings-quality"] button[data-value="low"]').classes()).toContain('is-active')
+    await wrapper.get('[data-testid="replay3d-settings-cancel"]').trigger('click')
+    store.hasData = true
+    await nextTick()
+    expect(playback.api.applyRenderSettings).not.toHaveBeenCalled()
+
+    store.loading = false
+    await nextTick()
+    expect(playback.api.applyRenderSettings).toHaveBeenCalledExactlyOnceWith({ qualityKey: 'low' })
+    wrapper.unmount()
+  })
+
+  it.each(['换场', '失败', '失活'])('加载中保存后%s，旧设置不会应用到后续回放', async (reason) => {
+    const { wrapper, store } = await startedPane()
+    store.loading = true
+    await openSettings(wrapper)
+    await wrapper.get('[data-testid="settings-logdepth"]').setValue(true)
+    await wrapper.get('[data-testid="replay3d-settings-save"]').trigger('click')
+
+    if (reason === '换场') await wrapper.setProps({ file: mkFile('next.wotbreplay'), selectionRevision: 1 })
+    if (reason === '失败') store.err = 'asset load failed'
+    if (reason === '失活') await wrapper.setProps({ active: false })
+    await nextTick()
+    store.err = ''
+    store.loading = false
+    store.hasData = true
+    await wrapper.setProps({ active: true })
+    expect(playback.api.applyRenderSettings).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('只改接地阴影：走一次 applyRenderSettings（重载后装配），不直接改当前场景', async () => {
     const { wrapper } = await startedPane()
     await openSettings(wrapper)

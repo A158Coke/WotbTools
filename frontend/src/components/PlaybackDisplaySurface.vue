@@ -5,6 +5,10 @@ import { useEventListener } from '@vueuse/core'
 const props = defineProps({
   open: Boolean,
   portrait: Boolean,
+  dropdown: Boolean,
+  wide: Boolean,
+  avoid: Object,
+  clearInlineEnd: Object,
   anchor: Object,
   host: Object,
   panelTestid: { type: String, default: 'display-panel' },
@@ -22,12 +26,61 @@ function clipBounds(element) {
   let bottom = Infinity
   for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
     const overflowY = getComputedStyle(node).overflowY
-    if (overflowY !== 'hidden' && overflowY !== 'clip') continue
+    if (!['hidden', 'clip'].includes(overflowY)
+      && !(props.dropdown && ['auto', 'scroll'].includes(overflowY))) continue
     const rect = node.getBoundingClientRect()
     top = Math.max(top, rect.top)
     bottom = Math.min(bottom, rect.bottom)
   }
   return { top, bottom }
+}
+
+function dropdownBlockPlacement(spans, anchor, gap, contentHeight) {
+  const nearBelow = anchor.bottom + gap
+  const nearAbove = anchor.top - gap
+  const below = spans.find(span => span.top <= nearBelow && span.bottom > nearBelow)
+  const above = spans.find(span => span.top < nearAbove && span.bottom >= nearAbove)
+  const belowRoom = below ? below.bottom - nearBelow : 0
+  const aboveRoom = above ? nearAbove - above.top : 0
+  const minimum = Math.min(contentHeight, 96)
+  if (belowRoom >= minimum || (belowRoom > 0 && belowRoom >= aboveRoom)) {
+    return { y: nearBelow, height: belowRoom }
+  }
+  if (aboveRoom >= minimum) {
+    return { y: nearAbove - Math.min(contentHeight, aboveRoom), height: aboveRoom }
+  }
+  const best = spans.reduce((a, b) => a.bottom - a.top >= b.bottom - b.top ? a : b)
+  return { y: best.top, height: Math.max(0, best.bottom - best.top) }
+}
+
+function positionDropdown(host, anchor, edge, gap) {
+  const viewport = window.visualViewport
+  const viewportLeft = viewport?.offsetLeft || 0
+  const viewportTop = viewport?.offsetTop || 0
+  const clip = clipBounds(props.host)
+  const left = Math.max(host.left, viewportLeft) + edge
+  const viewportRight = viewportLeft + (viewport?.width || window.innerWidth)
+  const reservedEdge = props.clearInlineEnd?.getBoundingClientRect().left ?? viewportRight
+  const right = Math.min(host.right, viewportRight, reservedEdge) - edge
+  const top = Math.max(viewportTop, clip.top) + edge
+  const bottom = Math.min(viewportTop + (viewport?.height || window.innerHeight), clip.bottom) - edge
+  const availableWidth = Math.max(0, right - left)
+  const width = props.wide ? availableWidth : Math.min(panel.value.offsetWidth, availableWidth)
+  const x = Math.max(left, Math.min(anchor.right - width, right - width))
+  const progress = props.avoid?.getBoundingClientRect()
+  const sharesColumn = progress && Math.min(progress.right, x + width) > Math.max(progress.left, x)
+  const spans = sharesColumn
+    ? [{ top, bottom: Math.min(bottom, progress.top - gap) }, { top: Math.max(top, progress.bottom + gap), bottom }]
+    : [{ top, bottom }]
+  const contentHeight = panel.value.scrollHeight + panel.value.offsetHeight - panel.value.clientHeight
+  const { y, height } = dropdownBlockPlacement(spans, anchor, gap, contentHeight)
+  placement.value = {
+    left: `${x - host.left - props.host.clientLeft}px`,
+    top: `${y - host.top - props.host.clientTop}px`,
+    maxHeight: `${height}px`,
+    maxWidth: `${availableWidth}px`,
+    width: props.wide ? `${width}px` : undefined,
+  }
 }
 
 function measure() {
@@ -37,6 +90,10 @@ function measure() {
   const style = getComputedStyle(props.host)
   const edge = parseFloat(style.getPropertyValue('--space-2')) || 8
   const gap = parseFloat(style.getPropertyValue('--space-1')) || 4
+  if (props.dropdown) {
+    positionDropdown(host, anchor, edge, gap)
+    return
+  }
   const originLeft = host.left + props.host.clientLeft
   const originTop = host.top + props.host.clientTop
   const hostWidth = props.host.clientWidth || host.width
@@ -90,18 +147,18 @@ function focusIfPossible(element) {
 let focusMovedIn = false
 function syncFocus(open) {
   if (open) {
-    focusMovedIn = focusIfPossible(panel.value?.querySelector(`[data-testid="${props.closeTestid}"]`))
+    focusMovedIn = (!props.dropdown && focusIfPossible(panel.value?.querySelector(`[data-testid="${props.closeTestid}"]`)))
       || focusIfPossible(panel.value)
     return
   }
   if (focusMovedIn) focusIfPossible(props.anchor)
   focusMovedIn = false
 }
-watch(() => [props.open, props.portrait, props.host, props.anchor], async () => {
+watch(() => [props.open, props.portrait, props.dropdown, props.wide, props.host, props.anchor, props.avoid, props.clearInlineEnd], async () => {
   await nextTick()
   observer?.disconnect()
   if (props.open && observer) {
-    for (const el of [props.host, props.anchor, panel.value]) if (el) observer.observe(el)
+    for (const el of [props.host, props.anchor, panel.value, props.avoid, props.clearInlineEnd]) if (el) observer.observe(el)
   }
   measure()
 }, { flush: 'post' })
@@ -109,7 +166,7 @@ watch(() => props.open, (open) => syncFocus(open), { flush: 'post' })
 onMounted(() => {
   if (typeof ResizeObserver !== 'undefined') observer = new ResizeObserver(measure)
   nextTick(() => {
-    if (props.open && observer) for (const el of [props.host, props.anchor, panel.value]) if (el) observer.observe(el)
+    if (props.open && observer) for (const el of [props.host, props.anchor, panel.value, props.avoid, props.clearInlineEnd]) if (el) observer.observe(el)
     if (props.open) syncFocus(true)
     measure()
   })
@@ -119,12 +176,14 @@ onBeforeUnmount(() => {
 })
 useEventListener(() => window, 'resize', measure)
 useEventListener(() => window, 'scroll', measure, { capture: true })
+useEventListener(() => window.visualViewport, 'resize', measure)
+useEventListener(() => window.visualViewport, 'scroll', measure)
 useEventListener(() => document, 'pointerdown', dismiss, { capture: true })
 useEventListener(() => document, 'keydown', dismiss)
 </script>
 
 <template>
-  <section v-if="open" ref="panel" class="pb-display-surface" :class="{ 'pb-display-portrait': portrait }" :style="portrait ? undefined : placement" role="dialog" tabindex="-1" :aria-label="$t(props.ariaLabelKey)" :data-testid="props.panelTestid" :data-tour="props.tourId" @pointerdown.stop @click.stop>
+  <section v-if="open" ref="panel" class="pb-display-surface" :class="{ 'pb-display-portrait': portrait, 'pb-display-dropdown': dropdown }" :style="portrait ? undefined : placement" role="dialog" tabindex="-1" :aria-label="$t(props.ariaLabelKey)" :data-testid="props.panelTestid" :data-tour="props.tourId" @pointerdown.stop @click.stop>
     <slot />
   </section>
 </template>
@@ -144,6 +203,12 @@ useEventListener(() => document, 'keydown', dismiss)
   border-radius: var(--radius-md);
   background: var(--color-surface-2);
   box-shadow: var(--elevation-3);
+}
+.pb-display-dropdown {
+  box-sizing: border-box;
+  z-index: var(--z-menu);
+  max-block-size: calc(100dvh - var(--space-4));
+  overscroll-behavior: contain;
 }
 .pb-display-portrait { position: static; inline-size: 100%; max-block-size: 60dvh; }
 .pb-display-surface:focus { outline: none; }

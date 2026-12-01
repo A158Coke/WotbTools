@@ -11,7 +11,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height })
-async function openSurface(hostRect, anchorRect, { transportRect, compact = false } = {}) {
+async function openSurface(hostRect, anchorRect, { transportRect, compact = false, dropdown = false, avoid } = {}) {
   const host = document.createElement('div')
   const anchor = document.createElement('button')
   host.getBoundingClientRect = () => hostRect
@@ -38,7 +38,7 @@ async function openSurface(hostRect, anchorRect, { transportRect, compact = fals
   document.body.appendChild(container)
   containers.push(container)
   const wrapper = mount(PlaybackDisplaySurface, {
-    props: { host, anchor },
+    props: { host, anchor, dropdown, avoid },
     slots: { default: '<label>Settings</label>' },
     global: { mocks: { $t: key => key } },
     attachTo: container,
@@ -81,6 +81,16 @@ describe('PlaybackDisplaySurface', () => {
     const { wrapper } = await openSurface(rect(20, 20, 600, 600), rect(200, 40, 44, 44))
     expect(wrapper.get('section').element.style.top).toBe('68px')
   })
+  it('opens below the header and limits the scrollable panel before overlapping progress', async () => {
+    const { wrapper } = await openSurface(rect(20, 80, 600, 44), rect(560, 80, 44, 44), {
+      dropdown: true,
+      avoid: { getBoundingClientRect: () => rect(200, 280, 360, 80) },
+    })
+    const { style } = wrapper.get('section').element
+    expect(style.top).toBe('48px')
+    expect(style.maxHeight).toBe('148px')
+  })
+
   it('dismisses on Escape/outside while preserving anchor clicks', async () => {
     const { wrapper, anchor } = await openSurface(rect(20, 20, 600, 600), rect(200, 400, 44, 44))
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))

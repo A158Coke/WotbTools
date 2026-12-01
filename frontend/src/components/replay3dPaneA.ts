@@ -12,6 +12,7 @@ import type { Ref } from 'vue'
 import { createPlaybackStore } from '../scene/playbackStore.js'
 import { feedbackPrefs, setFeedbackPref } from '../composables/useFeedbackPrefs.js'
 import { replaySettingsDiff, type Replay3DSettings } from '../scene/playback/renderSettings.js'
+import type { RenderSettingsPatch } from '../scene/playback/renderSettings.js'
 import { discardReloadReplay, stageReplayForReload } from '../replay-local/replayReloadCache.js'
 import { showToast } from '../composables/useToast.js'
 import type { initPlayback } from '../scene/playbackScene.js'
@@ -69,6 +70,7 @@ const { labelPrefs, hpPrefs, markerPrefs, uiPrefs, lastKnownPrefs, declutterActi
 const uiHidden = ref(false)
 const settingsOpen = ref(false)
 const settingsAnchor = ref<HTMLElement | null>(null)
+let queuedRenderSettings: { file: unknown; revision: number | undefined; patch: RenderSettingsPatch } | null = null
 const settingsDraft = ref<Replay3DSettings>({
   qualityKey: 'high',
   logdepth: false,
@@ -92,7 +94,7 @@ function toggleSettings(anchor: HTMLElement | null): void {
   if (uiHidden.value) setUiHidden(false)
   displayOpen.value = false
   S.closeAnnotation()
-  settingsDraft.value = currentSettings()
+  settingsDraft.value = { ...currentSettings(), ...queuedRenderSettings?.patch }
   settingsAnchor.value = anchor
   settingsOpen.value = true
 }
@@ -106,11 +108,34 @@ function setDraftQuality(key: Replay3DSettings['qualityKey']): void {
 async function saveSettings(): Promise<void> {
   const diff = replaySettingsDiff(settingsDraft.value, currentSettings())
   settingsOpen.value = false
-  if (!diff.changed) return
+  if (!diff.changed && !queuedRenderSettings) return
   if (diff.live.armorHighlight !== undefined) S.sceneApi?.setArmorHighlight?.(diff.live.armorHighlight)
   if (diff.live.battleSound !== undefined) setFeedbackPref('battleSound', diff.live.battleSound)
+  if (S.store.loading) {
+    queuedRenderSettings = diff.render
+      ? { file: props.file, revision: props.selectionRevision, patch: diff.render }
+      : null
+    return
+  }
+  queuedRenderSettings = null
   if (diff.render) await S.sceneApi?.applyRenderSettings?.(diff.render)
 }
+
+onMounted(() => {
+  watch([
+    () => props.file, () => props.selectionRevision, () => props.active,
+    () => S.store.loading, () => S.store.hasData, () => S.store.err,
+  ], async ([file, revision, active, loading, ready, error]) => {
+    const queued = queuedRenderSettings
+    if (!queued) return
+    if (queued.file !== file || queued.revision !== revision || !active || error) {
+      queuedRenderSettings = null
+    } else if (!loading && ready) {
+      queuedRenderSettings = null
+      await S.sceneApi?.applyRenderSettings?.(queued.patch)
+    }
+  }, { flush: 'post' })
+})
 
 function sameReplayFiles(next: readonly unknown[], previous: readonly File[]): boolean {
   return next.length === previous.length && next.every((file, index) => file === previous[index])
