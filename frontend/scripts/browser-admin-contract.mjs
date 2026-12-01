@@ -326,10 +326,19 @@ async function layout(size, page, rows) {
       if (view.startsWith('tournament-')) await selectTournament(page, view, size.touch)
       const desktop = size.width >= 768 && size.height >= 700
       const expectedScope = scopeByView[view]
-      const mode = await page.evaluate("document.querySelector('#main [data-scroll-mode]')?.dataset.scrollMode")
-      if (desktop && expectedScope && mode !== 'pane') problems.add('expected pane for ' + expectedScope + ', got ' + mode)
-      const selector = desktop && expectedScope && mode === 'pane'
-        ? '[data-scroll-id="' + expectedScope + '"]' : '#app > .app-main'
+      let selector = '#app > .app-main'
+      if (desktop && expectedScope) {
+        selector = '[data-scroll-id="' + expectedScope + '"]'
+        // 首行到达后，ResizeObserver 仍要测量工具栏、分页和滚动条，再提交最终布局。
+        await page.waitForValue(`(() => {
+          const body = document.querySelector(${JSON.stringify(selector)})
+          const root = body?.closest('[data-scroll-mode]')
+          if (!root) return null
+          return { mode: root.dataset.scrollMode, main: root.parentElement.clientHeight,
+            body: body.clientHeight, header: body.querySelector('thead')?.offsetHeight,
+            row: body.querySelector('tbody tr')?.offsetHeight }
+        })()`, state => state?.mode === 'pane', { label: 'fixed layout for ' + expectedScope })
+      }
       const scrollPort = desktop ? 'document.querySelector(' + JSON.stringify(selector) + ')' : 'document.scrollingElement'
       if (desktop) {
         const overflow = await page.evaluate('getComputedStyle(' + scrollPort + ').overflowY')
@@ -377,6 +386,10 @@ async function layout(size, page, rows) {
         if (!done && steps === 119) problems.add('scan did not reach the end')
       }
       for (const [id, label] of deferred) if (!reached.has(id)) problems.add(label + ' remained completely covered by a sticky heading')
+      if (desktop && expectedScope) {
+        const finalMode = await page.evaluate(`(${scrollPort}).closest('[data-scroll-mode]')?.dataset.scrollMode`)
+        if (finalMode !== 'pane') problems.add('layout changed to ' + finalMode + ' while scanning ' + expectedScope)
+      }
       if (!mainChecked) problems.add('no controls sampled inside main')
       rows.push({ view, actor: actor.name, ...state, steps, checked, mainChecked, errors: [...problems] })
     } catch (error) { rows.push({ view, actor: actor.name, errors: [error.message] }) }

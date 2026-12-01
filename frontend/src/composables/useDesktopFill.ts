@@ -66,9 +66,7 @@ export function useTableFill(root: Ref<HTMLElement | null>, id: MaybeRefOrGetter
         for (const sibling of child.parentElement.children) nodes.add(sibling)
       }
       const header = body.querySelector('thead')
-      const firstRow = body.querySelector('tbody tr')
       if (header) nodes.add(header)
-      if (firstRow) nodes.add(firstRow)
       for (const element of observed) if (!nodes.has(element)) resize.unobserve(element)
       for (const element of nodes) if (!observed.has(element)) resize.observe(element)
       observed = nodes
@@ -77,8 +75,8 @@ export function useTableFill(root: Ref<HTMLElement | null>, id: MaybeRefOrGetter
       const style = getComputedStyle(body)
       const standardRow = pixels(style.getPropertyValue('--row-h'))
       if (standardRow > 0 && main.clientHeight > 0) {
-        const rowHeight = Math.max(firstRow?.getBoundingClientRect().height || 0, standardRow)
-        const minimum = (header?.getBoundingClientRect().height || standardRow) + 3 * rowHeight
+        // 状态按钮和反馈文字会换行；数据行可以自然增高，固定区预算以标准行高计。
+        const minimum = (header?.getBoundingClientRect().height || standardRow) + 3 * standardRow
         const reserve = enoughSpace.value ? 0 : pixels(style.getPropertyValue('--space-4'))
         enoughSpace.value = available >= minimum + reserve
       }

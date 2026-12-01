@@ -39,7 +39,8 @@
   z-index: 4;
   height: 42px;
 }
-.lb-wrap tbody td { height: 45px; }
+.lb-wrap .hof-board-body { --row-h: 45px; }
+.lb-wrap tbody td { height: var(--row-h); }
 .lb-wrap .lb-dmg { color: var(--accent-dark) !important; font-weight: 900; }
 .lb-wrap .rk { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent); }
 
