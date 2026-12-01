@@ -31,7 +31,8 @@ const players = Number(params.get('players') || 0)
 if (players > 0) {
   const vehicle = (team, index) => {
     const accountId = team * 1000 + index + 1
-    const spread = (index - (players - 1) / 2) * 60
+    const spread = params.has('topEdgeRecorder') && accountId === 1002
+      ? 245 : (index - (players - 1) / 2) * 60
     const x = team === 1 ? -180 : 180
     const maxHp = 1950 - index * 50
     const currentHp = index === 0 ? 0 : maxHp - index * 120

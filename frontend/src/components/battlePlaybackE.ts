@@ -217,6 +217,7 @@ export function bpE(S: BpEParts, props: BpEProps): void {
         tankNameExtraWidth: (st.gunMarks ?? 0) > 0 ? 16 : 0,
         playerName: st.playerName,
         coreSize: S.hpPrefs.showHp && S.hpPrefs.mode === 'ring' && !st.destroyed ? healthRingDiameter(st, S.markerPrefs.classIcons) : undefined,
+        markerHeight: st.markerSize ? st.markerSize.renderBox.height * S.view.scale : undefined,
         hpRing: S.hpPrefs.showHp && S.hpPrefs.mode === 'ring' && !st.destroyed,
         hpRendered: !S.uiHidden.value && S.hpPrefs.showHp && S.hpPrefs.mode === 'bar' && !st.destroyed && hp != null,
         hpDisplayText: hp ? S.hpDisplayNumText(hp) : '',
@@ -243,6 +244,7 @@ export function bpE(S: BpEParts, props: BpEProps): void {
       showTank: !S.uiHidden.value && S.labelPrefs.showTankName,
       showReload: !S.uiHidden.value && S.hpPrefs.mode !== 'ring' && S.labelPrefs.showReload,
       tankDy: l ? l.tankDy : 0,
+      labelTopFromCenter: l?.labelTopFromCenter,
       blockHidden: l ? l.blockHidden : false,
       hpHidden: l ? l.hpHidden : false,
     }

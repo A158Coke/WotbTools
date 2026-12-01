@@ -129,6 +129,28 @@ describe('computeLabelLayout overlap-first UX', () => {
 describe('computeLabelLayout vertical hierarchy (collision geometry == rendered DOM)', () => {
   const opts = { showTank: true, showPlayer: true, viewportW: 800, viewportH: 600 }
 
+  it.each([
+    ['独立车辆', []],
+    ['相邻车辆的血条挤占下方标签位置', [item(1, 100, 20, { hpBoxH: 40 })]],
+  ])('录制者靠近上边界时，标签和血条均在其徽标下方（%s）', (_, neighbors) => {
+    const r = computeLabelLayout([...neighbors, item(2, 100, 20, { recorder: true })], {
+      viewportW: 239, viewportH: 239,
+    }).get(2)
+    expect(r.coreBox.y + r.coreBox.h / 2).toBe(20)
+    expect(r.tankBox.y).toBeGreaterThanOrEqual(r.recorderBox.y + r.recorderBox.h + LABEL_GAP_PX)
+    expect(r.hpBox.y).toBeGreaterThan(r.tankBox.y)
+    expect(r.hpBox.y + r.hpBox.h).toBeLessThanOrEqual(239)
+  })
+
+  it('录制者放大并选中后，选中标记与名字仍排在菱形徽标下方', () => {
+    const r = computeLabelLayout([item(1, 100, 20, { recorder: true, selected: true, markerHeight: 40 })], {
+      viewportW: 239, viewportH: 239,
+    }).get(1)
+    expect(r.recorderBox.y + r.recorderBox.h / 2).toBeCloseTo(20 + 40 / 2 + 5)
+    expect(r.selectedBox.y).toBeGreaterThanOrEqual(r.recorderBox.y + r.recorderBox.h + LABEL_GAP_PX - 1e-6)
+    expect(r.tankBox.y).toBeCloseTo(20 + r.labelTopFromCenter)
+  })
+
   it('player 在 tank 之上、tank 在 HP 之上、HP 在 marker 之上', () => {
     const r = computeLabelLayout([item(1, 100, 300)], opts).get(1)
     expect(r.playerBox).not.toBeNull()

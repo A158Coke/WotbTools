@@ -67,6 +67,47 @@ async function inspectGeometry(page) {
   }
 }
 
+async function checkTopEdgeRecorder(page, origin, failures) {
+  await page.goto(`${origin}/scripts/browser-fixtures/playback-controls.html?players=7&shell=immersive&topEdgeRecorder=1`)
+  await page.waitFor(() => !!document.querySelector('.pb-recorder-badge'), { label: 'top-edge recorder' })
+  const boxes = () => page.probe(() => {
+    const badge = document.querySelector('.pb-recorder-badge')
+    const marker = badge.closest('.pb-vehicle')
+    const rect = marker.getBoundingClientRect()
+    const selected = marker.querySelector('.pb-selected-mark')?.getBoundingClientRect()
+    return {
+      x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+      badgeBottom: badge.getBoundingClientRect().bottom,
+      selectedTop: selected?.top, selectedBottom: selected?.bottom,
+      nameTop: marker.querySelector('.pb-label-tank').getBoundingClientRect().top,
+      hpBottom: marker.querySelector('.pb-hp-hud').getBoundingClientRect().bottom,
+      mapBottom: marker.closest('.pb-map').getBoundingClientRect().bottom,
+    }
+  })
+  const fit = await boxes()
+  for (let i = 0; i < 9; i++) {
+    await page.client.send('Input.dispatchMouseEvent', {
+      type: 'mouseWheel', x: fit.x, y: fit.y, deltaX: 0, deltaY: -100, modifiers: 2,
+    }, page.sessionId)
+  }
+  await page.waitFor(() => document.querySelector('.pb-viewport').dataset.viewScale === '4', { label: 'recorder at maximum zoom' })
+  const zoomed = await boxes()
+  for (const state of [fit, zoomed]) {
+    if (state.nameTop <= state.badgeBottom || state.hpBottom > state.mapBottom) {
+      failures.push(`top-edge recorder label must clear its badge and fit inside the map: ${JSON.stringify(state)}`)
+    }
+  }
+  console.log('[recorder-badge] label clearance at fit / 4x (CSS px):',
+    (fit.nameTop - fit.badgeBottom).toFixed(2), (zoomed.nameTop - zoomed.badgeBottom).toFixed(2))
+  await page.tap({ x: zoomed.x, y: zoomed.y, touch: true })
+  await page.waitFor(() => !!document.querySelector('.pb-vehicle:has(.pb-recorder-badge) .pb-selected-mark'),
+    { label: 'selected recorder at top edge' })
+  const selected = await boxes()
+  if (selected.selectedTop <= selected.badgeBottom || selected.selectedBottom >= selected.nameTop) {
+    failures.push(`selection arrow must fit between the recorder badge and its label: ${JSON.stringify(selected)}`)
+  }
+}
+
 export async function runFitScenario(env, scenario) {
   const failures = []
   const { sessionId, targetId } = await env.chrome.openPage()
@@ -134,6 +175,7 @@ export async function runFitScenario(env, scenario) {
       }, metrics.edge.id)
       if (!matched) failures.push('edge marker tap did not open its player details')
     }
+    if (scenario.width === 600) await checkTopEdgeRecorder(page, env.origin, failures)
     failures.push(...page.consoleErrors)
     return { name: scenario.name, failures, viewport: `${scenario.width}x${scenario.height}` }
   } catch (error) {
