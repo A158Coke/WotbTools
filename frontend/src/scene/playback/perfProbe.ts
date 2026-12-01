@@ -170,7 +170,7 @@ export function createPerfProbe(deps: PerfProbeDeps): PerfProbeHandle {
     return delta
   }
   const gpu = PERF ? createGpuFrameTracker(perf!) : null;
-  function attachRenderer(renderer: WebGLRenderer | null = deps.getRenderer()) { installUploadTracker(renderer) }
+  function attachRenderer(renderer: WebGLRenderer | null = deps.getRenderer()) { if (renderer) installUploadTracker(renderer); else uploadContext = null }
   if (perf) attachRenderer();
   if (perf) perf.setIdentity({ buildCommit: typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : null,
     buildTime: typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : null,

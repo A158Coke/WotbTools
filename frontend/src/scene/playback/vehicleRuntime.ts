@@ -145,7 +145,10 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       if (!scene) return;
       const cache = capture()
       const deadline = new AbortController()
-      const signal = AbortSignal.any([cache.controller.signal, parentSignal ?? deadline.signal])
+      const sessionSignal = parentSignal ?? deps.assetSignal?.()
+      const signals = [cache.controller.signal, deadline.signal]
+      if (sessionSignal) signals.push(sessionSignal)
+      const signal = AbortSignal.any(signals)
       const stopped = () => signal.aborted || gen !== deps.sessionGen() || deps.destroyed() || !glbOn
       const budget = 120_000
       let lastProgress = performance.now()

@@ -138,6 +138,8 @@ export interface CameraRuntimeHandle {
   onScenePointerUp(e: PointerEvent): void
   attachListeners(): void
   detachListeners(): void
+  releaseCore(): void
+  captureView(): () => void
   resetSessionState(): void
   discardTouchGesture(): void
   setMobileTouch(on: boolean): void

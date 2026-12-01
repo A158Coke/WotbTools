@@ -45,7 +45,7 @@ const props = defineProps({
   resumeRequest: { type: Object, default: null },
   settingsRequest: { type: Object, default: null },
 })
-const emit = defineEmits(['resume-consumed', 'settings-open'])
+const emit = defineEmits(['resume-consumed', 'settings-open', 'switch-to-2d'])
 
 const playbackTeamCssVars = teamCssVars('')
 
@@ -70,7 +70,7 @@ r3dC(S, props)
 const {
   t, locale, onboarding, availability, requireFeature, online, labelPrefs, hpPrefs,
   markerPrefs, markerPrefs3d, uiPrefs, lastKnownPrefs, declutterActive, toggleDeclutter, uiHidden, displayOpen, displayAnchor,
-  toggleDisplay, settingsOpen, settingsAnchor, settingsDraft, toggleSettings, closeSettings, setDraftQuality, saveSettings,
+  toggleDisplay, settingsOpen, settingsAnchor, settingsDraft, toggleSettings, closeSettings, setDraftQuality, saveSettings, settingsLocked,
   controlsCollapsed, controlsContentId, controlsDocked, slideContentFrom, slideContentOpen, slideContentClose, slideContentShut,
   clearSlideHeight, dockControls, toggleControls, isPhone, isPortrait, portraitFlow, compactBar, phoneLandscape,
   selectedEid, detailsOpen, detailsSide, followFromRoster, followUnlessRecorder, handleSceneSelect, selectVehicle, detailsSideFor,
@@ -121,7 +121,17 @@ watch(() => props.settingsRequest, (request) => {
       />
       <div class="pb-stage" data-testid="replay3d-stage" :data-quality="store.qualityKey" :data-camera="store.cam">
         <div class="stage-square">
-          <div ref="stage" class="scene"></div>
+          <div ref="stage" class="scene" :inert="settingsLocked"></div>
+          <div v-if="store.settingsPhase !== 'idle'" class="settings-status" role="status" data-testid="settings-status">
+            <template v-if="store.settingsPhase === 'failed'">
+              <p>{{ t('agentReplay.settings_failed', { msg: store.settingsError }) }}</p>
+              <button class="tool-btn" @click="sceneApi.retrySettings()">{{ t('workspace.pane_retry') }}</button>
+              <button class="tool-btn" @click="emit('switch-to-2d')">2D</button>
+              <button class="tool-btn" @click="sceneApi.reloadAfterSettingsFailure()">{{ t('agentReplay.settings_recover_reload') }}</button>
+            </template>
+            <span v-else>{{ t(store.settingsPhase === 'building' ? 'agentReplay.settings_applying' : 'agentReplay.settings_pending') }}</span>
+          </div>
+          <p v-else-if="store.settingsSaveWarning" class="settings-status" role="status">{{ t('agentReplay.settings_save_warning') }}</p>
           <PlaybackChatFeed :facet="playbackFacet" :time="store.time" :hidden="uiHidden || !store.hasData" />
           <PlaybackVehicleLabels3D :gun-marks="gunMarks" ref="labelOverlay"  :label-prefs="labelPrefs" :hp-prefs="hpPrefs" :marker-prefs="markerPrefs3d" :last-known-label="t('agentReplay.label_last_known')" :marker-kind-labels="markerKindLabels" :selected-eid="selectedEid" :hidden="uiHidden || !store.hasData" :interactive="!annotationTool" @select="handleSceneSelect" />
           <RecorderReticle ref="recorderReticle" :suppressed="uiHidden" />
@@ -225,7 +235,7 @@ watch(() => props.settingsRequest, (request) => {
             <Replay3DSettingsEntry v-if="isFullscreen" compact :open="settingsOpen" @toggle="toggleSettings($event.currentTarget)"
               data-testid="replay3d-settings-entry-fullscreen" data-test="pb-settings-entry-fullscreen" />
           </ReplayCameraTools>
-          <PlaybackTransport
+          <PlaybackTransport :disabled="settingsLocked"
             :fullscreen-supported="fullscreenSupported"
             :is-fullscreen="isFullscreen"
             :floating-fullscreen="isPhone && isPortrait"

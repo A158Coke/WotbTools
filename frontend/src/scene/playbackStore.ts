@@ -1,3 +1,4 @@
+import type { SettingsPhase } from './playback/renderSettings'
 import { reactive } from 'vue'
 import type { WorkspacePlayback } from '../composables/useReplayWorkspace'
 import type { RosterRow, RosterRuntime } from './rosterState'
@@ -40,6 +41,9 @@ export function createPlaybackStore() {
     loading: false,
     loadStage: 'idle' as SceneLoadStage,
     loadError: null as SceneLoadError | null,
+    settingsPhase: 'idle' as SettingsPhase,
+    settingsError: '',
+    settingsSaveWarning: false,
     assetStage: false,
     assetProgress: null as number | null,
     assetIssues: [] as SceneAssetIssue[],

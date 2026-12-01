@@ -33,7 +33,7 @@ export function normalizeId(id) {
 
 export function authBoundaryStubPlugin({ realReplay = false, fakeAnalysis = false } = {}) {
   const normalizedStubs = new Map([...AUTH_BOUNDARY_STUBS, ...(fakeAnalysis ? LOCAL_ANALYSIS_STUBS : [])]
-    .filter(([, to]) => !realReplay || /use-(auth|business-user-bootstrap)-stub\.js$/.test(to))
+    .filter(([, to]) => !realReplay || /use-(auth|business-user-bootstrap)-stub\.js$/.test(normalizeId(to)))
     .map(([from, to]) => [normalizeId(from), to]))
   return {
     name: 'wotb-browser-fixture-boundary',

@@ -403,6 +403,7 @@ describe('playbackScene 场景未初始化时的调用安全', () => {
 
 describe('playbackScene 资产发布顺序', () => {
   function prepareAssets(kinds) {
+    if (kinds.includes('scenery')) vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1]))))
     source.loadPlaybackData.mockResolvedValue(minimalData())
     source.resolveMapKey.mockResolvedValue('probe_map')
     source.mapStaticUrl.mockImplementation((kind) => kinds.includes(kind) ? '/assets/' + kind : null)
@@ -603,7 +604,7 @@ describe('playbackScene 资产发布顺序', () => {
       const u = String(url)
       if (u.includes('terrain-meta')) return { ok: true, status: 200, json: async () => ({ size: 2, span: 600, zmin: 0, zmax: 1, terrainLayout: 2 }) }
       if (u.includes('/terrain')) return { ok: true, status: 200, arrayBuffer: async () => new Uint16Array([0, 1, 2, 3]).buffer }
-      if (u.endsWith('scenery')) return { ok: true, arrayBuffer: async () => new ArrayBuffer(4) }
+      if (u.endsWith('/scenery')) return new Response(new Uint8Array([1]))
       if (u.includes('groundmeta')) return { ok: true, status: 200, json: async () => ({}) }
       if (u.includes('groundtex')) return { ok: true, status: 200, blob: async () => new Blob(['x']) }
       return { ok: true, status: 200, headers: new Headers(), blob: async () => new Blob(['map']) }
@@ -685,7 +686,6 @@ describe('playbackScene 资产发布顺序', () => {
     await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(1))
     await api.loadData({ kind: 'local', file: new File(['b'], 'b') })
     const currentProgress = store.assetProgress
-    expect(store.assetProgress).toBe(currentProgress)
     finishA({ scene: gltfA })
     await loadA
     expect(gltfA.parent).toBeNull()
@@ -694,6 +694,44 @@ describe('playbackScene 资产发布顺序', () => {
     expect(disposeTex).toHaveBeenCalledTimes(1)
     expect(store.hasData).toBe(true)
     expect(store.assetProgress).toBe(currentProgress)
+  })
+
+  it.each(['download', 'decode'])('a second Save rebuilds while an obsolete scenery GLB %s is pending', async phase => {
+    window.history.replaceState(null, '', '/?debug&q=low')
+    prepareAssets(['scenery'])
+    const parse = vi.spyOn(GLTFLoader.prototype, 'parse')
+      .mockImplementation((_bytes, _path, done) => done({ scene: new THREE.Group() }))
+    const { api, store } = createScene()
+    await api.loadData({ kind: 'local', file: new File(['a'], 'settings.wotbreplay') })
+    const stage = window.__renderer.domElement.parentElement
+    Object.defineProperties(stage, { clientWidth: { value: 800 }, clientHeight: { value: 600 } })
+    vi.spyOn(THREE.WebGLRenderer.prototype, 'getContext').mockReturnValue({ isContextLost: () => false })
+    api.setPlaying(false)
+    const old = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
+    const dispose = vi.spyOn(old.geometry, 'dispose')
+    const late = track(deferred())
+    fetch.mockClear()
+    parse.mockClear()
+    if (phase === 'download') fetch.mockReturnValueOnce(late.promise)
+    else parse.mockImplementationOnce((_bytes, _path, done) => { late.promise.then(done) })
+    const first = api.setQuality('mid')
+    await vi.waitFor(() => expect(phase === 'download' ? fetch : parse).toHaveBeenCalledOnce())
+    const signal = fetch.mock.calls.at(-1)[1].signal
+    const latest = api.setQuality('high')
+    expect(signal.aborted).toBe(true)
+    try {
+      await vi.waitFor(() => expect(store.settingsPhase).toBe('idle'))
+      expect(await first).toEqual({ status: 'superseded' })
+      expect(await latest).toMatchObject({ mode: 'rebuilt' })
+      expect(store.qualityKey).toBe('high')
+    } finally {
+      late.resolve(phase === 'download' ? new Response(new Uint8Array([2])) : { scene: old })
+    }
+    if (phase === 'decode') await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
+    else await new Promise(resolve => setTimeout(resolve, 0))
+    expect(parse).toHaveBeenCalledTimes(phase === 'download' ? 1 : 2)
+    expect(old.parent).toBeNull()
+    expect(window.__scene.getObjectById(old.id)).toBeUndefined()
   })
 
   it('分层纹理 worker 迟到时释放全部局部纹理，不发布旧分层或进度', async () => {
@@ -1062,15 +1100,19 @@ describe('Free Camera terrain floor', () => {
       const { api } = await loadScene()
       api.setCam('free')
       expect(api.flyTick(0.1, new Set(['KeyW']))).toBe(true)
-      api.setLogdepth(true)
-      try {
-        await expectPoseKept(api)
-        const before = window.__camera.position.clone()
-        expect(api.flyTick(0.1, new Set(['KeyW']))).toBe(true)
-        expect(window.__camera.position.distanceTo(before)).toBeGreaterThan(0.01)
-      } finally {
-        api.setLogdepth(false)
-      }
+      const oldCamera = window.__camera
+      const position = oldCamera.position.clone(), target = window.__controls.target.clone()
+      const host = window.__renderer.domElement.parentElement
+      Object.defineProperties(host, { clientWidth: { value: 800 }, clientHeight: { value: 600 } })
+      vi.spyOn(THREE.WebGLRenderer.prototype, 'getContext').mockReturnValue({ isContextLost: () => false })
+      expect(await api.setLogdepth(true)).toMatchObject({ mode: 'rebuilt' })
+      expect(window.__camera).not.toBe(oldCamera)
+      expect(window.__camera.position.distanceTo(position)).toBeLessThan(0.01)
+      expect(window.__controls.target.distanceTo(target)).toBeLessThan(0.01)
+      await expectPoseKept(api)
+      const before = window.__camera.position.clone()
+      expect(api.flyTick(0.1, new Set(['KeyW']))).toBe(true)
+      expect(window.__camera.position.distanceTo(before)).toBeGreaterThan(0.01)
     })
 
     it('a kept pose still obeys the next map terrain floor', async () => {

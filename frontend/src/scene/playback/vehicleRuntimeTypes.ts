@@ -165,6 +165,7 @@ export interface VehicleRuntimeDeps {
   store: { glbOn: boolean; lastKnownOn: boolean; loadStage?: string; assetIssues?: { key: string; status: string; detail: string }[]; assetDegraded?: boolean }
   destroyed(): boolean
   sessionGen(): number
+  assetSignal?(): AbortSignal | undefined
   getScene(): THREE.Scene | null
   getT(): number
   getData(): VehicleRuntimeData | null

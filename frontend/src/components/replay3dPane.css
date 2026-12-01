@@ -265,3 +265,16 @@
 @media (pointer: coarse) {
   .tool-btn { min-height: var(--hit-min); }
 }
+
+.settings-status {
+  position: absolute;
+  z-index: var(--pb-z-scrim);
+  inset-inline: var(--space-2);
+  top: var(--space-2);
+  width: fit-content;
+  margin-inline: auto;
+  padding: var(--space-2);
+  background: var(--color-surface-2);
+  color: var(--color-text-primary);
+  border-radius: var(--radius-md);
+}

@@ -10,6 +10,7 @@ import { PLAYBACK_SPEEDS } from '../composables/usePlaybackTransport.js'
 defineOptions({ name: 'PlaybackTransport' })
 
 const props = defineProps({
+  disabled: Boolean,
   playing: Boolean,
   fullscreenSupported: Boolean,
   isFullscreen: Boolean,
@@ -68,7 +69,7 @@ function onSpeedKeydown(event) {
   speedTrigger.value?.focus()
 }
 
-const timelineUsable = computed(() => Number(props.duration) > Number(props.startTime))
+const timelineUsable = computed(() => !props.disabled && Number(props.duration) > Number(props.startTime))
 const elapsed = computed(() => Number(props.currentTime) - Number(props.startTime))
 const total = computed(() => Number(props.duration) - Number(props.startTime))
 </script>

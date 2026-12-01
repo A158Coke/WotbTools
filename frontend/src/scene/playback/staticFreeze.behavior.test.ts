@@ -7,7 +7,7 @@ vi.mock('../replaySource.js', () => ({
   resolveMapKey: vi.fn(async () => 'malinovka'),
 }))
 const provider = vi.hoisted(() => ({
-  fetch: vi.fn(async () => ({ ok: false, status: 404 })),
+  fetch: vi.fn(async (url: string) => new Response(null, { status: url.endsWith('.glb') ? 200 : 404 })),
   json: vi.fn(async () => null),
   bytes: vi.fn(async () => new ArrayBuffer(0)),
   configured: () => true,

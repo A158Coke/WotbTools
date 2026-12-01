@@ -25,7 +25,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
   const slots = createAssetSlots(ASSET_CONCURRENCY)
   function cancelLoad() { current?.abort(); current = null }
 
-  async function loadMapImage(parentSignal?: AbortSignal, onProgress?: (stage: 'map-assets' | 'texture-decode' | 'scenery-build') => void) {
+  async function loadMapImage(parentSignal = deps.assetSignal?.(), onProgress?: (stage: 'map-assets' | 'texture-decode' | 'scenery-build') => void) {
     cancelLoad()
     current = new AbortController()
     const signal = parentSignal ? AbortSignal.any([current.signal, parentSignal]) : current.signal

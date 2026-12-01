@@ -103,6 +103,7 @@ export interface MapWorldStore {
 }
 
 export interface MapWorldDeps {
+  assetSignal?(): AbortSignal | undefined
   store: MapWorldStore
   debug: boolean
   perf(): PerfHandle | null

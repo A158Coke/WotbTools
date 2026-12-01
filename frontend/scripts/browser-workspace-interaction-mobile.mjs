@@ -471,9 +471,14 @@ export async function runReplayCollectionScenario(env) {
     check(failures, singleTop <= 175 + singleHero, `single-battle content must start within 175px + hero at 1440: ${singleTop} (hero ${singleHero})`)
 
     await page.emulate({ width: 1920, height: 540, touch: false })
+    await page.waitFor(() => innerHeight === 540 && !document.documentElement.classList.contains('desktop-shell'),
+      { label: 'short window uses document scrolling' })
     const shortHero = await page.evaluate(heroHeight)
     check(failures, shortHero >= 120 && shortHero <= 140, `replay hero must fall back to compact density in short windows: ${shortHero}`)
-    check(failures, await page.evaluate(`(() => { const t = document.querySelector('[data-testid="collection-trigger"]')?.getBoundingClientRect(); return !!t && t.top >= 0 && t.bottom <= innerHeight })()`), 'collection trigger must stay visible in short windows')
+    const shortTrigger = await atPageTop('[data-testid="collection-trigger"]')
+    check(failures, shortTrigger.scrollTop === 0 && shortTrigger.top >= shortTrigger.portTop
+      && shortTrigger.bottom > shortTrigger.top && shortTrigger.bottom <= shortTrigger.portBottom,
+    `collection trigger must fit within the initial 1920x540 viewport: ${JSON.stringify(shortTrigger)}`)
     await page.emulate({ width: 1440, height: 900, touch: false })
 
     const broken = join(tempDir, 'broken.wotbreplay')

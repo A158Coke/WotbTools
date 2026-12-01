@@ -317,6 +317,8 @@ export function createMapWorldTerrain(deps: MapWorldDeps, st: TerrainState) {
     terrainScheduler = null
     terrainSrcField = null
     terrainSrcMask = null
+    terrainLodPrev = null
+    if (deps.debug) debugWindow.__terrain = null
   }
   return { sampleHeight, sampleRenderedTerrainHeight, annotationSurfaceHeightAt, terrainSpanOf, maybeRebuildTerrainLod, rebuildGround, groundY, terrainCounters, resetTerrainCounters, invalidateTerrainLod, resetTerrainLifecycle, disposeTerrain }
 }
