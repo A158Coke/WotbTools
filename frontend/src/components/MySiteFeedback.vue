@@ -13,6 +13,7 @@ import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { showToast } from '../composables/useToast.js'
 import { refreshSiteFeedbackUnread } from '../composables/useSiteFeedbackUnread.js'
 import { createRevisionGuard } from '../shared/revisionGuard.js'
+import { createRequestScope } from '../shared/requestScope.js'
 import { newIdempotencyKey } from '../shared/idempotencyKey.js'
 import AppDialog from './AppDialog.vue'
 
@@ -38,22 +39,23 @@ const sending = ref(false)
 const sendError = ref('')
 const openedButton = ref<HTMLElement | null>(null)
 
-let generation = 0
-let threadGeneration = 0
-let sendGeneration = 0
-/** 线程加载（含已读推进）被不可用边沿打断：恢复后必须重开线程补做读取/已读。 */
-let threadRecoveryPending = false
+let dialogEpoch = 0
 /** 当前草稿的幂等键：同文本重试复用，换文本/成功后重置。 */
 let replyAttempt: { text: string; key: string } | null = null
 let unmounted = false
+/** 列表、线程、发送各自独立代次；失效时统一作废并自动记录需要恢复的操作。 */
+const feedScope = createRequestScope()
+const threadScope = createRequestScope()
+const sendScope = createRequestScope()
 /** 行级修订：线程响应写入行后，较早发起、较晚返回的列表响应不得把它写回旧值。 */
 const rowRevisions = createRevisionGuard()
 
 onBeforeUnmount(() => {
   unmounted = true
   // 作废在途线程/列表请求：卸载后迟到的线程不得触发已读推进
-  generation += 1
-  threadGeneration += 1
+  feedScope.reset()
+  threadScope.reset()
+  sendScope.reset()
   openedId.value = null
   thread.value = null
   threadLoading.value = false
@@ -67,19 +69,24 @@ function reset(): void {
   if (openedId.value !== null) closeThread()
 }
 
-/** 作废两代在途请求并清空视图：旧账号的列表/线程响应不得落到新账号。 */
+/** 作废在途请求并清空视图：旧账号的列表/线程响应不得落到新账号。 */
 function resetAll(): void {
-  generation += 1
-  threadGeneration += 1
+  feedScope.reset()
+  threadScope.reset()
+  sendScope.reset()
+  dialogEpoch += 1
   threadLoading.value = false
   threadError.value = ''
-  threadRecoveryPending = false
   // 旧账号的在途回复可能永不返回；发送态属于线程实例，换账号必须释放，
-  // 否则新账号的回复输入框会一直保持 disabled。同时作废旧发送的所有权。
+  // 否则新账号的回复输入框会一直保持 disabled。
   sending.value = false
-  sendGeneration += 1
   replyAttempt = null
   reset()
+}
+
+/** 取出所有被打断、需要恢复的操作 key。 */
+function takeRecovery(): Set<string> {
+  return new Set([...feedScope.takePending(), ...threadScope.takePending(), ...sendScope.takePending()])
 }
 
 onMounted(() => {
@@ -89,28 +96,24 @@ watch([authenticated, subject], ([value]) => {
   resetAll()
   if (value && isAvailable(Feature.SITE_FEEDBACK)) void load(true)
 })
-// SITE_FEEDBACK 是 ONLINE_REQUIRED：可用性恢复后补拉；不可用期间不发业务 HTTP。
-// 不可用边沿同时作废在途列表/线程（请求可能永不返回），否则 loading 会永久卡住并
-// 让恢复后的重试被 !loading 抑制。
+// SITE_FEEDBACK 是 ONLINE_REQUIRED：不可用时作废全部在途操作并自动登记恢复；
+// 恢复后按登记的 key 补拉，不再为每种操作单独维护恢复标记。
 watch(() => isAvailable(Feature.SITE_FEEDBACK), available => {
   if (!available) {
-    generation += 1
-    threadGeneration += 1
+    feedScope.invalidate()
+    threadScope.invalidate()
+    sendScope.invalidate()
     loading.value = false
-    // 线程加载（GET→已读 POST→回读）被作废：即使 thread 已填充，恢复后也要重开补做已读
-    if (threadLoading.value) threadRecoveryPending = true
     threadLoading.value = false
-    // 在途回复可能永不返回：释放发送态并作废旧所有权；草稿与幂等键保留，
-    // 恢复后重试同文本会复用同一 key，不会重复入库。
-    sendGeneration += 1
+    // 在途回复可能永不返回：释放发送态；草稿与幂等键保留，重试同文本复用同一 key
     sending.value = false
     return
   }
   if (!authenticated.value) return
-  if (items.value.length === 0 && !loading.value) void load(true)
+  const pending = takeRecovery()
+  if (pending.has('list') || (items.value.length === 0 && !loading.value)) void load(true)
   else if (openedId.value !== null && !threadLoading.value
-      && (thread.value === null || threadRecoveryPending)) {
-    threadRecoveryPending = false
+      && (pending.has('thread') || pending.has('send') || thread.value === null)) {
     void loadThread(openedId.value)
   }
 })
@@ -122,11 +125,11 @@ async function load(reset: boolean): Promise<void> {
   // 功能不可用（OFFLINE/DEGRADED/SERVICE_UNAVAILABLE/权限未就绪）时 fail-closed：
   // 不发起 listMyFeedback，等可用性 watch 恢复后补拉。
   if (!isAvailable(Feature.SITE_FEEDBACK)) {
-    generation += 1
+    feedScope.invalidate()
     loading.value = false
     return
   }
-  const current = ++generation
+  const token = feedScope.begin('list')
   const rowSequenceAtStart = rowRevisions.sequence()
   // 列表为空时「加载更多」等同首屏重建，避免用不存在的尾 id 发游标请求
   const rebuild = reset || items.value.length === 0
@@ -136,7 +139,7 @@ async function load(reset: boolean): Promise<void> {
   try {
     if (rebuild) {
       const result = await listMyFeedback(0)
-      if (current !== generation) return
+      if (!feedScope.isCurrent('list', token)) return
       applyListSnapshot(result.items, rowSequenceAtStart)
       page.value = result.page
       hasMore.value = result.hasMore
@@ -146,15 +149,19 @@ async function load(reset: boolean): Promise<void> {
     // 删除也不会把后续行前移，因此返回页可以安全拼接（防御性去重，正常不会命中）。
     const lastId = items.value[items.value.length - 1]?.id
     const result = await listMyFeedback(target, lastId)
-    if (current !== generation) return
+    if (!feedScope.isCurrent('list', token)) return
     const known = new Set(items.value.map(entry => entry.id))
     const additions = result.items.filter(entry => !known.has(entry.id))
     items.value = [...items.value, ...additions]
     for (const entry of additions) rowRevisions.claim(entry.id)
     page.value = result.page
     hasMore.value = result.hasMore
-  } catch (cause) { if (current === generation) error.value = apiErrorLabel(t, te, cause) }
-  finally { if (current === generation) loading.value = false }
+  } catch (cause) {
+    if (feedScope.isCurrent('list', token)) error.value = apiErrorLabel(t, te, cause)
+  } finally {
+    if (feedScope.isCurrent('list', token)) loading.value = false
+    feedScope.settle('list')
+  }
 }
 
 /** 用一份服务端列表快照替换列表；期间线程响应已更新的行保留本地值并重新对账。 */
@@ -186,6 +193,7 @@ async function reconcileThreadRow(id: MySiteFeedbackItem['id']): Promise<void> {
 }
 
 async function openThread(item: MySiteFeedbackItem, event: Event): Promise<void> {
+  dialogEpoch += 1
   openedButton.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   openedId.value = item.id
   void loadThread(item.id)
@@ -199,15 +207,14 @@ async function loadThread(id: string): Promise<void> {
     threadError.value = t('siteFeedback.offline')
     return
   }
-  threadRecoveryPending = false
-  const current = ++threadGeneration
+  const token = threadScope.begin('thread')
   threadLoading.value = true
   threadError.value = ''
   try {
     const value = await getMyFeedbackThread(id)
     // 详情成功加载且仍停留在该线程时才推进已读；位置取本次响应里最后一条管理员回复，
     // 读请求与响应之间新到的回复不会被误清。
-    if (current !== threadGeneration || openedId.value !== id) return
+    if (!threadScope.isCurrent('thread', token) || openedId.value !== id) return
     thread.value = value
     // 线程响应是权威：即使没有管理员回复，也要把状态/回复数/未读回写到列表行
     applyThreadToRow(id, value)
@@ -216,18 +223,22 @@ async function loadThread(id: string): Promise<void> {
     const lastAdminReplyId = lastReplyIdOfRole(value.replies, 'ADMIN')
     if (lastAdminReplyId !== null) {
       await markMyFeedbackRead(id, lastAdminReplyId)
-      if (current !== threadGeneration || openedId.value !== id) return
+      if (!threadScope.isCurrent('thread', token) || openedId.value !== id) return
       if (!isAvailable(Feature.SITE_FEEDBACK)) return
       // 读位置只推进到 lastAdminReplyId：POST 期间新到的管理员回复仍服务端未读。
       // 回读权威线程，不能本地清零（本列表无轮询，清零会隐藏新回复）。
       const refreshed = await getMyFeedbackThread(id)
-      if (current !== threadGeneration || openedId.value !== id) return
+      if (!threadScope.isCurrent('thread', token) || openedId.value !== id) return
       thread.value = refreshed
       applyThreadToRow(id, refreshed)
       refreshSiteFeedbackUnread()
     }
-  } catch (cause) { if (current === threadGeneration) threadError.value = apiErrorLabel(t, te, cause) }
-  finally { if (current === threadGeneration) threadLoading.value = false }
+  } catch (cause) {
+    if (threadScope.isCurrent('thread', token)) threadError.value = apiErrorLabel(t, te, cause)
+  } finally {
+    if (threadScope.isCurrent('thread', token)) threadLoading.value = false
+    threadScope.settle('thread')
+  }
 }
 
 function applyThreadToRow(id: string, value: MySiteFeedbackThread): void {
@@ -248,12 +259,13 @@ function lastReplyIdOfRole(replies: SiteFeedbackReply[], role: SiteFeedbackReply
 function closeThread(): void {
   openedId.value = null
   thread.value = null
-  threadRecoveryPending = false
   replyText.value = ''
   sendError.value = ''
-  // 关闭线程即释放发送态：在途 POST 可能永不返回，不能锁住下一条线程的输入框；
-  // 推进发送代号后旧请求的成功/失败/收尾都不再拥有输入框。
-  sendGeneration += 1
+  // 关闭线程即作废线程/发送操作并丢弃恢复需求：在途 POST 可能永不返回，
+  // 不能锁住下一条线程的输入框。
+  threadScope.reset()
+  sendScope.reset()
+  dialogEpoch += 1
   sending.value = false
   replyAttempt = null
   openedButton.value?.focus()
@@ -268,12 +280,11 @@ async function sendReply(): Promise<void> {
     sendError.value = t('siteFeedback.offline')
     return
   }
-  const sendToken = ++sendGeneration
+  const token = sendScope.begin('send')
   sending.value = true
   sendError.value = ''
   // 回复结果只在发起该次发送仍持有所有权（同一账号/对话框实例）时回填。
-  // 重置账号、关闭重开或后一次发送都会推进代号，旧请求不得清走新草稿或发送态。
-  const dialogToken = threadGeneration
+  const dialogToken = dialogEpoch
   const text = replyText.value
   // 同一次发送的失败重试复用 key；换草稿内容才换 key。服务端按键幂等，丢失 201 后重试不会重复入库。
   const attempt = replyAttempt && replyAttempt.text === text
@@ -283,48 +294,46 @@ async function sendReply(): Promise<void> {
   try {
     await createMyFeedbackReply(id, text, attempt.key)
     // POST 成功即发送成功：清空输入并提示，后续刷新失败不回滚也不报发送错误。
-    if (!ownsComposer(sendToken, id, dialogToken)) return
+    if (!ownsComposer(token, id, dialogToken)) return
     // POST 已成功：立即释放输入框，后续线程回读即使挂起/失败也不影响继续发送
     sending.value = false
     replyAttempt = null
     replyText.value = ''
     showToast({ id: 'site-feedback-reply', tone: 'success', titleKey: 'siteFeedback.thread.replySent' })
+    // 发送后的刷新走线程作用域：若此时断网，作用域会把 thread 登记为恢复项。
+    const refreshToken = threadScope.begin('thread')
     try {
-      if (unmounted || openedId.value !== id || dialogToken !== threadGeneration) return
-      // POST 期间功能不可用：不再发起后续线程回读；恢复后必须补做这次刷新
-      if (!isAvailable(Feature.SITE_FEEDBACK)) {
-        threadRecoveryPending = true
-        return
-      }
-      // 认领最新一代线程状态：期间再次加载时，迟到的旧快照不得覆盖新结果
-      const current = ++threadGeneration
-      // 发送后的刷新不走 loadThread：单独标记，断网打断时恢复后仍会重开线程
-      threadRecoveryPending = true
+      if (unmounted || openedId.value !== id || dialogToken !== dialogEpoch
+          || !threadScope.isCurrent('thread', refreshToken)) return
+      // POST 期间功能不可用：不再发起后续线程回读
+      if (!isAvailable(Feature.SITE_FEEDBACK)) return
       const value = await getMyFeedbackThread(id)
-      if (current !== threadGeneration || openedId.value !== id) return
+      if (unmounted || openedId.value !== id || dialogToken !== dialogEpoch
+          || !threadScope.isCurrent('thread', refreshToken)) return
       thread.value = value
       // 列表行以权威线程响应为准（status/replyCount/unreadCount），不用本地推算。
       applyThreadToRow(id, value)
-      threadRecoveryPending = false
     } catch {
-      /* 刷新失败保留原列表行；发送本身已成功。断网期间保留恢复标记，恢复后重读 */
-      if (isAvailable(Feature.SITE_FEEDBACK)) threadRecoveryPending = false
+      /* 刷新失败保留原列表行；发送本身已成功 */
+    } finally {
+      threadScope.settle('thread')
     }
   } catch (cause) {
-    if (ownsComposer(sendToken, id, dialogToken)) {
+    if (ownsComposer(token, id, dialogToken)) {
       sendError.value = apiErrorLabel(t, te, cause)
     }
   }
   finally {
     // 只有仍持有发送所有权的请求才能解除发送态（后一次发送可能已开始）
-    if (sendToken === sendGeneration) sending.value = false
+    if (sendScope.isCurrent('send', token)) sending.value = false
+    sendScope.settle('send')
   }
 }
 
 /** 该次发送是否仍拥有当前账号/对话框实例的输入框。 */
-function ownsComposer(sendToken: number, id: string, dialogToken: number): boolean {
-  return sendToken === sendGeneration && !unmounted
-    && openedId.value === id && dialogToken === threadGeneration
+function ownsComposer(token: number, id: string, dialogToken: number): boolean {
+  return sendScope.isCurrent('send', token) && !unmounted
+    && openedId.value === id && dialogToken === dialogEpoch
 }
 
 function preview(item: MySiteFeedbackItem): string {

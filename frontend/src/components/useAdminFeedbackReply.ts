@@ -9,6 +9,13 @@ type ReplyDeps = {
   activeId: () => string | null
   /** 抽屉实例代次：关闭/重开同一条也算新实例。 */
   dialogToken: () => number
+  /** 发送操作的请求作用域：断网/账号切换由上层统一作废并登记恢复。 */
+  sendScope: {
+    begin: (key: string) => number
+    settle: (key: string) => void
+    isCurrent: (key: string, token: number) => boolean
+    cancel: (key: string) => void
+  }
   refreshThread: (id: string) => Promise<unknown>
   reconcileRow: (id: string) => Promise<void>
   errorText: (cause: unknown) => string
@@ -22,15 +29,14 @@ export function useAdminFeedbackReply(deps: ReplyDeps) {
   /** 与契约/后端 UserText.isStorable 一致：按 Unicode 码点计数（emoji 不被算成两个）。 */
   const replyTooLong = computed(() => [...replyText.value].length > 4000)
   const replyBlank = computed(() => replyText.value.trim() === '')
-  let sendGeneration = 0
   /** 当前草稿的幂等键：同文本重试复用，换文本/成功后重置。 */
   let replyAttempt: { text: string; key: string } | null = null
 
-  /** 作废旧发送的所有权并释放发送态；断网重试需保留幂等键，其余切换丢弃。 */
-  function releaseSlot(keepAttempt = false): void {
-    sendGeneration += 1
+  /** 释放发送态；keepAttempt 保留幂等键，keepRecovery 表示作废来自上层不可用边沿。 */
+  function releaseSlot(keepAttempt = false, keepRecovery = false): void {
     sendingReply.value = false
     if (!keepAttempt) replyAttempt = null
+    if (!keepRecovery) deps.sendScope.cancel('send')
   }
   function clearDraft(): void {
     replyText.value = ''
@@ -48,7 +54,7 @@ export function useAdminFeedbackReply(deps: ReplyDeps) {
     sendingReply.value = true
     replyError.value = ''
     const dialogToken = deps.dialogToken()
-    const sendToken = ++sendGeneration
+    const token = deps.sendScope.begin('send')
     const text = replyText.value
     // 同一次发送的失败重试复用 key；换草稿内容才换 key。服务端按键幂等。
     const attempt = replyAttempt && replyAttempt.text === text
@@ -58,7 +64,7 @@ export function useAdminFeedbackReply(deps: ReplyDeps) {
     try {
       await createAdminFeedbackReply(targetId, text, attempt.key)
       if (!deps.isAlive() || deps.activeId() !== targetId || dialogToken !== deps.dialogToken()
-          || sendToken !== sendGeneration) {
+          || !deps.sendScope.isCurrent('send', token)) {
         // 已切走/关闭/重开：不做本地 +1/REPLIED（可能覆盖更新的行数据），也不认领新抽屉的详情代次
         await deps.reconcileRow(targetId)
         return
@@ -72,12 +78,13 @@ export function useAdminFeedbackReply(deps: ReplyDeps) {
     } catch (cause) {
       // 失败只在发起它的对话框实例仍有效时显示，避免把 A 的失败写进 B 或重开的 A
       if (deps.isAlive() && deps.activeId() === targetId && dialogToken === deps.dialogToken()
-          && sendToken === sendGeneration) {
+          && deps.sendScope.isCurrent('send', token)) {
         replyError.value = deps.errorText(cause)
       }
     } finally {
       // 只有仍持有发送所有权的请求才能解除发送态（后一次发送可能已开始）
-      if (sendToken === sendGeneration) sendingReply.value = false
+      if (deps.sendScope.isCurrent('send', token)) sendingReply.value = false
+      deps.sendScope.settle('send')
     }
   }
 
