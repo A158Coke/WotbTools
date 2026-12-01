@@ -214,8 +214,9 @@
 .pb-root.playback-workspace.transport-docked.phone-form:not(.portrait-flow) .scene-dist {
   bottom: calc(var(--pb-controls-dock-h, 0px) + max(var(--space-2), var(--pb-safe-bottom)) + var(--space-2));
 }
-.pb-root.playback-workspace.compact-bar.roster-side.phone-form:not(.portrait-flow) .scene-dist {
-  right: calc(var(--space-1) + var(--pb-overlay-lane-w) + var(--space-2));
+/* 远近滑块贴最右端（沿用上面的 right: max(space-2, safe-right)）；右侧队伍栏整体左移，为滑块让出一列。 */
+.pb-root.playback-workspace.compact-bar.roster-side.phone-form:not(.portrait-flow) .team-lane.side-right {
+  inset-inline-end: calc(max(var(--space-2), var(--pb-safe-right)) + var(--hit-min-comfortable) + var(--space-1));
 }
 .pb-root.playback-workspace.phone-form:not(.portrait-flow) .pb-fps {
   inset-inline-end: auto;
