@@ -553,13 +553,17 @@ describe('ReplayPage PNG export', () => {
       spy.mockRestore()
     })
 
-    it('export-safe CSS overrides every color-mix-bearing table cell/header selector', async () => {
+    it('export-safe CSS uses parser-safe colors for tables, badges and the hero scrim', async () => {
       const cssText = readFileSync(join(process.cwd(), 'src/components/replay-page.css'), 'utf8')
       const src = (await import('./ReplayPage.vue?raw')).default + '\n' + cssText
+      expect(src).toMatch(/\.replay-export-root\.replay-export-light \{[\s\S]*?--exp-status-ok-bg: #[\da-f]{6};[\s\S]*?--exp-status-ok-fg: #[\da-f]{6};[\s\S]*?--exp-hero-scrim: rgba\(/)
+      expect(src).toMatch(/\.replay-export-root\.replay-export-dark \{[\s\S]*?--exp-status-ok-bg: #[\da-f]{6};[\s\S]*?--exp-status-ok-fg: #[\da-f]{6};[\s\S]*?--exp-hero-scrim: rgba\(/)
       expect(src).toMatch(/\.replay-export-root \.sticky-col \{[\s\S]*?position: static !important;/)
       expect(src).toMatch(/\.replay-export-root tbody tr\.t1 td \{[\s\S]*?background: var\(--exp-t1-bg\) !important;/)
       expect(src).toMatch(/\.replay-export-root tbody tr\.t2 td \{[\s\S]*?background: var\(--exp-t2-bg\) !important;/)
+      expect(src).toMatch(/\.replay-export-root \.league-overview \{[\s\S]*?--league-hero-scrim: var\(--exp-hero-scrim\) !important;/)
       expect(src).toMatch(/\.replay-export-root \.league-summary-empty \{[\s\S]*?background: var\(--exp-card-bg\) !important;/)
+      expect(src).toMatch(/\.replay-export-root \.team-best-badge \{[\s\S]*?background: var\(--exp-status-ok-bg\) !important;[\s\S]*?color: var\(--exp-status-ok-fg\) !important;/)
     })
   })
 
