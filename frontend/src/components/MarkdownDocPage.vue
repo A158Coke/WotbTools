@@ -77,8 +77,9 @@ function scrollToTop() {
 
 onMounted(() => {
   window.addEventListener('scroll', onScroll, { passive: true })
-  // 桌面端固定外壳下滚动的是 .app-main，不是 window
-  scrollRoot = getScrollRoot()
+  // 桌面端固定外壳下滚动的是 .app-main，不是 window。这里不看当前是否已切换外壳：
+  // 窄屏/矮窗口挂载后把窗口放大，外壳才会切换，若只在切换前绑定就会永远收不到滚动事件。
+  scrollRoot = document.querySelector('#app > .app-main')
   scrollRoot?.addEventListener('scroll', onScroll, { passive: true })
   decorateCodeBlocks()
   if (typeof IntersectionObserver !== 'function' || !body.value) return
