@@ -7,7 +7,9 @@ const loopback = 'http://127.0.0.1:5190'
 const local = 'wotbtools://app'
 const benchmark = process.argv.includes('--bench-cdp')
 const pilot = process.argv.includes('--bench-loopback')
+const offscreen = process.argv.includes('--bench-offscreen')
 if (pilot && !benchmark) throw new Error('--bench-loopback requires --bench-cdp')
+if (offscreen && !benchmark) throw new Error('--bench-offscreen requires --bench-cdp')
 
 // 每轮使用独立目录，调用方可在退出后归档采样并清理整个 profile。
 const profileRoot = process.env.WOTB_BENCH_PROFILES
@@ -17,6 +19,7 @@ const profile = mkdtempSync(join(resolve(profileRoot), 'electron-'))
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.setPath('crashDumps', join(profile, 'crashes'))
+app.setAppUserModelId('com.wotbtools.research.electron')
 app.enableSandbox()
 if (benchmark) {
   app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1')
@@ -33,9 +36,12 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
   const window = new BrowserWindow({
+    icon: join(__dirname, 'icon.ico'),
+    show: !offscreen, focusable: !offscreen, skipTaskbar: offscreen,
     width: 1280, height: 720, useContentSize: true, autoHideMenuBar: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false },
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, offscreen },
   })
+  if (offscreen) window.webContents.setFrameRate(15)
   const start = pilot ? loopback : local
   const trusted = new URL(start)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -50,7 +56,9 @@ app.whenReady().then(async () => {
     if (!benchmark || error.code !== 'ERR_ABORTED') throw error
   })
   console.log(JSON.stringify({ runtime: 'electron', shellVersion: process.versions.electron, chromium: process.versions.chrome,
-    pid: process.pid, profile, origin: start, portFile: benchmark ? join(profile, 'DevToolsActivePort') : null }))
+    pid: process.pid, profile, origin: start, visible: window.isVisible(), offscreen,
+    ...(offscreen && { frameRate: window.webContents.getFrameRate() }),
+    portFile: benchmark ? join(profile, 'DevToolsActivePort') : null }))
 }).catch(error => {
   console.error(error.message)
   app.exit(1)

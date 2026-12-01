@@ -123,29 +123,33 @@ export async function verifyCandidateHost(client, rootPid, expectedHostSha256) {
   if (![rootPid, browserPid].every(id => Number.isSafeInteger(id) && id > 0) || !digest.test(expectedHostSha256 ?? '')) {
     throw new Error('Missing registered host PID, executable digest or CDP browser PID')
   }
-  const check = `$ErrorActionPreference = 'Stop'
-    $id = ${browserPid}
+  const lookup = browserPid === rootPid
+    ? `[Diagnostics.Process]::GetProcessById(${rootPid}).MainModule.FileName`
+    : `$id = ${browserPid}
     $childTime = [datetime]::MaxValue
     for ($depth = 0; $depth -lt 32 -and $id -gt 0; $depth++) {
       $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -Property ParentProcessId,CreationDate,ExecutablePath
       if (!$p -or $p.CreationDate -gt $childTime) { break }
       if ($id -eq ${rootPid}) {
-        $file = [IO.File]::OpenRead($p.ExecutablePath)
-        $hash = [Security.Cryptography.SHA256]::Create()
-        try { [BitConverter]::ToString($hash.ComputeHash($file)).Replace('-', '') }
-        finally { $hash.Dispose(); $file.Dispose() }
+        $p.ExecutablePath
         exit 0
       }
       $childTime = $p.CreationDate
       $id = $p.ParentProcessId
     }
     exit 1`
+  const check = `$ErrorActionPreference = 'Stop'
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    ${lookup}`
   let hostSha256
   try {
-    hostSha256 = execFileSync(process.env.BENCH_POWERSHELL || 'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', check],
-      { windowsHide: true, encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] }).trim().toLowerCase()
-  } catch {
-    throw new Error('Could not verify the CDP process tree and registered host executable')
+    const executable = execFileSync(process.env.BENCH_POWERSHELL || 'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', check],
+      { windowsHide: true, encoding: 'utf8', timeout: 45000, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+    if (!executable) throw new Error('Empty executable path')
+    hostSha256 = await fileDigest(executable)
+  } catch (error) {
+    const reason = error.code === 'ETIMEDOUT' ? 'OS query timed out' : 'OS query or file read failed'
+    throw new Error(`Could not verify the CDP process tree and registered host executable (${reason})`)
   }
   if (hostSha256 !== expectedHostSha256) throw new Error('CDP process tree differs from the registered host executable')
   return { browserPid, rootPid, hostSha256 }

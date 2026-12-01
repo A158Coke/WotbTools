@@ -69,7 +69,7 @@ $config.artifacts = @{
 $config | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $protocol -Encoding utf8NoBOM -NoClobber
 ```
 
-对照开始前保存该 JSON、完整 bundle 与宿主制品、原始 Web A/A 文件和噪声判据。每次采集保留 `out/<name>.json`、请求的进程 CSV、启动参数及候选 PID。脚本会核对实际读取的文件、入口、WASM、Worker、数据版本、相机、回放区间和画布。参数 `--speed=6` 设置播放器的 6× 速度，位置参数 `1` 表示 CPU 原速。只有有效、身份一致、轮次一致的原始记录才能用于四组比较。
+对照开始前保存该 JSON、完整 bundle 与宿主制品、原始 Web A/A 文件和噪声判据。每次采集保留 `out/<name>.json`、请求的进程 CSV、启动参数及候选 PID。脚本会核对实际读取的文件、入口、WASM、Worker、数据版本、相机、回放区间和画布。`--speed` 通过实际播放器菜单选择倍速，位置参数 `1` 表示 CPU 原速。请求的档位不存在时，采集器记录菜单可用值和失效原因。只有有效、身份一致、轮次一致的原始记录才能用于四组比较。
 
 四组在上传回放前监听 CDP Worker target，同时临时观察原生 Worker 的入口 URL 与首条消息是否到达。后者用于捕获可能来不及进入 CDP 目录的解析 Worker，观察器只保存入口和应答状态，在计时间隔前撤销。按已观测入口请求实际分发字节并计算摘要。`scoreStartedAt`、`scoreEndedAt` 是同一页面时间原点上的 UTC 时间，可用于筛选进程 CSV。报告保留实测 DPR，配对时将与请求值相差至多 `1e-6` 的浮点读数归一。画布像素宽高仍逐值比较。
 
@@ -88,4 +88,4 @@ $config | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $protocol -Encoding ut
 
 30 分钟内存测试在已登记的 `follow-mid 1 --speed=1 --secs=60` 评分命令中追加 `--soak-seconds=1800 --sample-memory`，保留 JSON、相邻 CSV 与 soak 事件文件。以 `node "$driver/windows-memory.mjs" <本轮JSON> 3000` 计算最后五分钟整进程树的 private commit；各指标和异常按时间窗单列。[长测判据](selection-protocol.md)
 
-高负载场景 `rec-scoped-high-a1` 使用 high 画质、录像者相机和装甲高亮。对 `random-battle-example` 从回放 95 秒起用 30 秒墙钟，分开做 1× 和 6×。先用 `--diagnostic` 确认实际车辆 GLB、录像者相机和本窗口 `frameStat.armorCallFrames > 0`，另外核实被高亮目标与距离，再按相同设置进行无 profiler 评分。原有 `rec-scoped-a1` 使用 mid 画质。
+高负载场景 `rec-scoped-high-a1` 使用 high 画质、录像者相机和装甲高亮。对 `random-battle-example` 从回放 95 秒起用 30 秒墙钟。登记计划要求 1× 与 6×；固定前端 `ba85801cc` 提供 0.5×、1×、2×、4×、8×，6× 在该构建上缺测，其他档位分别报告。先用 `--diagnostic` 确认实际车辆 GLB、录像者相机和本窗口 `frameStat.armorCallFrames > 0`，另外核实被高亮目标与距离，再按相同设置进行无 profiler 评分。原有 `rec-scoped-a1` 使用 mid 画质。

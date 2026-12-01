@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { captureSoak } from './soak.mjs'
+import { captureSoak, seekReplayTime } from './soak.mjs'
 import { root, ORIGIN, fixturePath, findChrome, launchChromeForCdp, openReplay3d, delay } from './lib.mjs'
 import { startTimelineTrace, observeSubmissionAndLayout, observeAnchorWrites } from './trace.mjs'
 import { captureName, capturePolicy, sampleRenderedStage, verifySceneResources, verifyScoredEntry, verifyScoredFrames, verifyScoredScene } from './capture-policy.mjs'
@@ -16,7 +16,7 @@ if (runtime && args.includes('--diagnostic') && args.includes('--no-perf')) thro
 if (runtime && !args.includes('--diagnostic') && !args.includes('--no-perf')) args.push('--no-perf')
 const repetition = Number(flag('repetition', 1))
 const requestedSpeed = Number(flag('speed', 1))
-if (!Number.isSafeInteger(repetition) || repetition < 1 || ![1, 6].includes(requestedSpeed)) throw new Error('Invalid repetition or playback speed')
+if (!Number.isSafeInteger(repetition) || repetition < 1 || !Number.isFinite(requestedSpeed) || requestedSpeed <= 0) throw new Error('Invalid repetition or playback speed')
 const pos = args.filter(a => !a.startsWith('--'))
 if (!pos[0]) throw new Error('Usage: node run.mjs <scenario,...|all> <CPU rate,...> --run-id=x [--fixture=example] [--secs=30]')
 const perf = !args.includes('--no-perf')
@@ -47,10 +47,9 @@ const dataset = process.env.DATASET
 const sourceRoot = process.env.BENCH_SOURCE_ROOT || root
 const sourceSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: sourceRoot, encoding: 'utf8' }).trim()
 const workingTreeDirty = runtime && !!execFileSync('git', ['status', '--porcelain'], { cwd: sourceRoot, encoding: 'utf8' }).trim()
-const collectorSources = ['./run.mjs', './lib.mjs', './runtime-capture.mjs', './capture-policy.mjs', './trace.mjs',
+const collectorSources = ['./run.mjs', './lib.mjs', './runtime-capture.mjs', './capture-policy.mjs', './trace.mjs', './soak.mjs',
   '../../../../../frontend/scripts/browser-chrome.mjs', '../../../../../frontend/scripts/browser-page.mjs']
 if (args.includes('--sample-memory')) collectorSources.push('./windows-process-samples.ps1')
-if (soakSeconds) collectorSources.push('./soak.mjs')
 const collectorSha256 = runtime && sha256(JSON.stringify(collectorSources.map(path => [path, sha256(readFileSync(new URL(path, import.meta.url)))])))
 const agent = JSON.parse(readFileSync(resolve(sourceRoot, 'deploy/agent/source.json'), 'utf8'))
 const trackedPatch = execFileSync('git', ['diff', '--no-ext-diff', 'HEAD', '--', 'frontend/src', 'frontend/package.json', 'frontend/pnpm-lock.yaml'], { cwd: sourceRoot })
@@ -255,7 +254,7 @@ async function runScenario(id, rate, run) {
       await delay(300)
     }
     await delay(1500)
-    const seek = (s) => page.evaluate(`(()=>{const r=document.querySelector('input.pb-range'); const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; set.call(r, ${s}); r.dispatchEvent(new Event('input',{bubbles:true})); r.dispatchEvent(new Event('change',{bubbles:true}));})()`)
+    const seek = seconds => seekReplayTime(page, seconds)
     await seek(sc.t0)
     await chrome.client.send('Emulation.setCPUThrottlingRate', { rate }, sid)
     if (runtime) await chrome.client.send('Page.bringToFront', {}, sid)
@@ -282,6 +281,12 @@ async function runScenario(id, rate, run) {
     assets.vehicleModelLoaded = assets.sources.vehicles.length > 0
     if (runtime && requestedSpeed !== 1) {
       await page.evaluate("document.querySelector('[data-test=pb-speed-current]').click()")
+      run.availablePlaybackSpeeds = await page.waitForValue(
+        "Array.from(document.querySelectorAll('[data-test=pb-speed-menu] [role=menuitemradio]'), el => Number(el.dataset.test.slice('pb-speed-'.length)))",
+        values => values.length > 0, { timeout: 5000, label: 'playback speed options' })
+      if (!run.availablePlaybackSpeeds.includes(requestedSpeed)) {
+        throw stopped('invalid-identity', `Requested ${requestedSpeed}× is unavailable; player offers ${run.availablePlaybackSpeeds.join(', ')}×`)
+      }
       await page.evaluate(`document.querySelector('[data-test=pb-speed-${requestedSpeed}]').click()`)
     }
     const playbackSpeed = await page.evaluate("document.querySelector('[data-test=pb-speed-current]').textContent.trim()")

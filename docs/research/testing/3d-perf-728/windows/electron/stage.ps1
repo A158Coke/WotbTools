@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$ElectronArchive,
     [Parameter(Mandatory)][string]$FrontendDist,
-    [Parameter(Mandatory)][string]$Destination
+    [Parameter(Mandatory)][string]$Destination,
+    [string]$RcEditPath
 )
 $ErrorActionPreference = 'Stop'
 # Electron v45.5.0 SHASUMS256.txt，文件 electron-v45.5.0-win32-x64.zip。
@@ -14,11 +15,45 @@ foreach ($file in 'index.html', 'version.json', 'assets', 'wasm') {
 }
 if (Test-Path -LiteralPath (Join-Path $dist 'map-3d-local')) { throw 'Research-only maps cannot be distributed' }
 if (Test-Path -LiteralPath $Destination) { throw 'Stage into a new directory' }
-$target = (New-Item -Path $Destination -ItemType Directory).FullName
-Expand-Archive -LiteralPath $ElectronArchive -DestinationPath $target
-$app = (New-Item -ItemType Directory -Path (Join-Path $target 'resources/app')).FullName
-foreach ($file in 'main.cjs', 'protocol.cjs', 'package.json') {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $app
+$destinationPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+$parent = [IO.Path]::GetDirectoryName($destinationPath)
+$stageName = '.wotb-electron-' + [guid]::NewGuid()
+$stagePath = Join-Path $parent $stageName
+$staging = $null
+$icon = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../../../../common/assets/icon.ico')).Path
+$temporaryTool = !$RcEditPath
+if ($temporaryTool) {
+    $RcEditPath = Join-Path ([IO.Path]::GetTempPath()) ('wotb-rcedit-' + [guid]::NewGuid() + '.exe')
 }
-Copy-Item -LiteralPath $dist -Destination (Join-Path $app 'ui') -Recurse
-Get-FileHash -LiteralPath (Join-Path $target 'electron.exe'), (Join-Path $app 'ui/index.html')
+try {
+    if ($temporaryTool) {
+        Invoke-WebRequest -Uri 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile $RcEditPath
+    }
+    if ((Get-FileHash -LiteralPath $RcEditPath -Algorithm SHA256).Hash -ne '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a') {
+        throw 'Unexpected Electron rcedit v2.0.0 x64 tool'
+    }
+    [void][IO.Directory]::CreateDirectory($parent)
+    $staging = New-Item -Path $stagePath -ItemType Directory
+    Expand-Archive -LiteralPath $ElectronArchive -DestinationPath $staging.FullName
+    $exe = Join-Path $staging.FullName 'electron.exe'
+    & (Resolve-Path -LiteralPath $RcEditPath).Path $exe --set-icon $icon
+    if ($LASTEXITCODE -ne 0) { throw "Writing the Electron executable icon failed ($LASTEXITCODE)" }
+    $app = (New-Item -ItemType Directory -Path (Join-Path $staging.FullName 'resources/app')).FullName
+    Copy-Item -LiteralPath $icon -Destination (Join-Path $app 'icon.ico')
+    foreach ($file in 'main.cjs', 'protocol.cjs', 'package.json') {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $app
+    }
+    Copy-Item -LiteralPath $dist -Destination (Join-Path $app 'ui') -Recurse
+    if ($staging.Parent.FullName -ne $parent -or $staging.Name -ne $stageName) { throw 'Unexpected staging directory' }
+    [IO.Directory]::Move($staging.FullName, $destinationPath)
+    $staging = $null
+} finally {
+    if ($temporaryTool -and (Test-Path -LiteralPath $RcEditPath)) { Remove-Item -LiteralPath $RcEditPath }
+    if ($staging -and (Test-Path -LiteralPath $stagePath)) {
+        $remaining = Get-Item -LiteralPath $stagePath -Force
+        if ($remaining.Parent.FullName -eq $parent -and $remaining.Name -eq $stageName -and !$remaining.LinkType) {
+            Remove-Item -LiteralPath $remaining.FullName -Recurse -Force
+        }
+    }
+}
+Get-FileHash -LiteralPath (Join-Path $destinationPath 'electron.exe'), (Join-Path $destinationPath 'resources/app/ui/index.html')
