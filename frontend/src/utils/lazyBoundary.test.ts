@@ -107,6 +107,19 @@ describe('defineLazyModule — 真实 DOM 恢复', () => {
     expect(module.error.value).toBeNull()
   })
 
+  it('pending 模块使用调用方提供的 loading fallback，resolve 后由 pane 接管', async () => {
+    const pending = deferred<typeof Pane>()
+    const Loading = defineComponent({ template: '<div data-testid="lazy-loading">loading</div>' })
+    const module = defineLazyModule(() => pending.promise, () => Loading)
+    const wrapper = mountHost(module)
+    await triggerLoad()
+    expect(wrapper.find('[data-testid="lazy-loading"]').exists()).toBe(true)
+    pending.resolve(Pane)
+    await settle()
+    expect(wrapper.find('[data-testid="lazy-loading"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="lazy-pane"]').exists()).toBe(true)
+  })
+
   it('每一次 retry 都产生新的 async wrapper（不复用已 reject 的 pendingRequest）', async () => {
     const attempts: Array<ReturnType<typeof deferred<typeof Pane>>> = []
     const module = defineLazyModule(() => {
