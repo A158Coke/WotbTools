@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import type { Ref } from 'vue'
-import { cumulativeStatsAtV2, healthDisplayAt } from '../utils/battlePlaybackV2.js'
+import { cumulativeStatsAtV2, healthDisplayAt, lifeAt } from '../utils/battlePlaybackV2.js'
 import { detailsDamageLogAtV2 } from '../utils/playbackDetails.js'
 import { healthRingDiameter } from '../utils/vehicleMarkerSizing.js'
 import type { PlaybackCamera } from './usePlaybackCamera.js'
@@ -49,13 +49,15 @@ export function usePlaybackVehicleSelection<T extends VehicleRenderStateLike>(
     if (selectedAccountId.value == null) return null
     return deps.vehicleStates.value.find(st => st.vehicle.accountId === selectedAccountId.value) || null
   })
-  const detailsState = computed(() => (detailsOpen.value ? selectedState.value : null))
-
   const selectedTrack = computed(() => {
-    if (!deps.playback.value || !selectedState.value) return null
-    const accountId = selectedState.value.vehicle.accountId
-    const tracks = deps.playback.value.vehicles || []
-    return tracks.find(t => t.accountId === accountId) || null
+    const id = selectedAccountId.value
+    return id == null ? null : deps.playback.value?.vehicles.find(track => track.accountId === id) ?? null
+  })
+  const detailsState = computed(() => {
+    const vehicle = selectedTrack.value
+    if (!detailsOpen.value || !vehicle) return null
+    const life = lifeAt(vehicle, deps.currentTime.value)
+    return { vehicle, destroyed: life?.lifeState === 'DESTROYED', destroyedKnownAtSec: life?.destroyedKnownAtSec }
   })
 
   const selectedHealth = computed(() => {
@@ -66,7 +68,7 @@ export function usePlaybackVehicleSelection<T extends VehicleRenderStateLike>(
   const selectedPortraitUrl = ref<string | null>(null)
   let portraitLoadToken = 0
   watch(
-    () => selectedState.value?.vehicle?.tankId,
+    () => selectedTrack.value?.tankId,
     async (tankId) => {
       const token = ++portraitLoadToken
       selectedPortraitUrl.value = null
@@ -89,16 +91,8 @@ export function usePlaybackVehicleSelection<T extends VehicleRenderStateLike>(
     const st = selectedState.value
     return st && st.lastKnown && Number.isFinite(st.pos.timeSec) ? st.pos.timeSec : null
   })
-  const selCurStats = computed(() => {
-    const st = selectedState.value
-    if (!st) return { dealt: 0, received: 0, kills: 0 }
-    return cumulativeStatsAtV2(deps.authoritativeEvents.value, st.vehicle, deps.currentTime.value, deps.hpVehicles.value)
-  })
-  const selDamageLog = computed(() => {
-    const st = selectedState.value
-    if (!st) return []
-    return detailsDamageLogAtV2(deps.playback.value, st.vehicle, deps.currentTime.value, deps.t('recon.map.playback.source_unknown'))
-  })
+  const selCurStats = computed(() => cumulativeStatsAtV2(deps.authoritativeEvents.value, selectedTrack.value, deps.currentTime.value, deps.hpVehicles.value))
+  const selDamageLog = computed(() => detailsDamageLogAtV2(deps.playback.value, selectedTrack.value, deps.currentTime.value, deps.t('recon.map.playback.source_unknown')))
 
   function onMarkerSelect(vehicle: { accountId: number | null }, event?: { target?: EventTarget | null; clientX?: number; clientY?: number }) {
     const target = event && event.target

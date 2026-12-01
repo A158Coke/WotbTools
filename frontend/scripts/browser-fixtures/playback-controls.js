@@ -22,14 +22,17 @@ import BattlePlayback from '../../src/components/BattlePlayback.vue'
 import { makeBattlePlaybackDataset } from '../../src/test/playbackV2TestUtil.js'
 
 const params = new URLSearchParams(window.location.search)
-const dataset = makeBattlePlaybackDataset()
+const dataset = params.has('realBattle')
+  ? (await import('../../src/replay-local/__golden__/java-playback.json')).default['random-battle-example.wotbreplay'].battlePlaybackV2
+  : makeBattlePlaybackDataset()
 if (params.has('duration')) dataset.durationSec = Number(params.get('duration'))
 
 const players = Number(params.get('players') || 0)
 if (players > 0) {
   const vehicle = (team, index) => {
     const accountId = team * 1000 + index + 1
-    const spread = (index - (players - 1) / 2) * 60
+    const spread = params.has('topEdgeRecorder') && accountId === 1002
+      ? 245 : (index - (players - 1) / 2) * 60
     const x = team === 1 ? -180 : 180
     const maxHp = 1950 - index * 50
     const currentHp = index === 0 ? 0 : maxHp - index * 120
@@ -78,7 +81,7 @@ if (hudStress) {
   }))
 }
 if (params.get('shell') === 'immersive') document.documentElement.dataset.shellChrome = 'immersive'
-const recorderTeam = Number(params.get('recorder') || 1)
+const recorderTeam = Number(params.get('recorder') || dataset.friendlyTeam)
 dataset.friendlyTeam = recorderTeam
 if (players > 0 && recorderTeam === 2) dataset.recorderAccountId = 2002
 dataset.vehicles = dataset.vehicles.map((vehicle) => ({ ...vehicle, friendly: vehicle.team === recorderTeam }))

@@ -1,3 +1,4 @@
+import { FIT_SCENARIOS, runFitScenario } from './browser-playback-fit.mjs'
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { parseScenarioArgs, selectShard } from './browser-scenario-args.mjs'
 import { SHELL_OVERLAY_SCENARIOS, MOBILE_PAGE_SCENARIOS, runShellOverlayScenario, runMobilePageScenario } from './browser-shell-overlays.mjs'
@@ -24,6 +25,7 @@ import {
 } from './browser-workspace-interaction-mobile.mjs'
 import { WORKSPACE_2D_SCENARIOS, runWorkspace2DScenario } from './browser-workspace-interaction-workspace2d.mjs'
 
+import { FULLSCREEN_CLOCK_SCENARIOS, runFullscreenClock } from './browser-playback-fullscreen-clock.mjs'
 import { settingsScenarios, runRenderSettings } from './browser-render-settings.mjs'
 
 const chrome = findChrome()
@@ -41,6 +43,7 @@ try {
   })
   const env = { origin, chrome: chromeCdp }
   const runs = [
+    ...FIT_SCENARIOS.map(scenario => ({ scenario, run: async () => results.push(await runFitScenario(env, scenario)) })),
     ...SHELL_OVERLAY_SCENARIOS.map(scenario => ({ scenario, run: async () => results.push(await runShellOverlayScenario(env, scenario)) })),
     ...MOBILE_PAGE_SCENARIOS.map(scenario => ({ scenario, run: async () => results.push(await runMobilePageScenario(env, scenario)) })),
     ...DIALOG_SHEET_SCENARIOS.map(scenario => ({ scenario, run: async () => results.push(await runDialogSheetScenario(env, scenario)) })),
@@ -64,6 +67,7 @@ try {
     ...PLAYBACK_COLLAPSE_SCENARIOS.map((scenario) => ({ scenario, run: () => runPlaybackCollapseScenario(env, scenario) })),
     ...PLAYBACK_SHELLNAV_SCENARIOS.map((scenario) => ({ scenario, run: () => runPlaybackShellNavScenario(env, scenario) })),
     { scenario: ROTATION_SCENARIO, run: () => runRotationScenario(env, ROTATION_SCENARIO) },
+    ...FULLSCREEN_CLOCK_SCENARIOS.map(scenario => ({ scenario, run: () => runFullscreenClock(env, scenario) })),
     ...MOBILE_FULLSCREEN_SCENARIOS.map((scenario) => ({ scenario, run: () => runMobileFullscreenScenario(env, scenario) })),
     ...settingsScenarios.map(scenario => ({ scenario, run: () => runRenderSettings(env, scenario) })),
     ...WORKSPACE_2D_SCENARIOS.map((scenario) => ({ scenario, run: () => runWorkspace2DScenario(env, scenario) })),
