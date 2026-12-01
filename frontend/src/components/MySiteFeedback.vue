@@ -14,6 +14,7 @@ import { showToast } from '../composables/useToast.js'
 import { refreshSiteFeedbackUnread } from '../composables/useSiteFeedbackUnread.js'
 import { createRevisionGuard } from '../shared/revisionGuard.js'
 import { createRequestScope } from '../shared/requestScope.js'
+import { useSiteFeedbackCreatedSequence } from '../shared/siteFeedbackEvents.js'
 import { newIdempotencyKey } from '../shared/idempotencyKey.js'
 import AppDialog from './AppDialog.vue'
 
@@ -95,6 +96,10 @@ onMounted(() => {
 watch([authenticated, subject], ([value]) => {
   resetAll()
   if (value && isAvailable(Feature.SITE_FEEDBACK)) void load(true)
+})
+// 全局反馈弹窗创建成功：联系页常驻的列表立即重读，无需用户手动刷新
+watch(useSiteFeedbackCreatedSequence(), () => {
+  if (authenticated.value && isAvailable(Feature.SITE_FEEDBACK)) void load(true)
 })
 // SITE_FEEDBACK 是 ONLINE_REQUIRED：不可用时作废全部在途操作并自动登记恢复；
 // 恢复后按登记的 key 补拉，不再为每种操作单独维护恢复标记。

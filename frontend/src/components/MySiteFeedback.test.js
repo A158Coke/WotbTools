@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { DIALOG_INLINE_KEY } from '../shared/dialog'
+import { notifySiteFeedbackCreated } from '../shared/siteFeedbackEvents.js'
 import MySiteFeedback from './MySiteFeedback.vue'
 
 const api = vi.hoisted(() => ({
@@ -754,4 +755,14 @@ it('发送成功且刷新完成后，断线恢复不重复重读线程', async (
   await flushPromises()
   // 刷新已用自己的 token 结算，断线不应登记幽灵线程恢复
   expect(api.getMyFeedbackThread.mock.calls.length).toBe(threadCalls)
+})
+
+it('提交新反馈成功后刷新我的反馈列表', async () => {
+  const wrapper = mountSection()
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(1)
+  notifySiteFeedbackCreated()
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(2)
+  expect(wrapper.get('[data-testid="my-feedback-row-7"]').exists()).toBe(true)
 })

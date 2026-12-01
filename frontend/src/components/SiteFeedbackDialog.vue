@@ -6,6 +6,7 @@ import { siteFeedbackReasons, createSiteFeedback, type SiteFeedbackReason } from
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { NAVIGATE_VIEW_KEY } from '../shared/navigation.js'
+import { notifySiteFeedbackCreated } from '../shared/siteFeedbackEvents.js'
 import { apiErrorLabel } from '../utils/display.js'
 import AppDialog from './AppDialog.vue'
 
@@ -35,6 +36,7 @@ async function submit() {
   error.value = ''
   try {
     await createSiteFeedback({ reasonCodes: reasons.value, feedbackText: feedbackText.value || null, pageView: props.pageView })
+    notifySiteFeedbackCreated()
     sent.value = true
     showToast({ id: 'site-feedback', tone: 'success', titleKey: 'toast.feedbackSent' })
   } catch (cause) { error.value = apiErrorLabel(t, te, cause) }
