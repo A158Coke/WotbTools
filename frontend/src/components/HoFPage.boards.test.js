@@ -89,6 +89,20 @@ describe('HoFPage', () => {
         lbApi.hofMark3Submit.mockResolvedValue({ id: 3, status: 'PENDING' })
         lbApi.hofMark3MyStatus.mockResolvedValue({ current: [], pending: [], rejected: [] })
   })
+  it('keeps the active filters accessible in the fixed medium workspace', async () => {
+    const wrapper = mountPage({ width: 900, height: 740 })
+    await flushPromises()
+    const single = wrapper.get('[data-hof-pane="single"]')
+    await single.get('[data-testid="filter-toggle"]').trigger('click')
+    const sheet = wrapper.get('.lb-toolbar-host.is-sheet')
+    await sheet.get('.lb-nick-input').setValue('Commander')
+    await sheet.get('.lb-nick-input').trigger('keyup.enter')
+    await flushPromises()
+    expect(lbApi.hofList).toHaveBeenLastCalledWith(expect.objectContaining({ nickname: 'Commander' }))
+    await sheet.get('[data-testid="filter-done"]').trigger('click')
+    expect(single.get('[data-testid="filter-chip"]').text()).toContain('Commander')
+  })
+
   it('passes battle type and nickname filters to hofList', async () => {
     const wrapper = mountPage()
     await flushPromises()

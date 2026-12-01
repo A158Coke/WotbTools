@@ -1,9 +1,9 @@
 
 .lb-wrap {
-  width: min(1720px, calc(100% - var(--showcase-gutter) * 2)) !important;
+  width: min(1720px, calc(100% - var(--showcase-gutter) * 2));
   max-width: none !important;
   margin: 0 auto !important;
-  padding: 22px 0 64px !important;
+  padding: 22px 0 64px;
   --hof-tabs-block: calc(var(--control-h-md) + var(--space-2) * 2 + 2px);
   --hof-sticky-top: calc(var(--header-h) + 6px + var(--hof-tabs-block) + var(--space-2));
 }
@@ -28,7 +28,7 @@
   max-height: calc(100dvh - var(--hof-sticky-top) - var(--space-4));
   scroll-margin-top: var(--hof-sticky-top);
   margin-top: 12px;
-  overflow: auto !important;
+  overflow: auto;
   border: 1px solid var(--color-border-subtle) !important;
   border-radius: 8px;
 }
@@ -39,19 +39,20 @@
   z-index: 4;
   height: 42px;
 }
-.lb-wrap tbody td { height: 45px; }
+.lb-wrap .hof-board-body { --row-h: 45px; }
+.lb-wrap tbody td { height: var(--row-h); }
 .lb-wrap .lb-dmg { color: var(--accent-dark) !important; font-weight: 900; }
 .lb-wrap .rk { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent); }
 
 
 @media(max-width:1199px) {
-  .lb-wrap { width: calc(100% - var(--gutter) * 2) !important; padding-top: 16px !important; }
+  .lb-wrap { width: calc(100% - var(--gutter) * 2); padding-top: 16px; }
   .lb-wrap > .tabs { position: static; }
   .lb-wrap { --hof-sticky-top: calc(var(--header-h) + var(--space-2)); }
 }
 
 @media (width < 768px) {
-  .lb-wrap { width: calc(100% - var(--gutter) * 2) !important; padding: 10px 0 42px !important; }
+  .lb-wrap { width: calc(100% - var(--gutter) * 2); padding: 10px 0 42px; }
   .lb-wrap > .tabs { position: static; }
   .lb-wrap .lb-toolbar:not(.h100-toolbar) .lb-limit:nth-child(1) { grid-area: 1 / 1; }
   .lb-wrap .lb-toolbar:not(.h100-toolbar) .lb-limit:nth-child(2) { grid-area: 1 / 2; }
@@ -68,3 +69,25 @@
   .lb-wrap .lb-toolbar.h100-toolbar > button:nth-child(4) { grid-area: 3 / 1; }
   .lb-wrap .lb-toolbar.h100-toolbar > button:nth-child(5) { grid-area: 3 / 2; }
 }
+
+/* 固定工作页中，领奖台、状态和表格共用一个双轴滚动区。 */
+.lb-wrap[data-scroll-mode]:not([data-scroll-mode='document']) {
+  width: 100%;
+  padding: var(--space-2) var(--gutter) var(--space-3);
+}
+.lb-wrap[data-scroll-mode='pane'] > .tabs { position: static; }
+.lb-wrap.page-fill > [data-hof-pane] {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+.lb-wrap.page-fill > [data-hof-pane] > :not(.hof-board-body) { flex: none; }
+.lb-wrap:not([data-scroll-mode='document']) .hof-board-body .tablewrap {
+  width: max-content;
+  min-width: 100%;
+  max-height: none;
+  overflow: visible;
+}
+.lb-wrap[data-scroll-mode='main'] .hof-board-body { overflow-x: auto; }

@@ -10,6 +10,9 @@ import { useError } from '../composables/useError.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { provideCreatorAvailability } from '../composables/useCreatorAvailability.js'
 import { useBreakpoint } from '../composables/useBreakpoint.js'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+import { PAGE_SCROLL_KEY } from '../shared/pageScroll.js'
+import { DESKTOP_SHELL_CLASS } from '../shared/scrollRoot.js'
 import { useOnboarding } from '../composables/useOnboarding.js'
 import { useUiProfile } from '../composables/useUiProfile.js'
 import { provideHofPendingCount } from '../composables/useHofPendingCount.js'
@@ -45,6 +48,11 @@ import publicSecurityFilingIcon from '../assets/public-security-filing.png'
 const APP_ICP_FILING = '闽ICP备2026036303号-2A'
 const isAndroidAppRuntime = isAndroidApp()
 const router = useRouter()
+const scroll = router?.scrollCoordinator
+provide(PAGE_SCROLL_KEY, scroll?.api)
+let stopScrollTracking
+onMounted(() => { stopScrollTracking = scroll?.mount() })
+onUnmounted(() => stopScrollTracking?.())
 const route = useRoute()
 useUsageTelemetry(computed(() => viewFromRoute(route)))
 const { error: globalError, showError: showGlobalError, close: closeGlobalError } = useError()
@@ -87,6 +95,8 @@ onMounted(() => {
 })
 
 const { authInitState, authenticated, tokenParsed, authEpoch } = useAuth()
+watch(() => JSON.stringify([authenticated.value, tokenParsed.value?.sub, [...(tokenParsed.value?.realm_access?.roles ?? [])].sort(), authEpoch()]),
+  () => scroll?.api.identityChanged(), { flush: 'sync' })
 const { failed, ensure, retry } = useBusinessUserBootstrap()
 
 watch([authInitState, authenticated, connectivity, () => tokenParsed.value?.sub], ([state, isLoggedIn, currentConnectivity]) => {
@@ -140,6 +150,12 @@ watch(() => androidUpdate.showPrompt.value && androidUpdate.snapshot.value?.late
   if (!version) return
   notify({ id: `app-update-${version}`, kind: 'app-update', titleKey: 'notifications.appUpdate', bodyKey: 'notifications.appUpdateBody', params: { version }, view: 'more' })
 }, { immediate: true })
+const desktopShell = useDesktopFill()
+watchEffect(() => {
+  document.documentElement.classList.toggle(DESKTOP_SHELL_CLASS, desktopShell.value)
+})
+onUnmounted(() => document.documentElement.classList.remove(DESKTOP_SHELL_CLASS))
+
 watchEffect(() => {
   if (shellChrome.immersive.value) document.documentElement.dataset.shellChrome = 'immersive'
   else delete document.documentElement.dataset.shellChrome

@@ -7,6 +7,7 @@ import Banner from './Banner.vue'
 import HofSingleBoard from './HofSingleBoard.vue'
 import HofHundredBoard from './HofHundredBoard.vue'
 import HofMark3Board from './HofMark3Board.vue'
+import { useTableFill } from '../composables/useDesktopFill.js'
 
 const { hofAvailability, requireHofOnline } = useHofAccess()
 
@@ -39,8 +40,9 @@ function applyHofQuery(query) {
 
 if (route) {
   watch(() => route.query, (query) => {
-    if (query?.view !== 'hof' || sameHofQuery(query, currentHofQuery())) return
-    if (lastWrittenQuery && sameHofQuery(query, lastWrittenQuery)) return
+    const ownWrite = lastWrittenQuery && sameHofQuery(query, lastWrittenQuery)
+    lastWrittenQuery = null
+    if (query?.view !== 'hof' || ownWrite || sameHofQuery(query, currentHofQuery())) return
     applyHofQuery(query)
   })
 }
@@ -81,10 +83,11 @@ watch(() => hofAvailability.value.available, (available, previous) => {
   else activeBoard().reload()
   singleBoard.value.loadVehicleOptions()
 })
+const { mode } = useTableFill(boardTop, () => 'hof:' + activeTab.value)
 </script>
 
 <template>
-  <div ref="boardTop" class="lb-wrap" data-tour="hof-workspace">
+  <div ref="boardTop" class="lb-wrap" :data-scroll-mode="mode" :class="{ 'page-fill': mode === 'pane' }" data-tour="hof-workspace">
     <Banner v-if="!hofAvailability.pending && !hofAvailability.available" tone="info" data-testid="hof-connectivity">
       <p>{{ $t(hofAvailability.messageKey) }}</p>
     </Banner>
@@ -105,14 +108,6 @@ watch(() => hofAvailability.value.available, (available, previous) => {
                    @query-change="writeHofQuery" @toggle-filters="toggleFilterSheet('mark3')" @close-filters="closeFilterSheet" />
   </div>
 </template>
-
-<style scoped>
-.lb-wrap { max-width: var(--wide-max, 1600px); margin: 0 auto; padding: 24px 20px 56px; }
-
-@media (width < 768px) {
-  .lb-wrap { padding: 14px 12px 48px; }
-}
-</style>
 
 <style>
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-toolbar-host.is-sheet { display: grid; gap: var(--space-3); }
