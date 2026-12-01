@@ -158,8 +158,12 @@ export function resolveUpgradeSelection(modules: unknown, mode?: unknown, inputC
     const candidate = Array.isArray(requested)
       ? requested.find(id => group.choices.includes(id))
       : record(requested) ? requested[group.id] : undefined
-    const chosen = typeof candidate === 'number' && group.choices.includes(candidate) ? candidate : group.choices[0]!
-    result.choices[group.id] = chosen; result.abilities.push(chosen)
+    const fallback = result.mode === 'top' ? group.choices[0] : undefined
+    const chosen = typeof candidate === 'number' && group.choices.includes(candidate) ? candidate : fallback
+    if (chosen !== undefined) {
+      result.choices[group.id] = chosen
+      result.abilities.push(chosen)
+    }
   }
   if (custom) {
     result.abilities = researched ? [...researched] : []
@@ -182,6 +186,15 @@ export function resolveUpgradeSelection(modules: unknown, mode?: unknown, inputC
     fail('Non-finite upgrade aggregate')
   }
   return result
+}
+
+export function installedUpgradeIds(selection: UpgradeSelection): number[] {
+  if (!selection.available || selection.mode === 'stock') return []
+  if (selection.mode === 'custom') return selection.abilities
+  return [
+    ...selection.nodes.filter(node => node.type !== 'NODETYPE_ALTERNATIVE_MECHANIC').map(node => node.id),
+    ...selection.abilities,
+  ]
 }
 
 export function fullResearchXp(selection: UpgradeSelection): number | null {

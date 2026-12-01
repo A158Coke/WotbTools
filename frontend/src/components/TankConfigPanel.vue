@@ -130,7 +130,7 @@ const camoBonusParts = computed(() => {
       </div>
     </header>
 
-    <TankUpgradeOptions :detail="detail" :modules="modules" :selection="selection" :catalog="catalog"
+    <TankUpgradeOptions :detail="detail" :modules="modules" :catalog="catalog"
       :upgrades="upgrades" :embedded="embedded" :show-upgrade-details="showUpgradeDetails" :item-name="itemName"
       @update="emit('update', $event)" @reset="emit('reset')" />
 
