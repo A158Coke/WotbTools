@@ -8,7 +8,6 @@ import { loadTerrain, groundLayerKeys, setupGroundTextures } from '../groundPass
 import { buildDecalMeshes, type DecalDoc } from './deferredDecals.js'
 import { loadMapGrass } from './mapWorldGrass.js'
 import { assembleMapScenery } from './mapAssets.js'
-import type { ParsedGltf } from '../sceneryAssembly.js'
 import { ASSET_CONCURRENCY, mapLimit } from './util.js'
 import { assetProvider } from '../assetProvider.js'
 import { createLoadProgress } from '../loadProgress.js'
@@ -314,19 +313,28 @@ async function loadMapImage() {
         noteAsset('scenery', 'missing-url', '未配置资产面/未命中索引（无场景 GLB）');
       }
       else {
-      // Three's FileLoader shares scenery downloads by URL, including with map preview.
-      const gltf = await new Promise<ParsedGltf | null>((res) => {
-        new GLTFLoader().load(sceneryUrl,
-          (g) => res(g),
-          (e) => { if (e) progress.update('scenery', e.loaded, e.lengthComputable ? e.total : 0); },
-          () => res(null));
-      });
+      const response = await fetchAsset(sceneryUrl)
+      if (stale()) return
+      if (!response.ok) throw new Error(`scenery.glb: HTTP ${response.status}`)
+      const total = Number(response.headers.get('X-File-Size') || response.headers.get('Content-Length')) || 0
+      let loaded = 0
+      const stream = response.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, output) {
+          loaded += chunk.byteLength
+          if (!stale()) progress.update('scenery', loaded, total)
+          output.enqueue(chunk)
+        },
+      }))
+      const bytes = await (stream ? new Response(stream) : response).arrayBuffer()
+      if (stale()) return
+      const resourcePath = THREE.LoaderUtils.extractUrlBase(sceneryUrl)
+      const gltf = await new GLTFLoader().parseAsync(bytes, resourcePath)
       if (stale()) {
         if (gltf?.scene) deps.disposeObject3D(gltf.scene);
         return;
       }
-      if (!gltf || !gltf.scene) noteAsset('scenery', 'failed', 'scenery.glb 加载/解析失败（建筑/场景缺失）');
-      if (gltf && gltf.scene) {
+      if (!gltf.scene) noteAsset('scenery', 'failed', 'scenery.glb 加载/解析失败（建筑/场景缺失）');
+      if (gltf.scene) {
         const asm = await assembleMapScenery(gltf, {
           DATA: DATA_, Q, DEBUG,
           camera: deps.getCamera(), renderer: deps.getRenderer()!, scene, controls: deps.getControls(), terrainMesh: st.terrainMesh,
@@ -356,6 +364,7 @@ async function loadMapImage() {
       }
       }
     } catch (e) {
+      if (stale()) return
       console.warn('场景模型加载失败（忽略）:', e);
       noteAsset('scenery', 'failed', errorMessage(e));
     }

@@ -97,13 +97,40 @@ describe('same-replay render settings', () => {
     await vi.waitFor(() => expect(loadMapImage).toHaveBeenCalledOnce())
     const b = api.setLogdepth(false)
     expect(loadMapImage).toHaveBeenCalledTimes(1)
-    release()
+    try {
+      await vi.waitFor(() => expect(loadMapImage).toHaveBeenCalledTimes(2))
+    } finally {
+      release()
+    }
     expect(await b).toMatchObject({ mode: 'rebuilt' })
     expect(await a).toEqual({ status: 'superseded' })
     expect(settings.capture).toHaveBeenCalledOnce()
     expect(settings.draw).toHaveBeenCalledOnce()
     expect(store.qualityKey).toBe('mid')
     expect(store.logdepth).toBe(false)
+  })
+
+  it('bounds unfinished world builds and skips intervening queued targets', async () => {
+    const { api, loadMapImage, settings, store } = playback('?q=high')
+    let finishFirst!: () => void, finishSecond!: () => void
+    loadMapImage.mockImplementationOnce(() => new Promise<void>(resolve => { finishFirst = resolve }))
+      .mockImplementationOnce(() => new Promise<void>(resolve => { finishSecond = resolve }))
+    const first = api.setQuality('low')
+    await vi.waitFor(() => expect(loadMapImage).toHaveBeenCalledTimes(1))
+    const second = api.setQuality('mid')
+    await vi.waitFor(() => expect(loadMapImage).toHaveBeenCalledTimes(2))
+    const third = api.setQuality('ultra')
+    await second
+    const latest = api.setQuality('high')
+    expect(await third).toEqual({ status: 'superseded' })
+    expect(loadMapImage).toHaveBeenCalledTimes(2)
+    finishSecond()
+    expect(await latest).toMatchObject({ mode: 'rebuilt' })
+    finishFirst()
+    expect(await first).toEqual({ status: 'superseded' })
+    expect(loadMapImage).toHaveBeenCalledTimes(3)
+    expect(store.qualityKey).toBe('high')
+    expect(settings.draw).toHaveBeenCalledOnce()
   })
 
   it('defers the first draw at zero size and consumes the latest handoff only after success', async () => {

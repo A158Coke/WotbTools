@@ -34,6 +34,32 @@ export function changedRenderSettings(target: RenderTarget, previous: RenderTarg
   return patch
 }
 
+// One replacement may build while a superseded decoder drains. Count the underlying
+// world build until it settles, independently of the Save promise returned to the UI.
+export function createRenderBuildRunner() {
+  let running = 0
+  const slots = new EventTarget()
+  return async (signal: AbortSignal, build: () => Promise<boolean>): Promise<boolean> => {
+    while (running >= 2 && !signal.aborted) {
+      await new Promise<void>(resolve => {
+        function wake() {
+          slots.removeEventListener('available', wake)
+          signal.removeEventListener('abort', wake)
+          resolve()
+        }
+        slots.addEventListener('available', wake)
+        signal.addEventListener('abort', wake)
+      })
+    }
+    if (signal.aborted) return false
+    running++
+    try { return await build() } finally {
+      running--
+      slots.dispatchEvent(new Event('available'))
+    }
+  }
+}
+
 export interface SessionRenderSettings {
   confirmed(): RenderTarget
   resolve(patch: RenderSettingsPatch, pending?: RenderTarget): RenderTarget

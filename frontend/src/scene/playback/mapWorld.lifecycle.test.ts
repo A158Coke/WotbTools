@@ -16,9 +16,9 @@ vi.mock('../assetProvider.js', () => ({ assetProvider: provider }))
 const gltfMock = vi.hoisted(() => ({ mode: 'idle' as 'idle' | 'load-scene' }))
 vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
   GLTFLoader: class {
-    load(_url: string, onLoad: (g: { scene: THREE.Object3D }) => void, _onProgress: unknown, onError: (e: unknown) => void) {
-      if (gltfMock.mode === 'load-scene') onLoad({ scene: new THREE.Group() })
-      else onError?.(new Error('stub: no scenery'))
+    async parseAsync() {
+      if (gltfMock.mode === 'load-scene') return { scene: new THREE.Group() }
+      throw new Error('stub: no scenery')
     }
   },
 }))
@@ -137,7 +137,8 @@ describe('mapWorld dispose（会话 teardown 资源卫生）', () => {
     }
     urls.map = { scenery: 'http://assets/scenery.glb', destructibles: 'http://assets/destructibles.json' }
     gltfMock.mode = 'load-scene'
-    provider.fetch.mockResolvedValue({ ok: true, json: async () => ({ instances: [{ id: 1, pos: [10, 10, 0] }] }) })
+    provider.fetch.mockImplementation(async (url: string) => url.endsWith('.glb')
+      ? new Response(new Uint8Array([1])) : Response.json({ instances: [{ id: 1, pos: [10, 10, 0] }] }))
     await handle.loadMapImage()
     expect(handle.meshOwner()).not.toBeNull()
     expect(handle.destruct()).not.toBeNull()

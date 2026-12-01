@@ -1,4 +1,4 @@
-import { changedRenderSettings, requiresRenderBuild, type SettingsPhase, type SessionRenderSettings, type RenderTarget, type RenderSettingsPatch, type ApplyResult } from './renderSettings'
+import { createRenderBuildRunner, changedRenderSettings, requiresRenderBuild, type SettingsPhase, type SessionRenderSettings, type RenderTarget, type RenderSettingsPatch, type ApplyResult } from './renderSettings'
 import type { useReplayWorkspace } from '../../composables/useReplayWorkspace'
 import { loadPlaybackData, resolveMapKey } from '../replaySource.js'
 import { createPerf } from './perf.ts'
@@ -102,12 +102,14 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   let SESSION_MODE: 'replay' | 'map' = 'replay';
   let perfLoadingStart = 0, perfLoadingEpoch = 0, perfFirstSubmitted = false, perfReadySession: number | null = null;
 
+  const runRenderBuild = createRenderBuildRunner()
   let stopWaiting: (() => void) | undefined
   let activeBuild: Promise<ApplyResult> | undefined
   let assetRequests: AbortController | undefined
   function renewAssetRequests() {
     assetRequests?.abort()
     assetRequests = new AbortController()
+    return assetRequests.signal
   }
   let pending: RenderTarget | undefined
   let snapshot: ReturnType<SessionLifecycleDeps['settings']['capture']> | undefined
@@ -195,10 +197,11 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
     if (activeBuild) {
       store.settingsPhase = 'queued'
-      // Keep at most one in-flight world. Intermediate saves never start their own batch of decodes.
+      // Revoke ownership before waking the old waiter; only the latest target may restart.
       sessionEpoch++
       sessionGen++
       assetRequests?.abort()
+      stopWaiting?.()
       await activeBuild
       if (pending !== target || deps.destroyed()) return { status: 'superseded' }
     }
@@ -211,7 +214,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const settings = deps.settings
     const epoch = ++sessionEpoch
     loadGeneration++
-    renewAssetRequests()
+    const signal = renewAssetRequests()
     store.settingsPhase = 'building'
     store.settingsError = ''
     const current = () => epoch === sessionEpoch && !deps.destroyed()
@@ -230,7 +233,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
         timer = setTimeout(() => reject(new Error('3D scene build timed out')), 120_000)
       })
       deps.perf()?.event({ stage: 'render-settings.build', status: 'start' })
-      const ready = await Promise.race([startPlayback(epoch, true), deadline])
+      const ready = await Promise.race([runRenderBuild(signal, () => startPlayback(epoch, true)), deadline])
       if (!ready || !current() || pending !== target) return { status: 'superseded' }
       snapshot.restore()
       return finishSettings()
