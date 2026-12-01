@@ -1,0 +1,50 @@
+{
+  "osBuild": "Windows 11 x64 10.0.26200",
+  "cpu": "Intel Core i9-14900HX",
+  "ram": 34070192128,
+  "gpuInventory": "Intel UHD Graphics (8086:A788), NVIDIA GeForce RTX 4060 Laptop GPU (10DE:28E0)",
+  "driverVersion": "Intel 32.0.101.6881; NVIDIA 32.0.16.1074",
+  "powerMode": "AC, High Performance 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+  "refreshRate": 240,
+  "cacheCondition": "Isolated new profile; warmed versioned public asset cache on loopback; OS file and driver shader caches uncontrolled",
+  "adapter": "Same observed hardware adapter per replay canvas within each block",
+  "adapterEvidenceSource": "Unmasked WebGL2 renderer on live replay canvas per run; Windows hardware inventory. Independent GPU-process OS engine evidence required for dGPU claims.",
+  "fov": 55,
+  "contactShadows": false,
+  "logDepth": false,
+  "replayToleranceSeconds": 2.5,
+  "sourceSha": "ba85801cc4b14d7e12ed1f5470fdce0b4eabf8cb",
+  "artifacts": {
+    "electron": {
+      "sha256": "19a037c5bb2ab5c53f1521e3ee115d000400b234c5d2721f0172f7cc96677a56",
+      "entrySha256": "e2cfb7255c3b673aa2410e6df56252a83e6f63310154bb5be6389f2841a1abaf",
+      "hostSha256": "231ab12bb3b6dbe647855f969d282920a8544968510f6274311ba06da406a63d"
+    },
+    "tauri": {
+      "sha256": "596edac005e19f7b7f279b7d480c0008a1c77a4315b6251fd1bada555cc80d87",
+      "entrySha256": "e2cfb7255c3b673aa2410e6df56252a83e6f63310154bb5be6389f2841a1abaf",
+      "hostSha256": "3d96cc5b3ca01587926718cd895504bc16b9361948de5907d196a1d07e0984c9"
+    },
+    "edge": {
+      "sha256": "d2ea7ad3ae88908386fda68531d4bc8957d6525bd6365f1990801e0b3190d25b",
+      "entrySha256": "e2cfb7255c3b673aa2410e6df56252a83e6f63310154bb5be6389f2841a1abaf"
+    },
+    "chrome": {
+      "sha256": "d2ea7ad3ae88908386fda68531d4bc8957d6525bd6365f1990801e0b3190d25b",
+      "entrySha256": "e2cfb7255c3b673aa2410e6df56252a83e6f63310154bb5be6389f2841a1abaf"
+    }
+  },
+  "gate": "Edge primary, Chrome separately; original 8.3ms and 10% plus 256MiB thresholds. Incomplete blocks descriptive only.",
+  "scenario": "60s follow-mid, random-battle-example, 1x, no CPU throttling, 1280x720 DPR1",
+  "rounds": 5,
+  "primaryMetric": "nearest-rank rAF p95",
+  "noiseRule": "Maximum absolute pairwise difference across valid within-browser repetitions; p95 measured in milliseconds. Product threshold is >=8.3 ms and above A/A noise. Memory threshold is both >=10% and >=256 MiB and above noise of corresponding 30-minute measurements.",
+  "order": [
+    "edge/chrome",
+    "chrome/edge",
+    "edge/chrome",
+    "chrome/edge",
+    "edge/chrome"
+  ],
+  "hostDate": "2026-12-01T11:51:48.045952+00:00"
+}

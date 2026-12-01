@@ -26,7 +26,7 @@ export function groupCaptures(captures) {
       if (run.schemaVersion !== 2 || !run.runId || !runtimes.includes(run.runtime) ||
           !Number.isInteger(run.repetition) || run.repetition < 1 || !['score', 'diagnostic'].includes(run.captureMode) ||
           !/^[a-f0-9]{64}$/i.test(run.actualArtifactSha256 ?? '')) throw new Error('缺少采集身份、轮次、模式或制品摘要')
-      const identity = validatePairingIdentity(run.pairingIdentity)
+      const identity = validatePairingIdentity(run.pairingIdentity, run.mainContext)
       if (identity.scenario !== run.scenario || identity.rate !== run.rate || identity.captureMode !== run.captureMode) {
         throw new Error('原始场景、CPU 节流或采集模式与配对身份不符')
       }

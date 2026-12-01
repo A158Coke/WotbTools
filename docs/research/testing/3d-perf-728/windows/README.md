@@ -2,6 +2,8 @@
 
 四组共用 #728 场景、前端、WASM 和资产，比较 Edge、Chrome、Tauri/WebView2 和 Electron。宿主的本地应用协议用于测兼容性；固定回环源用于给四组提供相同的渲染负载。报告需分别标明两种模式。使用真实 Keycloak 的登录验收需要无认证替身的发行构建。
 
+实测数据按设备独立保存。[60 Hz 单 GPU 设备](results/2026-12-01/README.md) · [240 Hz 双 GPU 设备](results/2026-12-01-hybrid/README.md)
+
 ## 输入与次序
 
 1. 在 Windows x64，准备含已核验 WASM 的同一份 release 前端，保存完整产物、Git SHA 和文件摘要。若使用 #1138 的切场修复，四组必须包含同一提交。使用同一 #728 预览服务提供固定数据版本，记录 URL 与数据清单摘要。
@@ -34,6 +36,8 @@ node "$driver/summarize.mjs"
 在已登记的 `follow-mid` 单倍速 score 命令上加 `--sample-memory --soak-seconds=1800` 可在同一个窗口执行 30 分钟循环。5 秒一次的回放推进、每轮回跳和画布抽样写入独立 JSONL；短评分与长测各自记录 UTC 起止时间。可从本目录运行 `node ../scratch/windows-memory.mjs <run.json> 3000`，程序从相邻 CSV 逐快照合计整树私有提交并取末五分钟中位数。3000 是本实验预登记的最大采样间隙毫秒数；时长、覆盖或进程身份不足会给出不可用原因。
 
 主指标是逐轮 nearest-rank rAF p95，另列 p99、长帧每分钟、回调 FPS、1% Low 和整应用内存。回调间隔只能说明 rAF 调度；实际呈现、显存与独显归属需要独立证据。同一设备、同一工作负载的回放进度、真实画布尺寸及前台状态均需匹配。短窗口不能证明 30 分钟稳态、批量切场稳定性或安装更新收益。
+
+配对时，采集器和汇总器均核对原始记录中回放画布的 `mainContext.observedRenderer`、上下文存活状态及配对身份。浏览器级 `gpuRuntime.renderer` 可供诊断。仅有浏览器级数据、画布上下文丢失或两处实测值不一致的历史记录保留在未配对表。独显归属还需把本轮 GPU 子进程的 Windows 引擎活动与适配器对应。
 
 ## 注册文件
 
@@ -84,4 +88,4 @@ $config | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $protocol -Encoding ut
 
 30 分钟内存测试在已登记的 `follow-mid 1 --speed=1 --secs=60` 评分命令中追加 `--soak-seconds=1800 --sample-memory`，保留 JSON、相邻 CSV 与 soak 事件文件。以 `node "$driver/windows-memory.mjs" <本轮JSON> 3000` 计算最后五分钟整进程树的 private commit；各指标和异常按时间窗单列。[长测判据](selection-protocol.md)
 
-高负载测试需要独立的 GLB 与开镜证据。现有 `rec-scoped-a1` 为 mid 画质，GLB 由设置决定。在独立测试工作树中可登记其他参数与它相同、`q='high'` 的 `rec-scoped-high-a1`，并绑定该采集器的新摘要。对 `random-battle-example` 从回放 95 秒起用 30 秒墙钟，分开做 1× 和 6×。先用 `--diagnostic` 确认实际车辆 GLB、录像者相机和本窗口 `frameStat.armorCallFrames > 0`，另外核实被高亮目标与距离；再按相同设置进行无 profiler 评分。此高画质场景及其成绩尚待换机验证。
+高负载场景 `rec-scoped-high-a1` 使用 high 画质、录像者相机和装甲高亮。对 `random-battle-example` 从回放 95 秒起用 30 秒墙钟，分开做 1× 和 6×。先用 `--diagnostic` 确认实际车辆 GLB、录像者相机和本窗口 `frameStat.armorCallFrames > 0`，另外核实被高亮目标与距离，再按相同设置进行无 profiler 评分。原有 `rec-scoped-a1` 使用 mid 画质。

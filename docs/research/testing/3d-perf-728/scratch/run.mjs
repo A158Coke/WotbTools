@@ -69,6 +69,7 @@ const SC = {
   'rec-arcade-a1':  { cam: '录像者', t0: 125, q: 'mid', armorhl: 1, dynres: 0 },
   'rec-scoped-a0':  { cam: '录像者', t0: 95,  q: 'mid', armorhl: 0, dynres: 0 },
   'rec-scoped-a1':  { cam: '录像者', t0: 95,  q: 'mid', armorhl: 1, dynres: 0 },
+  'rec-scoped-high-a1': { cam: '录像者', t0: 95, q: 'high', armorhl: 1, dynres: 0 },
   'orbit-mid':      { cam: '固定',   t0: 60,  q: 'mid', armorhl: 0, dynres: 0, drag: 1 },
   'orbit-wheel-mid':{ cam: '自由',   t0: 60,  q: 'mid', armorhl: 0, dynres: 0, drag: 2 },
   'top-ex':         { cam: '固定',   t0: 40,  q: 'mid', armorhl: 0, dynres: 0 },
@@ -651,8 +652,8 @@ async function runScenario(id, rate, run) {
           assetManifestSha256: sha256(assetManifest), scenario: id, camera: expectedCamera, vehicleEid,
           cameraPathSha256: sha256(JSON.stringify([sc.cam, vehicleEid, expectedStart, expectedEnd, requestedSpeed])),
           quality: sc.q, armorHighlight: sc.armorhl, dynres: sc.dynres, lastKnown: LAST_KNOWN, viewport: normalizedViewport,
-          renderer, playbackSpeed, replayStart: expectedStart, replayEnd: expectedEnd, seconds: SECS, rate,
-          captureMode: policy.mode, hooks: policy.hooks, cpuMetrics, environment: conditions })
+          renderer: run.mainContext.observedRenderer, playbackSpeed, replayStart: expectedStart, replayEnd: expectedEnd, seconds: SECS, rate,
+          captureMode: policy.mode, hooks: policy.hooks, cpuMetrics, environment: conditions }, run.mainContext)
     }
     if (profile) out.profile = { p0: profile.startTime / 1000 - navigationStartMs, startTime: profile.startTime, nodes: profile.nodes, samples: profile.samples, timeDeltas: profile.timeDeltas }
     if (args.includes('--count-anchors')) out.anchorWrites = await page.evaluate('window.__pbBenchAnchorWrites')

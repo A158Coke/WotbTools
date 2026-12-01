@@ -67,6 +67,7 @@ test('四组共享相同工作负载，只按实际不变量及实验轮次配�
   const capture = (runtime, changes = {}) => ({
     file: runtime + '.json', outcome: 'completed',
     run: { schemaVersion: 2, runtime, runId: 'block1-' + runtime, repetition: 1, actualArtifactSha256: digest,
+      mainContext: { observedRenderer: 'test GPU', contextLost: false },
       captureMode: 'score', scenario: 'follow-mid', rate: 1, raf: { wallDurationMs: 60000 }, pairingIdentity: identity, ...changes },
   })
   const captures = ['edge', 'chrome', 'tauri', 'electron'].map(runtime => capture(runtime))
@@ -76,7 +77,13 @@ test('四组共享相同工作负载，只按实际不变量及实验轮次配�
   captures.push(capture('electron', { pairingIdentity: { ...identity, replaySha256: 'c'.repeat(64) } }))
   captures.push(capture('tauri', { pairingIdentity: { ...identity, workerHashes: [] } }))
   captures.push(capture('edge', { captureMode: 'diagnostic' }))
+  for (const mainContext of [undefined, { observedRenderer: null, contextLost: false },
+    { observedRenderer: 'other GPU', contextLost: false }, { observedRenderer: 'test GPU', contextLost: true }]) {
+    captures.push(capture('tauri', { mainContext, gpuRuntime: { renderer: 'test GPU' } }))
+  }
   const { groups, unpaired } = groupCaptures(captures)
   assert.deepEqual([...groups.values()].map(blocks => [...blocks.values()].map(rows => rows.length)), [[4, 1], [1]])
-  assert.deepEqual(unpaired.map(c => c.outcome), ['invalid-identity', 'invalid-identity'])
+  assert.equal(unpaired.length, 6)
+  assert.ok(unpaired.every(c => c.outcome === 'invalid-identity'))
+  assert.ok(unpaired.slice(2).every(c => c.detail.includes('live replay canvas')))
 })

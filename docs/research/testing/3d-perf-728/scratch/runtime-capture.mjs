@@ -62,7 +62,12 @@ export function validateRegistration(record) {
   return record
 }
 
-export function validatePairingIdentity(identity) {
+export function validatePairingIdentity(identity, mainContext) {
+  const canvasRenderer = mainContext?.observedRenderer
+  if (typeof canvasRenderer !== 'string' || !canvasRenderer.trim() || mainContext.contextLost !== false ||
+      canvasRenderer !== identity?.renderer || /swiftshader|llvmpipe|software|basic render/i.test(canvasRenderer)) {
+    throw new Error('Missing matching hardware renderer on the live replay canvas')
+  }
   for (const key of ['protocolSha256', 'collectorSha256', 'patchSha256', 'replaySha256', 'wasmSha256', 'assetManifestSha256', 'cameraPathSha256']) {
     if (!digest.test(identity?.[key] ?? '')) throw new Error('Missing pairing identity: ' + key)
   }
