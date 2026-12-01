@@ -43,6 +43,8 @@ const openedButton = ref<HTMLElement | null>(null)
 let dialogEpoch = 0
 /** 当前草稿的幂等键：同文本重试复用，换文本/成功后重置。 */
 let replyAttempt: { text: string; key: string } | null = null
+/** 最近一次列表请求是重建（refresh/首屏）还是追加翻页：断线恢复按原意图重放。 */
+let listIntent: { reset: boolean } | null = null
 let unmounted = false
 /** 列表、线程、发送各自独立代次；失效时统一作废并自动记录需要恢复的操作。 */
 const feedScope = createRequestScope()
@@ -76,6 +78,7 @@ function resetAll(): void {
   threadScope.reset()
   sendScope.reset()
   dialogEpoch += 1
+  listIntent = null
   threadLoading.value = false
   threadError.value = ''
   // 旧账号的在途回复可能永不返回；发送态属于线程实例，换账号必须释放，
@@ -117,7 +120,8 @@ watch(() => isAvailable(Feature.SITE_FEEDBACK), available => {
   if (!authenticated.value) return
   const pending = takeRecovery()
   // 列表与线程是独立恢复分支：同时被打断时两者都要补做
-  if (pending.has('list') || (items.value.length === 0 && !loading.value)) void load(true)
+  if (pending.has('list')) void load(listIntent?.reset ?? true)
+  else if (items.value.length === 0 && !loading.value) void load(true)
   if (openedId.value !== null && !threadLoading.value
       && (pending.has('thread') || pending.has('send') || thread.value === null)) {
     void loadThread(openedId.value)
@@ -140,6 +144,7 @@ async function load(reset: boolean): Promise<void> {
   // 列表为空时「加载更多」等同首屏重建，避免用不存在的尾 id 发游标请求
   const rebuild = reset || items.value.length === 0
   const target = rebuild ? 0 : page.value + 1
+  listIntent = { reset: rebuild }
   loading.value = true
   error.value = ''
   try {

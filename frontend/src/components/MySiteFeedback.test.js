@@ -766,3 +766,29 @@ it('提交新反馈成功后刷新我的反馈列表', async () => {
   expect(api.listMyFeedback).toHaveBeenCalledTimes(2)
   expect(wrapper.get('[data-testid="my-feedback-row-7"]').exists()).toBe(true)
 })
+
+it('翻页被打断后恢复重放原游标页，而不是丢掉已加载页重建', async () => {
+  const second = { ...row, id: '8', feedbackText: 'second page' }
+  api.listMyFeedback
+    .mockResolvedValueOnce({ items: [row], page: 0, size: 25, totalItems: 3, totalPages: 3, hasMore: true })
+    .mockResolvedValueOnce({ items: [second], page: 1, size: 25, totalItems: 3, totalPages: 3, hasMore: true })
+    .mockImplementationOnce(() => new Promise(() => {}))
+  const wrapper = mountSection()
+  await flushPromises()
+  await wrapper.get('[data-testid="my-feedback-more"]').trigger('click')
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(2)
+  // 第二次翻页在途时断网
+  await wrapper.get('[data-testid="my-feedback-more"]').trigger('click')
+  await flushPromises()
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(3)
+  gate.available.value = false
+  await flushPromises()
+  gate.available.value = true
+  await flushPromises()
+  // 重放被打断的第 2 页游标请求（page=2、beforeId=8），不是 load(true) 回到第 0 页
+  expect(api.listMyFeedback).toHaveBeenCalledTimes(4)
+  expect(api.listMyFeedback.mock.calls[3]).toEqual([2, '8'])
+  expect(wrapper.get('[data-testid="my-feedback-row-7"]').exists()).toBe(true)
+  expect(wrapper.get('[data-testid="my-feedback-row-8"]').exists()).toBe(true)
+})
