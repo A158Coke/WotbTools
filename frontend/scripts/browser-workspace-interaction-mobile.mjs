@@ -433,7 +433,17 @@ export async function runReplayCollectionScenario(env) {
     throw new Error('collection list did not open')
   }
   const roster = `Array.from(document.querySelectorAll('[data-test="pb-roster-row"]')).map(row => row.dataset.accountId).join(',')`
-  const contentTop = `(() => { window.scrollTo(0, 0); return Math.round(document.querySelector('.workspace-content').getBoundingClientRect().top) })()`
+  // 点击能力标签和选择回放时浏览器可能已滚动。首屏几何必须在实际滚动区归顶后读取。
+  const atPageTop = selector => page.callWith(sel => {
+    const main = document.querySelector('#main')
+    const fixed = document.documentElement.classList.contains('desktop-shell')
+    const root = fixed ? main : document.scrollingElement
+    root.scrollTo({ top: 0, behavior: 'instant' })
+    const rect = document.querySelector(sel).getBoundingClientRect()
+    return { top: rect.top, bottom: rect.bottom, scrollTop: root.scrollTop,
+      portTop: fixed ? main.getBoundingClientRect().top : 0,
+      portBottom: fixed ? main.getBoundingClientRect().bottom : innerHeight }
+  }, selector)
   const heroHeight = `Math.round(document.querySelector('.workspace-head .showcase-hero')?.getBoundingClientRect().height ?? 0)`
   const trigger = `document.querySelector('[data-testid="collection-trigger"]')?.textContent ?? ''`
   try {
@@ -454,27 +464,21 @@ export async function runReplayCollectionScenario(env) {
     check(failures, singleHero >= 478 && singleHero <= 482, `replay compact hero must stay 480px at 1440: ${singleHero}`)
     const toolbarClearance = `(() => { const t = document.querySelector('.workspace-toolbar')?.getBoundingClientRect(); const h = document.querySelector('.workspace-head .showcase-hero')?.getBoundingClientRect(); return t && h ? Math.round(t.top - h.bottom) : -1 })()`
     check(failures, await page.evaluate(`${toolbarClearance} >= -2 && ${toolbarClearance} <= 24`), `replay toolbar must sit right below the taller hero: ${await page.evaluate(toolbarClearance)}`)
-    const toolbarAtDocumentTop = await page.evaluate(`(() => {
-      const rect = document.querySelector('.workspace-toolbar')?.getBoundingClientRect()
-      if (!rect) return null
-      return {
-        top: rect.top + window.scrollY,
-        bottom: rect.bottom + window.scrollY,
-        viewportHeight: innerHeight,
-        scrollY: window.scrollY,
-      }
-    })()`)
-    check(failures, !!toolbarAtDocumentTop
-      && toolbarAtDocumentTop.top >= 0
-      && toolbarAtDocumentTop.bottom <= toolbarAtDocumentTop.viewportHeight,
-    `replay toolbar must fit within the initial 1440x900 viewport: ${JSON.stringify(toolbarAtDocumentTop)}`)
-    const singleTop = await page.evaluate(contentTop)
+    const toolbar = await atPageTop('.workspace-toolbar')
+    check(failures, toolbar.scrollTop === 0 && toolbar.top >= toolbar.portTop && toolbar.bottom <= toolbar.portBottom,
+      `replay toolbar must fit within the initial 1440x900 scrollport: ${JSON.stringify(toolbar)}`)
+    const { top: singleTop } = await atPageTop('.workspace-content')
     check(failures, singleTop <= 175 + singleHero, `single-battle content must start within 175px + hero at 1440: ${singleTop} (hero ${singleHero})`)
 
     await page.emulate({ width: 1920, height: 540, touch: false })
+    await page.waitFor(() => innerHeight === 540 && !document.documentElement.classList.contains('desktop-shell'),
+      { label: 'short window uses document scrolling' })
     const shortHero = await page.evaluate(heroHeight)
     check(failures, shortHero >= 120 && shortHero <= 140, `replay hero must fall back to compact density in short windows: ${shortHero}`)
-    check(failures, await page.evaluate(`(() => { const t = document.querySelector('[data-testid="collection-trigger"]')?.getBoundingClientRect(); return !!t && t.top >= 0 && t.bottom <= innerHeight })()`), 'collection trigger must stay visible in short windows')
+    const shortTrigger = await atPageTop('[data-testid="collection-trigger"]')
+    check(failures, shortTrigger.scrollTop === 0 && shortTrigger.top >= shortTrigger.portTop
+      && shortTrigger.bottom > shortTrigger.top && shortTrigger.bottom <= shortTrigger.portBottom,
+    `collection trigger must fit within the initial 1920x540 viewport: ${JSON.stringify(shortTrigger)}`)
     await page.emulate({ width: 1440, height: 900, touch: false })
 
     const broken = join(tempDir, 'broken.wotbreplay')
@@ -517,20 +521,17 @@ export async function runReplayCollectionScenario(env) {
       await page.waitFor(() => !!document.querySelector('[data-testid="series-overview"]'), { label: 'Data summary' })
       const hero = await page.evaluate(heroHeight)
       if (width === 390) check(failures, hero >= 88 && hero <= 110, `compact hero must stay 88-110px at 390: ${hero}`)
-      const top = await page.evaluate(contentTop)
+      const { top } = await atPageTop('.workspace-content')
       if (limit) check(failures, top <= limit + hero, `Data content must start within ${limit}px + hero at ${width}: ${top} (hero ${hero})`)
       check(failures, !await page.evaluate(`!!document.querySelector('[data-testid="battle-picker"]')`), 'Data summary must not show a current battle picker')
       await page.evaluate(`document.querySelector('[data-testid="ws-tab"][data-cap="replay"]').click()`)
       await page.waitFor(() => !!document.querySelector('[data-testid="replay-battle-picker"]'), { label: 'single-battle picker' })
-      const metrics = await page.evaluate(`(() => {
-        window.scrollTo(0, 0)
-        const button = document.querySelector('[data-testid="collection-trigger"]').getBoundingClientRect()
-        return {
-          top: Math.round(document.querySelector('.workspace-content').getBoundingClientRect().top),
-          overflow: document.documentElement.scrollWidth - innerWidth,
-          trigger: Math.round(button.height),
-        }
-      })()`)
+      const replayContent = await atPageTop('.workspace-content')
+      const metrics = await page.probe(() => ({
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        trigger: Math.round(document.querySelector('[data-testid="collection-trigger"]').getBoundingClientRect().height),
+      }))
+      metrics.top = replayContent.top
       console.log(`[browser-interaction] replay-collection ${width}x${height} ${JSON.stringify({ dataTop: top, ...metrics })}`)
       check(failures, metrics.overflow <= 0, `no horizontal overflow at ${width}: ${JSON.stringify(metrics)}`)
       if (touch) check(failures, metrics.trigger >= 44, `manage trigger needs a 44px target at ${width}: ${JSON.stringify(metrics)}`)

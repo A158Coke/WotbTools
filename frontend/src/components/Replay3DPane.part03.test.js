@@ -82,6 +82,7 @@ vi.mock('../scene/playbackScene.js', () => {
       setGlb: vi.fn(),
       setLabelPrefs: vi.fn(),
       setQuality: vi.fn(),
+      discardLoadingSettings: vi.fn(),
       setContactShadows: vi.fn((on) => { store.contactShadows = !!on }),
       setPaused: vi.fn(),
       setAnnotations: vi.fn(),

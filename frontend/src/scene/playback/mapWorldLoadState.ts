@@ -103,6 +103,7 @@ export interface MapWorldStore {
 }
 
 export interface MapWorldDeps {
+  assetSignal?(): AbortSignal | undefined
   store: MapWorldStore
   debug: boolean
   perf(): PerfHandle | null
@@ -116,7 +117,7 @@ export interface MapWorldDeps {
   getRenderer(): WebGLRenderer | null
   getControls(): { target: { x: number; y: number; z: number } } | null
   invalidate(): void
-  disposeObject3D(root: unknown): void
+  disposeObject3D(root: unknown, released?: Set<object>): void
   constrainFreeCameraAltitude(): void
   regroundBases(): void
   regroundSpawns(): void

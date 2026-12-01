@@ -13,8 +13,8 @@ import {
 } from './browser-workspace-interaction-app-auth.mjs'
 import { runRosterGeometryScenario } from './browser-workspace-interaction-roster.mjs'
 import {
-  PLAYBACK_COLLAPSE_SCENARIOS, PLAYBACK_SHELLNAV_SCENARIOS, closeShellNavServer,
-  runPlaybackCollapseScenario, runPlaybackShellNavScenario,
+  PLAYBACK_COLLAPSE_SCENARIOS, PLAYBACK_FULLSCREEN_SETTINGS_SCENARIO, PLAYBACK_SHELLNAV_SCENARIOS, closeShellNavServer,
+  runPlaybackCollapseScenario, runPlaybackFullscreenSettingsScenario, runPlaybackShellNavScenario,
 } from './browser-workspace-interaction-playback-shell.mjs'
 import {
   ARMOR_FORCED_LANDSCAPE_SCENARIOS, FORCED_LANDSCAPE_SCENARIOS, LIFECYCLE_SCENARIOS,
@@ -24,12 +24,15 @@ import {
 } from './browser-workspace-interaction-mobile.mjs'
 import { WORKSPACE_2D_SCENARIOS, runWorkspace2DScenario } from './browser-workspace-interaction-workspace2d.mjs'
 
+import { settingsScenarios, runRenderSettings } from './browser-render-settings.mjs'
+
 const chrome = findChrome()
 const { server, origin } = await startFixtureServer()
 let chromeCdp = null
 
 try {
   chromeCdp = await launchChromeForCdp(chrome, {
+    gpu: process.env.WOTB_BROWSER_GPU === '1',
     extraArgs: [
       '--disable-background-timer-throttling',
       '--disable-backgrounding-occluded-windows',
@@ -62,7 +65,9 @@ try {
     ...PLAYBACK_SHELLNAV_SCENARIOS.map((scenario) => ({ scenario, run: () => runPlaybackShellNavScenario(env, scenario) })),
     { scenario: ROTATION_SCENARIO, run: () => runRotationScenario(env, ROTATION_SCENARIO) },
     ...MOBILE_FULLSCREEN_SCENARIOS.map((scenario) => ({ scenario, run: () => runMobileFullscreenScenario(env, scenario) })),
+    ...settingsScenarios.map(scenario => ({ scenario, run: () => runRenderSettings(env, scenario) })),
     ...WORKSPACE_2D_SCENARIOS.map((scenario) => ({ scenario, run: () => runWorkspace2DScenario(env, scenario) })),
+    { scenario: PLAYBACK_FULLSCREEN_SETTINGS_SCENARIO, run: () => runPlaybackFullscreenSettingsScenario(env, PLAYBACK_FULLSCREEN_SETTINGS_SCENARIO) },
   ]
   const scenarioArgs = parseScenarioArgs(process.argv.slice(2))
   const { nameFilter } = scenarioArgs

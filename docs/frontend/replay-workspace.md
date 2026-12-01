@@ -60,7 +60,7 @@
 - **名册行**：共享 `PlaybackRoster`，信息为玩家 / 车型 / 当前 HP（缺精确数值时用百分比）/ 阵亡；**HP 血条内呈现当前数值或百分比**。未知血量显示 `—` 而不是 `0%`；只有相对比例证据时可显示百分比，不要求可信绝对上限。当前行模板不渲染装填轨道，装填只保留上游数据接线与战场车辆标签展示。信息不减，密度由调用方按形态给（2D 手机形态用 `compact`，其中手机横屏再传 `dense`；3D 非竖屏用 `compact`，手机横屏再传 `dense`）。dense 下行固定 30px，枪章让位，HP 数字叠在 44×20 细条内。3D 非竖屏的名册卡片高度 = 车道的 2/3（2026-11-19 用户口径：整体名册高度缩小 1/3，血条仍铺满整行）。
 - **选中 ≠ 详情可见 ≠ 跟随**：选车 → `selected = 车` 且 `detailsOpen = true`；详情 × 只把 `detailsOpen` 置 false，选中（名册高亮 / 标记）、跟随、相机、时间、倍速、名册都不动；再点同一台或另一台 → 同一个详情窗重新打开 / 换内容，永远只有一个窗。2D 的名册行与场景点击打开详情；3D 名册行直接跟随，场景点击打开详情并跟随。
 - **详情**：同一个 `VehicleDetailsPanel`。宽档 / 横屏是**整个战场 workspace** 顶层的可拖动浮窗（2D 宿主 `.pb-main`，3D 宿主 `.pb-root`；浮窗是宿主的直接子元素，定位、夹紧与拖动同一坐标系），可以拖到 Team 1 / Stage / Team 2 任意一栏之上；边界 = workspace 内容盒（左右 / 上内边距不算，那里是 workspace 的留白与顶部 HUD）减去受保护的传输控件。位置归 `usePlaybackDetailsPlacement.js` 独占，不持久化；同一次打开内换车不重置用户拖过的位置，关闭后重开是新的一次。未拖过时的初始落位：点左车道 → 右侧，点右车道 → 左侧，点场景里的车 → 与它相对的一侧。手机竖屏是 `presentation="inline"`，排在传输控件之后、名册之前。名册与详情互不影响。
-- **全屏**：不引入第二套布局模型，只改变容器尺寸；`document.fullscreenElement` 是权威状态。3D 进出全屏不重建场景、不丢选中 / 跟随 / 时间；控制条档位按非全屏工作台高度判定，全屏不切换紧凑 / 宽形态。
+- **全屏**：3D 场景的传输条可见且展开时使用内联入口，加载、收起、隐藏或传输条移出视口时使用画布内的浮动按钮；手机竖屏沿用浮动样式。两处入口互斥，画布部分被站点顶栏遮住时浮动入口向下避让。全屏只改变容器尺寸；`document.fullscreenElement` 是权威状态。3D 进出全屏不重建场景、不丢选中 / 跟随 / 时间；控制条档位按非全屏工作台高度判定，全屏不切换紧凑 / 宽形态。
 - **2D 工具栏折叠**：传输条右端的 chevron 按钮折叠 / 展开底部工具栏（沿用现有折叠状态 owner；模式行与传输内容在流内做高度过渡，节奏沿用 3D 的 `duration-slow × 2` / `ease-standard`，不复制其 dock 状态机；支持中途反向，Reduced Motion 直接到终态）。折叠时关闭 Display 面与标注会话，工具栏行作为抽屉从布局流移出（Stage 吃满高度，仅剩右下恢复手柄；手机竖屏保留流内 44px 手柄），全屏时导航仍由回放会话托管、外壳不出现浮动菜单，展开后菜单入口恢复；展开时按钮位于工具栏右上角，折叠后只剩这个始终可触达且固定在工具栏右端的恢复入口（`aria-expanded` / `aria-controls` 指向仍在 DOM 的折叠区域；收起动画期间该区域立即 inert，完成后清理测量高度，取消时从当前可见高度接续）；折叠与展开都不动播放时刻 / 选中 / 偏好。紧凑标注态（手机横屏 + 标注打开）整行隐藏——标注工具条接替传输行，折叠按钮随之消失（此时不存在指向被隐藏内容的 aria-expanded）。
 - **2D 名册浮层开关**：传输条上的 roster 入口（Users 图标）是横屏 / 桌面名册浮层的唯一开合入口（竖屏名册在纵向流里，不需要它）。持久化偏好仍然只有 `uiPrefs.showRoster`；展开 / 收纳是会话级视图状态、不持久化——手机横屏默认收纳（地图优先），桌面 / 平板默认展开，形态切换时回到该形态默认。
 - **Display**：`PlaybackDisplaySurface.vue` 是 gear 锚定的配置面（不可拖动），与可拖动的 Details 语义分离。宽档 / 横屏是绝对定位浮层，优先开在 gear 上方、右侧空间不足向左平移、上方高度不足改用下方，并夹在 workspace 内；竖屏是 100% 宽的流内面（有界内部滚动），顺序由宿主自己给——2D 的 `.pb-main` 竖屏下就是文档流，3D 的 `.portrait-flow` 有显式 order 阶梯。
@@ -147,6 +147,8 @@ Playback 布局有两条**真实浏览器门禁**（jsdom / happy-dom 没有布�
 
 2D/3D 共用 primary composition `-5 / Play-Pause / +5 / current speed / Fullscreen / Display`。速度选项按需展开；六个控件都保留自身触控目标。HUD、Stage 与 Transport 形成一个紧凑的中央栈。2D Stage 保持正方形；3D canvas 横屏填满可用中央宽高、竖屏保持正方形。录像者友军保持左侧、敌军右侧；竖屏保留自然文档流。名册宽度在工作台相对范围内有界增长。视口容量与实测 persistent HUD/Transport 高度决定 Stage 容量；滚动、选择和展示切换不重建 renderer、不重新解析回放、不重新加载资产。
 
+3D 性能设置是标题栏锚定的非模态下拉面。全屏时改用当前回放根内的入口和宿主。加载就绪或传输条滚动造成设置入口切换时，已打开的面板跟随当前入口定位，保留草稿，按 Esc 关闭后焦点回到当前入口。手机面板内部滚动，有浮动全屏入口时为它留出触控区域。加载进度与资产降级反馈均位于画布内，设置开合、资产提示出现或关闭均不改变画布尺寸。
+
 Display 是锚定在 Gear 上、不可拖动的工作台面；空间允许时在 Gear 上方，并夹在工作台内；竖屏使用全宽内联面、有界滚动，由宿主排序（2D `.pb-main` 跟随文档流，3D `.portrait-flow` 有明确顺序阶梯）。Details 仍是独立的可拖动上下文面。Persistent HUD 共享地图/时间、HP/比分与紧凑基地元数据；瞬态 kill feed 有界且不参与高度测量。
 
 真实浏览器矩阵还覆盖 1792×922 全屏，并检查最大 2D 正方形容量、3D 横屏填满/竖屏正方形、紧凑栈间距、流体名册边界、primary DOM/x 顺序、Display 锚定与竖屏 Display 顺序。`test:browser-layout` 另有 roster-open 场景（pc / tablet / 844×390 手机横屏）锁浮层车道 token、地图正方形不随名册开合变化与 mapShare 独立度量。740×360 重新选择 replay 文件使用原生 touch；不添加 synthetic click。回放列表移除按钮上的拖动是滚动手势，不触发移除；一次 tap 只点击一次，清除 pending replay 仍会在加载新文件前中止其解析。
@@ -168,11 +170,13 @@ Display 是锚定在 Gear 上、不可拖动的工作台面；空间允许时在
 
 ### 3D Details canonical parity
 
-`useReplayWorkspace.playbackSession` 是 2D / 3D Playback 解析的唯一 owner，按 selection 中的 File 身份复用在途及完成结果；两个 Pane 经显式 prop 消费。接口分为 `loadScene(file)`、`loadCanonical(file)` 和 `getState(file)`，共享状态分别记录 scene / canonical 的 readiness 与错误。
+`useReplayWorkspace.playbackSession` 持有当前 File 的 scene 与 canonical 投影。2D、3D 和事件流共用稳定的 `getState(file)` 状态句柄，同一文件的消费者复用在途任务与完成结果。切场、清空与工作台销毁会撤销旧任务，清除重数据及缓存的 Promise。原始 File 和战绩列表仍由批次管理，跨场回看时重新解析。
 
 首次进入 2D 或启动 3D 时才加载；原始 Playback 经既有 Worker 入口只解析一次。`loadScene` 仅等待 raw 数据，3D 立即进入场景资产与建场流程，不等 canonical。session 后台启动 `parseLocalPlayback(file, { playback })`，复用 raw 数据投影 canonical dataset / overview；2D 可以等待 `loadCanonical`。canonical 后到时更新稳定的响应式 state，已打开的 3D Details 自动增强，不要求重新点击车辆或重建场景。canonical 失败只留下基础详情，2D 显示自己的错误；不阻塞 3D。
 
-切换 renderer、布局、Details 不重跑 parser。`invalidateCanonical` 仅撤下并重试 canonical，不动成功的 scene 数据或 3D 场景；raw 失败时显式 `invalidate` 可重试整个 session。换 selection / 工作台销毁真实 abort 在途 Worker；canonical parser 无 AbortSignal，使用 generation guard 丢弃迟到投影，不能声称物理取消了 WASM。
+切换 renderer、布局、Details 时沿用当前 File 的结果。`invalidateCanonical` 和 `invalidateScene` 可分别重试失败的一侧；`invalidate` 撤下两种结果。3D 通过 `loadScene(file, { signal, observer })` 撤销自己的等待。仍有事件流等其他消费者时，底层 scene 解析继续。最后一个消费者离开时撤销该 scene 请求；独立使用同一解析 Worker 的录像者镜头请求可继续完成。
+
+canonical Worker 由各工作台独占，切场时终止在途投影，工作台销毁时终止空闲实例。读取中的 Blob 可能稍后才完成，旧任务在投递前重新检查取消状态。Worker 无法创建或投递时可退回本地解析；业务错误、崩溃、反序列化失败、120 秒未回包均结束该请求，由显式重试恢复。
 
 场景名册保留 `accountId` / `tankId`；选择动作仍以 3D `eid` 为键，详情按账号匹配 track。查询时间为 `store.time - clock.startRaw`，不能用 render-grid 的 `startTime` 代替 AI-derived origin；rich Details 不以 reload telemetry 是否存在为前提。
 

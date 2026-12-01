@@ -138,10 +138,12 @@ describe('HoFPage URL 状态', () => {
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({ view: 'hof', tab: 'hundred' })
     lbApi.hofList.mockClear()
-    await router.replace({ query: { view: 'hof', page: '2' } })
+    await router.push({ query: { view: 'hof', page: '2' } })
     await flushPromises()
     expect(wrapper.findAll('.tabs button')[0].classes()).toContain('active')
     expect(lbApi.hofList).toHaveBeenCalledWith(expect.objectContaining({ page: 2 }))
+    router.back()
+    await vi.waitFor(() => expect(wrapper.findAll('.tabs button')[1].classes()).toContain('active'))
   })
 
   it('离开名人堂（view 变了）后不再改写 URL', async () => {

@@ -26,7 +26,7 @@ type RosterRowLike = { eid: number; accountId: number | null; tankId: number | n
 interface PlaybackSessionLike {
   loadScene(file: File): unknown
   getState(file: File): { sceneState: string }
-  invalidate(file: File): void
+  invalidateScene(file: File): void
 }
 
 export interface R3dCParts {
@@ -40,8 +40,6 @@ export interface R3dCParts {
   detailTime: Ref<number>
   teamColors: Ref<{ ally: string; enemy: string; unknown: string }>
   parseController: AbortController | null
-  lastFile: File | null
-  lastFileName: Ref<string>
   loadedFile: File | null
   requireFeature: ReturnType<typeof useFeatureGate>['requireFeature']
   sceneApi: SceneApiLike | null
@@ -50,6 +48,7 @@ export interface R3dCParts {
   resetAnnotationState: () => void
   commitAnnotationFromScene: (annotation: MapAnnotation) => void
   eraseFromScene: (path: SceneErasePath) => void
+  consumedSeekId: Ref<number | null>
   pushAnnotationProjection: () => void
   pushAnnotationInteraction: () => void
   pushAnnotationVisibility: () => void
@@ -57,7 +56,7 @@ export interface R3dCParts {
   recorderReticle: Ref<HTMLElement | null>
   labelOverlay: Ref<HTMLElement | null>
   stage: Ref<HTMLElement | null>
-  stageReloadReplay?: (contactShadows?: boolean) => Promise<void>
+  stageReloadReplay?: (contactShadows?: boolean, isCurrent?: () => boolean) => Promise<void>
   resumePending?: Ref<boolean>
   claimResume?: () => boolean
   consumeResume?: () => void
@@ -79,6 +78,7 @@ export interface R3dCParts {
 
 export interface R3dCProps {
   active: boolean
+  pendingSeek?: { id: number; sec: number; speed?: number; playing?: boolean } | null
   autoFullscreenToken: number
   blockedReason: string
   file: File | null
@@ -152,16 +152,19 @@ async function loadFile(file: File): Promise<void> {
   if (!file || !S.sceneApi || !S.requireFeature(Feature.PLAYBACK_3D)) return
   abortParse()
   S.parseController = new AbortController()
-  S.lastFile = file
-  S.lastFileName.value = file.name || 'replay'
+  if (props.playbackSession?.getState(file).sceneState === 'error') props.playbackSession.invalidateScene(file)
   await S.sceneApi.loadData({ kind: 'local', file, signal: S.parseController.signal, session: props.playbackSession ?? undefined })
 }
 
 async function retryLoad(): Promise<void> {
-  if (S.lastFile) {
-    if (props.playbackSession?.getState(S.lastFile).sceneState === 'error') props.playbackSession.invalidate(S.lastFile)
-    return loadFile(S.lastFile)
-  }
+  if (props.file) return loadFile(props.file)
+}
+
+function dismissLoadError(): void {
+  S.store.err = ''
+  startedFile.value = null
+  S.loadedFile = null
+  exitOwnedFullscreen()
 }
 
 function bannerText(): string {
@@ -193,6 +196,11 @@ function ensureScene(): boolean {
   const stageEl = S.stage.value
   if (!stageEl) return false
   S.sceneApi = initPlayback(stageEl, S.store, S.labelOverlay.value, {
+    restoreSeek() {
+      const request = props.pendingSeek
+      if (!props.active || !request || request.id === S.consumedSeekId.value) return
+      return { ...request, commit: () => { S.consumedSeekId.value = request.id } }
+    },
     onVehicleSelect: S.handleSceneSelect,
     onAnnotationCommit: S.commitAnnotationFromScene,
     onAnnotationErase: S.eraseFromScene,
@@ -321,7 +329,7 @@ const { isFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, 
   hostsNav: true,
   isPhone: S.isPhone,
   isActive: () => props.active,
-  auto: () => ({ token: props.autoFullscreenToken, key: props.file, active: props.active, ready: !!props.file && !props.blockedReason && props.file === startedFile.value && !S.store.err && !!S.store.hasData }), // 成功就绪（非 paneReady：终态错误时它也为 true）
+  auto: () => ({ token: props.autoFullscreenToken, key: props.file, active: props.active, ready: !!props.file && !props.blockedReason && props.file === startedFile.value && !S.store.err && !!S.store.hasData && S.store.loadStage !== 'first-frame' }), // 成功就绪（非 paneReady：终态错误时它也为 true）
 })
 
 type DebugWindow = Window & { __pbPane?: { store: Store; selectedEid: number | null; detailsOpen: boolean; labelOverlay: HTMLElement | null; sceneApi: SceneApiLike | null } }
@@ -389,6 +397,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', onViewportResize))
     abortParse,
     loadFile,
     retryLoad,
+    dismissLoadError,
     bannerText,
     killfeedVerb,
     destroyScene,

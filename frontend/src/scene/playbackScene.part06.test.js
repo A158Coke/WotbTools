@@ -82,7 +82,7 @@ vi.mock('three', async (importOriginal) => {
     getDrawingBufferSize(v) { return this.getSize(v) }
     setPixelRatio() {}
     getPixelRatio() { return 1 }
-    getContext() { return null }
+    getContext() { return { isContextLost: () => false } }
     render() {}
     dispose() {}
     forceContextLoss() {}
@@ -664,17 +664,20 @@ describe('3D annotation pointer ownership', () => {
     expect(layer.group.parent).toBe(oldScene)
     expect(oldScene.children).toContain(layer.group)
 
-    api.setLogdepth(true)
-    await api.loadData({ kind: 'local', file: new File(['y'], 'annotation-rebuild.wotbreplay') })
+    const host = window.__renderer.domElement.parentElement
+    Object.defineProperties(host, { clientWidth: { configurable: true, value: 800 }, clientHeight: { configurable: true, value: 600 } })
+    expect(await api.setLogdepth(true)).toMatchObject({ mode: 'rebuilt' })
     const newScene = window.__scene
     expect(newScene).not.toBe(oldScene)
-    expect(layer.group.parent).toBe(newScene)
-    expect(newScene.children).toContain(layer.group)
+    const restored = window.__annotationLayer
+    expect(layer.group.parent).toBeNull()
+    expect(restored.group.parent).toBe(newScene)
+    expect(restored.committedMesh.geometry.getAttribute('position').count).toBeGreaterThan(0)
     expect(oldScene.children).not.toContain(layer.group)
 
     api.setAnnotations([{ type: 'pen', color: '#40c4ff', width: 3, points: [{ x: -5, y: 0 }, { x: 5, y: 0 }] }])
-    expect(layer.committedMesh.visible).toBe(true)
-    expect(layer.committedMesh.geometry.getAttribute('position').count).toBeGreaterThan(0)
+    expect(restored.committedMesh.visible).toBe(true)
+    expect(restored.committedMesh.geometry.getAttribute('position').count).toBeGreaterThan(0)
 
     api.destroy()
     expect(window.__annotationLayer).toBeUndefined()
@@ -812,7 +815,10 @@ describe('坦克接地阴影（High / Ultra opt-in）', () => {
     await start(api, 'a.wotbreplay')
     const first = window.__renderer
     expect(first.params.stencil).toBe(true)
-    api.setContactShadows(false)
+    Object.defineProperties(first.domElement.parentElement, {
+      clientWidth: { configurable: true, value: 800 }, clientHeight: { configurable: true, value: 600 },
+    })
+    expect(await api.setContactShadows(false)).toMatchObject({ mode: 'rebuilt' })
     await start(api, 'b.wotbreplay')
     expect(window.__renderer).not.toBe(first)
     expect(window.__renderer.params.stencil).toBe(false)

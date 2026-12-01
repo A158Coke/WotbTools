@@ -4,6 +4,7 @@ import type { useSceneAnnotations } from '../../composables/useSceneAnnotations.
 type AnnotationApi = ReturnType<typeof useSceneAnnotations>
 
 export interface SceneHostOptions {
+  restoreSeek?: () => { sec: number; speed?: number; playing?: boolean; commit(): void } | undefined
   container: HTMLElement
   store: ReturnType<typeof createPlaybackStore>
   labelOverlay?: HTMLElement | null
@@ -11,7 +12,7 @@ export interface SceneHostOptions {
   onAnnotationCommit?: AnnotationApi['commitAnnotationFromScene']
   onAnnotationErase?: AnnotationApi['eraseFromScene']
   recorderReticle?: HTMLElement | null
-  stageReloadReplay?: ((contactShadows?: boolean) => Promise<void>) | null
+  stageReloadReplay?: ((contactShadows?: boolean, isCurrent?: () => boolean) => Promise<void>) | null
 }
 
 export function createSceneHost({
@@ -23,6 +24,7 @@ export function createSceneHost({
   onAnnotationErase,
   recorderReticle,
   stageReloadReplay = null,
+  restoreSeek,
 }: SceneHostOptions) {
   return {
     container,
@@ -33,5 +35,6 @@ export function createSceneHost({
     onAnnotationErase,
     recorderReticle,
     stageReloadReplay,
+    restoreSeek,
   }
 }

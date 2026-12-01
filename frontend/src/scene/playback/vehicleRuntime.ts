@@ -133,53 +133,80 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     }
   }
 
-  const { loadGlb, disposeCache } = createVehicleModelAssets(deps)
+  const { loadGlb, capture, disposeCache, reportIssue, counts } = createVehicleModelAssets(deps)
   const { collectSuspensionParts, poseGlb, poseGlbRig, glbGunWorld, frameTiming, markSeekSnap, clearSnap } = createVehicleModelPose(deps, { yawAt, hullPitchAt, turretAbsAt, gunPitchAt, rollAt, wrapPi })
 
-  async function applyGlbToggle(on: boolean) {
+  async function applyGlbToggle(on: boolean, parentSignal?: AbortSignal, onProgress?: () => void) {
     const gen = deps.sessionGen();
     glbOn = on;
     deps.store.glbOn = on;
     const scene = deps.getScene();
     if (on) {
       if (!scene) return;
-      await mapLimit(V.filter(v => v.def.tank_id > 0), ASSET_CONCURRENCY, async (v) => {
-        if (!v.glb) {
-          const loaded = await loadGlb(v.def.tank_id);
-          if (gen !== deps.sessionGen()) return;
-          if (loaded && glbOn && !v.glb) {
-            const inst = loaded.template.clone();
-            inst.scale.setScalar(1);
-            const mounted = loaded.sd ? resolveMountedConfig(v.def, loaded.sd as TankJsonLike) : null;
-            const parts = collectGlbParts(inst, loaded.sd, mounted
-              ? { turret_index: (mounted as { turret_index?: number | null }).turret_index ?? null, gun_index: (mounted as { gun_index?: number | null }).gun_index ?? null }
-              : { turret_index: v.def.turret_index ?? null, gun_index: v.def.gun_index ?? null });
-            if (!parts) {
-              console.warn('[playback] GLB 部位不全，保留代理车 tank_id=' + v.def.tank_id)
-              return
+      const cache = capture()
+      const deadline = new AbortController()
+      const sessionSignal = parentSignal ?? deps.assetSignal?.()
+      const signals = [cache.controller.signal, deadline.signal]
+      if (sessionSignal) signals.push(sessionSignal)
+      const signal = AbortSignal.any(signals)
+      const stopped = () => signal.aborted || gen !== deps.sessionGen() || deps.destroyed() || !glbOn
+      const budget = 120_000
+      let lastProgress = performance.now()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const checkProgress = () => {
+        const remaining = budget - (performance.now() - lastProgress)
+        if (remaining > 0) timer = setTimeout(checkProgress, remaining)
+        else deadline.abort(new DOMException('Vehicle assets timed out', 'TimeoutError'))
+      }
+      const progress = () => { if (!stopped()) { lastProgress = performance.now(); onProgress?.() } }
+      if (!parentSignal) timer = setTimeout(checkProgress, budget)
+      try {
+        await mapLimit(V.filter(v => v.def.tank_id > 0), ASSET_CONCURRENCY, async (v) => {
+          if (stopped()) return
+          if (!v.glb) {
+            const loaded = await loadGlb(v.def.tank_id, cache, signal, progress);
+            if (stopped()) return;
+            progress()
+            if (loaded && glbOn && !v.glb) {
+              const inst = loaded.template.clone();
+              inst.scale.setScalar(1);
+              const mounted = loaded.sd ? resolveMountedConfig(v.def, loaded.sd as TankJsonLike) : null;
+              const parts = collectGlbParts(inst, loaded.sd, mounted
+                ? { turret_index: (mounted as { turret_index?: number | null }).turret_index ?? null, gun_index: (mounted as { gun_index?: number | null }).gun_index ?? null }
+                : { turret_index: v.def.turret_index ?? null, gun_index: v.def.gun_index ?? null });
+              if (!parts) {
+                console.warn('[playback] GLB 部位不全，保留代理车 tank_id=' + v.def.tank_id)
+                reportIssue(v.def.tank_id, 'incomplete', 'Incomplete GLB rig')
+                return
+              }
+              v.glb = inst;
+              v.glbParts = parts;
+              deps.contactShadows()?.setFootprint(v, measureShadowFootprint(inst));
+              deps.contactShadows()?.attachModel(v, inst);
+              v.tankData = loaded.sd;
+              v.suspParts = collectSuspensionParts(inst, loaded.susp, v.def.tank_id);
+              v.def.suspReaction = loaded.susp ? loaded.susp.wheels_reaction_speed ?? null : null;
+              v.glb.visible = v.group.visible && !deps.classIconsVisible();
+              scene.add(v.glb);
+              for (const head of v.detachedTurrets) {
+                head.glb = cloneDetachedTurret(inst, parts, gunPitchAt(v, head.track.pose_kf.t[0]));
+                head.glbVisual = prepareTankDestroyedVisual(head.glb);
+                head.root.add(head.glb);
+              }
+              v.glbVisual = prepareTankDestroyedVisual(v.glb);
+              applyPose(v);
+              deps.onModelChanged?.(v.def.eid)
+              deps.invalidate();
             }
-            v.glb = inst;
-            v.glbParts = parts;
-            deps.contactShadows()?.setFootprint(v, measureShadowFootprint(inst));
-            deps.contactShadows()?.attachModel(v, inst);
-            v.tankData = loaded.sd;
-            v.suspParts = collectSuspensionParts(inst, loaded.susp, v.def.tank_id);
-            v.def.suspReaction = loaded.susp ? loaded.susp.wheels_reaction_speed ?? null : null;
-            v.glb.visible = v.group.visible && !deps.classIconsVisible();
-            scene.add(v.glb);
-            for (const head of v.detachedTurrets) {
-              head.glb = cloneDetachedTurret(inst, parts, gunPitchAt(v, head.track.pose_kf.t[0]));
-              head.glbVisual = prepareTankDestroyedVisual(head.glb);
-              head.root.add(head.glb);
-            }
-            v.glbVisual = prepareTankDestroyedVisual(v.glb);
-            applyPose(v);
-            deps.onModelChanged?.(v.def.eid)
-            deps.invalidate();
           }
+          if (v.glb) setLowPoly(v, false);
+        }, stopped);
+        if (deadline.signal.aborted && !cache.controller.signal.aborted && gen === deps.sessionGen()) {
+          for (const v of V) if (v.def.tank_id > 0 && !v.glb) reportIssue(v.def.tank_id, 'timeout', deadline.signal.reason)
         }
-        if (v.glb) setLowPoly(v, false);
-      });
+      } finally {
+        clearTimeout(timer)
+      }
     } else {
       for (const v of V) {
         const hadGlb = !!v.glb;
@@ -360,6 +387,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     buildVehicles,
     syncContactShadow,
     loadGlb,
+    assetCounts: counts,
     applyGlbToggle,
     glbOn: () => glbOn,
     setLowPoly,

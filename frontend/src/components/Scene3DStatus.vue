@@ -1,22 +1,27 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { MonitorX, RotateCcw, TriangleAlert } from 'lucide-vue-next'
+import { MonitorX, RotateCcw, TriangleAlert, X } from 'lucide-vue-next'
 import EmptyState from './EmptyState.vue'
 import AppButton from './AppButton.vue'
 import { WEBGL_STATUS } from '../scene/webglSupport.js'
 import { progressPercent } from '../scene/loadProgress.js'
 
 const props = defineProps({
-  mode: { type: String, required: true, validator: v => ['unsupported', 'loading', 'error'].includes(v) },
+  mode: { type: String, required: true, validator: v => ['unsupported', 'loading', 'error', 'degraded'].includes(v) },
   progress: { type: Number, default: null },
   message: { type: String, default: '' },
+  issues: { type: Array, default: () => [] },
+  detail: { type: String, default: '' },
   webglStatus: { type: String, default: WEBGL_STATUS.UNAVAILABLE },
   retryable: { type: Boolean, default: true },
   dismissible: { type: Boolean, default: false },
+  passive: { type: Boolean, default: false },
 })
 const emit = defineEmits(['retry', 'dismiss'])
 const { t } = useI18n()
+const progressCard = ref(null)
+defineExpose({ progressCard })
 
 const percent = computed(() => progressPercent(props.progress))
 const unsupportedDescription = computed(() => t(
@@ -42,6 +47,10 @@ const unsupportedDescription = computed(() => t(
       :title="t('scene3d.error_title')"
       :description="message || t('scene3d.error_generic')"
     >
+      <details v-if="detail" class="scene-status-detail">
+        <summary>{{ t('agentReplay.load_details') }}</summary>
+        {{ detail }}
+      </details>
       <AppButton v-if="retryable" variant="primary" data-testid="scene3d-retry" @click="emit('retry')">
         <RotateCcw :size="16" aria-hidden="true" />
         {{ t('scene3d.retry') }}
@@ -50,8 +59,25 @@ const unsupportedDescription = computed(() => t(
     </EmptyState>
   </div>
 
-  <div v-else class="scene-status-overlay" data-testid="scene3d-loading">
-    <div class="scene-status-progress" role="status" aria-live="polite">
+  <div v-else-if="mode === 'degraded'" class="asset-degraded" data-testid="scene3d-asset-degraded">
+    <TriangleAlert :size="16" aria-hidden="true" />
+    <div>
+      <span role="status">{{ t('agentReplay.asset_degraded') }}</span>
+      <details v-if="issues.length" class="asset-degraded-details">
+        <summary>{{ t('agentReplay.load_details') }}</summary>
+        <ul><li v-for="(issue, index) in issues" :key="index">{{ issue.key }} · {{ issue.status }} {{ issue.detail }}</li></ul>
+        <AppButton data-testid="scene3d-retry-assets" @click="emit('retry')">{{ t('scene3d.retry') }}</AppButton>
+      </details>
+    </div>
+    <AppButton
+      class="asset-degraded-dismiss" variant="ghost" size="sm"
+      :aria-label="t('scene3d.dismiss')" data-testid="scene3d-asset-degraded-dismiss"
+      @pointerdown.stop @click.stop="emit('dismiss')"
+    ><X :size="16" aria-hidden="true" /></AppButton>
+  </div>
+
+  <div v-else class="scene-status-overlay" :class="{ 'is-passive': passive }" data-testid="scene3d-loading">
+    <div ref="progressCard" class="scene-status-progress" role="status" aria-live="polite">
       <span class="scene-status-label">{{ message || t('scene3d.loading') }}</span>
       <div
         class="progress-track"
@@ -70,6 +96,37 @@ const unsupportedDescription = computed(() => t(
 </template>
 
 <style scoped>
+.asset-degraded {
+  position: absolute;
+  inset-block-end: max(var(--space-3), var(--pb-safe-bottom, 0px));
+  inset-inline: 0;
+  z-index: var(--pb-z-transient);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  inline-size: max-content;
+  max-inline-size: calc(100% - max(var(--space-6), var(--pb-safe-left, 0px) + var(--pb-safe-right, 0px)));
+  margin-inline: auto;
+  padding-inline: var(--space-3) var(--space-1);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  corner-shape: round;
+  background: var(--color-surface-2);
+  box-shadow: var(--elevation-2);
+  color: var(--color-text-secondary);
+  font: var(--type-caption);
+  pointer-events: none;
+}
+.asset-degraded > svg { flex: none; }
+.asset-degraded .asset-degraded-dismiss {
+  flex: none;
+  min-inline-size: var(--hit-min-comfortable);
+  min-block-size: var(--hit-min-comfortable);
+  pointer-events: auto;
+}
+.asset-degraded-details { pointer-events: auto; }
+.asset-degraded-details ul { max-block-size: 25dvh; overflow: auto; overflow-wrap: anywhere; }
+
 .scene-status-block { margin: var(--space-8) var(--gutter); }
 
 .scene-status-overlay {
@@ -89,6 +146,8 @@ const unsupportedDescription = computed(() => t(
 
 .scene-status-card { inline-size: min(100%, 480px); box-shadow: var(--elevation-3); }
 
+.scene-status-detail { max-inline-size: 100%; overflow-wrap: anywhere; }
+
 .scene-status-progress {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -102,6 +161,7 @@ const unsupportedDescription = computed(() => t(
   box-shadow: var(--elevation-2);
   pointer-events: auto;
 }
+.is-passive .scene-status-progress { pointer-events: none; }
 
 .scene-status-label { grid-column: 1 / -1; color: var(--color-text-primary); font: var(--type-body); }
 .scene-status-percent { color: var(--color-text-secondary); font: var(--type-caption); font-variant-numeric: tabular-nums; }

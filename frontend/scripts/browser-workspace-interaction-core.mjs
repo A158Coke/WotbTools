@@ -33,7 +33,7 @@ export function normalizeId(id) {
 
 export function authBoundaryStubPlugin({ realReplay = false, fakeAnalysis = false } = {}) {
   const normalizedStubs = new Map([...AUTH_BOUNDARY_STUBS, ...(fakeAnalysis ? LOCAL_ANALYSIS_STUBS : [])]
-    .filter(([, to]) => !realReplay || /use-(auth|business-user-bootstrap)-stub\.js$/.test(to))
+    .filter(([, to]) => !realReplay || /use-(auth|business-user-bootstrap)-stub\.js$/.test(normalizeId(to)))
     .map(([from, to]) => [normalizeId(from), to]))
   return {
     name: 'wotb-browser-fixture-boundary',
@@ -49,13 +49,17 @@ export function authBoundaryStubPlugin({ realReplay = false, fakeAnalysis = fals
 
 export const delay = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
 
-export async function startFixtureServer({ realReplay = false, fakeAnalysis = false } = {}) {
+export async function startFixtureServer({ realReplay = false, fakeAnalysis = false, middleware } = {}) {
   const server = await createServer({
     configFile: resolve(frontendRoot, 'vite.config.js'),
     root: frontendRoot,
     cacheDir: resolve(frontendRoot, 'node_modules/.vite-browser-interaction'),
     logLevel: 'error',
-    plugins: [authBoundaryStubPlugin({ realReplay, fakeAnalysis })],
+    // Vite hashes plugin names when reusing the shared dependency cache.
+    plugins: [authBoundaryStubPlugin({ realReplay, fakeAnalysis }), {
+      name: 'wotb-browser-workspace-fixture-http',
+      configureServer(instance) { if (middleware) instance.middlewares.use(middleware) },
+    }],
     define: { __BUILD_COMMIT__: '"browser-fixture"', __BUILD_TIME__: '"browser-fixture"' },
     publicDir: resolve(frontendRoot, '../common/assets'),
     server: { host: '127.0.0.1', port: 0, strictPort: false },
@@ -457,11 +461,11 @@ export async function confirmCollectionRemove(page, scenario) {
   await page.tap({ ...confirm, touch: scenario.touch })
 }
 
-export function clickCenterExpression(selector) {
+export function clickCenterExpression(selector, { reveal = true } = {}) {
   return `(() => {
     const element = document.querySelector(${JSON.stringify(selector)})
     if (!element) return null
-    element.scrollIntoView({ block: 'center', inline: 'nearest' })
+    if (${reveal}) element.scrollIntoView({ block: 'center', inline: 'nearest' })
     const r = element.getBoundingClientRect()
     const hit = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2))
     return (hit === element || element.contains(hit))

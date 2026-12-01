@@ -3,6 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import AdminUsersPage from './AdminUsersPage.vue'
+import { PAGE_SCROLL_KEY } from '../shared/pageScroll.js'
+import { createScrollCoordinator } from '../app/scrollCoordinator.js'
 import { DIALOG_INLINE_KEY } from '../shared/dialog.js'
 import { useConnectivity } from '../composables/useConnectivity.js'
 import { useConnectivityNotice } from '../composables/useConnectivityNotice.js'
@@ -106,13 +108,45 @@ describe('AdminUsersPage', () => {
     setOnline(true)
   })
 
-  function mountPage() {
-    return mount(AdminUsersPage, { global: { mocks: { $t: i18n.translate }, provide: { [DIALOG_INLINE_KEY]: true } } })
+  function mountPage(scroll) {
+    return mount(AdminUsersPage, { global: { mocks: { $t: i18n.translate }, provide: { [DIALOG_INLINE_KEY]: true, [PAGE_SCROLL_KEY]: scroll } } })
   }
 
   function rows() {
     return wrapper.findAll('.admin-table tbody tr')
   }
+
+  it('returns to the successful third page in a single request, ignoring an unsubmitted draft', async () => {
+    api.searchUsers.mockImplementation((_query, options) => Promise.resolve(
+      pageResult([kcUser('kc-' + options.page)], options.page, options.size, 60, 3)
+    ))
+    const coordinator = createScrollCoordinator()
+    coordinator.arrive(0, '/users', 'replace', false)
+    wrapper = mountPage(coordinator.api)
+    document.body.append(wrapper.element)
+    await flushPromises()
+    await wrapper.get('[data-testid=admin-search-input]').setValue('captain')
+    await wrapper.get('[data-testid=admin-search-btn]').trigger('click')
+    await flushPromises()
+    for (let i = 0; i < 2; i++) { await wrapper.get('.admin-page-next').trigger('click'); await flushPromises() }
+    await wrapper.get('[data-testid=admin-search-input]').setValue('unsent')
+    const doc = document.scrollingElement ?? document.documentElement
+    Object.defineProperty(doc, 'clientHeight', { value: 800, configurable: true })
+    coordinator.leave()
+    wrapper.unmount()
+    document.body.replaceChildren()
+    coordinator.arrive(1, '/detail', 'push', false)
+    coordinator.leave()
+    coordinator.arrive(0, '/users', 'pop', false)
+    api.searchUsers.mockClear()
+    wrapper = mountPage(coordinator.api)
+    await flushPromises()
+    expect(api.searchUsers).toHaveBeenCalledTimes(1)
+    expect(api.searchUsers).toHaveBeenCalledWith('captain', expect.objectContaining({ page: 2 }))
+    expect(wrapper.get('[data-testid=admin-search-input]').element.value).toBe('captain')
+    expect(rows()[0].attributes('data-scroll-anchor')).toBe('kc-2')
+    delete doc.clientHeight
+  })
 
   it('switches to the local profile segment and never sends an IdP alias there', async () => {
     wrapper = mountPage()

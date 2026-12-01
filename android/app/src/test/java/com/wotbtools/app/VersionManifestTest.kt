@@ -84,6 +84,35 @@ class VersionManifestTest {
         assertTrue(missing.patches.isEmpty())
     }
 
+    @Test fun distinguishesAbsentEmptyRejectedAndUsableWithoutKeepingPartialPatchSets() {
+        fun diagnostics(raw: JSONObject) = VersionManifest.fromJson(raw.toString()).patchDiagnostics
+        fun withList(value: Any) = valid().put("apkSizeBytes", 200000000).put("patches", value)
+        assertEquals(VersionManifest.PatchParseDiagnostics("absent", "legacy_manifest_no_patches", null, 0), diagnostics(valid()))
+        assertEquals(VersionManifest.PatchParseDiagnostics("empty", "manifest_full_only", 0, 0),
+            diagnostics(withList(JSONArray())))
+        assertEquals(VersionManifest.PatchParseDiagnostics("usable", "usable", 1, 1),
+            diagnostics(withList(JSONArray().put(patch()))))
+        for ((json, reason) in listOf(
+            valid().put("patches", JSONArray().put(patch())) to "missing_target_size",
+            withList(JSONArray().put(patch())).put("apkSizeBytes", 0) to "invalid_target_size",
+            withList("invalid") to "invalid_patch_list",
+            withList(JSONArray().apply { repeat(33) { put(patch()) } }) to "too_many_patches",
+            withList(JSONArray().put(patch()).put(patch())) to "duplicate_base",
+            withList(JSONArray().put(patch()).put(false)) to "invalid_patch_entry",
+            withList(JSONArray().put(patch().put("fromVersionCode", -1))) to "invalid_base_code",
+            withList(JSONArray().put(patch().put("algorithm", "unsupported"))) to "unsupported_algorithm",
+            withList(JSONArray().put(patch().put("sha256", "bad"))) to "invalid_patch_sha",
+            withList(JSONArray().put(patch().put("url", "secret input"))) to "invalid_patch_url",
+            withList(JSONArray().put(patch().put("size", "12"))) to "invalid_patch_size",
+        )) {
+            val result = diagnostics(json)
+            assertEquals(reason, result.reason)
+            assertEquals("rejected", result.state)
+            assertEquals(0, result.usableCount)
+            assertEquals((json.opt("patches") as? JSONArray)?.length(), result.advertisedCount)
+        }
+    }
+
     @Test fun rejectsUnsatisfiableFloorAndMalformedIntegrity() {
         for ((key, value) in listOf(
             "minSupportedVersionCode" to 3028001, "latestVersionCode" to -1,

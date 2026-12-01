@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useAdminFeedbackListQuery } from './useAdminFeedbackListQuery.js'
 import { useI18n } from 'vue-i18n'
 import {
   siteFeedbackReasons, siteFeedbackStatuses, listSiteFeedback, getSiteFeedback, deleteSiteFeedback,
   updateSiteFeedbackStatus, markAdminFeedbackRead,
-  type SiteFeedbackStatus, type SiteFeedbackReason,
+  type SiteFeedbackStatus,
 } from '../api/site-feedback.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useAuthIdentity } from '../composables/useAuth.js'
@@ -23,6 +24,7 @@ import AppButton from './AppButton.vue'
 import ShowcaseHero from './ShowcaseHero.vue'
 import { isRowControlClick, rowOpenTarget } from './adminListRow'
 import './admin-list.css'
+import { useTableFill } from '../composables/useDesktopFill.js'
 
 type FeedbackPage = Awaited<ReturnType<typeof listSiteFeedback>>
 type FeedbackItem = FeedbackPage['items'][number]
@@ -30,10 +32,12 @@ type FeedbackDetail = Awaited<ReturnType<typeof getSiteFeedback>>
 
 const { t, te } = useI18n()
 const { authenticated, tokenParsed } = useAuthIdentity()
-/** 账号主体：管理员 A→B 时 ViewHost 保持组件挂载，必须重置抽屉/发送状态。 */
 const subject = computed(() => tokenParsed.value?.sub ?? null)
 const { requireFeature, availability } = useFeatureGate()
-const items = ref<FeedbackItem[]>([]), page = ref(0), totalPages = ref(0), totalItems = ref(0), reason = ref<SiteFeedbackReason | ''>('')
+const items = ref<FeedbackItem[]>([]), totalPages = ref(0), totalItems = ref(0)
+const { page, reason, requestScroll, filterChanged, removeReasonChip, move } = useAdminFeedbackListQuery(
+  'admin-site-feedback:list', siteFeedbackReasons, clearResults, load,
+)
 const loading = ref(false), error = ref(''), deleting = ref(false)
 const selected = ref<FeedbackItem | null>(null), detail = ref<FeedbackDetail | null>(null)
 const pageRoot = ref<HTMLElement | null>(null)
@@ -51,6 +55,7 @@ let drawerGeneration = 0
 const listScope = createRequestScope()
 const detailScope = createRequestScope()
 const mutationScope = createRequestScope()
+const requestScopes = [listScope, detailScope, mutationScope]
 /** 行与详情各一条修订守卫：同一反馈的所有回读/写入共享同一套失效机制。 */
 const rowRevisions = createRevisionGuard()
 const detailRevisions = createRevisionGuard()
@@ -76,8 +81,6 @@ const {
   errorText: cause => apiErrorLabel(t, te, cause),
 })
 
-/** 取出所有被打断、需要恢复的操作 key。 */
-function takeRecovery(): Set<string> { return new Set([...listScope.takePending(), ...detailScope.takePending(), ...mutationScope.takePending()]) }
 async function load(): Promise<void> {
   if (!requireFeature(Feature.ADMIN_SITE_FEEDBACK)) {
     listScope.invalidate(); listScope.need('list') // 不可用期间的筛选/翻页/刷新恢复后补拉
@@ -88,8 +91,9 @@ async function load(): Promise<void> {
   const rowSequenceAtStart = rowRevisions.sequence()
   loading.value = true; error.value = ''
   try {
+    const scrollRequest = requestScroll()
     const result = await listSiteFeedback(page.value, reason.value)
-    if (!listScope.isCurrent('list', token)) return
+    if (!scrollRequest.current() || !listScope.isCurrent('list', token)) return
     if (result.page > 0 && result.items.length === 0 && result.page >= result.totalPages) {
       page.value = Math.max(0, result.totalPages - 1)
       await load()
@@ -109,6 +113,7 @@ async function load(): Promise<void> {
     // 列表整体刷新视为每行的最新代次：刷新前发起、刷新后返回的详情/后台回查不得覆盖新行数据
     for (const item of items.value) rowRevisions.claim(item.id)
     for (const id of preserved) void reconcileRow(id)
+    scrollRequest.commit()
     loaded.value = true; hasLoadedOnce = true
   } catch (cause) {
     if (listScope.isCurrent('list', token)) error.value = apiErrorLabel(t, te, cause)
@@ -118,9 +123,6 @@ async function load(): Promise<void> {
   }
 }
 function clearResults() { items.value = []; totalPages.value = 0; totalItems.value = 0; loaded.value = false; error.value = '' }
-function filterChanged() { page.value = 0; clearResults(); void load() }
-function removeReasonChip() { reason.value = ''; filterChanged() }
-function move(delta: number) { page.value += delta; clearResults(); void load() }
 function reasonChips() {
   return reason.value ? [{ key: 'reason', label: `${t('siteFeedback.filter')}: ${t(`siteFeedback.reasons.${reason.value}`)}` }] : []
 }
@@ -333,9 +335,7 @@ function resetForAccount(): void {
   identityEpoch += 1
   drawerGeneration += 1
   resetReply()
-  listScope.reset()
-  detailScope.reset()
-  mutationScope.reset()
+  for (const scope of requestScopes) scope.reset()
   savingStatus.value = {}
   deleting.value = false
   pendingDetailId.value = null
@@ -352,9 +352,7 @@ watch([authenticated, subject], ([value]) => {
 watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
   if (!available) {
     // 列表/详情/写操作/发送可能永不返回：统一作废并自动登记恢复，释放所有控件
-    listScope.invalidate()
-    detailScope.invalidate()
-    mutationScope.invalidate()
+    for (const scope of requestScopes) scope.invalidate()
     loading.value = false
     savingStatus.value = {}
     deleting.value = false
@@ -367,7 +365,7 @@ watch(() => availability(Feature.ADMIN_SITE_FEEDBACK).available, available => {
     return
   }
   if (!authenticated.value) return
-  const pending = takeRecovery()
+  const pending = new Set(requestScopes.flatMap(scope => [...scope.takePending()]))
   const mutationPending = [...pending].some(key => key === 'delete' || key === 'send' || key.startsWith('status:'))
   // 初次加载、被打断的分页/筛选、以及结果不明的写操作，都按当前页与筛选补拉
   if (!loading.value && (pending.has('list') || !hasLoadedOnce || mutationPending)) void load()
@@ -383,20 +381,19 @@ onBeforeUnmount(() => {
   identityEpoch += 1
   drawerGeneration += 1
   releaseSlot(true, true)
-  listScope.reset()
-  detailScope.reset()
-  mutationScope.reset()
+  for (const scope of requestScopes) scope.reset()
   // 作废在途详情：卸载后迟到的详情不得触发已读推进或回填已关闭的抽屉
   if (selected.value) detailRevisions.claim(selected.value.id)
   selected.value = null
   detail.value = null
   pendingDetailId.value = null
 })
+const { desktop: fill, mode } = useTableFill(pageRoot, 'admin-site-feedback:list')
 </script>
 
 <template>
-  <section ref="pageRoot" class="feedback-admin admin-page" tabindex="-1" :aria-label="$t('siteFeedback.adminTitle')">
-    <ShowcaseHero compact section="admin" :kicker="$t('siteFeedback.adminKicker')" :title="$t('siteFeedback.adminTitle')">
+  <section ref="pageRoot" class="feedback-admin admin-page" :data-scroll-mode="mode" :class="{ 'page-fill': mode === 'pane' }" tabindex="-1" :aria-label="$t('siteFeedback.adminTitle')">
+    <ShowcaseHero :height-mode="fill ? 'content' : 'showcase'" compact section="admin" :kicker="$t('siteFeedback.adminKicker')" :title="$t('siteFeedback.adminTitle')">
       <template #actions>
         <AppButton size="sm" :disabled="loading" @click="load">{{ $t('siteFeedback.refresh') }}</AppButton>
       </template>
@@ -410,14 +407,14 @@ onBeforeUnmount(() => {
         </select>
       </label>
     </AdminFilterBar>
-    <p v-if="error && !selected" class="admin-list-status is-error" role="alert">{{ error }}</p>
-    <p v-if="loading" class="admin-list-empty" role="status">{{ $t('siteFeedback.loading') }}</p>
-    <p v-else-if="loaded && !items.length" class="admin-list-empty">{{ $t('siteFeedback.empty') }}</p>
-    <div v-if="items.length" class="admin-list-table-wrap">
-      <table class="admin-list-table">
+    <div class="admin-list-table-wrap" data-scroll-id="admin-site-feedback:list">
+      <p v-if="error && !selected" class="admin-list-status is-error" role="alert">{{ error }}</p>
+      <p v-if="loading" class="admin-list-empty" role="status">{{ $t('siteFeedback.loading') }}</p>
+      <p v-else-if="loaded && !items.length" class="admin-list-empty">{{ $t('siteFeedback.empty') }}</p>
+      <table v-if="items.length" class="admin-list-table">
         <thead><tr><th>{{ $t('siteFeedback.created') }}</th><th>{{ $t('siteFeedback.author') }}</th><th>{{ $t('siteFeedback.filter') }}</th><th>{{ $t('siteFeedback.comment') }}</th><th>{{ $t('siteFeedback.page') }}</th><th>{{ $t('siteFeedback.statusLabel') }}</th></tr></thead>
         <tbody>
-          <tr v-for="item in items" :key="item.id" class="is-clickable" :class="{ 'is-active': selected?.id === item.id }" @click="onRowClick(item, $event)">
+          <tr v-for="item in items" :key="item.id" :data-scroll-anchor="item.id" class="is-clickable" :class="{ 'is-active': selected?.id === item.id }" @click="onRowClick(item, $event)">
             <td class="cell-primary"><button type="button" class="admin-list-open" data-testid="feedback-row-open" @click="openDetail(item, $event)">{{ fmtTime(item.createdAt) }}</button></td>
             <td :data-label="$t('siteFeedback.author')">{{ authorLabelOf(t, item) }}</td>
             <td :data-label="$t('siteFeedback.filter')">{{ reasonLabels(t, item.reasonCodes) }}</td>
@@ -435,6 +432,7 @@ onBeforeUnmount(() => {
         </tbody>
       </table>
     </div>
+
     <div v-if="loaded || page > 0" class="admin-list-pagination">
       <span v-if="loaded">{{ page + 1 }} / {{ Math.max(totalPages, 1) }} · {{ totalItems }}</span>
       <span v-else>{{ page + 1 }}</span>

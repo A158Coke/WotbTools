@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { usePageScrollScope } from '../composables/usePageScrollScope.js'
 import { useI18n } from 'vue-i18n'
 import { BookOpen } from 'lucide-vue-next'
 import { fetchTankEncyclopedia, loadTankIconCrops, tankImageUrl } from '../scene/agentData.js'
@@ -13,6 +14,7 @@ import AppButton from './AppButton.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import TankCatalogIcon from './TankCatalogIcon.vue'
 import AgentTechTreeCanvas from './AgentTechTreeCanvas.vue'
+import { useTableFill } from '../composables/useDesktopFill.js'
 
 const VIEW = 'agent-techtree'
 const NATIONS = techTreeNations()
@@ -32,9 +34,17 @@ const nationLabel = nation => tankNationLabel(t, te, nation)
 
 const nationTabs = ref(null)
 const focusedNation = ref(urlNation.value)
+function revealNation(tab) {
+  const strip = nationTabs.value
+  if (!strip || !tab) return
+  const bounds = strip.getBoundingClientRect()
+  const item = tab.getBoundingClientRect()
+  if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left
+  else if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right
+}
 watch([urlNation, nationTabs], ([nation, tabs]) => {
   focusedNation.value = nation
-  tabs?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  revealNation(tabs?.querySelector('[aria-selected="true"]'))
 }, { flush: 'post' })
 
 function onNationKeydown(event) {
@@ -48,8 +58,8 @@ function onNationKeydown(event) {
   if (!target) return
   event.preventDefault()
   focusedNation.value = target.dataset.nation
-  target.focus()
-  target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  target.focus({ preventScroll: true })
+  revealNation(target)
 }
 
 const tree = ref(null)
@@ -129,7 +139,12 @@ onMounted(() => {
 onBeforeUnmount(() => portraitQuery?.removeEventListener?.('change', syncPortrait))
 
 const TYPE_FILTERS = ['all', 'heavyTank', 'mediumTank', 'lightTank', 'AT-SPG']
-const typeFilter = ref('all')
+const pageScroll = usePageScrollScope('techtree:canvas')
+const restoredFilter = pageScroll.initial?.type
+const typeFilter = ref(TYPE_FILTERS.includes(restoredFilter) ? restoredFilter : 'all')
+watch([tree, typeFilter], ([data, type]) => {
+  if (data) pageScroll.request({ nation: urlNation.value, type }).commit()
+}, { flush: 'sync' })
 const typeOptions = computed(() => TYPE_FILTERS.map(value => ({
   value,
   label: value === 'all' ? t('research.all_types') : tankTypeLabel(t, te, value),
@@ -165,10 +180,12 @@ onMounted(() => {
   delete query.nation
   router.replace({ path: dest.path, query })
 })
+const fillRoot = ref(null)
+const { mode } = useTableFill(fillRoot, 'techtree:canvas')
 </script>
 
 <template>
-  <section class="techtree" data-testid="techtree">
+  <section class="techtree" ref="fillRoot" :data-scroll-mode="mode" :class="{ 'page-fill': mode === 'pane' }" data-testid="techtree">
     <header class="tt-header ui-card">
       <h1>{{ t('research.title') }}</h1>
       <AppButton variant="secondary" size="sm" data-testid="techtree-tankopedia" @click="openTankopedia">

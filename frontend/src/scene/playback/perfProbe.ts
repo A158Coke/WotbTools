@@ -44,6 +44,7 @@ export interface PerfProbeDeps {
   annotationStats(): unknown
   armorStats(): ArmorStatsView
   contactShadowsCount(): number | null
+  getLoadState?(): Record<string, unknown>
 }
 
 export interface PerfProbeHandle {
@@ -58,6 +59,7 @@ export interface PerfProbeHandle {
   perfHandle: {
     report(): string
     snapshot(): Record<string, unknown>
+    loadSnapshot(): Record<string, unknown>
     startCapture(options: { scenarioId: string; durationMs?: number }): void
     stopCapture(): unknown
     reset(): void
@@ -168,7 +170,7 @@ export function createPerfProbe(deps: PerfProbeDeps): PerfProbeHandle {
     return delta
   }
   const gpu = PERF ? createGpuFrameTracker(perf!) : null;
-  function attachRenderer(renderer: WebGLRenderer | null = deps.getRenderer()) { installUploadTracker(renderer) }
+  function attachRenderer(renderer: WebGLRenderer | null = deps.getRenderer()) { if (renderer) installUploadTracker(renderer); else uploadContext = null }
   if (perf) attachRenderer();
   if (perf) perf.setIdentity({ buildCommit: typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : null,
     buildTime: typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : null,
@@ -231,9 +233,15 @@ export function createPerfProbe(deps: PerfProbeDeps): PerfProbeHandle {
       playbackSpeed: deps.getSpeed(), dynres: deps.getDynres(),
       viewport: viewportOf(deps), dpr: renderer ? renderer.getPixelRatio() : window.devicePixelRatio });
   }
+  function loadResources() {
+    const memory = deps.getRenderer()?.info?.memory
+    return { load: deps.getLoadState?.() ?? null,
+      resources: { geometries: memory?.geometries ?? null, textures: memory?.textures ?? null } }
+  }
   const perfHandle = PERF ? {
     report: () => { gpu!.poll(); updatePerfIdentity(); const s = perf!.report() + `\ngpu_total_ms: sum of successfully measured render-pass GPU timings (not a full GPU frame; null unless all required queries succeed)` + `\nannotation: ${JSON.stringify(deps.annotationStats())}` + `\ngpu: ${JSON.stringify(gpu!.snapshot())}` + `\nmain-thread stalls >${PERF_HEARTBEAT_MS * 2}ms: ${perfStalls.length}\n` + perfStalls.map(r => `  ${r.gap.toFixed(1)} ms @T=${r.t.toFixed(1)}`).join('\n'); console.log(s); return s; },
-    snapshot: () => (gpu!.poll(), updatePerfIdentity(), { ...perf!.snapshot(), annotation: { ...(deps.annotationStats() as Record<string, unknown>) }, resources: { geometries: deps.getRenderer()?.info?.memory?.geometries ?? null, textures: deps.getRenderer()?.info?.memory?.textures ?? null }, armorRt: deps.armorStats().rt ? { ...deps.armorStats().rt } : null, contactShadows: deps.contactShadowsCount(), gpu: gpu!.snapshot() }),
+    snapshot: () => (gpu!.poll(), updatePerfIdentity(), { ...perf!.snapshot(), ...loadResources(), annotation: { ...(deps.annotationStats() as Record<string, unknown>) }, armorRt: deps.armorStats().rt ? { ...deps.armorStats().rt } : null, contactShadows: deps.contactShadowsCount(), gpu: gpu!.snapshot() }),
+    loadSnapshot: () => { updatePerfIdentity(); return { ...perf!.loadSnapshot(), ...loadResources() } },
     startCapture: (options: { scenarioId: string; durationMs?: number }) => { if (deps.paused()) throw new Error('scene is inactive'); updatePerfIdentity(); perf!.startCapture(options); },
     stopCapture: () => { gpu!.poll(); return perf!.stopCapture(); },
     reset: () => { gpu!.reset(); perf!.reset(); deps.resetTerrainCounters(); uploadLast = { ...uploadStats }; perfStalls = []; perfBeat = performance.now(); },

@@ -92,12 +92,12 @@ describe('XI 技能选择卡与效果反馈', () => {
         const relaxed = upgrade !== 'stock' && id === 24
         expect(condition()).toContain(relaxed ? '每发命中即可' : '每发均造成伤害')
         expect(effect()).toBe(relaxed ? '命中' : '造成伤害')
-        expect(status()).toContain(upgrade === 'stock' ? '待生效' : '已生效')
+        expect(status()).toContain(upgrade === 'stock' ? '仅预览' : '已生效')
         expect(wrapper.get(`[data-testid="tank-ability-${id}"]`).attributes('aria-checked')).toBe('true')
       }
     }
     await wrapper.setProps({ selection: { ...selection, upgrade: 'custom', abilities: [9999] } })
-    expect(status()).toContain('尚未研发')
+    expect(status()).toContain('未强化')
     expect(condition()).toContain('每发均造成伤害')
     await wrapper.setProps({ catalog: { ...sameVersion, provisionsGameVersion: 'other' } })
     expect(condition()).toContain('当前数据不足')
@@ -159,6 +159,28 @@ describe('XI 技能选择卡与效果反馈', () => {
       expect(wrapper.get('.tp-ability-options').findAll('[aria-checked="true"]')).toHaveLength(1)
       for (const row of rows) expect(row.get('strong').text()).not.toBe('—')
     }
+    const baseTitle = wrapper.get('[data-testid="tank-base-mechanic"] h3').text()
+    const [effect, applied, unenhanced] = {
+      23361: ['EXTERNAL_AMMO_MODULE_GUN_IN_CLIP_RELOAD_TIME', 2, 3],
+      30737: ['AUXILLIARY_WEAPONS_GUN_BURST_INTERVAL', 0.48, 1],
+      30993: ['SHELL_OVERHEAT_MIN_ALPHA_BOOST', 35, 25],
+      10593: ['UNGUIDED_ROCKET_DAMAGE', 360, 320],
+    }[tank.modules.tankId]
+    const currentEffect = () => parseFloat(wrapper.get(`[data-testid="tank-mechanic-${effect}"] strong`).text())
+    expect(currentEffect()).toBe(applied)
+    const first = wrapper.get(`[data-testid="tank-ability-${group.choices[0]}"]`)
+    await first.trigger('click')
+    const cleared = wrapper.emitted('update').at(-1)[0]
+    const ordinary = tank.modules.upgradeProgression.nodes.filter(node => node.type !== 'NODETYPE_ALTERNATIVE_MECHANIC')
+    expect(cleared.upgrade).toBe('custom')
+    expect(new Set(cleared.abilities)).toEqual(new Set(ordinary.map(node => node.id)))
+    await wrapper.setProps({ selection: { ...wrapper.props('selection'), ...cleared } })
+    expect(wrapper.get('.tp-ability-options').findAll('[aria-checked="true"]')).toHaveLength(0)
+    expect(wrapper.get('[data-testid="tank-upgrade-skills"] header').text()).toContain('保留基础机制')
+    expect(wrapper.get('[data-testid="tank-base-mechanic"] h3').text()).toBe(baseTitle)
+    expect(currentEffect()).toBe(unenhanced)
+    expect(xp.text()).toContain([23361, 30993].includes(tank.modules.tankId) ? '414,000 XP' : '320,000 XP')
+    for (const row of rows) expect(row.get('strong').text()).not.toBe('—')
     wrapper.unmount()
   })
 
@@ -248,6 +270,33 @@ describe('XI 技能选择卡与效果反馈', () => {
     wrapper.unmount()
   })
 
+  it('聚焦不改强化，方向键只换选一次，Enter 可取消并再次选中', async () => {
+    const wrapper = panel('zh', black, {
+      onUpdate: patch => wrapper.setProps({ selection: { ...wrapper.props('selection'), ...patch } }),
+    })
+    const group = wrapper.get('.tp-ability-options')
+    const [first, second] = group.findAll('[role="radio"]')
+    first.element.focus()
+    await flushPromises()
+    expect(wrapper.emitted('update')).toBeUndefined()
+
+    await first.trigger('keydown', { key: 'ArrowRight' })
+    // Reka normally clicks the focused radio on a timer while the arrow key is held.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(wrapper.emitted('update')).toHaveLength(1)
+    expect(second.attributes('aria-checked')).toBe('true')
+    await second.trigger('keyup', { key: 'ArrowRight' })
+
+    await second.trigger('keydown', { key: 'Enter' })
+    expect(group.findAll('[aria-checked="true"]')).toHaveLength(0)
+    await second.trigger('keydown', { key: 'Enter', repeat: true })
+    expect(wrapper.emitted('update')).toHaveLength(2)
+    await second.trigger('keydown', { key: 'Enter' })
+    expect(second.attributes('aria-checked')).toBe('true')
+    expect(wrapper.emitted('update')).toHaveLength(3)
+    wrapper.unmount()
+  })
+
   it('卡片保留单选语义、单个 Tab 入口及方向键/Home/End，禁用时不可选择', async () => {
     const wrapper = panel()
     await flushPromises()
@@ -270,6 +319,7 @@ describe('XI 技能选择卡与效果反馈', () => {
     await wrapper.setProps({ upgradeSupported: false })
     expect(group.findAll('[role="radio"]').every(option => option.attributes('disabled') !== undefined)).toBe(true)
     const count = wrapper.emitted('update').length
+    await options[0].trigger('click')
     await options[1].trigger('click')
     expect(wrapper.emitted('update')).toHaveLength(count)
     wrapper.unmount()
@@ -298,6 +348,27 @@ describe('XI 技能选择卡与效果反馈', () => {
     wrapper.unmount()
   })
 
+  it.each(['top', 'stock'])('%s 取消一组只移除该组节点，另一组保留所选强化', async upgrade => {
+    const progression = black.modules.upgradeProgression
+    const group = progression.alternativeGroups[0]
+    const [a, b, c] = group.choices
+    const modules = { ...black.modules, upgradeProgression: { ...progression, alternativeGroups: [
+      { ...group, choices: [a, b] }, { ...group, id: 'second', choices: [c] },
+    ] } }
+    const wrapper = panel('zh', { ...black, modules }, {
+      selection: { ...baseSelection(black), upgrade, abilities: [b, c] },
+    })
+    const checked = () => wrapper.findAll('.tp-ability-options [aria-checked="true"]')
+      .map(option => Number(option.attributes('data-value')))
+    expect(checked()).toEqual([b, c])
+    await wrapper.get(`[data-testid="tank-ability-${b}"]`).trigger('click')
+    const patch = wrapper.emitted('update').at(-1)[0]
+    expect(patch.upgrade).toBe(upgrade === 'stock' ? 'stock' : 'custom')
+    await wrapper.setProps({ selection: { ...wrapper.props('selection'), ...patch } })
+    expect(checked()).toEqual([c])
+    wrapper.unmount()
+  })
+
   it('custom 下配置卡换选备选会补齐组前置（与研发树同口径），并显示部分研发状态', async () => {
     const source = tanks.find(tank => tank.modules.tankId === 15153)
     const modules = source.modules
@@ -314,6 +385,9 @@ describe('XI 技能选择卡与效果反馈', () => {
     for (const req of group.requiredNodes) expect(abilities.has(byTech.get(req))).toBe(true)
     await wrapper.setProps({ selection: { ...wrapper.props('selection'), ...patch } })
     expect(wrapper.get('[data-testid="tank-mechanic-effects"]').text()).toContain('部分研发')
+    await wrapper.get(`[data-testid="tank-ability-${group.choices[0]}"]`).trigger('click')
+    expect(new Set(wrapper.emitted('update').at(-1)[0].abilities))
+      .toEqual(new Set([...abilities].filter(id => !group.choices.includes(id))))
     wrapper.unmount()
   })
 })

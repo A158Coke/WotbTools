@@ -1,0 +1,20 @@
+name: Upload Android delta diagnostics
+description: Archive only the allowlisted report for this workflow attempt
+inputs:
+  phase:
+    description: Release job (stage or publish)
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: upload
+      continue-on-error: true
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: android-delta-${{ inputs.phase }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/delta-${{ inputs.phase }}.json
+        if-no-files-found: error
+        retention-days: 30
+    - if: always() && steps.upload.outcome != 'success'
+      shell: bash
+      run: echo "::warning::Android delta diagnostic artifact is unavailable for this attempt."

@@ -49,7 +49,6 @@ async function runSticky(env) {
     await page.goto(`${env.origin}/?view=hof-admin&ws-auth=1&ws-roles=wotbtools-admin&ws-auth-init=resolve-authenticated`)
     await page.waitForValue('document.querySelectorAll(".hof-admin-table tbody tr").length', count => count === 20, { label: 'sticky fixture rows loaded' })
     await page.waitForValue('document.querySelector("[data-testid=hof-pending-badge]")?.textContent.trim()', count => count === '12')
-    await page.evaluate('window.scrollTo({ top: 0, behavior: "instant" })')
     await page.evaluate('document.fonts.ready')
     await page.animationsSettled()
     const state = await page.waitForValue(`(${tabsProbe.toString()})()`, probe => Boolean(probe?.tabCount), { label: 'hof-admin tabs rendered' })

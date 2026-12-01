@@ -68,6 +68,8 @@ vi.mock('../scene/playbackScene.js', () => {
       setQuality: vi.fn(),
       setContactShadows: vi.fn((on) => { store.contactShadows = !!on; store.contactShadowsPref = !!on }),
       applyRenderSettings: vi.fn(),
+      pendingSettings: vi.fn(),
+      discardLoadingSettings: vi.fn(),
       setArmorHighlight: vi.fn((on) => { store.armorHighlight = !!on }),
       setPaused: vi.fn(),
       setAnnotations: vi.fn(),

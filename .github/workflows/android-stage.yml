@@ -15,6 +15,9 @@ env:
   ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 jobs:
   stage:
+    defaults:
+      run:
+        shell: bash
     runs-on: ubuntu-latest
     timeout-minutes: 210
     env:
@@ -27,21 +30,23 @@ jobs:
         ref: ${{ github.sha }}
         fetch-depth: 0
     - name: Record Android stage job start
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-00-record-job-start.sh"
+    - name: Initialize Stage delta diagnostics
+      continue-on-error: true
+      timeout-minutes: 1
+      env:
+        DELTA_PHASE: stage
+      run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/init-delta-diagnostics.sh"
     - name: Resolve release metadata
       id: version
-      shell: bash
       env:
         WOTB_TRIGGER: ${{ github.event_name }}
         WOTB_TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-01-resolve-version.sh"
     - name: Android Contract and committed version gate
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-02-contract-gate.sh"
     - name: Validate source is main (workflow_dispatch)
       if: github.event_name == 'workflow_dispatch'
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-03-validate-main.sh"
       env:
         INPUT_VERSION: ${{ inputs.version }}
@@ -52,7 +57,6 @@ jobs:
         STEP_VERSION_VERSIONNAME: ${{ steps.version.outputs.versionName }}
     - name: Preflight classify production state (safe + idempotent)
       id: preflight
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-04-preflight.sh"
       env:
         STEP_VERSION_APKNAME: ${{ steps.version.outputs.apkName }}
@@ -73,7 +77,6 @@ jobs:
         cache-dependency-path: frontend/pnpm-lock.yaml
     - name: Fetch pinned Agent WASM for frontend validation
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-05-fetch-agent-wasm.sh"
@@ -84,11 +87,9 @@ jobs:
     - name: Download and inject pinned sponsor runtime content
       id: sponsor
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-07-sponsor-runtime.sh"
     - name: Build the local-first frontend bundle into APK assets
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-08-build-frontend-bundle.sh"
     - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
       if: steps.preflight.outputs.releaseAction == 'publish'
@@ -101,24 +102,19 @@ jobs:
         gradle-version: 9.6.1
     - name: Install pinned Android native toolchain
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-09-install-toolchain.sh"
     - name: Prepare staging directory (workspace-relative, 服务器路径严格)
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-10-prepare-staging.sh"
     - name: Validate signing config and restore keystore (fail-fast; secrets 不出现在日志)
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-11-signing-config.sh"
     - name: Build signed release APK
       if: steps.preflight.outputs.releaseAction == 'publish'
       working-directory: android
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-12-build-apk.sh"
     - name: Verify APK signature and signing certificate fingerprint
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-13-verify-signature.sh"
     - name: Attest build provenance for the signed release APK
       if: steps.preflight.outputs.releaseAction == 'publish'
@@ -128,7 +124,6 @@ jobs:
     - name: Verify release APK carries the local-first frontend bundle
       if: steps.preflight.outputs.releaseAction == 'publish'
       id: bundle
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-14-verify-bundle.sh"
       env:
         STEP_SPONSOR_BUNDLE: ${{ steps.sponsor.outputs.bundle }}
@@ -138,14 +133,12 @@ jobs:
     - name: Compute SHA-256 and stage APK
       if: steps.preflight.outputs.releaseAction == 'publish'
       id: artifact
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-15-stage-apk.sh"
       env:
         STEP_VERSION_APKNAME: ${{ steps.version.outputs.apkName }}
     - name: Classify origin APK on TX1/TX2 (SSH; public URL is the drive replica)
       if: steps.preflight.outputs.releaseAction == 'publish'
       id: apkcheck
-      shell: bash
       env:
         TX1_SSH_HOST: ${{ secrets.TX_VPS_HOST }}
         TX1_SSH_USER: ${{ secrets.TX_VPS_USER }}
@@ -161,7 +154,6 @@ jobs:
     - name: Install and verify Aliyun APK
       if: steps.preflight.outputs.releaseAction == 'publish'
       timeout-minutes: 43
-      shell: bash
       env:
         ALI_HOST: ${{ secrets.ANDROID_DOWNLOAD_SSH_HOST }}
         ALI_USER: ${{ secrets.ANDROID_DOWNLOAD_SSH_USER }}
@@ -173,7 +165,6 @@ jobs:
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/install-aliyun-download.sh"
     - name: Upload APK to Tsinghua Cloud (public download offload + origin seed source)
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       env:
         TSINGHUA_CLOUD_TOKEN: ${{ secrets.TSINGHUA_CLOUD_TOKEN }}
         STEP_ARTIFACT_APKNAME: ${{ steps.artifact.outputs.apkName }}
@@ -212,14 +203,12 @@ jobs:
         script_path: scripts/android-release/steps/seed-apk-tx2.sh
     - name: Verify production APK (HTTP 200 + non-empty + SHA matches)
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-18-verify-production-apk.sh"
       env:
         STEP_ARTIFACT_APKNAME: ${{ steps.artifact.outputs.apkName }}
         STEP_ARTIFACT_SHA256: ${{ steps.artifact.outputs.sha256 }}
     - name: Ensure release tag (idempotent)
       if: github.ref_type != 'tag' && steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-19-ensure-tag.sh"
       env:
         STEP_VERSION_COMMIT: ${{ steps.version.outputs.commit }}
@@ -249,6 +238,8 @@ jobs:
       timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.prepareMinutes || '1') }}
       env:
         STEP_VERSION_VERSIONCODE: ${{ steps.version.outputs.versionCode }}
+        PREPARE_MINUTES: ${{ steps.delta_budget.outputs.prepareMinutes }}
+        BASE_STATUS: ${{ steps.preflight.outputs.productionSnapshotStatus }}
         EXISTING_EVIDENCE: ${{ steps.delta_budget.outputs.existingEvidence }}
         STEP_ARTIFACT_SHA256: ${{ steps.artifact.outputs.sha256 }}
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-20-prepare-delta.sh"
@@ -257,7 +248,6 @@ jobs:
       timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.uploadMinutes || '1') }}
       continue-on-error: true
       if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      shell: bash
       env:
         ALI_HOST: ${{ secrets.ANDROID_DOWNLOAD_SSH_HOST }}
         ALI_USER: ${{ secrets.ANDROID_DOWNLOAD_SSH_USER }}
@@ -272,7 +262,6 @@ jobs:
       timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.uploadMinutes || '1') }}
       continue-on-error: true
       if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      shell: bash
       env:
         TSINGHUA_CLOUD_TOKEN: ${{ secrets.TSINGHUA_CLOUD_TOKEN }}
         STEP_DELTA_PATCHNAME: ${{ steps.delta.outputs.patchName }}
@@ -368,21 +357,20 @@ jobs:
       timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.replicaMinutes || '1') }}
       continue-on-error: true
       if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-22-verify-delta.sh"
       env:
         STEP_DELTA_PATCHNAME: ${{ steps.delta.outputs.patchName }}
     - name: Resolve optional Android delta availability
+      id: delta_resolution
       if: steps.delta_budget.outputs.tryDelta == 'true' && (steps.delta.outcome != 'success' || steps.delta.outputs.patchName != '')
-      shell: bash
       env:
+        PREPARE_OUTCOME: ${{ steps.delta.outcome }}
         DELTA_RESULTS: ${{ steps.delta_aliyun.outcome }},${{ steps.delta_cloud.outcome }},${{ steps.delta_tx_prepare.outcome }},${{ steps.delta_tx_upload.outcome }},${{ steps.delta_tx_install.outcome }},${{ steps.delta_tx2_prepare.outcome }},${{ steps.delta_tx2_upload.outcome }},${{ steps.delta_tx2_install.outcome }},${{ steps.delta_public.outcome }}
         EXISTING_EVIDENCE: ${{ steps.delta_budget.outputs.existingEvidence }}
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-23-resolve-delta-availability.sh"
     - name: Write immutable staging evidence (production version.json 保持不变)
       if: steps.preflight.outputs.releaseAction == 'publish'
       id: staging
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-24-write-staging-evidence.sh"
       env:
         STEP_ARTIFACT_APKNAME: ${{ steps.artifact.outputs.apkName }}
@@ -458,8 +446,8 @@ jobs:
       env:
         STAGING_NAME: ${{ steps.staging.outputs.stagingName }}
     - name: Verify production staging evidence (HTTP 200 + content)
+      id: staging_readback
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       env:
         TX1_SSH_HOST: ${{ secrets.TX_VPS_HOST }}
         TX1_SSH_USER: ${{ secrets.TX_VPS_USER }}
@@ -473,15 +461,19 @@ jobs:
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-25-verify-staging-evidence.sh"
     - name: Hand off to the guarded publish phase
       if: steps.preflight.outputs.releaseAction == 'publish'
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-26-handoff-publish.sh"
       env:
         STEP_VERSION_VERSIONNAME: ${{ steps.version.outputs.versionName }}
     - name: Write release summary
+      timeout-minutes: 1
       if: always()
-      shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-27-release-summary.sh"
       env:
+        DELTA_RESULTS: ${{ steps.delta_aliyun.outcome }},${{ steps.delta_cloud.outcome }},${{ steps.delta_tx_prepare.outcome }},${{ steps.delta_tx_upload.outcome }},${{ steps.delta_tx_install.outcome }},${{ steps.delta_tx2_prepare.outcome }},${{ steps.delta_tx2_upload.outcome }},${{ steps.delta_tx2_install.outcome }},${{ steps.delta_public.outcome }}
+        READBACK_OUTCOME: ${{ steps.staging_readback.outcome }}
+        RESOLVE_OUTCOME: ${{ steps.delta_resolution.outcome }}
+        BUDGET_OUTCOME: ${{ steps.delta_budget.outcome }}
+        STAGING_WRITE_OUTCOME: ${{ steps.staging.outcome }}
         JOB_STATUS: ${{ job.status }}
         STEP_ARTIFACT_APKNAME: ${{ steps.artifact.outputs.apkName }}
         STEP_ARTIFACT_SHA256: ${{ steps.artifact.outputs.sha256 }}
@@ -496,3 +488,9 @@ jobs:
         STEP_VERSION_TAGNAME: ${{ steps.version.outputs.tagName }}
         STEP_VERSION_VERSIONCODE: ${{ steps.version.outputs.versionCode }}
         STEP_VERSION_VERSIONNAME: ${{ steps.version.outputs.versionName }}
+    - uses: ./.github/actions/upload-delta-diagnostics
+      if: always()
+      continue-on-error: true
+      timeout-minutes: 2
+      with:
+        phase: stage

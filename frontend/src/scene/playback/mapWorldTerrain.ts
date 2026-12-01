@@ -311,6 +311,14 @@ export function createMapWorldTerrain(deps: MapWorldDeps, st: TerrainState) {
   }
   function invalidateTerrainLod() { terrainLodPrev = null }
   function resetTerrainLifecycle() { terrainLodWake.cancel(); terrainScheduler?.invalidate() }
-  function disposeTerrain() { terrainLodWake.cancel(); terrainScheduler?.dispose(); terrainScheduler = null }
+  function disposeTerrain() {
+    terrainLodWake.cancel()
+    terrainScheduler?.dispose()
+    terrainScheduler = null
+    terrainSrcField = null
+    terrainSrcMask = null
+    terrainLodPrev = null
+    if (deps.debug) debugWindow.__terrain = null
+  }
   return { sampleHeight, sampleRenderedTerrainHeight, annotationSurfaceHeightAt, terrainSpanOf, maybeRebuildTerrainLod, rebuildGround, groundY, terrainCounters, resetTerrainCounters, invalidateTerrainLod, resetTerrainLifecycle, disposeTerrain }
 }

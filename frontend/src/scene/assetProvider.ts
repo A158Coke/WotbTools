@@ -2,6 +2,7 @@ import { isAndroidRuntime } from '../platform/runtime.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { assetBase } from './assetBase.js'
+import { readAssetBuffer } from './loadProgress.js'
 
 function requireBase(): string {
   if (isAndroidRuntime() && !useFeatureGate().requireFeature(Feature.PLAYBACK_3D)) {
@@ -34,14 +35,14 @@ export const assetProvider = {
     return base + path
   },
 
-  async bytes(path: AssetPath): Promise<Uint8Array> {
-    const resp = await this.fetch(this.url(path))
+  async bytes(path: AssetPath, init?: RequestInit, onBytes?: (loaded: number, total: number) => void): Promise<Uint8Array> {
+    const resp = await this.fetch(this.url(path), init)
     if (!resp.ok) throw new Error(`asset ${path}: HTTP ${resp.status}`)
-    return new Uint8Array(await resp.arrayBuffer())
+    return new Uint8Array(await readAssetBuffer(resp, onBytes))
   },
 
-  async json<T = Record<string, unknown>>(path: AssetPath): Promise<T> {
-    const resp = await this.fetch(this.url(path))
+  async json<T = Record<string, unknown>>(path: AssetPath, init?: RequestInit): Promise<T> {
+    const resp = await this.fetch(this.url(path), init)
     if (!resp.ok) throw new Error(`asset ${path}: HTTP ${resp.status}`)
     return await resp.json() as T
   },

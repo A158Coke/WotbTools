@@ -8,6 +8,7 @@ export RUNNER_TEMP="$tmp" ANDROID_DOWNLOAD_ROOT="$tmp/origin"
 mkdir -p "$tmp/bin" "$tmp/release-staging" "$ANDROID_DOWNLOAD_ROOT"/{incoming,android}
 touch "$ANDROID_DOWNLOAD_ROOT/.install.lock"
 ln -s "$root/deploy" "$tmp/deploy"
+ln -s "$root/scripts" "$tmp/scripts"
 cd "$tmp"
 export PATH="$tmp/bin:$PATH" ALI_HOST=fixture ALI_PORT=22 ALI_USER=writer ALI_KEY=test ALI_HOST_KEY='ssh-ed25519 AAAA'
 cat > bin/ssh <<'SH'
@@ -95,7 +96,11 @@ FIXTURE_ROUTE=aliyun bash "$verify" --replica stable-aliyun "$patch" 5 "$patch_s
 FIXTURE_ROUTE=aliyun REDIRECT_CACHE=immutable reject bash "$verify" --replica stable-aliyun "$patch" 5 "$patch_sha"
 reject bash "$verify" --replica stable-aliyun "$patch" 5 "$patch_sha"
 FIXTURE_ROUTE=aliyun reject bash "$verify" --replica stable "$patch" 5 "$patch_sha"
+export DELTA_DIAGNOSTICS="$tmp/distribution-diagnostics.json" DELTA_PHASE=publish
 BAD_ROUTE=$patch reject bash "$publish"
+jq -e '.steps.publish_aliyun_patch.outcome == "success" and
+       .steps.publish_stable_patch.reason == "public_verify_failed" and
+       .steps.publish_stable_patch.exitCode > 0' "$DELTA_DIAGNOSTICS" >/dev/null
 printf 'wrong' > "release-staging/$patch"
 reject bash "$publish"
 reject env DOWNLOAD_NAME=$patch DOWNLOAD_SHA=$patch_sha bash "$install"
