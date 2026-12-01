@@ -673,14 +673,14 @@ export async function runMultiFileWorkspaceScenario(env) {
       await page.tap({ ...point, touch })
     }
     await page.waitFor(() => !!document.querySelector('[data-test="battle-playback"]'), { timeout: 60_000, label: 'first batch battle loaded in 2D' })
-    const roster = `Array.from(document.querySelectorAll('[data-test="pb-roster-row"]')).map(row => row.dataset.accountId).join(',')`
+    const roster = `Array.from(document.querySelectorAll('[data-test="pb-roster-row"]'), row => row.dataset.accountId).sort().join(',')`
     const firstRoster = await page.evaluate(roster)
     check(failures, !!firstRoster, 'first battle has no playback roster')
     await hit('[data-testid="replay-battle-picker"]')
     const options = await page.evaluate(`Array.from(document.querySelectorAll('[data-testid="battle-picker-option"]')).map(option => option.dataset.value)`)
     check(failures, JSON.stringify(options) === JSON.stringify(['r0', 'r1']), `unexpected batch options: ${options}`)
     await hit('[data-testid="battle-picker-option"][data-value="r1"]')
-    await page.waitForValue(roster, value => !!value && value !== firstRoster, { timeout: 60_000, label: 'second original File loaded in 2D' })
+    const secondRoster = await page.waitForValue(roster, value => !!value && value !== firstRoster, { timeout: 60_000, label: 'second original File loaded in 2D' })
     await hit('[data-testid="replay-battle-picker"]')
     await hit('[data-testid="battle-picker-option"][data-value="r0"]')
     await page.waitForValue(roster, value => value === firstRoster, { timeout: 60_000, label: 'cached first battle restored' })
@@ -715,9 +715,13 @@ export async function runMultiFileWorkspaceScenario(env) {
     for (const failure of sheetReach.failures) check(failures, false, `battle picker sheet 可达性: ${failure}`)
     check(failures, sheetReach.sampled > 0, 'battle picker sheet 可达性断言空跑：没有任何选项被实际命中采样')
     await hit('[data-testid="battle-picker-option"][data-value="r1"]', { touch: true })
-    await page.waitForValue(roster, value => !!value && value !== firstRoster, { timeout: 60_000, label: 'second battle after mobile sheet selection' })
     await page.waitForValue(`!document.querySelector('[data-testid="battle-picker-panel"]')`, Boolean,
       { timeout: 10_000, label: 'mobile battle picker sheet unmount after selection' })
+    await hit('[data-test="pb-roster-entry"]', { touch: true })
+    await page.waitForValue(roster, value => value === secondRoster, { timeout: 60_000, label: 'second battle roster after mobile sheet selection' })
+    await hit('[data-test="pb-roster-dialog"] .dialog-close', { touch: true })
+    await page.waitFor(() => !document.querySelector('[data-test="pb-roster-dialog"]')
+      && document.activeElement?.matches('[data-test="pb-roster-entry"]'), { label: 'mobile roster closed and focus returned to playback' })
 
     const shellState = `(() => ({
       topBar: !!document.querySelector('[data-testid="app-top-bar"]'),

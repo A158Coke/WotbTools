@@ -637,6 +637,11 @@ describe('V2 HP regression (restored critical coverage)', () => {
     expect(friendly[0].text()).toContain('Maus')
     expect(enemy[0].text()).toContain('T49')
     expect(enemy[1].text()).toContain('NeverSeen')
+    await enemy[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="pb-sb-player"]').text()).toBe('NeverSeen')
+    expect(wrapper.get('[data-test="v2-inspector-hp"] .v2-inspector-val').text()).toBe('—')
+    expect(wrapper.find('[data-test="pb-marker-2002"]').exists()).toBe(false)
   })
 })
 

@@ -331,21 +331,13 @@ import { mapRasterDensity } from ${JSON.stringify(rasterDensityUrl)}
     }
 
     if (${JSON.stringify(fullscreen)}) {
-      const hudRectBefore = hud.getBoundingClientRect()
       const stageRect = stage.getBoundingClientRect()
-      const contentRectBefore = overlayContent.getBoundingClientRect()
-      const overlayWrapRectBefore = root.querySelector('.pb-mobile-overlay').getBoundingClientRect()
-      const mapRectBefore = map.getBoundingClientRect()
-      // HUD and transport occupy their own grid rows outside Stage. Camera safe insets are zero.
-      const top = 0
-      const bottom = 0
-      const safeH = Math.max(1, stageRect.height - top - bottom)
-      const naturalW = mapRectBefore.width
-      const naturalH = naturalW
-      const scale = Math.min(1, safeH / naturalH) * 0.98
-      const tx = (mapRectBefore.width - naturalW * scale) / 2
-      const ty = top + (safeH - naturalH * scale) / 2
-      viewport.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')'
+      // The fixture verifies the space allocated to a fitted square. Production camera
+      // transforms and projected raster/SVG edges are exercised by ws2d-fit.
+      const side = Math.min(map.clientWidth, map.clientHeight, stage.clientHeight)
+      viewport.style.width = side + 'px'
+      viewport.style.height = side + 'px'
+      viewport.style.transform = 'translate(' + (map.clientWidth - side) / 2 + 'px,' + (stage.clientHeight - side) / 2 + 'px)'
 
       const hudRect = hud.getBoundingClientRect()
       const mapRect = map.getBoundingClientRect()
