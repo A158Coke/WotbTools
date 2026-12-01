@@ -101,15 +101,48 @@ describe('scrollBehavior', () => {
     const main = mountShell()
     document.documentElement.classList.add('desktop-shell')
     const router = createAppRouter(createMemoryHistory())
-    const { options } = router
-
     await router.push({ path: '/', query: { view: 'hof' } })
+    await Promise.resolve()
     main.scrollTop = 320
     await router.push({ path: '/', query: { view: 'home' } })
+    await Promise.resolve()
     main.scrollTo.mockClear()
-
-    expect(options.scrollBehavior({ path: '/', query: { view: 'hof' }, fullPath: '/?view=hof' }, { path: '/', query: { view: 'home' }, fullPath: '/?view=home' }, { top: 0 })).toBe(false)
+    router.back()
+    await vi.waitFor(() => expect(router.currentRoute.value.query.view).toBe('hof'))
     expect(main.scrollTo).toHaveBeenCalledWith({ top: 320 })
+  })
+
+  it('keeps separate positions for repeated URLs across a cancelled Back and a canonicalizing replace', async () => {
+    const main = mountShell()
+    document.documentElement.classList.add('desktop-shell')
+    const router = createAppRouter(createMemoryHistory())
+    const hof = '/?view=hof', home = '/?view=home'
+    await router.push(hof)
+    main.scrollTop = 120
+    await router.push(home)
+    main.scrollTop = 260
+    await router.push(hof)
+    main.scrollTop = 400
+    await router.replace(hof + '&lang=zh')
+    expect(main.scrollTop).toBe(400)
+    let block = true
+    router.beforeEach(to => !block || to.fullPath !== home)
+    const finished = () => new Promise(resolve => {
+      const remove = router.afterEach((_to, _from, failure) => { remove(); resolve(failure) })
+    })
+    let navigation = finished()
+    router.back()
+    expect(await navigation).toBeTruthy()
+    expect(main.scrollTop).toBe(400)
+    block = false
+    navigation = finished()
+    router.back()
+    await navigation
+    await vi.waitFor(() => expect(main.scrollTop).toBe(260))
+    navigation = finished()
+    router.back()
+    await navigation
+    await vi.waitFor(() => expect(main.scrollTop).toBe(120))
   })
 
   function manualFrames() {
@@ -141,16 +174,15 @@ describe('scrollBehavior', () => {
     expect(main.scrollTop).toBe(640)
   })
 
-  it('桌面外壳：数据晚于 120 帧、仍在毫秒预算内时继续重试', () => {
+  it.each([60, 120, 240])('数据在三秒后到达，%i Hz 刷新率下仍恢复', hz => {
     const main = mountShell({ contentHeight: 800 })
     document.documentElement.classList.add('desktop-shell')
     const { deps, step } = manualFrames()
     let clock = 0
     const { options } = createAppRouter(createMemoryHistory(), { ...deps, now: () => clock })
 
-    // 120 Hz 屏幕：120 帧只有 1 秒；这里模拟数据 1.2 秒后才到。
     options.scrollBehavior({ path: '/', query: { view: 'profile' } }, from, { top: 640 })
-    for (let i = 0; i < 150; i++) { clock += 8; step() }
+    for (let i = 0; i < hz * 3; i++) { clock += 1000 / hz; step() }
     expect(main.scrollTop).toBe(0)
 
     main.setContentHeight(3000)

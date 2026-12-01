@@ -6,6 +6,7 @@ import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { useBreakpoint } from '../composables/useBreakpoint.js'
 import { useAuth } from '../composables/useAuth.js'
 import { useI18n } from 'vue-i18n'
+import { PAGE_SCROLL_KEY } from '../shared/pageScroll.js'
 import { HOF_PENDING_COUNT_KEY } from '../shared/hofPendingCount.js'
 import AppButton from './AppButton.vue'
 import Banner from './Banner.vue'
@@ -13,8 +14,7 @@ import ShowcaseHero from './ShowcaseHero.vue'
 import HoFAdminAudit from './HoFAdminAudit.vue'
 import HoFAdminModeration from './HoFAdminModeration.vue'
 import HoFAdminRecords from './HoFAdminRecords.vue'
-import { useDesktopFill } from '../composables/useDesktopFill.js'
-const fill = useDesktopFill()
+import { useTableFill } from '../composables/useDesktopFill.js'
 
 const { initPromise, isAuthenticated, tokenParsed, login } = useAuth()
 const { availability, requireFeature } = useFeatureGate()
@@ -43,14 +43,17 @@ const pendingDescription = computed(() => {
 
 const authPhase = ref('init')
 const denied = ref(false)
-const activeTab = ref('records')
+const scroll = inject(PAGE_SCROLL_KEY, null)
+const initialTab = scroll?.selected() === 'hof-admin:audit' ? 'audit' : 'records'
+const activeTab = ref(initialTab as string)
 const ADMIN_TABS = [
   { key: 'records', label: 'hofAdmin.recordsTab' },
   { key: 'audit', label: 'hofAdmin.auditTab' },
   { key: 'hundred', label: 'hundredAdmin.tab' },
   { key: 'mark3', label: 'mark3Admin.tab' },
 ]
-const size = ref(50)
+const initialSize = scroll?.context('hof-admin:' + initialTab)?.size
+const size = ref(typeof initialSize === 'number' && [20, 50, 100].includes(initialSize) ? initialSize : 50)
 const ready = computed(() => authPhase.value === 'ready' && canAdmin.value)
 const section = ref<{ reload: () => unknown } | null>(null)
 
@@ -81,10 +84,12 @@ watch(() => hofAvailability.value.available, (available, previous) => {
   if (!canAdmin.value) return
   section.value?.reload()
 })
+const fillRoot = ref<HTMLElement | null>(null)
+const { desktop: fill, mode } = useTableFill(fillRoot, () => ['records', 'audit'].includes(activeTab.value) && !denied.value && authPhase.value !== 'login' ? 'hof-admin:' + activeTab.value : null)
 </script>
 
 <template>
-  <div class="hof-admin" :style="{ '--hof-tabs-height': tabsHeight + 'px' }" :class="{ 'uses-drawer': isDrawerShell, 'page-fill': fill && (activeTab === 'records' || activeTab === 'audit') }">
+  <div class="hof-admin" :style="{ '--hof-tabs-height': tabsHeight + 'px' }" ref="fillRoot" :data-scroll-mode="mode" :class="{ 'uses-drawer': isDrawerShell, 'page-fill': mode === 'pane' }">
     <Banner v-if="!hofAvailability.pending && !hofAvailability.available" tone="info" data-testid="hof-admin-connectivity"><p>{{ $t(hofAvailability.messageKey ?? '') }}</p></Banner>
     <div v-if="authPhase === 'login'" class="hof-admin-login muted">{{ $t('hofAdmin.login') }}</div>
 
@@ -94,7 +99,7 @@ watch(() => hofAvailability.value.available, (available, previous) => {
     </div>
 
     <template v-else>
-      <ShowcaseHero compact section="admin" :kicker="$t('more.sections.admin')" :title="$t('hofAdmin.cardTitle')" />
+      <ShowcaseHero :height-mode="fill && (activeTab === 'records' || activeTab === 'audit') ? 'content' : 'showcase'" compact section="admin" :kicker="$t('more.sections.admin')" :title="$t('hofAdmin.cardTitle')" />
       <div v-if="pendingStatus !== 'hidden'" class="hof-pending-summary" data-testid="hof-pending-summary">
         <p role="status">{{ pendingDescription }}</p>
         <AppButton type="button" size="sm" :disabled="pendingStatus === 'loading'" data-testid="hof-pending-refresh" @click="pending?.retry()">
@@ -115,7 +120,7 @@ watch(() => hofAvailability.value.available, (available, previous) => {
 
       <KeepAlive>
         <HoFAdminRecords v-if="activeTab === 'records'" key="records" ref="section" v-model:size="size" :ready="ready" />
-        <HoFAdminAudit v-else-if="activeTab === 'audit'" key="audit" ref="section" :size="size" />
+        <HoFAdminAudit v-else-if="activeTab === 'audit'" key="audit" ref="section" :size="size" :ready="ready" />
         <HoFAdminModeration v-else-if="activeTab === 'hundred'" key="hundred" ref="section" v-model:size="size" :capture-pending-settlement="pending?.captureInvalidation" kind="hundred" />
         <HoFAdminModeration v-else key="mark3" ref="section" v-model:size="size" :capture-pending-settlement="pending?.captureInvalidation" kind="mark3" />
       </KeepAlive>
@@ -126,6 +131,23 @@ watch(() => hofAvailability.value.available, (available, previous) => {
 <style scoped>
 .hof-admin { --hof-tabs-top: calc(var(--header-h) + var(--space-2)); padding-block: var(--space-6) var(--space-12); color: var(--color-text-primary); font: var(--type-body); }
 
+.hof-admin[data-scroll-mode='pane'],
+.hof-admin[data-scroll-mode='main']:has(.hof-admin-section [data-scroll-id]) {
+  padding-block: var(--space-2) var(--space-3);
+}
+.hof-admin.page-fill .hof-admin-tabs { position: static; }
+.hof-admin:not([data-scroll-mode='document']):has(.hof-admin-section [data-scroll-id]) .hof-admin-tabs {
+  padding-block: var(--space-1);
+  margin-block-end: var(--space-2);
+}
+.hof-admin.page-fill > .hof-admin-section {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+.hof-admin.page-fill > .hof-admin-section > :deep(:not([data-scroll-id])) { flex: none; }
 .hof-pending-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-block-end: var(--space-3); }
 .hof-pending-summary p { min-width: 0; margin: 0; color: var(--color-text-secondary); font: var(--type-body); }
 

@@ -1,9 +1,9 @@
 
 .lb-wrap {
-  width: min(1720px, calc(100% - var(--showcase-gutter) * 2)) !important;
+  width: min(1720px, calc(100% - var(--showcase-gutter) * 2));
   max-width: none !important;
   margin: 0 auto !important;
-  padding: 22px 0 64px !important;
+  padding: 22px 0 64px;
   --hof-tabs-block: calc(var(--control-h-md) + var(--space-2) * 2 + 2px);
   --hof-sticky-top: calc(var(--header-h) + 6px + var(--hof-tabs-block) + var(--space-2));
 }
@@ -28,7 +28,7 @@
   max-height: calc(100dvh - var(--hof-sticky-top) - var(--space-4));
   scroll-margin-top: var(--hof-sticky-top);
   margin-top: 12px;
-  overflow: auto !important;
+  overflow: auto;
   border: 1px solid var(--color-border-subtle) !important;
   border-radius: 8px;
 }
@@ -45,13 +45,13 @@
 
 
 @media(max-width:1199px) {
-  .lb-wrap { width: calc(100% - var(--gutter) * 2) !important; padding-top: 16px !important; }
+  .lb-wrap { width: calc(100% - var(--gutter) * 2); padding-top: 16px; }
   .lb-wrap > .tabs { position: static; }
   .lb-wrap { --hof-sticky-top: calc(var(--header-h) + var(--space-2)); }
 }
 
 @media (width < 768px) {
-  .lb-wrap { width: calc(100% - var(--gutter) * 2) !important; padding: 10px 0 42px !important; }
+  .lb-wrap { width: calc(100% - var(--gutter) * 2); padding: 10px 0 42px; }
   .lb-wrap > .tabs { position: static; }
   .lb-wrap .lb-toolbar:not(.h100-toolbar) .lb-limit:nth-child(1) { grid-area: 1 / 1; }
   .lb-wrap .lb-toolbar:not(.h100-toolbar) .lb-limit:nth-child(2) { grid-area: 1 / 2; }
@@ -69,10 +69,24 @@
   .lb-wrap .lb-toolbar.h100-toolbar > button:nth-child(5) { grid-area: 3 / 2; }
 }
 
-/* 桌面端固定外壳：排行榜表格在固定区块内滚动，取消整页滚动。
-   矮窗口（768–1199px 宽、约 700px 高）里领奖台 + 筛选栏本身就可能高于可用高度，
-   因此面板自己保留纵向滚动兜底；表格再设最小高度，避免被压成 0 后分页器和页脚把控件盖住。 */
-.app-main > .lb-wrap.page-fill { width: 100%; padding-bottom: var(--space-4); }
-.lb-wrap.page-fill > [data-hof-pane] { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.lb-wrap.page-fill > [data-hof-pane] > * { flex: none; }
-.lb-wrap.page-fill > [data-hof-pane] > .tablewrap { flex: 0 1 auto; min-height: 12rem; max-height: none; }
+/* 固定工作页中，领奖台、状态和表格共用一个双轴滚动区。 */
+.lb-wrap[data-scroll-mode]:not([data-scroll-mode='document']) {
+  width: 100%;
+  padding: var(--space-2) var(--gutter) var(--space-3);
+}
+.lb-wrap[data-scroll-mode='pane'] > .tabs { position: static; }
+.lb-wrap.page-fill > [data-hof-pane] {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+.lb-wrap.page-fill > [data-hof-pane] > :not(.hof-board-body) { flex: none; }
+.lb-wrap:not([data-scroll-mode='document']) .hof-board-body .tablewrap {
+  width: max-content;
+  min-width: 100%;
+  max-height: none;
+  overflow: visible;
+}
+.lb-wrap[data-scroll-mode='main'] .hof-board-body { overflow-x: auto; }

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DESKTOP_FILL_QUERY, useDesktopFill } from './useDesktopFill.js'
+import { effectScope, ref } from 'vue'
+import { DESKTOP_FILL_QUERY, useDesktopFill, useTableFill } from './useDesktopFill.js'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -30,4 +31,52 @@ describe('useDesktopFill', () => {
     stubMatchMedia(false)
     expect(useDesktopFill().value).toBe(false)
   })
+})
+
+it('根据固定区与真实表头预算降级；数据增长不切换模式，恢复留有滞回', () => {
+  stubMatchMedia(true)
+  const main = document.createElement('main')
+  main.className = 'app-main'
+  main.innerHTML = '<section><div data-scroll-id="list"><table><thead></thead></table></div></section>'
+  const root = main.firstElementChild as HTMLElement
+  const body = root.firstElementChild as HTMLElement
+  body.style.setProperty('--row-h', '40px')
+  body.style.setProperty('--space-4', '16px')
+  document.body.append(main)
+  let dataHeight = 800
+  let fixedHeight = 220
+  Object.defineProperty(main, 'clientHeight', { value: 416 })
+  Object.defineProperty(body, 'clientHeight', { get: () => dataHeight - 16 })
+  vi.spyOn(root, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 600, 416))
+  vi.spyOn(body, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, fixedHeight, 600, dataHeight))
+  vi.spyOn(body.querySelector('thead')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 52))
+  let resize!: () => void
+  let frame!: () => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resize = callback }
+    observe() {}
+    disconnect() {}
+  })
+  vi.stubGlobal('requestAnimationFrame', (callback: () => void) => { frame = callback; return 1 })
+  const scope = effectScope()
+  try {
+    const mode = scope.run(() => useTableFill(ref(root), 'list').mode)!
+    expect(mode.value).toBe('pane')
+    fixedHeight += 10
+    resize()
+    frame()
+    expect(mode.value).toBe('main')
+    dataHeight *= 2
+    fixedHeight -= 10
+    resize()
+    frame()
+    expect(mode.value).toBe('main')
+    fixedHeight -= 16
+    resize()
+    frame()
+    expect(mode.value).toBe('pane')
+  } finally {
+    scope.stop()
+    main.remove()
+  }
 })

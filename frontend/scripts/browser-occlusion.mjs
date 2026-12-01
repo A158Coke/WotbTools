@@ -442,6 +442,13 @@ export async function measureViewportSafety(page, { insets, chrome = [] }) {
       || `${el.tagName.toLowerCase()}.${(el.className || '').toString().trim().split(/\s+/)[0] || '?'}「${(el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 20)}」`
     const describe = (el) => el ? `${el.tagName.toLowerCase()}${el.dataset?.testid ? `[${el.dataset.testid}]` : ''}.${(el.className || '').toString().trim().split(/\s+/)[0] || '?'}` : 'null'
     const failures = []
+    const reached = [], deferred = []
+    // Row actions may share a label. Keep their identity across samples in this document.
+    const ids = window.__safetyNodeIds ??= new WeakMap()
+    const idOf = el => {
+      if (!ids.has(el)) ids.set(el, window.__safetySequence = (window.__safetySequence ?? 0) + 1)
+      return ids.get(el)
+    }
     let checked = 0, mainChecked = 0
     for (const node of document.querySelectorAll(input.interactive)) {
       const el = node.matches('input[type=checkbox],input[type=radio]') ? node.closest('label') || node : node
@@ -460,8 +467,6 @@ export async function measureViewportSafety(page, { insets, chrome = [] }) {
       if (!pinnedX && (r.left < -tol || r.right > vw + tol)) continue
       if (outsideScrollport(el, r)) continue
       if (owner && (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw)) continue
-      checked += 1
-      if (el.closest('main')) mainChecked += 1
       if (r.top < safe.top - tol || r.bottom > vh - safe.bottom + tol || r.left < safe.left - tol || r.right > vw - safe.right + tol) {
         failures.push(`${name(el)} 落入安全区（rect=${[r.left, r.top, r.width, r.height].map(Math.round).join(',')} safe=${JSON.stringify(safe)}）`)
         continue
@@ -474,19 +479,32 @@ export async function measureViewportSafety(page, { insets, chrome = [] }) {
       const samples = fragments.length > 1
         ? fragments.map(f => [f.left + f.width / 2, f.top + f.height / 2])
         : [[0.5, 0.5], [0.2, 0.25], [0.8, 0.25], [0.2, 0.75], [0.8, 0.75]].map(([fx, fy]) => [r.left + r.width * fx, r.top + r.height * fy])
-      let blocker = null
-      let blockerEl = null
+      let clear = 0
+      let sticky = 0
+      const table = el.closest('table')
       for (const [x, y] of samples) {
         const hit = document.elementFromPoint(x, y)
-        if (!hit || !(hit === el || el.contains(hit) || hit.contains(el))) { blocker = describe(hit); blockerEl = hit; break }
+        if (hit === el || el.contains(hit)) { clear++; continue }
+        const header = hit?.closest('th')
+        const stickyHeader = header && [header, header.parentElement, header.closest('thead')]
+          .some(node => node && getComputedStyle(node).position === 'sticky')
+        if (table && header?.closest('table') === table && header.closest('thead') && stickyHeader) {
+          sticky++
+          continue
+        }
+        const port = el.closest('[data-scroll-id]')?.dataset.scrollId ?? (document.documentElement.classList.contains('desktop-shell') ? 'main' : 'document')
+        failures.push(name(el) + ' covered by ' + describe(hit) + ' at ' + [x, y].map(Math.round)
+          + ' viewport=' + vw + 'x' + vh + ' scrollport=' + port)
       }
-      if (blocker) {
-        // 滚动时表格行会从 sticky 表头下面经过，这是表格的正常状态，不算遮挡。
-        const header = blockerEl.closest?.('th')
-        if (header && getComputedStyle(header).position === 'sticky') continue
-        failures.push(`${name(el)} 被 ${blocker} 盖住`)
+      if (clear + sticky !== samples.length) continue
+      if (!clear) {
+        deferred.push({ id: idOf(el), name: name(el) })
+        continue
       }
+      reached.push(idOf(el))
+      checked++
+      if (el.closest('main')) mainChecked++
     }
-    return { checked, mainChecked, failures: [...new Set(failures)], scrollWidth: document.documentElement.scrollWidth, viewport: vw }
+    return { checked, mainChecked, reached, deferred, failures: [...new Set(failures)], scrollWidth: document.documentElement.scrollWidth, viewport: vw }
   })
 }

@@ -1,7 +1,5 @@
-/**
- * 桌面端固定外壳下，整页（window）不再滚动，滚动容器是 `#app > .app-main`。
- * 依赖 window.scrollY / window.scrollTo 的代码改用这里的工具；
- * 非桌面外壳（手机、窄屏、矮窗口）时 getScrollRoot() 返回 null，调用方继续用 window。
+/** 桌面壳的默认页面滚动区。固定列表由自身的数据区负责滚动；
+ * 手机、窄屏或矮窗口下返回 null，由浏览器文档承载页面滚动。
  */
 export const DESKTOP_SHELL_CLASS = 'desktop-shell'
 

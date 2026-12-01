@@ -48,7 +48,9 @@
 .tournament-board-grouped .tournament-table thead th.clan { z-index: var(--table-z-corner); }
 .tournament-board-grouped .tournament-table .tournament-round-heading { height: calc(var(--line-height-caption) + var(--space-4) + var(--border-width)); border-inline-end-color: var(--color-border-strong); }
 .tournament-round-heading::after { position: absolute; inset-inline: var(--space-2); bottom: var(--space-1); height: calc(var(--border-width) * 2); background: var(--color-accent); content: ''; }
-.tournament-board-grouped .tournament-day-headings th { top: calc(var(--line-height-caption) + var(--space-4) + var(--border-width)); }
+/* 表头整体吸顶，两级标题的偏移由真实表格行高决定。 */
+.tournament-board-grouped thead { position: sticky; inset-block-start: 0; z-index: var(--table-z-head); }
+.tournament-board-grouped .tournament-table thead th:not(.clan) { position: relative; }
 .tournament-board-grouped .tournament-table tbody th, .tournament-board-grouped .tournament-table tbody td { background: var(--color-surface-1); }
 .tournament-board-grouped .tournament-table tbody tr:nth-child(even) > * { background: var(--color-surface-2); }
 .tournament-board-grouped .tournament-table td.total { color: var(--color-accent-text); font-weight: 700; }
@@ -201,10 +203,18 @@
   .tournament-sticky-bar .app-button { flex: 1 1 auto; }
 }
 
-/* 桌面端固定外壳：积分榜表格在固定区块内滚动，取消整页滚动。
-   .tournament-stack 的 display:grid 与本文件同为懒加载样式，会覆盖全局 .page-fill 的 flex，
-   这里用更高优先级把根节点固定为 flex 列，否则下面的 flex 尺寸规则不生效。 */
-.tournament-page.page-fill { display: flex; flex-direction: column; min-height: 0; padding-bottom: var(--space-4); }
-.tournament-page.page-fill > .tournament-board { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
-.tournament-page.page-fill > .tournament-board > * { flex: none; }
-.tournament-page.page-fill > .tournament-board > .tournament-table-wrap { flex: 0 1 auto; min-height: 0; max-block-size: none; }
+/* 页面样式懒加载；固定列表明确采用纵向 flex。 */
+.tournament-page.page-fill { display: flex; flex-direction: column; min-height: 0; }
+.tournament-page:not([data-scroll-mode='document'])[data-scroll-mode] {
+  gap: var(--space-2);
+  padding-block: var(--space-2) var(--space-3);
+}
+.tournament-page.page-fill > .tournament-board {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.tournament-page.page-fill .tournament-board-heading { flex: none; }
+.tournament-page:not([data-scroll-mode='document'])[data-scroll-mode] .tournament-table-wrap { max-block-size: none; }

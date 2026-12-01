@@ -219,8 +219,8 @@
   .admin-list-pagination { justify-content: center; }
 }
 
-/* 桌面端固定外壳（.page-fill 由 useDesktopFill 加上，通用规则见 styles/app-shell.css） */
-.admin-page.page-fill { padding-bottom: var(--space-4); }
+/* 数据区降级为主区滚动时保留相同的固定区预算。 */
+.admin-page[data-scroll-mode]:not([data-scroll-mode='document']) { padding-bottom: var(--space-4); }
 .admin-page.page-fill .admin-list-table th { position: sticky; top: 0; }
 /* site feedback replies */
 .feedback-unread-chip {

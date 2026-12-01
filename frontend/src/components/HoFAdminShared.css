@@ -163,6 +163,17 @@
 
 .page-size { display: inline-flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); color: var(--color-text-secondary); }
 
+.desktop-shell .hof-records-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+}
+.desktop-shell .hof-records-pagination .pagination { padding-block: 0; }
+.desktop-shell .hof-records-pagination .page-size { margin-block-start: 0; }
+
 .error {
   display: inline-block;
   padding: var(--space-2) var(--space-3);
@@ -196,21 +207,8 @@
   --review-top: calc(var(--hof-tabs-top) + var(--hof-tabs-height) + var(--space-2));
   position: sticky;
   top: var(--review-top);
-  max-block-size: calc(100dvh - var(--review-top) - var(--space-4));
-}
-/* 桌面固定外壳下 .app-main 的高度还要减去页脚，否则 sticky 审核面板的底部
-   （决定按钮/驳回表单）会落到页脚下面被裁掉。 */
-html.desktop-shell .hof-review-layout > :deep(.hof-review-pane) {
-  max-block-size: calc(100dvh - var(--review-top) - var(--space-4) - 5rem);
+  max-block-size: calc(var(--scrollport-height, 100dvh) - var(--review-top) - var(--space-4));
 }
 .hof-review-empty { display: grid; place-items: center; min-block-size: calc(var(--form-field-min) * 1.5); margin: 0; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-lg); color: var(--color-text-tertiary); }
 @media (width < 1200px) { .hof-review-layout { grid-template-columns: minmax(0, 1fr); } .hof-review-empty { display: none; } }
 @media (width < 768px) { .hof-admin-filters { grid-template-columns: minmax(0, 1fr); } }
-
-/* 桌面端固定外壳（records / audit 标签页）：表格在固定区块内滚动。
-   紧凑主视觉已经占掉大半高度，区块本身必须保留纵向滚动兜底，否则筛选栏之后的行、
-   下载/删除按钮和分页器会落到 #app 的 overflow:hidden 之外被页脚盖住。 */
-.app-main > .hof-admin.page-fill { padding-bottom: var(--space-4); }
-.hof-admin.page-fill > .hof-admin-section { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.hof-admin.page-fill > .hof-admin-section > * { flex: none; }
-.hof-admin.page-fill > .hof-admin-section > .tablewrap { flex: 0 1 auto; min-height: 12rem; overscroll-behavior: contain; }

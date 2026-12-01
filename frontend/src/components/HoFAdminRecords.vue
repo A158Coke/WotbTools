@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, toRefs, watch } from 'vue'
+import { usePageScrollScope } from '../composables/usePageScrollScope.js'
 import { useI18n } from 'vue-i18n'
 import type { components } from '../api/generated/http-contract.js'
 import { Check, Download, Trash2 } from 'lucide-vue-next'
@@ -42,6 +43,17 @@ const { draft, applied, without } = createFilterState({
 })
 const { nickname: fNickname, accountId: fAccountId, uploadedBy: fUploadedBy, battleType: fBattleType,
   tankId: fTankId, replayAvailable: fReplayAvailable, sort: fSort, nation: fNation, vehicleType: fTankType, tier: fTankTier } = toRefs(draft)
+const pageScroll = usePageScrollScope<typeof applied.value & { page: number; size: number }>('hof-admin:records', {
+  protected: true,
+  accept: q => Number.isSafeInteger(q.page) && q.page >= 1 && q.size === props.size
+    && (q.tankId === null || Number.isSafeInteger(q.tankId))
+    && Object.keys(draft).every(key => key === 'tankId' || typeof q[key as keyof typeof draft] === 'string'),
+})
+if (pageScroll.initial) {
+  const { page: restoredPage, size: _size, ...filters } = pageScroll.initial
+  page.value = restoredPage
+  Object.assign(draft, filters)
+}
 let gen = 0
 
 const vehicleNations = computed(() => uniqueValues(vehicleOptions.value.map(v => v.nation)))
@@ -102,10 +114,13 @@ async function loadRecords(filters = { ...draft }) {
       tankId: filters.tankId == null ? '' : String(filters.tankId),
       replayAvailable: filters.replayAvailable === '' ? '' : filters.replayAvailable === 'true',
     }
+    const scrollRequest = pageScroll.request({ ...filters, page: params.page, size: params.size })
     const res = await api.hofAdminList(params)
+    if (!scrollRequest.current()) return
     if (g !== gen) return
     applied.value = filters
     rows.value = res.items || []
+    scrollRequest.commit()
     totalPages.value = res.totalPages || 0
     totalItems.value = res.totalItems || 0
     selection.prune()
@@ -249,16 +264,16 @@ defineExpose({ reload: loadRecords })
       </template>
     </AdminFilterBar>
 
-    <p v-if="error" class="error">{{ error }}</p>
     <div v-if="selection.count()" class="hof-bulk-bar">
       <span class="hof-bulk-count">{{ $t('hofAdmin.selectedCount', { count: selection.count() }) }}</span>
       <button class="btn-sm danger" @click="bulkOpen = true">{{ $t('hofAdmin.bulkDelete') }}</button>
       <button class="btn-sm" @click="selection.clear()">{{ $t('hofAdmin.clearSelection') }}</button>
     </div>
-    <p v-if="loading" class="muted">{{ $t('hofAdmin.loading') }}</p>
-    <p v-else-if="!rows.length" class="muted">{{ $t('hofAdmin.empty') }}</p>
-    <div v-else class="tablewrap">
-      <table class="hof-admin-table">
+    <div class="tablewrap" data-scroll-id="hof-admin:records">
+      <p v-if="error" class="error">{{ error }}</p>
+      <p v-if="loading" class="muted">{{ $t('hofAdmin.loading') }}</p>
+      <p v-else-if="!rows.length" class="muted">{{ $t('hofAdmin.empty') }}</p>
+      <table v-else class="hof-admin-table">
         <thead>
           <tr>
             <th class="hof-check">
@@ -287,7 +302,7 @@ defineExpose({ reload: loadRecords })
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in rows" :key="r.id">
+          <tr v-for="r in rows" :key="r.id" :data-scroll-anchor="r.id">
             <td class="hof-check">
               <input
                 type="checkbox"
@@ -325,13 +340,16 @@ defineExpose({ reload: loadRecords })
         </tbody>
       </table>
     </div>
-    <div v-if="totalPages > 1" class="pagination">
-      <button :disabled="page <= 1" @click="goPage(page - 1)">{{ $t('hofAdmin.prev') }}</button>
-      <span>{{ $t('hofAdmin.pageInfo', { page, total: totalPages, items: totalItems }) }}</span>
-      <button :disabled="page >= totalPages" @click="goPage(page + 1)">{{ $t('hofAdmin.next') }}</button>
-    </div>
-    <div class="page-size"><span>{{ $t('hofAdmin.size') }}</span>
-      <SegmentedControl :model-value="String(size)" :ariaLabel="$t('hofAdmin.size')" :options="PAGE_SIZES" @update:model-value="onSizeChange" />
+
+    <div class="hof-records-pagination">
+      <div v-if="totalPages > 1" class="pagination">
+        <button :disabled="page <= 1" @click="goPage(page - 1)">{{ $t('hofAdmin.prev') }}</button>
+        <span>{{ $t('hofAdmin.pageInfo', { page, total: totalPages, items: totalItems }) }}</span>
+        <button :disabled="page >= totalPages" @click="goPage(page + 1)">{{ $t('hofAdmin.next') }}</button>
+      </div>
+      <div class="page-size"><span>{{ $t('hofAdmin.size') }}</span>
+        <SegmentedControl :model-value="String(size)" :ariaLabel="$t('hofAdmin.size')" :options="PAGE_SIZES" @update:model-value="onSizeChange" />
+      </div>
     </div>
 
     <HoFAdminBulkDeleteDialog v-model:open="bulkOpen" domain="records" :ids="selection.selected.value" @settled="onBulkSettled" />

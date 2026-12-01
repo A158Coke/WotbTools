@@ -1,17 +1,4 @@
-/**
- * 恢复滚动容器的位置。
- *
- * 桌面固定外壳下 `.app-main` 是唯一的滚动容器，但目标页面可能还在加载（例如 Profile
- * 先渲染加载态，数据到了才长高）。这时滚动区还不够高，scrollTo 会被浏览器夹到当前
- * 上限，内容长出来以后也不会自己回到记录的位置。这里在**毫秒预算**内重试，直到能到达
- * 目标位置；到达目标、用户自己滚动或发生新导航时立即停止。
- *
- * 预算按时间而不是帧数计：120 Hz 屏幕上 120 帧只有 1 秒，40 Hz 上却有 3 秒，
- * 同一段 1.2 秒的加载会因此时灵时不灵。帧数只作为兜底上限，避免 now() 不前进时死循环。
- */
-const DEFAULT_MAX_MS = 5000
-const DEFAULT_MAX_FRAMES = 600
-
+/** 一次可取消的恢复。目标可在懒加载、请求提交或布局完成后才出现。 */
 export interface RestoreScrollDeps {
   requestFrame?: (callback: () => void) => number
   cancelFrame?: (handle: number) => void
@@ -20,66 +7,61 @@ export interface RestoreScrollDeps {
   maxFrames?: number
 }
 
-export interface RestoreScrollHandle {
-  cancel: () => void
-}
+type Position = { top: number; left?: number }
+export type RestoreTarget = Position & { root: HTMLElement; complete?: boolean }
 
-function defaultRequestFrame(callback: () => void): number {
-  if (typeof requestAnimationFrame !== 'function') return 0
-  return requestAnimationFrame(callback)
-}
-
-function defaultCancelFrame(handle: number): void {
-  if (handle && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(handle)
-}
-
-export function restoreScroll(
-  root: HTMLElement,
-  top: number,
-  deps: RestoreScrollDeps = {},
-): RestoreScrollHandle {
-  const requestFrame = deps.requestFrame ?? defaultRequestFrame
-  const cancelFrame = deps.cancelFrame ?? defaultCancelFrame
-  const maxFrames = deps.maxFrames ?? DEFAULT_MAX_FRAMES
-  const maxMs = deps.maxMs ?? DEFAULT_MAX_MS
-  const now = deps.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()))
-  const startedAt = now()
-  const target = Number.isFinite(top) ? Math.max(0, top) : 0
-  let frame = 0
-  let stopped = false
-  let remaining = maxFrames
-  let lastMax = -1
-  const stop = (): void => {
+export function restoreScroll(resolve: () => RestoreTarget | null, deps: RestoreScrollDeps = {}, finished?: (applied: boolean) => void) {
+  const now = deps.now ?? (() => performance.now())
+  const frame = deps.requestFrame ?? (cb => globalThis.requestAnimationFrame?.(cb))
+  const clear = deps.cancelFrame ?? (id => globalThis.cancelAnimationFrame?.(id))
+  const start = now()
+  let lastTime = start, stagnantFrames = 0, handle = 0, stopped = false
+  let lastRoot: HTMLElement | null = null
+  let appliedTop = 0, appliedLeft = 0
+  function onScroll(event: Event) {
+    if (!lastRoot || (event.target !== lastRoot && !(event.target === document && lastRoot === document.scrollingElement))) return
+    if (Math.abs(lastRoot.scrollTop - appliedTop) > 1 || Math.abs(lastRoot.scrollLeft - appliedLeft) > 1) stop()
+  }
+  const events = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'click']
+  const stop = (applied = false) => {
     if (stopped) return
     stopped = true
-    if (frame) cancelFrame(frame)
-    frame = 0
-    root.removeEventListener('wheel', stop)
-    root.removeEventListener('touchstart', stop)
-    root.removeEventListener('keydown', stop)
+    if (handle) clear(handle)
+    handle = 0
+    document.removeEventListener('scroll', onScroll, true)
+    for (const name of events) document.removeEventListener(name, onIntent, true)
+    finished?.(applied)
   }
-  const apply = (): void => { root.scrollTo({ top: target }) }
-  apply()
-  if (target <= 0 || maxFrames <= 0 || maxMs <= 0) return { cancel: stop }
-  root.addEventListener('wheel', stop, { passive: true })
-  root.addEventListener('touchstart', stop, { passive: true })
-  root.addEventListener('keydown', stop)
-  const step = (): void => {
-    frame = 0
-    if (stopped) return
-    if (!root.isConnected || root.scrollTop >= target - 1) return stop()
-    const max = root.scrollHeight - root.clientHeight
-    if (max !== lastMax) {
-      lastMax = max
-      apply()
-      if (root.scrollTop >= target - 1) return stop()
+  function onIntent(event: Event) {
+    if (event.type === 'keydown') {
+      if (![' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes((event as KeyboardEvent).key)) return
+      if ((event.target as Element)?.closest?.('input, textarea, select, [contenteditable=true]')) return
     }
-    if (now() - startedAt >= maxMs) return stop()
-    if (--remaining <= 0) return stop()
-    frame = requestFrame(step)
-    if (!frame) stop()
+    stop()
   }
-  frame = requestFrame(step)
-  if (!frame) stop()
-  return { cancel: stop }
+  function step() {
+    if (stopped) return
+    handle = 0
+    const time = now()
+    if (time - start > (deps.maxMs ?? 5000)) return stop()
+    stagnantFrames = lastTime === time ? stagnantFrames + 1 : 0
+    lastTime = time
+    const target = resolve()
+    if (target) {
+      const { root, complete, top, left = 0 } = target
+      if (!root.isConnected) return stop()
+      root.scrollTo(left || root.scrollLeft ? { top, left } : { top })
+      lastRoot = root
+      appliedTop = root.scrollTop
+      appliedLeft = root.scrollLeft
+      if (complete || (Math.abs(root.scrollTop - top) <= 1 && Math.abs(root.scrollLeft - left) <= 1)) return stop(true)
+    }
+    if (stagnantFrames >= (deps.maxFrames ?? 600)) return stop()
+    handle = frame(step)
+    if (!handle) stop()
+  }
+  document.addEventListener('scroll', onScroll, true)
+  for (const name of events) document.addEventListener(name, onIntent, { capture: true, passive: true })
+  step()
+  return { cancel: stop, get pending() { return !stopped } }
 }

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
+import { layoutMatrix, lastHofActions, historyAndBreakpoint } from './browser-list-scroll.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
@@ -43,16 +46,21 @@ const sizes = [
 const renderingSizes = [sizes.find(size => size.width === 390), sizes.at(-1)]
 const renderingCases = renderingSizes.flatMap(size => seasons.map(profile => ({ ...size, profile, key: 'render-' + size.width + '-' + profile })))
 const only = process.argv.slice(2)
-const scenarioNames = ['probe-scrollport', 'backdrop-desktop', 'backdrop-mobile', ...actors.map(a => 'role-' + a.name), ...sizes.map(s => 'layout-' + s.id), ...seasons.map(p => 'theme-' + p), ...renderingCases.map(c => c.key)]
+const scenarioNames = ['probe-scrollport', 'list-matrix', 'list-end', 'list-history', 'list-public', 'backdrop-desktop', 'backdrop-mobile', ...actors.map(a => 'role-' + a.name), ...sizes.map(s => 'layout-' + s.id), ...seasons.map(p => 'theme-' + p), ...renderingCases.map(c => c.key)]
 for (const prefix of only) assert.ok(scenarioNames.some(name => name.startsWith(prefix)), 'Unknown scenario prefix: ' + prefix)
 const output = fileURLToPath(new URL('../../tmp/admin-contract/', import.meta.url))
+const git = args => execFileSync('git', args, { cwd: fileURLToPath(new URL('../..', import.meta.url)), encoding: 'utf8' }).trim()
+const revision = { head: git(['rev-parse', 'HEAD']), dirty: Boolean(git(['status', '--porcelain', '--', 'frontend'])) }
+const directory = createAdminDirectory(90)
+const hofFixture = createHofAdminFixture()
+let delayDirectory = false
 const domains = [
   [/^\/api\/admin\/battle-data\//, createBattleDataFixture().middleware],
-  [/^\/api\/admin\/hof(?:\/|$)/, createHofAdminFixture().middleware],
+  [/^\/api\/admin\/hof(?:\/|$)/, hofFixture.middleware],
   [/^\/api\/(?:admin\/)?tournaments(?:\/|$)/, createTournamentFixture().middleware],
-  [/^\/api\/admin\/(?:users|ai-review-feedback|site-feedback)(?:\/|$)/, createAdminDirectory().middleware],
+  [/^\/api\/admin\/(?:users|ai-review-feedback|site-feedback)(?:\/|$)/, directory.middleware],
 ]
-const { server, origin } = await startFixtureServer({ middleware(req, res, next) {
+const { server, origin } = await startFixtureServer({ async middleware(req, res, next) {
   const url = new URL(req.url, 'http://fixture')
   const path = url.pathname
   if (!path.startsWith('/api/')) return next()
@@ -62,6 +70,10 @@ const { server, origin } = await startFixtureServer({ middleware(req, res, next)
     return json({ type: url.searchParams.get('type'), categories: [], levels: [], imageUploadsAvailable: false })
   }
   if (path === '/api/recommendations') return json([])
+  if (path === '/api/admin/users' && delayDirectory) {
+    delayDirectory = false
+    await delay(1300)
+  }
   const handler = domains.find(([match]) => match.test(path))?.[1]
   if (handler) return handler(req, res, next)
   if (path.startsWith('/api/admin/')) return json({ error: 'Unmatched admin fixture' }, 404)
@@ -87,10 +99,18 @@ async function scenario(key, size, run) {
       source: 'localStorage.setItem("wotb-lang","en");localStorage.setItem("wotb-ui-profile",' + JSON.stringify(profile) + ')',
     }, sessionId)
     await run(page, rows)
-  } catch (error) { rows.push({ errors: [error.message] }) }
+  } catch (error) {
+    const state = await page.probe(() => ({
+      route: location.search, mode: document.querySelector('main [data-scroll-mode]')?.dataset.scrollMode,
+      scope: [...document.querySelectorAll('main [data-scroll-id]')].filter(el => el.getClientRects().length)
+        .map(el => ({ id: el.dataset.scrollId, overflow: getComputedStyle(el).overflowY,
+          range: [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight], position: [el.scrollLeft, el.scrollTop] })),
+    })).catch(() => null)
+    rows.push({ errors: [error.stack ?? error.message], state, consoleErrors: page.consoleErrors })
+  }
   finally { await chrome.client.send('Target.closeTarget', { targetId }) }
   const failures = rows.flatMap(row => (row.errors ?? []).map(message => (row.view ?? key) + ': ' + message))
-  await writeFile(resolve(output, key + '.json'), JSON.stringify({ key, size, rows }, null, 2))
+  await writeFile(resolve(output, key + '.json'), JSON.stringify({ key, revision, size, locale: 'en', pointer: size.touch ? 'coarse' : 'fine', rows }, null, 2))
   if (failures.length) errors.push(key)
   console.log(key, 'rows', rows.length, 'failures', failures.length, failures.slice(0, 3))
 }
@@ -291,22 +311,10 @@ async function rendering(size, page, rows) {
 async function layout(size, page, rows) {
   const insets = { top: 0, right: 0, bottom: 0, left: 0, ...size.insets }
   await chrome.client.send('Emulation.setSafeAreaInsetsOverride', { insets }, page.sessionId)
-  // 桌面固定外壳下 window 不滚动：普通页面滚 #app > .app-main；HoF 后台这种 .page-fill
-  // 页面把纵向滚动交给内部固定区块（.hof-admin-section），扫描必须跟着实际容器走。
-  const scrollPort = `(() => {
-    const shell = document.documentElement.classList.contains('desktop-shell')
-    const main = document.querySelector('#app > .app-main')
-    if (!shell || !main) return document.scrollingElement
-    if (main.scrollHeight > main.clientHeight + 1) return main
-    // 只有 .page-fill 页面会把纵向滚动交给内部固定区块；普通页面的表格滚动条不算页面滚动。
-    const fill = main.querySelector('.page-fill')
-    if (!fill) return main
-    return [...fill.querySelectorAll('*')].find(el => {
-      const style = getComputedStyle(el)
-      return (style.overflowY === 'auto' || style.overflowY === 'scroll')
-        && el.clientHeight > 100 && el.scrollHeight > el.clientHeight + 1
-    }) || main
-  })()`
+  const scopeByView = {
+    'admin-users': 'admin-users:list', 'admin-site-feedback': 'admin-site-feedback:list',
+    'admin-ai-review-feedback': 'admin-ai-feedback:list', 'hof-admin': 'hof-admin:records',
+  }
   for (const view of Object.keys(views)) {
     const actor = actors.find(a => a.allowed.includes(view))
     const problems = new Set()
@@ -316,10 +324,19 @@ async function layout(size, page, rows) {
       await waitElement(page, views[view])
       await page.waitForValue('document.querySelector(' + JSON.stringify(views[view]) + ')?.getBoundingClientRect().width', n => n > 0)
       if (view.startsWith('tournament-')) await selectTournament(page, view, size.touch)
-      // 固定外壳下 window 不滚动，滚动容器可能是 .app-main，也可能是内部固定区块。
-      await page.evaluate(`(() => {
-        (${scrollPort}).scrollTo(0, 0)
-      })()`)
+      const desktop = size.width >= 768 && size.height >= 700
+      const expectedScope = scopeByView[view]
+      const mode = await page.evaluate("document.querySelector('#main [data-scroll-mode]')?.dataset.scrollMode")
+      if (desktop && expectedScope && mode !== 'pane') problems.add('expected pane for ' + expectedScope + ', got ' + mode)
+      const selector = desktop && expectedScope && mode === 'pane'
+        ? '[data-scroll-id="' + expectedScope + '"]' : '#app > .app-main'
+      const scrollPort = desktop ? 'document.querySelector(' + JSON.stringify(selector) + ')' : 'document.scrollingElement'
+      if (desktop) {
+        const overflow = await page.evaluate('getComputedStyle(' + scrollPort + ').overflowY')
+        if (!['auto', 'scroll'].includes(overflow)) problems.add('owner cannot be scrolled by the user: ' + selector + ' ' + overflow)
+      }
+      await page.evaluate('(' + scrollPort + ').scrollTo(0, 0)')
+      const reached = new Set(), deferred = new Map()
       await page.animationsSettled()
       const state = await page.probe(() => {
         const marker = document.createElement('div')
@@ -347,16 +364,19 @@ async function layout(size, page, rows) {
         await page.animationsSettled()
         const probe = await measureViewportSafety(page, { insets, chrome: ['[data-testid=app-top-bar]'] })
         for (const error of probe.failures) problems.add(error)
+        for (const id of probe.reached) reached.add(id)
+        for (const item of probe.deferred) deferred.set(item.id, item.name)
         checked += probe.checked
         mainChecked += probe.mainChecked
         done = await page.evaluate(`(() => {
           const root = ${scrollPort}
           const old = root.scrollTop
-          root.scrollBy(0, Math.round(innerHeight * 0.6))
+          root.scrollBy(0, Math.max(1, Math.round(root.clientHeight * 0.5)))
           return old === root.scrollTop
         })()`)
         if (!done && steps === 119) problems.add('scan did not reach the end')
       }
+      for (const [id, label] of deferred) if (!reached.has(id)) problems.add(label + ' remained completely covered by a sticky heading')
       if (!mainChecked) problems.add('no controls sampled inside main')
       rows.push({ view, actor: actor.name, ...state, steps, checked, mainChecked, errors: [...problems] })
     } catch (error) { rows.push({ view, actor: actor.name, errors: [error.message] }) }
@@ -376,9 +396,68 @@ try {
     assert.deepEqual(probe.failures, [])
     await page.evaluate('document.querySelector("#cover").style.cssText="position:fixed;inset:0;background:white;z-index:1"')
     probe = await check()
-    assert.equal(probe.checked, 1)
+    assert.equal(probe.checked, 0, 'occluded controls cannot count as reachable')
     assert.ok(probe.failures.some(message => message.includes('nested-button')), 'real overlay remains a failure')
+    await page.callWith(html => { document.body.innerHTML = html },
+      '<style>*{box-sizing:border-box}body{margin:0}table{border-spacing:0}td,th{padding:0}th{height:44px;background:white;position:sticky;top:0;z-index:2}button{width:120px;height:60px}</style>'
+      + '<div id="port" style="height:120px;overflow:auto"><table><thead><tr><th>Header</th></tr></thead><tbody><tr><td><button>Action</button></td></tr><tr><td style="height:230px"></td></tr></tbody></table></div>')
+    await page.evaluate('document.querySelector("#port").scrollTop = 40')
+    probe = await check()
+    assert.equal(probe.checked, 1, 'partially occluded by its own sticky heading')
+    assert.deepEqual(probe.failures, [])
+    await page.probe(() => {
+      const rect = document.querySelector('button').getBoundingClientRect()
+      const cover = document.createElement('div')
+      cover.id = 'late-blocker'
+      Object.assign(cover.style, { position: 'fixed', left: '0', width: '150px', height: '5px',
+        top: (rect.top + rect.height * 0.75 - 2) + 'px', zIndex: '10', background: 'red' })
+      document.body.append(cover)
+    })
+    probe = await check()
+    assert.ok(probe.failures.some(message => message.includes('covered by div')), 'later overlay after first legal sticky point must fail')
+    await page.evaluate("document.querySelector('#late-blocker').remove();document.querySelector('th').style.height = '90px';document.querySelector('#port').scrollTop = 86")
+    probe = await check()
+    assert.equal(probe.checked, 0)
+    assert.equal(probe.deferred.length, 1, 'all points behind a header must be retested')
+    await page.evaluate("document.querySelector('#port').scrollTop = 0; document.querySelector('th').style.height = '44px'")
+    assert.ok((await check()).reached.includes(probe.deferred[0].id))
+    await page.probe(() => {
+      const foreign = document.createElement('table')
+      foreign.style.cssText = 'position:fixed;top:44px;left:0;z-index:9;width:160px'
+      foreign.innerHTML = '<thead><tr><th>Other table</th></tr></thead>'
+      document.body.append(foreign)
+    })
+    assert.ok((await check()).failures.some(message => message.includes('covered by th')), 'another sticky table is an obstruction')
+    await page.evaluate('document.elementFromPoint = () => null')
+    assert.ok((await check()).failures.some(message => /null at .*viewport=.*scrollport=/.test(message)), 'null hit has diagnostic context')
     rows.push({ errors: [] })
+  })
+  const criticalSize = { width: 768, height: 700, profile: 'winter', touch: false }
+  const admin = actors.find(actor => actor.name === 'site')
+  await scenario('list-matrix', criticalSize, async (page, rows) => {
+    await visit(page, 'admin-users', admin)
+    await waitElement(page, views['admin-users'])
+    await layoutMatrix(page, rows, async (p, name) => {
+      const shot = await p.client.send('Page.captureScreenshot', { format: 'webp', quality: 82 }, p.sessionId)
+      await writeFile(resolve(output, 'list-matrix-' + name + '-' + criticalSize.profile + '.webp'), Buffer.from(shot.data, 'base64'))
+    })
+  })
+  await scenario('list-public', criticalSize, async (page, rows) => {
+    const { publicListScroll } = await import('./browser-public-list-scroll.mjs')
+    await publicListScroll(page, origin, rows)
+  })
+  await scenario('list-end', criticalSize, async (page, rows) => {
+    hofFixture.reset(30, 30)
+    try {
+      await visit(page, 'hof-admin', admin)
+      await lastHofActions(page, rows, hofFixture)
+    } finally { hofFixture.reset() }
+  })
+  await scenario('list-history', { ...criticalSize, width: 900, height: 740 }, async (page, rows) => {
+    await visit(page, 'admin-users', admin)
+    await waitElement(page, views['admin-users'])
+    try { await historyAndBreakpoint(page, rows, directory, () => { delayDirectory = true }) }
+    finally { delayDirectory = false }
   })
   for (const size of [{ ...sizes.at(-1), profile: 'summer' }, { ...renderingSizes[0], profile: 'spring' }]) {
     await scenario(size.touch ? 'backdrop-mobile' : 'backdrop-desktop', size, (page, rows) => backdrop(size, page, rows))

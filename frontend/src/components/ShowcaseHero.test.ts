@@ -62,6 +62,21 @@ describe('ShowcaseHero', () => {
     expect(style).toContain('hero-replay.webp')
   })
 
+  it('工作页可以只调整高度，保留分区图片、标题和外置操作', async () => {
+    const wrapper = mount(ShowcaseHero, {
+      props: { title: 'Rankings', section: 'hof', compact: true },
+      slots: { actions: '<button>Submit</button>' },
+    })
+    const hero = wrapper.get('[data-testid="showcase-hero"]')
+    const art = wrapper.get('.showcase-hero-art').attributes('style')
+    expect(hero.attributes('data-height-mode')).toBe('showcase')
+    await wrapper.setProps({ heightMode: 'content' })
+    expect(hero.attributes('data-height-mode')).toBe('content')
+    expect(wrapper.get('.showcase-hero-art').attributes('style')).toBe(art)
+    expect(hero.get('h1').text()).toBe('Rankings')
+    expect(wrapper.get('.showcase-hero-toolbar button').text()).toBe('Submit')
+  })
+
   it('compact 的横幅只保留 kicker / 标题，操作移到横幅外的工具条', () => {
     const wrapper = mount(ShowcaseHero, {
       props: { kicker: '回放', title: '回放工作台', description: '导入录像', compact: true },

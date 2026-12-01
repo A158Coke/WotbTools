@@ -19,27 +19,40 @@ export function usePaneFillHeight(targetRef) {
     if (!el) return
     const viewportH = window.visualViewport?.height || window.innerHeight
     if (typeof document !== 'undefined' && document.fullscreenElement === el) {
-      height.value = `${Math.max(240, Math.floor(viewportH))}px`
+      height.value = `${Math.floor(viewportH)}px`
       return
     }
-    const top = el.getBoundingClientRect().top
+    const main = getScrollRoot()
+    // 使用内容中的布局位置。页面滚到中段时重新测量，也仍以同一位置计算。
+    const top = el.getBoundingClientRect().top + (main ? main.scrollTop : window.scrollY)
     // 桌面端固定外壳：底栏固定占高，以主区域底边为界
-    const bottom = Math.min(viewportH, getScrollRoot()?.getBoundingClientRect().bottom ?? viewportH)
-    height.value = `${Math.max(240, Math.floor(bottom - top - bottomSafeAreaHeight()))}px`
+    const bottom = Math.min(viewportH, main?.getBoundingClientRect().bottom ?? viewportH)
+    height.value = `${Math.max(240, Math.floor(bottom - top - (main ? 0 : bottomSafeAreaHeight())))}px`
   }
 
   let observer = null
+  let frame = 0
+  function scheduleMeasure() {
+    if (frame) return
+    frame = requestAnimationFrame(() => {
+      frame = 0
+      measure()
+    })
+  }
   onMounted(() => {
     measure()
     if (typeof ResizeObserver === 'function') {
-      observer = new ResizeObserver(measure)
-      if (targetRef.value) observer.observe(targetRef.value)
+      observer = new ResizeObserver(scheduleMeasure)
+      const main = targetRef.value?.closest('.app-main')
+      if (main) observer.observe(main)
+      if (targetRef.value?.parentElement) observer.observe(targetRef.value.parentElement)
     }
     window.addEventListener('resize', measure)
     document.addEventListener('fullscreenchange', measure)
     window.visualViewport?.addEventListener?.('resize', measure)
   })
   onBeforeUnmount(() => {
+    cancelAnimationFrame(frame)
     observer?.disconnect()
     observer = null
     window.removeEventListener('resize', measure)

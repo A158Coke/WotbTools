@@ -25,18 +25,14 @@ describe('桌面端固定外壳 CSS 契约', () => {
   })
 
   it('带 .page-fill 的页面：主区域不滚，改由内部表格区域滚动', () => {
-    const body = ruleBody('html.desktop-shell #app:has(.page-fill) > .app-main')
+    const body = ruleBody('html.desktop-shell #app > .app-main:has(> .page-fill)')
     expect(body).toMatch(/overflow:\s*hidden/)
     expect(body).toMatch(/flex-direction:\s*column/)
-    expect(css).toMatch(/\.page-fill > :is\(\.admin-list-table-wrap, \.tablewrap\)\s*\{[^}]*overflow:\s*auto/)
+    expect(css).toMatch(/\.page-fill \[data-scroll-id\]\s*\{[^}]*overflow:\s*auto/)
   })
 
-  it('.page-fill 规则不依赖媒体查询，由 useDesktopFill 控制是否加类', () => {
-    const idx = css.indexOf('.page-fill { flex: 1 1 0')
-    expect(idx).toBeGreaterThan(-1)
-    const before = css.slice(0, idx)
-    const opens = (before.match(/\{/g) || []).length
-    const closes = (before.match(/\}/g) || []).length
-    expect(opens).toBe(closes)
+  it('锁高只作用于屏幕，打印恢复文档流', () => {
+    expect(css).toMatch(/@media screen\s*\{\s*html\.desktop-shell #app\s*\{/)
+    expect(css).toMatch(/@media print\s*\{\s*#app, #app > \.app-main\s*\{[^}]*height: auto/)
   })
 })

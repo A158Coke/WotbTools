@@ -54,10 +54,16 @@ function heroProbe() {
   const imageLayer = cs.backgroundImage.startsWith('url(') ? 0 : 1
   const positions = cs.backgroundPosition.split(',').map(s => s.trim())
   const rect = section.getBoundingClientRect()
+  const content = section.querySelector('.showcase-hero-content')
+  const contentStyle = getComputedStyle(content), sectionStyle = getComputedStyle(section)
+  const textHeight = section.querySelector('.showcase-hero-text').getBoundingClientRect().height
+  const contentHeight = textHeight + parseFloat(contentStyle.paddingTop) + parseFloat(contentStyle.paddingBottom)
+    + parseFloat(sectionStyle.borderTopWidth) + parseFloat(sectionStyle.borderBottomWidth)
   return {
     section: section.dataset.section ?? null,
     compact: section.classList.contains('is-compact'),
     height: Math.round(rect.height),
+    heightMode: section.dataset.heightMode, contentHeight,
     width: rect.width,
     artWidth: art.getBoundingClientRect().width,
     gutter: rect.left - document.querySelector('main').getBoundingClientRect().left,
@@ -94,6 +100,13 @@ function assertDesktopCompact(hero, { section, position }) {
   assert.equal(hero.imagePosition, position, `desktop ${section} compact focus must be ${position}`)
   assert.equal(hero.backgroundSize, 'cover', 'desktop image sizing for ' + section)
   assert.ok(hero.titleBottom <= hero.heroBottom, `desktop ${section} title must stay inside the banner`)
+}
+
+function assertContentHeight(hero, view) {
+  assert.equal(hero.heightMode, 'content', view + ' requires a content-height Hero')
+  assert.ok(hero.height > 0 && Math.abs(hero.height - hero.contentHeight) <= 2,
+    view + ' banner height must follow its text, padding and borders: ' + JSON.stringify(hero))
+  assert.ok(hero.titleBottom <= hero.heroBottom, view + ' title clipped')
 }
 
 function assertMobileCompact(hero, { section, position }) {
@@ -158,7 +171,8 @@ try {
       try {
         await page.waitForValue("document.querySelector('.showcase-hero')?.dataset.section", value => value === section)
         const hero = await page.probe(heroProbe)
-        assert.equal(hero.height, 480, view + ' expanded height')
+        if (['admin-ai-review-feedback', 'admin-site-feedback', 'admin-users', 'hof-admin', 'tournament-points', 'hof', 'hof&tab=hundred', 'hof&tab=mark3'].includes(view)) assertContentHeight(hero, view)
+        else assert.equal(hero.height, 480, view + ' expanded height')
         assert.ok(Math.abs(hero.artWidth - hero.width) <= 2, `${view} art width ${hero.artWidth} of ${hero.width}`)
         assert.equal(hero.backgroundSize, 'cover', view)
         assert.match(hero.backgroundImage, /^url\(/, view + ' clear artwork')
@@ -241,7 +255,7 @@ try {
           await page.animationsSettled()
           const hero = await page.probe(heroProbe)
           assertDesktopCompact(hero, { section, position: '50% 45%' })
-          assert.ok(hero.height >= Math.min(280, width * 0.28), 'users section must expand on desktop at ' + width)
+          assertContentHeight(hero, 'users at ' + width)
           assert.ok(Math.abs(hero.artWidth - hero.width) <= 2, 'the background image must span the whole users section')
           const firstRow = await page.waitForValue('document.querySelector("[data-testid=admin-row-open]")?.getBoundingClientRect().top', Number.isFinite)
           assert.ok(firstRow < 900, 'first user row must remain in the initial viewport')
@@ -304,7 +318,8 @@ try {
       // league-broadcasts 仍保持完整主视觉。
       const compact = view !== 'league-broadcasts'
       assert.equal(desktop.compact, compact, `desktop hero on ${view} must ${compact ? '' : 'not '}be compact`)
-      assert.ok(desktop.height === 480, `desktop full hero on ${view} must use the shared section height at 1440: ${desktop.height}`)
+      if (compact) assertContentHeight(desktop, view)
+      else assert.equal(desktop.height, 480, view + ' shared section height')
       assert.ok(desktop.titleBottom <= desktop.heroBottom, `desktop ${view} title must stay inside the banner`)
       const text = await page.probe(fullTextProbe)
       assert.ok(text.kickerH === null || text.kickerH <= 30, `full hero kicker on ${view} must keep its natural row height (grid rows must not stretch): ${text.kickerH}`)

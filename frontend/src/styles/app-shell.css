@@ -201,18 +201,25 @@ tbody tr.t2 td { background: color-mix(in oklab, var(--color-team-enemy) 8%, var
   .lb-toolbar { flex-wrap: wrap; gap: var(--space-2); }
 }
 
-/* 桌面端“固定外壳”（AppShell 按 useDesktopFill 给 <html> 加 .desktop-shell）：
-   整页不滚动。侧栏自己滚动，底栏（备案信息）固定，.app-main 是唯一的页面滚动区。 */
-html.desktop-shell #app { height: 100dvh; min-height: 0; overflow: hidden; }
-html.desktop-shell #app > .app-main { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-/* 页面根节点带 .page-fill：主区域不滚，只有表格 / 列表区域在固定区块内滚动；分页器、筛选栏始终可见 */
-html.desktop-shell #app:has(.page-fill) > .app-main { display: flex; flex-direction: column; overflow: hidden; }
-/* 原先按 100dvh 计高的整屏页面：底栏现在占高，改为填满主区域 */
-html.desktop-shell .app-main > .armor-view { block-size: 100%; }
-html.desktop-shell .layout-full-workspace { height: 100%; }
-.page-fill { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
-.page-fill > * { flex: none; }
-.page-fill > .page-fill { flex: 1 1 0; }
-/* 行少时按内容高度，行多时收缩并在内部滚动 */
-.page-fill > :is(.admin-list-table-wrap, .tablewrap) { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.techtree.page-fill > :is(.tt-scroll, .tt-tiers) { flex: 1 1 0; block-size: auto; min-block-size: 0; }
+/* 页脚和提示条按内容占位，只有当前页面的直接根能把滚动交给数据区。 */
+@media screen {
+  html.desktop-shell #app { height: 100dvh; min-height: 0; overflow: hidden; }
+  html.desktop-shell #app > :is(.app-footer, .business-bootstrap-notice, .android-update-notice) { flex: none; }
+  html.desktop-shell #app > .app-main { --scrollport-height: var(--app-main-height); flex: 1 1 0; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; }
+  html.desktop-shell #app > .app-main:has(> .page-fill) { display: flex; flex-direction: column; overflow: hidden; }
+  html.desktop-shell .app-main > .armor-view { block-size: 100%; }
+  html.desktop-shell .layout-full-workspace { height: 100%; }
+
+  .page-fill { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .page-fill > * { flex: none; }
+  .page-fill [data-scroll-id] { flex: 1 1 0; min-block-size: 0; min-inline-size: 0; overflow: auto; overscroll-behavior: contain; }
+
+  html.desktop-shell:has(:is(.dialog, .sheet)[data-state="open"]) #app > .app-main,
+  html.desktop-shell:has(:is(.dialog, .sheet)[data-state="open"]) .page-fill [data-scroll-id] { overflow: hidden; }
+}
+
+@media print {
+  #app, #app > .app-main { display: block; height: auto; }
+  #app > .app-main .page-fill,
+  #app > .app-main [data-scroll-id] { height: auto; max-height: none; overflow: visible; }
+}

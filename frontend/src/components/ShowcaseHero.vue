@@ -8,6 +8,7 @@ const props = defineProps<{
   description?: string
   section?: SectionHeroId
   compact?: boolean
+  heightMode?: 'showcase' | 'content'
 }>()
 
 const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section) : undefined))
@@ -19,6 +20,7 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
       class="showcase-hero"
       :class="{ 'is-compact': compact }"
       :data-section="section"
+      :data-height-mode="heightMode ?? 'showcase'"
       data-testid="showcase-hero"
     >
       <div
@@ -125,8 +127,13 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
     min-block-size: clamp(240px, 20vw, 384px);
     align-content: center;
   }
-  .showcase-hero[data-section] { min-block-size: clamp(132px, min(36vw, 54svh), 480px); }
-  .showcase-hero[data-section] .showcase-hero-title { font: var(--type-display-hero); }
+  .showcase-hero[data-section][data-height-mode='showcase'] { min-block-size: clamp(132px, min(36vw, 54svh), 480px); }
+  .showcase-hero[data-section][data-height-mode='showcase'] .showcase-hero-title { font: var(--type-display-hero); }
+  .showcase-hero[data-height-mode='content'] .showcase-hero-content {
+    min-block-size: 0;
+    padding-block: var(--space-2);
+  }
+  .showcase-hero[data-height-mode='content'] .showcase-hero-text { gap: var(--space-1); }
 }
 
 @media (width < 768px) {
