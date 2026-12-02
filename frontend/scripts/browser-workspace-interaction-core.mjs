@@ -14,7 +14,7 @@ export const AUTH_BOUNDARY_STUBS = new Map([
   [resolve(frontendRoot, 'src/composables/useBusinessUserBootstrap.ts'), resolve(here, 'browser-fixtures/use-business-user-bootstrap-stub.js')],
   [resolve(frontendRoot, 'src/scene/playbackParse.worker.ts'), resolve(here, 'browser-fixtures/playback-parse-worker-stub.mjs')],
   [resolve(frontendRoot, 'src/api/agent-replay-facets.ts'), resolve(here, 'browser-fixtures/shot-handoff-stub.js')],
-  [resolve(frontendRoot, 'src/scene/tankViewer.js'), resolve(here, 'browser-fixtures/armor-handoff-stub.js')],
+  [resolve(frontendRoot, 'src/scene/tankViewer.ts'), resolve(here, 'browser-fixtures/armor-handoff-stub.js')],
 ])
 
 export const LOCAL_ANALYSIS_STUBS = new Map([
