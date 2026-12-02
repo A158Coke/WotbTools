@@ -216,9 +216,10 @@
 }
 /* 全屏且远近滑块实际显示（根节点 .scene-dist-edge，条件与 Replay3DPane 里的滑块 visible 同源）时：
    滑块保持第 127 行的 right（最右端 + 安全边距），右侧队伍栏与顶部 HUD 共用 --pb-scene-dist-col 为它让出一列。
+   --pb-scene-dist-width 由 Replay3DPane 按滑块真实渲染宽度（含标签语言差异）写入，未测量时回退到最小可点宽度。
    非全屏或滑块不显示时不改变名册与 HUD 边距；非全屏横屏沿用原来的“滑块在队伍栏左侧”。 */
 .pb-root.playback-workspace.compact-bar.roster-side.phone-form.scene-dist-edge:not(.portrait-flow) {
-  --pb-scene-dist-col: calc(var(--hit-min-comfortable) + var(--space-1));
+  --pb-scene-dist-col: calc(var(--pb-scene-dist-width, var(--hit-min-comfortable)) + var(--space-1));
 }
 .pb-root.playback-workspace.compact-bar.roster-side.phone-form.scene-dist-edge:not(.portrait-flow) .team-lane.side-right {
   inset-inline-end: calc(max(var(--space-2), var(--pb-safe-right)) + var(--pb-scene-dist-col));

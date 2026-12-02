@@ -112,6 +112,26 @@ const transportUnavailable = computed(() => !store.hasData || uiHidden.value
 // 远近滑块的显示条件：模板里的 SceneDistanceSlider 与根节点 .scene-dist-edge（全屏时给滑块让列）共用这一份
 const sceneDistVisible = computed(() => isPhone.value && !isPortrait.value && !uiHidden.value
   && (store.cam === 'free' || store.cam === 'top'))
+// 全屏且滑块实际显示时，右侧队伍栏与 HUD 需要按滑块的真实宽度（随语言/字号变化）让列。
+const sceneDistEdge = computed(() => isFullscreen.value && sceneDistVisible.value)
+const sceneDistSlider = ref(null)
+const sceneDistEl = ref(null)
+const sceneDistWidth = ref(0)
+function syncSceneDistWidth() {
+  const el = sceneDistEl.value
+  sceneDistWidth.value = el ? Math.ceil(el.getBoundingClientRect().width) : 0
+}
+watch([sceneDistVisible, sceneDistSlider], async () => {
+  await nextTick()
+  const el = sceneDistVisible.value ? sceneDistSlider.value?.$el : null
+  sceneDistEl.value = el instanceof HTMLElement ? el : null
+  syncSceneDistWidth()
+}, { flush: 'post' })
+useResizeObserver(sceneDistEl, syncSceneDistWidth)
+// 让列宽跟随滑块真实渲染宽度（标签语言/字号会改变宽度）；未测量时不输出变量，由 CSS 回退值兜底。
+const sceneDistCssVars = computed(() => sceneDistWidth.value > 0
+  ? { '--pb-scene-dist-width': `${sceneDistWidth.value}px` }
+  : {})
 const floatingFullscreen = computed(() => transportUnavailable.value || (isPhone.value && isPortrait.value))
 const floatingSettings = computed(() => isFullscreen.value && !uiHidden.value
   && (transportUnavailable.value || annotationOpen.value))
@@ -163,7 +183,7 @@ watch(() => props.settingsRequest, (request) => {
     <Scene3DStatus v-else-if="!webgl.supported" mode="unsupported" :webgl-status="webgl.status" />
     <p v-else-if="blockedReason" class="pb-note" data-testid="replay3d-blocked">{{ blockedReason }}</p>
     <p v-else-if="!file" class="pb-note" data-testid="replay3d-empty">{{ $t('agentReplay.no_file') }}</p>
-    <div v-else class="pb-root playback-workspace transport-docked" ref="rootEl" :class="{ 'phone-form': isPhone, 'portrait-flow': portraitFlow, 'roster-side': showRoster && !portraitFlow, 'compact-bar': compactBar, 'scene-dist-edge': isFullscreen && sceneDistVisible }" :style="[playbackTeamCssVars, { '--pb-floating-inset': `${floatingBounds.inset}px`, '--pb-floating-bottom': `${floatingBounds.bottom}px` }]" data-testid="replay3d-root" data-scene-surface data-tour="replay3d-workspace">
+    <div v-else class="pb-root playback-workspace transport-docked" ref="rootEl" :class="{ 'phone-form': isPhone, 'portrait-flow': portraitFlow, 'roster-side': showRoster && !portraitFlow, 'compact-bar': compactBar, 'scene-dist-edge': sceneDistEdge }" :style="[playbackTeamCssVars, { '--pb-floating-inset': `${floatingBounds.inset}px`, '--pb-floating-bottom': `${floatingBounds.bottom}px` }, sceneDistCssVars]" data-testid="replay3d-root" data-scene-surface data-tour="replay3d-workspace">
       <SceneFullscreenButton
         v-if="fullscreenSupported && floatingFullscreen"
         ref="floatingFullscreenButton"
@@ -185,6 +205,7 @@ watch(() => props.settingsRequest, (request) => {
         @toggle="toggleSettings($event.currentTarget)"
       />
       <SceneDistanceSlider
+        ref="sceneDistSlider"
         :get-scene-api="() => sceneApi"
         :visible="sceneDistVisible"
       />
