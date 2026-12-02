@@ -21,12 +21,14 @@ from machines import IMAGE_SHA, guests, public_key, run
 REPO = Path(__file__).resolve().parents[3]
 
 
+CANARY_FILES = ("/etc/systemd/system/wotb-worker-canary.service", "/etc/systemd/system/wotb-worker-canary.timer")
 FILES = (
     "/etc/wireguard/wg-worker.conf", "/etc/ssh/sshd_config.d/00-wotb-worker.conf",
     "/var/lib/wotb-worker/firewall.nft", "/etc/systemd/system/wotb-worker-firewall.service",
     "/etc/komodo/keys/periphery.key", "/etc/komodo/keys/core.pub", "/etc/komodo/keys/onboarding-complete",
     "/etc/komodo/periphery.config.toml", "/usr/local/bin/periphery", "/etc/systemd/system/periphery.service",
     "/opt/wotb-worker/alloy/config.alloy", "/etc/systemd/system/wotb-worker-alloy.service",
+    *CANARY_FILES,
 )
 SERVICES = ("docker", "wg-quick@wg-worker", "periphery", "wotb-worker-alloy", "wotb-worker-firewall")
 
@@ -182,6 +184,20 @@ def validate(private, operator, peer, worker, node, material, revoke, public_pat
     invocation("credential-free second run", zero=True)
     if snapshot(worker) != before or periphery_fingerprint() != first_identity:
         raise RuntimeError("credential-free run changed content, metadata, identity or service lifetime")
+
+    # A comment leaves the loaded heartbeat working. Verification must still reject
+    # each on-disk unit independently, before it can trust a fresh Loki event.
+    for path in CANARY_FILES:
+        unit = Path(path).name
+        backup = "/run/" + unit + ".lab-backup"
+        worker.ssh("sudo", "cp", "-p", path, backup)
+        try:
+            worker.ssh("sudo", "tee", "-a", path, data="\n# lab drift\n")
+            invocation(f"modified {unit}", "--verify-only", expected=False,
+                       reason=r"failed: \[candidate\] \(item=[^\n]*" + re.escape(path))
+        finally:
+            worker.ssh("sudo", "cp", "-p", backup, path)
+            worker.ssh("sudo", "rm", "-f", backup)
 
     # Exercise a real package failure on the now disposable enrolled host. Keep Docker running.
     worker.ssh("sudo", "dpkg", "--remove", "docker-compose-v2")

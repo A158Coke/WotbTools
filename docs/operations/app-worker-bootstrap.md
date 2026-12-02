@@ -51,7 +51,7 @@ node=(./ops/add-node --host 192.0.2.10 --name worker-demo --user ubuntu \
 
 同一份 Git 配置在同一台机器上复跑，预期 recap 为 `changed=0 unreachable=0 failed=0`。首次成功后，在 Core 撤销此次 onboarding key，并从节点信封中移除对应字段。保留原 WG 私钥、Periphery 身份与 Core 信任。验证同一提交幂等时，用 `--secrets-dir` 指向撤掉凭据后的密文目录，继续使用原提交和同一份公开 inventory。
 
-`--verify-only` 检查 Docker、Compose、systemd、入站监听面和 WireGuard 双向连通，从 Core 多次读取该节点的实际 Docker bridge 并与 SSH 读取的 ID 比对。Alloy 仅采集专用 canary，标签为 `node` 和 `job="wotb-worker"`。控制端从 Loki 查回本次验证开始后生成的 UUID。任一关键检查失败时命令退出非零。正式收编时按[Resource Sync 手册](komodo-resource-sync.md)审查精确名称和 pending diff，手工 Apply 后 Refresh 到零差异。
+`--verify-only` 检查 Docker、Compose、systemd、入站监听面和 WireGuard 双向连通，从 Core 多次读取该节点的实际 Docker bridge 并与 SSH 读取的 ID 比对。读取心跳前，入口会核对 canary 的 service 和 timer 都是 root 所有的普通文件，权限为 `0644`，内容的 SHA256 与 Git 源文件一致。Alloy 仅采集专用 canary，标签为 `node` 和 `job="wotb-worker"`。控制端从 Loki 查回本次验证开始后生成的 UUID。任一关键检查失败时命令退出非零。正式收编时按[Resource Sync 手册](komodo-resource-sync.md)审查精确名称和 pending diff，手工 Apply 后 Refresh 到零差异。
 
 ## 故障与恢复
 

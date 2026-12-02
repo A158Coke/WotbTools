@@ -21,6 +21,8 @@
     - { path: "{{ worker_agents_root }}/periphery/wait-enrolled.sh", source: "{{ playbook_dir }}/roles/worker_agents/files/wait-enrolled.sh", mode: "0600" }
     - { path: "{{ worker_agents_root }}/alloy/config.alloy", template: config.alloy.j2, mode: "0644" }
     - { path: /etc/systemd/system/wotb-worker-alloy.service, template: wotb-worker-alloy.service.j2, mode: "0644" }
+    - { path: /etc/systemd/system/wotb-worker-canary.service, source: "{{ playbook_dir }}/roles/worker_agents/files/wotb-worker-canary.service", mode: "0644" }
+    - { path: /etc/systemd/system/wotb-worker-canary.timer, source: "{{ playbook_dir }}/roles/worker_agents/files/wotb-worker-canary.timer", mode: "0644" }
   register: worker_verify_source
   vars:
     worker_verify_templates: "{{ playbook_dir }}/roles/worker_agents/templates"
