@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 const SCENE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 const PLAYBACK_PARTS = [
-  'playbackScene.js',
+  'playbackScene.ts',
   'playback/sceneHost.ts',
   'playback/sceneState.ts',
   'playback/sceneAssembly.ts',

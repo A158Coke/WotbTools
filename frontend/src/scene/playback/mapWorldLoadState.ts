@@ -22,10 +22,10 @@ export interface MapWorldLoadState {
   grassProtoScene: THREE.Object3D | null
   terrainRefineMask: unknown
   destruct: DestructRuntime | null
-  destructPickList: unknown[] | null
-  meshOwner: Map<string, unknown> | Record<string, unknown> | null
+  destructPickList: import('../destructibles.js').DestructibleInstance[] | null
+  meshOwner: Map<string, import('../pickDebug.js').MeshOwnerValue> | null
   currentMapKey: string | null
-  currentMapBases: unknown
+  currentMapBases: import('./bases.js').MapBasesEntry | null
   waterMeshes: THREE.Object3D[]
   waterLevel: number | null
   animLayerMats: ShaderMaterial[]

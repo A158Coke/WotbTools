@@ -9,7 +9,7 @@ export interface ContactShadowControlDeps {
   qualityKey(): string
   getScene(): Scene | null
   getSunLight(): DirectionalLight | null
-  surfaceHeightAt(x: number, z: number): number
+  surfaceHeightAt(x: number, z: number): number | null
   stencilAssembled(): boolean
 }
 

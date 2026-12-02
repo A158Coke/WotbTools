@@ -1,3 +1,4 @@
+import type { SceneHostOptions } from '../scene/playback/sceneHost.js'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 import { cumulativeStatsAtV2, healthDisplayAt, lifeAt, positionAtV2, positionCoveredAtV2 } from '../utils/battlePlaybackV2.ts'
@@ -23,11 +24,8 @@ type I18nT = ReturnType<typeof useI18n>['t']
 type RosterRowLike = { eid: number; accountId: number | null; tankId: number | null; team: number | null; nick: string; tank: string; dead?: boolean; hp?: number; maxHp?: number }
 
 
-interface PlaybackSessionLike {
-  loadScene(file: File): unknown
-  getState(file: File): { sceneState: string }
-  invalidateScene(file: File): void
-}
+type PlaybackSessionLike = Pick<ReturnType<typeof import('../composables/useReplayWorkspace.js').useReplayWorkspace>['playbackSession'],
+  'getState' | 'loadScene' | 'invalidateScene'>
 
 export interface R3dCParts {
   store: Store
@@ -53,8 +51,8 @@ export interface R3dCParts {
   pushAnnotationInteraction: () => void
   pushAnnotationVisibility: () => void
   closeAnnotation: () => void
-  recorderReticle: Ref<HTMLElement | null>
-  labelOverlay: Ref<HTMLElement | null>
+  recorderReticle: Ref<NonNullable<SceneHostOptions['recorderReticle']> | null>
+  labelOverlay: Ref<NonNullable<SceneHostOptions['labelOverlay']> | null>
   stage: Ref<HTMLElement | null>
   stageReloadReplay?: (contactShadows?: boolean, isCurrent?: () => boolean) => Promise<void>
   resumePending?: Ref<boolean>
@@ -332,7 +330,7 @@ const { isFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, 
   auto: () => ({ token: props.autoFullscreenToken, key: props.file, active: props.active, ready: !!props.file && !props.blockedReason && props.file === startedFile.value && !S.store.err && !!S.store.hasData && S.store.loadStage !== 'first-frame' }), // 成功就绪（非 paneReady：终态错误时它也为 true）
 })
 
-type DebugWindow = Window & { __pbPane?: { store: Store; selectedEid: number | null; detailsOpen: boolean; labelOverlay: HTMLElement | null; sceneApi: SceneApiLike | null } }
+type DebugWindow = Window & { __pbPane?: { store: Store; selectedEid: number | null; detailsOpen: boolean; labelOverlay: NonNullable<SceneHostOptions['labelOverlay']> | null; sceneApi: SceneApiLike | null } }
 const debugWindow = window as DebugWindow
 if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug')) {
   debugWindow.__pbPane = {

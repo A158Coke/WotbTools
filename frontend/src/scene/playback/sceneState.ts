@@ -1,16 +1,18 @@
+import type { RuntimeVehicle } from './vehicleRuntime.js'
+import type { SceneState } from './sceneHost.js'
 import { createVehicleLife } from './vehicleLife.ts'
 import { spansContainAt } from '../trackInterp.js'
 import { makeReplacedAt } from './identity.ts'
 import { GRID_DT } from './util.js'
 import { QUALITY_PRESETS } from './quality.js'
-import { boolPref, resolveQualityKey } from './preferences.ts'
+import { boolPref, isQualityKey } from './preferences.ts'
 import { buildRenderSettingsReloadUrl, type RenderSettingsPatch, type RenderTarget } from './renderSettings.ts'
 import { createContactShadowControl } from './contactShadowControl.ts'
-import type { Host } from '../playbackScene.js'
-import { bind } from '../hostBind.ts'
+import type { PlaybackHost as Host } from './sceneHost.js'
+import { bind } from '../hostBind.js'
 
 // 画质切换会重建场景，必须以 localStorage 中的偏好为准，排除旧 URL 覆盖的临时值。
-function persistedContactShadows(S: Host): boolean {
+function persistedContactShadows(S: Pick<Host, 'CONTACT_SHADOWS_PREF'>): boolean {
   try {
     const stored = localStorage.getItem('pb_contact_shadows')
     if (stored !== null) return stored === '1'
@@ -18,42 +20,19 @@ function persistedContactShadows(S: Host): boolean {
   return !!S.CONTACT_SHADOWS_PREF
 }
 
-export function installSceneState(S: Host, contactShadowOverride?: boolean) {
-  Object.assign(S, {
-    setQuality: (qualityKey: keyof typeof QUALITY_PRESETS) => S.applyRenderSettings({ qualityKey }),
-    applyRenderSettings: (patch: RenderSettingsPatch) => S.session.applySettings(patch),
-    applyGlbGate: bind(S, applyGlbGate),
+export function installSceneState(S: SceneState, ready: () => Host, contactShadowOverride?: boolean) {
+  const bindings = {
+    setQuality: (qualityKey: keyof typeof QUALITY_PRESETS) => bindings.applyRenderSettings({ qualityKey }),
+    applyRenderSettings: (patch: RenderSettingsPatch) => ready().session.applySettings(patch),
+    applyGlbGate,
     idxOf: bind(S, idxOf),
-    hpAt: bind(S, hpAt),
+    hpAt,
     visibleAt: bind(S, visibleAt),
-  })
+  }
 
-  S.DATA = null;
-  S.VIS_BY_EID = new Map();
-  S.POSE_GRID = { tStart: 0, samples: 0 };
-  S.T = 0;
-  S.PLAYING = false;
   S.SPEED = S.store.speed;
-  S.START = 0;
-  S.END = 0;
-  S.sceneClock = null;
-  S.canonicalClock = null;
-  S.renderer = null;
-  S.scene = undefined;
-  S.camera = undefined;
-  S.controls = undefined;
-  S.clock = undefined;
-  S.raycaster = undefined;
-  S.hemiLight = null;
-  S.sunLight = null;
-  S.sizeObserver = null;
-  S.destroyed = false;
-  S.MAP_BASES_KIND = null;
-  S.MAP_SPAWN_POINTS = null;
-  S.rafId = 0;
-  S.paused = false;
-  S.DEBUG = (() => { try { return new URLSearchParams(location.search).has('debug'); } catch (e) { return false; } })();
-  S.PICK_DEBUG = (() => {
+  const DEBUG = (() => { try { return new URLSearchParams(location.search).has('debug'); } catch (e) { return false; } })();
+  const PICK_DEBUG = (() => {
     if (!import.meta.env.DEV) return false;
     try {
       const q = new URLSearchParams(location.search);
@@ -67,8 +46,6 @@ export function installSceneState(S: Host, contactShadowOverride?: boolean) {
     ? !!contactShadowOverride
     : boolPref('pb_contact_shadows', 'contactshadows', false);
 
-  S.QKEY = resolveQualityKey();
-  S.Q = QUALITY_PRESETS[S.QKEY as keyof typeof QUALITY_PRESETS];
   S.store.qualityKey = S.QKEY;
   S.store.qualityLabel = '画质 · ' + S.Q.label;
   S.store.logdepth = S.LOGDEPTH;
@@ -76,19 +53,17 @@ export function installSceneState(S: Host, contactShadowOverride?: boolean) {
   S.store.armorHighlight = S.ARMOR_HIGHLIGHT;
   S.store.contactShadowsPref = S.CONTACT_SHADOWS_PREF;
 
-  S.contactShadowCtl = createContactShadowControl({
-    store: S.store, qualityKey: () => S.QKEY, getScene: () => S.scene, getSunLight: () => S.sunLight,
-    surfaceHeightAt: (x, z) => S.mapWorld.annotationSurfaceHeightAt(x, z), stencilAssembled: () => !!S.rendererCaps?.stencil,
+  const contactShadowCtl = createContactShadowControl({
+    store: S.store, qualityKey: () => S.QKEY, getScene: () => S.scene ?? null, getSunLight: () => S.sunLight,
+    surfaceHeightAt: (x, z) => ready().mapWorld.annotationSurfaceHeightAt(x, z), stencilAssembled: () => !!S.rendererCaps?.stencil,
   });
-  S.contactShadowCtl.setEnabled(S.CONTACT_SHADOWS_PREF);
-  S.applyQualityFeatures = () => {};
-  S.requestWaterReflectionRefresh = () => {};
-  S.confirmedSettings = (): RenderTarget => ({
-    qualityKey: S.store.qualityKey, logdepth: S.store.logdepth,
+  contactShadowCtl.setEnabled(S.CONTACT_SHADOWS_PREF);
+  const confirmedSettings = (): RenderTarget => ({
+    qualityKey: isQualityKey(S.store.qualityKey) ? S.store.qualityKey : S.QKEY, logdepth: S.store.logdepth,
     dynres: S.store.dynres, contactShadows: S.store.contactShadowsPref,
   })
-  S.resolveSettings = (patch: RenderSettingsPatch, pending?: RenderTarget): RenderTarget => {
-    const base: RenderTarget = pending ?? S.confirmedSettings()
+  const resolveSettings = (patch: RenderSettingsPatch, pending?: RenderTarget): RenderTarget => {
+    const base: RenderTarget = pending ?? confirmedSettings()
     const qualityKey = patch.qualityKey && Object.hasOwn(QUALITY_PRESETS, patch.qualityKey)
       ? patch.qualityKey : base.qualityKey
     return {
@@ -97,17 +72,17 @@ export function installSceneState(S: Host, contactShadowOverride?: boolean) {
         ? persistedContactShadows(S) : base.contactShadows),
     }
   }
-  S.configureRenderer = (target: RenderTarget) => {
+  const configureRenderer = (target: RenderTarget) => {
     S.QKEY = target.qualityKey
     S.Q = QUALITY_PRESETS[target.qualityKey]
     S.LOGDEPTH = target.logdepth
     S.DYNRES = target.dynres
-    S.contactShadowCtl.setEnabled(target.contactShadows)
-    S.applyGlbGate()
-    S.applyQualityFeatures()
+    contactShadowCtl.setEnabled(target.contactShadows)
+    bindings.applyGlbGate()
+    ready().applyQualityFeatures()
   }
-  S.commitSettings = (target: RenderTarget) => {
-    const previous: RenderTarget = S.confirmedSettings()
+  const commitSettings = (target: RenderTarget) => {
+    const previous: RenderTarget = confirmedSettings()
     const patch: RenderSettingsPatch = { armorHighlight: S.ARMOR_HIGHLIGHT }
     let saved = true
     function save(key: string, value: string) {
@@ -132,7 +107,8 @@ export function installSceneState(S: Host, contactShadowOverride?: boolean) {
     } catch { saved = false }
     return saved ? 'saved' : 'warning'
   }
-  function applyGlbGate(S: Host) {
+  function applyGlbGate() {
+    const S = ready();
     S.store.glbAllowed = S.Q.allowGlb && !S.Q.forceGlb;
     S.store.treadAllowed = !!S.Q.treadMarks;
     if (S.Q.forceGlb) {
@@ -144,25 +120,29 @@ export function installSceneState(S: Host, contactShadowOverride?: boolean) {
     }
   }
 
+  function idxOf(S: Pick<Host, 'DATA'>, t: number) { return Math.floor((t - (S.DATA?.meta.t_start ?? 0)) / GRID_DT); }
 
-  function idxOf(S: Host, t: number) { return Math.floor((t - S.DATA.meta.t_start) / GRID_DT); }
-
-
-  function hpAt(_S: Host, v: { def: { hp: ReadonlyArray<readonly [number, number]>; max_hp: number } }, t: number) {
-    const hp = v.def.hp; let cur = v.def.max_hp;
+  function hpAt(v: RuntimeVehicle, t: number) {
+    const hp = v.def.hp ?? []; let cur = v.def.max_hp ?? 0;
     for (const [ht, hv] of hp) { if (ht <= t) cur = hv; else break; }
     return cur;
   }
-  S.vehicleLife = createVehicleLife({ getCanonical: () => S.store.playbackSession?.canonical, getVehicles: () => S.vehicles.getVehicles() });
-  S.sceneLifeAt = S.vehicleLife.sceneLifeAt;
-  S.deathAt = S.vehicleLife.deathAt;
-  S.deathTimesOf = S.vehicleLife.deathTimesOf;
-  S.replacedAt = makeReplacedAt({
+  const vehicleLife = createVehicleLife({ getCanonical: () => S.store.playbackSession?.canonical, getVehicles: () => ready().vehicles.getVehicles() });
+  const sceneLifeAt = vehicleLife.sceneLifeAt;
+  const deathAt = vehicleLife.deathAt;
+  const deathTimesOf = vehicleLife.deathTimesOf;
+  const replacedAt = makeReplacedAt({
     canonical: () => S.store.playbackSession?.canonical,
-    vehicles: () => S.vehicles.getVehicles().map((v: { def: { eid: unknown; account_id: unknown; coverage: unknown } }) => ({ eid: v.def.eid, account_id: v.def.account_id, coverage: v.def.coverage })),
+    vehicles: () => ready().vehicles.getVehicles().map(v => ({ eid: v.def.eid, account_id: v.def.account_id, coverage: v.def.coverage })),
     spansOf: (id) => S.VIS_BY_EID.get(id),
   });
-  function visibleAt(S: Host, v: { def: { eid: unknown; coverage: unknown } }, t: number) {
+  function visibleAt(S: Pick<Host, 'VIS_BY_EID'>, v: RuntimeVehicle, t: number) {
     return spansContainAt(S.VIS_BY_EID.get(v.def.eid) ?? v.def.coverage, t);
   }
+
+  return Object.assign(S, bindings, {
+    DEBUG, PICK_DEBUG, contactShadowCtl,
+    confirmedSettings, resolveSettings, configureRenderer, commitSettings, vehicleLife,
+    sceneLifeAt, deathAt, deathTimesOf, replacedAt,
+  })
 }

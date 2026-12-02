@@ -13,8 +13,8 @@ export interface CameraLike {
 }
 
 export interface HeightMetaLike {
-  size: number
-  span: number
+  size?: number
+  span?: number
 }
 
 export interface WorldCenterLike {
