@@ -29,7 +29,7 @@ export interface AnnotationGestureDeps {
   toolActive(): boolean
   pick(clientX: number, clientY: number): { semantic: SemanticPoint } | null
   visible(): boolean
-  getControls(): { touches?: { ONE: string | null } | null } | null
+  getControls(): { touches?: { ONE?: string | number | null } | null } | null
   annotationSurfaceHeightAt(x: number, z: number): number | null
   layer: AnnotationLayerHandle
   picker: AnnotationSurfacePicker
@@ -55,7 +55,7 @@ export function createAnnotationGesture(deps: AnnotationGestureDeps): Annotation
   const annotationPointers = new Map<number, string>()
   let annotationGesture: AnnotationGesture | null = null
   let annotationSuppressUntilAllUp = false
-  let annotationOriginalTouchesOne: string | null = null
+  let annotationOriginalTouchesOne: string | number | null | undefined = null
 
   function setAnnotationRingPositions(positions: Float32Array | null, outlinePositions: Float32Array | null = null) {
     layer.setRingPositions(positions, outlinePositions)

@@ -32,14 +32,12 @@ export interface RuntimeVehicleDef extends PoseDef {
   max_hp?: number
   hp?: Array<[number, number]>
   equipment?: unknown
-  [key: string]: unknown
 }
 
 export interface DetachedTurretTrack {
   vehicle_eid: number
   coverage: ArrayLike<number>
   pose_kf: Record<'t' | 'pos' | 'yaw' | 'pitch' | 'roll', ArrayLike<number>>
-  [key: string]: unknown
 }
 
 export interface DetachedTurret {
@@ -152,7 +150,6 @@ export interface TreadRuntimeParams {
 export interface VehicleRuntimeData {
   vehicles: RuntimeVehicleDef[]
   detached_turrets?: DetachedTurretTrack[] | null
-  [key: string]: unknown
 }
 
 export interface GlbCacheEntry {

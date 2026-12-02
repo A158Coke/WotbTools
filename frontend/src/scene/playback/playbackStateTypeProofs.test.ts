@@ -1,3 +1,4 @@
+import type { initPlayback } from '../playbackScene.js'
 // 结构面、recorder facet 判别、erase ring 形状。@ts-expect-error 仅限本文件。
 import { describe, expect, it } from 'vitest'
 import { geometryMatches, selectMap2dSources, isValidIndex, pickNewestIndex } from '../../data/map2dOverlay.js'
@@ -85,5 +86,22 @@ describe('C4 playback state / annotation / camera 的编译期负向证明', () 
       targetTankId: 1, targetConfig: {}, authorConfig: cfg, shellId: null,
       targetEquipment: [], authorEquipment: [],
     })).toBe('shell_unknown')
+  })
+})
+
+describe('回放入口的类型契约', () => {
+  it('绑定会话、标注与生命周期的实际参数', () => {
+    function compileOnly(init: typeof initPlayback, container: HTMLElement, store: Parameters<typeof initPlayback>[1]) {
+      const api = init(container, store, null, { onVehicleSelect: (id, event) => { id?.toFixed(); event?.preventDefault() } })
+      api.loadMapOnly({ mapId: 7 })
+      api.setAnnotationInteraction({ tool: 'eraser', width: 4 })
+      // @ts-expect-error 地图 ID 由会话 owner 定义为数值
+      api.loadMapOnly({ mapId: 'bad' })
+      // @ts-expect-error 销毁不接收参数
+      api.destroy('bad')
+      // @ts-expect-error 选车回调的第一个参数是可空 ID
+      init(container, store, null, { onVehicleSelect: (id: string) => id })
+    }
+    expect(typeof compileOnly).toBe('function')
   })
 })

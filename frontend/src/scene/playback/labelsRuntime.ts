@@ -13,7 +13,9 @@ import type { TransientFeedback3d } from './transientFeedback3d.js'
 import type { RuntimeVehicle } from './vehicleRuntime.js'
 import type { MarkerLabelSource } from './markerRuntime.js'
 
-export interface LabelsOverlay {
+import type { TransientLabelOverlay } from './transientFeedback3d.js'
+
+export interface LabelsOverlay extends TransientLabelOverlay {
   setLabels(rows: unknown): void
   setAnchor(eid: number, anchor: unknown, stage?: { x: number; y: number }): void
   beginAnchors?(stage: { x: number; y: number }): void
@@ -26,7 +28,7 @@ export interface LabelsOverlay {
 export interface LabelsData {
   meta: { friendly_team?: number | null }
   kills?: Array<{ t: number; killer_eid: number; victim_eid: number; cause?: number }>
-  vehicles?: Array<Record<string, unknown>>
+  vehicles?: Array<{ team?: number | null; tank_id?: number }>
   [key: string]: unknown
 }
 
@@ -321,7 +323,7 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
       const mySession = deps.getSessionGen();
       const vehicles = DATA.vehicles ?? [];
       const tankIds = new Set(vehicles
-        .filter((v) => v.team === DATA.meta.friendly_team && (v.tank_id as number) > 0)
+        .filter((v) => v.team === DATA.meta.friendly_team && v.tank_id != null && v.tank_id > 0)
         .map((v) => v.tank_id as number));
       for (const tid of tankIds) {
         assetProvider.json(`/tank/${tid}.json`).then((t) => {
