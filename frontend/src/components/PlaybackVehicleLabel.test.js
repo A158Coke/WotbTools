@@ -7,6 +7,7 @@ import PlaybackVehicleLabel from './PlaybackVehicleLabel.vue'
 import labelSource from './PlaybackVehicleLabel.vue?raw'
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 const scaleTokens = read('../styles/tokens/scale.css')
+vi.mock('../scene/assetProvider.js', () => ({ assetProvider: { imageUrl: (path) => path } }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 
 const mountLabel = (props = {}) => mount(PlaybackVehicleLabel, {
@@ -83,8 +84,13 @@ describe('PlaybackVehicleLabel 垂直层级', () => {
     ] })
     const badges = wrapper.get('[data-test="vehicle-damage-badges"]')
     expect(badges.element.nextElementSibling?.querySelector('.pb-hp-bar')).toBeTruthy()
-    expect(badges.get('[data-component="LEFT_TRACK"]').text()).toBe('recon.map.playback.track_broken_left')
+    const track = badges.get('[data-component="LEFT_TRACK"]')
+    expect(track.get('img').attributes('src')).toBe('/ui/battle-damage/icon_shooting-fb_tracks_m@2x.webp')
+    expect(track.text()).toBe('')
+    expect(badges.get('[data-component="COMMANDER"] img').attributes('src')).toBe('/ui/battle-damage/icon_shooting-fb_crew_m@2x.webp')
     expect(badges.get('[data-component="COMMANDER"]').attributes('data-state')).toBe('CREW_SHELL_SHOCKED')
+    await track.get('img').trigger('error')
+    expect(track.text()).toBe('recon.map.playback.module_component.LEFT_TRACK')
     await wrapper.setProps({ lastKnown: true })
     expect(wrapper.find('[data-test="vehicle-damage-badges"]').exists()).toBe(false)
     await wrapper.setProps({ lastKnown: false, showHp: false })

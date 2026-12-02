@@ -1542,8 +1542,6 @@
         "module_state": "Состояние модулей/экипажа",
         "tank_tier": "Уровень",
         "module_hit_feedback": "Подтверждённый результат попадания",
-        "track_broken_left": "Л. сбита",
-        "track_broken_right": "Пр. сбита",
         "module_component": {
           "ENGINE": "Двигатель",
           "AMMO_RACK": "Боеукладка",

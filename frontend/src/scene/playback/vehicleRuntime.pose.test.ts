@@ -152,10 +152,11 @@ describe('playback track damage and observed module states', () => {
     const expectAt = (t: number, broken: boolean) => {
       time = t
       runtime.applyPose(vehicle)
-      expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(true)
-      expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(!broken)
-      expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(broken)
-      expect(runtime.moduleStatesAt(vehicle, t).some(s => s.state === 'CRITICAL_DISABLED')).toBe(broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(!broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(true)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_L')?.visible).toBe(broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(false)
+      expect(runtime.moduleStatesAt(vehicle, t).some(s => s.component === 'LEFT_TRACK' && s.state === 'CRITICAL_DISABLED')).toBe(broken)
     }
     expectAt(85, false)
     expectAt(86, true)
@@ -170,13 +171,13 @@ describe('playback track damage and observed module states', () => {
     const data = makeData()
     data.vehicles[0].coverage = [0, 10, 12, 100]
     return { ...data, vehicles: [{ ...data.vehicles[0], resurrection_times: [18] }], module_crew_states: [
-      { clock: 1, vehicle_eid: 1, component: 'left_track', state: 'critical_disabled' },
+      { clock: 1, vehicle_eid: 1, component_code: 34, component: 'right_track', state: 'critical_disabled' },
       { clock: 2, vehicle_eid: 1, component: 'ammo_rack', state: 'damaged_degraded' },
       { clock: 2, vehicle_eid: 1, component: 'commander', state: 'crew_shell_shocked' },
-      { clock: 3, vehicle_eid: 1, component: 'left_track', state: 'auto_repaired_to_damaged' },
+      { clock: 3, vehicle_eid: 1, component_code: 34, component: 'right_track', state: 'auto_repaired_to_damaged' },
       { clock: 3, vehicle_eid: 1, component: 'commander', state: 'crew_healed' },
-      { clock: 4, vehicle_eid: 1, component: 'left_track', state: 'full_repaired_clear' },
-      { clock: 14, vehicle_eid: 1, component: 'right_track', state: 'critical_disabled' },
+      { clock: 4, vehicle_eid: 1, component_code: 34, component: 'right_track', state: 'full_repaired_clear' },
+      { clock: 14, vehicle_eid: 1, component_code: 35, component: 'left_track', state: 'critical_disabled' },
       { clock: 1, vehicle_eid: 999, component: 'right_track', state: 'critical_disabled' },
     ] }
   }

@@ -1542,8 +1542,6 @@
         "module_state": "Module / crew state",
         "tank_tier": "Tier",
         "module_hit_feedback": "Confirmed hit feedback",
-        "track_broken_left": "L broken",
-        "track_broken_right": "R broken",
         "module_component": {
           "ENGINE": "Engine",
           "AMMO_RACK": "Ammo rack",

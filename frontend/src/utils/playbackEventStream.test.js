@@ -316,7 +316,7 @@ describe('buildEventStream', () => {
     const evs = buildEventStream(FACET)
     const dmg = evs.find((e) => e.kind === 'moduleDamage')
     expect(dmg.eid).toBe(2)
-    expect(dmg.component).toBe('left_track')
+    expect(dmg.component).toBe('right_track')
     expect(dmg.filter).toBe('module')
   })
 

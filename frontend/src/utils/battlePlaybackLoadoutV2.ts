@@ -4,6 +4,7 @@ import type {
   ModuleCrewResult,
   ModuleCrewTransition,
 } from '../types/playback-v2.js'
+import { componentFromDamageToken } from './shotComponentDamage.js'
 import type { AgentModuleCrewState } from '../api/agent-facets/playbackTypes.js'
 
 const MODULE_COMPONENTS = new Set([
@@ -13,7 +14,8 @@ const MODULE_COMPONENTS = new Set([
 
 export function moduleCrewTransitionOf(event: AgentModuleCrewState, timeSec: number): ModuleCrewTransition | null {
   if (!Number.isFinite(timeSec)) return null
-  const component = String(event.component ?? '').toUpperCase()
+  // Older Agent artifacts serialized the two track names in reverse order.
+  const component = componentFromDamageToken(event.component_code) ?? String(event.component ?? '').toUpperCase()
   if (!MODULE_COMPONENTS.has(component)) return null
   let state: string | null
   switch (String(event.state ?? '').toUpperCase()) {
