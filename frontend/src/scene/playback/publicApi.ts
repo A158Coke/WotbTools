@@ -2,9 +2,20 @@ import { foliageClip } from '../sceneryMaterials.js'
 import { QUALITY_PRESETS } from './quality.js'
 import { persistBoolPref } from './preferences.ts'
 import { renderSettingsLocked, type ApplyResult, type RenderSettingsPatch, type RenderTarget } from './renderSettings.ts'
-import type { Host } from '../playbackScene.js'
+import type { PlaybackHost } from './sceneHost.js'
+import type { AnnotationInteractionConfig } from './annotationScene.js'
 
-export function createPlaybackApi(S: Host) {
+type ApiHost = Pick<PlaybackHost,
+  | 'store' | 'session' | 'stageReloadReplay' | 'DATA' | 'T' | 'START' | 'END' | 'PLAYING'
+  | 'setPaused' | 'setPlaying' | 'setSpeed' | 'setBattleClock' | 'seekTo'
+  | 'camera' | 'renderer' | 'cameraRuntime' | 'perf' | 'perfProbe' | 'gpu'
+  | 'Q' | 'ARMOR_HIGHLIGHT' | 'applyRenderSettings' | 'setQuality' | 'requestWaterReflectionRefresh'
+  | 'annotationScene' | 'battleMarkers' | 'labels' | 'tread' | 'vehicles'
+  | 'MAP_BASES_KIND' | 'MAP_SPAWN_POINTS' | 'buildBases' | 'buildSpawns' | 'refreshSpawnColors'
+  | 'destroyed' | 'viewPaused' | 'rafId' | 'invalidate' | 'teardownSession' | 'disposeCore'
+>
+
+export function createPlaybackApi(S: ApiHost) {
   const locked = () => renderSettingsLocked(S.store.settingsPhase)
   return {
     loadData: S.session.loadData,
@@ -16,7 +27,7 @@ export function createPlaybackApi(S: Host) {
         S.invalidate();
       }
     },
-    setMapSpawns(points: unknown) {
+    setMapSpawns(points: ApiHost['MAP_SPAWN_POINTS']) {
       S.MAP_SPAWN_POINTS = Array.isArray(points) ? points : null;
       if (S.session.sessionMode() === 'map' && S.store.mapReady) {
         S.buildSpawns();
@@ -52,7 +63,7 @@ export function createPlaybackApi(S: Host) {
     togglePlay: () => !locked() && S.setPlaying(!S.PLAYING),
     setPlaying: (playing: boolean) => { if (!locked()) S.setPlaying(playing) },
     setAnnotations: (annotations: unknown) => S.annotationScene.setAnnotations(annotations),
-    setAnnotationInteraction: (config: { enabled?: boolean; tool?: string; width?: number; eraserWidth?: number } = {}) => S.annotationScene.setAnnotationInteraction(config),
+    setAnnotationInteraction: (config: AnnotationInteractionConfig = {}) => S.annotationScene.setAnnotationInteraction(config),
     setAnnotationsVisible: (visible: boolean) => S.annotationScene.setAnnotationsVisible(visible),
     setSpeed: (speed: number) => { if (!locked()) S.setSpeed(speed) },
     setFlySpeed: (n: number) => S.cameraRuntime.setFlySpeed(n),
@@ -108,7 +119,7 @@ export function createPlaybackApi(S: Host) {
       S.store.armorHighlight = !!on;
       if (!S.ARMOR_HIGHLIGHT) {
         S.cameraRuntime.releaseArmorHighlightRenderTargets();
-      } else if (S.cameraRuntime.cam() === 'recorder' && S.renderer) {
+      } else if (S.cameraRuntime.cam() === 'recorder' && S.renderer && S.camera) {
         S.cameraRuntime.prewarmArmorHighlight(S.camera);
       }
       S.invalidate();
