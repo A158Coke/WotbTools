@@ -5,8 +5,10 @@ import type { LastKnownPose } from './lastKnown.js'
 import type { PoseGrid, PoseDef } from '../../replay-local/pose/vehiclePose.js'
 import type { TankContactShadows } from './tankContactShadows.js'
 import type { TrailState } from '../treadMarks.js'
-import type { AgentModuleCrewState } from '../../api/agent-facets/playbackTypes.js'
-import type { ModuleCrewResult, ModuleCrewTransition } from '../../types/playback-v2.js'
+import type { AgentConsumableEvent, AgentModuleCrewState, AgentModuleDamageEvent } from '../../api/agent-facets/playbackTypes.js'
+import type { ModuleCrewTransition } from '../../types/playback-v2.js'
+import type { VehicleDamageState } from '../../utils/shotComponentDamage.js'
+import type { ModuleHitFeedback } from './moduleHitFeedback.js'
 
 export interface SuspensionJson {
   wheels: number[][]
@@ -127,6 +129,7 @@ export interface RuntimeVehicle {
   glbParts?: GlbParts | null
   suspParts?: SuspensionParts | null
   moduleTimeline?: ModuleCrewTransition[]
+  moduleHitFeedback?: ModuleHitFeedback[]
   applyTrackDamage?: ReturnType<typeof import('./trackDamageModel.js').attachTrackDamage>
   tickPose?: TickPose | null
   detachedTurrets: DetachedTurret[]
@@ -156,6 +159,8 @@ export interface TreadRuntimeParams {
 export interface VehicleRuntimeData {
   vehicles: RuntimeVehicleDef[]
   module_crew_states?: AgentModuleCrewState[] | null
+  module_damage_events?: AgentModuleDamageEvent[] | null
+  consumables?: AgentConsumableEvent[] | null
   detached_turrets?: DetachedTurretTrack[] | null
   [key: string]: unknown
 }
@@ -194,7 +199,7 @@ export interface VehicleRuntimeDeps {
 
 export interface VehicleRuntimeHandle {
   getVehicles(): RuntimeVehicle[]
-  moduleStatesAt(v: RuntimeVehicle, t: number): readonly ModuleCrewResult[]
+  moduleStatesAt(v: RuntimeVehicle, t: number): readonly VehicleDamageState[]
   buildVehicles(): void
   loadGlb(tankId: number): Promise<GlbCacheEntry | null>
   applyGlbToggle(on: boolean): Promise<void>

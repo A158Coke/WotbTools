@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Box, CircleGauge, Cog, Crosshair, Droplet, Eye, Link2Off, Medal, Package, RotateCw, ScanLine, UserRound } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
-import type { VehicleDamageState } from '../utils/shotComponentDamage.js'
+import { trackSide, type VehicleDamageState } from '../utils/shotComponentDamage.js'
 
 defineProps<{ states: readonly VehicleDamageState[], compact?: boolean }>()
 const { t } = useI18n()
@@ -20,11 +20,18 @@ const icons = {
   GUNNER: ScanLine,
   LOADER: Package,
 }
-const side = (component: string) => component === 'LEFT_TRACK' ? 'L' : component === 'RIGHT_TRACK' ? 'R' : null
 const iconFor = (component: string) => icons[component as keyof typeof icons] ?? UserRound
 const severe = (state: string) => ['CRITICAL_DISABLED', 'MODULE_CRITICAL', 'CREW_CRITICAL', 'CREW_SHELL_SHOCKED'].includes(state)
-const description = ({ component, state }: VehicleDamageState) =>
-  `${t(`recon.map.playback.module_component.${component}`)} · ${t(`recon.map.playback.module_value.${state}`)}`
+const trackText = ({ component, state }: VehicleDamageState) => {
+  const side = trackSide(component)
+  if (side === null || state !== 'CRITICAL_DISABLED') return side
+  return t(side === 'L' ? 'recon.map.playback.track_broken_left' : 'recon.map.playback.track_broken_right')
+}
+const description = ({ component, state, source }: VehicleDamageState) => [
+  t(`recon.map.playback.module_component.${component}`),
+  t(`recon.map.playback.module_value.${state}`),
+  ...(source === 'hit' ? [t('recon.map.playback.module_hit_feedback')] : []),
+].join(' · ')
 </script>
 
 <template>
@@ -32,10 +39,10 @@ const description = ({ component, state }: VehicleDamageState) =>
     role="list" :aria-label="t('agentShots.component_damage')" data-test="vehicle-damage-badges">
     <li v-for="item in states" :key="item.component" class="vehicle-damage-badge"
       :class="{ 'is-severe': severe(item.state) }" :data-component="item.component"
-      :data-state="item.state" :title="compact ? description(item) : undefined"
+      :data-state="item.state" :data-source="item.source" :title="compact ? description(item) : undefined"
       :aria-label="compact ? description(item) : undefined">
       <component :is="iconFor(item.component)" :size="14" aria-hidden="true" />
-      <span v-if="compact && side(item.component)" class="damage-side" aria-hidden="true">{{ side(item.component) }}</span>
+      <span v-if="compact && trackSide(item.component)" class="damage-side" aria-hidden="true">{{ trackText(item) }}</span>
       <span v-if="!compact">{{ description(item) }}</span>
     </li>
   </ul>
@@ -51,7 +58,7 @@ const description = ({ component, state }: VehicleDamageState) =>
 }
 .vehicle-damage-badge.is-severe { color: var(--color-danger); border-style: solid; }
 .is-compact { justify-content: center; max-width: var(--pb-label-hp-bar-width); }
-.is-compact .vehicle-damage-badge { padding: 0 calc(var(--space-1) / 2); }
+.is-compact .vehicle-damage-badge { padding: 0 calc(var(--space-1) / 2); white-space: nowrap; }
 .damage-side { color: var(--color-playback-label-text); }
 @media (hover: hover) {
   .is-compact .vehicle-damage-badge { pointer-events: auto; }

@@ -83,7 +83,7 @@ describe('PlaybackVehicleLabel 垂直层级', () => {
     ] })
     const badges = wrapper.get('[data-test="vehicle-damage-badges"]')
     expect(badges.element.nextElementSibling?.querySelector('.pb-hp-bar')).toBeTruthy()
-    expect(badges.get('[data-component="LEFT_TRACK"]').text()).toBe('L')
+    expect(badges.get('[data-component="LEFT_TRACK"]').text()).toBe('recon.map.playback.track_broken_left')
     expect(badges.get('[data-component="COMMANDER"]').attributes('data-state')).toBe('CREW_SHELL_SHOCKED')
     await wrapper.setProps({ lastKnown: true })
     expect(wrapper.find('[data-test="vehicle-damage-badges"]').exists()).toBe(false)

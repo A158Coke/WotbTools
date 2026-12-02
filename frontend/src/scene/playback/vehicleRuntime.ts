@@ -18,7 +18,9 @@ import { createTrailState } from '../treadMarks.js'
 import { createVehicleModelAssets } from './vehicleModelAssets.js'
 import { createVehicleModelPose } from './vehicleModelPose.js'
 import { attachTrackDamage } from './trackDamageModel.js'
+import { collectModuleHitFeedback, withModuleHitFeedback } from './moduleHitFeedback.js'
 import { moduleCrewStatesAt, moduleCrewTransitionOf } from '../../utils/battlePlaybackLoadoutV2.js'
+import { trackSide } from '../../utils/shotComponentDamage.js'
 import type { ModuleCrewTransition } from '../../types/playback-v2.js'
 import type {
   DetachedTurret, RuntimeVehicle,
@@ -66,7 +68,8 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
   const rollAt = (v: RuntimeVehicle, t: number) => poseStash(v, t).roll;
 
   function moduleStatesAt(v: RuntimeVehicle, t: number) {
-    if (!v.moduleTimeline?.length || !deps.visibleAt(v, t) || deps.sceneLifeAt(v, t)?.lifeState === 'DESTROYED') return []
+    if ((!v.moduleTimeline?.length && !v.moduleHitFeedback?.length)
+      || !deps.visibleAt(v, t) || deps.sceneLifeAt(v, t)?.lifeState === 'DESTROYED') return []
     const coverage = deps.visByEid().get(v.def.eid) ?? v.def.coverage
     const span = coverage ? spanStartAt(coverage, t) : -Infinity
     if (span === null) return []
@@ -74,7 +77,8 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     for (const time of v.def.resurrection_times ?? []) {
       if (Number.isFinite(time) && time <= t && time > start) start = time
     }
-    return moduleCrewStatesAt(v.moduleTimeline, t, start)
+    const states = moduleCrewStatesAt(v.moduleTimeline, t, start)
+    return withModuleHitFeedback(states, v.moduleHitFeedback, v.moduleTimeline, t, start)
   }
 
   function buildVehicles() {
@@ -97,6 +101,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     const gunGeo = new THREE.CylinderGeometry(0.14, 0.18, 5.4, 8);
     const grilleGeo = new THREE.BoxGeometry(2.0, 0.4, 0.5);
     const moduleTimelines = new Map<number, ModuleCrewTransition[]>()
+    const moduleHitFeedback = collectModuleHitFeedback(data.module_damage_events, data.consumables)
     for (const event of data.module_crew_states ?? []) {
       const transition = moduleCrewTransitionOf(event, event.clock)
       if (!transition) continue
@@ -135,6 +140,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       scene.add(lastKnownProxy);
       const v: RuntimeVehicle = { def, group: g, turretG, gunPivot, meshHull: hull, hullGroup: hullG,
         moduleTimeline: moduleTimelines.get(def.eid)?.sort((a, b) => a.timeSec - b.timeSec),
+        moduleHitFeedback: moduleHitFeedback.get(def.eid),
         detachedTurrets: [], proxyVisual: null, glbVisual: null,
         labelAnchor: new THREE.Vector3(), lastKnownPose: null, lastKnownAt: NaN, lastReplaced: false, lastKnownProxy,
         trail: null, tread: null, treadMesh: null };
@@ -169,8 +175,9 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       if (!scene) return;
       await mapLimit(V.filter(v => v.def.tank_id > 0), ASSET_CONCURRENCY, async (v) => {
         if (!v.glb) {
-          const hasTrackFailure = v.moduleTimeline?.some(item => item.state === 'CRITICAL_DISABLED'
-            && (item.component === 'LEFT_TRACK' || item.component === 'RIGHT_TRACK'))
+          const brokenTrack = (item: { state: string | null; component: string }) =>
+            item.state === 'CRITICAL_DISABLED' && trackSide(item.component) !== null
+          const hasTrackFailure = v.moduleTimeline?.some(brokenTrack) || v.moduleHitFeedback?.some(brokenTrack)
           const [loaded, trackDamage] = await Promise.all([
             loadGlb(v.def.tank_id),
             hasTrackFailure ? loadTrackDamage(v.def.tank_id) : null,

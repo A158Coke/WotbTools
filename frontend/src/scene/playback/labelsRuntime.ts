@@ -12,7 +12,7 @@ import { assetProvider } from '../assetProvider.js'
 import type { TransientFeedback3d } from './transientFeedback3d.js'
 import type { RuntimeVehicle } from './vehicleRuntime.js'
 import type { MarkerLabelSource } from './markerRuntime.js'
-import type { ModuleCrewResult } from '../../types/playback-v2.js'
+import type { VehicleDamageState } from '../../utils/shotComponentDamage.js'
 
 export interface LabelsOverlay {
   setLabels(rows: unknown): void
@@ -41,7 +41,7 @@ export interface LabelsRuntimeDeps {
   getData(): LabelsData | null
   getT(): number
   getVehicles(): RuntimeVehicle[]
-  moduleStatesAt?(v: RuntimeVehicle, t: number): readonly ModuleCrewResult[]
+  moduleStatesAt?(v: RuntimeVehicle, t: number): readonly VehicleDamageState[]
   getSessionGen(): number
   getFollowEid(): number | null
   deathAt(v: RuntimeVehicle, t: number): boolean

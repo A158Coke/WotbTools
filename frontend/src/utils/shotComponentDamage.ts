@@ -1,6 +1,7 @@
 export interface VehicleDamageState {
   component: string
   state: string
+  source?: 'hit'
 }
 
 const COMPONENTS = [
@@ -9,6 +10,20 @@ const COMPONENTS = [
   'COMMANDER', 'DRIVER', 'GUNNER', null, 'LOADER',
 ] as const
 const CREW = new Set(['COMMANDER', 'DRIVER', 'GUNNER', 'LOADER'])
+
+export function damageFromComponentToken(token: number, severe: boolean): VehicleDamageState | null {
+  const component = COMPONENTS[token - 31]
+  if (!component) return null
+  const crew = CREW.has(component)
+  const state = severe
+    ? (crew ? 'CREW_CRITICAL' : 'MODULE_CRITICAL')
+    : (crew ? 'CREW_INJURED' : 'DAMAGED_DEGRADED')
+  return { component, state }
+}
+
+export function trackSide(component: string): 'L' | 'R' | null {
+  return component === 'LEFT_TRACK' ? 'L' : component === 'RIGHT_TRACK' ? 'R' : null
+}
 
 export function shotComponentDamage(shot: {
   target_eid?: number | null
@@ -22,12 +37,11 @@ export function shotComponentDamage(shot: {
   const damaged = mask(shot.crit_modules)
   const severe = mask(shot.destroyed_modules)
   const states: VehicleDamageState[] = []
-  COMPONENTS.forEach((component, index) => {
-    if (component === null) return
+  for (let index = 0; index < COMPONENTS.length; index++) {
     const bit = 1 << index
-    const crew = CREW.has(component)
-    if (severe & bit) states.push({ component, state: crew ? 'CREW_CRITICAL' : 'MODULE_CRITICAL' })
-    else if (damaged & bit) states.push({ component, state: crew ? 'CREW_INJURED' : 'DAMAGED_DEGRADED' })
-  })
+    if (!((severe | damaged) & bit)) continue
+    const result = damageFromComponentToken(31 + index, Boolean(severe & bit))
+    if (result) states.push(result)
+  }
   return states
 }

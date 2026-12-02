@@ -131,6 +131,41 @@ async function mountSuspension(vehicleCount = 1, data?: ReturnType<typeof makeDa
 }
 
 describe('playback track damage and observed module states', () => {
+  it('loads and swaps the target track using only confirmed hit feedback', async () => {
+    let time = 0
+    const data = {
+      ...makeData(),
+      module_damage_events: [85.49, 92.78].map(clock => ({
+        clock, victim_eid: 1, component_code: 34, component: 'right_track', state_code: 2, state: 'critical',
+      })),
+      consumables: [{ clock: 87.28, eid: 1, logical_item_id: 'REPAIR_KIT', state_name: 'ACTIVATED' }],
+    }
+    const { deps } = makeDeps(data, { getT: () => time, sceneLifeAt: (_v, at) =>
+      at >= 94 ? { lifeState: 'DESTROYED' } : null })
+    provider.bytes.mockImplementation(async url => new Uint8Array([url.endsWith('track_damage.glb') ? 1 : 0]))
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const [vehicle] = runtime.getVehicles()
+    expect(provider.bytes).toHaveBeenCalledWith('/glb/10001/track_damage.glb')
+    const expectAt = (t: number, broken: boolean) => {
+      time = t
+      runtime.applyPose(vehicle)
+      expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(true)
+      expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(!broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(broken)
+      expect(runtime.moduleStatesAt(vehicle, t).some(s => s.state === 'CRITICAL_DISABLED')).toBe(broken)
+    }
+    expectAt(85, false)
+    expectAt(86, true)
+    expectAt(87.28, false)
+    expectAt(93, true)
+    expectAt(94, false)
+    expectAt(86, true)
+    runtime.dispose()
+  })
+
   function dataWithDamage() {
     const data = makeData()
     data.vehicles[0].coverage = [0, 10, 12, 100]
