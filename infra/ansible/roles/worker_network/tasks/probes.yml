@@ -1,0 +1,47 @@
+---
+- name: Verify effective SSH key authentication policy
+  ansible.builtin.shell: |
+    set -euo pipefail
+    /usr/sbin/sshd -t
+    config=$(/usr/sbin/sshd -T -C {{ ('user=' + worker_user + ',host=' + worker_host + ',addr=' + worker_preflight_connection.stdout.split()[0]) | quote }})
+    for expected in 'passwordauthentication no' 'kbdinteractiveauthentication no' 'pubkeyauthentication yes'; do
+      printf '%s\n' "$config" | grep -Fqx "$expected"
+    done
+  args:
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+
+- name: Prove fresh SSH key login and noninteractive root access
+  ansible.builtin.command:
+    argv: "{{ worker_ssh_argv + ['test \"$(id -u)\" = 0 || sudo -n true'] }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  check_mode: false
+
+- name: Verify a recent authenticated handshake and full MTU in the worker direction
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ping -4 -c 2 -W 3 -I wg-worker -M do -s {{ worker_mtu | int - 28 }} {{ worker_peer_address | quote }}
+    handshake=$(wg show wg-worker latest-handshakes | awk -v key={{ worker_peer_public_key | quote }} '$1 == key {print $2}')
+    age=$(($(date +%s) - ${handshake:-0}))
+    test "$age" -ge 0 && test "$age" -le 180
+  args:
+    executable: /bin/bash
+  register: worker_network_handshake
+  retries: 3
+  delay: 2
+  until: worker_network_handshake.rc == 0
+  changed_when: false
+  check_mode: false
+
+- name: Prove the registered peer can initiate a full MTU transfer back to this worker
+  ansible.builtin.command:
+    argv: >-
+      {{ worker_peer_ssh_argv + ['ping -4 -c 2 -W 3 -I ' + worker_peer_address +
+         ' -M do -s ' + ((worker_mtu | int - 28) | string) + ' ' + worker_wg_address.split('/')[0]] }}
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  check_mode: false

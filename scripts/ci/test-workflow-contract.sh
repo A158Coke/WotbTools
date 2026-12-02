@@ -190,8 +190,11 @@ assert affected("docs/operations/komodo-public-ingress.md") == set()
 # K3.1 owner boundary: the Yecao Periphery agent has its own owner, so a Periphery
 # change can neither trigger the Komodo Core/Mongo/DNS reconcile nor the Caddy
 # gateway, and its documentation lives outside every production owner.
-assert affected("deploy/periphery/install.sh") == {"komodo_periphery"}
-assert affected("deploy/periphery/periphery.release") == {"komodo_periphery"}
+assert affected("deploy/periphery/install.sh") == {"komodo_periphery", "app_worker"}
+assert affected("deploy/periphery/periphery.release") == {"komodo_periphery", "app_worker"}
+for owned in ("ops/add-node", "infra/ansible/site.yml", ".github/workflows/ci-app-worker.yml"):
+    assert affected(owned) == {"app_worker"}, owned
+assert affected("docs/operations/app-worker-bootstrap.md") == set()
 assert affected(".github/workflows/komodo-periphery.yml") == {"komodo_periphery"}
 assert not (affected("deploy/periphery/install.sh") & {"komodo_controller", "caddy"})
 assert affected("docs/operations/komodo-periphery.md") == set()
