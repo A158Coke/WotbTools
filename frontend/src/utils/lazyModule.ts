@@ -18,7 +18,7 @@ export interface LazyModule<T = unknown> {
   retry: () => Promise<T | null>
 }
 
-export function defineLazyModule<T>(load: () => Promise<T>): LazyModule<T> {
+export function defineLazyModule<T>(load: () => Promise<T>, loading?: () => Component): LazyModule<T> {
   const error = ref<unknown>(null)
   let settled: Promise<T> = Promise.resolve(null as T)
   let resolveGeneration: (value: T) => void = () => {}
@@ -47,6 +47,7 @@ export function defineLazyModule<T>(load: () => Promise<T>): LazyModule<T> {
           throw cause
         }
       }) as AsyncComponentLoader,
+      loadingComponent: loading?.(),
       onError: (_cause, _retry, fail) => {
         outcome.catch(() => {})
         fail()

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import PlaybackVehicleLabel from './PlaybackVehicleLabel.vue'
 import TankClassIcon from './TankClassIcon.vue'
 import { healthRingDiameter } from '../utils/vehicleMarkerSizing'
+import { RECORDER_GAP_PX } from '../utils/labelLayout'
 import {
   markerTurretAssemblyTransform,
   markerTurretImageTransform,
@@ -102,27 +103,33 @@ const NAME_GAP_SCREEN_PX = 3
 const BLOCK_SCREEN_TOP_PX = 62
 const selectedMarkStyle = computed(() => {
   const inv = overlayInv.value
+  const labelTop = props.label.labelTopFromCenter
   const x = NAME_GAP_SCREEN_PX + MARK_LAYOUT_HALF_PX
     + (BLOCK_SCREEN_TOP_PX - MARK_LAYOUT_HALF_PX) * inv
     - props.label.tankDy * inv
   return {
     transform: `translateX(-50%) ${st.value.overlayInverseScale}`,
-    bottom: `calc(100% + ${x}px)`,
+    bottom: labelTop == null ? `calc(100% + ${x}px)` : `calc(50% - ${(labelTop - NAME_GAP_SCREEN_PX) * inv}px)`,
+    transformOrigin: labelTop == null ? undefined : 'bottom center',
     '--pb-overlay-inv': inv,
   }
 })
 
-const labelsStyle = computed(() => ({
-  transform: `translateX(-50%) ${st.value.overlayInverseScale}`,
-  bottom: ringMode.value && props.hpVisible && props.hp && !st.value.destroyed
+const labelsStyle = computed(() => {
+  const transform = `translateX(-50%) ${st.value.overlayInverseScale}`
+  if (props.label.labelTopFromCenter != null) {
+    return { transform, transformOrigin: 'top center', top: `calc(50% + ${props.label.labelTopFromCenter * overlayInv.value}px)` }
+  }
+  const bottom = ringMode.value && props.hpVisible && props.hp && !st.value.destroyed
     ? `calc(50% + ${(ringDiameter.value / 2 + LABEL_ANCHOR_PX - props.label.tankDy) * overlayInv.value}px)`
     : props.classIcons
-    ? `calc(50% + (var(--space-5) / 2 + var(--space-1) - ${props.label.tankDy}px) * ${overlayInv.value})`
-    : `calc(100% + ${LABEL_ANCHOR_PX - props.label.tankDy * overlayInv.value}px)`,
-}))
+      ? `calc(50% + (var(--space-5) / 2 + var(--space-1) - ${props.label.tankDy}px) * ${overlayInv.value})`
+      : `calc(100% + ${LABEL_ANCHOR_PX - props.label.tankDy * overlayInv.value}px)`
+  return { transform, bottom }
+})
 const recorderBadgeStyle = computed(() => ({
   transform: `translate(-50%, -50%) rotate(45deg) ${st.value.overlayInverseScale}`,
-  top: `calc(100% + ${5 * overlayInv.value}px)`,
+  top: `calc(100% + ${RECORDER_GAP_PX * overlayInv.value}px)`,
 }))
 
 

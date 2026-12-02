@@ -222,6 +222,7 @@ function centerReplayPane(): void {
 
 const REPLAY_CAPABILITIES = new Set(['playback', '3d', 'events', 'shots', 'ai'])
 const PANE_READY_SELECTOR = '[data-pane-ready="true"]'
+const PANE_PLACEHOLDER_SELECTOR = '[data-pane-placeholder="true"]'
 let centerToken = 0
 let centerObserver: ResizeObserver | null = null
 let centerMutationObserver: MutationObserver | null = null
@@ -237,10 +238,24 @@ function paneIsReady(pane: Element | null): boolean {
 }
 function scheduleCenterWhenLaidOut(): void {
   const token = centerToken
+  let centeredPlaceholder = false
+  let placeholderTop: number | null = null
   const tryOnce = () => {
     if (token !== centerToken) return true
     const pane = activePaneEl()
-    if (!paneIsReady(pane)) return false
+    if (!pane || !paneIsReady(pane)) return false
+    if (pane.querySelector(PANE_PLACEHOLDER_SELECTOR)) {
+      if (!centeredPlaceholder) {
+        centerReplayPane()
+        centeredPlaceholder = true
+        placeholderTop = pane.getBoundingClientRect().top
+      }
+      return false
+    }
+    if (placeholderTop !== null && Math.abs(pane.getBoundingClientRect().top - placeholderTop) < 2) {
+      cancelPendingCenter()
+      return true
+    }
     centerReplayPane()
     cancelPendingCenter()
     return true
