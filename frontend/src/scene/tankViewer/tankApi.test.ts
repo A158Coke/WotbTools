@@ -1,6 +1,6 @@
+import type { initTankViewer } from '../tankViewer.js'
 import { describe, expect, it, vi } from 'vitest'
 import { createTankApi } from './tankApi.ts'
-import type { Host } from '../tankViewer.js'
 
 function createHost() {
   const dl = {
@@ -27,7 +27,7 @@ function createHost() {
     setEquipmentOverride: vi.fn(),
     tc: { markTrajInfoDirty: vi.fn(), updateTrajInfoPos: vi.fn() },
   }
-  return { S: S as unknown as Host, dl, eqs }
+  return { S, dl, eqs }
 }
 
 describe('createTankApi', () => {
@@ -47,5 +47,23 @@ describe('createTankApi', () => {
     expect(eqs.setPitchDeviceBonus).toHaveBeenCalledWith(null)
     api.setPitchDeviceAvailable(true)
     expect(eqs.setPitchDeviceAvailable).toHaveBeenCalledWith(true)
+  })
+})
+
+describe('装甲入口类型契约', () => {
+  it('检查调用者传入的 ID、回调和生命周期参数', () => {
+    function compileOnly(init: typeof initTankViewer) {
+      const viewer = init({
+        initialTankId: 42, initialShooterId: null, onTankList: null,
+        onTankSelection: selection => selection.target?.toFixed(),
+      })
+      viewer.setCameraPreset('front', { preserveView: true })
+      viewer.destroy()
+      // @ts-expect-error 销毁不接收参数
+      viewer.destroy('bad')
+      // @ts-expect-error 射手/目标变化回调接收选择对象
+      init({ onTankSelection: (id: number) => id })
+    }
+    expect(typeof compileOnly).toBe('function')
   })
 })

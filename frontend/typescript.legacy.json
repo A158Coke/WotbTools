@@ -12,9 +12,7 @@
     "src/vehicle-models/types.js": "模型提取与校验脚本在 Node 中直接 import",
     "src/vehicle-models/validate.js": "validate-vehicle-models.mjs 在 Node 中直接 import"
   },
-  "p1": [
-    "src/scene/tankViewer.js"
-  ],
+  "p1": [],
   "p2": [
     "src/app/AppShell.vue",
     "src/app/AppSidebar.vue",
