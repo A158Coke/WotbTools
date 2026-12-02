@@ -16,7 +16,7 @@ const PLAYBACK_PARTS = [
 ]
 
 const TANK_VIEWER_PARTS = [
-  'tankViewer.js',
+  'tankViewer.ts',
   'tankViewer/sceneHost.ts',
   'tankViewer/tankStatus.ts',
   'tankViewer/tankArmor.ts',

@@ -1,7 +1,7 @@
 import type { ReplayShot } from './viewerContracts.js'
 
 interface DebugUiDeps {
-  L: { technicalEvidence: string; [key: string]: string }
+  L: { technicalEvidence: string }
   escapeText(value: unknown): string
   isDestroyed(): boolean
   getCurrentTargetId(): number | null

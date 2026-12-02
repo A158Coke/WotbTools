@@ -15,7 +15,7 @@ export interface EquipmentStateDeps {
     getShooterShells: () => ShellSpec[] | null | undefined
     pitchDeviceBonus: PitchDeviceBonus | null
     pitchDeviceAvailable: boolean
-    L: { replayEquipmentAutoTitle: string; pitchDevice: string; [key: string]: string }
+    L: { replayEquipmentAutoTitle: string; pitchDevice: string }
 }
 
 export interface EquipmentStateHandle {
