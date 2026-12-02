@@ -20,6 +20,7 @@ bash "$ROOT/scripts/android-release/test-distribution.sh"
 bash "$ROOT/scripts/android-release/test-publish-diagnostics.sh"
 python3 "$ROOT/scripts/android-release/test_agent_diffs_ready.py"
 python3 "$ROOT/scripts/android-release/test_release_notes.py"
+python3 "$ROOT/scripts/android-release/test_published_apk.py"
 
 COMMITTED_VERSION="$(sed -n 's/^wotbVersion=//p' "$ROOT/android/gradle.properties" | head -n1)"
 if [[ ! "$COMMITTED_VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
