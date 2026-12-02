@@ -12,7 +12,7 @@ const AGENT_FILES = {
   'AgentTankopedia.vue': '../components/AgentTankopedia.vue',
   'TankCatalogMenu.vue': '../components/TankCatalogMenu.vue',
   'AgentArmorView.vue': '../components/AgentArmorView.vue',
-  'tankViewer.js': '../scene/tankViewer.js',
+  'tankViewer.ts': '../scene/tankViewer.ts',
 }
 
 const MARKER_COLOR_ALLOWLIST = [
@@ -86,7 +86,7 @@ describe('Agent 视觉面配色契约', () => {
       const lightAt = src.indexOf(LIGHT_PREFIX)
       const defaultPart = lightAt > 0 ? src.slice(0, lightAt) : src
       const selfDefined = new Set([...defaultPart.matchAll(DECLARATION)].map((m) => m[1]))
-      const permitted = label === 'tankViewer.js'
+      const permitted = label === 'tankViewer.ts'
         ? new Set([...repoDefined, ...selfDefined, ...armorPalette])
         : new Set([...repoDefined, ...selfDefined])
       const undefinedRefs = [...new Set([...src.matchAll(REFERENCED)].map((m) => m[1]))]
@@ -124,7 +124,7 @@ describe('Agent 视觉面配色契约', () => {
   })
 
   it('tankViewer 内联色只用标记/图例白名单', () => {
-    const src = read(AGENT_FILES['tankViewer.js'])
+    const src = read(AGENT_FILES['tankViewer.ts'])
     const used = [...new Set([...src.matchAll(/color:\s*(#[0-9a-fA-F]{3,8})/g)].map((m) => m[1].toLowerCase()))]
     const allowed = new Set(MARKER_COLOR_ALLOWLIST.map((c) => c.toLowerCase()))
     const offenders = used.filter((c) => !allowed.has(c))

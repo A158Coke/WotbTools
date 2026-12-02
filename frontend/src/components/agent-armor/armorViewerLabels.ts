@@ -42,7 +42,7 @@ export function armorViewerLabels({ t, te }: LabelContext) {
         noPrimaryBlocked: t('armor.no_primary_blocked'),
         heBestSampleUpper: t('armor.best_sample_upper'),
         heBestSampleLower: t('armor.best_sample_lower'),
-        sectionName: (section: string) => {
+        sectionName: (section: string | null | undefined) => {
             const key = section === 'gunBarrel' ? 'gun_barrel' : section
             return t(`armor.sections.${key}`)
         },

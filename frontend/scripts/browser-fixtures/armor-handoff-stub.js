@@ -1,4 +1,4 @@
-import { initTankViewer as realInitTankViewer } from '/src/scene/tankViewer.js'
+import { initTankViewer as realInitTankViewer } from '/src/scene/tankViewer.ts'
 import { fetchReplayShots } from '/src/scene/agentData.js'
 
 export function initTankViewer(options) {

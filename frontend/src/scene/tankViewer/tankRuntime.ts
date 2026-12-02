@@ -1,6 +1,6 @@
 import { resolvePitchCheckboxChecked } from '../../replay-local/compute/tankSetup'
-import type { Host } from '../tankViewer.js'
-import { bind } from '../hostBind.ts'
+import type { TankHost as Host } from './sceneHost.js'
+import { bindHost } from '../hostBind.js'
 
 function setShell(S: Host, index: number) {
             const sel = document.getElementById('shell-select') as HTMLSelectElement | null;
@@ -34,29 +34,27 @@ function setEquipmentOverride(S: Host, kind: 'calibrated' | 'enhanced' | 'pitch'
         }
 
 async function setShooterConfig(S: Host, index: number) {
-            if (S.dl.getCurrentShooterId() == null) return false;
+            const shooterId = S.dl.getCurrentShooterId();
+            if (shooterId == null) return false;
             const idx = Number(index);
             if (!Number.isInteger(idx) || idx < 0) return false;
-            const hasCurrent = !!(S.dl.getShooterData() && S.dl.getShooterData().tank_id === S.dl.getCurrentShooterId());
-            if (hasCurrent && idx >= (S.dl.getShooterData().configs || []).length) return false;
+            const data = S.dl.getShooterData();
+            const hasCurrent = data?.tank_id === shooterId;
+            if (hasCurrent && idx >= (data.configs || []).length) return false;
             S.QP.set('scfg', String(idx));
             S.QP.delete('shell');
             if (!hasCurrent) {
-                S.dl.setPendingShooterConfig({ tankId: S.dl.getCurrentShooterId(), index: idx });
+                S.dl.setPendingShooterConfig({ tankId: shooterId, index: idx });
                 return true;
             }
-            await S.dl.loadShooter(S.dl.getCurrentShooterId());
+            await S.dl.loadShooter(shooterId);
             return true;
         }
 
-export function bindTankShell(S: Host) {
-  Object.assign(S, {
-    setShell: bind(S, setShell),
-    setEquipmentOverride: bind(S, setEquipmentOverride),
-    setShooterConfig: bind(S, setShooterConfig),
-  })
-}
-
-export function initTankShell(_S: Host) {
-
+export function bindTankShell(host: () => Host) {
+  return {
+    setShell: bindHost(host, setShell),
+    setEquipmentOverride: bindHost(host, setEquipmentOverride),
+    setShooterConfig: bindHost(host, setShooterConfig),
+  }
 }
