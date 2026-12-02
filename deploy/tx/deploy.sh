@@ -274,7 +274,8 @@ stop_failed_service() {
   case "$service" in
     keycloak|wotb-frontend|business-api|caddy|alloy-tx)
       echo "Stopping failed affected TX service: $service"
-      docker compose -p deploy -f "$LIVE_COMMON" -f "$LIVE_COMPOSE" stop "$service" || true
+      docker compose -p deploy -f "$LIVE_COMMON" -f "$LIVE_COMPOSE" stop "$service" ||
+        echo "ERROR: could not stop $service; check the running container immediately." >&2
       ;;
     *) echo "Not stopping TX dependency after a failed health check: ${service:-unknown}" >&2 ;;
   esac
@@ -331,9 +332,14 @@ main() {
     die "TX blocking health failed; no automatic recovery, DNS action, or Yecao action was attempted."
   fi
   if is_selected business-api; then
-    python3 "$FACT_WRITER" "$WOTB_DIR/deployment-facts/business-api" business-api \
+    if ! python3 "$FACT_WRITER" "$WOTB_DIR/deployment-facts/business-api" business-api \
       "$(docker compose -p deploy -f "$LIVE_COMMON" -f "$LIVE_COMPOSE" ps -q business-api)" \
-      "$CONFIG_SHA_VALUE" "$TX_BUSINESS_API_IMAGE_REF_VALUE"
+      "$CONFIG_SHA_VALUE" "$TX_BUSINESS_API_IMAGE_REF_VALUE"; then
+      FAILED_SERVICE=business-api
+      stop_failed_service
+      diagnostics
+      die "business-api deployment identity could not be recorded."
+    fi
   fi
   echo "TX deployment completed: config=$CONFIG_SHA_VALUE service=$DEPLOY_SERVICES_RAW"
 }

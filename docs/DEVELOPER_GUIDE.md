@@ -623,6 +623,7 @@ Frontend 的 TX1/TX2 发布在切换线上文件或容器前，校验实际 Busi
   （Gitee 是唯一生产 Git 来源，等待耗尽即失败），再由 TX 从该 SHA 构建并发布 immutable TCR tag
   （Business API 在 TX1，Frontend 在 TX2），生产只消费输出的 `repo@sha256:<digest>`
   （`TX_BUSINESS_API_IMAGE_REF` / `TX_FRONTEND_IMAGE_REF`），禁止 `latest` 回退。
+  Business API 通过就绪检查后还须写入经核对的实例身份；失败时停止本次服务并输出部署诊断。
   Keycloak 与 Yecao ai-service 仍保留各自 SHA tag + latest/freshness 契约；Keycloak runtime 后
   继续执行自己的 OpenTofu 与最终验证。各应用的服务级 concurrency 会取消过期 main workflow。
 - `frontend.yml` 的 GitHub runner 只负责 release authority、下载校验 pinned Agent
