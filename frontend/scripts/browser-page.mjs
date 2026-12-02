@@ -175,6 +175,18 @@ export class Page {
     await this.tap({ ...point, touch })
   }
 
+  async tapDialogScrim(selector, touch) {
+    await this.animationsSettled()
+    const point = await this.callWith(sel => {
+      const scrim = document.querySelector(sel)?.closest('.dialog-scrim')
+      if (!scrim) return null
+      return [{ x: 2, y: 2 }, { x: innerWidth - 3, y: 2 }, { x: 2, y: innerHeight - 3 }]
+        .find(({ x, y }) => document.elementFromPoint(x, y) === scrim) ?? null
+    }, selector)
+    if (!point) throw new Error('No exposed scrim for ' + selector)
+    await this.tap({ ...point, touch })
+  }
+
   async navigateViaShell(id, touch = true) {
     await this.waitForValue('!!document.querySelector("[data-testid=nav-menu],[data-testid=app-sidebar]")', Boolean, { label: 'app shell ready' })
     const drawer = await this.evaluate('!!document.querySelector("[data-testid=nav-menu]")')
