@@ -124,7 +124,8 @@ def verify_research(research, bridge, icons, raw_meta, build):
 
 def compose(work, pack, baseline, bridge, all_vehicles, identity, geometry, refresh, removals, run, agent, binary, icons, evidence, run_dir):
     from compare_vehicle_data import parse_models, parse_tanks
-    from wg_asset_candidate import LOCK, safe_path, sha_file, write_json
+    from wg_asset_candidate import LOCK, sha_file, write_json
+    from wg_asset_source import safe_path
     from wg_asset_geometry import prove_vehicle
 
     source, data = work / "Data", work / "data"

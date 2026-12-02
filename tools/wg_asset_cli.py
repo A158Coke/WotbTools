@@ -9,8 +9,8 @@ from uuid import uuid4
 import xml.etree.ElementTree as ET
 
 from wg_asset_candidate import (LOCK, binary_identity, build, digest, json_bytes, pin_tools, prepare,
-                                read_baseline, safe_path, verify_candidate, write_json)
-from wg_asset_source import ContractError, read_schema
+                                verify_candidate, write_json)
+from wg_asset_source import ContractError, read_baseline, read_schema, safe_path
 
 
 class Parser(argparse.ArgumentParser):

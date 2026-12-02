@@ -7,7 +7,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from wg_asset_candidate import LOCK, json_bytes, read_baseline, safe_path, wgc_identity, write_json
+from wg_asset_candidate import LOCK, json_bytes, write_json
+from wg_asset_source import read_baseline, safe_path, wgc_identity
 from wg_vehicle_audit import fields, index_tanks, m47_values, M47
 
 
