@@ -77,7 +77,7 @@ describe('HE 热力图投影到可见主装甲（源码级锁）', () => {
         expect(heVisual.replace('getFxScene().add(group);', '')).not.toMatch(/getFxScene\(\)\.add\(group\);\s*\n\s*heSplashGroup = group;/);
         expect(viewer).not.toContain('scene.add(trajGroup)');
         expect(viewer).not.toContain('scene.add(marker)');
-        expect(viewer).toMatch(/renderer\.render\(hm\.getPrimaryArmorScene\(\), camera\); \}\s*\n\s*renderFxPass\(\);/);
+        expect(viewer).toMatch(/const primary = hm\.getPrimaryArmorScene\(\);\s*if \(primary\) \{ hm\.syncCloneMatrices\(primary\); renderer\.render\(primary, camera\); \}\s*renderFxPass\(\);/);
         expect(viewer).toMatch(/renderer\.render\(scene, camera\);\s*\n\s*renderFxPass\(\);/);
         expect(heVisual).toContain('sphere.renderOrder = 995;');
         expect(heVisual).not.toContain('group.renderOrder = 998;');
