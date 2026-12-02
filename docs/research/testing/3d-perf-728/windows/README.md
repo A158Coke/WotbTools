@@ -35,6 +35,8 @@ node "$driver/summarize.mjs"
 
 在已登记的 `follow-mid` 单倍速 score 命令上加 `--sample-memory --soak-seconds=1800` 可在同一个窗口执行 30 分钟循环。5 秒一次的回放推进、每轮回跳和画布抽样写入独立 JSONL；短评分与长测各自记录 UTC 起止时间。可从本目录运行 `node ../scratch/windows-memory.mjs <run.json> 3000`，程序从相邻 CSV 逐快照合计整树私有提交并取末五分钟中位数。3000 是本实验预登记的最大采样间隙毫秒数；时长、覆盖或进程身份不足会给出不可用原因。
 
+每次回跳后重新采集回放画布的 32 × 24 RGBA 像素摘要，随后约每 5 秒复采。摘要、所属循环和页面采样时间保存在 JSONL 的 `canvas` 事件中。完整循环须观测到像素变化，连续相同摘要超过两个采样间隔加登记容差会中止该轮。跨回跳的画面变化不能给下一循环提供证据。旧采集可从 `finalFiveMinutes.medianPrivateCommittedBytes` 复算历史读数；缺少逐循环动态校验时，`steadyStatePrivateCommittedBytes` 为空。
+
 主指标是逐轮 nearest-rank rAF p95，另列 p99、长帧每分钟、回调 FPS、1% Low 和整应用内存。回调间隔只能说明 rAF 调度；实际呈现、显存与独显归属需要独立证据。同一设备、同一工作负载的回放进度、真实画布尺寸及前台状态均需匹配。短窗口不能证明 30 分钟稳态、批量切场稳定性或安装更新收益。
 
 配对时，采集器和汇总器均核对原始记录中回放画布的 `mainContext.observedRenderer`、上下文存活状态及配对身份。浏览器级 `gpuRuntime.renderer` 可供诊断。仅有浏览器级数据、画布上下文丢失或两处实测值不一致的历史记录保留在未配对表。独显归属还需把本轮 GPU 子进程的 Windows 引擎活动与适配器对应。

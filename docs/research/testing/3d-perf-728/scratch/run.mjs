@@ -287,7 +287,7 @@ async function runScenario(id, rate, run) {
       if (!run.availablePlaybackSpeeds.includes(requestedSpeed)) {
         throw stopped('invalid-identity', `Requested ${requestedSpeed}× is unavailable; player offers ${run.availablePlaybackSpeeds.join(', ')}×`)
       }
-      await page.evaluate(`document.querySelector('[data-test=pb-speed-${requestedSpeed}]').click()`)
+      await page.evaluate(`document.querySelector('[data-test="pb-speed-${requestedSpeed}"]').click()`)
     }
     const playbackSpeed = await page.evaluate("document.querySelector('[data-test=pb-speed-current]').textContent.trim()")
     if (runtime && playbackSpeed !== requestedSpeed + '×') throw stopped('invalid-identity', 'Unexpected replay speed: ' + playbackSpeed)

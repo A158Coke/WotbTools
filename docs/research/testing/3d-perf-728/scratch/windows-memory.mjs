@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { soakCanvasCheck } from './capture-policy.mjs'
 
 // 采样器仅输出数值、UTC、进程角色和状态码。字段不含需转义的逗号。
 function processSnapshots(csv, rootPid) {
@@ -70,6 +71,9 @@ export function summarizeProcessMemory(run, csv, maxGapMs) {
     finalFiveMinutes = windowMetrics(samples, soakEndMs - 300000, soakEndMs)
     steadyStateUnavailable = finalFiveMinutes && finalFiveMinutes.maxGapMs <= maxGapMs && soakCoverage.firstSampleDelayMs <= maxGapMs
       ? null : 'Missing soak boundary or incomplete final-five-minute process coverage'
+    if (!steadyStateUnavailable && soak.canvasCheck !== soakCanvasCheck) {
+      steadyStateUnavailable = 'No verified temporal replay canvas samples within the soak loops'
+    }
   }
   return { rootProcessId: run.rootProcessId, score, soakCoverage, finalFiveMinutes, maxAllowedGapMs: maxGapMs,
     steadyStatePrivateCommittedBytes: steadyStateUnavailable ? null : finalFiveMinutes.medianPrivateCommittedBytes, steadyStateUnavailable }

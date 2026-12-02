@@ -158,7 +158,9 @@ export function verifySceneResources(urls, expectedRoot, version, expectedDatase
   return sources
 }
 
-// Called outside the timed interval. A canvas video frame alone can be blank.
+export const soakCanvasCheck = 'stage-rgba32x24-sha256-v1'
+
+// Sample only the replay canvas. HUD and page compositor changes do not enter the digest.
 export async function sampleRenderedStage() {
   const stage = document.querySelector('[data-testid=replay3d-stage] canvas')
   if (!stage || !stage.width || !stage.height) throw new Error('Missing 3D canvas')
@@ -175,6 +177,7 @@ export async function sampleRenderedStage() {
     ])
     frame = sample.value
     if (!frame) throw new Error('Missing canvas frame')
+    const pageMs = performance.now()
     const ctx = new OffscreenCanvas(32, 24).getContext('2d')
     ctx.drawImage(frame, 0, 0, 32, 24)
     const pixels = ctx.getImageData(0, 0, 32, 24).data
@@ -183,7 +186,9 @@ export async function sampleRenderedStage() {
       if (pixels[i + 3]) colors.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2])
     }
     if (colors.size < 2) throw new Error('Empty or uniform 3D canvas')
-    return { width: frame.displayWidth, height: frame.displayHeight, colors: colors.size }
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', pixels))
+    const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
+    return { width: frame.displayWidth, height: frame.displayHeight, colors: colors.size, pageMs, hash }
   } finally {
     clearTimeout(timeout)
     frame?.close()

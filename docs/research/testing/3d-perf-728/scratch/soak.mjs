@@ -1,6 +1,6 @@
 import { appendFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
-import { sampleRenderedStage } from './capture-policy.mjs'
+import { sampleRenderedStage, soakCanvasCheck } from './capture-policy.mjs'
 
 // 滑块与采样点均以页面的单调时钟为准，CDP 响应到达 Node 的时间只描述观察器。
 export function seekReplayTime(page, seconds) {
@@ -41,7 +41,20 @@ export async function captureSoak({ page, seek, seconds, file, result, tolerance
   Object.assign(result, { seconds, presentation, intervalSeconds: sampleMs / 1000, loopStartReplay: startReplay, loopSeconds: loopMs / 1000,
     soakStartedAt: first.utc, soakEndedAt: null, loopsCompleted: 0, elapsedMs: 0 })
   record('start', first)
+  const canvasAt = async state => {
+    const frame = await page.probe(sampleRenderedStage)
+    record('canvas', { ...frame, loop: result.loopsCompleted + 1, utc: state.utc, statePageMs: state.pageMs, replayTime: state.replayTime })
+    if (!/^[a-f0-9]{64}$/.test(frame.hash ?? '') || !Number.isFinite(frame.pageMs) ||
+        frame.width !== first.buffer[0] || frame.height !== first.buffer[1]) throw new Error('Invalid soak canvas sample')
+    if (frame.pageMs < state.pageMs || frame.pageMs - state.pageMs > tolerance * 1000) {
+      throw Object.assign(new Error('Late soak canvas sample'), { stopReason: 'deadline' })
+    }
+    return frame
+  }
   try {
+    let previousFrame = await canvasAt(first)
+    let lastChangeMs = previousFrame.pageMs
+    let loopChanged = false
     while (true) {
       const loopEndAt = anchor.pageMs + loopMs
       const until = Math.min(endAt, loopEndAt, last.pageMs + sampleMs)
@@ -58,22 +71,37 @@ export async function captureSoak({ page, seek, seconds, file, result, tolerance
       if (state.lost) throw Object.assign(new Error('WebGL context lost during soak'), { stopReason: 'context-lost' })
       if ((presentation === 'foreground' && !state.foreground) || String(state.buffer) !== String(first.buffer) || state.followed !== first.followed) throw Object.assign(new Error('Soak scene or foreground changed'), { stopReason: 'invalid-identity' })
       if (!Number.isFinite(state.replayTime) || Math.abs(state.replayTime - anchor.replayTime - elapsed / 1000) > tolerance) throw Object.assign(new Error('Soak playback did not complete the registered interval'), { stopReason: 'renderer-frozen' })
+      const frame = await canvasAt(state)
+      const gap = frame.pageMs - previousFrame.pageMs
+      if (gap < 0 || gap > sampleMs + tolerance * 1000) throw Object.assign(new Error('Missing soak canvas coverage'), { stopReason: 'deadline' })
+      if (frame.hash !== previousFrame.hash) {
+        loopChanged = true
+        lastChangeMs = frame.pageMs
+      }
+      // A short final fragment after the last seek may contain only one displayed frame.
+      const requireChange = loopEnd || (end && (result.loopsCompleted === 0 || elapsed >= sampleMs))
+      if (frame.pageMs - lastChangeMs > 2 * sampleMs + tolerance * 1000 || (requireChange && !loopChanged)) {
+        throw Object.assign(new Error('Replay canvas stopped changing during soak'), { stopReason: 'renderer-frozen' })
+      }
+      previousFrame = frame
       last = state
       if (loopEnd || end) {
         if (state.pageMs - Math.min(endAt, loopEndAt) > tolerance * 1000) {
           throw Object.assign(new Error('Could not observe the registered soak loop boundary in time'), { stopReason: 'deadline' })
         }
-        const frame = await page.probe(sampleRenderedStage)
-        record('canvas', { ...frame, utc: state.utc, replayTime: state.replayTime })
         if (loopEnd) result.loopsCompleted++
         if (end) break
         anchor = await seek(startReplay) ?? await snapshot(0)
         if (anchor.timeOrigin !== first.timeOrigin || !Number.isFinite(anchor.pageMs) || !Number.isFinite(anchor.replayTime) ||
             Math.abs(anchor.replayTime - startReplay) > tolerance) throw Object.assign(new Error('Soak seek identity changed'), { stopReason: 'invalid-identity' })
         record('seek', anchor)
+        previousFrame = await canvasAt(anchor)
+        lastChangeMs = previousFrame.pageMs
+        loopChanged = false
         last = anchor
       }
     }
+    result.canvasCheck = soakCanvasCheck
     result.stopReason = 'completed'
   } catch (error) {
     result.stopReason = error.stopReason ?? 'instrumentation-failure'
