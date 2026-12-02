@@ -63,8 +63,8 @@ describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
     expect(viewer).toMatch(/repositionResultCard\(\) \{\s*tc\.markTrajInfoDirty\(\)\s*tc\.updateTrajInfoPos\(\)\s*\}/)
     expect(viewer).toMatch(/new ResizeObserver\(\(\) => tc\.markTrajInfoDirty\(\)\)/)
     expect(viewer).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#turret-controls', '\.armor-back', '\.armor-shot-view-switch'\]\)/)
-    expect(template).toMatch(/const resultExpanded = ref\(!isShotPage\.value\)/)
-    expect(template).toMatch(/watch\(isShotPage, shot => \{ resultExpanded\.value = !shot \}\)/)
+    expect(template).toMatch(/const resultExpanded = ref\(!isShotPage\.value \|\| drawerMode\.value\)/)
+    expect(template).toMatch(/watch\(isShotPage, shot => \{ resultExpanded\.value = !shot \|\| drawerMode\.value \}\)/)
     expect(template).toMatch(/watch\(resultExpanded, \(\) => nextTick\(\(\) => viewer\?\.repositionResultCard\?\.\(\)\)\)/)
     expect(kernel).toMatch(/shotResultCardMetrics\(compactCard, shotResultCardScale\(/)
     const metrics = read('../utils/shotResultCardMetrics.js')
@@ -376,6 +376,26 @@ describe('engagement-distance result line localization', () => {
     expect(locales.zh.armor.avg_short).toBe('平均')
     expect(locales.en.armor.avg_short).toBe('avg')
     expect(locales.ru.armor.avg_short).toBe('сред.')
+  })
+
+  it('手机横屏：结果卡/点击读数/弹种HUD/炮塔控制合并进可收起的右侧抽屉，且不显示壳层汉堡与坦克名', () => {
+    const vue = read('./AgentArmorView.vue')
+    const body = vue.slice(vue.indexOf('id="armor-drawer-body"'), vue.indexOf('id="shot-replay-error"'))
+    for (const id of ['traj-info', 'click-info', 'corner-tr', 'turret-controls']) expect(body).toContain(`id="${id}"`)
+    expect(vue).toContain('data-testid="armor-drawer-toggle"')
+    expect(vue).toMatch(/const drawerOpen = ref\(true\)/)
+    expect(vue).toMatch(/shellChrome\?\.hostNav\(shellOwner, on\)/)
+    expect(vue).toMatch(/shellChrome\?\.hostNav\(shellOwner, false\)/)
+    const css = read('./agent-armor-view-hud-responsive.css')
+    expect(css).toMatch(/\.armor-view \.armor-drawer:not\(\.is-open\) \{\s*transform: translateX\(100%\)/)
+    expect(css).toMatch(/transition: transform var\(--duration-slow\) var\(--ease-standard\)/)
+    expect(css).toMatch(/--immersive-nav-reserve: 0px/)
+    expect(css).toMatch(/\.armor-view \.armor-stage\.is-drawer-open #canvas-container \{ transform: translateX\(calc\(var\(--armor-drawer-w\) \/ -2\)\)/)
+    const locales = JSON.parse(read('../locales/feature-messages.json'))
+    for (const lang of ['zh', 'en', 'ru']) {
+      expect(locales[lang].armor.drawer_open).toBeTruthy()
+      expect(locales[lang].armor.drawer_close).toBeTruthy()
+    }
   })
 })
 

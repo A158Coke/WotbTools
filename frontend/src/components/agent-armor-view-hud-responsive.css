@@ -233,3 +233,111 @@
         max-inline-size: calc(100% - max(var(--space-5), env(safe-area-inset-left)) - max(var(--space-5), env(safe-area-inset-right)) - var(--immersive-nav-reserve));
     }
 }
+
+/* 结果抽屉：非手机横屏时只是透明容器，子元素仍按原布局绝对定位 */
+.armor-view :is(.armor-drawer, .armor-drawer-body) { display: contents; }
+.armor-view .armor-drawer-handle { display: none; }
+
+@media (pointer: coarse) and (orientation: landscape) and (height <= 500px) {
+    .armor-view { --immersive-nav-reserve: 0px; --armor-drawer-w: min(19rem, 46%); }
+    .armor-view #info-panel {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        pointer-events: none;
+    }
+    .armor-view #corner-tl,
+    .armor-view.has-back #corner-tl { inline-size: auto; padding: 0 6px; }
+    .armor-view .armor-stage #canvas-container {
+        transform: translateX(0);
+        transition: transform var(--duration-slow) var(--ease-standard);
+    }
+    .armor-view .armor-stage.is-drawer-open #canvas-container { transform: translateX(calc(var(--armor-drawer-w) / -2)); }
+
+    .armor-view .armor-drawer {
+        display: block;
+        position: absolute;
+        inset-block: 0;
+        inset-inline-end: 0;
+        inline-size: var(--armor-drawer-w);
+        z-index: var(--pb-z-hud);
+        background: var(--color-surface-1);
+        border-inline-start: 1px solid var(--border);
+        box-shadow: var(--elevation-3);
+        transform: translateX(0);
+        visibility: visible;
+        transition: transform var(--duration-slow) var(--ease-standard), visibility 0s linear 0s;
+    }
+    .armor-view .armor-drawer:not(.is-open) {
+        transform: translateX(100%);
+        visibility: hidden;
+        transition: transform var(--duration-slow) var(--ease-standard), visibility 0s linear var(--duration-slow);
+    }
+    .armor-view .armor-drawer-handle {
+        position: absolute;
+        inset-block-start: 50%;
+        inset-inline-end: 100%;
+        translate: 0 -50%;
+        display: grid;
+        place-items: center;
+        inline-size: var(--hit-min);
+        block-size: calc(var(--hit-min) * 1.5);
+        padding: 0;
+        visibility: visible;
+        border: 1px solid var(--border);
+        border-inline-end: 0;
+        border-start-start-radius: var(--radius-md);
+        border-end-start-radius: var(--radius-md);
+        background: var(--color-surface-1);
+        color: var(--txt);
+        box-shadow: var(--elevation-2);
+    }
+    .armor-view .armor-drawer-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+        block-size: 100%;
+        padding: var(--space-3);
+        padding-inline-end: calc(var(--space-3) + env(safe-area-inset-right));
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    /* stylelint-disable declaration-no-important -- 查看器用内联 left/top/transform/max-width 定位结果卡，抽屉内必须压过这些内联样式 */
+    .armor-view .armor-drawer-body > :is(#traj-info, #click-info, #turret-controls, .armor-bottom-controls) {
+        position: static !important;
+        inset: auto !important;
+        transform: none !important;
+        inline-size: auto !important;
+        max-inline-size: none !important;
+        max-block-size: none !important;
+        margin: 0 !important;
+        flex: none;
+        white-space: normal;
+    }
+    /* stylelint-enable declaration-no-important */
+    .armor-view .armor-drawer-body > #traj-info { overflow: visible; pointer-events: auto; cursor: default; }
+    .armor-view .armor-drawer-body > #click-info { pointer-events: auto; }
+    .armor-view .armor-drawer-body > #turret-controls { padding: var(--space-2) var(--space-3); overflow: visible; }
+    .armor-view .armor-drawer-body .armor-bottom-controls {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+        pointer-events: auto;
+    }
+    .armor-view .armor-drawer-body .armor-bottom-controls > :is(#corner-tr, #corner-br) {
+        position: static;
+        inset: auto;
+        inline-size: auto;
+        max-inline-size: none;
+        max-block-size: none;
+        overflow: visible;
+        padding: 0;
+        background: none;
+        border: 0;
+        box-shadow: none;
+    }
+    .armor-view .armor-drawer-body #armor-result-legend:not([hidden]) { display: flex; }
+}

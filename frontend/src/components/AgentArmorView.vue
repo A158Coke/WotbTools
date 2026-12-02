@@ -99,12 +99,26 @@ const shellOwner = Symbol('agent-armor')
 const { isPhone } = usePlaybackPhoneForm()
 const { isPortrait } = usePlaybackPortraitViewport()
 const wantsImmersive = computed(() => coarse.value && isPhone.value && !isPortrait.value && webgl.supported)
-watch(wantsImmersive, (on) => shellChrome?.request(shellOwner, on), { immediate: true })
-onBeforeUnmount(() => shellChrome?.request(shellOwner, false))
+watch(wantsImmersive, (on) => {
+    shellChrome?.request(shellOwner, on)
+    shellChrome?.hostNav(shellOwner, on)
+}, { immediate: true })
+onBeforeUnmount(() => {
+    shellChrome?.request(shellOwner, false)
+    shellChrome?.hostNav(shellOwner, false)
+})
+const drawerMode = wantsImmersive
+const drawerOpen = ref(true)
+const drawerInert = computed(() => (drawerMode.value && !drawerOpen.value ? true : undefined))
 const forcedLandscape = useForcedLandscape(computed(() => webgl.supported))
-const resultExpanded = ref(!isShotPage.value)
-watch(isShotPage, shot => { resultExpanded.value = !shot })
+const resultExpanded = ref(!isShotPage.value || drawerMode.value)
+watch(isShotPage, shot => { resultExpanded.value = !shot || drawerMode.value })
+watch(drawerMode, on => { if (on) resultExpanded.value = true })
 watch(resultExpanded, () => nextTick(() => viewer?.repositionResultCard?.()))
+function toggleResult() {
+    if (drawerMode.value) return
+    resultExpanded.value = !resultExpanded.value
+}
 const onboarding = inject(ONBOARDING_KEY, null)
 onMounted(() => onboarding?.registerSurface('armor', {
     ready: () => load.value.state === 'ready',
@@ -289,7 +303,7 @@ onBeforeUnmount(() => {
         <dl><div v-for="gesture in shotGestures" :key="gesture.action"><dt>{{ gesture.input }}</dt><dd>{{ gesture.action }}</dd></div></dl>
     </section>
     <Scene3DStatus v-if="!webgl.supported" mode="unsupported" :webgl-status="webgl.status" />
-    <div v-else :key="attempt" class="armor-stage" :class="{ 'is-tools-open': toolsOpen }" data-testid="armor-stage">
+    <div v-else :key="attempt" class="armor-stage" :class="{ 'is-tools-open': toolsOpen, 'is-drawer-open': drawerMode && drawerOpen }" data-testid="armor-stage">
         <div class="armor-legacy-loading" hidden><div id="loading">{{ $t('armor.loading') }}</div></div>
         <div id="canvas-container"></div>
         <ArmorToolsPanel
@@ -326,80 +340,94 @@ onBeforeUnmount(() => {
                 @close="closePicker"
             />
         </div>
-        <div id="click-info">
-            <h3 id="click-part">—</h3>
-            <div class="row"><span>{{ $t('armor.base_armor') }}</span><span id="click-armor">—</span></div>
-            <div class="row"><span>{{ $t('armor.angle') }}</span><span id="click-angle">—</span></div>
-            <div class="row"><span>{{ $t('armor.effective') }}</span><span id="click-effective">—</span></div>
-            <div class="row"><span>{{ $t('armor.penetration') }}</span><span id="click-pen">—</span></div>
-            <div class="row"><span>{{ $t('armor.result') }}</span><span id="click-result">—</span></div>
-        </div>
-        <div class="armor-bottom-controls">
-        <div id="corner-tr">
-            <ArmorShotHud
-                :shooter-id="shooterSetupId"
-                :distance-state="load.state === 'ready' ? distanceState : null"
-                :shot-state="load.state === 'ready' ? shotState : null"
-                @distance="value => viewer?.setDistance?.(value)"
-                :scfg="shooterConfigValue"
-                :upgrade="armorUpgrade(route.query.supgrade)"
-                :abilities="route.query.sabilities"
-                :shell="route.query.shell"
-                :eqcal="route.query.eqcal"
-                :eqenh="route.query.eqenh"
-                :eqpitch="route.query.eqpitch"
-                :calibrated-default="!!activeShot?.shooter_equipment?.calibrated_shells"
-                :enhanced-default="!!activeShot?.target_equipment?.enhanced_armor"
-                :pitch-default="recordedPitchDevice"
-                :pitch-available="pitchDeviceAvailable"
-                @shell="index => applyShotSetup({ shell: index })"
-                @calibrated="value => applyShotSetup({ eqcal: value })"
-                @enhanced="value => applyShotSetup({ eqenh: value })"
-                @pitch="value => applyShotSetup({ eqpitch: value })"
-                @ready="value => hudReady = value"
-            />
-            <div id="shell-selector" style="display:none;">
-                <label for="shell-select">{{ $t('armor.shell') }} </label>
-                <select id="shell-select"></select>
-            </div>
-            <div id="view-toggle">
-                <button id="collision-btn" type="button" aria-pressed="false" :title="$t('armor.thickness_scale')" :disabled="!viewerReady">{{ $t('armor.show_collision') }}</button>
-                <button id="penetration-btn" type="button" aria-pressed="false" :disabled="!viewerReady">{{ $t('armor.heatmap') }}</button>
-                <div id="armor-filters" class="armor-filters" hidden>
-                    <button id="filter-primary" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_primary') }}</button>
-                    <button id="filter-spaced" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_spaced') }}</button>
-                    <button id="filter-external" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_external') }}</button>
+        <aside id="armor-drawer" class="armor-drawer" :class="{ 'is-open': drawerOpen }" data-testid="armor-drawer">
+            <button
+                type="button"
+                class="armor-drawer-handle"
+                data-testid="armor-drawer-toggle"
+                aria-controls="armor-drawer-body"
+                :aria-expanded="drawerOpen ? 'true' : 'false'"
+                :aria-label="drawerOpen ? $t('armor.drawer_close') : $t('armor.drawer_open')"
+                :title="drawerOpen ? $t('armor.drawer_close') : $t('armor.drawer_open')"
+                @click="drawerOpen = !drawerOpen"
+            ><ChevronRight v-if="drawerOpen" :size="18" aria-hidden="true" /><ChevronLeft v-else :size="18" aria-hidden="true" /></button>
+            <div id="armor-drawer-body" class="armor-drawer-body" :inert="drawerInert">
+                <div
+                    id="traj-info"
+                    style="display:none;"
+                    role="button"
+                    tabindex="0"
+                    :class="{ 'is-expanded': resultExpanded }"
+                    :aria-expanded="resultExpanded ? 'true' : 'false'"
+                    :aria-label="$t('armor.result_details')"
+                    data-testid="armor-result-pill"
+                    @click="toggleResult"
+                    @keydown.enter.prevent="toggleResult"
+                    @keydown.space.prevent="toggleResult"
+                ></div>
+                <div id="click-info">
+                    <h3 id="click-part">—</h3>
+                    <div class="row"><span>{{ $t('armor.base_armor') }}</span><span id="click-armor">—</span></div>
+                    <div class="row"><span>{{ $t('armor.angle') }}</span><span id="click-angle">—</span></div>
+                    <div class="row"><span>{{ $t('armor.effective') }}</span><span id="click-effective">—</span></div>
+                    <div class="row"><span>{{ $t('armor.penetration') }}</span><span id="click-pen">—</span></div>
+                    <div class="row"><span>{{ $t('armor.result') }}</span><span id="click-result">—</span></div>
+                </div>
+                <div class="armor-bottom-controls">
+                <div id="corner-tr">
+                    <ArmorShotHud
+                        :shooter-id="shooterSetupId"
+                        :distance-state="load.state === 'ready' ? distanceState : null"
+                        :shot-state="load.state === 'ready' ? shotState : null"
+                        @distance="value => viewer?.setDistance?.(value)"
+                        :scfg="shooterConfigValue"
+                        :upgrade="armorUpgrade(route.query.supgrade)"
+                        :abilities="route.query.sabilities"
+                        :shell="route.query.shell"
+                        :eqcal="route.query.eqcal"
+                        :eqenh="route.query.eqenh"
+                        :eqpitch="route.query.eqpitch"
+                        :calibrated-default="!!activeShot?.shooter_equipment?.calibrated_shells"
+                        :enhanced-default="!!activeShot?.target_equipment?.enhanced_armor"
+                        :pitch-default="recordedPitchDevice"
+                        :pitch-available="pitchDeviceAvailable"
+                        @shell="index => applyShotSetup({ shell: index })"
+                        @calibrated="value => applyShotSetup({ eqcal: value })"
+                        @enhanced="value => applyShotSetup({ eqenh: value })"
+                        @pitch="value => applyShotSetup({ eqpitch: value })"
+                        @ready="value => hudReady = value"
+                    />
+                    <div id="shell-selector" style="display:none;">
+                        <label for="shell-select">{{ $t('armor.shell') }} </label>
+                        <select id="shell-select"></select>
+                    </div>
+                    <div id="view-toggle">
+                        <button id="collision-btn" type="button" aria-pressed="false" :title="$t('armor.thickness_scale')" :disabled="!viewerReady">{{ $t('armor.show_collision') }}</button>
+                        <button id="penetration-btn" type="button" aria-pressed="false" :disabled="!viewerReady">{{ $t('armor.heatmap') }}</button>
+                        <div id="armor-filters" class="armor-filters" hidden>
+                            <button id="filter-primary" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_primary') }}</button>
+                            <button id="filter-spaced" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_spaced') }}</button>
+                            <button id="filter-external" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_external') }}</button>
+                        </div>
+                    </div>
+                    <div id="armor-result-legend" class="armor-legend" role="list" :aria-label="$t('armor.result_legend')"><span class="armor-legend-item is-pen" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_penetration') }}</span><span class="armor-legend-item is-may" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_may_penetrate') }}</span>
+                        <span class="armor-legend-item is-rico" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_ricochet') }}</span><span class="armor-legend-item is-blocked" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_blocked') }}</span></div>
+                </div>
+                <div id="corner-br">
+                    <div v-if="!isShotPage" id="controls-hint">{{ hint }}</div>
+                </div>
+                </div>
+                <div id="turret-controls">
+                    <div v-if="!isShotPage && !cleanQuery" class="armor-camera-presets" role="group" :aria-label="$t('armor.camera_presets')">
+                        <button type="button" class="armor-scene-button" data-testid="armor-camera-front" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('front', { preserveView: true })">{{ $t('armor.camera_front') }}</button>
+                        <button type="button" class="armor-scene-button" data-testid="armor-camera-hull-down" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('hull_down', { preserveView: true })">{{ $t('armor.camera_hull_down') }}</button>
+                    </div>
+                    <div class="ctrl-row"><label>{{ $t('armor.turret') }}</label><span id="turret-val">0°</span></div>
+                    <div class="ctrl-row"><label>{{ $t('armor.gun') }}</label><span id="gun-val">0°</span></div>
                 </div>
             </div>
-            <div id="armor-result-legend" class="armor-legend" role="list" :aria-label="$t('armor.result_legend')"><span class="armor-legend-item is-pen" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_penetration') }}</span><span class="armor-legend-item is-may" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_may_penetrate') }}</span>
-                <span class="armor-legend-item is-rico" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_ricochet') }}</span><span class="armor-legend-item is-blocked" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_blocked') }}</span></div>
-        </div>
-        <div id="corner-br">
-            <div v-if="!isShotPage" id="controls-hint">{{ hint }}</div>
-        </div>
-        </div>
-        <div
-            id="traj-info"
-            style="display:none;"
-            role="button"
-            tabindex="0"
-            :class="{ 'is-expanded': resultExpanded }"
-            :aria-expanded="resultExpanded ? 'true' : 'false'"
-            :aria-label="$t('armor.result_details')"
-            data-testid="armor-result-pill"
-            @click="resultExpanded = !resultExpanded"
-            @keydown.enter.prevent="resultExpanded = !resultExpanded"
-            @keydown.space.prevent="resultExpanded = !resultExpanded"
-        ></div>
+        </aside>
         <div id="shot-replay-error" role="alert" aria-live="assertive" style="display:none;"></div>
-        <div id="turret-controls">
-            <div v-if="!isShotPage && !cleanQuery" class="armor-camera-presets" role="group" :aria-label="$t('armor.camera_presets')">
-                <button type="button" class="armor-scene-button" data-testid="armor-camera-front" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('front', { preserveView: true })">{{ $t('armor.camera_front') }}</button>
-                <button type="button" class="armor-scene-button" data-testid="armor-camera-hull-down" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('hull_down', { preserveView: true })">{{ $t('armor.camera_hull_down') }}</button>
-            </div>
-            <div class="ctrl-row"><label>{{ $t('armor.turret') }}</label><span id="turret-val">0°</span></div>
-            <div class="ctrl-row"><label>{{ $t('armor.gun') }}</label><span id="gun-val">0°</span></div>
-        </div>
         <Scene3DStatus
             v-if="load.state === 'loading'"
             mode="loading"
