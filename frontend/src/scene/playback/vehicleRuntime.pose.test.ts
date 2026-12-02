@@ -139,9 +139,14 @@ describe('playback track damage and observed module states', () => {
         clock, victim_eid: 1, component_code: 34, component: 'right_track', state_code: 2, state: 'critical',
       })),
       consumables: [{ clock: 87.28, eid: 1, logical_item_id: 'REPAIR_KIT', state_name: 'ACTIVATED' }],
+      track_repair_events: [
+        { clock: 94, vehicle_eid: 1, component_code: 35, broken_at: 92.78 },
+        { clock: 94, vehicle_eid: 2, component_code: 34, broken_at: 92.78 },
+        { clock: 96.99, vehicle_eid: 1, component_code: 34, broken_at: 92.78 },
+      ],
     }
     const { deps } = makeDeps(data, { getT: () => time, sceneLifeAt: (_v, at) =>
-      at >= 94 ? { lifeState: 'DESTROYED' } : null })
+      at >= 99 ? { lifeState: 'DESTROYED' } : null })
     provider.bytes.mockImplementation(async url => new Uint8Array([url.endsWith('track_damage.glb') ? 1 : 0]))
     jsonRoutes({ susp: null })
     const runtime = createVehicleRuntime(deps)
@@ -162,7 +167,10 @@ describe('playback track damage and observed module states', () => {
     expectAt(86, true)
     expectAt(87.28, false)
     expectAt(93, true)
-    expectAt(94, false)
+    expectAt(96, true)
+    expectAt(96.99, false)
+    expectAt(99, false)
+    expectAt(96, true)
     expectAt(86, true)
     runtime.dispose()
   })

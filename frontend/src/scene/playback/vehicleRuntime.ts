@@ -101,7 +101,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     const gunGeo = new THREE.CylinderGeometry(0.14, 0.18, 5.4, 8);
     const grilleGeo = new THREE.BoxGeometry(2.0, 0.4, 0.5);
     const moduleTimelines = new Map<number, ModuleCrewTransition[]>()
-    const moduleHitFeedback = collectModuleHitFeedback(data.module_damage_events, data.consumables)
+    const moduleHitFeedback = collectModuleHitFeedback(data.module_damage_events, data.consumables, data.track_repair_events)
     for (const event of data.module_crew_states ?? []) {
       const transition = moduleCrewTransitionOf(event, event.clock)
       if (!transition) continue

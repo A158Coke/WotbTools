@@ -240,6 +240,19 @@ export function validateAgentPlayback(value: unknown): AgentPlaybackFacet {
     const events = assertArray(pb.consumables, 'playback.consumables')
     events.forEach((event, i) => validateConsumableEvent(event, `playback.consumables[${i}]`))
   }
+  if (pb.track_repair_events !== undefined) {
+    const events = assertArray(pb.track_repair_events, 'playback.track_repair_events')
+    events.forEach((event, i) => {
+      const ctx = `playback.track_repair_events[${i}]`
+      const repair = assertObject(event, ctx)
+      assertNonNegativeInteger(repair.vehicle_eid, `${ctx}.vehicle_eid`, 0xffffffff)
+      const brokenAt = assertFiniteNumber(repair.broken_at, `${ctx}.broken_at`)
+      const clock = assertFiniteNumber(repair.clock, `${ctx}.clock`)
+      if ((repair.component_code !== 34 && repair.component_code !== 35) || clock <= brokenAt) {
+        throw new Error(`agent facets: ${ctx} 必须是有效的履带维修区间`)
+      }
+    })
+  }
   if (pb.armor_states !== undefined) {
     const tracks = assertArray(pb.armor_states, 'playback.armor_states') as AgentArmorStateTrack[]
     tracks.forEach((track, i) => {
