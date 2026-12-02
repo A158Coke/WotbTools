@@ -6,6 +6,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
 import { shadowQualityEligible } from '../scene/playback/quality.js'
 import { usePlaybackPortraitViewport } from '../composables/usePlaybackPortraitViewport.js'
+import { useSceneDistEdge } from '../composables/useSceneDistEdge.js'
 import { sceneStageMessage, sceneStageProgress } from '../scene/playbackStore.js'
 import Scene3DStatus from './Scene3DStatus.vue'
 import PlaybackTransport from './PlaybackTransport.vue'
@@ -112,26 +113,7 @@ const transportUnavailable = computed(() => !store.hasData || uiHidden.value
 // 远近滑块的显示条件：模板里的 SceneDistanceSlider 与根节点 .scene-dist-edge（全屏时给滑块让列）共用这一份
 const sceneDistVisible = computed(() => isPhone.value && !isPortrait.value && !uiHidden.value
   && (store.cam === 'free' || store.cam === 'top'))
-// 全屏且滑块实际显示时，右侧队伍栏与 HUD 需要按滑块的真实宽度（随语言/字号变化）让列。
-const sceneDistEdge = computed(() => isFullscreen.value && sceneDistVisible.value)
-const sceneDistSlider = ref(null)
-const sceneDistEl = ref(null)
-const sceneDistWidth = ref(0)
-function syncSceneDistWidth() {
-  const el = sceneDistEl.value
-  sceneDistWidth.value = el ? Math.ceil(el.getBoundingClientRect().width) : 0
-}
-watch([sceneDistVisible, sceneDistSlider], async () => {
-  await nextTick()
-  const el = sceneDistVisible.value ? sceneDistSlider.value?.$el : null
-  sceneDistEl.value = el instanceof HTMLElement ? el : null
-  syncSceneDistWidth()
-}, { flush: 'post' })
-useResizeObserver(sceneDistEl, syncSceneDistWidth)
-// 让列宽跟随滑块真实渲染宽度（标签语言/字号会改变宽度）；未测量时不输出变量，由 CSS 回退值兜底。
-const sceneDistCssVars = computed(() => sceneDistWidth.value > 0
-  ? { '--pb-scene-dist-width': `${sceneDistWidth.value}px` }
-  : {})
+const { sceneDistEdge, sceneDistSlider, sceneDistCssVars } = useSceneDistEdge(isFullscreen, sceneDistVisible)
 const floatingFullscreen = computed(() => transportUnavailable.value || (isPhone.value && isPortrait.value))
 const floatingSettings = computed(() => isFullscreen.value && !uiHidden.value
   && (transportUnavailable.value || annotationOpen.value))
