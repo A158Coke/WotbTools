@@ -139,7 +139,8 @@ describe('armor shell and readiness ownership', () => {
   })
   it('射手数据未就绪时排队换炮，不拿上一辆车的 shooterData 重载', () => {
     expect(kernel).toMatch(/let pendingShooterConfig(?:: [A-Za-z]+ \| null)? = null;/)
-    expect(kernel).toMatch(/dl\.setPendingShooterConfig\(\{ tankId: dl\.getCurrentShooterId\(\), index: idx \}\);/)
+    expect(kernel).toContain('const shooterId = dl.getCurrentShooterId();')
+    expect(kernel).toMatch(/dl\.setPendingShooterConfig\(\{ tankId: shooterId, index: idx \}\);/)
     expect(kernel).toMatch(/pendingShooterConfig\.tankId === tid && pendingShooterConfig\.tankId === currentShooterId/)
   })
   it('只重建场景时保留已挂载子组件的 readiness', () => {

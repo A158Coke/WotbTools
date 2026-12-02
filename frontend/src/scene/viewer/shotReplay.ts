@@ -97,7 +97,7 @@ import { mirrorShotData } from './viewerMath.js'
 import { shotResultClass } from '../../utils/shotResultClass.js'
 import { renderMissShotAnnotation } from './shotReplayMiss.js'
 import type {
-    ArmorStateDecl, PoseTickSample, ReplayShot, ShellSpec, TankData, Vec3,
+    PoseTickSample, ReplayShot, ShellSpec, TankData, Vec3,
 } from './viewerContracts.js'
 import type { ModelLifecycleHandle } from './modelLifecycle.js'
 import type { TrajectoryCardHandle } from './trajectoryCard.js'
@@ -108,7 +108,7 @@ interface ShotControls {
     update(): void
     maxDistance: number
     minDistance: number
-    mouseButtons: Record<string, number>
+    mouseButtons: import('three/addons/controls/OrbitControls.js').OrbitControls['mouseButtons']
     screenSpacePanning: boolean
 }
 
@@ -150,7 +150,7 @@ export interface ShotReplayDeps {
     getShooterShells(): ShellSpec[]
     getShooterData(): TankData | null
     getPenetrationMode(): boolean
-    getArmorStateDecl(): ArmorStateDecl | null
+    getArmorStateDecl: import('./collisionView.js').CollisionViewHandle['getArmorStateDecl']
     getTurretDeg(): number
     getGunDeg(): number
     setWorldOverviewMode(on: boolean): void
