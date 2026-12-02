@@ -7,7 +7,7 @@ import type { VehicleDamageState } from '../utils/shotComponentDamage.js'
 const props = defineProps<{ states: readonly VehicleDamageState[], compact?: boolean }>()
 const { t } = useI18n()
 
-// Sprite names from the client's Battle/DamageInfo/DamageInfoMarker.styles.yaml.
+// Sprites exported from the client's DamagedModules module and crew atlases.
 const icons = new Map([
   ['ENGINE', 'engine'],
   ['AMMO_RACK', 'ammo-rack'],
@@ -17,24 +17,22 @@ const icons = new Map([
   ['GUN', 'gun'],
   ['TURRET_ROTATOR', 'tower'],
   ['OBSERVATION_DEVICE', 'triplex'],
-  ['COMMANDER', 'crew'],
-  ['DRIVER', 'crew'],
-  ['GUNNER', 'crew'],
-  ['LOADER', 'crew'],
-  ['RADIOMAN', 'crew'],
+  ['COMMANDER', 'commander'],
+  ['DRIVER', 'driver'],
+  ['GUNNER', 'gunner'],
+  ['LOADER', 'loader'],
+  ['RADIOMAN', 'radioman'],
 ])
-const damageIconBackground = computed(() => {
-  const url = assetProvider.imageUrl('/ui/battle-damage/bg_damage-info_icon-bg@2x.webp')
-  return url ? `url("${url}")` : undefined
-})
+const disabledStates = new Set(['CRITICAL_DISABLED', 'MODULE_CRITICAL', 'CREW_CRITICAL'])
 const failedIcons = ref(new Set<string>())
 const items = computed(() => props.states.map(state => {
   const icon = icons.get(state.component)
-  const url = icon ? assetProvider.imageUrl(`/ui/battle-damage/icon_shooting-fb_${icon}_m@2x.webp`) : null
-  return { state, iconUrl: url && !failedIcons.value.has(url) ? url : null }
+  const disabled = disabledStates.has(state.state)
+  const variant = disabled ? 'destroyed' : 'damaged'
+  const url = icon ? assetProvider.imageUrl(`/ui/battle-damage/${icon}-${variant}.webp`) : null
+  return { state, disabled, iconUrl: url && !failedIcons.value.has(url) ? url : null }
 }))
 const componentName = (component: string) => t(`recon.map.playback.module_component.${component}`)
-const severe = (state: string) => ['CRITICAL_DISABLED', 'MODULE_CRITICAL', 'CREW_CRITICAL', 'CREW_SHELL_SHOCKED'].includes(state)
 const description = ({ component, state, source }: VehicleDamageState) => [
   componentName(component),
   t(`recon.map.playback.module_value.${state}`),
@@ -44,16 +42,13 @@ const description = ({ component, state, source }: VehicleDamageState) => [
 
 <template>
   <ul v-if="states.length" class="vehicle-damage-badges" :class="{ 'is-compact': compact }"
-    :style="{ '--damage-icon-background': damageIconBackground }"
     role="list" :aria-label="t('agentShots.component_damage')" data-test="vehicle-damage-badges">
-    <li v-for="{ state: item, iconUrl } in items" :key="item.component" class="vehicle-damage-badge"
-      :class="{ 'is-severe': severe(item.state) }" :data-component="item.component"
+    <li v-for="{ state: item, disabled, iconUrl } in items" :key="item.component" class="vehicle-damage-badge"
+      :class="{ 'is-severe': disabled }" :data-component="item.component"
       :data-state="item.state" :data-source="item.source" :title="compact ? description(item) : undefined"
       :aria-label="compact ? description(item) : undefined">
-      <span v-if="iconUrl" class="damage-sprite">
-        <img :src="iconUrl" width="24" height="24" alt="" class="damage-icon"
-          @error="failedIcons.add(iconUrl)" />
-      </span>
+      <img v-if="iconUrl" :src="iconUrl" width="16" height="16" alt="" class="damage-icon"
+        @error="failedIcons.add(iconUrl)" />
       <span v-else-if="compact" aria-hidden="true">{{ componentName(item.component) }}</span>
       <span v-if="!compact">{{ description(item) }}</span>
     </li>
@@ -68,17 +63,17 @@ const description = ({ component, state, source }: VehicleDamageState) => [
   font: var(--type-caption);
 }
 .vehicle-damage-badge.is-severe { color: var(--color-danger); }
-.is-compact { justify-content: center; max-width: var(--pb-label-hp-bar-width); }
-.is-compact .vehicle-damage-badge { white-space: nowrap; }
-.damage-sprite { position: relative; flex: none; }
-.damage-sprite::before {
-  position: absolute;
-  inset: 0;
-  background: currentColor;
-  mask: var(--damage-icon-background, none) center / contain no-repeat;
-  content: '';
+.is-compact {
+  justify-content: center;
+  gap: calc(var(--space-1) / 2);
+  max-width: var(--pb-label-hp-bar-width);
 }
-.damage-icon { position: relative; display: block; }
+.is-compact .vehicle-damage-badge { max-width: 100%; overflow-wrap: anywhere; }
+.damage-icon { display: block; flex: none; object-fit: contain; }
+.is-compact .damage-icon {
+  width: calc(var(--space-3) + var(--space-1) / 2);
+  height: calc(var(--space-3) + var(--space-1) / 2);
+}
 @media (hover: hover) {
   .is-compact .vehicle-damage-badge { pointer-events: auto; }
 }

@@ -81,13 +81,16 @@ describe('PlaybackVehicleLabel 垂直层级', () => {
       { component: 'LEFT_TRACK', state: 'CRITICAL_DISABLED' },
       { component: 'AMMO_RACK', state: 'DAMAGED_DEGRADED' },
       { component: 'COMMANDER', state: 'CREW_SHELL_SHOCKED' },
+      { component: 'DRIVER', state: 'CREW_CRITICAL' },
     ] })
     const badges = wrapper.get('[data-test="vehicle-damage-badges"]')
     expect(badges.element.nextElementSibling?.querySelector('.pb-hp-bar')).toBeTruthy()
     const track = badges.get('[data-component="LEFT_TRACK"]')
-    expect(track.get('img').attributes('src')).toBe('/ui/battle-damage/icon_shooting-fb_tracks_m@2x.webp')
+    expect(track.get('img').attributes('src')).toBe('/ui/battle-damage/tracks-destroyed.webp')
     expect(track.text()).toBe('')
-    expect(badges.get('[data-component="COMMANDER"] img').attributes('src')).toBe('/ui/battle-damage/icon_shooting-fb_crew_m@2x.webp')
+    expect(badges.get('[data-component="AMMO_RACK"] img').attributes('src')).toBe('/ui/battle-damage/ammo-rack-damaged.webp')
+    expect(badges.get('[data-component="DRIVER"] img').attributes('src')).toBe('/ui/battle-damage/driver-destroyed.webp')
+    expect(badges.get('[data-component="COMMANDER"] img').attributes('src')).toBe('/ui/battle-damage/commander-damaged.webp')
     expect(badges.get('[data-component="COMMANDER"]').attributes('data-state')).toBe('CREW_SHELL_SHOCKED')
     await track.get('img').trigger('error')
     expect(track.text()).toBe('recon.map.playback.module_component.LEFT_TRACK')
