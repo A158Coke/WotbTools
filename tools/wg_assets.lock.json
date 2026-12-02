@@ -1,0 +1,267 @@
+{
+  "schema": "wg-assets-tools-v1",
+  "upstream": {
+    "repository": "https://github.com/fanypcd/WoT-Blitz-Agent",
+    "commit": "70118accd76e98e6f5d5075b7ab7420a9857a2be"
+  },
+  "files": [
+    {
+      "path": "tools/asset_release.py",
+      "sha256": "f1836cdfa5aa9591beb5e4a701077a68b35838094518933bc55be67088a123df"
+    },
+    {
+      "path": "tools/asset_store.py",
+      "sha256": "471bb65a0cf254cbf1f8151cd1dd9bd08a946c36f719fc240aa722d48baca0cd"
+    },
+    {
+      "path": "tools/compare_vehicle_data.py",
+      "sha256": "18e9e65db0f31250f2e8d9e37c7bc965d3aabb0b5495d5144c3efd9a33e08e8d"
+    },
+    {
+      "path": "tools/emit_vehicle_pb.py",
+      "sha256": "b999946b7cb37ab7934f87a5d08461bb72ffac560d89ac69010938ffa78a4e3d"
+    },
+    {
+      "path": "tools/export_research_loadout.py",
+      "sha256": "0d1dcdaaf28bad09a784e85a26da5929df55a4ac7f0dc26b3e8ee66d0bc47dd9"
+    },
+    {
+      "path": "tools/export_tank_glb.py",
+      "sha256": "9b9834e35278cf90115109c8317cf257d3e27dad9964cb7aef5d375e3ff55a31"
+    },
+    {
+      "path": "tools/export_tank_mechanics.py",
+      "sha256": "3c1f50e78423d0695e71bd221f56c8ca5c6859dba3b52b6e7cecd4c53460f3d5"
+    },
+    {
+      "path": "tools/extract_vehicles.py",
+      "sha256": "218fc56851089c6bacbaf725e551b88c0ca6920e24d34ef4156bdc10811a8e68"
+    },
+    {
+      "path": "tools/wotbtools/dlc_packs.py",
+      "sha256": "dff5b109f773150888f06a92e491b490fec74241484eb6f3cd8bcade929d339a"
+    },
+    {
+      "path": "tools/wotbtools/wotb_sc2.py",
+      "sha256": "0e07cbafeeb5c2c2d425120f1c4195084cf2b528690c1c22cfb66e4a1ae240d4"
+    },
+    {
+      "path": "tools/wotbtools/wotb_scg.py",
+      "sha256": "57a9e11d74b0575ee4988082096b733973dad59511946780f9384e1dbb1c68cf"
+    }
+  ],
+  "profile": "wg-win-dvpl-v1",
+  "normalization_version": 1,
+  "normalization_epoch": "1970-01-01T00:00:00Z",
+  "languages": [
+    "en",
+    "zh-Hans"
+  ],
+  "runtime": {
+    "platform": "x86_64-unknown-linux-gnu",
+    "python": "3.12",
+    "rust_toolchain": "1.91.1",
+    "dependencies": {
+      "Pillow": "11.3.0",
+      "PyYAML": "6.0.2",
+      "imagecodecs": "2025.3.30",
+      "numpy": "2.2.6",
+      "fastjsonschema": "2.21.2"
+    },
+    "cargo_lock_sha256": "61c856f3e1ef02f82bfb36668316dc181fe4e18a17b2f7ba53adff2c26b070d0",
+    "agent_binary": {
+      "path": "target/debug/wotb-agent",
+      "sha256": "db0941bc4f6866352d7f9229d7ec9c9776ab19b4bc0a95183aa60cb0cceda699"
+    },
+    "wheels": {
+      "fastjsonschema": {
+        "filename": "fastjsonschema-2.21.2-py3-none-any.whl",
+        "sha256": "1c797122d0a86c5cace2e54bf4e819c36223b552017172f32c5c024a6b77e463",
+        "payload_sha256": "d738dff0df46f2156a0bd9431adf39863cb4f5efd976ebd89d66fd3c0c86fec6"
+      },
+      "imagecodecs": {
+        "filename": "imagecodecs-2025.3.30-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "sha256": "6583fdcac9a4cd75a7701ed7fac7e74d3836807eb9f8aee22f60f519b748ff56",
+        "payload_sha256": "d0bc414a272f19918785dc070ad297d02d06c940d420f4b4c11c7c069b0582ac"
+      },
+      "numpy": {
+        "filename": "numpy-2.2.6-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "sha256": "fd83c01228a688733f1ded5201c678f0c53ecc1006ffbc404db9f7a899ac6249",
+        "payload_sha256": "4214d078d8543e75f4ff13ad819b810676a1edf91f652b88abdc10f8518e4a19"
+      },
+      "Pillow": {
+        "filename": "pillow-11.3.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        "sha256": "676b2815362456b5b3216b4fd5bd89d362100dc6f4945154ff172e206a22c024",
+        "payload_sha256": "14b3c787654e86edf68a4f8ddc7dfbb589f2c5ec11a60de336dd78a8f535bf6e"
+      },
+      "PyYAML": {
+        "filename": "PyYAML-6.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "sha256": "80bab7bfc629882493af4aa31a4cfa43a4c57c83813253626916b8c7ada83476",
+        "payload_sha256": "7a1c8c2415ac10a8488bdd6bdd767cc1c8d2732c82140fcc0fa5c98b17a06af8"
+      }
+    },
+    "requirements_sha256": "ff23f1b913a782e6ec3306a393a051ddc2bfa3bdd1d8416d2a05c2f7bbe74c5c"
+  },
+  "allowed_supplement_fields": {
+    "mechanic-localization": [
+      "title",
+      "description"
+    ],
+    "model-textures": [
+      "visual_model"
+    ]
+  },
+  "consumer_contract": {
+    "frontend/src/scene/agentData.ts": "399f87646a64b15acf662ebd995ac4277f3ec24664c432d5ab4c4aba4377c90f",
+    "frontend/src/utils/researchCatalog.js": "0982b9e540e530196a8b5b8a4eb73d8b47049ada6eddaf828756adcc6ed53e92",
+    "frontend/src/replay-local/compute/characteristics.ts": "bfcf44d2b4965c3c24a63d062ff8a1364e5be5f87bb9f0dda619702e7f5d9767",
+    "frontend/src/replay-local/compute/tankSetupCore.ts": "42b7267983f18c1e6ebb893dc5c82b0f19228ad285d99d4c1c0716ba8943d1e7",
+    "frontend/src/replay-local/compute/tankUpgradeProjection.ts": "b4d713962b7fb16f3f64663d0942fb9605af20e3252a9cc5631d7992fe2ada88",
+    "frontend/src/replay-local/compute/tankUpgradeMechanics.ts": "23867267b86b749a8d19bfce0188d92ad417227c9781f4ae61f8daf35d64a1f5"
+  },
+  "icon_inventory_sha256": "ee001d76d7bddf3636574bc056d6fa57176829a96d11352365f93753d054e750",
+  "exclusions": {
+    "WOTB.WW.PRODUCTION/11.22.0.6639": [
+      {
+        "tankId": 9265,
+        "nation": "china",
+        "stem": "Type_58TU",
+        "reason": "hidden-TU-variant",
+        "source_ref": "XML/item_defs/vehicles/china/list.xml.dvpl#Type_58TU"
+      },
+      {
+        "tankId": 16209,
+        "nation": "uk",
+        "stem": "GB03_Cruiser_Mk_I_tutorial_bot",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/uk/list.xml.dvpl#GB03_Cruiser_Mk_I_tutorial_bot"
+      },
+      {
+        "tankId": 16465,
+        "nation": "uk",
+        "stem": "GB03_Cruiser_Mk_I_tutorial_bot2",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/uk/list.xml.dvpl#GB03_Cruiser_Mk_I_tutorial_bot2"
+      },
+      {
+        "tankId": 18465,
+        "nation": "usa",
+        "stem": "M2_lt_tutorial_bot",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/usa/list.xml.dvpl#M2_lt_tutorial_bot"
+      },
+      {
+        "tankId": 18721,
+        "nation": "usa",
+        "stem": "M2_lt_tutorial_bot2",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/usa/list.xml.dvpl#M2_lt_tutorial_bot2"
+      },
+      {
+        "tankId": 19201,
+        "nation": "ussr",
+        "stem": "T-26_tutorial_bot",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/ussr/list.xml.dvpl#T-26_tutorial_bot"
+      },
+      {
+        "tankId": 19457,
+        "nation": "ussr",
+        "stem": "T-26_tutorial_bot2",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/ussr/list.xml.dvpl#T-26_tutorial_bot2"
+      },
+      {
+        "tankId": 20241,
+        "nation": "germany",
+        "stem": "PzII_tutorial_bot2",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/germany/list.xml.dvpl#PzII_tutorial_bot2"
+      },
+      {
+        "tankId": 21537,
+        "nation": "usa",
+        "stem": "M4A3E8TU",
+        "reason": "hidden-TU-variant",
+        "source_ref": "XML/item_defs/vehicles/usa/list.xml.dvpl#M4A3E8TU"
+      },
+      {
+        "tankId": 22017,
+        "nation": "ussr",
+        "stem": "T34_85TU",
+        "reason": "hidden-TU-variant",
+        "source_ref": "XML/item_defs/vehicles/ussr/list.xml.dvpl#T34_85TU"
+      },
+      {
+        "tankId": 22289,
+        "nation": "germany",
+        "stem": "PzVI_AusfTU",
+        "reason": "hidden-TU-variant",
+        "source_ref": "XML/item_defs/vehicles/germany/list.xml.dvpl#PzVI_AusfTU"
+      },
+      {
+        "tankId": 64785,
+        "nation": "germany",
+        "stem": "PzII_tutorial_bot",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/germany/list.xml.dvpl#PzII_tutorial_bot"
+      },
+      {
+        "tankId": 65025,
+        "nation": "ussr",
+        "stem": "MS-1_tutorial_bot",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/ussr/list.xml.dvpl#MS-1_tutorial_bot"
+      },
+      {
+        "tankId": 65041,
+        "nation": "germany",
+        "stem": "Ltraktor_tutorial_bot",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/germany/list.xml.dvpl#Ltraktor_tutorial_bot"
+      },
+      {
+        "tankId": 65057,
+        "nation": "usa",
+        "stem": "T1_Cunningham_tutorial_bot",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/usa/list.xml.dvpl#T1_Cunningham_tutorial_bot"
+      },
+      {
+        "tankId": 65105,
+        "nation": "uk",
+        "stem": "GB01_Medium_Mark_I_tutorial_bot",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/uk/list.xml.dvpl#GB01_Medium_Mark_I_tutorial_bot"
+      },
+      {
+        "tankId": 65281,
+        "nation": "ussr",
+        "stem": "MS-1_tutorial_bot2",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/ussr/list.xml.dvpl#MS-1_tutorial_bot2"
+      },
+      {
+        "tankId": 65297,
+        "nation": "germany",
+        "stem": "Ltraktor_tutorial_bot2",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/germany/list.xml.dvpl#Ltraktor_tutorial_bot2"
+      },
+      {
+        "tankId": 65313,
+        "nation": "usa",
+        "stem": "T1_Cunningham_tutorial_bot2",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/usa/list.xml.dvpl#T1_Cunningham_tutorial_bot2"
+      },
+      {
+        "tankId": 65361,
+        "nation": "uk",
+        "stem": "GB01_Medium_Mark_I_tutorial_bot2",
+        "reason": "tutorial-bot",
+        "source_ref": "XML/item_defs/vehicles/uk/list.xml.dvpl#GB01_Medium_Mark_I_tutorial_bot2"
+      }
+    ]
+  }
+}

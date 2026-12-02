@@ -54,8 +54,15 @@ require_dataset() {
 
 with_lock() {
   command -v flock >/dev/null || die "缺少 flock（util-linux），并发发布会损坏 current/versions.json"
-  exec 9>"$ROOT/.publish.lock"
+  if [[ -n "${WG_LOCK_FD:-}" ]]; then
+    [[ "$WG_LOCK_FD" =~ ^[0-9]+$ && "/proc/$$/fd/$WG_LOCK_FD" -ef "$ROOT/.publish.lock" ]] || die "继承的发布锁不符"
+    [[ -f "$ROOT/.wg-operation.json" ]] || die "继承锁缺少正在执行的候选操作记录"
+    exec 9>&"$WG_LOCK_FD"
+  else
+    exec 9>"$ROOT/.publish.lock"
+  fi
   flock 9
+  [[ -n "${WG_LOCK_FD:-}" || ! -e "$ROOT/.wg-operation.json" ]] || die "存在未完成的发布，请先执行 recover-candidate"
 }
 
 audit() {
@@ -68,11 +75,12 @@ audit() {
 verify_release() {
   local dataset="$1" release="$2"
   local release_dir="$RELEASES/$release"
+  [[ "$release" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$ && ! -L "$RELEASES" && ! -L "$release_dir" ]] || die "release 身份或路径非法"
   [[ -d "$release_dir" ]] || die "release 不存在: $release_dir"
   [[ -f "$release_dir/version.json" ]] || die "release 缺 version.json: $release_dir"
   [[ -f "$release_dir/manifest.json" ]] || die "release 缺 manifest.json: $release_dir"
   local declared
-  declared="$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["dataset_id"])' "$release_dir/version.json")"
+  declared="$("$PYTHON" -c 'import json,sys; v=json.load(open(sys.argv[1], encoding="utf-8")); print(v["dataset_id"] if v["release"] == sys.argv[2] else "")' "$release_dir/version.json" "$release")"
   [[ "$declared" == "$dataset" ]] || die "release 的 dataset_id ($declared) 与目标 ($dataset) 不一致"
 }
 
@@ -144,6 +152,13 @@ cmd_link() {
   [[ -n "$release" ]] || die "缺 --release"
   require_tool
   with_lock
+  if [[ -z "${WG_LOCK_FD:-}" && ( "$dataset" == wg-* || ( "$make_default" == 1 && "$(current_default)" == wg-* ) ) ]]; then
+    die "WG 候选须经 install-candidate 或带身份校验的 default 安装和切换"
+  fi
+  if [[ "$dataset" == wg-* ]]; then
+    [[ "$release" =~ ^wg-[0-9a-f]{64}$ && "$dataset" == "${release:0:35}" && "$make_default" == 0 ]] || die "WG 候选身份或安装意图不符"
+    [[ ! -L "$DATASETS/$dataset" || "$(readlink "$DATASETS/$dataset")" == "../releases/$release" ]] || die "不可改绑 WG 候选"
+  fi
   verify_release "$dataset" "$release"
   "$PYTHON" "$TOOL" verify --pack "$RELEASES/$release" --full \
     || die "候选 release 内容校验失败：$RELEASES/$release（未切换在线 dataset）"
@@ -216,6 +231,14 @@ cmd_default() {
   with_lock
   [[ -e "$DATASETS/$dataset" ]] || die "dataset 不存在: $DATASETS/$dataset"
   require_link_target "$ROOT/current"
+  if [[ -z "${WG_LOCK_FD:-}" && ( "$dataset" == wg-* || "$(current_default)" == wg-* ) ]]; then
+    die "WG 默认切换需要 --origin 及预期身份"
+  fi
+  local release_target
+  release_target="$(readlink "$DATASETS/$dataset")"
+  [[ "$release_target" == ../releases/* ]] || die "默认必须指向直接发布的 dataset"
+  verify_release "$dataset" "${release_target#../releases/}"
+  "$PYTHON" "$TOOL" verify --pack "$DATASETS/$dataset" --full || die "默认目标逐文件校验失败"
 
   local previous
   previous="$(readlink "$ROOT/current" 2>/dev/null || true)"
@@ -290,6 +313,7 @@ cmd_unlink() {
   require_tool
   with_lock
   [[ -L "$link" ]] || die "dataset 不存在或不是符号链接: $link"
+  [[ "$dataset" != wg-* ]] || die "不可重新绑定或删除已安装的 WG 候选"
   if [[ "$(readlink "$ROOT/current")" == "datasets/$dataset" ]]; then
     die "dataset $dataset 是当前默认（current 指向它）；先 dataset.sh default --dataset <其他> 再 unlink"
   fi
@@ -362,8 +386,13 @@ cmd_verify() {
 }
 
 case "${1:-}" in
+  install-candidate|recover-candidate) exec "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/wg-candidate-release.py" "$@" ;;
   link) shift; cmd_link "$@" ;;
-  default) shift; cmd_default "$@" ;;
+  default)
+    for arg in "$@"; do
+      if [[ "$arg" == --origin ]]; then exec "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/wg-candidate-release.py" "$@"; fi
+    done
+    shift; cmd_default "$@" ;;
   catalog) shift; cmd_catalog "$@" ;;
   rollback) shift; cmd_rollback "$@" ;;
   unlink) shift; cmd_unlink "$@" ;;

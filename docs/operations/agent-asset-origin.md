@@ -62,6 +62,8 @@ dataset（删除持久化选择）。
 
 ### 数据版本（dataset）
 
+国际服 Windows 的离线入口为 `tools/wg-assets.py build`。probe 核验来源并提出样本锁，candidate 从已冻结的 Data 生成车辆、研究、PB、弹种和运行时详情，按固定 release 复用已校验的资源。每个候选有独立的 dataset 和 release 身份、输入输出清单、M47 来源证据及逐车差异。安装、公开回读、默认切换和中断恢复的操作步骤见 [WG 车辆资产候选](../../deploy/assets/README.md#wg-车辆资产候选)。
+
 资产面按游戏版本维护，而不是只保留一份 `current`：
 
 ```

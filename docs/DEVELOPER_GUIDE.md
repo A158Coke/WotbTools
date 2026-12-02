@@ -22,6 +22,7 @@ WotbTools 是 WoT Blitz `.wotbreplay` 回放分析工具集：Java 25 + Spring B
 | `.agents/playbooks/wotb-sync.md` | 跨层改动检查单 | 增删列、改解析、导出、前端时 |
 | `java/README.md` | Java/Web 运行、接口、构建 | 跑后端时 |
 | `docs/README.md` | 全部专题文档索引 | 查专项设计时 |
+| [WG 车辆资产候选](../deploy/assets/README.md#wg-车辆资产候选) | 固定 WGC 实包、Agent 工具与资源基线，全量构建及隔离回滚 | 导出车辆、审核差异或发布独立 dataset 时 |
 
 产品/能力演进见 [`HISTORY.md`](../HISTORY.md)，技术/架构演进见 [`architecture/TECHNICAL_EVOLUTION.md`](architecture/TECHNICAL_EVOLUTION.md)；两者是历史，不是当前契约。
 
