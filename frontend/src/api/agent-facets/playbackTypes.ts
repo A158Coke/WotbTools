@@ -230,8 +230,10 @@ export interface AgentPlaybackFacet {
   notifications?: AgentNotificationEvent[]
   chat_events?: AgentChatEvent[]
   module_damage_events?: AgentModuleDamageEvent[]
-  track_repair_events?: AgentTrackRepairEvent[]
-  track_repair_progress?: AgentTrackRepairProgress[]
+  module_repair_events?: AgentModuleRepairEvent[]
+  module_repair_progress?: AgentModuleRepairProgress[]
+  track_repair_events?: AgentModuleRepairEvent[]
+  track_repair_progress?: AgentModuleRepairProgress[]
   damage_events?: AgentDamageEvent[]
   markers?: AgentBattleMarkerEvent[]
 }
@@ -259,7 +261,7 @@ export interface AgentChatEvent {
   command_name?: string
 }
 
-export interface AgentTrackRepairProgress {
+export interface AgentModuleRepairProgress {
   vehicle_eid: number
   component_code: number
   clock: number
@@ -267,11 +269,12 @@ export interface AgentTrackRepairProgress {
   remaining_s: number
 }
 
-export interface AgentTrackRepairEvent {
+export interface AgentModuleRepairEvent {
   vehicle_eid: number
   component_code: number
   broken_at: number
   clock: number
+  state?: 'auto_repaired_to_damaged' | 'full_repaired_clear'
 }
 
 export interface AgentModuleDamageEvent {

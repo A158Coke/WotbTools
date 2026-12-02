@@ -240,30 +240,36 @@ export function validateAgentPlayback(value: unknown): AgentPlaybackFacet {
     const events = assertArray(pb.consumables, 'playback.consumables')
     events.forEach((event, i) => validateConsumableEvent(event, `playback.consumables[${i}]`))
   }
-  if (pb.track_repair_progress !== undefined) {
-    const events = assertArray(pb.track_repair_progress, 'playback.track_repair_progress')
+  const repairProgressKey = pb.module_repair_progress !== undefined ? 'module_repair_progress' : 'track_repair_progress'
+  if (pb[repairProgressKey] !== undefined) {
+    const events = assertArray(pb[repairProgressKey], `playback.${repairProgressKey}`)
     events.forEach((event, i) => {
-      const ctx = `playback.track_repair_progress[${i}]`
+      const ctx = `playback.${repairProgressKey}[${i}]`
       const sample = assertObject(event, ctx)
       assertNonNegativeInteger(sample.vehicle_eid, `${ctx}.vehicle_eid`, 0xffffffff)
       assertNonNegativeInteger(sample.progress_pct, `${ctx}.progress_pct`, 100)
       assertFiniteNumber(sample.clock, `${ctx}.clock`)
       const remaining = assertFiniteNumber(sample.remaining_s, `${ctx}.remaining_s`)
-      if ((sample.component_code !== 34 && sample.component_code !== 35) || remaining < 0) {
-        throw new Error(`agent facets: ${ctx} 必须是有效的履带维修进度`)
+      const code = assertNonNegativeInteger(sample.component_code, `${ctx}.component_code`, 38)
+      if (code < 31 || remaining < 0 || (repairProgressKey === 'track_repair_progress' && code !== 34 && code !== 35)) {
+        throw new Error(`agent facets: ${ctx} 必须是有效的模块维修进度`)
       }
     })
   }
-  if (pb.track_repair_events !== undefined) {
-    const events = assertArray(pb.track_repair_events, 'playback.track_repair_events')
+  const repairEventKey = pb.module_repair_events !== undefined ? 'module_repair_events' : 'track_repair_events'
+  if (pb[repairEventKey] !== undefined) {
+    const events = assertArray(pb[repairEventKey], `playback.${repairEventKey}`)
     events.forEach((event, i) => {
-      const ctx = `playback.track_repair_events[${i}]`
+      const ctx = `playback.${repairEventKey}[${i}]`
       const repair = assertObject(event, ctx)
       assertNonNegativeInteger(repair.vehicle_eid, `${ctx}.vehicle_eid`, 0xffffffff)
       const brokenAt = assertFiniteNumber(repair.broken_at, `${ctx}.broken_at`)
       const clock = assertFiniteNumber(repair.clock, `${ctx}.clock`)
-      if ((repair.component_code !== 34 && repair.component_code !== 35) || clock <= brokenAt) {
-        throw new Error(`agent facets: ${ctx} 必须是有效的履带维修区间`)
+      const code = assertNonNegativeInteger(repair.component_code, `${ctx}.component_code`, 38)
+      const validState = repair.state === 'auto_repaired_to_damaged' || repair.state === 'full_repaired_clear'
+      const legacyTrack = repairEventKey === 'track_repair_events' && (code === 34 || code === 35)
+      if (code < 31 || clock <= brokenAt || (!validState && !(legacyTrack && repair.state === undefined))) {
+        throw new Error(`agent facets: ${ctx} 必须是有效的模块维修区间`)
       }
     })
   }

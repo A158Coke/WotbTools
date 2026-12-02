@@ -1540,7 +1540,6 @@
         "vehicle_class_spg": "自行火炮",
         "loadout": "战斗装载",
         "module_state": "模块/乘员状态",
-        "module_hit_feedback": "单发命中反馈",
         "tank_tier": "等级",
         "module_component": {
           "ENGINE": "发动机",

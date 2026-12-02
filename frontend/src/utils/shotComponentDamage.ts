@@ -1,7 +1,6 @@
 export interface VehicleDamageState {
   component: string
   state: string
-  source?: 'hit'
 }
 
 const COMPONENTS = [
@@ -9,7 +8,11 @@ const COMPONENTS = [
   'GUN', 'TURRET_ROTATOR', 'OBSERVATION_DEVICE',
   'COMMANDER', 'DRIVER', 'GUNNER', null, 'LOADER',
 ] as const
-const CREW = new Set(['COMMANDER', 'DRIVER', 'GUNNER', 'LOADER'])
+const CREW = new Set(['COMMANDER', 'DRIVER', 'GUNNER', 'LOADER', 'RADIOMAN'])
+
+export function isCrewComponent(component: string): boolean {
+  return CREW.has(component)
+}
 
 export function componentFromDamageToken(token?: number | null) {
   return typeof token === 'number' ? COMPONENTS[token - 31] ?? null : null
@@ -18,7 +21,7 @@ export function componentFromDamageToken(token?: number | null) {
 export function damageFromComponentToken(token: number, severe: boolean): VehicleDamageState | null {
   const component = componentFromDamageToken(token)
   if (!component) return null
-  const crew = CREW.has(component)
+  const crew = isCrewComponent(component)
   const state = severe
     ? (crew ? 'CREW_CRITICAL' : 'MODULE_CRITICAL')
     : (crew ? 'CREW_INJURED' : 'DAMAGED_DEGRADED')

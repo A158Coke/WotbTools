@@ -33,10 +33,9 @@ const items = computed(() => props.states.map(state => {
   return { state, disabled, iconUrl: url && !failedIcons.value.has(url) ? url : null }
 }))
 const componentName = (component: string) => t(`recon.map.playback.module_component.${component}`)
-const description = ({ component, state, source }: VehicleDamageState) => [
+const description = ({ component, state }: VehicleDamageState) => [
   componentName(component),
   t(`recon.map.playback.module_value.${state}`),
-  ...(source === 'hit' ? [t('recon.map.playback.module_hit_feedback')] : []),
 ].join(' · ')
 </script>
 
@@ -45,7 +44,7 @@ const description = ({ component, state, source }: VehicleDamageState) => [
     role="list" :aria-label="t('agentShots.component_damage')" data-test="vehicle-damage-badges">
     <li v-for="{ state: item, disabled, iconUrl } in items" :key="item.component" class="vehicle-damage-badge"
       :class="{ 'is-severe': disabled }" :data-component="item.component"
-      :data-state="item.state" :data-source="item.source" :title="compact ? description(item) : undefined"
+      :data-state="item.state" :title="compact ? description(item) : undefined"
       :aria-label="compact ? description(item) : undefined">
       <img v-if="iconUrl" :src="iconUrl" width="16" height="16" alt="" class="damage-icon"
         @error="failedIcons.add(iconUrl)" />

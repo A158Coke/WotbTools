@@ -1541,7 +1541,6 @@
         "loadout": "Боевая загрузка",
         "module_state": "Состояние модулей/экипажа",
         "tank_tier": "Уровень",
-        "module_hit_feedback": "Подтверждённый результат попадания",
         "module_component": {
           "ENGINE": "Двигатель",
           "AMMO_RACK": "Боеукладка",

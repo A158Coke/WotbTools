@@ -5,10 +5,9 @@ import type { LastKnownPose } from './lastKnown.js'
 import type { PoseGrid, PoseDef } from '../../replay-local/pose/vehiclePose.js'
 import type { TankContactShadows } from './tankContactShadows.js'
 import type { TrailState } from '../treadMarks.js'
-import type { AgentConsumableEvent, AgentModuleCrewState, AgentModuleDamageEvent, AgentTrackRepairEvent, AgentTrackRepairProgress } from '../../api/agent-facets/playbackTypes.js'
-import type { TrackStateTransition } from './trackStateTimeline.js'
+import type { AgentConsumableEvent, AgentModuleCrewState, AgentModuleDamageEvent, AgentModuleRepairEvent, AgentModuleRepairProgress } from '../../api/agent-facets/playbackTypes.js'
+import type { ObservedModuleCrewTransition } from '../../utils/battlePlaybackLoadoutV2.js'
 import type { VehicleDamageState } from '../../utils/shotComponentDamage.js'
-import type { ModuleHitFeedback } from './moduleHitFeedback.js'
 
 export interface SuspensionJson {
   wheels: number[][]
@@ -128,8 +127,7 @@ export interface RuntimeVehicle {
   glb?: THREE.Object3D | null
   glbParts?: GlbParts | null
   suspParts?: SuspensionParts | null
-  moduleTimeline?: TrackStateTransition[]
-  moduleHitFeedback?: ModuleHitFeedback[]
+  moduleTimeline?: ObservedModuleCrewTransition[]
   applyTrackDamage?: ReturnType<typeof import('./trackDamageModel.js').attachTrackDamage>
   tickPose?: TickPose | null
   detachedTurrets: DetachedTurret[]
@@ -160,8 +158,10 @@ export interface VehicleRuntimeData {
   vehicles: RuntimeVehicleDef[]
   module_crew_states?: AgentModuleCrewState[] | null
   module_damage_events?: AgentModuleDamageEvent[] | null
-  track_repair_events?: AgentTrackRepairEvent[] | null
-  track_repair_progress?: AgentTrackRepairProgress[] | null
+  module_repair_events?: AgentModuleRepairEvent[] | null
+  module_repair_progress?: AgentModuleRepairProgress[] | null
+  track_repair_events?: AgentModuleRepairEvent[] | null
+  track_repair_progress?: AgentModuleRepairProgress[] | null
   consumables?: AgentConsumableEvent[] | null
   detached_turrets?: DetachedTurretTrack[] | null
   [key: string]: unknown
