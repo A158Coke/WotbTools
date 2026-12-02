@@ -9,6 +9,7 @@ import re
 
 
 CHANNEL = "WOTB.WW.PRODUCTION"
+STEAM_REFERENCE_LOCK = Path(__file__).parent / "wg-assets/sample.lock.json"
 COMPONENTS = ("chassis", "engines", "turrets", "guns", "radios", "fuelTanks", "shells")
 
 
@@ -81,7 +82,7 @@ def source_records(source, root):
             source["overlays"] or selection["overlays"]):
         raise ContractError(10, "SOURCE_SELECTION_MISMATCH", source["channel"])
     if source["channel"] == "steam-international-windows":
-        reference = json.loads((Path(__file__).parent / "wg-assets/sample.lock.json").read_bytes())["selection"]
+        reference = json.loads(STEAM_REFERENCE_LOCK.read_bytes())["selection"]
         if selection != reference:
             raise ContractError(10, "STEAM_SAMPLE_MISMATCH", selection, expected=reference)
         acf = records.get("steam-appmanifest")

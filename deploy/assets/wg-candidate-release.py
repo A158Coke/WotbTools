@@ -64,20 +64,40 @@ def default(root):
     target = os.readlink(root / "current")
     name = dataset_id(target.removeprefix("datasets/"))
     ensure(target == f"datasets/{name}", "current 不是标准 dataset 链接")
-    return identity(root, name)
+    return target, identity(root, name)
+
+
+def previous_default(root, op, observed):
+    prior = op["default"]
+    link = op.get("oldCurrent")
+    if link is None:
+        # Old installs never wrote current. For old promotions, content alone
+        # identifies the original link only if it had no possible aliases.
+        if op["command"] == "install-candidate":
+            ensure(observed[1] == prior, "rollback_conflict: 默认发布身份已改变")
+            link = observed[0]
+        else:
+            ensure(prior["dataset"] not in op["links"].values(),
+                   "rollback_conflict: 旧操作记录缺少原 current 链接，无法区分别名")
+            link = "datasets/" + prior["dataset"]
+    name = dataset_id(link.removeprefix("datasets/"))
+    ensure(link == "datasets/" + name and name in op["links"] and identity(root, name) == prior,
+           "rollback_conflict: 原默认链接或发布身份已改变")
+    return link, prior
 
 
 def links(root):
     return {p.name: os.readlink(p) for p in (root / "datasets").iterdir() if p.is_symlink()}
 
 
-def check_public(origin, root, expected, protected):
+def check_public(origin, root, expected_default, protected):
     def read(path):
         url = origin.rstrip("/") + "/" + path + "?verify=" + uuid4().hex
         with urlopen(Request(url, headers={"Cache-Control": "no-cache"}), timeout=20) as response:
             ensure(response.geturl() == url, f"读回发生重定向: {path}")
             return response.read()
-    ensure(default(root) == expected, "本地默认身份发生变化")
+    ensure(default(root) == expected_default, "本地默认链接或发布身份发生变化")
+    _, expected = expected_default
     ensure(json.loads(read("versions.json"))["default"] == expected["dataset"], "公网默认目录与预期不符")
     ensure(hashlib.sha256(read("manifest.json")).hexdigest() == expected["manifest"], "公网默认内容不符")
     for name, prior in protected.items():
@@ -98,14 +118,16 @@ def execute(args, root, helper, lock):
         subprocess.run([sys.executable, str(helper), *map(str, params)], check=True)
     def restore(op):
         name = op["name"]
-        prior = op["default"]
         before = op["links"]
         current_links = links(root)
         expected_links = {**before, name: "../releases/" + op["target"]["release"]}
         ensure(current_links in (before, expected_links), "rollback_conflict: dataset/alias 已有其他更改")
-        ensure(default(root) in (prior, op["target"]), "rollback_conflict: 默认身份已有其他更改")
-        if default(root) != prior:
-            ds("default", "--dataset", prior["dataset"])
+        observed = default(root)
+        prior = previous_default(root, op, observed)
+        if observed != prior:
+            ensure(op["command"] == "default" and observed == ("datasets/" + name, op["target"]),
+                   "rollback_conflict: 默认链接或发布身份已有其他更改")
+            ds("default", "--dataset", prior[0].removeprefix("datasets/"))
         if name not in before and name in links(root):
             (root / "datasets" / name).unlink()
         ds("catalog")
@@ -121,7 +143,8 @@ def execute(args, root, helper, lock):
         ensure(args.operation == op["operation"], "恢复 operation ID 不匹配")
         completed = receipts / (op["operation"] + ".json")
         if completed.is_file() and json.loads(completed.read_bytes())["status"] == "verified":
-            expected = op["default"] if op["command"] == "install-candidate" else op["target"]
+            expected = (previous_default(root, op, default(root)) if op["command"] == "install-candidate"
+                        else ("datasets/" + op["name"], op["target"]))
             ensure(identity(root, op["name"]) == op["target"], "rollback_conflict: 已验证的目标身份改变")
             check_public(op["origin"], root, expected, op["protected"])
             if op["command"] == "install-candidate":
@@ -133,7 +156,9 @@ def execute(args, root, helper, lock):
         restore(op)
         return
     ensure(not journal.exists(), f"存在未完成操作，见 {journal}")
-    old = default(root)
+    old_link, old = default(root)
+    ensure(json.loads((root / "versions.json").read_bytes())["default"] == old["dataset"],
+           "current 与目录公布的默认 dataset 不一致")
     before = links(root)
     protected = {name: identity(root, name) for name in before}
     if args.command == "install-candidate":
@@ -176,7 +201,7 @@ def execute(args, root, helper, lock):
             ensure(proof["target"] == target and proof["origin"] == args.origin, "缺少同一候选的公开读回凭据")
         release("verify", "--pack", root / "releases" / target["release"], "--full")
     op = {"operation": uuid4().hex, "command": args.command, "origin": args.origin,
-          "name": name, "default": old, "target": target, "links": before,
+          "name": name, "oldCurrent": old_link, "default": old, "target": target, "links": before,
           "oldCatalogSha256": sha_file(root / "versions.json"), "protected": protected, "status": "pending"}
     write_state(journal, op)
     try:
@@ -186,7 +211,8 @@ def execute(args, root, helper, lock):
             ds("default", "--dataset", name)
         subprocess.run(["bash", str(HERE / "verify.sh"), args.origin, "--dataset", name, "--expected-release",
                         target["release"], "--expected-manifest-sha256", target["manifest"]], env=env, check=True, timeout=900)
-        check_public(args.origin, root, old if args.command == "install-candidate" else target, protected)
+        expected = (old_link, old) if args.command == "install-candidate" else ("datasets/" + name, target)
+        check_public(args.origin, root, expected, protected)
         write_state(receipts / (op["operation"] + ".json"), {**op, "status": "verified"})
         if args.command == "install-candidate":
             write_state(receipts / (name + ".verified.json"), {"origin": args.origin, "target": target,

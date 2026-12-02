@@ -74,6 +74,23 @@ def test(repo):
         assert rejected.returncode and "同 ID release 内容冲突" in rejected.stderr, rejected.stderr
         assert first == sha_file(origin / "releases" / release_id / "manifest.json")
 
+        # An interrupted pre-upgrade promotion had no literal current link in its journal.
+        receipts = (json.loads(f.read_bytes()) for f in (origin / ".wg-receipts").glob("*.json"))
+        legacy = next(r for r in receipts if r.get("status") == "recovered")
+        del legacy["oldCurrent"]
+        legacy["status"] = "pending"
+        journal = origin / ".wg-operation.json"
+        write_json(journal, legacy)
+        switched = "datasets/" + candidate_id
+        link = origin / "current.new"
+        link.symlink_to(switched)
+        link.replace(origin / "current")
+        rejected = subprocess.run(["bash", str(ROOT / "deploy/assets/dataset.sh"), "recover-candidate",
+                                   "--operation", legacy["operation"]], capture_output=True, encoding="utf-8",
+                                  env={**os.environ, "WOTB_ASSET_ROOT": str(origin), "ASSET_RELEASE_TOOL": str(helper)})
+        assert rejected.returncode and "rollback_conflict" in rejected.stderr, rejected.stderr
+        assert os.readlink(origin / "current") == switched and journal.exists()
+
 
 if __name__ == "__main__":
     test(Path(sys.argv[1]).resolve())

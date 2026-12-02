@@ -11,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 
-from wg_asset_source import read_baseline, safe_path, snapshot
+from wg_asset_source import STEAM_REFERENCE_LOCK, read_baseline, safe_path, snapshot
 from wg_vehicle_audit import audit_modules, compare, markdown_report
 
 
@@ -203,7 +203,8 @@ def binary_identity(binary):
 
 def generator_identity(repo):
     paths = sorted([*Path(__file__).parent.glob("wg_*.py"), Path(__file__).with_name("wg-assets.py"),
-                    Path(__file__).with_name("wg_assets.lock.json"), Path(__file__).parent / "wg-assets/contracts.schema.json"])
+                    Path(__file__).with_name("wg_assets.lock.json"), Path(__file__).parent / "wg-assets/contracts.schema.json",
+                    STEAM_REFERENCE_LOCK])
     def git(*args):
         return subprocess.check_output(["git", "-C", str(repo), *args], text=True, encoding="utf-8").strip()
     files = {p.relative_to(repo).as_posix(): digest(p.read_bytes().replace(b"\r\n", b"\n")) for p in paths}

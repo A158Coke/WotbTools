@@ -36,6 +36,13 @@ xi="$(field "$4/version.json" dataset_id)"
 xi_release="$(field "$4/version.json" release)"
 seed "$(realpath "$3")" "$old" "$old_release" --default
 seed "$(realpath "$4")" "$xi" "$xi_release"
+# An existing origin can serve its canonical default through a retired URL alias.
+alias_id="rehearsal-previous-alias"
+while [[ -L "$root/datasets/$alias_id" ]]; do alias_id+="-x"; done
+ln -s "$old" "$root/datasets/$alias_id"
+ln -sfn "datasets/$alias_id" "$root/current"
+ds catalog --default "$old"
+if ds unlink --dataset "$old"; then echo "removed the release selected through the current alias" >&2; exit 1; fi
 id="$(field "$candidate/candidate.json" candidate_id)"
 release="$(field "$candidate/candidate.json" release_id)"
 sha="$(field "$candidate/pack/version.json" manifest_sha256)"
@@ -58,6 +65,7 @@ trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EX
 curl -fsS --retry 20 --retry-connrefused --retry-delay 1 "$base/versions.json" -o /dev/null
 ds install-candidate --candidate "$candidate" --origin "$base" --private-rehearsal
 cmp "$root/current/manifest.json" "$3/manifest.json"
+[[ "$(readlink "$root/current")" == "datasets/$alias_id" && "$(field "$root/versions.json" default)" == "$old" ]]
 cp "$root/releases/$release/version.json" "$work/first-version.json"
 ds install-candidate --candidate "$candidate" --origin "$base" --private-rehearsal
 cmp "$work/first-version.json" "$root/releases/$release/version.json"
@@ -103,7 +111,17 @@ finally:
     process.wait()
 PY
 op="$(field "$root/.wg-operation.json" operation)"
+[[ "$(field "$root/.wg-operation.json" oldCurrent)" == "datasets/$alias_id" ]]
+# A third pointer spelling can resolve to the old bytes without belonging to this transaction.
+ln -sfn "datasets/$old" "$root/current"
+if ds recover-candidate --operation "$op" >"$work/alias-conflict.log" 2>&1; then
+  echo "recovery accepted a different current link" >&2; exit 1
+fi
+grep -q 'rollback_conflict' "$work/alias-conflict.log"
+[[ "$(readlink "$root/current")" == "datasets/$old" && -f "$root/.wg-operation.json" ]]
+ln -sfn "datasets/$id" "$root/current"
 ds recover-candidate --operation "$op"
+[[ "$(readlink "$root/current")" == "datasets/$alias_id" && "$(field "$root/versions.json" default)" == "$old" ]]
 cmp "$root/current/manifest.json" "$3/manifest.json"
 ds "${promote[@]}"
 if ds "${promote[@]}"; then echo "stale old identity accepted" >&2; exit 1; fi

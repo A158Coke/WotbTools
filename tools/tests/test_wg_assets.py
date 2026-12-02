@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -37,6 +38,41 @@ class CandidateTests(unittest.TestCase):
                 with self.subTest(path=path), self.assertRaises(ValueError):
                     safe_path(root, path)
             self.assertEqual(safe_path(root, "a/b"), root / "a/b")
+
+    def test_reference_lock_is_hashed_and_dirty_checked(self):
+        source = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for file in [*source.glob("wg_*.py"), source / "wg-assets.py", source / "wg_assets.lock.json",
+                         source / "wg-assets/contracts.schema.json", source / "wg-assets/sample.lock.json"]:
+                dest = repo / "tools" / file.relative_to(source)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, dest)
+            def git(*args):
+                subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+            def identity():
+                code = ("import json,sys; from pathlib import Path; sys.path.insert(0,'tools'); "
+                        "from wg_asset_candidate import generator_identity; print(json.dumps(generator_identity(Path.cwd())))")
+                return json.loads(subprocess.check_output([sys.executable, "-c", code], cwd=repo))
+            git("init", "-q")
+            git("add", "tools")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "reference")
+            rel = "tools/wg-assets/sample.lock.json"
+            reference = repo / rel
+            clean = identity()
+            self.assertFalse(clean["dirty"])
+            self.assertEqual(clean["files"][rel], hashlib.sha256(reference.read_bytes().replace(b"\r\n", b"\n")).hexdigest())
+            lock = json.loads(reference.read_bytes())
+            lock["selection"]["steam_build_id"] = "changed"
+            write_json(reference, lock)
+            modified = identity()
+            self.assertTrue(modified["dirty"])
+            self.assertEqual(modified["revision"], clean["revision"])
+            self.assertEqual(modified["files"][rel], hashlib.sha256(reference.read_bytes()).hexdigest())
+            self.assertNotEqual(modified["files"][rel], clean["files"][rel])
+            git("add", rel)
+            self.assertEqual(identity(), modified)
 
     def test_immutable_baseline_detects_same_length_damage(self):
         with tempfile.TemporaryDirectory() as tmp:

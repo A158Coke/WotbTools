@@ -21,11 +21,24 @@ cleanup_snapshot() {
 }
 trap cleanup_snapshot EXIT
 
+canonical_dataset() {
+  local name="$1" target
+  require_dataset "$name"
+  target="$(readlink "$DATASETS/$name")" || die "dataset 链接不存在: $name"
+  if [[ "$target" != ../releases/* ]]; then
+    require_dataset "$target"
+    name="$target"
+    target="$(readlink "$DATASETS/$name")" || die "别名目标不存在: $name"
+  fi
+  [[ "$target" == ../releases/* ]] || die "别名须指向直接发布的 dataset: $1"
+  printf "%s" "$name"
+}
+
 current_default() {
   local t
   t="$(readlink "$ROOT/current" 2>/dev/null || true)"
   if [[ -n "$t" && "$t" == datasets/* ]]; then
-    printf "%s" "${t#datasets/}"
+    canonical_dataset "${t#datasets/}"
   fi
 }
 
@@ -234,10 +247,11 @@ cmd_default() {
   if [[ -z "${WG_LOCK_FD:-}" && ( "$dataset" == wg-* || "$(current_default)" == wg-* ) ]]; then
     die "WG 默认切换需要 --origin 及预期身份"
   fi
-  local release_target
-  release_target="$(readlink "$DATASETS/$dataset")"
-  [[ "$release_target" == ../releases/* ]] || die "默认必须指向直接发布的 dataset"
-  verify_release "$dataset" "${release_target#../releases/}"
+  local canonical release_target
+  canonical="$(canonical_dataset "$dataset")"
+  [[ "$canonical" == "$dataset" || -n "${WG_LOCK_FD:-}" ]] || die "默认必须指向直接发布的 dataset"
+  release_target="$(readlink "$DATASETS/$canonical")"
+  verify_release "$canonical" "${release_target#../releases/}"
   "$PYTHON" "$TOOL" verify --pack "$DATASETS/$dataset" --full || die "默认目标逐文件校验失败"
 
   local previous
@@ -253,7 +267,7 @@ cmd_default() {
     rollback_online "$ROOT/current" "$previous"
     die "切换 current 失败（在线状态已回滚）"
   fi
-  if ! "$PYTHON" "$TOOL" catalog --root "$DATASETS" --out "$CATALOG" --default "$dataset"; then
+  if ! "$PYTHON" "$TOOL" catalog --root "$DATASETS" --out "$CATALOG" --default "$canonical"; then
     rollback_online "$ROOT/current" "$previous"
     die "versions.json 生成失败（current 已回滚）"
   fi
@@ -276,12 +290,9 @@ cmd_catalog() {
   done
   require_tool
   with_lock
-  local current_target derived=""
-  current_target="$(readlink "$ROOT/current" 2>/dev/null || true)"
-  if [[ -n "$current_target" && "$current_target" == datasets/* ]]; then
-    derived="${current_target#datasets/}"
-  fi
-  [[ -n "$derived" ]] || die "无法从 current 推导默认 dataset（current -> ${current_target:-missing}）"
+  local derived
+  derived="$(current_default)"
+  [[ -n "$derived" ]] || die "无法从 current 推导默认 dataset"
   if [[ -n "$default_arg" && "$default_arg" != "$derived" ]]; then
     die "catalog --default $default_arg 与 current（$derived）不一致；默认切换请走 dataset.sh default --dataset <id>"
   fi
@@ -314,7 +325,7 @@ cmd_unlink() {
   with_lock
   [[ -L "$link" ]] || die "dataset 不存在或不是符号链接: $link"
   [[ "$dataset" != wg-* ]] || die "不可重新绑定或删除已安装的 WG 候选"
-  if [[ "$(readlink "$ROOT/current")" == "datasets/$dataset" ]]; then
+  if [[ "$(readlink "$ROOT/current")" == "datasets/$dataset" || "$(current_default)" == "$dataset" ]]; then
     die "dataset $dataset 是当前默认（current 指向它）；先 dataset.sh default --dataset <其他> 再 unlink"
   fi
   local catalog_default

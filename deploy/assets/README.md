@@ -52,7 +52,7 @@ python tools/wg-assets.py prepare --agent-repo /inputs/agent --out /inputs/agent
 git -C /inputs/agent show "$pin:tools/asset_release.py" > /inputs/asset_release.py
 ```
 
-工具锁固定脚本、Cargo.lock、Rust/Python 版本、依赖、二进制 SHA-256、语言、规范化 epoch 和应用图标。准备机可用 `--vendor <目录>` 离线编译，或复用经 SHA-256 核对的同一二进制及 `build.json`。正式候选要求已提交的编排器。未提交的开发版本可显式传 `--development`，生成物仅可在私有演练源站安装。
+工具锁固定脚本、Cargo.lock、Rust/Python 版本、依赖、二进制 SHA-256、语言、规范化 epoch 和应用图标。准备机可用 `--vendor <目录>` 离线编译，或复用经 SHA-256 核对的同一二进制及 `build.json`。正式候选要求已提交的编排器。仓内 Steam 参考锁 `tools/wg-assets/sample.lock.json` 也参与生成器文件哈希与 Git 修改检查。未提交的开发版本可显式传 `--development`，生成物仅可在私有演练源站安装。
 
 WGC 11.22.0.6639 的[独立样本锁](../../tools/wg-assets/samples/wgc-11.22.0.6639.lock.json)固定了 46,721 个 Data 文件的清单摘要、源版本与两份名册身份。复制[同构建来源示例](../../tools/wg-assets/samples/wgc-11.22.0.6639.source.example.json)到私有输入目录，填入可读回的位置，并提供示例指定的安装记录、补充文本、资源与历史对照。指定 Steam manifest 的匿名请求没有取得 app 444200 的许可。维护者可提供有权访问的历史快照和清单，继续该首样的取证。
 
@@ -110,7 +110,7 @@ bash deploy/assets/dataset.sh default --origin "$ASSET_BASE" --dataset "$candida
   --expected-old-manifest-sha256 "$previous_manifest_sha"
 ```
 
-回退使用同一命令，将旧正式版作为目标，把当前候选作为预期旧默认。未完成操作保存在 `.wg-operation.json`。使用其中的 operation ID 执行 `dataset.sh recover-candidate --operation <id>`，核对恢复后的默认与受保护路径。操作及 HTTP 验证共用同一把锁；进程退出后遗留的记录会阻止后续修改。遇到 `rollback_conflict` 时保留现场及操作记录，由维护者核对实际指针。
+回退使用同一命令，将旧正式版作为目标，把当前候选作为预期旧默认。未完成操作保存在 `.wg-operation.json`。使用其中的 operation ID 执行 `dataset.sh recover-candidate --operation <id>`。恢复会核对原始 `current` 链接和发布内容。如果原链接经过别名，恢复后保留该别名，`versions.json.default` 仍公布对应的规范 dataset ID。操作及 HTTP 验证共用同一把锁，进程退出后遗留的记录会阻止后续修改。遇到 `rollback_conflict` 时保留现场及操作记录，由维护者核对实际指针。旧记录若缺少原链接且无法确定别名，也会报告这一冲突。
 
 ### 产品验收
 
