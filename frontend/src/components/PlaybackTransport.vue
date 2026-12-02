@@ -27,6 +27,7 @@ const props = defineProps({
   floatingFullscreen: Boolean,
   formatClock: { type: Function, default: formatPlaybackClock },
   navEligible: { type: Boolean, default: true },
+  rosterDialog: Boolean,
   rosterEntryVisible: { type: Boolean, default: false },
   rosterOpen: { type: Boolean, default: false },
   shotTicks: { type: Array, default: () => [] },
@@ -131,7 +132,7 @@ const total = computed(() => Number(props.duration) - Number(props.startTime))
     <button v-if="props.annotationEnabled" type="button" class="pb-btn" data-test="pb-annotation-entry" data-tour="playback-annotation-entry" :aria-label="$t('recon.map.playback.annot.mode')" :title="$t('recon.map.playback.annot.mode')" @click="emit('toggle-annotation')">
       <PencilRuler :size="16" aria-hidden="true" />
     </button>
-    <button v-if="props.rosterEntryVisible" type="button" class="pb-btn" data-test="pb-roster-entry" :aria-pressed="props.rosterOpen" :aria-label="$t(props.rosterOpen ? 'agentReplay.roster_hide' : 'agentReplay.roster_show')" :title="$t(props.rosterOpen ? 'agentReplay.roster_hide' : 'agentReplay.roster_show')" @click="emit('toggle-roster')">
+    <button v-if="props.rosterEntryVisible" type="button" class="pb-btn" data-test="pb-roster-entry" :aria-pressed="props.rosterDialog ? undefined : props.rosterOpen" :aria-haspopup="props.rosterDialog ? 'dialog' : undefined" :aria-expanded="props.rosterDialog ? props.rosterOpen : undefined" :aria-label="$t(props.rosterOpen ? 'agentReplay.roster_hide' : 'agentReplay.roster_show')" :title="$t(props.rosterOpen ? 'agentReplay.roster_hide' : 'agentReplay.roster_show')" @click="emit('toggle-roster', $event.currentTarget)">
       <Users :size="16" aria-hidden="true" />
     </button>
     <button v-if="props.displayEnabled" ref="gearEl" type="button" class="pb-btn pb-secondary-entry" data-test="pb-secondary-entry" data-testid="display-toggle" data-tour="playback-display" :aria-expanded="props.displayOpen" aria-haspopup="dialog" :aria-label="$t('recon.map.playback.panel_display')" @click="emit('toggle-display', gearEl)">

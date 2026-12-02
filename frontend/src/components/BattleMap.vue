@@ -366,7 +366,7 @@ function onTwoFingerTouch(event) {
 .pb-annot-unit-ring { fill: none; }
 .pb-annot-unit-label { font: var(--type-caption); font-weight: 700; paint-order: stroke; stroke: var(--color-surface-1); stroke-width: 3; stroke-linejoin: round; }
 
-.pb-map { position: relative; isolation: isolate; margin: 0 auto; width: 66.7%; overflow: hidden; aspect-ratio: var(--pb-map-aspect, 1 / 1); }
+.pb-map { position: relative; isolation: isolate; margin: 0 auto; overflow: hidden; aspect-ratio: var(--pb-map-aspect, 1 / 1); }
 .pb-viewport { position: absolute; inset: 0 auto auto 0; width: 100%; transform-origin: 0 0; touch-action: none; aspect-ratio: var(--pb-map-aspect, 1 / 1); user-select: none; }
 .pb-viewport.pb-touch-pan { touch-action: pan-y; }
 .pb-viewport:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
@@ -419,6 +419,6 @@ function onTwoFingerTouch(event) {
 .pb-markers.pb-drawing .pb-vehicle,
 .pb-markers.pb-drawing .pb-vehicle * { pointer-events: none; }
 .pb-text-input { position: absolute; width: 140px; font-size: 13px; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 3px; background: color-mix(in srgb, var(--bg) 80%, transparent); color: var(--text); z-index: 6; }
-@media (width < 768px) { .pb-map { width: 100%; } .pb-vehicle { width: 25px; height: 25px; } }
+@media (width < 768px) { .pb-vehicle { width: 25px; height: 25px; } }
 @media (prefers-reduced-motion: reduce) { .pb-float-dmg, .pb-burst { animation: none; } }
 </style>

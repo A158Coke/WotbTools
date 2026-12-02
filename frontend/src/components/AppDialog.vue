@@ -10,6 +10,7 @@ const props = defineProps({
   title: { type: String, required: true },
   size: { type: String, default: 'md', validator: v => ['sm', 'md', 'lg', 'xl', 'viewport'].includes(v) },
   closeOnScrim: { type: Boolean, default: true },
+  portalTo: { type: Object, default: null },
   returnFocusTo: { type: Object, default: null },
   tone: { type: String, default: 'default', validator: v => ['default', 'danger'].includes(v) },
   keepMounted: { type: Boolean, default: false },
@@ -66,7 +67,7 @@ onBeforeUnmount(() => syncLayer(false))
 
 <template>
   <DialogRoot :open="open" @update:open="onUpdateOpen">
-    <DialogPortal :disabled="inline" force-mount>
+    <DialogPortal :to="portalTo ?? undefined" :disabled="inline" force-mount>
       <div
         v-if="open || keepMounted"
         v-show="open"

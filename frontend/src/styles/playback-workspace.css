@@ -62,8 +62,10 @@
   margin: 0;
   overflow: hidden;
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
   background: var(--color-surface-1);
+}
+.battle-playback.playback-workspace .pb-map :is(.pb-basemap, .pb-svg) {
+  border-radius: 0;
 }
 .battle-playback.playback-workspace .pb-team-lane {
   position: absolute;
