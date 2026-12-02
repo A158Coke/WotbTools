@@ -1,0 +1,20 @@
+[Unit]
+Description=Worker telemetry collector
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+ExecStart=/usr/bin/docker run --rm --pull=never --name wotb-worker-alloy --network host \
+  --mount type=bind,source=/etc/machine-id,target=/etc/machine-id,readonly \
+{% for journal in worker_agents_journals.results if journal.stat.isdir | default(false) %}
+  --mount type=bind,source={{ journal.item }},target={{ journal.item }},readonly \
+{% endfor %}
+  --mount type=bind,source={{ worker_agents_root }}/alloy/config.alloy,target=/etc/alloy/config.alloy,readonly \
+  --mount type=bind,source={{ worker_agents_root }}/alloy/data,target=/var/lib/alloy/data \
+  {{ worker_agents_alloy_image }} run --server.http.listen-addr=127.0.0.1:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+ExecStop=/usr/bin/docker stop wotb-worker-alloy
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

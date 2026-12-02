@@ -43,6 +43,8 @@ Therefore every migration must explicitly separate:
 If those assumptions change, update this document together with the relevant
 canonical operations document.
 
+新增 Ubuntu 24.04 amd64 无状态 app worker 时，先按[空机纳管手册](app-worker-bootstrap.md)运行 `ops/add-node`，验证主机、WG 对端、Core RPC 与 Loki。正式 Server 元数据的收编仍走 Resource Sync 的精确名称差异审查和手工 Apply。
+
 ## 1. Inventory before any migration
 
 Before moving or deleting a host, record everything that depends on it:

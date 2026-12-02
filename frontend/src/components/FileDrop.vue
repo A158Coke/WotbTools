@@ -181,7 +181,7 @@ defineExpose({
         <div v-if="files.length" class="fb-list">
           <span v-for="file in files" :key="fileKey(file)" class="chip">
             <span class="chip-name">{{ displayName(file) }}</span>
-            <button class="chipx" type="button" :disabled="disabled || loading" :aria-label="$t('upload.remove_title')" @click="removeFile(file)"><X :size="16" aria-hidden="true" /></button>
+            <button class="chipx" type="button" :disabled="disabled || loading" :aria-label="$t('tournament.removeNamedImage', { name: file.name })" @click="removeFile(file)"><X :size="16" aria-hidden="true" /></button>
           </span>
         </div>
       </div>

@@ -1,0 +1,81 @@
+---
+- name: Read the effective SSH path as the login account
+  ansible.builtin.raw: 'printf "%s\n" "$SSH_CONNECTION"'
+  become: false
+  check_mode: false
+  changed_when: false
+  register: worker_preflight_connection
+
+- name: Check OS, sudo, clock, storage, package sources and ownership
+  ansible.builtin.raw: |
+    node={{ worker_name | quote }}
+    public_key={{ worker_wg_public_key | quote }}
+    port={{ worker_preflight_connection.stdout.split()[3] | int }}
+    {{ lookup('ansible.builtin.file', role_path + '/files/inspect.sh') }}
+  check_mode: false
+  changed_when: false
+  register: worker_preflight_inspect
+
+- name: Require a current clock before HTTPS or package operations
+  ansible.builtin.assert:
+    that:
+      - (lookup('ansible.builtin.pipe', 'date +%s') | int - worker_preflight_inspect.stdout.split()[-1] | int) | abs < 300
+    fail_msg: "The worker clock differs from the controller by over five minutes."
+
+- name: Read all current IPv4 routes before any managed changes
+  ansible.builtin.raw: ip -j -4 route show table all
+  check_mode: false
+  changed_when: false
+  register: worker_preflight_routes
+
+- name: Reject overlap with management, public endpoint or existing interfaces
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/check_routes.py"
+      - "{{ worker_management_cidr }}"
+      - "{{ worker_preflight_connection.stdout.split()[0] }}"
+      - "{{ worker_wg_address }}"
+      - "{{ worker_peer_address }}"
+      - "{{ worker_peer_endpoint.split(':')[0] }}"
+    stdin: "{{ worker_preflight_routes.stdout }}"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  changed_when: false
+
+- name: Confirm the independent peer identity and this node's precise route on that interface
+  ansible.builtin.command:
+    argv: "{{ worker_peer_ssh_argv + ['/bin/sh -s'] }}"
+    stdin: |
+      set -eu
+      wg_read() {
+        if [ "$(id -u)" = 0 ]; then wg show "$@"; else sudo -n wg show "$@"; fi
+      }
+      mappings=$(wg_read all allowed-ips)
+      iface=$(printf '%s\n' "$mappings" | awk -v key={{ worker_wg_public_key | quote }} -v addr={{ worker_wg_address | quote }} '
+        $2 == key {matches++; if (NF == 3 && $3 == addr) name=$1}
+        END {if (matches == 1) print name}')
+      test -n "$iface" || { echo "Missing or ambiguous WireGuard peer authorization for this exact node route" >&2; exit 1; }
+      test "$(wg_read "$iface" public-key)" = {{ worker_peer_public_key | quote }} || {
+        echo "WireGuard peer public key differs on the interface authorizing this node" >&2; exit 1;
+      }
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  changed_when: false
+
+- name: Check whether the supported host has Python
+  ansible.builtin.raw: test -x /usr/bin/python3
+  register: worker_preflight_python
+  check_mode: false
+  changed_when: false
+  failed_when: worker_preflight_python.rc not in [0, 1]
+
+- name: Verify mode requires an already bootstrapped host
+  ansible.builtin.assert:
+    that:
+      - worker_preflight_python.rc == 0
+      - worker_preflight_inspect.stdout is search('owned')
+    fail_msg: "This worker has not completed bootstrap. Run ops/add-node in apply mode."
+  when: worker_mode == 'verify'

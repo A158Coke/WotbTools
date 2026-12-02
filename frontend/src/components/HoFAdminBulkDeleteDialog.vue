@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { components } from '../api/generated/http-contract.js'
 import { Feature } from '../app/featureCapabilities.js'
@@ -14,6 +14,7 @@ const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ settled: [failedIds: number[]] }>()
 
 const { t, te } = useI18n()
+const fieldId = useId()
 const { requireFeature } = useFeatureGate()
 
 const confirmText = ref('')
@@ -77,25 +78,13 @@ async function confirm() {
 <template>
   <AppDialog
     :open="open"
+    :close-on-scrim="!!result"
     :title="$t('hofAdmin.bulkDeleteTitle')"
     tone="danger"
     class="hof-delete-modal bulk-delete-modal"
     @close="!deleting && cancel()"
   >
-    <p class="hof-delete-msg">
-      {{ moderation
-        ? $t('hofAdmin.bulkDeleteHintModeration', { count: ids.length })
-        : $t('hofAdmin.bulkDeleteHint', { count: ids.length }) }}
-    </p>
-    <template v-if="moderation">
-      <label class="hundred-reason-label">{{ $t(`${reasonPrefix}.deleteReason`) }}</label>
-      <select v-model="reason">
-        <option value="">{{ $t(`${reasonPrefix}.deleteReasonRequired`) }}</option>
-        <option v-for="(label, key) in $tm(`${reasonPrefix}.deleteReasonOptions`)" :key="key" :value="key">{{ label }}</option>
-      </select>
-      <textarea v-model="reasonText" rows="2" :placeholder="$t(`${reasonPrefix}.deleteReasonPlaceholder`)"></textarea>
-    </template>
-    <template v-if="result">
+    <div v-if="result">
       <p class="hof-bulk-summary">{{ $t('hofAdmin.bulkSummary', { requested: result.requested, deleted: result.deleted, failed: result.failed }) }}</p>
       <div v-if="failures.length" class="hof-bulk-failures">
         <p class="hof-delete-msg">{{ $t('hofAdmin.bulkFailures') }}</p>
@@ -105,12 +94,24 @@ async function confirm() {
           </li>
         </ul>
       </div>
-    </template>
-    <template v-else>
+    </div>
+    <div v-else>
+      <p class="hof-delete-msg">
+        {{ $t(moderation ? 'hofAdmin.bulkDeleteHintModeration' : 'hofAdmin.bulkDeleteHint', { count: ids.length }) }}
+      </p>
+      <template v-if="moderation">
+        <label :for="`${fieldId}-reason`" class="hundred-reason-label">{{ $t(`${reasonPrefix}.deleteReason`) }}</label>
+        <select :id="`${fieldId}-reason`" v-model="reason" :disabled="deleting">
+          <option value="">{{ $t(`${reasonPrefix}.deleteReasonRequired`) }}</option>
+          <option v-for="(label, key) in $tm(`${reasonPrefix}.deleteReasonOptions`)" :key="key" :value="key">{{ label }}</option>
+        </select>
+        <label :for="`${fieldId}-details`" class="hundred-reason-label">{{ $t(`${reasonPrefix}.deleteReasonText`) }}</label>
+        <textarea :id="`${fieldId}-details`" v-model="reasonText" rows="2" :disabled="deleting" :placeholder="$t(`${reasonPrefix}.deleteReasonPlaceholder`)"></textarea>
+      </template>
       <p v-if="msg" class="error">{{ msg }}</p>
-      <label>{{ $t('hofAdmin.bulkDeleteConfirmInput') }}</label>
-      <input v-model="confirmText" class="admin-confirm-input" placeholder="DELETE" />
-    </template>
+      <label :for="`${fieldId}-confirm`">{{ $t('hofAdmin.bulkDeleteConfirmInput') }}</label>
+      <input :id="`${fieldId}-confirm`" v-model="confirmText" class="admin-confirm-input" placeholder="DELETE" :disabled="deleting" />
+    </div>
     <div class="modal-actions">
       <button class="btn-sm" :disabled="deleting" @click="cancel">
         {{ result ? $t('hofAdmin.close') : $t('hofAdmin.cancel') }}
