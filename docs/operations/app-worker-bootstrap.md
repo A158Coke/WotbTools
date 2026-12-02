@@ -59,7 +59,8 @@ node=(./ops/add-node --host 192.0.2.10 --name worker-demo --user ubuntu \
 | --- | --- |
 | 首次运行在预检阶段失败 | 按报错核对带外 SSH 公钥、实际来源 CIDR、对端允许的 /32、Core Server 名称和信封。未知 workload、持久身份冲突或已被占用的接口交给对应 owner 处理。 |
 | 已有另一个执行者 | 等其结束后重跑。主机锁随专用 SSH 会话退出而释放。 |
-| SSH 或 WG 发生中断 | 保留原会话。如果原连接仍可用，Ansible 的 rescue 步骤会立即还原配置。完全失联时等待主机的五分钟定时回滚，再用新的 SSH 会话核实。看到 `Network recovery is pending` 时让原恢复任务运行完毕。必要时从带外控制台检查 `systemctl list-timers 'wotb-worker-network-rollback*'` 和 `/run/wotb-worker-network`，保留现场脚本和快照。检查完成后修正配置重跑。 |
+| SSH 或 WG 发生中断 | 保留原会话。如果原连接仍可用，Ansible 的 rescue 步骤会立即还原配置。完全失联时等待主机的五分钟定时回滚，再用新的 SSH 会话核实。看到 `Network recovery is pending` 时让原恢复任务运行完毕。可从带外控制台检查 `systemctl list-timers 'wotb-worker-network-rollback*'`。 |
+| 节点在网络变更提交前断电或重启 | 首次写入前，主机把旧配置和服务启用状态同步到 root 专用的 `/var/lib/wotb-worker/network-rollback`。开机时 `wotb-worker-network-recovery.service` 先恢复上次的持久配置，再放行 SSH、WG 和受管防火墙。用新 SSH 会话检查 `journalctl -b -u wotb-worker-network-recovery.service`，核实管理网络后重跑。若恢复报错，从带外控制台保留快照，排除错误后重试恢复服务。 |
 | Core 或 Loki 验证失败 | 查看 Periphery、`wotb-worker-alloy`、`wotb-worker-canary.timer` 的状态和最近 journal，检查控制面 URL、Core 读权限与 Loki 节点标签。首次注册中断时核对已有身份，再带有效的一次性凭据重跑。已完成纳管的节点使用原有持久身份。 |
 
 完整撤销时先按[服务器生命周期手册](komodo-server-lifecycle.md)盘点 workload，再停该 worker 的采集与 Periphery，交由 owner 撤销对端 peer 和 Core 注册。Resource Sync 使用 `delete=false`，删除 TOML 条目后仍要显式退役。磁盘、卷及持久身份的处置由各自 owner 决定。

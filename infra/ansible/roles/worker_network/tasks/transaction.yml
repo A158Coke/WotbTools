@@ -7,19 +7,34 @@
     group: root
     mode: "0700"
 
-- name: Stage the host-side transaction helper
+- name: Install the host-side helper for the timer and boot recovery
   ansible.builtin.copy:
     src: network-transaction
-    dest: /run/wotb-worker-network/transaction
+    dest: /var/lib/wotb-worker/network-transaction
     owner: root
     group: root
     mode: "0700"
+
+- name: Install recovery ordered before SSH and the managed network units
+  ansible.builtin.copy:
+    src: network-recovery.service
+    dest: /etc/systemd/system/wotb-worker-network-recovery.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable recovery before arming the transaction
+  ansible.builtin.systemd_service:
+    name: wotb-worker-network-recovery.service
+    daemon_reload: true
+    enabled: true
+    state: started
 
 - name: Snapshot existing controls and arm the independent rollback
   ansible.builtin.command:
     argv:
       - /bin/bash
-      - /run/wotb-worker-network/transaction
+      - /var/lib/wotb-worker/network-transaction
       - arm
       - "{{ worker_network_wg_dirty | int }}"
       - "{{ worker_network_ssh_dirty | int }}"
@@ -59,18 +74,18 @@
       when: worker_network_nft_dirty
 
     - name: Validate candidates and atomically install changed network controls
-      ansible.builtin.command: /bin/bash /run/wotb-worker-network/transaction apply
+      ansible.builtin.command: /bin/bash /var/lib/wotb-worker/network-transaction apply
       changed_when: true
 
     - name: Verify management access and both WireGuard directions
       ansible.builtin.include_tasks: probes.yml
 
     - name: Commit healthy controls before the rollback deadline
-      ansible.builtin.command: /bin/bash /run/wotb-worker-network/transaction commit
+      ansible.builtin.command: /bin/bash /var/lib/wotb-worker/network-transaction commit
       changed_when: true
   rescue:
     - name: Restore the prior configuration now if the connection is healthy
-      ansible.builtin.command: /bin/bash /run/wotb-worker-network/transaction restore
+      ansible.builtin.command: /bin/bash /var/lib/wotb-worker/network-transaction restore
       changed_when: true
 
     - name: Report the failed stage after rollback

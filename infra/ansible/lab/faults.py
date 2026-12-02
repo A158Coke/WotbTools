@@ -102,9 +102,8 @@ def network_snapshot(worker):
     )
 
 
-def interrupt_armed_controller(worker, invocation):
-    # Leave the production timer running for its actual interval. No command from
-    # this observer restores, accelerates or disarms the pending transaction.
+def interrupt_armed_controller(worker, invocation, *, reboot=False):
+    # Observe the real apply after its persistent writes and before commit.
     with subprocess.Popen(invocation.argv, cwd=invocation.cwd, env=invocation.env,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as controller:
         try:
@@ -119,6 +118,14 @@ def interrupt_armed_controller(worker, invocation):
                 time.sleep(0.5)
             else:
                 raise TimeoutError("operator never reached the armed network transaction")
+            if reboot:
+                old_boot = worker.ssh("cat", "/proc/sys/kernel/random/boot_id")
+                worker.ssh("sudo", "test", "-s", "/var/lib/wotb-worker/network-rollback/boot-id")
+                # Only this disposable guest resets. Skip userspace shutdown and
+                # its filesystem sync so the test exercises the helper's writes.
+                worker.ssh("sudo", "systemd-run", "--quiet", "--on-active=1s",
+                           "--timer-property=AccuracySec=100ms", "/bin/sh", "-c",
+                           "echo b > /proc/sysrq-trigger")
         finally:
             controller.terminate()
             try:
@@ -127,6 +134,36 @@ def interrupt_armed_controller(worker, invocation):
                 controller.kill()
                 controller.wait()
                 raise RuntimeError("interrupted operator failed to release the SSH lock promptly")
+    if reboot:
+        for _ in range(90):
+            try:
+                if worker.ssh("cat", "/proc/sys/kernel/random/boot_id", quiet=True) != old_boot:
+                    break
+            except subprocess.CalledProcessError:
+                pass
+            time.sleep(2)
+        else:
+            raise TimeoutError("fresh SSH did not recover after reboot during network validation")
+        worker.ssh("sudo", "sh", "-ec", """
+            test ! -e /run/wotb-worker-network
+            test ! -e /var/lib/wotb-worker/network-rollback
+            unit=wotb-worker-network-recovery.service
+            systemctl is-active --quiet "$unit"
+            journalctl -b -u "$unit" --output=cat | grep -F 'Restored the last committed network configuration'
+            recovered=$(systemctl show "$unit" -p ExecMainExitTimestampMonotonic --value)
+            test "$recovered" -gt 0
+            for service in ssh.socket ssh.service wg-quick@wg-worker.service wotb-worker-firewall.service; do
+                systemctl is-active --quiet "$service" || continue
+                case "$service" in
+                    *.socket) stamp=ActiveEnterTimestampMonotonic ;;
+                    *) stamp=ExecMainStartTimestampMonotonic ;;
+                esac
+                started=$(systemctl show "$service" -p "$stamp" --value)
+                test "$recovered" -le "$started"
+            done
+        """)
+        return
+    # Without a reboot the independent timer must expire on its normal schedule.
     worker.ssh("sudo", "systemctl", "is-active", "--quiet", timer + ".timer")
     invocation("retry while recovery is pending", expected=False, reason=r"Network recovery is pending")
     invocation("verify during pending recovery", "--verify-only", expected=False, reason=r"Network recovery is pending")
@@ -145,6 +182,7 @@ def peer_failure(worker, peer, invocation):
                     /var/lib/wotb-worker/firewall.nft; do
             echo '# lab rollback witness' >> "$path"
         done
+        echo 'add rule inet wotb_worker input ip saddr 198.51.100.254 counter' >> /var/lib/wotb-worker/firewall.nft
         nft add rule inet wotb_worker input ip saddr 198.51.100.254 counter
     """)
     before = network_snapshot(worker)
@@ -163,6 +201,10 @@ def peer_failure(worker, peer, invocation):
         if network_snapshot(worker) != before:
             raise RuntimeError("host timer failed to restore the exact pre-transaction network state")
         print("Fresh SSH confirmed the autonomous host timer restored WG, SSH and nftables after controller exit.", flush=True)
+        interrupt_armed_controller(worker, invocation, reboot=True)
+        if network_snapshot(worker) != before:
+            raise RuntimeError("reboot during apply loaded different WG, SSH or firewall controls")
+        print("Reboot before commit restored the previous controls before network services started.", flush=True)
     finally:
         peer.ssh("sudo", "sysctl", "-w", f"net.ipv4.icmp_echo_ignore_all={previous}")
     invocation("reconcile after removing peer fault")

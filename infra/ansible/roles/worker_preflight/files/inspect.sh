@@ -2,6 +2,9 @@ set -eu
 fail() { echo "Worker preflight: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail "root or non-interactive sudo is required"
 stage=/run/wotb-worker-network
+if [ -e /var/lib/wotb-worker/network-rollback ] || [ -L /var/lib/wotb-worker/network-rollback ]; then
+    fail "Network recovery is pending; inspect the host timer or wotb-worker-network-recovery.service"
+fi
 if [ -e "$stage" ] || [ -L "$stage" ]; then
     [ ! -L "$stage" ] && [ -d "$stage" ] && [ "$(stat -c '%u:%g:%a' "$stage")" = 0:0:700 ] ||
         fail "unsafe network recovery directory"
@@ -42,7 +45,7 @@ for cmd in apt-get ip ss systemctl findmnt; do command -v "$cmd" >/dev/null || f
 [ "$(findmnt -no FSTYPE /run)" = tmpfs ] || fail "/run must be tmpfs"
 [ "$(df -Pk /var/lib | awk 'END {print $4}')" -ge 1048576 ] || fail "less than 1 GiB free under /var/lib"
 state=/var/lib/wotb-worker
-for path in /var/lib "$state" "$state/identity" /etc/ssh/sshd_config.d /etc/wireguard /etc/wireguard/wg-worker.conf /etc/systemd/system/wotb-worker-firewall.service; do
+for path in /var/lib "$state" "$state/identity" "$state/network-transaction" /etc/ssh/sshd_config.d /etc/wireguard /etc/wireguard/wg-worker.conf /etc/systemd/system/wotb-worker-firewall.service /etc/systemd/system/wotb-worker-network-recovery.service; do
     [ ! -L "$path" ] || fail "unexpected symlink at $path"
 done
 if [ -e "$state/identity" ]; then
@@ -62,7 +65,7 @@ else
     for path in /var/lib/postgresql /var/lib/mysql /var/lib/redis /var/lib/mongodb /var/lib/rabbitmq \
         /var/lib/kubelet /etc/kubernetes /var/lib/containers/storage "$state" /etc/komodo /var/lib/docker /etc/docker/daemon.json /var/lib/containerd \
         /usr/local/bin/periphery /etc/alloy/config.alloy /etc/ssh/sshd_config.d/00-wotb-worker.conf \
-        /etc/systemd/system/wotb-worker-firewall.service /etc/wireguard/*.conf /opt/wotb-*; do
+        /etc/systemd/system/wotb-worker-firewall.service /etc/systemd/system/wotb-worker-network-recovery.service /etc/wireguard/*.conf /opt/wotb-*; do
         [ ! -e "$path" ] && [ ! -L "$path" ] || fail "unowned host state: $path"
     done
     ! ip link show wg-worker >/dev/null 2>&1 || fail "wg-worker already exists"
