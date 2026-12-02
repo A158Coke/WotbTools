@@ -376,6 +376,23 @@ describe('ReplayShotsPane Master–Detail 与可访问性', () => {
     wrapper.unmount()
   })
 
+  it('显示选中一发的模块和乘员损伤，切换后不沿用上一发', async () => {
+    const [shot] = oneShot.shots
+    parseAgentShotsFromBytes.mockResolvedValue({ ...oneShot, shots: [
+      { ...shot, damage: 0, crit_modules: 0x100, destroyed_modules: 0x10 },
+      { ...shot, index: 8, time_s: 38, crit_modules: 0, destroyed_modules: 0 },
+    ] })
+    const wrapper = await mountPane()
+    observers.at(-1).emit(1000)
+    await nextTick()
+    await wrapper.get('[data-testid="shot-row-7"]').trigger('click')
+    expect(wrapper.get('[data-component="LEFT_TRACK"]').attributes('data-state')).toBe('MODULE_CRITICAL')
+    expect(wrapper.get('[data-component="COMMANDER"]').attributes('data-state')).toBe('CREW_INJURED')
+    await wrapper.get('[data-testid="shot-row-8"]').trigger('click')
+    expect(wrapper.find('[data-test="vehicle-damage-badges"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('600–899px → 推开式（列表让位，不整屏）', async () => {
     parseAgentShotsFromBytes.mockResolvedValue(oneShot)
     const wrapper = await mountPane()

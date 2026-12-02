@@ -243,6 +243,7 @@ export function installSceneAssembly(S: Host) {
     getLabelOverlay: () => S.labelOverlay,
     getMarkerLabelSources: () => S.battleMarkers.labelSources(),
     canonicalVehicles: () => S.store.playbackSession?.canonical?.dataset?.vehicles || [],
+    moduleStatesAt: (v, t) => S.vehicles.moduleStatesAt(v, t),
     invalidate: S.invalidate,
   });
 

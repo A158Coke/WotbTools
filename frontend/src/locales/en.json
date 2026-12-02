@@ -1558,8 +1558,11 @@
         },
         "module_value": {
           "DAMAGED_DEGRADED": "Damaged",
+          "MODULE_CRITICAL": "Critically damaged",
           "CRITICAL_DISABLED": "Disabled",
           "CREW_SHELL_SHOCKED": "Shell-shocked",
+          "CREW_INJURED": "Crew injured",
+          "CREW_CRITICAL": "Severe crew injury",
           "UNKNOWN": "Unknown"
         },
         "consumable": "Consumable",
@@ -2285,6 +2288,7 @@
     "ricochet": "Ricochet angle"
   },
   "agentShots": {
+    "component_damage": "Module and crew damage",
     "title": "Shot analysis",
     "hint": "Pick a replay above; the full shot chain is parsed locally in your browser. Shot count follows one firing event. Click a row for shell, hit verdict and data quality.",
     "pick": "Pick replay file",

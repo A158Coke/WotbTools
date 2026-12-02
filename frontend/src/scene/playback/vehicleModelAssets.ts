@@ -7,6 +7,21 @@ import type { GlbCacheEntry, SuspensionJson, VehicleRuntimeDeps } from './vehicl
 
 export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
   let glbCache = new Map<number, Promise<GlbCacheEntry | null>>()
+  let trackDamageCache = new Map<number, Promise<THREE.Object3D | null>>()
+
+  const parseModel = (bytes: Uint8Array) => new Promise<THREE.Object3D | null>((resolve) =>
+    new GLTFLoader().parse(bytes.buffer as ArrayBuffer, '', gltf => resolve(gltf.scene), () => resolve(null)))
+
+  function loadTrackDamage(tankId: number): Promise<THREE.Object3D | null> {
+    const cached = trackDamageCache.get(tankId)
+    if (cached) return cached
+    const promise = assetProvider.bytes(`/glb/${tankId}/track_damage.glb`).then(parseModel).then(model => {
+      if (model) neutralizeDefaultMetalness(model)
+      return model
+    }).catch(() => null)
+    trackDamageCache.set(tankId, promise)
+    return promise
+  }
 
   async function loadGlb(tankId: number): Promise<GlbCacheEntry | null> {
     const cache = glbCache;
@@ -18,8 +33,7 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
           assetProvider.json<GlbStaticData | null>(`/tank/${tankId}.json`).catch(() => null),
           assetProvider.json<SuspensionJson | null>(`/suspension/${tankId}.json`).catch(() => null),
         ]);
-        const model = await new Promise<THREE.Object3D | null>((res) =>
-          new GLTFLoader().parse(glbBytes.buffer as ArrayBuffer, '', (g) => res(g.scene), () => res(null)));
+        const model = await parseModel(glbBytes);
         if (!model) {
           console.warn('[playback] 坦克 GLB 解析返回空 tank_id=' + tankId)
           return null
@@ -43,6 +57,10 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
       p.then((entry) => { if (entry && entry.template) deps.disposeObject3D(entry.template) }).catch(() => {})
     }
     glbCache = new Map()
+    for (const promise of trackDamageCache.values()) {
+      promise.then(model => { if (model) deps.disposeObject3D(model) }).catch(() => {})
+    }
+    trackDamageCache = new Map()
   }
-  return { loadGlb, disposeCache }
+  return { loadGlb, loadTrackDamage, disposeCache }
 }

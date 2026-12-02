@@ -183,7 +183,6 @@ function applyUrlOptionsOnce(S: Host) {
                     setupShotDebug: S.du.setupShotDebug,
                     dbgInfo: S.du.dbgInfo,
                     fmt3: S.du.fmt3,
-                    decodeModules: S.du.decodeModules,
                     shellIdParts: S.du.shellIdParts,
                     srQualityIssues: S.du.srQualityIssues,
                     setArmorState: (...a) => S.cvs.setArmorState(...a),

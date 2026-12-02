@@ -5,6 +5,8 @@ import type { LastKnownPose } from './lastKnown.js'
 import type { PoseGrid, PoseDef } from '../../replay-local/pose/vehiclePose.js'
 import type { TankContactShadows } from './tankContactShadows.js'
 import type { TrailState } from '../treadMarks.js'
+import type { AgentModuleCrewState } from '../../api/agent-facets/playbackTypes.js'
+import type { ModuleCrewResult, ModuleCrewTransition } from '../../types/playback-v2.js'
 
 export interface SuspensionJson {
   wheels: number[][]
@@ -124,6 +126,8 @@ export interface RuntimeVehicle {
   glb?: THREE.Object3D | null
   glbParts?: GlbParts | null
   suspParts?: SuspensionParts | null
+  moduleTimeline?: ModuleCrewTransition[]
+  applyTrackDamage?: ReturnType<typeof import('./trackDamageModel.js').attachTrackDamage>
   tickPose?: TickPose | null
   detachedTurrets: DetachedTurret[]
   proxyVisual: TankDestroyedVisual | null
@@ -151,6 +155,7 @@ export interface TreadRuntimeParams {
 
 export interface VehicleRuntimeData {
   vehicles: RuntimeVehicleDef[]
+  module_crew_states?: AgentModuleCrewState[] | null
   detached_turrets?: DetachedTurretTrack[] | null
   [key: string]: unknown
 }
@@ -189,6 +194,7 @@ export interface VehicleRuntimeDeps {
 
 export interface VehicleRuntimeHandle {
   getVehicles(): RuntimeVehicle[]
+  moduleStatesAt(v: RuntimeVehicle, t: number): readonly ModuleCrewResult[]
   buildVehicles(): void
   loadGlb(tankId: number): Promise<GlbCacheEntry | null>
   applyGlbToggle(on: boolean): Promise<void>

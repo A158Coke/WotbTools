@@ -4,8 +4,29 @@ import type {
   ModuleCrewResult,
   ModuleCrewTransition,
 } from '../types/playback-v2.js'
+import type { AgentModuleCrewState } from '../api/agent-facets/playbackTypes.js'
 
+const MODULE_COMPONENTS = new Set([
+  'ENGINE', 'AMMO_RACK', 'FUEL_TANK', 'RIGHT_TRACK', 'LEFT_TRACK', 'GUN', 'TURRET_ROTATOR',
+  'OBSERVATION_DEVICE', 'COMMANDER', 'DRIVER', 'GUNNER', 'LOADER', 'RADIOMAN', 'RADIO',
+])
 
+export function moduleCrewTransitionOf(event: AgentModuleCrewState, timeSec: number): ModuleCrewTransition | null {
+  if (!Number.isFinite(timeSec)) return null
+  const component = String(event.component ?? '').toUpperCase()
+  if (!MODULE_COMPONENTS.has(component)) return null
+  let state: string | null
+  switch (String(event.state ?? '').toUpperCase()) {
+    case 'FULL_REPAIRED_CLEAR':
+    case 'CREW_HEALED': state = null; break
+    case 'AUTO_REPAIRED_TO_DAMAGED':
+    case 'DAMAGED_DEGRADED': state = 'DAMAGED_DEGRADED'; break
+    case 'CRITICAL_DISABLED': state = 'CRITICAL_DISABLED'; break
+    case 'CREW_SHELL_SHOCKED': state = 'CREW_SHELL_SHOCKED'; break
+    default: return null
+  }
+  return { timeSec, component, state, recorderVisible: true, confidence: 'HIGH' }
+}
 export function consumableRuntimeSlotsAt(
   transitions: readonly ConsumableTransition[] | null | undefined,
   t: number,
@@ -31,11 +52,12 @@ export function consumableRuntimeSlotsAt(
 export function moduleCrewStatesAt(
   transitions: readonly ModuleCrewTransition[] | null | undefined,
   t: number,
+  from = -Infinity,
 ): ModuleCrewResult[] {
   if (!Array.isArray(transitions)) return []
   const byComponent = new Map<string, ModuleCrewResult>()
   for (const tr of transitions) {
-    if (!tr || !Number.isFinite(tr.timeSec) || tr.timeSec > t + 1e-6) continue
+    if (!tr || !Number.isFinite(tr.timeSec) || tr.timeSec < from - 1e-6 || tr.timeSec > t + 1e-6) continue
     if (!tr.component) continue
     if (tr.state == null) {
       byComponent.delete(tr.component)

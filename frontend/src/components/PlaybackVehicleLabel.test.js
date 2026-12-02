@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { mount } from '@vue/test-utils'
@@ -7,6 +7,7 @@ import PlaybackVehicleLabel from './PlaybackVehicleLabel.vue'
 import labelSource from './PlaybackVehicleLabel.vue?raw'
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 const scaleTokens = read('../styles/tokens/scale.css')
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 
 const mountLabel = (props = {}) => mount(PlaybackVehicleLabel, {
   props: {
@@ -74,6 +75,22 @@ describe('PlaybackVehicleLabel lost HP ghost', () => {
 })
 
 describe('PlaybackVehicleLabel 垂直层级', () => {
+  it('把已知模块和乘员状态放在血条上方，隐藏最后已知标记的状态', async () => {
+    const wrapper = mountLabel({ moduleDamage: [
+      { component: 'LEFT_TRACK', state: 'CRITICAL_DISABLED' },
+      { component: 'AMMO_RACK', state: 'DAMAGED_DEGRADED' },
+      { component: 'COMMANDER', state: 'CREW_SHELL_SHOCKED' },
+    ] })
+    const badges = wrapper.get('[data-test="vehicle-damage-badges"]')
+    expect(badges.element.nextElementSibling?.querySelector('.pb-hp-bar')).toBeTruthy()
+    expect(badges.get('[data-component="LEFT_TRACK"]').text()).toBe('L')
+    expect(badges.get('[data-component="COMMANDER"]').attributes('data-state')).toBe('CREW_SHELL_SHOCKED')
+    await wrapper.setProps({ lastKnown: true })
+    expect(wrapper.find('[data-test="vehicle-damage-badges"]').exists()).toBe(false)
+    await wrapper.setProps({ lastKnown: false, showHp: false })
+    expect(wrapper.find('[data-test="vehicle-damage-badges"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
   it('DOM 顺序严格是 PlayerName → TankName → HP → Reload', () => {
     const wrapper = mountLabel()
     const order = [...wrapper.element.querySelectorAll('[data-test]')]

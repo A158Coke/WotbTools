@@ -102,14 +102,6 @@ function shellIdParts(gid: number | null | undefined): { local: number; nation: 
             return { local: gid >> 8, nation: gid & 0xff };
         }
 
-function decodeModules(mask: number | null | undefined): string[] {
-            const NAMES = ['引擎','弹药架','油箱','右履带','左履带','火炮','?37','观察装置','?39','?40','?41','?42','?43'];
-            const out: string[] = [];
-            if (!mask) return out;
-            for (let b = 0; b < 13; b++) if (mask & (1 << b)) out.push(NAMES[b] || ('bit' + b));
-            return out;
-        }
-
 function srQualityIssues(s: ReplayShot): string[] {
             const q = s.quality;
             const issues: string[] = [];
@@ -132,7 +124,7 @@ function srQualityIssues(s: ReplayShot): string[] {
     return {
         shotErrorHtml, clearShotError, showShotError,
         dbgReset, dbgInfo, fmt3, setupShotDebug,
-        shellIdParts, decodeModules, srQualityIssues,
+        shellIdParts, srQualityIssues,
         getShotReplayError: () => shotReplayError,
     };
 }

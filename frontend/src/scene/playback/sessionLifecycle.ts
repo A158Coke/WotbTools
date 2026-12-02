@@ -4,6 +4,7 @@ import { createPerf } from './perf.ts'
 
 type PerfHandle = ReturnType<typeof createPerf>
 import type { AgentAoiPresence } from '../../api/agent-replay-facets.js'
+import type { AgentModuleCrewState } from '../../api/agent-facets/playbackTypes.js'
 
 export interface SessionPlaybackData {
   meta: { map_id?: number | null; map_name?: string | null; t_start?: number; friendly_team?: number | null; duration?: number | null; samples?: number }
@@ -12,6 +13,7 @@ export interface SessionPlaybackData {
   shots: unknown[]
   periods: unknown[]
   destructible_events?: unknown[]
+  module_crew_states?: AgentModuleCrewState[] | null
 }
 
 export interface SessionStore {
