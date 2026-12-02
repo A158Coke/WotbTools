@@ -1,3 +1,5 @@
+import type { installPerfProbe } from './renderLoop.js'
+import type { installTransport } from './transport.js'
 import { createDynRes } from '../dynRes.js'
 import { foliageClip } from '../sceneryMaterials.js'
 import { disposeObject3D } from '../materialDispose.js'
@@ -5,25 +7,24 @@ import { visibilitySpansByEid } from '../../replay-local/pose/vehiclePose.js'
 import { resolveReplayClock } from '../../replay-local/canonical/facts'
 import { createSessionLifecycle } from './sessionLifecycle.ts'
 import { installDebugProbes } from './debugProbes.ts'
-import type { Host } from '../playbackScene.js'
-import { bind } from '../hostBind.ts'
-import type { SessionPlaybackData } from './sessionLifecycle.ts'
+import type { PlaybackHost as Host } from './sceneHost.js'
+import { requireSceneValue } from './sceneHost.js'
+import type { SessionLifecycleDeps } from './sessionLifecycle.ts'
 
-export function installSessionRuntime(S: Host) {
-  Object.assign(S, {
-    teardownSession: bind(S, teardownSession),
-    disposeCore: bind(S, disposeCore),
-    ensureRenderer: bind(S, ensureRenderer),
-    prepareSessionCamera: bind(S, prepareSessionCamera),
-    publishSessionData: bind(S, publishSessionData),
-    publishMapOnlyData: bind(S, publishMapOnlyData),
-    prepareResolvers: bind(S, prepareResolvers),
-    resetSessionCursors: bind(S, resetSessionCursors),
-  })
+export function installSessionRuntime(S: ReturnType<typeof installTransport>, ready: () => Host) {
+  const bindings = {
+    teardownSession,
+    disposeCore,
+    ensureRenderer,
+    prepareSessionCamera,
+    publishSessionData,
+    publishMapOnlyData,
+    prepareResolvers,
+    resetSessionCursors,
+  }
 
-
-
-  function teardownSession(S: Host, keepPresentation = false) {
+  function teardownSession(keepPresentation = false) {
+    const S = ready();
     S.session.bumpSessionGen();
     if (!keepPresentation) {
       S.session.setSessionMode('replay')
@@ -74,7 +75,8 @@ export function installSessionRuntime(S: Host) {
     S.labels.resetRoster();
   }
 
-  function disposeCore(S: Host) {
+  function disposeCore() {
+    const S = ready();
     S.annotationScene.cancelAnnotationGesture()
     S.annotationScene.restoreTouches()
     S.annotationScene.detach()
@@ -107,10 +109,11 @@ export function installSessionRuntime(S: Host) {
     }
   }
 
-  function ensureRenderer(S: Host, replaceLostContext = false) {
+  function ensureRenderer(replaceLostContext = false) {
+    const S = ready();
     const caps = S.rendererCaps
     let restoreView: (() => void) | undefined
-    if (caps && (replaceLostContext || S.renderer.getContext?.()?.isContextLost?.() || caps.qualityKey !== S.QKEY || caps.logdepth !== S.LOGDEPTH
+    if (caps && (replaceLostContext || S.renderer?.getContext?.()?.isContextLost?.() || caps.qualityKey !== S.QKEY || caps.logdepth !== S.LOGDEPTH
       || caps.stencil !== S.contactShadowCtl.wantsStencil())) {
       restoreView = S.cameraRuntime.captureView()
       S.disposeCore()
@@ -121,6 +124,7 @@ export function installSessionRuntime(S: Host) {
         restoreView?.()
       } catch (error) { S.disposeCore(); throw error }
     }
+    if (!S.renderer || !S.rendererCaps || !S.scene || !S.camera || !S.controls) throw new Error("Playback renderer initialization failed")
     if (S.DEBUG) installDebugProbes({ renderer: S.renderer, scene: S.scene, camera: S.camera, controls: S.controls, cameraRuntime: S.cameraRuntime })
     if (S.rendererCaps.dynres !== S.DYNRES) {
       const cap = Math.min(devicePixelRatio, S.Q.maxDpr)
@@ -130,8 +134,9 @@ export function installSessionRuntime(S: Host) {
       S.rendererCaps.dynres = S.DYNRES
     }
   }
-  function prepareSessionCamera(S: Host) { S.cameraRuntime.prepareSessionCamera(); }
-  function publishSessionData(S: Host, data: SessionPlaybackData, playbackSession: unknown) {
+  function prepareSessionCamera() { ready().cameraRuntime.prepareSessionCamera(); }
+  function publishSessionData(...[data, playbackSession]: Parameters<SessionLifecycleDeps['publishSessionData']>) {
+    const S = ready();
     S.DATA = data;
     S.VIS_BY_EID = visibilitySpansByEid(data.visibility);
     S.POSE_GRID.tStart = data.meta.t_start;
@@ -139,7 +144,8 @@ export function installSessionRuntime(S: Host) {
     S.store.playbackSession = playbackSession;
     S.battle.prepareGunfire(data.vehicles || []);
   }
-  function publishMapOnlyData(S: Host, mapId: number, mapName: string) {
+  function publishMapOnlyData(mapId: number, mapName: string) {
+    const S = ready();
     S.DATA = {
       meta: { map_id: mapId || 0, map_name: mapName || '', t_start: 0, friendly_team: 1, duration: 0 },
       vehicles: [],
@@ -153,12 +159,14 @@ export function installSessionRuntime(S: Host) {
     S.store.playbackSession = null;
     S.battleMarkers?.clear();
   }
-  function prepareResolvers(S: Host) { S.labels.prepareResolvers(); }
-  function resetSessionCursors(S: Host) { S.battle.resetShotPtr(); S.labels.resetCursors(); }
+  function prepareResolvers() { ready().labels.prepareResolvers(); }
+  function resetSessionCursors() { const S = ready(); S.battle.resetShotPtr(); S.labels.resetCursors(); }
+
+  return Object.assign(S, bindings)
 }
 
-export function createPlaybackSession(S: Host) {
-  S.session = createSessionLifecycle({
+export function createPlaybackSession(S: ReturnType<typeof installPerfProbe>) {
+  const session = createSessionLifecycle({
     store: S.store,
     destroyed: () => S.destroyed,
     perf: () => S.perf,
@@ -172,8 +180,8 @@ export function createPlaybackSession(S: Host) {
         const restoreCamera = S.cameraRuntime.captureView()
         const anchor = S.followAnchor?.clone()
         return { playing, restore() {
-          if (S.session.sessionMode() === 'replay') {
-            S.battle.prepareGunfire(S.DATA.vehicles || [])
+          if (session.sessionMode() === 'replay') {
+            S.battle.prepareGunfire(S.DATA?.vehicles || [])
             S.setSpeed(speed)
             S.seekTo(time)
           }
@@ -194,7 +202,7 @@ export function createPlaybackSession(S: Host) {
         return request
       },
       draw: () => {
-        if (S.renderer.getContext().isContextLost()) throw new Error('WebGL context lost')
+        if (!S.renderer || !S.camera || !S.scene || S.renderer.getContext().isContextLost()) throw new Error('WebGL context lost')
         if (S.cameraRuntime.cam() === 'recorder') S.cameraRuntime.driveRecorderCamera(0)
         S.renderer.render(S.scene, S.camera)
       },
@@ -204,7 +212,7 @@ export function createPlaybackSession(S: Host) {
     publishMapOnlyData: S.publishMapOnlyData,
     ensureRenderer: S.ensureRenderer,
     battleRange: S.battleRange,
-    publishSceneClock: () => { S.sceneClock = resolveReplayClock(S.DATA.periods || [], null, S.DATA.meta.duration); },
+    publishSceneClock: () => { if (S.DATA) S.sceneClock = resolveReplayClock(S.DATA.periods || [], null, S.DATA.meta.duration); },
     clearCanonicalClock: () => { S.canonicalClock = null; },
     prepareSessionCamera: S.prepareSessionCamera,
     setMapKey: (key) => S.mapWorld.setMapKey(key),
@@ -234,11 +242,14 @@ export function createPlaybackSession(S: Host) {
     setTime: (t) => { S.T = t; },
     debug: S.DEBUG,
     exposeVehicles: () => { window.__pbV = S.vehicles.getVehicles(); },
-    data: () => S.DATA,
+    data: () => requireSceneValue(S.DATA, 'session data'),
     topViewOnLoad: () => S.cameraRuntime.topViewOnLoad(),
     cam: () => S.cameraRuntime.cam(),
     forceGlb: () => !!S.Q.forceGlb,
     resetSessionCursors: S.resetSessionCursors,
   });
-  return S.session
+
+  return Object.assign(S, {
+    session,
+  })
 }

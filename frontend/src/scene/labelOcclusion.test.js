@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { LABEL_OCCLUDED_OPACITY } from '../utils/labelLayout.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const src = readFileSync(resolve(here, 'playbackScene.js'), 'utf8')
+const src = readFileSync(resolve(here, 'playbackScene.ts'), 'utf8')
 const labelsSrc = readFileSync(resolve(here, 'playback/labelsRuntime.ts'), 'utf8')
 const overlay = readFileSync(resolve(here, '../components/PlaybackVehicleLabels3D.vue'), 'utf8')
 

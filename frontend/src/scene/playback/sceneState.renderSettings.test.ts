@@ -1,19 +1,25 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { installSceneState } from './sceneState'
+import { createPlaybackHost } from '../playbackScene.js'
+import { createPlaybackStore } from '../playbackStore.js'
+import type { WorkspacePlayback } from '../../composables/useReplayWorkspace.js'
 import { createSessionLifecycle, type SessionLifecycleDeps } from './sessionLifecycle'
 import { createPlaybackApi } from './publicApi'
-import type { Host } from '../playbackScene.js'
 
-vi.mock('../replaySource.js', () => ({ resolveMapKey: async () => 'plant' }))
+vi.mock('../replaySource.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../replaySource.js')>(),
+  resolveMapKey: async () => 'plant', tankNamesStatic: async () => new Map(),
+}))
 
 function playback(query: string, storedContact?: string, override?: boolean) {
   history.replaceState({ view: 'replay' }, '', '/replay' + query + '#stage')
   if (storedContact != null) localStorage.setItem('pb_contact_shadows', storedContact)
-  const S: Host = { store: { hasData: true, speed: 2 }, vehicles: { glbOn: () => false, applyGlbToggle: vi.fn() } }
-  S.cameraRuntime = { cam: () => "free", releaseArmorHighlightRenderTargets: vi.fn() }
+  const store = createPlaybackStore()
+  Object.assign(store, { hasData: true, speed: 2 })
+  const S = createPlaybackHost({ container: document.createElement('div'), store }, override)
+  vi.spyOn(S.vehicles, 'applyGlbToggle').mockResolvedValue(undefined)
+  vi.spyOn(S.cameraRuntime, 'releaseArmorHighlightRenderTargets').mockImplementation(() => {})
   S.invalidate = vi.fn()
-  installSceneState(S, override)
   const restore = vi.fn()
   const settings: SessionLifecycleDeps['settings'] = {
     confirmed: S.confirmedSettings, configure: S.configureRenderer, resolve: S.resolveSettings, commit: S.commitSettings,
@@ -41,9 +47,16 @@ function pendingReplay(name: string) {
   const parsed = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject })
   const loadScene = vi.fn(async () => {
     await parsed
-    return { meta: { map_id: 12 }, vehicles: [] }
+    return {
+      version: 2, meta: { map_id: 12, map_name: '', t_start: 10, duration: 240, samples: 1, friendly_team: 1, winner_team: 0, author_eid: 0 },
+      vehicles: [], shots: [], periods: [], kills: [], visibility: [], destructible_events: [],
+    }
   })
-  return { file: new File([], name), session: { loadScene, getState: () => ({}) }, finish, fail }
+  const state: WorkspacePlayback = {
+    scenePlayback: null, sceneBytesRead: false, sceneState: 'loading', sceneError: null,
+    canonical: null, canonicalState: 'idle', canonicalError: null, replayDigest: null,
+  }
+  return { file: new File([], name), session: { getState: () => state, loadScene }, finish, fail }
 }
 
 describe('same-replay render settings', () => {
@@ -180,7 +193,7 @@ describe('same-replay render settings', () => {
     const signal = session.assetSignal()
     session.invalidateForDestroy()
     release()
-    expect(signal.aborted).toBe(true)
+    expect(signal?.aborted).toBe(true)
     expect(await a).toEqual({ status: 'superseded' })
     expect(settings.draw).not.toHaveBeenCalled()
     expect(localStorage.getItem('pb_logdepth')).toBeNull()
@@ -216,7 +229,7 @@ describe('same-replay render settings', () => {
     const signal = session.assetSignal()
     await api.setQuality('low')
     api.discardLoadingSettings()
-    expect(signal.aborted).toBe(false)
+    expect(signal?.aborted).toBe(false)
     expect(store.loading).toBe(true)
     expect(api.pendingSettings()).toBeUndefined()
     file.finish()

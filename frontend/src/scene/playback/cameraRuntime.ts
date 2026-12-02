@@ -15,7 +15,8 @@ export const CAMERA_GROUND_CLEARANCE = 0.5
 
 export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandle {
   const { container, store } = deps
-  let CAM = 'free', FOLLOW_EID = 0;
+  let CAM = 'free';
+  let FOLLOW_EID: number | null = 0;
   let followMinDistance = followCameraMinDistance(null);
   let topViewOnLoad = true;
 
@@ -27,8 +28,9 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
 
   function constrainFreeCameraAltitude() {
     if (!flyMode()) return false;
-    const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return false;
+    const camera = deps.getCamera();
     const { x, y, z } = camera.position;
     if (!Number.isFinite(y) || !Number.isFinite(controls.target.y)) return false;
     let minY = -Infinity;
@@ -43,7 +45,7 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
           const terrainY = deps.mapWorld.terrainMesh()
             ? deps.mapWorld.sampleRenderedTerrainHeight(x, z)
             : deps.mapWorld.sampleHeight(x, z);
-          if (Number.isFinite(terrainY)) minY = terrainY + CAMERA_GROUND_CLEARANCE;
+          if (terrainY != null && Number.isFinite(terrainY)) minY = terrainY + CAMERA_GROUND_CLEARANCE;
         }
       }
     }
@@ -71,7 +73,7 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
     deps.clampOrbitCameraToTerrain();
     deps.invalidate();
   }
-  function setFollow(eid: number) {
+  function setFollow(eid: number | null) {
     FOLLOW_EID = eid;
     if (FOLLOW_EID) { setCam('follow'); } else { setCam('free'); }
     if (deps.getData()) deps.updateRoster();
@@ -81,7 +83,6 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
   function setCam(mode: string) {
     if (deps.annotationScene.hasGesture()) deps.annotationScene.cancelAnnotationGesture()
     const controls = deps.getControls();
-    const camera = deps.getCamera();
     const topViewAction = mode === 'top-view';
     const nextMode = topViewAction ? 'free' : mode;
     if (nextMode === 'recorder' && !recorderViewAvailable()) return;
@@ -93,6 +94,7 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
     flyLookApplyMode(nextMode === 'free' ? 'free' : 'follow');
     if (nextMode !== 'follow') FOLLOW_EID = 0;
     if (!controls) { deps.requestWaterReflectionRefresh(); deps.invalidate(); return; }
+    const camera = deps.getCamera();
     controls.enabled = nextMode === 'follow';
     controls.enablePan = nextMode === 'free';
     deps.requestWaterReflectionRefresh();
@@ -136,6 +138,7 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
   function applyTopView() {
     const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return;
     const { cx, cz } = deps.mapWorld.worldCenter();
     camera.position.set(cx, topCameraDefaultHeight(), cz + 0.01);
     controls.target.set(cx, 0, cz);
@@ -144,9 +147,9 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
   function topCameraDefaultHeight() { return deps.mapWorld.worldCenter().ext * 1.7; }
 
   function cameraDistanceState(): { available: boolean; mode?: 'free' | 'fixed'; v?: number } {
-    const camera = deps.getCamera();
     const controls = deps.getControls();
     if (!deps.getRenderer() || !controls) return { available: false };
+    const camera = deps.getCamera();
     if (CAM === 'free') {
       const terrain = deps.terrainHeightForCameraClamp(camera.position.x, camera.position.z) ?? 0;
       const cMin = CAMERA_GROUND_CLEARANCE;
@@ -164,9 +167,9 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
   }
   const _zoomDir = new THREE.Vector3()
   function setCameraDistance(v: number) {
-    const camera = deps.getCamera();
     const controls = deps.getControls();
     if (!deps.getRenderer() || !controls) return;
+    const camera = deps.getCamera();
     const t = Math.min(1, Math.max(0, Number(v) || 0));
     if (CAM === 'free') {
       const terrain = deps.terrainHeightForCameraClamp(camera.position.x, camera.position.z) ?? 0;
@@ -237,9 +240,9 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
   }
   let flyWasMoving = false;
   function flyTick(dt: number, pressed: Set<string>) {
-    const camera = deps.getCamera();
     const controls = deps.getControls();
     if (!deps.getData() || !flyMode() || !(dt > 0) || !pressed?.size) return false;
+    const camera = deps.getCamera();
     flyLookSyncIfStale('tick');
     const speed = store.flySpeed || FLY_SPEEDS[DEFAULT_FLY_SPEED_INDEX];
     const moved = tickFlyImpl(pressed, dt, camera, controls, speed, flyLook.yaw);
@@ -301,7 +304,9 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
       recorder.releaseVehicle()
     },
     captureView() {
-      const camera = deps.getCamera(), controls = deps.getControls()
+      const controls = deps.getControls()
+      if (!controls) return () => {}
+      const camera = deps.getCamera()
       const position = camera.position.clone(), orientation = camera.quaternion.clone()
       const target = controls.target.clone(), fov = camera.fov
       const orbit = { enabled: controls.enabled, enablePan: controls.enablePan, enableDamping: controls.enableDamping,
@@ -309,6 +314,7 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
         minPolarAngle: controls.minPolarAngle, maxPolarAngle: controls.maxPolarAngle }
       return () => {
         const next = deps.getCamera(), nextControls = deps.getControls()
+        if (!nextControls) return
         Object.assign(nextControls, orbit)
         nextControls.target.copy(target)
         next.position.copy(position)

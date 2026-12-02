@@ -21,7 +21,7 @@ export interface HpGhost {
 }
 
 export interface TransientVehicle {
-  def: { eid: number; max_hp: number; hp?: Array<[number, number]> }
+  def: { eid: number; max_hp?: number; hp?: Array<[number, number]> }
   group: { visible: boolean }
 }
 
@@ -39,10 +39,10 @@ export interface TransientBattleFx {
   clearTransients?: () => void
 }
 
-export interface TransientFeedback3dDeps {
+export interface TransientFeedback3dDeps<V extends TransientVehicle = TransientVehicle> {
   getData: () => TransientData | null
-  getVehicles: () => TransientVehicle[]
-  deathTimesOf: (v: TransientVehicle) => number[]
+  getVehicles: () => V[]
+  deathTimesOf: (v: V) => number[]
   getLabelOverlay: () => TransientLabelOverlay | null
   getBattleFx: () => TransientBattleFx | null
   invalidateLabels: () => void
@@ -68,7 +68,7 @@ export interface TransientFeedback3d {
   hasActive: () => boolean
 }
 
-export function createTransientFeedback3d(deps: TransientFeedback3dDeps): TransientFeedback3d {
+export function createTransientFeedback3d<V extends TransientVehicle>(deps: TransientFeedback3dDeps<V>): TransientFeedback3d {
   const now = deps.now ?? (() => performance.now())
   const ghostByEid = new Map<number, HpGhost>()
   const flashByEid = new Map<number, number>()
@@ -111,7 +111,7 @@ export function createTransientFeedback3d(deps: TransientFeedback3dDeps): Transi
     if (!v || !v.group.visible) return
     deps.getLabelOverlay()?.spawnDamage?.(event.eid, event.hpLoss, deps.floatDmgMs * deps.scale)
     const nowMs = now()
-    const maxHp = v.def.max_hp > 0 ? v.def.max_hp : 0
+    const maxHp = v.def.max_hp && v.def.max_hp > 0 ? v.def.max_hp : 0
     if (maxHp > 0) {
       const fromFrac = Math.max(0, Math.min(1, event.hpAfter / maxHp))
       const prev = ghostByEid.get(event.eid)

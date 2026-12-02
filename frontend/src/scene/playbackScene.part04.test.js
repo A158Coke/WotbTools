@@ -831,6 +831,8 @@ describe('会话销毁（issue #556 回归锁）', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     const api = sceneMod.initPlayback(container, store)
+    expect(api.cameraDistanceState()).toEqual({ available: false })
+    expect(() => api.setCam('free')).not.toThrow()
     expect(() => api.destroy()).not.toThrow()
     container.remove()
   })

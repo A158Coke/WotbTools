@@ -1,3 +1,4 @@
+import type { SceneHostOptions } from '../scene/playback/sceneHost.js'
 import { renderSettingsLocked } from '../scene/playback/renderSettings'
 import { createPlaybackStore, sceneStageMessage } from '../scene/playbackStore.js'
 import type { Ref } from 'vue'
@@ -55,8 +56,8 @@ watch([() => store.time, () => store.playing, () => store.hasData, () => store.s
     phase === 'failed' ? false : playing, ready, start, speed)
 }, { immediate: true })
 const stage = ref<HTMLElement | null>(null)
-const labelOverlay = ref<HTMLElement | null>(null)
-const recorderReticle = ref<HTMLElement | null>(null)
+const labelOverlay = ref<NonNullable<SceneHostOptions['labelOverlay']> | null>(null)
+const recorderReticle = ref<NonNullable<SceneHostOptions['recorderReticle']> | null>(null)
 
 const {
   annotationOpen, annotationTool, pushAnnotationProjection, pushAnnotationInteraction, pushAnnotationVisibility,
