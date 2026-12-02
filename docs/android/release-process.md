@@ -188,7 +188,9 @@ TX1 出口公网带宽有限且会被 APK 下载打满；APK 随内嵌 bundle �
 
 ### 恢复已发布版本的全量 APK 副本
 
-官网稳定入口返回错误内容时，从 GitHub Actions 手动运行 `Repair published Android APK`，选择 `main` 并填写当前生产版本。该任务与 Android 发布共用队列，按生产清单、staging 记录和 release tag 核对身份，在 runner 上验过 TX1 原包的大小与 SHA-256 后，复用 stage 的清华上传步骤。从官网稳定地址校验完整 SHA 和 Range 后，以同一份原包写入阿里云并独立回读。TX1 取包最多 30 分钟，阿里云上传及公网回读最多 43 分钟。清华上传按 165 分钟任务的剩余时间扣除 67 分钟，覆盖 checkout、后续两条链路验证与步骤切换。发布清单、签名和源站文件继续沿用原发布记录。
+**5.6.1 历史下载（#1093）**：选择 `target=archive-5.6.1` 并填写 `version=5.6.1`。任务按[原始正式发布记录](https://github.com/A158Coke/WotbTools/actions/runs/44413172551/job/135186546820)核对 tag 和 staging，再从 TX1 取回已签名原包，只回填清华分享目录中的该 APK。官网固定地址完整 GET 的字节数和 SHA-256 以及非首段 Range 均通过后，归档任务结束。其他版本继续使用默认 `target=current`。
+
+**当前生产版本**的官网稳定入口返回错误内容时，从 GitHub Actions 手动运行 `Repair published Android APK`，选择 `main` 并填写当前生产版本。该任务与 Android 发布共用队列，按生产清单、staging 记录和 release tag 核对身份，在 runner 上验过 TX1 原包的大小与 SHA-256 后，复用 stage 的清华上传步骤。从官网稳定地址校验完整 SHA 和 Range 后，以同一份原包写入阿里云并独立回读。TX1 取包最多 30 分钟，阿里云上传及公网回读最多 43 分钟。清华上传按 165 分钟任务的剩余时间扣除 67 分钟，覆盖 checkout、后续两条链路验证与步骤切换。发布清单、签名和源站文件继续沿用原发布记录。
 
 任务使用现有 TX1 SSH 与清华上传 secrets，并要求仓库 Actions variable `TX1_SSH_HOST_PUBLIC_KEY` 存放 TX1 的 Ed25519 **主机公钥**（格式为 `ssh-ed25519 <base64>`，省略注释）。请从已核实的运维连接读取 `/etc/ssh/ssh_host_ed25519_key.pub`。如遇主机密钥轮换，先核实新指纹再更新变量。
 
