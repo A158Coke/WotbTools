@@ -22,6 +22,7 @@ describe('ReplayWorkspace 回放视窗自动居中', () => {
   let roCallbacks
   let moCallbacks
   let paneHeights
+  let paneTop
   let paneReadyState
 
   const paneHeight = (el) => paneHeights.get(el) ?? 0
@@ -43,6 +44,7 @@ describe('ReplayWorkspace 回放视窗自动居中', () => {
     roCallbacks = []
     moCallbacks = []
     paneHeights = new Map()
+    paneTop = new Map()
     paneReadyState = new Map()
     originalScrollIntoView = HTMLElement.prototype.scrollIntoView
     originalInnerHeight = window.innerHeight
@@ -52,7 +54,8 @@ describe('ReplayWorkspace 回放视窗自动居中', () => {
       const base = originalRect.call(this)
       if (this.dataset?.testid?.startsWith('ws-')) {
         const h = paneHeight(this)
-        return { ...base, height: h, top: 0, bottom: h, width: 800, left: 0, right: 800, x: 0, y: 0 }
+        const top = paneTop.get(this) ?? 0
+        return { ...base, height: h, top, bottom: top + h, width: 800, left: 0, right: 800, x: 0, y: top }
       }
       return base
     })
@@ -141,6 +144,38 @@ describe('ReplayWorkspace 回放视窗自动居中', () => {
     await switchTo(wrapper, 'playback')
     setStage(wrapper, { height: 400, ready: true })
     expect(lastBlock()).toBe('center')
+    wrapper.unmount()
+  })
+
+  it('加载外壳先定位，真实视窗就绪后再定位一次（不把外壳当作最终视窗）', async () => {
+    const wrapper = mountWorkspace('data')
+    await flushPromises()
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true })
+    await switchTo(wrapper, '3d')
+    const before = scrollCalls.length
+    const pane = wrapper.get('[data-testid="ws-3d"]').element
+    const placeholder = document.createElement('div')
+    placeholder.setAttribute('data-pane-placeholder', 'true')
+    pane.append(placeholder)
+
+    paneTop.set(pane, 366)
+    paneHeights.set(pane, 500)
+    roCallbacks.forEach((ro) => ro.el === pane && ro.cb([]))
+    moCallbacks.forEach((mo) => mo.cb([]))
+    expect(scrollCalls.length).toBe(before + 1)
+    expect(scrollCalls.at(-1).el.dataset.testid).toBe('ws-3d')
+    expect(lastBlock()).toBe('center')
+
+    paneTop.set(pane, 487)
+    placeholder.remove()
+    roCallbacks.forEach((ro) => ro.el === pane && ro.cb([]))
+    moCallbacks.forEach((mo) => mo.cb([]))
+    expect(scrollCalls.length).toBe(before + 2)
+    expect(lastBlock()).toBe('center')
+
+    roCallbacks.forEach((ro) => ro.el === pane && ro.cb([]))
+    moCallbacks.forEach((mo) => mo.cb([]))
+    expect(scrollCalls.length).toBe(before + 2)
     wrapper.unmount()
   })
 

@@ -1768,6 +1768,8 @@
   },
   "agentReplay": {
     "title": "3D 回放",
+    "initializing_scene": "正在初始化 3D 场景…",
+    "still_processing": "仍在加载 3D 场景，请稍候。",
     "pick_hint": "回放在浏览器内本机解析，文件不会上传。",
     "parsing": "解析中…",
     "error_parse": "解析失败：",

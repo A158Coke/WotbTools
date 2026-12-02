@@ -39,6 +39,7 @@ import Replay3DSettingsEntry from './Replay3DSettingsEntry.vue'
 import Banner from './Banner.vue'
 import ShowcaseHero from './ShowcaseHero.vue'
 import BattlePicker from './BattlePicker.vue'
+import Replay3DLoadingState from './Replay3DLoadingState.vue'
 import { battlePickerOptions, buildSeriesOverview, replayCollectionRows } from '../utils/replaySeries.js'
 
 defineOptions({ name: 'ReplayWorkspace' })
@@ -67,7 +68,7 @@ const {
 } = workspace.replay
 
 const playbackModule = defineLazyModule(() => import('./BattlePlaybackPanel.vue'))
-const threeModule = defineLazyModule(() => import('./Replay3DPane.vue'))
+const threeModule = defineLazyModule(() => import('./Replay3DPane.vue'), () => Replay3DLoadingState)
 const shotsModule = defineLazyModule(() => import('./ReplayShotsPane.vue'))
 const aiModule = defineLazyModule(() => import('./AiReviewWorkspacePane.vue'))
 const eventsModule = defineLazyModule(() => import('./ReplayEventStreamPane.vue'))

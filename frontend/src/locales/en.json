@@ -1768,6 +1768,8 @@
   },
   "agentReplay": {
     "title": "3D replay",
+    "initializing_scene": "Initializing the 3D scene…",
+    "still_processing": "The 3D scene is still loading. Please wait.",
     "pick_hint": "Replays are parsed locally in your browser; the file is never uploaded.",
     "parsing": "Parsing…",
     "error_parse": "Parse failed: ",

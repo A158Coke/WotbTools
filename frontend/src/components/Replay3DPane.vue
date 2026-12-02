@@ -24,6 +24,8 @@ import SegmentedControl from './SegmentedControl.vue'
 import AppButton from './AppButton.vue'
 import AnnotationToolbar from './AnnotationToolbar.vue'
 import { PLAYBACK_SPEEDS, PLAYBACK_STEP_SECONDS } from '../composables/usePlaybackTransport.js'
+import { useSceneActivity } from '../composables/useSceneActivity.js'
+import { useLoadingLongWait } from '../composables/useLoadingLongWait.js'
 import { formatPlaybackClock } from '../utils/playbackClock'
 import { teamCssVars } from '../data/mapTeamColors.js'
 import { ChevronDown, ChevronUp, PencilRuler, ScanEye } from 'lucide-vue-next'
@@ -93,6 +95,8 @@ const {
 } = S
 
 const loadingStatus = ref(null)
+const renderActiveState = useSceneActivity(() => props.active)
+const loadingLongWait = useLoadingLongWait(store, renderActiveState)
 const stageSquare = ref(null)
 const floatingFullscreenButton = ref(null)
 const floatingSettingsEntry = ref(null)
@@ -181,7 +185,7 @@ watch(() => props.settingsRequest, (request) => {
         :get-scene-api="() => sceneApi"
         :visible="isPhone && !isPortrait && !uiHidden && (store.cam === 'free' || store.cam === 'top')"
       />
-      <div class="pb-stage" data-testid="replay3d-stage" :data-quality="store.qualityKey" :data-camera="store.cam">
+      <div class="pb-stage" data-testid="replay3d-stage" :data-quality="store.qualityKey" :data-camera="store.cam" :data-scene-state="store.loadStage" :data-first-frame-ready="store.loadStage === 'ready' || store.loadStage === 'degraded' ? 'true' : 'false'">
         <div ref="stageSquare" class="stage-square">
           <div ref="stage" class="scene" :inert="settingsLocked"></div>
           <div v-if="store.settingsPhase !== 'idle'" class="settings-status" role="status" data-testid="settings-status">
@@ -203,6 +207,7 @@ watch(() => props.settingsRequest, (request) => {
             :progress="sceneStageProgress(store.loadStage, store.assetProgress)"
             :message="loadingMessage"
           />
+          <p v-if="loadingLongWait && !uiHidden" class="scene3d-still-processing" data-testid="scene3d-still-processing" role="status" aria-live="polite">{{ t('agentReplay.still_processing') }}</p>
           <PlaybackVehicleLabels3D :gun-marks="gunMarks" ref="labelOverlay"  :label-prefs="labelPrefs" :hp-prefs="hpPrefs" :marker-prefs="markerPrefs3d" :last-known-label="t('agentReplay.label_last_known')" :marker-kind-labels="markerKindLabels" :selected-eid="selectedEid" :hidden="uiHidden || !store.hasData" :interactive="!annotationTool" @select="handleSceneSelect" />
           <RecorderReticle ref="recorderReticle" :suppressed="uiHidden" />
           <div v-if="showFps" class="pb-fps" :class="{ 'pb-fps-low': fpsJanky }" data-testid="replay3d-fps" aria-hidden="true">{{ fpsText }}</div>
