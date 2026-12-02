@@ -381,6 +381,7 @@ const { desktop: fill, mode } = useTableFill(fillRoot, 'admin-users:list')
 
     <AppDialog
       :open="showBulkConfirm"
+      :close-on-scrim="!!bulkResult"
       :title="$t('admin.bulkConfirmDelete')"
       size="sm"
       tone="danger"

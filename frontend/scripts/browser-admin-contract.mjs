@@ -9,7 +9,8 @@ import { ADMIN_NAV } from '../src/app/navigation.js'
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { Page } from './browser-page.mjs'
 import { MOBILE_VIEWPORTS } from './browser-shell-overlays.mjs'
-import { measureViewportSafety } from './browser-occlusion.mjs'
+import { measureTouchTargets, measureViewportSafety } from './browser-occlusion.mjs'
+import { auditAdminNames } from './browser-admin-accessibility.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
 import { createAdminDirectory } from './browser-fixtures/admin-directory.mjs'
 import { createBattleDataFixture } from './browser-fixtures/battle-data.mjs'
@@ -256,6 +257,28 @@ async function backdrop(size, page, rows) {
 
 function inspectRendering() {
   const hero = document.querySelector('.showcase-hero')
+  const main = document.querySelector('#main')
+  const probe = document.createElement('span')
+  probe.style.font = 'var(--type-display-hero)'
+  main.append(probe)
+  const displayLimit = parseFloat(getComputedStyle(probe).fontSize)
+  probe.remove()
+  const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT)
+  const typeErrors = new Set()
+  let textNodes = 0
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement
+    if (!node.textContent.trim() || parent.closest('style,script,svg,.visually-hidden,.sr-only')) continue
+    if (!parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    if (!range.getBoundingClientRect().width) continue
+    textNodes++
+    const px = parseFloat(getComputedStyle(parent).fontSize)
+    if (px < 12 || (px > displayLimit && !hero.contains(parent))) {
+      typeErrors.add(`${px}px on ${parent.tagName.toLowerCase()}: ${node.textContent.trim().slice(0, 40)}`)
+    }
+  }
   const fields = [...document.querySelectorAll('#main input:not([type]), #main input:is([type=text],[type=search],[type=number]), #main textarea')]
     .filter(el => !el.disabled && !el.readOnly && el.getClientRects().length)
   const clipboardData = new DataTransfer()
@@ -267,7 +290,7 @@ function inspectRendering() {
     profile: document.documentElement.dataset.uiProfile,
     heroMotion: [...window.heroMotion, ...hero.getAnimations({ subtree: true }).map(a => a.constructor.name)],
     fonts: [...document.fonts].map(face => face.family),
-    fields: fields.length, blockedPaste,
+    fields: fields.length, blockedPaste, textNodes, typeErrors: [...typeErrors],
   }
 }
 
@@ -299,6 +322,8 @@ async function rendering(size, page, rows) {
     if (state.heroMotion.length) errors.push('hero moved with reduced motion')
     if (fontRequests.length || state.fonts.length) errors.push('downloadable fonts present')
     if (state.blockedPaste.length) errors.push('paste canceled')
+    if (!state.textNodes) errors.push('no rendered text measured in main')
+    errors.push(...state.typeErrors)
     rows.push({ view, ...state, fontRequests: [...fontRequests], errors })
     if (size.profile === 'summer' || size.profile === 'winter') {
       const shot = await page.client.send('Page.captureScreenshot', { format: 'webp', quality: 82 }, page.sessionId)
@@ -360,6 +385,12 @@ async function layout(size, page, rows) {
       if (state.profile !== size.profile) problems.add('expected profile ' + size.profile + ', got ' + state.profile)
       if (Boolean(size.insets) !== state.drawer) problems.add('unexpected shell navigation topology')
       if (state.width > size.width + 1) problems.add('document overflow ' + state.width + ' > ' + size.width)
+      if (size.touch) {
+        const targets = await measureTouchTargets(page, { root: '#main' })
+        if (!targets.scanned) problems.add('no touch targets measured inside main')
+        for (const failure of targets.failures) problems.add(failure)
+        state.touchTargets = targets.scanned
+      }
       if (view === 'admin-battle-data' && size.width < 768) {
         await waitElement(page, '.spawn-cell .spawn-bar')
         const barsFit = await page.probe(() => [...document.querySelectorAll('.spawn-cell .spawn-bar')].every(bar => {
@@ -391,6 +422,10 @@ async function layout(size, page, rows) {
         if (finalMode !== 'pane') problems.add('layout changed to ' + finalMode + ' while scanning ' + expectedScope)
       }
       if (!mainChecked) problems.add('no controls sampled inside main')
+      if ([390, 900, 1280].includes(size.width)) {
+        state.accessibility = await auditAdminNames(page, view, views[view], size)
+        for (const sample of state.accessibility) for (const error of sample.errors) problems.add(error)
+      }
       rows.push({ view, actor: actor.name, ...state, steps, checked, mainChecked, errors: [...problems] })
     } catch (error) { rows.push({ view, actor: actor.name, errors: [error.message] }) }
   }

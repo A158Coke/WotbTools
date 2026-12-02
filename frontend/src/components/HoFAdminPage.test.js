@@ -109,7 +109,8 @@ const optionMessages = (key) => {
 const translate = vi.hoisted(() => (key, params) => (params
   ? `${key}(${Object.entries(params).map(([k, v]) => `${k}=${v}`).join(',')})`
   : key))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: translate, te: () => true, tm: optionMessages, locale: ref('zh') }) }))
+let displayLocale = 'zh'
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: translate, te: () => true, tm: optionMessages, locale: ref(displayLocale) }) }))
 
 const pendingItem = {
   id: 11, status: 'PENDING', vehicleId: 6481, vehicleName: 'FV4005',
@@ -189,6 +190,7 @@ describe('HoFAdminPage', () => {
   const wrappers = []
   afterEach(() => { for (const wrapper of wrappers.splice(0)) wrapper.unmount() })
   beforeEach(() => {
+    displayLocale = 'zh'
     breakpointState.expanded.value = true
     connectivityState.state.value = 'online'
     roles = ['HoF-admin']
@@ -353,21 +355,26 @@ describe('HoFAdminPage', () => {
   })
 
   it('delete requires confirmation then calls delete API', async () => {
+    displayLocale = 'ru'
     hofAdminApi.hofAdminList.mockResolvedValue({
       items: [{
         id: 7, arenaId: 'a1', accountId: 111, nickname: 'Player1', tankId: 6481, tankName: 'FV4005',
         battleType: 'RANDOM', arenaBonusType: 1, damageDealt: 5000, mapName: 'rockfield',
         version: '11.18.0', battleTime: null, createdAt: '2024-01-01T00:00:00Z',
-        replayHash: 'h', replayFileName: 'x.wotbreplay', replaySize: 100,
+        replayHash: 'h', replayFileName: 'x.wotbreplay', replaySize: 12345,
         replayUploadedBy: 'up-sub', replayAvailable: true
       }],
       page: 1, size: 50, totalItems: 1, totalPages: 1
     })
     const wrapper = mountPage()
     await flushPromises()
+    const format = new Intl.NumberFormat(displayLocale)
+    expect(wrapper.get('.hof-admin-table .dmg').text()).toBe(format.format(5000))
+    expect(wrapper.get('.hof-admin-table').text()).toContain(format.format(12345))
     await wrapper.findAll('.actions .danger')[0].trigger('click')
     expect(hofAdminApi.hofAdminDelete).not.toHaveBeenCalled()
     expect(wrapper.find('.hof-delete-modal').exists()).toBe(true)
+    expect(wrapper.get('.hof-delete-table').text()).toContain(format.format(5000))
     await wrapper.findAll('.modal-actions .danger')[0].trigger('click')
     expect(hofAdminApi.hofAdminDelete).toHaveBeenCalledWith(7)
   })
@@ -1033,7 +1040,7 @@ describe('HoFAdminPage', () => {
     await modal.findAll('button').find(button => button.text() === 'hofAdmin.bulkDelete').trigger('click')
     await flushPromises()
     expect(hofAdminApi.hofAdminBulkDeleteHundred).not.toHaveBeenCalled()
-    expect(modal.text()).toContain('hundredAdmin.deleteReasonText')
+    expect(modal.get('.error').text()).toContain('hundredAdmin.deleteReasonText')
 
     await modal.find('select').setValue('ADMIN_CORRECTION')
     await modal.find('textarea').setValue('cleanup')
