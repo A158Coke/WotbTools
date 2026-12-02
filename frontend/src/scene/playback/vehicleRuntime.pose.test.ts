@@ -140,7 +140,6 @@ describe('playback track damage and observed module states', () => {
       })),
       consumables: [{ clock: 87.28, eid: 1, logical_item_id: 'REPAIR_KIT', state_name: 'ACTIVATED' }],
       track_repair_events: [
-        { clock: 94, vehicle_eid: 1, component_code: 35, broken_at: 92.78 },
         { clock: 94, vehicle_eid: 2, component_code: 34, broken_at: 92.78 },
         { clock: 96.99, vehicle_eid: 1, component_code: 34, broken_at: 92.78 },
       ],
@@ -169,6 +168,9 @@ describe('playback track damage and observed module states', () => {
     expectAt(93, true)
     expectAt(96, true)
     expectAt(96.99, false)
+    expect(runtime.moduleStatesAt(vehicle, time)).toContainEqual(
+      expect.objectContaining({ component: 'LEFT_TRACK', state: 'DAMAGED_DEGRADED' }),
+    )
     expectAt(99, false)
     expectAt(96, true)
     expectAt(86, true)

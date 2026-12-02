@@ -1,4 +1,4 @@
-import type { AgentConsumableEvent, AgentModuleDamageEvent, AgentTrackRepairEvent } from '../../api/agent-facets/playbackTypes.js'
+import type { AgentConsumableEvent, AgentModuleDamageEvent } from '../../api/agent-facets/playbackTypes.js'
 import type { ModuleCrewTransition } from '../../types/playback-v2.js'
 import { damageFromComponentToken, trackSide, type VehicleDamageState } from '../../utils/shotComponentDamage.js'
 
@@ -13,7 +13,6 @@ export interface ModuleHitFeedback extends VehicleDamageState {
 export function collectModuleHitFeedback(
   events: readonly AgentModuleDamageEvent[] | null | undefined,
   consumables: readonly AgentConsumableEvent[] | null | undefined,
-  trackRepairs?: readonly AgentTrackRepairEvent[] | null,
 ) {
   const repairsByEid = new Map<number, AgentConsumableEvent[]>()
   for (const item of consumables ?? []) {
@@ -25,26 +24,15 @@ export function collectModuleHitFeedback(
     repairsByEid.set(item.eid, repairs)
   }
 
-  const repairByFailure = new Map<string, number>()
-  for (const repair of trackRepairs ?? []) {
-    if (!Number.isFinite(repair.clock) || !(repair.clock > repair.broken_at)) continue
-    const key = `${repair.vehicle_eid}/${repair.component_code}/${repair.broken_at}`
-    repairByFailure.set(key, Math.min(repair.clock, repairByFailure.get(key) ?? Infinity))
-  }
-
   const byEid = new Map<number, ModuleHitFeedback[]>()
   for (const event of events ?? []) {
     if (!Number.isFinite(event.clock) || (event.state !== 'damaged' && event.state !== 'critical')) continue
     const severe = event.state === 'critical'
     const damage = damageFromComponentToken(event.component_code, severe)
-    if (!damage) continue
+    if (!damage || trackSide(damage.component) !== null) continue
     const crew = damage.state === 'CREW_INJURED' || damage.state === 'CREW_CRITICAL'
-    const state = severe && trackSide(damage.component) !== null ? 'CRITICAL_DISABLED' : damage.state
     const typeOfRepair = crew ? 'FIRST_AID_KIT' : 'REPAIR_KIT'
-    const autoRepairedAt = state === 'CRITICAL_DISABLED'
-      ? repairByFailure.get(`${event.victim_eid}/${event.component_code}/${event.clock}`)
-      : undefined
-    let showUntil = autoRepairedAt ?? event.clock + HIT_FEEDBACK_SECONDS
+    let showUntil = event.clock + HIT_FEEDBACK_SECONDS
     for (const repair of repairsByEid.get(event.victim_eid) ?? []) {
       if (repair.clock < event.clock || repair.clock >= showUntil) continue
       if (repair.logical_item_id === typeOfRepair || repair.logical_item_id === 'MULTI_PURPOSE_RESTORATION_PACK') {
@@ -53,7 +41,7 @@ export function collectModuleHitFeedback(
     }
     if (showUntil <= event.clock) continue
     const hits = byEid.get(event.victim_eid) ?? []
-    hits.push({ component: damage.component, state, source: 'hit', clock: event.clock, showUntil })
+    hits.push({ ...damage, source: 'hit', clock: event.clock, showUntil })
     byEid.set(event.victim_eid, hits)
   }
   for (const hits of byEid.values()) hits.sort((a, b) => b.clock - a.clock)

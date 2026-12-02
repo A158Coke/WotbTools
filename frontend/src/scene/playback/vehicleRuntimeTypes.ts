@@ -5,8 +5,8 @@ import type { LastKnownPose } from './lastKnown.js'
 import type { PoseGrid, PoseDef } from '../../replay-local/pose/vehiclePose.js'
 import type { TankContactShadows } from './tankContactShadows.js'
 import type { TrailState } from '../treadMarks.js'
-import type { AgentConsumableEvent, AgentModuleCrewState, AgentModuleDamageEvent, AgentTrackRepairEvent } from '../../api/agent-facets/playbackTypes.js'
-import type { ModuleCrewTransition } from '../../types/playback-v2.js'
+import type { AgentConsumableEvent, AgentModuleCrewState, AgentModuleDamageEvent, AgentTrackRepairEvent, AgentTrackRepairProgress } from '../../api/agent-facets/playbackTypes.js'
+import type { TrackStateTransition } from './trackStateTimeline.js'
 import type { VehicleDamageState } from '../../utils/shotComponentDamage.js'
 import type { ModuleHitFeedback } from './moduleHitFeedback.js'
 
@@ -128,7 +128,7 @@ export interface RuntimeVehicle {
   glb?: THREE.Object3D | null
   glbParts?: GlbParts | null
   suspParts?: SuspensionParts | null
-  moduleTimeline?: ModuleCrewTransition[]
+  moduleTimeline?: TrackStateTransition[]
   moduleHitFeedback?: ModuleHitFeedback[]
   applyTrackDamage?: ReturnType<typeof import('./trackDamageModel.js').attachTrackDamage>
   tickPose?: TickPose | null
@@ -161,6 +161,7 @@ export interface VehicleRuntimeData {
   module_crew_states?: AgentModuleCrewState[] | null
   module_damage_events?: AgentModuleDamageEvent[] | null
   track_repair_events?: AgentTrackRepairEvent[] | null
+  track_repair_progress?: AgentTrackRepairProgress[] | null
   consumables?: AgentConsumableEvent[] | null
   detached_turrets?: DetachedTurretTrack[] | null
   [key: string]: unknown

@@ -195,6 +195,20 @@ Verdict:
 
 > current `device extraIndex/codeB 37` = **turret rotator / turret rotation mechanism — PROVEN on the available natural sample, version-scoped**.
 
+## Client 11.22.0 track-repair modifiers
+
+The installed 11.22.0.1379 client ships these scripts and parameters:
+
+| Client resource | Observed behavior or value |
+|---|---|
+| `Data/XML/item_defs/vehicles/common/optional_devices.xml`, `toolbox` (113) | `StaticFactorDevice` adds 20% to `miscAttrs/repairSpeedFactor`. |
+| Same file, `reinforcedCaterpillars` (112) | `ModulesMaxRegenerator` targets `leftTrackHealth` and `rightTrackHealth`, changing the recovered durability. |
+| `Data/XML/item_defs/vehicles/common/provisions/common.xml` | `SafetySet` supplies `repairSpeedIncrease=10`. Eligible `desertPower` supplies `repairSpeedFactor=1.5`. |
+| `Data/XML/item_defs/tankmen/avatar.xml`, `repair` | `repairSpeedFactorPerLevel=0.04`. |
+| `Data/XML/item_defs/vehicles/ussr/IS-4.xml` | `hysteresisHealth=66` and `healthRegenPerSec=9.625` for the IS-4, a baseline of 6.86 s. |
+
+The installed executable includes the attribute and script class names above. These script attributes show how modifiers are configured. The replay establishes the received battle values and state changes, while the location of the simulation's repair arithmetic is outside this evidence. The calculated hangar baseline is distinct from the timestamp emitted during play. In the public random battle example, the right-track countdown samples project raw 183.48 s, while the directly recorded completion is raw 184.02 s. Playback uses the completion when present, then an available per-track countdown when the completion is absent. It keeps the last observed state inside the current continuous observation if neither is present.
+
 ## Product model
 
 ```text

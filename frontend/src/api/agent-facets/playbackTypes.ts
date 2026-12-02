@@ -231,6 +231,7 @@ export interface AgentPlaybackFacet {
   chat_events?: AgentChatEvent[]
   module_damage_events?: AgentModuleDamageEvent[]
   track_repair_events?: AgentTrackRepairEvent[]
+  track_repair_progress?: AgentTrackRepairProgress[]
   damage_events?: AgentDamageEvent[]
   markers?: AgentBattleMarkerEvent[]
 }
@@ -256,6 +257,14 @@ export interface AgentChatEvent {
   command?: number
   target?: number
   command_name?: string
+}
+
+export interface AgentTrackRepairProgress {
+  vehicle_eid: number
+  component_code: number
+  clock: number
+  progress_pct: number
+  remaining_s: number
 }
 
 export interface AgentTrackRepairEvent {

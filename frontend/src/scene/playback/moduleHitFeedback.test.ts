@@ -23,16 +23,16 @@ describe('recorded hit feedback in 3D playback', () => {
   })
 
   it('stops at the visual timeout, a visibility gap or a persistent state transition', () => {
-    const hits = collectModuleHitFeedback([event(34, 'critical')], []).get(1)
+    const hits = collectModuleHitFeedback([event(36, 'critical')], []).get(1)
     expect(withModuleHitFeedback([], hits, undefined, 9.9, 0)).toEqual([])
     expect(withModuleHitFeedback([], hits, undefined, 10.5, 0)).toEqual([
-      expect.objectContaining({ component: 'LEFT_TRACK', state: 'CRITICAL_DISABLED', source: 'hit' }),
+      expect.objectContaining({ component: 'GUN', state: 'MODULE_CRITICAL', source: 'hit' }),
     ])
     expect(withModuleHitFeedback([], hits, undefined, 13, 0)).toEqual([])
     expect(withModuleHitFeedback([], hits, undefined, 12, 11)).toEqual([])
-    const clear = [{ timeSec: 11, component: 'LEFT_TRACK', state: null, recorderVisible: true, confidence: 'HIGH' as const }]
+    const clear = [{ timeSec: 11, component: 'GUN', state: null, recorderVisible: true, confidence: 'HIGH' as const }]
     expect(withModuleHitFeedback([], hits, clear, 12, 0)).toEqual([])
-    const persistent = [{ component: 'LEFT_TRACK', state: 'DAMAGED_DEGRADED' }]
+    const persistent = [{ component: 'GUN', state: 'DAMAGED_DEGRADED' }]
     expect(withModuleHitFeedback(persistent, hits, undefined, 11, 0)).toEqual(persistent)
   })
 })

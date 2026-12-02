@@ -18,6 +18,7 @@ import { createTrailState } from '../treadMarks.js'
 import { createVehicleModelAssets } from './vehicleModelAssets.js'
 import { createVehicleModelPose } from './vehicleModelPose.js'
 import { attachTrackDamage } from './trackDamageModel.js'
+import { trackStateTimeline } from './trackStateTimeline.js'
 import { collectModuleHitFeedback, withModuleHitFeedback } from './moduleHitFeedback.js'
 import { moduleCrewStatesAt, moduleCrewTransitionOf } from '../../utils/battlePlaybackLoadoutV2.js'
 import { trackSide } from '../../utils/shotComponentDamage.js'
@@ -77,8 +78,9 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     for (const time of v.def.resurrection_times ?? []) {
       if (Number.isFinite(time) && time <= t && time > start) start = time
     }
-    const states = moduleCrewStatesAt(v.moduleTimeline, t, start)
-    return withModuleHitFeedback(states, v.moduleHitFeedback, v.moduleTimeline, t, start)
+    const observable = v.moduleTimeline?.filter(item => item.observedFrom === undefined || item.observedFrom >= start)
+    const states = moduleCrewStatesAt(observable, t, start)
+    return withModuleHitFeedback(states, v.moduleHitFeedback, observable, t, start)
   }
 
   function buildVehicles() {
@@ -101,7 +103,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     const gunGeo = new THREE.CylinderGeometry(0.14, 0.18, 5.4, 8);
     const grilleGeo = new THREE.BoxGeometry(2.0, 0.4, 0.5);
     const moduleTimelines = new Map<number, ModuleCrewTransition[]>()
-    const moduleHitFeedback = collectModuleHitFeedback(data.module_damage_events, data.consumables, data.track_repair_events)
+    const moduleHitFeedback = collectModuleHitFeedback(data.module_damage_events, data.consumables)
     for (const event of data.module_crew_states ?? []) {
       const transition = moduleCrewTransitionOf(event, event.clock)
       if (!transition) continue
@@ -110,6 +112,11 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       moduleTimelines.set(event.vehicle_eid, timeline)
     }
     for (const def of data.vehicles) {
+      const reported = moduleTimelines.get(def.eid) ?? []
+      const moduleTimeline = [
+        ...reported.filter(item => trackSide(item.component) === null),
+        ...trackStateTimeline(def.eid, def.equipment, reported, data),
+      ].sort((a, b) => a.timeSec - b.timeSec)
       const color = deps.teamColor({ def });
       const g = new THREE.Group(); g.userData.eid = def.eid;
       const hull = new THREE.Mesh(hullGeo, new THREE.MeshLambertMaterial({ color }));
@@ -139,7 +146,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       lastKnownProxy.visible = false;
       scene.add(lastKnownProxy);
       const v: RuntimeVehicle = { def, group: g, turretG, gunPivot, meshHull: hull, hullGroup: hullG,
-        moduleTimeline: moduleTimelines.get(def.eid)?.sort((a, b) => a.timeSec - b.timeSec),
+        moduleTimeline,
         moduleHitFeedback: moduleHitFeedback.get(def.eid),
         detachedTurrets: [], proxyVisual: null, glbVisual: null,
         labelAnchor: new THREE.Vector3(), lastKnownPose: null, lastKnownAt: NaN, lastReplaced: false, lastKnownProxy,
@@ -175,9 +182,8 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       if (!scene) return;
       await mapLimit(V.filter(v => v.def.tank_id > 0), ASSET_CONCURRENCY, async (v) => {
         if (!v.glb) {
-          const brokenTrack = (item: { state: string | null; component: string }) =>
-            item.state === 'CRITICAL_DISABLED' && trackSide(item.component) !== null
-          const hasTrackFailure = v.moduleTimeline?.some(brokenTrack) || v.moduleHitFeedback?.some(brokenTrack)
+          const hasTrackFailure = v.moduleTimeline?.some(item =>
+            item.state === 'CRITICAL_DISABLED' && trackSide(item.component) !== null)
           const [loaded, trackDamage] = await Promise.all([
             loadGlb(v.def.tank_id),
             hasTrackFailure ? loadTrackDamage(v.def.tank_id) : null,

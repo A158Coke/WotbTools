@@ -240,6 +240,20 @@ export function validateAgentPlayback(value: unknown): AgentPlaybackFacet {
     const events = assertArray(pb.consumables, 'playback.consumables')
     events.forEach((event, i) => validateConsumableEvent(event, `playback.consumables[${i}]`))
   }
+  if (pb.track_repair_progress !== undefined) {
+    const events = assertArray(pb.track_repair_progress, 'playback.track_repair_progress')
+    events.forEach((event, i) => {
+      const ctx = `playback.track_repair_progress[${i}]`
+      const sample = assertObject(event, ctx)
+      assertNonNegativeInteger(sample.vehicle_eid, `${ctx}.vehicle_eid`, 0xffffffff)
+      assertNonNegativeInteger(sample.progress_pct, `${ctx}.progress_pct`, 100)
+      assertFiniteNumber(sample.clock, `${ctx}.clock`)
+      const remaining = assertFiniteNumber(sample.remaining_s, `${ctx}.remaining_s`)
+      if ((sample.component_code !== 34 && sample.component_code !== 35) || remaining < 0) {
+        throw new Error(`agent facets: ${ctx} 必须是有效的履带维修进度`)
+      }
+    })
+  }
   if (pb.track_repair_events !== undefined) {
     const events = assertArray(pb.track_repair_events, 'playback.track_repair_events')
     events.forEach((event, i) => {
