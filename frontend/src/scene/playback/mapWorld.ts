@@ -37,11 +37,11 @@ export function createMapWorld(deps: MapWorldDeps) {
   let grassProtoScene: THREE.Object3D | null = null;
   let terrainRefineMask: unknown = null;
   let destruct: DestructRuntime | null = null;
-  let destructPickList: unknown[] | null = null;
-  let meshOwner: Map<string, unknown> | Record<string, unknown> | null = null;
+  let destructPickList: import('../destructibles.js').DestructibleInstance[] | null = null;
+  let meshOwner: Map<string, import('../pickDebug.js').MeshOwnerValue> | null = null;
   let groundMesh: THREE.Mesh | null = null, gridHelper: THREE.GridHelper | null = null;
   let currentMapKey: string | null = null;
-  let currentMapBases: unknown = null;
+  let currentMapBases: import('./bases.js').MapBasesEntry | null = null;
   let waterMeshes: THREE.Object3D[] = [];
   let waterLevel: number | null = null;
   let WORLD_CENTER: { cx: number; cz: number; ext: number } = { cx: 0, cz: 0, ext: 300 };

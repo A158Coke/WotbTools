@@ -19,7 +19,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   let mobileTouch = false;
   const FLY_LOOK_RAD_PER_PX = 0.0032;
   const flyDbg = (tag: string, extra?: string) => {
-    const line = `[fly] ${tag} ${extra !== undefined ? extra : ''} cam=${hooks.cam()} enabled=${deps.getControls() ? deps.getControls().enabled : '?'} yaw=${flyLook.yaw.toFixed(2)} pitch=${flyLook.pitch.toFixed(2)} dist=${flyLook.dist.toFixed(0)}`;
+    const line = `[fly] ${tag} ${extra !== undefined ? extra : ''} cam=${hooks.cam()} enabled=${deps.getControls()?.enabled ?? '?'} yaw=${flyLook.yaw.toFixed(2)} pitch=${flyLook.pitch.toFixed(2)} dist=${flyLook.dist.toFixed(0)}`;
     if (deps.debug) console.info(line); else console.debug(line);
   };
   let flyMoveLastLog = 0;
@@ -27,6 +27,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   function flyLookSyncFromCamera(tag: string | null = null, preserveVertical = false) {
     const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return;
     const dx = controls.target.x - camera.position.x;
     const dy = controls.target.y - camera.position.y;
     const dz = controls.target.z - camera.position.z;
@@ -42,6 +43,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   function flyLookSyncIfStale(tag: string) {
     const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return;
     if (flyLook.active) return;
     const cp = Math.cos(flyLook.pitch);
     const ex = camera.position.x - Math.sin(flyLook.yaw) * cp * flyLook.dist;
@@ -76,6 +78,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   function flyLookApply() {
     const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return;
     const cp = Math.cos(flyLook.pitch);
     const dir = { x: -Math.sin(flyLook.yaw) * cp, y: Math.sin(flyLook.pitch), z: -Math.cos(flyLook.yaw) * cp };
     controls.target.set(
@@ -108,6 +111,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   function flyPanStep(clientX: number, clientY: number) {
     const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return;
     const dir = flyPanRay(clientX, clientY);
     if (!dir) return;
     const o = groundPanOffset(dir, flyPan!.height!);
