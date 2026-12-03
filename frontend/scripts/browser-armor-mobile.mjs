@@ -304,13 +304,13 @@ async function runDesktopScenario(env, scenario) {
   const sceneSpace5 = layout.sceneTokens?.space5 ?? 20
   check(failures, sceneSpace2 === expectedSpace2 && sceneSpace5 === expectedSpace5,
     `${label}: 场景间距 token space-2/space-5 为 ${sceneSpace2}/${sceneSpace5}，期望 ${expectedSpace2}/${expectedSpace5}`)
-  const cardInset = scenario.phoneLandscape ? sceneSpace5 + 52 : sceneSpace5
+  const cardInset = sceneSpace5
   check(failures, Math.abs(barRel.top - sceneSpace5) <= 2 && Math.abs(barRel.left - cardInset) <= 2,
     `${label}: combined card must begin at the safe-area inset`)
   if (scenario.phoneLandscape) {
-    const menu = await page.evaluate(`(() => { const el = document.querySelector('[data-testid="nav-menu"]'); if (!el) return null; const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { right: r.right, hit: !!hit && el.contains(hit) } })()`)
-    check(failures, menu?.hit === true && layout.back && menu.right <= layout.back.left,
-      `${label}: 沉浸态左上菜单按钮不可达或与返回键重叠（menu=${JSON.stringify(menu)} back.left=${layout.back?.left}）`)
+    const menu = await page.evaluate(`document.querySelector('[data-testid="nav-menu"]') !== null`)
+    check(failures, menu === false && layout.back?.visible === true,
+      `${label}: 沉浸态不应再渲染左上全局菜单按钮，且返回键必须可见（menu=${menu} back=${JSON.stringify(layout.back)}）`)
   }
   checkInspectorRegions(failures, layout, label)
   const panelWidth = layout.rightBar?.width

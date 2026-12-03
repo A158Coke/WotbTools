@@ -212,20 +212,17 @@ export async function runShotLandscapeScenario(env, scenario, { trackPage, resul
   checkCommonGeometry(failures, layout, label)
   const backNav = await page.evaluate(`(() => {
     const back = document.querySelector('.armor-shot-back')
-    const nav = document.querySelector('.immersive-nav')
-    if (!back || !nav) return { missing: { back: !back, nav: !nav } }
-    const b = back.getBoundingClientRect(), n = nav.getBoundingClientRect()
+    if (!back) return { missing: { back: true } }
+    const b = back.getBoundingClientRect()
     const hitsBack = (x, y) => { const el = document.elementFromPoint(x, y); return !!el && (el === back || back.contains(el)) }
     const midY = b.top + b.height / 2
     return {
-      back: { left: b.left, right: b.right, top: b.top, bottom: b.bottom },
-      nav: { left: n.left, right: n.right, top: n.top, bottom: n.bottom },
-      overlap: b.left < n.right && n.left < b.right && b.top < n.bottom && n.top < b.bottom,
+      navPresent: document.querySelector('.immersive-nav') !== null,
       leftEdgeHit: hitsBack(b.left + 1, midY), centerHit: hitsBack(b.left + b.width / 2, midY),
     }
   })()`)
-  check(failures, !backNav.missing && backNav.overlap === false && backNav.leftEdgeHit === true && backNav.centerHit === true,
-    `${label}: 沉浸态菜单按钮遮挡了返回射击分析（${JSON.stringify(backNav)}）`)
+  check(failures, !backNav.missing && backNav.navPresent === false && backNav.leftEdgeHit === true && backNav.centerHit === true,
+    `${label}: 沉浸态不应渲染全局菜单按钮，且返回射击分析必须可点（${JSON.stringify(backNav)}）`)
   const shot = await page.probe(shotLandscapeProbe)
   const assertShotGeometry = (snapshot, phase) => {
     for (const name of ['capsule', 'result', 'shotPanel', 'viewSwitch']) {

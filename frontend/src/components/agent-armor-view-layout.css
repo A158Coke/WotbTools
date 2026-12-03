@@ -246,7 +246,6 @@
 @media (pointer: coarse) and (orientation: landscape) and (height <= 500px) {
     .armor-view {
         --immersive-nav-reserve: 0px;
-        --armor-edge: var(--space-2);
         --armor-card-width: min(clamp(11rem, 19vi, 13rem), calc(100% - var(--armor-left) - var(--armor-right) - var(--armor-options-width) - var(--space-2)));
     }
     .armor-view .armor-vehicle-card {
