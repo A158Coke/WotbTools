@@ -40,14 +40,18 @@ export function createHofAdminFixture() {
     countBarriers.set(domain, promise)
     return () => { if (countBarriers.get(domain) === promise) countBarriers.delete(domain); resolve() }
   }
-  let records
-  function reset(recordCount = 3) {
+  let records, audit
+  function reset(recordCount = 3, auditCount = 0) {
     requests.length = 0
     records = Array.from({ length: recordCount }, (_, i) => 71 + i).map(id => ({
       id, accountId: id + 100, nickname: 'Pilot ' + id, tankId: 1011, tankName: 'Fixture Tank 12',
       battleType: 'RANDOM', damageDealt: 3500, mapName: 'erlenberg', version: '11.0', battleTime: at,
       createdAt: at, replayHash: 'a'.repeat(64), replayFileName: 'battle.wotbreplay', replaySize: 32,
       replayUploadedBy: 'fixture', replayAvailable: true,
+    }))
+    audit = records.slice(0, auditCount).map(({ id, accountId, nickname, tankId, tankName, damageDealt, battleType, replayHash, createdAt }) => ({
+      id, recordId: id, accountId, nickname, tankId, tankName, damageDealt, battleType, replayHash, createdAt,
+      action: 'DELETE_ENTRY', arenaId: String(id), arenaBonusType: 1, adminUsername: 'Fixture moderator', adminKeycloakUserId: 'fixture-admin',
     }))
     setPendingCounts(7, 5)
     countFailures.clear()
@@ -67,8 +71,8 @@ export function createHofAdminFixture() {
       const tankId = searchParams.get('tankId')
       return json(page(records.filter(row => !tankId || String(row.tankId) === tankId)))
     }
-    if (method === 'GET' && pathname === '/api/admin/hof/audit') return json(page([]))
-    if (method === 'GET' && pathname === '/api/admin/hof/71/replay') {
+    if (method === 'GET' && pathname === '/api/admin/hof/audit') return json(page(audit))
+    if (method === 'GET' && records.some(row => pathname === '/api/admin/hof/' + row.id + '/replay')) {
       return response.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end('fixture replay')
     }
     if (method === 'DELETE' && pathname === '/api/admin/hof/71') {

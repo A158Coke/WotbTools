@@ -36,7 +36,6 @@
   pointer-events: none;
   transform: translate(-50%, -50%);
 }
-.pb-map { position: relative; margin: 0 auto; width: 66.7%; overflow: hidden; }
 .pb-vehicle {
   position: absolute;
   width: 30px;

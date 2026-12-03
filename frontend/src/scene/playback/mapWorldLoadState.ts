@@ -22,10 +22,10 @@ export interface MapWorldLoadState {
   grassProtoScene: THREE.Object3D | null
   terrainRefineMask: unknown
   destruct: DestructRuntime | null
-  destructPickList: unknown[] | null
-  meshOwner: Map<string, unknown> | Record<string, unknown> | null
+  destructPickList: import('../destructibles.js').DestructibleInstance[] | null
+  meshOwner: Map<string, import('../pickDebug.js').MeshOwnerValue> | null
   currentMapKey: string | null
-  currentMapBases: unknown
+  currentMapBases: import('./bases.js').MapBasesEntry | null
   waterMeshes: THREE.Object3D[]
   waterLevel: number | null
   animLayerMats: ShaderMaterial[]
@@ -103,6 +103,7 @@ export interface MapWorldStore {
 }
 
 export interface MapWorldDeps {
+  assetSignal?(): AbortSignal | undefined
   store: MapWorldStore
   debug: boolean
   perf(): PerfHandle | null
@@ -116,7 +117,7 @@ export interface MapWorldDeps {
   getRenderer(): WebGLRenderer | null
   getControls(): { target: { x: number; y: number; z: number } } | null
   invalidate(): void
-  disposeObject3D(root: unknown): void
+  disposeObject3D(root: unknown, released?: Set<object>): void
   constrainFreeCameraAltitude(): void
   regroundBases(): void
   regroundSpawns(): void

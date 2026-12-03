@@ -80,7 +80,20 @@ describe('performance samples', () => {
     p.beginSession(); p.event({ stage: 'new' }); p.startCapture({ scenarioId: 'new' })
     expect(p.stopCapture()?.droppedEvents).toBe(0)
   })
-  it('ignores events from a reset epoch', () => {
+  it('isolates and bounds current load events without recalculating frame statistics', () => {
+    const p = createPerf({ now: () => 10 })
+    p.beginSession()
+    p.event({ stage: 'old' })
+    p.beginSession()
+    for (let i = 0; i < 501; i++) p.event({ stage: 'load', i })
+    const load = p.loadSnapshot()
+    expect(load.events).toHaveLength(500)
+    expect(load.droppedEvents).toBe(1)
+    expect(load.events[0]).toMatchObject({ at: 10, sessionId: load.sessionId, stage: 'load', i: 1 })
+    load.events[0].stage = 'modified'
+    expect(p.loadSnapshot().events[0].stage).toBe('load')
+  })
+  it('rejects events recorded against a previous reset', () => {
     const p = createPerf(); const old = p.epoch
     p.reset(); p.event({ stage: 'old' }, old)
     expect(p.snapshot().events).toEqual([])

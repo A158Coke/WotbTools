@@ -15,7 +15,7 @@ Stage 在主包回读、建 tag 和 staging 身份核验后，按作业启动时
 `android/gradle.properties:wotbVersion=X.Y.Z` 是**当前源码**版本，
 `versionCode=major*1_000_000+minor*1_000+patch`。stage 阶段以它为准，不接受版本覆盖；
 publish 阶段的候选版本由显式 `version` 输入决定：自动续跑传入 stage 解析出的同一版本，手动 recovery 由操作者显式给出（见下节）。
-当前源码版本：**5.10.0 / 5010000**（见 [5.10.0](releases/5.10.0.md)）。Native Bridge v4。最低支持版本由仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 决定（当前 5004001，5.4.1 起已在 production 生效），后续 patch 不抬门槛。
+当前源码版本：**5.11.2 / 5011002**（见 [5.11.2](releases/5.11.2.md)）。Native Bridge v4。最低支持版本由仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 决定（当前 5004001，5.4.1 起已在 production 生效），后续 minor/patch 不抬门槛。
 `contracts/android-native-bridge.json` 是协议 SSOT；Gradle、Native 与前端声明必须一致。
 
 Native Bridge 为 **v3**（3.0.0 起）：可信本地 origin 是 LocalRuntimeServer 的固定 loopback
@@ -188,9 +188,47 @@ TX1 出口公网带宽有限且会被 APK 下载打满；APK 随内嵌 bundle �
 
 ### 恢复已发布版本的全量 APK 副本
 
-官网稳定入口返回错误内容时，从 GitHub Actions 手动运行 `Repair published Android APK`，选择 `main` 并填写当前生产版本。该任务与 Android 发布共用队列，按生产清单、staging 记录和 release tag 核对身份，在 runner 上验过 TX1 原包的大小与 SHA-256 后，复用 stage 的清华上传步骤。从官网稳定地址校验完整 SHA 和 Range 后，以同一份原包写入阿里云并独立回读。TX1 取包最多 30 分钟，阿里云上传及公网回读最多 43 分钟。清华上传按 165 分钟任务的剩余时间扣除 67 分钟，覆盖 checkout、后续两条链路验证与步骤切换。发布清单、签名和源站文件继续沿用原发布记录。
+**5.6.1 历史下载（#1093）**：选择 `target=archive-5.6.1` 并填写 `version=5.6.1`。任务按[原始正式发布记录](https://github.com/A158Coke/WotbTools/actions/runs/44413172551/job/135186546820)核对 tag 和 staging，再从 TX1 取回已签名原包，只回填清华分享目录中的该 APK。官网固定地址完整 GET 的字节数和 SHA-256 以及非首段 Range 均通过后，归档任务结束。其他版本继续使用默认 `target=current`。
+
+**当前生产版本**的官网稳定入口返回错误内容时，从 GitHub Actions 手动运行 `Repair published Android APK`，选择 `main` 并填写当前生产版本。该任务与 Android 发布共用队列，按生产清单、staging 记录和 release tag 核对身份，在 runner 上验过 TX1 原包的大小与 SHA-256 后，复用 stage 的清华上传步骤。从官网稳定地址校验完整 SHA 和 Range 后，以同一份原包写入阿里云并独立回读。TX1 取包最多 30 分钟，阿里云上传及公网回读最多 43 分钟。清华上传按 165 分钟任务的剩余时间扣除 67 分钟，覆盖 checkout、后续两条链路验证与步骤切换。发布清单、签名和源站文件继续沿用原发布记录。
 
 任务使用现有 TX1 SSH 与清华上传 secrets，并要求仓库 Actions variable `TX1_SSH_HOST_PUBLIC_KEY` 存放 TX1 的 Ed25519 **主机公钥**（格式为 `ssh-ed25519 <base64>`，省略注释）。请从已核实的运维连接读取 `/etc/ssh/ssh_host_ed25519_key.pub`。如遇主机密钥轮换，先核实新指纹再更新变量。
+
+### 差分诊断与验收
+
+每次运行可从 Actions 摘要或附件 `android-delta-<stage|publish>-<run ID>-<attempt>` 查原因。按 target SHA 关联两个 job；按 run ID 和 attempt 区分重试。诊断附件保留 30 天，公开 manifest 和不可变 staging 仍是发布身份的权威。runner 中断、诊断写入失败或附件缺失时，对应证据记为未知。
+
+1. 在 Stage 中对照 `preflightSnapshot` 和 `effectivePatchBase`。前者是本次读取的生产清单摘要；已有补丁重跑时，后者来自不可变 patch。已有 full-only 只说明这次复用空列表。新候选依次记录基线的版本、下载、身份、工具及编码决策。在 `steps` 查看最先失败的检查点、退出状态及已测耗时。
+2. 查看 `budget` 和 `candidate`。准入使用整数 `patchBytes * 10 <= targetBytes`。超限候选仍保留测量值，未执行的解码没有耗时。合格候选继续检查两处公网分发与 TX1/TX2。对照各步骤原始 `outcome` 和最终 `result.patches`，即可区分编码成功、分发失败、staging 已核验。
+3. 在 Publish 中查 `publish_aliyun`、`publish_stable` 及相应 `_patch` 步骤，然后查清单生成、TX 上传、写后回读。只有 production 回读通过才记录 `published_delta` 或 `published_full_only`；相同版本、相同元数据走 `already_published`。若要重现某个历史尝试，须同时留存当时实际读取的公开基线证据、正式签名 APK 和原始运行身份。参照[真实 APK 离线回放](delta-replay.md)。
+4. 获取受控设备样本可运行 `adb logcat -s WotbUpdate:I DeltaBenchmark:I`，按 `update_delta`、任务 ID 和目标版本关联。先查 `selection` 中的 `parseState`、`parseReason` 和初选原因，例如 `manifest_full_only`、`unsupported_split`、`base_hash_mismatch`、`insufficient_private_space` 或 `delta_selected`。这些事件留在本机。旧任务缺失的原始原因记为未知，`restored` 和进度轮询不重复计入选择。
+5. 对差分任务依次核对系统下载的 URL、payload 字节、目标校验与安装。终止下载故障在 `delta_download_terminal.detailReason` 中保留原始受限原因；等待网络仍由系统恢复。回退须分别看 `fallback_attempt`、`fallback_intent_committed` 与 `fallback_enqueued`。全包校验失败不能安装，显式重试沿用该目标的全包。首次从旧版升级运行的是旧 updater，此时以受控请求、字节与安装后版本作证。新事件须在带诊断的基线再观察。
+
+| 诊断中出现的原因 | 运维含义 |
+| --- | --- |
+| `already_published` / `existing_full_only` / `existing_patch_reused` | 已发布或已有不可变记录。读取原记录判定补丁身份。 |
+| `time_budget_exhausted` / `not_reached` / `interrupted_unknown` | 分配时间不足、尚未进入差分或执行中断。若 `completeness=incomplete`，查同一 attempt 的 Actions 步骤。 |
+| `no_base` / `base_too_old` / `base_not_older` / `base_manifest_invalid` | 实际快照缺失、版本低于支持下限、版本未早于目标或字段非法。 |
+| `base_staging_fetch_failed` / `base_staging_identity_failed` / `base_fetch_failed` | 分别检查 staging 的获取、身份比对和 APK 的获取；重试应使用同一基线。 |
+| `base_sha_mismatch` / `base_size_mismatch` / `base_package_mismatch` / `base_version_mismatch` / `base_signature_invalid` / `base_certificate_mismatch` | 基线未通过相应的长度、字节、包或签名身份检查，保留已验证全包。 |
+| `tool_fetch_failed` / `tool_sha_mismatch` / `tool_unpack_failed` | 核对固定工具归档的获取、摘要和解包结果。 |
+| `encode_failed` / `encode_timeout` / `unsupported_header` / `patch_too_large` | 查看编码结果、方言和实测字节。只有实际超过整数门槛才归为超限。 |
+| `decode_failed` / `decode_timeout` / `reconstruction_mismatch` | 候选未完成可信重建，不能进入分发。 |
+| `immutable_conflict` / `immutable_unavailable` / `target_identity_failed` | 阻断并核对固定身份；已声明的补丁只能用同字节副本恢复。 |
+| `offload_unavailable` / `public_verify_failed` / `manifest_write_failed` / `manifest_readback_failed` | 根据 `steps` 找到具体副本、写入或回读环节。写后验证失败时先回读现网状态。 |
+
+对于 TX 的 SSH/SCP 等外部 Action，诊断 JSON 保留其原始 outcome；未在 runner 内测得的耗时为 null。要取得这些步骤的实际起止时间，可读取同一次 attempt 的 GitHub Jobs 记录。runner 丢失前未完成的步骤按未知处理。
+
+```sh
+gh api --paginate "repos/A158Coke/WotbTools/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+  --jq '.jobs[] | .name as $job | .steps[] | [$job,.name,.conclusion,.started_at,.completed_at] | @tsv'
+```
+
+附件只取生产快照的身份字段和原始字节 SHA；完整快照需要从同一时点的可信归档取得。缺失时可以做显式版本配对实验，无法据此断定历史运行选择了哪个基线。
+
+正式验收含 ARM64 物理设备、受支持的 32 位 ARM 覆盖情况、实际请求、增量及最终 APK SHA、下载/重建/校验耗时、覆盖安装后版本与启动。设备 JNI 基准使用 `DeltaApplierDeviceTest`，验收模式传 `-e requireBenchmarkFixture true` 和 `benchmarkBasePath/benchmarkPatchPath/benchmarkTargetSize/benchmarkTargetSha/benchmarkLabel`。同一环境用隔离端点测错 SHA、404、暂停/恢复、损坏 full 与进程重启，不碰正式制品。
+
+向 #801 汇报受控样本时列出样本数，按新任务去重。分别计算初选差分数 / 有效初选数、成功进入全包回退的差分任务数 / 初选差分数，并分列 intent 已保存、已入队、已验证和已安装。安装器 intent 或后来观察到目标版本，都不足以单独证明差分安装成功。下载量分列 patch、full、失败前已下载字节与重试；构建及镜像回读单列。未采集到的数据留空。
 
 ### 卸载链路体检（offload probe）
 

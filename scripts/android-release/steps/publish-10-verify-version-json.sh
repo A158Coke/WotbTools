@@ -2,6 +2,8 @@
 # Extracted from .github/workflows/android-release.yml (publish step 12: Verify production version.json matches the staged artifact).
 # Behavior is preserved; edit this script, not the workflow YAML.
 set -euo pipefail
+source scripts/android-release/delta-observe.sh
+delta_diag_step publish_readback manifest_readback_failed
 NOTE_PATH="docs/android/releases/$STEP_STAGED_VERSIONNAME.md"
 if ! git cat-file -e "$TAG_TARGET:$NOTE_PATH" 2>/dev/null; then
   echo "::error::Immutable tag target $TAG_TARGET has no release record $NOTE_PATH." >&2

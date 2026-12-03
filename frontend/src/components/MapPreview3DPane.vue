@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Download, PencilRuler, TriangleAlert, Upload } from 'lucide-vue-next'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
-import { createPlaybackStore } from '../scene/playbackStore.js'
+import { createPlaybackStore, sceneStageMessage, sceneStageProgress } from '../scene/playbackStore.js'
 import { QUALITY_PRESETS } from '../scene/playbackScene.js'
 import { detectWebGL } from '../scene/webglSupport.js'
 import { useSceneFlyControls } from '../composables/useSceneFlyControls.js'
@@ -131,15 +131,15 @@ const fpsJanky = computed(() => store.fps > 0
 
 const statusMode = computed(() => {
   if (store.err) return 'error'
-  if (store.loading || store.assetStage) return 'loading'
+  if (store.loading || store.assetStage || store.loadStage === 'first-frame') return 'loading'
   return null
 })
 const statusMessage = computed(() => {
   if (store.err) return store.err
-  return t(store.assetStage ? 'agentReplay.loading_assets' : 'agentReplay.parsing')
+  return t(sceneStageMessage(store.loadStage))
 })
 const paneReady = computed(() => !online.value.available || !webgl.supported
-  || !!store.err || !!store.mapReady)
+  || !!store.err || (store.mapReady && store.loadStage !== 'first-frame'))
 
 onMounted(() => {
   window.addEventListener('keydown', onUiToggleKeydown)
@@ -174,7 +174,7 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
           v-if="statusMode"
           class="map3d-status-overlay"
           :mode="statusMode"
-          :progress="store.assetProgress"
+          :progress="sceneStageProgress(store.loadStage, store.assetProgress)"
           :message="statusMessage"
           @retry="reloadMap"
         />

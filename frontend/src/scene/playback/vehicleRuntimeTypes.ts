@@ -35,14 +35,12 @@ export interface RuntimeVehicleDef extends PoseDef {
   max_hp?: number
   hp?: Array<[number, number]>
   equipment?: unknown
-  [key: string]: unknown
 }
 
 export interface DetachedTurretTrack {
   vehicle_eid: number
   coverage: ArrayLike<number>
   pose_kf: Record<'t' | 'pos' | 'yaw' | 'pitch' | 'roll', ArrayLike<number>>
-  [key: string]: unknown
 }
 
 export interface DetachedTurret {
@@ -164,7 +162,6 @@ export interface VehicleRuntimeData {
   track_repair_progress?: AgentModuleRepairProgress[] | null
   consumables?: AgentConsumableEvent[] | null
   detached_turrets?: DetachedTurretTrack[] | null
-  [key: string]: unknown
 }
 
 export interface GlbCacheEntry {
@@ -174,9 +171,10 @@ export interface GlbCacheEntry {
 }
 
 export interface VehicleRuntimeDeps {
-  store: { glbOn: boolean; lastKnownOn: boolean }
+  store: { glbOn: boolean; lastKnownOn: boolean; loadStage?: string; assetIssues?: { key: string; status: string; detail: string }[]; assetDegraded?: boolean }
   destroyed(): boolean
   sessionGen(): number
+  assetSignal?(): AbortSignal | undefined
   getScene(): THREE.Scene | null
   getT(): number
   getData(): VehicleRuntimeData | null
@@ -204,7 +202,8 @@ export interface VehicleRuntimeHandle {
   moduleStatesAt(v: RuntimeVehicle, t: number): readonly VehicleDamageState[]
   buildVehicles(): void
   loadGlb(tankId: number): Promise<GlbCacheEntry | null>
-  applyGlbToggle(on: boolean): Promise<void>
+  applyGlbToggle(on: boolean, signal?: AbortSignal, onProgress?: () => void): Promise<void>
+  assetCounts(): { active: number; waiting: number; draining: number; templates: number }
   glbOn(): boolean
   setLowPoly(v: RuntimeVehicle, show: boolean): void
   applyPose(v: RuntimeVehicle): void

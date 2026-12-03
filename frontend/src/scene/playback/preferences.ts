@@ -14,16 +14,21 @@ export function persistBoolPref(key: string, on: boolean): void {
 }
 
 
-export function resolveQualityKey(): string {
+export function isQualityKey(key: string): key is keyof typeof QUALITY_PRESETS {
+  return Object.hasOwn(QUALITY_PRESETS, key)
+}
+
+export function resolveQualityKey(): keyof typeof QUALITY_PRESETS {
   const usp = new URLSearchParams(location.search)
   let q = (usp.get('q') || '').toLowerCase()
-  const known = (key: string): boolean => Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, key)
-  if (!known(q)) { try { q = localStorage.getItem('pb_quality') || '' } catch (e) {} }
-  if (!known(q)) {
+  if (!isQualityKey(q)) { try { q = localStorage.getItem('pb_quality') || '' } catch (e) {} }
+  let quality: keyof typeof QUALITY_PRESETS
+  if (isQualityKey(q)) quality = q
+  else {
     const tauri = window.__TAURI__
     const mobile = !!tauri || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
-    q = mobile ? 'mid' : 'high'
+    quality = mobile ? 'mid' : 'high'
   }
-  try { localStorage.setItem('pb_quality', q) } catch (e) {}
-  return q
+  try { localStorage.setItem('pb_quality', quality) } catch (e) {}
+  return quality
 }

@@ -1,66 +1,113 @@
-import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import type { Object3D } from 'three'
+import { parsePlaybackGltf } from './playbackGltf.js'
 import { neutralizeDefaultMetalness, dropDuplicateGunMasks } from '../glbRig.js'
 import { assetProvider } from '../assetProvider.js'
+import { ASSET_CONCURRENCY, createAssetSlots } from './util.js'
 import type { GlbStaticData } from './glbParts.js'
 import type { GlbCacheEntry, SuspensionJson, VehicleRuntimeDeps } from './vehicleRuntimeTypes.js'
 
+function createModelCache() {
+  return {
+    controller: new AbortController(),
+    templates: 0,
+    entries: new Map<number, Promise<GlbCacheEntry | null>>(),
+    trackDamage: new Map<number, Promise<Object3D | null>>(),
+  }
+}
+
 export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
-  let glbCache = new Map<number, Promise<GlbCacheEntry | null>>()
-  let trackDamageCache = new Map<number, Promise<THREE.Object3D | null>>()
+  const slots = createAssetSlots(ASSET_CONCURRENCY)
+  let current = createModelCache()
 
-  const parseModel = (bytes: Uint8Array) => new Promise<THREE.Object3D | null>((resolve) =>
-    new GLTFLoader().parse(bytes.buffer as ArrayBuffer, '', gltf => resolve(gltf.scene), () => resolve(null)))
-
-  function loadTrackDamage(tankId: number): Promise<THREE.Object3D | null> {
-    const cached = trackDamageCache.get(tankId)
-    if (cached) return cached
-    const promise = assetProvider.bytes(`/glb/${tankId}/track_damage.glb`).then(parseModel).then(model => {
-      if (model) neutralizeDefaultMetalness(model)
-      return model
-    }).catch(() => null)
-    trackDamageCache.set(tankId, promise)
-    return promise
+  function reportIssue(tankId: number, status: string, detail: unknown) {
+    const key = 'vehicle-' + tankId
+    const issues = (deps.store.assetIssues ?? []).filter(issue => issue.key !== key)
+    deps.store.assetIssues = [...issues, { key, status, detail: String(detail).slice(0, 200) }]
+    deps.store.assetDegraded = true
+    if (deps.store.loadStage === 'ready') deps.store.loadStage = 'degraded'
   }
 
-  async function loadGlb(tankId: number): Promise<GlbCacheEntry | null> {
-    const cache = glbCache;
-    if (cache.has(tankId)) return cache.get(tankId)!;
-    const p = (async (): Promise<GlbCacheEntry | null> => {
+  const discard = (entry: GlbCacheEntry | null) => { if (entry) deps.disposeObject3D(entry.template) }
+
+  function loadGlb(tankId: number, cache = current, signal = cache.controller.signal, onProgress?: () => void): Promise<GlbCacheEntry | null> {
+    if (signal.aborted || cache !== current) return Promise.resolve(null)
+    const cached = cache.entries.get(tankId)
+    if (cached) return cached
+    const load = slots.run(signal, async () => {
+      const metadata = new AbortController()
+      const init = { signal: AbortSignal.any([signal, metadata.signal]) }
+      const [modelBytes, staticData, suspension] = await Promise.allSettled([
+        assetProvider.bytes(`/glb/${tankId}/model.glb`, { signal }, onProgress).catch(error => { metadata.abort(); throw error }),
+        assetProvider.json<GlbStaticData | null>(`/tank/${tankId}.json`, init),
+        assetProvider.json<SuspensionJson | null>(`/suspension/${tankId}.json`, init),
+      ])
+      signal.throwIfAborted()
+      if (modelBytes.status === 'rejected') throw modelBytes.reason
+      const bytes = modelBytes.value
+      const sd = staticData.status === 'fulfilled' ? staticData.value : null
+      const susp = suspension.status === 'fulfilled' ? suspension.value : null
+      const base = assetProvider.url(`/glb/${tankId}/`)
+      const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, signal, onProgress)
       try {
-        const [glbBytes, sd, susp] = await Promise.all([
-          assetProvider.bytes(`/glb/${tankId}/model.glb`),
-          assetProvider.json<GlbStaticData | null>(`/tank/${tankId}.json`).catch(() => null),
-          assetProvider.json<SuspensionJson | null>(`/suspension/${tankId}.json`).catch(() => null),
-        ]);
-        const model = await parseModel(glbBytes);
-        if (!model) {
-          console.warn('[playback] 坦克 GLB 解析返回空 tank_id=' + tankId)
-          return null
+        if (!signal.aborted) {
+          model.scale.setScalar(1)
+          neutralizeDefaultMetalness(model)
+          dropDuplicateGunMasks(model)
         }
-        model.scale.setScalar(1);
-        neutralizeDefaultMetalness(model);
-        dropDuplicateGunMasks(model);
-        return { template: model, sd, susp };
-      } catch (e) {
-        console.warn('[playback] 坦克 GLB 加载失败 tank_id=' + tankId + ':', e)
-        return null
+        return { template: model, sd, susp }
+      } catch (error) {
+        deps.disposeObject3D(model)
+        throw error
       }
-    })();
-    cache.set(tankId, p);
-    p.then((entry) => { if (!entry) cache.delete(tankId); }).catch(() => cache.delete(tankId));
-    return p;
+    }, discard).catch(error => {
+      if (!signal.aborted && deps.store.glbOn) {
+        console.warn('[playback] 坦克 GLB 加载失败 tank_id=' + tankId + ':', error)
+        reportIssue(tankId, 'failed', error)
+      }
+      return null
+    })
+    cache.entries.set(tankId, load)
+    void load.then(entry => {
+      if (cache.entries.get(tankId) !== load) return
+      if (entry) cache.templates++
+      else cache.entries.delete(tankId)
+    })
+    return load
+  }
+
+  const discardTrack = (model: Object3D | null) => { if (model) deps.disposeObject3D(model) }
+
+  function loadTrackDamage(tankId: number, cache: ReturnType<typeof createModelCache>, signal: AbortSignal) {
+    if (signal.aborted || cache !== current) return Promise.resolve(null)
+    const cached = cache.trackDamage.get(tankId)
+    if (cached) return cached
+    const load = slots.run(signal, async () => {
+      const bytes = await assetProvider.bytes(`/glb/${tankId}/track_damage.glb`, { signal })
+      const base = assetProvider.url(`/glb/${tankId}/`)
+      const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, signal)
+      try {
+        neutralizeDefaultMetalness(model)
+        return model
+      } catch (error) {
+        discardTrack(model)
+        throw error
+      }
+    }, discardTrack).catch(() => null)
+    cache.trackDamage.set(tankId, load)
+    void load.then(() => {
+      if (signal.aborted && cache.trackDamage.get(tankId) === load) cache.trackDamage.delete(tankId)
+    })
+    return load
   }
 
   function disposeCache() {
-    for (const p of glbCache.values()) {
-      p.then((entry) => { if (entry && entry.template) deps.disposeObject3D(entry.template) }).catch(() => {})
-    }
-    glbCache = new Map()
-    for (const promise of trackDamageCache.values()) {
-      promise.then(model => { if (model) deps.disposeObject3D(model) }).catch(() => {})
-    }
-    trackDamageCache = new Map()
+    const old = current
+    current = createModelCache()
+    old.controller.abort()
+    for (const promise of old.entries.values()) void promise.then(discard)
+    old.entries.clear()
+    for (const promise of old.trackDamage.values()) void promise.then(discardTrack)
+    old.trackDamage.clear()
   }
-  return { loadGlb, loadTrackDamage, disposeCache }
+  return { loadGlb, loadTrackDamage, capture: () => current, disposeCache, reportIssue, counts: () => ({ ...slots.counts(), templates: current.templates }) }
 }

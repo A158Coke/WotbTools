@@ -1,11 +1,12 @@
+import { checkPortraitRosterPath } from './browser-workspace-portrait-roster.mjs'
 import { detailsPlacementPreserved } from '../src/utils/detailsPlacementBounds.ts'
 import { OCCLUSION_LIMITS, measureOcclusion } from './browser-occlusion.mjs'
 import { join } from 'node:path'
-import { closePageTarget, captureMobileReview, Page, check, clickElement, clicked, delay, results, setLastPage } from './browser-workspace-interaction-core.mjs'
+import { closePageTarget, captureMobileReview, Page, check, clickElement, clicked, delay, results, setLastPage, tapElement } from './browser-workspace-interaction-core.mjs'
 import { checkAnnotationDrag, checkAnnotationMode, checkDisplaySurface, checkPlaybackDeclutter, dragDetailsTo, hudStressProbe, setRosterVisible, workspace2dProbe } from './browser-workspace-interaction-probes-b.mjs'
 
 export const WORKSPACE_2D_SCENARIOS = [
-  { name: 'ws2d-375x812-portrait-coarse', width: 375, height: 812, touch: true, layout: 'portrait' },
+  { name: 'ws2d-375x812-portrait-coarse', width: 375, height: 812, touch: true, layout: 'portrait', recorder: 2 },
   { name: 'ws2d-390x844-portrait-coarse', width: 390, height: 844, touch: true, layout: 'portrait' },
   { name: 'ws2d-600x320-landscape-coarse', width: 600, height: 320, touch: true, layout: 'lanes', minMap: 170 },
   // hud 压力变体从首屏就带 `hud=exact/mixed`：夹具会替换血量轨迹并填入积分/四个基地，
@@ -34,6 +35,10 @@ export async function runWorkspace2DScenario(env, scenario) {
   setLastPage(page)
   await page.enable()
   await page.emulate(scenario)
+  // These scenarios persist the HP mode and roster visibility across pages on the same fixture origin.
+  await env.chrome.client.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: "localStorage.removeItem('wotb.pb.hp-prefs'); localStorage.removeItem('wotb.pb.ui-prefs')",
+  }, sessionId)
   await page.goto(`${env.origin}/scripts/browser-fixtures/playback-controls.html?duration=60&players=7&recorder=${scenario.recorder || 1}&marks=1${scenario.minMap ? '&shell=immersive' : ''}${scenario.hudStress ? `&hud=${scenario.hudStress}` : ''}`)
   await page.waitFor(() => !!document.querySelector('[data-test="pb-transport-toggle"]'), { label: '2D transport toggle' })
   const defaultLanes = await page.evaluate(`!!document.querySelector('[data-test="pb-team-lane-left"]')`)
@@ -56,7 +61,7 @@ export async function runWorkspace2DScenario(env, scenario) {
   if (scenario.width > scenario.height && !(await page.evaluate(`!!document.querySelector('[data-test="pb-team-lane-left"]')`))) {
     await page.evaluate(`document.querySelector('[data-test="pb-roster-entry"]')?.click()`)
   }
-  await page.waitFor(() => !!document.querySelector('[data-test="pb-roster-row"]'), { label: '2D roster rows' })
+  if (scenario.layout !== 'portrait') await page.waitFor(() => !!document.querySelector('[data-test="pb-roster-row"]'), { label: '2D roster rows' })
   await delay(300)
 
   if (scenario.fullscreen) {
@@ -91,6 +96,7 @@ export async function runWorkspace2DScenario(env, scenario) {
   }
 
   await captureMobileReview(page, scenario)
+  if (scenario.layout === 'portrait') await tapElement(page, '[data-test="pb-roster-entry"]', { touch: true })
   await page.waitFor(() => document.querySelector('[data-gun-marks] svg image')?.getAttribute('href')?.startsWith('data:image/png;base64,'),
     { label: 'self-contained Gun Marks atlas' })
   const marks = await page.evaluate(`(() => {
@@ -141,6 +147,7 @@ export async function runWorkspace2DScenario(env, scenario) {
     check(failures, pixels.external === 0, `external-image negative control unexpectedly rendered: ${JSON.stringify(pixels)}`)
     console.log(`[gun-marks-png] ${JSON.stringify(pixels)}`)
   }
+  if (scenario.layout === 'portrait') await tapElement(page, '[data-test="pb-roster-dialog"] .dialog-close', { touch: true })
   const g = await page.callWith(workspace2dProbe, scenario.touch)
   const result = () => results.push({ name: scenario.name, failures, viewport })
   check(failures, g.width === scenario.width && g.height === scenario.height,
@@ -238,23 +245,10 @@ export async function runWorkspace2DScenario(env, scenario) {
   const team2 = Array.from({ length: 7 }, (_, i) => 2001 + i)
   if (scenario.layout === 'portrait') {
     check(failures, !g.left && !g.right, 'portrait must not render side lanes')
-    check(failures, !!g.inline && !!g.transport && g.inline.t >= g.transport.b - 1, 'portrait roster must flow below the transport')
+    check(failures, !g.inline && !g.inlineRosterIds.length, 'portrait roster must start closed')
     check(failures, g.transport && g.map && g.transport.t >= g.map.b - 1, 'portrait transport must sit below the Stage')
-    check(failures, JSON.stringify(g.inlineRosterIds) === JSON.stringify([...team1, ...team2]),
-      `portrait roster order must be Team 1 then Team 2: ${JSON.stringify(g.inlineRosterIds)}`)
     check(failures, g.map && Math.abs(g.map.w - scenario.width) <= 2, 'portrait Stage must use the full column width')
-    const longPage = await page.evaluate('document.documentElement.scrollHeight > innerHeight')
-    check(failures, longPage, 'portrait vertical flow should extend the page (no nested roster scroll box)')
-    await clickElement(page, '[data-test="pb-roster-row"][data-account-id="2002"]')
-    await delay(200)
-    const opened = await page.callWith(workspace2dProbe, scenario.touch)
-    check(failures, opened.detailsPresentation === 'inline' && opened.inlineHasDetails,
-      `portrait details must be the inline shared panel: ${opened.detailsPresentation}`)
-    await clickElement(page, '[data-test="pb-sb-close"]')
-    await delay(200)
-    const closed = await page.callWith(workspace2dProbe, scenario.touch)
-    check(failures, closed.detailsCount === 0, 'details × must close the panel')
-    check(failures, JSON.stringify(closed.selectedIds) === '[2002]', `details × must keep the selection: ${JSON.stringify(closed.selectedIds)}`)
+    await checkPortraitRosterPath(page, failures, scenario)
     await checkDisplaySurface(page, failures, scenario.layout, scenario)
     await checkPlaybackDeclutter(page, failures, scenario)
     await closePageTarget(env.chrome, targetId)
@@ -374,7 +368,7 @@ export async function runWorkspace2DScenario(env, scenario) {
   await checkAnnotationMode(page, failures, scenario)
   await checkPlaybackDeclutter(page, failures, scenario)
 
-  if (!scenario.touch) await checkAnnotationDrag(page, failures)
+  if (!scenario.touch) await checkAnnotationDrag(page, failures, scenario)
 
   check(failures, page.consoleErrors.length === 0, `JS errors: ${page.consoleErrors.join(' | ')}`)
   await closePageTarget(env.chrome, targetId)

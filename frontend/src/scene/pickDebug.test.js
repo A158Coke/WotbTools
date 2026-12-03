@@ -80,7 +80,7 @@ describe('formatPickReport', () => {
   })
 })
 
-const sceneSrc = readFileSync(resolve(here, 'playbackScene.js'), 'utf8')
+const sceneSrc = readFileSync(resolve(here, 'playbackScene.ts'), 'utf8')
   .replace(/\/\/[^\n]*/g, '')
   .replace(/\/\*[\s\S]*?\*\//g, '')
 const pickSrc = readFileSync(resolve(here, 'playback/pickReport.ts'), 'utf8')

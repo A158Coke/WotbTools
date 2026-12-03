@@ -7,16 +7,18 @@ vi.mock('../replaySource.js', () => ({
   resolveMapKey: vi.fn(async () => 'malinovka'),
 }))
 const provider = vi.hoisted(() => ({
-  fetch: vi.fn(async () => ({ ok: false, status: 404 })),
+  fetch: vi.fn(async (url: string) => new Response(null, { status: url.endsWith('.glb') ? 200 : 404 })),
   json: vi.fn(async () => null),
   bytes: vi.fn(async () => new ArrayBuffer(0)),
   configured: () => true,
+  url: (path: string) => 'https://assets.test/v/dataset' + path,
 }))
 vi.mock('../assetProvider.js', () => ({ assetProvider: provider }))
 const gltfMock = vi.hoisted(() => ({ mode: 'idle' as 'idle' | 'load-scene', scene: null as THREE.Object3D | null }))
 vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
   GLTFLoader: class {
-    load(_url: string, onLoad: (g: { scene: THREE.Object3D }) => void, _p: unknown, onError: (e: unknown) => void) {
+    register() { return this }
+    parse(_bytes: ArrayBuffer, _path: string, onLoad: (g: { scene: THREE.Object3D }) => void, onError: (e: unknown) => void) {
       if (gltfMock.mode === 'load-scene') onLoad({ scene: gltfMock.scene ?? new THREE.Group() })
       else onError?.(new Error('stub: no scenery'))
     }
@@ -57,7 +59,7 @@ beforeEach(() => {
   asmMock.impl = null
   gltfMock.mode = 'idle'
   gltfMock.scene = null
-  provider.fetch.mockReset()
+  provider.fetch.mockReset().mockImplementation(async () => new Response(new Uint8Array(4)))
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 afterEach(() => {

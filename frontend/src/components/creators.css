@@ -53,8 +53,8 @@
 .creator-config-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); align-items: start; margin-top: var(--space-4); }
 .creator-config-sections, .creator-form, .creator-avatar-editor { display: grid; gap: var(--space-4); min-width: 0; }
 .creator-field { display: grid; gap: var(--space-1); min-width: 0; }
-.creator-field input, .creator-field select, .creator-field textarea { width: 100%; min-width: 0; min-height: var(--control-h-md); padding: var(--space-2); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface-1); color: var(--color-text-primary); font: inherit; }
-.creator-field input:focus-visible, .creator-field select:focus-visible, .creator-field textarea:focus-visible, .creator-check input:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
+.creator-field > :is(input, select, textarea) { width: 100%; min-width: 0; min-height: var(--control-h-md); padding: var(--space-2); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface-1); color: var(--color-text-primary); font: inherit; }
+.creator-field > :is(input, select, textarea):focus-visible, .creator-check input:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 .creator-fieldset { min-width: 0; margin: 0; padding: var(--space-3); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); }
 .creator-options { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
 .creator-check { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-h-md); overflow-wrap: anywhere; }

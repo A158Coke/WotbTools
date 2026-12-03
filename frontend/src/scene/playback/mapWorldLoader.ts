@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Texture } from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { parsePlaybackGltf } from './playbackGltf.js'
 import { mapStaticUrl, resolveMapKey } from '../replaySource.js'
 import { mapBases } from '../../data/mapBases.js'
 import { basesForVariant, type MapBasesEntry } from './bases.js'
@@ -8,10 +8,9 @@ import { loadTerrain, groundLayerKeys, setupGroundTextures } from '../groundPass
 import { buildDecalMeshes, type DecalDoc } from './deferredDecals.js'
 import { loadMapGrass } from './mapWorldGrass.js'
 import { assembleMapScenery } from './mapAssets.js'
-import type { ParsedGltf } from '../sceneryAssembly.js'
-import { ASSET_CONCURRENCY, mapLimit } from './util.js'
+import { ASSET_CONCURRENCY, createAssetSlots, mapLimit } from './util.js'
 import { assetProvider } from '../assetProvider.js'
-import { createLoadProgress } from '../loadProgress.js'
+import { createLoadProgress, readAssetBuffer } from '../loadProgress.js'
 import type { MapWorldDeps, MapWorldLoadState, HeightMetaSurface } from './mapWorldLoadState.js'
 import type { MapLightingData } from '../mapLighting.js'
 
@@ -22,13 +21,47 @@ const loadTerrainTyped = loadTerrain as (a: { binUrl: string | null; metaUrl: st
 export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState, hooks: { resetTerrainLifecycle: () => void; invalidateTerrainLod: () => void; applyMapLighting: (data: MapLightingData | null) => void; rebuildGround: () => void; terrainSpanOf: () => number; maybeRebuildTerrainLod: () => void; sampleHeight: (x: number, z: number) => number }) {
   const store = deps.store
   const { resetTerrainLifecycle, invalidateTerrainLod, applyMapLighting, rebuildGround, terrainSpanOf, maybeRebuildTerrainLod, sampleHeight } = hooks
-async function loadMapImage() {
+  let current: AbortController | null = null
+  const slots = createAssetSlots(ASSET_CONCURRENCY)
+  function cancelLoad() { current?.abort(); current = null }
+
+  async function loadMapImage(parentSignal = deps.assetSignal?.(), onProgress?: (stage: 'map-assets' | 'texture-decode' | 'scenery-build') => void) {
+    cancelLoad()
+    current = new AbortController()
+    const signal = parentSignal ? AbortSignal.any([current.signal, parentSignal]) : current.signal
+    if (signal.aborted) return
+    let decoding = 0
+    const heartbeat = () => { if (!stale()) onProgress?.(decoding ? 'texture-decode' : 'map-assets') }
+    const fetchAsset = (url: string) => {
+      signal.throwIfAborted()
+      heartbeat()
+      return assetProvider.fetch(url, { signal })
+    }
+    const loadTexture = (blob: Blob) => slots.run(signal, async () => {
+      const url = URL.createObjectURL(blob)
+      decoding++
+      heartbeat()
+      try { return await new THREE.TextureLoader().loadAsync(url) }
+      finally { URL.revokeObjectURL(url); decoding--; heartbeat() }
+    }, texture => texture.dispose())
+    const fetchGltf = async (url: string, onBytes?: (loaded: number, total: number) => void) => {
+      const response = await fetchAsset(url)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const bytes = await readAssetBuffer(response, (loaded, total) => {
+        if (!stale()) { onBytes?.(loaded, total); heartbeat() }
+      })
+      signal.throwIfAborted()
+      const base = THREE.LoaderUtils.extractUrlBase(response.url || url)
+      const gltf = await parsePlaybackGltf(bytes, base, signal, heartbeat)
+      if (!gltf.scene) throw new Error('GLTF scene missing')
+      return gltf
+    }
     const DEBUG = deps.debug
     const perf = deps.perf()
     if (DEBUG) debugWindow.__destructStage = 'map-load';
     const epoch = deps.sessionEpoch();
     const diagnosticEpoch = perf?.epoch;
-    const stale = () => deps.destroyed() || epoch !== deps.sessionEpoch();
+    const stale = () => signal.aborted || deps.destroyed() || epoch !== deps.sessionEpoch();
     const scene = deps.getScene()
     if (st.mapPlane) { scene?.remove(st.mapPlane); st.mapPlane = null; }
     if (st.terrainMesh) { scene?.remove(st.terrainMesh); st.terrainMesh = null; if (DEBUG) debugWindow.__terrain = null; }
@@ -83,7 +116,7 @@ async function loadMapImage() {
         noteAsset('map', 'missing-url', resolvedKey ? 'ground.webp URL 为空' : '未解析到资产索引 key');
       } else {
         const mapFetchAt = perf ? performance.now() : 0;
-        const resp = await assetProvider.fetch(mapUrl);
+        const resp = await fetchAsset(mapUrl);
         if (perf && !stale()) perf.event({ stage: 'map.fetch', durationMs: performance.now() - mapFetchAt, status: resp.ok ? 'complete' : 'fallback' }, diagnosticEpoch);
         if (stale()) return;
         if (!resp.ok) {
@@ -95,15 +128,9 @@ async function loadMapImage() {
           const blob = await resp.blob();
           if (perf && !stale()) perf.event({ stage: 'map.body', durationMs: performance.now() - mapBodyAt }, diagnosticEpoch);
           if (stale()) return;
-          const url = URL.createObjectURL(blob);
-          let texture: Texture | undefined;
           const mapDecodeAt = perf ? performance.now() : 0;
-          try {
-            texture = await new THREE.TextureLoader().loadAsync(url);
-            if (perf && !stale()) perf.event({ stage: 'map.texture-decode-aggregate', durationMs: performance.now() - mapDecodeAt }, diagnosticEpoch);
-          } finally {
-            URL.revokeObjectURL(url);
-          }
+          const texture = await loadTexture(blob);
+          if (perf && !stale()) perf.event({ stage: 'map.texture-decode-aggregate', durationMs: performance.now() - mapDecodeAt }, diagnosticEpoch);
           if (stale()) { texture?.dispose(); return; }
           st.mapMetaInfo = meta;
           st.mapTexture = texture;
@@ -118,7 +145,7 @@ async function loadMapImage() {
     try {
       const lmUrl = mapStaticUrl('lighting', undefined, resolvedKey);
       if (lmUrl) {
-        const lresp = await assetProvider.fetch(lmUrl);
+        const lresp = await fetchAsset(lmUrl);
         if (stale()) return;
         if (lresp.ok) {
           const L = await lresp.json();
@@ -132,7 +159,7 @@ async function loadMapImage() {
     try {
       const decalUrl = mapStaticUrl('decals', undefined, resolvedKey);
       if (decalUrl) {
-        const dresp = await assetProvider.fetch(decalUrl);
+        const dresp = await fetchAsset(decalUrl);
         if (stale()) return;
         if (dresp.ok) {
           const doc = await dresp.json() as DecalDoc | null;
@@ -142,18 +169,12 @@ async function loadMapImage() {
             const texFile = texPath ? doc.textures[texPath] : undefined;
             if (texFile) {
               const texUrl = assetProvider.url(`/map/${resolvedKey}/${texFile}`);
-              const texResp = await assetProvider.fetch(texUrl);
+              const texResp = await fetchAsset(texUrl);
               if (stale()) return;
               if (texResp.ok) {
                 const blob = await texResp.blob();
                 if (stale()) return;
-                const objUrl = URL.createObjectURL(blob);
-                let atlas: THREE.Texture | undefined;
-                try {
-                  atlas = await new THREE.TextureLoader().loadAsync(objUrl);
-                } finally {
-                  URL.revokeObjectURL(objUrl);
-                }
+                const atlas = await loadTexture(blob);
                 if (stale()) { atlas.dispose(); return; }
                 atlas.colorSpace = THREE.NoColorSpace;
                 atlas.flipY = false;
@@ -164,7 +185,7 @@ async function loadMapImage() {
                 st.decalGroup = built;
                 st.decalAtlas = atlas;
               } else {
-                noteAsset('decals', `tex-http-${texResp.status}`, '贴花图集获取失败（无贴花层）', { optional: true });
+                noteAsset('decals', `tex-http-${texResp.status}`, '贴花图集获取失败（无贴花层）');
               }
             }
           }
@@ -176,16 +197,12 @@ async function loadMapImage() {
     try {
       const iblUrl = mapStaticUrl('ibl', undefined, resolvedKey);
       if (iblUrl) {
-        const iresp = await assetProvider.fetch(iblUrl);
+        const iresp = await fetchAsset(iblUrl);
         if (stale()) return;
         if (iresp.ok) {
           const blob = await iresp.blob();
           if (stale()) return;
-          const url = URL.createObjectURL(blob);
-          let tex: Texture | undefined;
-          try {
-            tex = await new THREE.TextureLoader().loadAsync(url);
-          } finally { URL.revokeObjectURL(url); }
+          const tex = await loadTexture(blob);
           if (stale()) { tex?.dispose(); return; }
           tex!.mapping = THREE.EquirectangularReflectionMapping;
           tex!.colorSpace = THREE.SRGBColorSpace;
@@ -203,7 +220,7 @@ async function loadMapImage() {
       const { field, meta: tmeta, metaStatus, binStatus } = await loadTerrainTyped({
         binUrl: mapStaticUrl('terrain', undefined, resolvedKey),
         metaUrl: mapStaticUrl('terrain-meta', undefined, resolvedKey),
-        fetchFn: (u: string) => assetProvider.fetch(u),
+        fetchFn: fetchAsset,
         stale,
         onDiagnostics: perf ? (event: Record<string, unknown>) => { if (!stale()) perf.event(event, diagnosticEpoch); } : undefined,
       });
@@ -227,7 +244,7 @@ async function loadMapImage() {
         noteAsset('groundLayers', 'missing-url', '跳过分层地表（回退烘焙底图）', { optional: true });
       }
       else {
-      const mresp = await assetProvider.fetch(gmUrl);
+      const mresp = await fetchAsset(gmUrl);
       if (stale()) return;
       if (mresp.ok) {
         const L = await mresp.json();
@@ -241,18 +258,12 @@ async function loadMapImage() {
           try {
             const texUrl = mapStaticUrl('groundtex', k, resolvedKey);
             if (texUrl) {
-              const r = await assetProvider.fetch(texUrl);
+              const r = await fetchAsset(texUrl);
               if (stale()) return false;
               if (r.ok) {
                 const blob = await r.blob();
                 if (stale()) return false;
-                const u = URL.createObjectURL(blob);
-                let t: Texture | undefined;
-                try {
-                  t = await new THREE.TextureLoader().loadAsync(u);
-                } finally {
-                  URL.revokeObjectURL(u);
-                }
+                const t = await loadTexture(blob);
                 if (stale()) { t?.dispose(); }
                 else { texs[k] = t!; okOne = true; }
               }
@@ -260,13 +271,13 @@ async function loadMapImage() {
           } catch { okOne = false; }
           progress.update('ground', ++texDone, need.length);
           return okOne;
-        });
+        }, stale);
         if (stale()) {
           for (const k in texs) texs[k]?.dispose?.();
           return;
         }
         const ok = loaded.every(Boolean);
-        if (!ok) noteAsset('groundLayers', 'incomplete', '部分分层纹理缺失（回退烘焙底图）', { optional: true });
+        if (!ok) noteAsset('groundLayers', 'incomplete', '部分分层纹理缺失（回退烘焙底图）');
         if (ok) {
           const ani = Math.min(Q.anisotropy, deps.getRenderer()?.capabilities.getMaxAnisotropy() ?? 1);
           setupGroundTextures(texs, ani);
@@ -298,7 +309,7 @@ async function loadMapImage() {
     if (Q.scenery) try {
       const destructUrl = mapStaticUrl('destructibles', undefined, resolvedKey);
       const destructDocPromise = destructUrl
-        ? assetProvider.fetch(destructUrl).then((r) => {
+        ? fetchAsset(destructUrl).then((r) => {
             if (!r.ok) noteAsset('destructibles', `http-${r.status}`, '可破坏物特性禁用', { optional: true });
             return r.ok ? r.json() : null;
           }).catch((e: unknown) => {
@@ -306,34 +317,33 @@ async function loadMapImage() {
             return null;
           })
         : Promise.resolve(null);
-      if (DEBUG) destructDocPromise.then((d) => { debugWindow.__destructStage = d ? 'doc-ok' : 'doc-missing'; });
+      if (DEBUG) destructDocPromise.then((d) => { if (!stale()) debugWindow.__destructStage = d ? 'doc-ok' : 'doc-missing'; });
       const sceneryUrl = mapStaticUrl('scenery', undefined, resolvedKey);
       if (!sceneryUrl) {
         noteAsset('scenery', 'missing-url', '未配置资产面/未命中索引（无场景 GLB）');
       }
-      else {
-      const gltf = await new Promise<ParsedGltf | null>((res) => {
-        new GLTFLoader().load(sceneryUrl,
-          (g) => res(g),
-          (e) => { if (e) progress.update('scenery', e.loaded, e.lengthComputable ? e.total : 0); },
-          () => res(null));
-      });
-      if (stale()) {
-        if (gltf?.scene) deps.disposeObject3D(gltf.scene);
-        return;
-      }
-      if (!gltf || !gltf.scene) noteAsset('scenery', 'failed', 'scenery.glb 加载/解析失败（建筑/场景缺失）');
-      if (gltf && gltf.scene) {
+      else await slots.run(signal, async () => {
+        const gltf = await fetchGltf(sceneryUrl, (loaded, total) => progress.update('scenery', loaded, total));
+        if (stale()) {
+          deps.disposeObject3D(gltf.scene);
+          return;
+        }
+        onProgress?.('scenery-build');
+        let mounted = false
         const asm = await assembleMapScenery(gltf, {
           DATA: DATA_, Q, DEBUG,
           camera: deps.getCamera(), renderer: deps.getRenderer()!, scene, controls: deps.getControls(), terrainMesh: st.terrainMesh,
           groundLayers: st.groundLayers, heightField: st.heightField, heightMeta: st.heightMeta, terrainSpan: terrainSpanOf(),
           stale, disposeObject3D: deps.disposeObject3D, noteAsset, sampleHeight,
           onRefineMaskBuilt: (mask) => { st.terrainRefineMask = mask; invalidateTerrainLod(); maybeRebuildTerrainLod(); },
-          onSceneryMounted: (group, waterTex) => { st.mapScenery = group; if (waterTex) st.waterTexDispose = waterTex; },
+          onSceneryMounted: (group, waterTex) => { mounted = true; st.mapScenery = group; if (waterTex) st.waterTexDispose = waterTex; },
           destructDocPromise,
+        }).catch(error => {
+          if (!mounted) deps.disposeObject3D(gltf.scene, new Set(Object.values(st.groundLayers?.texs ?? {})))
+          throw error
         });
-        if (asm.stale) return;
+        if (asm.stale || stale()) return;
+        heartbeat();
         const w = asm.writes;
         if ('waterTexDispose' in w) st.waterTexDispose = w.waterTexDispose!;
         if ('animLayerMats' in w) st.animLayerMats = w.animLayerMats!;
@@ -350,20 +360,22 @@ async function loadMapImage() {
         st.destructPickList = w.destructPickList!;
         st.meshOwner = w.meshOwner!;
         st.destruct = w.destruct!;
-      }
-      }
+      });
     } catch (e) {
+      if (stale()) return;
       console.warn('场景模型加载失败（忽略）:', e);
       noteAsset('scenery', 'failed', errorMessage(e));
     }
+    if (stale()) return;
     const grassBudget = deps.grassInstanceBudget();
     if (grassBudget > 0) {
-      const grassLoad = loadMapGrass(deps, { grassBudget, resolvedKey, stale, scene, sampleHeight, hasHeightField: () => !!st.heightField,
+      const grassLoad = loadMapGrass(deps, { fetchAsset,
+        loadGltf: url => slots.run(signal, () => fetchGltf(url), gltf => deps.disposeObject3D(gltf.scene)), grassBudget, resolvedKey, stale, scene, sampleHeight, hasHeightField: () => !!st.heightField,
         noteAsset, publish: (layer, prototype) => { st.grassLayer = layer; st.grassProtoScene = prototype; st.animLayerMats.push(...layer.materials); } });
       if (grassLoad) await grassLoad;
     }
     if (stale()) return;
     progress.complete('scenery');
   }
-  return { loadMapImage }
+  return { loadMapImage, cancelLoad, assetCounts: slots.counts }
 }

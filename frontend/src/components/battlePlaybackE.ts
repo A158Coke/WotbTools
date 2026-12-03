@@ -160,7 +160,6 @@ export function bpE(S: BpEParts, props: BpEProps): void {
     (props.playbackV2?.vehicles || []).filter(vehicle => healthDisplayAt(vehicle, S.currentTime.value)?.destroyed === true).map(vehicle => vehicle.accountId)))
 
   const rosterLanes = computed(() => S.showRosterPresentation.value && !S.isPhonePortrait.value && S.rosterLanesOpen.value)
-  const rosterEntryVisible = computed(() => S.showRosterPresentation.value && !S.isPhonePortrait.value)
   const hudClockVisible = computed(() => !S.uiHidden.value && S.uiPrefs.showTopbar === true)
   const inlineStack = computed(() => S.isPhonePortrait.value)
   const detailsFloating = computed(() => !S.isPhonePortrait.value)
@@ -218,6 +217,7 @@ export function bpE(S: BpEParts, props: BpEProps): void {
         tankNameExtraWidth: (st.gunMarks ?? 0) > 0 ? 16 : 0,
         playerName: st.playerName,
         coreSize: S.hpPrefs.showHp && S.hpPrefs.mode === 'ring' && !st.destroyed ? healthRingDiameter(st, S.markerPrefs.classIcons) : undefined,
+        markerHeight: st.markerSize ? st.markerSize.renderBox.height * S.view.scale : undefined,
         hpRing: S.hpPrefs.showHp && S.hpPrefs.mode === 'ring' && !st.destroyed,
         hpRendered: !S.uiHidden.value && S.hpPrefs.showHp && S.hpPrefs.mode === 'bar' && !st.destroyed && hp != null,
         hpDisplayText: hp ? S.hpDisplayNumText(hp) : '',
@@ -244,6 +244,7 @@ export function bpE(S: BpEParts, props: BpEProps): void {
       showTank: !S.uiHidden.value && S.labelPrefs.showTankName,
       showReload: !S.uiHidden.value && S.hpPrefs.mode !== 'ring' && S.labelPrefs.showReload,
       tankDy: l ? l.tankDy : 0,
+      labelTopFromCenter: l?.labelTopFromCenter,
       blockHidden: l ? l.blockHidden : false,
       hpHidden: l ? l.hpHidden : false,
     }
@@ -345,7 +346,6 @@ export function bpE(S: BpEParts, props: BpEProps): void {
     rosterTeams,
     destroyedNow,
     rosterLanes,
-    rosterEntryVisible,
     hudClockVisible,
     inlineStack,
     detailsFloating,

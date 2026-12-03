@@ -16,6 +16,7 @@ import AdminFilterBar from './AdminFilterBar.vue'
 import ShowcaseHero from './ShowcaseHero.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import { isRowControlClick } from './adminListRow'
+import { usePageScrollScope } from '../composables/usePageScrollScope.js'
 import { useAdminUserFilters } from './admin-users/useAdminUserFilters.ts'
 import { useAdminUserPagination } from './admin-users/useAdminUserPagination.ts'
 import { useAdminUserSelection } from './admin-users/useAdminUserSelection.ts'
@@ -24,12 +25,19 @@ import { createAdminUsersGate } from './admin-users/adminUsersGate.ts'
 import { apiErrorLabel } from '../utils/display.js'
 import { createAdminUsersRowPresenter } from './admin-users/adminUsersRow.ts'
 import './admin-list.css'
+import { useTableFill } from '../composables/useDesktopFill.js'
 
 const { t, te, locale } = useI18n()
 const { rowName, rowState, fmtTime } = createAdminUsersRowPresenter(t)
 const { show: showError } = useError()
+const pageScroll = usePageScrollScope('admin-users:list', {
+  protected: true,
+  accept: q => Number.isSafeInteger(q.page) && q.page >= 0 && [25, 50, 100].includes(q.size)
+    && ['keycloak', 'local'].includes(q.segment) && typeof q.query === 'string' && typeof q.idpAlias === 'string',
+})
+const initialQuery = pageScroll.initial
 const list = ref({
-  query: { query: '', segment: 'keycloak', idpAlias: '', page: 0, size: 25 },
+  query: initialQuery ?? { query: '', segment: 'keycloak', idpAlias: '', page: 0, size: 25 },
   users: [], totalItems: 0, totalPages: 0,
 })
 const applied = computed(() => list.value.query)
@@ -82,6 +90,8 @@ const {
   segment, idpAlias, searchQuery, onSearch, onSegmentChange, segmentOptions, filterChips, removeFilterChip,
 } = useAdminUserFilters({ requireOnline: requireAdminUsersOnline, applied, reloadFirstPage, removeDisabled, adminAvailability, t })
 
+if (initialQuery) { searchQuery.value = initialQuery.query; idpAlias.value = initialQuery.idpAlias }
+
 const {
   selectedIds, selectedSet, selectedCount, allPageSelected,
   showBulkConfirm, bulkConfirmText, bulkDeleting, bulkResult,
@@ -115,15 +125,17 @@ const {
 
 async function loadUsers(request = applied.value, resetSelection = false) {
   if (!requireAdminUsersOnline()) return false
+  const scrollRequest = pageScroll.request(request)
   const generation = ++userLoadGeneration
   loading.value = true
   try {
     const { query, ...options } = request
     const res = await api.adminSearchUsers(query, options)
-    if (generation !== userLoadGeneration) return false
+    if (generation !== userLoadGeneration || !scrollRequest.current()) return false
     const lastPage = Math.max((res?.totalPages || 0) - 1, 0)
     if (request.page > lastPage) return await loadUsers({ ...request, page: lastPage }, true)
     list.value = { query: request, users: res?.items ?? [], totalItems: res?.totalItems ?? 0, totalPages: res?.totalPages ?? 0 }
+    scrollRequest.commit()
     if (resetSelection) clearSelection()
     else retainVisible()
     return true
@@ -144,10 +156,12 @@ onBeforeUnmount(() => {
   disposeDetail()
 })
 
+const fillRoot = ref(null)
+const { desktop: fill, mode } = useTableFill(fillRoot, 'admin-users:list')
 </script>
 <template>
-  <div class="admin-page admin-users">
-    <ShowcaseHero compact section="admin" :kicker="$t('admin.kicker')" :title="$t('admin.title')">
+  <div class="admin-page admin-users" ref="fillRoot" :data-scroll-mode="mode" :class="{ 'page-fill': mode === 'pane' }">
+    <ShowcaseHero :height-mode="fill ? 'content' : 'showcase'" compact section="admin" :kicker="$t('admin.kicker')" :title="$t('admin.title')">
       <template #actions>
         <SegmentedControl
           :model-value="segment"
@@ -200,10 +214,10 @@ onBeforeUnmount(() => {
       <AppButton variant="danger" size="sm" data-testid="admin-bulk-delete" :disabled="loading || !adminAvailability.available" @click="startBulkDelete">{{ $t('admin.bulkDelete') }}</AppButton>
     </AdminBulkBar>
 
-    <p v-if="loading" class="admin-list-empty" role="status">{{ $t('admin.loading') }}</p>
+    <div class="admin-list-table-wrap" data-scroll-id="admin-users:list">
+      <p v-if="loading" class="admin-list-empty" role="status">{{ $t('admin.loading') }}</p>
 
-    <div v-if="!loading && users.length" class="admin-list-table-wrap">
-      <table class="admin-list-table admin-table">
+      <table v-if="!loading && users.length" class="admin-list-table admin-table">
         <thead>
           <tr>
             <th class="cell-check">
@@ -230,7 +244,7 @@ onBeforeUnmount(() => {
         <tbody>
           <tr
             v-for="u in users"
-            :key="u.keycloakUserId || u.profileId"
+            :key="u.keycloakUserId || u.profileId" :data-scroll-anchor="u.keycloakUserId || u.profileId"
             class="is-clickable has-check"
             :class="{ 'is-selected': selectedSet.has(u.keycloakUserId), 'is-active': detailRow === u }"
             @click="onRowClick(u, $event)"
@@ -261,8 +275,8 @@ onBeforeUnmount(() => {
           </tr>
         </tbody>
       </table>
+      <p v-else-if="!loading" class="admin-list-empty">{{ $t('admin.empty') }}</p>
     </div>
-    <p v-else-if="!loading" class="admin-list-empty">{{ $t('admin.empty') }}</p>
 
     <div v-if="totalPages > 0" class="admin-list-pagination admin-pagination">
       <span class="admin-page-info">{{ $t('admin.pageInfo', { page: (page + 1).toLocaleString(locale), total: totalPages.toLocaleString(locale), items: totalItems.toLocaleString(locale) }) }}</span>
@@ -367,6 +381,7 @@ onBeforeUnmount(() => {
 
     <AppDialog
       :open="showBulkConfirm"
+      :close-on-scrim="!!bulkResult"
       :title="$t('admin.bulkConfirmDelete')"
       size="sm"
       tone="danger"

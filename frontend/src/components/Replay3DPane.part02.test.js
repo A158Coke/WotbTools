@@ -47,6 +47,12 @@ describe('Replay3DPane', () => {
     store.assetDegraded = true
     await flush()
     expect(wrapper.get('[data-testid="scene3d-asset-degraded"]').text()).toContain('agentReplay.asset_degraded')
+    store.assetIssues = [{ key: 'terrain', status: 'http-404', detail: 'terrain.u16.bin' }]
+    await flush()
+    expect(wrapper.get('[data-testid="scene3d-asset-degraded"] details').text()).toContain('http-404')
+    const loads = playback.api.loadData.mock.calls.length
+    await wrapper.get('[data-testid="scene3d-retry-assets"]').trigger('click')
+    expect(playback.api.loadData).toHaveBeenCalledTimes(loads + 1)
     store.assetDegraded = false
     await flush()
     expect(wrapper.find('[data-testid="scene3d-asset-degraded"]').exists()).toBe(false)
@@ -425,11 +431,18 @@ describe('Replay3DPane', () => {
     expect(wrapper.get('[data-testid="scene3d-loading"]').text()).toContain('agentReplay.parsing')
     expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()
 
+    store.loadStage = 'map-assets'
     store.assetStage = true
     store.assetProgress = 0.3
     await nextTick()
     expect(wrapper.get('[data-testid="scene3d-loading"]').text()).toContain('agentReplay.loading_assets')
     expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('30')
+
+    store.loadStage = 'vehicle-models'
+    store.assetProgress = null
+    await nextTick()
+    expect(wrapper.get('[data-testid="scene3d-loading"]').text()).toContain('agentReplay.preparing_vehicles')
+    expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()
 
     store.err = 'bad replay'
     store.assetStage = false
@@ -446,6 +459,108 @@ describe('Replay3DPane', () => {
     expect(store.err).toBe('')
     expect(wrapper.find('[data-testid="scene3d-error"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  it('首帧尚未提交时继续显示加载状态，提交后结束长等待提示', async () => {
+    vi.useFakeTimers()
+    mockWebGL('webgl2')
+    const wrapper = mountPane({ file: mkFile('first-frame.wotbreplay') })
+    await flush()
+    const { store } = playback.api
+    store.loading = true
+    store.loadStage = 'first-frame'
+    await nextTick()
+    vi.advanceTimersByTime(10_000)
+    await nextTick()
+    expect(wrapper.find('[data-testid="scene3d-still-processing"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="scene3d-loading"]').exists()).toBe(true)
+
+    store.loadStage = 'map-assets'
+    await nextTick()
+    expect(wrapper.find('[data-testid="scene3d-still-processing"]').exists()).toBe(true)
+
+    store.loading = false
+    store.loadStage = 'ready'
+    await nextTick()
+    expect(wrapper.find('[data-testid="scene3d-still-processing"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="scene3d-loading"]').exists()).toBe(false)
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
+
+  it('stage 暴露场景阶段与首帧就绪元数据，ready/degraded 才算首帧就绪', async () => {
+    mockWebGL('webgl2')
+    const wrapper = mountPane({ file: mkFile('first-frame-meta.wotbreplay') })
+    await flush()
+    const { store } = playback.api
+    const stage = () => wrapper.get('[data-testid="replay3d-stage"]')
+
+    store.loading = true
+    store.loadStage = 'first-frame'
+    await nextTick()
+    expect(stage().attributes('data-scene-state')).toBe('first-frame')
+    expect(stage().attributes('data-first-frame-ready')).toBe('false')
+
+    store.loading = false
+    store.loadStage = 'ready'
+    await nextTick()
+    expect(stage().attributes('data-first-frame-ready')).toBe('true')
+
+    store.loadStage = 'degraded'
+    await nextTick()
+    expect(stage().attributes('data-first-frame-ready')).toBe('true')
+
+    store.loadStage = 'error'
+    await nextTick()
+    expect(stage().attributes('data-first-frame-ready')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('inactive 期间不开始长等待计时，重新激活后从零计时', async () => {
+    vi.useFakeTimers()
+    mockWebGL('webgl2')
+    const wrapper = mountPane({ file: mkFile('inactive-then-active.wotbreplay') })
+    await start(wrapper)
+    const { store } = playback.api
+    await wrapper.setProps({ active: false })
+    store.loading = true
+    store.loadStage = 'first-frame'
+    await nextTick()
+    vi.advanceTimersByTime(20_000)
+    await nextTick()
+    expect(wrapper.find('[data-testid="scene3d-still-processing"]').exists()).toBe(false)
+
+    await wrapper.setProps({ active: true })
+    await nextTick()
+    vi.advanceTimersByTime(9_999)
+    await nextTick()
+    expect(wrapper.find('[data-testid="scene3d-still-processing"]').exists()).toBe(false)
+    vi.advanceTimersByTime(1)
+    await nextTick()
+    expect(wrapper.find('[data-testid="scene3d-still-processing"]').exists()).toBe(true)
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
+
+  it('3D pane 停用时清除长等待提示计时器', async () => {
+    vi.useFakeTimers()
+    mockWebGL('webgl2')
+    const wrapper = mountPane({ file: mkFile('inactive-first-frame.wotbreplay') })
+    await flush()
+    playback.api.store.loading = true
+    playback.api.store.loadStage = 'first-frame'
+    await nextTick()
+    vi.advanceTimersByTime(10_000)
+    await nextTick()
+    expect(wrapper.find('[data-testid="scene3d-still-processing"]').exists()).toBe(true)
+
+    await wrapper.setProps({ active: false })
+    await nextTick()
+    vi.advanceTimersByTime(10_000)
+    await nextTick()
+    expect(wrapper.find('[data-testid="scene3d-still-processing"]').exists()).toBe(false)
+    wrapper.unmount()
+    vi.useRealTimers()
   })
 
   it('Recorder 在 Team 2：己方在左、敌方在右，颜色和标题跟随视角', async () => {

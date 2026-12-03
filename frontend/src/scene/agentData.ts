@@ -165,7 +165,7 @@ export interface PenetrationRequest {
   caliber: number
   damage?: number
   explosion_radius?: number
-  calibrated_shells?: number
+  calibrated_shells?: boolean | number
   enhanced_armor?: boolean | number
   normalization_deg?: number | null
   ricochet_deg?: number | null

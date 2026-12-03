@@ -10,6 +10,7 @@ const props = defineProps({
   title: { type: String, required: true },
   size: { type: String, default: 'md', validator: v => ['sm', 'md', 'lg', 'xl', 'viewport'].includes(v) },
   closeOnScrim: { type: Boolean, default: true },
+  portalTo: { type: Object, default: null },
   returnFocusTo: { type: Object, default: null },
   tone: { type: String, default: 'default', validator: v => ['default', 'danger'].includes(v) },
   keepMounted: { type: Boolean, default: false },
@@ -25,7 +26,7 @@ const layer = ref(0)
 let opener = null
 function restoreOpener(panel = content.value?.$el) {
   const activeModal = document.activeElement?.closest('[role="dialog"][aria-modal="true"]')
-  if (opener?.isConnected && typeof opener.focus === 'function' && (!activeModal || activeModal === panel)) opener.focus()
+  if (opener?.isConnected && typeof opener.focus === 'function' && (!activeModal || activeModal === panel)) opener.focus({ preventScroll: true })
   opener = null
 }
 
@@ -66,7 +67,7 @@ onBeforeUnmount(() => syncLayer(false))
 
 <template>
   <DialogRoot :open="open" @update:open="onUpdateOpen">
-    <DialogPortal :disabled="inline" force-mount>
+    <DialogPortal :to="portalTo ?? undefined" :disabled="inline" force-mount>
       <div
         v-if="open || keepMounted"
         v-show="open"

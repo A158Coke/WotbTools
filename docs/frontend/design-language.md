@@ -134,7 +134,7 @@ Component（可选）       --button-primary-bg: var(--color-accent)     仅复�
 
 **配图与文字：** 分区配图等比铺满整个横幅。标题、说明、统计和操作所在区域使用随内容宽度渐隐的深色遮罩（`--color-hero-photo-scrim`）。寒冬使用浅色标题和正文，右侧保留原图色彩。手机沿用各分区的竖屏焦点和季节遮罩。
 
-**分区页头尺寸：** 完整档和紧凑档共用桌面最小高度 `clamp(132px, min(36vw, 54svh), 480px)`。紧凑档将操作放在横幅下方，完整档在横幅内显示说明、统计和操作。低于 700px 的桌面视口按内容调整高度，紧凑档保留 132px；手机紧凑档保留 96px。地图选择页的页头、搜索与地图列表使用同一组工作区边距，进入单张地图后使用全宽工作区。
+**分区页头尺寸：** 默认高度模式（`showcase`）下，完整档和紧凑档共用桌面最小高度 `clamp(132px, min(36vw, 54svh), 480px)`。紧凑档将操作放在横幅下方，完整档在横幅内显示说明、统计和操作。低于 700px 的桌面视口按内容调整高度，紧凑档保留 132px；手机紧凑档保留 96px。桌面固定外壳内的榜单、科技树和管理列表使用 `compact` 搭配 `heightMode="content"`。横幅由标题、kicker 和内边距撑高，长标题可换行，页脚或筛选栏变高时也保留相同的横幅规格。地图选择页的页头、搜索与地图列表使用同一组工作区边距，进入单张地图后使用全宽工作区。
 
 **验收：** 每个分区至少一个页面，四套主题 × 1440×900 / 390×844 截图人工确认：坦克主体可见、未被标题压住、标题可读、无横向滚动；`ShowcaseHero.test.ts` 覆盖 `section` 映射与紧凑档结构。
 
@@ -577,8 +577,8 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 | ID | 强度 | 范围 | 规则 | 例外 | 验证 |
 |---|---|---|---|---|---|
 | DC-ARC-01 | MUST | 页面 | 自上而下是 Showcase Hero（可选）+ 控制条 + 数据区；同一页不并存两套标题区 | 场景型工作台（2D / 3D、装甲查看器）、长文档页 | 人工 |
-| DC-ARC-02 | MUST | 工作区 / 工具页 | 页头用 `ShowcaseHero` 的 `compact` 档：横幅只保留 kicker + h1（按 §2.2 与完整档共享中大屏高度，矮桌面 132px / 手机 96px），操作放横幅下方工具条；kicker + h1 + 说明 + 标签块不得占掉首屏 | 内容型页面用完整档 Showcase Hero | 人工；`ShowcaseHero.test.ts` |
-| DC-ARC-03 | MUST | 筛选 | expanded / medium 行内工具栏；compact 用「筛选」按钮 + sheet，已生效条件显示为 chip | 机动选车在原 Dialog 内切换筛选子面板，保持同一模态与列表草稿；装甲选车与百科保持独立 Sheet | `pnpm run test:browser-interaction`（`overlay-catalog-` / `overlay-hof-`）；`pnpm run test:browser-mobility-picker` |
+| DC-ARC-02 | MUST | 工作区 / 工具页 | 页头用 `ShowcaseHero` 的 `compact` 档：横幅只保留 kicker + h1（按 §2.2，桌面固定列表按内容计高，其余页面用展示高度，矮桌面 132px / 手机 96px），操作放横幅下方工具条；kicker + h1 + 说明 + 标签块不得占掉首屏 | 内容型页面用完整档 Showcase Hero | 人工；`ShowcaseHero.test.ts` |
+| DC-ARC-03 | MUST | 筛选 | expanded / medium 行内工具栏；compact 用「筛选」按钮 + sheet，已生效条件显示为 chip | 名人堂三榜在 medium 固定外壳使用筛选按钮与 sheet，保留桌面表格、领奖台和常驻分页；机动选车在原 Dialog 内切换筛选子面板，保持同一模态与列表草稿；装甲选车与百科保持独立 Sheet | `pnpm run test:browser-interaction`（`overlay-catalog-` / `overlay-hof-`）；`pnpm run test:browser-mobility-picker` |
 | DC-ARC-04 | MUST | 主导航 | 成员、分组与栏目归属只由 `app/navigation.js` 定义；侧边栏与手机抽屉渲染同一份分组，「更多」页不复制导航列表 | 无 | `src/app/navigation.test.js` |
 | DC-ARC-07 | MUST | 主导航 | `PRIMARY_NAV` 的每个入口在大屏（侧边栏）与小屏（菜单 → 左侧抽屉）都能经真实点击到达；没有底部常驻导航 | 无 | `pnpm run test:browser-interaction shell-overlay`；主站 Logo 回首页由 `test:browser-creators`（`production-`，小屏）与 `test:browser-broadcasts`（`-desktop`，大屏）验证 |
 | DC-ARC-08 | MUST | 小屏外壳 | 满足下方「小屏布局契约」L1–L6 | 无 | `pnpm run test:browser-interaction mobile-pages`（L4 / L6）、`shell-overlay`（L1 / L3）、`src/app/navigation.test.js`（L5 例外清单） |

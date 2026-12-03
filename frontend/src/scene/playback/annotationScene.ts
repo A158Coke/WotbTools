@@ -24,7 +24,7 @@ export interface AnnotationInteractionConfig {
 }
 
 export interface AnnotationControls {
-  touches?: { ONE: string | null } | null
+  touches?: { ONE?: string | number | null } | null
   target: { x: number; y: number; z: number }
 }
 
@@ -46,8 +46,8 @@ export interface AnnotationSceneDeps {
     terrainSpanOf(): number
   }
   annotationSurfaceHeightAt(x: number, z: number): number | null
-  onAnnotationCommit?: ((payload: unknown) => void) | null
-  onAnnotationErase?: ((payload: unknown) => void) | null
+  onAnnotationCommit?: AnnotationGestureDeps['onAnnotationCommit']
+  onAnnotationErase?: AnnotationGestureDeps['onAnnotationErase']
 }
 
 export interface AnnotationSceneHandle {
@@ -59,7 +59,7 @@ export interface AnnotationSceneHandle {
   rebuildAnnotationProjection(): void
   reprojectAnnotationHeights(): void
   clearSessionProjection(): void
-  dispose(): void
+  dispose(keepAnnotations?: boolean): void
   restoreTouches(): void
   setRaycasterFromClient(clientX: number, clientY: number, rect: DOMRect, rc?: THREE.Raycaster): void
   raycastAnnotationGround(clientX: number, clientY: number, rect: DOMRect): { point: THREE.Vector3; distance: number } | null
@@ -131,8 +131,8 @@ export function createAnnotationScene(deps: AnnotationSceneDeps): AnnotationScen
     layer,
     picker,
     stats: annotationStats,
-    onAnnotationCommit: deps.onAnnotationCommit as AnnotationGestureDeps['onAnnotationCommit'],
-    onAnnotationErase: deps.onAnnotationErase as AnnotationGestureDeps['onAnnotationErase'],
+    onAnnotationCommit: deps.onAnnotationCommit,
+    onAnnotationErase: deps.onAnnotationErase,
   })
 
   function annotationToolActive() {
@@ -172,7 +172,7 @@ export function createAnnotationScene(deps: AnnotationSceneDeps): AnnotationScen
     rebuildAnnotationProjection: () => layer.rebuildAnnotationProjection(),
     reprojectAnnotationHeights: () => layer.reprojectAnnotationHeights(),
     clearSessionProjection: () => layer.clearSessionProjection(),
-    dispose: () => layer.dispose(),
+    dispose: keepAnnotations => layer.dispose(keepAnnotations),
     restoreTouches: () => gesture.restoreTouches(),
     setRaycasterFromClient: (clientX, clientY, rect, rc) => picker.setRaycasterFromClient(clientX, clientY, rect, rc),
     raycastAnnotationGround: (clientX, clientY, rect) => picker.raycastAnnotationGround(clientX, clientY, rect),

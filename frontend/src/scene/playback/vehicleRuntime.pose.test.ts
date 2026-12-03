@@ -39,10 +39,12 @@ const provider = vi.hoisted(() => ({
   bytes: vi.fn(),
   json: vi.fn(),
   configured: () => true,
+  url: (path: string) => 'https://assets.test/v/dataset' + path,
 }))
 vi.mock('../assetProvider.js', () => ({ assetProvider: provider }))
 vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
   GLTFLoader: class {
+    register() { return this }
     parse(_bytes: ArrayBuffer, _path: string, onLoad: (g: { scene: THREE.Object3D }) => void, onError: (e: unknown) => void) {
       if (gltfMock.mode === 'error') { onError(new Error('stub parse failure')); return }
       if (_bytes && new Uint8Array(_bytes)[0] === 1) {
@@ -152,7 +154,7 @@ describe('playback track damage and observed module states', () => {
     runtime.buildVehicles()
     await runtime.applyGlbToggle(true)
     const [vehicle] = runtime.getVehicles()
-    expect(provider.bytes).toHaveBeenCalledWith('/glb/10001/track_damage.glb')
+    expect(provider.bytes).toHaveBeenCalledWith('/glb/10001/track_damage.glb', { signal: expect.any(AbortSignal) })
     const expectAt = (t: number, broken: boolean) => {
       time = t
       runtime.applyPose(vehicle)

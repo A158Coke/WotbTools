@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, X } from 'lucide-vue-next'
 
@@ -10,12 +10,15 @@ const props = defineProps<{
   inputId: string
   label: string
   emptyLabel?: string
+  requiredMessage?: string
   disabled?: boolean
   inline?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const { t, locale } = useI18n()
 const input = ref<HTMLInputElement | null>(null)
+// Native form validation follows the committed option, even while the user types a search.
+watchEffect(() => input.value?.setCustomValidity(!props.modelValue && props.requiredMessage ? props.requiredMessage : ''))
 const list = ref<HTMLUListElement | null>(null)
 const open = ref(false)
 const query = ref('')
@@ -93,7 +96,8 @@ watch(() => props.disabled, disabled => { if (disabled) closeList() })
     <div class="select-field">
       <input
         :id="inputId" ref="input" type="text" role="combobox" autocomplete="off" spellcheck="false"
-        aria-autocomplete="list" :aria-label="label" :aria-expanded="open" :aria-controls="open ? listId : undefined"
+        aria-autocomplete="list" :aria-label="label" :aria-required="requiredMessage ? true : undefined"
+        :aria-expanded="open" :aria-controls="open ? listId : undefined"
         :aria-activedescendant="open && activeIndex >= 0 ? optionId(activeIndex) : undefined"
         :data-testid="inputId" :data-value="modelValue" :disabled="disabled" :value="open ? query : selectedLabel"
         :placeholder="open ? t('searchableSelect.search') : label" @focus="input?.select()" @click="openList"

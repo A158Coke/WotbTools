@@ -13,7 +13,7 @@ interface BounceDebugEntry { bounce: number; result: string; reflect: number[]; 
   hits: Array<{ partName: string; section: string; thickness: number; point: number[]; normal: number[] }> }
 type ResultDeps = Pick<JudgmentDeps, 'tc' | 'armorDebug' | 'getCurrentConfig' | 'getTankData' | 'getCurrentConfigIdx' | 'getSelectedShell' | 'equipmentCoeffs' | 'getCamera' | 'getControls' | 'getWorldOverviewMode' | 'getPenetrationMode'> & {
   isStale: () => boolean; hitsForCheck: JudgmentHit[]; point: THREE.Vector3; isHE: boolean; pen: number; dmg: number; first: JudgmentHit
-  heRadius: number; eqCal: number; eqEnh: number; dist: number; trayFactor: number | null; launchPoint: THREE.Vector3; viewDir: THREE.Vector3; incomingDirection: THREE.Vector3
+  heRadius: number; eqCal: boolean; eqEnh: boolean; dist: number; trayFactor: number | null; launchPoint: THREE.Vector3; viewDir: THREE.Vector3; incomingDirection: THREE.Vector3
   intersectArmorDoubleSidedSpaced: (objects: THREE.Object3D[], caster: THREE.Raycaster) => THREE.Intersection[]
   collectJudgmentHits: (hits: THREE.Intersection[], dir: THREE.Vector3, minDistance?: number) => { hits: JudgmentHit[]; firstContact: JudgmentHit | null }
   objects: THREE.Object3D[]; shellType: ReturnType<typeof shellTypeOf>; shellNormDeg: number | null | undefined; shellRicoDeg: number | null

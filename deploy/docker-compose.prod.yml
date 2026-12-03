@@ -18,6 +18,8 @@ services:
       AI_REVIEW_WORKER_MAX_CONCURRENT: ${AI_REVIEW_WORKER_MAX_CONCURRENT:-2}
       AI_REVIEW_WORKER_QUEUE_CAPACITY: ${AI_REVIEW_WORKER_QUEUE_CAPACITY:-2}
       AI_REVIEW_WORKER_OVERALL_DEADLINE_SEC: ${AI_REVIEW_WORKER_OVERALL_DEADLINE_SEC:-1100}
+    volumes:
+      - ${WOTB_DIR:-/opt/wotb}/deployment-facts/ai-service:/run/wotb/deployment-facts:ro
     ports:
       - "10.20.0.2:8089:8080"
     restart: unless-stopped
@@ -71,8 +73,17 @@ services:
       - --storage.tsdb.retention.time=168h
       - --storage.tsdb.retention.size=2GB
     volumes:
+      # File binds survive replacement of the host deploy tree until this service is recreated.
       - ./deploy/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observability/prometheus/production-anomalies.yml:/etc/prometheus/production-anomalies.yml:ro
+      - ./deploy/observability/prometheus/check-detector.sh:/etc/prometheus/check-detector.sh:ro
       - prometheus_data:/prometheus
+    healthcheck:
+      test: [CMD, sh, /etc/prometheus/check-detector.sh]
+      start_period: 90s
+      interval: 1m
+      timeout: 10s
+      retries: 2
     depends_on:
       - node-exporter
     restart: unless-stopped

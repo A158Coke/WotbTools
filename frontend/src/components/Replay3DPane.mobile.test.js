@@ -388,6 +388,47 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
         wrapper.unmount()
       })
     })
+
+    it('手机横屏：只有全屏且远近滑块显示时根节点才带 scene-dist-edge（给滑块让列），切回跟随或退出全屏即恢复', async () => {
+      await withRequestFullscreen(true, async () => {
+        mockWebGL('webgl2')
+        layout.compact = true
+        layout.portrait = false
+        // 让列宽取滑块实测宽度而不是写死值：不同语言标签会改变滑块宽度。
+        const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+          const width = this?.classList?.contains('scene-dist') ? 52 : 0
+          return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }
+        })
+        const wrapper = mountPane()
+        const store = playback.api.store
+        store.hasData = true
+        store.cam = 'free'
+        store.roster = {
+          team1: [{ eid: 1, team: 1, nick: 'A', tank: 'T', hp: 1, maxHp: 2, dead: false, followed: false }],
+          team2: [], unknown: [],
+        }
+        await flush()
+        const root = wrapper.get('[data-testid="replay3d-root"]')
+        expect(root.attributes('style')).toContain('--pb-scene-dist-width: 52px')
+        // 非全屏：滑块显示也不改变名册/HUD 边距
+        expect(root.classes()).not.toContain('scene-dist-edge')
+        await wrapper.get('[data-test="pb-fullscreen"]').trigger('click')
+        await flush()
+        expect(document.fullscreenElement).not.toBeNull()
+        expect(root.classes()).toContain('scene-dist-edge')
+        store.cam = 'top'
+        await flush()
+        expect(root.classes()).toContain('scene-dist-edge')
+        // 滑块不显示的镜头：名册恢复默认边距
+        store.cam = 'follow'
+        await flush()
+        expect(root.classes()).not.toContain('scene-dist-edge')
+        expect(root.attributes('style')).not.toContain('--pb-scene-dist-width')
+        wrapper.unmount()
+        rect.mockRestore()
+        layout.compact = false
+      })
+    })
   })
 
   describe('名册：无嵌套滚动 + 行点击语义', () => {
@@ -716,6 +757,26 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit1', key: '1', bubbles: true }))
     await nextTick()
     expect(playback.api.setFollow).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('dismisses a degraded asset notice without clearing the scene state and re-arms on the next load', async () => {
+    mockWebGL('webgl2')
+    const wrapper = mountPane()
+    const { store } = playback.api
+    store.hasData = true
+    store.assetDegraded = true
+    await nextTick()
+    await wrapper.get('[data-testid="scene3d-asset-degraded-dismiss"]').trigger('click')
+    expect(wrapper.find('[data-testid="scene3d-asset-degraded"]').exists()).toBe(false)
+    expect(store.assetDegraded).toBe(true)
+    store.loading = true
+    store.hasData = false
+    await nextTick()
+    store.loading = false
+    store.hasData = true
+    await nextTick()
+    expect(wrapper.find('[data-testid="scene3d-asset-degraded"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

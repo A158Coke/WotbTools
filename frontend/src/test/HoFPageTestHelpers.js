@@ -1,7 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
 
 export function createHoFPageTestHelpers({ HoFPage, DIALOG_INLINE_KEY, vi }) {
-  function mountPage() {
+  function mountPage({ width = 1440, height = 900 } = {}) {
+    window.happyDOM.setViewport({ width, height })
     return mount(HoFPage, {
       global: { mocks: { $t: key => key }, provide: { [DIALOG_INLINE_KEY]: true } }
     })

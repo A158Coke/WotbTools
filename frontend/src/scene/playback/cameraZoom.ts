@@ -10,6 +10,7 @@ export function createCameraZoom(deps: CameraRuntimeDeps, hooks: {
     if (!step) return;
     const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return;
     hooks.markManual();
     const cp = Math.cos(flyLook.pitch);
     const dx = -Math.sin(flyLook.yaw) * cp;

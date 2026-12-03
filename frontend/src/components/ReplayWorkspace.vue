@@ -39,6 +39,7 @@ import Replay3DSettingsEntry from './Replay3DSettingsEntry.vue'
 import Banner from './Banner.vue'
 import ShowcaseHero from './ShowcaseHero.vue'
 import BattlePicker from './BattlePicker.vue'
+import Replay3DLoadingState from './Replay3DLoadingState.vue'
 import { battlePickerOptions, buildSeriesOverview, replayCollectionRows } from '../utils/replaySeries.js'
 
 defineOptions({ name: 'ReplayWorkspace' })
@@ -67,7 +68,7 @@ const {
 } = workspace.replay
 
 const playbackModule = defineLazyModule(() => import('./BattlePlaybackPanel.vue'))
-const threeModule = defineLazyModule(() => import('./Replay3DPane.vue'))
+const threeModule = defineLazyModule(() => import('./Replay3DPane.vue'), () => Replay3DLoadingState)
 const shotsModule = defineLazyModule(() => import('./ReplayShotsPane.vue'))
 const aiModule = defineLazyModule(() => import('./AiReviewWorkspacePane.vue'))
 const eventsModule = defineLazyModule(() => import('./ReplayEventStreamPane.vue'))
@@ -360,7 +361,7 @@ watch(() => props.initialCapability, (val) => {
               :auto-fullscreen-token="autoFullscreenToken"
             />
           </template>
-          <template #viewer-3d="{ showEventMarkers }">
+          <template #viewer-3d="{ showEventMarkers, settingsHost }">
             <template v-if="!threeAvailability.available">
               <Banner v-if="!threeAvailability.pending" tone="info" data-testid="ws-3d-connectivity">
                 <p>{{ $t(threeAvailability.messageKey) }}</p>
@@ -382,6 +383,7 @@ watch(() => props.initialCapability, (val) => {
             <Replay3DPane
               v-if="canUseDemoCapabilities && threeMounted && !threeLoadError"
               :settings-request="settingsRequest"
+              :settings-host="settingsHost"
               :playback-session="workspace.playbackSession"
               :file="targetFile"
               :active="pageActive && viewerActive && viewerMode === '3d' && threeAvailability.available"
@@ -394,6 +396,7 @@ watch(() => props.initialCapability, (val) => {
               :replay-files="files" :selection-revision="selectionRevision" :shadow-request="replayShadowRequest"
               :resume-request="replayResumeRequest"
               @resume-consumed="replayResumeRequest = null"
+              @switch-to-2d="setViewerMode('2d')"
               @settings-open="on3dSettingsOpen"
             />
           </template>

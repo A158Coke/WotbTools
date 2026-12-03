@@ -16,6 +16,8 @@ export const HP_HUD_H_PX = 20
 export const HP_HUD_GAP_PX = 4
 export const RECORDER_BADGE_PX = 7
 export const RECORDER_GAP_PX = 5
+// VehicleMarker rotates the fixed-size badge 45° about its centre.
+const RECORDER_DIAGONAL_PX = RECORDER_BADGE_PX * Math.SQRT2
 export const SELECTED_MARK_W_PX = 10
 export const SELECTED_MARK_H_PX = 9
 export const SELECTED_NAME_GAP_PX = 3
@@ -79,13 +81,14 @@ export function computeLabelLayout(items, opts = {}) {
     const itemCoreSize = Number.isFinite(it.coreSize) && it.coreSize > 0 ? it.coreSize : coreSize
     const coreHalf = itemCoreSize / 2
     const markerTop = it.y - coreHalf
-    const markerBottom = it.y + coreHalf
     const coreBox = { x: it.x - coreHalf, y: markerTop, w: itemCoreSize, h: itemCoreSize }
     const destroyedBox = it.destroyed === true
       ? { x: it.x - DESTROYED_X_PX / 2, y: it.y - DESTROYED_X_PX / 2, w: DESTROYED_X_PX, h: DESTROYED_X_PX }
       : null
     const recorderBox = it.recorder === true
-      ? { x: it.x - RECORDER_BADGE_PX / 2, y: markerBottom + RECORDER_GAP_PX, w: RECORDER_BADGE_PX, h: RECORDER_BADGE_PX }
+      ? { x: it.x - RECORDER_DIAGONAL_PX / 2,
+        y: it.y + (it.markerHeight ?? itemCoreSize) / 2 + RECORDER_GAP_PX - RECORDER_DIAGONAL_PX / 2,
+        w: RECORDER_DIAGONAL_PX, h: RECORDER_DIAGONAL_PX }
       : null
 
     const hpRendered = it.hpRendered === true
@@ -131,12 +134,24 @@ export function computeLabelLayout(items, opts = {}) {
   const placed = []
 
   for (const entry of ordered) {
-    let bestDy = 0
+    const boxes = [entry.tankBox, entry.playerBox, entry.hpBox].filter(Boolean)
+    const top = Math.min(...boxes.map(box => box.y))
+    const bottom = Math.max(...boxes.map(box => box.y + box.h))
+    let anchorBottom = entry.coreBox.y + entry.coreBox.h
+    if (entry.recorderBox) anchorBottom = Math.max(anchorBottom, entry.recorderBox.y + entry.recorderBox.h)
+    const stackTop = entry.recorderBox && entry.selectedBox ? Math.min(top, entry.selectedBox.y) : top
+    const below = anchorBottom + LABEL_GAP_PX - stackTop
+    // Keep the unit at its true projected position. Put its label below it when
+    // the upper map edge would cut the name and there is room on the other side.
+    const baseDy = entry.y >= 0 && top < 0 && bottom + below <= vh ? below : 0
+    let bestDy = baseDy
     let bestScore = Number.POSITIVE_INFINITY
 
-    for (const laneDy of LABEL_LANES_PX) {
-      const candidateBoxes = [moved(entry.tankBox, laneDy), moved(entry.playerBox, laneDy), moved(entry.hpBox, laneDy)]
-        .filter(Boolean)
+    for (const offset of LABEL_LANES_PX) {
+      if (entry.recorderBox && baseDy > 0 && offset < 0) continue
+      const laneDy = baseDy + offset
+      if (entry.y >= 0 && entry.y <= vh && (top + laneDy < 0 || bottom + laneDy > vh)) continue
+      const candidateBoxes = boxes.map(box => moved(box, laneDy))
       let score = 0
       for (const candidate of candidateBoxes) {
         for (const other of placed) {
@@ -153,6 +168,9 @@ export function computeLabelLayout(items, opts = {}) {
     }
 
     entry.tankDy = bestDy
+    // Anchor a flipped recorder label by its leading edge. Its rendered height
+    // can change with names, HP and equipment while the badge stays fixed.
+    if (entry.recorderBox && baseDy > 0) entry.labelTopFromCenter = top + bestDy - entry.y
     entry.tankBox = moved(entry.tankBox, bestDy)
     entry.playerBox = moved(entry.playerBox, bestDy)
     entry.hpBox = moved(entry.hpBox, bestDy)

@@ -17,6 +17,10 @@ async function fill(wrapper: ReturnType<typeof mount>) {
   await wrapper.get('[data-testid=creator-name]').setValue('Author'); await wrapper.get('[data-testid=creator-uid]').setValue('456')
   await wrapper.get('[data-testid=creator-category-1]').setValue(true)
 }
+async function chooseLevel(wrapper: ReturnType<typeof mount>, id: number) {
+  await wrapper.get('[data-testid=creator-level] [role=combobox]').trigger('click')
+  await wrapper.get(`[role=option][data-value="${id}"]`).trigger('click')
+}
 async function pick(wrapper: ReturnType<typeof mount>, name = 'avatar.png') {
   const file = new File(['image-bytes'], name, { type: 'image/png' }), input = wrapper.get('[data-testid=tournament-image-input]')
   Object.defineProperty(input.element, 'files', { value: [file], configurable: true }); await input.trigger('change'); await flushPromises(); return file
@@ -72,19 +76,40 @@ describe('creator directory form and local avatar state', () => {
   it('clears an assessment when disabled and requires a level when enabled', async () => {
     const { wrapper, save } = form(); await fill(wrapper); await wrapper.get('[data-testid=creator-assessed]').setValue(true)
     await wrapper.get('form').trigger('submit'); expect(save).not.toHaveBeenCalled()
-    await wrapper.get('[data-testid=creator-level]').setValue('1'); await wrapper.get('[data-testid=creator-assessed]').setValue(false)
+    await chooseLevel(wrapper, 1); await wrapper.get('[data-testid=creator-assessed]').setValue(false)
     await wrapper.get('form').trigger('submit'); await flushPromises(); expect(save).toHaveBeenCalledWith(expect.objectContaining({ levelId: null }), null)
   })
   it('prunes deleted dictionary selections without losing the draft and allows replacements', async () => {
-    const { wrapper, save } = form(); await fill(wrapper); await wrapper.get('[data-testid=creator-assessed]').setValue(true); await wrapper.get('[data-testid=creator-level]').setValue('1')
+    const { wrapper, save } = form(); await fill(wrapper); await wrapper.get('[data-testid=creator-assessed]').setValue(true); await chooseLevel(wrapper, 1)
     await wrapper.setProps({ categories: [{ id: 2, name: 'two', type: 'UP' as const }], levels: [{ id: 2, name: 'new' }] })
-    await wrapper.get('[data-testid=creator-category-2]').setValue(true); await wrapper.get('[data-testid=creator-level]').setValue('2')
+    await wrapper.get('[data-testid=creator-category-2]').setValue(true); await chooseLevel(wrapper, 2)
     await wrapper.get('form').trigger('submit'); await flushPromises(); expect(save).toHaveBeenCalledWith(expect.objectContaining({ name: 'Author', categoryIds: [2], levelId: 2 }), null)
   })
   it('keeps existing edit selections while initial metadata is still loading', async () => {
     const { wrapper, save } = form(existing, false, vi.fn(async () => true), false)
     await wrapper.setProps({ categories: [], levels: [] }); await wrapper.setProps({ categories: [{ id: 1, name: 'one', type: 'UP' as const }], levels: [{ id: 1, name: 'expert' }] })
     await wrapper.get('form').trigger('submit'); await flushPromises(); expect(save).toHaveBeenCalledWith(expect.objectContaining({ categoryIds: [1], levelId: 1, imageAction: 'KEEP' }), null)
+  })
+  it('keeps hidden category selections and validates the committed level independently of search text', async () => {
+    const { wrapper, save } = form()
+    const categories = Array.from({ length: 11 }, (_, index) => ({ id: index + 1, name: `Category ${index + 1}`, type: 'UP' as const }))
+    const levels = categories.map(({ id }) => ({ id, name: `Level ${id}` }))
+    await wrapper.setProps({ categories, levels })
+    await fill(wrapper)
+    const search = wrapper.get('fieldset input[type=search]')
+    await search.setValue('not in dictionary')
+    expect(wrapper.get('fieldset [role=status]').text()).toBeTruthy()
+    await search.setValue('CATEGORY 11')
+    await wrapper.get('[data-testid=creator-category-11]').setValue(true)
+    await wrapper.get('[data-testid=creator-assessed]').setValue(true)
+    const picker = wrapper.get<HTMLInputElement>('[data-testid=creator-level] [role=combobox]')
+    await picker.setValue('Level 11')
+    expect(picker.element.checkValidity()).toBe(false)
+    await picker.trigger('keydown', { key: 'Enter' })
+    expect(picker.element.checkValidity()).toBe(true)
+    expect(save).not.toHaveBeenCalled()
+    await wrapper.get('form').trigger('submit')
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ categoryIds: [1, 11], levelId: 11 }), null)
   })
   it('uses only a local preview until Save and sends the file in the same save attempt', async () => {
     const { wrapper, save } = form(); await fill(wrapper); const file = await pick(wrapper)

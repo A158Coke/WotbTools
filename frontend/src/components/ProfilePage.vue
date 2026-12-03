@@ -166,7 +166,7 @@ function formatTime(value) {
 </script>
 
 <template>
-  <div class="profile-page" data-tour="settings-account">
+  <div class="profile-page" data-tour="settings-account" :aria-busy="phase === 'init' || loading">
     <div v-if="phase === 'init'" class="profile-empty">{{ $t('profile.loading') }}</div>
 
     <div v-else-if="phase === 'auth-error' || phase === 'profile-error'" class="profile-card profile-message">

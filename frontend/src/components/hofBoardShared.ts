@@ -1,6 +1,9 @@
 import { computed, nextTick, watch, type Ref } from 'vue'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+import { useBreakpoint } from '../composables/useBreakpoint.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
+import { getScrollRoot } from '../shared/scrollRoot.js'
 import { useAuth } from '../composables/useAuth.js'
 import { replayValueLabel } from '../utils/display.js'
 import { HUNDRED_VEHICLES } from '../utils/hundredVehicles.js'
@@ -12,6 +15,13 @@ export type HofQuery = ReturnType<typeof parseHofQuery>
 export type TierXVehicle = (typeof HUNDRED_VEHICLES)[number]
 export interface FilterChip { key: string, label: string }
 export interface PickerOption { id: number, label: string, hint: string }
+
+export function useHofBoardLayout() {
+  const fill = useDesktopFill()
+  const { isCompact, isExpanded } = useBreakpoint()
+  const useFilterSheet = computed(() => isCompact.value || (fill.value && !isExpanded.value))
+  return { fill, isCompact, useFilterSheet }
+}
 
 export function useHofAccess() {
   const { isAuthenticated, login } = useAuth()
@@ -116,11 +126,18 @@ export function errorCode(error: unknown): string | undefined {
 
 export function scrollBoardIntoView(paneRef: Readonly<Ref<HTMLElement | null>>) {
   nextTick(() => {
-    const board = paneRef.value?.querySelector?.('[data-hof-board]')
-    if (!board || typeof board.getBoundingClientRect !== 'function') return
-    board.scrollTop = 0
-    const offset = parseFloat(window.getComputedStyle?.(board).scrollMarginTop) || 0
-    if (board.getBoundingClientRect().top < offset) board.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    const pane = paneRef.value
+    const body = pane?.querySelector<HTMLElement>('[data-scroll-id]')
+    if (!pane || !body) return
+    const main = getScrollRoot()
+    if (main?.contains(pane) && pane.closest('[data-scroll-mode="pane"]')) {
+      body.scrollTo({ top: 0, left: 0 })
+      return
+    }
+    const board = body.querySelector<HTMLElement>('[data-hof-board]') ?? body
+    const inset = parseFloat(getComputedStyle(board).scrollMarginTop) || 0
+    const delta = board.getBoundingClientRect().top - (main?.getBoundingClientRect().top ?? 0) - inset
+    if (delta < 0) (main ?? window).scrollBy({ top: delta, behavior: 'instant' })
   })
 }
 

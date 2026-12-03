@@ -57,7 +57,7 @@ export interface CameraRuntimeDeps {
   debug: boolean
   getCamera(): PerspectiveCamera
   getRenderer(): WebGLRenderer | null
-  getControls(): CameraRuntimeControls
+  getControls(): CameraRuntimeControls | null
   getRaycaster(): Raycaster
   getScene(): Scene
   invalidate(): void
@@ -71,9 +71,9 @@ export interface CameraRuntimeDeps {
   vehicles: VehicleRuntimeHandle
   mapWorld: {
     heightField(): Float32Array | null
-    heightMeta(): Record<string, unknown> | null
+    heightMeta(): import('./mapWorld.js').HeightMetaSurface | null
     terrainMesh(): THREE.Mesh | null
-    sampleRenderedTerrainHeight(x: number, z: number): number
+    sampleRenderedTerrainHeight(x: number, z: number): number | null
     sampleHeight(x: number, z: number): number
     mapScenery(): THREE.Object3D | null
     mapPlane(): THREE.Object3D | null
@@ -101,7 +101,7 @@ export interface CameraRuntimeDeps {
 
 export interface CameraRuntimeHandle {
   cam(): string
-  followEid(): number
+  followEid(): number | null
   topViewOnLoad(): boolean
   flyMode(): boolean
   flyYaw(): number
@@ -109,7 +109,7 @@ export interface CameraRuntimeHandle {
   cameraBlend(): { position: THREE.Vector3; quaternion: THREE.Quaternion; fov: number; elapsed: number } | null
   fovRestore(): { fov: number; elapsed: number } | null
   setCam(mode: string): void
-  setFollow(eid: number): void
+  setFollow(eid: number | null): void
   resetFollow(): void
   followMinDistance(): number
   refreshFollowMinDistance(eid: number): void
@@ -138,6 +138,8 @@ export interface CameraRuntimeHandle {
   onScenePointerUp(e: PointerEvent): void
   attachListeners(): void
   detachListeners(): void
+  releaseCore(): void
+  captureView(): () => void
   resetSessionState(): void
   discardTouchGesture(): void
   setMobileTouch(on: boolean): void
