@@ -62,7 +62,7 @@ export interface ShotResultCardLabels {
   shotLoss: string
   shotNominal: string
   shotBlocked: string
-  fragMismatch: string
+  fragMismatch?: string
 }
 
 export interface ShotResultCardInput {

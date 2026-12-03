@@ -51,6 +51,12 @@ jobs:
           context: .
           file: docker/Dockerfile.ai-service
           push: false
+          load: true
+          tags: ai-service:ci
           build-args: BUILD_COMMIT=${{ inputs.head_sha }}
           # 只读 main 的镜像缓存：PR 不写共享 scope，依赖层命中时不用再访问 Maven Central
           cache-from: type=gha,scope=ai-service
+      - name: Verify deployment facts from a running AI Service
+        env:
+          REVISION: ${{ inputs.head_sha }}
+        run: bash deploy/test-running-deployment.sh ai-service:ci "$REVISION"

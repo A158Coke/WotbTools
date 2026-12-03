@@ -123,7 +123,7 @@ export function makeGroundedRing(groundY: (x: number, z: number) => number, gx: 
 export function createBaseMarkers({ getScene, getCamera, getData, getMapBases, store, groundY }: {
   getScene: () => Scene
   getCamera: () => PerspectiveCamera
-  getData: () => BasesData
+  getData: () => BasesData | null
   getMapBases: () => MapBasesEntry | null
   store: BasesStore
   groundY: (x: number, z: number) => number
@@ -147,9 +147,11 @@ let lastBaseViewsKey = '';
 
 const ASSAULT_RADIUS_FALLBACK = 20;
 function assaultHasObjective(): boolean {
-  if (getData().assault_objective_present === true) return true;
-  if (getData().assault_objective_present === undefined) {
-    return !!(getData().assault_bases?.length);
+  const data = getData();
+  if (!data) return false;
+  if (data.assault_objective_present === true) return true;
+  if (data.assault_objective_present === undefined) {
+    return !!(data.assault_bases?.length);
   }
   return false;
 }
@@ -193,7 +195,7 @@ function addBaseMarker(baseId: string, kind: 'supremacy' | 'assault', gx: number
 
 function buildBases() {
   clearBases();
-  const tracks = getData().supremacy_bases || [];
+  const tracks = getData()?.supremacy_bases || [];
   if (tracks.length) {
     const seen = new Set(tracks.map((tr) => SUPREMACY_BASE_IDS[tr.base_id]).filter(Boolean));
     const pts = getMapBases()?.supremacy ?? [];
@@ -237,14 +239,16 @@ function baseViewsAt(t: number): BaseView[] {
   if (staticKind) {
     return baseObjects.map((b) => ({ baseId: b.baseId, kind: b.kind, owner: 'neutral', capturing: null, progress: null }));
   }
-  const ft = getData().meta.friendly_team;
+  const data = getData();
+  if (!data) return [];
+  const ft = data.meta.friendly_team;
   const views: BaseView[] = [];
   if (supremacyBaseIds.length) {
-    for (const state of foldSupremacyTransitions(getData().supremacy_bases, t)) {
+    for (const state of foldSupremacyTransitions(data.supremacy_bases, t)) {
       if (supremacyBaseIds.includes(state.baseId)) views.push(baseView(state, ft));
     }
   }
-  if (assaultHasObjective()) views.push(baseView(foldAssaultProgress(getData().assault_bases, t), ft));
+  if (assaultHasObjective()) views.push(baseView(foldAssaultProgress(data.assault_bases, t), ft));
   return views;
 }
 

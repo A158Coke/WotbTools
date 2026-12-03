@@ -10,6 +10,8 @@
 
 .hof-admin-filters input,
 .hof-admin-filters select,
+.hof-delete-modal select,
+.hof-delete-modal textarea,
 .admin-confirm-input {
   box-sizing: border-box;
   min-width: 0;
@@ -76,7 +78,8 @@
 .hof-icon { vertical-align: middle; }
 .val-ok { color: var(--color-success); }
 
-.hof-check { width: var(--hit-min); text-align: center; }
+.hof-admin-table .hof-check { width: var(--hit-min); padding: 0; text-align: center; }
+.hof-check label { display: inline-grid; place-items: center; min-inline-size: var(--hit-min); min-block-size: var(--hit-min); vertical-align: middle; cursor: pointer; }
 
 .hof-check input {
   inline-size: var(--control-check);

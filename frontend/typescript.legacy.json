@@ -12,14 +12,7 @@
     "src/vehicle-models/types.js": "模型提取与校验脚本在 Node 中直接 import",
     "src/vehicle-models/validate.js": "validate-vehicle-models.mjs 在 Node 中直接 import"
   },
-  "p1": [
-    "src/scene/playbackScene.js",
-    "src/scene/tankViewer.js"
-  ],
-  "p1BlockedBy": {
-    "src/scene/playbackScene.js": "blocked by #820（巨型文件先按职责拆分；TypeScript migration before split 不可审查）",
-    "src/scene/tankViewer.js": "blocked by #820（同上；拆分后的稳定 boundary 随 Wave D 迁移）"
-  },
+  "p1": [],
   "p2": [
     "src/app/AppShell.vue",
     "src/app/AppSidebar.vue",

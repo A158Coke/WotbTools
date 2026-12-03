@@ -176,6 +176,17 @@ prom_query="$(query_prometheus 'min(up{job="wotb-backend"})')" || fail "PROMETHE
 prometheus_value_is_one <<<"$prom_query" || fail "PROMETHEUS_TARGET" "Prometheus backend up query is not healthy (up != 1)"
 echo "PASS: Prometheus data query"
 
+# All eight rules must have evaluated successfully in the loaded group. This is
+# independent of the number of firing alerts and detects renamed/missing rules.
+for attempt in $(seq 1 "$RETRIES"); do
+  if net_exec 'http://prometheus:9090/api/v1/rules' | jq -e -f "$DEPLOY_ROOT/deploy/observability/prometheus/loaded-rules.jq" > /dev/null; then
+    break
+  fi
+  [ "$attempt" -lt "$RETRIES" ] || fail "PROMETHEUS_RULES" "expected anomaly rules missing or unhealthy"
+  sleep "$INTERVAL_SEC"
+done
+echo "PASS: production anomaly rules loaded and evaluating"
+
 wait_for_grafana_datasource "Grafana Prometheus datasource" \
   "/api/datasources/uid/prometheus/health"
 wait_for_grafana_datasource "Grafana Loki datasource" \

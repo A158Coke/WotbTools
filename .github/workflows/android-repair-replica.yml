@@ -3,8 +3,16 @@ name: Repair published Android APK
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: Restore the current release or the 5.6.1 archive on the stable download URL
+        required: false
+        type: choice
+        default: current
+        options:
+          - current
+          - archive-5.6.1
       version:
-        description: Current published Android version to restore
+        description: Published Android version to restore (archive target requires 5.6.1)
         required: true
         type: string
 
@@ -39,10 +47,11 @@ jobs:
       - name: Reject stale dispatch before accessing the origin
         run: bash deploy/check-production-freshness.sh "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_SHA"
 
-      - name: Verify currently published identity
+      - name: Verify published release identity
         id: release
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
+          REPAIR_TARGET: ${{ inputs.target || 'current' }}
         run: python3 scripts/android-release/published_apk.py
 
       - name: Fetch and verify the immutable TX1 APK
@@ -80,6 +89,7 @@ jobs:
         run: bash deploy/assets/verify-android-download.sh --replica stable "$APK_NAME" "$APK_SIZE" "$APK_SHA"
 
       - name: Install and verify the immutable Aliyun APK replica
+        if: inputs.target != 'archive-5.6.1'
         timeout-minutes: 43
         env:
           ALI_HOST: ${{ secrets.ANDROID_DOWNLOAD_SSH_HOST }}

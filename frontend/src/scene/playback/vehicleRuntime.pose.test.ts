@@ -47,6 +47,12 @@ vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
     register() { return this }
     parse(_bytes: ArrayBuffer, _path: string, onLoad: (g: { scene: THREE.Object3D }) => void, onError: (e: unknown) => void) {
       if (gltfMock.mode === 'error') { onError(new Error('stub parse failure')); return }
+      if (_bytes && new Uint8Array(_bytes)[0] === 1) {
+        const scene = new THREE.Group()
+        scene.add(namedMesh('chassis_track_crash_L'), namedMesh('chassis_track_crash_R'))
+        onLoad({ scene })
+        return
+      }
       onLoad({ scene: suspTank(gltfMock.mode === 'mismatch' ? 2 : 1) })
     }
   },
@@ -125,6 +131,234 @@ async function mountSuspension(vehicleCount = 1, data?: ReturnType<typeof makeDa
   const vs = rt.getVehicles()
   return { rt, vs, deps, scene }
 }
+
+describe('playback track damage and observed module states', () => {
+  it('loads and swaps the target track using only confirmed hit feedback', async () => {
+    let time = 0
+    const data = {
+      ...makeData(),
+      module_damage_events: [85.49, 92.78].map(clock => ({
+        clock, victim_eid: 1, component_code: 34, component: 'right_track', state_code: 2, state: 'critical',
+      })),
+      consumables: [{ clock: 87.28, eid: 1, logical_item_id: 'REPAIR_KIT', state_name: 'ACTIVATED' }],
+      track_repair_events: [
+        { clock: 94, vehicle_eid: 2, component_code: 34, broken_at: 92.78 },
+        { clock: 96.99, vehicle_eid: 1, component_code: 34, broken_at: 92.78 },
+      ],
+    }
+    const { deps } = makeDeps(data, { getT: () => time, sceneLifeAt: (_v, at) =>
+      at >= 99 ? { lifeState: 'DESTROYED' } : null })
+    provider.bytes.mockImplementation(async url => new Uint8Array([url.endsWith('track_damage.glb') ? 1 : 0]))
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const [vehicle] = runtime.getVehicles()
+    expect(provider.bytes).toHaveBeenCalledWith('/glb/10001/track_damage.glb', { signal: expect.any(AbortSignal) })
+    await vi.waitFor(() => expect(vehicle.applyTrackDamage).toBeTruthy())
+    const expectAt = (t: number, broken: boolean) => {
+      time = t
+      runtime.applyPose(vehicle)
+      expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(!broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(true)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_L')?.visible).toBe(false)
+      expect(runtime.moduleStatesAt(vehicle, t).some(s => s.component === 'RIGHT_TRACK' && s.state === 'CRITICAL_DISABLED')).toBe(broken)
+    }
+    expectAt(85, false)
+    expectAt(86, true)
+    expectAt(87.28, false)
+    expectAt(93, true)
+    expectAt(96, true)
+    expectAt(96.99, false)
+    expect(runtime.moduleStatesAt(vehicle, time)).toContainEqual(
+      expect.objectContaining({ component: 'RIGHT_TRACK', state: 'DAMAGED_DEGRADED' }),
+    )
+    expectAt(99, false)
+    expectAt(96, true)
+    expectAt(86, true)
+    runtime.dispose()
+  })
+
+  function dataWithDamage() {
+    const data = makeData()
+    data.vehicles[0].coverage = [0, 10, 12, 100]
+    return { ...data, vehicles: [{ ...data.vehicles[0], resurrection_times: [18] }], module_crew_states: [
+      { clock: 1, vehicle_eid: 1, component_code: 34, component: 'right_track', state: 'critical_disabled' },
+      { clock: 2, vehicle_eid: 1, component: 'ammo_rack', state: 'damaged_degraded' },
+      { clock: 2, vehicle_eid: 1, component: 'commander', state: 'crew_shell_shocked' },
+      { clock: 3, vehicle_eid: 1, component_code: 34, component: 'right_track', state: 'auto_repaired_to_damaged' },
+      { clock: 3, vehicle_eid: 1, component: 'commander', state: 'crew_healed' },
+      { clock: 4, vehicle_eid: 1, component_code: 34, component: 'right_track', state: 'full_repaired_clear' },
+      { clock: 14, vehicle_eid: 1, component_code: 35, component: 'left_track', state: 'critical_disabled' },
+      { clock: 1, vehicle_eid: 999, component: 'right_track', state: 'critical_disabled' },
+    ] }
+  }
+
+  it('swaps only the observed side, restores after repair, and resets at gaps and respawns', async () => {
+    let time = 0
+    const { deps } = makeDeps(dataWithDamage(), { getT: () => time })
+    provider.bytes.mockImplementation(async url => new Uint8Array([url.endsWith('track_damage.glb') ? 1 : 0]))
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const [vehicle] = runtime.getVehicles()
+    await vi.waitFor(() => expect(vehicle.applyTrackDamage).toBeTruthy())
+    const showAt = (t: number) => { time = t; runtime.applyPose(vehicle) }
+    const visible = (name: string) => vehicle.glb?.getObjectByName(name)?.visible
+
+    showAt(2)
+    expect(visible('chassis_track_R')).toBe(false)
+    expect(visible('chassis_track_crash_R')).toBe(true)
+    expect(visible('chassis_track_L')).toBe(true)
+    expect(visible('chassis_track_crash_L')).toBe(false)
+    expect(runtime.moduleStatesAt(vehicle, time).map(s => s.component)).toEqual(['AMMO_RACK', 'COMMANDER', 'RIGHT_TRACK'])
+    showAt(3)
+    expect(visible('chassis_track_R')).toBe(true)
+    expect(visible('chassis_track_crash_R')).toBe(false)
+    expect(runtime.moduleStatesAt(vehicle, time)).toEqual([
+      expect.objectContaining({ component: 'AMMO_RACK', state: 'DAMAGED_DEGRADED' }),
+      expect.objectContaining({ component: 'RIGHT_TRACK', state: 'DAMAGED_DEGRADED' }),
+    ])
+    showAt(4)
+    expect(runtime.moduleStatesAt(vehicle, time).map(s => s.component)).toEqual(['AMMO_RACK'])
+    showAt(13)
+    expect(runtime.moduleStatesAt(vehicle, time)).toEqual([])
+    showAt(15)
+    expect(visible('chassis_track_crash_L')).toBe(true)
+    showAt(19)
+    expect(visible('chassis_track_crash_L')).toBe(false)
+    showAt(2)
+    expect(visible('chassis_track_crash_R')).toBe(true)
+    showAt(0.5)
+    expect(visible('chassis_track_crash_R')).toBe(false)
+    runtime.dispose()
+  })
+
+  it('retains intact geometry when an older asset pack has no sidecar', async () => {
+    const { deps } = makeDeps(dataWithDamage(), { getT: () => 2 })
+    provider.bytes.mockImplementation(async url => {
+      if (url.endsWith('track_damage.glb')) throw new Error('404')
+      return new Uint8Array([0])
+    })
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const [vehicle] = runtime.getVehicles()
+    expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(true)
+    expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(true)
+    expect(runtime.moduleStatesAt(vehicle, 2)).toContainEqual(expect.objectContaining({ component: 'RIGHT_TRACK', state: 'CRITICAL_DISABLED' }))
+    runtime.dispose()
+  })
+
+  it('mounts the intact GLB while the optional track model is still pending', async () => {
+    let resolveTrack!: (bytes: Uint8Array) => void
+    const pendingTrack = new Promise<Uint8Array>(resolve => { resolveTrack = resolve })
+    const { deps, scene } = makeDeps(dataWithDamage(), { getT: () => 2 })
+    provider.bytes.mockImplementation(url => url.endsWith('track_damage.glb')
+      ? pendingTrack
+      : Promise.resolve(new Uint8Array([0])))
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const [vehicle] = runtime.getVehicles()
+    expect(vehicle.glb).toBeTruthy()
+    expect(scene.children).toContain(vehicle.glb)
+    expect(vehicle.applyTrackDamage).toBeFalsy()
+    expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(true)
+
+    resolveTrack(new Uint8Array([1]))
+    await vi.waitFor(() => expect(vehicle.applyTrackDamage).toBeTypeOf('function'))
+    runtime.applyPose(vehicle)
+    expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(false)
+    expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(true)
+    runtime.dispose()
+  })
+
+  it('drops a late track model after the GLB instance is switched off', async () => {
+    let resolveTrack!: (bytes: Uint8Array) => void
+    const pendingTrack = new Promise<Uint8Array>(resolve => { resolveTrack = resolve })
+    const { deps } = makeDeps(dataWithDamage(), { getT: () => 2 })
+    provider.bytes.mockImplementation(url => url.endsWith('track_damage.glb')
+      ? pendingTrack
+      : Promise.resolve(new Uint8Array([0])))
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const [vehicle] = runtime.getVehicles()
+    const mounted = vehicle.glb
+    await runtime.applyGlbToggle(false)
+    resolveTrack(new Uint8Array([1]))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(vehicle.glb).toBeNull()
+    expect(vehicle.applyTrackDamage).toBeFalsy()
+    expect(mounted?.getObjectByName('chassis_track_crash_R')).toBeUndefined()
+    runtime.dispose()
+  })
+
+  it('keeps later intact GLBs loading when earlier optional track models are pending', async () => {
+    const pendingTracks: Array<(bytes: Uint8Array) => void> = []
+    const data = makeData(6)
+    data.vehicles.forEach((vehicle, index) => { vehicle.tank_id = 20001 + index })
+    const withDamage = {
+      ...data,
+      module_crew_states: data.vehicles.map(vehicle => ({
+        clock: 1, vehicle_eid: vehicle.eid, component_code: 34, component: 'right_track', state: 'critical_disabled',
+      })),
+    }
+    const { deps } = makeDeps(withDamage, { getT: () => 2 })
+    provider.bytes.mockImplementation(url => url.endsWith('track_damage.glb')
+      ? new Promise<Uint8Array>(resolve => { pendingTracks.push(resolve) })
+      : Promise.resolve(new Uint8Array([0])))
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const vehicles = runtime.getVehicles()
+    expect(vehicles.map(vehicle => vehicle.glb != null)).toEqual(vehicles.map(() => true))
+    expect(vehicles.every(vehicle => !vehicle.applyTrackDamage)).toBe(true)
+
+    for (const resolve of pendingTracks.splice(0)) resolve(new Uint8Array([1]))
+    await vi.waitFor(() => {
+      for (const resolve of pendingTracks.splice(0)) resolve(new Uint8Array([1]))
+      expect(vehicles.every(vehicle => vehicle.applyTrackDamage)).toBe(true)
+    })
+    runtime.dispose()
+  })
+
+  it('times out stuck optional track models so later vehicles can load theirs', async () => {
+    const data = makeData(3)
+    data.vehicles.forEach((vehicle, index) => { vehicle.tank_id = 30001 + index })
+    const withDamage = {
+      ...data,
+      module_crew_states: data.vehicles.map(vehicle => ({
+        clock: 1, vehicle_eid: vehicle.eid, component_code: 34, component: 'right_track', state: 'critical_disabled',
+      })),
+    }
+    const { deps } = makeDeps(withDamage, { getT: () => 2, trackDamageTimeoutMs: 25 })
+    provider.bytes.mockImplementation((url, init) => {
+      if (!url.endsWith('track_damage.glb')) return Promise.resolve(new Uint8Array([0]))
+      if (url.includes('/glb/30003/')) return Promise.resolve(new Uint8Array([1]))
+      return new Promise<Uint8Array>((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true })
+      })
+    })
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const vehicles = runtime.getVehicles()
+    expect(vehicles.every(vehicle => vehicle.glb)).toBe(true)
+    await vi.waitFor(() => expect(vehicles[2].applyTrackDamage).toBeTypeOf('function'), { timeout: 2000 })
+    expect(vehicles[0].applyTrackDamage).toBeFalsy()
+    expect(vehicles[1].applyTrackDamage).toBeFalsy()
+    runtime.dispose()
+  })
+})
 
 describe('低模车体 / 最后已知位置：阵营色只来自宿主注入', () => {
   it('hull 与 last-known proxy 使用 deps.teamColor，不在 runtime 内重选阵营色', () => {

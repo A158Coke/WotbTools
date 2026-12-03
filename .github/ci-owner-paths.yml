@@ -35,10 +35,13 @@ business_api:
   - 'deploy/tx/deploy-health.sh'
   - 'deploy/tx/common.compose.yml'
   - 'deploy/tx/docker-compose.yml'
+  - 'deploy/record-running-deployment.py'
   - '.github/workflows/ci-business-api.yml'
 ai_service:
   - '.github/workflows/ai-service.yml'
   - '.github/workflows/ci-ai-service.yml'
+  - 'deploy/test-running-deployment.sh'
+  - 'deploy/record-running-deployment.py'
   - '.dockerignore'
   - 'docker/Dockerfile.ai-service'
   - 'java/pom.xml'
@@ -148,6 +151,8 @@ observability:
   # The runtime smoke that proves the Docker -> Alloy -> Loki compliance split:
   # editing it must re-run it, not only the deployment contract job.
   - 'deploy/test-observability-e2e.sh'
+  - 'deploy/test-grafana-runtime.sh'
+  - 'deploy/test-production-health.sh'
   - 'deploy/deploy.sh'
   - 'deploy/docker-compose.prod.yml'
   - 'deploy/grafana-api-request.sh'
@@ -171,6 +176,7 @@ deployment:
   - '.github/workflows/codeql.yml'
   - '.github/ci-owner-paths.yml'
   - 'scripts/ci/**'
+  - 'deploy/record-running-deployment.py'
   - 'deploy/test-*.sh'
   - 'deploy/test_*.py'
   - 'deploy/check-*.sh'
@@ -274,6 +280,17 @@ komodo_periphery:
   - '.github/workflows/ci-komodo-periphery.yml'
   - 'deploy/check-production-freshness.sh'
   - 'deploy/periphery/**'
+app_worker:
+  - 'ops/add-node'
+  - 'infra/ansible/**'
+  - '.github/workflows/ci-app-worker.yml'
+  - 'deploy/periphery/lib.sh'
+  - 'deploy/periphery/periphery.release'
+  - 'deploy/periphery/periphery.service'
+  - 'deploy/periphery/install.sh'
+  - 'deploy/periphery/verify.sh'
+  - 'deploy/komodo/compose.yml'
+  - 'deploy/docker-compose.prod.yml'
 production_worker:
   # The TX2 production-worker prerequisites (K7A) are their own owner: host
   # packages, the Docker daemon mirror and the root registry credential. Touching

@@ -6,6 +6,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
 import { shadowQualityEligible } from '../scene/playback/quality.js'
 import { usePlaybackPortraitViewport } from '../composables/usePlaybackPortraitViewport.js'
+import { useSceneDistEdge } from '../composables/useSceneDistEdge.js'
 import { sceneStageMessage, sceneStageProgress } from '../scene/playbackStore.js'
 import Scene3DStatus from './Scene3DStatus.vue'
 import PlaybackTransport from './PlaybackTransport.vue'
@@ -24,6 +25,8 @@ import SegmentedControl from './SegmentedControl.vue'
 import AppButton from './AppButton.vue'
 import AnnotationToolbar from './AnnotationToolbar.vue'
 import { PLAYBACK_SPEEDS, PLAYBACK_STEP_SECONDS } from '../composables/usePlaybackTransport.js'
+import { useSceneActivity } from '../composables/useSceneActivity.js'
+import { useLoadingLongWait } from '../composables/useLoadingLongWait.js'
 import { formatPlaybackClock } from '../utils/playbackClock'
 import { teamCssVars } from '../data/mapTeamColors.js'
 import { ChevronDown, ChevronUp, PencilRuler, ScanEye } from 'lucide-vue-next'
@@ -93,6 +96,8 @@ const {
 } = S
 
 const loadingStatus = ref(null)
+const renderActiveState = useSceneActivity(() => props.active)
+const loadingLongWait = useLoadingLongWait(store, renderActiveState)
 const stageSquare = ref(null)
 const floatingFullscreenButton = ref(null)
 const floatingSettingsEntry = ref(null)
@@ -105,6 +110,10 @@ useIntersectionObserver(controlsEl, ([entry]) => {
 }, { threshold: [0, 0.99] })
 const transportUnavailable = computed(() => !store.hasData || uiHidden.value
   || controlsCollapsed.value || !controlsInViewport.value)
+// 远近滑块的显示条件：模板里的 SceneDistanceSlider 与根节点 .scene-dist-edge（全屏时给滑块让列）共用这一份
+const sceneDistVisible = computed(() => isPhone.value && !isPortrait.value && !uiHidden.value
+  && (store.cam === 'free' || store.cam === 'top'))
+const { sceneDistEdge, sceneDistSlider, sceneDistCssVars } = useSceneDistEdge(isFullscreen, sceneDistVisible)
 const floatingFullscreen = computed(() => transportUnavailable.value || (isPhone.value && isPortrait.value))
 const floatingSettings = computed(() => isFullscreen.value && !uiHidden.value
   && (transportUnavailable.value || annotationOpen.value))
@@ -156,7 +165,7 @@ watch(() => props.settingsRequest, (request) => {
     <Scene3DStatus v-else-if="!webgl.supported" mode="unsupported" :webgl-status="webgl.status" />
     <p v-else-if="blockedReason" class="pb-note" data-testid="replay3d-blocked">{{ blockedReason }}</p>
     <p v-else-if="!file" class="pb-note" data-testid="replay3d-empty">{{ $t('agentReplay.no_file') }}</p>
-    <div v-else class="pb-root playback-workspace transport-docked" ref="rootEl" :class="{ 'phone-form': isPhone, 'portrait-flow': portraitFlow, 'roster-side': showRoster && !portraitFlow, 'compact-bar': compactBar }" :style="[playbackTeamCssVars, { '--pb-floating-inset': `${floatingBounds.inset}px`, '--pb-floating-bottom': `${floatingBounds.bottom}px` }]" data-testid="replay3d-root" data-scene-surface data-tour="replay3d-workspace">
+    <div v-else class="pb-root playback-workspace transport-docked" ref="rootEl" :class="{ 'phone-form': isPhone, 'portrait-flow': portraitFlow, 'roster-side': showRoster && !portraitFlow, 'compact-bar': compactBar, 'scene-dist-edge': sceneDistEdge }" :style="[playbackTeamCssVars, { '--pb-floating-inset': `${floatingBounds.inset}px`, '--pb-floating-bottom': `${floatingBounds.bottom}px` }, sceneDistCssVars]" data-testid="replay3d-root" data-scene-surface data-tour="replay3d-workspace">
       <SceneFullscreenButton
         v-if="fullscreenSupported && floatingFullscreen"
         ref="floatingFullscreenButton"
@@ -178,10 +187,11 @@ watch(() => props.settingsRequest, (request) => {
         @toggle="toggleSettings($event.currentTarget)"
       />
       <SceneDistanceSlider
+        ref="sceneDistSlider"
         :get-scene-api="() => sceneApi"
-        :visible="isPhone && !isPortrait && !uiHidden && (store.cam === 'free' || store.cam === 'top')"
+        :visible="sceneDistVisible"
       />
-      <div class="pb-stage" data-testid="replay3d-stage" :data-quality="store.qualityKey" :data-camera="store.cam">
+      <div class="pb-stage" data-testid="replay3d-stage" :data-quality="store.qualityKey" :data-camera="store.cam" :data-scene-state="store.loadStage" :data-first-frame-ready="store.loadStage === 'ready' || store.loadStage === 'degraded' ? 'true' : 'false'">
         <div ref="stageSquare" class="stage-square">
           <div ref="stage" class="scene" :inert="settingsLocked"></div>
           <div v-if="store.settingsPhase !== 'idle'" class="settings-status" role="status" data-testid="settings-status">
@@ -203,6 +213,7 @@ watch(() => props.settingsRequest, (request) => {
             :progress="sceneStageProgress(store.loadStage, store.assetProgress)"
             :message="loadingMessage"
           />
+          <p v-if="loadingLongWait && !uiHidden" class="scene3d-still-processing" data-testid="scene3d-still-processing" role="status" aria-live="polite">{{ t('agentReplay.still_processing') }}</p>
           <PlaybackVehicleLabels3D :gun-marks="gunMarks" ref="labelOverlay"  :label-prefs="labelPrefs" :hp-prefs="hpPrefs" :marker-prefs="markerPrefs3d" :last-known-label="t('agentReplay.label_last_known')" :marker-kind-labels="markerKindLabels" :selected-eid="selectedEid" :hidden="uiHidden || !store.hasData" :interactive="!annotationTool" @select="handleSceneSelect" />
           <RecorderReticle ref="recorderReticle" :suppressed="uiHidden" />
           <div v-if="showFps" class="pb-fps" :class="{ 'pb-fps-low': fpsJanky }" data-testid="replay3d-fps" aria-hidden="true">{{ fpsText }}</div>

@@ -1,0 +1,8 @@
+[Unit]
+Description=Emit a unique worker telemetry heartbeat
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+SyslogIdentifier=wotb-worker-canary
+ExecStart=/bin/cat /proc/sys/kernel/random/uuid

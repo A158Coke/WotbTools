@@ -62,7 +62,7 @@ function placeClickInfo(clientX: number, clientY: number): void {
     const w = card.offsetWidth
     const h = card.offsetHeight
     const panels: ResultCardRect[] = []
-    for (const selector of ['#corner-tl', '#corner-tr', '#turret-controls', '.armor-back']) {
+    for (const selector of ['#corner-tl', '#corner-tr', '#armor-display-panel']) {
         const el = document.querySelector(selector) as HTMLElement | null
         if (!el) continue
         const style = getComputedStyle(el)

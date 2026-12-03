@@ -101,6 +101,8 @@ fail-closed preflight，那是一次独立的改动。
 
 ## 6. 查询方法
 
+下列安全流查询供具有取证权限的人员使用。DSH 生产健康调查通过可信桥访问预置的 Business API 和 AI 普通事件模板。桥在每个 Loki 选择器强制加入 `compliance!="security"` 及服务白名单，只向报告投影事件时间、类别、错误码和计数。双哨兵演练和专用 Viewer 令牌的隔离要求见[生产健康调查手册](observability-runbook.md#dsh-生产健康调查)。
+
 Grafana（`https://monitor.wotbtools.com`）的 Loki 数据源，或直接查 Loki：
 
 ```logql

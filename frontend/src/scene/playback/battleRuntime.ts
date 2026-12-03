@@ -8,7 +8,7 @@ import { FLASH_MS, FLOAT_DMG_MS, GHOST_MS } from '../../utils/battlePlayback.js'
 import { tracerSpanSecs } from './pure.js'
 import { createGunfireAudio } from './gunfireAudio.js'
 import { createTransientFeedback3d } from './transientFeedback3d.js'
-import type { TransientFeedback3d, TransientLabelOverlay, TransientVehicle } from './transientFeedback3d.js'
+import type { TransientFeedback3d, TransientLabelOverlay } from './transientFeedback3d.js'
 import type { RuntimeVehicle } from './vehicleRuntime.js'
 import type { DestroyedLifeEvidence } from '../tankDestroyedVisual.js'
 import type { AgentPlaybackShot } from '../../api/agent-replay-facets.js'
@@ -27,7 +27,7 @@ export interface BattleRuntimeDeps {
   getCamera(): PerspectiveCamera
   getViewportHeight(): number
   debug: boolean
-  getVehicles(): Array<RuntimeVehicle & { def: { max_hp: number } }>
+  getVehicles(): RuntimeVehicle[]
   vehicles: {
     poseGlbRig(v: RuntimeVehicle, t: number, pos: THREE.Vector3): void
     posAt(v: RuntimeVehicle, t: number, out: THREE.Vector3): THREE.Vector3
@@ -38,7 +38,7 @@ export interface BattleRuntimeDeps {
   tracerFriendly: number
   tracerEnemy: number
   invalidate(): void
-  deathTimesOf(v: TransientVehicle): number[]
+  deathTimesOf(v: RuntimeVehicle): number[]
   qualityFx(): Parameters<typeof createBattleFx>[0]
   getLabelOverlay(): TransientLabelOverlay | null
   invalidateLabels(): void

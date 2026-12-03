@@ -312,6 +312,40 @@ shared reference and expose it as `TANKOPEDIA_BASE_PROVISIONAL`. Once trusted re
 Playback permanently switches to replay authority for that vehicle; the shared Tankopedia reference
 remains reference data and is not allowed to override replay truth.
 
+## Configurator stat calculations
+
+Web and Android vehicle configuration and comparison share the calculation in
+`frontend/src/replay-local/compute/characteristics.ts`. The Windows Steam 11.22.0 build
+`11.22.0.1379_7407169` computes crew performance as `0.57 + 0.43 × mastery`
+at `wotblitz.exe` VA `0x1a8f4da` and `0x1a8f68b`, with base mastery
+and additive provision points converted to a ratio first. The hangar consumes the
+commander factor for view range (`0x1a8f233`), the gunner factor for the aiming and
+dispersion terms (`0x1a8fbbc`, `0x1a8feaf`), the gunner factor for turret traverse
+(`0x1a9081b`), the loader factor for reloading (`0x1a8fcf5`), and the driver
+factor in each ground resistance (`0x1a912a8`, `0x1a912c0`, `0x1a912e0`).
+The configurator uses the same crew factor for its time, speed and resistance calculations.
+
+For regular guns, Adrenaline divides time by `1 + gunReloadSpeedIncrease / 100`
+from the selected dataset. Rage and Adrenaline Rush each multiply time by
+`1 − level × perLevel` when the conditional effects are active. The replay
+`0x23` updates for Zetsu in
+`20260902_2045__Anonyme_J39_Type_5_Exp_3354568815024678.wotbreplay`
+give 12.494454 s with both provisions, 10.679021 s with Adrenaline, and
+9.931490 s when either level-VII skill triggers. In
+`20260930_2127__Anonyme_GB48_FV215b_183_581811140883713611.wotbreplay`,
+Adrenaline alone gives 17.024527 s, crossing below 15% HP gives 15.832809 s,
+and a kill while both effects are active gives 14.724513 s. These updates verify
+the independent time multipliers. With both skills active, Zetsu calculates
+to 9.236285 s before display rounding. DPM and rate of fire use the unrounded time.
+
+This evidence covers the shared crew multiplier and the listed regular-gun effects.
+Exact end-to-end parity for other modifiers still needs client evidence, including
+the full hangar aim-time calculation and crew with secondary roles. Published
+module data currently lists primary roles only. The same audit checked the item
+coefficients for gun rammer, ventilation, fuel, gunpowder, grouser equipment, and
+Reticle Calibration against the 11.22.0 item definitions. Those definitions
+provide the individual values. Combined and conditional effects need separate verification.
+
 ## Tests / invariants
 
 Regression tests should preserve these invariants:

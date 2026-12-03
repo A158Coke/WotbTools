@@ -24,7 +24,7 @@ export interface AnnotationInteractionConfig {
 }
 
 export interface AnnotationControls {
-  touches?: { ONE: string | null } | null
+  touches?: { ONE?: string | number | null } | null
   target: { x: number; y: number; z: number }
 }
 
@@ -46,8 +46,8 @@ export interface AnnotationSceneDeps {
     terrainSpanOf(): number
   }
   annotationSurfaceHeightAt(x: number, z: number): number | null
-  onAnnotationCommit?: ((payload: unknown) => void) | null
-  onAnnotationErase?: ((payload: unknown) => void) | null
+  onAnnotationCommit?: AnnotationGestureDeps['onAnnotationCommit']
+  onAnnotationErase?: AnnotationGestureDeps['onAnnotationErase']
 }
 
 export interface AnnotationSceneHandle {
@@ -131,8 +131,8 @@ export function createAnnotationScene(deps: AnnotationSceneDeps): AnnotationScen
     layer,
     picker,
     stats: annotationStats,
-    onAnnotationCommit: deps.onAnnotationCommit as AnnotationGestureDeps['onAnnotationCommit'],
-    onAnnotationErase: deps.onAnnotationErase as AnnotationGestureDeps['onAnnotationErase'],
+    onAnnotationCommit: deps.onAnnotationCommit,
+    onAnnotationErase: deps.onAnnotationErase,
   })
 
   function annotationToolActive() {

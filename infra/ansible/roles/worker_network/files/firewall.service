@@ -1,0 +1,16 @@
+[Unit]
+Description=WotbTools worker SSH source and Periphery ingress policy
+DefaultDependencies=no
+Wants=network-pre.target
+After=local-fs.target nftables.service
+Before=network-pre.target ssh.socket ssh.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /var/lib/wotb-worker/firewall.nft
+ExecReload=/usr/sbin/nft -f /var/lib/wotb-worker/firewall.nft
+
+[Install]
+WantedBy=multi-user.target

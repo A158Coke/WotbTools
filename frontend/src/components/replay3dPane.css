@@ -40,6 +40,17 @@
   font: var(--type-body);
 }
 .scene { position: absolute; inset: 0; z-index: var(--pb-z-canvas); }
+.scene3d-still-processing {
+  position: absolute;
+  inset-block-end: var(--space-3);
+  inset-inline: var(--space-3);
+  z-index: var(--pb-z-transient);
+  margin: 0;
+  color: var(--color-text-primary);
+  font: var(--type-caption);
+  text-align: center;
+  pointer-events: none;
+}
 
 
 .pb-stage {

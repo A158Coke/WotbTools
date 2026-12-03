@@ -4,7 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import ArmorShotHud from './ArmorShotHud.vue'
 import { createShellChrome } from '../app/shellChrome.js'
 const mocks = vi.hoisted(() => ({
-  init: vi.fn(), fetch: vi.fn(), query: vi.fn(), coarse: { value: false },
+  webgl: true, init: vi.fn(), fetch: vi.fn(), query: vi.fn(), coarse: { value: false },
   tank: vi.fn(), devices: vi.fn(), modules: vi.fn(),
 }))
 vi.mock('../scene/tankViewer.js', () => ({ initTankViewer: mocks.init }))
@@ -18,23 +18,19 @@ vi.mock('../utils/researchCatalog.js', async (importOriginal) => ({
   loadDevices: mocks.devices,
   loadTankModules: mocks.modules,
 }))
-vi.mock('../scene/webglSupport.js', async (original) => ({ ...(await original()), detectWebGL: () => ({ supported: true }) }))
+vi.mock('../scene/webglSupport.js', async (original) => ({ ...(await original()), detectWebGL: () => ({ supported: mocks.webgl }) }))
 vi.mock('../composables/useBreakpoint.js', () => ({ usePointer: () => ({ coarse: mocks.coarse }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key, args) => args ? `${key} ${args.current}/${args.total}` : key, te: () => false }) }))
 import { installHarness } from '../test/AgentArmorViewTestHarness.js'
 const { deferred, restoredMedia, scenes, setup, shots } = installHarness(mocks)
 describe('Armor recorded-shot navigation', () => {
-  it('距离快照只来自当前场景，滑杆不写路由，重建与错误态不保留旧读数', async () => {
+  it('弹种提示只接收当前场景的距离，重建与错误态不保留旧距离', async () => {
     const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1' } })
     const hud = wrapper.getComponent(ArmorShotHud)
     const state = { distance: 300, min: 3, max: 500, readOnly: false }
     scenes[0].options.onDistanceChange(state)
     await flushPromises()
     expect(hud.props('distanceState')).toEqual(state)
-    const query = { ...router.currentRoute.value.query }
-    hud.vm.$emit('distance', 400)
-    expect(scenes[0].setDistance).toHaveBeenCalledWith(400)
-    expect(router.currentRoute.value.query).toEqual(query)
     scenes[0].options.onLoadState({ state: 'error' })
     await flushPromises()
     expect(hud.props('distanceState')).toBeNull()
@@ -47,29 +43,13 @@ describe('Armor recorded-shot navigation', () => {
     await flushPromises()
     expect(wrapper.getComponent(ArmorShotHud).props('distanceState').distance).toBe(15)
   })
-  it('判定回传的本次弹道固定在点击值，相机中心变化不改写，重建与错误态清空', async () => {
-    const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1' } })
-    const state = { distance: 48, exactDistance: 48.4, factor: 1.4 }
-    scenes[0].options.onJudgmentDistance(state)
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState')).toEqual(state)
-    scenes[0].options.onDistanceChange({ distance: 300, exactDistance: 300.4, min: 3, max: 500, readOnly: false })
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState')).toEqual(state)
-    scenes[0].options.onLoadState({ state: 'error' })
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState')).toBeNull()
-    await router.replace({ query: { view: 'agent-armor', tank: '2' } })
-    await flushPromises()
-    scenes[0].options.onJudgmentDistance(state)
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState')).toBeNull()
-    scenes[1].options.onJudgmentDistance({ ...state, distance: 15, exactDistance: 15.2 })
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState').distance).toBe(15)
-    scenes[1].options.onJudgmentDistance(null)
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState')).toBeNull()
+  it('groups the vehicle controls in one card and omits the separate readouts', async () => {
+    const { wrapper } = await setup({ query: { view: 'agent-armor', tank: '1' } })
+    const card = wrapper.get('#corner-tl')
+    for (const selector of ['.armor-back', '#info-panel', '.armor-tools', '#turret-controls', '#tank-selectors', '[data-testid="armor-camera-front"]']) {
+      expect(card.find(selector).exists()).toBe(true)
+    }
+    expect(wrapper.find('#armor-readouts, #armor-distance, .hud-summary').exists()).toBe(false)
   })
   it('shows tank names and recorded facts, disposes the previous scene, and respects navigation bounds', async () => {
     const { wrapper, router } = await setup()
@@ -89,6 +69,19 @@ describe('Armor recorded-shot navigation', () => {
     const header = wrapper.get('[data-testid="armor-shot-header"]')
     expect(header.text()).toContain('00:58')
     expect(header.text()).not.toContain('01:12')
+  })
+  it('在复现页头显示该发造成的损伤，并跟随相邻射击切换', async () => {
+    mocks.fetch.mockResolvedValue({ shots: shots.map(shot => ({
+      ...shot, crit_modules: shot.index === 6 ? 0x100 : 0x02, destroyed_modules: shot.index === 6 ? 0x08 : 0,
+    })) })
+    const { wrapper } = await setup()
+    const header = wrapper.get('[data-testid="armor-shot-header"]')
+    expect(header.get('[data-component="RIGHT_TRACK"]').attributes('data-state')).toBe('MODULE_CRITICAL')
+    expect(header.get('[data-component="COMMANDER"]').attributes('data-state')).toBe('CREW_INJURED')
+    await wrapper.get('[aria-label="armor.next_shot"]').trigger('click')
+    await flushPromises()
+    expect(header.find('[data-component="RIGHT_TRACK"]').exists()).toBe(false)
+    expect(header.get('[data-component="AMMO_RACK"]').attributes('data-state')).toBe('DAMAGED_DEGRADED')
   })
   it('reports failed navigation without destroying the current scene', async () => {
     const { wrapper, router } = await setup(); mocks.query.mockRejectedValueOnce(new Error('unavailable'))
@@ -163,12 +156,32 @@ describe('Armor exit entry (deep link without history)', () => {
   })
 })
 describe('Armor immersive shell chrome', () => {
+  it.each(['ready', 'loading', 'error', 'unsupported'])('keeps a clean shot deep link exit when %s', async state => {
+    mocks.webgl = state !== 'unsupported'
+    const { wrapper, router } = await setup({ query: { view: 'agent-armor', shot: '6', clean: '1' } })
+    mocks.webgl = true
+    if (state !== 'unsupported') {
+      scenes[0].options.onLoadState({ state, message: state })
+      await flushPromises()
+    }
+    expect(wrapper.find('.armor-shot-header').exists()).toBe(false)
+    await wrapper.get('[data-testid="armor-back"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.view).toBe('agent-shots')
+    wrapper.unmount()
+  })
   it('requests immersion on touch phone landscape and releases on unmount', async () => {
     const chrome = createShellChrome()
     mocks.coarse.value = true
     const { wrapper } = await setup({ shellChrome: chrome, phone: true })
     expect(chrome.immersive.value).toBe(true)
+    expect(chrome.navHosted.value).toBe(true)
+    const other = Symbol('other')
+    chrome.hostNav(other, true)
     wrapper.unmount()
+    expect(chrome.navHosted.value).toBe(true)
+    chrome.hostNav(other, false)
+    expect(chrome.navHosted.value).toBe(false)
     expect(chrome.immersive.value).toBe(false)
   })
   it('keeps the shell chrome on portrait phones', async () => {

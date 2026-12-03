@@ -1,3 +1,4 @@
+import type { EquipmentStateHandle } from './equipmentState.js'
 import * as THREE from 'three'
 import { isPrimary, withGapOrigin } from '../penetration.js'
 import { judgePenetration, shotBallisticLength, type PenetrationRequest } from '../agentData.js'
@@ -47,8 +48,8 @@ export interface JudgmentDeps {
     getWorldMetersPerUnit: () => number | null
     getPlateThickness: (section: string, plateId: string | number) => number
     equipmentCoeffs: () => { penMul: number; thickMul: number }
-    effectiveCalibrated: (shell: ShellSpec | null) => number
-    effectiveEnhanced: (shell: ShellSpec | null) => number
+    effectiveCalibrated: EquipmentStateHandle['effectiveCalibrated']
+    effectiveEnhanced: EquipmentStateHandle['effectiveEnhanced']
     shellPenMul: (shell: ShellSpec | null) => number
     L: { partName?: (name: string) => string; shellUnavailable: string }
     showShotError: (msg: string) => void

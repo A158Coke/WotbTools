@@ -68,7 +68,7 @@ export function createVehicleLife({ getCanonical, getVehicles }: {
       }
     } else {
       const death = v.def.death_t;
-      if (Number.isFinite(death)) {
+      if (death != null && Number.isFinite(death)) {
         times.push(death);
         for (const d of v.def.death_times ?? []) {
           if (Number.isFinite(d) && d !== death) times.push(d);

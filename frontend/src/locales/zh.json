@@ -1554,12 +1554,17 @@
           "DRIVER": "驾驶员",
           "GUNNER": "炮手",
           "LOADER": "装填手",
+          "RADIOMAN": "通信兵",
+          "RADIO": "电台",
           "UNKNOWN": "未知部件"
         },
         "module_value": {
           "DAMAGED_DEGRADED": "受损",
           "CRITICAL_DISABLED": "瘫痪",
+          "MODULE_CRITICAL": "模块严重受损",
           "CREW_SHELL_SHOCKED": "乘员震晕",
+          "CREW_INJURED": "乘员受伤",
+          "CREW_CRITICAL": "乘员严重受创",
           "UNKNOWN": "未知"
         },
         "consumable": "消耗品",
@@ -1768,6 +1773,8 @@
   },
   "agentReplay": {
     "title": "3D 回放",
+    "initializing_scene": "正在初始化 3D 场景…",
+    "still_processing": "仍在加载 3D 场景，请稍候。",
     "pick_hint": "回放在浏览器内本机解析，文件不会上传。",
     "parsing": "解析中…",
     "error_parse": "解析失败：",
@@ -2298,6 +2305,7 @@
     "ricochet": "跳弹角"
   },
   "agentShots": {
+    "component_damage": "模块与乘员损伤",
     "title": "射击分析",
     "hint": "在上方选择回放后，本机解析全部射击：射击数按一次开火计；点一行查看这一发的弹种、命中与数据质量。",
     "pick": "选择回放文件",

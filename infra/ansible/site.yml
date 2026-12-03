@@ -1,0 +1,49 @@
+---
+- name: Reconcile one enrolled Ubuntu app worker
+  hosts: workers
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Verify that the controller selected a single target
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - worker_mode in ['apply', 'check', 'verify']
+          - worker_sha is match('^[a-f0-9]{40}$')
+
+    - name: Check the host and network prerequisites
+      ansible.builtin.import_role:
+        name: worker_preflight
+
+    - name: Check enrollment inputs before installing packages
+      ansible.builtin.import_role:
+        name: worker_agents
+        tasks_from: preflight
+
+    - name: Prepare the worker runtime
+      ansible.builtin.import_role:
+        name: worker_base
+      when: worker_mode != 'check' or 'owned' in worker_preflight_inspect.stdout.split() and worker_preflight_python.rc == 0
+
+    - name: Reconcile or inspect the management network
+      ansible.builtin.import_role:
+        name: worker_network
+      when: worker_mode != 'check' or 'owned' in worker_preflight_inspect.stdout.split() and worker_preflight_python.rc == 0
+
+    - name: Install outbound Periphery and Alloy
+      ansible.builtin.import_role:
+        name: worker_agents
+      when: worker_mode == 'apply'
+
+    - name: Report the changes planned for the selected worker
+      ansible.builtin.debug:
+        msg: >-
+          Preflight passed for {{ worker_name }}. Apply reconciles Docker/Compose,
+          wotb worker directories, WireGuard, SSH/firewall rollback protection,
+          outbound Periphery, Alloy and independent control-plane probes.
+      when: worker_mode == 'check'
+
+    - name: Verify the node from the host and the control plane
+      ansible.builtin.import_role:
+        name: worker_verify
+      when: worker_mode != 'check'

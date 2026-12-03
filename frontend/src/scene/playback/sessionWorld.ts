@@ -1,4 +1,8 @@
 import type { AgentAoiPresence } from '../../api/agent-replay-facets.js'
+import type {
+  AgentConsumableEvent, AgentModuleCrewState, AgentModuleDamageEvent,
+  AgentModuleRepairEvent, AgentModuleRepairProgress,
+} from '../../api/agent-facets/playbackTypes.js'
 import type { SceneLoadStage } from '../playbackStore'
 import { resolveMapKey } from '../replaySource.js'
 import type { createPerf } from './perf'
@@ -10,6 +14,13 @@ export interface SessionPlaybackData {
   shots: unknown[]
   periods: unknown[]
   destructible_events?: unknown[]
+  module_crew_states?: AgentModuleCrewState[] | null
+  module_damage_events?: AgentModuleDamageEvent[] | null
+  module_repair_events?: AgentModuleRepairEvent[] | null
+  module_repair_progress?: AgentModuleRepairProgress[] | null
+  track_repair_events?: AgentModuleRepairEvent[] | null
+  track_repair_progress?: AgentModuleRepairProgress[] | null
+  consumables?: AgentConsumableEvent[] | null
 }
 
 export interface SessionWorldStore {

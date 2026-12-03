@@ -1,0 +1,16 @@
+[Unit]
+Description=Restore uncommitted WotbTools network configuration at boot
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/wotb-worker /etc/wireguard /etc/ssh /etc/systemd/system
+After=local-fs.target
+Before=network-pre.target ssh.socket ssh.service wg-quick@wg-worker.service wotb-worker-firewall.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /var/lib/wotb-worker/network-transaction boot-restore
+
+[Install]
+WantedBy=sysinit.target
+RequiredBy=ssh.socket ssh.service wg-quick@wg-worker.service wotb-worker-firewall.service

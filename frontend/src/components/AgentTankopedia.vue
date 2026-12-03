@@ -6,8 +6,8 @@ import { useI18n } from 'vue-i18n'
 import { useTankopediaDetailData } from './tankopedia/useTankopediaDetailData.ts'
 import { useTankopediaSetupModel } from './tankopedia/useTankopediaSetupModel.ts'
 import { ArrowLeft, Box, GitBranch, Network, RotateCcw, TriangleAlert } from 'lucide-vue-next'
-import { fetchTankEncyclopedia, tankImageUrl, loadTankIconCrops } from '../scene/agentData.js'
-import { tankIconCropTransform } from '../utils/tankIconCrop.js'
+import { fetchTankEncyclopedia, tankImageUrl } from '../scene/agentData.js'
+import { useTankCoverCrop } from '../composables/useTankCoverCrop.js'
 import { romanLevel } from '../utils/tierFormat.js'
 import { TYPE_CLS, normType, shellLabel, isPremiumShell, fmt, fmtNum, tankNationLabel, tankTypeLabel } from '../scene/tankMeta.js'
 import {
@@ -193,13 +193,7 @@ function hideBrokenImage(event) {
   event.target.hidden = true
 }
 
-const ICON_BOX_ASPECT = 8 / 5
-const iconCrops = ref(null)
-loadTankIconCrops().then((crops) => { iconCrops.value = crops })
-function iconCropStyle(id) {
-  const transform = tankIconCropTransform(iconCrops.value?.[String(id)], ICON_BOX_ASPECT)
-  return transform ? { transform } : null
-}
+const { iconCropStyle, onIconLoaded } = useTankCoverCrop()
 
 onMounted(() => {
   loadList()
@@ -242,7 +236,7 @@ onMounted(() => {
         >
           <span class="tp-media tp-media-lg">
             <TankCoverNation :nation="detail.nation" />
-            <img :src="tankImageUrl(detailId)" alt="" width="320" height="200" decoding="async" :style="iconCropStyle(detailId)" @error="hideBrokenImage">
+            <img :src="tankImageUrl(detailId)" alt="" width="320" height="200" decoding="async" :style="iconCropStyle(detailId)" @load="onIconLoaded" @error="hideBrokenImage">
           </span>
           <div class="tp-detail-title">
             <h1 class="tp-detail-name">{{ detail.name }}</h1>

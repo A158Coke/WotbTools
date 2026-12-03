@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import GunMarksBadge from './GunMarksBadge.vue'
 import PlaybackConsumableBadge from './PlaybackConsumableBadge.vue'
+import VehicleDamageBadges from './VehicleDamageBadges.vue'
 
 const props = defineProps({
   playerName: { type: String, default: '' },
@@ -17,6 +18,7 @@ const props = defineProps({
   hp: { type: Object, default: null },
   reload: { type: Array, default: null },
   consumables: { type: Array, default: () => [] },
+  moduleDamage: { type: Array, default: () => [] },
   hpGhost: { type: Object, default: null },
   hpFlash: Boolean,
   hpNoTransition: Boolean,
@@ -73,6 +75,7 @@ const classes = computed(() => ({
       <div v-if="showHp && hp && !destroyed" class="pb-hp-hud" data-test="pb-hp-hud"
         :class="{ 'pb-hp-lastknown': hp.state === 'LAST_KNOWN', 'pb-hp-flash': hpFlash, 'pb-hp-no-transition': hpNoTransition, 'pb-hp-full-spawn': hp.state === 'RELATIVE_FULL' }"
         :title="hpTitle">
+        <VehicleDamageBadges v-if="!lastKnown && moduleDamage.length" :states="moduleDamage" compact />
         <span class="pb-hp-row">
           <span v-if="activeConsumables.length" class="pb-consumables" data-test="pb-consumables">
             <PlaybackConsumableBadge v-for="c in activeConsumables" :key="c.slot"

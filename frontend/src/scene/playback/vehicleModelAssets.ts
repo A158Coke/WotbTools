@@ -1,3 +1,4 @@
+import type { Object3D } from 'three'
 import { parsePlaybackGltf } from './playbackGltf.js'
 import { neutralizeDefaultMetalness, dropDuplicateGunMasks } from '../glbRig.js'
 import { assetProvider } from '../assetProvider.js'
@@ -6,11 +7,18 @@ import type { GlbStaticData } from './glbParts.js'
 import type { GlbCacheEntry, SuspensionJson, VehicleRuntimeDeps } from './vehicleRuntimeTypes.js'
 
 function createModelCache() {
-  return { controller: new AbortController(), templates: 0, entries: new Map<number, Promise<GlbCacheEntry | null>>() }
+  return {
+    controller: new AbortController(),
+    templates: 0,
+    entries: new Map<number, Promise<GlbCacheEntry | null>>(),
+    trackDamage: new Map<number, Promise<Object3D | null>>(),
+  }
 }
 
 export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
   const slots = createAssetSlots(ASSET_CONCURRENCY)
+  // Optional sidecars must never occupy the slots the intact vehicle models need.
+  const trackSlots = createAssetSlots(2)
   let current = createModelCache()
 
   function reportIssue(tankId: number, status: string, detail: unknown) {
@@ -69,12 +77,53 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
     return load
   }
 
+  const discardTrack = (model: Object3D | null) => { if (model) deps.disposeObject3D(model) }
+
+  function loadTrackDamage(tankId: number, cache: ReturnType<typeof createModelCache>, signal: AbortSignal) {
+    if (signal.aborted || cache !== current) return Promise.resolve(null)
+    const cached = cache.trackDamage.get(tankId)
+    if (cached) return cached
+    const timeoutMs = deps.trackDamageTimeoutMs ?? 10_000
+    let timedOut = false
+    const load = trackSlots.run(signal, async () => {
+      // The budget starts once this load owns a slot, so a stuck request can never keep the
+      // queue behind it waiting forever; the timeout only cancels this sidecar, not the session.
+      const timeout = new AbortController()
+      const timer = setTimeout(() => {
+        timedOut = true
+        timeout.abort(new DOMException('Track damage timed out', 'TimeoutError'))
+      }, timeoutMs)
+      const loadSignal = AbortSignal.any([signal, timeout.signal])
+      try {
+        const bytes = await assetProvider.bytes(`/glb/${tankId}/track_damage.glb`, { signal: loadSignal })
+        const base = assetProvider.url(`/glb/${tankId}/`)
+        const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, loadSignal)
+        try {
+          neutralizeDefaultMetalness(model)
+          return model
+        } catch (error) {
+          discardTrack(model)
+          throw error
+        }
+      } finally {
+        clearTimeout(timer)
+      }
+    }, discardTrack).catch(() => null)
+    cache.trackDamage.set(tankId, load)
+    void load.then(() => {
+      if ((signal.aborted || timedOut) && cache.trackDamage.get(tankId) === load) cache.trackDamage.delete(tankId)
+    })
+    return load
+  }
+
   function disposeCache() {
     const old = current
     current = createModelCache()
     old.controller.abort()
     for (const promise of old.entries.values()) void promise.then(discard)
     old.entries.clear()
+    for (const promise of old.trackDamage.values()) void promise.then(discardTrack)
+    old.trackDamage.clear()
   }
-  return { loadGlb, capture: () => current, disposeCache, reportIssue, counts: () => ({ ...slots.counts(), templates: current.templates }) }
+  return { loadGlb, loadTrackDamage, capture: () => current, disposeCache, reportIssue, counts: () => ({ ...slots.counts(), templates: current.templates }) }
 }

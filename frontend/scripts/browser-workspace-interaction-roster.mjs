@@ -264,10 +264,11 @@ export async function runRosterGeometryScenario(env, scenario) {
         `${scenario.name} distance slider: upward drag must move toward near (far=${farValue}, near=${nearValue})`)
     }
 
+    // 负向对照必须把滑块真正压进队伍栏：按栏宽定位，避免全屏/非全屏下真实布局本身已无重叠时对照失效。
     await page.evaluate(`(() => {
       const style = document.createElement('style')
       style.id = 'distance-occlusion-negative-control'
-      style.textContent = '.pb-root.playback-workspace .scene-dist { top: 120px !important; bottom: auto !important; right: var(--space-2) !important; left: auto !important; }'
+      style.textContent = '.pb-root.playback-workspace .scene-dist { top: 120px !important; bottom: auto !important; right: calc(var(--space-2) + var(--pb-overlay-lane-w) / 2) !important; left: auto !important; }'
       document.head.append(style)
     })()`)
     await waitForStableLayout(page)

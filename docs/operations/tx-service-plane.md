@@ -108,6 +108,8 @@ Git desired placement（expectation）
 - `tx-logical-endpoints-active`：**正在运行**的容器 `Config.Env`（`docker inspect`，frontend/business-api/keycloak/caddy 四个 owner）同样满足上述条件。
 - `wireguard-service-plane`：按精确 host IP / published port / target / protocol 校验五个 owner 的绑定，防止公网或 wildcard 暴露。
 
+单独发布 Business API 时，管理端与应用端探针均通过后，发布脚本核对运行容器与冻结镜像的身份并写入部署记录。核对或写入失败时，脚本停止本次 Business API、输出 TX 部署诊断并以失败退出。此前已验证的实例记录保留，可用于排查。
+
 只断言 rendered Compose 会给出假绿：Git expectation 与 render 都是已评审值，而运行中的容器仍在 dial Docker-local 时，两侧都 healthy 的旧 gate 仍会输出 `TX_RUNTIME_READY`。active token 直接读取运行容器的真实环境，因此这种不一致一定 FAIL。
 
 功能探针（`frontend` / `caddy-frontend` / `public-tls-web` / `keycloak` / `caddy-keycloak` / `public-tls-auth` / `auth-token` / `anonymous-rejected` / `admin-authz` / `qq-idp-admin-api` / `business-postgres` / `business-postgres-provisioning` / `keycloak-postgres` / `tx-business-api` / `business-profile` / `business-hof` / `hof-replay-storage`）继续作为 placement change 的 production acceptance 基础。

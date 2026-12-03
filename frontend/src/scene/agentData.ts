@@ -111,14 +111,20 @@ export function tankImageUrl(id: TankId) {
   return assetProvider.url(`/tank_images/${id}.webp`)
 }
 
-let tankIconCropsPromise: ReturnType<typeof assetProvider.json> | null = null
+type TankIconCrops = Record<string, { canvas_w: number; canvas_h: number; x: number; y: number; w: number; h: number }>
+let tankIconCropsPromise: Promise<TankIconCrops | null> | null = null
 
 export function loadTankIconCrops() {
   if (!tankIconCropsPromise) {
-    tankIconCropsPromise = assetProvider
-      .json<{ icons?: Record<string, unknown> | null } | null>('/tank_images/crops.json')
+    const request = assetProvider
+      .json<{ icons?: TankIconCrops | null } | null>('/tank_images/crops.json')
       .then((doc) => doc?.icons ?? null)
       .catch(() => null)
+    tankIconCropsPromise = request
+    // Share in-flight work, but let the next consumer recover after a transient failure.
+    void request.then(icons => {
+      if (!icons && tankIconCropsPromise === request) tankIconCropsPromise = null
+    })
   }
   return tankIconCropsPromise
 }
@@ -165,7 +171,7 @@ export interface PenetrationRequest {
   caliber: number
   damage?: number
   explosion_radius?: number
-  calibrated_shells?: number
+  calibrated_shells?: boolean | number
   enhanced_armor?: boolean | number
   normalization_deg?: number | null
   ricochet_deg?: number | null

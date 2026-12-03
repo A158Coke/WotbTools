@@ -11,7 +11,7 @@ import { battleTypeLabel } from './HoFAdminSelection.js'
 
 const props = withDefaults(defineProps<{ size: number; ready?: boolean }>(), { ready: true })
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 const { requireFeature } = useFeatureGate()
 
 const rows = ref<components['schemas']['HofAdminAudit'][]>([])
@@ -86,7 +86,7 @@ defineExpose({ reload: load })
             <td class="muted">{{ a.accountId }}</td>
             <td>{{ a.nickname }}</td>
             <td>{{ a.tankName }}</td>
-            <td class="dmg">{{ a.damageDealt.toLocaleString() }}</td>
+            <td class="dmg">{{ a.damageDealt.toLocaleString(locale) }}</td>
             <td>{{ battleTypeLabel(t, a.battleType) }}</td>
             <td class="muted hash">{{ a.replayHash ? a.replayHash.slice(0, 12) + '…' : '-' }}</td>
           </tr>

@@ -1,0 +1,78 @@
+groups:
+  - name: wotb-production-anomalies
+    interval: 15s
+    rules:
+      # Apply increase before aggregation so a reset on one instance cannot distort another.
+      - record: wotb:backend_http_requests:increase5m
+        expr: sum(increase(http_server_requests_seconds_count{job="wotb-backend",uri!="",uri!~"/actuator(/.*)?|/api/health/?"}[5m]))
+      - record: wotb:backend_http_5xx_requests:increase5m
+        expr: |
+          sum(increase(http_server_requests_seconds_count{job="wotb-backend",uri!="",uri!~"/actuator(/.*)?|/api/health/?",status=~"5.."}[5m]))
+          or (0 * wotb:backend_http_requests:increase5m)
+      - record: wotb:backend_http_p95_seconds:5m
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="wotb-backend",uri!="",uri!~"/actuator(/.*)?|/api/health/?"}[5m]))) >= 0
+          and (abs(sum(increase(http_server_requests_seconds_bucket{job="wotb-backend",uri!="",uri!~"/actuator(/.*)?|/api/health/?",le="+Inf"}[5m]))
+               - wotb:backend_http_requests:increase5m) < 0.001)
+      - alert: WotbTargetDown
+        # Dropping instance prevents unbounded labels in the DSH alert key.
+        expr: |
+          min by (job) (
+            (up{job=~"wotb-backend|ai-service"} == 0)
+            and (time() - timestamp(up{job=~"wotb-backend|ai-service"}) < 45)
+          )
+        for: 2m
+        labels:
+          owner: production-anomaly
+          severity: critical
+          service: '{{ $labels.job }}'
+          operation: scrape
+          signal: availability
+      - alert: WotbTargetMissing
+        expr: absent(up{job="wotb-backend"}) or absent(up{job="ai-service"})
+        for: 2m
+        labels:
+          owner: production-anomaly
+          severity: warning
+          service: '{{ $labels.job }}'
+          operation: scrape
+          signal: telemetry_missing
+      - alert: WotbBackendHighErrorRate
+        expr: |
+          (wotb:backend_http_5xx_requests:increase5m / wotb:backend_http_requests:increase5m > 0.05)
+          and (wotb:backend_http_requests:increase5m >= 20)
+        for: 5m
+        labels:
+          owner: production-anomaly
+          severity: warning
+          service: wotb-backend
+          job: wotb-backend
+          operation: http
+          signal: error_rate
+      - alert: WotbBackendHighLatency
+        expr: |
+          (wotb:backend_http_p95_seconds:5m > 2)
+          and (wotb:backend_http_requests:increase5m >= 20)
+        for: 5m
+        labels:
+          owner: production-anomaly
+          severity: warning
+          service: wotb-backend
+          job: wotb-backend
+          operation: http
+          signal: latency
+      - alert: WotbAiQueuePressure
+        expr: |
+          max by (job) (
+            (wotb_ai_review_queue_depth{job="ai-service"} > 0)
+            and (wotb_ai_review_in_flight{job="ai-service"} > 0)
+            and (time() - timestamp(wotb_ai_review_queue_depth{job="ai-service"}) < 45)
+            and (time() - timestamp(wotb_ai_review_in_flight{job="ai-service"}) < 45)
+          )
+        for: 5m
+        labels:
+          owner: production-anomaly
+          severity: warning
+          service: ai-service
+          operation: ai_review
+          signal: queue_pressure

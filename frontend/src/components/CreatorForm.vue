@@ -7,16 +7,21 @@ import { useAuth, contentAdminAllowed } from '../composables/useAuth.js'
 import AppButton from './AppButton.vue'
 import Banner from './Banner.vue'
 import FileDrop from './FileDrop.vue'
+import SearchableSelect from './SearchableSelect.vue'
 
 const props = defineProps<{ type?: RecommendationType; detail?: RecommendationDetail | null; categories: RecommendationCategory[]; levels: CreatorLevel[];
   busy: boolean; avatarUploadsAvailable: boolean; save: (value: RecommendationSaveRequest, avatar: File | null) => Promise<boolean> }>()
 const emit = defineEmits<{ saved: []; dirty: [value: boolean] }>()
 const video = computed(() => props.type === 'VIDEO')
-const { t } = useI18n(), auth = useAuth(), formId = `creator-form-${useId()}`
+const { t, locale } = useI18n(), auth = useAuth(), formId = `creator-form-${useId()}`
 const draft = ref<RecommendationSaveRequest>({ type: props.type ?? 'UP', externalId: props.detail?.externalId ?? '', name: props.detail?.name ?? '', description: props.detail?.description ?? null,
   categoryIds: [...(props.detail?.categoryIds ?? [])], levelId: props.detail?.levelId ?? null, stars: props.detail?.stars ?? 3, imageAction: 'KEEP', expectedVersion: props.detail?.version ?? null })
 const assessed = ref(props.detail?.levelId != null), categorySearch = ref('')
-const visibleCategories = computed(() => props.categories.filter(value => value.name.toLocaleLowerCase().includes(categorySearch.value.trim().toLocaleLowerCase())))
+const visibleCategories = computed(() => {
+  const query = categorySearch.value.trim().toLocaleLowerCase(locale.value)
+  return props.categories.filter(category => category.name.toLocaleLowerCase(locale.value).includes(query))
+})
+const levelOptions = computed(() => props.levels.map(level => ({ value: String(level.id), label: level.name })))
 const invalid = ref(false), submitting = ref(false), files = ref<File[]>([]), preview = ref('')
 const allowed = computed(() => contentAdminAllowed(auth) && auth.authInitState.value === 'authenticated')
 const disabled = computed(() => props.busy || submitting.value || !allowed.value)
@@ -62,7 +67,7 @@ async function submit() {
   } finally { if (ownsSubmission()) submitting.value = false }
 }
 watch([() => auth.tokenParsed.value?.sub, allowed], () => {
-  formGeneration++; submitting.value = false; releasePreview(); files.value = []; invalid.value = false
+  formGeneration++; submitting.value = false; releasePreview(); files.value = []; invalid.value = false; categorySearch.value = ''
   draft.value = { type: props.type ?? 'UP', externalId: '', name: '', description: null, categoryIds: [], levelId: null, stars: 3, imageAction: 'KEEP', expectedVersion: null }; assessed.value = false
 })
 onScopeDispose(() => { mounted = false; formGeneration++; releasePreview() })
@@ -76,13 +81,19 @@ onScopeDispose(() => { mounted = false; formGeneration++; releasePreview() })
     <div v-if="homepage" class="creator-field"><span>{{ t(video ? 'creators.videoLink' : 'creators.homepage') }}</span><a class="creator-homepage" :href="homepage" target="_blank" rel="noopener noreferrer" data-testid="creator-homepage">{{ homepage }}</a></div>
     <label class="creator-field"><span>{{ t('creators.description') }}</span><textarea v-model="draft.description" rows="3" :disabled="disabled" data-testid="creator-description" /><small>{{ t(video ? 'creators.videoDescriptionHint' : 'creators.descriptionHint') }}</small></label>
     <fieldset class="creator-fieldset"><legend>{{ t('creators.categories') }}</legend>
-      <label v-if="categories.length > 15" class="creator-field"><span>{{ t('creators.searchCategories') }}</span><input v-model="categorySearch" type="search" :disabled="disabled"></label>
+      <label v-if="categories.length" class="creator-field"><span>{{ t('creators.searchCategories') }}</span><input v-model="categorySearch" type="search" :disabled="disabled"></label>
       <div class="creator-options"><label v-for="category in visibleCategories" :key="category.id" class="creator-check"><input v-model="draft.categoryIds" type="checkbox" :value="category.id" :disabled="disabled" :data-testid="`creator-category-${category.id}`"><span>{{ category.name }}</span></label></div>
+      <small v-if="categories.length && !visibleCategories.length" role="status">{{ t('searchableSelect.noResults') }}</small>
       <small>{{ t(categories.length ? 'creators.categoryRequired' : 'creators.noCategories') }}</small>
     </fieldset>
     <label class="creator-field"><span>{{ t('creators.stars') }}</span><select v-model.number="draft.stars" :disabled="disabled" data-testid="creator-stars"><option v-for="stars in 5" :key="stars" :value="stars">{{ t('creators.starOption', { count: stars }) }}</option></select><small>{{ t('creators.starsHint') }}</small></label>
     <label v-if="!video" class="creator-check"><input v-model="assessed" type="checkbox" :disabled="disabled" data-testid="creator-assessed" @change="setAssessed"><span>{{ t('creators.assess') }}</span></label>
-    <label v-if="!video && assessed" class="creator-field"><span>{{ t('creators.level') }}</span><select v-model.number="draft.levelId" required :disabled="disabled" data-testid="creator-level"><option :value="null" disabled>{{ t('creators.selectLevel') }}</option><option v-for="level in levels" :key="level.id" :value="level.id">{{ level.name }}</option></select></label>
+    <div v-if="!video && assessed" class="creator-field" data-testid="creator-level">
+      <label :for="`${formId}-level`">{{ t('creators.level') }}</label>
+      <SearchableSelect :input-id="`${formId}-level`" :label="t('creators.level')" :options="levelOptions"
+        :model-value="draft.levelId == null ? '' : String(draft.levelId)" :required-message="t('creators.selectLevel')"
+        :disabled="disabled" inline @update:model-value="draft.levelId = Number($event)" />
+    </div>
     <section class="creator-avatar-editor" :aria-label="t(video ? 'creators.cover' : 'creators.avatar')">
       <h3>{{ t(video ? 'creators.cover' : 'creators.avatar') }}</h3>
       <img v-if="avatarSource" :src="avatarSource" :alt="t(video ? 'creators.coverAlt' : 'creators.avatarAlt', { name: draft.name })" class="creator-avatar-preview" :class="{ 'recommendation-cover': video }" data-testid="creator-avatar-preview">
