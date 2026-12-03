@@ -32,16 +32,25 @@
         flex-wrap: nowrap;
         gap: 4px;
         margin: 0 0 2px;
+        /* Reserve both hit bands below the sticky heading. */
+        padding-block: 7px;
     }
     .armor-view #turret-controls .armor-camera-presets button {
         flex: 1;
         min-inline-size: 0;
+        position: relative;
         min-block-size: 30px;
         padding: 2px 6px;
         font: var(--type-caption);
         font-size: var(--font-size-caption-xs);
         line-height: var(--line-height-caption-xs);
         white-space: nowrap;
+    }
+    .armor-view #turret-controls .armor-camera-presets button::after {
+        content: "";
+        position: absolute;
+        /* Absolute insets start inside the 1px border. Extend 7px past each outer edge. */
+        inset: -8px 0;
     }
     .armor-view #turret-controls .ctrl-row {
         display: inline-flex;

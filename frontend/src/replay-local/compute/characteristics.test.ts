@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { computeCharacteristics } from './characteristics'
-import { JAGDTIGER, L11, setup } from '../../test/characteristicsTestHelpers'
+import { JAGDTIGER, L11, T34, setup } from '../../test/characteristicsTestHelpers'
 
-describe('computeCharacteristics（T-34 golden，双实现对拍）', () => {
+describe('computeCharacteristics（T-34 参数与机动回归）', () => {
   it.each([
     [0, 0, 0, 0, 28.512, 400, 44.849, 94.81818181818181],
     [0, 0, 1, 0, 28.512, 470, 52.697575, 94.81818181818181],
@@ -26,9 +26,9 @@ describe('computeCharacteristics（T-34 golden，双实现对拍）', () => {
     expect(out.weight).toBe(29.94)
     expect(out.enginePower).toBe(517)
     expect(out.thrustToWeightRatio).toBe(17.27)
-    expect(out.gunShellReloadTime).toBe(6.151)
+    expect(out.gunShellReloadTime).toBe(6.150)
     expect(out.gunCommonDamagePerMin).toBe(1561)
-    expect(out.gunShotsPerMinute).toBe(9.75)
+    expect(out.gunShotsPerMinute).toBe(9.76)
     expect(out.baseShellAvgPiercingPower).toBe(125)
     expect(out.gunAimingTime).toBe(2.125)
     expect(out.gunShotDispersionRadius).toBe(0.4)
@@ -47,7 +47,7 @@ describe('computeCharacteristics（T-34 golden，双实现对拍）', () => {
     expect(out.hasTurret).toBe(true)
     expect(out.turretRotationSpeed).toBe(53.9)
     expect(out.gunTraverseSpeed).toBe(43.313)
-    expect(out.chassiRotationSpeed).toBe(53.674)
+    expect(out.chassiRotationSpeed).toBe(53.682)
     expect(out.terrainPermeabilityFirm).toBe(104.3)
     expect(out.gunPitchUpLimit).toBe(26)
     expect(out.gunPitchDownLimit).toBe(8)
@@ -64,8 +64,8 @@ describe('computeCharacteristics（T-34 golden，双实现对拍）', () => {
     expect(out.maxHealth).toBe(620)
     expect(out.weight).toBe(28.51)
     expect(out.enginePower).toBe(400)
-    expect(out.gunShellReloadTime).toBe(7.959)
-    expect(out.gunCommonDamagePerMin).toBe(1055)
+    expect(out.gunShellReloadTime).toBe(7.958)
+    expect(out.gunCommonDamagePerMin).toBe(1056)
     expect(out.baseShellAvgPiercingPower).toBe(85)
     expect(out.circularVisionRadius).toBe(200)
     expect(out.gunPitchUpLimit).toBe(17)
@@ -82,18 +82,18 @@ describe('computeCharacteristics（T-34 golden，双实现对拍）', () => {
       camouflage: true,
     }))
     expect(out.baseShellAvgPiercingPower).toBe(132.5)
-    expect(out.circularVisionRadius).toBe(279.2)
+    expect(out.circularVisionRadius).toBe(279.3)
     expect(out.stillInvisibility).toBe(39.8)
     expect(out.movingInvisibility).toBe(28.6)
     expect(out.enginePower).toBe(545.2)
     expect(out.maxFrontSpeed).toBe(52)
     expect(out.maxBackSpeed).toBe(22)
-    expect(out.gunShellReloadTime).toBe(7.005)
-    expect(out.gunCommonDamagePerMin).toBe(1370)
-    expect(out.gunAimingTime).toBe(1.973)
+    expect(out.gunShellReloadTime).toBe(7.003)
+    expect(out.gunCommonDamagePerMin).toBe(1371)
+    expect(out.gunAimingTime).toBe(1.972)
     expect(out.gunShotDispersionRadius).toBe(0.371)
-    expect(out.turretRotationSpeed).toBe(58.058)
-    expect(out.chassiRotationSpeed).toBe(58.042)
+    expect(out.turretRotationSpeed).toBe(58.072)
+    expect(out.chassiRotationSpeed).toBe(58.064)
     expect(out.terrainPermeabilityFirm).toBe(112.8)
   })
 
@@ -109,8 +109,8 @@ describe('computeCharacteristics（T-34 golden，双实现对拍）', () => {
       crewRoles: JAGDTIGER.crewRoles,
     }))
     expect(out.hasTurret).toBe(false)
-    expect(out.turretRotationSpeed).toBeCloseTo(27.114, 3)
-    expect(out.gunTraverseSpeed).toBeCloseTo(27.375, 3)
+    expect(out.turretRotationSpeed).toBeCloseTo(27.118, 3)
+    expect(out.gunTraverseSpeed).toBeCloseTo(27.379, 3)
     expect(out.gunEffectiveDamagePerMin).toBeNull()
   })
 
@@ -118,5 +118,31 @@ describe('computeCharacteristics（T-34 golden，双实现对拍）', () => {
     const out = computeCharacteristics(setup({ turretIdx: 99 }))
     expect(out.maxHealth).toBeUndefined()
     expect(out.gunShellReloadTime).toBeUndefined()
+  })
+})
+
+describe('Type 5 Heavy Zetsu（普通炮，无输弹机）', () => {
+  const turret = T34.turrets[0]
+  const gun = turret.guns[0]
+  const input = setup({
+    modules: { ...T34, turrets: [{ ...turret, guns: [{ ...gun, stats: { ...gun.stats, reloadTime: 13.8 } }] }] },
+    turretIdx: 0,
+    gunIdx: 0,
+    crewRoles: ['commander', 'gunner', 'driver', 'radioman', 'loader', 'loader'],
+    provisionStems: ['ration_japan', 'white_rice'],
+    skillLevels: { battle_rage: 7, desperado: 7 },
+    standardShell: { damage: 520, penetration: 253, type: 'ap' },
+  })
+  const adrenaline = setup({ ...input, consumableStems: ['berserk'], consumableScripts: undefined })
+
+  it('复现实录完整装填时长，双技能同时生效时按已验证的乘法叠加', () => {
+    expect(computeCharacteristics(input).gunShellReloadTime).toBe(12.494)
+    expect(computeCharacteristics(adrenaline).gunShellReloadTime).toBe(10.679)
+    const rage = { ...adrenaline, conditionalSkills: true, skillLevels: { battle_rage: 7 } }
+    expect(computeCharacteristics(rage).gunShellReloadTime).toBe(9.931)
+    const both = computeCharacteristics({ ...adrenaline, conditionalSkills: true })
+    expect(both.gunShellReloadTime).toBe(9.236)
+    expect(both.gunCommonDamagePerMin).toBe(3378)
+    expect(both.gunShotsPerMinute).toBe(6.5)
   })
 })

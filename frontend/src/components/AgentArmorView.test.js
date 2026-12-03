@@ -4,7 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import ArmorShotHud from './ArmorShotHud.vue'
 import { createShellChrome } from '../app/shellChrome.js'
 const mocks = vi.hoisted(() => ({
-  init: vi.fn(), fetch: vi.fn(), query: vi.fn(), coarse: { value: false },
+  webgl: true, init: vi.fn(), fetch: vi.fn(), query: vi.fn(), coarse: { value: false },
   tank: vi.fn(), devices: vi.fn(), modules: vi.fn(),
 }))
 vi.mock('../scene/tankViewer.js', () => ({ initTankViewer: mocks.init }))
@@ -18,7 +18,7 @@ vi.mock('../utils/researchCatalog.js', async (importOriginal) => ({
   loadDevices: mocks.devices,
   loadTankModules: mocks.modules,
 }))
-vi.mock('../scene/webglSupport.js', async (original) => ({ ...(await original()), detectWebGL: () => ({ supported: true }) }))
+vi.mock('../scene/webglSupport.js', async (original) => ({ ...(await original()), detectWebGL: () => ({ supported: mocks.webgl }) }))
 vi.mock('../composables/useBreakpoint.js', () => ({ usePointer: () => ({ coarse: mocks.coarse }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key, args) => args ? `${key} ${args.current}/${args.total}` : key, te: () => false }) }))
 import { installHarness } from '../test/AgentArmorViewTestHarness.js'
@@ -156,12 +156,32 @@ describe('Armor exit entry (deep link without history)', () => {
   })
 })
 describe('Armor immersive shell chrome', () => {
+  it.each(['ready', 'loading', 'error', 'unsupported'])('keeps a clean shot deep link exit when %s', async state => {
+    mocks.webgl = state !== 'unsupported'
+    const { wrapper, router } = await setup({ query: { view: 'agent-armor', shot: '6', clean: '1' } })
+    mocks.webgl = true
+    if (state !== 'unsupported') {
+      scenes[0].options.onLoadState({ state, message: state })
+      await flushPromises()
+    }
+    expect(wrapper.find('.armor-shot-header').exists()).toBe(false)
+    await wrapper.get('[data-testid="armor-back"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.view).toBe('agent-shots')
+    wrapper.unmount()
+  })
   it('requests immersion on touch phone landscape and releases on unmount', async () => {
     const chrome = createShellChrome()
     mocks.coarse.value = true
     const { wrapper } = await setup({ shellChrome: chrome, phone: true })
     expect(chrome.immersive.value).toBe(true)
+    expect(chrome.navHosted.value).toBe(true)
+    const other = Symbol('other')
+    chrome.hostNav(other, true)
     wrapper.unmount()
+    expect(chrome.navHosted.value).toBe(true)
+    chrome.hostNav(other, false)
+    expect(chrome.navHosted.value).toBe(false)
     expect(chrome.immersive.value).toBe(false)
   })
   it('keeps the shell chrome on portrait phones', async () => {
