@@ -1,7 +1,7 @@
 import { mobilityRows, positive, terrains, type Mobility } from './mobility'
 import { calculateGunDamageRate, penetrationCoefficient } from './gunCharacteristics'
 export { penetrationCoefficient } from './gunCharacteristics'
-import { degressiveStat, isConditionalCrewSkill, progressiveStat } from './crewStats'
+import { crewPerformanceFactor, degressiveStat, isConditionalCrewSkill, progressiveStat } from './crewStats'
 
 export { degressiveStat, progressiveStat }
 
@@ -115,14 +115,18 @@ export function computeCharacteristics(input: ComputeInput): TankCharacteristics
     burstGroupCount: 0, burstGroupInterval: 0,
   }
   const isMagazine = cycle.type !== 'regular'
-  const adrenaline = hasConsumable('berserk') && cycle.type === 'regular' ? 0.17 : 0
+  const adrenalineBonus = Number(input.consumableScripts.berserk?.params?.bonusValues?.gunReloadSpeedIncrease)
+  const adrenaline = hasConsumable('berserk') && !isMagazine && positive(adrenalineBonus)
+    ? adrenalineBonus / 100
+    : 0
   const reloadCoeff = coeff([has(100), -0.05]) * (1 + loaderDeg)
+  // Replay method 0x23 carries the complete effective time. Both skills independently multiply it.
   const reloadSkillFactor = isMagazine
     ? 1
-    : (1 + skill('battle_rage') * skillRate('battle_rage', 'reloadFactorPerLevel')) *
-      (1 + skill('desperado') * skillRate('desperado', 'gunReloadTimeFactorPerLevel'))
+    : (1 - skill('battle_rage') * skillRate('battle_rage', 'reloadFactorPerLevel')) *
+      (1 - skill('desperado') * skillRate('desperado', 'gunReloadTimeFactorPerLevel'))
   const reload = reloadBase > 0
-    ? (reloadCoeff * reloadBase) / (1 + adrenaline) / reloadSkillFactor
+    ? (reloadCoeff * reloadBase * reloadSkillFactor) / (1 + adrenaline)
     : null
   const intraClipFactor = (() => {
     if (!hasConsumable('newAutoloader')) return 1
@@ -292,7 +296,7 @@ export function computeCharacteristics(input: ComputeInput): TankCharacteristics
 
   const dimensions = tankDimensions(modules, turret, track)
 
-  const bfDriver = 0.57 + 0.43 * driverMastery
+  const bfDriver = crewPerformanceFactor(driverMastery)
   const knownMass = (parts: unknown[]) => parts.every(x => typeof x === 'number' && Number.isFinite(x) && x >= 0)
   const mobility: Mobility = {
     mass: knownMass(massParts) && positive(weightT) ? weightT : null,
