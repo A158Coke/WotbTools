@@ -65,7 +65,7 @@ function legendaryPose(tank: THREE.Object3D, skin: THREE.Object3D) {
   }
 }
 
-function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null): Motion & { softMaterials: THREE.ShaderMaterial[] } {
+export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null): Motion & { softMaterials: THREE.ShaderMaterial[] } {
   let begin: number | undefined
   return {
     softMaterials: materials.filter(material => !!material.uniforms.uSoftDepthSlope),
@@ -76,8 +76,12 @@ function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null)
       for (const material of materials) material.uniforms.uTime.value = time
     },
     dispose() {
+      // uFrameRects is a per-material DataTexture (frame tables rebuilt for
+      // every orientation); the atlas textures stay shared and are deduped.
       const atlases = new Set<THREE.Texture>(materials.flatMap(({ uniforms }) =>
-        [uniforms.uSprite.value, uniforms.uMask?.value, uniforms.uFlow?.value, uniforms.uNoise?.value, uniforms.uVertexTexture?.value].filter(texture => texture instanceof THREE.Texture)))
+        [uniforms.uSprite.value, uniforms.uFrameRects?.value, uniforms.uMask?.value, uniforms.uFlow?.value,
+          uniforms.uNoise?.value, uniforms.uVertexTexture?.value]
+          .filter(texture => texture instanceof THREE.Texture)))
       atlases.forEach(atlas => atlas.dispose())
     },
   }

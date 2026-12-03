@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { createAppearanceScene, garageViewMatrix } from './appearanceScene.js'
+import { createAppearanceScene, garageViewMatrix, particleMotion } from './appearanceScene.js'
+import { makeParticleMaterial } from '../playback/ambientParticleShaders.js'
 import { attachmentVariantFiles, camouflageChoices, cosmeticPath } from './appearance.js'
 import type { AppearanceSelection, GarageChoice } from './appearance.js'
+import type { AmbientParticles } from '../playback/ambientParticles.js'
 
 const models = vi.hoisted(() => new Map<string, unknown>())
 const paintUpdate = vi.hoisted(() => vi.fn())
@@ -319,5 +321,29 @@ describe('armor appearance scene', () => {
     host.show()
     expect(paintUpdate).toHaveBeenCalledTimes(1)
     expect(typeof paintUpdate.mock.calls[0][0]).toBe('number')
+  })
+
+  it('disposes the per-material particle frame tables and dedupes the shared atlas', () => {
+    const fixture = {
+      texture: 1, shape: 'disc', frames: [[0.1, 0.2, 0.3, 0.4, 0, 0.05, 0.9, 0.85]],
+      count: 2, countVariation: 0, life: 1, lifeVariation: 0,
+      radius: 1, innerRadius: 0, angleBase: 0, angleVariation: 0, range: 0,
+      speed: 0, speedVariation: 0, size: [1, 1], sizeVariation: [0, 0],
+      rotation: 0, rotationVariation: 0, spin: 0, blend: 'alpha',
+      color: [1, 1, 1], alpha: 1, duration: 5, offset: 0,
+      alphaOverLife: [[0, 1]], sizeOverLife: [[0, 1]],
+    } as unknown as AmbientParticles
+    const shared = new THREE.Texture()
+    // Two orientation planes rebuild the material: each owns a fresh frame
+    // table over the same shared atlas — exactly the leak precondition.
+    const materials = [0, 1].map(() => makeParticleMaterial(fixture, shared, 2))
+    expect(materials[0].uniforms.uFrameRects.value)
+      .not.toBe(materials[1].uniforms.uFrameRects.value)
+    const frameSpies = materials.map(material =>
+      vi.spyOn(material.uniforms.uFrameRects.value as THREE.DataTexture, 'dispose'))
+    const sharedSpy = vi.spyOn(shared, 'dispose')
+    particleMotion(materials, null).dispose()
+    for (const spy of frameSpies) expect(spy.mock.calls).toHaveLength(1)
+    expect(sharedSpy.mock.calls).toHaveLength(1)
   })
 })
