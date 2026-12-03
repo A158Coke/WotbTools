@@ -167,12 +167,9 @@ export function armorLayoutProbe() {
     trajInfo: box('#traj-info'),
     shellButton: box('[data-testid="hud-shell-0"]'),
     viewToggle: box('#view-toggle'),
-    tankName: (() => {
-      const el = document.querySelector('#tank-name')
-      if (!el) return null
-      const rect = el.getBoundingClientRect()
-      return { width: Math.round(rect.width), height: Math.round(rect.height) }
-    })(),
+    tankName: box('#tank-name'),
+    tankMeta: box('.armor-vehicle-meta'),
+    vehicleCardWidthLimit: 11.5 * parseFloat(getComputedStyle(document.documentElement).fontSize),
     requiredNodes: ['#corner-tl', '#info-panel', '#tank-name', '#tank-selectors', '#click-info', '#traj-info', '#corner-tr', '#turret-controls', '.armor-back']
       .map(selector => ({ selector, present: !!document.querySelector(selector) })),
     turretRowsInline: turretRows.length === 2 ? Math.abs(Math.round(turretRows[0].top) - Math.round(turretRows[1].top)) <= 2 : null,
@@ -272,7 +269,7 @@ export function check(failures, ok, message) {
   if (!ok) failures.push(message)
 }
 
-const SCENE_BAND_MIN_RATIO = 0.6
+const MIN_CLEAR_SCENE_SHARE = 0.6
 
 export function checkCommonGeometry(failures, layout, label) {
   check(failures, layout.scrollWidth <= layout.clientWidth + 1,
@@ -280,10 +277,13 @@ export function checkCommonGeometry(failures, layout, label) {
   check(failures, layout.root && layout.root.height > 200, `${label}: armor-view has no measurable height (${JSON.stringify(layout.root)})`)
 }
 
-export function checkSceneBand(failures, layout, label) {
-  const band = layout.bottomBar.top - layout.topBar.bottom
-  check(failures, band >= layout.root.height * SCENE_BAND_MIN_RATIO,
-    `${label}: 3D 场景可用带只有 ${band}px（顶栏 ${layout.topBar.height}px + 底栏 ${layout.bottomBar.height}px 之后），低于 armor-view 高度 ${layout.root.height}px 的 ${SCENE_BAND_MIN_RATIO * 100}%`)
+export function checkClearScene(failures, layout, label) {
+  const { root, topBar, bottomBar } = layout
+  const aboveModes = (bottomBar.top - root.top) * root.width
+  const leftCard = topBar.width * Math.max(0, Math.min(topBar.bottom, bottomBar.top) - topBar.top)
+  const clearShare = (aboveModes - leftCard) / (root.width * root.height)
+  check(failures, clearShare >= MIN_CLEAR_SCENE_SHARE,
+    `${label}: 底栏上方扣除车辆卡片后，3D 场景可用面积为 ${Math.round(clearShare * 100)}%，低于 ${MIN_CLEAR_SCENE_SHARE * 100}%`)
 }
 
 export function isCompactScene(layout) {
@@ -342,6 +342,11 @@ export function checkInspectorRegions(failures, layout, label) {
     `${label}: expected three visible display modes`)
   check(failures, !rectsOverlap(layout.rightBar, layout.bottomBar), `${label}: right and bottom controls overlap`)
   check(failures, layout.unifiedVehicleCard && !layout.hasSeparateReadouts, `${label}: expected one vehicle card and no separate distance panel`)
+  check(failures, layout.topBar.width <= layout.vehicleCardWidthLimit + 1, `${label}: vehicle card exceeds its compact width`)
+  if (layout.infoPanel?.visible && layout.tankName?.visible && layout.tankMeta?.visible) {
+    check(failures, layout.tankName.top >= layout.heading.bottom && layout.tankMeta.top >= layout.tankName.bottom,
+      `${label}: vehicle name and metadata must stack below the actions`)
+  }
   check(failures, !rectsOverlap(layout.topBar, layout.rightBar), `${label}: left card overlaps the right rail`)
   if (layout.selectors?.visible) {
     check(failures, layout.selectors.left >= layout.topBar.left && layout.selectors.top >= layout.heading.bottom,
@@ -370,7 +375,4 @@ export function checkCompactLandscapeHud(failures, layout, label, viewportHeight
   const modeBarHeight = hitSize + 2 * (layout.sceneTokens.space1 ?? 3) + 2
   check(failures, layout.viewToggle?.visible && layout.viewToggle.height <= modeBarHeight,
     `${label}: 厚度/击穿分段开关高度 ${layout.viewToggle?.height}px，超过 ${modeBarHeight}px`)
-
-  check(failures, layout.tankName && layout.tankName.height <= 20,
-    `${label}: 车名单行高度异常（${JSON.stringify(layout.tankName)}）`)
 }

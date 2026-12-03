@@ -1,5 +1,5 @@
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
-import { armorLayoutProbe, applyLoadedFixture, check, checkCommonGeometry, checkSceneBand, isCompactScene, checkTouchTargets, resultHeightBudget, rectsOverlap, checkInspectorRegions, checkCompactLandscapeHud } from './test-armor-mobile-geometry.mjs'
+import { armorLayoutProbe, applyLoadedFixture, check, checkCommonGeometry, checkClearScene, isCompactScene, checkTouchTargets, resultHeightBudget, rectsOverlap, checkInspectorRegions, checkCompactLandscapeHud } from './test-armor-mobile-geometry.mjs'
 import { SHOT_SCENARIOS, SHOT_LANDSCAPE_SCENARIOS, runShotActionsScenario, runShotLandscapeScenario } from './test-armor-mobile-shot-scenarios.mjs'
 import { Page, delay } from './browser-page.mjs'
 import { parseScenarioArgs, selectShard } from './browser-scenario-args.mjs'
@@ -73,8 +73,8 @@ async function runMobileScenario(env, scenario) {
     check(failures, initial.topBar && initial.topBar.height >= 44,
       `${label}: 车名未加载时顶栏塌陷（height=${initial.topBar?.height}）`)
   } else {
-    check(failures, initial.infoPanel?.visible === true && initial.infoPanelHeight !== null && initial.infoPanelHeight <= 46,
-      `${label}: 顶栏信息行不是单行（#info-panel 高 ${initial.infoPanelHeight}px；长车名 + ru 等级/类型/国籍不得换行）`)
+    check(failures, initial.infoPanel?.visible === true && initial.tankName?.visible && initial.tankMeta?.visible,
+      `${label}: 紧凑卡片必须显示车名和车型信息`)
     check(failures, initial.infoPanelOverflowX === 'hidden',
       `${label}: 顶栏信息行没有裁剪（overflow-x=${initial.infoPanelOverflowX}；长车名会画到「参数」按钮下面）`)
   }
@@ -95,7 +95,7 @@ async function runMobileScenario(env, scenario) {
       `${label}: 弹种下拉被截断（scrollWidth=${initial.shellSelectClipped.scrollWidth} > clientWidth=${initial.shellSelectClipped.clientWidth}，最长选项 ${initial.shellSelectClipped.widestOptionChars} 字）`)
   }
   checkTouchTargets(failures, initial, label)
-  checkSceneBand(failures, initial, label)
+  checkClearScene(failures, initial, label)
   if (initial.turretControls?.visible) {
     check(failures, initial.turretRowsInline === true, `${label}: 炮塔 / 炮管角度条不是单行`)
     check(failures, initial.turretControls.top >= initial.heading.bottom - 1 && initial.turretControls.bottom <= initial.topBar.bottom + 1,
@@ -140,10 +140,10 @@ async function runMobileScenario(env, scenario) {
     }
   }
   checkCommonGeometry(failures, opened, `${label} (expanded)`)
-  console.log(`[browser-armor-mobile] ${label} metrics: topBar=${initial.topBar?.height}px infoPanel=${initial.infoPanelHeight}px `
+  console.log(`[browser-armor-mobile] ${label} metrics: vehicleCard=${initial.topBar?.width}×${initial.topBar?.height}px infoPanel=${initial.infoPanelHeight}px `
     + `shellClipped=${initial.shellSelectClipped ? initial.shellSelectClipped.clipped : 'n/a'} `
     + `configSelect=${opened.configSelect ? opened.configSelect.height + 'px' : 'n/a'} `
-    + `eqOpts=[${opened.eqOpts.map((option) => option.width + 'x' + option.height).join(',')}] sceneBand=${initial.bottomBar.top - initial.topBar.bottom}px`)
+    + `eqOpts=[${opened.eqOpts.map((option) => option.width + 'x' + option.height).join(',')}]`)
 
   await page.tap({ ...opened.tools.center, touch: scenario.touch })
   const collapsed = await page.probe(armorLayoutProbe)
@@ -245,7 +245,7 @@ async function runMobileBackScenario(env, scenario) {
   check(failures, layout.unifiedVehicleCard && layout.back.left >= layout.topBar.left
     && layout.back.right <= layout.topBar.right, `${label}: return button must be inside the vehicle card`)
   check(failures, Math.abs(layout.topBar.top - layout.root.top - 8) <= 2, `${label}: card must start at the scene inset`)
-  checkSceneBand(failures, layout, label)
+  checkClearScene(failures, layout, label)
   checkCommonGeometry(failures, layout, label)
 
   await env.chrome.client.send('Target.closeTarget', { targetId })
