@@ -251,11 +251,16 @@ export function createWaterReflection({
       const excluded = [...new Set([...meshes, ...(getExcludedRoots?.() || [])])].filter((o): o is THREE.Object3D => !!o)
       const prevExcluded = excluded.map((o) => o.visible)
       const prevTarget = renderer.getRenderTarget()
+      const shadowMap = renderer.shadowMap
+      const { autoUpdate, needsUpdate } = shadowMap
       const refraction = refractionEnabled && [...materials].some((mat) => mat.uniforms.uHasRefractionProps?.value)
         ? ensureRefractionTarget(target.width, target.height) : null
       for (const o of excluded) o.visible = false
       const activeTimer = timer?.begin('reflection') ? timer : null
       try {
+        // The main render owns shadow-map updates. Water passes sample the existing map.
+        shadowMap.autoUpdate = false
+        shadowMap.needsUpdate = false
         renderer.setRenderTarget(target)
         renderer.render(scene, virtualCamera)
         if (refraction) {
@@ -263,6 +268,8 @@ export function createWaterReflection({
           renderer.render(scene, camera)
         }
       } finally {
+        shadowMap.autoUpdate = autoUpdate
+        shadowMap.needsUpdate = needsUpdate
         activeTimer?.end()
         renderer.setRenderTarget(prevTarget)
         excluded.forEach((o, i) => { o.visible = prevExcluded[i] })

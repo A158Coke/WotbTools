@@ -54,6 +54,7 @@ function fakeRenderer(width = 800, height = 600) {
   return {
     render,
     setRenderTarget,
+    shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false },
     getRenderTarget: () => null,
     getDrawingBufferSize: (v: THREE.Vector2) => v.set(width, height),
   } as unknown as THREE.WebGLRenderer & { render: ReturnType<typeof vi.fn> }
@@ -93,6 +94,7 @@ describe('Ultra water refraction', () => {
     renderer.render.mockImplementation(() => {
       expect(upgraded.visible).toBe(false)
       expect(legacy.visible).toBe(false)
+      expect(renderer.shadowMap).toMatchObject({ enabled: true, autoUpdate: false, needsUpdate: false })
     })
     const refl = createWaterReflection({ getWaterMeshes: () => meshes, getWaterLevel: () => 0 })
     refl.setEnabled(true)
@@ -104,6 +106,7 @@ describe('Ultra water refraction', () => {
     expect(renderer.render.mock.calls[0][1]).not.toBe(cam)
     expect(renderer.render.mock.calls[1][1]).toBe(cam)
     expect(vi.mocked(renderer.setRenderTarget).mock.lastCall).toEqual([null])
+    expect(renderer.shadowMap).toMatchObject({ enabled: true, autoUpdate: true, needsUpdate: false })
     expect(upgraded.visible).toBe(true)
     expect(upgraded.material.transparent).toBe(false)
     expect(upgraded.material.polygonOffset).toBe(false)
@@ -122,6 +125,24 @@ describe('Ultra water refraction', () => {
     renderer.render.mockClear()
     refl.update(renderer, scene, cam)
     expect(renderer.render).toHaveBeenCalledOnce()
+    refl.dispose()
+  })
+
+  it('restores an explicitly requested main shadow update even if an offscreen render throws', () => {
+    const mesh = waterMesh()
+    const renderer = fakeRenderer()
+    renderer.shadowMap.autoUpdate = false
+    renderer.shadowMap.needsUpdate = true
+    renderer.render.mockImplementation(() => {
+      expect(renderer.shadowMap.needsUpdate).toBe(false)
+      throw new Error('failed offscreen pass')
+    })
+    const refl = createWaterReflection({ getWaterMeshes: () => [mesh], getWaterLevel: () => 0 })
+    refl.setEnabled(true)
+    expect(() => refl.update(renderer, sceneWith([mesh]),
+      camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3()))).toThrow('failed offscreen pass')
+    expect(renderer.shadowMap).toMatchObject({ enabled: true, autoUpdate: false, needsUpdate: true })
+    expect(mesh.visible).toBe(true)
     refl.dispose()
   })
 

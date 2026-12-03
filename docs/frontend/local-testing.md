@@ -270,7 +270,7 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
   全量 `pnpm test`。不因小改动重复跑全量测试或 build。
 - 浏览器门禁（真实 Chrome；**完整清单以 [`../../frontend/package.json`](../../frontend/package.json)
   的 `test:browser-*` scripts 与 `../../frontend/scripts/` 下的 gate 脚本为权威**，新增 gate 随其特性一起落地；改对应代码时保持通过）：
-  - `pnpm run test:browser-layout` —— Playback 布局（PC / tablet / mobile 实际 CSS geometry 与 form isolation）；
+  - `pnpm run test:browser-layout` —— Playback 布局（PC / tablet / mobile 实际 CSS geometry 与 form isolation）。Chrome 若在用例开始前未发布调试端口，脚本清理首个进程和临时配置后重试一次。第二次启动失败或任一布局断言失败时，门禁返回失败；
   - `pnpm run test:browser-mobility-readings` —— 机动读数的滑轨几何、快慢正反拖动、Alt 浮层滚动、触屏和大屏；可用 `CHROME_BIN` 指定浏览器，`MOBILITY_EVIDENCE_DIR` 保存截图、输入记录和带时间戳的录屏帧。CI 接入 `Browser fast gates`；原生 Windows Edge 菜单行为需在对应浏览器另验。
   - `pnpm run test:browser-mobility-picker` —— 使用 747 辆确定性夹具，真实应用与 portal 覆盖 440×956、360×640、390×844 的原生触摸和桌面；检查筛选可见可滚、完成后结果列表实际 `scrollTop` 变化、搜索/隐藏草稿/位置保留、Escape 焦点和确认添加。筛选滚动用例固定子面板测试视窗为 320px，先断言内容实际溢出，再以原生触摸验证；设备 CSS 视口保持不变，440×956 另有禁用滚动的负向对照，避免字体差异使不溢出的内容被误判为滚动失败。`PICKER_EVIDENCE_DIR` 保存截图、事件和几何 JSON；`PICKER_WIDTH` 可只选一个已定义宽度。修前对照在原始 main 的独立 worktree 中运行同一脚本并设置 `PICKER_BASELINE=1`。桌面触摸模拟不证明 Android / iOS 真机、系统输入法或系统返回键行为。
   - `pnpm run test:browser-interaction` —— 交互（hit target、pointer-events、capability 切换、认证门禁、播放控件）。
