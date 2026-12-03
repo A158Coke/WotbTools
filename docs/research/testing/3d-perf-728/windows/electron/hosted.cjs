@@ -9,7 +9,6 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
   const suffix = desktop ? ' Login ' + require('node:crypto').createHash('sha256')
     .update(JSON.stringify(desktop)).digest('hex').slice(0, 16) : ''
   dataPath ??= join(app.getPath('appData'), 'WoTBTools Windows Preview' + suffix)
-  let cancel = () => {}
   mkdirSync(dataPath, { recursive: true })
   app.setPath('userData', dataPath)
   app.setPath('sessionData', dataPath)
@@ -105,7 +104,6 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
       Menu.setApplicationMenu(Menu.buildFromTemplate([{
         label: 'WoTBTools',
         submenu: [
-          ...(desktop ? [{ label: '取消浏览器授权', click: () => cancel() }] : []),
           { label: '打开本地回放（离线）', click: () => { void openOffline().catch(() => console.error('Offline replay could not open')) } },
           { label: '在默认浏览器打开官网', click: () => openInBrowser(site + '/') },
           { type: 'separator' },
@@ -115,7 +113,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
       }]))
     }
     const siteWindow = createWindow(true)
-    if (desktop) cancel = require('./desktop-ipc.cjs').attachDesktop(siteWindow, desktop, dataPath, send)
+    if (desktop) require('./desktop-ipc.cjs').attachDesktop(siteWindow, desktop, dataPath, send)
     const onlineReady = siteWindow.loadURL(origin + '/?view=replay').catch(async error => {
       if (!visible) throw error
       console.error('Website unavailable. Opening local replay.')

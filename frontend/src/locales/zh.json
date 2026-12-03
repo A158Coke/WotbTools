@@ -1,4 +1,23 @@
 {
+  "windowsLogin": {
+    "choose": "选择登录方式",
+    "waiting": "等待浏览器授权",
+    "cancelled": "已取消登录",
+    "failed": "未完成登录",
+    "success": "登录成功",
+    "hint": "请在系统浏览器中完成授权，然后回到这个窗口。",
+    "asia": "亚服",
+    "eu": "欧服",
+    "na": "北美服",
+    "local": "运维登录",
+    "waitingHint": "请在浏览器中完成授权。如需手机确认，请按页面提示操作。此窗口会自动核对账号，等待时间为三分钟。",
+    "cancelledHint": "你可以关闭之前的授权页，重新选择登录方式。",
+    "failedHint": "请检查网络，关闭旧授权页后重试。",
+    "successHint": "已核对你的账号。",
+    "cancel": "取消授权",
+    "continue": "继续",
+    "retry": "重新登录"
+  },
   "mob1016": {
     "holdAlt": "按住 Alt 展开并固定时刻",
     "releaseAlt": "可滚动查看，松开 Alt 收起",

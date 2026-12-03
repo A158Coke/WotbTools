@@ -1,5 +1,5 @@
 const { dialog, ipcMain, safeStorage, shell } = require('electron')
-const { providers, isAppPage } = require('./desktop-config.cjs')
+const { isAppPage } = require('./desktop-config.cjs')
 const { desktopAuth, LoginFailure } = require('./desktop-auth.cjs')
 const { cancelOnPageExit } = require('./desktop-callback.cjs')
 const { protectedStore } = require('./desktop-store.cjs')
@@ -28,29 +28,21 @@ function attachDesktop(window, config, directory, request) {
   const focus = () => {
     if (window.isDestroyed()) return
     if (window.isMinimized()) window.restore()
+    window.show()
     window.focus()
+    if (!window.isFocused()) window.flashFrame(true)
   }
   handle('windows:session', seconds => auth.session(seconds))
-  handle('windows:login', async (_, active) => {
-    const { response } = await dialog.showMessageBox(window, {
-      message: '选择登录方式', detail: '在系统浏览器中完成授权。可在 WoTBTools 菜单取消，3 分钟后自动超时。',
-      buttons: [...providers.values(), '取消'], cancelId: providers.size, noLink: true,
-    })
-    if (!active() || response >= providers.size) return null
-    const title = window.getTitle()
-    window.setTitle('等待浏览器授权 · 可在 WoTBTools 菜单取消')
+  window.on('focus', () => window.flashFrame(false))
+  handle('windows:cancel', () => auth.cancel())
+  handle('windows:login', async (provider, active) => {
     try {
-      return await auth.login([...providers.keys()][response])
+      const session = await auth.login(provider)
+      return session ? { session } : { cancelled: true }
     } catch (error) {
-      if (active()) {
-        focus()
-        await dialog.showMessageBox(window, { type: 'warning', message: '未完成登录',
-          detail: error instanceof LoginFailure ? error.message : '请关闭旧授权页，确认浏览器可用后重试。' })
-      }
-      return null
+      return { error: error instanceof LoginFailure ? error.message : '' }
     } finally {
-      if (!window.isDestroyed()) window.setTitle(title)
-      focus()
+      if (active()) focus()
     }
   })
   handle('windows:logout', async () => {
@@ -66,7 +58,6 @@ function attachDesktop(window, config, directory, request) {
     auth.cancel()
     for (const channel of channels) ipcMain.removeHandler(channel)
   })
-  return auth.cancel
 }
 
 module.exports = { attachDesktop }

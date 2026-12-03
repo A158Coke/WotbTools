@@ -2,10 +2,7 @@ const { site, identity, assets } = require('./hosted-policy.cjs')
 
 const clientId = 'wotbtools-windows'
 const callback = 'http://127.0.0.1:49173/windows/'
-const providers = new Map([
-  ['idp-qq', 'QQ'], ['wargaming-asia', 'Wargaming 亚洲'],
-  ['wargaming-eu', 'Wargaming 欧洲'], ['wargaming-na', 'Wargaming 北美'], ['local', '运维登录'],
-])
+const providers = new Set(['idp-qq', 'wargaming-asia', 'wargaming-eu', 'wargaming-na', 'local'])
 const production = { site, assets, issuer: identity + '/realms/wotbtools' }
 
 function isAppPage(value) {

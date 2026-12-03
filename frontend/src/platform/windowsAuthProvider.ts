@@ -1,8 +1,10 @@
+import { requestWindowsLogin, closeWindowsLogin } from './windowsLogin.js'
 import type { AuthClaims, AuthProvider } from '../types/auth.js'
 
 type Session = { token: string; claims: AuthClaims } | null
 interface WindowsAuth {
-  login(): Promise<Session>
+  login(provider: string): Promise<{ session: NonNullable<Session> } | { cancelled: true } | { error: string }>
+  cancel(): Promise<void>
   logout(): Promise<void>
   session(minValidity: number): Promise<Session>
 }
@@ -35,14 +37,24 @@ export function createWindowsAuthProvider(bridge: WindowsAuth): AuthProvider {
     },
     async login(destination) {
       const expected = ++epoch
-      const result = await bridge.login()
-      if (!result || !apply(result, expected)) return false
+      const ok = await requestWindowsLogin({
+        cancel: () => bridge.cancel(),
+        async authorize(provider) {
+          const reply = await bridge.login(provider)
+          if (!('session' in reply)) return reply
+          if (!apply(reply.session, expected)) return { cancelled: true }
+          const claims = reply.session.claims
+          return { account: claims.displayName || claims.preferred_username || '' }
+        },
+      })
+      if (!ok || expected !== epoch || !current) return false
       if (destination && destination !== location.href && new URL(destination).origin === location.origin) {
         location.assign(destination)
       }
       return true
     },
     async logout() {
+      closeWindowsLogin(true)
       apply(null, ++epoch)
       await bridge.logout()
     },
@@ -56,7 +68,7 @@ export function createWindowsAuthProvider(bridge: WindowsAuth): AuthProvider {
     },
     onAuthChanged(callback) {
       notify = callback
-      return () => { epoch++; notify = () => {} }
+      return () => { epoch++; closeWindowsLogin(true); notify = () => {} }
     },
   }
 }

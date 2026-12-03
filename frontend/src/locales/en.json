@@ -1,4 +1,23 @@
 {
+  "windowsLogin": {
+    "choose": "Choose how to sign in",
+    "waiting": "Waiting for authorization",
+    "cancelled": "Sign-in cancelled",
+    "failed": "Sign-in incomplete",
+    "success": "Signed in",
+    "hint": "Authorize in your browser, then return to this window.",
+    "asia": "Asia",
+    "eu": "Europe",
+    "na": "NA",
+    "local": "Operations sign-in",
+    "waitingHint": "Finish in your browser, including any phone confirmation. This window will check your account. The request expires after three minutes.",
+    "cancelledHint": "Close the previous browser tab before trying again.",
+    "failedHint": "Check your connection, close the previous tab and try again.",
+    "successHint": "Your account has been verified.",
+    "cancel": "Cancel sign-in",
+    "continue": "Continue",
+    "retry": "Try again"
+  },
   "mob1016": {
     "holdAlt": "Hold Alt to expand and hold this time",
     "releaseAlt": "Scroll to browse; release Alt to collapse",

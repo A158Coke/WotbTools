@@ -97,7 +97,13 @@ test('rejects wrong state, duplicate parameters, wrong issuer and stale callback
     old = url.href
     const response = await fetch(url)
     assert.equal(response.status, 200)
-    assert.doesNotMatch(await response.text(), /one-use-code/)
+    assert.match(response.headers.get('content-type'), /text\/html/)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const page = await response.text()
+    assert.match(page, /WoTBTools/)
+    assert.match(page, /任务栏/)
+    assert.doesNotMatch(page, /one-use-code|登录成功|<script/i)
+    assert.equal(page.includes(url.searchParams.get('state')), false)
   }
   await f.start().login('idp-qq')
   await f.start().login('wargaming-asia')
@@ -125,6 +131,13 @@ test('mismatched issuer, audience, client, broker, nonce, subject, session and A
     await assert.rejects(f.start().login('idp-qq'))
     assert.equal(f.saved, null)
   }
+})
+
+test('expired authorization is a retryable failure, not a user cancellation', async () => {
+  const f = fixture()
+  f.invalid = true
+  await assert.rejects(f.start().login('idp-qq'), /失效/)
+  assert.equal(f.saved, null)
 })
 
 test('offline profile retains a verified rotation, invalid grant removes it', async () => {

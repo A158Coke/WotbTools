@@ -49,7 +49,12 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
     }
     active()
     if (!response.ok) {
-      if (tokens.error === 'invalid_grant') { current = null; store.clear(); return null }
+      if (tokens.error === 'invalid_grant') {
+        current = null
+        store.clear()
+        if (expected.nonce) throw new LoginFailure('本次授权已失效，请重新登录。')
+        return null
+      }
       throw new LoginFailure('认证服务未接受本次请求，请重新登录。')
     }
     let result
