@@ -13,16 +13,11 @@ describe('TankConfigPanel mobile module layout', () => {
     expect(source).not.toMatch(/tp-module-cell-head/)
   })
 
-  it('桌面保留 4 列矩阵，手机分组标题只出现在有选项的类型下', () => {
-    expect(source).toMatch(/class="tp-module-matrix"[\s\S]*?class="tp-module-head"/)
-    expect(source).toMatch(/moduleRows\.value\.filter\(row => row\.options\.length > 0\)/)
-    expect(source).toMatch(/@media \(width < 768px\)[\s\S]*?\.tp-module-groups \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/)
-  })
-
-  it('手机装备矩阵按 9 对候选分组：横纵组间均为 12px、组内 2px', () => {
-    const mobile = source.slice(source.indexOf('@media (width < 768px)'))
-    expect(mobile).toMatch(/\.tp-dev-matrix \{ gap: var\(--space-3\); \}/)
-    expect(mobile).toMatch(/\.tp-dev-slot \{[^}]*gap: calc\(var\(--space-1\) \/ 2\);/)
+  it('模块和装备分别按可用宽度布局', () => {
+    expect(source).toContain('@container modules')
+    expect(source).toContain('grid-template-rows: subgrid')
+    expect(source).toContain('@container equipment')
+    expect(source).toContain('repeat(auto-fit, minmax(var(--hit-min-comfortable), 1fr))')
   })
 
   it('手机模块卡片紧凑但仍保留 44px 触控高度，装备与补给不小于 44px', () => {

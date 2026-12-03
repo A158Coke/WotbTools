@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { shotViewerQuery, fetchShotTankData } from './agentData.js'
+import { loadTankIconCrops, shotViewerQuery, fetchShotTankData } from './agentData.js'
 import { assetProvider } from './assetProvider.js'
 
 vi.mock('./assetProvider.js', () => ({
@@ -10,6 +10,17 @@ vi.mock('./assetProvider.js', () => ({
     throw new Error(`asset ${path}: HTTP 404`)
   }) },
 }))
+
+it('shares pending crops, retries on the next mount after failure and caches success', async () => {
+  const icons = { 1: { w: 90 } }
+  assetProvider.json.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ icons })
+  const first = loadTankIconCrops()
+  expect(loadTankIconCrops()).toBe(first)
+  expect(await first).toBeNull()
+  expect(await loadTankIconCrops()).toEqual(icons)
+  expect(await loadTankIconCrops()).toEqual(icons)
+  expect(assetProvider.json).toHaveBeenCalledTimes(2)
+})
 
 describe('fetchShotTankData（包内 tank/{id}.json 的紧凑投影）', () => {
   it('只保留射击链所需字段（config 顺序 + pitch_limits + shell_global_ids）', async () => {

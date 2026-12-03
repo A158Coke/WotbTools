@@ -20,6 +20,67 @@ const results = []
 let lastPage = null
 
 
+const hudBoundary = { name: 'armor-hud-boundaries', width: 740, height: 360, touch: true }
+async function runHudBoundary(env) {
+  const failures = []
+  const { targetId, sessionId } = await env.chrome.openPage()
+  const page = new Page(env.chrome.client, sessionId)
+  lastPage = page
+  await page.enable()
+  await page.emulate(hudBoundary)
+  const url = env.origin + '/?view=agent-armor&ws-auth=1&tank=' + FIXTURE_TANK_ID + '&assets=' + encodeURIComponent(env.assets)
+  await page.goto(url)
+  await page.waitFor(() => !!document.querySelector('.armor-camera-presets button:enabled'), { label: 'preset controls' })
+  for (const [width, height, immersive] of [[740, 600, true], [767, 501, true], [768, 501, false], [768, 500, true], [360, 740, false], [740, 360, true]]) {
+    await page.emulate({ width, height, touch: true })
+    await page.waitForValue('document.documentElement.dataset.shellChrome === "immersive"', value => value === immersive)
+    const state = await page.callWith(() => {
+      const root = document.querySelector('.armor-view')
+      return { reserve: getComputedStyle(root).getPropertyValue('--immersive-nav-reserve').trim(),
+        menu: !!document.querySelector('[data-testid=nav-menu]'), back: !!root.querySelector('.armor-back') }
+    })
+    check(failures, state.back && (!immersive || (!state.menu && state.reserve === '0px')), width + 'x' + height + JSON.stringify(state))
+  }
+  await page.installInputTrace()
+  for (const expanded of [false, true]) {
+    if (expanded) await page.tap({ ...(await page.probe(armorLayoutProbe)).tools.center, touch: true })
+    for (const id of ['armor-camera-front', 'armor-camera-hull-down']) {
+      const points = await page.callWith((id, expanded) => {
+        const button = document.querySelector('[data-testid="' + id + '"]')
+        button.scrollIntoView({ block: 'center' })
+        const card = button.closest('.armor-vehicle-card')
+        card.scrollTop = expanded ? 2 : 0
+        if (expanded && card.scrollTop === 0) throw new Error('expanded card did not scroll')
+        const r = button.getBoundingClientRect()
+        const x = r.left + r.width / 2
+        const center = r.top + r.height / 2
+        // Touch adjustment can redirect near misses. Check each CSS pixel directly as well.
+        for (let offset = -22; offset < 22; offset++) {
+          const hit = document.elementFromPoint(x, center + offset + 0.5)
+          if (!button.contains(hit)) throw new Error(id + ' misses offset ' + offset + ' (expanded=' + expanded + ')')
+        }
+        return [center - 21, center, center + 21].map(y => ({ x, y }))
+      }, id, expanded)
+      for (const point of points) {
+        await page.resetInputTrace()
+        await page.tap({ ...point, touch: true })
+        const trace = await page.inputTrace()
+        check(failures, trace.clickCount === 1 && trace.click?.testId === id, JSON.stringify({ expanded, id, point, click: trace.click }))
+      }
+    }
+  }
+  await page.goto(url + '&shot=1&clean=1')
+  await page.waitFor(() => !!document.querySelector('.armor-standalone-exit'), { label: 'clean exit' })
+  const exit = await page.callWith(() => {
+    const r = document.querySelector('.armor-standalone-exit').getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  await page.tap({ ...exit, touch: true })
+  await page.waitFor(() => !document.querySelector('.armor-standalone-exit'), { label: 'leave clean shot' })
+  await env.chrome.client.send('Target.closeTarget', { targetId })
+  results.push({ name: hudBoundary.name, failures, viewport: 'rotation' })
+}
+
 const MOBILE_SCENARIOS = [
   { name: 'armor-390x844-portrait-coarse', width: 390, height: 844, touch: true },
   { name: 'armor-360x640-small-coarse', width: 360, height: 640, touch: true },
@@ -46,6 +107,12 @@ async function runMobileScenario(env, scenario) {
   await page.waitFor(() => !!document.querySelector('[data-testid="armor-stage"]'), { label: 'armor stage' })
   if (scenario.assetless) {
     await page.waitFor(() => !!document.querySelector('[data-testid="scene3d-error"]'), { label: 'assetless failure' })
+    const exitHit = await page.callWith(() => {
+      const back = document.querySelector('[data-testid=armor-back]')
+      const r = back.getBoundingClientRect()
+      return back.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+    })
+    check(failures, exitHit, 'error overlay must leave the local exit reachable')
     await dismissStatusOverlays(page)
   } else {
     await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"]') && !document.querySelector('[data-testid="scene3d-error"]') && !document.querySelector('#target-select').disabled, { label: 'viewer initialized' })
@@ -304,13 +371,13 @@ async function runDesktopScenario(env, scenario) {
   const sceneSpace5 = layout.sceneTokens?.space5 ?? 20
   check(failures, sceneSpace2 === expectedSpace2 && sceneSpace5 === expectedSpace5,
     `${label}: 场景间距 token space-2/space-5 为 ${sceneSpace2}/${sceneSpace5}，期望 ${expectedSpace2}/${expectedSpace5}`)
-  const cardInset = scenario.phoneLandscape ? sceneSpace5 + 52 : sceneSpace5
+  const cardInset = sceneSpace5
   check(failures, Math.abs(barRel.top - sceneSpace5) <= 2 && Math.abs(barRel.left - cardInset) <= 2,
     `${label}: combined card must begin at the safe-area inset`)
   if (scenario.phoneLandscape) {
-    const menu = await page.evaluate(`(() => { const el = document.querySelector('[data-testid="nav-menu"]'); if (!el) return null; const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { right: r.right, hit: !!hit && el.contains(hit) } })()`)
-    check(failures, menu?.hit === true && layout.back && menu.right <= layout.back.left,
-      `${label}: 沉浸态左上菜单按钮不可达或与返回键重叠（menu=${JSON.stringify(menu)} back.left=${layout.back?.left}）`)
+    const menu = await page.evaluate(`document.querySelector('[data-testid="nav-menu"]') !== null`)
+    check(failures, menu === false && layout.back?.visible === true,
+      `${label}: 沉浸态不应再渲染左上全局菜单按钮，且返回键必须可见（menu=${menu} back=${JSON.stringify(layout.back)}）`)
   }
   checkInspectorRegions(failures, layout, label)
   const panelWidth = layout.rightBar?.width
@@ -1324,6 +1391,7 @@ try {
   const env = { origin, chrome: chromeCdp, assets: assets.origin, compactAssets: compactAssets.origin, pickerAssets: pickerAssets.origin, staggeredAssets: staggeredAssets.origin, contextLossSelectionAssets: contextLossSelectionAssets.origin, contextLossRouteRebuildAssets: contextLossRouteRebuildAssets.origin }
   const shotContext = { results, trackPage: page => { lastPage = page } }
   const runs = [
+    { scenario: hudBoundary, run: () => runHudBoundary(env) },
     ...SHOT_SCENARIOS.map(scenario => ({ scenario, run: () => runShotActionsScenario(env, scenario, shotContext) })),
     ...SHOT_LANDSCAPE_SCENARIOS.map(scenario => ({ scenario, run: () => runShotLandscapeScenario(env, scenario, shotContext) })),
     ...COMPACT_LANDSCAPE_SCENARIOS.map(scenario => ({ scenario, run: () => runCompactLandscapeScenario(env, scenario) })),

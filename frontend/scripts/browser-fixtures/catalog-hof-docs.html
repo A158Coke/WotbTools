@@ -46,6 +46,15 @@
   document.documentElement.dataset.theme = profile === 'winter' ? 'light' : 'dark'
   const mode = query.get('mode') || 'catalog'
   const tanks = [
+    ...[11057, 12849, 5681, 7297, 19825, 22129].map((id, i) => ({
+      id, name: mode === 'covers'
+        ? ['114 SP2', '116-F3', '121B', '60TP Lewandowskiego', 'AC Atlas', 'AC Teichos'][i]
+        : ['连续很长的目录名称需要完整显示', 'LongUnbrokenCatalogName', 'Длинное название машины'][i % 3],
+      tier: 10, nation: ['china', 'china', 'china', 'european', 'other', 'other'][i],
+      type: [2, 5].includes(i) ? 'mediumTank' : 'heavyTank', aliases: [],
+      hp: [2600, 2600, 2000, 2600, 2350, 2050][i], pen_max: [325, 301, 300, 312, 337, 250][i],
+      category: [0, 1, 2, 5].includes(i) ? 'collector' : 'regular',
+    })),
     // category 是卡片消费口径（normalizeTankCache: premium 胜出）；is_* 保留上游字段形状。
     { id: 9001, name: '测试重坦', tier: 10, nation: 'germany', type: 'heavyTank', aliases: [], hp: 2000, pen_max: 250, category: 'premium', is_premium: true },
     { id: 9002, name: '测试中坦', tier: 9, nation: 'usa', type: 'mediumTank', aliases: [], hp: 1500, pen_max: 220, category: 'collector', is_collector: true },
@@ -53,6 +62,11 @@
     { id: 9003, name: '测试双标坦', tier: 10, nation: 'germany', type: 'mediumTank', aliases: [], hp: 1600, pen_max: 230, category: 'premium', is_premium: true, is_collector: true },
   ]
   const fixture = UPGRADE_TANKS.find(tank => tank.modules.tankId === 30241)
+  if (mode === 'tank-config-standard') {
+    fixture.detail.tier = fixture.modules.tier = 10
+    delete fixture.modules.upgradeProgression
+    fixture.modules.engines[0]['name_zh-Hans'] = 'LongUnbrokenNameForContainerResizeRegression'
+  }
   const catalog = {
     devices: DEVICES.devices, devicePresets: DEVICES.presets,
     consumables: CONSUMABLES.items, provisions: PROVISIONS.items,
@@ -81,7 +95,7 @@
         groups: groups.value, current: pair.value.current, base: pair.value.base,
         gunMeta: { caliber: 114, type: 'regular' }, pitchLimits: { min: -18, max: 10 },
         shells: shells.value, onSelectShell: shell => apply({ shell }),
-      }) : mode === 'tank-config' ? h('section', { style: { maxWidth: 'var(--tank-config-max)' } }, [h(TankConfigPanel, {
+      }) : mode.startsWith('tank-config') ? h('section', { style: { maxWidth: 'var(--tank-config-max)' } }, [h(TankConfigPanel, {
         ...fixture, catalog, selection: selection.value, onUpdate: apply,
         onCycleSkill: (id, max) => {
           const skills = { ...selection.value.skills }
@@ -93,7 +107,7 @@
         onClearSkills: () => apply({ skills: {}, conditionalSkills: false }),
       })]) : mode === 'hof' ? h(HoFPage) : mode === 'dialog' ? h(AppDialog, { open: true, title: 'Fixture' }, () => h(VehiclePicker, { modelValue: null, inputId: 'dialog-vehicle', options: tanks.map(tank => ({ id: tank.id, label: tank.name })) }))
         : mode === 'docs' ? h(MarkdownDocPage, { source })
-        : h(TankCatalogMenu, { tanks, filters: filters.value, 'onUpdate:filters': value => { filters.value = value }, onSelect: value => { selected.value = String(value.id) } }),
+        : h(TankCatalogMenu, { tanks: mode === 'covers' ? tanks.slice(0, 6) : tanks, filters: filters.value, 'onUpdate:filters': value => { filters.value = value }, onSelect: value => { selected.value = String(value.id) } }),
       h('output', { 'data-testid': 'catalog-selected' }, selected.value),
     ])
   } })
