@@ -1,0 +1,114 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { git, identify, isolate, unchanged } from '../identity.mjs'
+import { restoreGenerated } from '../runner.mjs'
+import { conclude } from '../checks.mjs'
+import { execute, environment } from '../process.mjs'
+import { closeBrowser } from '../../../../frontend/scripts/browser-chrome.mjs'
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'preflight-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }))
+  const root = join(dir, 'src')
+  mkdirSync(root)
+  const g = (...args) => git(root, ...args)
+  const put = (p, text) => writeFileSync(join(root, p), text)
+  g('init', '-q')
+  g('config', 'user.name', 'fixture')
+  g('config', 'user.email', 'fixture@example.invalid')
+  g('config', 'commit.gpgsign', 'false')
+  put('old', 'one')
+  put('hidden', 'keep')
+  put('delete', 'remove')
+  g('add', '.')
+  g('commit', '-qm', 'initial')
+  return { root, dir, copy: join(dir, 'copy'), g, put }
+}
+
+test('quick copies final bytes and unusual paths, excludes ignored cached deletion, preserves index/refs', t => {
+  const { root, copy, g, put } = fixture(t)
+  put('old', 'staged')
+  g('add', 'old')
+  put('old', 'final')
+  g('rm', 'delete')
+  g('rm', '--cached', 'hidden')
+  put('.gitignore', 'hidden\n')
+  const name = process.platform === 'win32' ? '中文 空格' : '中文 "换\n行"'
+  put(name, 'new')
+  const opts = { base: 'HEAD', mode: 'quick' }
+  const before = identify(root, opts)
+  const refs = g('show-ref'), index = g('write-tree')
+  isolate(root, copy, before)
+  assert.equal(readFileSync(join(copy, 'old'), 'utf8'), 'final')
+  assert.equal(readFileSync(join(copy, name), 'utf8'), 'new')
+  for (const p of ['hidden', 'delete']) {
+    assert.equal(existsSync(join(copy, p)), false)
+    assert.ok(before.changes.some(c => c.path === p && c.status === 'D'))
+  }
+  assert.equal(readFileSync(join(root, 'hidden'), 'utf8'), 'keep')
+  assert.equal(g('write-tree'), index)
+  assert.equal(g('show-ref'), refs)
+  unchanged(root, opts, before)
+  put('old', 'edited again')
+  assert.throws(() => unchanged(root, opts, before), /changed/)
+})
+
+test('commit isolation restores generated differences and rejects missing or disconnected bases', t => {
+  const { root, copy, dir, g } = fixture(t)
+  assert.throws(() => identify(root, { base: 'missing' }), /connected history/)
+  const other = g('commit-tree', 'HEAD^{tree}', '-m', 'disconnected')
+  assert.throws(() => identify(root, { base: other }), /connected history/)
+  isolate(root, copy, identify(root, { base: 'HEAD', mode: 'prepush' }))
+  writeFileSync(join(copy, 'old'), 'generated')
+  const row = { artifactPaths: [] }
+  restoreGenerated(copy, dir, row)
+  assert.equal(row.reasonCode, 'generated_diff')
+  assert.match(readFileSync(join(dir, 'generated.patch'), 'utf8'), /generated/)
+  assert.equal(git(copy, 'status', '--porcelain'), '')
+  assert.equal(readFileSync(join(root, 'old'), 'utf8'), 'one')
+})
+
+test('PR fork point and dispatch two-point comparisons differ, renames expand both ends', t => {
+  const { root, g, put } = fixture(t)
+  g('branch', 'base')
+  g('mv', 'old', 'Moved')
+  g('commit', '-qm', 'rename')
+  const head = g('rev-parse', 'HEAD')
+  g('checkout', 'base')
+  put('base-only', 'x')
+  g('add', '.')
+  g('commit', '-qm', 'base moved')
+  g('checkout', '--detach', head)
+  assert.deepEqual(identify(root, { base: 'base' }).changes.map(c => c.path).sort(), ['Moved', 'old'])
+  assert.ok(identify(root, { base: 'base', event: 'workflow_dispatch' }).changes.some(c => c.path === 'base-only'))
+})
+
+test('timeout, abort, unavailable executable and unresponsive CDP finish within bounds', { timeout: 20000 }, async t => {
+  const { root } = fixture(t)
+  const controller = new AbortController()
+  const call = (name, cmd, ms) => execute(cmd, root, environment(), join(root, name), ms, controller.signal)
+  const hang = [process.execPath, '-e', 'setInterval(()=>{},1000)']
+  assert.equal((await call('timeout', hang, 100)).reasonCode, 'timeout')
+  assert.equal((await call('missing', ['no-such-preflight-tool'], 1000)).reasonCode, 'missing_tool')
+  const pending = call('abort', hang, 10000)
+  controller.abort()
+  assert.equal((await pending).reasonCode, 'interrupted')
+  await closeBrowser({ send: () => new Promise(() => {}) }, 15)
+})
+
+test('failure outranks incomplete, unsupported owners stay visible, interruption outranks both', () => {
+  const r = { kind: 'run', unsupportedOwners: ['android'], checks: [{ requiredByLocalProfile: true, status: 'passed' }] }
+  conclude(r)
+  assert.equal(r.exitCode, 2)
+  assert.equal(r.localProfileStatus, 'passed')
+  r.checks[0].status = 'failed'
+  conclude(r)
+  assert.equal(r.exitCode, 1)
+  r.error = { exit: 130 }
+  conclude(r)
+  assert.equal(r.exitCode, 130)
+})
+

@@ -24,6 +24,15 @@ function chromeCandidates() {
   return candidates
 }
 
+export async function closeBrowser(client, timeout = 1500) {
+  let timer
+  try {
+    await Promise.race([client.send('Browser.close'), new Promise(resolve => { timer = setTimeout(resolve, timeout) })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export function findChrome() {
   const candidates = chromeCandidates()
   for (const candidate of candidates) {
@@ -31,7 +40,7 @@ export function findChrome() {
       if (existsSync(candidate)) return candidate
       continue
     }
-    if (spawnSync(candidate, ['--version'], { stdio: 'ignore' }).status === 0) return candidate
+    if (spawnSync(candidate, ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0) return candidate
   }
   throw new Error(`Chrome/Chromium executable not found; tried: ${candidates.join(', ')}`)
 }
@@ -101,15 +110,17 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
   const stderrLimit = 16 * 1024
   const portFile = join(userDataDir, 'DevToolsActivePort')
   let portState = 'missing'
+  // Under preflight Chrome inherits the supervised process group, including on timeout.
+  const separateGroup = process.platform !== 'win32' && !process.env.WOTB_PREFLIGHT_GROUP
   const cleanup = async (failed = false) => {
     if (child?.pid && (failed || (child.exitCode == null && child.signalCode == null))) {
       try {
-        if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
-        else process.kill(-child.pid, 'SIGTERM')
+        if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', timeout: 5000 })
+        else process.kill(separateGroup ? -child.pid : child.pid, 'SIGTERM')
       } catch { try { child.kill('SIGTERM') } catch { /* already gone */ } }
       for (let i = 0; i < 40 && child.exitCode == null && child.signalCode == null; i++) await delay(50)
       try {
-        if (process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL')
+        if (process.platform !== 'win32') process.kill(separateGroup ? -child.pid : child.pid, 'SIGKILL')
         else if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL')
       } catch { /* already gone */ }
     }
@@ -131,7 +142,7 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
       `--user-data-dir=${userDataDir}`,
       ...extraArgs,
       'about:blank',
-    ], { stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' })
+    ], { stdio: ['ignore', 'ignore', 'pipe'], detached: separateGroup })
     child.on('error', error => { spawnError = error })
     child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-stderrLimit) })
     const deadline = Date.now() + 30_000
@@ -170,7 +181,7 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
         return { targetId, sessionId }
       },
       async close() {
-        try { await client.send('Browser.close') } catch { /* best effort */ }
+        try { await closeBrowser(client) } catch { /* best effort */ }
         client.dispose()
         for (let i = 0; i < 60 && child.exitCode == null && child.signalCode == null; i++) await delay(50)
         await cleanup()
