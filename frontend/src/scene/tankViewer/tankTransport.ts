@@ -150,11 +150,7 @@ function applyUrlOptionsOnce(S: Host) {
             }
             controls.update();
             if (S.QP.get('heatmap') !== '0' && !S.penetrationMode && !S.collisionMode) {
-                S.penetrationMode = true;
-                const btn = byId('penetration-btn');
-                btn.classList.add('active'); btn.setAttribute('aria-pressed', 'true');
-                S.hm.applyPenetrationMode(true);
-                S.hm.refreshPenetrationResolution();
+                S.setPenetrationMode(true);
             }
             const shotNo = parseInt(S.QP.get('shot') ?? '', 10);
             const isShotReplay = !isNaN(shotNo);

@@ -76,6 +76,7 @@ interface TankBindings {
   hookRcClickRecorder(): void
   setArmorFilterRowVisible(visible: boolean): void
   setResultLegendVisible(visible: boolean): void
+  setPenetrationMode(on: boolean): void
   activeGunNumber(): number | null
   requestedShellIndex(): number
   reportDistance(): void

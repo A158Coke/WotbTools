@@ -24,17 +24,13 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key, args) => args ? `${key} 
 import { installHarness } from '../test/AgentArmorViewTestHarness.js'
 const { deferred, restoredMedia, scenes, setup, shots } = installHarness(mocks)
 describe('Armor recorded-shot navigation', () => {
-  it('距离快照只来自当前场景，滑杆不写路由，重建与错误态不保留旧读数', async () => {
+  it('弹种提示只接收当前场景的距离，重建与错误态不保留旧距离', async () => {
     const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1' } })
     const hud = wrapper.getComponent(ArmorShotHud)
     const state = { distance: 300, min: 3, max: 500, readOnly: false }
     scenes[0].options.onDistanceChange(state)
     await flushPromises()
     expect(hud.props('distanceState')).toEqual(state)
-    const query = { ...router.currentRoute.value.query }
-    hud.vm.$emit('distance', 400)
-    expect(scenes[0].setDistance).toHaveBeenCalledWith(400)
-    expect(router.currentRoute.value.query).toEqual(query)
     scenes[0].options.onLoadState({ state: 'error' })
     await flushPromises()
     expect(hud.props('distanceState')).toBeNull()
@@ -47,29 +43,13 @@ describe('Armor recorded-shot navigation', () => {
     await flushPromises()
     expect(wrapper.getComponent(ArmorShotHud).props('distanceState').distance).toBe(15)
   })
-  it('判定回传的本次弹道固定在点击值，相机中心变化不改写，重建与错误态清空', async () => {
-    const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1' } })
-    const state = { distance: 48, exactDistance: 48.4, factor: 1.4 }
-    scenes[0].options.onJudgmentDistance(state)
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState')).toEqual(state)
-    scenes[0].options.onDistanceChange({ distance: 300, exactDistance: 300.4, min: 3, max: 500, readOnly: false })
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState')).toEqual(state)
-    scenes[0].options.onLoadState({ state: 'error' })
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState')).toBeNull()
-    await router.replace({ query: { view: 'agent-armor', tank: '2' } })
-    await flushPromises()
-    scenes[0].options.onJudgmentDistance(state)
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState')).toBeNull()
-    scenes[1].options.onJudgmentDistance({ ...state, distance: 15, exactDistance: 15.2 })
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState').distance).toBe(15)
-    scenes[1].options.onJudgmentDistance(null)
-    await flushPromises()
-    expect(wrapper.getComponent(ArmorShotHud).props('shotState')).toBeNull()
+  it('groups the vehicle controls in one card and omits the separate readouts', async () => {
+    const { wrapper } = await setup({ query: { view: 'agent-armor', tank: '1' } })
+    const card = wrapper.get('#corner-tl')
+    for (const selector of ['.armor-back', '#info-panel', '.armor-tools', '#turret-controls', '#tank-selectors', '[data-testid="armor-camera-front"]']) {
+      expect(card.find(selector).exists()).toBe(true)
+    }
+    expect(wrapper.find('#armor-readouts, #armor-distance, .hud-summary').exists()).toBe(false)
   })
   it('shows tank names and recorded facts, disposes the previous scene, and respects navigation bounds', async () => {
     const { wrapper, router } = await setup()
