@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { DirectionalLight, OrthographicCamera, WebGLRenderer } from 'three'
+import type { DirectionalLight, Mesh, OrthographicCamera, WebGLRenderer } from 'three'
 
 // Single-cascade sun shadow map for the replay kernel (2026-11-30).
 //
@@ -20,6 +20,18 @@ const MAP_SIZE = 2048
 export interface SunShadowState {
   enabled: boolean
   range: number
+}
+
+export function canCastScenerySunShadow(mesh: Mesh): boolean {
+  if (mesh.userData.isSky) return false
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+  return materials.length > 0 && materials.every(material => {
+    if (material.userData.water || material.transparent) return false
+    if (!(material instanceof THREE.ShaderMaterial)) return true
+    // The default depth pass reads Material.alphaTest and map, not shader uniforms.
+    const cutoff = material.uniforms.uAlphaCut?.value
+    return typeof cutoff !== 'number' || cutoff <= 0
+  })
 }
 
 export function sunShadowRange(qualityKey: string): number {

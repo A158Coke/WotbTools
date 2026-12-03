@@ -8,6 +8,7 @@ import { pruneForeignVariantsDetailed, activeVariantOf } from '../variantFilter.
 import { mergeCoincidentWaterMeshes } from './waterMerge.js'
 import { buildAmbientSprites } from './ambientSprites.js'
 import { buildAmbientParticles } from './ambientParticles.js'
+import { canCastScenerySunShadow } from './sunShadow.js'
 import { makeWaterCoast, buildCorridorRefineMask } from '../groundPass.js'
 import {
   collectInstanceEntries, groupInstanceBatches, buildInstancedMesh, buildStandaloneLightmappedMeshes,
@@ -318,10 +319,7 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   gltf.scene.traverse((node) => {
     const o = node as THREE.Mesh
     if (!o.isMesh) return
-    const mat = Array.isArray(o.material) ? o.material[0] : o.material
-    const water = !!(mat && (mat as THREE.Material & { userData?: { water?: boolean } }).userData?.water)
-    const sky = !!(node as { userData?: { isSky?: boolean } }).userData?.isSky
-    o.castShadow = !water && !sky
+    o.castShadow = canCastScenerySunShadow(o)
   });
   gltf.scene.traverse((o) => { o.matrixAutoUpdate = false; });
   mapScenery.matrixAutoUpdate = false;

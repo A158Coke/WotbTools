@@ -1,12 +1,34 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
-import { configureSunShadow, disposeSunShadow, sunShadowRange, updateSunShadowFocus } from './sunShadow.js'
+import { makeBillboardMaterial, makeSpeedtreeStaticMaterial } from '../sceneryMaterials.js'
+import { canCastScenerySunShadow, configureSunShadow, disposeSunShadow, sunShadowRange, updateSunShadowFocus } from './sunShadow.js'
 
 function fakeRenderer() {
   return { shadowMap: { enabled: false, type: 0 } } as unknown as THREE.WebGLRenderer
 }
 
 describe('单级太阳阴影（回放内核）', () => {
+  it('keeps static casters and Three-native masks while excluding custom shader cutouts', () => {
+    const geometry = new THREE.BufferGeometry()
+    const opaque = new THREE.MeshLambertMaterial()
+    const masked = new THREE.MeshLambertMaterial({ map: new THREE.Texture(), alphaTest: 0.33 })
+    const tree = makeSpeedtreeStaticMaterial(new THREE.MeshStandardMaterial({ map: new THREE.Texture() }), true)
+    const billboard = makeBillboardMaterial(new THREE.MeshStandardMaterial({ map: new THREE.Texture() }))
+    expect(canCastScenerySunShadow(new THREE.Mesh(geometry, opaque))).toBe(true)
+    expect(canCastScenerySunShadow(new THREE.InstancedMesh(geometry, masked, 1))).toBe(true)
+    expect(canCastScenerySunShadow(new THREE.InstancedMesh(geometry, tree, 1))).toBe(false)
+    expect(canCastScenerySunShadow(new THREE.Mesh(geometry, [opaque, billboard]))).toBe(false)
+
+    const sky = new THREE.Mesh(geometry, opaque)
+    sky.userData.isSky = true
+    expect(canCastScenerySunShadow(sky)).toBe(false)
+    const water = new THREE.MeshLambertMaterial()
+    water.userData.water = true
+    expect(canCastScenerySunShadow(new THREE.Mesh(geometry, [opaque, water]))).toBe(false)
+    expect(canCastScenerySunShadow(new THREE.Mesh(geometry,
+      new THREE.MeshLambertMaterial({ transparent: true })))).toBe(false)
+  })
+
   it('只有高清 / 极致启用，级联半径 64 / 84 m；其余档不建阴影', () => {
     expect(sunShadowRange('high')).toBe(64)
     expect(sunShadowRange('ultra')).toBe(84)

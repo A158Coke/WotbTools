@@ -24,8 +24,7 @@ describe('单级太阳阴影接线', () => {
 
   it('静态几何 / 地形投射阴影，坦克投射并接收；水面与天空不投射', () => {
     const assets = read('mapAssets.ts')
-    expect(assets).toMatch(/o\.castShadow = !water && !sky/)
-    expect(assets).toMatch(/const water = !!\(mat && \(mat as THREE\.Material & \{ userData\?: \{ water\?: boolean \} \}\)\.userData\?\.water\)/)
+    expect(assets).toMatch(/o\.castShadow = canCastScenerySunShadow\(o\)/)
     const terrain = read('mapWorldTerrain.ts')
     expect(terrain).toMatch(/st\.terrainMesh\.castShadow = true/)
     const vehicles = read('vehicleModelAssets.ts')
