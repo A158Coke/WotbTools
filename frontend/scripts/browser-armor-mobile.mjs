@@ -589,6 +589,13 @@ async function runCompactLandscapeScenario(env, scenario) {
     (value) => value === 'true', { label: 'thickness mode active' })
   await page.waitForValue(`!document.querySelector('#armor-filters').hidden`, Boolean,
     { label: 'armor filters visible' })
+  await page.tap({ ...layout.tools.center, touch: true })
+  const thicknessWithSetup = await page.probe(armorLayoutProbe)
+  check(failures, thicknessWithSetup.selectors?.visible && !rectsOverlap(thicknessWithSetup.topBar, thicknessWithSetup.bottomBar),
+    `${label}: expanded vehicle card must leave the thickness filters and display modes clear`)
+  const thicknessTarget = await compactTarget(page, '#target-select')
+  check(failures, thicknessTarget?.hit === true, `${label}: target picker must remain reachable with the thickness filters open`)
+  await page.tap({ ...layout.tools.center, touch: true })
   const filterMetrics = await page.evaluate(`(() => {
     const filters = document.querySelector('#armor-filters')
     const buttons = [...filters.querySelectorAll('button')]

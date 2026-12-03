@@ -211,18 +211,27 @@
 }
 
 @media (pointer: coarse) and (orientation: landscape) and (height <= 500px) {
-    .armor-view .armor-vehicle-card { inline-size: min(19rem, 45%); }
-    .armor-view .armor-stage.is-tools-open #tank-selectors { max-block-size: 30dvh; }
-    .armor-view.is-shot .armor-vehicle-card {
-        --armor-bottom-rows: 2;
+    .armor-view .armor-vehicle-card {
+        --armor-bottom-rows: 1;
+        --armor-filter-rows: 0;
         --armor-bottom-row-size: calc(var(--hit-min-comfortable) + 2 * var(--space-1) + 2px);
-        display: flex;
-        flex-direction: column;
-        max-block-size: calc(100% - var(--armor-edge) - var(--armor-mode-inset) - var(--armor-bottom-rows) * (var(--armor-bottom-row-size) + var(--space-1)) - var(--space-2));
+        inline-size: min(19rem, 45%);
+        max-block-size: calc(100% - var(--armor-edge) - var(--armor-mode-inset) - (var(--armor-bottom-rows) + var(--armor-filter-rows)) * (var(--armor-bottom-row-size) + var(--space-1)) - var(--space-2));
     }
-    .armor-view.is-shot .armor-stage:has(#armor-filters:not([hidden])) .armor-vehicle-card { --armor-bottom-rows: 3; }
-    .armor-view.is-shot .armor-vehicle-heading { flex: none; }
-    .armor-view.is-shot #tank-selectors { min-block-size: 0; }
+    .armor-view.is-shot .armor-vehicle-card { --armor-bottom-rows: 2; }
+    .armor-view .armor-stage:has(#armor-filters:not([hidden])) .armor-vehicle-card { --armor-filter-rows: 1; }
+    .armor-view .armor-stage.is-tools-open .armor-vehicle-card {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scroll-padding-block-start: var(--armor-rail-width);
+    }
+    .armor-view .armor-stage.is-tools-open .armor-vehicle-heading {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: var(--z-sticky);
+        background: var(--panel);
+    }
+    .armor-view .armor-stage.is-tools-open #tank-selectors { max-block-size: none; overflow: visible; }
 
     .armor-view #armor-display-panel .armor-legend { display: none; }
     .armor-view.has-back #traj-info {
