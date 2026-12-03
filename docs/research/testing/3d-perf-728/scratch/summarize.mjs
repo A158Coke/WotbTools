@@ -22,22 +22,23 @@ export function groupCaptures(captures) {
       unpaired.push(capture)
       continue
     }
+    let key
     try {
       if (run.schemaVersion !== 2 || !run.runId || !runtimes.includes(run.runtime) ||
           !Number.isInteger(run.repetition) || run.repetition < 1 || !['score', 'diagnostic'].includes(run.captureMode) ||
           !/^[a-f0-9]{64}$/i.test(run.actualArtifactSha256 ?? '')) throw new Error('缺少采集身份、轮次、模式或制品摘要')
-      const identity = validatePairingIdentity(run.pairingIdentity, run.mainContext)
+      const identity = validatePairingIdentity(run.pairingIdentity, run.mainContext, run.servedEntry)
       if (identity.scenario !== run.scenario || identity.rate !== run.rate || identity.captureMode !== run.captureMode) {
         throw new Error('原始场景、CPU 节流或采集模式与配对身份不符')
       }
       if (!Number.isFinite(run.raf?.wallDurationMs)) throw new Error('缺少采集壁钟')
+      key = createHash('sha256').update(canonicalJson({
+        invariants: identity, mode: run.captureMode, scenario: run.scenario, rate: run.rate,
+      })).digest('hex')
     } catch (error) {
       unpaired.push({ ...capture, outcome: 'invalid-identity', detail: error.message })
       continue
     }
-    const key = createHash('sha256').update(canonicalJson({
-      invariants: run.pairingIdentity, mode: run.captureMode, scenario: run.scenario, rate: run.rate,
-    })).digest('hex')
     if (!groups.has(key)) groups.set(key, new Map())
     const blocks = groups.get(key)
     if (!blocks.has(run.repetition)) blocks.set(run.repetition, [])

@@ -56,6 +56,8 @@ node "$driver/summarize.mjs"
 
 以下 PowerShell 使用已核实的设备条件文件和本轮制品路径生成正式注册文件。`$machineJson` 含上表前三行和呈现设置，`$testedWebArchive` 为该次 Web bundle 归档，`$servedEntryFile` 为四组共同回环源的实际入口文件。独立打包模式应将每组的 `entrySha256` 换成各自实际入口的摘要。
 
+每轮通过制品登记校验后，实际提供的入口 JS 的 SHA-256 会进入配对身份。入口摘要不同的记录分到不同组，即使各自与登记的摘要一致。旧记录可按原始的 `servedEntry.sha256` 重算配对身份。缺少有效实测摘要或该摘要与配对身份不符的记录列入未配对表。
+
 ```powershell
 $config = Get-Content -LiteralPath $machineJson -Raw | ConvertFrom-Json -AsHashtable
 function Digest($file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }

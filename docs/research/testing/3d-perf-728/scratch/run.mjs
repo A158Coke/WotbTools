@@ -658,7 +658,7 @@ async function runScenario(id, rate, run) {
           cameraPathSha256: sha256(JSON.stringify([sc.cam, vehicleEid, expectedStart, expectedEnd, requestedSpeed])),
           quality: sc.q, armorHighlight: sc.armorhl, dynres: sc.dynres, lastKnown: LAST_KNOWN, viewport: normalizedViewport,
           renderer: run.mainContext.observedRenderer, playbackSpeed, replayStart: expectedStart, replayEnd: expectedEnd, seconds: SECS, rate,
-          captureMode: policy.mode, hooks: policy.hooks, cpuMetrics, environment: conditions }, run.mainContext)
+          captureMode: policy.mode, hooks: policy.hooks, cpuMetrics, environment: conditions }, run.mainContext, servedEntry)
     }
     if (profile) out.profile = { p0: profile.startTime / 1000 - navigationStartMs, startTime: profile.startTime, nodes: profile.nodes, samples: profile.samples, timeDeltas: profile.timeDeltas }
     if (args.includes('--count-anchors')) out.anchorWrites = await page.evaluate('window.__pbBenchAnchorWrites')

@@ -51,7 +51,7 @@ test('脚本入口接受无 profiler 的评分轮，保留损坏、失败、历�
   assert.doesNotMatch(groups, /配对摘要/)
 })
 
-test('四组共享相同工作负载，只按实际不变量及实验轮次配对', () => {
+test('四组共享相同工作负载，只按实际不变量及实验轮次配对', t => {
   const digest = 'a'.repeat(64)
   const identity = {
     protocolSha256: digest, collectorSha256: digest, patchSha256: digest, replaySha256: digest, wasmSha256: digest,
@@ -67,6 +67,7 @@ test('四组共享相同工作负载，只按实际不变量及实验轮次配�
   const capture = (runtime, changes = {}) => ({
     file: runtime + '.json', outcome: 'completed',
     run: { schemaVersion: 2, runtime, runId: 'block1-' + runtime, repetition: 1, actualArtifactSha256: digest,
+      servedEntry: { path: '/assets/main.js', sha256: digest },
       mainContext: { observedRenderer: 'test GPU', contextLost: false },
       captureMode: 'score', scenario: 'follow-mid', rate: 1, raf: { wallDurationMs: 60000 }, pairingIdentity: identity, ...changes },
   })
@@ -86,4 +87,42 @@ test('四组共享相同工作负载，只按实际不变量及实验轮次配�
   assert.equal(unpaired.length, 6)
   assert.ok(unpaired.every(c => c.outcome === 'invalid-identity'))
   assert.ok(unpaired.slice(2).every(c => c.detail.includes('live replay canvas')))
+
+  const registeredArtifacts = {
+    edge: { sha256: digest, entrySha256: digest },
+    chrome: { sha256: 'b'.repeat(64), entrySha256: digest },
+    electron: { sha256: 'c'.repeat(64), entrySha256: 'd'.repeat(64) },
+  }
+  const registered = Object.entries(registeredArtifacts).map(([runtime, artifact]) => capture(runtime, {
+    actualArtifactSha256: artifact.sha256,
+    servedEntry: { path: '/assets/' + runtime + '.js', sha256: artifact.entrySha256 },
+  }))
+  const dir = mkdtempSync(join(tmpdir(), 'wotb-1145-entry-pairing-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'out'))
+  for (const { file, run } of registered) {
+    writeFileSync(join(dir, 'out', file), JSON.stringify({
+      ...run, name: run.runId, stopReason: 'completed', raf: { ts: [0, 16, 32], wallDurationMs: 32 },
+    }))
+  }
+  const report = execFileSync(process.execPath, [join(import.meta.dirname, 'summarize.mjs')], { cwd: dir, encoding: 'utf8' })
+  assert.equal((report.match(/配对摘要/g) ?? []).length, 2)
+  assert.match(report, /edge=1，chrome=1，tauri=0，electron=0/)
+  assert.match(report, /edge=0，chrome=0，tauri=0，electron=1/)
+  assert.doesNotMatch(report, /未配对记录/)
+
+  registered[0].run.pairingIdentity = { ...identity, servedEntrySha256: digest }
+  const mixed = groupCaptures(registered)
+  assert.deepEqual([...mixed.groups.values()].map(blocks => blocks.get(1).map(row => row.run.runtime)), [
+    ['edge', 'chrome'], ['electron'],
+  ])
+
+  const invalidEntries = groupCaptures([
+    capture('edge', { servedEntry: undefined }),
+    capture('chrome', { servedEntry: { sha256: 'invalid' } }),
+    capture('electron', { pairingIdentity: { ...identity, servedEntrySha256: 'd'.repeat(64) } }),
+  ])
+  assert.equal(invalidEntries.groups.size, 0)
+  assert.equal(invalidEntries.unpaired.length, 3)
+  assert.ok(invalidEntries.unpaired.every(row => row.outcome === 'invalid-identity' && row.detail.includes('served entry')))
 })

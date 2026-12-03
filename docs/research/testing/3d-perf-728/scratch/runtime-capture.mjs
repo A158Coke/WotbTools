@@ -62,7 +62,7 @@ export function validateRegistration(record) {
   return record
 }
 
-export function validatePairingIdentity(identity, mainContext) {
+export function validatePairingIdentity(identity, mainContext, servedEntry) {
   const canvasRenderer = mainContext?.observedRenderer
   if (typeof canvasRenderer !== 'string' || !canvasRenderer.trim() || mainContext.contextLost !== false ||
       canvasRenderer !== identity?.renderer || /swiftshader|llvmpipe|software|basic render/i.test(canvasRenderer)) {
@@ -70,6 +70,11 @@ export function validatePairingIdentity(identity, mainContext) {
   }
   for (const key of ['protocolSha256', 'collectorSha256', 'patchSha256', 'replaySha256', 'wasmSha256', 'assetManifestSha256', 'cameraPathSha256']) {
     if (!digest.test(identity?.[key] ?? '')) throw new Error('Missing pairing identity: ' + key)
+  }
+  const servedEntrySha256 = servedEntry?.sha256
+  if (typeof servedEntrySha256 !== 'string' || !digest.test(servedEntrySha256) ||
+      (identity.servedEntrySha256 !== undefined && identity.servedEntrySha256 !== servedEntrySha256)) {
+    throw new Error('Missing or mismatched served entry identity')
   }
   if (!/^[a-f0-9]{40}$/.test(identity.sourceSha ?? '') ||
       !/^[a-f0-9]{40}$/.test(identity.wasmCommit ?? '')) throw new Error('Missing pairing source identity')
@@ -90,7 +95,7 @@ export function validatePairingIdentity(identity, mainContext) {
   if (!(identity.viewport.deviceDpr > 0) || !identity.viewport.foreground) throw new Error('Invalid viewport/DPR or background window')
   validateRegistration(identity.environment)
   if (identity.environment.replayToleranceSeconds >= identity.replayEnd - identity.replayStart) throw new Error('Replay tolerance must distinguish completed work')
-  return identity
+  return { ...identity, servedEntrySha256 }
 }
 
 export function candidateSocket(portFileContent) {
