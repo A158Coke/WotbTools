@@ -244,7 +244,14 @@
 }
 
 @media (pointer: coarse) and (orientation: landscape) and (height <= 500px) {
+    .armor-view {
+        --immersive-nav-reserve: 0px;
+        --armor-edge: var(--space-2);
+        --armor-card-width: min(clamp(11rem, 19vi, 13rem), calc(100% - var(--armor-left) - var(--armor-right) - var(--armor-options-width) - var(--space-2)));
+    }
     .armor-view .armor-vehicle-card {
+        padding: var(--space-1);
+        border-radius: var(--radius-md);
         --armor-bottom-rows: 1;
         --armor-filter-rows: 0;
         --armor-bottom-row-size: calc(var(--hit-min-comfortable) + 2 * var(--space-1) + 2px);
@@ -262,6 +269,8 @@
         background: var(--panel);
     }
     .armor-view .armor-stage.is-tools-open #tank-selectors { max-block-size: none; overflow: visible; }
+    .armor-view #info-panel h1 { font-size: 13px; line-height: 16px; }
+    .armor-view #info-panel .armor-vehicle-meta { font-size: 11px; line-height: 14px; }
 
     .armor-view #armor-display-panel .armor-legend { display: none; }
     .armor-view.has-back #traj-info {
