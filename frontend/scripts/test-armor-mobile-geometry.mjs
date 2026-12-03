@@ -49,8 +49,12 @@ export function armorLayoutProbe() {
     rightBar: box('#corner-tr'),
     hasSeparateReadouts: !!document.querySelector('#armor-readouts, #armor-distance, .hud-summary'),
     heading: box('.armor-vehicle-heading'),
-    unifiedVehicleCard: ['.armor-back', '#info-panel', '.armor-tools', '#turret-controls', '#tank-selectors']
-      .every(selector => !document.querySelector(selector) || !!document.querySelector('#corner-tl ' + selector)),
+    // Only the blocking error state moves the normal exit above the overlay.
+    unifiedVehicleCard: (document.querySelector('[data-testid="scene3d-error"]')
+      ? !!document.querySelector('.armor-view > .armor-standalone-exit, .armor-shot-header .armor-shot-back')
+      : !document.querySelector('.armor-back') || !!document.querySelector('#corner-tl .armor-back'))
+      && ['#info-panel', '.armor-tools', '#turret-controls', '#tank-selectors']
+        .every(selector => !document.querySelector(selector) || !!document.querySelector('#corner-tl ' + selector)),
     rightControls: [...document.querySelectorAll('#corner-tr :is(.hud-shell, .hud-eq, .armor-rail-control)')]
       .map(control => control.getBoundingClientRect())
       .filter(rect => rect.width > 0 && rect.height > 0)

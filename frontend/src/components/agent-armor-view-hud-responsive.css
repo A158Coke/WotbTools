@@ -32,6 +32,8 @@
         flex-wrap: nowrap;
         gap: 4px;
         margin: 0 0 2px;
+        /* Reserve both hit bands below the sticky heading. */
+        padding-block: 7px;
     }
     .armor-view #turret-controls .armor-camera-presets button {
         flex: 1;

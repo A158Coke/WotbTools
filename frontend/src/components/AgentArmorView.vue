@@ -99,6 +99,8 @@ const viewerReady = ref(false)
 const distanceState = ref(null)
 const webgl = detectWebGL()
 const load = ref({ state: 'loading', progress: null, message: '' })
+// The blocking error overlay covers the vehicle card and its normal back button.
+const standaloneExit = computed(() => cleanQuery.value || (!isShotPage.value && (!webgl.supported || load.value.state === 'error')))
 const shellChrome = inject(SHELL_CHROME_KEY, null)
 const shellOwner = Symbol('agent-armor')
 const { isPhone } = usePlaybackPhoneForm()
@@ -283,8 +285,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-<div class="armor-view" data-scene-surface data-tour="armor-workspace" :class="{ 'is-unsupported': !webgl.supported, 'has-back': !isShotPage, 'is-shot': isShotPage, 'is-clean': cleanQuery }">
-    <button v-if="!isShotPage && (!webgl.supported || cleanQuery)" type="button" class="armor-back" data-testid="armor-back" :aria-label="$t('armor.back')" @click="backOrTankopedia"><ArrowLeft :size="16" aria-hidden="true" /><span class="armor-back-label">{{ $t('armor.back') }}</span></button>
+<div class="armor-view" data-scene-surface data-tour="armor-workspace" :class="{ 'is-unsupported': !webgl.supported, 'has-back': !isShotPage, 'is-shot': isShotPage, 'is-clean': cleanQuery, 'hosts-nav': shellChrome?.navHosted.value }">
+    <button
+        v-if="standaloneExit" type="button" class="armor-back" data-testid="armor-back"
+        :class="{ 'armor-standalone-exit': webgl.supported }"
+        :aria-label="$t(isShotPage ? 'armor.back_to_shots' : 'armor.back')"
+        @click="isShotPage ? backToShots() : backOrTankopedia()"
+    >
+        <ArrowLeft :size="18" aria-hidden="true" />
+        <span v-if="!webgl.supported" class="armor-back-label">{{ $t(isShotPage ? 'armor.back_to_shots' : 'armor.back') }}</span>
+    </button>
     <header v-if="isShotPage && !cleanQuery" class="armor-shot-header" data-testid="armor-shot-header">
         <button type="button" class="armor-shot-back" :aria-label="$t('armor.back_to_shots')" @click="backToShots"><ArrowLeft :size="18" aria-hidden="true" /><span>{{ $t('armor.back_to_shots') }}</span></button>
         <div class="armor-shot-context">
@@ -325,7 +335,7 @@ onBeforeUnmount(() => {
             @target-ready="value => targetReady = value"
         >
             <template #back>
-                <button v-if="!isShotPage && !cleanQuery" type="button" class="armor-back" data-testid="armor-back" :aria-label="$t('armor.back')" @click="backOrTankopedia"><ArrowLeft :size="16" aria-hidden="true" /></button>
+                <button v-if="!isShotPage && !standaloneExit" type="button" class="armor-back" data-testid="armor-back" :aria-label="$t('armor.back')" @click="backOrTankopedia"><ArrowLeft :size="16" aria-hidden="true" /></button>
             </template>
             <template #posture>
                 <div id="turret-controls">

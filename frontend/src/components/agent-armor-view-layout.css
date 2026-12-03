@@ -8,6 +8,18 @@
     --armor-card-width: min(clamp(14rem, 24vi, 16rem), calc(100% - var(--armor-left) - var(--armor-right) - var(--armor-options-width) - var(--space-2)));
 }
 
+.armor-view.hosts-nav { --immersive-nav-reserve: 0px; }
+
+.armor-view .armor-back.armor-standalone-exit {
+    inset-block-start: max(var(--armor-edge), env(safe-area-inset-top));
+    inset-inline-start: var(--armor-left);
+    inline-size: var(--hit-min-comfortable);
+    min-block-size: var(--hit-min-comfortable);
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+}
+
 .armor-view .armor-vehicle-card {
     position: absolute;
     inset-block-start: var(--armor-edge);
@@ -245,7 +257,6 @@
 
 @media (pointer: coarse) and (orientation: landscape) and (height <= 500px) {
     .armor-view {
-        --immersive-nav-reserve: 0px;
         --armor-card-width: min(clamp(11rem, 19vi, 13rem), calc(100% - var(--armor-left) - var(--armor-right) - var(--armor-options-width) - var(--space-2)));
     }
     .armor-view .armor-vehicle-card {
