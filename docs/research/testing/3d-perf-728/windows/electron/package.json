@@ -2,5 +2,8 @@
   "name": "wotb-desktop-benchmark",
   "version": "0.0.1",
   "private": true,
-  "main": "main.cjs"
+  "main": "main.cjs",
+  "dependencies": {
+    "jose": "6.2.19"
+  }
 }

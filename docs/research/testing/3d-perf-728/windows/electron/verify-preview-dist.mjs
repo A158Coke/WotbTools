@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { verifyAgentWasmDist } from '../../../../../../frontend/scripts/verify-agent-wasm-dist.mjs'
 
-const [directory, sourceCommit] = process.argv.slice(2)
+const [directory, sourceCommit, mode] = process.argv.slice(2)
 if (!directory || !/^[a-f0-9]{40}$/.test(sourceCommit ?? '')) {
   throw new Error('Usage: node verify-preview-dist.mjs <dist> <source-commit>')
 }
@@ -18,6 +18,7 @@ if (!entry || entry !== 'assets/' + basename(entry) || !entry.endsWith('.js')) {
 const jsFiles = readdirSync(join(dist, 'assets')).filter(name => name.endsWith('.js'))
 let realAuth = false
 let productionAssets = false
+let desktopBridge = false
 for (const name of jsFiles) {
   const text = readFileSync(join(dist, 'assets', name), 'utf8')
   if (/__wsAuth|fixture-user|\/__assets(?:[/'"]|$)/.test(text)) {
@@ -25,8 +26,10 @@ for (const name of jsFiles) {
   }
   if (text.includes('https://auth.wotbtools.com') && text.includes('wotbtools-web')) realAuth = true
   if (text.includes('https://assets.wotbtools.com')) productionAssets = true
+  if (text.includes('wotbWindowsAuth')) desktopBridge = true
 }
 if (!realAuth || !productionAssets) throw new Error('Production web authentication module or asset origin is missing')
+if (mode === '--windows-login' && !desktopBridge) throw new Error('Missing Windows authentication adapter')
 const wasm = verifyAgentWasmDist(dist)
 const sha256 = path => createHash('sha256').update(readFileSync(path)).digest('hex')
 const wasmName = 'wotb_replay_wasm_bg.wasm'

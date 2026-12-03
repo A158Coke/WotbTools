@@ -1,0 +1,56 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest'
+import { createWindowsAuthProvider } from './windowsAuthProvider.js'
+
+const session = { token: 'short', claims: { sub: 'player', displayName: 'Example' } }
+
+function setup() {
+  const bridge = {
+    session: vi.fn(async (): Promise<typeof session | null> => session),
+    login: vi.fn(async (): Promise<typeof session | null> => session),
+    logout: vi.fn(async () => {}),
+  }
+  const provider = createWindowsAuthProvider(bridge)
+  const changed = vi.fn()
+  const release = provider.onAuthChanged(changed)
+  return { bridge, provider, changed, release }
+}
+
+describe('Windows AuthProvider', () => {
+  it('projects a verified login once and clears it when the host invalidates the session', async () => {
+    const { bridge, provider, changed } = setup()
+    bridge.session.mockResolvedValueOnce(null)
+    await provider.init()
+    expect(provider.authenticated).toBe(false)
+    expect(await provider.login()).toBe(true)
+    expect(provider.tokenParsed?.sub).toBe('player')
+    expect(await provider.ensureToken()).toBe(true)
+    expect(changed).toHaveBeenCalledTimes(1)
+    bridge.session.mockResolvedValueOnce(null)
+    expect(await provider.ensureToken()).toBe(false)
+    expect(provider.token()).toBe('')
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
+
+  it('restores via the host, clears before remote logout and ignores a late refresh', async () => {
+    const { provider } = setup()
+    await provider.init()
+    expect(provider.token()).toBe('short')
+    const refreshing = provider.ensureToken()
+    const logout = provider.logout()
+    expect(provider.authenticated).toBe(false)
+    expect(await refreshing).toBe(false)
+    await logout
+    expect(provider.tokenParsed).toBeNull()
+  })
+
+  it('does not publish cancelled or abandoned sign-ins', async () => {
+    const { bridge, provider, changed, release } = setup()
+    bridge.login.mockResolvedValueOnce(null)
+    expect(await provider.login()).toBe(false)
+    const pending = provider.login()
+    release()
+    expect(await pending).toBe(false)
+    expect(changed).not.toHaveBeenCalled()
+  })
+})

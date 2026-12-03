@@ -4,6 +4,8 @@
 > `frontend/src/replay-local/submissionFacts.ts#replayRecorderAccountId`。
 > 本文是当前 Profile / 绑定 / 验证的产品契约；实现位置见下。
 
+Windows 专用登录预览沿用同一份个人资料和角色。系统浏览器返回后，桌面端核对登录主体与业务资料的 Keycloak 用户 ID，再通知个人中心。QQ、WG 分区和登出边界见 [Windows 发行方案](../research/testing/3d-perf-728/windows/electron/ONLINE-RELEASE.md)。
+
 ## 身份信息卡
 
 「身份信息」卡展示展示名、认证服务、Keycloak 用户 ID、Keycloak 用户名与 realm 角色，所有登录用户可见（只显示本人信息）：
