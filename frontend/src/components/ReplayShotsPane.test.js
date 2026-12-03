@@ -13,7 +13,7 @@ vi.mock('../composables/useConnectivity.js', async () => {
   return { useConnectivity: () => ({ connectivity: connectivityState.state, settled: connectivityState.settled, isSettled: () => connectivityState.settled.value, whenSettled: () => Promise.resolve() }) }
 })
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: i18n.t }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: i18n.t, te: () => true }) }))
 
 const parseAgentShotsFromBytes = vi.hoisted(() => vi.fn())
 const parseAgentPlaybackFromBytes = vi.hoisted(() => vi.fn())

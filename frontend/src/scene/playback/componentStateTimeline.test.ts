@@ -72,6 +72,18 @@ describe('recorded module and crew states', () => {
     expect(statesAt(timeline, 18)).toEqual([['ENGINE', 'CRITICAL_DISABLED']])
     expect(statesAt(timeline, 19)).toEqual([])
   })
+  it('normalizes numeric-only consumable fields before clearing damage', () => {
+    const timeline = componentStateTimeline(1, [], {
+      module_damage_events: [hit(10, 31), hit(10, 39, 'damaged')],
+      consumables: [
+        { clock: 12, eid: 1, wire_code: 0x0d, state: 2, body_clock: 0, param: 0 },
+        { clock: 12, eid: 1, wire_code: 0x0c, state: 2, body_clock: 0, param: 0 },
+      ],
+    })
+    expect(statesAt(timeline, 11)).toContainEqual(['ENGINE', 'CRITICAL_DISABLED'])
+    expect(statesAt(timeline, 11)).toContainEqual(['COMMANDER', 'CREW_INJURED'])
+    expect(statesAt(timeline, 12)).toEqual([])
+  })
   it('keeps the observed fuel fire state scoped to the fuel tank for older artifacts', () => {
     const old = { clock: 10, vehicle_eid: 1, component_code: 33, component: 'fuel_tank', state_code: 8, state: 'unknown', related_eid: 2 }
     expect(moduleCrewTransitionOf(old, 10)).toMatchObject({ component: 'FUEL_TANK', state: 'DAMAGED_DEGRADED' })

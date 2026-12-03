@@ -8,7 +8,7 @@ import labelSource from './PlaybackVehicleLabel.vue?raw'
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 const scaleTokens = read('../styles/tokens/scale.css')
 vi.mock('../scene/assetProvider.js', () => ({ assetProvider: { imageUrl: (path) => path } }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, te: () => true }) }))
 
 const mountLabel = (props = {}) => mount(PlaybackVehicleLabel, {
   props: {
@@ -99,6 +99,17 @@ describe('PlaybackVehicleLabel 垂直层级', () => {
     await wrapper.setProps({ lastKnown: false, showHp: false })
     expect(wrapper.find('[data-test="vehicle-damage-badges"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+  it('RADIOMAN / RADIO 等可显示组件在三种语言里都有名称', () => {
+    const components = [
+      'ENGINE', 'AMMO_RACK', 'FUEL_TANK', 'RIGHT_TRACK', 'LEFT_TRACK', 'GUN', 'TURRET_ROTATOR',
+      'OBSERVATION_DEVICE', 'COMMANDER', 'DRIVER', 'GUNNER', 'LOADER', 'RADIOMAN', 'RADIO',
+    ]
+    for (const locale of ['en', 'ru', 'zh']) {
+      const messages = JSON.parse(read(`../locales/${locale}.json`))
+      const names = messages.recon.map.playback.module_component
+      for (const component of components) expect(names[component]).toBeTruthy()
+    }
   })
   it('DOM 顺序严格是 PlayerName → TankName → HP → Reload', () => {
     const wrapper = mountLabel()

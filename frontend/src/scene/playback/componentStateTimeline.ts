@@ -4,6 +4,7 @@ import type {
 import type { ModuleCrewTransition } from '../../types/playback-v2.js'
 import type { ObservedModuleCrewTransition } from '../../utils/battlePlaybackLoadoutV2.js'
 import { componentFromDamageToken, damageFromComponentToken, isCrewComponent } from '../../utils/shotComponentDamage.js'
+import { consumableItemId, consumableStateName } from '../../replay-local/playback/itemCodes.js'
 
 const DISABLED = 'CRITICAL_DISABLED'
 const DAMAGED = 'DAMAGED_DEGRADED'
@@ -60,13 +61,19 @@ export function componentStateTimeline(
   // The explicit state payload wins over a same-tick hit, progress sample or compact property update.
   for (const item of reported) record(item.component, { clock: item.timeSec, state: item.state ?? null })
 
-  const consumables = (data.consumables ?? []).filter(item => item.eid === eid && item.state_name === 'ACTIVATED'
-    && Number.isFinite(item.clock))
+  const consumables = (data.consumables ?? [])
+    .filter(item => item.eid === eid && Number.isFinite(item.clock))
+    .map(item => ({
+      clock: item.clock,
+      state: item.state_name ?? consumableStateName(item.state),
+      itemId: item.logical_item_id ?? consumableItemId(item.wire_code),
+    }))
+    .filter(item => item.state === 'ACTIVATED')
   const result: ObservedModuleCrewTransition[] = []
   for (const [component, events] of eventsByComponent) {
     const relevantKit = isCrewComponent(component) ? 'FIRST_AID_KIT' : 'REPAIR_KIT'
-    const clearTimes = new Set(consumables.filter(item => item.logical_item_id === relevantKit
-      || item.logical_item_id === 'MULTI_PURPOSE_RESTORATION_PACK').map(item => item.clock))
+    const clearTimes = new Set(consumables.filter(item => item.itemId === relevantKit
+      || item.itemId === 'MULTI_PURPOSE_RESTORATION_PACK').map(item => item.clock))
     for (const clock of clearTimes) events.push({ clock, state: null })
     events.sort((a, b) => a.clock - b.clock)
 

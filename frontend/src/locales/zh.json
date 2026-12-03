@@ -1554,6 +1554,8 @@
           "DRIVER": "驾驶员",
           "GUNNER": "炮手",
           "LOADER": "装填手",
+          "RADIOMAN": "通信兵",
+          "RADIO": "电台",
           "UNKNOWN": "未知部件"
         },
         "module_value": {

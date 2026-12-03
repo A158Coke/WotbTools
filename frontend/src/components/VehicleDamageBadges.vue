@@ -5,7 +5,7 @@ import { assetProvider } from '../scene/assetProvider.js'
 import type { VehicleDamageState } from '../utils/shotComponentDamage.js'
 
 const props = defineProps<{ states: readonly VehicleDamageState[], compact?: boolean }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 // Sprites exported from the client's DamagedModules module and crew atlases.
 const icons = new Map([
@@ -32,7 +32,10 @@ const items = computed(() => props.states.map(state => {
   const url = icon ? assetProvider.imageUrl(`/ui/battle-damage/${icon}-${variant}.webp`) : null
   return { state, disabled, iconUrl: url && !failedIcons.value.has(url) ? url : null }
 }))
-const componentName = (component: string) => t(`recon.map.playback.module_component.${component}`)
+const componentName = (component: string) => {
+  const key = `recon.map.playback.module_component.${component}`
+  return te(key) ? t(key) : t('recon.map.playback.module_component.UNKNOWN')
+}
 const description = ({ component, state }: VehicleDamageState) => [
   componentName(component),
   t(`recon.map.playback.module_value.${state}`),

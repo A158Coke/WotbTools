@@ -1554,6 +1554,8 @@
           "DRIVER": "Driver",
           "GUNNER": "Gunner",
           "LOADER": "Loader",
+          "RADIOMAN": "Radio operator",
+          "RADIO": "Radio",
           "UNKNOWN": "Unknown component"
         },
         "module_value": {
