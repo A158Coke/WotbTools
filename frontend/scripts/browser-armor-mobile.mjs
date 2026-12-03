@@ -52,7 +52,14 @@ async function runHudBoundary(env) {
         card.scrollTop = expanded ? 2 : 0
         if (expanded && card.scrollTop === 0) throw new Error('expanded card did not scroll')
         const r = button.getBoundingClientRect()
-        return [r.top - 6, r.top + r.height / 2, r.bottom + 6].map(y => ({ x: r.left + r.width / 2, y }))
+        const x = r.left + r.width / 2
+        const center = r.top + r.height / 2
+        // Touch adjustment can redirect near misses. Check each CSS pixel directly as well.
+        for (let offset = -22; offset < 22; offset++) {
+          const hit = document.elementFromPoint(x, center + offset + 0.5)
+          if (!button.contains(hit)) throw new Error(id + ' misses offset ' + offset + ' (expanded=' + expanded + ')')
+        }
+        return [center - 21, center, center + 21].map(y => ({ x, y }))
       }, id, expanded)
       for (const point of points) {
         await page.resetInputTrace()
