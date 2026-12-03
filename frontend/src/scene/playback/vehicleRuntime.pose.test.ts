@@ -155,14 +155,15 @@ describe('playback track damage and observed module states', () => {
     await runtime.applyGlbToggle(true)
     const [vehicle] = runtime.getVehicles()
     expect(provider.bytes).toHaveBeenCalledWith('/glb/10001/track_damage.glb', { signal: expect.any(AbortSignal) })
+    await vi.waitFor(() => expect(vehicle.applyTrackDamage).toBeTruthy())
     const expectAt = (t: number, broken: boolean) => {
       time = t
       runtime.applyPose(vehicle)
-      expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(!broken)
-      expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(true)
-      expect(vehicle.glb?.getObjectByName('chassis_track_crash_L')?.visible).toBe(broken)
-      expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(false)
-      expect(runtime.moduleStatesAt(vehicle, t).some(s => s.component === 'LEFT_TRACK' && s.state === 'CRITICAL_DISABLED')).toBe(broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(!broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(true)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_L')?.visible).toBe(false)
+      expect(runtime.moduleStatesAt(vehicle, t).some(s => s.component === 'RIGHT_TRACK' && s.state === 'CRITICAL_DISABLED')).toBe(broken)
     }
     expectAt(85, false)
     expectAt(86, true)
@@ -171,7 +172,7 @@ describe('playback track damage and observed module states', () => {
     expectAt(96, true)
     expectAt(96.99, false)
     expect(runtime.moduleStatesAt(vehicle, time)).toContainEqual(
-      expect.objectContaining({ component: 'LEFT_TRACK', state: 'DAMAGED_DEGRADED' }),
+      expect.objectContaining({ component: 'RIGHT_TRACK', state: 'DAMAGED_DEGRADED' }),
     )
     expectAt(99, false)
     expectAt(96, true)
@@ -203,34 +204,35 @@ describe('playback track damage and observed module states', () => {
     runtime.buildVehicles()
     await runtime.applyGlbToggle(true)
     const [vehicle] = runtime.getVehicles()
+    await vi.waitFor(() => expect(vehicle.applyTrackDamage).toBeTruthy())
     const showAt = (t: number) => { time = t; runtime.applyPose(vehicle) }
     const visible = (name: string) => vehicle.glb?.getObjectByName(name)?.visible
 
     showAt(2)
-    expect(visible('chassis_track_L')).toBe(false)
-    expect(visible('chassis_track_crash_L')).toBe(true)
-    expect(visible('chassis_track_R')).toBe(true)
-    expect(visible('chassis_track_crash_R')).toBe(false)
-    expect(runtime.moduleStatesAt(vehicle, time).map(s => s.component)).toEqual(['AMMO_RACK', 'COMMANDER', 'LEFT_TRACK'])
-    showAt(3)
+    expect(visible('chassis_track_R')).toBe(false)
+    expect(visible('chassis_track_crash_R')).toBe(true)
     expect(visible('chassis_track_L')).toBe(true)
     expect(visible('chassis_track_crash_L')).toBe(false)
+    expect(runtime.moduleStatesAt(vehicle, time).map(s => s.component)).toEqual(['AMMO_RACK', 'COMMANDER', 'RIGHT_TRACK'])
+    showAt(3)
+    expect(visible('chassis_track_R')).toBe(true)
+    expect(visible('chassis_track_crash_R')).toBe(false)
     expect(runtime.moduleStatesAt(vehicle, time)).toEqual([
       expect.objectContaining({ component: 'AMMO_RACK', state: 'DAMAGED_DEGRADED' }),
-      expect.objectContaining({ component: 'LEFT_TRACK', state: 'DAMAGED_DEGRADED' }),
+      expect.objectContaining({ component: 'RIGHT_TRACK', state: 'DAMAGED_DEGRADED' }),
     ])
     showAt(4)
     expect(runtime.moduleStatesAt(vehicle, time).map(s => s.component)).toEqual(['AMMO_RACK'])
     showAt(13)
     expect(runtime.moduleStatesAt(vehicle, time)).toEqual([])
     showAt(15)
-    expect(visible('chassis_track_crash_R')).toBe(true)
-    showAt(19)
-    expect(visible('chassis_track_crash_R')).toBe(false)
-    showAt(2)
     expect(visible('chassis_track_crash_L')).toBe(true)
-    showAt(0.5)
+    showAt(19)
     expect(visible('chassis_track_crash_L')).toBe(false)
+    showAt(2)
+    expect(visible('chassis_track_crash_R')).toBe(true)
+    showAt(0.5)
+    expect(visible('chassis_track_crash_R')).toBe(false)
     runtime.dispose()
   })
 
@@ -246,7 +248,85 @@ describe('playback track damage and observed module states', () => {
     await runtime.applyGlbToggle(true)
     const [vehicle] = runtime.getVehicles()
     expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(true)
-    expect(runtime.moduleStatesAt(vehicle, 2)).toContainEqual(expect.objectContaining({ component: 'LEFT_TRACK', state: 'CRITICAL_DISABLED' }))
+    expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(true)
+    expect(runtime.moduleStatesAt(vehicle, 2)).toContainEqual(expect.objectContaining({ component: 'RIGHT_TRACK', state: 'CRITICAL_DISABLED' }))
+    runtime.dispose()
+  })
+
+  it('mounts the intact GLB while the optional track model is still pending', async () => {
+    let resolveTrack!: (bytes: Uint8Array) => void
+    const pendingTrack = new Promise<Uint8Array>(resolve => { resolveTrack = resolve })
+    const { deps, scene } = makeDeps(dataWithDamage(), { getT: () => 2 })
+    provider.bytes.mockImplementation(url => url.endsWith('track_damage.glb')
+      ? pendingTrack
+      : Promise.resolve(new Uint8Array([0])))
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const [vehicle] = runtime.getVehicles()
+    expect(vehicle.glb).toBeTruthy()
+    expect(scene.children).toContain(vehicle.glb)
+    expect(vehicle.applyTrackDamage).toBeFalsy()
+    expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(true)
+
+    resolveTrack(new Uint8Array([1]))
+    await vi.waitFor(() => expect(vehicle.applyTrackDamage).toBeTypeOf('function'))
+    runtime.applyPose(vehicle)
+    expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(false)
+    expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(true)
+    runtime.dispose()
+  })
+
+  it('drops a late track model after the GLB instance is switched off', async () => {
+    let resolveTrack!: (bytes: Uint8Array) => void
+    const pendingTrack = new Promise<Uint8Array>(resolve => { resolveTrack = resolve })
+    const { deps } = makeDeps(dataWithDamage(), { getT: () => 2 })
+    provider.bytes.mockImplementation(url => url.endsWith('track_damage.glb')
+      ? pendingTrack
+      : Promise.resolve(new Uint8Array([0])))
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const [vehicle] = runtime.getVehicles()
+    const mounted = vehicle.glb
+    await runtime.applyGlbToggle(false)
+    resolveTrack(new Uint8Array([1]))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(vehicle.glb).toBeNull()
+    expect(vehicle.applyTrackDamage).toBeFalsy()
+    expect(mounted?.getObjectByName('chassis_track_crash_R')).toBeUndefined()
+    runtime.dispose()
+  })
+
+  it('keeps later intact GLBs loading when earlier optional track models are pending', async () => {
+    const pendingTracks: Array<(bytes: Uint8Array) => void> = []
+    const data = makeData(6)
+    data.vehicles.forEach((vehicle, index) => { vehicle.tank_id = 20001 + index })
+    const withDamage = {
+      ...data,
+      module_crew_states: data.vehicles.map(vehicle => ({
+        clock: 1, vehicle_eid: vehicle.eid, component_code: 34, component: 'right_track', state: 'critical_disabled',
+      })),
+    }
+    const { deps } = makeDeps(withDamage, { getT: () => 2 })
+    provider.bytes.mockImplementation(url => url.endsWith('track_damage.glb')
+      ? new Promise<Uint8Array>(resolve => { pendingTracks.push(resolve) })
+      : Promise.resolve(new Uint8Array([0])))
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const vehicles = runtime.getVehicles()
+    expect(vehicles.map(vehicle => vehicle.glb != null)).toEqual(vehicles.map(() => true))
+    expect(vehicles.every(vehicle => !vehicle.applyTrackDamage)).toBe(true)
+
+    for (const resolve of pendingTracks.splice(0)) resolve(new Uint8Array([1]))
+    await vi.waitFor(() => {
+      for (const resolve of pendingTracks.splice(0)) resolve(new Uint8Array([1]))
+      expect(vehicles.every(vehicle => vehicle.applyTrackDamage)).toBe(true)
+    })
     runtime.dispose()
   })
 })

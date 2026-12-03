@@ -387,7 +387,7 @@ describe('ReplayShotsPane Master–Detail 与可访问性', () => {
     observers.at(-1).emit(1000)
     await nextTick()
     await wrapper.get('[data-testid="shot-row-7"]').trigger('click')
-    expect(wrapper.get('[data-component="RIGHT_TRACK"]').attributes('data-state')).toBe('MODULE_CRITICAL')
+    expect(wrapper.get('[data-component="LEFT_TRACK"]').attributes('data-state')).toBe('MODULE_CRITICAL')
     expect(wrapper.get('[data-component="COMMANDER"]').attributes('data-state')).toBe('CREW_INJURED')
     await wrapper.get('[data-testid="shot-row-8"]').trigger('click')
     expect(wrapper.find('[data-test="vehicle-damage-badges"]').exists()).toBe(false)

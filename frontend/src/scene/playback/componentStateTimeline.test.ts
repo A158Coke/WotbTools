@@ -43,7 +43,7 @@ describe('recorded module and crew states', () => {
     })
     expect(statesAt(observed, 14)).toContainEqual(['OBSERVATION_DEVICE', 'CRITICAL_DISABLED'])
     expect(statesAt(observed, 15)).toContainEqual(['OBSERVATION_DEVICE', 'DAMAGED_DEGRADED'])
-    expect(statesAt(timeline, 16)).toEqual([['RIGHT_TRACK', 'DAMAGED_DEGRADED']])
+    expect(statesAt(timeline, 16)).toEqual([['LEFT_TRACK', 'DAMAGED_DEGRADED']])
   })
 
   it('uses recorded remaining time for any mechanical module without guessing its recovered severity', () => {
@@ -53,9 +53,9 @@ describe('recorded module and crew states', () => {
     })
     expect(statesAt(timeline, 12)).toContainEqual(['ENGINE', 'CRITICAL_DISABLED'])
     expect(statesAt(timeline, 13)).toEqual([
-      ['LEFT_TRACK', 'CRITICAL_DISABLED'], ['TURRET_ROTATOR', 'CRITICAL_DISABLED'],
+      ['RIGHT_TRACK', 'CRITICAL_DISABLED'], ['TURRET_ROTATOR', 'CRITICAL_DISABLED'],
     ])
-    expect(statesAt(timeline, 16)).toEqual([['LEFT_TRACK', 'CRITICAL_DISABLED']])
+    expect(statesAt(timeline, 16)).toEqual([['RIGHT_TRACK', 'CRITICAL_DISABLED']])
     expect(statesAt(timeline, 17)).toContainEqual(['TURRET_ROTATOR', 'DAMAGED_DEGRADED'])
     expect(statesAt(timeline, 16, 14)).toEqual([])
   })

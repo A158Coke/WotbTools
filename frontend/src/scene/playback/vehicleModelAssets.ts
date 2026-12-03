@@ -17,6 +17,8 @@ function createModelCache() {
 
 export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
   const slots = createAssetSlots(ASSET_CONCURRENCY)
+  // Optional sidecars must never occupy the slots the intact vehicle models need.
+  const trackSlots = createAssetSlots(2)
   let current = createModelCache()
 
   function reportIssue(tankId: number, status: string, detail: unknown) {
@@ -81,7 +83,7 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
     if (signal.aborted || cache !== current) return Promise.resolve(null)
     const cached = cache.trackDamage.get(tankId)
     if (cached) return cached
-    const load = slots.run(signal, async () => {
+    const load = trackSlots.run(signal, async () => {
       const bytes = await assetProvider.bytes(`/glb/${tankId}/track_damage.glb`, { signal })
       const base = assetProvider.url(`/glb/${tankId}/`)
       const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, signal)

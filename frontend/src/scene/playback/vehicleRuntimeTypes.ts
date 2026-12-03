@@ -131,6 +131,7 @@ export interface RuntimeVehicle {
   detachedTurrets: DetachedTurret[]
   proxyVisual: TankDestroyedVisual | null
   glbVisual: TankDestroyedVisual | null
+  trackDamageVisual?: TankDestroyedVisual | null
   labelAnchor: THREE.Vector3
   labelOccluded?: boolean
   lastKnownPose: LastKnownPose | null; lastReplaced?: boolean

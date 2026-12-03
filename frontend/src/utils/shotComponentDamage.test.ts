@@ -6,15 +6,15 @@ describe('authoritative component damage for a single shot', () => {
     const shot = { target_eid: 42, damage: 0, crit_modules: 0x102, destroyed_modules: 0x08 }
     expect(shotComponentDamage(shot)).toEqual([
       { component: 'AMMO_RACK', state: 'DAMAGED_DEGRADED' },
-      { component: 'LEFT_TRACK', state: 'MODULE_CRITICAL' },
+      { component: 'RIGHT_TRACK', state: 'MODULE_CRITICAL' },
       { component: 'COMMANDER', state: 'CREW_INJURED' },
     ])
   })
 
   it('distinguishes the client left and right track bits', () => {
     expect(shotComponentDamage({ target_eid: 42, crit_modules: 0x08, destroyed_modules: 0x10 })).toEqual([
-      { component: 'LEFT_TRACK', state: 'DAMAGED_DEGRADED' },
-      { component: 'RIGHT_TRACK', state: 'MODULE_CRITICAL' },
+      { component: 'RIGHT_TRACK', state: 'DAMAGED_DEGRADED' },
+      { component: 'LEFT_TRACK', state: 'MODULE_CRITICAL' },
     ])
   })
 

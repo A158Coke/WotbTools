@@ -14,7 +14,8 @@ const MODULE_COMPONENTS = new Set([
 
 export function moduleCrewTransitionOf(event: AgentModuleCrewState, timeSec: number): ModuleCrewTransition | null {
   if (!Number.isFinite(timeSec)) return null
-  // Older Agent artifacts serialized the two track names in reverse order.
+  // component_code is the authoritative wire token; the serialized name is only a fallback
+  // for tokens the proven map leaves open (e.g. 42) or artifacts without a code.
   const component = componentFromDamageToken(event.component_code) ?? String(event.component ?? '').toUpperCase()
   if (!MODULE_COMPONENTS.has(component)) return null
   let state: string | null

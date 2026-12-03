@@ -96,11 +96,11 @@ describe('Armor recorded-shot navigation', () => {
     })) })
     const { wrapper } = await setup()
     const header = wrapper.get('[data-testid="armor-shot-header"]')
-    expect(header.get('[data-component="LEFT_TRACK"]').attributes('data-state')).toBe('MODULE_CRITICAL')
+    expect(header.get('[data-component="RIGHT_TRACK"]').attributes('data-state')).toBe('MODULE_CRITICAL')
     expect(header.get('[data-component="COMMANDER"]').attributes('data-state')).toBe('CREW_INJURED')
     await wrapper.get('[aria-label="armor.next_shot"]').trigger('click')
     await flushPromises()
-    expect(header.find('[data-component="LEFT_TRACK"]').exists()).toBe(false)
+    expect(header.find('[data-component="RIGHT_TRACK"]').exists()).toBe(false)
     expect(header.get('[data-component="AMMO_RACK"]').attributes('data-state')).toBe('DAMAGED_DEGRADED')
   })
   it('reports failed navigation without destroying the current scene', async () => {

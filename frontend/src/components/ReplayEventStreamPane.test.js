@@ -169,7 +169,7 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     const texts = w.findAll('[data-kind="moduleDamage"]').map((n) => n.text())
     expect(texts.some((x) => x.includes('engine'))).toBe(true)
-    expect(texts.some((x) => x.includes('right_track'))).toBe(true)
+    expect(texts.some((x) => x.includes('left_track'))).toBe(true)
   })
 
   it('超过单次渲染上限可「显示更多」继续到达（评审 4595548573）', async () => {

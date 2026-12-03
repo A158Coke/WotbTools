@@ -4,7 +4,7 @@ export interface VehicleDamageState {
 }
 
 const COMPONENTS = [
-  'ENGINE', 'AMMO_RACK', 'FUEL_TANK', 'LEFT_TRACK', 'RIGHT_TRACK',
+  'ENGINE', 'AMMO_RACK', 'FUEL_TANK', 'RIGHT_TRACK', 'LEFT_TRACK',
   'GUN', 'TURRET_ROTATOR', 'OBSERVATION_DEVICE',
   'COMMANDER', 'DRIVER', 'GUNNER', null, 'LOADER',
 ] as const

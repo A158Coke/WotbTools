@@ -211,9 +211,6 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
               }
               const hasTrackFailure = v.moduleTimeline?.some(item =>
                 item.state === 'CRITICAL_DISABLED' && trackSide(item.component) !== null)
-              const trackDamage = hasTrackFailure ? await loadTrackDamage(v.def.tank_id, cache, signal) : null
-              if (stale() || v.glb) return
-              if (trackDamage) v.applyTrackDamage = attachTrackDamage(inst, trackDamage.clone())
               v.glb = inst;
               v.glbParts = parts;
               deps.contactShadows()?.setFootprint(v, measureShadowFootprint(inst));
@@ -232,6 +229,22 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
               applyPose(v);
               deps.onModelChanged?.(v.def.eid)
               deps.invalidate();
+              if (hasTrackFailure) {
+                // Optional sidecar: the intact GLB must be visible immediately. Attach only when
+                // the model arrives and this exact instance is still the mounted one.
+                void loadTrackDamage(v.def.tank_id, cache, signal).then(trackDamage => {
+                  if (!trackDamage || stopped() || v.glb !== inst || v.applyTrackDamage) return
+                  const alternate = trackDamage.clone()
+                  const applyTrackDamage = attachTrackDamage(inst, alternate)
+                  if (!applyTrackDamage) return
+                  v.applyTrackDamage = applyTrackDamage
+                  v.trackDamageVisual = prepareTankDestroyedVisual(alternate)
+                  applyTrackDamage(moduleStatesAt(v, deps.getT()))
+                  applyTankDestroyedVisual(v.trackDamageVisual,
+                    destroyedVisualAmount(deps.sceneLifeAt(v, deps.getT()), deps.getT()))
+                  deps.invalidate()
+                })
+              }
             }
           }
           if (v.glb) setLowPoly(v, false);
@@ -254,6 +267,8 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
           scene?.remove(v.glb);
           disposeTankDestroyedVisual(v.glbVisual);
           v.glbVisual = null;
+          disposeTankDestroyedVisual(v.trackDamageVisual);
+          v.trackDamageVisual = null;
           if (v.suspParts && v.suspParts.disposables) {
             for (const g of v.suspParts.disposables) g.dispose();
           }
@@ -319,6 +334,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     const amount = destroyedVisualAmount(life, T);
     applyTankDestroyedVisual(v.proxyVisual, amount);
     applyTankDestroyedVisual(v.glbVisual, amount);
+    applyTankDestroyedVisual(v.trackDamageVisual, amount);
     const vis = deps.visibleAt(v, T) || dead;
     v.group.visible = vis;
     if (v.glb) v.glb.visible = vis && !deps.classIconsVisible();
@@ -406,6 +422,8 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       if (v.glb) scene?.remove(v.glb);
       disposeTankDestroyedVisual(v.glbVisual);
       v.glbVisual = null;
+      disposeTankDestroyedVisual(v.trackDamageVisual);
+      v.trackDamageVisual = null;
       if (v.lastKnownProxy) {
         scene?.remove(v.lastKnownProxy);
         deps.disposeObject3D(v.lastKnownProxy);
