@@ -37,7 +37,7 @@ describe('tank-picker cover crop wiring (shared TankCatalogMenu)', () => {
     expect(identity).not.toMatch(/\.tp-media[^}]*block-size:\s*[0-9.]+rem/)
   })
   it('共享菜单以同一比例常数应用内容框变换，并驱动迟到表补样式', () => {
-    const cover = read('../composables/useTankCoverCrop.js')
+    const cover = read('../composables/useTankCoverCrop.ts')
     expect(cover).toContain('const ICON_BOX_ASPECT = 8 / 5')
     expect(menu).toContain('useTankCoverCrop()')
     expect(menu).toMatch(/:style="iconCropStyle\(tank\.id\)"/)

@@ -186,6 +186,7 @@ function deviceChoice(index: number, choice: 0 | 1) {
   inset-block-start: 0;
   inset-inline-end: 0;
   border-radius: var(--radius-full);
+  corner-shape: round;
   background: var(--color-surface-1);
   color: var(--color-accent-text);
   pointer-events: none;

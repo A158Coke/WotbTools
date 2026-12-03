@@ -5,7 +5,7 @@ import { tankIconCropTransform } from '../utils/tankIconCrop.js'
 const ICON_BOX_ASPECT = 8 / 5
 
 export function useTankCoverCrop() {
-  const iconCrops = shallowRef(null)
+  const iconCrops = shallowRef<Awaited<ReturnType<typeof loadTankIconCrops>>>(null)
   let disposed = false
   let sawImage = false
   onScopeDispose(() => { disposed = true })
@@ -19,8 +19,10 @@ export function useTankCoverCrop() {
     if (!disposed && !iconCrops.value) iconCrops.value = await loadTankIconCrops()
   }
 
-  function iconCropStyle(id) {
-    const transform = tankIconCropTransform(iconCrops.value?.[String(id)], ICON_BOX_ASPECT)
+  function iconCropStyle(id: string | number) {
+    const crop = iconCrops.value?.[String(id)]
+    if (!crop) return null
+    const transform = tankIconCropTransform(crop, ICON_BOX_ASPECT)
     return transform ? { transform } : null
   }
 

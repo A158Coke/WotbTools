@@ -111,12 +111,13 @@ export function tankImageUrl(id: TankId) {
   return assetProvider.url(`/tank_images/${id}.webp`)
 }
 
-let tankIconCropsPromise: ReturnType<typeof assetProvider.json> | null = null
+type TankIconCrops = Record<string, { canvas_w: number; canvas_h: number; x: number; y: number; w: number; h: number }>
+let tankIconCropsPromise: Promise<TankIconCrops | null> | null = null
 
 export function loadTankIconCrops() {
   if (!tankIconCropsPromise) {
     const request = assetProvider
-      .json<{ icons?: Record<string, unknown> | null } | null>('/tank_images/crops.json')
+      .json<{ icons?: TankIconCrops | null } | null>('/tank_images/crops.json')
       .then((doc) => doc?.icons ?? null)
       .catch(() => null)
     tankIconCropsPromise = request
