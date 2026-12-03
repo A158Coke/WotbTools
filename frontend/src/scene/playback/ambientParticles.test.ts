@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { buildAmbientParticles, buildParticleGeometry, makeParticleMaterial, particleCycle, particleInstanceCount } from './ambientParticles.js'
+import { makeParticleMaterial } from './ambientParticleShaders.js'
+import { buildAmbientParticles, buildParticleGeometry, particleCycle, particleInstanceCount } from './ambientParticles.js'
 
 type Entry = Parameters<typeof buildParticleGeometry>[0]
 const entry = (value: object) => value as Entry

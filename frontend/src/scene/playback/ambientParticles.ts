@@ -1,11 +1,10 @@
-import { CURVE_KEYS, MAX_WINDS, ambientParticleVertex, ambientParticleFragment } from './ambientParticleShaders.js'
+import { CURVE_KEYS, MAX_WINDS, makeParticleMaterial } from './ambientParticleShaders.js'
 import * as THREE from 'three'
-import { alphaSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
+import { validAlphaSegments } from './attachmentAlphaCurve.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
-import { isFuseBlendEdges, isParticleBlend, particleBlendState, particleBlendUniforms } from './particleBlending.js'
+import { isFuseBlendEdges, isParticleBlend } from './particleBlending.js'
 import type { ParticleBlend } from './particleBlending.js'
-import { softParticleUniforms } from './softParticleShader.js'
 
 // Rate-based particle layers exported to scene extras "ambientParticles"
 // (tools/export_map_ambient_sprites.py). Everything rendered is an analytic
@@ -190,132 +189,6 @@ function hash(n: number) {
   return ((state ^ (state >>> 16)) >>> 0) / 4294967296
 }
 
-function curveUniform(keys: Pair[]) {
-  const filled = keys.map(([t, v]) => new THREE.Vector2(t, v))
-  while (filled.length < CURVE_KEYS) filled.push(filled[filled.length - 1])
-  return filled
-}
-
-// Expand the existing native cubic curve evaluator for each property.
-function spriteSegmentUniforms(name: string, curve?: AlphaSegments): Record<string, THREE.IUniform> {
-  if (!curve) return {}
-  return {
-    ['uSegment' + name]: { value: curve.keys.map(key => new THREE.Vector4(...key)) },
-    ['uSegment' + name + 'Hold']: { value: curve.hold },
-  }
-}
-
-function frameTexture(frames: Frame[]) {
-  const rowLength = frames.length * 4
-  const data = new Float32Array(rowLength * 2)
-  frames.forEach((frame, i) => {
-    data.set(frame.slice(0, 4), i * 4)
-    data.set(frame.slice(4, 8), rowLength + i * 4)
-  })
-  const texture = new THREE.DataTexture(data, frames.length, 2, THREE.RGBAFormat, THREE.FloatType)
-  texture.minFilter = THREE.NearestFilter
-  texture.magFilter = THREE.NearestFilter
-  texture.wrapS = THREE.ClampToEdgeWrapping
-  texture.wrapT = THREE.ClampToEdgeWrapping
-  texture.colorSpace = THREE.NoColorSpace
-  texture.needsUpdate = true
-  return texture
-}
-
-export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture, cycle: number) {
-  texture.colorSpace = THREE.NoColorSpace
-  const lod = p.lod?.active ?? [true, true, true, true]
-  const distances = p.lod?.distances ?? [0, 0, 0, 0]
-  const winds = p.winds === undefined ? (p.wind ? [p.wind] : []) : p.winds
-  // GLSL arrays are declared at MAX_WINDS; every element needs a value.
-  const windDir = winds.map(w => new THREE.Vector3(...w.direction))
-  const windGain = winds.map(w => w.scale * w.power * w.step)
-  const windEnd = winds.map(w => w.window)
-  while (windDir.length < MAX_WINDS) windDir.push(new THREE.Vector3())
-  while (windGain.length < MAX_WINDS) windGain.push(0)
-  while (windEnd.length < MAX_WINDS) windEnd.push(-1)
-  const frameTex = frameTexture(p.frames)
-  const identity: Pair[] = [[0, 1]]
-  return new THREE.ShaderMaterial({
-    defines: {
-      SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1, DISPLAY_LOD: p.lod ? 1 : 0,
-      IGNORE_WORLD_SCALE: p.ignoreWorldScale ? 1 : 0,
-      ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
-      PARTICLE_SPIN_CURVE: p.spinOverLife ? 1 : 0,
-      SIZE_X_SEGMENTS: p.sizeXSegments?.keys.length ?? 0,
-      SIZE_Y_SEGMENTS: p.sizeYSegments?.keys.length ?? 0,
-      SPIN_SEGMENTS: p.spinSegments?.keys.length ?? 0,
-      FORCE_COUNT: p.constantForces?.length ?? 0,
-      SIMPLE_FORCE: p.simpleForce ? 1 : 0,
-      RATE_FRESNEL: p.fresnel ? 1 : 0,
-      FORCE_STEPS: Math.ceil((p.life + p.lifeVariation) * 60),
-      DIRECTED_PLANE: p.orientation && p.orientation !== 1 ? 1 : 0,
-    },
-    uniforms: {
-      ...softParticleUniforms(p.softDepthSlope),
-      ...alphaSegmentUniforms(p.alphaSegments),
-      ...spriteSegmentUniforms('SizeX', p.sizeXSegments),
-      ...spriteSegmentUniforms('SizeY', p.sizeYSegments),
-      ...spriteSegmentUniforms('Spin', p.spinSegments),
-      uLocalFacing: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(
-        p.basis ? new THREE.Quaternion().fromArray(p.basis).normalize() : new THREE.Quaternion())) },
-      uPlaneAxis: { value: p.orientation ?? 1 },
-      uRateFresnel: { value: new THREE.Vector2(...(p.fresnel ?? [0, 1])) },
-      uSimpleX: { value: curveUniform(p.simpleForce?.axes[0] ?? identity) },
-      uSimpleY: { value: curveUniform(p.simpleForce?.axes[1] ?? identity) },
-      uSimpleZ: { value: curveUniform(p.simpleForce?.axes[2] ?? identity) },
-      uSimpleIsWorldAligned: { value: p.simpleForce?.world ? 1 : 0 },
-      uNativeForces: { value: p.constantForces?.map(({ power, mode }) =>
-        new THREE.Vector4(power[0], power[2], power[1], mode)) ?? [] },
-      uForceWindow: { value: p.constantForces?.map(({ window }) => new THREE.Vector2(...window)) ?? [] },
-      uBirthStart: { value: p.birthWindow?.[0] ?? p.spawnWindow?.[0] ?? 0 },
-      ...particleBlendUniforms(p.blend, p.fuseBlendEdges),
-      uTime: { value: 0 },
-      uEmitterOffset: { value: new THREE.Vector3(...(p.emitterOffset ?? [0, 0, 0])) },
-      uSprite: { value: texture },
-      uFrameRects: { value: frameTex },
-      uFrameCount: { value: p.frames.length },
-      uHasFrameAnim: { value: (p.frameFPS ?? 0) > 0 ? 1 : 0 },
-      uFrameFPS: { value: p.frameFPS ?? 0 },
-      uLoopFrames: { value: p.loopFrames === false ? 0 : 1 },
-      uHasBlendFrames: { value: p.blendFrames ? 1 : 0 },
-      uCycle: { value: cycle },
-      uAuthoredBirths: { value: (p.birthWindow || p.spawnWindow) && p.repeatCount ? 1 : 0 },
-      uBirthEnd: { value: p.birthWindow?.[1] ?? p.spawnWindow?.[1] ?? p.duration },
-      uOffset: { value: p.offset },
-      uDuration: { value: p.duration },
-      uRepeatCount: { value: p.repeatCount ?? 0 },
-      uPrewarm: { value: p.prewarm ?? 0 },
-      uColor: { value: new THREE.Vector3(...p.color) },
-      uHasColorCurve: { value: p.colorOverLife ? 1 : 0 },
-      uColorCurveR: { value: curveUniform(p.colorOverLife?.[0] ?? identity) },
-      uColorCurveG: { value: curveUniform(p.colorOverLife?.[1] ?? identity) },
-      uColorCurveB: { value: curveUniform(p.colorOverLife?.[2] ?? identity) },
-      uAlpha: { value: p.alpha },
-      uAlphaCurve: { value: curveUniform(p.alphaOverLife) },
-      uSizeCurve: { value: curveUniform(p.sizeOverLife) },
-      // No dedicated Y curve means the exporter guarantees X == Y curves, so
-      // the Y axis follows the X over-life curve.
-      uSizeCurveY: { value: curveUniform(p.sizeOverLifeY ?? p.sizeOverLife) },
-      uSpinCurve: { value: curveUniform(p.spinOverLife ?? identity) },
-      uVelocityCurve: { value: curveUniform(p.velocityOverLife ?? identity) },
-      uAnimSpeedCurve: { value: curveUniform(p.animSpeedOverLife ?? identity) },
-      uHasAnimSpeed: { value: p.animSpeedOverLife ? 1 : 0 },
-      uWindDir: { value: windDir },
-      uWindGain: { value: windGain },
-      uWindEnd: { value: windEnd },
-      uWindCount: { value: winds.length },
-      uLodDistances: { value: new THREE.Vector4(...distances) },
-      uLodMask: { value: new THREE.Vector4(...lod.map(Number)) },
-    },
-    vertexShader: ambientParticleVertex(p),
-    fragmentShader: ambientParticleFragment(p.blend),
-    ...particleBlendState(p.blend),
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  })
-}
 
 // Cap buffer memory and draw work before allocating any emitter data.
 const MAX_EMITTER_INSTANCES = 8192
