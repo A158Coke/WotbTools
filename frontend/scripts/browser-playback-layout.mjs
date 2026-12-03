@@ -825,6 +825,10 @@ try {
     const overlayPage = new Page(browser.client, sessionId)
     await overlayPage.enable()
     await overlayPage.emulate({ width: 1200, height: 800, touch: false, deviceScaleFactor: 1 })
+    // This probe measures animation phase. Reduced motion intentionally removes the animation.
+    await browser.client.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+    }, sessionId)
     await overlayPage.goto(`${fixture.origin}/scripts/browser-fixtures/damage-overlay.html`, { timeout: 90_000 })
     await overlayPage.waitForValue('!!(window.__damageOverlay && window.__damageOverlay.ready())', (ready) => ready === true,
       { label: '3d damage overlay fixture ready' })
