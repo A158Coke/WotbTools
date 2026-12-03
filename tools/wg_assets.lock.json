@@ -2,9 +2,17 @@
   "schema": "wg-assets-tools-v1",
   "upstream": {
     "repository": "https://github.com/fanypcd/WoT-Blitz-Agent",
-    "commit": "70118accd76e98e6f5d5075b7ab7420a9857a2be"
+    "commit": "2fc26b2166115d58d232bdb14da35979d27f40b6"
   },
   "files": [
+    {
+      "path": "data/tank_image_overrides/manifest.json",
+      "sha256": "f52e14ba2677b5ff0a58ee7d8e95121874942e803245ce34ca2251bfb3d3e5a1"
+    },
+    {
+      "path": "scripts/export_asset_pack.py",
+      "sha256": "67380d4d1e5db9658a128be28355196ae983e05ed049bb23efcc1f6db57a5e3e"
+    },
     {
       "path": "tools/asset_release.py",
       "sha256": "f1836cdfa5aa9591beb5e4a701077a68b35838094518933bc55be67088a123df"
@@ -12,6 +20,10 @@
     {
       "path": "tools/asset_store.py",
       "sha256": "471bb65a0cf254cbf1f8151cd1dd9bd08a946c36f719fc240aa722d48baca0cd"
+    },
+    {
+      "path": "tools/camouflage_pack.py",
+      "sha256": "0067cc7ded367a13768f254a74420046dfd89f6d3759b7035a9aadbdb27b6d59"
     },
     {
       "path": "tools/compare_vehicle_data.py",
@@ -27,15 +39,31 @@
     },
     {
       "path": "tools/export_tank_glb.py",
-      "sha256": "9b9834e35278cf90115109c8317cf257d3e27dad9964cb7aef5d375e3ff55a31"
+      "sha256": "ecd6dfb985a63035b0a90a1591d4c698552e7ce184afc8fe2412795038b8f412"
+    },
+    {
+      "path": "tools/export_tank_icons.py",
+      "sha256": "89b9605d2e73dec385ccdfd1e5c44baab8b1f014941903620ee2d0b3f0cfb539"
     },
     {
       "path": "tools/export_tank_mechanics.py",
       "sha256": "3c1f50e78423d0695e71bd221f56c8ca5c6859dba3b52b6e7cecd4c53460f3d5"
     },
     {
+      "path": "tools/export_ui_elements.py",
+      "sha256": "59708bcb04fb5a950f38ccc45bfb4ca24c6dbc8d3ac5b0d3552870836d4d8b6f"
+    },
+    {
       "path": "tools/extract_vehicles.py",
-      "sha256": "218fc56851089c6bacbaf725e551b88c0ca6920e24d34ef4156bdc10811a8e68"
+      "sha256": "457afb1e5a9d1ac25774ad4e411e7ea832a9449acd12afafb6578971d0f37d10"
+    },
+    {
+      "path": "tools/pack_incremental.py",
+      "sha256": "1165f8c98fdf0f29ac59e61a84e1414d0045ee6ca8a9bdf71075a56cc024e992"
+    },
+    {
+      "path": "tools/tank_image_overrides.py",
+      "sha256": "c758447d26556bdd4e2287ac35e00539414a8a128fb6f9ff2505c853b8ed701a"
     },
     {
       "path": "tools/wotbtools/dlc_packs.py",
@@ -71,7 +99,7 @@
     "cargo_lock_sha256": "61c856f3e1ef02f82bfb36668316dc181fe4e18a17b2f7ba53adff2c26b070d0",
     "agent_binary": {
       "path": "target/debug/wotb-agent",
-      "sha256": "db0941bc4f6866352d7f9229d7ec9c9776ab19b4bc0a95183aa60cb0cceda699"
+      "sha256": "147af9a4ed332429a40611e83d40a1e7ee92024b872f396c24951edce38ce92d"
     },
     "wheels": {
       "fastjsonschema": {
@@ -112,9 +140,9 @@
     ]
   },
   "consumer_contract": {
-    "frontend/src/scene/agentData.ts": "399f87646a64b15acf662ebd995ac4277f3ec24664c432d5ab4c4aba4377c90f",
+    "frontend/src/scene/agentData.ts": "8aa7e9b1f90921361f6098b27493993db0825f614ffa7d3827c8ebbd93b511eb",
     "frontend/src/utils/researchCatalog.js": "0982b9e540e530196a8b5b8a4eb73d8b47049ada6eddaf828756adcc6ed53e92",
-    "frontend/src/replay-local/compute/characteristics.ts": "bfcf44d2b4965c3c24a63d062ff8a1364e5be5f87bb9f0dda619702e7f5d9767",
+    "frontend/src/replay-local/compute/characteristics.ts": "22d47065049c92faf06ed31f5080dcd621e8e0c175897c6e9dbcdece4845ffe3",
     "frontend/src/replay-local/compute/tankSetupCore.ts": "42b7267983f18c1e6ebb893dc5c82b0f19228ad285d99d4c1c0716ba8943d1e7",
     "frontend/src/replay-local/compute/tankUpgradeProjection.ts": "b4d713962b7fb16f3f64663d0942fb9605af20e3252a9cc5631d7992fe2ada88",
     "frontend/src/replay-local/compute/tankUpgradeMechanics.ts": "23867267b86b749a8d19bfce0188d92ad417227c9781f4ae61f8daf35d64a1f5"

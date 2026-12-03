@@ -3,7 +3,6 @@
 import json
 import math
 from pathlib import Path
-import shutil
 import xml.etree.ElementTree as ET
 
 
@@ -93,7 +92,6 @@ def verify_research(research, bridge, icons, raw_meta, build):
                and not (icons / name.removeprefix("icons/")).is_file()]
     if missing:
         raise ValueError(f"应用内缺少候选引用的研究图标: {missing}")
-    shutil.rmtree(research / "icons")  # fresh exporter output, outside both inputs
     expected = set(bridge)
     stems = {(v["nation"], v["stem"]) for v in bridge.values()}
     for path in research.rglob("*.json"):
@@ -114,18 +112,153 @@ def verify_research(research, bridge, icons, raw_meta, build):
                     if key not in stems:
                         raise ValueError(f"科技树边未解析: {path.stem}/{edge}")
         write_json(path, doc)
-    meta["generatedAt"] = "1970-01-01T00:00:00Z"
-    manifest = inventory(research)
-    del manifest["meta.json"]
-    meta["files"] = manifest
-    write_json(research / "meta.json", meta)
     return digest(json_bytes(inventory(icons)))
+
+
+def export_icons(run, agent, source, data, target_ids, evidence):
+    from export_ui_elements import GROUP_DIRS
+    from wg_asset_candidate import write_json
+
+    covers = data / "cache/tank_images"
+    exporter = agent / "tools/export_tank_icons.py"
+    run("covers", exporter, "--game-data", source, "--pb", data / "tanks.pb", "--all", "--out", covers)
+    status = load(covers / "_export_status.json")
+    if not status["finished"] or status["missing"] or status["done"] != len(target_ids):
+        raise ValueError("Agent 未导出完整封面，详见 covers 日志")
+    check_ids("封面来源", ids(status["results"]), target_ids)
+    run("crops", exporter, "--emit-crops", "--out", covers, "--crops-out", data / "cache/tank_icon_crops.json")
+    ui = data / "cache/ui"
+    run("ui", agent / "tools/export_ui_elements.py", "--data-root", source, "--all", "--out", ui)
+    result = load(ui / "_export_status.json")
+    if not result["finished"] or result["failed"] or set(result["groups"]) != set(GROUP_DIRS):
+        raise ValueError("Agent UI 资源组不完整")
+    if any(not group["entries"] for group in result["groups"].values()):
+        raise ValueError("Agent UI 资源组为空")
+    entries = [item for group in result["groups"].values() for item in group["entries"]]
+    if any(item.get("overlay") for item in entries):
+        raise ValueError("UI 导出混入未声明的覆盖层")
+    write_json(evidence / "icon-sources.json", {"covers": status["results"], "ui": entries})
+    return entries
+
+
+def stage_baseline(baseline, data, target_ids, refresh, removals):
+    """Feed previously validated resources back through the Agent's input directories."""
+    from pack_incremental import overlay_file
+    from wg_asset_source import safe_path
+
+    rows = load(baseline / "manifest.json")["files"]
+    removed = {Path(r["path"]).stem for r in rows if r["path"].startswith("tank/")} - target_ids
+    if removed - set(removals):
+        raise ValueError(f"资源基线有尚未审核的车型移除: {sorted(removed - set(removals))}")
+    reused, retained = {}, []
+    for row in rows:
+        rel = row["path"]
+        if rel == "provenance.json" or rel.startswith(("data/", "research/", "tank/", "game_data/", "ui/", "tank_images/")):
+            continue
+        if rel == "index.json" or rel.startswith(("map/", "map2d/", "cover/", "sound/")):
+            retained.append(rel)
+        else:
+            group, _, tail = rel.partition("/")
+            owner = Path(tail.split("/")[0]).stem
+            if group not in ("glb", "suspension", "tread") or not tail:
+                raise ValueError(f"未审核的基线资源: {rel}")
+            if owner in removed or (owner in refresh and rel == f"glb/{owner}/model.glb"):
+                continue
+            if owner.isdecimal() and owner not in target_ids:
+                raise ValueError(f"资源没有对应车型: {rel}")
+            if group == "glb":
+                dest = "cache/models/" + tail
+            elif group == "suspension":
+                dest = "tank_suspension/" + tail
+            elif tail == "textures.json" or tail.startswith("textures/"):
+                dest = "tank_tread_textures/" + Path(tail).name
+            else:
+                dest = "tank_tread/" + tail
+            overlay_file(data, dest, safe_path(baseline, rel))
+        reused[rel] = row["sha256"]
+    return reused, retained
+
+
+def restore_baseline(pack, baseline, reused, retained):
+    from pack_incremental import overlay_file
+    from wg_asset_candidate import sha_file
+    from wg_asset_source import safe_path
+
+    for rel in retained:
+        if rel != "index.json" and (pack / rel).exists():
+            raise ValueError(f"基线与 Agent 新产物重名: {rel}")
+        overlay_file(pack, rel, safe_path(baseline, rel))
+    for rel, sha in reused.items():
+        if sha_file(pack / rel) != sha:
+            raise ValueError(f"复用文件被构建改写: {rel}")
+    maps = load(pack / "index.json")["maps"]
+    if not maps or any(not safe_path(pack / "map", row["key"]).is_dir() for row in maps.values()):
+        raise ValueError("地图索引引用的基线地图缺失")
+
+
+def verify_layout(pack, data, target_ids, ui):
+    from wg_asset_candidate import inventory, sha_file
+
+    check_ids("tank_names", set(load(pack / "data/tank_names.json")), target_ids)
+    check_ids("tank_images/crops", set(load(pack / "tank_images/crops.json")["icons"]), target_ids)
+    check_ids("tank_images", {p.stem for p in (pack / "tank_images").glob("*.webp")}, target_ids)
+    if sha_file(pack / "tank_images/crops.json") != sha_file(data / "cache/tank_icon_crops.json"):
+        raise ValueError("包内裁剪框与本次 WG 导出不符")
+    for tid in target_ids:
+        if sha_file(pack / f"tank_images/{tid}.webp") != sha_file(data / f"cache/tank_images/{tid}.webp"):
+            raise ValueError(f"包内封面与本次 WG 导出不符: {tid}")
+        for model in ("model.glb", "collision.glb"):
+            if not (pack / "glb" / tid / model).is_file():
+                raise ValueError(f"包内车型缺少模型: {tid}/{model}")
+    expected = {row["out"]: {"bytes": row["bytes"], "sha256": row["sha256"]} for row in ui}
+    if len(expected) != len(ui) or inventory(pack / "ui") != expected:
+        raise ValueError("包内 UI 路径或内容与 Agent 导出记录不符")
+
+
+def pack_vehicle_scope(run, agent, data, pack, dataset):
+    """Use the Agent layout in a fresh destination. The verified map index is overlaid afterwards."""
+    from wg_asset_candidate import LOCK, inventory, write_json
+
+    if pack.exists() or pack.is_symlink():
+        raise ValueError(f"Agent 组包需要全新目录: {pack}")
+    maps = data.parent / "maps-to-build.json"
+    write_json(maps, [])
+    run("pack", agent / "scripts/export_asset_pack.py", "--data", data, "--out", pack,
+        "--map-index", maps, "--dataset-id", dataset)
+    if load(pack / "index.json")["maps"]:
+        raise ValueError("车辆组包意外生成了地图")
+
+    # The exporter tracks bundled app icons too. Project its receipt onto the files Agent actually shipped.
+    research = pack / "research"
+    meta = load(research / "meta.json")
+    shipped = inventory(research)
+    del shipped["meta.json"]
+    check_ids("research", set(shipped), {p for p in meta["files"] if not p.startswith("icons/")})
+    meta["generatedAt"] = LOCK["normalization_epoch"]
+    meta["files"] = shipped
+    write_json(research / "meta.json", meta)
+    names = pack / "data/tank_names.json"
+    write_json(names, load(names))
+
+
+def refresh_manifest(run, agent, pack, dirty):
+    from wg_asset_candidate import AGENT_COMMIT, LOCK, write_json
+
+    run("manifest", agent / "scripts/export_asset_pack.py", "--refresh-manifest",
+        "--out", pack, "--data", pack / "data")
+    path = pack / "manifest.json"
+    manifest = load(path)
+    if manifest["data_version"] != load(pack / "data/data_version.json"):
+        raise ValueError("Agent manifest 与包内 data_version 不一致")
+    # The isolated tool directory has no Git metadata. Pin the known inputs and retain Agent's file entries.
+    manifest.update(generated=LOCK["normalization_epoch"], upstream_commit=AGENT_COMMIT, worktree_dirty=dirty)
+    manifest["files"].sort(key=lambda row: row["path"].encode("utf-8"))
+    write_json(path, manifest)
 
 
 def compose(work, pack, baseline, bridge, all_vehicles, identity, geometry, refresh, removals, run, agent, binary, icons, evidence, run_dir):
     from compare_vehicle_data import parse_models, parse_tanks
-    from wg_asset_candidate import LOCK, sha_file, write_json
-    from wg_asset_source import safe_path
+    from wg_asset_candidate import LOCK, write_json
     from wg_asset_geometry import prove_vehicle
 
     source, data = work / "Data", work / "data"
@@ -161,44 +294,8 @@ def compose(work, pack, baseline, bridge, all_vehicles, identity, geometry, refr
     pb = {str(v["tank_id"]): v for v in parse_tanks((data / "tanks.pb").read_bytes())}
     check_ids("tanks.pb", set(pb), target_ids)
     check_ids("models.pb", ids(parse_models((data / "models.pb").read_bytes())), target_ids)
-    manifest = load(baseline / "manifest.json")
-    old_ids = {Path(row["path"]).stem for row in manifest["files"] if row["path"].startswith("tank/")}
-    removed = old_ids - target_ids
-    if removed - set(removals):
-        raise ValueError(f"资源基线有尚未审核的车型移除: {sorted(removed - set(removals))}")
-    reused = {}
-    regenerated = {"data/tanks.pb", "data/models.pb", "data/tank_cache.json", "data/tank_names.json",
-                   "data/gunMaskSlices.json", "data/shellKinds.json", "data/tankMechanics.json",
-                   "data/data_version.json", "provenance.json"}
-    for row in manifest["files"]:
-        rel = row["path"]
-        if rel in regenerated or rel.startswith(("research/", "tank/", "game_data/")):
-            continue
-        parts = rel.split("/")
-        if parts[0] in ("glb", "suspension", "tread", "tank_images") and len(parts) > 1:
-            owner = Path(parts[1]).stem
-            if owner in removed:
-                continue
-            if owner.isdecimal() and owner not in target_ids:
-                raise ValueError(f"资源没有对应车型: {rel}")
-        dest = safe_path(pack, rel)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(safe_path(baseline, rel), dest)
-        reused[rel] = row["sha256"]
-    images = pack / "tank_images/crops.json"
-    crops = load(images)
-    if removed:
-        del reused["tank_images/crops.json"]
-        crops["icons"] = {key: value for key,value in crops["icons"].items() if key not in removed}
-        write_json(images, crops)
-    check_ids("tank_images/crops", set(crops["icons"]), target_ids)
-    check_ids("tank_images", {p.stem for p in (pack / "tank_images").glob("*.webp")}, target_ids)
-    maps = load(pack / "index.json")["maps"]
-    if not maps or any(not safe_path(pack / "map", row["key"]).is_dir() for row in maps.values()):
-        raise ValueError("地图索引引用的基线地图缺失")
-    model_dir = data / "cache/models"
-    model_dir.parent.mkdir(parents=True)
-    # The Rust CLI reads its model cache from cwd. Use private copies even on filesystems without symlinks.
+    ui = export_icons(run, agent, source, data, target_ids, evidence)
+    reused, retained = stage_baseline(baseline, data, target_ids, refresh, removals)
     # The upstream mechanics exporter records the bridge path relative to its own checkout.
     mechanics_bridge = agent / "data/tank_id_bridge.json"
     write_json(mechanics_bridge, bridge)
@@ -213,47 +310,34 @@ def compose(work, pack, baseline, bridge, all_vehicles, identity, geometry, refr
     for tid, vehicle in bridge.items():
         updated = None
         if tid in refresh:
-            rel = f"glb/{tid}/model.glb"
-            del reused[rel]
-            updated = pack / rel
+            updated = data / "cache/models" / tid / "model.glb"
         proofs[tid] = {"sourcePaths": geometry[tid], "refreshedVisual": tid in refresh,
                        "meshes": prove_vehicle(source, baseline, work, tid, vehicle, updated)}
-    shutil.copytree(pack / "glb", model_dir)
     run("cache", binary, "update-data", "--game-dir", source, "--output", "data/tanks.pb",
         "--tank-cache", "data/tank_cache.json", "--game-data", "data/game_data", "--force", "--offline")
-    run("details", binary, "dump-tank-data", "--out", pack / "tank")
-    run("shells", binary, "dump-shell-kinds", "--out", data / "shellKinds.json")
-    cache = load(data / "tank_cache.json")
-    check_ids("tank_cache", set(cache), target_ids)
-    pack_data = pack / "data"
-    pack_data.mkdir(exist_ok=True)
-    write_json(pack_data / "tankMechanics.json", mechanics)
-    for name in ("tanks.pb", "models.pb"):
-        shutil.copyfile(data / name, pack_data / name)
-    for name, original in (("gunMaskSlices.json", "gun_mask_slices.json"), ("shellKinds.json", "shellKinds.json"),
-                           ("tank_cache.json", "tank_cache.json")):
-        write_json(pack_data / name, load(data / original))
-    write_json(pack_data / "tank_names.json", {k: v["name"] for k, v in cache.items()})
-    for directory in (pack / "tank", data / "game_data"):
+    run("details", binary, "dump-tank-data", "--out", data / "tank_data")
+    run("shells", binary, "dump-shell-kinds", "--out", data / "shell_kinds.json")
+    check_ids("tank_cache", set(load(data / "tank_cache.json")), target_ids)
+    for name in ("gun_mask_slices.json", "shell_kinds.json", "tank_cache.json"):
+        write_json(data / name, load(data / name))
+    for directory in (data / "tank_data", data / "game_data"):
         check_ids(directory.name, {p.stem for p in directory.glob("*.json")}, target_ids)
         for path in directory.glob("*.json"):
             entry = load(path)
             if str(entry["tank_id"]) != path.stem or entry["nation"] != bridge[path.stem]["nation"]:
                 raise ValueError(f"运行时文件身份冲突: {path}")
             write_json(path, entry)
-    (data / "game_data").rename(pack / "game_data")
-    research.rename(pack / "research")
     dv = load(data / "data_version.json")
     if dv["tank_count"] != len(bridge) or dv["game_data_files"] != len(bridge):
         raise ValueError(f"Rust data_version 计数与权威名册不符: {dv}")
     dv.update(game_version="release/" + identity["release"], source_build=identity["gameVersion"],
               tank_cache_updated_at=LOCK["normalization_epoch"], game_data_updated_at=LOCK["normalization_epoch"])
-    write_json(pack_data / "data_version.json", dv)
-    for rel, sha in reused.items():
-        if sha_file(pack / rel) != sha:
-            raise ValueError(f"复用文件被构建改写: {rel}")
+    write_json(data / "data_version.json", dv)
+    pack_vehicle_scope(run, agent, data, pack, identity["release"])
+    restore_baseline(pack, baseline, reused, retained)
+    verify_layout(pack, data, target_ids, ui)
     write_json(evidence / "reuse.json", {"files": reused, "vehicles": proofs, "applicationIconsSha256": icon_digest})
-    return dv, pb
+    return pb
 
 
 def verify_configs(pack, bridge, documents, pb):

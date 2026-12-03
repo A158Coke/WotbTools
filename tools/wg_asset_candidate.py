@@ -280,7 +280,7 @@ def prepare(args):
 
 
 def build(args, work, run_dir):
-    from wg_candidate_pack import compose, verify_configs, runtime_diff
+    from wg_candidate_pack import compose, refresh_manifest, verify_configs, runtime_diff
     from wg_asset_source import (ContractError, bind_steam_inventory, exclusions_for, input_identity,
                                  measure_tree, source_records)
     repo = Path(__file__).resolve().parents[1]
@@ -412,8 +412,8 @@ def build(args, work, run_dir):
     removals = cfg.get("approvedRemovals", {})
     if not isinstance(removals, dict) or any(not k.isdecimal() or not isinstance(v, str) or not v.strip() for k, v in removals.items()):
         raise ContractError(2, "INVALID_REMOVAL_DISPOSITION", "需要逐个车辆 ID 和审核理由")
-    dv, pb = compose(work, pack, baseline, bridge, all_vehicles, identity, geometry, refresh, set(removals) | excluded.keys(),
-                     run, agent, binary, icons, evidence, run_dir)
+    pb = compose(work, pack, baseline, bridge, all_vehicles, identity, geometry, refresh, set(removals) | excluded.keys(),
+                 run, agent, binary, icons, evidence, run_dir)
     documents = {n: json.loads((pack / "research/modules" / f"{n}.json").read_bytes()) for n in nations}
     checked = audit_modules(work / "Data", bridge, documents, identity["gameVersion"])
     verify_configs(pack, bridge, documents, pb)
@@ -472,14 +472,11 @@ def build(args, work, run_dir):
                                "second_maintainer": "not_run"}}
     write_json(evidence / "input-source-proof.json", source_proof)
     write_json(run_dir / "input-source-proof.json", source_proof)
+    args.stage = "pack_verification"
+    refresh_manifest(run, agent, pack, wrapper["dirty"])
     if args.mode == "probe":
         write_json(run_dir / "validation.json", checked)
         return None
-    args.stage = "pack_verification"
-    content = inventory(pack)
-    manifest = {"version": 1, "generated": LOCK["normalization_epoch"], "upstream_commit": AGENT_COMMIT,
-                "worktree_dirty": wrapper["dirty"], "data_version": dv, "files": [{"path": k, **v} for k, v in sorted(content.items())]}
-    write_json(pack / "manifest.json", manifest)
     run("stamp", agent / "tools/asset_release.py", "stamp", "--pack", pack, "--dataset-id", name, "--release", release_id)
     version = asset_release.verify_dataset(pack, full=True)
     seal_candidate(stage, recipe, version, checked)

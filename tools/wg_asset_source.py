@@ -183,6 +183,7 @@ def snapshot(data, records, dest, source, exclusions, visual_refresh):
     from wotb_sc2 import decode_dvpl
     from export_research_loadout import ICON_STYLE_MAPS
     from export_tank_glb import resolve_tank
+    from export_ui_elements import GROUP_DIRS
 
     files = {}
     checked_dirs = set()
@@ -223,11 +224,11 @@ def snapshot(data, records, dest, source, exclusions, visual_refresh):
         raise ValueError(f"版本文件与指定样本不符: {observed}")
     for lang in ("en", "zh-Hans", "ru"):
         take(f"Strings/{lang}.yaml.dvpl")
-    for rel in ("hangarParamsStructureConfig.yaml.dvpl", "hangarParamsConfig.yaml.dvpl",
+    for rel in ("hangarParamsStructureConfig.yaml.dvpl", "hangarParamsConfig.yaml.dvpl", "camouflages.yaml.dvpl",
                 "XML/item_defs/tankmen/avatar.xml.dvpl", *ICON_STYLE_MAPS):
         take(rel)
-    for folder in ("Gfx/UI/InventoryIcons", "Gfx/UI/ModulesTechTree", "Gfx/UI/CrewSkillIcons",
-                   "Gfx/Shared/tank-supply"):
+    for folder in ("Gfx/UI/InventoryIcons", "Gfx/UI/ModulesTechTree", "Gfx/Shared/tank-supply",
+                   "Gfx/UI/BigTankIcons", "Gfx/UI/BattleScreenHUD/SmallTankIcons", *GROUP_DIRS.values()):
         for path in sorted((data / folder).rglob("*.dvpl")):
             take(path.relative_to(data).as_posix(), decode=False)
     base = "XML/item_defs/vehicles"

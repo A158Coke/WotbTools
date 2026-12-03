@@ -7,19 +7,84 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import TestCase
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from wg_asset_candidate import AGENT_COMMIT, LOCK, digest, inventory, json_bytes, sha_file, write_json
+from wg_asset_candidate import AGENT_COMMIT, LOCK, digest, inventory, json_bytes, pin_tools, sha_file, write_json
+from wg_candidate_pack import load, pack_vehicle_scope, refresh_manifest, restore_baseline, stage_baseline, verify_layout
+
+
+def run(label, script, *args):
+    subprocess.run([sys.executable, "-I", "-X", "utf8", script, *args], check=True)
+
+
+def test_layout(work, agent):
+    baseline, data = work / "baseline", work / "data"
+    write_json(baseline / "index.json", {"maps": {"17": {"key": "baked"}}})
+    for rel in ("map/baked/ground.webp", "map2d/index.json", "cover/baked.webp", "sound/wpn/test",
+                "glb/1/model.glb", "glb/1/collision.glb", "suspension/1.json", "tread/1.json",
+                "tread/textures.json", "tread/textures/track.webp", "tank/2.json", "glb/2/model.glb",
+                "tank_images/1.webp", "ui/flags/stale.webp"):
+        write_json(baseline / rel, {"old": rel})
+    write_json(baseline / "data/data_version.json", {"game_version": "release/1", "tank_count": 2})
+    refresh_manifest(run, agent, baseline, False)
+    before = inventory(baseline)
+    expect = TestCase()
+    with expect.assertRaisesRegex(ValueError, "尚未审核的车型移除"):
+        stage_baseline(baseline, data, {"1"}, {}, set())
+    reused, retained = stage_baseline(baseline, data, {"1"}, {}, {"2"})
+    for rel in ("tanks.pb", "models.pb", "tank_data/1.json", "game_data/1.json", "gun_mask_slices.json",
+                "shell_kinds.json", "tank_mechanics.json", "cache/tank_images/1.webp", "cache/ui/flags/a.webp",
+                "research/modules/france.json", "research/icons/a.webp"):
+        write_json(data / rel, {"new": rel})
+    write_json(data / "research/meta.json", {"files": inventory(data / "research")})
+    write_json(data / "cache/tank_icon_crops.json", {"icons": {"1": {}}})
+    write_json(data / "tank_cache.json", {"1": {"name": "Test"}})
+    write_json(data / "data_version.json", {"game_version": "release/1", "tank_count": 1})
+    ui = [{"out": path, **entry} for path, entry in inventory(data / "cache/ui").items()]
+    for pack in (work / "first", work / "second"):
+        pack_vehicle_scope(run, agent, data, pack, "1")
+        restore_baseline(pack, baseline, reused, retained)
+        verify_layout(pack, data, {"1"}, ui)
+        assert load(pack / "data/tank_names.json") == {"1": "Test"}
+        assert load(pack / "tank_images/1.webp") == {"new": "cache/tank_images/1.webp"}
+        assert not (pack / "glb/2").exists() and not (pack / "research/icons").exists()
+        assert load(pack / "research/meta.json")["files"] == {
+            "modules/france.json": inventory(data / "research/modules")["france.json"]}
+        for rel in ("tank/1.json", "game_data/1.json", "data/shellKinds.json", "data/gunMaskSlices.json",
+                    "data/tankMechanics.json", "glb/1/model.glb", "tread/textures/track.webp", "suspension/1.json"):
+            assert (pack / rel).is_file(), rel
+        write_json(pack / "provenance.json", {"fixture": True})
+        refresh_manifest(run, agent, pack, False)
+        manifest = load(pack / "manifest.json")
+        assert manifest["upstream_commit"] == AGENT_COMMIT and manifest["generated"] == LOCK["normalization_epoch"]
+        actual = inventory(pack)
+        del actual["manifest.json"]
+        assert manifest["files"] == [{"path": path, **entry} for path, entry in sorted(actual.items())]
+    assert inventory(work / "first") == inventory(pack) and inventory(baseline) == before
+    with expect.assertRaisesRegex(ValueError, "全新目录"):
+        pack_vehicle_scope(run, agent, data, pack, "1")
+    write_json(pack / "tank_images/crops.json", {"icons": {"2": {}}})
+    with expect.assertRaisesRegex(ValueError, "tank_images/crops"):
+        verify_layout(pack, data, {"1"}, ui)
+    shutil.copyfile(data / "cache/tank_icon_crops.json", pack / "tank_images/crops.json")
+    write_json(pack / "ui/flags/a.webp", {"stale": True})
+    with expect.assertRaisesRegex(ValueError, "UI"):
+        verify_layout(pack, data, {"1"}, ui)
+    write_json(baseline / "new-namespace/index.json", {})
+    refresh_manifest(run, agent, baseline, False)
+    with expect.assertRaisesRegex(ValueError, "未审核的基线资源"):
+        stage_baseline(baseline, data, {"1"}, {}, {"2"})
 
 
 def test(repo):
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
-        helper = work / "asset_release.py"
-        helper.write_bytes(subprocess.check_output(["git", "-C", str(repo), "cat-file", "blob",
-                                                     AGENT_COMMIT + ":tools/asset_release.py"]))
-        assert sha_file(helper) == next(r["sha256"] for r in LOCK["files"] if r["path"] == "tools/asset_release.py")
+        agent = work / "agent"
+        pin_tools(repo, agent)
+        test_layout(work / "layout", agent)
+        helper = agent / "tools/asset_release.py"
         inp = json_bytes({"schema": "wg-input-manifest-v1", "files": []})
         roster_sha = digest(json_bytes([]))
         recipe = {"source_identity": {"input_manifest_sha256": digest(inp), "roster": {
@@ -37,10 +102,8 @@ def test(repo):
             write_json(pack / "research/modules/france.json", {"fixture": name})
             if name == candidate_id:
                 write_json(pack / "provenance.json", {"recipe": recipe, "recipe_digest": sha})
-            content = inventory(pack)
-            write_json(pack / "manifest.json", {"version": 1, "generated": LOCK["normalization_epoch"],
-                       "data_version": {"game_version": "release/1", "tank_count": 0},
-                       "files": [{"path": k, **v} for k, v in content.items()]})
+            write_json(pack / "data/data_version.json", {"game_version": "release/1", "tank_count": 0})
+            refresh_manifest(run, agent, pack, True)
             subprocess.run([sys.executable, str(helper), "stamp", "--pack", str(pack), "--dataset-id", name,
                             "--release", release_id if name == candidate_id else name], check=True)
         (candidate / "inputs.manifest.json").write_bytes(inp)
@@ -57,11 +120,8 @@ def test(repo):
         shutil.copytree(candidate, conflict)
         pack = conflict / "pack"
         write_json(pack / "index.json", {"fixture": "changed"})
-        manifest = json.loads((pack / "manifest.json").read_bytes())
-        for row in manifest["files"]:
-            if row["path"] == "index.json":
-                row.update(bytes=(pack / row["path"]).stat().st_size, sha256=sha_file(pack / row["path"]))
-        write_json(pack / "manifest.json", manifest)
+        (pack / "version.json").unlink()
+        refresh_manifest(run, agent, pack, True)
         subprocess.run([sys.executable, str(helper), "stamp", "--pack", str(pack), "--dataset-id", candidate_id,
                         "--release", release_id], check=True)
         seal_candidate(conflict, recipe, json.loads((pack / "version.json").read_bytes()), {"fixture": True})

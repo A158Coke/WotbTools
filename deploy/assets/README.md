@@ -62,12 +62,32 @@ WGC 11.22.0.6639 的[独立样本锁](../../tools/wg-assets/samples/wgc-11.22.0.
 
 WGC 11.22.0.6639 的覆盖策略在锁中逐一列出 16 个教程机器人和 4 个隐藏 TU 变体，所有源条目进入 `source-roster.json`。独立历史对照可通过 `--comparison <目录>` 提供，source 的 `comparison` 固定相应 dataset、release 和 manifest SHA。保留旧版 version、manifest、tank 详情及全部 research 数据。确认过的真实移除逐 ID 填写 `approvedRemovals` 和理由。需要重导个别可视模型时，`visualRefresh` 逐 ID 列举源 Data 内实际使用的纹理相对路径，所有网格与纹理都纳入输入清单。图标、名称、模型及拼装资源的来源可从候选证据回查。
 
+### Agent 入口与候选适配
+
+下表路径相对于锁定的 WoT-Blitz-Agent 提交。每个脚本和依赖文件均从该提交的 Git 对象取出并核对摘要。每次运行使用私有工作目录，原始命令和退出码保存在 `runs/<run_id>/stages/`。
+
+| 步骤 | Agent 入口 | WotbTools 核对或补入的内容 |
+|---|---|---|
+| 输入与名册 | `tools/extract_vehicles.py --emit-bridge --from-client` | 冻结 Data、来源记录、版本和补充文本，将完整名册与逐 ID 排除表对账 |
+| 研究与机制 | `tools/export_research_loadout.py --with-research-graph`、`tools/export_tank_mechanics.py` | 核对模块、科技树、XI 旁路、语言和应用内图标，保存原始 research 清单 |
+| 车辆与 PB | `tools/extract_vehicles.py --all`、`tools/emit_vehicle_pb.py` | 核对两份 PB 的 ID 集合、配置和槽位 |
+| 封面与 UI | `tools/export_tank_icons.py --all` 和 `--emit-crops`、`tools/export_ui_elements.py --all` | 按上游资源组取输入，核对实际路径、字节与裁剪框，逐图来源见 `evidence/icon-sources.json` |
+| 模型和运行时数据 | `tools/export_tank_glb.py` 的 `export_tank`、`wotb-agent update-data --offline`、`dump-tank-data`、`dump-shell-kinds` | 对照源网格、写入指定重导模型，核对详情、缓存和引用 |
+| 标准组包 | `scripts/export_asset_pack.py --data … --out … --map-index … --dataset-id …` | 提供正式服版本与全新输出目录，由 Agent 决定文件布局、名称表、图标及模型路径 |
+| 清单与打戳 | 同一脚本的 `--refresh-manifest`、`tools/asset_release.py stamp` 和 `verify_dataset(full=True)` | 补齐基线资源和来源后重算，核对文件闭包与候选身份，另存输入、输出和差异证据 |
+
+上游全量命令会重建输出目录。包装器拒绝已存在的目标，并用空地图任务列表跳过重烘焙。固定 release 提供已核验的模型、悬挂和履带，按 Agent 所需的缓存目录暂存。已烘焙地图、变体索引、二维底图、地图封面和声音只有发布态字节，组包后用上游 `tools/pack_incremental.py` 的 `overlay_file` 补入。仅允许替换临时空地图索引，逐文件复核复用摘要，遇到未审核的基线目录即停止。复用记录见 `evidence/reuse.json`。
+
+研究图标随应用分发，包内 `research/meta.json` 按实际随包文件重算。对易变时间使用锁定的 epoch，按稳定顺序序列化 JSON。隔离脚本目录缺少 Git 元数据，最终 manifest 写入已核验的 Agent 提交和编排器修改状态，保留上游生成的文件条目及其他字段。外层 `outputs.manifest.json` 还覆盖候选证据。部署契约测试 `deploy/test-wg-candidate.py` 直接运行锁定的组包与清单命令，覆盖资源路径、旧文件隔离、重复生成、图标错配和发布恢复。
+
 ### 取证、生成、校验与差异
 
 ```bash
 args=(--game-data /inputs/client/Data --source /inputs/source.json
       --sample-lock /inputs/sample.lock.json --tool-lock tools/wg_assets.lock.json
       --tool-root /inputs/agent --baseline /inputs/baseline-pack --out /work/wg-assets)
+# source 声明独立 comparison 时，解开下一行注释并指定相同的历史包。
+# args+=(--comparison /inputs/comparison-pack)
 python tools/wg-assets.py build --mode probe "${args[@]}"
 # 核验取得记录、逐文件摘要、版本、完整名册和排除理由后，维护者冻结私有样本锁。
 python tools/wg-assets.py build --mode candidate "${args[@]}"
@@ -80,6 +100,8 @@ python tools/wg-assets.py diff --base /inputs/baseline-pack --target "/work/wg-a
 每次运行从 stdout 最后一行读取 `wg-assets-result-v1`；详细记录见 `runs/<run_id>/result.json`、`stdout.log` 和 `stderr.log`。probe 产生实测值及 `sample.lock.proposed.json`，提议锁保持 unverified。确认原始输入的受控定位、完整身份、名册和取得记录后，冻结锁时保留 identity、identity_sha256、source_proof，清空已解决 blockers，并设 lock_state 为 locked。独立维护者跑完候选后再关联 validation 的工具与报告摘要。缺 Steam 样本返回 10 / SAMPLE_UNAVAILABLE，未锁定样本的 candidate 返回 10 / SAMPLE_NOT_LOCKED。
 
 成功 build 在 `candidates/wg-<recipe 前 32 位>/` 原子落位。release 使用 `wg-<完整 recipe 摘要>`。依次生成完整 research/科技树及 XI 旁路、车辆与 PB、Rust cache/game_data/详情/弹种、闭包检查和资产 manifest。复核 `candidate.json`、`inputs.manifest.json`、`outputs.manifest.json`、`evidence/field-coverage.json`、`diff.md`、`m47-proof.json`、`reuse.json` 和 `protection.json`。原始 exporter meta 留在 runs，稳定副本和随包投影分别校验。两次复跑比较候选 ID、完整 recipe、规范化 manifest 和 reproducible_files；`version.json` 仅忽略首次打戳的 `stamped_at`。
+
+当前锁使用 [Agent #90](https://github.com/fanypcd/WoT-Blitz-Agent/pull/90) 的联调提交。待上游批准最终版本后，更新提交、脚本和二进制摘要，重新验证消费契约。另一位维护者须在干净检出中使用同一 WotbTools 提交、同一授权样本锁、补充资料及两份基线，重新 prepare、build、verify 并记录身份与结果。签收时逐项比对 `candidate_id`、`pack.manifest_sha256`、`pack.content_digest` 和 `outputs_manifest_sha256`，有差异时按输出清单逐路径定位。Steam 首样保持 `SAMPLE_UNAVAILABLE`，取得指定样本或维护者明确批准替代样本后再单独验收。
 
 退出码 2 为参数/schema，10 为来源身份或可用性，11 为格式/必需输入，12 为工具，13 为字段、引用或哈希校验，14 为同 ID 冲突，15 为 I/O，16 为不可比较，70 为内部错误，130 为中断。probe、diff 和失败都返回 `publishable=false`。
 
