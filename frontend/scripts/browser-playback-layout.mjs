@@ -707,10 +707,12 @@ function tracerLightMapProbe() {
 
 const temp = mkdtempSync(resolve(tmpdir(), 'wotb-playback-browser-'))
 const browser = await launchChromeForCdp(chrome, {
-  // The overlay fixture waits for animation frames against a real four-second lifetime.
+  // On Windows we observed one frame per second even on a visible page. Sample
+  // the real four-second animation independently of display refresh. Screenshot
+  // capture timed out intermittently when both compositor flags were present.
   extraArgs: [
     '--allow-file-access-from-files',
-    '--run-all-compositor-stages-before-draw',
+    process.platform === 'win32' ? '--disable-frame-rate-limit' : '--run-all-compositor-stages-before-draw',
     '--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows',
     '--disable-renderer-backgrounding',
