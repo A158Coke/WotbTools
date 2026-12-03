@@ -44,6 +44,7 @@ export function createGarageCamera(camera: PerspectiveCamera, controls: OrbitCon
   let requestedDistance = DEFAULT_RADIUS
 
   function limitDistance() {
+    if (!previous) return
     offset.subVectors(camera.position, controls.target)
     const distance = offset.length()
     const elevation = distance ? Math.asin(MathUtils.clamp(offset.y / distance, -1, 1)) : 0

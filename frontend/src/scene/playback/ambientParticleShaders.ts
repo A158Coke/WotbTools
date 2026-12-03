@@ -1,0 +1,287 @@
+import { alphaSegmentsGlsl, type AlphaSegments } from './attachmentAlphaCurve.js'
+import { particleBlendOutput, type ParticleBlend } from './particleBlending.js'
+import { softParticleDistance, softParticleFragment, softParticleOutput, softParticleVertex } from './softParticleShader.js'
+import type { AmbientParticles } from './ambientParticles.js'
+
+export const MAX_WINDS = 4
+export const CURVE_KEYS = 8
+function spriteSegmentCode(name: string, curve?: AlphaSegments) {
+  if (!curve) return ''
+  return alphaSegmentsGlsl.replaceAll('ALPHA_SEGMENTS', String(curve.keys.length))
+    .replaceAll('uSegmentAlpha', 'uSegment' + name)
+    .replaceAll('uSegmentHold', 'uSegment' + name + 'Hold')
+    .replaceAll('segmentedAlpha', 'segmented' + name)
+}
+
+const CURVE_GLSL = `
+  uniform vec2 uAlphaCurve[${CURVE_KEYS}];
+  uniform vec2 uSizeCurve[${CURVE_KEYS}];
+  uniform vec2 uVelocityCurve[${CURVE_KEYS}];
+  uniform vec2 uAnimSpeedCurve[${CURVE_KEYS}];
+  uniform vec2 uColorCurveR[${CURVE_KEYS}];
+  uniform vec2 uColorCurveG[${CURVE_KEYS}];
+  uniform vec2 uColorCurveB[${CURVE_KEYS}];
+  float curveAt(vec2 keys[${CURVE_KEYS}], float t) {
+    if (t <= keys[0].x) return keys[0].y;
+    for (int i = 1; i < ${CURVE_KEYS}; i++) {
+      if (t <= keys[i].x) {
+        float span = keys[i].x - keys[i - 1].x;
+        float share = span > 0.0 ? (t - keys[i - 1].x) / span : 1.0;
+        return mix(keys[i - 1].y, keys[i].y, share);
+      }
+    }
+    return keys[${CURVE_KEYS - 1}].y;
+  }
+  // Integral of a piecewise-linear over-life curve from 0 to t (client
+  // frame/velocity advance sums the curve each update step).
+  float curveIntegral(vec2 keys[${CURVE_KEYS}], float t) {
+    if (t <= 0.0) return 0.0;
+    if (t <= keys[0].x) return keys[0].y * t;
+    float acc = keys[0].y * keys[0].x;
+    for (int i = 1; i < ${CURVE_KEYS}; i++) {
+      float span = keys[i].x - keys[i - 1].x;
+      if (span <= 0.0) continue;
+      if (t <= keys[i].x) {
+        float dt = t - keys[i - 1].x;
+        float value = mix(keys[i - 1].y, keys[i].y, dt / span);
+        return acc + (keys[i - 1].y + value) * 0.5 * dt;
+      }
+      acc += (keys[i - 1].y + keys[i].y) * 0.5 * span;
+    }
+    return acc + keys[${CURVE_KEYS - 1}].y * max(0.0, t - keys[${CURVE_KEYS - 1}].x);
+  }
+`
+
+export const ambientParticleVertex = (p: AmbientParticles) => `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      ${softParticleDistance}
+      attribute vec3 aSpawn;
+      attribute vec4 aMotion;   // xyz: unit cone direction, w: authored speed
+      attribute vec4 aState;    // x: spawn phase (s), y: life (s), z: size, w: initial rotation
+      attribute float aSpin;    // rad/s
+      #if PARTICLE_SIZE_Y
+        attribute float aSizeY;
+        uniform vec2 uSizeCurveY[${CURVE_KEYS}];
+      #endif
+      #if PARTICLE_SPIN_CURVE
+        uniform vec2 uSpinCurve[${CURVE_KEYS}];
+      #endif
+      attribute float aFrame;   // initial sprite frame (randomFrameOnStart)
+      uniform float uTime;
+      uniform vec3 uEmitterOffset;
+      uniform mat3 uLocalFacing;
+      uniform int uPlaneAxis;
+      uniform vec2 uRateFresnel;
+      #if SIMPLE_FORCE
+        uniform vec2 uSimpleX[${CURVE_KEYS}];
+        uniform vec2 uSimpleY[${CURVE_KEYS}];
+        uniform vec2 uSimpleZ[${CURVE_KEYS}];
+        uniform int uSimpleIsWorldAligned;
+      #endif
+      uniform float uBirthStart;
+      #if FORCE_COUNT > 0
+        uniform vec4 uNativeForces[FORCE_COUNT];
+        uniform vec2 uForceWindow[FORCE_COUNT];
+      #endif
+      uniform float uCycle;
+      uniform float uAuthoredBirths;
+      uniform float uBirthEnd;
+      uniform float uOffset;
+      uniform float uDuration;
+      uniform float uRepeatCount;
+      uniform float uPrewarm;
+      uniform sampler2D uFrameRects;
+      uniform float uFrameCount;
+      uniform float uHasFrameAnim;
+      uniform float uFrameFPS;
+      uniform float uLoopFrames;
+      uniform float uHasAnimSpeed;
+      uniform vec2 uBaseSize;
+      uniform vec3 uWindDir[${MAX_WINDS}];
+      uniform float uWindGain[${MAX_WINDS}];
+      uniform float uWindEnd[${MAX_WINDS}];
+      uniform int uWindCount;
+      uniform vec4 uLodDistances;
+      uniform vec4 uLodMask;
+      varying vec2 vCornerUv;
+      varying float vOpacity;
+      varying float vOverLife;
+      varying float vFrame;
+      varying float vNextFrame;
+      varying float vFrameBlend;
+      ${CURVE_GLSL}
+      ${alphaSegmentsGlsl}
+      ${spriteSegmentCode('SizeX', p.sizeXSegments)}
+      ${spriteSegmentCode('SizeY', p.sizeYSegments)}
+      ${spriteSegmentCode('Spin', p.spinSegments)}
+      void main() {
+        vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float elapsed = max(uTime - uOffset, 0.0) + uPrewarm;
+        float effectTime = uAuthoredBirths > 0.5 ? mod(elapsed, uDuration) : elapsed;
+        float age = effectTime >= aState.x ? mod(effectTime - aState.x, uCycle) : uCycle;
+        float overLife = age / aState.y;
+        vOverLife = overLife;
+        #if ALPHA_SEGMENTS > 0
+          vOpacity = (overLife < 1.0) ? clamp(segmentedAlpha(overLife), 0.0, 1.0) : 0.0;
+        #else
+          vOpacity = (overLife < 1.0) ? curveAt(uAlphaCurve, overLife) : 0.0;
+        #endif
+        #if DISPLAY_LOD == 1
+          float dist = length(center.xyz);
+          int lod = dist < uLodDistances.x ? 0 : dist < uLodDistances.y ? 1 : dist < uLodDistances.z ? 2 : 3;
+          vOpacity *= uLodMask[lod];
+        #endif
+        if (uTime < uOffset || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)
+            || (uAuthoredBirths > 0.5 && effectTime - age > uBirthEnd)) vOpacity = 0.0;
+        if (vOpacity <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        float velocityFactor = curveIntegral(uVelocityCurve, overLife);
+        vec3 displacement = aMotion.xyz * (aMotion.w * aState.y * velocityFactor);
+        #if FORCE_COUNT > 0 || SIMPLE_FORCE
+          vec3 worldSpeed = mat3(modelMatrix) * aMotion.xyz * aMotion.w;
+          vec3 worldDisplacement = vec3(0.0);
+          const float stepTime = 1.0 / 60.0;
+          for (int step = 0; step < FORCE_STEPS; step++) {
+            float dt = clamp(age - float(step) * stepTime, 0.0, stepTime);
+            if (dt <= 0.0) break;
+            float particleTime = float(step) * stepTime + dt;
+            worldDisplacement += worldSpeed * (dt * curveAt(uVelocityCurve, particleTime / aState.y));
+            float layerTime = effectTime - age - uBirthStart + particleTime;
+            #if FORCE_COUNT > 0
+              for (int i = 0; i < FORCE_COUNT; i++) {
+                if (layerTime < uForceWindow[i].x || layerTime > uForceWindow[i].y) continue;
+                vec4 force = uNativeForces[i];
+                if (force.w == 1.0) worldSpeed *= max(vec3(0.0), vec3(1.0) - force.xyz * dt);
+                else worldSpeed.y -= force.x * dt;
+              }
+            #endif
+            #if SIMPLE_FORCE
+              vec3 acceleration = vec3(curveAt(uSimpleX, layerTime), curveAt(uSimpleY, layerTime), curveAt(uSimpleZ, layerTime));
+              worldSpeed += (uSimpleIsWorldAligned == 1 ? vec3(acceleration.x, acceleration.z, -acceleration.y)
+                : mat3(modelMatrix) * uLocalFacing * acceleration) * dt;
+            #endif
+          }
+          displacement = vec3(0.0);
+        #endif
+        vec3 windDisp = vec3(0.0);
+        for (int i = 0; i < ${MAX_WINDS}; i++) {
+          if (i >= uWindCount) break;
+          float windAge = clamp(uWindEnd[i] - effectTime + age, 0.0, age);
+          windDisp += uWindDir[i] * (uWindGain[i] * windAge * windAge * 0.5);
+        }
+        #if IGNORE_WORLD_SCALE
+          mat3 viewBasis = mat3(modelViewMatrix);
+          viewBasis = mat3(normalize(viewBasis[0]), normalize(viewBasis[1]), normalize(viewBasis[2]));
+          center.xyz += viewBasis * (uEmitterOffset + aSpawn + displacement + windDisp);
+        #else
+          center = modelViewMatrix * vec4(aSpawn + displacement + windDisp, 1.0);
+        #endif
+        #if FORCE_COUNT > 0 || SIMPLE_FORCE
+          center.xyz += mat3(viewMatrix) * worldDisplacement;
+        #endif
+        float size = aState.z * curveAt(uSizeCurve, overLife);
+        #if SIZE_X_SEGMENTS > 0
+          size = aState.z * segmentedSizeX(overLife);
+        #endif
+        float framePos = aFrame;
+        if (uHasFrameAnim > 0.5) {
+          float advanced = uHasAnimSpeed > 0.5
+            ? uFrameFPS * aState.y * curveIntegral(uAnimSpeedCurve, overLife)
+            : uFrameFPS * age;
+          framePos += advanced;
+        }
+        if (uLoopFrames > 0.5) framePos = mod(framePos, uFrameCount);
+        else framePos = clamp(framePos, 0.0, uFrameCount - 1.0);
+        vFrame = floor(framePos);
+        vNextFrame = uLoopFrames > 0.5
+          ? mod(vFrame + 1.0, uFrameCount)
+          : min(vFrame + 1.0, uFrameCount - 1.0);
+        vFrameBlend = fract(framePos);
+        float spinAge = age;
+        #if PARTICLE_SPIN_CURVE
+          spinAge = aState.y * curveIntegral(uSpinCurve, overLife);
+        #endif
+        #if SPIN_SEGMENTS > 0
+          spinAge = 0.0;
+          const float spinStep = 1.0 / 60.0;
+          for (int step = 0; step < FORCE_STEPS; step++) {
+            float dt = clamp(age - float(step) * spinStep, 0.0, spinStep);
+            if (dt <= 0.0) break;
+            spinAge += dt * segmentedSpin((float(step) * spinStep + dt) / aState.y);
+          }
+        #endif
+        float angle = -aState.w - aSpin * spinAge;
+        float sinAngle = sin(angle);
+        float cosAngle = cos(angle);
+        vCornerUv = vec2(uv.x, 1.0 - uv.y);
+        #if PARTICLE_SIZE_Y
+          float sizeY = aSizeY * curveAt(uSizeCurveY, overLife);
+          #if SIZE_Y_SEGMENTS > 0
+            sizeY = aSizeY * segmentedSizeY(overLife);
+          #endif
+          vec2 corner = (vCornerUv - 0.5) * vec2(size, sizeY);
+        #else
+          vec2 corner = (vCornerUv - 0.5) * uBaseSize * size;
+        #endif
+        vec2 rotated = vec2(corner.x * cosAngle - corner.y * sinAngle,
+                            corner.x * sinAngle + corner.y * cosAngle);
+        #if DIRECTED_PLANE
+          mat3 basis = mat3(modelViewMatrix);
+          basis = mat3(normalize(basis[0]), normalize(basis[1]), normalize(basis[2])) * uLocalFacing;
+          vec3 left = uPlaneAxis == 4 ? basis[0] : basis[1];
+          vec3 top = uPlaneAxis == 8 ? basis[0] : basis[2];
+          center.xyz -= left * rotated.x + top * rotated.y;
+          #if RATE_FRESNEL
+            float angleToCamera = clamp(abs(normalize(cross(left, top)).z), 0.0, 1.0);
+            vOpacity *= mix(uRateFresnel.x, 1.0, pow(angleToCamera, uRateFresnel.y));
+          #endif
+        #else
+          center.xy += vec2(rotated.x, -rotated.y);
+        #endif
+        ${softParticleVertex}
+        gl_Position = projectionMatrix * center;
+        #include <logdepthbuf_vertex>
+      }`
+
+export const ambientParticleFragment = (blend: ParticleBlend) => `
+      uniform sampler2D uSprite;
+      uniform sampler2D uFrameRects;
+      uniform float uFrameCount;
+      uniform float uHasBlendFrames;
+      uniform vec3 uColor;
+      uniform float uHasColorCurve;
+      uniform float uAlpha;
+      varying vec2 vCornerUv;
+      varying float vOpacity;
+      varying float vOverLife;
+      varying float vFrame;
+      varying float vNextFrame;
+      varying float vFrameBlend;
+      #include <logdepthbuf_pars_fragment>
+      ${softParticleFragment}
+      uniform vec2 uFuseBlendEdges;
+      ${CURVE_GLSL}
+      vec4 sampleFrame(float frame) {
+        float u = (frame + 0.5) / uFrameCount;
+        vec4 rect = texture2D(uFrameRects, vec2(u, 0.25));
+        vec4 trim = texture2D(uFrameRects, vec2(u, 0.75));
+        if (any(lessThanEqual(trim.zw, vec2(0.0)))) return vec4(0.0);
+        vec2 cropped = (vCornerUv - trim.xy) / trim.zw;
+        if (any(lessThan(cropped, vec2(0.0))) || any(greaterThan(cropped, vec2(1.0)))) return vec4(0.0);
+        return texture2D(uSprite, cropped * rect.zw + rect.xy);
+      }
+      void main() {
+        if (vOpacity <= 0.0) discard;
+        #include <logdepthbuf_fragment>
+        vec4 sprite = sampleFrame(vFrame);
+        if (uHasBlendFrames > 0.5) sprite = mix(sprite, sampleFrame(vNextFrame), vFrameBlend);
+        vec3 color = uColor;
+        if (uHasColorCurve > 0.5) {
+          color = vec3(curveAt(uColorCurveR, vOverLife),
+                       curveAt(uColorCurveG, vOverLife),
+                       curveAt(uColorCurveB, vOverLife));
+        }
+        gl_FragColor = vec4(sprite.rgb * color, sprite.a * uAlpha * vOpacity);
+        ${softParticleOutput(blend)}
+        ${particleBlendOutput(blend)}
+      }`

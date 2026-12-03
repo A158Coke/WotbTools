@@ -106,6 +106,8 @@ describe('scene-add particle effects', () => {
       emissionBasis: [0, 0, 0, 1] })
     const positions = buildParticleGeometry(sphere).geometry.getAttribute('aSpawn')
     const z = Array.from({ length: positions.count }, (_, i) => positions.getZ(i))
+    expect(z[0]).toBeCloseTo(-3)
+    expect(z[1]).toBeCloseTo(3 * (2 / 5 - 1))
     expect(Math.min(...z)).toBeLessThan(0)
     expect(Math.max(...z)).toBeGreaterThan(0)
     const world = buildParticleGeometry(entry({ ...base, shape: 'sphere', radius: 3 })).geometry.getAttribute('aSpawn')

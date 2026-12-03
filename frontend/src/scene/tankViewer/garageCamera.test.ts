@@ -57,6 +57,21 @@ describe('armor garage camera', () => {
     expect(camera.position.toArray()).toEqual(stockPosition.toArray())
   })
 
+  it('leaves open-stage distance and orbit limits untouched before and after a garage', () => {
+    const { camera, controls, garage } = setup()
+    const stockPosition = camera.position.clone()
+    garage.limitDistance()
+    expect(controls.maxDistance).toBe(500)
+    expect(camera.position.toArray()).toEqual(stockPosition.toArray())
+
+    garage.sync(true, true)
+    garage.sync(false, true)
+    camera.position.set(0, 2, 75)
+    garage.limitDistance()
+    expect(controls.maxDistance).toBe(500)
+    expect(camera.position.toArray()).toEqual([0, 2, 75])
+  })
+
   it('leaves a recorded battle camera in place when the scene enters overview', () => {
     const { camera, controls, garage } = setup()
     garage.sync(true, true)

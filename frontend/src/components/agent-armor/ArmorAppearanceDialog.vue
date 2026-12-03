@@ -137,6 +137,7 @@ function markImageFailed(source: string) {
 }
 
 .appearance-results {
+  container: armor-appearance / inline-size;
   overflow: auto;
   overscroll-behavior: contain;
   padding: var(--space-1);
@@ -208,7 +209,7 @@ function markImageFailed(source: string) {
   box-sizing: content-box;
   padding: var(--space-1);
   color: var(--color-text-primary);
-  filter: drop-shadow(0 1px 2px #000a);
+  filter: drop-shadow(0 1px 2px var(--color-scrim));
 }
 
 .appearance-more {
@@ -217,7 +218,7 @@ function markImageFailed(source: string) {
   margin-block: var(--space-3);
 }
 
-@media (max-width: 440px) {
+@container armor-appearance (inline-size <= 26rem) {
   .appearance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

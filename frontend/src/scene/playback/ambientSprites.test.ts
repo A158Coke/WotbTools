@@ -107,6 +107,12 @@ describe('scene-add sprite effects', () => {
     ])
     expect(trim[1].toArray()).toEqual([0.3, 0.1, 0.2, 0.4])
     expect(material.uniforms.uFps.value).toBe(15)
+    expect(material.uniforms.uBlendFrames.value).toBe(1)
+    expect(material.vertexShader).toContain('cropUv(corner, uTrim[frame])')
+    expect(material.vertexShader).toContain('cropUv(corner, uTrim[nextFrame])')
+    expect(material.vertexShader).toContain('blendFrames ? corner : uTrim[frame].xy')
+    expect(material.fragmentShader).toContain('return vec4(0.0)')
+    expect(material.fragmentShader).toContain('sampleFrame(vNextUv, vNextCrop)')
     // Playback is a pure function of uTime: the render loop assigns the clock,
     // pause freezes it, and rewinding to an earlier value rewinds every layer.
     material.uniforms.uTime.value = 2.5
