@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { buildAmbientParticles, buildParticleGeometry, makeParticleMaterial } from './ambientParticles.js'
+import { buildAmbientParticles, buildParticleGeometry, makeParticleMaterial, particleCycle, particleInstanceCount } from './ambientParticles.js'
 
 type Entry = Parameters<typeof buildParticleGeometry>[0]
 const entry = (value: object) => value as Entry
@@ -8,7 +8,7 @@ const entry = (value: object) => value as Entry
 const base = {
   texture: 7, shape: 'disc', position: [-738, -32, 22],
   frames: [[0.1, 0.2, 0.3, 0.4, 0, 0.05, 0.9, 0.85]],
-  count: 60, countVariation: 3, life: 0.5, lifeVariation: 1,
+  count: 60, countVariation: 0, life: 0.5, lifeVariation: 1,
   radius: 4, innerRadius: 0, angleBase: 0, angleVariation: 2.6, range: 6.1,
   speed: 0.8, speedVariation: 0.4, size: [1, 1], sizeVariation: [1, 1],
   rotation: 0, rotationVariation: 6.2, spin: -0.14,
@@ -134,11 +134,69 @@ describe('scene-add particle effects', () => {
     const { geometry } = buildParticleGeometry(smoke)
     expect(geometry.getAttribute('aSizeY').getX(0)).toBe(2)
     const material = makeParticleMaterial(smoke, new THREE.Texture(), 1.5)
-    expect(material.defines.PARTICLE_SIZE_Y).toBe(1)
     expect(material.defines.PARTICLE_SPIN_CURVE).toBe(1)
     expect(material.uniforms.uPrewarm.value).toBe(5)
     expect(material.uniforms.uOffset.value).toBe(0)
     expect(material.uniforms.uSpinCurve.value[0].toArray()).toEqual([0, 0.375])
+    // A dedicated Y curve keeps its own keys on uSizeCurveY.
+    expect(material.uniforms.uSizeCurveY.value[1].toArray()).toEqual([1, 2])
+    expect(material.vertexShader).toMatch(/vec2\(size, sizeY\)/)
+    expect(material.vertexShader).not.toMatch(/uBaseSize/)
+  })
+
+  it('applies the authored count variation once per 1 s emission window', () => {
+    // windows = ceil(life + lifeVariation) = 2; each window draws
+    // round(count + countVariation × hash) ∈ [count, count + countVariation].
+    const jittered = entry({ ...base, countVariation: 3 })
+    const windows = Math.ceil(base.life + base.lifeVariation)
+    const instances = particleInstanceCount(jittered)
+    expect(instances).toBeGreaterThanOrEqual(windows * jittered.count)
+    expect(instances).toBeLessThanOrEqual(windows * (jittered.count + jittered.countVariation))
+    // Budget and geometry must agree on the same pool (allocation consistency).
+    expect(buildParticleGeometry(jittered).geometry.getAttribute('aSpawn').count).toBe(instances)
+    // Deterministic per-window draw: a rebuild produces the identical pool.
+    const first = buildParticleGeometry(jittered)
+    const second = buildParticleGeometry(jittered)
+    expect(second.geometry.getAttribute('aState').array).toEqual(first.geometry.getAttribute('aState').array)
+    // Birth phases group inside their own 1 s window and stride 1/window count.
+    const state = first.geometry.getAttribute('aState')
+    const perWindow: number[] = []
+    for (let i = 0; i < instances; i++) {
+      const phase = state.getX(i)
+      const window = Math.floor(phase)
+      expect(phase).toBeGreaterThanOrEqual(window)
+      expect(phase).toBeLessThan(window + 1)
+      perWindow[window] = (perWindow[window] ?? 0) + 1
+    }
+    expect(perWindow).toHaveLength(windows)
+    for (const count of perWindow) {
+      expect(count).toBeGreaterThanOrEqual(jittered.count)
+      expect(count).toBeLessThanOrEqual(jittered.count + jittered.countVariation)
+    }
+    // The pool wraps over the full window span.
+    const material = makeParticleMaterial(jittered, new THREE.Texture(), particleCycle(jittered, instances))
+    expect(material.uniforms.uCycle.value).toBe(windows)
+    // Zero variation keeps the analytic pool and phase stride.
+    const steady = entry({ ...base, countVariation: 0 })
+    expect(particleInstanceCount(steady)).toBe(90)
+    const steadyState = buildParticleGeometry(steady).geometry.getAttribute('aState')
+    expect(steadyState.getX(7)).toBeCloseTo(7 / base.count, 6)
+  })
+
+  it('sizes the Y axis from its own variation once, never through the base width twice', () => {
+    const wide = entry({ ...base, size: [2, 3], sizeVariation: [0.5, 0.7] })
+    const sizeY = buildParticleGeometry(wide).geometry.getAttribute('aSizeY')
+    for (let i = 0; i < sizeY.count; i++) {
+      expect(sizeY.getX(i)).toBeGreaterThanOrEqual(wide.size[1])
+      expect(sizeY.getX(i)).toBeLessThanOrEqual(wide.size[1] + wide.sizeVariation[1])
+    }
+    const fixed = entry({ ...base, size: [2, 3], sizeVariation: [0, 0] })
+    const fixedY = buildParticleGeometry(fixed).geometry.getAttribute('aSizeY')
+    for (let i = 0; i < fixedY.count; i++) expect(fixedY.getX(i)).toBe(3)
+    // Without a dedicated Y curve the Y axis follows the X over-life curve.
+    const material = makeParticleMaterial(wide, new THREE.Texture(), 1.5)
+    expect(material.uniforms.uSizeCurveY.value.map((key: THREE.Vector2) => key.toArray()))
+      .toEqual(material.uniforms.uSizeCurve.value.map((key: THREE.Vector2) => key.toArray()))
   })
 
   it('supports point / rect / sphere emitters, frame animation, color curves and wind stacks', () => {

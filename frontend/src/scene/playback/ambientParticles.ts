@@ -241,7 +241,6 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1, DISPLAY_LOD: p.lod ? 1 : 0,
       IGNORE_WORLD_SCALE: p.ignoreWorldScale ? 1 : 0,
       ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
-      PARTICLE_SIZE_Y: p.sizeOverLifeY ? 1 : 0,
       PARTICLE_SPIN_CURVE: p.spinOverLife ? 1 : 0,
       SIZE_X_SEGMENTS: p.sizeXSegments?.keys.length ?? 0,
       SIZE_Y_SEGMENTS: p.sizeYSegments?.keys.length ?? 0,
@@ -295,12 +294,13 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uAlpha: { value: p.alpha },
       uAlphaCurve: { value: curveUniform(p.alphaOverLife) },
       uSizeCurve: { value: curveUniform(p.sizeOverLife) },
-      uSizeCurveY: { value: curveUniform(p.sizeOverLifeY ?? identity) },
+      // No dedicated Y curve means the exporter guarantees X == Y curves, so
+      // the Y axis follows the X over-life curve.
+      uSizeCurveY: { value: curveUniform(p.sizeOverLifeY ?? p.sizeOverLife) },
       uSpinCurve: { value: curveUniform(p.spinOverLife ?? identity) },
       uVelocityCurve: { value: curveUniform(p.velocityOverLife ?? identity) },
       uAnimSpeedCurve: { value: curveUniform(p.animSpeedOverLife ?? identity) },
       uHasAnimSpeed: { value: p.animSpeedOverLife ? 1 : 0 },
-      uBaseSize: { value: new THREE.Vector2(...p.size) },
       uWindDir: { value: windDir },
       uWindGain: { value: windGain },
       uWindEnd: { value: windEnd },
@@ -321,10 +321,33 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
 const MAX_EMITTER_INSTANCES = 8192
 const MAX_SCENE_INSTANCES = 65536
 
-function particleInstanceCount(p: AmbientParticles): number {
-  return p.spawnWindow
-    ? Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
-    : Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
+// Client rate jitter: every 1 s emission window spawns number + rnd ×
+// numberVariation particles (ParticleEffectSystem). The runtime replaces the
+// client RNG with the stable per-index hash, so each window takes one fixed
+// draw and the steady-state pool spans ceil(life + lifeVariation) windows —
+// every window's births then stay alive at most once per pool cycle. Zero
+// variation keeps the analytic pool (ceil(count × max life), phase i/count).
+// Evaluated windows (spawnWindow/birthWindow) keep their authored budgets.
+function particleWindows(p: AmbientParticles): number {
+  return Math.max(1, Math.ceil(p.life + p.lifeVariation))
+}
+
+function windowInstances(p: AmbientParticles, window: number): number {
+  return Math.max(1, Math.round(p.count + p.countVariation * hash(window)))
+}
+
+export function particleInstanceCount(p: AmbientParticles): number {
+  if (p.spawnWindow) return Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
+  if (!p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
+  let total = 0
+  for (let window = 0; window < particleWindows(p); window++) total += windowInstances(p, window)
+  return total
+}
+
+export function particleCycle(p: AmbientParticles, instances: number): number {
+  if (p.spawnWindow) return p.duration
+  if (p.countVariation && !p.birthWindow) return particleWindows(p)
+  return instances / p.count
 }
 
 export function buildParticleGeometry(p: AmbientParticles) {
@@ -337,7 +360,28 @@ export function buildParticleGeometry(p: AmbientParticles) {
   const state = new Float32Array(instances * 4)
   const spin = new Float32Array(instances)
   const frame = new Float32Array(instances)
-  const sizeY = p.sizeOverLifeY ? new Float32Array(instances) : null
+  // Y carries its own authored size and variation in every layer; without a
+  // dedicated Y curve it follows the X over-life curve (the exporter writes
+  // sizeOverLifeY only when X and Y differ).
+  const sizeY = new Float32Array(instances)
+  const windowed = !p.spawnWindow && !p.birthWindow && p.countVariation > 0
+  const windowCounts: number[] = []
+  if (windowed) {
+    for (let window = 0; window < particleWindows(p); window++) windowCounts.push(windowInstances(p, window))
+  }
+  // Birth phase: windowed pools place each window's draw inside its own
+  // 1 s span; the analytic pools stride 1/rate through the cycle.
+  function birthPhase(i: number): number {
+    if (p.spawnWindow) return p.spawnWindow[0] + (i + 1) / p.count
+    if (p.birthWindow) return p.birthWindow[0] + (i + 1) / p.count
+    if (windowed) {
+      let window = 0
+      let slot = i
+      while (slot >= windowCounts[window]) { slot -= windowCounts[window]; window += 1 }
+      return window + slot / windowCounts[window]
+    }
+    return i / p.count
+  }
   const quaternion = p.basis && p.basis.every(Number.isFinite)
     ? new THREE.Quaternion(p.basis[0], p.basis[1], p.basis[2], p.basis[3]).normalize() : new THREE.Quaternion()
   if (p.emissionBasis) {
@@ -390,8 +434,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
     vector.applyQuaternion(quaternion)
     motion.set([vector.x, vector.y, vector.z, p.speed + p.speedVariation * hash(i)], i * 4)
     state.set([
-      p.spawnWindow ? p.spawnWindow[0] + (i + 1) / p.count
-        : p.birthWindow ? p.birthWindow[0] + (i + 1) / p.count : i / p.count,
+      birthPhase(i),
       p.life + p.lifeVariation * hash(i),
       p.size[0] + p.sizeVariation[0] * hash(i),
       p.rotation + p.rotationVariation * hash(i),
@@ -401,7 +444,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
       : p.spin + p.spinVariation * hash(i)
     if (p.randomSpinDirection && hash(i + 0.5) < 0.5) spinValue = -spinValue
     spin[i] = spinValue
-    if (sizeY) sizeY[i] = p.size[1] + p.sizeVariation[1] * hash(i)
+    sizeY[i] = p.size[1] + p.sizeVariation[1] * hash(i)
     frame[i] = p.randomFrameOnStart ? Math.floor(hash(i + 0.25) * p.frames.length) : 0
   }
   const geometry = new THREE.InstancedBufferGeometry()
@@ -412,7 +455,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
   geometry.setAttribute('aMotion', new THREE.InstancedBufferAttribute(motion, 4))
   geometry.setAttribute('aState', new THREE.InstancedBufferAttribute(state, 4))
   geometry.setAttribute('aSpin', new THREE.InstancedBufferAttribute(spin, 1))
-  if (sizeY) geometry.setAttribute('aSizeY', new THREE.InstancedBufferAttribute(sizeY, 1))
+  geometry.setAttribute('aSizeY', new THREE.InstancedBufferAttribute(sizeY, 1))
   geometry.setAttribute('aFrame', new THREE.InstancedBufferAttribute(frame, 1))
   geometry.instanceCount = instances
   return { geometry, instances }
@@ -461,8 +504,7 @@ export async function buildAmbientParticles(gltf: ParsedGltf) {
       if (!texture) continue
       geometry = buildParticleGeometry(entry).geometry
       for (const orientation of orientations) {
-        const material = makeParticleMaterial({ ...entry, orientation }, texture,
-          entry.spawnWindow ? entry.duration : instances / entry.count)
+        const material = makeParticleMaterial({ ...entry, orientation }, texture, particleCycle(entry, instances))
         const mesh = new THREE.Mesh(geometry, material)
         mesh.position.set(...entry.position)
         // The vertex shader owns spawn placement and motion.

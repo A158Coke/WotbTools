@@ -60,10 +60,8 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       attribute vec4 aMotion;   // xyz: unit cone direction, w: authored speed
       attribute vec4 aState;    // x: spawn phase (s), y: life (s), z: size, w: initial rotation
       attribute float aSpin;    // rad/s
-      #if PARTICLE_SIZE_Y
-        attribute float aSizeY;
-        uniform vec2 uSizeCurveY[${CURVE_KEYS}];
-      #endif
+      attribute float aSizeY;   // authored Y size + variation (X lives in aState.z)
+      uniform vec2 uSizeCurveY[${CURVE_KEYS}];
       #if PARTICLE_SPIN_CURVE
         uniform vec2 uSpinCurve[${CURVE_KEYS}];
       #endif
@@ -97,7 +95,6 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       uniform float uFrameFPS;
       uniform float uLoopFrames;
       uniform float uHasAnimSpeed;
-      uniform vec2 uBaseSize;
       uniform vec3 uWindDir[${MAX_WINDS}];
       uniform float uWindGain[${MAX_WINDS}];
       uniform float uWindEnd[${MAX_WINDS}];
@@ -214,15 +211,15 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         float sinAngle = sin(angle);
         float cosAngle = cos(angle);
         vCornerUv = vec2(uv.x, 1.0 - uv.y);
-        #if PARTICLE_SIZE_Y
-          float sizeY = aSizeY * curveAt(uSizeCurveY, overLife);
-          #if SIZE_Y_SEGMENTS > 0
-            sizeY = aSizeY * segmentedSizeY(overLife);
-          #endif
-          vec2 corner = (vCornerUv - 0.5) * vec2(size, sizeY);
-        #else
-          vec2 corner = (vCornerUv - 0.5) * uBaseSize * size;
+        // X size rides aState.z (authored size + variation × uSizeCurve); Y
+        // carries its own authored size and variation in aSizeY. Without a
+        // dedicated Y curve uSizeCurveY falls back to the X curve, matching
+        // the exporter guarantee that X == Y curves in that case.
+        float sizeY = aSizeY * curveAt(uSizeCurveY, overLife);
+        #if SIZE_Y_SEGMENTS > 0
+          sizeY = aSizeY * segmentedSizeY(overLife);
         #endif
+        vec2 corner = (vCornerUv - 0.5) * vec2(size, sizeY);
         vec2 rotated = vec2(corner.x * cosAngle - corner.y * sinAngle,
                             corner.x * sinAngle + corner.y * cosAngle);
         #if DIRECTED_PLANE
