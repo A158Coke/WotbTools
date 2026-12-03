@@ -5,6 +5,9 @@ import type { LastKnownPose } from './lastKnown.js'
 import type { PoseGrid, PoseDef } from '../../replay-local/pose/vehiclePose.js'
 import type { TankContactShadows } from './tankContactShadows.js'
 import type { TrailState } from '../treadMarks.js'
+import type { AgentConsumableEvent, AgentModuleCrewState, AgentModuleDamageEvent, AgentModuleRepairEvent, AgentModuleRepairProgress } from '../../api/agent-facets/playbackTypes.js'
+import type { ObservedModuleCrewTransition } from '../../utils/battlePlaybackLoadoutV2.js'
+import type { VehicleDamageState } from '../../utils/shotComponentDamage.js'
 
 export interface SuspensionJson {
   wheels: number[][]
@@ -122,10 +125,13 @@ export interface RuntimeVehicle {
   glb?: THREE.Object3D | null
   glbParts?: GlbParts | null
   suspParts?: SuspensionParts | null
+  moduleTimeline?: ObservedModuleCrewTransition[]
+  applyTrackDamage?: ReturnType<typeof import('./trackDamageModel.js').attachTrackDamage>
   tickPose?: TickPose | null
   detachedTurrets: DetachedTurret[]
   proxyVisual: TankDestroyedVisual | null
   glbVisual: TankDestroyedVisual | null
+  trackDamageVisual?: TankDestroyedVisual | null
   labelAnchor: THREE.Vector3
   labelOccluded?: boolean
   lastKnownPose: LastKnownPose | null; lastReplaced?: boolean
@@ -149,6 +155,13 @@ export interface TreadRuntimeParams {
 
 export interface VehicleRuntimeData {
   vehicles: RuntimeVehicleDef[]
+  module_crew_states?: AgentModuleCrewState[] | null
+  module_damage_events?: AgentModuleDamageEvent[] | null
+  module_repair_events?: AgentModuleRepairEvent[] | null
+  module_repair_progress?: AgentModuleRepairProgress[] | null
+  track_repair_events?: AgentModuleRepairEvent[] | null
+  track_repair_progress?: AgentModuleRepairProgress[] | null
+  consumables?: AgentConsumableEvent[] | null
   detached_turrets?: DetachedTurretTrack[] | null
 }
 
@@ -183,10 +196,13 @@ export interface VehicleRuntimeDeps {
   contactShadows(): TankContactShadows | null
   scopedHiddenEid(): number
   perfAdd?(key: string, ms: number, count?: number): void
+  /** Optional sidecar budget per started load; releases its concurrency slot when exceeded. */
+  trackDamageTimeoutMs?: number
 }
 
 export interface VehicleRuntimeHandle {
   getVehicles(): RuntimeVehicle[]
+  moduleStatesAt(v: RuntimeVehicle, t: number): readonly VehicleDamageState[]
   buildVehicles(): void
   loadGlb(tankId: number): Promise<GlbCacheEntry | null>
   applyGlbToggle(on: boolean, signal?: AbortSignal, onProgress?: () => void): Promise<void>

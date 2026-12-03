@@ -263,6 +263,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     getLabelOverlay: () => S.labelOverlay ?? null,
     getMarkerLabelSources: () => battleMarkers.labelSources(),
     canonicalVehicles: () => S.store.playbackSession?.canonical?.dataset?.vehicles || [],
+    moduleStatesAt: vehicles.moduleStatesAt,
     invalidate: S.invalidate,
   });
 

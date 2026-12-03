@@ -12,6 +12,7 @@ import { assetProvider } from '../assetProvider.js'
 import type { TransientFeedback3d } from './transientFeedback3d.js'
 import type { RuntimeVehicle } from './vehicleRuntime.js'
 import type { MarkerLabelSource } from './markerRuntime.js'
+import type { VehicleDamageState } from '../../utils/shotComponentDamage.js'
 
 import type { TransientLabelOverlay } from './transientFeedback3d.js'
 
@@ -42,6 +43,7 @@ export interface LabelsRuntimeDeps {
   getData(): LabelsData | null
   getT(): number
   getVehicles(): RuntimeVehicle[]
+  moduleStatesAt?(v: RuntimeVehicle, t: number): readonly VehicleDamageState[]
   getSessionGen(): number
   getFollowEid(): number | null
   deathAt(v: RuntimeVehicle, t: number): boolean
@@ -205,6 +207,7 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
         reload: destroyed ? null : reloadStateAt(v.def.eid, T),
         consumables: destroyed || !deps.visibleAt(v, T) ? []
           : consumableStateAt(v.def.eid, T, spanStartAt(deps.visByEid().get(v.def.eid) ?? v.def.coverage, T)),
+        moduleDamage: destroyed || lastKnown ? [] : deps.moduleStatesAt?.(v, T) ?? [],
         hpGhost: ghost ? { prevPct: ghost.toFrac * 100, nextPct: ghost.fromFrac * 100, bornMs: ghost.bornMs, durationMs: GHOST_MS * deps.fxScale() } : null,
         hpFlash: deps.transients.hasFlash(v.def.eid),
       };

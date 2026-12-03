@@ -1,4 +1,5 @@
 import type { AgentPlaybackFacet } from '../api/agent-replay-facets'
+import { componentFromDamageToken } from './shotComponentDamage.js'
 import { shotVerdict, sectorLabel } from './playbackEventStream.js'
 import type { EventIdentity } from './playbackEventStreamIdentity.js'
 
@@ -238,11 +239,12 @@ export function collectCaptureRows(facet: AgentPlaybackFacet, ctx: CollectorCtx)
 export function collectStatusRows(facet: AgentPlaybackFacet, ctx: CollectorCtx): void {
   const { push, actorOf, actorBySubject } = ctx
   for (const md of Array.isArray(facet.module_damage_events) ? facet.module_damage_events : []) {
+    const component = componentFromDamageToken(md?.component_code)?.toLowerCase() ?? md?.component
     push('moduleDamage', md?.clock, {
       eid: md?.victim_eid,
-      component: md?.component,
+      component,
       state: md?.state,
-      text: md?.component && md?.state ? `${md.component} ${md.state}` : (md?.state || ''),
+      text: component && md?.state ? `${component} ${md.state}` : (md?.state || ''),
       actor: actorOf(md?.victim_eid),
     })
   }
@@ -254,10 +256,11 @@ export function collectStatusRows(facet: AgentPlaybackFacet, ctx: CollectorCtx):
     })
   }
   for (const mc of Array.isArray(facet.module_crew_states) ? facet.module_crew_states : []) {
+    const component = componentFromDamageToken(mc?.component_code)?.toLowerCase() ?? mc?.component
     push('module', mc?.clock, {
       eid: mc?.vehicle_eid,
-      text: mc?.component && mc?.state ? `${mc.component} ${mc.state}` : mc?.state || '',
-      component: mc?.component,
+      text: component && mc?.state ? `${component} ${mc.state}` : mc?.state || '',
+      component,
       state: mc?.state,
       actor: actorOf(mc?.vehicle_eid),
     })

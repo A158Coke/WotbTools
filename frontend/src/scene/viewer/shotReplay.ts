@@ -164,7 +164,6 @@ export interface ShotReplayDeps {
     setupShotDebug(refresh: ((on: boolean) => void) | null): void
     dbgInfo(id: string, color: string, name: string, text: string): void
     fmt3(x: number, y: number, z: number): string
-    decodeModules(mask: number): string[]
     shellIdParts(gid: number): { local: number; nation: number } | null
     srQualityIssues(shot: ReplayShot): string[]
     setArmorState(stateId: number): void
@@ -182,7 +181,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
         getPenetrationMode, getArmorStateDecl, getTurretDeg, getGunDeg,
         syncEquipmentCheckboxes, clearShotError, showShotError,
         shotErrorHtml, eqBadge, dbgReset, setupShotDebug, dbgInfo, fmt3,
-        decodeModules, shellIdParts, srQualityIssues,
+        shellIdParts, srQualityIssues,
         setArmorState, syncArmorStateControl,
     } = deps
 
@@ -366,7 +365,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                             getSelectedShell, getPenetrationMode, hm,
                         });
                         if (st) st.innerHTML = buildWorldPanelHtml({
-                            s, shotErrorHtml, eqBadge, shellIdParts, decodeModules,
+                            s, shotErrorHtml, eqBadge, shellIdParts,
                             srQualityIssues, sTS,
                         });
                         const stEl = document.getElementById('turret-controls');

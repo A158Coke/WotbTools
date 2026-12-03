@@ -289,7 +289,7 @@ defineExpose({ setLabels, setAnchor, beginAnchors, endAnchors, clear, spawnDamag
       <PlaybackVehicleLabel
         :player-name="row.playerName" :tank-name="row.tankName" :gun-marks="gunMarks.get(row.accountId)" :friendly="row.friendly"
         :destroyed="row.destroyed" :last-known="row.lastKnown" :last-known-label="lastKnownLabel" :hp="row.hp" :reload="row.reload"
-        :consumables="row.consumables"
+        :consumables="row.consumables" :module-damage="row.moduleDamage"
         :hp-ghost="row.hpGhost" :hp-flash="row.hpFlash" :hp-no-transition="true"
         :show-player-name="labelPrefs.showPlayerName" :show-tank-name="labelPrefs.showTankName"
         :show-hp="hpPrefs.showHp" :show-reload="labelPrefs.showReload"
