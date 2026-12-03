@@ -8,7 +8,7 @@ export function problem(reason, message, exit = 2) {
 }
 
 export function git(root, ...args) {
-  const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' }
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'file', GIT_NO_REPLACE_OBJECTS: '1' }
   for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
     'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) delete env[key]
   const data = execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
@@ -39,8 +39,14 @@ export function workspace(root, target) {
   const untracked = nul(git(root, 'ls-files', '--others', '--exclude-standard', '-z'))
   for (const name of untracked) files.set(name, null)
   const hash = createHash('sha256')
+  const checked = new Set([root])
   for (const [name, indexMode] of files) {
     const path = join(root, name)
+    for (let parent = dirname(path); !checked.has(parent); parent = dirname(parent)) {
+      checked.add(parent)
+      if (lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink())
+        throw problem('unsupported_file', 'Linked directory: ' + name)
+    }
     const stat = lstatSync(path, { throwIfNoEntry: false })
     if (!stat || stat.isDirectory() && indexMode) continue
     if (!stat.isFile() || /(^|\/)\.env($|\.(?!example$))/.test(name))
@@ -61,6 +67,7 @@ export function identify(root, { base, mode, event }) {
   const g = (...args) => git(root, ...args)
   if (g('rev-parse', '--is-shallow-repository') !== 'false')
     throw problem('shallow', 'Supply a full checkout and refresh the target base explicitly')
+  if (g('config', '--type=bool', '--default=false', '--get', 'core.sparseCheckout') === 'true') throw problem('unsupported_index', 'Disable sparse checkout')
   const resolve = ref => g('rev-parse', '--verify', '--end-of-options', ref + '^{commit}')
   let baseSha, headSha, bases
   try {
@@ -107,6 +114,7 @@ export function isolate(root, target, id) {
   if (existsSync(join(target, '.git/objects/info/alternates')))
     throw problem('shared_objects', 'Use a repository without shared object alternates')
   g('remote', 'remove', 'origin')
+  g('config', 'core.hooksPath', '/dev/null')
   if (id.sourceKind === 'workspace') {
     g('update-ref', '--no-deref', 'HEAD', id.headSha)
     g('read-tree', id.headSha)
@@ -119,4 +127,3 @@ export function isolate(root, target, id) {
   if (g('rev-parse', 'HEAD') !== id.headSha || g('write-tree') !== id.headTreeOid)
     throw problem('snapshot_changed', 'Isolated HEAD/index mismatch')
 }
-

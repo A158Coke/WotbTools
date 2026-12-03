@@ -41,3 +41,8 @@ owner 由同一份路径表逐项匹配（dot、任一命中），不支持的�
 
 每项有超时，总执行上限六小时。中断或异常时查看最后一次报告，running 不能作为通过证据。新增 owner 或命令时更新路径表、实际 workflow、共享清单和契约测试，复核原命令、参数、分片、依赖和远端职责。回退时同步恢复 workflow 和脚本。
 
+## 复核工具本身
+
+运行 `node --test scripts/ci/preflight/tests/*.test.mjs` 检查真实 workflow、分流、Git 隔离、冲突、超时和中断。前端 CI 安装依赖后也会执行这组测试。
+
+在干净提交上运行 `node scripts/ci/preflight/tests/evidence.mjs` 可单独复核真实生成器、Stylelint 和 Chrome 正反例。它在临时副本制造生成差异、硬编码和页面溢出，并检查空场景返回失败。diagnostic 只运行指定场景，不计入完整分片通过。

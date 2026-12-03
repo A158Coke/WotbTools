@@ -41,10 +41,19 @@ export function checks(opts, input, owners, catalog) {
   add('preflight-tests', ['.', 'node', '--test', 'scripts/ci/preflight/tests/*.test.mjs'], ['install'],
     { owner: 'frontend', applies: fe, fast: fe && input.changes.some(c => c.path.includes('preflight')) })
 
-  const sources = input.changes.filter(c => c.status !== 'D' && /^frontend\/src\/.*\.(vue|[cm]?[jt]sx?)$/.test(c.path))
-    .map(c => c.path.slice(9))
-  const selected = [...new Set([...opts.tests.map(p => p.slice(9)), ...sources.filter(p => /\.(test|spec)\./.test(p))])]
-  const related = sources.filter(p => !selected.includes(p))
+  if (quick) {
+    const sources = input.changes.filter(c => c.status !== 'D' && /^frontend\/src\/.*\.(vue|[cm]?[jt]sx?)$/.test(c.path))
+      .map(c => c.path.slice(9))
+    const selected = [...new Set([...opts.tests.map(p => p.slice(9)), ...sources.filter(p => /\.(test|spec)\./.test(p))])]
+    const related = sources.filter(p => !selected.includes(p))
+    const targeted = (id, args, paths) => add(id, ['frontend', 'pnpm', 'exec', 'vitest', ...args,
+      '--reporter=json', '--outputFile=../' + id + '.json', ...paths.map(p => './' + p)],
+      ['install'], { owner: 'frontend', fast: true })
+    if (selected.length) targeted('selected', ['run'], selected)
+    if (related.length) targeted('related', ['related', '--run'], related)
+    if (fe && !related.length && !selected.length)
+      add('selection', ['frontend', null], [], { owner: 'frontend', fast: true })
+  }
   for (const [id, command] of Object.entries(catalog)) {
     const armor = extra && id.startsWith('browser-armor-mobile-')
     const api = id.startsWith('api-')
@@ -55,15 +64,6 @@ export function checks(opts, input, owners, catalog) {
       owner: api && !fe && contract ? 'business_api' : 'frontend', applies: api ? contract : fe || armor,
       fast: armor || ['lint-css', 'typecheck', 'check-typescript-baseline', 'api-lint', 'api-fixture'].includes(id),
     })
-  }
-  if (quick) {
-    const targeted = (id, args, paths) => add(id, ['frontend', 'pnpm', 'exec', 'vitest', ...args,
-      '--reporter=json', '--outputFile=../' + id + '.json', ...paths.map(p => './' + p)],
-      ['install'], { owner: 'frontend', fast: true })
-    if (selected.length) targeted('selected', ['run'], selected)
-    if (related.length) targeted('related', ['related', '--run'], related)
-    if (fe && !related.length && !selected.length)
-      add('selection', ['frontend', null], [], { owner: 'frontend', fast: true })
   }
   for (const owner of owners.filter(x => x !== 'frontend'))
     add('owner-' + owner, [null, null], [], { owner, remote: 'outside_v1_owner' })
@@ -79,8 +79,11 @@ export function conclude(report) {
   const missing = required.some(c => c.status !== 'passed')
   const plan = report.kind === 'plan'
   const error = report.error?.exit
-  report.localProfileStatus = error ? 'incomplete' : plan ? 'planned' : failed ? 'failed' : missing ? 'incomplete' : required.length ? 'passed' : 'no_local_checks'
+  if (error) report.localProfileStatus = 'incomplete'
+  else if (plan) report.localProfileStatus = 'planned'
+  else if (failed) report.localProfileStatus = 'failed'
+  else if (missing) report.localProfileStatus = 'incomplete'
+  else report.localProfileStatus = required.length ? 'passed' : 'no_local_checks'
   report.exitCode = error === 130 || error === 3 ? error : failed ? 1 : error ||
     (!plan && (missing || report.unsupportedOwners.length) ? 2 : 0)
 }
-

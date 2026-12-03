@@ -112,3 +112,26 @@ test('failure outranks incomplete, unsupported owners stay visible, interruption
   assert.equal(r.exitCode, 130)
 })
 
+test('shallow inputs fail closed even with HEAD present', t => {
+  const { root, g } = fixture(t)
+  writeFileSync(join(root, '.git/shallow'), g('rev-parse', 'HEAD') + '\n')
+  assert.throws(() => identify(root, { base: 'HEAD' }), /full checkout/)
+})
+
+test('conflicting merge never yields a usable merge identity', async t => {
+  const { root, dir, g, put } = fixture(t)
+  const base = g('rev-parse', 'HEAD')
+  put('old', 'left')
+  g('commit', '-qam', 'left')
+  const left = g('rev-parse', 'HEAD')
+  g('checkout', '--detach', base)
+  put('old', 'right')
+  g('commit', '-qam', 'right')
+  const output = join(dir, 'output')
+  const script = join(import.meta.dirname, '..', 'merge.sh')
+  const result = await execute(['bash', script], root, { ...environment(), GITHUB_OUTPUT: output,
+    BASE_SHA: left, HEAD_SHA: g('rev-parse', 'HEAD') }, join(dir, 'log'), 15000, new AbortController().signal)
+  assert.equal(result.rawExitCode, 1)
+  assert.match(readFileSync(join(dir, 'log'), 'utf8'), /do not merge cleanly/)
+  assert.equal(existsSync(output), false)
+})

@@ -15,6 +15,8 @@ export function readiness(row, tools, pin) {
     return ['missing_tool', 'Put pinned pnpm ' + pin + ' on PATH (native pnpm.exe on Windows)']
   if (['python3', 'bash'].includes(row.executable) && !tools[row.executable])
     return ['missing_tool', 'Install ' + row.executable + ' on PATH']
+  if (['wasm', 'hygiene'].includes(id) && !tools.python3)
+    return ['missing_tool', 'Install python3 on PATH']
   if (id === 'test_frontend_image_identity' && !tools.yaml)
     return ['missing_tool', 'Install PyYAML for python3']
   if (browser(id) && !tools.chrome) return ['missing_tool', 'Set CHROME_BIN to Chrome/Chromium']
@@ -38,6 +40,12 @@ function collect(row, root, out, env, report) {
       }
       if (check.inputKind === 'both') check.inputIdentity = [report.input.headTreeOid, report.mergeCandidateTreeOid]
     }
+  }
+  if (row.status === 'passed' && row.checkId.startsWith('browser-armor-mobile-')) {
+    const log = readFileSync(join(out, row.logPath), 'utf8')
+    const summary = log.match(/summary shard=(\d+\/\d+) selected=(\d+) passed=(\d+) failed=0\b/)
+    if (!summary || summary[1] !== row.argv.at(-1) || !Number(summary[2]) || summary[2] !== summary[3])
+      skip(row, 'selection_unproven', 'Expected a nonempty successful summary for this shard')
   }
   if (row.checkId === 'duplicates') {
     const file = join(root, 'tmp/jscpd-ci/ci-candidates.json')
@@ -76,7 +84,7 @@ export async function run(report, root, out, signal, persist) {
   const env = { ...environment(), BASE_SHA: report.input.baseSha, HEAD_SHA: report.input.headSha,
     GITHUB_OUTPUT: join(out, 'merge-output') }
   const zip = process.env.WOTB_AGENT_ARTIFACT_FILE
-  if (zip) env.WOTB_AGENT_ARTIFACT_FILE = resolve(zip)
+  const wasmEnv = zip ? { ...env, WOTB_AGENT_ARTIFACT_FILE: resolve(zip) } : env
   for (const row of report.checks) {
     if (!row.requiredByLocalProfile) continue
     const remaining = 6 * 3600000 - (Date.now() - started)
@@ -89,7 +97,7 @@ export async function run(report, root, out, signal, persist) {
       row.logPath = row.checkId + '.log'
       row.reasonCode = 'running'
       persist()
-      const result = await execute([row.executable, ...row.argv], join(root, row.cwd), env,
+      const result = await execute([row.executable, ...row.argv], join(root, row.cwd), row.checkId === 'wasm' ? wasmEnv : env,
         join(out, row.logPath), Math.min(remaining, row.timeoutMs), signal)
       Object.assign(row, result, { durationMs: Date.now() - start })
       if (result.rawExitCode === 0) row.status = 'passed'
@@ -102,10 +110,12 @@ export async function run(report, root, out, signal, persist) {
         if (browser(row.checkId) && /Chrome spawn failed|before publishing DevToolsActivePort|did not publish DevToolsActivePort/.test(readFileSync(join(out, row.logPath), 'utf8')))
           skip(row, 'dependency_not_ready', 'Check Chrome startup and graphics support')
       }
+      if (row.checkId === 'install' && row.status === 'passed' && report.mode === 'prepush' &&
+          git(root, 'status', '--porcelain'))
+        throw problem('snapshot_changed', 'Dependency installation changed tracked inputs. Check the pinned pnpm distribution.')
       if (row.checkId === 'api-check') restoreGenerated(root, out, row)
       collect(row, root, out, env, report)
     }
     persist()
   }
 }
-

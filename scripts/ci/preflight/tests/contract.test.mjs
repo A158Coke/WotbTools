@@ -109,3 +109,36 @@ test('unmapped steps, missing shards, changed parameters, cwd and relaxed failur
   }
 })
 
+test('global CI and docs-only prepush retain history, fork-point, double scans and independent tests', () => {
+  const rows = plan([])
+  const command = (id, replacements = {}) => {
+    const row = rows.find(c => c.checkId === id)
+    assert.equal(row.requiredByLocalProfile, true)
+    return [row.executable, ...row.argv.map(a => replacements[a] || a)].join(' ')
+  }
+  const jobs = lib.yaml.parse(gate).jobs
+  assert.ok(jobs.pr_identity.steps.some(s => s.run === command('plan-policy')))
+  const quality = jobs.source_quality.steps.filter(s => s.run).map(s => s.run.trim())
+  assert.deepEqual(quality, ['test "$(git rev-parse HEAD)" = "$HEAD_SHA"', command('hygiene'),
+    command('install').split(' --offline')[0], command('duplicate-tests') + '\n' + command('validator-tests'), command('duplicates')])
+  const zero = lib.yaml.parse(read('.github/actions/zero-debt/action.yml')).runs.steps
+  const step = id => zero.find(s => s.id === id)
+  assert.equal(step('scanner_self_test').run, command('scanner'))
+  assert.equal(step('merge_candidate').run, command('merge'))
+  assert.equal(step('scan_candidate').run, command('scan-head', { B: '"$BASE_SHA"', H: '"$HEAD_SHA"' }))
+  assert.equal(step('scan_merge').run, command('scan-merge', { B: '"$BASE_SHA"', '@merge': '"$MERGE_SHA"' }))
+  assert.equal(zero.at(-1).run, command('allowlists'))
+  assert.equal(zero.filter(s => s.run).length, 6)
+  assert.deepEqual(rows.find(c => c.checkId === 'scan-head').dependencyIds, ['scanner'])
+  assert.deepEqual(rows.find(c => c.checkId === 'scan-merge').dependencyIds, ['scanner', 'merge'])
+})
+
+test('quick adds all armor shards, explicit and related tests without enabling generators', () => {
+  const rows = checks({ mode: 'quick', check: 'armor-mobile', tests: ['frontend/src/a.test.js'] },
+    { changes: [{ path: 'frontend/src/中文 file.vue', status: 'M' }] }, ['frontend'], catalog)
+  const active = rows.filter(c => c.requiredByLocalProfile)
+  assert.deepEqual(active.filter(c => browser(c.checkId)).map(c => c.argv.at(-1)), ['1/3', '2/3', '3/3'])
+  assert.equal(active.find(c => c.checkId === 'selected').argv.at(-1), './src/a.test.js')
+  assert.equal(active.find(c => c.checkId === 'related').argv.at(-1), './src/中文 file.vue')
+  assert.equal(rows.find(c => c.checkId === 'api-check').reasonCode, 'profile_quick')
+})

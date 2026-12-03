@@ -10,4 +10,3 @@ if Path.cwd() != (here.parents[2] / cwd).resolve():
     raise SystemExit(f"Expected working-directory {cwd}")
 args = [os.environ["BASE_SHA"] if arg == "@base" else arg for arg in args]
 os.execvp(args[0], args)
-

@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os'
 import { digest, git, identify, isolate, problem, rules, unchanged } from './ci/preflight/identity.mjs'
 import { libraries, routes } from './ci/preflight/routes.mjs'
 import { checks, conclude } from './ci/preflight/checks.mjs'
-import { capabilities } from './ci/preflight/process.mjs'
+import { capabilities, packageVersion } from './ci/preflight/process.mjs'
 import { readiness, run, skip } from './ci/preflight/runner.mjs'
 
-const root = resolve(import.meta.dirname, '..')
+const root = realpathSync(resolve(import.meta.dirname, '..'))
 const usage = 'node scripts/pr-preflight.mjs (plan --mode quick|prepush | quick | prepush) --base REF [--event pull_request|workflow_dispatch] [--json] [quick only: --check armor-mobile --tests frontend/file.test.js ...]'
 function options() {
   const { values, positionals, tokens } = parseArgs({ allowPositionals: true, tokens: true, options: {
@@ -44,9 +44,9 @@ function summary(r) {
   const i = r.input
   return [r.kind + ' ' + r.mode + ' ' + r.localProfileStatus,
     i && JSON.stringify(i), 'Owners ' + JSON.stringify(r.owners), 'Environment ' + JSON.stringify(r.environment),
-    ...r.checks.map(c => [c.checkId, c.status, c.reasonCode, c.cwd, c.executable, ...c.argv.map(JSON.stringify),
+    ...r.checks.map(c => [c.checkId, c.status, c.reasonCode, c.cwd, c.executable, ...c.argv.map(a => JSON.stringify(a)),
       c.dependencyIds.length ? 'requires=' + c.dependencyIds : '', c.remediation].filter(Boolean).join(' ')),
-    r.error?.message, 'Coverage ' + r.coverage + '. Remote base freshness, review and latest PR Required Gate remain unverified.',
+    r.error && r.error.reasonCode + ' ' + r.error.message, 'Coverage ' + r.coverage + '. Remote base freshness, review and latest PR Required Gate remain unverified.',
     r.directory, 'Exit ' + r.exitCode].filter(Boolean).join('\n')
 }
 
@@ -81,8 +81,12 @@ async function main() {
     if (dirty) report.blockers = ['dirty_worktree']
     if (dirty && !opts.plan) throw problem('dirty_worktree', 'Use quick or commit the intended changes first')
     // A dirty projected plan must not silently consume uncommitted routing/config changes.
-    const read = p => dirty ? git(root, 'show', input.headSha + ':' + p) : readFileSync(join(root, p), 'utf8')
-    report.environment = capabilities(root, !opts.plan)
+    const read = p => {
+      if (opts.mode === 'quick') return readFileSync(join(root, p), 'utf8')
+      try { return git(root, 'show', input.headSha + ':' + p) }
+      catch { throw problem(dirty ? 'dirty_worktree' : 'input_unavailable', 'Missing committed input ' + p) }
+    }
+    report.environment = capabilities(root)
     const lib = libraries(root)
     report.owners = routes(lib, read(rules[0]), input.changes, read('.github/workflows/ci-gate.yml'))
     const owners = Object.keys(report.owners)
@@ -99,12 +103,25 @@ async function main() {
     }
     report.remoteRequired = report.checks.filter(c => ['outside_v1_owner', 'remote_required'].includes(c.reasonCode)).map(c => c.checkId)
     if (dirty) throw problem('dirty_worktree', 'Projected HEAD only. Commit intended changes before prepush.')
-    if (opts.plan) { unchanged(root, opts, input); return }
+    if (opts.plan) {
+      unchanged(root, opts, input)
+      return
+    }
     persist()
     temp = mkdtempSync(join(tmpdir(), 'wotb-preflight-'))
     const copy = join(temp, 'repo')
     isolate(root, copy, input)
     unchanged(root, opts, input)
+    for (const p of rules) {
+      const content = opts.mode === 'prepush' ? git(copy, 'show', 'HEAD:' + p) : readFileSync(join(copy, p), 'utf8')
+      if (digest(content) !== report.ruleDigests[p]) throw problem('snapshot_changed', 'Rules changed: ' + p)
+    }
+    const install = report.checks.find(c => c.checkId === 'install')
+    if (install.requiredByLocalProfile) {
+      report.environment.pnpm = packageVersion(copy)
+      const issue = readiness(install, report.environment, pin)
+      if (issue) skip(install, ...issue)
+    }
     await run(report, copy, report.directory, controller.signal, persist)
     unchanged(root, opts, input)
   } catch (e) {
@@ -124,4 +141,3 @@ async function main() {
 }
 if (process.argv.includes('--help')) console.log(usage)
 else await main()
-

@@ -8,22 +8,28 @@ const allowed = /^(PATH|PATHEXT|SystemRoot|ComSpec|HOME|USERPROFILE|APPDATA|LOCA
 export function environment() {
   return { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => allowed.test(k))),
     CI: 'true', WOTB_PREFLIGHT_GROUP: '1', COREPACK_ENABLE_NETWORK: '0', npm_config_offline: 'true',
-    GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', PYTHONUTF8: '1' }
+    GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'file', GIT_NO_LAZY_FETCH: '1', PYTHONUTF8: '1' }
 }
 
-function version(cmd, args = ['--version'], cwd) {
-  const p = spawnSync(cmd, args, { cwd, timeout: 5000, encoding: 'utf8', env: environment(), windowsHide: true })
+function version(cmd, args = ['--version'], cwd, extra = {}) {
+  const p = spawnSync(cmd, args, { cwd, timeout: 5000, encoding: 'utf8', env: { ...environment(), ...extra }, windowsHide: true })
   return p.status === 0 ? p.stdout.trim().split('\n')[0] : null
 }
 
-export function capabilities(root, probePackageManager) {
+// Even --version can activate a package-manager shim. Probe only inside the copy.
+export const packageVersion = root => version('pnpm', ['--version'], join(root, 'frontend'))
+
+export function capabilities(root) {
   let chrome
   try { chrome = findChrome() } catch { /* reported below */ }
   const zip = process.env.WOTB_AGENT_ARTIFACT_FILE
   return { platform: process.platform, node: process.versions.node, git: version('git'), bash: version('bash'),
     python3: version('python3'), yaml: version('python3', ['-c', 'import yaml; print(yaml.__version__)']),
-    pnpm: probePackageManager ? version('pnpm', ['--version'], join(root, 'frontend')) : 'verify_at_run',
-    chrome: chrome || null, chromeVersion: !chrome || windows ? null : version(chrome),
+    pnpm: 'verify_at_run',
+    chrome: chrome || null, chromeVersion: !chrome ? null : windows
+      ? version('powershell.exe', ['-NoProfile', '-Command',
+        '(Get-Item -LiteralPath $env:CHROME_BIN).VersionInfo.ProductVersion'], root, { CHROME_BIN: chrome })
+      : version(chrome),
     localZip: Boolean(zip && existsSync(zip)) }
 }
 
@@ -51,6 +57,7 @@ export async function execute(command, cwd, env, log, timeout, signal) {
         clearTimeout(timer)
         signal.removeEventListener('abort', interrupt)
         if (terminate || !windows) killTree(child)
+        if (terminate) child.unref()
         resolve({ rawExitCode: code, reasonCode: reason })
       }
       const interrupt = () => finish(null, 'interrupted', true)
@@ -62,4 +69,3 @@ export async function execute(command, cwd, env, log, timeout, signal) {
     })
   } finally { closeSync(fd) }
 }
-

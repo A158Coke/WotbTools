@@ -85,9 +85,16 @@ export class CdpClient {
     if (this.closed) return Promise.reject(new Error(`CDP websocket closed before ${method}`))
     const id = this.nextId++
     const payload = sessionId ? { id, method, params, sessionId } : { id, method, params }
+    let timer
     return new Promise((resolve, reject) => {
+      if (process.env.WOTB_PREFLIGHT_GROUP) {
+        timer = setTimeout(() => reject(new Error('CDP response timeout: ' + method)), 90_000)
+      }
       this.pending.set(id, { resolve, reject, method })
       this.socket.send(JSON.stringify(payload))
+    }).finally(() => {
+      clearTimeout(timer)
+      this.pending.delete(id)
     })
   }
 
