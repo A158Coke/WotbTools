@@ -32,7 +32,7 @@ async function serveOnline(bundle, request, fetchFile, roots, send = fetch) {
   target.pathname = asset ? url.pathname.slice('/agent-assets'.length) : url.pathname
   target.search = url.search
   const headers = new Headers()
-  for (const name of ['accept', 'range', ...(api ? ['authorization', 'content-type'] : [])]) {
+  for (const name of ['accept', 'range', ...(api ? ['authorization', 'content-type', 'content-encoding'] : [])]) {
     if (request.headers.has(name)) headers.set(name, request.headers.get(name))
   }
   try {
@@ -41,7 +41,9 @@ async function serveOnline(bundle, request, fetchFile, roots, send = fetch) {
     const upstream = asset ? await fetchAsset(target, options, send) : await send(target, options)
     const output = new Headers({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store',
       'Content-Security-Policy': "default-src 'none'; sandbox" })
-    for (const name of ['content-type', 'content-range', 'accept-ranges', 'retry-after', 'content-disposition']) {
+    const responseHeaders = ['content-type', 'content-range', 'accept-ranges', 'retry-after', 'content-disposition']
+    if (api) responseHeaders.push('x-tournament-csv-import', 'x-tournament-default-rules')
+    for (const name of responseHeaders) {
       if (upstream.headers.has(name)) output.set(name, upstream.headers.get(name))
     }
     if (asset && !upstream.headers.has('content-encoding') && upstream.headers.has('content-length')) {
