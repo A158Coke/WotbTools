@@ -73,7 +73,13 @@ android {
     }
 
     buildFeatures { buildConfig = true }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric fetches its framework JARs separately from Gradle's dependency resolution.
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        }
+    }
     // 侧载分发：压缩 Gecko native libs，优先减小下载体积（代价是安装时解压）。
     packaging { jniLibs { useLegacyPackaging = true } }
 

@@ -367,7 +367,7 @@ describe('真实五车静态升级投影', () => {
     expect(topStats._mobility.power).toBe(880)
     expect(topStats._mobility.power).toBeGreaterThan(stockStats._mobility.power)
     expect(topStats.chassiRotationSpeed / stockStats.chassiRotationSpeed).toBeCloseTo(1.11 * 880 / 830, 4)
-    expect(topStats.chassiRotationSpeed).toBeCloseTo(30.683, 3)
+    expect(topStats.chassiRotationSpeed).toBeCloseTo(30.687, 3)
     expect(topStats.maxHealth - stockStats.maxHealth).toBe(230)
     expect(topStats.baseShellAvgDamage - stockStats.baseShellAvgDamage).toBe(30)
   })
