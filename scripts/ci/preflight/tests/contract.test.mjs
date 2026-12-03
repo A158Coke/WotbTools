@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { checks, browser } from '../checks.mjs'
 import { libraries, routes } from '../routes.mjs'
+import { configureDeployment } from '../process.mjs'
+import { readiness } from '../runner.mjs'
 
 const root = resolve(import.meta.dirname, '../../../..')
 const read = p => readFileSync(resolve(root, p), 'utf8')
@@ -93,6 +95,27 @@ function verify(w, commands) {
 }
 
 test('CI consumes every local frontend leaf with original argv, cwd and shards', () => verify(workflow, catalog))
+test('optional Windows deployment checks use the same leaves and require tools inside WSL', () => {
+  const rows = plan(['frontend'])
+  const original = structuredClone(rows)
+  const tools = { platform: 'win32', yaml: 'native' }
+  const unexpected = () => assert.fail('unexpected WSL probe')
+  configureDeployment(rows, tools, root, '', unexpected)
+  configureDeployment(rows, { platform: 'linux' }, root, 'Ubuntu', unexpected)
+  assert.deepEqual(rows, original)
+  configureDeployment(rows, tools, root, 'Ubuntu', (_, args) => args.includes('-c') ? null : 'available')
+  const changed = rows.filter(r => r.executable === 'wsl.exe')
+  assert.deepEqual(changed.map(r => r.checkId), ['test_frontend_builder', 'test_frontend_image_identity'])
+  for (const row of changed) {
+    assert.deepEqual(row.argv.slice(0, 5), ['--distribution', 'Ubuntu', '--cd', '@checkout', '--exec'])
+    assert.deepEqual(row.argv.slice(-2), catalog[row.checkId].slice(1))
+  }
+  assert.equal(readiness(changed[0], tools), undefined)
+  assert.equal(readiness(changed[1], tools)[0], 'missing_tool')
+  tools.wsl.python3 = null
+  assert.equal(readiness(changed[0], tools)[0], 'missing_tool')
+})
+
 test('unmapped steps, missing shards, changed parameters, cwd and relaxed failures are rejected', () => {
   for (const mutate of [
     w => w.jobs.frontend.steps.push({ run: 'new gate' }),

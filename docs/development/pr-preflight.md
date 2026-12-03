@@ -23,6 +23,18 @@ node scripts/pr-preflight.mjs prepush --base origin/main --json
 - 全局和 builder 需要 Bash、Python 3、PyYAML 和现有脚本使用的 Unix 工具。Chrome/Chromium 可由 CHROME_BIN 指定。设置 WOTB_AGENT_ARTIFACT_FILE 为与 deploy/agent/source.json 匹配的本地 ZIP，仍经原脚本校验摘要和 fingerprint。缺 ZIP 时保留可独立运行的检查。
 - 不需要 GitHub token。预检不 fetch 远端、不自动安装系统工具。仅对可信代码运行，副本隔离文件和 Git 状态，子脚本仍是本机普通进程。留出临时磁盘空间。Windows 换行、文件模式、浏览器和 Linux CI 可能不同。
 
+### Windows 上运行部署回归
+
+两项部署测试会从 Python 调用 Bash。原生 Python 可能选中 System32 下的 WSL 启动器，也可能把传给 Bash 的脚本转成 CRLF。可在当前 PowerShell 窗口显式选择一个已安装的 WSL 发行版，再运行上面的 plan 和 prepush。
+
+```powershell
+$env:WOTB_PREFLIGHT_WSL_DISTRO = 'Ubuntu-24.04'
+```
+
+只有 `test_frontend_builder` 和 `test_frontend_image_identity` 使用该发行版。它须能访问 Windows 临时目录，并在系统路径中提供 Bash、Git、Python 3、PyYAML 和常用 Unix 工具。plan 会探测工具版本，报告中的 `@checkout` 在执行时替换为隔离副本路径。缺工具时报告未运行。清除该变量即可恢复原生命令。其他检查仍需 Windows 本地工具，Git Bash 的 bin 目录应排在 System32 前面。
+
+`api:check` 发现生成差异时，报告目录的 `generated.patch` 包含修改、删除和未被忽略的新增文件。预检恢复副本后继续执行，保留已安装依赖。可在对应提交上用 `git apply --check <补丁路径>` 验证补丁。
+
 ## 覆盖与结果
 
 owner 由同一份路径表逐项匹配（dot、任一命中），不支持的新语法会报错。全局 prepush 验证本地计划文件政策、历史卫生及自测、Zero-Debt 自测与 head/合并双树、重复扫描自测及 fork-point 报告。重复候选供人工审查。合并冲突仍保留 head 诊断。临时合并提交只存在于一次性副本。

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { digest, git, identify, isolate, problem, rules, unchanged } from './ci/preflight/identity.mjs'
 import { libraries, routes } from './ci/preflight/routes.mjs'
 import { checks, conclude } from './ci/preflight/checks.mjs'
-import { capabilities, packageVersion } from './ci/preflight/process.mjs'
+import { capabilities, configureDeployment, packageVersion } from './ci/preflight/process.mjs'
 import { readiness, run, skip } from './ci/preflight/runner.mjs'
 
 const root = realpathSync(resolve(import.meta.dirname, '..'))
@@ -97,6 +97,7 @@ async function main() {
     report.environment.requiredPnpm = pin
     const catalog = JSON.parse(read('scripts/ci/preflight/frontend.json'))
     report.checks = checks(opts, input, owners, catalog)
+    configureDeployment(report.checks, report.environment, root, process.env.WOTB_PREFLIGHT_WSL_DISTRO)
     for (const row of report.checks.filter(c => c.requiredByLocalProfile)) {
       const issue = readiness(row, report.environment, pin)
       if (issue) skip(row, ...issue)

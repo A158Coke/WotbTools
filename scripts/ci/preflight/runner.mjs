@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { browser } from './checks.mjs'
 import { git, problem } from './identity.mjs'
@@ -17,8 +17,10 @@ export function readiness(row, tools, pin) {
     return ['missing_tool', 'Install ' + row.executable + ' on PATH']
   if (['wasm', 'hygiene'].includes(id) && !tools.python3)
     return ['missing_tool', 'Install python3 on PATH']
-  if (id === 'test_frontend_image_identity' && !tools.yaml)
-    return ['missing_tool', 'Install PyYAML for python3']
+  if (row.executable === 'wsl.exe' && (!tools.wsl.python3 || !tools.wsl.bash))
+    return ['missing_tool', 'Check WOTB_PREFLIGHT_WSL_DISTRO, Bash and python3 in WSL']
+  if (id === 'test_frontend_image_identity' && !(tools.wsl || tools).yaml)
+    return ['missing_tool', 'Install PyYAML for python3' + (tools.wsl ? ' in WSL' : '')]
   if (browser(id) && !tools.chrome) return ['missing_tool', 'Set CHROME_BIN to Chrome/Chromium']
   if (id === 'wasm' && !tools.localZip) return ['dependency_not_ready', 'Set WOTB_AGENT_ARTIFACT_FILE to the pinned ZIP']
 }
@@ -67,9 +69,12 @@ function collect(row, root, out, env, report) {
 
 // Only called inside the disposable clone, never in the caller's worktree.
 export function restoreGenerated(root, out, row) {
-  const diff = git(root, 'diff', '--binary', 'HEAD')
-  if (diff) {
-    writeFileSync(join(out, 'generated.patch'), diff + '\n')
+  // Stage new outputs too. Git writes the patch bytes directly and restore removes
+  // staged additions without touching ignored dependencies needed by later checks.
+  git(root, 'add', '-A', '--', '.')
+  if (git(root, 'diff', '--cached', '--name-only', '-z', 'HEAD')) {
+    git(root, 'diff', '--cached', '--binary', '--no-ext-diff', '--no-textconv',
+      '--output=' + join(out, 'generated.patch'), 'HEAD')
     row.artifactPaths.push('generated.patch')
     row.status = 'failed'
     row.reasonCode = 'generated_diff'
@@ -96,6 +101,7 @@ export async function run(report, root, out, signal, persist) {
       const start = Date.now()
       row.logPath = row.checkId + '.log'
       row.reasonCode = 'running'
+      if (row.executable === 'wsl.exe') row.argv = row.argv.map(a => a === '@checkout' ? root : a)
       persist()
       const result = await execute([row.executable, ...row.argv], join(root, row.cwd), row.checkId === 'wasm' ? wasmEnv : env,
         join(out, row.logPath), Math.min(remaining, row.timeoutMs), signal)

@@ -71,6 +71,33 @@ test('commit isolation restores generated differences and rejects missing or dis
   assert.equal(readFileSync(join(root, 'old'), 'utf8'), 'one')
 })
 
+test('new generated files survive a binary patch round trip and ignored dependencies stay put', t => {
+  const { root, copy, dir, g, put } = fixture(t)
+  put('.gitignore', 'dependencies/\n')
+  g('add', '.gitignore')
+  g('commit', '-qm', 'ignore dependencies')
+  isolate(root, copy, identify(root, { base: 'HEAD', mode: 'prepush' }))
+  mkdirSync(join(copy, 'dependencies'))
+  const ignored = join(copy, 'dependencies', 'installed')
+  writeFileSync(ignored, 'keep')
+  const output = join(copy, '新增 file.bin')
+  const bytes = Buffer.from([0, 255, 13, 10])
+  writeFileSync(output, bytes)
+  const row = { artifactPaths: [], requiredByLocalProfile: true, status: 'passed' }
+  restoreGenerated(copy, dir, row)
+  const report = { checks: [row], unsupportedOwners: [] }
+  conclude(report)
+  assert.equal(report.exitCode, 1)
+  assert.equal(row.reasonCode, 'generated_diff')
+  assert.deepEqual(row.artifactPaths, ['generated.patch'])
+  assert.equal(git(copy, 'status', '--porcelain'), '')
+  assert.equal(existsSync(output), false)
+  assert.equal(readFileSync(ignored, 'utf8'), 'keep')
+  git(copy, 'apply', join(dir, 'generated.patch'))
+  assert.deepEqual(readFileSync(output), bytes)
+  assert.equal(g('status', '--porcelain'), '')
+})
+
 test('PR fork point and dispatch two-point comparisons differ, renames expand both ends', t => {
   const { root, g, put } = fixture(t)
   g('branch', 'base')

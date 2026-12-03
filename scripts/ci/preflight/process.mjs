@@ -12,12 +12,32 @@ export function environment() {
 }
 
 function version(cmd, args = ['--version'], cwd, extra = {}) {
-  const p = spawnSync(cmd, args, { cwd, timeout: 5000, encoding: 'utf8', env: { ...environment(), ...extra }, windowsHide: true })
+  const p = spawnSync(cmd, args, { cwd, timeout: cmd === 'wsl.exe' ? 20000 : 5000,
+    encoding: 'utf8', env: { ...environment(), ...extra }, windowsHide: true })
   return p.status === 0 ? p.stdout.trim().split('\n')[0] : null
 }
 
 // Even --version can activate a package-manager shim. Probe only inside the copy.
 export const packageVersion = root => version('pnpm', ['--version'], join(root, 'frontend'))
+
+// These two fixtures run POSIX shell scripts from Python. Native Windows Python
+// can resolve System32/bash.exe ahead of Git Bash and translates stdin to CRLF.
+export function configureDeployment(checks, tools, root, distro, readVersion = version) {
+  if (tools.platform !== 'win32' || !distro) return
+  const rows = checks.filter(c => c.requiredByLocalProfile &&
+    ['test_frontend_builder', 'test_frontend_image_identity'].includes(c.checkId))
+  if (!rows.length) return
+  const prefix = cwd => ['--distribution', distro, '--cd', cwd, '--exec', 'env', '-i',
+    'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/nonexistent', 'LANG=C.UTF-8', 'CI=true', 'PYTHONUTF8=1',
+    'GIT_ALLOW_PROTOCOL=file', 'GIT_TERMINAL_PROMPT=0', 'GIT_NO_LAZY_FETCH=1']
+  const probe = (...args) => readVersion('wsl.exe', [...prefix(root), ...args], root)
+  tools.wsl = { distro, python3: probe('python3', '--version'),
+    yaml: probe('python3', '-c', 'import yaml; print(yaml.__version__)'), bash: probe('bash', '--version') }
+  for (const row of rows) {
+    row.argv = [...prefix('@checkout'), row.executable, ...row.argv]
+    row.executable = 'wsl.exe'
+  }
+}
 
 export function capabilities(root) {
   let chrome
