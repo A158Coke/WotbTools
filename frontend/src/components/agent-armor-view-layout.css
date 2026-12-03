@@ -196,7 +196,12 @@
 .armor-view #armor-display-panel #view-toggle > button.active { background: var(--color-accent); }
 .armor-view #armor-display-panel :is(#armor-filters, #corner-br) { pointer-events: auto; }
 .armor-view #armor-display-panel #armor-filters { justify-content: center; }
-.armor-view #armor-display-panel .armor-filters > button { flex: 1 1 auto; min-block-size: var(--hit-min-comfortable); padding: var(--space-1); }
+.armor-view #armor-display-panel .armor-filters > button {
+    flex: 1 1 auto;
+    min-inline-size: var(--hit-min-comfortable);
+    min-block-size: var(--hit-min-comfortable);
+    padding: var(--space-1);
+}
 .armor-view #armor-display-panel .armor-legend { justify-content: center; padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); background: var(--panel); }
 
 .armor-view #turret-controls {
