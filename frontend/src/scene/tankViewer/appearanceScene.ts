@@ -159,7 +159,11 @@ export function createAppearanceScene(deps: {
           bounds = value.bounds
           lighting = value.lighting
           return value.partial ? 'unsupported' : undefined
-        }).catch(() => stamp === epoch ? 'error' : undefined)
+        }).catch(() => {
+          if (stamp !== epoch) return undefined
+          key = null
+          return 'error'
+        })
         return pending
       },
     }
@@ -264,15 +268,17 @@ export function createAppearanceScene(deps: {
         setupAttachmentMaterials(skin)
         const syncPose = legendaryPose(tank, skin)
         const layer = sceneLayer(skin)
+        let tankWasVisible = false
         const restoreTank = () => {
           if (activeLegendary !== skin) return
           activeLegendary = null
-          tank.visible = true
+          tank.visible = tankWasVisible
         }
         return { layer: {
           show(active) {
             if (active) {
               syncPose()
+              if (activeLegendary !== skin) tankWasVisible = tank.visible
               tank.visible = false
               activeLegendary = skin
             } else restoreTank()

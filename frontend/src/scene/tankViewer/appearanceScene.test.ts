@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { createAppearanceScene, garageViewMatrix } from './appearanceScene.js'
 import { attachmentVariantFiles, camouflageChoices, cosmeticPath } from './appearance.js'
-import type { GarageChoice } from './appearance.js'
+import type { AppearanceSelection, GarageChoice } from './appearance.js'
 
 const models = vi.hoisted(() => new Map<string, unknown>())
 const paintUpdate = vi.hoisted(() => vi.fn())
@@ -114,6 +114,65 @@ describe('armor appearance scene', () => {
     host.dispose()
     expect(scene.children).toEqual([tank])
     expect(host.garageFarPlane(camera, 30)).toBe(30)
+  })
+
+  it('lets the shot mode own target visibility after a legendary skin is hidden', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    const paint = new THREE.Group()
+    models.set('/camouflage/skins/shot-visibility.glb', paint)
+    let overview = false
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => !overview, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    await host.select({
+      tankId: 5,
+      paint: { key: 'shot-visibility', names: {}, kind: [],
+        presets: { '5': { preview: { file: 'skins/shot-visibility.glb' } } } },
+    })
+
+    host.show()
+    host.show()
+    expect(tank.visible).toBe(false)
+    overview = true
+    host.show()
+    expect(tank.visible).toBe(true)
+    tank.visible = false
+    host.show()
+    expect(paint.visible).toBe(false)
+    expect(tank.visible).toBe(false)
+
+    overview = false
+    host.show()
+    host.clearTank()
+    expect(tank.visible).toBe(false)
+  })
+
+  it('retries the same failed appearance and ignores a stale failure', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    const selection = (key: string): AppearanceSelection => ({
+      tankId: 5,
+      paint: { key, names: {}, kind: [], presets: { '5': { preview: { file: 'skins/' + key + '.glb' } } } },
+    })
+    const retry = selection('retry')
+    expect(await host.select(retry)).toEqual({ paint: 'error' })
+    const loaded = new THREE.Group()
+    models.set('/camouflage/skins/retry.glb', loaded)
+    const stale = host.select(selection('older-failure'))
+    const fresh = host.select(retry)
+    expect(await stale).toEqual({})
+    expect(await fresh).toEqual({})
+    host.show()
+    expect(host.getVisualModel()).toBe(loaded)
+    expect(await host.select(retry)).toEqual({})
+    expect(host.getVisualModel()).toBe(loaded)
+    host.dispose()
   })
 
   it('advances a legendary skin animation and plays particle-only attachment nodes', async () => {

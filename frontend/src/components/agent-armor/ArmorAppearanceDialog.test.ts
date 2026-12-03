@@ -60,6 +60,48 @@ describe('armor appearance picker', () => {
     }
   })
 
+  it('retries a failed selection when the same card is chosen again', async () => {
+    const indexes: Record<string, unknown> = {
+      '/camouflage/index.json': {
+        schema: 1, profile: 'runtime', items: [{ key: 'retry', names: {}, kind: [], tankIds: [1] }],
+      },
+      '/attachments/index.json': { schema: 1, items: [] },
+      '/camouflage/icons.json': {},
+      '/camouflage/catalog.json': { items: [] },
+      '/camouflage/patterns.json': {},
+      '/camouflage/vehicles/1.json': { vehicle: 'uk:test' },
+    }
+    const fetchJson = vi.spyOn(assetProvider, 'json').mockImplementation(async <T,>(url: string) => indexes[url] as T)
+    const apply = vi.fn().mockResolvedValueOnce({ paint: 'error' }).mockResolvedValue({})
+    const wrapper = shallowMount(ArmorAppearanceControls, {
+      props: { tankId: 1, ready: true, apply },
+      global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: { armor: {
+        appearance: 'Appearance', appearance_paint: 'Camouflage', appearance_default: 'Stock',
+        appearance_attachment: 'Attachment', appearance_none: 'None', appearance_garage: 'Garage',
+        appearance_no_garage: 'No garage', appearance_load_failed: 'Loading failed',
+      } } } })] },
+    })
+    try {
+      await flushPromises()
+      const choose = async () => {
+        await wrapper.get('[data-testid="armor-appearance-paint"]').trigger('click')
+        wrapper.getComponent(ArmorAppearanceDialog).vm.$emit('select', 'retry')
+        await flushPromises()
+      }
+      await choose()
+      expect(wrapper.get('[role="status"]').text()).toBe('Loading failed')
+      await choose()
+      expect(apply).toHaveBeenCalledTimes(2)
+      expect(apply.mock.calls[1][0].paint.key).toBe('retry')
+      expect(wrapper.find('[role="status"]').exists()).toBe(false)
+      await choose()
+      expect(apply).toHaveBeenCalledTimes(2)
+    } finally {
+      wrapper.unmount()
+      fetchJson.mockRestore()
+    }
+  })
+
   it('pages image cards, searches the full list, and keeps the selected state', async () => {
     const options = Array.from({ length: 80 }, (_, i) => ({
       value: 'paint-' + i,

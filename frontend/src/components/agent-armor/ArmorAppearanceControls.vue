@@ -28,6 +28,7 @@ const attachmentKey = ref(stock)
 const chosenAttachmentState = ref<AttachmentState>()
 const attachmentReplay = ref(0)
 const garageKey = ref(stock)
+const appearanceRetry = ref(0)
 const result = ref<AppearanceResult>({})
 const loading = ref(false)
 type Kind = 'paint' | 'attachment' | 'garage'
@@ -149,8 +150,13 @@ function openDialog(kind: Kind) {
 }
 
 function select(value: string) {
-  if (!active.value || !props.ready) return
-  active.value.set(value)
+  const control = active.value
+  if (!control || !props.ready) return
+  if (control.key === value && result.value[control.kind] === 'error') {
+    appearanceRetry.value += 1
+  } else {
+    control.set(value)
+  }
   dialog.value = null
 }
 
@@ -191,7 +197,8 @@ const attachmentState = computed({
   get: () => selectAttachmentPreviewState(previewStates.value, garageKey.value !== stock, chosenAttachmentState.value),
   set: state => { chosenAttachmentState.value = state },
 })
-watch([paintKey, attachmentKey, attachmentState, attachmentReplay, garageKey, () => props.ready, () => props.tankId], async () => {
+watch([paintKey, attachmentKey, attachmentState, attachmentReplay, garageKey, appearanceRetry,
+  () => props.ready, () => props.tankId], async () => {
   const run = ++generation
   loading.value = false
   result.value = {}

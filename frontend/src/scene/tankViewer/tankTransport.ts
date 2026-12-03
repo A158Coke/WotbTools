@@ -176,7 +176,12 @@ function applyUrlOptionsOnce(S: Host) {
                     getArmorStateDecl: () => S.cvs.getArmorStateDecl(),
                     getTurretDeg: () => S.currentTurretDeg,
                     getGunDeg: () => S.currentGunDeg,
-                    setWorldOverviewMode: (v) => { S.worldOverviewMode = v; },
+                    setWorldOverviewMode: (v) => {
+                        if (S.worldOverviewMode === v) return;
+                        S.worldOverviewMode = v;
+                        // Release the legendary skin's visibility override before the shot sets target visibility.
+                        S.appearance.show();
+                    },
                     syncEquipmentCheckboxes: (...a) => S.eqs.syncEquipmentCheckboxes(...a),
                     clearShotError: S.du.clearShotError,
                     showShotError: S.du.showShotError,
