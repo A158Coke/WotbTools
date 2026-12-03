@@ -1,0 +1,147 @@
+import { describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three'
+import { buildAmbientParticles, buildParticleGeometry, makeParticleMaterial } from './ambientParticles.js'
+
+type Entry = Parameters<typeof buildParticleGeometry>[0]
+const entry = (value: object) => value as Entry
+
+const base = {
+  texture: 7, shape: 'disc', position: [-738, -32, 22],
+  frames: [[0.1, 0.2, 0.3, 0.4, 0, 0.05, 0.9, 0.85]],
+  count: 60, countVariation: 3, life: 0.5, lifeVariation: 1,
+  radius: 4, innerRadius: 0, angleBase: 0, angleVariation: 2.6, range: 6.1,
+  speed: 0.8, speedVariation: 0.4, size: [1, 1], sizeVariation: [1, 1],
+  rotation: 0, rotationVariation: 6.2, spin: -0.14,
+  wind: { direction: [1, 0, 1], power: 1, scale: 100, window: 15, step: 1 / 60 },
+  blend: 'alpha', color: [0.9, 0.85, 0.8], alpha: 0.6,
+  alphaOverLife: [[0, 0], [0.3, 0.4], [1, 0]], sizeOverLife: [[0, 0.5], [0.99, 1.5]],
+  duration: 1000, offset: 0,
+  lod: { distances: [5, 80, 200, 3.4e38], active: [false, true, true, false] },
+}
+
+it('only adds ambient layers for the active map variant', async () => {
+  const scene = new THREE.Group()
+  scene.userData.ambientParticles = [
+    base, { ...base, mdVariant: 'md1', texture: 8 }, { ...base, mdVariant: 'md2', texture: 9 },
+  ]
+  const parser = { getDependency: vi.fn(async (_type: string, _index: number) => new THREE.Texture()) }
+  expect((await buildAmbientParticles({ scene, parser }, 'md1')).materials).toHaveLength(2)
+  expect(parser.getDependency.mock.calls.map(call => call[1])).toEqual([7, 8])
+  expect((await buildAmbientParticles({ scene, parser })).materials).toHaveLength(1)
+})
+
+describe('scene-add particle effects', () => {
+  it('loads earlier default-size Normandy entries with a single bare key', async () => {
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = [{ ...base, sizeOverLife: [0, 1] }, { ...base, sizeOverLife: [0, 2] }]
+    const parsed = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(parsed.materials).toHaveLength(1)
+    expect(parsed.materials[0].uniforms.uSizeCurve.value[0].toArray()).toEqual([0, 1])
+  })
+  it('builds analytic instances per layer and loads the atlas once', async () => {
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = [base, { ...base, blend: 'additive' }, { ...base, shape: 'ellipse' }]
+    const texture = new THREE.Texture()
+    const getDependency = vi.fn(async () => texture)
+    const loaded = await buildAmbientParticles({ scene, parser: { getDependency } })
+    expect(getDependency).toHaveBeenCalledExactlyOnceWith('texture', 7)
+    // instances = ceil(count * (life + lifeVariation)); the malformed entry is dropped
+    expect(loaded.materials).toHaveLength(2)
+    expect(loaded.group.children).toHaveLength(2)
+    const mesh = loaded.group.children[0] as THREE.Mesh
+    expect(mesh.position.toArray()).toEqual(base.position)
+    const geometry = mesh.geometry as THREE.InstancedBufferGeometry
+    expect(geometry.instanceCount).toBe(90)
+    expect(geometry.getAttribute('aSpawn').count).toBe(90)
+    const material = loaded.materials[0]
+    expect(material.uniforms.uCycle.value).toBeCloseTo(1.5)
+    expect(material.uniforms.uWindGain.value).toEqual([100 / 60, 0, 0, 0])
+    expect(material.uniforms.uWindEnd.value).toEqual([15, -1, -1, -1])
+    expect(material.uniforms.uLodMask.value.toArray()).toEqual([0, 1, 1, 0])
+    expect(loaded.materials[1].blending).toBe(THREE.AdditiveBlending)
+  })
+
+  it('keeps spawn placement deterministic and inside the authored disc', () => {
+    const { geometry } = buildParticleGeometry(entry(base))
+    const spawn = geometry.getAttribute('aSpawn')
+    const state = geometry.getAttribute('aState')
+    for (let i = 0; i < spawn.count; i++) {
+      const r = Math.hypot(spawn.getX(i), spawn.getY(i))
+      expect(r).toBeGreaterThanOrEqual(0)
+      expect(r).toBeLessThanOrEqual(base.radius + 1e-3)
+      expect(spawn.getZ(i)).toBe(0)
+      // Spawn phases stride 1/rate through the cycle; first particle starts at 0.
+      expect(state.getX(i)).toBeCloseTo(i / base.count, 6)
+      expect(state.getY(i)).toBeGreaterThanOrEqual(base.life)
+      expect(state.getY(i)).toBeLessThanOrEqual(base.life + base.lifeVariation)
+    }
+    // Same seed in, same layout out (rewind replays identical frames).
+    const again = buildParticleGeometry(entry(base)).geometry.getAttribute('aSpawn')
+    expect(again.array).toEqual(spawn.array)
+  })
+
+  it('supports point / rect / sphere emitters, frame animation, color curves and wind stacks', () => {
+    const frames = Array.from({ length: 4 }, (_, i) => [i / 4, 0, 0.25, 1, 0, 0, 0.25, 1])
+    const rect = entry({
+      ...base, shape: 'rect', rectSize: [8, 4, 2],
+      frames, frameFPS: 30, loopFrames: false, blendFrames: true, randomFrameOnStart: true,
+      colorOverLife: [[[0, 0.2], [1, 1]], [[0, 0.4], [1, 1]], [[0, 0.6], [1, 1]]],
+      velocityOverLife: [[0, 0.5], [1, 1.5]],
+      winds: [base.wind, { direction: [0, 1, 0], power: 1, scale: 100, window: 8, step: 1 / 60 }],
+      spinVariation: 0.2, randomSpinDirection: true,
+    })
+    const { geometry } = buildParticleGeometry(rect)
+    const spawn = geometry.getAttribute('aSpawn')
+    for (let i = 0; i < spawn.count; i++) {
+      expect(Math.abs(spawn.getX(i))).toBeLessThanOrEqual(4 + 1e-3)
+      expect(Math.abs(spawn.getY(i))).toBeLessThanOrEqual(2 + 1e-3)
+      expect(Math.abs(spawn.getZ(i))).toBeLessThanOrEqual(1 + 1e-3)
+    }
+    const frame = geometry.getAttribute('aFrame')
+    for (let i = 0; i < frame.count; i++) {
+      expect(frame.getX(i)).toBeGreaterThanOrEqual(0)
+      expect(frame.getX(i)).toBeLessThanOrEqual(3)
+    }
+    const material = makeParticleMaterial(rect, new THREE.Texture(), 1.5)
+    expect(material.uniforms.uHasFrameAnim.value).toBe(1)
+    expect(material.uniforms.uFrameCount.value).toBe(4)
+    expect(material.uniforms.uHasBlendFrames.value).toBe(1)
+    expect(material.uniforms.uHasColorCurve.value).toBe(1)
+    expect(material.uniforms.uWindCount.value).toBe(2)
+    expect(material.uniforms.uWindGain.value).toEqual([100 / 60, 100 / 60, 0, 0])
+
+    const sphere = entry({ ...base, shape: 'sphere', radius: 3, innerRadius: 1, sphereSurface: true })
+    const sphereSpawn = buildParticleGeometry(sphere).geometry.getAttribute('aSpawn')
+    for (let i = 0; i < sphereSpawn.count; i++) {
+      expect(Math.hypot(sphereSpawn.getX(i), sphereSpawn.getY(i), sphereSpawn.getZ(i))).toBeCloseTo(3, 4)
+    }
+    const point = entry({ ...base, shape: 'point' })
+    const pointSpawn = buildParticleGeometry(point).geometry.getAttribute('aSpawn')
+    for (let i = 0; i < pointSpawn.count; i++) {
+      expect([pointSpawn.getX(i), pointSpawn.getY(i), pointSpawn.getZ(i)]).toEqual([0, 0, 0])
+    }
+  })
+
+  it('accepts ring shapes without wind and rejects malformed payloads', () => {
+    const ring = { ...base, shape: 'ring', wind: null, basis: [0, 0, 0.1564, 0.9877] }
+    const { geometry } = buildParticleGeometry(entry(ring))
+    const spawn = geometry.getAttribute('aSpawn')
+    for (let i = 0; i < spawn.count; i++) {
+      expect(Math.hypot(spawn.getX(i), spawn.getY(i))).toBeCloseTo(base.radius, 3)
+    }
+    const material = makeParticleMaterial(entry(ring), new THREE.Texture(), 1.5)
+    expect(material.uniforms.uWindGain.value).toEqual([0, 0, 0, 0])
+    const rejected = [
+      { ...base, lifeVariation: -1 },
+      { ...base, alphaOverLife: [[0.2, 0.5], [0.1, 0.6]] },
+      { ...base, alphaOverLife: [[0, 1.4], [1, 0]] },
+      { ...base, wind: { direction: [1, 0, 1], power: -1, scale: 100, window: 15, step: 1 / 60 } },
+      { ...base, frames: [[0.1, 0.2, 0.3, 0.4]] },
+    ]
+    expect(rejected.map((entry) => (entry as typeof base).shape)).toHaveLength(5)
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = rejected
+    const loaded = buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    return expect(loaded.then(l => l.materials)).resolves.toHaveLength(0)
+  })
+})

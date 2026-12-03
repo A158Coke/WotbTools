@@ -43,13 +43,11 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     const animLayerMats = S.mapWorld.animLayerMats();
     if (animLayerMats.length) {
       const mapMode = !!S.store.mapReady && !S.store.hasData;
-      if (!mapMode) {
-        const secs = S.T / 1000;
-        for (const mm of animLayerMats) mm.uniforms.uTime.value = secs;
-      }
+      const secs = mapMode ? S.clock.elapsedTime : S.T / 1000;
+      for (const mm of animLayerMats) mm.uniforms.uTime.value = secs;
       if (S.DEBUG) {
         const frames = ((window.__ambient?.frames) || 0) + 1;
-        window.__ambient = { mapMode, frozen: mapMode, mats: animLayerMats.length,
+        window.__ambient = { mapMode, frozen: false, mats: animLayerMats.length,
           frames, paused: S.paused, dtMs: Math.round(dt * 1000 * 100) / 100 };
       }
     }
@@ -86,7 +84,8 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     const cameraMoved = S.cameraRuntime.cameraDriven() ? false : S.controls.update();
     S.clampOrbitCameraToTerrain();
     const cameraFinished = S.PERF ? performance.now() : 0;
-    const busy = S.PLAYING
+    const busy = (!!S.store.mapReady && !S.store.hasData && animLayerMats.length > 0)
+      || S.PLAYING
       || cameraMoved
       || S.cameraRuntime.cameraBlend() || S.cameraRuntime.fovRestore()
       || S.frameDirty

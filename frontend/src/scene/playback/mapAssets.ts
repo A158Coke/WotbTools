@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { registerTextureDependency } from '../materialDispose.js'
 import type { Group, InstancedMesh, Mesh, Object3D, ShaderMaterial, Texture } from 'three'
 import { sceneHasSkyFlags, strictSurfacesOf, isWaterNode as isWaterNodeRule } from '../sceneryAssemblyRules.js'
+import { buildAmbientSprites } from './ambientSprites.js'
+import { buildAmbientParticles } from './ambientParticles.js'
 import { resolveSceneryExtras, makeTexResolvers, assembleSceneryMaterials } from '../sceneryAssembly.js'
 import { applyMaterialTextureAnisotropy } from '../sceneryMaterials.js'
 import { pruneForeignVariantsDetailed, activeVariantOf } from '../variantFilter.js'
@@ -95,9 +97,18 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
       ? '导出器标记变体映射不完整，已 fail-closed 隐藏带标记节点'
       : '变体映射缺失/未知，已隐藏全部带标记节点');
   }
-  const sceneryExtras = await resolveSceneryExtras(gltf, ctx.stale,
-    error => ctx.noteAsset('scenery-textures', 'failed', String(error).slice(0, 200)));
-  if (ctx.stale()) { ctx.disposeObject3D(gltf.scene); return { stale: true, writes }; }
+  const effectVariant = variantMappingIncomplete || variantPrune.failClosed ? null : activeVariant;
+  const [sceneryExtras, ambient, particles] = await Promise.all([
+    resolveSceneryExtras(gltf, ctx.stale,
+      error => ctx.noteAsset('scenery-textures', 'failed', String(error).slice(0, 200))),
+    buildAmbientSprites(gltf, effectVariant), buildAmbientParticles(gltf, effectVariant),
+  ]);
+  if (ctx.stale()) {
+    ctx.disposeObject3D(gltf.scene);
+    ctx.disposeObject3D(ambient.group);
+    ctx.disposeObject3D(particles.group);
+    return { stale: true, writes };
+  }
   const strictSurfaces = strictSurfacesOf(gltf.scene);
   const isWaterNode = (name: string, mat: import('../sceneryAssemblyRules.js').SurfaceMaterial | null | undefined) =>
     isWaterNodeRule(name, mat, { strictSurfaces });
@@ -157,8 +168,8 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
     writes.waterLevel = waterLevel;
   }
 
-  writes.animLayerMats = assembledAnimMats;
-  if (DEBUG) window.__animLayerMats = assembledAnimMats.length;
+  writes.animLayerMats = [...assembledAnimMats, ...ambient.materials, ...particles.materials];
+  if (DEBUG) window.__animLayerMats = writes.animLayerMats.length;
   if (DEBUG) {
     const waterMats: THREE.ShaderMaterial[] = [];
     gltf.scene.traverse((node) => {
@@ -181,6 +192,8 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   mapScenery.rotation.order = 'YXZ';
   mapScenery.rotation.set(-Math.PI / 2, Math.PI, 0);
   mapScenery.add(gltf.scene);
+  if (ambient.materials.length) mapScenery.add(ambient.group);
+  if (particles.materials.length) mapScenery.add(particles.group);
   ctx.scene.add(mapScenery);
   writes.mapScenery = mapScenery;
   ctx.onSceneryMounted(mapScenery, waterCoast ? (waterCoast.heightTex ?? null) : null);

@@ -379,7 +379,7 @@ export function assembleSceneryMaterials(gltf: ParsedGltf, {
     const ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
     for (const mm of ms) {
       const u = (mm as ShaderMaterial | undefined)?.uniforms
-      if (mm && u && u.uTime && !(mm.userData && mm.userData.water)) {
+      if (mm && u && u.uTime) {
         animLayerMats.push(mm as ShaderMaterial)
       }
     }

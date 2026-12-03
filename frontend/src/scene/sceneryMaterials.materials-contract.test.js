@@ -73,7 +73,7 @@ describe('场景 GLB 材质管线（对齐上游的渲染实现）', () => {
     expect(fn).toMatch(/depthWrite: false,/)
     expect(fn).toMatch(/USE_INSTANCING/)
     expect(src).toMatch(/for \(const mm of animLayerMats\) mm\.uniforms\.uTime\.value = secs;/)
-    expect(src).toMatch(/const secs = T \/ 1000;/)
+    expect(src).toMatch(/const secs = mapMode \? clock\.elapsedTime : T \/ 1000;/)
   })
 
 
@@ -134,7 +134,7 @@ describe('场景 GLB 材质管线（对齐上游的渲染实现）', () => {
     expect(asmSrc).toMatch(/cachedSceneryMat\(\s*\['W', m\.uuid/)
     expect(asmSrc).toMatch(/makeWaterMaterial\(m, \{/)
     expect(asmSrc).toMatch(/coast: waterCoast, wro: ud\.water,/)
-    expect(asmSrc).toMatch(/u\.uTime && !\(mm\.userData && mm\.userData\.water\)/)
+    expect(asmSrc).toMatch(/mm && u && u\.uTime\)/)
     expect(src).toMatch(/for \(const mm of animLayerMats\) mm\.uniforms\.uTime\.value = secs;/);
   })
 
