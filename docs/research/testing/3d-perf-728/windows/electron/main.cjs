@@ -21,6 +21,11 @@ app.setPath('sessionData', profile)
 app.setPath('crashDumps', join(profile, 'crashes'))
 app.setAppUserModelId('com.wotbtools.research.electron')
 app.enableSandbox()
+// Bound unused young-generation capacity in the renderer and its Workers.
+// Preserve explicitly supplied V8 options, including profiling configurations.
+if (!app.commandLine.hasSwitch('js-flags')) {
+  app.commandLine.appendSwitch('js-flags', '--max-semi-space-size=8')
+}
 if (benchmark) {
   app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1')
   app.commandLine.appendSwitch('remote-debugging-port', '0')

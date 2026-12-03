@@ -1,5 +1,9 @@
 # Electron 研究宿主
 
+研究宿主默认给渲染进程传入 V8 的 `--max-semi-space-size=8`，限制年轻代每个半区的容量。Worker 也在渲染进程内创建各自的堆。启动时显式传入的 `--js-flags` 优先。调整可能增加垃圾回收频率，应同时核对整进程树内存、帧时间和长帧。
+
+从该次宿主日志取得根 PID 后，可以执行 `.\verify-renderer-heap.ps1 -RootProcessId $hostPid -ElectronExe $researchExe` 核对实际渲染子进程收到的参数。若显式指定了其他半区大小，可传 `-ExpectedMiB`。
+
 使用官方 Electron 45.5.0 Windows x64 归档和同一份含 pin 对应 WASM 的前端构建。脚本验证上游归档摘要，把应用和 Vite 产物一起放入 Electron 的 `resources/app`。实验目录由运行者指定，产物与原始采样可分别计算 SHA-256。[Electron 发布归档与校验和](https://github.com/electron/electron/releases/tag/v45.5.0)
 
 ```powershell
