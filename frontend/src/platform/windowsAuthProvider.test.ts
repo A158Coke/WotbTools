@@ -10,7 +10,7 @@ function setup() {
     session: vi.fn(async (): Promise<typeof session | null> => session),
     login: vi.fn(async (): Promise<{ session: typeof session } | { cancelled: true } | { error: string }> => ({ session })),
     cancel: vi.fn(async () => {}),
-    logout: vi.fn(async () => {}),
+    logout: vi.fn(async (): Promise<boolean> => true),
   }
   const provider = createWindowsAuthProvider(bridge)
   const changed = vi.fn()
@@ -49,6 +49,26 @@ describe('Windows AuthProvider', () => {
     expect(await refreshing).toBe(false)
     await logout
     expect(provider.tokenParsed).toBeNull()
+  })
+
+  it('stops browser logout, stays signed out and can start another login immediately', async () => {
+    const { bridge, provider } = setup()
+    await provider.init()
+    bridge.logout.mockImplementationOnce(() => new Promise(resolve => {
+      bridge.cancel.mockImplementationOnce(async () => resolve(false))
+    }))
+    const logout = provider.logout()
+    expect(windowsLogin.value?.phase).toBe('signingOut')
+    expect(provider.token()).toBe('')
+    closeWindowsLogin()
+    await logout
+    expect(windowsLogin.value?.phase).toBe('logoutIncomplete')
+    expect(provider.authenticated).toBe(false)
+    closeWindowsLogin()
+    const login = provider.login()
+    await chooseWindowsProvider('wargaming-asia')
+    closeWindowsLogin()
+    expect(await login).toBe(true)
   })
 
   it('does not publish cancelled or abandoned sign-ins', async () => {

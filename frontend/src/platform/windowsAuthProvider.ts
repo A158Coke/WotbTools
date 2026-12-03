@@ -1,11 +1,11 @@
-import { requestWindowsLogin, closeWindowsLogin } from './windowsLogin.js'
+import { requestWindowsLogin, requestWindowsLogout, closeWindowsLogin } from './windowsLogin.js'
 import type { AuthClaims, AuthProvider } from '../types/auth.js'
 
 type Session = { token: string; claims: AuthClaims } | null
 interface WindowsAuth {
   login(provider: string): Promise<{ session: NonNullable<Session> } | { cancelled: true } | { error: string }>
   cancel(): Promise<void>
-  logout(): Promise<void>
+  logout(): Promise<boolean>
   session(minValidity: number): Promise<Session>
 }
 
@@ -54,9 +54,8 @@ export function createWindowsAuthProvider(bridge: WindowsAuth): AuthProvider {
       return true
     },
     async logout() {
-      closeWindowsLogin(true)
       apply(null, ++epoch)
-      await bridge.logout()
+      await requestWindowsLogout(bridge)
     },
     async ensureToken(seconds = 30) {
       const expected = epoch

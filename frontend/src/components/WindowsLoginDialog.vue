@@ -34,13 +34,15 @@ watch(state, async (next, previous) => {
       </template>
       <div v-else role="status" class="result">
         <CircleCheck v-if="state.phase === 'success'" aria-hidden="true" />
-        <Monitor v-else-if="state.phase === 'waiting'" aria-hidden="true" />
+        <Monitor v-else-if="state.phase === 'waiting' || state.phase === 'signingOut'" aria-hidden="true" />
         <TriangleAlert v-else aria-hidden="true" />
         <p>{{ state.detail || $t('windowsLogin.' + state.phase + 'Hint') }}</p>
       </div>
     </div>
     <template #actions>
-      <AppButton v-if="state?.phase === 'waiting'" data-login-focus @click="closeWindowsLogin()">{{ $t('windowsLogin.cancel') }}</AppButton>
+      <AppButton v-if="state?.phase === 'signingOut'" data-login-focus @click="closeWindowsLogin()">{{ $t('windowsLogin.stopWaiting') }}</AppButton>
+      <AppButton v-else-if="state?.phase === 'logoutIncomplete'" data-login-focus @click="closeWindowsLogin()">{{ $t('app.close') }}</AppButton>
+      <AppButton v-else-if="state?.phase === 'waiting'" data-login-focus @click="closeWindowsLogin()">{{ $t('windowsLogin.cancel') }}</AppButton>
       <AppButton v-else-if="state?.phase === 'success'" variant="primary" data-login-focus @click="closeWindowsLogin()">{{ $t('windowsLogin.continue') }}</AppButton>
       <template v-else>
         <AppButton variant="ghost" @click="closeWindowsLogin()">{{ $t('app.close') }}</AppButton>

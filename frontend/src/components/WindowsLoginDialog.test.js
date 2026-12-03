@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import WindowsLoginDialog from './WindowsLoginDialog.vue'
-import { closeWindowsLogin, requestWindowsLogin } from '../platform/windowsLogin.js'
+import { closeWindowsLogin, requestWindowsLogin, requestWindowsLogout } from '../platform/windowsLogin.js'
 
 let wrapper
 afterEach(() => {
@@ -46,4 +46,25 @@ it('keeps the result in the app, supports retry and waits for verified identity 
   expect(document.body.textContent).toContain('Verified player')
   await click('[data-login-focus]')
   expect(await result).toBe(true)
+})
+
+it('offers a way out of browser logout without claiming remote success', async () => {
+  wrapper = mount(WindowsLoginDialog, {
+    attachTo: document.body,
+    global: { mocks: { $t: key => key } },
+  })
+  let finish
+  const logout = requestWindowsLogout({
+    logout: () => new Promise(resolve => { finish = resolve }),
+    cancel: async () => finish(false),
+  })
+  await flushPromises()
+  expect(document.body.textContent).toContain('windowsLogin.stopWaiting')
+  document.querySelector('[data-login-focus]').click()
+  await logout
+  await flushPromises()
+  expect(document.body.textContent).toContain('windowsLogin.logoutIncomplete')
+  document.querySelector('[data-login-focus]').click()
+  await flushPromises()
+  expect(document.querySelector('[role=dialog]')).toBeNull()
 })

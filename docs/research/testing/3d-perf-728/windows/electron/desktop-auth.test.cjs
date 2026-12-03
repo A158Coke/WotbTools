@@ -168,6 +168,20 @@ test('Electron main-document reload cancels the browser transaction, while subfr
   assert.equal(f.exchanges, 1)
 })
 
+test('abandoning browser logout keeps storage empty and releases the callback for the next login', async () => {
+  const f = fixture()
+  const app = f.start()
+  await app.login('wargaming-asia')
+  f.returnVia = () => app.cancel()
+  assert.equal(await app.logout(), null)
+  assert.equal(f.revoked, 1)
+  assert.equal(f.saved, null)
+  assert.equal(await app.session(), null)
+  assert.equal(await f.start().session(), null)
+  f.returnVia = undefined
+  assert.ok(await app.login('wargaming-asia'))
+})
+
 test('logout during a profile request prevents late login restoration', async () => {
   const f = fixture()
   const app = f.start()

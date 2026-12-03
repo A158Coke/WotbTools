@@ -1,14 +1,26 @@
 import { shallowRef } from 'vue'
 
-type Phase = 'choose' | 'waiting' | 'cancelled' | 'failed' | 'success'
+type Phase = 'choose' | 'waiting' | 'cancelled' | 'failed' | 'success' | 'signingOut' | 'logoutIncomplete'
 type Result = { account: string } | { error: string } | { cancelled: true }
 type Actions = { authorize: (provider: string) => Promise<Result>; cancel: () => Promise<void> }
 
 export const windowsLogin = shallowRef<{ phase: Phase; detail?: string } | null>(null)
 let pending: (Actions & { finish: (ok: boolean) => void }) | null = null
+let logoutOwner: { cancel: () => Promise<void> } | null = null
+
+export async function requestWindowsLogout(bridge: { logout: () => Promise<boolean>; cancel: () => Promise<void> }) {
+  closeWindowsLogin(true)
+  const owner = { cancel: () => bridge.cancel() }
+  logoutOwner = owner
+  windowsLogin.value = { phase: 'signingOut' }
+  const complete = await bridge.logout().catch(() => false)
+  if (logoutOwner !== owner) return
+  logoutOwner = null
+  windowsLogin.value = complete ? null : { phase: 'logoutIncomplete' }
+}
 
 export function requestWindowsLogin(actions: Actions): Promise<boolean> {
-  if (pending) return Promise.resolve(false)
+  if (pending || logoutOwner) return Promise.resolve(false)
   return new Promise(finish => {
     pending = { ...actions, finish }
     windowsLogin.value = { phase: 'choose' }
@@ -37,8 +49,16 @@ export function retryWindowsLogin() {
 }
 
 export function closeWindowsLogin(dispose = false) {
+  if (logoutOwner) {
+    void logoutOwner.cancel().catch(() => {})
+    if (!dispose) return
+    logoutOwner = null
+  }
   const owner = pending
-  if (!owner) return
+  if (!owner) {
+    windowsLogin.value = null
+    return
+  }
   if (windowsLogin.value?.phase === 'waiting') {
     // The host settles the original request, including a verified result racing cancellation.
     // If the cancel IPC fails, keep waiting for the original login or its timeout.

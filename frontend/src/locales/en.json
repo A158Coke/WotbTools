@@ -1,5 +1,10 @@
 {
   "windowsLogin": {
+    "signingOut": "Signing out",
+    "signingOutHint": "Finish signing out in your browser. If you closed the tab, you can stop waiting.",
+    "stopWaiting": "Stop waiting",
+    "logoutIncomplete": "Browser sign-out not confirmed",
+    "logoutIncompleteHint": "Check your browser and sign out of the previous account before switching. Close this message to sign in again.",
     "choose": "Choose how to sign in",
     "waiting": "Waiting for authorization",
     "cancelled": "Sign-in cancelled",

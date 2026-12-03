@@ -1,4 +1,4 @@
-const { dialog, ipcMain, safeStorage, shell } = require('electron')
+const { ipcMain, safeStorage, shell } = require('electron')
 const { isAppPage } = require('./desktop-config.cjs')
 const { desktopAuth, LoginFailure } = require('./desktop-auth.cjs')
 const { cancelOnPageExit } = require('./desktop-callback.cjs')
@@ -46,11 +46,10 @@ function attachDesktop(window, config, directory, request) {
     }
   })
   handle('windows:logout', async () => {
-    const complete = await auth.logout().catch(() => false)
-    focus()
-    if (!complete && !window.isDestroyed()) {
-      await dialog.showMessageBox(window, { type: 'warning', message: '未能确认完整登出',
-        detail: '请检查重启后的登录状态，并在系统浏览器中确认认证站点已退出。' })
+    try {
+      return Boolean(await auth.logout())
+    } finally {
+      focus()
     }
   })
   cancelOnPageExit(contents, auth.cancel)

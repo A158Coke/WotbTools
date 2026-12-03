@@ -1,5 +1,10 @@
 {
   "windowsLogin": {
+    "signingOut": "正在登出",
+    "signingOutHint": "请在系统浏览器中完成登出。如果已关闭网页，可以停止等待。",
+    "stopWaiting": "停止等待",
+    "logoutIncomplete": "浏览器登出未确认",
+    "logoutIncompleteHint": "请检查浏览器中的登录状态。切换账号前，请先退出原账号。关闭此提示后可以重新登录。",
     "choose": "选择登录方式",
     "waiting": "等待浏览器授权",
     "cancelled": "已取消登录",
