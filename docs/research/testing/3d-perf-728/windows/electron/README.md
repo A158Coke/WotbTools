@@ -1,5 +1,16 @@
 # Electron 研究宿主
 
+## Windows x64 集成预览包
+
+先从待测前端提交在隔离目录安装锁定依赖、准备仓库 pin 对应的 WASM。按正常 Vite 生产入口构建，不使用研究服务器的认证替身插件，并将 `BUILD_COMMIT` 设为前端完整 SHA，`SOURCE_DATE_EPOCH` 设为该提交的 Unix 时间，`VITE_ASSET_BASE_URL` 设为 `https://assets.wotbtools.com`。产物的源提交、WASM、正式认证模块和资产来源由打包脚本检查。
+
+```powershell
+.\package-preview.ps1 -ElectronArchive $electronZip -RcEditPath $rceditExe `
+    -FrontendDist $dist -FrontendSource $frontendSha -Destination $newOutput
+```
+
+输出包括便携 ZIP、SHA-256 文件和包内 `build.json`。解压后使用 `Start-WoTBTools.cmd`，它只为研究宿主选择独立配置目录。可使用现有 `packaged-smoke.mjs --anonymous` 在专用宿主中核验匿名回放入口。该预览不含安装器或自动更新，需另行验证真实登录、生产资产、签名和干净 Windows 启动。性能引用继续绑定原实验制品。
+
 使用官方 Electron 45.5.0 Windows x64 归档和同一份含 pin 对应 WASM 的前端构建。脚本验证上游归档摘要，把应用和 Vite 产物一起放入 Electron 的 `resources/app`。实验目录由运行者指定，产物与原始采样可分别计算 SHA-256。[Electron 发布归档与校验和](https://github.com/electron/electron/releases/tag/v45.5.0)
 
 ```powershell

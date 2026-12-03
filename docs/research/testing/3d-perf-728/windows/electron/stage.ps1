@@ -3,11 +3,14 @@ param(
     [Parameter(Mandatory)][string]$ElectronArchive,
     [Parameter(Mandatory)][string]$FrontendDist,
     [Parameter(Mandatory)][string]$Destination,
-    [string]$RcEditPath
+    [string]$RcEditPath,
+    [switch]$Hosted
 )
 $ErrorActionPreference = 'Stop'
 # Electron v45.5.0 SHASUMS256.txt，文件 electron-v45.5.0-win32-x64.zip。
 $expectedHash = '20155c8b8aa5b1f575f3757bdf21490e0bac2f19a65a26ce9ba99bcf9f2c69bd'
+# The hosted preview tracks the pinned 45.6.1 Windows x64 patch.
+if ($Hosted) { $expectedHash = 'e7677a96d51a3c6f4eb6b3d9fc68600f50720e31b9d9ce2f5afab1bbe091348d' }
 if ((Get-FileHash -LiteralPath $ElectronArchive).Hash -ne $expectedHash) { throw 'Electron archive hash mismatch' }
 $dist = (Resolve-Path -LiteralPath $FrontendDist).Path
 foreach ($file in 'index.html', 'version.json', 'assets', 'wasm') {
@@ -40,8 +43,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Writing the Electron executable icon failed ($LASTEXITCODE)" }
     $app = (New-Item -ItemType Directory -Path (Join-Path $staging.FullName 'resources/app')).FullName
     Copy-Item -LiteralPath $icon -Destination (Join-Path $app 'icon.ico')
-    foreach ($file in 'main.cjs', 'protocol.cjs', 'package.json') {
+    $appFiles = if ($Hosted) { 'hosted-entry.cjs', 'hosted.cjs', 'hosted-policy.cjs', 'protocol.cjs' } else { 'main.cjs', 'protocol.cjs', 'package.json' }
+    foreach ($file in $appFiles) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $app
+    }
+    if ($Hosted) {
+        @{name = 'wotbtools-windows-preview'; productName = 'WoTBTools Windows Preview'; version = '0.1.0'; main = 'hosted-entry.cjs'; private = $true} |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $app 'package.json') -Encoding utf8NoBOM
+        Rename-Item -LiteralPath $exe -NewName 'WoTBTools.exe'
     }
     Copy-Item -LiteralPath $dist -Destination (Join-Path $app 'ui') -Recurse
     if ($staging.Parent.FullName -ne $parent -or $staging.Name -ne $stageName) { throw 'Unexpected staging directory' }
@@ -56,4 +65,5 @@ try {
         }
     }
 }
-Get-FileHash -LiteralPath (Join-Path $destinationPath 'electron.exe'), (Join-Path $destinationPath 'resources/app/ui/index.html')
+$exeName = if ($Hosted) { 'WoTBTools.exe' } else { 'electron.exe' }
+Get-FileHash -LiteralPath (Join-Path $destinationPath $exeName), (Join-Path $destinationPath 'resources/app/ui/index.html')

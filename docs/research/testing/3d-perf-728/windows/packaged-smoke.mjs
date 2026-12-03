@@ -5,9 +5,10 @@ import { Page, fixturePath, root } from '../scratch/lib.mjs'
 import { openBenchmarkRuntime, sha256, verifyCandidateHost } from '../scratch/runtime-capture.mjs'
 
 // 连接候选程序独占的已有窗口。保持 WebView 的真实应用协议和页面安全配置。
-const { values } = parseArgs({ options: Object.fromEntries(
-  ['runtime', 'cdp-port-file', 'root-pid', 'host-sha256', 'out'].map(key => [key, { type: 'string' }]),
-) })
+const { values } = parseArgs({ options: {
+  ...Object.fromEntries(['runtime', 'cdp-port-file', 'root-pid', 'host-sha256', 'out'].map(key => [key, { type: 'string' }])),
+  anonymous: { type: 'boolean' },
+} })
 const origin = { electron: 'wotbtools://app', tauri: 'https://tauri.localhost' }[values.runtime]
 if (!origin || !values.out) throw new Error('Select --runtime=electron|tauri and a new --out file')
 const file = fixturePath('random-battle-example')
@@ -22,7 +23,12 @@ try {
   const page = new Page(host.client, sessionId)
   const send = (method, params = {}) => host.client.send(method, params, sessionId)
   await page.enable()
-  await page.goto(origin + '/?view=replay&ws-auth=1')
+  await page.goto(origin + '/?view=replay' + (values.anonymous ? '' : '&ws-auth=1'))
+  if (values.anonymous) {
+    const fixtureAuthPresent = await page.evaluate('typeof window.__wsAuth !== "undefined"')
+    if (fixtureAuthPresent) throw new Error('Research authentication fixture loaded in the anonymous preview')
+    evidence.tests.noResearchAuthFixture = true
+  }
   await page.waitFor(() => !!document.querySelector('[data-testid=select-files-input]'), { label: 'replay file input' })
   const actual = new URL(await page.evaluate('location.href'))
   const expected = new URL(origin)
