@@ -519,6 +519,37 @@ async function runCompactLandscapeScenario(env, scenario) {
   check(failures, hudAppeared, `${label}: 射击快捷 HUD 未渲染（debug=${JSON.stringify(hudDebug)}）`)
   check(failures, nativeShellHidden && hudDebug.shellSelector === 'none',
     `${label}: 原生弹种下拉仍可见（display=${hudDebug.shellSelector}）`)
+  const shellTitle = await page.evaluate('document.querySelector(`.hud-shell[aria-pressed="true"]`)?.title ?? null')
+  const shellPen = /(\d+)mm/.exec(shellTitle ?? '')?.[1] ?? null
+  const shellDamage = /^\d+$/.test(shellTitle?.split(' · ').at(-1) ?? '') ? shellTitle.split(' · ').at(-1) : null
+  const shellDetailProbe = `(() => {
+    const el = document.querySelector('[data-testid="armor-shell-detail"]')
+    if (!el) return null
+    const rect = el.getBoundingClientRect()
+    return {
+      text: el.textContent.replace(/\\s+/g, ' ').trim(),
+      width: rect.width, height: rect.height,
+      inside: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1,
+    }
+  })()`
+  let shellDetail = null
+  try {
+    await page.tapSelector('.hud-shell[aria-pressed="true"]', true)
+    shellDetail = await page.waitForValue(shellDetailProbe, detail => detail?.width > 0 && detail?.height > 0,
+      { timeout: 5000, label: '点按选中弹种后参数面板出现' })
+  } catch {
+    shellDetail = null
+  }
+  check(failures, shellDetail != null, `${label}: 点按选中弹种后参数面板未出现或不可见`)
+  check(failures, shellDetail?.inside === true, `${label}: 弹种参数面板超出视口（${JSON.stringify(shellDetail)}）`)
+  check(failures, shellPen != null && shellDetail?.text?.includes(shellPen) === true,
+    `${label}: 参数面板未展示穿深 ${shellPen}（${shellDetail?.text}）`)
+  check(failures, shellDamage != null && shellDetail?.text?.includes(shellDamage) === true,
+    `${label}: 参数面板未展示伤害 ${shellDamage}（${shellDetail?.text}）`)
+  await page.tapSelector('.hud-shell[aria-pressed="true"]', true)
+  const shellDetailClosed = await page.waitForValue(`!document.querySelector('[data-testid="armor-shell-detail"]')`, Boolean,
+    { timeout: 5000, label: '再次点按收起参数面板' }).then(() => true).catch(() => false)
+  check(failures, shellDetailClosed, `${label}: 再次点按未收起弹种参数面板`)
   await page.probe(applyCompactHeaderFixture)
   await page.probe(applyCompactResultBadge)
   await page.animationsSettled()

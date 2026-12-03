@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount as mountVue } from '@vue/test-utils'
 import ArmorShotHud from './ArmorShotHud.vue'
 
@@ -28,6 +28,7 @@ beforeEach(() => {
   data.fetchTankData.mockReset().mockResolvedValue(TANK)
   research.loadDevices.mockReset().mockResolvedValue(CATALOG)
 })
+afterEach(() => { document.body.innerHTML = '' })
 
 describe('ArmorShotHud（右侧弹种与装备图标）', () => {
   it('弹种提示中的穿深只在最后取整', async () => {
@@ -193,6 +194,48 @@ describe('ArmorShotHud（右侧弹种与装备图标）', () => {
     await flushPromises()
     expect(none.emitted('ready').at(-1)).toEqual([false])
     expect(none.findAll('[data-testid^="hud-shell-"]')).toHaveLength(0)
+  })
+
+  it('点按弹种图标展开可见参数面板，触屏无需依赖 title；再点收起', async () => {
+    const wrapper = mount(ArmorShotHud, { props: { shooterId: 1 }, attachTo: document.body })
+    await flushPromises()
+    const detail = () => document.querySelector('[data-testid="armor-shell-detail"]')
+    const button = index => wrapper.get(`[data-testid="hud-shell-${index}"]`)
+    expect(detail()).toBeNull()
+    expect(button(0).attributes('aria-expanded')).toBe('false')
+
+    await button(0).trigger('click')
+    await flushPromises()
+    expect(detail()).not.toBeNull()
+    expect(button(0).attributes('aria-expanded')).toBe('true')
+    expect(detail().textContent).toContain('220')
+    expect(detail().textContent).toContain('mm')
+    expect(detail().textContent).toContain('300')
+    expect(detail().textContent).toContain('armor.shell_distance_basis')
+
+    await button(0).trigger('click')
+    await flushPromises()
+    expect(detail()).toBeNull()
+    expect(button(0).attributes('aria-expanded')).toBe('false')
+
+    await button(1).trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('shell').at(-1)).toEqual([1])
+    expect(detail()).not.toBeNull()
+    expect(detail().textContent).toContain('300')
+    expect(detail().textContent).toContain('280')
+    expect(button(1).attributes('aria-expanded')).toBe('true')
+    expect(button(0).attributes('aria-expanded')).toBe('false')
+    // 父级把点击结果同步回 shell prop：同一下标不得误收起
+    await wrapper.setProps({ shell: 1 })
+    await flushPromises()
+    expect(detail()).not.toBeNull()
+
+    // 外部改选弹种（如 URL 回退）时收起，避免面板继续展示旧弹种
+    await wrapper.setProps({ shell: 0 })
+    await flushPromises()
+    expect(detail()).toBeNull()
+    wrapper.unmount()
   })
 
   it('切换到无弹表配置时 ready 变 false，交还原生控件', async () => {

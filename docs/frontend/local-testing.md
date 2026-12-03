@@ -9,9 +9,9 @@
 
 ### 装甲查看器布局
 
-左上卡片随视口调整宽度，返回、车辆信息和选车入口共用标题区，车型信息排在车名下方。短横屏可滚动卡片内容，标题区操作保持可见。普通装甲页展开设置后，可以按米输入观察距离并在弹种提示中比较穿深。射击复现使用记录距离。
+左上卡片随视口调整宽度，返回、车辆信息和选车入口共用标题区，车型信息排在车名下方。短横屏可滚动卡片内容，标题区操作保持可见。普通装甲页展开设置后，可以按米输入观察距离；点按弹种图标展开参数面板比较穿深，再次点按收起。射击复现使用记录距离。
 
-装甲查看页和射击复现共用三处操作区。左上角卡片集中显示返回、车辆信息、视角和炮塔／炮管角度。选车入口默认收起，展开后在同一卡片内选择射击方、受击方与模块。手机横屏展开选车时，内容在标题下滚动，并给底部筛选和显示模式留出空间。右侧居中竖条按弹种和装备分组排列图标。动态装甲使用客户端消耗品图标，并按目标车辆的装甲状态声明显示。弹种提示显示按当前距离计算的穿深和伤害，真实命中距离和结果显示在点选结果卡。底部横条互斥切换模型、击穿视图与装甲厚度，厚度筛选和射击复现的视角切换在横条上方。模型深链仍可通过 `heatmap=0` 打开，未指定时默认开启击穿视图。布局与激活状态参考 [BlitzKit Options](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/index.tsx) 和 [DynamicArmorSwitcher](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/components/DynamicArmorSwitcher.tsx)。
+装甲查看页和射击复现共用三处操作区。左上角卡片集中显示返回、车辆信息、视角和炮塔／炮管角度。选车入口默认收起，展开后在同一卡片内选择射击方、受击方与模块。手机横屏展开选车时，内容在标题下滚动，并给底部筛选和显示模式留出空间。右侧居中竖条按弹种和装备分组排列图标。动态装甲使用客户端消耗品图标，并按目标车辆的装甲状态声明显示。点按弹种图标展开参数面板，显示按当前距离计算的穿深与预估伤害；真实命中距离和结果显示在点选结果卡。底部横条互斥切换模型、击穿视图与装甲厚度，厚度筛选和射击复现的视角切换在横条上方。模型深链仍可通过 `heatmap=0` 打开，未指定时默认开启击穿视图。布局与激活状态参考 [BlitzKit Options](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/index.tsx) 和 [DynamicArmorSwitcher](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/components/DynamicArmorSwitcher.tsx)。
 
 ```bash
 # ① Agent 仓（WoT-Blitz-Agent）【根目录】：伺服资产包（127.0.0.1:8123，带 CORS），测试期间保持运行
