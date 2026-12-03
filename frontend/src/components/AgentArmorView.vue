@@ -119,6 +119,11 @@ function onLoadState(next) {
     load.value = { state: next.state, progress: next.progress ?? null, message: next.message || '' }
 }
 
+function applyViewDistance({ currentTarget: input }) {
+    if (input.validity.valid && Number.isFinite(input.valueAsNumber) && viewer?.setDistance?.(input.valueAsNumber)) return
+    input.value = distanceState.value?.distance ?? ''
+}
+
 const pickerTitle = computed(() => pickerMode.value === 'shooter' ? t('armor.select_shooter') : t('armor.select_target'))
 const pickerSelectedId = computed(() => pickerMode.value === 'shooter' ? selectedShooterId.value : selectedTargetId.value)
 watch(shooterSetupId, () => { shooterReady.value = false; hudReady.value = false })
@@ -320,6 +325,14 @@ onBeforeUnmount(() => {
                     </div>
                     <div class="ctrl-row"><label>{{ $t('armor.turret') }}</label><span id="turret-val">0°</span></div>
                     <div class="ctrl-row"><label>{{ $t('armor.gun') }}</label><span id="gun-val">0°</span></div>
+                </div>
+            </template>
+            <template #distance>
+                <div v-if="toolsOpen && !isShotPage && load.state === 'ready' && distanceState && !distanceState.readOnly" class="armor-distance-field">
+                    <label for="armor-view-distance">{{ $t('armor.view_distance') }} ({{ $t('armor.distance_unit') }})</label>
+                    <input id="armor-view-distance" type="number" inputmode="numeric" step="1"
+                        :min="Math.ceil(distanceState.min)" :max="Math.floor(distanceState.max)"
+                        :value="distanceState.distance" @change="applyViewDistance">
                 </div>
             </template>
         </ArmorToolsPanel>

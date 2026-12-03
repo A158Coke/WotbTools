@@ -169,7 +169,7 @@ export function armorLayoutProbe() {
     viewToggle: box('#view-toggle'),
     tankName: box('#tank-name'),
     tankMeta: box('.armor-vehicle-meta'),
-    vehicleCardWidthLimit: 11.5 * parseFloat(getComputedStyle(document.documentElement).fontSize),
+    vehicleCardWidthLimit: 16 * parseFloat(getComputedStyle(document.documentElement).fontSize),
     requiredNodes: ['#corner-tl', '#info-panel', '#tank-name', '#tank-selectors', '#click-info', '#traj-info', '#corner-tr', '#turret-controls', '.armor-back']
       .map(selector => ({ selector, present: !!document.querySelector(selector) })),
     turretRowsInline: turretRows.length === 2 ? Math.abs(Math.round(turretRows[0].top) - Math.round(turretRows[1].top)) <= 2 : null,
@@ -344,8 +344,9 @@ export function checkInspectorRegions(failures, layout, label) {
   check(failures, layout.unifiedVehicleCard && !layout.hasSeparateReadouts, `${label}: expected one vehicle card and no separate distance panel`)
   check(failures, layout.topBar.width <= layout.vehicleCardWidthLimit + 1, `${label}: vehicle card exceeds its compact width`)
   if (layout.infoPanel?.visible && layout.tankName?.visible && layout.tankMeta?.visible) {
-    check(failures, layout.tankName.top >= layout.heading.bottom && layout.tankMeta.top >= layout.tankName.bottom,
-      `${label}: vehicle name and metadata must stack below the actions`)
+    check(failures, layout.tankName.top >= layout.heading.top - 1 && layout.tankMeta.top >= layout.tankName.bottom - 1
+      && layout.tankMeta.bottom <= layout.heading.bottom + 1 && layout.infoPanel.right <= layout.tools.left + 1,
+    `${label}: vehicle name and metadata must fit alongside the setup button`)
   }
   check(failures, !rectsOverlap(layout.topBar, layout.rightBar), `${label}: left card overlaps the right rail`)
   if (layout.selectors?.visible) {

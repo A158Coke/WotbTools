@@ -5,7 +5,7 @@
     --armor-rail-width: var(--hit-min-comfortable);
     --armor-options-width: calc(var(--armor-rail-width) + var(--space-1) * 2 + 2px);
     --armor-mode-inset: max(var(--space-2), env(safe-area-inset-bottom));
-    --armor-card-width: min(11.5rem, calc(100% - var(--armor-left) - var(--armor-right) - var(--armor-options-width) - var(--space-2)));
+    --armor-card-width: min(clamp(14rem, 24vi, 16rem), calc(100% - var(--armor-left) - var(--armor-right) - var(--armor-options-width) - var(--space-2)));
 }
 
 .armor-view .armor-vehicle-card {
@@ -24,15 +24,14 @@
 
 .armor-view .armor-vehicle-heading {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
 }
 
 .armor-view #info-panel {
+    grid-area: 1 / 2;
     min-inline-size: 0;
-    margin-block-start: var(--space-1);
-    padding: 0;
+    padding: 0 var(--space-1);
     overflow: hidden;
     border: 0;
     background: none;
@@ -64,13 +63,15 @@
     padding: 0;
     border: 0;
     border-radius: var(--radius-md);
-    background: var(--input-bg);
+    background: transparent;
     color: var(--txt);
 }
 
 .armor-view .armor-vehicle-heading .armor-back { grid-area: 1 / 1; }
-.armor-view .armor-vehicle-heading .armor-tools { grid-area: 1 / 2; }
-.armor-view .armor-tools[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.armor-view .armor-vehicle-heading .armor-tools { grid-area: 1 / 3; }
+.armor-view .armor-vehicle-heading :is(.armor-back, .armor-tools):hover,
+.armor-view .armor-vehicle-heading .armor-tools[aria-expanded="true"] { background: var(--input-bg); }
+.armor-view .armor-tools[aria-expanded="true"] { color: var(--accent); }
 
 .armor-view #tank-selectors { display: none; }
 
@@ -91,6 +92,24 @@
 .armor-view #tank-selectors .armor-panel-title { display: block; margin: 0 0 var(--space-2); }
 .armor-view #tank-selectors #config-row { flex-wrap: wrap; }
 .armor-view #tank-selectors #config-row > label { flex-basis: 100%; }
+
+.armor-view .armor-distance-field {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1);
+    margin-block-start: var(--space-2);
+}
+.armor-view .armor-distance-field input {
+    inline-size: min(100%, 6rem);
+    min-block-size: var(--hit-min-comfortable);
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--input-bg);
+    color: var(--txt);
+}
 
 .armor-view #corner-tr {
     inset-block: var(--armor-edge) calc(var(--armor-mode-inset) + var(--hit-min-comfortable));

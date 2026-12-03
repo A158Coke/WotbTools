@@ -80,7 +80,6 @@ async function runMobileScenario(env, scenario) {
   }
   check(failures, initial.topBar && initial.root && Math.abs((initial.topBar.top - initial.root.top) - 8) <= 2,
     `${label}: 顶栏没有贴 armor-view 顶边（top=${initial.topBar?.top} root top=${initial.root?.top}，期望间距 8）`)
-  check(failures, initial.heading?.height <= 56, `${label}: vehicle card heading exceeds the single-row touch budget`)
   checkInspectorRegions(failures, initial, label)
   check(failures, !initial.selectors?.visible,
     `${label}: 参数面板默认应收起（selectors visible=${initial.selectors?.visible}）`)
