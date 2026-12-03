@@ -10,12 +10,11 @@ describe('单级太阳阴影接线', () => {
   it('仅在回放会话 + 有资格画质 + 接地阴影偏好开启时配置太阳阴影', () => {
     const src = read('sceneAssembly.ts')
     expect(src).toMatch(/configureSunShadow\(core\.renderer, core\.sunLight, S\.QKEY,/)
-    expect(src).toMatch(/!!S\.CONTACT_SHADOWS_PREF && S\.session\.sessionMode\(\) === 'replay'\)/)
+    expect(src).toMatch(/S\.contactShadowCtl\.wantsStencil\(\) && S\.session\.sessionMode\(\) === 'replay'\)/)
     const state = read('sceneState.ts')
-    expect(state).toMatch(/S\.syncSunShadow = \(\) => \{/)
+    expect(state).toMatch(/const syncSunShadow = \(contactShadows: boolean\) => \{/)
     expect(state).toMatch(/configureSunShadow\(S\.renderer, S\.sunLight, S\.QKEY,/)
-    const api = read('publicApi.ts')
-    expect(api).toMatch(/S\.syncSunShadow\?\.\(\)/)
+    expect(state).toMatch(/syncSunShadow\(target\.contactShadows\)/)
   })
 
   it('每帧跟焦（target 落在视点、方向沿用地图太阳）', () => {
@@ -35,6 +34,6 @@ describe('单级太阳阴影接线', () => {
 
   it('销毁场景时释放阴影贴图', () => {
     const src = read('sessionRuntime.ts')
-    expect(src).toMatch(/S\.sunLight\?\.shadow\?\.dispose\?\.\(\)/)
+    expect(src).toMatch(/S\.sunLight\?\.shadow\?\.dispose\(\)/)
   })
 })

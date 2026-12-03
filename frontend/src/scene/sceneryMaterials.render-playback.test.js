@@ -215,11 +215,11 @@ describe('播放时钟与速度档位（对齐上游的纯函数入口）', () =
     expect(glb).toMatch(/_mAcc\.copy\(mT\)\.multiply\(tn\.userData\.__bake as THREE\.Matrix4\)/)
   })
 
-  it('不做空闲跳帧：每帧都更新并渲染，FPS 读数连续', () => {
+  it('地图动画持续渲染，空闲回放按需渲染', () => {
     const animate = src.slice(src.indexOf('function animate()'))
-    expect(animate).not.toMatch(/const busy =/)
-    expect(animate).not.toMatch(/if \(!busy\)/)
-    expect(animate).toMatch(/if \(!cameraRuntime\.cameraDriven\(\)\) controls\.update\(\);/)
+    expect(animate).toMatch(/const busy = mapAnimating/)
+    expect(animate).toMatch(/if \(!busy\)/)
+    expect(animate).toMatch(/!cameraRuntime\.cameraDriven\(\) && controls\.update\(\);/)
     expect(animate).toMatch(/store\.fps = fpsStats\.fps;/)
   })
 })

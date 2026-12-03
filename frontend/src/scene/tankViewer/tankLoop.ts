@@ -227,7 +227,7 @@ function applyLongRangeCompensation(S: Host, enabled: boolean) {
             if (enabled && S.garageCamera?.active()) {
                 fov = S.garageCamera.fov();
                 near = 0.1;
-                far = 30;
+                far = S.appearance.garageFarPlane(S.camera, 30);
             } else if (!enabled) {
                 fov = S.OVERVIEW_BASE_FOV;
                 near = 0.1;
@@ -274,6 +274,8 @@ function animate(S: Host) {
             S.applyLongRangeCompensation(!S.worldOverviewMode);
             S.trackCameraMotion();
             S.reportDistance();
+            S.appearance.show();
+            S.appearance.captureAttachmentDepth(S.renderer, S.camera);
             if ((S.penetrationMode || (!!S.hm.getPrimaryArmorScene() && S.hm.heGradientWanted())) && S.ml.models.armorModel) {
                 if (S.SESS && S.heatFrames < 5) {
                     S.heatFrames++;
@@ -300,6 +302,7 @@ function destroy(S: Host) {
             S.jc.bumpPenSeq();
             S.targetLoadGen++;
             S.loadGen++;
+            S.appearance.dispose();
             resetViewerGlobals();
             cancelAnimationFrame(S.rafId);
             while (S.cleanups.length) { try { S.cleanups.pop()?.(); } catch (_) {} }

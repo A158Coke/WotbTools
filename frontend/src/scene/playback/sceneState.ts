@@ -60,13 +60,12 @@ export function installSceneState(S: SceneState, ready: () => Host, contactShado
     surfaceHeightAt: (x, z) => ready().mapWorld.annotationSurfaceHeightAt(x, z), stencilAssembled: () => !!S.rendererCaps?.stencil,
   });
   contactShadowCtl.setEnabled(S.CONTACT_SHADOWS_PREF);
-  let sunShadow = { enabled: false, range: 0 };
-  const syncSunShadow = () => {
+  const syncSunShadow = (contactShadows: boolean) => {
     const S = ready();
     if (S.renderer && S.sunLight) {
-      const wasEnabled = !!sunShadow?.enabled;
-      sunShadow = configureSunShadow(S.renderer, S.sunLight, S.QKEY,
-        !!S.CONTACT_SHADOWS_PREF && S.session.sessionMode() === 'replay');
+      const wasEnabled = S.sunLight.castShadow;
+      const sunShadow = configureSunShadow(S.renderer, S.sunLight, S.QKEY,
+        contactShadows && S.session.sessionMode() === 'replay');
       // three compiles shadow sampling into the material program: when the
       // shadow map turns on/off mid-session the standard materials must rebuild.
       if (sunShadow.enabled !== wasEnabled && S.scene) {
@@ -99,7 +98,7 @@ export function installSceneState(S: SceneState, ready: () => Host, contactShado
     S.DYNRES = target.dynres
     contactShadowCtl.setEnabled(target.contactShadows)
     bindings.applyGlbGate()
-    syncSunShadow()
+    syncSunShadow(target.contactShadows)
     ready().applyQualityFeatures()
   }
   const commitSettings = (target: RenderTarget) => {

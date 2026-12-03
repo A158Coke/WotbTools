@@ -255,9 +255,13 @@ const CURVE_GLSL = `
 `
 
 function frameTexture(frames: Frame[]) {
-  const data = new Float32Array(frames.length * 4)
-  frames.forEach((frame, i) => data.set(frame.slice(0, 4), i * 4))
-  const texture = new THREE.DataTexture(data, frames.length, 1, THREE.RGBAFormat, THREE.FloatType)
+  const rowLength = frames.length * 4
+  const data = new Float32Array(rowLength * 2)
+  frames.forEach((frame, i) => {
+    data.set(frame.slice(0, 4), i * 4)
+    data.set(frame.slice(4, 8), rowLength + i * 4)
+  })
+  const texture = new THREE.DataTexture(data, frames.length, 2, THREE.RGBAFormat, THREE.FloatType)
   texture.minFilter = THREE.NearestFilter
   texture.magFilter = THREE.NearestFilter
   texture.wrapS = THREE.ClampToEdgeWrapping
@@ -561,19 +565,20 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       ${softParticleFragment}
       uniform vec2 uFuseBlendEdges;
       ${CURVE_GLSL}
-      vec4 frameRect(float frame) {
-        return texture2D(uFrameRects, vec2((frame + 0.5) / uFrameCount, 0.5));
+      vec4 sampleFrame(float frame) {
+        float u = (frame + 0.5) / uFrameCount;
+        vec4 rect = texture2D(uFrameRects, vec2(u, 0.25));
+        vec4 trim = texture2D(uFrameRects, vec2(u, 0.75));
+        if (any(lessThanEqual(trim.zw, vec2(0.0)))) return vec4(0.0);
+        vec2 cropped = (vCornerUv - trim.xy) / trim.zw;
+        if (any(lessThan(cropped, vec2(0.0))) || any(greaterThan(cropped, vec2(1.0)))) return vec4(0.0);
+        return texture2D(uSprite, cropped * rect.zw + rect.xy);
       }
       void main() {
         if (vOpacity <= 0.0) discard;
         #include <logdepthbuf_fragment>
-        vec4 rect = frameRect(vFrame);
-        vec4 sprite = texture2D(uSprite, vCornerUv * rect.zw + rect.xy);
-        if (uHasBlendFrames > 0.5) {
-          vec4 nextRect = frameRect(vNextFrame);
-          vec4 nextSprite = texture2D(uSprite, vCornerUv * nextRect.zw + nextRect.xy);
-          sprite = mix(sprite, nextSprite, vFrameBlend);
-        }
+        vec4 sprite = sampleFrame(vFrame);
+        if (uHasBlendFrames > 0.5) sprite = mix(sprite, sampleFrame(vNextFrame), vFrameBlend);
         vec3 color = uColor;
         if (uHasColorCurve > 0.5) {
           color = vec3(curveAt(uColorCurveR, vOverLife),
@@ -591,11 +596,21 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
   })
 }
 
-export function buildParticleGeometry(p: AmbientParticles) {
-  const maxLife = p.life + p.lifeVariation
-  const instances = p.spawnWindow
+// Cap buffer memory and draw work before allocating any emitter data.
+const MAX_EMITTER_INSTANCES = 8192
+const MAX_SCENE_INSTANCES = 65536
+
+function particleInstanceCount(p: AmbientParticles): number {
+  return p.spawnWindow
     ? Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
-    : Math.max(1, Math.ceil(p.count * maxLife))
+    : Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
+}
+
+export function buildParticleGeometry(p: AmbientParticles) {
+  const instances = particleInstanceCount(p)
+  if (!Number.isSafeInteger(instances) || instances <= 0 || instances > MAX_EMITTER_INSTANCES) {
+    throw new RangeError('Ambient particle emitter instance budget exceeded')
+  }
   const spawn = new Float32Array(instances * 3)
   const motion = new Float32Array(instances * 4)
   const state = new Float32Array(instances * 4)
@@ -617,8 +632,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
         size[1] * (vanDerCorput(i, 2) - 0.5),
         size[2] * (vanDerCorput(i, 5) - 0.5))
     } else if (p.shape === 'sphere') {
-      // A raw attachment emitter uses DAVA's full sphere azimuth.
-      const theta = Math.PI * (p.emissionBasis ? 2 : 0.5) * vanDerCorput(i, 3)
+      const theta = 2 * Math.PI * vanDerCorput(i, 3)
       const phi = Math.acos(2 * vanDerCorput(i, 5) - 1)
       const radius = p.sphereSurface
         ? p.radius
@@ -706,25 +720,43 @@ export async function buildAmbientParticles(gltf: ParsedGltf) {
   const parser = gltf.parser
   if (!parser || !Array.isArray(entries)) return { group, materials }
   const textures = new Map<number, Promise<THREE.Texture | null>>()
-  for (const raw of entries.filter(particlesEntry)) {
-    const entry: AmbientParticles = raw
-    let loading = textures.get(entry.texture)
-    if (!loading) {
-      loading = parser.getDependency('texture', entry.texture).catch(() => null)
-      textures.set(entry.texture, loading)
-    }
-    const texture = await loading
-    if (!texture) continue
-    const { geometry, instances } = buildParticleGeometry(entry)
-    for (const orientation of [1, 2, 4, 8].filter(bit => (entry.orientation ?? 1) & bit)) {
-      const material = makeParticleMaterial({ ...entry, orientation }, texture,
-        entry.spawnWindow ? entry.duration : instances / entry.count)
-      const mesh = new THREE.Mesh(geometry, material)
-      mesh.position.set(...entry.position)
-      // The vertex shader owns spawn placement and motion.
-      mesh.frustumCulled = false
-      group.add(mesh)
-      materials.push(material)
+  let remaining = MAX_SCENE_INSTANCES
+  for (const entry of entries) {
+    if (!particlesEntry(entry)) continue
+    const orientations = [1, 2, 4, 8].filter(bit => (entry.orientation ?? 1) & bit)
+    const instances = particleInstanceCount(entry)
+    const cost = instances * orientations.length
+    if (!Number.isSafeInteger(instances) || instances <= 0
+      || instances > MAX_EMITTER_INSTANCES || cost > remaining) continue
+
+    let geometry: THREE.InstancedBufferGeometry | undefined
+    const meshes: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>[] = []
+    try {
+      let loading = textures.get(entry.texture)
+      if (!loading) {
+        loading = Promise.resolve().then(() => parser.getDependency('texture', entry.texture)).catch(() => null)
+        textures.set(entry.texture, loading)
+      }
+      const texture = await loading
+      if (!texture) continue
+      geometry = buildParticleGeometry(entry).geometry
+      for (const orientation of orientations) {
+        const material = makeParticleMaterial({ ...entry, orientation }, texture,
+          entry.spawnWindow ? entry.duration : instances / entry.count)
+        const mesh = new THREE.Mesh(geometry, material)
+        mesh.position.set(...entry.position)
+        // The vertex shader owns spawn placement and motion.
+        mesh.frustumCulled = false
+        meshes.push(mesh)
+      }
+      for (const mesh of meshes) {
+        group.add(mesh)
+        materials.push(mesh.material)
+      }
+      remaining -= cost
+    } catch {
+      geometry?.dispose()
+      for (const mesh of meshes) mesh.material.dispose()
     }
   }
   return { group, materials }

@@ -16,11 +16,13 @@ describe('地图预览环境动画时钟', () => {
     expect(src).not.toMatch(/AMBIENT_T/)
   })
 
-  it('地图预览全部时间驱动材质按挂钟推进，且内核不再做空闲跳帧', () => {
+  it('地图预览动画持续推进，回放保留空闲帧短路', () => {
     expect(src).toMatch(/previewClock \+= dt;/)
     expect(src).toMatch(/if \(previewEpoch !== epoch\) \{\s*previewEpoch = epoch;\s*previewClock = 0;/)
     expect(src).toMatch(/for \(const mm of animLayerMats\) mm\.uniforms\.uTime\.value = previewClock;/)
-    expect(src).not.toMatch(/if \(!busy\)/)
+    expect(src).toMatch(/mapAnimating = mapMode && animLayerMats\.length > 0/)
+    expect(src).toMatch(/const busy = mapAnimating \|\|/)
+    expect(src).toMatch(/if \(!busy\) \{[\s\S]*?return;/)
   })
 
   it('水面和其他时间驱动材质共用回放时钟接线', () => {

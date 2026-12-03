@@ -43,6 +43,28 @@ describe('scene-add particle effects', () => {
     expect(loaded.materials[1].blending).toBe(THREE.AdditiveBlending)
   })
 
+  it('isolates oversized emitters and a failed atlas from the rest of the scene', async () => {
+    const scene = new THREE.Group()
+    const oversized = { ...base, count: Number.MAX_VALUE, texture: 10 }
+    scene.userData.ambientParticles = [oversized, { ...base, texture: 8 }, base]
+    const getDependency = vi.fn((_kind: string, id: number) => {
+      if (id === 8) throw new Error('unavailable texture')
+      return Promise.resolve(new THREE.Texture())
+    })
+    expect(() => buildParticleGeometry(entry(oversized))).toThrow(RangeError)
+    const result = await buildAmbientParticles({ scene, parser: { getDependency } })
+    expect(getDependency.mock.calls.map(([, id]) => id)).toEqual([8, 7])
+    expect(result.group.children).toHaveLength(1)
+  })
+
+  it('shares a bounded instance budget across emitters and orientation planes', async () => {
+    const scene = new THREE.Group()
+    const directional = { ...base, count: 4096, life: 1, lifeVariation: 0, orientation: 15 }
+    scene.userData.ambientParticles = Array.from({ length: 5 }, () => directional)
+    const loaded = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(loaded.materials).toHaveLength(16)
+  })
+
   it('keeps spawn placement deterministic and inside the authored disc', () => {
     const { geometry } = buildParticleGeometry(entry(base))
     const spawn = geometry.getAttribute('aSpawn')
@@ -79,13 +101,29 @@ describe('scene-add particle effects', () => {
     expect(motion.getZ(0)).toBeCloseTo(0)
   })
 
-  it('samples both halves of a sphere for raw attachment emitters', () => {
+  it('samples the full sphere for map and attachment emitters', () => {
     const sphere = entry({ ...base, shape: 'sphere', radius: 3, innerRadius: 0, sphereSurface: true,
       emissionBasis: [0, 0, 0, 1] })
     const positions = buildParticleGeometry(sphere).geometry.getAttribute('aSpawn')
     const z = Array.from({ length: positions.count }, (_, i) => positions.getZ(i))
     expect(Math.min(...z)).toBeLessThan(0)
     expect(Math.max(...z)).toBeGreaterThan(0)
+    const world = buildParticleGeometry(entry({ ...base, shape: 'sphere', radius: 3 })).geometry.getAttribute('aSpawn')
+    const xy = Array.from({ length: world.count }, (_, i) => [world.getX(i), world.getY(i)])
+    for (const axis of [0, 1]) {
+      const values = xy.map(point => point[axis])
+      expect(Math.min(...values)).toBeLessThan(0)
+      expect(Math.max(...values)).toBeGreaterThan(0)
+    }
+  })
+
+  it('retains each frame trim and hides an emitter before the authored offset', () => {
+    const material = makeParticleMaterial(entry(base), new THREE.Texture(), 1.5)
+    const atlas = material.uniforms.uFrameRects.value.image
+    expect(atlas.height).toBe(2)
+    Array.from(atlas.data).forEach((value, i) => expect(value).toBeCloseTo(base.frames[0][i]))
+    expect(material.fragmentShader).toMatch(/sampleFrame\(vNextFrame\)/)
+    expect(material.vertexShader).toMatch(/uTime < uOffset/)
   })
 
   it('keeps the independent Y size and spin of attachment smoke without postponing the start', () => {

@@ -23,6 +23,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
   function invalidate(S: Pick<Host, 'frameDirty'>) { S.frameDirty = true; }
 
   const frameMeter = createFrameMeter();
+  let fpsIdle = false;
   let previewClock = 0;
   let previewEpoch: number | undefined;
 
@@ -37,15 +38,14 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     const dt = Math.min(S.clock.getDelta(), 0.1);
     if (S.DATA && S.PLAYING) {
       S.T = advancePlaybackTime(S.T, S.END, dt * 1000, S.SPEED);
-      S.battle.advanceWreckClock(dt);
       S.vehicles.frameTiming(dt, false);
       S.tick();
       if (S.T >= S.END) S.setPlaying(false);
     }
     const tickFinished = S.PERF ? performance.now() : 0;
     const animLayerMats = S.mapWorld.animLayerMats();
+    const mapMode = !!S.store.mapReady && !S.store.hasData;
     if (animLayerMats.length) {
-      const mapMode = !!S.store.mapReady && !S.store.hasData;
       if (!mapMode) {
         const secs = S.T / 1000;
         for (const mm of animLayerMats) mm.uniforms.uTime.value = secs;
@@ -67,7 +67,6 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
           frames, paused: S.paused, dtMs: Math.round(dt * 1000 * 100) / 100 };
       }
     }
-    S.mapWorld.tickDynamicLights?.(S.camera.position);
     if (S.DATA && S.cameraRuntime.cam() === 'follow' && S.cameraRuntime.followEid()) {
       const v = S.vehicles.getVehicles().find(x => x.def.eid === S.cameraRuntime.followEid());
       if (v && v.group.visible) {
@@ -97,8 +96,23 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     if (S.cameraRuntime.fovRestore()) S.cameraRuntime.stepFovRestore(dt);
     if (S.cameraRuntime.flyMode() && S.controls.enabled) S.controls.enabled = false;
     if (S.cameraRuntime.flyMode()) S.camera.lookAt(S.controls.target);
-    if (!S.cameraRuntime.cameraDriven()) S.controls.update();
+    const cameraMoved = !S.cameraRuntime.cameraDriven() && S.controls.update();
     S.clampOrbitCameraToTerrain();
+    const mapAnimating = mapMode && animLayerMats.length > 0;
+    const busy = mapAnimating || S.store.loadStage === 'first-frame' || S.PLAYING || S.PERF
+      || cameraMoved || S.cameraRuntime.cameraBlend() || S.cameraRuntime.fovRestore()
+      || S.frameDirty || S.mapWorld.destruct()?.animating || S.battle.isActive();
+    if (!busy) {
+      S.perf?.idle();
+      const since = S.lastRenderAt ? performance.now() - S.lastRenderAt : Infinity;
+      if (since > 250 && !fpsIdle) { S.frameMeter.reset(); fpsIdle = true; }
+      if (S.store.fps && since > 600) {
+        S.store.fps = 0; S.store.frameMs = 0; S.store.framePeakMs = 0;
+      }
+      return;
+    }
+    if (fpsIdle) { S.frameMeter.reset(); fpsIdle = false; }
+    S.mapWorld.tickDynamicLights?.(S.camera.position);
     updateSunShadowFocus(S.sunLight, S.controls.target);
     const cameraFinished = S.PERF ? performance.now() : 0;
     S.lastRenderAt = performance.now();
@@ -125,6 +139,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     S.labels.updateLabels();
     S.updateBases();
     S.battle.transients.updateNow();
+    S.battle.advanceWreckClock(dt);
     S.battle.updateBattleFx();
     S.battle.updateGunfire();
     const perfT1 = S.PERF ? performance.now() : 0;

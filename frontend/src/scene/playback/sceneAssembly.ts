@@ -80,7 +80,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     S.cameraRuntime.applyMobileTouchControls();
     S.hemiLight = core.hemiLight; S.sunLight = core.sunLight;
     configureSunShadow(core.renderer, core.sunLight, S.QKEY,
-      !!S.CONTACT_SHADOWS_PREF && S.session.sessionMode() === 'replay');
+      S.contactShadowCtl.wantsStencil() && S.session.sessionMode() === 'replay');
     S.dynResCtl = core.dynResCtl;
     S.annotationScene.attachListeners();
     S.cameraRuntime.attachListeners();
