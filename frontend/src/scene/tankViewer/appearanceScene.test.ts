@@ -127,7 +127,7 @@ describe('armor appearance scene', () => {
       paintAllowed: () => !overview, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
     })
     await host.select({
-      tankId: 5,
+      tankId: 5, attachment: null, garage: null,
       paint: { key: 'shot-visibility', names: {}, kind: [],
         presets: { '5': { preview: { file: 'skins/shot-visibility.glb' } } } },
     })
@@ -157,7 +157,7 @@ describe('armor appearance scene', () => {
       paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
     })
     const selection = (key: string): AppearanceSelection => ({
-      tankId: 5,
+      tankId: 5, attachment: null, garage: null,
       paint: { key, names: {}, kind: [], presets: { '5': { preview: { file: 'skins/' + key + '.glb' } } } },
     })
     const retry = selection('retry')
