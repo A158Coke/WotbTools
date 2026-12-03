@@ -66,7 +66,7 @@ class SiteFeedbackIntegrationTest {
     private MockMvc mvc;
 
     @BeforeEach void setup() {
-        jdbc.execute("TRUNCATE site_feedback RESTART IDENTITY");
+        jdbc.execute("TRUNCATE site_feedback_reply, site_feedback RESTART IDENTITY");
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
 
@@ -133,6 +133,60 @@ class SiteFeedbackIntegrationTest {
                 .andExpect(status().isNoContent());
         mvc.perform(patch(path).with(jwt().authorities(admin)).contentType("application/json")
                         .content("{\"status\":\"FIXED\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test void replyRoundTripFlipsStatusAndUnreadStateForBothSides() throws Exception {
+        final var adminRole = new SimpleGrantedAuthority("ROLE_wotbtools-admin");
+        final var alice = jwt().jwt(token -> token.subject("kc-alice")
+                .claim("preferred_username", "alice").claim("displayName", "Alice"));
+        final var adminJwt = jwt().jwt(token -> token.subject("kc-admin")).authorities(adminRole);
+        final String created = mvc.perform(post("/api/site-feedback").with(alice)
+                        .contentType("application/json").content("{\"reasonCodes\":[\"BUG\"],\"feedbackText\":\"note\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        final String id = JsonMapper.builder().build().readTree(created).get("id").asString();
+
+        // 无角色的登录用户不能走管理员回复端点
+        mvc.perform(post("/api/admin/site-feedback/" + id + "/replies").with(jwt()).contentType("application/json")
+                        .content("{\"body\":\"received\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/admin/site-feedback/" + id + "/replies").with(adminJwt)
+                        .contentType("application/json").content("{\"body\":\"received\",\"clientKey\":\"integration-admin-1\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.authorRole").value("ADMIN"));
+        mvc.perform(get("/api/admin/site-feedback/" + id).with(adminJwt))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REPLIED"))
+                .andExpect(jsonPath("$.hasAuthor").value(true))
+                .andExpect(jsonPath("$.replies.length()").value(1));
+
+        mvc.perform(get("/api/users/site-feedback").with(alice))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].status").value("REPLIED"))
+                .andExpect(jsonPath("$.items[0].unreadCount").value(1));
+        mvc.perform(get("/api/users/site-feedback/unread-count").with(alice))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.count").value(1));
+        final String thread = mvc.perform(get("/api/users/site-feedback/" + id).with(alice))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.replies[0].body").value("received"))
+                .andReturn().getResponse().getContentAsString();
+        final String lastReplyId = JsonMapper.builder().build().readTree(thread).get("replies").get(0).get("id").asString();
+        mvc.perform(post("/api/users/site-feedback/" + id + "/read").with(alice).contentType("application/json")
+                        .content("{\"lastReplyId\":\"" + lastReplyId + "\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/users/site-feedback/" + id + "/read").with(alice).contentType("application/json")
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/users/site-feedback/unread-count").with(alice))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.count").value(0));
+
+        // 作者回复：状态回到 PENDING，管理员侧出现未读
+        mvc.perform(post("/api/users/site-feedback/" + id + "/replies").with(alice)
+                        .contentType("application/json").content("{\"body\":\"thanks\",\"clientKey\":\"integration-author-1\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.authorRole").value("AUTHOR"));
+        mvc.perform(get("/api/admin/site-feedback/" + id).with(adminJwt))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.unreadAuthorReplies").value(1))
+                .andExpect(jsonPath("$.replies.length()").value(2));
+        // 其他用户读不到这条线程
+        mvc.perform(get("/api/users/site-feedback/" + id)
+                        .with(jwt().jwt(jwt -> jwt.subject("kc-bob"))))
                 .andExpect(status().isNotFound());
     }
 

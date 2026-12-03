@@ -1,11 +1,12 @@
 import { plateThickness } from '../viewer/armorPlateModel.js'
 import { thicknessToColor as thicknessColor } from '../viewer/armorThicknessPalette.js'
-import type { Host } from '../tankViewer.js'
-import { bind } from '../hostBind.ts'
+import type { TankHost as Host } from './sceneHost.js'
+import { bindHost } from '../hostBind.js'
+import { requireTankResource } from './sceneHost.js'
 import { byId } from './domById.ts'
 
 function getPlateThickness(S: Host, section: string, plateId: string | number) {
-            return plateThickness(S.tankData, S.currentConfig(), section, plateId);
+            return plateThickness(requireTankResource(S.tankData, 'tankData'), S.currentConfig(), section, plateId);
         }
 
 function thicknessToColor(_S: Host, t: number | null | undefined) {
@@ -62,15 +63,15 @@ function setPenetrationMode(S: Host, on: boolean) {
             S.hm.refreshPenetrationResolution();
         }
 
-export function bindTankArmor(S: Host) {
-  Object.assign(S, {
-    getPlateThickness: bind(S, getPlateThickness),
-    thicknessToColor: bind(S, thicknessToColor),
-    hookRcClickRecorder: bind(S, hookRcClickRecorder),
-    setArmorFilterRowVisible: bind(S, setArmorFilterRowVisible),
-    setResultLegendVisible: bind(S, setResultLegendVisible),
-    setPenetrationMode: bind(S, setPenetrationMode),
-  })
+export function bindTankArmor(host: () => Host) {
+  return {
+    getPlateThickness: bindHost(host, getPlateThickness),
+    thicknessToColor: bindHost(host, thicknessToColor),
+    hookRcClickRecorder: bindHost(host, hookRcClickRecorder),
+    setArmorFilterRowVisible: bindHost(host, setArmorFilterRowVisible),
+    setResultLegendVisible: bindHost(host, setResultLegendVisible),
+    setPenetrationMode: bindHost(host, setPenetrationMode),
+  }
 }
 
 export function initTankArmor(S: Host) {

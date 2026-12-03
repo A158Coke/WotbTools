@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { Crosshair, MoveVertical, Shield } from 'lucide-vue-next'
 import { fetchTankData } from '../scene/agentData.js'
 import { loadDevices, shellIconUrl, itemIconUrl } from '../utils/researchCatalog.js'
@@ -71,7 +72,11 @@ const shells = computed(() => {
   return details.value?.shells || []
 })
 const hasShells = computed(() => shells.value.length > 0)
-watch(hasShells, value => { emit('ready', value) }, { immediate: true })
+const detailIndex = ref(null)
+watch(hasShells, value => {
+  if (!value) detailIndex.value = null
+  emit('ready', value)
+}, { immediate: true })
 const shellIndex = computed(() => {
   const n = Number(props.shell)
   return Number.isInteger(n) && n >= 0 && n < shells.value.length ? n : 0
@@ -96,29 +101,67 @@ const shellOptions = computed(() => shells.value.map(shell => {
     : trayShellDamage(baseDamage, tray?.sectors, exactDistance.value)
   return {
     shell,
+    name,
+    penetration,
+    damage,
     label: `${name} · ${penetration ?? '—'}mm · ${t('armor.shell_distance_basis', { distance: distance.value ?? '—' })}${damage == null ? '' : ` · ${Math.round(damage)}`}`,
   }
 }))
+function selectShell(index) {
+  if (index !== shellIndex.value) emit('shell', index)
+}
+function onDetailOpen(index, open) {
+  if (open) detailIndex.value = index
+  else if (detailIndex.value === index) detailIndex.value = null
+}
+watch(() => [props.shooterId, props.scfg, props.config, props.upgrade, props.abilities], () => { detailIndex.value = null })
+watch(() => props.shell, value => {
+  if (detailIndex.value == null) return
+  const index = Number(value)
+  if (!Number.isInteger(index) || index !== detailIndex.value) detailIndex.value = null
+})
 </script>
 
 <template>
   <div v-if="shells.length" class="shot-hud" data-testid="armor-shot-hud">
     <div class="hud-controls">
       <div class="hud-row hud-shells" role="group" :aria-label="t('armor.shell')">
-        <button
-          v-for="(option, index) in shellOptions"
-          :key="`hud-shell-${index}`"
-          type="button"
-          class="hud-shell"
-          :class="{ 'is-on': index === shellIndex }"
-          :aria-pressed="index === shellIndex"
-          :aria-label="option.label"
-          :title="option.label"
-          :data-testid="`hud-shell-${index}`"
-          @click="index === shellIndex ? null : emit('shell', index)"
-        >
-          <img :src="shellIconUrl(option.shell.type)" alt="" width="28" height="28" loading="eager">
-        </button>
+        <template v-for="(option, index) in shellOptions" :key="`hud-shell-${index}`">
+          <PopoverRoot :open="detailIndex === index" @update:open="open => onDetailOpen(index, open)">
+            <PopoverTrigger as-child>
+              <button
+                type="button"
+                class="hud-shell"
+                :class="{ 'is-on': index === shellIndex }"
+                :aria-pressed="index === shellIndex"
+                :aria-label="option.label"
+                :title="option.label"
+                :data-testid="`hud-shell-${index}`"
+                @click="selectShell(index)"
+              >
+                <img :src="shellIconUrl(option.shell.type)" alt="" width="28" height="28" loading="eager">
+              </button>
+            </PopoverTrigger>
+            <PopoverPortal>
+              <PopoverContent
+                class="hud-shell-detail"
+                side="left"
+                align="center"
+                :side-offset="8"
+                :collision-padding="8"
+                :aria-label="t('armor.shell')"
+                data-testid="armor-shell-detail"
+              >
+                <span class="hud-shell-detail-name">{{ option.name }}</span>
+                <span class="hud-shell-detail-reading">{{ option.penetration ?? '—' }}<span class="hud-shell-detail-unit"> mm</span></span>
+                <span class="hud-shell-detail-damage">{{ t('armor.estimated_damage') }}
+                  <b>{{ option.damage == null ? '—' : Math.round(option.damage) }}</b><span class="hud-shell-detail-unit"> HP</span>
+                </span>
+                <span class="hud-shell-detail-basis">{{ t('armor.shell_distance_basis', { distance: distance ?? '—' }) }}</span>
+              </PopoverContent>
+            </PopoverPortal>
+          </PopoverRoot>
+        </template>
       </div>
       <div class="hud-row hud-equipment" role="group" :aria-label="t('armor.equip')">
         <button
@@ -180,6 +223,28 @@ const shellOptions = computed(() => shells.value.map(shell => {
 .hud-eq.is-on { border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 16%, var(--color-surface-1)); color: var(--color-accent-text); }
 .hud-shell:focus-visible,
 .hud-eq:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
+
+:deep(.hud-shell-detail) {
+  z-index: var(--z-tooltip);
+  display: grid;
+  gap: 0;
+  inline-size: max-content;
+  max-inline-size: min(16rem, var(--reka-popover-content-available-width));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-3);
+  box-shadow: var(--elevation-2);
+  color: var(--color-text-primary);
+  font: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+:deep(.hud-shell-detail-name) { font-weight: 600; }
+:deep(.hud-shell-detail-reading) { color: var(--color-accent-text); font-size: var(--font-size-body); font-weight: 700; }
+:deep(.hud-shell-detail-damage) { color: var(--color-text-secondary); }
+:deep(.hud-shell-detail-damage b) { color: var(--color-text-primary); font-weight: 700; }
+:deep(.hud-shell-detail-unit) { color: var(--color-text-secondary); font-weight: 400; }
+:deep(.hud-shell-detail-basis) { color: var(--color-text-secondary); }
 
 @media (pointer: coarse) and (orientation: landscape) and (height <= 500px) {
     .hud-shell img,

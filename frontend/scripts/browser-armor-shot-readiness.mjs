@@ -137,6 +137,10 @@ try {
   assert.equal(await page.evaluate('document.querySelector("#shell-select").value'), '1', 'replay ammo selected before judgment')
   assert.equal(await page.evaluate('window.__armorRicochet.info().judgments'), 1, 'exactly one initial judgment')
   assert.equal(await page.evaluate(`['#shooter-select', '#target-select'].every(id => !document.querySelector(id).disabled) && document.querySelector('#tank-selection-status').hidden`), true, 'ready viewer restores selection and hides the loading hint')
+  await page.tapSelector('[data-testid="armor-tools"]', false)
+  await page.waitFor(() => document.querySelector('.armor-stage').classList.contains('is-tools-open'), { label: 'recorded shot settings open' })
+  assert.equal(await page.evaluate('!!document.querySelector("#armor-view-distance")'), false, 'recorded shot distance is kept read-only')
+  await page.tapSelector('[data-testid="armor-tools"]', false)
   console.log('[shot-readiness] PASS: slow ammo, bootstrap ownership, automatic selection and first judgment')
 
   const shooterRequestsBeforeTargetFailure = shooterRequests
@@ -314,9 +318,23 @@ try {
   const penetration = Math.round(300 - 40 * Math.max(0, view.cameraDistance - 100) / 400)
   await page.waitForValue(selectedShellTitle, title => title?.includes(` · ${penetration}mm · `),
     { timeout: 5000, label: 'shell tooltip follows the actual camera distance' })
+  assert.equal(await page.evaluate('!!document.querySelector("#armor-view-distance")'), false, 'distance input stays inside collapsed settings')
+  await page.tapSelector('[data-testid="armor-tools"]', false)
+  await page.waitFor(() => !!document.querySelector('#tank-selectors #armor-view-distance'), { label: 'precise distance input in armor settings' })
+  for (const [meters, expected] of [[50, 300], [500, 260]]) {
+    await page.callWith(distance => {
+      const input = document.querySelector('#armor-view-distance')
+      input.value = distance
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }, meters)
+    await page.waitForValue('window.__armorRicochet.aimingState().cameraDistance', value => Math.abs(value - meters) < 0.1,
+      { label: `camera reaches the entered ${meters}m` })
+    await page.waitForValue(selectedShellTitle, title => title?.includes(` · ${expected}mm · `),
+      { label: `shell tooltip updates at ${meters}m` })
+  }
   assert.equal(await page.evaluate('location.search'), distanceQuery, 'distance gestures never rewrite URL')
   assert.equal(await page.evaluate('!!document.querySelector("#armor-readouts, #armor-distance")'), false, 'separate distance UI is absent')
-  console.log('[shot-readiness] PASS: wheel zoom updates shell tooltip at real distance and leaves the URL stable')
+  console.log('[shot-readiness] PASS: exact armor settings and wheel zoom update shell penetration without rewriting the URL')
   {
     const trayAmmo = structuredClone(FIXTURE_TANK_DATA)
     trayAmmo.tank_id = shooterId

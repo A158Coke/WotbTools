@@ -14,6 +14,7 @@ import {
   __setParseWorkerForTest,
   exactArrayBuffer,
   loadFromLocalFile,
+  loadRecorderCameraFromFile,
   loadPlaybackData,
   playbackParsePayload,
   replayContentDigest,
@@ -354,6 +355,42 @@ describe('地图索引的失败语义', () => {
 })
 
 describe('解析生命周期：abort / 看门狗 / 迟到回包', () => {
+  it('确认当前文件的字节已读取才进入解析，取消的文件不发布 onRead', async () => {
+    setWasm(v2Doc())
+    const gate = Promise.withResolvers()
+    const pendingFile = { arrayBuffer: () => gate.promise }
+    const controller = new AbortController()
+    const onRead = vi.fn()
+    const old = loadPlaybackData({ kind: 'local', file: pendingFile, signal: controller.signal, onRead })
+    expect(onRead).not.toHaveBeenCalled()
+    controller.abort()
+    gate.resolve(new ArrayBuffer(2))
+    await expect(old).rejects.toMatchObject({ name: 'AbortError' })
+    expect(onRead).not.toHaveBeenCalled()
+    await loadPlaybackData({ kind: 'local', file: blob(), onRead })
+    expect(onRead).toHaveBeenCalledOnce()
+  })
+
+  it('取消 scene 请求保留同一 Worker 上在途的 recorder-camera', async () => {
+    const worker = { postMessage: vi.fn(), terminate: vi.fn() }
+    __setParseWorkerForTest(worker)
+    try {
+      const controller = new AbortController()
+      const scene = loadFromLocalFile(blob(), controller.signal)
+      const camera = loadRecorderCameraFromFile(blob())
+      await vi.waitFor(() => expect(worker.postMessage).toHaveBeenCalledTimes(2))
+      const cancelled = expect(scene).rejects.toMatchObject({ name: 'AbortError' })
+      controller.abort()
+      await cancelled
+      expect(worker.terminate).not.toHaveBeenCalled()
+      const request = worker.postMessage.mock.calls.map(([request]) => request).find(request => request.kind === 'recorder-camera')
+      worker.onmessage({ data: {id: request.id, json: 'null'} })
+      await expect(camera).resolves.toBeNull()
+    } finally {
+      __setParseWorkerForTest(null)
+    }
+  })
+
   it('abort：被撤下的解析立即以 AbortError 结束；同文件之后仍可正常解析（无残留状态）', async () => {
     setWasm(v2Doc())
     const controller = new AbortController()
@@ -377,7 +414,7 @@ describe('解析生命周期：abort / 看门狗 / 迟到回包', () => {
       controller.abort()
       await staleSettled
       expect(fake.terminate).toHaveBeenCalledTimes(1)
-      expect(() => fake.onmessage({ data: { id: requestId, json: JSON.stringify(v2Doc()) } })).not.toThrow()
+      expect(fake.onmessage({ data: { id: requestId, json: JSON.stringify(v2Doc()) } })).toBe(false)
     } finally {
       __setParseWorkerForTest(null)
     }

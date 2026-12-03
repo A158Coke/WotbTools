@@ -13,8 +13,14 @@ trap 'rm -rf "$TMP"' EXIT
 
 export ROOT REAL_GIT REAL_HEAD RESOLVE RESOLVE_STAGED GUARDS TMP
 bash "$ROOT/scripts/android-release/test-release-delta.sh"
+replay_args=()
+if [[ -n ${ANDROID_DELTA_TEST_ARCHIVE:-} ]]; then replay_args=(--tool-archive "$ANDROID_DELTA_TEST_ARCHIVE"); fi
+python3 "$ROOT/scripts/android-release/test_replay_delta.py" "${replay_args[@]}"
 bash "$ROOT/scripts/android-release/test-distribution.sh"
+bash "$ROOT/scripts/android-release/test-publish-diagnostics.sh"
 python3 "$ROOT/scripts/android-release/test_agent_diffs_ready.py"
+python3 "$ROOT/scripts/android-release/test_release_notes.py"
+python3 "$ROOT/scripts/android-release/test_published_apk.py"
 
 COMMITTED_VERSION="$(sed -n 's/^wotbVersion=//p' "$ROOT/android/gradle.properties" | head -n1)"
 if [[ ! "$COMMITTED_VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
@@ -39,6 +45,7 @@ for test_script in \
   test-release-publish-simulation.sh \
   test-release-candidate-scheduling.sh \
   test-release-stage-job.sh \
-  test-release-classifiers.sh; do
+  test-release-classifiers.sh \
+  test-release-release-notes-guard.sh; do
   bash "$ROOT/scripts/android-release/$test_script"
 done

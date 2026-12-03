@@ -190,6 +190,11 @@ DownloadManager 拥有用户发起的大文件下载生命周期。任务只保�
 Content-Length 未知时使用不定进度。前台采样进度，后台由系统继续；重新进入、完成通知都以系统 query 为准，
 广播不能直接使 APK 变为已验证。网络等待、等待重试、空间不足、存储不可用和不可续传使用有界原因，实际续传能力受系统与下载端点影响。
 
+系统可能无限期停在 paused。`waitingRetry` 与无法识别的暂停原因允许用户显式重新下载：coordinator 将该请求当作
+retry，updater 先清理旧 DownloadManager 任务与已下载部分，再用新 token 从头入队，并在 UI 明确提示会丢失部分进度。
+`waitingNetwork` 与 `waitingWifi` 仍保留当前进度，不提供该入口，因为重新入队并不能修复系统等待网络的原因。
+前台采样不持久化暂停起始时间，因此不设置自动重试计时器，也不新增快照字段或 Bridge 版本。
+
 DownloadManager 只显示下载进度；当前任务的最终 APK 验证为 ready 后由应用发布通知，点击只打开更新面板，安装资格仍由 coordinator 校验。通知权限被拒绝不影响下载与手动安装；下载期间进程被终止时，重新打开应用会触发对账。
 
 下载先到 app-specific external 的 updates 目录，再流式复制到内部 `files/updates` 同时计算 SHA-256，

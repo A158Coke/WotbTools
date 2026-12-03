@@ -10,7 +10,11 @@
 - `pnpm run lint:css`（stylelint，CI 必过）强制执行设计语言；`frontend/stylelint.legacy.json` 是旧文件的忽略名单，只减不增。
 - 设计语言组件（`frontend/src/components/`，均只用语义 token）：`AppButton`（Button）· `SegmentedControl` · `ShowcaseHero`（完整 / 紧凑分区主视觉）· `EmptyState` · `Banner` · `MenuButton`（Menu：方向键 / Esc / 外部点击关闭）· `BattlePicker`（SearchSelect 单选：超过 6 项显示搜索，属于 DC-SEL-05 的提前搜索；手机为底部 sheet）· `StatStrip`（Stat）· `PlayerCardList`（DataTable 的手机卡片形态） · `FilterChips`（手机筛选入口：「筛选」按钮 + 已生效条件 chip，配合底部 sheet） · `AppDialog`（Dialog：焦点陷阱、Esc、关闭后焦点回到触发元素、手机底部 sheet；`keepMounted` 保留表单草稿）· `confirm()` + `ConfirmDialogHost`（应用内确认，禁止 `window.confirm`）· `MarkdownDocPage`（长文档：二级标题目录、吸顶 / 折叠目录、回到顶部）· `ReplayCapabilityTabs`（Tabs）。新界面优先复用它们，不新增一次性按钮 / 下拉样式。
 
-共享 `MenuButton` 使用 Reka 碰撞定位给出的可用高度限制菜单面板，空间不足时在菜单内部纵向滚动，滚动不传递到背景页面。选项保留原有触控尺寸；键盘 Home / End 导航及指针选择均可触达全部选项。`test:browser-interaction menu-viewport` 以当前回放导出三项文案验证 盛夏 / 寒冬、手机短视口、平板、桌面及打开期间的视口高度变化。
+共享 `MenuButton` 使用 Reka 碰撞定位给出的可用高度限制菜单面板，空间不足时在菜单内部纵向滚动，滚动不传递到背景页面。选项保留原有触控尺寸；键盘 Home / End 导航及指针选择均可触达全部选项。`test:browser-interaction menu-viewport` 以当前回放导出三项文案验证手机短视口、平板、桌面及打开期间的视口高度变化（菜单几何与主题无关，主题维度不再重复；读取主题值的断言由专用冬季场景承担）。
+
+版本变更页的版本对使用 `AppSelectMenu`，浮层在可用空间内与触发按钮等宽，沿用菜单的 `surface-3` 底色和 `elevation-2` 阴影。回放的 `BattlePicker` 在弹出式布局中按 Reka 提供的可用空间限高，搜索框保持可见，场次列表在面板内滚动。`test:browser-interaction menu-viewport` 在 844 × 310 视口打开 14 场的列表，检查浮层边界并点选最后一场。
+
+桌面固定列表使用 `ShowcaseHero` 的 `compact` 和 `heightMode="content"`。分区图片与四季遮罩照常显示，标题与操作可换行。分页位于数据滚动区外，单车榜的领奖台随数据滚动。若筛选或字号使可用高度不足，当前页面改由主区域整体滚动，分页随正文可达。
 
 ## 文本选择边界（控件 chrome）
 
@@ -38,7 +42,7 @@
 
 `FilterChips`、名人堂 sheet 控件、玩家抽屉、AI 报告与射击详情的操作在触控档保持最小命中区。`AppSheet` 的内部滚动区在末端保留空隙，避免覆盖式滚动条吞掉右对齐按钮边缘的触摸；滚动条保持可见。桌面玩家抽屉的拖拽柄使用与面板一致的 CSS 布局视口定位，不用包含页面滚动条宽度的 `innerWidth` 推算横坐标。
 
-矩阵覆盖盛夏 / 寒冬（深 / 浅）、窄屏竖屏/横屏，并为通用弹层、抽屉与文档目录补充平板/桌面。外壳与射击交接使用真实应用，其他域使用生产组件、生产样式和确定性外部数据夹具；空榜单夹具只证明筛选交互。复制/导出按钮的可达检查不等于真实剪贴板或下载验收。Chromium 设备仿真不替代真实 Android GeckoView、iPhone Safari、软键盘或 3D 画面验收。
+矩阵以盛夏为主（主题只影响配色，不重复整份矩阵）；读取主题值的 docs 桌面卡片对比度与 3D 场景对比度各保留一个寒冬样本。覆盖窄屏竖屏/横屏，并为通用弹层、抽屉与文档目录补充平板/桌面。外壳与射击交接使用真实应用，其他域使用生产组件、生产样式和确定性外部数据夹具；空榜单夹具只证明筛选交互。复制/导出按钮的可达检查不等于真实剪贴板或下载验收。Chromium 设备仿真不替代真实 Android GeckoView、iPhone Safari、软键盘或 3D 画面验收。
 
 ## 界面档位（UI Profile）
 
@@ -59,6 +63,12 @@
 - 公开 Web 首页（`HomePage.vue`）首屏标题展示 WotbTools，主要操作是 Android 下载，同组提供赞助和站内反馈。名人堂实时统计用无底板的文字显示在按钮行下方左侧。当前季节的封面铺满首页正文，从标题区延伸至版本入口下方，手机沿用对应的竖版封面。设计参考见[首页预览截图](homepage-design-reference.png)。
   - 首页以「查看版本变更」收尾。它从 `/diffs/index.json` 读取最后一组可对比版本并直达对应页面。目录未就绪时仍可进入版本变更页。
   - `test:browser-home` 覆盖版本导航、手机布局、减少动效和玻璃表面偏好。Android 与本地 Web 默认进入回放，开发时可用 `/?view=home` 预览首页。
+- 页面环境背景由 `AppShell.vue` 管理。首屏及切换主题或横竖屏时先显示画布底色，当前背景图解码成功后淡入。减少动效时直接显示。旧主题的解码结果不能覆盖当前主题，图片解码失败时沿用画布底色。
+- Showcase Hero（`ShowcaseHero.vue`，design-language DC-THM-03…06、DC-THM-12）按导航分区使用固定 key visual（`src/shared/sectionHeroes.ts` 是唯一映射表）：名人堂三个榜（单场 / 百场 / 三环）、坦克百科列表 / 详情、回放工作台、科技树、地图预览、赛事、社区、账户、文档与后台页；名人堂、社区、赛事等完整档保留 stats / actions，工具页与后台用 compact 档。名人堂单场榜第 1 页在 Hero 之下另有 `HofPodium.vue` 前三名领奖台（大屏 2 · 1 · 3，小屏只显示第 1 名；车辆图缺失或资产源未配置时只隐藏图片），表格仍完整列出前三名。
+- 回放赛后数据的联赛概览（`BattleTable.vue` 的 `.league-overview`）是比分主视觉：复用 `replay` 分区图（`hero-replay.webp`）+ **均匀**遮罩（`--color-canvas` 86%，两队文字左右分布，不用 Hero 的左深右浅遮罩），队伍 Rating 用 `--type-display-hero`，胜方强调色。
+- 公开 Web 首页（`HomePage.vue`）首屏标题展示 WotbTools，主要操作是 Android 下载，同组提供赞助和站内反馈。名人堂实时统计用无底板的文字显示在按钮行下方左侧。当前季节的封面铺满首页正文，从标题区延伸至版本入口下方，手机沿用对应的竖版封面。设计参考见[首页预览截图](homepage-design-reference.png)。
+  - 首页以「查看版本变更」收尾。它根据 `/diffs/index.json` 中相邻版本的 `from.dataset` 与 `to.dataset` 找到主线末端的对比。目录未就绪或没有唯一末端时仍可进入版本变更页。
+  - `test:browser-home` 覆盖版本导航、手机布局、四季横版与竖版封面的覆盖范围、减少动效时封面静止，以及玻璃表面偏好。Android 与本地 Web 默认进入回放，开发时可用 `/?view=home` 预览首页。
 - `PlaybackRoster.vue` 的三层 grid 显式使用 `minmax(0, 1fr)` 横向轨道，连续长昵称 / 车型可以在行内收缩，不撑宽车道、不裁掉血条。既有 2D 浏览器夹具包含长中文 / 英文压力名称，并断言车道无横滚、整行与血条矩形完整落在车道内。
 - 层级与遮挡（`design-language.md` §5）的实现位置：局部层叠上下文在 `playback-workspace.css` 的 `.playback-workspace` 与 `BattleMap.vue` 的 `.pb-map`（两处 `isolation: isolate`），局部刻度 token 在 `tokens/scale.css`（`--pb-z-canvas/hud/scrim/controls/transient/modal`）。遮挡与可达由浏览器门禁强制：共享探针在 `frontend/scripts/browser-occlusion.mjs`，几何档接在 `pnpm run test:browser-layout`（含故意盖住主内容的负向场景，以及可达性探针自测：部分裁剪、部分覆盖、`pointer-events` 穿透必须判失败，可滚动触达与逃出 overflow 的 fixed 元素必须判通过），真实命中与状态组合接在 `pnpm run test:browser-interaction`（含把常驻控制条提到瞬态面之上的负向对照；空跑守卫按形态逐场景判定：宽档 / 横屏的 Display 锚在 gear 上，必须与常驻传输条重叠，竖屏的 Display 是流内静态面、不要求重叠，因此按名字单跑或分片都不会误报；宽档 / 横屏还断言 Display 压过同时打开的车辆详情面板；可达性检查覆盖面板内的按钮与复选框行，并要求至少有一个选项真的做了命中采样）。3D 的控制条与名册由 `roster-geometry-` 场景按 §5 例外段判定，实现位置是 `Replay3DPane.vue` 的 `compact-bar` 与 `playback-workspace.css`。探针的判定常量与 `design-language.md` §5 双向校验（`assertDocumentedLimits()`），任一侧漂移即失败。
 - 回放结果表格的滚动 / sticky 接线由 `showcase-workspaces.css` 提供，容器建立局部隔离层叠；表头、首列及交叉角使用 `--table-z-*`，背景保持不透明，阵营底色与非 sticky 单元格使用同一表达式。
@@ -67,14 +77,14 @@
 - Mobile 档断点统一写作 `@media (width < 768px)`（range 语法，无 1px 缝隙/重叠），JS 判断统一 `window.innerWidth < 768`；禁止引入 `max-width: 767/768px` 或 640/560/520 等新散值。
 - Mobile 档交互约定：`input/select/textarea` 字号 ≥16px（防 iOS 聚焦缩放，`app-shell.css` 全局兜底）；共享主要控件在 coarse pointer 下用 `--control-h-md` / `--hit-min`，目标 ≥44px（场景短视口横屏紧凑档 ≥40px；装甲短横屏 38px 胶囊的 36px 分段开关为 PR #932 显式例外，见 design-language §5/§9）；modal 遮罩使用 `--color-scrim`，禁止由文字颜色混合得到（showcase 下会语义反转成亮纱）。
 - `index.html` viewport 已带 `viewport-fit=cover`；topbar、底部 sheet、drawer 预留 `env(safe-area-inset-*)`（当前非 edge-to-edge 解析为 0），新增贴顶/贴底固定元素时同步加 inset。
-- 装甲查看器（`AgentArmorView.vue` 的样式 + `scene/tankViewer.js` 的常驻 UI）Mobile 档：顶栏一行（车名 + 等级/类型/国籍 + 「参数」开关），底栏包含弹种/装备图标、距离滑杆与当前弹种穿深，以及视图开关（碰撞 / 热力图）；原生弹种下拉只作数据不可用时的回退，文案为「弹种 穿深mm / 伤害dmg」，下拉不限宽、禁止截断；射击方 / 目标 / 配置收进默认收起的参数面板（`.armor-stage.is-tools-open`），炮塔 / 炮管角度条贴顶栏下方；`?clean=1` 时顶栏一并让位。瞄准不是按钮：左键在炮管上拖 = yaw+俯仰、炮塔壳上拖 = 只 yaw、车体上拖 = 相机轨道，短按（无拖动）= 装甲判定。DOM 契约不变（内核按固定 ID 查找，守卫 `src/components/AgentArmorView.dom-contract.test.js`），几何 / 触控目标 / 真实触摸接线由 `pnpm run test:browser-armor-mobile` 锁定，瞄准 / 指针交互由 `pnpm run test:browser-armor-aiming` 锁定（自带确定性夹具资产包，无真实资产也真实执行）。
+- 装甲查看器（`AgentArmorView.vue` 的样式 + `scene/tankViewer.ts` 的常驻 UI）Mobile 档：顶栏一行（车名 + 等级/类型/国籍 + 「参数」开关），底栏包含弹种/装备图标、距离滑杆与当前弹种穿深，以及视图开关（碰撞 / 热力图）；原生弹种下拉只作数据不可用时的回退，文案为「弹种 穿深mm / 伤害dmg」，下拉不限宽、禁止截断；射击方 / 目标 / 配置收进默认收起的参数面板（`.armor-stage.is-tools-open`），炮塔 / 炮管角度条贴顶栏下方；`?clean=1` 时顶栏一并让位。瞄准不是按钮：左键在炮管上拖 = yaw+俯仰、炮塔壳上拖 = 只 yaw、车体上拖 = 相机轨道，短按（无拖动）= 装甲判定。DOM 契约不变（内核按固定 ID 查找，守卫 `src/components/AgentArmorView.dom-contract.test.js`），几何 / 触控目标 / 真实触摸接线由 `pnpm run test:browser-armor-mobile` 锁定，瞄准 / 指针交互由 `pnpm run test:browser-armor-aiming` 锁定（自带确定性夹具资产包，无真实资产也真实执行）。
 - 装甲查看器 Desktop / Tablet（`>=768px`）：车名、等级/类型/国籍与设置字段合并为左上角**同一张卡**；「参数」开关位于该卡首行，装备 / 射击方 / 目标 / 配置默认收起，点击后在卡内展开（`.armor-stage.is-tools-open`），不得恢复成常驻的独立设置卡；炮塔 / 炮管角度条固定在左下角。桌面 / 平板的收起、真实点击展开/收起、设置面板必须位于信息卡内部，由 `pnpm run test:browser-armor-mobile` 的桌面 / 平板场景锁定。
-- XI 配置器用三张互斥技能卡展示选项及加成，当前累计变化在卡片下的效果表同步更新；乘员技能按车型组成自适应网格，组内常驻/触发标签与图标横排；训练统计与全满/清空集中在标题行，条件触发开关默认关闭，已训练但未模拟触发的技能使用虚线框。查看器参数面板中的 XI 升级无需二次折叠；静态查看器角度卡同时提供「正面 / 压坡卖头」按钮。所有状态共用同一 URL 配置。
+- XI 配置器用三张互斥技能卡展示选项及加成。再次激活已选卡会取消该组强化，三张卡都可处于未选状态。组标题旁显示未强化、仅预览或已生效，卡片下的效果表同步更新；乘员技能按车型组成自适应网格，组内常驻/触发标签与图标横排；训练统计与全满/清空集中在标题行，条件触发开关默认关闭，已训练但未模拟触发的技能使用虚线框。查看器参数面板中的 XI 升级无需二次折叠；静态查看器角度卡同时提供「正面 / 压坡卖头」按钮。所有状态共用同一 URL 配置。
 - 装甲页的射击模式包含独立车型对照、记录结果与逐发导航栏；参数分组与技术证据渐进展开，手机保持场景空间和 44px 触控；场景短视口横屏紧凑档按 40px 命中 token，装甲 `height <= 500px` 的 38px 胶囊与 36px 分段开关是 PR #932 的显式例外，由 `browser-armor-mobile` 单独锁定。场景监听自身容器尺寸，因此标题换行也会更新画布比例。`AgentArmorView.vue` 使用语义 token 与三档响应式规则。
 - 装甲查看器 / 射击复现的 3D 画布使用透明背景，直接继承页面 `--color-canvas`；场景不绘制地面网格，半球光底面跟随 `--color-surface-2`，四季主题下都与网页外壳一致。相机按 Armor Inspector 实测的 product 参考曲线缩放，远距车体更小：显示 profile 为 +0.028/m、封顶 3.8，再整体乘 1.1（30 m 比 15 m 小约 14%，100/500 m 小约 35%；15 m 实际 FOV ≈20.59°，车体比 18.75° 参考小约 9%）。热力图概率色带固定红→橙→黄→绿，与判定卡的红/黄/绿语义一致，不改为主题顺序色板。判定射线/层点/命中点复用同一套结果角色色：卡片与右上角图例使用 `--green/--yellow/--purple/--red` 语义别名（跳弹紫对齐热力图跳弹高亮 `vec3(1,0,1)`；HE 溅射仍用 warning/danger 派生的 `--orange`，不再与跳弹共色），3D 使用同色相的受控亮变体并 `toneMapped:false` 直出字面色（色相偏差 ≤10°，由 `shotResultPalette.test.ts` 锁定）。每个 3D 接触点表示**当前层自身**的击穿状态：跳弹层优先显示跳弹紫，概率模式用该层局部概率（`layerChance`）而不是累计概率；挡下层之后**未到达**的层用中性灰（`UNREACHED`），不再和挡下层一样红。卡片层行圆点与 3D 接触点**共用同一份 `layerRoles`**（`trajectoryCard.ts` 一次计算，renderer/几何都直接消费，不再各自维护颜色分支）；卡片的总体标题/概率行仍按总体累计概率分档。射线为屏幕空间 2px 核心 + 4px 深色描边（`viewer/overlayStroke.ts`），线宽不随 3–500m 距离变化；命中靶环已删除（2026-11-24 用户裁示），命中点改为 9px 结果色圆点，片元校验差异改由结果卡 `frag-mismatch` 徽标表达。右上角卡片内的结果色图例（击穿/可能/跳弹/未穿）在厚度视图隐藏，厚度色阶改由「装甲厚度」按钮的 tooltip 说明。厚度视图的 5 档色阶与结果色同一标定语言：<30 绿 / 30–60 黄 / 60–100 橙 / 100–200 红 / ≥200 深红，未知灰（`viewer/armorThicknessPalette.ts`；阈值不变）。厚度表面用平涂 `MeshBasicMaterial`（`toneMapped:false`）直出色阶：primary 不透明、spaced 按厚度半透明（`clamp(t/200+0.5,0.5,1)`）、external 1/8 且不写深度；每块板/模块加 45° 硬边勾线，选中单侧履带/负重轮时整侧模块作为一组高亮、其余勾线隐藏。射线与 HE 命中点按卡片**最终展示结果**取角色（HE 0% 但仍有溅射 = `SPLASH` 橙、续飞最终段 1–99% = 可能黄、HE 采样不可用 = 红），普通弹命中点则取**首层角色**并与卡片第一层行同色（双层装甲首层可穿、次层挡下时命中点为绿），不再只按确定性结果串解析。结果卡与命中点额外错开水平 24px / 垂直 40px（`resultCardPosition` 的 `anchorGap`/`anchorGapY`），避免贴住命中点遮挡附近装甲（2026-11-24 用户裁示）。结果卡（2026-11-15 起判定模式只保留逐层卡 `#traj-info`，厚度模式为五行点选卡 `#click-info`）：判定结果卡跟随**世界命中点的屏幕投影**，`trajectoryCard.ts` 每帧用当前相机把命中点投到画布容器坐标再写 `left/top`，旋转视角时随命中点移动、命中点转到相机后方时隐藏；厚度点选卡仍跟随点击坐标。两卡都用共享定位纯函数避让四角 HUD（含单发分析页右下视角切换）并在容器内钳制；脚本定位失效时保留 CSS 顶部停靠作为防御回退。装甲查看器小屏默认展开逐层明细（点卡片可收起为最终判定一行胶囊），射击复现的结果卡保持默认收起（空间受限）、点开看明细，手机档字号/间距按视口短边比例缩小；桌面/平板卡片同样展开全部明细且不拦截场景点击（design-language §9「强制横屏与场景 HUD」）。卡片在场景容器内绝对定位，页面/容器滚动时随场景一起移动；`browser-armor-aiming` 用真实滚动夹具锁定这条行为，并断言结果卡完整落在场景内且不压固定 HUD。
-- 选车菜单与坦克百科列表共用 `components/TankCatalogMenu.vue` 的同一实现：模糊搜索 + 搜索别名、tier/nation/type/category 筛选、name/tier/hp/pen 排序、手机 chips + 筛选 sheet、增量卡片网格与空/加载/错误态一致。坦克百科列表在 URL 未指定 `?sort=` 时默认按等级降序（同级按名称升序），`?sort=name|tier|hp|pen` 显式指定时按该值排序，装甲查看器选车弹窗保持名称默认。目录按自身可用宽度与触屏短横屏条件选择呈现，宽屏国家/系别与等级平铺，窄容器将系别、车种和类别收为带图列表；手机和触屏短横屏使用 chips + AppSheet，sheet 内按组展开单选项，等级为 Select。类别单选为全部、普通、金币、典藏；普通表示两个源标志均明确为假。新增 `category=regular|premium|collector` 分享参数，非法值回落全部。未知标志只在全部下显示，双真按金币优先，卡片边框遵守同一投影。筛选变化保留已选车辆，详情返回保持条件。图标与来源见 [车辆目录素材](tank-catalog-assets.md)；列表卡片与详情封面用国籍布旗作整幅背景（`TankCoverNation`，`tutor-tank` 套系，位于坦克图下层、不遮挡坦克；纯装饰，不拦截点击；科技树节点卡同用这套封面背景，2026-11-27 对齐），筛选控件与科技树国别页签统一用客户端 `flag_tank-tree_*@2x` 套系（`TankCatalogIcon` 只有一套国籍键，`variant` 属性已删除），客户端图标经资产 origin 的 `/ui/**` 取用。装甲页弹窗只保留外壳与 `tankViewer` 的 `onTankList` / `onTankSelection` / `selectTank` 接线。选车网格按卡片内容确定行高，图片、车型名、等级/类型/国家信息不能被视口高度压缩裁切；大名册在弹窗内部纵向滚动，滚到边界不带动外层页面，分批加载（首屏 48，哨兵/滚轮续页）。`pnpm run test:browser-armor-mobile` 以真实名册响应覆盖共 121 张卡片，在盛夏 / 寒冬和手机 / 平板 / 桌面三档（含 4K、筛选、筛选 sheet 与视口扩大）检查内容边界、首末车型名命中区域与无横向溢出。
+- 选车菜单与坦克百科列表共用 `components/TankCatalogMenu.vue` 的同一实现：模糊搜索 + 搜索别名、tier/nation/type/category 筛选、name/tier/hp/pen 排序、手机 chips + 筛选 sheet、增量卡片网格与空/加载/错误态一致。坦克百科列表在 URL 未指定 `?sort=` 时默认按等级降序（同级按名称升序），`?sort=name|tier|hp|pen` 显式指定时按该值排序，装甲查看器选车弹窗保持名称默认。目录按自身可用宽度与触屏短横屏条件选择呈现，宽屏国家/系别与等级平铺，窄容器将系别、车种和类别收为带图列表；手机和触屏短横屏使用 chips + AppSheet，sheet 内按组展开单选项，等级为 Select。类别单选为全部、普通、金币、典藏；普通表示两个源标志均明确为假。新增 `category=regular|premium|collector` 分享参数，非法值回落全部。未知标志只在全部下显示，双真按金币优先，卡片边框遵守同一投影。筛选变化保留已选车辆，详情返回保持条件。图标与来源见 [车辆目录素材](tank-catalog-assets.md)；列表卡片与详情封面用国籍布旗作整幅背景（`TankCoverNation`，`tutor-tank` 套系，位于坦克图下层、不遮挡坦克；纯装饰，不拦截点击；科技树节点卡同用这套封面背景，2026-11-27 对齐），筛选控件与科技树国别页签统一用客户端 `flag_tank-tree_*@2x` 套系（`TankCatalogIcon` 只有一套国籍键，`variant` 属性已删除），客户端图标经资产 origin 的 `/ui/**` 取用。装甲页弹窗只保留外壳与 `tankViewer` 的 `onTankList` / `onTankSelection` / `selectTank` 接线。选车网格按卡片内容确定行高，图片、车型名、等级/类型/国家信息不能被视口高度压缩裁切；大名册在弹窗内部纵向滚动，滚到边界不带动外层页面，分批加载（首屏 48，哨兵/滚轮续页）。`pnpm run test:browser-armor-mobile` 以真实名册响应覆盖共 121 张卡片，在手机 / 平板 / 桌面三档（含 4K、筛选、筛选 sheet 与视口扩大）检查内容边界、首末车型名命中区域与无横向溢出；picker 断言只读裁切/命中/滚动几何，主题值断言由专用冬季场景承担，不再重复整份主题矩阵。
 - 坦克百科目录用统一工具区与对齐的车型卡，详情头部压缩图像与重复模块信息；参数用稳定独立列、清楚标题、位置固定的等宽主值、中间变化量槽及最右单位列。装甲查看器左栏用单外卡分区，右上卡片使用弹种图标胶囊与装备同排、距离滑杆、当前弹种穿深、模式切换四层；穿深随距离、炮弹数据与校准弹更新，仅保留一个结果读数。距离/穿深使用固定尾列与等宽数字；静态距离为观察中心距离，回放弹道距离只读。
-- 管理后台审核模板（Step 11）：名人堂百场 / 三环审核是「队列 + 详情」——`HoFReviewQueue.vue`（状态色徽标、当前条左边框高亮，复选框保留批量删除）+ `HoFReviewPane.vue`（证据、用户申报 / 管理员确认对照、Replay 校验清单、底部固定决定栏：拒绝原因 / 拒绝 / 通过，仍保留二次确认）；`>=1200px` 并排，其下由 Pane 自身 Teleport 成一屏全屏详情，顶部上一条 / 下一条，底部拇指区决定栏。待审核时「管理员确认」列展示通过后将被记录的值（后端通过时原样写入申报值）。
+- 管理后台审核模板（Step 11）：名人堂百场 / 三环审核是「队列 + 详情」——`HoFReviewQueue.vue`（状态色徽标、当前条左边框高亮，复选框保留批量删除）+ `HoFReviewPane.vue`（证据、用户申报 / 管理员确认对照、Replay 校验清单、决定栏内选择拒绝原因、拒绝或通过，保留二次确认）；`>=1200px` 并排，其下由 Pane 自身 Teleport 成一屏全屏详情，顶部可返回队列或切换上一条 / 下一条。桌面详情在标签栏实测底边下方吸顶，证据与事实按详情可用宽度分栏。截图等比完整显示，下载按钮独占一行；连续文件名可换行阅读。常规高度滚动详情正文，决定栏在下方；高度 ≤640px 时整块详情滚动，表单和确认操作随正文进入视口。待审核时「管理员确认」列展示通过后将被记录的值（后端通过时原样写入申报值）。
 - 积分赛管理（`TournamentPointsAdminPage.vue` / `TournamentPointsConfigPage.vue`）：页头单个「赛事」选择器（`TournamentEventSelect` 的 `compact` 形态，公开榜单仍逐级筛选），比赛日条只显示现有数据可推出的状态（已最终确认 / 共享草稿 / 更正中 / 未统计），五步进度，核对卡按「有疑点 → 新军团 → 待核对 → 已核对」排序，底部固定当天操作栏（未满足条件时「最终确认」禁用并说明原因），低频操作收进 `MenuButton`「更多」；规则配置左栏为赛事结构与规则来源，右侧按轮次分页的「名次 × 天」矩阵、必填空格标出，底部固定保存栏，小屏堆叠。
 - 视觉回归至少检查对比度、overflow、sticky、hover/focus、loading/empty/error；页面级验收细节见 [`docs/DEVELOPER_GUIDE.md`](../DEVELOPER_GUIDE.md)。
 
@@ -82,12 +92,14 @@
 
 管理页与其他导航分区共用 ShowcaseHero 的全幅配图、随视口调整的高度和文字渐隐遮罩。管理页手机使用紧凑构图。分页的跳页和每页条数控件同排时上下沿对齐，空间不足时按翻页、带标签的跳页和每页条数分组换行。用户管理、AI 复盘反馈、站点反馈、战斗数据共用同一页面骨架（推荐视频配置只统一页头 kicker，表单仍是原有双栏）：
 `ShowcaseHero` compact（分区 kicker + 标题，操作在下方工具条）→ `AdminFilterBar`（搜索与筛选）→ `AdminBulkBar`（勾选后出现，现有批量能力）→ `admin-list-table`（表格）→ 分页。
-共享样式在 `components/admin-list.css`，类名统一 `admin-list-` 前缀，只用语义 token。
+共享样式在 `components/admin-list.css`，类名统一 `admin-list-` 前缀，只用语义 token。战斗数据的高级筛选和名人堂列表的复选框在触控档使用至少 44×44 的命中区。
+
+推荐配置和目录中的编辑弹窗共用 `CreatorForm`。类别可搜索并多选，搜索词只过滤可见项。UP 主的实力等级通过 `SearchableSelect` 单选，开启评价后须选择有效等级。候选选择写入草稿，点保存才提交类别 ID 和等级 ID。
 
 - 点行（或行内主列按钮，键盘入口）在右侧约 400px 详情抽屉打开（`AdminDetailDrawer`，基于 `AppSheet side="end"`），不再弹模态框；抽屉关闭后焦点回到该行的打开按钮。
-- 危险操作放抽屉底部的 `AdminDangerZone`（两段式确认，需要关键字的页面仍输入 `DELETE`）；批量删除仍是整批一次 `DELETE` 确认框。
+- 危险操作放抽屉底部的 `AdminDangerZone`。用户管理和名人堂的批量删除都要求输入 `DELETE`。填写期间点击遮罩会保留确认词和原因，点取消可退出。名人堂百场和三环另有带可见标签的原因、补充说明字段。
 - 小屏（<768px）：表格变卡片列表，筛选收进「筛选（数量）」按钮打开的底部面板，批量条固定在底部安全区上方。
-- 战斗数据的地图可按本地化名称或地图 key 搜索，模式和胜方使用单选组。应用后，芯片和分页都读取上一次成功查询的条件。移除一个芯片时，其他草稿可继续编辑。出生侧胜率分段条、占比条和每日柱图用于展示统计。
+- 战斗统计、用户分页摘要以及名人堂审核详情的数值按当前界面语言格式化；跳页输入使用可编辑的整数。战斗数据的地图可按本地化名称或地图 key 搜索，模式和胜方使用单选组。应用后，芯片和分页都读取上一次成功查询的条件。移除一个芯片时，其他草稿可继续编辑。出生侧胜率分段条、占比条和每日柱图用于展示统计。
 - 用户管理的每页条数与反馈行内状态均使用单选组。反馈状态更新成功或从服务端回读后，行内状态与已打开的详情同步。取消危险操作将焦点放回原操作按钮。
 
 ## Canonical 文档索引

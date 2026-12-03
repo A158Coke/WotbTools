@@ -37,6 +37,11 @@ export function createPerf({ now = () => performance.now(), capacity = 240, capt
       over50ms: intervals.filter(n => n > 50).length, over100ms: intervals.filter(n => n > 100).length,
       over200ms: intervals.filter(n => n > 200).length }
   }
+  function loadSnapshot() {
+    return { epoch, sessionId, droppedEvents: sessionDroppedEvents,
+      identity: { ...identity, viewport: Array.isArray(identity.viewport) ? [...identity.viewport] : identity.viewport },
+      events: events.filter(event => event.sessionId === sessionId).map(event => ({ ...event })) }
+  }
   function snapshot() {
     const rows = [...frames].sort((a,b) => (a.sequence ?? 0) - (b.sequence ?? 0))
     const statistics = statisticsFor(rows)
@@ -79,12 +84,12 @@ export function createPerf({ now = () => performance.now(), capacity = 240, capt
     },
     event(event: Record<string, unknown>, expectedEpoch = epoch) {
       if (expectedEpoch !== epoch) return
-      const entry = { ...event, sessionId }
+      const entry = { ...event, sessionId, at: now() }
       events.push(entry); if (events.length > 500) { const removed = events.shift(); droppedEvents++; if (removed?.sessionId === sessionId) sessionDroppedEvents++ }
       if (capture && capture.stoppedAt === null) { capture.events.push(entry); if (capture.events.length > 500) { capture.events.shift(); capture.droppedEvents++ } }
     },
     setIdentity(value: Record<string, unknown>) { identity = { ...identity, ...value } },
-    snapshot,
+    snapshot, loadSnapshot,
     report() {
       const s = snapshot()
       const lines = [s.sampleCount ? `frames=${s.sessionFrames} (window ${s.sampleCount}, ${s.windowMs.toFixed(1)}ms)` : 'no frames',

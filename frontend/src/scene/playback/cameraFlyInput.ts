@@ -12,13 +12,14 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   const zoomSmoother = createZoomSmoother();
   const flyZoomSmoother = createFlyZoomSmoother();
   const flyMode = () => hooks.cam() === 'free';
+  const capturedPointers = new Set<number>()
   const flyPointers = new Map<number, { x: number; y: number }>();
   let flyPan: { armed: boolean; startX: number; startY: number; x0?: number; y0?: number; z0?: number; height?: number; offset0?: { x: number; z: number } } | null = null;
   let flyTwoFinger: Record<string, unknown> | null = null;
   let mobileTouch = false;
   const FLY_LOOK_RAD_PER_PX = 0.0032;
   const flyDbg = (tag: string, extra?: string) => {
-    const line = `[fly] ${tag} ${extra !== undefined ? extra : ''} cam=${hooks.cam()} enabled=${deps.getControls() ? deps.getControls().enabled : '?'} yaw=${flyLook.yaw.toFixed(2)} pitch=${flyLook.pitch.toFixed(2)} dist=${flyLook.dist.toFixed(0)}`;
+    const line = `[fly] ${tag} ${extra !== undefined ? extra : ''} cam=${hooks.cam()} enabled=${deps.getControls()?.enabled ?? '?'} yaw=${flyLook.yaw.toFixed(2)} pitch=${flyLook.pitch.toFixed(2)} dist=${flyLook.dist.toFixed(0)}`;
     if (deps.debug) console.info(line); else console.debug(line);
   };
   let flyMoveLastLog = 0;
@@ -26,6 +27,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   function flyLookSyncFromCamera(tag: string | null = null, preserveVertical = false) {
     const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return;
     const dx = controls.target.x - camera.position.x;
     const dy = controls.target.y - camera.position.y;
     const dz = controls.target.z - camera.position.z;
@@ -41,6 +43,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   function flyLookSyncIfStale(tag: string) {
     const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return;
     if (flyLook.active) return;
     const cp = Math.cos(flyLook.pitch);
     const ex = camera.position.x - Math.sin(flyLook.yaw) * cp * flyLook.dist;
@@ -75,6 +78,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   function flyLookApply() {
     const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return;
     const cp = Math.cos(flyLook.pitch);
     const dir = { x: -Math.sin(flyLook.yaw) * cp, y: Math.sin(flyLook.pitch), z: -Math.cos(flyLook.yaw) * cp };
     controls.target.set(
@@ -107,6 +111,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   function flyPanStep(clientX: number, clientY: number) {
     const camera = deps.getCamera();
     const controls = deps.getControls();
+    if (!controls) return;
     const dir = flyPanRay(clientX, clientY);
     if (!dir) return;
     const o = groundPanOffset(dir, flyPan!.height!);
@@ -215,7 +220,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
         flyLook.lastX = e.clientX; flyLook.lastY = e.clientY;
         emptyDownAt = { x: e.clientX, y: e.clientY };
       }
-      try { container.setPointerCapture(e.pointerId); } catch (_) {}
+      try { container.setPointerCapture(e.pointerId); capturedPointers.add(e.pointerId); } catch (_) {}
       const ae = document.activeElement as HTMLElement | null;
       if (ae && ae !== document.body && typeof ae.blur === 'function') ae.blur();
       e.preventDefault();
@@ -265,6 +270,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   }
   function onFlyCaptureUp(e: PointerEvent) {
     if (!flyMode()) return;
+    capturedPointers.delete(e.pointerId)
     try { container.releasePointerCapture(e.pointerId); } catch (_) {}
     let wasActive = flyLook.active;
     let settle = wasActive;
@@ -330,6 +336,7 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
     flyDbg('wheel', `orbit pushed=${orbitWheelFactor(deltaY, controls.zoomSpeed).toFixed(3)}`);
   }
   function onFlyCaptureCancel(e: PointerEvent) {
+    capturedPointers.delete(e.pointerId)
     if (flyLook.active || flyPointers.size > 0) settleCameraAfterGesture();
     flyLook.active = false;
     emptyDownAt = null;
@@ -373,6 +380,13 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
     if (moved <= SCENE_CLICK_SLOP_PX) deps.onVehicleSelect?.(down.eid ?? null, e);
   }
 
+  function releaseInput() {
+    for (const id of capturedPointers) {
+      if (container.hasPointerCapture?.(id)) container.releasePointerCapture(id)
+    }
+    capturedPointers.clear()
+    flyLookApplyMode('follow')
+  }
   function discardTouchGesture() { flyTwoFinger = null }
   function setMobileTouch(on: boolean) {
     const next = !!on
@@ -381,5 +395,5 @@ export function createCameraFlyInput(deps: CameraRuntimeDeps, hooks: {
   }
   return { flyLook, flyMode, flyDbg, flyLookSyncFromCamera, flyLookSyncIfStale, flyLookApplyMode, flyLookApply,
     zoomTick, onFlyCaptureDown, onFlyCaptureMove, onFlyCaptureUp, onFlyCaptureCancel, onFlyCaptureWheel,
-    onOrbitZoomWheel, onScenePointerDown, onScenePointerUp, discardTouchGesture, setMobileTouch, applyMobileTouchControls }
+    onOrbitZoomWheel, onScenePointerDown, onScenePointerUp, releaseInput, discardTouchGesture, setMobileTouch, applyMobileTouchControls }
 }

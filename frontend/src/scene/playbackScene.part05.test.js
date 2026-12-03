@@ -152,6 +152,7 @@ function track(d) {
 
 
 beforeEach(() => {
+  vi.spyOn(assetProvider, 'url').mockImplementation(path => 'https://assets.test' + path)
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('unit tests run without network'))))
   vi.spyOn(assetProvider, 'fetch').mockImplementation((...args) => fetch(...args))
   source.loadPlaybackData.mockReset()
@@ -602,22 +603,34 @@ describe('destroyed vehicle visuals in the real scene lifecycle', () => {
     expect(store.roster.team1[0].dead).toBe(false)
   })
 
-  it('GLB completion after session replacement cannot attach or allocate instance material clones', async () => {
+  it.each(['fetch', 'parse'])('replacing a session during GLB %s never attaches a late template', async phase => {
     window.history.replaceState(null, '', '/?debug&q=mid')
     const parked = track(deferred())
-    vi.spyOn(assetProvider, 'bytes').mockReturnValue(parked.promise)
+    const bytes = new Uint8Array([1])
+    const fetchModel = vi.spyOn(assetProvider, 'bytes').mockReturnValue(
+      phase === 'fetch' ? parked.promise : Promise.resolve(bytes))
     vi.spyOn(assetProvider, 'json').mockResolvedValue(null)
     const material = new THREE.MeshStandardMaterial(), geometry = new THREE.BoxGeometry()
     const template = new THREE.Group()
     template.add(new THREE.Mesh(geometry, material))
     const clone = vi.spyOn(material, 'clone'), dispose = vi.spyOn(material, 'dispose')
-    vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementation((_bytes, _path, done) => done({ scene: template }))
+    const parse = vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementation((_bytes, _path, done) => {
+      parked.promise.then(() => done({ scene: template }))
+    })
     const { api, vehicles } = await load([vehicle()])
     api.setGlb(true)
+    await vi.waitFor(() => expect(phase === 'fetch' ? fetchModel : parse).toHaveBeenCalled())
+    const signal = fetchModel.mock.calls[0][1].signal
     const nextSession = { loadScene: vi.fn().mockResolvedValue(dataFor([])), getState: () => ({ canonical: null }) }
     await api.loadData({ kind: 'local', file: new File(['next'], 'next.wotbreplay'), session: nextSession })
-    parked.resolve(new Uint8Array([1]))
-    await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1))
+    expect(signal.aborted).toBe(true)
+    parked.resolve(bytes)
+    if (phase === 'parse') await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1))
+    else {
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(parse).not.toHaveBeenCalled()
+      expect(dispose).not.toHaveBeenCalled()
+    }
     expect(clone).not.toHaveBeenCalled()
     expect(vehicles[0].glb).toBeUndefined()
     expect(window.__pbV).toHaveLength(0)

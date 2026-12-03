@@ -21,7 +21,7 @@ const display = (value: number | string | null) => value == null ? '—' : typeo
         <div class="tournament-stat"><dt>{{ $t('tournament.publishedMatchDays') }}</dt><dd data-testid="tournament-published-days">{{ number.format(publishedDays) }} <span>/ {{ number.format(standings.event.roundCount * standings.event.daysPerRound) }}</span></dd></div>
       </dl>
     </header>
-    <div class="tournament-table-wrap" tabindex="0" :aria-label="$t('tournament.title')">
+    <div class="tournament-table-wrap" :data-scroll-id="publicView ? 'tournament:standings' : undefined" tabindex="0" :aria-label="$t('tournament.title')">
       <table class="tournament-table" data-testid="tournament-table" :aria-label="publicView ? table.identity : undefined">
         <caption v-if="!publicView" class="tournament-muted">{{ table.identity }}</caption>
         <template v-if="groupedView"><colgroup span="3" /><colgroup v-for="round in standings.event.roundCount" :key="round" :span="standings.event.daysPerRound + 1" /></template>
@@ -41,7 +41,7 @@ const display = (value: number | string | null) => value == null ? '—' : typeo
           <th v-for="column in table.columns" :key="column.key" scope="col" :class="column.kind">{{ column.label }}</th>
         </tr></thead>
         <tbody>
-          <tr v-for="row in table.rows" :key="row.clanTag">
+          <tr v-for="row in table.rows" :key="row.clanTag" :data-scroll-anchor="row.clanTag">
             <template v-for="(column, index) in table.columns" :key="column.key">
               <th v-if="column.kind === 'clan'" scope="row" class="clan">{{ display(row.cells[index]) }}</th>
               <td v-else :class="column.kind">{{ display(row.cells[index]) }}</td>

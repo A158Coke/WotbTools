@@ -2,12 +2,17 @@
 # Extracted from .github/workflows/android-release.yml (stage step 4: Preflight classify production state (safe + idempotent)).
 # Behavior is preserved; edit this script, not the workflow YAML.
 set -euo pipefail
+source scripts/android-release/delta-observe.sh
+delta_diag identity --source "$STEP_VERSION_COMMIT" --tag "$STEP_VERSION_TAGNAME" --target-code "$STEP_VERSION_VERSIONCODE"
+delta_diag_step preflight mandatory_gate_failed
 VERSION_CODE="$STEP_VERSION_VERSIONCODE"
 VERSION_NAME="$STEP_VERSION_VERSIONNAME"
 APK_NAME="$STEP_VERSION_APKNAME"
 PROD_JSON="$RUNNER_TEMP/prod-version.json"
 URL="https://wotbtools.com/download/android/version.json"
 CODE="$(curl -s -o "$PROD_JSON" -w '%{http_code}' "$URL")"
+echo "productionSnapshotStatus=$CODE" >> "$GITHUB_OUTPUT"
+if [[ $CODE == 200 ]]; then delta_diag snapshot "$PROD_JSON"; fi
 . scripts/android-release/check-release-guards.sh
 case "$CODE" in
   404)
@@ -57,6 +62,12 @@ echo "Production state: $PROD_STATE"
 case "$PROD_STATE" in
   prod_absent|prod_older)
     echo "No conflicting production version; proceeding to release."
+    NOTE_PATH="docs/android/releases/$VERSION_NAME.md"
+    if ! git show "HEAD:$NOTE_PATH" | python3 scripts/android-release/release_notes.py - >/dev/null; then
+      echo "::error::Stage preflight blocked: every version bump must ship a non-empty「## 更新内容」section in $NOTE_PATH at HEAD" >&2
+      exit 1
+    fi
+    delta_diag record preflight success
     echo "releaseAction=publish" >> "$GITHUB_OUTPUT"
     ;;
   prod_equal_ok)
@@ -93,7 +104,11 @@ case "$PROD_STATE" in
       exit 1
     fi
     echo "Existing release tag verified (points to expected commit)."
+    NOTE_PATH="docs/android/releases/$VERSION_NAME.md"
+    guard_release_notes "$COMMIT_SHA" "$NOTE_PATH" "$PROD_JSON"
+    echo "Existing release releaseNotes match the tagged「## 更新内容」section."
     echo "Existing release fully verified; safe success (no-op)."
+    delta_diag record preflight success --reason already_published
     echo "releaseAction=already-published" >> "$GITHUB_OUTPUT"
     ;;
   prod_equal_conflict)

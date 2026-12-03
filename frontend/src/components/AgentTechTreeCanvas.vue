@@ -182,11 +182,12 @@ function hideBrokenImage(event: Event) {
 </script>
 
 <template>
-  <p v-if="state === 'loading'" class="tt-status" role="status">{{ t('research.loading') }}</p>
+  <p v-if="state === 'loading'" data-scroll-id="techtree:canvas" class="tt-status" role="status">{{ t('research.loading') }}</p>
   <EmptyState
     v-else-if="state === 'error'"
     role="alert"
     data-testid="techtree-error"
+    data-scroll-id="techtree:canvas"
     :icon="TriangleAlert"
     :title="t('research.load_error_title')"
     :description="error || t('agentTanks.error_desc')"
@@ -200,6 +201,7 @@ function hideBrokenImage(event: Event) {
   <div
     v-else-if="tierRows"
     class="tt-tiers ui-section"
+    data-scroll-id="techtree:canvas"
     :class="{ 'is-panning': panning }"
     data-testid="techtree-tiers"
     v-on="panEvents"
@@ -212,7 +214,7 @@ function hideBrokenImage(event: Event) {
       <div class="tt-tier-cards">
         <button
           v-for="node in row.nodes"
-          :key="node.stem"
+          :key="node.stem" :data-scroll-anchor="node.stem"
           type="button"
           class="tt-cell tt-tier-cell"
           :class="{
@@ -240,6 +242,7 @@ function hideBrokenImage(event: Event) {
   <div
     v-else-if="grid"
     class="tt-scroll ui-section"
+    data-scroll-id="techtree:canvas"
     :class="{ 'is-panning': panning }"
     data-testid="techtree-grid"
     v-on="panEvents"
@@ -266,7 +269,7 @@ function hideBrokenImage(event: Event) {
         </svg>
         <button
           v-for="[key, node] in grid.cells"
-          :key="key"
+          :key="key" :data-scroll-anchor="node.stem"
           type="button"
           class="tt-cell"
           :class="{
@@ -294,7 +297,7 @@ function hideBrokenImage(event: Event) {
         </button>
         <span
           v-for="node in grid.pending"
-          :key="`pending-${node.stem}`"
+          :key="`pending-${node.stem}`" :data-scroll-anchor="node.stem"
           class="tt-cell is-pending"
           :style="{ gridColumn: String(grid.colIndex.get(node.x)! + 1), gridRow: String(grid.rowIndex.get(node.y)! + 1) }"
           :title="t('research.pending_title', { stem: node.stem })"
@@ -328,6 +331,8 @@ function hideBrokenImage(event: Event) {
   cursor: grab;
   user-select: none;
 }
+.techtree.page-fill > [data-scroll-id] { flex: 1 1 0; block-size: auto; min-block-size: 0; }
+.techtree[data-scroll-mode='main'] > [data-scroll-id] { block-size: auto; }
 .is-panning, .is-panning .tt-cell { cursor: grabbing; }
 
 .tt-scroll, .tt-tiers, .tt-tier-cards {

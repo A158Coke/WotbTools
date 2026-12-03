@@ -60,7 +60,7 @@ describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
     expect(viewer).toContain("const clickInfo = document.getElementById('click-info');")
     expect(viewer).toMatch(/if \(clickInfo\) clickInfo\.style\.display = 'none';/)
     expect(viewer).toMatch(/tc\.markTrajInfoDirty\(\);/)
-    expect(viewer).toMatch(/repositionResultCard: \(\) => \{ tc\.markTrajInfoDirty\(\); tc\.updateTrajInfoPos\(\); \}/)
+    expect(viewer).toMatch(/repositionResultCard\(\) \{\s*tc\.markTrajInfoDirty\(\)\s*tc\.updateTrajInfoPos\(\)\s*\}/)
     expect(viewer).toMatch(/new ResizeObserver\(\(\) => tc\.markTrajInfoDirty\(\)\)/)
     expect(viewer).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#armor-display-panel']\)/)
     expect(template).toMatch(/const resultExpanded = ref\(!isShotPage\.value\)/)
@@ -121,8 +121,8 @@ describe('armor adjacent-shot teardown ownership', () => {
     expect(kernel).toMatch(/const shotGen = deps\.loadGen\.get\(\);\s*const currentShot = \(\) => !deps\.isDestroyed\(\) && shotGen === deps\.loadGen\.get\(\);/)
     expect(kernel).toMatch(/fetchReplayShots\(\)\.then\(d => \{\s*if \(!currentShot\(\)\) return;/)
     expect(kernel).toMatch(/const sd = arr\[0\], (?:gltf|sModel) = arr\[1\];\s*if \(!currentShot\(\)\) \{ ml\.disposeDetachedModel\((?:gltf\?\.scene|sModel)\); return null;/)
-    expect(kernel).toContain('if (!destroyed) callback();')
-    expect(kernel).toContain('pendingTimers.forEach(globalThis.clearTimeout)')
+    expect(kernel).toContain('if (!status.destroyed) callback();')
+    expect(kernel).toContain('pendingTimers.forEach(window.clearTimeout)')
     expect(kernel).toMatch(/function showShotError\(msg(?:: string)?\)(?:: void)? \{\s*if \(isDestroyed\(\)\) return;/)
   })
 })
@@ -151,7 +151,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(kernel).toMatch(/controls\.target\.set\(aimCenter\.x, aimCenter\.y, aimCenter\.z\);/)
     expect(kernel).toMatch(/camera\.position\.set\(aimCenter\.x, aimCenter\.y, aimCenter\.z - ARMOR_REF_DIST\);/)
     expect(kernel).toMatch(/controls\.target\.set\(0, P\.ty, 0\);/)
-    expect(kernel).toMatch(/const camView = QP\.get\('camview'\) \|\| \(CAMERA_VIEW_PRESETS\.has\(view\) \? view : null\);/)
+    expect(kernel).toMatch(/const camView = QP\.get\('camview'\) \|\| \(view && CAMERA_VIEW_PRESETS\.has\(view\) \? view : null\);/)
   })
   it('场景风格跟随网页 UI：透明画布、无地面网格、半球光主题表面色', () => {
     const view = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
@@ -169,7 +169,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(kernel).toMatch(/window\.__worldPenMode = false;[\s\S]{0,160}deps\.setWorldOverviewMode\(false\);/)
   })
   it('mirrorShotData 导出且镜像 via：折线长度在镜像前后不变（点击/热力图共用长度源）', async () => {
-    const { mirrorShotData } = await import('../scene/tankViewer.js')
+    const { mirrorShotData } = await import('../scene/tankViewer.ts')
     const { shotBallisticLength } = await import('../scene/agentData.js')
     const shot = {
       ball_a: [12, 1.5, 4], ball_b: [-90, 0.4, 30],
@@ -183,7 +183,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(shotBallisticLength(shot)).toBeCloseTo(before, 9)
   })
   it('dollyZoomFov 纯函数与视锥锚点回归', async () => {
-    const { dollyZoomFov } = await import('../scene/tankViewer.js')
+    const { dollyZoomFov } = await import('../scene/tankViewer.ts')
     expect(dollyZoomFov(30, true)).toBeCloseTo(50, 6)
     expect(dollyZoomFov(249.3, false)).toBeCloseTo(50, 6)
     expect(dollyZoomFov(15, true)).toBeGreaterThan(50)
@@ -230,7 +230,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(kernel).toMatch(/UNMASKED_RENDERER_WEBGL/)
     expect(kernel).toMatch(/contextLost = true/)
     expect(kernel).toMatch(/if \(destroyed \|\| contextLost \|\| !dl\.isInitDone\(\)/)
-    expect(kernel).toMatch(/if \(contextLost && !\(state && state\.contextLost\)\) return;/)
+    expect(kernel).toMatch(/if \(status\.contextLost && !\(state && state\.contextLost\)\) return;/)
     expect(kernel).toMatch(/loadGen\+\+;\s*targetLoadGen\+\+;\s*dl\.bumpShooterLoadGen\(\);/)
     expect(kernel).toMatch(/function animate\(\) \{\s*if \(destroyed \|\| contextLost\) return;/)
     expect(kernel).toMatch(/reportLoad\(\{ state: 'error', message: contextLostMessage\(\), contextLost: true \}\)/)
@@ -297,7 +297,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     const heatmapPass = read('../scene/viewer/heatmapPasses.ts')
     expect(heatmapPass).toMatch(/rcUniforms\.rcClipEnabled\.value = true;/)
     expect(heatmapPass.replace('rcUniforms.rcClipEnabled.value = true;', '')).not.toMatch(/rcUniforms\.rcClipEnabled\.value = true;/)
-    expect(kernel).toMatch(/return \{[\s\S]*?destroy(?:: destroy)?, retry(?:: retry)?, canPick: \(\) => dl\.canPick\(\), isContextLost(?:: isContextLost)?,/)
+    expect(kernel).toMatch(/return \{[\s\S]*?destroy: destroy,\s*retry: retry,\s*canPick: \(\) => dl\.canPick\(\),\s*isContextLost: isContextLost,/)
     for (const api of [
       /setConfig: (?:\(idx(?:: number)?\) => dl\.applyConfig\(idx\)|\(\.\.\.a\) => dl\.applyConfig\(\.\.\.a\))/,
       /setConfigUiVisible: (?:\(visible(?:: boolean)?\) => dl\.setConfigUiVisible\(visible\)|\(\.\.\.a\) => dl\.setConfigUiVisible\(\.\.\.a\))/,

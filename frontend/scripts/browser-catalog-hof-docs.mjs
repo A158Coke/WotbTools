@@ -2,13 +2,16 @@ import assert from 'node:assert/strict'
 import { Page } from './browser-page.mjs'
 import { measureReachability, measureTouchTargets } from './browser-occlusion.mjs'
 
-export const CATALOG_HOF_DOC_SCENARIOS = ['summer', 'winter'].flatMap(profile => [
+// 主题维度只在断言读取主题值的地方保留：docs 桌面（>=1200）分支的冬季卡片对比度/不透明度/
+// 字重断言。其余 catalog/hof/docs 紧凑形态与 tankopedia 的几何/可达性断言与配色无关，
+// 只保留 summer（locale/视口维度不变）。
+export const CATALOG_HOF_DOC_SCENARIOS = ['summer'].flatMap(profile => [
   { width: 390, height: 844 }, { width: 740, height: 360 },
 ].flatMap(size => ['catalog', 'hof', 'docs', 'dialog'].map(mode => ({
   ...size, profile, mode, touch: true, name: `overlay-${mode}-${profile}-${size.width}x${size.height}`,
 })))).concat(['summer', 'winter'].map(profile => ({
   width: 1440, height: 900, touch: false, profile, mode: 'docs', name: `overlay-docs-${profile}-1440x900`,
-}))).concat(['summer', 'winter'].flatMap(profile => [
+}))).concat(['summer'].flatMap(profile => [
   { width: 360, height: 800, touch: true }, { width: 390, height: 844, touch: true },
   { width: 1024, height: 768, touch: true }, { width: 1440, height: 900, touch: false },
 ].flatMap(size => ['params', 'tank-config'].map(mode => ({
@@ -188,10 +191,71 @@ export async function runCatalogHofDocScenario(env, scenario) {
         const box = await page.evaluate('(() => {const el=document.querySelector("[data-testid=doc-toc]"), r=el.getBoundingClientRect();return {position:getComputedStyle(el).position,top:r.top,bottom:r.bottom,height:innerHeight}})()')
         assert.equal(box.position, 'sticky')
         assert.ok(box.top >= 0 && box.bottom <= box.height + 1, '桌面吸顶目录保持在可用视口内')
+        if (scenario.profile === 'winter') {
+          const tocSurface = await page.evaluate(`(() => {
+            const nav = document.querySelector('[data-testid=doc-toc]')
+            const link = nav.querySelector('a')
+            const list = nav.querySelector('.doc-toc-list')
+            const ns = getComputedStyle(nav), ls = getComputedStyle(link), gs = getComputedStyle(list)
+            const rgba = value => value.split(/[^0-9.]+/).filter(Boolean).map(Number)
+            const lum = color => {
+              const [r, g, b] = color.map(value => {
+                const channel = value / 255
+                return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+              })
+              return 0.2126 * r + 0.7152 * g + 0.0722 * b
+            }
+            const contrast = (a, b) => {
+              const first = lum(a), second = lum(b)
+              return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
+            }
+            const card = rgba(ns.backgroundColor)
+            const alpha = card.length === 4 ? card[3] : 1
+            const foreground = rgba(ls.color).slice(0, 3)
+            const over = under => card.slice(0, 3).map((value, index) => value * alpha + under[index] * (1 - alpha))
+            return {
+              cardClass: nav.classList.contains('ui-card'),
+              alpha,
+              minRatio: Math.min(contrast(foreground, over([0, 0, 0])), contrast(foreground, over([255, 255, 255]))),
+              color: ls.color,
+              weight: Number(ls.fontWeight),
+              gap: gs.rowGap,
+              paddingTop: ls.paddingTop,
+            }
+          })()`)
+          assert.equal(tocSurface.cardClass, true, '桌面目录必须使用共享卡片表面')
+          assert.ok(tocSurface.alpha >= 0.9, `目录卡片表面必须足够不透明: ${JSON.stringify(tocSurface)}`)
+          assert.ok(tocSurface.minRatio >= 4.5, `目录文字对卡片表面至少 4.5:1: ${JSON.stringify(tocSurface)}`)
+          assert.ok(tocSurface.weight >= 500, `目录文字必须加粗到 500 以上: ${JSON.stringify(tocSurface)}`)
+          assert.equal(tocSurface.gap, '0px', '目录项之间不得保留列表间隙')
+          assert.equal(tocSurface.paddingTop, '4px', '目录项纵向内边距必须收紧')
+        }
       }
       await page.waitForValue('!!document.querySelector("[data-testid=doc-back-to-top]")', Boolean)
       await tap('[data-testid=doc-back-to-top]')
       await page.waitForValue('window.scrollY < 2', Boolean)
+    }
+    if (scenario.mode === 'docs' && scenario.width >= 1200 && scenario.profile === 'summer') {
+      // 独立组件夹具使用 window；真实路由必须在 main 内定位、回顶并且能完整打印。
+      await page.goto(`${env.origin}/?view=history#section-4`)
+      await page.waitForValue(`(() => {
+        const main = document.querySelector('#main'), heading = document.getElementById('section-4')
+        if (!main || !heading || main.scrollTop === 0 || window.scrollY !== 0) return false
+        const { top, bottom } = heading.getBoundingClientRect()
+        return top >= main.getBoundingClientRect().top - 1 && bottom <= main.getBoundingClientRect().bottom
+      })()`, Boolean, { label: 'history deep link inside main' })
+      const position = await page.evaluate('history.state.position')
+      const lastLink = '[data-testid=doc-toc] li:last-child a'
+      await tap(lastLink)
+      await page.waitForValue('history.state.position', value => value === position + 1)
+      await page.waitForValue(`document.querySelector('${lastLink}').getAttribute('aria-current') === 'location'`, Boolean)
+      await tap('[data-testid=doc-back-to-top]')
+      await page.waitForValue('document.querySelector("#main").scrollTop <= 1 && window.scrollY === 0', Boolean)
+      await cdp('Emulation.setEmulatedMedia', { media: 'print' })
+      const pages = await cdp('Page.printToPDF', {})
+      assert.ok((Buffer.from(pages.data, 'base64').toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length > 1,
+        '长文档应能输出多页')
+      await cdp('Emulation.setEmulatedMedia', { media: 'screen' })
     }
     assert.ok(await page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), '页面不得产生横向溢出')
     if (scenario.touch !== false) {

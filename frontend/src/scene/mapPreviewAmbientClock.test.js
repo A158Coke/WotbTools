@@ -17,7 +17,8 @@ describe('地图预览环境动画时钟', () => {
   })
 
   it('地图预览全部时间驱动材质按挂钟推进，且内核不再做空闲跳帧', () => {
-    expect(src).toMatch(/previewClock = \(previewClock \|\| 0\) \+ dt;/)
+    expect(src).toMatch(/previewClock \+= dt;/)
+    expect(src).toMatch(/if \(previewEpoch !== epoch\) \{\s*previewEpoch = epoch;\s*previewClock = 0;/)
     expect(src).toMatch(/for \(const mm of animLayerMats\) mm\.uniforms\.uTime\.value = previewClock;/)
     expect(src).not.toMatch(/if \(!busy\)/)
   })

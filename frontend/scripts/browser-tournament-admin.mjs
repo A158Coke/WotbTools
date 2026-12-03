@@ -201,6 +201,44 @@ async function auditConfig(page, touch, name) {
   await page.tapSelector('[role=dialog] footer button:first-child', touch)
   assert.equal(writes.length, start + 2)
 }
+async function auditDuplicateGroup(page, origin, touch) {
+  reset({ duplicateGroup: true })
+  await page.goto(origin + '/?view=tournament-points-admin&ws-roles=tournament-admin')
+  await page.waitForValue('!!document.querySelector("[data-testid=event-compact] input:not(:disabled)")', Boolean)
+  await search(page, eventInput, '2026', 13, touch)
+  await page.waitForValue('!!document.querySelector("[data-testid=tournament-image-input]:not(:disabled)")', Boolean)
+  await page.probe(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 32
+    const blob = await new Promise(resolve => canvas.toBlob(resolve))
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([blob], 'duplicate.png', { type: 'image/png' }))
+    const input = document.querySelector('[data-testid=tournament-image-input]')
+    input.files = transfer.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await page.waitForValue('document.querySelector(".uploadwrap .chipx")?.getAttribute("aria-label")', name => name === 'Remove image duplicate.png')
+  await page.tapSelector('[aria-labelledby=tournament-setup-heading] > .tournament-actions button', touch)
+  const group = '[data-testid=duplicate-action][role=radiogroup]'
+  const selected = value => page.waitForValue(`document.querySelector('${group} [data-value="${value}"]')?.getAttribute('aria-checked')`, state => state === 'true')
+  await selected('ERROR')
+  assert.ok(await page.probe(() => [...document.querySelectorAll('.tournament-group-card button')].some(button => button.textContent.trim() === 'Remove image')))
+  const writeCount = writes.length, previewCount = previews.length
+  await page.tapSelector(group + ' [data-value=REPLACE]', touch)
+  await selected('REPLACE')
+  await key(page, 'ArrowLeft', 37)
+  await selected('ERROR')
+  await page.tapSelector(group + ' [data-value=SKIP]', touch)
+  if (touch) {
+    await page.waitForValue('!!document.querySelector("[data-testid=tournament-review-area]") && !document.querySelector(".tournament-group-card")', Boolean)
+  } else {
+    await selected('SKIP')
+    assert.equal(await page.evaluate('document.querySelector(".tournament-group-card")?.dataset.reviewState'), 'reviewed')
+  }
+  assert.equal(writes.length, writeCount)
+  assert.equal(previews.length, previewCount)
+}
+
 const { server, origin } = await startFixtureServer({ middleware })
 let chrome
 try {
@@ -252,6 +290,10 @@ try {
         else await auditConfig(page, touch, name)
         assert.equal(await page.evaluate('document.documentElement.scrollWidth > innerWidth + 1'), false, name + ' overflow')
         console.log('[browser-tournament-admin]', name, 'OK')
+      }
+      if (!insets && locale === 'en' && [390, 1280].includes(width)) {
+        await auditDuplicateGroup(page, origin, touch)
+        console.log('[browser-tournament-admin] duplicate group', width, profile, 'OK')
       }
     } catch (error) {
       console.error(await page.evaluate('({ active:document.activeElement?.outerHTML?.slice(0,220), status:document.querySelector("[role=status]")?.textContent, dialog:document.querySelector("[role=dialog]")?.textContent?.slice(0,220) })'))

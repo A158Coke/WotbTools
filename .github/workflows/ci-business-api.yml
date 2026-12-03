@@ -19,7 +19,9 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # 正常构建 2–4 min（实测 2.2/2.2/2.8/3.9）；90 min 上限会让一次挂死的
+    # docker build 白烧整个 run 的时间并掩盖真实失败（2026-11-30 实测 90.2 min）。
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18-alpine
@@ -41,6 +43,8 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Build Business API image without publishing
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        # 单独给构建设 15 min：挂死时尽早失败，不拖到 job 超时
+        timeout-minutes: 15
         with:
           context: .
           file: docker/Dockerfile.business-api

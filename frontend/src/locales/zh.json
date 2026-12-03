@@ -130,6 +130,8 @@
     "check": "检查更新",
     "download": "下载更新",
     "replaceDownload": "下载受支持版本",
+    "restartDownload": "重新下载更新",
+    "restartHint": "系统长时间无法恢复此下载。重新下载会清除已下载的部分并从头开始。",
     "install": "立即安装",
     "allowInstall": "允许安装并继续",
     "later": "稍后",
@@ -274,7 +276,8 @@
     "job_failed": "任务执行失败。",
     "diagnostic_id": "诊断 ID：{id}",
     "copy_diagnostic_id": "复制 ID",
-    "diagnostic_id_copied": "已复制"
+    "diagnostic_id_copied": "已复制",
+    "HUNDRED_DELETE_REASON_TEXT_TOO_LONG": "删除补充说明不能超过 500 个字符"
   },
   "upload": {
     "already_listed": "这些回放已在列表中。",
@@ -477,7 +480,22 @@
     "heroTotal": "收录记录"
   },
   "hofAdmin": {
+    "pendingCount": {
+      "navKnown": "{name}，百场与三环共 {total} 项待审",
+      "navUnknown": "{name}，百场与三环待审数量未知",
+      "loading": "正在查询百场与三环的待审数量。",
+      "updating": "正在更新百场与三环的待审数量。",
+      "totals": "待审共 {total} 项，百场 {hundred} 项、三环 {mark3} 项。上次查询于 {time}。",
+      "empty": "暂无待审，百场 {hundred} 项、三环 {mark3} 项。上次查询于 {time}。",
+      "refresh": "刷新待审数",
+      "offline": "当前离线，待审数量暂不可用。",
+      "unauthorized": "请重新认证后刷新待审数。",
+      "forbidden": "当前没有读取待审数量的权限。",
+      "timeout": "查询超时，待审数量暂不可用。",
+      "unavailable": "待审数量暂不可用，请刷新重试。"
+    },
     "reviewQueue": "审核队列",
+    "proofLoadError": "证据图 {number} 加载失败",
     "reviewDetail": "审核详情",
     "reviewBack": "返回队列",
     "reviewPrev": "上一条",
@@ -555,7 +573,7 @@
     "bulkDelete": "批量删除",
     "bulkDeleteTitle": "确认批量删除选中的成绩？",
     "bulkDeleteHint": "将永久删除选中的 {count} 条名人堂记录。删除后成绩立即从名人堂消失，同一回放未来仍可重新上传。",
-    "bulkDeleteHintModeration": "将删除选中的 {count} 条当前纪录。仅 CURRENT 可删除，非当前纪录会逐条失败并保留；删除后不恢复历史纪录。",
+    "bulkDeleteHintModeration": "将永久删除选中的 {count} 条记录。不可删除的记录会逐条失败并保留；删除后不恢复历史记录。",
     "bulkDeleteConfirmInput": "输入 DELETE 确认:",
     "bulkDeleting": "删除中…",
     "bulkSummary": "共 {requested} 条：成功 {deleted} 条，失败 {failed} 条。",
@@ -754,7 +772,7 @@
     },
     "delete": "删除",
     "deleting": "删除中…",
-    "deleteConfirm": "确认删除该当前纪录？删除后不恢复历史纪录。",
+    "deleteConfirm": "确认删除该记录？任意状态都会永久删除该行；删除后不恢复历史记录。",
     "deleteReason": "删除原因",
     "deleteReasonRequired": "请选择删除原因",
     "deleteReasonText": "补充说明（选择「其他」时必填）",
@@ -1164,7 +1182,6 @@
     "HUNDRED_NOT_HIGHER": "新成绩必须严格高于当前纪录",
     "HUNDRED_SUBMISSION_NOT_PENDING": "该申请已不在待审核状态",
     "HUNDRED_APPROVE_STALE": "审核时成绩已低于当前纪录，无法通过",
-    "HUNDRED_NOT_CURRENT": "只有当前纪录可以被删除",
     "HUNDRED_FORBIDDEN": "无权操作该申请",
     "HUNDRED_REJECT_REASON_REQUIRED": "请填写拒绝原因",
     "HUNDRED_REJECT_REASON_TEXT_REQUIRED": "选择「其他」时必须填写补充说明",
@@ -1536,12 +1553,17 @@
           "DRIVER": "驾驶员",
           "GUNNER": "炮手",
           "LOADER": "装填手",
+          "RADIOMAN": "通信兵",
+          "RADIO": "电台",
           "UNKNOWN": "未知部件"
         },
         "module_value": {
           "DAMAGED_DEGRADED": "受损",
           "CRITICAL_DISABLED": "瘫痪",
+          "MODULE_CRITICAL": "模块严重受损",
           "CREW_SHELL_SHOCKED": "乘员震晕",
+          "CREW_INJURED": "乘员受伤",
+          "CREW_CRITICAL": "乘员严重受创",
           "UNKNOWN": "未知"
         },
         "consumable": "消耗品",
@@ -1750,6 +1772,8 @@
   },
   "agentReplay": {
     "title": "3D 回放",
+    "initializing_scene": "正在初始化 3D 场景…",
+    "still_processing": "仍在加载 3D 场景，请稍候。",
     "pick_hint": "回放在浏览器内本机解析，文件不会上传。",
     "parsing": "解析中…",
     "error_parse": "解析失败：",
@@ -1808,12 +1832,18 @@
     "q_mid": "均衡",
     "q_high": "高清",
     "q_ultra": "极致",
-    "q_title": "画质：可在加载前选择，或随时在「画面性能设置」中修改（会从头重载回放）；也可用 URL ?q=low|mid|high|ultra",
+    "q_title": "加载前可选择画质。播放中也可在「画面性能设置」中修改画质，修改后保留当前回放进度。也可通过 URL 参数 ?q=low|mid|high|ultra 指定画质。",
     "q_desc": "流畅=小地图地面（盒子车模）· 均衡=俯视烘焙底图（建筑/植被）+真车模+抗锯齿 · 高清=分层地表+建筑 · 极致=填充率拉满（DPR 2）",
     "settings_title": "画面性能设置",
     "settings_sound": "炮声",
     "settings_sound_hint": "回放中车辆开炮的空间音效，音量随镜头距离变化；只改这个开关，不会重建渲染器。",
-    "settings_reload_note": "修改画质、对数深度、动态分辨率或接地阴影会从头重载回放；其余选项立即生效。一次保存最多只重载一次。",
+    "settings_apply_when_ready": "保存后，炮声和装甲高亮立即生效。本场回放加载完成后会应用最后一次保存的渲染设置。",
+    "settings_reload_note": "画质、对数深度和接地阴影在当前 3D 舞台内应用，保留回放进度。动态分辨率立即生效。",
+    "settings_applying": "正在应用 3D 设置…",
+    "settings_pending": "3D 设置待应用",
+    "settings_failed": "3D 设置应用失败。{msg}",
+    "settings_recover_reload": "重新加载页面（进度可能回到起点）",
+    "settings_save_warning": "设置已生效，偏好未完整保存。",
     "settings_save": "保存",
     "settings_reload_failed": "无法暂存当前回放，已取消重载并保留当前画面。请重试。",
     "team1": "队伍 1",
@@ -1825,7 +1855,14 @@
     "banner_draw": "平局",
     "pb_hint": "14 车全场连续回放：位姿、炮塔/炮管随动、弹道动画与实时血量 / 击杀流。回放在本机解析，加载需数秒。",
     "loading_assets": "正在获取地图/地形/场景资产…",
-    "asset_degraded": "部分地图资产加载失败，场景可能缺少地形、建筑或贴图。",
+    "reading_replay": "正在读取回放…",
+    "decoding_textures": "正在解码贴图…",
+    "building_scenery": "正在组装场景…",
+    "resolving_map": "正在查找地图…",
+    "preparing_vehicles": "正在准备车辆模型…",
+    "preparing_frame": "正在准备首帧…",
+    "load_details": "诊断详情",
+    "asset_degraded": "部分场景资源加载失败，可能显示备用地形、贴图或车模。",
     "no_file": "请先在上方选择一份 .wotbreplay 回放。",
     "destroyed_by_environment": "阵亡"
   },
@@ -1951,9 +1988,9 @@
           "scope": "缩短蓄满所需时间"
         }
       },
-      "choice_preview": "选项 {n} · 待生效",
+      "choice_preview": "选项 {n} · 仅预览",
       "choice_applied": "选项 {n} · 已生效",
-      "choice_unresearched": "尚未研发强化选项",
+      "choice_unresearched": "未强化，保留基础机制，不应用本组强化。",
       "choice_unavailable": "强化状态未知",
       "choice_number": "选项 {n}",
       "missing_mechanic_values": "当前数据缺少部分基础值，表中以 — 标记。",
@@ -2267,6 +2304,7 @@
     "ricochet": "跳弹角"
   },
   "agentShots": {
+    "component_damage": "模块与乘员损伤",
     "title": "射击分析",
     "hint": "在上方选择回放后，本机解析全部射击：射击数按一次开火计；点一行查看这一发的弹种、命中与数据质量。",
     "pick": "选择回放文件",
@@ -2405,9 +2443,7 @@
     "haptics": "按键震动",
     "hapticsHint": "Android 上切换、确认和出错时轻震一下",
     "sound": "按键音效",
-    "soundHint": "主要操作、完成和出错时的短音；系统减少动态效果时不播放",
-    "battleSound": "3D 回放炮声",
-    "battleSoundHint": "开炮时播放客户端内置炮声（按镜头距离衰减）"
+    "soundHint": "主要操作、完成和出错时的短音；系统减少动态效果时不播放"
   },
   "notifications": {
     "title": "通知",

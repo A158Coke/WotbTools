@@ -202,7 +202,6 @@ try {
       }))
       await page.tapSelector('[role="dialog"] .dialog-close', true)
       await page.waitFor(() => !document.querySelector('[role="dialog"] .vd-tank'))
-
       await page.tapSelector('#vd-section-maps summary', true)
       await page.tapSelector('#vd-section-maps .vd-map-row', true)
       const mapHandle = '[role="dialog"] .vd-map-compare .vd-compare-handle'
@@ -290,9 +289,12 @@ try {
       assert.ok(await page.callWith(unit => [...document.querySelectorAll('#vd-section-tanks .tp-param-unit')].some(el => el.textContent === unit), unit))
       if (theme === 'winter') {
         await page.tapSelector('.vd-swap-versions', true)
-        await page.waitFor(() => new URLSearchParams(location.search).get('to') === '11.21.0_1')
+        await page.waitFor(() => new URLSearchParams(location.search).get('to') === '11.21.0_1'
+          && !!document.querySelector('.vd-changes') && !!document.querySelector('.vd-armor-action'),
+        { label: 'reversed version pair summary rendered' })
         await page.tapSelector('.vd-swap-versions', true)
-        await page.waitFor(() => new URLSearchParams(location.search).get('to') === '11.22.0')
+        await page.waitFor(() => new URLSearchParams(location.search).get('to') === '11.22.0'
+          && !!document.querySelector('.vd-armor-action'), { label: 'newer version pair summary rendered' })
         await page.tapSelector('.vd-armor-action', true)
         await page.waitFor(() => {
           const query = new URLSearchParams(location.search)

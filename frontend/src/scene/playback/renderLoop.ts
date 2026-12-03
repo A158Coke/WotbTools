@@ -1,39 +1,37 @@
+import type { installSceneAssembly } from './sceneAssembly.js'
+import type { installSceneState } from './sceneState.js'
 import * as THREE from 'three'
 import { applySupremacyPointsToStore } from '../supremacyPoints.js'
 import { createFrameMeter } from '../frameMeter.js'
 import { advancePlaybackTime } from '../../utils/playbackClock'
 import { createPerfProbe } from './perfProbe.ts'
 import { addPerfStage } from './perfStages.ts'
-import type { Host } from '../playbackScene.js'
-import { bind } from '../hostBind.ts'
+import type { PlaybackHost as Host } from './sceneHost.js'
+import { bind } from '../hostBind.js'
 import { updateSunShadowFocus } from './sunShadow.js'
 
-export function installRenderLoop(S: Host) {
-  Object.assign(S, {
+export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready: () => Host) {
+  const bindings = {
     invalidate: bind(S, invalidate),
-    animate: bind(S, animate),
-  })
+    animate,
+  }
 
+  const tmpV = new THREE.Vector3();
+  const tmpDir = new THREE.Vector3();
+  const FOLLOW_SNAP_DIST = 26;
+  const FOLLOW_MIN_HEIGHT = 9;
+  function invalidate(S: Pick<Host, 'frameDirty'>) { S.frameDirty = true; }
 
+  const frameMeter = createFrameMeter();
+  let previewClock = 0;
+  let previewEpoch: number | undefined;
 
-
-  S.tmpV = new THREE.Vector3();
-  S.followAnchor = null;
-  S.tmpDir = new THREE.Vector3();
-  S.FOLLOW_SNAP_DIST = 26;
-  S.FOLLOW_MIN_HEIGHT = 9;
-  S.frameDirty = true;
-  function invalidate(S: Host) { S.frameDirty = true; }
-
-  S.frameMeter = createFrameMeter();
-  S.lastRenderAt = 0;
-
-  S.winnerShown = false;
-  function animate(S: Host) {
+  function animate() {
+    const S = ready();
     if (S.destroyed) return;
     if (S.paused) { S.rafId = 0; return; }
     S.rafId = requestAnimationFrame(S.animate);
-    if (!S.renderer) return;
+    if (!S.renderer || !S.clock || !S.camera || !S.scene || !S.controls || S.store.loadStage === 'failed') return;
     const cpuStarted = S.PERF ? performance.now() : 0;
     if (S.PERF) S.perfStages = Object.create(null);
     const dt = Math.min(S.clock.getDelta(), 0.1);
@@ -55,8 +53,13 @@ export function installRenderLoop(S: Host) {
         // Map preview has no replay clock: every time-driven material (water,
         // sky and surface flow, ambient fire/smoke) advances on an accumulated
         // wall clock, so the preview shows the same animation as playback.
-        S.previewClock = (S.previewClock || 0) + dt;
-        for (const mm of animLayerMats) mm.uniforms.uTime.value = S.previewClock;
+        const epoch = S.session.sessionEpoch();
+        if (previewEpoch !== epoch) {
+          previewEpoch = epoch;
+          previewClock = 0;
+        }
+        previewClock += dt;
+        for (const mm of animLayerMats) mm.uniforms.uTime.value = previewClock;
       }
       if (S.DEBUG) {
         const frames = ((window.__ambient?.frames) || 0) + 1;
@@ -66,26 +69,26 @@ export function installRenderLoop(S: Host) {
     }
     S.mapWorld.tickDynamicLights?.(S.camera.position);
     if (S.DATA && S.cameraRuntime.cam() === 'follow' && S.cameraRuntime.followEid()) {
-      const v = S.vehicles.getVehicles().find((x: { def: { eid: unknown }; group: { visible: boolean } }) => x.def.eid === S.cameraRuntime.followEid());
+      const v = S.vehicles.getVehicles().find(x => x.def.eid === S.cameraRuntime.followEid());
       if (v && v.group.visible) {
-        S.vehicles.posAt(v, S.T, S.tmpV);
+        S.vehicles.posAt(v, S.T, tmpV);
         if (!S.followAnchor) {
-          S.controls.target.copy(S.tmpV);
-          const off = S.tmpDir.subVectors(S.camera.position, S.tmpV);
-          const snap = Math.max(S.FOLLOW_SNAP_DIST, (S.controls.minDistance || 0) + 2);
+          S.controls.target.copy(tmpV);
+          const off = tmpDir.subVectors(S.camera.position, tmpV);
+          const snap = Math.max(FOLLOW_SNAP_DIST, (S.controls.minDistance || 0) + 2);
           if (off.length() > snap) {
-            S.camera.position.copy(S.tmpV).addScaledVector(off.normalize(), snap);
+            S.camera.position.copy(tmpV).addScaledVector(off.normalize(), snap);
           }
-          if (S.camera.position.y < S.tmpV.y + S.FOLLOW_MIN_HEIGHT) {
-            S.camera.position.y = S.tmpV.y + S.FOLLOW_MIN_HEIGHT;
+          if (S.camera.position.y < tmpV.y + FOLLOW_MIN_HEIGHT) {
+            S.camera.position.y = tmpV.y + FOLLOW_MIN_HEIGHT;
           }
         } else {
-          const dx = S.tmpV.x - S.followAnchor.x, dy = S.tmpV.y - S.followAnchor.y,
-                dz = S.tmpV.z - S.followAnchor.z;
+          const dx = tmpV.x - S.followAnchor.x, dy = tmpV.y - S.followAnchor.y,
+                dz = tmpV.z - S.followAnchor.z;
           S.camera.position.x += dx; S.camera.position.y += dy; S.camera.position.z += dz;
           S.controls.target.x += dx; S.controls.target.y += dy; S.controls.target.z += dz;
         }
-        S.followAnchor = (S.followAnchor || new THREE.Vector3()).copy(S.tmpV);
+        S.followAnchor = (S.followAnchor || new THREE.Vector3()).copy(tmpV);
       } else S.followAnchor = null;
     } else S.followAnchor = null;
     if (S.cameraRuntime.cam() === 'recorder') S.cameraRuntime.driveRecorderCamera(dt);
@@ -127,7 +130,7 @@ export function installRenderLoop(S: Host) {
     const perfT1 = S.PERF ? performance.now() : 0;
     S.mapWorld.maybeRebuildTerrainLod();
     const terrainFinished = S.PERF ? performance.now() : 0;
-    const perfAutoReset = S.PERF ? S.renderer.info.autoReset : null;
+    const perfAutoReset = S.renderer.info.autoReset;
     try {
       if (S.PERF) { S.renderer.info.autoReset = false; S.renderer.info.reset(); }
       const gpuFrameId = S.session.isReadySession() ? S.gpu?.beginFrame() ?? null : null;
@@ -135,28 +138,36 @@ export function installRenderLoop(S: Host) {
       S.waterReflection.update(S.renderer, S.scene, S.camera, S.gpu);
       const mainStarted = S.PERF ? performance.now() : 0;
       const gpuMainStarted = S.gpu?.begin('main') ?? false;
-      try { S.renderer.render(S.scene, S.camera); } finally { if (gpuMainStarted) S.gpu.end(); }
-      S.session.tryMarkFirstReadyFrame(performance.now());
+      try { S.renderer.render(S.scene, S.camera); } finally { if (gpuMainStarted) S.gpu?.end(); }
       const perfR0 = S.PERF ? performance.now() : 0;
       S.cameraRuntime.renderArmorHighlight();
+      if (S.store.loadStage === 'first-frame' && !S.renderer.getContext?.()?.isContextLost?.()) {
+        S.session.tryMarkFirstReadyFrame(performance.now());
+      }
       S.gpu?.submitFrame();
       const perfR1 = S.PERF ? performance.now() : 0;
       if (S.PERF && S.session.isReadySession()) S.perfProbe.perfFrame(perfT1 - perfT0, perfR0 - terrainFinished, perfR1 - perfR0, S.cameraRuntime.armorStats(), { ...(S.perfStages || {}), cpuFrameMs: perfR1 - cpuStarted, tickMs: tickFinished - cpuStarted, cameraMs: cameraFinished - tickFinished, terrainCheckInclusiveMs: terrainFinished - perfT1, reflectionUpdateMs: mainStarted - reflectionStarted, mainSubmitMs: perfR0 - mainStarted, gpuFrameId, gpu_total_ms: null });
       S.gpu?.recorded(gpuFrameId);
+    } catch (error) {
+      if (!S.session.handleFirstRenderError(error)) throw error;
     } finally {
-      if (S.PERF) S.renderer.info.autoReset = perfAutoReset;
+      if (perfAutoReset != null) S.renderer.info.autoReset = perfAutoReset;
       S.gpu?.abortFrame();
     }
   }
+
+  return Object.assign(S, bindings, {
+    tmpV, tmpDir, FOLLOW_SNAP_DIST, FOLLOW_MIN_HEIGHT, frameMeter,
+  })
 }
 
-export function installPerfProbe(S: Host) {
-  Object.assign(S, {
-    prewarmShaders: bind(S, prewarmShaders),
-    tick: bind(S, tick),
-  })
+export function installPerfProbe(S: ReturnType<typeof installSceneAssembly>, ready: () => Host) {
+  const bindings = {
+    prewarmShaders,
+    tick,
+  }
 
-  S.perfProbe = createPerfProbe({
+  const perfProbe = createPerfProbe({
     getViewportSize: () => S.getViewportSize(),
     getT: () => S.T,
     getRenderer: () => S.renderer,
@@ -173,31 +184,40 @@ export function installPerfProbe(S: Host) {
     annotationStats: () => S.annotationScene.stats(),
     armorStats: () => S.cameraRuntime.armorStats(),
     contactShadowsCount: () => S.contactShadowCtl.count(),
+    getLoadState: () => ({
+      stage: S.store.loadStage, sessionEpoch: ready().session.sessionEpoch(),
+      error: S.store.loadError ? { code: S.store.loadError.code, stage: S.store.loadError.stage, sessionEpoch: S.store.loadError.sessionEpoch } : null,
+      degraded: S.store.assetDegraded, issueCount: S.store.assetIssues.length,
+      issues: S.store.assetIssues.slice(0, 12).map(({ key, status }: { key: string; status: string }) => ({ key, status })),
+      workspace: ready().session.workspaceDiagnostics(), vehicles: S.vehicles.assetCounts(), map: S.mapWorld.assetCounts(),
+    }),
   });
-  S.PERF = S.perfProbe.PERF;
-  S.perf = S.perfProbe.perf;
-  S.gpu = S.perfProbe.gpu;
-  if (S.PERF) {
+  const PERF = perfProbe.PERF;
+  const perf = perfProbe.perf;
+  const gpu = perfProbe.gpu;
+  if (PERF) {
     S.perfStages = Object.create(null);
     S.perfAddStage = (key: string, ms: number, count?: number) => addPerfStage(S.perfStages, key, ms, count);
   }
-  S.dynResCtl = null;
-  S.rendererCaps = null;
 
-
-  function prewarmShaders(S: Host) {
+  function prewarmShaders() {
+    const S = ready();
+    const { camera, scene, renderer } = S;
+    if (!camera || !scene || !renderer) return;
     try {
-      S.camera.updateMatrixWorld();
+      camera.updateMatrixWorld();
       S.battle.ensureBattleFx().prewarm(() => {
-        S.renderer.compile(S.scene, S.camera);
+        renderer.compile(scene, camera);
       });
-      if (S.ARMOR_HIGHLIGHT && typeof S.renderer.compile === 'function') {
-        S.cameraRuntime.ensureArmorHighlight().prewarm(S.camera);
+      if (S.ARMOR_HIGHLIGHT && typeof renderer.compile === 'function') {
+        S.cameraRuntime.ensureArmorHighlight().prewarm(camera);
       }
     } catch (e) { console.warn('着色器预热失败（忽略）:', e); }
   }
 
-  function tick(S: Host) {
+  function tick() {
+    const S = ready();
+    if (!S.DATA) return;
     S.battle.advanceShotsTo(S.T);
     S.labels.advanceKills();
     for (const v of S.vehicles.getVehicles()) S.vehicles.applyPose(v);
@@ -221,4 +241,8 @@ export function installPerfProbe(S: Host) {
       };
     }
   }
+
+  return Object.assign(S, bindings, {
+    perfProbe, PERF, perf, gpu,
+  })
 }

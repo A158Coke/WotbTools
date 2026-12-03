@@ -2,13 +2,13 @@
  * 版本变更页的数据层：catalog/summary 加载、release 校验、逐车详情与弹窗状态。
  * 与展示无关的部分集中在这里，组件只保留渲染辅助（AgentVersionDiff.vue ≤500 行）。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { navigateToDataset } from './useDataVersion.js'
-import { compareDatasetVersionDesc, orderDatasetsForDisplay } from '../utils/datasetOrder.js'
+import { useVersionDiffSelection } from './useVersionDiffSelection.js'
 import {
-  createDiffPair, datasetAssetUrl, fetchDatasetParamsFormat, fetchDatasetTank, fetchDatasetTankCrops, fetchMapDiff, fetchMatchingTopConfig, fetchPairSummary,
-  fetchTankDiff, loadVersionDiffCatalog, versionDiffCatalogState,
+  datasetAssetUrl, fetchDatasetParamsFormat, fetchDatasetTank, fetchDatasetTankCrops, fetchMapDiff, fetchMatchingTopConfig, fetchPairSummary,
+  fetchTankDiff,
 } from './useVersionDiff.js'
 import type { DiffPair } from './useVersionDiff.js'
 import { needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
@@ -138,10 +138,8 @@ export interface DiffTankDetail extends ArmorDiffDetail {
 export function useVersionDiffPage() {
   const route = useRoute()
   const router = useRouter()
-  const catalog = versionDiffCatalogState
+  const { catalog, pair, versions, selectVersion, swapVersions, refreshSelection } = useVersionDiffSelection(route, router)
 
-  const pair = ref<DiffPair | null>(null)
-  const versions = computed(() => orderDatasetsForDisplay(catalog.value.versions))
   const summary = ref<DiffSummary | null>(null)
   const summaryState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const summaryError = ref('')
@@ -216,6 +214,7 @@ export function useVersionDiffPage() {
   const techTreeChanged = computed(() => Object.values(techTree.value).some(Boolean))
   const itemSchemas = computed(() => itemFiles.value.filter(file => ['added', 'removed']
     .some(side => Object.keys(file.schema?.[side as 'added' | 'removed'] || {}).length)))
+
   // 外观三类（挂件/涂装/车库）各自独立判定是否两侧都有基线；单侧缺失时不比较，
   // 页面必须明确显示“未比较”，不能让它看起来像“零变化”。
   const appearanceAvailability = computed(() => summary.value?.appearanceAvailability || {})
@@ -246,43 +245,6 @@ export function useVersionDiffPage() {
       if (typeof value === 'string' && value) query[key] = value
     }
     return query
-  }
-
-  function selectPair(from: string, to: string) {
-    const baseline = versions.value.find(version => version.id === from)
-    const target = versions.value.find(version => version.id === to)
-    if (!baseline || !target || baseline.id === target.id) return
-    const next = createDiffPair(baseline, target)
-    const changed = pair.value?.path !== next.path || pair.value.from.manifestSha256 !== next.from.manifestSha256
-      || pair.value.to.manifestSha256 !== next.to.manifestSha256
-    if (changed) pair.value = next
-    if (changed || route.query.from !== from || route.query.to !== to) {
-      void router.replace({ query: { ...route.query, view: 'agent-version-diff', from, to } })
-    }
-  }
-
-  function selectInitialPair() {
-    if (catalog.value.status !== 'ready' || versions.value.length < 2) return
-    const available = versions.value
-    const target = available.find(version => version.id === route.query.to)
-      ?? available.find(version => version.id === catalog.value.defaultId) ?? available[0]
-    const alternatives = available.filter(version => version.id !== target.id)
-    const baseline = alternatives.find(version => version.id === route.query.from)
-      ?? alternatives.filter(version => !version.variant && compareDatasetVersionDesc(version, target) > 0).sort(compareDatasetVersionDesc)[0]
-      ?? alternatives.find(version => !version.variant) ?? alternatives[0]
-    selectPair(baseline.id, target.id)
-  }
-
-  function selectVersion(side: 'from' | 'to', dataset: string) {
-    const current = pair.value
-    if (!current) return
-    if (side === 'from') selectPair(dataset, current.to.dataset)
-    else selectPair(current.from.dataset, dataset)
-  }
-
-  function swapVersions() {
-    const current = pair.value
-    if (current) selectPair(current.to.dataset, current.from.dataset)
   }
 
   async function loadSummary(next: DiffPair | null) {
@@ -378,12 +340,6 @@ export function useVersionDiffPage() {
     mapDialog.value.open = false
     tankRequests.clear()
     void loadSummary(next)
-  })
-  watch(() => [route.query.from, route.query.to], selectInitialPair)
-
-  onMounted(async () => {
-    const result = await loadVersionDiffCatalog()
-    if (result.status === 'ready') selectInitialPair()
   })
 
   async function loadCrops(dataset: string, request: number) {
@@ -518,14 +474,8 @@ export function useVersionDiffPage() {
     goToPage(dataset, { view: 'map-preview', map: key, variant: String(variant ?? '') })
   }
 
-  function retryCatalog() {
-    void loadVersionDiffCatalog({ force: true }).then(result => {
-      if (result.status === 'ready') {
-        const previous = pair.value
-        selectInitialPair()
-        if (pair.value === previous) void loadSummary(pair.value)
-      }
-    })
+  async function retryCatalog() {
+    if (await refreshSelection({ force: true }) === 'unchanged') void loadSummary(pair.value)
   }
 
   function schemaEntries(kind: 'added' | 'removed'): Array<[string, number]> {

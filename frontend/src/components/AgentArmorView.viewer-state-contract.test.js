@@ -117,8 +117,9 @@ describe('armor shell and readiness ownership', () => {
     expect(view).not.toMatch(/shooterConfigValue[^\n]*route\.query\.config/)
   })
   it('HUD readiness 双向跟随弹表，切到无弹表配置交还原生控件', () => {
-    expect(read('./ArmorShotHud.vue')).toMatch(/const hasShells = computed\(\(\) => shells\.value\.length > 0\)/)
-    expect(read('./ArmorShotHud.vue')).toMatch(/watch\(hasShells, value => \{ emit\('ready', value\) \}/)
+    const hud = read('./ArmorShotHud.vue')
+    expect(hud).toMatch(/const hasShells = computed\(\(\) => shells\.value\.length > 0\)/)
+    expect(hud).toMatch(/watch\(hasShells, value => \{[\s\S]*?emit\('ready', value\)[\s\S]*?\}, \{ immediate: true \}\)/)
     expect(read('./AgentArmorView.vue')).toMatch(/@ready="value => hudReady = value"/)
   })
   it('HUD 只加载 devices 轻目录，不拉整份配置器目录', () => {
@@ -139,7 +140,8 @@ describe('armor shell and readiness ownership', () => {
   })
   it('射手数据未就绪时排队换炮，不拿上一辆车的 shooterData 重载', () => {
     expect(kernel).toMatch(/let pendingShooterConfig(?:: [A-Za-z]+ \| null)? = null;/)
-    expect(kernel).toMatch(/dl\.setPendingShooterConfig\(\{ tankId: dl\.getCurrentShooterId\(\), index: idx \}\);/)
+    expect(kernel).toContain('const shooterId = dl.getCurrentShooterId();')
+    expect(kernel).toMatch(/dl\.setPendingShooterConfig\(\{ tankId: shooterId, index: idx \}\);/)
     expect(kernel).toMatch(/pendingShooterConfig\.tankId === tid && pendingShooterConfig\.tankId === currentShooterId/)
   })
   it('只重建场景时保留已挂载子组件的 readiness', () => {

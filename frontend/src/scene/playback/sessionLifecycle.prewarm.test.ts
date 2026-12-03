@@ -1,3 +1,4 @@
+import { shallowReactive } from 'vue'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 vi.mock('../replaySource.js', () => ({
@@ -18,6 +19,7 @@ function makeDeps(overrides: Partial<SessionLifecycleDeps> = {}) {
   const data = { meta: { map_id: 6, map_name: 'malinovka' }, vehicles: [] } as never
   const deps: SessionLifecycleDeps = {
     store,
+    get settings(): SessionLifecycleDeps['settings'] { throw new Error('unexpected settings access') },
     destroyed: () => false,
     perf: () => null,
     teardownSession: track('teardownSession'),
@@ -89,6 +91,7 @@ describe(':1283 场景就绪时的着色器预热时序', () => {
     const { deps, order } = makeDeps()
     let release!: () => void
     const attach = new Promise<void>((resolve) => { release = resolve })
+    deps.loadMapImage = async () => { deps.store.assetProgress = 0.72 }
     deps.applyGlbToggle = vi.fn(() => {
       order.push('applyGlbToggle')
       return attach
@@ -96,6 +99,8 @@ describe(':1283 场景就绪时的着色器预热时序', () => {
     const handle = createSessionLifecycle(deps)
     const pending = handle.startPlayback(0)
     await vi.waitFor(() => expect(order).toContain('applyGlbToggle'), { timeout: 2000 })
+    expect(deps.store.assetProgress).toBeNull()
+    expect(deps.store.loadStage).toBe('vehicle-models')
     expect(deps.store.assetStage).toBe(true)
     expect(order).not.toContain('prewarmShaders')
     expect(order).not.toContain('setPlaying')
@@ -115,5 +120,109 @@ describe(':1283 场景就绪时的着色器预热时序', () => {
     expect(ok).toBe(false)
     expect(order).not.toContain('prewarmShaders')
     expect(order).not.toContain('setPlaying')
+  })
+})
+
+describe('当前会话首帧', () => {
+  it('关闭探针时，备用画面也在实际 render 提交后才标记就绪', async () => {
+    const { deps } = makeDeps()
+    deps.loadMapImage = async () => { throw new Error('map decode') }
+    const handle = createSessionLifecycle(deps)
+    await handle.loadMapOnly({ mapId: 6 })
+    expect(deps.store.mapReady).toBe(true)
+    expect(deps.store.loadStage).toBe('first-frame')
+    handle.tryMarkFirstReadyFrame(performance.now())
+    expect(deps.store.loadStage).toBe('degraded')
+  })
+})
+
+describe('加载停滞与撤销', () => {
+  it('共享 Worker 开始解析后关闭文件读取超时，场景重试不会继承失败', async () => {
+    vi.useFakeTimers()
+    try {
+      const { deps } = makeDeps()
+      const state = shallowReactive({ sceneBytesRead: false })
+      let reject!: (error: Error) => void
+      const source = { file: {} as File, session: {
+        getState: () => state,
+        loadScene: () => new Promise((_, fail) => { reject = fail }),
+      } as never }
+      const handle = createSessionLifecycle(deps)
+      const load = handle.loadData(source)
+      expect(deps.store.loadStage).toBe('replay-read')
+      state.sceneBytesRead = true
+      expect(deps.store.loadStage).toBe('replay-parse')
+      expect(vi.getTimerCount()).toBe(0)
+      reject(new Error('Bad replay'))
+      await load
+      expect(deps.store.loadError).toMatchObject({ code: 'REPLAY_PARSE_FAILED', stage: 'replay-parse' })
+      await handle.loadMapOnly({ mapId: 6 })
+      handle.tryMarkFirstReadyFrame(performance.now())
+      expect(deps.store.loadError).toBeNull()
+      expect(deps.store.loadStage).toBe('ready')
+    } finally { vi.useRealTimers() }
+  })
+  it('隐藏宿主暂停首帧预算，前台上下文恢复后可提交首帧并保留播放意图', async () => {
+    vi.useFakeTimers()
+    try {
+      const { deps } = makeDeps()
+      const playing = vi.fn()
+      deps.setPlaying = playing
+      const handle = createSessionLifecycle(deps)
+      handle.setHostActive(false)
+      await handle.loadMapOnly({ mapId: 6 })
+      handle.tryMarkFirstReadyFrame(performance.now())
+      vi.advanceTimersByTime(180_000)
+      expect(deps.store.loadStage).toBe('first-frame')
+      handle.setHostActive(true)
+      vi.advanceTimersByTime(80_000)
+      handle.setContextAvailable(false)
+      vi.advanceTimersByTime(30_000)
+      handle.tryMarkFirstReadyFrame(performance.now())
+      expect(deps.store.loadStage).toBe('first-frame')
+      expect(deps.store.loadError).toBeNull()
+      playing.mockClear()
+      handle.setContextAvailable(true)
+      vi.advanceTimersByTime(9_999)
+      handle.tryMarkFirstReadyFrame(performance.now())
+      vi.advanceTimersByTime(120_000)
+      expect(deps.store.loadStage).toBe('ready')
+      expect(playing).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('地图停滞后立即结束等待、撤销请求，旧 decode 不覆盖重试的首帧', async () => {
+    vi.useFakeTimers()
+    try {
+      const { deps } = makeDeps()
+      let finish!: () => void
+      let progress!: (stage: 'map-assets') => void
+      let firstSignal!: AbortSignal
+      deps.loadMapImage = vi.fn().mockImplementationOnce((signal, notify) => {
+        firstSignal = signal
+        progress = notify
+        return new Promise<void>(resolve => { finish = resolve })
+      }).mockResolvedValue(undefined)
+      const handle = createSessionLifecycle(deps)
+      const first = handle.loadMapOnly({ mapId: 6 })
+      await vi.advanceTimersByTimeAsync(100_000)
+      progress('map-assets')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(firstSignal.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(120_000)
+      await first
+      expect(firstSignal.aborted).toBe(true)
+      expect(deps.store.loadError).toMatchObject({ code: 'LOAD_TIMEOUT', stage: 'map-assets' })
+      expect(deps.store.loadStage).toBe('failed')
+      expect(vi.getTimerCount()).toBe(0)
+      await handle.loadMapOnly({ mapId: 6 })
+      handle.tryMarkFirstReadyFrame(performance.now())
+      finish()
+      await vi.advanceTimersByTimeAsync(240_000)
+      expect(deps.store.loadStage).toBe('ready')
+      expect(deps.store.err).toBe('')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
   })
 })

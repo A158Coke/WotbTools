@@ -1,3 +1,5 @@
+import type { installPerfProbe } from './renderLoop.js'
+import type { installTransport } from './transport.js'
 import { createDynRes } from '../dynRes.js'
 import { foliageClip } from '../sceneryMaterials.js'
 import { disposeObject3D } from '../materialDispose.js'
@@ -5,42 +7,43 @@ import { visibilitySpansByEid } from '../../replay-local/pose/vehiclePose.js'
 import { resolveReplayClock } from '../../replay-local/canonical/facts'
 import { createSessionLifecycle } from './sessionLifecycle.ts'
 import { installDebugProbes } from './debugProbes.ts'
-import type { Host } from '../playbackScene.js'
-import { bind } from '../hostBind.ts'
-import type { SessionPlaybackData } from './sessionLifecycle.ts'
+import type { PlaybackHost as Host } from './sceneHost.js'
+import { requireSceneValue } from './sceneHost.js'
+import type { SessionLifecycleDeps } from './sessionLifecycle.ts'
 
-export function installSessionRuntime(S: Host) {
-  Object.assign(S, {
-    teardownSession: bind(S, teardownSession),
-    rebuildRenderer: bind(S, rebuildRenderer),
-    ensureRenderer: bind(S, ensureRenderer),
-    prepareSessionCamera: bind(S, prepareSessionCamera),
-    publishSessionData: bind(S, publishSessionData),
-    publishMapOnlyData: bind(S, publishMapOnlyData),
-    prepareResolvers: bind(S, prepareResolvers),
-    resetSessionCursors: bind(S, resetSessionCursors),
-  })
+export function installSessionRuntime(S: ReturnType<typeof installTransport>, ready: () => Host) {
+  const bindings = {
+    teardownSession,
+    disposeCore,
+    ensureRenderer,
+    prepareSessionCamera,
+    publishSessionData,
+    publishMapOnlyData,
+    prepareResolvers,
+    resetSessionCursors,
+  }
 
-
-
-  function teardownSession(S: Host) {
+  function teardownSession(keepPresentation = false) {
+    const S = ready();
     S.session.bumpSessionGen();
-    S.session.setSessionMode('replay');
-    S.MAP_BASES_KIND = null;
-    S.MAP_SPAWN_POINTS = null;
-    S.store.mapReady = false;
-    S.cameraRuntime.resetSessionState();
-    S.contactShadowCtl.dispose();
-    foliageClip.value = 0;
-    S.store.recorderCameraStatus = 'idle';
-    S.store.recorderViewAvailable = false;
-    S.store.recorderModeUnknown = false;
+    if (!keepPresentation) {
+      S.session.setSessionMode('replay')
+      S.MAP_BASES_KIND = null
+      S.MAP_SPAWN_POINTS = null
+      S.store.mapReady = false
+      S.cameraRuntime.resetSessionState()
+      S.store.recorderCameraStatus = 'idle'
+      S.store.recorderViewAvailable = false
+      S.store.recorderModeUnknown = false
+    }
+    S.contactShadowCtl.dispose()
+    foliageClip.value = 0
     S.mapWorld.resetMapLighting();
     S.battle.dispose();
     S.pickReporter.dispose({ scene: S.scene, disposeObject3D });
     S.waterReflection.dispose();
     S.mapWorld.dispose();
-    S.annotationScene.clearSessionProjection();
+    if (!keepPresentation) S.annotationScene.clearSessionProjection();
     S.clearBases();
     S.clearSpawns();
     S.tread.dispose();
@@ -48,6 +51,7 @@ export function installSessionRuntime(S: Host) {
     S.vehicleLife.reset();
     S.battleMarkers?.clear();
     S.markersIdentitySnapshot = null;
+    if (keepPresentation) return
     S.labels.resetSessionState();
     S.DATA = null;
     S.VIS_BY_EID = new Map();
@@ -71,50 +75,69 @@ export function installSessionRuntime(S: Host) {
     S.labels.resetRoster();
   }
 
-  function rebuildRenderer(S: Host) {
-    const position = S.camera.position.clone();
-    const target = S.controls.target.clone();
-    if (S.sizeObserver) { try { S.sizeObserver.disconnect(); } catch (_) {} S.sizeObserver = null; }
-    removeEventListener('resize', S.onResize);
-    if (S.controls) { try { S.controls.dispose(); } catch (_) {} S.controls = null; }
-    if (S.renderer) {
-      try { S.renderer.domElement.removeEventListener('pointerdown', S.cameraRuntime.onScenePointerDown); } catch (_) {}
-      try { S.renderer.domElement.removeEventListener('pointerup', S.cameraRuntime.onScenePointerUp); } catch (_) {}
-      S.gpu?.detach();
-      try { S.sunLight?.shadow?.dispose?.(); } catch (_) {}
-      S.renderer.dispose();
-      try { S.renderer.forceContextLoss(); } catch (_) {}
-      S.renderer.domElement.remove();
-      S.renderer = null;
+  function disposeCore() {
+    const S = ready();
+    S.annotationScene.cancelAnnotationGesture()
+    S.annotationScene.restoreTouches()
+    S.annotationScene.detach()
+    S.cameraRuntime.detachListeners()
+    S.cameraRuntime.releaseCore()
+    S.annotationScene.dispose(!S.destroyed)
+    S.perfProbe?.attachRenderer(null)
+    S.detachContextEvents?.()
+    S.detachContextEvents = undefined
+    S.gpu?.detach()
+    S.sizeObserver?.disconnect()
+    removeEventListener('resize', S.onResize)
+    const renderer = S.renderer
+    if (renderer) {
+      renderer.domElement.removeEventListener('pointerdown', S.cameraRuntime.onScenePointerDown)
+      renderer.domElement.removeEventListener('pointerup', S.cameraRuntime.onScenePointerUp)
+      S.controls?.dispose()
+      S.sunLight?.shadow?.dispose()
+      renderer.dispose()
+      renderer.forceContextLoss()
+      renderer.domElement.remove()
     }
-    S.dynResCtl = null;
-    S.initScene();
-    S.camera.position.copy(position);
-    S.controls.target.copy(target);
-    if (S.cameraRuntime.flyMode()) S.cameraRuntime.flyLookSyncFromCamera('renderer rebuild', true);
-    S.camera.lookAt(S.controls.target);
+    Object.assign(S, { renderer: null, rendererCaps: null, scene: undefined, camera: undefined,
+      controls: undefined, clock: undefined, raycaster: undefined, hemiLight: null, sunLight: null,
+      sizeObserver: null, dynResCtl: null })
+    if (S.DEBUG && window.__renderer === renderer) {
+      delete window.__renderer; delete window.__scene; delete window.__camera; delete window.__controls
+      delete window.__pbV; delete window.__threeCamera; delete window.__renderInfo; delete window.__cameraInfo
+      delete window.__debugView; delete window.__rows; delete window.__forceFrame; delete window.__setFollow
+      delete window.__destructStage; delete window.__gdbg; delete window.__battleFx; delete window.__destructDebug; delete window.__waterCoast
+    }
   }
 
-  function ensureRenderer(S: Host) {
-    if (!S.renderer) S.initScene();
-    if (S.DEBUG && S.renderer) installDebugProbes({ renderer: S.renderer, scene: S.scene, camera: S.camera, controls: S.controls, cameraRuntime: S.cameraRuntime });
-    if (S.rendererCaps && (S.rendererCaps.logdepth !== S.LOGDEPTH || S.rendererCaps.dynres !== S.DYNRES
-      || S.rendererCaps.stencil !== S.contactShadowCtl.wantsStencil())) {
-      if (S.rendererCaps.logdepth !== S.LOGDEPTH || S.rendererCaps.stencil !== S.contactShadowCtl.wantsStencil()) {
-        S.rebuildRenderer();
-      } else {
-        S.rendererCaps.dynres = S.DYNRES;
-        const cap = Math.min(devicePixelRatio, S.Q.maxDpr);
-        S.renderer.setPixelRatio(cap);
-        S.renderer.setSize(S.container.clientWidth, S.container.clientHeight, false);
-        S.renderer.domElement.style.width = S.container.clientWidth + 'px';
-        S.renderer.domElement.style.height = S.container.clientHeight + 'px';
-        S.dynResCtl = (S.DYNRES && cap > 1) ? createDynRes({ ceilDpr: cap }) : null;
-      }
+  function ensureRenderer(replaceLostContext = false) {
+    const S = ready();
+    const caps = S.rendererCaps
+    let restoreView: (() => void) | undefined
+    if (caps && (replaceLostContext || S.renderer?.getContext?.()?.isContextLost?.() || caps.qualityKey !== S.QKEY || caps.logdepth !== S.LOGDEPTH
+      || caps.stencil !== S.contactShadowCtl.wantsStencil())) {
+      restoreView = S.cameraRuntime.captureView()
+      S.disposeCore()
+    }
+    if (!S.renderer) {
+      try {
+        S.initScene()
+        restoreView?.()
+      } catch (error) { S.disposeCore(); throw error }
+    }
+    if (!S.renderer || !S.rendererCaps || !S.scene || !S.camera || !S.controls) throw new Error("Playback renderer initialization failed")
+    if (S.DEBUG) installDebugProbes({ renderer: S.renderer, scene: S.scene, camera: S.camera, controls: S.controls, cameraRuntime: S.cameraRuntime })
+    if (S.rendererCaps.dynres !== S.DYNRES) {
+      const cap = Math.min(devicePixelRatio, S.Q.maxDpr)
+      S.renderer.setPixelRatio(cap)
+      S.onResize()
+      S.dynResCtl = S.DYNRES && cap > 1 ? createDynRes({ ceilDpr: cap }) : null
+      S.rendererCaps.dynres = S.DYNRES
     }
   }
-  function prepareSessionCamera(S: Host) { S.cameraRuntime.prepareSessionCamera(); }
-  function publishSessionData(S: Host, data: SessionPlaybackData, playbackSession: unknown) {
+  function prepareSessionCamera() { ready().cameraRuntime.prepareSessionCamera(); }
+  function publishSessionData(...[data, playbackSession]: Parameters<SessionLifecycleDeps['publishSessionData']>) {
+    const S = ready();
     S.DATA = data;
     S.VIS_BY_EID = visibilitySpansByEid(data.visibility);
     S.POSE_GRID.tStart = data.meta.t_start;
@@ -122,7 +145,8 @@ export function installSessionRuntime(S: Host) {
     S.store.playbackSession = playbackSession;
     S.battle.prepareGunfire(data.vehicles || []);
   }
-  function publishMapOnlyData(S: Host, mapId: number, mapName: string) {
+  function publishMapOnlyData(mapId: number, mapName: string) {
+    const S = ready();
     S.DATA = {
       meta: { map_id: mapId || 0, map_name: mapName || '', t_start: 0, friendly_team: 1, duration: 0 },
       vehicles: [],
@@ -136,21 +160,60 @@ export function installSessionRuntime(S: Host) {
     S.store.playbackSession = null;
     S.battleMarkers?.clear();
   }
-  function prepareResolvers(S: Host) { S.labels.prepareResolvers(); }
-  function resetSessionCursors(S: Host) { S.battle.resetShotPtr(); S.labels.resetCursors(); }
+  function prepareResolvers() { ready().labels.prepareResolvers(); }
+  function resetSessionCursors() { const S = ready(); S.battle.resetShotPtr(); S.labels.resetCursors(); }
+
+  return Object.assign(S, bindings)
 }
 
-export function createPlaybackSession(S: Host) {
-  S.session = createSessionLifecycle({
+export function createPlaybackSession(S: ReturnType<typeof installPerfProbe>) {
+  const session = createSessionLifecycle({
     store: S.store,
     destroyed: () => S.destroyed,
     perf: () => S.perf,
     teardownSession: S.teardownSession,
+    settings: {
+      confirmed: S.confirmedSettings, resolve: S.resolveSettings, configure: S.configureRenderer,
+      commit: S.commitSettings, disposeCore: S.disposeCore,
+      refreshLive: () => { S.ensureRenderer(); S.invalidate() },
+      capture() {
+        const time = S.T, playing = S.PLAYING, speed = S.SPEED
+        const restoreCamera = S.cameraRuntime.captureView()
+        const anchor = S.followAnchor?.clone()
+        return { playing, restore() {
+          if (session.sessionMode() === 'replay') {
+            S.battle.prepareGunfire(S.DATA?.vehicles || [])
+            S.setSpeed(speed)
+            S.seekTo(time)
+          }
+          restoreCamera()
+          S.followAnchor = anchor
+          S.annotationScene.rebuildAnnotationProjection()
+          S.requestWaterReflectionRefresh()
+        } }
+      },
+      freeze: () => { S.setPaused(true); S.PLAYING = false },
+      thaw: () => S.setPaused(!!S.viewPaused),
+      drawable: () => !S.viewPaused && S.container.clientWidth > 0 && S.container.clientHeight > 0,
+      prepareHandoff: () => {
+        const request = S.restoreSeek?.()
+        if (!request) return
+        if (request.speed !== undefined) S.setSpeed(request.speed)
+        S.seekTo(request.sec)
+        return request
+      },
+      draw: () => {
+        if (!S.renderer || !S.camera || !S.scene || S.renderer.getContext().isContextLost()) throw new Error('WebGL context lost')
+        if (S.cameraRuntime.cam() === 'recorder') S.cameraRuntime.driveRecorderCamera(0)
+        S.renderer.render(S.scene, S.camera)
+      },
+      recorderPending: () => S.store.recorderCameraStatus === 'loading',
+    },
     publishSessionData: S.publishSessionData,
     publishMapOnlyData: S.publishMapOnlyData,
     ensureRenderer: S.ensureRenderer,
     battleRange: S.battleRange,
-    publishSceneClock: () => { S.sceneClock = resolveReplayClock(S.DATA.periods || [], null, S.DATA.meta.duration); },
+    publishSceneClock: () => { if (S.DATA) S.sceneClock = resolveReplayClock(S.DATA.periods || [], null, S.DATA.meta.duration); },
     clearCanonicalClock: () => { S.canonicalClock = null; },
     prepareSessionCamera: S.prepareSessionCamera,
     setMapKey: (key) => S.mapWorld.setMapKey(key),
@@ -159,12 +222,12 @@ export function createPlaybackSession(S: Host) {
     setCam: (mode) => S.cameraRuntime.setCam(mode),
     clampCameraTarget: S.clampCameraTarget,
     constrainFreeCameraAltitude: () => S.cameraRuntime.constrainFreeCameraAltitude(),
-    loadMapImage: () => S.mapWorld.loadMapImage(),
+    loadMapImage: (signal, onProgress) => S.mapWorld.loadMapImage(signal, onProgress),
     buildBases: S.buildBases,
     buildSpawns: S.buildSpawns,
     buildVehicles: () => S.vehicles.buildVehicles(),
     setupContactShadows: () => S.contactShadowCtl.setup(),
-    applyGlbToggle: (on) => S.vehicles.applyGlbToggle(on),
+    applyGlbToggle: (on, signal, onProgress) => S.vehicles.applyGlbToggle(on, signal, onProgress),
     buildRoster: () => S.labels.buildRoster(),
     buildMarkers: () => S.rebuildMarkersWithIdentitySnapshot(),
     prepareResolvers: S.prepareResolvers,
@@ -180,11 +243,14 @@ export function createPlaybackSession(S: Host) {
     setTime: (t) => { S.T = t; },
     debug: S.DEBUG,
     exposeVehicles: () => { window.__pbV = S.vehicles.getVehicles(); },
-    data: () => S.DATA,
+    data: () => requireSceneValue(S.DATA, 'session data'),
     topViewOnLoad: () => S.cameraRuntime.topViewOnLoad(),
     cam: () => S.cameraRuntime.cam(),
     forceGlb: () => !!S.Q.forceGlb,
     resetSessionCursors: S.resetSessionCursors,
   });
-  return S.session
+
+  return Object.assign(S, {
+    session,
+  })
 }

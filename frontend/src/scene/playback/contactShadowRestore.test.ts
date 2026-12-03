@@ -6,35 +6,18 @@ const cache = vi.hoisted(() => ({ take: vi.fn() }))
 vi.mock('../../replay-local/replayReloadCache.js', () => ({ takeReloadReplay: cache.take }))
 vi.mock('../../replay-local/demo.js', () => ({ loadOfficialDemo: vi.fn() }))
 
-import { installSceneState } from './sceneState.ts'
+import { createPlaybackHost } from '../playbackScene.js'
+import { createPlaybackStore } from '../playbackStore.js'
 import { contactShadowOverrideFor } from '../../components/replay3dShadowRequest.ts'
 import { restoreStagedReplay } from '../../composables/useReplayReloadRestore.ts'
 
 const fileA = new File(['a'], 'a.wotbreplay')
 const fileB = new File(['b'], 'b.wotbreplay')
 
-function makeHost() {
-  return {
-    store: {
-      speed: 1,
-      qualityKey: 'high',
-      qualityLabel: '',
-      logdepth: false,
-      dynres: true,
-      armorHighlight: false,
-      contactShadows: false,
-    },
-    perf: { interrupt: vi.fn() },
-    scene: null,
-    sunLight: null,
-    rendererCaps: null,
-  } as any
-}
-
 function sceneFor(file: File, request: ReturnType<typeof makeRequest> | null) {
-  const S = makeHost()
-  installSceneState(S, contactShadowOverrideFor(file, request))
-  return S
+  return createPlaybackHost({
+    container: document.createElement('div'), store: createPlaybackStore(),
+  }, contactShadowOverrideFor(file, request))
 }
 
 function makeRequest(file: File, contactShadows: boolean) {

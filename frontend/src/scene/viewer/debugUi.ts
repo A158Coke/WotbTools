@@ -1,7 +1,7 @@
 import type { ReplayShot } from './viewerContracts.js'
 
 interface DebugUiDeps {
-  L: { technicalEvidence: string; [key: string]: string }
+  L: { technicalEvidence: string }
   escapeText(value: unknown): string
   isDestroyed(): boolean
   getCurrentTargetId(): number | null
@@ -85,6 +85,8 @@ function setupShotDebug(extraRefresh: ((on: boolean) => void) | null): void {
                 window.__debugOn = on;
                 if (window.__worldAnno) window.__worldAnno.visible = on;
                 if (window.__worldSegGroup) window.__worldSegGroup.visible = on;
+                // 红色弹着点是 __worldAnno 的子对象：父组可见不会显示自身 visible=false 的子对象，需单独同步
+                if (window.__worldImpactMk) window.__worldImpactMk.visible = on;
                 if (window.__shooterMuzzleMk) window.__shooterMuzzleMk.visible = on;
                 if (window.__shooterMuzzleLine) window.__shooterMuzzleLine.visible = on;
                 if (extraRefresh) extraRefresh(on);
@@ -98,14 +100,6 @@ function setupShotDebug(extraRefresh: ((on: boolean) => void) | null): void {
 function shellIdParts(gid: number | null | undefined): { local: number; nation: number } | null {
             if (!gid) return null;
             return { local: gid >> 8, nation: gid & 0xff };
-        }
-
-function decodeModules(mask: number | null | undefined): string[] {
-            const NAMES = ['引擎','弹药架','油箱','右履带','左履带','火炮','?37','观察装置','?39','?40','?41','?42','?43'];
-            const out: string[] = [];
-            if (!mask) return out;
-            for (let b = 0; b < 13; b++) if (mask & (1 << b)) out.push(NAMES[b] || ('bit' + b));
-            return out;
         }
 
 function srQualityIssues(s: ReplayShot): string[] {
@@ -130,7 +124,7 @@ function srQualityIssues(s: ReplayShot): string[] {
     return {
         shotErrorHtml, clearShotError, showShotError,
         dbgReset, dbgInfo, fmt3, setupShotDebug,
-        shellIdParts, decodeModules, srQualityIssues,
+        shellIdParts, srQualityIssues,
         getShotReplayError: () => shotReplayError,
     };
 }

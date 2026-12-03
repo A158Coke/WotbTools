@@ -7,6 +7,12 @@
 
 ## 0. TL;DR（最短路径）
 
+### 装甲查看器布局
+
+左上卡片随视口调整宽度，返回、车辆信息和选车入口共用标题区，车型信息排在车名下方。短横屏可滚动卡片内容，标题区操作保持可见。普通装甲页展开设置后，可以按米输入观察距离；点按弹种图标展开参数面板比较穿深，再次点按收起。射击复现使用记录距离。
+
+装甲查看页和射击复现共用三处操作区。左上角卡片集中显示返回、车辆信息、视角和炮塔／炮管角度。选车入口默认收起，展开后在同一卡片内选择射击方、受击方与模块。手机横屏展开选车时，内容在标题下滚动，并给底部筛选和显示模式留出空间。右侧居中竖条按弹种和装备分组排列图标。动态装甲使用客户端消耗品图标，并按目标车辆的装甲状态声明显示。点按弹种图标展开参数面板，显示按当前距离计算的穿深与预估伤害；真实命中距离和结果显示在点选结果卡。底部横条互斥切换模型、击穿视图与装甲厚度，厚度筛选和射击复现的视角切换在横条上方。模型深链仍可通过 `heatmap=0` 打开，未指定时默认开启击穿视图。布局与激活状态参考 [BlitzKit Options](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/index.tsx) 和 [DynamicArmorSwitcher](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/components/DynamicArmorSwitcher.tsx)。
+
 ```bash
 # ① Agent 仓（WoT-Blitz-Agent）【根目录】：伺服资产包（127.0.0.1:8123，带 CORS），测试期间保持运行
 node scripts/serve_asset_pack.mjs 8123
@@ -283,9 +289,16 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
 
 ### 版本变更页的视口与主题回归
 
-从 Agent 仓根目录在 8129 端口启动同时提供 `release/datasets` 与 `release/diffs` 的资产服务，再按 §4.1 启用免登录测试页并在 5199 端口运行 WotbTools。执行 `node scripts/browser-version-diff-mobile.mjs`。可通过 `WOTB_VERSION_DIFF_URL` 和 `WOTB_VERSION_DIFF_ASSETS` 指定这两个服务地址。
+从包含在线比较工具的 Agent 仓根目录运行两个服务。Python 服务从已登记数据版本的清单即时计算差异，Node 资产服务在 8129 端口提供目录、资产并代理比较请求。
 
-检查使用 `11.21.0_1 → 11.22.0` 的真实本地资源，覆盖 320 × 667、390 × 844、844 × 390 和 1280 × 800，以及冬、春、秋、夏四个主题。检查数据版本下的首条导航及文件差异图标、卡片底色、版本对切换、装甲卡片跳转、分界线手柄位置与触摸范围、点选板件和点击空白处恢复、标注和引线的全亮绘制与未选标注整层 30% 不透明度，以及 Lorraine、M47 和 TVP VTU 实际参数行（含俯角改善的绿色和装填变慢／穿深下降的红色）。门禁同时检查 Donnola 的金币车 → 收藏车。科技树单行标题栏、首屏树图空间、独立滚动区、鼠标双向拖曳、单车居中和等级标尺贴底由 `node scripts/browser-techtree-layout.mjs` 检查。
+```sh
+python tools/serve_version_compare.py --datasets-root release/datasets
+node scripts/serve_asset_pack.mjs 8129 release/asset_pack release/datasets
+```
+
+按 §4.1 启用免登录测试页并在 5199 端口运行 WotbTools，然后执行 `node scripts/browser-version-diff-mobile.mjs`。可通过 `WOTB_VERSION_DIFF_URL` 和 `WOTB_VERSION_DIFF_ASSETS` 指定这两个服务地址。
+
+检查使用 `11.21.0_1 → 11.22.0` 的真实本地资源，覆盖 320 × 667、390 × 844、844 × 390 和 1280 × 800，以及冬、春、秋、夏四个主题。检查数据版本下的首条导航及文件差异图标、卡片底色、版本控件同排及交换后即时更新、装甲卡片跳转、分界线手柄位置与触摸范围、点选板件和点击空白处恢复、标注和引线的全亮绘制与未选标注整层 30% 不透明度，以及 Lorraine、M47 和 TVP VTU 实际参数行（含俯角改善的绿色和装填变慢／穿深下降的红色）。门禁同时检查 Donnola 的金币车 → 收藏车。科技树单行标题栏、首屏树图空间、独立滚动区、鼠标双向拖曳、单车居中和等级标尺贴底由 `node scripts/browser-techtree-layout.mjs` 检查。
 
 ### 单发击穿判定的加载回归
 
@@ -296,6 +309,8 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
 恢复同一射手模型时也复用车辆 JSON，避免重复请求。
 同时覆盖普通检视的配置弹表来源、深链选弹与无效下标回退、受击方换主炮不影响
 射击方弹表（同车型也一样），以及单发复现的射手 `scfg` 弹表与回放选弹隔离。
+突击弹场景在距离滑杆启用且显示突击弹伤害倍率后才输入 51 m。模型就绪与距离状态
+更新各自异步完成。距离操作后继续检查中心距预估、实际命中距离及两处伤害倍率。
 这条门禁由 `ci-frontend.yml` 的 `browser-medium` job 执行，随前端 PR 自动运行。
 这条门禁负责异步初始化与销毁，独立于瞄准手势和移动端布局门禁，不做 3D 画面验收。
 macOS 可指定 `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'`。
@@ -348,6 +363,18 @@ __pbPerf.report()
 
 严格比较前记录构建 SHA、WASM 身份、回放内容摘要与时间区间、相机路径、画质、viewport/DPR、设备及 GPU、资产版本。资产版本未自动取得时人工核验并记录来源；身份不完整时不能声称条件一致。首次使用与预热稳态分别采集；稳态预热后每组测 60 秒、至少重复三次，`armorhl=0/1` 同片段交替运行，同时记录温度和电源状态；另做 `?perf` 开关对照评估探针开销。Browser 和 Android 真机的画面、后台恢复与资源变化需人工验收，mock 或自动化测试不能替代。
 
+
+### 验证批量 3D 切场
+
+在已准备真实 WASM 和地图、车模资产的本机测试服务上打开工作台。下面的命令在 `frontend/` 运行，`$files` 按希望测试的打开顺序传入不同回放的绝对路径，输出目录须尚未存在。测试服务可以替换登录边界，解析器、资产请求和 WebGL 渲染器须保持真实。
+
+```powershell
+node scripts/browser-replay-batch-lifecycle.mjs --origin http://127.0.0.1:5190 --out ../tmp/batch-run-1 --rounds 2 --deadline 200000 @files
+```
+
+每轮正序再反序，重合端点只计一次实际加载。单文件运行可先检验独播。采集器通过文件管理列表匹配源文件，逐场核对 SHA-256、Ultra、当前会话的首帧事件及画布采样，保存 JSON 和 CSV。错误、超时、身份不符、降级或无法取得画布样本会使进程返回非零。比较同一回放的耗时前须核对浏览器、资产版本、缓存状态和探针模式，并复核可选资产问题。画布多色采样只证明有内容绘制，地图和车辆显示是否正确由真机复核。
+
+在手动诊断中，`?perf` 下的 `window.__pbPerf.loadSnapshot()` 可读取本场阶段事件、工作台重条目、车模模板和地图/车模物理任务数量。切场后仍占槽的旧任务计入 `draining`；`active` 包含它们。完整帧统计仍由 `snapshot()` 提供。
 
 ### 复测跟随视角的 CPU 长帧
 

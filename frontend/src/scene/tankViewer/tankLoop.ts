@@ -3,8 +3,8 @@ import { dollyZoomFov } from '../viewer/viewerMath.js'
 import { updateOverlayResolution } from '../viewer/overlayStroke.js'
 import { invalidateJudgment } from './judgmentInvalidation.js'
 import { resetViewerGlobals } from './viewerGlobals.js'
-import type { Host } from '../tankViewer.js'
-import { bind } from '../hostBind.ts'
+import type { TankHost as Host } from './sceneHost.js'
+import { bindHost } from '../hostBind.js'
 import { byId } from './domById.ts'
 import { syncModelButton } from './tankArmor.ts'
 
@@ -41,6 +41,8 @@ function refreshEquipmentEffects(S: Host) {
         }
 
 function setupEventHandlers(S: Host) {
+            const { camera, renderer } = S;
+            if (!camera || !renderer) return;
             const initialCal = document.getElementById('eq-calibrated') as HTMLInputElement | null;
             if (initialCal && S.eqs.equipmentOverride.calibrated != null) initialCal.checked = S.eqs.equipmentOverride.calibrated;
             const initialEnh = document.getElementById('eq-enhanced') as HTMLInputElement | null;
@@ -80,8 +82,9 @@ function setupEventHandlers(S: Host) {
                 S.onEquipmentSelection?.('pitch', this.checked);
             });
             byId<HTMLInputElement>('armor-state-toggle').addEventListener('change', function(this: HTMLInputElement) {
-                if (!S.cvs.getArmorStateDecl()) return;
-                S.cvs.setArmorState(this.checked ? S.cvs.nonDefaultStateId(S.cvs.getArmorStateDecl()) : defaultStateId(S.cvs.getArmorStateDecl()));
+                const decl = S.cvs.getArmorStateDecl();
+                if (!decl) return;
+                S.cvs.setArmorState(this.checked ? S.cvs.nonDefaultStateId(decl) : defaultStateId(decl));
             });
 
             byId<HTMLSelectElement>('config-select').addEventListener('change', function(this: HTMLSelectElement) {
@@ -129,11 +132,11 @@ function setupEventHandlers(S: Host) {
                 });
             });
 
-            S.renderer.domElement.addEventListener('pointerdown', S.aim.aimPointerHandlers.down);
-            S.renderer.domElement.addEventListener('pointermove', S.aim.aimPointerHandlers.move);
-            S.renderer.domElement.addEventListener('pointerup', S.aim.aimPointerHandlers.up);
-            S.renderer.domElement.addEventListener('pointercancel', S.aim.aimPointerHandlers.cancel);
-            S.renderer.domElement.addEventListener('lostpointercapture', S.aim.aimPointerHandlers.lostCapture);
+            renderer.domElement.addEventListener('pointerdown', S.aim.aimPointerHandlers.down);
+            renderer.domElement.addEventListener('pointermove', S.aim.aimPointerHandlers.move);
+            renderer.domElement.addEventListener('pointerup', S.aim.aimPointerHandlers.up);
+            renderer.domElement.addEventListener('pointercancel', S.aim.aimPointerHandlers.cancel);
+            renderer.domElement.addEventListener('lostpointercapture', S.aim.aimPointerHandlers.lostCapture);
 
             byId('turret-controls').style.display = 'block';
 
@@ -141,9 +144,9 @@ function setupEventHandlers(S: Host) {
                 if (S.destroyed) return;
                 const view = document.getElementById('canvas-container');
                 if (!view?.clientWidth || !view.clientHeight) return;
-                S.camera.aspect = view.clientWidth / view.clientHeight;
-                S.camera.updateProjectionMatrix();
-                S.renderer.setSize(view.clientWidth, view.clientHeight);
+                camera.aspect = view.clientWidth / view.clientHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(view.clientWidth, view.clientHeight);
                 S.hm.refreshPenetrationResolution();
                 const clickInfo = document.getElementById('click-info');
                 if (clickInfo) clickInfo.style.display = 'none';
@@ -186,16 +189,23 @@ async function init(S: Host) {
 
 function retry(S: Host) {
             if (S.destroyed || S.contextLost || !S.dl.isInitDone() || S.dl.getCurrentTargetId() == null) return false;
+            const shooterId = S.dl.getCurrentShooterId();
+            if (shooterId == null) return false;
             let phase = 'shell data';
             const ready = S.selectedShell && !S.dl.isShooterLoading()
-                ? Promise.resolve() : S.dl.loadShooter(S.dl.getCurrentShooterId());
-            ready.then(() => { phase = 'tank data'; if (!S.destroyed) return S.dl.loadTarget(S.dl.getCurrentTargetId()); })
+                ? Promise.resolve() : S.dl.loadShooter(shooterId);
+            ready.then(() => {
+                phase = 'tank data';
+                const target = S.dl.getCurrentTargetId();
+                return !S.destroyed && target != null ? S.dl.loadTarget(target) : undefined;
+            })
                 .then(() => { if (!S.destroyed && !S.rafId) S.animate(); })
                 .catch((e: unknown) => S.reportLoad({ state: 'error', message: S.loadFailed(phase, S.errorMessage(e)) }));
             return true;
         }
 
 function trackCameraMotion(S: Host) {
+            if (!S.camera) return;
             const now = performance.now();
             if (S.lastFrameAt) S.frameIntervalMs = S.frameIntervalMs * 0.8 + (now - S.lastFrameAt) * 0.2;
             S.lastFrameAt = now;
@@ -211,9 +221,10 @@ function trackCameraMotion(S: Host) {
         }
 
 function applyLongRangeCompensation(S: Host, enabled: boolean) {
+            if (!S.camera || !S.controls) return;
             const d = S.camera.position.distanceTo(S.controls.target);
             let fov, near, far;
-            if (enabled && S.garageCamera.active()) {
+            if (enabled && S.garageCamera?.active()) {
                 fov = S.garageCamera.fov();
                 near = 0.1;
                 far = 30;
@@ -226,7 +237,6 @@ function applyLongRangeCompensation(S: Host, enabled: boolean) {
                 near = 0.05 * d;
                 far = d + 30;
             }
-            far = S.appearance.garageFarPlane(S.camera, far);
             let dirty = false;
             if (Math.abs(S.camera.fov - fov) > 0.005) { S.camera.fov = fov; dirty = true; }
             if (Math.abs(S.camera.near - near) > 1e-4 || Math.abs(S.camera.far - far) > 1) {
@@ -236,6 +246,7 @@ function applyLongRangeCompensation(S: Host, enabled: boolean) {
         }
 
 function renderFxPass(S: Host) {
+            if (!S.renderer || !S.camera) return;
             if (!S.fxScene || S.fxScene.children.length === 0) return;
             const prevAutoClear = S.renderer.autoClear;
             S.renderer.autoClear = false;
@@ -253,17 +264,16 @@ function syncOverlayResolution(S: Host) {
 
 function animate(S: Host) {
             if (S.destroyed || S.contextLost) return;
+            if (!S.scene || !S.camera || !S.renderer || !S.controls) return;
             S.hookRcClickRecorder();
             syncOverlayResolution(S);
             S.rafId = requestAnimationFrame(S.animate);
-            S.garageCamera.sync(S.appearance.hasGarage(), !S.worldOverviewMode);
+            S.garageCamera?.sync(S.appearance.hasGarage(), !S.worldOverviewMode);
             S.controls.update();
-            if (S.garageCamera.active()) S.garageCamera.limitDistance();
+            S.garageCamera?.limitDistance();
             S.applyLongRangeCompensation(!S.worldOverviewMode);
             S.trackCameraMotion();
             S.reportDistance();
-            S.appearance.show();
-            S.appearance.captureAttachmentDepth(S.renderer, S.camera);
             if ((S.penetrationMode || (!!S.hm.getPrimaryArmorScene() && S.hm.heGradientWanted())) && S.ml.models.armorModel) {
                 if (S.SESS && S.heatFrames < 5) {
                     S.heatFrames++;
@@ -273,7 +283,8 @@ function animate(S: Host) {
                 S.hm.renderSpacedArmorPass();
                 S.renderer.render(S.scene, S.camera);
                 S.renderer.clearDepth();
-                if (S.hm.getPrimaryArmorScene()) { S.hm.syncCloneMatrices(S.hm.getPrimaryArmorScene()); S.renderer.render(S.hm.getPrimaryArmorScene(), S.camera); }
+                const primary = S.hm.getPrimaryArmorScene();
+                if (primary) { S.hm.syncCloneMatrices(primary); S.renderer.render(primary, S.camera); }
                 S.renderFxPass();
             } else {
                 S.renderer.autoClear = true;
@@ -289,10 +300,9 @@ function destroy(S: Host) {
             S.jc.bumpPenSeq();
             S.targetLoadGen++;
             S.loadGen++;
-            S.appearance.dispose();
             resetViewerGlobals();
             cancelAnimationFrame(S.rafId);
-            while (S.cleanups.length) { try { S.cleanups.pop()(); } catch (_) {} }
+            while (S.cleanups.length) { try { S.cleanups.pop()?.(); } catch (_) {} }
             try { if (S.controls) S.controls.dispose(); } catch (_) {}
             if (S.renderer) {
                 try { S.renderer.dispose(); } catch (_) {}
@@ -306,52 +316,26 @@ function destroy(S: Host) {
 
 function isContextLost(S: Host) { return S.contextLost; }
 
-export function bindTankShotCheck(S: Host) {
-  Object.assign(S, {
-    rerunAuthoritativeShotCheck: bind(S, rerunAuthoritativeShotCheck),
-    refreshEquipmentEffects: bind(S, refreshEquipmentEffects),
-    invalidateJudgment: bind(S, invalidateJudgment),
-    setupEventHandlers: bind(S, setupEventHandlers),
-    init: bind(S, init),
-    retry: bind(S, retry),
-    trackCameraMotion: bind(S, trackCameraMotion),
-    applyLongRangeCompensation: bind(S, applyLongRangeCompensation),
-    renderFxPass: bind(S, renderFxPass),
-    animate: bind(S, animate),
-    destroy: bind(S, destroy),
-    isContextLost: bind(S, isContextLost),
-  })
+export function bindTankShotCheck(host: () => Host) {
+  return {
+    rerunAuthoritativeShotCheck: bindHost(host, rerunAuthoritativeShotCheck),
+    refreshEquipmentEffects: bindHost(host, refreshEquipmentEffects),
+    invalidateJudgment: bindHost(host, invalidateJudgment),
+    setupEventHandlers: bindHost(host, setupEventHandlers),
+    init: bindHost(host, init),
+    retry: bindHost(host, retry),
+    trackCameraMotion: bindHost(host, trackCameraMotion),
+    applyLongRangeCompensation: bindHost(host, applyLongRangeCompensation),
+    renderFxPass: bindHost(host, renderFxPass),
+    animate: bindHost(host, animate),
+    destroy: bindHost(host, destroy),
+    isContextLost: bindHost(host, isContextLost),
+  }
 }
 
 export function initTankShotCheck(S: Host) {
-
-
-S.currentTurretDeg = 0;
-  S.currentGunDeg = 0;
-
-        
-        
-        
-                
-        
-        
-        
-        
-
-                
-        
-        S.cameraMovedAt = 0;
-        S.lastCameraPos = null;
-        S.lastFrameAt = 0;
-        S.frameIntervalMs = 16;
-        
-
-        
-
-
-
-S.init().catch((e: unknown) => {
-            console.error('tank viewer init failed:', e);
-            S.reportLoad({ state: 'error', message: S.loadFailed(S.initPhase, S.errorMessage(e)) });
-        });
+  S.init().catch((e: unknown) => {
+    console.error('tank viewer init failed:', e)
+    S.reportLoad({ state: 'error', message: S.loadFailed(S.initPhase, S.errorMessage(e)) })
+  })
 }

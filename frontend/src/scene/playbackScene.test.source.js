@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const playbackDir = resolve(here, 'playback')
 const PARTS = [
-  'playbackScene.js',
+  'playbackScene.ts',
   ...readdirSync(playbackDir)
     .filter((file) => /\.(ts|js)$/.test(file) && !/\.test\./.test(file) && !file.endsWith('.d.ts'))
     .sort()

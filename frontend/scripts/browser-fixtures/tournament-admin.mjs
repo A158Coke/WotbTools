@@ -14,6 +14,8 @@ const rounds = Array.from({ length: 4 }, (_, i) => ({
 const defaults = { version: 4, active: true, sourceEventId: null, sourceLabel: '', updatedAt: null, rounds: rounds.map(({ roundNumber, days }) => ({ roundNumber, days })) }
 const standings = { event, days: [], rows: [] }
 const day = { eventId: 1, roundNumber: 1, dayNumber: 1, version: 1, eventVersion: 3, rulesVersion: 2, status: 'FINALIZED', expectedGroupCount: 1, groups: [], published: true, standings }
+const reviewTeams = clans.slice(0, 4).map((clanTag, index) => ({ clanTag, rank: index + 1 }))
+const existingGroup = { groupNumber: 1, evidenceId: '11111111-1111-4111-8111-111111111111', imageHash: 'a'.repeat(64), teams: reviewTeams }
 const base = '/api/admin/tournaments'
 function send(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json' })
@@ -24,17 +26,26 @@ export function createTournamentFixture() {
   const writes = []
   const previews = []
   const unexpected = []
-  const stored = { rounds: structuredClone(rounds), defaults: structuredClone(defaults) }
-  function reset() {
+  const stored = { rounds: structuredClone(rounds), defaults: structuredClone(defaults), day }
+  function reset({ duplicateGroup = false } = {}) {
     stored.rounds = structuredClone(rounds)
     stored.defaults = structuredClone(defaults)
+    stored.day = duplicateGroup ? { ...day, status: 'DRAFT', published: false, groups: [existingGroup] } : day
   }
   async function middleware(request, response, next) {
     const path = new URL(request.url, 'http://fixture').pathname
     const method = request.method
     if (path === '/api/tournaments') return send(response, 200, events)
-    if (!path.startsWith('/api/admin/')) return next()
+    const recognition = path === '/api/ai/tournament-groups/recognize'
+    if (!path.startsWith('/api/admin/') && !recognition) return next()
     if (request.headers.authorization !== 'Bearer fixture-access-token') return send(response, 403, {})
+    if (stored.day.status === 'DRAFT' && method === 'POST') {
+      const imageHash = 'b'.repeat(64)
+      if (path === base + '/1/rounds/1/days/1/recognition-permits') {
+        return send(response, 200, { permit: 'fixture', evidenceId: '22222222-2222-4222-8222-222222222222', imageHash, expiresAt: '2027-01-01T00:00:00Z' })
+      }
+      if (recognition) return send(response, 200, { groupNumber: 1, imageHash, teams: reviewTeams.map(team => ({ ...team, rankText: String(team.rank) })), complete: true, issues: [] })
+    }
     if (method === 'HEAD' && path === base) {
       response.setHeader('X-Tournament-Default-Rules', '1')
       response.setHeader('X-Tournament-Csv-Import', '1')
@@ -46,7 +57,7 @@ export function createTournamentFixture() {
         [base + '/1', { event, rounds: stored.rounds, clans }],
         [base + '/rules/default', stored.defaults],
         [base + '/1/rule-source', { eventVersion: 3, source: 'CUSTOM', defaultVersion: null, isDefaultSource: stored.defaults.sourceEventId === 1, defaultOutdated: false }],
-        [base + '/1/rounds/1/days/1', day],
+        [base + '/1/rounds/1/days/1', stored.day],
         [base + '/1/audit', []],
         [base + '/1/historical-import', { eventVersion: 3, imported: false, canImport: false, historical: false }],
       ])

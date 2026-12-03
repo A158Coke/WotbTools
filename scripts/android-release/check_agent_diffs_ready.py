@@ -2,7 +2,11 @@
 """Fail-closed readiness check for the bundled version-diff page (Android 5.8.0+).
 
 The check runs at Android stage preflight and again in publish readiness. Version
-5.9.0 and later load /versions.json and verify a request-time /compare/v1 summary.
+5.9.0 and later load /versions.json (validating every entry against the same
+contract as the bundled page), resolve the page's first-open default pair with
+the same ordering rule as useVersionDiffSelection, verify the request-time
+/compare/v1 summary for that pair, and re-check both selected datasets'
+public /v/<dataset>/version.json stamps.
 Versions 5.8.x read the static /diffs tree and validate it as follows:
 
   - /diffs/index.json must be HTTP 200, schema 1 and contain at least one pair;
@@ -21,6 +25,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from functools import cmp_to_key
 
 VERSION_DIFF_MIN = (5, 8, 0)
 LIVE_COMPARE_MIN = (5, 9, 0)
@@ -55,25 +60,100 @@ def fetch_json(url: str, label: str) -> dict:
     return doc
 
 
+def dataset_version_key(dataset: str) -> tuple[int, ...]:
+    # frontend/src/utils/datasetOrder.ts datasetVersionKey
+    match = re.fullmatch(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:_(\d+))?(?:-r(\d+))?", dataset)
+    if not match:
+        return ()
+    return tuple(int(part) if part is not None else 0 for part in match.groups())
+
+
+def compare_dataset_version_desc(left: dict, right: dict) -> int:
+    # frontend compareDatasetVersionDesc：正值表示 left 比 right 旧。
+    left_key, right_key = dataset_version_key(left["dataset"]), dataset_version_key(right["dataset"])
+    for index in range(max(len(left_key), len(right_key))):
+        diff = (right_key[index] if index < len(right_key) else 0) - (left_key[index] if index < len(left_key) else 0)
+        if diff:
+            return diff
+    return -1 if left["dataset"] < right["dataset"] else left["dataset"] > right["dataset"]
+
+
+def order_for_display(versions: dict[str, dict]) -> list[dict]:
+    # frontend orderDatasetsForDisplay：版本递降，最新超测与最新正式版置顶。
+    entries = sorted(versions.values(), key=cmp_to_key(compare_dataset_version_desc))
+    heads = []
+    for want_variant in (True, False):
+        head = next((entry for entry in entries if bool(entry.get("variant")) == want_variant), None)
+        if head is not None:
+            heads.append(head)
+    ordered: list[dict] = []
+    picked: set[int] = set()
+    for head in heads:
+        if id(head) not in picked:
+            picked.add(id(head))
+            ordered.append(head)
+    ordered.extend(entry for entry in entries if id(entry) not in picked)
+    return ordered
+
+
+def resolve_default_pair(versions: dict[str, dict], default_id: object) -> tuple[dict, dict] | None:
+    # frontend useVersionDiffSelection.resolveComparisonVersions 首开（无 URL 参数）的默认配对：
+    # target = 目录 default；baseline = 比 target 旧的非超测正式版里最新的，
+    # 否则显示序里第一个非超测备选，否则第一个备选。
+    available = order_for_display(versions)
+    if len(available) < 2:
+        return None
+    target = next((entry for entry in available if entry["dataset"] == default_id), available[0])
+    alternatives = [entry for entry in available if entry["dataset"] != target["dataset"]]
+    older = sorted(
+        (entry for entry in alternatives
+         if not entry.get("variant") and compare_dataset_version_desc(entry, target) > 0),
+        key=cmp_to_key(compare_dataset_version_desc),
+    )
+    baseline = older[0] if older else None
+    if baseline is None:
+        baseline = next((entry for entry in alternatives if not entry.get("variant")), None)
+    if baseline is None:
+        baseline = alternatives[0]
+    return baseline, target
+
+
 def check_live_compare(origin: str) -> int:
     catalog = fetch_json(f"{origin}/versions.json", "version catalog")
     datasets = catalog.get("datasets")
     if catalog.get("schema") != 1 or not isinstance(datasets, list):
         raise SystemExit("::error::Live comparison needs a valid version catalog.")
+    # 与前端 loadDataVersionCatalog/validDataset 同口径：任一条目缺 id/label/
+    # content_digest/status 或 status 不在白名单内，页面会整体拒绝目录并报错，
+    # 门禁放行一个打不开目录的源等于放行一次坏发布。revoked 条目不参与比较，
+    # 但结构要求不变；release/manifest_sha256 只在非 revoked 条目上强制。
     versions = {}
+    seen: set[str] = set()
     for entry in datasets:
-        if not isinstance(entry, dict) or entry.get("status") not in ("active", "deprecated"):
-            continue
-        dataset, release, sha = (entry.get(key) for key in ("id", "release", "manifest_sha256"))
-        if (not isinstance(dataset, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?", dataset)
-                or not isinstance(release, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", release)
-                or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha) or dataset in versions):
+        if not isinstance(entry, dict):
             raise SystemExit("::error::Invalid dataset identity for live comparison.")
-        versions[dataset] = {"dataset": dataset, "release": release, "manifestSha256": sha}
-    target = versions.get(catalog.get("default"))
-    baseline = next((version for version in versions.values() if version is not target), None)
-    if baseline is None or target is None:
+        dataset, label, digest, status = (entry.get(key) for key in ("id", "label", "content_digest", "status"))
+        if (not isinstance(dataset, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?", dataset)
+                or not isinstance(label, str) or not label
+                or not isinstance(digest, str)
+                or not isinstance(status, str) or status not in ("active", "deprecated", "revoked")
+                or dataset in seen):
+            raise SystemExit("::error::Invalid dataset identity for live comparison.")
+        seen.add(dataset)
+        if status == "revoked":
+            continue
+        release, sha = entry.get("release"), entry.get("manifest_sha256")
+        if (not isinstance(release, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", release)
+                or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha)):
+            raise SystemExit("::error::Invalid dataset identity for live comparison.")
+        versions[dataset] = {"dataset": dataset, "release": release, "manifestSha256": sha,
+                             "variant": entry.get("variant")}
+    # 门禁必须校验页面首开实际请求的默认配对，而不是目录里的任意一对；
+    # 两者选择规则不一致时，门禁通过的源仍可能让首页 404。
+    selection = resolve_default_pair(versions, catalog.get("default"))
+    if selection is None:
         raise SystemExit("::error::Live comparison needs two different dataset releases.")
+    baseline, target = selection
     route = "/".join([baseline["dataset"], baseline["release"], target["dataset"], target["release"]])
     summary = fetch_json(f"{origin}/compare/v1/{route}/summary.json", "live comparison summary")
     pair = summary.get("pair")
@@ -81,8 +161,25 @@ def check_live_compare(origin: str) -> int:
         raise SystemExit("::error::Live comparison returned an invalid summary.")
     for side, expected in (("from", baseline), ("to", target)):
         stamp = pair.get(side)
-        if not isinstance(stamp, dict) or any(stamp.get(key) != value for key, value in expected.items()):
+        if (not isinstance(stamp, dict)
+                or any(stamp.get(key) != expected[key] for key in ("dataset", "release", "manifestSha256"))):
             raise SystemExit(f"::error::Live comparison {side} identity does not match the catalog.")
+    # 客户端 checkReleases() 会对两侧公开 /v/<dataset>/version.json 回读版本身份，
+    # release 或 manifest_sha256 与目录不一致即判 mismatch。摘要与目录一致但公开
+    # 戳过期/缺失时这里放行，会让门禁与页面判定分叉（装甲校验报不一致），必须
+    # 与 summary 一样 fail-closed。
+    for side, expected in (("from", baseline), ("to", target)):
+        stamp = fetch_json(
+            f"{origin}/v/{expected['dataset']}/version.json",
+            f"dataset {expected['dataset']} version.json",
+        )
+        if (stamp.get("dataset_id") != expected["dataset"]
+                or stamp.get("release") != expected["release"]
+                or stamp.get("manifest_sha256") != expected["manifestSha256"]):
+            raise SystemExit(
+                f"::error::Live comparison {side} dataset {expected['dataset']} public version stamp "
+                "does not match the catalog (stale or foreign /v stamp)."
+            )
     print(f"agent live comparison readiness: OK ({origin})")
     return 0
 

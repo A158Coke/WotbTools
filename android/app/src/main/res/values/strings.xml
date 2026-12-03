@@ -26,6 +26,7 @@
     <string name="update_install">立即安装</string>
     <string name="update_allow_install">允许安装并继续</string>
     <string name="update_retry">重新下载</string>
+    <string name="update_restart_hint">系统长时间无法恢复此下载。重新下载会清除已下载的部分并从头开始。</string>
     <string name="update_replace_download">下载受支持版本</string>
     <string name="update_progress">更新包下载进度</string>
     <string name="update_bytes">%1$s / %2$s</string>

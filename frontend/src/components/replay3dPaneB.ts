@@ -1,4 +1,6 @@
-import { createPlaybackStore } from '../scene/playbackStore.js'
+import type { SceneHostOptions } from '../scene/playback/sceneHost.js'
+import { renderSettingsLocked } from '../scene/playback/renderSettings'
+import { createPlaybackStore, sceneStageMessage } from '../scene/playbackStore.js'
 import type { Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { SceneApiLike } from './replay3dPaneA.js'
@@ -47,10 +49,15 @@ import { formatPlaybackClock } from '../utils/playbackClock'
 
 export function r3dB(S: R3dBParts, props: R3dBProps): void {
 const store = createPlaybackStore()
-watch([() => store.time, () => store.playing, () => store.hasData, () => store.startTime, () => store.speed], ([t, p, ready, startRaw, s]) => publishViewerClock('3d', t - startRaw, p, ready, startRaw, s), { immediate: true })
+const settingsLocked = computed(() => renderSettingsLocked(store.settingsPhase))
+watch([() => store.time, () => store.playing, () => store.hasData, () => store.startTime, () => store.speed,
+  () => store.settingsPhase], ([t, playing, ready, start, speed, phase]) => {
+  if (!settingsLocked.value || phase === 'failed') publishViewerClock('3d', t - start,
+    phase === 'failed' ? false : playing, ready, start, speed)
+}, { immediate: true })
 const stage = ref<HTMLElement | null>(null)
-const labelOverlay = ref<HTMLElement | null>(null)
-const recorderReticle = ref<HTMLElement | null>(null)
+const labelOverlay = ref<NonNullable<SceneHostOptions['labelOverlay']> | null>(null)
+const recorderReticle = ref<NonNullable<SceneHostOptions['recorderReticle']> | null>(null)
 
 const {
   annotationOpen, annotationTool, pushAnnotationProjection, pushAnnotationInteraction, pushAnnotationVisibility,
@@ -58,7 +65,7 @@ const {
   toolbarProps: annotationToolbarProps, toolbarHandlers: annotationToolbarHandlers,
 } = useSceneAnnotations({
   getSceneApi: () => S.sceneApi,
-  interactionReady: () => store.hasData,
+  interactionReady: () => store.hasData && !settingsLocked.value,
   canOpen: () => store.cam !== 'recorder',
   onOpen: () => { S.displayOpen.value = false },
 })
@@ -110,7 +117,7 @@ const transport = usePlaybackTransport({
   step: (delta) => S.sceneApi?.seekBy(delta),
   isAtEnd: () => store.hasData && store.duration > store.startTime && store.time >= store.duration,
   restart: () => S.sceneApi?.seekTime(store.startTime),
-  isReady: () => store.hasData,
+  isReady: () => store.hasData && !settingsLocked.value,
   isActive: () => props.active,
   jumpShot,
   rideVehicle,
@@ -120,7 +127,7 @@ const renderActive = useSceneActivity(() => props.active)
 const fly = useSceneFlyControls({
   setFlySpeed: (n) => S.sceneApi?.setFlySpeed(n),
   isActive: () => renderActive.value,
-  canFly: () => !!S.sceneApi && store.hasData && !props.blockedReason,
+  canFly: () => !!S.sceneApi && store.hasData && !settingsLocked.value && !props.blockedReason,
   getSceneApi: () => S.sceneApi,
 })
 const webgl = detectWebGL()
@@ -143,12 +150,13 @@ watch([S.labelPrefs, S.hpPrefs, S.markerPrefs, S.lastKnownPrefs, S.uiHidden], pu
 watch([() => S.markerPrefs.battleMarkers, S.uiHidden], ([on, hidden]) => S.sceneApi?.setBattleMarkers?.(!!on && !hidden))
 watch(S.isPhone, (v) => S.sceneApi?.setMobileTouch?.(v))
 
+watch(settingsLocked, locked => { if (locked) fly.stopLoop() })
 const consumedSeekId = ref<number | null>(null)
-watch((): [R3dBProps['pendingSeek'], boolean, boolean] => [props.pendingSeek, props.active, store.hasData], ([req]) => {
+watch((): [R3dBProps['pendingSeek'], boolean, boolean] => [props.pendingSeek, props.active, store.hasData && !settingsLocked.value], ([req]) => {
   const r = req
   if (!r || typeof r.sec !== 'number' || typeof r.id !== 'number') return
   if (r.id === consumedSeekId.value) return
-  if (!props.active || !store.hasData || !S.sceneApi?.seekTime) return
+  if (!props.active || settingsLocked.value || !store.hasData || !S.sceneApi?.seekTime) return
   S.sceneApi.seekTime(r.sec)
   if (typeof r.speed === 'number' && Number.isFinite(r.speed)) S.sceneApi.setSpeed(r.speed)
   if (typeof r.playing === 'boolean') S.sceneApi.setPlaying(r.playing)
@@ -156,10 +164,9 @@ watch((): [R3dBProps['pendingSeek'], boolean, boolean] => [props.pendingSeek, pr
 })
 
 
-const lastFileName = ref('')
-const loadingMessage = computed(() => S.t(store.assetStage ? 'agentReplay.loading_assets' : 'agentReplay.parsing'))
+const loadingMessage = computed(() => S.t(sceneStageMessage(store.loadStage)))
 const paneReady = computed(() => !props.file || !!props.blockedReason || !S.online.value.available
-  || !webgl.supported || !!store.err || !!store.hasData
+  || !webgl.supported || !!store.err || (store.hasData && store.loadStage !== 'first-frame')
   || props.file !== S.startedFile.value)
 
 const qualityBadge = computed(() =>
@@ -233,6 +240,7 @@ watch(detailPlayback, (canonical) => S.sceneApi?.setBattleClock?.(canonical?.clo
     recorderReticle,
     annotationOpen,
     annotationTool,
+    settingsLocked,
     pushAnnotationProjection,
     pushAnnotationInteraction,
     pushAnnotationVisibility,
@@ -261,7 +269,6 @@ watch(detailPlayback, (canonical) => S.sceneApi?.setBattleClock?.(canonical?.clo
     pushLabelPrefs,
     markerPrefs3d,
     consumedSeekId,
-    lastFileName,
     loadingMessage,
     paneReady,
     qualityBadge,

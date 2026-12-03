@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CATALOG, makeCache, UPGRADE_TANKS, createMountAt } from '../test/AgentTankopediaTestHelpers.js'
+import t11r3 from '../replay-local/compute/__fixtures__/upgrades/t11r3.json'
 import { flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import AgentTankopedia from './AgentTankopedia.vue'
@@ -80,6 +81,79 @@ describe('AgentTankopedia — XI 两端升级（真实客户端模块，受控�
     expect(armorValues()).toEqual(topArmor)
     expect(wrapper.findComponent(GunArcDiagram).props('pitchLimits')).toEqual(topPitch)
     expect(wrapper.findAll('[data-testid^="tank-ability-"][aria-checked="true"]')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('XX40T 取消只撤销分支，装填与 DPM 同步，未强化链接可重开和前后导航', async () => {
+    const tank = t11r3.tanks.find(tank => tank.modules.tankId === 23361)
+    useTank(tank)
+    const config = { tank: '23361', config: '0', dev: '0', skills: 'repair:4', camo: '1' }
+    const { wrapper, router } = await mountAt(config)
+    const click = async id => {
+      await wrapper.get(`[data-testid="${id}"]`).trigger('click')
+      await flushPromises()
+    }
+    const checked = (page = wrapper) => page.findAll('[data-testid^="tank-ability-"][aria-checked="true"]')
+      .map(option => Number(option.attributes('data-value')))
+    const param = key => Number(wrapper.get(`[data-testid="tank-param-${key}"] .tp-param-value`).text().replaceAll(',', ''))
+    const hp = param('maxHealth')
+    const xp = wrapper.get('[data-testid="tank-full-xp"]').text()
+    expect(checked()).toEqual([22])
+    await click('tank-ability-22')
+    expect(checked()).toEqual([])
+    const cleared = router.currentRoute.value.query
+    const ordinary = tank.modules.upgradeProgression.nodes.filter(node => node.type !== 'NODETYPE_ALTERNATIVE_MECHANIC')
+    expect(cleared).toMatchObject({ ...config, upgrade: 'custom' })
+    expect(new Set(cleared.abilities.split(',').map(Number))).toEqual(new Set(ordinary.map(node => node.id)))
+    expect(wrapper.get('[data-testid="tank-upgrade-top"]').attributes('aria-checked')).toBe('false')
+    const reload = param('gunClipReloadTime')
+    const dpm = param('gunCommonDamagePerMin')
+    await click('tank-ability-22')
+    expect(checked()).toEqual([22])
+    await click('tank-ability-23')
+    expect(checked()).toEqual([23])
+    expect(param('gunClipReloadTime')).toBeLessThan(reload)
+    expect(param('gunCommonDamagePerMin')).toBeGreaterThan(dpm)
+    await click('tank-ability-23')
+    expect(checked()).toEqual([])
+    expect(param('gunClipReloadTime')).toBe(reload)
+    expect(param('gunCommonDamagePerMin')).toBe(dpm)
+    expect(param('maxHealth')).toBe(hp)
+    expect(wrapper.get('[data-testid="tank-full-xp"]').text()).toBe(xp)
+
+    const reopened = await mountAt(cleared)
+    expect(checked(reopened.wrapper)).toEqual([])
+    reopened.wrapper.unmount()
+    await router.push({ query: { ...config, view: 'agent-tankopedia', upgrade: 'stock', abilities: '23' } })
+    await flushPromises()
+    expect(checked()).toEqual([23])
+    router.back()
+    await flushPromises()
+    expect(checked()).toEqual([])
+    expect(param('maxHealth')).toBe(hp)
+    router.forward()
+    await flushPromises()
+    const stockHp = param('maxHealth')
+    const stockDpm = param('gunCommonDamagePerMin')
+    expect(stockHp).toBeLessThan(hp)
+    expect(checked()).toEqual([23])
+    await click('tank-ability-23')
+    expect(checked()).toEqual([])
+    expect(router.currentRoute.value.query.upgrade).toBe('stock')
+    expect(router.currentRoute.value.query.abilities).toBeUndefined()
+    await click('tank-ability-22')
+    expect(checked()).toEqual([22])
+    await click('tank-ability-24')
+    expect(checked()).toEqual([24])
+    await click('tank-ability-24')
+    expect(checked()).toEqual([])
+    expect(param('gunCommonDamagePerMin')).toBe(stockDpm)
+    const stockLink = await mountAt(router.currentRoute.value.query)
+    expect(checked(stockLink.wrapper)).toEqual([])
+    stockLink.wrapper.unmount()
+    await click('tank-upgrade-top')
+    expect(checked()).toEqual([22])
+    expect(param('maxHealth')).toBe(hp)
     wrapper.unmount()
   })
 

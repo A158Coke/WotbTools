@@ -10,6 +10,7 @@ import { PLAYBACK_SPEEDS } from '../composables/usePlaybackTransport.js'
 defineOptions({ name: 'PlaybackTransport' })
 
 const props = defineProps({
+  disabled: Boolean,
   playing: Boolean,
   fullscreenSupported: Boolean,
   isFullscreen: Boolean,
@@ -26,6 +27,7 @@ const props = defineProps({
   floatingFullscreen: Boolean,
   formatClock: { type: Function, default: formatPlaybackClock },
   navEligible: { type: Boolean, default: true },
+  rosterDialog: Boolean,
   rosterEntryVisible: { type: Boolean, default: false },
   rosterOpen: { type: Boolean, default: false },
   shotTicks: { type: Array, default: () => [] },
@@ -40,8 +42,9 @@ const navOwner = Symbol('playback-transport-nav')
 const alive = ref(true)
 onActivated(() => { alive.value = true })
 onDeactivated(() => { alive.value = false })
-const hostsNav = computed(() => alive.value && props.navEligible && !!openNav && !!shellChrome?.immersive.value)
-watch(hostsNav, (on) => shellChrome?.hostNav(navOwner, on), { immediate: true })
+const navHosted = computed(() => alive.value && !!openNav && !!shellChrome?.immersive.value)
+const hostsNav = computed(() => navHosted.value && props.navEligible)
+watch(navHosted, (on) => shellChrome?.hostNav(navOwner, on), { immediate: true })
 onBeforeUnmount(() => shellChrome?.hostNav(navOwner, false))
 const emit = defineEmits(['toggle-play', 'step', 'set-speed', 'seek', 'scrub-start', 'scrub-end', 'toggle-fullscreen', 'toggle-display', 'toggle-annotation', 'toggle-roster'])
 
@@ -67,7 +70,7 @@ function onSpeedKeydown(event) {
   speedTrigger.value?.focus()
 }
 
-const timelineUsable = computed(() => Number(props.duration) > Number(props.startTime))
+const timelineUsable = computed(() => !props.disabled && Number(props.duration) > Number(props.startTime))
 const elapsed = computed(() => Number(props.currentTime) - Number(props.startTime))
 const total = computed(() => Number(props.duration) - Number(props.startTime))
 </script>
@@ -129,7 +132,7 @@ const total = computed(() => Number(props.duration) - Number(props.startTime))
     <button v-if="props.annotationEnabled" type="button" class="pb-btn" data-test="pb-annotation-entry" data-tour="playback-annotation-entry" :aria-label="$t('recon.map.playback.annot.mode')" :title="$t('recon.map.playback.annot.mode')" @click="emit('toggle-annotation')">
       <PencilRuler :size="16" aria-hidden="true" />
     </button>
-    <button v-if="props.rosterEntryVisible" type="button" class="pb-btn" data-test="pb-roster-entry" :aria-pressed="props.rosterOpen" :aria-label="$t(props.rosterOpen ? 'agentReplay.roster_hide' : 'agentReplay.roster_show')" :title="$t(props.rosterOpen ? 'agentReplay.roster_hide' : 'agentReplay.roster_show')" @click="emit('toggle-roster')">
+    <button v-if="props.rosterEntryVisible" type="button" class="pb-btn" data-test="pb-roster-entry" :aria-pressed="props.rosterDialog ? undefined : props.rosterOpen" :aria-haspopup="props.rosterDialog ? 'dialog' : undefined" :aria-expanded="props.rosterDialog ? props.rosterOpen : undefined" :aria-label="$t(props.rosterOpen ? 'agentReplay.roster_hide' : 'agentReplay.roster_show')" :title="$t(props.rosterOpen ? 'agentReplay.roster_hide' : 'agentReplay.roster_show')" @click="emit('toggle-roster', $event.currentTarget)">
       <Users :size="16" aria-hidden="true" />
     </button>
     <button v-if="props.displayEnabled" ref="gearEl" type="button" class="pb-btn pb-secondary-entry" data-test="pb-secondary-entry" data-testid="display-toggle" data-tour="playback-display" :aria-expanded="props.displayOpen" aria-haspopup="dialog" :aria-label="$t('recon.map.playback.panel_display')" @click="emit('toggle-display', gearEl)">
@@ -197,7 +200,7 @@ const total = computed(() => Number(props.duration) - Number(props.startTime))
 
 .pb-icon { flex: none; }
 .pb-unavailable { flex-basis: 100%; color: var(--color-text-tertiary); font: var(--type-caption); }
-.pb-time { margin-inline: auto; color: var(--color-text-secondary); font: var(--type-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pb-time { margin-inline: auto; color: var(--color-text-primary); font: var(--type-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .pb-controls.phone-form { justify-content: center; }
 .phone-form .pb-btn { padding: 0 var(--space-1); }

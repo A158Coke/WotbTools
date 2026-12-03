@@ -1,10 +1,22 @@
 import { foliageClip } from '../sceneryMaterials.js'
 import { QUALITY_PRESETS } from './quality.js'
 import { persistBoolPref } from './preferences.ts'
-import type { RenderSettingsPatch } from './renderSettings.ts'
-import type { Host } from '../playbackScene.js'
+import { renderSettingsLocked, type ApplyResult, type RenderSettingsPatch, type RenderTarget } from './renderSettings.ts'
+import type { PlaybackHost } from './sceneHost.js'
+import type { AnnotationInteractionConfig } from './annotationScene.js'
 
-export function createPlaybackApi(S: Host) {
+type ApiHost = Pick<PlaybackHost,
+  | 'store' | 'session' | 'stageReloadReplay' | 'DATA' | 'T' | 'START' | 'END' | 'PLAYING'
+  | 'setPaused' | 'setPlaying' | 'setSpeed' | 'setBattleClock' | 'seekTo'
+  | 'camera' | 'renderer' | 'cameraRuntime' | 'perf' | 'perfProbe' | 'gpu'
+  | 'Q' | 'ARMOR_HIGHLIGHT' | 'applyRenderSettings' | 'setQuality' | 'requestWaterReflectionRefresh'
+  | 'annotationScene' | 'battleMarkers' | 'labels' | 'tread' | 'vehicles'
+  | 'MAP_BASES_KIND' | 'MAP_SPAWN_POINTS' | 'buildBases' | 'buildSpawns' | 'refreshSpawnColors'
+  | 'destroyed' | 'viewPaused' | 'rafId' | 'invalidate' | 'teardownSession' | 'disposeCore'
+>
+
+export function createPlaybackApi(S: ApiHost) {
+  const locked = () => renderSettingsLocked(S.store.settingsPhase)
   return {
     loadData: S.session.loadData,
     loadMapOnly: S.session.loadMapOnly,
@@ -15,7 +27,7 @@ export function createPlaybackApi(S: Host) {
         S.invalidate();
       }
     },
-    setMapSpawns(points: unknown) {
+    setMapSpawns(points: ApiHost['MAP_SPAWN_POINTS']) {
       S.MAP_SPAWN_POINTS = Array.isArray(points) ? points : null;
       if (S.session.sessionMode() === 'map' && S.store.mapReady) {
         S.buildSpawns();
@@ -48,32 +60,33 @@ export function createPlaybackApi(S: Host) {
       S.store.seekFrac = 0;
       S.invalidate();
     },
-    togglePlay: () => S.setPlaying(!S.PLAYING),
-    setPlaying: S.setPlaying,
+    togglePlay: () => !locked() && S.setPlaying(!S.PLAYING),
+    setPlaying: (playing: boolean) => { if (!locked()) S.setPlaying(playing) },
     setAnnotations: (annotations: unknown) => S.annotationScene.setAnnotations(annotations),
-    setAnnotationInteraction: (config: { enabled?: boolean; tool?: string; width?: number; eraserWidth?: number } = {}) => S.annotationScene.setAnnotationInteraction(config),
+    setAnnotationInteraction: (config: AnnotationInteractionConfig = {}) => S.annotationScene.setAnnotationInteraction(config),
     setAnnotationsVisible: (visible: boolean) => S.annotationScene.setAnnotationsVisible(visible),
-    setSpeed: S.setSpeed,
+    setSpeed: (speed: number) => { if (!locked()) S.setSpeed(speed) },
     setFlySpeed: (n: number) => S.cameraRuntime.setFlySpeed(n),
-    flyTick: (dt: number, pressed: Set<string>) => S.cameraRuntime.flyTick(dt, pressed),
+    flyTick: (dt: number, pressed: Set<string>) => !locked() && S.cameraRuntime.flyTick(dt, pressed),
     invalidate: S.invalidate,
     settleCamera: () => { S.requestWaterReflectionRefresh(); S.invalidate(); },
-    seekFraction: (frac: number) => { if (S.DATA) S.seekTo(S.START + frac * (S.END - S.START)); },
-    seekTime: (t: number) => { if (S.DATA) S.seekTo(t); },
-    seekBy: (delta: number) => { if (S.DATA) S.seekTo(S.T + delta); },
+    seekFraction: (frac: number) => { if (!locked() && S.DATA) S.seekTo(S.START + frac * (S.END - S.START)); },
+    seekTime: (t: number) => { if (!locked() && S.DATA) S.seekTo(t); },
+    seekBy: (delta: number) => { if (!locked() && S.DATA) S.seekTo(S.T + delta); },
     setBattleClock: S.setBattleClock,
-    setCam: (mode: string) => S.cameraRuntime.setCam(mode),
+    setCam: (mode: string) => !locked() && S.cameraRuntime.setCam(mode),
     cameraDistanceState: () => S.cameraRuntime.cameraDistanceState(),
-    setCameraDistance: (v: number) => S.cameraRuntime.setCameraDistance(v),
+    setCameraDistance: (v: number) => !locked() && S.cameraRuntime.setCameraDistance(v),
     setMobileTouch: (enabled: boolean) => S.cameraRuntime.setMobileTouch(enabled),
-    setFollow: (eid: number | null) => S.cameraRuntime.setFollow(eid),
+    setFollow: (eid: number | null) => !locked() && S.cameraRuntime.setFollow(eid),
     setBattleMarkers: (on: boolean) => {
       S.battleMarkers?.setEnabled(!!on);
       S.battleMarkers?.update(S.T);
       S.invalidate();
     },
-    setGlb: (on: boolean) => { if (!S.Q.forceGlb && (S.Q.allowGlb || !on)) S.vehicles.applyGlbToggle(on); S.requestWaterReflectionRefresh(); S.invalidate(); },
+    setGlb: (on: boolean) => { if (locked()) return; if (!S.Q.forceGlb && (S.Q.allowGlb || !on)) S.vehicles.applyGlbToggle(on); S.requestWaterReflectionRefresh(); S.invalidate(); },
     setTreadMarks: (on: boolean) => {
+      if (locked()) return
       S.store.treadOn = !!on;
       S.tread.updateTrails();
       S.invalidate();
@@ -97,18 +110,8 @@ export function createPlaybackApi(S: Host) {
       if (S.renderer && S.camera) S.labels.updateLabels();
       S.requestWaterReflectionRefresh();
     },
-    setLogdepth: (on: boolean) => {
-      S.LOGDEPTH = !!on;
-      persistBoolPref('pb_logdepth', on);
-      S.store.logdepth = !!on;
-    },
-    setDynres: (on: boolean) => {
-      const v = !!on;
-      if (S.DYNRES !== v && S.perf) S.perf.interrupt('dynres-change');
-      S.DYNRES = v;
-      persistBoolPref('pb_dynres', v);
-      S.store.dynres = v;
-    },
+    setLogdepth: (on: boolean) => S.applyRenderSettings({ logdepth: on }),
+    setDynres: (on: boolean) => S.applyRenderSettings({ dynres: on }),
     setArmorHighlight: (on: boolean) => {
       if (S.perf && S.ARMOR_HIGHLIGHT !== !!on) S.perf.interrupt('armor-setting-change');
       S.ARMOR_HIGHLIGHT = !!on;
@@ -116,22 +119,29 @@ export function createPlaybackApi(S: Host) {
       S.store.armorHighlight = !!on;
       if (!S.ARMOR_HIGHLIGHT) {
         S.cameraRuntime.releaseArmorHighlightRenderTargets();
-      } else if (S.cameraRuntime.cam() === 'recorder' && S.renderer) {
+      } else if (S.cameraRuntime.cam() === 'recorder' && S.renderer && S.camera) {
         S.cameraRuntime.prewarmArmorHighlight(S.camera);
       }
       S.invalidate();
     },
-    setContactShadows: (on: boolean) => {
-      const v = !!on;
-      S.CONTACT_SHADOWS_PREF = v;
-      S.store.contactShadowsPref = v;
-      persistBoolPref('pb_contact_shadows', v);
-      S.contactShadowCtl.setEnabled(v);
-      S.syncSunShadow?.();
-    },
+    setContactShadows: (on: boolean) => S.applyRenderSettings({ contactShadows: on }),
     setQuality: S.setQuality,
-    applyRenderSettings: async (patch: RenderSettingsPatch): Promise<boolean> => S.applyRenderSettings(patch),
-    setPaused: S.setPaused,
+    applyRenderSettings: (patch: RenderSettingsPatch): Promise<ApplyResult> => S.applyRenderSettings(patch),
+    pendingSettings: (): RenderTarget | undefined => S.session.pendingSettings(),
+    discardLoadingSettings: (): void => S.session.discardLoadingSettings(),
+    retrySettings: (): Promise<ApplyResult> => S.session.retrySettings(),
+    async reloadAfterSettingsFailure() {
+      if (!S.stageReloadReplay || S.store.settingsPhase !== 'failed') return
+      const epoch = S.session.sessionEpoch()
+      const isCurrent = () => !S.destroyed && epoch === S.session.sessionEpoch() && S.store.settingsPhase === 'failed'
+      try { await S.stageReloadReplay(S.store.contactShadowsPref, isCurrent) } catch { return }
+      if (isCurrent()) location.reload()
+    },
+    setPaused(value: boolean) {
+      S.viewPaused = value
+      if (locked()) { S.session.resumeSettings(); return }
+      S.setPaused(value)
+    },
     qualityPresets: QUALITY_PRESETS,
     destroy() {
       S.destroyed = true;
@@ -145,33 +155,9 @@ export function createPlaybackApi(S: Host) {
       S.store.assetDegraded = false;
       cancelAnimationFrame(S.rafId);
       S.teardownSession();
-      S.annotationScene.dispose();
-      removeEventListener('resize', S.onResize);
-      S.annotationScene.detach();
-      S.cameraRuntime.detachListeners();
-      S.sizeObserver?.disconnect();
-      S.sizeObserver = null;
-      if (S.DEBUG) {
-        delete window.__scene; delete window.__camera; delete window.__controls; delete window.__setFollow; delete window.__renderer;
-        delete window.__pbV; delete window.__gdbg; delete window.__battleFx;
-        delete window.__destructStage; delete window.__destructDebug;
-        delete window.__waterCoast;
-      }
+      S.disposeCore();
       S.perfProbe.dispose();
-      if (S.renderer) {
-        try { S.renderer.domElement.removeEventListener('pointerdown', S.cameraRuntime.onScenePointerDown); } catch (_) {}
-        try { S.renderer.domElement.removeEventListener('pointerup', S.cameraRuntime.onScenePointerUp); } catch (_) {}
-      }
-      if (S.controls) {
-        S.annotationScene.restoreTouches();
-        try { S.controls.dispose(); } catch (_) {}
-      }
-      if (S.renderer) {
-        S.gpu?.dispose();
-        S.renderer.dispose();
-        try { S.renderer.forceContextLoss(); } catch (_) {}
-        S.renderer.domElement.remove();
-      }
+      S.gpu?.dispose();
     },
   };
 }

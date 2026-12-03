@@ -98,7 +98,6 @@ export function buildWorldPanelHtml(
         shotErrorHtml(): string
         eqBadge(equipment: unknown): string
         shellIdParts(gid: number): { local: number; nation: number } | null
-        decodeModules(mask: number): string[]
         srQualityIssues(shot: ReplayShot): string[]
         sTS: PoseTickSample[]
     },
@@ -133,11 +132,11 @@ export function buildWorldPanelHtml(
                 (s.segment ? ' · 装甲组=' + (s.armor_group || '—') : '') + '</div>';
         })() +
         (function() {
-            const cr3 = ctx.decodeModules(s.crit_modules || 0);
-            const ds3 = ctx.decodeModules(s.destroyed_modules || 0);
-            if (!cr3.length && !ds3.length) return '';
-            return '<div class="ctrl-row" style="font-size:10px;color:var(--yellow);">模块: ' +
-                cr3.concat(ds3.map(n3 => n3 + '(摧毁)')).join(' · ') + '</div>';
+            const damaged = typeof s.crit_modules === 'number' ? s.crit_modules >>> 0 : 0;
+            const severe = typeof s.destroyed_modules === 'number' ? s.destroyed_modules >>> 0 : 0;
+            if (!damaged && !severe) return '';
+            return '<div class="ctrl-row" style="font-size:10px;color:var(--yellow);">组件位图: 受损 0x' +
+                damaged.toString(16) + ' · 重创 0x' + severe.toString(16) + '</div>';
         })() +
         (s.shooter_aim ? '<div class="ctrl-row" style="font-size:10px;color:var(--muted);">瞄准: 炮塔偏航 ' +
             s.shooter_aim.turret_rel_yaw.toFixed(4) + ' rad' +

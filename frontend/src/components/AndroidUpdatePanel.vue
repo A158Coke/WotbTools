@@ -11,6 +11,9 @@ const checking = computed(() => props.update.checking.value
   || (snapshot.value?.checkState === 'checking' && !props.update.error.value))
 const canDownload = computed(() => snapshot.value && ['optional', 'mandatory'].includes(snapshot.value.state)
   && ['idle', 'downloadFailed', 'verifyFailed'].includes(snapshot.value.download.state))
+const canRestartDownload = computed(() => snapshot.value && ['optional', 'mandatory'].includes(snapshot.value.state)
+  && download.value?.state === 'paused'
+  && ['waitingRetry', 'pausedUnknown'].includes(download.value.failureReason ?? ''))
 const canInstall = computed(() => download.value?.taskToken
   && ['ready', 'installPermissionRequired', 'installRequestFailed'].includes(download.value.state)
   && download.value.failureReason !== 'unsupportedArtifact')
@@ -47,10 +50,12 @@ function bytes(value: number | null | undefined): string {
           <p data-testid="update-progress">{{ download.progressPercent == null ? $t('androidUpdate.unknownProgress') : `${download.progressPercent}%` }} · {{ bytes(download.downloadedBytes) }} / {{ bytes(download.totalBytes) }}</p>
         </template>
         <p v-if="download.failureReason" class="android-update-hint" data-testid="update-failure">{{ $t(`androidUpdate.failure.${download.failureReason}`) }}</p>
+        <p v-if="canRestartDownload" class="android-update-hint" data-testid="update-restart-hint">{{ $t('androidUpdate.restartHint') }}</p>
       </section>
       <div class="android-update-actions">
         <AppButton :disabled="checking || update.acting.value || selectingPackage" data-testid="update-refresh" @click="update.refresh">{{ $t('androidUpdate.check') }}</AppButton>
         <AppButton v-if="canDownload || replaceUnsupported" variant="primary" :loading="update.acting.value" :disabled="update.acting.value" data-testid="update-download-action" @click="update.download">{{ $t(replaceUnsupported ? 'androidUpdate.replaceDownload' : 'androidUpdate.download') }}</AppButton>
+        <AppButton v-if="canRestartDownload" variant="primary" :loading="update.acting.value" :disabled="update.acting.value" data-testid="update-restart-action" @click="update.download">{{ $t('androidUpdate.restartDownload') }}</AppButton>
         <AppButton v-if="canInstall" variant="primary" :loading="update.acting.value" :disabled="update.acting.value" data-testid="update-install" @click="update.install">{{ $t(download?.state === 'installPermissionRequired' ? 'androidUpdate.allowInstall' : 'androidUpdate.install') }}</AppButton>
         <AppButton v-if="snapshot?.state === 'optional'" :disabled="update.acting.value || selectingPackage" data-testid="update-later" @click="update.dismiss(); update.close()">{{ $t('androidUpdate.later') }}</AppButton>
         <AppButton data-testid="update-close" @click="update.close">{{ $t('androidUpdate.close') }}</AppButton>

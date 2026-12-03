@@ -130,6 +130,8 @@
     "check": "Check for updates",
     "download": "Download update",
     "replaceDownload": "Download supported version",
+    "restartDownload": "Download again",
+    "restartHint": "The system cannot resume this download. Downloading again discards the partial file and starts over.",
     "install": "Install now",
     "allowInstall": "Allow installation and continue",
     "later": "Later",
@@ -274,7 +276,8 @@
     "job_failed": "The task failed.",
     "diagnostic_id": "Diagnostic ID: {id}",
     "copy_diagnostic_id": "Copy ID",
-    "diagnostic_id_copied": "Copied"
+    "diagnostic_id_copied": "Copied",
+    "HUNDRED_DELETE_REASON_TEXT_TOO_LONG": "Delete reason text is limited to 500 characters"
   },
   "upload": {
     "already_listed": "These replays are already in the list.",
@@ -477,7 +480,22 @@
     "heroTotal": "Records"
   },
   "hofAdmin": {
+    "pendingCount": {
+      "navKnown": "{name}, {total} submissions awaiting 100-battle or 3 Marks review",
+      "navUnknown": "{name}, number awaiting 100-battle or 3 Marks review unknown",
+      "loading": "Loading the 100-battle and 3 Marks pending counts.",
+      "updating": "Updating the 100-battle and 3 Marks pending counts.",
+      "totals": "{total} awaiting review (100-battle: {hundred}, 3 Marks: {mark3}). Last checked {time}.",
+      "empty": "Nothing awaiting review (100-battle: {hundred}, 3 Marks: {mark3}). Last checked {time}.",
+      "refresh": "Refresh pending counts",
+      "offline": "Offline. Pending counts are unavailable.",
+      "unauthorized": "Sign in again to refresh pending counts.",
+      "forbidden": "You do not have permission to read pending counts.",
+      "timeout": "The pending count request timed out.",
+      "unavailable": "Pending counts are unavailable. Refresh to try again."
+    },
     "reviewQueue": "Review queue",
+    "proofLoadError": "Evidence image {number} could not be loaded",
     "reviewDetail": "Review details",
     "reviewBack": "Back to queue",
     "reviewPrev": "Previous",
@@ -555,7 +573,7 @@
     "bulkDelete": "Bulk delete",
     "bulkDeleteTitle": "Delete the selected entries?",
     "bulkDeleteHint": "This permanently deletes the {count} selected Hall of Fame records. They disappear from the Hall of Fame immediately; the same replay can be uploaded again later.",
-    "bulkDeleteHintModeration": "This deletes the {count} selected current records. Only CURRENT records can be deleted; any other record fails individually and is kept. Deleted records are not restored.",
+    "bulkDeleteHintModeration": "This permanently deletes the {count} selected records. Records that cannot be deleted fail individually and are kept. Deleted records are not restored.",
     "bulkDeleteConfirmInput": "Type DELETE to confirm:",
     "bulkDeleting": "Deleting…",
     "bulkSummary": "{requested} requested: {deleted} deleted, {failed} failed.",
@@ -754,7 +772,7 @@
     },
     "delete": "Delete",
     "deleting": "Deleting…",
-    "deleteConfirm": "Delete this current record? Historical records will not be restored.",
+    "deleteConfirm": "Delete this record? It is permanently removed for every status; historical records will not be restored.",
     "deleteReason": "Delete reason",
     "deleteReasonRequired": "Choose a delete reason",
     "deleteReasonText": "Details (required when choosing Other)",
@@ -1164,7 +1182,6 @@
     "HUNDRED_NOT_HIGHER": "The new score must be strictly higher than the current record",
     "HUNDRED_SUBMISSION_NOT_PENDING": "This submission is no longer pending",
     "HUNDRED_APPROVE_STALE": "The score is no longer higher than the current record",
-    "HUNDRED_NOT_CURRENT": "Only the current record can be deleted",
     "HUNDRED_FORBIDDEN": "You are not allowed to operate this submission",
     "HUNDRED_REJECT_REASON_REQUIRED": "A reject reason is required",
     "HUNDRED_REJECT_REASON_TEXT_REQUIRED": "Details are required when choosing Other",
@@ -1536,12 +1553,17 @@
           "DRIVER": "Driver",
           "GUNNER": "Gunner",
           "LOADER": "Loader",
+          "RADIOMAN": "Radio operator",
+          "RADIO": "Radio",
           "UNKNOWN": "Unknown component"
         },
         "module_value": {
           "DAMAGED_DEGRADED": "Damaged",
+          "MODULE_CRITICAL": "Critically damaged",
           "CRITICAL_DISABLED": "Disabled",
           "CREW_SHELL_SHOCKED": "Shell-shocked",
+          "CREW_INJURED": "Crew injured",
+          "CREW_CRITICAL": "Severe crew injury",
           "UNKNOWN": "Unknown"
         },
         "consumable": "Consumable",
@@ -1750,6 +1772,8 @@
   },
   "agentReplay": {
     "title": "3D replay",
+    "initializing_scene": "Initializing the 3D scene…",
+    "still_processing": "The 3D scene is still loading. Please wait.",
     "pick_hint": "Replays are parsed locally in your browser; the file is never uploaded.",
     "parsing": "Parsing…",
     "error_parse": "Parse failed: ",
@@ -1808,12 +1832,18 @@
     "q_mid": "Mid",
     "q_high": "High",
     "q_ultra": "Ultra",
-    "q_title": "Quality: pick it before loading, or change it anytime in Graphics & performance (reloads the replay from the start); URL ?q=low|mid|high|ultra also works",
+    "q_title": "Choose the quality before loading, or change it during playback in Graphics & performance. Changing quality keeps your place in the replay. You can also set it in the URL with ?q=low|mid|high|ultra.",
     "q_desc": "Low = minimap ground (box models) · Mid = baked overhead view (buildings & trees) + real models + AA · High = layered ground + buildings · Ultra = max fill rate (DPR 2, 512 terrain)",
     "settings_title": "Graphics & performance",
     "settings_sound": "Gunfire sound",
     "settings_sound_hint": "Spatial gunfire from vehicles firing in the replay; volume follows camera distance. Only this switch changes — the renderer is not rebuilt.",
-    "settings_reload_note": "Changing quality, log depth, dynamic resolution or contact shadows reloads the replay from the start; the other options apply immediately. One save triggers at most one reload.",
+    "settings_apply_when_ready": "After you save, gunfire sound and armor highlighting update immediately. The latest rendering settings apply when this replay finishes loading.",
+    "settings_reload_note": "Quality, log depth and contact shadows rebuild the 3D scene at the current time. Dynamic resolution applies immediately.",
+    "settings_applying": "Applying 3D settings…",
+    "settings_pending": "3D settings pending",
+    "settings_failed": "Could not apply 3D settings. {msg}",
+    "settings_recover_reload": "Reload page (progress may restart)",
+    "settings_save_warning": "Settings applied. Some preferences could not be saved.",
     "settings_save": "Save",
     "settings_reload_failed": "Could not stage the current replay, so the reload was cancelled and the current view kept. Try again.",
     "team1": "Team 1",
@@ -1825,7 +1855,14 @@
     "banner_draw": "DRAW",
     "pb_hint": "All 14 vehicles replayed continuously: poses, turret/gun tracking, shell flight and live HP / kill feed. Parsing happens locally and takes a few seconds.",
     "loading_assets": "Fetching map / terrain / scenery assets…",
-    "asset_degraded": "Some map assets failed to load; terrain, scenery or textures may be missing.",
+    "reading_replay": "Reading replay…",
+    "decoding_textures": "Decoding textures…",
+    "building_scenery": "Building scenery…",
+    "resolving_map": "Finding map…",
+    "preparing_vehicles": "Preparing vehicle models…",
+    "preparing_frame": "Preparing the first frame…",
+    "load_details": "Diagnostic details",
+    "asset_degraded": "Some scene assets failed to load. Terrain, textures or vehicle models may use fallbacks.",
     "no_file": "Pick a .wotbreplay replay above to start.",
     "destroyed_by_environment": "destroyed"
   },
@@ -1951,9 +1988,9 @@
           "scope": "Time to full charge"
         }
       },
-      "choice_preview": "Option {n} · pending",
+      "choice_preview": "Option {n} · preview only",
       "choice_applied": "Option {n} · active",
-      "choice_unresearched": "No option researched",
+      "choice_unresearched": "No enhancement selected. The base mechanic remains active without a bonus from this group.",
       "choice_unavailable": "Upgrade status unavailable",
       "choice_number": "Option {n}",
       "missing_mechanic_values": "A dash marks a base value missing from this dataset.",
@@ -2267,6 +2304,7 @@
     "ricochet": "Ricochet angle"
   },
   "agentShots": {
+    "component_damage": "Module and crew damage",
     "title": "Shot analysis",
     "hint": "Pick a replay above; the full shot chain is parsed locally in your browser. Shot count follows one firing event. Click a row for shell, hit verdict and data quality.",
     "pick": "Pick replay file",
@@ -2405,9 +2443,7 @@
     "haptics": "Haptics",
     "hapticsHint": "A short buzz on Android when you switch, confirm or hit an error",
     "sound": "Sounds",
-    "soundHint": "Short tones for main actions, completions and errors; muted when reduced motion is on",
-    "battleSound": "3D replay gun sounds",
-    "battleSoundHint": "Client-built-in cannon sounds on fire, attenuated by camera distance"
+    "soundHint": "Short tones for main actions, completions and errors; muted when reduced motion is on"
   },
   "notifications": {
     "title": "Notifications",

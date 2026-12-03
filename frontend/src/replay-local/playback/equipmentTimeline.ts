@@ -2,6 +2,7 @@ import type { AgentPlaybackFacet, AgentVehicleTrack } from '../../api/agent-repl
 import type { ConsumableTransition, ModuleCrewTransition, PlaybackConfidence, VehicleBattleLoadout } from '../../types/playback-v2.js'
 import { EPS, type CanonicalReplayFacts, type ReplayClock } from '../canonical/facts.js'
 import { consumableItemId, consumableStateName, provisionItemId } from './itemCodes.js'
+import { moduleCrewTransitionOf } from '../../utils/battlePlaybackLoadoutV2.js'
 
 
 export function toLoadout(vehicles: AgentVehicleTrack[], replayVersion: string | null): VehicleBattleLoadout | null {
@@ -171,11 +172,6 @@ export function consumableTransitions(
     .map(({ t }) => t)
 }
 
-const MODULE_COMPONENTS = new Set([
-  'ENGINE', 'AMMO_RACK', 'FUEL_TANK', 'RIGHT_TRACK', 'LEFT_TRACK', 'GUN', 'TURRET_ROTATOR',
-  'OBSERVATION_DEVICE', 'COMMANDER', 'DRIVER', 'GUNNER', 'LOADER', 'RADIOMAN', 'RADIO',
-])
-
 export function moduleCrewTransitions(
   pb: AgentPlaybackFacet, entityIds: number[], clock: ReplayClock, recorderVisible: boolean,
 ): ModuleCrewTransition[] {
@@ -185,20 +181,9 @@ export function moduleCrewTransitions(
   for (const m of pb.module_crew_states ?? []) {
     if (!eids.has(m.vehicle_eid)) continue
     const t = m.clock - clock.startRaw
-    if (!Number.isFinite(t) || t < 0) continue
-    const component = String(m.component ?? '').toUpperCase()
-    if (!MODULE_COMPONENTS.has(component)) continue
-    let state: string | null
-    switch (String(m.state ?? '').toUpperCase()) {
-      case 'FULL_REPAIRED_CLEAR':
-      case 'CREW_HEALED': state = null; break
-      case 'AUTO_REPAIRED_TO_DAMAGED': state = 'DAMAGED_DEGRADED'; break
-      case 'DAMAGED_DEGRADED': state = 'DAMAGED_DEGRADED'; break
-      case 'CRITICAL_DISABLED': state = 'CRITICAL_DISABLED'; break
-      case 'CREW_SHELL_SHOCKED': state = 'CREW_SHELL_SHOCKED'; break
-      default: continue
-    }
-    out.push({ timeSec: t, component, state, recorderVisible: true, confidence: 'HIGH' })
+    if (t < 0) continue
+    const transition = moduleCrewTransitionOf(m, t)
+    if (transition) out.push(transition)
   }
   return out.sort((a, b) => a.timeSec - b.timeSec)
 }

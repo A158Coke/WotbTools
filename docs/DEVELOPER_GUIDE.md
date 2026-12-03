@@ -156,6 +156,7 @@ HTTP shape 变更遵循 `OpenAPI → generated FE transport → backend mapper/s
 | Observability | Prometheus/Loki/Alloy/Grafana config | Yecao Compose、local state | config/runtime、Tofu | `grafana` | `observability.yml` |
 | Caddy / TX Alloy | gateway / TX shipper config | TX Compose | config validation | — | `caddy.yml` / `alloy-tx.yml` |
 | Komodo 控制平面 | Core/Mongo Compose、plan guard | Yecao Core/Mongo runtime、`/opt/komodo` local state、DNSPod | Compose 契约、Tofu validation | `komodo` | `komodo-controller.yml` |
+| 新无状态 app worker | `ops/add-node`、`infra/ansible/` inventory 与 SOPS 节点信封 | Ubuntu 24.04 amd64 的 Docker、管理网、Periphery 和 Alloy | `ci-app-worker.yml` 校验输入和角色，可销毁 VM 独立验收 | [操作手册](operations/app-worker-bootstrap.md) | 运维人员通过 SSH 执行 |
 | Komodo Periphery (Yecao / TX1 / TX2) | pinned release manifest、每宿主 target profile、共享 config/unit | 各宿主 `/usr/local/bin/periphery`、`/etc/komodo`、systemd unit；Yecao `/opt/periphery`、TX1 `/opt/wotb-tx/periphery`、TX2 `/opt/wotb-tx2/periphery` 暂存 | release/config/unit/target 契约、onboarding 生命周期与 lock fixture | — | `komodo-periphery.yml` |
 | Komodo 声明式资源 | `infra/komodo/resources/**` 的 ResourceSync 与 Server 期望状态 | Komodo 控制面（只由人工在 UI apply，CI 不 apply） | `scripts/ci/test-komodo-resources.py`（tomllib 结构契约） | — | —（仅 deployment PR gate） |
 | Deployment / Python | shared deploy policy / common Python tools、map-semanticizer 与 tools 的 stdlib unittest | shared scripts | contract smokes / unit tests | — | — |
@@ -188,8 +189,9 @@ API 错误由 `GlobalExceptionHandler` 与 Security 的 canonical entry point/ac
 - `creator`：bilibili UP/优秀作品共用五表目录，按类型隔离分类和 UID/BV 标识；统一 recommendations API、服务和事务锁；管理使用 `content-admin`。契约见 [`features/bilibili-creators.md`](features/bilibili-creators.md)。
 - `tournament`：按年份/区服/季赛配置积分规则、截图排名的共享草稿、CSV 整表替换、正式榜单、修正与审计；同域 `Broadcast*` 管理五服联赛直播目录。契约见 [`features/tournament-points.md`](features/tournament-points.md) 与 [`features/league-broadcasts.md`](features/league-broadcasts.md)。
 - `replay`：只剩 `/api/health` 与名人堂共用的 `ReplayCapacityLimiter`。
+- 生产健康调查入口位于 `deploy/observability/production-health/`。改动规则或告警标签时同步核对 `health_contract.py` 以及 promtool 和隔离演练。部署身份由各服务的部署脚本写入并通过私有管理面暴露。改动 Yecao 发布流程或 Prometheus 挂载时，运行 `bash deploy/test-ai-deploy-isolation.sh` 验证单独发布 AI 对运行实例的影响。[值班手册](operations/observability-runbook.md#dsh-生产健康调查)
 - `battledata`：匿名接收最小化 Random/Rating 战斗观察，站点管理员可只读审计持久化数据；验证后按 arenaId 首次有效写入，不解析回放、不关联用户。客户端隔离、隐私与数据归属见 [Replay Pipeline](architecture/replay-pipeline.md#匿名-battle-data-collector)，配额与开关见 [运维手册](operations/observability-runbook.md#battle-data-collector)。
-- `sitefeedback`：认证用户从首页页脚和「更多」提交站点反馈（原因标签、说明、当前 view id），站点管理员在独立的 `admin-site-feedback` 页查询、切换 `PENDING`/`FIXED` 状态和硬删除；不保存用户 ID，无法回复提交者。文本规则与 `aireviewfeedback` 共用 `util.text.UserText`；HTTP 字段以 OpenAPI 为准。
+- `sitefeedback`：认证用户从首页页脚和「更多」提交站点反馈（原因标签、说明、当前 view id）；提交时记录作者身份（keycloak user id + 用户名/显示名快照）。作者与站点管理员构成一对一回复线程：作者端点在 `/api/users/site-feedback*`（列表、线程、回复、已读、未读计数，`/api/users/**` 统一要求登录），管理员端点在 `/api/admin/site-feedback*`（详情含 replies、回复、已读、状态 PATCH）。状态为 `PENDING`/`REPLIED`/`FIXED`/`CLOSED`（V51 扩态；V52 为回复增加 `client_key` 幂等键）：管理员回复自动置 `REPLIED`，作者回复自动回 `PENDING`；回复请求必须携带发送方生成的 `clientKey`（按 feedback + role + sender 唯一），同一 key 的重试返回原回复，201 丢失后重试不会重复入库；未读按各侧 last-read 回复 id 计算（`*_last_read_id` 单调推进，只接受对方角色的回复；回复 id 插入顺序即读位置依据，不依赖事务时间戳；发送回复不推进读位置——发送方尚未看到的对方回复必须保持未读，读位置只由显式已读端点按已看到的回复推进），回复事务先 `SELECT … FOR UPDATE` 锁反馈行，串行化同一线程的回复与状态更新；详情（行投影 + 聚合回复列表）由单条 SQL 读取，状态/计数与 replies 来自同一语句快照，并发回复不会产生混合结果。无作者的历史匿名行只读，不可回复。站点管理员在独立的 `admin-site-feedback` 页查询、改状态和硬删除（级联删除回复）。文本规则与 `aireviewfeedback` 共用 `util.text.UserText`；HTTP 字段以 OpenAPI 为准。
 - `aireviewfeedback`：认证用户提交 AI 复盘反馈及复制回复快照，站点管理员可查询、切换 `PENDING`/`FIXED` 状态和硬删除；不保存用户 ID 或回放。详情见 [AI Review](architecture/ai-review.md#用户反馈)。
 
 ### 客户端 Replay Engine
@@ -290,7 +292,7 @@ League Rating 的适用范围、完整性门槛、公式、批次汇总与导出
 | `POST /api/admin/hof/hundred/submissions/bulk-delete` | `{ids, reason, reasonText}` | 同上 |
 | `POST /api/admin/hof/mark3/submissions/bulk-delete` | `{ids, reason, reasonText}` | 同上 |
 
-共同语义：每个目标跑在**独立事务**中（`TransactionTemplate`，禁止 `this.method()` 自调用绕过 Spring 代理），因此允许 partial success；单批去重后上限 100 → 400 `BULK_LIMIT_EXCEEDED`。用户批量删除的 `confirm` 缺失/false → 整批 400 `CONFIRMATION_REQUIRED`，且逐用户复用 `deleteOneInternal` 的全部业务保护（self-delete 保护、打手依赖阻断、先删本地 profile 再删 Keycloak、审计日志）。HoF 批量删除**逐条复用权威单条删除语义**：单场仍是 hard delete（audit 快照 + 真删行 + commit 后引用计数清理物理文件），百场/三环仍是 soft delete（仅 CURRENT 可删，`CURRENT` → `DELETED`）；非 CURRENT 逐条失败于 `HUNDRED_NOT_CURRENT` / `MARK3_NOT_CURRENT` 而不阻塞其他记录。百场/三环的 reason 是批次级参数，先整体校验一次（参数错误整批 400，不表现为逐条失败）。
+共同语义：每个目标跑在**独立事务**中（`TransactionTemplate`，禁止 `this.method()` 自调用绕过 Spring 代理），因此允许 partial success；单批去重后上限 100 → 400 `BULK_LIMIT_EXCEEDED`。用户批量删除的 `confirm` 缺失/false → 整批 400 `CONFIRMATION_REQUIRED`，且逐用户复用 `deleteOneInternal` 的全部业务保护（self-delete 保护、打手依赖阻断、先删本地 profile 再删 Keycloak、审计日志）。HoF 批量删除**逐条复用权威单条删除语义**：单场仍是 hard delete（audit 快照 + 真删行 + commit 后引用计数清理物理文件），三环仍是 soft delete（仅 CURRENT 可删，`CURRENT` → `DELETED`）；百场自 V50 起改为**状态无关 hard delete**（同事务 `hundred_admin_log` 审计快照（删除前原始状态）+ 删 evidence 行（FK RESTRICT）+ 真删 submission 行 + commit 后引用计数清理物理文件）；三环非 CURRENT 逐条失败于 `MARK3_NOT_CURRENT` 而不阻塞其他记录，百场无状态门、不存在的 id 以 `HUNDRED_SUBMISSION_NOT_FOUND` 逐条失败。百场/三环的 reason 是批次级参数，先整体校验一次（参数错误整批 400，不表现为逐条失败）。
 
 新增错误码（`util/ErrorCode.java`）：`BULK_LIMIT_EXCEEDED`、`INVALID_USER_SEGMENT`、`IDP_FILTER_REQUIRES_KEYCLOAK_SEGMENT`。
 
@@ -389,10 +391,10 @@ APK 由自带 GeckoView 渲染同一套 Vue 产品，从固定 loopback `http://
 
 - **文件选择与目录导入**：Gecko file prompt 的系统 picker URI 先在后台复制到独立 private cache，整批成功后才确认本地文件给 Gecko（1h TTL）；`FileDrop` 按可选 Native bridge capability `replay-folder-picker` 使用 SAF `ACTION_OPEN_DOCUMENT_TREE`，取消、超限或读取失败保留当前回放，目录不触发自动分析，授权不持久化。未提供该 capability 的 APK 保留文件多选，普通 Web 使用 `webkitdirectory`。详见 [`Android 架构`](android/architecture.md)。
 - **外部 replay 自动解析**：仅 Android external intent 触发——Native 以固定同源 `__native/replay-pending` stream 缓存字节，Web 构造 `File` 后替换 selection 并本机分析一次（完成后 data tab 展示结果，绝不自动启动 AI）。读取用 `X-Wotb-Pending-Id` 校验 metadata 与文件 identity；无 pending 404、identity 不匹配 409、读取失败 500，禁止网络 fallback，响应 no-store。ACK 边界是「本机分析已完成」，回放引擎装载失败不 ACK；pending metadata（1h TTL）持久化并跨 process death 恢复。认证不参与页面导航。生命周期与验收见 [`Android Replay Intent`](android/replay-intent.md#app-手动目录导入独立于-external-pending)。
-- **应用更新**：Native 管理可恢复的系统下载、增量重建与安装前 SHA 校验；增量条件不满足或校验失败时回退完整包。构建需要固定版本的 Android NDK 和 CMake，发布产物与不可变补丁的校验和保留规则见 [`Android 版本清单`](android/version-manifest.md) 与 [`发布流程`](android/release-process.md)。
+- **应用更新**：Native 管理可恢复的系统下载、增量重建与安装前 SHA 校验；增量条件不满足或校验失败时回退完整包。排查发布端空补丁或设备全包选择时，参照[差分诊断与验收](android/release-process.md#差分诊断与验收)。构建需要固定版本的 Android NDK 和 CMake，发布产物与不可变补丁的校验和保留规则见 [`Android 版本清单`](android/version-manifest.md) 与 [`发布流程`](android/release-process.md)。
 - **资产**：Tier X 车型图位于 `frontend/src/assets/tank-portraits/tier-x/<tankId>.webp`，由 BlitzKit 确定性生成，production 不访问 BlitzKit；规则见 [`assets/tier-x-models/README.md`](assets/tier-x-models/README.md)。
 
-发布与 Bridge 契约见 [`android/release-process.md`](android/release-process.md)；逐版本发布说明在 `docs/android/releases/`。
+发布与 Bridge 契约见 [`android/release-process.md`](android/release-process.md)；逐版本发布说明在 `docs/android/releases/`，每个递增版本必须写「## 更新内容」小节（发布时生成 `version.json:releaseNotes`，缺失或为空会阻断 stage/publish）。
 
 ---
 
@@ -450,7 +452,7 @@ Keycloak 认证成功
 
 Admin DTO 在百场/三环的列表与详情携带 `wotbServer` + `wotbAccountId` 表示归属身份，避免把跨服同号看成同一个账号。`wotbServer` 的取值域是 `CN|ASIA|EU|NA`（DB CHECK 约束）。
 
-**批量删除契约（三个域共用形状，partial success）**：每个目标跑在**独立事务**中（`TransactionTemplate`，禁止 `this.method()` 自调用绕过 Spring 代理），允许 partial success；单批去重后上限 100 → 400 `BULK_LIMIT_EXCEEDED`。用户批量删除的 `confirm` 缺失/false → 整批 400 `CONFIRMATION_REQUIRED`，且逐用户复用 `deleteOneInternal` 的全部业务保护（self-delete 保护、打手依赖阻断、先删本地 profile 再删 Keycloak、审计日志）。HoF 批量删除**逐条复用权威单条删除语义**：单场仍 hard delete（audit 快照 + 真删行 + commit 后引用计数清理物理文件），百场/三环仍 soft delete（仅 CURRENT 可删，`CURRENT` → `DELETED`）；非 CURRENT 逐条失败于 `HUNDRED_NOT_CURRENT` / `MARK3_NOT_CURRENT` 而不阻塞其他记录。百场/三环的 reason 是批次级参数，先整体校验一次（参数错误整批 400，不表现为逐条失败）。
+**批量删除契约（三个域共用形状，partial success）**：每个目标跑在**独立事务**中（`TransactionTemplate`，禁止 `this.method()` 自调用绕过 Spring 代理），允许 partial success；单批去重后上限 100 → 400 `BULK_LIMIT_EXCEEDED`。用户批量删除的 `confirm` 缺失/false → 整批 400 `CONFIRMATION_REQUIRED`，且逐用户复用 `deleteOneInternal` 的全部业务保护（self-delete 保护、打手依赖阻断、先删本地 profile 再删 Keycloak、审计日志）。HoF 批量删除**逐条复用权威单条删除语义**：单场仍 hard delete（audit 快照 + 真删行 + commit 后引用计数清理物理文件），三环仍 soft delete（仅 CURRENT 可删，`CURRENT` → `DELETED`）；百场自 V50 起改为**状态无关 hard delete**（同事务 `hundred_admin_log` 审计快照（删除前原始状态）+ 删 evidence 行（FK RESTRICT）+ 真删 submission 行 + commit 后引用计数清理物理文件）；三环非 CURRENT 逐条失败于 `MARK3_NOT_CURRENT` 而不阻塞其他记录，百场无状态门、不存在的 id 以 `HUNDRED_SUBMISSION_NOT_FOUND` 逐条失败。百场/三环的 reason 是批次级参数，先整体校验一次（参数错误整批 400，不表现为逐条失败）。
 
 当前 OpenAPI 覆盖 `GET/DELETE /api/admin/users`、单场/百场/三环的管理列表、详情、操作与 bulk-delete，以及对应 JSON schema。生成产物 `frontend/src/api/generated/*` 由 `pnpm run api:generate` 重建，禁止手改。
 
@@ -622,6 +624,7 @@ Frontend 的 TX1/TX2 发布在切换线上文件或容器前，校验实际 Busi
   （Gitee 是唯一生产 Git 来源，等待耗尽即失败），再由 TX 从该 SHA 构建并发布 immutable TCR tag
   （Business API 在 TX1，Frontend 在 TX2），生产只消费输出的 `repo@sha256:<digest>`
   （`TX_BUSINESS_API_IMAGE_REF` / `TX_FRONTEND_IMAGE_REF`），禁止 `latest` 回退。
+  Business API 通过就绪检查后还须写入经核对的实例身份；失败时停止本次服务并输出部署诊断。
   Keycloak 与 Yecao ai-service 仍保留各自 SHA tag + latest/freshness 契约；Keycloak runtime 后
   继续执行自己的 OpenTofu 与最终验证。各应用的服务级 concurrency 会取消过期 main workflow。
 - `frontend.yml` 的 GitHub runner 只负责 release authority、下载校验 pinned Agent

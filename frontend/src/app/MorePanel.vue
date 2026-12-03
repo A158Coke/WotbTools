@@ -9,6 +9,7 @@ import SegmentedControl from '../components/SegmentedControl.vue'
 import ThemePicker from '../components/ThemePicker.vue'
 import AppSwitch from '../components/AppSwitch.vue'
 import { feedbackPrefs, setFeedbackPref } from '../composables/useFeedbackPrefs.js'
+import { useSiteFeedbackUnread } from '../composables/useSiteFeedbackUnread.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -18,6 +19,7 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const navigate = inject(NAVIGATE_VIEW_KEY, null)
+const { unreadCount } = useSiteFeedbackUnread()
 const inline = inject(DIALOG_INLINE_KEY, false)
 const { setLocale, aboutLinks, openGuide, openFeedback, openAndroidUpdate } = useMoreMenu()
 const panel = ref(null)
@@ -93,7 +95,6 @@ watch(() => props.open, async (open) => {
       <div class="more-panel-setting" data-testid="more-panel-feedback">
         <AppSwitch :model-value="feedbackPrefs.haptics" :label="$t('feedbackPrefs.haptics')" @update:model-value="value => setFeedbackPref('haptics', value)" />
         <AppSwitch :model-value="feedbackPrefs.sound" :label="$t('feedbackPrefs.sound')" @update:model-value="value => setFeedbackPref('sound', value)" />
-        <AppSwitch :model-value="feedbackPrefs.battleSound" :label="$t('feedbackPrefs.battleSound')" :description="$t('feedbackPrefs.battleSoundHint')" @update:model-value="value => setFeedbackPref('battleSound', value)" />
       </div>
     </section>
 
@@ -116,6 +117,7 @@ watch(() => props.open, async (open) => {
           <button type="button" class="more-panel-link" data-testid="more-link-feedback" @click="close(); openFeedback?.()">
             <MessageSquare :size="18" aria-hidden="true" />
             <span>{{ $t('app.feedback') }}</span>
+            <span v-if="unreadCount > 0" class="more-panel-badge" data-testid="more-feedback-unread">{{ unreadCount }}</span>
           </button>
         </li>
       </ul>
@@ -182,6 +184,20 @@ watch(() => props.open, async (open) => {
 }
 
 .more-panel-link > svg { flex: none; color: var(--color-text-secondary); }
+
+.more-panel-badge {
+  margin-left: auto;
+  min-width: var(--space-5);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font: var(--type-caption);
+  font-weight: 600;
+  line-height: var(--space-5);
+  text-align: center;
+}
 .more-panel-link:focus-visible { outline: var(--focus-outline); outline-offset: calc(var(--focus-outline-offset) * -1); }
 
 @media (hover: hover) {

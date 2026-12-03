@@ -1,5 +1,5 @@
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
-import { armorLayoutProbe, applyLoadedFixture, check, checkCommonGeometry, checkSceneBand, isCompactScene, checkTouchTargets, resultHeightBudget, rectsOverlap, checkInspectorRegions, checkCompactLandscapeHud } from './test-armor-mobile-geometry.mjs'
+import { armorLayoutProbe, applyLoadedFixture, check, checkCommonGeometry, checkClearScene, isCompactScene, checkTouchTargets, resultHeightBudget, rectsOverlap, checkInspectorRegions, checkCompactLandscapeHud } from './test-armor-mobile-geometry.mjs'
 import { SHOT_SCENARIOS, SHOT_LANDSCAPE_SCENARIOS, runShotActionsScenario, runShotLandscapeScenario } from './test-armor-mobile-shot-scenarios.mjs'
 import { Page, delay } from './browser-page.mjs'
 import { parseScenarioArgs, selectShard } from './browser-scenario-args.mjs'
@@ -73,14 +73,13 @@ async function runMobileScenario(env, scenario) {
     check(failures, initial.topBar && initial.topBar.height >= 44,
       `${label}: 车名未加载时顶栏塌陷（height=${initial.topBar?.height}）`)
   } else {
-    check(failures, initial.infoPanel?.visible === true && initial.infoPanelHeight !== null && initial.infoPanelHeight <= 46,
-      `${label}: 顶栏信息行不是单行（#info-panel 高 ${initial.infoPanelHeight}px；长车名 + ru 等级/类型/国籍不得换行）`)
+    check(failures, initial.infoPanel?.visible === true && initial.tankName?.visible && initial.tankMeta?.visible,
+      `${label}: 紧凑卡片必须显示车名和车型信息`)
     check(failures, initial.infoPanelOverflowX === 'hidden',
       `${label}: 顶栏信息行没有裁剪（overflow-x=${initial.infoPanelOverflowX}；长车名会画到「参数」按钮下面）`)
   }
   check(failures, initial.topBar && initial.root && Math.abs((initial.topBar.top - initial.root.top) - 8) <= 2,
     `${label}: 顶栏没有贴 armor-view 顶边（top=${initial.topBar?.top} root top=${initial.root?.top}，期望间距 8）`)
-  check(failures, initial.heading?.height <= 56, `${label}: vehicle card heading exceeds the single-row touch budget`)
   checkInspectorRegions(failures, initial, label)
   check(failures, !initial.selectors?.visible,
     `${label}: 参数面板默认应收起（selectors visible=${initial.selectors?.visible}）`)
@@ -95,7 +94,7 @@ async function runMobileScenario(env, scenario) {
       `${label}: 弹种下拉被截断（scrollWidth=${initial.shellSelectClipped.scrollWidth} > clientWidth=${initial.shellSelectClipped.clientWidth}，最长选项 ${initial.shellSelectClipped.widestOptionChars} 字）`)
   }
   checkTouchTargets(failures, initial, label)
-  checkSceneBand(failures, initial, label)
+  checkClearScene(failures, initial, label)
   if (initial.turretControls?.visible) {
     check(failures, initial.turretRowsInline === true, `${label}: 炮塔 / 炮管角度条不是单行`)
     check(failures, initial.turretControls.top >= initial.heading.bottom - 1 && initial.turretControls.bottom <= initial.topBar.bottom + 1,
@@ -140,10 +139,10 @@ async function runMobileScenario(env, scenario) {
     }
   }
   checkCommonGeometry(failures, opened, `${label} (expanded)`)
-  console.log(`[browser-armor-mobile] ${label} metrics: topBar=${initial.topBar?.height}px infoPanel=${initial.infoPanelHeight}px `
+  console.log(`[browser-armor-mobile] ${label} metrics: vehicleCard=${initial.topBar?.width}×${initial.topBar?.height}px infoPanel=${initial.infoPanelHeight}px `
     + `shellClipped=${initial.shellSelectClipped ? initial.shellSelectClipped.clipped : 'n/a'} `
     + `configSelect=${opened.configSelect ? opened.configSelect.height + 'px' : 'n/a'} `
-    + `eqOpts=[${opened.eqOpts.map((option) => option.width + 'x' + option.height).join(',')}] sceneBand=${initial.bottomBar.top - initial.topBar.bottom}px`)
+    + `eqOpts=[${opened.eqOpts.map((option) => option.width + 'x' + option.height).join(',')}]`)
 
   await page.tap({ ...opened.tools.center, touch: scenario.touch })
   const collapsed = await page.probe(armorLayoutProbe)
@@ -245,7 +244,7 @@ async function runMobileBackScenario(env, scenario) {
   check(failures, layout.unifiedVehicleCard && layout.back.left >= layout.topBar.left
     && layout.back.right <= layout.topBar.right, `${label}: return button must be inside the vehicle card`)
   check(failures, Math.abs(layout.topBar.top - layout.root.top - 8) <= 2, `${label}: card must start at the scene inset`)
-  checkSceneBand(failures, layout, label)
+  checkClearScene(failures, layout, label)
   checkCommonGeometry(failures, layout, label)
 
   await env.chrome.client.send('Target.closeTarget', { targetId })
@@ -520,6 +519,37 @@ async function runCompactLandscapeScenario(env, scenario) {
   check(failures, hudAppeared, `${label}: 射击快捷 HUD 未渲染（debug=${JSON.stringify(hudDebug)}）`)
   check(failures, nativeShellHidden && hudDebug.shellSelector === 'none',
     `${label}: 原生弹种下拉仍可见（display=${hudDebug.shellSelector}）`)
+  const shellTitle = await page.evaluate('document.querySelector(`.hud-shell[aria-pressed="true"]`)?.title ?? null')
+  const shellPen = /(\d+)mm/.exec(shellTitle ?? '')?.[1] ?? null
+  const shellDamage = /^\d+$/.test(shellTitle?.split(' · ').at(-1) ?? '') ? shellTitle.split(' · ').at(-1) : null
+  const shellDetailProbe = `(() => {
+    const el = document.querySelector('[data-testid="armor-shell-detail"]')
+    if (!el) return null
+    const rect = el.getBoundingClientRect()
+    return {
+      text: el.textContent.replace(/\\s+/g, ' ').trim(),
+      width: rect.width, height: rect.height,
+      inside: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1,
+    }
+  })()`
+  let shellDetail = null
+  try {
+    await page.tapSelector('.hud-shell[aria-pressed="true"]', true)
+    shellDetail = await page.waitForValue(shellDetailProbe, detail => detail?.width > 0 && detail?.height > 0,
+      { timeout: 5000, label: '点按选中弹种后参数面板出现' })
+  } catch {
+    shellDetail = null
+  }
+  check(failures, shellDetail != null, `${label}: 点按选中弹种后参数面板未出现或不可见`)
+  check(failures, shellDetail?.inside === true, `${label}: 弹种参数面板超出视口（${JSON.stringify(shellDetail)}）`)
+  check(failures, shellPen != null && shellDetail?.text?.includes(shellPen) === true,
+    `${label}: 参数面板未展示穿深 ${shellPen}（${shellDetail?.text}）`)
+  check(failures, shellDamage != null && shellDetail?.text?.includes(shellDamage) === true,
+    `${label}: 参数面板未展示伤害 ${shellDamage}（${shellDetail?.text}）`)
+  await page.tapSelector('.hud-shell[aria-pressed="true"]', true)
+  const shellDetailClosed = await page.waitForValue(`!document.querySelector('[data-testid="armor-shell-detail"]')`, Boolean,
+    { timeout: 5000, label: '再次点按收起参数面板' }).then(() => true).catch(() => false)
+  check(failures, shellDetailClosed, `${label}: 再次点按未收起弹种参数面板`)
   await page.probe(applyCompactHeaderFixture)
   await page.probe(applyCompactResultBadge)
   await page.animationsSettled()
@@ -589,6 +619,13 @@ async function runCompactLandscapeScenario(env, scenario) {
     (value) => value === 'true', { label: 'thickness mode active' })
   await page.waitForValue(`!document.querySelector('#armor-filters').hidden`, Boolean,
     { label: 'armor filters visible' })
+  await page.tap({ ...layout.tools.center, touch: true })
+  const thicknessWithSetup = await page.probe(armorLayoutProbe)
+  check(failures, thicknessWithSetup.selectors?.visible && !rectsOverlap(thicknessWithSetup.topBar, thicknessWithSetup.bottomBar),
+    `${label}: expanded vehicle card must leave the thickness filters and display modes clear`)
+  const thicknessTarget = await compactTarget(page, '#target-select')
+  check(failures, thicknessTarget?.hit === true, `${label}: target picker must remain reachable with the thickness filters open`)
+  await page.tap({ ...layout.tools.center, touch: true })
   const filterMetrics = await page.evaluate(`(() => {
     const filters = document.querySelector('#armor-filters')
     const buttons = [...filters.querySelectorAll('button')]
@@ -796,7 +833,9 @@ const PICKER_TANK_CACHE = {
   })),
 }
 const PICKER_PAGE_SIZE = 48
-const PICKER_SCENARIOS = ['summer', 'winter'].flatMap(profile => [
+// picker 断言只读裁切/命中/滚动几何；profile 仅用于确认 `data-ui-profile` 生效，
+// 由 summer 全视口矩阵代表即可，主题值断言在其他专用场景（docs 桌面 / 3D roster）承担。
+const PICKER_SCENARIOS = ['summer'].flatMap(profile => [
   { name: `armor-picker-390x844-${profile}`, width: 390, height: 844, touch: true, profile },
   { name: `armor-picker-1024x768-${profile}`, width: 1024, height: 768, touch: false, profile },
   { name: `armor-picker-1440x900-${profile}`, width: 1440, height: 900, touch: false, profile },

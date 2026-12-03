@@ -71,6 +71,7 @@ services:
       BOOST_AUTO_CONFIRM_SCAN_MS: "${BOOST_AUTO_CONFIRM_SCAN_MS:-300000}"
     volumes:
       - replay_data:/data/replays
+      - ${WOTB_TX_DIR:-/opt/wotb-tx}/deployment-facts/business-api:/run/wotb/deployment-facts:ro
     restart: unless-stopped
     logging: *default-logging
     ports:

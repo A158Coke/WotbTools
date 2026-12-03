@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch, watchEffect } from 'vue'
+import { computed, onMounted, onUnmounted, provide, ref, watch, watchEffect } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { Menu } from 'lucide-vue-next'
 import { useAuth } from '../composables/useAuth.js'
@@ -10,9 +10,14 @@ import { useError } from '../composables/useError.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { provideCreatorAvailability } from '../composables/useCreatorAvailability.js'
 import { useBreakpoint } from '../composables/useBreakpoint.js'
+import { useDesktopFill } from '../composables/useDesktopFill.js'
+import { PAGE_SCROLL_KEY } from '../shared/pageScroll.js'
+import { DESKTOP_SHELL_CLASS } from '../shared/scrollRoot.js'
 import { useOnboarding } from '../composables/useOnboarding.js'
 import { useUiProfile } from '../composables/useUiProfile.js'
+import { provideHofPendingCount } from '../composables/useHofPendingCount.js'
 import { useSiteFeedback } from '../composables/useSiteFeedback.js'
+import { useSiteFeedbackUnread } from '../composables/useSiteFeedbackUnread.js'
 import { useUsageTelemetry } from '../composables/useUsageTelemetry.js'
 import { isAndroidApp } from '../composables/usePlatformBridge.js'
 import { useAndroidUpdate } from '../composables/useAndroidUpdate.js'
@@ -43,12 +48,21 @@ import publicSecurityFilingIcon from '../assets/public-security-filing.png'
 const APP_ICP_FILING = '闽ICP备2026036303号-2A'
 const isAndroidAppRuntime = isAndroidApp()
 const router = useRouter()
+const scroll = router?.scrollCoordinator
+provide(PAGE_SCROLL_KEY, scroll?.api)
+let stopScrollTracking
+onMounted(() => { stopScrollTracking = scroll?.mount() })
+onUnmounted(() => stopScrollTracking?.())
 const route = useRoute()
 useUsageTelemetry(computed(() => viewFromRoute(route)))
 const { error: globalError, showError: showGlobalError, close: closeGlobalError } = useError()
 const { notice: connectivityNotice } = useConnectivityNotice()
 const { isDrawerShell } = useBreakpoint()
 const navDrawerOpen = ref(false)
+provideHofPendingCount(computed(() => viewFromRoute(route)), navDrawerOpen, async signal => {
+  const { getHofPendingTotals } = await import('../api/hall-of-fame.js')
+  return getHofPendingTotals(signal)
+})
 const topBar = ref(null)
 const immersiveMenu = ref(null)
 const fullscreenRoot = ref(typeof document === 'undefined' ? null : document.fullscreenElement)
@@ -74,11 +88,15 @@ watch(() => viewFromRoute(route), () => dismissTransientToasts())
 const { connectivity, start: startConnectivity } = useConnectivity()
 const { requireFeature } = useFeatureGate()
 provideCreatorAvailability()
+const { start: startSiteFeedbackUnread, stop: stopSiteFeedbackUnread } = useSiteFeedbackUnread()
 onMounted(() => {
   void startConnectivity()
+  startSiteFeedbackUnread()
 })
 
 const { authInitState, authenticated, tokenParsed, authEpoch } = useAuth()
+watch(() => JSON.stringify([authenticated.value, tokenParsed.value?.sub, [...(tokenParsed.value?.realm_access?.roles ?? [])].sort(), authEpoch()]),
+  () => scroll?.api.identityChanged(), { flush: 'sync' })
 const { failed, ensure, retry } = useBusinessUserBootstrap()
 
 watch([authInitState, authenticated, connectivity, () => tokenParsed.value?.sub], ([state, isLoggedIn, currentConnectivity]) => {
@@ -132,11 +150,17 @@ watch(() => androidUpdate.showPrompt.value && androidUpdate.snapshot.value?.late
   if (!version) return
   notify({ id: `app-update-${version}`, kind: 'app-update', titleKey: 'notifications.appUpdate', bodyKey: 'notifications.appUpdateBody', params: { version }, view: 'more' })
 }, { immediate: true })
+const desktopShell = useDesktopFill()
+watchEffect(() => {
+  document.documentElement.classList.toggle(DESKTOP_SHELL_CLASS, desktopShell.value)
+})
+onUnmounted(() => document.documentElement.classList.remove(DESKTOP_SHELL_CLASS))
+
 watchEffect(() => {
   if (shellChrome.immersive.value) document.documentElement.dataset.shellChrome = 'immersive'
   else delete document.documentElement.dataset.shellChrome
 })
-onUnmounted(() => { delete document.documentElement.dataset.shellChrome })
+onUnmounted(() => { delete document.documentElement.dataset.shellChrome; stopSiteFeedbackUnread() })
 const onboarding = useOnboarding({
   navigate,
   view: computed(() => viewFromRoute(route)),
@@ -149,7 +173,6 @@ provide(FEEDBACK_KEY, siteFeedback.request)
 
 const { uiProfile } = useUiProfile()
 const backdropReady = ref(false)
-const loadedBackdrops = new Set()
 let backdropLoadToken = 0
 const portraitBackdropQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
   ? window.matchMedia('(orientation: portrait) and (width < 768px)')
@@ -163,30 +186,21 @@ function currentBackdropSource() {
   return match ? match[2] : ''
 }
 
-function preloadBackdrop(url) {
-  if (!url || typeof Image === 'undefined') {
-    backdropReady.value = true
-    return
-  }
-  if (loadedBackdrops.has(url)) {
-    backdropReady.value = true
-    return
-  }
+async function syncBackdrop() {
   const token = ++backdropLoadToken
+  const url = currentBackdropSource()
+  backdropReady.value = !url
+  if (backdropReady.value || typeof Image === 'undefined') return
+
   const image = new Image()
   image.decoding = 'async'
-  const finish = (loaded) => {
-    if (loaded) loadedBackdrops.add(url)
-    if (token === backdropLoadToken) backdropReady.value = true
-  }
-  image.onload = () => finish(true)
-  image.onerror = () => finish(false)
   image.src = url
-}
-
-function syncBackdrop() {
-  backdropReady.value = false
-  preloadBackdrop(currentBackdropSource())
+  try {
+    await image.decode()
+    if (token === backdropLoadToken) backdropReady.value = true
+  } catch {
+    // Keep the canvas color when the selected image cannot be decoded.
+  }
 }
 
 onMounted(() => {
@@ -194,13 +208,10 @@ onMounted(() => {
   portraitBackdropQuery?.addEventListener?.('change', syncBackdrop)
 })
 onUnmounted(() => {
+  ++backdropLoadToken
   portraitBackdropQuery?.removeEventListener?.('change', syncBackdrop)
 })
-watch(uiProfile, async () => {
-  backdropReady.value = false
-  await nextTick()
-  syncBackdrop()
-})
+watch(uiProfile, syncBackdrop, { flush: 'post' })
 </script>
 
 <template>
@@ -295,10 +306,9 @@ watch(uiProfile, async () => {
     var(--theme-backdrop-image) var(--theme-backdrop-position) / cover,
     var(--color-canvas);
   opacity: 0;
-  transition: opacity 480ms ease;
 }
 
-.app-backdrop.is-ready { opacity: 1; }
+.app-backdrop.is-ready { opacity: 1; transition: opacity var(--duration-slow) var(--ease-standard); }
 
 @media (orientation: portrait) and (width < 768px) {
   .app-backdrop {
@@ -312,7 +322,7 @@ watch(uiProfile, async () => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-backdrop { transition: none; }
+  .app-backdrop.is-ready { transition: none; }
 }
 
 .app-footer {

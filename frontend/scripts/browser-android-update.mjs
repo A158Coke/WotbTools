@@ -2,18 +2,22 @@ import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { Page } from './browser-page.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
 
-function nativeBoundary({ promptSuppressed = false, installPermissionRequired = false } = {}) {
+function nativeBoundary({ promptSuppressed = false, installPermissionRequired = false, pausedReason = null } = {}) {
+  function fixtureDownload() {
+    if (pausedReason) return { taskToken: 'fixture-paused', versionName: '3.29.0', versionCode: 3029000, state: 'paused',
+      downloadedBytes: 1024, totalBytes: null, progressPercent: null, failureReason: pausedReason }
+    if (installPermissionRequired) return { taskToken: 'fixture-permission', versionName: '3.29.0', versionCode: 3029000, state: 'installPermissionRequired',
+      downloadedBytes: null, totalBytes: null, progressPercent: null, failureReason: 'permissionDenied' }
+    return { taskToken: null, versionName: null, versionCode: null, state: 'idle',
+      downloadedBytes: null, totalBytes: null, progressPercent: null, failureReason: null }
+  }
   const listeners = new Set()
   const status = {
     revision: 1, state: 'optional', checkState: 'succeeded', checkFailureReason: null,
     currentVersionName: '3.27.2', currentVersionCode: 3027002,
     latestVersionName: '3.29.0', latestVersionCode: 3029000, minSupportedVersionCode: 3017007,
     publishedAt: '2026-11-01T12:00:00Z', releaseNotes: 'Fixture release notes', optionalPromptSuppressed: promptSuppressed,
-    download: installPermissionRequired
-      ? { taskToken: 'fixture-permission', versionName: '3.29.0', versionCode: 3029000, state: 'installPermissionRequired',
-          downloadedBytes: null, totalBytes: null, progressPercent: null, failureReason: 'permissionDenied' }
-      : { taskToken: null, versionName: null, versionCode: null, state: 'idle',
-          downloadedBytes: null, totalBytes: null, progressPercent: null, failureReason: null },
+    download: fixtureDownload(),
   }
   window.updateFixture = { status, calls: [], focusChanges: 0 }
   document.addEventListener('focusin', () => { window.updateFixture.focusChanges += 1 })
@@ -259,6 +263,35 @@ try {
       await click(page, '[data-testid="update-install"]')
       await page.waitForValue(`window.updateFixture.calls.filter(call => call.method === 'installUpdate').length`, value => value === 1, { label: 'ru install click' })
       console.log(`[browser-android-update] ru 320px installPermissionRequired: no overflow/clipped labels, heights=${shape.controls.map(control => Math.round(control.height)).join('/')} install clickable passed`)
+    } catch (error) {
+      console.error(error)
+      console.error(await page.diagnose(geometry))
+      throw error
+    } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
+  }
+
+  {
+    const { targetId, page } = await openAppPage({ width: 320, lang: 'ru', expectNotice: false, boundaryArgs: { pausedReason: 'waitingRetry' } })
+    try {
+      await page.evaluate('window.scrollTo(0, 0)')
+      await page.waitForValue(`!!document.querySelector('[data-testid="more-link-app-update"]')`, value => value === true, { timeout: 90_000, label: 'More app-update entry' })
+      await click(page, '[data-testid="more-link-app-update"]')
+      await page.waitForValue(`!!document.querySelector('[data-testid="update-restart-action"]')`, value => value === true, { timeout: 90_000, label: 'paused restart action' })
+      const hint = await page.evaluate(`document.querySelector('[data-testid="update-restart-hint"]')?.textContent.trim()`)
+      if (!hint?.includes('частичный файл будет удалён')) throw Error(`Unexpected paused restart hint: ${JSON.stringify(hint)}`)
+      const shape = await page.probe(geometry)
+      if (shape.viewportOverflow || !shape.panel || shape.panel.left < 0 || shape.panel.right > shape.width + 1) {
+        throw Error(`paused 320px panel overflow: ${JSON.stringify(shape)}`)
+      }
+      const clipped = shape.controls.filter(control => control.clipped)
+      if (clipped.length) throw Error(`paused 320px clipped buttons: ${JSON.stringify(clipped)}`)
+      if (shape.controls.some(control => control.height < 44)) throw Error(`paused 320px undersized touch target: ${JSON.stringify(shape.controls)}`)
+      await click(page, '[data-testid="update-restart-action"]')
+      await page.waitForValue(`document.querySelector('[data-testid="update-progress"]')?.textContent.includes('42%')`, value => value === true, { label: 'paused restart starts a fresh download' })
+      const calls = await page.evaluate(`({ begin: window.updateFixture.calls.filter(call => call.method === 'beginUpdateDownload').length,
+        installs: window.updateFixture.calls.filter(call => call.method === 'installUpdate').length })`)
+      if (calls.begin !== 1 || calls.installs !== 0) throw Error(`paused restart called the wrong bridge action: ${JSON.stringify(calls)}`)
+      console.log(`[browser-android-update] ru 320px paused waitingRetry: restart hint/action, no overflow/clipped labels, heights=${shape.controls.map(control => Math.round(control.height)).join('/')} restart clicked passed`)
     } catch (error) {
       console.error(error)
       console.error(await page.diagnose(geometry))

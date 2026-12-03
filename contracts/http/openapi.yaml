@@ -85,6 +85,13 @@ paths:
   /api/admin/site-feedback: { $ref: './paths/feedback.yaml#/~1api~1admin~1site-feedback' }
   /api/admin/site-feedback/{id}: { $ref: './paths/feedback.yaml#/~1api~1admin~1site-feedback~1{id}' }
   /api/admin/site-feedback/{id}/status: { $ref: './paths/feedback.yaml#/~1api~1admin~1site-feedback~1{id}~1status' }
+  /api/admin/site-feedback/{id}/replies: { $ref: './paths/feedback.yaml#/~1api~1admin~1site-feedback~1{id}~1replies' }
+  /api/admin/site-feedback/{id}/read: { $ref: './paths/feedback.yaml#/~1api~1admin~1site-feedback~1{id}~1read' }
+  /api/users/site-feedback: { $ref: './paths/feedback.yaml#/~1api~1users~1site-feedback' }
+  /api/users/site-feedback/unread-count: { $ref: './paths/feedback.yaml#/~1api~1users~1site-feedback~1unread-count' }
+  /api/users/site-feedback/{id}: { $ref: './paths/feedback.yaml#/~1api~1users~1site-feedback~1{id}' }
+  /api/users/site-feedback/{id}/replies: { $ref: './paths/feedback.yaml#/~1api~1users~1site-feedback~1{id}~1replies' }
+  /api/users/site-feedback/{id}/read: { $ref: './paths/feedback.yaml#/~1api~1users~1site-feedback~1{id}~1read' }
   /api/admin/users: { $ref: './paths/users.yaml#/~1api~1admin~1users' }
   /api/admin/users/{keycloakUserId}: { $ref: './paths/users.yaml#/~1api~1admin~1users~1{keycloakUserId}' }
   /api/users/wotb-account: { $ref: './paths/users.yaml#/~1api~1users~1wotb-account' }
@@ -265,6 +272,16 @@ components:
     AdminSiteFeedbackListItem: { $ref: './schemas/feedback.yaml#/AdminSiteFeedbackListItem' }
     AdminSiteFeedbackDetail: { $ref: './schemas/feedback.yaml#/AdminSiteFeedbackDetail' }
     AdminSiteFeedbackPage: { $ref: './schemas/feedback.yaml#/AdminSiteFeedbackPage' }
+    SiteFeedbackStatus: { $ref: './schemas/feedback.yaml#/SiteFeedbackStatus' }
+    UpdateSiteFeedbackStatusRequest: { $ref: './schemas/feedback.yaml#/UpdateSiteFeedbackStatusRequest' }
+    SiteFeedbackReplyAuthorRole: { $ref: './schemas/feedback.yaml#/SiteFeedbackReplyAuthorRole' }
+    SiteFeedbackReply: { $ref: './schemas/feedback.yaml#/SiteFeedbackReply' }
+    CreateSiteFeedbackReplyRequest: { $ref: './schemas/feedback.yaml#/CreateSiteFeedbackReplyRequest' }
+    MarkSiteFeedbackReadRequest: { $ref: './schemas/feedback.yaml#/MarkSiteFeedbackReadRequest' }
+    SiteFeedbackUnreadCount: { $ref: './schemas/feedback.yaml#/SiteFeedbackUnreadCount' }
+    MySiteFeedbackListItem: { $ref: './schemas/feedback.yaml#/MySiteFeedbackListItem' }
+    MySiteFeedbackPage: { $ref: './schemas/feedback.yaml#/MySiteFeedbackPage' }
+    MySiteFeedbackThread: { $ref: './schemas/feedback.yaml#/MySiteFeedbackThread' }
     AdminUserPage: { $ref: './schemas/users.yaml#/AdminUserPage' }
     DeleteUserResult: { $ref: './schemas/users.yaml#/DeleteUserResult' }
     DeleteUsersResponse: { $ref: './schemas/users.yaml#/DeleteUsersResponse' }

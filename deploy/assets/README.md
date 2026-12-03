@@ -164,6 +164,31 @@ replicas. Production GO and Android device acceptance remain open on #801.
 
 资产 origin 按游戏版本维护 dataset。可选版本与默认版本以 [线上目录](https://assets.wotbtools.com/versions.json) 为准。超测版本须显式选择。
 
+### 即时版本比较
+
+`/compare/v1/<from>/<fromRelease>/<to>/<toRelease>/summary.json` 由 Compose 的 `compare`
+服务处理，逐车与逐图使用同前缀的 `tanks/<id>.json`、`maps/<id>.json`。服务读取同一个
+`/srv/wotb-assets/versions.json` 和 `datasets/<id>/{version,manifest}.json`。已发布版本同时提供首页版本变更入口的默认对比。发布一个新 dataset
+后，目录内的版本可直接比较。已有 `/diffs` 路由继续服务旧版客户端。
+
+从本次采用的 WoT-Blitz-Agent 源代码打包比较器，归档内保留以下相对路径。
+
+```sh
+tar -czf version-compare.tar.gz map_index.json tools/asset_release.py tools/version_diff.py tools/serve_version_compare.py
+```
+
+在资产主机将归档解到新的 `/srv/wotb-compare/releases/<code-id>`，确认 UID 65534 对归档内容和
+已发布资产有读取权限，然后将 `/srv/wotb-compare/current` 原子切换到新代码目录。用本目录
+`docker compose up -d compare caddy` 创建或更新服务，后续更换代码目录后用
+`docker compose up -d --force-recreate compare` 挂载新代码版本。`compare` 只在 Compose 网络内监听，
+公开请求由 Caddy 处理。保留上一个代码目录给回滚。
+
+部署后在 WotbTools 应用仓根目录对公网运行 Android 就绪检查，`5.9.0` 起检查在线摘要和两端发布身份。
+
+```sh
+python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbtools.com 5.9.0
+```
+
 超测目录只列最新一项「超测服 11.4.0.138」。其公开 ID 为 `11.4.0.138-r5`，release 为 `t11r3-20261113-r6`，保留了 8 张 XI 车辆新图。原先的 `11.4.0.130` 和 `11.4.0.138` 现在都是该公开 ID 的同级相对符号链接，旧书签也能访问最新数据。目录按规范 ID 生成，历史 release 留在源站供回退。
 
 预览换代时先用 `dataset.sh link` 发布并校验新路径，再用 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 让旧路径指向新数据。已有别名也应直接指向最新规范 ID，避免别名链。新版 `asset_release.py` 会在生成目录时核查这些路径及对应 release 的身份。
@@ -345,7 +370,10 @@ Caddy process remains in memory. The Caddy admin API stays disabled.
 
 当前文件名未内容寻址，Caddy 因此用短复验 TTL 而非 `immutable`。版本化 dataset
 （`/v/<id>/...`）按 release 不可变，但文件名仍未内容寻址，故保持同一 300s TTL；
-`versions.json` 用 60s，让发布/回滚尽快可见。浏览器 CORS 只反映
+`versions.json` 和 `/diffs/index.json` 用 60s，让发布和回滚尽快可见。
+`/diffs/` 由主机的 `/srv/wotb-assets/diffs/` 提供，版本对目录独立于默认数据集，
+沿用 300s 的重新验证策略。发布时先写入带两端 release ID 的版本对目录，校验后再原子更新索引。
+浏览器 CORS 只反映
 `https://wotbtools.com` 与 `https://www.wotbtools.com`。可缓存响应无条件带
 `Vary: Origin`，防止共享缓存把无 Origin 的表示复用给允许的浏览器请求。Range 与
 条件请求由 Caddy 静态文件服务器处理；CI 以请求级真实 Caddy 镜像演练，

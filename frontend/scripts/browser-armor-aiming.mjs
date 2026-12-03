@@ -527,6 +527,20 @@ try {
       return s.cameraSettledMs > Math.max(400, 3 * s.frameIntervalMs);
     })()`, (v) => v === true, { timeout: 20000, label: 'camera settled before scroll test' })
 
+    // 桌面固定外壳下真正的滚动容器是 .app-main。先挂 500px 夹具让它能滚，
+    // 再等卡片在滚动条出现、画布变窄之后重新锚定，避免把布局变化当成滚动位移。
+    await page.evaluate(`(() => {
+      const shell = document.documentElement.classList.contains('desktop-shell')
+      const main = document.querySelector('#app > .app-main')
+      const root = shell && main ? main : document.scrollingElement
+      window.__armorScrollRoot = root
+      const d = document.createElement('div')
+      d.id = 'scroll-fixture'
+      d.style.height = '500px'
+      ;(root === document.scrollingElement ? document.body : root).append(d)
+      return true
+    })()`)
+
     const anchorReady = await page.evaluate(`new Promise((resolve) => {
       const started = performance.now();
       let prev = null, stableFrames = 0, last = null;
@@ -555,7 +569,6 @@ try {
     if (!anchorReady.ok) {
       throw new Error(`result card never anchored to canvas before scroll test (${JSON.stringify(anchorReady)})`)
     }
-
     const readRects = () => page.evaluate(`(() => {
       const card = document.getElementById('traj-info');
       const canvas = document.querySelector('canvas');
@@ -565,7 +578,7 @@ try {
         card: { x: c.x, y: c.y, w: c.width, h: c.height, display: getComputedStyle(card).display },
         canvas: { x: v.x, y: v.y, w: v.width, h: v.height },
         anchor: { x: c.x - v.x, y: c.y - v.y },
-        scrollY: window.scrollY,
+        scrollTop: window.__armorScrollRoot.scrollTop,
       } : null;
     })()`)
     const before = await readRects()
@@ -596,13 +609,10 @@ try {
     check(!!follow && follow.inside && follow.overlap === 0,
       `结果卡没有跟随点击的几何契约（须完整落在场景内且不压固定 HUD；${JSON.stringify(follow)}）`)
     await page.evaluate(`(() => {
-      const d = document.createElement('div');
-      d.id = 'scroll-fixture';
-      d.style.height = '500px';
-      // 追加到正文末尾：滚动让画布整体上移，卡片目标点仍留在视口内（不触发
-      // 底部钳制），才能断言卡片按 canvas rect 同步位移而不是停在旧位置。
-      document.body.append(d);
-      window.scrollTo(0, 120);
+      // 滚动让画布整体上移，卡片目标点仍留在视口内（不触发底部钳制），
+      // 才能断言卡片与 canvas rect 同步位移而不是停在旧位置。
+      window.__armorScrollRoot.scrollTo(0, 120)
+      return true
     })()`)
     await page.waitForValue(`(() => {
       const v = document.querySelector('canvas')?.getBoundingClientRect();
@@ -626,7 +636,7 @@ try {
     check(sameDelta, `结果卡随画布滚动（fixed 卡按 canvas rect 重算；${JSON.stringify({ before, after })}）`)
     await page.evaluate(`(() => {
       document.getElementById('scroll-fixture')?.remove();
-      window.scrollTo(0, 0);
+      window.__armorScrollRoot.scrollTo(0, 0);
     })()`)
     await page.waitForValue(`(() => {
       const v = document.querySelector('canvas')?.getBoundingClientRect();

@@ -24,6 +24,10 @@ fetch = step_running("fetch-published-apk.sh")
 upload = step_running("stage-17-upload-tsinghua.sh")
 public = step_running("--replica stable")
 candidate = step_running("install-aliyun-download.sh")
+identity = step_running("published_apk.py")
+assert identity["env"]["REPAIR_TARGET"] == "${{ inputs.target || 'current' }}"
+assert candidate["if"] == "inputs.target != 'archive-5.6.1'"
+assert all("if" not in step for step in (identity, fetch, upload, public))
 assert steps.index(fetch) < steps.index(upload) < steps.index(public) < steps.index(candidate)
 job_seconds = job["timeout-minutes"] * 60
 reserve = int(upload["env"]["POST_STAGE_RESERVE_SECONDS"])
@@ -286,6 +290,13 @@ assert "sha256sum" in publish_runs, "publish must re-verify the staged APK bytes
 assert "refs/tags/" in publish_runs, "publish must resolve the immutable release tag"
 assert "guard_min_supported" in publish_runs, "publish must verify minSupportedVersionCode"
 assert "guard_bridge_covered" in publish_runs, "publish must verify the bridge cutover coverage"
+preflight_step = next(step for step in publish["steps"]
+                      if step.get("run_path", "").endswith("/publish-06-preflight.sh"))
+assert (preflight_step.get("env") or {}).get("TAG_TARGET") == \
+    "${{ steps.stagedref.outputs.tagTarget }}", \
+    "the already-published no-op path must resolve release notes from the immutable tag"
+assert "guard_release_notes" in (preflight_step.get("run") or ""), \
+    "preflight must compare production releaseNotes with the tagged 更新内容"
 assert "protocol/openid-connect/auth" in publish_runs, "publish must re-verify the Keycloak client"
 assert "android_contract.py bundle" in publish_runs, "publish must validate the APK manifest/auth identity"
 assert "--evidence" in publish_runs and "--output" in stage_runs, "stage and publish must share evidence validation"

@@ -99,6 +99,8 @@ onBeforeUnmount(endDrag)
 .pb-progress { position: relative; width: 100%; margin: var(--space-1) 0; }
 
 .pb-range { display: block; width: 100%; min-block-size: var(--hit-min); margin: 0; accent-color: var(--color-accent); }
+/* 2D scrubbing owns the drag until release, including in a scrollable portrait page. */
+.battle-playback .pb-range { touch-action: none; }
 .pb-range:disabled { opacity: .45; cursor: not-allowed; }
 
 .pb-tick-layer { position: absolute; inset: 0; z-index: var(--pb-z-hud); pointer-events: none; user-select: none; }

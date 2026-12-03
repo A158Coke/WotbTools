@@ -1,7 +1,8 @@
 import { Page, delay } from './browser-page.mjs'
 import { measurePaintOrder, measureReachability } from './browser-occlusion.mjs'
 
-export const DIALOG_SHEET_SCENARIOS = [...['summer', 'winter'].flatMap(profile => [
+// 主题只影响配色；越界/内部滚动/焦点/绘制层级断言与主题无关，保留 summer 全视口矩阵。
+export const DIALOG_SHEET_SCENARIOS = [...['summer'].flatMap(profile => [
   { width: 390, height: 844, touch: true },
   { width: 740, height: 360, touch: true },
   { width: 1024, height: 768, touch: true },

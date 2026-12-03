@@ -70,6 +70,19 @@ describe('Armor recorded-shot navigation', () => {
     expect(header.text()).toContain('00:58')
     expect(header.text()).not.toContain('01:12')
   })
+  it('在复现页头显示该发造成的损伤，并跟随相邻射击切换', async () => {
+    mocks.fetch.mockResolvedValue({ shots: shots.map(shot => ({
+      ...shot, crit_modules: shot.index === 6 ? 0x100 : 0x02, destroyed_modules: shot.index === 6 ? 0x08 : 0,
+    })) })
+    const { wrapper } = await setup()
+    const header = wrapper.get('[data-testid="armor-shot-header"]')
+    expect(header.get('[data-component="RIGHT_TRACK"]').attributes('data-state')).toBe('MODULE_CRITICAL')
+    expect(header.get('[data-component="COMMANDER"]').attributes('data-state')).toBe('CREW_INJURED')
+    await wrapper.get('[aria-label="armor.next_shot"]').trigger('click')
+    await flushPromises()
+    expect(header.find('[data-component="RIGHT_TRACK"]').exists()).toBe(false)
+    expect(header.get('[data-component="AMMO_RACK"]').attributes('data-state')).toBe('DAMAGED_DEGRADED')
+  })
   it('reports failed navigation without destroying the current scene', async () => {
     const { wrapper, router } = await setup(); mocks.query.mockRejectedValueOnce(new Error('unavailable'))
     await wrapper.get('[aria-label="armor.next_shot"]').trigger('click'); await flushPromises()

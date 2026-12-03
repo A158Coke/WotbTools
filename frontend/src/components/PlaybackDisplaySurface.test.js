@@ -11,7 +11,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height })
-async function openSurface(hostRect, anchorRect, { transportRect, compact = false } = {}) {
+async function openSurface(hostRect, anchorRect, { transportRect, compact = false, dropdown = false, avoid } = {}) {
   const host = document.createElement('div')
   const anchor = document.createElement('button')
   host.getBoundingClientRect = () => hostRect
@@ -38,7 +38,7 @@ async function openSurface(hostRect, anchorRect, { transportRect, compact = fals
   document.body.appendChild(container)
   containers.push(container)
   const wrapper = mount(PlaybackDisplaySurface, {
-    props: { host, anchor },
+    props: { host, anchor, dropdown, avoid },
     slots: { default: '<label>Settings</label>' },
     global: { mocks: { $t: key => key } },
     attachTo: container,
@@ -81,6 +81,31 @@ describe('PlaybackDisplaySurface', () => {
     const { wrapper } = await openSurface(rect(20, 20, 600, 600), rect(200, 40, 44, 44))
     expect(wrapper.get('section').element.style.top).toBe('68px')
   })
+  it('opens below the header and limits the scrollable panel before overlapping progress', async () => {
+    const { wrapper } = await openSurface(rect(20, 80, 600, 44), rect(560, 80, 44, 44), {
+      dropdown: true,
+      avoid: { getBoundingClientRect: () => rect(200, 280, 360, 80) },
+    })
+    const { style } = wrapper.get('section').element
+    expect(style.top).toBe('48px')
+    expect(style.maxHeight).toBe('148px')
+  })
+
+  it('follows an anchor that moves without resizing and stops tracking when closed', async () => {
+    const frames = vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(27)
+    const cancel = vi.spyOn(globalThis, 'cancelAnimationFrame')
+    const { wrapper, anchor } = await openSurface(rect(20, 80, 600, 44), rect(560, 80, 44, 44), { dropdown: true })
+    const { style } = wrapper.get('section').element
+    expect(style.left).toBe('284px')
+    anchor.getBoundingClientRect = () => rect(480, 120, 44, 44)
+    frames.mock.lastCall[0]()
+    await wrapper.vm.$nextTick()
+    expect(style.left).toBe('204px')
+    expect(style.top).toBe('88px')
+    await wrapper.setProps({ open: false })
+    expect(cancel).toHaveBeenCalledWith(27)
+  })
+
   it('dismisses on Escape/outside while preserving anchor clicks', async () => {
     const { wrapper, anchor } = await openSurface(rect(20, 20, 600, 600), rect(200, 400, 44, 44))
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))

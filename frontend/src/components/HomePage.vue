@@ -8,6 +8,7 @@ import { mapLabel } from '../utils/helpers.js'
 import { RouterLink, useRoute } from 'vue-router'
 import { locationForView } from '../app/navigation.js'
 import { loadVersionDiffCatalog, versionDiffCatalogState } from '../composables/useVersionDiff.js'
+import { resolveComparisonVersions } from '../composables/useVersionDiffSelection.js'
 import { FEEDBACK_KEY } from '../shared/feedback.js'
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { Feature } from '../app/featureCapabilities.js'
@@ -33,14 +34,12 @@ const recordTotalDisplay = computed(() => {
   return Number.isFinite(total) ? formatCount(total) : '--'
 })
 
-const latestPair = computed(() => versionDiffCatalogState.value.status === 'ready'
-  ? versionDiffCatalogState.value.pairs.at(-1)
-  : undefined)
+const latestPair = computed(() => resolveComparisonVersions(versionDiffCatalogState.value))
 const versionDiffTarget = computed(() => {
   const target = locationForView('agent-version-diff', route)
   return {
     ...target,
-    query: { ...target.query, from: latestPair.value?.from.dataset, to: latestPair.value?.to.dataset },
+    query: { ...target.query, from: latestPair.value?.from.id, to: latestPair.value?.to.id },
   }
 })
 onMounted(() => { void loadVersionDiffCatalog() })
@@ -109,7 +108,7 @@ function formatCount(value) { return countFormatter.value.format(Math.round(valu
           <p>{{ $t('home.versionDescription') }}</p>
         </div>
         <p v-if="latestPair" class="home-update-versions" data-testid="home-update-versions">
-          {{ latestPair.from.dataset }} → {{ latestPair.to.dataset }}
+          {{ latestPair.from.id }} → {{ latestPair.to.id }}
         </p>
         <ArrowRight class="home-update-icon" :size="18" aria-hidden="true" />
       </RouterLink>

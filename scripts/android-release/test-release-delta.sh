@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$ROOT/scripts/android-release/test-release-common.sh"
+python3 "$ROOT/scripts/android-release/test_delta_diagnostics.py"
+python3 "$ROOT/scripts/android-release/test_delta_prepare.py"
 
 python3 - "$ROOT" <<'PY'
 import argparse, hashlib, importlib.util, json, pathlib, tempfile
 from unittest.mock import patch
 import sys
 path = pathlib.Path(sys.argv[1]) / "scripts/android-release/delta_artifact.py"
+sys.path.insert(0, str(path.parent))
 spec = importlib.util.spec_from_file_location("delta_artifact", path)
 delta = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(delta)
@@ -15,7 +18,8 @@ import re
 client = (pathlib.Path(sys.argv[1]) / "android/app/src/main/java/com/wotbtools/app/ApkUpdater.kt").read_text(encoding="utf-8")
 match = re.search(r"const val MAX_DELTA_RATIO_DENOMINATOR = ([0-9]+)", client)
 assert match and int(match.group(1)) == delta.MAX_DELTA_RATIO_DENOMINATOR
-assert "patch.size > targetSize / MAX_DELTA_RATIO_DENOMINATOR" in client
+selection = (pathlib.Path(sys.argv[1]) / "android/app/src/main/java/com/wotbtools/app/DeltaSelection.kt").read_text()
+assert "candidate.size > target / ApkUpdater.MAX_DELTA_RATIO_DENOMINATOR" in selection
 sha = lambda b: hashlib.sha256(b).hexdigest()
 with tempfile.TemporaryDirectory() as work:
     root = pathlib.Path(work)
@@ -26,7 +30,8 @@ with tempfile.TemporaryDirectory() as work:
     base_manifest.write_text(json.dumps({"latestVersionCode": 4000000, "sha256": sha(base.read_bytes())}))
     args = argparse.Namespace(target=str(target), target_sha=sha(target.read_bytes()), target_code=4001000,
         xdelta="fake-xdelta", output_dir=str(root), output=str(meta), base_manifest=str(base_manifest), base_file=str(base))
-    def valid_command(command, check):
+    def valid_command(command, check, timeout):
+        assert 0 < timeout <= 1200
         assert check
         output = pathlib.Path(command[-1])
         if "-e" in command:

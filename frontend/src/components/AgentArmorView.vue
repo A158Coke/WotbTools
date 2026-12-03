@@ -17,6 +17,8 @@ import Scene3DStatus from './Scene3DStatus.vue'
 import RotatePrompt from './RotatePrompt.vue'
 import TankCatalogMenu from './TankCatalogMenu.vue'
 import ArmorShotHud from './ArmorShotHud.vue'
+import VehicleDamageBadges from './VehicleDamageBadges.vue'
+import { shotComponentDamage } from '../utils/shotComponentDamage.js'
 import ArmorToolsPanel from './agent-armor/ArmorToolsPanel.vue'
 import ArmorAppearanceControls from './agent-armor/ArmorAppearanceControls.vue'
 import { useArmorShotPage } from './agent-armor/useArmorShotPage.ts'
@@ -39,6 +41,7 @@ const {
     bumpNavSeq, currentNavSeq, requestSeqNext, dispose: disposeShots,
 } = useArmorShotPage()
 const { coarse } = usePointer()
+const activeComponentDamage = computed(() => shotComponentDamage(activeShot.value))
 
 const pickerOpen = ref(false)
 const pickerMode = ref('target')
@@ -286,6 +289,7 @@ onBeforeUnmount(() => {
         <div class="armor-shot-context">
             <div class="armor-shot-matchup"><strong>{{ shotTankName('shooter') }}</strong><ArrowRight :size="18" aria-hidden="true" /><strong>{{ activeShot?.target_eid == null ? $t('agentShots.no_target') : shotTankName('target') }}</strong></div>
             <div v-if="activeShot" class="armor-shot-meta"><span>{{ $t('armor.recorded_shot') }} · {{ formatShotBattleClock(activeShot.time_s, battleStartRaw) }}</span><span>{{ $t('agentShots.recorded_damage') }} <b>{{ activeShot.damage ?? '—' }}</b></span><span v-if="recordedResult" :class="`armor-shot-result is-${recordedResult.tone}`">{{ recordedResult.text }}</span><span v-if="activeShot.shell_kind">{{ shellLabel({ type: activeShot.shell_kind }) }}</span></div>
+            <VehicleDamageBadges v-if="activeComponentDamage.length" :states="activeComponentDamage" />
         </div>
         <nav class="armor-shot-navigation" :aria-label="$t('armor.shot_navigation')">
             <button type="button" :disabled="navigating || shotPosition <= 0" :aria-label="$t('armor.previous_shot')" :title="$t('armor.previous_shot')" @click="adjacentShot(-1)"><ChevronLeft :size="20" aria-hidden="true" /></button>

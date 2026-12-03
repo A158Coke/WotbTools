@@ -138,6 +138,8 @@ PR CI 执行原生 Prometheus/Loki/Alloy 校验、真实 Docker emitter → Allo
 
 deployment canary 只证明采集路径，不证明每个生产服务都有真实活动。运行时验收必须在 dashboard 中检查真实收到的客户端活动、一次解析批量、一次 Web 最终 APK 下载按钮点击及对应的 `android_download_click` backend telemetry event，以及 AI 用量/错误。无法从缺失事件回填任何历史客户端点击计数。
 
+Prometheus 的 `wotb-production-anomalies` 规则组每 15 秒评估两个预期抓取目标的可达性、缺测、业务接口错误率和 p95，以及 AI worker 持续排队。私有 DSH 通过固定版本的 Grafana MCP stdio 读取告警和普通事件。实例版本来自部署方就绪检查后写入的记录，经正在运行的进程核对后进入管理指标。阈值、查询预算、启停与验收见[值班手册](observability-runbook.md#dsh-生产健康调查)。
+
 参见 [runbook](observability-runbook.md) 与 [Grafana OpenTofu ownership](../architecture/grafana-opentofu.md)。
 
 ## 工程指标

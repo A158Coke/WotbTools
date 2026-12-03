@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerTextureDependency } from './materialDispose.js'
 import type { BufferGeometry, Mesh, Object3D, ShaderMaterial, Texture } from 'three'
 import {
   cachedSceneryMat, makeBillboardMaterial, makeBlendByAngleMaterial, makeBlendLayerMaterial,
@@ -30,7 +31,7 @@ export interface SceneryExtrasMaps {
   surfaceFlowByMatIndex: Map<number, SceneryFlow>
 }
 
-export async function resolveSceneryExtras(gltf: ParsedGltf): Promise<SceneryExtrasMaps> {
+export async function resolveSceneryExtras(gltf: ParsedGltf, stale?: () => boolean, onError?: (error: unknown) => void): Promise<SceneryExtrasMaps> {
   const maskTexByMatIndex = new Map<number, Texture>();
   const lmTexByMatIndex = new Map<number, Texture>();
   const detailTexByMatIndex = new Map<number, Texture>();
@@ -42,11 +43,16 @@ export async function resolveSceneryExtras(gltf: ParsedGltf): Promise<SceneryExt
   try {
     const parser = gltf.parser;
     const jsonMats = (parser?.json?.materials) || [];
+    const dep = async (index: unknown): Promise<Texture> => {
+      if (stale?.()) throw new DOMException('Stale scenery', 'AbortError')
+      const texture = await parser!.getDependency('texture', index as number) as Texture
+      if (texture) registerTextureDependency(gltf.scene, texture)
+      return texture
+    }
     for (let i = 0; i < jsonMats.length; i++) {
+      if (stale?.()) break
       const mat = jsonMats[i];
       const ex = (mat && mat.extras) || {};
-      const dep = async (index: unknown): Promise<Texture> =>
-        (await parser!.getDependency('texture', index as number)) as Texture;
       if (ex.maskTexture !== undefined) {
         maskTexByMatIndex.set(i, await dep(ex.maskTexture));
       }
@@ -83,7 +89,12 @@ export async function resolveSceneryExtras(gltf: ParsedGltf): Promise<SceneryExt
         if (texture) flows.set(i, { texture, speed: flow.speed, offset: flow.offset });
       }
     }
-  } catch (e) { console.warn('场景 extras 贴图预解析失败（回退原口径）:', e); }
+  } catch (e) {
+    if (!stale?.()) {
+      if (onError) onError(e)
+      else console.warn('场景 extras 贴图预解析失败（回退原口径）:', e)
+    }
+  }
   return { maskTexByMatIndex, lmTexByMatIndex, detailTexByMatIndex, envTexByMatIndex, waterTexByMatIndex, decalTexByMatIndex, skyFlowByMatIndex, surfaceFlowByMatIndex };
 }
 

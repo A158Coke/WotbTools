@@ -16,7 +16,7 @@
   "apkUrl": "https://wotbtools.com/download/android/wotbtools-android-v2.0.0.apk",
   "sha256": "<64-char lowercase hex>",
   "publishedAt": "2026-01-01T00:00:00Z",
-  "releaseNotes": ""
+  "releaseNotes": "• 修复回放场次筛选；• 改进版本变更页键盘焦点"
 }
 ```
 
@@ -24,6 +24,10 @@
 直接从已发布版本到该目标版本的条目。条目包含 `fromVersionCode`、`fromSha256`、
 `algorithm`（`xdelta3-vcdiff`）、`url`、`sha256` 和 `size`。客户端仍以完整 APK 的
 `sha256` 为最终身份；缺少或无效的增量字段只使用完整 APK。历史 staging evidence 不补造字段。
+
+`releaseNotes` 自 5.8.2 起由 `docs/android/releases/<版本>.md` 的「## 更新内容」小节生成：
+publish 从 immutable tag target 读取该小节，并由 verifier 回读 production 逐字比对；缺失、
+为空或超过 1200 字符会在 stage/publish fail-closed。不要直接手写 manifest 的这个字段。
 
 stage 只考虑当前 production 中 4.0.0 或更高版本，校验包名、版本、签名和 SHA 后以
 xdelta3 3.2.2 的 `-A -a -S none` 生成并重建验证；只有补丁不超过目标 APK 的 10% 才发布。
@@ -48,15 +52,9 @@ VmHWM 最高约 101 MiB（API 26）和 143 MiB（API 34，含整个测试进程�
 覆盖一个回放引擎变化。四组均为 GeckoView 158；
 2.4.0 → 3.0.0 的系统 WebView → GeckoView 切换正式 APK 公网地址目前返回 HTML，不能用于验证，因此该切换样本和
 API 26 ARM 正式包仍未验证，不能把这些数据外推成所有更新均满足该策略。
-4.0 首发没有满足条件的 base，因此仅提供完整包。补丁以 SHA 内容寻址，清华云盘提供
-公开下载，TX1/TX2 保留不可覆盖的源副本；TX2 整树替换时保留所有补丁，当前没有自动清理。每节点补丁总量上限为 1 GiB；超限时新的候选只提供完整包，既有补丁不删除。
-只有检测到线上 Caddy 已将 `.vcdiff` 跳转到清华云盘才会为新证据启用补丁；发布阶段重新核对
-实际 APK 长度、补丁和原始 staging evidence 后才复制字段到 production manifest。
+4.0 首发没有符合条件的 base。当前 Stage 将通过大小和重建校验的补丁按内容 SHA 命名，写入阿里云、清华及 TX1/TX2。准备、上传、安装及公网回读共九项分发结果均须成功。新候选分发失败时发布已验证的全包；已有 staging 固定了补丁时，验证失败会阻断发布。TX2 换树保留补丁，每节点补丁总量上限为 1 GiB。
 
-4.0.0 首发只走完整包，不以尚未上线的增量分流作为发布门禁。首次在后续版本的 production manifest
-声明非空 `patches` 前，stage 必须在真实分发路径完成补丁生成与重建、清华副本上传和校验、TX1/TX2
-不可变落位，以及公网重定向后的字节数和 SHA 回读；任一环节不可用时新候选只发布完整包，已经固定的
-增量 evidence 无法验证时则停止发布。不得以本地替身或空补丁列表声称真实云端链路已通过。
+Publish 对正式 APK 和 staging 中每个补丁分别验证阿里云直链和 stable 入口，再上传清单并回读。Stage 和 Publish 各自保留一份运行诊断。公开清单仍只携带客户端需要的更新身份和已验证的补丁。排查空列表、设备初选和下载后回退时，见[差分诊断与验收](release-process.md#差分诊断与验收)。
 
 同一 staged identity 的 `patches`、`stagedAt` 与其他 evidence 字节不可在重试时重算。stage 分别在 TX1/TX2
 宿主锁内读取记录，公共负载均衡 URL 的 404 不代表两节点均缺失；任一节点存在有效记录时，先校验版本、
@@ -108,7 +106,7 @@ stage 和 publish 都要求两节点 evidence 一致并通过远端 artifact 校
 | `apkUrl` | ✓ | APK 同源地址 |
 | `sha256` | ✓ | APK 完整性校验值 |
 | `publishedAt` | ✓ | ISO-8601 UTC |
-| `releaseNotes` | ✗ | 展示用发布说明 |
+| `releaseNotes` | ✓（5.8.2 起） | 由 `docs/android/releases/<版本>.md` 的「## 更新内容」生成；纯文本，≤1200 字符 |
 
 production 比较为：候选版本（stage 来自 committed source，publish 来自显式版本的 immutable tag）
 大于 manifest 才发布；相同版本核验不可变 APK 与 manifest 一致性后 no-op；候选版本

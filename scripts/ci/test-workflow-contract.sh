@@ -190,8 +190,11 @@ assert affected("docs/operations/komodo-public-ingress.md") == set()
 # K3.1 owner boundary: the Yecao Periphery agent has its own owner, so a Periphery
 # change can neither trigger the Komodo Core/Mongo/DNS reconcile nor the Caddy
 # gateway, and its documentation lives outside every production owner.
-assert affected("deploy/periphery/install.sh") == {"komodo_periphery"}
-assert affected("deploy/periphery/periphery.release") == {"komodo_periphery"}
+assert affected("deploy/periphery/install.sh") == {"komodo_periphery", "app_worker"}
+assert affected("deploy/periphery/periphery.release") == {"komodo_periphery", "app_worker"}
+for owned in ("ops/add-node", "infra/ansible/site.yml", ".github/workflows/ci-app-worker.yml"):
+    assert affected(owned) == {"app_worker"}, owned
+assert affected("docs/operations/app-worker-bootstrap.md") == set()
 assert affected(".github/workflows/komodo-periphery.yml") == {"komodo_periphery"}
 assert not (affected("deploy/periphery/install.sh") & {"komodo_controller", "caddy"})
 assert affected("docs/operations/komodo-periphery.md") == set()
@@ -320,6 +323,7 @@ assert [gate["label"] for gate in unsharded_gates] == [
     "Battle data spawn bar themes",
     "Showcase hero compact computed styles",
     "HoF admin sticky tabs",
+    "Admin design contract",
     "Replay3D HUD segmented control",
 ], unsharded_gates
 assert [gate["script"] for gate in unsharded_gates] == [
@@ -330,10 +334,11 @@ assert [gate["script"] for gate in unsharded_gates] == [
     "test:browser-battle-data",
     "test:browser-showcase-hero",
     "test:browser-hof-admin-tabs",
+    "test:browser-admin-contract",
     "test:browser-replay3d-hud",
 ], unsharded_gates
 assert all("args" not in gate for gate in unsharded_gates), unsharded_gates
-assert len(browser_matrix) == 14, browser_matrix
+assert len(browser_matrix) == 15, browser_matrix
 
 # R2：对真实 Required Gate 聚合逻辑（ci-gate.yml 内嵌 Python）做失败传播测试，
 # 断言具体失败原因，而不是只断言任意非零退出。

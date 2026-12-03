@@ -117,6 +117,52 @@ async function geometry(page, profile, configuration = false) {
   assert.equal(value.overflow, false); assert.equal(value.profile, profile); assert.deepEqual(value.tiny, [])
   if (configuration) assert.equal(value.stacked, await page.evaluate('innerWidth<768'))
 }
+async function dictionarySearch(page, origin, scenario) {
+  db.categories = Array.from({ length: 11 }, (_, i) => ({ id: i + 1, name: `Category ${i + 1}`, type: 'UP' }))
+  db.levels = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, name: `Skill level ${i + 1}` }))
+  await page.goto(origin + '/?view=creators-config&ws-auth=1&ws-roles=content-admin')
+  await page.waitForValue('!!document.querySelector("[data-testid=creator-form]")', Boolean)
+  await geometry(page, scenario.profile, true)
+  const click = selector => tap(page, selector, scenario.touch)
+  const type = text => page.client.send('Input.insertText', { text }, page.sessionId)
+  await fill(page, { 'creator-name': 'Dictionary fixture', 'creator-uid': '123456' })
+  await click('[data-testid=creator-category-1]')
+  await click('.creator-fieldset input[type=search]')
+  await type('Category 11')
+  await click('[data-testid=creator-category-11]')
+  await click('[data-testid=creator-assessed]')
+  const picker = '[data-testid=creator-level] [role=combobox]'
+  await click(picker)
+  await type('level 12')
+  await page.waitForValue("document.querySelector('[role=option]')?.textContent.trim()", text => text === 'Skill level 12')
+  assert.equal(await page.callWith(sel => document.querySelector(sel).validity.valid, picker), false)
+  if (scenario.touch) await click('[role=option][data-value="12"]')
+  else {
+    for (const type of ['keyDown', 'keyUp']) {
+      await page.client.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, page.sessionId)
+    }
+  }
+  assert.equal(await page.evaluate('document.activeElement.dataset.value'), '12')
+  assert.equal(db.writes, 0)
+  await click('[data-testid=creator-save]')
+  await page.waitForValue('document.querySelector("[data-testid=creator-name]")?.value', value => value === '')
+  const saved = db.creators.find(creator => creator.bilibiliUid === '123456')
+  assert.deepEqual(saved?.categoryIds, [1, 11])
+  assert.equal(saved.levelId, 12)
+  assert.equal(db.writes, 1)
+  await page.goto(origin + '/?view=creators&ws-auth=1&ws-roles=content-admin')
+  await openType(page, 'UP', scenario.touch)
+  await click(`[data-testid=creator-edit-${saved.id}]`)
+  await click(picker)
+  await type('unmatched level')
+  for (const type of ['keyDown', 'keyUp']) {
+    await page.client.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, page.sessionId)
+  }
+  await page.waitForValue("document.querySelector('[data-testid=creator-editor-dialog] [role=combobox]')?.getAttribute('aria-expanded')", value => value === 'false')
+  assert.equal(await page.evaluate('document.activeElement.value'), 'Skill level 12')
+  assert.equal(db.writes, 1)
+}
+
 async function openCreators(page, scenario) {
   await page.navigateViaShell('creators', scenario.touch)
 }
@@ -312,7 +358,11 @@ async function videoLifecycle(page, origin, scenario) {
   if (scenario.width >= 768) assert.equal(await page.evaluate('!!document.querySelector("[data-testid=nav-creators]")'), true)
 }
 const { server, origin } = await startFixtureServer({ middleware, allowedHosts: ['wotbtools.com'] }), chrome = await launchChromeForCdp(findChrome(), { extraArgs: ['--host-resolver-rules=MAP wotbtools.com 127.0.0.1', '--no-proxy-server'] })
-const scenarios = ['summer', 'winter'].flatMap(profile => [
+// 断言只读布局/可达性/请求与状态机；profile 仅确认 `data-ui-profile` 生效，且 `full` 场景内部
+// 会主动切到相反主题再切回并断言状态保持——主题切换路径已覆盖，保留 summer 全矩阵即可。
+const scenarios = ['summer'].flatMap(profile => [
+  { name: 'summer-dictionaries-1280', profile, width: 1280, height: 850, touch: false, locale: 'en', dictionaries: true },
+  { name: 'winter-dictionaries-390', profile: 'winter', width: 390, height: 850, touch: true, locale: 'ru', dictionaries: true },
   ...['UP', 'VIDEO'].flatMap(cardType => [1920, 1600, 1024, 390, 320].map(width => ({ name: `${profile}-cards-${cardType}-${width}`, profile, cardType, width, height: 1000, touch: width < 1200, locale: 'zh' }))),
   ...['en', 'ru'].map(locale => ({ name: `${profile}-cards-VIDEO-${locale}-1280`, profile, cardType: 'VIDEO', width: 1280, height: 1000, touch: false, locale })),
   ...[1440, 1024, 390, 360, 767, 768, 1199, 1200].map(width => ({ name: `${profile}-${width}`, profile, width, height: 1000, touch: width < 1200, full: [1440, 1024, 390].includes(width), locale: width === 1024 ? 'zh' : width === 390 ? 'ru' : 'en' })),
@@ -331,6 +381,10 @@ try {
     try {
       await page.enable(); await page.emulate(scenario)
       await chrome.client.send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('wotb-ui-profile',${JSON.stringify(scenario.profile)});localStorage.setItem('wotb-lang',${JSON.stringify(scenario.locale)});` }, sessionId)
+      if (scenario.dictionaries) {
+        await dictionarySearch(page, origin, scenario)
+        assert.deepEqual(page.consoleErrors, []); console.log(`PASS ${scenario.name}`); continue
+      }
       if (scenario.cardType) {
         await cardPresentation(page, origin, scenario, chrome, sessionId)
         assert.deepEqual(page.consoleErrors, []); console.log(`PASS ${scenario.name}`); continue

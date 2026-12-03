@@ -2,7 +2,9 @@ package com.wotb.web.sitefeedback.dto;
 
 public enum SiteFeedbackStatus {
     PENDING,
-    FIXED;
+    REPLIED,
+    FIXED,
+    CLOSED;
 
     public static SiteFeedbackStatus from(final String value) {
         if (value == null) {

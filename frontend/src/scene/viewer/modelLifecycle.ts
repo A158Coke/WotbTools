@@ -1,3 +1,4 @@
+import type { LoadReportState } from './dataLoader.js'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { neutralizeDefaultMetalness, dropDuplicateGunMasks } from '../glbRig.js'
@@ -38,7 +39,7 @@ export interface ModelLifecycleDeps {
     isContextLost: () => boolean
     loadGen: LoadGeneration
     modelProgress: ModelProgress
-    reportLoad: (state: { state: string; progress?: number; message?: string }) => void
+    reportLoad: (state: LoadReportState) => void
     errorMessage: (error: unknown) => string
     L_loading: string
     loadFailed: (phase: string, msg: string) => string
@@ -78,8 +79,8 @@ export interface ModelLifecycleHandle {
     tagModuleMeshes(model: THREE.Object3D): void
     retagSpacedSections(model?: THREE.Object3D | null): void
     refreshConfigArmorThickness(): void
-    getModuleMeshes(): THREE.Object3D[]
-    setModuleMeshes(list: THREE.Object3D[]): void
+    getModuleMeshes(): THREE.Mesh[]
+    setModuleMeshes(list: THREE.Mesh[]): void
     getWorldMetersPerUnit(): number
     getModelMaxDim(): number
     setArmorModelResolver(fn: () => THREE.Object3D | null): void
@@ -96,7 +97,7 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
     } = deps
 
     const models: ModelReferences = { tankModel: null, armorModel: null }
-    let moduleMeshes: THREE.Object3D[] = [];
+    let moduleMeshes: THREE.Mesh[] = [];
     let worldMetersPerUnit = 1;
     let modelMaxDim = 6;
     let _retagArmorModel: (() => THREE.Object3D | null) | null = null;
@@ -334,7 +335,7 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         retagSpacedSections,
         refreshConfigArmorThickness,
         getModuleMeshes: () => moduleMeshes,
-        setModuleMeshes: (list: THREE.Object3D[]) => { moduleMeshes = list; },
+        setModuleMeshes: (list: THREE.Mesh[]) => { moduleMeshes = list; },
         getWorldMetersPerUnit: () => worldMetersPerUnit,
         getModelMaxDim: () => modelMaxDim,
         setArmorModelResolver: (fn: () => THREE.Object3D | null) => { _retagArmorModel = fn; },

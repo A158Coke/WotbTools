@@ -97,8 +97,11 @@ jobs:
           set -Eeuo pipefail
           work="$(mktemp -d)"
           container="wotb-asset-origin-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          network="$container-net"
+          upstream="$container-compare"
           cleanup() {
-            docker rm -f "$container" >/dev/null 2>&1 || true
+            docker rm -f "$container" "$upstream" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
             rm -rf "$work"
           }
           trap cleanup EXIT
@@ -112,7 +115,14 @@ jobs:
           compose = json.load(open(sys.argv[1], encoding="utf-8"))
           assert compose["name"] == "wotbtools-asset-origin", compose.get("name")
           services = compose.get("services", {})
-          assert set(services) == {"caddy"}, sorted(services)
+          assert set(services) == {"caddy", "compare"}, sorted(services)
+          compare = services["compare"]
+          assert compare["image"] == "python:3.13-slim", compare
+          assert compare["user"] == "65534:65534" and compare["read_only"], compare
+          assert not compare.get("ports"), compare
+          mounts = {v["target"]: v for v in compare["volumes"]}
+          assert mounts["/srv/wotb-assets"]["read_only"], mounts
+          assert mounts["/opt/compare"]["read_only"], mounts
           caddy = services["caddy"]
           assert caddy["image"] == "caddy:2.10.2-alpine", caddy.get("image")
           assert caddy.get("restart") == "unless-stopped", caddy.get("restart")
@@ -156,6 +166,11 @@ jobs:
           catalog["datasets"][0].pop("dataset_id")
           (root / "versions.json").write_text(json.dumps(catalog, indent=1) + "\n", encoding="utf-8")
           PY
+          diff_path='11.20.0__11.21.0/fixture-before__fixture-after'
+          mkdir -p "$work/assets/diffs/$diff_path" "$work/assets/current/diffs"
+          printf '%s\n' '{"schema":1,"pairs":[]}' > "$work/assets/diffs/index.json"
+          printf '%s\n' '{"schema":1,"pair":"fixture"}' > "$work/assets/diffs/$diff_path/summary.json"
+          printf '%s\n' 'wrong root' > "$work/assets/current/diffs/index.json"
           sed 's/^assets\.wotbtools\.com {/http:\/\/:8080 {/' deploy/assets/Caddyfile > "$work/Caddyfile"
 
           docker run --rm --entrypoint caddy \
@@ -163,7 +178,15 @@ jobs:
             caddy:2.10.2-alpine \
             validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 
-          docker run -d --name "$container" --entrypoint caddy \
+          compare_path='compare/v1/11.20.0/fixture-before/11.21.0/fixture-after/summary.json'
+          mkdir -p "$work/compare/$(dirname "$compare_path")"
+          printf '%s\n' '{"schema":1,"pair":"online-fixture"}' > "$work/compare/$compare_path"
+          docker network create "$network" >/dev/null
+          docker run -d --name "$upstream" --network "$network" --network-alias compare \
+            -v "$work/compare:/fixture:ro" python:3.13-slim \
+            python -B -m http.server 8135 --directory /fixture >/dev/null
+
+          docker run -d --name "$container" --network "$network" --entrypoint caddy \
             -p 127.0.0.1::8080 \
             -v "$work/Caddyfile:/etc/caddy/Caddyfile:ro" \
             -v "$work/assets:/srv/wotb-assets:ro" \
@@ -181,6 +204,22 @@ jobs:
           # reused here against the disposable real Caddy process. This keeps ETag
           # parsing, timeouts, CORS, Range, and conditional GET behavior single-sourced.
           bash deploy/assets/verify.sh "$base"
+          curl --fail --silent --show-error --max-time 10 -D "$work/diffs.headers" \
+            -H 'Origin: https://wotbtools.com' "$base/diffs/index.json" > "$work/diffs.index.json"
+          cmp "$work/assets/diffs/index.json" "$work/diffs.index.json"
+          grep -Eqi '^cache-control: public, max-age=60, must-revalidate' "$work/diffs.headers"
+          grep -Eqi '^access-control-allow-origin: https://wotbtools\.com\s*$' "$work/diffs.headers"
+          curl --fail --silent --show-error --max-time 10 "$base/diffs/$diff_path/summary.json" \
+            > "$work/diffs.summary.json"
+          cmp "$work/assets/diffs/$diff_path/summary.json" "$work/diffs.summary.json"
+          missing_status="$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' "$base/diffs/$diff_path/tanks/999.json")"
+          [[ "$missing_status" == 404 ]]
+          curl --fail --silent --show-error --retry 3 --retry-connrefused --max-time 10 \
+            -D "$work/compare.headers" -H 'Origin: https://wotbtools.com' \
+            "$base/$compare_path" > "$work/compare.summary.json"
+          cmp "$work/compare/$compare_path" "$work/compare.summary.json"
+          grep -Eqi '^cache-control: no-store\s*$' "$work/compare.headers"
+          grep -Eqi '^access-control-allow-origin: https://wotbtools\.com\s*$' "$work/compare.headers"
           bash deploy/assets/test-android-download-http.sh "$base" "$work/downloads"
           echo 'asset-origin Compose and Caddy request-level smoke: PASS'
       - name: Workflow and ToFu safety fixtures
@@ -206,6 +245,7 @@ jobs:
           bash deploy/test-tx-runtime-check.sh
           bash deploy/test-user-profile-reset-audit.sh
           bash deploy/test-deploy-contract.sh
+          bash deploy/test-ai-deploy-isolation.sh
       - name: Production Compose configuration contract
         env:
           DB_PASSWORD: ci

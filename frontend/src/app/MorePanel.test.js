@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import MorePanel from './MorePanel.vue'
 import { DIALOG_INLINE_KEY } from '../shared/dialog.js'
@@ -10,6 +10,12 @@ import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { ANDROID_UPDATE_KEY } from '../shared/androidUpdate.js'
 
 const authState = vi.hoisted(() => ({ authenticated: null }))
+const feedbackUnread = ref(0)
+
+vi.mock('../composables/useSiteFeedbackUnread.js', () => ({
+  useSiteFeedbackUnread: () => ({ unreadCount: feedbackUnread, start: vi.fn(), stop: vi.fn(), refresh: vi.fn() }),
+  refreshSiteFeedbackUnread: vi.fn(),
+}))
 
 vi.mock('../composables/useAuth.js', () => ({
   useAuth: () => ({ isAdmin: { value: false }, isHofAdmin: { value: false }, isTournamentAdmin: { value: false }, isContentAdmin: { value: false }, authenticated: authState.authenticated }),
@@ -30,6 +36,17 @@ function mountPanel(navigate = vi.fn(), onboarding = null, openFeedback = null, 
 }
 
 describe('MorePanel', () => {
+  it('反馈入口显示并隐藏未读角标', async () => {
+    feedbackUnread.value = 3
+    const { wrapper } = mountPanel()
+    await wrapper.setProps({ open: true })
+    const badge = wrapper.get('[data-testid="more-feedback-unread"]')
+    expect(badge.text()).toBe('3')
+    feedbackUnread.value = 0
+    await nextTick()
+    expect(wrapper.find('[data-testid="more-feedback-unread"]').exists()).toBe(false)
+  })
+
   it('closes More and opens the shell update panel without navigating', async () => {
     const update = { supported: ref(true), open: vi.fn() }
     const { wrapper, navigate } = mountPanel(vi.fn(), null, null, update)
@@ -98,6 +115,12 @@ describe('MorePanel', () => {
     expect(wrapper.find('#more-panel-tools').exists()).toBe(false)
     expect(navigate).toHaveBeenCalledWith('contact')
     expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+  it('does not duplicate the 3D playback gunfire setting', async () => {
+    const { wrapper } = mountPanel()
+    await wrapper.setProps({ open: true })
+    expect(wrapper.get('[data-testid="more-panel-feedback"]').findAll('[role="switch"]')).toHaveLength(2)
     wrapper.unmount()
   })
   it('does not duplicate the primary broadcast entry or leave an empty tools group', async () => {

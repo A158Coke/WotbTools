@@ -1,0 +1,115 @@
+---
+- name: Remove a verified pre-arm snapshot after an interrupted apply
+  ansible.builtin.file:
+    path: /run/wotb-worker-network
+    state: absent
+  when:
+    - worker_mode == 'apply'
+    - "'staging-unarmed' in worker_preflight_inspect.stdout.split()"
+
+- name: Compare WireGuard configuration including ownership and mode
+  ansible.builtin.template:
+    src: wg-worker.conf.j2
+    dest: /etc/wireguard/wg-worker.conf
+    owner: root
+    group: root
+    mode: "0600"
+  check_mode: true
+  no_log: true
+  diff: false
+  register: worker_network_wg_file
+
+- name: Compare SSH hardening drop-in
+  ansible.builtin.copy:
+    src: sshd.conf
+    dest: /etc/ssh/sshd_config.d/00-wotb-worker.conf
+    owner: root
+    group: root
+    mode: "0644"
+  check_mode: true
+  register: worker_network_ssh_file
+
+- name: Compare owned nftables policy
+  ansible.builtin.template:
+    src: firewall.nft.j2
+    dest: /var/lib/wotb-worker/firewall.nft
+    owner: root
+    group: root
+    mode: "0600"
+  check_mode: true
+  register: worker_network_nft_file
+
+- name: Compare firewall boot unit
+  ansible.builtin.copy:
+    src: firewall.service
+    dest: /etc/systemd/system/wotb-worker-firewall.service
+    owner: root
+    group: root
+    mode: "0644"
+  check_mode: true
+  register: worker_network_unit_file
+
+- name: Compare live WireGuard state and service ownership
+  ansible.builtin.shell: |
+    set -euo pipefail
+    systemctl is-enabled --quiet wg-quick@wg-worker
+    systemctl is-active --quiet wg-quick@wg-worker
+    test "$(wg show wg-worker public-key)" = {{ worker_wg_public_key | quote }}
+    test "$(wg show wg-worker peers)" = {{ worker_peer_public_key | quote }}
+    test "$(wg show wg-worker allowed-ips | awk '{ print $2 }')" = {{ (worker_peer_address + '/32') | quote }}
+    test "$(wg show wg-worker endpoints | awk '{ print $2 }')" = {{ worker_peer_endpoint | quote }}
+    test "$(wg show wg-worker persistent-keepalive | awk '{ print $2 }')" = 25
+    test "$(ip -4 -o addr show dev wg-worker | awk '{print $4}')" = {{ worker_wg_address | quote }}
+    test "$(cat /sys/class/net/wg-worker/mtu)" = {{ worker_mtu | quote }}
+    ip -4 route get {{ worker_peer_address | quote }} | grep -qw wg-worker
+  args:
+    executable: /bin/bash
+  register: worker_network_wg_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Compare live nftables table with the last successful apply
+  ansible.builtin.shell: |
+    set -euo pipefail
+    systemctl is-active --quiet wotb-worker-firewall
+    systemctl is-enabled --quiet wotb-worker-firewall
+    nft -s list table inet wotb_worker | cmp -s /var/lib/wotb-worker/firewall.live -
+  args:
+    executable: /bin/bash
+  changed_when: false
+  failed_when: false
+  register: worker_network_nft_state
+  check_mode: false
+
+- name: Select the network changes required
+  ansible.builtin.set_fact:
+    worker_network_wg_dirty: "{{ worker_network_wg_file.changed or worker_network_wg_state.rc != 0 }}"
+    worker_network_ssh_dirty: "{{ worker_network_ssh_file.changed }}"
+    worker_network_nft_dirty: "{{ worker_network_nft_file.changed or worker_network_unit_file.changed or worker_network_nft_state.rc != 0 }}"
+
+- name: Preview changes on an enrolled worker
+  ansible.builtin.debug:
+    msg:
+      wireguard: "{{ worker_network_wg_dirty }}"
+      ssh_drop_in: "{{ worker_network_ssh_dirty }}"
+      firewall: "{{ worker_network_nft_dirty }}"
+  when: worker_mode == 'check'
+
+- name: Guard each change with a host-side recovery timer
+  when:
+    - worker_mode == 'apply'
+    - worker_network_wg_dirty or worker_network_ssh_dirty or worker_network_nft_dirty
+  ansible.builtin.include_tasks: transaction.yml
+
+- name: Report previously enrolled network drift during verification
+  ansible.builtin.assert:
+    that: not (worker_network_wg_dirty or worker_network_ssh_dirty or worker_network_nft_dirty)
+    fail_msg: "Network configuration or runtime drift. Reconcile with ops/add-node."
+  when: worker_mode == 'verify'
+
+- name: Prove management and peer connectivity on an unchanged host
+  ansible.builtin.include_tasks: probes.yml
+  when:
+    - worker_mode != 'check'
+    - not (worker_network_wg_dirty or worker_network_ssh_dirty or worker_network_nft_dirty)

@@ -1,6 +1,8 @@
 <script setup>
 
-import { ref } from 'vue'
+import { nextTick, ref, watch } from 'vue'
+import { createReusableTemplate } from '@vueuse/core'
+import AppDialog from './AppDialog.vue'
 import { mapLabel } from '../utils/helpers.js'
 import { ChevronDown, ChevronUp, PencilRuler, ScanEye } from 'lucide-vue-next'
 import { ANNOT_COLORS, ANNOT_FONT_SIZE, ANNOT_WIDTH_MAX, ANNOT_WIDTH_MIN, canRedo, canUndo } from '../utils/annotation.js'
@@ -72,9 +74,39 @@ const {
   hpDisplayNumText, authoritativeEvents, shotTicks, killTicks, userVisibleEvents, selectedAccountId, detailsOpen, detailsSide,
   selectedState, detailsState, selectedTrack, selectedHealth, selectedPortraitUrl, selLastKnownSec, selCurStats, selDamageLog,
   openDetails, closeSidebar, onMarkerSelect, selectAt, selectFromRoster, teamVehicles, rosterTeams, destroyedNow,
-  rosterLanes, rosterEntryVisible, hudClockVisible, inlineStack, detailsFloating, rosterHealth, rosterReload, floatTeamClass,
+  rosterLanes, hudClockVisible, inlineStack, detailsFloating, rosterHealth, rosterReload, floatTeamClass,
   labelLayout, markerLabel, baseStatus, capturedBy, hudBaseStates, ASSAULT_BASE_RADIUS_FALLBACK_M, basesAt, mapStyle,
 } = S
+
+const [DefinePortraitDetails, PortraitDetails] = createReusableTemplate()
+const portraitRosterOpen = ref(false)
+const rosterAnchor = ref(null)
+const portraitDetailsPanel = ref(null)
+const portraitRosterList = ref(null)
+
+function toggleRoster(anchor) {
+  if (!isPhonePortrait.value) { toggleRosterLanes(); return }
+  rosterAnchor.value = anchor
+  closeSidebar()
+  portraitRosterOpen.value = true
+}
+function closePortraitRoster() {
+  if (!portraitRosterOpen.value) return
+  portraitRosterOpen.value = false
+  closeSidebar()
+}
+async function selectPortraitPlayer(accountId, event) {
+  selectFromRoster(accountId, event)
+  await nextTick()
+  portraitDetailsPanel.value?.$el?.querySelector('[data-test="pb-sb-close"]')?.focus()
+}
+async function closePortraitDetails() {
+  closeSidebar()
+  if (!portraitRosterOpen.value) return
+  await nextTick()
+  portraitRosterList.value?.$el?.querySelector('[aria-pressed="true"]')?.focus()
+}
+watch([isPhonePortrait, showRosterPresentation, controlsCollapsed, lifecycleVisible, () => props.active, isFullscreen], closePortraitRoster)
 
 defineExpose({
   pause: S.pause,
@@ -202,7 +234,7 @@ defineExpose({
         @close="closeSidebar"
       />
 
-      <PlaybackMobileOverlay v-if="!uiHidden" ref="mobileOverlay" :paused="!playing" :fullscreen="isFullscreen">
+      <PlaybackMobileOverlay v-if="!uiHidden" ref="mobileOverlay" :class="{ 'pb-overlay-collapsed': controlsCollapsed }" :paused="!playing" :fullscreen="isFullscreen">
         <div ref="transportEl" class="pb-transport-slot" data-test="pb-transport-slot">
         <div v-show="!compactAnnotation" class="pb-transport-row">
         <Transition name="pb-transport-slide"
@@ -230,9 +262,10 @@ defineExpose({
           :display-open="displayOpen"
           :annotation-enabled="phoneLandscape && !annotationOpen"
           :nav-eligible="active && lifecycleVisible && !compactAnnotation && !controlsCollapsed"
-          :roster-entry-visible="rosterEntryVisible"
-          :roster-open="rosterLanes"
-          @toggle-roster="toggleRosterLanes"
+          :roster-entry-visible="showRosterPresentation"
+          :roster-dialog="isPhonePortrait"
+          :roster-open="isPhonePortrait ? portraitRosterOpen : rosterLanes"
+          @toggle-roster="toggleRoster"
           @toggle-annotation="toggleAnnotation"
           :format-clock="formatClock"
           :shot-ticks="shotTicks"
@@ -349,8 +382,8 @@ defineExpose({
 
       <button v-if="uiHidden" type="button" class="pb-ui-restore" :class="{ 'pb-ui-restore-shifted': isMobileDevice && fullscreenSupported }" data-test="pb-show-all-ui" :title="$t('agentReplay.show_all_ui_hint')" @click="setUiHidden(false)">{{ $t('agentReplay.show_all_ui') }}</button>
 
-      <div v-if="!uiHidden && inlineStack && (detailsState || showRosterPresentation)" class="pb-inline-area" data-test="pb-inline-area">
-        <VehicleDetailsPanel
+      <DefinePortraitDetails>
+        <VehicleDetailsPanel ref="portraitDetailsPanel"
           :gun-marks="gunMarks.get(selectedAccountId) ?? null"
           v-if="detailsState"
           presentation="inline"
@@ -366,18 +399,25 @@ defineExpose({
           :format-clock="formatClock"
           :shot-ticks="shotTicks"
           :kill-ticks="killTicks"
-          @close="closeSidebar"
+          @close="closePortraitDetails"
         />
-        <PlaybackRoster
+      </DefinePortraitDetails>
+      <div v-if="!uiHidden && inlineStack && detailsState && !portraitRosterOpen" class="pb-inline-area" data-test="pb-inline-area">
+        <PortraitDetails />
+      </div>
+      <AppDialog v-if="inlineStack" :open="portraitRosterOpen" :portal-to="isFullscreen ? pbRoot : null" :return-focus-to="rosterAnchor"
+        :title="$t('agentReplay.display_roster')" data-test="pb-roster-dialog"
+        @keydown.esc.stop.prevent="closePortraitRoster" @close="closePortraitRoster">
+        <PortraitDetails v-if="detailsState" />
+        <PlaybackRoster v-else ref="portraitRosterList"
           :gun-marks="gunMarks"
-          v-if="showRosterPresentation"
           :teams="teamVehicles" :friendly-team="friendlyTeam"
           :destroyed="destroyedNow"
           :health="rosterHealth"
           :selected-id="selectedAccountId"
-          @select="selectFromRoster"
+          @select="selectPortraitPlayer"
         />
-      </div>
+      </AppDialog>
 
 
       <div v-if="!uiHidden && uiPrefs.showKillfeed && visibleFeed.length" class="pb-kill-feed" data-test="pb-kill-feed" aria-hidden="true">

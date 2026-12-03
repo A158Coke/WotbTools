@@ -72,7 +72,16 @@ const occlusionProbe = () => {
 
   const primaryEl = document.querySelector(input.primary)
   if (!primaryEl) return { failures: [`primary content not found: ${input.primary}`], items: [] }
-  const primary = box(primaryEl)
+  let primary = box(primaryEl)
+  if (input.projectedContent) {
+    const image = primaryEl.querySelector(input.projectedContent)
+    if (!image) return { failures: ['projected content missing'], items: [] }
+    const view = window.visualViewport
+    const left = view?.offsetLeft ?? 0, top = view?.offsetTop ?? 0
+    primary = intersect(intersect(primary, box(image)), {
+      left, top, right: left + (view?.width ?? innerWidth), bottom: top + (view?.height ?? innerHeight),
+    })
+  }
   const primaryArea = area(primary)
   if (primaryArea <= 0) return { failures: [`primary content has no area: ${input.primary}`], items: [] }
 
@@ -159,7 +168,7 @@ const occlusionProbe = () => {
   if (!input.overlayHud && totalPct > limits.maxPrimaryCoveragePct) {
     failures.push(`常驻控件共遮挡主内容 ${totalPct}%（上限 ${limits.maxPrimaryCoveragePct}%）：${items.map((i) => `${i.label} ${i.pct}%`).join(' + ')}`)
   }
-  return { primary, primaryArea: +primaryArea.toFixed(1), totalPct, items, gridSampled, failures }
+  return { primary, primaryArea: +primaryArea.toFixed(1), usableArea: +(primaryArea - coveredArea).toFixed(1), totalPct, items, gridSampled, failures }
 }
 
 const reachabilityProbe = () => {
@@ -298,8 +307,8 @@ const reachabilityProbe = () => {
  * @param overlayHud game-style overlay HUD（§5 例外）：不适用面积上限，仍判中心保护区
  * @param edgeDocked overlayHud 下享受中心侵入上限的贴边面。只有紧凑形态才该传，其余形态留空即严格判定
  */
-export async function measureOcclusion(page, { primary, persistent = [], ignore = [], overlayHud = false, edgeDocked = [] }) {
-  const input = { primary, persistent, ignore, overlayHud, edgeDocked, interactive: INTERACTIVE_SELECTOR, limits: OCCLUSION_LIMITS }
+export async function measureOcclusion(page, { primary, persistent = [], ignore = [], overlayHud = false, edgeDocked = [], projectedContent }) {
+  const input = { primary, persistent, ignore, overlayHud, edgeDocked, projectedContent, interactive: INTERACTIVE_SELECTOR, limits: OCCLUSION_LIMITS }
   await page.evaluate(`window.__occlusionInput = ${JSON.stringify(input)}`)
   return page.probe(occlusionProbe)
 }
@@ -419,11 +428,37 @@ export async function measureViewportSafety(page, { insets, chrome = [] }) {
       }
       return null
     }
+    // 普通流里的控件只有完整滚进每层滚动容器，才参与本轮五点命中。
+    // hidden/clip 造成的不可达，以及定位元素或吸顶层的遮挡，仍交给原探针报告。
+    function outsideScrollport(el, rect) {
+      for (let child = el; child.parentElement && child.parentElement !== document.body; child = child.parentElement) {
+        // 吸顶/吸底的控件自己不会滚走，但它仍会被外层滚动容器裁掉（例如表格里的 sticky
+        // 操作列滚出 .tablewrap 后落到页脚上），所以继续按普通元素检查每一层滚动容器。
+        if (getComputedStyle(child).position === 'absolute') return false
+        const port = child.parentElement
+        const style = getComputedStyle(port)
+        const scrollsX = /^(auto|scroll)$/.test(style.overflowX) && port.scrollWidth > port.clientWidth + tol
+        const scrollsY = /^(auto|scroll)$/.test(style.overflowY) && port.scrollHeight > port.clientHeight + tol
+        if (!scrollsX && !scrollsY) continue
+        const bounds = port.getBoundingClientRect()
+        const left = bounds.left + port.clientLeft, top = bounds.top + port.clientTop
+        if (scrollsX && (rect.left < left - tol || rect.right > left + port.clientWidth + tol)) return true
+        if (scrollsY && (rect.top < top - tol || rect.bottom > top + port.clientHeight + tol)) return true
+      }
+      return false
+    }
     const name = (el) => el.getAttribute('data-test') || el.getAttribute('data-testid')
       || `${el.tagName.toLowerCase()}.${(el.className || '').toString().trim().split(/\s+/)[0] || '?'}「${(el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 20)}」`
     const describe = (el) => el ? `${el.tagName.toLowerCase()}${el.dataset?.testid ? `[${el.dataset.testid}]` : ''}.${(el.className || '').toString().trim().split(/\s+/)[0] || '?'}` : 'null'
     const failures = []
-    let checked = 0
+    const reached = [], deferred = []
+    // Row actions may share a label. Keep their identity across samples in this document.
+    const ids = window.__safetyNodeIds ??= new WeakMap()
+    const idOf = el => {
+      if (!ids.has(el)) ids.set(el, window.__safetySequence = (window.__safetySequence ?? 0) + 1)
+      return ids.get(el)
+    }
+    let checked = 0, mainChecked = 0
     for (const node of document.querySelectorAll(input.interactive)) {
       const el = node.matches('input[type=checkbox],input[type=radio]') ? node.closest('label') || node : node
       const s = getComputedStyle(el)
@@ -433,15 +468,19 @@ export async function measureViewportSafety(page, { insets, chrome = [] }) {
       if (r.width < 2 || r.height < 2) continue
       const owner = pinnedOwner(el)
       const isChrome = chromeEls.some((c) => c.contains(el))
-      const top = owner ? 0 : chromeBottom
-      if (!owner && (r.top < top - tol || r.bottom > vh - safe.bottom + tol || r.left < -tol || r.right > vw + tol)) continue
+      const style = owner && getComputedStyle(owner)
+      // A sticky action column follows the row vertically; only its inline position is pinned.
+      const pinnedY = style && (style.position === 'fixed' || style.top !== 'auto' || style.bottom !== 'auto')
+      const pinnedX = style && (style.position === 'fixed' || style.left !== 'auto' || style.right !== 'auto')
+      if (!pinnedY && (r.top < chromeBottom - tol || r.bottom > vh - safe.bottom + tol)) continue
+      if (!pinnedX && (r.left < -tol || r.right > vw + tol)) continue
+      if (outsideScrollport(el, r)) continue
       if (owner && (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw)) continue
-      checked += 1
       if (r.top < safe.top - tol || r.bottom > vh - safe.bottom + tol || r.left < safe.left - tol || r.right > vw - safe.right + tol) {
         failures.push(`${name(el)} 落入安全区（rect=${[r.left, r.top, r.width, r.height].map(Math.round).join(',')} safe=${JSON.stringify(safe)}）`)
         continue
       }
-      if (!isChrome && owner && r.top < chromeBottom - tol && !chromeEls.some((c) => c.contains(owner))) {
+      if (!isChrome && pinnedY && r.top < chromeBottom - tol && !chromeEls.some((c) => c.contains(owner))) {
         failures.push(`${name(el)} 停在顶栏下面（top=${Math.round(r.top)} < ${Math.round(chromeBottom)}）`)
         continue
       }
@@ -449,13 +488,32 @@ export async function measureViewportSafety(page, { insets, chrome = [] }) {
       const samples = fragments.length > 1
         ? fragments.map(f => [f.left + f.width / 2, f.top + f.height / 2])
         : [[0.5, 0.5], [0.2, 0.25], [0.8, 0.25], [0.2, 0.75], [0.8, 0.75]].map(([fx, fy]) => [r.left + r.width * fx, r.top + r.height * fy])
-      let blocker = null
+      let clear = 0
+      let sticky = 0
+      const table = el.closest('table')
       for (const [x, y] of samples) {
         const hit = document.elementFromPoint(x, y)
-        if (!hit || !(hit === el || el.contains(hit) || hit.contains(el))) { blocker = hit; break }
+        if (hit === el || el.contains(hit)) { clear++; continue }
+        const header = hit?.closest('th')
+        const stickyHeader = header && [header, header.parentElement, header.closest('thead')]
+          .some(node => node && getComputedStyle(node).position === 'sticky')
+        if (table && header?.closest('table') === table && header.closest('thead') && stickyHeader) {
+          sticky++
+          continue
+        }
+        const port = el.closest('[data-scroll-id]')?.dataset.scrollId ?? (document.documentElement.classList.contains('desktop-shell') ? 'main' : 'document')
+        failures.push(name(el) + ' covered by ' + describe(hit) + ' at ' + [x, y].map(Math.round)
+          + ' viewport=' + vw + 'x' + vh + ' scrollport=' + port)
       }
-      if (blocker) failures.push(`${name(el)} 被 ${describe(blocker)} 盖住`)
+      if (clear + sticky !== samples.length) continue
+      if (!clear) {
+        deferred.push({ id: idOf(el), name: name(el) })
+        continue
+      }
+      reached.push(idOf(el))
+      checked++
+      if (el.closest('main')) mainChecked++
     }
-    return { checked, failures: [...new Set(failures)], scrollWidth: document.documentElement.scrollWidth, viewport: vw }
+    return { checked, mainChecked, reached, deferred, failures: [...new Set(failures)], scrollWidth: document.documentElement.scrollWidth, viewport: vw }
   })
 }

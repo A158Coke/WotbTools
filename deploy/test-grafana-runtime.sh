@@ -109,7 +109,7 @@ grep -Eq '^wotb_dev_collector_data_ready 0(\.0)?$' <<< "$dev_body" \
   || fail 'exporter initial unavailable state is not explicit'
 echo 'PASS: read-only non-root exporter stays healthy without a GitHub snapshot'
 docker run -d --name "$PROMETHEUS" --network "$NETWORK" --network-alias prometheus \
-  -v "$ROOT/deploy/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+  -v "$ROOT/deploy/observability/prometheus:/etc/prometheus:ro" \
   prom/prometheus:v2.55.1 --config.file=/etc/prometheus/prometheus.yml >/dev/null
 docker run -d --name "$LOKI" --network "$NETWORK" --network-alias loki \
   -v "$ROOT/deploy/observability/loki/loki-config.yml:/etc/loki/loki-config.yml:ro" \
@@ -124,6 +124,16 @@ docker run -d --name "$GRAFANA" --network "$NETWORK" --network-alias grafana \
   -v "$ROOT/deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro" \
   -v "$ROOT/deploy/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro" \
   grafana/grafana:11.6.16 >/dev/null
+
+for attempt in $(seq 1 30); do
+  if docker exec "$PROMETHEUS" wget -qO- http://127.0.0.1:9090/api/v1/rules |
+      jq -e -f "$ROOT/deploy/observability/prometheus/loaded-rules.jq" >/dev/null &&
+      docker exec "$PROMETHEUS" sh /etc/prometheus/check-detector.sh; then
+    break
+  fi
+  [ "$attempt" -lt 30 ] || fail 'expected Prometheus rules were not loaded and evaluated'
+  sleep 2
+done
 
 PORT=''
 for attempt in $(seq 1 30); do

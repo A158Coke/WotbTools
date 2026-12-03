@@ -3,6 +3,7 @@ package com.wotb.web.sitefeedback;
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
+import com.wotb.web.sitefeedback.dto.SiteFeedbackAuthor;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackReason;
 import com.wotb.web.sitefeedback.dto.SiteFeedbackStatus;
 import com.wotb.web.sitefeedback.repository.SiteFeedbackRepository;
@@ -37,18 +38,23 @@ class SiteFeedbackPersistenceTest {
             .withCreateContainerCmdModifier(command -> command.getHostConfig().withPortBindings(
                     new PortBinding(Ports.Binding.bindIp("127.0.0.1"), new ExposedPort(5432))));
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final SiteFeedbackAuthor AUTHOR = new SiteFeedbackAuthor("kc-author", "alice", "Alice");
     private SiteFeedbackService service;
     private JdbcTemplate jdbc;
 
     @BeforeEach void setup() throws Exception {
         final var ds = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         jdbc = new JdbcTemplate(ds);
+        // V51 的 site_feedback_reply.feedback_id 外键依赖 site_feedback，先删子表
+        jdbc.execute("DROP TABLE IF EXISTS site_feedback_reply");
         jdbc.execute("DROP TABLE IF EXISTS site_feedback");
         jdbc.execute("DROP TABLE IF EXISTS ai_review_feedback");
         try (final var connection = ds.getConnection()) {
             ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V46__create_ai_review_feedback.sql"));
             ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V48__create_site_feedback.sql"));
             ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V49__add_feedback_status.sql"));
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V51__site_feedback_replies.sql"));
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V52__site_feedback_reply_client_key.sql"));
         }
         service = new SiteFeedbackService(new SiteFeedbackRepository(jdbc));
     }
@@ -57,8 +63,8 @@ class SiteFeedbackPersistenceTest {
         final String body = """
                 {"reasonCodes":["BUG"],"feedbackText":"  内容  ","pageView":"hof"}
                 """;
-        final var first = service.create(JSON.readTree(body));
-        final var second = service.create(JSON.readTree(body));
+        final var first = service.create(JSON.readTree(body), AUTHOR);
+        final var second = service.create(JSON.readTree(body), AUTHOR);
         assertNotEquals(first.id(), second.id());
         assertNotNull(first.createdAt());
         final var stored = service.get(first.id());
@@ -76,14 +82,14 @@ class SiteFeedbackPersistenceTest {
     @Test void acceptsOptionalFieldsAndStoresBlankTextAsNull() {
         final var record = service.get(service.create(JSON.readTree("""
                 {"reasonCodes":["OTHER"],"feedbackText":"  ","pageView":null}
-                """)).id());
+                """), AUTHOR).id());
         assertNull(record.feedbackText());
         assertNull(record.pageView());
         assertNotNull(service.create(JSON.readTree("""
                 {"reasonCodes":[],"feedbackText":"text"}
-                """)));
+                """), AUTHOR));
         assertNotNull(service.create(JSON.readTree(
-                "{\"reasonCodes\":[],\"feedbackText\":\"" + "😀".repeat(4000) + "\"}")));
+                "{\"reasonCodes\":[],\"feedbackText\":\"" + "😀".repeat(4000) + "\"}"), AUTHOR));
     }
 
     @Test void rejectsInvalidRequests() {
@@ -97,22 +103,22 @@ class SiteFeedbackPersistenceTest {
                 "{\"reasonCodes\":[\"OTHER\"],\"pageView\":\"" + "a".repeat(65) + "\"}",
                 "{\"reasonCodes\":[\"OTHER\"],\"feedbackText\":\"bad\\u0000text\"}",
                 "{\"reasonCodes\":[\"OTHER\"],\"feedbackText\":\"" + "a".repeat(4001) + "\"}")) {
-            assertThrows(ApiException.class, () -> service.create(JSON.readTree(body)), body);
+            assertThrows(ApiException.class, () -> service.create(JSON.readTree(body), AUTHOR), body);
         }
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM site_feedback", Integer.class));
     }
 
     @Test void rejectsMalformedDuplicateAndOversizedTransport() {
         for (final String body : List.of("{", "{\"reasonCodes\":[],\"reasonCodes\":[\"OTHER\"]}")) {
-            assertThrows(ApiException.class, () -> service.createFromStream(new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8))));
+            assertThrows(ApiException.class, () -> service.createFromStream(new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)), AUTHOR));
         }
-        assertThrows(ApiException.class, () -> service.createFromStream(new ByteArrayInputStream(new byte[64 * 1024 + 1])));
+        assertThrows(ApiException.class, () -> service.createFromStream(new ByteArrayInputStream(new byte[64 * 1024 + 1]), AUTHOR));
     }
 
     @Test void defaultsToPendingAndPersistsStatusChanges() {
         final var created = service.create(JSON.readTree("""
                 {"reasonCodes":["BUG"]}
-                """));
+                """), AUTHOR);
         assertEquals(SiteFeedbackStatus.PENDING, service.get(created.id()).status());
         final long id = Long.parseLong(created.id());
 
@@ -129,7 +135,7 @@ class SiteFeedbackPersistenceTest {
     @Test void rejectsInvalidStatusUpdatesAndMissingRecords() {
         final var created = service.create(JSON.readTree("""
                 {"reasonCodes":["OTHER"]}
-                """));
+                """), AUTHOR);
         for (final String body : List.of("", "{}", "{\"status\":null}", "{\"status\":1}",
                 "{\"status\":\"DONE\"}", "{\"status\":\"pending\"}",
                 "{\"status\":\"FIXED\",\"extra\":true}", "{\"status\":\"FIXED\",\"status\":\"PENDING\"}", "{")) {

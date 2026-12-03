@@ -200,3 +200,26 @@ tbody tr.t2 td { background: color-mix(in oklab, var(--color-team-enemy) 8%, var
   .scroll-hint { display: block; text-align: center; color: var(--color-text-tertiary); font: var(--type-caption); margin: var(--space-2) 0 0; padding-bottom: var(--space-1); }
   .lb-toolbar { flex-wrap: wrap; gap: var(--space-2); }
 }
+
+/* 页脚和提示条按内容占位，只有当前页面的直接根能把滚动交给数据区。 */
+@media screen {
+  html.desktop-shell #app { height: 100dvh; min-height: 0; overflow: hidden; }
+  html.desktop-shell #app > :is(.app-footer, .business-bootstrap-notice, .android-update-notice) { flex: none; }
+  html.desktop-shell #app > .app-main { --scrollport-height: var(--app-main-height); flex: 1 1 0; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; }
+  html.desktop-shell #app > .app-main:has(> .page-fill) { display: flex; flex-direction: column; overflow: hidden; }
+  html.desktop-shell .app-main > .armor-view { block-size: 100%; }
+  html.desktop-shell .layout-full-workspace { height: 100%; }
+
+  .page-fill { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .page-fill > * { flex: none; }
+  .page-fill [data-scroll-id] { flex: 1 1 0; min-block-size: 0; min-inline-size: 0; overflow: auto; overscroll-behavior: contain; }
+
+  html.desktop-shell:has(:is(.dialog, .sheet)[data-state="open"]) #app > .app-main,
+  html.desktop-shell:has(:is(.dialog, .sheet)[data-state="open"]) .page-fill [data-scroll-id] { overflow: hidden; }
+}
+
+@media print {
+  #app, #app > .app-main { display: block; height: auto; }
+  #app > .app-main .page-fill,
+  #app > .app-main [data-scroll-id] { height: auto; max-height: none; overflow: visible; }
+}

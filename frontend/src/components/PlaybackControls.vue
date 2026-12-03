@@ -18,6 +18,7 @@ const props = defineProps({
   floatingFullscreen: Boolean,
   formatClock: { type: Function, required: true },
   navEligible: { type: Boolean, default: true },
+  rosterDialog: Boolean,
   rosterEntryVisible: { type: Boolean, default: false },
   rosterOpen: { type: Boolean, default: false },
   shotTicks: { type: Array, default: () => [] },
@@ -49,12 +50,13 @@ const emit = defineEmits([
     :compact="isPhone"
     :format-clock="props.formatClock"
     :nav-eligible="props.navEligible"
+    :roster-dialog="props.rosterDialog"
     :roster-entry-visible="props.rosterEntryVisible"
     :roster-open="props.rosterOpen"
     :shot-ticks="props.shotTicks"
     :kill-ticks="props.killTicks"
     :show-event-markers="props.showEventMarkers"
-    @toggle-roster="emit('toggle-roster')"
+    @toggle-roster="emit('toggle-roster', $event)"
     @toggle-play="emit('toggle-play')"
     @step="emit('step', $event)"
     @set-speed="emit('set-speed', $event)"

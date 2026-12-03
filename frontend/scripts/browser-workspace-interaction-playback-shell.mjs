@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { closePageTarget, Page, check, clickCenterExpression, clickElement, clicked, delay, results, setLastPage, startFixtureServer } from './browser-workspace-interaction-core.mjs'
 
 export const PLAYBACK_COLLAPSE_SCENARIOS = [
@@ -10,6 +11,10 @@ export const PLAYBACK_COLLAPSE_SCENARIOS = [
   { name: 'pb-collapse-1280x900-fullscreen', width: 1280, height: 900, touch: false, duration: 60, fullscreen: true },
   { name: 'pb-collapse-390x844-portrait-coarse', width: 390, height: 844, touch: true, duration: 60 },
   { name: 'pb-collapse-1280x900-desktop', width: 1280, height: 900, touch: false, duration: 60 },
+  // 冬季对比度断言按视口宽度分档：>=768 才断言 transport 时钟的对比度/可见性，窄视口只断言
+  // 场景底色与 data-scene-surface。两档各保留一个 winter：本场景覆盖宽档时钟对比度，
+  // 375x812-winter-reduced 覆盖窄档 + reduced motion。
+  { name: 'pb-collapse-1280x900-winter-desktop', width: 1280, height: 900, touch: false, duration: 60, profile: 'winter' },
 ]
 
 export function playbackCollapseProbe() {
@@ -52,6 +57,7 @@ export function playbackCollapseProbe() {
     selectedRows: document.querySelectorAll('[data-test="pb-roster-row"][aria-pressed="true"]').length,
     transportContentHidden: transportContent ? getComputedStyle(transportContent).display === 'none' : null,
     contentHeight: transportContent?.getBoundingClientRect().height,
+    availH: parseFloat(getComputedStyle(root).getPropertyValue('--pb-square-avail-h')) || 0,
     contentTop: transportContent?.getBoundingClientRect().top,
     contentInlineHeight: transportContent?.style.height,
     toggleRect: rect(toggle),
@@ -102,6 +108,44 @@ export async function runPlaybackCollapseScenario(env, scenario) {
   check(failures, base.found, 'fixture must mount the production BattlePlayback')
   check(failures, base.pageScrollWidth <= base.viewportWidth + 1,
     'page-level horizontal overflow at default state: ' + base.pageScrollWidth + ' > ' + base.viewportWidth)
+
+  if (scenario.profile === 'winter') {
+    const contrast = await page.evaluate(`(() => {
+      const parse = (value) => (value.match(/[\\d.]+/g) || []).slice(0, 4).map(Number)
+      const luminance = (rgb) => {
+        const channels = rgb.slice(0, 3).map((channel) => {
+          const value = channel / 255
+          return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4)
+        })
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+      }
+      const root = document.querySelector('[data-test="battle-playback"]')
+      const time = document.querySelector('[data-test="pb-time"]')
+      const background = getComputedStyle(root).backgroundColor
+      const foreground = getComputedStyle(time).color
+      const bg = parse(background)
+      const fg = parse(foreground)
+      const light = Math.max(luminance(bg), luminance(fg))
+      const dark = Math.min(luminance(bg), luminance(fg))
+      return {
+        background,
+        foreground,
+        alpha: bg.length > 3 ? bg[3] : 1,
+        ratio: (light + 0.05) / (dark + 0.05),
+        timeVisible: !!time && time.getBoundingClientRect().width > 0,
+        sceneSurface: root.hasAttribute('data-scene-surface'),
+      }
+    })()`)
+    console.log('[winter-contrast]', JSON.stringify(contrast))
+    check(failures, contrast.sceneSurface, 'winter playback root must keep data-scene-surface for scene token overrides')
+    check(failures, contrast.alpha === 1, 'winter playback root must paint an opaque scene background, got ' + contrast.background)
+    // 窄视口按设计隐藏 transport 时钟、只留 HUD 时钟；那里的文字对比度由 HUD 场景断言覆盖。
+    if (scenario.width >= 768) {
+      check(failures, contrast.timeVisible, 'winter collapse fixture must expose the transport clock')
+      check(failures, contrast.ratio >= 4.5,
+        'winter transport clock contrast must be >= 4.5:1 (fg=' + contrast.foreground + ' bg=' + contrast.background + ' ratio=' + contrast.ratio.toFixed(2) + ')')
+    }
+  }
 
   if (base.phoneLandscape) {
     check(failures, base.lanes === false, 'phone landscape must collapse the roster overlay by default (map first)')
@@ -186,6 +230,17 @@ export async function runPlaybackCollapseScenario(env, scenario) {
   check(failures, frames.every(frame => frame.inert), 'collapsing content must immediately reject focus and input')
   check(failures, frames.every(frame => Math.abs(frame.right - beforeCollapse.toggleRect.right) <= 1), 'toggle must not jump horizontally during collapse')
   check(failures, Math.abs(collapsed.toggleRect.right - collapsed.transportRect.right) <= 1, 'restore entry must stay at the right edge of its slot')
+  if (!portrait) {
+    check(failures, collapsed.stageRect.height >= beforeCollapse.stageRect.height + 20,
+      'collapsed drawer must hand its row back to the map stage (' + beforeCollapse.stageRect.height + ' -> ' + collapsed.stageRect.height + ')')
+    const reclaimed = collapsed.availH - beforeCollapse.availH
+    check(failures, reclaimed >= (beforeCollapse.contentHeight || 0) - 2,
+      'collapsed drawer must return its whole height to the 2D square budget (' + beforeCollapse.availH + ' -> ' + collapsed.availH + '; content=' + beforeCollapse.contentHeight + ')')
+  } else {
+    const reclaimed = collapsed.availH - beforeCollapse.availH
+    check(failures, reclaimed <= Math.max(0, (beforeCollapse.contentHeight || 0) - 20),
+      'portrait collapse must keep its in-flow restore handle in the 2D square budget (' + beforeCollapse.availH + ' -> ' + collapsed.availH + '; content=' + beforeCollapse.contentHeight + ')')
+  }
   const intermediate = frames.some(frame => frame.height > 0 && frame.height < beforeCollapse.contentHeight - 0.5)
   check(failures, scenario.reduced ? !intermediate : intermediate, 'height interpolation must follow reduced-motion preference')
   check(failures, collapsed.transportToggle.expanded === 'false' && collapsed.transportToggle.hitSelf === true,
@@ -321,6 +376,130 @@ export function playbackShellNavProbe() {
 }
 
 export let shellNavServer = null
+
+export const PLAYBACK_FULLSCREEN_SETTINGS_SCENARIO = { name: 'pb-3d-settings-fullscreen-loading', width: 1280, height: 800, touch: false, deviceScaleFactor: 1 }
+
+export async function runPlaybackFullscreenSettingsScenario(env, scenario) {
+  const failures = []
+  const { targetId, sessionId } = await env.chrome.openPage()
+  const page = new Page(env.chrome.client, sessionId)
+  setLastPage(page)
+  const send = (method, params) => env.chrome.client.send(method, params, sessionId)
+  const click = async (selector, { reveal = false } = {}) => {
+    if (reveal) await page.revealControl(selector)
+    const center = await page.waitForValue(clickCenterExpression(selector, { reveal: false }), Boolean, { label: selector })
+    await page.tap({ ...center, touch: scenario.touch })
+  }
+  const trigger = '[data-testid="replay3d-settings-entry-fullscreen"]'
+  const dialog = '[data-testid="replay3d-settings"]'
+  const quality = '[data-testid="replay3d-settings-quality"] button'
+  const sound = '[data-testid="settings-battle-sound"]'
+  const isChecked = () => page.evaluate(`document.querySelector(${JSON.stringify(sound)})?.checked`)
+  const prefix = '/fixture-replay-settings-assets'
+  let assetServer
+  let terrainResponse
+  try {
+    await page.enable()
+    await page.emulate(scenario)
+    const { server, origin } = await startFixtureServer({
+      realReplay: true,
+      middleware(request, response, next) {
+        const path = request.url?.split('?')[0]
+        if (!path?.startsWith(`${prefix}/`)) { next(); return }
+        if (path === `${prefix}/index.json`) {
+          response.setHeader('Content-Type', 'application/json')
+          response.end(JSON.stringify({ maps: { 43: { key: 'rift' } } }))
+        } else if (path.endsWith('/ground.webp') && !terrainResponse) {
+          terrainResponse = response
+        } else {
+          response.writeHead(404).end()
+        }
+      },
+    })
+    assetServer = server
+    const assets = `${origin}${prefix}`
+    await page.goto(`${origin}/?view=agent-replay&ws-auth=1&ws-login=resolve&ws-3d-manual-start=1&debug&perf&q=low&logdepth=0&assets=${encodeURIComponent(assets)}`)
+    await page.waitFor(() => !!document.querySelector('[data-testid="select-files-input"]'), { label: 'replay file input' })
+    await send('DOM.enable')
+    const { root } = await send('DOM.getDocument')
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-testid="select-files-input"]' })
+    const fixture = fileURLToPath(new URL('../../common/fixtures/replays/random-battle-example.wotbreplay', import.meta.url))
+    await send('DOM.setFileInputFiles', { nodeId, files: [fixture] })
+    await page.waitFor(() => !!document.querySelector('[data-test="replay3d-start"]'), { label: '3D playback start' })
+    await click('[data-test="replay3d-start"]', { reveal: true })
+    await page.waitFor(() => window.__pbPane?.store.loading && !!window.__pbPane.store.assetStage, { label: 'replay map loading' })
+    await click('.replay3d-floating-fullscreen')
+    await page.waitFor(() => document.fullscreenElement === document.querySelector('.pb-root'), { label: '3D native fullscreen while loading' })
+    await click(`${trigger}.replay3d-floating-settings`)
+    await click(`${quality}[data-value="high"]`)
+    await click('[data-testid="settings-logdepth"]')
+    await click('[data-testid="replay3d-settings-save"]', { reveal: true })
+    await click(`${trigger}.replay3d-floating-settings`)
+    check(failures, await page.evaluate(`document.querySelector('[data-testid="settings-logdepth"]').checked`),
+      'reopening before assets finish must show the previously saved depth setting')
+    await click(`${quality}[data-value="mid"]`)
+    await click('[data-testid="replay3d-settings-save"]', { reveal: true })
+    check(failures, await page.probe(() => window.__pbPane.store.loading
+      && window.__pbPane.store.qualityKey === 'low' && !window.__pbPane.store.logdepth
+      && new URL(location.href).searchParams.get('q') === 'low'),
+    'loading saves must keep the confirmed renderer and URL until the scene is ready')
+    await click(`${trigger}.replay3d-floating-settings`)
+    const original = await isChecked()
+    await click(sound)
+    const draft = await isChecked()
+    check(failures, typeof original === 'boolean' && draft === !original, 'the settings draft must be edited while assets load')
+
+    if (!terrainResponse) throw new Error('the replay terrain request must still be pending with the draft open')
+    terrainResponse.writeHead(404).end()
+    await page.waitFor(() => window.__pbPane?.store.hasData && !window.__pbPane.store.loading, { label: '3D playback ready' })
+    await page.waitFor(() => window.__pbPane.store.qualityKey === 'mid' && window.__pbPane.store.logdepth
+      && window.__pbPane.store.settingsPhase === 'idle' && new URL(location.href).searchParams.get('q') === 'mid',
+    { label: 'ready scene commits the latest quality and retained depth setting' })
+    const builds = await page.probe(() => window.__pbPerf.snapshot().events.filter(event =>
+      event.stage === 'render-settings.build' && event.status === 'start').length)
+    check(failures, builds === 1, `loading saves must rebuild the ready scene exactly once, saw ${builds}`)
+    await page.waitForValue(clickCenterExpression(`.controls ${trigger}`, { reveal: false }), Boolean, { label: 'inline settings button replaces the floating button' })
+    check(failures, await isChecked() === draft, 'the open dialog must preserve the edited draft after playback is ready')
+    const placement = await page.callWith(async (panelSelector, buttonSelector) => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const panel = document.querySelector(panelSelector)?.getBoundingClientRect()
+      const button = document.querySelector(buttonSelector)?.getBoundingClientRect()
+      if (!panel || !button) return null
+      const gap = parseFloat(getComputedStyle(document.fullscreenElement).getPropertyValue('--space-1')) || 4
+      return { rightOffset: panel.right - button.right, aboveGap: button.top - panel.bottom,
+        belowGap: panel.top - button.bottom, gap }
+    }, dialog, trigger)
+    check(failures, placement && Math.abs(placement.rightOffset) <= 2
+      && (Math.abs(placement.aboveGap - placement.gap) <= 2 || Math.abs(placement.belowGap - placement.gap) <= 2),
+    `the open dialog must align with the visible inline settings button after the handoff: ${JSON.stringify(placement)}`)
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    }
+    await page.waitForValue(`!document.querySelector(${JSON.stringify(dialog)})`, Boolean, { label: 'Escape closes settings' })
+    check(failures, await page.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(trigger)}) && !!document.fullscreenElement`),
+      'Escape must restore focus to the visible settings button while staying in fullscreen')
+    const warning = '[data-testid="scene3d-asset-degraded"]'
+    const warningClear = await page.callWith(selector => {
+      const root = document.fullscreenElement
+      const notice = root.querySelector(selector).getBoundingClientRect()
+      return ['.topbar', '.controls'].every(other => {
+        const rect = root.querySelector(other).getBoundingClientRect()
+        return notice.top >= rect.bottom || notice.bottom <= rect.top || notice.left >= rect.right || notice.right <= rect.left
+      })
+    }, warning)
+    check(failures, warningClear, 'the asset warning must clear the score HUD and transport controls')
+    await click('[data-testid="scene3d-asset-degraded-dismiss"]')
+    check(failures, await page.evaluate(`!document.querySelector(${JSON.stringify(warning)}) && window.__pbPane.store.assetDegraded`),
+      'dismissing the warning must preserve the degraded scene')
+    await click('.pb-root [data-testid="playback-fullscreen"]')
+    await page.waitFor(() => !document.fullscreenElement, { label: 'exit native fullscreen after the scene is ready' })
+  } finally {
+    if (terrainResponse && !terrainResponse.writableEnded) terrainResponse.writeHead(404).end()
+    await closePageTarget(env.chrome, targetId)
+    if (assetServer) await assetServer.close()
+  }
+  results.push({ name: scenario.name, failures, viewport: `${scenario.width}x${scenario.height}` })
+}
 export async function runPlaybackShellNavScenario(env, scenario) {
   const failures = []
   const { targetId, sessionId } = await env.chrome.openPage()
@@ -329,7 +508,6 @@ export async function runPlaybackShellNavScenario(env, scenario) {
   await page.enable()
   await page.emulate(scenario)
   if (!shellNavServer) shellNavServer = await startFixtureServer({ realReplay: true })
-
   await page.goto(`${shellNavServer.origin}/?view=replay&ws-auth=0`)
   await page.waitFor(() => !!document.querySelector('[data-testid="workspace-demo"]'), { label: 'workspace demo entry' })
   await page.evaluate(`document.querySelector('[data-testid="workspace-demo"]').scrollIntoView({ block: 'center' })`)
@@ -407,20 +585,11 @@ export async function runPlaybackShellNavScenario(env, scenario) {
   const collapsed = await page.probe(playbackShellNavProbe)
   check(failures, collapsed.controls.play.every(r => !r.visible), 'collapsing must hide the primary transport controls')
   check(failures, collapsed.controls.toggle.some(r => r.visible && r.hitSelf), 'the collapsed restore entry must stay reachable')
-  check(failures, collapsed.navCount === 1 && collapsed.navFallbackVisible && collapsed.controls.nav.some(r => r.hitSelf),
-    `collapsed state must return navigation ownership to AppShell (count=${collapsed.navCount} fallback=${collapsed.navFallbackVisible})`)
+  check(failures, collapsed.navCount === 0 && !collapsed.navFallbackVisible,
+    `collapsed state must not expose any navigation entry, including the shell fallback (count=${collapsed.navCount} fallback=${collapsed.navFallbackVisible})`)
   check(failures, collapsed.clock === clockBefore, 'collapsing must not move the clock')
   check(failures, collapsed.map.width >= expanded.map.width - 1,
     `collapsing must not shrink the map square (expanded=${expanded.map.width} collapsed=${collapsed.map.width})`)
-
-  const fallbackClick = await hit('.immersive-nav')
-  check(failures, fallbackClick?.testId === 'nav-menu', `fallback nav tap missed: ${JSON.stringify(fallbackClick)}`)
-  await page.waitFor(() => !!document.querySelector('[data-testid="nav-drawer"]'), { timeout: 5000, label: 'nav drawer open from fallback' })
-  check(failures, (await page.probe(playbackShellNavProbe)).navCount === 1, 'exactly one nav entry while the fallback opens the drawer')
-  await page.client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, page.sessionId)
-  await page.client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, page.sessionId)
-  await page.waitFor(() => !document.querySelector('[data-testid="nav-drawer"]'), { timeout: 5000, label: 'fallback drawer unmount after Escape' })
-  check(failures, await page.evaluate(`!document.querySelector('[data-testid="nav-drawer"]')`), 'Escape must close the drawer opened from the fallback')
 
   await hit('[data-test="pb-transport-toggle"]')
   await alignWorkspace()

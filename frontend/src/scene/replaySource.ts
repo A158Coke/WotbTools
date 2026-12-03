@@ -1,8 +1,9 @@
 
 import { loadAgentWasmModule, validateAgentPlayback, validateAgentRecorderCamera } from '../api/agent-replay-facets.js'
+import { createReplayWorker } from '../replay-local/replayWorker.js'
 import { buildPitchLimits } from './pitchLimits.js'
 import type { AgentPlaybackFacet } from '../api/agent-replay-facets.js'
-import type { PlaybackParseKind, PlaybackParseDiagnostics } from './playbackParse.worker.js'
+import type { PlaybackParseKind, PlaybackParseRequest, PlaybackParseResponse } from './playbackParse.worker.js'
 
 export type PlaybackDiagnosticEvent = { stage: string; durationMs?: number; status?: string; digest?: string }
 export type PlaybackDiagnosticObserver = (event: PlaybackDiagnosticEvent) => void
@@ -16,14 +17,6 @@ function measured(observer: PlaybackDiagnosticObserver | undefined, stage: strin
 
 
 type ReplayFile = Blob & { name?: string; lastModified?: number }
-type ParseReply = { id?: number; json?: string; error?: string; diagnostics?: PlaybackParseDiagnostics }
-interface ParsePending {
-  resolve: (reply: ParseReply) => void
-  reject: (error: unknown) => void
-  signal?: AbortSignal
-  watchdog: ReturnType<typeof setTimeout> | null
-  onAbort: (() => void) | null
-}
 
 let tankNamesPromise: Promise<Map<number, string>> | null = null
 export function tankNamesStatic() {
@@ -44,47 +37,13 @@ export function tankNamesStatic() {
 
 const PLAYBACK_JSON_CACHE_MAX = 3;
 const playbackJsonCache = new Map<string, string>();
-let parseWorker: Worker | null = null;
-let parseSeq = 0;
-const parsePending = new Map<number, ParsePending>();
-const PARSE_WATCHDOG_MS = 120_000;
-
 function playbackParseAbortError() {
-  return new DOMException('playback 解析已被撤下（清空 / 换文件 / 销毁）', 'AbortError')
-}
-
-function abandonParseWorker(error: unknown) {
-  const pendings = [...parsePending.values()];
-  parsePending.clear();
-  for (const pending of pendings) {
-    if (pending.watchdog) clearTimeout(pending.watchdog);
-    pending.signal?.removeEventListener('abort', pending.onAbort!);
-    pending.reject(error);
-  }
-  if (parseWorker) {
-    try { parseWorker.terminate(); } catch { /* 已死 */ }
-    parseWorker = null;
-  }
-}
-
-function wireParseWorker(worker: Worker) {
-  worker.onmessage = (event: MessageEvent<ParseReply | null>) => {
-    const { id, error }: ParseReply = event.data || {};
-    const pending = parsePending.get(id as number);
-    if (!pending) return false;
-    parsePending.delete(id as number);
-    if (pending.watchdog) clearTimeout(pending.watchdog);
-    pending.signal?.removeEventListener('abort', pending.onAbort!);
-    if (error) pending.reject(new Error(error)); else pending.resolve(event.data || {});
-    return true;
-  };
-  worker.onerror = (event) => {
-    abandonParseWorker(new Error(event.message || 'playback parse worker crashed'));
-  };
+  return new DOMException('Playback parse cancelled', 'AbortError')
 }
 
 let testParseWorker: Worker | (() => Worker) | null = null;
 export function __setParseWorkerForTest(worker: Worker | (() => Worker) | null) {
+  parseWorker.dispose()
   testParseWorker = worker;
 }
 
@@ -92,15 +51,14 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
   window.__pbReplaySource = { __setParseWorkerForTest };
 }
 
-function parseWorkerInstance() {
-  if (parseWorker) return parseWorker;
-  try {
-    const worker = typeof testParseWorker === 'function' ? testParseWorker() : testParseWorker
-      ?? new Worker(new URL('./playbackParse.worker.ts', import.meta.url), { type: 'module' });
-    wireParseWorker(worker);
-    parseWorker = worker;
-  } catch { parseWorker = null; }
-  return parseWorker;
+const parseWorker = createReplayWorker<PlaybackParseRequest, PlaybackParseResponse>(
+  () => (typeof testParseWorker === 'function' ? testParseWorker() : testParseWorker)
+    ?? new Worker(new URL('./playbackParse.worker.ts', import.meta.url), { type: 'module' }),
+  'Playback',
+)
+
+export function playbackParserDiagnostics() {
+  return { workerRequests: parseWorker.pendingCount(), cachedJsonEntries: playbackJsonCache.size }
 }
 
 export function exactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -138,6 +96,7 @@ export async function loadFromLocalFile(
   signal?: AbortSignal,
   observer?: PlaybackDiagnosticObserver,
   onDigest?: (digest: string) => void,
+  onRead?: () => void,
 ) {
   let started = observer ? performance.now() : 0
   if (signal?.aborted) throw playbackParseAbortError()
@@ -145,9 +104,11 @@ export async function loadFromLocalFile(
   measured(observer, 'file.arrayBuffer', started)
   const bytes = new Uint8Array(arrayBuffer)
   if (signal?.aborted) throw playbackParseAbortError()
+  onRead?.()
   started = observer ? performance.now() : 0
   const cacheKey = await fileCacheKey(fileObject, bytes)
   measured(observer, 'replay.digest', started)
+  signal?.throwIfAborted()
   const replayDigest = cacheKey?.split('|').at(-1)
   if (replayDigest) onDigest?.(replayDigest)
   if (observer) emitPlaybackDiagnostic(observer, { stage: 'replay.identity', digest: replayDigest })
@@ -184,6 +145,7 @@ export async function loadFromLocalFile(
       if (!secondParseStarted) emitPlaybackDiagnostic(observer, { stage: 'second.parse', status: 'skipped' })
     }
   }
+  signal?.throwIfAborted()
   if (cacheKey !== null) {
     playbackJsonCache.set(cacheKey, json)
     if (playbackJsonCache.size > PLAYBACK_JSON_CACHE_MAX) {
@@ -214,46 +176,25 @@ async function parsePlaybackJsonOffThread(
   pass = 'first',
 ): Promise<string> {
   if (signal?.aborted) throw playbackParseAbortError()
-  const worker = parseWorkerInstance();
-  if (worker) {
-    try {
-      const start = observer ? performance.now() : 0
-      const reply = await new Promise<ParseReply>((resolve, reject) => {
-        const id = ++parseSeq;
-        const pending: ParsePending = { resolve, reject, signal, watchdog: null, onAbort: null };
-        parsePending.set(id, pending);
-        pending.watchdog = setTimeout(() => {
-          abandonParseWorker(new Error(
-            `playback 解析 Worker ${Math.round(PARSE_WATCHDOG_MS / 1000)}s 未回包，已重建（可重试）`,
-          ));
-        }, PARSE_WATCHDOG_MS);
-        pending.onAbort = () => {
-          if (parsePending.has(id)) abandonParseWorker(playbackParseAbortError())
-        };
-        signal?.addEventListener('abort', pending.onAbort, { once: true });
-        worker.postMessage({ id, kind, bytes: playbackParsePayload(bytes), limitsJson, ...(observer ? { diagnostics: true } : {}) });
-      });
-      if (observer) {
-        const roundtrip = performance.now() - start
-        emitPlaybackDiagnostic(observer, { stage: `${pass}.worker.roundtrip`, durationMs: roundtrip })
-        const d = reply.diagnostics
-        if (d && Number.isFinite(d.wasmReadyMs) && d.wasmReadyMs >= 0 && Number.isFinite(d.parseMs) && d.parseMs >= 0) {
-          emitPlaybackDiagnostic(observer, { stage: `${pass}.wasm.ready`, durationMs: d.wasmReadyMs })
-          emitPlaybackDiagnostic(observer, { stage: `${pass}.parse`, durationMs: d.parseMs })
-          const unattributed = roundtrip - d.wasmReadyMs - d.parseMs
-          emitPlaybackDiagnostic(observer, unattributed >= 0
-            ? { stage: `${pass}.worker.unattributed`, durationMs: unattributed }
-            : { stage: `${pass}.worker.unattributed`, status: 'unavailable' })
-        } else emitPlaybackDiagnostic(observer, { stage: `${pass}.worker.timing`, status: 'unavailable' })
-      }
-      return reply.json as string
-    } catch (err) {
-      if (!parseWorker) {
-        throw err;
-      }
-      console.warn('[playback] 解析 Worker 不可用，回退主线程解析:', err);
-      parseWorker = null;
+  const start = observer ? performance.now() : 0
+  const reply = await parseWorker.request({ kind, bytes: playbackParsePayload(bytes), limitsJson, ...(observer ? { diagnostics: true } : {}) }, signal)
+  signal?.throwIfAborted()
+  if (reply) {
+    if (reply.error !== undefined) throw new Error(reply.error)
+    if (observer) {
+      const roundtrip = performance.now() - start
+      emitPlaybackDiagnostic(observer, { stage: `${pass}.worker.roundtrip`, durationMs: roundtrip })
+      const d = reply.diagnostics
+      if (d && Number.isFinite(d.wasmReadyMs) && d.wasmReadyMs >= 0 && Number.isFinite(d.parseMs) && d.parseMs >= 0) {
+        emitPlaybackDiagnostic(observer, { stage: `${pass}.wasm.ready`, durationMs: d.wasmReadyMs })
+        emitPlaybackDiagnostic(observer, { stage: `${pass}.parse`, durationMs: d.parseMs })
+        const unattributed = roundtrip - d.wasmReadyMs - d.parseMs
+        emitPlaybackDiagnostic(observer, unattributed >= 0
+          ? { stage: `${pass}.worker.unattributed`, durationMs: unattributed }
+          : { stage: `${pass}.worker.unattributed`, status: 'unavailable' })
+      } else emitPlaybackDiagnostic(observer, { stage: `${pass}.worker.timing`, status: 'unavailable' })
     }
+    return reply.json
   }
   if (observer) emitPlaybackDiagnostic(observer, { stage: `${pass}.worker`, status: 'fallback' })
   let started = observer ? performance.now() : 0
@@ -294,9 +235,9 @@ async function enrichPlayback(data: AgentPlaybackFacet) {
   return data
 }
 
-export async function loadPlaybackData(source: { kind?: string; file?: ReplayFile; signal?: AbortSignal; observer?: PlaybackDiagnosticObserver } | null | undefined) {
+export async function loadPlaybackData(source: { kind?: string; file?: ReplayFile; signal?: AbortSignal; observer?: PlaybackDiagnosticObserver; onRead?: () => void } | null | undefined) {
   if (source && source.kind === 'local' && source.file) {
-    return loadFromLocalFile(source.file, source.signal, source.observer)
+    return loadFromLocalFile(source.file, source.signal, source.observer, undefined, source.onRead)
   }
   throw new Error('回放数据源仅支持本地文件（client-only 拓扑，无服务端通道）')
 }

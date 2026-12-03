@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# The live timer and the early boot unit share the same pre-change snapshot.
+set -euo pipefail
+umask 077
+stage=/run/wotb-worker-network
+state=/var/lib/wotb-worker
+wg=/etc/wireguard/wg-worker.conf
+ssh=/etc/ssh/sshd_config.d/00-wotb-worker.conf
+unit=/etc/systemd/system/wotb-worker-firewall.service
+nftconf=$state/firewall.nft
+snapshot=$state/firewall.live
+pending=$state/network-rollback
+scratch=$state/network-rollback.tmp
+exec 8>/run/wotb-worker-network.lock
+flock -w 120 8
+
+save() {
+    if [[ -e "$1" || -L "$1" ]]; then
+        [[ -f "$1" && ! -L "$1" ]] || { echo "Unsafe network control $1" >&2; exit 1; }
+        cp -p -- "$1" "old/${1##*/}"
+    fi
+}
+# Rename on the destination filesystem; preserve unchanged metadata exactly.
+put() {
+    local src=$1 dest=$2 mode=$3 tmp
+    if [[ -f "$dest" && ! -L "$dest" ]] && [[ "$(stat -c '%u:%g:%a' "$dest")" == "0:0:$mode" ]] && cmp -s "$src" "$dest"; then
+        return
+    fi
+    tmp=$(mktemp "$dest.XXXXXXXX")
+    if ! install -o root -g root -m "$mode" -- "$src" "$tmp" || ! mv -Tf -- "$tmp" "$dest"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+}
+undo_file() {
+    local dest=$1 backup="old/${1##*/}" tmp
+    if [[ -f "$backup" ]]; then
+        tmp=$(mktemp "$dest.XXXXXXXX")
+        cp -p -- "$backup" "$tmp" && mv -Tf -- "$tmp" "$dest" || { rm -f -- "$tmp"; return 1; }
+    else
+        rm -f -- "$dest"
+    fi
+}
+service_before() {
+    if systemctl is-enabled --quiet "$1" 2>/dev/null; then touch "old/$1.enabled"; fi
+    if systemctl is-active --quiet "$1"; then touch "old/$1.active"; fi
+}
+enable_before() {
+    if [[ -f "old/$1.enabled" ]]; then
+        systemctl enable "$1"
+    elif systemctl is-enabled --quiet "$1"; then
+        systemctl disable "$1"
+    fi
+}
+timer_waiting() {
+    [[ "$(systemctl show "$(cat timer).timer" --property=SubState --value)" == waiting ]]
+}
+retire_snapshot() {
+    # Flush the installed (or restored) files before discarding the only rollback
+    # decision. A reboot can see either a complete pending directory or none.
+    sync -f /etc/ssh/sshd_config.d /etc/wireguard /etc/systemd/system "$state"
+    mv -T -- "$pending" "$scratch"
+    sync -f "$state"
+    rm -rf -- "$scratch"
+}
+finish() {
+    local timer
+    timer=$(cat timer)
+    if [[ -d "$pending" ]]; then retire_snapshot; else rm -rf -- "$scratch"; fi
+    cd /run
+    rm -rf -- "$stage"
+    systemctl stop "$timer.timer"
+}
+if [[ $1 == boot-restore ]]; then
+    # An unpublished snapshot or one atomically retired before a power cut.
+    rm -rf -- "$scratch"
+    [[ -d "$pending" ]] || exit 0
+    cd "$pending"
+    [[ "$(cat boot-id)" != "$(cat /proc/sys/kernel/random/boot_id)" ]] || exit 0
+    read -r change_wg change_ssh change_nft < changes
+    # The boot transaction may already have queued a start for a unit enabled
+    # during commit. Cancel that job without waiting on this early boot unit.
+    for service in wg-quick@wg-worker wotb-worker-firewall; do
+        [[ $service == wg-quick@wg-worker && $change_wg == 1 ||
+           $service == wotb-worker-firewall && $change_nft == 1 ]] || continue
+        if [[ ! -f "old/$service.enabled" ]] && systemctl is-enabled --quiet "$service"; then
+            systemctl --no-reload disable "$service"
+            systemctl --no-block stop "$service"
+        fi
+    done
+    if [[ $change_wg == 1 ]]; then undo_file "$wg"; fi
+    if [[ $change_ssh == 1 ]]; then undo_file "$ssh"; fi
+    if [[ $change_nft == 1 ]]; then undo_file "$unit"; undo_file "$nftconf"; undo_file "$snapshot"; fi
+    # apply/commit only enable units. Previously enabled units retain their links.
+    systemctl daemon-reload
+    cd "$state"
+    retire_snapshot
+    echo 'Restored the last committed network configuration before network services started.'
+    exit 0
+fi
+if [[ $1 == restore && -n ${2:-} && ! -d "$stage" ]]; then exit 0; fi
+cd "$stage"
+case "$1" in
+arm)
+    [[ ! -e armed && ! -e "$pending" ]] || { echo 'Network rollback already armed; wait for recovery' >&2; exit 1; }
+    [[ "$2:$3:$4" =~ ^[01]:[01]:[01]$ ]]
+    mkdir -p -m 700 old
+    # Retry after an interrupted snapshot starts with an empty private workspace.
+    rm -f old/*
+    printf '%s\n' "$2 $3 $4" > changes
+    if [[ $2 == 1 ]]; then save "$wg"; service_before wg-quick@wg-worker; fi
+    if [[ $3 == 1 ]]; then save "$ssh"; fi
+    if [[ $4 == 1 ]]; then
+        save "$nftconf"; save "$unit"; save "$snapshot"; service_before wotb-worker-firewall
+        if nft list table inet wotb_worker >/dev/null 2>&1; then nft -s list table inet wotb_worker > old/live.nft; fi
+    fi
+    timer=wotb-worker-network-rollback-$$
+    printf '%s\n' "$timer" > timer
+    systemd-run --quiet --collect --unit="$timer" --on-active=5m --timer-property=AccuracySec=1s /bin/bash "$state/network-transaction" restore "$timer"
+    touch armed
+    ;;
+apply)
+    [[ -f armed && ! -f applied ]] && timer_waiting || exit 1
+    read -r change_wg change_ssh change_nft < changes
+    if [[ $change_wg == 1 ]]; then wg-quick strip "$stage/wg.conf" >/dev/null; fi
+    if [[ $change_ssh == 1 ]]; then /usr/sbin/sshd -t -f "$stage/sshd.conf"; fi
+    if [[ $change_nft == 1 ]]; then nft -c -f firewall.nft; fi
+    # Only the previous durable controls leave tmpfs. Publish them as one
+    # directory, after the helper, unit, enablement links and backup are durable.
+    [[ ! -e "$pending" ]]
+    mkdir -m 700 "$scratch"
+    cp -a -- old changes "$scratch/"
+    cat /proc/sys/kernel/random/boot_id > "$scratch/boot-id"
+    sync -f "$scratch" /etc/systemd/system
+    mv -T -- "$scratch" "$pending"
+    sync -f "$state"
+    touch applying
+    if [[ $change_nft == 1 ]]; then
+        put firewall.nft "$nftconf" 600
+        put firewall.service "$unit" 644
+        systemctl daemon-reload
+        systemctl reload-or-restart wotb-worker-firewall
+        nft -s list table inet wotb_worker > applied.nft
+        put applied.nft "$snapshot" 600
+    fi
+    if [[ $change_ssh == 1 ]]; then
+        put sshd.conf "$ssh" 644
+        /usr/sbin/sshd -t
+        systemctl reload ssh
+    fi
+    if [[ $change_wg == 1 ]]; then
+        put wg.conf "$wg" 600
+        systemctl restart wg-quick@wg-worker
+    fi
+    touch applied
+    ;;
+commit)
+    [[ -f armed && -f applied ]] && timer_waiting || exit 1
+    read -r change_wg _ change_nft < changes
+    if [[ $change_wg == 1 ]]; then systemctl enable wg-quick@wg-worker; fi
+    if [[ $change_nft == 1 ]]; then systemctl enable wotb-worker-firewall; fi
+    finish
+    ;;
+restore)
+    # A delayed callback from an older transaction must never restore the next one.
+    if [[ -n ${2:-} ]] && [[ ! -f timer || "$2" != "$(cat timer)" ]]; then exit 0; fi
+    # If the process died after retiring the durable decision, the timer
+    # may still fire. The final live files are already committed or restored.
+    if [[ -f applying && ! -e "$pending" ]]; then finish; exit 0; fi
+    if [[ ! -f armed ]]; then
+        # A disconnect between scheduling the timer and marking it armed left no active changes.
+        [[ -n ${2:-} && ! -f applying && ! -f applied ]] || exit 1
+        finish
+        exit 0
+    fi
+    read -r change_wg change_ssh change_nft < changes
+    # Attempt every control even if one restoration fails. Retain snapshots for retry.
+    failed=0
+    if [[ -f applying ]]; then
+        if [[ $change_wg == 1 ]]; then
+            systemctl stop wg-quick@wg-worker || failed=1
+            undo_file "$wg" || failed=1
+            enable_before wg-quick@wg-worker || failed=1
+            if [[ -f old/wg-quick@wg-worker.active ]]; then systemctl start wg-quick@wg-worker || failed=1; fi
+        fi
+        if [[ $change_ssh == 1 ]]; then
+            undo_file "$ssh" || failed=1
+            /usr/sbin/sshd -t && systemctl reload ssh || failed=1
+        fi
+        if [[ $change_nft == 1 ]]; then
+            if [[ ! -f old/wotb-worker-firewall.active ]] && systemctl is-active --quiet wotb-worker-firewall; then
+                systemctl stop wotb-worker-firewall || failed=1
+            fi
+            # Disable the introduced unit before restoring a previously absent unit file.
+            enable_before wotb-worker-firewall || failed=1
+            undo_file "$unit" || failed=1
+            undo_file "$nftconf" || failed=1
+            undo_file "$snapshot" || failed=1
+            systemctl daemon-reload || failed=1
+            if [[ -f old/wotb-worker-firewall.active ]]; then systemctl start wotb-worker-firewall || failed=1; fi
+            { echo 'add table inet wotb_worker'; echo 'delete table inet wotb_worker'; if [[ -f old/live.nft ]]; then cat old/live.nft; fi; } > restore.nft
+            nft -f restore.nft || failed=1
+        fi
+    fi
+    [[ $failed == 0 ]] || { echo "Network rollback needs operator inspection in $stage" >&2; exit 1; }
+    finish
+    ;;
+*) exit 2 ;;
+esac

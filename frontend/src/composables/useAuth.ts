@@ -329,6 +329,11 @@ async function ensureToken(minValidity = 30) {
   return true
 }
 
+/** 只读身份投影：不触发 initAuth，供已在路由守卫认证过的页面监听账号替换。 */
+export function useAuthIdentity() {
+  return { authenticated, tokenParsed }
+}
+
 export function useAuth() {
   return {
     initAuth,
