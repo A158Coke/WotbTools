@@ -26,7 +26,14 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
 
   async function verify(tokens, expected) {
     const { createRemoteJWKSet, jwtVerify, customFetch } = await import('jose')
-    keys ??= createRemoteJWKSet(new URL(oidc + 'certs'), { timeoutDuration: 8000, [customFetch]: request })
+    keys ??= createRemoteJWKSet(new URL(oidc + 'certs'), {
+      timeoutDuration: 8000,
+      [customFetch]: (url, options) => step('暂时无法获取认证公钥，请稍后重试。', async () => {
+        const response = await request(url, options)
+        if (!response.ok) throw new Error('Key service unavailable')
+        return Response.json(await response.json())
+      }),
+    })
     const options = { algorithms: ['RS256'], issuer, requiredClaims: ['exp', 'iat', 'sub', 'sid'] }
     const { payload: claims } = await jwtVerify(tokens.access_token, keys, { ...options, audience: 'wotbtools-api' })
     if (claims.typ !== 'Bearer' || claims.azp !== clientId || !claims.sub || !claims.sid ||
@@ -59,12 +66,14 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
     }
     let result
     try {
-      result = await step('无法核对登录方式、账号或签名。请先退出浏览器中的其他账号。', () => verify(tokens, expected))
+      result = await verify(tokens, expected)
     } catch (error) {
       active()
+      if (error instanceof LoginFailure) throw error
       current = null
       store.clear()
-      throw error
+      if (!expected.nonce) return null
+      throw new LoginFailure('无法核对登录方式、账号或签名。请先退出浏览器中的其他账号。')
     }
     active()
     const { sub, sid } = result.claims
@@ -80,7 +89,10 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
     active()
     if (!profile.ok || account?.keycloakUserId !== sub) {
       current = null
-      if (profile.ok || [401, 403].includes(profile.status)) store.clear()
+      if (profile.ok || [401, 403].includes(profile.status)) {
+        store.clear()
+        if (!expected.nonce) return null
+      }
       throw new LoginFailure('个人中心未能确认本次登录的账号。')
     }
     if (expected.nonce) store.write(saved)

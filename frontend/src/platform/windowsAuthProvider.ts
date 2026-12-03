@@ -62,7 +62,9 @@ export function createWindowsAuthProvider(bridge: WindowsAuth): AuthProvider {
       try {
         return apply(await bridge.session(seconds), expected)
       } catch {
-        return apply(null, expected)
+        // A rejected refresh can be retried. Only a terminal null ends the identity.
+        if (expected === epoch && current) current = { claims: current.claims, token: '' }
+        return false
       }
     },
     onAuthChanged(callback) {

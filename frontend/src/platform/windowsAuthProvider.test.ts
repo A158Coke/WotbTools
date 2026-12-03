@@ -39,6 +39,23 @@ describe('Windows AuthProvider', () => {
     expect(changed).toHaveBeenCalledTimes(2)
   })
 
+  it('withholds the token during an outage and retries through the authenticated guard', async () => {
+    const { bridge, provider } = setup()
+    await provider.init()
+    const ensure = () => provider.authenticated && provider.ensureToken()
+    bridge.session.mockRejectedValueOnce(new Error('offline'))
+    expect(await ensure()).toBe(false)
+    expect(provider.token()).toBe('')
+    expect(provider.tokenParsed?.sub).toBe('player')
+    bridge.session.mockResolvedValueOnce({ ...session, token: 'renewed' })
+    expect(await ensure()).toBe(true)
+    expect(provider.token()).toBe('renewed')
+    bridge.session.mockResolvedValueOnce(null)
+    expect(await ensure()).toBe(false)
+    expect(provider.authenticated).toBe(false)
+    expect(provider.tokenParsed).toBeNull()
+  })
+
   it('restores via the host, clears before remote logout and ignores a late refresh', async () => {
     const { provider } = setup()
     await provider.init()

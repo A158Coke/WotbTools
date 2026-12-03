@@ -35,7 +35,7 @@ function fixture() {
     await fetch(target)
   }
   async function request(url, options) {
-    if (String(url).endsWith('/certs')) return Response.json({ keys: [key] })
+    if (String(url).endsWith('/certs')) return f.keysOffline ? new Response(null, { status: 503 }) : Response.json({ keys: [key] })
     assert.equal(options.redirect, 'error')
     if (String(url) === site + '/api/users/profile') {
       assert.equal(options.method, 'PUT')
@@ -148,6 +148,35 @@ test('offline profile retains a verified rotation, invalid grant removes it', as
   assert.equal(f.saved.refresh, 'rotation-2')
   f.invalid = true
   assert.equal(await f.start().session(), null)
+  assert.equal(f.saved, null)
+})
+
+test('temporary profile failure rejects, but a rejected identity returns terminal null', async () => {
+  const f = fixture()
+  const app = f.start()
+  await app.login('wargaming-asia')
+  f.profile = () => new Response(null, { status: 503 })
+  await assert.rejects(app.session(3600))
+  f.profile = undefined
+  assert.equal((await app.session()).claims.sub, 'player')
+  f.profile = () => new Response(null, { status: 401 })
+  assert.equal(await app.session(3600), null)
+  assert.equal(f.saved, null)
+})
+
+test('unavailable keys retain the retry path, but a changed subject ends the session', async () => {
+  const f = fixture()
+  await f.start().login('wargaming-asia')
+  const restored = f.start()
+  f.keysOffline = true
+  await assert.rejects(restored.session(), /公钥/)
+  assert.ok(f.saved)
+  // The production realm does not force rotation. Retry with the last verified credential.
+  f.exchanges = 1
+  f.keysOffline = false
+  assert.equal((await restored.session()).claims.sub, 'player')
+  f.access = { sub: 'different' }
+  assert.equal(await restored.session(3600), null)
   assert.equal(f.saved, null)
 })
 
