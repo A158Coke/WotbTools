@@ -9,7 +9,8 @@ import { applyTankDestroyedVisual, prepareTankDestroyedVisual } from '../src/sce
 import { FX_BUDGETS, createBattleFx } from '../src/scene/battleFx.js'
 import { groundShaderMaterial } from '../src/scene/groundPass.js'
 import { makeSpriteMaterial } from '../src/scene/playback/ambientSprites.js'
-import { makeParticleMaterial, buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
+import { makeParticleMaterial } from '../src/scene/playback/ambientParticleShaders.js'
+import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
 import { createArmorShaderContext, standardDepthMaterial } from '../src/scene/viewer/armorShaders.js'
 import { ANIMATION_DEFAULTS, buildPaint } from '../src/scene/tankViewer/projectedPaint.js'
 
