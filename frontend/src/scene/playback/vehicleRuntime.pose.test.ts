@@ -329,6 +329,35 @@ describe('playback track damage and observed module states', () => {
     })
     runtime.dispose()
   })
+
+  it('times out stuck optional track models so later vehicles can load theirs', async () => {
+    const data = makeData(3)
+    data.vehicles.forEach((vehicle, index) => { vehicle.tank_id = 30001 + index })
+    const withDamage = {
+      ...data,
+      module_crew_states: data.vehicles.map(vehicle => ({
+        clock: 1, vehicle_eid: vehicle.eid, component_code: 34, component: 'right_track', state: 'critical_disabled',
+      })),
+    }
+    const { deps } = makeDeps(withDamage, { getT: () => 2, trackDamageTimeoutMs: 25 })
+    provider.bytes.mockImplementation((url, init) => {
+      if (!url.endsWith('track_damage.glb')) return Promise.resolve(new Uint8Array([0]))
+      if (url.includes('/glb/30003/')) return Promise.resolve(new Uint8Array([1]))
+      return new Promise<Uint8Array>((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true })
+      })
+    })
+    jsonRoutes({ susp: null })
+    const runtime = createVehicleRuntime(deps)
+    runtime.buildVehicles()
+    await runtime.applyGlbToggle(true)
+    const vehicles = runtime.getVehicles()
+    expect(vehicles.every(vehicle => vehicle.glb)).toBe(true)
+    await vi.waitFor(() => expect(vehicles[2].applyTrackDamage).toBeTypeOf('function'), { timeout: 2000 })
+    expect(vehicles[0].applyTrackDamage).toBeFalsy()
+    expect(vehicles[1].applyTrackDamage).toBeFalsy()
+    runtime.dispose()
+  })
 })
 
 describe('低模车体 / 最后已知位置：阵营色只来自宿主注入', () => {

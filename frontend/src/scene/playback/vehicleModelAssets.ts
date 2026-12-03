@@ -83,21 +83,35 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
     if (signal.aborted || cache !== current) return Promise.resolve(null)
     const cached = cache.trackDamage.get(tankId)
     if (cached) return cached
+    const timeoutMs = deps.trackDamageTimeoutMs ?? 10_000
+    let timedOut = false
     const load = trackSlots.run(signal, async () => {
-      const bytes = await assetProvider.bytes(`/glb/${tankId}/track_damage.glb`, { signal })
-      const base = assetProvider.url(`/glb/${tankId}/`)
-      const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, signal)
+      // The budget starts once this load owns a slot, so a stuck request can never keep the
+      // queue behind it waiting forever; the timeout only cancels this sidecar, not the session.
+      const timeout = new AbortController()
+      const timer = setTimeout(() => {
+        timedOut = true
+        timeout.abort(new DOMException('Track damage timed out', 'TimeoutError'))
+      }, timeoutMs)
+      const loadSignal = AbortSignal.any([signal, timeout.signal])
       try {
-        neutralizeDefaultMetalness(model)
-        return model
-      } catch (error) {
-        discardTrack(model)
-        throw error
+        const bytes = await assetProvider.bytes(`/glb/${tankId}/track_damage.glb`, { signal: loadSignal })
+        const base = assetProvider.url(`/glb/${tankId}/`)
+        const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, loadSignal)
+        try {
+          neutralizeDefaultMetalness(model)
+          return model
+        } catch (error) {
+          discardTrack(model)
+          throw error
+        }
+      } finally {
+        clearTimeout(timer)
       }
     }, discardTrack).catch(() => null)
     cache.trackDamage.set(tankId, load)
     void load.then(() => {
-      if (signal.aborted && cache.trackDamage.get(tankId) === load) cache.trackDamage.delete(tankId)
+      if ((signal.aborted || timedOut) && cache.trackDamage.get(tankId) === load) cache.trackDamage.delete(tankId)
     })
     return load
   }

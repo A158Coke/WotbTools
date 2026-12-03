@@ -196,6 +196,8 @@ export interface VehicleRuntimeDeps {
   contactShadows(): TankContactShadows | null
   scopedHiddenEid(): number
   perfAdd?(key: string, ms: number, count?: number): void
+  /** Optional sidecar budget per started load; releases its concurrency slot when exceeded. */
+  trackDamageTimeoutMs?: number
 }
 
 export interface VehicleRuntimeHandle {
