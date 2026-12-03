@@ -587,7 +587,7 @@ try {
       const card = document.getElementById('traj-info')?.getBoundingClientRect()
       const stage = document.querySelector('[data-testid="armor-stage"]')?.getBoundingClientRect()
       if (!card || !stage) return null
-      const panels = ['#corner-tl', '#corner-tr', '#turret-controls', '.armor-back'].map((selector) => {
+      const panels = ['#corner-tl', '#corner-tr', '#armor-display-panel'].map((selector) => {
         const el = document.querySelector(selector)
         if (!el) return null
         const style = getComputedStyle(el)
@@ -884,7 +884,7 @@ try {
         const r = document.getElementById('tank-selectors').getBoundingClientRect();
         window.__expandedToolsRect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
       })()`)
-      await page.evaluate(`document.querySelector('[data-testid="armor-tools-close"]').click()`)
+      await page.evaluate(`document.querySelector('[data-testid="armor-tools"]').click()`)
       await page.waitForValue(`getComputedStyle(document.querySelector('#tank-selectors')).display`,
         (value) => value === 'none', { timeout: 5000, label: 'tools panel collapsed' })
       await page.evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
@@ -903,7 +903,7 @@ try {
       await mouseTap(toolsPoint)
       const avoided = await page.waitForValue(`(() => {
         const card = document.getElementById('traj-info');
-        const panel = document.getElementById('corner-tl');
+        const panel = document.getElementById('tank-selectors');
         const stage = document.querySelector('[data-testid="armor-stage"]');
         const c = card.getBoundingClientRect(), p = panel.getBoundingClientRect(), s = stage.getBoundingClientRect();
         const expanded = getComputedStyle(document.querySelector('#tank-selectors')).display !== 'none';
@@ -920,7 +920,7 @@ try {
       { timeout: 5000, label: 'result card avoids expanded tools panel' })
       check(avoided.expanded === true && avoided.overlap === false && avoided.inside === true,
         `结果卡没有避开展开后的参数面板（${JSON.stringify(avoided)}）`)
-      await page.evaluate(`document.querySelector('[data-testid="armor-tools-close"]').click()`)
+      await page.evaluate(`document.querySelector('[data-testid="armor-tools"]').click()`)
       await page.waitForValue(`getComputedStyle(document.querySelector('#tank-selectors')).display`,
         (value) => value === 'none', { timeout: 5000, label: 'tools panel collapsed after avoidance test' })
     }

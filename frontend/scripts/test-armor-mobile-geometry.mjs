@@ -37,6 +37,7 @@ export function armorLayoutProbe() {
     },
     coarse: matchMedia('(pointer: coarse)').matches,
     sceneTokens: {
+      space1: sceneToken('--space-1'),
       space2: sceneToken('--space-2'),
       space5: sceneToken('--space-5'),
       hitComfortable: sceneToken('--hit-min-comfortable'),
@@ -45,7 +46,16 @@ export function armorLayoutProbe() {
     unsupported: !!document.querySelector('[data-testid="scene3d-unsupported"]'),
     root: box('.armor-view'),
     topBar: box('#corner-tl'),
-    bottomBar: box('#corner-tr'),
+    rightBar: box('#corner-tr'),
+    hasSeparateReadouts: !!document.querySelector('#armor-readouts, #armor-distance, .hud-summary'),
+    heading: box('.armor-vehicle-heading'),
+    unifiedVehicleCard: ['.armor-back', '#info-panel', '.armor-tools', '#turret-controls', '#tank-selectors']
+      .every(selector => !document.querySelector(selector) || !!document.querySelector('#corner-tl ' + selector)),
+    rightControls: [...document.querySelectorAll('#corner-tr :is(.hud-shell, .hud-eq, .armor-rail-control)')]
+      .map(control => control.getBoundingClientRect())
+      .filter(rect => rect.width > 0 && rect.height > 0)
+      .map(rect => ({ x: (rect.left + rect.right) / 2, top: rect.top, bottom: rect.bottom })),
+    bottomBar: box('#armor-display-panel'),
     infoPanel: box('#info-panel'),
     selectors: box('#tank-selectors'),
     back: box('.armor-back'),
@@ -61,6 +71,7 @@ export function armorLayoutProbe() {
       const rect = button.getBoundingClientRect()
       return {
         text: button.textContent.trim(),
+        top: Math.round(rect.top),
         width: Math.round(rect.width),
         height: Math.round(rect.height),
         visible: button.getClientRects().length > 0,
@@ -141,13 +152,13 @@ export function armorLayoutProbe() {
       }
     })(),
     closeTools: (() => {
-      const element = document.querySelector('[data-testid="armor-tools-close"]')
+      const element = document.querySelector('[data-testid="armor-tools"]')
       if (!element) return null
       const rect = element.getBoundingClientRect()
       const center = { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
       const hit = document.elementFromPoint(center.x, center.y)
       return {
-        ...box('[data-testid="armor-tools-close"]'),
+        ...box('[data-testid="armor-tools"]'),
         center,
         hitIsClose: hit === element || (!!hit && element.contains(hit)),
         hitDescription: hit ? `${hit.tagName}${typeof hit.className === 'string' && hit.className.trim() ? `.${hit.className.trim().split(/\s+/).join('.')}` : ''}` : null,
@@ -155,16 +166,10 @@ export function armorLayoutProbe() {
     })(),
     trajInfo: box('#traj-info'),
     shellButton: box('[data-testid="hud-shell-0"]'),
-    distanceInput: box('#armor-distance'),
-    distanceValue: box('[data-testid="hud-distance-value"]'),
-    penetration: box('[data-testid="hud-penetration"]'),
     viewToggle: box('#view-toggle'),
-    tankName: (() => {
-      const el = document.querySelector('#tank-name')
-      if (!el) return null
-      const rect = el.getBoundingClientRect()
-      return { width: Math.round(rect.width), height: Math.round(rect.height) }
-    })(),
+    tankName: box('#tank-name'),
+    tankMeta: box('.armor-vehicle-meta'),
+    vehicleCardWidthLimit: 16 * parseFloat(getComputedStyle(document.documentElement).fontSize),
     requiredNodes: ['#corner-tl', '#info-panel', '#tank-name', '#tank-selectors', '#click-info', '#traj-info', '#corner-tr', '#turret-controls', '.armor-back']
       .map(selector => ({ selector, present: !!document.querySelector(selector) })),
     turretRowsInline: turretRows.length === 2 ? Math.abs(Math.round(turretRows[0].top) - Math.round(turretRows[1].top)) <= 2 : null,
@@ -191,18 +196,15 @@ export function armorLayoutProbe() {
     pickerSheet: box('[role="dialog"] [data-testid="tank-filters"]'),
     targetSelect: box('#target-select'),
     configSelect: box('#config-select'),
-    eqOpts: [...document.querySelectorAll('#tank-selectors .eq-opt')].map((label) => {
+    eqOpts: [...document.querySelectorAll('#corner-tr label.armor-rail-control')].map((label) => {
       const rect = label.getBoundingClientRect()
-      const requestRect = label.querySelector('.eq-opt-label')?.getBoundingClientRect() || null
-      const inputRect = label.querySelector('input')?.getBoundingClientRect() || null
-      const needed = requestRect && inputRect ? Math.round(inputRect.width + 3 + requestRect.width) : null
       return {
         id: label.id || null,
         visible: rect.width > 0 && rect.height > 0,
-        text: label.textContent.trim(),
+        text: label.querySelector('input')?.getAttribute('aria-label'),
         width: Math.round(rect.width), height: Math.round(rect.height),
         left: Math.round(rect.left), right: Math.round(rect.right),
-        needed, clipped: label.scrollWidth > label.clientWidth + 1,
+        clipped: label.scrollWidth > label.clientWidth + 1,
       }
     }),
     infoPanelHeight: (() => {
@@ -260,10 +262,6 @@ export function applyLoadedFixture() {
     configRow.style.display = 'flex'
   }
 
-  const eqTexts = ['Калибр. снаряды', 'Усил. броня']
-  document.querySelectorAll('#tank-selectors .eq-opt-label').forEach((span, index) => {
-    if (eqTexts[index]) span.textContent = eqTexts[index]
-  })
   return true
 }
 
@@ -271,7 +269,7 @@ export function check(failures, ok, message) {
   if (!ok) failures.push(message)
 }
 
-const SCENE_BAND_MIN_RATIO = 0.6
+const MIN_CLEAR_SCENE_SHARE = 0.6
 
 export function checkCommonGeometry(failures, layout, label) {
   check(failures, layout.scrollWidth <= layout.clientWidth + 1,
@@ -279,10 +277,13 @@ export function checkCommonGeometry(failures, layout, label) {
   check(failures, layout.root && layout.root.height > 200, `${label}: armor-view has no measurable height (${JSON.stringify(layout.root)})`)
 }
 
-export function checkSceneBand(failures, layout, label) {
-  const band = layout.bottomBar.top - layout.topBar.bottom
-  check(failures, band >= layout.root.height * SCENE_BAND_MIN_RATIO,
-    `${label}: 3D 场景可用带只有 ${band}px（顶栏 ${layout.topBar.height}px + 底栏 ${layout.bottomBar.height}px 之后），低于 armor-view 高度 ${layout.root.height}px 的 ${SCENE_BAND_MIN_RATIO * 100}%`)
+export function checkClearScene(failures, layout, label) {
+  const { root, topBar, bottomBar } = layout
+  const aboveModes = (bottomBar.top - root.top) * root.width
+  const leftCard = topBar.width * Math.max(0, Math.min(topBar.bottom, bottomBar.top) - topBar.top)
+  const clearShare = (aboveModes - leftCard) / (root.width * root.height)
+  check(failures, clearShare >= MIN_CLEAR_SCENE_SHARE,
+    `${label}: 底栏上方扣除车辆卡片后，3D 场景可用面积为 ${Math.round(clearShare * 100)}%，低于 ${MIN_CLEAR_SCENE_SHARE * 100}%`)
 }
 
 export function isCompactScene(layout) {
@@ -321,64 +322,58 @@ export function rectsOverlap(a, b) {
     && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 0.5
 }
 
+export function checkInspectorRegions(failures, layout, label) {
+  check(failures, layout.rightBar?.visible && layout.bottomBar?.visible, `${label}: right bar or mode bar is missing`)
+  if (!layout.rightBar?.visible || !layout.bottomBar?.visible) return
+  const hitSize = layout.sceneTokens?.hitComfortable ?? 44
+  check(failures, layout.rightBar.width <= hitSize + 14, `${label}: right rail exceeds one control width`)
+  const controls = layout.rightControls.toSorted((a, b) => a.top - b.top)
+  for (let index = 1; index < controls.length; index++) {
+    check(failures, Math.abs(controls[index].x - controls[0].x) <= 1 && controls[index].top >= controls[index - 1].bottom - 1,
+      `${label}: right rail controls are not stacked in one column`)
+  }
+  check(failures, Math.abs(layout.root.right - layout.rightBar.right) >= (layout.sceneTokens?.space2 ?? 8) - 2
+    && layout.rightBar.left >= (layout.root.left + layout.root.right) / 2 - 1,
+  `${label}: ammo and equipment must stay on the right`)
+  check(failures, layout.root.bottom - layout.bottomBar.bottom >= 0 && layout.root.bottom - layout.bottomBar.bottom <= 32,
+    `${label}: display modes must stay at the bottom`)
+  const modes = layout.viewToggleButtons.filter(button => button.visible)
+  check(failures, layout.viewToggleDisplay === 'grid' && modes.length === 3 && modes.every(button => button.top === modes[0].top),
+    `${label}: expected three visible display modes`)
+  check(failures, !rectsOverlap(layout.rightBar, layout.bottomBar), `${label}: right and bottom controls overlap`)
+  check(failures, layout.unifiedVehicleCard && !layout.hasSeparateReadouts, `${label}: expected one vehicle card and no separate distance panel`)
+  check(failures, layout.topBar.width <= layout.vehicleCardWidthLimit + 1, `${label}: vehicle card exceeds its compact width`)
+  if (layout.infoPanel?.visible && layout.tankName?.visible && layout.tankMeta?.visible) {
+    check(failures, layout.tankName.top >= layout.heading.top - 1 && layout.tankMeta.top >= layout.tankName.bottom - 1
+      && layout.tankMeta.bottom <= layout.heading.bottom + 1 && layout.infoPanel.right <= layout.tools.left + 1,
+    `${label}: vehicle name and metadata must fit alongside the setup button`)
+  }
+  check(failures, !rectsOverlap(layout.topBar, layout.rightBar), `${label}: left card overlaps the right rail`)
+  if (layout.selectors?.visible) {
+    check(failures, layout.selectors.left >= layout.topBar.left && layout.selectors.top >= layout.heading.bottom,
+      `${label}: vehicle setup must expand inside the card under its heading`)
+    check(failures, layout.tools.hitIsTools && layout.targetSelect.visible, `${label}: vehicle selector and collapse button must be reachable`)
+  } else {
+    check(failures, layout.tools?.hitIsTools && layout.tools.left >= layout.topBar.left && layout.tools.right <= layout.topBar.right,
+      `${label}: the vehicle setup button should be reachable inside the card`)
+  }
+}
+
 export function checkCompactLandscapeHud(failures, layout, label, viewportHeight) {
   checkCommonGeometry(failures, layout, label)
-  const missing = (layout.requiredNodes || []).filter(node => !node.present).map(node => node.selector)
-  check(failures, missing.length === 0, `${label}: 场景脚本依赖的 DOM 节点缺失：${missing.join(', ')}`)
-  check(failures, layout.coarse === true, `${label}: 设备仿真未生效（pointer: coarse 必须为 true）`)
-  check(failures, layout.horizontalOverflow?.overflow === false,
-    `${label}: 横屏布局出现横向溢出（${JSON.stringify(layout.horizontalOverflow)}）`)
-
+  checkInspectorRegions(failures, layout, label)
+  const missing = layout.requiredNodes.filter(node => !node.present).map(node => node.selector)
+  check(failures, missing.length === 0, `${label}: missing scene DOM nodes ${missing.join(', ')}`)
+  check(failures, layout.coarse === true, `${label}: coarse pointer emulation missing`)
   const result = layout.trajInfo?.visible ? layout.trajInfo : layout.clickInfo
-  const boxes = {
-    capsule: layout.capsule,
-    result,
-    shotPanel: layout.bottomBar,
-    posturePanel: layout.turretControls,
+  check(failures, result?.visible && result.height <= resultHeightBudget(viewportHeight), `${label}: compact result card exceeds its bounds`)
+  for (const box of [layout.rightBar, layout.bottomBar, layout.capsule]) {
+    check(failures, !rectsOverlap(result, box), `${label}: compact result overlaps a scene control`)
   }
-  const missingBoxes = Object.entries(boxes).filter(([, box]) => box?.visible !== true)
-  for (const [name, box] of missingBoxes) {
-    check(failures, false, `${label}: ${name} 不可见/不可测（${JSON.stringify(box)}）`)
-  }
-  if (missingBoxes.length > 0) return
-  const pairs = [
-    ['capsule', 'result'], ['capsule', 'shotPanel'], ['capsule', 'posturePanel'],
-    ['result', 'shotPanel'], ['result', 'posturePanel'], ['shotPanel', 'posturePanel'],
-  ]
-  for (const [a, b] of pairs) {
-    check(failures, !rectsOverlap(boxes[a], boxes[b]),
-      `${label}: ${a} 与 ${b} 相交（${a}=${JSON.stringify(boxes[a])} ${b}=${JSON.stringify(boxes[b])}）`)
-  }
-
-  check(failures, layout.capsule.height >= 36 && layout.capsule.height <= 40,
-    `${label}: 左上胶囊高度 ${layout.capsule.height}px，不在 36–40px 区间`)
-  check(failures, layout.capsule.width <= 280,
-    `${label}: 左上胶囊宽 ${layout.capsule.width}px，超过 280px`)
-  if (layout.viewport.width < 768) {
-    check(failures, Math.abs(result.left - layout.capsule.left) <= 2 && result.top >= layout.capsule.bottom + 2,
-      `${label}: 结果胶囊没有排在左上胶囊下方第二行（capsule=${JSON.stringify(layout.capsule)} result=${JSON.stringify(result)}）`)
-  } else {
-    check(failures, layout.capsule.right + 2 <= result.left,
-      `${label}: 结果胶囊没有排在左上胶囊右侧（capsule right=${layout.capsule.right} result left=${result.left}）`)
-  }
-  check(failures, result.height <= resultHeightBudget(viewportHeight),
-    `${label}: 结果卡高度 ${result.height}px，超过预算 ${resultHeightBudget(viewportHeight)}px`)
-
-  check(failures, layout.bottomBar.width <= 280,
-    `${label}: 右下射击面板宽 ${layout.bottomBar.width}px，超过 280px`)
-  check(failures, layout.bottomBar.height <= layout.viewport.height * 0.45 + 1,
-    `${label}: 右下射击面板高 ${layout.bottomBar.height}px，超过视口 ${layout.viewport.height}px 的 45%`)
-  check(failures, layout.shellButton && Math.abs(layout.shellButton.width - 36) <= 2 && Math.abs(layout.shellButton.height - 36) <= 2,
-    `${label}: 弹种按钮不是约 36px（${layout.shellButton?.width}x${layout.shellButton?.height}）`)
-  check(failures, layout.distanceValue?.visible, `${label}: 距离数值不可见（${JSON.stringify(layout.distanceValue)}）`)
-  check(failures, layout.distanceInput?.visible && layout.penetration?.visible
-    && Math.abs((layout.distanceInput.top + layout.distanceInput.height / 2) - (layout.penetration.top + layout.penetration.height / 2)) <= 3,
-    `${label}: 距离滑条与 AP 数值没有同排（input=${JSON.stringify(layout.distanceInput)} pen=${JSON.stringify(layout.penetration)}）`)
-  check(failures, layout.viewToggle?.visible && layout.viewToggle.height <= 38,
-    `${label}: 厚度/击穿分段开关高度 ${layout.viewToggle?.height}px，超过 38px`)
-
-  check(failures, layout.turretControls.width <= 240 && layout.turretControls.height <= 80,
-    `${label}: 左下姿态面板仍偏大（${layout.turretControls.width}x${layout.turretControls.height}）`)
-  check(failures, layout.tankName && layout.tankName.height <= 20,
-    `${label}: 车名单行高度异常（${JSON.stringify(layout.tankName)}）`)
+  const hitSize = layout.sceneTokens.hitComfortable ?? 40
+  check(failures, layout.shellButton && layout.shellButton.width >= hitSize && layout.shellButton.height >= hitSize,
+    `${label}: the shell icon must fill the rail hit target`)
+  const modeBarHeight = hitSize + 2 * (layout.sceneTokens.space1 ?? 3) + 2
+  check(failures, layout.viewToggle?.visible && layout.viewToggle.height <= modeBarHeight,
+    `${label}: 厚度/击穿分段开关高度 ${layout.viewToggle?.height}px，超过 ${modeBarHeight}px`)
 }

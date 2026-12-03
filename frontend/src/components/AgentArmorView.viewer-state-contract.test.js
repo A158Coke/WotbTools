@@ -117,8 +117,9 @@ describe('armor shell and readiness ownership', () => {
     expect(view).not.toMatch(/shooterConfigValue[^\n]*route\.query\.config/)
   })
   it('HUD readiness 双向跟随弹表，切到无弹表配置交还原生控件', () => {
-    expect(read('./ArmorShotHud.vue')).toMatch(/const hasShells = computed\(\(\) => shells\.value\.length > 0\)/)
-    expect(read('./ArmorShotHud.vue')).toMatch(/watch\(hasShells, value => \{ emit\('ready', value\) \}/)
+    const hud = read('./ArmorShotHud.vue')
+    expect(hud).toMatch(/const hasShells = computed\(\(\) => shells\.value\.length > 0\)/)
+    expect(hud).toMatch(/watch\(hasShells, value => \{[\s\S]*?emit\('ready', value\)[\s\S]*?\}, \{ immediate: true \}\)/)
     expect(read('./AgentArmorView.vue')).toMatch(/@ready="value => hudReady = value"/)
   })
   it('HUD 只加载 devices 轻目录，不拉整份配置器目录', () => {
@@ -152,8 +153,8 @@ describe('armor shell and readiness ownership', () => {
     expect(view).not.toMatch(/hadExplicitShooterConfig/)
   })
   it('HUD 就绪即独占被替换的装备控件；配置变更按解析后的选择判断', () => {
-    expect(view).toMatch(/'has-shot-hud': hudReady/)
-    expect(view).toMatch(/\.armor-view #tank-selectors\.has-shot-hud \.eq-opt:not\(#armor-state-opt\)/)
+    expect(view).toContain('v-show="!hudReady" class="armor-equipment"')
+    expect(view).toMatch(/<\/div>\s*<label class="armor-rail-control" id="armor-state-opt"/)
     expect(view).toMatch(/const configChanged = patch\.configChanged === true/)
     expect(read('./ArmorSideConfig.vue')).toMatch(/configChanged: next\.config !== sel\.config/)
     expect(read('./ArmorSideConfig.vue')).toMatch(/\} catch \{\s*if \(seq !== request\) return\s*modules\.value = null\s*\}/)

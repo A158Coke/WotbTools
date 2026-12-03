@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
-import { SlidersHorizontal, X } from 'lucide-vue-next'
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
 import ArmorSideConfig from '../ArmorSideConfig.vue'
 import ArmorSideCard from './ArmorSideCard.vue'
 
@@ -8,8 +8,6 @@ defineProps({
     cleanQuery: { type: Boolean, default: false },
     isShotPage: { type: Boolean, default: false },
     toolsOpen: { type: Boolean, default: false },
-    hudReady: { type: Boolean, default: false },
-    pitchDeviceAvailable: { type: Boolean, default: false },
     isXiTank: { type: Function, required: true },
     shooterSetupId: { type: [Number, String], default: null },
     targetSetupId: { type: [Number, String], default: null },
@@ -33,45 +31,38 @@ function tankIdValue(value: string | number | null): number | undefined {
 </script>
 
 <template>
-<div id="corner-tl">
-    <div id="info-panel" style="display:none;">
-        <h1 id="tank-name">{{ $t('armor.loading') }}</h1>
-        <div class="stat"><span class="label">{{ $t('armor.tier') }}</span><span class="value" id="tank-tier"></span></div>
-        <div class="stat"><span class="label">{{ $t('armor.type') }}</span><span class="value" id="tank-type"></span></div>
-        <div class="stat"><span class="label">{{ $t('armor.nation') }}</span><span class="value" id="tank-nation"></span></div>
+<section id="corner-tl" class="armor-vehicle-card">
+    <div class="armor-vehicle-heading">
+        <slot name="back" />
+        <div id="info-panel" style="display:none;">
+            <h1 id="tank-name">{{ $t('armor.loading') }}</h1>
+            <div class="armor-vehicle-meta">
+                <div class="stat"><span class="label">{{ $t('armor.tier') }}</span><span class="value" id="tank-tier"></span></div>
+                <div class="stat"><span class="label">{{ $t('armor.type') }}</span><span class="value" id="tank-type"></span></div>
+                <div class="stat"><span class="label">{{ $t('armor.nation') }}</span><span class="value" id="tank-nation"></span></div>
+            </div>
+        </div>
+        <button
+            v-if="!cleanQuery"
+            type="button"
+            class="armor-tools"
+            data-testid="armor-tools"
+            aria-controls="tank-selectors"
+            :aria-expanded="toolsOpen ? 'true' : 'false'"
+            :aria-label="$t('armor.vehicles')"
+            :title="$t('armor.vehicles')"
+            @click="emit('update:toolsOpen', !toolsOpen)"
+        >
+            <component :is="toolsOpen ? PanelLeftClose : PanelLeftOpen" :size="18" aria-hidden="true" />
+        </button>
     </div>
-    <button
-        v-if="!cleanQuery"
-        type="button"
-        class="armor-tools"
-        data-testid="armor-tools"
-        aria-controls="tank-selectors"
-        :aria-expanded="toolsOpen ? 'true' : 'false'"
-        :aria-label="$t('armor.tools')"
-        :title="$t('armor.tools')"
-        @click="emit('update:toolsOpen', !toolsOpen)"
-    ><SlidersHorizontal :size="18" aria-hidden="true" /><span class="armor-tools-label">{{ $t('armor.tools') }}</span></button>
-    <div id="tank-selectors" :class="{ 'has-shot-hud': hudReady }">
+    <slot name="posture" />
+    <div id="tank-selectors">
         <div class="armor-setup-head">
             <h2 class="armor-panel-title">{{ $t('armor.setup') }}</h2>
-            <button
-                type="button"
-                class="armor-tools-close"
-                data-testid="armor-tools-close"
-                :aria-label="$t('armor.tools_close')"
-                :title="$t('armor.tools_close')"
-                @click="emit('update:toolsOpen', false)"
-            ><X :size="18" aria-hidden="true" /></button>
         </div>
         <p v-if="isShotPage" class="armor-setup-note">{{ $t('armor.recording_vs_preview') }}</p>
         <div class="sel-row" id="config-row" style="display:none;"><label id="config-label" for="config-select">{{ $t('armor.config') }}</label><select id="config-select"></select></div>
-        <div class="sel-row">
-            <label class="armor-equipment-caption">{{ $t('armor.equip') }}</label>
-            <label class="eq-opt"><input type="checkbox" id="eq-calibrated"> <span class="eq-opt-label">{{ $t('armor.calibrated') }}</span></label>
-            <label class="eq-opt"><input type="checkbox" id="eq-enhanced"> <span class="eq-opt-label">{{ $t('armor.enhanced') }}</span></label>
-            <label v-show="pitchDeviceAvailable" class="eq-opt" id="pitch-device-opt"><input type="checkbox" id="eq-pitch-device"> <span class="eq-opt-label">{{ $t('armor.pitch_device') }}</span></label>
-            <label class="eq-opt" id="armor-state-opt" style="display:none;"><input type="checkbox" id="armor-state-toggle"> <span class="eq-opt-label">{{ $t('armor.dynamic_armor') }}</span></label>
-        </div>
         <div class="armor-side-cards" data-testid="armor-side-configs">
             <ArmorSideCard
                 :role-label="$t('armor.loadout_shooter')"
@@ -123,6 +114,7 @@ function tankIdValue(value: string | number | null): number | undefined {
             </ArmorSideCard>
             <p id="tank-selection-status" role="status">{{ $t('armor.picker_loading') }}</p>
         </div>
+        <slot name="distance" />
     </div>
-</div>
+</section>
 </template>

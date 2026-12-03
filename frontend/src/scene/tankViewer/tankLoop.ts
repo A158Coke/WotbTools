@@ -6,6 +6,7 @@ import { resetViewerGlobals } from './viewerGlobals.js'
 import type { TankHost as Host } from './sceneHost.js'
 import { bindHost } from '../hostBind.js'
 import { byId } from './domById.ts'
+import { syncModelButton } from './tankArmor.ts'
 
 function rerunAuthoritativeShotCheck(S: Host) {
             const wc = window.__worldTickCtx;
@@ -92,8 +93,11 @@ function setupEventHandlers(S: Host) {
                 S.onConfigSelection?.(idx);
             });
 
-            byId<HTMLButtonElement>('collision-btn').addEventListener('click', function(this: HTMLButtonElement) {
-                S.collisionMode = !S.collisionMode;
+            const collisionButton = byId<HTMLButtonElement>('collision-btn');
+            const modelButton = document.getElementById('armor-model-btn');
+            const setCollisionMode = (on: boolean) => {
+                if (S.collisionMode === on) return;
+                S.collisionMode = on;
                 if (S.collisionMode && S.penetrationMode) {
                     S.penetrationMode = false;
                     const pb = byId('penetration-btn');
@@ -102,15 +106,21 @@ function setupEventHandlers(S: Host) {
                     S.hm.applyPenetrationMode(false);
                     S.hm.refreshPenetrationResolution();
                 }
-                this.classList.toggle('active', S.collisionMode);
-                this.setAttribute('aria-pressed', String(S.collisionMode));
+                collisionButton.classList.toggle('active', S.collisionMode);
+                collisionButton.setAttribute('aria-pressed', String(S.collisionMode));
                 if (!S.collisionMode) S.cvs.resetArmorFilters();
                 S.setArmorFilterRowVisible(S.collisionMode);
                 S.setResultLegendVisible(!S.collisionMode);
+                syncModelButton(S);
                 if (!S.collisionMode) { S.cvs.resetArmorHighlight(); byId('click-info').style.display = 'none'; }
                 if (!S.ml.models.armorModel) { S.hm.syncHeatOverlay(); return; }
                 S.cvs.applyArmorViewStyle(S.collisionMode);
                 S.hm.syncHeatOverlay();
+            };
+            collisionButton.addEventListener('click', () => setCollisionMode(true));
+            modelButton?.addEventListener('click', () => {
+                if (S.collisionMode) setCollisionMode(false);
+                if (S.penetrationMode) S.setPenetrationMode(false);
             });
 
             ['primary', 'spaced', 'external'].forEach(function(name) {
@@ -149,7 +159,7 @@ function setupEventHandlers(S: Host) {
             }
             if (typeof ResizeObserver === 'function') {
                 const hudObserver = new ResizeObserver(() => S.tc.markTrajInfoDirty());
-                for (const selector of ['#corner-tl', '#corner-tr', '#turret-controls', '.armor-back', '.armor-shot-view-switch']) {
+                for (const selector of ['#corner-tl', '#corner-tr', '#armor-display-panel']) {
                     const el = document.querySelector(selector);
                     if (el) hudObserver.observe(el);
                 }
