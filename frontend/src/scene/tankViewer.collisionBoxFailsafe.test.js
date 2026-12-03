@@ -6,7 +6,7 @@ const src = readFileSync(fileURLToPath(new URL('./viewer/shotReplay.ts', import.
     + readFileSync(fileURLToPath(new URL('./viewer/judgment.ts', import.meta.url)), 'utf8')
     + readFileSync(fileURLToPath(new URL('./viewer/segmentJudgment.ts', import.meta.url)), 'utf8')
     + readFileSync(fileURLToPath(new URL('./viewer/trajectoryCard.ts', import.meta.url)), 'utf8')
-    + readFileSync(fileURLToPath(new URL('./tankViewer.js', import.meta.url)), 'utf8')
+    + readFileSync(fileURLToPath(new URL('./tankViewer.ts', import.meta.url)), 'utf8')
 
 describe('shot segment collision box source（Integration Contract，窄化守卫）', () => {
   it('缺盒 fail-closed：不解码、置旗标、阻断世界判定；无网格盒回退', () => {

@@ -24,6 +24,10 @@ fetch = step_running("fetch-published-apk.sh")
 upload = step_running("stage-17-upload-tsinghua.sh")
 public = step_running("--replica stable")
 candidate = step_running("install-aliyun-download.sh")
+identity = step_running("published_apk.py")
+assert identity["env"]["REPAIR_TARGET"] == "${{ inputs.target || 'current' }}"
+assert candidate["if"] == "inputs.target != 'archive-5.6.1'"
+assert all("if" not in step for step in (identity, fetch, upload, public))
 assert steps.index(fetch) < steps.index(upload) < steps.index(public) < steps.index(candidate)
 job_seconds = job["timeout-minutes"] * 60
 reserve = int(upload["env"]["POST_STAGE_RESERVE_SECONDS"])

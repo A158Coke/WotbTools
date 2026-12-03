@@ -1,0 +1,17 @@
+---
+- name: Check Core trust, Server ownership, enrollment material and Loki from the controller
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/roles/worker_verify/files/control_plane.py"
+      - preflight
+      - "{{ worker_name }}"
+      - "{{ worker_core_url }}"
+      - "{{ worker_loki_query_url }}"
+      - "{{ worker_secret_file }}"
+      - "{{ worker_core_public_key }}"
+      - "{{ worker_agents_identity.stdout | trim }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  check_mode: false

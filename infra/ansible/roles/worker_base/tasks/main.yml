@@ -1,0 +1,124 @@
+---
+- name: Bootstrap the Ansible interpreter on a supported fresh host
+  ansible.builtin.raw: apt-get -q update && DEBIAN_FRONTEND=noninteractive apt-get -y -q install python3 python3-apt
+  changed_when: true
+  when:
+    - worker_mode == 'apply'
+    - worker_preflight_python.rc != 0
+
+- name: Locate existing chrony time synchronization
+  ansible.builtin.stat:
+    path: /usr/sbin/chronyd
+  register: worker_base_chrony
+
+- name: Determine package and time-service ownership for this image
+  ansible.builtin.set_fact:
+    worker_base_time_service: "{{ 'chrony' if worker_base_chrony.stat.exists else 'systemd-timesyncd' }}"
+    worker_base_runtime_specs: "{{ worker_base_runtime_versions.items() | map('join', '=') | list }}"
+    worker_base_os_packages: >-
+      {{ ['wireguard-tools', 'nftables', 'iputils-ping', 'ca-certificates']
+         + ([] if worker_base_chrony.stat.exists else ['systemd-timesyncd']) }}
+
+- name: Identify missing runtime packages without refreshing the APT cache
+  ansible.builtin.command:
+    argv: "{{ ['dpkg-query', '-W', '-f=${db:Status-Status}\\n'] + worker_base_os_packages }}"
+  changed_when: false
+  failed_when: worker_base_package_status.rc not in [0, 1]
+  check_mode: false
+  register: worker_base_package_status
+
+- name: Compare installed runtime packages against the reviewed Debian versions
+  ansible.builtin.shell: |
+    set -eu
+    for spec in {{ worker_base_runtime_specs | map('quote') | join(' ') }}; do
+      pkg=${spec%%=*}
+      pin=${spec#*=}
+      current=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$pkg" 2>/dev/null) || current=
+      case "$current" in
+        "installed $pin") continue ;;
+        "installed "*)
+          version=${current#installed }
+          if dpkg --compare-versions "$version" gt "$pin"; then
+            echo "$pkg $version is newer than reviewed $pin. Ask the dependency owner to update the pin before rerunning." >&2
+            exit 1
+          fi
+          ;;
+      esac
+      echo "$spec"
+    done
+  register: worker_base_runtime_needed
+  check_mode: false
+  changed_when: false
+
+- name: Determine if APT reconciliation is needed
+  ansible.builtin.set_fact:
+    worker_base_install_needed: >-
+      {{ worker_base_runtime_needed.stdout_lines | length > 0 or worker_base_package_status.rc != 0 or
+         worker_base_package_status.stdout_lines | unique != ['installed'] }}
+
+- name: Preview baseline package changes
+  ansible.builtin.debug:
+    msg:
+      packages_to_reconcile: "{{ worker_base_install_needed }}"
+      expected_packages: "{{ worker_base_os_packages + worker_base_runtime_specs }}"
+      time_service: "{{ worker_base_time_service }}"
+  when: worker_mode == 'check'
+
+- name: Apply owned worker baseline
+  when: worker_mode == 'apply'
+  block:
+    - name: Atomically claim a fresh worker before installing packages
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        state=$(mktemp -d /var/lib/.wotb-worker.XXXXXXXX)
+        trap 'rm -f "$state/identity"; rmdir "$state" 2>/dev/null || true' EXIT
+        printf '%s %s\n' {{ worker_name | quote }} {{ worker_wg_public_key | quote }} > "$state/identity"
+        mv -T "$state" /var/lib/wotb-worker
+      changed_when: true
+      when: worker_preflight_inspect.stdout is search('fresh')
+
+    - name: Install Ubuntu Docker Engine, Compose v2 and network tools
+      ansible.builtin.apt:
+        name: "{{ worker_base_os_packages + worker_base_runtime_specs }}"
+        state: present
+        update_cache: true
+        install_recommends: false
+        lock_timeout: 120
+      when: worker_base_install_needed
+
+    - name: Enable and start runtime and time synchronization
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - docker
+        - "{{ worker_base_time_service }}"
+
+- name: Verify installed Docker and Compose package versions
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, "-f=${db:Status-Status} ${Version}", "{{ item.key }}"]
+  loop: "{{ worker_base_runtime_versions | dict2items }}"
+  register: worker_base_installed
+  failed_when: worker_base_installed.rc != 0 or worker_base_installed.stdout != 'installed ' + item.value
+  check_mode: false
+  changed_when: false
+  when: worker_mode != 'check'
+
+- name: Verify root's Docker daemon and Compose v2
+  ansible.builtin.shell: |
+    set -euo pipefail
+    test "$(id -u)" -eq 0
+    docker info >/dev/null
+    docker compose version --short | grep -E '^v?2\.'
+    for service in docker {{ worker_base_time_service | quote }}; do
+      systemctl is-active --quiet "$service"
+      systemctl is-enabled --quiet "$service"
+    done
+    test -d /var/lib/docker
+  args:
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+  when: worker_mode != 'check'

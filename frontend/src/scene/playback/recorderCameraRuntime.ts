@@ -175,7 +175,7 @@ export function createRecorderCamera(deps: CameraRuntimeDeps, hooks: {
       }
     }
     applyCameraFov(fov);
-    controls.target.copy(camera.position).addScaledVector(_recorderLook, 30);
+    controls?.target.copy(camera.position).addScaledVector(_recorderLook, 30);
     if (!camera.position.equals(_recorderLastPos) || !camera.quaternion.equals(_recorderLastQuat) || camera.fov !== lastFov) {
       deps.invalidate();
     }

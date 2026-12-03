@@ -1,11 +1,12 @@
 import { plateThickness } from '../viewer/armorPlateModel.js'
 import { thicknessToColor as thicknessColor } from '../viewer/armorThicknessPalette.js'
-import type { Host } from '../tankViewer.js'
-import { bind } from '../hostBind.ts'
+import type { TankHost as Host } from './sceneHost.js'
+import { bindHost } from '../hostBind.js'
+import { requireTankResource } from './sceneHost.js'
 import { byId } from './domById.ts'
 
 function getPlateThickness(S: Host, section: string, plateId: string | number) {
-            return plateThickness(S.tankData, S.currentConfig(), section, plateId);
+            return plateThickness(requireTankResource(S.tankData, 'tankData'), S.currentConfig(), section, plateId);
         }
 
 function thicknessToColor(_S: Host, t: number | null | undefined) {
@@ -25,19 +26,51 @@ function setArmorFilterRowVisible(_S: Host, visible: boolean) {
             if (row) row.hidden = !visible;
         }
 
-function setResultLegendVisible(_S: Host, visible: boolean) {
+function setResultLegendVisible(S: Host, visible: boolean) {
             const legend = document.getElementById('armor-result-legend');
-            if (legend) legend.hidden = !visible;
+            if (legend) legend.hidden = !visible || !S.penetrationMode;
         }
 
-export function bindTankArmor(S: Host) {
-  Object.assign(S, {
-    getPlateThickness: bind(S, getPlateThickness),
-    thicknessToColor: bind(S, thicknessToColor),
-    hookRcClickRecorder: bind(S, hookRcClickRecorder),
-    setArmorFilterRowVisible: bind(S, setArmorFilterRowVisible),
-    setResultLegendVisible: bind(S, setResultLegendVisible),
-  })
+export function syncModelButton(S: Host) {
+            const button = document.getElementById('armor-model-btn');
+            if (!button) return;
+            const active = !S.penetrationMode && !S.collisionMode;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+            S.setResultLegendVisible(S.penetrationMode);
+        }
+
+function setPenetrationMode(S: Host, on: boolean) {
+            S.penetrationMode = on;
+            if (on && S.collisionMode) {
+                S.collisionMode = false;
+                const cb = byId('collision-btn');
+                cb.classList.remove('active');
+                cb.setAttribute('aria-pressed', 'false');
+                S.cvs.resetArmorFilters();
+                S.setArmorFilterRowVisible(false);
+                S.setResultLegendVisible(true);
+                S.cvs.setHighlightedArmorNode(null);
+                S.cvs.applyArmorViewStyle(false);
+            }
+            const button = byId('penetration-btn');
+            button.classList.toggle('active', on);
+            button.setAttribute('aria-pressed', String(on));
+            syncModelButton(S);
+            byId('click-info').style.display = 'none';
+            S.hm.applyPenetrationMode(on);
+            S.hm.refreshPenetrationResolution();
+        }
+
+export function bindTankArmor(host: () => Host) {
+  return {
+    getPlateThickness: bindHost(host, getPlateThickness),
+    thicknessToColor: bindHost(host, thicknessToColor),
+    hookRcClickRecorder: bindHost(host, hookRcClickRecorder),
+    setArmorFilterRowVisible: bindHost(host, setArmorFilterRowVisible),
+    setResultLegendVisible: bindHost(host, setResultLegendVisible),
+    setPenetrationMode: bindHost(host, setPenetrationMode),
+  }
 }
 
 export function initTankArmor(S: Host) {
@@ -53,23 +86,7 @@ export function initTankArmor(S: Host) {
                 
                 
         byId('penetration-btn').addEventListener('click', function() {
-            S.penetrationMode = !S.penetrationMode;
-            if (S.penetrationMode && S.collisionMode) {
-                S.collisionMode = false;
-                const cb = byId('collision-btn');
-                cb.classList.remove('active');
-                cb.setAttribute('aria-pressed', 'false');
-                S.cvs.resetArmorFilters();
-                S.setArmorFilterRowVisible(false);
-                S.setResultLegendVisible(true);
-                S.cvs.setHighlightedArmorNode(null);
-                S.cvs.applyArmorViewStyle(false);
-            }
-            this.classList.toggle('active', S.penetrationMode);
-            this.setAttribute('aria-pressed', String(S.penetrationMode));
-            byId('click-info').style.display = 'none';
-            S.hm.applyPenetrationMode(S.penetrationMode);
-            S.hm.refreshPenetrationResolution();
+            if (!S.penetrationMode) S.setPenetrationMode(true);
         });
 
 

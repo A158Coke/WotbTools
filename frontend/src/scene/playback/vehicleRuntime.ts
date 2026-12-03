@@ -8,7 +8,7 @@ import type { TankJsonLike } from '../reloadBar.js'
 import {
   applyTankDestroyedVisual, destroyedVisualAmount, disposeTankDestroyedVisual, prepareTankDestroyedVisual,
 } from '../tankDestroyedVisual.js'
-import { sampleDetachedPose } from '../trackInterp.js'
+import { sampleDetachedPose, spanStartAt } from '../trackInterp.js'
 import { sampleVehiclePoseGame } from '../../replay-local/pose/vehiclePose.js'
 import { lastKnownPoseAt, replacedBySuccessorAt } from './lastKnown.js'
 import type { VehiclePoseGame } from '../../replay-local/pose/vehiclePose.js'
@@ -17,6 +17,11 @@ import { ASSET_CONCURRENCY, mapLimit } from './util.js'
 import { createTrailState } from '../treadMarks.js'
 import { createVehicleModelAssets } from './vehicleModelAssets.js'
 import { createVehicleModelPose } from './vehicleModelPose.js'
+import { attachTrackDamage } from './trackDamageModel.js'
+import { componentStateTimeline } from './componentStateTimeline.js'
+import { moduleCrewStatesAt, moduleCrewTransitionOf } from '../../utils/battlePlaybackLoadoutV2.js'
+import { trackSide } from '../../utils/shotComponentDamage.js'
+import type { ModuleCrewTransition } from '../../types/playback-v2.js'
 import type {
   DetachedTurret, RuntimeVehicle,
   VehicleRuntimeDeps, VehicleRuntimeHandle,
@@ -62,6 +67,19 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
   function gunPitchAt(v: RuntimeVehicle, t: number) { return poseStash(v, t).gunPitch; }
   const rollAt = (v: RuntimeVehicle, t: number) => poseStash(v, t).roll;
 
+  function moduleStatesAt(v: RuntimeVehicle, t: number) {
+    if (!v.moduleTimeline?.length
+      || !deps.visibleAt(v, t) || deps.sceneLifeAt(v, t)?.lifeState === 'DESTROYED') return []
+    const coverage = deps.visByEid().get(v.def.eid) ?? v.def.coverage
+    const span = coverage ? spanStartAt(coverage, t) : -Infinity
+    if (span === null) return []
+    let start = span
+    for (const time of v.def.resurrection_times ?? []) {
+      if (Number.isFinite(time) && time <= t && time > start) start = time
+    }
+    return moduleCrewStatesAt(v.moduleTimeline, t, start)
+  }
+
   function buildVehicles() {
     const data = deps.getData();
     if (!data) return;
@@ -81,7 +99,16 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     const turretGeo = new THREE.BoxGeometry(2.35, 0.85, 3.3);
     const gunGeo = new THREE.CylinderGeometry(0.14, 0.18, 5.4, 8);
     const grilleGeo = new THREE.BoxGeometry(2.0, 0.4, 0.5);
+    const moduleTimelines = new Map<number, ModuleCrewTransition[]>()
+    for (const event of data.module_crew_states ?? []) {
+      const transition = moduleCrewTransitionOf(event, event.clock)
+      if (!transition) continue
+      const timeline = moduleTimelines.get(event.vehicle_eid) ?? []
+      timeline.push(transition)
+      moduleTimelines.set(event.vehicle_eid, timeline)
+    }
     for (const def of data.vehicles) {
+      const moduleTimeline = componentStateTimeline(def.eid, moduleTimelines.get(def.eid) ?? [], data)
       const color = deps.teamColor({ def });
       const g = new THREE.Group(); g.userData.eid = def.eid;
       const hull = new THREE.Mesh(hullGeo, new THREE.MeshLambertMaterial({ color }));
@@ -111,6 +138,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       lastKnownProxy.visible = false;
       scene.add(lastKnownProxy);
       const v: RuntimeVehicle = { def, group: g, turretG, gunPivot, meshHull: hull, hullGroup: hullG,
+        moduleTimeline,
         detachedTurrets: [], proxyVisual: null, glbVisual: null,
         labelAnchor: new THREE.Vector3(), lastKnownPose: null, lastKnownAt: NaN, lastReplaced: false, lastKnownProxy,
         trail: null, tread: null, treadMesh: null };
@@ -133,7 +161,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     }
   }
 
-  const { loadGlb, capture, disposeCache, reportIssue, counts } = createVehicleModelAssets(deps)
+  const { loadGlb, loadTrackDamage, capture, disposeCache, reportIssue, counts } = createVehicleModelAssets(deps)
   const { collectSuspensionParts, poseGlb, poseGlbRig, glbGunWorld, frameTiming, markSeekSnap, clearSnap } = createVehicleModelPose(deps, { yawAt, hullPitchAt, turretAbsAt, gunPitchAt, rollAt, wrapPi })
 
   async function applyGlbToggle(on: boolean, parentSignal?: AbortSignal, onProgress?: () => void) {
@@ -149,7 +177,9 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       const signals = [cache.controller.signal, deadline.signal]
       if (sessionSignal) signals.push(sessionSignal)
       const signal = AbortSignal.any(signals)
-      const stopped = () => signal.aborted || gen !== deps.sessionGen() || deps.destroyed() || !glbOn
+      const stale = () => cache.controller.signal.aborted || sessionSignal?.aborted
+        || gen !== deps.sessionGen() || deps.destroyed() || !glbOn
+      const stopped = () => signal.aborted || stale()
       const budget = 120_000
       let lastProgress = performance.now()
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -179,6 +209,8 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
                 reportIssue(v.def.tank_id, 'incomplete', 'Incomplete GLB rig')
                 return
               }
+              const hasTrackFailure = v.moduleTimeline?.some(item =>
+                item.state === 'CRITICAL_DISABLED' && trackSide(item.component) !== null)
               v.glb = inst;
               v.glbParts = parts;
               deps.contactShadows()?.setFootprint(v, measureShadowFootprint(inst));
@@ -197,6 +229,22 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
               applyPose(v);
               deps.onModelChanged?.(v.def.eid)
               deps.invalidate();
+              if (hasTrackFailure) {
+                // Optional sidecar: the intact GLB must be visible immediately. Attach only when
+                // the model arrives and this exact instance is still the mounted one.
+                void loadTrackDamage(v.def.tank_id, cache, signal).then(trackDamage => {
+                  if (!trackDamage || stopped() || v.glb !== inst || v.applyTrackDamage) return
+                  const alternate = trackDamage.clone()
+                  const applyTrackDamage = attachTrackDamage(inst, alternate)
+                  if (!applyTrackDamage) return
+                  v.applyTrackDamage = applyTrackDamage
+                  v.trackDamageVisual = prepareTankDestroyedVisual(alternate)
+                  applyTrackDamage(moduleStatesAt(v, deps.getT()))
+                  applyTankDestroyedVisual(v.trackDamageVisual,
+                    destroyedVisualAmount(deps.sceneLifeAt(v, deps.getT()), deps.getT()))
+                  deps.invalidate()
+                })
+              }
             }
           }
           if (v.glb) setLowPoly(v, false);
@@ -219,10 +267,13 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
           scene?.remove(v.glb);
           disposeTankDestroyedVisual(v.glbVisual);
           v.glbVisual = null;
+          disposeTankDestroyedVisual(v.trackDamageVisual);
+          v.trackDamageVisual = null;
           if (v.suspParts && v.suspParts.disposables) {
             for (const g of v.suspParts.disposables) g.dispose();
           }
           v.glb = null; v.glbParts = null; v.suspParts = null;
+          v.applyTrackDamage = null;
         }
         setLowPoly(v, true);
         applyDetachedTurrets(v);
@@ -283,6 +334,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     const amount = destroyedVisualAmount(life, T);
     applyTankDestroyedVisual(v.proxyVisual, amount);
     applyTankDestroyedVisual(v.glbVisual, amount);
+    applyTankDestroyedVisual(v.trackDamageVisual, amount);
     const vis = deps.visibleAt(v, T) || dead;
     v.group.visible = vis;
     if (v.glb) v.glb.visible = vis && !deps.classIconsVisible();
@@ -330,7 +382,10 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     if (v.lastKnownProxy) v.lastKnownProxy.visible = false;
     posAt(v, T, tmpV);
     v.group.position.copy(tmpV);
-    if (v.glb) poseGlb(v);
+    if (v.glb) {
+      v.applyTrackDamage?.(moduleStatesAt(v, T));
+      poseGlb(v);
+    }
     v.group.rotation.order = 'YXZ';
     v.group.rotation.y = -yawAt(v, T);
     v.group.rotation.x = hullPitchAt(v, T);
@@ -367,6 +422,8 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       if (v.glb) scene?.remove(v.glb);
       disposeTankDestroyedVisual(v.glbVisual);
       v.glbVisual = null;
+      disposeTankDestroyedVisual(v.trackDamageVisual);
+      v.trackDamageVisual = null;
       if (v.lastKnownProxy) {
         scene?.remove(v.lastKnownProxy);
         deps.disposeObject3D(v.lastKnownProxy);
@@ -384,6 +441,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
 
   return {
     getVehicles: () => V,
+    moduleStatesAt,
     buildVehicles,
     syncContactShadow,
     loadGlb,

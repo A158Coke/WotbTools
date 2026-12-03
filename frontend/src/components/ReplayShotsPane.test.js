@@ -13,7 +13,7 @@ vi.mock('../composables/useConnectivity.js', async () => {
   return { useConnectivity: () => ({ connectivity: connectivityState.state, settled: connectivityState.settled, isSettled: () => connectivityState.settled.value, whenSettled: () => Promise.resolve() }) }
 })
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: i18n.t }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: i18n.t, te: () => true }) }))
 
 const parseAgentShotsFromBytes = vi.hoisted(() => vi.fn())
 const parseAgentPlaybackFromBytes = vi.hoisted(() => vi.fn())
@@ -29,6 +29,7 @@ vi.mock('../api/agent-replay-facets.js', async (importOriginal) => {
 vi.mock('../scene/assetProvider.js', () => ({
   assetProvider: {
     configured: () => false,
+    imageUrl: () => null,
     json: vi.fn(async () => { throw new Error('asset source unconfigured') }),
     bytes: async () => { throw new Error('asset source unconfigured') },
   },
@@ -373,6 +374,23 @@ describe('ReplayShotsPane Master–Detail 与可访问性', () => {
     await wrapper.get('[data-testid="shot-row-7"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('.shots-split').classes()).toContain('has-detail')
+    wrapper.unmount()
+  })
+
+  it('显示选中一发的模块和乘员损伤，切换后不沿用上一发', async () => {
+    const [shot] = oneShot.shots
+    parseAgentShotsFromBytes.mockResolvedValue({ ...oneShot, shots: [
+      { ...shot, damage: 0, crit_modules: 0x100, destroyed_modules: 0x10 },
+      { ...shot, index: 8, time_s: 38, crit_modules: 0, destroyed_modules: 0 },
+    ] })
+    const wrapper = await mountPane()
+    observers.at(-1).emit(1000)
+    await nextTick()
+    await wrapper.get('[data-testid="shot-row-7"]').trigger('click')
+    expect(wrapper.get('[data-component="LEFT_TRACK"]').attributes('data-state')).toBe('MODULE_CRITICAL')
+    expect(wrapper.get('[data-component="COMMANDER"]').attributes('data-state')).toBe('CREW_INJURED')
+    await wrapper.get('[data-testid="shot-row-8"]').trigger('click')
+    expect(wrapper.find('[data-test="vehicle-damage-badges"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

@@ -1,0 +1,6 @@
+---
+worker_agents_root: /opt/wotb-worker
+worker_agents_runtime: "{{ worker_agents_root }}/periphery/incoming/{{ worker_sha }}"
+worker_agents_source: "{{ playbook_dir }}/../../deploy/periphery"
+# Same release as deploy/tx/alloy-tx.compose.yml, with Docker Hub's immutable manifest.
+worker_agents_alloy_image: grafana/alloy:v1.4.2@sha256:625174f60ee3287a4ec9de7e818805f117376f1375169bc73482b41540697376

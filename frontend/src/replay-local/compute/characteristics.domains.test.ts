@@ -5,12 +5,12 @@ import { IS4, MINOTAURO, NET_SCRIPT, PAINT, S54, T34, setup } from '../../test/c
 
 import SKILLS from './__fixtures__/research/skills.json'
 
-describe('乘员曲线（BK degressiveStat/progressiveStat）', () => {
-  it('100% 熟练度 = 0，+8% 与 WoT PC 曲线不同', () => {
+describe('客户端乘员熟练度曲线', () => {
+  it('100% 无修正，108% 对应性能系数 1.0344', () => {
     expect(degressiveStat(1.0)).toBe(0)
     expect(progressiveStat(1.0)).toBe(0)
-    expect(degressiveStat(1.08)).toBeCloseTo(-0.033149, 5)
-    expect(progressiveStat(1.08)).toBeCloseTo(0.0342857, 5)
+    expect(degressiveStat(1.08)).toBeCloseTo(-0.033255994, 8)
+    expect(progressiveStat(1.08)).toBeCloseTo(0.0344, 8)
   })
 })
 
@@ -101,7 +101,7 @@ describe('弹夹 / 自动装填（客户端 config 字段 → BK resolveDpm）',
     expect(out.gunBurstShellCount).toBe(3)
     expect(out.gunClipBurstReloadTime).toBeCloseTo(0.3333333, 6)
     expect(out.gunClipShellReloadTime).toBeNull()
-    expect(out.gunClipReloadTime).toBeCloseTo(10 * 0.958904, 4)
+    expect(out.gunClipReloadTime).toBeCloseTo(9.587728, 6)
     expect(out.gunCommonDamagePerMin).toBeGreaterThan(2800)
     expect(out.gunCommonDamagePerMin).toBeLessThan(2820)
   })
@@ -129,7 +129,7 @@ describe('弹夹 / 自动装填（客户端 config 字段 → BK resolveDpm）',
         shellReloads: [19.51, 7.24, 6.4, 4.18],
       },
     }))
-    expect(out.gunEffectiveDamagePerMin).toBeCloseTo(1642.33, 1)
+    expect(out.gunEffectiveDamagePerMin).toBe(1642.42)
   })
 
   it('炮塔射界来自模块 yawLimits（T-34 全向 ±180）', () => {
@@ -141,11 +141,10 @@ describe('弹夹 / 自动装填（客户端 config 字段 → BK resolveDpm）',
 
 describe('消耗品对 DPM / 伤害的影响（与 BlitzInfo 对照）', () => {
   it('钨芯穿甲弹：min/max 因子均值 1.15 → 伤害、DPM、模块系数同乘', () => {
-    const base = computeCharacteristics(setup({}))
     const tungsten = computeCharacteristics(setup({ consumableStems: ['tungstenTip'] }))
     expect(tungsten._damageCoeff).toBeCloseTo(1.15, 6)
     expect(tungsten.baseShellAvgDamage).toBeCloseTo(160 * 1.15, 6)
-    expect(tungsten.gunCommonDamagePerMin).toBeCloseTo(base.gunCommonDamagePerMin! * 1.15, 0)
+    expect(tungsten.gunCommonDamagePerMin).toBe(1458)
   })
 
   it('炮弹装填加速：弹间装填 ×0.7（整匣不变），DPM 提升', () => {
@@ -241,9 +240,9 @@ describe('弹种分类 / 装甲系数 / 弹速（客户端词表）', () => {
     const surround = computeCharacteristics(setup({ conditionalSkills: true, skillLevels: { surrounded_by_enemy: 7 } }))
     expect(surround.enginePower).toBeCloseTo(base.enginePower! * 1.07, 2)
     const rage = computeCharacteristics(setup({ conditionalSkills: true, skillLevels: { battle_rage: 7 } }))
-    expect(rage.gunShellReloadTime).toBeCloseTo(base.gunShellReloadTime! / 1.07, 2)
+    expect(rage.gunShellReloadTime).toBeCloseTo(base.gunShellReloadTime! * 0.93, 2)
     const desperado = computeCharacteristics(setup({ conditionalSkills: true, skillLevels: { desperado: 7 } }))
-    expect(desperado.gunShellReloadTime).toBeCloseTo(base.gunShellReloadTime! / 1.07, 2)
+    expect(desperado.gunShellReloadTime).toBeCloseTo(base.gunShellReloadTime! * 0.93, 2)
     const deadly = computeCharacteristics(setup({ conditionalSkills: true, skillLevels: { deadly_accuracy: 7 } }))
     expect(deadly.circularVisionRadius).toBeCloseTo(base.circularVisionRadius! * 1.07, 2)
     expect(deadly.gunAimingTime).toBeCloseTo(base.gunAimingTime! / 1.07, 2)

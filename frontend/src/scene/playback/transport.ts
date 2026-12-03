@@ -1,33 +1,32 @@
+import type { installRenderLoop } from './renderLoop.js'
 import { battleEndTime } from '../battleEnd.js'
 import { firstIndexAfter } from '../seekPointer.js'
 import { teamHpTotals } from '../teamHpTotals.js'
 import { isPlaybackSpeed } from '../../composables/usePlaybackTransport.js'
-import type { Host } from '../playbackScene.js'
-import { bind } from '../hostBind.ts'
+import type { PlaybackHost as Host } from './sceneHost.js'
 
-export function installTransport(S: Host) {
-  Object.assign(S, {
-    writeHud: bind(S, writeHud),
-    setPlaying: bind(S, setPlaying),
-    setPaused: bind(S, setPaused),
-    battleRange: bind(S, battleRange),
-    setBattleClock: bind(S, setBattleClock),
-    rebuildMarkersWithIdentitySnapshot: bind(S, rebuildMarkersWithIdentitySnapshot),
-    seekTo: bind(S, seekTo),
-    setSpeed: bind(S, setSpeed),
-  })
+export function installTransport(S: ReturnType<typeof installRenderLoop>, ready: () => Host) {
+  const bindings = {
+    writeHud,
+    setPlaying,
+    setPaused,
+    battleRange,
+    setBattleClock,
+    rebuildMarkersWithIdentitySnapshot,
+    seekTo,
+    setSpeed,
+  }
 
-  S.HUD_INTERVAL_MS = 100;
-  S.hudWrittenMs = -Infinity;
-  S.markersIdentitySnapshot = null;
-  function writeHud(S: Host, force = false) {
+  const HUD_INTERVAL_MS = 100;
+  function writeHud(force = false) {
+    const S = ready();
     if (!S.DATA) return;
     const now = performance.now();
     if (!force && now - S.hudWrittenMs < S.HUD_INTERVAL_MS) return;
     S.hudWrittenMs = now;
     if (force) S.labels.publishLabels(true);
     Object.assign(S.store, teamHpTotals(
-      S.vehicles.getVehicles().map((v: { def: { team: unknown; max_hp: number } }) => ({ team: v.def.team, hp: S.hpAt(v, S.T), maxHp: v.def.max_hp })),
+      S.vehicles.getVehicles().map(v => ({ team: v.def.team ?? 0, hp: S.hpAt(v, S.T), maxHp: v.def.max_hp ?? 0 })),
       S.DATA.meta.friendly_team,
     ));
     S.labels.updateRoster();
@@ -37,13 +36,15 @@ export function installTransport(S: Host) {
     const f = (S.T - S.START) / Math.max(0.001, S.END - S.START);
     if (!S.store.seeking) S.store.seekFrac = Math.round(f * 1000);
   }
-  function setPlaying(S: Host, p: boolean) {
+  function setPlaying(p: boolean) {
+    const S = ready();
     S.PLAYING = p;
     S.store.playing = p;
     if (!p) { S.writeHud(true); S.requestWaterReflectionRefresh(); }
     S.invalidate();
   }
-  function setPaused(S: Host, next: boolean) {
+  function setPaused(next: boolean) {
+    const S = ready();
     const value = !!next;
     if (value === S.paused) return;
     S.paused = value;
@@ -59,14 +60,16 @@ export function installTransport(S: Host) {
       if (!S.rafId) S.animate();
     }
   }
-  function battleRange(S: Host) {
+  function battleRange(): [number, number] {
+    const S = ready();
+    if (!S.DATA) return [S.START, S.END];
     const dataStart = S.DATA.meta.t_start;
     const dataEnd = Math.max(dataStart, battleEndTime(S.DATA));
     const clock = S.canonicalClock || S.sceneClock;
     if (!clock) return [dataStart, dataEnd];
     const streamEnd = Number(S.DATA.meta.duration) > dataStart ? Number(S.DATA.meta.duration) : dataEnd;
     const start = Math.min(Math.max(dataStart, clock.startRaw), streamEnd);
-    const end = Number.isFinite(clock.durationSec) && clock.durationSec > 0
+    const end = typeof clock.durationSec === 'number' && Number.isFinite(clock.durationSec) && clock.durationSec > 0
       ? Math.min(streamEnd, clock.startRaw + clock.durationSec) : dataEnd;
     return [start, Math.max(start, end)];
   }
@@ -79,11 +82,13 @@ export function installTransport(S: Host) {
           .sort(([a], [b]) => (a as number) - (b as number))])
       : null
   }
-  function rebuildMarkersWithIdentitySnapshot(S: Host) {
+  function rebuildMarkersWithIdentitySnapshot() {
+    const S = ready();
     S.markersIdentitySnapshot = canonicalIdentityFingerprint(S)
     S.battleMarkers?.buildMarkers()
   }
-  function setBattleClock(S: Host, clock: { startRaw: number; durationSec?: number | null } | null) {
+  function setBattleClock(clock: { startRaw: number; durationSec?: number | null } | null) {
+    const S = ready();
     S.canonicalClock = clock && Number.isFinite(clock.startRaw) ? { startRaw: clock.startRaw, durationSec: clock.durationSec } : null;
     if (!S.DATA) return;
     [S.START, S.END] = S.battleRange();
@@ -91,7 +96,7 @@ export function installTransport(S: Host) {
     S.store.startTime = S.START;
     S.store.duration = S.END;
     const identityChanged = canonicalIdentityFingerprint(S) !== S.markersIdentitySnapshot;
-    if (identityChanged) rebuildMarkersWithIdentitySnapshot(S);
+    if (identityChanged) rebuildMarkersWithIdentitySnapshot();
     const t = Math.max(S.START, Math.min(S.END, S.T));
     if (t !== S.T) S.seekTo(t);
     else {
@@ -103,7 +108,9 @@ export function installTransport(S: Host) {
     S.requestWaterReflectionRefresh();
     S.invalidate();
   }
-  function seekTo(S: Host, t: number) {
+  function seekTo(t: number) {
+    const S = ready();
+    if (!S.DATA) return;
     S.T = Math.max(S.START, Math.min(S.END, t));
     S.battle.clearEffects();
     S.battle.resetShotsTo(firstIndexAfter(S.DATA.shots, S.T, (x: { t_fire: number }) => x.t_fire));
@@ -118,9 +125,14 @@ export function installTransport(S: Host) {
     S.requestWaterReflectionRefresh();
     S.invalidate();
   }
-  function setSpeed(S: Host, s: number) {
+  function setSpeed(s: number) {
     if (!isPlaybackSpeed(s)) return;
+    const S = ready();
     if (S.SPEED !== s && S.perf) S.perf.interrupt('speed-change');
     S.SPEED = s; S.store.speed = s;
   }
+
+  return Object.assign(S, bindings, {
+    HUD_INTERVAL_MS,
+  })
 }

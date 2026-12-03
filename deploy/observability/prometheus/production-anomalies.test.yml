@@ -1,0 +1,328 @@
+rule_files:
+  - production-anomalies.yml
+evaluation_interval: 15s
+
+tests:
+  - name: Scrape failures need repeated samples and recover on success; disappearance has a separate alert
+    interval: 15s
+    input_series:
+      - series: 'up{job="wotb-backend",instance="a"}'
+        values: '1 0+0x8 1+0x35'
+      - series: 'up{job="ai-service",instance="b"}'
+        values: '1+0x3 stale _x18 1+0x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: WotbTargetDown
+        exp_alerts: []
+      - eval_time: 2m15s
+        alertname: WotbTargetDown
+        exp_alerts:
+            - exp_labels:
+                owner: production-anomaly
+                severity: critical
+                job: wotb-backend
+                service: wotb-backend
+                operation: scrape
+                signal: availability
+      - eval_time: 2m30s
+        alertname: WotbTargetDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: WotbTargetMissing
+        exp_alerts:
+            - exp_labels:
+                owner: production-anomaly
+                severity: warning
+                job: ai-service
+                service: ai-service
+                operation: scrape
+                signal: telemetry_missing
+      - eval_time: 6m
+        alertname: WotbTargetMissing
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertname="WotbTargetDown",alertstate="pending"})'
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+
+  - name: A lone failed scrape cannot stand in for two minutes of observations
+    interval: 15s
+    input_series:
+      - series: 'up{job="wotb-backend",instance="a"}'
+        values: '0 _x12'
+      - series: 'up{job="ai-service",instance="b"}'
+        values: '1+0x12'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: WotbTargetDown
+        exp_alerts: []
+
+  - name: Error ratio fires at exactly 20 requests then clears after traffic stops
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="a",uri="/api/demo",status="500"}'
+        values: '0+1x42 42+0x30'
+    alert_rule_test:
+      - eval_time: 9m45s
+        alertname: WotbBackendHighErrorRate
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: WotbBackendHighErrorRate
+        exp_alerts:
+            - exp_labels:
+                owner: production-anomaly
+                severity: warning
+                job: wotb-backend
+                service: wotb-backend
+                operation: http
+                signal: error_rate
+      - eval_time: 16m
+        alertname: WotbBackendHighErrorRate
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertname="WotbBackendHighErrorRate",alertstate="pending"})'
+        eval_time: 9m45s
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: 'wotb:backend_http_requests:increase5m'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'wotb:backend_http_requests:increase5m{}'
+            value: 20
+      - expr: 'wotb:backend_http_5xx_requests:increase5m'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'wotb:backend_http_5xx_requests:increase5m{}'
+            value: 20
+
+  - name: Five percent and p95 of two seconds are both below their strict alert thresholds
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="a",uri="/api/demo",status="200"}'
+        values: '0+19x48'
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="a",uri="/api/demo",status="500"}'
+        values: '0+1x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="2"}'
+        values: '0+19x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="4"}'
+        values: '0+20x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="+Inf"}'
+        values: '0+20x48'
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="a",uri="/api/health",status="503"}'
+        values: '0+100x48'
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="a",uri="/actuator/health/{*path}",status="503"}'
+        values: '0+100x48'
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="a",uri="/actuator/prometheus",status="503"}'
+        values: '0+100x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/health",status="200",le="4"}'
+        values: '0+100x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/health",status="200",le="+Inf"}'
+        values: '0+100x48'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: WotbBackendHighErrorRate
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: WotbBackendHighLatency
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'wotb:backend_http_p95_seconds:5m'
+        eval_time: 12m
+        exp_samples:
+          - labels: 'wotb:backend_http_p95_seconds:5m{}'
+            value: 2
+
+  - name: Insufficient volume and zero denominator produce no error or latency alert
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="a",uri="/api/demo",status="500"}'
+        values: '0+0x12 1+0x12 2+0x12 3+0x12 3+0x24'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="4"}'
+        values: '0+0x12 1+0x12 2+0x12 3+0x12 3+0x24'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="+Inf"}'
+        values: '0+0x12 1+0x12 2+0x12 3+0x12 3+0x24'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: WotbBackendHighErrorRate
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: WotbBackendHighLatency
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: WotbBackendHighErrorRate
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: WotbBackendHighLatency
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'wotb:backend_http_requests:increase5m'
+        eval_time: 18m
+        exp_samples:
+          - labels: 'wotb:backend_http_requests:increase5m{}'
+            value: 0
+
+  - name: 5xx series may be absent; slow requests fire with complete histogram coverage
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="a",uri="/api/demo",status="200"}'
+        values: '0+8x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="2"}'
+        values: '0+0x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="4"}'
+        values: '0+8x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="+Inf"}'
+        values: '0+8x48'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: WotbBackendHighErrorRate
+        exp_alerts: []
+      - eval_time: 4m45s
+        alertname: WotbBackendHighLatency
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: WotbBackendHighLatency
+        exp_alerts:
+            - exp_labels:
+                owner: production-anomaly
+                severity: warning
+                job: wotb-backend
+                service: wotb-backend
+                operation: http
+                signal: latency
+    promql_expr_test:
+      - expr: 'wotb:backend_http_5xx_requests:increase5m'
+        eval_time: 12m
+        exp_samples:
+          - labels: 'wotb:backend_http_5xx_requests:increase5m{}'
+            value: 0
+      - expr: 'round(wotb:backend_http_p95_seconds:5m * 1000)'
+        eval_time: 12m
+        exp_samples:
+          - labels: '{}'
+            value: 3900
+
+  - name: A histogram observed for only part of the eligible traffic cannot supply service p95
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="a",uri="/api/demo",status="200"}'
+        values: '0+8x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="2"}'
+        values: '0+0x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="4"}'
+        values: '0+4x48'
+      - series: 'http_server_requests_seconds_bucket{job="wotb-backend",instance="a",uri="/api/demo",status="200",le="+Inf"}'
+        values: '0+4x48'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: WotbBackendHighLatency
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'wotb:backend_http_p95_seconds:5m'
+        eval_time: 12m
+        exp_samples: []
+
+  - name: A reset on one instance is handled before aggregation; missing buckets remain insufficient
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="a",uri="/api/demo",status="500"}'
+        values: '100+2x22 2+2x25'
+      - series: 'http_server_requests_seconds_count{job="wotb-backend",instance="b",uri="/api/demo",status="200"}'
+        values: '500+18x48'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WotbBackendHighErrorRate
+        exp_alerts:
+            - exp_labels:
+                owner: production-anomaly
+                severity: warning
+                job: wotb-backend
+                service: wotb-backend
+                operation: http
+                signal: error_rate
+      - eval_time: 12m
+        alertname: WotbBackendHighLatency
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'wotb:backend_http_5xx_requests:increase5m'
+        eval_time: 7m
+        exp_samples:
+          - labels: 'wotb:backend_http_5xx_requests:increase5m{}'
+            value: 40
+      - expr: 'wotb:backend_http_requests:increase5m'
+        eval_time: 7m
+        exp_samples:
+          - labels: 'wotb:backend_http_requests:increase5m{}'
+            value: 400
+      - expr: 'wotb:backend_http_p95_seconds:5m'
+        eval_time: 12m
+        exp_samples: []
+
+  - name: Queue and in-flight must overlap on the same worker for five minutes, clear and refire
+    interval: 15s
+    input_series:
+      - series: 'wotb_ai_review_queue_depth{job="ai-service",instance="a"}'
+        values: '2+0x22 0+0x4 1+0x23'
+      - series: 'wotb_ai_review_in_flight{job="ai-service",instance="a"}'
+        values: '1+0x55'
+      - series: 'wotb_ai_review_queue_depth{job="ai-service",instance="b"}'
+        values: '3+0x55'
+      - series: 'wotb_ai_review_in_flight{job="ai-service",instance="b"}'
+        values: '0+0x55'
+    alert_rule_test:
+      - eval_time: 4m45s
+        alertname: WotbAiQueuePressure
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: WotbAiQueuePressure
+        exp_alerts:
+            - exp_labels:
+                owner: production-anomaly
+                severity: warning
+                job: ai-service
+                service: ai-service
+                operation: ai_review
+                signal: queue_pressure
+      - eval_time: 6m
+        alertname: WotbAiQueuePressure
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: WotbAiQueuePressure
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: WotbAiQueuePressure
+        exp_alerts:
+            - exp_labels:
+                owner: production-anomaly
+                severity: warning
+                job: ai-service
+                service: ai-service
+                operation: ai_review
+                signal: queue_pressure
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertname="WotbAiQueuePressure",alertstate="pending"})'
+        eval_time: 4m45s
+        exp_samples:
+          - labels: '{}'
+            value: 1
+
+  - name: Short pressure or a frozen worker sample cannot fire
+    interval: 15s
+    input_series:
+      - series: 'wotb_ai_review_queue_depth{job="ai-service",instance="a"}'
+        values: '0 2 0+0x23'
+      - series: 'wotb_ai_review_in_flight{job="ai-service",instance="a"}'
+        values: '1+0x27'
+      - series: 'wotb_ai_review_queue_depth{job="ai-service",instance="b"}'
+        values: '3 _x28'
+      - series: 'wotb_ai_review_in_flight{job="ai-service",instance="b"}'
+        values: '1 _x28'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WotbAiQueuePressure
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: WotbAiQueuePressure
+        exp_alerts: []

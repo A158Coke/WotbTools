@@ -1,9 +1,11 @@
+import type { AgentPlaybackFacet } from '../../api/agent-replay-facets.js'
+import type { WorkspacePlayback } from '../../composables/useReplayWorkspace.js'
 import { watch } from 'vue'
 import { createRenderBuildRunner, changedRenderSettings, requiresRenderBuild, type SettingsPhase, type SessionRenderSettings, type RenderTarget, type RenderSettingsPatch, type ApplyResult } from './renderSettings'
 import type { useReplayWorkspace } from '../../composables/useReplayWorkspace'
 import { loadPlaybackData } from '../replaySource.js'
 import type { SceneLoadStage, SceneLoadError } from '../playbackStore'
-import { buildSessionWorld, type SessionWorldDeps, type SessionWorldStore, type SessionPlaybackData } from './sessionWorld'
+import { buildSessionWorld, type SessionWorldDeps, type SessionWorldStore } from './sessionWorld'
 
 export type { SessionPlaybackData } from './sessionWorld'
 
@@ -26,7 +28,8 @@ export interface LoadSource {
   kind?: 'local'
   signal?: AbortSignal
   file?: Blob & { name?: string; lastModified?: number }
-  session?: ReturnType<typeof useReplayWorkspace>['playbackSession'] | null
+  session?: (Pick<ReturnType<typeof useReplayWorkspace>['playbackSession'], 'loadScene' | 'getState'>
+    & Partial<Pick<ReturnType<typeof useReplayWorkspace>['playbackSession'], 'diagnostics'>>) | null
 }
 
 export interface SessionPerfObserver {
@@ -43,7 +46,7 @@ export interface SessionLifecycleDeps extends SessionWorldDeps {
   destroyed(): boolean
   teardownSession(keepPresentation?: boolean): void
   settings: SessionRenderSettings
-  publishSessionData(data: SessionPlaybackData, playbackSession: unknown): void
+  publishSessionData(data: AgentPlaybackFacet, playbackSession: WorkspacePlayback | null): void
   publishMapOnlyData(mapId: number, mapName: string): void
   clearCanonicalClock(): void
   loadRecorderCamera(source: LoadSource, epoch: number): void

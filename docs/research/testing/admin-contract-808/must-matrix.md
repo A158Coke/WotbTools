@@ -1,6 +1,6 @@
 # 管理页 MUST 逐条验收
 
-合流后的实现候选为 `4fd3b55db3ffacc17e6ff64bbcefd5742d58f3e6`。本轮复验及截图见[最终组合](README.md#1115-合并后的最终组合)。原有专项回执分别绑定 `0eb3ba36f` 与 `b2e2cafa7`。规则 ID、强度、适用范围和正式例外以[设计契约](../../../frontend/design-language.md)为准。本表逐条登记该版本的 75 条 MUST，保留页面摘要中的成功场景，也记录证据未覆盖的部分。
+本表登记八个管理入口适用性核查的 75 条 MUST。最近一次复验基于 `d852924c8`，代码树、夹具与截图见[12 月 2 日记录][Dec]。此前的[合流验收](README.md#1115-合并后的最终组合)绑定 `4fd3b55db`，更早的专项回执绑定 `0eb3ba36f` 与 `b2e2cafa7`。规则强度、适用范围及正式例外由[设计契约](../../../frontend/design-language.md)定义。
 
 ## 样本与读法
 
@@ -30,16 +30,16 @@
 | DC-CLR-02 | 一个视图最多一个强调填充主操作 | 默认根视图已列出实际主按钮；复杂编辑态、确认弹层仍需按视图上下文检查。[M]、[页面摘要](README.md) | pending/unverified |
 | DC-CLR-03 | 战斗数据的阵营不能只用颜色区分 | 出生侧表头、胜/平/负文字和分段位置同时标识结果，条带有可访问名称。[出生侧场景][Spawn] | compliant |
 | DC-CLR-04 | 物理队伍颜色不随录像者交换 | 管理页按汇总的出生侧及队伍渲染，不含根据录像者身份切换队色的视图。[战斗数据页][Battle] | 不适用 |
-| DC-TYP-01 | 八页文本至少 12px，导航角标无小字例外 | 图标侧栏 99+ 的 11px 覆盖已移除，实测字体至少 12px 并检查命中及边界。其余页及弹层全部文本节点尚未盘点。[P] | pending/unverified |
-| DC-TYP-02 | 表格统计使用等宽数字及 locale 数字格式 | 战斗统计、用户汇总、名人堂审核已接入当前语言格式。三语用例覆盖 25,001、1,001 及百分比；其他表格及计时仍待全面核验。[战斗数据页][Battle]、[用户分页][D] | pending/unverified |
-| DC-TYP-03 | 超大展示字号限于横幅标题和关键数字 | 记录了八个 h1 实际字号。尚未逐项核对数据区所有值。[M] | pending/unverified |
+| DC-TYP-01 | 八页文本至少 12px，导航角标无小字例外 | 四季 × 390/1280 × 八个入口共测量 8,392 个有布局的正文文本节点，全部达到 12px。图标侧栏另有 99+ 样本。内部浮层、原生输入提示和图片内文字未计入这次测量。[M]、[P] | pending/unverified |
+| DC-TYP-02 | 表格统计使用等宽数字及 locale 数字格式 | 战斗统计、用户汇总和名人堂审核使用界面语言。单场记录的伤害和回放大小、删除确认及操作日志也使用所选语言。俄语回归覆盖 5,000 伤害和 12,345 字节，标识符保留原值。赛事统计与全部计时仍待复核。[B]、[D]、[名人堂测试][HUnit] | pending/unverified |
+| DC-TYP-03 | 超大展示字号限于横幅标题和关键数字 | 八个根页的四季桌面、手机组合均通过数据区字号断言。核对组件、共享浮层及全局 CSS 的 font、font-size 声明后，数据区没有引用超大展示字阶，赛事表头的容器字号上限为 32px。[M]、[来源清单][Styles] | compliant |
 | DC-TYP-04 | 页面仅用系统字体 | 正文字体和等宽字体使用系统栈。核对 src、public、入口 HTML 和前端依赖，未发现网络字体来源；64 个实际页面组合均无 Font 网络请求及已注册的下载字体。[Scale]、[M] | compliant |
-| DC-SIZ-01 | 触控目标满足契约最小尺寸 | L6 查遮挡；命中可达性不等于尺寸达标。未测全部可交互目标的 44×44 区域。[M]、[T] | pending/unverified |
-| DC-SIZ-02 | 层级经语义 token | 桌面地图筛选展开用已有层级 token；未核对各管理浮层的全部层级声明。[Filter] | pending/unverified |
+| DC-SIZ-01 | 触控目标满足契约最小尺寸 | 八个入口在六个粗指针视口共测 2,268 个目标，复选框按可点击的 label 计。名人堂单场表头、审核队列的行选择另以边缘点击切换选中，批删原因字段和战斗高级筛选已修复。未遍历全部浮层组合。[M]、[H]、[本轮取证][Dec] | pending/unverified |
+| DC-SIZ-02 | 层级经语义 token | 八入口、外壳及共享浮层的项目样式使用层级 token。77 份来源中出现的 8 条纯数字层级均属于公众榜单或回放画布选择器。AppDialog 的内联层级由对话框 token 和当前堆叠层计算。[来源清单][Styles]、[本轮取证][Dec] | compliant |
 | DC-MOT-01 | 动效参数由共享策略持有 | 已有 motionPolicy 测试；未完成全部页面和第三方浮层的参数来源追踪。[动效测试][Motion] | pending/unverified |
 | DC-MOT-02 | 减少动效时去除空间运动 | 共享降级及背景 transition 有源码证据。数字更新、抽屉、选择器与确认弹层缺少 reduced-motion 下的完整实际操作记录。[Motion]、[Shell] | pending/unverified |
 | DC-MOT-03 | 回放表现层遵循真实时间、事件及 HP | 八页不渲染回放时间轴和场景，名人堂仅提供回放证据操作。[Registry] | 不适用 |
-| DC-MOT-04 | transition 明列属性 | 已复核本次新增样式；未扫齐所有传递引入的共享样式和浮层。[Hero]、[导航][Nav] | pending/unverified |
+| DC-MOT-04 | transition 明列属性 | 对照 77 份来源检查 transition 与 transition-property。适用于管理入口的声明均列出属性。全仓搜索找到的 HoFPage 旧样式限定于公众榜单与上传弹层。[来源清单][Styles] | compliant |
 | DC-OCC-01 | 常驻 UI 不遮挡主内容 | 百场／三环已越过吸顶阈值并验证详情顶部、正文末项和决定栏。 [详情证据](README.md#2026-11-28-百场与三环审核详情)。七视口矩阵验证默认根视图。小屏规则输入另有逐格命中；其余内部状态尚无同等覆盖。[M]、[T] | pending/unverified |
 | DC-OCC-02 | 瞬态面盖过本上下文的常驻控件 | 地图和表格重叠处真实点击，手机筛选表单使用同一 Sheet。其他所有瞬态面的层叠未穷举。[B]、[H] | pending/unverified |
 | DC-OCC-03 | 可见交互项能命中 | 八个根入口均有非零主体采样；两个审核域对详情控件另做五点命中与实际操作。 [详情证据](README.md#2026-11-28-百场与三环审核详情)。用户等根视图扫描可见控件五点，赛事逐个滚入，HoF rail 角标可点击。全量菜单状态待验。[M]、[T]、[P] | pending/unverified |
@@ -49,9 +49,9 @@
 | DC-RSP-03 | 360/390 根页面无横溢，宽表在容器内滚动 | 已修复 Linux 360px 战斗数据卡片横溢，并检查每条胜率条的单元格边界。另已验证 360/390 的两个审核详情、列边界与正文末项。 [详情证据](README.md#2026-11-28-百场与三环审核详情)。8 个入口在两个宽度的根页面横溢检查通过，赛事和 HoF 另有宽表滚动断言。[M]、[T]、[H] | compliant |
 | DC-RSP-04 | 断点改布局，普通尺寸有伸缩边界 | 用户管理背景随页头尺寸等比覆盖；其他页面每个尺寸声明未逐一核对。[Hero] | pending/unverified |
 | DC-RSP-05 | 贴边元素避让四边安全区 | 五个 L6 视口断言真实 CSS env、可见控件、横屏抽屉；浮层专项未遍历全部安全区组合。[M]、[P]、[T] | pending/unverified |
-| DC-RSP-06 | hover 有媒体条件，核心操作无需悬停 | 审核、查询和导入可由触屏完成；所有 hover 样式未核完。[H]、[D]、[T] | pending/unverified |
+| DC-RSP-06 | hover 有媒体条件，核心操作无需悬停 | 八入口和共享组件的悬停样式有媒体条件。全局 CSS 的 6 个未加条件选择器只匹配公众榜单或回放。另实际使用触屏完成审核、查询、推荐保存和赛事导入。[来源清单][Styles]、[H]、[C]、[T] | compliant |
 | DC-RSP-07 | 页面允许浏览器缩放 | 八页共用入口的 viewport 未设置 user-scalable=no 或 maximum-scale 限制。[入口 HTML][Index] | compliant |
-| DC-RSP-08 | 手势操作有按钮或键盘替代 | 抽屉用菜单打开，可用 Esc 关闭；其他手势路线未完成盘点。[P]、[H] | pending/unverified |
+| DC-RSP-08 | 手势操作有按钮或键盘替代 | 管理表单的拖放上传有选文件按钮，车辆候选提供点击及方向键，抽屉有菜单、关闭按钮及 Esc。逐项检查路由组件的手势处理，并用浏览器验证选择及抽屉开关。[来源清单][Styles]、[H]、[P]、[C] | compliant |
 | DC-CMP-01 | 交互控件具有适用的普通、悬停、焦点、活动、禁用和加载态 | 已测待审加载与未知、筛选提交、失败恢复及危险操作；未对每种控件逐态截图。[P]、[D]、[B] | pending/unverified |
 | DC-CMP-02 | 业务页仅通过项目组件使用 Reka/Motion | 依赖归属测试扫描源码，第三方 primitive 限制在允许的边界。[依赖检查][Deps] | compliant |
 | DC-FOC-01 | 键盘焦点具有可见的统一焦点环 | 侧栏有 focus-visible 样式，地图和审核已有键盘与返焦断言。尚缺所有主要控件在四季背景上实际可见焦点环的检查。[Nav]、[H]、[B] | pending/unverified |
@@ -59,14 +59,14 @@
 | DC-FOC-03 | 固定及吸顶控件不遮住焦点 | 审核详情已补表单和图片下载的正反向键盘命中、取消和返焦。 [详情证据](README.md#2026-11-28-百场与三环审核详情)。L6 测可见控件命中，赛事另有逐项滚入。尚缺跨键盘 Tab 顺序逐项检查焦点位置。[M]、[T] | pending/unverified |
 | DC-A11-01 | 操作与导航语义正确，图标按钮具名 | 待审入口沿用一个 RouterLink，视觉 badge 不单独获焦。其他图标按钮未遍历可访问树。[P]、[Nav] | pending/unverified |
 | DC-A11-05 | 可访问名称包含可见标签 | 待审导航模板把名称和完整数量传入三语 aria-label，浏览器核对 99+ 实际总数。未逐项验证所有长标签和截断操作。[Nav]、[P] | pending/unverified |
-| DC-A11-02 | 表单有标签，不能只用占位文本 | 地图 combobox、反馈状态 radio group 及用户搜索有名称；赛事和推荐的每个输入仍需核对可访问树。[B]、[D]、[T] | pending/unverified |
+| DC-A11-02 | 表单有标签，不能只用占位文本 | 70 处原生输入声明中，67 处有 label 或 ARIA 名称，3 处是由具名按钮触发的隐藏文件输入。390/900/1280 实测 46 个根页、筛选、详情和批删状态，共 1,416 次交互控件名称采样，具名字段均有独立于占位提示的命名来源。百场和三环批删三个字段另有 label 关联断言。[H]、[C]、[本轮取证][Dec] | compliant |
 | DC-A11-04 | 图片有 alt/装饰语义，非首屏懒加载并预留尺寸 | 页头配图为 aria-hidden 背景；证据图和推荐内容图未全部核对 alt、尺寸和加载时机。[Hero]、[H]、[C] | pending/unverified |
 | DC-FRM-02 | 表单允许粘贴 | 应用源无 paste、beforeinput、剪贴板数据或 Ctrl/Cmd+V 拦截。六个有可编辑字段的根入口实测共 128 个样本，含非空文本的粘贴事件均未被取消。规则只评价是否拦截，不代表真机软键盘验收。[M] | compliant |
-| DC-FRM-04 | 有草稿的 AppDialog 遮罩点击不丢内容 | 赛事 CSV/历史导入、清分/订正对话框显式配置 closeOnScrim；推荐配置的 CreatorForm 为页内表单。其余可编辑浮层仍需逐项验证。[赛事录分源码][Score]、[推荐编辑器][Editor] | pending/unverified |
-| DC-SEL-01 | 控件匹配固定或动态域的可能上限 | 地图、车辆、赛事和军团以大集合验证，短状态与胜方采用 Choice Group。尚未冻结推荐和赛事所有辅助字段的域上限。[B]、[D]、[H]、[T] | pending/unverified |
+| DC-FRM-04 | 有草稿的 AppDialog 遮罩点击不丢内容 | 核对当前入口与外壳的 19 个 AppDialog 用法。用户和名人堂批删草稿经真实遮罩点击保持，取消零写入。赛事导入、清分、更正、站点反馈填写和推荐目录编辑由原组件禁用遮罩关闭。纯展示与二次确认没有独立草稿。[来源清单][Styles]、[D]、[H]、[Score]、[本轮取证][Dec] | compliant |
+| DC-SEL-01 | 控件匹配固定或动态域的可能上限 | 逐页核对短候选组、原生下拉及可扩展字典。推荐实力等级改为搜索单选，赛事截图重复组的「待决定／替换／跳过」保留原状态值，改用单选组。国家、车型、反馈／审核原因及赛事辅助字段的上限、空值、提交时机见[控件盘点][Dec]。名人堂已有三项例外见下一行。[B]、[H]、[T]、[C] | compliant（含已登记例外） |
 | DC-SEL-02 | 两项互斥不得用下拉，已登记例外除外 | 反馈行内两态已实测为 radio group；名人堂单场 battleType、replayAvailable 和 sort 仍各有一项只减不增的已登记例外。[选择策略基线][Sel]、[D] | explicit exception（仅这三处） |
-| DC-SEL-03 | 非例外的大集合必须可搜索 | 地图 29 项、单场车 12 项、百场及三环各 85 项、赛事及清分军团 12 项均可搜索，核对选值和查询语义。[B]、[H]、[T] | compliant（所列数据域） |
-| DC-SEL-06 | Switch 仅用于即时布尔状态 | 已审赛事默认设置涉及独立确认与服务端写入；未盘点所有 Switch 的提交时机。[赛事配置][Config]、[T] | pending/unverified |
+| DC-SEL-03 | 非例外的大集合必须可搜索 | 地图 29 项、单场车 12 项、百场及三环各 85 项、赛事及清分军团 12 项有搜索和请求断言。追加推荐配置的 11 类别多选和 12 等级单选，验证跨搜索保留选中项及最终数值 ID。[B]、[H]、[T]、[C] | compliant（所列数据域） |
+| DC-SEL-06 | Switch 仅用于即时布尔状态 | 管理业务唯一的 switch 用于赛事默认规则，独立确认后立即写入，取消时显示已提交值。外壳的触感与声音开关直接更新偏好。推荐实力评价随表单提交，使用 checkbox。[来源清单][Styles]、[Config]、[T]、[C] | compliant |
 | DC-SEL-07 | 响应式变换保留单选/多选的值语义 | 地图桌面弹层与手机 Sheet 都保持单选；名人堂、清分也核对提交值和次数；其他控件缺跨档断言。[B]、[H]、[T] | pending/unverified |
 | DC-SEL-08 | 同一概念跨页控件一致 | 两反馈页状态组复用同一 primitive；两赛事页共用赛事选择。尚未盘点所有同概念字段。[D]、[T] | pending/unverified |
 | DC-ICN-01 | 控件使用 Lucide；游戏资产适用已登记例外 | 侧栏与新选择控件复用 Lucide。其他页面、动态内容和所有状态图标未完全盘点。[Nav]、[选择器][Picker] | pending/unverified |
@@ -85,13 +85,13 @@
 | DC-CPY-01 | 文案走 i18n，三语枚举映射 | 词条测试编译全语言字典，新增角标摘要和选择器有三语。未审完所有动态枚举的 fallback。[语言测试][I18n] | pending/unverified |
 | DC-CPY-02 | 文案符合术语表，无禁用词 | 现有测试检查词条，不等同于人工逐项核过三语术语。需针对八页和错误文案走查。[I18n]、[契约](../../../frontend/design-language.md) | pending/unverified |
 | DC-ACC-01 | 页面 PR 明列规则、主题、断点和人工盲区 | 四个页面 PR 及本目录记录角色、尺寸、规则、截图和真机边界。[实施 PR 列表][Rollup] | compliant |
-| DC-ACC-02 | 页面视觉改动有桌面/手机、盛夏/寒冬的前后截图 | 审核子流程有同夹具、旧基线及最终实现的桌面和手机分状态对照。 [详情证据](README.md#2026-11-28-百场与三环审核详情)。页面摘要有多组前后对照。HoF 车辆的固定样本为 1280 盛夏/390 寒冬，新增横幅几何示例为 1890 寒冬；缺失组合仍待补图。[截图索引](README.md)、[横幅对照](admin-users-hero.webp) | pending/unverified |
+| DC-ACC-02 | 页面视觉改动有桌面/手机、盛夏/寒冬的前后截图 | 本轮推荐选择器、战斗筛选与名人堂批删有 1280/390 × 盛夏/寒冬的同夹具对照。此前审核详情已有独立对照。更早的 HoF 车辆和放大横幅尚缺部分历史组合。[本轮截图][Dec]、[横幅对照](admin-users-hero.webp) | pending/unverified |
 | DC-ACC-03 | 受影响浏览器门禁通过 | 合流后复跑受影响的管理矩阵、侧栏、目录、赛事、名人堂、战斗数据与页头专项；管理矩阵已纳入 CI。[本轮 CI](https://github.com/A158Coke/WotbTools/pull/1116/checks)、[实跑回执](local-browser-results.txt) | compliant |
 | DC-ACC-04 | 发现 WebView 与 Chromium 差异时补真机证据 | 已测 Chromium 触屏仿真。真实软键盘、Safari、GeckoView 未跑；若出现平台差异，需针对差异取得真机证据。[页面摘要](README.md) | pending/unverified |
 
 ## 仍阻止关单的事项
 
-本轮已修复 DC-TYP-02 的已知反例。75 条 MUST 中，19 条按所列范围符合，51 条待充分验证，1 条为明确例外，4 条不适用。表内未覆盖的适用 MUST 仍需对应的测试、人工复核或来自契约 owner 的明确例外。优先补全全页字号与焦点环、减少动效、表单及弹层状态、叠合可读性、触控尺寸和平台差异证据。PR 已批准或某个分片绿色不能替代这些结果。
+截至 2026-12-02，75 条 MUST 中有 28 条按所列范围符合，42 条待充分验证，1 条为已登记例外，4 条不适用。尚需内部浮层的四季对比度和焦点、跨断点完整操作、状态覆盖及设备证据。每行列出的未验范围继续计入关单条件。[本轮验证与复现方式][Dec]
 
 ## 专项执行记录
 
@@ -107,6 +107,9 @@
 [逐场景执行输出](local-browser-results.txt)。该提交后的矩阵和回执属于文档变更。
 
 [M]: ../../../../frontend/scripts/browser-admin-contract.mjs
+[Dec]: README.md#2026-12-02-管理表单与触屏操作
+[Styles]: 2026-12-02-style-sources.txt
+[HUnit]: ../../../../frontend/src/components/HoFAdminPage.test.js
 [D]: ../../../../frontend/scripts/browser-admin-directory.mjs
 [B]: ../../../../frontend/scripts/browser-battle-data-filters.mjs
 [H]: ../../../../frontend/scripts/browser-hof-admin-tabs.mjs

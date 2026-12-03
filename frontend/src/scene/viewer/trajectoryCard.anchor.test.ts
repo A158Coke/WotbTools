@@ -22,8 +22,7 @@ function mount() {
   document.body.innerHTML = `
     <div id="canvas-container"><div id="traj-info"></div></div>
     <div id="corner-tl"></div><div id="corner-tr"></div>
-    <div id="turret-controls"></div><div class="armor-back"></div>
-    <div class="armor-shot-view-switch"></div>`
+    <div id="armor-display-panel"></div>`
   const host = document.getElementById('canvas-container') as HTMLElement
   host.getBoundingClientRect = () => rect(0, 0, 800, 600)
   const card = document.getElementById('traj-info') as HTMLElement
@@ -84,11 +83,11 @@ describe('traj-info 命中点跟随', () => {
     expect(card.style.display).toBe('block')
   })
 
-  it('避让单发分析页右下视角切换（.armor-shot-view-switch），不与 HUD 相交', () => {
+  it('避让包含射击视角切换的底部显示栏', () => {
     const { card } = mount()
     const camera = makeCamera()
-    const viewSwitch = document.querySelector('.armor-shot-view-switch') as HTMLElement
-    viewSwitch.getBoundingClientRect = () => rect(300, 200, 500, 400)
+    const displayBar = document.getElementById('armor-display-panel') as HTMLElement
+    displayBar.getBoundingClientRect = () => rect(300, 200, 500, 400)
     const tc = createTrajectoryCard({
       isDestroyed: () => false,
       clearShotError: () => {},

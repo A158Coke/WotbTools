@@ -11,6 +11,7 @@ const OWNERS: Record<string, string[]> = {
     'components/AppSelectMenu.vue',
     'components/AppSheet.vue',
     'components/AppTooltip.vue',
+    'components/ArmorShotHud.vue',
     'components/BattlePicker.vue',
     'components/DataVersionMenu.vue',
     'components/MenuButton.vue',

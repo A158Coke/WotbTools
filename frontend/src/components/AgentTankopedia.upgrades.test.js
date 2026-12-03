@@ -191,7 +191,7 @@ describe('AgentTankopedia — XI 两端升级（真实客户端模块，受控�
     const { wrapper: old } = await mountAt({ tank: String(fixture.modules.tankId), upgrade: 'top', abilities: '24' })
     expect(old.find('[data-testid="tank-upgrade-unavailable"]').exists()).toBe(false)
     expect(old.find('[data-testid="tank-upgrades"]').exists()).toBe(false)
-    expect(old.find('.tp-module-matrix').exists()).toBe(true)
+    expect(old.find('.tp-module-groups').exists()).toBe(true)
     old.unmount()
   })
 

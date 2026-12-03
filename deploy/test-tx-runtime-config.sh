@@ -5,6 +5,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/host" "$WORK/incoming/deploy" "$WORK/bin"
 cp -a "$ROOT/deploy/tx" "$WORK/incoming/deploy/"
+cp "$ROOT/deploy/record-running-deployment.py" "$WORK/incoming/deploy/"
 cp "$ROOT/deploy/validate-alloy-config.sh" "$WORK/incoming/deploy/"
 find "$WORK/incoming/deploy/tx" -type f \( -name '*.sh' -o -name '*.yml' \) -exec sed -i 's/\r$//' {} +
 cat > "$WORK/bin/ip" <<'IP'
@@ -173,6 +174,23 @@ cat > "$WORK/bin/docker" <<'DOCKER'
 set -euo pipefail
 REAL_DOCKER='@REAL_DOCKER@'
 original=("$@")
+case "${WOTB_DEPLOY_SERVICE:-}:$1 ${2:-}" in
+  "business-api:volume inspect")
+    case "$*" in
+      *com.docker.compose.project*) echo deploy ;;
+      *com.docker.compose.volume*) echo replay_data ;;
+    esac
+    exit 0 ;;
+  "business-api:container inspect")
+    printf 'true %s %s sha256:%s business-api\n' "$FAKE_BUSINESS_ID" "${FAKE_BUSINESS_ID:0:12}" "$FAKE_BUSINESS_ID"
+    exit 0 ;;
+  "business-api:image inspect")
+    case "$4" in
+      *RepoDigests*) echo "${FAKE_RUNNING_REF:-$TX_BUSINESS_API_IMAGE_REF}" ;;
+      *BUILD_COMMIT*) echo "BUILD_COMMIT=$WOTB_DEPLOY_CONFIG_SHA" ;;
+    esac
+    exit 0 ;;
+esac
 [ "${1:-}" = compose ] || exit 0
 shift
 while :; do
@@ -212,6 +230,8 @@ case "$verb" in
     fi
     ;;
   ps)
+    if [[ "$*" == '-aq business-api' ]]; then exit 0; fi
+    if [[ "$*" == '-q business-api' ]]; then echo "$FAKE_BUSINESS_ID"; exit 0; fi
     if [[ "$*" == *alloy-tx* ]]; then printf 'Up\n'; else printf 'container-id\n'; fi
     ;;
 esac
@@ -219,6 +239,42 @@ DOCKER
 sed -i "s|@REAL_DOCKER@|$REAL_DOCKER|" "$WORK/bin/docker"
 chmod 700 "$WORK/bin/ip" "$WORK/bin/docker"
 SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+run_business() {
+  env -i PATH="$WORK/bin:$PATH" HOME="$WORK" WOTB_TX_DIR="$WORK/business-host" \
+    WOTB_TX_INCOMING_DIR="$WORK/incoming/deploy/tx" WOTB_DEPLOY_SERVICE=business-api WOTB_DEPLOY_CONFIG_SHA="$SHA" \
+    TX_BUSINESS_API_IMAGE_REF="$TX_BUSINESS_API_IMAGE_REF" TX_BUSINESS_DB_NAME=test TX_BUSINESS_DB_USERNAME=test \
+    TX_BUSINESS_DB_PASSWORD=test KEYCLOAK_ADMIN_CLIENT_SECRET=test WOTB_HEALTH_ATTEMPTS=1 \
+    FAKE_DOCKER_LOG="$WORK/business.log" "$@" bash "$WORK/incoming/deploy/tx/deploy.sh"
+}
+verified_id="$(printf 'a%.0s' {1..64})"
+candidate_id="$(printf 'b%.0s' {1..64})"
+facts="$WORK/business-host/deployment-facts/business-api"
+run_business FAKE_BUSINESS_ID="$verified_id" >"$WORK/business.out"
+grep -Fxq "revision=$SHA" "$facts/${verified_id:0:12}.properties"
+cp "$facts/${verified_id:0:12}.properties" "$WORK/verified-record"
+if grep -q '^stop ' "$WORK/business.log"; then exit 1; fi
+for failure in digest_mismatch record_write; do
+  actual_ref="$TX_BUSINESS_API_IMAGE_REF"
+  if [[ "$failure" == digest_mismatch ]]; then
+    actual_ref="${actual_ref%@*}@sha256:$candidate_id"
+  else
+    # A directory at the record path forces a write failure even when CI runs as root.
+    mkdir "$facts/${candidate_id:0:12}.properties"
+  fi
+  : >"$WORK/business.log"
+  if run_business FAKE_BUSINESS_ID="$candidate_id" FAKE_RUNNING_REF="$actual_ref" >"$WORK/business.out" 2>&1; then
+    echo "Business API accepted $failure" >&2; exit 1
+  fi
+  grep -Fxq 'tx-business-api: PASS' "$WORK/business.out"
+  grep -Fxq 'business-api-app: PASS' "$WORK/business.out"
+  [[ "$(grep '^stop ' "$WORK/business.log")" == 'stop business-api' ]] ||
+    { echo "Expected only business-api to stop after $failure" >&2; exit 1; }
+  grep -Fxq '== TX DEPLOY DIAGNOSTICS ==' "$WORK/business.out"
+  grep -Fq 'business-api deployment identity could not be recorded' "$WORK/business.out"
+  [[ ! -f "$facts/${candidate_id:0:12}.properties" ]]
+  cmp "$WORK/verified-record" "$facts/${verified_id:0:12}.properties"
+done
+echo 'TX Business API stops only the unverified service after ready probes; prior deployment record preserved: PASS'
 FRONTEND_IMAGE_REF=ccr.ccs.tencentyun.com/wotbtools/wotbtools-frontend@sha256:abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
 run_frontend() {
   env -i PATH="$WORK/bin:$PATH" HOME="$WORK" \

@@ -15,6 +15,8 @@
 /scripts/ci/publish-data-update.sh text eol=lf
 /scripts/ci/test-workflow-contract.sh text eol=lf
 frontend/scripts/verify-agent-wasm-dist.mjs text eol=lf
+/ops/add-node text eol=lf
+/infra/ansible/** text eol=lf
 deploy/assets/Caddyfile text eol=lf
 deploy/assets/dataset.sh text eol=lf
 deploy/assets/verify.sh text eol=lf

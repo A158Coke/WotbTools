@@ -7,6 +7,7 @@ import { parseScenarioArgs, selectShard } from './browser-scenario-args.mjs'
 import { setTimeout as pollDelay } from 'node:timers/promises'
 import { runReviewDetail } from './browser-hof-review-detail.mjs'
 import { assertStickyPositions } from './browser-hof-sticky.mjs'
+import { measureTouchTargets } from './browser-occlusion.mjs'
 import { Page } from './browser-page.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
 
@@ -114,7 +115,27 @@ async function key(page, name, code) {
   }
 }
 
-async function checkRecordActions(page, tap, present) {
+async function tapSelectionLabel(page, selector, touch) {
+  await page.waitForValue(`!!document.querySelector(${JSON.stringify(selector)})`, Boolean, { label: selector })
+  await page.callWith(sel => document.querySelector(sel).scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }), selector)
+  await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  await page.animationsSettled()
+  const target = await page.callWith(sel => {
+    const input = document.querySelector(sel)
+    const label = input.labels[0]
+    if (!label) return null
+    const r = label.getBoundingClientRect()
+    const x = r.left + 2, y = r.top + r.height / 2
+    const hit = document.elementFromPoint(x, y)
+    return { x, y, width: r.width, height: r.height, onLabel: hit === label, hit: hit?.outerHTML.slice(0, 100), checked: input.checked }
+  }, selector)
+  assert.ok(target?.onLabel, `${selector} label must receive taps outside its glyph: ${JSON.stringify(target)}`)
+  if (touch) assert.ok(target.width >= 44 && target.height >= 44, 'checkbox needs a 44px touch target')
+  await page.tap({ x: target.x, y: target.y, touch })
+  assert.equal(await page.callWith(sel => document.querySelector(sel).checked, selector), !target.checked)
+}
+
+async function checkRecordActions(page, tap, present, touch) {
   const firstRow = '.hof-admin-table tbody tr:first-child'
   const del = firstRow + ' .actions .danger'
   await tap(firstRow + ' .actions button:not(.danger)')
@@ -125,12 +146,14 @@ async function checkRecordActions(page, tap, present) {
   await tap(del)
   await tap('.hof-delete-modal .modal-actions .danger')
   await page.waitForValue("document.querySelectorAll('.hof-admin-table tbody tr').length", n => n === 2)
-  await tap('.hof-check input[type=checkbox]')
+  await tapSelectionLabel(page, '.hof-check input[type=checkbox]', touch)
   await tap('.hof-bulk-bar .danger')
   await present('.admin-confirm-input')
   assert.equal(await page.evaluate("document.querySelector('.bulk-delete-modal .modal-actions .danger').disabled"), true)
   await tap('.admin-confirm-input')
   await page.client.send('Input.insertText', { text: 'DELETE' }, page.sessionId)
+  await page.tapDialogScrim('.bulk-delete-modal', touch)
+  assert.equal(await page.evaluate("document.querySelector('.bulk-delete-modal input')?.value"), 'DELETE')
   await tap('.bulk-delete-modal .modal-actions .danger')
   await page.waitForValue("document.querySelector('.hof-bulk-failures')?.textContent", text => text?.includes('#73'))
   await tap('.bulk-delete-modal .modal-actions button')
@@ -140,8 +163,25 @@ async function checkRecordActions(page, tap, present) {
   await page.waitForValue("document.querySelector('.hof-admin-tabs button:nth-child(2)')?.getAttribute('aria-selected')", v => v === 'true')
 }
 
-async function reviewTwoSubmissions({ page, tap, present, domain, list, snapshot }) {
+async function reviewTwoSubmissions({ page, tap, present, domain, list, snapshot, touch }) {
   const queue = '.hof-queue-item'
+  const checkbox = queue + ' input'
+  await tapSelectionLabel(page, checkbox, touch)
+  await tap('.hof-bulk-bar .danger')
+  await present('.bulk-delete-modal textarea')
+  if (touch) {
+    const targets = await measureTouchTargets(page, { root: '.bulk-delete-modal' })
+    assert.ok(targets.scanned >= 6)
+    assert.deepEqual(targets.failures, [])
+  }
+  assert.ok(await page.probe(() => [...document.querySelectorAll('.bulk-delete-modal select,.bulk-delete-modal textarea,.bulk-delete-modal input')]
+    .every(el => el.labels?.[0]?.textContent.trim())), 'all deletion fields have associated visible labels')
+  await tap('.bulk-delete-modal textarea')
+  await page.client.send('Input.insertText', { text: 'draft reason' }, page.sessionId)
+  await page.tapDialogScrim('.bulk-delete-modal', touch)
+  assert.equal(await page.evaluate("document.querySelector('.bulk-delete-modal textarea')?.value"), 'draft reason')
+  await tap('.bulk-delete-modal .modal-actions button:not(.danger)')
+  await tapSelectionLabel(page, checkbox, touch)
   for (const position of [1, 2]) {
     if (position === 1) await snapshot(domain + '-queue', queue)
     await tap(`${queue}:nth-child(${position}) [data-testid=hof-queue-open]`)
@@ -247,8 +287,8 @@ async function runVehiclesAndReviews(env, { width, height, theme, review }) {
       await tap(`.hof-admin-tabs button:nth-child(${tab})`)
       const list = domain === 'records' ? '/api/admin/hof' : `/api/admin/hof/${domain}/submissions`
       await chooseVehicle({ page, tap, present, touch, list, domain, width, screenshot: capture })
-      if (review && domain === 'records') await checkRecordActions(page, tap, present)
-      if (review && domain !== 'records') await reviewTwoSubmissions({ page, tap, present, domain, list, snapshot })
+      if (review && domain === 'records') await checkRecordActions(page, tap, present, touch)
+      if (review && domain !== 'records') await reviewTwoSubmissions({ page, tap, present, domain, list, snapshot, touch })
     }
     return []
   } finally {

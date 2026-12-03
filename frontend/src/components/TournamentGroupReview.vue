@@ -6,6 +6,7 @@ import { normalizeTournamentClan } from '../composables/useTournamentPointsAdmin
 import { apiErrorLabel } from '../utils/display.js'
 import Banner from './Banner.vue'
 import AppButton from './AppButton.vue'
+import SegmentedControl from './SegmentedControl.vue'
 const props = defineProps<{ review: TournamentImageReview; clans: string[]; duplicate: boolean; disabled: boolean; state: TournamentReviewState; position?: string }>()
 const emit = defineEmits<{
   change: [value: Partial<TournamentImageReview>]
@@ -16,6 +17,14 @@ const emit = defineEmits<{
 }>()
 const { t, te } = useI18n()
 const clanListId = `tournament-clans-${useId()}`
+const duplicateOptions = computed(() => [
+  { value: 'ERROR', label: t('tournament.duplicateUndecided'), disabled: props.disabled },
+  { value: 'REPLACE', label: t('tournament.replace'), disabled: props.disabled },
+  { value: 'SKIP', label: t('tournament.skip'), disabled: props.disabled },
+])
+function setDuplicateAction(duplicateAction: TournamentImageReview['duplicateAction']) {
+  emit('change', { duplicateAction })
+}
 const newClans = computed(() => [...new Set(props.review.teams.map(team => normalizeTournamentClan(team.clanTag)).filter(tag => tag && !props.clans.includes(tag)))])
 </script>
 <template>
@@ -39,14 +48,18 @@ const newClans = computed(() => [...new Set(props.review.teams.map(team => norma
           <datalist :id="clanListId"><option v-for="tag in clans" :key="tag" :value="tag" /></datalist>
           <template v-if="duplicate">
             <Banner tone="warning">{{ $t('tournament.duplicate') }}</Banner>
-            <label class="tournament-field"><span>{{ $t('tournament.duplicateAction') }}</span><select :value="review.duplicateAction" :disabled="disabled" @change="emit('change', { duplicateAction: ($event.target as HTMLSelectElement).value as TournamentImageReview['duplicateAction'] })"><option value="ERROR">{{ $t('tournament.choose') }}</option><option value="REPLACE">{{ $t('tournament.replace') }}</option><option value="SKIP">{{ $t('tournament.skip') }}</option></select></label>
+            <div class="tournament-field">
+              <span>{{ $t('tournament.duplicateAction') }}</span>
+              <SegmentedControl :model-value="review.duplicateAction" :options="duplicateOptions" :ariaLabel="$t('tournament.duplicateAction')"
+                presentation="chips" wrap data-testid="duplicate-action" @update:model-value="setDuplicateAction" />
+            </div>
           </template>
           <template v-if="review.duplicateAction !== 'SKIP'">
             <label v-for="tag in newClans" :key="tag" class="tournament-check"><input type="checkbox" :checked="review.confirmedClans.includes(tag)" :disabled="disabled" @change="emit('clanConfirm', tag, ($event.target as HTMLInputElement).checked)" />{{ $t('tournament.newClan', { clan: tag }) }}</label>
             <label class="tournament-check"><input type="checkbox" :checked="review.complete" :disabled="disabled" @change="emit('change', { complete: ($event.target as HTMLInputElement).checked })" />{{ $t('tournament.complete') }}</label>
           </template>
         </template>
-        <AppButton variant="ghost" :disabled="disabled" @click="emit('remove')">{{ $t('upload.remove_title') }}</AppButton>
+        <AppButton variant="ghost" :disabled="disabled" @click="emit('remove')">{{ $t('tournament.removeImage') }}</AppButton>
       </div>
     </div>
   </section>
