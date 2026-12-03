@@ -3,8 +3,8 @@ import { romanLevel } from '../utils/tierFormat.js'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RotateCcw, SearchX, Square, SquareCheck, TriangleAlert } from 'lucide-vue-next'
-import { loadTankIconCrops, tankImageUrl } from '../scene/agentData.js'
-import { tankIconCropTransform } from '../utils/tankIconCrop.js'
+import { tankImageUrl } from '../scene/agentData.js'
+import { useTankCoverCrop } from '../composables/useTankCoverCrop.js'
 import { TYPE_CLS, tankNationLabel, tankTypeLabel } from '../scene/tankMeta.js'
 import { selectTanks, TANKOPEDIA_CATEGORIES } from '../utils/tankopediaQuery.js'
 import { useBreakpoint } from '../composables/useBreakpoint.js'
@@ -19,7 +19,6 @@ import TankCoverNation from './TankCoverNation.vue'
 
 const DEFAULT_FILTERS = Object.freeze({ q: '', tier: '', nation: '', type: '', category: '', sort: 'name' })
 const SEARCH_DEBOUNCE_MS = 250
-const ICON_BOX_ASPECT = 8 / 5
 
 const props = defineProps({
   tanks: { type: Array, default: () => [] },
@@ -156,12 +155,7 @@ function hideBrokenImage(event) {
   event.target.hidden = true
 }
 
-const iconCrops = ref(null)
-loadTankIconCrops().then((crops) => { iconCrops.value = crops })
-function iconCropStyle(id) {
-  const transform = tankIconCropTransform(iconCrops.value?.[String(id)], ICON_BOX_ASPECT)
-  return transform ? { transform } : null
-}
+const { iconCropStyle, onIconLoaded } = useTankCoverCrop()
 
 function isSelected(tank) {
   if (props.multiple) return draft.value.has(tank.id)
@@ -268,6 +262,7 @@ function choose(tank) {
                   width="160"
                   height="100"
                   :style="iconCropStyle(tank.id)"
+                  @load="onIconLoaded"
                   @error="hideBrokenImage"
                 >
               </span>
@@ -360,6 +355,9 @@ function choose(tank) {
   cursor: pointer;
   transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
 }
+
+.tp-card .tp-media { flex: none; }
+.tp-card .tp-card-name { display: block; overflow: visible; }
 
 .tp-card:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 .tp-card.is-premium {

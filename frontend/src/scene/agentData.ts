@@ -115,10 +115,15 @@ let tankIconCropsPromise: ReturnType<typeof assetProvider.json> | null = null
 
 export function loadTankIconCrops() {
   if (!tankIconCropsPromise) {
-    tankIconCropsPromise = assetProvider
+    const request = assetProvider
       .json<{ icons?: Record<string, unknown> | null } | null>('/tank_images/crops.json')
       .then((doc) => doc?.icons ?? null)
       .catch(() => null)
+    tankIconCropsPromise = request
+    // Share in-flight work, but let the next consumer recover after a transient failure.
+    void request.then(icons => {
+      if (!icons && tankIconCropsPromise === request) tankIconCropsPromise = null
+    })
   }
   return tankIconCropsPromise
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { coverResponse, checkCovers } from './browser-catalog-covers.mjs'
 import { Page } from './browser-page.mjs'
 import { measureReachability, measureTouchTargets } from './browser-occlusion.mjs'
 
@@ -14,15 +15,20 @@ export const CATALOG_HOF_DOC_SCENARIOS = ['summer'].flatMap(profile => [
 }))).concat(['summer'].flatMap(profile => [
   { width: 360, height: 800, touch: true }, { width: 390, height: 844, touch: true },
   { width: 1024, height: 768, touch: true }, { width: 1440, height: 900, touch: false },
-].flatMap(size => ['params', 'tank-config'].map(mode => ({
+].flatMap(size => ['params', 'tank-config', 'tank-config-standard'].map(mode => ({
   ...size, profile, mode, name: `tankopedia-${mode}-${profile}-${size.width}x${size.height}`,
-})))))
+}))))).concat([360, 430, 1440].map(width => ({
+  width, height: 900, touch: width < 768, profile: 'winter', mode: 'covers', name: 'overlay-catalog-covers-' + width,
+})))
 
 export async function runCatalogHofDocScenario(env, scenario) {
   const { sessionId, targetId } = await env.chrome.openPage()
   const page = new Page(env.chrome.client, sessionId)
   const failures = []
   const requests = []
+  let cropAttempts = 0
+  const pendingCrops = Promise.withResolvers()
+  const retry = scenario.mode === 'covers' && scenario.width === 360
   const cdp = (method, args) => env.chrome.client.send(method, args, sessionId)
   async function tap(selector) {
     await page.waitForValue(`!!document.querySelector(${JSON.stringify(selector)})`, Boolean)
@@ -58,6 +64,13 @@ export async function runCatalogHofDocScenario(env, scenario) {
     env.chrome.client.on('Fetch.requestPaused', async (event, session) => {
       if (session !== sessionId) return
       const url = new URL(event.request.url)
+      if (retry && url.pathname.endsWith('/crops.json')) {
+        cropAttempts++
+        if (cropAttempts === 1) return cdp('Fetch.fulfillRequest', { requestId: event.requestId, responseCode: 503 })
+        await pendingCrops.promise
+      }
+      const cover = coverResponse(url.pathname)
+      if (cover) return cdp('Fetch.fulfillRequest', { requestId: event.requestId, responseCode: 200, ...cover })
       let body
       if (url.pathname === '/api/hof/vehicle-options') body = [
         { tankId: 9001, tankName: '测试重坦', nation: 'GERMANY', type: 'HEAVY_TANK', tier: 10 },
@@ -67,7 +80,7 @@ export async function runCatalogHofDocScenario(env, scenario) {
         requests.push(url.pathname + url.search)
         body = { items: [], page: 1, size: 50, totalItems: 0, totalPages: 0 }
         if (url.pathname !== '/api/hof') Object.assign(body, { vehicleId: null, vehicleName: '' })
-      } else if (url.pathname.endsWith('/crops.json')) body = { icons: {} }
+      }
       if (body !== undefined) await cdp('Fetch.fulfillRequest', { requestId: event.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from(JSON.stringify(body)).toString('base64') })
       else if (url.pathname.endsWith('.webp')) await cdp('Fetch.fulfillRequest', { requestId: event.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=' })
       else await cdp('Fetch.continueRequest', { requestId: event.requestId })
@@ -76,7 +89,15 @@ export async function runCatalogHofDocScenario(env, scenario) {
     await page.goto(`${env.origin}/scripts/browser-fixtures/catalog-hof-docs.html?mode=${scenario.mode}&profile=${scenario.profile}&assets=${encodeURIComponent(`${env.origin}/catalog-assets`)}`)
     await page.waitForValue('!!document.querySelector("[data-testid=catalog-hof-docs-fixture]")', Boolean)
 
-    if (scenario.mode === 'params') {
+    if (scenario.mode === 'covers') {
+      if (retry) {
+        await page.waitForValue('document.querySelector(".tp-media > img")?.naturalWidth', Boolean)
+        await checkCovers(page, false)
+        pendingCrops.resolve()
+      }
+      await checkCovers(page)
+      if (retry) assert.equal(cropAttempts, 2)
+    } else if (scenario.mode === 'params') {
       await page.waitForValue('document.querySelectorAll(".tp-param-row").length', value => value > 20)
       await page.waitForValue(`(() => {
         const images = [...document.querySelectorAll('.tp-shell-btn img')];
@@ -118,6 +139,45 @@ export async function runCatalogHofDocScenario(env, scenario) {
       const afterAlignment = await alignment()
       assert.ok(afterAlignment.every((group, index) => group.valueSpread <= 1 && group.unitSpread <= 1
         && Math.abs(group.right - beforeAlignment[index].right) <= 1), '切换弹种及变化量后数值列不得移动')
+    } else if (scenario.mode === 'tank-config-standard') {
+      await page.waitForValue('document.querySelectorAll(".tp-module-group").length', n => n === 4)
+      const button = '.tp-dev-btn:not(:disabled)'
+      const initial = await page.evaluate('document.querySelector(".tp-dev-btn:not(:disabled)").ariaPressed')
+      await tap(button)
+      const selected = await page.evaluate('document.querySelector(".tp-dev-btn:not(:disabled)").ariaPressed')
+      assert.notEqual(selected, initial)
+      if (scenario.width === 360) {
+        for (const size of [{ width: 800, height: 360 }, scenario]) {
+          await page.emulate(size)
+          await page.animationsSettled()
+          assert.equal(await page.evaluate('document.querySelector(".tp-dev-btn:not(:disabled)").ariaPressed'), selected)
+        }
+      }
+      await tap(button)
+      assert.equal(await page.evaluate('document.querySelector(".tp-dev-btn:not(:disabled)").ariaPressed'), initial)
+      const sizes = await page.callWith(() => {
+        const panel = document.querySelector('.tp-config')
+        const engine = panel.querySelector('[data-testid=tank-engine-0]')
+        engine.focus()
+        return [260, 285, 286, 294, 319, 320, 360, 407, 408, 440, 294].map(width => {
+          panel.style.boxSizing = 'content-box'
+          panel.style.width = width + 'px'
+          const rect = el => el.getBoundingClientRect()
+          const groups = [...panel.querySelectorAll('.tp-module-group')]
+          const buttons = [...panel.querySelectorAll('.tp-dev-btn')]
+          const fits = [...panel.querySelectorAll('.tp-module-name, .tp-dev-matrix')].every(el =>
+            el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)
+          return { width, fits, focus: document.activeElement === engine,
+            columns: new Set(groups.map(el => rect(el).left)).size,
+            count: buttons.length, sized: buttons.every(el => rect(el).width >= 44 && rect(el).height >= 44),
+            paired: rect(buttons[0]).top === rect(buttons[1]).top }
+        })
+      })
+      for (const row of sizes) {
+        assert.ok(row.fits && row.focus && row.sized && row.count === 18, JSON.stringify(row))
+        assert.equal(row.columns, row.width >= 408 ? 4 : 1, JSON.stringify(row))
+        assert.equal(row.paired, row.width >= 286, JSON.stringify(row))
+      }
     } else if (scenario.mode === 'tank-config') {
       await page.waitForValue('document.querySelectorAll(".tp-skill-btn").length', value => value === 20)
       await tap('[data-testid=tank-skills-max]')
@@ -133,6 +193,7 @@ export async function runCatalogHofDocScenario(env, scenario) {
       await tap('.vp-option:last-child')
       await page.waitForValue('document.querySelector("#dialog-vehicle").getAttribute("aria-expanded")', value => value === 'false')
     } else if (scenario.mode === 'catalog') {
+      await checkCovers(page)
       await tap('[data-testid=filter-toggle]')
       await page.waitForValue('!!document.querySelector(".sheet [data-testid=tank-filters]")', Boolean)
       await reachableControls('.sheet select, .sheet [data-testid=filter-sheet-done]')
@@ -269,6 +330,7 @@ export async function runCatalogHofDocScenario(env, scenario) {
       return { name: el.className, x:r.x, y:r.y, w:r.width, h:r.height, clientWidth:el.clientWidth, scrollWidth:el.scrollWidth, overflow:s.overflow, position:s.position, transform:s.transform }
     })))
   } finally {
+    pendingCrops.resolve()
     failures.push(...page.consoleErrors)
     await cdp('Fetch.disable').catch(() => {})
     await env.chrome.client.send('Target.closeTarget', { targetId })
