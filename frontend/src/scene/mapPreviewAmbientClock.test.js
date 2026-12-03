@@ -8,16 +8,22 @@ const here = dirname(fileURLToPath(import.meta.url))
 const src = playbackSceneSource().replace(/\r\n/g, '\n')
 const asmSrc = readFileSync(resolve(here, 'sceneryAssembly.ts'), 'utf8').replace(/\r\n/g, '\n')
 
-describe('地图预览环境动画冻结', () => {
-  it('只在回放模式写 uTime；地图模式保持静态', () => {
+describe('地图预览环境动画时钟', () => {
+  it('回放模式用回放时钟写 uTime', () => {
     expect(src).toMatch(/const mapMode = !!store\.mapReady && !store\.hasData;/)
     expect(src).toMatch(/if \(!mapMode\) \{/)
     expect(src).toMatch(/for \(const mm of animLayerMats\) mm\.uniforms\.uTime\.value = secs;/)
     expect(src).not.toMatch(/AMBIENT_T/)
   })
 
-  it('水面材质不登记进动画材质表（uTime 固定 0）', () => {
-    expect(asmSrc).toMatch(/u\.uTime && !\(mm\.userData && mm\.userData\.water\)/)
+  it('地图预览全部时间驱动材质按挂钟推进，且内核不再做空闲跳帧', () => {
+    expect(src).toMatch(/previewClock = \(previewClock \|\| 0\) \+ dt;/)
+    expect(src).toMatch(/for \(const mm of animLayerMats\) mm\.uniforms\.uTime\.value = previewClock;/)
+    expect(src).not.toMatch(/if \(!busy\)/)
+  })
+
+  it('水面和其他时间驱动材质共用回放时钟接线', () => {
+    expect(asmSrc).toMatch(/if \(mm && u\?\.uTime\)/)
   })
 
   it('换图/重载复位回放时钟', () => {

@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { disposeObject3D } from '../materialDispose.js'
 import { COLOR_UNKNOWN, TRACER_FRIENDLY, TRACER_ENEMY, teamColorOf } from './palette.ts'
 import { createSceneCore } from './renderer.js'
+import { configureSunShadow } from './sunShadow.js'
+import { applyViewComposition } from './cameraComposition.js'
 import { createMapWorld } from './mapWorld.ts'
 import { createWaterReflectionRuntime } from './waterReflectionRuntime.ts'
 import { createVehicleRuntime } from './vehicleRuntime.ts'
@@ -55,11 +57,14 @@ export function installSceneAssembly(S: Host) {
       setFollow: (eid: number | null) => S.cameraRuntime.setFollow(eid),
     });
     S.scene = core.scene; S.camera = core.camera; S.renderer = core.renderer;
+    applyViewComposition(S.camera, S.container.clientWidth, S.container.clientHeight);
     S.controls = core.controls; S.clock = core.clock; S.raycaster = core.raycaster;
     S.perfProbe?.attachRenderer?.(S.renderer);
     S.gpu?.attach(S.renderer);
     S.cameraRuntime.applyMobileTouchControls();
     S.hemiLight = core.hemiLight; S.sunLight = core.sunLight;
+    S.sunShadow = configureSunShadow(core.renderer, core.sunLight, S.QKEY,
+      !!S.CONTACT_SHADOWS_PREF && S.session.sessionMode() === 'replay');
     S.dynResCtl = core.dynResCtl; S.sizeObserver = core.sizeObserver; S.rendererCaps = core.rendererCaps;
     S.annotationScene.attachListeners();
     S.cameraRuntime.attachListeners();
@@ -69,8 +74,7 @@ export function installSceneAssembly(S: Host) {
     if (!S.renderer) return;
     const w = Math.max(1, Math.round(S.container.clientWidth));
     const h = Math.max(1, Math.round(S.container.clientHeight));
-    S.camera.aspect = w / h;
-    S.camera.updateProjectionMatrix();
+    applyViewComposition(S.camera, w, h);
     S.renderer.setSize(w, h);
     S.requestWaterReflectionRefresh();
     S.invalidate();
@@ -320,6 +324,7 @@ export function installSceneAssembly(S: Host) {
     perfEnabled: () => !!S.PERF,
     armorHighlightPref: () => S.ARMOR_HIGHLIGHT,
     recorderReticle: S.recorderReticle ?? null,
+    reloadStateAt: (eid: number, t: number, size?: number) => S.labels.reloadStateAt(eid, t, size),
     clampCameraTarget: S.clampCameraTarget,
     clampOrbitCameraToTerrain: S.clampOrbitCameraToTerrain,
     baseMinDistance: () => S.cameraTerrainClamp.baseMinDistance(),

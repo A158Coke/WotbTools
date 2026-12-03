@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { attachmentParticleSort } from './attachmentParticleSort.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createTurretRig } from '../viewer/turretRig.js'
 import { createModelLifecycle } from '../viewer/modelLifecycle.js'
@@ -12,8 +13,17 @@ import { createDiagnosticProbe } from '../viewer/diagnosticProbe.js'
 import { createAimInput } from '../viewer/aimInput.js'
 import { createDataLoader } from '../viewer/dataLoader.js'
 import type { Host } from '../tankViewer.js'
+import { garageExposure } from './garageLighting.js'
+import type { GarageLightRig } from './garageLighting.js'
+import { createStageEnvironment, DEFAULT_STAGE_LIGHT, loadStageLighting, stageGarageScene } from './stageLighting.js'
+import { alignTankShadowFloor, configureTankSunShadow, createTankShadowFloor } from './tankShadows.js'
+import type { StageLighting } from './stageLighting.js'
+import { assetProvider } from '../assetProvider.js'
 import { bind } from '../hostBind.ts'
 import { byId } from './domById.ts'
+import { createAppearanceScene } from './appearanceScene.js'
+import { ARMOR_GARAGE_ENABLED, cosmeticPath } from './appearance.js'
+import { createGarageCamera } from './garageCamera.js'
 
 function initScene(S: Host) {
             S.scene = new THREE.Scene();
@@ -24,11 +34,13 @@ function initScene(S: Host) {
             S.camera = new THREE.PerspectiveCamera(S.ARMOR_BASE_FOV, view.clientWidth / view.clientHeight, 0.1, 1000);
             S.camera.position.set(0, 0, -S.ARMOR_REF_DIST);
 
-            S.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-            S.renderer.setClearColor(0x000000, 0);
+            S.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+            S.renderer.setTransparentSort(attachmentParticleSort(S.camera));
             S.renderer.setSize(view.clientWidth, view.clientHeight);
             S.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
             S.renderer.localClippingEnabled = true;
+            S.renderer.shadowMap.type = THREE.PCFShadowMap;
+            S.renderer.shadowMap.enabled = true;
             view.appendChild(S.renderer.domElement);
             try {
                 const gl = S.renderer.getContext();
@@ -43,8 +55,10 @@ function initScene(S: Host) {
                 canvas.removeEventListener('webglcontextrestored', S.reportContextRestored);
             });
             try { if (S.renderer.getContext().isContextLost()) S.reportContextLost(); } catch (_) {}
-            S.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-            S.renderer.toneMappingExposure = 1.15;
+            // The client has no filmic curve: linear HDR -> sRGB, with exposure
+            // normalized per scene (see garageExposure / mapLighting).
+            S.renderer.toneMapping = THREE.LinearToneMapping;
+            S.renderer.toneMappingExposure = 1.0;
 
             S.controls = new OrbitControls(S.camera, S.renderer.domElement);
             S.controls.enableDamping = true;
@@ -52,6 +66,8 @@ function initScene(S: Host) {
             S.controls.rotateSpeed = 0.35;
             S.controls.minDistance = 3;
             S.controls.maxDistance = 500;
+            S.garageCamera = createGarageCamera(S.camera, S.controls, S.renderer.domElement);
+            S.cleanups.push(S.garageCamera.dispose);
             S.controls.mouseButtons = {
                 LEFT: THREE.MOUSE.ROTATE,
                 MIDDLE: THREE.MOUSE.DOLLY,
@@ -64,20 +80,133 @@ function initScene(S: Host) {
                 if (!raw) return new THREE.Color(fallback);
                 try { return new THREE.Color(raw); } catch { return new THREE.Color(fallback); }
             };
-            const hemi = new THREE.HemisphereLight(0xffffff, readThemeColor('--color-surface-2', '#2f2311'), 2.2);
+            const hemi = new THREE.HemisphereLight(0xffffff, 0xffffff, 2.2);
             S.scene.add(hemi);
-            const themeObserver = new MutationObserver(() => {
+            const syncThemeColors = () => {
                 hemi.groundColor.copy(readThemeColor('--color-surface-2', '#2f2311'));
-            });
+                // Emitters blend against the stage color. A transparent buffer puts
+                // the CSS surface outside that blend and reveals the dark quad's alpha.
+                S.renderer.setClearColor(readThemeColor('--color-canvas', '#0b0f11'), 1);
+            };
+            syncThemeColors();
+            const themeObserver = new MutationObserver(syncThemeColors);
             themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
             S.cleanups.push(() => themeObserver.disconnect());
-            S.scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+            const ambient = new THREE.AmbientLight(0xffffff, 0.9);
+            S.scene.add(ambient);
             const spot1 = new THREE.SpotLight(0xfff5e1, 500, 60, 0.55, 0.6);
             spot1.position.set(10, 15, 8);
-            S.scene.add(spot1);
+            spot1.shadow.mapSize.set(2048, 2048);
+            spot1.shadow.bias = -0.0001;
+            spot1.shadow.normalBias = 0.015;
+            S.scene.add(spot1, spot1.target);
             const spot2 = new THREE.SpotLight(0x88aaff, 260, 50, 0.45, 0.5);
             spot2.position.set(-10, 12, -6);
             S.scene.add(spot2);
+
+            let groundFactor = DEFAULT_STAGE_LIGHT.environmentGroundFactor;
+            let studioMap = createStageEnvironment(S.renderer, groundFactor);
+            let garageFallbackMap: THREE.WebGLRenderTarget | undefined;
+            S.cleanups.push(() => {
+                studioMap.dispose();
+                garageFallbackMap?.dispose();
+            });
+
+            // Keep the default garage's directional light on the open stage.
+            const defaultStage = new THREE.Group();
+            defaultStage.name = 'Default garage light';
+            const defaultSun = new THREE.DirectionalLight(
+                new THREE.Color().setRGB(...DEFAULT_STAGE_LIGHT.color),
+                DEFAULT_STAGE_LIGHT.intensity,
+            );
+            defaultSun.position.fromArray(DEFAULT_STAGE_LIGHT.direction).normalize()
+                .multiplyScalar(-2 * DEFAULT_STAGE_LIGHT.shadowRange);
+            configureTankSunShadow(defaultSun, DEFAULT_STAGE_LIGHT.shadowRange);
+            defaultStage.add(defaultSun, defaultSun.target);
+            S.scene.add(defaultStage);
+            const shadowFloor = createTankShadowFloor(DEFAULT_STAGE_LIGHT.shadowRange);
+            S.scene.add(shadowFloor);
+            let shadowTank: THREE.Object3D | null = null;
+            S.cleanups.push(() => {
+                shadowFloor.removeFromParent();
+                shadowFloor.geometry.dispose();
+                shadowFloor.material.dispose();
+                defaultSun.shadow.dispose();
+            });
+            let garageActive = false;
+            let stage: StageLighting | null = null;
+            let disposed = false;
+
+            S.setGarageLighting = (active: boolean, lighting?: GarageLightRig) => {
+                garageActive = active;
+                const authored = active ? lighting : undefined;
+                const authoredStage = !active ? stage : undefined;
+                const useDefaultStage = !active && !authoredStage;
+                // The authored exposure renormalizes the client sun intensity to
+                // the same baseline as the replay scene.
+                S.renderer.toneMappingExposure = authored?.exposure
+                    ?? authoredStage?.rig.exposure
+                    ?? garageExposure(DEFAULT_STAGE_LIGHT.intensity);
+                const environmentRig = authored ?? authoredStage?.rig;
+                if (active && !environmentRig?.environment) garageFallbackMap ??= createStageEnvironment(S.renderer, 1);
+                S.scene.environment = environmentRig?.environment ?? (active ? garageFallbackMap!.texture : studioMap.texture);
+                if (environmentRig?.environment) {
+                    S.scene.environmentIntensity = environmentRig.environmentIntensity;
+                    S.scene.environmentRotation.copy(environmentRig.environmentRotation);
+                } else {
+                    S.scene.environmentIntensity = active
+                        ? 1 / S.renderer.toneMappingExposure
+                        : authoredStage?.rig.environmentIntensity ?? DEFAULT_STAGE_LIGHT.environmentIntensity;
+                    S.scene.environmentRotation.set(0, 0, 0);
+                }
+                defaultStage.visible = useDefaultStage;
+                if (stage) stage.group.visible = !!authoredStage;
+                // The authored garage has its own floor; the transparent
+                // receiver is only needed when the garage is not rendered.
+                const tank = S.models?.tankModel ?? null;
+                if (tank !== shadowTank) {
+                    shadowTank = tank;
+                    if (tank) alignTankShadowFloor(shadowFloor, tank);
+                }
+                shadowFloor.visible = !!tank && !active && !S.collisionMode && !S.worldOverviewMode;
+                S.renderer.shadowMap.enabled = true;
+                spot1.visible = spot2.visible = active && !authored;
+                spot1.castShadow = active && !authored;
+                hemi.visible = ambient.visible = !!(active && !authored?.environment);
+                hemi.intensity = 1.45;
+                ambient.intensity = 0.25;
+            };
+            S.setGarageLighting(false);
+            S.cleanups.push(() => {
+                disposed = true;
+                stage?.dispose();
+                defaultStage.removeFromParent();
+            });
+            void (async () => {
+                try {
+                    const index = await assetProvider.json<Record<string, unknown>>('/garage/index.json');
+                    const scene = stageGarageScene(index);
+                    if (!scene) return;
+                    const textureLoader = new THREE.TextureLoader();
+                    const loaded = await loadStageLighting(scene, file =>
+                        textureLoader.loadAsync(assetProvider.url(cosmeticPath('garage', file))));
+                    if (disposed) { loaded.dispose(); return; }
+                    const authoredGround = scene.lighting.environmentGroundFactor ?? groundFactor;
+                    if (!loaded.rig.environment && authoredGround !== groundFactor) {
+                        const replacement = createStageEnvironment(S.renderer, authoredGround);
+                        studioMap.dispose();
+                        studioMap = replacement;
+                        groundFactor = authoredGround;
+                    }
+                    stage = loaded;
+                    stage.group.visible = !garageActive;
+                    S.scene.add(stage.group);
+                    if (!garageActive) S.setGarageLighting(false);
+                } catch {
+                    // The authored default garage light stays active.
+                }
+            })();
+            S.textureAnisotropy = () => Math.min(16, S.renderer.capabilities.getMaxAnisotropy());
 
             S.raycaster = new THREE.Raycaster();
             S.mouse = new THREE.Vector2();
@@ -145,9 +274,21 @@ S.SESS = Math.random().toString(36).slice(2);
             disposePenetrationResources: () => S.hm.disposePenetrationResources(),
             clearHighlight: () => { S.cvs.setHighlightedArmorNode(null); },
             releaseModuleMaterialCaches: () => S.cvs.releaseModuleMaterialCaches(),
+            onClearVisual: () => S.appearance?.clearTank(),
+            textureAnisotropy: () => S.textureAnisotropy(),
         });
         S.ml.setArmorModelResolver(() => S.models.armorModel);
         S.models = S.ml.models;
+        S.appearance = createAppearanceScene({
+            getScene: () => S.scene,
+            getTank: () => S.models.tankModel,
+            getTankId: () => S.tankData?.tank_id ?? null,
+            disposeDetachedModel: S.ml.disposeDetachedModel,
+            paintAllowed: () => !S.collisionMode && !S.worldOverviewMode,
+            garageAllowed: () => ARMOR_GARAGE_ENABLED && !S.worldOverviewMode,
+            textureAnisotropy: () => S.textureAnisotropy(),
+            setGarageLighting: (active, lighting) => S.setGarageLighting(active, lighting),
+        });
         S.hm = createHeatmapPipeline({
             models: S.models,
             rig: S.rig,
@@ -306,6 +447,7 @@ S.SESS = Math.random().toString(36).slice(2);
         });
         S.aim = createAimInput({
             models: S.models,
+            getVisualModel: S.appearance.getVisualModel,
             rig: S.rig,
             eqs: S.eqs,
             jc: S.jc,

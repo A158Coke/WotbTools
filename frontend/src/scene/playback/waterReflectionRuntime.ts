@@ -30,6 +30,7 @@ export function createWaterReflectionRuntime(deps: WaterReflectionRuntimeDeps): 
     const water = qualityFeatures(deps.qualityKey()).water
     reflection.configure({ scale: water.reflectionScale, intervalFrames: water.reflectionIntervalFrames })
     reflection.setEnabled(water.reflection)
+    reflection.setRefractionEnabled(water.refraction)
   }
   apply()
   if (deps.debug && typeof window !== 'undefined') {

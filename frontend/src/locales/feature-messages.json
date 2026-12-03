@@ -68,9 +68,6 @@
       "loading": "正在加载…",
       "login_required": "请先登录 WotBTools 账号后再下载 Android 安装包"
     },
-    "home": {
-      "replayParse": "回放解析"
-    },
     "upload": {
       "clear_confirm": "清空后需重新选择回放，确定清空？",
       "cancel": "取消",
@@ -202,6 +199,11 @@
       "title": "版本变更",
       "subtitle": "对比相邻主线版本的坦克数据、装甲、研究、物品与地图改动。",
       "pair": "版本对",
+      "fromVersion": "基准版本",
+      "toVersion": "对比版本",
+      "swapVersions": "交换版本",
+      "loadoutAdded": "新增{kind}",
+      "loadoutRemoved": "移除{kind}",
       "loading": "正在加载…",
       "loadFailed": "版本变更目录加载失败",
       "retry": "重试",
@@ -221,7 +223,7 @@
         "modelOnly": "仅模型/贴图",
         "technicalOnly": "仅技术字段"
       },
-      "tabs": { "tanks": "坦克", "maps": "地图", "items": "物品与研究", "data": "数据与产物" },
+      "tabs": { "tanks": "坦克", "maps": "地图", "items": "物品与研究", "data": "数据与产物", "summary": "摘要", "firepower": "火力", "mobility": "机动", "survivability": "生存", "loadout": "装配", "armor": "装甲", "research": "研发" },
       "filters": {
         "all": "全部",
         "changed": "有变化",
@@ -318,7 +320,18 @@
         "devices": "装备",
         "skills": "乘员技能",
         "camouflage": "涂装",
-        "consumables_default": "默认消耗品"
+        "attachments": "挂件",
+        "camouflageAppearance": "涂装外观",
+        "garages": "车库",
+        "appearanceTitle": "外观资产",
+        "appearanceBaselineMissing": "{kind}：{side}缺少外观基线，未参与比较",
+        "baselineFrom": "旧版本",
+        "baselineTo": "新版本",
+        "resourceTables": {"patterns": "图案", "masks": "遮罩"},
+        "appearanceFields": {"identity": "名称", "rarity": "稀有度", "vehicles": "适用车辆", "mounts": "安装位置", "effects": "动画与粒子", "previews": "预览资源", "appearance": "涂装参数", "tiles": "贴图内容", "registration": "登记信息", "cover": "封面", "layout": "布局", "lighting": "光照", "missingTextures": "缺失贴图", "environment": "环境图", "scene": "场景模型"},
+        "consumables_default": "默认消耗品",
+        "includeVehicles": "适用车辆",
+        "excludeVehicles": "排除车辆"
       },
       "map": {
         "compareAction": "前后对比",
@@ -638,6 +651,11 @@
       "shooter": "射击方",
       "target": "目标",
       "tools": "参数",
+      "display_mode": "显示模式",
+      "combat_controls": "射击与装甲设置",
+      "model_view": "模型",
+      "penetration_view": "击穿视图",
+      "vehicles": "坦克与模块",
       "tools_close": "关闭参数",
       "shell": "弹种",
       "show_collision": "装甲厚度",
@@ -676,6 +694,7 @@
       "shot_nominal": "板厚",
       "camera_presets": "预设视角",
       "distance_short": "中心预估",
+      "view_distance": "观察距离",
       "distance_recorded_short": "记录弹道",
       "distance_center": "滑块与伤害按观察中心预估；本次命中距离与倍率见结果卡",
       "hit_distance": "命中距离",
@@ -1351,9 +1370,6 @@
       "loading": "Loading…",
       "login_required": "Please sign in to your WotBTools account before downloading the Android package"
     },
-    "home": {
-      "replayParse": "Replay Analysis"
-    },
     "upload": {
       "clear_confirm": "You will need to choose your replays again. Clear anyway?",
       "cancel": "Cancel",
@@ -1485,6 +1501,11 @@
       "title": "Version changes",
       "subtitle": "Compare tank data, armor, research, items and maps between adjacent mainline versions.",
       "pair": "Version pair",
+      "fromVersion": "Baseline",
+      "toVersion": "Comparison version",
+      "swapVersions": "Swap versions",
+      "loadoutAdded": "{kind} added",
+      "loadoutRemoved": "{kind} removed",
       "loading": "Loading…",
       "loadFailed": "Failed to load the version change catalog",
       "retry": "Retry",
@@ -1504,7 +1525,7 @@
         "modelOnly": "Model only",
         "technicalOnly": "Technical only"
       },
-      "tabs": { "tanks": "Tanks", "maps": "Maps", "items": "Items & research", "data": "Data & artifacts" },
+      "tabs": { "tanks": "Tanks", "maps": "Maps", "items": "Items & research", "data": "Data & artifacts", "summary": "Summary", "firepower": "Firepower", "mobility": "Mobility", "survivability": "Survivability", "loadout": "Loadout", "armor": "Armor", "research": "Research" },
       "filters": {
         "all": "All",
         "changed": "Changed",
@@ -1601,7 +1622,18 @@
         "devices": "Devices",
         "skills": "Crew skills",
         "camouflage": "Camouflage",
-        "consumables_default": "Default consumables"
+        "attachments": "Attachments",
+        "camouflageAppearance": "Camouflage appearance",
+        "garages": "Garages",
+        "appearanceTitle": "Appearance assets",
+        "appearanceBaselineMissing": "{kind}: no appearance baseline on the {side}; not compared",
+        "baselineFrom": "old version",
+        "baselineTo": "new version",
+        "resourceTables": {"patterns": "Patterns", "masks": "Masks"},
+        "appearanceFields": {"identity": "Name", "rarity": "Rarity", "vehicles": "Compatible vehicles", "mounts": "Mounts", "effects": "Animation and particles", "previews": "Preview assets", "appearance": "Appearance settings", "tiles": "Texture content", "registration": "Registration", "cover": "Cover", "layout": "Layout", "lighting": "Lighting", "missingTextures": "Missing textures", "environment": "Environment map", "scene": "Scene model"},
+        "consumables_default": "Default consumables",
+        "includeVehicles": "Eligible vehicles",
+        "excludeVehicles": "Excluded vehicles"
       },
       "map": {
         "compareAction": "Compare versions",
@@ -1921,6 +1953,11 @@
       "shooter": "Shooter",
       "target": "Target",
       "tools": "Setup",
+      "display_mode": "Display mode",
+      "combat_controls": "Shot and armor controls",
+      "model_view": "Model",
+      "penetration_view": "Penetration view",
+      "vehicles": "Tanks and modules",
       "tools_close": "Close setup",
       "shell": "Shell",
       "show_collision": "Armor thickness",
@@ -1959,6 +1996,7 @@
       "shot_nominal": "nominal",
       "camera_presets": "View presets",
       "distance_short": "Center est.",
+      "view_distance": "View distance",
       "distance_recorded_short": "Recorded path",
       "distance_center": "Slider and damage are estimated at the view center; the result card shows the actual hit distance and multiplier",
       "hit_distance": "Hit distance",
@@ -2634,9 +2672,6 @@
       "loading": "Загрузка…",
       "login_required": "Войдите в аккаунт WotBTools перед загрузкой Android-пакета"
     },
-    "home": {
-      "replayParse": "Анализ реплеев"
-    },
     "upload": {
       "clear_confirm": "Реплеи придётся выбрать заново. Очистить?",
       "cancel": "Отмена",
@@ -2768,6 +2803,11 @@
       "title": "Изменения версий",
       "subtitle": "Сравнение данных танков, брони, исследований, предметов и карт между соседними основными версиями.",
       "pair": "Пара версий",
+      "fromVersion": "Базовая версия",
+      "toVersion": "Сравниваемая версия",
+      "swapVersions": "Поменять версии",
+      "loadoutAdded": "{kind} · добавлено",
+      "loadoutRemoved": "{kind} · удалено",
       "loading": "Загрузка…",
       "loadFailed": "Не удалось загрузить каталог изменений версий",
       "retry": "Повторить",
@@ -2787,7 +2827,7 @@
         "modelOnly": "Только модель",
         "technicalOnly": "Только технические поля"
       },
-      "tabs": { "tanks": "Танки", "maps": "Карты", "items": "Предметы и исследования", "data": "Данные и артефакты" },
+      "tabs": { "tanks": "Танки", "maps": "Карты", "items": "Предметы и исследования", "data": "Данные и артефакты", "summary": "Сводка", "firepower": "Огневая мощь", "mobility": "Подвижность", "survivability": "Живучесть", "loadout": "Оснащение", "armor": "Броня", "research": "Исследования" },
       "filters": {
         "all": "Все",
         "changed": "Изменённые",
@@ -2884,7 +2924,18 @@
         "devices": "Оборудование",
         "skills": "Навыки экипажа",
         "camouflage": "Камуфляж",
-        "consumables_default": "Расходники по умолчанию"
+        "attachments": "Навесное оборудование",
+        "camouflageAppearance": "Внешний вид камуфляжа",
+        "garages": "Ангары",
+        "appearanceTitle": "Ресурсы внешнего вида",
+        "appearanceBaselineMissing": "{kind}: нет базовой линии внешнего вида в {side}; сравнение не выполнено",
+        "baselineFrom": "старой версии",
+        "baselineTo": "новой версии",
+        "resourceTables": {"patterns": "Узоры", "masks": "Маски"},
+        "appearanceFields": {"identity": "Название", "rarity": "Редкость", "vehicles": "Совместимые машины", "mounts": "Точки крепления", "effects": "Анимация и частицы", "previews": "Ресурсы предпросмотра", "appearance": "Параметры камуфляжа", "tiles": "Содержимое текстур", "registration": "Регистрация", "cover": "Обложка", "layout": "Расположение", "lighting": "Освещение", "missingTextures": "Отсутствующие текстуры", "environment": "Карта окружения", "scene": "Модель сцены"},
+        "consumables_default": "Расходники по умолчанию",
+        "includeVehicles": "Подходящие машины",
+        "excludeVehicles": "Исключённые машины"
       },
       "map": {
         "compareAction": "Сравнить версии",
@@ -3204,6 +3255,11 @@
       "shooter": "Стрелок",
       "target": "Цель",
       "tools": "Параметры",
+      "display_mode": "Режим просмотра",
+      "combat_controls": "Настройки стрельбы и брони",
+      "model_view": "Модель",
+      "penetration_view": "Пробитие",
+      "vehicles": "Танки и модули",
       "tools_close": "Закрыть параметры",
       "shell": "Снаряд",
       "show_collision": "Толщина брони",
@@ -3242,6 +3298,7 @@
       "shot_nominal": "номинал",
       "camera_presets": "Ракурсы",
       "distance_short": "Центр (оценка)",
+      "view_distance": "Дистанция обзора",
       "distance_recorded_short": "Записанный путь",
       "distance_center": "Ползунок и урон рассчитаны до центра обзора; карточка результата показывает дистанцию и множитель попадания",
       "hit_distance": "Дистанция попадания",

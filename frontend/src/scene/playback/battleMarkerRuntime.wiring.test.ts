@@ -65,7 +65,7 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
     vi.unstubAllGlobals()
   })
 
-  it('迟到目标位姿先更新环/卡片投影再投影标签；位姿丢失同帧隐藏；空闲帧不重绘', () => {
+  it('迟到目标位姿先更新环/卡片投影再投影标签；位姿丢失同帧隐藏；空闲帧也逐帧渲染', () => {
     vi.stubGlobal('requestAnimationFrame', () => 1)
 
     const state = { T: 112.5 }
@@ -217,12 +217,10 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
     expect(render).toHaveBeenCalledTimes(3)
     expect(ring().visible).toBe(false)
     expect(labelRows.at(-1)).toEqual([])
-    const anchorsBeforeIdle = anchorCalls.length
     const rendersBeforeIdle = render.mock.calls.length
 
     animate()
     animate()
-    expect(anchorCalls.length).toBe(anchorsBeforeIdle)
-    expect(render).toHaveBeenCalledTimes(rendersBeforeIdle)
+    expect(render).toHaveBeenCalledTimes(rendersBeforeIdle + 2)
   })
 })

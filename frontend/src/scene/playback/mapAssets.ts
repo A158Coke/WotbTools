@@ -5,6 +5,8 @@ import { resolveSceneryExtras, makeTexResolvers, assembleSceneryMaterials } from
 import { applyMaterialTextureAnisotropy } from '../sceneryMaterials.js'
 import { pruneForeignVariantsDetailed, activeVariantOf } from '../variantFilter.js'
 import { mergeCoincidentWaterMeshes } from './waterMerge.js'
+import { buildAmbientSprites } from './ambientSprites.js'
+import { buildAmbientParticles } from './ambientParticles.js'
 import { makeWaterCoast, buildCorridorRefineMask } from '../groundPass.js'
 import {
   collectInstanceEntries, groupInstanceBatches, buildInstancedMesh, buildStandaloneLightmappedMeshes,
@@ -94,13 +96,19 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
       ? '导出器标记变体映射不完整，已 fail-closed 隐藏带标记节点'
       : '变体映射缺失/未知，已隐藏全部带标记节点');
   }
-  const sceneryExtras = await resolveSceneryExtras(gltf);
-  if (ctx.stale()) { ctx.disposeObject3D(gltf.scene); return { stale: true, writes }; }
+  const [sceneryExtras, ambient, particles] = await Promise.all([
+    resolveSceneryExtras(gltf), buildAmbientSprites(gltf), buildAmbientParticles(gltf),
+  ]);
+  if (ctx.stale()) {
+    ctx.disposeObject3D(gltf.scene);
+    ctx.disposeObject3D(ambient.group);
+    ctx.disposeObject3D(particles.group);
+    return { stale: true, writes };
+  }
   const strictSurfaces = strictSurfacesOf(gltf.scene);
   const isWaterNode = (name: string, mat: import('../sceneryAssemblyRules.js').SurfaceMaterial | null | undefined) =>
     isWaterNodeRule(name, mat, { strictSurfaces });
-  const { maskTexOf, lmTexOf, detailTexOf, envTexOf, waterTexOf, decalTexOf } =
-    makeTexResolvers(gltf, sceneryExtras);
+  const masks = makeTexResolvers(gltf, sceneryExtras);
   const sceneryMeshes: SceneryMeshSample[] = [];
   let waterCoast: WaterCoastField | null = null;
   if (ctx.heightField && ctx.heightMeta) {
@@ -126,7 +134,7 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   }
   const { animLayerMats: assembledAnimMats } = assembleSceneryMaterials(gltf, {
     strictSurfaces,
-    masks: { maskTexOf, lmTexOf, detailTexOf, envTexOf, waterTexOf, decalTexOf },
+    masks,
     groundLayers, waterCoast, debug: DEBUG,
     onMesh: (o, waterMarked) => { sceneryMeshes.push({ o, water: waterMarked }); },
     skyFlagsAvailable,
@@ -154,8 +162,8 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
     writes.waterLevel = waterLevel;
   }
 
-  writes.animLayerMats = assembledAnimMats;
-  if (DEBUG) window.__animLayerMats = assembledAnimMats.length;
+  writes.animLayerMats = [...assembledAnimMats, ...ambient.materials, ...particles.materials];
+  if (DEBUG) window.__animLayerMats = writes.animLayerMats.length;
   if (DEBUG) {
     const waterMats: THREE.ShaderMaterial[] = [];
     gltf.scene.traverse((node) => {
@@ -178,6 +186,8 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   mapScenery.rotation.order = 'YXZ';
   mapScenery.rotation.set(-Math.PI / 2, Math.PI, 0);
   mapScenery.add(gltf.scene);
+  if (ambient.materials.length) mapScenery.add(ambient.group);
+  if (particles.materials.length) mapScenery.add(particles.group);
   ctx.scene.add(mapScenery);
   writes.mapScenery = mapScenery;
   ctx.onSceneryMounted(mapScenery, waterCoast ? (waterCoast.heightTex ?? null) : null);
@@ -300,6 +310,16 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   writes.meshOwner = meshOwner;
   writes.destruct = destruct;
   mapScenery.updateMatrixWorld(true);
+  // Single-cascade sun shadow: scenery/terrain are casters only (tanks receive;
+  // the lightmapped ground keeps its baked shadows and never samples this map).
+  gltf.scene.traverse((node) => {
+    const o = node as THREE.Mesh
+    if (!o.isMesh) return
+    const mat = Array.isArray(o.material) ? o.material[0] : o.material
+    const water = !!(mat && (mat as THREE.Material & { userData?: { water?: boolean } }).userData?.water)
+    const sky = !!(node as { userData?: { isSky?: boolean } }).userData?.isSky
+    o.castShadow = !water && !sky
+  });
   gltf.scene.traverse((o) => { o.matrixAutoUpdate = false; });
   mapScenery.matrixAutoUpdate = false;
   writes.variantLabel = activeVariant;

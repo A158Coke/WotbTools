@@ -1,0 +1,264 @@
+import { describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three'
+import { createAppearanceScene, garageViewMatrix } from './appearanceScene.js'
+import { attachmentVariantFiles, camouflageChoices, cosmeticPath } from './appearance.js'
+import type { GarageChoice } from './appearance.js'
+
+const models = vi.hoisted(() => new Map<string, unknown>())
+const paintUpdate = vi.hoisted(() => vi.fn())
+vi.mock('./projectedPaint.js', () => ({
+  createProjectedPaintLoader: () => async () => ({
+    setActive: vi.fn(), update: paintUpdate, dispose: vi.fn(), partial: false,
+  }),
+}))
+vi.mock('three/addons/loaders/GLTFLoader.js', () => ({
+  GLTFLoader: class {
+    async loadAsync(url: string) {
+      if (!models.has(url)) throw new Error('Not found')
+      const model = models.get(url)
+      return model instanceof THREE.Object3D ? { scene: model } : model
+    }
+  },
+}))
+vi.mock('../assetProvider.js', () => ({ assetProvider: { url: (path: string) => path } }))
+
+describe('armor appearance scene', () => {
+  const origin: GarageChoice['anchor'] = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }
+
+  it('uses the inverse garage spawn transform and rejects degenerate anchors', () => {
+    const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2)
+    const translation = new THREE.Vector3(5, 2, -4)
+    const scale = new THREE.Vector3(2, 1, 3)
+    const anchor = { translation: translation.toArray(), rotation: rotation.toArray(), scale: scale.toArray() }
+    const placement = new THREE.Matrix4().compose(translation, rotation, scale)
+    const matrix = garageViewMatrix(anchor)
+    const actual = new THREE.Vector3(0, 0, -2).applyMatrix4(placement).applyMatrix4(matrix)
+    expect(actual.distanceTo(new THREE.Vector3(0, 0, -2))).toBeLessThan(1e-12)
+    expect(() => garageViewMatrix({ ...anchor, scale: [0, 1, 1] })).toThrow('Invalid garage placement')
+  })
+
+  it('preserves simulation model transforms and follows attachment anchors across view modes', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    const anchor = new THREE.Group()
+    anchor.name = 'turret_01'
+    anchor.position.set(1, 0, 0)
+    tank.rotation.x = -Math.PI / 2
+    tank.add(anchor)
+    scene.add(tank)
+    const garage = new THREE.Group()
+    const exterior = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10))
+    exterior.position.set(500, 0, 0)
+    garage.add(exterior)
+    const paint = new THREE.Group()
+    const basis = new THREE.Group()
+    basis.rotation.x = -Math.PI / 2
+    const paintTurret = new THREE.Group()
+    paintTurret.name = 'turret_01'
+    const ornament = new THREE.Group()
+    ornament.userData.wotb = { poseAnchor: 'turret_01' }
+    paint.add(basis)
+    basis.add(paintTurret, ornament)
+    const accessory = new THREE.Group()
+    models.set('/garage/real/scene.glb', garage)
+    models.set('/camouflage/skins/test.glb', paint)
+    models.set('/attachments/parts/test.glb', accessory)
+    let show = true
+    let showGarage = true
+    const disposeDetachedModel = vi.fn()
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => show, garageAllowed: () => showGarage, disposeDetachedModel,
+    })
+    const result = await host.select({
+      tankId: 5,
+      garage: { id: 'real', file: 'real/scene.glb', anchor: { ...origin, translation: [5, 2, -4] }, names: {} },
+      paint: { key: 'skin', names: {}, kind: ['summer'], presets: { '5': { preview: { file: 'skins/test.glb' } } } },
+      attachment: { key: 'test', names: {}, placements: { '5': { parts: [
+        { file: 'parts/test.glb', anchor: 'turret_01', matrix: new THREE.Matrix4().makeTranslation(0, 0, 2).toArray() },
+      ] } } },
+    })
+    expect(result).toEqual({})
+    host.show()
+    expect(tank.visible).toBe(false)
+    expect(host.getVisualModel()).toBe(paint)
+    expect(tank.children).toEqual([anchor])
+    expect(tank.rotation.x).toBe(-Math.PI / 2)
+    expect(garage.position.toArray()).toEqual([-5, -2, 4])
+    expect(accessory.parent?.matrix.elements[12]).toEqual(1)
+    expect(accessory.parent?.matrix.elements[13]).toBeCloseTo(2)
+    const camera = new THREE.PerspectiveCamera()
+    const far = host.garageFarPlane(camera, 30)
+    expect(far).toBeGreaterThan(500)
+    showGarage = false
+    expect(host.garageFarPlane(camera, 30)).toBe(30)
+    showGarage = true
+    anchor.position.x = 3
+    anchor.rotation.z = Math.PI / 3
+    host.show()
+    expect(accessory.parent?.matrix.elements[12]).toBeCloseTo(3)
+    for (const node of [paintTurret, ornament]) {
+      node.updateWorldMatrix(true, false)
+      node.matrixWorld.elements.forEach((value, i) => expect(value).toBeCloseTo(anchor.matrixWorld.elements[i]))
+    }
+    show = false
+    host.show()
+    expect(tank.visible).toBe(true)
+    expect(host.getVisualModel()).toBe(tank)
+    expect(paint.visible).toBe(false)
+    expect(accessory.parent?.parent?.visible).toBe(false)
+    expect(garage.visible).toBe(true)
+    host.clearTank()
+    expect(scene.children).toEqual([tank, garage])
+    expect(disposeDetachedModel).toHaveBeenCalledTimes(2)
+    host.dispose()
+    expect(scene.children).toEqual([tank])
+    expect(host.garageFarPlane(camera, 30)).toBe(30)
+  })
+
+  it('advances a legendary skin animation and plays particle-only attachment nodes', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const skin = new THREE.Group()
+    const basis = new THREE.Group()
+    const joint = new THREE.Object3D()
+    joint.name = 'movingSkinJoint'
+    skin.add(basis)
+    basis.add(joint)
+    const clip = new THREE.AnimationClip('native', 2, [
+      new THREE.VectorKeyframeTrack('movingSkinJoint.position', [0, 2], [0, 0, 0, 2, 0, 0]),
+    ])
+    const particle = new THREE.Group()
+    const entry = {
+      texture: 0, frames: [[0, 0, 1, 1, 0, 0, 1, 1]], position: [0, 0, 0], size: [2, 2],
+      color: [1, 1, 1], duration: 2, life: 2, start: 0, end: 2, fps: 0, offset: 0,
+      axes: 'camera', blend: 'alpha', alpha: 1, loopFrames: false, blendFrames: false,
+    }
+    const parser = { getDependency: vi.fn().mockResolvedValue(new THREE.Texture()) }
+    particle.userData.ambientSprites = [entry]
+    const skinEffect = new THREE.Object3D()
+    skinEffect.userData.ambientSprites = [entry]
+    basis.add(skinEffect)
+    models.set('/camouflage/skins/motion.glb', { scene: skin, parser, animations: [clip] })
+    models.set('/attachments/parts/effects.glb', { scene: particle, parser })
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    const result = await host.select({
+      tankId: 5,
+      garage: null,
+      paint: { key: 'skin', names: {}, kind: ['summer'], presets: { '5': { preview: { file: 'skins/motion.glb' } } } },
+      attachment: { key: 'test', names: {}, placements: { '5': { partial: true, parts: [
+        { file: 'parts/effects.glb', anchor: null, matrix: new THREE.Matrix4().toArray() },
+      ] } } },
+    })
+    expect(result).toEqual({ attachment: 'unsupported' })
+    expect(joint.position.x).toEqual(0)
+    expect(parser.getDependency).toHaveBeenCalledTimes(2)
+    const now = vi.spyOn(performance, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1500)
+    try {
+      host.show()
+      host.show()
+      expect(joint.position.x).toBeCloseTo(0.5)
+      for (const node of [skinEffect, particle]) {
+        const sprites = node.getObjectByName('AmbientSprites')
+        const sprite = sprites?.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+        expect(sprite.material.uniforms.uTime.value).toBeCloseTo(0.5)
+      }
+    } finally {
+      now.mockRestore()
+      host.dispose()
+    }
+    expect(scene.children).toEqual([tank])
+  })
+
+  it('loads the mesh layer for a no-garage preview and honors an explicit garage state', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const combat = new THREE.Group()
+    combat.userData.ambientMeshParticles = [{
+      name: 'Glow_cylinder_battle', mesh: 0, texture: 1, matrix: new THREE.Matrix4().makeTranslation(0, 2, 0).toArray(),
+      rect: [0, 0, 1, 1], color: [0.4, 0.9, 1], alphaRamp: [[0, 1, 0, 0]], alphaSteps: 0,
+      rate: 15, life: 1000, start: 7.267, end: 1000, duration: 1000, offset: 0, playOnce: false, blend: 'premultiplied',
+    }]
+    const geometry = new THREE.SphereGeometry()
+    const texture = new THREE.Texture()
+    const parser = { getDependency: vi.fn(async (type: string) => type === 'mesh' ? new THREE.Mesh(geometry) : texture) }
+    models.set('/attachments/parts/battle.glb', { scene: combat, parser })
+    models.set('/attachments/parts/garage.glb', { scene: new THREE.Group(), parser })
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    const selection = {
+      tankId: 5, garage: null, paint: null,
+      attachment: { key: 'test', names: {}, placements: { '5': { parts: [{
+        file: 'parts/garage.glb', anchor: null, matrix: new THREE.Matrix4().toArray(),
+        states: { battle: { file: 'parts/battle.glb' }, garage: { file: 'parts/garage.glb' } },
+      }] } } },
+    }
+    expect(await host.select(selection)).toEqual({})
+    const mesh = scene.getObjectByName('Glow_cylinder_battle') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+    expect(mesh.geometry).toBe(geometry)
+    expect(new THREE.Vector3().setFromMatrixPosition(mesh.matrix).y).toBe(2)
+    expect(mesh.material.uniforms.uSprite.value).toBe(texture)
+    expect(mesh.material.depthWrite).toBe(false)
+    expect(await host.select({ ...selection, attachmentState: 'garage' })).toEqual({})
+    expect(scene.getObjectByName('Glow_cylinder_battle')).toBeUndefined()
+    host.dispose()
+  })
+
+  it('selects one attachment state for every anchor of the same item', () => {
+    const parts = [
+      { file: 'parts/a0.glb', variants: ['parts/a0.glb', 'parts/a1.glb', 'parts/a2.glb'], anchor: 'turret_01', matrix: [] },
+      { file: 'parts/b0.glb', variants: ['parts/b0.glb', 'parts/b1.glb', 'parts/b2.glb'], anchor: 'turret_02', matrix: [] },
+    ]
+    expect(attachmentVariantFiles(parts, () => 0)).toEqual(['parts/a0.glb', 'parts/b0.glb'])
+    expect(attachmentVariantFiles(parts, () => 0.99)).toEqual(['parts/a2.glb', 'parts/b2.glb'])
+    expect(attachmentVariantFiles([
+      parts[0],
+      { file: 'parts/static.glb', anchor: 'hull', matrix: [] },
+    ], () => 0.99)).toEqual(['parts/a2.glb', 'parts/static.glb'])
+  })
+
+  it('never selects a state a longer sibling list does not share', () => {
+    const parts = [
+      { file: 'parts/a0.glb', variants: ['parts/a0.glb', 'parts/a1.glb', 'parts/a2.glb'], anchor: 'turret_01', matrix: [] },
+      { file: 'parts/b0.glb', variants: ['parts/b0.glb', 'parts/b1.glb'], anchor: 'turret_02', matrix: [] },
+    ]
+    expect(attachmentVariantFiles(parts, () => 0.99)).toEqual(['parts/a1.glb', 'parts/b1.glb'])
+  })
+
+  it('scopes registered choices to the vehicle and confines relative asset paths', () => {
+    const items = [
+      { key: 'valid', names: {}, kind: ['summer'], tankIds: [5] },
+      { key: 'unrelated', names: {}, kind: ['winter'], tankIds: [7] },
+      { key: 'attachment', names: {}, kind: ['customization'], tankIds: [5] },
+    ]
+    expect(camouflageChoices(items, 5).map(({ key }) => key)).toEqual(['valid'])
+    expect(cosmeticPath('garage', 'my garage/scene.glb')).toBe('/garage/my%20garage/scene.glb')
+    expect(() => cosmeticPath('garage', '../tank/5.json')).toThrow()
+  })
+
+  it('advances projected camouflage animation time on every show', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    paintUpdate.mockClear()
+    const result = await host.select({
+      tankId: 5, garage: null, attachment: null,
+      paint: { key: 'animated', names: {}, kind: ['summer'], tankIds: [5] },
+    })
+    expect(result).toEqual({})
+    host.show()
+    expect(paintUpdate).toHaveBeenCalledTimes(1)
+    expect(typeof paintUpdate.mock.calls[0][0]).toBe('number')
+  })
+})

@@ -1,0 +1,407 @@
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { assetProvider } from '../assetProvider.js'
+import { attachmentPreviewStates, attachmentVariantFiles, cosmeticPath, selectAttachmentPreviewState } from './appearance.js'
+import type { AppearanceResult, AppearanceSelection, GarageChoice } from './appearance.js'
+import { createProjectedPaintLoader } from './projectedPaint.js'
+import { setupAttachmentAnimation, setupCosmeticMotion } from './cosmeticMotion.js'
+import { buildAmbientParticles } from '../playback/ambientParticles.js'
+import { buildAmbientSprites } from '../playback/ambientSprites.js'
+import { buildAttachmentMeshParticles } from './attachmentMeshParticles.js'
+import { buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
+import { setupAttachmentMaterials } from './attachmentMaterials.js'
+import type { Motion } from './cosmeticMotion.js'
+import { createAttachmentParticleDepth } from './attachmentParticleDepth.js'
+import { applyMaterialTextureAnisotropy } from '../sceneryMaterials.js'
+import { configureGarageLighting, loadGarageLightRig } from './garageLighting.js'
+import type { GarageLightRig } from './garageLighting.js'
+
+export function garageViewMatrix(anchor: GarageChoice['anchor']): THREE.Matrix4 {
+  const { translation, rotation, scale } = anchor
+  if (translation.length !== 3 || rotation.length !== 4 || scale.length !== 3
+      || ![...translation, ...rotation, ...scale].every(Number.isFinite)
+      || !rotation.some(Boolean) || scale.some(value => value === 0)) {
+    throw new Error('Invalid garage placement')
+  }
+  const quaternion = new THREE.Quaternion().fromArray(rotation).normalize()
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3().fromArray(translation), quaternion, new THREE.Vector3().fromArray(scale),
+  ).invert()
+}
+
+type Layer = {
+  show(active: boolean): void
+  update?: (now: number) => void
+  dispose(): void
+  softMaterials?: THREE.ShaderMaterial[]
+}
+type Outcome = 'unsupported' | 'error' | undefined
+type LoadedLayer = { layer: Layer; partial?: boolean; bounds?: THREE.Sphere; lighting?: GarageLightRig }
+
+function legendaryPose(tank: THREE.Object3D, skin: THREE.Object3D) {
+  // The exporter places body nodes with geometry baked in native tank space
+  // below a single DAVA-to-glTF basis node. Drive those nodes with the live rig.
+  const basis = skin.children[0]
+  if (!basis || skin.children.length !== 1) return () => {}
+  skin.updateWorldMatrix(true, true)
+  const inverseBasis = basis.matrixWorld.clone().invert()
+  const links: { target: THREE.Object3D; source: THREE.Object3D; rest: THREE.Matrix4 }[] = []
+  basis.traverse(target => {
+    const anchor = target.userData.wotb?.poseAnchor
+      ?? (/^(?:turret_\d+|gun_\d+(?:_mask)?)$/u.test(target.name) ? target.name : null)
+    const source = anchor ? tank.getObjectByName(anchor) : undefined
+    if (!source) return
+    target.matrixAutoUpdate = false
+    links.push({ target, source, rest: new THREE.Matrix4().multiplyMatrices(inverseBasis, target.matrixWorld) })
+  })
+  return () => {
+    for (const { target, source, rest } of links) {
+      source.updateWorldMatrix(true, false)
+      target.parent!.updateWorldMatrix(true, false)
+      target.matrix.copy(target.parent!.matrixWorld).invert().multiply(source.matrixWorld).multiply(rest)
+      target.matrixWorldNeedsUpdate = true
+      target.visible = source.visible
+    }
+  }
+}
+
+function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null): Motion & { softMaterials: THREE.ShaderMaterial[] } {
+  let begin: number | undefined
+  return {
+    softMaterials: materials.filter(material => !!material.uniforms.uSoftDepthSlope),
+    update(now) {
+      begin ??= now
+      const elapsed = now - begin
+      const time = cycle === null ? elapsed : elapsed % cycle
+      for (const material of materials) material.uniforms.uTime.value = time
+    },
+    dispose() {
+      const atlases = new Set<THREE.Texture>(materials.flatMap(({ uniforms }) =>
+        [uniforms.uSprite.value, uniforms.uMask?.value, uniforms.uFlow?.value, uniforms.uNoise?.value, uniforms.uVertexTexture?.value].filter(texture => texture instanceof THREE.Texture)))
+      atlases.forEach(atlas => atlas.dispose())
+    },
+  }
+}
+
+async function setupParticleEffects(model: THREE.Object3D, parser: Awaited<ReturnType<GLTFLoader['loadAsync']>>['parser']) {
+  const targets: THREE.Object3D[] = []
+  model.traverse(node => {
+    if (Array.isArray(node.userData.ambientParticles) || Array.isArray(node.userData.ambientSprites)
+        || Array.isArray(node.userData.ambientMeshParticles) || Array.isArray(node.userData.attachmentStripes)) targets.push(node)
+  })
+  const materials = await Promise.all(targets.map(async target => {
+    const effects = await Promise.all([
+      buildAmbientParticles({ scene: target, parser }),
+      buildAmbientSprites({ scene: target, parser }),
+      buildAttachmentMeshParticles({ scene: target, parser }),
+      buildAttachmentParticleStripes({ scene: target, parser }),
+    ])
+    for (const effect of effects) {
+      if (effect.materials.length) target.add(effect.group)
+    }
+    return effects.flatMap(effect => effect.materials)
+  }))
+  const active = materials.flat()
+  const cycle = model.userData.wotbAttachmentParticleLoop
+  return active.length ? particleMotion(active, typeof cycle === 'number' && Number.isFinite(cycle) && cycle > 0 ? cycle : null) : null
+}
+
+export function createAppearanceScene(deps: {
+  getScene: () => THREE.Scene
+  getTank: () => THREE.Object3D | null
+  getTankId: () => number | null
+  disposeDetachedModel: (scene: THREE.Object3D) => void
+  paintAllowed: () => boolean
+  garageAllowed: () => boolean
+  textureAnisotropy?: () => number
+  setGarageLighting?: (active: boolean, lighting?: GarageLightRig) => void
+}) {
+  const paintLoader = createProjectedPaintLoader(deps.textureAnisotropy)
+  const loader = new GLTFLoader()
+  const particleDepth = createAttachmentParticleDepth()
+  function slot() {
+    let key: string | null = null
+    let layer: Layer | null = null
+    let bounds: THREE.Sphere | undefined
+    let lighting: GarageLightRig | undefined
+    let pending: Promise<Outcome> = Promise.resolve(undefined)
+    let epoch = 0
+    function clear() {
+      epoch += 1
+      key = null
+      layer?.dispose()
+      layer = null
+      bounds = undefined
+      lighting = undefined
+      pending = Promise.resolve(undefined)
+    }
+    return {
+      clear,
+      getBounds: () => bounds,
+      getLighting: () => lighting,
+      getSoftMaterials: () => layer?.softMaterials ?? [],
+      show(active: boolean, now?: number) {
+        layer?.show(active)
+        if (active && now !== undefined) layer?.update?.(now)
+      },
+      select(next: string, load: () => Promise<LoadedLayer | null>) {
+        if (key === next) return pending
+        clear()
+        key = next
+        const stamp = epoch
+        pending = load().then(value => {
+          if (stamp !== epoch) {
+            value?.layer.dispose()
+            return undefined
+          }
+          if (!value) return 'unsupported'
+          layer = value.layer
+          bounds = value.bounds
+          lighting = value.lighting
+          return value.partial ? 'unsupported' : undefined
+        }).catch(() => stamp === epoch ? 'error' : undefined)
+        return pending
+      },
+    }
+  }
+  const paint = slot()
+  const attachment = slot()
+  const garage = slot()
+  let activeLegendary: THREE.Object3D | null = null
+  function sceneLayer(scene: THREE.Object3D, lighting?: GarageLightRig): Layer {
+    scene.visible = false
+    deps.getScene().add(scene)
+    return {
+      show(active) { scene.visible = active },
+      dispose() {
+        scene.removeFromParent()
+        lighting?.dispose()
+        deps.disposeDetachedModel(scene)
+      },
+    }
+  }
+  async function load(dir: string, file: string) {
+    const { scene: model, parser, animations = [] } = await loader.loadAsync(assetProvider.url(cosmeticPath(dir, file)))
+    const anisotropy = deps.textureAnisotropy?.() ?? 1
+    if (deps.textureAnisotropy) applyMaterialTextureAnisotropy(model, anisotropy)
+    if (dir === 'garage') {
+      try {
+        await configureGarageLighting(model, index => parser.getDependency('texture', index), anisotropy)
+      } catch (error) {
+        deps.disposeDetachedModel(model)
+        throw error
+      }
+    } else model.traverse(node => {
+      const mesh = node as THREE.Mesh
+      if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true
+    })
+    return { model, parser, animations }
+  }
+  function show() {
+    const visual = deps.paintAllowed()
+    const now = performance.now() / 1000
+    paint.show(visual, now)
+    attachment.show(visual, now)
+    const showGarage = deps.garageAllowed()
+    garage.show(showGarage)
+    deps.setGarageLighting?.(showGarage && !!garage.getBounds(), showGarage ? garage.getLighting() : undefined)
+  }
+  function clearTank() {
+    paint.clear()
+    attachment.clear()
+  }
+  function garageFarPlane(camera: THREE.PerspectiveCamera, minimum: number) {
+    const bounds = deps.garageAllowed() ? garage.getBounds() : undefined
+    return bounds ? Math.max(minimum, bounds.center.distanceTo(camera.position) + bounds.radius) : minimum
+  }
+  function dispose() {
+    clearTank()
+    garage.clear()
+    particleDepth.dispose()
+  }
+  async function select(selection: AppearanceSelection): Promise<AppearanceResult> {
+    const tank = deps.getTank()
+    const { tankId, garage: garageChoice, paint: paintChoice, attachment: attachmentChoice } = selection
+    if (!tank || Number(deps.getTankId()) !== tankId) return {}
+    const work: [keyof AppearanceResult, Promise<Outcome>][] = []
+    if (garageChoice) {
+      work.push(['garage', garage.select(garageChoice.id, async () => {
+        const matrix = garageViewMatrix(garageChoice.anchor)
+        const { model: scene, parser } = await load('garage', garageChoice.file)
+        let lighting: GarageLightRig | undefined
+        try {
+          const data = parser?.json.asset?.extras?.wotbGarageLighting
+          lighting = await loadGarageLightRig(scene, data, index => parser.getDependency('texture', index),
+            garageChoice.anchor.translation, matrix)
+        } catch (error) {
+          deps.disposeDetachedModel(scene)
+          throw error
+        }
+        scene.applyMatrix4(matrix)
+        const box = new THREE.Box3().setFromObject(scene)
+        return {
+          layer: sceneLayer(scene, lighting),
+          bounds: box.isEmpty() ? undefined : box.getBoundingSphere(new THREE.Sphere()),
+          lighting,
+        }
+      })])
+    } else garage.clear()
+    if (paintChoice) {
+      work.push(['paint', paint.select(paintChoice.key, async () => {
+        const preset = paintChoice.presets?.[tankId]
+        if (!preset) {
+          const projected = await paintLoader(tank, tankId, paintChoice.key)
+          return projected
+            ? { layer: { show: projected.setActive, update: projected.update, dispose: projected.dispose },
+                partial: projected.partial }
+            : null
+        }
+        if (!preset.preview.file) return null
+        const { model: skin, parser, animations } = await load('camouflage', preset.preview.file)
+        const particles = await setupParticleEffects(skin, parser)
+        const skeleton = setupAttachmentAnimation(skin, animations)
+        const motion = setupCosmeticMotion(skin)
+        setupAttachmentMaterials(skin)
+        const syncPose = legendaryPose(tank, skin)
+        const layer = sceneLayer(skin)
+        const restoreTank = () => {
+          if (activeLegendary !== skin) return
+          activeLegendary = null
+          tank.visible = true
+        }
+        return { layer: {
+          show(active) {
+            if (active) {
+              syncPose()
+              tank.visible = false
+              activeLegendary = skin
+            } else restoreTank()
+            layer.show(active)
+          },
+          update(now) {
+            particles?.update(now)
+            skeleton?.update(now)
+            motion?.update(now)
+          },
+          dispose() {
+            restoreTank()
+            skeleton?.dispose()
+            motion?.dispose()
+            particles?.dispose()
+            layer.dispose()
+          },
+        }, partial: skin.userData.wotbCosmeticsPartial === true }
+      })])
+    } else paint.clear()
+    if (attachmentChoice) {
+      const placement = attachmentChoice.placements[tankId]
+      const states = attachmentPreviewStates(placement?.parts ?? [])
+      const state = selectAttachmentPreviewState(states, !!garageChoice, selection.attachmentState)
+      const inGarage = state ? state === 'garage' : !!garageChoice
+      work.push(['attachment', attachment.select(JSON.stringify([attachmentChoice.key, state, inGarage, selection.attachmentReplay ?? 0]), async () => {
+        if (!placement || placement.error || !placement.parts?.length) return null
+        const parts = inGarage ? placement.parts : placement.parts.filter(part => !part.hangarOnly)
+        const files = attachmentVariantFiles(parts)
+        const stateAssets = parts.map(part => state && part.states?.[state])
+        const slots = parts.map((part, index) => {
+          const anchor = part.anchor === null ? tank : tank.getObjectByName(part.anchor)
+          if (!anchor || part.matrix.length !== 16 || !part.matrix.every(Number.isFinite)) return null
+          return { anchor, file: stateAssets[index]?.file ?? files[index], local: new THREE.Matrix4().fromArray(part.matrix) }
+        })
+        if (slots.some(slot => !slot)) return null
+        const attached = await Promise.allSettled(slots.map(async slot => {
+          const { model: scene, animations, parser } = await load('attachments', slot!.file)
+          const mount = new THREE.Group()
+          mount.matrixAutoUpdate = false
+          mount.add(scene)
+          return { ...slot!, mount, model: scene, animations, parser }
+        }))
+        const loaded = attached.flatMap(entry => entry.status === 'fulfilled' ? [entry.value] : [])
+        if (loaded.length !== slots.length) {
+          loaded.forEach(({ mount }) => deps.disposeDetachedModel(mount))
+          throw new Error('Attachment load failed')
+        }
+        const scene = new THREE.Group()
+        loaded.forEach(({ mount }) => scene.add(mount))
+        const layer = sceneLayer(scene)
+        const motion: Motion | null = setupCosmeticMotion(scene)
+        setupAttachmentMaterials(scene)
+        const effects = await Promise.all(loaded.map(({ model, parser }) => setupParticleEffects(model, parser)))
+        const skeletons = loaded.flatMap(({ model, animations }) => {
+          const animation = setupAttachmentAnimation(model, animations)
+          return animation ? [animation] : []
+        })
+        const visibilityTracks: { node: THREE.Object3D; frames: [number, boolean][] }[] = []
+        scene.traverse(node => {
+          const frames: unknown = node.userData.wotbAttachmentVisibility
+          if (Array.isArray(frames) && frames.length && frames.every((key, i) => Array.isArray(key)
+              && key.length === 2 && Number.isFinite(key[0]) && key[0] >= 0
+              && typeof key[1] === 'boolean' && (i === 0 || key[0] > frames[i - 1][0]))) {
+            node.visible = frames[0][0] === 0 && frames[0][1]
+            visibilityTracks.push({ node, frames })
+          }
+        })
+        let begin: number | undefined
+        return { layer: {
+          softMaterials: effects.flatMap(effect => effect?.softMaterials ?? []),
+          show(active) {
+            layer.show(active)
+            if (!active) return
+            for (const { anchor, mount, local } of loaded) {
+              anchor.updateWorldMatrix(true, false)
+              mount.matrix.multiplyMatrices(anchor.matrixWorld, local)
+              mount.matrixWorldNeedsUpdate = true
+              // The tank root itself is hidden for a static legendary model.
+              // Its configured turret and gun nodes still determine slot validity.
+              mount.visible = true
+              for (let parent: THREE.Object3D | null = anchor; parent && parent !== tank; parent = parent.parent) {
+                if (!parent.visible) { mount.visible = false; break }
+              }
+            }
+          },
+          update(now) {
+            motion?.update(now)
+            effects.forEach(effect => effect?.update(now))
+            begin ??= now
+            for (const { model } of loaded) {
+              const hideAt = model.userData.wotbAttachmentHideAt
+              if (typeof hideAt === 'number' && Number.isFinite(hideAt) && hideAt >= 0) {
+                model.visible = now - begin < hideAt
+              }
+            }
+            const elapsed = now - begin
+            for (const { node, frames } of visibilityTracks) {
+              let visible = false
+              for (const [at, active] of frames) {
+                if (at > elapsed) break
+                visible = active
+              }
+              node.visible = visible
+            }
+            skeletons.forEach(animation => animation.update(now))
+          },
+          dispose() {
+            skeletons.forEach(animation => animation.dispose())
+            motion?.dispose()
+            effects.forEach(effect => effect?.dispose())
+            layer.dispose()
+          },
+        }, partial: placement.partial || parts.some((part, index) => (stateAssets[index]?.partial ?? part.partial) === true) }
+      })])
+    } else attachment.clear()
+    const results: AppearanceResult = {}
+    await Promise.all(work.map(async ([kind, promise]) => {
+      const status = await promise
+      if (status) results[kind] = status
+    }))
+    return results
+  }
+  return {
+    show, select, clearTank, dispose, garageFarPlane,
+    captureAttachmentDepth(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      particleDepth.capture(renderer, deps.getScene(), camera, deps.paintAllowed() ? attachment.getSoftMaterials() : [])
+    },
+    hasGarage: () => deps.garageAllowed() && !!garage.getBounds(),
+    getVisualModel: () => activeLegendary ?? deps.getTank(),
+  }
+}

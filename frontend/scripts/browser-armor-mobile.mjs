@@ -1,15 +1,11 @@
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
-import { armorLayoutProbe, applyLoadedFixture, check, checkCommonGeometry, checkSceneBand, isCompactScene, checkTouchTargets, resultHeightBudget, rectsOverlap, checkCompactLandscapeHud } from './test-armor-mobile-geometry.mjs'
+import { armorLayoutProbe, applyLoadedFixture, check, checkCommonGeometry, checkSceneBand, isCompactScene, checkTouchTargets, resultHeightBudget, rectsOverlap, checkInspectorRegions, checkCompactLandscapeHud } from './test-armor-mobile-geometry.mjs'
 import { SHOT_SCENARIOS, SHOT_LANDSCAPE_SCENARIOS, runShotActionsScenario, runShotLandscapeScenario } from './test-armor-mobile-shot-scenarios.mjs'
 import { Page, delay } from './browser-page.mjs'
 import { parseScenarioArgs, selectShard } from './browser-scenario-args.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
 import { FIXTURE_SECOND_TANK_ID, FIXTURE_TANK_CACHE, FIXTURE_TANK_DATA, FIXTURE_TANK_ID, startFixtureAssetPack } from './browser-fixtures/fixture-asset-pack.mjs'
 
-const COMPACT_SCREENSHOT_DIR = fileURLToPath(new URL('../../tmp/armor-landscape-compact-hud/', import.meta.url))
 
 
 async function dismissStatusOverlays(page) {
@@ -31,6 +27,8 @@ const MOBILE_SCENARIOS = [
 ]
 
 const ASSETLESS_SCENARIO = { name: 'armor-390x844-no-assets-coarse', width: 390, height: 844, touch: true, assetless: true }
+
+const DYNAMIC_SCENARIO = { name: 'armor-dynamic-icon', width: 1024, height: 768, touch: false }
 
 const BACK_SCENARIO = { name: 'armor-390x844-with-back-coarse', width: 390, height: 844, touch: true }
 
@@ -75,21 +73,15 @@ async function runMobileScenario(env, scenario) {
     check(failures, initial.topBar && initial.topBar.height >= 44,
       `${label}: 车名未加载时顶栏塌陷（height=${initial.topBar?.height}）`)
   } else {
-    check(failures, initial.infoPanel?.visible === true && initial.infoPanelHeight !== null && initial.infoPanelHeight <= 26,
+    check(failures, initial.infoPanel?.visible === true && initial.infoPanelHeight !== null && initial.infoPanelHeight <= 46,
       `${label}: 顶栏信息行不是单行（#info-panel 高 ${initial.infoPanelHeight}px；长车名 + ru 等级/类型/国籍不得换行）`)
     check(failures, initial.infoPanelOverflowX === 'hidden',
       `${label}: 顶栏信息行没有裁剪（overflow-x=${initial.infoPanelOverflowX}；长车名会画到「参数」按钮下面）`)
   }
   check(failures, initial.topBar && initial.root && Math.abs((initial.topBar.top - initial.root.top) - 8) <= 2,
     `${label}: 顶栏没有贴 armor-view 顶边（top=${initial.topBar?.top} root top=${initial.root?.top}，期望间距 8）`)
-  check(failures, initial.topBar && initial.topBar.height <= 56,
-    `${label}: 顶栏高度 ${initial.topBar?.height}px，超过 56px 单行预算`)
-  check(failures, initial.topBar && initial.root && Math.abs((initial.root.right - initial.topBar.right) - 8) <= 2,
-    `${label}: 顶栏没有贴 armor-view 右缘（right=${initial.topBar?.right} root right=${initial.root?.right}，期望间距 8）`)
-  check(failures, initial.bottomBar && initial.bottomBar.height <= 130,
-    `${label}: 底栏高度 ${initial.bottomBar?.height}px，超过两行预算 130px（弹种 + 视图开关各一行）`)
-  check(failures, initial.bottomBar && initial.root && Math.abs((initial.root.bottom - initial.bottomBar.bottom) - 8) <= 2,
-    `${label}: 底栏没有贴底（bottom=${initial.bottomBar?.bottom}，armor-view bottom=${initial.root?.bottom}，期望间距 8）`)
+  check(failures, initial.heading?.height <= 56, `${label}: vehicle card heading exceeds the single-row touch budget`)
+  checkInspectorRegions(failures, initial, label)
   check(failures, !initial.selectors?.visible,
     `${label}: 参数面板默认应收起（selectors visible=${initial.selectors?.visible}）`)
   check(failures, initial.toolsOpen === false && initial.tools?.ariaExpanded === 'false',
@@ -106,9 +98,8 @@ async function runMobileScenario(env, scenario) {
   checkSceneBand(failures, initial, label)
   if (initial.turretControls?.visible) {
     check(failures, initial.turretRowsInline === true, `${label}: 炮塔 / 炮管角度条不是单行`)
-    check(failures, initial.turretControls.height <= 48, `${label}: 角度条高度 ${initial.turretControls.height}px 超过单行预算`)
-    check(failures, initial.turretControls.top >= initial.topBar.bottom - 1,
-      `${label}: 角度条与顶栏重叠（top=${initial.turretControls.top} < 顶栏 bottom=${initial.topBar.bottom}）`)
+    check(failures, initial.turretControls.top >= initial.heading.bottom - 1 && initial.turretControls.bottom <= initial.topBar.bottom + 1,
+      `${label}: 角度条应位于合并卡片的标题行下方`)
     check(failures, initial.turretControls.bottom <= initial.bottomBar.top,
       `${label}: 角度条与底栏重叠（bottom=${initial.turretControls.bottom} > 底栏 top=${initial.bottomBar.top}）`)
   }
@@ -123,14 +114,7 @@ async function runMobileScenario(env, scenario) {
   check(failures, opened.toolsOpen === true && opened.tools?.ariaExpanded === 'true',
     `${label}: 点击后面板未标记展开（is-tools-open=${opened.toolsOpen} aria=${opened.tools?.ariaExpanded}）`)
   check(failures, opened.selectors?.visible === true, `${label}: 点击后参数面板仍不可见`)
-  check(failures, opened.selectors && opened.selectors.top >= opened.tools.bottom - 1,
-    `${label}: 参数面板没有挂在顶栏第一行（开关）下方（panel top=${opened.selectors?.top} tools bottom=${opened.tools?.bottom}）`)
-  check(failures, opened.selectors && opened.topBar && opened.selectors.bottom <= opened.topBar.bottom - 1,
-    `${label}: 参数面板越出顶栏卡片（panel bottom=${opened.selectors?.bottom} bar bottom=${opened.topBar?.bottom}）`)
-  check(failures, opened.selectors && opened.selectors.bottom <= opened.root.bottom - 4,
-    `${label}: 参数面板越出 armor-view 底边（panel bottom=${opened.selectors?.bottom} root bottom=${opened.root.bottom}）`)
-  check(failures, opened.selectors && opened.selectors.height <= opened.root.height * 0.46 + 2,
-    `${label}: 参数面板高度 ${opened.selectors?.height}px 超过 46% 视口上限`)
+  checkInspectorRegions(failures, opened, label)
   check(failures, opened.targetSelect?.visible === true, `${label}: 参数面板里没有可用的目标 / 选车按钮`)
   if (!scenario.assetless) {
     check(failures, opened.configSelect?.visible === true && opened.configSelect.height >= 43.5,
@@ -141,18 +125,18 @@ async function runMobileScenario(env, scenario) {
     check(failures, opened.eqOpts.length === 4
       && opened.eqOpts.some((option) => !option.visible && option.id === 'armor-state-opt')
       && opened.eqOpts.some((option) => !option.visible && option.id === 'pitch-device-opt'),
-      `${label}: 静态夹具应有 2 个隐藏装备项（#armor-state-opt 动态装甲、#pitch-device-opt 无 122 槽位），`
+      `${label}: 静态夹具应隐藏动态装甲及没有 122 槽位的俯角设备，`
       + `实测隐藏项 [${opened.eqOpts.filter((option) => !option.visible).map((option) => option.id || option.text).join(',')}]`)
     for (const option of visibleEq) {
       check(failures, option.height >= 43.5,
         `${label}: 装备「${option.text}」label 命中区 ${option.width}x${option.height}，低于 44px`)
       check(failures, option.clipped === false,
-        `${label}: 装备「${option.text}」label 文案溢出盒子（width=${option.width} 需要 ≥${option.needed}）`)
+        `${label}: 装备「${option.text}」图标溢出盒子（width=${option.width}）`)
     }
     if (visibleEq.length === 2) {
       const [first, second] = visibleEq
-      check(failures, first.right <= second.left + 1,
-        `${label}: 两个装备 label 重叠（第一个 right=${first.right} > 第二个 left=${second.left}）`)
+      check(failures, first.right === second.right,
+        `${label}: 两个装备开关应在同一列（${first.right}/${second.right}）`)
     }
   }
   checkCommonGeometry(failures, opened, `${label} (expanded)`)
@@ -258,12 +242,9 @@ async function runMobileBackScenario(env, scenario) {
   const label = scenario.name
   check(failures, layout.back?.visible === true, `${label}: 返回键未显示`)
   checkTouchTargets(failures, layout, label)
-  check(failures, layout.topBar.left >= layout.back.right - 1,
-    `${label}: 顶栏与返回键重叠（bar left=${layout.topBar.left} back right=${layout.back.right}）`)
-  check(failures, layout.root && Math.abs((layout.topBar.top - layout.root.top) - 8) <= 2 && Math.abs((layout.back.top - layout.root.top) - 8) <= 2,
-    `${label}: 返回键与顶栏不在同一行或没有贴 armor-view 顶边（back top=${layout.back.top} bar top=${layout.topBar.top} root top=${layout.root?.top}）`)
-  check(failures, layout.root && Math.abs((layout.topBar.left - layout.root.left) - 60) <= 2,
-    `${label}: 顶栏没有给返回键让出位置（bar left=${layout.topBar.left} root left=${layout.root?.left}，期望间距 60）`)
+  check(failures, layout.unifiedVehicleCard && layout.back.left >= layout.topBar.left
+    && layout.back.right <= layout.topBar.right, `${label}: return button must be inside the vehicle card`)
+  check(failures, Math.abs(layout.topBar.top - layout.root.top - 8) <= 2, `${label}: card must start at the scene inset`)
   checkSceneBand(failures, layout, label)
   checkCommonGeometry(failures, layout, label)
 
@@ -316,10 +297,7 @@ async function runDesktopScenario(env, scenario) {
     `${label}: 桌面档设置面板默认应收起（visible=${layout.selectors?.visible}）`)
   check(failures, layout.toolsOpen === false && layout.tools?.ariaExpanded === 'false',
     `${label}: 桌面档默认收起状态不正确（is-tools-open=${layout.toolsOpen} aria=${layout.tools?.ariaExpanded}）`)
-  const backRel = layout.back && layout.root
-    ? { top: layout.back.top - layout.root.top, left: layout.back.left - layout.root.left } : null
-  const barRel = layout.topBar && layout.root
-    ? { top: layout.topBar.top - layout.root.top, left: layout.topBar.left - layout.root.left } : null
+  const barRel = { top: layout.topBar.top - layout.root.top, left: layout.topBar.left - layout.root.left }
   const compactScene = isCompactScene(layout)
   const expectedSpace2 = compactScene ? 6 : 8
   const expectedSpace5 = compactScene ? 15 : 20
@@ -327,49 +305,34 @@ async function runDesktopScenario(env, scenario) {
   const sceneSpace5 = layout.sceneTokens?.space5 ?? 20
   check(failures, sceneSpace2 === expectedSpace2 && sceneSpace5 === expectedSpace5,
     `${label}: 场景间距 token space-2/space-5 为 ${sceneSpace2}/${sceneSpace5}，期望 ${expectedSpace2}/${expectedSpace5}`)
-  const coexistVertical = layout.back && layout.topBar
-    && Math.abs((layout.topBar.top - layout.back.bottom) - sceneSpace2) <= 2
-    && Math.abs(barRel.left - sceneSpace5) <= 2
-  const coexistHorizontal = layout.back && layout.topBar
-    && Math.abs((layout.topBar.left - layout.back.right) - sceneSpace2) <= 2
-    && Math.abs(barRel.top - sceneSpace5) <= 2
-  const coexistMergedCapsule = scenario.phoneLandscape && scenario.height <= 500 && layout.back && layout.topBar
-    && Math.abs(layout.topBar.left - layout.back.right) <= 1
-    && Math.abs(layout.topBar.top - layout.back.top) <= 1
-    && Math.abs(layout.topBar.height - layout.back.height) <= 1
-  const backInsetLeft = scenario.phoneLandscape ? sceneSpace5 + 52 : sceneSpace5
-  check(failures, !!backRel && Math.abs(backRel.top - sceneSpace5) <= 2 && Math.abs(backRel.left - backInsetLeft) <= 2,
-    `${label}: 返回键没有贴 armor-view 左上 inset ${sceneSpace5}/${backInsetLeft}（back=${JSON.stringify(backRel)}）`)
+  const cardInset = scenario.phoneLandscape ? sceneSpace5 + 52 : sceneSpace5
+  check(failures, Math.abs(barRel.top - sceneSpace5) <= 2 && Math.abs(barRel.left - cardInset) <= 2,
+    `${label}: combined card must begin at the safe-area inset`)
   if (scenario.phoneLandscape) {
     const menu = await page.evaluate(`(() => { const el = document.querySelector('[data-testid="nav-menu"]'); if (!el) return null; const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { right: r.right, hit: !!hit && el.contains(hit) } })()`)
     check(failures, menu?.hit === true && layout.back && menu.right <= layout.back.left,
       `${label}: 沉浸态左上菜单按钮不可达或与返回键重叠（menu=${JSON.stringify(menu)} back.left=${layout.back?.left}）`)
   }
-  check(failures, coexistVertical || coexistHorizontal || coexistMergedCapsule,
-    `${label}: 顶栏未在返回键下方 / 右侧留出 space-2，也未与返回键并成同一条胶囊（bar=${JSON.stringify(barRel)} back=${JSON.stringify(layout.back && { bottom: layout.back.bottom, right: layout.back.right })}）`)
-  if (scenario.phoneLandscape) {
-    check(failures, layout.bottomBar && layout.root
-      && Math.abs((layout.root.bottom - layout.bottomBar.bottom) - sceneSpace2) <= 2 && Math.abs((layout.root.right - layout.bottomBar.right) - sceneSpace5) <= 2,
-      `${label}: 射击快捷面板没有停在右下拇指区（bottom=${layout.bottomBar?.bottom} right=${layout.bottomBar?.right}，期望间距 ${sceneSpace2}/${sceneSpace5}）`)
-  } else {
-    check(failures, layout.bottomBar && layout.root
-      && Math.abs((layout.bottomBar.top - layout.root.top) - 20) <= 2 && Math.abs((layout.root.right - layout.bottomBar.right) - 20) <= 2,
-      `${label}: 底栏没有回到右上角（top=${layout.bottomBar?.top} right=${layout.bottomBar?.right} root right=${layout.root?.right}，期望相对 20/20）`)
+  checkInspectorRegions(failures, layout, label)
+  const panelWidth = layout.rightBar?.width
+  const modeState = () => page.evaluate(`[...document.querySelectorAll('#view-toggle > button[aria-pressed="true"]')].map(button => button.id)`)
+  for (const mode of ['collision-btn', 'collision-btn', 'armor-model-btn', 'penetration-btn']) {
+    const point = await page.callWith(id => {
+      const button = document.getElementById(id)
+      const { left, top, width, height } = button.getBoundingClientRect()
+      const x = left + width / 2, y = top + height / 2
+      return { x, y, hit: button.contains(document.elementFromPoint(x, y)) }
+    }, mode)
+    check(failures, point.hit, `${label}: ${mode} is covered by another control`)
+    await page.tap({ x: point.x, y: point.y, touch: scenario.touch })
+    check(failures, JSON.stringify(await modeState()) === JSON.stringify([mode]), `${label}: expected only ${mode} to be active`)
+    const thickness = await page.evaluate(`!document.querySelector('#armor-filters').hidden`)
+    check(failures, thickness === (mode === 'collision-btn'), `${label}: thickness filters are out of sync`)
   }
-  const compactLandscape = scenario.phoneLandscape && scenario.height <= 500
-  check(failures, layout.viewToggleDisplay === 'flex' || (compactLandscape && layout.viewToggleDisplay === 'grid'),
-    `${label}: 视图开关不是桌面 flex 布局（display=${layout.viewToggleDisplay}）`)
-  const panelWidth = layout.bottomBar?.width
-  await page.evaluate(`document.getElementById('collision-btn').click()`)
-  await delay(200)
-  const thicknessLayout = await page.probe(armorLayoutProbe)
-  check(failures, thicknessLayout.bottomBar?.width === panelWidth,
-    `${label}: 进入装甲厚度模式后右上角面板宽度变化（${panelWidth} → ${thicknessLayout.bottomBar?.width}px）`)
-  await page.evaluate(`document.getElementById('collision-btn').click()`)
-  await delay(200)
+  check(failures, (await page.probe(armorLayoutProbe)).rightBar?.width === panelWidth, `${label}: switching modes resized the ammo panel`)
 
   await page.installInputTrace()
-  await page.tap({ ...layout.tools.center, touch: scenario.touch })
+  await page.tap({ ...(await page.probe(armorLayoutProbe)).tools.center, touch: scenario.touch })
   const tapInput = await page.inputTrace()
   check(failures, tapInput?.click?.testId === 'armor-tools',
     `${label}: 真实点击落在 ${JSON.stringify(tapInput?.click)}，不是参数开关`)
@@ -377,22 +340,7 @@ async function runDesktopScenario(env, scenario) {
   check(failures, opened.toolsOpen === true && opened.tools?.ariaExpanded === 'true',
     `${label}: 点击后设置面板未展开（is-tools-open=${opened.toolsOpen} aria=${opened.tools?.ariaExpanded}）`)
   check(failures, opened.selectors?.visible === true, `${label}: 点击后设置面板仍不可见`)
-  if (scenario.phoneLandscape) {
-    check(failures, opened.selectors && opened.root
-      && Math.abs(opened.selectors.right - opened.root.right) <= 1 && opened.selectors.top <= opened.root.top + 1
-      && Math.abs(opened.selectors.bottom - opened.root.bottom) <= 1 && opened.selectors.width <= opened.root.width * 0.5,
-      `${label}: 设置面板不是右侧整高面板（panel=${JSON.stringify(opened.selectors)} root=${JSON.stringify(opened.root)}）`)
-    check(failures, opened.selectors && opened.tools && opened.tools.right <= opened.selectors.left,
-      `${label}: 参数开关被右侧面板盖住（tools right=${opened.tools?.right} panel left=${opened.selectors?.left}）`)
-  } else {
-    check(failures, opened.selectors && opened.tools && opened.selectors.top >= opened.tools.bottom - 1,
-      `${label}: 设置面板没有排在参数开关下方（panel top=${opened.selectors?.top} tools bottom=${opened.tools?.bottom}）`)
-    check(failures, opened.selectors && opened.topBar
-      && opened.selectors.left >= opened.topBar.left - 1
-      && opened.selectors.right <= opened.topBar.right + 1
-      && opened.selectors.bottom <= opened.topBar.bottom + 1,
-      `${label}: 设置面板没有并进左上角信息卡（panel=${opened.selectors?.left}/${opened.selectors?.bottom} bar=${opened.topBar?.left}/${opened.topBar?.bottom}）`)
-  }
+  checkInspectorRegions(failures, opened, label)
   check(failures, opened.targetSelect?.visible === true, `${label}: 展开后目标按钮不可见`)
   check(failures, opened.configSelect?.visible === true, `${label}: 展开后配置下拉不可见`)
   checkCommonGeometry(failures, opened, `${label} (expanded)`)
@@ -436,6 +384,8 @@ async function runDesktopScenario(env, scenario) {
       : hit.sec === 'gunBarrel') || null
   })()`)
   await setConfig(0)
+  await page.tap({ ...(await page.probe(armorLayoutProbe)).tools.center, touch: scenario.touch })
+  await page.waitFor(() => !document.querySelector('.armor-stage.is-tools-open'), { label: 'left rail collapsed for unobstructed canvas sampling' })
   const stock = await scanArmorHit()
   check(failures, !!stock.turret && !!stock.gun,
     `${label}: 夹具未找到炮塔/炮管装甲像素（${JSON.stringify(stock)}）`)
@@ -455,11 +405,6 @@ async function runDesktopScenario(env, scenario) {
     check(failures, topGun?.th === topCfg.gun_thickness,
       `${label}: top 炮管厚度 ${topGun?.th} != ${topCfg.gun_thickness}（gunBarrel 缓存未刷新？）`)
   }
-
-  await page.tap({ ...opened.tools.center, touch: scenario.touch })
-  const collapsed = await page.probe(armorLayoutProbe)
-  check(failures, collapsed.toolsOpen === false && collapsed.selectors?.visible === false,
-    `${label}: 再次点击未收起（is-tools-open=${collapsed.toolsOpen} selectors visible=${collapsed.selectors?.visible}）`)
 
   await env.chrome.client.send('Target.closeTarget', { targetId })
   results.push({ name: scenario.name, failures, viewport: `${scenario.width}x${scenario.height}` })
@@ -492,14 +437,6 @@ function applyCompactResultBadge() {
     + '<div data-card-title="segment" style="font:400 var(--font-size-caption-xs)/var(--line-height-caption-xs) var(--font-family-sans);color:var(--color-text-secondary);">击穿概率 72% · 车体装甲板</div>'
     + '</div>'
   return true
-}
-
-async function captureCompactScreenshot(env, page, name) {
-  const { data } = await env.chrome.client.send('Page.captureScreenshot', { format: 'png' }, page.sessionId)
-  await mkdir(COMPACT_SCREENSHOT_DIR, { recursive: true })
-  const file = join(COMPACT_SCREENSHOT_DIR, `${name}.png`)
-  await writeFile(file, Buffer.from(data, 'base64'))
-  console.log(`[browser-armor-mobile] screenshot ${file}`)
 }
 
 async function compactTarget(page, selector) {
@@ -601,12 +538,11 @@ async function runCompactLandscapeScenario(env, scenario) {
     `${label}: 点击后设置面板未展开（is-tools-open=${opened.toolsOpen} aria=${opened.tools?.ariaExpanded}）`)
   check(failures, opened.selectors?.visible === true, `${label}: 点击后设置面板仍不可见`)
   await page.animationsSettled()
-  await captureCompactScreenshot(env, page, `${scenario.name}-drawer`)
   if (scenario.width >= 768) {
     check(failures, opened.tools?.hitIsTools === true,
       `${label}: 展开后参数开关中心被 ${opened.tools?.hitDescription} 覆盖`)
   }
-  const closeTarget = await compactTarget(page, '[data-testid="armor-tools-close"]')
+  const closeTarget = await compactTarget(page, '[data-testid="armor-tools"]')
   check(failures, closeTarget?.visible === true && closeTarget?.hit === true && closeTarget?.inside === true,
     `${label}: 设置抽屉关闭按钮不可触达（${JSON.stringify(closeTarget)}）`)
   check(failures, closeTarget && Math.min(closeTarget.width, closeTarget.height) >= compactFloor - 0.5,
@@ -623,7 +559,7 @@ async function runCompactLandscapeScenario(env, scenario) {
   await page.resetInputTrace()
   await page.tap({ x: closeTarget.center.x, y: closeTarget.center.y, touch: true })
   const closeInput = await page.inputTrace()
-  check(failures, closeInput?.click?.testId === 'armor-tools-close',
+  check(failures, closeInput?.click?.testId === 'armor-tools',
     `${label}: 关闭按钮真实点击落在 ${JSON.stringify(closeInput?.click)}`)
   const collapsed = await page.probe(armorLayoutProbe)
   check(failures, collapsed.toolsOpen === false && collapsed.selectors?.visible === false,
@@ -632,7 +568,7 @@ async function runCompactLandscapeScenario(env, scenario) {
   const reopened = await page.probe(armorLayoutProbe)
   check(failures, reopened.toolsOpen === true && reopened.selectors?.visible === true,
     `${label}: 收起后无法再次打开设置面板`)
-  const closeAgain = await compactTarget(page, '[data-testid="armor-tools-close"]')
+  const closeAgain = await compactTarget(page, '[data-testid="armor-tools"]')
   check(failures, closeAgain?.hit === true, `${label}: 第二次打开后关闭按钮不可触达`)
   await page.tap({ x: closeAgain.center.x, y: closeAgain.center.y, touch: true })
   const collapsedAgain = await page.probe(armorLayoutProbe)
@@ -654,20 +590,19 @@ async function runCompactLandscapeScenario(env, scenario) {
   await page.waitForValue(`!document.querySelector('#armor-filters').hidden`, Boolean,
     { label: 'armor filters visible' })
   const filterMetrics = await page.evaluate(`(() => {
-    const toggle = document.querySelector('#view-toggle')
-    const buttons = [...document.querySelectorAll('#armor-filters button')]
+    const filters = document.querySelector('#armor-filters')
+    const buttons = [...filters.querySelectorAll('button')]
     return {
-      toggleHeight: Math.round(toggle.getBoundingClientRect().height),
+      filterHeight: Math.round(filters.getBoundingClientRect().height),
       count: buttons.length,
       buttons: buttons.map(button => ({ text: button.textContent.trim(), height: Math.round(button.getBoundingClientRect().height) })),
     }
   })()`)
   check(failures, filterMetrics.count === 3, `${label}: 装甲分类过滤按钮不是 3 个（${JSON.stringify(filterMetrics)}）`)
-  check(failures, filterMetrics.toggleHeight > 38,
-    `${label}: 厚度模式过滤行被压扁（#view-toggle 高 ${filterMetrics.toggleHeight}px，${JSON.stringify(filterMetrics)}）`)
+  check(failures, filterMetrics.filterHeight >= compactFloor,
+    `${label}: 厚度模式过滤行被压扁（筛选栏高 ${filterMetrics.filterHeight}px，${JSON.stringify(filterMetrics)}）`)
   await page.callWith((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), '#filter-primary')
   await page.animationsSettled()
-  await captureCompactScreenshot(env, page, `${scenario.name}-thickness`)
   const filterCategories = [
     { name: 'primary', id: '#filter-primary' },
     { name: 'spaced', id: '#filter-spaced' },
@@ -774,7 +709,7 @@ async function runCompactLandscapeScenario(env, scenario) {
   check(failures, penetrationState.penetration === 'true' && penetrationState.clickDisplay === 'none',
     `${label}: 击穿模式恢复不完整（${JSON.stringify(penetrationState)}）`)
   const restoredLayout = await page.probe(armorLayoutProbe)
-  check(failures, restoredLayout.viewToggle?.height <= 38,
+  check(failures, restoredLayout.viewToggle?.height <= compactFloor + 2 * (restoredLayout.sceneTokens.space1 ?? 3) + 2,
     `${label}: 恢复击穿模式后分段开关高度 ${restoredLayout.viewToggle?.height}px`)
 
   await page.probe(applyCompactResultBadge)
@@ -782,7 +717,6 @@ async function runCompactLandscapeScenario(env, scenario) {
   const finalLayout = await page.probe(armorLayoutProbe)
   checkCompactLandscapeHud(failures, finalLayout, label, scenario.height)
 
-  await captureCompactScreenshot(env, page, scenario.name)
 
   const badge = await compactTarget(page, '#traj-info')
   check(failures, badge?.hit === true && badge?.inside === true,
@@ -810,13 +744,13 @@ async function runCompactLandscapeScenario(env, scenario) {
     `${label}: 默认展开结果卡不可见（${JSON.stringify(expandedLayout.trajInfo)}）`)
   for (const [name, rect] of [
     ['左上胶囊', expandedLayout.capsule],
-    ['右下射击面板', expandedLayout.bottomBar],
+    ['右侧射击面板', expandedLayout.rightBar],
+    ['底部显示模式', expandedLayout.bottomBar],
     ['左下姿态面板', expandedLayout.turretControls],
   ]) {
     check(failures, !rectsOverlap(expandedLayout.trajInfo, rect),
       `${label}: 默认展开结果卡与${name}相交（result=${JSON.stringify(expandedLayout.trajInfo)} other=${JSON.stringify(rect)}）`)
   }
-  await captureCompactScreenshot(env, page, `${scenario.name}-expanded`)
 
   await page.tap({ x: badge.x, y: badge.y, touch: true })
   const collapsedState = await page.waitForValue(`(() => {
@@ -1294,11 +1228,40 @@ async function runStaggeredLoadScenario(env, scenario) {
 }
 
 
+async function runDynamicArmorScenario(env, scenario) {
+  const failures = []
+  const { targetId, sessionId } = await env.chrome.openPage()
+  const page = new Page(env.chrome.client, sessionId)
+  lastPage = page
+  await page.enable()
+  await page.emulate(scenario)
+  await page.goto(`${env.origin}/?view=agent-armor&tank=17777&heatmap=0&assets=${encodeURIComponent(env.compactAssets)}`)
+  await page.waitFor(() => document.querySelector('#armor-state-opt img')?.naturalWidth > 0
+    && !document.querySelector('[data-testid="scene3d-loading"]')
+    && document.querySelector('#armor-state-toggle')?.getClientRects().length > 0, { label: 'dynamic armor icon and scene ready' })
+  const state = `(() => ({
+    checked: document.querySelector('#armor-state-toggle').checked,
+    inRightBar: !!document.querySelector('#corner-tr #armor-state-opt img'),
+    model: document.querySelector('#armor-model-btn').ariaPressed,
+    toolsClosed: document.querySelector('[data-testid="armor-tools"]').ariaExpanded === 'false',
+  }))()`
+  const initial = await page.evaluate(state)
+  check(failures, !initial.checked && initial.inRightBar && initial.model === 'true' && initial.toolsClosed,
+    `dynamic vehicle should show its inactive icon in the right bar and respect heatmap=0: ${JSON.stringify(initial)}`)
+  await page.tapSelector('#armor-state-toggle', scenario.touch)
+  await page.waitForValue(state, value => value.checked, { label: 'activate dynamic armor' })
+  await page.tapSelector('#armor-state-toggle', scenario.touch)
+  await page.waitForValue(state, value => !value.checked, { label: 'return to default armor state' })
+  check(failures, page.consoleErrors.length === 0, page.consoleErrors.join(' | '))
+  await env.chrome.client.send('Target.closeTarget', { targetId })
+  results.push({ name: scenario.name, failures, viewport: `${scenario.width}x${scenario.height}` })
+}
+
 const scenarioArgs = parseScenarioArgs(process.argv.slice(2))
 const chrome = findChrome()
 const { server, origin } = await startFixtureServer()
 const assets = await startFixtureAssetPack()
-const compactAssets = await startFixtureAssetPack({ extraRoutes: {
+const compactAssets = await startFixtureAssetPack({ tankCache: { ...FIXTURE_TANK_CACHE, 17777: { ...FIXTURE_TANK_CACHE[FIXTURE_TANK_ID], id: 17777, name: 'Fixture dynamic armor' } }, extraRoutes: {
   '/research/devices.json': { type: 'application/json', body: JSON.stringify({ meta: { gameVersion: 'fixture' }, devices: [], presets: [] }) },
 } })
 const staggeredAssets = await startFixtureAssetPack({ delays: { armor: 6000, visual: 4000 } })
@@ -1326,6 +1289,7 @@ try {
     ...SHOT_LANDSCAPE_SCENARIOS.map(scenario => ({ scenario, run: () => runShotLandscapeScenario(env, scenario, shotContext) })),
     ...COMPACT_LANDSCAPE_SCENARIOS.map(scenario => ({ scenario, run: () => runCompactLandscapeScenario(env, scenario) })),
     ...MOBILE_SCENARIOS.map((scenario) => ({ scenario, run: () => runMobileScenario(env, scenario) })),
+    { scenario: DYNAMIC_SCENARIO, run: () => runDynamicArmorScenario(env, DYNAMIC_SCENARIO) },
     { scenario: BACK_SCENARIO, run: () => runMobileBackScenario(env, BACK_SCENARIO) },
     ...DESKTOP_SCENARIOS.map((scenario) => ({ scenario, run: () => runDesktopScenario(env, scenario) })),
     { scenario: STAGGERED_LOAD_SCENARIO, run: () => runStaggeredLoadScenario(env, STAGGERED_LOAD_SCENARIO) },

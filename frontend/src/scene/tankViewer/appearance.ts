@@ -1,0 +1,90 @@
+export const ARMOR_GARAGE_ENABLED = true
+
+export type CosmeticNames = Record<string, { name?: string }>
+export type CosmeticChoice = { key: string; names: CosmeticNames; tankIds?: number[] }
+export type CamoChoice = CosmeticChoice & {
+  kind: string[]
+  cover?: string
+  presets?: Record<string, { preview: { file?: string; error?: string } }>
+}
+export const ATTACHMENT_STATES = [
+  'garage', 'battle', 'kill', 'ammo-bay', 'ram', 'destroyed',
+  'hit', 'no-penetration', 'ricochet', 'damaged', 'shoot', 'reload',
+  'left-track', 'right-track', 'consumable',
+  'no-league', 'bronze', 'silver', 'gold', 'platinum', 'diamond',
+] as const
+export type AttachmentState = typeof ATTACHMENT_STATES[number]
+export type AttachmentPart = {
+  file: string
+  variants?: string[]
+  states?: Partial<Record<AttachmentState, { file: string; partial?: boolean }>>
+  hangarOnly?: boolean
+  anchor: string | null
+  matrix: number[]
+  partial?: boolean
+}
+
+export function attachmentPreviewStates(parts: AttachmentPart[]): AttachmentState[] {
+  const stateful = parts.filter(part => part.states)
+  return stateful.length
+    ? ATTACHMENT_STATES.filter(state => stateful.every(part => !!part.states?.[state]?.file))
+    : []
+}
+export function selectAttachmentPreviewState(states: AttachmentState[], hasGarage: boolean, chosen?: AttachmentState) {
+  const preferred = hasGarage ? 'garage' : 'battle'
+  if (chosen && states.includes(chosen)) return chosen
+  return states.includes(preferred) ? preferred : states[0]
+}
+export type AttachmentChoice = CosmeticChoice & {
+  placements: Record<string, { error?: string; partial?: boolean; parts: AttachmentPart[] }>
+}
+export type GarageChoice = {
+  id: string
+  names: Record<string, string>
+  file: string
+  preview?: string
+  anchor: { translation: number[]; rotation: number[]; scale: number[] }
+}
+export type AppearanceSelection = {
+  tankId: number
+  paint: CamoChoice | null
+  attachment: AttachmentChoice | null
+  attachmentState?: AttachmentState
+  attachmentReplay?: number
+  garage: GarageChoice | null
+}
+export type AppearanceResult = Partial<Record<'paint' | 'attachment' | 'garage', 'unsupported' | 'error'>>
+export type AppearanceOption = {
+  value: string
+  label: string
+  search: string
+  preview?: string
+  unavailable?: boolean
+  scene?: boolean
+}
+
+export function camouflageChoices(items: CamoChoice[], tankId: number): CamoChoice[] {
+  return items.filter(item => !item.kind.some(kind => kind === 'customization' || kind === 'voiceover')
+    && (item.tankIds?.includes(tankId) || !!item.presets?.[tankId]))
+}
+
+// One attachment item can occupy several anchors (turret_01/turret_02/...).
+// The client state script switches the whole item, so every part must use the
+// same variant index instead of rolling independently per mesh.
+export function attachmentVariantFiles(parts: AttachmentPart[], random = Math.random): string[] {
+  const counts = parts
+    .map(part => part.variants?.length ?? 0)
+    .filter(count => count > 0)
+  if (!counts.length) return parts.map(part => part.file)
+  const variants = Math.min(...counts)
+  const index = Math.min(variants - 1, Math.floor(random() * variants))
+  return parts.map(part => part.variants?.[index] ?? part.file)
+}
+
+export function cosmeticPath(directory: string, file: string): string {
+  const parts = file.split('/')
+  if (parts.some(part => !part || part === '.' || part === '..' || /[\\:?#]/u.test(part))) {
+    throw new Error('Invalid cosmetic asset path')
+  }
+  return `/${directory}/${parts.map(encodeURIComponent).join('/')}`
+}

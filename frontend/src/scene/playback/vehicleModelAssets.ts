@@ -25,6 +25,10 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
           return null
         }
         model.scale.setScalar(1);
+        model.traverse((node) => {
+          const mesh = node as THREE.Mesh
+          if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true }
+        });
         neutralizeDefaultMetalness(model);
         dropDuplicateGunMasks(model);
         return { template: model, sd, susp };

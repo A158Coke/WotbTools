@@ -59,9 +59,15 @@ function fakeRenderer(width = 800, height = 600) {
   } as unknown as THREE.WebGLRenderer & { render: ReturnType<typeof vi.fn> }
 }
 
-function waterMesh() {
+function waterMesh(refraction = false) {
   const mat = new THREE.ShaderMaterial({
+    transparent: true,
     uniforms: {
+      uHasRefractionProps: { value: refraction },
+      uUseRefraction: { value: 0 },
+      uRefractionTex: { value: null },
+      uRefractionDepth: { value: null },
+      uRefractionFar: { value: 1 },
       uReflectionTex: { value: null },
       uReflectionMatrix: { value: new THREE.Matrix4() },
       uUseReflection: { value: 0 },
@@ -75,6 +81,62 @@ function sceneWith(meshes: THREE.Object3D[]) {
   for (const m of meshes) scene.add(m)
   return scene
 }
+
+describe('Ultra water refraction', () => {
+  it('captures scene color and depth from the main camera, switches to opaque water, and releases on downgrade', () => {
+    const upgraded = waterMesh(true)
+    const legacy = waterMesh()
+    const meshes = [upgraded, legacy]
+    const scene = sceneWith(meshes)
+    const cam = camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3(0, 0, 0))
+    const renderer = fakeRenderer()
+    renderer.render.mockImplementation(() => {
+      expect(upgraded.visible).toBe(false)
+      expect(legacy.visible).toBe(false)
+    })
+    const refl = createWaterReflection({ getWaterMeshes: () => meshes, getWaterLevel: () => 0 })
+    refl.setEnabled(true)
+    refl.setRefractionEnabled(true)
+    refl.update(renderer, scene, cam)
+    const uniforms = upgraded.material.uniforms
+    const capture = vi.mocked(renderer.setRenderTarget).mock.calls[1][0]!
+    expect(renderer.render).toHaveBeenCalledTimes(2)
+    expect(renderer.render.mock.calls[0][1]).not.toBe(cam)
+    expect(renderer.render.mock.calls[1][1]).toBe(cam)
+    expect(vi.mocked(renderer.setRenderTarget).mock.lastCall).toEqual([null])
+    expect(upgraded.visible).toBe(true)
+    expect(upgraded.material.transparent).toBe(false)
+    expect(upgraded.material.polygonOffset).toBe(false)
+    expect(legacy.material.transparent).toBe(true)
+    expect(uniforms.uRefractionTex.value).toBe(capture.texture)
+    expect(uniforms.uRefractionDepth.value).toBe(capture.depthTexture)
+    expect(uniforms.uRefractionFar.value).toBe(cam.far)
+    const released = vi.fn()
+    capture.addEventListener('dispose', released)
+    refl.setRefractionEnabled(false)
+    expect(released).toHaveBeenCalledOnce()
+    expect(uniforms.uUseRefraction.value).toBe(0)
+    expect(uniforms.uRefractionDepth.value).toBeNull()
+    expect(upgraded.material.transparent).toBe(true)
+    expect(upgraded.material.polygonOffset).toBe(true)
+    renderer.render.mockClear()
+    refl.update(renderer, scene, cam)
+    expect(renderer.render).toHaveBeenCalledOnce()
+    refl.dispose()
+  })
+
+  it('does not allocate a refraction pass for older packs without the two material properties', () => {
+    const mesh = waterMesh()
+    const renderer = fakeRenderer()
+    const refl = createWaterReflection({ getWaterMeshes: () => [mesh], getWaterLevel: () => 0 })
+    refl.setEnabled(true)
+    refl.setRefractionEnabled(true)
+    refl.update(renderer, sceneWith([mesh]), camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3()))
+    expect(renderer.render).toHaveBeenCalledOnce()
+    expect(mesh.material.transparent).toBe(true)
+    refl.dispose()
+  })
+})
 
 describe('createWaterReflection 画质档', () => {
   it('隔帧更新：intervalFrames=2 时只在第 1/3/5… 帧渲染反射', () => {

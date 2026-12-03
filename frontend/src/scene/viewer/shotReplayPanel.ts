@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import { poseFromYPR } from '../glbRig.js'
 import { shotResultClass } from '../../utils/shotResultClass.js'
 import { shellTypeOf } from './armorPlateModel.js'
 import { ANNOTATION_COLORS, cssHex } from './shotResultPalette.js'
@@ -30,117 +29,6 @@ export interface ShotReplayPanelCtx {
     currentShot(): boolean
     dbgInfo(id: string, color: string, name: string, text: string): void
     fmt3(x: number, y: number, z: number): string
-}
-
-export function buildMoveAnnotation(
-    ctx: Pick<ShotReplayPanelCtx, 's' | 'tPos' | 'cx' | 'cy' | 'cz' | 'getScene'>,
-): void {
-    const { s, tPos, cx, cy, cz, getScene } = ctx;
-    if (window.__moveAnno) { getScene().remove(window.__moveAnno); }
-    const moveAnno = new THREE.Group();
-    window.__moveAnno = moveAnno;
-    const tksD = s.tick_samples || [];
-    const moveDirColor = (i: number): number => {
-        if (i <= 0) return 0xffdd33;
-        const dx = tksD[i].pos[0]-tksD[i-1].pos[0], dz = tksD[i].pos[2]-tksD[i-1].pos[2];
-        if (Math.sqrt(dx*dx + dz*dz) < 0.05) return 0xffdd33;
-        let e = Math.abs(Math.atan2(dx, dz) - tksD[i].yaw) % (2*Math.PI);
-        if (e > Math.PI) e = 2*Math.PI - e;
-        const deg = e*180/Math.PI;
-        return deg < 60 ? 0x33ff66 : (deg > 120 ? 0xff6622 : 0xffdd33);
-    };
-    const setArrowDepthTestOff = (m: THREE.Material | THREE.Material[]): void => {
-        (Array.isArray(m) ? m : [m]).forEach(function(mt) { mt.depthTest = false; });
-    };
-    const mkMoveArrow = (len: number, color: number): THREE.ArrowHelper => {
-        const arr = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1),
-            new THREE.Vector3(), len, color, 0.55, 0.3);
-        setArrowDepthTestOff(arr.line.material);
-        setArrowDepthTestOff(arr.cone.material);
-        arr.renderOrder = 996;
-        return arr;
-    };
-    const moveArrow = mkMoveArrow(3.0, 0xffdd33);
-    const moveVecArrow = mkMoveArrow(2.2, 0x00ccff);
-    window.__moveArrow = moveArrow;
-    window.__moveVecArrow = moveVecArrow;
-    moveAnno.add(moveArrow);
-    moveAnno.add(moveVecArrow);
-    window.updateMoveArrow = function(idx: number): void {
-        if (!tksD[idx]) return;
-        const ts = tksD[idx];
-        const q = poseFromYPR(ts.yaw, ts.pitch ?? 0, ts.roll);
-        const fwd = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
-        if (fwd.lengthSq() < 0.01) return;
-        fwd.normalize();
-        const side = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
-        side.y = 0;
-        if (side.lengthSq() > 0.01) side.normalize();
-        const base = new THREE.Vector3(
-            ts.pos[0]+tPos[0]-cx, ts.pos[1]+tPos[1]-cy+0.10, ts.pos[2]+tPos[2]-cz);
-        moveArrow.position.copy(base).addScaledVector(side, 0.9);
-        moveVecArrow.position.copy(base).addScaledVector(side, -0.9);
-        moveArrow.setDirection(fwd);
-        moveArrow.setColor(moveDirColor(idx));
-        if (idx > 0) {
-            const p0 = tksD[idx-1];
-            const mv = new THREE.Vector3(
-                ts.pos[0]-p0.pos[0], ts.pos[1]-p0.pos[1], ts.pos[2]-p0.pos[2]);
-            if (mv.lengthSq() > 0.0025) {
-                moveVecArrow.visible = true;
-                moveVecArrow.setDirection(mv.normalize());
-            } else {
-                moveVecArrow.visible = false;
-            }
-        } else {
-            moveVecArrow.visible = false;
-        }
-    };
-    tksD.forEach((ts: PoseTickSample, i: number): void => {
-        if (i === 0) return;
-        const p0 = tksD[i-1];
-        const geo = new THREE.BufferGeometry().setFromPoints([
-            new THREE.Vector3(p0.pos[0]+tPos[0]-cx, p0.pos[1]+tPos[1]-cy+0.10, p0.pos[2]+tPos[2]-cz),
-            new THREE.Vector3(ts.pos[0]+tPos[0]-cx, ts.pos[1]+tPos[1]-cy+0.10, ts.pos[2]+tPos[2]-cz),
-        ]);
-        const ln = new THREE.Line(geo, new THREE.LineBasicMaterial({
-            color: 0x00ccff, depthTest: false, transparent: true, opacity: 0.9 }));
-        ln.renderOrder = 995;
-        moveAnno.add(ln);
-        const dx = ts.pos[0]-p0.pos[0], dz = ts.pos[2]-p0.pos[2];
-        if (Math.sqrt(dx*dx + dz*dz) >= 0.05) {
-            const dd = Math.sqrt(dx*dx + dz*dz);
-            const v = dd/Math.max(1e-3, (ts.dt ?? 0) - (p0.dt ?? 0));
-            const mvAz = Math.atan2(dx, dz);
-            let e = Math.abs(mvAz - ts.yaw) % (2*Math.PI);
-            if (e > Math.PI) e = 2*Math.PI - e;
-            e = e*180/Math.PI;
-            console.log('[move] dt=%+f yaw=%s° move=%s° err=%s° v=%sm/s %s',
-                (ts.dt ?? 0).toFixed(3), (ts.yaw*180/Math.PI).toFixed(1),
-                (mvAz*180/Math.PI).toFixed(1), e.toFixed(1), v.toFixed(1),
-                e < 60 ? '前进' : (e > 120 ? '倒车' : '转向'));
-        } else {
-            console.log('[move] dt=%+f yaw=%s° pivot/静止',
-                (ts.dt ?? 0).toFixed(3), (ts.yaw*180/Math.PI).toFixed(1));
-        }
-    });
-    window.updateMoveArrow(tksD.length - 1);
-    getScene().add(moveAnno);
-    {
-        const errs: number[] = [];
-        for (let i = 1; i < tksD.length; i++) {
-            const dx = tksD[i].pos[0]-tksD[i-1].pos[0], dz = tksD[i].pos[2]-tksD[i-1].pos[2];
-            if (Math.sqrt(dx*dx + dz*dz) < 0.05) continue;
-            let e = Math.abs(Math.atan2(dx, dz) - tksD[i].yaw) % (2*Math.PI);
-            if (e > Math.PI) e = 2*Math.PI - e;
-            errs.push(e*180/Math.PI);
-        }
-        errs.sort((a,b)=>a-b);
-        const el = document.getElementById('move-err');
-        if (el) el.textContent = errs.length
-            ? '位移vs朝向: 中位' + errs[errs.length>>1].toFixed(1) + '° 最大' + errs[errs.length-1].toFixed(1) + '° (' + errs.length + '段)'
-            : '';
-    }
 }
 
 export function autoSelectReplayShell(
@@ -288,16 +176,12 @@ export function buildWorldPanelHtml(
         '<span style="color:' + cssHex(ANNOTATION_COLORS.chord) + ';">—</span> 弹道弦 <span style="color:' + cssHex(ANNOTATION_COLORS.impact) + ';">●</span> 弹着点 ' +
         '<span style="color:' + cssHex(ANNOTATION_COLORS.endpoint) + ';">●</span> 服务器终点 ' +
         '<span style="color:' + cssHex(ANNOTATION_COLORS.breech) + ';">●</span> 炮闩(发射起点) <span style="color:' + cssHex(ANNOTATION_COLORS.deviation) + ';">┄</span> 偏差线</div>' +
-        '<div class="ctrl-row" style="font-size:10px;color:var(--muted);">' +
-        '<span style="color:' + cssHex(ANNOTATION_COLORS.trackHeading) + ';">↑</span>履带朝向 <span style="color:' + cssHex(ANNOTATION_COLORS.velocity) + ';">↑</span>位移方向 ' +
-        '<span style="color:' + cssHex(ANNOTATION_COLORS.launch) + ';">↑</span>倒车(橙) <span style="color:' + cssHex(ANNOTATION_COLORS.turn) + ';">↑</span>转向(黄) ' +
-        '<span style="color:' + cssHex(ANNOTATION_COLORS.velocity) + ';">—</span>tick路径(3D)</div>' +
-        '<div class="ctrl-row" style="font-size:10px;color:var(--muted);">' +
-        '<span style="color:' + cssHex(ANNOTATION_COLORS.victimAnchor) + ';">●</span>基准点·受击(type10锚) ' +
-        '<span style="color:' + cssHex(ANNOTATION_COLORS.shooterAnchor) + ';">●</span>基准点·射手(type10锚)</div>' +
-        '<div class="ctrl-row"><label style="font-size:11px;cursor:pointer;">' +
-        '<input type="checkbox" id="move-toggle" checked> 移动方向标注</label>' +
-        '<span id="move-err" style="font-size:10px;color:var(--blue);margin-left:8px;"></span></div>';
+        (function() {
+            if (!window.__worldSegGroup) return '';
+            return '<div class="ctrl-row" style="font-size:10px;color:var(--muted);">' +
+                '<span style="color:#ffa500;">◆</span>DecodeShotSegment P1 <span style="color:#22ff88;">◇</span>P2</div>';
+        })()
+        ;
 }
 
 export function installViewSwitch(
@@ -322,19 +206,36 @@ export function installViewSwitch(
     worldBtn.textContent = L.worldView;
     worldBtn.type = 'button';
     worldBtn.className = 'armor-scene-button';
-    function setImpactView(on: boolean): void {
-        if (on === impactViewOn) return;
+    // 弹着点取值优先级：DecodeShotSegment P1（游戏解码）> 弹着点标注 > 几何射线求交。
+    function resolveImpactAim(dir: THREE.Vector3): THREE.Vector3 | null {
+        const segP1 = window.__worldSegMk?.p1?.position;
+        if (segP1) return segP1.clone();
+        const mkPos = window.__worldImpactMk?.position;
+        if (mkPos) return mkPos.clone();
+        if (!armorModel) return null;
+        const tickCtx = window.__worldTickCtx;
+        if (!tickCtx?.launch) return null;
+        const rc = new THREE.Raycaster(tickCtx.launch.clone(), dir);
+        rc.far = tickCtx.rayFar;
+        const hits = rc.intersectObject(armorModel, true)
+            .filter(h => h.object.userData.armorSection !== 'deco');
+        return hits.length ? hits[0].point.clone() : null;
+    }
+    // resnap：已在弹着点视角时再次点击也要重新吸附回射线上（否则按钮成为空操作）。
+    function setImpactView(on: boolean, resnap = false): void {
+        if (on === impactViewOn && !resnap) return;
         if (on) {
-            const ctx2 = window.__worldTickCtx;
-            if (!ctx2?.launch || !ctx2.lvDir || !armorModel || !tankModel) return;
-            savedOverview = { pos: getCamera().position.clone(), target: getControls().target.clone() };
-            const dir = ctx2.lvDir.clone().normalize();
-            let aim = tankModel.position.clone();
-            const rc = new THREE.Raycaster(ctx2.launch.clone(), dir);
-            rc.far = ctx2.rayFar;
-            const hits = rc.intersectObject(armorModel, true)
-                .filter(h => h.object.userData.armorSection !== 'deco');
-            if (hits.length) aim = hits[0].point.clone();
+            const tickCtx = window.__worldTickCtx;
+            if (!tickCtx?.launch || !tickCtx.lvDir || !tankModel) return;
+            if (!impactViewOn) {
+                savedOverview = { pos: getCamera().position.clone(), target: getControls().target.clone() };
+            }
+            const dir = tickCtx.lvDir.clone().normalize();
+            // 无任何弹着点证据时，把目标投影回弹道射线，镜头仍严格落在射线上。
+            const rel = tankModel.position.clone().sub(tickCtx.launch);
+            const proj = Math.max(0, Math.min(tickCtx.rayFar, rel.dot(dir)));
+            const aim = resolveImpactAim(dir)
+                ?? tickCtx.launch.clone().addScaledVector(dir, proj);
             getCamera().position.copy(aim.clone().addScaledVector(dir, -15));
             getControls().target.copy(aim);
         } else if (savedOverview) {
@@ -350,18 +251,10 @@ export function installViewSwitch(
     relBtn.setAttribute('aria-pressed', 'false');
     worldBtn.setAttribute('aria-pressed', 'true');
     relBtn.disabled = !window.__shotIsHit || !window.__worldTickCtx?.launch || !window.__worldTickCtx?.lvDir;
-    relBtn.onclick = () => setImpactView(true);
+    relBtn.onclick = () => setImpactView(true, true);
     worldBtn.onclick = () => setImpactView(false);
     viewSwitch.append(relBtn, worldBtn);
     (document.getElementById('corner-br') || document.body).appendChild(viewSwitch);
     if (window.__shotIsHit) setImpactView(true);
     else setImpactView(false);
-}
-
-export function installMoveToggle(): void {
-    const mt2 = document.getElementById('move-toggle') as HTMLInputElement | null;
-    if (mt2) mt2.onchange = function() {
-        const anno = window.__moveAnno;
-        if (anno) anno.visible = mt2.checked;
-    };
 }

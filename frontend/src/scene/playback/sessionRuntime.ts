@@ -81,6 +81,7 @@ export function installSessionRuntime(S: Host) {
       try { S.renderer.domElement.removeEventListener('pointerdown', S.cameraRuntime.onScenePointerDown); } catch (_) {}
       try { S.renderer.domElement.removeEventListener('pointerup', S.cameraRuntime.onScenePointerUp); } catch (_) {}
       S.gpu?.detach();
+      try { S.sunLight?.shadow?.dispose?.(); } catch (_) {}
       S.renderer.dispose();
       try { S.renderer.forceContextLoss(); } catch (_) {}
       S.renderer.domElement.remove();

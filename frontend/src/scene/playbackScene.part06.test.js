@@ -745,7 +745,7 @@ describe('3D annotation pointer ownership', () => {
   })
 })
 
-describe('坦克接地阴影（High / Ultra opt-in）', () => {
+describe('坦克接地阴影（High / Ultra，默认开启）', () => {
   const shadowMeshes = () => (window.__scene?.children ?? []).filter((o) => o.name === 'tankContactShadow')
   const N = 120
   beforeEach(() => { localStorage.clear() })
@@ -779,10 +779,13 @@ describe('坦克接地阴影（High / Ultra opt-in）', () => {
     expect(store.contactShadows).toBe(false)
   })
 
-  it('高清 / 极致：默认 OFF、可开；降档只关闭有效效果，升档恢复；偏好写入 localStorage', () => {
+  it('高清 / 极致：默认 ON、可关；降档只关闭有效效果，升档恢复；偏好写入 localStorage', () => {
     window.history.replaceState(null, '', '/?debug&q=high')
     const { store, api } = createScene()
+    expect(store.contactShadows).toBe(true)
+    api.setContactShadows(false)
     expect(store.contactShadows).toBe(false)
+    expect(localStorage.getItem('pb_contact_shadows')).toBe('0')
     api.setContactShadows(true)
     expect(store.contactShadows).toBe(true)
     expect(localStorage.getItem('pb_contact_shadows')).toBe('1')
@@ -798,6 +801,7 @@ describe('坦克接地阴影（High / Ultra opt-in）', () => {
   it('OFF：开播后场景里没有任何阴影对象', async () => {
     window.history.replaceState(null, '', '/?debug&q=high')
     const { store, api } = createScene()
+    api.setContactShadows(false)
     await start(api)
     expect(store.hasData).toBe(true)
     expect(shadowMeshes()).toHaveLength(0)

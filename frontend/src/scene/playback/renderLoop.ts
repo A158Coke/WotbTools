@@ -6,6 +6,7 @@ import { createPerfProbe } from './perfProbe.ts'
 import { addPerfStage } from './perfStages.ts'
 import type { Host } from '../playbackScene.js'
 import { bind } from '../hostBind.ts'
+import { updateSunShadowFocus } from './sunShadow.js'
 
 export function installRenderLoop(S: Host) {
   Object.assign(S, {
@@ -26,7 +27,6 @@ export function installRenderLoop(S: Host) {
 
   S.frameMeter = createFrameMeter();
   S.lastRenderAt = 0;
-  S.fpsIdle = false;
 
   S.winnerShown = false;
   function animate(S: Host) {
@@ -51,10 +51,16 @@ export function installRenderLoop(S: Host) {
       if (!mapMode) {
         const secs = S.T / 1000;
         for (const mm of animLayerMats) mm.uniforms.uTime.value = secs;
+      } else {
+        // Map preview has no replay clock: every time-driven material (water,
+        // sky and surface flow, ambient fire/smoke) advances on an accumulated
+        // wall clock, so the preview shows the same animation as playback.
+        S.previewClock = (S.previewClock || 0) + dt;
+        for (const mm of animLayerMats) mm.uniforms.uTime.value = S.previewClock;
       }
       if (S.DEBUG) {
         const frames = ((window.__ambient?.frames) || 0) + 1;
-        window.__ambient = { mapMode, frozen: mapMode, mats: animLayerMats.length,
+        window.__ambient = { mapMode, frozen: false, mats: animLayerMats.length,
           frames, paused: S.paused, dtMs: Math.round(dt * 1000 * 100) / 100 };
       }
     }
@@ -88,26 +94,10 @@ export function installRenderLoop(S: Host) {
     if (S.cameraRuntime.fovRestore()) S.cameraRuntime.stepFovRestore(dt);
     if (S.cameraRuntime.flyMode() && S.controls.enabled) S.controls.enabled = false;
     if (S.cameraRuntime.flyMode()) S.camera.lookAt(S.controls.target);
-    const cameraMoved = S.cameraRuntime.cameraDriven() ? false : S.controls.update();
+    if (!S.cameraRuntime.cameraDriven()) S.controls.update();
     S.clampOrbitCameraToTerrain();
+    updateSunShadowFocus(S.sunLight, S.controls.target);
     const cameraFinished = S.PERF ? performance.now() : 0;
-    const busy = S.PLAYING
-      || cameraMoved
-      || S.cameraRuntime.cameraBlend() || S.cameraRuntime.fovRestore()
-      || S.frameDirty
-      || S.mapWorld.destruct()?.animating
-      || S.battle.isActive();
-    if (!busy) {
-      if (S.perf) S.perf.idle();
-      const now = performance.now();
-      const since = S.lastRenderAt ? now - S.lastRenderAt : Infinity;
-      if (since > 250 && !S.fpsIdle) { S.frameMeter.reset(); S.fpsIdle = true; }
-      if (S.store.fps && since > 600) {
-        S.store.fps = 0; S.store.frameMs = 0; S.store.framePeakMs = 0;
-      }
-      return;
-    }
-    if (S.fpsIdle) { S.frameMeter.reset(); S.fpsIdle = false; }
     S.lastRenderAt = performance.now();
     const fpsStats = S.frameMeter.sample(S.lastRenderAt);
     if (fpsStats) {

@@ -248,15 +248,15 @@ try {
     { ...emptyCfgBase, label: 'Fixture HE 500', shells: [{ ...emptyCfgBase.shells[0], penetration: 500, caliber: 152 }], caliber: 152 },
   ]
   targetResponse = emptyCfgAmmo
+  const selectedShellTitle = 'document.querySelector(`[data-testid^="hud-shell-"][aria-pressed="true"]`)?.title'
   const assertHudMatchesNative = async () => {
-    await page.waitFor(() => /\d+\s*mm/.test(document.querySelector('[data-testid="hud-penetration"]')?.textContent || ''),
-      { timeout: 10000, label: 'HUD penetration resolves at the scene distance' })
+    await page.waitForValue(selectedShellTitle, title => /\d+mm/.test(title ?? ''),
+      { timeout: 10000, label: 'selected shell tooltip resolves at the scene distance' })
     const state = await page.evaluate(`(() => {
       const pens = texts => texts.map(text => (text.match(/(\\d+)mm/) || [])[1])
       return {
         native: pens(Array.from(document.querySelectorAll('#shell-select option'), o => o.textContent)),
         hud: pens(Array.from(document.querySelectorAll('[data-testid^="hud-shell-"]'), b => b.title)),
-        visible: pens(Array.from(document.querySelectorAll('[data-testid="hud-penetration"]'), b => b.textContent.replace(/\\s/g, ''))),
         buttons: Array.from(document.querySelectorAll('[data-testid^="hud-shell-"]'), b => {
           const box = b.getBoundingClientRect();
           return { width: box.width, height: box.height };
@@ -266,7 +266,6 @@ try {
     })()`)
     assert.ok(state.native.length > 0, 'native shell table populated')
     assert.deepEqual(state.hud, state.native, 'HUD shell pens match the native/judgment table')
-    assert.deepEqual(state.visible, [state.hud[Number(state.value)]], 'only selected shell penetration is visible')
     assert.ok(state.buttons.every(b => b.width >= 43.5 && b.height >= 43.5), `shell icons retain 44px touch targets: ${JSON.stringify(state.buttons)}`)
     return state
   }
@@ -283,14 +282,14 @@ try {
     await assertHudMatchesNative()
   }
   console.log('[shot-readiness] PASS: explicit empty-config scfg, HUD/native/judgment share one table (top-level fallback, HUD default rule for invalid scfg)')
-  for (const expected of ['530 mm', '500 mm']) {
+  for (const expected of ['530mm', '500mm']) {
     const point = await page.evaluate(`(() => {
       const r = document.querySelector('[data-testid="hud-calibrated"]').getBoundingClientRect();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
     })()`)
     await page.tap({ ...point, touch: false })
-    await page.waitForValue('document.querySelector("[data-testid=hud-penetration]").textContent.trim()',
-      text => text === expected, { timeout: 5000, label: 'visible penetration follows calibration' })
+    await page.waitForValue(selectedShellTitle,
+      title => title?.includes(expected), { timeout: 5000, label: 'shell tooltip follows calibration' })
     await assertHudMatchesNative()
   }
   targetResponse = plainAmmo
@@ -299,40 +298,25 @@ try {
   distanceAmmo.configs.forEach(config => { config.shells = [{ ...config.shells[0], type: 'ap', type_id: 0, penetration: 300, penetration_far: 260 }] })
   response = distanceAmmo
   targetResponse = distanceAmmo
-  await page.goto(plainUrl + '&shell=0&eqcal=0')
-  await page.waitForValue('document.querySelector("[data-testid=hud-distance]")?.disabled', value => value === false,
-    { timeout: 30000, label: 'distance slider ready' })
+  await page.goto(plainUrl + '&shell=0&eqcal=0&dist=500')
+  await page.waitForValue(selectedShellTitle, title => title?.includes(' · 260mm · '),
+    { timeout: 30000, label: '500m preview uses far penetration in the shell tooltip' })
   const distanceQuery = await page.evaluate('location.search')
-  const originalView = await page.evaluate('window.__armorRicochet.info().view')
-  await page.evaluate('document.querySelector("[data-testid=hud-distance]").focus()')
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
-  await page.waitForValue('window.__armorRicochet.aimingState().cameraDistance', value => Math.abs(value - 500) < 0.01,
-    { timeout: 5000, label: 'range End moves camera to 500m' })
   const farView = await page.evaluate('window.__armorRicochet.info().view')
-  assert.deepEqual(farView.target, originalView.target, 'range preserves orbit center')
-  for (let axis = 0; axis < 3; axis++) {
-    assert.ok(Math.abs((farView.position[axis] - farView.target[axis]) / farView.cameraDistance
-      - (originalView.position[axis] - originalView.target[axis]) / originalView.cameraDistance) < 1e-6, 'range preserves viewing direction')
-  }
-  assert.equal(await page.evaluate('document.querySelector("[data-testid=hud-distance]").value'), '500')
-  assert.equal(await page.evaluate('document.querySelector("[data-testid=hud-penetration]").textContent.trim()'), '260 mm')
   const wheelPoint = await page.evaluate(`(() => { const r = document.querySelector('#canvas-container canvas').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`)
   await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...wheelPoint, deltaX: 0, deltaY: -300 })
-  await page.waitForValue('Number(document.querySelector("[data-testid=hud-distance]").value)', value => value < 500,
-    { timeout: 5000, label: 'wheel updates range' })
+  await page.waitForValue('window.__armorRicochet.aimingState().cameraDistance', value => value < 500,
+    { timeout: 5000, label: 'canvas wheel updates camera distance' })
   await page.waitForValue('window.__armorRicochet.aimingState().cameraSettledMs', value => value > 600,
     { timeout: 10000, label: 'wheel settles' })
-  const rangeState = await page.evaluate(`({camera:window.__armorRicochet.aimingState().cameraDistance,range:Number(document.querySelector('[data-testid=hud-distance]').value),pen:document.querySelector('[data-testid=hud-penetration]').textContent.trim()})`)
-  assert.equal(rangeState.range, Math.round(rangeState.camera))
-  assert.equal(rangeState.pen, Math.round(300 - 40 * Math.max(0, rangeState.range - 100) / 400) + ' mm')
-  await page.evaluate('document.querySelector("[data-testid=hud-distance]").focus()')
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 })
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 })
-  await page.waitForValue('window.__armorRicochet.aimingState().cameraDistance', value => Math.abs(value - 3) < 0.01,
-    { timeout: 5000, label: 'range Home moves camera to 3m' })
+  const view = await page.evaluate('window.__armorRicochet.info().view')
+  assert.deepEqual(view.target, farView.target, 'wheel preserves orbit center')
+  const penetration = Math.round(300 - 40 * Math.max(0, view.cameraDistance - 100) / 400)
+  await page.waitForValue(selectedShellTitle, title => title?.includes(` · ${penetration}mm · `),
+    { timeout: 5000, label: 'shell tooltip follows the actual camera distance' })
   assert.equal(await page.evaluate('location.search'), distanceQuery, 'distance gestures never rewrite URL')
-  console.log('[shot-readiness] PASS: range keyboard 3–500m, wheel synchronization, real far penetration, stable URL')
+  assert.equal(await page.evaluate('!!document.querySelector("#armor-readouts, #armor-distance")'), false, 'separate distance UI is absent')
+  console.log('[shot-readiness] PASS: wheel zoom updates shell tooltip at real distance and leaves the URL stable')
   {
     const trayAmmo = structuredClone(FIXTURE_TANK_DATA)
     trayAmmo.tank_id = shooterId
@@ -352,20 +336,11 @@ try {
     trayAmmo.shells = [trayShell, trayHe]
     response = trayAmmo
     targetResponse = null
-    await page.goto(`${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shell=0&scfg=0&assets=${encodeURIComponent(assets.origin)}`)
+    await page.goto(`${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shell=0&scfg=0&dist=51&h=0.8&assets=${encodeURIComponent(assets.origin)}`)
     await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"]') && !document.querySelector('[data-testid="scene3d-error"]') && window.__armorRicochet?.info().meshCount > 0,
       { timeout: 30000, label: 'TrayShell static viewer ready' })
-    await page.evaluate(`(() => {
-      const input = document.querySelector('[data-testid="hud-distance"]');
-      input.value = '51';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    })()`)
-    await page.waitForValue('window.__armorRicochet.aimingState().cameraDistance', value => Math.abs(value - 51) < 0.01,
-      { timeout: 5000, label: 'center estimate at 51m' })
-    await page.waitForValue('document.querySelector("[data-testid=hud-damage]").textContent.trim()', value => value === '384 HP',
-      { timeout: 10000, label: 'center estimate damage at 51m' })
-    assert.equal(await page.evaluate('document.querySelector("[data-testid=hud-multiplier]").textContent.trim()'), '×120%', 'center estimate uses the 51m band')
-    assert.equal(await page.evaluate(`document.querySelector('label[for="armor-distance"]').textContent.trim()`), labels.distance_short)
+    await page.waitForValue(selectedShellTitle, title => title?.endsWith(' · 384'),
+      { timeout: 10000, label: 'the shell tooltip uses the center estimate at 51m' })
     await page.waitFor(() => window.__armorRicochet.aimingState().cameraSettledMs > 400, { timeout: 20000, label: 'TrayShell camera settled' })
     const { hull } = await page.evaluate(buildFindSpotsExpr({ need: ['hull'], primarySections: [ArmorSection.HULL, ArmorSection.TURRET, ArmorSection.GUN] }))
     assert.ok(hull, 'TrayShell scene has a hittable hull')
@@ -374,55 +349,41 @@ try {
     const hitLine = new RegExp(`${labels.hit_distance}:\\s*([\\d.]+) ${labels.distance_unit} · ×140%`)
     await page.waitForValue('document.querySelector("#traj-info")?.textContent', text => hitLine.test(text || ''),
       { timeout: 30000, label: 'static hit card lists the actual path distance and multiplier' })
-    const readShot = () => page.evaluate(`(() => ({
-      card: document.querySelector('#traj-info')?.textContent || '',
-      distance: document.querySelector('[data-testid="hud-shot-distance"]')?.textContent || '',
-      multiplier: document.querySelector('[data-testid="hud-shot-multiplier"]')?.textContent || '',
-      centerDamage: document.querySelector('[data-testid="hud-damage"]')?.textContent || '',
-      centerMultiplier: document.querySelector('[data-testid="hud-multiplier"]')?.textContent || '',
-    }))()`)
+    const readShot = () => page.evaluate('document.querySelector("#traj-info")?.textContent || ""')
     const shot = await readShot()
-    const hitMatch = shot.card.match(new RegExp(`${labels.hit_distance}:\\s*([\\d.]+)`))
+    const hitMatch = shot.match(hitLine)
     assert.ok(Number(hitMatch?.[1]) > 0 && Number(hitMatch?.[1]) < 50, `actual hit is inside the 50m band (got ${hitMatch?.[1]})`)
-    assert.equal(parseFloat(shot.distance), Number(hitMatch?.[1]), 'HUD shot readout shows the same path distance as the judgment card')
-    assert.ok(/\b448\b/.test(shot.card), 'judgment damage uses the hit-distance multiplier (320 × 140% = 448)')
-    assert.equal(shot.multiplier, '×140%', 'HUD shot readout matches the judgment multiplier')
-    assert.equal(shot.centerDamage, '384 HP', 'HUD center estimate stays at 51m')
-    assert.equal(shot.centerMultiplier, '×120%', 'HUD center multiplier stays at 51m')
+    assert.ok(/\b448\b/.test(shot), 'judgment damage uses the hit-distance multiplier (320 × 140% = 448)')
+    assert.ok((await page.evaluate(selectedShellTitle)).endsWith(' · 384'), 'the shell tooltip stays at the center estimate')
     const canvasPoint = await page.evaluate(`(() => { const r = document.querySelector('#canvas-container canvas').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`)
     await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...canvasPoint, deltaX: 0, deltaY: -300 })
     await page.waitForValue('window.__armorRicochet.aimingState().cameraDistance', value => value < 50.5,
       { timeout: 5000, label: 'camera moves after the shot' })
     await page.waitForValue('window.__armorRicochet.aimingState().cameraSettledMs', value => value > 600,
       { timeout: 10000, label: 'camera settles after the shot' })
-    const after = await readShot()
-    assert.notEqual(after.centerDamage, shot.centerDamage, 'center estimate follows the camera')
-    assert.equal(after.distance, shot.distance, 'camera movement does not rewrite the fixed shot distance')
-assert.equal(after.multiplier, shot.multiplier, 'camera movement does not rewrite the fixed shot multiplier')
-    assert.equal(after.card, shot.card, 'camera movement does not rewrite the judgment card')
+    await page.waitForValue(selectedShellTitle, title => title?.endsWith(' · 448'),
+      { timeout: 5000, label: 'the shell tooltip follows the new center distance' })
+    assert.equal(await readShot(), shot, 'camera movement does not rewrite the judgment card')
     await page.evaluate(`document.querySelector('[data-testid="armor-camera-front"]').click()`)
-    await page.waitForValue('document.querySelector("[data-testid=hud-shot]")', value => value === null,
-      { timeout: 10000, label: 'pose preset clears the stale shot HUD' })
-    assert.equal(await page.evaluate('document.querySelector("#traj-info").getClientRects().length'), 0, 'pose preset clears the result card with the shot HUD')
+    await page.waitForValue('document.querySelector("#traj-info").getClientRects().length', value => value === 0,
+      { timeout: 10000, label: 'pose preset clears the stale judgment card' })
     await page.waitFor(() => window.__armorRicochet.aimingState().cameraSettledMs > 400, { timeout: 20000, label: 'pose preset camera settled' })
     const second = await page.evaluate(buildFindSpotsExpr({ need: ['hull'], primarySections: [ArmorSection.HULL, ArmorSection.TURRET, ArmorSection.GUN] }))
     assert.ok(second.hull, 'TrayShell scene still has a hittable hull after the pose preset')
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: second.hull.x, y: second.hull.y, button: 'left', clickCount: 1 })
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: second.hull.x, y: second.hull.y, button: 'left', clickCount: 1 })
-    await page.waitForValue('document.querySelector("[data-testid=hud-shot]")', value => value != null,
-      { timeout: 30000, label: 'second shot restores the shot HUD' })
+    await page.waitForValue('document.querySelector("#traj-info").getClientRects().length', value => value > 0,
+      { timeout: 30000, label: 'second shot restores the judgment card' })
     await page.evaluate(`(() => {
       const select = document.querySelector('#shell-select');
       select.value = '1';
       select.dispatchEvent(new Event('change', { bubbles: true }));
     })()`)
-    await page.waitForValue('document.querySelector("[data-testid=hud-shot]")', value => value === null,
-      { timeout: 10000, label: 'stale shot HUD clears on shell change' })
-    assert.equal(await page.evaluate('document.querySelector("#traj-info").getClientRects().length'), 0, 'shell change clears the result card with the shot HUD')
-    assert.equal(await page.evaluate('!!document.querySelector("[data-testid=hud-multiplier]")'), false, 'shell change drops the obsolete assault-shell multiplier')
+    await page.waitForValue('document.querySelector("#traj-info").getClientRects().length', value => value === 0,
+      { timeout: 10000, label: 'shell change clears the stale judgment card' })
     response = ammo
     targetResponse = plainAmmo
-    console.log('[shot-readiness] PASS: TrayShell launch-to-hit path stays fixed while the center estimate moves; pose preset and shell change clear the stale shot HUD')
+    console.log('[shot-readiness] PASS: TrayShell launch-to-hit path stays fixed while the center estimate moves; pose preset and shell change clear the stale judgment card')
   }
   response = ammo
   targetResponse = plainAmmo
@@ -436,8 +397,6 @@ assert.equal(after.multiplier, shot.multiplier, 'camera movement does not rewrit
   await page.waitForValue('document.querySelector("#traj-info")?.textContent', text => text?.includes(penetrationText), { timeout: 30000, label: 'same-tank replay judgment' })
   await assertShellTable(1, [200, 300])
   assert.equal(await page.evaluate('window.__armorRicochet.info().judgments'), 1)
-  assert.equal(await page.evaluate('document.querySelector("[data-testid=hud-distance]").disabled'), true, 'recorded distance is read-only')
-  assert.equal(await page.evaluate(`document.querySelector('label[for="armor-distance"]').textContent.trim()`), labels.distance_recorded_short, 'recorded distance label names the recorded ballistic path')
   console.log('[shot-readiness] PASS: same-tank shot replay keeps shooter scfg and replay shell matching')
   {
     const missShot = {

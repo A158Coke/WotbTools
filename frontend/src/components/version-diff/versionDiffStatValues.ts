@@ -1,6 +1,7 @@
 import { paramDeltaGood } from '../../replay-local/compute/tankSetupParameters.js'
 import { tankNationLabel, tankTypeLabel } from '../../scene/tankMeta.js'
 import { romanLevel } from '../../utils/tierFormat.js'
+import { itemIconUrl } from '../../utils/researchCatalog.js'
 import type { Exists, Translate } from './versionDiffFormat.js'
 
 export function fmtDiffValue(value: unknown): string {
@@ -164,7 +165,22 @@ function vehicleValue(path: string, value: unknown, t: Translate, te: Exists) {
   return value
 }
 
-export function diffStatValues(path: string, oldValue: unknown, newValue: unknown, t: Translate, paramFormat: Record<string, unknown> | null = null, te: Exists = () => false) {
+export function diffItemName(value: unknown, locale: string) {
+  if (value == null || typeof value !== 'object') return fmtDiffValue(value)
+  const item = value as Record<string, unknown>
+  const name = locale.startsWith('zh') ? 'name_zh-Hans' : locale.startsWith('ru') ? 'name_ru' : 'name_en'
+  return fmtDiffValue(item[name] || item.name_en || item.stem)
+}
+
+export function diffStatValues(path: string, oldValue: unknown, newValue: unknown, t: Translate, paramFormat: Record<string, unknown> | null = null, te: Exists = () => false, locale = 'en') {
+  const kind = /^loadout\.(consumables|provisions|devices)\./.exec(path)?.[1]
+  if (kind) {
+    const item = (newValue ?? oldValue) as { icon?: string } | null
+    const kindLabel = t(`versionDiff.items.${kind}`)
+    const verb = oldValue == null ? 'loadoutAdded' : 'loadoutRemoved'
+    return { old: undefined, new: diffItemName(item, locale), label: t(`versionDiff.${verb}`, { kind: kindLabel }),
+      delta: '', unit: '', good: null, icon: itemIconUrl(kind, item?.icon) }
+  }
   if (['vehicle_category', 'tier', 'type', 'nation'].includes(path)) {
     return { old: vehicleValue(path, oldValue, t, te), new: vehicleValue(path, newValue, t, te), delta: '', unit: '', good: null }
   }

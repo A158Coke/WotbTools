@@ -127,6 +127,7 @@ export function createPlaybackApi(S: Host) {
       S.store.contactShadowsPref = v;
       persistBoolPref('pb_contact_shadows', v);
       S.contactShadowCtl.setEnabled(v);
+      S.syncSunShadow?.();
     },
     setQuality: S.setQuality,
     applyRenderSettings: async (patch: RenderSettingsPatch): Promise<boolean> => S.applyRenderSettings(patch),

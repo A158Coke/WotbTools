@@ -68,9 +68,9 @@ describe('场景 GLB 材质管线（对齐上游的渲染实现）', () => {
     expect(fn).toMatch(/attribute vec2 uv1;/);
     expect(fn).toMatch(/vUv1 = uv1;/);
     expect(fn).toMatch(/fract\(uShiftRate \* uTime\)/);
-    expect(fn).toMatch(/float a = texture2D\(mask, vUv1\)\.a;/);
-    expect(fn).toMatch(/transparent: true,/)
-    expect(fn).toMatch(/depthWrite: false,/)
+    expect(fn).toMatch(/float a = c\.a \* uOpacity;/);
+    expect(fn).toMatch(/a \*= texture2D\(mask, vUv1\)\.a;/);
+    expect(fn).toMatch(/depthWrite: !transparent,/)
     expect(fn).toMatch(/USE_INSTANCING/)
     expect(src).toMatch(/for \(const mm of animLayerMats\) mm\.uniforms\.uTime\.value = secs;/)
     expect(src).toMatch(/const secs = T \/ 1000;/)
@@ -134,7 +134,7 @@ describe('场景 GLB 材质管线（对齐上游的渲染实现）', () => {
     expect(asmSrc).toMatch(/cachedSceneryMat\(\s*\['W', m\.uuid/)
     expect(asmSrc).toMatch(/makeWaterMaterial\(m, \{/)
     expect(asmSrc).toMatch(/coast: waterCoast, wro: ud\.water,/)
-    expect(asmSrc).toMatch(/u\.uTime && !\(mm\.userData && mm\.userData\.water\)/)
+    expect(asmSrc).toMatch(/if \(mm && u\?\.uTime\)/)
     expect(src).toMatch(/for \(const mm of animLayerMats\) mm\.uniforms\.uTime\.value = secs;/);
   })
 

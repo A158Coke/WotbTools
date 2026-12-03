@@ -37,9 +37,13 @@ const props = withDefaults(defineProps<TankDiffDialogProps>(), {
   error: '',
 })
 const emit = defineEmits<{ close: []; 'open-armor': []; 'open-version': [dataset: string] }>()
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 
-const tabs = ['summary', 'firepower', 'mobility', 'survivability', 'armor', 'research']
+const tabs = computed(() => [
+  'summary', 'firepower', 'mobility', 'survivability',
+  ...(props.detail?.changes?.some(change => change.category === 'loadout') ? ['loadout'] : []),
+  'armor', 'research',
+])
 const tab = ref('summary')
 const chosenConfig = ref<number | null>(null)
 
@@ -101,7 +105,7 @@ function rowLabel(row: DiffChange): string {
 }
 
 function rowValues(row: DiffChange) {
-  return diffStatValues(row.displayPath || row.changePath || row.path || '', row.old, row.new, t, props.paramFormat, te)
+  return diffStatValues(row.displayPath || row.changePath || row.path || '', row.old, row.new, t, props.paramFormat, te, locale?.value)
 }
 
 const formattedTabRows = computed(() => tabRows.value.map(row => ({ row, diff: rowValues(row) })))
@@ -209,7 +213,7 @@ function openVersion(dataset: string) {
           <dl v-else class="vd-param-list">
             <div v-for="({ row, diff }, index) in formattedTabRows" :key="index">
               <dt>
-                {{ rowLabel(row) }}
+                <img v-if="diff.icon" :src="diff.icon" alt="" class="vd-item-icon" />{{ diff.label || rowLabel(row) }}
                 <span v-if="row.configLabel" class="vd-muted vd-param-context">{{ row.configLabel }}</span>
               </dt>
               <dd><VersionDiffReading :before="diff.old" :value="diff.new" :unit="diff.unit" :delta="diff.delta" :good="diff.good" /></dd>

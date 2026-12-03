@@ -21,7 +21,7 @@ function reportDistance(S: Host) {
             const exactDistance = S.ml.models.tankModel && S.ml.models.armorModel && !S.contextLost && Number.isFinite(raw) && raw > 0
                 ? raw : null;
             const distance = exactDistance == null ? null : Math.round(exactDistance);
-            const distanceKey = exactDistance == null ? 'null' : `${distance}:${exactDistance}`;
+            const distanceKey = exactDistance == null ? 'null' : `${distance}:${exactDistance}:${S.controls.minDistance}:${S.controls.maxDistance}`;
             if (distanceKey === S.lastReportedDistance) return;
             S.lastReportedDistance = distanceKey;
             S.onDistanceChange?.(exactDistance == null ? null : {
@@ -43,6 +43,7 @@ function setDistance(S: Host, value: number) {
             S.camera.position.copy(target).add(offset.setLength(distance / (S.ml.getWorldMetersPerUnit() || 1)));
             S.controls.update();
             S.controls.enableDamping = damping;
+            S.garageCamera.setDistance(distance);
             S.applyLongRangeCompensation(!S.worldOverviewMode);
             S.reportDistance();
             return true;
@@ -144,11 +145,7 @@ function applyUrlOptionsOnce(S: Host) {
             }
             S.controls.update();
             if (S.QP.get('heatmap') !== '0' && !S.penetrationMode && !S.collisionMode) {
-                S.penetrationMode = true;
-                const btn = byId('penetration-btn');
-                btn.classList.add('active'); btn.setAttribute('aria-pressed', 'true');
-                S.hm.applyPenetrationMode(true);
-                S.hm.refreshPenetrationResolution();
+                S.setPenetrationMode(true);
             }
             const shotNo = parseInt(S.QP.get('shot'), 10);
             const isShotReplay = !isNaN(shotNo);

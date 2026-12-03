@@ -19,7 +19,23 @@
   font: var(--type-h1);
 }
 
-.vd-pair-picker { display: grid; gap: var(--space-1); min-inline-size: min(230px, 100%); }
+.vd-pair-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) var(--hit-min-comfortable);
+  align-items: end;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  flex: 0 1 27rem;
+}
+
+.vd-pair-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+.vd-pair-value { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+
+.vd-pair-picker > .vd-swap-versions {
+  min-block-size: var(--hit-min-comfortable);
+  block-size: var(--hit-min-comfortable);
+  padding: 0;
+}
 
 .vd-pair-label {
   color: var(--color-text-secondary);
@@ -31,9 +47,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  min-block-size: var(--hit-min-comfortable);
-  padding-inline: var(--space-3);
+  gap: var(--space-1);
+  block-size: var(--hit-min-comfortable);
+  padding-inline: var(--space-2);
   border: var(--border-width) solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-surface-2);
@@ -45,9 +61,7 @@
 .vd-pair-trigger:hover, .vd-pair-trigger[data-state='open'] { border-color: var(--color-accent); }
 .vd-pair-trigger[data-state='open'] > svg { transform: rotate(180deg); }
 .vd-pair-trigger svg { flex: none; color: var(--color-accent-text); }
-.vd-pair-versions { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; font-variant-numeric: tabular-nums; }
-.vd-pair-versions > span { color: var(--color-text-secondary); overflow-wrap: anywhere; }
-.vd-pair-versions strong { color: var(--color-accent-text); overflow-wrap: anywhere; }
+
 
 .vd-select {
   min-height: var(--control-h-md);
@@ -59,6 +73,7 @@
   font: var(--type-body);
 }
 
+.vd-pair-trigger:focus-visible,
 .vd-select:focus-visible,
 .vd-search input:focus-visible,
 .vd-tab:focus-visible,
@@ -220,7 +235,6 @@
 @media (width < 768px) {
   .vd-page { padding: var(--space-4) var(--space-3) var(--space-7); }
   .vd-hero { display: grid; }
-  .vd-pair-picker { min-width: 0; }
   .vd-stat-grid, .vd-armor-preview, .vd-tank { min-inline-size: 0; }
 }
 
@@ -304,6 +318,14 @@
 }
 .vd-stat-group { min-width: 0; }
 .vd-stat-group p { margin: 0; overflow-wrap: anywhere; }
+.vd-item-icon {
+  inline-size: 2rem;
+  block-size: 2rem;
+  object-fit: contain;
+  vertical-align: middle;
+  margin-inline-end: var(--space-1);
+}
+
 .vd-param-list, .vd-comparison { display: grid; min-inline-size: 0; margin: 0; }
 
 .vd-param-list > div,

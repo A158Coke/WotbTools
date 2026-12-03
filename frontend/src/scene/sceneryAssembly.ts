@@ -8,7 +8,7 @@ import {
 import {
   materialIsWater, isWaterNode, isSkyShell, sceneHasSkyFlags,
 } from './sceneryAssemblyRules.js';
-import type { GltfSceneMaterial } from './sceneryMaterials.js';
+import type { GltfSceneMaterial, SceneryFlow } from './sceneryMaterials.js';
 
 export interface ParsedGltf {
   scene: Object3D
@@ -26,6 +26,8 @@ export interface SceneryExtrasMaps {
   envTexByMatIndex: Map<number, [Texture, Texture]>
   waterTexByMatIndex: Map<number, [Texture, Texture]>
   decalTexByMatIndex: Map<number, Texture>
+  skyFlowByMatIndex: Map<number, SceneryFlow>
+  surfaceFlowByMatIndex: Map<number, SceneryFlow>
 }
 
 export async function resolveSceneryExtras(gltf: ParsedGltf): Promise<SceneryExtrasMaps> {
@@ -35,6 +37,8 @@ export async function resolveSceneryExtras(gltf: ParsedGltf): Promise<SceneryExt
   const envTexByMatIndex = new Map<number, [Texture, Texture]>();
   const waterTexByMatIndex = new Map<number, [Texture, Texture]>();
   const decalTexByMatIndex = new Map<number, Texture>();
+  const skyFlowByMatIndex = new Map<number, SceneryFlow>();
+  const surfaceFlowByMatIndex = new Map<number, SceneryFlow>();
   try {
     const parser = gltf.parser;
     const jsonMats = (parser?.json?.materials) || [];
@@ -69,9 +73,18 @@ export async function resolveSceneryExtras(gltf: ParsedGltf): Promise<SceneryExt
           await dep(ex.envCube),
         ]);
       }
+      const isSky = ex.sky === true;
+      const flow = (isSky ? ex.skyFlow : ex.surfaceFlow) as { texture?: number; speed?: number; offset?: number } | undefined;
+      if (flow && typeof flow.texture === 'number' && Number.isSafeInteger(flow.texture) && flow.texture >= 0
+          && typeof flow.speed === 'number' && Number.isFinite(flow.speed)
+          && typeof flow.offset === 'number' && Number.isFinite(flow.offset)) {
+        const texture = await dep(flow.texture).catch(() => null);
+        const flows = isSky ? skyFlowByMatIndex : surfaceFlowByMatIndex;
+        if (texture) flows.set(i, { texture, speed: flow.speed, offset: flow.offset });
+      }
     }
   } catch (e) { console.warn('场景 extras 贴图预解析失败（回退原口径）:', e); }
-  return { maskTexByMatIndex, lmTexByMatIndex, detailTexByMatIndex, envTexByMatIndex, waterTexByMatIndex, decalTexByMatIndex };
+  return { maskTexByMatIndex, lmTexByMatIndex, detailTexByMatIndex, envTexByMatIndex, waterTexByMatIndex, decalTexByMatIndex, skyFlowByMatIndex, surfaceFlowByMatIndex };
 }
 
 export interface SceneryTexResolvers {
@@ -81,6 +94,8 @@ export interface SceneryTexResolvers {
   envTexOf(m: THREE.Material): [Texture, Texture] | null
   waterTexOf(m: THREE.Material): [Texture, Texture] | null
   decalTexOf(m: THREE.Material): Texture | null
+  skyFlowOf?(m: THREE.Material): SceneryFlow | null
+  surfaceFlowOf?(m: THREE.Material): SceneryFlow | null
 }
 
 export function makeTexResolvers(gltf: ParsedGltf, maps: SceneryExtrasMaps): SceneryTexResolvers {
@@ -96,6 +111,8 @@ export function makeTexResolvers(gltf: ParsedGltf, maps: SceneryExtrasMaps): Sce
     envTexOf: (m) => texOf(m, maps.envTexByMatIndex),
     waterTexOf: (m) => texOf(m, maps.waterTexByMatIndex),
     decalTexOf: (m) => texOf(m, maps.decalTexByMatIndex),
+    skyFlowOf: (m) => texOf(m, maps.skyFlowByMatIndex),
+    surfaceFlowOf: (m) => texOf(m, maps.surfaceFlowByMatIndex),
   } as SceneryTexResolvers;
 }
 
@@ -249,8 +266,8 @@ export function assembleSceneryMaterials(gltf: ParsedGltf, {
     if (onMesh) onMesh(o, waterMarked);
     let annotationSurface = !waterMarked && !isWaterNode(o.name, o.material, { strictSurfaces });
     if (!waterMarked && isSkyNode(o)) {
-      o.material = Array.isArray(o.material) ? o.material.map((m) => makeSkyMaterial(m as GltfSceneMaterial))
-                                             : makeSkyMaterial(o.material as GltfSceneMaterial);
+      const skyMaterial = (m: THREE.Material) => makeSkyMaterial(m as GltfSceneMaterial, masks.skyFlowOf?.(m))
+      o.material = Array.isArray(o.material) ? o.material.map(skyMaterial) : skyMaterial(o.material);
       o.userData.isSky = true;
       markNotDrawable(o.material);
       o.frustumCulled = false;
@@ -321,9 +338,13 @@ export function assembleSceneryMaterials(gltf: ParsedGltf, {
         }
       }
       const maskTex = ud.blendLayer ? maskTexOf(m) : null;
-      if (maskTex && o.geometry.attributes.uv1) {
-        annotationSurface = false;
-        return makeBlendLayerMaterial(m, maskTex);
+      const flow = masks.surfaceFlowOf?.(m);
+      const hasMask = !!maskTex && !!o.geometry.attributes.uv1;
+      const scrolls = Array.isArray(ud.tex0ShiftPerSecond);
+      if (hasMask || (m.map && !ud.blendLayer && (flow || scrolls))) {
+        if (hasMask || m.transparent) annotationSurface = false;
+        return cachedSceneryMat(['FLOW', m.uuid, hasMask ? maskTex.uuid : '', flow?.texture.uuid || ''].join('|'),
+          () => makeBlendLayerMaterial(m, hasMask ? maskTex : null, flow));
       }
       if (uw) {
         return cachedSceneryMat(['U', m.name || '', m.map ? m.map.uuid : '',
@@ -368,7 +389,7 @@ export function assembleSceneryMaterials(gltf: ParsedGltf, {
     const ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
     for (const mm of ms) {
       const u = (mm as ShaderMaterial | undefined)?.uniforms
-      if (mm && u && u.uTime && !(mm.userData && mm.userData.water)) {
+      if (mm && u?.uTime) {
         animLayerMats.push(mm as ShaderMaterial)
       }
     }

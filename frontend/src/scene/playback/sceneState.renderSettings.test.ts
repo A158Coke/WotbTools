@@ -127,23 +127,23 @@ describe('sceneState 渲染设置重载参数', () => {
     expect(upgraded.searchParams.has('shadows')).toBe(false)
   })
 
-  it('接地阴影偏好默认关闭，开启后跨安装保留；低画质只关闭有效效果', () => {
-    const off = installAt('?q=high')
-    expect(off.CONTACT_SHADOWS_PREF).toBe(false)
-    expect(off.store.contactShadows).toBe(false)
-
-    localStorage.setItem('pb_contact_shadows', '1')
-    const on = installAt('?q=high', undefined, false)
+  it('接地阴影偏好默认开启，关闭后跨安装保留；低画质只关闭有效效果', () => {
+    const on = installAt('?q=high')
     expect(on.CONTACT_SHADOWS_PREF).toBe(true)
     expect(on.store.contactShadows).toBe(true)
 
-    const low = installAt('?q=low', undefined, false)
+    localStorage.setItem('pb_contact_shadows', '0')
+    const off = installAt('?q=high', undefined, false)
+    expect(off.CONTACT_SHADOWS_PREF).toBe(false)
+    expect(off.store.contactShadows).toBe(false)
+
+    const low = installAt('?q=low')
     expect(low.CONTACT_SHADOWS_PREF).toBe(true)
     expect(low.store.contactShadows).toBe(false)
   })
 
   it('只改接地阴影也走同一次重载，目标随暂存记录而非 URL', async () => {
-    const S = installAt('?q=high')
+    const S = installAt('?q=high&contactshadows=0')
     S.stageReloadReplay = vi.fn()
     expect(S.store.contactShadows).toBe(false)
 
@@ -217,7 +217,8 @@ describe('sceneState 渲染设置重载参数', () => {
   })
 
   it('旧 ?shadows=1 不参与场景初始化，也不会在重载时被重新带上', async () => {
-    const S = installAt('?q=high&shadows=1')
+    localStorage.setItem('pb_contact_shadows', '0')
+    const S = installAt('?q=high&shadows=1', undefined, false)
     expect(S.store.contactShadows).toBe(false)
     S.stageReloadReplay = vi.fn()
 

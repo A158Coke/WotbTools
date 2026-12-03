@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onMounted, onBeforeUnmount, ref, watch } fr
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
-import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, MousePointer2 } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, List, MousePointer2 } from 'lucide-vue-next'
 import { formatShotBattleClock } from '../utils/playbackClock.js'
 import { initTankViewer } from '../scene/tankViewer.js'
 import { recordedTargetMatchesShot } from '../replay-local/compute/tankSetup'
@@ -18,15 +18,19 @@ import RotatePrompt from './RotatePrompt.vue'
 import TankCatalogMenu from './TankCatalogMenu.vue'
 import ArmorShotHud from './ArmorShotHud.vue'
 import ArmorToolsPanel from './agent-armor/ArmorToolsPanel.vue'
+import ArmorAppearanceControls from './agent-armor/ArmorAppearanceControls.vue'
 import { useArmorShotPage } from './agent-armor/useArmorShotPage.ts'
 import { useArmorSetupQuery } from './agent-armor/useArmorSetupQuery.ts'
 import { useArmorPitchAvailability } from './agent-armor/useArmorPitchAvailability.ts'
 import { armorViewerLabels } from './agent-armor/armorViewerLabels.ts'
 import { shellLabel } from '../scene/tankMeta.js'
+import { itemIconUrl } from '../utils/researchCatalog.js'
 import './agent-armor-view.css'
 import './agent-armor-view-responsive.css'
 import './agent-armor-view-hud-responsive.css'
+import './agent-armor-view-layout.css'
 const { t, te } = useI18n()
+const dynamicArmorIcon = itemIconUrl('consumables', 'armorMover')
 const route = useRoute()
 const {
     isShotPage, armorUpgrade, shotSnapshot, battleStartRaw, activeShot, shotPosition,
@@ -91,7 +95,6 @@ const {
 let viewer = null
 const viewerReady = ref(false)
 const distanceState = ref(null)
-const shotState = ref(null)
 const webgl = detectWebGL()
 const load = ref({ state: 'loading', progress: null, message: '' })
 const shellChrome = inject(SHELL_CHROME_KEY, null)
@@ -115,6 +118,15 @@ const attempt = ref(0)
 
 function onLoadState(next) {
     load.value = { state: next.state, progress: next.progress ?? null, message: next.message || '' }
+}
+
+function applyViewDistance({ currentTarget: input }) {
+    if (input.validity.valid && Number.isFinite(input.valueAsNumber) && viewer?.setDistance?.(input.valueAsNumber)) return
+    input.value = distanceState.value?.distance ?? ''
+}
+
+function applyAppearance(selection) {
+    return viewer?.setAppearance?.(selection)
 }
 
 const pickerTitle = computed(() => pickerMode.value === 'shooter' ? t('armor.select_shooter') : t('armor.select_target'))
@@ -171,7 +183,6 @@ watch(pitchDeviceBonusValue, value => { viewer?.setPitchDeviceBonus?.(value) })
 
 function startViewer(preserveSelection = false) {
     distanceState.value = null
-    shotState.value = null
     const seq = currentNavSeq()
     const q = new URLSearchParams(window.location.search)
     const tank = Number(q.get('tank')) || 0
@@ -203,7 +214,6 @@ function startViewer(preserveSelection = false) {
             selectedTargetId.value = selection.target
         },
         onDistanceChange: state => { if (isSeqCurrent(seq)) distanceState.value = state },
-        onJudgmentDistance: state => { if (isSeqCurrent(seq)) shotState.value = state },
         onConfigSelection: index => syncNativeTargetConfig(index),
         onShellSelection: index => syncNativeShell(index),
         onEquipmentSelection: (kind, value) => syncNativeEquipment(kind, value),
@@ -270,7 +280,7 @@ onBeforeUnmount(() => {
 
 <template>
 <div class="armor-view" data-scene-surface data-tour="armor-workspace" :class="{ 'is-unsupported': !webgl.supported, 'has-back': !isShotPage, 'is-shot': isShotPage, 'is-clean': cleanQuery }">
-    <button v-if="!isShotPage" type="button" class="armor-back" data-testid="armor-back" :aria-label="$t('armor.back')" @click="backOrTankopedia"><ArrowLeft :size="16" aria-hidden="true" /><span class="armor-back-label">{{ $t('armor.back') }}</span></button>
+    <button v-if="!isShotPage && (!webgl.supported || cleanQuery)" type="button" class="armor-back" data-testid="armor-back" :aria-label="$t('armor.back')" @click="backOrTankopedia"><ArrowLeft :size="16" aria-hidden="true" /><span class="armor-back-label">{{ $t('armor.back') }}</span></button>
     <header v-if="isShotPage && !cleanQuery" class="armor-shot-header" data-testid="armor-shot-header">
         <button type="button" class="armor-shot-back" :aria-label="$t('armor.back_to_shots')" @click="backToShots"><ArrowLeft :size="18" aria-hidden="true" /><span>{{ $t('armor.back_to_shots') }}</span></button>
         <div class="armor-shot-context">
@@ -296,8 +306,6 @@ onBeforeUnmount(() => {
             :clean-query="cleanQuery"
             :is-shot-page="isShotPage"
             v-model:tools-open="toolsOpen"
-            :hud-ready="hudReady"
-            :pitch-device-available="pitchDeviceAvailable"
             :is-xi-tank="isXiTank"
             :shooter-setup-id="shooterSetupId"
             :target-setup-id="targetSetupId"
@@ -310,7 +318,35 @@ onBeforeUnmount(() => {
             @apply-side="applySide"
             @shooter-ready="value => shooterReady = value"
             @target-ready="value => targetReady = value"
-        />
+        >
+            <template #back>
+                <button v-if="!isShotPage && !cleanQuery" type="button" class="armor-back" data-testid="armor-back" :aria-label="$t('armor.back')" @click="backOrTankopedia"><ArrowLeft :size="16" aria-hidden="true" /></button>
+            </template>
+            <template #posture>
+                <div id="turret-controls">
+                    <ArmorAppearanceControls
+                        v-if="!isShotPage && !cleanQuery"
+                        :tank-id="Number(targetSetupId) || 0"
+                        :ready="viewerReady && load.state === 'ready'"
+                        :apply="applyAppearance"
+                    />
+                    <div v-if="!isShotPage && !cleanQuery" class="armor-camera-presets" role="group" :aria-label="$t('armor.camera_presets')">
+                        <button type="button" class="armor-scene-button" data-testid="armor-camera-front" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('front', { preserveView: true })">{{ $t('armor.camera_front') }}</button>
+                        <button type="button" class="armor-scene-button" data-testid="armor-camera-hull-down" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('hull_down', { preserveView: true })">{{ $t('armor.camera_hull_down') }}</button>
+                    </div>
+                    <div class="ctrl-row"><label>{{ $t('armor.turret') }}</label><span id="turret-val">0°</span></div>
+                    <div class="ctrl-row"><label>{{ $t('armor.gun') }}</label><span id="gun-val">0°</span></div>
+                </div>
+            </template>
+            <template #distance>
+                <div v-if="toolsOpen && !isShotPage && load.state === 'ready' && distanceState && !distanceState.readOnly" class="armor-distance-field">
+                    <label for="armor-view-distance">{{ $t('armor.view_distance') }} ({{ $t('armor.distance_unit') }})</label>
+                    <input id="armor-view-distance" type="number" inputmode="numeric" step="1"
+                        :min="Math.ceil(distanceState.min)" :max="Math.floor(distanceState.max)"
+                        :value="distanceState.distance" @change="applyViewDistance">
+                </div>
+            </template>
+        </ArmorToolsPanel>
         <div id="tank-picker" role="dialog" aria-modal="true" aria-labelledby="tp-title" :class="{ open: pickerOpen }" @click.self="closePicker">
             <TankCatalogMenu
                 v-if="pickerOpen"
@@ -334,13 +370,10 @@ onBeforeUnmount(() => {
             <div class="row"><span>{{ $t('armor.penetration') }}</span><span id="click-pen">—</span></div>
             <div class="row"><span>{{ $t('armor.result') }}</span><span id="click-result">—</span></div>
         </div>
-        <div class="armor-bottom-controls">
-        <div id="corner-tr">
+        <div id="corner-tr" role="group" :aria-label="$t('armor.combat_controls')">
             <ArmorShotHud
                 :shooter-id="shooterSetupId"
                 :distance-state="load.state === 'ready' ? distanceState : null"
-                :shot-state="load.state === 'ready' ? shotState : null"
-                @distance="value => viewer?.setDistance?.(value)"
                 :scfg="shooterConfigValue"
                 :upgrade="armorUpgrade(route.query.supgrade)"
                 :abilities="route.query.sabilities"
@@ -358,25 +391,46 @@ onBeforeUnmount(() => {
                 @pitch="value => applyShotSetup({ eqpitch: value })"
                 @ready="value => hudReady = value"
             />
-            <div id="shell-selector" style="display:none;">
-                <label for="shell-select">{{ $t('armor.shell') }} </label>
-                <select id="shell-select"></select>
+            <div id="shell-selector" class="armor-rail-control" style="display:none;" :title="$t('armor.shell')">
+                <List :size="22" aria-hidden="true" />
+                <select id="shell-select" :aria-label="$t('armor.shell')"></select>
             </div>
-            <div id="view-toggle">
-                <button id="collision-btn" type="button" aria-pressed="false" :title="$t('armor.thickness_scale')" :disabled="!viewerReady">{{ $t('armor.show_collision') }}</button>
-                <button id="penetration-btn" type="button" aria-pressed="false" :disabled="!viewerReady">{{ $t('armor.heatmap') }}</button>
-                <div id="armor-filters" class="armor-filters" hidden>
-                    <button id="filter-primary" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_primary') }}</button>
-                    <button id="filter-spaced" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_spaced') }}</button>
-                    <button id="filter-external" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_external') }}</button>
-                </div>
+            <div v-show="!hudReady" class="armor-equipment" role="group" :aria-label="$t('armor.equip')">
+                <label class="armor-rail-control" :title="$t('armor.calibrated')">
+                    <input type="checkbox" id="eq-calibrated" :aria-label="$t('armor.calibrated')">
+                    <img :src="itemIconUrl('devices', 'calibratedShells')" alt="" width="28" height="28">
+                </label>
+                <label class="armor-rail-control" :title="$t('armor.enhanced')">
+                    <input type="checkbox" id="eq-enhanced" :aria-label="$t('armor.enhanced')">
+                    <img :src="itemIconUrl('devices', 'multiLayerArmor')" alt="" width="28" height="28">
+                </label>
+                <label v-show="pitchDeviceAvailable" id="pitch-device-opt" class="armor-rail-control" :title="$t('armor.pitch_device')">
+                    <input type="checkbox" id="eq-pitch-device" :aria-label="$t('armor.pitch_device')">
+                    <img :src="itemIconUrl('devices', 'improvedPitchLimitsSystem')" alt="" width="28" height="28">
+                </label>
             </div>
-            <div id="armor-result-legend" class="armor-legend" role="list" :aria-label="$t('armor.result_legend')"><span class="armor-legend-item is-pen" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_penetration') }}</span><span class="armor-legend-item is-may" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_may_penetrate') }}</span>
+            <label class="armor-rail-control" id="armor-state-opt" style="display:none;" :title="$t('armor.dynamic_armor')">
+                <input type="checkbox" id="armor-state-toggle" :aria-label="$t('armor.dynamic_armor')">
+                <img :src="dynamicArmorIcon" alt="" width="28" height="28">
+            </label>
+        </div>
+        <div id="armor-display-panel">
+            <div id="armor-filters" class="armor-filters" hidden>
+                <button id="filter-primary" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_primary') }}</button>
+                <button id="filter-spaced" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_spaced') }}</button>
+                <button id="filter-external" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_external') }}</button>
+            </div>
+            <div id="armor-result-legend" class="armor-legend" hidden role="list" :aria-label="$t('armor.result_legend')"><span class="armor-legend-item is-pen" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_penetration') }}</span><span class="armor-legend-item is-may" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_may_penetrate') }}</span>
                 <span class="armor-legend-item is-rico" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_ricochet') }}</span><span class="armor-legend-item is-blocked" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_blocked') }}</span></div>
+            <div v-if="isShotPage" id="corner-br"></div>
+            <div id="view-toggle" role="group" :aria-label="$t('armor.display_mode')">
+                <button id="armor-model-btn" type="button" class="active" aria-pressed="true" :disabled="!viewerReady">{{ $t('armor.model_view') }}</button>
+                <button id="penetration-btn" type="button" aria-pressed="false" :disabled="!viewerReady">{{ $t('armor.penetration_view') }}</button>
+                <button id="collision-btn" type="button" aria-pressed="false" :title="$t('armor.thickness_scale')" :disabled="!viewerReady">{{ $t('armor.show_collision') }}</button>
+            </div>
         </div>
-        <div id="corner-br">
-            <div v-if="!isShotPage" id="controls-hint">{{ hint }}</div>
-        </div>
+        <div v-if="!isShotPage" id="corner-br">
+            <div id="controls-hint">{{ hint }}</div>
         </div>
         <div
             id="traj-info"
@@ -392,14 +446,6 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="resultExpanded = !resultExpanded"
         ></div>
         <div id="shot-replay-error" role="alert" aria-live="assertive" style="display:none;"></div>
-        <div id="turret-controls">
-            <div v-if="!isShotPage && !cleanQuery" class="armor-camera-presets" role="group" :aria-label="$t('armor.camera_presets')">
-                <button type="button" class="armor-scene-button" data-testid="armor-camera-front" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('front', { preserveView: true })">{{ $t('armor.camera_front') }}</button>
-                <button type="button" class="armor-scene-button" data-testid="armor-camera-hull-down" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('hull_down', { preserveView: true })">{{ $t('armor.camera_hull_down') }}</button>
-            </div>
-            <div class="ctrl-row"><label>{{ $t('armor.turret') }}</label><span id="turret-val">0°</span></div>
-            <div class="ctrl-row"><label>{{ $t('armor.gun') }}</label><span id="gun-val">0°</span></div>
-        </div>
         <Scene3DStatus
             v-if="load.state === 'loading'"
             mode="loading"

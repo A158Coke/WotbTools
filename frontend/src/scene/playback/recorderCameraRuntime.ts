@@ -209,7 +209,7 @@ export function createRecorderCamera(deps: CameraRuntimeDeps, hooks: {
     if (!aim && !gun) { deps.recorderReticle.hide(); return; }
     deps.recorderReticle.update(aim, gun, reticleRadiusPx({
       bloomRaw: sample.bloomRaw, fovDeg: camera.fov, viewportH: stage.y,
-    }));
+    }), deps.reloadStateAt?.(v.def.eid, deps.getT()) ?? null);
   }
   return { recorderVehicle, recorderViewAvailable, loadRecorderCamera, enterRecorderView, leaveRecorderView,
     stepFovRestore, driveRecorderCamera, recorderAimPoint, recorderSample,

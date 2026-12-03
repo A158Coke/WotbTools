@@ -14,9 +14,11 @@ function createHost() {
     setPitchDeviceBonus: vi.fn(),
     setPitchDeviceAvailable: vi.fn(),
   }
-  const S = {
+  const S: Record<string, any> = {
     dl,
     eqs,
+    appearance: { select: vi.fn(async () => ({})), show: vi.fn() },
+    penetrationMode: false,
     destroy: vi.fn(),
     retry: vi.fn(),
     isContextLost: vi.fn(() => false),
@@ -27,6 +29,7 @@ function createHost() {
     setEquipmentOverride: vi.fn(),
     tc: { markTrajInfoDirty: vi.fn(), updateTrajInfoPos: vi.fn() },
   }
+  S.setPenetrationMode = vi.fn((on: boolean) => { S.penetrationMode = on })
   return { S: S as unknown as Host, dl, eqs }
 }
 
@@ -47,5 +50,20 @@ describe('createTankApi', () => {
     expect(eqs.setPitchDeviceBonus).toHaveBeenCalledWith(null)
     api.setPitchDeviceAvailable(true)
     expect(eqs.setPitchDeviceAvailable).toHaveBeenCalledWith(true)
+  })
+
+  it('应用外观后重新显示图层，不改变击穿分析模式', async () => {
+    const { S } = createHost()
+    const api = createTankApi(S)
+    const selection = { tankId: 1, paint: null, attachment: null, garage: null }
+    await api.setAppearance(selection)
+    expect(S.appearance.select).toHaveBeenCalledWith(selection)
+    expect(S.appearance.show).toHaveBeenCalled()
+    expect(S.setPenetrationMode).not.toHaveBeenCalled()
+
+    S.penetrationMode = true
+    await api.setAppearance(selection)
+    expect(S.setPenetrationMode).not.toHaveBeenCalled()
+    expect(S.penetrationMode).toBe(true)
   })
 })

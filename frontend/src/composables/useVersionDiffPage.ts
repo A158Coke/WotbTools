@@ -5,8 +5,9 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { navigateToDataset } from './useDataVersion.js'
+import { compareDatasetVersionDesc, orderDatasetsForDisplay } from '../utils/datasetOrder.js'
 import {
-  datasetAssetUrl, fetchDatasetParamsFormat, fetchDatasetTank, fetchDatasetTankCrops, fetchMapDiff, fetchMatchingTopConfig, fetchPairSummary,
+  createDiffPair, datasetAssetUrl, fetchDatasetParamsFormat, fetchDatasetTank, fetchDatasetTankCrops, fetchMapDiff, fetchMatchingTopConfig, fetchPairSummary,
   fetchTankDiff, loadVersionDiffCatalog, versionDiffCatalogState,
 } from './useVersionDiff.js'
 import type { DiffPair } from './useVersionDiff.js'
@@ -58,7 +59,31 @@ export interface DiffCounts {
   [key: string]: unknown
 }
 
+export interface DiffCatalogItemChange {
+  id: string
+  field: string
+  status: 'added' | 'removed' | 'changed'
+  item: { stem?: string; icon?: string; [key: string]: unknown }
+  old?: unknown
+  new?: unknown
+  vehicles?: Record<'added' | 'removed', Array<{ id: string; name: string }>>
+}
+
+export interface DiffAppearanceState {
+  from: boolean
+  to: boolean
+}
+
+export interface DiffResourceTable {
+  added: string[]
+  removed: string[]
+  changed: string[]
+}
+
 export interface DiffSummary {
+  itemChanges?: Record<string, DiffCatalogItemChange[]>
+  appearanceAvailability?: Record<string, DiffAppearanceState>
+  appearanceResources?: Record<string, Record<string, DiffResourceTable>>
   tanks?: DiffTankRow[]
   maps?: DiffMapRow[]
   mapsAdded?: DiffMapRow[]
@@ -115,7 +140,8 @@ export function useVersionDiffPage() {
   const router = useRouter()
   const catalog = versionDiffCatalogState
 
-  const selectedPairId = ref('')
+  const pair = ref<DiffPair | null>(null)
+  const versions = computed(() => orderDatasetsForDisplay(catalog.value.versions))
   const summary = ref<DiffSummary | null>(null)
   const summaryState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const summaryError = ref('')
@@ -139,8 +165,6 @@ export function useVersionDiffPage() {
   let tankRequest = 0
   let mapRequest = 0
 
-  const pair = computed<DiffPair | null>(() => catalog.value.pairs.find(item => item.id === selectedPairId.value) || null)
-
   const tankRows = computed<DiffTankRow[]>(() => summary.value?.tanks || [])
   const changedTanks = computed(() => tankRows.value.filter(row => row.status === 'changed'))
   const armorTanks = computed(() => changedTanks.value.filter(row => row.categories?.includes('armor')))
@@ -150,7 +174,7 @@ export function useVersionDiffPage() {
   ].map(section => ({ ...section, rows: tankRows.value.filter(row => row.status === section.status) }))
     .filter(section => section.rows.length))
 
-  const statCategories = ['firepower', 'mobility', 'survivability', 'identity']
+  const statCategories = ['firepower', 'mobility', 'survivability', 'identity', 'loadout']
   const statTanks = computed(() => changedTanks.value
     .filter(row => row.categories?.some(category => statCategories.includes(category)))
     .sort((a, b) => b.tier - a.tier || a.name.localeCompare(b.name)))
@@ -192,6 +216,19 @@ export function useVersionDiffPage() {
   const techTreeChanged = computed(() => Object.values(techTree.value).some(Boolean))
   const itemSchemas = computed(() => itemFiles.value.filter(file => ['added', 'removed']
     .some(side => Object.keys(file.schema?.[side as 'added' | 'removed'] || {}).length)))
+  // 外观三类（挂件/涂装/车库）各自独立判定是否两侧都有基线；单侧缺失时不比较，
+  // 页面必须明确显示“未比较”，不能让它看起来像“零变化”。
+  const appearanceAvailability = computed(() => summary.value?.appearanceAvailability || {})
+  const appearanceMissing = computed(() => Object.entries(appearanceAvailability.value)
+    .filter(([, state]) => !state.from || !state.to)
+    .map(([kind, state]) => ({ kind, side: state.from ? 'to' as const : 'from' as const })))
+  const appearanceResourceChanges = computed(() => Object.entries(summary.value?.appearanceResources || {})
+    .map(([kind, tables]) => ({
+      kind,
+      tables: Object.entries(tables).filter(([, delta]) =>
+        delta.added.length || delta.removed.length || delta.changed.length),
+    }))
+    .filter(row => row.tables.length))
   const hasData = computed(() => Boolean(summary.value && (
     otherTanks.value.length || gameplayItems.value.length || techTreeChanged.value
     || summary.value.modelOnly?.length || summary.value.mapsPresentationOnly?.length
@@ -199,6 +236,7 @@ export function useVersionDiffPage() {
     || unresolved.value.length || schemaEntries('added').length || schemaEntries('removed').length
     || itemSchemas.value.length || Object.values(presentation.value).some(Boolean)
     || Object.values(artifacts.value).some(value => Array.isArray(value) ? value.length : value)
+    || appearanceMissing.value.length || appearanceResourceChanges.value.length
   )))
 
   function preserveQuery(): Record<string, string> {
@@ -210,25 +248,41 @@ export function useVersionDiffPage() {
     return query
   }
 
-  function selectPair(next: DiffPair | null) {
-    if (!next) return
-    selectedPairId.value = next.id
-    router.replace({
-      query: {
-        ...route.query,
-        view: 'agent-version-diff',
-        from: next.from.dataset,
-        to: next.to.dataset,
-      },
-    })
+  function selectPair(from: string, to: string) {
+    const baseline = versions.value.find(version => version.id === from)
+    const target = versions.value.find(version => version.id === to)
+    if (!baseline || !target || baseline.id === target.id) return
+    const next = createDiffPair(baseline, target)
+    const changed = pair.value?.path !== next.path || pair.value.from.manifestSha256 !== next.from.manifestSha256
+      || pair.value.to.manifestSha256 !== next.to.manifestSha256
+    if (changed) pair.value = next
+    if (changed || route.query.from !== from || route.query.to !== to) {
+      void router.replace({ query: { ...route.query, view: 'agent-version-diff', from, to } })
+    }
   }
 
   function selectInitialPair() {
-    const pairs = catalog.value.pairs
-    if (!pairs.length) return
-    if (selectedPairId.value && pairs.some(item => item.id === selectedPairId.value)) return
-    const requested = pairs.find(item => item.from.dataset === route.query.from && item.to.dataset === route.query.to)
-    selectPair(requested || pairs[pairs.length - 1])
+    if (catalog.value.status !== 'ready' || versions.value.length < 2) return
+    const available = versions.value
+    const target = available.find(version => version.id === route.query.to)
+      ?? available.find(version => version.id === catalog.value.defaultId) ?? available[0]
+    const alternatives = available.filter(version => version.id !== target.id)
+    const baseline = alternatives.find(version => version.id === route.query.from)
+      ?? alternatives.filter(version => !version.variant && compareDatasetVersionDesc(version, target) > 0).sort(compareDatasetVersionDesc)[0]
+      ?? alternatives.find(version => !version.variant) ?? alternatives[0]
+    selectPair(baseline.id, target.id)
+  }
+
+  function selectVersion(side: 'from' | 'to', dataset: string) {
+    const current = pair.value
+    if (!current) return
+    if (side === 'from') selectPair(dataset, current.to.dataset)
+    else selectPair(current.from.dataset, dataset)
+  }
+
+  function swapVersions() {
+    const current = pair.value
+    if (current) selectPair(current.to.dataset, current.from.dataset)
   }
 
   async function loadSummary(next: DiffPair | null) {
@@ -304,7 +358,9 @@ export function useVersionDiffPage() {
           continue
         }
         const doc = await response.json()
-        if (doc.release !== identity.release) mismatches.push({ side, expected: identity.release, actual: doc.release })
+        if (doc.release !== identity.release || doc.manifest_sha256 !== identity.manifestSha256) {
+          mismatches.push({ side, expected: identity.release, actual: doc.release })
+        }
       } catch {
         mismatches.push({ side, expected: identity.release, actual: null })
       }
@@ -314,17 +370,16 @@ export function useVersionDiffPage() {
     armorVerification.value = mismatches.length ? 'mismatch' : 'verified'
   }
 
-  watch(pair, next => { void loadSummary(next) }, { immediate: true })
-  watch(selectedPairId, () => {
+  watch(pair, next => {
     ++tankRequest
     ++mapRequest
     tankDialog.value.open = false
     armorDialog.value.open = false
     mapDialog.value.open = false
+    tankRequests.clear()
+    void loadSummary(next)
   })
-  watch(() => catalog.value.status, (status) => {
-    if (status === 'ready' && !selectedPairId.value) selectInitialPair()
-  })
+  watch(() => [route.query.from, route.query.to], selectInitialPair)
 
   onMounted(async () => {
     const result = await loadVersionDiffCatalog()
@@ -465,7 +520,11 @@ export function useVersionDiffPage() {
 
   function retryCatalog() {
     void loadVersionDiffCatalog({ force: true }).then(result => {
-      if (result.status === 'ready') selectInitialPair()
+      if (result.status === 'ready') {
+        const previous = pair.value
+        selectInitialPair()
+        if (pair.value === previous) void loadSummary(pair.value)
+      }
     })
   }
 
@@ -476,13 +535,14 @@ export function useVersionDiffPage() {
   }
 
   return {
-    catalog, selectedPairId, summary, summaryState, summaryError, releaseMismatch, armorVerification,
+    catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
     paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery,
     tankDialog, armorDialog, armorSelection, mapDialog,
     pair, tankRows, changedTanks, armorTanks, lineup, statTanks, otherTanks, synopsis,
     allMaps, mapRows, itemFiles, techTree, schemaCounts, presentation, artifacts, unresolved,
     gameplayItems, techTreeChanged, itemSchemas, hasData,
-    selectPair, tankDataset, loadSummary, tankDetail, armorDetailFor, openTank, openArmor, openMap,
+    appearanceAvailability, appearanceMissing, appearanceResourceChanges,
+    selectVersion, swapVersions, tankDataset, loadSummary, tankDetail, armorDetailFor, openTank, openArmor, openMap,
     setArmorSelection, armorSelectionKeys, armorSelectionConfigKey, openVersion, openArmorViewer, openMapVersion,
     retryCatalog, schemaEntries,
   }

@@ -257,10 +257,6 @@ declare global {
     __victimAnchor?: { mk: THREE.Mesh; color: string } | null
     __updateAnchorMarkers?: (() => void) | null
     __updateMuzzleMarker?: (() => void) | null
-    __moveAnno?: THREE.Group | null
-    __moveArrow?: THREE.ArrowHelper | null
-    __moveVecArrow?: THREE.ArrowHelper | null
-    updateMoveArrow?: ((idx: number) => void) | null
     __debugOn?: boolean
     __debugSetVisible?: ((visible: boolean) => void) | null
     __hitMarker?: THREE.Object3D | null

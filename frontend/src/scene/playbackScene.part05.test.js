@@ -812,7 +812,7 @@ describe('destroyed vehicle visuals in the real scene lifecycle', () => {
     expect(tracer.material.uniforms.uCA.value.getHex()).toBe(0xff5a45)
   })
 
-  it('high tier: wreck smoke follows the life fact — present after death, gone on rewind — and adds no redraws while paused', async () => {
+  it('high tier: wreck smoke follows the life fact — present after death, gone on rewind — and keeps drawing while paused', async () => {
     window.history.replaceState(null, '', '/?debug&q=high')
     const vehicles = [vehicle({ death_t: 52, coverage: [42, 51] })]
     const { api, frames } = await load(vehicles)
@@ -823,7 +823,7 @@ describe('destroyed vehicle visuals in the real scene lifecycle', () => {
     expect(smoke().geometry.instanceCount).toBeGreaterThan(0)
     const render = vi.spyOn(window.__renderer, 'render')
     frames.shift()()
-    expect(render).not.toHaveBeenCalled()
+    expect(render).toHaveBeenCalled()
     api.seekTime(51)
     frames.shift()()
     expect(smoke().geometry.instanceCount).toBe(0)

@@ -6,6 +6,7 @@ import { resetViewerGlobals } from './viewerGlobals.js'
 import type { Host } from '../tankViewer.js'
 import { bind } from '../hostBind.ts'
 import { byId } from './domById.ts'
+import { syncModelButton } from './tankArmor.ts'
 
 function rerunAuthoritativeShotCheck(S: Host) {
             const wc = window.__worldTickCtx;
@@ -89,8 +90,12 @@ function setupEventHandlers(S: Host) {
                 S.onConfigSelection?.(idx);
             });
 
-            byId<HTMLButtonElement>('collision-btn').addEventListener('click', function(this: HTMLButtonElement) {
-                S.collisionMode = !S.collisionMode;
+            const collisionButton = byId<HTMLButtonElement>('collision-btn');
+            const modelButton = document.getElementById('armor-model-btn');
+            const setCollisionMode = (on: boolean) => {
+                if (S.collisionMode === on) return;
+                S.collisionMode = on;
+                S.appearance.show();
                 if (S.collisionMode && S.penetrationMode) {
                     S.penetrationMode = false;
                     const pb = byId('penetration-btn');
@@ -99,15 +104,21 @@ function setupEventHandlers(S: Host) {
                     S.hm.applyPenetrationMode(false);
                     S.hm.refreshPenetrationResolution();
                 }
-                this.classList.toggle('active', S.collisionMode);
-                this.setAttribute('aria-pressed', String(S.collisionMode));
+                collisionButton.classList.toggle('active', S.collisionMode);
+                collisionButton.setAttribute('aria-pressed', String(S.collisionMode));
                 if (!S.collisionMode) S.cvs.resetArmorFilters();
                 S.setArmorFilterRowVisible(S.collisionMode);
                 S.setResultLegendVisible(!S.collisionMode);
+                syncModelButton(S);
                 if (!S.collisionMode) { S.cvs.resetArmorHighlight(); byId('click-info').style.display = 'none'; }
                 if (!S.ml.models.armorModel) { S.hm.syncHeatOverlay(); return; }
                 S.cvs.applyArmorViewStyle(S.collisionMode);
                 S.hm.syncHeatOverlay();
+            };
+            collisionButton.addEventListener('click', () => setCollisionMode(true));
+            modelButton?.addEventListener('click', () => {
+                if (S.collisionMode) setCollisionMode(false);
+                if (S.penetrationMode) S.setPenetrationMode(false);
             });
 
             ['primary', 'spaced', 'external'].forEach(function(name) {
@@ -146,7 +157,7 @@ function setupEventHandlers(S: Host) {
             }
             if (typeof ResizeObserver === 'function') {
                 const hudObserver = new ResizeObserver(() => S.tc.markTrajInfoDirty());
-                for (const selector of ['#corner-tl', '#corner-tr', '#turret-controls', '.armor-back', '.armor-shot-view-switch']) {
+                for (const selector of ['#corner-tl', '#corner-tr', '#armor-display-panel']) {
                     const el = document.querySelector(selector);
                     if (el) hudObserver.observe(el);
                 }
@@ -202,7 +213,11 @@ function trackCameraMotion(S: Host) {
 function applyLongRangeCompensation(S: Host, enabled: boolean) {
             const d = S.camera.position.distanceTo(S.controls.target);
             let fov, near, far;
-            if (!enabled) {
+            if (enabled && S.garageCamera.active()) {
+                fov = S.garageCamera.fov();
+                near = 0.1;
+                far = 30;
+            } else if (!enabled) {
                 fov = S.OVERVIEW_BASE_FOV;
                 near = 0.1;
                 far = Math.max(1000, d * 3);
@@ -211,6 +226,7 @@ function applyLongRangeCompensation(S: Host, enabled: boolean) {
                 near = 0.05 * d;
                 far = d + 30;
             }
+            far = S.appearance.garageFarPlane(S.camera, far);
             let dirty = false;
             if (Math.abs(S.camera.fov - fov) > 0.005) { S.camera.fov = fov; dirty = true; }
             if (Math.abs(S.camera.near - near) > 1e-4 || Math.abs(S.camera.far - far) > 1) {
@@ -240,10 +256,14 @@ function animate(S: Host) {
             S.hookRcClickRecorder();
             syncOverlayResolution(S);
             S.rafId = requestAnimationFrame(S.animate);
+            S.garageCamera.sync(S.appearance.hasGarage(), !S.worldOverviewMode);
             S.controls.update();
+            if (S.garageCamera.active()) S.garageCamera.limitDistance();
             S.applyLongRangeCompensation(!S.worldOverviewMode);
             S.trackCameraMotion();
             S.reportDistance();
+            S.appearance.show();
+            S.appearance.captureAttachmentDepth(S.renderer, S.camera);
             if ((S.penetrationMode || (!!S.hm.getPrimaryArmorScene() && S.hm.heGradientWanted())) && S.ml.models.armorModel) {
                 if (S.SESS && S.heatFrames < 5) {
                     S.heatFrames++;
@@ -269,6 +289,7 @@ function destroy(S: Host) {
             S.jc.bumpPenSeq();
             S.targetLoadGen++;
             S.loadGen++;
+            S.appearance.dispose();
             resetViewerGlobals();
             cancelAnimationFrame(S.rafId);
             while (S.cleanups.length) { try { S.cleanups.pop()(); } catch (_) {} }

@@ -1,4 +1,5 @@
 import { confirm as appConfirm } from '../../composables/useConfirm.js'
+import type { Mesh, MeshStandardMaterial, Object3D } from 'three'
 import { createVehicleLife } from './vehicleLife.ts'
 import { spansContainAt } from '../trackInterp.js'
 import { makeReplacedAt } from './identity.ts'
@@ -7,6 +8,7 @@ import { QUALITY_PRESETS, shadowQualityEligible } from './quality.js'
 import { boolPref, persistBoolPref, resolveQualityKey } from './preferences.ts'
 import { buildRenderSettingsReloadUrl, type RenderSettingsPatch } from './renderSettings.ts'
 import { createContactShadowControl } from './contactShadowControl.ts'
+import { configureSunShadow } from './sunShadow.js'
 import type { Host } from '../playbackScene.js'
 import { bind } from '../hostBind.ts'
 
@@ -72,7 +74,7 @@ export function installSceneState(S: Host, contactShadowOverride?: boolean) {
   S.ARMOR_HIGHLIGHT = boolPref('pb_armor_highlight', 'armorhl', false);
   S.CONTACT_SHADOWS_PREF = contactShadowOverride !== undefined
     ? !!contactShadowOverride
-    : boolPref('pb_contact_shadows', 'contactshadows', false);
+    : boolPref('pb_contact_shadows', 'contactshadows', true);
 
   S.QKEY = resolveQualityKey();
   S.Q = QUALITY_PRESETS[S.QKEY as keyof typeof QUALITY_PRESETS];
@@ -88,6 +90,23 @@ export function installSceneState(S: Host, contactShadowOverride?: boolean) {
     surfaceHeightAt: (x, z) => S.mapWorld.annotationSurfaceHeightAt(x, z), stencilAssembled: () => !!S.rendererCaps?.stencil,
   });
   S.contactShadowCtl.setEnabled(S.CONTACT_SHADOWS_PREF);
+  S.sunShadow = { enabled: false, range: 0 };
+  S.syncSunShadow = () => {
+    if (S.renderer && S.sunLight) {
+      const wasEnabled = !!S.sunShadow?.enabled;
+      S.sunShadow = configureSunShadow(S.renderer, S.sunLight, S.QKEY,
+        !!S.CONTACT_SHADOWS_PREF && S.session.sessionMode() === 'replay');
+      // three compiles shadow sampling into the material program: when the
+      // shadow map turns on/off mid-session the standard materials must rebuild.
+      if (S.sunShadow.enabled !== wasEnabled && S.scene) {
+        S.scene.traverse((node: Object3D) => {
+          const mesh = node as Mesh
+          const mats = Array.isArray(mesh.material) ? mesh.material : (mesh.material ? [mesh.material] : [])
+          for (const m of mats) if (m && (m as MeshStandardMaterial).isMeshStandardMaterial) m.needsUpdate = true
+        });
+      }
+    }
+  };
   S.applyQualityFeatures = () => {};
   S.requestWaterReflectionRefresh = () => {};
   function setQuality(S: Host, k: keyof typeof QUALITY_PRESETS) {
@@ -100,6 +119,7 @@ export function installSceneState(S: Host, contactShadowOverride?: boolean) {
       S.store.qualityLabel = '画质 · ' + S.Q.label;
       if (!shadowQualityEligible(k)) S.contactShadowCtl.setEnabled(false);
       else S.contactShadowCtl.setEnabled(!!S.CONTACT_SHADOWS_PREF);
+      S.syncSunShadow?.();
       S.applyQualityFeatures();
       S.applyGlbGate();
     };
