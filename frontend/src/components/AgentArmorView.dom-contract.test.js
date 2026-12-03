@@ -50,7 +50,7 @@ describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
     expect(kernel).toMatch(/div\.style\.insetInlineStart = ''/)
     expect(kernel).toMatch(/div\.style\.transform = ''/)
     expect(kernel).toMatch(/projectCardAnchor\(trajAnchorWorld, getCamera\(\), rect\.width, rect\.height\)/)
-    expect(kernel).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#turret-controls', '\.armor-back', '\.armor-shot-view-switch'\]\)/)
+    expect(kernel).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#armor-display-panel']\)/)
     const dockCss = template.slice(template.indexOf('.armor-view #traj-info {'))
     const dockRule = dockCss.slice(0, dockCss.indexOf('}'))
     expect(dockRule).toContain('position: absolute')
@@ -62,7 +62,7 @@ describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
     expect(viewer).toMatch(/tc\.markTrajInfoDirty\(\);/)
     expect(viewer).toMatch(/repositionResultCard\(\) \{\s*tc\.markTrajInfoDirty\(\)\s*tc\.updateTrajInfoPos\(\)\s*\}/)
     expect(viewer).toMatch(/new ResizeObserver\(\(\) => tc\.markTrajInfoDirty\(\)\)/)
-    expect(viewer).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#turret-controls', '\.armor-back', '\.armor-shot-view-switch'\]\)/)
+    expect(viewer).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#armor-display-panel']\)/)
     expect(template).toMatch(/const resultExpanded = ref\(!isShotPage\.value\)/)
     expect(template).toMatch(/watch\(isShotPage, shot => \{ resultExpanded\.value = !shot \}\)/)
     expect(template).toMatch(/watch\(resultExpanded, \(\) => nextTick\(\(\) => viewer\?\.repositionResultCard\?\.\(\)\)\)/)
@@ -77,7 +77,7 @@ describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
     expect(template).toMatch(/> span:last-child:not\(#click-result\)/)
     expect(template).toMatch(/\.armor-view #click-info \.pen \{ color: var\(--green\)/)
     expect(template.indexOf('id="click-info"')).toBeLessThan(template.indexOf('id="corner-tr"'))
-    expect(template).toMatch(/:is\(#info-panel, #tank-selectors, #turret-controls, #debug-info, #click-info\)/)
+    expect(template).toMatch(/:is\(#debug-info, #click-info\)/)
   })
 
   it('模块替换材质沿用客户端材质的双面口径', () => {
@@ -236,7 +236,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(kernel).toMatch(/reportLoad\(\{ state: 'error', message: contextLostMessage\(\), contextLost: true \}\)/)
     expect(kernel).toMatch(/function isContextLost\(\) \{ return contextLost; \}/)
     expect(kernel).toMatch(/collisionMode && penetrationMode/)
-    expect(kernel).toMatch(/penetrationMode && collisionMode/)
+    expect(kernel).toMatch(/on && collisionMode/)
     const clickOwner = read('../scene/viewer/judgmentClick.ts')
     const collisionDispatch = /if \(getCollisionMode\(\)\) \{ showArmorPartInfo\(event, ndcX, ndcY\); return; \}/
     expect(clickOwner).toMatch(collisionDispatch)
