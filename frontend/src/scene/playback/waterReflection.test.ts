@@ -164,6 +164,40 @@ describe('Ultra water refraction', () => {
     refl.dispose()
   })
 
+  it('captures only the depth-writing portions of mixed transparent scenery and restores every material', () => {
+    const water = waterMesh(true)
+    const opaque = new THREE.MeshBasicMaterial()
+    const translucent = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })
+    const translucentDepth = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: true })
+    const hidden = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, visible: false })
+    const mixed = new THREE.Mesh(new THREE.PlaneGeometry(), [opaque, translucent, translucentDepth, hidden])
+    const shared = new THREE.Mesh(new THREE.PlaneGeometry(), translucent)
+    const scene = sceneWith([water, mixed, shared])
+    const cam = camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3())
+    const renderer = fakeRenderer()
+    const seen: boolean[][] = []
+    let failRefraction = false
+    renderer.render.mockImplementation((_scene, camera) => {
+      seen.push([mixed.visible, shared.visible, opaque.visible, translucent.visible, translucentDepth.visible, hidden.visible])
+      if (failRefraction && camera === cam) throw new Error('refraction render failed')
+    })
+    const refl = createWaterReflection({ getWaterMeshes: () => [water], getWaterLevel: () => 0 })
+    refl.setEnabled(true)
+    refl.setRefractionEnabled(true)
+    refl.update(renderer, scene, cam)
+    expect(seen).toEqual([
+      [true, true, true, true, true, false],
+      [true, true, true, false, true, false],
+    ])
+    expect(translucent.visible).toBe(true)
+    expect(hidden.visible).toBe(false)
+    failRefraction = true
+    expect(() => refl.update(renderer, scene, cam)).toThrow('refraction render failed')
+    expect(translucent.visible).toBe(true)
+    expect(hidden.visible).toBe(false)
+    refl.dispose()
+  })
+
   it('restores an explicitly requested main shadow update even if an offscreen render throws', () => {
     const mesh = waterMesh()
     const renderer = fakeRenderer()

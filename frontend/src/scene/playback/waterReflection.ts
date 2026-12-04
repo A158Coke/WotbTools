@@ -258,6 +258,7 @@ export function createWaterReflection({
           root.visible = false
         }
       }
+      let refractionHidden: Set<THREE.Material> | undefined
       const prevTarget = renderer.getRenderTarget()
       const shadowMap = renderer.shadowMap
       const { autoUpdate, needsUpdate } = shadowMap
@@ -273,8 +274,19 @@ export function createWaterReflection({
         renderer.setRenderTarget(target)
         renderer.render(scene, virtualCamera)
         if (refraction) {
-          // Ambient cards have no depth writes, so their pixels cannot be clipped by refraction depth.
           hide(getRefractionExcludedRoots?.() ?? [])
+          // A translucent draw without depth would be composited here and again over the water.
+          const excludedMaterials = new Set<THREE.Material>()
+          refractionHidden = excludedMaterials
+          scene.traverseVisible(object => {
+            const material = (object as THREE.Mesh).material
+            const assigned = Array.isArray(material) ? material : (material ? [material] : [])
+            for (const mat of assigned) {
+              if (!mat?.visible || !mat.transparent || mat.depthWrite) continue
+              excludedMaterials.add(mat)
+              mat.visible = false
+            }
+          })
           renderer.setRenderTarget(refraction)
           renderer.render(scene, camera)
         }
@@ -282,6 +294,7 @@ export function createWaterReflection({
         shadowMap.autoUpdate = autoUpdate
         shadowMap.needsUpdate = needsUpdate
         for (const [object, visible] of hidden) object.visible = visible
+        if (refractionHidden) for (const mat of refractionHidden) mat.visible = true
         activeTimer?.end()
         renderer.setRenderTarget(prevTarget)
       }
