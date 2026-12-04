@@ -344,20 +344,22 @@ runbook_text = " ".join(
     (root / "docs/operations/komodo-resource-sync.md").read_text(encoding="utf-8").split()
 )
 for statement in (
-    "the resource tree routes only to the non-production `deployment` PR gate",
-    "Exactly one file is also a production input: `infra/komodo/resources/asset-origin.toml` "
-    "is an input of `.github/workflows/asset-origin.yml`",
-    "which may mutate only the asset-owned transport pair: the derived GitHub "
-    "`asset-origin` pointer branch and the matching Gitee `asset-origin` transport "
-    "branch (never shared `main`)",
-    "It must not apply ResourceSync, must not mutate Komodo resources, and must not deploy the Stack.",
-    "The Stack tracks the Gitee `asset-origin` branch",
-    "the pinned mirror action force-pushes every GitHub branch to Gitee with `--prune`",
-    "`deploy = false`, `webhook_enabled = false`, and `auto_update = false` remain mandatory, "
-    "and ResourceSync Apply stays manual.",
-    "No other file under `infra/komodo/resources/**` is a production input.",
+    "非生产 `deployment` PR 门禁",
+    "其中仅有一个文件同时作为生产源码传输门禁的输入：`infra/komodo/resources/asset-origin.toml` "
+    "被列为 `.github/workflows/asset-origin.yml` 的路径触发输入。",
+    "派生的 GitHub `asset-origin` 指针分支",
+    "匹配的 Gitee `asset-origin` 传输分支",
+    "独立维护 GitHub 与 Gitee 两侧的 `asset-origin` 分支对，绝不触碰共享 `main`，"
+    "不执行 ResourceSync Apply，不修改 Komodo 资源，也不部署 Stack。",
+    "`wotbtools-asset-origin` Stack 仅跟踪 Gitee `asset-origin` 分支",
+    "独立的 `.github/workflows/gitee-mirror.yml`（并发组 `production-gitee-main-sync`）"
+    "仅将精确 GitHub `main` SHA 推送至 Gitee `main`，不触碰也不清理其他分支",
+    "`deploy = false`、`webhook_enabled = false` 与 `auto_update = false` 保持强制生效，"
+    "ResourceSync Apply 保持人工执行。",
+    "`infra/komodo/resources/**` 下无其他文件接入任何生产 workflow。",
 ):
     assert statement in runbook_text, statement
 assert "the resource tree reaches only the non-production deployment contract gate" not in runbook_text
+assert "Yikun/hub-mirror-action" not in runbook_text
 
 print("PR gate, production freshness/ownership, ToFu validation, and backup safety OK")
