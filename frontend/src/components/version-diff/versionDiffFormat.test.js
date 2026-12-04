@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   armorFaceLabel, armorRows, categoryLabel, deltaDiffValue, diffPathLabel, diffStatValues, faceLabel,
-  fieldLabel, fmtDiffValue, mapMatchesFilter, moduleLabel, pairLabel, statusLabel,
+  fieldLabel, fmtDiffValue, mapMatchesFilter, moduleLabel, pairLabel, researchModuleChangeLabel, statusLabel,
   matchingTopConfig, needsTopConfig, onlyPairedConfig, parameterRows, tankMatchesFilter, tankRows,
 } from './versionDiffFormat.js'
 
@@ -38,6 +38,7 @@ const MESSAGES = {
   'versionDiff.fields.tags': 'Tags',
   'versionDiff.modules.hull': 'Hull',
   'versionDiff.modules.chassis': 'Chassis',
+  'versionDiff.modules.turret': 'Turret',
   'agentTanks.pen_far': 'Far-range penetration',
   'agentTanks.velocity': 'Shell speed',
   'agentTanks.module_dmg': 'Module damage',
@@ -61,6 +62,14 @@ const t = key => MESSAGES[key] ?? key
 const te = key => key in MESSAGES
 
 const shellLabelFn = type => ({ ap: 'AP', ap_cr_premium: 'APCR', he: 'HE' }[type] || type)
+
+it('renders research module add/remove labels with module name and level', () => {
+  expect(researchModuleChangeLabel('gun:Turret_1/85 mm Zi-S-53:5', t, te)).toBe('Gun 85 mm Zi-S-53 (L5)')
+  expect(researchModuleChangeLabel('turret:Turret_1:4', t, te)).toBe('Turret Turret_1 (L4)')
+  expect(researchModuleChangeLabel('module:engines/V-2:1', t, te)).toBe('Engine V-2 (L1)')
+  expect(researchModuleChangeLabel('module:chassis/T-34 mod. 1941:4', t, te)).toBe('Chassis T-34 mod. 1941 (L4)')
+  expect(researchModuleChangeLabel('odd entry', t, te)).toBe('odd entry')
+})
 
 it('deduplicates shared encyclopedia fields only for the same client module and reading', () => {
   const key = { turretLocal: 128, gunLocal: 149 }

@@ -38,7 +38,12 @@ function categoryChanges(changes: DiffChange[], schema?: DiffSchema, flags?: Veh
 
 export function tankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
   const rows: DiffChange[] = []
-  const source = (detail ?? {}) as { changes?: DiffChange[]; schema?: DiffSchema; configs?: { configs?: Array<{ key?: DiffConfigKey; changes?: DiffChange[] }> }; research?: { changes?: DiffChange[] } }
+  const source = (detail ?? {}) as {
+    changes?: DiffChange[]
+    schema?: DiffSchema
+    configs?: { configs?: Array<{ key?: DiffConfigKey; changes?: DiffChange[] }> }
+    research?: { changes?: DiffChange[]; modulesAdded?: unknown[]; modulesRemoved?: unknown[] }
+  }
   for (const change of categoryChanges(source.changes || [], source.schema, flags)) {
     rows.push({ ...change, scope: 'summary', displayPath: change.path })
   }
@@ -57,6 +62,20 @@ export function tankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
   }
   for (const change of source.research?.changes || []) {
     rows.push({ ...change, scope: 'research', displayPath: `research.${change.path}` })
+  }
+  // 真实的研发模块增删是玩家可见变化（旧版详情弹窗的研发页曾列出它们）；
+  // 原始研究标签（testTank 等）仍不进参数行。
+  for (const [field, side] of [['modulesAdded', 'new'], ['modulesRemoved', 'old']] as const) {
+    for (const label of (source.research?.[field] as string[] | undefined) || []) {
+      rows.push({
+        path: `research.${field}`,
+        category: 'research',
+        scope: 'research-module',
+        old: side === 'old' ? label : null,
+        new: side === 'new' ? label : null,
+        displayPath: `research.${field}`,
+      })
+    }
   }
   return rows
 }

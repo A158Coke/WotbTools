@@ -475,6 +475,29 @@ describe('AgentVersionDiff', () => {
     expect(mocks.navigateToDataset).not.toHaveBeenCalled()
   })
 
+  it('keeps vehicles whose only change is research module add/remove and lists them on the card', async () => {
+    const row = { ...TANK_ROW, categories: ['research'], chips: [] }
+    mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, tanks: [row], modelOnly: [] })
+    mocks.fetchTankDiff.mockResolvedValueOnce({
+      changes: [],
+      configs: { configs: [] },
+      research: {
+        changes: [{ path: 'tags', category: 'research', old: ['testTank'], new: ['collectible'] }],
+        modulesAdded: ['gun:Turret_1/85 mm Zi-S-53:5'],
+        modulesRemoved: ['turret:Turret_1:4'],
+      },
+    })
+    const { wrapper } = await openAt()
+    // 详情加载后卡片不能因为缺少百科参数行而消失。
+    const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
+    expect(card.findAll('.vd-comparison > div')).toHaveLength(2)
+    expect(card.text()).toContain('versionDiff.tank.moduleAdded')
+    expect(card.text()).toContain('gun 85 mm Zi-S-53 (L5)')
+    expect(card.text()).toContain('versionDiff.tank.moduleRemoved')
+    expect(card.text()).toContain('turret Turret_1 (L4)')
+    expect(card.text()).not.toContain('testTank')
+  })
+
   it('opens parameter cards by default and shows every parameter row', async () => {
     mocks.fetchTankDiff.mockResolvedValueOnce({
       ...TANK_DETAIL,

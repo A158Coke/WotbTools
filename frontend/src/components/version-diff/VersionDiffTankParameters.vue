@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { shellLabel } from '../../scene/tankMeta.js'
 import type { DiffTankDetail, DiffTankRow } from '../../composables/useVersionDiffPage.js'
-import { diffPathLabel, diffStatValues } from './versionDiffFormat.js'
+import { diffPathLabel, diffStatValues, researchModuleChangeLabel } from './versionDiffFormat.js'
 import type { DiffChange } from './versionDiffFormat.js'
 import VersionDiffReading from './VersionDiffReading.vue'
 import { encyclopediaParameterRows } from './versionDiffParameterRows.js'
@@ -20,6 +20,18 @@ const barrelHp = /^research\.gun:.+\.stats\.maxHealth$/
 
 function reading(change: DiffChange) {
   const path = change.displayPath || change.changePath || change.path || ''
+  if (change.scope === 'research-module') {
+    // 研发模块增删：与 loadout 行同一方向语义——标签承载新增/移除，值是模块可读名。
+    const added = path.endsWith('Added')
+    const raw = String((added ? change.new : change.old) ?? '')
+    return {
+      path, unit: '', delta: '', good: null, icon: undefined,
+      label: t(added ? 'versionDiff.tank.moduleAdded' : 'versionDiff.tank.moduleRemoved'),
+      hint: '',
+      old: undefined,
+      new: researchModuleChangeLabel(raw, t, te),
+    }
+  }
   const values = diffStatValues(path, change.old, change.new, t, props.format, te, locale.value)
   const gunHp = barrelHp.test(path)
   const hintKey = 'versionDiff.vehicleCard.hints.' + (gunHp ? 'gunHealth' : path.split('.')[0])

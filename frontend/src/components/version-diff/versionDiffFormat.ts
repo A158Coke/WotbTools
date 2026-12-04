@@ -247,6 +247,17 @@ function researchPathLabel(body: string, t: Translate, te: Exists): string {
   return researchFieldLabel(body, t, te)
 }
 
+/** 研发模块增删行（`gun:<炮塔>/<炮名>:<等级>` 等）的可读标签；未识别格式原样返回。 */
+export function researchModuleChangeLabel(raw: string, t: Translate, te: Exists): string {
+  const match = /^(gun|turret|module):(.+?)(?::(\d+))?$/.exec(raw)
+  if (!match) return raw
+  const [, kind, identity, level] = match
+  const name = kind === 'gun'
+    ? `${label(t, te, MODULE_KEYS.gun, kind)} ${identity.slice(identity.indexOf('/') + 1)}`
+    : researchModuleName(`${kind}:${identity}`, t, te)
+  return level ? `${name} (L${level})` : name
+}
+
 export function diffPathLabel(path: string, t: Translate, te: Exists, shellLabelFn?: (type: string) => string): string {
   const loadoutKind = /^loadout\.(consumables|provisions|devices)\./.exec(path)?.[1]
   if (loadoutKind) return t(`versionDiff.items.${loadoutKind}`)
