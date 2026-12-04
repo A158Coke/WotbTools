@@ -87,6 +87,8 @@ async function inspect(file) {
   const shell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
   const script = [
     "$ErrorActionPreference='Stop'",
+    // Windows PowerShell 5.1 cannot load the PowerShell 7 modules inherited from a pwsh runner.
+    '$env:PSModulePath = "$PSHOME\\Modules"',
     '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)',
     '$s=Get-AuthenticodeSignature -LiteralPath $env:WOTB_FILE',
     '$cert=[Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($env:WOTB_FILE)',
@@ -130,5 +132,5 @@ async function verifyInstaller(file, record, trusted, read = inspect) {
   requireValue(['size', 'sha256', 'sha512'].every(k => actual[k] === record[k]), 'Damaged installer')
   await verifyBinary(file, record.version, trusted, true, read)
 }
-module.exports = { installation, installerUrl, previewPublisher, previewBase, verifyPreview, base, appId, product, installerIdentity, requireValue, compare, filename, channel, checkConfig,
+module.exports = { inspect, installation, installerUrl, previewPublisher, previewBase, verifyPreview, base, appId, product, installerIdentity, requireValue, compare, filename, channel, checkConfig,
   checkRecord, feed, checkUpdate, hashes, verifyBinary, verifyInstaller }

@@ -21,6 +21,23 @@ Initialize-PreviewVerifier $dir $cert
 $sign = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe'
 & $sign sign /fd SHA256 /sha1 $cert.Thumbprint $fixture
 $pin = $cert.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
+# Expose the incompatible pwsh modules through a distinct path so Windows
+# PowerShell cannot silently filter its parent's known module directory.
+$modules = Join-Path $dir 'pwsh-modules'
+$originalPath = $env:PSModulePath
+New-Item -ItemType Junction -Path $modules -Target "$PSHOME\Modules" | Out-Null
+try {
+    $env:PSModulePath = "$modules;$originalPath"
+    $result = node -e 'require(process.argv[1]).inspect(process.argv[2]).then(s => console.log(JSON.stringify(s)))' "$PSScriptRoot/policy.cjs" $fixture
+    if ($LASTEXITCODE) { throw 'Native signature inspection failed' }
+    $identity = $result | ConvertFrom-Json
+    if (!$identity.selfIssued -or $identity.publisher -cne $subject -or $identity.pin -ne $pin) {
+        throw 'Wrong native signature identity'
+    }
+} finally {
+    $env:PSModulePath = $originalPath
+    [IO.Directory]::Delete($modules)
+}
 $verify = @('verify','-CAfile',$env:WINDOWS_PREVIEW_LEAF,'-require-leaf-hash',"sha256:$pin",'-in',$fixture)
 & $env:WINDOWS_PREVIEW_VERIFIER @verify
 $stream = [IO.File]::Open($fixture, 'Open', 'ReadWrite')
