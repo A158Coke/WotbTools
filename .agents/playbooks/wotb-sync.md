@@ -19,14 +19,14 @@
 - **API 纯英文**：后端 DTO / wire body 只回 `key`(snake_case) + 数据，绝不放中文。
 - **显示名分散在两类出口**，改名要全改：
   - 前端（三语 i18n）：`frontend/src/locales/{zh,en,ru}.json` 的 `player_labels`（单场）与 `agg_labels`（汇总），**三语都改**。
-  - 导出（客户端）：标签在 `frontend/src/replay-local/export/sheets.ts` 的
+  - 导出（客户端）：标签在 `frontend/src/replay-local/export/sheetPresentation.ts` 的
     `PLAYER_PRESENTATION` / `SUMMARY_PRESENTATION` / `DIMENSION_TITLES`（导出仅中文）。
 - **列 `key`（snake_case）单一来源**：`frontend/src/replay-local/compute/columns.ts`；导出表头、
   locale label、Excel 输出都按该 key 对齐，不另起别名。
 - **Web 分层**：按 domain 分包，域内 `controller → service → repository`；
   controller 只做 HTTP 映射、只调自己域 service，业务逻辑写进 service。新增 endpoint 的业务逻辑
   写进 service。**回放解析 / 汇总 / 导出 / 评分全在客户端**（浏览器 + `frontend/src/replay-local/`），
-  `ReplayController` 目前只剩 `/api/health`。
+  `/api/health` 归属 `observability` 域的 `BackendHealthController`，`replay` 域仅剩名人堂共用的 `ReplayCapacityLimiter`（与 `ReplayBusyException`）。
 - **改完必过分层验证 + 更新文档**（见末尾）。
 
 ---
@@ -36,7 +36,7 @@
 `key` 不变，只改显示文案。**改这几处，保持一致**：
 
 1. `frontend/src/locales/{zh,en,ru}.json` → `player_labels` 和/或 `agg_labels` 中该 `key` 的值（**三语都改**）。
-2. `frontend/src/replay-local/export/sheets.ts` → `PLAYER_PRESENTATION`（单场）或
+2. `frontend/src/replay-local/export/sheetPresentation.ts` → `PLAYER_PRESENTATION`（单场）或
    `SUMMARY_PRESENTATION`（汇总）中该 `key` 的表头（导出仅中文）。
 3. 验证 + 文档。
 
@@ -45,13 +45,13 @@
 ## 配方 B：新增一个玩家/汇总数据列（**前端单层**）
 
 1. **列定义**：`frontend/src/replay-local/compute/columns.ts` —— 单场加进 `PLAYER_COLUMNS`，
-   汇总加进 `AGGREGATE_CORE_COLUMNS`（联赛维度加进 `compute/league-rating.ts` 的 `LEAGUE_DIM_KEYS`）；
+   汇总加进 `AGGREGATE_CORE_COLUMNS`，联赛维度加进同文件的 `LEAGUE_DIM_KEYS`；
    每条 `{ key(snake_case), num, get }`，数组顺序即展示/API 列顺序。
 2. **字段形状与聚合**：输入事实形状在 `frontend/src/replay-local/compute/model.ts`
    （`PlayerResult` / `Battle`）；汇总累计与派生指标（`Agg`、`aggAvg` / `aggHitRate` /
    `aggVehicleUsage`、`computePerformance`、`PerformanceRow`）在 `compute/performance.ts`。
-3. **导出表头/标签**：`frontend/src/replay-local/export/sheets.ts` 的 `PLAYER_PRESENTATION` /
-   `SUMMARY_PRESENTATION` 各加一条（表头 + Excel 列宽）。漏加会在模块加载期 fail fast
+3. **导出表头/标签**：`frontend/src/replay-local/export/sheetPresentation.ts` 的 `PLAYER_PRESENTATION` /
+   `SUMMARY_PRESENTATION` / `DIMENSION_TITLES` 各加一条（表头 + Excel 列宽）。漏加会在模块加载期 fail fast
    （`player column presentation missing: <key>`）。样式/写入原语在 `export/spec.ts`，
    值格式化在 `export/format.ts`。
 4. **前端三语**：`frontend/src/locales/{zh,en,ru}.json` 的 `player_labels`/`agg_labels`
@@ -109,13 +109,13 @@
 
 ## 配方 G：更新车辆库
 
-更新走 `.github/workflows/update-tankopedia.yml`（手动触发，blitzkit 数据源，自动提交 10 个文件）或本地 `cd common/python && python update_tankopedia.py`（需联网）。产物为 `common/tankopedia-tier{1..10}.json`（**不是** `tankopedia.json`）；写入前有完整性门禁。Java 构建会自动复制到 classpath，无需手动同步。
+更新走 `.github/workflows/update-tankopedia.yml`（手动触发，BlitzKit 数据源，同步 11 个文件并创建/更新 PR、触发 CI，不自动 merge）或本地 `cd common/python && python update_tankopedia.py`（需联网）。产物为 `common/tankopedia-tier{1..10}.json`（**不是** `tankopedia.json`）与完整车辆名册 `common/tank_ids.json`；写入前有完整性与 `extraInfo` 保留门禁。Java 构建会自动复制到 classpath，无需手动同步。
 
 ---
 
 ## 配方 H：名人堂（Hall of Fame）改动（Schema/端点/上传/Admin）
 
-1. **Flyway**：改表结构必须新增**更高序号**的 Flyway 迁移（当前最高 `V27__drop_replay_processing_job.sql`，
+1. **Flyway**：改表结构必须新增**高于现有最大编号**的 Flyway 迁移（当前最高 `V52__site_feedback_reply_client_key.sql`，
    命名 `V<N>__xxx.sql` 且 `<N>` 更大），不改已应用版本。
 2. **列对齐**：JPA Entity、DTO、Repository 列与迁移逐列对齐，否则 `ddl-auto: validate` 启动失败。
 3. **分层**（真实调用链）：查询端点 `HallOfFameController` → `HallOfFameService` → `HallOfFameRecordRepository`；上传端点 `HallOfFameController` → `HallOfFameUploadService` → `HallOfFameService` → `HallOfFameRecordRepository`（Service 只调自己域的 Repository）；admin 域 `HallOfFameAdminController` → `HallOfFameAdminService`（audit + delete 单事务，ReplayHashLock 串行化文件清理）。
@@ -123,11 +123,14 @@
 5. **前端上传/调用**：`api.hofUpload(file)` → `POST /api/hof/upload`；统一查询 `api.hofList(params)` → `GET /api/hof`；新增端点同步前端 API 调用函数。
 6. **测试 + 文档**：改了 Java 才跑 `mvn -s settings.xml -pl wotb-web -am -Dtest=HallOfFameReplayApiIntegrationTest,HallOfFameConcurrencyIntegrationTest,PublicSearchIntegrationTest,HallOfFameAdminApiIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test`（从 `java/` 执行；这四个职责测试共同覆盖原 API 的真实 PostgreSQL/回放集成路径）；前端改则跑相关 Vitest；并更新文档。
 
-## 配方 I：新增跨站点状态（主题/语言/偏好）
+## 配方 I：新增客户端持久化偏好 / 本地状态（主题 / 语言 / 通知等）
 
-1. Cookie 写入 `domain=.wotbtools.com`（主页 + 子域名共享），key 命名 `wotbtools-xxx`。
-2. 读写函数命名 `readXxx()` / `saveXxx()`，localStorage 作为本地开发回退。
-3. 前端三语文案同步更新 `locales/*.json`。
+1. 统一使用 `localStorage` 并由单一模块独占该 key 的读取、规范化、legacy 迁移与写入（不使用跨子域 Cookie）：
+   - UI Profile（四季主题）：`wotb-ui-profile`，由 `frontend/src/composables/useUiProfile.js`（及 `frontend/index.html` 首屏防闪烁内联脚本）独占，`data-theme` 仅由其派生。
+   - 语言偏好：`wotb-lang`，由 `frontend/src/i18n/locale-preference.js` 独占，Vue i18n 为唯一 reactive locale owner。
+   - 本机通知中心：`wotb-notifications`，由 `frontend/src/composables/useNotifications.ts` 独占（上限 20 条，不做服务端推送）。
+2. 新增偏好 key 沿用 `wotb-<name>` 命名，提供容错读取（隐私模式或配额异常时降级为内存态默认值），禁止在多个组件中直接读写同一 `localStorage` key。
+3. 前端三语文案同步更新 `frontend/src/locales/{zh,en,ru}.json`（或对应 `*-messages.json`）及对应单元测试。
 
 ## 配方 J：Extended 扩展页（已退役）
 

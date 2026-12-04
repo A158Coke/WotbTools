@@ -1,8 +1,10 @@
 # Android 正式 APK 差分离线回放
 
+> 下文「2026-12-01 的实测」为对应日期的只读核验基线快照，记录指定历史版本对的实测数据与复现依据；当前线上版本与清单状态以 `https://wotbtools.com/download/android/version.json` 为准。
+
 ## 2026-12-01 的实测
 
-两组输入均来自已发布的原始 APK。核验项目包括发布 tag 对应的源码、staging 身份、包名、版本、完整文件长度与 SHA-256，以及 Android 签名验证。5.7.1 与 5.7.2 来自已核验的稳定入口归档，5.11.0 在本轮从稳定入口完整下载。对应记录见 [5.7.1 staging](https://wotbtools.com/download/android/wotbtools-android-v5.7.1.staging.json)、[5.7.2 staging](https://wotbtools.com/download/android/wotbtools-android-v5.7.2.staging.json)、[5.11.0 staging](https://wotbtools.com/download/android/wotbtools-android-v5.11.0.staging.json)。
+两组输入均来自已发布的原始 APK。核验项目包括发布 tag 对应的源码、staging 身份、包名、版本、完整文件长度与 SHA-256，以及 Android 签名验证。5.7.1 与 5.7.2 来自已核验的稳定入口归档，5.11.0 于当日从稳定入口完整下载。对应记录见 [5.7.1 staging](https://wotbtools.com/download/android/wotbtools-android-v5.7.1.staging.json)、[5.7.2 staging](https://wotbtools.com/download/android/wotbtools-android-v5.7.2.staging.json)、[5.11.0 staging](https://wotbtools.com/download/android/wotbtools-android-v5.11.0.staging.json)。
 
 | 已发布输入 | 版本号 | APK 字节 | APK SHA-256 | tag 对应的源码 |
 | --- | ---: | ---: | --- | --- |
@@ -10,7 +12,7 @@
 | 5.7.2 | 5007002 | 210171637 | `ccf34ee63c6cc4cd4f101e07d3e4d1775ee36a9c75bec43a3927733151b48c9f` | `ea4063d3581bf898bbb3239b38bea4224dbd0976` |
 | 5.11.0 | 5011000 | 209461167 | `5f8a60fe4061392febceaa5f8caabdc2f27872561450486509828cabe33471c8` | `01d9d755647f6a22c209e93c34d074472911dd89` |
 
-两组 `pairKind` 均为 `exploratory`，`historicalBaseVerified=false`。第一组跨一个 patch 版本；第二组跨多个前端功能版本，归档中的 bundle 条目数从 751 变为 759。本次未取得历史 run 当时读取的原始生产快照。这些配对测得发布参数能达到的大小和重建结果，实际用户下载量、回退率和安装成功率仍未知。
+两组 `pairKind` 均为 `exploratory`，`historicalBaseVerified=false`。第一组跨一个 patch 版本；第二组跨多个前端功能版本，归档中的 bundle 条目数从 751 变为 759。该次实测未取得历史 run 当时读取的原始生产快照。这些配对测得发布参数能达到的大小和重建结果，实际用户下载量、回退率和安装成功率仍未知。
 
 | 显式基线 → 目标 | 候选字节 / 准入上限 | 占全包 | 编码 / 解码 | 主机 JNI 重建 | patch SHA-256 |
 | --- | ---: | ---: | --- | --- | --- |

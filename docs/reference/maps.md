@@ -87,7 +87,7 @@ Collector 按 Agent `map_key` 匹配现有 `mapCodes`，不以数字 `map_id` �
 
 **变体分组**：同一 `*.sc2` 里，基础图与 `_01/_02` 子图的点位由 `LabelComponent`
 （`nt0/nt1/nt2`、`am1..am3`）分组。生成器输出顶层 `supremacy`/`assault` = **基础变体**
-（数字后缀最小，与 GLB 变体打标同一契约：`tools/export_map_glb.py:resolve_variant_map`），
+（数字后缀最小，与 GLB 变体打标同一契约：上游 Agent 仓 `tools/export_map_glb.py:resolve_variant_map`），
 并额外输出 `variants: { <label>: { supremacy, assault } }` 全套点位；无标签点位为所有
 变体共用。WotbTools 预览页按资产包 index 的 `variant` 标签切换变体（同一 assets key
 只物化一份资产，3D 侧按 map_id 裁剪边界），基地点位从 `mapBases[key].variants[label]` 取。
@@ -183,7 +183,7 @@ Agent 仓同批产出（并随既有发布链上传）包内 `map2d/<code>.webp`
 
 - 传输与离线缓存**复用现有 `AgentAssetProxy`**（条件请求 + ETag 磁盘缓存 + 上游失败回落陈旧；
   本机制**不需要任何 Kotlin 改动**）；索引另在 localStorage 留副本，离线时仍能判定"远端有更新"。
-- 包内清单由 `scripts/build-android-bundle.mjs` 构建期产出（`map2d-embedded.json`：
+- 包内清单由 `frontend/scripts/build-android-bundle.mjs` 构建期产出（`map2d-embedded.json`：
   code → {file, asset, sha256} 与 **`contentGeneratedAt`**）；web 构建没有该文件 ⇒ 通道自然关闭。
   该时间戳取自**底图内容自身**（与 29 张 webp 同批交接来的 `src/assets/maps/map2d-source.json`，
   由 Agent 仓导出时写下，与 COS 索引 `generated` 同源），**不是构建时间**：用 wall-clock 会把

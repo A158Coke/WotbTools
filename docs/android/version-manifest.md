@@ -68,10 +68,10 @@ stage 和 publish 都要求两节点 evidence 一致并通过远端 artifact 校
 `nativeBridgeVersion` 来自同一 source 的 `contracts/android-native-bridge.json`；`sourceSha` 是生成 APK
 所 checkout 的精确 commit。workflow 只有在**两阶段**都通过之后才写入 manifest：
 
-1. **stage**（main 合并后自动）：构建/签名 → 上传清华副本 → 两台 origin 从副本拉取 seed
-   （逐跳 SHA-256 校验，见 [release-process.md](release-process.md)）→ 建 tag，并写一份 staging evidence
+1. **stage**（main 合并后自动）：构建/签名 → 阿里云不可变安装与公网回读 → 上传清华副本 → TX1/TX2 两台 origin 从副本拉取 seed
+   （逐跳 SHA-256 校验，见 [release-process.md](release-process.md)）→ 公网回读校验 → 建 tag → 在预算与基线条件满足时生成并重建校验可选增量补丁、分发并核验阿里云/清华/TX1/TX2 → 写并在部署锁下安装 staging evidence
    `/download/android/wotbtools-android-v<版本>.staging.json`（记录 versionCode/versionName/
-   sourceSha/tag/apkUrl/sha256/stagedAt）；**此时 production `version.json` 不变**。
+   sourceSha/tag/apkUrl/sha256/apkSizeBytes/patches/stagedAt 等）；**此时 production `version.json` 不变**。
 2. **publish**（stage 成功后 `Android Auto Publish` 自动续跑 `mode=publish, version=<已 staged 版本>,
    auto_publish=true`；手动 dispatch 仅作 recovery）：以 **staged release 身份**为发布权威 ——
    显式版本决定 immutable tag 与 APK/evidence 名，tag target 的源码给出
@@ -88,11 +88,11 @@ stage 和 publish 都要求两节点 evidence 一致并通过远端 artifact 校
 或任一 publish 安全守卫失败时，旧客户端读到的仍是上一份 manifest。真机冒烟 / 回归矩阵在 rollout
 之后执行，不再是发布前的人工审批门。协议细节见 [`release-process.md`](release-process.md)。
 
-> 上面的 `minSupportedVersionCode=2000000` 是 Android 2.0 的 cutover 取值：manifest 一旦指向
-> bridge v2 的客户端，前端就不再服务 bridge v1，因此旧版必须是强制更新。该值来自 GitHub Actions
-> variable `ANDROID_MIN_SUPPORTED_VERSION_CODE`（不在仓库内）。设置时机：**major / bridge cutover 时
-> 必须在合并（触发自动 stage）之前设好**——stage preflight 自己执行 cutover 守卫，floor 未到位时
-> 自动 stage 会 fail-closed；设置变量本身不写 `version.json`、不强制客户端更新，详见
+> 上述 JSON 中的 `minSupportedVersionCode` 仅为字段结构示例；实际值来自 GitHub Actions
+> variable `ANDROID_MIN_SUPPORTED_VERSION_CODE`（不在仓库内）。每当发生 major 升级或
+> breaking Native Bridge 切换（前端不再支持旧 bridge 版本）时，必须**在合并触发自动 stage 之前**
+> 抬升该变量——stage preflight 自身会执行 cutover 守卫，floor 未到位时直接 fail-closed；
+> 设置变量本身不写 `version.json`、不强制客户端更新。完整规则见
 > [`release-process.md`](release-process.md)「强制更新门槛（minSupportedVersionCode）的抬升」。
 
 | 字段 | 必填 | 说明 |

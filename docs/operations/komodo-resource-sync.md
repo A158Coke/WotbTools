@@ -1,78 +1,67 @@
-# Komodo Resource Sync (K4.1+)
+# Komodo Resource Sync
 
-The declarative Komodo control-plane layer: Komodo resources are declared in **this
-repository** under `infra/komodo/resources/`, Komodo computes a diff against the live
-control plane, and a human reviews and applies it.
+声明式 Komodo 控制平面层：Komodo 资源定义保存在本仓库 `infra/komodo/resources/` 下，由 Komodo 计算相对在线控制平面的差异，再由维护者人工审查并应用。
 
-ResourceSync Apply changes Komodo resource definitions. It does **not** imply workload
-deployment unless a declaration explicitly opts into deploy scheduling; the reviewed
-Stacks in this repository keep `deploy = false`.
+ResourceSync Apply 仅更新 Komodo 资源定义本身。除非资源声明显式开启部署调度，否则不会触发 workload 部署；本仓库内已评审的两个受控 Stack 均保持 `deploy = false`。
 
-## Ownership model
+## 职责归属模型
 
 ```text
-Git repository  (infra/komodo/resources/**.toml, reviewed by PR + CI)
+Git 仓库（infra/komodo/resources/**.toml，经 PR + CI 审查）
       │
       ▼
-Komodo ResourceSync  "wotbtools-main"   (managed = false, delete = false, webhook_enabled = false)
+Komodo ResourceSync "wotbtools-main"  （managed = false, delete = false, webhook_enabled = false）
       │
       ▼
-computed diff                          (pending changes, alerts on pending)
+计算差异（pending changes，开启 pending_alert）
       │
       ▼
-manual review                          (a human reads every entry)
+人工审查（逐条核对每项差异）
       │
       ▼
-manual apply                           (a human clicks Apply in the UI)
+人工应用（维护者在 Komodo UI 点击 Apply）
       │
       ▼
-Komodo resources                       (Servers + tightly reviewed Stacks)
+Komodo 资源（1 个 ResourceSync + 4 个 Servers + 2 个受控 Stacks）
 ```
 
-| Concern | Owner |
+| 关注点 | 负责方 |
 | --- | --- |
-| Declarative Komodo resources | `infra/komodo/resources/**` (this layer: non-production `deployment` PR gate + human ResourceSync Apply) |
-| Komodo Core + MongoDB lifecycle | GitHub Actions + `deploy/komodo/**` |
-| Komodo DNS | OpenTofu under `infra/tofu/komodo/**` |
-| Periphery agents (systemd) | `deploy/periphery/**` where automated; one-time/manual bootstrap remains a separate host concern |
-| Public ingress | workload-specific owner (`deploy/tx/**` or `deploy/assets/**`) |
-| Applying a computed diff | **a human**, in the Komodo UI |
+| 声明式 Komodo 资源 | `infra/komodo/resources/**`（非生产 `deployment` PR 门禁 + 人工 ResourceSync Apply） |
+| Komodo Core + MongoDB 生命周期 | GitHub Actions（`.github/workflows/komodo-controller.yml`）+ `deploy/komodo/**` |
+| Komodo DNS | `infra/tofu/komodo/**`（OpenTofu） |
+| Periphery 代理（systemd） | Yecao / TX1 / TX2 由 `deploy/periphery/**` 自动化管理；`ali-sh-asset-01` 由宿主手工维护 |
+| 公网入口 | 各业务独立 owner（`deploy/tx/**` 或 `deploy/assets/**`） |
+| 应用计算出的差异 | **维护者人工**在 Komodo UI 执行 |
 
-Two invariants are enforced by tests, not by convention:
+两条核心不变量由自动化契约测试而非口头约定强制执行：
 
-1. **A change under `infra/komodo/resources/**` cannot restart or mutate Komodo
-   Core/Mongo/DNS, and ResourceSync Apply stays human.** The controller's production
-   workflow is wired to `deploy/komodo/**` and `infra/tofu/komodo/**` only; the
-   resource tree routes only to the non-production `deployment` PR gate, and the
-   diff is applied by a human. The single narrow exception is documented in the next
-   subsection.
-2. **Komodo never manages its own controller runtime or Periphery service through
-   ResourceSync.** Only `server`, `resource_sync`, and the explicitly reviewed `stack`
-   resources are allowed. Periphery addresses, keys, onboarding credentials, and
-   inbound `:8120` endpoints are forbidden.
+1. **修改 `infra/komodo/resources/**` 不会重启或修改 Komodo Core/Mongo/DNS，且 ResourceSync Apply 始终保持人工执行。** controller 生产 workflow 仅监听 `deploy/komodo/**` 与 `infra/tofu/komodo/**`；资源目录仅触发非生产 `deployment` PR 门禁（唯一窄范围生产输入例外见下文）。
+2. **Komodo 绝不通过 ResourceSync 管理自身 controller 运行时或 Periphery 服务。** 仅允许声明 `resource_sync`、`server` 与严格评审过的 `stack` 资源；严禁出现 Periphery 入站地址、密钥、onboarding 凭据或 `:8120` 端口。
 
-### Production exception: `infra/komodo/resources/asset-origin.toml`
+### 生产输入例外：`infra/komodo/resources/asset-origin.toml`
 
-`infra/komodo/resources/**` stays owned by this layer: the non-production
-`deployment` PR gate validates it, and a human applies the ResourceSync diff. It
-never triggers Komodo Core/Mongo/DNS reconciliation.
+`infra/komodo/resources/**` 仍归本层管理，由非生产 `deployment` PR 门禁校验并由人工执行 ResourceSync Apply，绝不触发 Komodo Core/Mongo/DNS reconcile。
 
-Exactly one file is also a production input: `infra/komodo/resources/asset-origin.toml`
-is an input of `.github/workflows/asset-origin.yml`, which may mutate only the
-asset-owned transport pair: the derived GitHub `asset-origin` pointer branch and the
-matching Gitee `asset-origin` transport branch (never shared `main`). It must not
-apply ResourceSync, must not mutate Komodo resources, and must not deploy the Stack.
-The Stack tracks the Gitee `asset-origin` branch, and the GitHub pointer branch is
-what makes the application mirrors carry that ref instead of pruning it (the pinned
-mirror action force-pushes every GitHub branch to Gitee with `--prune`).
-`deploy = false`, `webhook_enabled = false`, and `auto_update = false` remain
-mandatory, and ResourceSync Apply stays manual. No other file under
-`infra/komodo/resources/**` is a production input.
+其中仅有一个文件同时作为生产源码传输门禁的输入：`infra/komodo/resources/asset-origin.toml` 被列为 `.github/workflows/asset-origin.yml` 的路径触发输入。该 workflow 仅更新资产源专用的 `asset-origin` 传输分支对：
 
-## The declared resources
+- 派生的 GitHub `asset-origin` 指针分支；
+- 匹配的 Gitee `asset-origin` 传输分支。
 
-`infra/komodo/resources/resource-sync.toml` declares `wotbtools-main` with the
-non-destructive posture:
+当前 Gitee 同步链路已按职责拆分：
+
+- 独立的 `.github/workflows/gitee-mirror.yml`（并发组 `production-gitee-main-sync`）仅将精确 GitHub `main` SHA 推送至 Gitee `main`，不触碰也不清理其他分支（原全分支 `--tags --prune` 镜像动作已退役）。
+- `.github/workflows/asset-origin.yml`（并发组 `production-gitee-mirror`）独立维护 GitHub 与 Gitee 两侧的 `asset-origin` 分支对，绝不触碰共享 `main`，不执行 ResourceSync Apply，不修改 Komodo 资源，也不部署 Stack。
+
+`wotbtools-asset-origin` Stack 仅跟踪 Gitee `asset-origin` 分支，因此应用主线 `main` 镜像前进不会改变该 Stack 消费的源码提交。`deploy = false`、`webhook_enabled = false` 与 `auto_update = false` 保持强制生效，ResourceSync Apply 保持人工执行。`infra/komodo/resources/**` 下无其他文件接入任何生产 workflow。
+
+## 已声明资源清单
+
+`infra/komodo/resources/` 当前声明 1 个 ResourceSync、4 个 Servers 与 2 个受控 Stacks：
+
+### 1. ResourceSync（`infra/komodo/resources/resource-sync.toml`）
+
+声明非破坏性同步配置 `wotbtools-main`：
 
 ```toml
 [[resource_sync]]
@@ -96,112 +85,90 @@ include_user_groups = false
 pending_alert = true
 ```
 
-| Setting | Value | Why |
+| 配置项 | 值 | 设计原因 |
 | --- | --- | --- |
-| `managed` | `false` | Core never writes back to this repository; Git stays the source of truth |
-| `delete` | `false` | a sync can never delete a resource merely because it is absent from Git |
-| `webhook_enabled` | `false` | no push-triggered execution/apply; discovery may still happen on periodic polling |
-| `include_resources` | `true` | Servers and reviewed Stacks are in scope |
-| `include_variables` / `include_user_groups` | `false` | no variable or user-group management |
-| `pending_alert` | `true` | a pending diff is visible instead of silent |
-| `git_account` / `webhook_secret` | **forbidden** | repository is public; credentials must not live here |
+| `managed` | `false` | Core 绝不反向写回本仓库；Git 始终是唯一声明源 |
+| `delete` | `false` | 同步绝不会仅因 Git 中缺项而删除在线资源 |
+| `webhook_enabled` | `false` | 禁用 push 触发的自动执行/apply；差异仍可通过周期轮询或手动 Refresh 发现 |
+| `include_resources` | `true` | 覆盖 Servers 与受控 Stacks |
+| `include_variables` / `include_user_groups` | `false` | 不接管变量或用户组 |
+| `pending_alert` | `true` | 存在待处理差异时显式告警，避免静默漂移 |
+| `git_account` / `webhook_secret` | **禁止** | 仓库公开，配置中严禁出现凭据字段 |
 
-`infra/komodo/resources/servers.toml` adopts four existing production Servers by name:
+### 2. Servers（`infra/komodo/resources/servers.toml`）
+
+按精确名称收编 4 台现有生产宿主：
 
 - `yecao`
 - `tx1`
 - `tx2`
 - `ali-sh-asset-01`
 
-Every field of the Komodo v2.3.3 `ServerConfig` is declared explicitly. The critical
-outbound invariant is identical on every host:
+每台 Server 均显式声明 Komodo v2.3.3 `ServerConfig` 的全部字段，并在所有宿主上保持一致的出站不变量：
 
-- `address = ""` — Periphery dials Core outbound; Core never dials Periphery.
-- `enabled = true` — the Server is live.
-- `passkey = ""` — legacy inbound authentication is unused.
-- no `:8120` endpoint appears anywhere.
-- thresholds, alerts, `auto_prune`, `auto_rotate_keys`, `stats_monitoring`,
-  `ignore_mounts`, `links`, and `maintenance_windows` stay at the reviewed defaults.
+- `address = ""`：Periphery 主动出站连向 Core，Core 从不反向拨号 Periphery。
+- `enabled = true`：Server 处于启用状态。
+- `passkey = ""`：不使用旧版入站 passkey 认证。
+- 任何字段都不出现 `:8120` 入站端点。
+- 阈值、告警、`auto_prune`、`auto_rotate_keys`、`stats_monitoring`、`ignore_mounts`、`links` 与 `maintenance_windows` 均显式锁定为已评审默认值。
 
-Why every field is spelled out: Komodo converts a partial `[server.config]` through
-schema defaults before diffing, so an omitted field is not "leave live value alone".
+之所以逐字段显式声明，是因为 Komodo 在计算 diff 前会用 schema 默认值补全局部 `[server.config]`，省略字段并不等于「保持线上现值不变」。
 
-`ali-sh-asset-01`'s Periphery agent is **manually** bootstrapped and manually
-lifecycle-managed today, and is already onboarded and healthy. Declaring the Server
-only lets ResourceSync adopt the existing Komodo resource by name; it does not put the
-Alibaba agent into the automated GitHub Actions chain. Lifecycle automation for this
-host is intentionally deferred — see the boundary and future triggers in
-`deploy/assets/README.md`.
+`ali-sh-asset-01` 的 Periphery 代理目前采用**手工** bootstrap 与手工生命周期管理，已在线且健康。在 `servers.toml` 中声明该节点仅用于让 ResourceSync 按名称收编既有 Komodo 资源，并不会把阿里云节点纳入 GitHub Actions 自动化 Periphery 链；其宿主运维边界见 `deploy/assets/README.md`。
 
-The reviewed Stack set is also fail-closed:
+### 3. 受控 Stacks（`frontend-shadow.toml` 与 `asset-origin.toml`）
 
-- `wotbtools-frontend-shadow` → `tx2`, GitHub authority with Gitee transport.
-- `wotbtools-asset-origin` → `ali-sh-asset-01`, `deploy/assets/compose.yaml`, GitHub
-  authority with Gitee transport for the mainland worker. It tracks only the
-  asset-owned `branch = "asset-origin"` ref (never shared `main`); the Frontend /
-  Business API mirrors may move Gitee `main` without changing what this Stack
-  deploys.
+受控 Stack 集合同样 fail-closed：
 
-Both keep `deploy = false`, `webhook_enabled = false`, `auto_update = false`, and
-`poll_for_updates = false`. ResourceSync adoption/update is therefore separate from an
-explicit workload Deploy action.
+- `wotbtools-frontend-shadow`（`infra/komodo/resources/frontend-shadow.toml`）：目标 Server `tx2`，Compose 文件 `deploy/tx/frontend-shadow.compose.yml`，源码来自 Gitee `main`；仅用于声明式元数据与运行时可见性，实际镜像 rollout 由 `.github/workflows/frontend-replica.yml` 执行。
+- `wotbtools-asset-origin`（`infra/komodo/resources/asset-origin.toml`）：目标 Server `ali-sh-asset-01`，Compose 文件 `deploy/assets/compose.yaml`，追踪配置 `Caddyfile` 与 `extra_args = ["--force-recreate"]`，仅追踪资产源专用的 Gitee `branch = "asset-origin"`（绝不追踪共享 `main`）。
 
-### Metadata Git owns: `tags`, `template`, `description`
+两个 Stack 均强制保持 `deploy = false`、`webhook_enabled = false`、`auto_update = false` 与 `poll_for_updates = false`。因此 ResourceSync 收编/更新与显式 workload Deploy 彻底解耦。
 
-For every resource type, Komodo v2.3.3 compares `description`, `template`, and `tags`
-as well as config. `ResourceToml::tags` defaults to `[]`, so omitting tags asserts the
-empty set rather than preserving live tags.
+### Git 托管的元数据字段：`tags`、`template`、`description`
 
-Therefore:
+对每一类资源，Komodo v2.3.3 在比较 config 的同时也会比较 `description`、`template` 与 `tags`。`ResourceToml::tags` 默认值为 `[]`，省略 `tags` 等同于断言空集合而非保留线上已有标签。
 
-- `tags = []` and `template = false` are declared explicitly on every resource.
-- Git owns the Server tag set. The reviewed tag set for all four hosts is empty.
-- A tag diff on first adoption is a **STOP condition**, not noise to apply.
-- Periphery private/public keys, Core trust key, and onboarding credentials are not
-  Server desired-state fields and do not belong in this resource tree.
+因此：
 
-## How a pending diff appears
+- 每个资源都显式声明 `tags = []` 与 `template = false`。
+- Git 拥有全部四台 Server 的标签集合（当前已评审均为空集）。
+- 首次收编时若出现非预期 tag diff，属于 **STOP 条件**，不得视作噪声直接 Apply。
+- Periphery 公私钥、Core 信任公钥与 onboarding 凭据不属于 Server 期望状态字段，不得进入资源树。
 
-- Webhook-triggered execution/apply is disabled (`webhook_enabled = false`).
-- Core periodically recomputes pending sync state, so a Git change can appear without
-  a human pressing Refresh.
-- Manual Refresh forces immediate recomputation.
-- Apply remains manual in every case.
+## 待处理差异的产生机制
 
-## Static validation
+- webhook 触发执行/apply 处于关闭状态（`webhook_enabled = false`）。
+- Core 会周期性重新计算 pending sync 状态，因此合入 Git 后无需人工点击也可能出现待处理差异。
+- 手动点击 Refresh 可立即触发重新计算。
+- 无论何种情况，Apply 始终由维护者人工执行。
 
-`scripts/ci/test-komodo-resources.py` (stdlib `tomllib`, run by the deployment PR gate)
-fails closed when:
+## 静态契约校验
 
-- TOML cannot be parsed or a resource has no name;
-- duplicate resource names exist;
-- any resource type outside `server`, `resource_sync`, `stack` appears;
-- a declaration carries an unreviewed key;
-- `description`, `tags`, or `template` is omitted;
-- ResourceSync differs from the reviewed non-destructive configuration;
-- a credential-shaped key appears anywhere;
-- any Server differs from the exact set `yecao` / `tx1` / `tx2` /
-  `ali-sh-asset-01`, uses inbound address/passkey/8120, or omits a v2.3.3 config field;
-- the Stack set differs from `wotbtools-frontend-shadow` +
-  `wotbtools-asset-origin`, or either Stack gains unreviewed config, automatic update,
-  webhook deployment, or the wrong target Server;
-- `wotbtools-asset-origin` loses its tracked Caddyfile `config_files` entry, its
-  `--force-recreate` deploy args, or switches off the asset-owned
-  `branch = "asset-origin"` transport ref.
+`scripts/ci/test-komodo-resources.py`（使用 Python 标准库 `tomllib`，由 `deployment` PR 门禁运行）在以下任一情况 fail-closed：
 
-The test inspects TOML structure, never descriptions, so prose cannot make it pass.
+- TOML 语法无法解析或资源缺少 `name`；
+- 存在重复资源名；
+- 出现 `server`、`resource_sync`、`stack` 之外的资源类型；
+- 声明中出现未评审字段；
+- 缺少 `description`、`tags` 或 `template`；
+- ResourceSync 偏离已评审的非破坏性配置；
+- 任意位置出现凭据形态的字段键；
+- Server 集合偏离精确的四宿主列表（`yecao`、`tx1`、`tx2`、`ali-sh-asset-01`），或包含入站 `address`/`passkey`/`:8120`，或缺少任一 v2.3.3 config 字段；
+- Stack 集合偏离 `wotbtools-frontend-shadow` 与 `wotbtools-asset-origin`，或任一 Stack 出现未评审配置、自动更新、webhook 部署或错误目标 Server；
+- `wotbtools-asset-origin` 丢失对 `Caddyfile` 的 `config_files` 跟踪、`--force-recreate` 参数或切离 `branch = "asset-origin"` 分支。
 
-## Bootstrap / adoption review
+校验脚本直接解析 TOML 结构，不依赖文本说明。
 
-`wotbtools-main` itself is bootstrapped once by hand. New resources may also be
-created manually first (for example a Server created by Periphery onboarding or an
-empty Stack created in the UI) and then **adopted by exact name** through this sync.
+## Bootstrap 与收编审查流程
 
-Before Apply:
+`wotbtools-main` 首次在 UI 中手工 bootstrap。后续新资源可先手工创建（例如 Periphery onboarding 自动注册的 Server 或 UI 中建立的空 Stack），再通过本 ResourceSync **按精确名称收编**。
 
-1. Refresh / compute pending changes.
-2. Review every diff entry.
-3. Current expected resource scope is exactly:
+执行 Apply 前必须按顺序核对：
+
+1. Refresh 并计算 pending changes。
+2. 逐条审阅每一项差异。
+3. 确认当前受控资源范围严格等于以下 7 项：
 
    ```text
    ResourceSync  wotbtools-main
@@ -213,47 +180,33 @@ Before Apply:
    Stack         wotbtools-asset-origin
    ```
 
-4. No Deployment / Build / Repo / Procedure / Action / Builder / Swarm / Alerter /
-   Variable / UserGroup creation or deletion is acceptable.
-5. No Server may gain an inbound address or passkey; no Periphery identity/key field
-   may change.
-6. Any unexpected tag diff is a STOP condition.
-7. For a newly adopted Stack, confirm `deploy = false` and the exact reviewed target
-   Server/source before Apply.
-8. Apply only after the diff is understood.
-9. Refresh again; expected result is zero pending diff.
+4. 拒绝任何未预期的 Deployment / Build / Repo / Procedure / Action / Builder / Swarm / Alerter / Variable / UserGroup 创建或删除。
+5. 确认无 Server 被加入入站 `address` 或 `passkey`，且 Periphery 身份/密钥字段无变更。
+6. 任何非预期 tag 差异均为 STOP 条件。
+7. 对新收编的 Stack，在 Apply 前核实 `deploy = false` 及目标 Server 与源码分支完全一致。
+8. 完全确认差异后再人工点击 Apply。
+9. Apply 后再次 Refresh，确认待处理差异归零。
 
-For the Alibaba asset origin specifically, applying the sync must only adopt/update
-`ali-sh-asset-01` and `wotbtools-asset-origin`. The Server's Periphery agent stays a
-manual host concern. Asset payload staging, DNS, firewall, explicit Stack Deploy,
-canary, and client origin cutover remain separate steps documented in
-`deploy/assets/README.md`.
+针对阿里云资产源，Apply 仅收编/更新 `ali-sh-asset-01` 与 `wotbtools-asset-origin` 元数据。该宿主的 Periphery 代理仍为手工维护，资产上传、DNS、防火墙、显式 Stack Deploy、灰度验证与客户端切源均为独立操作，见 `deploy/assets/README.md`。
 
-## Reversible drift proof
+## 可逆漂移验证
 
-A harmless metadata change can prove the loop end to end:
+可通过无害元数据改动端到端验证同步闭环：
 
-1. edit one Server/Stack description in Git;
-2. merge to `main`;
-3. confirm one precise Update and no unrelated changes;
-4. manually Apply;
-5. Refresh to zero pending;
-6. revert in Git and repeat the Apply in reverse.
+1. 在 Git 中修改某台 Server 或 Stack 的 `description`；
+2. 合并至 `main`；
+3. 在 Komodo UI 确认仅产生一条精确 Update、无其他无关变更；
+4. 人工点击 Apply；
+5. Refresh 确认待处理差异归零；
+6. 在 Git 中回退该修改并反向重复一次人工 Apply。
 
-## Routine operation
+## 日常运维
 
-- A merged change under `infra/komodo/resources/**` produces a pending diff either on
-  periodic polling or manual Refresh; nothing is applied automatically.
-- Review, Apply, then Refresh to zero pending.
-- Rollback is a Git revert plus manual Apply.
-- Git-side syntax/contract errors are caught by
-  `python3 scripts/ci/test-komodo-resources.py` before merge.
+- `infra/komodo/resources/**` 合并至 `main` 后，经周期轮询或手动 Refresh 展示待处理差异，不会自动生效。
+- 人工审查 → 手工 Apply → Refresh 确认零待处理差异。
+- 回滚方式为 Git revert 后再手工 Apply。
+- 合并前由 `python3 scripts/ci/test-komodo-resources.py` 拦截语法与契约错误。
 
-## Out of scope
+## 职责边界
 
-General workload migration (Business API, Keycloak, AI service), automatic or
-webhook-triggered apply, `managed = true`, `delete = true`, registry/Git credentials,
-secret migration, Periphery key lifecycle, Komodo Core/Mongo lifecycle, and unrelated
-DNS/Caddy ownership remain out of scope. The two reviewed Stack exceptions are the TX2
-frontend replica and the Alibaba Shanghai static asset origin; neither is deployed by
-ResourceSync Apply.
+通用业务 workload 迁移（Business API、Keycloak、AI Service）、自动或 webhook 触发的 Apply、`managed = true`、`delete = true`、镜像/Git 凭据托管、密钥迁移、Periphery 密钥生命周期、Komodo Core/Mongo 生命周期，以及无关的 DNS/Caddy 归属均不属于本层范围。当前声明的两个受控 Stack（TX2 Frontend 副本与阿里云上海静态资产源）均不会随 ResourceSync Apply 自动部署。

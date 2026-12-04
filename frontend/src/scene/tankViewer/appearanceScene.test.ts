@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { createAppearanceScene, garageViewMatrix, particleMotion } from './appearanceScene.js'
 import { makeParticleMaterial } from '../playback/ambientParticleShaders.js'
 import { attachmentVariantFiles, camouflageChoices, cosmeticPath } from './appearance.js'
-import type { AppearanceSelection, GarageChoice } from './appearance.js'
+import type { AppearanceSelection, CamoChoice, GarageChoice } from './appearance.js'
 import type { AmbientParticles } from '../playback/ambientParticles.js'
 
 const models = vi.hoisted(() => new Map<string, unknown>())
@@ -312,6 +312,31 @@ describe('armor appearance scene', () => {
     expect(camouflageChoices(items, 5).map(({ key }) => key)).toEqual(['valid'])
     expect(cosmeticPath('garage', 'my garage/scene.glb')).toBe('/garage/my%20garage/scene.glb')
     expect(() => cosmeticPath('garage', '../tank/5.json')).toThrow()
+  })
+
+  it('collapses auction lots that repeat one numbered skin visual', () => {
+    const names = { 'zh-Hans': { name: 'Försök %(camo_num)' }, en: { name: 'Trial %(camo_num)' } }
+    const preview = { file: 'models/4481/skin4/model.glb' }
+    const items = [
+      { key: 'skin4', names, kind: ['summer'], tankIds: [4481], presets: { 4481: { preview } } },
+      { key: 'skin4_1stauc_lot2', names, kind: ['summer'], tankIds: [4481], presets: { 4481: { preview } } },
+      { key: 'skin4_1stauc_lot6', names, kind: ['summer'], tankIds: [4481], presets: { 4481: { preview } } },
+    ]
+    expect(camouflageChoices(items, 4481).map(({ key }) => key)).toEqual(['skin4'])
+  })
+
+  it('keeps registrations that differ in names or resolve to different previews', () => {
+    const preview = { file: 'models/25105/bp/model.glb' }
+    const items: CamoChoice[] = [
+      { key: 'bp', names: { en: { name: 'Expedition' } }, kind: ['summer'], tankIds: [25105],
+        presets: { 25105: { preview } } },
+      { key: 'bp_2', names: {}, kind: ['summer'], tankIds: [25105], presets: { 25105: { preview } } },
+      { key: 'renamed', names: { en: { name: 'Renamed' } }, kind: ['summer'], tankIds: [25105],
+        presets: { 25105: { preview: { file: 'models/25105/other.glb' } } } },
+      { key: 'failed', names: { en: { name: 'Trial' } }, kind: ['summer'], tankIds: [25105],
+        presets: { 25105: { preview: { error: 'ValueError' } } } },
+    ]
+    expect(camouflageChoices(items, 25105).map(({ key }) => key)).toEqual(['bp', 'bp_2', 'renamed', 'failed'])
   })
 
   it('advances projected camouflage animation time on every show', async () => {

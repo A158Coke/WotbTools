@@ -35,7 +35,7 @@ Frontend → AI Service（Yecao）      TX_AI_UPSTREAM=http://10.20.0.2:8089
 | **allowed rollback placement** | canonical validator 仍然接受的 Docker-local 值，用于生产事故时的紧急回退（每步只回退一个 consumer） | `wotb-frontend:80`、`keycloak:8080`、`business-postgres:5432`、`keycloak-postgres:5432`、`http://business-api:8087` |
 | **reviewed TX2 placement** | canonical validator 同样接受、但只对已批准迁移生效的 TX2 等价地址 | `10.20.0.3:8081`（Frontend，已生效）；其它 TX2 地址未授权 |
 
-rollback 与 TX2 值保留在 allowlist 里是刻意的：如果迁移完成后把它们从 validator 删除，生产事故时回退会被自己的 guard rail 阻断。validator 继续拒绝退役 Yecao 地址当作 TX placement、公网 hostname 当私有 placement、任意 host、错误端口/协议、path/query/userinfo，以及 wildcard/公网发布。
+rollback 与 TX2 值保留在 allowlist 里是刻意的：如果从 validator 删除这些回退值，生产事故时回退会被自己的 guard rail 阻断。validator 继续拒绝退役 Yecao 地址当作 TX placement、公网 hostname 当私有 placement、任意 host、错误端口/协议、path/query/userinfo，以及 wildcard/公网发布。
 
 ## Endpoint 契约
 
@@ -66,7 +66,7 @@ Loopback 供宿主本地管理/OpenTofu；WG endpoint 供私有跨宿主访问�
 | Caddy → Frontend peer | `CADDY_FRONTEND_PEER` | `wotb-frontend:80` | `10.20.0.1:8081`, `10.20.0.3:8081` | `10.20.0.3:8081` |
 | Caddy → Keycloak | `CADDY_KEYCLOAK_UPSTREAM` | `keycloak:8080` | `10.20.0.1:8080`, `10.20.0.3:8080` | `10.20.0.1:8080` |
 
-K7C Frontend pool 的 active 语义：
+TX1 + TX2 Frontend 双实例池的 active 语义：
 
 - `deploy/tx/Caddyfile` 用 `reverse_proxy {$CADDY_FRONTEND_UPSTREAM} {$CADDY_FRONTEND_PEER}` + `lb_policy weighted_round_robin 2 8`，对两个 peer 做 `/version.json` active health check（10s interval、3s timeout）；TX1 weight 2（约 20%）、TX2 weight 8（约 80%）。
 - Caddyfile 是只读 bind mount、没有渲染中间层，upstream 由运行容器 env 决定；runtime gate 读取运行容器 env 即读取实际生效的 upstream。
@@ -164,6 +164,6 @@ curl -fsS https://wotbtools.com/ >/dev/null
 curl -fsS https://auth.wotbtools.com/realms/wotbtools/.well-known/openid-configuration >/dev/null
 ```
 
-通过 GitHub Actions 手动触发 `.github/workflows/tx-runtime-check.yml`（`Ops / TX Runtime Check`，必须从 `main` dispatch）。workflow 先确认触发 SHA 仍是 exact current `main`，再把该 SHA 的 `runtime-check.sh`、`runtime-check-lib.sh`、`deploy.sh`、`with-deploy-lock.sh` 四个 verifier/helper 文件临时复制到 TX `/tmp/wotb-tx-runtime-check-<run>-<attempt>`；检查时显式使用 `WOTB_TX_DIR=/opt/wotb-tx`，因此 verifier 代码来自当前 Git SHA，而 Compose、容器、卷、marker 与业务数据仍读取真实 TX runtime。它通过 repository-level Actions secrets / variables 注入只读检查所需凭据，从正在运行的 Frontend / Business API 容器读取当前 image ref，并在 TX host lock 下执行 staged verifier；完成后清理临时 bundle，要求最终输出 `TX_RUNTIME_READY`。它不得覆盖 `/opt/wotb-tx/deploy` 下的 live verifier 或 stage 生产 Compose/config/data，不得 deploy/recreate/stop 服务、执行 OpenTofu apply、修改 DNS，也不得关闭 TLS 验证或打印凭据。
+通过 GitHub Actions 手动触发 `.github/workflows/tx-runtime-check.yml`（`Ops / TX Runtime Check`，必须从 `main` dispatch）。workflow 先确认触发 SHA 仍是 exact current `main`，再把该 SHA 的 `runtime-check.sh`、`runtime-check-lib.sh`、`runtime-business-probes.sh`、`deploy.sh`、`deploy-stage.sh`、`deploy-health.sh`、`with-deploy-lock.sh` 七个 verifier/helper 文件临时复制到 TX `/tmp/wotb-tx-runtime-check-<run>-<attempt>`；检查时显式使用 `WOTB_TX_DIR=/opt/wotb-tx`，因此 verifier 代码来自当前 Git SHA，而 Compose、容器、卷、marker 与业务数据仍读取真实 TX runtime。它通过 repository-level Actions secrets / variables 注入只读检查所需凭据，从正在运行的 Frontend / Business API 容器读取当前 image ref，并在 TX host lock 下执行 staged verifier；完成后清理临时 bundle，要求最终输出 `TX_RUNTIME_READY`。它不得覆盖 `/opt/wotb-tx/deploy` 下的 live verifier 或 stage 生产 Compose/config/data，不得 deploy/recreate/stop 服务、执行 OpenTofu apply、修改 DNS，也不得关闭 TLS 验证或打印凭据。
 
 service-plane 的建立与 consumer 迁移技术历史见 `docs/architecture/TECHNICAL_EVOLUTION.md`。

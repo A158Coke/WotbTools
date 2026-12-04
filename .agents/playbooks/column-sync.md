@@ -12,7 +12,7 @@
 
 ### 1. 列定义与取值（canonical）
 - [ ] `frontend/src/replay-local/compute/columns.ts` — 单场列加进 `PLAYER_COLUMNS`、汇总列加进
-      `AGGREGATE_CORE_COLUMNS`（联赛维度加进 `compute/league-rating.ts` 的 `LEAGUE_DIM_KEYS`）；
+      `AGGREGATE_CORE_COLUMNS`、联赛维度加进同文件的 `LEAGUE_DIM_KEYS`；
       每条 `{ key(snake_case), num, get }`，数组顺序即展示顺序
 - [ ] `frontend/src/replay-local/compute/model.ts` — 输入事实字段形状（`PlayerResult` / `Battle`）
 - [ ] `frontend/src/replay-local/compute/performance.ts` — 汇总累计与派生指标（`Agg`、`aggAvg` /
@@ -22,7 +22,7 @@
       改字段语义要走上游发版 + `deploy/agent/source.json` pin 升级（见 `wotb-sync` 配方 C）
 
 ### 2. 导出层 — 表头与标签
-- [ ] `frontend/src/replay-local/export/sheets.ts` — `PLAYER_PRESENTATION`（单场）/ `SUMMARY_PRESENTATION`
+- [ ] `frontend/src/replay-local/export/sheetPresentation.ts` — `PLAYER_PRESENTATION`（单场）/ `SUMMARY_PRESENTATION`
       （汇总）/ `DIMENSION_TITLES`（联赛七维）各加一条（表头 + Excel 列宽）；漏加会在模块加载期
       fail fast（`player column presentation missing: <key>`）
 - [ ] `frontend/src/replay-local/export/spec.ts` — 样式/写入原语（仅新样式时需要）

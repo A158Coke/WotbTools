@@ -1,8 +1,7 @@
 # Information-Loss Audit — Maus model.glb（真实 GLB 数据实测）
 
-> 2026-08-19 · 前置 blocker `VISUAL_DETAIL_FIDELITY_INSUFFICIENT` 的取证审计。
-> 所有数字均来自实际缓存的 BlitzKit `model.glb`（`frontend/scripts/.vehicle-model-refs/models/6929.glb`，
-> 3.36MB，hash 与 PR head 一致）与其内嵌纹理解码，无猜测。
+> 2026-08-19 调研取证报告。**当前结论状态**：本调研结论已采纳方案 1（WebP texture bake）并落地为现行 Tier X 车型资产管线（见 `docs/assets/tier-x-models/svg-generation-spec.md` 与 `frontend/scripts/bake-tier-x-topview.mjs`）；下文保留当时的 Maus GLB 实测取证数据作为决策依据。
+> 所有数字均来自实际缓存的 BlitzKit `model.glb`（`frontend/scripts/.vehicle-model-refs/models/6929.glb`，3.36MB）与其内嵌纹理解码，无猜测。
 > 审计脚本（gitignored debug 目录）：`_inspect-glb*.mjs` / `_dump-geometry.mjs` /
 > `_dump-hide-tagged.mjs` / `_textured-render.py` / `_svg-compare.py` /
 > `_final-audit.py` / `_boundary-split.py`；渲染产物 `_textured-topview-320.png` /
@@ -118,15 +117,14 @@ sliver 规则（宽高比>12 且窄边<0.15m）本意删 polygon-clipping 伪影
 **无法达到 90% 目标**。剩余 ~35-45% 是纯纹理信息（AO/panel line/格栅/涂装），
 任何 geometry heuristic 都无从恢复。
 
-**按用户指令：不再用更多 geometry heuristics 假装恢复不存在的信息。**
-本轮不改 pipeline、不调 threshold、不扩展 audit 框架；冻结项全部不动。
+**结论落地**：不再通过叠加 geometry heuristics 强行模拟缺失的纹理细节。
 
-## 6. 可选方向（待用户决策，本轮未实施）
+## 6. 方案评估与落地结论
 
-1. **纹理投影渲染资产**（texture baking 到 SVG 光栅或低分辨率纹理色块）——把
-   baseColor/normal/occlusion 的确定性采样结果写进资产，可达到 ~90%+ 视觉 fidelity，
-   但改变资产形态（不再是纯几何 SVG），需要新契约与 validator 变更；
+1. **纹理投影渲染资产（已采纳并落地）**——将 baseColor/normal/occlusion 的确定性采样结果烘焙为
+   RGBA WebP 资产（`frontend/scripts/bake-tier-x-topview.mjs`），以达到高视觉保真度，
+   并配套独立 metadata 契约与 validator（见 `svg-generation-spec.md`）；
 2. 仅恢复几何可恢复项（removed-tiny 放宽 + hide 纳入 + 过绘修正），fidelity ≈55-65%，
-   保持纯几何 SVG 架构；
+   保持纯几何 SVG 架构（未采用）；
 3. 接受几何上限，把 90% 目标改为"几何可恢复部分 90%"（当前几何驱动 937 边缘中
-   SVG 命中 40.4% → 可提升至 ~90%）。
+   SVG 命中 40.4% → 可提升至 ~90%，未采用）。
