@@ -162,9 +162,11 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       const reflectionStarted = S.PERF ? performance.now() : 0;
       S.waterReflection.update(S.renderer, S.scene, S.camera, S.gpu);
       const mainStarted = S.PERF ? performance.now() : 0;
-      const softParticles = activeMapSoftDepthMaterials(animLayerMats);
+      const muzzleDepth = S.battle.muzzleDepth();
+      const softParticles = activeMapSoftDepthMaterials([...animLayerMats, ...muzzleDepth.materials]);
       if (softParticles.length) {
-        const ambientRoots = mapScenery?.children.filter(root => root.userData.mapAmbientEffect === true);
+        const ambientRoots = mapScenery?.children.filter(root => root.userData.mapAmbientEffect === true) ?? [];
+        if (muzzleDepth.materials.length) ambientRoots.push(muzzleDepth.root);
         mapParticleDepth.capture(S.renderer, S.scene, S.camera, softParticles, ambientRoots);
       }
       const gpuMainStarted = S.gpu?.begin('main') ?? false;

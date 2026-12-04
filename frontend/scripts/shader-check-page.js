@@ -363,6 +363,7 @@ try {
         velocity: [[0, 120], [0.05, 6], [1, 1]], forces: [],
       } },
       overLifeForce: { vector: [0.1, 0.1, 0.1], curve: [[0, 0], [1, 1]], world: false },
+      simpleForce: { axes: [[[0, 16]], [[0, 0]], [[0, 1]]], world: false, overLife: [[0, 1], [0.02, 0]] },
     }
     const nestedGeometry = buildParticleGeometry(nestedRow)
     const nestedMaterial = makeParticleMaterial(nestedRow, texture, 1, nestedGeometry.nestedPaths)

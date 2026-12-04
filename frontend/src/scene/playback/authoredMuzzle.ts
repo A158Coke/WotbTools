@@ -1,0 +1,140 @@
+import * as THREE from 'three'
+import { assetProvider } from '../assetProvider.js'
+import { disposeObject3D } from '../materialDispose.js'
+import { buildAmbientParticles } from './ambientParticles.js'
+import { parsePlaybackGltf } from './playbackGltf.js'
+
+type Layer = THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
+type Muzzle = { group: THREE.Group; materials: THREE.ShaderMaterial[] }
+type Preset = Muzzle & { end: number; complete: boolean; spare: Muzzle[] }
+
+function instanceFor(preset: Preset): Muzzle {
+  const spare = preset.spare.pop()
+  if (spare) return spare
+  const group = new THREE.Group()
+  const materials: THREE.ShaderMaterial[] = []
+  for (const child of preset.group.children) {
+    const layer = child as Layer
+    const source = layer.material
+    const material = source.clone()
+    for (const [key, uniform] of Object.entries(source.uniforms)) {
+      if (key === 'uTime' || key.startsWith('uSoftDepth')) continue
+      const cloned = material.uniforms[key].value
+      if (cloned !== uniform.value && cloned?.isTexture) cloned.dispose()
+      material.uniforms[key] = uniform
+    }
+    const mesh = new THREE.Mesh(layer.geometry, material)
+    mesh.position.copy(layer.position)
+    mesh.frustumCulled = false
+    materials.push(material)
+    group.add(mesh)
+  }
+  return { group, materials }
+}
+
+export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalidate: () => void,
+  bindFog?: (root: THREE.Object3D) => void) {
+  const root = new THREE.Group()
+  root.name = 'AuthoredMuzzleParticles'
+  const presets = new Map<string, Preset | null>()
+  const active = new Map<number, { preset: Preset; instance: Muzzle; start: number }>()
+  const right = new THREE.Vector3()
+  const up = new THREE.Vector3()
+  const basis = new THREE.Matrix4()
+  const worldUp = new THREE.Vector3(0, 1, 0)
+  const worldEast = new THREE.Vector3(1, 0, 0)
+  let controller = new AbortController()
+
+  function prepare(path: string, onReady: () => void) {
+    if (presets.has(path)) return
+    presets.set(path, null)
+    const signal = controller.signal
+    void (async () => {
+      const bytes = await assetProvider.bytes('/gun-effects/' + path, { signal })
+      const gltf = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, assetProvider.url('/gun-effects/'), signal)
+      const end: unknown = gltf.scene.userData.gunEffectEnd
+      if (typeof end !== 'number' || !Number.isFinite(end) || end <= 0) return
+      const effects = await buildAmbientParticles(gltf)
+      if (signal.aborted || !effects.materials.length) {
+        disposeObject3D(effects.group)
+        return
+      }
+      const orientations = gltf.scene.userData.ambientParticles.reduce((count: number, row: { orientation?: number }) =>
+        count + [1, 2, 4, 8].filter(bit => (row.orientation ?? 1) & bit).length, 0)
+      const complete = gltf.scene.userData.gunEffectComplete === true && orientations === effects.materials.length
+      presets.set(path, { ...effects, end, complete, spare: [] })
+      onReady()
+      invalidate()
+    })().catch(() => { /* Legacy datasets and unavailable presets retain the generic effect. */ })
+  }
+
+  function canSpawn(path: string, elapsed: number) {
+    const preset = presets.get(path)
+    return !!preset && elapsed >= 0 && elapsed < preset.end
+  }
+
+  function spawn(path: string, shotId: number, start: number, time: number, position: THREE.Vector3, forward: THREE.Vector3, upAxis?: THREE.Vector3) {
+    const scene = getScene()
+    const preset = presets.get(path)
+    if (!scene || !preset || time < start || time - start >= preset.end) return false
+    if (active.has(shotId)) return preset.complete
+    const instance = instanceFor(preset)
+    instance.group.position.copy(position)
+    right.crossVectors(forward, upAxis ?? worldUp)
+    if (right.lengthSq() === 0) right.crossVectors(forward, worldEast)
+    right.normalize()
+    up.crossVectors(right, forward).normalize()
+    instance.group.quaternion.setFromRotationMatrix(basis.makeBasis(right, forward, up))
+    for (const material of instance.materials) material.uniforms.uTime.value = time - start
+    if (root.parent !== scene) scene.add(root)
+    root.add(instance.group)
+    bindFog?.(instance.group)
+    active.set(shotId, { preset, instance, start })
+    return preset.complete
+  }
+
+  function retire(entry: { preset: Preset; instance: Muzzle }) {
+    entry.instance.group.removeFromParent()
+    entry.preset.spare.push(entry.instance)
+  }
+  function update(time: number) {
+    for (const [shotId, entry] of active) {
+      const age = time - entry.start
+      if (age < 0 || age >= entry.preset.end) {
+        retire(entry)
+        active.delete(shotId)
+        continue
+      }
+      for (const material of entry.instance.materials) material.uniforms.uTime.value = age
+    }
+  }
+  function clear() {
+    for (const entry of active.values()) retire(entry)
+    active.clear()
+  }
+  function dispose() {
+    controller.abort()
+    controller = new AbortController()
+    clear()
+    for (const preset of presets.values()) {
+      if (!preset) continue
+      for (const instance of preset.spare) {
+        for (const material of instance.materials) material.dispose()
+      }
+      disposeObject3D(preset.group)
+    }
+    presets.clear()
+    root.removeFromParent()
+  }
+  function softMaterials() {
+    return Array.from(active.values()).flatMap(entry => entry.instance.materials)
+  }
+
+  function maxDuration() {
+    let end = 0
+    for (const preset of presets.values()) end = Math.max(end, preset?.end ?? 0)
+    return end
+  }
+
+  return { root, prepare, canSpawn, spawn, update, clear, dispose, softMaterials, maxDuration }
+}

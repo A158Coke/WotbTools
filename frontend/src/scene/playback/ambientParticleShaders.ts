@@ -98,6 +98,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         uniform vec2 uSimpleY[${CURVE_KEYS}];
         uniform vec2 uSimpleZ[${CURVE_KEYS}];
         uniform int uSimpleIsWorldAligned;
+        uniform vec2 uSimpleOverLife[${CURVE_KEYS}];
       #endif
       #if OVER_LIFE_FORCE
         uniform vec3 uOverLifeForce;
@@ -200,7 +201,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
             #if SIMPLE_FORCE
               vec3 acceleration = vec3(curveAt(uSimpleX, layerTime), curveAt(uSimpleY, layerTime), curveAt(uSimpleZ, layerTime));
               worldSpeed += (uSimpleIsWorldAligned == 1 ? vec3(acceleration.x, acceleration.z, -acceleration.y)
-                : mat3(modelMatrix) * uLocalFacing * acceleration) * dt;
+                : mat3(modelMatrix) * uLocalFacing * acceleration) * (dt * curveAt(uSimpleOverLife, particleTime / aState.y));
             #endif
             #if OVER_LIFE_FORCE
               worldSpeed += mat3(modelMatrix) * uOverLifeForce * (dt * curveAt(uOverLifeAcceleration, particleTime / aState.y));
@@ -444,6 +445,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uSimpleY: { value: curveUniform(p.simpleForce?.axes[1] ?? identity) },
       uSimpleZ: { value: curveUniform(p.simpleForce?.axes[2] ?? identity) },
       uSimpleIsWorldAligned: { value: p.simpleForce?.world ? 1 : 0 },
+      uSimpleOverLife: { value: curveUniform(p.simpleForce?.overLife ?? identity) },
       uNativeForces: { value: p.constantForces?.map(({ power, mode }) =>
         new THREE.Vector4(power[0], power[2], power[1], mode)) ?? [] },
       uForceWindow: { value: p.constantForces?.map(({ window }) => new THREE.Vector2(...window)) ?? [] },

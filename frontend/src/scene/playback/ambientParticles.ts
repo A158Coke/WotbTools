@@ -58,7 +58,7 @@ export interface AmbientParticles {
   spinSegments?: AlphaSegments
   orientation?: number
   fresnel?: Pair
-  simpleForce?: { axes: [Pair[], Pair[], Pair[]]; world: boolean }
+  simpleForce?: { axes: [Pair[], Pair[], Pair[]]; world: boolean; overLife?: Pair[] }
   constantForces?: { mode: number; power: Vec3; window: Pair }[]
   spawnWindow?: Pair
   birthWindow?: Pair
@@ -88,6 +88,7 @@ export interface AmbientParticles {
   basis?: number[]
   emissionBasis?: number[]
   singleParticle?: true
+  singleReplenish?: true
   destructibleId?: number
   emitterOffset?: Vec3
   ignoreWorldScale?: boolean
@@ -166,7 +167,8 @@ function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.fresnel === undefined || (pair(p.fresnel) && p.fresnel[0] >= 0 && p.fresnel[0] <= 1 && p.fresnel[1] > 0))
     && (p.simpleForce === undefined || (p.simpleForce && typeof p.simpleForce.world === 'boolean'
       && p.life + p.lifeVariation <= 6 && Array.isArray(p.simpleForce.axes) && p.simpleForce.axes.length === 3
-      && p.simpleForce.axes.every(keys => curve(keys, Infinity, -Infinity))))
+      && p.simpleForce.axes.every(keys => curve(keys, Infinity, -Infinity))
+      && (p.simpleForce.overLife === undefined || curve(p.simpleForce.overLife, Infinity, -Infinity))))
     && (p.orientation === undefined || (Number.isSafeInteger(p.orientation) && p.orientation >= 1 && p.orientation <= 15))
     && (p.constantForces === undefined || (Array.isArray(p.constantForces) && p.constantForces.length > 0
       && p.constantForces.length <= 4 && p.life + p.lifeVariation <= 6 && p.constantForces.every(f =>
@@ -176,6 +178,7 @@ function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.mapSingleCycle === undefined || (p.mapSingleCycle === true && p.birthWindow !== undefined
       && p.repeatCount === undefined && p.spawnWindow === undefined))
     && (p.singleParticle === undefined || (p.singleParticle === true && p.mapSingleCycle === true && p.nestedSource === undefined))
+    && (p.singleReplenish === undefined || (p.singleReplenish === true && p.singleParticle === true && p.lifeVariation === 0))
     && (p.layerLoop === undefined || (p.birthWindow !== undefined && p.mapSingleCycle === undefined
       && p.spawnWindow === undefined && p.repeatCount === undefined && isMapParticleLoop(p.layerLoop, p.duration)))
     && (p.pivot === undefined || (p.mapSingleCycle === true && pair(p.pivot)))
@@ -260,9 +263,17 @@ function windowInstances(p: AmbientParticles, window: number): number {
 
 /** The archive omits the global RNG state. Integrate the authored rate on
  * deterministic 60 Hz steps so a finite burst can be sought in either direction. */
-function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation' | 'singleParticle'>, limit: number): number[] | null {
+function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation' | 'singleParticle'>
+  & Partial<Pick<AmbientParticles, 'singleReplenish' | 'life'>>, limit: number): number[] | null {
   const [start, end] = p.birthWindow!
-  if (p.singleParticle) return start + 1 / 60 <= end ? [start + 1 / 60] : []
+  if (p.singleParticle) {
+    const first = start + 1 / 60
+    if (first > end) return []
+    if (!p.singleReplenish || !p.life) return [first]
+    const spacing = Math.ceil(p.life * 60) / 60
+    const count = Math.floor((end - first) / spacing) + 1
+    return count <= limit ? Array.from({ length: count }, (_, index) => first + index * spacing) : null
+  }
   if (Math.floor(p.count * (end - start)) > limit) return null
   const births: number[] = []
   const steps = Math.ceil((end - start) * 60)

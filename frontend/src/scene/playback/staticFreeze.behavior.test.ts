@@ -310,5 +310,20 @@ describe('poseGlb：逐帧姿态不强制全树 updateMatrixWorld（renderer 根
     expect((v as unknown as { glb: THREE.Group }).glb.position.equals(new THREE.Vector3(1, 0, 2))).toBe(true)
     expect((v as unknown as { glbParts: { poseT: THREE.Matrix4 } }).glbParts.poseT).not.toEqual(new THREE.Matrix4())
     worldSpy.mockRestore()
+
+    const mounted = v as import('./vehicleRuntimeTypes.js').RuntimeVehicle
+    const gunPose = mounted.glbParts!.poseG.clone()
+    const turretPose = mounted.glbParts!.poseT.clone()
+    const base = new THREE.Vector3().setFromMatrixPosition(gunPose)
+    const axis = new THREE.Vector3(0, 1, 0).transformDirection(gunPose)
+    mounted.gunFireTimes = [4.9]
+    mounted.gunRecoil = [.33, .1, .8]
+    rt.poseGlbRig(v, 5, new THREE.Vector3(1, 0, 2))
+    const recoiled = new THREE.Vector3().setFromMatrixPosition(mounted.glbParts!.poseG)
+    expect(recoiled.distanceTo(base.addScaledVector(axis, -.33))).toBeCloseTo(0)
+    expect(mounted.glbParts!.poseT).toEqual(turretPose)
+    mounted.gunFireTimes = [5.1]
+    rt.poseGlbRig(v, 5, new THREE.Vector3(1, 0, 2))
+    expect(mounted.glbParts!.poseG).toEqual(gunPose)
   })
 })

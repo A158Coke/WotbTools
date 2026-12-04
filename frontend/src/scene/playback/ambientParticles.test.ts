@@ -41,6 +41,15 @@ describe('scene-add particle effects', () => {
     expect(material.defines.STRETCH_VELOCITY).toBe(1)
   })
 
+  it('replenishes a short fixed-life muzzle flash only inside its authored birth window', () => {
+    const late = entry({ ...base, wind: undefined, mapSingleCycle: true, singleParticle: true,
+      singleReplenish: true, life: .05, lifeVariation: 0, birthWindow: [0, .1] })
+    const { geometry } = buildParticleGeometry(late)
+    expect(geometry.instanceCount).toBe(2)
+    expect(geometry.getAttribute('aState').getX(0)).toBeCloseTo(1 / 60)
+    expect(geometry.getAttribute('aState').getX(1)).toBeCloseTo(4 / 60)
+  })
+
   it('leaves unmatched impact layers dormant and generates one simulated particle at the matching event', async () => {
     const scene = new THREE.Group()
     const impact = { ...base, mapSingleCycle: true, singleParticle: true,

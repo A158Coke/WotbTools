@@ -304,6 +304,7 @@ export function createMapWorld(deps: MapWorldDeps) {
     gridHelper: () => gridHelper,
     worldCenter: () => WORLD_CENTER,
     animLayerMats: () => animLayerMats,
+    bindDynamicFog,
     hasDynamicFog: () => dynamicFog !== null,
     updateDynamicFog(rawTime: number, periods: readonly { period: number; clock: number }[] | null | undefined, previewElapsed?: number) {
       dynamicFog?.update(rawTime, periods, previewElapsed)

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { poseFromYPR } from '../glbRig.js'
+import { gunRecoilAt } from './gunRecoil.js'
 import { clampTravel, rateLimitTravel, spinStep, treadScrollStep, groundDropLocal,
   attachChainToWheels, chainSpanBoundaries, solveChain, vertexChainParams, applyChainToVertices, chainChanged, chainDrift, sideTravel,
   parseWheelNodeName, parseTrackNodeName, wheelRadiusFromExtents,
@@ -272,10 +273,18 @@ export function createVehicleModelPose(deps: VehicleRuntimeDeps, pose: {
     }
     if (!p) return;
     const gr = gunPitchAt(v, t);
+    let recoil = 0;
+    if (v.gunRecoil && deps.sceneLifeAt(v, t)?.lifeState !== 'DESTROYED') {
+      let lastRespawn = -Infinity;
+      for (const respawn of v.def.resurrection_times ?? []) {
+        if (respawn <= t && respawn > lastRespawn) lastRespawn = respawn;
+      }
+      recoil = gunRecoilAt(v.gunRecoil, v.gunFireTimes, t, lastRespawn);
+    }
     const mT = glbTurretMatrix(v, p, t);
     const mG = _mG.copy(_mT).multiply(_mTmpB.makeTranslation(p.gP[0], p.gP[1], p.gP[2]))
       .multiply(_mTmpC.makeRotationX(gr))
-      .multiply(_mTmpD.makeTranslation(-p.gP[0], -p.gP[1], -p.gP[2]));
+      .multiply(_mTmpD.makeTranslation(-p.gP[0], -p.gP[1] - recoil, -p.gP[2]));
     p.poseT.copy(mT);
     p.poseG.copy(mG);
     const tn = p.turretNode;
