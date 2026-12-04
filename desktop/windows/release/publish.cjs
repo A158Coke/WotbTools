@@ -22,7 +22,7 @@ function accept(evidence, record) {
     evidence.version === record.version && typeof evidence.previous === 'string' &&
     compare(record.version, evidence.previous) > 0, 'Wrong acceptance target')
   for (const key of ['cleanInstall', 'firstLaunch', 'upgrade', 'interruptedDownload', 'damaged', 'wrongSigner',
-    'downgrade', 'interruptedInstallRecovery', 'dataRetention', 'uninstall', 'originCapacity', 'publicReadback']) {
+    'downgrade', 'interruptedInstallRecovery', 'dataRetention', 'previewMigration', 'uninstall', 'originCapacity', 'publicReadback']) {
     requireValue(typeof evidence[key] === 'string' && /^https:\/\/\S+$/.test(evidence[key]), 'Missing acceptance evidence: ' + key)
   }
 }
@@ -57,7 +57,7 @@ async function verifyPublic(record, trusted) {
 async function main() {
   const [action, version, evidenceFile] = process.argv.slice(2)
   const root = process.env.WINDOWS_ORIGIN_ROOT
-  requireValue(root && isAbsolute(root) && fs.statSync(root).isDirectory(), 'Missing dedicated origin mount')
+  requireValue(root && isAbsolute(root) && /[\\/]stable[\\/]x64[\\/]?$/i.test(root) && fs.statSync(root).isDirectory(), 'Missing dedicated origin mount')
   const trusted = channel(base, process.env.WINDOWS_CERT_SHA256, process.env.WINDOWS_PUBLISHER, process.env.WINDOWS_RECORD_CERT_SHA256)
   const website = 'https://wotbtools.com/download/windows'
   if (action === 'withdraw') {
@@ -96,7 +96,7 @@ async function main() {
   const cert = new (require('node:crypto').X509Certificate)(Buffer.from(record.certificate, 'base64'))
   const spki = cert.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
   const trust = await (await remote('https://wotbtools.com/windows-trust.json')).json()
-  requireValue(trust.enabled === true && trust.pin === trusted.pin && trust.publisher === trusted.publisher && trust.spki === spki, 'Website trust configuration differs')
+  requireValue(trust.enabled === true && trust.channel === 'stable' && trust.pin === trusted.pin && trust.publisher === trusted.publisher && trust.spki === spki, 'Website trust configuration differs')
   const high = join(root, '.highest.json')
   if (fs.existsSync(high)) requireValue(compare(version, read(high).version) >= 0, 'Cannot downgrade stable')
   const download = { ...record, enabled: true }

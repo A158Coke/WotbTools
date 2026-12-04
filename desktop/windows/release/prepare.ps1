@@ -27,4 +27,7 @@ try {
 } finally { Pop-Location }
 $archive = Join-Path $env:RUNNER_TEMP 'electron-v45.6.1-win32-x64.zip'
 curl.exe -fsSL --retry 2 --proto '=https' --proto-redir '=https' -o $archive 'https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-win32-x64.zip'
+if ($Mode -eq 'candidate') {
+    node desktop/windows/release/build.cjs candidate "$env:WINDOWS_OUTPUT-baseline" $archive --test-baseline
+}
 node desktop/windows/release/build.cjs $Mode $env:WINDOWS_OUTPUT $archive

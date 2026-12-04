@@ -39,7 +39,7 @@ assets.wotbtools.com {
 			header Cache-Control "no-store"
 			@pointer {
 				method GET HEAD
-				path /windows/stable/x64/latest.yml /windows/stable/x64/download.json
+				path /windows/stable/x64/latest.yml /windows/stable/x64/download.json /windows/preview/x64/download.json
 				file {path}
 			}
 			handle @pointer {
@@ -47,7 +47,7 @@ assets.wotbtools.com {
 			}
 			@versioned {
 				method GET HEAD
-				path_regexp windowsArtifact ^/windows/stable/x64/(WoTBTools-[0-9]+\.[0-9]+\.[0-9]+-x64-Setup\.exe|[0-9]+\.[0-9]+\.[0-9]+/release\.json)$
+				path_regexp windowsArtifact ^/windows/(preview/x64/WoTBTools-preview-[0-9]+\.[0-9]+\.[0-9]+-x64-Setup\.exe|stable/x64/(WoTBTools-[0-9]+\.[0-9]+\.[0-9]+-x64-Setup\.exe|[0-9]+\.[0-9]+\.[0-9]+/release\.json))$
 				file {path}
 			}
 			handle @versioned {

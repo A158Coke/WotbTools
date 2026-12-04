@@ -4,8 +4,12 @@ on:
     inputs:
       operation:
         type: choice
-        options: [preview, sign, stage, promote, withdraw]
+        options: [preview, preview-link, preview-stage, preview-promote, preview-withdraw, sign, stage, promote, withdraw]
         required: true
+      download_url:
+        description: Public HTTPS share page for preview-link, preview-stage and preview-promote. Leave empty for Aliyun.
+        required: false
+        type: string
       source:
         description: Approved full main SHA for sign, or exact signed source for stage and promote
         type: string
@@ -61,8 +65,34 @@ jobs:
       - name: Sign exact main and retain final bytes in the private archive
         shell: pwsh
         run: ./desktop/windows/release/archive.ps1
+  manual-download:
+    if: github.ref == 'refs/heads/main' && startsWith(inputs.operation, 'preview-')
+    environment: windows-${{ inputs.operation }}
+    runs-on: ${{ inputs.operation == 'preview-link' && 'windows-protected-preview' || 'windows-protected-distribution' }}
+    timeout-minutes: 30
+    env:
+      OPERATION: ${{ inputs.operation }}
+      BUILD_COMMIT: ${{ inputs.source }}
+      VERSION: ${{ inputs.version }}
+      DOWNLOAD_URL: ${{ inputs.download_url }}
+      WINDOWS_RECORD_CERT_SHA1: ${{ vars.WINDOWS_RECORD_CERT_SHA1 }}
+      WINDOWS_RECORD_CERT_SHA256: ${{ vars.WINDOWS_RECORD_CERT_SHA256 }}
+      WINDOWS_CERT_SHA256: ${{ vars.WINDOWS_CERT_SHA256 }}
+      WINDOWS_PREVIEW_ROOT: ${{ vars.WINDOWS_PREVIEW_ROOT }}
+      ARCHIVE_ROOT: ${{ vars.WINDOWS_ARCHIVE_ROOT }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop/windows
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Authorize or distribute the manual preview
+        shell: pwsh
+        run: node desktop/windows/release/preview.cjs
   publish:
-    if: github.ref == 'refs/heads/main' && inputs.operation != 'sign' && inputs.operation != 'preview'
+    if: github.ref == 'refs/heads/main' && inputs.operation != 'sign' && !startsWith(inputs.operation, 'preview')
     environment: windows-${{ inputs.operation }}
     runs-on: [self-hosted, Windows, X64, windows-protected-distribution]
     timeout-minutes: 30

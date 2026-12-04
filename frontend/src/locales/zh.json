@@ -1,4 +1,7 @@
 {
+  "windowsPreview": "Windows 预览版",
+  "windowsShare": "前往网盘下载",
+  "windowsPreviewNotice": "预览版使用项目自签证书，Windows 可能警告或拦截。请核对文件摘要与证书指纹，不要关闭系统保护或安装自签根证书。更新时从本页下载更高版本，退出后手动覆盖安装。正式版也通过本页迁移。",
   "windowsUnavailable": "Windows 下载暂未开放。",
   "windowsSigningNotice": "首次安装前请核对 Windows 数字签名、发布者和文件摘要。预览版需手动安装正式版。",
   "windowsDownload": "下载 Windows 安装包",

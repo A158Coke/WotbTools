@@ -26,7 +26,7 @@ function testCertificate() {
 const cert = testCertificate()
 const trusted = policy.channel(policy.base, 'c'.repeat(64), 'CN=Test Trusted Publisher', createHash('sha256').update(cert).digest('hex'))
 const config = { provider: 'generic', url: policy.base, publisherName: [trusted.publisher] }
-const version = '1.0.0'
+const version = '1.1.0'
 const file = policy.filename(version)
 const identity = { valid: true, selfIssued: false, timestamp: true, pin: trusted.pin, publisher: trusted.publisher,
   product: policy.product, version, original: policy.installerIdentity }
@@ -60,10 +60,10 @@ test('binds the native feed to a signed stable record and rejects replay, downgr
   const { record } = await fixture(t)
   assert.equal(record.url, policy.base + file)
   const feed = policy.feed(record)
-  assert.equal(policy.checkUpdate(feed, '0.9.9', trusted), record)
-  for (const current of [version, '1.1.0']) assert.throws(() => policy.checkUpdate(feed, current, trusted))
+  assert.equal(policy.checkUpdate(feed, '1.0.0', trusted), record)
+  for (const current of [version, '1.2.0']) assert.throws(() => policy.checkUpdate(feed, current, trusted))
   for (const change of [{ version: '2.0.0-beta' }, { packages: {} }, { files: [] }, { path: 'other.exe' }]) {
-    assert.throws(() => policy.checkUpdate({ ...feed, ...change }, '0.9.9', trusted))
+    assert.throws(() => policy.checkUpdate({ ...feed, ...change }, '1.0.0', trusted))
   }
   for (const change of [{ arch: 'arm64' }, { channel: 'candidate' }, { sha256: '0'.repeat(64) },
     { signature: '' }, { publisher: 'other' }, { certificate: 'invalid' }]) {
@@ -99,7 +99,7 @@ test('the website verifies the actual signed release independently of Aliyun', a
   const { record } = await fixture(t)
   const { verifiedWindowsDownload } = await import('../../../frontend/src/platform/windowsDownload.ts')
   const key = new (require('node:crypto').X509Certificate)(cert).publicKey
-  const trust = { enabled: true, publisher: trusted.publisher, pin: trusted.pin, spki: key.export({ type: 'spki', format: 'der' }).toString('base64') }
+  const trust = { enabled: true, channel: 'stable', publisher: trusted.publisher, pin: trusted.pin, spki: key.export({ type: 'spki', format: 'der' }).toString('base64') }
   const value = { ...record, enabled: true }
   assert.equal((await verifiedWindowsDownload(value, trust)).url, value.url)
   assert.equal(await verifiedWindowsDownload(value, { enabled: false }), null)
@@ -109,11 +109,11 @@ test('the website verifies the actual signed release independently of Aliyun', a
 test('preview signing is isolated even on a runner that trusts the test certificate', async t => {
   const { record } = await fixture(t)
   const preview = { ...identity, selfIssued: true, publisher: policy.previewPublisher,
-    product: policy.previewProduct, original: 'WoTBTools-preview-x64-Setup.exe' }
+    product: policy.product, original: 'WoTBTools-preview-x64-Setup.exe' }
   await policy.verifyPreview('fixture', version, trusted.pin, true, async () => preview)
   await assert.rejects(policy.verifyBinary('fixture', version, trusted, true, async () => preview))
   await assert.rejects(policy.verifyPreview('fixture', version, trusted.pin, true, async () => identity))
-  const previewRecord = { ...record, channel: 'preview', appId: policy.previewId }
+  const previewRecord = { ...record, channel: 'preview', appId: policy.appId }
   assert.throws(() => policy.verifyRecord(previewRecord, trusted))
   assert.throws(() => policy.feed(previewRecord))
   assert.throws(() => policy.channel(policy.base, trusted.pin, '', trusted.recordPin))
@@ -122,7 +122,7 @@ test('preview signing is isolated even on a runner that trusts the test certific
 
 test('full update keeps the previous verified installer and only hands off after confirmation and recheck', async t => {
   const { dir, path, record } = await fixture(t)
-  const current = '0.9.0'
+  const current = '1.0.0'
   const old = { ...record, version: current, releaseId: 'windows-x64-' + current,
     file: policy.filename(current), url: policy.installerUrl(current) }
   old.signature = sign('sha256', policy.signedBytes(old), privateKey).toString('base64')
@@ -174,4 +174,47 @@ test('full update keeps the previous verified installer and only hands off after
   assert.equal(fs.existsSync(pending), true)
   await menu(version).started()
   assert.equal(fs.existsSync(pending), false)
+})
+
+test('preview and stable share the installation identity, CI remains separate', () => {
+  assert.deepEqual(policy.installation('preview'), policy.installation('stable'))
+  assert.notEqual(policy.installation('candidate').appId, policy.appId)
+  assert.notEqual(policy.installation('candidate').data, policy.installation('stable').data)
+})
+
+test('manual notices support a signed share or Aliyun link and the later stable handoff', async t => {
+  const { record } = await fixture(t)
+  const { link, accepted } = require('./preview.cjs')
+  const { announcement, previewTarget, manualMenu } = require('./manual.cjs')
+  const { verifiedWindowsDownload } = await import('../../../frontend/src/platform/windowsDownload.ts')
+  const spki = new (require('node:crypto').X509Certificate)(cert).publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+  const trust = { enabled: true, channel: 'preview', pin: trusted.pin, publisher: policy.previewPublisher, spki }
+  const original = { ...record, version: '0.9.0', channel: 'preview', publisher: trust.publisher,
+    file: 'WoTBTools-preview-0.9.0-x64-Setup.exe', releaseId: 'preview-x64-0.9.0' }
+  const key = trusted.recordPin
+  for (const url of ['https://share.example/public/file', '']) {
+    const pointer = link(original, url)
+    pointer.signature = sign('sha256', policy.signedBytes(pointer), privateKey).toString('base64')
+    const value = { ...pointer, enabled: true }
+    const get = async path => path.endsWith('windows-trust.json') ? trust : value
+    assert.equal(previewTarget(pointer, key).sha256, record.sha256)
+    assert.equal((await verifiedWindowsDownload(value, trust)).url, url || policy.previewBase + original.file)
+    assert.equal(await verifiedWindowsDownload({ ...value, url: 'https://other.example/' }, trust), null)
+    assert.throws(() => previewTarget({ ...pointer, url: 'file:///bad' }, key))
+    assert.throws(() => accepted({ ...pointer, url: 'https://other.example/' }, pointer))
+    assert.deepEqual(await announcement('0.8.0', key, get), { stable: false, version: '0.9.0' })
+    assert.equal(await announcement('0.9.0', key, get), null)
+    assert.throws(() => policy.checkUpdate({ windows: pointer }, '0.8.0', trusted))
+  }
+  const stable = { ...trust, channel: 'stable', publisher: record.publisher }
+  const get = async path => path.endsWith('windows-trust.json') ? stable : { ...record, enabled: true }
+  assert.deepEqual(await announcement('0.9.0', key, get), { stable: true, version })
+  const opened = []
+  const originalFetch = global.fetch
+  t.after(() => { global.fetch = originalFetch })
+  global.fetch = async path => Response.json(await get(path))
+  const item = manualMenu({ app: { getVersion: () => '0.9.0' }, dialog: { showMessageBox: async () => ({ response: 1 }) },
+    shell: { openExternal: url => opened.push(url) } }, key)
+  await item.click()
+  assert.deepEqual(opened, ['https://wotbtools.com/download/windows'])
 })

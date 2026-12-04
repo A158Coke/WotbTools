@@ -22,3 +22,11 @@ done
 for path in acceptance.json missing.exe 1.0.0/other.json; do
   test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/$path")" = 404
 done
+
+preview=$2/preview/x64
+mkdir -p "$preview"
+printf '{}' > "$preview/download.json"
+cp "$dir/$file" "$preview/WoTBTools-preview-0.9.0-x64-Setup.exe"
+curl -fsSI "$1/windows/preview/x64/download.json" | grep -qi 'cache-control: no-store'
+cmp "$dir/$file" <(curl -fsS "$1/windows/preview/x64/WoTBTools-preview-0.9.0-x64-Setup.exe")
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$1/windows/preview/x64/latest.yml")" = 404

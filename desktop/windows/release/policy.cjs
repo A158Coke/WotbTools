@@ -21,13 +21,18 @@ function compare(a, b) {
   const other = versionParts(b)
   return versionParts(a).map((n, i) => n - other[i]).find(Boolean) || 0
 }
+function installation(track) {
+  requireValue(['candidate', 'preview', 'stable'].includes(track), 'Unknown installation')
+  return track === 'candidate'
+    ? { appId: appId + '.candidate', name: 'wotbtools-desktop-candidate', product: 'WoTBTools Candidate', data: 'WoTBTools Desktop Candidate' }
+    : { appId, name: 'wotbtools-desktop', product, data: product }
+}
 function filename(version) {
   versionParts(version)
   return 'WoTBTools-' + version + '-x64-Setup.exe'
 }
 const previewPublisher = 'CN=WotBTools, OU=WotBTools, O=WotBTools'
-const previewId = appId + '.preview'
-const previewProduct = 'WoTBTools Preview'
+const previewBase = 'https://assets.wotbtools.com/windows/preview/x64/'
 function channel(origin, pin, publisher, recordPin) {
   requireValue(origin === base, 'Unexpected Windows origin')
   requireValue(typeof pin === 'string' && /^[a-f0-9]{64}$/.test(pin), 'Missing independently configured certificate SHA-256')
@@ -47,10 +52,13 @@ function signedBytes(record) {
 }
 function verifyRecord(record, trusted) {
   checkRecord(record, trusted)
+  return verifyEnvelope(record, trusted.recordPin)
+}
+function verifyEnvelope(record, recordPin) {
   requireValue(typeof record.certificate === 'string' && record.certificate.length < 16384 &&
     typeof record.signature === 'string' && record.signature.length < 2048, 'Missing release signature')
   const cert = new X509Certificate(Buffer.from(record.certificate, 'base64'))
-  requireValue(createHash('sha256').update(cert.raw).digest('hex') === trusted.recordPin &&
+  requireValue(createHash('sha256').update(cert.raw).digest('hex') === recordPin &&
     cert.publicKey.asymmetricKeyType === 'rsa' && cert.publicKey.asymmetricKeyDetails.modulusLength >= 2048 &&
     verify('sha256', signedBytes(record), cert.publicKey, Buffer.from(record.signature, 'base64')), 'Invalid release signature')
   return record
@@ -66,6 +74,7 @@ function installerUrl(version) {
 }
 function checkRecord(record, trusted) {
   channel(trusted.base, trusted.pin, trusted.publisher, trusted.recordPin)
+  requireValue(compare(record.version, '1.0.0') >= 0, 'Stable versions start at 1.0.0')
   const name = filename(record.version)
   requireValue(record.schemaVersion === 1 && record.appId === appId && record.channel === 'stable' &&
     record.os === 'win32' && record.arch === 'x64' && record.publisher === trusted.publisher && record.pin === trusted.pin &&
@@ -124,7 +133,7 @@ async function verifyBinary(file, version, trusted, installer, read = inspect) {
 async function verifyPreview(file, version, pin, installer, read = inspect) {
   const s = await read(file)
   requireValue(/^[a-f0-9]{64}$/.test(pin) && s.valid === true && s.selfIssued === true && s.timestamp === true &&
-    s.pin === pin && s.publisher === previewPublisher && s.product === previewProduct &&
+    s.pin === pin && s.publisher === previewPublisher && s.product === product &&
     (s.version === version || (!installer && s.version === version + '.0')) &&
     (!installer || s.original === 'WoTBTools-preview-x64-Setup.exe'), 'Wrong preview identity')
 }
@@ -135,5 +144,5 @@ async function verifyInstaller(file, record, trusted, read = inspect) {
   requireValue(['size', 'sha256', 'sha512'].every(k => actual[k] === record[k]), 'Damaged installer')
   await verifyBinary(file, record.version, trusted, true, read)
 }
-module.exports = { installerUrl, previewPublisher, previewId, previewProduct, verifyPreview, base, signedBytes, verifyRecord, appId, product, installerIdentity, requireValue, compare, filename, channel, checkConfig,
+module.exports = { installation, installerUrl, previewPublisher, previewBase, verifyEnvelope, verifyPreview, base, signedBytes, verifyRecord, appId, product, installerIdentity, requireValue, compare, filename, channel, checkConfig,
   checkRecord, feed, checkUpdate, hashes, verifyBinary, verifyInstaller }

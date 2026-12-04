@@ -3,7 +3,7 @@ const { join, resolve } = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { build, Platform, Arch } = require('electron-builder')
 const yaml = require('js-yaml')
-const { base, appId, product, previewId, previewProduct, previewPublisher, verifyPreview, installerUrl, filename, channel, requireValue, checkConfig, hashes, verifyBinary, verifyInstaller, signedBytes } = require('./policy.cjs')
+const { base, installation, product, compare, previewPublisher, verifyPreview, installerUrl, filename, channel, requireValue, checkConfig, hashes, verifyBinary, verifyInstaller, signedBytes } = require('./policy.cjs')
 
 const host = resolve(__dirname, '..')
 const root = resolve(host, '../..')
@@ -18,16 +18,17 @@ async function main() {
   const signed = mode !== 'candidate'
   const pin = process.env.WINDOWS_CERT_SHA256
   const trusted = stable ? channel(base, pin, process.env.WINDOWS_PUBLISHER, process.env.WINDOWS_RECORD_CERT_SHA256) : null
-  const id = stable ? appId : signed ? previewId : appId + '.candidate'
-  const name = stable ? product : signed ? previewProduct : 'WoTBTools Candidate'
   const track = stable ? 'stable' : mode
+  const { appId: id, product: name, name: packageName, data } = installation(track)
   const thumbprint = process.env.WINDOWS_CERT_SHA1
+  if (mode === 'preview') requireValue(/^[a-f0-9]{64}$/.test(process.env.WINDOWS_RECORD_CERT_SHA256), 'Missing announcement pin')
   if (signed) requireValue(/^[a-fA-F0-9]{40}$/.test(thumbprint), 'Configure protected Windows certificate store')
   if (signed) {
     process.env.SIGNTOOL_PATH = join(process.env['ProgramFiles(x86)'], 'Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe')
     requireValue(fs.existsSync(process.env.SIGNTOOL_PATH), 'Pinned Windows SDK SignTool missing')
   }
-  const version = require('../package.json').version
+  const version = !signed && process.argv[5] === '--test-baseline' ? '0.0.1' : require('../package.json').version
+  requireValue(!signed || (stable ? compare(version, '1.0.0') >= 0 : compare(version, '1.0.0') < 0), 'Preview must precede stable 1.0.0')
   const file = stable ? filename(version) : 'WoTBTools-' + track + '-' + version + '-x64-Setup.exe'
   const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
   requireValue(source === process.env.BUILD_COMMIT, 'Unexpected source')
@@ -43,13 +44,14 @@ async function main() {
     'desktop-config', 'desktop-ipc', 'desktop-preload', 'desktop-print', 'desktop-return', 'desktop-store', 'desktop-transport']) {
     fs.copyFileSync(join(host, name + '.cjs'), join(projectDir, name + '.cjs'))
   }
-  for (const name of ['updates.cjs', 'policy.cjs']) fs.copyFileSync(join(__dirname, name), join(projectDir, 'release', name))
+  for (const name of ['updates.cjs', 'policy.cjs', 'manual.cjs']) fs.copyFileSync(join(__dirname, name), join(projectDir, 'release', name))
   fs.cpSync(dist, join(projectDir, 'ui'), { recursive: true })
   fs.copyFileSync(join(root, 'common/assets/icon.ico'), join(projectDir, 'icon.ico'))
   fs.copyFileSync(join(host, 'package-lock.json'), join(projectDir, 'package-lock.json'))
   write(join(projectDir, 'package.json'), {
-    ...require('../package.json'), name: stable ? 'wotbtools-desktop' : 'wotbtools-desktop-' + track, main: 'hosted-entry.cjs', author: product, description: 'WoTBTools Windows Desktop',
-    windowsLogin: true, windowsRelease: { appId: id, track, trusted, source, arch: 'x64' },
+    ...require('../package.json'), version, name: packageName, main: 'hosted-entry.cjs', author: product, description: 'WoTBTools Windows Desktop',
+    windowsLogin: true, windowsRelease: { appId: id, data, track, trusted, source, arch: 'x64',
+      announcementPin: mode === 'preview' ? process.env.WINDOWS_RECORD_CERT_SHA256 : undefined },
   })
   execFileSync('cmd.exe', ['/d', '/c', 'npm ci --omit=dev --ignore-scripts --no-audit'], { cwd: projectDir, stdio: 'inherit' })
   const destination = join(out, 'builder')
@@ -103,7 +105,7 @@ async function main() {
     await verifyPreview(installer, version, pin, true)
     record.publisher = previewPublisher
     record.pin = pin
-    record.notice = '预览版 / 非 Windows 公共信任签名。系统可能警告或阻止安装。请独立核对指纹和摘要，不要关闭系统保护。正式版需手动安装。'
+    record.notice = '预览版 / 非 Windows 公共信任签名。系统可能警告或阻止安装。请独立核对指纹和摘要，不要关闭系统保护。正式版发布后，请从官网下载更高版本并手动覆盖安装。'
   }
   const artifacts = join(out, 'artifacts')
   fs.mkdirSync(artifacts)

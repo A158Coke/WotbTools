@@ -1,4 +1,7 @@
 {
+  "windowsPreview": "Windows preview",
+  "windowsShare": "Open download share",
+  "windowsPreviewNotice": "This preview is self-signed. Windows may warn or block installation. Verify the hash and certificate fingerprint. Do not disable protection or install a root certificate. For updates, including the first stable release, exit and install the newer version from this page over the existing copy.",
   "windowsUnavailable": "Windows downloads are currently unavailable.",
   "windowsSigningNotice": "Verify the Windows signature, publisher and checksum before installing. Preview users must install the stable version manually.",
   "windowsDownload": "Download Windows installer",

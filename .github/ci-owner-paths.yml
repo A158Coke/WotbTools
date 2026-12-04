@@ -136,6 +136,8 @@ windows:
   - '.github/workflows/ci-gate.yml'
   - '.github/ci-owner-paths.yml'
   - 'desktop/windows/**'
+  - 'frontend/public/windows-trust.json'
+  - 'deploy/assets/test-windows-download-http.sh'
   - 'docs/research/testing/3d-perf-728/scratch/**'
   - 'docs/research/testing/3d-perf-728/windows/electron/**'
   - 'frontend/src/platform/windows*'

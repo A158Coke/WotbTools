@@ -12,7 +12,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
   const origin = desktop ? offline : site
   const suffix = desktop ? ' Login ' + require('node:crypto').createHash('sha256')
     .update(JSON.stringify(desktop)).digest('hex').slice(0, 16) : ''
-  dataPath ??= join(app.getPath('appData'), release ? (preview ? 'WoTBTools Desktop ' + edition : 'WoTBTools') : 'WoTBTools Windows Preview' + suffix)
+  dataPath ??= join(app.getPath('appData'), release ? release.data : 'WoTBTools Windows Preview' + suffix)
   mkdirSync(dataPath, { recursive: true })
   app.setPath('userData', dataPath)
   app.setPath('sessionData', dataPath)
@@ -114,7 +114,9 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
           { label: '打开本地回放（离线）', click: () => { void openOffline().catch(() => console.error('Offline replay could not open')) } },
           { label: '在默认浏览器打开官网', click: () => openInBrowser(site + '/') },
           { type: 'separator' },
-          ...(updates?.items ?? []),
+          ...(release?.track === 'preview'
+            ? [require('./release/manual.cjs').manualMenu(require('electron'), release.announcementPin)]
+            : updates?.items ?? []),
           { role: 'reload' },
           { role: 'quit' },
         ],
