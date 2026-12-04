@@ -339,7 +339,9 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   });
   gltf.scene.traverse((o) => { o.matrixAutoUpdate = false; });
   mapScenery.matrixAutoUpdate = false;
-  installMapMotion(mapScenery, gltf);
+  const destructionTimes = new Map(destruct?.states.filter(state => state.prop !== 3)
+    .map(state => [String(state.inst.id), state.clock]));
+  installMapMotion(mapScenery, gltf, destructionTimes);
   writes.variantLabel = activeVariant;
   return { stale: false, writes };
 }

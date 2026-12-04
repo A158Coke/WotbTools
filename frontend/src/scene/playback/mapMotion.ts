@@ -10,6 +10,7 @@ interface MotionSchedule {
   repeats: number
   rewindOnFinish: boolean
   startEvent?: 'battleStart'
+  destructibleId?: number
 }
 
 interface VisibilitySchedule {
@@ -30,6 +31,7 @@ function motionSchedule(raw: unknown): raw is MotionSchedule {
     && finite(row.delay) && row.delay >= 0 && finite(row.duration) && row.duration > 0
     && finite(row.playbackRate) && row.playbackRate > 0
     && (row.startEvent === undefined || row.startEvent === 'battleStart')
+    && (row.destructibleId === undefined || (Number.isSafeInteger(row.destructibleId) && row.destructibleId > 0))
     && Number.isSafeInteger(row.repeats) && row.repeats >= 0 && typeof row.rewindOnFinish === 'boolean'
 }
 
@@ -77,7 +79,9 @@ function visibilityTrack(rows: VisibilitySchedule[], initiallyHidden: boolean): 
     || (rows[index - 1].at < row.at && rows[index - 1].after === row.before))
 }
 
-export function installMapMotion(root: THREE.Object3D, gltf: ParsedGltf): void {
+export function installMapMotion(
+  root: THREE.Object3D, gltf: ParsedGltf, destructionTimes: ReadonlyMap<string, number> = new Map(),
+): void {
   const rows: unknown = gltf.scene.userData.mapMotions
   const visibilityRows: unknown = gltf.scene.userData.mapVisibility
   gltf.scene.traverse(node => {
@@ -98,7 +102,9 @@ export function installMapMotion(root: THREE.Object3D, gltf: ParsedGltf): void {
     if (!visibilityTrack(track, node.userData.mapInitiallyHidden === true)) visibility.delete(node)
   }
   const mixer = new THREE.AnimationMixer(gltf.scene)
-  const actions = new Map<string, { schedule: MotionSchedule; action: THREE.AnimationAction }>()
+  const actions = new Map<string, {
+    schedule: MotionSchedule; action: THREE.AnimationAction; target: THREE.Object3D; destroyedAt?: number
+  }>()
   for (const schedule of Array.isArray(rows) ? rows : []) {
     if (!motionSchedule(schedule) || actions.has(schedule.clip)) continue
     const target = gltf.scene.getObjectByName(schedule.root ?? schedule.clip)
@@ -111,7 +117,8 @@ export function installMapMotion(root: THREE.Object3D, gltf: ParsedGltf): void {
     for (const joint of joints) joint.matrixAutoUpdate = true
     const action = mixer.clipAction(clip).play()
     action.paused = true
-    actions.set(schedule.clip, { schedule, action })
+    const destroyedAt = schedule.destructibleId === undefined ? undefined : destructionTimes.get(String(schedule.destructibleId))
+    actions.set(schedule.clip, { schedule, action, target, destroyedAt: finite(destroyedAt) ? destroyedAt : undefined })
   }
   if (!actions.size && !visibility.size) return
   motionByRoot.set(root, (sceneSeconds, battleSeconds = -1) => {
@@ -122,7 +129,8 @@ export function installMapMotion(root: THREE.Object3D, gltf: ParsedGltf): void {
         node.visible = row.after
       }
     }
-    for (const { schedule, action } of actions.values()) {
+    for (const { schedule, action, target, destroyedAt } of actions.values()) {
+      if (destroyedAt !== undefined) target.visible = sceneSeconds < destroyedAt
       const seconds = schedule.startEvent === 'battleStart' ? battleSeconds : sceneSeconds
       const elapsed = (seconds - schedule.delay) * schedule.playbackRate
       action.setEffectiveWeight(elapsed < 0 ? 0 : 1)

@@ -42,6 +42,33 @@ it('holds the last keyed pose or rewinds as declared for completed finite motion
   expect(rewind.joint.position.x).toBe(0)
 })
 
+it('hides only the animated object with a matching destruction id and restores its pose on rewind', () => {
+  const scene = new THREE.Group()
+  const animations = [7058, 7059].map(destructibleId => {
+    const joint = new THREE.Group()
+    joint.name = 'boat-' + destructibleId
+    joint.userData.mapMotionJoint = true
+    scene.add(joint)
+    return new THREE.AnimationClip(joint.name, 5, [
+      new THREE.VectorKeyframeTrack(joint.name + '.position', [0, 5], [0, 0, 0, 5, 0, 0]),
+    ])
+  })
+  scene.userData.mapMotions = animations.map((clip, index) => ({
+    clip: clip.name, delay: 0, duration: 5, playbackRate: 1, repeats: 0,
+    rewindOnFinish: false, destructibleId: 7058 + index,
+  }))
+  installMapMotion(scene, { scene, animations }, new Map([['7058', 12]]))
+  const update = mapMotionFor(scene)!
+  update(11.5, 0)
+  expect(scene.children.every(node => node.visible)).toBe(true)
+  expect(scene.children[0].position.x).toBe(1.5)
+  update(12, 0)
+  expect(scene.children.map(node => node.visible)).toEqual([false, true])
+  update(2, 99)
+  expect(scene.children.every(node => node.visible)).toBe(true)
+  expect(scene.children[0].position.x).toBe(2)
+})
+
 it('fails closed if the clip target was pruned from the active map variant', () => {
   const scene = new THREE.Group()
   scene.userData.mapMotions = [{ clip: 'pruned', delay: 0, duration: 1, playbackRate: 1, repeats: 0, rewindOnFinish: true }]
