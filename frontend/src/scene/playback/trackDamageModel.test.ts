@@ -30,6 +30,7 @@ describe('attachTrackDamage：客户端后缀 → 回放语义侧配对（场景
     const model = trackModel()
     const apply = attachTrackDamage(model, crashModel())
     expect(apply).toBeTypeOf('function')
+    if (!apply) throw new Error('expected usable track pairing')
     apply([{ component: 'LEFT_TRACK', state: 'CRITICAL_DISABLED' }])
     expect(model.getObjectByName('chassis_track_crash_R')?.visible).toBe(true)
     expect(model.getObjectByName('chassis_track_R')?.visible).toBe(false)
@@ -40,7 +41,9 @@ describe('attachTrackDamage：客户端后缀 → 回放语义侧配对（场景
 
   it('语义右断（34）→ suffix L 承担（镜像）', () => {
     const model = trackModel()
-    attachTrackDamage(model, crashModel())!([{ component: 'RIGHT_TRACK', state: 'CRITICAL_DISABLED' }])
+    const apply = attachTrackDamage(model, crashModel())
+    if (!apply) throw new Error('expected usable track pairing')
+    apply([{ component: 'RIGHT_TRACK', state: 'CRITICAL_DISABLED' }])
     expect(model.getObjectByName('chassis_track_crash_L')?.visible).toBe(true)
     expect(model.getObjectByName('chassis_track_L')?.visible).toBe(false)
     expect(model.getObjectByName('chassis_track_crash_R')?.visible).toBe(false)
@@ -49,7 +52,8 @@ describe('attachTrackDamage：客户端后缀 → 回放语义侧配对（场景
 
   it('两侧同断 → 两侧都切换；状态清空 → 恢复完整履带', () => {
     const model = trackModel()
-    const apply = attachTrackDamage(model, crashModel())!
+    const apply = attachTrackDamage(model, crashModel())
+    if (!apply) throw new Error('expected usable track pairing')
     const both = [
       { component: 'LEFT_TRACK', state: 'CRITICAL_DISABLED' },
       { component: 'RIGHT_TRACK', state: 'CRITICAL_DISABLED' },
@@ -68,7 +72,8 @@ describe('attachTrackDamage：客户端后缀 → 回放语义侧配对（场景
 
   it('fail-closed：一侧缺 crash 节点时该语义侧不切换，不得错拿另一侧', () => {
     const model = trackModel()
-    const apply = attachTrackDamage(model, crashModel(['L']))! // 仅 suffix L → 可用侧 = 语义右
+    const apply = attachTrackDamage(model, crashModel(['L'])) // 仅 suffix L → 可用侧 = 语义右
+    if (!apply) throw new Error('expected the suffix-L pairing to be usable')
     apply([{ component: 'LEFT_TRACK', state: 'CRITICAL_DISABLED' }])
     expect(model.getObjectByName('chassis_track_crash_L')?.visible).toBe(false)
     expect(model.getObjectByName('chassis_track_R')?.visible).toBe(true)
@@ -95,7 +100,8 @@ describe('attachTrackDamage：客户端后缀 → 回放语义侧配对（场景
         root.add(track)
       }
     }
-    const apply = attachTrackDamage(root, crashModel())!
+    const apply = attachTrackDamage(root, crashModel())
+    if (!apply) throw new Error('expected usable track pairing')
     apply([{ component: 'LEFT_TRACK', state: 'CRITICAL_DISABLED' }])
     expect(root.getObjectByName('chassis_track_R_0')?.visible).toBe(false)
     expect(root.getObjectByName('chassis_track_R_1')?.visible).toBe(false)
