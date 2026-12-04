@@ -250,7 +250,7 @@ diffuseColor.rgb = clamp(diffuseColor.rgb, 0.0, 1.0);
       shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
 {
   float wotbCamoEmissionMask = mix(1.0, wotbCamoTexel.a, wotbCamoEmissionAlpha);
-  totalEmissiveRadiance += wotbCamoEmission * (wotbCamoStrength * wotbCamoEmissionMask);
+  outgoingLight += wotbCamoEmission * (wotbCamoStrength * wotbCamoEmissionMask);
 }
 #include <opaque_fragment>`)
     }

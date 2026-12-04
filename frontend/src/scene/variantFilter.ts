@@ -6,6 +6,12 @@ export function activeVariantOf(variantByMapId: unknown, mapId: number | string)
   return typeof v === 'string' ? v : null
 }
 
+export function matchesMapVariant(entry: unknown, activeVariant: string | null): boolean {
+  if (!entry || typeof entry !== 'object') return false
+  const { mdVariant } = entry as { mdVariant?: unknown }
+  return mdVariant === undefined || (activeVariant !== null && mdVariant === activeVariant)
+}
+
 export interface VariantPruneNode {
   userData?: { variantByMapId?: unknown; mdVariant?: unknown } & Record<string, unknown>
   children?: readonly VariantPruneNode[]

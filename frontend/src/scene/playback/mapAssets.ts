@@ -100,7 +100,7 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   }
   const [sceneryExtras, ambient, particles] = await Promise.all([
     resolveSceneryExtras(gltf, ctx.stale, error => ctx.noteAsset('scenery-textures', 'failed', String(error).slice(0, 200))),
-    buildAmbientSprites(gltf), buildAmbientParticles(gltf),
+    buildAmbientSprites(gltf, activeVariant), buildAmbientParticles(gltf, activeVariant),
   ]);
   if (ctx.stale()) {
     ctx.disposeObject3D(gltf.scene);

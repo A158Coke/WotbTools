@@ -279,6 +279,7 @@ export function createAppearanceScene(deps: {
           tank.visible = tankWasVisible
         }
         return { layer: {
+          softMaterials: particles?.softMaterials,
           show(active) {
             if (active) {
               syncPose()
@@ -409,7 +410,8 @@ export function createAppearanceScene(deps: {
   return {
     show, select, clearTank, dispose, garageFarPlane,
     captureAttachmentDepth(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
-      particleDepth.capture(renderer, deps.getScene(), camera, deps.paintAllowed() ? attachment.getSoftMaterials() : [])
+      const materials = deps.paintAllowed() ? [...paint.getSoftMaterials(), ...attachment.getSoftMaterials()] : []
+      particleDepth.capture(renderer, deps.getScene(), camera, materials)
     },
     hasGarage: () => deps.garageAllowed() && !!garage.getBounds(),
     getVisualModel: () => activeLegendary ?? deps.getTank(),

@@ -197,9 +197,9 @@ describe('armor appearance scene', () => {
       axes: 'camera', blend: 'alpha', alpha: 1, loopFrames: false, blendFrames: false,
     }
     const parser = { getDependency: vi.fn().mockResolvedValue(new THREE.Texture()) }
-    particle.userData.ambientSprites = [entry]
+    particle.userData.ambientSprites = [{ ...entry, softDepthSlope: 2 }]
     const skinEffect = new THREE.Object3D()
-    skinEffect.userData.ambientSprites = [entry]
+    skinEffect.userData.ambientSprites = [{ ...entry, softDepthSlope: 2 }]
     basis.add(skinEffect)
     models.set('/camouflage/skins/motion.glb', { scene: skin, parser, animations: [clip] })
     models.set('/attachments/parts/effects.glb', { scene: particle, parser })
@@ -223,10 +223,20 @@ describe('armor appearance scene', () => {
       host.show()
       host.show()
       expect(joint.position.x).toBeCloseTo(0.5)
+      const renderer = {
+        getDrawingBufferSize: (size: THREE.Vector2) => size.set(300, 200),
+        getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+        setRenderTarget: vi.fn(), clear: vi.fn(), render: vi.fn(), autoClear: true,
+        shadowMap: { autoUpdate: true },
+      }
+      host.captureAttachmentDepth(renderer as unknown as THREE.WebGLRenderer, new THREE.PerspectiveCamera())
+      expect(renderer.render).toHaveBeenCalledOnce()
       for (const node of [skinEffect, particle]) {
         const sprites = node.getObjectByName('AmbientSprites')
         const sprite = sprites?.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
         expect(sprite.material.uniforms.uTime.value).toBeCloseTo(0.5)
+        expect(sprite.material.uniforms.uSoftDepth.value).toBeInstanceOf(THREE.DepthTexture)
+        expect(sprite.material.uniforms.uSoftDepthSize.value.toArray()).toEqual([300, 200])
       }
     } finally {
       now.mockRestore()

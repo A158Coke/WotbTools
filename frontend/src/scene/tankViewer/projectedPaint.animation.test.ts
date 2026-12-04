@@ -276,7 +276,7 @@ describe('projected camo extras', () => {
     expect(shader.fragmentShader).toContain('p *= wotbCamoTileScale;')
     expect(shader.fragmentShader).toContain('cos(wotbCamoTileRotation)')
     expect(shader.fragmentShader).toContain('p + wotbCamoTileOffset + 0.5')
-    expect(shader.fragmentShader).toContain('totalEmissiveRadiance += wotbCamoEmission')
+    expect(shader.fragmentShader).toMatch(/outgoingLight \+= wotbCamoEmission \* \(wotbCamoStrength \* wotbCamoEmissionMask\);[\s\S]*#include <opaque_fragment>/)
   })
 })
 
