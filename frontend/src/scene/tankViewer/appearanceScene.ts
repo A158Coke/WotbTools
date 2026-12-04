@@ -29,10 +29,11 @@ export function garageViewMatrix(anchor: GarageChoice['anchor']): THREE.Matrix4 
   ).invert()
 }
 
+type PaintPreview = { scene: number; replay: number; partial?: boolean }
 type Layer = {
   show(active: boolean): void
   update?: (now: number) => void
-  restart?: () => void
+  selectPreview?: (preview: PaintPreview) => Promise<Outcome>
   dispose(): void
   softMaterials?: THREE.ShaderMaterial[]
 }
@@ -132,7 +133,6 @@ export function createAppearanceScene(deps: {
     let lighting: GarageLightRig | undefined
     let pending: Promise<Outcome> = Promise.resolve(undefined)
     let epoch = 0
-    let replay = 0
     function clear() {
       epoch += 1
       key = null
@@ -151,32 +151,30 @@ export function createAppearanceScene(deps: {
         layer?.show(active)
         if (active && now !== undefined) layer?.update?.(now)
       },
-      select(next: string, load: () => Promise<LoadedLayer | null>, nextReplay = 0) {
-        if (key === next) {
-          if (replay !== nextReplay) layer?.restart?.()
-          replay = nextReplay
-          return pending
+      select(next: string, load: () => Promise<LoadedLayer | null>, preview?: PaintPreview) {
+        if (key !== next) {
+          clear()
+          key = next
+          const stamp = epoch
+          pending = load().then(value => {
+            if (stamp !== epoch) {
+              value?.layer.dispose()
+              return undefined
+            }
+            if (!value) return 'unsupported'
+            layer = value.layer
+            bounds = value.bounds
+            lighting = value.lighting
+            return value.partial ? 'unsupported' : undefined
+          }).catch(() => {
+            if (stamp !== epoch) return undefined
+            key = null
+            return 'error'
+          })
         }
-        clear()
-        key = next
-        replay = nextReplay
+        if (!preview) return pending
         const stamp = epoch
-        pending = load().then(value => {
-          if (stamp !== epoch) {
-            value?.layer.dispose()
-            return undefined
-          }
-          if (!value) return 'unsupported'
-          layer = value.layer
-          bounds = value.bounds
-          lighting = value.lighting
-          return value.partial ? 'unsupported' : undefined
-        }).catch(() => {
-          if (stamp !== epoch) return undefined
-          key = null
-          return 'error'
-        })
-        return pending
+        return pending.then(status => stamp === epoch && layer?.selectPreview ? layer.selectPreview(preview) : status)
       },
     }
   }
@@ -215,6 +213,127 @@ export function createAppearanceScene(deps: {
       if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true
     })
     return { model, parser, animations, scenes }
+  }
+  function legendaryLayer(tank: THREE.Object3D, asset: Awaited<ReturnType<typeof load>>): Layer {
+    const prepared = new Map<number, Awaited<ReturnType<typeof prepare>>>()
+    const loading = new Map<number, ReturnType<typeof prepare>>()
+    const materials = new Set<THREE.Material>()
+    let active: Awaited<ReturnType<typeof prepare>> | undefined
+    let requested: PaintPreview | undefined
+    let selection = Promise.resolve<Outcome>(undefined)
+
+    async function prepare(skin: THREE.Object3D) {
+      const particles = await setupParticleEffects(skin, asset.parser)
+      const skeleton = setupAttachmentAnimation(skin, asset.animations)
+      const motion = setupCosmeticMotion(skin)
+      setupAttachmentMaterials(skin, materials)
+      const syncPose = legendaryPose(tank, skin)
+      let tankWasVisible = false
+      function restoreTank() {
+        if (activeLegendary !== skin) return
+        activeLegendary = null
+        tank.visible = tankWasVisible
+      }
+      let begin: number | undefined
+      return {
+        skin,
+        softMaterials: particles?.softMaterials,
+        attach() {
+          skin.visible = false
+          deps.getScene().add(skin)
+        },
+        detach() {
+          restoreTank()
+          skin.removeFromParent()
+        },
+        show(visible: boolean) {
+          if (visible) {
+            syncPose()
+            if (activeLegendary !== skin) tankWasVisible = tank.visible
+            tank.visible = false
+            activeLegendary = skin
+          } else restoreTank()
+          skin.visible = visible
+        },
+        restart() {
+          begin = undefined
+          particles?.restart()
+          skeleton?.restart()
+        },
+        update(now: number) {
+          begin ??= now
+          particles?.update(now)
+          skeleton?.update(now)
+          motion?.update(now - begin)
+          const hideAt = skin.userData.wotbAttachmentHideAt
+          if (typeof hideAt === 'number' && Number.isFinite(hideAt) && hideAt >= 0) {
+            skin.visible = now - begin < hideAt
+          }
+        },
+        dispose() {
+          skeleton?.dispose()
+          motion?.dispose()
+          particles?.dispose()
+        },
+      }
+    }
+
+    function release() {
+      for (const frame of prepared.values()) frame.dispose()
+      for (const scene of asset.scenes) deps.disposeDetachedModel(scene)
+    }
+
+    return {
+      get softMaterials() { return active?.softMaterials },
+      selectPreview(preview) {
+        if (requested?.scene === preview.scene && requested.replay === preview.replay
+            && requested.partial === preview.partial) return selection
+        requested = preview
+        const skin = asset.scenes[preview.scene]
+        if (!skin) {
+          active?.detach()
+          active = undefined
+          selection = Promise.resolve('unsupported')
+          return selection
+        }
+        const ready = prepared.get(preview.scene)
+        let frame = loading.get(preview.scene)
+        if (!frame) {
+          frame = ready ? Promise.resolve(ready) : prepare(skin).then(value => {
+            prepared.set(preview.scene, value)
+            return value
+          }).finally(() => loading.delete(preview.scene))
+          if (!ready) loading.set(preview.scene, frame)
+        }
+        selection = frame.then(value => {
+          if (requested !== preview) return undefined
+          if (active !== value) {
+            active?.detach()
+            active = value
+            active.attach()
+          }
+          active.restart()
+          return preview.partial || skin.userData.wotbCosmeticsPartial === true ? 'unsupported' : undefined
+        }).catch(() => {
+          if (requested !== preview) return undefined
+          requested = undefined
+          active?.detach()
+          active = undefined
+          return 'error'
+        })
+        return selection
+      },
+      show(visible) { active?.show(visible) },
+      update(now) { active?.update(now) },
+      dispose() {
+        requested = undefined
+        active?.detach()
+        active = undefined
+        // In-flight scenes still use the same GLB resources while building effects.
+        if (loading.size) void Promise.allSettled(loading.values()).then(release)
+        else release()
+      },
+    }
   }
   function show() {
     const visual = deps.paintAllowed()
@@ -269,7 +388,8 @@ export function createAppearanceScene(deps: {
       const preset = paintChoice.presets?.[tankId]
       const state = selectAppearancePreviewState(camouflagePreviewStates(preset), !!garageChoice, selection.paintState)
       const stateEntry = state ? preset?.preview.states?.[state] : undefined
-      work.push(['paint', paint.select(JSON.stringify([paintChoice.key, state]), async () => {
+      const file = preset?.preview.file
+      work.push(['paint', paint.select(JSON.stringify([paintChoice.key, file]), async () => {
         if (!preset) {
           const projected = await paintLoader(tank, tankId, paintChoice.key)
           return projected
@@ -277,65 +397,13 @@ export function createAppearanceScene(deps: {
                 partial: projected.partial }
             : null
         }
-        if (!preset.preview.file) return null
-        const { parser, animations, scenes } = await load('camouflage', preset.preview.file)
-        // A stateful preset declares every state as a scene of the shared GLB.
-        // Only the selected scene root enters the scene graph: each state
-        // rebuild re-parses the file, and parenting inactive scenes would feed
-        // invisible meshes into the aim raycaster's first-hit window.
-        const skin = scenes[stateEntry?.scene ?? 0]
-        if (!skin) {
-          scenes.forEach(deps.disposeDetachedModel)
-          return null
-        }
-        const particles = await setupParticleEffects(skin, parser)
-        const skeleton = setupAttachmentAnimation(skin, animations)
-        const motion = setupCosmeticMotion(skin)
-        setupAttachmentMaterials(skin)
-        const syncPose = legendaryPose(tank, skin)
-        const layer = sceneLayer(skin, undefined, scenes.filter(scene => scene !== skin))
-        let tankWasVisible = false
-        const restoreTank = () => {
-          if (activeLegendary !== skin) return
-          activeLegendary = null
-          tank.visible = tankWasVisible
-        }
-        let begin: number | undefined
-        return { layer: {
-          softMaterials: particles?.softMaterials,
-          show(active) {
-            if (active) {
-              syncPose()
-              if (activeLegendary !== skin) tankWasVisible = tank.visible
-              tank.visible = false
-              activeLegendary = skin
-            } else restoreTank()
-            layer.show(active)
-          },
-          restart() {
-            begin = undefined
-            particles?.restart()
-            skeleton?.restart()
-          },
-          update(now) {
-            begin ??= now
-            particles?.update(now)
-            skeleton?.update(now)
-            motion?.update(now - begin)
-            const hideAt = skin.userData.wotbAttachmentHideAt
-            if (typeof hideAt === 'number' && Number.isFinite(hideAt) && hideAt >= 0) {
-              skin.visible = now - begin < hideAt
-            }
-          },
-          dispose() {
-            restoreTank()
-            skeleton?.dispose()
-            motion?.dispose()
-            particles?.dispose()
-            layer.dispose()
-          },
-        }, partial: stateEntry?.partial === true || skin.userData.wotbCosmeticsPartial === true }
-      }, selection.paintReplay)])
+        if (!file) return null
+        return { layer: legendaryLayer(tank, await load('camouflage', file)) }
+      }, file ? {
+        scene: stateEntry?.scene ?? 0,
+        replay: selection.paintReplay ?? 0,
+        partial: stateEntry?.partial,
+      } : undefined)])
     } else paint.clear()
     if (attachmentChoice) {
       const placement = attachmentChoice.placements[tankId]

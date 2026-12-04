@@ -120,7 +120,7 @@ Agent 深链不再有 admin route gate：匿名个人回放的 3D / shots 保留
 
 ### 装甲查看器的涂装和挂件
 
-将本地资产服务指向包含 `camouflage/index.json`（`profile="runtime"`）和 `attachments/index.json` 的同版本候选包，然后用 `?view=agent-armor&tank=6145&heatmap=0&assets=<origin>&data=<dataset>` 打开装甲查看器。普通装甲查看页会显示当前车辆可选的涂装和挂件。两项可独立切换，并恢复默认涂装或移除挂件。动态涂装与挂件分别显示各自的状态和重播按钮；重播当前涂装会复位已加载场景的动画。验收可用 J29（7265）的动态涂装，在「战斗待机」与「自身被击毁」间切换，再重播涂装并确认挂件状态未改变。挂件支持旧包按状态选择独立 GLB，以及新包按 `states[state].scene` 或 `variantScenes` 选择共享 GLB 内的场景。装甲查看器默认选择「无车库」。展台从 `/garage/index.json` 读取主车库的光照和 `environment.webp` 作为环境反射。点选车库才请求该车库的 `scene.glb`。旧包缺少主车库环境图时使用中性探针。
+将本地资产服务指向包含 `camouflage/index.json`（`profile="runtime"`）和 `attachments/index.json` 的同版本候选包，然后用 `?view=agent-armor&tank=6145&heatmap=0&assets=<origin>&data=<dataset>` 打开装甲查看器。普通装甲查看页会显示当前车辆可选的涂装和挂件。两项可独立切换，并恢复默认涂装或移除挂件。动态涂装与挂件分别显示各自的状态和重播按钮；切换当前涂装的状态会复用已加载的 GLB，重播会复位当前场景的动画。验收可用 J29（7265）的动态涂装，在「战斗待机」与「自身被击毁」间切换，再重播涂装并确认挂件状态未改变。挂件支持旧包按状态选择独立 GLB，以及新包按 `states[state].scene` 或 `variantScenes` 选择共享 GLB 内的场景。装甲查看器默认选择「无车库」。展台从 `/garage/index.json` 读取主车库的光照和 `environment.webp` 作为环境反射。点选车库才请求该车库的 `scene.glb`。旧包缺少主车库环境图时使用中性探针。
 
 传奇涂装使用静态模型预览，普通涂装保留可解析的静态颜色与遮罩图案，动态特效及未解析的材质变体提示预览受限。厚度、穿深和战场视图使用原有装甲数据及车辆姿态；外观挂件跟随已选车辆的部件节点。旧资产包缺少相应清单时，原有查看器仍可用。
 

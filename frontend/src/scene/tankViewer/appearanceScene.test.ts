@@ -311,10 +311,50 @@ describe('armor appearance scene', () => {
       host.show()
       host.show()
       expect(garage.node.position.x).toBeCloseTo(1)
+      expect(loadModel.mock.calls.filter(([path]) => path === '/camouflage/skins/states.glb')).toHaveLength(1)
     } finally {
       tick.mockRestore()
       host.dispose()
     }
+  })
+
+  it('attaches only the latest camouflage state when selections overlap a shared load', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    const first = new THREE.Group()
+    const latest = new THREE.Group()
+    scene.add(tank)
+    const add = vi.spyOn(scene, 'add')
+    const url = '/camouflage/skins/pending.glb'
+    const asset = { scene: first, scenes: [first, latest] }
+    let finishLoad!: (value: typeof asset) => void
+    models.set(url, new Promise<typeof asset>(resolve => { finishLoad = resolve }))
+    const disposeDetachedModel = vi.fn()
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel,
+    })
+    const selection: AppearanceSelection = {
+      tankId: 5, attachment: null, garage: null,
+      paint: { key: 'pending', names: {}, kind: [], presets: { 5: { preview: {
+        file: 'skins/pending.glb', states: { battle: { scene: 0 }, shoot: { scene: 1 } },
+      } } } },
+    }
+    try {
+      const idle = host.select({ ...selection, paintState: 'battle' })
+      const shooting = host.select({ ...selection, paintState: 'shoot' })
+      finishLoad(asset)
+      await Promise.all([idle, shooting])
+      host.show()
+      expect(add).toHaveBeenCalledExactlyOnceWith(latest)
+      expect(host.getVisualModel()).toBe(latest)
+      expect(loadModel.mock.calls.filter(([path]) => path === url)).toHaveLength(1)
+    } finally {
+      add.mockRestore()
+      host.dispose()
+    }
+    expect(disposeDetachedModel).toHaveBeenCalledWith(first)
+    expect(disposeDetachedModel).toHaveBeenCalledWith(latest)
   })
 
   it('restarts a finished camouflage animation in place and ignores attachment replay', async () => {
