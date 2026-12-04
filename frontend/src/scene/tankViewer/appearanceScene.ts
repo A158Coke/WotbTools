@@ -260,7 +260,10 @@ export function createAppearanceScene(deps: {
       const preset = paintChoice.presets?.[tankId]
       const state = selectAttachmentPreviewState(camouflagePreviewStates(preset), !!garageChoice, selection.attachmentState)
       const stateEntry = state ? preset?.preview.states?.[state] : undefined
-      work.push(['paint', paint.select(JSON.stringify([paintChoice.key, state]), async () => {
+      // The replay counter belongs in the slot key: clicking 重播 must rebuild
+      // the layer even when no attachment is selected, so the legendary skin's
+      // animation clock and hide-at timer restart from zero.
+      work.push(['paint', paint.select(JSON.stringify([paintChoice.key, state, selection.attachmentReplay ?? 0]), async () => {
         if (!preset) {
           const projected = await paintLoader(tank, tankId, paintChoice.key)
           return projected

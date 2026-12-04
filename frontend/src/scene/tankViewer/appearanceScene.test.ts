@@ -313,6 +313,39 @@ describe('armor appearance scene', () => {
     }
   })
 
+  it('replays a stateful legendary preset when the replay counter advances', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const garage = new THREE.Group()
+    garage.userData.wotbAttachmentMotion = {}
+    const destroyed = new THREE.Group()
+    const parser = { getDependency: vi.fn().mockResolvedValue(new THREE.Texture()) }
+    models.set('/camouflage/skins/states.glb', {
+      scene: garage, scenes: [garage, destroyed], animations: [], parser,
+    })
+    const disposeDetachedModel = vi.fn()
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel,
+    })
+    const selection = (replay: number): AppearanceSelection => ({
+      tankId: 5, attachment: null, garage: null, attachmentReplay: replay,
+      paint: { key: 'states', names: {}, kind: [], presets: { '5': { preview: {
+        file: 'skins/states.glb',
+        states: { garage: { scene: 0 }, destroyed: { scene: 1, partial: true } },
+      } } } },
+    })
+    await host.select(selection(0))
+    host.show()
+    const first = host.getVisualModel()
+    expect(disposeDetachedModel).not.toHaveBeenCalled()
+    await host.select(selection(1))
+    expect(disposeDetachedModel).toHaveBeenCalledWith(first)
+    expect(host.getVisualModel()).not.toBe(first)
+    host.dispose()
+  })
+
   it('loads the mesh layer for a no-garage preview and honors an explicit garage state', async () => {
     const scene = new THREE.Scene()
     const tank = new THREE.Group()
