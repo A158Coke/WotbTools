@@ -69,6 +69,33 @@ it('hides only the animated object with a matching destruction id and restores i
   expect(scene.children[0].position.x).toBe(2)
 })
 
+it('reveals the authored wreck at its recorded destruction but samples the scene-start clip phase', () => {
+  const scene = new THREE.Group()
+  const wreck = new THREE.Group()
+  wreck.name = 'boat-wreck'
+  wreck.userData = { mapMotionJoint: true, mapInitiallyHidden: true }
+  scene.add(wreck)
+  const clip = new THREE.AnimationClip(wreck.name, 5, [
+    new THREE.VectorKeyframeTrack(wreck.name + '.position', [0, 5], [0, 0, 0, 5, 0, 0]),
+  ])
+  scene.userData.mapMotions = [{ clip: clip.name, delay: 0, duration: 5, playbackRate: 1, repeats: 0,
+    rewindOnFinish: false, destructibleId: 7058, showAfterDestruction: true }]
+  installMapMotion(scene, { scene, animations: [clip] })
+  mapMotionFor(scene)!(12)
+  expect(wreck.visible).toBe(false)
+  installMapMotion(scene, { scene, animations: [clip] }, new Map([['7058', 12]]))
+  const update = mapMotionFor(scene)!
+  update(11.99)
+  expect(wreck.visible).toBe(false)
+  update(12)
+  expect(wreck.visible).toBe(true)
+  expect(wreck.position.x).toBe(2)
+  update(13)
+  expect(wreck.position.x).toBe(3)
+  update(11)
+  expect(wreck.visible).toBe(false)
+})
+
 it('fails closed if the clip target was pruned from the active map variant', () => {
   const scene = new THREE.Group()
   scene.userData.mapMotions = [{ clip: 'pruned', delay: 0, duration: 1, playbackRate: 1, repeats: 0, rewindOnFinish: true }]

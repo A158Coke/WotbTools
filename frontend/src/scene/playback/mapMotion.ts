@@ -11,6 +11,7 @@ interface MotionSchedule {
   rewindOnFinish: boolean
   startEvent?: 'battleStart'
   destructibleId?: number
+  showAfterDestruction?: true
 }
 
 interface VisibilitySchedule {
@@ -32,6 +33,7 @@ function motionSchedule(raw: unknown): raw is MotionSchedule {
     && finite(row.playbackRate) && row.playbackRate > 0
     && (row.startEvent === undefined || row.startEvent === 'battleStart')
     && (row.destructibleId === undefined || (Number.isSafeInteger(row.destructibleId) && row.destructibleId > 0))
+    && (row.showAfterDestruction === undefined || (row.showAfterDestruction === true && row.destructibleId !== undefined))
     && Number.isSafeInteger(row.repeats) && row.repeats >= 0 && typeof row.rewindOnFinish === 'boolean'
 }
 
@@ -130,7 +132,8 @@ export function installMapMotion(
       }
     }
     for (const { schedule, action, target, destroyedAt } of actions.values()) {
-      if (destroyedAt !== undefined) target.visible = sceneSeconds < destroyedAt
+      if (schedule.showAfterDestruction) target.visible = destroyedAt !== undefined && sceneSeconds >= destroyedAt
+      else if (destroyedAt !== undefined) target.visible = sceneSeconds < destroyedAt
       const seconds = schedule.startEvent === 'battleStart' ? battleSeconds : sceneSeconds
       const elapsed = (seconds - schedule.delay) * schedule.playbackRate
       action.setEffectiveWeight(elapsed < 0 ? 0 : 1)
