@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { expect, it } from 'vitest'
-import { installMapMotion, mapMotionFor } from './mapMotion.js'
+import { bakeMapMotionLightmap, installMapMotion, mapMotionFor } from './mapMotion.js'
 
 function fixture(repeats: number, rewindOnFinish: boolean) {
   const scene = new THREE.Group()
@@ -48,4 +48,40 @@ it('fails closed if the clip target was pruned from the active map variant', () 
   const clip = new THREE.AnimationClip('pruned', 1, [new THREE.VectorKeyframeTrack('pruned.position', [0], [1, 0, 0])])
   installMapMotion(scene, { scene, animations: [clip] })
   expect(mapMotionFor(scene)).toBeUndefined()
+})
+
+it('keeps wrecks hidden without a battle anchor and switches both branches when seeking across completion', () => {
+  const scene = new THREE.Group()
+  const flight = new THREE.Group()
+  flight.name = 'flight'
+  flight.userData.mapVisibilityTarget = true
+  const wreck = new THREE.Group()
+  wreck.name = 'wreck'
+  wreck.userData = { mapVisibilityTarget: true, mapInitiallyHidden: true }
+  scene.add(flight, wreck)
+  scene.userData.mapVisibility = [
+    { node: 'flight', at: 12, before: true, after: false },
+    { node: 'wreck', at: 12, before: false, after: true },
+  ]
+  installMapMotion(scene, { scene })
+  const update = mapMotionFor(scene)!
+  update(30)
+  expect([flight.visible, wreck.visible]).toEqual([true, false])
+  update(50, 12)
+  expect([flight.visible, wreck.visible]).toEqual([false, true])
+  update(40, 2)
+  expect([flight.visible, wreck.visible]).toEqual([true, false])
+})
+
+it('bakes the authored atlas transform without detaching the wreck or altering shared geometry', () => {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('uv1', new THREE.Float32BufferAttribute([0.25, 0.5, 1, 0], 2))
+  const mesh = new THREE.Mesh(geometry)
+  const state = new THREE.Group()
+  state.add(mesh)
+  mesh.userData.lm = [0.5, 0.25, 0.25, 0.5]
+  bakeMapMotionLightmap(mesh)
+  expect(mesh.parent).toBe(state)
+  expect(Array.from(mesh.geometry.getAttribute('uv1').array)).toEqual([0.375, 0.625, 0.75, 0.5])
+  expect(Array.from(geometry.getAttribute('uv1').array)).toEqual([0.25, 0.5, 1, 0])
 })

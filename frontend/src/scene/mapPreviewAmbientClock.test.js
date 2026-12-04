@@ -12,7 +12,7 @@ describe('地图预览环境动画时钟', () => {
   it('回放模式用回放时钟写 uTime', () => {
     expect(src).toMatch(/const mapMode = !!store\.mapReady && !store\.hasData;/)
     expect(src).toMatch(/const replaySeconds = T;/)
-    expect(src).toMatch(/startEvent === 'battleStart'\s*\? battleEffectTime\(replaySeconds, battleStart\)\s*: mapSeconds/)
+    expect(src).toMatch(/startEvent === 'battleStart'\s*\? battleSeconds\s*: mapSeconds/)
     expect(src).not.toMatch(/AMBIENT_T/)
   })
 

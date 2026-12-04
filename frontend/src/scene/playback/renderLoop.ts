@@ -63,11 +63,11 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     }
     const replaySeconds = S.T;
     const mapSeconds = mapMode ? previewClock : replaySeconds;
+    const battleSeconds = mapMode ? previewClock : battleEffectTime(replaySeconds, mapBattleStart(S.DATA?.periods));
     if (animLayerMats.length) {
-      const battleStart = mapBattleStart(S.DATA?.periods);
       for (const material of animLayerMats) {
-        material.uniforms.uTime.value = !mapMode && material.userData.startEvent === 'battleStart'
-          ? battleEffectTime(replaySeconds, battleStart)
+        material.uniforms.uTime.value = material.userData.startEvent === 'battleStart'
+          ? battleSeconds
           : mapSeconds;
       }
       if (S.DEBUG) {
@@ -120,7 +120,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       return;
     }
     if (fpsIdle) { S.frameMeter.reset(); fpsIdle = false; }
-    mapMotion?.(mapSeconds);
+    mapMotion?.(mapSeconds, battleSeconds);
     if (hasDynamicFog) S.mapWorld.updateDynamicFog(S.T, S.DATA?.periods, mapMode ? previewClock : undefined);
     S.mapWorld.tickDynamicLights?.(S.camera.position);
     updateSunShadowFocus(S.sunLight, S.controls.target);

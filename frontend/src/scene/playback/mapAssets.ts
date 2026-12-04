@@ -9,7 +9,7 @@ import { mergeCoincidentWaterMeshes } from './waterMerge.js'
 import { buildAmbientSprites } from './ambientSprites.js'
 import { buildAmbientParticles } from './ambientParticles.js'
 import { canCastScenerySunShadow } from './sunShadow.js'
-import { installMapMotion } from './mapMotion.js'
+import { bakeMapMotionLightmap, installMapMotion } from './mapMotion.js'
 import { makeWaterCoast, buildCorridorRefineMask } from '../groundPass.js'
 import {
   collectInstanceEntries, groupInstanceBatches, buildInstancedMesh, buildStandaloneLightmappedMeshes,
@@ -141,7 +141,10 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
     strictSurfaces,
     masks,
     groundLayers, waterCoast, debug: DEBUG,
-    onMesh: (o, waterMarked) => { if (o.userData.mapMotion !== true) sceneryMeshes.push({ o, water: waterMarked }); },
+    onMesh: (o, waterMarked) => {
+      if (o.userData.mapMotion === true) bakeMapMotionLightmap(o);
+      else sceneryMeshes.push({ o, water: waterMarked });
+    },
     skyFlagsAvailable,
   });
 
