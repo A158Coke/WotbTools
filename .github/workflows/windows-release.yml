@@ -6,10 +6,6 @@ on:
         type: choice
         options: [preview, preview-link, preview-stage, preview-promote, preview-withdraw, sign, stage, promote, withdraw]
         required: true
-      prior_run:
-        description: Successful signing or relinking run ID for subsequent operations
-        required: false
-        type: string
       acceptance:
         description: Promotion only. Public evidence JSON for these exact bytes. Never enter secrets.
         required: false
@@ -43,10 +39,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
-      contents: read
-      actions: read
+      contents: write
+      id-token: write
+      attestations: write
     env:
-      OPERATORS: ${{ vars.WINDOWS_OPERATORS }}
       OPERATION: ${{ inputs.operation }}
       BUILD_COMMIT: ${{ inputs.source }}
       VERSION: ${{ inputs.version }}
@@ -54,7 +50,6 @@ jobs:
       DOWNLOAD_URL: ${{ inputs.download_url || vars.WINDOWS_PREVIEW_SHARE_URL }}
       PREVIEW_PIN: ${{ vars.WINDOWS_PREVIEW_CERT_SHA256 }}
       STABLE_PIN: ${{ vars.WINDOWS_STABLE_CERT_SHA256 }}
-      WINDOWS_RECORD_CERT_SHA256: ${{ vars.WINDOWS_RECORD_CERT_SHA256 }}
       WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -93,48 +88,41 @@ jobs:
         if: steps.plan.outputs.build == 'true'
         shell: pwsh
         run: ./desktop/windows/release/prepare.ps1 -InputsOnly
-      - name: Verify previous run provenance
+      - name: Read the exact draft and verify GitHub provenance
         if: steps.plan.outputs.restore == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          PRIOR_RUN: ${{ inputs.prior_run }}
-        run: ./desktop/windows/release/prior-run.ps1
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        if: steps.plan.outputs.restore == 'true'
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.prior_run }}
-          name: sealed-windows-${{ inputs.source }}
-          path: ${{ runner.temp }}/incoming
-      - name: Build or relink approved bytes
-        if: steps.plan.outputs.seal == 'true'
+          TRACK: ${{ steps.plan.outputs.preview == 'true' && 'preview' || 'stable' }}
+        run: ./desktop/windows/release/transfer.ps1 read
+      - name: Build and sign approved source
+        if: steps.plan.outputs.build == 'true'
         shell: pwsh
         env:
+          RELEASE_PLAN: ${{ toJSON(steps.plan.outputs) }}
           PREVIEW_PFX: ${{ inputs.operation == 'preview' && secrets.WINDOWS_PREVIEW_PFX_BASE64 || '' }}
           PREVIEW_PASSWORD: ${{ inputs.operation == 'preview' && secrets.WINDOWS_PREVIEW_PFX_PASSWORD || '' }}
           STABLE_PFX: ${{ inputs.operation == 'sign' && secrets.WINDOWS_STABLE_PFX_BASE64 || '' }}
           STABLE_PASSWORD: ${{ inputs.operation == 'sign' && secrets.WINDOWS_STABLE_PFX_PASSWORD || '' }}
-          RECORD_PFX: ${{ secrets.WINDOWS_RECORD_PFX_BASE64 }}
-          RECORD_PASSWORD: ${{ secrets.WINDOWS_RECORD_PFX_PASSWORD }}
-          RELEASE_PLAN: ${{ toJSON(steps.plan.outputs) }}
-          ARCHIVE_PASSWORD: ${{ steps.plan.outputs.archive == 'true' && secrets.WINDOWS_ARCHIVE_PASSWORD || '' }}
         run: ./desktop/windows/release/hosted.ps1
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: steps.plan.outputs.seal == 'true'
+      - name: Attest the final Windows installer and release record
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018
         with:
-          name: sealed-windows-${{ inputs.source }}
-          path: ${{ runner.temp }}/release.tar.gpg
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 90
+          subject-path: ${{ runner.temp }}/windows-signed/*
+      - name: Retain verified bytes in an unpublished GitHub draft
+        if: steps.plan.outputs.build == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACK: ${{ steps.plan.outputs.preview == 'true' && 'preview' || 'stable' }}
+        run: ./desktop/windows/release/transfer.ps1 save
       - name: Verify public bytes or change explicitly authorized pointers
-        if: steps.plan.outputs.seal == 'false'
+        if: steps.plan.outputs.build == 'false'
         shell: pwsh
         env:
           ACCEPTANCE: ${{ inputs.acceptance }}
           RELEASE_PLAN: ${{ toJSON(steps.plan.outputs) }}
-          ARCHIVE_PASSWORD: ${{ steps.plan.outputs.archive == 'true' && secrets.WINDOWS_ARCHIVE_PASSWORD || '' }}
           WINDOWS_ORIGIN_HOST: ${{ vars.WINDOWS_ORIGIN_HOST }}
           WINDOWS_ORIGIN_PORT: ${{ vars.WINDOWS_ORIGIN_PORT }}
           WINDOWS_ORIGIN_USER: ${{ vars.WINDOWS_ORIGIN_USER }}

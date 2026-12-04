@@ -1,7 +1,7 @@
 const fs = require('node:fs')
 const { join } = require('node:path')
 const { pipeline } = require('node:stream/promises')
-const { requireValue, checkConfig, verifyRecord, checkUpdate, verifyInstaller } = require('./policy.cjs')
+const { requireValue, checkConfig, checkRecord, checkUpdate, verifyInstaller } = require('./policy.cjs')
 
 async function get(url, signal) {
   const response = await fetch(url, { redirect: 'error', signal, cache: 'no-store' })
@@ -23,7 +23,7 @@ async function metadata(url, signal) {
 // Keep the exact previous signed version outside the installation. Recovery is manual,
 // never an exception to the forward-only network update rule.
 async function saveRecovery(directory, current, trusted, signal, inspect) {
-  const record = verifyRecord(await metadata(trusted.base + current + '/release.json', signal), trusted)
+  const record = checkRecord(await metadata(trusted.base + current + '/release.json', signal), trusted)
   requireValue(record.version === current, 'Wrong recovery version')
   fs.mkdirSync(directory, { recursive: true })
   const path = join(directory, record.file)

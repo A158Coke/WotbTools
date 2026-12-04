@@ -3,7 +3,7 @@ const { join, resolve } = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { build, Platform, Arch } = require('electron-builder')
 const yaml = require('js-yaml')
-const { base, installation, product, compare, previewPublisher, verifyPreview, installerUrl, filename, channel, requireValue, checkConfig, hashes, verifyBinary, verifyInstaller, signedBytes } = require('./policy.cjs')
+const { base, installation, product, compare, previewPublisher, verifyPreview, installerUrl, filename, channel, requireValue, checkConfig, hashes, verifyBinary, verifyInstaller } = require('./policy.cjs')
 
 const host = resolve(__dirname, '..')
 const root = resolve(host, '../..')
@@ -17,11 +17,10 @@ async function main() {
   const stable = mode === 'signed'
   const signed = mode !== 'candidate'
   const pin = process.env.WINDOWS_CERT_SHA256
-  const trusted = stable ? channel(base, pin, process.env.WINDOWS_PUBLISHER, process.env.WINDOWS_RECORD_CERT_SHA256) : null
+  const trusted = stable ? channel(base, pin, process.env.WINDOWS_PUBLISHER) : null
   const track = stable ? 'stable' : mode
   const { appId: id, product: name, name: packageName, data } = installation(track)
   const thumbprint = process.env.WINDOWS_CERT_SHA1
-  if (mode === 'preview') requireValue(/^[a-f0-9]{64}$/.test(process.env.WINDOWS_RECORD_CERT_SHA256), 'Missing announcement pin')
   if (signed) requireValue(/^[a-fA-F0-9]{40}$/.test(thumbprint), 'Configure protected Windows certificate store')
   if (signed) {
     process.env.SIGNTOOL_PATH = join(process.env['ProgramFiles(x86)'], 'Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe')
@@ -52,8 +51,7 @@ async function main() {
   fs.copyFileSync(join(host, 'package-lock.json'), join(projectDir, 'package-lock.json'))
   write(join(projectDir, 'package.json'), {
     ...require('../package.json'), version, name: packageName, main: 'hosted-entry.cjs', author: product, description: 'WoTBTools Windows Desktop',
-    windowsLogin: true, windowsRelease: { appId: id, data, track, trusted, source, arch: 'x64',
-      announcementPin: mode === 'preview' ? process.env.WINDOWS_RECORD_CERT_SHA256 : undefined },
+    windowsLogin: true, windowsRelease: { appId: id, data, track, trusted, source, arch: 'x64' },
   })
   execFileSync('cmd.exe', ['/d', '/c', 'npm ci --omit=dev --ignore-scripts --no-audit'], { cwd: projectDir, stdio: 'inherit' })
   const destination = join(out, 'builder')
@@ -97,10 +95,6 @@ async function main() {
     record.publisher = trusted.publisher
     record.url = installerUrl(version)
     record.pin = trusted.pin
-    const sign = (action, input) => execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File',
-      join(__dirname, 'sign-record.ps1'), action], { input, encoding: 'utf8' }).trim()
-    record.certificate = sign('certificate')
-    record.signature = sign('sign', signedBytes(record).toString('base64'))
     await verifyInstaller(installer, record, trusted)
   } else if (signed) {
     await verifyPreview(join(unpacked, name + '.exe'), version, pin, false)

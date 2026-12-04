@@ -1,10 +1,9 @@
 const fs = require('node:fs')
 const { join } = require('node:path')
-const { execFileSync } = require('node:child_process')
-const { randomUUID, X509Certificate } = require('node:crypto')
+const { randomUUID } = require('node:crypto')
 const { isDeepStrictEqual } = require('node:util')
 const { pipeline } = require('node:stream/promises')
-const { previewBase, requireValue, compare, hashes, verifyPreview, signedBytes } = require('./policy.cjs')
+const { previewBase, requireValue, compare, hashes, verifyPreview } = require('./policy.cjs')
 const { previewTarget, trustUrl } = require('./manual.cjs')
 
 const { send, shareResponse } = require('./origin.cjs')
@@ -39,7 +38,6 @@ async function confirmPointer(expected) {
 async function main() {
   const env = process.env
   const action = env.OPERATION
-  const pin = env.WINDOWS_RECORD_CERT_SHA256
   if (action === 'preview-withdraw') {
     await send('preview', 'withdraw', '0.0.0')
     return confirmPointer({ enabled: false })
@@ -53,24 +51,11 @@ async function main() {
     compare(original.version, '1.0.0') < 0, 'Unexpected preview')
   const file = join(archive, original.file)
   await checkBytes(file, original, true)
-  const pointer = join(archive, 'announcement.json')
-  const expected = link(original, env.DELIVERY, env.DOWNLOAD_URL)
+  const record = previewTarget(link(original, env.DELIVERY, env.DOWNLOAD_URL))
   if (action === 'preview-link') {
-    if (fs.existsSync(pointer)) {
-      const { signature: oldSignature, certificate: oldCert, delivery: oldDelivery, url: oldUrl, ...prior } = previewTarget(read(pointer), pin)
-      requireValue(isDeepStrictEqual(prior, original), 'Previous signed release does not match archive')
-    }
-    const sign = (op, input) => execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File',
-      join(__dirname, 'sign-record.ps1'), op], { input, encoding: 'utf8' }).trim()
-    expected.certificate = sign('certificate')
-    expected.signature = sign('sign', signedBytes(expected).toString('base64'))
-    previewTarget(expected, pin)
-    fs.writeFileSync(pointer, JSON.stringify(expected) + '\n')
+    console.log('Validated proposed public URL for', record.file, record.sha256)
     return
   }
-  const record = previewTarget(read(pointer), pin)
-  const { signature, certificate, ...fields } = record
-  requireValue(isDeepStrictEqual(fields, expected), 'Reauthorize the exact download URL')
   requireValue(['preview-stage', 'preview-promote'].includes(action), 'Unknown preview operation')
   if (record.delivery === 'aliyun') {
     if (action === 'preview-stage') await send('preview', 'installer', record.version, file)
@@ -102,9 +87,8 @@ async function main() {
   const page = await remote('https://wotbtools.com/download/windows')
   requireValue(page.headers.get('content-type')?.includes('text/html') && (await page.text()).includes('id="app"'), 'Website unavailable')
   const trust = await (await remote(trustUrl)).json()
-  const spki = new X509Certificate(Buffer.from(certificate, 'base64')).publicKey.export({ type: 'spki', format: 'der' })
   requireValue(trust.enabled === true && trust.channel === 'preview' && trust.pin === record.pin &&
-    trust.publisher === record.publisher && trust.spki === spki.toString('base64'), 'Website has not authorized previews')
+    trust.publisher === record.publisher, 'Website has not authorized previews')
   const download = { ...record, enabled: true }
   await send('preview', 'download', record.version, download)
   try { await confirmPointer(download) } catch (error) {

@@ -115,7 +115,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
           { label: '在默认浏览器打开官网', click: () => openInBrowser(site + '/') },
           { type: 'separator' },
           ...(release?.track === 'preview'
-            ? [require('./release/manual.cjs').manualMenu(require('electron'), release.announcementPin)]
+            ? [require('./release/manual.cjs').manualMenu(require('electron'))]
             : updates?.items ?? []),
           { role: 'reload' },
           { role: 'quit' },

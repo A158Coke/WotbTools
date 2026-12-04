@@ -4,7 +4,7 @@ const { join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { pipeline } = require('node:stream/promises')
 const { isDeepStrictEqual } = require('node:util')
-const { base, channel, requireValue, verifyRecord, verifyInstaller, feed, compare, filename } = require('./policy.cjs')
+const { base, channel, requireValue, checkRecord, verifyInstaller, feed, compare, filename } = require('./policy.cjs')
 
 const { send } = require('./origin.cjs')
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -52,11 +52,11 @@ async function main() {
     await match(base + 'latest.yml', { withdrawn: true })
     return match(base + 'download.json', { enabled: false })
   }
-  const trusted = channel(base, process.env.WINDOWS_CERT_SHA256, process.env.WINDOWS_PUBLISHER, process.env.WINDOWS_RECORD_CERT_SHA256)
+  const trusted = channel(base, process.env.WINDOWS_CERT_SHA256, process.env.WINDOWS_PUBLISHER)
   const website = 'https://wotbtools.com/download/windows'
   filename(version)
   const source = join(process.env.ARCHIVE_ROOT, process.env.BUILD_COMMIT)
-  const record = verifyRecord(read(join(source, 'release.json')), trusted)
+  const record = checkRecord(read(join(source, 'release.json')), trusted)
   requireValue(record.source === process.env.BUILD_COMMIT && record.version === version, 'Unexpected signed build')
   const file = join(source, record.file)
   await verifyInstaller(file, record, trusted)
@@ -68,10 +68,8 @@ async function main() {
   if (action === 'stage') return
   requireValue(action === 'promote', 'Unknown operation')
   accept(JSON.parse(process.env.ACCEPTANCE), record)
-  const cert = new (require('node:crypto').X509Certificate)(Buffer.from(record.certificate, 'base64'))
-  const spki = cert.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
   const trust = await (await remote('https://wotbtools.com/windows-trust.json')).json()
-  requireValue(trust.enabled === true && trust.channel === 'stable' && trust.pin === trusted.pin && trust.publisher === trusted.publisher && trust.spki === spki, 'Website trust configuration differs')
+  requireValue(trust.enabled === true && trust.channel === 'stable' && trust.pin === trusted.pin && trust.publisher === trusted.publisher, 'Website trust configuration differs')
   const download = { ...record, enabled: true }
   try {
     await send('stable', 'feed', version, feed(record))

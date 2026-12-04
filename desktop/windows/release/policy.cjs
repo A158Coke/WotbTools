@@ -1,4 +1,4 @@
-const { createHash, X509Certificate, verify } = require('node:crypto')
+const { createHash } = require('node:crypto')
 const { createReadStream, statSync } = require('node:fs')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
@@ -33,38 +33,16 @@ function filename(version) {
 }
 const previewPublisher = 'CN=WotBTools, OU=WotBTools, O=WotBTools'
 const previewBase = 'https://assets.wotbtools.com/windows/preview/x64/'
-function channel(origin, pin, publisher, recordPin) {
+function channel(origin, pin, publisher) {
   requireValue(origin === base, 'Unexpected Windows origin')
   requireValue(typeof pin === 'string' && /^[a-f0-9]{64}$/.test(pin), 'Missing independently configured certificate SHA-256')
   requireValue(typeof publisher === 'string' && publisher.trim() === publisher && publisher.length <= 512 &&
     /(^|, )CN=[^,]+/.test(publisher) && !/[\r\n]/.test(publisher), 'Missing approved publisher')
-  requireValue(typeof recordPin === 'string' && /^[a-f0-9]{64}$/.test(recordPin), 'Missing release record key pin')
-  return { base, publisher, pin, recordPin }
+  return { base, publisher, pin }
 }
 
-// All signed fields are scalars. Keep the signature independent of JSON/YAML key order.
-function signedBytes(record) {
-  const fields = Object.keys(record).filter(k => k !== 'signature').sort().map(k => {
-    requireValue(['string', 'number', 'boolean'].includes(typeof record[k]), 'Invalid signed field')
-    return [k, record[k]]
-  })
-  return Buffer.from(JSON.stringify(fields))
-}
-function verifyRecord(record, trusted) {
-  checkRecord(record, trusted)
-  return verifyEnvelope(record, trusted.recordPin)
-}
-function verifyEnvelope(record, recordPin) {
-  requireValue(typeof record.certificate === 'string' && record.certificate.length < 16384 &&
-    typeof record.signature === 'string' && record.signature.length < 2048, 'Missing release signature')
-  const cert = new X509Certificate(Buffer.from(record.certificate, 'base64'))
-  requireValue(createHash('sha256').update(cert.raw).digest('hex') === recordPin &&
-    cert.publicKey.asymmetricKeyType === 'rsa' && cert.publicKey.asymmetricKeyDetails.modulusLength >= 2048 &&
-    verify('sha256', signedBytes(record), cert.publicKey, Buffer.from(record.signature, 'base64')), 'Invalid release signature')
-  return record
-}
 function checkConfig(config, trusted) {
-  channel(trusted.base, trusted.pin, trusted.publisher, trusted.recordPin)
+  channel(trusted.base, trusted.pin, trusted.publisher)
   const names = [].concat(config.publisherName || [])
   requireValue(config.provider === 'generic' && config.url === trusted.base && !config.channel &&
     names.length === 1 && names[0] === trusted.publisher, 'Untrusted packaged update configuration')
@@ -73,7 +51,7 @@ function installerUrl(version) {
   return base + filename(version)
 }
 function checkRecord(record, trusted) {
-  channel(trusted.base, trusted.pin, trusted.publisher, trusted.recordPin)
+  channel(trusted.base, trusted.pin, trusted.publisher)
   requireValue(compare(record.version, '1.0.0') >= 0, 'Stable versions start at 1.0.0')
   const name = filename(record.version)
   requireValue(record.schemaVersion === 1 && record.appId === appId && record.channel === 'stable' &&
@@ -92,7 +70,7 @@ function feed(record) {
   return { version, path, sha512, files: [{ url: path, sha512, size }], releaseDate: record.createdAt, windows: record }
 }
 function checkUpdate(info, current, trusted) {
-  const record = verifyRecord(info.windows, trusted)
+  const record = checkRecord(info.windows, trusted)
   const expected = feed(record)
   const file = info.files?.[0]
   requireValue(compare(record.version, current) > 0 && info.version === record.version &&
@@ -121,7 +99,7 @@ async function inspect(file) {
   return JSON.parse(stdout)
 }
 async function verifyBinary(file, version, trusted, installer, read = inspect) {
-  channel(trusted.base, trusted.pin, trusted.publisher, trusted.recordPin)
+  channel(trusted.base, trusted.pin, trusted.publisher)
   const s = await read(file)
   requireValue(s.valid === true && s.selfIssued === false && s.timestamp === true && s.pin === trusted.pin &&
     s.publisher === trusted.publisher && s.product === product &&
@@ -147,10 +125,10 @@ async function verifyPreview(file, version, pin, installer, read = inspectPrevie
 }
 
 async function verifyInstaller(file, record, trusted, read = inspect) {
-  verifyRecord(record, trusted)
+  checkRecord(record, trusted)
   const actual = await hashes(file)
   requireValue(['size', 'sha256', 'sha512'].every(k => actual[k] === record[k]), 'Damaged installer')
   await verifyBinary(file, record.version, trusted, true, read)
 }
-module.exports = { installation, installerUrl, previewPublisher, previewBase, verifyEnvelope, verifyPreview, base, signedBytes, verifyRecord, appId, product, installerIdentity, requireValue, compare, filename, channel, checkConfig,
+module.exports = { installation, installerUrl, previewPublisher, previewBase, verifyPreview, base, appId, product, installerIdentity, requireValue, compare, filename, channel, checkConfig,
   checkRecord, feed, checkUpdate, hashes, verifyBinary, verifyInstaller }

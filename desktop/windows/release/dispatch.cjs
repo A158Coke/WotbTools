@@ -7,12 +7,10 @@ function plan(operation, delivery) {
   if (!['stage', 'promote', 'withdraw'].includes(action) &&
       !['preview', 'sign', 'preview-link'].includes(operation)) throw new Error('Unknown operation')
   const build = action === 'build'
-  const seal = build || action === 'link'
   return {
-    preview, build, seal,
+    preview, build,
     restore: !build && action !== 'withdraw',
-    archive: action !== 'withdraw',
-    write: !seal && !(preview && action === 'stage' && delivery === 'share'),
+    write: !build && action !== 'link' && !(preview && action === 'stage' && delivery === 'share'),
   }
 }
 if (require.main === module) {

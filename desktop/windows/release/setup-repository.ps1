@@ -11,10 +11,9 @@ $rules = gh api "$api/rules/branches/main" | ConvertFrom-Json
 if (!($rules | Where-Object { $_.type -eq 'pull_request' -and $_.parameters.required_approving_review_count -ge 1 })) {
     throw 'Review main branch protections before configuring signing'
 }
-$required = @('WINDOWS_OPERATORS','WINDOWS_PREVIEW_SHARE_URL','WINDOWS_PREVIEW_CERT_SHA256',
-    'WINDOWS_RECORD_CERT_SHA256','WINDOWS_ORIGIN_HOST','WINDOWS_ORIGIN_PORT','WINDOWS_ORIGIN_USER','WINDOWS_ORIGIN_HOST_KEY')
-$secretNames = @('WINDOWS_PREVIEW_PFX_BASE64','WINDOWS_PREVIEW_PFX_PASSWORD','WINDOWS_RECORD_PFX_BASE64',
-    'WINDOWS_RECORD_PFX_PASSWORD','WINDOWS_ARCHIVE_PASSWORD','WINDOWS_ORIGIN_KEY')
+$required = @('WINDOWS_PREVIEW_SHARE_URL','WINDOWS_PREVIEW_CERT_SHA256',
+    'WINDOWS_ORIGIN_HOST','WINDOWS_ORIGIN_PORT','WINDOWS_ORIGIN_USER','WINDOWS_ORIGIN_HOST_KEY')
+$secretNames = @('WINDOWS_PREVIEW_PFX_BASE64','WINDOWS_PREVIEW_PFX_PASSWORD','WINDOWS_ORIGIN_KEY')
 $existing = @(gh api "$api/actions/variables?per_page=100" --paginate --jq '.variables[].name')
 $secrets = @(gh api "$api/actions/secrets?per_page=100" --paginate --jq '.secrets[].name')
 if ($VariablesFile) {
@@ -25,13 +24,6 @@ if ($VariablesFile) {
         if (!$value -or $value -match '[\r\n]') { throw "Invalid $name" }
         if ($name.EndsWith('_SHA256') -and $value -cnotmatch '^[0-9a-f]{64}$') { throw "Invalid $name" }
         if ($name -eq 'WINDOWS_PREVIEW_SHARE_URL' -and $value -cnotmatch '^https://cloud\.tsinghua\.edu\.cn/d/[a-zA-Z0-9]+/$') { throw 'Expected public share directory' }
-        if ($name -eq 'WINDOWS_OPERATORS') {
-            foreach ($user in ($value -split '[,\s]+')) {
-                if ($user -notmatch '^[a-zA-Z0-9-]{1,39}$') { throw 'Invalid operator' }
-                $permission = gh api "$api/collaborators/$user/permission" --jq .permission
-                if ($permission -notin 'admin','write','maintain') { throw 'Operator lacks repository write access' }
-            }
-        }
         if ($name -in $existing) {
             $actual = gh variable get $name -R $repo
             if ($actual -cne $value) { throw "Existing $name differs. Review any rotation separately." }

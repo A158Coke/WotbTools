@@ -77,7 +77,7 @@ def receive(root, command, stream):
             record = value['windows'] if kind == 'feed' else value
             require(record['appId'] == 'com.wotbtools.desktop' and record['channel'] == track)
             require(record['version'] == version and record['file'] == filename and record['arch'] == 'x64')
-            require(record['signature'] and re.fullmatch('[0-9a-f]{64}', record['sha256']))
+            require(re.fullmatch('[0-9a-f]{64}', record['sha256']))
             if kind == 'download':
                 require(value['enabled'] is True)
             if track == 'stable':

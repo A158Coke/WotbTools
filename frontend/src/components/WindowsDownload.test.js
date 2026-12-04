@@ -1,25 +1,20 @@
 // @vitest-environment happy-dom
-import { generateKeyPairSync, sign, webcrypto } from 'node:crypto'
 import { mount, flushPromises } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import WindowsDownload from './WindowsDownload.vue'
 
-const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
-const trust = { enabled: true, channel: 'preview', publisher: 'CN=Example', pin: 'b'.repeat(64),
-  spki: publicKey.export({ format: 'der', type: 'spki' }).toString('base64') }
+const trust = { enabled: true, channel: 'preview', publisher: 'CN=Example', pin: 'b'.repeat(64) }
 const record = {
   schemaVersion: 1, appId: 'com.wotbtools.desktop', channel: 'preview', os: 'win32', arch: 'x64',
   version: '0.9.0', releaseId: 'preview-x64-0.9.0', file: 'WoTBTools-preview-0.9.0-x64-Setup.exe',
-  delivery: 'share', url: 'https://share.example/public/file', publisher: trust.publisher, pin: trust.pin,
+  delivery: 'share', url: 'https://cloud.tsinghua.edu.cn/d/example/', publisher: trust.publisher, pin: trust.pin,
   minimumOs: 'Windows 10', size: 123, sha256: 'a'.repeat(64),
 }
-const bytes = JSON.stringify(Object.keys(record).sort().map(k => [k, record[k]]))
-const download = { ...record, enabled: true, signature: sign('sha256', Buffer.from(bytes), privateKey).toString('base64') }
+const download = { ...record, enabled: true }
 let wrapper
 afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals() })
 async function render(config = trust, value = download) {
   vi.stubGlobal('location', new URL('https://wotbtools.com/download/windows'))
-  vi.stubGlobal('crypto', webcrypto)
   const fetch = vi.fn(async url => Response.json(url === '/windows-trust.json' ? config : value))
   vi.stubGlobal('fetch', fetch)
   wrapper = mount(WindowsDownload, { global: { mocks: { $t: key => key } } })

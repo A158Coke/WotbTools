@@ -19,7 +19,7 @@ export function windowsDownload(r: unknown) {
   if (share) {
     try {
       const url = new URL(r.url)
-      if (url.protocol !== 'https:' || url.username || url.password || url.href !== r.url || r.url.length > 2048) return null
+      if (url.origin !== 'https://cloud.tsinghua.edu.cn' || !/^\/d\/[a-zA-Z0-9]+\/$/.test(url.pathname) || url.search || url.hash || url.username || url.password || url.href !== r.url || r.url.length > 2048) return null
     } catch { return null }
   } else if ((preview && r.delivery !== 'aliyun') ||
              r.url !== 'https://assets.wotbtools.com/windows/' + r.channel + '/x64/' + file) return null
@@ -28,18 +28,11 @@ export function windowsDownload(r: unknown) {
 
 }
 
-// The website deploys the pin and public key independently of the download origin.
-export async function verifiedWindowsDownload(value: unknown, trust: unknown) {
+// The website independently selects the channel and expected Authenticode identity.
+// Download metadata is advisory. Only the native updater may verify and execute a file.
+export function verifiedWindowsDownload(value: unknown, trust: unknown) {
   const record = windowsDownload(value)
-  if (!record || !object(value) || typeof value.signature !== 'string' ||
-      !object(trust) || typeof trust.spki !== 'string' || trust.enabled !== true || record.pin !== trust.pin ||
-      value.channel !== trust.channel || record.publisher !== trust.publisher) return null
-  try {
-    const decode = (text: string) => Uint8Array.from(atob(text), c => c.charCodeAt(0))
-    const key = await crypto.subtle.importKey('spki', decode(trust.spki),
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify'])
-    const fields = Object.keys(value).filter(k => k !== 'signature' && k !== 'enabled').sort().map(k => [k, value[k]])
-    const bytes = new TextEncoder().encode(JSON.stringify(fields))
-    return await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, decode(value.signature), bytes) ? record : null
-  } catch { return null }
+  if (!record || !object(value) || !object(trust) || trust.enabled !== true ||
+      value.channel !== trust.channel || record.pin !== trust.pin || record.publisher !== trust.publisher) return null
+  return record
 }
