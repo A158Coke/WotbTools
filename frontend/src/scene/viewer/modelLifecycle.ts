@@ -10,6 +10,7 @@ import {
 } from './armorPlateModel.js'
 import { replaceArmorMaterial } from './armorMeshState.js'
 import { disposeHitMarker } from './overlayStroke.js'
+import { applyMaterialTextureAnisotropy } from '../sceneryMaterials.js'
 
 import type { TankArmorConfig } from './armorPlateModel.js'
 import type { TankData } from './viewerContracts.js'
@@ -58,6 +59,8 @@ export interface ModelLifecycleDeps {
     disposePenetrationResources: () => void
     clearHighlight: () => void
     releaseModuleMaterialCaches: () => void
+    onClearVisual?: () => void
+    textureAnisotropy?: () => number
 }
 
 export interface ModelReferences {
@@ -173,6 +176,7 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
 
     function clearModels(): void {
         const scene = getScene(), fxScene = getFxScene();
+        deps.onClearVisual?.();
         if (models.tankModel) { scene.remove(models.tankModel); disposeDetachedModel(models.tankModel); models.tankModel = null; }
         if (models.armorModel) { scene.remove(models.armorModel); disposeDetachedModel(models.armorModel); models.armorModel = null; }
         if (window.__shooterModel) {
@@ -264,6 +268,7 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
             }
             const tankModel = gltf.scene;
             models.tankModel = tankModel;
+            if (deps.textureAnisotropy) applyMaterialTextureAnisotropy(tankModel, deps.textureAnisotropy());
             applyModelTransforms(tankModel);
             tagModuleMeshes(tankModel);
             tankModel.traverse(function(node: THREE.Object3D) {

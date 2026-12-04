@@ -42,6 +42,7 @@ export function syncModelButton(S: Host) {
 
 function setPenetrationMode(S: Host, on: boolean) {
             S.penetrationMode = on;
+            S.appearance.show();
             if (on && S.collisionMode) {
                 S.collisionMode = false;
                 const cb = byId('collision-btn');

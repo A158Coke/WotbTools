@@ -3,6 +3,7 @@ import type { PerspectiveCamera, Raycaster, Scene, WebGLRenderer } from 'three'
 import type { CameraVec3 } from './cameraRig.js'
 import type { loadRecorderCameraFromFile } from '../replaySource.js'
 import type { AgentAuthorShellEvent } from '../../api/agent-replay-facets.js'
+import type { ShellState } from '../reloadBar.js'
 import type { createArmorHighlight, ArmorHighlightPerfStats } from './armorHighlight.js'
 import type { RuntimeVehicle, VehicleRuntimeHandle } from './vehicleRuntime.js'
 import type { AnnotationSceneHandle } from './annotationScene.js'
@@ -47,7 +48,7 @@ export interface CameraRuntimeData {
 
 export interface RecorderReticleLike {
   hide(): void
-  update(aim: CameraVec3 | null, gun: CameraVec3 | null, radiusPx: number): void
+  update(aim: CameraVec3 | null, gun: CameraVec3 | null, radiusPx: number, reload?: readonly ShellState[] | null): void
 }
 
 export interface CameraRuntimeDeps {
@@ -87,6 +88,7 @@ export interface CameraRuntimeDeps {
   perfEnabled(): boolean
   armorHighlightPref(): boolean
   recorderReticle: RecorderReticleLike | null
+  reloadStateAt(eid: number, t: number, size?: number): ShellState[] | null
   clampCameraTarget(): void
   clampOrbitCameraToTerrain(): void
   baseMinDistance(): number

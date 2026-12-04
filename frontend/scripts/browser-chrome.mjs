@@ -92,7 +92,19 @@ export class CdpClient {
   }
 }
 
-export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false, desktopBenchmark = false } = {}) {
+class ChromeDebugPortTimeout extends Error {}
+
+export async function launchChromeForCdp(chrome, { retryStartupTimeout = false, ...options } = {}) {
+  try {
+    return await launchChromeOnce(chrome, options)
+  } catch (error) {
+    if (!retryStartupTimeout || !(error instanceof ChromeDebugPortTimeout)) throw error
+    console.warn('[browser-chrome] Retrying Chrome once after the debug port startup timeout.', error.message)
+    return launchChromeOnce(chrome, options)
+  }
+}
+
+async function launchChromeOnce(chrome, { extraArgs = [], gpu = false, desktopBenchmark = false }) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'wotb-cdp-'))
   let child
   let stderr = ''
@@ -142,7 +154,7 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false, 
       if (child.signalCode || (child.exitCode != null && child.exitCode !== 0)) {
         throw new Error(`Chrome exited before publishing DevToolsActivePort (code=${child.exitCode})`)
       }
-      if (Date.now() > deadline) throw new Error('Chrome did not publish DevToolsActivePort within 30s')
+      if (Date.now() > deadline) throw new ChromeDebugPortTimeout('Chrome did not publish DevToolsActivePort within 30s')
       if (existsSync(portFile)) {
         try {
           portState = 'present-invalid'
@@ -193,6 +205,7 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false, 
       .replace(/((?:token|password|secret|authorization|api[_-]?key)\s*[=:]\s*)[^\s]+/gi, '$1<redacted>')
     const details = `exitCode=${child?.exitCode ?? 'null'} signal=${child?.signalCode ?? 'null'} profile=${existsSync(userDataDir) ? 'present' : 'missing'} portFile=${portState}`
     await cleanup(true)
-    throw new Error(`${error.message}; ${details}; stderr (last ${stderrLimit} chars): ${safeStderr || '<empty>'}`)
+    const ErrorType = error instanceof ChromeDebugPortTimeout ? ChromeDebugPortTimeout : Error
+    throw new ErrorType(`${error.message}; ${details}; stderr (last ${stderrLimit} chars): ${safeStderr || '<empty>'}`)
   }
 }

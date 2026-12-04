@@ -86,6 +86,7 @@ export interface LabelsRuntimeHandle {
   resetSessionState(): void
   resetCursors(): void
   resetRoster(): void
+  reloadStateAt(eid: number, t: number, size?: number): ShellState[] | null
 }
 
 export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandle {
@@ -168,6 +169,8 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
   const LABEL_INTERVAL_RELOAD_MS = 33;
   const LABEL_INTERVAL_IDLE_MS = 100;
   const MARKER_TARGET_CARD_LIFT_PX = 60;
+  // 同一目标上多人同时攻击/撤退：来源卡按 stack 逐张向上错开（pill 约 20px 高）。
+  const MARKER_TARGET_STACK_STEP_PX = 22;
   const labelClip = new THREE.Vector4();
   let lastMarkerSignature = '';
   const labelAnchorScratch: { x: number; y: number; visible: boolean; occluded: boolean | undefined; projected: boolean } = { x: 0, y: 0, visible: false, occluded: false, projected: false };
@@ -294,7 +297,9 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
           && x >= -1 && x <= 1 && y >= -1 && y <= 1;
         markerScratch.x = markerScratch.visible ? (x + 1) * viewW / 2 : 0;
         markerScratch.y = markerScratch.visible
-          ? (1 - y) * viewH / 2 - (src.kind === 'target' ? MARKER_TARGET_CARD_LIFT_PX : 0)
+          ? (1 - y) * viewH / 2 - (src.kind === 'target'
+            ? MARKER_TARGET_CARD_LIFT_PX + (src.stack ?? 0) * MARKER_TARGET_STACK_STEP_PX
+            : 0)
           : 0;
         markerScratch.opacity = src.fade;
         labelOverlay.setMarkerAnchor?.(src.key, markerScratch);
@@ -348,6 +353,7 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
   }
 
   return {
+    reloadStateAt: (eid: number, t: number, size?: number) => reloadStateAt(eid, t, size),
     advanceKills: () => hudFeed.advanceKills(),
     rebuildFeed: () => hudFeed.rebuildFeed(),
     resetScore: () => hudFeed.resetScore(),

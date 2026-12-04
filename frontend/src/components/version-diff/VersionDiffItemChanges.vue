@@ -17,6 +17,8 @@ const vehicleSides = ['added', 'removed'] as const
 function fieldLabel(field: string) {
   if (field === 'filter.include') return t('versionDiff.items.includeVehicles')
   if (field === 'filter.exclude') return t('versionDiff.items.excludeVehicles')
+  const appearance = `versionDiff.items.appearanceFields.${field}`
+  if (['attachments', 'camouflageAppearance', 'garages'].includes(props.kind) && te(appearance)) return t(appearance)
   const key = `versionDiff.fields.${field.split('.').at(-1)}`
   return te(key) ? t(key) : field
 }
@@ -43,7 +45,7 @@ function valueText(value: unknown) {
             </span>
           </template>
         </template>
-        <VersionDiffReading v-else :before="valueText(change.old)" :value="valueText(change.new)" />
+        <VersionDiffReading v-else-if="change.old !== undefined || change.new !== undefined" :before="valueText(change.old)" :value="valueText(change.new)" />
       </div>
     </li>
   </ul>

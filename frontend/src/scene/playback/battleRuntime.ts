@@ -93,6 +93,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     return battleFx;
   }
   let wreckClock = 0;
+  let visibleWreckSmoke = false;
   const trajLines: TrajLine[] = [];
 
   interface TracerRuntime {
@@ -215,6 +216,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
   }
 
   function updateBattleFx() {
+    visibleWreckSmoke = false;
     if (!battleFx) return;
     battleFx.frame(performance.now(), deps.getCamera(), deps.getViewportHeight(), emitReplayFx);
   }
@@ -233,6 +235,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
       const knownAt = life.destroyedKnownAtSec;
       const since = Number.isFinite(knownAt) ? T - knownAt! : Infinity;
       const p = v.group.position;
+      visibleWreckSmoke = true;
       emit.wreck(p.x, p.y, p.z, v.group.rotation.y, since, wreckClock, v.def.eid);
     }
   }
@@ -259,6 +262,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
   });
 
   function clearEffects() {
+    visibleWreckSmoke = false;
     for (const tr of tracers) battleFx!.giveRibbon(tr.mesh);
     tracers.length = 0;
     for (const tl of trajLines) battleFx!.giveRibbon(tl.mesh);
@@ -289,7 +293,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     updateTracers,
     updateBattleFx,
     advanceWreckClock(dt: number) { wreckClock += dt; },
-    isActive() { return tracers.length > 0 || (battleFx && battleFx.active()) || transients.hasActive(); },
+    isActive() { return visibleWreckSmoke || tracers.length > 0 || (battleFx && battleFx.active()) || transients.hasActive(); },
     clearEffects,
     ensureBattleFx,
     transients,

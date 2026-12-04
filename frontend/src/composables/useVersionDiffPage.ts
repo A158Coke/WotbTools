@@ -69,8 +69,21 @@ export interface DiffCatalogItemChange {
   vehicles?: Record<'added' | 'removed', Array<{ id: string; name: string }>>
 }
 
+export interface DiffAppearanceState {
+  from: boolean
+  to: boolean
+}
+
+export interface DiffResourceTable {
+  added: string[]
+  removed: string[]
+  changed: string[]
+}
+
 export interface DiffSummary {
   itemChanges?: Record<string, DiffCatalogItemChange[]>
+  appearanceAvailability?: Record<string, DiffAppearanceState>
+  appearanceResources?: Record<string, Record<string, DiffResourceTable>>
   tanks?: DiffTankRow[]
   maps?: DiffMapRow[]
   mapsAdded?: DiffMapRow[]
@@ -201,6 +214,20 @@ export function useVersionDiffPage() {
   const techTreeChanged = computed(() => Object.values(techTree.value).some(Boolean))
   const itemSchemas = computed(() => itemFiles.value.filter(file => ['added', 'removed']
     .some(side => Object.keys(file.schema?.[side as 'added' | 'removed'] || {}).length)))
+
+  // 外观三类（挂件/涂装/车库）各自独立判定是否两侧都有基线；单侧缺失时不比较，
+  // 页面必须明确显示“未比较”，不能让它看起来像“零变化”。
+  const appearanceAvailability = computed(() => summary.value?.appearanceAvailability || {})
+  const appearanceMissing = computed(() => Object.entries(appearanceAvailability.value)
+    .filter(([, state]) => !state.from || !state.to)
+    .map(([kind, state]) => ({ kind, side: state.from ? 'to' as const : 'from' as const })))
+  const appearanceResourceChanges = computed(() => Object.entries(summary.value?.appearanceResources || {})
+    .map(([kind, tables]) => ({
+      kind,
+      tables: Object.entries(tables).filter(([, delta]) =>
+        delta.added.length || delta.removed.length || delta.changed.length),
+    }))
+    .filter(row => row.tables.length))
   const hasData = computed(() => Boolean(summary.value && (
     otherTanks.value.length || gameplayItems.value.length || techTreeChanged.value
     || summary.value.modelOnly?.length || summary.value.mapsPresentationOnly?.length
@@ -208,6 +235,7 @@ export function useVersionDiffPage() {
     || unresolved.value.length || schemaEntries('added').length || schemaEntries('removed').length
     || itemSchemas.value.length || Object.values(presentation.value).some(Boolean)
     || Object.values(artifacts.value).some(value => Array.isArray(value) ? value.length : value)
+    || appearanceMissing.value.length || appearanceResourceChanges.value.length
   )))
 
   function preserveQuery(): Record<string, string> {
@@ -463,6 +491,7 @@ export function useVersionDiffPage() {
     pair, tankRows, changedTanks, armorTanks, lineup, statTanks, otherTanks, synopsis,
     allMaps, mapRows, itemFiles, techTree, schemaCounts, presentation, artifacts, unresolved,
     gameplayItems, techTreeChanged, itemSchemas, hasData,
+    appearanceAvailability, appearanceMissing, appearanceResourceChanges,
     selectVersion, swapVersions, tankDataset, loadSummary, tankDetail, armorDetailFor, openTank, openArmor, openMap,
     setArmorSelection, armorSelectionKeys, armorSelectionConfigKey, openVersion, openArmorViewer, openMapVersion,
     retryCatalog, schemaEntries,
