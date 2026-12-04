@@ -6,6 +6,23 @@ server {
     client_max_body_size 200m;
     charset utf-8;
 
+    # 文本静态资产与普通 JSON API 启用 gzip，同时压减 TX2→WireGuard→TX1 与 TX1→公网两跳带宽。
+    # text/html 默认包含在 gzip 中不重复列出；text/event-stream 不在此列表中，下方 /api/ai/ 另显式 gzip off。
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types
+        text/plain
+        text/css
+        application/javascript
+        text/javascript
+        application/json
+        application/xml
+        image/svg+xml
+        application/wasm;
+
     # Caddy is the only public ingress. Docker resolves this trusted peer at
     # nginx startup, so the address can be dynamically assigned.
     set_real_ip_from caddy;
@@ -92,6 +109,7 @@ server {
         proxy_set_header Authorization $http_authorization;
         proxy_set_header Connection "";
         proxy_buffering off;
+        gzip off;
         add_header X-Accel-Buffering no always;
         proxy_read_timeout 1120s;
         proxy_send_timeout 1120s;

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { localeBundlesPlugin } from '../locale-bundles-plugin.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const frontendRoot = resolve(here, '..', '..')
@@ -42,7 +43,7 @@ export async function startFixtureServer({ middleware, allowedHosts, plugins = [
     root: frontendRoot,
     cacheDir: resolve(tmpdir(), 'wotb-browser-fixtures', `${process.pid}-${port}`),
     logLevel: 'error',
-    plugins: [...plugins, authBoundaryStubPlugin(), vue(), {
+    plugins: [...plugins, authBoundaryStubPlugin(), localeBundlesPlugin(), vue(), {
       name: 'wotb-browser-fixture-http-boundary',
       configureServer(instance) {
         if (middleware) instance.middlewares.use(middleware)

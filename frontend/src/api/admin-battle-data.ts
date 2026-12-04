@@ -1,5 +1,5 @@
 import type { components } from './generated/http-contract.js'
-import { battleDataAdminSummaryValidator, battleDataAdminPageValidator, battleDataAdminDetailValidator } from './generated/contract-validators.js'
+import { battleDataAdminSummaryValidator, battleDataAdminPageValidator, battleDataAdminDetailValidator } from './generated/validators/admin.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { useAuth } from '../composables/useAuth.js'

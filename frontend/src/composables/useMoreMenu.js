@@ -4,7 +4,8 @@ import { isAndroidApp } from './usePlatformBridge.js'
 import { FEEDBACK_KEY } from '../shared/feedback.js'
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { ANDROID_UPDATE_KEY } from '../shared/androidUpdate.js'
-import { persistLocale } from '../i18n/locale-preference.js'
+import { normalizeLocale, persistLocale } from '../i18n/locale-preference.js'
+import { loadLocaleMessages } from '../locales/loadLocale.js'
 
 export const LANGUAGES = Object.freeze([
   { value: 'zh', label: '中文' },
@@ -18,9 +19,25 @@ export function useMoreMenu() {
   const androidUpdate = inject(ANDROID_UPDATE_KEY, null)
   const instance = getCurrentInstance()
 
+  let localeChangeGen = 0
+
   function setLocale(value) {
-    const locale = persistLocale(value)
-    instance.proxy.$i18n.locale = locale
+    const locale = normalizeLocale(value)
+    const i18n = instance.proxy.$i18n
+    const gen = ++localeChangeGen
+    const canLoad = typeof i18n.setLocaleMessage === 'function' && Array.isArray(i18n.availableLocales)
+    if (!canLoad || i18n.availableLocales.includes(locale)) {
+      persistLocale(locale)
+      i18n.locale = locale
+      return
+    }
+    return loadLocaleMessages(locale).then(bundle => {
+      i18n.setLocaleMessage(locale, bundle)
+      if (gen === localeChangeGen) {
+        persistLocale(locale)
+        i18n.locale = locale
+      }
+    }).catch(() => {})
   }
 
   const aboutLinks = computed(() => [

@@ -3,13 +3,14 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { assetProvider } from '../assetProvider.js'
 import { withAssetProgress } from '../loadProgress.js'
 import { disposeObject3D } from '../materialDispose.js'
+import { anyAbortSignal } from '../../utils/abortSignal.js'
 
 const external = /^(?!blob:|data:).+/i
 
 export async function parsePlaybackGltf(bytes: ArrayBuffer, base: string, owner: AbortSignal, onProgress?: () => void): Promise<GLTF> {
   owner.throwIfAborted()
   const failed = new AbortController()
-  const signal = AbortSignal.any([owner, failed.signal])
+  const signal = anyAbortSignal([owner, failed.signal])
   const manager = new LoadingManager()
   let draining: Promise<void> | undefined
   let endBatch: (() => void) | undefined
