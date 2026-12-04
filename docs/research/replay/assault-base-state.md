@@ -239,7 +239,8 @@ its future objective consumer must use this same dataset, without decoding wrapp
 - Wire authority: `contracts/http/openapi.yaml`, `BaseStateTransition`;
   runtime boundary tests: `frontend/src/api/contract-runtime.test.ts`.
 - 2D rendering and seek: `frontend/src/components/BattlePlayback.vue` and
-  `BattlePlayback.integration.test.js`.
+  the split integration test suite `frontend/src/components/BattlePlayback.integration.*.test.js`
+  (replacing the earlier single `BattlePlayback.integration.test.js`).
 
 Wire protocols stay separate:
 

@@ -2,7 +2,7 @@
 
 > 开发索引。普通任务定位相关章节；全仓接手 / onboarding / architecture-wide 任务全文阅读。维护者与 AI 都适用。
 
-联赛回放统一使用无版本路径；Bilibili UP/视频推荐统一使用 recommendations 接口。旧 APK 内容接口适配及前端回退已移除，现代数据结构以 OpenAPI 为准；历史迁移、归档及图片 URL 保留。旧接口仅供内部测试使用；当前发布版本与最低支持门槛见 [联赛回放](features/league-broadcasts.md#停止旧-apk-支持与部署切换) 与 [推荐目录](features/bilibili-creators.md)。Android 版本与兼容性由 [Android release process](android/release-process.md) 声明。
+联赛回放统一使用无版本路径；Bilibili UP/视频推荐统一使用 recommendations 接口。旧 APK 内容接口适配及前端回退已移除，现代数据结构以 OpenAPI 为准；历史迁移、归档及图片 URL 保留。旧接口仅供内部测试使用；当前发布版本与最低支持门槛见 [联赛回放](features/league-broadcasts.md#部署与兼容性) 与 [推荐目录](features/bilibili-creators.md)。Android 版本与兼容性由 [Android release process](android/release-process.md) 声明。
 
 ---
 
@@ -56,7 +56,7 @@ pnpm run test:jscpd                                # 六语言、排除和失败
 
 全树报告同时包含 production 与 test 文件。按路径把候选分为 production-production、test-test、mixed；测试夹具/setup 的重复单独评估，不让大量测试命中掩盖 production 候选。PR Review 使用 `--baseline-from-ref <fork-point-ref>`，通过 `isNew` 标记相对 PR fork-point 的新增候选并仅审查与 candidate 文件相关的 pair。该模式扫描完整候选树和基线树，不是增量扫描；本机首次基线对比约 8 秒。历史候选不会仅因存在而阻断。
 
-PR 的现有 `CI / Required Gate` 无条件使用已验证的 base/head SHA 执行基线扫描，报告单独上传为 `duplicate-candidates` artifact，不覆盖本地 Review 报告。扫描、基线比较、报告缺失或报告结构无效均使门禁失败；匹配本身不自动失败。Review 必须检查新增候选，对已确认的第二 SSOT 或不合理业务复制提出阻断；合理重复应记录依据。重构清零后才能以清理后的树建立正式基线并评估自动阻断的误报。
+PR 的 `ci-gate.yml` 中 `source_quality` job（由 `CI / Required Gate` 汇总）无条件使用已验证的 base/head SHA 执行基线扫描，报告单独上传为 `duplicate-candidates` artifact，不覆盖本地 Review 报告。扫描、基线比较、报告缺失或报告结构无效均使门禁失败；匹配本身不自动失败。Review 必须检查新增候选，对已确认的第二 SSOT 或不合理业务复制提出阻断；合理重复应记录依据。重构清零后才能以清理后的树建立正式基线并评估自动阻断的误报。
 
 阅读命中时确认双方真实源码、owner、领域语义、第二 SSOT/行为漂移风险与抽取成本。相似结构可能有独立含义，协议和测试也可能需要重复；jscpd 不判 Bug、不触发自动抽象、不设置全仓重复率阈值。报告缺失、CLI 错误或空扫描（`failOnEmpty`）必须作为检测失败报告，不可解释成零重复。
 常用命令：
@@ -124,7 +124,9 @@ Wargaming ASIA/EU/NA 登录使用 Keycloak 的 `WG_APPLICATION_ID`；backend 不
 ├── java/                       # Java Maven 根：wotb-core、wotb-ai、wotb-web
 ├── keycloak-*-provider/        # 自定义 Keycloak IdP / session SPI
 ├── map-semanticizer/           # 地图语义化独立工具
+├── ops/                        # 运维节点接入入口（如 ops/add-node）
 ├── scripts/                    # Agent WASM、CI 与发布辅助脚本
+├── tools/                      # 独立离线维护脚本与测试（如 cleanup-hundred-wargaming-api.py）
 └── .agents/                    # Agent 规则与 skills
 ```
 
@@ -138,7 +140,7 @@ HTTP shape 变更遵循 `OpenAPI → generated FE transport → backend mapper/s
 
 `.github/workflows/ci-gate.yml` 是唯一 PR 入口：校验 PR/base/head SHA 身份，用 `dorny/paths-filter` 将变更映射到 owner，调用相应 reusable CI workflow，最后由稳定的 `CI / Required Gate` 汇总。未受影响的 owner 跳过；五个 OpenTofu root 只在各自 owner 受影响时验证。PR trigger 不设置 paths，确保 required check 始终产生。PR CI 不接触 production credentials、host、state 或 authenticated plan。
 
-仓库 hygiene 是同一 PR gate 的无条件前置检查：`scripts/ci/check-repository-hygiene.sh` 默认拒绝超过 5 MiB 的 tracked file，并拒绝 `Python/`、`.deepseek/`、`common/assets/wasm/`、`frontend/dist/`、`frontend/dist-android/`、`dist/`、`dist-desktop/`、`target/`、`node_modules/` 等生成/运行时路径，同时拒绝 `archive/`、`old/`、`legacy-docs/`、`historical/` 历史堆放目录路径段，并拒绝 PR `base..head` 变更文件把 ephemeral 计划载体当作权威引用（结构性例外见脚本内 `is_current_plan_allowlisted()`，遗留引用在被触及的 PR 中迁移）；确属 source-of-truth 且应继续使用普通 Git 的超限文件，只能把 exact path 加到 `scripts/ci/large-file-allowlist.txt` 并在 PR 解释理由。检查同时覆盖最终 tree 和 PR `base..head` 中每个 commit tree，防止“先提交大 blob 再删除”把对象带入历史；路径遍历使用 NUL-safe Git 输出以支持合法特殊文件名。源码 LOC 检查使用 `python scripts/ci/check-source-lines.py --base <verified-base-sha> --head <verified-head-sha>`，共用 `scripts/ci/source-line-policy.json` 的生产上限 500 行、测试上限 1500 行及分类排除。检查是严格全树执行：gate 先由 base+head 构造 merge tree 并对合并结果完整 tree 判定，同时对候选 HEAD tree 单独扫描；base 自身不洁净不再阻塞，但 base/head 必须无冲突合并。无任何 grandfathering、fork-point 豁免或 allowlist 机制（历史遗留的 `source-line-allowlist.txt` 已删除），遗留超限文件在 head tree 中同样失败。分类是结构化 path 约定：已应用的 Flyway migration（`java/**/src/main/resources/db/migration/**`）按 immutable history 排除在生产预算之外，但形似路径（如 `db/migrations/`）内的维护代码不享受豁免。门禁 fail-closed：策略缺失、JSON 非法、limits 无效或 git 历史缺失都以 exit 2 终止而不是通过。规则测试使用独立 Git fixture：`python scripts/ci/test-source-lines.py`。Bash hygiene 仍负责文件大小、ignore/history 与计划引用等门禁；生产 LOC 默认上限从同一策略文件读取。开发者可运行 `bash scripts/ci/check-repository-hygiene.sh` 和 `python scripts/ci/test-source-lines.py`。main 上另有 push-only `repository-hygiene-main.yml` 对 bypass/direct push 做事后审计。
+仓库 hygiene 是同一 PR gate 的无条件前置检查：`scripts/ci/check-repository-hygiene.sh` 默认拒绝超过 5 MiB 的 tracked file，并拒绝 `Python/`、`.deepseek/`、`common/assets/wasm/`、`frontend/dist/`、`frontend/dist-android/`、`dist/`、`dist-desktop/`、`target/`、`node_modules/` 等生成/运行时路径，同时拒绝 `archive/`、`old/`、`legacy-docs/`、`historical/` 历史堆放目录路径段，并拒绝 PR `base..head` 变更文件把 ephemeral 计划载体当作权威引用（结构性例外见脚本内 `is_current_plan_allowlisted()`，遗留引用在被触及的 PR 中迁移）；确属 source-of-truth 且应继续使用普通 Git 的超限文件，只能把 exact path 加到 `scripts/ci/large-file-allowlist.txt` 并在 PR 解释理由。检查同时覆盖最终 tree 和 PR `base..head` 中每个 commit tree，防止“先提交大 blob 再删除”把对象带入历史；路径遍历使用 NUL-safe Git 输出以支持合法特殊文件名。源码 LOC 检查使用 `python scripts/ci/check-source-lines.py --base <verified-base-sha> --head <verified-head-sha>`，共用 `scripts/ci/source-line-policy.json` 的生产上限 500 行、测试上限 1500 行及分类排除。检查是严格全树执行：gate 先由 base+head 构造 merge tree 并对合并结果完整 tree 判定，同时对候选 HEAD tree 单独扫描；base 自身不洁净不再阻塞，但 base/head 必须无冲突合并。无任何 grandfathering、fork-point 豁免或 allowlist 机制（历史遗留的 `source-line-allowlist.txt` 已删除），遗留超限文件在 head tree 中同样失败。分类是结构化 path 约定：已应用的 Flyway migration（`java/**/src/main/resources/db/migration/**`）按 immutable history 排除在生产预算之外，但形似路径（如 `db/migrations/`）内的维护代码不享受豁免。门禁 fail-closed：策略缺失、JSON 非法、limits 无效或 git 历史缺失都以 exit 2 终止而不是通过。规则测试使用独立 Git fixture：`python scripts/ci/test-source-lines.py`。Bash hygiene 负责文件大小、ignore/history 与计划引用等门禁，并在存在 `BASE_SHA` 时调用 `check-source-lines.py`（从同一 `scripts/ci/source-line-policy.json` 读取上限）；同时 `ci-gate.yml` 的 `zero_debt` job 无条件运行 Zero-Debt Merge Gate（可复用入口 `.github/workflows/zero-debt.yml` / `.github/actions/zero-debt`）。开发者可运行 `bash scripts/ci/check-repository-hygiene.sh` 和 `python scripts/ci/test-source-lines.py`。main 上另有 push-only `repository-hygiene-main.yml` 对 bypass/direct push 做事后审计。
 
 三个数据更新 workflow 在创建/更新 PR 时分别执行来源数据的真实同步与验证，再 dispatch CI 验证精确 open PR head。生产发布继续由 service owner workflow 的原生路径规则独立触发。
 
@@ -157,11 +159,12 @@ HTTP shape 变更遵循 `OpenAPI → generated FE transport → backend mapper/s
 | Caddy / TX Alloy | gateway / TX shipper config | TX Compose | config validation | — | `caddy.yml` / `alloy-tx.yml` |
 | Komodo 控制平面 | Core/Mongo Compose、plan guard | Yecao Core/Mongo runtime、`/opt/komodo` local state、DNSPod | Compose 契约、Tofu validation | `komodo` | `komodo-controller.yml` |
 | 新无状态 app worker | `ops/add-node`、`infra/ansible/` inventory 与 SOPS 节点信封 | Ubuntu 24.04 amd64 的 Docker、管理网、Periphery 和 Alloy | `ci-app-worker.yml` 校验输入和角色，可销毁 VM 独立验收 | [操作手册](operations/app-worker-bootstrap.md) | 运维人员通过 SSH 执行 |
+| Production Worker (TX2) | `deploy/production-worker/**`、每宿主 target profile | TX2 Compose 能力、Docker daemon mirror 与 root registry credential | `ci-production-worker.yml`（脚本语法、合约与安全夹具） | — | `production-worker.yml` |
 | Komodo Periphery (Yecao / TX1 / TX2) | pinned release manifest、每宿主 target profile、共享 config/unit | 各宿主 `/usr/local/bin/periphery`、`/etc/komodo`、systemd unit；Yecao `/opt/periphery`、TX1 `/opt/wotb-tx/periphery`、TX2 `/opt/wotb-tx2/periphery` 暂存 | release/config/unit/target 契约、onboarding 生命周期与 lock fixture | — | `komodo-periphery.yml` |
 | Komodo 声明式资源 | `infra/komodo/resources/**` 的 ResourceSync 与 Server 期望状态 | Komodo 控制面（只由人工在 UI apply，CI 不 apply） | `scripts/ci/test-komodo-resources.py`（tomllib 结构契约） | — | —（仅 deployment PR gate） |
 | Deployment / Python | shared deploy policy / common Python tools、map-semanticizer 与 tools 的 stdlib unittest | shared scripts | contract smokes / unit tests | — | — |
 
-另有 `frontend-replica.yml`、`production-worker.yml`、`asset-origin.yml`、`tx-runtime-check.yml`、`database-backup.yml`、`cleanup-images.yml`、`prod-diagnostics.yml` 与 `android-offload-probe.yml` 等独立发布、运维与诊断入口，职责以其 workflow 定义与 [`ci-owner-paths.yml`](../.github/ci-owner-paths.yml) 为准。
+另有 `frontend-replica.yml`、`zero-debt.yml`（可复用 Zero-Debt workflow，与 `ci-gate.yml` 无条件调用的 `.github/actions/zero-debt` 一致）、`android-repair-replica.yml`、`asset-origin.yml`、`tx-runtime-check.yml`、`database-backup.yml`、`cleanup-images.yml`、`prod-diagnostics.yml` 与 `android-offload-probe.yml` 等独立发布、门禁、运维与诊断入口，职责以其 workflow 定义与 [`ci-owner-paths.yml`](../.github/ci-owner-paths.yml) 为准。
 
 ---
 
@@ -170,7 +173,7 @@ HTTP shape 变更遵循 `OpenAPI → generated FE transport → backend mapper/s
 **服务器没有 parser。** 回放解析与对解析结果的一切计算都在客户端（见下方「客户端 Replay Engine」与 [`architecture/replay-pipeline.md`](architecture/replay-pipeline.md)）；服务端只负责存储、去重键、授权、名人堂记录与 AI 编排。
 
 ```text
- wotb-core     model（Battle / PlayerResult 事实形状）/ ref（Tankopedia）/ util /
+ wotb-core     ai / model（Battle / PlayerResult 事实形状）/ observability / ref（Tankopedia）/ util /
                replay/{event,evidence,facts,feature,map,processing,projection,reconstruction,timeline}（AI 复盘的客户端投影解码与分析）
        ↓
  wotb-ai       独立 ai-service（AI 复盘，消费客户端投影）
@@ -179,7 +182,7 @@ HTTP shape 变更遵循 `OpenAPI → generated FE transport → backend mapper/s
  Vue SPA（frontend/src/replay-local：WASM 解析 + 批次计算 + 导出 + 2D 数据）
 ```
 
-API 错误由 `GlobalExceptionHandler` 与 Security 的 canonical entry point/access-denied handler 汇合到同一 envelope。新后端异常使用 `ApiException(id, ApiErrorCode enum, errorMsg)`；响应携带唯一错误 `id`（写入安全日志，可用 `id=<value>` 检索到同一异常/请求），可选 `errorMsg` 为安全诊断。前端 transport 统一经 `ApiError` parser，`errorCode -> i18n` 本地展示错误并显示 `id` 诊断 ID，Retry 由 `retryable` 决定。新增码必须同步 [`api/error-contract.md`](api/error-contract.md)、后端测试与 zh/en/ru locale。
+API 错误由 `GlobalExceptionHandler` 与 Security 的 canonical entry point/access-denied handler 汇合到同一 envelope。新后端异常使用 `ApiException(ApiErrorCode)` 或 `ApiException(ApiErrorCode, errorMsg, details)`（`id` 由构造器自动生成 UUID）；响应携带唯一错误 `id`（写入安全日志，可用 `id=<value>` 检索到同一异常/请求），可选 `errorMsg` 为安全诊断。前端 transport 统一经 `ApiError` parser，`errorCode -> i18n` 本地展示错误并显示 `id` 诊断 ID，Retry 由 `retryable` 决定。新增码必须同步 [`api/error-contract.md`](api/error-contract.md)、后端测试与 zh/en/ru locale。
 
 主要业务域：
 
@@ -188,8 +191,8 @@ API 错误由 `GlobalExceptionHandler` 与 Security 的 canonical entry point/ac
 - `admin`：用户与名人堂治理（查看/搜索/删除/审计），不是数据编辑器；见下方 Admin 边界与 [`auth/keycloak-admin-user-search.md`](auth/keycloak-admin-user-search.md)。
 - `creator`：bilibili UP/优秀作品共用五表目录，按类型隔离分类和 UID/BV 标识；统一 recommendations API、服务和事务锁；管理使用 `content-admin`。契约见 [`features/bilibili-creators.md`](features/bilibili-creators.md)。
 - `tournament`：按年份/区服/季赛配置积分规则、截图排名的共享草稿、CSV 整表替换、正式榜单、修正与审计；同域 `Broadcast*` 管理五服联赛直播目录。契约见 [`features/tournament-points.md`](features/tournament-points.md) 与 [`features/league-broadcasts.md`](features/league-broadcasts.md)。
-- `replay`：只剩 `/api/health` 与名人堂共用的 `ReplayCapacityLimiter`。
-- 生产健康调查入口位于 `deploy/observability/production-health/`。改动规则或告警标签时同步核对 `health_contract.py` 以及 promtool 和隔离演练。部署身份由各服务的部署脚本写入并通过私有管理面暴露。改动 Yecao 发布流程或 Prometheus 挂载时，运行 `bash deploy/test-ai-deploy-isolation.sh` 验证单独发布 AI 对运行实例的影响。[值班手册](operations/observability-runbook.md#dsh-生产健康调查)
+- `observability`：承载 `/api/health`（`BackendHealthController`，声明 `capabilities` 与车辆数）及有界客户端事件遥测 `/api/observability/events`（`ObservabilityController` / `ObservabilityService`）。
+- `replay`：仅剩名人堂共用的 `ReplayCapacityLimiter` 与 `ReplayBusyException`。
 - `battledata`：匿名接收最小化 Random/Rating 战斗观察，站点管理员可只读审计持久化数据；验证后按 arenaId 首次有效写入，不解析回放、不关联用户。客户端隔离、隐私与数据归属见 [Replay Pipeline](architecture/replay-pipeline.md#匿名-battle-data-collector)，配额与开关见 [运维手册](operations/observability-runbook.md#battle-data-collector)。
 - `sitefeedback`：认证用户从首页页脚和「更多」提交站点反馈（原因标签、说明、当前 view id）；提交时记录作者身份（keycloak user id + 用户名/显示名快照）。作者与站点管理员构成一对一回复线程：作者端点在 `/api/users/site-feedback*`（列表、线程、回复、已读、未读计数，`/api/users/**` 统一要求登录），管理员端点在 `/api/admin/site-feedback*`（详情含 replies、回复、已读、状态 PATCH）。状态为 `PENDING`/`REPLIED`/`FIXED`/`CLOSED`（V51 扩态；V52 为回复增加 `client_key` 幂等键）：管理员回复自动置 `REPLIED`，作者回复自动回 `PENDING`；回复请求必须携带发送方生成的 `clientKey`（按 feedback + role + sender 唯一），同一 key 的重试返回原回复，201 丢失后重试不会重复入库；未读按各侧 last-read 回复 id 计算（`*_last_read_id` 单调推进，只接受对方角色的回复；回复 id 插入顺序即读位置依据，不依赖事务时间戳；发送回复不推进读位置——发送方尚未看到的对方回复必须保持未读，读位置只由显式已读端点按已看到的回复推进），回复事务先 `SELECT … FOR UPDATE` 锁反馈行，串行化同一线程的回复与状态更新；详情（行投影 + 聚合回复列表）由单条 SQL 读取，状态/计数与 replies 来自同一语句快照，并发回复不会产生混合结果。无作者的历史匿名行只读，不可回复。站点管理员在独立的 `admin-site-feedback` 页查询、改状态和硬删除（级联删除回复）。文本规则与 `aireviewfeedback` 共用 `util.text.UserText`；HTTP 字段以 OpenAPI 为准。
 - `aireviewfeedback`：认证用户提交 AI 复盘反馈及复制回复快照，站点管理员可查询、切换 `PENDING`/`FIXED` 状态和硬删除；不保存用户 ID 或回放。详情见 [AI Review](architecture/ai-review.md#用户反馈)。
@@ -201,7 +204,7 @@ API 错误由 `GlobalExceptionHandler` 与 Security 的 canonical entry point/ac
 - **产物锁定（content-addressed）**：`deploy/agent/source.json` 是 Agent identity 的**唯一来源**（`ref` = 上游完整 commit，`artifact.release` = Release tag，`artifact.sha256` = 附件校验）。`scripts/fetch-agent-wasm.sh` 下载 Release 附件、校验 sha256 与产物自带 `fingerprint.json` 后落位到 `common/assets/wasm/<ref>/`；`scripts/build-agent-wasm.sh` 是按源码自建的后备路径，产出同一形状。落位目录名就是 URL identity：运行期加载 `/wasm/<ref>/wotb_replay_wasm.js`（wrapper 从同目录取 `_bg.wasm`），**stable `/wasm/wotb_replay_wasm.js` 必须不存在且由测试/构建/发布三处断言**。`frontend/vite.config.js:agentWasmIdentity()` 在 build 时把 `ref`/`release` 注入 `__AGENT_WASM_COMMIT__` / `__AGENT_WASM_RELEASE__`，装载器据此拼 URL 并先校验 fingerprint，不一致抛 `AgentWasmVersionMismatchError`（fail closed，UI 提示刷新）。缓存失效靠 URL identity，`/wasm/<40 位 commit>/` 因此是长期 `immutable`。CI（`ci-frontend.yml`）与发布（`frontend.yml`）执行同一校验；细节见 [`architecture/replay-pipeline.md`](architecture/replay-pipeline.md)「Agent 产物身份」。
 - **消费契约**：`contracts/agent/replay-facets-v2.md`。四个独立的 WASM 入口：`parseResult`（结算，毫秒级，适合批量与 HoF 投影；可选 `tankNamesJson` 注入车型名）、`parsePlayback`（时序与花名册；可选 `tankNamesJson`）、`parseShotReplays`（射击复现；可选俯仰锚定表与弹种反解表）、`parseAiReview`（AI 事件数据）。前端唯一装载与校验边界是 `frontend/src/api/agent-replay-facets.ts`。
 - **独立炮塔**：可选 `PlaybackData.detached_turrets` 由上游 class-8 实体初始化和 Type10 产出权威 owner、AoI 区间及完整三轴位姿。本仓只校验和呈现：原模型炮塔/炮管以枢轴重心化，独立世界位姿按回放时钟插值；缺字段保持旧行为，不按 HP 推断，也不增加二进制解析器。当前正式 pin 以 `deploy/agent/source.json` 为准，见 [`features/battle-playback.md`](features/battle-playback.md)。
-- **消费方**：回放工作台（数据 / 导出 / 2D 回放 / 3D 回放 / 射击分析 / AI 复盘五能力同一工作台）、装甲查看器、名人堂 / 百场 / 三环提交、个人主页账号验证、Android（APK 自带 GeckoView 运行同一套前端）。五个 Replay capability 对匿名、普通用户与管理员永久可见：数据 / 2D 匿名可用，个人回放的 3D / 射击分析与复现 / AI 登录后使用；已验证的官方示例开放匿名 3D/射击；admin role 不改变工作台能力。装甲查看器匿名可用（Tankopedia 详情入口卡对全员开放），OIDC 返回仍保留完整 scene query。详见 [`frontend/replay-workspace.md`](frontend/replay-workspace.md)。
+- **消费方**：回放工作台（4 个顶层能力标签：赛后数据 / 回放（含 2D、3D、事件流）/ 射击分析 / AI 复盘，对应 6 条深链 `replay` / `battle-playback` / `agent-replay` / `agent-events` / `agent-shots` / `ai-review`）、装甲查看器、名人堂 / 百场 / 三环提交、个人主页账号验证、Android（APK 自带 GeckoView 运行同一套前端）。4 个顶层能力标签对匿名、普通用户与管理员永久可见：赛后数据与 2D 匿名可用，个人回放的 3D / 事件流 / 射击分析与复现 / AI 登录后使用；已验证的官方示例开放匿名 3D / 事件流 / 射击；admin role 不改变工作台能力。装甲查看器匿名可用（Tankopedia 详情入口卡对全员开放），OIDC 返回仍保留完整 scene query。详见 [`frontend/replay-workspace.md`](frontend/replay-workspace.md)。
 - **一致性基线**：`frontend/src/replay-local/__golden__/` 固定客户端全链路的逐字段输出，CI 常驻断言解析/批次计算/导出/2D 投影与 golden 一致（2D 时序按文档化容差）；上游升级后重新导出 `wasm-*` 再跑同一组测试。
 - **缺字段**：一律向上游要（改上游 → 发版 → 升级 `source.json`），不在客户端启发式推导，也不在服务端解析。
 
@@ -228,52 +231,22 @@ API 错误由 `GlobalExceptionHandler` 与 Security 的 canonical entry point/ac
 
 **HoF identity 按业务域分别定义**：单场 HoF 的身份键仅为 `accountId`，跨服相同 ID 视为同一身份，这是已确认的业务决策；百场 / 三环 submission 的身份键各自为 `(server, accountId)`，区服与账号共同标识 owner。百场和三环均不以 Keycloak 用户作为记录 owner。其 `(wotb_server, wotb_account_id)` 快照、partial unique index 与查询索引按 `(wotb_server, wotb_account_id, vehicle_id)` 定义（Flyway `V22__hof_ownership_by_wotb_account.sql`；`wotb_account_id` 在 V22 前名为 `game_account_id_snapshot`，`wotb_server` 是 V22 新增的 `varchar(16) NOT NULL` 快照列，CHECK 取值 `CN|ASIA|EU|NA`），`user_keycloak_id` 已删除。百场 / 三环的归属解析入口是 `UserProfileService.currentWotbIdentity(keycloakUserId)` → `Optional<WotbAccountIdentity(server, accountId)>`；`cancelSubmission` / `userStatus` 同时比较区服与账号（任一不符或未绑定 → 403 `HUNDRED_FORBIDDEN` / `MARK3_FORBIDDEN`；未绑定账号时 status 返回三个空列表）。
 
-**V22 是 fail-fast preflight，不含任何自动消解**：执行顺序为「加 `wotb_server`（先可空）→ 从 `user_profile` 回填（仅当旧 `user_keycloak_id` 对应的 profile 当前仍绑定同一账号时取其所服）→ preflight（区服无法解析 / 新 ownership 键下重复 active 记录均抛错并给出诊断）→ 收紧 NOT NULL 与 CHECK → 重建索引 → 删 `user_keycloak_id`」。迁移**不选 winner、不改任何 `status`、不删任何 replay evidence、不清空任何截图、不为无法解析的历史行猜区服**；Flyway 在 PostgreSQL 上把迁移包在单一事务里，因此 preflight 失败时全部 DDL/DML 回滚，数据库停留在 V21。冲突判定口径两域不同：百场是两个独立 partial index（按 `(区服, 账号, 车辆, 状态)`），三环是单个跨状态组合索引（按 `(区服, 账号, 车辆)` 跨 `PENDING`/`CURRENT`）。冲突只能由管理员**有意**处置后重跑迁移（见下方 runbook 与缺口说明）。
-
-**迁移 runbook（V22 preflight 失败）**：
-
-**前提**：preflight 失败时 V22 已整体回滚，schema 停留在 V21，因此检查命令只能用 V21 列
-（`user_keycloak_id` / `game_account_id_snapshot`）；`wotb_account_id` / `wotb_server` 此刻不存在，
-候选区服通过 `LEFT JOIN user_profile` 反推。
-
-```text
-1) 读 Flyway 报错的 message / detail / hint：detail 直接列出前 20 个样例 id 或全部冲突键
-2) 区服无法解析（百场；三环把表名与列换成 mark3_submission）：
-     select s.id, s.user_keycloak_id, s.game_account_id_snapshot, s.status,
-            p.wotb_server as candidate_server
-       from hundred_battle_submission s
-       left join user_profile p
-         on p.keycloak_user_id = s.user_keycloak_id
-        and p.wotb_account_id = s.game_account_id_snapshot
-      where p.wotb_server is null;
-   → 恢复 / 重绑该行所属 profile（让回填能取到区服），或有意删除这些行
-3) ownership 冲突：按 候选区服 + game_account_id_snapshot + vehicle_id [+ status] 自行分组后
-   人工比对 approved_average_damage / submitted_at 等，由人决定保留哪一条
-4) 有意清理其余记录，然后重跑迁移（Flyway 重新执行 V22）
-```
-
-**失败时刻的处置工具可用性**：新版本起不来，当前 bulk-delete 端点不可用；只有旧版本提供的
-`POST /api/admin/hof/{hundred,mark3}/submissions/{id}/delete` 可用，且只接受 `CURRENT`。非 `CURRENT` 的行
-（如被点名的 `PENDING`）需要运维显式 DB 动作，且 evidence 外键为 `RESTRICT`，删 submission 前先删证据行。
-
-> 已知缺口（待产品决策）：被 preflight 点名的 `PENDING` 行目前没有受支持的 admin 处置路径。
-
-详细契约见 `docs/features/hall-of-fame.md`（含三个域的删除语义对照与 IAM≠HoF 不变量）。
+**V22 是 fail-fast preflight，不含任何自动消解**：执行顺序为「加 `wotb_server`（先可空）→ 从 `user_profile` 回填（仅当旧 `user_keycloak_id` 对应的 profile 当前仍绑定同一账号时取其所服）→ preflight（区服无法解析 / 新 ownership 键下重复 active 记录均抛错并给出诊断）→ 收紧 NOT NULL 与 CHECK → 重建索引 → 删 `user_keycloak_id`」。迁移**不选 winner、不改任何 `status`、不删任何 replay evidence、不清空任何截图、不为无法解析的历史行猜区服**；Flyway 在 PostgreSQL 上把迁移包在单一事务里，因此 preflight 失败时全部 DDL/DML 回滚，数据库停留在 V21。冲突判定口径两域不同：百场是两个独立 partial index（按 `(区服, 账号, 车辆, 状态)`），三环是单个跨状态组合索引（按 `(区服, 账号, 车辆)` 跨 `PENDING`/`CURRENT`）。当前百场已支持状态无关物理删除，三环仍仅限 `CURRENT` 软删除；V22 preflight 契约、冲突处置步骤以及三个域的完整删除语义与 IAM≠HoF 不变量均见 [`features/hall-of-fame.md`](features/hall-of-fame.md)。
 
 ### Admin（Admin Users / Admin HoF 治理）
 
-**删除用户 ≠ 删除 HoF 记录**：HoF 数据属于 WotB 游戏账号（百场/三环为 `(区服, 账号)`，单场为 `account_id`），仓库中没有任何 FK 指向 `user_profile`（`on delete cascade` 只出现在 replay processing 权威状态的域内组合关系上）。因此**删除 Keycloak 用户必须走 WotBTools admin API**（`AdminUserService` 先删本地 profile 再删 Keycloak 用户）；绕过它直连 Keycloak 会留下孤儿 profile 并阻塞后续重绑，需用 Admin Users 的 `segment=local` 清理。
+**删除用户 ≠ 删除 HoF 记录**：HoF 数据属于 WotB 游戏账号（百场/三环为 `(区服, 账号)`，单场为 `account_id`），仓库中没有任何 FK 指向 `user_profile`（`ON DELETE CASCADE` 仅用于域内父子表关系，如 `creator_category_link → creator`、`battle_data_vehicle → battle_data_battle`、`site_feedback_reply → site_feedback`，由 `NoCascadeGuardTest` 守卫）。因此**删除 Keycloak 用户必须走 WotBTools admin API**（`AdminUserService` 先删本地 profile 再删 Keycloak 用户）；绕过它直连 Keycloak 会留下孤儿 profile 并阻塞后续重绑，需用 Admin Users 的 `segment=local` 清理。
 
-业务规则不在这里复制，按域读对应文档：
+**Admin Users 列表（服务端分页 + 合并数据源）**：`GET /api/admin/users?query=&segment=&idpAlias=&page=0&size=25` 返回 `{items, page, size, totalItems, totalPages}`；`size` clamp 到 1..100，`page` 为 0-based。
 
-| 主题 | 权威文档 |
+| 参数 | 语义 |
 |---|---|
 | `segment=keycloak`（默认） | 权威源是 Keycloak realm users（Keycloak Admin API `first/max` 分页 + 权威 count），本地 profile 只按当前页做一次 IN 查询增强。**没有任何本地 profile 的 Keycloak-only 用户也能被找到并删除**（历史第三方 IdP 用户清理的前提）；支持 `idpAlias` 过滤 |
 | `segment=local` | 权威源是本地 `user_profile`（DB 分页 + 权威总数），用于暴露 Keycloak 侧已不存在的**孤儿绑定**（行上 `keycloakUserMissing=true`），删除它可释放 `(wotb_server, wotb_account_id)` 唯一槽位。传 `idpAlias` → 400 `IDP_FILTER_REQUIRES_KEYCLOAK_SEGMENT`；未知 segment → 400 `INVALID_USER_SEGMENT` |
 
-列表行 DTO（`AdminUserListItemDto`，旧的 `AdminUserDto` 已删除）：`keycloakUserId, keycloakUsername, keycloakEmail, keycloakEnabled, profileId, displayName, wotbAccountId, wotbNickname, wotbServer, profileCreatedAt, hasLocalProfile, keycloakUserMissing`。两个 segment 都不做「拉一页再在内存里筛」的伪造分页。`segment=local` 的代价是每页产生 N（≤ size）次 Keycloak Admin 调用——**Keycloak 没有按 ids 批量查询用户的能力**，这是客户端/服务端的能力事实，见 [`docs/auth/keycloak-admin-user-search.md`](auth/keycloak-admin-user-search.md)（该文档同时记录 admin-client 26.0.9 的重载缺口与「IdP 过滤在 CI 端到端验证前不得宣称生产可用」的局限）。
+列表行 DTO（`AdminUserListItemDto`）：`keycloakUserId, keycloakUsername, keycloakEmail, keycloakEnabled, profileId, displayName, wotbAccountId, wotbNickname, wotbServer, profileCreatedAt, hasLocalProfile, keycloakUserMissing`。两个 segment 都不做「拉一页再在内存里筛」的伪造分页。`segment=local` 的代价是每页产生 N（≤ size）次 Keycloak Admin 调用——**Keycloak 没有按 ids 批量查询用户的能力**，这是客户端/服务端的能力事实，见 [`docs/auth/keycloak-admin-user-search.md`](auth/keycloak-admin-user-search.md)（该文档同时记录 admin-client 26.0.9 的重载缺口与 IdP 过滤边界）。前端分页控件在上一页 / 下一页之外提供直接跳页：输入 1-based UI 页码并在提交时转为后端 0-based `page`，非法页码与当前页不发请求，非 online 时控件禁用；Admin Users 不把页码写入 URL（HoF 公开榜会把 `page` 写进 query）。
 
-**Admin DTO 的 WotB 身份字段**：百场/三环的 admin DTO 现在都携带 `wotbServer`，与 `wotbAccountId` 一起表示归属身份，避免管理页只显示账号 ID 时把跨服同号看成同一个账号。
+**Admin DTO 的 WotB 身份字段**：百场/三环的 admin DTO 均携带 `wotbServer`，与 `wotbAccountId` 一起表示归属身份，避免管理页只显示账号 ID 时把跨服同号看成同一个账号。
 
 | DTO | 身份字段 | 前端渲染 |
 |---|---|---|
@@ -283,8 +256,6 @@ API 错误由 `GlobalExceptionHandler` 与 Security 的 canonical entry point/ac
 
 `HoFAdminModeration.vue`（百场 / 三环审核分区共用）在审核详情中以 `wotbServer·wotbAccountId` 展示；`wotbServer` 的取值域是 `CN|ASIA|EU|NA`（DB CHECK 约束）。
 
-League Rating 的适用范围、完整性门槛、公式、批次汇总与导出语义由 [`features/league-rating.md`](features/league-rating.md) 与 [`WotBTools_League_Rating_V6.md`](WotBTools_League_Rating_V6.md) 拥有。实现只在客户端 `frontend/src/replay-local/compute/` 与 `export/`；必须复用这一份，禁止为某个 UI 再造第二套。
-
 | 端点 | 请求体 | 响应 |
 |---|---|---|
 | `DELETE /api/admin/users?confirm=true` | body 为 Keycloak sub 数组（单条 = 长度 1） | `{requested, deleted, failed, results:[{userId, deleted, errorCode}]}` |
@@ -292,15 +263,13 @@ League Rating 的适用范围、完整性门槛、公式、批次汇总与导出
 | `POST /api/admin/hof/hundred/submissions/bulk-delete` | `{ids, reason, reasonText}` | 同上 |
 | `POST /api/admin/hof/mark3/submissions/bulk-delete` | `{ids, reason, reasonText}` | 同上 |
 
-共同语义：每个目标跑在**独立事务**中（`TransactionTemplate`，禁止 `this.method()` 自调用绕过 Spring 代理），因此允许 partial success；单批去重后上限 100 → 400 `BULK_LIMIT_EXCEEDED`。用户批量删除的 `confirm` 缺失/false → 整批 400 `CONFIRMATION_REQUIRED`，且逐用户复用 `deleteOneInternal` 的全部业务保护（self-delete 保护、打手依赖阻断、先删本地 profile 再删 Keycloak、审计日志）。HoF 批量删除**逐条复用权威单条删除语义**：单场仍是 hard delete（audit 快照 + 真删行 + commit 后引用计数清理物理文件），三环仍是 soft delete（仅 CURRENT 可删，`CURRENT` → `DELETED`）；百场自 V50 起改为**状态无关 hard delete**（同事务 `hundred_admin_log` 审计快照（删除前原始状态）+ 删 evidence 行（FK RESTRICT）+ 真删 submission 行 + commit 后引用计数清理物理文件）；三环非 CURRENT 逐条失败于 `MARK3_NOT_CURRENT` 而不阻塞其他记录，百场无状态门、不存在的 id 以 `HUNDRED_SUBMISSION_NOT_FOUND` 逐条失败。百场/三环的 reason 是批次级参数，先整体校验一次（参数错误整批 400，不表现为逐条失败）。
+共同语义：每个目标跑在**独立事务**中（`TransactionTemplate`，禁止 `this.method()` 自调用绕过 Spring 代理），因此允许 partial success；单批去重后上限 100 → 400 `BULK_LIMIT_EXCEEDED`。用户批量删除的 `confirm` 缺失/false → 整批 400 `CONFIRMATION_REQUIRED`，且逐用户复用 `deleteOneInternal` 的全部业务保护（self-delete 保护、本地 profile 删除与外键依赖报错 `USER_HAS_DEPENDENCIES`、再删 Keycloak 用户、审计日志）。HoF 批量删除**逐条复用权威单条删除语义**：单场仍是 hard delete（audit 快照 + 真删行 + commit 后引用计数清理物理文件），三环仍是 soft delete（仅 CURRENT 可删，`CURRENT` → `DELETED`）；百场为**状态无关 hard delete**（同事务 `hundred_admin_log` 审计快照（删除前原始状态）+ 删 evidence 行（FK RESTRICT）+ 真删 submission 行 + commit 后引用计数清理物理文件）；三环非 CURRENT 逐条失败于 `MARK3_NOT_CURRENT` 而不阻塞其他记录，百场无状态门、不存在的 id 以 `HUNDRED_SUBMISSION_NOT_FOUND` 逐条失败。百场/三环的 reason 是批次级参数，先整体校验一次（参数错误整批 400，不表现为逐条失败）。
 
-新增错误码（`util/ErrorCode.java`）：`BULK_LIMIT_EXCEEDED`、`INVALID_USER_SEGMENT`、`IDP_FILTER_REQUIRES_KEYCLOAK_SEGMENT`。
+相关错误码（`util/ErrorCode.java`）：`BULK_LIMIT_EXCEEDED`、`INVALID_USER_SEGMENT`、`IDP_FILTER_REQUIRES_KEYCLOAK_SEGMENT`。
 
-**契约覆盖范围**：`contracts/http/openapi.yaml` 包含 `GET /api/admin/users`（服务端分页）、`DELETE /api/admin/users`（body 为 Keycloak sub 数组，单条即长度 1）、`POST /api/admin/hof/records/bulk-delete`（单场，无 reason）、`POST /api/admin/hof/mark3/submissions/bulk-delete`，以及 6 个 schema（`AdminUserListItem`、`AdminUserPage`、`DeleteUserResult`、`DeleteUsersResponse`、`BulkDeleteModerationRequest`、`BulkDeleteRecordsRequest`）；百场 admin 的 `gameAccountIdSnapshot` 已改名为 `wotbAccountId` 并新增 `wotbServer`，`HundredAdminListItem` / `HundredAdminDetail` 两个 schema 覆盖该字段。
+**契约覆盖范围**：`contracts/http/openapi.yaml` 覆盖 `GET/DELETE /api/admin/users`、单场/百场/三环的管理列表/详情/操作与 bulk-delete，以及对应 schema（`AdminUserListItem`、`AdminUserPage`、`DeleteUserResult`、`DeleteUsersResponse`、`BulkDeleteModerationRequest`、`BulkDeleteRecordsRequest`、`HundredAdminListItem`、`HundredAdminDetail` 等，`HundredAdminListItem` / `HundredAdminDetail` 均使用 `wotbAccountId` 与 `wotbServer`）。生成产物 `frontend/src/api/generated/*` 由 `pnpm run api:generate` 重建，禁止手改。
 
-**管理端 HTTP 契约**：`contracts/http/openapi.yaml` 包含 Mark3 admin 列表/详情和单场 HoF admin 列表/详情，以及用户管理和各 HoF 域的 bulk-delete 请求/响应。生成产物 `frontend/src/api/generated/*` 由 `pnpm run api:generate` 重建，禁止手改。
-
-**Admin HoF 治理边界**：admin 是 governance，不是数据编辑器——`/api/admin/hof/**` 只做查看 / 搜索 / 筛选 / 下载 / 删除 / 审计，禁止人工修改 replay-derived authoritative facts。
+**Admin HoF 治理边界**：admin 是 governance，不是数据编辑器——`/api/admin/hof/**` 只做查看 / 搜索 / 筛选 / 下载 / 删除 / 审计，禁止人工修改 replay-derived authoritative facts。删除语义与 IAM≠HoF 不变量见 [`features/hall-of-fame.md`](features/hall-of-fame.md)。
 
 ---
 
@@ -363,8 +332,9 @@ Replay/管理宽表必须保持高 information density；允许横向滚动，�
 
 `frontend/src/app/navigation.js` 是 view allowlist/query 契约，`viewRegistry.js` 是 view → 组件与 Replay 能力映射的唯一入口。主要入口：
 
-- 回放工作台：`replay`、`battle-playback`、`ai-review`、`agent-replay`、`agent-shots` 共用 `ReplayWorkspace`，仅初始能力不同；坦克百科/装甲查看器为 `agent-tankopedia` / `agent-armor`。
-- 业务页：`home`、`hof`、`tournament-points`（含 `tournament-points-config` / `tournament-points-admin`）、`league-broadcasts`、`recommendations` / `creators`（含 `recommended-videos` / `creators-config`）、`profile`、`admin-users`、`hof-admin`。
+- 回放工作台：6 条深链 `replay`、`battle-playback`、`agent-replay`、`agent-events`、`agent-shots`、`ai-review` 共用 `ReplayWorkspace`，统一收敛为 4 个顶层能力标签（赛后数据 / 回放（含 2D、3D、事件流）/ 射击分析 / AI 复盘），仅初始能力不同。
+- 参考与工具页：`agent-tankopedia`（坦克百科）、`agent-mobility`（机动对比）、`agent-armor`（装甲查看器）、`agent-techtree`（科技树）、`agent-version-diff`（版本变动）、`map-preview`（地图预览）。
+- 业务与管理页：`home`、`hof`、`tournament-points`（含 `tournament-points-config` / `tournament-points-admin`）、`league-broadcasts`、`recommendations` / `creators`（含 `recommended-videos` / `creators-config`）、`profile`、`admin-users`、`admin-battle-data`、`admin-ai-review-feedback`、`admin-site-feedback`、`hof-admin`。
 - 信息页：`history` 渲染仓库根 `HISTORY.md`；`technical-evolution` 渲染技术演进；`rating-docs` 构建期以 `?raw` 读取 [`WotBTools_League_Rating_V6.md`](WotBTools_League_Rating_V6.md)（canonical 单一事实源，与 `history` / `technical-evolution` 同用 `MarkdownDocPage` 文档模板，ReplayPage League 模式「算法说明」跳转进入，返回时经 KeepAlive 保留解析状态）；`contact`、`android`、`sponsor`、`more`。
 
 旧 view alias：`leaderboard → hof`、`extended → replay`、`reconstruction → battle-playback`；未知 view 回落到默认视图。
@@ -373,7 +343,7 @@ Web 登录回程先由 `useAuth` / keycloak-js 处理，再动态加载 Router�
 
 ### AI Review / Battle Playback
 
-`ReplayWorkspace` 是回放**四个能力标签**（赛后数据 / 回放（统一面板内 2D/3D 切换 + 默认隐藏、可开关的事件流）/ 射击分析 / AI 复盘）的唯一统一载体：这些能力不是各自独立页面，深链只是能力入口（`app/viewRegistry.js` 的 `replayInitialCapability` 解析深链初始能力，`ReplayWorkspace.vue` 的 `viewFor` 为能力切换选择路由）。它通过唯一 `useReplay` 组合并消费 `useReplaySession` 持有的 selection / 分析状态 / 结果，分析生命周期由 `useLocalReplayAnalysis` 持有（Worker 解析 → 批次计算 → 提交结果；选择变化/取消即作废在途分析）。能力切换不重新选文件、不重建 session；能力面板首次激活才挂载（`useMountedWhenActive`）并按需异步加载，切走只隐藏（3D 停帧不销毁）。Workspace 的标题、能力切换、上传面、回放集合与当前场次 selector 分别由 `ShowcaseHero`（compact，section=replay）、`ReplayCapabilityTabs`、`FileDrop`、`ReplayCollectionManager`、`BattlePicker` 展示；这些子组件只接收派生状态并发出命令，session 仍是唯一 selection owner。`ReplayPage` 只作为 data 结果 tab 嵌入，渲染结果/列系统/Export/Drawer。
+`ReplayWorkspace` 是回放 **4 个顶层能力标签**（赛后数据 / 回放（统一面板内 2D/3D 切换 + 默认隐藏、可开关的事件流）/ 射击分析 / AI 复盘）的唯一统一载体，对应 **6 条深链**（`replay` / `battle-playback` / `agent-replay` / `agent-events` / `agent-shots` / `ai-review`）：这些能力不是各自独立页面，深链只是能力入口（`app/viewRegistry.js` 的 `replayInitialCapability` 解析深链初始能力，`useReplayOrchestration.ts` / `replayWorkspaceMeta.ts` 的 `viewFor` 为能力切换选择路由）。它通过唯一 `useReplay` 组合并消费 `useReplaySession` 持有的 selection / 分析状态 / 结果，分析生命周期由 `useLocalReplayAnalysis` 持有（Worker 解析 → 批次计算 → 提交结果；选择变化/取消即作废在途分析）。能力切换不重新选文件、不重建 session；能力面板首次激活才挂载（`useMountedWhenActive`）并按需异步加载，切走只隐藏（3D 停帧不销毁）。Workspace 的标题、能力切换、上传面、回放集合与当前场次 selector 分别由 `ShowcaseHero`（compact，section=replay）、`ReplayCapabilityTabs`、`FileDrop`、`ReplayCollectionManager`、`BattlePicker` 展示；这些子组件只接收派生状态并发出命令，session 仍是唯一 selection owner。`ReplayPage` 只作为 data 结果 tab 嵌入，渲染结果/列系统/Export/Drawer。
 
 **匿名可用**：服务器没有 parser，分析全部在本机，数据分析与 2D 挂载即可用，不等 Keycloak init。个人回放的 3D、射击与 AI 有登录门禁；可信官方示例可匿名使用 3D/射击，AI 仍需登录。3D 与 AI 还须满足对应的联网可用性门禁；名人堂等写操作另行鉴权。
 **能力解耦**：AI 与 Playback 不做跨 capability 状态 handoff；tab 切换经 Vue Router navigation 形成可 Back/Forward 的 history，返回时 selection/分析结果不丢，只恢复 activeCapability。
@@ -437,26 +407,7 @@ Keycloak 认证成功
 - **`PUT /api/users/profile` 是 ensure 而非 create**：已存在时不改写 `wotb_server` / `wotb_account_id` / `wotb_nickname` / `wotb_account_source` / `wotb_account_verified_at`。并发 ensure 靠唯一约束**按约束名**区分：`keycloak_user_id` 冲突（同一 sub 的并发创建）重读胜者并幂等成功；`(wotb_server, wotb_account_id)` 冲突是真实账号占用，仍返回 409 `WOTB_ACCOUNT_ALREADY_USED`，绝不吞掉。
 - **Admin Users 仍以 KC 为权威**（`segment=keycloak` 默认）并显式暴露 `hasLocalProfile=false`，作为 IAM 清点与 legacy/不完整状态的观测能力；self-heal 不改变这一点。
 
-**删除用户 ≠ 删除 HoF 记录**：HoF 数据属于 WotB 游戏账号（百场/三环为 `(区服, 账号)`，单场为 `account_id`），仓库中没有任何 FK 指向 `user_profile`（`on delete cascade` 只出现在 replay processing 权威状态的域内组合关系上）。因此**删除 Keycloak 用户必须走 WotBTools admin API**（`AdminUserService` 先删本地 profile 再删 Keycloak 用户）；绕过它直连 Keycloak 会留下孤儿 profile 并阻塞后续重绑，需用 Admin Users 的 `segment=local` 清理。
-
-**Admin Users 列表（服务端分页 + 合并数据源）**：`GET /api/admin/users?query=&segment=&idpAlias=&page=0&size=25` 返回 `{items, page, size, totalItems, totalPages}`；`size` clamp 到 1..100，`page` 为 0-based。
-
-| 参数 | 语义 |
-|---|---|
-| `segment=keycloak`（默认） | 权威源是 Keycloak realm users（Keycloak Admin API `first/max` 分页 + 权威 count），本地 profile 只按当前页做一次 IN 查询增强。没有任何本地 profile 的 Keycloak-only 用户也能被找到并删除；支持 `idpAlias` 过滤 |
-| `segment=local` | 权威源是本地 `user_profile`（DB 分页 + 权威总数），用于暴露 Keycloak 侧已不存在的孤儿绑定（行上 `keycloakUserMissing=true`），删除它可释放 `(wotb_server, wotb_account_id)` 唯一槽位。传 `idpAlias` → 400 `IDP_FILTER_REQUIRES_KEYCLOAK_SEGMENT`；未知 segment → 400 `INVALID_USER_SEGMENT` |
-
-两个 segment 都不做「拉一页再在内存里筛」的伪造分页。`segment=local` 的代价是每页产生 N（≤ size）次 Keycloak Admin 调用——Keycloak 没有按 ids 批量查询用户的能力；这是能力事实，见 [`auth/keycloak-admin-user-search.md`](auth/keycloak-admin-user-search.md)。
-
-前端分页控件在上一页 / 下一页之外提供直接跳页：输入的是 UI 页码（1-based），提交时转换成后端 0-based `page`；非法页码与当前页不发请求，非 online 时控件禁用。Admin Users 不把页码写入 URL（HoF 公开榜会把 `page` 写进 query）。
-
-Admin DTO 在百场/三环的列表与详情携带 `wotbServer` + `wotbAccountId` 表示归属身份，避免把跨服同号看成同一个账号。`wotbServer` 的取值域是 `CN|ASIA|EU|NA`（DB CHECK 约束）。
-
-**批量删除契约（三个域共用形状，partial success）**：每个目标跑在**独立事务**中（`TransactionTemplate`，禁止 `this.method()` 自调用绕过 Spring 代理），允许 partial success；单批去重后上限 100 → 400 `BULK_LIMIT_EXCEEDED`。用户批量删除的 `confirm` 缺失/false → 整批 400 `CONFIRMATION_REQUIRED`，且逐用户复用 `deleteOneInternal` 的全部业务保护（self-delete 保护、打手依赖阻断、先删本地 profile 再删 Keycloak、审计日志）。HoF 批量删除**逐条复用权威单条删除语义**：单场仍 hard delete（audit 快照 + 真删行 + commit 后引用计数清理物理文件），三环仍 soft delete（仅 CURRENT 可删，`CURRENT` → `DELETED`）；百场自 V50 起改为**状态无关 hard delete**（同事务 `hundred_admin_log` 审计快照（删除前原始状态）+ 删 evidence 行（FK RESTRICT）+ 真删 submission 行 + commit 后引用计数清理物理文件）；三环非 CURRENT 逐条失败于 `MARK3_NOT_CURRENT` 而不阻塞其他记录，百场无状态门、不存在的 id 以 `HUNDRED_SUBMISSION_NOT_FOUND` 逐条失败。百场/三环的 reason 是批次级参数，先整体校验一次（参数错误整批 400，不表现为逐条失败）。
-
-当前 OpenAPI 覆盖 `GET/DELETE /api/admin/users`、单场/百场/三环的管理列表、详情、操作与 bulk-delete，以及对应 JSON schema。生成产物 `frontend/src/api/generated/*` 由 `pnpm run api:generate` 重建，禁止手改。
-
-**Admin HoF 治理边界**：admin 是 governance，不是数据编辑器——`/api/admin/hof/**` 只做查看/搜索/筛选/下载/删除/审计，禁止人工修改 replay-derived authoritative facts。删除语义与 IAM≠HoF 不变量见 [`features/hall-of-fame.md`](features/hall-of-fame.md)。
+Admin Users 分页查询、用户批量删除、Admin DTO 身份字段与 Admin HoF 治理边界（含「删除用户 ≠ 删除 HoF 记录」不变量及 OpenAPI 契约覆盖）见上文「后端架构速览 → Admin（Admin Users / Admin HoF 治理）」小节与 [`features/hall-of-fame.md`](features/hall-of-fame.md)。
 
 Keycloak 登录页为 V8 Unified Theme（深色=Battlefield/浅色=Minimal、深色登录卡局部毛玻璃 dark-only、浅色无 blur、IdP 动态渲染、`registrationAllowed:false`）；主题文件在 `docker/keycloak/themes/wotbtools/login/`，覆盖 `login.ftl`、`template.ftl`、`background-rotation.ftl` 与 `messages/`、`resources/`（其余认证页经 `registrationLayout` 共享），生产 realm 需手动设 `loginTheme=wotbtools` 并关闭 Registration（见 [`auth/keycloak-login-theme.md`](auth/keycloak-login-theme.md)）。
 
@@ -501,114 +452,39 @@ Prometheus/Loki datasource 仍由 file provisioning 管理。删除或替换必�
 
 ### TX application runtime boundary
 
-Phase 1 将 `wotb-frontend`、`keycloak` 与其专用 `keycloak-postgres` 路由到
-TX；Yecao 宿主在 cutover 后只承载 AI service 与观测服务，不再运行任何业务应用（服务器没有 parser：解析执行面、MinIO、RabbitMQ 已于 2026-10-02 删除）。
-TX 的业务运行时是
-Compose 服务 `business-api`（Tencent TCR `<TCR_REGISTRY>/<TCR_NAMESPACE>/wotbtools-business-api` 的 digest-pinned 镜像；TX release 只发布 TCR，不声明 GHCR 恢复副本）：
-单个 Spring Boot 进程承载全部 public business endpoint（不再有任何回放解析 / 计算端点），
-app :8087 与 management :8088 分别发布在 TX1 WireGuard `10.20.0.1` 上；现有生产访问仍来自
-TX-internal frontend nginx、Caddy readiness surface 与 deployment-owned `health-probe`（app `/api/health` + management
-`/actuator/health`，管理端口 8088）。由 `business-api.yml` 独立 owner 部署
-`business-api`（target `tx`）；Yecao 侧的 `wotb-backend`/`wotb-frontend`/`keycloak`/`postgres`
-已随退役 PR 从 Compose 与 deploy 白名单中删除，不再是可选项。
-公开 API 路由由 TX service plane 终结：`wotb-frontend` 的 nginx upstream 通过
-`TX_BACKEND_UPSTREAM` 表达 logical endpoint，允许 Docker-local `http://business-api:8087`
-或 reviewed TX1/TX2 WireGuard `:8087`；公网 host、错误端口与已退役 Yecao
-`10.20.0.2:8087` 一律 fail-closed。K6B-2A–2F 已把六个 TX consumer 依次切到 TX1 WireGuard：
-Frontend → Business API `http://10.20.0.1:8087`、Business API → Business PostgreSQL
-`10.20.0.1:25432`、Business API → Keycloak Admin `http://10.20.0.1:8080`、Keycloak → Keycloak
-PostgreSQL `10.20.0.1:15432`、Caddy → Frontend `10.20.0.1:8081`、Caddy → Keycloak
-`10.20.0.1:8080`（同一套 canonical validator 的已评审值）。**K6B-2 与 K6B 均已 COMPLETE**：
-六个 TX placement 都是 reviewed WireGuard 值，Docker-local 值只剩生产事故 rollback 用途，
-TX2 等价地址仍是 canonical allowlist 里的未来 placement——三者语义见
-`docs/operations/tx-service-plane.md` 的「三类合法值」；`K6B_FINAL_PLACEMENT_MATRIX` 是冻结的
-K7 baseline，请勿弱化或改成 repository variable。Caddy 的 upstream 由容器 env 经只读
-bind-mounted Caddyfile 的 `{$VAR}` 替换决定，
-没有渲染中间层，所以 runtime gate 读运行容器 env 即实际生效的 upstream；Caddyfile 的 route、
-`header_up Host`、TLS 与公开 hostname 都不随 placement 改变，2F 只改 Caddy 的私有 upstream，
-Keycloak 的 `--hostname`、公开 issuer 与 OIDC redirect 语义不变。
-service-plane 端口不可互换：8081 Frontend、8080 Keycloak、8087 Business API、
-25432 Business PostgreSQL、15432 Keycloak PostgreSQL。`KEYCLOAK_ISSUER_URI` 仍是公开 realm URL：issuer 不是 placement endpoint，
-`dependency-readiness.py` 还会对已校验的 admin endpoint 断言 discovery 报告的 issuer 等于它。
-2C 的凭据顺序是 resolve → validate → 才发 `KEYCLOAK_ADMIN_CLIENT_SECRET`，探针只打印
-`label: PASS` 或异常类型名，secret/access token 不进日志。全部 logical endpoint 由同一组 canonical validator
-（`deploy/tx/deploy.sh`）守护：staged deploy、只读 `dependency-readiness.sh`（在任何
-secret-bearing 连接之前）与 runtime gate 共用，仓库不存在第二份 allowlist。TX deploy staging
-与只读 `TX_RUNTIME_READY` 分别用 `assert_routing_boundary`、`tx-logical-endpoints-declared`、
-`tx-logical-endpoints-active`、`retired-replay-switches` 守护 routing/placement 不变量
-（declared = render 出的 Compose，active = `docker inspect` 读到的运行容器真实 env，两者都必须
-等于 deploy helper 当前会选择的 placement）；K6A published bindings 仍由
-`wireguard-service-plane` 守护。frontend owner deploy 另外用 `frontend-api` 探针**穿过
-frontend**（nginx → `BACKEND_UPSTREAM`）请求 `/api/health`，因此切到不可达端点会立刻让该次
-frontend 部署失败，而不必等手工 runtime gate。端点、验收与回滚见
-`docs/operations/tx-service-plane.md`。
+生产业务平面分布在 TX1（`10.20.0.1`）与 TX2（`10.20.0.3`），Yecao（`10.20.0.2`）仅承载独立 `ai-service`（`:8089`）、观测服务（Grafana / Loki / Prometheus）与 Komodo 控制平面，不运行任何业务应用（服务器没有 parser：客户端 WASM 承担全部回放解析与导出）。
 
-**全业务运行时 E2E 检查**：`deploy/tx/runtime-check.sh` 加载独立只读校验库
-`deploy/tx/runtime-check-lib.sh`；除基础设施与路由 token 外，还用
-Keycloak 的 `wotbtools-e2e` 机器身份（client_credentials，唯一 realm role `wotbtools-user`，secret 由
-`KEYCLOAK_E2E_CLIENT_SECRET` 注入）驱动真实业务链并逐项给出 PASS/FAIL：`hof-replay-storage`、`admin-authz`、匿名访问拒绝等
-（回放解析相关检查随服务端解析一起删除），以及公网
-边缘断言（`public-tls-web` / `public-tls-auth`，要求 host 解析到 TX 地址 + 受信任证书 + 2xx）。
-`business-data-integrity` 已随 cutover machinery 退役（其 Yecao 冻结行数快照输入不可再生），
-不保留替代检查。检查全程不关闭 TLS 校验、不使用 `-k`；对基础设施与用户数据只读。
-任一 token 失败即 `TX_RUNTIME_NOT_READY`。
-Caddy 已是生产公网入口（默认 `0.0.0.0:80` / `0.0.0.0:443`
-tcp + udp），但没有固定容器地址：readiness surface 通过 Docker service DNS
-（`http://caddy/_wotb/...`）访问，frontend 的 `set_real_ip_from` 信任 `wotb_tx_internal`
-子网；DNS 切换仍是 operator 的受控外部操作，仓库不写任何 DNS 变更。
-`KEYCLOAK_ISSUER_URI` 保持 public URL（Keycloak 的 `iss` 由 hostname 决定）。
-`TX_KEYCLOAK_ADMIN_SERVER_URL` 默认 `http://keycloak:8080`，仅允许 reviewed TX1/TX2
-WireGuard Keycloak endpoint，永不允许用公网 hostname 代替 Admin path；K6B-2C 后 active value 为
-`http://10.20.0.1:8080`（TX1 WireGuard），公开 issuer 与 hostname 不变。
-Business/Keycloak
-PostgreSQL 同样以 host/port logical endpoint 表达：Business PostgreSQL 在 K6B-2B 后 active value
-为 `10.20.0.1:25432`，Keycloak PostgreSQL 在 K6B-2D 后为 `10.20.0.1:15432`（两者端口不可互换）；
-Keycloak 的 `KC_DB_URL` 仍由 `TX_KEYCLOAK_DB_HOST/PORT` 生成，库名/账号/密码/驱动/连接池不变，
-`10.20.0.1:15432` 是 WG-only 发布（loopback 仅供宿主管理）。
-HoF 回放原件是永久内容寻址文件，挂 TX
-`replay_data` 卷到 `HOF_REPLAY_DIR`（服务端唯一的回放文件存储）。
-TX 与 Yecao 的每个服务都由自己的 workflow 路径规则及手动入口拥有，不再通过 release planner
-路由。TX Keycloak PostgreSQL 保留
-`127.0.0.1:15432:5432` 给 TX-local OpenTofu，并增加 `10.20.0.1:15432:5432` 私有 WG endpoint；GitHub runner 只 SSH 触发，绝不
-直连数据库、建立 SSH tunnel 或使用 Terraform `remote-exec`。详见
-`docs/architecture/opentofu-postgres-keycloak.md`。
+TX1 运行公网入口 `caddy`（80/443）、`wotb-frontend`、`business-api`、`keycloak`、`business-postgres` 与 `keycloak-postgres`；TX2 运行 `wotb-frontend` replica peer（`10.20.0.3:8081`）。`business-api` 由 `business-api.yml` 独立部署（Tencent TCR `<TCR_REGISTRY>/<TCR_NAMESPACE>/wotbtools-business-api` 的 digest-pinned 镜像，不声明 GHCR 恢复副本），单个 Spring Boot 进程承载全部公开业务接口，app `:8087` 与 management `:8088` 绑定在 TX1 WireGuard `10.20.0.1` 上，由前端 nginx、Caddy readiness surface 与 `health-probe`（`/api/health` 与 `/actuator/health`）访问。
 
-TX Business PostgreSQL 与 Keycloak PostgreSQL 完全独立：主 Compose 通过
-`include` 使用 `business-postgres.compose.yml` 和 `keycloak-postgres.compose.yml` 两个 owner 文件。
-二者使用固定 Compose project `deploy`，生产 Docker volumes 分别是
-`deploy_business_postgres_data` 与 `deploy_keycloak_postgres_data`。Business PostgreSQL 为
-`postgres:18-alpine`，使用 `business_postgres_data`、
-`127.0.0.1:25432:5432` loopback administration + `10.20.0.1:25432:5432` WG service、`pg_isready` 健康检查）；`infra/tofu/postgres-business`
-只管理 `wotb` 数据库、`control_api` 应用角色与 database-level grant，用独立 local
-state `/opt/wotb-tx/postgres-business-tofu-state`，provider 经
-`/opt/wotb-tx/tofu-provider-mirror` 的 filesystem mirror fail-closed 安装。业务表仍
-由 Flyway 单一拥有，OpenTofu 不声明任何表/索引/序列。`business-postgres`-only
-部署不需要 Keycloak/frontend/Caddy 输入；`infra/tofu/postgres-business/**`
-变更只选择该部署路径，不重建应用镜像。备份/恢复（`pg_dump` + SHA-256 + 恢复到一次性库）与名人堂 schema 兼容性不变量见
-`docs/operations/business-postgres.md`，架构边界见
-`docs/architecture/opentofu-postgres-business.md`。
+公开流量与 TX 内部消费方全部走 WireGuard service plane：
 
-TX Compose 先启动 PostgreSQL，再由 TX-local OpenTofu 创建 database/role/grant；
-随后 `infra/tofu/keycloak` 在 `127.0.0.1:18080` 声明 fresh realm、`wotbtools-web`、
-`wotbtools-admin-api`、realm role、mapper 和 IdP；`wotbtools-web` 的浏览器客户端契约
-（login theme、front-channel logout、PKCE、consent）也在该 root 显式声明，字段映射见
-`docs/auth/keycloak-tx-bootstrap.md`。backend 使用
-`KEYCLOAK_ADMIN_CLIENT_ID=wotbtools-admin-api` 与 runtime-only
-`KEYCLOAK_ADMIN_CLIENT_SECRET`，service account 只授予
-`manage-users`、`query-users`、`view-realm`；secret 通过 write-only OpenTofu 输入传递，
-不写入 HCL/tfvars/log 或普通 state attribute。只有成功 apply 写入 provision marker
-后才允许 Keycloak/frontend 启动。TX 的 Caddy 是生产公网入口，默认在 TX 所有接口上监听
-80/443（Compose 保留 UDP 443 映射，但 `deploy/tx/Caddyfile` 只启用 h1/h2，HTTP/3 已关闭；
-可用 `CADDY_HTTP_BIND` / `CADDY_HTTPS_BIND` 覆盖）。应用 owner 不修改 DNS；
-Komodo 域名 DNSPod 记录由独立 `infra/tofu/komodo` root 管理。旧 Yecao 业务服务已退役，
-不把 Phase 1 的旧迁移审批清单作为当前启动步骤；启动细节见 `docs/auth/keycloak-tx-bootstrap.md`。
+- **Caddy → Frontend（双实例加权池）**：`deploy/tx/Caddyfile` 以 `reverse_proxy {$CADDY_FRONTEND_UPSTREAM} {$CADDY_FRONTEND_PEER}` 与 `lb_policy weighted_round_robin 2 8` 将流量分发到 **TX1（`10.20.0.1:8081`，weight 2，约 20%）+ TX2（`10.20.0.3:8081`，weight 8，约 80%）**，并对两个 peer 执行 `/version.json` 主动健康检查（10s 间隔、3s 超时）。Caddyfile 为只读 bind mount，没有渲染中间层，upstream 直接来自运行容器 env。
+- **其余五个 TX consumer（TX1 WireGuard）**：
+  - Frontend → Business API：`TX_BACKEND_UPSTREAM=http://10.20.0.1:8087`
+  - Business API → Business PostgreSQL：`TX_BUSINESS_DB_HOST=10.20.0.1` / `TX_BUSINESS_DB_PORT=25432`
+  - Business API → Keycloak Admin：`TX_KEYCLOAK_ADMIN_SERVER_URL=http://10.20.0.1:8080`
+  - Keycloak → Keycloak PostgreSQL：`TX_KEYCLOAK_DB_HOST=10.20.0.1` / `TX_KEYCLOAK_DB_PORT=15432`
+  - Caddy → Keycloak：`CADDY_KEYCLOAK_UPSTREAM=10.20.0.1:8080`
+- **非 TX 固定依赖**：Frontend → AI Service（Yecao）固定使用 `TX_AI_UPSTREAM=http://10.20.0.2:8089`。
+
+Docker-local 地址（`wotb-frontend:80`、`http://business-api:8087`、`business-postgres:5432`、`http://keycloak:8080`、`keycloak-postgres:5432`）仅作为生产事故时的紧急回滚值保留在 canonical allowlist 中；公网 host、错误端口/协议与退役 Yecao 业务地址一律 fail-closed。service-plane 端口不可互换（8081 Frontend、8080 Keycloak、8087 Business API、25432 Business PostgreSQL、15432 Keycloak PostgreSQL）。`KEYCLOAK_ISSUER_URI` 始终保持公开 realm URL（`https://auth.wotbtools.com/realms/wotbtools`），`dependency-readiness.py` 断言经校验的 admin endpoint 发布的 discovery issuer 与之相等；凭据校验顺序严格执行「解析 → 校验 endpoint → 再发送 `KEYCLOAK_ADMIN_CLIENT_SECRET`」，探针只输出 `label: PASS` 或异常类型名，secret 与 access token 不进日志。
+
+全部 logical endpoint 由 `deploy/tx/deploy.sh` 同一组 canonical validator 守护，staged deploy、只读 `dependency-readiness.sh` 与 runtime gate 共用（仓库不存在第二份 allowlist）。TX deploy staging 与只读 `TX_RUNTIME_READY` 通过 `assert_routing_boundary`、`tx-logical-endpoints-declared`、`tx-logical-endpoints-active`、`wireguard-service-plane`、`retired-replay-switches` 持续验证「Git 期望 == rendered Compose == 运行容器真实 env」及精确 WireGuard 端口绑定；frontend 部署还经由前端 nginx 探针（`frontend-api`）请求 `/api/health`，上游不可达会立即令部署失败。完整拓扑、endpoint 契约、双实例发布 ownership 与回滚流程见 [`docs/operations/tx-service-plane.md`](operations/tx-service-plane.md) 与 [`docs/operations/komodo-k7c-frontend-cutover.md`](operations/komodo-k7c-frontend-cutover.md)。
+
+**全业务运行时 E2E 检查**：`deploy/tx/runtime-check.sh` 加载独立只读校验库 `deploy/tx/runtime-check-lib.sh`；除基础设施与路由 token 外，使用 Keycloak 机器身份 `wotbtools-e2e`（`client_credentials`，唯一 realm role `wotbtools-user`，secret 由 `KEYCLOAK_E2E_CLIENT_SECRET` 注入）驱动真实业务链并逐项报告 PASS/FAIL（`hof-replay-storage`、`admin-authz`、匿名访问拒绝等），以及公网边缘断言（`public-tls-web` / `public-tls-auth`，要求域名解析到 TX 地址 + 受信任证书 + 2xx）。检查全程不关闭 TLS 校验、不使用 `-k`，对基础设施与用户数据只读，任一 token 失败即输出 `TX_RUNTIME_NOT_READY`。
+
+Caddy 是生产公网入口（默认监听 `0.0.0.0:80` / `0.0.0.0:443`，Compose 保留 UDP 443 映射，但 `deploy/tx/Caddyfile` 只启用 h1/h2，HTTP/3 保持关闭；可用 `CADDY_HTTP_BIND` / `CADDY_HTTPS_BIND` 覆盖），readiness surface 通过 Docker service DNS（`http://caddy/_wotb/...`）访问，frontend 的 `set_real_ip_from` 信任 `wotb_tx_internal` 子网。应用 owner 不修改 DNS；Komodo 域名 DNSPod 记录由独立 `infra/tofu/komodo` root 管理。HoF 回放原件为内容寻址文件，挂 TX `replay_data` 卷到 `HOF_REPLAY_DIR`（服务端唯一的回放文件存储）。
+
+TX Business PostgreSQL 与 Keycloak PostgreSQL 完全独立：主 Compose 通过 `include` 引入 `business-postgres.compose.yml` 与 `keycloak-postgres.compose.yml`，共用固定 Compose project `deploy`，生产卷分别为 `deploy_business_postgres_data` 与 `deploy_keycloak_postgres_data`。Business PostgreSQL 运行 `postgres:18-alpine`，绑定 `127.0.0.1:25432:5432`（loopback 管理/OpenTofu）与 `10.20.0.1:25432:5432`（WireGuard service）；Keycloak PostgreSQL 绑定 `127.0.0.1:15432:5432` 与 `10.20.0.1:15432:5432`。`infra/tofu/postgres-business` 只管理 `wotb` 数据库、`control_api` 角色与 database-level grant，使用独立 local state `/opt/wotb-tx/postgres-business-tofu-state` 与 `/opt/wotb-tx/tofu-provider-mirror` filesystem mirror（fail-closed）；业务表由 Flyway 单一拥有，OpenTofu 不声明任何表/索引/序列。GitHub runner 只 SSH 触发本机 OpenTofu，绝不直连数据库、建立 SSH tunnel 或使用 Terraform `remote-exec`。详见 [`docs/operations/business-postgres.md`](operations/business-postgres.md)、[`docs/architecture/opentofu-postgres-business.md`](architecture/opentofu-postgres-business.md) 与 [`docs/architecture/opentofu-postgres-keycloak.md`](architecture/opentofu-postgres-keycloak.md)。
+
+TX Compose 先启动 PostgreSQL，再由 TX-local OpenTofu 创建 database/role/grant；随后 `infra/tofu/keycloak` 针对 `127.0.0.1:18080` 声明 realm、`wotbtools-web`、`wotbtools-admin-api`、realm role、mapper 与 IdP（含 `wotbtools-web` 的 login theme、front-channel logout、PKCE、consent 契约）。backend 使用 `KEYCLOAK_ADMIN_CLIENT_ID=wotbtools-admin-api` 与 runtime-only `KEYCLOAK_ADMIN_CLIENT_SECRET`，service account 仅授予 `manage-users`、`query-users`、`view-realm`；secret 通过 write-only OpenTofu 输入传递，不写入 HCL/tfvars/log 或普通 state attribute。只有成功 apply 并写入 provision marker 后才允许 Keycloak/frontend 启动；启动与引导细则见 [`docs/auth/keycloak-tx-bootstrap.md`](auth/keycloak-tx-bootstrap.md)。
 
 Frontend 的 TX1/TX2 发布在切换线上文件或容器前，校验实际 Business API 上游 `/api/health` 的 `broadcast-season-contents-v1` 能力；只读探测有超时，旧健康响应、能力缺失或网络失败均保留旧前端并立即退出，释放部署锁。后端成功后重跑 Frontend。校验由 `deploy/tx/runtime-check-lib.sh` 复用，属于 Frontend trigger/freshness 输入；独立服务 workflow 的完成先后不作为兼容性保证。
 
 生产 CI/CD 使用唯一 PR 验证入口和独立的 service owner workflows：
 
 - `.github/workflows/ci-gate.yml` 是唯一 PR 入口；按 changed paths 调用受影响的 `ci-<owner>.yml`，
-  `CI / Required Gate` 汇总受影响结果。Backend 运行 Maven，frontend 运行类型检查、单测、两套真实浏览器回归和 build；
+  `CI / Required Gate` 汇总受影响结果。Backend 运行 Maven，frontend 运行类型检查、单测、多组真实浏览器回归（`browser-gates`、`browser-fast`、`browser-medium`，完整清单见 `scripts/ci/preflight/frontend.json`）和 build；
   OpenTofu 每个 owner 只验证自己的 root。PR 验证不 push 镜像。
   完整 HTTP 契约检查（`api:lint`、`api:check`、`api:fixture` 与 `contract-runtime.test.ts`）由
   Frontend owner 承担：Frontend 受影响的 PR（无论 Business API 是否同时受影响）都在 `ci-frontend.yml`
@@ -662,7 +538,7 @@ Frontend 的 TX1/TX2 发布在切换线上文件或容器前，校验实际 Busi
   `observability.yml` 分别拥有两个 PostgreSQL 和 Yecao 观测运行时/Grafana root。
   各 workflow 自己执行 root 专属 safety guard、apply 后 clean second-plan/readiness；observability
   失败仍按现有契约显示为 degraded，不改变应用服务结果。
-- SAST workflow `codeql.yml`（issue #738）：push main + 每周 + dispatch，observe 阶段不进 required gate；第三方 action 全部 pin 到 immutable SHA
+- SAST workflow `codeql.yml`：push main + 每周 + dispatch，observe 阶段不进 required gate；第三方 action 全部 pin 到 immutable SHA（策略与例外见 [`operations/ci-supply-chain.md`](operations/ci-supply-chain.md)）。
 - 三个数据更新 workflow (`update-tankopedia.yml`、`update-equipment.yml`、`update-crew-skills.yml`)
   保持独立，PR 发布协议收敛在受限 helper `scripts/ci/publish-data-update.sh`：无变化即退出、
   拒绝非预期 staged 内容、只提交调用方白名单路径；生成 PR 后核对 open PR 的 main base、
@@ -798,6 +674,8 @@ Sponsor QR 不进仓库：配置与收款码作为 **GitHub Release 资产**发�
 ## 产品可观测性
 
 Grafana 现有六个由 TF 管理的 dashboard：WotbTools Engineering Overview，以及五个产品 dashboard：Active users (home)、Feature usage、Android downloads、AI token usage 和 Backend error logs。客户端遥测使用有界的 `/api/observability/events` 契约；已认证活动需要仅在运行时提供的 `WOTB_OBSERVABILITY_HASH_KEY`。Yecao Alloy 同时采集 ai-service 日志。dashboard 删除或替换没有允许名单；datasource 删除仍受保护。可查询历史保留七天，Loki 异步删除，Docker 原始日志按大小轮转。精确计数、隐私、用量缺失与保留限制见 `docs/operations/observability.md`。
+
+生产健康调查入口位于 `deploy/observability/production-health/`。改动规则或告警标签时同步核对 `health_contract.py` 以及 promtool 与隔离演练；部署身份由各服务的部署脚本写入并通过私有管理面暴露。改动 Yecao 发布流程或 Prometheus 挂载时，运行 `bash deploy/test-ai-deploy-isolation.sh` 验证单独发布 AI 对运行实例的影响。详见 [值班手册](operations/observability-runbook.md#dsh-生产健康调查)。
 
 工程健康：Yecao `dev-metrics-exporter` 每 15 分钟刷新 GitHub 数据，使用内存快照，Prometheus 每 15 秒独立抓取。权威语义与恢复方式见[工程指标](architecture/engineering-metrics.md)。不提供开发者排名或生产力评分。
 

@@ -30,10 +30,11 @@ stable（精确版本见 `android/app/build.gradle.kts` 的 `geckoViewVersion`�
 - **版本策略**：只用 stable channel、精确版本号；每次升级 GeckoView 就是一次独立的 Android minor 发布
   （至少每季度一次，遇关键安全修复立即）。引擎随 APK 固定后，安全补丁只能靠发版——这是换来「可控引擎」的代价，
   导航锁定在本机 origin 缩小了它的攻击面。
-- **工具链**：GeckoView 158 的 AAR 要求 `compileSdk 37.2` 与 Kotlin 2.4 metadata，因此 AGP 9.4 / Gradle 9.6 /
-  KGP 2.4（AGP 9 built-in Kotlin，KGP 版本经根 `build.gradle.kts` 的 buildscript classpath 提升）。
-  `targetSdk` 仍为 34（不随引擎迁移改变运行时行为），`minSdk` 26 与 GeckoView 一致。
-- **APK**：单个 APK，release 只含 `arm64-v8a` + `armeabi-v7a`（debug 另含 `x86_64` 供模拟器），
+- **工具链**：GeckoView 158 的 AAR 要求 `compileSdk 37.2` 与 Kotlin 2.4 metadata，采用 AGP 9.4.1 / Gradle 9.6.1 /
+  KGP 2.4.21（AGP 9 built-in Kotlin，KGP 版本经根 `android/build.gradle.kts` 的 buildscript classpath 提升），
+  并固定 NDK `27.3.13750724` 与 CMake `3.22.1`（构建 xdelta3 增量补丁 JNI 原生库）。
+  `targetSdk` 为 34，`minSdk` 26 与 GeckoView 一致。
+- **APK**：单个 APK，release 只含 `arm64-v8a` + `armeabi-v7a`（debug 另含 `x86_64` 供模拟器与 `x86` 供 32 位 JNI 测试，Gecko 不支持 `x86`），
   native libs 压缩打包（`useLegacyPackaging`），优先减小侧载下载体积。
 - **设置**：只用公开 API——release 关闭 remote debugging / about:config / console 输出；Safe Browsing 关闭
   （只加载本机可信内容）；权限请求一律拒绝；页面引擎不创建多窗口（GeckoView 只用一个 `GeckoSession`，
@@ -101,35 +102,69 @@ Android bundling 和生产 Web deploy 是独立发布产物。更改 Android 使
 ```
 android/
   settings.gradle.kts
-  build.gradle.kts            # plugin 版本
+  build.gradle.kts            # AGP 9.4.1 / KGP 2.4.21 plugin 版本
   gradle.properties           # Version-as-Code：wotbVersion / wotbNativeBridgeVersion
   app/
-    build.gradle.kts          # namespace com.wotbtools.app, minSdk 26, appauth, geckoview
+    build.gradle.kts          # namespace com.wotbtools.app, minSdk 26, appauth, geckoview, NDK/CMake
     src/main/
       AndroidManifest.xml
       assets/gecko-bridge/    # 内置 WebExtension：content script 暴露 window.WotbNative
+      cpp/                    # xdelta3 增量补丁解码 JNI 原生库（libwotb_delta）
+        CMakeLists.txt
+        delta_jni.c           # DeltaApplier.nativeApply JNI 入口
+        xdelta3/              # 内嵌受限 xdelta3 解码源码
       java/com/wotbtools/app/
-        MainActivity.kt       # Android 生命周期 / intent 分发 / 本机路由 / 门禁与错误页 / bridge 接线
-        GeckoWebRuntime.kt    # GeckoRuntime / GeckoSession / delegates / bridge port / 故障分级
-        LocalRuntimeServer.kt # 127.0.0.1 固定端口 HTTP（GET/HEAD、Host/Origin/路径校验、MIME）
-        AgentAssetProxy.kt    # /agent-assets/* → 对象存储 + ETag 磁盘缓存
-        StartupGate.kt        # bounded best-effort version.json discovery
-        VersionManifest.kt    # version.json 解析
-        UpdateCoordinator.kt  # 进程级更新分类、快照、任务恢复与安装状态
-        ApkUpdater.kt         # 系统 DownloadManager / 私有 APK / SHA-256 / installer
-        ReplayIntentHandler.kt# ACTION_SEND/ACTION_VIEW → PendingReplay（+ metadata 持久化/恢复）
-        ReplayDispatchPolicy.kt # pending replay 分发决策（纯逻辑，JVM 单测）
-        NativeBridge.kt       # 方法白名单分发（含 auth*）
+        # Activity 入口与按职责拆分的扩展文件
+        MainActivity.kt               # Android 生命周期 / intent 入口 / bridge 门面
+        ActivityRuntimeNavigation.kt  # 本机加载 / 导航策略 / 错误页与系统浏览器外跳
+        ActivityStartupUpdates.kt     # 启动发现 / 强更门禁 UI / 更新下载安装与通知权限
+        ActivityAuthBridge.kt         # Activity 与 AuthManager 的桥接与回调分发
+        ActivityReplayIngress.kt      # 外部回放 intent 接收与 pending 分发
+        ActivityReplayFolders.kt      # SAF 目录选择器编排与超时取消
+        ActivityDocumentTransfers.kt  # 普通文件 picker 与网页 blob 下载保存
+        # 引擎、本机服务与设备能力
+        GeckoWebRuntime.kt            # GeckoRuntime / GeckoSession / delegates / bridge port / 故障分级
+        GeckoRuntimeConfig.kt         # GeckoView YAML 启动配置（如自动全屏）
+        GeckoChoiceDialogs.kt         # HTML <select> 原生单选/多选弹窗
+        LocalRuntimeServer.kt         # 127.0.0.1:21653 HTTP（GET/HEAD、Host/Origin/路径校验、MIME）
+        NavigationPolicy.kt           # 主文档与 trusted local blob 下载放行策略（纯逻辑）
+        AgentAssetProxy.kt            # /agent-assets/* → 对象存储 + ETag 磁盘缓存
+        StartupSurfaceState.kt        # 冷启动 / 恢复首帧占位可见性状态机
+        ConnectivityMonitor.kt        # 系统 ConnectivityManager 权威连通性状态
+        FullscreenOrientation.kt      # HTML 全屏与页面方向锁协调
+        ScreenForm.kt                 # 手机/平板形态判定与方向枚举映射
+        Haptics.kt                    # 触感事件到系统 HapticFeedbackConstants 映射
+        NativeBridge.kt               # 方法白名单分发（22 个 RPC 方法）
+        # 更新与增量补丁
+        StartupGate.kt                # bounded best-effort version.json discovery
+        VersionManifest.kt            # version.json 解析（含可选 patches）
+        UpdateCoordinator.kt          # 进程级更新分类、快照、任务恢复与安装状态
+        UpdateStatus.kt               # 更新状态快照与 bridge JSON 投影
+        UpdateGatePolicy.kt           # 强更门禁按钮文案与可用态策略
+        UpdateReadyNotification.kt    # 更新就绪通知（Android 13+ 按需权限）
+        UpdateDiagnostics.kt          # WotbUpdate 低敏结构化诊断日志
+        ApkUpdater.kt                 # 系统 DownloadManager / 私有 APK / SHA-256 / installer
+        DeltaSelection.kt             # 增量补丁准入判定（单 APK / base SHA / 空间 / 收益比）
+        DeltaApplier.kt               # xdelta3 JNI 解码调用封装
+        # 回放与文件传输
+        ReplayIntentHandler.kt        # ACTION_SEND/ACTION_VIEW → PendingReplay（+ metadata 持久化/恢复）
+        ReplayDispatchPolicy.kt       # pending replay 分发决策（纯逻辑，JVM 单测）
+        PendingReplayAckPolicy.kt     # identity-aware compare-and-clear ACK 策略
+        ReplayFolderPicker.kt         # SAF 瞬时目录遍历与文件引用管理
+        FilePickerCache.kt            # 普通文件选择后台复制到私有 cache 与 TTL 清理
+        # 原生 OIDC 认证
         auth/
-          AuthManager.kt          # login/logout/token 编排（AppAuth），单飞 refresh
-          SecureSlotStore.kt      # 加密槽位原语（Keystore AES-GCM）+ 状态域隔离契约
-          AuthTransactionStore.kt # 进行中的授权交易（交易身份 state + 本次回程 URI，纯逻辑）
-          AuthSessionStore.kt     # 已建立的会话（AppAuth AuthState JSON，纯逻辑）
-          AuthSession.kt          # 当前会话快照 + 过期判定（纯逻辑）
-          OidcConfiguration.kt    # issuer / clientId / redirect URIs / scope
-          OidcRedirectStrategy.kt # 固定 private scheme 回程（HTTPS 仅兼容旧交易）
-          AuthResponseGuard.kt    # 事务归属校验（state / redirect / code / error，纯逻辑）
-          AuthResult.kt           # 显式 result / error 模型
+          AuthManager.kt              # login/logout/token 编排（AppAuth），单飞 refresh
+          AuthBrowserFlow.kt          # OIDC discovery 缓存与外部浏览器授权/登出发起
+          AuthCallbackHandler.kt      # 授权回程 intent 幂等去重与结果分发
+          SecureSlotStore.kt          # 加密槽位原语（Keystore AES-GCM）+ 状态域隔离契约
+          AuthTransactionStore.kt     # 进行中的授权交易（交易身份 state + 本次回程 URI，纯逻辑）
+          AuthSessionStore.kt         # 已建立的会话（AppAuth AuthState JSON，纯逻辑）
+          AuthSession.kt              # 当前会话快照 + 过期判定（纯逻辑）
+          OidcConfiguration.kt        # issuer / clientId / redirect URIs / scope
+          OidcRedirectStrategy.kt     # 固定 private scheme 回程（HTTPS 仅兼容旧交易）
+          AuthResponseGuard.kt        # 事务归属校验（state / redirect / code / error，纯逻辑）
+          AuthResult.kt               # 显式 result / error 模型
       res/
         layout/activity_main.xml         # startupSurface + GeckoView + versionGate + runtimeError（含诊断行）
         values/{strings,colors,themes}.xml
@@ -172,8 +207,8 @@ Android 的「更多 → 版本 / 关于 WotBTools」打开同一更新面板。
 停止支持或失败；打开面板只读取状态，显式检查才重新请求 manifest。下载需要用户主动点击，关闭面板不取消任务，
 下载完成只进入「更新已准备好」，显式安装才交给系统。
 
-`contracts/android-native-bridge.json` 是更新桥接权威。v3 保留 `app-update` 与旧 Boolean
-`checkForUpdate` / `startUpdate`，新增能力 `app-update-status` 区分支持完整状态的新客户端。
+`contracts/android-native-bridge.json` 是更新桥接权威。当前 Bridge v4 保留 `app-update` 与旧 Boolean
+`checkForUpdate` / `startUpdate`，并通过能力 `app-update-status` 标识支持完整状态快照的客户端。
 `getUpdateStatus` 不联网，`refreshUpdateStatus` 合并并发检查并异步返回终态；检查状态与已知版本分类分开，
 失败不伪装为最新版。`updateStatusChanged` 无 payload，消费者首次订阅和收到通知后回读快照，以 revision
 过滤迟到响应。`beginUpdateDownload`、`installUpdate`、`dismissOptionalUpdate` 以期望版本或任务 token
@@ -230,35 +265,26 @@ CORS、不依赖 third-party cookies。Native Bridge RPC 不是任意 HTTP proxy
 仅用于本地 UI 与 admin 能力入口可见性；它不允许过期 token 发 API 请求。真正未认证或永久拒绝
 清空会话后，这些字段仍为 null。仪器测试只注入并恢复内存 fixture，不写认证存储、不使用真实凭据。
 
-## 能力边界（V2 冻结区）
+## 能力边界
 
 Android 不在 Native 层重写 AI Review / Battle Reconstruction / capability 业务状态机，
 这些由 Vue 提供。Android 只实现 Web 之外的系统能力：
 
 - 本机 origin（LocalRuntimeServer）与 GeckoView 加载、系统连通性、best-effort 更新、back、生命周期、本地错误屏
 - 原生 OIDC 认证（Authorization Code + PKCE S256，外部 user-agent）与 token 生命周期
-- Replay 意图入口（ACTION_SEND / ACTION_VIEW → content URI）
-- Native Bridge（`getCapabilities`/`getPendingReplay`/`consumePendingReplay`/`checkForUpdate`/
-  `startUpdate`/`authGetState`/`authLogin`/`authLogout`/`authGetAccessToken`；禁止
-  readFile/http/execute/launch、禁止任何 refresh token 出口）——
-  **origin-scoped**：内置扩展的 content script 只在 exact `http://127.0.0.1:21653` 的 top frame 暴露与
-  v2 同形的 `window.WotbNative`（`postMessage(string)` / `addEventListener('message')` /
-  `removeEventListener`），经 native messaging port 交给 Native；Native 只接受「content script ∧ top
-  frame ∧ 当前 session ∧ exact `http://127.0.0.1:21653`」的 port，再交给不变的
-  `NativeBridge.handleMessage`。exact origin 由**两层**共同执行：content script 的
-  `isTrustedBridgeLocation`（`http:` + `127.0.0.1` + `21653` + top frame）与 Native 的
-  `MainActivity.isLocalAppUrl(sender.url)`；manifest 的 `matches` 因为 Gecko 的 WebExtension match
-  pattern **不支持 port**（MDN match patterns；Firefox bug 1362809 / 1468162）只能是粗粒度的
-  `http://127.0.0.1/*` 注入范围，**不构成** origin 保证。回归用例：
-  `frontend/src/platform/geckoBridgeOriginGate.test.js`（执行真实 `bridge.js`，逐个 URL 断言只有 exact
-  origin 才会 `connectNative`）。不暴露给 Keycloak / IdP /
-  任意第三方 frame；Native → Web 事件只会调用 contract `events` 列出的 global
-- APK 下载、SHA-256 校验、installer、未知来源授权
+- Replay 意图入口（ACTION_SEND / ACTION_VIEW → content URI）与 SAF 手动目录选择
+- 设备形态与交互辅助（手机场景页方向锁、系统触感反馈）
+- Native Bridge（当前 **v4**，完整契约以 `contracts/android-native-bridge.json` 为 SSOT，共 **9 个 capabilities / 22 个 RPC methods / 4 个 events**；禁止 `readFile`/`http`/`execute`/`launch`、禁止任何 refresh token 出口）：
+  - **22 个 RPC 方法**：发现与设备能力（`getBridgeVersion`、`getCapabilities`、`connectivityGetState`、`getScreenForm`、`setOrientationLock`、`haptic`）、外部回放与目录选择（`getPendingReplay`、`consumePendingReplay`、`pickReplayFolder`、`cancelReplayFolderPicker`、`releaseReplayFolderSelection`）、应用更新（`checkForUpdate`、`startUpdate`、`getUpdateStatus`、`refreshUpdateStatus`、`beginUpdateDownload`、`installUpdate`、`dismissOptionalUpdate`）、原生认证（`authGetState`、`authLogin`、`authLogout`、`authGetAccessToken`）。
+  - **4 个 Native → Web 事件**：`authChanged`（`wotbtoolsOnAuthChanged`）、`connectivityChanged`（`wotbtoolsOnConnectivityChanged`）、`updateStatusChanged`（`wotbtoolsOnUpdateStatusChanged`）、`replay`（`wotbtoolsOnReplay`）。
+  - **origin-scoped**：内置扩展的 content script 只在 exact `http://127.0.0.1:21653` 的 top frame 暴露 `window.WotbNative`（`postMessage(string)` / `addEventListener('message')` / `removeEventListener`），经 native messaging port 交给 Native；Native 只接受「content script ∧ top frame ∧ 当前 session ∧ exact `http://127.0.0.1:21653`」的 port，再交给 `NativeBridge.handleMessage`。exact origin 由**两层**共同执行：content script 的 `isTrustedBridgeLocation`（`http:` + `127.0.0.1` + `21653` + top frame）与 Native 的 `MainActivity.isLocalAppUrl(sender.url)`；manifest 的 `matches` 因为 Gecko 的 WebExtension match pattern **不支持 port**（MDN match patterns；Firefox bug 1362809 / 1468162）只能是粗粒度的 `http://127.0.0.1/*` 注入范围，**不构成** origin 保证。回归用例：`frontend/src/platform/geckoBridgeOriginGate.test.js`（执行真实 `bridge.js`，逐个 URL 断言只有 exact origin 才会 `connectNative`）。不暴露给 Keycloak / IdP / 任意第三方 frame；Native → Web 事件只会调用 contract `events` 列出的 global。
+- APK 下载、增量重建（xdelta3 JNI）、SHA-256 校验、installer、未知来源授权
 - 复用 Web 的本机解析（上游 Rust Core WASM，服务器没有 parser；Android 不实现第二套解析，
   也不携带任何自有凭据）
 
-Native Bridge 的 `getCapabilities()` 只表达**原生能力**（`native-auth`/`replay-share`/`replay-open`/
-`app-update` / `connectivity`），不涉及 replay 业务 capability 判断（FULL/DEGRADED/PERFORMANCE 等由 Web 端接入）。
+Native Bridge 的 `getCapabilities()` 只表达**原生能力**（`native-auth`、`replay-share`、`replay-open`、
+`app-update`、`app-update-status`、`connectivity`、`replay-folder-picker`、`screen-form`、`haptics`），
+不涉及 replay 业务 capability 判断（FULL/DEGRADED/PERFORMANCE 等由 Web 端接入）。
 wire contract 的 SSOT 是 `contracts/android-native-bridge.json`（`bridgeVersion` 由
 `android/gradle.properties:wotbNativeBridgeVersion` 锁定，CI 用 `scripts/android-release/android_contract.py`
 校验 Native 实现、FE 声明与契约三方一致）。
@@ -274,7 +300,7 @@ Vue login() ──bridge──▶ authLogin() ──▶ AuthManager
                                           ▼
                              外部 user-agent（Custom Tab / 浏览器）
                                           │
-                              keycloak.wotbtools.com 登录页（主题内选 IdP）
+                              auth.wotbtools.com 登录页（主题内选 IdP）
                                           │
                         QQ / WG ASIA / WG EU / WG NA（Keycloak identity brokering）
                                           │
@@ -321,11 +347,11 @@ APK 里随包携带 29 张 2D 离线底图，**就是 `frontend/src/assets/maps/
 [reference/maps.md](../reference/maps.md) §2026-10-16）——**Web 与 APK 用同一份字节，Android 不做任何
 缩放/重编码**（2026-10-16 起取消此前的 ≤1024² 派生：视觉一致性优先于 APK 体积）。
 
-- 随包完整性 **fail closed**：`scripts/build-android-bundle.mjs` 的 `buildMap2dEmbedded` 解析
-  `src/data/mapImages.js` 注册表，逐张要求 APK assets 里存在对应 `<名>-<内容哈希>.webp`，缺一即构建失败；
+- 随包完整性 **fail closed**：`frontend/scripts/build-android-bundle.mjs` 的 `buildMap2dEmbedded` 解析
+  `frontend/src/data/mapImages.js` 注册表，逐张要求 APK assets 里存在对应 `<名>-<内容哈希>.webp`，缺一即构建失败；
   同时写下运行时的兜底判据 `map2d-embedded.json`（code → 随包 sha256）与 bundle manifest 的 `maps` 段
   （`{source: 'canonical-1254', files, totalBytes, largest}`）。
-- 注册表完整性、1254² 规格与体积量级由 `src/assets/maps.test.js` 在 frontend CI 守（无需 Pillow / 无派生管线）；
+- 注册表完整性、1254² 规格与体积量级由 `frontend/src/assets/maps.test.js` 在 frontend CI 守（无需 Pillow / 无派生管线）；
 - 由此 APK 体积比旧派生方案 +13.4 MiB（8.14 → 21.5 MiB，2D 底图部分）；这是刻意的取舍：
   少一条 Pillow 派生链、两端像素完全一致、离线兜底也是最高清的一份。
 
@@ -341,7 +367,7 @@ APK 里那套 29 张底图是**兜底层**（离线永远可用，且与 Web 同
 2.5D（`BattleMap3D`）**不被该通道阻塞**：贴图始终先用包内图渲染到 ready，远端校验通过后
 再在后台热替换 `material.map`（离线/慢网时 OTA 的最坏等待不再落在首次渲染路径上）。
 规则与失败姿态、诊断开关（`window.__wotbMap2d`）、契约测试见
-[reference/maps.md](../reference/maps.md) §2026-10-16；实现单点 = `frontend/src/data/map2dOverlay.js`。
+[reference/maps.md](../reference/maps.md) §2026-10-16；实现单点 = `frontend/src/data/map2dOverlay.ts`。
 
 观感"看起来够不够清楚"属**视觉验收**：由用户在真机 2D 回放目视确认；要改清晰度/体积，
 改 Agent 仓 `tools/export_2d_basemaps.py` 的冻结配方（对比曲线/饱和/USM/编码参数）后重出底图。
@@ -413,7 +439,7 @@ APK 里那套 29 张底图是**兜底层**（离线永远可用，且与 Web 同
 
 ### Bridge 是独立边界
 
-Native Bridge 与 OAuth 是两个独立安全边界。Bridge v3 只接受 canonical local origin
+Native Bridge 与 OAuth 是两个独立安全边界。Bridge v4 只接受 canonical local origin
 `http://127.0.0.1:21653` 的 top frame（v2 时代的 appassets / `wotbtools.com` 兼容 origins 已删除），
 不暴露给 Keycloak、QQ/IdP 或第三方 frame；禁止在引擎与系统浏览器之间同步 Cookie。
 
@@ -468,7 +494,7 @@ Web，绝不自行决定「是否解析」「是否绕过登录」。
 
 ## 权限（least privilege，规格 §69）
 
-`INTERNET`、`ACCESS_NETWORK_STATE`、`REQUEST_INSTALL_PACKAGES` + FileProvider URI grant。
+`INTERNET`、`ACCESS_NETWORK_STATE`、`REQUEST_INSTALL_PACKAGES`、`POST_NOTIFICATIONS`（Android 13+ 下载更新时按需申请，用于显示更新就绪通知；拒绝不影响下载与手动安装）+ FileProvider URI grant。
 不申请 `READ_EXTERNAL_STORAGE` / `MANAGE_EXTERNAL_STORAGE` / Contacts / Location / Camera / Microphone。
 GeckoView 库的 manifest 会合并进 `WAKE_LOCK` 与 `MODIFY_AUDIO_SETTINGS` 两个安装时 normal 权限（无运行时弹窗，
 引擎媒体播放需要）；页面发起的相机 / 麦克风 / 定位 / 通知等请求由 `PermissionDelegate` 一律拒绝。

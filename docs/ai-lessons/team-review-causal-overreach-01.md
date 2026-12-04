@@ -2,7 +2,7 @@
 
 - **类型**：Team AI Review 因果过度断言（FACT → TACTICAL INFERENCE → RECOMMENDATION 质量不合格）
 - **replay**：`20260817_2021____WildCat__A178_SPHT_1161423218062589123(2).wotbreplay`
-  （本地样本，不入库；放置于 `common/data/` 后由 `TeamReviewRealReplayProbeTest` 自动回归）
+  （本地样本，不入库；原放置于 `common/data/` 后由 `TeamReviewRealReplayProbeTest` 回归，该探针已随 2026-10-02 服务端 Java parser 退役删除，不再自动回归）
 - **对应计划**：docs/features/team-ai-review.md（AI Review V2.1 — Team Review Quality Gate）
 
 ## 失败类别
@@ -40,7 +40,7 @@
   与计划叙事 1分52秒–2分12秒在容差内），**本方 3 死、对方 1 死，BEFORE 7v7 → AFTER 4v6**；
   精确秒数来自 canonical facts，不硬编码。
 - 输出只描述 canonical facts；原因 UNKNOWN 时按 selective 原则自然表达（只有不说明会误写成因果、或该未知影响核心结论/训练建议、或用户自然会关心时才说明；不逐条列 evidence limitation）。
-- Golden probe（PR #103 review §7）：TeamReviewRealReplayProbeTest 样本存在时<b>硬断言</b> friendlyDeaths==3、enemyDeaths==1、BEFORE 7v7、AFTER 4v6、core 接近 109–128s（±8s）；不再接受 print-only matchesNarrative 通过。
+- Golden probe（PR #103 review §7）：原 `TeamReviewRealReplayProbeTest` 在样本存在时<b>硬断言</b> friendlyDeaths==3、enemyDeaths==1、BEFORE 7v7、AFTER 4v6、core 接近 109–128s（±8s），不再接受 print-only matchesNarrative 通过（该探针已随 2026-10-02 服务端 Java parser 退役删除，不再自动回归）。
 
 ## Expected evidence boundaries
 
@@ -59,5 +59,5 @@
 
 - 单元：`TimelineFocusWindowSelectorTest`（连续减员窗口）、`TeamReviewQualityGateContractTest`（prompt contract）、
   `TeamAutopsyPromptBuilderTest`（重点复查对象/归因降级；该类与测试已随 2026-10 legacy 契约收敛删除）
-- 真实回放：`TeamReviewRealReplayProbeTest`（common/data 样本，可重复运行、无样本自动跳过）
+- 真实回放：`TeamReviewRealReplayProbeTest`（原 common/data 样本探针；该测试已随 2026-10-02 服务端 Java parser 退役删除，不再自动回归）
 - eval：`ai-eval/cases/team-review-causal-overreach-01.json`

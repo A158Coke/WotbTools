@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { viewerPowerPreference } from '../../platform/runtime.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { armorCompareWidth } from './armorComparisonModel.js'
 import type { ArmorComparisonChoice, ComparisonSide } from './armorComparisonModel.js'
@@ -89,7 +90,7 @@ export function mountArmorComparison(
   formatLabel: (label: ArmorComparisonLabel) => string = label => `#${label.plate}`,
   onIsolateRequest: (key: string | null) => void = () => {},
 ) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: viewerPowerPreference() })
   const canvas = renderer.domElement
   const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000)
   camera.position.set(-1, 0.6, -1.4)

@@ -187,7 +187,7 @@
 - **Exceptions**：孤立点的地形对守方极差，或者对方主力本来就在孤立点一侧。
 - **Confidence**：MEDIUM（3 cases）
 - **Status**：HUMAN_CONFIRMED（GF-G7、SF1-G1、SF1-G3）
-- **分析工具**：`tools/geom.py`（analysis-standard 第 12 步）。
+- **分析工具**：外部 Coach Lab 共享目录的 `tools/geom.py`（不在本仓库 `tools/` 内，用法见 `analysis-standard.md` 第 12 步）。
 
 ## RULE-017 · 血量落后的残局：收拢打多对一，不要分开各打一对一
 - **Statement**：没有点数可争（或点数已经不决定胜负）、双方人数相近而己方总血量落后时，分散开各打一对一，每一场都是血少的一方输。应该向己方最好的位置（高台、队友炮线交叉处）收拢，让对方进来打多对一；血量领先的一方则反过来，主动去找落单的车。

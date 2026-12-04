@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { viewerPowerPreference } from '../../platform/runtime.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createTurretRig } from '../viewer/turretRig.js'
 import { createModelLifecycle } from '../viewer/modelLifecycle.js'
@@ -35,7 +36,7 @@ function initScene(S: Host) {
             S.camera = new THREE.PerspectiveCamera(S.ARMOR_BASE_FOV, view.clientWidth / view.clientHeight, 0.1, 1000);
             S.camera.position.set(0, 0, -S.ARMOR_REF_DIST);
 
-            const renderer = S.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+            const renderer = S.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: viewerPowerPreference() });
             renderer.setTransparentSort(attachmentParticleSort(S.camera));
             renderer.setSize(view.clientWidth, view.clientHeight);
             renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));

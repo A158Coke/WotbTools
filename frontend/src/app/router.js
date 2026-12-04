@@ -51,6 +51,16 @@ export function createAppRouter(history = createWebHistory(), restoreDeps = {}) 
         children: [{ path: '', name: 'view-host', component: ViewHost }],
       },
       {
+        path: '/download',
+        component: AppShell,
+        children: [{ path: '', name: 'downloads', component: ViewHost }],
+      },
+      {
+        path: '/download/windows',
+        component: AppShell,
+        children: [{ path: '', name: 'windows-download', component: ViewHost }],
+      },
+      {
         path: '/download/android/:pathMatch(.*)*',
         component: AppShell,
         children: [{ path: '', name: 'android-download', component: ViewHost }],

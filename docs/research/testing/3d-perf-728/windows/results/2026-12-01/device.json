@@ -1,0 +1,13 @@
+{
+  "cpu": "Intel(R) Core(TM) Ultra 5 225H",
+  "ram": 33816190976,
+  "osBuild": "10.0.26200",
+  "system": "Microsoft Windows 11 家庭版 中文版",
+  "powerScheme": "电源方案 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (平衡)",
+  "battery": 2,
+  "gpu": {
+    "Name": "Intel(R) Arc(TM) 130T GPU (16GB)",
+    "DriverVersion": "32.0.101.8860",
+    "CurrentRefreshRate": 60
+  }
+}

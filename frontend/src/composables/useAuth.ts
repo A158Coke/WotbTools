@@ -1,5 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
 import { NATIVE_AUTH_CAPABILITY } from '../platform/nativeBridgeContract.js'
+import { createWindowsAuthProvider } from '../platform/windowsAuthProvider.js'
 import { createBrowserAuthProvider } from '../platform/browserAuthProvider.js'
 import {
   createAndroidAuthProvider,
@@ -50,7 +51,11 @@ const loginInFlight = ref(false)
 
 
 async function resolveAuthProvider(): Promise<AuthProvider> {
-  if (!isAndroidApp()) return createBrowserAuthProvider()
+  if (!isAndroidApp()) {
+    const desktop = typeof window === 'undefined' ? undefined : window.wotbWindowsAuth
+    return desktop && window.location.protocol === 'wotbtools:' && window.location.host === 'app'
+      ? createWindowsAuthProvider(desktop) : createBrowserAuthProvider()
+  }
 
   const bridgeVersion = await getNativeBridgeVersion()
   if (!isNativeBridgeCompatible(bridgeVersion)) {
@@ -164,7 +169,7 @@ function startAuthInit({ mode = 'normal', reason = 'startup' }: { mode?: AuthIni
     )
     abandonTransaction(transaction)
     markFailed(transaction, new Error('AUTH_INIT_WATCHDOG_TIMEOUT'), 'init-timeout')
-  }, isAndroidApp() ? AUTH_INIT_WATCHDOG_NATIVE_MS : AUTH_INIT_WATCHDOG_MS)
+  }, isAndroidApp() || (typeof window !== 'undefined' && window.wotbWindowsAuth) ? AUTH_INIT_WATCHDOG_NATIVE_MS : AUTH_INIT_WATCHDOG_MS)
   transaction.pendingLog = setTimeout(() => {
     if (currentTransaction !== transaction || transaction.settled || transaction.abandoned) return
     console.debug(`[auth] init_pending generation=${transaction.generation} elapsedMs=${elapsedMs(transaction)}`)
@@ -243,7 +248,7 @@ async function logout() {
   }
   projectSession({ isAuthenticated: false, parsedToken: null })
 
-  if (provider.name === 'android') {
+  if (provider.name === 'android' || provider.name === 'windows') {
     await provider.logout(logoutRedirectUri())
     applyProviderState(provider)
     return

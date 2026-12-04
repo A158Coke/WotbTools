@@ -16,3 +16,5 @@ python scripts/brand/generate_brand_assets.py
 
 它会重新生成本目录的 SVG，以及 `common/assets/icon.{png,ico}`、`wotbtoolslogo.png`、`wotbtoolslogo-128.webp`、Keycloak 主题的 `login-favicon.svg` / `wotbtoolslogo.png`、Android 全部启动图标。
 前端页面内的图形是内联组件 `frontend/src/components/BrandMark.vue`（跟随主题 token），路径需与脚本同步。
+
+Windows PNG 和多尺寸 ICO 从完整的 1024 像素方形母图等比缩小。ICO 包含 16、20、24、32、40、48、64、96、128、256 像素，供 EXE 资源、窗口和任务栏按 DPI 选用。运行 `python -m unittest discover -s scripts/brand` 可检查小图里的炮管与金色柱形。
