@@ -15,7 +15,7 @@ const key = { ...publicKey.export({ format: 'jwk' }), kid: 'test', alg: 'RS256' 
 
 function fixture() {
   const f = { exchanges: 0, revoked: 0, saved: null }
-  const store = { read: () => f.saved, clear: () => { f.saved = null }, write: value => { f.saved = value } }
+  const store = { requireAvailable() {}, read: () => f.saved, clear: () => { f.saved = null }, write: value => { f.saved = value } }
   async function open(value) {
     const url = new URL(value)
     const logout = url.pathname.endsWith('/logout')
@@ -65,7 +65,7 @@ function fixture() {
       refresh_token: 'rotation-' + f.exchanges,
     })
   }
-  f.start = (timeout = 4000) => desktopAuth({ issuer, site, store, request, open, timeout })
+  f.start = (timeout = 4000) => desktopAuth({ issuer, site, store: f.store ?? store, request, open, timeout })
   return f
 }
 
@@ -118,7 +118,7 @@ test('browser denial, native cancellation and timeout leave no durable login', a
   f.returnVia = () => app.cancel()
   assert.equal(await app.login('idp-qq'), null)
   f.returnVia = () => {}
-  await assert.rejects(f.start(60).login('idp-qq'), /超时/)
+  await assert.rejects(f.start(60).login('idp-qq'), /timeout/)
   assert.equal(f.saved, null)
   assert.equal(f.exchanges, 0)
 })
@@ -136,7 +136,7 @@ test('mismatched issuer, audience, client, broker, nonce, subject, session and A
 test('expired authorization is a retryable failure, not a user cancellation', async () => {
   const f = fixture()
   f.invalid = true
-  await assert.rejects(f.start().login('idp-qq'), /失效/)
+  await assert.rejects(f.start().login('idp-qq'), /expired/)
   assert.equal(f.saved, null)
 })
 
@@ -169,7 +169,7 @@ test('unavailable keys retain the retry path, but a changed subject ends the ses
   await f.start().login('wargaming-asia')
   const restored = f.start()
   f.keysOffline = true
-  await assert.rejects(restored.session(), /公钥/)
+  await assert.rejects(restored.session(), /keysUnavailable/)
   assert.ok(f.saved)
   // The production realm does not force rotation. Retry with the last verified credential.
   f.exchanges = 1
@@ -238,4 +238,50 @@ test('only packaged documents can use the bridge and only the API receives autho
   await run('/agent-assets/fallback')
   assert.equal(direct.mock.callCount(), 2)
   assert.deepEqual(calls, [[site, 'Bearer fixture', 'error'], [assets, null, 'error'], [assets, null, 'error']])
+})
+
+test('explicit login replaces unreadable storage and permits restart recovery', async t => {
+  const fs = require('node:fs')
+  const { join } = require('node:path')
+  const { protectedStore } = require('./desktop-store.cjs')
+  const dir = fs.mkdtempSync(join(require('node:os').tmpdir(), 'desktop-store-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  for (const bad of ['invalid JSON', 'cannot decrypt']) {
+    const f = fixture()
+    f.store = protectedStore(dir, {
+      isEncryptionAvailable: () => true,
+      encryptString: text => Buffer.from(text),
+      decryptString(bytes) {
+        if (bytes.toString() === 'cannot decrypt') throw new Error('unreadable')
+        return bytes.toString()
+      },
+    })
+    const path = join(dir, 'windows-session.bin')
+    fs.writeFileSync(path, bad)
+    const host = f.start()
+    await assert.rejects(async () => host.session(30))
+    assert.equal(fs.readFileSync(path, 'utf8'), bad)
+    assert.ok(await host.login('idp-qq'))
+    assert.ok(await f.start().session(30))
+  }
+})
+
+test('temporarily unavailable protected storage keeps the saved session and allows retry', async t => {
+  const fs = require('node:fs')
+  const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'desktop-retry-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  let available = true
+  const f = fixture()
+  f.store = require('./desktop-store.cjs').protectedStore(dir, {
+    isEncryptionAvailable: () => available,
+    encryptString: text => Buffer.from(text),
+    decryptString: bytes => bytes.toString(),
+  })
+  await f.start().login('idp-qq')
+  available = false
+  const host = f.start()
+  assert.throws(() => host.session(30), /unavailable/)
+  await assert.rejects(host.login('idp-qq'), { code: 'storage' })
+  available = true
+  assert.ok(await host.session(30))
 })

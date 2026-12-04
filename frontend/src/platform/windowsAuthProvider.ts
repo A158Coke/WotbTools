@@ -31,8 +31,14 @@ export function createWindowsAuthProvider(bridge: WindowsAuth): AuthProvider {
     get authenticated() { return !!current },
     get tokenParsed() { return current?.claims ?? null },
     token: () => current?.token ?? '',
-    async init() {
+    async init(options) {
       const expected = ++epoch
+      // Explicit recovery must reach the chooser even if the saved session cannot be read.
+      // Only the host clears storage when a new login actually starts.
+      if (options?.mode === 'login-recovery') {
+        apply(null, expected)
+        return
+      }
       apply(await bridge.session(30), expected)
     },
     async login(destination) {

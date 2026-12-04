@@ -109,3 +109,18 @@ describe('Windows AuthProvider', () => {
     expect(changed).not.toHaveBeenCalled()
   })
 })
+
+it('can start a new login after unreadable storage without retrying the broken restore', async () => {
+  const { provider, bridge } = setup()
+  bridge.session.mockRejectedValueOnce(new Error('unreadable'))
+  await expect(provider.init()).rejects.toThrow('unreadable')
+  await provider.init({ mode: 'login-recovery' })
+  expect(bridge.session).toHaveBeenCalledOnce()
+  expect(bridge.login).not.toHaveBeenCalled()
+  const login = provider.login()
+  expect(windowsLogin.value?.phase).toBe('choose')
+  await chooseWindowsProvider('idp-qq')
+  closeWindowsLogin()
+  expect(await login).toBe(true)
+  expect(provider.token()).toBe(session.token)
+})

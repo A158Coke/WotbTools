@@ -17,6 +17,17 @@
     "local": "Operations sign-in",
     "waitingHint": "Finish in your browser, including any phone confirmation. This window will check your account. The request expires after three minutes.",
     "cancelledHint": "Close the previous browser tab before trying again.",
+    "errors": {
+      "storage": "Protected storage is unavailable. Try again later.",
+      "keysUnavailable": "Cannot retrieve sign-in keys. Try again later.",
+      "network": "Cannot reach the sign-in service. Check your connection and try again.",
+      "expired": "Authorization expired. Sign in again.",
+      "rejected": "The sign-in service rejected the request. Sign in again.",
+      "identity": "Could not verify the provider, account or signature. Sign out of other accounts in your browser first.",
+      "profileNetwork": "Cannot reach your profile. Check your connection and try again.",
+      "profileMismatch": "Your profile could not confirm this account. Sign in again.",
+      "timeout": "Authorization timed out. Close the old tab and sign in again."
+    },
     "failedHint": "Check your connection, close the previous tab and try again.",
     "successHint": "Your account has been verified.",
     "cancel": "Cancel sign-in",

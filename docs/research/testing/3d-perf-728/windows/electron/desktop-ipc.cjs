@@ -1,10 +1,10 @@
-const { ipcMain, safeStorage, shell } = require('electron')
 const { isAppPage } = require('./desktop-config.cjs')
 const { desktopAuth, LoginFailure } = require('./desktop-auth.cjs')
 const { cancelOnPageExit } = require('./desktop-callback.cjs')
 const { protectedStore } = require('./desktop-store.cjs')
 
-function attachDesktop(window, config, directory, request) {
+function attachDesktop(window, config, directory, request, electron = require('electron')) {
+  const { ipcMain, safeStorage, shell, BrowserWindow } = electron
   const contents = window.webContents
   const auth = desktopAuth({ ...config, request, store: protectedStore(directory, safeStorage),
     open: url => shell.openExternal(url) })
@@ -21,7 +21,7 @@ function attachDesktop(window, config, directory, request) {
         return result
       } catch {
         // Never serialize provider responses, URLs or internal errors over IPC.
-        throw new Error('Windows authentication did not complete')
+        throw new Error('Windows operation did not complete')
       }
     })
   }
@@ -32,6 +32,8 @@ function attachDesktop(window, config, directory, request) {
     window.focus()
     if (!window.isFocused()) window.flashFrame(true)
   }
+  const print = require('./desktop-print.cjs').createPrinter(window, BrowserWindow)
+  handle('windows:print-points', print)
   handle('windows:session', seconds => auth.session(seconds))
   window.on('focus', () => window.flashFrame(false))
   handle('windows:cancel', () => auth.cancel())
@@ -40,7 +42,7 @@ function attachDesktop(window, config, directory, request) {
       const session = await auth.login(provider)
       return session ? { session } : { cancelled: true }
     } catch (error) {
-      return { error: error instanceof LoginFailure ? error.message : '' }
+      return { error: error instanceof LoginFailure ? error.code : '' }
     } finally {
       if (active()) focus()
     }

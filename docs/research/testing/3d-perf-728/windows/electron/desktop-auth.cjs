@@ -2,10 +2,15 @@ const { createHash } = require('node:crypto')
 const { clientId, callback, providers } = require('./desktop-config.cjs')
 const { browserReturn, random } = require('./desktop-callback.cjs')
 
-class LoginFailure extends Error {}
+class LoginFailure extends Error {
+  constructor(code) {
+    super(code)
+    this.code = code
+  }
+}
 
-async function step(message, action) {
-  try { return await action() } catch { throw new LoginFailure(message) }
+async function step(code, action) {
+  try { return await action() } catch { throw new LoginFailure(code) }
 }
 
 function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fetch }) {
@@ -28,7 +33,7 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
     const { createRemoteJWKSet, jwtVerify, customFetch } = await import('jose')
     keys ??= createRemoteJWKSet(new URL(oidc + 'certs'), {
       timeoutDuration: 8000,
-      [customFetch]: (url, options) => step('暂时无法获取认证公钥，请稍后重试。', async () => {
+      [customFetch]: (url, options) => step('keysUnavailable', async () => {
         const response = await request(url, options)
         if (!response.ok) throw new Error('Key service unavailable')
         return Response.json(await response.json())
@@ -48,7 +53,7 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
   }
 
   async function exchange(fields, expected, epoch, signal) {
-    const response = await step('无法连接认证服务，请检查网络后重试。', () => post('token', fields, signal))
+    const response = await step('network', () => post('token', fields, signal))
     const tokens = await response.json()
     const active = () => {
       signal.throwIfAborted()
@@ -59,10 +64,10 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
       if (tokens.error === 'invalid_grant') {
         current = null
         store.clear()
-        if (expected.nonce) throw new LoginFailure('本次授权已失效，请重新登录。')
+        if (expected.nonce) throw new LoginFailure('expired')
         return null
       }
-      throw new LoginFailure('认证服务未接受本次请求，请重新登录。')
+      throw new LoginFailure('rejected')
     }
     let result
     try {
@@ -73,7 +78,7 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
       current = null
       store.clear()
       if (!expected.nonce) return null
-      throw new LoginFailure('无法核对登录方式、账号或签名。请先退出浏览器中的其他账号。')
+      throw new LoginFailure('identity')
     }
     active()
     const { sub, sid } = result.claims
@@ -81,7 +86,7 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
     // Preserve a verified rotation across a temporary profile outage. A fresh login
     // becomes durable only after the API has confirmed the same account.
     if (!expected.nonce) store.write(saved)
-    const profile = await step('无法连接个人中心，请检查网络后重试。', () => request(site + '/api/users/profile', {
+    const profile = await step('profileNetwork', () => request(site + '/api/users/profile', {
       method: 'PUT', redirect: 'error', headers: { Authorization: 'Bearer ' + result.token },
       signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
     }))
@@ -93,9 +98,11 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
         store.clear()
         if (!expected.nonce) return null
       }
-      throw new LoginFailure('个人中心未能确认本次登录的账号。')
+      throw new LoginFailure('profileMismatch')
     }
-    if (expected.nonce) store.write(saved)
+    if (expected.nonce) {
+      try { store.write(saved) } catch { throw new LoginFailure('storage') }
+    }
     current = result
     return result
   }
@@ -114,7 +121,7 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
       return await run(signal)
     } catch (error) {
       if (controller.signal.aborted) return null
-      if (signal.aborted) throw new LoginFailure('等待授权超时。请关闭旧网页并重新登录。')
+      if (signal.aborted) throw new LoginFailure('timeout')
       throw error
     } finally {
       if (pending === controller) pending = null
@@ -134,6 +141,7 @@ function desktopAuth({ site, issuer, store, open, timeout = 180000, request = fe
     login(provider) {
       if (!providers.has(provider)) throw new Error('Unknown provider')
       return transaction(async signal => {
+        try { store.requireAvailable() } catch { throw new LoginFailure('storage') }
         const epoch = ++generation
         current = null
         refreshing = null

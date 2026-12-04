@@ -48,7 +48,7 @@ try {
     $appFiles = if ($Hosted) { 'hosted-entry.cjs', 'hosted.cjs', 'hosted-policy.cjs', 'protocol.cjs' } else { 'main.cjs', 'protocol.cjs', 'package.json' }
     if ($WindowsLogin) {
         $appFiles += 'desktop-config.cjs', 'desktop-auth.cjs', 'desktop-callback.cjs', 'desktop-store.cjs',
-            'desktop-return.cjs', 'desktop-ipc.cjs', 'desktop-preload.cjs', 'desktop-transport.cjs'
+            'desktop-print.cjs', 'desktop-return.cjs', 'desktop-ipc.cjs', 'desktop-preload.cjs', 'desktop-transport.cjs'
         $modules = New-Item -ItemType Directory -Path (Join-Path $app 'node_modules')
         $jose = Join-Path $PSScriptRoot 'node_modules/jose'
         $lock = Get-Content -Raw (Join-Path $PSScriptRoot 'package-lock.json') | ConvertFrom-Json -AsHashtable

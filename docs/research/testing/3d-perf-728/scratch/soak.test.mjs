@@ -4,7 +4,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { sampleRenderedStage, soakCanvasCheck } from './capture-policy.mjs'
-import { captureSoak } from './soak.mjs'
+import vm from 'node:vm'
+import { captureSoak as capture } from './soak.mjs'
+
+function captureSoak(options) {
+  const { page } = options
+  const window = new EventTarget()
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => true })
+  const observed = {
+    probe: fn => fn === sampleRenderedStage ? page.probe(fn) : vm.runInNewContext('(' + fn + ')()', { window, document }),
+    async callWith(fn, due) {
+      const state = await page.callWith(fn, due)
+      if (due && options.interrupt) options.interrupt(window, document)
+      return { ...state, uninterrupted: window.__soakForeground?.valid() }
+    },
+  }
+  return capture({ ...options, page: observed }).finally(() => assert.equal(window.__soakForeground, undefined))
+}
 
 test('后台观测保留真实焦点，前台长测拒绝同一无焦点窗口', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'wotb-soak-mode-'))
@@ -28,6 +44,16 @@ test('后台观测保留真实焦点，前台长测拒绝同一无焦点窗口',
     page, seek, presentation, result, seconds: 1, tolerance: 0.5, file: join(directory, presentation + '.jsonl'),
   })
   await assert.rejects(observe('foreground', {}), { stopReason: 'invalid-identity' })
+  for (const interrupt of [
+    window => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')) },
+    (_, document) => document.dispatchEvent(new Event('visibilitychange')),
+  ]) {
+    const result = {}
+    const focused = { ...page, callWith: async (...args) => ({ ...await page.callWith(...args), foreground: true }) }
+    await assert.rejects(captureSoak({ page: focused, seek, interrupt, seconds: 1, tolerance: 0.5,
+      file: join(directory, 'interrupted.jsonl'), result }), { stopReason: 'invalid-identity' })
+    assert.equal(result.foregroundCheck.passed, false)
+  }
   const result = {}
   await observe('offscreen', result)
   assert.equal(result.presentation, 'offscreen')

@@ -198,3 +198,5 @@ export async function sampleRenderedStage() {
   }
 }
 
+
+export const soakForegroundCheck = 'continuous-focus-visibility-v1'

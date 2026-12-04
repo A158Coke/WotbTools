@@ -6,6 +6,9 @@ function protectedStore(directory, safeStorage) {
   const clear = () => fs.rmSync(path, { force: true })
   return {
     clear,
+    requireAvailable() {
+      if (!safeStorage.isEncryptionAvailable()) throw new Error('Protected storage unavailable')
+    },
     read() {
       if (!fs.existsSync(path)) return null
       if (!safeStorage.isEncryptionAvailable()) throw new Error('Protected storage unavailable')

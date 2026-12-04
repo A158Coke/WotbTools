@@ -68,3 +68,22 @@ it('offers a way out of browser logout without claiming remote success', async (
   await flushPromises()
   expect(document.querySelector('[role=dialog]')).toBeNull()
 })
+
+for (const lang of ['en', 'ru', 'zh']) {
+  it('localizes host errors and preserves verified names in ' + lang, async () => {
+    const messages = (await import(`../locales/${lang}.json`)).default.windowsLogin
+    wrapper = mount(WindowsLoginDialog, {
+      attachTo: document.body,
+      global: { mocks: { $t: key => key.split('.').slice(1).reduce((v, k) => v?.[k], messages) ?? key } },
+    })
+    for (const result of [{ error: 'timeout' }, { error: 'network' }, { error: 'unknown' }, { account: '已核验玩家' }]) {
+      const done = requestWindowsLogin({ authorize: async () => result, cancel: vi.fn() })
+      await flushPromises()
+      document.querySelector('[data-testid=windows-asia]').click()
+      await flushPromises()
+      expect(document.body.textContent).toContain(result.account ?? messages.errors[result.error] ?? messages.failedHint)
+      closeWindowsLogin()
+      await done
+    }
+  })
+}

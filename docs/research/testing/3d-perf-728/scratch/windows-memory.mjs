@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { soakCanvasCheck } from './capture-policy.mjs'
+import { soakCanvasCheck, soakForegroundCheck } from './capture-policy.mjs'
 
 // 采样器仅输出数值、UTC、进程角色和状态码。字段不含需转义的逗号。
 function processSnapshots(csv, rootPid) {
@@ -73,6 +73,10 @@ export function summarizeProcessMemory(run, csv, maxGapMs) {
       ? null : 'Missing soak boundary or incomplete final-five-minute process coverage'
     if (!steadyStateUnavailable && soak.canvasCheck !== soakCanvasCheck) {
       steadyStateUnavailable = 'No verified temporal replay canvas samples within the soak loops'
+    }
+    if (!steadyStateUnavailable && soak.presentation !== 'offscreen' &&
+        (soak.foregroundCheck?.version !== soakForegroundCheck || soak.foregroundCheck.passed !== true)) {
+      steadyStateUnavailable = 'No verified continuous foreground coverage'
     }
   }
   return { rootProcessId: run.rootProcessId, score, soakCoverage, finalFiveMinutes, maxAllowedGapMs: maxGapMs,

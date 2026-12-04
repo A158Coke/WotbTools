@@ -36,7 +36,7 @@ watch(state, async (next, previous) => {
         <CircleCheck v-if="state.phase === 'success'" aria-hidden="true" />
         <Monitor v-else-if="state.phase === 'waiting' || state.phase === 'signingOut'" aria-hidden="true" />
         <TriangleAlert v-else aria-hidden="true" />
-        <p>{{ state.detail || $t('windowsLogin.' + state.phase + 'Hint') }}</p>
+        <p>{{ state.phase === 'failed' && state.detail ? $t('windowsLogin.errors.' + state.detail) : state.detail || $t('windowsLogin.' + state.phase + 'Hint') }}</p>
       </div>
     </div>
     <template #actions>

@@ -1,5 +1,7 @@
 import { shallowRef } from 'vue'
 
+const failures = new Set(['storage', 'keysUnavailable', 'network', 'expired', 'rejected', 'identity', 'profileNetwork', 'profileMismatch', 'timeout'])
+
 type Phase = 'choose' | 'waiting' | 'cancelled' | 'failed' | 'success' | 'signingOut' | 'logoutIncomplete'
 type Result = { account: string } | { error: string } | { cancelled: true }
 type Actions = { authorize: (provider: string) => Promise<Result>; cancel: () => Promise<void> }
@@ -35,7 +37,7 @@ export async function chooseWindowsProvider(provider: string) {
     const result = await owner.authorize(provider)
     if (pending !== owner) return
     if ('account' in result) windowsLogin.value = { phase: 'success', detail: result.account }
-    else if ('error' in result) windowsLogin.value = { phase: 'failed', detail: result.error }
+    else if ('error' in result) windowsLogin.value = { phase: 'failed', detail: failures.has(result.error) ? result.error : undefined }
     else windowsLogin.value = { phase: 'cancelled' }
   } catch {
     if (pending === owner) windowsLogin.value = { phase: 'failed' }
