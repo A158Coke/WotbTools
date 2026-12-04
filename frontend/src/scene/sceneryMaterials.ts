@@ -71,6 +71,7 @@ export function makeBillboardMaterial(m: GltfSceneMaterial): ShaderMaterial {
         vp += _corner.xyz * ws;
         vViewDist = length(vp);
         gl_Position = projectionMatrix * vec4(vp, 1.0);
+        // @mapFogView vp
         #include <logdepthbuf_vertex>
         vUv = uv;
         vOcc = color.r;
@@ -95,6 +96,7 @@ export function makeBillboardMaterial(m: GltfSceneMaterial): ShaderMaterial {
         if (c.a < uAlphaCut) discard;
         float occ = min(vOcc / max(uOccMean, 0.001), 1.25);
         gl_FragColor = vec4(c.rgb * min(occ * uSH, vec3(uProdClamp)), c.a);
+        // @mapFogColor
       }`,
     side: THREE.DoubleSide,
   });
@@ -138,6 +140,7 @@ export function makeSpeedtreeStaticMaterial(m: GltfSceneMaterial, opaqueEnough: 
         vec4 viewPosition = im * vec4(position, 1.0);
         vViewDist = length(viewPosition.xyz);
         gl_Position = projectionMatrix * viewPosition;
+        // @mapFogView viewPosition.xyz
         #include <logdepthbuf_vertex>
         vUv = uv;
         vOcc = ${hasVC ? 'color.r' : '1.0'};
@@ -158,6 +161,7 @@ export function makeSpeedtreeStaticMaterial(m: GltfSceneMaterial, opaqueEnough: 
         vec4 c = texture2D(map, vUv);
         if (c.a < uAlphaCut) discard;
         gl_FragColor = vec4(c.rgb * (vOcc * uSH), c.a * uOpacity);
+        // @mapFogColor
       }`,
     side: THREE.DoubleSide,
     transparent: blend,
@@ -312,6 +316,7 @@ export function makeBlendLayerMaterial(m: GltfSceneMaterial, maskTex: Texture | 
         mat4 im = modelMatrix;
         #endif
         gl_Position = projectionMatrix * viewMatrix * im * vec4(position, 1.0);
+        // @mapFogView (viewMatrix * im * vec4(position, 1.0)).xyz
         #include <logdepthbuf_vertex>
         vUv = uv;
         #ifdef USE_LAYER_MASK
@@ -358,6 +363,7 @@ export function makeBlendLayerMaterial(m: GltfSceneMaterial, maskTex: Texture | 
         #endif
         if (a < uAlphaCut) discard;
         gl_FragColor = vec4(c.rgb * uTint, mix(1.0, a, uUseAlpha));
+        // @mapFogColor
       }`,
     transparent,
     depthWrite: !transparent,

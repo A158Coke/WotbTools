@@ -36,6 +36,7 @@ interface AmbientSprite {
   emitterOffset?: Vec3
   ignoreWorldScale?: boolean
   softDepthSlope?: number
+  startEvent?: "battleStart"
   fuseBlendEdges?: [number, number]
   lod?: Lod
   nativeLife?: boolean
@@ -112,6 +113,7 @@ function ambientSprite(value: unknown): value is AmbientSprite {
     && (p.emitterOffset === undefined || (p.ignoreWorldScale === true && vector(p.emitterOffset, 3)))
     && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
     && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
+    && (p.startEvent === undefined || p.startEvent === "battleStart")
     && (p.softDepthSlope === undefined || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
     && (p.basis === undefined || vector(p.basis, 4))
     && (p.lod === undefined || (!!p.lod && vector(p.lod.distances, 4)
@@ -221,6 +223,7 @@ export async function buildAmbientSprites(gltf: ParsedGltf, activeVariant: strin
     const texture = await loading
     if (!texture) continue
     const material = makeSpriteMaterial(entry, texture)
+    material.userData.startEvent = entry.startEvent
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(), material)
     mesh.position.set(...entry.position)
     if (entry.basis) mesh.quaternion.fromArray(entry.basis)

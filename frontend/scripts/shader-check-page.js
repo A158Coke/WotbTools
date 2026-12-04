@@ -11,6 +11,7 @@ import { groundShaderMaterial } from '../src/scene/groundPass.js'
 import { makeSpriteMaterial } from '../src/scene/playback/ambientSprites.js'
 import { makeParticleMaterial } from '../src/scene/playback/ambientParticleShaders.js'
 import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
+import { createDynamicMapFog } from '../src/scene/playback/dynamicMapFog.js'
 import { createArmorShaderContext, standardDepthMaterial } from '../src/scene/viewer/armorShaders.js'
 import { ANIMATION_DEFAULTS, buildPaint } from '../src/scene/tankViewer/projectedPaint.js'
 
@@ -175,13 +176,27 @@ try {
   const logRenderer = new THREE.WebGLRenderer({ antialias: false, logarithmicDepthBuffer: true })
   logRenderer.setSize(64, 64)
   document.body.appendChild(logRenderer.domElement)
+  const dynamicFog = createDynamicMapFog({
+    countdownStart: 420, fogStart: [[0, -400], [120, -250]], fogEnd: [[0, 700], [120, 250]],
+  }, {
+    VERTEX_FOG: true, FOG_LINEAR: true, fogStart: -250, fogEnd: 700, fogLimit: 0.97,
+    raw: { fogColor: [1.006211, 0.869946, 0.597432, 1] },
+  })
+  if (!dynamicFog) throw new Error('Invalid dynamic fog fixture')
+  dynamicFog.update(0, [], 105)
+  function verifyFogPrograms(webgl, root) {
+    for (const mesh of root.children) {
+      const program = webgl.properties.get(mesh.material).currentProgram
+      if (!program?.getUniforms().map.uMapFogRange) throw new Error('Dynamic fog uniform missing from compiled program')
+    }
+  }
   // 地图环境层（Normandy 火焰图集 + 烟雾粒子）：真实编译两条 shader 路径。
   {
     const spriteEntry = {
       texture: 0, frames: [[0.1, 0.2, 0.3, 0.4, 0, 0, 1, 1], [0.5, 0.2, 0.3, 0.4, 0, 0, 1, 1]],
       position: [0, 0, 0], size: [20, 11], axes: 'x', blend: 'additive', color: [1, 0.8, 0.5],
       duration: 100, life: 2, start: 0, end: 100, fps: 15, loopFrames: true, blendFrames: true,
-      alpha: 0.4, lod: { distances: [50, 100, 200, 3.4e38], active: [false, true, true, true] },
+      alpha: 0.4, softDepthSlope: 0.15, lod: { distances: [50, 100, 200, 3.4e38], active: [false, true, true, true] },
     }
     const particleEntry = {
       texture: 0, shape: 'disc', position: [0, 0, 0], frames: [[0.1, 0.2, 0.3, 0.4, 0, 0, 1, 1]],
@@ -199,11 +214,32 @@ try {
     const particleMesh = new THREE.Mesh(buildParticleGeometry(particleEntry).geometry,
       makeParticleMaterial(particleEntry, texture, 90 / 60))
     const ambientScene = new THREE.Scene()
-    ambientScene.add(spriteMesh, particleMesh)
+    const softParticleMesh = new THREE.Mesh(particleMesh.geometry,
+      makeParticleMaterial({ ...particleEntry, softDepthSlope: 0.15 }, texture, 90 / 60))
+    ambientScene.add(spriteMesh, particleMesh, softParticleMesh)
     renderer.render(ambientScene, camera)
     logRenderer.render(ambientScene, camera)
-    built.push('ambient-sprites/particles(fire/smoke)')
+    built.push('ambient-sprites/particles(fire/soft-smoke)')
+    dynamicFog.bind(ambientScene)
+    renderer.render(ambientScene, camera)
+    logRenderer.render(ambientScene, camera)
+    verifyFogPrograms(renderer, ambientScene)
+    verifyFogPrograms(logRenderer, ambientScene)
+    built.push('dynamic-fog(particles, soft depth, logdepth)')
   }
+  const fogScene = new THREE.Scene()
+  fogScene.add(
+    new THREE.Mesh(geo(), groundMat.clone()),
+    new THREE.Mesh(geo(), new THREE.MeshLambertMaterial()),
+    new THREE.Mesh(geo(), makeLightmappedMaterial(fakeMat({ opacity: 0.5, userData: { alphaBlend: true } }), T)),
+    grassMesh(),
+  )
+  dynamicFog.bind(fogScene)
+  renderer.render(fogScene, camera)
+  logRenderer.render(fogScene, camera)
+  verifyFogPrograms(renderer, fogScene)
+  verifyFogPrograms(logRenderer, fogScene)
+  built.push('dynamic-fog(terrain, scenery, grass, logdepth)')
   renderer.render(scene, camera)
   const fxScene = new THREE.Scene()
   fxScene.add(battleFxScene().root)

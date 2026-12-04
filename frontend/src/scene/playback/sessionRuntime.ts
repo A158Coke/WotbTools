@@ -42,6 +42,7 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
     S.battle.dispose();
     S.pickReporter.dispose({ scene: S.scene, disposeObject3D });
     S.waterReflection.dispose();
+    S.mapParticleDepth.dispose();
     S.mapWorld.dispose();
     if (!keepPresentation) S.annotationScene.clearSessionProjection();
     S.clearBases();

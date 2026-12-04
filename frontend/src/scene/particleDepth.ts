@@ -10,16 +10,33 @@ function bindDepth(materials: SoftMaterials, target: THREE.WebGLRenderTarget | n
   }
 }
 
-export function createAttachmentParticleDepth() {
+export function createParticleDepth() {
   const size = new THREE.Vector2()
   let target: THREE.WebGLRenderTarget | null = null
 
+  let bound: SoftMaterials = []
+  function unbind() {
+    for (const { uniforms } of bound) {
+      uniforms.uSoftDepth.value = null
+      uniforms.uSoftDepthSize.value.set(0, 0)
+    }
+    bound = []
+  }
+
   function dispose() {
+    unbind()
     target?.dispose()
     target = null
   }
 
-  function capture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, materials: SoftMaterials) {
+  function capture(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    materials: SoftMaterials,
+    excludedRoots: readonly THREE.Object3D[] = [],
+  ) {
+    unbind()
     if (!materials.length) {
       dispose()
       return
@@ -38,11 +55,15 @@ export function createAttachmentParticleDepth() {
     const previousMipmap = renderer.getActiveMipmapLevel()
     const previousClear = renderer.autoClear
     const previousShadowUpdate = renderer.shadowMap.autoUpdate
+    const previousShadowNeedsUpdate = renderer.shadowMap.needsUpdate
+    const visibleRoots = excludedRoots.filter(root => root.visible)
     // Never bind the depth image to a sampler while that same image is attached.
     bindDepth(materials, null, camera)
     try {
       renderer.autoClear = false
       renderer.shadowMap.autoUpdate = false
+      renderer.shadowMap.needsUpdate = false
+      for (const root of visibleRoots) root.visible = false
       renderer.setRenderTarget(target)
       renderer.clear(true, true, false)
       renderer.render(scene, camera)
@@ -50,9 +71,12 @@ export function createAttachmentParticleDepth() {
       renderer.setRenderTarget(previousTarget, previousFace, previousMipmap)
       renderer.autoClear = previousClear
       renderer.shadowMap.autoUpdate = previousShadowUpdate
+      renderer.shadowMap.needsUpdate = previousShadowNeedsUpdate
+      for (const root of visibleRoots) root.visible = true
     }
     bindDepth(materials, target, camera)
+    bound = materials
   }
 
-  return { capture, dispose }
+  return { capture, unbind, dispose }
 }

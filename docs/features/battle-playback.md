@@ -4,6 +4,15 @@
 > 数据来源与素材权威见 [reference/maps.md](../reference/maps.md)（内部 code ↔ 展示名 ↔ 语义 mapId ↔ 素材）。
 > 生产口径：回放 timeline 事实按 canonical 语义；AoI hidden = UNKNOWN；禁止跨 AoI gap 插值；死亡 clamp 到权威死亡时刻。
 
+
+## 地图特效
+
+地图预览从进入当前地图开始推进场景动作，回放使用原始回放秒数，暂停与跳转可以直接复现该时间点。依赖开战的效果只在回放记录真实战斗阶段时启动。地图预览用打开场景的时刻模拟开战。
+
+11.22.0 诺曼底两种地图条目共用四个场景进场的飞机动作。数据包用 glTF 骨骼轨道保存位移、旋转和比例。被本局变体过滤掉的节点无动作。飞机从静态网格批次和地面遮挡采样中移除。地面起火的两个速率发射层从开战第 13 秒开始。
+
+荒原按资源 `blitz/dynamic_fog.yaml` 的分段时间更新雾近距和远距。开战前使用该图的静态雾，雾在 90–120、150–180、210–240 秒之间过渡，240 秒后保持最后一组值。采用客户端的视空间欧氏距离和雾上限，应用到地形、布景光照图、树、草和地图粒子。荷兰的八个常驻发光精灵保留颜色、透明度曲线和深度柔化，柔化在主相机画面采样。
+
 ## 数据流与权威边界
 
 `.wotbreplay` → `parseLocalPlayback`（`frontend/src/replay-local/playback/`）→ `BattlePlaybackDataset` / `MapOverview` → `BattlePlaybackPanel` → `BattlePlayback.vue` 的 V2 检查器（`V2VehicleInspector`）。解析在本机完成，服务器没有 playback parser，也没有 `battle-playback-v2` / `map-overview` HTTP 端点。

@@ -163,6 +163,7 @@ export interface PlaybackHost extends SceneState, Required<Pick<SessionLifecycle
   contactShadowCtl: ReturnType<typeof import('./contactShadowControl.js').createContactShadowControl>
   vehicleLife: ReturnType<typeof import('./vehicleLife.js').createVehicleLife>
   replacedAt: ReturnType<typeof import('./identity.js').makeReplacedAt>
+  mapParticleDepth: ReturnType<typeof import('../particleDepth.js').createParticleDepth>
   frameMeter: ReturnType<typeof import('../frameMeter.js').createFrameMeter>
   perfProbe: ReturnType<typeof import('./perfProbe.js').createPerfProbe>
   pickReporter: ReturnType<typeof import('./pickReport.js').createPickReporter>

@@ -13,6 +13,7 @@ import type { GltfSceneMaterial, SceneryFlow } from './sceneryMaterials.js';
 
 export interface ParsedGltf {
   scene: Object3D
+  animations?: THREE.AnimationClip[]
   parser?: {
     json?: { materials?: Array<{ extras?: Record<string, unknown> } | null> | null }
     associations?: Map<object, { materials?: number }>

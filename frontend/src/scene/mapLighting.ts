@@ -11,6 +11,7 @@ export interface MapLightingData {
   } | null
   ibl?: Record<string, number> | null
   dynamicLights?: DynamicLightRecord[] | null
+  fog?: unknown
 }
 
 export interface DynamicLightRecord {

@@ -9,6 +9,7 @@ import { mergeCoincidentWaterMeshes } from './waterMerge.js'
 import { buildAmbientSprites } from './ambientSprites.js'
 import { buildAmbientParticles } from './ambientParticles.js'
 import { canCastScenerySunShadow } from './sunShadow.js'
+import { installMapMotion } from './mapMotion.js'
 import { makeWaterCoast, buildCorridorRefineMask } from '../groundPass.js'
 import {
   collectInstanceEntries, groupInstanceBatches, buildInstancedMesh, buildStandaloneLightmappedMeshes,
@@ -140,7 +141,7 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
     strictSurfaces,
     masks,
     groundLayers, waterCoast, debug: DEBUG,
-    onMesh: (o, waterMarked) => { sceneryMeshes.push({ o, water: waterMarked }); },
+    onMesh: (o, waterMarked) => { if (o.userData.mapMotion !== true) sceneryMeshes.push({ o, water: waterMarked }); },
     skyFlagsAvailable,
   });
 
@@ -214,7 +215,9 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
 
 
   gltf.scene.updateMatrixWorld(true);
-  const allEntries: SlottedEntry[] = canonicalizeEntryMaterials(collectInstanceEntries(gltf.scene));
+  const allEntries: SlottedEntry[] = canonicalizeEntryMaterials(
+    collectInstanceEntries(gltf.scene).filter(entry => entry.node.userData.mapMotion !== true),
+  );
   const batchable = (e: SlottedEntry) =>
     !(e.node.userData && e.node.userData.isSky)
       && !isWaterNode(e.name, e.material)
@@ -326,6 +329,7 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   });
   gltf.scene.traverse((o) => { o.matrixAutoUpdate = false; });
   mapScenery.matrixAutoUpdate = false;
+  installMapMotion(mapScenery, gltf);
   writes.variantLabel = activeVariant;
   return { stale: false, writes };
 }

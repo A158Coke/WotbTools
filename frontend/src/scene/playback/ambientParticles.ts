@@ -81,6 +81,7 @@ export interface AmbientParticles {
   emitterOffset?: Vec3
   ignoreWorldScale?: boolean
   softDepthSlope?: number
+  startEvent?: "battleStart"
   fuseBlendEdges?: [number, number]
   lod?: { distances: number[]; active: boolean[] }
 }
@@ -161,6 +162,7 @@ function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.emitterOffset === undefined || (p.ignoreWorldScale === true && triple(p.emitterOffset)))
     && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
     && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
+    && (p.startEvent === undefined || p.startEvent === "battleStart")
     && (p.softDepthSlope === undefined || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
     && (p.basis === undefined || (Array.isArray(p.basis) && p.basis.length === 4 && p.basis.every(Number.isFinite)))
     && (p.lod === undefined || (!!p.lod && Array.isArray(p.lod.distances) && p.lod.distances.length === 4
@@ -388,6 +390,7 @@ export async function buildAmbientParticles(gltf: ParsedGltf, activeVariant: str
       geometry = buildParticleGeometry(entry).geometry
       for (const orientation of orientations) {
         const material = makeParticleMaterial({ ...entry, orientation }, texture, particleCycle(entry, instances))
+        material.userData.startEvent = entry.startEvent
         const mesh = new THREE.Mesh(geometry, material)
         mesh.position.set(...entry.position)
         // The vertex shader owns spawn placement and motion.

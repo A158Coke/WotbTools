@@ -111,6 +111,7 @@ export function makeLightmappedMaterial(m: GltfSceneMaterial, atlasTex: Texture 
         #endif
         vec4 wp = im * vec4(position, 1.0);
         gl_Position = projectionMatrix * viewMatrix * wp;
+        // @mapFogView (viewMatrix * wp).xyz
         #include <logdepthbuf_vertex>
         // 世界位置/法线（环境反射的反射向量用世界系，客户端 materials-vp.sl:274-276 同式）：
         // ⚠️ 声明了 varying 就必须真的赋值——只写不声明/只声明不写都会让整材质编译失败，
@@ -210,6 +211,7 @@ export function makeLightmappedMaterial(m: GltfSceneMaterial, atlasTex: Texture 
 #else
         gl_FragColor = vec4(color, 1.0);
 #endif
+        // @mapFogColor
       }`,
     defines: Object.assign(scrolls ? { TEXTURE_SCROLL: 1 } : {},
                            env ? { ENV_REFLECTION: 1 } : {},
@@ -263,6 +265,7 @@ export function makeDecalMaterial(m: GltfSceneMaterial, cmTex: Texture | null | 
         #endif
         vec4 wp = im * vec4(position, 1.0);
         gl_Position = projectionMatrix * viewMatrix * wp;
+        // @mapFogView (viewMatrix * wp).xyz
         #include <logdepthbuf_vertex>
         vUv = uv;
         vUv1 = uv1;
@@ -299,6 +302,7 @@ export function makeDecalMaterial(m: GltfSceneMaterial, cmTex: Texture | null | 
 #else
         gl_FragColor = vec4(base.rgb * uTint * shadowColor * 2.0, 1.0);
 #endif
+        // @mapFogColor
       }`,
     defines: Object.assign({},
                            lmTex && opts.separateLm ? { DECAL_SEPARATE_LM: 1 } : {},

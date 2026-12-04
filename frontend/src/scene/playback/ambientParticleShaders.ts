@@ -240,6 +240,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         #endif
         ${softParticleVertex}
         gl_Position = projectionMatrix * center;
+        // @mapFogView center.xyz
         #include <logdepthbuf_vertex>
       }`
 
@@ -282,6 +283,7 @@ export const ambientParticleFragment = (blend: ParticleBlend) => `
                        curveAt(uColorCurveB, vOverLife));
         }
         gl_FragColor = vec4(sprite.rgb * color, sprite.a * uAlpha * vOpacity);
+        // @mapFogColor
         ${softParticleOutput(blend)}
         ${particleBlendOutput(blend)}
       }`

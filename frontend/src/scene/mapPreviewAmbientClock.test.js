@@ -11,16 +11,16 @@ const asmSrc = readFileSync(resolve(here, 'sceneryAssembly.ts'), 'utf8').replace
 describe('地图预览环境动画时钟', () => {
   it('回放模式用回放时钟写 uTime', () => {
     expect(src).toMatch(/const mapMode = !!store\.mapReady && !store\.hasData;/)
-    expect(src).toMatch(/if \(!mapMode\) \{/)
-    expect(src).toMatch(/for \(const mm of animLayerMats\) mm\.uniforms\.uTime\.value = secs;/)
+    expect(src).toMatch(/const replaySeconds = T;/)
+    expect(src).toMatch(/startEvent === 'battleStart'\s*\? battleEffectTime\(replaySeconds, battleStart\)\s*: mapSeconds/)
     expect(src).not.toMatch(/AMBIENT_T/)
   })
 
   it('地图预览动画持续推进，回放保留空闲帧短路', () => {
     expect(src).toMatch(/previewClock \+= dt;/)
     expect(src).toMatch(/if \(previewEpoch !== epoch\) \{\s*previewEpoch = epoch;\s*previewClock = 0;/)
-    expect(src).toMatch(/for \(const mm of animLayerMats\) mm\.uniforms\.uTime\.value = previewClock;/)
-    expect(src).toMatch(/mapAnimating = mapMode && animLayerMats\.length > 0/)
+    expect(src).toMatch(/const mapSeconds = mapMode \? previewClock : replaySeconds;/)
+    expect(src).toMatch(/mapAnimating = mapMode && \(animLayerMats\.length > 0 \|\| !!mapMotion \|\| hasDynamicFog\)/)
     expect(src).toMatch(/const busy = mapAnimating \|\|/)
     expect(src).toMatch(/if \(!busy\) \{[\s\S]*?return;/)
   })
