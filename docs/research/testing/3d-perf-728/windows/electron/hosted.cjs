@@ -2,9 +2,10 @@ const { app, BrowserWindow, Menu, net, protocol, session, shell } = require('ele
 const { mkdirSync, realpathSync } = require('node:fs')
 const { join } = require('node:path')
 const { serveBundle } = require('./protocol.cjs')
-const { site, offline, allowsNavigation, externalLink, protectSiteDocument } = require('./hosted-policy.cjs')
+const { site, offline, allowsNavigation, externalLink, protectSiteDocument, preferWindowsGpu } = require('./hosted-policy.cjs')
 
 function start({ visible = true, desktop = null, dataPath, configureTestSession } = {}) {
+  preferWindowsGpu(process.platform, app.commandLine)
   const origin = desktop ? offline : site
   const suffix = desktop ? ' Login ' + require('node:crypto').createHash('sha256')
     .update(JSON.stringify(desktop)).digest('hex').slice(0, 16) : ''

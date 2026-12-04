@@ -60,4 +60,11 @@ function protectSiteDocument({ url, resourceType, responseHeaders }) {
   return headers
 }
 
-module.exports = { site, identity, assets, offline, allowsNavigation, externalLink, protectSiteDocument }
+// Called before app.ready. Keep explicit power choices and Chromium's GPU safeguards.
+function preferWindowsGpu(platform, commandLine) {
+  if (platform !== 'win32' || commandLine.hasSwitch('force_low_power_gpu') ||
+      commandLine.hasSwitch('force_high_performance_gpu')) return
+  commandLine.appendSwitch('force_high_performance_gpu')
+}
+
+module.exports = { preferWindowsGpu, site, identity, assets, offline, allowsNavigation, externalLink, protectSiteDocument }

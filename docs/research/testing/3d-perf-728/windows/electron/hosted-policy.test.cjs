@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { site, identity, offline, allowsNavigation, externalLink, protectSiteDocument } = require('./hosted-policy.cjs')
+const { preferWindowsGpu, site, identity, offline, allowsNavigation, externalLink, protectSiteDocument } = require('./hosted-policy.cjs')
 
 const main = { hosted: true, mainFrame: true }
 const sub = { hosted: true, mainFrame: false }
@@ -49,4 +49,19 @@ test('the hosted CSP adds restrictions without replacing existing site or issuer
   assert.equal(protectSiteDocument({ url: site, resourceType: 'xhr', responseHeaders }), responseHeaders)
   const silent = protectSiteDocument({ url: site + '/silent-check-sso.html', resourceType: 'subFrame' })
   assert.match(silent['Content-Security-Policy'][0], /frame-ancestors 'self' https:\/\/auth\.wotbtools\.com/)
+})
+
+test('Windows requests a high-performance GPU by default and respects explicit choices', () => {
+  function added(platform, existing = []) {
+    const switches = []
+    preferWindowsGpu(platform, {
+      hasSwitch: name => existing.includes(name),
+      appendSwitch: name => switches.push(name),
+    })
+    return switches
+  }
+  assert.deepEqual(added('win32'), ['force_high_performance_gpu'])
+  assert.deepEqual(added('win32', ['force_low_power_gpu']), [])
+  assert.deepEqual(added('win32', ['force_high_performance_gpu']), [])
+  assert.deepEqual(added('linux'), [])
 })
