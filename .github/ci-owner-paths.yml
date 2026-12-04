@@ -59,6 +59,8 @@ ai_service:
   - 'common/tank_tactical_profiles.json'
   - 'common/map-semantics/**'
 frontend:
+  - 'scripts/pr-preflight.mjs'
+  - 'scripts/ci/preflight/**'
   - '.github/workflows/frontend.yml'
   - '.github/workflows/frontend-replica.yml'
   - '.dockerignore'
@@ -163,6 +165,7 @@ observability:
   - 'infra/tofu/grafana/**'
   - '.github/workflows/ci-observability.yml'
 deployment:
+  - 'scripts/pr-preflight.mjs'
   - '.github/workflows/ai-service.yml'
   - '.github/workflows/gitee-mirror.yml'
   - '.github/workflows/tx-runtime-check.yml'
