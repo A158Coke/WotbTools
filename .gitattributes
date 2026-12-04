@@ -17,3 +17,9 @@
 frontend/scripts/verify-agent-wasm-dist.mjs text eol=lf
 /ops/add-node text eol=lf
 /infra/ansible/** text eol=lf
+deploy/assets/Caddyfile text eol=lf
+deploy/assets/dataset.sh text eol=lf
+deploy/assets/verify.sh text eol=lf
+deploy/assets/rehearse-wg-candidate.sh text eol=lf
+tools/wg_assets.lock.json text eol=lf
+tools/wg-assets/** text eol=lf

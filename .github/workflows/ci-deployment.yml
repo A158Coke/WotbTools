@@ -222,6 +222,20 @@ jobs:
           grep -Eqi '^access-control-allow-origin: https://wotbtools\.com\s*$' "$work/compare.headers"
           bash deploy/assets/test-android-download-http.sh "$base" "$work/downloads"
           echo 'asset-origin Compose and Caddy request-level smoke: PASS'
+      - name: WG candidate staging and recovery with the pinned release helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          agent="$work/agent"
+          pin="$(python3 -c 'import json;print(json.load(open("tools/wg_assets.lock.json"))["upstream"]["commit"])')"
+          git init -q "$agent"
+          bash scripts/ci/run-with-network-retry.sh "Fetch pinned WG release helper" \
+            git -C "$agent" fetch --depth=1 https://github.com/fanypcd/WoT-Blitz-Agent.git "$pin"
+          container="$(docker create caddy:2.10.2-alpine)"
+          docker cp "$container:/usr/bin/caddy" "$work/caddy"
+          docker rm "$container" >/dev/null
+          CADDY="$work/caddy" python3 deploy/test-wg-candidate.py "$agent"
       - name: Workflow and ToFu safety fixtures
         run: |
           set -euo pipefail
