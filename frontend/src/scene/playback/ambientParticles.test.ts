@@ -60,6 +60,11 @@ describe('scene-add particle effects', () => {
     expect(samples).toBe(6)
     expect(data[2]).toBe(0)
     expect(data[samples * 4 - 2]).toBeCloseTo(2 * 5 / 60)
+    const rotatedChild = buildParticleGeometry({ ...row,
+      basis: [0, Math.SQRT1_2, 0, Math.SQRT1_2],
+      nestedSource: { ...row.nestedSource!, basis: [0, 0, 0, 1] },
+    })
+    expect(rotatedChild.nestedPaths!.data).toEqual(data)
     const material = makeParticleMaterial(row, new THREE.Texture(), 1, result.nestedPaths)
     expect(material.defines.NESTED_PARTICLES).toBe(1)
     expect(material.uniforms.uNestedInheritPosition.value).toBe(true)

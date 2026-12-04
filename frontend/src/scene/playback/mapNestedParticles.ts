@@ -14,6 +14,7 @@ export interface OverLifeForce {
 
 export interface NestedSource {
   inheritPosition: boolean
+  basis?: [number, number, number, number]
   source: {
     shape: 'disc' | 'point'
     count: number
@@ -53,7 +54,8 @@ export function isOverLifeForce(force: OverLifeForce): boolean {
 
 export function isNestedSource(value: NestedSource): boolean {
   const source = value?.source
-  if (!source || typeof value.inheritPosition !== 'boolean') return false
+  if (!source || typeof value.inheritPosition !== 'boolean'
+      || (value.basis !== undefined && !vector(value.basis, 4))) return false
   const { count, life, birthWindow, shape, size, sizeVariation, forces, simple } = source
   return (shape === 'disc' || shape === 'point') && vector(birthWindow, 2)
     && birthWindow[0] >= 0 && birthWindow[0] < birthWindow[1]
@@ -103,7 +105,7 @@ function makeParentPaths(p: AmbientParticles, parents: number[], draw: Draw) {
   const samples = Math.ceil(source.life / STEP)
   const data = new Float32Array(samples * parents.length * 4)
   const random = (index: number, salt: number) => draw(index + salt / 29)
-  const basis = new THREE.Quaternion().fromArray(p.basis ?? [0, 0, 0, 1]).normalize()
+  const basis = new THREE.Quaternion().fromArray(p.nestedSource!.basis ?? p.basis ?? [0, 0, 0, 1]).normalize()
   const emission = basis.clone().multiply(new THREE.Quaternion().fromArray(source.emissionBasis ?? [0, 0, 0, 1]).normalize())
   const simple = source.simple && new THREE.Vector3(...source.simple.vector)
   if (simple && !source.simple?.world) simple.applyQuaternion(basis)
@@ -185,7 +187,8 @@ export function nestedUniforms(p: AmbientParticles, paths: NestedPaths | undefin
   if (!paths || !p.nestedSource) return {}
   const force = p.overLifeForce
   const vector = new THREE.Vector3(...(force?.vector ?? [0, 0, 0]))
-  if (force && !force.world && p.basis) vector.applyQuaternion(new THREE.Quaternion().fromArray(p.basis).normalize())
+  const basis = p.nestedSource.basis ?? p.basis
+  if (force && !force.world && basis) vector.applyQuaternion(new THREE.Quaternion().fromArray(basis).normalize())
   return {
     uNestedPaths: { value: paths.texture },
     uNestedPathSize: { value: new THREE.Vector2(paths.texture.image.width, paths.texture.image.height) },
