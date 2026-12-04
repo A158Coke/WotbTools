@@ -286,8 +286,10 @@ describe('armor appearance scene', () => {
     })
     expect(await host.select(selection('destroyed'))).toEqual({ paint: 'unsupported' })
     host.show()
-    expect(garage.root.visible).toBe(false)
-    expect(destroyed.root.visible).toBe(true)
+    // Only the selected scene root joins the scene graph; inactive roots stay
+    // unparented so aim raycasting never sees their meshes.
+    expect(destroyed.root.parent).toBe(scene)
+    expect(garage.root.parent).toBe(null)
     expect(destroyed.node.position.x).toBe(0)
     const stop = vi.spyOn(performance, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1500)
     try {
@@ -302,8 +304,8 @@ describe('armor appearance scene', () => {
       .mockReturnValueOnce(1000).mockReturnValueOnce(1500)
     try {
       host.show()
-      expect(garage.root.visible).toBe(true)
-      expect(destroyed.root.visible).toBe(false)
+      expect(garage.root.parent).toBe(scene)
+      expect(destroyed.root.parent).toBe(null)
       host.show()
       host.show()
       expect(garage.node.position.x).toBeCloseTo(1)

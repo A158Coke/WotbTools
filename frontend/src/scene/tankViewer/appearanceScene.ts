@@ -273,23 +273,20 @@ export function createAppearanceScene(deps: {
         }
         if (!preset.preview.file) return null
         const { parser, animations, scenes } = await load('camouflage', preset.preview.file)
-        // A stateful preset declares every state as a scene of the shared GLB;
-        // only the selected scene root is visible and bound to playback.
+        // A stateful preset declares every state as a scene of the shared GLB.
+        // Only the selected scene root enters the scene graph: each state
+        // rebuild re-parses the file, and parenting inactive scenes would feed
+        // invisible meshes into the aim raycaster's first-hit window.
         const skin = scenes[stateEntry?.scene ?? 0] ?? scenes[0]
-        const container = scenes.length > 1 ? new THREE.Group() : skin
-        for (const scene of scenes) {
-          scene.visible = scene === skin
-          if (container !== skin) container.add(scene)
-        }
         const particles = await setupParticleEffects(skin, parser)
         const skeleton = setupAttachmentAnimation(skin, animations)
         const motion = setupCosmeticMotion(skin)
-        setupAttachmentMaterials(container)
+        setupAttachmentMaterials(skin)
         const syncPose = legendaryPose(tank, skin)
-        const layer = sceneLayer(container)
+        const layer = sceneLayer(skin)
         let tankWasVisible = false
         const restoreTank = () => {
-          if (activeLegendary !== container) return
+          if (activeLegendary !== skin) return
           activeLegendary = null
           tank.visible = tankWasVisible
         }
@@ -299,9 +296,9 @@ export function createAppearanceScene(deps: {
           show(active) {
             if (active) {
               syncPose()
-              if (activeLegendary !== container) tankWasVisible = tank.visible
+              if (activeLegendary !== skin) tankWasVisible = tank.visible
               tank.visible = false
-              activeLegendary = container
+              activeLegendary = skin
             } else restoreTank()
             layer.show(active)
           },
