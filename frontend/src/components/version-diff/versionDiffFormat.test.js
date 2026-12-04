@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   armorFaceLabel, armorRows, categoryLabel, deltaDiffValue, diffPathLabel, diffStatValues, faceLabel,
-  fieldLabel, fmtDiffValue, mapMatchesFilter, moduleLabel, pairLabel, statusLabel,
+  fieldLabel, fmtDiffValue, mapMatchesFilter, moduleLabel, pairLabel, researchModuleChangeLabel, statusLabel,
   matchingTopConfig, needsTopConfig, onlyPairedConfig, parameterRows, tankMatchesFilter, tankRows,
 } from './versionDiffFormat.js'
+import { encyclopediaParameterRows } from './versionDiffParameterRows.js'
 
 const MESSAGES = {
   // 条目名与坦克百科参数面板（agentTanks.params.*）一致
@@ -38,6 +39,7 @@ const MESSAGES = {
   'versionDiff.fields.tags': 'Tags',
   'versionDiff.modules.hull': 'Hull',
   'versionDiff.modules.chassis': 'Chassis',
+  'versionDiff.modules.turret': 'Turret',
   'agentTanks.pen_far': 'Far-range penetration',
   'agentTanks.velocity': 'Shell speed',
   'agentTanks.module_dmg': 'Module damage',
@@ -61,6 +63,48 @@ const t = key => MESSAGES[key] ?? key
 const te = key => key in MESSAGES
 
 const shellLabelFn = type => ({ ap: 'AP', ap_cr_premium: 'APCR', he: 'HE' }[type] || type)
+
+it('renders research module add/remove labels with module name and level', () => {
+  expect(researchModuleChangeLabel('gun:Turret_1/85 mm Zi-S-53:5', t, te)).toBe('Gun 85 mm Zi-S-53 (L5)')
+  expect(researchModuleChangeLabel('turret:Turret_1:4', t, te)).toBe('Turret Turret_1 (L4)')
+  expect(researchModuleChangeLabel('module:engines/V-2:1', t, te)).toBe('Engine V-2 (L1)')
+  expect(researchModuleChangeLabel('module:chassis/T-34 mod. 1941:4', t, te)).toBe('Chassis T-34 mod. 1941 (L4)')
+  expect(researchModuleChangeLabel('odd entry', t, te)).toBe('odd entry')
+})
+
+it('deduplicates shared encyclopedia fields only for the same client module and reading', () => {
+  const key = { turretLocal: 128, gunLocal: 149 }
+  const config = { path: 'reload_time', scope: 'config', config: key, old: Math.fround(16.88), new: 16.5 }
+  const turret = { path: 'turret_health', scope: 'config', config: key, old: 400, new: 360 }
+  const gunResearch = { path: 'gun:Donnola turret/60 mm OTO:9.stats.reloadTime', scope: 'research',
+    moduleKey: key, old: 16.88, new: 16.5 }
+  const turretResearch = { path: 'turret:Donnola turret:9.stats.maxHealth', scope: 'research',
+    moduleKey: { turretLocal: 128 }, old: 400, new: 360 }
+  const otherGun = { ...gunResearch, moduleKey: { ...key, gunLocal: 150 } }
+  const otherValue = { ...gunResearch, old: 17 }
+  const noIdentity = { ...gunResearch, moduleKey: undefined }
+  expect(parameterRows([config, turret, gunResearch, turretResearch, otherGun, otherValue, noIdentity]))
+    .toEqual([config, turret, otherGun, otherValue, noIdentity])
+})
+
+it('keeps one reading for shared pitch, hull and engine fields', () => {
+  const config = { turretLocal: 119, gunLocal: 114 }
+  const pitch = { path: 'pitch_limits', scope: 'config', config, old: { back: { max: 3 } }, new: { back: { max: 2 } } }
+  const researchPitch = { path: 'gun:M47/105 mm:10.stats.pitchLimits.back.max', scope: 'research',
+    moduleKey: config, old: 3, new: 2 }
+  const hull = { path: 'weight', scope: 'config', config, old: 29000, new: 42150 }
+  const researchHull = { path: 'hull.weight', scope: 'research', old: 29000, new: 42150 }
+  const engine = { path: 'engines.Continental AV-1790-5B.power', scope: 'config', config, old: 785, new: 1000 }
+  const researchEngine = { path: 'module:engines/Continental AV-1790-5B:10.stats.power', scope: 'research', old: 785, new: 1000 }
+  const otherGun = { ...researchPitch, moduleKey: { ...config, gunLocal: 115 } }
+  expect(parameterRows([pitch, researchPitch, hull, researchHull, engine, researchEngine, otherGun]))
+    .toEqual([
+      { ...pitch, old: 3, new: 2, displayPath: 'pitch_limits.back.max' },
+      { ...hull, scope: 'vehicle', config: undefined, configLabel: undefined },
+      { ...engine, scope: 'vehicle', config: undefined, configLabel: undefined },
+      otherGun,
+    ])
+})
 
 describe('versionDiffFormat values', () => {
   it('formats numbers, booleans, nulls and objects for display', () => {
@@ -128,14 +172,14 @@ describe('versionDiffFormat change paths', () => {
 
   it('labels research module stats with the encyclopedia names', () => {
     expect(diffPathLabel('research.gun:Panther II/8,8 cm Kw.K. 36 L/56:7.stats.reloadTime', t, te, shellLabelFn))
-      .toBe('Research · Gun Panther II/8,8 cm Kw.K. 36 L/56 · Reload time')
-    expect(diffPathLabel('research.hull.hp', t, te, shellLabelFn)).toBe('Research · Hull · Hit points')
-    expect(diffPathLabel('research.bbox.chassis.max', t, te, shellLabelFn)).toBe('Research · Chassis · Bounding box (max)')
+      .toBe('Gun Panther II/8,8 cm Kw.K. 36 L/56 · Reload time')
+    expect(diffPathLabel('research.hull.hp', t, te, shellLabelFn)).toBe('Hull · Hit points')
+    expect(diffPathLabel('research.bbox.chassis.max', t, te, shellLabelFn)).toBe('Chassis · Bounding box (max)')
     expect(diffPathLabel('research.gun:Lorraine 120/105 mm 105F:9.stats.pitchLimits.back.max', t, te, shellLabelFn))
-      .toBe('Research · Gun Lorraine 120/105 mm 105F · Rear · Depression')
+      .toBe('Gun Lorraine 120/105 mm 105F · Rear · Depression')
     expect(diffPathLabel('research.invisibility.moving', t, te, shellLabelFn))
-      .toBe('Research · Moving concealment')
-    expect(diffPathLabel('research.tags', t, te, shellLabelFn)).toBe('Research · Tags')
+      .toBe('Moving concealment')
+    expect(diffPathLabel('research.tags', t, te, shellLabelFn)).toBe('Tags')
   })
 })
 
@@ -297,6 +341,29 @@ describe('versionDiffFormat rows', () => {
   })
 })
 describe('parameterRows', () => {
+  it('keeps unmapped gameplay research rows and drops economy/tree metadata', () => {
+    const detail = {
+      changes: [],
+      configs: { configs: [] },
+      research: {
+        changes: [
+          { path: 'tags', category: 'research', old: ['a'], new: ['b'] },
+          { path: 'gun:T/85 mm:5.stats.dispersionFactors.afterShot', category: 'research', old: 1.2, new: 1.1 },
+          { path: 'gun:T/85 mm:5.price', category: 'research', old: 100, new: 90 },
+          { path: 'gun:T/85 mm:5.unlocks', category: 'research', old: [], new: ['x'] },
+          { path: 'invisibility.firePenalty', category: 'research', old: 0.1, new: 0.2 },
+          { path: 'module:chassis/T-34:4.stats.terrainResistance', category: 'research', old: [1.1], new: [1.0] },
+        ],
+      },
+    }
+    const paths = encyclopediaParameterRows({ chips: [] }, detail)
+      .map(row => row.displayPath || row.path)
+    expect(paths).toEqual([
+      'research.gun:T/85 mm:5.stats.dispersionFactors.afterShot',
+      'research.invisibility.firePenalty',
+      'research.module:chassis/T-34:4.stats.terrainResistance',
+    ])
+  })
   const change = (path, old, next) => ({ path, old, new: next, category: 'firepower' })
   const penetration = change('shells.ap.penetration', 225, 205)
   const engine = change('engines.Ford GAA.power', 490, 520)
