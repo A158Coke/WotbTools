@@ -5,7 +5,11 @@ export type CosmeticChoice = { key: string; names: CosmeticNames; tankIds?: numb
 export type CamoChoice = CosmeticChoice & {
   kind: string[]
   cover?: string
-  presets?: Record<string, { preview: { file?: string; error?: string } }>
+  presets?: Record<string, { preview: {
+    file?: string
+    error?: string
+    states?: Partial<Record<AttachmentState, { scene: number; partial?: boolean }>>
+  } }>
 }
 export const ATTACHMENT_STATES = [
   'garage', 'battle', 'kill', 'ammo-bay', 'ram', 'destroyed',
@@ -29,6 +33,29 @@ export function attachmentPreviewStates(parts: AttachmentPart[]): AttachmentStat
   return stateful.length
     ? ATTACHMENT_STATES.filter(state => stateful.every(part => !!part.states?.[state]?.file))
     : []
+}
+// A stateful legendary preset exports every state as a scene of one shared GLB
+// (`preview.states[state].scene`); the states map is the selectable set.
+export function camouflagePreviewStates(
+  preset: NonNullable<CamoChoice['presets']>[string] | undefined,
+): AttachmentState[] {
+  const states = preset?.preview.states
+  return states ? ATTACHMENT_STATES.filter(state => !!states[state]) : []
+}
+// The paint and the attachment switch independently, so their common selector
+// offers the union; each consumer falls back to its own preferred state when
+// the chosen one is missing.
+export function mergeAppearanceStates(groups: AttachmentState[][]): AttachmentState[] {
+  const seen = new Set<AttachmentState>()
+  const merged: AttachmentState[] = []
+  for (const group of groups) {
+    for (const state of group) {
+      if (seen.has(state)) continue
+      seen.add(state)
+      merged.push(state)
+    }
+  }
+  return merged
 }
 export function selectAttachmentPreviewState(states: AttachmentState[], hasGarage: boolean, chosen?: AttachmentState) {
   const preferred = hasGarage ? 'garage' : 'battle'
