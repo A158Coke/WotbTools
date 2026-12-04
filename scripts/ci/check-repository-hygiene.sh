@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ ${1:-} == --plan-only ]]; then
+  if git ls-files --error-unmatch -- docs/current-plan.md >/dev/null 2>&1; then
+    echo "::error::docs/current-plan.md is a local-only planning artifact and must not be tracked." >&2
+    exit 1
+  fi
+  git check-ignore -q --no-index -- docs/current-plan.md || {
+    echo "::error::docs/current-plan.md must remain ignored." >&2
+    exit 1
+  }
+  exit 0
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MAX_TRACKED_FILE_BYTES="${MAX_TRACKED_FILE_BYTES:-5242880}"
 ALLOWLIST_FILE="${LARGE_FILE_ALLOWLIST_FILE:-scripts/ci/large-file-allowlist.txt}"

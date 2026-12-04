@@ -764,6 +764,7 @@ Sponsor QR 不进仓库：配置与收款码作为 **GitHub Release 资产**发�
   `mvn -s settings.xml -pl wotb-web -am "-Dtest=CoreArchitectureTest,WebArchitectureTest,WebArchitectureRuleMutationTest,WebModuleArchitectureTest,WebModuleArchitectureMutationTest" -Dsurefire.failIfNoSpecifiedTests=false test`。
 - 前端：Vitest + happy-dom（按需声明）；浏览器 gate 的命令与覆盖范围见 [`frontend/package.json`](../frontend/package.json) 的 `test:browser-*` scripts 与 [`frontend/scripts/`](../frontend/scripts/) 下的 gate 脚本。
 - Replay/League/UI regression 必须补针对真实 invariant 的测试，而不是只验证函数被调用。
+- **[PR 本地预检](development/pr-preflight.md)** 开工先 plan，开发中和提交前 quick，干净提交推送前显式 prepush。逐项说明未运行检查，推送后核对最新 head 的 Required Gate 和审查状态。prepush 是一次提交级检查，开发循环无需反复跑全量。
 - **职责分层（Fast Feedback First）**：开发过程中 Agent 只跑 targeted / module / feature regression，不重复跑 repository-level full test；仓库级 full validation 由 PR CI 统一执行（authoritative gate）。仅在 Full-test 例外下才跑全量（用户明确要求 full test；改 Maven parent / dependencyManagement / plugin 配置、Node/Vite/Vitest 全局配置、跨 module 公共 contract、architecture rules、test infrastructure，或 build infrastructure 且 targeted 无法判断影响面；CI 不可用但需高置信验证或 affected scope 无法可靠确定；CI 前必须用 full suite 复现 / 排查，或安全上无法用 targeted/static 确认）；此时跑 `cd java && mvn -s settings.xml verify` / `cd frontend && pnpm test && pnpm run build`。
 - `wotb-ai` 的真实 DeepSeek/provider probe 使用 `@Tag("ai-live")`，普通 `mvn test` 默认不执行；仅在明确选择 probe、清空 `-Dai.probe.excludedGroups=` 且通过环境变量提供 key 时手动运行。gateway mock、loopback 与 deterministic AI eval 仍属于普通测试。
 - 涉及 Docker/部署时同时跑对应 Docker build 与 deployment smoke；Deploy 不重复运行测试套件。

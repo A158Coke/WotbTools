@@ -248,6 +248,9 @@ importers:
       openapi-typescript:
         specifier: ^7.9.1
         version: 7.13.0(typescript@5.9.3)
+      picomatch:
+        specifier: 4.0.4
+        version: 4.0.4
       polygon-clipping:
         specifier: ^0.15.7
         version: 0.15.7

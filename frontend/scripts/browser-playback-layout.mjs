@@ -467,12 +467,20 @@ async function probeDamageOverlay() {
       await new Promise(requestAnimationFrame)
     }
   }
+  const waitForDamageAnimation = born => waitUntil(() => {
+    const text = dmgTextEl()
+    if (!text) {
+      const age = Math.round(performance.now() - born)
+      throw new Error(`damage disappeared before the animation sample (age=${age}ms, visibility=${document.visibilityState})`)
+    }
+    return text.getAnimations()[0]?.currentTime >= 500
+  })
   const bornBefore = performance.now()
   await api.spawn(7, 342, 4000)
   const bornAfter = performance.now()
   await api.setAnchor(7, anchorAt(300, 260))
   const hNode = dmgEl()
-  await waitUntil(() => dmgTextEl().getAnimations()[0]?.currentTime >= 500)
+  await waitForDamageAnimation(bornBefore)
   await api.setHidden(true)
   await waitUntil(() => performance.now() - bornAfter >= 1100)
   await api.setHidden(false)
@@ -499,7 +507,7 @@ async function probeDamageOverlay() {
   await api.spawn(7, 342, 4000)
   const offscreenBornAfter = performance.now()
   await api.setAnchor(7, anchorAt(300, 260))
-  await waitUntil(() => dmgTextEl().getAnimations()[0]?.currentTime >= 500)
+  await waitForDamageAnimation(offscreenBornBefore)
   const beforeOffscreen = dmgTextEl().getAnimations()[0].currentTime
   await api.setAnchor(7, { ...anchorAt(300, 260), projected: false })
   require(dmgEl().hidden, 'off-screen damage must be hidden')
@@ -702,7 +710,16 @@ const geometryByName = new Map()
 let browser
 try {
   browser = await launchChromeForCdp(chrome, {
-    extraArgs: ['--allow-file-access-from-files', '--run-all-compositor-stages-before-draw'],
+    // On Windows we observed one frame per second even on a visible page. Sample
+    // the real four-second animation independently of display refresh. Screenshot
+    // capture timed out intermittently when both compositor flags were present.
+    extraArgs: [
+      '--allow-file-access-from-files',
+      process.platform === 'win32' ? '--disable-frame-rate-limit' : '--run-all-compositor-stages-before-draw',
+      '--disable-background-timer-throttling',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+    ],
     // On CI the first Chrome can stall before publishing its debugging port.
     retryStartupTimeout: true,
   })
@@ -830,6 +847,10 @@ try {
     const overlayPage = new Page(browser.client, sessionId)
     await overlayPage.enable()
     await overlayPage.emulate({ width: 1200, height: 800, touch: false, deviceScaleFactor: 1 })
+    // This probe measures animation phase. Reduced motion intentionally removes the animation.
+    await browser.client.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+    }, sessionId)
     await overlayPage.goto(`${fixture.origin}/scripts/browser-fixtures/damage-overlay.html`, { timeout: 90_000 })
     await overlayPage.waitForValue('!!(window.__damageOverlay && window.__damageOverlay.ready())', (ready) => ready === true,
       { label: '3d damage overlay fixture ready' })

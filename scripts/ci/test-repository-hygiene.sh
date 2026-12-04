@@ -101,19 +101,12 @@ git commit -q -m 'remove temporary large blob'
 head=$(git rev-parse HEAD)
 expect_fail add-delete env REPOSITORY_HYGIENE_TEST_CHILD=1 BASE_SHA="$base" HEAD_SHA="$head" LARGE_FILE_ALLOWLIST_FILE="$ALLOWLIST" bash "$CHECK"
 
-git switch -q -C add-delete-special-path "$base"
-special_path=$'\nlarge.bin'
-python3 - "$special_path" <<'PY'
-from pathlib import Path
-import sys
-Path(sys.argv[1]).write_bytes(b"x" * (6 * 1024 * 1024))
-PY
-git add -- "$special_path"
-git commit -q -m 'add temporary large blob with special path'
-git rm -q -- "$special_path"
-git commit -q -m 'remove temporary large blob with special path'
-head=$(git rev-parse HEAD)
-expect_fail add-delete-special-path env REPOSITORY_HYGIENE_TEST_CHILD=1 BASE_SHA="$base" HEAD_SHA="$head" LARGE_FILE_ALLOWLIST_FILE="$ALLOWLIST" bash "$CHECK"
+# Build the same history directly in Git. Windows cannot check out a newline in a filename.
+large_blob=$(git rev-parse "$head^:large.bin")
+special_tree=$({ git ls-tree -z "$base"; printf '100644 blob %s\t\nlarge.bin\0' "$large_blob"; } | git mktree -z)
+special_commit=$(git commit-tree "$special_tree" -p "$base" -m 'add temporary large blob with special path')
+head=$(git commit-tree "$base^{tree}" -p "$special_commit" -m 'remove temporary large blob with special path')
+expect_fail_msg add-delete-special-path 'history blob exceeds' env REPOSITORY_HYGIENE_TEST_CHILD=1 BASE_SHA="$base" HEAD_SHA="$head" LARGE_FILE_ALLOWLIST_FILE="$ALLOWLIST" bash "$CHECK"
 
 git switch -q -C clean-change "$base"
 mkdir -p src

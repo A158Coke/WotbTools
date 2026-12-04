@@ -35,15 +35,7 @@ runs:
       env:
         BASE_SHA: ${{ inputs.base_sha }}
         HEAD_SHA: ${{ inputs.head_sha }}
-      run: |
-        set -euo pipefail
-        merge_tree="$(git merge-tree --write-tree "$BASE_SHA" "$HEAD_SHA")" || {
-          printf '%s\n' "$merge_tree"
-          echo "base and candidate do not merge cleanly" >&2
-          exit 1
-        }
-        merge_sha="$(git -c user.name=zero-debt-gate -c user.email=zero-debt-gate@users.noreply.github.com commit-tree "$merge_tree" -p "$BASE_SHA" -p "$HEAD_SHA" -m "zero-debt merge candidate")"
-        echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
+      run: bash scripts/ci/preflight/merge.sh
     - name: Scan full merge tree using candidate scanner
       if: ${{ always() && steps.revisions.outcome == 'success' && steps.scanner_self_test.outcome == 'success' && steps.merge_candidate.outcome == 'success' }}
       id: scan_merge
@@ -66,7 +58,4 @@ runs:
       env:
         MERGE_SHA: ${{ steps.merge_candidate.outputs.merge_sha }}
         HEAD_SHA: ${{ inputs.head_sha }}
-      run: |
-        set -euo pipefail
-        test -z "$(git ls-tree --name-only "$MERGE_SHA" -- scripts/ci/source-line-allowlist.txt)"
-        test -z "$(git ls-tree --name-only "$HEAD_SHA" -- scripts/ci/source-line-allowlist.txt)"
+      run: bash scripts/ci/preflight/allowlists.sh
