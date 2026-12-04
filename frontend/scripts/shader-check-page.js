@@ -249,6 +249,14 @@ try {
     const burstGeometry = buildParticleGeometry(burst).geometry
     const burstMaterial = makeParticleMaterial(burst, texture, 1)
     ambientScene.add(new THREE.Mesh(burstGeometry, burstMaterial))
+    const muzzle = { ...burst, orientation: 2, fresnel: [0, 1], blend: 'additive',
+      stopAt: undefined, offset: 2.19, stretchVelocity: [1, 2] }
+    const muzzleMaterial = makeParticleMaterial(muzzle, texture, 1)
+    muzzleMaterial.uniforms.uTime.value = 2.3
+    const muzzleMesh = new THREE.Mesh(burstGeometry, muzzleMaterial)
+    muzzleMesh.frustumCulled = false
+    ambientScene.add(muzzleMesh)
+    built.push('stretched cannon flash with native Fresnel')
     const spark = { ...burst, life: 0.2, lifeVariation: 0.2, birthWindow: [0, 0.1],
       count: 2000, frequencyWinds: [{ window: [0, 15], direction: [0, 0, 0.3], power: 15, frequency: 5, bias: 1 }],
       birthTint: [[[0, 1]], [[0, 0.3], [1, 0.8]], [[0, 0.1]], [[0, 1]]],

@@ -261,10 +261,6 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         float sinAngle = sin(angle);
         float cosAngle = cos(angle);
         vCornerUv = vec2(uv.x, 1.0 - uv.y);
-        // X size rides aState.z (authored size + variation × uSizeCurve); Y
-        // carries its own authored size and variation in aSizeY. Without a
-        // dedicated Y curve uSizeCurveY falls back to the X curve, matching
-        // the exporter guarantee that X == Y curves in that case.
         float sizeY = aSizeY * curveAt(uSizeCurveY, overLife);
         #if SIZE_Y_SEGMENTS > 0
           sizeY = aSizeY * segmentedSizeY(overLife);
@@ -272,6 +268,9 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         vec2 corner = (vCornerUv - 0.5 - 0.5 * uPivot) * vec2(size, sizeY);
         vec2 rotated = vec2(corner.x * cosAngle - corner.y * sinAngle,
                             corner.x * sinAngle + corner.y * cosAngle);
+        #if RATE_FRESNEL
+          float facing = 1.0;
+        #endif
         #if STRETCH_VELOCITY
           #if FREQUENCY_WINDS > 0
             vec3 speed = mat3(viewMatrix) * worldSpeed;
@@ -279,12 +278,16 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
             vec3 speed = mat3(modelViewMatrix) * (aMotion.xyz * aMotion.w);
           #endif
           float velocity = length(speed);
-          vec3 along = velocity < 1e-6 ? mat3(modelViewMatrix) * vec3(0.0, 0.0, 1.0) : speed;
+          vec3 along = velocity < 1e-6 ? mat3(viewMatrix) * vec3(0.0, 1.0, 0.0) : speed;
           vec3 across = cross(along, vec3(0.0, 0.0, -1.0));
           float width = length(across);
           if (width > 0.0) across /= width;
           along *= uStretchVelocity.y + (velocity < 1e-6 ? 0.0 : uStretchVelocity.x / velocity);
           center.xyz -= across * rotated.x - along * rotated.y;
+          #if RATE_FRESNEL
+            // The native cross product retains the stretch length.
+            facing = abs(cross(across, along).z);
+          #endif
         #elif DIRECTED_PLANE
           mat3 basis = mat3(modelViewMatrix);
           basis = mat3(normalize(basis[0]), normalize(basis[1]), normalize(basis[2])) * uLocalFacing;
@@ -292,11 +295,13 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
           vec3 top = uPlaneAxis == 8 ? basis[0] : basis[2];
           center.xyz -= left * rotated.x + top * rotated.y;
           #if RATE_FRESNEL
-            float angleToCamera = clamp(abs(normalize(cross(left, top)).z), 0.0, 1.0);
-            vOpacity *= mix(uRateFresnel.x, 1.0, pow(angleToCamera, uRateFresnel.y));
+            facing = abs(cross(left, top).z);
           #endif
         #else
           center.xy += vec2(rotated.x, -rotated.y);
+        #endif
+        #if RATE_FRESNEL
+          vOpacity *= mix(uRateFresnel.x, 1.0, pow(facing, uRateFresnel.y));
         #endif
         ${softParticleVertex}
         gl_Position = projectionMatrix * center;

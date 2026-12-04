@@ -147,6 +147,22 @@ describe('scene-add particle effects', () => {
     expect(result.group.children).toHaveLength(1)
   })
 
+  it('renders both authored muzzle-flash planes with the stretched Fresnel basis', async () => {
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = [{ ...base, wind: undefined, orientation: 6,
+      mapSingleCycle: true, birthWindow: [0, 0.1], startEvent: 'battleStart', offset: 2.19,
+      blend: 'additive', fresnel: [0, 1], stretchVelocity: [1, 2] }]
+    const result = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(result.group.children).toHaveLength(2)
+    expect(result.materials.map(({ uniforms }) => uniforms.uPlaneAxis.value)).toEqual([2, 4])
+    for (const material of result.materials) {
+      expect(material.defines).toMatchObject({ RATE_FRESNEL: 1, STRETCH_VELOCITY: 1 })
+      expect(material.uniforms.uRateFresnel.value.toArray()).toEqual([0, 1])
+      expect(material.uniforms.uStretchVelocity.value.toArray()).toEqual([1, 2])
+      expect(material.vertexShader).toContain('facing = abs(cross(across, along).z)')
+    }
+  })
+
   it('shares a bounded instance budget across emitters and orientation planes', async () => {
     const scene = new THREE.Group()
     const directional = { ...base, count: 4096, life: 1, lifeVariation: 0, orientation: 15 }
