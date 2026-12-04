@@ -23,14 +23,41 @@ function place(node, point) {
   node.setAttribute('cx', String(point.x))
   node.setAttribute('cy', String(point.y))
 }
-function update(aim, gun, radius) {
+// 装填进度：只取「仍在装填」的弹；多弹夹取最接近完成的一发（下一发可用进度）。
+function reloadProgress(states) {
+  if (!Array.isArray(states) || states.length === 0) return null
+  let best = null
+  for (const shell of states) {
+    if (!shell || shell.state !== 'loading') continue
+    const progress = Math.max(0, Math.min(1, Number(shell.progress) || 0))
+    best = best === null ? progress : Math.max(best, progress)
+  }
+  return best
+}
+// 绿色瞄准环本身就是装填指示：装填中按进度画成从 12 点顺时针的弧，
+// 无装填中弹种（满弹 / 空弹 / 无装填数据）时恢复完整圆环。
+function placeRing(gun, radius, progress) {
+  place(circle.value, gun)
+  if (!circle.value || !gun) return
+  circle.value.setAttribute('r', String(radius))
+  const circumference = 2 * Math.PI * radius
+  if (progress === null) {
+    circle.value.removeAttribute('stroke-dasharray')
+    circle.value.removeAttribute('stroke-dashoffset')
+    circle.value.removeAttribute('transform')
+    return
+  }
+  circle.value.setAttribute('stroke-dasharray', String(circumference))
+  circle.value.setAttribute('stroke-dashoffset', String(circumference * (1 - progress)))
+  circle.value.setAttribute('transform', `rotate(-90 ${gun.x} ${gun.y})`)
+}
+function update(aim, gun, radius, reload = null) {
   if (!root.value) return
   active = true
   place(center.value, aim)
-  place(circle.value, gun)
   place(halo.value, gun)
-  circle.value?.setAttribute('r', String(radius))
   halo.value?.setAttribute('r', String(radius))
+  placeRing(gun, radius, reloadProgress(reload))
   syncDisplay()
 }
 function hide() {

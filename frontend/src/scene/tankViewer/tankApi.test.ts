@@ -17,6 +17,7 @@ function createHost() {
   const S = {
     dl,
     eqs,
+    appearance: { select: vi.fn(async () => ({ paint: undefined, attachment: undefined, garage: undefined })), show: vi.fn() },
     destroy: vi.fn(),
     retry: vi.fn(),
     isContextLost: vi.fn(() => false),

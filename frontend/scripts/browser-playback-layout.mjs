@@ -706,20 +706,23 @@ function tracerLightMapProbe() {
 }
 
 const temp = mkdtempSync(resolve(tmpdir(), 'wotb-playback-browser-'))
-const browser = await launchChromeForCdp(chrome, {
-  // On Windows we observed one frame per second even on a visible page. Sample
-  // the real four-second animation independently of display refresh. Screenshot
-  // capture timed out intermittently when both compositor flags were present.
-  extraArgs: [
-    '--allow-file-access-from-files',
-    process.platform === 'win32' ? '--disable-frame-rate-limit' : '--run-all-compositor-stages-before-draw',
-    '--disable-background-timer-throttling',
-    '--disable-backgrounding-occluded-windows',
-    '--disable-renderer-backgrounding',
-  ],
-})
 const geometryByName = new Map()
+let browser
 try {
+  browser = await launchChromeForCdp(chrome, {
+    // On Windows we observed one frame per second even on a visible page. Sample
+    // the real four-second animation independently of display refresh. Screenshot
+    // capture timed out intermittently when both compositor flags were present.
+    extraArgs: [
+      '--allow-file-access-from-files',
+      process.platform === 'win32' ? '--disable-frame-rate-limit' : '--run-all-compositor-stages-before-draw',
+      '--disable-background-timer-throttling',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+    ],
+    // On CI the first Chrome can stall before publishing its debugging port.
+    retryStartupTimeout: true,
+  })
   for (const scenario of scenarios) {
     const htmlPath = resolve(temp, `${scenario.name}.html`)
     writeFileSync(htmlPath, fixtureHtml(scenario), 'utf8')
@@ -943,6 +946,6 @@ try {
     }
   }
 } finally {
-  await browser.close()
+  await browser?.close()
   rmSync(temp, { recursive: true, force: true })
 }

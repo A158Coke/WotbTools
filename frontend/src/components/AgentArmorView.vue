@@ -20,6 +20,7 @@ import ArmorShotHud from './ArmorShotHud.vue'
 import VehicleDamageBadges from './VehicleDamageBadges.vue'
 import { shotComponentDamage } from '../utils/shotComponentDamage.js'
 import ArmorToolsPanel from './agent-armor/ArmorToolsPanel.vue'
+import ArmorAppearanceControls from './agent-armor/ArmorAppearanceControls.vue'
 import { useArmorShotPage } from './agent-armor/useArmorShotPage.ts'
 import { useArmorSetupQuery } from './agent-armor/useArmorSetupQuery.ts'
 import { useArmorPitchAvailability } from './agent-armor/useArmorPitchAvailability.ts'
@@ -133,6 +134,10 @@ function onLoadState(next) {
 function applyViewDistance({ currentTarget: input }) {
     if (input.validity.valid && Number.isFinite(input.valueAsNumber) && viewer?.setDistance?.(input.valueAsNumber)) return
     input.value = distanceState.value?.distance ?? ''
+}
+
+function applyAppearance(selection) {
+    return viewer?.setAppearance?.(selection)
 }
 
 const pickerTitle = computed(() => pickerMode.value === 'shooter' ? t('armor.select_shooter') : t('armor.select_target'))
@@ -339,6 +344,12 @@ onBeforeUnmount(() => {
             </template>
             <template #posture>
                 <div id="turret-controls">
+                    <ArmorAppearanceControls
+                        v-if="!isShotPage && !cleanQuery"
+                        :tank-id="Number(targetSetupId) || 0"
+                        :ready="viewerReady && load.state === 'ready'"
+                        :apply="applyAppearance"
+                    />
                     <div v-if="!isShotPage && !cleanQuery" class="armor-camera-presets" role="group" :aria-label="$t('armor.camera_presets')">
                         <button type="button" class="armor-scene-button" data-testid="armor-camera-front" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('front', { preserveView: true })">{{ $t('armor.camera_front') }}</button>
                         <button type="button" class="armor-scene-button" data-testid="armor-camera-hull-down" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('hull_down', { preserveView: true })">{{ $t('armor.camera_hull_down') }}</button>

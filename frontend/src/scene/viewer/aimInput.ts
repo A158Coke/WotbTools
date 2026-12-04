@@ -4,6 +4,7 @@ import type { TankConfig, TankData } from './viewerContracts.js'
 
 interface AimInputDeps {
   models: { tankModel?: THREE.Object3D | null; armorModel?: THREE.Object3D | null }
+  getVisualModel?(): THREE.Object3D | null
   rig: { updateTurretGun(turretDeg: number, gunDeg: number): void }
   eqs: { effectivePitchDevice(): boolean; getPitchDeviceBonusValue(): { up?: number; down?: number } | null }
   jc: { onClick(e: PointerEvent): void }
@@ -125,7 +126,8 @@ function aimPartAt(clientX: number, clientY: number): AimPart | null {
             getRaycaster().setFromCamera(getMouse(), getCamera());
             const objs: THREE.Object3D[] = [];
             if (models.armorModel) objs.push(models.armorModel);
-            if (models.tankModel) objs.push(models.tankModel);
+            const visual = deps.getVisualModel ? deps.getVisualModel() : models.tankModel;
+            if (visual) objs.push(visual);
             const hits = getRaycaster().intersectObjects(objs, true);
             for (let h = 0; h < hits.length && h < 8; h++) {
                 let n: THREE.Object3D | null = hits[h].object;
@@ -133,7 +135,7 @@ function aimPartAt(clientX: number, clientY: number): AimPart | null {
                 let chainVisible = true;
                 while (n) {
                     if (n.visible === false) { chainVisible = false; break; }
-                    const name = n.name || '';
+                    const name = n.userData.wotb?.poseAnchor ?? n.name;
                     if (part === null) {
                         if (/^gun_\d/.test(name)) part = 'gun';
                         else if (/^turret_\d/.test(name)) part = 'turret';

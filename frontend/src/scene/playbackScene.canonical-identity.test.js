@@ -139,7 +139,8 @@ describe('attack_enemy 目标身份：canonical 修正后重解析', () => {
     expect(after0.visible).toBe(true)
       expect(after0.y).toBeCloseTo(before1.y, 6)
     expect(after0.y).not.toBe(before0.y)
-      expect(anchorByKey('1').y).toBeCloseTo(before1.y, 6)
+    // 修正后两张卡都落在同一目标：更早的卡（0）占最低位，稍晚的显式 target_eid 卡（1）上移一个叠层。
+    expect(anchorByKey('1').y).toBeCloseTo(before1.y - 22, 6)
     expect(markerLabelRows.at(-1)?.some((row) => row.target === 'T-34')).toBe(true)
     expect(markerLabelRows.at(-1)?.some((row) => row.target === 'BZT-70')).toBe(false)
   })

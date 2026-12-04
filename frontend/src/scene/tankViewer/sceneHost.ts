@@ -7,6 +7,8 @@ import type { thicknessToColor } from '../viewer/armorThicknessPalette.js'
 import type { TankArmorConfig } from '../viewer/armorPlateModel.js'
 import type { ShellSpec, TankConfig, TankData } from '../viewer/viewerContracts.js'
 import type { initTankStatus, TankViewerLabels } from './tankStatus.js'
+import type { createGarageCamera } from './garageCamera.js'
+import type { GarageLightRig } from './garageLighting.js'
 import type { initTankScene } from './tankScene.js'
 
 export interface TankViewerOptions {
@@ -29,7 +31,10 @@ class TankSceneState {
   scene?: THREE.Scene
   camera?: THREE.PerspectiveCamera
   renderer?: THREE.WebGLRenderer
-  controls?: OrbitControls
+  controls?: OrbitControls<THREE.PerspectiveCamera>
+  garageCamera?: ReturnType<typeof createGarageCamera>
+  setGarageLighting?: (active: boolean, lighting?: GarageLightRig) => void
+  textureAnisotropy?: () => number
   fxScene: THREE.Scene | null = null
   raycaster?: THREE.Raycaster
   mouse?: THREE.Vector2
