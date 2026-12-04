@@ -40,6 +40,36 @@ describe('scene-add particle effects', () => {
     expect(material.defines.STRETCH_VELOCITY).toBe(1)
   })
 
+  it('spawns each inner emitter at its own parent birth and clamps that source at death', () => {
+    const row = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0, 0.1],
+      count: 150, countVariation: 0, basis: undefined,
+      nestedSource: { inheritPosition: true, source: {
+        shape: 'point', count: 120, life: 0.1, birthWindow: [0, 0.05], size: [2, 3], sizeVariation: [0, 0],
+        radius: 0, innerRadius: 0, angleBase: 0, angleVariation: 0, range: 0,
+        speed: 2, speedVariation: 0, velocity: [[0, 1]], forces: [],
+      } },
+    })
+    const result = buildParticleGeometry(row)
+    expect(result.instances).toBe(90)
+    expect(particleInstanceCount(row, 80)).toBe(81)
+    const states = result.geometry.getAttribute('aState')
+    expect(states.getX(0)).toBeCloseTo(2 / 60)
+    expect(states.getX(30)).toBeCloseTo(3 / 60)
+    expect(result.geometry.getAttribute('aNestedParent').getX(30)).toBe(2)
+    const { data, samples } = result.nestedPaths!
+    expect(samples).toBe(6)
+    expect(data[2]).toBe(0)
+    expect(data[samples * 4 - 2]).toBeCloseTo(2 * 5 / 60)
+    const material = makeParticleMaterial(row, new THREE.Texture(), 1, result.nestedPaths)
+    expect(material.defines.NESTED_PARTICLES).toBe(1)
+    expect(material.uniforms.uNestedInheritPosition.value).toBe(true)
+    expect(material.uniforms.uBirthEnd.value).toBeCloseTo(0.15)
+    const detached = makeParticleMaterial({ ...row, nestedSource: { ...row.nestedSource!, inheritPosition: false } },
+      new THREE.Texture(), 1, result.nestedPaths)
+    expect(detached.uniforms.uNestedInheritPosition.value).toBe(false)
+    expect(detached.vertexShader).toContain('effectTime - aNestedParent.y : aNestedParent.z')
+  })
+
   it('seeds birth tint and native wind columns reproducibly for a finite spark', () => {
     const burst = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0, 0.2],
       frequencyWinds: [{ window: [0, 15], direction: [0, 0, 0.3], power: 15, frequency: 5, bias: 1 }],

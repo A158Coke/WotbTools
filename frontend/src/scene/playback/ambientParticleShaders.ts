@@ -1,3 +1,4 @@
+import { nestedSourceGlsl, nestedUniforms, type NestedPaths } from './mapNestedParticles.js'
 import { frequencyWindGlsl, frequencyWindUniforms } from '../particleWindNoise.js'
 import * as THREE from 'three'
 import { alphaSegmentsGlsl, alphaSegmentUniforms, type AlphaSegments } from './attachmentAlphaCurve.js'
@@ -66,6 +67,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       #include <logdepthbuf_pars_vertex>
       ${softParticleDistance}
       ${frequencyWindGlsl}
+      ${nestedSourceGlsl}
       ${BIRTH_TINT_VARYING}
       #if BIRTH_TINT
         attribute vec4 aBirthTint;
@@ -95,6 +97,10 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         uniform vec2 uSimpleY[${CURVE_KEYS}];
         uniform vec2 uSimpleZ[${CURVE_KEYS}];
         uniform int uSimpleIsWorldAligned;
+      #endif
+      #if OVER_LIFE_FORCE
+        uniform vec3 uOverLifeForce;
+        uniform vec2 uOverLifeAcceleration[8];
       #endif
       uniform float uBirthStart;
       #if FORCE_COUNT > 0
@@ -160,7 +166,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         if (vOpacity <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         float velocityFactor = curveIntegral(uVelocityCurve, overLife);
         vec3 displacement = aMotion.xyz * (aMotion.w * aState.y * velocityFactor);
-        #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0
+        #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0 || OVER_LIFE_FORCE
           vec3 worldSpeed = mat3(modelMatrix) * aMotion.xyz * aMotion.w;
           vec3 worldDisplacement = vec3(0.0);
           const float stepTime = 1.0 / 60.0;
@@ -195,8 +201,14 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
               worldSpeed += (uSimpleIsWorldAligned == 1 ? vec3(acceleration.x, acceleration.z, -acceleration.y)
                 : mat3(modelMatrix) * uLocalFacing * acceleration) * dt;
             #endif
+            #if OVER_LIFE_FORCE
+              worldSpeed += mat3(modelMatrix) * uOverLifeForce * (dt * curveAt(uOverLifeAcceleration, particleTime / aState.y));
+            #endif
           }
           displacement = vec3(0.0);
+        #endif
+        #if NESTED_PARTICLES
+          displacement += nestedOrigin(effectTime);
         #endif
         vec3 windDisp = vec3(0.0);
         for (int i = 0; i < ${MAX_WINDS}; i++) {
@@ -211,7 +223,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         #else
           center = modelViewMatrix * vec4(aSpawn + displacement + windDisp, 1.0);
         #endif
-        #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0
+        #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0 || OVER_LIFE_FORCE
           center.xyz += mat3(viewMatrix) * worldDisplacement;
         #endif
         float size = aState.z * curveAt(uSizeCurve, overLife);
@@ -372,7 +384,7 @@ function frameTexture(frames: AmbientParticles['frames']) {
   return texture
 }
 
-export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture, cycle: number) {
+export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture, cycle: number, nested?: NestedPaths) {
   texture.colorSpace = THREE.NoColorSpace
   const lod = p.lod?.active ?? [true, true, true, true]
   const distances = p.lod?.distances ?? [0, 0, 0, 0]
@@ -403,11 +415,14 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       PARTICLE_GRAVITY: p.particleGravity ? 1 : 0,
       FREQUENCY_WINDS: p.frequencyWinds?.length ?? 0,
       BIRTH_TINT: p.birthTint ? 1 : 0,
+      NESTED_PARTICLES: nested && p.nestedSource ? 1 : 0,
+      OVER_LIFE_FORCE: p.overLifeForce ? 1 : 0,
       DIRECTED_PLANE: p.orientation && p.orientation !== 1 ? 1 : 0,
     },
     uniforms: {
       ...softParticleUniforms(p.softDepthSlope),
       ...frequencyWindUniforms(p.frequencyWinds),
+      ...nestedUniforms(p, nested, curveUniform),
       ...alphaSegmentUniforms(p.alphaSegments),
       ...spriteSegmentUniforms('SizeX', p.sizeXSegments),
       ...spriteSegmentUniforms('SizeY', p.sizeYSegments),
@@ -440,7 +455,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uCycle: { value: cycle },
       uAuthoredBirths: { value: p.mapSingleCycle || ((p.birthWindow || p.spawnWindow) && p.repeatCount) ? 1 : 0 },
       uMapSingleCycle: { value: p.mapSingleCycle ? 1 : 0 },
-      uBirthEnd: { value: p.birthWindow?.[1] ?? p.spawnWindow?.[1] ?? p.duration },
+      uBirthEnd: { value: (p.birthWindow?.[1] ?? p.spawnWindow?.[1] ?? p.duration) + (p.nestedSource?.source.birthWindow[1] ?? 0) },
       uStopAt: { value: p.stopAt ?? -1 },
       uOffset: { value: p.offset },
       uDuration: { value: p.duration },

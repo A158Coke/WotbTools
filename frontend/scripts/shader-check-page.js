@@ -259,6 +259,20 @@ try {
     sparkMesh.frustumCulled = false
     ambientScene.add(sparkMesh)
     built.push('frequency wind and birth tint sparks')
+    const nestedRow = { ...burst, count: 30, countVariation: 0, life: 0.2, lifeVariation: 0,
+      nestedSource: { inheritPosition: true, source: {
+        shape: 'disc', count: 120, life: 0.5, birthWindow: [0, 0.12], size: [0, 0], sizeVariation: [0.5, 0.5],
+        radius: 2, innerRadius: 0, angleBase: 0, angleVariation: Math.PI * 2, range: 1, speed: 18, speedVariation: 22,
+        velocity: [[0, 120], [0.05, 6], [1, 1]], forces: [],
+      } },
+      overLifeForce: { vector: [0.1, 0.1, 0.1], curve: [[0, 0], [1, 1]], world: false },
+    }
+    const nestedGeometry = buildParticleGeometry(nestedRow)
+    const nestedMaterial = makeParticleMaterial(nestedRow, texture, 1, nestedGeometry.nestedPaths)
+    const nestedMesh = new THREE.Mesh(nestedGeometry.geometry, nestedMaterial)
+    nestedMesh.frustumCulled = false
+    ambientScene.add(nestedMesh)
+    built.push('nested finite sources with relative birth and live attachment')
     const flowRow = {
       name: 'map flow mesh', mesh: 0, texture: 0, matrix: new THREE.Matrix4().toArray(),
       rect: [0, 0, 1, 1], color: [1, 0.5, 0.25], blend: 'additive', alphaRamp: [[0, 1, 0, 0]],
