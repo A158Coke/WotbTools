@@ -43,8 +43,8 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 版本和摘要始终由阿里云 https://assets.wotbtools.com/windows/preview/x64/download.json 提供。安装器可放网盘或阿里云。网盘只承载文件。没有公开分享地址时不填占位链接。所有操作须经独立授权。
 
 1. 受保护的 preview 作业从精确 main 提交生成自签安装器、NOTICE 和 release.json，保存在私有归档 preview/<源码 SHA>。保留该包以便升级失败时修复。
-2. 网盘方式由维护者上传原文件并提供无需登录的公开 HTTPS 分享页。禁止将私密凭据填入工作流输入。阿里云方式留空 download_url。用 preview-link 对指定 SHA、版本、摘要和目标链接签署 announcement.json。链接变化只重签元数据。
-3. 用相同输入执行 preview-stage。阿里云方式上传不可变 EXE 并校验完整回读、Range 和缓存。网盘方式由验收者从分享页实际下载，存到私有归档该 SHA 下的 readback/<原文件名>。页面可能有跳转或交互，不把网页响应当成 EXE。
+2. 默认 delivery=share，由维护者手动上传原文件到[清华云盘公开只读目录](https://cloud.tsinghua.edu.cn/d/205e5ddca10944d38a88/)。download_url 可替换为其他公开 HTTPS 分享页。页面展示准确文件名，用户在目录中选择对应版本。禁止将内部上传链接、口令或私密凭据填入工作流。选择 delivery=aliyun 时忽略该字段。用 preview-link 对指定 SHA、版本、摘要和目标链接签署 announcement.json。链接变化只重签元数据。
+3. 用相同输入执行 preview-stage。阿里云方式上传不可变 EXE 并校验完整回读、Range 和缓存。网盘方式由验收者从分享页实际下载，存到私有归档该 SHA 下的 readback/<原文件名>。页面可能有跳转或交互，不把网页响应当成 EXE。当前仅核验了目录匿名访问、可下载和不可上传。具体版本须在上传后核对文件名、长度、签名和摘要。
 4. 独立核验后在同一归档放 acceptance.json，字段为 source、version、sha256、url 和 cleanInstall、firstLaunch、upgrade、dataRetention、uninstall、publicReadback 的 HTTPS 证据链接。审批人核对匿名可达性及文件来源。preview-promote 验证签名、实际字节和官网信任配置后替换指针。preview-withdraw 关闭预览下载。切换网盘与阿里云重复第 2–4 步，不重建应用。
 5. 预览写入身份仅能写 WINDOWS_PREVIEW_ROOT，对应 /srv/wotb-downloads/windows/preview/x64。preview-link 使用预览签名机和独立元数据密钥。其他预览分发操作仅需相应受保护环境与只读归档。按操作名配置 windows-preview-link、windows-preview-stage、windows-preview-promote、windows-preview-withdraw 环境及审批。
 

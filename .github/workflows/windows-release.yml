@@ -6,10 +6,16 @@ on:
         type: choice
         options: [preview, preview-link, preview-stage, preview-promote, preview-withdraw, sign, stage, promote, withdraw]
         required: true
+      delivery:
+        description: Preview installer hosting (version and hashes always stay on Aliyun)
+        type: choice
+        options: [share, aliyun]
+        default: share
       download_url:
-        description: Public HTTPS share page for preview-link, preview-stage and preview-promote. Leave empty for Aliyun.
+        description: Public read-only share directory. Never supply an upload link.
         required: false
         type: string
+        default: 'https://cloud.tsinghua.edu.cn/d/205e5ddca10944d38a88/'
       source:
         description: Approved full main SHA for sign, or exact signed source for stage and promote
         type: string
@@ -74,6 +80,7 @@ jobs:
       OPERATION: ${{ inputs.operation }}
       BUILD_COMMIT: ${{ inputs.source }}
       VERSION: ${{ inputs.version }}
+      DELIVERY: ${{ inputs.delivery }}
       DOWNLOAD_URL: ${{ inputs.download_url }}
       WINDOWS_RECORD_CERT_SHA1: ${{ vars.WINDOWS_RECORD_CERT_SHA1 }}
       WINDOWS_RECORD_CERT_SHA256: ${{ vars.WINDOWS_RECORD_CERT_SHA256 }}

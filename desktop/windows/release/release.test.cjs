@@ -191,9 +191,10 @@ test('manual notices support a signed share or Aliyun link and the later stable 
   const trust = { enabled: true, channel: 'preview', pin: trusted.pin, publisher: policy.previewPublisher, spki }
   const original = { ...record, version: '0.9.0', channel: 'preview', publisher: trust.publisher,
     file: 'WoTBTools-preview-0.9.0-x64-Setup.exe', releaseId: 'preview-x64-0.9.0' }
+  assert.throws(() => link(original, 'share', ''))
   const key = trusted.recordPin
   for (const url of ['https://share.example/public/file', '']) {
-    const pointer = link(original, url)
+    const pointer = link(original, url ? 'share' : 'aliyun', url || 'https://ignored.example/')
     pointer.signature = sign('sha256', policy.signedBytes(pointer), privateKey).toString('base64')
     const value = { ...pointer, enabled: true }
     const get = async path => path.endsWith('windows-trust.json') ? trust : value

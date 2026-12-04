@@ -23,9 +23,10 @@ async function checkBytes(path, record) {
   requireValue(actual.size === record.size && actual.sha256 === record.sha256 && actual.sha512 === record.sha512, 'Preview bytes differ')
   await verifyPreview(path, record.version, record.pin, true)
 }
-function link(record, location) {
-  const delivery = location ? 'share' : 'aliyun'
-  return { ...record, delivery, url: location || previewBase + record.file }
+function link(record, delivery, location) {
+  requireValue(['share', 'aliyun'].includes(delivery), 'Select preview hosting')
+  if (delivery === 'share') requireValue(typeof location === 'string' && location.length > 0, 'Missing public share directory')
+  return { ...record, delivery, url: delivery === 'share' ? location : previewBase + record.file }
 }
 function accepted(evidence, record) {
   requireValue(evidence.sha256 === record.sha256 && evidence.source === record.source &&
@@ -62,7 +63,7 @@ async function main() {
   const file = join(archive, original.file)
   await checkBytes(file, original)
   const pointer = join(archive, 'announcement.json')
-  const expected = link(original, env.DOWNLOAD_URL)
+  const expected = link(original, env.DELIVERY, env.DOWNLOAD_URL)
   if (action === 'preview-link') {
     const sign = (op, input) => execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File',
       join(__dirname, 'sign-record.ps1'), op], { input, encoding: 'utf8' }).trim()
