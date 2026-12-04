@@ -208,3 +208,24 @@ test('share readback follows only the public mirror and rejects HTML, missing fi
     await assert.rejects(shareResponse(record, async () => bad))
   }
 })
+
+test('preview promotion uses the website decision before any pointer write', async t => {
+  const { publishPreview } = require('./preview.cjs')
+  const { record } = await fixture(t)
+  const preview = { ...record, channel: 'preview', version: '0.9.0', releaseId: 'preview-x64-0.9.0',
+    file: 'WoTBTools-preview-0.9.0-x64-Setup.exe', publisher: policy.previewPublisher,
+    delivery: 'share', url: 'https://cloud.tsinghua.edu.cn/d/example/' }
+  const trust = { ...preview, enabled: true }
+  const writes = []
+  const write = async (...args) => { writes.push(args) }
+  const confirm = async value => assert.deepEqual(value, trust)
+  for (const change of [{ url: 'https://cloud.tsinghua.edu.cn/d/other/' }, { size: preview.size + 1 },
+    { sha256: 'd'.repeat(64) }, { source: 'e'.repeat(40) }, { version: '0.9.1' }, { enabled: false }]) {
+    await assert.rejects(publishPreview(preview, { ...trust, ...change }, write, confirm), /not authorized/)
+  }
+  assert.deepEqual(writes, [])
+  await publishPreview(preview, trust, write, confirm)
+  assert.deepEqual(writes, [['preview', 'download', '0.9.0', trust]])
+  await assert.rejects(publishPreview(preview, trust, write, async () => { throw Error('readback failed') }), /readback failed/)
+  assert.deepEqual(writes.at(-1), ['preview', 'withdraw', '0.9.0'])
+})
