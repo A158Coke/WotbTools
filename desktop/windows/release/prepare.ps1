@@ -1,5 +1,7 @@
 param([ValidateSet('candidate','signed')][string]$Mode = 'candidate')
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8'
 $PSNativeCommandUseErrorActionPreference = $true
 if ((git rev-parse HEAD) -ne $env:BUILD_COMMIT) { throw 'Wrong checkout' }
 $env:SOURCE_DATE_EPOCH = git log -1 --format=%ct

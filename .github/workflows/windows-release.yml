@@ -56,15 +56,7 @@ jobs:
           node-version: '24'
       - name: Sign exact main and retain final bytes in the private archive
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = (Get-Content desktop/windows/package.json -Raw | ConvertFrom-Json).version
-          if ($version -cne $env:EXPECTED_VERSION -or !(Test-Path $env:ARCHIVE_ROOT)) { throw 'Unconfigured archive or version mismatch' }
-          $dest = Join-Path $env:ARCHIVE_ROOT $env:BUILD_COMMIT
-          if (Test-Path $dest) { throw 'Source already archived' }
-          $env:WINDOWS_OUTPUT = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
-          ./desktop/windows/release/prepare.ps1 signed
-          Copy-Item -LiteralPath "$env:WINDOWS_OUTPUT/artifacts" -Destination $dest -Recurse
+        run: ./desktop/windows/release/archive.ps1
   publish:
     if: github.ref == 'refs/heads/main' && inputs.operation != 'sign'
     environment: windows-${{ inputs.operation }}
@@ -87,7 +79,4 @@ jobs:
           node-version: '24'
       - name: Stage, promote accepted bytes, or withdraw both pointers
         shell: pwsh
-        run: |
-          if ($env:BUILD_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected full source SHA' }
-          $env:WINDOWS_SIGNED_ARTIFACTS = Join-Path $env:ARCHIVE_ROOT $env:BUILD_COMMIT
-          node desktop/windows/release/publish.cjs $env:OPERATION $env:VERSION "$env:WINDOWS_SIGNED_ARTIFACTS/acceptance.json"
+        run: ./desktop/windows/release/distribute.ps1

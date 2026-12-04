@@ -1,5 +1,7 @@
 # Electron 研究宿主
 
+正式宿主和测试已移至 [desktop/windows](../../../../../../desktop/windows/)。安装、签名、更新和下载按[正式发行说明](../../../../../desktop/windows.md)执行。下文只适用于历史研究和预览。
+
 需要验证 QQ 或 Wargaming 登录回到原 EXE 时，请使用 [Windows 专用登录预览](ONLINE-RELEASE.md#windows-专用登录预览) 的构建参数和验收清单。下方默认研究包不启用该入口。
 
 ## Windows x64 集成预览包

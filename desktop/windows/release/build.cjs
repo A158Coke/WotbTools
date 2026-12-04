@@ -80,7 +80,8 @@ async function main() {
   const native = yaml.load(fs.readFileSync(join(destination, 'latest.yml'), 'utf8'))
   const built = native.files?.[0]
   requireValue(native.version === version && native.files.length === 1 && built.url === file &&
-    built.sha512 === record.sha512 && built.size === record.size, 'Builder feed differs from signed installer')
+    native.path === file && native.sha512 === record.sha512 && built.sha512 === record.sha512 &&
+    (built.size === undefined || built.size === record.size), 'Builder feed differs from signed installer')
   if (signed) {
     checkConfig(yaml.load(fs.readFileSync(join(resources, 'app-update.yml'), 'utf8')), trusted)
     await verifyBinary(join(unpacked, product + '.exe'), version, trusted, false)
