@@ -7,10 +7,12 @@ const { site, offline, allowsNavigation, externalLink, protectSiteDocument, pref
 function start({ visible = true, desktop = null, dataPath, configureTestSession } = {}) {
   preferWindowsGpu(process.platform, app.commandLine)
   const release = require('./package.json').windowsRelease
+  const preview = release && release.track !== 'stable'
+  const edition = release?.track === 'candidate' ? 'Candidate' : 'Preview'
   const origin = desktop ? offline : site
   const suffix = desktop ? ' Login ' + require('node:crypto').createHash('sha256')
     .update(JSON.stringify(desktop)).digest('hex').slice(0, 16) : ''
-  dataPath ??= join(app.getPath('appData'), release ? 'WoTBTools' : 'WoTBTools Windows Preview' + suffix)
+  dataPath ??= join(app.getPath('appData'), release ? (preview ? 'WoTBTools Desktop ' + edition : 'WoTBTools') : 'WoTBTools Windows Preview' + suffix)
   mkdirSync(dataPath, { recursive: true })
   app.setPath('userData', dataPath)
   app.setPath('sessionData', dataPath)
@@ -107,7 +109,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
       : null
     if (visible) {
       Menu.setApplicationMenu(Menu.buildFromTemplate([{
-        label: 'WoTBTools',
+        label: preview ? 'WoTBTools ' + edition + ' · 非正式版' : 'WoTBTools',
         submenu: [
           { label: '打开本地回放（离线）', click: () => { void openOffline().catch(() => console.error('Offline replay could not open')) } },
           { label: '在默认浏览器打开官网', click: () => openInBrowser(site + '/') },

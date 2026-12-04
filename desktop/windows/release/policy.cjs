@@ -25,11 +25,16 @@ function filename(version) {
   versionParts(version)
   return 'WoTBTools-' + version + '-x64-Setup.exe'
 }
-const publisher = 'CN=WotBTools, OU=WotBTools, O=WotBTools'
-function channel(origin, pin) {
+const previewPublisher = 'CN=WotBTools, OU=WotBTools, O=WotBTools'
+const previewId = appId + '.preview'
+const previewProduct = 'WoTBTools Preview'
+function channel(origin, pin, publisher, recordPin) {
   requireValue(origin === base, 'Unexpected Windows origin')
   requireValue(typeof pin === 'string' && /^[a-f0-9]{64}$/.test(pin), 'Missing independently configured certificate SHA-256')
-  return { base, publisher, pin }
+  requireValue(typeof publisher === 'string' && publisher.trim() === publisher && publisher.length <= 512 &&
+    /(^|, )CN=[^,]+/.test(publisher) && !/[\r\n]/.test(publisher), 'Missing approved publisher')
+  requireValue(typeof recordPin === 'string' && /^[a-f0-9]{64}$/.test(recordPin), 'Missing release record key pin')
+  return { base, publisher, pin, recordPin }
 }
 
 // All signed fields are scalars. Keep the signature independent of JSON/YAML key order.
@@ -45,31 +50,34 @@ function verifyRecord(record, trusted) {
   requireValue(typeof record.certificate === 'string' && record.certificate.length < 16384 &&
     typeof record.signature === 'string' && record.signature.length < 2048, 'Missing release signature')
   const cert = new X509Certificate(Buffer.from(record.certificate, 'base64'))
-  requireValue(createHash('sha256').update(cert.raw).digest('hex') === trusted.pin &&
+  requireValue(createHash('sha256').update(cert.raw).digest('hex') === trusted.recordPin &&
     cert.publicKey.asymmetricKeyType === 'rsa' && cert.publicKey.asymmetricKeyDetails.modulusLength >= 2048 &&
-    cert.subject === 'O=WotBTools\nOU=WotBTools\nCN=WotBTools' && cert.checkIssued(cert) && cert.verify(cert.publicKey) &&
     verify('sha256', signedBytes(record), cert.publicKey, Buffer.from(record.signature, 'base64')), 'Invalid release signature')
   return record
 }
 function checkConfig(config, trusted) {
-  channel(trusted.base, trusted.pin)
+  channel(trusted.base, trusted.pin, trusted.publisher, trusted.recordPin)
   const names = [].concat(config.publisherName || [])
   requireValue(config.provider === 'generic' && config.url === trusted.base && !config.channel &&
     names.length === 1 && names[0] === trusted.publisher, 'Untrusted packaged update configuration')
 }
+function installerUrl(version) {
+  return base + filename(version)
+}
 function checkRecord(record, trusted) {
-  channel(trusted.base, trusted.pin)
+  channel(trusted.base, trusted.pin, trusted.publisher, trusted.recordPin)
   const name = filename(record.version)
   requireValue(record.schemaVersion === 1 && record.appId === appId && record.channel === 'stable' &&
-    record.os === 'win32' && record.arch === 'x64' && record.publisher === publisher && trusted.publisher === publisher && record.pin === trusted.pin &&
+    record.os === 'win32' && record.arch === 'x64' && record.publisher === trusted.publisher && record.pin === trusted.pin &&
     record.releaseId === 'windows-x64-' + record.version && record.file === name &&
-    record.url === trusted.base + name &&
+    record.url === installerUrl(record.version) &&
     Number.isSafeInteger(record.size) && record.size > 0 && record.size <= 1073741824 &&
     /^[a-f0-9]{64}$/.test(record.sha256) && /^[A-Za-z0-9+/]{86}==$/.test(record.sha512) &&
     /^[a-f0-9]{40}$/.test(record.source) && record.frontendSource === record.source, 'Invalid Windows release')
   return record
 }
 function feed(record) {
+  requireValue(record.channel === 'stable' && record.appId === appId, 'Only stable releases have an update feed')
   const { version, sha512, size } = record
   const path = record.file
   return { version, path, sha512, files: [{ url: path, sha512, size }], releaseDate: record.createdAt, windows: record }
@@ -97,25 +105,35 @@ async function inspect(file) {
     '$cert=[Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($env:WOTB_FILE)',
     '$pin=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($cert.GetRawCertData())).Replace("-","").ToLowerInvariant()',
     '$v=[Diagnostics.FileVersionInfo]::GetVersionInfo($env:WOTB_FILE)',
-    '@{pin=$pin;valid=($s.Status -eq "Valid" -and $s.SignatureType -eq "Authenticode");timestamp=($null -ne $s.TimeStamperCertificate);publisher=$s.SignerCertificate.Subject;product=$v.ProductName;version=$v.ProductVersion;original=$v.OriginalFilename} | ConvertTo-Json -Compress',
+    '@{selfIssued=($s.SignerCertificate.Subject -eq $s.SignerCertificate.Issuer);pin=$pin;valid=($s.Status -eq "Valid" -and $s.SignatureType -eq "Authenticode");timestamp=($null -ne $s.TimeStamperCertificate);publisher=$s.SignerCertificate.Subject;product=$v.ProductName;version=$v.ProductVersion;original=$v.OriginalFilename} | ConvertTo-Json -Compress',
   ].join('\n')
   const { stdout } = await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-Command', script],
     { windowsHide: true, timeout: 30000, env: { ...process.env, WOTB_FILE: file } })
   return JSON.parse(stdout)
 }
-async function verifyBinary(file, version, trusted, installer, read = inspect, requireSystemTrust = true) {
+async function verifyBinary(file, version, trusted, installer, read = inspect) {
+  channel(trusted.base, trusted.pin, trusted.publisher, trusted.recordPin)
   const s = await read(file)
-  requireValue((!requireSystemTrust || s.valid === true) && s.timestamp === true && s.pin === trusted.pin &&
-    s.publisher === publisher && trusted.publisher === publisher &&
-    s.product === product && (s.version === version || (!installer && s.version === version + '.0')) && (!installer || s.original === installerIdentity), 'Untrusted Windows binary')
+  requireValue(s.valid === true && s.selfIssued === false && s.timestamp === true && s.pin === trusted.pin &&
+    s.publisher === trusted.publisher && s.product === product &&
+    (s.version === version || (!installer && s.version === version + '.0')) &&
+    (!installer || s.original === installerIdentity), 'Untrusted stable Windows binary')
 }
-// Release runners also require native trust and a timestamp. On end-user PCs the
-// pinned signature authenticates the exact final bytes even without local root trust.
-async function verifyInstaller(file, record, trusted, read = inspect, releaseRunner = false) {
+
+// Only the isolated preview signing runner uses this check. No preview updater exists.
+async function verifyPreview(file, version, pin, installer, read = inspect) {
+  const s = await read(file)
+  requireValue(/^[a-f0-9]{64}$/.test(pin) && s.valid === true && s.selfIssued === true && s.timestamp === true &&
+    s.pin === pin && s.publisher === previewPublisher && s.product === previewProduct &&
+    (s.version === version || (!installer && s.version === version + '.0')) &&
+    (!installer || s.original === 'WoTBTools-preview-x64-Setup.exe'), 'Wrong preview identity')
+}
+
+async function verifyInstaller(file, record, trusted, read = inspect) {
   verifyRecord(record, trusted)
   const actual = await hashes(file)
   requireValue(['size', 'sha256', 'sha512'].every(k => actual[k] === record[k]), 'Damaged installer')
-  await verifyBinary(file, record.version, trusted, true, read, releaseRunner)
+  await verifyBinary(file, record.version, trusted, true, read)
 }
-module.exports = { base, signedBytes, verifyRecord, appId, product, installerIdentity, requireValue, compare, filename, channel, checkConfig,
+module.exports = { installerUrl, previewPublisher, previewId, previewProduct, verifyPreview, base, signedBytes, verifyRecord, appId, product, installerIdentity, requireValue, compare, filename, channel, checkConfig,
   checkRecord, feed, checkUpdate, hashes, verifyBinary, verifyInstaller }

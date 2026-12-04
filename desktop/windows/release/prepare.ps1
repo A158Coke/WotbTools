@@ -1,4 +1,4 @@
-param([ValidateSet('candidate','signed')][string]$Mode = 'candidate')
+param([ValidateSet('candidate','preview','signed')][string]$Mode = 'candidate')
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'

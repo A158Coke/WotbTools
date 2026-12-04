@@ -20,7 +20,7 @@ if ($WindowsLogin) {
     if (!$Hosted) { throw 'Windows login requires -Hosted' }
     $head = & git -C $PSScriptRoot rev-parse HEAD
     if ($LASTEXITCODE -or $head -cne $FrontendSource) { throw 'Build the Windows host and UI from the same commit' }
-    $dirty = & git -C $PSScriptRoot status --porcelain --untracked-files=normal -- . ../../../../../../frontend ../../../../../../common
+    $dirty = & git -C $PSScriptRoot status --porcelain --untracked-files=normal -- . ../../../../../../desktop/windows ../../../../../../frontend ../../../../../../common
     if ($LASTEXITCODE -or $dirty) { throw 'Use a clean checkout for Windows packaging' }
     $verifyArgs += '--windows-login'
 }

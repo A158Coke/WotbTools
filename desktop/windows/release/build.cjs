@@ -3,7 +3,7 @@ const { join, resolve } = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { build, Platform, Arch } = require('electron-builder')
 const yaml = require('js-yaml')
-const { base, appId, product, filename, channel, requireValue, checkConfig, hashes, verifyBinary, verifyInstaller, signedBytes } = require('./policy.cjs')
+const { base, appId, product, previewId, previewProduct, previewPublisher, verifyPreview, installerUrl, filename, channel, requireValue, checkConfig, hashes, verifyBinary, verifyInstaller, signedBytes } = require('./policy.cjs')
 
 const host = resolve(__dirname, '..')
 const root = resolve(host, '../..')
@@ -13,9 +13,14 @@ const write = (path, value) => fs.writeFileSync(path, JSON.stringify(value, null
 
 async function main() {
   const [mode, output, archive] = process.argv.slice(2)
-  requireValue(process.platform === 'win32' && ['candidate', 'signed'].includes(mode), 'Expected Windows candidate or signed build')
-  const signed = mode === 'signed'
-  const trusted = signed ? channel(base, process.env.WINDOWS_CERT_SHA256) : null
+  requireValue(process.platform === 'win32' && ['candidate', 'preview', 'signed'].includes(mode), 'Expected Windows candidate or signed build')
+  const stable = mode === 'signed'
+  const signed = mode !== 'candidate'
+  const pin = process.env.WINDOWS_CERT_SHA256
+  const trusted = stable ? channel(base, pin, process.env.WINDOWS_PUBLISHER, process.env.WINDOWS_RECORD_CERT_SHA256) : null
+  const id = stable ? appId : signed ? previewId : appId + '.candidate'
+  const name = stable ? product : signed ? previewProduct : 'WoTBTools Candidate'
+  const track = stable ? 'stable' : mode
   const thumbprint = process.env.WINDOWS_CERT_SHA1
   if (signed) requireValue(/^[a-fA-F0-9]{40}$/.test(thumbprint), 'Configure protected Windows certificate store')
   if (signed) {
@@ -23,7 +28,7 @@ async function main() {
     requireValue(fs.existsSync(process.env.SIGNTOOL_PATH), 'Pinned Windows SDK SignTool missing')
   }
   const version = require('../package.json').version
-  const file = filename(version)
+  const file = stable ? filename(version) : 'WoTBTools-' + track + '-' + version + '-x64-Setup.exe'
   const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
   requireValue(source === process.env.BUILD_COMMIT, 'Unexpected source')
   requireValue((await hashes(archive)).sha256 === runtimeHash, 'Wrong Electron archive')
@@ -43,8 +48,8 @@ async function main() {
   fs.copyFileSync(join(root, 'common/assets/icon.ico'), join(projectDir, 'icon.ico'))
   fs.copyFileSync(join(host, 'package-lock.json'), join(projectDir, 'package-lock.json'))
   write(join(projectDir, 'package.json'), {
-    ...require('../package.json'), main: 'hosted-entry.cjs', author: product, description: 'WoTBTools Windows Desktop',
-    windowsLogin: true, windowsRelease: { appId, trusted, source, arch: 'x64' },
+    ...require('../package.json'), name: stable ? 'wotbtools-desktop' : 'wotbtools-desktop-' + track, main: 'hosted-entry.cjs', author: product, description: 'WoTBTools Windows Desktop',
+    windowsLogin: true, windowsRelease: { appId: id, track, trusted, source, arch: 'x64' },
   })
   execFileSync('cmd.exe', ['/d', '/c', 'npm ci --omit=dev --ignore-scripts --no-audit'], { cwd: projectDir, stdio: 'inherit' })
   const destination = join(out, 'builder')
@@ -52,18 +57,18 @@ async function main() {
   await build({
     projectDir, targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64), publish: 'never',
     config: {
-      appId, productName: product, electronVersion, electronDist: resolve(archive), npmRebuild: false,
+      appId: id, productName: name, electronVersion, electronDist: resolve(archive), npmRebuild: false,
       directories: { output: destination }, compression: 'normal', asar: false, forceCodeSigning: signed,
-      publish: [{ provider: 'generic', url: base }],
+      publish: [{ provider: 'generic', url: stable ? base : 'https://assets.wotbtools.com/windows/preview/x64/' }],
       win: {
         icon: join(projectDir, 'icon.ico'), signAndEditExecutable: true, signExecutable: signed,
         verifyUpdateCodeSignature: true,
-        ...(signed ? { signtoolOptions: { certificateSha1: thumbprint, publisherName: [trusted.publisher],
+        ...(signed ? { signtoolOptions: { certificateSha1: thumbprint, publisherName: [stable ? trusted.publisher : previewPublisher],
           signingHashAlgorithms: ['sha256'], rfc3161TimeStampServer: 'http://timestamp.digicert.com' } } : {}),
       },
       nsis: { artifactName: file, oneClick: true, perMachine: false, allowElevation: false,
         deleteAppDataOnUninstall: false, runAfterFinish: false, differentialPackage: false,
-        include: join(__dirname, 'installer.nsh'), installerLanguages: ['en_US'], multiLanguageInstaller: false },
+        include: join(__dirname, stable ? 'installer.nsh' : 'preview.nsh'), installerLanguages: ['en_US'], multiLanguageInstaller: false },
     },
   })
   const unpacked = join(destination, 'win-unpacked')
@@ -72,7 +77,7 @@ async function main() {
   requireValue(app.windowsLogin && app.windowsRelease.source === source && app.version === version, 'Wrong packaged host')
   const installer = join(destination, file)
   const record = {
-    schemaVersion: 1, appId, version, releaseId: 'windows-x64-' + version, channel: signed ? 'stable' : 'candidate',
+    schemaVersion: 1, appId: id, version, releaseId: (stable ? 'windows' : track) + '-x64-' + version, channel: track,
     os: 'win32', arch: 'x64', minimumOs: 'Windows 10 22H2', electronVersion, bridgeVersion: 1,
     source, ...identity, file, ...await hashes(installer), createdAt: new Date().toISOString(),
     notes: 'https://github.com/A158Coke/WotbTools/commit/' + source,
@@ -82,21 +87,33 @@ async function main() {
   requireValue(native.version === version && native.files.length === 1 && built.url === file &&
     native.path === file && native.sha512 === record.sha512 && built.sha512 === record.sha512 &&
     (built.size === undefined || built.size === record.size), 'Builder feed differs from signed installer')
-  if (signed) {
+  if (stable) {
     checkConfig(yaml.load(fs.readFileSync(join(resources, 'app-update.yml'), 'utf8')), trusted)
     await verifyBinary(join(unpacked, product + '.exe'), version, trusted, false)
     record.publisher = trusted.publisher
-    record.url = trusted.base + version + '/' + file
+    record.url = installerUrl(version)
     record.pin = trusted.pin
     const sign = (action, input) => execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File',
       join(__dirname, 'sign-record.ps1'), action], { input, encoding: 'utf8' }).trim()
     record.certificate = sign('certificate')
     record.signature = sign('sign', signedBytes(record).toString('base64'))
-    await verifyInstaller(installer, record, trusted, undefined, true)
+    await verifyInstaller(installer, record, trusted)
+  } else if (signed) {
+    await verifyPreview(join(unpacked, name + '.exe'), version, pin, false)
+    await verifyPreview(installer, version, pin, true)
+    record.publisher = previewPublisher
+    record.pin = pin
+    record.notice = '预览版 / 非 Windows 公共信任签名。系统可能警告或阻止安装。请独立核对指纹和摘要，不要关闭系统保护。正式版需手动安装。'
   }
   const artifacts = join(out, 'artifacts')
   fs.mkdirSync(artifacts)
   fs.copyFileSync(installer, join(artifacts, file))
+  if (track === 'preview') {
+    fs.writeFileSync(join(artifacts, 'NOTICE.txt'), [
+      record.notice, record.notes, record.file, 'SHA-256 ' + record.sha256,
+      'Certificate SHA-256 ' + record.pin, '请勿关闭 SmartScreen 或安装自签根证书。',
+    ].join('\n'))
+  }
   write(join(artifacts, 'release.json'), record)
   console.log(JSON.stringify(record))
 }

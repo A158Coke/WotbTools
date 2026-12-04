@@ -82,8 +82,12 @@ function updateMenu({ app, dialog, shell }, trusted, directory) {
     const cancel = () => token?.cancel()
     signal.addEventListener('abort', cancel)
     try {
-      const config = require('js-yaml').load(fs.readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8'))
-      checkConfig(config, trusted)
+      try {
+        const config = require('js-yaml').load(fs.readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8'))
+        checkConfig(config, trusted)
+      } catch {
+        return notify('更新配置缺失或与受信发布者不一致。请从官网核对安装包。当前应用仍可使用。')
+      }
       const { NsisUpdater, CancellationToken } = require('electron-updater')
       const updater = new NsisUpdater()
       updater.on('error', () => {})

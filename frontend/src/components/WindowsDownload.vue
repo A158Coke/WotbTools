@@ -1,10 +1,10 @@
-<script setup>
+<script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import AppButton from './AppButton.vue'
 import { verifiedWindowsDownload } from '../platform/windowsDownload.js'
 
 defineProps({ page: Boolean })
-const release = ref(null)
+const release = ref<Awaited<ReturnType<typeof verifiedWindowsDownload>>>(null)
 onMounted(async () => {
   if (location.protocol !== 'https:') return
   try {

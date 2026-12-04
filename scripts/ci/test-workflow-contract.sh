@@ -217,10 +217,11 @@ for production_path in komodo_controller_events["on"]["push"]["paths"]:
 # Frontend production builds now publish from TX through the Gitee exact-SHA builder.
 # The GitHub-runner registry-list/retry helpers are no longer frontend-owned inputs;
 # the Agent WASM pin/fetch contract and freshness gate remain production inputs.
-# The pin is also an Android runtime input (the android owner's bundle→APK chain
-# consumes it; issue #828), while frontend/src/** stays frontend-only on purpose:
-# the frontend owner builds the same bundle, and the release workflow re-packs on main.
-assert affected("deploy/agent/source.json") == {"frontend", "android"}
+# Android and Windows both package the pinned WASM in their application bundles.
+assert affected("deploy/agent/source.json") == {"frontend", "android", "windows"}
+for path in ("desktop/windows/hosted.cjs", "desktop/windows/release/build.cjs",
+             "frontend/src/platform/windowsAuthProvider.ts", ".github/workflows/windows-release.yml"):
+    assert "windows" in affected(path), path
 assert affected("scripts/fetch-agent-wasm.sh") == {"frontend"}
 assert affected("scripts/ci/run-with-network-retry.sh") == {"deployment"}
 assert affected("deploy/check-production-freshness.sh") == {

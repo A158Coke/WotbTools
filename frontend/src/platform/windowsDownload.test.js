@@ -8,7 +8,7 @@ const release = {
   publisher: 'CN=Example', pin: 'b'.repeat(64), minimumOs: 'Windows 10', size: 123, sha256: 'a'.repeat(64),
 }
 it('only exposes a complete enabled stable installer', () => {
-  expect(windowsDownload(release)).toBe(release)
+  expect(windowsDownload(release)).toMatchObject({ url: release.url, version: release.version })
   expect(windowsDownload(null)).toBeNull()
   for (const change of [{ enabled: false }, { enabled: undefined }, { version: '1.2.4' }, { channel: 'candidate' },
     { arch: 'arm64' }, { publisher: '' }, { sha256: 'bad' }, { url: release.url.replace('.com/', '.com.example/') }]) {

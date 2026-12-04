@@ -51,14 +51,14 @@ async function verifyPublic(record, trusted) {
   const file = join(require('node:os').tmpdir(), randomUUID() + '.exe')
   try {
     await pipeline(response.body, fs.createWriteStream(file, { flags: 'wx' }))
-    await verifyInstaller(file, record, trusted, undefined, true)
+    await verifyInstaller(file, record, trusted)
   } finally { fs.rmSync(file, { force: true }) }
 }
 async function main() {
   const [action, version, evidenceFile] = process.argv.slice(2)
   const root = process.env.WINDOWS_ORIGIN_ROOT
   requireValue(root && isAbsolute(root) && fs.statSync(root).isDirectory(), 'Missing dedicated origin mount')
-  const trusted = channel(base, process.env.WINDOWS_CERT_SHA256)
+  const trusted = channel(base, process.env.WINDOWS_CERT_SHA256, process.env.WINDOWS_PUBLISHER, process.env.WINDOWS_RECORD_CERT_SHA256)
   const website = 'https://wotbtools.com/download/windows'
   if (action === 'withdraw') {
     withdraw(root)
@@ -71,7 +71,7 @@ async function main() {
     const source = process.env.WINDOWS_SIGNED_ARTIFACTS
     const record = verifyRecord(read(join(source, 'release.json')), trusted)
     requireValue(record.source === process.env.BUILD_COMMIT && record.version === version, 'Unexpected signed build')
-    await verifyInstaller(join(source, record.file), record, trusted, undefined, true)
+    await verifyInstaller(join(source, record.file), record, trusted)
     if (!fs.existsSync(dir)) {
       const temp = fs.mkdtempSync(join(root, '.stage-'))
       fs.copyFileSync(join(source, 'release.json'), join(temp, 'release.json'), fs.constants.COPYFILE_EXCL)
@@ -79,10 +79,10 @@ async function main() {
       if (!fs.existsSync(target)) {
         const staged = join(root, '.' + randomUUID() + '.exe')
         fs.copyFileSync(join(source, record.file), staged, fs.constants.COPYFILE_EXCL)
-        await verifyInstaller(staged, record, trusted, undefined, true)
+        await verifyInstaller(staged, record, trusted)
         fs.renameSync(staged, target)
       }
-      await verifyInstaller(target, record, trusted, undefined, true)
+      await verifyInstaller(target, record, trusted)
       fs.renameSync(temp, dir)
     }
     requireValue(isDeepStrictEqual(read(join(dir, 'release.json')), record), 'Immutable version already occupied')
@@ -96,7 +96,7 @@ async function main() {
   const cert = new (require('node:crypto').X509Certificate)(Buffer.from(record.certificate, 'base64'))
   const spki = cert.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
   const trust = await (await remote('https://wotbtools.com/windows-trust.json')).json()
-  requireValue(trust.enabled === true && trust.pin === trusted.pin && trust.spki === spki, 'Website trust configuration differs')
+  requireValue(trust.enabled === true && trust.pin === trusted.pin && trust.publisher === trusted.publisher && trust.spki === spki, 'Website trust configuration differs')
   const high = join(root, '.highest.json')
   if (fs.existsSync(high)) requireValue(compare(version, read(high).version) >= 0, 'Cannot downgrade stable')
   const download = { ...record, enabled: true }

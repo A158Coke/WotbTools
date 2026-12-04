@@ -22,13 +22,21 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 
 ## 签名和信任
 
-按维护者决定，暂用独立 Windows 自签 RSA 代码签名证书，完整主体为 `CN=WotBTools, OU=WotBTools, O=WotBTools`。不复用 Android 密钥、个人资料或账号。Windows 可能报告未知发布者或阻止运行。不得关闭系统保护、自动安装根证书或承诺 SmartScreen 信誉。
+按 [#1177](https://github.com/A158Coke/WotbTools/issues/1177) 隔离三种制品。不能通过替换元数据把预览包变成正式包。
 
-受保护签名机使用 Windows SDK 10.0.26100.0 SignTool、当前用户证书库和 RFC 3161 时间戳。签名和分发验证机须预先具备审核过的该证书信任，原生验证必须成功。工作流不修改信任库。SHA-1 仅用于证书库选择，信任固定值为 DER 的小写 SHA-256。正式签名前独立核对证书用途、有效期、主体、指纹和保管责任。
+| 制品 | 安装身份与数据 | 信任与分发 |
+| --- | --- | --- |
+| candidate | com.wotbtools.desktop.candidate，WoTBTools Desktop Candidate | 普通 PR 的未签名测试包，仅供 CI 验证，无应用内更新 |
+| preview | com.wotbtools.desktop.preview，WoTBTools Desktop Preview | 受保护的 preview 操作，独立项目自签，仅归档在 preview/<源码 SHA>，手动分发，不读写 stable 指针 |
+| stable | com.wotbtools.desktop，WoTBTools | 仅接受 Windows 原生验证有效、非自签、有时间戳、完整主体和证书指纹均匹配的签名。未配置时关闭 |
 
-最终签名安装包的大小、SHA-256、SHA-512、版本、架构及来源进入发行记录。同一私钥对记录签名。客户端用随包指纹验证记录、最终文件和嵌入签名身份，含缓存命中和安装前再验。用户端以固定证书和发行签名为信任依据，不要求系统已公信该自签根。验证组件不可用则停止更新。证书轮换需旧信任授权的过渡版本或独立核验后手动重装，不能仅修改远端指纹。
+预览签名环境 windows-preview-signing 使用独立 runner、归档目录和项目证书。预期主体为 `CN=WotBTools, OU=WotBTools, O=WotBTools`。签名机须由管理员预先核验其隔离信任配置。工作流不修改证书库。交付预览时必须附上 NOTICE 和 release.json，明确来源、文件摘要、指纹及 Windows 可能拦截。不得要求用户关闭 SmartScreen 或安装自签根。正式版可用后手动安装，重新登录，不自动迁移预览凭据。
 
-官网独立部署 frontend/public/windows-trust.json。默认关闭。经审核后写入 enabled=true、pin 和该证书公钥 DER SPKI 的 Base64 字段 spki。不得从下载源自动采信这些字段。首次安装用户还需通过独立渠道核对指纹和文件摘要。网站只在信任配置与签名元数据一致时提供下载。
+正式代码签名使用 electron-builder 调用 Windows SDK 10.0.26100.0 SignTool、证书库/CSP、SHA-256 和 RFC 3161 时间戳。环境变量 WINDOWS_PUBLISHER 为实际完整证书主体，WINDOWS_CERT_SHA256 为独立核对过的 DER 小写指纹，WINDOWS_CERT_SHA1 仅用于选择证书。预览身份不能满足正式验签。未指定任何公信服务商。SignPath 申请和审批由 #1177 跟踪，尚未接入其远程签名服务。若未来签名服务不提供本地证书库/CSP，须先适配并验证其签名调用。
+
+发行记录签名和 Windows 二进制签名分开。前者用受保护环境的 RSA 密钥，配置 WINDOWS_RECORD_CERT_SHA1 和 WINDOWS_RECORD_CERT_SHA256。最终签名安装器的版本、架构、来源、发布者和摘要都在签名记录中。客户端对新下载和缓存文件均核对记录签名、实际文件、Windows 信任链与时间戳，安装前再验。缺失配置、证书不匹配或验证不可用时拒绝更新。轮换需受控过渡版本或独立核验后手动重装。
+
+官网独立部署 frontend/public/windows-trust.json。默认关闭。审核后填入 enabled=true、正式发布者 publisher、代码签名证书 pin 和发行记录公钥 DER SPKI 的 Base64 字段 spki。不得从下载源自动采信。官网仅在配置和签名记录一致时显示正式下载。
 
 ## 阿里云与权限
 

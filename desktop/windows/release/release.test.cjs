@@ -24,11 +24,11 @@ function testCertificate() {
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 const cert = testCertificate()
-const trusted = policy.channel(policy.base, createHash('sha256').update(cert).digest('hex'))
+const trusted = policy.channel(policy.base, 'c'.repeat(64), 'CN=Test Trusted Publisher', createHash('sha256').update(cert).digest('hex'))
 const config = { provider: 'generic', url: policy.base, publisherName: [trusted.publisher] }
 const version = '1.0.0'
 const file = policy.filename(version)
-const identity = { valid: true, timestamp: true, pin: trusted.pin, publisher: trusted.publisher,
+const identity = { valid: true, selfIssued: false, timestamp: true, pin: trusted.pin, publisher: trusted.publisher,
   product: policy.product, version, original: policy.installerIdentity }
 async function fixture(t) {
   const dir = fs.mkdtempSync(join(require('node:os').tmpdir(), 'windows-release-'))
@@ -38,7 +38,7 @@ async function fixture(t) {
   const record = { schemaVersion: 1, appId: policy.appId, releaseId: 'windows-x64-' + version, version,
     channel: 'stable', os: 'win32', arch: 'x64', minimumOs: 'Windows 10', source: 'a'.repeat(40), frontendSource: 'a'.repeat(40),
     publisher: trusted.publisher, pin: trusted.pin, certificate: cert.toString('base64'),
-    url: policy.base + file, file, ...await policy.hashes(path) }
+    url: policy.installerUrl(version), file, ...await policy.hashes(path) }
   record.signature = sign('sha256', policy.signedBytes(record), privateKey).toString('base64')
   return { dir, path, record }
 }
@@ -58,6 +58,7 @@ test('requires pinned packaged configuration and explicit full updates', async (
 
 test('binds the native feed to a signed stable record and rejects replay, downgrade and substitution', async t => {
   const { record } = await fixture(t)
+  assert.equal(record.url, policy.base + file)
   const feed = policy.feed(record)
   assert.equal(policy.checkUpdate(feed, '0.9.9', trusted), record)
   for (const current of [version, '1.1.0']) assert.throws(() => policy.checkUpdate(feed, current, trusted))
@@ -73,9 +74,9 @@ test('binds the native feed to a signed stable record and rejects replay, downgr
 
 test('fresh and cached bytes require the exact signer, product, timestamp and content', async t => {
   const { path, record } = await fixture(t)
-  const verify = read => policy.verifyInstaller(path, record, trusted, read, true)
+  const verify = read => policy.verifyInstaller(path, record, trusted, read)
   await verify(async () => identity)
-  for (const change of [{ valid: false }, { timestamp: false }, { publisher: 'CN=Other' }, { pin: '' },
+  for (const change of [{ valid: false }, { selfIssued: true }, { selfIssued: undefined }, { timestamp: false }, { publisher: 'CN=Other' }, { pin: '' },
     { version: '0.9.0' }, { original: 'uninstaller.exe' }, { product: 'Other' }]) {
     await assert.rejects(verify(async () => ({ ...identity, ...change })))
   }
@@ -96,11 +97,25 @@ test('promotion requires evidence for the exact signed bytes and withdrawal pres
 
 test('the website verifies the actual signed release independently of Aliyun', async t => {
   const { record } = await fixture(t)
-  const { verifiedWindowsDownload } = await import('../../../frontend/src/platform/windowsDownload.js')
+  const { verifiedWindowsDownload } = await import('../../../frontend/src/platform/windowsDownload.ts')
   const key = new (require('node:crypto').X509Certificate)(cert).publicKey
-  const trust = { enabled: true, pin: trusted.pin, spki: key.export({ type: 'spki', format: 'der' }).toString('base64') }
+  const trust = { enabled: true, publisher: trusted.publisher, pin: trusted.pin, spki: key.export({ type: 'spki', format: 'der' }).toString('base64') }
   const value = { ...record, enabled: true }
-  assert.equal(await verifiedWindowsDownload(value, trust), value)
+  assert.equal((await verifiedWindowsDownload(value, trust)).url, value.url)
   assert.equal(await verifiedWindowsDownload(value, { enabled: false }), null)
   assert.equal(await verifiedWindowsDownload({ ...value, sha256: 'b'.repeat(64) }, trust), null)
+})
+
+test('preview signing is isolated even on a runner that trusts the test certificate', async t => {
+  const { record } = await fixture(t)
+  const preview = { ...identity, selfIssued: true, publisher: policy.previewPublisher,
+    product: policy.previewProduct, original: 'WoTBTools-preview-x64-Setup.exe' }
+  await policy.verifyPreview('fixture', version, trusted.pin, true, async () => preview)
+  await assert.rejects(policy.verifyBinary('fixture', version, trusted, true, async () => preview))
+  await assert.rejects(policy.verifyPreview('fixture', version, trusted.pin, true, async () => identity))
+  const previewRecord = { ...record, channel: 'preview', appId: policy.previewId }
+  assert.throws(() => policy.verifyRecord(previewRecord, trusted))
+  assert.throws(() => policy.feed(previewRecord))
+  assert.throws(() => policy.channel(policy.base, trusted.pin, '', trusted.recordPin))
+  assert.throws(() => policy.verifyRecord(record, { ...trusted, recordPin: '0'.repeat(64) }))
 })

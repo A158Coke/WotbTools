@@ -1,6 +1,6 @@
 {
   "windowsUnavailable": "Windows downloads are currently unavailable.",
-  "windowsSigningNotice": "The project signs installers with its own certificate. Windows may report an unknown publisher. Verify the certificate fingerprint and file hash independently before installing. If unsure, do not install.",
+  "windowsSigningNotice": "Verify the Windows signature, publisher and checksum before installing. Preview users must install the stable version manually.",
   "windowsDownload": "Download Windows installer",
   "windowsLogin": {
     "signingOut": "Signing out",

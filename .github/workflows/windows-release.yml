@@ -4,7 +4,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [sign, stage, promote, withdraw]
+        options: [preview, sign, stage, promote, withdraw]
         required: true
       source:
         description: Approved full main SHA for sign, or exact signed source for stage and promote
@@ -21,14 +21,18 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sign:
-    if: github.ref == 'refs/heads/main' && inputs.operation == 'sign' && inputs.source == github.sha
-    environment: windows-signing
-    runs-on: [self-hosted, Windows, X64, windows-protected-signing]
+    if: github.ref == 'refs/heads/main' && (inputs.operation == 'sign' || inputs.operation == 'preview') && inputs.source == github.sha
+    environment: ${{ inputs.operation == 'preview' && 'windows-preview-signing' || 'windows-signing' }}
+    runs-on: ${{ inputs.operation == 'preview' && 'windows-protected-preview' || 'windows-protected-signing' }}
     timeout-minutes: 60
     env:
       BUILD_COMMIT: ${{ github.sha }}
+      OPERATION: ${{ inputs.operation }}
+      WINDOWS_RECORD_CERT_SHA1: ${{ vars.WINDOWS_RECORD_CERT_SHA1 }}
       EXPECTED_VERSION: ${{ inputs.version }}
       WINDOWS_CERT_SHA1: ${{ vars.WINDOWS_CERT_SHA1 }}
+      WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
+      WINDOWS_RECORD_CERT_SHA256: ${{ vars.WINDOWS_RECORD_CERT_SHA256 }}
       WINDOWS_CERT_SHA256: ${{ vars.WINDOWS_CERT_SHA256 }}
       ARCHIVE_ROOT: ${{ vars.WINDOWS_ARCHIVE_ROOT }}
     steps:
@@ -58,7 +62,7 @@ jobs:
         shell: pwsh
         run: ./desktop/windows/release/archive.ps1
   publish:
-    if: github.ref == 'refs/heads/main' && inputs.operation != 'sign'
+    if: github.ref == 'refs/heads/main' && inputs.operation != 'sign' && inputs.operation != 'preview'
     environment: windows-${{ inputs.operation }}
     runs-on: [self-hosted, Windows, X64, windows-protected-distribution]
     timeout-minutes: 30
@@ -66,6 +70,8 @@ jobs:
       OPERATION: ${{ inputs.operation }}
       BUILD_COMMIT: ${{ inputs.source }}
       VERSION: ${{ inputs.version }}
+      WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
+      WINDOWS_RECORD_CERT_SHA256: ${{ vars.WINDOWS_RECORD_CERT_SHA256 }}
       WINDOWS_CERT_SHA256: ${{ vars.WINDOWS_CERT_SHA256 }}
       WINDOWS_ORIGIN_ROOT: ${{ vars.WINDOWS_ORIGIN_ROOT }}
       ARCHIVE_ROOT: ${{ vars.WINDOWS_ARCHIVE_ROOT }}

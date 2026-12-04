@@ -3,14 +3,14 @@ $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires a disposable GitHub runner' }
 $record = Get-Content "$env:WINDOWS_OUTPUT/artifacts/release.json" -Raw | ConvertFrom-Json
 $setup = Join-Path "$env:WINDOWS_OUTPUT/artifacts" $record.file
-$data = Join-Path $env:APPDATA 'WoTBTools'
+$data = Join-Path $env:APPDATA 'WoTBTools Desktop Candidate'
 if ((Test-Path $data) -or (Get-FileHash $setup).Hash -ne $record.sha256 -or $record.channel -ne 'candidate') { throw 'Unexpected candidate or profile' }
 $install = Start-Process -FilePath $setup -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
 if ($install.ExitCode) { throw 'Installation failed' }
-$apps = @(Get-ChildItem "$env:LOCALAPPDATA/Programs/*/WoTBTools.exe" -File)
+$apps = @(Get-ChildItem "$env:LOCALAPPDATA/Programs/*/WoTBTools Candidate.exe" -File)
 if ($apps.Count -ne 1) { throw 'Missing unique per-user installation' }
 $exe = $apps[0]
-$uninstaller = Join-Path $exe.DirectoryName 'Uninstall WoTBTools.exe'
+$uninstaller = Join-Path $exe.DirectoryName 'Uninstall WoTBTools Candidate.exe'
 $process = Start-Process -FilePath $exe.FullName -WindowStyle Hidden -PassThru
 try {
     $receipt = Join-Path $data 'started.json'
