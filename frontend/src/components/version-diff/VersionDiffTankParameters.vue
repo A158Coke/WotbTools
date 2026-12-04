@@ -20,16 +20,24 @@ const barrelHp = /^research\.gun:.+\.stats\.maxHealth$/
 
 function reading(change: DiffChange) {
   const path = change.displayPath || change.changePath || change.path || ''
-  if (change.scope === 'research-module') {
-    // 研发模块增删：与 loadout 行同一方向语义——标签承载新增/移除，值是模块可读名。
-    const added = path.endsWith('Added')
-    const raw = String((added ? change.new : change.old) ?? '')
+  if (change.scope === 'research-module' || change.scope === 'config-change') {
+    // 研发模块/配置组合增删：与 loadout 行同一方向语义——标签承载新增/移除，值是可读名。
+    const added = path.endsWith('Added') || path.endsWith('added')
+    const raw = (added ? change.new : change.old) ?? {}
+    const isCombo = change.scope === 'config-change'
+    const combo = (isCombo ? raw : {}) as { turret?: string; gun?: string; gunLocal?: number }
+    const name = isCombo
+      ? [combo.turret, combo.gun].filter(Boolean).join(' · ')
+        || (combo.gunLocal != null ? `#${combo.gunLocal}` : '')
+      : researchModuleChangeLabel(String(raw), t, te)
     return {
       path, unit: '', delta: '', good: null, icon: undefined,
-      label: t(added ? 'versionDiff.tank.moduleAdded' : 'versionDiff.tank.moduleRemoved'),
+      label: isCombo
+        ? t(added ? 'versionDiff.tank.configAdded' : 'versionDiff.tank.configRemoved')
+        : t(added ? 'versionDiff.tank.moduleAdded' : 'versionDiff.tank.moduleRemoved'),
       hint: '',
       old: undefined,
-      new: researchModuleChangeLabel(raw, t, te),
+      new: name,
     }
   }
   const values = diffStatValues(path, change.old, change.new, t, props.format, te, locale.value)

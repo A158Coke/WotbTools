@@ -498,6 +498,27 @@ describe('AgentVersionDiff', () => {
     expect(card.text()).not.toContain('testTank')
   })
 
+  it('keeps vehicles whose only change is a new turret/gun combination', async () => {
+    const row = { ...TANK_ROW, categories: ['firepower'], chips: [] }
+    mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, tanks: [row], modelOnly: [] })
+    mocks.fetchTankDiff.mockResolvedValueOnce({
+      changes: [],
+      configs: {
+        configs: [],
+        added: [{ turret: 'Turret_2', turretLocal: 95, gun: '90 mm gun', gunLocal: 107 }],
+        removed: [{ turret: 'Turret_1', turretLocal: 94, gun: '75 mm gun', gunLocal: 106 }],
+      },
+      research: { changes: [], modulesAdded: [], modulesRemoved: [] },
+    })
+    const { wrapper } = await openAt()
+    const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
+    expect(card.findAll('.vd-comparison > div')).toHaveLength(2)
+    expect(card.text()).toContain('versionDiff.tank.configAdded')
+    expect(card.text()).toContain('Turret_2 · 90 mm gun')
+    expect(card.text()).toContain('versionDiff.tank.configRemoved')
+    expect(card.text()).toContain('Turret_1 · 75 mm gun')
+  })
+
   it('opens parameter cards by default and shows every parameter row', async () => {
     mocks.fetchTankDiff.mockResolvedValueOnce({
       ...TANK_DETAIL,

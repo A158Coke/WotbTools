@@ -41,7 +41,11 @@ export function tankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
   const source = (detail ?? {}) as {
     changes?: DiffChange[]
     schema?: DiffSchema
-    configs?: { configs?: Array<{ key?: DiffConfigKey; changes?: DiffChange[] }> }
+    configs?: {
+      configs?: Array<{ key?: DiffConfigKey; changes?: DiffChange[] }>
+      added?: Array<{ turret?: string; gun?: string; gunLocal?: number }>
+      removed?: Array<{ turret?: string; gun?: string; gunLocal?: number }>
+    }
     research?: { changes?: DiffChange[]; modulesAdded?: unknown[]; modulesRemoved?: unknown[] }
   }
   for (const change of categoryChanges(source.changes || [], source.schema, flags)) {
@@ -74,6 +78,20 @@ export function tankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
         old: side === 'old' ? label : null,
         new: side === 'new' ? label : null,
         displayPath: `research.${field}`,
+      })
+    }
+  }
+  // 炮塔/炮管组合增删（configs.added/removed）：可以在不新增研发模块的情况下
+  // 只出现组合变化；不与 configs.configs[].changes 的数值行重复。
+  for (const [field, side] of [['added', 'new'], ['removed', 'old']] as const) {
+    for (const combo of source.configs?.[field] || []) {
+      rows.push({
+        path: `configs.${field}`,
+        category: 'research',
+        scope: 'config-change',
+        old: side === 'old' ? combo : null,
+        new: side === 'new' ? combo : null,
+        displayPath: `configs.${field}`,
       })
     }
   }
