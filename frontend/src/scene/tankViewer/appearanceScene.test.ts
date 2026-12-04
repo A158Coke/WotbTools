@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { createAppearanceScene, garageViewMatrix, particleMotion } from './appearanceScene.js'
+import { createAppearanceScene, garageViewMatrix } from './appearanceScene.js'
+import { particleMotion } from './cosmeticParticles.js'
 import { makeParticleMaterial } from '../playback/ambientParticleShaders.js'
 import { attachmentVariants, camouflageChoices, camouflagePreviewStates, cosmeticPath } from './appearance.js'
 import type { AppearanceSelection, AttachmentState, CamoChoice, GarageChoice } from './appearance.js'
