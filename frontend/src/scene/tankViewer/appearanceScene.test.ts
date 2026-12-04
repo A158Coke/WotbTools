@@ -386,7 +386,7 @@ describe('armor appearance scene', () => {
     const preset = { preview: { file: 'skins/states.glb', states: {
       destroyed: { scene: 2, partial: true }, garage: { scene: 0 }, shoot: { scene: 1 },
     } } }
-    expect(camouflagePreviewStates(preset as CamoChoice['presets'][string])).toEqual(['garage', 'destroyed', 'shoot'])
+    expect(camouflagePreviewStates(preset as NonNullable<CamoChoice['presets']>[string])).toEqual(['garage', 'destroyed', 'shoot'])
     expect(camouflagePreviewStates(undefined)).toEqual([])
     expect(camouflagePreviewStates({ preview: { file: 'plain.glb' } })).toEqual([])
     expect(mergeAppearanceStates([['garage', 'shoot'] as AttachmentState[], ['shoot', 'destroyed', 'ram'] as AttachmentState[]]))

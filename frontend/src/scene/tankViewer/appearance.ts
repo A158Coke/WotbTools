@@ -36,7 +36,9 @@ export function attachmentPreviewStates(parts: AttachmentPart[]): AttachmentStat
 }
 // A stateful legendary preset exports every state as a scene of one shared GLB
 // (`preview.states[state].scene`); the states map is the selectable set.
-export function camouflagePreviewStates(preset: CamoChoice['presets'][string] | undefined): AttachmentState[] {
+export function camouflagePreviewStates(
+  preset: NonNullable<CamoChoice['presets']>[string] | undefined,
+): AttachmentState[] {
   const states = preset?.preview.states
   return states ? ATTACHMENT_STATES.filter(state => !!states[state]) : []
 }
