@@ -338,6 +338,7 @@ export function makeWaterMaterial(m: GltfSceneMaterial, { normalTex, cubeTex, pr
           float sceneDepth = refractionViewDepth(texture2D(uRefractionDepth, screenUv).r);
           float waterDepth = vMainClip.w;
           float separation = abs(sceneDepth - waterDepth);
+          // Native water-fp.sl multiplies the squared eye distance by the authored falloff coefficient.
           vec2 wave = waveNormal.xy * max(0.1, 1.0 - camDist * camDist * uDistFallSq);
           float coast = clamp(separation * 2.0 / max(gl_FragCoord.z, 0.0001), 0.0, 1.0);
           coast = clamp(coast * (1.5 - 2.5 * length(wave)), 0.0, 1.0);

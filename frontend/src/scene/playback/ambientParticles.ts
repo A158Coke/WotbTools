@@ -200,7 +200,7 @@ const MAX_SCENE_INSTANCES = 65536
 // draw and the steady-state pool spans ceil(life + lifeVariation) windows —
 // every window's births then stay alive at most once per pool cycle. Zero
 // variation keeps the analytic pool (ceil(count × max life), phase i/count).
-// Evaluated windows (spawnWindow/birthWindow) keep their authored budgets.
+// Authored lifetime windows keep the analytical pool and fixed rate/phase stride.
 function particleWindows(p: AmbientParticles): number {
   return Math.max(1, Math.ceil(p.life + p.lifeVariation))
 }
@@ -209,11 +209,17 @@ function windowInstances(p: AmbientParticles, window: number): number {
   return Math.max(1, Math.round(p.count + p.countVariation * hash(window)))
 }
 
-export function particleInstanceCount(p: AmbientParticles): number {
+export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_INSTANCES): number {
   if (p.spawnWindow) return Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
-  if (!p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
+  if (p.birthWindow || !p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
+  const windows = particleWindows(p)
+  // Every window contributes at least one birth.
+  if (windows > limit) return limit + 1
   let total = 0
-  for (let window = 0; window < particleWindows(p); window++) total += windowInstances(p, window)
+  for (let window = 0; window < windows; window++) {
+    total += windowInstances(p, window)
+    if (total > limit) return limit + 1
+  }
   return total
 }
 
@@ -242,16 +248,18 @@ export function buildParticleGeometry(p: AmbientParticles) {
   if (windowed) {
     for (let window = 0; window < particleWindows(p); window++) windowCounts.push(windowInstances(p, window))
   }
-  // Birth phase: windowed pools place each window's draw inside its own
-  // 1 s span; the analytic pools stride 1/rate through the cycle.
+  let window = 0
+  let windowStart = 0
+  // Calls walk the geometry slots in order, so each age window is visited once.
   function birthPhase(i: number): number {
     if (p.spawnWindow) return p.spawnWindow[0] + (i + 1) / p.count
     if (p.birthWindow) return p.birthWindow[0] + (i + 1) / p.count
     if (windowed) {
-      let window = 0
-      let slot = i
-      while (slot >= windowCounts[window]) { slot -= windowCounts[window]; window += 1 }
-      return window + slot / windowCounts[window]
+      if (i >= windowStart + windowCounts[window]) {
+        windowStart += windowCounts[window]
+        window += 1
+      }
+      return window + (i - windowStart) / windowCounts[window]
     }
     return i / p.count
   }
@@ -274,6 +282,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
       const azimuth = 2 * Math.PI * vanDerCorput(i, 3)
       const z = 2 * vanDerCorput(i, 5) - 1
       const xy = Math.sqrt(1 - z * z)
+      // DAVA PrepareEmitterParameters uses Lerp(inner, outer, sqrt(random)) for SPHERE volume.
       const radius = p.sphereSurface
         ? p.radius
         : p.innerRadius + (p.radius - p.innerRadius) * Math.sqrt(hash(i))
@@ -360,10 +369,10 @@ export async function buildAmbientParticles(gltf: ParsedGltf) {
   for (const entry of entries) {
     if (!particlesEntry(entry)) continue
     const orientations = [1, 2, 4, 8].filter(bit => (entry.orientation ?? 1) & bit)
-    const instances = particleInstanceCount(entry)
+    const limit = Math.min(MAX_EMITTER_INSTANCES, Math.floor(remaining / orientations.length))
+    const instances = particleInstanceCount(entry, limit)
+    if (!Number.isSafeInteger(instances) || instances <= 0 || instances > limit) continue
     const cost = instances * orientations.length
-    if (!Number.isSafeInteger(instances) || instances <= 0
-      || instances > MAX_EMITTER_INSTANCES || cost > remaining) continue
 
     let geometry: THREE.InstancedBufferGeometry | undefined
     const meshes: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>[] = []

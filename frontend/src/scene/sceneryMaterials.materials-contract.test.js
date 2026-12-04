@@ -131,6 +131,10 @@ describe('场景 GLB 材质管线（对齐上游的渲染实现）', () => {
     expect(fn).not.toMatch(/albedoTex|decalTex|uReflectance\b|uDecalTint/);
     expect(fn).toMatch(/pow\(5000\.0, uGlossiness\)/);
     expect(fn).toMatch(/uSunSpecColor \* specTerm \* \(NdotL \* uSpecularity \* F\)/);
+    // Native ULTRA reflection and refraction share the same authored wave offset.
+    expect(fn).toContain('waveNormal.xy * max(0.1, 1.0 - camDist * camDist * uDistFallSq)')
+    expect(fn).toContain('screenUv + wave * uRefractionDistortion')
+    expect(fn).toContain('vClip.xy / vClip.w + wave * uReflectionDistortion')
     expect(asmSrc).toMatch(/cachedSceneryMat\(\s*\['W', m\.uuid/)
     expect(asmSrc).toMatch(/makeWaterMaterial\(m, \{/)
     expect(asmSrc).toMatch(/coast: waterCoast, wro: ud\.water,/)

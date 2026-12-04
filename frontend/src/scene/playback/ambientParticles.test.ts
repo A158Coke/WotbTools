@@ -120,6 +120,19 @@ describe('scene-add particle effects', () => {
     }
   })
 
+  it('uses the native square-root radius interpolation for volumetric spheres', () => {
+    const sphere = entry({ ...base, shape: 'sphere', radius: 4, innerRadius: 1,
+      sphereSurface: false, life: 2, lifeVariation: 1 })
+    const { geometry } = buildParticleGeometry(sphere)
+    const spawn = geometry.getAttribute('aSpawn')
+    const state = geometry.getAttribute('aState')
+    for (const i of [0, 1, 2, 3]) {
+      const random = state.getY(i) - sphere.life
+      expect(Math.hypot(spawn.getX(i), spawn.getY(i), spawn.getZ(i)))
+        .toBeCloseTo(sphere.innerRadius + (sphere.radius - sphere.innerRadius) * Math.sqrt(random), 5)
+    }
+  })
+
   it('retains each frame trim and hides an emitter before the authored offset', () => {
     const material = makeParticleMaterial(entry(base), new THREE.Texture(), 1.5)
     const atlas = material.uniforms.uFrameRects.value.image
@@ -182,6 +195,27 @@ describe('scene-add particle effects', () => {
     expect(particleInstanceCount(steady)).toBe(90)
     const steadyState = buildParticleGeometry(steady).geometry.getAttribute('aState')
     expect(steadyState.getX(7)).toBeCloseTo(7 / base.count, 6)
+  })
+
+  it('keeps authored birth-window budgets, cycle and births at the same fixed rate', () => {
+    const fixed = entry({ ...base, birthWindow: [0.25, 2], repeatCount: 2, countVariation: 300 })
+    const count = Math.ceil(fixed.count * (fixed.life + fixed.lifeVariation))
+    expect(particleInstanceCount(fixed)).toBe(count)
+    expect(particleCycle(fixed, count)).toBe(count / fixed.count)
+    const state = buildParticleGeometry(fixed).geometry.getAttribute('aState')
+    expect(state.count).toBe(count)
+    expect(state.getX(0)).toBeCloseTo(0.25 + 1 / fixed.count, 6)
+    expect(state.getX(count - 1)).toBeCloseTo(0.25 + count / fixed.count, 6)
+  })
+
+  it('stops jittered emission counting as soon as the active instance budget is exceeded', () => {
+    const finite = entry({ ...base, count: 4, countVariation: 3, life: 2, lifeVariation: 0 })
+    const count = particleInstanceCount(finite)
+    expect(particleInstanceCount(finite, count)).toBe(count)
+    expect(particleInstanceCount(finite, 4)).toBe(5)
+    const huge = entry({ ...finite, life: 1e12 })
+    expect(particleInstanceCount(huge, 8)).toBe(9)
+    expect(() => buildParticleGeometry(huge)).toThrow('instance budget exceeded')
   })
 
   it('sizes the Y axis from its own variation once, never through the base width twice', () => {

@@ -28,7 +28,8 @@ describe('单级太阳阴影接线', () => {
     const terrain = read('mapWorldTerrain.ts')
     expect(terrain).toMatch(/st\.terrainMesh\.castShadow = true/)
     const vehicles = read('vehicleModelAssets.ts')
-    expect(vehicles).toMatch(/if \(mesh\.isMesh\) \{ mesh\.castShadow = true; mesh\.receiveShadow = true \}/)
+    expect(vehicles).toMatch(/mesh\.castShadow = true\s+mesh\.receiveShadow = true/)
+    expect(vehicles.match(/configureVehicleMeshShadows\(model\)/g)).toHaveLength(2)
   })
 
   it('销毁场景时释放阴影贴图', () => {

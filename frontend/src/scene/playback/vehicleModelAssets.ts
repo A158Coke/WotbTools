@@ -6,6 +6,15 @@ import { ASSET_CONCURRENCY, createAssetSlots } from './util.js'
 import type { GlbStaticData } from './glbParts.js'
 import type { GlbCacheEntry, SuspensionJson, VehicleRuntimeDeps } from './vehicleRuntimeTypes.js'
 
+function configureVehicleMeshShadows(model: Object3D) {
+  model.traverse(node => {
+    const mesh = node as Mesh
+    if (!mesh.isMesh) return
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+  })
+}
+
 function createModelCache() {
   return {
     controller: new AbortController(),
@@ -51,18 +60,10 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
       const base = assetProvider.url(`/glb/${tankId}/`)
       const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, signal, onProgress)
       try {
-        if (!signal.aborted) {
-          model.scale.setScalar(1)
-          neutralizeDefaultMetalness(model)
-          dropDuplicateGunMasks(model)
-        }
-        model.scale.setScalar(1);
-        model.traverse((node) => {
-          const mesh = node as Mesh
-          if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true }
-        });
-        neutralizeDefaultMetalness(model);
-        dropDuplicateGunMasks(model);
+        model.scale.setScalar(1)
+        configureVehicleMeshShadows(model)
+        neutralizeDefaultMetalness(model)
+        dropDuplicateGunMasks(model)
         return { template: model, sd, susp }
       } catch (error) {
         deps.disposeObject3D(model)
@@ -106,6 +107,7 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
         const base = assetProvider.url(`/glb/${tankId}/`)
         const { scene: model } = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, base, loadSignal)
         try {
+          configureVehicleMeshShadows(model)
           neutralizeDefaultMetalness(model)
           return model
         } catch (error) {
