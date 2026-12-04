@@ -1,4 +1,7 @@
 {
+  "windowsUnavailable": "Windows 下载暂未开放。",
+  "windowsSigningNotice": "安装包使用项目自签证书，Windows 可能提示未知发布者。首次安装前请通过独立渠道核对证书指纹和文件摘要，无法确认时请勿安装。",
+  "windowsDownload": "下载 Windows 安装包",
   "windowsLogin": {
     "signingOut": "正在登出",
     "signingOutHint": "请在系统浏览器中完成登出。如果已关闭网页，可以停止等待。",

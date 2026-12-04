@@ -6,10 +6,11 @@ const { site, offline, allowsNavigation, externalLink, protectSiteDocument, pref
 
 function start({ visible = true, desktop = null, dataPath, configureTestSession } = {}) {
   preferWindowsGpu(process.platform, app.commandLine)
+  const release = require('./package.json').windowsRelease
   const origin = desktop ? offline : site
   const suffix = desktop ? ' Login ' + require('node:crypto').createHash('sha256')
     .update(JSON.stringify(desktop)).digest('hex').slice(0, 16) : ''
-  dataPath ??= join(app.getPath('appData'), 'WoTBTools Windows Preview' + suffix)
+  dataPath ??= join(app.getPath('appData'), release ? 'WoTBTools' : 'WoTBTools Windows Preview' + suffix)
   mkdirSync(dataPath, { recursive: true })
   app.setPath('userData', dataPath)
   app.setPath('sessionData', dataPath)
@@ -17,7 +18,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
     app.quit()
     return Promise.resolve({ onlineReady: Promise.resolve() })
   }
-  app.setAppUserModelId('com.wotbtools.windows.preview')
+  app.setAppUserModelId(release?.appId ?? 'com.wotbtools.windows.preview')
   app.enableSandbox()
   protocol.registerSchemesAsPrivileged([{
     scheme: 'wotbtools',
@@ -62,7 +63,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
 
     function createWindow(hosted) {
       const window = new BrowserWindow({
-        title: hosted ? 'WoTBTools Windows Preview' : 'WoTBTools 本地回放',
+        title: hosted ? (release ? 'WoTBTools' : 'WoTBTools Windows Preview') : 'WoTBTools 本地回放',
         icon: join(__dirname, 'icon.ico'),
         show: visible, focusable: visible, skipTaskbar: !visible,
         width: 1280, height: 720, useContentSize: true,
@@ -101,6 +102,9 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
       const window = createWindow(false)
       return window.loadURL(offline + '/?view=replay').then(() => window)
     }
+    const updates = release?.trusted
+      ? require('./release/updates.cjs').updateMenu(require('electron'), release.trusted, dataPath)
+      : null
     if (visible) {
       Menu.setApplicationMenu(Menu.buildFromTemplate([{
         label: 'WoTBTools',
@@ -108,6 +112,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
           { label: '打开本地回放（离线）', click: () => { void openOffline().catch(() => console.error('Offline replay could not open')) } },
           { label: '在默认浏览器打开官网', click: () => openInBrowser(site + '/') },
           { type: 'separator' },
+          ...(updates?.items ?? []),
           { role: 'reload' },
           { role: 'quit' },
         ],
@@ -120,6 +125,27 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
       console.error('Website unavailable. Opening local replay.')
       await openOffline()
       if (!siteWindow.isDestroyed()) siteWindow.close()
+    })
+    if (release) void onlineReady.then(async () => {
+      if (siteWindow.isDestroyed()) return
+      // A loaded HTML shell alone does not prove the bundled Vue app and preload started.
+      const ready = await siteWindow.webContents.executeJavaScript(`new Promise(resolve => {
+        const deadline = Date.now() + 60000
+        function check() {
+          if (document.querySelector('#app[data-v-app]') && typeof window.wotbWindowsAuth?.login === 'function'
+              && typeof window.wotbPrintPoints === 'function') return resolve(true)
+          if (Date.now() >= deadline) return resolve(false)
+          setTimeout(check, 250)
+        }
+        check()
+      })`)
+      if (!ready) throw new Error('Desktop startup incomplete')
+      require('node:fs').writeFileSync(join(dataPath, 'started.json'), JSON.stringify({
+        source: release.source, version: app.getVersion(), arch: process.arch, electron: process.versions.electron,
+      }))
+      await updates?.started()
+    }).catch(() => {
+      if (!siteWindow.isDestroyed()) require('electron').dialog.showErrorBox('WoTBTools', '启动检查未完成。请重试，或从官网下载并重新安装已验证的版本。')
     })
     return { siteWindow, onlineReady, openOffline }
   })

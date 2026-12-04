@@ -14,7 +14,7 @@ $dist = (Resolve-Path -LiteralPath $FrontendDist).Path
 $destinationPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if (Test-Path -LiteralPath $destinationPath) { throw 'Use a new output directory' }
 
-$verifyScript = Join-Path $PSScriptRoot 'verify-preview-dist.mjs'
+$verifyScript = Join-Path $PSScriptRoot '../../../../../../desktop/windows/verify-preview-dist.mjs'
 $verifyArgs = @($dist, $FrontendSource)
 if ($WindowsLogin) {
     if (!$Hosted) { throw 'Windows login requires -Hosted' }

@@ -45,20 +45,22 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Writing the Electron executable icon failed ($LASTEXITCODE)" }
     $app = (New-Item -ItemType Directory -Path (Join-Path $staging.FullName 'resources/app')).FullName
     Copy-Item -LiteralPath $icon -Destination (Join-Path $app 'icon.ico')
+    $hostRoot = Join-Path $PSScriptRoot '../../../../../../desktop/windows'
     $appFiles = if ($Hosted) { 'hosted-entry.cjs', 'hosted.cjs', 'hosted-policy.cjs', 'protocol.cjs' } else { 'main.cjs', 'protocol.cjs', 'package.json' }
     if ($WindowsLogin) {
         $appFiles += 'desktop-config.cjs', 'desktop-auth.cjs', 'desktop-callback.cjs', 'desktop-store.cjs',
             'desktop-print.cjs', 'desktop-return.cjs', 'desktop-ipc.cjs', 'desktop-preload.cjs', 'desktop-transport.cjs'
         $modules = New-Item -ItemType Directory -Path (Join-Path $app 'node_modules')
-        $jose = Join-Path $PSScriptRoot 'node_modules/jose'
-        $lock = Get-Content -Raw (Join-Path $PSScriptRoot 'package-lock.json') | ConvertFrom-Json -AsHashtable
+        $jose = Join-Path $hostRoot 'node_modules/jose'
+        $lock = Get-Content -Raw (Join-Path $hostRoot 'package-lock.json') | ConvertFrom-Json -AsHashtable
         if ((Get-Content -Raw (Join-Path $jose 'package.json') | ConvertFrom-Json).version -ne $lock.packages.'node_modules/jose'.version) {
             throw 'Run npm ci --ignore-scripts in the Electron directory before staging'
         }
         Copy-Item -LiteralPath $jose -Destination $modules.FullName -Recurse
     }
     foreach ($file in $appFiles) {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $app
+        $source = if ($file -in 'main.cjs','package.json') { $PSScriptRoot } else { $hostRoot }
+        Copy-Item -LiteralPath (Join-Path $source $file) -Destination $app
     }
     if ($Hosted) {
         @{name = 'wotbtools-windows-preview'; productName = 'WoTBTools Windows Preview'; version = '0.1.0'; main = 'hosted-entry.cjs'; private = $true; windowsLogin = [bool]$WindowsLogin} |

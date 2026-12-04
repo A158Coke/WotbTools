@@ -1,0 +1,93 @@
+name: Windows protected release
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [sign, stage, promote, withdraw]
+        required: true
+      source:
+        description: Approved full main SHA for sign, or exact signed source for stage and promote
+        type: string
+        required: true
+      version:
+        description: Expected Windows version
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: windows-stable
+  cancel-in-progress: false
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'sign' && inputs.source == github.sha
+    environment: windows-signing
+    runs-on: [self-hosted, Windows, X64, windows-protected-signing]
+    timeout-minutes: 60
+    env:
+      BUILD_COMMIT: ${{ github.sha }}
+      EXPECTED_VERSION: ${{ inputs.version }}
+      WINDOWS_CERT_SHA1: ${{ vars.WINDOWS_CERT_SHA1 }}
+      WINDOWS_CERT_SHA256: ${{ vars.WINDOWS_CERT_SHA256 }}
+      ARCHIVE_ROOT: ${{ vars.WINDOWS_ARCHIVE_ROOT }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            desktop/windows
+            frontend
+            common
+            contracts
+            scripts
+            deploy/agent
+            docs/architecture
+            docs/research/testing/3d-perf-728/scratch
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Sign exact main and retain final bytes in the private archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content desktop/windows/package.json -Raw | ConvertFrom-Json).version
+          if ($version -cne $env:EXPECTED_VERSION -or !(Test-Path $env:ARCHIVE_ROOT)) { throw 'Unconfigured archive or version mismatch' }
+          $dest = Join-Path $env:ARCHIVE_ROOT $env:BUILD_COMMIT
+          if (Test-Path $dest) { throw 'Source already archived' }
+          $env:WINDOWS_OUTPUT = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          ./desktop/windows/release/prepare.ps1 signed
+          Copy-Item -LiteralPath "$env:WINDOWS_OUTPUT/artifacts" -Destination $dest -Recurse
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.operation != 'sign'
+    environment: windows-${{ inputs.operation }}
+    runs-on: [self-hosted, Windows, X64, windows-protected-distribution]
+    timeout-minutes: 30
+    env:
+      OPERATION: ${{ inputs.operation }}
+      BUILD_COMMIT: ${{ inputs.source }}
+      VERSION: ${{ inputs.version }}
+      WINDOWS_CERT_SHA256: ${{ vars.WINDOWS_CERT_SHA256 }}
+      WINDOWS_ORIGIN_ROOT: ${{ vars.WINDOWS_ORIGIN_ROOT }}
+      ARCHIVE_ROOT: ${{ vars.WINDOWS_ARCHIVE_ROOT }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop/windows
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Stage, promote accepted bytes, or withdraw both pointers
+        shell: pwsh
+        run: |
+          if ($env:BUILD_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected full source SHA' }
+          $env:WINDOWS_SIGNED_ARTIFACTS = Join-Path $env:ARCHIVE_ROOT $env:BUILD_COMMIT
+          node desktop/windows/release/publish.cjs $env:OPERATION $env:VERSION "$env:WINDOWS_SIGNED_ARTIFACTS/acceptance.json"

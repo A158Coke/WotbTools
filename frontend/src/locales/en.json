@@ -1,4 +1,7 @@
 {
+  "windowsUnavailable": "Windows downloads are currently unavailable.",
+  "windowsSigningNotice": "The project signs installers with its own certificate. Windows may report an unknown publisher. Verify the certificate fingerprint and file hash independently before installing. If unsure, do not install.",
+  "windowsDownload": "Download Windows installer",
   "windowsLogin": {
     "signingOut": "Signing out",
     "signingOutHint": "Finish signing out in your browser. If you closed the tab, you can stop waiting.",

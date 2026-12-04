@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { verifyAgentWasmDist } from '../../../../../../frontend/scripts/verify-agent-wasm-dist.mjs'
+import { verifyAgentWasmDist } from '../../frontend/scripts/verify-agent-wasm-dist.mjs'
 
 const [directory, sourceCommit, mode] = process.argv.slice(2)
 if (!directory || !/^[a-f0-9]{40}$/.test(sourceCommit ?? '')) {

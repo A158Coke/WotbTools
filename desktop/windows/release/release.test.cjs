@@ -1,0 +1,106 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const { join } = require('node:path')
+const { execFileSync } = require('node:child_process')
+const { generateKeyPairSync, sign, createHash } = require('node:crypto')
+const policy = require('./policy.cjs')
+const { configure } = require('./updates.cjs')
+const { withdraw, accept } = require('./publish.cjs')
+
+// Disposable test identity, never installed in a certificate store.
+const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const openssl = process.platform === 'win32'
+  ? join(execFileSync('where.exe', ['git.exe'], { encoding: 'utf8' }).split(/\r?\n/)[0], '../../usr/bin/openssl.exe')
+  : 'openssl'
+function testCertificate() {
+  const dir = fs.mkdtempSync(join(require('node:os').tmpdir(), 'wotb-test-cert-'))
+  const key = join(dir, 'fixture.pem')
+  try {
+    fs.writeFileSync(key, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 })
+    const args = ['req', '-x509', '-new', '-key', key, '-days', '1',
+      '-subj', '/O=WotBTools/OU=WotBTools/CN=WotBTools', '-outform', 'DER']
+    return execFileSync(openssl, args)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+const cert = testCertificate()
+const trusted = policy.channel(policy.base, createHash('sha256').update(cert).digest('hex'))
+const config = { provider: 'generic', url: policy.base, publisherName: [trusted.publisher] }
+const version = '1.0.0'
+const file = policy.filename(version)
+const identity = { valid: true, timestamp: true, pin: trusted.pin, publisher: trusted.publisher,
+  product: policy.product, version, original: policy.installerIdentity }
+async function fixture(t) {
+  const dir = fs.mkdtempSync(join(require('node:os').tmpdir(), 'windows-release-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, file)
+  fs.writeFileSync(path, 'test bytes')
+  const record = { schemaVersion: 1, appId: policy.appId, releaseId: 'windows-x64-' + version, version,
+    channel: 'stable', os: 'win32', arch: 'x64', minimumOs: 'Windows 10', source: 'a'.repeat(40), frontendSource: 'a'.repeat(40),
+    publisher: trusted.publisher, pin: trusted.pin, certificate: cert.toString('base64'),
+    url: policy.base + file, file, ...await policy.hashes(path) }
+  record.signature = sign('sha256', policy.signedBytes(record), privateKey).toString('base64')
+  return { dir, path, record }
+}
+
+test('requires pinned packaged configuration and explicit full updates', async () => {
+  policy.checkConfig(config, trusted)
+  for (const change of [{ publisherName: null }, { publisherName: ['other'] }, { url: 'https://example.com/' }, { channel: 'beta' }]) {
+    assert.throws(() => policy.checkConfig({ ...config, ...change }, trusted))
+  }
+  assert.throws(() => policy.channel(policy.base, ''))
+  const updater = {}
+  configure(updater, trusted, () => null)
+  for (const key of ['autoDownload', 'autoInstallOnAppQuit', 'allowPrerelease', 'allowDowngrade']) assert.equal(updater[key], false)
+  assert.equal(updater.disableWebInstaller && updater.disableDifferentialDownload, true)
+  assert.ok(await updater.verifyUpdateCodeSignature([], 'missing'))
+})
+
+test('binds the native feed to a signed stable record and rejects replay, downgrade and substitution', async t => {
+  const { record } = await fixture(t)
+  const feed = policy.feed(record)
+  assert.equal(policy.checkUpdate(feed, '0.9.9', trusted), record)
+  for (const current of [version, '1.1.0']) assert.throws(() => policy.checkUpdate(feed, current, trusted))
+  for (const change of [{ version: '2.0.0-beta' }, { packages: {} }, { files: [] }, { path: 'other.exe' }]) {
+    assert.throws(() => policy.checkUpdate({ ...feed, ...change }, '0.9.9', trusted))
+  }
+  for (const change of [{ arch: 'arm64' }, { channel: 'candidate' }, { sha256: '0'.repeat(64) },
+    { signature: '' }, { publisher: 'other' }, { certificate: 'invalid' }]) {
+    assert.throws(() => policy.verifyRecord({ ...record, ...change }, trusted))
+  }
+  assert.throws(() => policy.verifyRecord(record, { ...trusted, pin: 'b'.repeat(64) }))
+})
+
+test('fresh and cached bytes require the exact signer, product, timestamp and content', async t => {
+  const { path, record } = await fixture(t)
+  const verify = read => policy.verifyInstaller(path, record, trusted, read, true)
+  await verify(async () => identity)
+  for (const change of [{ valid: false }, { timestamp: false }, { publisher: 'CN=Other' }, { pin: '' },
+    { version: '0.9.0' }, { original: 'uninstaller.exe' }, { product: 'Other' }]) {
+    await assert.rejects(verify(async () => ({ ...identity, ...change })))
+  }
+  await assert.rejects(verify(async () => { throw new Error('verifier timeout') }))
+  fs.writeFileSync(path, 'Test bytes')
+  await assert.rejects(verify(async () => identity), /Damaged/)
+})
+
+test('promotion requires evidence for the exact signed bytes and withdrawal preserves the installer', async t => {
+  const { dir, path, record } = await fixture(t)
+  assert.throws(() => accept({}, record))
+  assert.throws(() => accept({ ...record, previous: '0.9.0' }, record), /evidence/)
+  withdraw(dir)
+  assert.equal(JSON.parse(fs.readFileSync(join(dir, 'download.json'))).enabled, false)
+  assert.equal(JSON.parse(fs.readFileSync(join(dir, 'latest.yml'))).withdrawn, true)
+  assert.ok(fs.existsSync(path))
+})
+
+test('the website verifies the actual signed release independently of Aliyun', async t => {
+  const { record } = await fixture(t)
+  const { verifiedWindowsDownload } = await import('../../../frontend/src/platform/windowsDownload.js')
+  const key = new (require('node:crypto').X509Certificate)(cert).publicKey
+  const trust = { enabled: true, pin: trusted.pin, spki: key.export({ type: 'spki', format: 'der' }).toString('base64') }
+  const value = { ...record, enabled: true }
+  assert.equal(await verifiedWindowsDownload(value, trust), value)
+  assert.equal(await verifiedWindowsDownload(value, { enabled: false }), null)
+  assert.equal(await verifiedWindowsDownload({ ...value, sha256: 'b'.repeat(64) }, trust), null)
+})

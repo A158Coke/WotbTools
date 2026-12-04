@@ -1,0 +1,43 @@
+<script setup>
+import { onMounted, ref } from 'vue'
+import AppButton from './AppButton.vue'
+import { verifiedWindowsDownload } from '../platform/windowsDownload.js'
+
+defineProps({ page: Boolean })
+const release = ref(null)
+onMounted(async () => {
+  if (location.protocol !== 'https:') return
+  try {
+    const response = await fetch('https://assets.wotbtools.com/windows/stable/x64/download.json', {
+      cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000),
+    })
+    if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
+      const trust = await fetch('/windows-trust.json', { cache: 'no-store', credentials: 'omit', redirect: 'error' })
+      if (trust.ok) release.value = await verifiedWindowsDownload(await response.json(), await trust.json())
+    }
+  } catch {
+    // Keep the entry closed when publication metadata is unavailable.
+  }
+})
+</script>
+
+<template>
+  <main v-if="page" class="windows-download">
+    <h1>{{ $t('windowsDownload') }}</h1>
+    <template v-if="release">
+      <p>WoTBTools {{ release.version }} · x64 · {{ release.minimumOs }}</p>
+      <p>{{ $t('windowsSigningNotice') }}</p>
+      <p>{{ release.publisher }} · SHA-256 <code>{{ release.pin }}</code></p>
+      <p>{{ release.file }} · {{ release.size.toLocaleString() }} B</p>
+      <p>SHA-256 <code>{{ release.sha256 }}</code></p>
+      <AppButton :href="release.url" variant="primary">{{ release.file }}</AppButton>
+    </template>
+    <p v-else>{{ $t('windowsUnavailable') }}</p>
+    <p><a href="/">WoTBTools</a></p>
+  </main>
+  <AppButton v-else-if="release" href="/download/windows" data-testid="home-windows">{{ $t('windowsDownload') }}</AppButton>
+</template>
+
+<style scoped>
+.windows-download { max-width: 44rem; margin: 0 auto; padding: 2rem; overflow-wrap: anywhere; }
+</style>
