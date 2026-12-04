@@ -476,7 +476,7 @@ describe('opt-in profiler ownership', () => {
     expect(render.mock.instances[0].info.autoReset).toBe(true)
   })
 
-  it('starts a fresh interval after even a short idle', async () => {
+  it('samples every frame interval while rendering continuously', async () => {
     window.history.replaceState(null, '', '/?perf&q=low')
     let now = 100
     vi.spyOn(performance, 'now').mockImplementation(() => now)
@@ -486,7 +486,7 @@ describe('opt-in profiler ownership', () => {
     frame()
     now = 150; frame()
     now = 200; api.setCam('free'); frame()
-    expect(window.__pbPerf.snapshot().latest.frameIntervalMs).toBeNull()
+    expect(window.__pbPerf.snapshot().latest.frameIntervalMs).toBe(50)
   })
 
   it('interrupts capture and clears the window when the session is reset', async () => {

@@ -698,9 +698,14 @@ function tracerLightMapProbe() {
 }
 
 const temp = mkdtempSync(resolve(tmpdir(), 'wotb-playback-browser-'))
-const browser = await launchChromeForCdp(chrome, { extraArgs: ['--allow-file-access-from-files', '--run-all-compositor-stages-before-draw'] })
 const geometryByName = new Map()
+let browser
 try {
+  browser = await launchChromeForCdp(chrome, {
+    extraArgs: ['--allow-file-access-from-files', '--run-all-compositor-stages-before-draw'],
+    // On CI the first Chrome can stall before publishing its debugging port.
+    retryStartupTimeout: true,
+  })
   for (const scenario of scenarios) {
     const htmlPath = resolve(temp, `${scenario.name}.html`)
     writeFileSync(htmlPath, fixtureHtml(scenario), 'utf8')
@@ -920,6 +925,6 @@ try {
     }
   }
 } finally {
-  await browser.close()
+  await browser?.close()
   rmSync(temp, { recursive: true, force: true })
 }

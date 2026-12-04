@@ -58,6 +58,11 @@
 - `tokens.css` 保留现有 layout class；它们从 `tokens/scale.css` 读取 `--layout-content-max` / `--layout-wide-max` / `--layout-workspace-max` 与 `--gutter`。当前最大宽度分别为 1420 / 1720 / 1760px；文本阅读区另用 `--reading-measure`，不限制表格宽度。
 - Showcase 页面层位于 `showcase.css`、`showcase-pages.css`、`showcase-rankings.css`、`showcase-cohesion.css` 和 `showcase-regressions.css`；Profile / HoF 的局部装饰也在这层，颜色全部取语义 token。
 - 页面底色、通用按钮与表格使用语义 token。
+- Showcase Hero（`ShowcaseHero.vue`，design-language DC-THM-03…06、DC-THM-12）按导航分区使用固定 key visual（`src/shared/sectionHeroes.ts` 是唯一映射表）：名人堂三个榜（单场 / 百场 / 三环）、坦克百科列表 / 详情、回放工作台、科技树、地图预览、赛事、社区、账户、文档与后台页；名人堂、社区、赛事等完整档保留 stats / actions，工具页与后台用 compact 档。名人堂单场榜第 1 页在 Hero 之下另有 `HofPodium.vue` 前三名领奖台（大屏 2 · 1 · 3，小屏只显示第 1 名；车辆图缺失或资产源未配置时只隐藏图片），表格仍完整列出前三名。
+- 回放赛后数据的联赛概览（`BattleTable.vue` 的 `.league-overview`）是比分主视觉：复用 `replay` 分区图（`hero-replay.webp`）+ **均匀**遮罩（`--color-canvas` 86%，两队文字左右分布，不用 Hero 的左深右浅遮罩），队伍 Rating 用 `--type-display-hero`，胜方强调色。
+- 公开 Web 首页（`HomePage.vue`）首屏标题展示 WotbTools，主要操作是 Android 下载，同组提供赞助和站内反馈。名人堂实时统计用无底板的文字显示在按钮行下方左侧。当前季节的封面铺满首页正文，从标题区延伸至版本入口下方，手机沿用对应的竖版封面。设计参考见[首页预览截图](homepage-design-reference.png)。
+  - 首页以「查看版本变更」收尾。它从 `/diffs/index.json` 读取最后一组可对比版本并直达对应页面。目录未就绪时仍可进入版本变更页。
+  - `test:browser-home` 覆盖版本导航、手机布局、减少动效和玻璃表面偏好。Android 与本地 Web 默认进入回放，开发时可用 `/?view=home` 预览首页。
 - 页面环境背景由 `AppShell.vue` 管理。首屏及切换主题或横竖屏时先显示画布底色，当前背景图解码成功后淡入。减少动效时直接显示。旧主题的解码结果不能覆盖当前主题，图片解码失败时沿用画布底色。
 - Showcase Hero（`ShowcaseHero.vue`，design-language DC-THM-03…06、DC-THM-12）按导航分区使用固定 key visual（`src/shared/sectionHeroes.ts` 是唯一映射表）：名人堂三个榜（单场 / 百场 / 三环）、坦克百科列表 / 详情、回放工作台、科技树、地图预览、赛事、社区、账户、文档与后台页；名人堂、社区、赛事等完整档保留 stats / actions，工具页与后台用 compact 档。名人堂单场榜第 1 页在 Hero 之下另有 `HofPodium.vue` 前三名领奖台（大屏 2 · 1 · 3，小屏只显示第 1 名；车辆图缺失或资产源未配置时只隐藏图片），表格仍完整列出前三名。
 - 回放赛后数据的联赛概览（`BattleTable.vue` 的 `.league-overview`）是比分主视觉：复用 `replay` 分区图（`hero-replay.webp`）+ **均匀**遮罩（`--color-canvas` 86%，两队文字左右分布，不用 Hero 的左深右浅遮罩），队伍 Rating 用 `--type-display-hero`，胜方强调色。

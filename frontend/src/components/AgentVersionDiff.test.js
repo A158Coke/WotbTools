@@ -277,6 +277,31 @@ describe('AgentVersionDiff', () => {
     expect(items.get('.vd-item-icon').attributes('src')).toContain('reload.webp')
   })
 
+  it('marks appearance categories without a baseline and lists camouflage resource changes', async () => {
+    mocks.fetchPairSummary.mockResolvedValueOnce({
+      ...SUMMARY,
+      appearanceAvailability: {
+        attachments: { from: true, to: true },
+        camouflageAppearance: { from: true, to: false },
+        garages: { from: true, to: true },
+      },
+      appearanceResources: {
+        camouflageAppearance: {
+          patterns: { added: ['ussr/ussr_s_02'], removed: [], changed: ['ussr/ussr_s_01'] },
+          masks: { added: [], removed: [], changed: [] },
+        },
+      },
+    })
+    const { wrapper } = await openAt()
+    const block = wrapper.get('.vd-appearance')
+    expect(block.text()).toContain('versionDiff.items.appearanceBaselineMissing')
+    expect(block.text()).toContain('"kind":"camouflageAppearance"')
+    expect(block.text()).toContain('"side":"versionDiff.items.baselineTo"')
+    expect(block.text()).toContain('versionDiff.items.resourceTables.patterns')
+    expect(block.text()).toContain('+1 / −0 / ~1')
+    expect(block.text()).not.toContain('versionDiff.items.resourceTables.masks')
+  })
+
   it('opens the new dataset tankopedia detail from an armor card', async () => {
     const { wrapper } = await openAt({ assets: 'https://assets.test', localuser: '1' })
     await wrapper.get('#vd-section-armor .vd-armor-action').trigger('click')

@@ -98,6 +98,7 @@ function setupEventHandlers(S: Host) {
             const setCollisionMode = (on: boolean) => {
                 if (S.collisionMode === on) return;
                 S.collisionMode = on;
+                S.appearance.show();
                 if (S.collisionMode && S.penetrationMode) {
                     S.penetrationMode = false;
                     const pb = byId('penetration-btn');
@@ -223,7 +224,11 @@ function applyLongRangeCompensation(S: Host, enabled: boolean) {
             if (!S.camera || !S.controls) return;
             const d = S.camera.position.distanceTo(S.controls.target);
             let fov, near, far;
-            if (!enabled) {
+            if (enabled && S.garageCamera?.active()) {
+                fov = S.garageCamera.fov();
+                near = 0.1;
+                far = S.appearance.garageFarPlane(S.camera, 30);
+            } else if (!enabled) {
                 fov = S.OVERVIEW_BASE_FOV;
                 near = 0.1;
                 far = Math.max(1000, d * 3);
@@ -263,10 +268,14 @@ function animate(S: Host) {
             S.hookRcClickRecorder();
             syncOverlayResolution(S);
             S.rafId = requestAnimationFrame(S.animate);
+            S.garageCamera?.sync(S.appearance.hasGarage(), !S.worldOverviewMode);
             S.controls.update();
+            S.garageCamera?.limitDistance();
             S.applyLongRangeCompensation(!S.worldOverviewMode);
             S.trackCameraMotion();
             S.reportDistance();
+            S.appearance.show();
+            S.appearance.captureAttachmentDepth(S.renderer, S.camera);
             if ((S.penetrationMode || (!!S.hm.getPrimaryArmorScene() && S.hm.heGradientWanted())) && S.ml.models.armorModel) {
                 if (S.SESS && S.heatFrames < 5) {
                     S.heatFrames++;
@@ -293,6 +302,7 @@ function destroy(S: Host) {
             S.jc.bumpPenSeq();
             S.targetLoadGen++;
             S.loadGen++;
+            S.appearance.dispose();
             resetViewerGlobals();
             cancelAnimationFrame(S.rafId);
             while (S.cleanups.length) { try { S.cleanups.pop()?.(); } catch (_) {} }

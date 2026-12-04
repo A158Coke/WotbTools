@@ -1,0 +1,304 @@
+import { attachmentMeshParticleVertex, attachmentMeshParticleFragment } from './attachmentMeshParticleShaders.js'
+import * as THREE from 'three'
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import { particleBlendState } from '../playback/particleBlending.js'
+import { alphaSegmentUniforms, validAlphaSegments, type AlphaSegments } from '../playback/attachmentAlphaCurve.js'
+import { softParticleUniforms } from '../playback/softParticleShader.js'
+
+type Vec3 = [number, number, number]
+type Vec4 = [number, number, number, number]
+type VertexAnimation = {
+  texture: number
+  frames: Vec4[]
+  overLife: AlphaSegments
+  masked: boolean
+  scale: number[]
+  speed: number[]
+  randomFrameOnStart: boolean
+}
+type MeshParticle = {
+  name: string
+  mesh: number
+  texture: number
+  matrix: number[]
+  sortOrigin?: Vec3
+  rect: Vec4
+  single?: boolean
+  fps?: number
+  loopFrames?: boolean
+  blendFrames?: boolean
+  frames?: Vec4[]
+  mask?: { texture: number; frames: Vec4[]; scale?: number[] }
+  noise?: { texture: number; rect: Vec4; frames?: Vec4[]; speed: number[]; strength: number }
+  vertexAnimation?: VertexAnimation
+  vertexBirth?: { amplitude: number; maskScaleVariation: number[]; frameSeed: number }
+  uvScale?: number[]
+  softDepthSlope?: number
+  doubleSided?: boolean
+  vertexColors?: boolean
+  fresnel?: number[]
+  ignoreWorldScale?: boolean
+  worldFacing?: boolean
+  alphaSegments?: AlphaSegments
+  fixedBasis?: number[]
+  flow?: { texture: number; rect: Vec4; speed: number; strength: number; uvScale: number[]; uvSpeed: number[] }
+  color: Vec3
+  alphaRamp: Vec4[]
+  alphaSteps: number
+  rate: number
+  life: number
+  start: number
+  end: number
+  duration: number
+  offset: number
+  playOnce: boolean
+  repeatCount?: number
+  prewarm?: number
+  motion?: { step: number; keys: number[][]; facing: number[] | null }
+  blend: 'additive' | 'premultiplied' | 'alpha'
+  lod?: { distances: Vec4; active: [boolean, boolean, boolean, boolean] }
+}
+
+const vector = (value: unknown, length: number): value is number[] =>
+  Array.isArray(value) && value.length === length && value.every(Number.isFinite)
+
+function isMeshParticle(value: unknown): value is MeshParticle {
+  if (!value || typeof value !== 'object') return false
+  const p = value as MeshParticle
+  return typeof p.name === 'string'
+    && [p.mesh, p.texture, p.alphaSteps].every(n => Number.isInteger(n) && n >= 0)
+    && vector(p.matrix, 16) && vector(p.color, 3) && vector(p.rect, 4)
+    && (p.sortOrigin === undefined || vector(p.sortOrigin, 3))
+    && (p.single === undefined || typeof p.single === 'boolean')
+    && (p.fps === undefined || (Number.isFinite(p.fps) && p.fps >= 0))
+    && (p.frames === undefined || (Array.isArray(p.frames) && p.frames.length >= 1
+      && p.frames.length <= 64 && p.frames.every(frame => vector(frame, 4))))
+    && (p.fixedBasis === undefined || vector(p.fixedBasis, 9))
+    && (p.flow === undefined || (p.flow && Number.isInteger(p.flow.texture) && p.flow.texture >= 0
+      && vector(p.flow.rect, 4) && [p.flow.speed, p.flow.strength].every(Number.isFinite)
+      && vector(p.flow.uvScale, 2) && vector(p.flow.uvSpeed, 2)))
+    && (p.alphaSegments === undefined || validAlphaSegments(p.alphaSegments))
+    && (p.uvScale === undefined || vector(p.uvScale, 2))
+    && (p.vertexColors === undefined || typeof p.vertexColors === 'boolean')
+    && (p.fresnel === undefined || (vector(p.fresnel, 2) && p.fresnel[0] >= 0 && p.fresnel[0] <= 1 && p.fresnel[1] > 0))
+    && (p.softDepthSlope === undefined || (Number.isFinite(p.softDepthSlope) && p.softDepthSlope > 0))
+    && (p.noise === undefined || (p.noise && Number.isInteger(p.noise.texture) && p.noise.texture >= 0
+      && vector(p.noise.rect, 4) && vector(p.noise.speed, 2) && Number.isFinite(p.noise.strength)))
+    && (p.vertexAnimation === undefined ? p.vertexBirth === undefined : (
+      p.vertexAnimation && Number.isInteger(p.vertexAnimation.texture) && p.vertexAnimation.texture >= 0
+      && Array.isArray(p.vertexAnimation.frames) && (p.vertexAnimation.frames.length === 1
+        || p.vertexAnimation.frames.length === p.frames?.length)
+      && p.vertexAnimation.frames.every(frame => vector(frame, 4))
+      && validAlphaSegments(p.vertexAnimation.overLife)
+      && typeof p.vertexAnimation.masked === 'boolean' && typeof p.vertexAnimation.randomFrameOnStart === 'boolean'
+      && vector(p.vertexAnimation.scale, 2) && vector(p.vertexAnimation.speed, 2)
+      && !!p.motion && !!p.vertexBirth && Number.isFinite(p.vertexBirth.amplitude)
+      && vector(p.vertexBirth.maskScaleVariation, 2) && Number.isSafeInteger(p.vertexBirth.frameSeed)
+      && p.vertexBirth.frameSeed >= 0 && p.vertexBirth.frameSeed <= 0xffffffff))
+    && (p.noise?.frames === undefined || (!!p.vertexAnimation && Array.isArray(p.noise.frames)
+      && p.noise.frames.length === p.frames?.length && p.noise.frames.every(frame => vector(frame, 4))))
+    && (p.mask === undefined || (p.mask && Number.isInteger(p.mask.texture)
+      && p.mask.texture >= 0 && Array.isArray(p.mask.frames)
+      && (p.mask.frames.length === 1 || p.mask.frames.length === p.frames?.length)
+      && p.mask.frames.every(frame => vector(frame, 4))
+      && (p.mask.scale === undefined || vector(p.mask.scale, 2))))
+    && [p.rate, p.life, p.start, p.end, p.duration, p.offset].every(Number.isFinite)
+    && p.rate > 0 && p.life > 0 && p.duration > 0 && p.offset >= 0 && p.start >= 0 && p.start < p.end
+    && (p.prewarm === undefined || (Number.isFinite(p.prewarm) && p.prewarm >= 0))
+    && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
+    && typeof p.playOnce === 'boolean' && (p.blend === 'additive' || p.blend === 'premultiplied' || p.blend === 'alpha')
+    && (p.motion === undefined || (p.motion && Number.isFinite(p.motion.step) && p.motion.step > 0
+      && Array.isArray(p.motion.keys) && p.motion.keys.length >= 2 && p.motion.keys.length <= 361
+      && [9, 13].includes(p.motion.keys[0]?.length)
+      && p.motion.keys.every(key => vector(key, p.motion!.keys[0].length))
+      && (p.motion.facing === null || vector(p.motion.facing, 9))))
+    && Array.isArray(p.alphaRamp) && p.alphaRamp.length > 0 && p.alphaRamp.length <= 8
+    && p.alphaRamp.every((key, index) => vector(key, 4) && (index === 0 || p.alphaRamp[index - 1][0] < key[0]))
+    && (p.lod === undefined || (p.lod && vector(p.lod.distances, 4)
+      && Array.isArray(p.lod.active) && p.lod.active.length === 4 && p.lod.active.every(v => typeof v === 'boolean')))
+}
+
+export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture, mask: THREE.Texture | null = null,
+  flow: THREE.Texture | null = null, noise: THREE.Texture | null = null,
+  vertexTexture: THREE.Texture | null = null) {
+  const keys = p.alphaRamp.map(key => new THREE.Vector4(...key))
+  const frames = (p.frames ?? [p.rect]).map(rect => new THREE.Vector4(...rect))
+  return new THREE.ShaderMaterial({
+    name: 'AttachmentMeshParticle',
+    defines: {
+      ALPHA_KEYS: keys.length,
+      ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
+      MESH_NOISE: p.noise && noise ? 1 : 0,
+      MESH_VERTEX_ANIMATION: p.vertexAnimation && vertexTexture ? 1 : 0,
+      MESH_VERTEX_ANIMATION_MASK: p.vertexAnimation?.masked ? 1 : 0,
+      MESH_VERTEX_COLOR: p.vertexColors ? 1 : 0,
+      MESH_FRESNEL: p.fresnel ? 1 : 0,
+      MESH_NO_SCALE: p.ignoreWorldScale ? 1 : 0,
+      MESH_WORLD_FACING: p.worldFacing ? 1 : 0,
+      SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1,
+      MESH_MOTION: p.motion ? 1 : 0,
+      MESH_FIXED_BASIS: p.fixedBasis ? 1 : 0,
+      MESH_FLOW: p.flow && flow ? 1 : 0,
+      MESH_CAMERA_FACING: p.motion?.facing === null ? 1 : 0,
+      FRAME_COUNT: frames.length,
+      SINGLE_MESH_PARTICLE: p.single ? 1 : 0,
+      MASK_FRAMES: mask ? p.mask?.frames.length ?? 0 : 0,
+      MESH_PREMULTIPLIED: p.blend === 'premultiplied' ? 1 : 0,
+      PLAY_ONCE: p.playOnce ? 1 : 0,
+    },
+    uniforms: {
+      ...alphaSegmentUniforms(p.alphaSegments),
+      ...softParticleUniforms(p.softDepthSlope),
+      uSprite: { value: texture },
+      uFresnel: { value: new THREE.Vector2().fromArray(p.fresnel ?? [0, 1]) },
+      uMeshUvScale: { value: new THREE.Vector2().fromArray(p.uvScale ?? [1, 1]) },
+      uMaskUvScale: { value: new THREE.Vector2().fromArray(p.mask?.scale ?? [1, 1]) },
+      uUvMotion: { value: new THREE.Vector4() },
+      uVertexTexture: { value: vertexTexture },
+      uVertexRect: { value: new THREE.Vector4() },
+      uVertexAmplitude: { value: 0 },
+      uVertexFrame: { value: 0 },
+      uNoise: { value: noise },
+      uNoiseRect: { value: new THREE.Vector4(...(p.noise?.rect ?? [0, 0, 1, 1])) },
+      uNoiseSpeed: { value: new THREE.Vector2().fromArray(p.noise?.speed ?? [0, 0]) },
+      uNoiseStrength: { value: p.noise?.strength ?? 0 },
+      uFixedBasis: { value: new THREE.Matrix3().fromArray(p.fixedBasis ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]) },
+      uFlow: { value: flow },
+      uFlowRect: { value: new THREE.Vector4(...(p.flow?.rect ?? [0, 0, 1, 1])) },
+      uFlowRateAndStrength: { value: new THREE.Vector2(p.flow?.speed ?? 0, p.flow?.strength ?? 0) },
+      uFlowUvScale: { value: new THREE.Vector2().fromArray(p.flow?.uvScale ?? [1, 1]) },
+      uFlowUvSpeed: { value: new THREE.Vector2().fromArray(p.flow?.uvSpeed ?? [0, 0]) },
+      uMotionDisplacement: { value: new THREE.Vector3() },
+      uMotionBasis: { value: new THREE.Matrix3() },
+      uRects: { value: frames },
+      uFps: { value: p.fps ?? 0 },
+      uLoopFrames: { value: p.loopFrames ? 1 : 0 },
+      uBlendFrames: { value: p.blendFrames ? 1 : 0 },
+      uMask: { value: mask },
+      uMaskRects: { value: p.mask?.frames.map(rect => new THREE.Vector4(...rect)) ?? [] },
+      uColor: { value: new THREE.Vector3(...p.color) },
+      uAlpha: { value: keys },
+      uAlphaSteps: { value: p.alphaSteps },
+      uTiming: { value: new THREE.Vector4(p.start, Math.min(p.end, p.duration), p.life, p.rate) },
+      uDuration: { value: p.duration },
+      uRepeatCount: { value: p.repeatCount ?? 0 },
+      uPrewarm: { value: p.prewarm ?? 0 },
+      uOffset: { value: p.offset },
+      uTime: { value: 0 },
+      uLodDistances: { value: new THREE.Vector3().fromArray(p.lod?.distances ?? [0, 0, 0]) },
+      uLodMask: { value: new THREE.Vector4().fromArray(p.lod?.active.map(Number) ?? [1, 1, 1, 1]) },
+    },
+    vertexShader: attachmentMeshParticleVertex(),
+    fragmentShader: attachmentMeshParticleFragment(p.blend),
+    ...particleBlendState(p.blend),
+    side: p.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+    vertexColors: p.vertexColors === true,
+    transparent: true,
+    depthWrite: false,
+    depthFunc: THREE.LessDepth,
+  })
+}
+
+export function sampleMeshVertexAnimation(curve: AlphaSegments, age: number, life: number,
+  fps: number, frameCount: number, initialFrame: number, loop: boolean) {
+  const phase = age / life
+  const { keys, hold } = curve
+  const next = keys.findIndex(key => phase < key[0])
+  const key = keys[next < 0 ? keys.length - 1 : Math.max(0, next - 1)]
+  let amplitude = key[1]
+  if (next > 0 && !hold[next - 1]) {
+    const end = keys[next]
+    const dt = end[0] - key[0]
+    const t = (phase - key[0]) / dt
+    const { lerp } = THREE.MathUtils
+    const a = lerp(key[1], key[1] + dt * key[2] / 3, t)
+    const b = lerp(key[1] + dt * key[2] / 3, end[1] - dt * key[3] / 3, t)
+    const c = lerp(end[1] - dt * key[3] / 3, end[1], t)
+    amplitude = lerp(lerp(a, b, t), lerp(b, c, t), t)
+  }
+  // The client's animation accumulator changes frame when it exceeds one.
+  const frame = initialFrame + Math.max(0, Math.ceil(age * fps) - 1)
+  return { amplitude, frame: loop ? frame % frameCount : Math.min(frame, frameCount - 1) }
+}
+
+function bindMeshMotion(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>, p: MeshParticle) {
+  if (!p.motion) return
+  const { step, keys, facing } = p.motion
+  const basis = facing && !p.worldFacing && new THREE.Matrix3().fromArray(facing)
+  const angles = new THREE.Euler(0, 0, 0, 'ZYX')
+  const rotation = new THREE.Matrix4()
+  const rotationBasis = new THREE.Matrix3()
+  const pose = new THREE.Matrix3()
+  const values = new Array<number>(keys[0].length)
+  const { uniforms } = mesh.material
+  const animation = p.vertexAnimation
+  const birth = p.vertexBirth
+  const frameCount = p.frames?.length ?? 1
+  const initialFrame = animation?.randomFrameOnStart && birth ? birth.frameSeed % frameCount : 0
+  if (p.mask && birth) uniforms.uMaskUvScale.value.add(new THREE.Vector2().fromArray(birth.maskScaleVariation))
+  mesh.frustumCulled = false
+  mesh.onBeforeRender = () => {
+    const elapsed = Math.max(0, uniforms.uTime.value - p.offset) + (p.prewarm ?? 0)
+    const phase = p.playOnce ? elapsed : elapsed % p.duration
+    const age = THREE.MathUtils.clamp(phase - p.start, 0, p.life)
+    const frame = THREE.MathUtils.clamp(age / step, 0, keys.length - 1)
+    const index = Math.floor(frame)
+    const a = keys[index]
+    const b = keys[Math.min(index + 1, keys.length - 1)]
+    for (let i = 0; i < values.length; i++) values[i] = THREE.MathUtils.lerp(a[i], b[i], frame - index)
+    uniforms.uMotionDisplacement.value.set(values[0], values[1], values[2])
+    angles.set(-values[3], -values[4], -values[5])
+    rotationBasis.setFromMatrix4(rotation.makeRotationFromEuler(angles))
+    pose.set(values[6], 0, 0, 0, values[7], 0, 0, 0, values[8]).multiply(rotationBasis)
+    if (basis) pose.premultiply(basis)
+    uniforms.uMotionBasis.value.copy(pose)
+    if (values.length === 13) uniforms.uUvMotion.value.set(values[9], values[10], values[11], values[12])
+    if (animation && birth) {
+      const sample = sampleMeshVertexAnimation(animation.overLife, age, p.life,
+        p.fps ?? 0, frameCount, initialFrame, p.loopFrames ?? false)
+      const rect = animation.frames[animation.frames.length === 1 ? 0 : sample.frame]
+      uniforms.uVertexRect.value.set(rect[0] + age * animation.speed[0], rect[1] + age * animation.speed[1],
+        rect[2] * animation.scale[0], rect[3] * animation.scale[1])
+      uniforms.uVertexAmplitude.value = birth.amplitude * sample.amplitude
+      uniforms.uVertexFrame.value = sample.frame
+      if (p.noise?.frames) uniforms.uNoiseRect.value.fromArray(p.noise.frames[sample.frame])
+    }
+    mesh.material.uniformsNeedUpdate = true
+  }
+}
+
+export async function buildAttachmentMeshParticles({ scene, parser }: { scene: THREE.Object3D; parser?: GLTF['parser'] }) {
+  const group = new THREE.Group()
+  group.name = 'AttachmentMeshParticles'
+  const materials: THREE.ShaderMaterial[] = []
+  const rows: unknown = scene.userData.ambientMeshParticles
+  if (!parser || !Array.isArray(rows)) return { group, materials }
+  const meshes = await Promise.all(rows.filter(isMeshParticle).map(async p => {
+    const [source, texture, mask, flow, noise, vertex] = await Promise.all([
+      parser.getDependency('mesh', p.mesh).catch(() => null),
+      parser.getDependency('texture', p.texture).catch(() => null),
+      p.mask ? parser.getDependency('texture', p.mask.texture).catch(() => null) : null,
+      p.flow ? parser.getDependency('texture', p.flow.texture).catch(() => null) : null,
+      p.noise ? parser.getDependency('texture', p.noise.texture).catch(() => null) : null,
+      p.vertexAnimation ? parser.getDependency('texture', p.vertexAnimation.texture).catch(() => null) : null,
+    ])
+    if (!(source instanceof THREE.Mesh) || !source.geometry.hasAttribute('uv') || !texture
+      || (p.mask && !mask) || (p.flow && !flow) || (p.noise && !noise)
+      || (p.vertexAnimation && (!vertex || !source.geometry.hasAttribute('normal')))
+      || (p.vertexColors && source.geometry.getAttribute('color')?.itemSize !== 4)) return null
+    const material = makeMeshParticleMaterial(p, texture, mask, flow, noise, vertex)
+    const mesh = new THREE.Mesh(source.geometry, material)
+    mesh.name = p.name
+    mesh.matrixAutoUpdate = false
+    mesh.matrix.fromArray(p.matrix)
+    bindMeshMotion(mesh, p)
+    if (p.sortOrigin) mesh.userData.attachmentParticleSortOrigin = new THREE.Vector3().fromArray(p.sortOrigin)
+    return mesh
+  }))
+  for (const mesh of meshes) {
+    if (!mesh) continue
+    group.add(mesh)
+    materials.push(mesh.material)
+  }
+  return { group, materials }
+}

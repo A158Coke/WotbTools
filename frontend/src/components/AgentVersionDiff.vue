@@ -30,6 +30,7 @@ const {
   paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery, tankDialog, armorDialog, mapDialog,
   pair, lineup, armorTanks, statTanks, otherTanks, synopsis, allMaps, mapRows,
   techTree, presentation, artifacts, unresolved, gameplayItems, techTreeChanged, itemSchemas, hasData,
+  appearanceMissing, appearanceResourceChanges,
   selectVersion, swapVersions, tankDataset, armorDetailFor, openTank, openArmor, openMap,
   setArmorSelection, armorSelectionKeys, armorSelectionConfigKey, openVersion, openArmorViewer, openMapVersion,
   retryCatalog, schemaEntries,
@@ -344,6 +345,23 @@ function itemFileLabel(name: string): string {
                 · {{ t('versionDiff.items.edges') }}
                 +{{ techTree.addedEdges || 0 }} / −{{ techTree.removedEdges || 0 }} / ~{{ techTree.changedEdges || 0 }}
               </p>
+            </section>
+            <section v-if="appearanceMissing.length || appearanceResourceChanges.length"
+              class="vd-block vd-appearance">
+              <h3 class="vd-block-title">{{ t('versionDiff.items.appearanceTitle') }}</h3>
+              <p v-for="item in appearanceMissing" :key="`${item.kind}-${item.side}`" class="vd-muted">
+                {{ t('versionDiff.items.appearanceBaselineMissing', {
+                  kind: itemFileLabel(item.kind),
+                  side: t(`versionDiff.items.baseline${item.side === 'from' ? 'From' : 'To'}`),
+                }) }}
+              </p>
+              <div v-for="row in appearanceResourceChanges" :key="`res-${row.kind}`" class="vd-chips">
+                <strong>{{ itemFileLabel(row.kind) }}</strong>
+                <span v-for="[table, delta] in row.tables" :key="table" class="vd-chip">
+                  {{ t(`versionDiff.items.resourceTables.${table}`) }}
+                  +{{ delta.added.length }} / −{{ delta.removed.length }} / ~{{ delta.changed.length }}
+                </span>
+              </div>
             </section>
 
             <div v-if="summary.modelOnly?.length" class="vd-block">

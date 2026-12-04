@@ -1,7 +1,9 @@
 import type { TankHost } from './sceneHost.js'
+import type { AppearanceSelection } from './appearance.js'
 
 type TankApiHost = Pick<TankHost, 'destroy' | 'retry' | 'isContextLost' | 'setCameraPreset' | 'setDistance'
   | 'setShell' | 'setShooterConfig' | 'setEquipmentOverride'> & {
+  appearance: Pick<TankHost['appearance'], 'select' | 'show'>
   dl: Pick<TankHost['dl'], 'canPick' | 'selectTank' | 'applyConfig' | 'setConfigUiVisible' | 'setShellUiVisible'>
   eqs: Pick<TankHost['eqs'], 'setPitchDeviceBonus' | 'setPitchDeviceAvailable'>
   tc: Pick<TankHost['tc'], 'markTrajInfoDirty' | 'updateTrajInfoPos'>
@@ -16,6 +18,11 @@ export function createTankApi(S: TankApiHost) {
     selectTank: (...args: Parameters<typeof S.dl.selectTank>) => S.dl.selectTank(...args),
     setCameraPreset: S.setCameraPreset,
     setDistance: S.setDistance,
+    setAppearance: async (selection: AppearanceSelection) => {
+      const result = await S.appearance.select(selection)
+      S.appearance.show()
+      return result
+    },
     repositionResultCard() {
       S.tc.markTrajInfoDirty()
       S.tc.updateTrajInfoPos()

@@ -99,7 +99,7 @@ async function openDrawingInFullscreen(page) {
 }
 
 async function openMapPreview(page, origin) {
-  await page.goto(`${origin}/?view=map-preview&map=faust&mode=2d&ws-auth=1&assets=${encodeURIComponent(`${origin}/fixture-assets`)}`)
+  await page.goto(`${origin}/?view=map-preview&map=faust&mode=2d&assets=${encodeURIComponent(`${origin}/fixture-assets`)}`)
   try {
     await page.waitForValue(
       `(() => { const sq = document.querySelector('.map2d-square'); return !!sq && sq.getBoundingClientRect().width > 0 })()`,
@@ -331,7 +331,7 @@ async function main() {
       { name: 'desktop', width: 1280, height: 900, touch: false },
     ]) {
       await page.emulate(scenario)
-      await page.goto(`${origin}/?view=map-preview&map=faust&mode=3d&ws-auth=1&debug&assets=${encodeURIComponent(`${origin}/fixture-assets`)}`)
+      await page.goto(`${origin}/?view=map-preview&map=faust&mode=3d&debug&assets=${encodeURIComponent(`${origin}/fixture-assets`)}`)
       await page.waitForValue(`!!window.__mapPreviewPane && !!document.querySelector('[data-testid="map-3d-root"]')`, Boolean,
         { label: '3D map preview root', timeout: 30000 })
       await verifyMapPreviewCanvasPersistence(page, scenario)
