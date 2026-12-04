@@ -1,0 +1,39 @@
+{
+  "osBuild": "10.0.26200",
+  "cpu": "Intel(R) Core(TM) Ultra 5 225H",
+  "ram": 33816190976,
+  "gpuInventory": "Intel(R) Arc(TM) 130T GPU (16GB)",
+  "driverVersion": "32.0.101.8860",
+  "powerMode": "AC available; Balanced (381b4222-f694-41f0-9685-ff5bb260df2e)",
+  "refreshRate": 60,
+  "cacheCondition": "New temporary browser profile each run; same fully prewarmed public 11.22.0 loopback asset cache on port 5190; OS file cache and shader/driver cache uncontrolled",
+  "adapter": "Intel(R) Arc(TM) 130T GPU (16GB)",
+  "adapterEvidenceSource": "Windows CIM hardware inventory; CDP SystemInfo glRenderer checked per run",
+  "fov": 55,
+  "contactShadows": false,
+  "logDepth": false,
+  "replayToleranceSeconds": 2.5,
+  "sourceSha": "ba85801cc4b14d7e12ed1f5470fdce0b4eabf8cb",
+  "artifacts": {
+    "edge": {
+      "sha256": "9d0fcb86d43fd7ffc29dd735b6efe1f0fc39385ca9e5df026db3c7ca16bcd68d",
+      "entrySha256": "e2cfb7255c3b673aa2410e6df56252a83e6f63310154bb5be6389f2841a1abaf"
+    },
+    "chrome": {
+      "sha256": "9d0fcb86d43fd7ffc29dd735b6efe1f0fc39385ca9e5df026db3c7ca16bcd68d",
+      "entrySha256": "e2cfb7255c3b673aa2410e6df56252a83e6f63310154bb5be6389f2841a1abaf"
+    }
+  },
+  "gate": "Edge primary, descriptive Windows Web A/A only",
+  "scenario": "60s follow-mid, random-battle-example, 1x, no CPU throttling, 1280x720 DPR1",
+  "rounds": 5,
+  "primaryMetric": "nearest-rank rAF p95",
+  "noiseRule": "Maximum absolute pairwise difference across valid within-browser repetitions; p95 measured in milliseconds. Product threshold is >=8.3 ms and above A/A noise. Memory threshold is both >=10% and >=256 MiB and above noise of corresponding 30-minute measurements.",
+  "order": [
+    "edge/chrome",
+    "chrome/edge",
+    "edge/chrome",
+    "chrome/edge",
+    "edge/chrome"
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "runtime": "electron",
+  "presentation": "offscreen",
+  "maxFrameRate": 15,
+  "physicalWindow": false,
+  "mode": "functional",
+  "requestedSpeed": 1,
+  "sourceSha": "ba85801cc4b14d7e12ed1f5470fdce0b4eabf8cb",
+  "replaySha256": "bb452349be297ac84bbea80b96d0204aaecf5e16b8a1f51647cf27ad537323ce",
+  "assetDataset": "11.4.0.138-r5",
+  "startedAt": "2026-12-01T14:29:35.111Z",
+  "nativeHost": {
+    "browserPid": 57524,
+    "rootPid": 57524,
+    "hostSha256": "c831bb70257fc19caf945aaf9d7a7276598a959e7ef4c5d35645a671a48d1a35"
+  },
+  "scene": {
+    "actualOrigin": "http://127.0.0.1:5190",
+    "inputSha256": "bb452349be297ac84bbea80b96d0204aaecf5e16b8a1f51647cf27ad537323ce",
+    "visibility": "visible",
+    "focused": false,
+    "buffer": [
+      959,
+      572
+    ],
+    "renderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A788) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  },
+  "availableSpeeds": [
+    0.5,
+    1,
+    2,
+    4,
+    8
+  ],
+  "chunkSha256": "2ad05587e2d48f4b45cd4bf0daf3035876a378b2b9f160fcf67c9ec22f79538e",
+  "window": {
+    "begin": {
+      "utc": "2026-12-01T14:29:57.956Z",
+      "t": 137.951814
+    },
+    "end": {
+      "utc": "2026-12-01T14:30:28.088Z",
+      "t": 165.951814,
+      "armorCallFrames": 31,
+      "frames": 419,
+      "camera": "recorder",
+      "quality": "high",
+      "armorHighlight": true,
+      "speed": 1,
+      "samples": [
+        {
+          "replaySeconds": 148.54321399997622,
+          "utcMs": 1796135408466.8,
+          "tankId": 4481,
+          "metres": 316.25417251836467
+        },
+        {
+          "replaySeconds": 148.75151399998813,
+          "utcMs": 1796135410716.6,
+          "tankId": 4481,
+          "metres": 315.998596376593
+        },
+        {
+          "replaySeconds": 149.012114000012,
+          "utcMs": 1796135410975.6,
+          "tankId": 4481,
+          "metres": 315.687581727824
+        },
+        {
+          "replaySeconds": 149.277614000012,
+          "utcMs": 1796135411241.5,
+          "tankId": 4481,
+          "metres": 315.18917827553497
+        },
+        {
+          "replaySeconds": 149.54131400000009,
+          "utcMs": 1796135411507.8,
+          "tankId": 4481,
+          "metres": 314.6874279868736
+        },
+        {
+          "replaySeconds": 156.2133139999999,
+          "utcMs": 1796135418182,
+          "tankId": 4481,
+          "metres": 312.56752134284704
+        },
+        {
+          "replaySeconds": 157.8754140000238,
+          "utcMs": 1796135419847.7002,
+          "tankId": 4481,
+          "metres": 313.89326293805397
+        },
+        {
+          "replaySeconds": 158.08421399997613,
+          "utcMs": 1796135420050.1,
+          "tankId": 4481,
+          "metres": 314.73580049019336
+        },
+        {
+          "replaySeconds": 158.34931399999996,
+          "utcMs": 1796135420316.1,
+          "tankId": 4481,
+          "metres": 315.82796942827287
+        },
+        {
+          "replaySeconds": 158.55141400002378,
+          "utcMs": 1796135420517.6,
+          "tankId": 4481,
+          "metres": 316.9567060366366
+        },
+        {
+          "replaySeconds": 158.8142139999761,
+          "utcMs": 1796135420782.6,
+          "tankId": 4481,
+          "metres": 318.2124164195659
+        }
+      ],
+      "interrupted": false
+    }
+  },
+  "canvas": {
+    "width": 959,
+    "height": 572,
+    "colors": 740
+  },
+  "contentDigest": "sha256:7ad865c24e9337e7dfe7e10e0f7cf0c65ba63911ccd732974302326cf969fb36",
+  "matchingDistantSamples": 11,
+  "status": "verified",
+  "endedAt": "2026-12-01T14:30:28.384Z"
+}
