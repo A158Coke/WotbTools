@@ -75,6 +75,8 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 3. 执行 preview-stage，指定相同源码 SHA、版本和下载配置。网盘方式按准确文件名匿名回读并检查最终字节，拒绝 HTML 和跨站重定向。delivery=aliyun 时上传不可变安装器并检查 Range、缓存和完整字节。切换承载时可用 preview-link 检查新地址格式与原包，再执行 stage 和 promote，无需重建。其他网盘须先适配回读规则。
 4. 验收后执行 preview-promote。acceptance 输入公开 JSON，包含 source、version、sha256、url 和 cleanInstall、firstLaunch、upgrade、dataRetention、uninstall、publicReadback 的 HTTPS 证据链接。不得填写内部敏感信息。操作人核对实际证据，脚本复核下载、签名、官网配置并切换指针。失败则尝试关闭并须核对结果。preview-withdraw 单独撤回预览。链接变更后重新回读并验收，无需重建客户端。
 
+仅对[0.9.0 首发记录](windows-preview-0.9.0-acceptance.md)列明的原包和公开目录，审核通过后，upgrade 与 dataRetention 可链接到各自的首版不适用说明。3D 渲染暂缓另记。后续版本仍需实际跨版本验收。
+
 ## 换签演练
 
 在装有自签预览的干净测试账户中记录安装位置、配置及本地数据，保留原包并备份。退出应用后手动运行更高版本的可信签名安装器。核对只有一个卸载项、路径未变、数据可读、登录可恢复或重新核验、启动和后续正式更新正常。再验证安装中断后的原包修复。记录两次安装的版本、签名、摘要与结果，作为 previewMigration 证据。不得将预览包直接提升为 stable。
