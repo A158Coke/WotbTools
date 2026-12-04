@@ -11,7 +11,7 @@ import { groundShaderMaterial } from '../src/scene/groundPass.js'
 import { makeSpriteMaterial } from '../src/scene/playback/ambientSprites.js'
 import { makeParticleMaterial } from '../src/scene/playback/ambientParticleShaders.js'
 import { makeMeshParticleMaterial } from '../src/scene/tankViewer/attachmentMeshParticles.js'
-import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
+import { buildAmbientParticles, buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
 import { createDynamicMapFog } from '../src/scene/playback/dynamicMapFog.js'
 import { createArmorShaderContext, standardDepthMaterial } from '../src/scene/viewer/armorShaders.js'
 import { ANIMATION_DEFAULTS, buildPaint } from '../src/scene/tankViewer/projectedPaint.js'
@@ -71,6 +71,57 @@ function destroyedTankMaterial(material) {
   root.add(mesh)
   applyTankDestroyedVisual(prepareTankDestroyedVisual(root), 1)
   return mesh.material
+}
+
+async function verifyStretchedMuzzleFlash(renderer, burst, texture) {
+  const fixture = new THREE.Group()
+  fixture.userData.ambientParticles = [{
+    ...burst, orientation: 6, fresnel: [0, 1], blend: 'additive',
+    frames: [[0, 0, 1, 1, 0, 0, 1, 1]], shape: 'point', position: [0, 0, 0],
+    stopAt: undefined, offset: 2.19, stretchVelocity: [1, 2], lod: undefined,
+    birthWindow: [0, 0.04], count: 35, life: 0.15, lifeVariation: 0,
+    speed: 0.15, speedVariation: 0, range: 0,
+    size: [1.2, 1.2], sizeVariation: [0, 0], alpha: 0.45, alphaOverLife: [[0, 1]],
+    sizeOverLife: [[0, 1]], rotation: 0, rotationVariation: 0, spin: 0,
+    emissionBasis: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2).toArray(),
+  }]
+  const particles = await buildAmbientParticles({ scene: fixture, parser: { getDependency: async () => texture } })
+  if (particles.group.children.length !== 2) throw new Error('Expected both native orientation entries')
+  for (const material of particles.materials) material.uniforms.uTime.value = 2.24
+  const targetSize = 16
+  const target = new THREE.WebGLRenderTarget(targetSize, targetSize)
+  const previous = renderer.getRenderTarget()
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10)
+  camera.position.z = 4
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0)
+  scene.add(particles.group)
+  function draw(a, b) {
+    particles.group.children[0].visible = a
+    particles.group.children[1].visible = b
+    renderer.render(scene, camera)
+    const pixels = new Uint8Array(targetSize * targetSize * 4)
+    renderer.readRenderTargetPixels(target, 0, 0, targetSize, targetSize, pixels)
+    return pixels
+  }
+  try {
+    renderer.setRenderTarget(target)
+    const first = draw(true, false)
+    const second = draw(false, true)
+    const both = draw(true, true)
+    if (!first.some((channel, i) => i % 4 !== 3 && channel > 0 && channel < 127)) {
+      throw new Error('The Fresnel fixture must draw an unsaturated flash')
+    }
+    for (let i = 0; i < first.length; i++) {
+      if (i % 4 === 3) continue
+      if (first[i] !== second[i] || Math.abs(both[i] - Math.min(255, first[i] + second[i])) > 1) {
+        throw new Error('Each orientation must draw the same stretched quad and add its own contribution')
+      }
+    }
+  } finally {
+    renderer.setRenderTarget(previous)
+    target.dispose()
+  }
 }
 
 const cases = [
@@ -249,14 +300,9 @@ try {
     const burstGeometry = buildParticleGeometry(burst).geometry
     const burstMaterial = makeParticleMaterial(burst, texture, 1)
     ambientScene.add(new THREE.Mesh(burstGeometry, burstMaterial))
-    const muzzle = { ...burst, orientation: 2, fresnel: [0, 1], blend: 'additive',
-      stopAt: undefined, offset: 2.19, stretchVelocity: [1, 2] }
-    const muzzleMaterial = makeParticleMaterial(muzzle, texture, 1)
-    muzzleMaterial.uniforms.uTime.value = 2.3
-    const muzzleMesh = new THREE.Mesh(burstGeometry, muzzleMaterial)
-    muzzleMesh.frustumCulled = false
-    ambientScene.add(muzzleMesh)
-    built.push('stretched cannon flash with native Fresnel')
+    await verifyStretchedMuzzleFlash(renderer, burst, texture)
+    await verifyStretchedMuzzleFlash(logRenderer, burst, texture)
+    built.push('both stretched cannon-flash entries add overlapping native contributions')
     const spark = { ...burst, life: 0.2, lifeVariation: 0.2, birthWindow: [0, 0.1],
       count: 2000, frequencyWinds: [{ window: [0, 15], direction: [0, 0, 0.3], power: 15, frequency: 5, bias: 1 }],
       birthTint: [[[0, 1]], [[0, 0.3], [1, 0.8]], [[0, 0.1]], [[0, 1]]],

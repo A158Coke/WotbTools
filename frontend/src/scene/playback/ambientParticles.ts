@@ -468,6 +468,7 @@ export async function buildAmbientParticles(gltf: ParsedGltf, activeVariant: str
       const built = buildParticleGeometry(entry)
       geometry = built.geometry
       nestedPaths = built.nestedPaths
+      // The native loop draws each enabled bit even when isLong replaces its basis.
       for (const orientation of orientations) {
         const material = makeParticleMaterial({ ...entry, orientation }, texture, particleCycle(entry, instances), nestedPaths)
         material.userData.startEvent = entry.startEvent

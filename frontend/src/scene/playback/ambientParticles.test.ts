@@ -147,7 +147,7 @@ describe('scene-add particle effects', () => {
     expect(result.group.children).toHaveLength(1)
   })
 
-  it('renders both authored muzzle-flash planes with the stretched Fresnel basis', async () => {
+  it('keeps both authored orientation entries for the velocity-facing muzzle flash', async () => {
     const scene = new THREE.Group()
     scene.userData.ambientParticles = [{ ...base, wind: undefined, orientation: 6,
       mapSingleCycle: true, birthWindow: [0, 0.1], startEvent: 'battleStart', offset: 2.19,
