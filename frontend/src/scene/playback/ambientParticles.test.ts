@@ -21,6 +21,25 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('uses finite deterministic births for a map burst and keeps the interval until a native restart', () => {
+    const burst = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0.25, 0.5],
+      startEvent: 'battleStart', offset: 12.125, stopAt: 12.25, stretchVelocity: [1, 0.8] })
+    const { geometry } = buildParticleGeometry(burst)
+    expect(geometry.instanceCount).toBe(15)
+    expect(geometry.getAttribute('aState').getX(0)).toBeCloseTo(0.25 + 1 / 60)
+    expect(geometry.getAttribute('aState').getX(14)).toBeCloseTo(0.5)
+    expect(particleInstanceCount(burst, 14)).toBe(15)
+    const varied = entry({ ...burst, countVariation: 100 })
+    expect(particleInstanceCount(varied)).toBeGreaterThan(15)
+    expect(buildParticleGeometry(varied).geometry.getAttribute('aState').array)
+      .toEqual(buildParticleGeometry(varied).geometry.getAttribute('aState').array)
+    const material = makeParticleMaterial(burst, new THREE.Texture(), particleCycle(burst, 15))
+    expect(material.uniforms.uStopAt.value).toBe(12.25)
+    expect(material.uniforms.uMapSingleCycle.value).toBe(1)
+    expect(material.uniforms.uRepeatCount.value).toBe(0)
+    expect(material.defines.STRETCH_VELOCITY).toBe(1)
+  })
+
   it('requests only shared and matching map-variant atlases', async () => {
     const scene = new THREE.Group()
     scene.userData.ambientParticles = [

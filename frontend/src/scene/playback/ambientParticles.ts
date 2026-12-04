@@ -62,6 +62,10 @@ export interface AmbientParticles {
   constantForces?: { mode: number; power: Vec3; window: Pair }[]
   spawnWindow?: Pair
   birthWindow?: Pair
+  mapSingleCycle?: true
+  stretchVelocity?: Pair
+  pivot?: Pair
+  particleGravity?: Pair[]
   repeatCount?: number
   prewarm?: number
   sizeOverLife: Pair[]
@@ -82,6 +86,7 @@ export interface AmbientParticles {
   ignoreWorldScale?: boolean
   softDepthSlope?: number
   startEvent?: "battleStart"
+  stopAt?: number
   fuseBlendEdges?: [number, number]
   lod?: { distances: number[]; active: boolean[] }
 }
@@ -144,6 +149,12 @@ function particlesEntry(value: unknown): value is AmbientParticles {
         f && [1, 2].includes(f.mode) && triple(f.power) && pair(f.window) && f.window[0] >= 0 && f.window[1] >= f.window[0])))
     && (p.prewarm === undefined || (Number.isFinite(p.prewarm) && p.prewarm >= 0))
     && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
+    && (p.mapSingleCycle === undefined || (p.mapSingleCycle === true && p.birthWindow !== undefined
+      && p.repeatCount === undefined && p.spawnWindow === undefined))
+    && (p.pivot === undefined || (p.mapSingleCycle === true && pair(p.pivot)))
+    && (p.particleGravity === undefined || (p.mapSingleCycle === true && p.life + p.lifeVariation <= 6
+      && curve(p.particleGravity, Infinity, -Infinity)))
+    && (p.stretchVelocity === undefined || (p.mapSingleCycle === true && pair(p.stretchVelocity)))
     && (p.birthWindow === undefined || (pair(p.birthWindow) && p.birthWindow[0] >= 0
       && p.birthWindow[1] > p.birthWindow[0] && p.birthWindow[1] <= p.duration))
     && (p.spawnWindow === undefined || (pair(p.spawnWindow) && p.spawnWindow[0] >= 0
@@ -162,6 +173,7 @@ function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.emitterOffset === undefined || (p.ignoreWorldScale === true && triple(p.emitterOffset)))
     && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
     && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
+    && (p.stopAt === undefined || (p.startEvent === "battleStart" && finite(p.stopAt) && p.stopAt > (p.offset ?? 0)))
     && (p.startEvent === undefined || p.startEvent === "battleStart")
     && (p.softDepthSlope === undefined || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
     && (p.basis === undefined || (Array.isArray(p.basis) && p.basis.length === 4 && p.basis.every(Number.isFinite)))
@@ -212,7 +224,30 @@ function windowInstances(p: AmbientParticles, window: number): number {
   return Math.max(1, Math.round(p.count + p.countVariation * hash(window)))
 }
 
+/** The archive omits the global RNG state. Integrate the authored rate on
+ * deterministic 60 Hz steps so a finite burst can be sought in either direction. */
+function mapBurstBirths(p: AmbientParticles, limit: number): number[] | null {
+  const [start, end] = p.birthWindow!
+  if (Math.floor(p.count * (end - start)) > limit) return null
+  const births: number[] = []
+  const steps = Math.ceil((end - start) * 60)
+  // A stalled or malicious asset cannot spend an unbounded number of simulation steps.
+  if (!Number.isSafeInteger(steps) || steps > 60 * 1024) return null
+  let pending = 0
+  for (let step = 0; step < steps; step++) {
+    const from = start + step / 60
+    const to = Math.min(end, start + (step + 1) / 60)
+    pending += (p.count + p.countVariation * hash(step)) * (to - from)
+    const born = Math.floor(pending + 1e-9)
+    if (births.length + born > limit) return null
+    pending -= born
+    for (let index = 0; index < born; index++) births.push(to)
+  }
+  return births
+}
+
 export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_INSTANCES): number {
+  if (p.mapSingleCycle) return mapBurstBirths(p, limit)?.length ?? limit + 1
   if (p.spawnWindow) return Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
   if (p.birthWindow || !p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
   const windows = particleWindows(p)
@@ -233,7 +268,8 @@ export function particleCycle(p: AmbientParticles, instances: number): number {
 }
 
 export function buildParticleGeometry(p: AmbientParticles) {
-  const instances = particleInstanceCount(p)
+  const burstBirths = p.mapSingleCycle ? mapBurstBirths(p, MAX_EMITTER_INSTANCES) : null
+  const instances = p.mapSingleCycle ? burstBirths?.length ?? MAX_EMITTER_INSTANCES + 1 : particleInstanceCount(p)
   if (!Number.isSafeInteger(instances) || instances <= 0 || instances > MAX_EMITTER_INSTANCES) {
     throw new RangeError('Ambient particle emitter instance budget exceeded')
   }
@@ -255,6 +291,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
   let windowStart = 0
   // Calls walk the geometry slots in order, so each age window is visited once.
   function birthPhase(i: number): number {
+    if (burstBirths) return burstBirths[i]
     if (p.spawnWindow) return p.spawnWindow[0] + (i + 1) / p.count
     if (p.birthWindow) return p.birthWindow[0] + (i + 1) / p.count
     if (windowed) {

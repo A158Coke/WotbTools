@@ -85,3 +85,31 @@ it('bakes the authored atlas transform without detaching the wreck or altering s
   expect(Array.from(mesh.geometry.getAttribute('uv1').array)).toEqual([0.375, 0.625, 0.75, 0.5])
   expect(Array.from(geometry.getAttribute('uv1').array)).toEqual([0.25, 0.5, 1, 0])
 })
+
+it('seeks every socket in a standard multi-joint clip on the battle clock', () => {
+  const scene = new THREE.Group()
+  const rig = new THREE.Group()
+  rig.name = 'rig'
+  const bones = ['anchor', 'propeller'].map(name => {
+    const bone = new THREE.Bone()
+    bone.name = name
+    bone.userData.mapMotionJoint = true
+    return bone
+  })
+  rig.add(bones[0])
+  bones[0].add(bones[1])
+  scene.add(rig)
+  scene.userData.mapMotions = [{ clip: 'flight', root: 'rig', startEvent: 'battleStart',
+    delay: 3, duration: 4, playbackRate: 1, repeats: 1, rewindOnFinish: false }]
+  const tracks = bones.map((bone, index) => new THREE.VectorKeyframeTrack(
+    bone.name + '.position', [0, 4], [0, 0, 0, 4 * (index + 1), 0, 0],
+  ))
+  installMapMotion(scene, { scene, animations: [new THREE.AnimationClip('flight', 4, tracks)] })
+  const update = mapMotionFor(scene)!
+  update(55)
+  expect(bones.map(bone => bone.position.x)).toEqual([0, 0])
+  update(55, 5)
+  expect(bones.map(bone => bone.position.x)).toEqual([2, 4])
+  update(56, 1)
+  expect(bones.map(bone => bone.position.x)).toEqual([0, 0])
+})

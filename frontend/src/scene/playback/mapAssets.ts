@@ -1,13 +1,15 @@
 import * as THREE from 'three'
 import { registerTextureDependency } from '../materialDispose.js'
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { Group, InstancedMesh, Mesh, Object3D, ShaderMaterial, Texture } from 'three'
 import { sceneHasSkyFlags, strictSurfacesOf, isWaterNode as isWaterNodeRule } from '../sceneryAssemblyRules.js'
 import { resolveSceneryExtras, makeTexResolvers, assembleSceneryMaterials } from '../sceneryAssembly.js'
 import { applyMaterialTextureAnisotropy } from '../sceneryMaterials.js'
-import { pruneForeignVariantsDetailed, activeVariantOf } from '../variantFilter.js'
+import { pruneForeignVariantsDetailed, activeVariantOf, matchesMapVariant } from '../variantFilter.js'
 import { mergeCoincidentWaterMeshes } from './waterMerge.js'
 import { buildAmbientSprites } from './ambientSprites.js'
 import { buildAmbientParticles } from './ambientParticles.js'
+import { buildAttachmentMeshParticles } from '../tankViewer/attachmentMeshParticles.js'
 import { canCastScenerySunShadow } from './sunShadow.js'
 import { bakeMapMotionLightmap, installMapMotion } from './mapMotion.js'
 import { makeWaterCoast, buildCorridorRefineMask } from '../groundPass.js'
@@ -99,14 +101,17 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
       ? '导出器标记变体映射不完整，已 fail-closed 隐藏带标记节点'
       : '变体映射缺失/未知，已隐藏全部带标记节点');
   }
-  const [sceneryExtras, ambient, particles] = await Promise.all([
+  const [sceneryExtras, ambient, particles, meshParticles] = await Promise.all([
     resolveSceneryExtras(gltf, ctx.stale, error => ctx.noteAsset('scenery-textures', 'failed', String(error).slice(0, 200))),
     buildAmbientSprites(gltf, activeVariant), buildAmbientParticles(gltf, activeVariant),
+    buildAttachmentMeshParticles({ scene: gltf.scene, parser: (gltf.parser ?? undefined) as GLTF['parser'] | undefined },
+      row => matchesMapVariant(row, activeVariant)),
   ]);
   if (ctx.stale()) {
     ctx.disposeObject3D(gltf.scene);
     ctx.disposeObject3D(ambient.group);
     ctx.disposeObject3D(particles.group);
+    ctx.disposeObject3D(meshParticles.group);
     return { stale: true, writes };
   }
   const strictSurfaces = strictSurfacesOf(gltf.scene);
@@ -170,7 +175,7 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
     writes.waterLevel = waterLevel;
   }
 
-  writes.animLayerMats = [...assembledAnimMats, ...ambient.materials, ...particles.materials];
+  writes.animLayerMats = [...assembledAnimMats, ...ambient.materials, ...particles.materials, ...meshParticles.materials];
   if (DEBUG) window.__animLayerMats = writes.animLayerMats.length;
   if (DEBUG) {
     const waterMats: THREE.ShaderMaterial[] = [];
@@ -194,7 +199,7 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   mapScenery.rotation.order = 'YXZ';
   mapScenery.rotation.set(-Math.PI / 2, Math.PI, 0);
   mapScenery.add(gltf.scene);
-  for (const effect of [ambient, particles]) {
+  for (const effect of [ambient, particles, meshParticles]) {
     if (!effect.materials.length) continue;
     effect.group.userData.mapAmbientEffect = true;
     mapScenery.add(effect.group);

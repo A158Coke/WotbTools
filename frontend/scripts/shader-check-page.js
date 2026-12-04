@@ -10,6 +10,7 @@ import { FX_BUDGETS, createBattleFx } from '../src/scene/battleFx.js'
 import { groundShaderMaterial } from '../src/scene/groundPass.js'
 import { makeSpriteMaterial } from '../src/scene/playback/ambientSprites.js'
 import { makeParticleMaterial } from '../src/scene/playback/ambientParticleShaders.js'
+import { makeMeshParticleMaterial } from '../src/scene/tankViewer/attachmentMeshParticles.js'
 import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
 import { createDynamicMapFog } from '../src/scene/playback/dynamicMapFog.js'
 import { createArmorShaderContext, standardDepthMaterial } from '../src/scene/viewer/armorShaders.js'
@@ -219,6 +220,24 @@ try {
     ambientScene.add(spriteMesh, particleMesh, softParticleMesh)
     renderer.render(ambientScene, camera)
     logRenderer.render(ambientScene, camera)
+    const burst = { ...particleEntry, duration: 1, mapSingleCycle: true, birthWindow: [0.05, 0.25],
+      wind: undefined, stopAt: 12.25, offset: 12.125, stretchVelocity: [1, 0.8] }
+    const burstGeometry = buildParticleGeometry(burst).geometry
+    const burstMaterial = makeParticleMaterial(burst, texture, 1)
+    ambientScene.add(new THREE.Mesh(burstGeometry, burstMaterial))
+    const flowRow = {
+      name: 'map flow mesh', mesh: 0, texture: 0, matrix: new THREE.Matrix4().toArray(),
+      rect: [0, 0, 1, 1], color: [1, 0.5, 0.25], blend: 'additive', alphaRamp: [[0, 1, 0, 0]],
+      alphaSteps: 0, single: false, life: 10000, lifeVariation: 0, rate: 20, start: 0, end: 0.1,
+      duration: 10000, offset: 0, playOnce: false,
+      flow: { texture: 0, rect: [0, 0, 1, 1], speed: 0.1, strength: -71, uvScale: [1, 1], uvSpeed: [0, 0] },
+    }
+    const flowScene = new THREE.Scene()
+    flowScene.add(new THREE.Mesh(new THREE.PlaneGeometry(),
+      makeMeshParticleMaterial(flowRow, texture, null, texture)))
+    renderer.render(flowScene, camera)
+    logRenderer.render(flowScene, camera)
+    built.push('map flow mesh (native atlas and finite births)')
     built.push('ambient-sprites/particles(fire/soft-smoke)')
     dynamicFog.bind(ambientScene)
     renderer.render(ambientScene, camera)
