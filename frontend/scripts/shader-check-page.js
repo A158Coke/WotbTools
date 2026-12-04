@@ -9,6 +9,7 @@ import { applyTankDestroyedVisual, prepareTankDestroyedVisual } from '../src/sce
 import { FX_BUDGETS, createBattleFx } from '../src/scene/battleFx.js'
 import { groundShaderMaterial } from '../src/scene/groundPass.js'
 import { makeSpriteMaterial } from '../src/scene/playback/ambientSprites.js'
+import { makeMeshParticleMaterial } from '../src/scene/tankViewer/attachmentMeshParticles.js'
 import { makeParticleMaterial } from '../src/scene/playback/ambientParticleShaders.js'
 import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
 import { createArmorShaderContext, standardDepthMaterial } from '../src/scene/viewer/armorShaders.js'
@@ -182,11 +183,21 @@ try {
       makeSpriteMaterial(spriteEntry, texture))
     const particleMesh = new THREE.Mesh(buildParticleGeometry(particleEntry).geometry,
       makeParticleMaterial(particleEntry, texture, 90 / 60))
+    const flowMesh = new THREE.Mesh(new THREE.PlaneGeometry(), makeMeshParticleMaterial({
+      alphaRamp: [[0, 1, 0, 0]], alphaSteps: 0, blend: 'alpha', color: [1, 1, 1],
+      rect: [0, 0, 1, 1], life: 1, start: 0, end: 1, duration: 1, rate: 1,
+      single: true, offset: 0, playOnce: true, softDepthSlope: 2,
+      nativeAtlas: {
+        flowTexture: 1, flowFrames: [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], flowOffset: 0.3,
+        maskTexture: 2, maskFrames: [[0, 0, 1, 1]], step: 1,
+        keys: [[0, 1, 1, 0, 0, 1, 1, 0, 0], [1, 1, 1, 0, 0, 1, 1, 0, 0]],
+      },
+    }, texture, texture, texture))
     const ambientScene = new THREE.Scene()
-    ambientScene.add(spriteMesh, particleMesh)
+    ambientScene.add(spriteMesh, particleMesh, flowMesh)
     renderer.render(ambientScene, camera)
     logRenderer.render(ambientScene, camera)
-    built.push('appearance particle sprites and rate emitters')
+    built.push('appearance particle sprites, rate emitters and animated flow')
   }
   renderer.render(scene, camera)
   const fxScene = new THREE.Scene()

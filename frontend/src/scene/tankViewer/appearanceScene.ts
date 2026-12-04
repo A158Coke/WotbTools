@@ -6,6 +6,7 @@ import type { AppearanceResult, AppearanceSelection, GarageChoice } from './appe
 import { createProjectedPaintLoader } from './projectedPaint.js'
 import { setupAttachmentAnimation, setupCosmeticMotion } from './cosmeticMotion.js'
 import { setupParticleEffects } from './cosmeticParticles.js'
+import { setupCosmeticVisibility } from './cosmeticVisibility.js'
 import { setupAttachmentMaterials } from './attachmentMaterials.js'
 import type { Motion } from './cosmeticMotion.js'
 import { createAttachmentParticleDepth } from './attachmentParticleDepth.js'
@@ -41,26 +42,30 @@ function legendaryPose(tank: THREE.Object3D, skin: THREE.Object3D) {
   // The exporter places body nodes with geometry baked in native tank space
   // below a single DAVA-to-glTF basis node. Drive those nodes with the live rig.
   const basis = skin.children[0]
-  if (!basis || skin.children.length !== 1) return () => {}
-  skin.updateWorldMatrix(true, true)
-  const inverseBasis = basis.matrixWorld.clone().invert()
-  const links: { target: THREE.Object3D; source: THREE.Object3D; rest: THREE.Matrix4 }[] = []
-  basis.traverse(target => {
-    const anchor = target.userData.wotb?.poseAnchor
-      ?? (/^(?:turret_\d+|gun_\d+(?:_mask)?)$/u.test(target.name) ? target.name : null)
-    const source = anchor ? tank.getObjectByName(anchor) : undefined
-    if (!source) return
-    target.matrixAutoUpdate = false
-    links.push({ target, source, rest: new THREE.Matrix4().multiplyMatrices(inverseBasis, target.matrixWorld) })
-  })
-  return () => {
-    for (const { target, source, rest } of links) {
-      source.updateWorldMatrix(true, false)
-      target.parent!.updateWorldMatrix(true, false)
-      target.matrix.copy(target.parent!.matrixWorld).invert().multiply(source.matrixWorld).multiply(rest)
-      target.matrixWorldNeedsUpdate = true
-      target.visible = source.visible
-    }
+  const links = new Map<THREE.Object3D, { source: THREE.Object3D; rest: THREE.Matrix4 }>()
+  if (basis && skin.children.length === 1) {
+    skin.updateWorldMatrix(true, true)
+    const inverseBasis = basis.matrixWorld.clone().invert()
+    basis.traverse(target => {
+      const anchor = target.userData.wotb?.poseAnchor
+        ?? (/^(?:turret_\d+|gun_\d+(?:_mask)?)$/u.test(target.name) ? target.name : null)
+      const source = anchor ? tank.getObjectByName(anchor) : undefined
+      if (!source) return
+      target.matrixAutoUpdate = false
+      links.set(target, { source, rest: new THREE.Matrix4().multiplyMatrices(inverseBasis, target.matrixWorld) })
+    })
+  }
+  return {
+    anchorVisible: (node: THREE.Object3D) => links.get(node)?.source.visible ?? true,
+    sync() {
+      for (const [target, { source, rest }] of links) {
+        source.updateWorldMatrix(true, false)
+        target.parent!.updateWorldMatrix(true, false)
+        target.matrix.copy(target.parent!.matrixWorld).invert().multiply(source.matrixWorld).multiply(rest)
+        target.matrixWorldNeedsUpdate = true
+        target.visible = source.visible
+      }
+    },
   }
 }
 
@@ -178,7 +183,8 @@ export function createAppearanceScene(deps: {
       const skeleton = setupAttachmentAnimation(skin, asset.animations)
       const motion = setupCosmeticMotion(skin)
       setupAttachmentMaterials(skin, materials)
-      const syncPose = legendaryPose(tank, skin)
+      const pose = legendaryPose(tank, skin)
+      const applyVisibility = setupCosmeticVisibility(skin, pose.anchorVisible)
       let tankWasVisible = false
       function restoreTank() {
         if (activeLegendary !== skin) return
@@ -199,7 +205,7 @@ export function createAppearanceScene(deps: {
         },
         show(visible: boolean) {
           if (visible) {
-            syncPose()
+            pose.sync()
             if (activeLegendary !== skin) tankWasVisible = tank.visible
             tank.visible = false
             activeLegendary = skin
@@ -215,10 +221,12 @@ export function createAppearanceScene(deps: {
           begin ??= now
           particles?.update(now)
           skeleton?.update(now)
-          motion?.update(now - begin)
+          const elapsed = now - begin
+          motion?.update(elapsed)
+          applyVisibility(elapsed)
           const hideAt = skin.userData.wotbAttachmentHideAt
           if (typeof hideAt === 'number' && Number.isFinite(hideAt) && hideAt >= 0) {
-            skin.visible = now - begin < hideAt
+            skin.visible &&= elapsed < hideAt
           }
         },
         dispose() {
@@ -407,16 +415,7 @@ export function createAppearanceScene(deps: {
           const animation = setupAttachmentAnimation(model, animations)
           return animation ? [animation] : []
         })
-        const visibilityTracks: { node: THREE.Object3D; frames: [number, boolean][] }[] = []
-        scene.traverse(node => {
-          const frames: unknown = node.userData.wotbAttachmentVisibility
-          if (Array.isArray(frames) && frames.length && frames.every((key, i) => Array.isArray(key)
-              && key.length === 2 && Number.isFinite(key[0]) && key[0] >= 0
-              && typeof key[1] === 'boolean' && (i === 0 || key[0] > frames[i - 1][0]))) {
-            node.visible = frames[0][0] === 0 && frames[0][1]
-            visibilityTracks.push({ node, frames })
-          }
-        })
+        const applyVisibility = setupCosmeticVisibility(scene)
         let begin: number | undefined
         return { layer: {
           softMaterials: effects.flatMap(effect => effect?.softMaterials ?? []),
@@ -445,15 +444,7 @@ export function createAppearanceScene(deps: {
                 model.visible = now - begin < hideAt
               }
             }
-            const elapsed = now - begin
-            for (const { node, frames } of visibilityTracks) {
-              let visible = false
-              for (const [at, active] of frames) {
-                if (at > elapsed) break
-                visible = active
-              }
-              node.visible = visible
-            }
+            applyVisibility(now - begin)
             skeletons.forEach(animation => animation.update(now))
           },
           dispose() {

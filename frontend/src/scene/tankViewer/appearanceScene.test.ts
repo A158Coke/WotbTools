@@ -319,6 +319,63 @@ describe('armor appearance scene', () => {
     }
   })
 
+  it('restarts a cached skin visibility track when switching states and preserves rig visibility', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    const turret = new THREE.Group()
+    turret.name = 'turret_01'
+    tank.add(turret)
+    scene.add(tank)
+    const battle = new THREE.Group()
+    const basis = new THREE.Group()
+    const effect = new THREE.Object3D()
+    effect.userData.wotb = { poseAnchor: 'turret_01' }
+    effect.userData.wotbAttachmentVisibility = [[0, false], [0.25, true], [0.75, false]]
+    basis.add(effect)
+    battle.add(basis)
+    const destroyed = new THREE.Group()
+    models.set('/camouflage/skins/visibility-states.glb', { scene: battle, scenes: [battle, destroyed] })
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    const selection = (paintState: AttachmentState): AppearanceSelection => ({
+      tankId: 5, attachment: null, garage: null, paintState,
+      paint: { key: 'visibility', names: {}, kind: [], presets: { '5': { preview: {
+        file: 'skins/visibility-states.glb', states: { battle: { scene: 0 }, destroyed: { scene: 1 } },
+      } } } },
+    })
+    const now = vi.spyOn(performance, 'now')
+    const frame = (ms: number) => { now.mockReturnValue(ms); host.show() }
+    try {
+      await host.select(selection('battle'))
+      frame(1000)
+      expect(effect.visible).toBe(false)
+      frame(1250)
+      expect(effect.visible).toBe(true)
+      turret.visible = false
+      frame(1300)
+      expect(effect.visible).toBe(false)
+      turret.visible = true
+      frame(1350)
+      expect(effect.visible).toBe(true)
+      frame(1750)
+      expect(effect.visible).toBe(false)
+      await host.select(selection('destroyed'))
+      frame(1800)
+      expect(host.getVisualModel()).toBe(destroyed)
+      await host.select(selection('battle'))
+      frame(1900)
+      expect(host.getVisualModel()).toBe(battle)
+      expect(effect.visible).toBe(false)
+      frame(2160)
+      expect(effect.visible).toBe(true)
+    } finally {
+      now.mockRestore()
+      host.dispose()
+    }
+  })
+
   it('attaches only the latest camouflage state when selections overlap a shared load', async () => {
     const scene = new THREE.Scene()
     const tank = new THREE.Group()
