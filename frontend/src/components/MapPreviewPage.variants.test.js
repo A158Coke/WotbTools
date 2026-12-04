@@ -20,15 +20,6 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-const auth = vi.hoisted(() => ({ authenticated: null }))
-vi.mock('../composables/useAuth.js', async () => {
-  const { ref } = await import('vue')
-  auth.authenticated = ref(false)
-  return {
-    useAuth: () => ({ authenticated: auth.authenticated, login: vi.fn() }),
-  }
-})
-
 const source = vi.hoisted(() => ({ loadMapIndex: vi.fn() }))
 vi.mock('../scene/replaySource.js', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -44,7 +35,6 @@ const { ROUTER, IDX, openAt } = createMapPreviewPageTestHelpers({ MapPreviewPage
 
 beforeEach(() => {
   __resetAssetBaseForTests()
-  auth.authenticated.value = false
   if (i18n.locale) i18n.locale.value = 'zh'
   source.loadMapIndex.mockReset()
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
@@ -54,7 +44,6 @@ beforeEach(() => {
 
 describe('MapPreviewPage', () => {
   it('遭遇选项在 assault 恰 1 candidate 时提供：erlenberg/canyon 可选，moon 无几何不显示切换', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const wrapper = await openAt({ map: 'erlenberg' })
     expect(wrapper.findComponent({ name: 'MapPreview3DPane' }).props('basesKind')).toBe('supremacy')
@@ -73,7 +62,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('?bases=encounter 在单 candidate 图（erlenberg）被接受；多 candidate 拒绝规则见 mapBasesKind 单测', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const wrapper = await openAt({ map: 'erlenberg', bases: 'encounter' })
     expect(wrapper.findComponent({ name: 'MapPreview3DPane' }).props('basesKind')).toBe('assault')
@@ -87,7 +75,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('返回 picker 清 map/mode/bases 键', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const wrapper = await openAt({ map: 'canyon', bases: 'encounter' })
     await wrapper.find('[data-testid="map-back"]').trigger('click')
@@ -96,7 +83,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('多变体：同一 key 的条目全保留，切变体改 mapId 与基地组（边界随 id 裁剪）', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue({ maps: {
       42: { key: 'neptune', display: 'Normandy', variantKey: 'neptune', variant: 'nt0' },
       58: { key: 'neptune', display: 'Normandy - Hills', variantKey: 'neptune_01', variant: 'nt1' },
@@ -123,7 +109,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('额外变体缺 variant 标签（旧索引形状）：不得复用基础语义档案（fail-closed）', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const w = await openAt({ map: 'erlenberg', variant: '54' })
     expect(ROUTER.currentRoute.value.query.variant).toBe('54')
@@ -139,7 +124,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('?bases= 指向无几何的组 → 回落（有争霸先争霸），不显示空选项', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const w = await openAt({ map: 'moon', bases: 'supremacy' })
     expect(w.findComponent({ name: 'MapPreview3DPane' }).props('basesKind')).toBe(null)
@@ -149,7 +133,6 @@ describe('MapPreviewPage', () => {
   it('跨视角 Team 身份色回归：Erlenberg 28 点（14+14）、原序原值、2D/3D 同源 scene-team（#835）', async () => {
     const erlenbergModule = await vi.importActual('../../../common/map-semantics/03_erlenberg_er.semantic.json')
     const erlenbergSemantic = erlenbergModule.default ?? erlenbergModule
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const w3d = await openAt({ map: 'erlenberg', mode: '3d' })
     const points = w3d.findComponent({ name: 'MapPreview3DPane' }).props('spawnPoints')
@@ -171,7 +154,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('东西向分组地图（canyon）team 值与地理方向无关：team1 在西、team2 在东，颜色按 team 不按方向（#835）', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const w3d = await openAt({ map: 'canyon', mode: '3d' })
     const points = w3d.findComponent({ name: 'MapPreview3DPane' }).props('spawnPoints')
