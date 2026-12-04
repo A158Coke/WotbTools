@@ -170,8 +170,10 @@ test('manual notices support a share or Aliyun link and the later stable handoff
     const value = { ...pointer, enabled: true }
     const get = async path => path.endsWith('windows-trust.json') ? trust : value
     assert.equal(previewTarget(pointer).sha256, record.sha256)
-    assert.equal((await verifiedWindowsDownload(value, trust)).url, url || policy.previewBase + original.file)
-    assert.equal(await verifiedWindowsDownload({ ...value, url: 'https://other.example/' }, trust), null)
+    const exact = { ...trust, version: value.version, source: value.source, sha256: value.sha256, size: value.size, url: value.url }
+    assert.equal((await verifiedWindowsDownload(value, exact)).url, url || policy.previewBase + original.file)
+    assert.equal(await verifiedWindowsDownload(value, trust), null)
+    assert.equal(await verifiedWindowsDownload({ ...value, url: 'https://other.example/' }, exact), null)
     assert.throws(() => previewTarget({ ...pointer, url: 'file:///bad' }))
     assert.throws(() => accepted({ ...pointer, url: 'https://other.example/' }, pointer))
     assert.deepEqual(await announcement('0.8.0', get), { stable: false, version: '0.9.0' })
