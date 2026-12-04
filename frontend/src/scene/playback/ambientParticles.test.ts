@@ -21,6 +21,22 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('requests only shared and matching map-variant atlases', async () => {
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = [
+      base, { ...base, texture: 8, mdVariant: 'day' }, { ...base, texture: 9, mdVariant: 'night' },
+    ]
+    const getDependency = vi.fn(async () => new THREE.Texture())
+    const gltf = { scene, parser: { getDependency } }
+    const active = await buildAmbientParticles(gltf, 'day')
+    expect(active.materials).toHaveLength(2)
+    expect(getDependency.mock.calls).toEqual([['texture', 7], ['texture', 8]])
+    getDependency.mockClear()
+    const unknown = await buildAmbientParticles(gltf, null)
+    expect(unknown.materials).toHaveLength(1)
+    expect(getDependency).toHaveBeenCalledExactlyOnceWith('texture', 7)
+  })
+
   it('builds analytic instances per layer and loads the atlas once', async () => {
     const scene = new THREE.Group()
     scene.userData.ambientParticles = [base, { ...base, blend: 'additive' }, { ...base, shape: 'ellipse' }]

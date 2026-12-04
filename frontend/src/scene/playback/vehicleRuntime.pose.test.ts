@@ -161,7 +161,12 @@ describe('playback track damage and observed module states', () => {
       runtime.applyPose(vehicle)
       expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(!broken)
       expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(true)
-      expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')).toMatchObject({
+        visible: broken, castShadow: true, receiveShadow: true,
+      })
+      expect(vehicle.glb?.getObjectByName('chassis_track_R')).toMatchObject({
+        visible: !broken, castShadow: true, receiveShadow: true,
+      })
       expect(vehicle.glb?.getObjectByName('chassis_track_crash_L')?.visible).toBe(false)
       expect(runtime.moduleStatesAt(vehicle, t).some(s => s.component === 'RIGHT_TRACK' && s.state === 'CRITICAL_DISABLED')).toBe(broken)
     }

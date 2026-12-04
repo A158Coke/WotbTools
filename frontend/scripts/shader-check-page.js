@@ -73,16 +73,31 @@ function destroyedTankMaterial(material) {
 
 const cases = [
   ['lightmapped', () => makeLightmappedMaterial(fakeMat(), T), geo()],
+  ['lightmapped(scroll)', () => makeLightmappedMaterial(fakeMat({ userData: { tex0ShiftPerSecond: [0.03, -0.1] } }), T), geo()],
   ['lightmapped+detail(B1)', () => makeLightmappedMaterial(fakeMat(), T, null, { tex: T, scale: [3.6, 2.4] }), geo()],
   ['lightmapped+env', () => makeLightmappedMaterial(fakeMat(), T, envObj), geo()],
   ['lightmapped+alphaTest', () => makeLightmappedMaterial(fakeMat({ alphaTest: 0.33 }), T), geo()],
   ['lightmapped+alphaBlend', () => makeLightmappedMaterial(fakeMat({ opacity: 0.5, userData: { alphaBlend: true } }), T), geo()],
   ['blend-layer', () => makeBlendLayerMaterial(fakeMat({ userData: { blendLayer: true, tex0ShiftPerSecond: [0.02, 0] } }), T), geo()],
+  ['surface-flow(masked)', () => makeBlendLayerMaterial(fakeMat({ transparent: true }), T, { texture: T, speed: 0.2, offset: 0.5 }), geo()],
+  ['surface-flow(opaque)', () => makeBlendLayerMaterial(fakeMat(), null, { texture: T, speed: -0.2, offset: 0.5 }), geo({ uv1: false })],
   ['water', () => makeWaterMaterial(fakeMat(), { normalTex: T, cubeTex: T, props: {
     normal0Scale: 7.7, normal1Scale: 7.0, normal0ShiftPerSecond: [0, 0.015],
     normal1ShiftPerSecond: [-0.01, 0.01], fresnelBias: 0.72, fresnelPow: 0.71,
     reflectionTintColor: [0.7, 0.7, 0.72],
   } }), geo({ uv1: false })],
+  ['water(ULTRA WRO)', () => {
+    const material = makeWaterMaterial(fakeMat(), {
+      normalTex: T, cubeTex: T,
+      props: { refractionDistortion: 0.04, refractionTintColor: [0.6, 0.8, 0.9] },
+      wro: { texCoordTransform0: [1, 0, 0, 1], inputTangent: [1, 0, 0] },
+    })
+    material.transparent = false
+    material.uniforms.uUseRefraction.value = 1
+    material.uniforms.uRefractionTex.value = T
+    material.uniforms.uRefractionDepth.value = T
+    return material
+  }, geo({ uv1: false })],
   ['grass(pixel-alpha)', () => makeGrassMaterial(T, GRASS_PARAMS, 1), grassGeometry()],
   ['tank-pbr(ambient-isolated)', () => patchTankMaterial(fakeMat()), geo({ uv1: false })],
   ['tank-pbr(destroyed-charcoal)', () => destroyedTankMaterial(fakeMat()), geo({ uv1: false })],
@@ -94,6 +109,7 @@ const cases = [
     { value: 0 }, { normal: T, normalBlend: 0.7, rm: T }), geo({ uv1: false })],
   ['blend-by-angle', () => makeBlendByAngleMaterial(fakeMat(), { bounds: [0, 1], power: 1, inversion: 0 }), geo({ uv1: false })],
   ['sky', () => makeSkyMaterial(fakeMat()), geo({ uv1: false })],
+  ['sky(flowmap)', () => makeSkyMaterial(fakeMat(), { texture: T, speed: 0.05, offset: 0.2 }), geo({ uv1: false })],
   ['billboard', () => makeBillboardMaterial(fakeMat({ color: new THREE.Color(1.77, 1.77, 1.77) })), geo({ corner: true })],
   ['ST|static', () => makeSpeedtreeStaticMaterial(fakeMat({ name: 'ST|x' }), true), geo({ color: true })],
   ['ST|static+alphaBlend', () => makeSpeedtreeStaticMaterial(fakeMat({ name: 'ST|x', opacity: 0.5, userData: { alphaBlend: true } }), true), geo({ color: true })],
@@ -159,7 +175,7 @@ try {
   const logRenderer = new THREE.WebGLRenderer({ antialias: false, logarithmicDepthBuffer: true })
   logRenderer.setSize(64, 64)
   document.body.appendChild(logRenderer.domElement)
-  // Compile shared attachment and camouflage particle shader paths.
+  // 地图环境层（Normandy 火焰图集 + 烟雾粒子）：真实编译两条 shader 路径。
   {
     const spriteEntry = {
       texture: 0, frames: [[0.1, 0.2, 0.3, 0.4, 0, 0, 1, 1], [0.5, 0.2, 0.3, 0.4, 0, 0, 1, 1]],
@@ -186,7 +202,7 @@ try {
     ambientScene.add(spriteMesh, particleMesh)
     renderer.render(ambientScene, camera)
     logRenderer.render(ambientScene, camera)
-    built.push('appearance particle sprites and rate emitters')
+    built.push('ambient-sprites/particles(fire/smoke)')
   }
   renderer.render(scene, camera)
   const fxScene = new THREE.Scene()
@@ -200,6 +216,11 @@ try {
   grassLogScene.add(grassMesh())
   logRenderer.render(grassLogScene, camera)
   built.push('grass(logdepth)')
+  const [, makeUltraWater, ultraWaterGeometry] = cases.find(([name]) => name === 'water(ULTRA WRO)')
+  const waterLogScene = new THREE.Scene()
+  waterLogScene.add(new THREE.Mesh(ultraWaterGeometry, makeUltraWater()))
+  logRenderer.render(waterLogScene, camera)
+  built.push('water(ULTRA WRO, logdepth)')
   const programs = [...(renderer.info.programs || []), ...(logRenderer.info.programs || [])].map((p) => ({
     name: p.name,
     diag: p.diagnostics ? {

@@ -8,6 +8,7 @@ import { createPerfProbe } from './perfProbe.ts'
 import { addPerfStage } from './perfStages.ts'
 import type { PlaybackHost as Host } from './sceneHost.js'
 import { bind } from '../hostBind.js'
+import { updateSunShadowFocus } from './sunShadow.js'
 
 export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready: () => Host) {
   const bindings = {
@@ -23,6 +24,8 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
 
   const frameMeter = createFrameMeter();
   let fpsIdle = false;
+  let previewClock = 0;
+  let previewEpoch: number | undefined;
 
   function animate() {
     const S = ready();
@@ -41,15 +44,26 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     }
     const tickFinished = S.PERF ? performance.now() : 0;
     const animLayerMats = S.mapWorld.animLayerMats();
+    const mapMode = !!S.store.mapReady && !S.store.hasData;
     if (animLayerMats.length) {
-      const mapMode = !!S.store.mapReady && !S.store.hasData;
       if (!mapMode) {
         const secs = S.T / 1000;
         for (const mm of animLayerMats) mm.uniforms.uTime.value = secs;
+      } else {
+        // Map preview has no replay clock: every time-driven material (water,
+        // sky and surface flow, ambient fire/smoke) advances on an accumulated
+        // wall clock, so the preview shows the same animation as playback.
+        const epoch = S.session.sessionEpoch();
+        if (previewEpoch !== epoch) {
+          previewEpoch = epoch;
+          previewClock = 0;
+        }
+        previewClock += dt;
+        for (const mm of animLayerMats) mm.uniforms.uTime.value = previewClock;
       }
       if (S.DEBUG) {
         const frames = ((window.__ambient?.frames) || 0) + 1;
-        window.__ambient = { mapMode, frozen: mapMode, mats: animLayerMats.length,
+        window.__ambient = { mapMode, frozen: false, mats: animLayerMats.length,
           frames, paused: S.paused, dtMs: Math.round(dt * 1000 * 100) / 100 };
       }
     }
@@ -84,7 +98,8 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     if (S.cameraRuntime.flyMode()) S.camera.lookAt(S.controls.target);
     const cameraMoved = !S.cameraRuntime.cameraDriven() && S.controls.update();
     S.clampOrbitCameraToTerrain();
-    const busy = S.store.loadStage === 'first-frame' || S.PLAYING || S.PERF
+    const mapAnimating = mapMode && animLayerMats.length > 0;
+    const busy = mapAnimating || S.store.loadStage === 'first-frame' || S.PLAYING || S.PERF
       || cameraMoved || S.cameraRuntime.cameraBlend() || S.cameraRuntime.fovRestore()
       || S.frameDirty || S.mapWorld.destruct()?.animating || S.battle.isActive();
     if (!busy) {
@@ -98,6 +113,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     }
     if (fpsIdle) { S.frameMeter.reset(); fpsIdle = false; }
     S.mapWorld.tickDynamicLights?.(S.camera.position);
+    updateSunShadowFocus(S.sunLight, S.controls.target);
     const cameraFinished = S.PERF ? performance.now() : 0;
     S.lastRenderAt = performance.now();
     const fpsStats = S.frameMeter.sample(S.lastRenderAt);

@@ -94,6 +94,7 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
       renderer.domElement.removeEventListener('pointerdown', S.cameraRuntime.onScenePointerDown)
       renderer.domElement.removeEventListener('pointerup', S.cameraRuntime.onScenePointerUp)
       S.controls?.dispose()
+      S.sunLight?.shadow?.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
       renderer.domElement.remove()

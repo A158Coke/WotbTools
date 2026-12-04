@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { disposeObject3D } from '../materialDispose.js'
 import { COLOR_UNKNOWN, TRACER_FRIENDLY, TRACER_ENEMY, teamColorOf } from './palette.ts'
 import { createSceneCore } from './renderer.js'
+import { configureSunShadow } from './sunShadow.js'
 import { applyViewComposition } from './cameraComposition.js'
 import { createMapWorld } from './mapWorld.ts'
 import { createWaterReflectionRuntime } from './waterReflectionRuntime.ts'
@@ -78,6 +79,8 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     S.gpu?.attach(S.renderer);
     S.cameraRuntime.applyMobileTouchControls();
     S.hemiLight = core.hemiLight; S.sunLight = core.sunLight;
+    configureSunShadow(core.renderer, core.sunLight, S.QKEY,
+      S.contactShadowCtl.wantsStencil() && S.session.sessionMode() === 'replay');
     S.dynResCtl = core.dynResCtl;
     S.annotationScene.attachListeners();
     S.cameraRuntime.attachListeners();
@@ -142,6 +145,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     getWaterMeshes: () => mapWorld.waterMeshes(),
     getWaterLevel: () => mapWorld.waterLevel(),
     getExcludedRoots: () => [mapWorld.grassRoot(), battle.fxRoot(), annotationScene.annotationRoot()],
+    getRefractionExcludedRoots: () => mapWorld.mapScenery()?.children.filter(root => root.userData.mapAmbientEffect === true),
     qualityKey: () => S.QKEY,
     debug: S.DEBUG,
   });

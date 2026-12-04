@@ -1,5 +1,6 @@
 import { CURVE_KEYS, MAX_WINDS, makeParticleMaterial } from './ambientParticleShaders.js'
 import * as THREE from 'three'
+import { matchesMapVariant } from '../variantFilter.js'
 import { validAlphaSegments } from './attachmentAlphaCurve.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
@@ -357,7 +358,7 @@ const QUAD = (() => {
   return geometry
 })()
 
-export async function buildAmbientParticles(gltf: ParsedGltf) {
+export async function buildAmbientParticles(gltf: ParsedGltf, activeVariant: string | null = null) {
   const entries: unknown = gltf.scene.userData.ambientParticles
   const group = new THREE.Group()
   group.name = 'AmbientParticles'
@@ -367,7 +368,7 @@ export async function buildAmbientParticles(gltf: ParsedGltf) {
   const textures = new Map<number, Promise<THREE.Texture | null>>()
   let remaining = MAX_SCENE_INSTANCES
   for (const entry of entries) {
-    if (!particlesEntry(entry)) continue
+    if (!matchesMapVariant(entry, activeVariant) || !particlesEntry(entry)) continue
     const orientations = [1, 2, 4, 8].filter(bit => (entry.orientation ?? 1) & bit)
     const limit = Math.min(MAX_EMITTER_INSTANCES, Math.floor(remaining / orientations.length))
     const instances = particleInstanceCount(entry, limit)
