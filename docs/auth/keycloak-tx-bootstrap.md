@@ -13,6 +13,10 @@ TX production Keycloak 使用 `--hostname=https://auth.wotbtools.com` 与
 `--hostname-strict=true` 固定对外 OIDC issuer。容器内仍以 HTTP 8080 提供服务，
 `--proxy-headers=xforwarded` 接收代理头，由 Caddy 终止对外 TLS。
 
+## Windows 内部预览
+
+`infra/tofu/keycloak/windows-preview/` 是独立的临时验证根，复用父目录的资料映射。它仅管理 Windows 公开客户端和专用映射，默认禁用，常规 realm 部署不会应用它。启停、独立状态和正式纳管注意事项见 [Windows 发行方案](../research/testing/3d-perf-728/windows/electron/ONLINE-RELEASE.md)。不要将其状态并入其他环境或重复创建同名客户端。
+
 ## 删除保护边界（`tofu plan` 是 destructive-change 审计门）
 
 唯一授权路径是 `.tf` 期望状态 → `tofu plan` → destructive audit → `tofu apply` → 第二次 plan 无

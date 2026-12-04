@@ -258,7 +258,7 @@ assert asset_events["push"]["paths"] == asset_inputs, asset_events["push"]["path
 assert asset_workflow["env"]["PRODUCTION_INPUT_PATHS"].splitlines() == asset_inputs
 assert not asset_events["workflow_dispatch"], "manual mirror dispatch takes no ref input"
 assert affected("infra/komodo/resources/asset-origin.toml") == {"deployment"}
-assert affected("deploy/assets/Caddyfile") == {"deployment"}
+assert affected("deploy/assets/Caddyfile") == {"deployment", "windows"}
 assert "scripts/ci/test-komodo-resources.py" in (
     workflow_dir / "ci-deployment.yml"
 ).read_text(encoding="utf-8")

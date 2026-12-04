@@ -1,0 +1,15 @@
+{
+  "productName": "WotBTools Tauri Probe",
+  "version": "0.1.0",
+  "identifier": "com.wotbtools.research.tauri",
+  "build": { "frontendDist": "../../../../../../frontend/dist" },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false,
+    "security": {
+      "capabilities": [{ "identifier": "probe", "windows": ["main"], "permissions": [] }],
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://wotbtools.com https://assets.wotbtools.com; connect-src 'self' blob: https://wotbtools.com https://assets.wotbtools.com; worker-src 'self' blob:; font-src 'self' data:; media-src 'self' blob:; base-uri 'self'; form-action 'none'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": { "active": false, "icon": ["../../../../../../common/assets/icon.ico"] }
+}

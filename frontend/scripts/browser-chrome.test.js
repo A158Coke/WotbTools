@@ -39,7 +39,34 @@ describe('Chrome startup failure', () => {
     expect(error.message).toContain('profile=present portFile=missing')
     expect(existsSync(profile)).toBe(false)
   })
-  it('starts a fresh Chrome profile after a startup timeout, then returns the ready session', async () => {
+  it('keeps normal GPU protections and uses a headed isolated profile for desktop comparisons', async () => {
+    const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
+    let args
+    mocks.spawn.mockImplementation((_exe, options) => {
+      args = options
+      setTimeout(() => child.emit('error', new Error('mock startup')), 0)
+      return child
+    })
+    await expect(launchChromeForCdp('test-browser', { desktopBenchmark: true })).rejects.toThrow()
+    expect(args).toContain('--remote-debugging-address=127.0.0.1')
+    expect(args.some(arg => arg.startsWith('--user-data-dir='))).toBe(true)
+    expect(args.filter(arg => /headless|no-sandbox|ignore-gpu-blocklist|disable-gpu|swiftshader/.test(arg))).toEqual([])
+  })
+  it('cleans up a timed-out process and its profile', async () => {
+    vi.useFakeTimers()
+    const child = Object.assign(new EventEmitter(), { pid: 123457, exitCode: null, signalCode: null, stderr: new EventEmitter(), kill: vi.fn() })
+    let profile
+    mocks.spawn.mockImplementation((_exe, args) => { profile = args.find(arg => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length); return child })
+    vi.spyOn(process, 'kill').mockImplementation(() => true)
+    const outcome = launchChromeForCdp('fake-chrome').catch(error => error)
+    await vi.advanceTimersByTimeAsync(33000)
+    const error = await outcome
+    expect(error.message).toContain('Chrome did not publish DevToolsActivePort within 30s')
+    expect(error.message).toContain('exitCode=null signal=null profile=present portFile=missing')
+    expect(existsSync(profile)).toBe(false)
+  })
+
+  it.each([false, true])('retries with a fresh profile and preserves desktopBenchmark=%s', async desktopBenchmark => {
     vi.useFakeTimers()
     const profiles = []
     const send = vi.fn().mockResolvedValue({})
@@ -61,10 +88,18 @@ describe('Chrome startup failure', () => {
       profiles.push(profile)
       return child
     })
-    const result = launchChromeForCdp('fake-chrome', { retryStartupTimeout: true })
+    const result = launchChromeForCdp('fake-chrome', { retryStartupTimeout: true, desktopBenchmark })
     await vi.advanceTimersByTimeAsync(33_000)
     const browser = await result
     expect(profiles).toHaveLength(2)
+    for (const [, args] of mocks.spawn.mock.calls) {
+      expect(args).toContain('--remote-debugging-address=127.0.0.1')
+      if (desktopBenchmark) {
+        expect(args.filter(arg => /headless|no-sandbox|ignore-gpu-blocklist|disable-gpu|swiftshader/.test(arg))).toEqual([])
+      } else {
+        expect(args).toContain('--headless=new')
+      }
+    }
     expect(profiles[1]).not.toBe(profiles[0])
     expect(send).toHaveBeenCalledWith('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: join(profiles[1], 'downloads') })
     await browser.close()
