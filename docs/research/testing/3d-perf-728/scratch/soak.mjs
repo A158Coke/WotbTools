@@ -41,15 +41,19 @@ export async function captureSoak(options) {
   const foreground = presentation === 'foreground'
   if (foreground) result.foregroundCheck = { version: soakForegroundCheck, passed: false }
   try {
+    let continuous = false
     try {
       if (foreground) requireForeground(await page.probe(watchForeground))
       await observeSoak(options)
-      if (foreground) {
-        requireForeground(await page.probe(() => window.__soakForeground?.valid() === true))
-        result.foregroundCheck.passed = true
-      }
     } finally {
-      if (foreground) await page.probe(() => { window.__soakForeground?.close(); return true })
+      if (foreground) continuous = await page.probe(() => {
+        const guard = window.__soakForeground
+        try { return guard?.valid() === true } finally { guard?.close() }
+      })
+    }
+    if (foreground) {
+      requireForeground(continuous)
+      result.foregroundCheck.passed = true
     }
     result.stopReason = 'completed'
   } catch (error) {

@@ -17,7 +17,8 @@ test('isolated native print closes on success, cancel, close and error and can b
         session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, webRequest: { onBeforeRequest() {} } },
         print: (options, done) => {
           assert.equal(options.silent, false)
-          if (outcome === 'close') this.emit('closed')
+          if (outcome === 'crash') this.webContents.emit('render-process-gone')
+          else if (outcome === 'close') this.emit('closed')
           else done(outcome === 'ok', outcome)
         },
       })
@@ -34,11 +35,11 @@ test('isolated native print closes on success, cancel, close and error and can b
   await assert.rejects(print(['html', [], [['script', [], []]]]))
   await assert.rejects(print(['html', [['onclick', 'bad']], []]))
   const tree = ['html', [], [['table', [], ['<script>']]]]
-  for (outcome of ['cancelled', 'close', 'error', 'ok']) {
+  for (outcome of ['cancelled', 'close', 'error', 'crash', 'ok']) {
     const pending = print(tree)
     await assert.rejects(print(tree))
-    if (outcome === 'error') await assert.rejects(pending)
+    if (outcome === 'error' || outcome === 'crash') await assert.rejects(pending)
     else await pending
   }
-  assert.equal(destroyed, 4)
+  assert.equal(destroyed, 5)
 })

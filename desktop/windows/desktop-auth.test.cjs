@@ -35,6 +35,7 @@ function fixture() {
     await fetch(target)
   }
   async function request(url, options) {
+    if (f.offline) throw new Error('private transport details')
     if (String(url).endsWith('/certs')) return f.keysOffline ? new Response(null, { status: 503 }) : Response.json({ keys: [key] })
     assert.equal(options.redirect, 'error')
     if (String(url) === site + '/api/users/profile') {
@@ -118,7 +119,7 @@ test('browser denial, native cancellation and timeout leave no durable login', a
   f.returnVia = () => app.cancel()
   assert.equal(await app.login('idp-qq'), null)
   f.returnVia = () => {}
-  await assert.rejects(f.start(60).login('idp-qq'), /timeout/)
+  await assert.rejects(f.start(60).login('idp-qq'), { code: 'timeout' })
   assert.equal(f.saved, null)
   assert.equal(f.exchanges, 0)
 })
@@ -284,4 +285,11 @@ test('temporarily unavailable protected storage keeps the saved session and allo
   await assert.rejects(host.login('idp-qq'), { code: 'storage' })
   available = true
   assert.ok(await host.session(30))
+})
+
+test('network failure exposes only the controlled login code', async () => {
+  const f = fixture()
+  f.offline = true
+  await assert.rejects(f.start().login('idp-qq'), { code: 'network', message: 'network' })
+  assert.equal(f.saved, null)
 })

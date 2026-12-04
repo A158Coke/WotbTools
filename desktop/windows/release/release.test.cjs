@@ -119,3 +119,59 @@ test('preview signing is isolated even on a runner that trusts the test certific
   assert.throws(() => policy.channel(policy.base, trusted.pin, '', trusted.recordPin))
   assert.throws(() => policy.verifyRecord(record, { ...trusted, recordPin: '0'.repeat(64) }))
 })
+
+test('full update keeps the previous verified installer and only hands off after confirmation and recheck', async t => {
+  const { dir, path, record } = await fixture(t)
+  const current = '0.9.0'
+  const old = { ...record, version: current, releaseId: 'windows-x64-' + current,
+    file: policy.filename(current), url: policy.installerUrl(current) }
+  old.signature = sign('sha256', policy.signedBytes(old), privateKey).toString('base64')
+  fs.writeFileSync(join(dir, 'app-update.yml'), JSON.stringify(config))
+  const previous = join(dir, 'Recovery', old.file)
+  const pending = join(dir, 'Recovery', 'pending.json')
+  let scenario, installs = 0, downloads = 0
+  const originalFetch = global.fetch
+  t.after(() => { global.fetch = originalFetch })
+  global.fetch = async url => {
+    if (url === trusted.base + current + '/release.json') return Response.json(old)
+    if (url === old.url) return new Response(scenario === 'truncated' ? 'test' : 'test bytes')
+    assert.equal(url, trusted.base + 'latest.yml')
+    return Response.json(scenario === 'withdrawn' ? { withdrawn: true } : policy.feed(record))
+  }
+  class Updater extends require('node:events').EventEmitter {
+    netSession = { webRequest: { onBeforeRequest() {} } }
+    async checkForUpdates() { return { isUpdateAvailable: true, updateInfo: policy.feed(record) } }
+    async downloadUpdate() {
+      downloads++
+      if (scenario === 'interrupted') throw new Error('network unavailable')
+      return [path] // Cached path, no signature hook.
+    }
+    quitAndInstall() { installs++ }
+  }
+  const dialog = { async showMessageBox({ buttons }) {
+    if (!buttons) return {}
+    if (buttons[1] === '下载') return { response: scenario === 'decline' ? 0 : 1 }
+    if (scenario === 'changed') fs.writeFileSync(path, 'Test bytes')
+    return { response: scenario === 'later' ? 0 : 1 }
+  } }
+  const dependencies = { resources: dir, updater: { NsisUpdater: Updater, CancellationToken: class {} },
+    inspect: async file => ({ ...identity, version: file.startsWith(previous) ? current : version }) }
+  const menu = v => require('./updates.cjs').updateMenu({ app: { getVersion: () => v }, dialog }, trusted, dir, dependencies)
+  const check = menu(current).items[0].click
+  for (scenario of ['decline', 'truncated', 'interrupted', 'later', 'withdrawn', 'changed']) {
+    await check()
+    assert.equal(installs, 0, scenario)
+    assert.equal(fs.existsSync(pending), false)
+    if (['decline', 'truncated'].includes(scenario)) assert.equal(downloads, 0)
+  }
+  assert.equal(fs.readFileSync(previous, 'utf8'), 'test bytes')
+  assert.equal(fs.existsSync(previous + '.part.exe'), false)
+  fs.writeFileSync(path, 'test bytes')
+  scenario = 'confirmed'
+  await check()
+  assert.equal(installs, 1)
+  await menu(current).started()
+  assert.equal(fs.existsSync(pending), true)
+  await menu(version).started()
+  assert.equal(fs.existsSync(pending), false)
+})

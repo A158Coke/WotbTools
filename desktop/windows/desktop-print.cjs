@@ -45,6 +45,7 @@ function createPrinter(parent, BrowserWindow) {
       await window.loadURL('data:text/html;charset=utf-8;base64,' + Buffer.from(source).toString('base64'))
       await new Promise((resolve, reject) => {
         window.once('closed', resolve)
+        contents.once('render-process-gone', () => reject(new Error('Print renderer stopped')))
         contents.print({ silent: false, printBackground: true }, (ok, reason) => {
           if (ok || /cancel/i.test(reason)) resolve()
           else reject(new Error('Print failed'))

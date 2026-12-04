@@ -10,7 +10,7 @@ import { captureSoak as capture } from './soak.mjs'
 function captureSoak(options) {
   const { page } = options
   const window = new EventTarget()
-  const document = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => true })
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => options.initialFocus !== false })
   const observed = {
     probe: fn => fn === sampleRenderedStage ? page.probe(fn) : vm.runInNewContext('(' + fn + ')()', { window, document }),
     async callWith(fn, due) {
@@ -43,6 +43,8 @@ test('后台观测保留真实焦点，前台长测拒绝同一无焦点窗口',
   const observe = (presentation, result) => captureSoak({
     page, seek, presentation, result, seconds: 1, tolerance: 0.5, file: join(directory, presentation + '.jsonl'),
   })
+  await assert.rejects(captureSoak({ page, seek: assert.fail, initialFocus: false, result: {},
+    file: join(directory, 'initial.jsonl') }), { stopReason: 'invalid-identity' })
   await assert.rejects(observe('foreground', {}), { stopReason: 'invalid-identity' })
   for (const interrupt of [
     window => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')) },

@@ -22,13 +22,13 @@ async function metadata(url, signal) {
 
 // Keep the exact previous signed version outside the installation. Recovery is manual,
 // never an exception to the forward-only network update rule.
-async function saveRecovery(directory, current, trusted, signal) {
+async function saveRecovery(directory, current, trusted, signal, inspect) {
   const record = verifyRecord(await metadata(trusted.base + current + '/release.json', signal), trusted)
   requireValue(record.version === current, 'Wrong recovery version')
   fs.mkdirSync(directory, { recursive: true })
   const path = join(directory, record.file)
   if (!fs.existsSync(path)) {
-    const temp = path + '.part'
+    const temp = path + '.part.exe'
     try {
       const response = await get(record.url, signal)
       let bytes = 0
@@ -39,17 +39,17 @@ async function saveRecovery(directory, current, trusted, signal) {
           yield chunk
         }
       }, fs.createWriteStream(temp), { signal })
-      await verifyInstaller(temp, record, trusted)
+      await verifyInstaller(temp, record, trusted, inspect)
       fs.renameSync(temp, path)
     } finally {
       fs.rmSync(temp, { force: true })
     }
   }
-  await verifyInstaller(path, record, trusted)
+  await verifyInstaller(path, record, trusted, inspect)
   return path
 }
 
-function configure(updater, trusted, target) {
+function configure(updater, trusted, target, inspect) {
   updater.autoDownload = false
   updater.autoInstallOnAppQuit = false
   updater.allowPrerelease = false
@@ -59,13 +59,14 @@ function configure(updater, trusted, target) {
   updater.verifyUpdateCodeSignature = async (names, file) => {
     try {
       requireValue(names.length === 1 && names[0] === trusted.publisher, 'Wrong publisher')
-      await verifyInstaller(file, target(), trusted)
+      await verifyInstaller(file, target(), trusted, inspect)
       return null
     } catch { return 'Windows release verification failed' }
   }
 }
 
-function updateMenu({ app, dialog, shell }, trusted, directory) {
+function updateMenu({ app, dialog, shell }, trusted, directory, dependencies = {}) {
+  const { inspect, resources = process.resourcesPath } = dependencies
   const recovery = join(directory, 'Recovery')
   const pending = join(recovery, 'pending.json')
   const current = app.getVersion()
@@ -83,18 +84,18 @@ function updateMenu({ app, dialog, shell }, trusted, directory) {
     signal.addEventListener('abort', cancel)
     try {
       try {
-        const config = require('js-yaml').load(fs.readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8'))
+        const config = require('js-yaml').load(fs.readFileSync(join(resources, 'app-update.yml'), 'utf8'))
         checkConfig(config, trusted)
       } catch {
         return notify('更新配置缺失或与受信发布者不一致。请从官网核对安装包。当前应用仍可使用。')
       }
-      const { NsisUpdater, CancellationToken } = require('electron-updater')
+      const { NsisUpdater, CancellationToken } = dependencies.updater ?? require('electron-updater')
       const updater = new NsisUpdater()
       updater.on('error', () => {})
       updater.on('download-progress', event => { progress = Math.round(event.percent) })
       controller.progress = () => progress
       let target
-      configure(updater, trusted, () => target)
+      configure(updater, trusted, () => target, inspect)
       const allowed = new Set([trusted.base + 'latest.yml'])
       updater.netSession.webRequest.onBeforeRequest((details, reply) => {
         const url = new URL(details.url)
@@ -108,17 +109,17 @@ function updateMenu({ app, dialog, shell }, trusted, directory) {
       target = checkUpdate(result.updateInfo, current, trusted)
       allowed.add(target.url)
       if (!await confirm('发现 Windows x64 ' + target.version + '。将同时保存当前版本的修复安装包。', '下载')) return
-      const previous = await saveRecovery(recovery, current, trusted, signal)
+      const previous = await saveRecovery(recovery, current, trusted, signal, inspect)
       token = new CancellationToken()
       signal.throwIfAborted()
       const [file] = await updater.downloadUpdate(token)
       // The updater can reuse a cached installer without invoking its signature hook.
-      await verifyInstaller(file, target, trusted)
+      await verifyInstaller(file, target, trusted, inspect)
       signal.throwIfAborted()
       if (!await confirm('已验证 ' + target.version + '。请先保存工作并结束回放。恢复包位于 ' + previous, '退出并安装')) return
       const latest = checkUpdate(await metadata(trusted.base + 'latest.yml', signal), current, trusted)
       requireValue(latest.sha256 === target.sha256 && latest.version === target.version, 'Release withdrawn')
-      await verifyInstaller(file, target, trusted)
+      await verifyInstaller(file, target, trusted, inspect)
       signal.throwIfAborted()
       fs.writeFileSync(pending, JSON.stringify({ current, target: target.version, previous }))
       updater.quitAndInstall(false, true)
@@ -137,7 +138,7 @@ function updateMenu({ app, dialog, shell }, trusted, directory) {
     else await notify('上次升级未确认完成。当前版本 ' + current + '。可重试或从恢复目录重新安装升级前版本。')
   }
   return { started, items: [
-    { label: '检查更新 (' + current + ')', click: () => { void check() } },
+    { label: '检查更新 (' + current + ')', click: check },
     { label: '更新进度 / 取消下载', click: async () => {
       const job = active
       if (!job) return notify('当前没有更新任务。')
