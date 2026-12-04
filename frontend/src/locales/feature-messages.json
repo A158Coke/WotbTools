@@ -205,15 +205,19 @@
       "versionChanges": "版本变更"
     },
     "versionDiff": {
-      "log": {"title":"{version} 版本变更","speed":"前进／倒车","tankDetails":"查看坦克详情","detailFailed":"详细变化加载失败","stats":"参数调整","moreChanges":"其他变更","researchGeometry":"研发与车辆结构","changedFields":"{n} 处字段变化","hullArmor":"车体装甲（前／侧／后）"},
+      "vehicleCard": {"globalAppearance": "外观变更", "gunHealth": "炮管耐久", "notExported": "未导出", "loadout": "可用装配", "research": "研发模块与配置", "model": "车辆模型资源已更新。", "updated": "已更新", "legacyGunHealth": "炮管耐久（旧版差异只有字段计数）", "hints": {"gunHealth": "炮管模块的生命值。未导出表示该版本的数据包没有记录这个值。", "loadout": "此车可装备的物品发生变化。"}},
+      "appearanceList": {"camouflage": "涂装", "attachments": "挂件", "garages": "车库", "voiceover": "乘员语音", "preview": "3D 预览", "settings": "物品设置", "gained": "新增适用 {count} 辆", "lost": "不再适用 {count} 辆", "vehicleCount": "涉及 {count} 辆坦克", "changedCount": "更新 {count} 项"},
+      "appearanceKinds": {"voiceover":"乘员语音","garage":"车库","attachment":"挂件","skin":"传奇涂装","camo":"涂装"},
+      "hints": {"appearance":{"previews":"此涂装或挂件在预览里使用的 3D 模型文件发生变化。","previewStates":"开火、动画或其他预览状态使用的模型文件发生变化。","registration":"客户端登记此物品时使用的名称、获取类别和适用规则。","appearance":"涉及涂装槽位、材质预设或开火与损伤效果。","tiles":"涂装引用的图案、法线或粗糙度贴图发生变化。","cover":"用于商店或列表的封面图。","mounts":"挂件在该车模块上的安装槽位、位置或姿态发生变化。","effects":"挂件使用的粒子、动画或材质效果发生变化。","scene":"车库的三维场景资源发生变化。","environment":"车库的环境光照资源发生变化。","layout":"车库里坦克的摆放位置或场景布局发生变化。","lighting":"车库的灯光配置发生变化。","missingTextures":"导出时记录的缺失贴图清单发生变化。"}},
+      "log": {"title":"{version} 版本变更","speed":"前进／倒车","tankDetails":"查看坦克详情","detailFailed":"详细变化加载失败","stats":"坦克变更","moreChanges":"其他变更","researchGeometry":"研发与车辆结构","changedFields":"{n} 处字段变化","hullArmor":"车体装甲（前／侧／后）"},
       "title": "版本变更",
       "subtitle": "对比相邻主线版本的坦克数据、装甲、研究、物品与地图改动。",
       "pair": "版本对",
       "fromVersion": "基准版本",
       "toVersion": "对比版本",
       "swapVersions": "交换版本",
-      "loadoutAdded": "新增{kind}",
-      "loadoutRemoved": "移除{kind}",
+      "loadoutAdded": "新增可用{kind}",
+      "loadoutRemoved": "不再可用{kind}",
       "loading": "正在加载…",
       "loadFailed": "版本变更目录加载失败",
       "retry": "重试",
@@ -248,6 +252,7 @@
         "allTiers": "全部等级"
       },
       "categories": {
+        "loadout": "装配",
         "firepower": "火力",
         "mobility": "机动",
         "survivability": "生存",
@@ -338,7 +343,7 @@
         "baselineFrom": "旧版本",
         "baselineTo": "新版本",
         "resourceTables": {"patterns": "图案", "masks": "遮罩"},
-        "appearanceFields": {"identity": "名称", "rarity": "稀有度", "vehicles": "适用车辆", "mounts": "安装位置", "effects": "动画与粒子", "previews": "预览资源", "appearance": "涂装参数", "tiles": "贴图内容", "registration": "登记信息", "cover": "封面", "layout": "布局", "lighting": "光照", "missingTextures": "缺失贴图", "environment": "环境图", "scene": "场景模型"},
+        "appearanceFields": {"previewStates": "预览动画状态", "default": "默认车库", "identity": "名称", "rarity": "稀有度", "vehicles": "适用车辆", "mounts": "安装位置", "effects": "动画与粒子", "previews": "预览资源", "appearance": "涂装参数", "tiles": "贴图内容", "registration": "登记信息", "cover": "封面", "layout": "布局", "lighting": "光照", "missingTextures": "缺失贴图", "environment": "环境图", "scene": "场景模型"},
         "consumables_default": "默认消耗品",
         "includeVehicles": "适用车辆",
         "excludeVehicles": "排除车辆"
@@ -1517,15 +1522,19 @@
       "versionChanges": "Version changes"
     },
     "versionDiff": {
-      "log": {"title":"Version {version} changes","speed":"Forward / reverse","tankDetails":"View vehicle details","detailFailed":"Could not load change details","stats":"Stat changes","moreChanges":"Other changes","researchGeometry":"Research and vehicle structure","changedFields":"{n} field changes","hullArmor":"Hull armor (front / side / rear)"},
+      "vehicleCard": {"globalAppearance": "Cosmetic changes", "gunHealth": "Gun barrel HP", "notExported": "Not exported", "loadout": "Available loadout", "research": "Research modules and configurations", "model": "Vehicle model assets updated.", "updated": "Updated", "legacyGunHealth": "Gun barrel HP (older diff records a field count only)", "hints": {"gunHealth": "Hit points of the gun barrel module. Not exported means the dataset has no value for this field.", "loadout": "Items this vehicle can equip have changed."}},
+      "appearanceList": {"camouflage": "Camouflage", "attachments": "Attachments", "garages": "Garages", "voiceover": "Crew voiceovers", "preview": "3D preview", "settings": "Item settings", "gained": "Available for {count} more vehicles", "lost": "No longer available for {count} vehicles", "vehicleCount": "{count} affected vehicles", "changedCount": "Updated items ({count})"},
+      "appearanceKinds": {"voiceover":"Crew voiceover","garage":"Garage","attachment":"Attachment","skin":"Legendary camouflage","camo":"Camouflage"},
+      "hints": {"appearance":{"previews":"The 3D model file used to preview this cosmetic changed.","previewStates":"Model files for firing, animation or other preview states changed.","registration":"The client registration defines the name, acquisition group and eligibility rules.","appearance":"Camouflage slots, material presets or firing and damage effects changed.","tiles":"Pattern, normal or roughness textures referenced by this camouflage changed.","cover":"The artwork displayed in shop or list views.","mounts":"An attachment slot, position or orientation on the vehicle changed.","effects":"Particle, animation or material effects used by the attachment changed.","scene":"The garage's 3D scene assets changed.","environment":"The garage's environment lighting assets changed.","layout":"Tank placement or the garage scene layout changed.","lighting":"The garage lighting configuration changed.","missingTextures":"The list of missing textures recorded by the export changed."}},
+      "log": {"title":"Version {version} changes","speed":"Forward / reverse","tankDetails":"View vehicle details","detailFailed":"Could not load change details","stats":"Tank changes","moreChanges":"Other changes","researchGeometry":"Research and vehicle structure","changedFields":"{n} field changes","hullArmor":"Hull armor (front / side / rear)"},
       "title": "Version changes",
       "subtitle": "Compare tank data, armor, research, items and maps between adjacent mainline versions.",
       "pair": "Version pair",
       "fromVersion": "Baseline",
       "toVersion": "Comparison version",
       "swapVersions": "Swap versions",
-      "loadoutAdded": "{kind} added",
-      "loadoutRemoved": "{kind} removed",
+      "loadoutAdded": "{kind} now available",
+      "loadoutRemoved": "{kind} no longer available",
       "loading": "Loading…",
       "loadFailed": "Failed to load the version change catalog",
       "retry": "Retry",
@@ -1560,6 +1569,7 @@
         "allTiers": "All tiers"
       },
       "categories": {
+        "loadout": "Loadout",
         "firepower": "Firepower",
         "mobility": "Mobility",
         "survivability": "Survivability",
@@ -1650,7 +1660,7 @@
         "baselineFrom": "old version",
         "baselineTo": "new version",
         "resourceTables": {"patterns": "Patterns", "masks": "Masks"},
-        "appearanceFields": {"identity": "Name", "rarity": "Rarity", "vehicles": "Compatible vehicles", "mounts": "Mounts", "effects": "Animation and particles", "previews": "Preview assets", "appearance": "Appearance settings", "tiles": "Texture content", "registration": "Registration", "cover": "Cover", "layout": "Layout", "lighting": "Lighting", "missingTextures": "Missing textures", "environment": "Environment map", "scene": "Scene model"},
+        "appearanceFields": {"previewStates": "Animated preview states", "default": "Default garage", "identity": "Name", "rarity": "Rarity", "vehicles": "Compatible vehicles", "mounts": "Mounts", "effects": "Animation and particles", "previews": "Preview assets", "appearance": "Appearance settings", "tiles": "Texture content", "registration": "Registration", "cover": "Cover", "layout": "Layout", "lighting": "Lighting", "missingTextures": "Missing textures", "environment": "Environment map", "scene": "Scene model"},
         "consumables_default": "Default consumables",
         "includeVehicles": "Eligible vehicles",
         "excludeVehicles": "Excluded vehicles"
@@ -2829,15 +2839,19 @@
       "versionChanges": "Изменения версий"
     },
     "versionDiff": {
-      "log": {"title":"Изменения версии {version}","speed":"Вперёд / назад","tankDetails":"Подробнее о машине","detailFailed":"Не удалось загрузить подробности","stats":"Изменения параметров","moreChanges":"Другие изменения","researchGeometry":"Исследования и конструкция машин","changedFields":"Изменения полей: {n}","hullArmor":"Броня корпуса (лоб / борт / корма)"},
+      "vehicleCard": {"globalAppearance": "Изменения оформления", "gunHealth": "Прочность ствола", "notExported": "Нет данных", "loadout": "Доступное оснащение", "research": "Модули и конфигурации", "model": "Обновлены ресурсы модели машины.", "updated": "Обновлено", "legacyGunHealth": "Прочность ствола (в старом сравнении есть только счётчик полей)", "hints": {"gunHealth": "Запас прочности ствола. Отсутствие значения означает, что оно не выгружено в набор данных.", "loadout": "Изменился список предметов, доступных для установки на машину."}},
+      "appearanceList": {"camouflage": "Камуфляж", "attachments": "Обвес", "garages": "Ангары", "voiceover": "Озвучка экипажа", "preview": "3D-предпросмотр", "settings": "Настройки предмета", "gained": "Доступно ещё для {count} машин", "lost": "Недоступно для {count} машин", "vehicleCount": "Затронуто машин: {count}", "changedCount": "Обновлено: {count}"},
+      "appearanceKinds": {"voiceover":"Озвучка экипажа","garage":"Ангар","attachment":"Обвес","skin":"Легендарный камуфляж","camo":"Камуфляж"},
+      "hints": {"appearance":{"previews":"Изменился файл 3D-модели для предпросмотра оформления.","previewStates":"Изменились модели для выстрела, анимации или других состояний предпросмотра.","registration":"Запись клиента определяет название, способ получения и условия применимости.","appearance":"Изменились слоты, настройки материалов или эффекты выстрела и повреждения.","tiles":"Изменились текстуры рисунка, нормалей или шероховатости.","cover":"Изображение для магазина или списка.","mounts":"Изменились слот, положение или ориентация обвеса на машине.","effects":"Изменились частицы, анимации или материалы обвеса.","scene":"Изменились ресурсы 3D-сцены ангара.","environment":"Изменились ресурсы освещения окружения ангара.","layout":"Изменилось положение танка или размещение объектов в ангаре.","lighting":"Изменились настройки освещения ангара.","missingTextures":"Изменился список отсутствующих текстур, записанный при экспорте."}},
+      "log": {"title":"Изменения версии {version}","speed":"Вперёд / назад","tankDetails":"Подробнее о машине","detailFailed":"Не удалось загрузить подробности","stats":"Изменения машин","moreChanges":"Другие изменения","researchGeometry":"Исследования и конструкция машин","changedFields":"Изменения полей: {n}","hullArmor":"Броня корпуса (лоб / борт / корма)"},
       "title": "Изменения версий",
       "subtitle": "Сравнение данных танков, брони, исследований, предметов и карт между соседними основными версиями.",
       "pair": "Пара версий",
       "fromVersion": "Базовая версия",
       "toVersion": "Сравниваемая версия",
       "swapVersions": "Поменять версии",
-      "loadoutAdded": "{kind} · добавлено",
-      "loadoutRemoved": "{kind} · удалено",
+      "loadoutAdded": "{kind} · теперь доступно",
+      "loadoutRemoved": "{kind} · больше недоступно",
       "loading": "Загрузка…",
       "loadFailed": "Не удалось загрузить каталог изменений версий",
       "retry": "Повторить",
@@ -2872,6 +2886,7 @@
         "allTiers": "Все уровни"
       },
       "categories": {
+        "loadout": "Оснащение",
         "firepower": "Огневая мощь",
         "mobility": "Подвижность",
         "survivability": "Живучесть",
@@ -2962,7 +2977,7 @@
         "baselineFrom": "старой версии",
         "baselineTo": "новой версии",
         "resourceTables": {"patterns": "Узоры", "masks": "Маски"},
-        "appearanceFields": {"identity": "Название", "rarity": "Редкость", "vehicles": "Совместимые машины", "mounts": "Точки крепления", "effects": "Анимация и частицы", "previews": "Ресурсы предпросмотра", "appearance": "Параметры камуфляжа", "tiles": "Содержимое текстур", "registration": "Регистрация", "cover": "Обложка", "layout": "Расположение", "lighting": "Освещение", "missingTextures": "Отсутствующие текстуры", "environment": "Карта окружения", "scene": "Модель сцены"},
+        "appearanceFields": {"previewStates": "Состояния предпросмотра", "default": "Ангар по умолчанию", "identity": "Название", "rarity": "Редкость", "vehicles": "Совместимые машины", "mounts": "Точки крепления", "effects": "Анимация и частицы", "previews": "Ресурсы предпросмотра", "appearance": "Параметры камуфляжа", "tiles": "Содержимое текстур", "registration": "Регистрация", "cover": "Обложка", "layout": "Расположение", "lighting": "Освещение", "missingTextures": "Отсутствующие текстуры", "environment": "Карта окружения", "scene": "Модель сцены"},
         "consumables_default": "Расходники по умолчанию",
         "includeVehicles": "Подходящие машины",
         "excludeVehicles": "Исключённые машины"

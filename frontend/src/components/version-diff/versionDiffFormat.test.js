@@ -62,6 +62,40 @@ const te = key => key in MESSAGES
 
 const shellLabelFn = type => ({ ap: 'AP', ap_cr_premium: 'APCR', he: 'HE' }[type] || type)
 
+it('deduplicates shared encyclopedia fields only for the same client module and reading', () => {
+  const key = { turretLocal: 128, gunLocal: 149 }
+  const config = { path: 'reload_time', scope: 'config', config: key, old: Math.fround(16.88), new: 16.5 }
+  const turret = { path: 'turret_health', scope: 'config', config: key, old: 400, new: 360 }
+  const gunResearch = { path: 'gun:Donnola turret/60 mm OTO:9.stats.reloadTime', scope: 'research',
+    moduleKey: key, old: 16.88, new: 16.5 }
+  const turretResearch = { path: 'turret:Donnola turret:9.stats.maxHealth', scope: 'research',
+    moduleKey: { turretLocal: 128 }, old: 400, new: 360 }
+  const otherGun = { ...gunResearch, moduleKey: { ...key, gunLocal: 150 } }
+  const otherValue = { ...gunResearch, old: 17 }
+  const noIdentity = { ...gunResearch, moduleKey: undefined }
+  expect(parameterRows([config, turret, gunResearch, turretResearch, otherGun, otherValue, noIdentity]))
+    .toEqual([config, turret, otherGun, otherValue, noIdentity])
+})
+
+it('keeps one reading for shared pitch, hull and engine fields', () => {
+  const config = { turretLocal: 119, gunLocal: 114 }
+  const pitch = { path: 'pitch_limits', scope: 'config', config, old: { back: { max: 3 } }, new: { back: { max: 2 } } }
+  const researchPitch = { path: 'gun:M47/105 mm:10.stats.pitchLimits.back.max', scope: 'research',
+    moduleKey: config, old: 3, new: 2 }
+  const hull = { path: 'weight', scope: 'config', config, old: 29000, new: 42150 }
+  const researchHull = { path: 'hull.weight', scope: 'research', old: 29000, new: 42150 }
+  const engine = { path: 'engines.Continental AV-1790-5B.power', scope: 'config', config, old: 785, new: 1000 }
+  const researchEngine = { path: 'module:engines/Continental AV-1790-5B:10.stats.power', scope: 'research', old: 785, new: 1000 }
+  const otherGun = { ...researchPitch, moduleKey: { ...config, gunLocal: 115 } }
+  expect(parameterRows([pitch, researchPitch, hull, researchHull, engine, researchEngine, otherGun]))
+    .toEqual([
+      { ...pitch, old: 3, new: 2, displayPath: 'pitch_limits.back.max' },
+      { ...hull, scope: 'vehicle', config: undefined, configLabel: undefined },
+      { ...engine, scope: 'vehicle', config: undefined, configLabel: undefined },
+      otherGun,
+    ])
+})
+
 describe('versionDiffFormat values', () => {
   it('formats numbers, booleans, nulls and objects for display', () => {
     expect(fmtDiffValue(null)).toBe('—')
@@ -128,14 +162,14 @@ describe('versionDiffFormat change paths', () => {
 
   it('labels research module stats with the encyclopedia names', () => {
     expect(diffPathLabel('research.gun:Panther II/8,8 cm Kw.K. 36 L/56:7.stats.reloadTime', t, te, shellLabelFn))
-      .toBe('Research · Gun Panther II/8,8 cm Kw.K. 36 L/56 · Reload time')
-    expect(diffPathLabel('research.hull.hp', t, te, shellLabelFn)).toBe('Research · Hull · Hit points')
-    expect(diffPathLabel('research.bbox.chassis.max', t, te, shellLabelFn)).toBe('Research · Chassis · Bounding box (max)')
+      .toBe('Gun Panther II/8,8 cm Kw.K. 36 L/56 · Reload time')
+    expect(diffPathLabel('research.hull.hp', t, te, shellLabelFn)).toBe('Hull · Hit points')
+    expect(diffPathLabel('research.bbox.chassis.max', t, te, shellLabelFn)).toBe('Chassis · Bounding box (max)')
     expect(diffPathLabel('research.gun:Lorraine 120/105 mm 105F:9.stats.pitchLimits.back.max', t, te, shellLabelFn))
-      .toBe('Research · Gun Lorraine 120/105 mm 105F · Rear · Depression')
+      .toBe('Gun Lorraine 120/105 mm 105F · Rear · Depression')
     expect(diffPathLabel('research.invisibility.moving', t, te, shellLabelFn))
-      .toBe('Research · Moving concealment')
-    expect(diffPathLabel('research.tags', t, te, shellLabelFn)).toBe('Research · Tags')
+      .toBe('Moving concealment')
+    expect(diffPathLabel('research.tags', t, te, shellLabelFn)).toBe('Tags')
   })
 })
 

@@ -1,4 +1,5 @@
 import { tankCategory } from '../../utils/tankopediaQuery.js'
+import { encyclopediaParamKey } from './versionDiffStatValues.js'
 import type { DiffChange, DiffConfigKey } from './versionDiffFormat.js'
 
 interface VehicleFlags {
@@ -152,8 +153,52 @@ function pitchRows(row: DiffChange): DiffChange[] {
   return rows
 }
 
+const MODULE_CONFIG_FIELDS: Record<string, string> = {
+  'gun.reloadTime': 'reload_time',
+  'gun.aimingTime': 'aim_time',
+  'gun.shotDispersionRadius': 'dispersion',
+  'turret.maxHealth': 'turret_health',
+}
+
+const VEHICLE_CONFIG_FIELDS: Record<string, string> = {
+  'hull.hp': 'hull_hp',
+  'hull.weight': 'weight',
+  'speedLimits.forward': 'speed_forward',
+  'speedLimits.backward': 'speed_reverse',
+}
+
+export function deduplicateResearchRows(rows: DiffChange[]): DiffChange[] {
+  const projections = rows.filter(row => row.scope === 'config' || row.scope === 'summary')
+  // Both archives encode the same client fields. The config archive includes binary32 readings.
+  const sameReading = (a: unknown, b: unknown) =>
+    typeof a === 'number' && typeof b === 'number' && Math.fround(a) === Math.fround(b)
+  return rows.filter(row => {
+    if (row.scope !== 'research') return true
+    const path = row.path || ''
+    const engine = /^module:engines\/(.+):\d+\.stats\.(power|fireStartingChance)$/.exec(path)
+    const vehicleField = engine
+      ? `engines.${engine[1]}.${engine[2] === 'power' ? 'power' : 'fire_chance'}`
+      : VEHICLE_CONFIG_FIELDS[path]
+    const sameValues = (projection: DiffChange) => sameReading(row.old, projection.old) && sameReading(row.new, projection.new)
+    if (vehicleField) return !projections.some(projection => projection.path === vehicleField && sameValues(projection))
+    if (!row.moduleKey) return true
+
+    const module = /^(gun|turret):.+\.stats\.(.+)$/.exec(path)
+    if (!module) return true
+    const [, kind, stat] = module
+    const pitch = kind === 'gun' && stat.startsWith('pitchLimits.') ? stat.slice('pitchLimits.'.length) : ''
+    const field = pitch ? `pitch_limits.${pitch}` : MODULE_CONFIG_FIELDS[`${kind}.${stat}`]
+    const { turretLocal, gunLocal } = row.moduleKey
+    if (!field || !Number.isInteger(turretLocal) || (kind === 'gun' && !Number.isInteger(gunLocal))) return true
+    return !projections.some(projection => (projection.displayPath || projection.path) === field
+      && projection.config?.turretLocal === turretLocal
+      && (gunLocal === undefined || projection.config?.gunLocal === gunLocal)
+      && sameValues(projection))
+  })
+}
+
 export function parameterRows(rows: DiffChange[], topConfig?: string): DiffChange[] {
-  const expanded = rows.flatMap(pitchRows)
+  const expanded = deduplicateResearchRows(rows.flatMap(pitchRows))
   const topRows = new Map<string, DiffChange>()
   const apDamageConfigs = new Set<DiffConfigKey>()
   for (const row of expanded) {
@@ -179,6 +224,20 @@ export function parameterRows(rows: DiffChange[], topConfig?: string): DiffChang
       return [{ ...row, scope: 'vehicle', config: undefined, configLabel: undefined }]
     }
     return [row !== change && row.category !== change.category ? { ...row, category: change.category } : row]
+  })
+}
+
+export function encyclopediaParameterRows(
+  row: VehicleFlags & { chips?: DiffChange[] },
+  detail?: unknown,
+  topConfig?: string,
+): DiffChange[] {
+  return parameterRows(detail ? tankRows(detail, row) : row.chips || [], topConfig).filter(change => {
+    const path = change.displayPath || change.changePath || change.path || ''
+    if (change.category === 'armor' || /^(?:armor|armorModel)\./.test(path)) return false
+    if (change.old === 'changed' && change.new === 'changed') return false
+    if (change.scope === 'research') return Boolean(encyclopediaParamKey(path))
+    return change.category !== 'geometry' && change.category !== 'other'
   })
 }
 
