@@ -4,8 +4,9 @@ import { shotBallisticLength } from '../agentData.js'
 import { applyArmorConfigVisible as applyArmorPrefixVisibility } from '../viewer/armorPlateModel.js'
 import { armorCameraPreset, armorPresetGunPitch, armorPresetViewPlacement } from '../viewer/cameraPresets.js'
 import { runShotReplay } from '../viewer/shotReplay.js'
-import type { Host } from '../tankViewer.js'
-import { bind } from '../hostBind.ts'
+import type { TankHost as Host } from './sceneHost.js'
+import { bindHost } from '../hostBind.js'
+import { requireTankResource } from './sceneHost.js'
 import { byId } from './domById.ts'
 
 function requestedShellIndex(_S: Host) {
@@ -13,6 +14,7 @@ function requestedShellIndex(_S: Host) {
         }
 
 function reportDistance(S: Host) {
+            if (!S.camera || !S.controls) return;
             const recorded = S.QP.has('shot');
             const shot = window.__shotCtx?.shot;
             const raw = recorded
@@ -21,7 +23,7 @@ function reportDistance(S: Host) {
             const exactDistance = S.ml.models.tankModel && S.ml.models.armorModel && !S.contextLost && Number.isFinite(raw) && raw > 0
                 ? raw : null;
             const distance = exactDistance == null ? null : Math.round(exactDistance);
-            const distanceKey = exactDistance == null ? 'null' : `${distance}:${exactDistance}`;
+            const distanceKey = exactDistance == null ? 'null' : `${distance}:${exactDistance}:${S.controls.minDistance}:${S.controls.maxDistance}`;
             if (distanceKey === S.lastReportedDistance) return;
             S.lastReportedDistance = distanceKey;
             S.onDistanceChange?.(exactDistance == null ? null : {
@@ -30,6 +32,7 @@ function reportDistance(S: Host) {
         }
 
 function setDistance(S: Host, value: number) {
+            if (!S.camera || !S.controls) return false;
             if (S.destroyed || S.contextLost || !S.ml.models.tankModel || !S.ml.models.armorModel || S.QP.has('shot')
                 || typeof value !== 'number' || !Number.isFinite(value)) return false;
             const target = S.controls.target.clone();
@@ -43,12 +46,14 @@ function setDistance(S: Host, value: number) {
             S.camera.position.copy(target).add(offset.setLength(distance / (S.ml.getWorldMetersPerUnit() || 1)));
             S.controls.update();
             S.controls.enableDamping = damping;
+            S.garageCamera?.setDistance(distance);
             S.applyLongRangeCompensation(!S.worldOverviewMode);
             S.reportDistance();
             return true;
         }
 
 function setCameraPreset(S: Host, kind: 'front' | 'hull_down', { preserveView = false }: { preserveView?: boolean } = {}) {
+            if (!S.camera || !S.controls) return false;
             if (S.destroyed || S.contextLost || !S.ml.models.tankModel || !S.ml.models.armorModel || S.QP.get('shot')) return false;
             if (kind !== 'front' && kind !== 'hull_down') return false;
             const pitch = S.currentConfig()?.pitch_limits;
@@ -81,6 +86,8 @@ function setCameraPreset(S: Host, kind: 'front' | 'hull_down', { preserveView = 
         }
 
 function applyUrlOptionsOnce(S: Host) {
+            const { camera, controls } = S;
+            if (!camera || !controls) return;
             if (S.urlApplied || !S.ml.models.tankModel || !S.ml.models.armorModel) return;
             S.urlApplied = true;
             if (!S.QP.get('shot')) {
@@ -90,7 +97,7 @@ function applyUrlOptionsOnce(S: Host) {
                     S.hm.updateSpacedUniforms(S.selectedShell);
                 }
             }
-            const num = (k: string) => { const v = parseFloat(S.QP.get(k)); return isNaN(v) ? null : v; };
+            const num = (k: string) => { const v = parseFloat(S.QP.get(k) ?? ''); return isNaN(v) ? null : v; };
             const yaw = num('yaw'), pitch = num('pitch');
             function restoreUrlPose() {
                 if (yaw !== null || pitch !== null) {
@@ -104,9 +111,9 @@ function applyUrlOptionsOnce(S: Host) {
             restoreUrlPose();
             const view = S.QP.get('view');
             const CAMERA_VIEW_PRESETS = new Set(['front', 'rear', 'left', 'right', 'hull_down', 'top', 'front_left', 'front_right', 'rear_left', 'rear_right']);
-            const camView = S.QP.get('camview') || (CAMERA_VIEW_PRESETS.has(view) ? view : null);
+            const camView = S.QP.get('camview') || (view && CAMERA_VIEW_PRESETS.has(view) ? view : null);
             const azOv = num('az'), distOv = num('dist'), hOv = num('h');
-            const gunLine = (S.rig.getArmorPivotGun() ? S.rig.getArmorPivotGun().z : 2.0);
+            const gunLine = (S.rig.getArmorPivotGun()?.z ?? 2.0);
             if ((camView === 'front' || camView === 'hull_down') && azOv === null && hOv === null && distOv === null && !S.QP.get('shot')) {
                 S.setCameraPreset(camView);
                 restoreUrlPose();
@@ -127,30 +134,26 @@ function applyUrlOptionsOnce(S: Host) {
                 const d = distOv !== null ? distOv : P.d;
                 const a = (azOv !== null ? azOv : P.az) * Math.PI / 180;
                 const h = hOv !== null ? hOv : P.h;
-                S.camera.position.set(Math.sin(a) * d, h, -Math.cos(a) * d);
-                S.controls.target.set(0, P.ty, 0);
+                camera.position.set(Math.sin(a) * d, h, -Math.cos(a) * d);
+                controls.target.set(0, P.ty, 0);
             } else {
                 const aimModel = S.ml.models.armorModel || S.ml.models.tankModel;
                 aimModel.updateWorldMatrix(true, true);
                 const aimBox = new THREE.Box3().setFromObject(aimModel);
                 if (!aimBox.isEmpty()) {
                     const aimCenter = aimBox.getCenter(new THREE.Vector3());
-                    S.controls.target.set(aimCenter.x, aimCenter.y, aimCenter.z);
-                    S.camera.position.set(aimCenter.x, aimCenter.y, aimCenter.z - S.ARMOR_REF_DIST);
+                    controls.target.set(aimCenter.x, aimCenter.y, aimCenter.z);
+                    camera.position.set(aimCenter.x, aimCenter.y, aimCenter.z - S.ARMOR_REF_DIST);
                 } else {
-                    S.controls.target.set(0, gunLine, 0);
-                    S.camera.position.set(0, gunLine, -S.ARMOR_REF_DIST);
+                    controls.target.set(0, gunLine, 0);
+                    camera.position.set(0, gunLine, -S.ARMOR_REF_DIST);
                 }
             }
-            S.controls.update();
+            controls.update();
             if (S.QP.get('heatmap') !== '0' && !S.penetrationMode && !S.collisionMode) {
-                S.penetrationMode = true;
-                const btn = byId('penetration-btn');
-                btn.classList.add('active'); btn.setAttribute('aria-pressed', 'true');
-                S.hm.applyPenetrationMode(true);
-                S.hm.refreshPenetrationResolution();
+                S.setPenetrationMode(true);
             }
-            const shotNo = parseInt(S.QP.get('shot'), 10);
+            const shotNo = parseInt(S.QP.get('shot') ?? '', 10);
             const isShotReplay = !isNaN(shotNo);
             if (isShotReplay) {
                 runShotReplay({
@@ -159,21 +162,26 @@ function applyUrlOptionsOnce(S: Host) {
                     loadGen: { get: () => S.loadGen },
                     isDestroyed: () => S.destroyed,
                     L: S.L,
-                    getScene: () => S.scene,
-                    getCamera: () => S.camera,
-                    getControls: () => S.controls,
+                    getScene: () => requireTankResource(S.scene, 'scene'),
+                    getCamera: () => camera,
+                    getControls: () => controls,
                     getSelectedShell: () => S.selectedShell,
                     setSelectedShell: (v) => { S.selectedShell = v; },
                     getShooterShells: () => S.dl.getShooterShells(),
                     getShooterData: () => S.dl.getShooterData(),
                     isShooterLoading: () => S.dl.isShooterLoading(),
-                    getTankData: () => S.tankData,
+                    getTankData: () => requireTankResource(S.tankData, 'tankData'),
                     getCurrentShooterId: () => S.dl.getCurrentShooterId(),
                     getPenetrationMode: () => S.penetrationMode,
                     getArmorStateDecl: () => S.cvs.getArmorStateDecl(),
                     getTurretDeg: () => S.currentTurretDeg,
                     getGunDeg: () => S.currentGunDeg,
-                    setWorldOverviewMode: (v) => { S.worldOverviewMode = v; },
+                    setWorldOverviewMode: (v) => {
+                        if (S.worldOverviewMode === v) return;
+                        S.worldOverviewMode = v;
+                        // Release the legendary skin's visibility override before the shot sets target visibility.
+                        S.appearance.show();
+                    },
                     syncEquipmentCheckboxes: (...a) => S.eqs.syncEquipmentCheckboxes(...a),
                     clearShotError: S.du.clearShotError,
                     showShotError: S.du.showShotError,
@@ -183,7 +191,6 @@ function applyUrlOptionsOnce(S: Host) {
                     setupShotDebug: S.du.setupShotDebug,
                     dbgInfo: S.du.dbgInfo,
                     fmt3: S.du.fmt3,
-                    decodeModules: S.du.decodeModules,
                     shellIdParts: S.du.shellIdParts,
                     srQualityIssues: S.du.srQualityIssues,
                     setArmorState: (...a) => S.cvs.setArmorState(...a),
@@ -197,7 +204,7 @@ function applyUrlOptionsOnce(S: Host) {
             }
         }
 
-function currentConfig(S: Host) {
+function currentConfig(S: Host): import('../viewer/viewerContracts.js').TankConfig | null {
             return (S.tankData && S.tankData.configs && S.tankData.configs[S.dl.getCurrentConfigIdx()]) || null;
         }
 
@@ -206,26 +213,22 @@ function applyArmorConfigVisible(S: Host, cfg: Parameters<typeof applyArmorPrefi
             applyArmorPrefixVisibility(S.ml.models.armorModel, cfg, S.rig.collectArmorPrefixes());
         }
 
-export function bindTankTransport(S: Host) {
-  Object.assign(S, {
-    requestedShellIndex: bind(S, requestedShellIndex),
-    reportDistance: bind(S, reportDistance),
-    setDistance: bind(S, setDistance),
-    setCameraPreset: bind(S, setCameraPreset),
-    applyUrlOptionsOnce: bind(S, applyUrlOptionsOnce),
-    currentConfig: bind(S, currentConfig),
-    applyArmorConfigVisible: bind(S, applyArmorConfigVisible),
-  })
+export function bindTankTransport(host: () => Host) {
+  return {
+    activeGunNumber: bindHost(host, activeGunNumber),
+    requestedShellIndex: bindHost(host, requestedShellIndex),
+    reportDistance: bindHost(host, reportDistance),
+    setDistance: bindHost(host, setDistance),
+    setCameraPreset: bindHost(host, setCameraPreset),
+    applyUrlOptionsOnce: bindHost(host, applyUrlOptionsOnce),
+    currentConfig: bindHost(host, currentConfig),
+    applyArmorConfigVisible: bindHost(host, applyArmorConfigVisible),
+  }
 }
 
-export function initTankTransport(S: Host) {
-S.urlApplied = false;
-        
-        S.lastReportedDistance = undefined;
-
-S.activeGunNumber = () => {
+function activeGunNumber(S: Host): number | null {
             const cfg = S.currentConfig();
-            if (!cfg) return null;
+            if (cfg?.gun_index == null) return null;
             const gunGroups = S.rig.getConfigGunGroups();
             const grp = gunGroups[cfg.gun_index % Math.max(1, gunGroups.length)];
             if (!grp) return null;
@@ -234,8 +237,4 @@ S.activeGunNumber = () => {
                 if (m) return parseInt(m[1], 10);
             }
             return null;
-        };
-
-        S.configUiHidden = false;
-        S.shellUiHidden = false;
-}
+        }

@@ -1,0 +1,121 @@
+import * as THREE from 'three'
+import { describe, expect, it, vi } from 'vitest'
+import { buildAmbientSprites, makeSpriteMaterial } from './ambientSprites.js'
+
+type Sprite = Parameters<typeof makeSpriteMaterial>[0]
+const spriteEntry = (value: object) => value as Sprite
+
+const sprite = {
+  texture: 7, frames: [[0.1, 0.2, 0.3, 0.4, 0, 0, 1, 1]],
+  position: [-738, -32, 22], size: [20, 11], axes: 'x',
+  duration: 100, life: 2, start: 0, end: 100, fps: 15, loopFrames: true, blendFrames: true,
+  blend: 'additive', color: [1, 0.8, 0.5], alpha: 0.4,
+  lod: { distances: [50, 100, 200, 3.4e38], active: [false, true, true, true] },
+}
+
+describe('scene-add sprite effects', () => {
+  it('loads the authored atlas once and keeps world position, LOD and blend mode per layer', async () => {
+    const scene = new THREE.Group()
+    scene.userData.ambientSprites = [sprite, { ...sprite, blend: 'alpha' }, { ...sprite, duration: 0 }]
+    const texture = new THREE.Texture()
+    const getDependency = vi.fn(async () => texture)
+    const loaded = await buildAmbientSprites({ scene, parser: { getDependency } })
+    expect(getDependency).toHaveBeenCalledExactlyOnceWith('texture', 7)
+    expect(loaded.materials).toHaveLength(2)
+    expect(loaded.group.children[0].position.toArray()).toEqual(sprite.position)
+    const [first, second] = loaded.materials
+    expect(first.blending).toBe(THREE.AdditiveBlending)
+    expect(second.blending).toBe(THREE.NormalBlending)
+    expect(first.uniforms.uSprite.value).toBe(texture)
+    expect(first.uniforms.uTime.value).toBe(0)
+    expect(first.uniforms.uLodMask.value.toArray()).toEqual([0, 1, 1, 1])
+    expect(first.uniforms.uBlendFrames.value).toBe(1)
+  })
+
+  it('routes the negative-Z roll of the Tesla ready sprite along the barrel', () => {
+    const texture = new THREE.Texture()
+    const z = makeSpriteMaterial(spriteEntry({
+      ...sprite, axes: 'z', nativeRotation: [0, 0, -Math.PI / 2],
+      size: [0.55, 0.8], pivot: [0, 0.75],
+    }), texture).uniforms.uNativeBasis.value as THREE.Matrix3
+    // First and last corners recorded from AppendSimpleParticles in 11.22 Steam.
+    const first = new THREE.Vector3(0.275, 0.1, 0).applyMatrix3(z)
+    const last = new THREE.Vector3(-0.275, -0.7, 0).applyMatrix3(z)
+    expect(first.toArray()).toEqual([expect.closeTo(0.275, 6), expect.closeTo(-0.1, 6), 0])
+    expect(last.toArray()).toEqual([expect.closeTo(-0.275, 6), expect.closeTo(0.7, 6), expect.closeTo(0, 6)])
+  })
+
+  it('uses X and Z for the unrolled Y-facing glow plane', () => {
+    const { uniforms } = makeSpriteMaterial(spriteEntry({
+      ...sprite, axes: 'y', nativeRotation: [0, 0, 0],
+    }), new THREE.Texture())
+    const basis = uniforms.uNativeBasis.value as THREE.Matrix3
+    expect(new THREE.Vector3(1, 0, 0).applyMatrix3(basis).toArray()).toEqual([1, 0, 0])
+    expect(new THREE.Vector3(0, 1, 0).applyMatrix3(basis).toArray()).toEqual([0, 0, 1])
+  })
+
+
+  it('uses the client fused blend equation with One and OneMinusSrcAlpha', () => {
+    const material = makeSpriteMaterial(spriteEntry({ ...sprite, blend: 'fuse-add' }), new THREE.Texture())
+    expect(material.blending).toBe(THREE.CustomBlending)
+    expect(material.blendSrc).toBe(THREE.OneFactor)
+    expect(material.blendDst).toBe(THREE.OneMinusSrcAlphaFactor)
+    expect(material.uniforms.uFuseBlendEdges.value.toArray()).toEqual([0.45, 0.55])
+    expect(material.fragmentShader).toContain('smoothstep(uFuseBlendEdges.x, uFuseBlendEdges.y, coverage)')
+  })
+
+  it('loads the source blend edges and rejects a malformed or wrongly marked layer', async () => {
+    const scene = new THREE.Group()
+    scene.userData.ambientSprites = [
+      { ...sprite, blend: 'fuse-add', fuseBlendEdges: [0, 1] },
+      { ...sprite, blend: 'fuse-add', fuseBlendEdges: [1, 0] },
+      { ...sprite, blend: 'additive', fuseBlendEdges: [0, 1] },
+    ]
+    const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(loaded.materials).toHaveLength(1)
+    expect(loaded.materials[0].uniforms.uFuseBlendEdges.value.toArray()).toEqual([0, 1])
+  })
+
+  it.each([
+    ['rgb-add', THREE.OneFactor, THREE.OneFactor],
+    ['multiply', THREE.DstColorFactor, THREE.ZeroFactor],
+    ['premultiplied', THREE.OneFactor, THREE.OneMinusSrcAlphaFactor],
+  ])('uses authored factors for %s', (blend, src, dst) => {
+    const material = makeSpriteMaterial(spriteEntry({ ...sprite, blend }), new THREE.Texture())
+    expect(material.blending).toBe(THREE.CustomBlending)
+    expect(material.blendSrc).toBe(src)
+    expect(material.blendDst).toBe(dst)
+    expect(material.uniforms.uFuseBlendEdges).toBeUndefined()
+    expect(material.fragmentShader).not.toContain('gl_FragColor.rgb *= coverage')
+  })
+
+  it('carries every authored atlas frame with its own trim for blend-next-frame', () => {
+    const multiFrame = {
+      ...sprite,
+      frames: [
+        [0.0, 0.0, 0.25, 0.5, 0.05, 0.1, 0.2, 0.4],
+        [0.25, 0.0, 0.25, 0.5, 0.3, 0.1, 0.2, 0.4],
+        [0.5, 0.0, 0.25, 0.5, 0.55, 0.1, 0.2, 0.4],
+      ],
+    }
+    const material = makeSpriteMaterial(spriteEntry(multiFrame), new THREE.Texture())
+    expect(material.defines.FRAME_COUNT).toBe(3)
+    const atlas = material.uniforms.uAtlas.value
+    const trim = material.uniforms.uTrim.value
+    expect(atlas.map((v: THREE.Vector4) => v.toArray())).toEqual([
+      [0, 0, 0.25, 0.5], [0.25, 0, 0.25, 0.5], [0.5, 0, 0.25, 0.5],
+    ])
+    expect(trim[1].toArray()).toEqual([0.3, 0.1, 0.2, 0.4])
+    expect(material.uniforms.uFps.value).toBe(15)
+    expect(material.uniforms.uBlendFrames.value).toBe(1)
+    expect(material.vertexShader).toContain('cropUv(corner, uTrim[frame])')
+    expect(material.vertexShader).toContain('cropUv(corner, uTrim[nextFrame])')
+    expect(material.vertexShader).toContain('blendFrames ? corner : uTrim[frame].xy')
+    expect(material.fragmentShader).toContain('return vec4(0.0)')
+    expect(material.fragmentShader).toContain('sampleFrame(vNextUv, vNextCrop)')
+    // Playback is a pure function of uTime: the render loop assigns the clock,
+    // pause freezes it, and rewinding to an earlier value rewinds every layer.
+    material.uniforms.uTime.value = 2.5
+    expect(material.uniforms.uTime.value).toBe(2.5)
+  })
+})

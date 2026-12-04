@@ -1,16 +1,39 @@
-import type { Host } from '../tankViewer.js'
-import type { PitchDeviceBonus } from '../viewer/equipmentState.ts'
-export function createTankApi(S: Host) {
+import type { TankHost } from './sceneHost.js'
+import type { AppearanceSelection } from './appearance.js'
+
+type TankApiHost = Pick<TankHost, 'destroy' | 'retry' | 'isContextLost' | 'setCameraPreset' | 'setDistance'
+  | 'setShell' | 'setShooterConfig' | 'setEquipmentOverride'> & {
+  appearance: Pick<TankHost['appearance'], 'select' | 'show'>
+  dl: Pick<TankHost['dl'], 'canPick' | 'selectTank' | 'applyConfig' | 'setConfigUiVisible' | 'setShellUiVisible'>
+  eqs: Pick<TankHost['eqs'], 'setPitchDeviceBonus' | 'setPitchDeviceAvailable'>
+  tc: Pick<TankHost['tc'], 'markTrajInfoDirty' | 'updateTrajInfoPos'>
+}
+
+export function createTankApi(S: TankApiHost) {
   return {
-            destroy: S.destroy, retry: S.retry, canPick: () => S.dl.canPick(), isContextLost: S.isContextLost,
-            selectTank: (mode: 'shooter' | 'target' | string, id: number | string) => S.dl.selectTank(mode, id),
-            setCameraPreset: S.setCameraPreset, setDistance: S.setDistance,
-            repositionResultCard: () => { S.tc.markTrajInfoDirty(); S.tc.updateTrajInfoPos(); },
-            setConfig: (idx: number) => S.dl.applyConfig(idx),
-            setConfigUiVisible: (visible: boolean) => S.dl.setConfigUiVisible(visible),
-            setShellUiVisible: (visible: boolean) => S.dl.setShellUiVisible(visible),
-            setShell: S.setShell, setShooterConfig: S.setShooterConfig, setEquipmentOverride: S.setEquipmentOverride,
-            setPitchDeviceBonus: (value: PitchDeviceBonus | null | undefined) => S.eqs.setPitchDeviceBonus(value),
-            setPitchDeviceAvailable: (value: unknown) => S.eqs.setPitchDeviceAvailable(value),
-        };
+    destroy: S.destroy,
+    retry: S.retry,
+    canPick: () => S.dl.canPick(),
+    isContextLost: S.isContextLost,
+    selectTank: (...args: Parameters<typeof S.dl.selectTank>) => S.dl.selectTank(...args),
+    setCameraPreset: S.setCameraPreset,
+    setDistance: S.setDistance,
+    setAppearance: async (selection: AppearanceSelection) => {
+      const result = await S.appearance.select(selection)
+      S.appearance.show()
+      return result
+    },
+    repositionResultCard() {
+      S.tc.markTrajInfoDirty()
+      S.tc.updateTrajInfoPos()
+    },
+    setConfig: (idx: number) => S.dl.applyConfig(idx),
+    setConfigUiVisible: (visible: boolean) => S.dl.setConfigUiVisible(visible),
+    setShellUiVisible: (visible: boolean) => S.dl.setShellUiVisible(visible),
+    setShell: S.setShell,
+    setShooterConfig: S.setShooterConfig,
+    setEquipmentOverride: S.setEquipmentOverride,
+    setPitchDeviceBonus: (value: Parameters<typeof S.eqs.setPitchDeviceBonus>[0]) => S.eqs.setPitchDeviceBonus(value),
+    setPitchDeviceAvailable: (value: boolean) => S.eqs.setPitchDeviceAvailable(value),
+  }
 }

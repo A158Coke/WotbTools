@@ -233,18 +233,7 @@ describe('AgentTankopedia — 整合配置器（客户端模块数据）', () =>
     expect(wrapper.find('[data-testid="tank-param-gunCommonDamagePerMin"] .tp-param-delta').exists()).toBe(false)
   })
 
-  it('桌面坦克模块矩阵按 4 列逐行对齐（炮塔|火炮|发动机|履带）', async () => {
-    const { wrapper } = await mountAt({ tank: '999' })
-    const matrix = wrapper.find('.tp-module-matrix')
-    expect(matrix.exists()).toBe(true)
-    expect(matrix.findAll('.tp-module-head')).toHaveLength(4)
-    const cells = matrix.findAll('.tp-module-cell')
-    expect(cells.slice(0, 4).map(cell => cell.find('button').exists() ? cell.find('button').attributes('data-testid') : null))
-      .toEqual(['tank-turret-0', 'tank-gun-0', 'tank-engine-0', 'tank-track-0'])
-    expect(wrapper.find('.tp-module-groups').exists()).toBe(false)
-  })
-
-  it('手机模块区按类型 2×2 分组：只有 1 个炮塔时不会出现没有卡片的孤立炮塔标签', async () => {
+  it('模块区按类型分组：只有 1 个炮塔时不会出现没有卡片的孤立炮塔标签', async () => {
     const fixture = moduleFixture()
     const [turret] = fixture.turrets
     const secondTurretGun = fixture.turrets[1].guns[1]
@@ -254,7 +243,6 @@ describe('AgentTankopedia — 整合配置器（客户端模块数据）', () =>
     const { wrapper } = await mountAt({ tank: '999', config: '0' })
 
     expect(wrapper.find('[data-testid="tank-configurator"]').exists()).toBe(true)
-    expect(wrapper.find('.tp-module-matrix').exists()).toBe(false)
     const groups = wrapper.findAll('.tp-module-group')
     expect(groups).toHaveLength(4)
     expect(groups.map(group => group.find('.tp-module-group-head').text()))

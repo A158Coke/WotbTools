@@ -20,7 +20,7 @@ vi.mock('../utils/researchCatalog.js', async (importOriginal) => ({
 }))
 vi.mock('../scene/webglSupport.js', async (original) => ({ ...(await original()), detectWebGL: () => ({ supported: true }) }))
 vi.mock('../composables/useBreakpoint.js', () => ({ usePointer: () => ({ coarse: mocks.coarse }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key, args) => args ? `${key} ${args.current}/${args.total}` : key, te: () => false }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'zh' }, t: (key, args) => args ? `${key} ${args.current}/${args.total}` : key, te: () => false }) }))
 import { installHarness } from '../test/AgentArmorViewTestHarness.js'
 const { deferred, restoredMedia, scenes, setup, shots } = installHarness(mocks)
 describe('Shooter/Target 主炮配置解耦（射击方决定炮弹，受击方决定装甲）', () => {

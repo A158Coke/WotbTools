@@ -129,6 +129,32 @@ describe('markerRuntime（回放时钟窗口状态：常驻 / 冻结 / 重现 / 
     expect(sources[0].y).toBeCloseTo(25.5, 5)
   })
 
+  it('来源卡（labelSources）：同一目标多人攻击/撤退按目标 eid 逐张 stack，不同目标各自从 0 起', () => {
+    const h = makeHarness({
+      poses: new Map([[42, { x: 5, z: 6 }], [7, { x: 1, z: 2 }]]),
+      sources: new Map([
+        [1, { nickname: 'Anonyme', tank_name: 'tank_14129', tank_id: 14129 }],
+        [42, { nickname: 'T42', tank_name: 'KV-2', tank_id: 14129 }],
+        [7, { nickname: 'T7', tank_name: 'KV-2', tank_id: 14129 }],
+      ]),
+    })
+    const rt = runtimeWith(h, {
+      markers: [
+        { t: 1, entity_id: 1, account_id: 11, marker_type: 4, target_eid: 42 },
+        { t: 2, entity_id: 1, account_id: 11, marker_type: 4, target_eid: 42 },
+        { t: 3, entity_id: 1, account_id: 11, marker_type: 5, target_eid: 7 },
+        { t: 4, entity_id: 1, account_id: 11, marker_type: 5, target_eid: 42 },
+      ],
+    })
+    rt.update(4)
+    expect(rt.labelSources().map((s) => [s.kind, s.intent, s.stack])).toEqual([
+      ['target', 'attack', 0],
+      ['target', 'attack', 1],
+      ['target', 'retreat', 0],
+      ['target', 'retreat', 2],
+    ])
+  })
+
   it('来源卡（labelSources）：0x2f sender 联册 → 玩家+坦克两行；联不到只出玩家行；sender 空 → 不出卡', () => {
     profileHolder.fn = () => ({ gridCells: [{ id: 'B3', nineGridRegion: 6, bounds: { xMin: 0, yMin: 0, xMax: 10, yMax: 10 } }] })
     try {

@@ -1,0 +1,23 @@
+{
+  "name": "worker-demo",
+  "role": "app-worker",
+  "host": "192.0.2.10",
+  "port": 22,
+  "user": "ubuntu",
+  "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKZR0gcGj4qFGcaqXsf1pJEGVVFurqIO+s9/o3y7MOu7",
+  "management_cidr": "192.0.2.0/24",
+  "wg_address": "10.20.0.10/32",
+  "wg_public_key": "7U3i2c4/wq3BTvpxQGhlIlhjWWqAlcz47fKymL9k6i4=",
+  "peer_public_key": "47G8cs0NAGkp6iUsI0k/iqWlzk3b+tfkMrHoeQnBZ3I=",
+  "peer_endpoint": "198.51.100.2:51820",
+  "peer_address": "10.20.0.2",
+  "peer_host": "198.51.100.2",
+  "peer_port": 22,
+  "peer_user": "ubuntu",
+  "peer_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFTycue/4bOpriLPlwXVizggEQC/EC4kaKcTeP6wBCgW",
+  "mtu": 1380,
+  "core_url": "https://core.example.org",
+  "loki_query_url": "https://loki.example.org",
+  "loki_push_url": "http://10.20.0.2:3100/loki/api/v1/push",
+  "core_public_key": "MCowBQYDK2VuAyEADrpbV2y7vyIemihV7PHnULb5AdX9f4tkIQcf+FClhkw="
+}

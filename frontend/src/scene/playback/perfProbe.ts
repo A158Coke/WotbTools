@@ -20,7 +20,7 @@ export interface ArmorStatsView {
   thicknessCalls?: number
   occluderCalls?: number
   colorCalls?: number
-  rt?: Record<string, number> | null
+  rt?: Partial<import('./armorHighlightTypes.js').ArmorRenderTargetStats> | null
 }
 
 export interface PerfProbeDeps {

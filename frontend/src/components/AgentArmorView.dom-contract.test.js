@@ -50,7 +50,7 @@ describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
     expect(kernel).toMatch(/div\.style\.insetInlineStart = ''/)
     expect(kernel).toMatch(/div\.style\.transform = ''/)
     expect(kernel).toMatch(/projectCardAnchor\(trajAnchorWorld, getCamera\(\), rect\.width, rect\.height\)/)
-    expect(kernel).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#turret-controls', '\.armor-back', '\.armor-shot-view-switch'\]\)/)
+    expect(kernel).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#armor-display-panel']\)/)
     const dockCss = template.slice(template.indexOf('.armor-view #traj-info {'))
     const dockRule = dockCss.slice(0, dockCss.indexOf('}'))
     expect(dockRule).toContain('position: absolute')
@@ -60,9 +60,9 @@ describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
     expect(viewer).toContain("const clickInfo = document.getElementById('click-info');")
     expect(viewer).toMatch(/if \(clickInfo\) clickInfo\.style\.display = 'none';/)
     expect(viewer).toMatch(/tc\.markTrajInfoDirty\(\);/)
-    expect(viewer).toMatch(/repositionResultCard: \(\) => \{ tc\.markTrajInfoDirty\(\); tc\.updateTrajInfoPos\(\); \}/)
+    expect(viewer).toMatch(/repositionResultCard\(\) \{\s*tc\.markTrajInfoDirty\(\)\s*tc\.updateTrajInfoPos\(\)\s*\}/)
     expect(viewer).toMatch(/new ResizeObserver\(\(\) => tc\.markTrajInfoDirty\(\)\)/)
-    expect(viewer).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#turret-controls', '\.armor-back', '\.armor-shot-view-switch'\]\)/)
+    expect(viewer).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#armor-display-panel']\)/)
     expect(template).toMatch(/const resultExpanded = ref\(!isShotPage\.value\)/)
     expect(template).toMatch(/watch\(isShotPage, shot => \{ resultExpanded\.value = !shot \}\)/)
     expect(template).toMatch(/watch\(resultExpanded, \(\) => nextTick\(\(\) => viewer\?\.repositionResultCard\?\.\(\)\)\)/)
@@ -77,7 +77,7 @@ describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
     expect(template).toMatch(/> span:last-child:not\(#click-result\)/)
     expect(template).toMatch(/\.armor-view #click-info \.pen \{ color: var\(--green\)/)
     expect(template.indexOf('id="click-info"')).toBeLessThan(template.indexOf('id="corner-tr"'))
-    expect(template).toMatch(/:is\(#info-panel, #tank-selectors, #turret-controls, #debug-info, #click-info\)/)
+    expect(template).toMatch(/:is\(#debug-info, #click-info\)/)
   })
 
   it('模块替换材质沿用客户端材质的双面口径', () => {
@@ -121,8 +121,8 @@ describe('armor adjacent-shot teardown ownership', () => {
     expect(kernel).toMatch(/const shotGen = deps\.loadGen\.get\(\);\s*const currentShot = \(\) => !deps\.isDestroyed\(\) && shotGen === deps\.loadGen\.get\(\);/)
     expect(kernel).toMatch(/fetchReplayShots\(\)\.then\(d => \{\s*if \(!currentShot\(\)\) return;/)
     expect(kernel).toMatch(/const sd = arr\[0\], (?:gltf|sModel) = arr\[1\];\s*if \(!currentShot\(\)\) \{ ml\.disposeDetachedModel\((?:gltf\?\.scene|sModel)\); return null;/)
-    expect(kernel).toContain('if (!destroyed) callback();')
-    expect(kernel).toContain('pendingTimers.forEach(globalThis.clearTimeout)')
+    expect(kernel).toContain('if (!status.destroyed) callback();')
+    expect(kernel).toContain('pendingTimers.forEach(window.clearTimeout)')
     expect(kernel).toMatch(/function showShotError\(msg(?:: string)?\)(?:: void)? \{\s*if \(isDestroyed\(\)\) return;/)
   })
 })
@@ -151,15 +151,23 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(kernel).toMatch(/controls\.target\.set\(aimCenter\.x, aimCenter\.y, aimCenter\.z\);/)
     expect(kernel).toMatch(/camera\.position\.set\(aimCenter\.x, aimCenter\.y, aimCenter\.z - ARMOR_REF_DIST\);/)
     expect(kernel).toMatch(/controls\.target\.set\(0, P\.ty, 0\);/)
-    expect(kernel).toMatch(/const camView = QP\.get\('camview'\) \|\| \(CAMERA_VIEW_PRESETS\.has\(view\) \? view : null\);/)
+    expect(kernel).toMatch(/const camView = QP\.get\('camview'\) \|\| \(view && CAMERA_VIEW_PRESETS\.has\(view\) \? view : null\);/)
   })
-  it('场景风格跟随网页 UI：透明画布、无地面网格、半球光主题表面色', () => {
+  it('场景底色跟随网页主题，粒子与不透明画布内的场景混合', () => {
     const view = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
     expect(kernel).not.toContain('GridHelper')
     expect(kernel).toContain('scene.background = null;')
-    expect(kernel).toContain('antialias: true, alpha: true')
+    expect(kernel).toContain('antialias: true, alpha: false')
+    expect(kernel).toContain("readThemeColor('--color-canvas'")
     expect(kernel).toContain("readThemeColor('--color-surface-2'")
     expect(view).toContain('background: var(--color-canvas);')
+  })
+  it('逐帧推进外观和深度软化，并按车库边界伸展远裁剪面', () => {
+    const loop = read('../scene/tankViewer/tankLoop.ts')
+    const frame = loop.slice(loop.indexOf('function animate('), loop.indexOf('function destroy('))
+    expect(frame).toMatch(/S\.appearance\.show\(\);\s*S\.appearance\.captureAttachmentDepth\(S\.renderer, S\.camera\);/)
+    expect(frame.indexOf('captureAttachmentDepth')).toBeLessThan(frame.indexOf('S.renderer.render('))
+    expect(loop).toMatch(/far = S\.appearance\.garageFarPlane\(S\.camera, 30\);/)
   })
   it('worldOverviewMode 命中/脱靶分支同置、每发重置（MISS 早返回回归）', () => {
     const missStart = kernel.indexOf('const isMiss = !s.target_name;')
@@ -169,7 +177,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(kernel).toMatch(/window\.__worldPenMode = false;[\s\S]{0,160}deps\.setWorldOverviewMode\(false\);/)
   })
   it('mirrorShotData 导出且镜像 via：折线长度在镜像前后不变（点击/热力图共用长度源）', async () => {
-    const { mirrorShotData } = await import('../scene/tankViewer.js')
+    const { mirrorShotData } = await import('../scene/tankViewer.ts')
     const { shotBallisticLength } = await import('../scene/agentData.js')
     const shot = {
       ball_a: [12, 1.5, 4], ball_b: [-90, 0.4, 30],
@@ -183,7 +191,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(shotBallisticLength(shot)).toBeCloseTo(before, 9)
   })
   it('dollyZoomFov 纯函数与视锥锚点回归', async () => {
-    const { dollyZoomFov } = await import('../scene/tankViewer.js')
+    const { dollyZoomFov } = await import('../scene/tankViewer.ts')
     expect(dollyZoomFov(30, true)).toBeCloseTo(50, 6)
     expect(dollyZoomFov(249.3, false)).toBeCloseTo(50, 6)
     expect(dollyZoomFov(15, true)).toBeGreaterThan(50)
@@ -230,13 +238,13 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(kernel).toMatch(/UNMASKED_RENDERER_WEBGL/)
     expect(kernel).toMatch(/contextLost = true/)
     expect(kernel).toMatch(/if \(destroyed \|\| contextLost \|\| !dl\.isInitDone\(\)/)
-    expect(kernel).toMatch(/if \(contextLost && !\(state && state\.contextLost\)\) return;/)
+    expect(kernel).toMatch(/if \(status\.contextLost && !\(state && state\.contextLost\)\) return;/)
     expect(kernel).toMatch(/loadGen\+\+;\s*targetLoadGen\+\+;\s*dl\.bumpShooterLoadGen\(\);/)
     expect(kernel).toMatch(/function animate\(\) \{\s*if \(destroyed \|\| contextLost\) return;/)
     expect(kernel).toMatch(/reportLoad\(\{ state: 'error', message: contextLostMessage\(\), contextLost: true \}\)/)
     expect(kernel).toMatch(/function isContextLost\(\) \{ return contextLost; \}/)
     expect(kernel).toMatch(/collisionMode && penetrationMode/)
-    expect(kernel).toMatch(/penetrationMode && collisionMode/)
+    expect(kernel).toMatch(/on && collisionMode/)
     const clickOwner = read('../scene/viewer/judgmentClick.ts')
     const collisionDispatch = /if \(getCollisionMode\(\)\) \{ showArmorPartInfo\(event, ndcX, ndcY\); return; \}/
     expect(clickOwner).toMatch(collisionDispatch)
@@ -297,7 +305,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     const heatmapPass = read('../scene/viewer/heatmapPasses.ts')
     expect(heatmapPass).toMatch(/rcUniforms\.rcClipEnabled\.value = true;/)
     expect(heatmapPass.replace('rcUniforms.rcClipEnabled.value = true;', '')).not.toMatch(/rcUniforms\.rcClipEnabled\.value = true;/)
-    expect(kernel).toMatch(/return \{[\s\S]*?destroy(?:: destroy)?, retry(?:: retry)?, canPick: \(\) => dl\.canPick\(\), isContextLost(?:: isContextLost)?,/)
+    expect(kernel).toMatch(/return \{[\s\S]*?destroy: destroy,\s*retry: retry,\s*canPick: \(\) => dl\.canPick\(\),\s*isContextLost: isContextLost,/)
     for (const api of [
       /setConfig: (?:\(idx(?:: number)?\) => dl\.applyConfig\(idx\)|\(\.\.\.a\) => dl\.applyConfig\(\.\.\.a\))/,
       /setConfigUiVisible: (?:\(visible(?:: boolean)?\) => dl\.setConfigUiVisible\(visible\)|\(\.\.\.a\) => dl\.setConfigUiVisible\(\.\.\.a\))/,

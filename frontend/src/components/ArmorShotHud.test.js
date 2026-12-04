@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount as mountVue } from '@vue/test-utils'
 import ArmorShotHud from './ArmorShotHud.vue'
 
@@ -28,9 +28,10 @@ beforeEach(() => {
   data.fetchTankData.mockReset().mockResolvedValue(TANK)
   research.loadDevices.mockReset().mockResolvedValue(CATALOG)
 })
+afterEach(() => { document.body.innerHTML = '' })
 
-describe('ArmorShotHud（右上角弹种 + 装备图标）', () => {
-  it('只显示当前弹种的整数穿深，切换/校准只在最后取整', async () => {
+describe('ArmorShotHud（右侧弹种与装备图标）', () => {
+  it('弹种提示中的穿深只在最后取整', async () => {
     const shells = [
       { type: 'ap', name: 'AP M73', penetration: 200.49 }, { type: 'ap_cr_premium', penetration: 300.49 },
       { type: 'heat', penetration: 310.5 }, { type: 'he', penetration: 60.5 },
@@ -43,8 +44,6 @@ describe('ArmorShotHud（右上角弹种 + 装备图标）', () => {
       await wrapper.setProps({ eqcal })
       for (let shell = 0; shell < expected.length; shell++) {
         await wrapper.setProps({ shell })
-        expect(wrapper.findAll('[data-testid="hud-penetration"]')).toHaveLength(1)
-        expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe(`${expected[shell]} mm`)
         const button = wrapper.get(`[data-testid="hud-shell-${shell}"]`)
         expect(button.text()).toBe('')
         expect(button.attributes('title')).toContain(`${expected[shell]}mm`)
@@ -52,13 +51,13 @@ describe('ArmorShotHud（右上角弹种 + 装备图标）', () => {
       }
     }
     await wrapper.setProps({ shell: 0, eqenh: '1', eqpitch: '1', pitchAvailable: true })
-    expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe('213 mm')
-    expect(wrapper.get('.hud-shell-name').text()).toBe('AP M73')
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain(' · 213mm · ')
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toMatch(/^AP M73 · 213mm/)
     expect(data.fetchTankData).toHaveBeenCalledOnce()
     expect(shells[0].penetration).toBe(200.49)
   })
 
-  it('突击弹按当前距离显示期望伤害与倍率（APCR 专用）', async () => {
+  it('突击弹图标提示按当前距离计算期望伤害（APCR 专用）', async () => {
     data.fetchTankData.mockResolvedValueOnce({
       mechanics: [{
         name: 'TrayShell',
@@ -80,37 +79,20 @@ describe('ArmorShotHud（右上角弹种 + 装备图标）', () => {
     })
     const wrapper = mount(ArmorShotHud, { props: { shooterId: 1 } })
     await flushPromises()
-    expect(wrapper.get('label[for="armor-distance"]').text()).toBe('armor.distance_short')
-    expect(wrapper.get('.hud-damage-label').text()).toContain('armor.estimated_damage')
-    for (const [distance, damage, multiplier] of [[30, '434', '×140%'], [100, '372', '×120%'], [150, '310', '×100%'], [500, '248', '×80%']]) {
+    const title = index => wrapper.get(`[data-testid="hud-shell-${index}"]`).attributes('title')
+    for (const [distance, damage] of [[30, 434], [100, 372], [150, 310], [500, 248]]) {
       await wrapper.setProps({ distanceState: { ...distanceState, distance } })
-      await wrapper.setProps({ shell: 0 })
-      expect(wrapper.get('[data-testid="hud-damage"]').text()).toBe(`${damage} HP`)
-      expect(wrapper.get('[data-testid="hud-multiplier"]').text()).toBe(multiplier)
+      expect(title(0).endsWith(` · ${damage}`)).toBe(true)
     }
-    await wrapper.setProps({ shell: 0, distanceState: { ...distanceState, distance: 50, exactDistance: 50.4 } })
-    expect(wrapper.get('[data-testid="hud-damage"]').text()).toBe('372 HP')
-    expect(wrapper.get('[data-testid="hud-multiplier"]').text()).toBe('×120%')
+    await wrapper.setProps({ distanceState: { ...distanceState, distance: 50, exactDistance: 50.4 } })
+    expect(title(0).endsWith(' · 372')).toBe(true)
     await wrapper.setProps({ distanceState: { ...distanceState, distance: 50, exactDistance: 50 } })
-    expect(wrapper.get('[data-testid="hud-damage"]').text()).toBe('434 HP')
-    expect(wrapper.get('[data-testid="hud-multiplier"]').text()).toBe('×140%')
-    await wrapper.setProps({ shotState: { distance: 48, exactDistance: 48.4, factor: 1.4 } })
-    expect(wrapper.get('[data-testid="hud-shot-distance"]').text()).toContain('48.4')
-    expect(wrapper.get('[data-testid="hud-shot-multiplier"]').text()).toBe('×140%')
-    await wrapper.setProps({ distanceState: { ...distanceState, distance: 300, exactDistance: 300.4 } })
-    expect(wrapper.get('[data-testid="hud-shot-distance"]').text()).toContain('48.4')
-    expect(wrapper.get('[data-testid="hud-shot-multiplier"]').text()).toBe('×140%')
-    await wrapper.setProps({ distanceState: { ...distanceState, distance: 700, readOnly: true } })
-    expect(wrapper.find('[data-testid="hud-shot"]').exists()).toBe(false)
-    await wrapper.setProps({ shell: 0, distanceState: null, shotState: null })
-    expect(wrapper.get('[data-testid="hud-damage"]').text()).toBe('— HP')
-    expect(wrapper.find('[data-testid="hud-multiplier"]').exists()).toBe(false)
+    expect(title(0).endsWith(' · 434')).toBe(true)
+    await wrapper.setProps({ distanceState: null })
+    expect(title(0).endsWith(' · 434')).toBe(false)
     await wrapper.setProps({ distanceState: { ...distanceState, distance: 150 } })
-    for (const [shell, damage] of [[1, '310 HP'], [2, '520 HP']]) {
-      await wrapper.setProps({ shell })
-      expect(wrapper.get('[data-testid="hud-damage"]').text()).toBe(damage)
-      expect(wrapper.find('[data-testid="hud-multiplier"]').exists()).toBe(false)
-    }
+    expect(title(1).endsWith(' · 310')).toBe(true)
+    expect(title(2).endsWith(' · 520')).toBe(true)
   })
 
   it('按各炮弹near/far衰减，包含有衰减的HEAT；HE/缺far/等值保持', async () => {
@@ -128,40 +110,21 @@ describe('ArmorShotHud（右上角弹种 + 装备图标）', () => {
       await wrapper.setProps({ distanceState: { ...distanceState, distance } })
       for (let shell = 0; shell < values.length; shell++) {
         await wrapper.setProps({ shell })
-        expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe(`${values[shell]} mm`)
+        expect(wrapper.get(`[data-testid="hud-shell-${shell}"]`).attributes('title')).toContain(` · ${values[shell]}mm · `)
       }
     }
     await wrapper.setProps({ shell: 0, eqcal: '1' })
-    expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe('276 mm')
-  })
-
-  it('滑杆发意图，读数由场景回传；未就绪和回放只读', async () => {
-    const wrapper = mount(ArmorShotHud, { props: { shooterId: 1 } })
-    await flushPromises()
-    const slider = wrapper.get('[data-testid="hud-distance"]')
-    await slider.setValue('300')
-    expect(wrapper.emitted('distance').at(-1)).toEqual([300])
-    expect(wrapper.get('[data-testid="hud-distance-value"]').text()).toContain('100')
-    expect(wrapper.get('label[for="armor-distance"]').text()).toBe('armor.distance_short')
-    await wrapper.setProps({ distanceState: { ...distanceState, distance: 700, readOnly: true } })
-    expect(slider.attributes('disabled')).toBeDefined()
-    expect(wrapper.get('label[for="armor-distance"]').text()).toBe('armor.distance_recorded_short')
-    expect(wrapper.get('[data-testid="hud-distance-value"]').text()).toContain('700')
-    await slider.trigger('input')
-    expect(wrapper.emitted('distance')).toHaveLength(1)
-    await wrapper.setProps({ distanceState: null })
-    expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe('— mm')
-    expect(slider.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain(' · 276mm · ')
   })
 
   it('回放校准默认值参与穿深，显式关闭优先', async () => {
     const wrapper = mount(ArmorShotHud, { props: { shooterId: 1, calibratedDefault: true } })
     await flushPromises()
-    expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe('233 mm')
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain(' · 233mm · ')
     await wrapper.setProps({ eqcal: '0' })
-    expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe('220 mm')
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain(' · 220mm · ')
     await wrapper.setProps({ eqcal: null })
-    expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe('233 mm')
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain(' · 233mm · ')
   })
 
   it('缺失和非法穿深显示破折号，不伪造成零', async () => {
@@ -170,7 +133,7 @@ describe('ArmorShotHud（右上角弹种 + 装备图标）', () => {
     await flushPromises()
     for (let shell = 0; shell < 6; shell++) {
       await wrapper.setProps({ shell })
-      expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe(shell === 5 ? '0 mm' : '— mm')
+      expect(wrapper.get(`[data-testid="hud-shell-${shell}"]`).attributes('title')).toContain(shell === 5 ? ' · 0mm · ' : ' · —mm · ')
     }
   })
 
@@ -233,6 +196,48 @@ describe('ArmorShotHud（右上角弹种 + 装备图标）', () => {
     expect(none.findAll('[data-testid^="hud-shell-"]')).toHaveLength(0)
   })
 
+  it('点按弹种图标展开可见参数面板，触屏无需依赖 title；再点收起', async () => {
+    const wrapper = mount(ArmorShotHud, { props: { shooterId: 1 }, attachTo: document.body })
+    await flushPromises()
+    const detail = () => document.querySelector('[data-testid="armor-shell-detail"]')
+    const button = index => wrapper.get(`[data-testid="hud-shell-${index}"]`)
+    expect(detail()).toBeNull()
+    expect(button(0).attributes('aria-expanded')).toBe('false')
+
+    await button(0).trigger('click')
+    await flushPromises()
+    expect(detail()).not.toBeNull()
+    expect(button(0).attributes('aria-expanded')).toBe('true')
+    expect(detail().textContent).toContain('220')
+    expect(detail().textContent).toContain('mm')
+    expect(detail().textContent).toContain('300')
+    expect(detail().textContent).toContain('armor.shell_distance_basis')
+
+    await button(0).trigger('click')
+    await flushPromises()
+    expect(detail()).toBeNull()
+    expect(button(0).attributes('aria-expanded')).toBe('false')
+
+    await button(1).trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('shell').at(-1)).toEqual([1])
+    expect(detail()).not.toBeNull()
+    expect(detail().textContent).toContain('300')
+    expect(detail().textContent).toContain('280')
+    expect(button(1).attributes('aria-expanded')).toBe('true')
+    expect(button(0).attributes('aria-expanded')).toBe('false')
+    // 父级把点击结果同步回 shell prop：同一下标不得误收起
+    await wrapper.setProps({ shell: 1 })
+    await flushPromises()
+    expect(detail()).not.toBeNull()
+
+    // 外部改选弹种（如 URL 回退）时收起，避免面板继续展示旧弹种
+    await wrapper.setProps({ shell: 0 })
+    await flushPromises()
+    expect(detail()).toBeNull()
+    wrapper.unmount()
+  })
+
   it('切换到无弹表配置时 ready 变 false，交还原生控件', async () => {
     data.fetchTankData.mockResolvedValueOnce({
       tank_id: 1,
@@ -277,7 +282,7 @@ describe('ArmorShotHud（右上角弹种 + 装备图标）', () => {
     await flushPromises()
     expect(data.fetchTankData).toHaveBeenLastCalledWith(1, { upgrade: 'top', abilities: '101,201' })
     expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain('330mm')
-    expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe('330 mm')
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain(' · 330mm · ')
     resolveStock(TANK)
     await flushPromises()
     expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain('330mm')
@@ -286,7 +291,7 @@ describe('ArmorShotHud（右上角弹种 + 装备图标）', () => {
     await flushPromises()
     expect(data.fetchTankData).toHaveBeenLastCalledWith(1, { upgrade: 'stock', abilities: '101,201' })
     expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain('220mm')
-    expect(wrapper.get('[data-testid="hud-penetration"]').text()).toBe('220 mm')
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain(' · 220mm · ')
   })
 
   it('custom（部分研发）射手：HUD 与场景同口径，不折叠成 top', async () => {

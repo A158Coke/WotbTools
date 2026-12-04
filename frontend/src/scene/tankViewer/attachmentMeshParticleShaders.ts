@@ -1,0 +1,252 @@
+import { alphaSegmentsGlsl } from '../playback/attachmentAlphaCurve.js'
+import type { ParticleBlend } from '../playback/particleBlending.js'
+import { softParticleDistance, softParticleFragment, softParticleOutput } from '../playback/softParticleShader.js'
+
+export const attachmentMeshParticleVertex = () => `
+
+      uniform vec3 uLodDistances;
+      uniform vec3 uMotionDisplacement;
+      uniform mat3 uMotionBasis;
+      uniform mat3 uFixedBasis;
+      uniform vec4 uLodMask;
+      varying vec2 vAtlasUv;
+      varying float vLodActive;
+      #if MESH_VERTEX_ANIMATION
+        uniform sampler2D uVertexTexture;
+        uniform vec4 uVertexRect;
+        uniform float uVertexAmplitude;
+      #endif
+      #if MESH_VERTEX_COLOR
+        varying vec4 vMeshVertexColor;
+      #endif
+      #if MESH_FRESNEL
+        varying float vMeshFresnel;
+        uniform vec2 uFresnel;
+      #endif
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      ${softParticleDistance}
+      void main() {
+        vAtlasUv = uv;
+        #if MESH_VERTEX_COLOR
+          vMeshVertexColor = color;
+        #endif
+        #if MESH_FRESNEL
+          vec3 localNormal = uMotionBasis * normal;
+          #if MESH_WORLD_FACING
+            vec3 viewNormal = mat3(viewMatrix) * vec3(localNormal.x, localNormal.z, -localNormal.y);
+          #elif MESH_CAMERA_FACING
+            vec3 viewNormal = localNormal;
+          #else
+            vec3 viewNormal = mat3(modelViewMatrix) * localNormal;
+          #endif
+          // The shipped mesh shader passes the signed dot with the camera's forward direction.
+          float normalDotCamera = -normalize(viewNormal).z;
+          vMeshFresnel = mix(uFresnel.x, 1.0, pow(max(0.0, 1.0 - normalDotCamera), uFresnel.y));
+        #endif
+        float distanceToEmitter = length(modelViewMatrix[3].xyz);
+        int lod = distanceToEmitter < uLodDistances.x ? 0 : distanceToEmitter < uLodDistances.y ? 1
+          : distanceToEmitter < uLodDistances.z ? 2 : 3;
+        vLodActive = uLodMask[lod];
+        vec3 modelPos = position;
+        #if MESH_VERTEX_ANIMATION
+          vec2 animationUv = uVertexRect.xy + uv * uVertexRect.zw;
+          float displacement = textureLod(uVertexTexture, animationUv, 0.0).r * 2.0 - 1.0;
+          #if MESH_VERTEX_COLOR && MESH_VERTEX_ANIMATION_MASK
+            displacement *= color.r;
+          #endif
+          modelPos += normal * (displacement * uVertexAmplitude);
+        #endif
+        vec4 center;
+        #if MESH_MOTION
+          center = modelViewMatrix * vec4(uMotionDisplacement, 1.0);
+          vec3 local = uMotionBasis * modelPos;
+          #if MESH_CAMERA_FACING && MESH_NO_SCALE
+            center.xyz += local;
+          #elif MESH_CAMERA_FACING
+            center.xyz += local * length(modelViewMatrix[0].xyz);
+          #elif MESH_WORLD_FACING
+            center.xyz += mat3(viewMatrix) * vec3(local.x, local.z, -local.y);
+          #elif MESH_NO_SCALE
+            mat3 socket = mat3(normalize(modelViewMatrix[0].xyz), normalize(modelViewMatrix[1].xyz),
+                               normalize(modelViewMatrix[2].xyz));
+            center.xyz += socket * local;
+          #else
+            center.xyz += mat3(modelViewMatrix) * local;
+          #endif
+        #elif MESH_FIXED_BASIS
+          center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+          mat3 socket = mat3(normalize(modelViewMatrix[0].xyz), normalize(modelViewMatrix[1].xyz),
+                             normalize(modelViewMatrix[2].xyz));
+          center.xyz += socket * uFixedBasis * position;
+        #else
+          center = modelViewMatrix * vec4(position, 1.0);
+        #endif
+        #if SOFT_PARTICLES
+          vSoftDistance = -center.z;
+        #endif
+        gl_Position = projectionMatrix * center;
+        #include <logdepthbuf_vertex>
+      }`
+
+export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
+      uniform sampler2D uSprite;
+      uniform vec2 uMeshUvScale;
+      uniform vec2 uMaskUvScale;
+      uniform vec4 uUvMotion;
+      #if MESH_NOISE
+        uniform sampler2D uNoise;
+        uniform vec4 uNoiseRect;
+        uniform vec2 uNoiseSpeed;
+        uniform float uNoiseStrength;
+      #endif
+      #if MESH_FLOW
+        uniform sampler2D uFlow;
+        uniform vec4 uFlowRect;
+        uniform vec2 uFlowRateAndStrength;
+        uniform vec2 uFlowUvScale;
+        uniform vec2 uFlowUvSpeed;
+      #endif
+      uniform vec4 uRects[FRAME_COUNT];
+      uniform int uVertexFrame;
+      uniform float uFps;
+      uniform float uLoopFrames;
+      uniform float uBlendFrames;
+      #if MASK_FRAMES > 0
+        uniform sampler2D uMask;
+        uniform vec4 uMaskRects[MASK_FRAMES];
+      #endif
+      uniform vec3 uColor;
+      uniform vec4 uAlpha[ALPHA_KEYS];
+      uniform int uAlphaSteps;
+      uniform vec4 uTiming;
+      uniform float uDuration;
+      uniform float uRepeatCount;
+      uniform float uPrewarm;
+      uniform float uOffset;
+      uniform float uTime;
+      varying vec2 vAtlasUv;
+      varying float vLodActive;
+      #if MESH_VERTEX_COLOR
+        varying vec4 vMeshVertexColor;
+      #endif
+      #if MESH_FRESNEL
+        varying float vMeshFresnel;
+        uniform vec2 uFresnel;
+      #endif
+      #include <logdepthbuf_pars_fragment>
+      ${softParticleFragment}
+      ${alphaSegmentsGlsl}
+
+      float opacityAt(float t) {
+        if (t <= uAlpha[0].x) return uAlpha[0].y;
+        for (int i = 1; i < ALPHA_KEYS; i++) {
+          vec4 a = uAlpha[i - 1];
+          vec4 b = uAlpha[i];
+          if (t < b.x) {
+            if ((uAlphaSteps & (1 << (i - 1))) != 0) return a.y;
+            float d = b.x - a.x;
+            float u = (t - a.x) / d;
+            float p = a.y + d * a.z / 3.0;
+            float q = b.y - d * a.w / 3.0;
+            return mix(mix(mix(a.y, p, u), mix(p, q, u), u),
+                       mix(mix(p, q, u), mix(q, b.y, u), u), u);
+          }
+        }
+        return uAlpha[ALPHA_KEYS - 1].y;
+      }
+
+      float birthsAt(float time) {
+        return floor(max(0.0, min(time, uTiming.y) - uTiming.x) * uTiming.w);
+      }
+
+      void main() {
+        float elapsed = uTime - uOffset + uPrewarm;
+        if (uTime < uOffset || vLodActive < 0.5 || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)) discard;
+        #if PLAY_ONCE
+          float phase = elapsed;
+        #else
+          float phase = mod(elapsed, uDuration);
+        #endif
+        #if SINGLE_MESH_PARTICLE
+          if (phase < uTiming.x) discard;
+          float birth = uTiming.x + floor((phase - uTiming.x) / uTiming.z) * uTiming.z;
+          if (birth >= uTiming.y) discard;
+          float age = phase - birth;
+          float count = 1.0;
+        #else
+          float born = birthsAt(phase);
+          float count = born - birthsAt(phase - uTiming.z);
+          if (count < 1.0) discard;
+          float age = phase - uTiming.x - born / uTiming.w;
+        #endif
+        #include <logdepthbuf_fragment>
+        float frameAt = age * uFps;
+        float frameNumber = floor(frameAt);
+        int frame = int(uLoopFrames > 0.5 ? mod(frameNumber, float(FRAME_COUNT))
+          : min(frameNumber, float(FRAME_COUNT - 1)));
+        #if MESH_VERTEX_ANIMATION
+          frame = uVertexFrame;
+        #endif
+        vec4 rect = uRects[frame];
+        vec2 albedoUv = rect.xy + vAtlasUv * rect.zw * uMeshUvScale + uUvMotion.xy;
+        #if MESH_NOISE
+          float rawNoise = texture2D(uNoise, uNoiseRect.xy + vAtlasUv * uNoiseRect.zw + age * uNoiseSpeed).r;
+        #endif
+        #if MESH_FLOW
+          vec2 uv = rect.xy + (albedoUv - rect.xy) * uFlowUvScale + age * uFlowUvSpeed;
+          vec2 direction = texture2D(uFlow, uFlowRect.xy + vAtlasUv * uFlowRect.zw).rg * 2.0 - 1.0;
+          #if MESH_NOISE
+            direction *= rawNoise * uNoiseStrength;
+          #endif
+          vec2 flowPhases = fract(age * uFlowRateAndStrength.x + vec2(0.0, 0.5)) - 0.5;
+          vec2 offsets = flowPhases * uFlowRateAndStrength.y;
+          vec4 sprite = mix(texture2D(uSprite, uv + direction * offsets.x),
+                            texture2D(uSprite, uv + direction * offsets.y), abs(flowPhases.x * 2.0));
+        #else
+          #if MESH_NOISE
+            albedoUv += vec2((rawNoise * 2.0 - 1.0) * uNoiseStrength);
+          #endif
+          vec4 sprite = texture2D(uSprite, albedoUv);
+        #endif
+        #if FRAME_COUNT > 1
+          if (uBlendFrames > 0.5) {
+            int nextFrame = uLoopFrames > 0.5 ? (frame + 1) % FRAME_COUNT : min(frame + 1, FRAME_COUNT - 1);
+            vec4 nextRect = uRects[nextFrame];
+            sprite = mix(sprite, texture2D(uSprite, nextRect.xy + vAtlasUv * nextRect.zw), fract(frameAt));
+          }
+        #endif
+        #if ALPHA_SEGMENTS > 0
+          float opacity = segmentedAlpha(age / uTiming.z);
+        #else
+          float opacity = opacityAt(age / uTiming.z);
+        #endif
+        vec4 color = sprite * vec4(uColor, clamp(opacity, 0.0, 1.0));
+        #if MESH_VERTEX_COLOR
+          #if MESH_VERTEX_ANIMATION_MASK
+            color.a *= vMeshVertexColor.a;
+          #else
+            color *= vMeshVertexColor;
+          #endif
+        #endif
+        #if MESH_FRESNEL
+          color.a *= vMeshFresnel;
+        #endif
+        #if MASK_FRAMES > 0
+          vec4 maskRect = uMaskRects[min(frame, MASK_FRAMES - 1)];
+          color *= texture2D(uMask, maskRect.xy + vAtlasUv * maskRect.zw * uMaskUvScale + uUvMotion.zw);
+        #endif
+        #if MESH_PREMULTIPLIED
+          // The mesh shader uses ONE, INV_SRC_ALPHA without the sprite shader's fuse step.
+          // Composite identical stationary births as a geometric series.
+          if (count > 1.0) {
+            float coverage = 1.0 - pow(1.0 - color.a, count);
+            color.rgb *= color.a > 0.0 ? coverage / color.a : count;
+            color.a = coverage;
+          }
+        #else
+          color.rgb *= count;
+        #endif
+        gl_FragColor = color;
+        ${softParticleOutput(blend)}
+      }`

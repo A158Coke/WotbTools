@@ -34,11 +34,18 @@ jobs:
         run: bash scripts/ci/run-with-network-retry.sh "Pull Loki image" docker pull grafana/loki:3.3.2
       - name: Pull Alloy image with bounded network retry
         run: bash scripts/ci/run-with-network-retry.sh "Pull Alloy image" docker pull grafana/alloy:v1.4.2
-      - name: Prometheus config validation
-        run: >-
-          docker run --rm --entrypoint promtool
-          -v "$PWD/deploy/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"
-          prom/prometheus:v2.55.1 check config /etc/prometheus/prometheus.yml
+      - name: Prometheus config and production anomaly rule tests
+        run: |
+          promtool() {
+            docker run --rm --entrypoint promtool \
+              -v "$PWD/deploy/observability/prometheus:/etc/prometheus:ro" \
+              --workdir /etc/prometheus prom/prometheus:v2.55.1 "$@"
+          }
+          promtool check config prometheus.yml
+          promtool check rules production-anomalies.yml
+          promtool test rules production-anomalies.test.yml
+      - name: Production health investigation tests
+        run: python3 -m unittest discover -s deploy/observability/production-health -p 'test_*.py'
       - name: Loki config validation
         run: >-
           docker run --rm --entrypoint loki
@@ -187,3 +194,18 @@ jobs:
           tofu fmt -check -recursive
           tofu init -backend=false -input=false
           tofu validate
+  production_health_drill:
+    name: Production health / two firing and recovery cycles
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.head_sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - name: Check the investigation contract and budget
+        run: python -m unittest discover -s deploy/observability/production-health/tests -v
+      - name: Run isolated Grafana MCP and detector drill
+        run: bash deploy/test-production-health.sh

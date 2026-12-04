@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 readonly WOTB_DIR="${WOTB_TX_DIR:-/opt/wotb-tx}"
 readonly INCOMING_DIR="${WOTB_TX_INCOMING_DIR:-$WOTB_DIR/deploy.incoming/deploy/tx}"
+readonly FACT_WRITER="$INCOMING_DIR/../record-running-deployment.py"
 readonly LIVE_DEPLOY_DIR="$WOTB_DIR/deploy"
 LIVE_COMPOSE="$LIVE_DEPLOY_DIR/docker-compose.yml"
 readonly LIVE_COMMON="$LIVE_DEPLOY_DIR/common.compose.yml"
@@ -273,7 +274,8 @@ stop_failed_service() {
   case "$service" in
     keycloak|wotb-frontend|business-api|caddy|alloy-tx)
       echo "Stopping failed affected TX service: $service"
-      docker compose -p deploy -f "$LIVE_COMMON" -f "$LIVE_COMPOSE" stop "$service" || true
+      docker compose -p deploy -f "$LIVE_COMMON" -f "$LIVE_COMPOSE" stop "$service" ||
+        echo "ERROR: could not stop $service; check the running container immediately." >&2
       ;;
     *) echo "Not stopping TX dependency after a failed health check: ${service:-unknown}" >&2 ;;
   esac
@@ -308,11 +310,18 @@ apply_and_check() {
 }
 main() {
   validate_inputs
+  if is_selected business-api; then
+    [ -f "$FACT_WRITER" ] && [ -r "$FACT_WRITER" ] && python3 "$FACT_WRITER" --help >/dev/null \
+      || die "Python 3 and a readable staged record-running-deployment.py are required."
+  fi
   preflight_host
   require_tofu_provisioning
   mkdir -p "$WOTB_DIR" "$INCOMING_DIR"
   acquire_deploy_lock
   stage_and_validate
+  if is_selected business-api; then
+    install -d -m 0755 "$WOTB_DIR/deployment-facts/business-api"
+  fi
   require_frontend_backend
   assert_stateful_volume_identity
   pull_images || die "TX image pull failed; live TX deployment was not changed."
@@ -321,6 +330,16 @@ main() {
     diagnostics
     stop_failed_service
     die "TX blocking health failed; no automatic recovery, DNS action, or Yecao action was attempted."
+  fi
+  if is_selected business-api; then
+    if ! python3 "$FACT_WRITER" "$WOTB_DIR/deployment-facts/business-api" business-api \
+      "$(docker compose -p deploy -f "$LIVE_COMMON" -f "$LIVE_COMPOSE" ps -q business-api)" \
+      "$CONFIG_SHA_VALUE" "$TX_BUSINESS_API_IMAGE_REF_VALUE"; then
+      FAILED_SERVICE=business-api
+      stop_failed_service
+      diagnostics
+      die "business-api deployment identity could not be recorded."
+    fi
   fi
   echo "TX deployment completed: config=$CONFIG_SHA_VALUE service=$DEPLOY_SERVICES_RAW"
 }

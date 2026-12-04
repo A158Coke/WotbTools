@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useId } from 'vue'
+import { Check } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { itemIconUrl } from '../utils/researchCatalog.js'
 import { fmtNum } from '../scene/tankMeta.js'
@@ -21,6 +23,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits(['update'])
 const { t } = useI18n()
+const headingId = useId()
 const GROUPS = ['attack', 'defence', 'specialization']
 const LEVELS = [0, 1, 2]
 function slotIndex(level: number, group: string) {
@@ -113,7 +116,7 @@ function deviceChoice(index: number, choice: 0 | 1) {
 </script>
 
 <template>
-    <section class="tp-config-block">
+    <section class="tp-config-block tp-equipment">
       <div class="tp-block-head tp-loadout-head">
         <h3>{{ t('agentTanks.configurator.equipment') }}</h3>
         <span class="tp-muted tp-loadout-hint">{{ t('agentTanks.configurator.equipment_hint') }}</span>
@@ -122,10 +125,12 @@ function deviceChoice(index: number, choice: 0 | 1) {
       </div>
       <div class="tp-dev-matrix" role="group" :aria-label="t('agentTanks.configurator.equipment')">
         <div class="tp-dev-corner" aria-hidden="true"></div>
-        <div v-for="group in GROUPS" :key="group" class="tp-dev-group">{{ t(`agentTanks.configurator.groups.${group}`) }}</div>
+        <div v-for="group in GROUPS" :key="group" :id="headingId + group" class="tp-dev-group">{{ t(`agentTanks.configurator.groups.${group}`) }}</div>
         <template v-for="level in LEVELS" :key="level">
-          <div class="tp-dev-level">{{ t(`agentTanks.configurator.level_${level + 1}`) }}</div>
-          <div v-for="group in GROUPS" :key="`${level}-${group}`" class="tp-dev-slot">
+          <div :id="headingId + level" class="tp-dev-level">{{ t(`agentTanks.configurator.level_${level + 1}`) }}</div>
+          <div v-for="group in GROUPS" :key="`${level}-${group}`" class="tp-dev-slot" role="group"
+            :aria-labelledby="[headingId + level, headingId + group].join(' ')"
+          >
             <button
               v-for="choice in [0, 1]"
               :key="choice"
@@ -150,6 +155,7 @@ function deviceChoice(index: number, choice: 0 | 1) {
               <span v-else class="tp-tile-fallback">
                 {{ (deviceLabel(slots[slotIndex(level, group)]?.[choice === 0 ? 'left' : 'right']) || '–').slice(0, 2) }}
               </span>
+              <Check v-if="selection.devices[slotIndex(level, group)] === choice" class="tp-dev-check" :size="14" aria-hidden="true" />
             </button>
           </div>
         </template>
@@ -164,6 +170,7 @@ function deviceChoice(index: number, choice: 0 | 1) {
 .tp-block-head h3 { margin: 0; font: var(--type-body); font-weight: 600; }
 .tp-muted { margin: 0; color: var(--color-text-secondary); font: var(--type-caption); }
 .tp-tile-fallback { color: var(--color-text-secondary); font: var(--type-caption); font-weight: 600; overflow-wrap: anywhere; }
+.tp-equipment { container: equipment / inline-size; }
 .tp-dev-matrix {
   display: grid;
   grid-template-columns: auto repeat(3, minmax(0, 1fr));
@@ -174,7 +181,18 @@ function deviceChoice(index: number, choice: 0 | 1) {
 .tp-dev-group { color: var(--color-text-secondary); font: var(--type-caption); font-weight: 600; text-align: center; overflow-wrap: anywhere; }
 .tp-dev-level { display: flex; align-items: center; color: var(--color-text-secondary); font: var(--type-caption); font-weight: 600; }
 .tp-dev-slot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); min-inline-size: 0; }
+.tp-dev-check {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--color-surface-1);
+  color: var(--color-accent-text);
+  pointer-events: none;
+}
 .tp-dev-btn {
+  position: relative;
   display: grid;
   place-items: center;
   min-block-size: var(--control-h-lg);
@@ -191,8 +209,15 @@ function deviceChoice(index: number, choice: 0 | 1) {
 .tp-dev-btn:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 .tp-dev-btn img { inline-size: 40px; block-size: 40px; object-fit: contain; }
 
-@media (width < 768px) {
-  .tp-dev-matrix { gap: var(--space-3); }
+/* Compact pairs need 3 × (44 + 2 + 44) + 2 × 8 = 286px.
+   Allow another 34px for the level and its gap before keeping the side label. */
+@container equipment (width < 320px) {
+  .tp-dev-corner { display: none; }
+  .tp-dev-matrix { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tp-dev-level { grid-column: 1 / -1; }
+}
+
+@container equipment (width < 360px) {
   .tp-dev-slot { grid-template-columns: repeat(auto-fit, minmax(var(--hit-min-comfortable), 1fr)); gap: calc(var(--space-1) / 2); }
   .tp-dev-btn { min-inline-size: var(--hit-min-comfortable); min-block-size: var(--hit-min-comfortable); padding: 2px; }
   .tp-dev-btn img { inline-size: 32px; block-size: 32px; }

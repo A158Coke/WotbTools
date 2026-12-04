@@ -1,0 +1,13 @@
+# Both operations are idempotent as one nft transaction on an owned table.
+add table inet wotb_worker
+delete table inet wotb_worker
+table inet wotb_worker {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        ct state established,related accept
+        iifname "lo" accept
+        ip saddr {{ worker_management_cidr }} tcp dport {{ worker_preflight_connection.stdout.split()[3] | int }} accept
+        tcp dport {{ worker_preflight_connection.stdout.split()[3] | int }} drop
+        tcp dport 8120 drop
+    }
+}

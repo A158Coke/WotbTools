@@ -175,7 +175,7 @@ export function createRecorderCamera(deps: CameraRuntimeDeps, hooks: {
       }
     }
     applyCameraFov(fov);
-    controls.target.copy(camera.position).addScaledVector(_recorderLook, 30);
+    controls?.target.copy(camera.position).addScaledVector(_recorderLook, 30);
     if (!camera.position.equals(_recorderLastPos) || !camera.quaternion.equals(_recorderLastQuat) || camera.fov !== lastFov) {
       deps.invalidate();
     }
@@ -209,7 +209,7 @@ export function createRecorderCamera(deps: CameraRuntimeDeps, hooks: {
     if (!aim && !gun) { deps.recorderReticle.hide(); return; }
     deps.recorderReticle.update(aim, gun, reticleRadiusPx({
       bloomRaw: sample.bloomRaw, fovDeg: camera.fov, viewportH: stage.y,
-    }));
+    }), deps.reloadStateAt?.(v.def.eid, deps.getT()) ?? null);
   }
   return { recorderVehicle, recorderViewAvailable, loadRecorderCamera, enterRecorderView, leaveRecorderView,
     stepFovRestore, driveRecorderCamera, recorderAimPoint, recorderSample,

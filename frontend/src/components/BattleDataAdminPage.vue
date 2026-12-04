@@ -456,6 +456,7 @@ onBeforeUnmount(() => { ++summaryGeneration; ++listGeneration; ++detailGeneratio
 
 .filters { margin: 0; }
 .filters-advanced { flex: 1 0 100%; }
+.filters-advanced summary { min-block-size: var(--hit-min); align-content: center; cursor: pointer; }
 .filters-advanced-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--form-field-min), 1fr)); gap: var(--space-3); margin-block-start: var(--space-2); }
 .battle-vehicles { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 

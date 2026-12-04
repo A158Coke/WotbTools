@@ -20,9 +20,9 @@ jobs:
         with:
           ref: ${{ inputs.head_sha }}
       - name: TX frontend builder exit cleanup regression
-        run: python3 deploy/test_frontend_builder.py
+        run: python3 scripts/ci/preflight/leaf.py test_frontend_builder
       - name: Frontend image identity consistency regression
-        run: python3 deploy/test_frontend_image_identity.py
+        run: python3 scripts/ci/preflight/leaf.py test_frontend_image_identity
       - uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996 # v6
         with:
           package_json_file: frontend/package.json
@@ -34,6 +34,8 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile
+      - name: Verify local preflight and CI command contracts
+        run: node --test scripts/ci/preflight/tests/*.test.mjs
       # 上游产物 pin（deploy/agent/source.json）的确定性验证：每个 PR 都重新下载
       # v0.1.6 附件并 sha256 校验——pin 漂移/上游重发布在这里 fail，而不是发布日。
       - name: Fetch upstream agent WASM artifact (release pin, sha256 verified)
@@ -44,32 +46,32 @@ jobs:
       # BA-only 时仍由 ci-business-api.yml 的 http_contract 承担）。
       - name: Validate OpenAPI and local refs
         working-directory: frontend
-        run: pnpm run api:lint
+        run: python3 ../scripts/ci/preflight/leaf.py api-lint
       - name: Verify generated HTTP client contract
         working-directory: frontend
-        run: pnpm run api:check
+        run: python3 ../scripts/ci/preflight/leaf.py api-check
       - name: Validate shared Playback fixture
         working-directory: frontend
-        run: pnpm run api:fixture
+        run: python3 ../scripts/ci/preflight/leaf.py api-fixture
       - name: Type check
         working-directory: frontend
-        run: pnpm run typecheck
+        run: python3 ../scripts/ci/preflight/leaf.py typecheck
       - name: TypeScript baseline base→head monotonic guard
         working-directory: frontend
         env:
           BASE_SHA: ${{ inputs.base_sha }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          node scripts/check-typescript-baseline.mjs --base "$BASE_SHA"
+          python3 ../scripts/ci/preflight/leaf.py check-typescript-baseline
       - name: Style lint (design language)
         working-directory: frontend
-        run: pnpm run lint:css
+        run: python3 ../scripts/ci/preflight/leaf.py lint-css
       - name: Unit tests
         working-directory: frontend
-        run: pnpm test
+        run: python3 ../scripts/ci/preflight/leaf.py test
       - name: Build
         working-directory: frontend
-        run: pnpm run build
+        run: python3 ../scripts/ci/preflight/leaf.py build
       # dist 契约 smoke：Agent WASM 产物必须是 commit-addressed 的
       #（`/wasm/<deploy/agent/source.json ref>/`），fingerprint 与 pin 逐字段一致，且
       # stable `/wasm/wotb_replay_wasm.js` 不再存在。校验实现与生产 Docker build 共用
@@ -78,10 +80,10 @@ jobs:
       # 不做存在性检查，缺产物构建仍绿——在此显式把住。
       - name: Agent WASM dist contract smoke
         working-directory: frontend
-        run: node scripts/verify-agent-wasm-dist.mjs --dist dist
+        run: python3 ../scripts/ci/preflight/leaf.py verify-agent-wasm-dist
       - name: Bundle separation check
         working-directory: frontend
-        run: node scripts/check-bundle-separation.mjs
+        run: python3 ../scripts/ci/preflight/leaf.py check-bundle-separation
       - name: Production Docker build and payload baseline
         run: |
           set -euo pipefail
@@ -117,55 +119,49 @@ jobs:
           # winter）只影响配色 → 只保留 summer 全矩阵；读取主题值的断言各保留一个 winter 场景
           # （catalog docs 桌面对比度、3D roster 冬季对比度、pb-collapse 冬季对比度）。
           - label: Playback/Workspace interaction (1/3)
-            script: test:browser-interaction
-            args: --shard 1/3
+            check: browser-interaction-1
           - label: Playback/Workspace interaction (2/3)
-            script: test:browser-interaction
-            args: --shard 2/3
+            check: browser-interaction-2
           - label: Playback/Workspace interaction (3/3)
-            script: test:browser-interaction
-            args: --shard 3/3
+            check: browser-interaction-3
           # 串行 33 场景的装甲查看器门禁是最慢的两条之一；切分方式与交互门禁相同，
           # picker 场景约占套件耗时三分之一（5 个 summer 视口/形态），按下标取模切成三片。
           - label: Armor viewer mobile layout (1/3)
-            script: test:browser-armor-mobile
-            args: --shard 1/3
+            check: browser-armor-mobile-1
           - label: Armor viewer mobile layout (2/3)
-            script: test:browser-armor-mobile
-            args: --shard 2/3
+            check: browser-armor-mobile-2
           - label: Armor viewer mobile layout (3/3)
-            script: test:browser-armor-mobile
-            args: --shard 3/3
+            check: browser-armor-mobile-3
           # 装甲查看器瞄准交互（Pointer Events × OrbitControls）同样只有真浏览器 + 真实输入能验证。
           # 门禁自带确定性夹具资产包（frontend/scripts/browser-fixtures/fixture-asset-pack.mjs：
           # 进程内资产源 + 构造的 hull/turret_01/gun_01 GLB），不需要真实资产、不 SKIP。
           - label: Armor viewer aiming interaction
-            script: test:browser-armor-aiming
+            check: browser-armor-aiming
           # 间隙甲厚度通道「背面开放板」等效厚度（真实 GPU readback）：SPACED_FRAG 的
           # BackSide clone 必须按 FLIP_SIDED 翻回几何法线，20mm 背面屏 R=0.1（回归值 100000）。
           # 该不变量的行为证据在浏览器里，不在源码正则里。
           - label: Armor viewer spaced backside thickness
-            script: test:browser-armor-spaced-backside
+            check: browser-armor-spaced-backside
           - label: Creator recommendations
-            script: test:browser-creators
+            check: browser-creators
           # Map Preview 移动布局（2D 正方形地图 / 工具区贴地图 / 全屏按钮可达）
           - label: Map preview mobile layout
-            script: test:browser-map-preview
+            check: browser-map-preview
           # Battle Data 出生侧胜率分段条：四季 + 俄文的 computed style 映射 / 几何门禁
           - label: Battle data spawn bar themes
-            script: test:browser-battle-data
+            check: browser-battle-data
           # ShowcaseHero 紧凑横幅：桌面 compactPosition / 手机 portrait 遮罩层叠 / Replay 高度与矮窗降级
           - label: Showcase hero compact computed styles
-            script: test:browser-showcase-hero
+            check: browser-showcase-hero
           # HoF 管理页吸顶 Tab 条：computed sticky / top==顶栏+space / z-index / 窄屏横向可滚动
           # （生产「百场审核 Tab 不可见」回归，#827）
           - label: HoF admin sticky tabs
-            script: test:browser-hof-admin-tabs
+            check: browser-hof-admin-tabs
           - label: Admin design contract
-            script: test:browser-admin-contract
+            check: browser-admin-contract
           # Replay3D HUD SegmentedControl：受限宽度下 flex:none 不收缩 + 横向滚动 + coarse 命中面积
           - label: Replay3D HUD segmented control
-            script: test:browser-replay3d-hud
+            check: browser-replay3d-hud
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -187,7 +183,7 @@ jobs:
         run: bash scripts/fetch-agent-wasm.sh
       - name: Real-browser ${{ matrix.gate.label }} regression
         working-directory: frontend
-        run: pnpm run ${{ matrix.gate.script }} ${{ matrix.gate.args }}
+        run: python3 ../scripts/ci/preflight/leaf.py ${{ matrix.gate.check }}
 
   # 秒级门禁串行共用一个 runner。一条失败时后续仍继续并让 job 变红，保留每条门禁的失败证据；
   # step 级超时防止单条挂死吃掉整组。
@@ -219,35 +215,35 @@ jobs:
         if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: frontend
-        run: pnpm run test:browser-layout
+        run: python3 ../scripts/ci/preflight/leaf.py test-browser-layout
       - name: Real-browser Feedback flows regression
         if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: frontend
-        run: pnpm run test:browser-feedback
+        run: python3 ../scripts/ci/preflight/leaf.py test-browser-feedback
       - name: Real-browser Mobility readings interaction regression
         if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: frontend
-        run: pnpm run test:browser-mobility-readings
+        run: python3 ../scripts/ci/preflight/leaf.py test-browser-mobility-readings
       - name: Real-browser Mobility picker touch regression
         if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: frontend
-        run: pnpm run test:browser-mobility-picker
+        run: python3 ../scripts/ci/preflight/leaf.py test-browser-mobility-picker
       # 首页 reduced-motion：真实浏览器媒体查询 + computed style + hover，而不是源码正则。
       - name: Real-browser Home reduced motion regression
         if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: frontend
-        run: pnpm run test:browser-home
+        run: python3 ../scripts/ci/preflight/leaf.py test-browser-home
       # 科技树 / compact 页头布局：真实应用 + 真实外壳的几何门禁，锁 DC-ARC-02、
       # 吸底等级条与固定底栏的相对位置；负向对照注入旧 max-block-size 实现。
       - name: Real-browser Tech tree / compact header layout regression
         if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: frontend
-        run: pnpm run test:browser-techtree-layout
+        run: python3 ../scripts/ci/preflight/leaf.py test-browser-techtree-layout
       # 场景材质着色器编译门禁（真 three.js + headless Chrome）：编译失败在页面上
       # 只表现为“物体不渲染”，普通单测/source 断言抓不到；覆盖 ST/lightmap/decal
       # 的 alphaBlend 路由与共享地面 shader。
@@ -255,7 +251,7 @@ jobs:
         if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: frontend
-        run: pnpm run test:shader-check
+        run: python3 ../scripts/ci/preflight/leaf.py test-shader-check
       # 伪全屏 / 沉浸态导航：按 Vue scoped 编译真实 AppShell 样式后做命中测试。
       # 选择器在 scoped 编译中丢失（:global 差异）时菜单按钮仍可见但不可点，
       # 普通单测抓不到；该门禁锁住编译产物 + 安全区定位。
@@ -263,7 +259,7 @@ jobs:
         if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: frontend
-        run: pnpm run test:browser-pseudo-nav
+        run: python3 ../scripts/ci/preflight/leaf.py test-browser-pseudo-nav
 
   # 一分钟量级的门禁，失败语义与 browser-fast 相同。
   browser-medium:
@@ -295,9 +291,9 @@ jobs:
         if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: frontend
-        run: pnpm run test:browser-armor-shot-readiness
+        run: python3 ../scripts/ci/preflight/leaf.py test-browser-armor-shot-readiness
       - name: Real-browser League broadcast directory regression
         if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         timeout-minutes: 10
         working-directory: frontend
-        run: pnpm run test:browser-broadcasts
+        run: python3 ../scripts/ci/preflight/leaf.py test-browser-broadcasts

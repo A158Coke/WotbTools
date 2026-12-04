@@ -1,5 +1,5 @@
-import { computed, ref, watch } from 'vue'
-import type { ComputedRef, Ref } from 'vue'
+import { computed, ref } from 'vue'
+import type { Ref } from 'vue'
 import { loadMapIndex, mapCoverUrl } from '../scene/replaySource.js'
 import { dataVersionId } from '../scene/assetBase.js'
 import { mapImages } from '../data/mapImages.js'
@@ -23,7 +23,7 @@ type MapEntry = {
 }
 type LocalizedMap = MapEntry & { name: string }
 
-export function useMapPreviewCatalog(locale: Ref<string>, authenticated: ComputedRef<boolean>) {
+export function useMapPreviewCatalog(locale: Ref<string>) {
   const rawMaps = ref<MapEntry[]>([])
   const failedThumbs = ref(new Set())
   const failedFallbacks = ref(new Set())
@@ -113,6 +113,7 @@ export function useMapPreviewCatalog(locale: Ref<string>, authenticated: Compute
     next.add(m.key)
     failedFallbacks.value = next
   }
-  watch(authenticated, (ok) => { if (ok && !indexLoaded.value) loadMaps() }, { immediate: true })
+  // Map preview is login-free: the catalog loads as soon as the page mounts.
+  void loadMaps()
   return { maps, visibleMaps, showAllMaps, mapQuery, indexFailed, indexLoaded, loadMaps, onThumbError, onFallbackError }
 }

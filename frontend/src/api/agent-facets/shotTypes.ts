@@ -16,6 +16,8 @@ export interface AgentShotReplay {
   index: number
   time_s: number
   damage: number
+  crit_modules?: number | null
+  destroyed_modules?: number | null
   target_name: string
   target_eid?: number
   is_kill: boolean

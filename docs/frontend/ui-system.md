@@ -58,6 +58,11 @@
 - `tokens.css` 保留现有 layout class；它们从 `tokens/scale.css` 读取 `--layout-content-max` / `--layout-wide-max` / `--layout-workspace-max` 与 `--gutter`。当前最大宽度分别为 1420 / 1720 / 1760px；文本阅读区另用 `--reading-measure`，不限制表格宽度。
 - Showcase 页面层位于 `showcase.css`、`showcase-pages.css`、`showcase-rankings.css`、`showcase-cohesion.css` 和 `showcase-regressions.css`；Profile / HoF 的局部装饰也在这层，颜色全部取语义 token。
 - 页面底色、通用按钮与表格使用语义 token。
+- Showcase Hero（`ShowcaseHero.vue`，design-language DC-THM-03…06、DC-THM-12）按导航分区使用固定 key visual（`src/shared/sectionHeroes.ts` 是唯一映射表）：名人堂三个榜（单场 / 百场 / 三环）、坦克百科列表 / 详情、回放工作台、科技树、地图预览、赛事、社区、账户、文档与后台页；名人堂、社区、赛事等完整档保留 stats / actions，工具页与后台用 compact 档。名人堂单场榜第 1 页在 Hero 之下另有 `HofPodium.vue` 前三名领奖台（大屏 2 · 1 · 3，小屏只显示第 1 名；车辆图缺失或资产源未配置时只隐藏图片），表格仍完整列出前三名。
+- 回放赛后数据的联赛概览（`BattleTable.vue` 的 `.league-overview`）是比分主视觉：复用 `replay` 分区图（`hero-replay.webp`）+ **均匀**遮罩（`--color-canvas` 86%，两队文字左右分布，不用 Hero 的左深右浅遮罩），队伍 Rating 用 `--type-display-hero`，胜方强调色。
+- 公开 Web 首页（`HomePage.vue`）首屏标题展示 WotbTools，主要操作是 Android 下载，同组提供赞助和站内反馈。名人堂实时统计用无底板的文字显示在按钮行下方左侧。当前季节的封面铺满首页正文，从标题区延伸至版本入口下方，手机沿用对应的竖版封面。设计参考见[首页预览截图](homepage-design-reference.png)。
+  - 首页以「查看版本变更」收尾。它从 `/diffs/index.json` 读取最后一组可对比版本并直达对应页面。目录未就绪时仍可进入版本变更页。
+  - `test:browser-home` 覆盖版本导航、手机布局、减少动效和玻璃表面偏好。Android 与本地 Web 默认进入回放，开发时可用 `/?view=home` 预览首页。
 - 页面环境背景由 `AppShell.vue` 管理。首屏及切换主题或横竖屏时先显示画布底色，当前背景图解码成功后淡入。减少动效时直接显示。旧主题的解码结果不能覆盖当前主题，图片解码失败时沿用画布底色。
 - Showcase Hero（`ShowcaseHero.vue`，design-language DC-THM-03…06、DC-THM-12）按导航分区使用固定 key visual（`src/shared/sectionHeroes.ts` 是唯一映射表）：名人堂三个榜（单场 / 百场 / 三环）、坦克百科列表 / 详情、回放工作台、科技树、地图预览、赛事、社区、账户、文档与后台页；名人堂、社区、赛事等完整档保留 stats / actions，工具页与后台用 compact 档。名人堂单场榜第 1 页在 Hero 之下另有 `HofPodium.vue` 前三名领奖台（大屏 2 · 1 · 3，小屏只显示第 1 名；车辆图缺失或资产源未配置时只隐藏图片），表格仍完整列出前三名。
 - 回放赛后数据的联赛概览（`BattleTable.vue` 的 `.league-overview`）是比分主视觉：复用 `replay` 分区图（`hero-replay.webp`）+ **均匀**遮罩（`--color-canvas` 86%，两队文字左右分布，不用 Hero 的左深右浅遮罩），队伍 Rating 用 `--type-display-hero`，胜方强调色。
@@ -72,7 +77,7 @@
 - Mobile 档断点统一写作 `@media (width < 768px)`（range 语法，无 1px 缝隙/重叠），JS 判断统一 `window.innerWidth < 768`；禁止引入 `max-width: 767/768px` 或 640/560/520 等新散值。
 - Mobile 档交互约定：`input/select/textarea` 字号 ≥16px（防 iOS 聚焦缩放，`app-shell.css` 全局兜底）；共享主要控件在 coarse pointer 下用 `--control-h-md` / `--hit-min`，目标 ≥44px（场景短视口横屏紧凑档 ≥40px；装甲短横屏 38px 胶囊的 36px 分段开关为 PR #932 显式例外，见 design-language §5/§9）；modal 遮罩使用 `--color-scrim`，禁止由文字颜色混合得到（showcase 下会语义反转成亮纱）。
 - `index.html` viewport 已带 `viewport-fit=cover`；topbar、底部 sheet、drawer 预留 `env(safe-area-inset-*)`（当前非 edge-to-edge 解析为 0），新增贴顶/贴底固定元素时同步加 inset。
-- 装甲查看器（`AgentArmorView.vue` 的样式 + `scene/tankViewer.js` 的常驻 UI）Mobile 档：顶栏一行（车名 + 等级/类型/国籍 + 「参数」开关），底栏包含弹种/装备图标、距离滑杆与当前弹种穿深，以及视图开关（碰撞 / 热力图）；原生弹种下拉只作数据不可用时的回退，文案为「弹种 穿深mm / 伤害dmg」，下拉不限宽、禁止截断；射击方 / 目标 / 配置收进默认收起的参数面板（`.armor-stage.is-tools-open`），炮塔 / 炮管角度条贴顶栏下方；`?clean=1` 时顶栏一并让位。瞄准不是按钮：左键在炮管上拖 = yaw+俯仰、炮塔壳上拖 = 只 yaw、车体上拖 = 相机轨道，短按（无拖动）= 装甲判定。DOM 契约不变（内核按固定 ID 查找，守卫 `src/components/AgentArmorView.dom-contract.test.js`），几何 / 触控目标 / 真实触摸接线由 `pnpm run test:browser-armor-mobile` 锁定，瞄准 / 指针交互由 `pnpm run test:browser-armor-aiming` 锁定（自带确定性夹具资产包，无真实资产也真实执行）。
+- 装甲查看器（`AgentArmorView.vue` 的样式 + `scene/tankViewer.ts` 的常驻 UI）Mobile 档：顶栏一行（车名 + 等级/类型/国籍 + 「参数」开关），底栏包含弹种/装备图标、距离滑杆与当前弹种穿深，以及视图开关（碰撞 / 热力图）；原生弹种下拉只作数据不可用时的回退，文案为「弹种 穿深mm / 伤害dmg」，下拉不限宽、禁止截断；射击方 / 目标 / 配置收进默认收起的参数面板（`.armor-stage.is-tools-open`），炮塔 / 炮管角度条贴顶栏下方；`?clean=1` 时顶栏一并让位。瞄准不是按钮：左键在炮管上拖 = yaw+俯仰、炮塔壳上拖 = 只 yaw、车体上拖 = 相机轨道，短按（无拖动）= 装甲判定。DOM 契约不变（内核按固定 ID 查找，守卫 `src/components/AgentArmorView.dom-contract.test.js`），几何 / 触控目标 / 真实触摸接线由 `pnpm run test:browser-armor-mobile` 锁定，瞄准 / 指针交互由 `pnpm run test:browser-armor-aiming` 锁定（自带确定性夹具资产包，无真实资产也真实执行）。
 - 装甲查看器 Desktop / Tablet（`>=768px`）：车名、等级/类型/国籍与设置字段合并为左上角**同一张卡**；「参数」开关位于该卡首行，装备 / 射击方 / 目标 / 配置默认收起，点击后在卡内展开（`.armor-stage.is-tools-open`），不得恢复成常驻的独立设置卡；炮塔 / 炮管角度条固定在左下角。桌面 / 平板的收起、真实点击展开/收起、设置面板必须位于信息卡内部，由 `pnpm run test:browser-armor-mobile` 的桌面 / 平板场景锁定。
 - XI 配置器用三张互斥技能卡展示选项及加成。再次激活已选卡会取消该组强化，三张卡都可处于未选状态。组标题旁显示未强化、仅预览或已生效，卡片下的效果表同步更新；乘员技能按车型组成自适应网格，组内常驻/触发标签与图标横排；训练统计与全满/清空集中在标题行，条件触发开关默认关闭，已训练但未模拟触发的技能使用虚线框。查看器参数面板中的 XI 升级无需二次折叠；静态查看器角度卡同时提供「正面 / 压坡卖头」按钮。所有状态共用同一 URL 配置。
 - 装甲页的射击模式包含独立车型对照、记录结果与逐发导航栏；参数分组与技术证据渐进展开，手机保持场景空间和 44px 触控；场景短视口横屏紧凑档按 40px 命中 token，装甲 `height <= 500px` 的 38px 胶囊与 36px 分段开关是 PR #932 的显式例外，由 `browser-armor-mobile` 单独锁定。场景监听自身容器尺寸，因此标题换行也会更新画布比例。`AgentArmorView.vue` 使用语义 token 与三档响应式规则。
@@ -87,10 +92,12 @@
 
 管理页与其他导航分区共用 ShowcaseHero 的全幅配图、随视口调整的高度和文字渐隐遮罩。管理页手机使用紧凑构图。分页的跳页和每页条数控件同排时上下沿对齐，空间不足时按翻页、带标签的跳页和每页条数分组换行。用户管理、AI 复盘反馈、站点反馈、战斗数据共用同一页面骨架（推荐视频配置只统一页头 kicker，表单仍是原有双栏）：
 `ShowcaseHero` compact（分区 kicker + 标题，操作在下方工具条）→ `AdminFilterBar`（搜索与筛选）→ `AdminBulkBar`（勾选后出现，现有批量能力）→ `admin-list-table`（表格）→ 分页。
-共享样式在 `components/admin-list.css`，类名统一 `admin-list-` 前缀，只用语义 token。
+共享样式在 `components/admin-list.css`，类名统一 `admin-list-` 前缀，只用语义 token。战斗数据的高级筛选和名人堂列表的复选框在触控档使用至少 44×44 的命中区。
+
+推荐配置和目录中的编辑弹窗共用 `CreatorForm`。类别可搜索并多选，搜索词只过滤可见项。UP 主的实力等级通过 `SearchableSelect` 单选，开启评价后须选择有效等级。候选选择写入草稿，点保存才提交类别 ID 和等级 ID。
 
 - 点行（或行内主列按钮，键盘入口）在右侧约 400px 详情抽屉打开（`AdminDetailDrawer`，基于 `AppSheet side="end"`），不再弹模态框；抽屉关闭后焦点回到该行的打开按钮。
-- 危险操作放抽屉底部的 `AdminDangerZone`（两段式确认，需要关键字的页面仍输入 `DELETE`）；批量删除仍是整批一次 `DELETE` 确认框。
+- 危险操作放抽屉底部的 `AdminDangerZone`。用户管理和名人堂的批量删除都要求输入 `DELETE`。填写期间点击遮罩会保留确认词和原因，点取消可退出。名人堂百场和三环另有带可见标签的原因、补充说明字段。
 - 小屏（<768px）：表格变卡片列表，筛选收进「筛选（数量）」按钮打开的底部面板，批量条固定在底部安全区上方。
 - 战斗统计、用户分页摘要以及名人堂审核详情的数值按当前界面语言格式化；跳页输入使用可编辑的整数。战斗数据的地图可按本地化名称或地图 key 搜索，模式和胜方使用单选组。应用后，芯片和分页都读取上一次成功查询的条件。移除一个芯片时，其他草稿可继续编辑。出生侧胜率分段条、占比条和每日柱图用于展示统计。
 - 用户管理的每页条数与反馈行内状态均使用单选组。反馈状态更新成功或从服务端回读后，行内状态与已打开的详情同步。取消危险操作将焦点放回原操作按钮。

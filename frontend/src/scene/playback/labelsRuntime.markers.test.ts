@@ -6,6 +6,7 @@ import type { LabelsRuntimeDeps, LabelsOverlay } from './labelsRuntime.js'
 import type { MarkerLabelSource } from './markerRuntime.js'
 
 const MARKER_TARGET_CARD_LIFT_PX = 60
+const MARKER_TARGET_STACK_STEP_PX = 22
 
 function makeDeps(sources: readonly MarkerLabelSource[]) {
   const anchors = new Map<string, { x: number; y: number; visible: boolean; opacity: number }>()
@@ -68,5 +69,22 @@ describe('标记来源卡锚点（labelsRuntime）', () => {
       expect.objectContaining({ key: 't', kind: 'target', intent: 'attack', player: 'Anonyme', tank: 'BZT-70', target: 'KRV' }),
       expect.objectContaining({ key: 'p', kind: 'ping', player: 'Anonyme', tank: 'BZT-70' }),
     ])
+  })
+
+  it('同一目标多人攻击/撤退：target 卡按 stack 逐张向上错开，非 target 不受影响', () => {
+    const sources: MarkerLabelSource[] = [
+      { key: 'a', kind: 'target', intent: 'attack', stack: 0, fade: 1, player: 'A', tank: 'T1', target: 'KRV', x: 0, y: 3, z: -10 },
+      { key: 'b', kind: 'target', intent: 'attack', stack: 1, fade: 1, player: 'B', tank: 'T2', target: 'KRV', x: 0, y: 3, z: -10 },
+      { key: 'c', kind: 'target', intent: 'retreat', stack: 2, fade: 1, player: 'C', tank: 'T3', target: 'KRV', x: 0, y: 3, z: -10 },
+      { key: 'p', kind: 'ping', fade: 1, player: 'A', tank: 'T1', x: 0, y: 3, z: -10 },
+    ]
+    const { deps, anchors } = makeDeps(sources)
+    const rt = createLabelsRuntime(deps)
+    rt.updateLabels()
+    expect(anchors.get('a')?.y).toBeCloseTo(-MARKER_TARGET_CARD_LIFT_PX, 5)
+    expect(anchors.get('b')?.y).toBeCloseTo(-MARKER_TARGET_CARD_LIFT_PX - MARKER_TARGET_STACK_STEP_PX, 5)
+    expect(anchors.get('c')?.y).toBeCloseTo(-MARKER_TARGET_CARD_LIFT_PX - 2 * MARKER_TARGET_STACK_STEP_PX, 5)
+    expect(anchors.get('p')?.y).toBeCloseTo(0, 5)
+    for (const key of ['a', 'b', 'c', 'p']) expect(anchors.get(key)?.visible).toBe(true)
   })
 })

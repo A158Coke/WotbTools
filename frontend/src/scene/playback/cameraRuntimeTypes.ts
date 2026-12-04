@@ -3,6 +3,7 @@ import type { PerspectiveCamera, Raycaster, Scene, WebGLRenderer } from 'three'
 import type { CameraVec3 } from './cameraRig.js'
 import type { loadRecorderCameraFromFile } from '../replaySource.js'
 import type { AgentAuthorShellEvent } from '../../api/agent-replay-facets.js'
+import type { ShellState } from '../reloadBar.js'
 import type { createArmorHighlight, ArmorHighlightPerfStats } from './armorHighlight.js'
 import type { RuntimeVehicle, VehicleRuntimeHandle } from './vehicleRuntime.js'
 import type { AnnotationSceneHandle } from './annotationScene.js'
@@ -47,7 +48,7 @@ export interface CameraRuntimeData {
 
 export interface RecorderReticleLike {
   hide(): void
-  update(aim: CameraVec3 | null, gun: CameraVec3 | null, radiusPx: number): void
+  update(aim: CameraVec3 | null, gun: CameraVec3 | null, radiusPx: number, reload?: readonly ShellState[] | null): void
 }
 
 export interface CameraRuntimeDeps {
@@ -57,7 +58,7 @@ export interface CameraRuntimeDeps {
   debug: boolean
   getCamera(): PerspectiveCamera
   getRenderer(): WebGLRenderer | null
-  getControls(): CameraRuntimeControls
+  getControls(): CameraRuntimeControls | null
   getRaycaster(): Raycaster
   getScene(): Scene
   invalidate(): void
@@ -71,9 +72,9 @@ export interface CameraRuntimeDeps {
   vehicles: VehicleRuntimeHandle
   mapWorld: {
     heightField(): Float32Array | null
-    heightMeta(): Record<string, unknown> | null
+    heightMeta(): import('./mapWorld.js').HeightMetaSurface | null
     terrainMesh(): THREE.Mesh | null
-    sampleRenderedTerrainHeight(x: number, z: number): number
+    sampleRenderedTerrainHeight(x: number, z: number): number | null
     sampleHeight(x: number, z: number): number
     mapScenery(): THREE.Object3D | null
     mapPlane(): THREE.Object3D | null
@@ -87,6 +88,7 @@ export interface CameraRuntimeDeps {
   perfEnabled(): boolean
   armorHighlightPref(): boolean
   recorderReticle: RecorderReticleLike | null
+  reloadStateAt(eid: number, t: number, size?: number): ShellState[] | null
   clampCameraTarget(): void
   clampOrbitCameraToTerrain(): void
   baseMinDistance(): number
@@ -101,7 +103,7 @@ export interface CameraRuntimeDeps {
 
 export interface CameraRuntimeHandle {
   cam(): string
-  followEid(): number
+  followEid(): number | null
   topViewOnLoad(): boolean
   flyMode(): boolean
   flyYaw(): number
@@ -109,7 +111,7 @@ export interface CameraRuntimeHandle {
   cameraBlend(): { position: THREE.Vector3; quaternion: THREE.Quaternion; fov: number; elapsed: number } | null
   fovRestore(): { fov: number; elapsed: number } | null
   setCam(mode: string): void
-  setFollow(eid: number): void
+  setFollow(eid: number | null): void
   resetFollow(): void
   followMinDistance(): number
   refreshFollowMinDistance(eid: number): void

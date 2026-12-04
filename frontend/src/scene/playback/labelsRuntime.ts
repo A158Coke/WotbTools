@@ -12,8 +12,11 @@ import { assetProvider } from '../assetProvider.js'
 import type { TransientFeedback3d } from './transientFeedback3d.js'
 import type { RuntimeVehicle } from './vehicleRuntime.js'
 import type { MarkerLabelSource } from './markerRuntime.js'
+import type { VehicleDamageState } from '../../utils/shotComponentDamage.js'
 
-export interface LabelsOverlay {
+import type { TransientLabelOverlay } from './transientFeedback3d.js'
+
+export interface LabelsOverlay extends TransientLabelOverlay {
   setLabels(rows: unknown): void
   setAnchor(eid: number, anchor: unknown, stage?: { x: number; y: number }): void
   beginAnchors?(stage: { x: number; y: number }): void
@@ -26,7 +29,7 @@ export interface LabelsOverlay {
 export interface LabelsData {
   meta: { friendly_team?: number | null }
   kills?: Array<{ t: number; killer_eid: number; victim_eid: number; cause?: number }>
-  vehicles?: Array<Record<string, unknown>>
+  vehicles?: Array<{ team?: number | null; tank_id?: number }>
   [key: string]: unknown
 }
 
@@ -40,6 +43,7 @@ export interface LabelsRuntimeDeps {
   getData(): LabelsData | null
   getT(): number
   getVehicles(): RuntimeVehicle[]
+  moduleStatesAt?(v: RuntimeVehicle, t: number): readonly VehicleDamageState[]
   getSessionGen(): number
   getFollowEid(): number | null
   deathAt(v: RuntimeVehicle, t: number): boolean
@@ -82,6 +86,7 @@ export interface LabelsRuntimeHandle {
   resetSessionState(): void
   resetCursors(): void
   resetRoster(): void
+  reloadStateAt(eid: number, t: number, size?: number): ShellState[] | null
 }
 
 export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandle {
@@ -164,6 +169,8 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
   const LABEL_INTERVAL_RELOAD_MS = 33;
   const LABEL_INTERVAL_IDLE_MS = 100;
   const MARKER_TARGET_CARD_LIFT_PX = 60;
+  // 同一目标上多人同时攻击/撤退：来源卡按 stack 逐张向上错开（pill 约 20px 高）。
+  const MARKER_TARGET_STACK_STEP_PX = 22;
   const labelClip = new THREE.Vector4();
   let lastMarkerSignature = '';
   const labelAnchorScratch: { x: number; y: number; visible: boolean; occluded: boolean | undefined; projected: boolean } = { x: 0, y: 0, visible: false, occluded: false, projected: false };
@@ -203,6 +210,7 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
         reload: destroyed ? null : reloadStateAt(v.def.eid, T),
         consumables: destroyed || !deps.visibleAt(v, T) ? []
           : consumableStateAt(v.def.eid, T, spanStartAt(deps.visByEid().get(v.def.eid) ?? v.def.coverage, T)),
+        moduleDamage: destroyed || lastKnown ? [] : deps.moduleStatesAt?.(v, T) ?? [],
         hpGhost: ghost ? { prevPct: ghost.toFrac * 100, nextPct: ghost.fromFrac * 100, bornMs: ghost.bornMs, durationMs: GHOST_MS * deps.fxScale() } : null,
         hpFlash: deps.transients.hasFlash(v.def.eid),
       };
@@ -289,7 +297,9 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
           && x >= -1 && x <= 1 && y >= -1 && y <= 1;
         markerScratch.x = markerScratch.visible ? (x + 1) * viewW / 2 : 0;
         markerScratch.y = markerScratch.visible
-          ? (1 - y) * viewH / 2 - (src.kind === 'target' ? MARKER_TARGET_CARD_LIFT_PX : 0)
+          ? (1 - y) * viewH / 2 - (src.kind === 'target'
+            ? MARKER_TARGET_CARD_LIFT_PX + (src.stack ?? 0) * MARKER_TARGET_STACK_STEP_PX
+            : 0)
           : 0;
         markerScratch.opacity = src.fade;
         labelOverlay.setMarkerAnchor?.(src.key, markerScratch);
@@ -321,7 +331,7 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
       const mySession = deps.getSessionGen();
       const vehicles = DATA.vehicles ?? [];
       const tankIds = new Set(vehicles
-        .filter((v) => v.team === DATA.meta.friendly_team && (v.tank_id as number) > 0)
+        .filter((v) => v.team === DATA.meta.friendly_team && v.tank_id != null && v.tank_id > 0)
         .map((v) => v.tank_id as number));
       for (const tid of tankIds) {
         assetProvider.json(`/tank/${tid}.json`).then((t) => {
@@ -343,6 +353,7 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
   }
 
   return {
+    reloadStateAt: (eid: number, t: number, size?: number) => reloadStateAt(eid, t, size),
     advanceKills: () => hudFeed.advanceKills(),
     rebuildFeed: () => hudFeed.rebuildFeed(),
     resetScore: () => hudFeed.resetScore(),

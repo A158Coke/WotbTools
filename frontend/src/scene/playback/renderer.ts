@@ -7,7 +7,7 @@ import { createDynRes } from '../dynRes.js'
 import { DEFAULT_HEMI_SKY, DEFAULT_HEMI_GROUND, DEFAULT_HEMI_INTENSITY, DEFAULT_SUN_INTENSITY } from '../mapLighting.js'
 import { createResizeScheduler, type ResizeScheduler } from './resizeScheduler.ts'
 
-export type QualityPreset = typeof import('./quality.js').QUALITY_PRESETS['high']
+export type QualityPreset = typeof import('./quality.js').QUALITY_PRESETS[QualityKey]
 
 export interface SceneCoreOptions {
   container: HTMLElement

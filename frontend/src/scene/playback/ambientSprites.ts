@@ -1,0 +1,248 @@
+import * as THREE from 'three'
+import { alphaSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
+import type { AlphaSegments } from './attachmentAlphaCurve.js'
+import type { ParsedGltf } from '../sceneryAssembly.js'
+import { isFuseBlendEdges, isParticleBlend, particleBlendState, particleBlendUniforms } from './particleBlending.js'
+import type { ParticleBlend } from './particleBlending.js'
+import { softParticleUniforms } from './softParticleShader.js'
+import { ambientSpriteFragment, ambientSpriteVertex } from './ambientSpriteShaders.js'
+
+type Pair = [number, number]
+type SizeKey = [number, number, number, number]
+type Vec3 = [number, number, number]
+type Axis = 'camera' | 'x' | 'y' | 'z'
+type Lod = { distances: number[]; active: boolean[] }
+
+interface AmbientSprite {
+  texture: number
+  frames: number[][]
+  position: Vec3
+  size: Pair
+  axes: Axis
+  blend: ParticleBlend
+  duration: number
+  life: number
+  start: number
+  end: number
+  fps: number
+  loopFrames: boolean
+  blendFrames: boolean
+  color: Vec3
+  alpha: number | Pair[]
+  pivot?: Pair
+  offset?: number
+  basis?: number[]
+  emitterOffset?: Vec3
+  ignoreWorldScale?: boolean
+  softDepthSlope?: number
+  fuseBlendEdges?: [number, number]
+  lod?: Lod
+  nativeLife?: boolean
+  sortOrigin?: Vec3
+  fresnel?: Pair
+  randomFrameOnStart?: boolean
+  randomFrameSeed?: number
+  rotation?: number
+  nativeRotation?: Vec3
+  playOnce?: boolean
+  repeatCount?: number
+  prewarm?: number
+  alphaRamp?: SizeKey[]
+  alphaSegments?: AlphaSegments
+  frameSpeed?: AlphaSegments
+  alphaSteps?: number
+  sizeRamp?: [SizeKey[], SizeKey[]]
+  colorRamp?: [number, number, number, number][]
+  follow?: { step: number; keys: Vec3[] }
+}
+
+const axes = { camera: 0, x: 1, y: 2, z: 3 }
+const vector = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every(Number.isFinite)
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const ramp = (keys: unknown): keys is SizeKey[] =>
+  Array.isArray(keys) && keys.length >= 1 && keys.length <= 8
+    && keys.every((key, i) => vector(key, 4) && (i === 0 || key[0] > keys[i - 1][0]))
+
+function rampUniform(keys?: SizeKey[]) {
+  if (!keys) return []
+  const values = keys.map(key => new THREE.Vector4(...key))
+  return Array.from({ length: 8 }, (_, index) => values[Math.min(index, values.length - 1)])
+}
+
+function ambientSprite(value: unknown): value is AmbientSprite {
+  if (!value || typeof value !== 'object') return false
+  const p = value as AmbientSprite
+  return Number.isSafeInteger(p.texture) && p.texture >= 0
+    && Array.isArray(p.frames) && p.frames.length > 0 && p.frames.length <= 64
+    && p.frames.every((f) => vector(f, 8))
+    && vector(p.position, 3) && vector(p.size, 2) && p.size.every((v) => v > 0)
+    && Object.prototype.hasOwnProperty.call(axes, p.axes)
+    && isParticleBlend(p.blend) && vector(p.color, 3)
+    && [p.duration, p.life, p.start, p.end, p.fps].every(finite)
+    && p.duration > 0 && p.life > 0 && p.start >= 0 && p.end > p.start && p.fps >= 0
+    && typeof p.loopFrames === 'boolean' && typeof p.blendFrames === 'boolean'
+    && (finite(p.alpha) || (Array.isArray(p.alpha) && p.alpha.length > 0
+      && p.alpha.length <= 16 && p.alpha.every((k) => vector(k, 2))))
+    && (p.nativeLife === undefined || typeof p.nativeLife === 'boolean')
+    && (p.sortOrigin === undefined || (p.nativeLife === true && vector(p.sortOrigin, 3)))
+    && (p.fresnel === undefined || (vector(p.fresnel, 2)
+      && p.fresnel[0] >= 0 && p.fresnel[0] <= 1 && p.fresnel[1] > 0))
+    && (p.rotation === undefined || finite(p.rotation))
+    && (p.nativeRotation === undefined || vector(p.nativeRotation, 3))
+    && (p.prewarm === undefined || (Number.isFinite(p.prewarm) && p.prewarm >= 0))
+    && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
+    && (p.playOnce === undefined || typeof p.playOnce === 'boolean')
+    && (p.alphaSegments === undefined || validAlphaSegments(p.alphaSegments))
+    && (p.frameSpeed === undefined || (validAlphaSegments(p.frameSpeed) && p.frameSpeed.keys.every(key => key[1] >= 0)))
+    && (p.alphaRamp === undefined || (ramp(p.alphaRamp) && Number.isInteger(p.alphaSteps)
+      && p.alphaSteps! >= 0 && p.alphaSteps! < 1 << (p.alphaRamp.length - 1)))
+    && (p.randomFrameOnStart === undefined || typeof p.randomFrameOnStart === 'boolean')
+    && (!p.randomFrameOnStart || (Number.isSafeInteger(p.randomFrameSeed) && p.randomFrameSeed! >= 0))
+    && (p.sizeRamp === undefined || (Array.isArray(p.sizeRamp) && p.sizeRamp.length === 2
+      && p.sizeRamp.every(ramp)))
+    && (p.colorRamp === undefined || (Array.isArray(p.colorRamp) && p.colorRamp.length > 0
+      && p.colorRamp.length <= 24 && p.colorRamp.every((key, i) =>
+        vector(key, 4) && (i === 0 || key[0] > p.colorRamp![i - 1][0]))))
+    && (p.follow === undefined || (p.follow && Number.isFinite(p.follow.step) && p.follow.step > 0
+      && Array.isArray(p.follow.keys) && p.follow.keys.length >= 2 && p.follow.keys.length <= 361
+      && p.follow.keys.every(key => vector(key, 3))))
+    && (p.pivot === undefined || vector(p.pivot, 2))
+    && (p.offset === undefined || (finite(p.offset) && p.offset >= 0))
+    && (p.emitterOffset === undefined || (p.ignoreWorldScale === true && vector(p.emitterOffset, 3)))
+    && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
+    && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
+    && (p.softDepthSlope === undefined || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
+    && (p.basis === undefined || vector(p.basis, 4))
+    && (p.lod === undefined || (!!p.lod && vector(p.lod.distances, 4)
+      && Array.isArray(p.lod.active) && p.lod.active.length === 4
+      && p.lod.active.every((active) => typeof active === 'boolean')))
+}
+
+function nativeSpriteBasis(axis: Axis, [x, y, z]: Vec3): THREE.Matrix3 {
+  const [cx, cy, cz] = [Math.cos(x), Math.cos(y), Math.cos(z)]
+  const [sx, sy, sz] = [Math.sin(x), Math.sin(y), Math.sin(z)]
+  const rotation = new THREE.Matrix3().set(
+    cx * cz, cy * sz + sy * cz * sx, sy * sz - cy * cz * sx,
+    -cx * sz, cy * cz - sy * sz * sx, sy * cz + cy * sz * sx,
+    sx, -sy * cx, cy * cx,
+  )
+  // AppendSimpleParticles uses the unswapped basis table. The mesh particle
+  // path requests the other order for Y and Z, so its basis cannot be reused.
+  const basis = new THREE.Matrix3()
+  if (axis === 'x') basis.set(0, 0, 1, 1, 0, 0, 0, 1, 0)
+  else if (axis === 'y') basis.set(1, 0, 0, 0, 0, -1, 0, 1, 0)
+  else if (axis === 'z') basis.set(0, 1, 0, 1, 0, 0, 0, 0, -1)
+  else basis.set(-1, 0, 0, 0, -1, 0, 0, 0, 1)
+  return basis.multiply(rotation)
+}
+
+export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture): THREE.ShaderMaterial {
+  const curve = Array.isArray(p.alpha) ? p.alpha : [[0, p.alpha]]
+  texture.colorSpace = THREE.NoColorSpace
+  return new THREE.ShaderMaterial({
+    defines: {
+      SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1,
+      NATIVE_LIFE: p.nativeLife ? 1 : 0, COLOR_KEYS: p.colorRamp?.length ?? 0,
+      FRAME_COUNT: p.frames.length, FADE_KEYS: curve.length, DISPLAY_LOD: p.lod ? 1 : 0,
+      FRESNEL_ALPHA: p.fresnel ? 1 : 0, RANDOM_FRAME: p.randomFrameOnStart ? 1 : 0,
+      SIZE_KEYS: p.sizeRamp ? 8 : 0, ALPHA_RAMP: p.alphaRamp ? 1 : 0,
+      ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
+      NATIVE_ROTATION: p.nativeRotation ? 1 : 0, PLAY_ONCE: p.playOnce ? 1 : 0,
+      FRAME_SPEED_KEYS: p.frameSpeed?.keys.length ?? 0,
+      IGNORE_WORLD_SCALE: p.ignoreWorldScale ? 1 : 0,
+    },
+    uniforms: {
+      ...softParticleUniforms(p.softDepthSlope),
+      ...alphaSegmentUniforms(p.alphaSegments),
+      ...(p.frameSpeed ? {
+        uFrameSpeed: { value: p.frameSpeed.keys.map(key => new THREE.Vector4(...key)) },
+        uFrameSpeedHold: { value: p.frameSpeed.hold },
+      } : {}),
+      ...particleBlendUniforms(p.blend, p.fuseBlendEdges),
+      uTime: { value: 0 },
+      uEmitterOffset: { value: new THREE.Vector3(...(p.emitterOffset ?? [0, 0, 0])) },
+      uFollowOffset: { value: new THREE.Vector3() },
+      uSprite: { value: texture },
+      uSize: { value: new THREE.Vector2(...p.size) },
+      uFresnel: { value: new THREE.Vector2(...(p.fresnel ?? [0, 1])) },
+      uSizeRampX: { value: rampUniform(p.sizeRamp?.[0]) },
+      uSizeRampY: { value: rampUniform(p.sizeRamp?.[1]) },
+      uAlphaRamp: { value: rampUniform(p.alphaRamp) },
+      uAlphaRampCount: { value: p.alphaRamp?.length ?? 0 },
+      uAlphaSteps: { value: p.alphaSteps ?? 0 },
+      uSizeKeyCount: { value: new THREE.Vector2(p.sizeRamp?.[0].length ?? 0, p.sizeRamp?.[1].length ?? 0) },
+      uFrameSeed: { value: p.randomFrameSeed ?? 0 },
+      uRotation: { value: p.rotation ?? 0 },
+      uNativeBasis: { value: nativeSpriteBasis(p.axes, p.nativeRotation ?? [0, 0, 0]) },
+      uPivot: { value: new THREE.Vector2(...(p.pivot ?? [0, 0])) },
+      uColor: { value: new THREE.Vector3(...p.color) },
+      uColorRamp: { value: p.colorRamp?.map(key => new THREE.Vector4(...key)) ?? [] },
+      uAtlas: { value: p.frames.map((frame) => new THREE.Vector4(frame[0], frame[1], frame[2], frame[3])) },
+      uTrim: { value: p.frames.map((frame) => new THREE.Vector4(frame[4], frame[5], frame[6], frame[7])) },
+      uAlpha: { value: curve.map(([t, value]) => new THREE.Vector2(t, value)) },
+      uDuration: { value: p.duration },
+      uRepeatCount: { value: p.repeatCount ?? 0 },
+      uPrewarm: { value: p.prewarm ?? 0 },
+      uLife: { value: p.life },
+      uOffset: { value: p.offset ?? 0 },
+      uInterval: { value: new THREE.Vector2(p.start, p.end) },
+      uFps: { value: p.fps },
+      uLoopFrames: { value: Number(p.loopFrames) },
+      uBlendFrames: { value: Number(p.blendFrames) },
+      uAxis: { value: axes[p.axes] },
+      uLodDistances: { value: new THREE.Vector4(...(p.lod?.distances ?? [0, 0, 0, 0])) },
+      uLodMask: { value: new THREE.Vector4(...(p.lod?.active.map(Number) ?? [1, 1, 1, 1])) },
+    },
+    vertexShader: ambientSpriteVertex,
+    fragmentShader: ambientSpriteFragment(p.blend),
+    ...particleBlendState(p.blend),
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+}
+
+export async function buildAmbientSprites(gltf: ParsedGltf) {
+  const entries: unknown = gltf.scene.userData.ambientSprites
+  const group = new THREE.Group()
+  group.name = 'AmbientSprites'
+  const materials: THREE.ShaderMaterial[] = []
+  const parser = gltf.parser
+  if (!parser || !Array.isArray(entries)) return { group, materials }
+  const textures = new Map<number, Promise<THREE.Texture | null>>()
+  for (const entry of entries) {
+    if (!ambientSprite(entry)) continue
+    let loading = textures.get(entry.texture)
+    if (!loading) {
+      loading = parser.getDependency('texture', entry.texture).catch(() => null)
+      textures.set(entry.texture, loading)
+    }
+    const texture = await loading
+    if (!texture) continue
+    const material = makeSpriteMaterial(entry, texture)
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(), material)
+    mesh.position.set(...entry.position)
+    if (entry.basis) mesh.quaternion.fromArray(entry.basis)
+    if (entry.follow) {
+      const { step, keys } = entry.follow
+      const { uTime, uFollowOffset } = material.uniforms
+      mesh.onBeforeRender = () => {
+        const elapsed = Math.max(0, uTime.value - (entry.offset ?? 0))
+        const age = entry.playOnce ? elapsed : elapsed % entry.duration
+        const f = Math.min(age / step, keys.length - 1)
+        const i = Math.floor(f)
+        const a = keys[i]
+        const b = keys[Math.min(i + 1, keys.length - 1)]
+        uFollowOffset.value.set(THREE.MathUtils.lerp(a[0], b[0], f - i),
+          THREE.MathUtils.lerp(a[1], b[1], f - i), THREE.MathUtils.lerp(a[2], b[2], f - i))
+        material.uniformsNeedUpdate = true
+      }
+    }
+    if (entry.sortOrigin) mesh.userData.attachmentParticleSortOrigin = new THREE.Vector3().fromArray(entry.sortOrigin)
+    // The vertex shader owns the trimmed sprite size and orientation.
+    mesh.frustumCulled = false
+    group.add(mesh)
+    materials.push(material)
+  }
+  return { group, materials }
+}

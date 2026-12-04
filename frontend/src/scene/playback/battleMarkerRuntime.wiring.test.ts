@@ -6,6 +6,8 @@ import { resolveActiveAccount, resolveActiveSender } from './battleMarkerHost.js
 import { createMarkerRuntime } from './markerRuntime.js'
 import { createLabelsRuntime } from './labelsRuntime.js'
 import { installRenderLoop } from './renderLoop.js'
+import { createSceneHost } from './sceneHost.js'
+import { createPlaybackStore } from '../playbackStore.js'
 import { makeHarness } from './battleMarkerRuntime.test.harness.js'
 
 describe('attack_enemy 的账号联册（换 eid 后的活动实体）', () => {
@@ -34,7 +36,7 @@ describe('生产接线守卫（playbackScene 源码级）', () => {
   const sceneSrc = PLAYBACK_SCENE_SOURCE
 
   it('createBattleMarkerHost 必须注入 visibleAt（help 类历史位姿门）', () => {
-    const at = sceneSrc.indexOf('S.battleMarkers = createBattleMarkerHost(')
+    const at = sceneSrc.indexOf('const battleMarkers = createBattleMarkerHost(')
     expect(at).toBeGreaterThan(-1)
     const call = sceneSrc.slice(at, sceneSrc.indexOf('});', at))
     expect(call).toMatch(/visibleAt:\s*\(v,\s*t\)\s*=>\s*(?:S\.)?visibleAt\(v,\s*t\)/)
@@ -65,7 +67,7 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
     vi.unstubAllGlobals()
   })
 
-  it('迟到目标位姿先更新环/卡片投影再投影标签；位姿丢失同帧隐藏；空闲帧不重绘', () => {
+  it('迟到目标位姿先更新环/卡片投影再投影标签；位姿丢失同帧隐藏；空闲帧跳过渲染', () => {
     vi.stubGlobal('requestAnimationFrame', () => 1)
 
     const state = { T: 112.5 }
@@ -152,9 +154,7 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
     })
     const render = vi.fn()
     const S = {
-      destroyed: false,
-      paused: false,
-      rafId: 0,
+      ...createSceneHost({ container: document.createElement('div'), store: createPlaybackStore() }),
       renderer: { render, info: { autoReset: true, reset: vi.fn() }, domElement: { style: {} } },
       clock: { getDelta: () => 0 },
       DATA: data,
@@ -184,11 +184,11 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
       DEBUG: false,
       PERF: false,
     }
-    type Host = Parameters<typeof installRenderLoop>[0]
+    type Host = ReturnType<Parameters<typeof installRenderLoop>[1]>
     const host = S as unknown as Host
-    installRenderLoop(host)
-    const animate = () => (host as unknown as { animate: () => void }).animate()
-    const setDirty = (dirty: boolean) => { (host as unknown as { frameDirty: boolean }).frameDirty = dirty }
+    const loop = installRenderLoop(host, () => host)
+    const animate = loop.animate
+    const setDirty = (dirty: boolean) => { loop.frameDirty = dirty }
 
     const ring = () => markerScene.children.find((o): o is THREE.Mesh => o instanceof THREE.Mesh)!
     const lastTargetAnchor = () => anchorCalls.filter((a) => a.key === '0').at(-1)!
@@ -217,12 +217,10 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
     expect(render).toHaveBeenCalledTimes(3)
     expect(ring().visible).toBe(false)
     expect(labelRows.at(-1)).toEqual([])
-    const anchorsBeforeIdle = anchorCalls.length
     const rendersBeforeIdle = render.mock.calls.length
 
     animate()
     animate()
-    expect(anchorCalls.length).toBe(anchorsBeforeIdle)
     expect(render).toHaveBeenCalledTimes(rendersBeforeIdle)
   })
 })

@@ -8,7 +8,7 @@ import { FLASH_MS, FLOAT_DMG_MS, GHOST_MS } from '../../utils/battlePlayback.js'
 import { tracerSpanSecs } from './pure.js'
 import { createGunfireAudio } from './gunfireAudio.js'
 import { createTransientFeedback3d } from './transientFeedback3d.js'
-import type { TransientFeedback3d, TransientLabelOverlay, TransientVehicle } from './transientFeedback3d.js'
+import type { TransientFeedback3d, TransientLabelOverlay } from './transientFeedback3d.js'
 import type { RuntimeVehicle } from './vehicleRuntime.js'
 import type { DestroyedLifeEvidence } from '../tankDestroyedVisual.js'
 import type { AgentPlaybackShot } from '../../api/agent-replay-facets.js'
@@ -27,7 +27,7 @@ export interface BattleRuntimeDeps {
   getCamera(): PerspectiveCamera
   getViewportHeight(): number
   debug: boolean
-  getVehicles(): Array<RuntimeVehicle & { def: { max_hp: number } }>
+  getVehicles(): RuntimeVehicle[]
   vehicles: {
     poseGlbRig(v: RuntimeVehicle, t: number, pos: THREE.Vector3): void
     posAt(v: RuntimeVehicle, t: number, out: THREE.Vector3): THREE.Vector3
@@ -38,7 +38,7 @@ export interface BattleRuntimeDeps {
   tracerFriendly: number
   tracerEnemy: number
   invalidate(): void
-  deathTimesOf(v: TransientVehicle): number[]
+  deathTimesOf(v: RuntimeVehicle): number[]
   qualityFx(): Parameters<typeof createBattleFx>[0]
   getLabelOverlay(): TransientLabelOverlay | null
   invalidateLabels(): void
@@ -93,6 +93,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     return battleFx;
   }
   let wreckClock = 0;
+  let visibleWreckSmoke = false;
   const trajLines: TrajLine[] = [];
 
   interface TracerRuntime {
@@ -215,6 +216,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
   }
 
   function updateBattleFx() {
+    visibleWreckSmoke = false;
     if (!battleFx) return;
     battleFx.frame(performance.now(), deps.getCamera(), deps.getViewportHeight(), emitReplayFx);
   }
@@ -233,6 +235,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
       const knownAt = life.destroyedKnownAtSec;
       const since = Number.isFinite(knownAt) ? T - knownAt! : Infinity;
       const p = v.group.position;
+      visibleWreckSmoke = true;
       emit.wreck(p.x, p.y, p.z, v.group.rotation.y, since, wreckClock, v.def.eid);
     }
   }
@@ -259,6 +262,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
   });
 
   function clearEffects() {
+    visibleWreckSmoke = false;
     for (const tr of tracers) battleFx!.giveRibbon(tr.mesh);
     tracers.length = 0;
     for (const tl of trajLines) battleFx!.giveRibbon(tl.mesh);
@@ -289,7 +293,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     updateTracers,
     updateBattleFx,
     advanceWreckClock(dt: number) { wreckClock += dt; },
-    isActive() { return tracers.length > 0 || (battleFx && battleFx.active()) || transients.hasActive(); },
+    isActive() { return visibleWreckSmoke || tracers.length > 0 || (battleFx && battleFx.active()) || transients.hasActive(); },
     clearEffects,
     ensureBattleFx,
     transients,

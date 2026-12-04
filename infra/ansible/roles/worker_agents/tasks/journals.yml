@@ -1,0 +1,10 @@
+---
+- name: Locate the host journal directories for Alloy
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/run/log/journal, /var/log/journal]
+  register: worker_agents_journals
+
+- name: Require a host journal for worker telemetry
+  ansible.builtin.assert:
+    that: worker_agents_journals.results | selectattr('stat.isdir', 'defined') | selectattr('stat.isdir') | list | length > 0

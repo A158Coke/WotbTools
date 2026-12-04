@@ -1,0 +1,301 @@
+import { describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three'
+import { makeParticleMaterial } from './ambientParticleShaders.js'
+import { buildAmbientParticles, buildParticleGeometry, particleCycle, particleInstanceCount } from './ambientParticles.js'
+
+type Entry = Parameters<typeof buildParticleGeometry>[0]
+const entry = (value: object) => value as Entry
+
+const base = {
+  texture: 7, shape: 'disc', position: [-738, -32, 22],
+  frames: [[0.1, 0.2, 0.3, 0.4, 0, 0.05, 0.9, 0.85]],
+  count: 60, countVariation: 0, life: 0.5, lifeVariation: 1,
+  radius: 4, innerRadius: 0, angleBase: 0, angleVariation: 2.6, range: 6.1,
+  speed: 0.8, speedVariation: 0.4, size: [1, 1], sizeVariation: [1, 1],
+  rotation: 0, rotationVariation: 6.2, spin: -0.14,
+  wind: { direction: [1, 0, 1], power: 1, scale: 100, window: 15, step: 1 / 60 },
+  blend: 'alpha', color: [0.9, 0.85, 0.8], alpha: 0.6,
+  alphaOverLife: [[0, 0], [0.3, 0.4], [1, 0]], sizeOverLife: [[0, 0.5], [0.99, 1.5]],
+  duration: 1000, offset: 0,
+  lod: { distances: [5, 80, 200, 3.4e38], active: [false, true, true, false] },
+}
+
+describe('scene-add particle effects', () => {
+  it('builds analytic instances per layer and loads the atlas once', async () => {
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = [base, { ...base, blend: 'additive' }, { ...base, shape: 'ellipse' }]
+    const texture = new THREE.Texture()
+    const getDependency = vi.fn(async () => texture)
+    const loaded = await buildAmbientParticles({ scene, parser: { getDependency } })
+    expect(getDependency).toHaveBeenCalledExactlyOnceWith('texture', 7)
+    // instances = ceil(count * (life + lifeVariation)); the malformed entry is dropped
+    expect(loaded.materials).toHaveLength(2)
+    expect(loaded.group.children).toHaveLength(2)
+    const mesh = loaded.group.children[0] as THREE.Mesh
+    expect(mesh.position.toArray()).toEqual(base.position)
+    const geometry = mesh.geometry as THREE.InstancedBufferGeometry
+    expect(geometry.instanceCount).toBe(90)
+    expect(geometry.getAttribute('aSpawn').count).toBe(90)
+    const material = loaded.materials[0]
+    expect(material.uniforms.uCycle.value).toBeCloseTo(1.5)
+    expect(material.uniforms.uWindGain.value).toEqual([100 / 60, 0, 0, 0])
+    expect(material.uniforms.uWindEnd.value).toEqual([15, -1, -1, -1])
+    expect(material.uniforms.uLodMask.value.toArray()).toEqual([0, 1, 1, 0])
+    expect(loaded.materials[1].blending).toBe(THREE.AdditiveBlending)
+  })
+
+  it('isolates oversized emitters and a failed atlas from the rest of the scene', async () => {
+    const scene = new THREE.Group()
+    const oversized = { ...base, count: Number.MAX_VALUE, texture: 10 }
+    scene.userData.ambientParticles = [oversized, { ...base, texture: 8 }, base]
+    const getDependency = vi.fn((_kind: string, id: number) => {
+      if (id === 8) throw new Error('unavailable texture')
+      return Promise.resolve(new THREE.Texture())
+    })
+    expect(() => buildParticleGeometry(entry(oversized))).toThrow(RangeError)
+    const result = await buildAmbientParticles({ scene, parser: { getDependency } })
+    expect(getDependency.mock.calls.map(([, id]) => id)).toEqual([8, 7])
+    expect(result.group.children).toHaveLength(1)
+  })
+
+  it('shares a bounded instance budget across emitters and orientation planes', async () => {
+    const scene = new THREE.Group()
+    const directional = { ...base, count: 4096, life: 1, lifeVariation: 0, orientation: 15 }
+    scene.userData.ambientParticles = Array.from({ length: 5 }, () => directional)
+    const loaded = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(loaded.materials).toHaveLength(16)
+  })
+
+  it('keeps spawn placement deterministic and inside the authored disc', () => {
+    const { geometry } = buildParticleGeometry(entry(base))
+    const spawn = geometry.getAttribute('aSpawn')
+    const state = geometry.getAttribute('aState')
+    for (let i = 0; i < spawn.count; i++) {
+      const r = Math.hypot(spawn.getX(i), spawn.getY(i))
+      expect(r).toBeGreaterThanOrEqual(0)
+      expect(r).toBeLessThanOrEqual(base.radius + 1e-3)
+      expect(spawn.getZ(i)).toBe(0)
+      // Spawn phases stride 1/rate through the cycle; first particle starts at 0.
+      expect(state.getX(i)).toBeCloseTo(i / base.count, 6)
+      expect(state.getY(i)).toBeGreaterThanOrEqual(base.life)
+      expect(state.getY(i)).toBeLessThanOrEqual(base.life + base.lifeVariation)
+    }
+    // Same seed in, same layout out (rewind replays identical frames).
+    const again = buildParticleGeometry(entry(base)).geometry.getAttribute('aSpawn')
+    expect(again.array).toEqual(spawn.array)
+  })
+
+  it('rotates radial velocity and position through the emitter and attachment bases', () => {
+    const radians = Math.PI / 2
+    const emitter = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -radians)
+    const mount = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), radians)
+    const { geometry } = buildParticleGeometry(entry({
+      ...base, shape: 'ring', angleBase: 0, angleVariation: 0, velocityDirection: 'radial',
+      basis: mount.toArray(), emissionBasis: emitter.toArray(),
+    }))
+    const spawn = geometry.getAttribute('aSpawn')
+    const motion = geometry.getAttribute('aMotion')
+    expect(spawn.getX(0)).toBeCloseTo(0)
+    expect(spawn.getY(0)).toBeCloseTo(-base.radius)
+    expect(spawn.getZ(0)).toBeCloseTo(0)
+    expect(motion.getY(0)).toBeCloseTo(-1)
+    expect(motion.getZ(0)).toBeCloseTo(0)
+  })
+
+  it('samples the full sphere for map and attachment emitters', () => {
+    const sphere = entry({ ...base, shape: 'sphere', radius: 3, innerRadius: 0, sphereSurface: true,
+      emissionBasis: [0, 0, 0, 1] })
+    const positions = buildParticleGeometry(sphere).geometry.getAttribute('aSpawn')
+    const z = Array.from({ length: positions.count }, (_, i) => positions.getZ(i))
+    expect(z[0]).toBeCloseTo(-3)
+    expect(z[1]).toBeCloseTo(3 * (2 / 5 - 1))
+    expect(Math.min(...z)).toBeLessThan(0)
+    expect(Math.max(...z)).toBeGreaterThan(0)
+    const world = buildParticleGeometry(entry({ ...base, shape: 'sphere', radius: 3 })).geometry.getAttribute('aSpawn')
+    const xy = Array.from({ length: world.count }, (_, i) => [world.getX(i), world.getY(i)])
+    for (const axis of [0, 1]) {
+      const values = xy.map(point => point[axis])
+      expect(Math.min(...values)).toBeLessThan(0)
+      expect(Math.max(...values)).toBeGreaterThan(0)
+    }
+  })
+
+  it('uses the native square-root radius interpolation for volumetric spheres', () => {
+    const sphere = entry({ ...base, shape: 'sphere', radius: 4, innerRadius: 1,
+      sphereSurface: false, life: 2, lifeVariation: 1 })
+    const { geometry } = buildParticleGeometry(sphere)
+    const spawn = geometry.getAttribute('aSpawn')
+    const state = geometry.getAttribute('aState')
+    for (const i of [0, 1, 2, 3]) {
+      const random = state.getY(i) - sphere.life
+      expect(Math.hypot(spawn.getX(i), spawn.getY(i), spawn.getZ(i)))
+        .toBeCloseTo(sphere.innerRadius + (sphere.radius - sphere.innerRadius) * Math.sqrt(random), 5)
+    }
+  })
+
+  it('retains each frame trim and hides an emitter before the authored offset', () => {
+    const material = makeParticleMaterial(entry(base), new THREE.Texture(), 1.5)
+    const atlas = material.uniforms.uFrameRects.value.image
+    expect(atlas.height).toBe(2)
+    Array.from(atlas.data).forEach((value, i) => expect(value).toBeCloseTo(base.frames[0][i]))
+    expect(material.fragmentShader).toMatch(/sampleFrame\(vNextFrame\)/)
+    expect(material.vertexShader).toMatch(/uTime < uOffset/)
+  })
+
+  it('keeps the independent Y size and spin of attachment smoke without postponing the start', () => {
+    const smoke = entry({ ...base, size: [1, 2], sizeVariation: [0, 0], prewarm: 5,
+      sizeOverLifeY: [[0, 0], [1, 2]], spinOverLife: [[0, 0.375]] })
+    const { geometry } = buildParticleGeometry(smoke)
+    expect(geometry.getAttribute('aSizeY').getX(0)).toBe(2)
+    const material = makeParticleMaterial(smoke, new THREE.Texture(), 1.5)
+    expect(material.defines.PARTICLE_SPIN_CURVE).toBe(1)
+    expect(material.uniforms.uPrewarm.value).toBe(5)
+    expect(material.uniforms.uOffset.value).toBe(0)
+    expect(material.uniforms.uSpinCurve.value[0].toArray()).toEqual([0, 0.375])
+    // A dedicated Y curve keeps its own keys on uSizeCurveY.
+    expect(material.uniforms.uSizeCurveY.value[1].toArray()).toEqual([1, 2])
+    expect(material.vertexShader).toMatch(/vec2\(size, sizeY\)/)
+    expect(material.vertexShader).not.toMatch(/uBaseSize/)
+  })
+
+  it('applies the authored count variation once per 1 s emission window', () => {
+    // windows = ceil(life + lifeVariation) = 2; each window draws
+    // round(count + countVariation × hash) ∈ [count, count + countVariation].
+    const jittered = entry({ ...base, countVariation: 3 })
+    const windows = Math.ceil(base.life + base.lifeVariation)
+    const instances = particleInstanceCount(jittered)
+    expect(instances).toBeGreaterThanOrEqual(windows * jittered.count)
+    expect(instances).toBeLessThanOrEqual(windows * (jittered.count + jittered.countVariation))
+    // Budget and geometry must agree on the same pool (allocation consistency).
+    expect(buildParticleGeometry(jittered).geometry.getAttribute('aSpawn').count).toBe(instances)
+    // Deterministic per-window draw: a rebuild produces the identical pool.
+    const first = buildParticleGeometry(jittered)
+    const second = buildParticleGeometry(jittered)
+    expect(second.geometry.getAttribute('aState').array).toEqual(first.geometry.getAttribute('aState').array)
+    // Birth phases group inside their own 1 s window and stride 1/window count.
+    const state = first.geometry.getAttribute('aState')
+    const perWindow: number[] = []
+    for (let i = 0; i < instances; i++) {
+      const phase = state.getX(i)
+      const window = Math.floor(phase)
+      expect(phase).toBeGreaterThanOrEqual(window)
+      expect(phase).toBeLessThan(window + 1)
+      perWindow[window] = (perWindow[window] ?? 0) + 1
+    }
+    expect(perWindow).toHaveLength(windows)
+    for (const count of perWindow) {
+      expect(count).toBeGreaterThanOrEqual(jittered.count)
+      expect(count).toBeLessThanOrEqual(jittered.count + jittered.countVariation)
+    }
+    // The pool wraps over the full window span.
+    const material = makeParticleMaterial(jittered, new THREE.Texture(), particleCycle(jittered, instances))
+    expect(material.uniforms.uCycle.value).toBe(windows)
+    // Zero variation keeps the analytic pool and phase stride.
+    const steady = entry({ ...base, countVariation: 0 })
+    expect(particleInstanceCount(steady)).toBe(90)
+    const steadyState = buildParticleGeometry(steady).geometry.getAttribute('aState')
+    expect(steadyState.getX(7)).toBeCloseTo(7 / base.count, 6)
+  })
+
+  it('keeps authored birth-window budgets, cycle and births at the same fixed rate', () => {
+    const fixed = entry({ ...base, birthWindow: [0.25, 2], repeatCount: 2, countVariation: 300 })
+    const count = Math.ceil(fixed.count * (fixed.life + fixed.lifeVariation))
+    expect(particleInstanceCount(fixed)).toBe(count)
+    expect(particleCycle(fixed, count)).toBe(count / fixed.count)
+    const state = buildParticleGeometry(fixed).geometry.getAttribute('aState')
+    expect(state.count).toBe(count)
+    expect(state.getX(0)).toBeCloseTo(0.25 + 1 / fixed.count, 6)
+    expect(state.getX(count - 1)).toBeCloseTo(0.25 + count / fixed.count, 6)
+  })
+
+  it('stops jittered emission counting as soon as the active instance budget is exceeded', () => {
+    const finite = entry({ ...base, count: 4, countVariation: 3, life: 2, lifeVariation: 0 })
+    const count = particleInstanceCount(finite)
+    expect(particleInstanceCount(finite, count)).toBe(count)
+    expect(particleInstanceCount(finite, 4)).toBe(5)
+    const huge = entry({ ...finite, life: 1e12 })
+    expect(particleInstanceCount(huge, 8)).toBe(9)
+    expect(() => buildParticleGeometry(huge)).toThrow('instance budget exceeded')
+  })
+
+  it('sizes the Y axis from its own variation once, never through the base width twice', () => {
+    const wide = entry({ ...base, size: [2, 3], sizeVariation: [0.5, 0.7] })
+    const sizeY = buildParticleGeometry(wide).geometry.getAttribute('aSizeY')
+    for (let i = 0; i < sizeY.count; i++) {
+      expect(sizeY.getX(i)).toBeGreaterThanOrEqual(wide.size[1])
+      expect(sizeY.getX(i)).toBeLessThanOrEqual(wide.size[1] + wide.sizeVariation[1])
+    }
+    const fixed = entry({ ...base, size: [2, 3], sizeVariation: [0, 0] })
+    const fixedY = buildParticleGeometry(fixed).geometry.getAttribute('aSizeY')
+    for (let i = 0; i < fixedY.count; i++) expect(fixedY.getX(i)).toBe(3)
+    // Without a dedicated Y curve the Y axis follows the X over-life curve.
+    const material = makeParticleMaterial(wide, new THREE.Texture(), 1.5)
+    expect(material.uniforms.uSizeCurveY.value.map((key: THREE.Vector2) => key.toArray()))
+      .toEqual(material.uniforms.uSizeCurve.value.map((key: THREE.Vector2) => key.toArray()))
+  })
+
+  it('supports point / rect / sphere emitters, frame animation, color curves and wind stacks', () => {
+    const frames = Array.from({ length: 4 }, (_, i) => [i / 4, 0, 0.25, 1, 0, 0, 0.25, 1])
+    const rect = entry({
+      ...base, shape: 'rect', rectSize: [8, 4, 2],
+      frames, frameFPS: 30, loopFrames: false, blendFrames: true, randomFrameOnStart: true,
+      colorOverLife: [[[0, 0.2], [1, 1]], [[0, 0.4], [1, 1]], [[0, 0.6], [1, 1]]],
+      velocityOverLife: [[0, 0.5], [1, 1.5]],
+      winds: [base.wind, { direction: [0, 1, 0], power: 1, scale: 100, window: 8, step: 1 / 60 }],
+      spinVariation: 0.2, randomSpinDirection: true,
+    })
+    const { geometry } = buildParticleGeometry(rect)
+    const spawn = geometry.getAttribute('aSpawn')
+    for (let i = 0; i < spawn.count; i++) {
+      expect(Math.abs(spawn.getX(i))).toBeLessThanOrEqual(4 + 1e-3)
+      expect(Math.abs(spawn.getY(i))).toBeLessThanOrEqual(2 + 1e-3)
+      expect(Math.abs(spawn.getZ(i))).toBeLessThanOrEqual(1 + 1e-3)
+    }
+    const frame = geometry.getAttribute('aFrame')
+    for (let i = 0; i < frame.count; i++) {
+      expect(frame.getX(i)).toBeGreaterThanOrEqual(0)
+      expect(frame.getX(i)).toBeLessThanOrEqual(3)
+    }
+    const material = makeParticleMaterial(rect, new THREE.Texture(), 1.5)
+    expect(material.uniforms.uHasFrameAnim.value).toBe(1)
+    expect(material.uniforms.uFrameCount.value).toBe(4)
+    expect(material.uniforms.uHasBlendFrames.value).toBe(1)
+    expect(material.uniforms.uHasColorCurve.value).toBe(1)
+    expect(material.uniforms.uWindCount.value).toBe(2)
+    expect(material.uniforms.uWindGain.value).toEqual([100 / 60, 100 / 60, 0, 0])
+
+    const sphere = entry({ ...base, shape: 'sphere', radius: 3, innerRadius: 1, sphereSurface: true })
+    const sphereSpawn = buildParticleGeometry(sphere).geometry.getAttribute('aSpawn')
+    for (let i = 0; i < sphereSpawn.count; i++) {
+      expect(Math.hypot(sphereSpawn.getX(i), sphereSpawn.getY(i), sphereSpawn.getZ(i))).toBeCloseTo(3, 4)
+    }
+    const point = entry({ ...base, shape: 'point' })
+    const pointSpawn = buildParticleGeometry(point).geometry.getAttribute('aSpawn')
+    for (let i = 0; i < pointSpawn.count; i++) {
+      expect([pointSpawn.getX(i), pointSpawn.getY(i), pointSpawn.getZ(i)]).toEqual([0, 0, 0])
+    }
+  })
+
+  it('accepts ring shapes without wind and rejects malformed payloads', () => {
+    const ring = { ...base, shape: 'ring', wind: null, basis: [0, 0, 0.1564, 0.9877] }
+    const { geometry } = buildParticleGeometry(entry(ring))
+    const spawn = geometry.getAttribute('aSpawn')
+    for (let i = 0; i < spawn.count; i++) {
+      expect(Math.hypot(spawn.getX(i), spawn.getY(i))).toBeCloseTo(base.radius, 3)
+    }
+    const material = makeParticleMaterial(entry(ring), new THREE.Texture(), 1.5)
+    expect(material.uniforms.uWindGain.value).toEqual([0, 0, 0, 0])
+    const rejected = [
+      { ...base, lifeVariation: -1 },
+      { ...base, alphaOverLife: [[0.2, 0.5], [0.1, 0.6]] },
+      { ...base, alphaOverLife: [[0, 1.4], [1, 0]] },
+      { ...base, wind: { direction: [1, 0, 1], power: -1, scale: 100, window: 15, step: 1 / 60 } },
+      { ...base, frames: [[0.1, 0.2, 0.3, 0.4]] },
+    ]
+    expect(rejected.map((entry) => (entry as typeof base).shape)).toHaveLength(5)
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = rejected
+    const loaded = buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    return expect(loaded.then(l => l.materials)).resolves.toHaveLength(0)
+  })
+})

@@ -97,7 +97,7 @@ import { mirrorShotData } from './viewerMath.js'
 import { shotResultClass } from '../../utils/shotResultClass.js'
 import { renderMissShotAnnotation } from './shotReplayMiss.js'
 import type {
-    ArmorStateDecl, PoseTickSample, ReplayShot, ShellSpec, TankData, Vec3,
+    PoseTickSample, ReplayShot, ShellSpec, TankData, Vec3,
 } from './viewerContracts.js'
 import type { ModelLifecycleHandle } from './modelLifecycle.js'
 import type { TrajectoryCardHandle } from './trajectoryCard.js'
@@ -108,7 +108,7 @@ interface ShotControls {
     update(): void
     maxDistance: number
     minDistance: number
-    mouseButtons: Record<string, number>
+    mouseButtons: import('three/addons/controls/OrbitControls.js').OrbitControls['mouseButtons']
     screenSpacePanning: boolean
 }
 
@@ -150,7 +150,7 @@ export interface ShotReplayDeps {
     getShooterShells(): ShellSpec[]
     getShooterData(): TankData | null
     getPenetrationMode(): boolean
-    getArmorStateDecl(): ArmorStateDecl | null
+    getArmorStateDecl: import('./collisionView.js').CollisionViewHandle['getArmorStateDecl']
     getTurretDeg(): number
     getGunDeg(): number
     setWorldOverviewMode(on: boolean): void
@@ -164,7 +164,6 @@ export interface ShotReplayDeps {
     setupShotDebug(refresh: ((on: boolean) => void) | null): void
     dbgInfo(id: string, color: string, name: string, text: string): void
     fmt3(x: number, y: number, z: number): string
-    decodeModules(mask: number): string[]
     shellIdParts(gid: number): { local: number; nation: number } | null
     srQualityIssues(shot: ReplayShot): string[]
     setArmorState(stateId: number): void
@@ -182,7 +181,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
         getPenetrationMode, getArmorStateDecl, getTurretDeg, getGunDeg,
         syncEquipmentCheckboxes, clearShotError, showShotError,
         shotErrorHtml, eqBadge, dbgReset, setupShotDebug, dbgInfo, fmt3,
-        decodeModules, shellIdParts, srQualityIssues,
+        shellIdParts, srQualityIssues,
         setArmorState, syncArmorStateControl,
     } = deps
 
@@ -366,7 +365,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                             getSelectedShell, getPenetrationMode, hm,
                         });
                         if (st) st.innerHTML = buildWorldPanelHtml({
-                            s, shotErrorHtml, eqBadge, shellIdParts, decodeModules,
+                            s, shotErrorHtml, eqBadge, shellIdParts,
                             srQualityIssues, sTS,
                         });
                         const stEl = document.getElementById('turret-controls');

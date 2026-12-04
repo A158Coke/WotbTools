@@ -392,10 +392,16 @@ export async function runAppScenario(env, scenario) {
     const open = await page.waitForValue(eventProbe, (value) => value.checked === 'true' && value.displayed, { label: 'events visible after toggle' })
     check(failures, open?.sectionMounted === true,
       `opening events must keep the section mounted: ${JSON.stringify(open)}`)
-    await page.tap({ ...eventToggle.center, touch: scenario.touch })
+    // Showing or hiding the section can move the switch. Hit-test its current position
+    // for each action and still require one real tap to change the state.
+    const tapCurrentToggle = async () => {
+      const hit = await tapElement(page, '[data-testid="viewer-events-toggle"]', { touch: scenario.touch, attempts: 1 })
+      if (!hit) throw new Error('event details switch is no longer hit-testable')
+    }
+    await tapCurrentToggle()
     const closed = await page.waitForValue(eventProbe, (value) => value.checked === 'false' && !value.displayed, { label: 'events hidden after toggle' })
     check(failures, closed?.sectionMounted === true, `closing events must keep the section mounted: ${JSON.stringify(closed)}`)
-    await page.tap({ ...eventToggle.center, touch: scenario.touch })
+    await tapCurrentToggle()
     await page.waitForValue(eventProbe, (value) => value.checked === 'true' && value.displayed, { label: 'events reopened before 3D' })
   }
 

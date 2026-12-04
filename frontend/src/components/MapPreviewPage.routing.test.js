@@ -20,15 +20,6 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-const auth = vi.hoisted(() => ({ authenticated: null }))
-vi.mock('../composables/useAuth.js', async () => {
-  const { ref } = await import('vue')
-  auth.authenticated = ref(false)
-  return {
-    useAuth: () => ({ authenticated: auth.authenticated, login: vi.fn() }),
-  }
-})
-
 const source = vi.hoisted(() => ({ loadMapIndex: vi.fn() }))
 vi.mock('../scene/replaySource.js', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -43,7 +34,6 @@ const { ROUTER, IDX, openAt } = createMapPreviewPageTestHelpers({ MapPreviewPage
 
 beforeEach(() => {
   __resetAssetBaseForTests()
-  auth.authenticated.value = false
   if (i18n.locale) i18n.locale.value = 'zh'
   source.loadMapIndex.mockReset()
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
@@ -53,7 +43,6 @@ beforeEach(() => {
 
 describe('MapPreviewPage', () => {
   it('选中地图缺省写 mode=2d；变体 id 不出现在 URL；返回 picker 清掉三个键', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const wrapper = await openAt()
     await wrapper.find('[data-testid="map-card-erlenberg"]').trigger('click')
@@ -68,7 +57,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('有语义档的地图把 spawnPoints 下发给 3D 面板（与 2D 同一数据源，#835）', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const wrapper = await openAt({ map: 'erlenberg', mode: '3d' })
     const pane = wrapper.findComponent({ name: 'MapPreview3DPane' })
@@ -82,7 +70,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('无 mode 深链默认 2D；显式 mode=3d 深链仍 3D', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const w = await openAt({ map: 'erlenberg' })
     expect(ROUTER.currentRoute.value.query.mode).toBeUndefined()
@@ -95,7 +82,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('2D⇄3D 只改 mode，保留 map / bases；bases 切换保留 mode', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const wrapper = await openAt({ map: 'canyon', mode: '2d', bases: 'encounter' })
     expect(wrapper.findComponent({ name: 'MapPreview2DPane' }).props('basesKind')).toBe('assault')
@@ -115,7 +101,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('mode=2d 直挂 2D 面板：map2d 底图由面板异步解析（bundled 图直挂）', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const wrapper = await openAt({ map: 'moon', mode: '2d' })
     const pane2d = wrapper.find('[data-testid="map-2d-pane"]')
@@ -130,7 +115,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('bundled 图 2D 模式：描述符携带打包注册表条目（3D 面板同场共存）', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     const wrapper = await openAt({ map: 'erlenberg', mode: '2d' })
     expect(wrapper.find('[data-testid="map-2d-pane"]').isVisible()).toBe(true)
@@ -141,7 +125,6 @@ describe('MapPreviewPage', () => {
   })
 
   it('显式 dataset 选择：bundled 图也优先用 dataset map2d，并带 bundled 兜底', async () => {
-    auth.authenticated.value = true
     source.loadMapIndex.mockResolvedValue(IDX)
     localStorage.setItem('wotb_data_version', '11.21.0')
     try {

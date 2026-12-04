@@ -25,6 +25,8 @@ import AppButton from './AppButton.vue'
 import Banner from './Banner.vue'
 import EquipmentBadges from './EquipmentBadges.vue'
 import SegmentedControl from './SegmentedControl.vue'
+import VehicleDamageBadges from './VehicleDamageBadges.vue'
+import { shotComponentDamage } from '../utils/shotComponentDamage.js'
 
 defineOptions({ name: 'ReplayShotsPane' })
 
@@ -76,6 +78,7 @@ const {
 const guideShot = computed(() => (isOfficialDemo(props.file)
   ? filteredShots.value.find(shot => shot.shot_id === OFFICIAL_DEMO.cue.shotId)
   : null) || filteredShots.value.find(rowHas3d))
+const selectedComponentDamage = computed(() => shotComponentDamage(selectedShot.value))
 
 
 const paneRoot = ref(null)
@@ -289,6 +292,9 @@ async function openInViewer(s) {
               <Badge :text="resultBadge(selectedShot).text" :tone="resultBadge(selectedShot).tone" />
             </dd></div>
             <div class="shot-detail-row"><dt>{{ $t('agentShots.col_dmg') }}</dt><dd>{{ selectedShot.damage || 0 }}</dd></div>
+            <div v-if="selectedComponentDamage.length" class="shot-detail-row">
+              <dt>{{ $t('agentShots.component_damage') }}</dt><dd><VehicleDamageBadges :states="selectedComponentDamage" /></dd>
+            </div>
             <div class="shot-detail-row"><dt>{{ $t('agentShots.detail_impact') }}</dt><dd>
               {{ selectedShot.target_eid != null ? $t('agentShots.impact_hit') : $t('agentShots.impact_miss') }}
             </dd></div>

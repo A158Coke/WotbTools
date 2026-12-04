@@ -38,16 +38,7 @@ jobs:
           fetch-depth: 0
       - name: Reject tracked local development plan
         shell: bash
-        run: |
-          set -euo pipefail
-          if git ls-files --error-unmatch -- docs/current-plan.md >/dev/null 2>&1; then
-            echo "::error::docs/current-plan.md is a local-only planning artifact and must not be tracked." >&2
-            exit 1
-          fi
-          git check-ignore -q --no-index -- docs/current-plan.md || {
-            echo "::error::docs/current-plan.md must remain ignored." >&2
-            exit 1
-          }
+        run: bash scripts/ci/check-repository-hygiene.sh --plan-only
       - name: Resolve and verify pull request range
         id: revisions
         env:
@@ -165,6 +156,7 @@ jobs:
       alloy_tx: ${{ steps.filter.outputs.alloy_tx }}
       komodo_controller: ${{ steps.filter.outputs.komodo_controller }}
       komodo_periphery: ${{ steps.filter.outputs.komodo_periphery }}
+      app_worker: ${{ steps.filter.outputs.app_worker }}
       production_worker: ${{ steps.filter.outputs.production_worker }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -222,16 +214,7 @@ jobs:
         env:
           BASE_SHA: ${{ needs.pr_identity.outputs.base_sha }}
           HEAD_SHA: ${{ needs.pr_identity.outputs.head_sha }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          git cat-file -e "${BASE_SHA}^{commit}"
-          MERGE_BASE_SHA="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
-          test -n "$MERGE_BASE_SHA"
-          echo "jscpd baseline semantics: PR fork-point additions (merge-base=$MERGE_BASE_SHA)"
-          rm -f ../tmp/jscpd-ci/ci-candidates.json
-          pnpm run review:duplicates --baseline-from-ref "$MERGE_BASE_SHA" --output ../tmp/jscpd-ci --report-name ci-candidates
-          node scripts/validate-jscpd-report.mjs ../tmp/jscpd-ci/ci-candidates.json
+        run: bash ../scripts/ci/preflight/duplicates.sh
       - name: Upload duplicate candidates for review
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -352,6 +335,13 @@ jobs:
     with:
       base_sha: ${{ needs.pr_identity.outputs.base_sha }}
       head_sha: ${{ needs.pr_identity.outputs.head_sha }}
+  app_worker:
+    needs: [pr_identity, changes]
+    if: needs.changes.outputs.app_worker == 'true'
+    uses: ./.github/workflows/ci-app-worker.yml
+    with:
+      base_sha: ${{ needs.pr_identity.outputs.base_sha }}
+      head_sha: ${{ needs.pr_identity.outputs.head_sha }}
   production_worker:
     needs: [pr_identity, changes]
     if: needs.changes.outputs.production_worker == 'true'
@@ -380,6 +370,7 @@ jobs:
       - komodo_controller
       - komodo_periphery
       - production_worker
+      - app_worker
     if: always()
     name: CI / Required Gate
     runs-on: ubuntu-latest

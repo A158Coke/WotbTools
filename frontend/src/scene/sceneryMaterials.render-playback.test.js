@@ -161,7 +161,7 @@ describe('播放时钟与速度档位（对齐上游的纯函数入口）', () =
   })
 
   it('setSpeed 只接受档位表内的值（#827 F3: Integration Contract（无注入点）；宿主闭包函数无独立 owner）', () => {
-    expect(src).toMatch(/function setSpeed\(s(?:: number)?\) \{\s+if \(!isPlaybackSpeed\(s\)\) return;\s+if \(SPEED !== s && perf\) perf\.interrupt\('speed-change'\);\s+SPEED = s;\s+store\.speed = s;/)
+    expect(src).toMatch(/function setSpeed\(s(?:: number)?\) \{\s+if \(!isPlaybackSpeed\(s\)\) return;\s+const S = ready\(\);\s+if \(SPEED !== s && perf\) perf\.interrupt\('speed-change'\);\s+SPEED = s;\s+store\.speed = s;/)
   })
 
   it('onResize 单画布取整尺寸 + 置脏重绘（#827 F3: Integration Contract（无注入点）；宿主闭包函数）', () => {
@@ -220,13 +220,14 @@ describe('播放时钟与速度档位（对齐上游的纯函数入口）', () =
   })
 
   it('按需渲染：脏帧判定覆盖播放/相机/特效/幽灵闪，跳帧时不跑更新与 render', () => {
-    const animate = src.slice(src.indexOf('function animate()'))
-    expect(animate).toMatch(/const busy = PLAYING/)
-    expect(animate).toMatch(/\|\| cameraMoved/)
-    expect(animate).toMatch(/\|\| frameDirty/)
-    expect(animate).toMatch(/\|\| battle\.isActive\(\);/)
-    expect(animate).toMatch(/if \(!busy\) \{(?:.|\n){0,600}?return;/)
-    expect(animate.indexOf('frameDirty = false;')).toBeGreaterThan(animate.indexOf('if (!busy) {'))
+    const animate = stripComments(readSrc(resolve(here, 'playback/renderLoop.ts')))
+    const busy = animate.slice(animate.indexOf('const busy ='), animate.indexOf('if (!busy) {'))
+    expect(busy).toContain('S.PLAYING')
+    expect(busy).toContain('cameraMoved')
+    expect(busy).toContain('S.frameDirty')
+    expect(busy).toContain('S.battle.isActive()')
+    expect(animate).toMatch(/if \(!busy\) \{[\s\S]{0,600}?return;/)
+    expect(animate.indexOf('S.frameDirty = false;')).toBeGreaterThan(animate.indexOf('if (!busy) {'))
   })
 })
 })
