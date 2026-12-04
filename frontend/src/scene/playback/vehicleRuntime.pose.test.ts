@@ -159,10 +159,11 @@ describe('playback track damage and observed module states', () => {
     const expectAt = (t: number, broken: boolean) => {
       time = t
       runtime.applyPose(vehicle)
-      expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(!broken)
-      expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(true)
-      expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(broken)
-      expect(vehicle.glb?.getObjectByName('chassis_track_crash_L')?.visible).toBe(false)
+      // 组件 34 = 语义右；场景镜像换算后由模型 suffix L 承担（trackDamageModel 配对表）。
+      expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(!broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(true)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_L')?.visible).toBe(broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(false)
       expect(runtime.moduleStatesAt(vehicle, t).some(s => s.component === 'RIGHT_TRACK' && s.state === 'CRITICAL_DISABLED')).toBe(broken)
     }
     expectAt(85, false)
@@ -209,14 +210,14 @@ describe('playback track damage and observed module states', () => {
     const visible = (name: string) => vehicle.glb?.getObjectByName(name)?.visible
 
     showAt(2)
-    expect(visible('chassis_track_R')).toBe(false)
-    expect(visible('chassis_track_crash_R')).toBe(true)
-    expect(visible('chassis_track_L')).toBe(true)
-    expect(visible('chassis_track_crash_L')).toBe(false)
-    expect(runtime.moduleStatesAt(vehicle, time).map(s => s.component)).toEqual(['AMMO_RACK', 'COMMANDER', 'RIGHT_TRACK'])
-    showAt(3)
+    expect(visible('chassis_track_L')).toBe(false)
+    expect(visible('chassis_track_crash_L')).toBe(true)
     expect(visible('chassis_track_R')).toBe(true)
     expect(visible('chassis_track_crash_R')).toBe(false)
+    expect(runtime.moduleStatesAt(vehicle, time).map(s => s.component)).toEqual(['AMMO_RACK', 'COMMANDER', 'RIGHT_TRACK'])
+    showAt(3)
+    expect(visible('chassis_track_L')).toBe(true)
+    expect(visible('chassis_track_crash_L')).toBe(false)
     expect(runtime.moduleStatesAt(vehicle, time)).toEqual([
       expect.objectContaining({ component: 'AMMO_RACK', state: 'DAMAGED_DEGRADED' }),
       expect.objectContaining({ component: 'RIGHT_TRACK', state: 'DAMAGED_DEGRADED' }),
@@ -226,13 +227,13 @@ describe('playback track damage and observed module states', () => {
     showAt(13)
     expect(runtime.moduleStatesAt(vehicle, time)).toEqual([])
     showAt(15)
-    expect(visible('chassis_track_crash_L')).toBe(true)
-    showAt(19)
-    expect(visible('chassis_track_crash_L')).toBe(false)
-    showAt(2)
     expect(visible('chassis_track_crash_R')).toBe(true)
-    showAt(0.5)
+    showAt(19)
     expect(visible('chassis_track_crash_R')).toBe(false)
+    showAt(2)
+    expect(visible('chassis_track_crash_L')).toBe(true)
+    showAt(0.5)
+    expect(visible('chassis_track_crash_L')).toBe(false)
     runtime.dispose()
   })
 
@@ -273,8 +274,8 @@ describe('playback track damage and observed module states', () => {
     resolveTrack(new Uint8Array([1]))
     await vi.waitFor(() => expect(vehicle.applyTrackDamage).toBeTypeOf('function'))
     runtime.applyPose(vehicle)
-    expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(false)
-    expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(true)
+    expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(false)
+    expect(vehicle.glb?.getObjectByName('chassis_track_crash_L')?.visible).toBe(true)
     runtime.dispose()
   })
 
