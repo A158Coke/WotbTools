@@ -3,7 +3,7 @@
  * 不依赖 Vue / 网络，便于单测。
  */
 
-import { PITCH_LEAF } from './versionDiffStatValues.js'
+import { encyclopediaParamKey, PITCH_LEAF } from './versionDiffStatValues.js'
 
 export { deltaDiffValue, diffStatValues, fmtDiffValue } from './versionDiffStatValues.js'
 export { diffConfigIdentity, isPitchChange, matchingTopConfig, needsTopConfig, onlyPairedConfig, parameterRows, tankRows } from './versionDiffParameterRows.js'
@@ -18,6 +18,7 @@ export interface DiffChange {
   category?: string
   scope?: string
   config?: DiffConfigKey
+  moduleKey?: DiffConfigKey
   configLabel?: string
   displayPath?: string
   changePath?: string
@@ -164,6 +165,11 @@ export function armorFaceLabel(path: string, t: Translate, te: Exists): string {
 const RESEARCH_MODULE_PREFIX = /^(gun|turret|module):(.+?)(?::\d+)?$/
 
 const RESEARCH_FIELD_KEYS: Record<string, string> = {
+  'speedLimits.forward': 'agentTanks.params.maxFrontSpeed',
+  'speedLimits.backward': 'agentTanks.params.maxBackSpeed',
+  shotDispersionRadius: 'agentTanks.params.gunShotDispersionRadius',
+  circularVisionRadius: 'agentTanks.params.circularVisionRadius',
+  fireStartingChance: 'agentTanks.params.engineFireStartingChance',
   reloadTime: 'agentTanks.params.gunShellReloadTime',
   aimingTime: 'agentTanks.params.gunAimingTime',
   power: 'agentTanks.params.enginePower',
@@ -218,7 +224,18 @@ function researchModuleName(prefix: string, t: Translate, te: Exists): string {
 
 function researchPathLabel(body: string, t: Translate, te: Exists): string {
   const stats = body.match(/^(.+?)\.stats\.(.+)$/)
-  if (stats) return `${researchModuleName(stats[1], t, te)} · ${researchFieldLabel(stats[2], t, te)}`
+  if (stats) {
+    const [, module, stat] = stats
+    const generic = researchFieldLabel(stat, t, te)
+    let field = generic
+    if (stat === 'maxHealth' && module.startsWith('gun:')) {
+      field = label(t, te, 'versionDiff.vehicleCard.gunHealth', generic)
+    } else if (stat === 'rotationSpeed') {
+      const key = encyclopediaParamKey('research.' + body)
+      if (key) field = label(t, te, 'agentTanks.params.' + key, generic)
+    }
+    return `${researchModuleName(module, t, te)} · ${field}`
+  }
   const [head, ...rest] = body.split('.')
   if (head === 'hull' && rest.length) {
     return `${moduleLabel('hull', t, te)} · ${researchFieldLabel(rest.join('.'), t, te)}`
@@ -228,6 +245,17 @@ function researchPathLabel(body: string, t: Translate, te: Exists): string {
     return `${moduleLabel(rest[0], t, te)} · ${label(t, te, 'versionDiff.fields.bbox', rest.join('.'))}${qualifier}`
   }
   return researchFieldLabel(body, t, te)
+}
+
+/** 研发模块增删行（`gun:<炮塔>/<炮名>:<等级>` 等）的可读标签；未识别格式原样返回。 */
+export function researchModuleChangeLabel(raw: string, t: Translate, te: Exists): string {
+  const match = /^(gun|turret|module):(.+?)(?::(\d+))?$/.exec(raw)
+  if (!match) return raw
+  const [, kind, identity, level] = match
+  const name = kind === 'gun'
+    ? `${label(t, te, MODULE_KEYS.gun, kind)} ${identity.slice(identity.indexOf('/') + 1)}`
+    : researchModuleName(`${kind}:${identity}`, t, te)
+  return level ? `${name} (L${level})` : name
 }
 
 export function diffPathLabel(path: string, t: Translate, te: Exists, shellLabelFn?: (type: string) => string): string {
@@ -288,9 +316,7 @@ export function diffPathLabel(path: string, t: Translate, te: Exists, shellLabel
   if (match) {
     return `${label(t, te, 'versionDiff.fields.engine', 'Engine')} ${match[1]} · ${fieldLabel(match[2], t, te)}`
   }
-  if (path.startsWith('research.')) {
-    return `${label(t, te, 'versionDiff.categories.research', 'Research')} · ${researchPathLabel(path.slice('research.'.length), t, te)}`
-  }
+  if (path.startsWith('research.')) return researchPathLabel(path.slice('research.'.length), t, te)
   // 裸字段（配置级 reload_time / dpm / aim_time / weight 等）与百科参数面板同源命名；
   // fieldLabel 未知字段原样返回，等价于旧 fallback。
   return fieldLabel(path, t, te)

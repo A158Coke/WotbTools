@@ -64,8 +64,23 @@ export type AppearanceOption = {
 }
 
 export function camouflageChoices(items: CamoChoice[], tankId: number): CamoChoice[] {
-  return items.filter(item => !item.kind.some(kind => kind === 'customization' || kind === 'voiceover')
+  const applicable = items.filter(item => !item.kind.some(kind => kind === 'customization' || kind === 'voiceover')
     && (item.tankIds?.includes(tankId) || !!item.presets?.[tankId]))
+  // WG registers one numbered skin visual once per auction lot, each lot
+  // carrying the same name and the same look. The viewer list picks a look,
+  // so registrations whose resolved preview and names are identical are one
+  // choice; extra lots only duplicate the row. Failed exports and paints
+  // without a preview keep their own row so failures stay visible.
+  const seen = new Set<string>()
+  const choices: CamoChoice[] = []
+  for (const item of applicable) {
+    const file = item.presets?.[tankId]?.preview.file
+    const group = file ? `${file}|${JSON.stringify(item.names)}` : null
+    if (group && seen.has(group)) continue
+    if (group) seen.add(group)
+    choices.push(item)
+  }
+  return choices
 }
 
 // One attachment item can occupy several anchors (turret_01/turret_02/...).
