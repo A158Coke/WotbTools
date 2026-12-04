@@ -5,7 +5,7 @@ import { computed, defineComponent, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { provideCreatorAvailability } from '../composables/useCreatorAvailability.js'
 import { contentAdminAllowed, tournamentAdminAllowed } from '../composables/useAuth.js'
-import { getCreatorAvailability, listRecommendationCategories } from '../api/creators.js'
+import { getCreatorAvailability, listRecommendationCategories } from '../api/creator-availability.js'
 import AppSidebar from './AppSidebar.vue'
 import { HOF_PENDING_COUNT_KEY, type HofPendingCount, type HofCountStatus } from '../shared/hofPendingCount.js'
 const state = vi.hoisted(() => ({ auth: null as any }))
@@ -13,7 +13,7 @@ vi.mock('../composables/useAuth.js', async original => ({ ...await original<type
 vi.mock('../composables/useFeatureGate.js', () => ({ useFeatureGate: () => ({ availability: () => ({ available: true }) }) }))
 vi.mock('../composables/useBreakpoint.js', () => ({ useBreakpoint: () => ({ isExpanded: ref(true) }) }))
 vi.mock('../composables/useSidebar.js', () => ({ useSidebar: () => ({ collapsed: ref(false), toggle: vi.fn() }) }))
-vi.mock('../api/creators.js', () => ({ getCreatorAvailability: vi.fn(), listRecommendationCategories: vi.fn() }))
+vi.mock('../api/creator-availability.js', () => ({ getCreatorAvailability: vi.fn(), listRecommendationCategories: vi.fn() }))
 let owner: ReturnType<typeof provideCreatorAvailability>
 const Host = defineComponent({ setup() { owner = provideCreatorAvailability() }, components: { AppSidebar }, template: '<AppSidebar /><AppSidebar drawer />' })
 let wrapper: ReturnType<typeof mount> | undefined

@@ -1,5 +1,17 @@
 import type { components } from './generated/http-contract.js'
-import * as validators from './generated/contract-validators.js'
+import { backendHealthValidator, recommendationCategoryValidator } from './generated/validators/core.js'
+import {
+  creatorLevelValidator,
+  creatorNameRequestValidator,
+  recommendationCardValidator,
+  recommendationCategoryRequestValidator,
+  recommendationDetailValidator,
+  recommendationMetadataValidator,
+  recommendationSaveRequestValidator,
+  recommendationTypeValidator,
+} from './generated/validators/creators.js'
+import { readJson } from './creator-availability.js'
+export { getCreatorAvailability, listRecommendationCategories } from './creator-availability.js'
 import { optionalBearer } from './replay-capabilities.js'
 import { ApiError, apiFetch, requireOk } from '../utils/http.js'
 import { useAuth, contentAdminAllowed } from '../composables/useAuth.js'
@@ -16,27 +28,33 @@ export type RecommendationDetail = Schemas['RecommendationDetail']
 export type RecommendationSaveRequest = Schemas['RecommendationSaveRequest']
 export type RecommendationMetadata = Schemas['RecommendationMetadata']
 
-export const recommendationInputValid = (value: unknown): boolean => validators.recommendationSaveRequestValidator(value)
+type ValidatorFn = (value: unknown) => boolean
 
-export const creatorNameValid = (value: unknown): boolean => validators.creatorNameRequestValidator(value)
+const CREATOR_VALIDATORS: Partial<Record<keyof Schemas, ValidatorFn>> = {
+  BackendHealth: backendHealthValidator,
+  CreatorLevel: creatorLevelValidator,
+  CreatorNameRequest: creatorNameRequestValidator,
+  RecommendationType: recommendationTypeValidator,
+  RecommendationCategory: recommendationCategoryValidator,
+  RecommendationCard: recommendationCardValidator,
+  RecommendationDetail: recommendationDetailValidator,
+  RecommendationSaveRequest: recommendationSaveRequestValidator,
+  RecommendationCategoryRequest: recommendationCategoryRequestValidator,
+  RecommendationMetadata: recommendationMetadataValidator,
+}
+
+export const recommendationInputValid = (value: unknown): boolean => recommendationSaveRequestValidator(value)
+
+export const creatorNameValid = (value: unknown): boolean => creatorNameRequestValidator(value)
 
 export function validateCreator<K extends keyof Schemas>(schema: K, value: unknown): Schemas[K] {
-  const validate = (validators as Record<string, unknown>)[`${schema[0].toLowerCase()}${schema.slice(1)}Validator`] as ((value: unknown) => boolean) | undefined
+  const validate = CREATOR_VALIDATORS[schema]
   if (!validate?.(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE' })
   return value as Schemas[K]
 }
 
 function requireOnline() {
   if (!useFeatureGate().requireFeature(Feature.CREATORS)) throw new ApiError({ errorCode: 'NETWORK_ERROR', retryable: true })
-}
-
-async function readJson(response: Response): Promise<unknown> {
-  try {
-    return await response.json()
-  } catch (error) {
-    if (error instanceof SyntaxError) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
-    throw error
-  }
 }
 
 async function request<T>(path: string, access: 'public' | 'admin', options: RequestInit,
@@ -56,11 +74,6 @@ async function request<T>(path: string, access: 'public' | 'admin', options: Req
   return value
 }
 
-export async function getCreatorAvailability(signal?: AbortSignal): Promise<{ supported: boolean }> {
-  const response = await requireOk(await apiFetch('/api/health', { signal, cache: 'no-store' }))
-  const capabilities = validateCreator('BackendHealth', await readJson(response)).capabilities ?? []
-  return { supported: capabilities.includes('recommendations-v1') }
-}
 function json<K extends keyof Schemas>(path: string, schema: K, access: 'public' | 'admin', options: RequestInit = {}): Promise<Schemas[K]> {
   return request(path, access, options, async response => validateCreator(schema, await readJson(response)))
 }
@@ -89,8 +102,6 @@ function ofType<T extends { type: RecommendationType }>(value: T, type: Recommen
   if (value.type !== type) throw new ApiError({ errorCode: 'INVALID_RESPONSE' })
   return value
 }
-export const listRecommendationCategories = (signal?: AbortSignal): Promise<RecommendationCategory[]> =>
-  list(`${recommendationPublicBase}/categories`, 'RecommendationCategory', 'public', signal)
 export async function listRecommendations(type: RecommendationType, categoryId: number | null, signal?: AbortSignal): Promise<RecommendationCard[]> {
   requireRecommendationType(type)
   return (await list(`${recommendationPublicBase}?type=${type}${categoryId ? `&categoryId=${categoryId}` : ''}`, 'RecommendationCard', 'public', signal)).map(value => ofType(value, type))
@@ -120,7 +131,7 @@ export function removeRecommendation(id: number, type: RecommendationType, expec
 export function addRecommendationCategory(type: RecommendationType, name: string, signal?: AbortSignal): Promise<RecommendationCategory> {
   requireRecommendationType(type)
   const value = { type, name: name.trim() }
-  if (!validators.recommendationCategoryRequestValidator(value)) throw new ApiError({ errorCode: 'CREATOR_INVALID_REQUEST' })
+  if (!recommendationCategoryRequestValidator(value)) throw new ApiError({ errorCode: 'CREATOR_INVALID_REQUEST' })
   return json(`${recommendationAdminBase}/categories`, 'RecommendationCategory', 'admin', body('POST', value, signal)).then(category => ofType(category, type))
 }
 export function removeRecommendationCategory(id: number, type: RecommendationType, signal?: AbortSignal) {

@@ -10,6 +10,7 @@ import { loadMapGrass } from './mapWorldGrass.js'
 import { assembleMapScenery } from './mapAssets.js'
 import { ASSET_CONCURRENCY, createAssetSlots, mapLimit } from './util.js'
 import { assetProvider } from '../assetProvider.js'
+import { anyAbortSignal } from '../../utils/abortSignal.js'
 import { createLoadProgress, readAssetBuffer } from '../loadProgress.js'
 import type { MapWorldDeps, MapWorldLoadState, HeightMetaSurface } from './mapWorldLoadState.js'
 import type { MapLightingData } from '../mapLighting.js'
@@ -28,7 +29,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
   async function loadMapImage(parentSignal = deps.assetSignal?.(), onProgress?: (stage: 'map-assets' | 'texture-decode' | 'scenery-build') => void) {
     cancelLoad()
     current = new AbortController()
-    const signal = parentSignal ? AbortSignal.any([current.signal, parentSignal]) : current.signal
+    const signal = parentSignal ? anyAbortSignal([current.signal, parentSignal]) : current.signal
     if (signal.aborted) return
     let decoding = 0
     const heartbeat = () => { if (!stale()) onProgress?.(decoding ? 'texture-decode' : 'map-assets') }

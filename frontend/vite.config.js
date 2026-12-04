@@ -19,6 +19,7 @@ const DEV_PROXY_TARGETS = Object.freeze({
   'production-remote': 'https://wotbtools.com',
 })
 const LOCAL_3D_ASSET_DIR = resolve(configDirectory, '../common/assets/map-3d-local')
+import { localeBundlesPlugin } from './scripts/locale-bundles-plugin.mjs'
 
 function assetProxyTarget() {
   const target = (process.env.WOTB_ASSET_PROXY || '').trim()
@@ -168,6 +169,7 @@ export default defineConfig(({ command, mode }) => {
     test: { testTimeout: 10000, hookTimeout: 20000 },
     plugins: [
       vue(),
+      localeBundlesPlugin(),
       ...(mode === 'android' ? [{
         name: 'wotb-android-csp',
         transformIndexHtml: {

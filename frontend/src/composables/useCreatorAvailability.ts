@@ -1,5 +1,5 @@
 import { computed, inject, onMounted, onScopeDispose, provide, readonly, ref, watch } from 'vue'
-import { getCreatorAvailability, listRecommendationCategories } from '../api/creators.js'
+import { getCreatorAvailability, listRecommendationCategories } from '../api/creator-availability.js'
 import type { RecommendationCategory, RecommendationType } from '../api/creators.js'
 import { CREATOR_AVAILABILITY_KEY } from '../shared/creatorAvailability.js'
 import type { CreatorAvailability } from '../shared/creatorAvailability.js'

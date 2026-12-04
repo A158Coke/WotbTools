@@ -21,6 +21,7 @@ import { attachTrackDamage } from './trackDamageModel.js'
 import { componentStateTimeline } from './componentStateTimeline.js'
 import { moduleCrewStatesAt, moduleCrewTransitionOf } from '../../utils/battlePlaybackLoadoutV2.js'
 import { trackSide } from '../../utils/shotComponentDamage.js'
+import { anyAbortSignal } from '../../utils/abortSignal.js'
 import type { ModuleCrewTransition } from '../../types/playback-v2.js'
 import type {
   DetachedTurret, RuntimeVehicle,
@@ -176,7 +177,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       const sessionSignal = parentSignal ?? deps.assetSignal?.()
       const signals = [cache.controller.signal, deadline.signal]
       if (sessionSignal) signals.push(sessionSignal)
-      const signal = AbortSignal.any(signals)
+      const signal = anyAbortSignal(signals)
       const stale = () => cache.controller.signal.aborted || sessionSignal?.aborted
         || gen !== deps.sessionGen() || deps.destroyed() || !glbOn
       const stopped = () => signal.aborted || stale()

@@ -1,5 +1,20 @@
 import type { components, operations } from './generated/http-contract.js'
-import * as validators from './generated/contract-validators.js'
+import {
+  tournamentAuditValidator,
+  tournamentConfigValidator,
+  tournamentCsvImportPreviewValidator,
+  tournamentDataSourceValidator,
+  tournamentDayViewValidator,
+  tournamentDefaultRulesValidator,
+  tournamentEventValidator,
+  tournamentHistoricalPreviewRequestValidator,
+  tournamentHistoricalPreviewValidator,
+  tournamentHistoricalStateValidator,
+  tournamentRecognitionPermitValidator,
+  tournamentRecognitionResultValidator,
+  tournamentRuleSourceValidator,
+  tournamentStandingsValidator,
+} from './generated/validators/tournament-points.js'
 import { optionalBearer } from './replay-capabilities.js'
 import { ApiError, apiFetch, requireOk } from '../utils/http.js'
 import { useAuth, tournamentAdminAllowed } from '../composables/useAuth.js'
@@ -39,9 +54,27 @@ function requireOnline() {
   }
 }
 
+type ValidatorFn = (value: unknown) => boolean
+
+const TOURNAMENT_VALIDATORS: Partial<Record<keyof Schemas, ValidatorFn>> = {
+  TournamentEvent: tournamentEventValidator,
+  TournamentConfig: tournamentConfigValidator,
+  TournamentStandings: tournamentStandingsValidator,
+  TournamentDayView: tournamentDayViewValidator,
+  TournamentDefaultRules: tournamentDefaultRulesValidator,
+  TournamentRuleSource: tournamentRuleSourceValidator,
+  TournamentAudit: tournamentAuditValidator,
+  TournamentRecognitionPermit: tournamentRecognitionPermitValidator,
+  TournamentRecognitionResult: tournamentRecognitionResultValidator,
+  TournamentHistoricalPreview: tournamentHistoricalPreviewValidator,
+  TournamentHistoricalPreviewRequest: tournamentHistoricalPreviewRequestValidator,
+  TournamentHistoricalState: tournamentHistoricalStateValidator,
+  TournamentCsvImportPreview: tournamentCsvImportPreviewValidator,
+  TournamentDataSource: tournamentDataSourceValidator,
+}
+
 export function validateTournament<K extends keyof Schemas>(schema: K, data: unknown): Schemas[K] {
-  const name = `${schema[0].toLowerCase()}${schema.slice(1)}Validator`
-  const validate = (validators as Record<string, unknown>)[name] as ((value: unknown) => boolean) | undefined
+  const validate = TOURNAMENT_VALIDATORS[schema]
   if (!validate?.(data)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
   return data as Schemas[K]
 }

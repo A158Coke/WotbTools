@@ -1,11 +1,29 @@
 import type { components } from './generated/http-contract.js'
-import {
-  createSiteFeedbackResponseValidator, adminSiteFeedbackPageValidator, adminSiteFeedbackDetailValidator,
-  mySiteFeedbackPageValidator, mySiteFeedbackThreadValidator, siteFeedbackReplyValidator,
-  siteFeedbackUnreadCountValidator,
-} from './generated/contract-validators.js'
-import { request } from './ai-review-feedback.js'
+import { siteFeedbackUnreadCountValidator } from './generated/validators/core.js'
+import { request } from './auth-request.js'
 import { ApiError } from '../utils/http.js'
+
+let siteFeedbackValidatorsPromise: Promise<typeof import('./generated/validators/site-feedback.js')> | null = null
+type SiteFeedbackValidators = typeof import('./generated/validators/site-feedback.js')
+function loadSiteFeedbackValidators() {
+  if (!siteFeedbackValidatorsPromise) {
+    siteFeedbackValidatorsPromise = import('./generated/validators/site-feedback.js').catch(error => {
+      siteFeedbackValidatorsPromise = null
+      throw error
+    })
+  }
+  return siteFeedbackValidatorsPromise
+}
+
+async function validatedRequest<T>(
+  url: string,
+  pick: (validators: SiteFeedbackValidators) => (value: unknown) => boolean,
+  options?: RequestInit,
+): Promise<T> {
+  const [value, validators] = await Promise.all([request(url, options), loadSiteFeedbackValidators()])
+  if (!pick(validators)(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
+  return value as T
+}
 
 type Request = components['schemas']['CreateSiteFeedbackRequest']
 type Created = components['schemas']['CreateSiteFeedbackResponse']
@@ -26,37 +44,31 @@ export const siteFeedbackStatuses: readonly SiteFeedbackStatus[] = Object.freeze
   'PENDING', 'REPLIED', 'FIXED', 'CLOSED',
 ])
 
-export async function createSiteFeedback(body: Request): Promise<Created> {
-  const value = await request('/api/site-feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  if (!createSiteFeedbackResponseValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
-  return value as Created
+export function createSiteFeedback(body: Request): Promise<Created> {
+  return validatedRequest('/api/site-feedback', v => v.createSiteFeedbackResponseValidator, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
 }
 
 // ---- 作者侧（自己的反馈与回复线程）----
 
-export async function listMyFeedback(page: number, beforeId?: string): Promise<MySiteFeedbackPage> {
+export function listMyFeedback(page: number, beforeId?: string): Promise<MySiteFeedbackPage> {
   const params = new URLSearchParams({ page: String(page), size: '25' })
   // 稳定游标：只取比已加载最后一条更旧的反馈，插入/删除不会移动页边界
   if (beforeId !== undefined) params.set('beforeId', beforeId)
-  const value = await request(`/api/users/site-feedback?${params}`)
-  if (!mySiteFeedbackPageValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
-  return value as MySiteFeedbackPage
+  return validatedRequest(`/api/users/site-feedback?${params}`, v => v.mySiteFeedbackPageValidator)
 }
 
-export async function getMyFeedbackThread(id: string): Promise<MySiteFeedbackThread> {
-  const value = await request(`/api/users/site-feedback/${encodeURIComponent(id)}`)
-  if (!mySiteFeedbackThreadValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
-  return value as MySiteFeedbackThread
+export function getMyFeedbackThread(id: string): Promise<MySiteFeedbackThread> {
+  return validatedRequest(`/api/users/site-feedback/${encodeURIComponent(id)}`, v => v.mySiteFeedbackThreadValidator)
 }
 
-export async function createMyFeedbackReply(id: string, body: string, clientKey: string): Promise<SiteFeedbackReply> {
-  const value = await request(`/api/users/site-feedback/${encodeURIComponent(id)}/replies`, {
+export function createMyFeedbackReply(id: string, body: string, clientKey: string): Promise<SiteFeedbackReply> {
+  return validatedRequest(`/api/users/site-feedback/${encodeURIComponent(id)}/replies`, v => v.siteFeedbackReplyValidator, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ body, clientKey } satisfies components['schemas']['CreateSiteFeedbackReplyRequest']),
   })
-  if (!siteFeedbackReplyValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
-  return value as SiteFeedbackReply
 }
 
 /** 读位置推进到指定管理员回复；其后的新回复保持未读。 */
@@ -77,28 +89,22 @@ export async function getMyUnreadCount(): Promise<number> {
 
 // ---- 管理员侧 ----
 
-export async function listSiteFeedback(page: number, reason: SiteFeedbackReason | ''): Promise<SiteFeedbackPage> {
+export function listSiteFeedback(page: number, reason: SiteFeedbackReason | ''): Promise<SiteFeedbackPage> {
   const params = new URLSearchParams({ page: String(page), size: '25' })
   if (reason) params.set('reason', reason)
-  const value = await request(`/api/admin/site-feedback?${params}`)
-  if (!adminSiteFeedbackPageValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
-  return value as SiteFeedbackPage
+  return validatedRequest(`/api/admin/site-feedback?${params}`, v => v.adminSiteFeedbackPageValidator)
 }
 
-export async function getSiteFeedback(id: string): Promise<SiteFeedbackDetail> {
-  const value = await request(`/api/admin/site-feedback/${encodeURIComponent(id)}`)
-  if (!adminSiteFeedbackDetailValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
-  return value as SiteFeedbackDetail
+export function getSiteFeedback(id: string): Promise<SiteFeedbackDetail> {
+  return validatedRequest(`/api/admin/site-feedback/${encodeURIComponent(id)}`, v => v.adminSiteFeedbackDetailValidator)
 }
 
-export async function createAdminFeedbackReply(id: string, body: string, clientKey: string): Promise<SiteFeedbackReply> {
-  const value = await request(`/api/admin/site-feedback/${encodeURIComponent(id)}/replies`, {
+export function createAdminFeedbackReply(id: string, body: string, clientKey: string): Promise<SiteFeedbackReply> {
+  return validatedRequest(`/api/admin/site-feedback/${encodeURIComponent(id)}/replies`, v => v.siteFeedbackReplyValidator, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ body, clientKey } satisfies components['schemas']['CreateSiteFeedbackReplyRequest']),
   })
-  if (!siteFeedbackReplyValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
-  return value as SiteFeedbackReply
 }
 
 /** 读位置推进到指定作者回复；其后的新回复保持未读。 */
