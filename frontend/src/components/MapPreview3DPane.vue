@@ -43,7 +43,7 @@ const stage = ref(null)
 const sceneApi = ref(null)
 const getSceneApi = () => sceneApi.value
 const rootEl = ref(null)
-const { height: stageH } = usePaneFillHeight(rootEl)
+const { height: stageH, measure: measureStageH } = usePaneFillHeight(rootEl)
 
 const CAMERAS = computed(() => [
   { value: 'free', label: t('agentReplay.cam_free') },
@@ -58,11 +58,13 @@ const qualityOptions = computed(() =>
 )
 const { isPhone } = usePlaybackPhoneForm()
 const { isPortrait } = usePlaybackPortraitViewport()
-const { isFullscreen, fullscreenSupported, toggleFullscreen } = usePlaybackFullscreen({
+const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen } = usePlaybackFullscreen({
   target: () => rootEl.value,
+  preferPseudo: true,
   isPhone,
   isActive: () => props.active,
 })
+watch(isFullscreen, measureStageH, { flush: 'post' })
 const renderActive = useSceneActivity(() => props.active)
 const fly = useSceneFlyControls({
   setFlySpeed: (n) => sceneApi.value?.setFlySpeed(n),
@@ -158,7 +160,7 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
 </script>
 
 <template>
-  <div ref="rootEl" class="map3d" data-scene-surface :data-pane-ready="paneReady ? 'true' : undefined" data-testid="map-3d-pane">
+  <div ref="rootEl" class="map3d" :class="{ 'pb-pseudo-fullscreen': pseudoFullscreen }" data-scene-surface :data-pane-ready="paneReady ? 'true' : undefined" data-testid="map-3d-pane">
     <template v-if="!online.available">
       <p v-if="!online.pending" class="map3d-note" data-testid="map-3d-connectivity">{{ $t(online.messageKey) }}</p>
     </template>
@@ -167,7 +169,7 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
       mode="unsupported"
       :webgl-status="webgl.status"
     />
-    <div v-else class="map3d-root" :style="{ height: stageH }" data-testid="map-3d-root">
+    <div v-else class="map3d-root" :style="pseudoFullscreen ? null : { height: stageH }" data-testid="map-3d-root">
       <div class="map3d-stage" data-testid="map-3d-stage">
         <div ref="stage" class="scene"></div>
         <Scene3DStatus

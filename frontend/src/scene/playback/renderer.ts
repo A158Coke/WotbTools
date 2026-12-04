@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { Clock, Raycaster, HemisphereLight, DirectionalLight } from 'three'
 import { createDynRes } from '../dynRes.js'
 import { DEFAULT_HEMI_SKY, DEFAULT_HEMI_GROUND, DEFAULT_HEMI_INTENSITY, DEFAULT_SUN_INTENSITY } from '../mapLighting.js'
+import { createResizeScheduler, type ResizeScheduler } from './resizeScheduler.ts'
 
 export type QualityPreset = typeof import('./quality.js').QUALITY_PRESETS[QualityKey]
 
@@ -66,6 +67,7 @@ export interface SceneCore {
   sunLight: DirectionalLight
   dynResCtl: ReturnType<typeof createDynRes> | null
   sizeObserver: ResizeObserver | null
+  resizeScheduler: ResizeScheduler
   rendererCaps: RendererCaps
 }
 
@@ -107,9 +109,16 @@ export function createSceneCore({
   }
   let controls: OrbitControls | undefined
   let sizeObserver: ResizeObserver | null = null
+  let resizeScheduler: ResizeScheduler | null = null
   try {
     const rendererCaps: RendererCaps = { qualityKey, logdepth: LOGDEPTH, dynres: DYNRES, stencil: STENCIL };
     renderer.setSize(container.clientWidth, container.clientHeight);
+    const scheduler = createResizeScheduler({
+      measure: () => ({ width: container.clientWidth, height: container.clientHeight }),
+      apply: () => onResize(),
+      initial: { width: container.clientWidth, height: container.clientHeight },
+    });
+    resizeScheduler = scheduler;
     const baseDpr = Math.min(devicePixelRatio, Q.maxDpr);
     renderer.setPixelRatio(baseDpr);
     const dynResCtl = DYNRES && baseDpr > 1
@@ -135,19 +144,20 @@ export function createSceneCore({
       scene.environment = envTexture;
       scene.environmentIntensity = envMultiplier;
     }
-    addEventListener('resize', onResize);
+    addEventListener('resize', scheduler.schedule);
 
     if (typeof ResizeObserver !== 'undefined') {
-      sizeObserver = new ResizeObserver(onResize);
+      sizeObserver = new ResizeObserver(() => scheduler.schedule());
       sizeObserver.observe(container);
     }
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     if (DEBUG) Object.assign(window, { __renderer: renderer, __scene: scene, __camera: camera, __controls: controls, __setFollow: setFollow })
-    return { scene, camera, renderer, controls, clock, raycaster, hemiLight, sunLight, dynResCtl, sizeObserver, rendererCaps };
+    return { scene, camera, renderer, controls, clock, raycaster, hemiLight, sunLight, dynResCtl, sizeObserver, resizeScheduler: scheduler, rendererCaps };
   } catch (error) {
     sizeObserver?.disconnect()
-    removeEventListener('resize', onResize)
+    resizeScheduler?.dispose()
+    if (resizeScheduler) removeEventListener('resize', resizeScheduler.schedule)
     renderer.domElement.removeEventListener('pointerdown', onPointerDown)
     renderer.domElement.removeEventListener('pointerup', onPointerUp)
     controls?.dispose()

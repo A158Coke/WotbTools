@@ -144,7 +144,7 @@ const controlsEl = ref(null)
 const mapComponent = ref(null)
 const importFile = ref(null)
 const camera = useMapPreview2DCamera({ props, rootEl, stageEl, squareEl, controlsEl, mapComponent, image, mapView })
-const { mapEl, stageHeight, isPhone, isFullscreen, fullscreenSupported, toggleFullscreen, view, squareSide, fitObserved, stageWidth, stageHeightPx, mapWidth, mapHeight, renderRect, fitScale, applyView, fitView, viewportStyle, screenPoint, onWheel, PAN_THRESHOLD_PX } = camera
+const { mapEl, stageHeight, isPhone, isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen, view, squareSide, fitObserved, stageWidth, stageHeightPx, mapWidth, mapHeight, renderRect, fitScale, applyView, fitView, viewportStyle, screenPoint, onWheel, PAN_THRESHOLD_PX } = camera
 const editor = useMapPreview2DEditor({ mapView, camera, mapComponent })
 const { annotationOpen, annotationTool, annotationColor, annotationsVisible, routePoints, textSession, exportingImage, exportError, annotWidthSlider, annotationEraserRadius, annotationHistory, annotationIndex, annotations, draft, selectedAnnotationIndex, selectedAnnotation, replaceAnnotations, commitDraft, clearAll, deleteSelected, updateSelected, semPerSvgX, annotWidth, renderedAnnotations, resetAnnotationState, undoAnnotation, redoAnnotation, clearAnnotations, renameSelected, setAnnotationTool, setAnnotationColor, toggleAnnotations, openAnnotation, closeAnnotation, cancelRoute, finishRoute, onPointerDown, onPointerMove, onPointerUp, onStageKeydown, updateTextSession, commitTextSession, cancelTextSession, textInputStyle, mapTouchPan } = editor
 
@@ -241,7 +241,7 @@ const stubFloatClass = () => ''
 </script>
 
 <template>
-  <div ref="rootEl" class="map2d" :class="{ 'map2d-phone': isPhone }" data-testid="map-2d-pane">
+  <div ref="rootEl" class="map2d" :class="{ 'map2d-phone': isPhone, 'pb-pseudo-fullscreen': pseudoFullscreen }" data-testid="map-2d-pane">
     <SceneFullscreenButton
       v-if="fullscreenSupported"
       floating
@@ -249,7 +249,7 @@ const stubFloatClass = () => ''
       data-testid="map-2d-fullscreen"
       @toggle="toggleFullscreen()"
     />
-    <div class="map2d-body" :style="isPhone ? null : { height: stageHeight }">
+    <div class="map2d-body" :style="isPhone || pseudoFullscreen ? null : { height: stageHeight }">
       <div
         ref="stageEl"
         class="map2d-stage"

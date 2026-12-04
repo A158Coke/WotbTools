@@ -7,6 +7,7 @@ const platform = vi.hoisted(() => ({ device: null as null | 'android-phone-app' 
 vi.mock('../platform/screenForm.js', () => ({
   forcedLandscapeDevice: async () => platform.device,
   setNativeOrientationLock: async (mode: string) => { platform.locks.push(mode); return true },
+  isIosDevice: () => false,
 }))
 
 import { useForcedLandscape } from './useForcedLandscape.js'

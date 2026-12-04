@@ -52,7 +52,7 @@ class ResizeObserverStub {
 }
 globalThis.ResizeObserver = ResizeObserverStub
 
-vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app' }))
+vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app', isIosDevice: () => false }))
 
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import ReplayShotsPane from './ReplayShotsPane.vue'

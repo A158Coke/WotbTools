@@ -59,6 +59,7 @@ class PlaybackState {
   hemiLight: Core['hemiLight'] | null = null
   sunLight: Core['sunLight'] | null = null
   sizeObserver: Core['sizeObserver'] | null = null
+  resizeScheduler: Core['resizeScheduler'] | null = null
   dynResCtl: Core['dynResCtl'] | null = null
   rendererCaps: Core['rendererCaps'] | null = null
   detachContextEvents?: () => void
@@ -147,6 +148,8 @@ export interface PlaybackHost extends SceneState, Required<Pick<SessionLifecycle
   getViewportSize(): { x: number; y: number }
   initScene(): void
   onResize(): void
+  scheduleWaterReflectionRefresh?(): void
+  cancelWaterReflectionRefresh?(): void
   reportPick(event: PointerEvent): void
   teamColor(v: RuntimeVehicle): number
   clearBases(): void

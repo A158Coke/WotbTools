@@ -22,10 +22,11 @@ type CameraOptions = {
 
 export function useMapPreview2DCamera({ props, rootEl, stageEl, squareEl, controlsEl, mapComponent, image, mapView }: CameraOptions) {
   const mapEl = computed(() => mapComponent.value?.mapEl || null)
-  const { height: stageHeight } = usePaneFillHeight(rootEl)
+  const { height: stageHeight, measure: measureStageHeight } = usePaneFillHeight(rootEl)
   const { isPhone } = usePlaybackPhoneForm()
-  const { isFullscreen, fullscreenSupported, toggleFullscreen } = usePlaybackFullscreen({
+  const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen } = usePlaybackFullscreen({
     target: () => rootEl.value,
+    preferPseudo: true,
     isPhone,
     isActive: () => props.active,
   })
@@ -104,7 +105,7 @@ export function useMapPreview2DCamera({ props, rootEl, stageEl, squareEl, contro
     fitObserved.value = false
   }, { flush: 'post' })
   watch(stageHeight, measureSquare, { flush: 'post' })
-  watch(isFullscreen, () => nextTick(measureSquare), { flush: 'post' })
+  watch(isFullscreen, () => nextTick(() => { measureStageHeight(); measureSquare() }), { flush: 'post' })
   onMounted(() => {
     measureSquare()
     if (typeof ResizeObserver === 'function') {
@@ -159,5 +160,5 @@ export function useMapPreview2DCamera({ props, rootEl, stageEl, squareEl, contro
     const p = screenPoint(e.clientX, e.clientY)
     applyView(zoomViewAt(view, p.x, p.y, e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, fitScale()))
   }
-  return { mapEl, stageHeight, isPhone, isFullscreen, fullscreenSupported, toggleFullscreen, view, squareSide, fitObserved, stageWidth, stageHeightPx, mapWidth, mapHeight, renderRect, fitScale, applyView, fitView, viewportStyle, screenPoint, onWheel, PAN_THRESHOLD_PX }
+  return { mapEl, stageHeight, isPhone, isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen, view, squareSide, fitObserved, stageWidth, stageHeightPx, mapWidth, mapHeight, renderRect, fitScale, applyView, fitView, viewportStyle, screenPoint, onWheel, PAN_THRESHOLD_PX }
 }

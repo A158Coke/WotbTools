@@ -5,6 +5,7 @@ import { cumulativeStatsAtV2, healthDisplayAt, lifeAt, positionAtV2, positionCov
 import { detailsDamageLogAtV2 } from '../utils/playbackDetails.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { usePlaybackFullscreen } from '../composables/usePlaybackFullscreen.js'
+import { isElementFullscreen } from '../shared/fullscreen.js'
 import { SHELL_CHROME_KEY } from '../shared/shellChrome.js'
 import { initPlayback } from '../scene/playbackScene.js'
 import { contactShadowOverrideFor, type ReplayShadowRequest } from './replay3dShadowRequest.js'
@@ -291,7 +292,7 @@ function measurePresentationBounds(): void {
   const pageStyle = getComputedStyle(document.documentElement)
   const header = parseFloat(pageStyle.getPropertyValue('--header-h')) || 0
   const viewportH = window.visualViewport?.height || window.innerHeight
-  const full = document.fullscreenElement === root
+  const full = isElementFullscreen(root)
   const top = full ? 0 : header
   const workspaceH = Math.max(1, viewportH - top - (full ? 0 : (parseFloat(getComputedStyle(root).getPropertyValue('--pb-viewer-reserve')) || 0)))
   root.style.setProperty('--pb-workspace-h', `${workspaceH}px`)
@@ -322,8 +323,9 @@ watch([controlsEl, hudEl], (elements) => {
   measurePresentationBounds()
 }, { flush: 'post' })
 
-const { isFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, exitOwnedFullscreen } = usePlaybackFullscreen({
+const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, exitOwnedFullscreen } = usePlaybackFullscreen({
   target: () => rootEl.value,
+  preferPseudo: true,
   hostsNav: true,
   isPhone: S.isPhone,
   isActive: () => props.active,
@@ -380,8 +382,16 @@ watch([() => props.active, () => props.autoStartUserId, () => autoStart.enabled.
 function onViewportResize(): void { measurePresentationBounds() }
 const shellChrome = inject(SHELL_CHROME_KEY, null)
 watch(() => shellChrome?.immersive.value, () => nextTick(measurePresentationBounds))
-onMounted(() => window.addEventListener('resize', onViewportResize))
-onBeforeUnmount(() => window.removeEventListener('resize', onViewportResize))
+onMounted(() => {
+  window.addEventListener('resize', onViewportResize)
+  window.visualViewport?.addEventListener?.('resize', onViewportResize)
+  window.visualViewport?.addEventListener?.('scroll', onViewportResize)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onViewportResize)
+  window.visualViewport?.removeEventListener?.('resize', onViewportResize)
+  window.visualViewport?.removeEventListener?.('scroll', onViewportResize)
+})
   Object.assign(S, {
     selectedTrack,
     selectedLife,
@@ -418,6 +428,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', onViewportResize))
     measurePresentationBounds,
     observeLaneBounds,
     isFullscreen,
+    pseudoFullscreen,
     fullscreenSupported,
     toggleFullscreen,
     unlockOrientation,

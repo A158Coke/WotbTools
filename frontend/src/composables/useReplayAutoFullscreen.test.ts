@@ -4,7 +4,7 @@ import { defineComponent, h, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const platform = vi.hoisted(() => ({ device: 'android-phone-app' as null | string }))
-vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => platform.device }))
+vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => platform.device, isIosDevice: () => false }))
 
 import { useReplayAutoFullscreen } from './useReplayAutoFullscreen.js'
 

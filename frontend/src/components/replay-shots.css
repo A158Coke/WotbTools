@@ -1,5 +1,17 @@
 /* stylelint-disable -- ReplayShotsPane.vue 在 stylelint.legacy.json 旧基线；豁免随文件迁移，样式逐字未改 */
-.shots-pane:fullscreen { padding: var(--space-3); background: var(--color-canvas); overflow-y: auto; }
+.shots-pane:is(:fullscreen, .pb-pseudo-fullscreen) { padding: var(--space-3); background: var(--color-canvas); overflow-y: auto; }
+.shots-pane.pb-pseudo-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-header) + 1);
+  block-size: 100vh;
+  block-size: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  padding-block: calc(var(--space-3) + env(safe-area-inset-top, 0px)) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  padding-inline: calc(var(--space-3) + env(safe-area-inset-left, 0px)) calc(var(--space-3) + env(safe-area-inset-right, 0px));
+  overscroll-behavior: contain;
+}
 .shots-pane { container-type: inline-size; display: grid; gap: var(--space-3); min-width: 0; }
 .shots-overview { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .shots-scope { min-width: 0; }

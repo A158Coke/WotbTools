@@ -77,6 +77,7 @@ describe('scene container geometry', () => {
       const setSize = vi.spyOn(window.__renderer, 'setSize')
       Object.defineProperty(container, 'clientHeight', { configurable: true, value: 700 })
       onSize()
+      await new Promise(resolve => requestAnimationFrame(resolve))
       expect(setSize).toHaveBeenCalledWith(800, 700)
       expect(window.__camera.aspect).toBe(800 / 700)
       api.destroy()

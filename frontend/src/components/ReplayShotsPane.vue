@@ -85,8 +85,9 @@ const paneRoot = ref(null)
 const lifecycleVisible = ref(true)
 const viewerActive = () => props.active && lifecycleVisible.value
 const { isPhone } = usePlaybackPhoneForm()
-const { isFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, exitOwnedFullscreen } = usePlaybackFullscreen({
+const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, exitOwnedFullscreen } = usePlaybackFullscreen({
   target: () => paneRoot.value,
+  preferPseudo: true,
   isPhone,
   isActive: viewerActive,
   auto: () => ({ token: props.autoFullscreenToken, key: props.file, active: viewerActive(), ready: !!props.file && !props.blockedReason && !parsing.value && !err.value && parsedFileNow() === props.file && shots.value.length > 0 }),
@@ -132,7 +133,7 @@ async function openInViewer(s) {
 </script>
 
 <template>
-  <div ref="paneRoot" class="shots-pane" data-testid="replay-shots-pane" :data-pane-ready="parsing ? undefined : 'true'" @keydown="onDetailKeydown">
+  <div ref="paneRoot" class="shots-pane" :class="{ 'pb-pseudo-fullscreen': pseudoFullscreen }" data-testid="replay-shots-pane" :data-pane-ready="parsing ? undefined : 'true'" @keydown="onDetailKeydown">
     <Scene3DStatus v-if="parsing" mode="loading" :message="$t('agentShots.parsing')" />
     <p v-else-if="blockedReason" class="shots-note" data-testid="shots-blocked">{{ blockedReason }}</p>
     <p v-else-if="!file" class="shots-note" data-testid="shots-empty">{{ $t('workspace.capability_upload_hint') }}</p>

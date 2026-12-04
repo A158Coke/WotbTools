@@ -99,6 +99,42 @@ describe('MapPreview2DPane fullscreen', () => {
   })
 })
 
+describe('MapPreview2DPane iOS pseudo fullscreen', () => {
+  it('uses the in-app overlay without requesting native fullscreen', async () => {
+    const request = vi.fn()
+    const reqDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'requestFullscreen')
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', { configurable: true, value: request })
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      maxTouchPoints: 5,
+    })
+    const wrapper = mountPane()
+    try {
+      await flushPromises()
+      const button = wrapper.find('[data-testid="map-2d-fullscreen"]')
+      expect(button.exists()).toBe(true)
+      await button.trigger('click')
+      await flushPromises()
+      expect(request).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="map-2d-pane"]').classes()).toContain('pb-pseudo-fullscreen')
+      expect(document.documentElement.hasAttribute('data-pb-pseudo-fullscreen')).toBe(true)
+
+      await wrapper.find('[data-testid="map-2d-fullscreen"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="map-2d-pane"]').classes()).not.toContain('pb-pseudo-fullscreen')
+      expect(document.documentElement.hasAttribute('data-pb-pseudo-fullscreen')).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+      document.body.removeAttribute('style')
+      document.documentElement.removeAttribute('data-pb-pseudo-fullscreen')
+      document.documentElement.removeAttribute('style')
+      if (reqDesc) Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', reqDesc)
+      else delete HTMLElement.prototype.requestFullscreen
+    }
+  })
+})
+
 describe('MapPreview2DPane 基地点位（与 2D 回放同一 :bases 口径）', () => {
   it('supremacy：A–C 全列、中立无水位、半径缺省 15m（世界坐标，BattleMap 换算像素）', async () => {
     const wrapper = mountPane({ kind: 'bundled', image: mapImages.erlenberg }, { basesKind: 'supremacy' })
