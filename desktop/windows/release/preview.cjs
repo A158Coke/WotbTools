@@ -87,14 +87,18 @@ async function main() {
   const page = await remote('https://wotbtools.com/download/windows')
   requireValue(page.headers.get('content-type')?.includes('text/html') && (await page.text()).includes('id="app"'), 'Website unavailable')
   const trust = await (await remote(trustUrl)).json()
-  requireValue(trust.enabled === true && trust.channel === 'preview' && trust.pin === record.pin &&
-    trust.publisher === record.publisher, 'Website has not authorized previews')
+  await publishPreview(record, trust)
+}
+async function publishPreview(record, trust, write = send, confirm = confirmPointer) {
+  // Use the download page's exact decision before replacing the public pointer.
+  const { verifiedWindowsDownload } = await import('../../../frontend/src/platform/windowsDownload.ts')
   const download = { ...record, enabled: true }
-  await send('preview', 'download', record.version, download)
-  try { await confirmPointer(download) } catch (error) {
-    await send('preview', 'withdraw', record.version)
+  requireValue(verifiedWindowsDownload(download, trust)?.preview === true, 'Website has not authorized this preview')
+  await write('preview', 'download', record.version, download)
+  try { await confirm(download) } catch (error) {
+    await write('preview', 'withdraw', record.version)
     throw error
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1 })
-module.exports = { link, accepted }
+module.exports = { link, accepted, publishPreview }
