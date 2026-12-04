@@ -2,8 +2,13 @@
 import { computed, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { isAndroidApp } from '../composables/usePlatformBridge.js'
+import AppButton from './AppButton.vue'
 import AndroidDownloadPage from './AndroidDownloadPage.vue'
 
+declare global {
+  interface Window { readonly wotbOpenDownloads?: () => Promise<void> }
+}
+const openDownloads = window.wotbOpenDownloads
 const WindowsDownload = defineAsyncComponent(() => import('./WindowsDownload.vue'))
 const route = useRoute()
 const native = isAndroidApp()
@@ -16,7 +21,11 @@ const windows = computed(() => !native && route.path.replace(/\/$/, '') === '/do
       <RouterLink to="/download/android" :aria-current="!windows ? 'page' : undefined">Android</RouterLink>
       <RouterLink to="/download/windows" :aria-current="windows ? 'page' : undefined">Windows</RouterLink>
     </nav>
-    <WindowsDownload v-if="windows" />
+    <main v-if="openDownloads" class="layout-content">
+      <h1>{{ $t('downloadsTitle') }}</h1>
+      <AppButton variant="primary" @click="openDownloads()">{{ $t('openOfficialDownloads') }}</AppButton>
+    </main>
+    <WindowsDownload v-else-if="windows" />
     <AndroidDownloadPage v-else />
   </div>
 </template>

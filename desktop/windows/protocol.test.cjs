@@ -12,6 +12,19 @@ test('应用协议返回可执行资源的正确类型，HTML 刷新不会吞掉
   await writeFile(join(dir, 'index.html'), '<script>window.boot=true</script>')
   await writeFile(join(dir, 'assets', 'parser.wasm'), Uint8Array.of(0, 97, 115, 109))
   const get = (path, headers) => serveBundle(dir, new Request('wotbtools://app' + path, { headers }), async url => new Response(await readFile(new URL(url))))
+  const { isAppPage } = require('./desktop-config.cjs')
+  for (const path of ['/download', '/download/android', '/download/windows']) {
+    for (const suffix of ['', '/?lang=en']) {
+      assert.ok(isAppPage('wotbtools://app' + path + suffix))
+      const page = await get(path + suffix, { Accept: 'text/html' })
+      assert.equal(page.status, 200)
+      assert.match(await page.text(), /window.boot/)
+    }
+  }
+  for (const path of ['/download/android/version.json', '/download/windows/other', '/download/unknown']) {
+    assert.equal(isAppPage('wotbtools://app' + path), false)
+    assert.equal((await get(path, { Accept: 'text/html' })).status, 404)
+  }
   const document = await get('/sponsor', { Accept: 'text/html' })
   assert.equal(document.status, 200)
   assert.match(document.headers.get('Content-Security-Policy'), /'sha256-[^']+'/)

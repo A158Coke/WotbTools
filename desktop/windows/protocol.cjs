@@ -5,6 +5,10 @@ const { pathToFileURL } = require('node:url')
 
 const types = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.json': 'application/json' }
 
+function isDownloadPage(path) {
+  return /^\/download(?:\/(?:android|windows))?\/?$/.test(path)
+}
+
 async function serveBundle(root, request, fetchFile) {
   const url = new URL(request.url)
   if (url.protocol !== 'wotbtools:' || url.host !== 'app' || url.username || url.password) return new Response(null, { status: 403 })
@@ -14,7 +18,7 @@ async function serveBundle(root, request, fetchFile) {
   if (/[\\:\u0000]/.test(path) || path.split('/').some(part => part === '..' || part === '.')) return new Response(null, { status: 403 })
   // 现有页面通过 history 路由刷新，只有浏览器请求 HTML 文档才回退到入口。
   const wantsHtml = request.headers.get('accept')?.includes('text/html')
-  if (path === '/' || (wantsHtml && (path === '/sponsor' || /^\/download\/android(?:\/|$)/.test(path)) && !extname(path))) path = '/index.html'
+  if (path === '/' || (wantsHtml && (path === '/sponsor' || isDownloadPage(path)))) path = '/index.html'
   try {
     const target = await realpath(resolve(root, '.' + path))
     const rel = relative(root, target)
@@ -42,4 +46,4 @@ async function serveBundle(root, request, fetchFile) {
     throw error
   }
 }
-module.exports = { serveBundle }
+module.exports = { serveBundle, isDownloadPage }

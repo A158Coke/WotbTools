@@ -34,6 +34,15 @@ function attachDesktop(window, config, directory, request, electron = require('e
   }
   const print = require('./desktop-print.cjs').createPrinter(window, BrowserWindow)
   handle('windows:print-points', print)
+  handle('windows:open-downloads', async (_, active) => {
+    const path = new URL(contents.mainFrame.url).pathname
+    if (!require('./protocol.cjs').isDownloadPage(path)) throw new Error('Not a download page')
+    const url = 'https://wotbtools.com' + path
+    const choice = await electron.dialog.showMessageBox(window, {
+      message: url, buttons: ['取消', '在系统浏览器打开'], cancelId: 0, defaultId: 0,
+    })
+    if (choice.response === 1 && active() && new URL(contents.mainFrame.url).pathname === path) await shell.openExternal(url)
+  })
   handle('windows:session', seconds => auth.session(seconds))
   window.on('focus', () => window.flashFrame(false))
   handle('windows:cancel', () => auth.cancel())
