@@ -1,4 +1,5 @@
 {
+  "downloadsTitle": "Download the app",
   "windowsPreview": "Windows preview",
   "windowsShare": "Open download share",
   "windowsPreviewNotice": "This preview is self-signed. Windows may warn or block installation. Verify the hash and certificate fingerprint. Do not disable protection or install a root certificate. For updates, including the first stable release, exit and install the newer version from this page over the existing copy.",

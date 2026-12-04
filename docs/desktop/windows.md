@@ -22,7 +22,7 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 
 ## 签名和信任
 
-采用方案 C。官网始终使用 [Windows 下载页](https://wotbtools.com/download/windows)。公开预览和正式版的安装身份、程序名、安装目录及用户目录相同。签名、下载元数据和更新权限分开。已有用户从官网手动覆盖安装更高版本，不需要先卸载。保留数据是迁移验收目标，不能据相同路径宣称实际换签已通过。
+采用方案 C。浏览器统一使用[客户端下载页](https://wotbtools.com/download)。原 /download/android 和 /download/windows 深链接分别打开对应平台，Android 应用内保留原 APK 页面。公开预览和正式版的安装身份、程序名、安装目录及用户目录相同。签名、下载元数据和更新权限分开。已有用户从官网手动覆盖安装更高版本，不需要先卸载。保留数据是迁移验收目标，不能据相同路径宣称实际换签已通过。
 
 | 制品 | 安装身份与数据 | 信任与分发 |
 | --- | --- | --- |
@@ -32,17 +32,19 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 
 预览使用独立自签证书，主体为 `CN=WotBTools, OU=WotBTools, O=WotBTools`。不复用 APK 私钥。下载页必须明确来源、摘要、指纹和系统可能拦截的风险。不要要求用户关闭 SmartScreen 或安装自签根。正式版从同一官网入口手动覆盖升级。
 
-正式代码签名使用 electron-builder、Windows SDK 10.0.26100.0 SignTool、SHA-256 和 RFC 3161 时间戳。正式版要求 Windows 原生信任链有效、非自签、完整发布者和证书指纹匹配。发行记录另用独立 RSA 密钥签名。正式更新校验新下载和缓存文件，安装前再验。证书轮换需受控过渡版本或独立核验后手动重装。当前适配可导入临时 Windows 证书库的身份。若未来由 SignPath 托管不可导出的密钥，仍要适配和验证其签名调用。未指定或开通公信服务。
+正式代码签名使用 electron-builder、Windows SDK 10.0.26100.0 SignTool、SHA-256 和 RFC 3161 时间戳。正式版要求 Windows 原生信任链有效、非自签、完整发布者和证书指纹匹配。发行记录另用独立 RSA 密钥签名。正式更新校验新下载和缓存文件，安装前再验。证书轮换需受控过渡版本或独立核验后手动重装。当前适配可导入临时 Windows 证书库的身份。若未来由 SignPath 托管不可导出的密钥，仍要适配和验证其签名调用。未指定或开通公信服务。只有正式签名后端支持证书库导入时才能使用当前适配器。
 
 ## 首次配置
 
-只用一个 GitHub Environment `windows-release`。预览和正式作业均运行在一次性 windows-2025，不注册常驻 Runner。普通 PR 不绑定发行环境。普通 Repository Secrets 无法限定为 main 专用，写分支的协作者可改变分支工作流，因此签名材料只放在限制为 main 分支的环境中。主线评审必须覆盖工作流和构建脚本。分支限制无法代替可信主线和维护者对发布行为的授权。
+沿用 APK 模式，使用仓库级 Actions Secrets 和 Variables、一次性 windows-2025 以及手动 workflow_dispatch。无需 Environment、常驻 Runner 或每次 Owner 审批。普通 PR 工作流只运行测试与未签名候选构建，临时测试证书与真实签名材料无关。
 
-1. Owner 在可信设备上通过 GitHub 官方登录。运行 `pwsh -File desktop/windows/release/setup-environment.ps1` 只读检查，加 `-Apply -Operators DRKTCoke` 可创建环境、限定精确 main 分支、登记经授权的操作员并回读。示例账号须先得到授权。只需一次环境管理权限，不要把 Owner 凭据交给机器人。既有额外审批不会被删除。默认无需 Owner 每次操作。仅列入 WINDOWS_OPERATORS 且有 Actions 写权限的维护者可触发，重跑者也要符合条件。
-2. 保管人在可信设备生成并备份独立的预览代码签名证书和发行记录 RSA 证书，分别导出带密码的单证书 PFX。通过 GitHub 环境 Secrets 页面或官方 CLI 安全输入 WINDOWS_PREVIEW_PFX_BASE64、WINDOWS_PREVIEW_PFX_PASSWORD、WINDOWS_RECORD_PFX_BASE64、WINDOWS_RECORD_PFX_PASSWORD、WINDOWS_ARCHIVE_PASSWORD。归档口令用高熵的可打印 ASCII，至少 32 字符，不含空格。不要把秘密放入命令参数、聊天、仓库或 dispatch 输入。证书 DER 小写 SHA-256 放环境变量 WINDOWS_PREVIEW_CERT_SHA256、WINDOWS_RECORD_CERT_SHA256。正式版以后才配置 WINDOWS_STABLE_PFX_BASE64、WINDOWS_STABLE_PFX_PASSWORD、WINDOWS_STABLE_CERT_SHA256 和实际 WINDOWS_PUBLISHER。
-3. 托管作业在测试及依赖准备之后才向签名步骤提供凭据。预览验证只在本次临时 Runner 的当前用户证书库中短暂信任精确匹配的公开证书，结束后移除并销毁虚机。不会修改用户电脑。正式验证不添加信任。临时测试证书仅用于 CI 的独立夹具。
+**权限边界。** 仓库级 Secrets 没有 Environment 的强制分支隔离。当前发行工作流只接受本仓库 main、指定的精确 SHA 和 WINDOWS_OPERATORS 中的触发人及重跑人。其他可修改工作流的写入者仍处在信任范围内，main 评审不能阻止其他分支修改工作流来引用仓库秘密。启用前须确认写入者和自动化均可信，限制协作者与发布密钥权限，定期审计工作流及轮换密钥。无法接受时保持签名关闭。
+
+1. 在已授权的 GitHub CLI 会话运行 `pwsh -File desktop/windows/release/setup-repository.ps1`，默认只列缺少的名字。传入 `-VariablesFile` 指定仅含公开变量的本地 JSON，加 `-Apply` 可补齐缺项并回读，不覆盖已有不同值。WINDOWS_OPERATORS 为明确获准的维护者登录名列表，要求仓库写权限。使用 GitHub 官方 Secrets 页面或 gh 安全输入，不在聊天、仓库、日志或命令参数中提供秘密。只有当前授权无法管理对应 Actions 设置时才需要管理员协助。
+2. 保管人在可信设备生成并备份独立的预览代码签名证书和发行记录 RSA 证书，分别导出带密码的单证书 PFX。通过 GitHub 仓库 Actions Secrets 页面或官方 CLI 安全输入 WINDOWS_PREVIEW_PFX_BASE64、WINDOWS_PREVIEW_PFX_PASSWORD、WINDOWS_RECORD_PFX_BASE64、WINDOWS_RECORD_PFX_PASSWORD、WINDOWS_ARCHIVE_PASSWORD。归档口令用高熵的可打印 ASCII，至少 32 字符，不含空格。不要把秘密放入命令参数、聊天、仓库或 dispatch 输入。证书 DER 小写 SHA-256 放仓库变量 WINDOWS_PREVIEW_CERT_SHA256、WINDOWS_RECORD_CERT_SHA256。正式版以后才配置 WINDOWS_STABLE_PFX_BASE64、WINDOWS_STABLE_PFX_PASSWORD、WINDOWS_STABLE_CERT_SHA256 和实际 WINDOWS_PUBLISHER。
+3. 托管作业在测试及依赖准备之后才向签名步骤提供凭据。预览使用锁定摘要的 osslsigncode 2.16 和独立证书文件核验项目签名，时间戳另用系统公开根验证。不会写入系统根证书库。不会修改用户电脑。正式验证不添加信任。临时测试证书仅用于 CI 的独立夹具。
 4. 官网独立部署 frontend/public/windows-trust.json，默认关闭。审核后填入 enabled=true、channel（preview 或 stable）、完整发布者 publisher、代码签名证书 pin 和发行记录公钥 DER SPKI 的 Base64 字段 spki。不得从下载源自动采信。官网验签成功才展示下载。
-5. 阿里云资产机由 Komodo 管理。部署前由运维在 /srv/wotb-downloads/windows 下准备 preview/x64 和 stable/x64，允许专用 Windows 写入账号操作这些目录。Caddy 仅只读挂载 windows 子树。将 deploy/assets/windows-release-receive.py 作为只读、由管理员持有的强制命令安装，要求 Linux 和 Python 3.11+。专用公钥仅授权 restrict 和该固定接收命令，不授交互 shell、转发或 Android/Agent 目录权限。接收程序只写固定版本制品和两类指针，不能执行任意上传命令。不要复用 Android 的受限接收密钥。环境 Secret WINDOWS_ORIGIN_KEY 放专用私钥，变量 WINDOWS_ORIGIN_HOST、WINDOWS_ORIGIN_PORT、WINDOWS_ORIGIN_USER、WINDOWS_ORIGIN_HOST_KEY 配置目标及独立核对的 ssh-ed25519 主机公钥。仅网盘回读时不需要写入权限。
+5. 阿里云资产机由 Komodo 管理。部署前由运维在 /srv/wotb-downloads/windows 下准备 preview/x64 和 stable/x64，允许专用 Windows 写入账号操作这些目录。Caddy 仅只读挂载 windows 子树。将 deploy/assets/windows-release-receive.py 作为只读、由管理员持有的强制命令安装，要求 Linux 和 Python 3.11+。专用公钥仅授权 restrict 和该固定接收命令，不授交互 shell、转发或 Android/Agent 目录权限。接收程序只写固定版本制品和两类指针，不能执行任意上传命令。不要复用 Android 的受限接收密钥。仓库 Secret WINDOWS_ORIGIN_KEY 放专用私钥，变量 WINDOWS_ORIGIN_HOST、WINDOWS_ORIGIN_PORT、WINDOWS_ORIGIN_USER、WINDOWS_ORIGIN_HOST_KEY 配置目标及独立核对的 ssh-ed25519 主机公钥。仅网盘回读时不需要写入权限。接收器安装命令固定为 /usr/bin/python3 加管理员维护的 windows-release-receive.py 绝对路径。先核对主机公钥、受限账号目录归属和存储空间，再独立批准部署。
 
 ## 预览发行
 

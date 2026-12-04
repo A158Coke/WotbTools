@@ -114,7 +114,7 @@ async function inspect(file) {
     '$cert=[Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($env:WOTB_FILE)',
     '$pin=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($cert.GetRawCertData())).Replace("-","").ToLowerInvariant()',
     '$v=[Diagnostics.FileVersionInfo]::GetVersionInfo($env:WOTB_FILE)',
-    '@{selfIssued=($s.SignerCertificate.Subject -eq $s.SignerCertificate.Issuer);pin=$pin;valid=($s.Status -eq "Valid" -and $s.SignatureType -eq "Authenticode");timestamp=($null -ne $s.TimeStamperCertificate);publisher=$s.SignerCertificate.Subject;product=$v.ProductName;version=$v.ProductVersion;original=$v.OriginalFilename} | ConvertTo-Json -Compress',
+    '@{selfIssued=($cert.Subject -eq $cert.Issuer);pin=$pin;valid=($s.Status -eq "Valid" -and $s.SignatureType -eq "Authenticode");timestamp=($null -ne $s.TimeStamperCertificate);publisher=$cert.Subject;product=$v.ProductName;version=$v.ProductVersion;original=$v.OriginalFilename} | ConvertTo-Json -Compress',
   ].join('\n')
   const { stdout } = await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-Command', script],
     { windowsHide: true, timeout: 30000, env: { ...process.env, WOTB_FILE: file } })
@@ -129,8 +129,16 @@ async function verifyBinary(file, version, trusted, installer, read = inspect) {
     (!installer || s.original === installerIdentity), 'Untrusted stable Windows binary')
 }
 
-// Only the isolated preview signing runner uses this check. No preview updater exists.
-async function verifyPreview(file, version, pin, installer, read = inspect) {
+// Preview trust is private to this verifier. Stable always requires native Windows trust.
+async function inspectPreview(file) {
+  const info = await inspect(file)
+  const env = process.env
+  const args = ['verify', '-CAfile', env.WINDOWS_PREVIEW_LEAF, '-TSA-CAfile', env.WINDOWS_TIMESTAMP_ROOTS,
+    '-require-leaf-hash', 'sha256:' + info.pin, '-in', file]
+  const { stdout } = await promisify(execFile)(env.WINDOWS_PREVIEW_VERIFIER, args, { windowsHide: true, timeout: 60000 })
+  return { ...info, valid: true, timestamp: stdout.includes('Timestamp Server Signature verification: ok') }
+}
+async function verifyPreview(file, version, pin, installer, read = inspectPreview) {
   const s = await read(file)
   requireValue(/^[a-f0-9]{64}$/.test(pin) && s.valid === true && s.selfIssued === true && s.timestamp === true &&
     s.pin === pin && s.publisher === previewPublisher && s.product === product &&

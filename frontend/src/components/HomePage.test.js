@@ -145,7 +145,7 @@ describe('home layout and support', () => {
     const support = hero.get('.home-hero-actions')
     expect(hero.find('a[href*="view=replay"]').exists()).toBe(false)
     expect(support.get('[data-testid="home-android"]').classes()).toContain('is-primary')
-    expect(support.get('[data-testid="home-android"]').attributes('href')).toBe('/download/android')
+    expect(support.get('[data-testid="home-android"]').attributes('href')).toBe('/download')
     expect(support.get('[data-testid="home-sponsor"]').attributes('href')).toBe('/sponsor')
     await support.get('[data-testid="home-feedback"]').trigger('click')
     expect(openFeedback).toHaveBeenCalledTimes(1)

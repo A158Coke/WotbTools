@@ -14,7 +14,10 @@ if ($runInfo.event -ne 'workflow_dispatch' -or $runInfo.head_branch -ne 'main' -
 gh run download $Run -R $repo -n "sealed-windows-$Source" -D $dir
 $gpg = Join-Path (Split-Path (Split-Path (Get-Command git.exe).Source)) 'usr/bin/gpg.exe'
 if (!(Test-Path $gpg)) { $gpg = (Get-Command gpg.exe).Source }
-& $gpg --output "$dir/release.tar" --decrypt "$dir/release.tar.gpg"
+$convert = Join-Path (Split-Path $gpg) 'cygpath.exe'
+$archiveDir = if (Test-Path $convert) { & $convert -u $dir } else { $dir }
+& $gpg --output "$archiveDir/release.tar" --decrypt "$archiveDir/release.tar.gpg"
+
 $members = @(tar.exe -tf "$dir/release.tar")
 if ($members.Count -ne 4 -or @($members | Where-Object { $_ -cnotmatch '^(release\.json|announcement\.json|NOTICE\.txt|WoTBTools-preview-[0-9.]+-x64-Setup\.exe)$' }).Count) {
     throw 'Unexpected archive contents'

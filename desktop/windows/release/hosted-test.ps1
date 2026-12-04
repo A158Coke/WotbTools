@@ -6,23 +6,34 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable runner requ
 $dir = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 [void](New-Item -ItemType Directory -Path $dir)
 $env:GNUPGHOME = $dir
-$fixture = Join-Path $dir 'fixture.ps1'
-Set-Content $fixture "Write-Output 'CI test fixture'" -Encoding ascii
+$fixture = Join-Path $dir 'fixture.exe'
+$record = Get-Content "$env:WINDOWS_OUTPUT/artifacts/release.json" -Raw | ConvertFrom-Json
+Copy-Item -LiteralPath "$env:WINDOWS_OUTPUT/artifacts/$($record.file)" -Destination $fixture
+Write-Host 'Creating disposable fixture certificate'
 $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Disposable Windows CI test' -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
-$leaf = [Security.Cryptography.X509Certificates.X509Certificate2]::new($cert.RawData)
-$store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
-$store.Open('ReadWrite')
+. "$PSScriptRoot/preview-verifier.ps1"
+Initialize-PreviewVerifier $dir $cert
+$sign = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe'
+& $sign sign /fd SHA256 /sha1 $cert.Thumbprint $fixture
+$pin = $cert.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
+$verify = @('verify','-CAfile',$env:WINDOWS_PREVIEW_LEAF,'-require-leaf-hash',"sha256:$pin",'-in',$fixture)
+& $env:WINDOWS_PREVIEW_VERIFIER @verify
+$stream = [IO.File]::Open($fixture, 'Open', 'ReadWrite')
 try {
-    $store.Add($leaf)
-    $result = Set-AuthenticodeSignature -FilePath $fixture -Certificate $cert -HashAlgorithm SHA256
-    if ($result.Status -ne 'Valid' -or $result.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw 'Temporary signature verification failed' }
-    $pass = [guid]::NewGuid().ToString('N')
-    Invoke-ArchiveCrypto seal $fixture "$dir/test.gpg" $pass
-    Invoke-ArchiveCrypto open "$dir/test.gpg" "$dir/restored.ps1" $pass
-    if ((Get-FileHash $fixture).Hash -ne (Get-FileHash "$dir/restored.ps1").Hash) { throw 'Archive mismatch' }
-    Add-Content "$dir/restored.ps1" '# changed'
-    if ((Get-AuthenticodeSignature "$dir/restored.ps1").Status -eq 'Valid') { throw 'Changed bytes accepted' }
-} finally {
-    $store.Remove($leaf)
-    $store.Close()
+    $stream.Position = 1024
+    $changed = $stream.ReadByte() -bxor 1
+    $stream.Position = 1024
+    $stream.WriteByte($changed)
+} finally { $stream.Dispose() }
+$PSNativeCommandUseErrorActionPreference = $false
+& $env:WINDOWS_PREVIEW_VERIFIER @verify
+if (!$LASTEXITCODE) { throw 'Changed bytes accepted' }
+$PSNativeCommandUseErrorActionPreference = $true
+Write-Host 'Checking archive round trip'
+$pass = [guid]::NewGuid().ToString('N')
+Invoke-ArchiveCrypto seal "$env:WINDOWS_OUTPUT/artifacts/release.json" "$dir/test.gpg" $pass
+Invoke-ArchiveCrypto open "$dir/test.gpg" "$dir/restored.json" $pass
+if ((Get-FileHash "$env:WINDOWS_OUTPUT/artifacts/release.json").Hash -ne (Get-FileHash "$dir/restored.json").Hash) {
+    throw 'Archive mismatch'
 }
+exit 0

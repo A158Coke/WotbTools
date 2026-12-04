@@ -3,7 +3,6 @@ import { onMounted, ref } from 'vue'
 import AppButton from './AppButton.vue'
 import { verifiedWindowsDownload } from '../platform/windowsDownload.js'
 
-defineProps({ page: Boolean })
 const loading = ref(true)
 const release = ref<Awaited<ReturnType<typeof verifiedWindowsDownload>>>(null)
 onMounted(async () => {
@@ -27,7 +26,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main v-if="page" class="windows-download">
+  <main class="windows-download layout-content">
     <h1>{{ $t('windowsDownload') }}</h1>
     <template v-if="release">
       <p>WoTBTools {{ release.version }} · x64 · {{ release.minimumOs }}</p>
@@ -39,9 +38,7 @@ onMounted(async () => {
       <AppButton :href="release.url" variant="primary">{{ release.share ? $t('windowsShare') : release.file }}</AppButton>
     </template>
     <p v-else-if="!loading">{{ $t('windowsUnavailable') }}</p>
-    <p><a href="/">WoTBTools</a></p>
   </main>
-  <AppButton v-else-if="release" href="/download/windows" data-testid="home-windows">{{ $t(release.preview ? 'windowsPreview' : 'windowsDownload') }}</AppButton>
 </template>
 
 <style scoped>

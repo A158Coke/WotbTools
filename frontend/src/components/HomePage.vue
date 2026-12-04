@@ -1,7 +1,7 @@
 <script setup>
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import * as api from '../api/hall-of-fame.js'
-import { ArrowRight, FileDiff, Heart, MessageSquare, Smartphone } from 'lucide-vue-next'
+import { ArrowRight, FileDiff, Heart, MessageSquare, Download } from 'lucide-vue-next'
 import AppButton from './AppButton.vue'
 import { useI18n } from 'vue-i18n'
 import { mapLabel } from '../utils/helpers.js'
@@ -13,7 +13,6 @@ import { FEEDBACK_KEY } from '../shared/feedback.js'
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
-import WindowsDownload from './WindowsDownload.vue'
 import { isAndroidApp } from '../composables/usePlatformBridge.js'
 
 const onboarding = inject(ONBOARDING_KEY, null)
@@ -69,10 +68,9 @@ function formatCount(value) { return countFormatter.value.format(Math.round(valu
       <div class="home-hero-inner">
         <h1 class="home-hero-line">WotbTools <span>{{ $t('home.heroTitle') }}</span></h1>
         <div class="home-hero-actions">
-          <AppButton v-if="!androidApp" class="home-cta" data-testid="home-android" variant="primary" size="lg" href="/download/android">
-            <Smartphone :size="20" aria-hidden="true" />{{ $t('android.nav') }}<ArrowRight class="home-download-arrow" :size="18" aria-hidden="true" />
+          <AppButton v-if="!androidApp" class="home-cta" data-testid="home-android" variant="primary" size="lg" href="/download">
+            <Download :size="20" aria-hidden="true" />{{ $t('downloadsTitle') }}<ArrowRight class="home-download-arrow" :size="18" aria-hidden="true" />
           </AppButton>
-          <WindowsDownload v-if="!androidApp" />
           <RouterLink class="home-sponsor" to="/sponsor" data-testid="home-sponsor">
             <Heart :size="18" aria-hidden="true" />{{ $t('home.sponsorTitle') }}
           </RouterLink>

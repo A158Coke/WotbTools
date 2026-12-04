@@ -1,4 +1,4 @@
-# Manual dispatch only. Environment must restrict deployments to main.
+# Manual release only. Repository secrets have no server-side branch restriction.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -7,6 +7,7 @@ $operators = $env:OPERATORS -split '[,\s]+' | Where-Object { $_ }
 if ($env:GITHUB_ACTOR -notin $operators -or $env:GITHUB_TRIGGERING_ACTOR -notin $operators) { throw 'Unauthorized release operator' }
 $op = $env:OPERATION
 $preview = $op -like 'preview*'
+$env:WINDOWS_CERT_SHA256 = if ($preview) { $env:PREVIEW_PIN } else { $env:STABLE_PIN }
 $build = $op -in 'preview','sign'
 $seal = $build -or $op -eq 'preview-link'
 $withdraw = $op -in 'withdraw','preview-withdraw'
@@ -83,20 +84,14 @@ if (!$seal -and !$readbackOnly) {
     [IO.File]::WriteAllText($env:WINDOWS_KNOWN_HOSTS, "windows-origin $env:ORIGIN_HOST_KEY")
     $env:ORIGIN_KEY = $null
 }
-$added = $false
 try {
     if ($preview -and !$withdraw) {
         if ($code.Subject -cne 'CN=WotBTools, OU=WotBTools, O=WotBTools' -or $code.Issuer -cne $code.Subject -or
             $code.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -ne $env:WINDOWS_CERT_SHA256) {
             throw 'Unexpected preview certificate'
         }
-        # Temporary verification trust only on the disposable hosted runner, never in the installer.
-        $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
-        $leaf = [Security.Cryptography.X509Certificates.X509Certificate2]::new($code.RawData)
-        $store.Open('ReadWrite')
-        if ($store.Certificates.Contains($leaf)) { throw 'Expected clean runner trust' }
-        $store.Add($leaf)
-        $added = $true
+        . "$PSScriptRoot/preview-verifier.ps1"
+        Initialize-PreviewVerifier $work $code
     }
     if ($build) { ./desktop/windows/release/archive.ps1 }
     if ($preview) {
@@ -112,7 +107,5 @@ try {
         Write-Host "Archived $($release.channel) $($release.version) source $($release.source) SHA-256 $($release.sha256)"
     }
 } finally {
-    if ($added) { $store.Remove($leaf) }
-    if ($store) { $store.Close() }
     if ($env:WINDOWS_IDENTITY_FILE -and !$seal -and !$readbackOnly) { Remove-Item -LiteralPath (Join-Path $work 'origin') -Force }
 }

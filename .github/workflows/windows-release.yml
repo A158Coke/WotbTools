@@ -20,10 +20,9 @@ on:
         options: [share, aliyun]
         default: share
       download_url:
-        description: Public read-only share directory. Never supply an upload link.
+        description: Optional public share override. Defaults to WINDOWS_PREVIEW_SHARE_URL. Never supply an upload link.
         required: false
         type: string
-        default: 'https://cloud.tsinghua.edu.cn/d/205e5ddca10944d38a88/'
       source:
         description: Approved full main SHA for sign, or exact signed source for stage and promote
         type: string
@@ -40,7 +39,7 @@ concurrency:
 jobs:
   release:
     if: github.ref == 'refs/heads/main' && github.repository == 'A158Coke/WotbTools'
-    environment: windows-release
+    # Repository secrets do not enforce branch isolation. Keep dispatch checks and review all workflow changes.
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
@@ -52,8 +51,9 @@ jobs:
       BUILD_COMMIT: ${{ inputs.source }}
       VERSION: ${{ inputs.version }}
       DELIVERY: ${{ inputs.delivery }}
-      DOWNLOAD_URL: ${{ inputs.download_url }}
-      WINDOWS_CERT_SHA256: ${{ startsWith(inputs.operation, 'preview') && vars.WINDOWS_PREVIEW_CERT_SHA256 || vars.WINDOWS_STABLE_CERT_SHA256 }}
+      DOWNLOAD_URL: ${{ inputs.download_url || vars.WINDOWS_PREVIEW_SHARE_URL }}
+      PREVIEW_PIN: ${{ vars.WINDOWS_PREVIEW_CERT_SHA256 }}
+      STABLE_PIN: ${{ vars.WINDOWS_STABLE_CERT_SHA256 }}
       WINDOWS_RECORD_CERT_SHA256: ${{ vars.WINDOWS_RECORD_CERT_SHA256 }}
       WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
     steps:
@@ -81,6 +81,8 @@ jobs:
           node-version: '24'
       - name: Check release operator and reviewed source
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: ./desktop/windows/release/authorize.ps1
       - name: Prepare source and dependencies without signing secrets
         if: inputs.operation == 'preview' || inputs.operation == 'sign'
