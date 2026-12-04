@@ -519,6 +519,30 @@ describe('AgentVersionDiff', () => {
     expect(card.text()).toContain('Turret_1 · 75 mm gun')
   })
 
+  it('keeps gameplay research fields that have no encyclopedia mapping', async () => {
+    const row = { ...TANK_ROW, categories: ['research'], chips: [] }
+    mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, tanks: [row], modelOnly: [] })
+    mocks.fetchTankDiff.mockResolvedValueOnce({
+      changes: [],
+      configs: { configs: [] },
+      research: {
+        changes: [
+          { path: 'gun:Turret_1/85 mm:5.stats.dispersionFactors.afterShot', category: 'research', old: 1.2, new: 1.1 },
+          { path: 'module:chassis/T-34:4.stats.terrainResistance', category: 'research', old: [1.1], new: [1.0] },
+          { path: 'gun:Turret_1/85 mm:5.unlocks', category: 'research', old: [], new: ['unlock-x'] },
+        ],
+        modulesAdded: [],
+        modulesRemoved: [],
+      },
+    })
+    const { wrapper } = await openAt()
+    const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
+    expect(card.findAll('.vd-comparison > div')).toHaveLength(2)
+    expect(card.text()).toContain('dispersionFactors.afterShot')
+    expect(card.text()).toContain('terrainResistance')
+    expect(card.text()).not.toContain('unlock-x')
+  })
+
   it('opens parameter cards by default and shows every parameter row', async () => {
     mocks.fetchTankDiff.mockResolvedValueOnce({
       ...TANK_DETAIL,

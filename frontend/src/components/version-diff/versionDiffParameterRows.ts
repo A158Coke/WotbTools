@@ -1,5 +1,4 @@
 import { tankCategory } from '../../utils/tankopediaQuery.js'
-import { encyclopediaParamKey } from './versionDiffStatValues.js'
 import type { DiffChange, DiffConfigKey } from './versionDiffFormat.js'
 
 interface VehicleFlags {
@@ -264,6 +263,12 @@ export function parameterRows(rows: DiffChange[], topConfig?: string): DiffChang
   })
 }
 
+// 研究差异里的经济/树元数据（标签、价格、解锁）不是百科玩法参数；其余研究行
+// （stats、primaryArmor、invisibility、speedLimits 等）一律保留——格式化映射
+// （encyclopediaParamKey/RESEARCH_FIELD_KEYS）只决定标签与单位，不是可见性白名单，
+// 未映射字段（dispersionFactors、terrainResistance 等）由 researchPathLabel 回退显示。
+const RESEARCH_METADATA_PATH = /(?:^|\.)(?:tags|price|unlocks)$/
+
 export function encyclopediaParameterRows(
   row: VehicleFlags & { chips?: DiffChange[] },
   detail?: unknown,
@@ -273,7 +278,9 @@ export function encyclopediaParameterRows(
     const path = change.displayPath || change.changePath || change.path || ''
     if (change.category === 'armor' || /^(?:armor|armorModel)\./.test(path)) return false
     if (change.old === 'changed' && change.new === 'changed') return false
-    if (change.scope === 'research') return Boolean(encyclopediaParamKey(path))
+    if (change.scope === 'research' || change.scope === 'research-module' || change.scope === 'config-change') {
+      return !RESEARCH_METADATA_PATH.test(path)
+    }
     return change.category !== 'geometry' && change.category !== 'other'
   })
 }

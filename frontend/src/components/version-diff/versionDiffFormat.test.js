@@ -4,6 +4,7 @@ import {
   fieldLabel, fmtDiffValue, mapMatchesFilter, moduleLabel, pairLabel, researchModuleChangeLabel, statusLabel,
   matchingTopConfig, needsTopConfig, onlyPairedConfig, parameterRows, tankMatchesFilter, tankRows,
 } from './versionDiffFormat.js'
+import { encyclopediaParameterRows } from './versionDiffParameterRows.js'
 
 const MESSAGES = {
   // 条目名与坦克百科参数面板（agentTanks.params.*）一致
@@ -340,6 +341,29 @@ describe('versionDiffFormat rows', () => {
   })
 })
 describe('parameterRows', () => {
+  it('keeps unmapped gameplay research rows and drops economy/tree metadata', () => {
+    const detail = {
+      changes: [],
+      configs: { configs: [] },
+      research: {
+        changes: [
+          { path: 'tags', category: 'research', old: ['a'], new: ['b'] },
+          { path: 'gun:T/85 mm:5.stats.dispersionFactors.afterShot', category: 'research', old: 1.2, new: 1.1 },
+          { path: 'gun:T/85 mm:5.price', category: 'research', old: 100, new: 90 },
+          { path: 'gun:T/85 mm:5.unlocks', category: 'research', old: [], new: ['x'] },
+          { path: 'invisibility.firePenalty', category: 'research', old: 0.1, new: 0.2 },
+          { path: 'module:chassis/T-34:4.stats.terrainResistance', category: 'research', old: [1.1], new: [1.0] },
+        ],
+      },
+    }
+    const paths = encyclopediaParameterRows({ chips: [] }, detail)
+      .map(row => row.displayPath || row.path)
+    expect(paths).toEqual([
+      'research.gun:T/85 mm:5.stats.dispersionFactors.afterShot',
+      'research.invisibility.firePenalty',
+      'research.module:chassis/T-34:4.stats.terrainResistance',
+    ])
+  })
   const change = (path, old, next) => ({ path, old, new: next, category: 'firepower' })
   const penetration = change('shells.ap.penetration', 225, 205)
   const engine = change('engines.Ford GAA.power', 490, 520)
