@@ -190,8 +190,11 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   mapScenery.rotation.order = 'YXZ';
   mapScenery.rotation.set(-Math.PI / 2, Math.PI, 0);
   mapScenery.add(gltf.scene);
-  if (ambient.materials.length) mapScenery.add(ambient.group);
-  if (particles.materials.length) mapScenery.add(particles.group);
+  for (const effect of [ambient, particles]) {
+    if (!effect.materials.length) continue;
+    effect.group.userData.mapAmbientEffect = true;
+    mapScenery.add(effect.group);
+  }
   ctx.scene.add(mapScenery);
   writes.mapScenery = mapScenery;
   ctx.onSceneryMounted(mapScenery, waterCoast ? (waterCoast.heightTex ?? null) : null);

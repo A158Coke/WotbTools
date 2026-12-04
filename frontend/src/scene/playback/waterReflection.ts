@@ -9,6 +9,7 @@ export interface WaterReflectionOptions {
   scale?: number
   intervalFrames?: number
   getExcludedRoots?: () => Array<THREE.Object3D | null | undefined> | null | undefined
+  getRefractionExcludedRoots?: () => readonly THREE.Object3D[] | undefined
 }
 
 export interface WaterReflection {
@@ -77,6 +78,7 @@ export function createWaterReflection({
   getWaterMeshes,
   getWaterLevel,
   getExcludedRoots,
+  getRefractionExcludedRoots,
   scale = WATER_REFLECTION_SCALE,
   intervalFrames = 1,
 }: WaterReflectionOptions): WaterReflection {
@@ -248,31 +250,40 @@ export function createWaterReflection({
       ensureTarget(renderer)
       if (!target) return
 
-      const excluded = [...new Set([...meshes, ...(getExcludedRoots?.() || [])])].filter((o): o is THREE.Object3D => !!o)
-      const prevExcluded = excluded.map((o) => o.visible)
+      const hidden = new Map<THREE.Object3D, boolean>()
+      const hide = (roots: readonly (THREE.Object3D | null | undefined)[]) => {
+        for (const root of roots) {
+          if (!root || hidden.has(root)) continue
+          hidden.set(root, root.visible)
+          root.visible = false
+        }
+      }
       const prevTarget = renderer.getRenderTarget()
       const shadowMap = renderer.shadowMap
       const { autoUpdate, needsUpdate } = shadowMap
       const refraction = refractionEnabled && [...materials].some((mat) => mat.uniforms.uHasRefractionProps?.value)
         ? ensureRefractionTarget(target.width, target.height) : null
-      for (const o of excluded) o.visible = false
       const activeTimer = timer?.begin('reflection') ? timer : null
       try {
+        hide(meshes)
+        hide(getExcludedRoots?.() ?? [])
         // The main render owns shadow-map updates. Water passes sample the existing map.
         shadowMap.autoUpdate = false
         shadowMap.needsUpdate = false
         renderer.setRenderTarget(target)
         renderer.render(scene, virtualCamera)
         if (refraction) {
+          // Ambient cards have no depth writes, so their pixels cannot be clipped by refraction depth.
+          hide(getRefractionExcludedRoots?.() ?? [])
           renderer.setRenderTarget(refraction)
           renderer.render(scene, camera)
         }
       } finally {
         shadowMap.autoUpdate = autoUpdate
         shadowMap.needsUpdate = needsUpdate
+        for (const [object, visible] of hidden) object.visible = visible
         activeTimer?.end()
         renderer.setRenderTarget(prevTarget)
-        excluded.forEach((o, i) => { o.visible = prevExcluded[i] })
       }
       for (const mat of materials) {
         mat.uniforms.uReflectionTex.value = target.texture

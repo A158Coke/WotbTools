@@ -128,6 +128,42 @@ describe('Ultra water refraction', () => {
     refl.dispose()
   })
 
+  it('keeps map ambient effects in reflection and restores them after refraction', () => {
+    const mesh = waterMesh(true)
+    const sprites = new THREE.Group()
+    const particles = new THREE.Group()
+    const hidden = new THREE.Group()
+    hidden.visible = false
+    const bothPasses = new THREE.Group()
+    const renderer = fakeRenderer()
+    const cam = camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3())
+    const seen: boolean[][] = []
+    renderer.render.mockImplementation((_scene, camera) => {
+      seen.push([camera === cam, sprites.visible, particles.visible, hidden.visible, bothPasses.visible])
+    })
+    const refl = createWaterReflection({
+      getWaterMeshes: () => [mesh],
+      getWaterLevel: () => 0,
+      getExcludedRoots: () => [bothPasses],
+      getRefractionExcludedRoots: () => [sprites, particles, hidden, bothPasses],
+    })
+    refl.setEnabled(true)
+    refl.setRefractionEnabled(true)
+    refl.update(renderer, sceneWith([mesh, sprites, particles, hidden, bothPasses]), cam)
+    expect(seen).toEqual([[false, true, true, false, false], [true, false, false, false, false]])
+    expect([sprites.visible, particles.visible, hidden.visible, bothPasses.visible]).toEqual([true, true, false, true])
+    renderer.render.mockImplementation((_scene, camera) => {
+      if (camera === cam) {
+        expect(sprites.visible).toBe(false)
+        throw new Error('refraction render failed')
+      }
+    })
+    expect(() => refl.update(renderer, sceneWith([mesh, sprites, particles, hidden, bothPasses]), cam))
+      .toThrow('refraction render failed')
+    expect([sprites.visible, particles.visible, hidden.visible, bothPasses.visible]).toEqual([true, true, false, true])
+    refl.dispose()
+  })
+
   it('restores an explicitly requested main shadow update even if an offscreen render throws', () => {
     const mesh = waterMesh()
     const renderer = fakeRenderer()

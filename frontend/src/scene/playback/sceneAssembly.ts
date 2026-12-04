@@ -145,6 +145,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     getWaterMeshes: () => mapWorld.waterMeshes(),
     getWaterLevel: () => mapWorld.waterLevel(),
     getExcludedRoots: () => [mapWorld.grassRoot(), battle.fxRoot(), annotationScene.annotationRoot()],
+    getRefractionExcludedRoots: () => mapWorld.mapScenery()?.children.filter(root => root.userData.mapAmbientEffect === true),
     qualityKey: () => S.QKEY,
     debug: S.DEBUG,
   });
