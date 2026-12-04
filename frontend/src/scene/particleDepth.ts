@@ -2,6 +2,20 @@ import * as THREE from 'three'
 
 type SoftMaterials = readonly THREE.ShaderMaterial[]
 
+export function activeMapSoftDepthMaterials(materials: SoftMaterials) {
+  return materials.filter(({ uniforms, userData }) => {
+    if (!uniforms.uSoftDepth) return false
+    const time = uniforms.uTime?.value ?? 0
+    const offset = uniforms.uOffset?.value ?? 0
+    const stop = uniforms.uStopAt?.value ?? -1
+    if (time < offset || (stop >= 0 && time >= stop)) return false
+    const elapsed = time - offset + (uniforms.uPrewarm?.value ?? 0)
+    const repeats = uniforms.uRepeatCount?.value ?? 0
+    if (repeats > 0 && elapsed >= uniforms.uDuration?.value * repeats) return false
+    return userData.mapSoftDepthEnd === undefined || elapsed < userData.mapSoftDepthEnd
+  })
+}
+
 function bindDepth(materials: SoftMaterials, target: THREE.WebGLRenderTarget | null, camera: THREE.PerspectiveCamera) {
   for (const { uniforms } of materials) {
     uniforms.uSoftDepth.value = target?.depthTexture ?? null

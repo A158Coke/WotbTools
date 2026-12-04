@@ -428,6 +428,9 @@ export async function buildAmbientParticles(gltf: ParsedGltf, activeVariant: str
       for (const orientation of orientations) {
         const material = makeParticleMaterial({ ...entry, orientation }, texture, particleCycle(entry, instances))
         material.userData.startEvent = entry.startEvent
+        if (entry.mapSingleCycle && entry.birthWindow) {
+          material.userData.mapSoftDepthEnd = entry.birthWindow[1] + entry.life + entry.lifeVariation
+        }
         const mesh = new THREE.Mesh(geometry, material)
         mesh.position.set(...entry.position)
         // The vertex shader owns spawn placement and motion.

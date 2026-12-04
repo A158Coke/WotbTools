@@ -103,13 +103,19 @@ export function makeLightmappedMaterial(m: GltfSceneMaterial, atlasTex: Texture 
       varying vec2 vDetailUv;
 #endif
       #include <logdepthbuf_pars_vertex>
+      #include <skinning_pars_vertex>
       void main() {
+        #include <skinbase_vertex>
+        #include <begin_vertex>
+        #include <skinning_vertex>
+        #include <beginnormal_vertex>
+        #include <skinnormal_vertex>
         #ifdef USE_INSTANCING
         mat4 im = modelMatrix * instanceMatrix;
         #else
         mat4 im = modelMatrix;
         #endif
-        vec4 wp = im * vec4(position, 1.0);
+        vec4 wp = im * vec4(transformed, 1.0);
         gl_Position = projectionMatrix * viewMatrix * wp;
         // @mapFogView (viewMatrix * wp).xyz
         #include <logdepthbuf_vertex>
@@ -117,7 +123,7 @@ export function makeLightmappedMaterial(m: GltfSceneMaterial, atlasTex: Texture 
         // ⚠️ 声明了 varying 就必须真的赋值——只写不声明/只声明不写都会让整材质编译失败，
         // 页面上只表现为"物体不渲染"。守卫测试锁这两条（scene/sceneryMaterials.*.test.js）。
         vWorldP = wp.xyz;
-        vWorldN = normalize(mat3(im) * normal);
+        vWorldN = normalize(mat3(im) * objectNormal);
         vUv = uv;
 #ifdef TEXTURE_SCROLL
         vUv += uShiftStatic + fract(uShiftRate * uTime);

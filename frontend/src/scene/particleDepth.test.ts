@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
-import { createParticleDepth } from './particleDepth.js'
+import { activeMapSoftDepthMaterials, createParticleDepth } from './particleDepth.js'
 import { softParticleUniforms } from './playback/softParticleShader.js'
 
 function fixture() {
@@ -23,7 +23,7 @@ function fixture() {
     render: vi.fn(),
   }
   const capture = () => depth.capture(renderer as unknown as THREE.WebGLRenderer,
-    new THREE.Scene(), camera, [material], [particles, hidden])
+    new THREE.Scene(), camera, activeMapSoftDepthMaterials([material]), [particles, hidden])
   return { depth, particles, hidden, material, renderer, previousTarget, capture }
 }
 
@@ -46,6 +46,36 @@ describe('scene particle depth', () => {
     depth.unbind()
     expect(material.uniforms.uSoftDepth.value).toBeNull()
     expect(material.uniforms.uSoftDepthSize.value.toArray()).toEqual([0, 0])
+    depth.dispose()
+  })
+
+  it('skips inactive battle layers and recaptures depth when seeking back into their window', () => {
+    const { depth, material, renderer, capture } = fixture()
+    Object.assign(material.uniforms, {
+      uTime: { value: -1 }, uOffset: { value: 3 },
+      uStopAt: { value: 8 }, uDuration: { value: 4 },
+      uRepeatCount: { value: 1 }, uPrewarm: { value: 0.5 },
+    })
+    const time = material.uniforms.uTime
+    for (const inactive of [-1, 2.99, 6.5, 8]) {
+      time.value = inactive
+      capture()
+      expect(renderer.render).not.toHaveBeenCalled()
+    }
+    time.value = 3
+    capture()
+    expect(renderer.render).toHaveBeenCalledTimes(1)
+    material.uniforms.uRepeatCount.value = 0
+    time.value = 8
+    capture()
+    expect(renderer.render).toHaveBeenCalledTimes(1)
+    material.userData.mapSoftDepthEnd = 2
+    time.value = 4.5
+    capture()
+    expect(renderer.render).toHaveBeenCalledTimes(1)
+    time.value = 4
+    capture()
+    expect(renderer.render).toHaveBeenCalledTimes(2)
     depth.dispose()
   })
 

@@ -9,7 +9,7 @@ import { addPerfStage } from './perfStages.ts'
 import type { PlaybackHost as Host } from './sceneHost.js'
 import { bind } from '../hostBind.js'
 import { updateSunShadowFocus } from './sunShadow.js'
-import { createParticleDepth } from '../particleDepth.js'
+import { activeMapSoftDepthMaterials, createParticleDepth } from '../particleDepth.js'
 import { battleEffectTime, mapBattleStart } from './mapEffectClock.js'
 import { mapMotionFor } from './mapMotion.js'
 
@@ -162,7 +162,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       const reflectionStarted = S.PERF ? performance.now() : 0;
       S.waterReflection.update(S.renderer, S.scene, S.camera, S.gpu);
       const mainStarted = S.PERF ? performance.now() : 0;
-      const softParticles = animLayerMats.filter(mat => mat.uniforms.uSoftDepth);
+      const softParticles = activeMapSoftDepthMaterials(animLayerMats);
       if (softParticles.length) {
         const ambientRoots = mapScenery?.children.filter(root => root.userData.mapAmbientEffect === true);
         mapParticleDepth.capture(S.renderer, S.scene, S.camera, softParticles, ambientRoots);

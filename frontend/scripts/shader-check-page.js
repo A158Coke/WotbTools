@@ -191,6 +191,30 @@ try {
       if (!program?.getUniforms().map.uMapFogRange) throw new Error('Dynamic fog uniform missing from compiled program')
     }
   }
+  // Exercise the skin and lightmap attribute combination used by moving scenery.
+  {
+    const geometry = geo()
+    const count = geometry.getAttribute('position').count
+    const weights = new Float32Array(count * 4)
+    for (let i = 0; i < count; i++) weights[i * 4] = 1
+    geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(count * 4), 4))
+    geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4))
+    const material = makeLightmappedMaterial(fakeMat(), T, envObj)
+    const mesh = new THREE.SkinnedMesh(geometry, material)
+    const bone = new THREE.Bone()
+    const testScene = new THREE.Scene()
+    mesh.add(bone)
+    mesh.bind(new THREE.Skeleton([bone]))
+    mesh.frustumCulled = false
+    testScene.add(mesh)
+    for (const webgl of [renderer, logRenderer]) {
+      webgl.render(testScene, camera)
+      if (!webgl.properties.get(material).currentProgram?.getUniforms().map.boneTexture) {
+        throw new Error('Skinned scenery bone texture missing from compiled program')
+      }
+    }
+    built.push('lightmapped skinned scenery')
+  }
   // 地图环境层（Normandy 火焰图集 + 烟雾粒子）：真实编译两条 shader 路径。
   {
     const spriteEntry = {

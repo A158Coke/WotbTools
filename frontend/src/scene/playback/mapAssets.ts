@@ -147,8 +147,10 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
     masks,
     groundLayers, waterCoast, debug: DEBUG,
     onMesh: (o, waterMarked) => {
-      if (o.userData.mapMotion === true) bakeMapMotionLightmap(o);
-      else sceneryMeshes.push({ o, water: waterMarked });
+      if (o.userData.mapMotion === true) {
+        bakeMapMotionLightmap(o);
+        if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
+      } else sceneryMeshes.push({ o, water: waterMarked });
     },
     skyFlagsAvailable,
   });
