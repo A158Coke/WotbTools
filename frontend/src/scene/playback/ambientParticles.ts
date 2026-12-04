@@ -1,3 +1,4 @@
+import { registerMapDestructionParticle } from './mapParticleDestruction.js'
 import { isNestedSource, isOverLifeForce, makeNestedBirths, prepareNestedGeometry, type NestedSource, type OverLifeForce, type NestedPaths } from './mapNestedParticles.js'
 import { windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
 import { isMapParticleLoop, mapParticleLoopBirths, type MapParticleLoop } from './mapParticleLoops.js'
@@ -10,12 +11,8 @@ import type { ParsedGltf } from '../sceneryAssembly.js'
 import { isFuseBlendEdges, isParticleBlend } from './particleBlending.js'
 import type { ParticleBlend } from './particleBlending.js'
 
-// Rate-based particle layers exported to scene extras "ambientParticles"
-// (tools/export_map_ambient_sprites.py). Everything rendered is an analytic
-// function of the replay clock, so pause, seek and rewind replay identical
-// frames. Two documented differences from the client: the global-RNG draws
-// (radius lerp, per-layer variations) become per-particle seeded hashes, and
-// wind integrates in fixed 1/60 s steps (the client steps by real frame time).
+// Particle layers use the replay clock, per-particle hashes for client RNG
+// draws, and fixed 1/60 s wind integration for deterministic seeking.
 
 type Pair = [number, number]
 type Vec3 = [number, number, number]
@@ -90,6 +87,8 @@ export interface AmbientParticles {
   offset: number
   basis?: number[]
   emissionBasis?: number[]
+  singleParticle?: true
+  destructibleId?: number
   emitterOffset?: Vec3
   ignoreWorldScale?: boolean
   softDepthSlope?: number
@@ -144,6 +143,8 @@ function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.shape !== 'rect' || (triple(p.rectSize) && p.rectSize.every(v => v >= 0)))
     && (p.emissionBasis === undefined || (Array.isArray(p.emissionBasis) && p.emissionBasis.length === 4
       && p.emissionBasis.every(Number.isFinite) && p.emissionBasis.some(v => v !== 0)))
+    && (p.destructibleId === undefined || (Number.isSafeInteger(p.destructibleId) && p.destructibleId > 0
+      && p.mapSingleCycle === true && p.startEvent === undefined))
     && (p.velocityDirection === undefined || (p.velocityDirection === 'radial' && ['disc', 'ring', 'sphere'].includes(p.shape))
       || (p.velocityDirection === 'horizontal' && p.shape === 'sphere'))
     && (p.shape !== 'sphere' || (typeof p.sphereSurface === 'boolean' || p.sphereSurface === undefined))
@@ -174,6 +175,7 @@ function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
     && (p.mapSingleCycle === undefined || (p.mapSingleCycle === true && p.birthWindow !== undefined
       && p.repeatCount === undefined && p.spawnWindow === undefined))
+    && (p.singleParticle === undefined || (p.singleParticle === true && p.mapSingleCycle === true && p.nestedSource === undefined))
     && (p.layerLoop === undefined || (p.birthWindow !== undefined && p.mapSingleCycle === undefined
       && p.spawnWindow === undefined && p.repeatCount === undefined && isMapParticleLoop(p.layerLoop, p.duration)))
     && (p.pivot === undefined || (p.mapSingleCycle === true && pair(p.pivot)))
@@ -258,8 +260,9 @@ function windowInstances(p: AmbientParticles, window: number): number {
 
 /** The archive omits the global RNG state. Integrate the authored rate on
  * deterministic 60 Hz steps so a finite burst can be sought in either direction. */
-function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation'>, limit: number): number[] | null {
+function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation' | 'singleParticle'>, limit: number): number[] | null {
   const [start, end] = p.birthWindow!
+  if (p.singleParticle) return start + 1 / 60 <= end ? [start + 1 / 60] : []
   if (Math.floor(p.count * (end - start)) > limit) return null
   const births: number[] = []
   const steps = Math.ceil((end - start) * 60)
@@ -285,7 +288,6 @@ export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_I
   if (p.spawnWindow) return Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
   if (p.birthWindow || !p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
   const windows = particleWindows(p)
-  // Every window contributes at least one birth.
   if (windows > limit) return limit + 1
   let total = 0
   for (let window = 0; window < windows; window++) {
@@ -341,14 +343,11 @@ export function buildParticleGeometry(p: AmbientParticles) {
     return i / p.count
   }
   const quaternion = p.basis && p.basis.every(Number.isFinite)
-    ? new THREE.Quaternion(p.basis[0], p.basis[1], p.basis[2], p.basis[3]).normalize() : new THREE.Quaternion()
-  if (p.emissionBasis) {
-    quaternion.multiply(new THREE.Quaternion().fromArray(p.emissionBasis).normalize())
-  }
+    ? new THREE.Quaternion().fromArray(p.basis).normalize() : new THREE.Quaternion()
+  if (p.emissionBasis) quaternion.multiply(new THREE.Quaternion().fromArray(p.emissionBasis).normalize())
   const radial = new THREE.Vector3()
   const vector = new THREE.Vector3()
   for (let i = 0; i < instances; i++) {
-    // ParticleEffectSystem::PrepareEmitterParameters spawn sampling.
     if (p.shape === 'rect') {
       const size = p.rectSize ?? [0, 0, 0]
       vector.set(size[0] * (vanDerCorput(i, 3) - 0.5),
@@ -376,7 +375,6 @@ export function buildParticleGeometry(p: AmbientParticles) {
     radial.copy(vector).normalize()
     vector.applyQuaternion(quaternion)
     spawn.set([vector.x, vector.y, vector.z], i * 3)
-    // Speed cone through emissionRange (lines 1217-1223).
     if (p.velocityDirection === 'radial') {
       vector.copy(radial)
     } else if (p.velocityDirection === 'horizontal') {
@@ -476,6 +474,7 @@ export async function buildAmbientParticles(gltf: ParsedGltf, activeVariant: str
       for (const orientation of orientations) {
         const material = makeParticleMaterial({ ...entry, orientation, offset }, texture, particleCycle(entry, instances), nestedPaths)
         material.userData.startEvent = entry.startEvent
+        if (entry.destructibleId !== undefined) registerMapDestructionParticle(material, entry.destructibleId, offset)
         if (entry.mapSingleCycle && entry.birthWindow) {
           material.userData.mapSoftDepthEnd = entry.birthWindow[1] + (entry.nestedSource?.source.birthWindow[1] ?? 0) + entry.life + entry.lifeVariation
         }

@@ -1,3 +1,4 @@
+import { bindMapDestructionParticles } from './mapParticleDestruction.js'
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { makeParticleMaterial } from './ambientParticleShaders.js'
@@ -38,6 +39,24 @@ describe('scene-add particle effects', () => {
     expect(material.uniforms.uMapSingleCycle.value).toBe(1)
     expect(material.uniforms.uRepeatCount.value).toBe(0)
     expect(material.defines.STRETCH_VELOCITY).toBe(1)
+  })
+
+  it('leaves unmatched impact layers dormant and generates one simulated particle at the matching event', async () => {
+    const scene = new THREE.Group()
+    const impact = { ...base, mapSingleCycle: true, singleParticle: true,
+      birthWindow: [0, .1], offset: .25, wind: undefined, destructibleId: 8011 }
+    scene.userData.ambientParticles = [impact, { ...impact, destructibleId: 8014 }]
+    const built = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(built.materials).toHaveLength(2)
+    const offset = () => built.materials.map(mat => mat.uniforms.uOffset.value)
+    expect(offset()).toEqual([Infinity, Infinity])
+    bindMapDestructionParticles(built.materials, new Map([['8014', 13]]))
+    expect(offset()).toEqual([Infinity, 13.25])
+    bindMapDestructionParticles(built.materials, new Map())
+    expect(offset()).toEqual([Infinity, Infinity])
+    const particle = buildParticleGeometry(entry(impact)).geometry
+    expect(particle.instanceCount).toBe(1)
+    expect(particle.getAttribute('aState').getX(0)).toBeCloseTo(1 / 60)
   })
 
   it('carries births across native local-loop restarts and caps them at the complete effect end', () => {
