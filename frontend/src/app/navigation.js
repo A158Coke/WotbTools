@@ -118,6 +118,7 @@ export function canonicalView(view) {
 }
 
 export function viewFromRoute(route) {
+  if (/^\/download(?:\/windows)?\/?$/.test(route.path)) return 'android'
   const rawView = isSponsorPath(route.path)
     ? 'sponsor'
     : route.query.view ?? (isAndroidPath(route.path) ? 'android' : null)
@@ -174,6 +175,7 @@ export function locationForView(view, route) {
 }
 
 export function sectionTitleKey(view) {
+  if (view === 'android' && !isAndroidRuntime()) return 'downloadsTitle'
   const section = primarySection(view)
   const item = [...primaryNavItems(), ...ADMIN_NAV].find(entry => entry.id === section)
   return item?.labelKey ?? (section === 'account' ? 'nav.account' : null)

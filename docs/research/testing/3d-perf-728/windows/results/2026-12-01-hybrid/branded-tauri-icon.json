@@ -1,0 +1,106 @@
+{
+  "groupId": 32512,
+  "exeSha256": "71b034f15f8df28f6af2bfa7b0b52c70af8a622eefdbd89e17bafeac0aa18e72",
+  "sizes": [
+    {
+      "size": 16,
+      "alphaBounds": [
+        0,
+        0,
+        16,
+        16
+      ],
+      "matches": true
+    },
+    {
+      "size": 20,
+      "alphaBounds": [
+        0,
+        0,
+        20,
+        20
+      ],
+      "matches": true
+    },
+    {
+      "size": 24,
+      "alphaBounds": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "matches": true
+    },
+    {
+      "size": 32,
+      "alphaBounds": [
+        0,
+        0,
+        32,
+        32
+      ],
+      "matches": true
+    },
+    {
+      "size": 40,
+      "alphaBounds": [
+        0,
+        0,
+        40,
+        40
+      ],
+      "matches": true
+    },
+    {
+      "size": 48,
+      "alphaBounds": [
+        0,
+        0,
+        48,
+        48
+      ],
+      "matches": true
+    },
+    {
+      "size": 64,
+      "alphaBounds": [
+        0,
+        0,
+        64,
+        64
+      ],
+      "matches": true
+    },
+    {
+      "size": 96,
+      "alphaBounds": [
+        0,
+        0,
+        96,
+        96
+      ],
+      "matches": true
+    },
+    {
+      "size": 128,
+      "alphaBounds": [
+        0,
+        0,
+        128,
+        128
+      ],
+      "matches": true
+    },
+    {
+      "size": 256,
+      "alphaBounds": [
+        0,
+        0,
+        256,
+        256
+      ],
+      "matches": true
+    }
+  ]
+}
