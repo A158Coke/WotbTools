@@ -4,6 +4,9 @@ const { EventEmitter } = require('node:events')
 const { createPrinter } = require('./desktop-print.cjs')
 
 test('isolated native print closes on success, cancel, close and error and can be reused', async () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname,
+    '../../frontend/src/styles/tokens/tournament-print.css'), 'utf8')
+  assert.match(css, /"Segoe UI"/)
   let outcome, destroyed = 0
   class Window extends EventEmitter {
     constructor({ webPreferences: prefs }) {
@@ -25,6 +28,7 @@ test('isolated native print closes on success, cancel, close and error and can b
     }
     async loadURL(url) {
       const html = Buffer.from(url.split(',')[1], 'base64').toString()
+      assert.ok(html.includes('<style>' + css + '</style>'))
       assert.match(html, /default-src 'none'/)
       assert.match(html, /<table>&lt;script&gt;/)
     }
@@ -34,7 +38,9 @@ test('isolated native print closes on success, cancel, close and error and can b
   const print = createPrinter({}, Window)
   await assert.rejects(print(['html', [], [['script', [], []]]]))
   await assert.rejects(print(['html', [['onclick', 'bad']], []]))
-  const tree = ['html', [], [['table', [], ['<script>']]]]
+  await assert.rejects(print(['html', [], [['style', [], ['</St', 'Yle ><script>']]]]), /stylesheet/)
+  await assert.rejects(print(['html', [], [['style', [], [['table', [], []]]]]]), /stylesheet/)
+  const tree = ['html', [], [['head', [], [['style', [], [css]]]], ['table', [], ['<script>']]]]
   for (outcome of ['cancelled', 'close', 'error', 'crash', 'ok']) {
     const pending = print(tree)
     await assert.rejects(print(tree))

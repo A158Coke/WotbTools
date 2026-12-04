@@ -13,6 +13,13 @@ function serialize(node, depth = 0) {
     if (!attributes.has(key)) throw new Error('Invalid print attribute')
     return ' ' + key + '="' + escape(value) + '"'
   }).join('')
+  if (tag === 'style') {
+    // HTML treats style as raw text. Check the combined string so split end tags cannot escape it.
+    if (!children.every(child => typeof child === 'string')) throw new Error('Invalid print stylesheet')
+    const css = children.join('')
+    if (/<\/style/i.test(css)) throw new Error('Invalid print stylesheet')
+    return '<style' + props + '>' + css + '</style>'
+  }
   if (tag === 'col') return '<col' + props + '>'
   const content = children.map(child => serialize(child, depth + 1)).join('')
   return '<' + tag + props + '>' + content + '</' + tag + '>'
