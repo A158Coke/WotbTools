@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { assetProvider } from '../assetProvider.js'
-import { attachmentPreviewStates, attachmentVariantFiles, camouflagePreviewStates, cosmeticPath, selectAttachmentPreviewState } from './appearance.js'
+import { attachmentPreviewStates, attachmentVariants, camouflagePreviewStates, cosmeticPath, selectAppearancePreviewState } from './appearance.js'
 import type { AppearanceResult, AppearanceSelection, GarageChoice } from './appearance.js'
 import { createProjectedPaintLoader } from './projectedPaint.js'
 import { setupAttachmentAnimation, setupCosmeticMotion } from './cosmeticMotion.js'
@@ -32,6 +32,7 @@ export function garageViewMatrix(anchor: GarageChoice['anchor']): THREE.Matrix4 
 type Layer = {
   show(active: boolean): void
   update?: (now: number) => void
+  restart?: () => void
   dispose(): void
   softMaterials?: THREE.ShaderMaterial[]
 }
@@ -65,10 +66,11 @@ function legendaryPose(tank: THREE.Object3D, skin: THREE.Object3D) {
   }
 }
 
-export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null): Motion & { softMaterials: THREE.ShaderMaterial[] } {
+export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null): Motion & { softMaterials: THREE.ShaderMaterial[]; restart(): void } {
   let begin: number | undefined
   return {
     softMaterials: materials.filter(material => !!material.uniforms.uSoftDepthSlope),
+    restart() { begin = undefined },
     update(now) {
       begin ??= now
       const elapsed = now - begin
@@ -130,6 +132,7 @@ export function createAppearanceScene(deps: {
     let lighting: GarageLightRig | undefined
     let pending: Promise<Outcome> = Promise.resolve(undefined)
     let epoch = 0
+    let replay = 0
     function clear() {
       epoch += 1
       key = null
@@ -148,10 +151,15 @@ export function createAppearanceScene(deps: {
         layer?.show(active)
         if (active && now !== undefined) layer?.update?.(now)
       },
-      select(next: string, load: () => Promise<LoadedLayer | null>) {
-        if (key === next) return pending
+      select(next: string, load: () => Promise<LoadedLayer | null>, nextReplay = 0) {
+        if (key === next) {
+          if (replay !== nextReplay) layer?.restart?.()
+          replay = nextReplay
+          return pending
+        }
         clear()
         key = next
+        replay = nextReplay
         const stamp = epoch
         pending = load().then(value => {
           if (stamp !== epoch) {
@@ -176,7 +184,7 @@ export function createAppearanceScene(deps: {
   const attachment = slot()
   const garage = slot()
   let activeLegendary: THREE.Object3D | null = null
-  function sceneLayer(scene: THREE.Object3D, lighting?: GarageLightRig): Layer {
+  function sceneLayer(scene: THREE.Object3D, lighting?: GarageLightRig, inactive: THREE.Object3D[] = []): Layer {
     scene.visible = false
     deps.getScene().add(scene)
     return {
@@ -185,6 +193,7 @@ export function createAppearanceScene(deps: {
         scene.removeFromParent()
         lighting?.dispose()
         deps.disposeDetachedModel(scene)
+        inactive.forEach(deps.disposeDetachedModel)
       },
     }
   }
@@ -258,12 +267,9 @@ export function createAppearanceScene(deps: {
     } else garage.clear()
     if (paintChoice) {
       const preset = paintChoice.presets?.[tankId]
-      const state = selectAttachmentPreviewState(camouflagePreviewStates(preset), !!garageChoice, selection.attachmentState)
+      const state = selectAppearancePreviewState(camouflagePreviewStates(preset), !!garageChoice, selection.paintState)
       const stateEntry = state ? preset?.preview.states?.[state] : undefined
-      // The replay counter belongs in the slot key: clicking 重播 must rebuild
-      // the layer even when no attachment is selected, so the legendary skin's
-      // animation clock and hide-at timer restart from zero.
-      work.push(['paint', paint.select(JSON.stringify([paintChoice.key, state, selection.attachmentReplay ?? 0]), async () => {
+      work.push(['paint', paint.select(JSON.stringify([paintChoice.key, state]), async () => {
         if (!preset) {
           const projected = await paintLoader(tank, tankId, paintChoice.key)
           return projected
@@ -277,13 +283,17 @@ export function createAppearanceScene(deps: {
         // Only the selected scene root enters the scene graph: each state
         // rebuild re-parses the file, and parenting inactive scenes would feed
         // invisible meshes into the aim raycaster's first-hit window.
-        const skin = scenes[stateEntry?.scene ?? 0] ?? scenes[0]
+        const skin = scenes[stateEntry?.scene ?? 0]
+        if (!skin) {
+          scenes.forEach(deps.disposeDetachedModel)
+          return null
+        }
         const particles = await setupParticleEffects(skin, parser)
         const skeleton = setupAttachmentAnimation(skin, animations)
         const motion = setupCosmeticMotion(skin)
         setupAttachmentMaterials(skin)
         const syncPose = legendaryPose(tank, skin)
-        const layer = sceneLayer(skin)
+        const layer = sceneLayer(skin, undefined, scenes.filter(scene => scene !== skin))
         let tankWasVisible = false
         const restoreTank = () => {
           if (activeLegendary !== skin) return
@@ -302,11 +312,16 @@ export function createAppearanceScene(deps: {
             } else restoreTank()
             layer.show(active)
           },
+          restart() {
+            begin = undefined
+            particles?.restart()
+            skeleton?.restart()
+          },
           update(now) {
+            begin ??= now
             particles?.update(now)
             skeleton?.update(now)
-            motion?.update(now)
-            begin ??= now
+            motion?.update(now - begin)
             const hideAt = skin.userData.wotbAttachmentHideAt
             if (typeof hideAt === 'number' && Number.isFinite(hideAt) && hideAt >= 0) {
               skin.visible = now - begin < hideAt
@@ -320,39 +335,52 @@ export function createAppearanceScene(deps: {
             layer.dispose()
           },
         }, partial: stateEntry?.partial === true || skin.userData.wotbCosmeticsPartial === true }
-      })])
+      }, selection.paintReplay)])
     } else paint.clear()
     if (attachmentChoice) {
       const placement = attachmentChoice.placements[tankId]
       const states = attachmentPreviewStates(placement?.parts ?? [])
-      const state = selectAttachmentPreviewState(states, !!garageChoice, selection.attachmentState)
+      const state = selectAppearancePreviewState(states, !!garageChoice, selection.attachmentState)
       const inGarage = state ? state === 'garage' : !!garageChoice
       work.push(['attachment', attachment.select(JSON.stringify([attachmentChoice.key, state, inGarage, selection.attachmentReplay ?? 0]), async () => {
         if (!placement || placement.error || !placement.parts?.length) return null
         const parts = inGarage ? placement.parts : placement.parts.filter(part => !part.hangarOnly)
-        const files = attachmentVariantFiles(parts)
+        const variants = attachmentVariants(parts)
         const stateAssets = parts.map(part => state && part.states?.[state])
         const slots = parts.map((part, index) => {
           const anchor = part.anchor === null ? tank : tank.getObjectByName(part.anchor)
           if (!anchor || part.matrix.length !== 16 || !part.matrix.every(Number.isFinite)) return null
-          return { anchor, file: stateAssets[index]?.file ?? files[index], local: new THREE.Matrix4().fromArray(part.matrix) }
+          const asset = stateAssets[index]
+          const variant = asset
+            ? ('file' in asset ? { file: asset.file } : { file: part.file, scene: asset.scene })
+            : variants[index]
+          return { anchor, ...variant, local: new THREE.Matrix4().fromArray(part.matrix) }
         })
         if (slots.some(slot => !slot)) return null
         const attached = await Promise.allSettled(slots.map(async slot => {
-          const { model: scene, animations, parser } = await load('attachments', slot!.file)
+          const { model, scenes, animations, parser } = await load('attachments', slot!.file)
+          const selected = slot!.scene === undefined ? model : scenes[slot!.scene]
+          if (!selected) {
+            scenes.forEach(deps.disposeDetachedModel)
+            return null
+          }
           const mount = new THREE.Group()
           mount.matrixAutoUpdate = false
-          mount.add(scene)
-          return { ...slot!, mount, model: scene, animations, parser }
+          mount.add(selected)
+          return { ...slot!, mount, model: selected, animations, parser, inactive: scenes.filter(scene => scene !== selected) }
         }))
-        const loaded = attached.flatMap(entry => entry.status === 'fulfilled' ? [entry.value] : [])
+        const loaded = attached.flatMap(entry => entry.status === 'fulfilled' && entry.value ? [entry.value] : [])
         if (loaded.length !== slots.length) {
-          loaded.forEach(({ mount }) => deps.disposeDetachedModel(mount))
-          throw new Error('Attachment load failed')
+          for (const { mount, inactive } of loaded) {
+            deps.disposeDetachedModel(mount)
+            inactive.forEach(deps.disposeDetachedModel)
+          }
+          if (attached.some(entry => entry.status === 'rejected')) throw new Error('Attachment load failed')
+          return null
         }
         const scene = new THREE.Group()
         loaded.forEach(({ mount }) => scene.add(mount))
-        const layer = sceneLayer(scene)
+        const layer = sceneLayer(scene, undefined, loaded.flatMap(part => part.inactive))
         const motion: Motion | null = setupCosmeticMotion(scene)
         setupAttachmentMaterials(scene)
         const effects = await Promise.all(loaded.map(({ model, parser }) => setupParticleEffects(model, parser)))

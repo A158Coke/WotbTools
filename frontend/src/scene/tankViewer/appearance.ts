@@ -21,7 +21,8 @@ export type AttachmentState = typeof ATTACHMENT_STATES[number]
 export type AttachmentPart = {
   file: string
   variants?: string[]
-  states?: Partial<Record<AttachmentState, { file: string; partial?: boolean }>>
+  variantScenes?: number[]
+  states?: Partial<Record<AttachmentState, ({ file: string } | { scene: number }) & { partial?: boolean }>>
   hangarOnly?: boolean
   anchor: string | null
   matrix: number[]
@@ -31,7 +32,7 @@ export type AttachmentPart = {
 export function attachmentPreviewStates(parts: AttachmentPart[]): AttachmentState[] {
   const stateful = parts.filter(part => part.states)
   return stateful.length
-    ? ATTACHMENT_STATES.filter(state => stateful.every(part => !!part.states?.[state]?.file))
+    ? ATTACHMENT_STATES.filter(state => stateful.every(part => !!part.states?.[state]))
     : []
 }
 // A stateful legendary preset exports every state as a scene of one shared GLB
@@ -42,22 +43,7 @@ export function camouflagePreviewStates(
   const states = preset?.preview.states
   return states ? ATTACHMENT_STATES.filter(state => !!states[state]) : []
 }
-// The paint and the attachment switch independently, so their common selector
-// offers the union; each consumer falls back to its own preferred state when
-// the chosen one is missing.
-export function mergeAppearanceStates(groups: AttachmentState[][]): AttachmentState[] {
-  const seen = new Set<AttachmentState>()
-  const merged: AttachmentState[] = []
-  for (const group of groups) {
-    for (const state of group) {
-      if (seen.has(state)) continue
-      seen.add(state)
-      merged.push(state)
-    }
-  }
-  return merged
-}
-export function selectAttachmentPreviewState(states: AttachmentState[], hasGarage: boolean, chosen?: AttachmentState) {
+export function selectAppearancePreviewState(states: AttachmentState[], hasGarage: boolean, chosen?: AttachmentState) {
   const preferred = hasGarage ? 'garage' : 'battle'
   if (chosen && states.includes(chosen)) return chosen
   return states.includes(preferred) ? preferred : states[0]
@@ -76,6 +62,8 @@ export type AppearanceSelection = {
   tankId: number
   paint: CamoChoice | null
   attachment: AttachmentChoice | null
+  paintState?: AttachmentState
+  paintReplay?: number
   attachmentState?: AttachmentState
   attachmentReplay?: number
   garage: GarageChoice | null
@@ -113,14 +101,16 @@ export function camouflageChoices(items: CamoChoice[], tankId: number): CamoChoi
 // One attachment item can occupy several anchors (turret_01/turret_02/...).
 // The client state script switches the whole item, so every part must use the
 // same variant index instead of rolling independently per mesh.
-export function attachmentVariantFiles(parts: AttachmentPart[], random = Math.random): string[] {
+export function attachmentVariants(parts: AttachmentPart[], random = Math.random): { file: string; scene?: number }[] {
   const counts = parts
-    .map(part => part.variants?.length ?? 0)
+    .map(part => part.variantScenes?.length ?? part.variants?.length ?? 0)
     .filter(count => count > 0)
-  if (!counts.length) return parts.map(part => part.file)
-  const variants = Math.min(...counts)
-  const index = Math.min(variants - 1, Math.floor(random() * variants))
-  return parts.map(part => part.variants?.[index] ?? part.file)
+  const variants = counts.length ? Math.min(...counts) : 1
+  const index = variants > 1 ? Math.min(variants - 1, Math.floor(random() * variants)) : 0
+  return parts.map(part => ({
+    file: part.variants?.[index] ?? part.file,
+    scene: part.variantScenes?.[index],
+  }))
 }
 
 export function cosmeticPath(directory: string, file: string): string {
