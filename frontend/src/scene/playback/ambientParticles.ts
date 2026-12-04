@@ -1,5 +1,6 @@
 import { isNestedSource, isOverLifeForce, makeNestedBirths, prepareNestedGeometry, type NestedSource, type OverLifeForce, type NestedPaths } from './mapNestedParticles.js'
 import { windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
+import { isMapParticleLoop, mapParticleLoopBirths, type MapParticleLoop } from './mapParticleLoops.js'
 import { CURVE_KEYS, MAX_WINDS, makeParticleMaterial } from './ambientParticleShaders.js'
 import * as THREE from 'three'
 import { matchesMapVariant } from '../variantFilter.js'
@@ -65,6 +66,7 @@ export interface AmbientParticles {
   spawnWindow?: Pair
   birthWindow?: Pair
   mapSingleCycle?: true
+  layerLoop?: MapParticleLoop
   stretchVelocity?: Pair
   pivot?: Pair
   particleGravity?: Pair[]
@@ -172,6 +174,8 @@ function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
     && (p.mapSingleCycle === undefined || (p.mapSingleCycle === true && p.birthWindow !== undefined
       && p.repeatCount === undefined && p.spawnWindow === undefined))
+    && (p.layerLoop === undefined || (p.birthWindow !== undefined && p.mapSingleCycle === undefined
+      && p.spawnWindow === undefined && p.repeatCount === undefined && isMapParticleLoop(p.layerLoop, p.duration)))
     && (p.pivot === undefined || (p.mapSingleCycle === true && pair(p.pivot)))
     && (p.nestedSource === undefined || (p.mapSingleCycle === true && isNestedSource(p.nestedSource)))
     && (p.overLifeForce === undefined || (p.nestedSource !== undefined && isOverLifeForce(p.overLifeForce)))
@@ -244,7 +248,6 @@ const MAX_SCENE_INSTANCES = 65536
 // draw and the steady-state pool spans ceil(life + lifeVariation) windows —
 // every window's births then stay alive at most once per pool cycle. Zero
 // variation keeps the analytic pool (ceil(count × max life), phase i/count).
-// Authored lifetime windows keep the analytical pool and fixed rate/phase stride.
 function particleWindows(p: AmbientParticles): number {
   return Math.max(1, Math.ceil(p.life + p.lifeVariation))
 }
@@ -277,6 +280,7 @@ function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'cou
 
 export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_INSTANCES): number {
   if (p.nestedSource) return makeNestedBirths(p, mapBurstBirths, limit)?.length ?? limit + 1
+  if (p.layerLoop) return mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, limit, hash)?.length ?? limit + 1
   if (p.mapSingleCycle) return mapBurstBirths(p, limit)?.length ?? limit + 1
   if (p.spawnWindow) return Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
   if (p.birthWindow || !p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
@@ -299,7 +303,9 @@ export function particleCycle(p: AmbientParticles, instances: number): number {
 
 export function buildParticleGeometry(p: AmbientParticles) {
   const childBirths = p.nestedSource ? makeNestedBirths(p, mapBurstBirths, MAX_EMITTER_INSTANCES) : null
-  const burstBirths = p.mapSingleCycle && !p.nestedSource ? mapBurstBirths(p, MAX_EMITTER_INSTANCES) : null
+  const burstBirths = p.layerLoop
+    ? mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, MAX_EMITTER_INSTANCES, hash)
+    : p.mapSingleCycle && !p.nestedSource ? mapBurstBirths(p, MAX_EMITTER_INSTANCES) : null
   const instances = childBirths?.length ?? burstBirths?.length ?? particleInstanceCount(p)
   if (!Number.isSafeInteger(instances) || instances <= 0 || instances > MAX_EMITTER_INSTANCES) {
     throw new RangeError('Ambient particle emitter instance budget exceeded')
@@ -308,13 +314,9 @@ export function buildParticleGeometry(p: AmbientParticles) {
   const spawn = new Float32Array(instances * 3)
   const motion = new Float32Array(instances * 4)
   const state = new Float32Array(instances * 4)
-  const spin = new Float32Array(instances)
-  const frame = new Float32Array(instances)
+  const spin = new Float32Array(instances), frame = new Float32Array(instances)
   const windColumns = p.frequencyWinds && new Float32Array(instances)
   const tint = p.birthTint && new Float32Array(instances * 4)
-  // Y carries its own authored size and variation in every layer; without a
-  // dedicated Y curve it follows the X over-life curve (the exporter writes
-  // sizeOverLifeY only when X and Y differ).
   const sizeY = new Float32Array(instances)
   const windowed = !p.spawnWindow && !p.birthWindow && p.countVariation > 0
   const windowCounts: number[] = []
@@ -468,9 +470,11 @@ export async function buildAmbientParticles(gltf: ParsedGltf, activeVariant: str
       const built = buildParticleGeometry(entry)
       geometry = built.geometry
       nestedPaths = built.nestedPaths
+      const jitter = entry.layerLoop?.startJitter
+      const offset = entry.offset + (jitter ? hash(jitter[0]) * jitter[1] : 0)
       // The native loop draws each enabled bit even when isLong replaces its basis.
       for (const orientation of orientations) {
-        const material = makeParticleMaterial({ ...entry, orientation }, texture, particleCycle(entry, instances), nestedPaths)
+        const material = makeParticleMaterial({ ...entry, orientation, offset }, texture, particleCycle(entry, instances), nestedPaths)
         material.userData.startEvent = entry.startEvent
         if (entry.mapSingleCycle && entry.birthWindow) {
           material.userData.mapSoftDepthEnd = entry.birthWindow[1] + (entry.nestedSource?.source.birthWindow[1] ?? 0) + entry.life + entry.lifeVariation

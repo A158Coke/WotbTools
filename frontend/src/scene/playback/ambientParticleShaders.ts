@@ -1,3 +1,4 @@
+import { mapParticleLoopCycle } from './mapParticleLoops.js'
 import { nestedSourceGlsl, nestedUniforms, type NestedPaths } from './mapNestedParticles.js'
 import { frequencyWindGlsl, frequencyWindUniforms } from '../particleWindNoise.js'
 import * as THREE from 'three'
@@ -142,7 +143,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       void main() {
         vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float elapsed = max(uTime - uOffset, 0.0) + uPrewarm;
-        float effectTime = uAuthoredBirths > 0.5 && uMapSingleCycle < 0.5 ? mod(elapsed, uDuration) : elapsed;
+        float effectTime = (uAuthoredBirths > 1.5 || (uAuthoredBirths > 0.5 && uMapSingleCycle < 0.5)) ? mod(elapsed, uDuration) : elapsed;
         float age = effectTime >= aState.x
           ? (uMapSingleCycle > 0.5 ? effectTime - aState.x : mod(effectTime - aState.x, uCycle))
           : (uMapSingleCycle > 0.5 ? aState.y : uCycle);
@@ -458,12 +459,12 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uLoopFrames: { value: p.loopFrames === false ? 0 : 1 },
       uHasBlendFrames: { value: p.blendFrames ? 1 : 0 },
       uCycle: { value: cycle },
-      uAuthoredBirths: { value: p.mapSingleCycle || ((p.birthWindow || p.spawnWindow) && p.repeatCount) ? 1 : 0 },
-      uMapSingleCycle: { value: p.mapSingleCycle ? 1 : 0 },
-      uBirthEnd: { value: (p.birthWindow?.[1] ?? p.spawnWindow?.[1] ?? p.duration) + (p.nestedSource?.source.birthWindow[1] ?? 0) },
+      uAuthoredBirths: { value: p.layerLoop ? 2 : p.mapSingleCycle || ((p.birthWindow || p.spawnWindow) && p.repeatCount) ? 1 : 0 },
+      uMapSingleCycle: { value: p.mapSingleCycle || p.layerLoop ? 1 : 0 },
+      uBirthEnd: { value: (p.layerLoop?.finish ?? p.birthWindow?.[1] ?? p.spawnWindow?.[1] ?? p.duration) + (p.nestedSource?.source.birthWindow[1] ?? 0) },
       uStopAt: { value: p.stopAt ?? -1 },
       uOffset: { value: p.offset },
-      uDuration: { value: p.duration },
+      uDuration: { value: p.layerLoop ? mapParticleLoopCycle(p.duration) : p.duration },
       uRepeatCount: { value: p.repeatCount ?? 0 },
       uPrewarm: { value: p.prewarm ?? 0 },
       uColor: { value: new THREE.Vector3(...p.color) },

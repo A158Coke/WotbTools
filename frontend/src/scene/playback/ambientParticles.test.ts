@@ -40,6 +40,39 @@ describe('scene-add particle effects', () => {
     expect(material.defines.STRETCH_VELOCITY).toBe(1)
   })
 
+  it('carries births across native local-loop restarts and caps them at the complete effect end', () => {
+    const loop = entry({ ...base, duration: .2, count: 60, countVariation: 0,
+      birthWindow: [0, 2 / 60], layerLoop: { finish: 10 / 60, gap: 2 / 60, gapVariation: 0, activeVariation: 0 } })
+    const { geometry } = buildParticleGeometry(loop)
+    expect(geometry.instanceCount).toBe(4)
+    const state = geometry.getAttribute('aState')
+    expect([0, 1, 2, 3].map(index => Math.round(state.getX(index) * 60))).toEqual([1, 2, 6, 7])
+    expect(particleInstanceCount(loop, 3)).toBe(4)
+    const material = makeParticleMaterial(loop, new THREE.Texture(), particleCycle(loop, 4))
+    expect(material.uniforms.uAuthoredBirths.value).toBe(2)
+    expect(material.uniforms.uMapSingleCycle.value).toBe(1)
+    expect(material.uniforms.uDuration.value).toBe(13 / 60)
+    expect(material.uniforms.uBirthEnd.value).toBe(10 / 60)
+    const varying = entry({ ...loop, layerLoop: { ...loop.layerLoop, gapVariation: .02 }, countVariation: 15 })
+    expect(buildParticleGeometry(varying).geometry.getAttribute('aState').array)
+      .toEqual(buildParticleGeometry(varying).geometry.getAttribute('aState').array)
+  })
+
+  it('uses a single stable authored-delay draw for all layers of an effect', async () => {
+    const scene = new THREE.Group()
+    const loop = { ...base, duration: 3, offset: .25, orientation: 2,
+      birthWindow: [0, 1], layerLoop: { finish: 3, gap: 0, gapVariation: 0, activeVariation: 0, startJitter: [5, 5] } }
+    scene.userData.ambientParticles = [loop, { ...loop, orientation: 4 }]
+    const first = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    const second = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    const offsets = first.materials.map(material => material.uniforms.uOffset.value)
+    expect(offsets).toHaveLength(2)
+    expect(offsets[0]).toBeGreaterThan(.25)
+    expect(offsets[0]).toBeLessThan(5.25)
+    expect(offsets[1]).toBe(offsets[0])
+    expect(second.materials.map(material => material.uniforms.uOffset.value)).toEqual(offsets)
+  })
+
   it('spawns each inner emitter at its own parent birth and clamps that source at death', () => {
     const row = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0, 0.1],
       count: 150, countVariation: 0, basis: undefined,

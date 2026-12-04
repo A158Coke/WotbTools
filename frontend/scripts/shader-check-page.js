@@ -124,6 +124,46 @@ async function verifyStretchedMuzzleFlash(renderer, burst, texture) {
   }
 }
 
+function verifyLoopingGlow(renderer, burst, texture) {
+  const p = { ...burst, duration: .2, offset: 0, mapSingleCycle: undefined,
+    stopAt: undefined, stretchVelocity: undefined, shape: 'point', lod: undefined,
+    frames: [[0, 0, 1, 1, 0, 0, 1, 1]], birthWindow: [0, 2 / 60],
+    layerLoop: { finish: 10 / 60, gap: 2 / 60, gapVariation: 0, activeVariation: 0 },
+    count: 60, countVariation: 0, life: .04, lifeVariation: 0,
+    speed: 0, speedVariation: 0, size: [1, 1], sizeVariation: [0, 0],
+    alphaOverLife: [[0, 1]], sizeOverLife: [[0, 1]], alpha: .5,
+  }
+  const { geometry } = buildParticleGeometry(p)
+  const material = makeParticleMaterial(p, texture, p.duration)
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.frustumCulled = false
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10)
+  camera.position.z = 4
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0)
+  scene.add(mesh)
+  const target = new THREE.WebGLRenderTarget(8, 8)
+  const previous = renderer.getRenderTarget()
+  const pixel = new Uint8Array(4)
+  function draw(time) {
+    material.uniforms.uTime.value = time
+    renderer.render(scene, camera)
+    renderer.readRenderTargetPixels(target, 4, 4, 1, 1, pixel)
+    return pixel[0]
+  }
+  try {
+    renderer.setRenderTarget(target)
+    const first = draw(.024)
+    if (first === 0 || draw(.08) !== 0 || draw(.105) === 0 || draw(.18) !== 0 ||
+        draw(13 / 60 + .024) !== first || draw(.024) !== first) {
+      throw new Error('A native layer loop must preserve both emission windows and restart the same effect cycle')
+    }
+  } finally {
+    renderer.setRenderTarget(previous)
+    target.dispose()
+  }
+}
+
 const cases = [
   ['lightmapped', () => makeLightmappedMaterial(fakeMat(), T), geo()],
   ['lightmapped(scroll)', () => makeLightmappedMaterial(fakeMat({ userData: { tex0ShiftPerSecond: [0.03, -0.1] } }), T), geo()],
@@ -303,6 +343,9 @@ try {
     await verifyStretchedMuzzleFlash(renderer, burst, texture)
     await verifyStretchedMuzzleFlash(logRenderer, burst, texture)
     built.push('both stretched cannon-flash entries add overlapping native contributions')
+    verifyLoopingGlow(renderer, burst, texture)
+    verifyLoopingGlow(logRenderer, burst, texture)
+    built.push('looping glow emission, inactivity, restart and rewind')
     const spark = { ...burst, life: 0.2, lifeVariation: 0.2, birthWindow: [0, 0.1],
       count: 2000, frequencyWinds: [{ window: [0, 15], direction: [0, 0, 0.3], power: 15, frequency: 5, bias: 1 }],
       birthTint: [[[0, 1]], [[0, 0.3], [1, 0.8]], [[0, 0.1]], [[0, 1]]],
