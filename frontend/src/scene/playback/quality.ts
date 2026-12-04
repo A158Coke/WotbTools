@@ -28,7 +28,6 @@ export interface QualityFeatures {
   }
   shadows: {
     csm: boolean
-    sunShadow: boolean
     tankContact: boolean
     silhouettes: boolean
   }
@@ -41,25 +40,25 @@ export const QUALITY_FEATURES: Record<QualityKey, QualityFeatures> = {
   low: {
     water: { tier: 'medium', reflection: false, refraction: false, reflectionScale: 0, reflectionIntervalFrames: 0 },
     grass: { instances: 0, geometryTier: 500 },
-    shadows: { csm: false, sunShadow: false, tankContact: false, silhouettes: false },
+    shadows: { csm: false, tankContact: false, silhouettes: false },
     decals: { projected: false },
   },
   mid: {
     water: { tier: 'medium', reflection: false, refraction: false, reflectionScale: 0, reflectionIntervalFrames: 0 },
     grass: { instances: 0, geometryTier: 500 },
-    shadows: { csm: false, sunShadow: false, tankContact: false, silhouettes: false },
+    shadows: { csm: false, tankContact: false, silhouettes: false },
     decals: { projected: false },
   },
   high: {
     water: { tier: 'high', reflection: true, refraction: false, reflectionScale: 0.5, reflectionIntervalFrames: 2 },
     grass: { instances: GRASS_LAYER_ENABLED ? 60000 : 0, geometryTier: 500 },
-    shadows: { csm: false, sunShadow: true, tankContact: true, silhouettes: true },
+    shadows: { csm: false, tankContact: true, silhouettes: true },
     decals: { projected: false },
   },
   ultra: {
-    water: { tier: 'ultra', reflection: true, refraction: true, reflectionScale: 0.5, reflectionIntervalFrames: 1 },
+    water: { tier: 'ultra', reflection: true, refraction: false, reflectionScale: 0.5, reflectionIntervalFrames: 1 },
     grass: { instances: GRASS_LAYER_ENABLED ? 60000 : 0, geometryTier: 500 },
-    shadows: { csm: false, sunShadow: true, tankContact: true, silhouettes: true },
+    shadows: { csm: false, tankContact: true, silhouettes: true },
     decals: { projected: false },
   },
 }

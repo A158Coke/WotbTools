@@ -65,8 +65,6 @@ describe('接地阴影恢复绑定到恢复 File', () => {
 
     const request = { id, file, contactShadows }
     expect(sceneFor(fileA, request).store.contactShadows).toBe(true)
-    // 非恢复 File 不吃 A 的恢复值，跟随用户全局偏好（此处显式关掉）
-    localStorage.setItem('pb_contact_shadows', '0')
     expect(sceneFor(fileB, request).store.contactShadows).toBe(false)
   })
 
@@ -88,7 +86,6 @@ describe('接地阴影恢复绑定到恢复 File', () => {
     d.files.value = [fileB]
     d.selectionRevision.value += 1
     window.history.replaceState({}, '', '/replay?shadows=1')
-    localStorage.setItem('pb_contact_shadows', '0')
     expect(sceneFor(fileB, { id, file, contactShadows }).store.contactShadows).toBe(false)
 
     finishAnalyze({ completed: true })

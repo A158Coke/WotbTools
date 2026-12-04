@@ -101,9 +101,6 @@ export interface WaterProps {
   reflectionTintColor?: number[]
   reflectionDistortion?: number
   distortionFallSquareDist?: number
-  refractionDistortion?: number
-  refractionTintColor?: number[]
-  specular?: boolean
   inGlossiness?: number
   inSpecularity?: number
   reflectanceColor?: number[]
@@ -155,16 +152,6 @@ export function makeWaterMaterial(m: GltfSceneMaterial, { normalTex, cubeTex, pr
       uReflTint: { value: new THREE.Vector3(...((Array.isArray(p.reflectionTintColor) ? p.reflectionTintColor : [1, 1, 1]) as number[])) },
       uReflectionTex: { value: EMPTY_REFLECTION_TEX },
       uReflectionMatrix: { value: new THREE.Matrix4() },
-      uUseRefraction: { value: 0 },
-      uHasRefractionProps: { value: typeof p.refractionDistortion === 'number'
-        && Number.isFinite(p.refractionDistortion) && Array.isArray(p.refractionTintColor)
-        && p.refractionTintColor.length === 3 && p.refractionTintColor.every(Number.isFinite) },
-      uRefractionTex: { value: null },
-      uRefractionDepth: { value: null },
-      uRefractionFar: { value: 1 },
-      uRefractionDistortion: { value: num(p.refractionDistortion, 0) },
-      uRefractionTint: { value: new THREE.Vector3(...((Array.isArray(p.refractionTintColor) && p.refractionTintColor.length === 3 ? p.refractionTintColor : [1, 1, 1]) as number[])) },
-      uHasSpecular: { value: p.specular === true ? 1 : 0 },
       uUseReflection: { value: 0 },
       uReflectionDistortion: { value: num(p.reflectionDistortion, 0.04) },
       uDistFallSq: { value: num(p.distortionFallSquareDist, 100) },
@@ -195,7 +182,6 @@ export function makeWaterMaterial(m: GltfSceneMaterial, { normalTex, cubeTex, pr
       varying vec2 vUv;
       varying vec3 vWorldP;
       varying vec3 vWorldN;
-      varying vec4 vMainClip;
       varying vec4 vClip;   // 镜像相机投影坐标（纹理投影矩阵，含 0.5 bias）
       // 反射矩阵在**所有**水面变体里都要声明：vClip 无条件计算（W1 引入时误放进
       // USE_WRO_UV 分支 ⇒ 非 WRO 水面程序编译失败，uReflectionMatrix undeclared）。
@@ -216,7 +202,6 @@ export function makeWaterMaterial(m: GltfSceneMaterial, { normalTex, cubeTex, pr
         #endif
         vec4 wp = im * vec4(position, 1.0);
         gl_Position = projectionMatrix * viewMatrix * wp;
-        vMainClip = gl_Position;
         #include <logdepthbuf_vertex>
         // 反射图坐标 = bias × 镜像相机 VP × 世界坐标（texture2DProj 口径）
         vClip = uReflectionMatrix * wp;
@@ -237,13 +222,6 @@ export function makeWaterMaterial(m: GltfSceneMaterial, { normalTex, cubeTex, pr
       uniform sampler2D cubemap;
       uniform sampler2D uReflectionTex;
       uniform float uUseReflection;
-      uniform float uUseRefraction;
-      uniform sampler2D uRefractionTex;
-      uniform sampler2D uRefractionDepth;
-      uniform float uRefractionFar;
-      uniform float uRefractionDistortion;
-      uniform vec3 uRefractionTint;
-      uniform float uHasSpecular;
       uniform float uReflectionDistortion;
       uniform float uDistFallSq;
       uniform vec3 uSunDirScene;
@@ -272,19 +250,10 @@ export function makeWaterMaterial(m: GltfSceneMaterial, { normalTex, cubeTex, pr
       varying vec3 vWorldP;
       varying vec3 vWorldN;
       varying vec4 vClip;
-      varying vec4 vMainClip;
       #ifdef USE_WRO_UV
       varying mat3 vTbnW;
       #endif
       #include <logdepthbuf_pars_fragment>
-      float refractionViewDepth(float deviceDepth) {
-        #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-          return exp2(deviceDepth * log2(uRefractionFar + 1.0)) - 1.0;
-        #else
-          // Perspective projection, with positive view distance.
-          return uNear * uRefractionFar / (uRefractionFar - deviceDepth * (uRefractionFar - uNear));
-        #endif
-      }
       vec2 envEquirectUv(vec3 d) {   // 与 B2 同式（内嵌图 flipY=false ⇒ v=0 = 天）
         return vec2(atan(d.z, d.x) * 0.15915494309189535 + 0.5,
                     0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.3183098861837907);
@@ -307,20 +276,19 @@ export function makeWaterMaterial(m: GltfSceneMaterial, { normalTex, cubeTex, pr
         vec2 uv1 = vec2(vUv.x + vUv.y, vUv.y - vUv.x) * uN1Scale + fract(uShift1 * uTime);
         vec3 n0 = texture2D(normalmap, uv0).rgb;
         vec3 n1 = texture2D(normalmap, uv1).rgb;
-        vec3 waveNormal = normalize(n0 + n1 - vec3(1.0));
         #ifdef USE_WRO_UV
         // 客户端常量 TBN（作者切线基决定波浪条纹朝向）；cotangent 导数基只用于 Mesh 类水面
-        vec3 N = normalize(vTbnW * waveNormal);   // UDN 相加
+        vec3 N = normalize(vTbnW * normalize(n0 + n1 - vec3(1.0)));   // UDN 相加
         #else
         mat3 tbn = cotangentFrame(normalize(vWorldN), vWorldP, vUv);
-        vec3 N = normalize(tbn * waveNormal);   // UDN 相加
+        vec3 N = normalize(tbn * normalize(n0 + n1 - vec3(1.0)));   // UDN 相加
         #endif
         // 远处法线压平：法线图平铺频率高，远距离/掠射下 mip 混叠会让菲涅尔与反射
         // 逐帧闪（2026-11-17 用户"较远处移动视角水面闪烁"）。闪烁的真正根因是重复水面
         // 层双混合（已由 waterMerge 去重修复），法线压平只作轻微抗混叠：俯视全景保留
         // ~80% 作者法线，波纹滚动清晰可见；>900m 最多压到 35%。
         float camDist = length(vWorldP - cameraPosition);
-        float flatK = uUseRefraction > 0.5 ? 0.0 : 0.35 * smoothstep(300.0, 900.0, camDist);
+        float flatK = 0.35 * smoothstep(300.0, 900.0, camDist);
         N = normalize(mix(N, normalize(vWorldN), flatK));
         vec3 V = normalize(vWorldP - cameraPosition);               // 相机→片元
         float lambertFactor = max(dot(-V, N), 0.0);
@@ -331,37 +299,6 @@ export function makeWaterMaterial(m: GltfSceneMaterial, { normalTex, cubeTex, pr
         // HIGH/ULTRA：动态平面反射（客户端 REAL_REFLECTION 的 MEDIUM→HIGH 升级）。
         // 反射 RT 用镜像相机渲染，水片元按其主相机屏幕坐标采样；N 扰动带距离衰减
         // （客户端 reflectionDistortion / distortionFallSquareDist 同构）。
-        if (uUseRefraction > 0.5) {
-          // ULTRA_HIGH: sample scene color/depth from the main camera. WebGL render targets
-          // use bottom-up UVs, so the native refraction texture Y flip is already accounted for.
-          vec2 screenUv = vMainClip.xy / vMainClip.w * 0.5 + 0.5;
-          float sceneDepth = refractionViewDepth(texture2D(uRefractionDepth, screenUv).r);
-          float waterDepth = vMainClip.w;
-          float separation = abs(sceneDepth - waterDepth);
-          // Native water-fp.sl multiplies the squared eye distance by the authored falloff coefficient.
-          vec2 wave = waveNormal.xy * max(0.1, 1.0 - camDist * camDist * uDistFallSq);
-          float coast = clamp(separation * 2.0 / max(gl_FragCoord.z, 0.0001), 0.0, 1.0);
-          coast = clamp(coast * (1.5 - 2.5 * length(wave)), 0.0, 1.0);
-          wave *= coast;
-          fresnel *= coast;
-          vec2 refractUv = clamp(screenUv + wave * uRefractionDistortion, 0.0, 1.0);
-          // A distorted tap can cross a nearer shoreline prop. Keep the unshifted ray there.
-          if (refractionViewDepth(texture2D(uRefractionDepth, refractUv).r) < waterDepth) {
-            refractUv = screenUv;
-          }
-          vec3 refr = texture2D(uRefractionTex, refractUv).rgb * mix(vec3(1.0), uRefractionTint, coast);
-          vec2 reflectUv = clamp(vClip.xy / vClip.w + wave * uReflectionDistortion, 0.0, 1.0);
-          vec3 reflected = texture2D(uReflectionTex, reflectUv).rgb;
-          vec3 color = mix(refr, reflected * uReflTint, fresnel);
-          if (uHasSpecular > 0.5) {
-            vec3 H = normalize(-normalize(uSunDirScene) - V);
-            float power = pow(5000.0, uGlossiness);
-            float specular = pow(max(dot(N, H), 0.0), power) * (power + 2.0) / 8.0;
-            color += uSunSpecColor * reflected * (specular * uSpecularity * fresnel);
-          }
-          gl_FragColor = vec4(color, 1.0);
-          return;
-        }
         if (uUseReflection > 0.5) {
           vec2 suv = vClip.xy / vClip.w;
           float reflFall = 1.0 / (1.0 + camDist * camDist / max(uDistFallSq, 1.0));

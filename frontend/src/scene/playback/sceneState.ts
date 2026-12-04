@@ -1,6 +1,5 @@
 import type { RuntimeVehicle } from './vehicleRuntime.js'
 import type { SceneState } from './sceneHost.js'
-import type { Mesh, MeshStandardMaterial, Object3D } from 'three'
 import { createVehicleLife } from './vehicleLife.ts'
 import { spansContainAt } from '../trackInterp.js'
 import { makeReplacedAt } from './identity.ts'
@@ -11,7 +10,6 @@ import { buildRenderSettingsReloadUrl, type RenderSettingsPatch, type RenderTarg
 import { createContactShadowControl } from './contactShadowControl.ts'
 import type { PlaybackHost as Host } from './sceneHost.js'
 import { bind } from '../hostBind.js'
-import { configureSunShadow } from './sunShadow.js'
 
 // 画质切换会重建场景，必须以 localStorage 中的偏好为准，排除旧 URL 覆盖的临时值。
 function persistedContactShadows(S: Pick<Host, 'CONTACT_SHADOWS_PREF'>): boolean {
@@ -46,7 +44,7 @@ export function installSceneState(S: SceneState, ready: () => Host, contactShado
   S.ARMOR_HIGHLIGHT = boolPref('pb_armor_highlight', 'armorhl', false);
   S.CONTACT_SHADOWS_PREF = contactShadowOverride !== undefined
     ? !!contactShadowOverride
-    : boolPref('pb_contact_shadows', 'contactshadows', true);
+    : boolPref('pb_contact_shadows', 'contactshadows', false);
 
   S.store.qualityKey = S.QKEY;
   S.store.qualityLabel = '画质 · ' + S.Q.label;
@@ -60,23 +58,6 @@ export function installSceneState(S: SceneState, ready: () => Host, contactShado
     surfaceHeightAt: (x, z) => ready().mapWorld.annotationSurfaceHeightAt(x, z), stencilAssembled: () => !!S.rendererCaps?.stencil,
   });
   contactShadowCtl.setEnabled(S.CONTACT_SHADOWS_PREF);
-  const syncSunShadow = (contactShadows: boolean) => {
-    const S = ready();
-    if (S.renderer && S.sunLight) {
-      const wasEnabled = S.sunLight.castShadow;
-      const sunShadow = configureSunShadow(S.renderer, S.sunLight, S.QKEY,
-        contactShadows && S.session.sessionMode() === 'replay');
-      // three compiles shadow sampling into the material program: when the
-      // shadow map turns on/off mid-session the standard materials must rebuild.
-      if (sunShadow.enabled !== wasEnabled && S.scene) {
-        S.scene.traverse((node: Object3D) => {
-          const mesh = node as Mesh
-          const mats = Array.isArray(mesh.material) ? mesh.material : (mesh.material ? [mesh.material] : [])
-          for (const m of mats) if (m && (m as MeshStandardMaterial).isMeshStandardMaterial) m.needsUpdate = true
-        });
-      }
-    }
-  };
   const confirmedSettings = (): RenderTarget => ({
     qualityKey: isQualityKey(S.store.qualityKey) ? S.store.qualityKey : S.QKEY, logdepth: S.store.logdepth,
     dynres: S.store.dynres, contactShadows: S.store.contactShadowsPref,
@@ -98,7 +79,6 @@ export function installSceneState(S: SceneState, ready: () => Host, contactShado
     S.DYNRES = target.dynres
     contactShadowCtl.setEnabled(target.contactShadows)
     bindings.applyGlbGate()
-    syncSunShadow(target.contactShadows)
     ready().applyQualityFeatures()
   }
   const commitSettings = (target: RenderTarget) => {

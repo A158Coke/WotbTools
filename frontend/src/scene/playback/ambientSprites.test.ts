@@ -14,22 +14,6 @@ const sprite = {
 }
 
 describe('scene-add sprite effects', () => {
-  it('requests only shared and matching map-variant atlases', async () => {
-    const scene = new THREE.Group()
-    scene.userData.ambientSprites = [
-      sprite, { ...sprite, texture: 8, mdVariant: 'day' }, { ...sprite, texture: 9, mdVariant: 'night' },
-    ]
-    const getDependency = vi.fn(async () => new THREE.Texture())
-    const gltf = { scene, parser: { getDependency } }
-    const active = await buildAmbientSprites(gltf, 'day')
-    expect(active.materials).toHaveLength(2)
-    expect(getDependency.mock.calls).toEqual([['texture', 7], ['texture', 8]])
-    getDependency.mockClear()
-    const unknown = await buildAmbientSprites(gltf, null)
-    expect(unknown.materials).toHaveLength(1)
-    expect(getDependency).toHaveBeenCalledExactlyOnceWith('texture', 7)
-  })
-
   it('loads the authored atlas once and keeps world position, LOD and blend mode per layer', async () => {
     const scene = new THREE.Group()
     scene.userData.ambientSprites = [sprite, { ...sprite, blend: 'alpha' }, { ...sprite, duration: 0 }]

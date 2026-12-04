@@ -36,7 +36,6 @@ describe('QUALITY_FEATURES', () => {
     expect(QUALITY_FEATURES.mid.water.tier).toBe('medium')
     expect(QUALITY_FEATURES.high.water.tier).toBe('high')
     expect(QUALITY_FEATURES.ultra.water.tier).toBe('ultra')
-    for (const key of KEYS) expect(QUALITY_FEATURES[key].water.refraction).toBe(key === 'ultra')
     expect(QUALITY_FEATURES.high.water.reflectionIntervalFrames).toBe(2)
     expect(QUALITY_FEATURES.ultra.water.reflectionIntervalFrames).toBe(1)
     expect(QUALITY_FEATURES.high.water.reflectionScale).toBe(0.5)
@@ -54,7 +53,6 @@ describe('QUALITY_FEATURES', () => {
   it('坦克阴影：接触/轮廓只在有资格档启用（与 shadowQualityEligible 同口径）', () => {
     for (const k of KEYS) {
       const f = QUALITY_FEATURES[k]
-      expect(f.shadows.sunShadow).toBe(shadowQualityEligible(k))
       expect(f.shadows.tankContact).toBe(shadowQualityEligible(k))
       expect(f.shadows.silhouettes).toBe(shadowQualityEligible(k))
     }
@@ -63,6 +61,7 @@ describe('QUALITY_FEATURES', () => {
   it('未实现能力固定 false（表不得提前宣布支持）', () => {
     for (const k of KEYS) {
       expect(QUALITY_FEATURES[k].shadows.csm).toBe(false)
+      expect(QUALITY_FEATURES[k].water.refraction).toBe(false)
       expect(QUALITY_FEATURES[k].decals.projected).toBe(false)
     }
   })

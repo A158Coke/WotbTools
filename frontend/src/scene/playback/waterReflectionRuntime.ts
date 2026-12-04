@@ -6,7 +6,6 @@ export interface WaterReflectionRuntimeDeps {
   getWaterMeshes: () => Object3D[] | null | undefined
   getWaterLevel: () => number | null | undefined
   getExcludedRoots: () => Array<Object3D | null | undefined>
-  getRefractionExcludedRoots?: () => readonly Object3D[] | undefined
   qualityKey: () => string
   debug: boolean
 }
@@ -24,7 +23,6 @@ export function createWaterReflectionRuntime(deps: WaterReflectionRuntimeDeps): 
     getWaterMeshes: deps.getWaterMeshes,
     getWaterLevel: deps.getWaterLevel,
     getExcludedRoots: deps.getExcludedRoots,
-    getRefractionExcludedRoots: deps.getRefractionExcludedRoots,
     scale: initial.reflectionScale,
     intervalFrames: initial.reflectionIntervalFrames,
   })
@@ -32,7 +30,6 @@ export function createWaterReflectionRuntime(deps: WaterReflectionRuntimeDeps): 
     const water = qualityFeatures(deps.qualityKey()).water
     reflection.configure({ scale: water.reflectionScale, intervalFrames: water.reflectionIntervalFrames })
     reflection.setEnabled(water.reflection)
-    reflection.setRefractionEnabled(water.refraction)
   }
   apply()
   if (deps.debug && typeof window !== 'undefined') {

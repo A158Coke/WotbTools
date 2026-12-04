@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Map as MapIcon } from 'lucide-vue-next'
+import { useAuth } from '../composables/useAuth.js'
 import { mapBases } from '../data/mapBases.js'
 import { mapGridProfile, profileMatchesVariant } from '../data/mapSemantics.js'
 import { mapLabel } from '../utils/helpers.js'
@@ -10,6 +11,7 @@ import { Feature } from '../app/featureCapabilities.js'
 import AppButton from './AppButton.vue'
 import Banner from './Banner.vue'
 import EmptyState from './EmptyState.vue'
+import ReplayCapabilityAuthGate from './ReplayCapabilityAuthGate.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import MapPreview3DPane from './MapPreview3DPane.vue'
 import MapPreview2DPane from './MapPreview2DPane.vue'
@@ -22,7 +24,8 @@ import { assaultSelectable, resolveBasesKind } from './mapBasesKind.js'
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const { maps, visibleMaps, showAllMaps, mapQuery, indexFailed, indexLoaded, loadMaps, onThumbError, onFallbackError } = useMapPreviewCatalog(locale)
+const { authenticated } = useAuth()
+const { maps, visibleMaps, showAllMaps, mapQuery, indexFailed, indexLoaded, loadMaps, onThumbError, onFallbackError } = useMapPreviewCatalog(locale, authenticated)
 
 const selected = computed(() => maps.value.find((m) => m.key === route.query.map) || null)
 const selectedVariant = computed(() => {
@@ -110,8 +113,16 @@ const modeOptions = computed(() => [
 </script>
 
 <template>
-  <section class="map-preview" :class="{ 'layout-data-workspace': !selected }" data-testid="map-preview-page">
-    <ShowcaseHero v-if="!selected" compact section="maps" :kicker="$t('mapPreview.kicker')" :title="$t('mapPreview.title')">
+  <section class="map-preview" :class="{ 'layout-data-workspace': authenticated && !selected }" data-testid="map-preview-page">
+    <ReplayCapabilityAuthGate
+      v-if="!authenticated"
+      :icon="MapIcon"
+      :title="$t('mapPreview.title')"
+      :description="$t('mapPreview.loginRequired')"
+      login-destination="map-preview"
+    />
+    <template v-else>
+      <ShowcaseHero v-if="!selected" compact section="maps" :kicker="$t('mapPreview.kicker')" :title="$t('mapPreview.title')">
         <template v-if="indexLoaded && maps.length" #actions>
           <div class="map-picker-tools">
             <input
@@ -233,6 +244,7 @@ const modeOptions = computed(() => [
           <MapPreview2DPane :map-key="selected.key" :basemap="selected.basemap" :bases="selectedBases" :bases-kind="basesKind" :variant="selectedVariant?.variant ?? null" :variant-is-base="selectedVariant?.id === selected.variants?.[0]?.id" :active="mode === '2d'" />
         </div>
       </div>
+    </template>
   </section>
 </template>
 

@@ -40,9 +40,6 @@ export function makeLightmappedMaterial(m: GltfSceneMaterial, atlasTex: Texture 
   if (map) { map.colorSpace = THREE.NoColorSpace; map.needsUpdate = true; }
   if (atlasTex) { atlasTex.colorSpace = THREE.NoColorSpace; atlasTex.needsUpdate = true; }
   if (detail && detail.tex) { detail.tex.colorSpace = THREE.NoColorSpace; detail.tex.needsUpdate = true; }
-  const rate: unknown = m.userData?.tex0ShiftPerSecond;
-  const shift = m.userData?.texture0Shift;
-  const scrolls = Array.isArray(rate) && rate.length === 2 && rate.every(Number.isFinite);
   const softAlpha = !!(m.userData && m.userData.alphaBlend);
   const cut = softAlpha ? 0 : ((m.alphaTest > 0 || (m.transparent && (m.opacity ?? 1) >= 0.99))
     ? Math.max(m.alphaTest || 0, 0.33) : 0);
@@ -51,11 +48,6 @@ export function makeLightmappedMaterial(m: GltfSceneMaterial, atlasTex: Texture 
     new THREE.Vector3(...((Array.isArray(v) && v.length === 3 ? v : d) as number[]));
   return new THREE.ShaderMaterial({
     uniforms: Object.assign(
-      scrolls ? {
-        uShiftRate: { value: new THREE.Vector2(rate[0], rate[1]) },
-        uShiftStatic: { value: new THREE.Vector2(shift?.[0] || 0, shift?.[1] || 0) },
-        uTime: { value: 0 },
-      } : {},
       env ? {
         ...sunUniforms,
         envMask: { value: env.maskTex },
@@ -93,11 +85,6 @@ export function makeLightmappedMaterial(m: GltfSceneMaterial, atlasTex: Texture 
       varying vec2 vLmUv;
       varying vec3 vWorldN;
       varying vec3 vWorldP;
-#ifdef TEXTURE_SCROLL
-      uniform vec2 uShiftRate;
-      uniform vec2 uShiftStatic;
-      uniform float uTime;
-#endif
 #ifdef MATERIAL_DETAIL
       uniform vec2 uDetailScale;
       varying vec2 vDetailUv;
@@ -118,9 +105,6 @@ export function makeLightmappedMaterial(m: GltfSceneMaterial, atlasTex: Texture 
         vWorldP = wp.xyz;
         vWorldN = normalize(mat3(im) * normal);
         vUv = uv;
-#ifdef TEXTURE_SCROLL
-        vUv += uShiftStatic + fract(uShiftRate * uTime);
-#endif
 #ifdef MATERIAL_DETAIL
         vDetailUv = uv * uDetailScale;   // 客户端 varDetailTexCoord = uv0 × detailTileCoordScale
 #endif
@@ -211,8 +195,7 @@ export function makeLightmappedMaterial(m: GltfSceneMaterial, atlasTex: Texture 
         gl_FragColor = vec4(color, 1.0);
 #endif
       }`,
-    defines: Object.assign(scrolls ? { TEXTURE_SCROLL: 1 } : {},
-                           env ? { ENV_REFLECTION: 1 } : {},
+    defines: Object.assign(env ? { ENV_REFLECTION: 1 } : {},
                            detail && detail.tex ? { MATERIAL_DETAIL: 1 } : {},
                            softAlpha ? { ALPHA_BLEND: 1 } : {}),
     side: THREE.DoubleSide,

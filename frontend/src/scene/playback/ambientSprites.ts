@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import { matchesMapVariant } from '../variantFilter.js'
 import { alphaSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
@@ -203,7 +202,7 @@ export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture): TH
   })
 }
 
-export async function buildAmbientSprites(gltf: ParsedGltf, activeVariant: string | null = null) {
+export async function buildAmbientSprites(gltf: ParsedGltf) {
   const entries: unknown = gltf.scene.userData.ambientSprites
   const group = new THREE.Group()
   group.name = 'AmbientSprites'
@@ -212,7 +211,7 @@ export async function buildAmbientSprites(gltf: ParsedGltf, activeVariant: strin
   if (!parser || !Array.isArray(entries)) return { group, materials }
   const textures = new Map<number, Promise<THREE.Texture | null>>()
   for (const entry of entries) {
-    if (!matchesMapVariant(entry, activeVariant) || !ambientSprite(entry)) continue
+    if (!ambientSprite(entry)) continue
     let loading = textures.get(entry.texture)
     if (!loading) {
       loading = parser.getDependency('texture', entry.texture).catch(() => null)

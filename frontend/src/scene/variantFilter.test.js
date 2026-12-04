@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { activeVariantOf, matchesMapVariant, pruneForeignVariants, pruneForeignVariantsDetailed } from './variantFilter.js'
+import { activeVariantOf, pruneForeignVariants, pruneForeignVariantsDetailed } from './variantFilter.js'
 
 function node(extras = {}, children = []) {
   const n = {
@@ -75,11 +75,4 @@ describe('pruneForeignVariantsDetailed：fail-closed 信号（运行时降级 / 
     const noTagged = node({}, [node({})])
     expect(pruneForeignVariantsDetailed(noTagged, 7)).toEqual({ removed: 0, failClosed: false })
   })
-})
-
-it('shows untagged ambient layers and only the active tagged layers', () => {
-  expect([{}, { mdVariant: 'A' }, { mdVariant: 'B' }, { mdVariant: 1 }].filter(row =>
-    matchesMapVariant(row, 'A'))).toEqual([{}, { mdVariant: 'A' }])
-  expect([{}, { mdVariant: 'A' }, { mdVariant: null }].filter(row =>
-    matchesMapVariant(row, null))).toEqual([{}])
 })

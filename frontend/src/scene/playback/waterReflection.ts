@@ -9,13 +9,11 @@ export interface WaterReflectionOptions {
   scale?: number
   intervalFrames?: number
   getExcludedRoots?: () => Array<THREE.Object3D | null | undefined> | null | undefined
-  getRefractionExcludedRoots?: () => readonly THREE.Object3D[] | undefined
 }
 
 export interface WaterReflection {
   update(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, timer?: { begin(pass: string): boolean; end(): void } | null): void
   setEnabled(on: boolean): void
-  setRefractionEnabled(on: boolean): void
   requestRefresh(): void
   configure(options: { scale?: number; intervalFrames?: number }): void
   debugTarget(): THREE.WebGLRenderTarget | null
@@ -42,13 +40,6 @@ export function mirrorCameraForPlane(
   out.far = camera.far
   out.fov = camera.fov
   out.aspect = camera.aspect
-  // Screen-space sampled reflection must use the same off-centre principal point.
-  if (camera.view && camera.view.enabled) {
-    const v = camera.view
-    out.setViewOffset(v.fullWidth, v.fullHeight, v.offsetX, v.offsetY, v.width, v.height)
-  } else {
-    out.clearViewOffset()
-  }
   out.updateProjectionMatrix()
   out.updateMatrixWorld(true)
   out.matrixWorldInverse.copy(out.matrixWorld).invert()
@@ -78,7 +69,6 @@ export function createWaterReflection({
   getWaterMeshes,
   getWaterLevel,
   getExcludedRoots,
-  getRefractionExcludedRoots,
   scale = WATER_REFLECTION_SCALE,
   intervalFrames = 1,
 }: WaterReflectionOptions): WaterReflection {
@@ -93,43 +83,7 @@ export function createWaterReflection({
   const virtualCamera = new THREE.PerspectiveCamera()
   const reflectionMatrix = new THREE.Matrix4()
   const materials = new Set<THREE.ShaderMaterial>()
-  let refractionEnabled = false
-  let refractionTarget: THREE.WebGLRenderTarget | null = null
-  let activeMeshes: THREE.Object3D[] | null = null
-
-  function bindRefraction(mat: THREE.ShaderMaterial, refraction: THREE.WebGLRenderTarget | null, far = 1): void {
-    if (!mat.uniforms.uHasRefractionProps?.value) return
-    mat.uniforms.uUseRefraction.value = refraction ? 1 : 0
-    mat.uniforms.uRefractionTex.value = refraction?.texture ?? null
-    mat.uniforms.uRefractionDepth.value = refraction?.depthTexture ?? null
-    mat.uniforms.uRefractionFar.value = far
-    const transparent = refraction === null
-    if (mat.transparent !== transparent) {
-      mat.transparent = transparent
-      // The client opaque water pass has no polygon offset. Forward bias can hide shoreline layers.
-      mat.polygonOffset = transparent
-      mat.needsUpdate = true
-    }
-  }
-
-  function releaseRefraction(): void {
-    for (const mat of materials) bindRefraction(mat, null)
-    refractionTarget?.dispose()
-    refractionTarget = null
-  }
-
-  function ensureRefractionTarget(w: number, h: number): THREE.WebGLRenderTarget {
-    if (!refractionTarget || refractionTarget.width !== w || refractionTarget.height !== h) {
-      releaseRefraction()
-      refractionTarget = new THREE.WebGLRenderTarget(w, h, {
-        depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType),
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-      })
-      refractionTarget.texture.colorSpace = THREE.SRGBColorSpace
-    }
-    return refractionTarget
-  }
+  const lastReflectionTex: { value: unknown } = { value: null }
   const waterBounds = new THREE.Box3()
   const frustum = new THREE.Frustum()
   const projScreen = new THREE.Matrix4()
@@ -198,6 +152,8 @@ export function createWaterReflection({
     target.texture.colorSpace = THREE.SRGBColorSpace
     targetW = w
     targetH = h
+    lastReflectionTex.value = target.texture
+    for (const mat of materials) mat.uniforms.uReflectionTex.value = target.texture
   }
 
   return {
@@ -207,17 +163,6 @@ export function createWaterReflection({
       const scheduled = forceRefresh || updateInterval <= 1 || (frame - 1) % updateInterval === 0
       const level = getWaterLevel()
       const meshes = getWaterMeshes()
-      if (activeMeshes !== meshes && (!meshes || activeMeshes?.length !== meshes.length
-        || !meshes.every((mesh, i) => mesh === activeMeshes?.[i]))) {
-        releaseRefraction()
-        for (const mat of materials) {
-          mat.uniforms.uUseReflection.value = 0
-          mat.uniforms.uReflectionTex.value = null
-        }
-        materials.clear()
-        activeMeshes = meshes ?? null
-        if (meshes) collectMaterials(meshes)
-      }
       if (level == null || !meshes || !meshes.length) {
         lastWaterVisible = false
         if (scheduled) {
@@ -232,11 +177,9 @@ export function createWaterReflection({
       if (!scheduled && !reentered) return
       if (!visible) return
       forceRefresh = false
+      collectMaterials(meshes)
       if (!mirrorCameraForPlane(camera, level, virtualCamera)) {
-        for (const mat of materials) {
-          mat.uniforms.uUseReflection.value = 0
-          bindRefraction(mat, null)
-        }
+        for (const mat of materials) mat.uniforms.uUseReflection.value = 0
         return
       }
       reflectionMatrix.set(
@@ -250,45 +193,28 @@ export function createWaterReflection({
       ensureTarget(renderer)
       if (!target) return
 
-      const hidden = new Map<THREE.Object3D, boolean>()
-      const hide = (roots: readonly (THREE.Object3D | null | undefined)[]) => {
-        for (const root of roots) {
-          if (!root || hidden.has(root)) continue
-          hidden.set(root, root.visible)
-          root.visible = false
-        }
-      }
+      const excluded = (getExcludedRoots?.() || []).filter((o): o is THREE.Object3D => !!o)
+      const prevVisible = meshes.map((m) => m.visible)
+      for (const m of meshes) m.visible = false
+      const prevExcluded = excluded.map((o) => o.visible)
+      for (const o of excluded) o.visible = false
       const prevTarget = renderer.getRenderTarget()
-      const shadowMap = renderer.shadowMap
-      const { autoUpdate, needsUpdate } = shadowMap
-      const refraction = refractionEnabled && [...materials].some((mat) => mat.uniforms.uHasRefractionProps?.value)
-        ? ensureRefractionTarget(target.width, target.height) : null
-      const activeTimer = timer?.begin('reflection') ? timer : null
+      renderer.setRenderTarget(target)
       try {
-        hide(meshes)
-        hide(getExcludedRoots?.() ?? [])
-        // The main render owns shadow-map updates. Water passes sample the existing map.
-        shadowMap.autoUpdate = false
-        shadowMap.needsUpdate = false
-        renderer.setRenderTarget(target)
-        renderer.render(scene, virtualCamera)
-        if (refraction) {
-          // Ambient cards have no depth writes, so their pixels cannot be clipped by refraction depth.
-          hide(getRefractionExcludedRoots?.() ?? [])
-          renderer.setRenderTarget(refraction)
-          renderer.render(scene, camera)
+        const activeTimer = timer?.begin('reflection') ? timer : null
+        try {
+          renderer.render(scene, virtualCamera)
+        } finally {
+          activeTimer?.end()
         }
       } finally {
-        shadowMap.autoUpdate = autoUpdate
-        shadowMap.needsUpdate = needsUpdate
-        for (const [object, visible] of hidden) object.visible = visible
-        activeTimer?.end()
         renderer.setRenderTarget(prevTarget)
+        meshes.forEach((m, i) => { m.visible = prevVisible[i] })
+        excluded.forEach((o, i) => { o.visible = prevExcluded[i] })
       }
       for (const mat of materials) {
         mat.uniforms.uReflectionTex.value = target.texture
         mat.uniforms.uUseReflection.value = 1
-        bindRefraction(mat, refraction, camera.far)
         if (mat.uniforms.uReflectionMatrix) mat.uniforms.uReflectionMatrix.value.copy(reflectionMatrix)
       }
     },
@@ -303,16 +229,10 @@ export function createWaterReflection({
         target = null
         targetW = 0
         targetH = 0
-        releaseRefraction()
+        lastReflectionTex.value = null
         frame = 0
         forceRefresh = false
       }
-    },
-    setRefractionEnabled(on) {
-      if (refractionEnabled === on) return
-      refractionEnabled = on
-      if (!on) releaseRefraction()
-      forceRefresh = true
     },
     requestRefresh() {
       forceRefresh = true
@@ -325,13 +245,8 @@ export function createWaterReflection({
     },
     debugTarget: () => target,
     dispose() {
-      releaseRefraction()
-      for (const mat of materials) {
-        mat.uniforms.uUseReflection.value = 0
-        mat.uniforms.uReflectionTex.value = null
-      }
+      for (const mat of materials) mat.uniforms.uUseReflection.value = 0
       materials.clear()
-      activeMeshes = null
       target?.dispose()
       target = null
       targetW = 0

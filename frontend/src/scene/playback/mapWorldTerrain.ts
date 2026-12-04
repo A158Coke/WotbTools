@@ -275,7 +275,6 @@ export function createMapWorldTerrain(deps: MapWorldDeps, st: TerrainState) {
         layers: st.groundLayers && st.groundLayers.layers, texs: st.groundLayers && st.groundLayers.texs,
         size, cx: meta.x || 0, cz: meta.z || 0, mapTexture: st.mapTexture,
       }));
-      st.terrainMesh.castShadow = true
       scene.add(st.terrainMesh);
       if (perf) perf.event({ stage: 'terrain-geometry', owner: 'mapWorldTerrain', mode: 'initial', reason: 'map-load',
         ...adoption, disposed: perfGeometryDisposed, swapMs: performance.now() - buildStarted, at: performance.now() });
