@@ -8,13 +8,12 @@ const read = (p: string) => readFileSync(resolve(here, p), 'utf8').replace(/\r\n
 
 describe('单级太阳阴影接线', () => {
   it('仅在回放会话 + 有资格画质 + 接地阴影偏好开启时配置太阳阴影', () => {
-    const src = read('sceneAssembly.ts')
-    expect(src).toMatch(/configureSunShadow\(core\.renderer, core\.sunLight, S\.QKEY,/)
-    expect(src).toMatch(/S\.contactShadowCtl\.wantsStencil\(\) && S\.session\.sessionMode\(\) === 'replay'\)/)
+    const runtime = read('sessionRuntime.ts')
+    expect(runtime).toMatch(/S\.syncSunShadow\(\);/)
     const state = read('sceneState.ts')
-    expect(state).toMatch(/const syncSunShadow = \(contactShadows: boolean\) => \{/)
     expect(state).toMatch(/configureSunShadow\(S\.renderer, S\.sunLight, S\.QKEY,/)
-    expect(state).toMatch(/syncSunShadow\(target\.contactShadows\)/)
+    expect(state).toMatch(/contactShadowCtl\.wantsStencil\(\) && S\.session\.sessionMode\(\) === 'replay'\)/)
+    expect(state).toMatch(/syncSunShadow\(\)\s+ready\(\).applyQualityFeatures\(\)/)
   })
 
   it('每帧跟焦（target 落在视点、方向沿用地图太阳）', () => {

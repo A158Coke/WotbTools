@@ -127,6 +127,7 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
       } catch (error) { S.disposeCore(); throw error }
     }
     if (!S.renderer || !S.rendererCaps || !S.scene || !S.camera || !S.controls) throw new Error("Playback renderer initialization failed")
+    S.syncSunShadow();
     if (S.DEBUG) installDebugProbes({ renderer: S.renderer, scene: S.scene, camera: S.camera, controls: S.controls, cameraRuntime: S.cameraRuntime })
     if (S.rendererCaps.dynres !== S.DYNRES) {
       const cap = Math.min(devicePixelRatio, S.Q.maxDpr)

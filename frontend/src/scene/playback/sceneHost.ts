@@ -132,6 +132,7 @@ export interface PlaybackHost extends SceneState, Required<Pick<SessionLifecycle
   visibleAt(v: RuntimeVehicle, t: number): boolean
   confirmedSettings(): RenderTarget
   configureRenderer(target: RenderTarget): void
+  syncSunShadow(): void
   resolveSettings: SessionLifecycleDeps['settings']['resolve']
   commitSettings: SessionLifecycleDeps['settings']['commit']
   applyQualityFeatures(): void
