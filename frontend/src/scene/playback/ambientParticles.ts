@@ -88,6 +88,7 @@ export interface AmbientParticles {
   emitterOffset?: Vec3
   ignoreWorldScale?: boolean
   softDepthSlope?: number
+  mapFog?: boolean
   startEvent?: "battleStart"
   stopAt?: number
   fuseBlendEdges?: [number, number]
@@ -195,6 +196,7 @@ function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.emitterOffset === undefined || (p.ignoreWorldScale === true && triple(p.emitterOffset)))
     && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
     && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
+    && (p.mapFog === undefined || typeof p.mapFog === 'boolean')
     && (p.stopAt === undefined || (p.startEvent === "battleStart" && finite(p.stopAt) && p.stopAt > (p.offset ?? 0)))
     && (p.startEvent === undefined || p.startEvent === "battleStart")
     && (p.softDepthSlope === undefined || (finite(p.softDepthSlope) && p.softDepthSlope > 0))

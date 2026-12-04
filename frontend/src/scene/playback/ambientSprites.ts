@@ -36,6 +36,7 @@ interface AmbientSprite {
   emitterOffset?: Vec3
   ignoreWorldScale?: boolean
   softDepthSlope?: number
+  mapFog?: boolean
   startEvent?: "battleStart"
   stopAt?: number
   fuseBlendEdges?: [number, number]
@@ -114,6 +115,7 @@ function ambientSprite(value: unknown): value is AmbientSprite {
     && (p.emitterOffset === undefined || (p.ignoreWorldScale === true && vector(p.emitterOffset, 3)))
     && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
     && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
+    && (p.mapFog === undefined || typeof p.mapFog === 'boolean')
     && (p.stopAt === undefined || (p.startEvent === "battleStart" && finite(p.stopAt) && p.stopAt > (p.offset ?? 0)))
     && (p.startEvent === undefined || p.startEvent === "battleStart")
     && (p.softDepthSlope === undefined || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
@@ -202,6 +204,7 @@ export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture): TH
     vertexShader: ambientSpriteVertex,
     fragmentShader: ambientSpriteFragment(p.blend),
     ...particleBlendState(p.blend),
+    userData: { mapFog: p.mapFog },
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,

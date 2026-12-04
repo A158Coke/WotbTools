@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mapBattleStart } from './mapEffectClock.js'
+import { isParticleBlend, type ParticleBlend } from './particleBlending.js'
 
 type FogKey = readonly [seconds: number, value: number]
 type FogPeriod = { period: number; clock: number }
@@ -24,6 +25,15 @@ float mapFogAmount(vec3 distanceFromCamera) {
 }`
 const fragmentPrelude = 'uniform vec3 uMapFogColor;\nvarying float vMapFog;'
 const fogBlend = 'gl_FragColor.rgb = mix(gl_FragColor.rgb, uMapFogColor, vMapFog);'
+const fogMultiply = 'gl_FragColor.rgb *= 1.0 - vMapFog;'
+const particleFogBlend: Record<ParticleBlend, string> = {
+  alpha: fogBlend,
+  additive: fogMultiply,
+  'rgb-add': fogMultiply,
+  'fuse-add': fogBlend,
+  premultiplied: 'gl_FragColor.rgb = mix(gl_FragColor.rgb, uMapFogColor * gl_FragColor.a, vMapFog);',
+  multiply: 'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0), vMapFog);',
+}
 
 function record(value: unknown): Record<string, unknown> | null {
   return value != null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -81,11 +91,13 @@ function withFog(vertex: string, fragment: string, custom: boolean): { vertex: s
     // Custom map shaders identify the source view-space vertex and the output blend location.
     const start = vertex.indexOf(viewMarker)
     const end = vertex.indexOf('\n', start)
-    if (start < 0 || end < 0 || !fragment.includes(colorMarker)) return null
+    const color = fragment.match(/\/\/ @mapFogColor(?: ([^\s]+))?[^\S\r\n]*(?=\r?\n|$)/)
+    if (start < 0 || end < 0 || !color || (color[1] !== undefined && !isParticleBlend(color[1]))) return null
+    const mix = isParticleBlend(color[1]) ? particleFogBlend[color[1]] : fogBlend
     const viewPosition = vertex.slice(start + viewMarker.length, end).trim()
     return {
       vertex: vertexPrelude + '\n' + vertex.slice(0, start) + `vMapFog = mapFogAmount(${viewPosition});` + vertex.slice(end),
-      fragment: fragmentPrelude + '\n' + fragment.replace(colorMarker, fogBlend),
+      fragment: fragmentPrelude + '\n' + fragment.replace(color[0], mix),
     }
   }
   const project = '#include <project_vertex>'
@@ -108,7 +120,7 @@ export function createDynamicMapFog(track: unknown, lighting: unknown) {
   const restore = new Map<THREE.Material, () => void>()
 
   function bindMaterial(material: THREE.Material) {
-    if (restore.has(material)) return
+    if (restore.has(material) || material.userData.mapFog === false) return
     const custom = material instanceof THREE.ShaderMaterial
     if (custom) {
       if (!material.vertexShader.includes(viewMarker) || !material.fragmentShader.includes(colorMarker)) return

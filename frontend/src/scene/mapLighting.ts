@@ -220,6 +220,8 @@ export function resetMapLighting({ renderer, scene, sunLight, hemiLight, debug =
     sunLight.color.setHex(0xffffff);
     sunLight.intensity = DEFAULT_SUN_INTENSITY;
     sunLight.position.set(120, 260, 80);
+    sunLight.target.position.set(0, 0, 0);
+    sunLight.target.updateMatrixWorld();
   }
   if (renderer) renderer.toneMappingExposure = 1.0;
   if (scene) scene.environmentIntensity = 1.0;

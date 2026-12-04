@@ -272,8 +272,8 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
         #else
           gl_FragColor = vec4(sprite.rgb * uColor, sprite.a * vOpacity);
         #endif
-        // @mapFogColor
         ${softParticleOutput(blend)}
+        // @mapFogColor ${blend}
         ${particleBlendOutput(blend)}
       }`
 }

@@ -58,6 +58,37 @@ describe('dynamic map fog', () => {
     expect(createDynamicMapFog({ ...timeline, fogEnd: [[0, 700], [421, 450]] }, lighting)).toBeNull()
   })
 
+  it.each([
+    ['alpha', 'mix(gl_FragColor.rgb, uMapFogColor, vMapFog)'],
+    ['additive', 'gl_FragColor.rgb *= 1.0 - vMapFog'],
+    ['rgb-add', 'gl_FragColor.rgb *= 1.0 - vMapFog'],
+    ['premultiplied', 'uMapFogColor * gl_FragColor.a'],
+    ['fuse-add', 'mix(gl_FragColor.rgb, uMapFogColor, vMapFog)'],
+    ['multiply', 'mix(gl_FragColor.rgb, vec3(1.0), vMapFog)'],
+  ])('uses the blend identity for %s particles', (blend, expression) => {
+    const fog = createDynamicMapFog(timeline, lighting)!
+    const material = new THREE.ShaderMaterial({
+      vertexShader: 'void main() { vec4 center = vec4(0.0);\n// @mapFogView center.xyz\n}',
+      fragmentShader: `void main() { gl_FragColor = vec4(0.0);\n// @mapFogColor ${blend}\n}`,
+    })
+    fog.bind(new THREE.Mesh(new THREE.BoxGeometry(), material))
+    const shader = compile(material, material)
+    expect(shader.fragmentShader).toContain(expression)
+    expect(shader.fragmentShader).not.toContain('@mapFogColor')
+    fog.dispose()
+  })
+
+  it('honors an explicit particle-layer fog opt-out', () => {
+    const fog = createDynamicMapFog(timeline, lighting)!
+    const material = new THREE.ShaderMaterial({ userData: { mapFog: false },
+      vertexShader: 'void main() { vec4 center = vec4(0.0);\n// @mapFogView center.xyz\n}',
+      fragmentShader: 'void main() { gl_FragColor = vec4(0.0);\n// @mapFogColor rgb-add\n}',
+    })
+    fog.bind(new THREE.Mesh(new THREE.BoxGeometry(), material))
+    expect(compile(material, material).uniforms).toEqual({})
+    fog.dispose()
+  })
+
   it('patches only marked custom shaders and restores the prior compile hook on teardown', () => {
     const fog = createDynamicMapFog(timeline, lighting)!
     const custom = {

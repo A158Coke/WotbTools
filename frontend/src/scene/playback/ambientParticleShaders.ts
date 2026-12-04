@@ -335,8 +335,8 @@ export const ambientParticleFragment = (blend: ParticleBlend) => `
         #if BIRTH_TINT
           gl_FragColor *= vBirthTint;
         #endif
-        // @mapFogColor
         ${softParticleOutput(blend)}
+        // @mapFogColor ${blend}
         ${particleBlendOutput(blend)}
       }`
 
@@ -471,6 +471,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
     vertexShader: ambientParticleVertex(p),
     fragmentShader: ambientParticleFragment(p.blend),
     ...particleBlendState(p.blend),
+    userData: { mapFog: p.mapFog },
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
