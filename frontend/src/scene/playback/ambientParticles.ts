@@ -1,3 +1,4 @@
+import { windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
 import { CURVE_KEYS, MAX_WINDS, makeParticleMaterial } from './ambientParticleShaders.js'
 import * as THREE from 'three'
 import { matchesMapVariant } from '../variantFilter.js'
@@ -66,6 +67,8 @@ export interface AmbientParticles {
   stretchVelocity?: Pair
   pivot?: Pair
   particleGravity?: Pair[]
+  frequencyWinds?: FrequencyWind[]
+  birthTint?: [Pair[], Pair[], Pair[], Pair[]]
   repeatCount?: number
   prewarm?: number
   sizeOverLife: Pair[]
@@ -101,6 +104,20 @@ function curve(keys: unknown, high = Infinity, low = 0): keys is Pair[] {
   return Array.isArray(keys) && keys.length >= 1 && keys.length <= CURVE_KEYS
     && keys.every(key => pair(key) && key[0] >= 0 && key[1] >= low && key[1] <= high
       && keys.every((next, i) => i === 0 || next[0] > keys[i - 1][0]))
+}
+
+function frequencyWind(value: unknown): value is FrequencyWind {
+  const w = value as FrequencyWind | undefined
+  return !!w && triple(w.direction) && pair(w.window) && 0 <= w.window[0] && w.window[0] < w.window[1]
+    && finite(w.power) && finite(w.bias) && finite(w.frequency) && w.frequency > 0
+}
+
+function birthChannel(keys: Pair[], t: number): number {
+  const next = keys.findIndex(([time]) => time > t)
+  if (next < 0) return keys[keys.length - 1][1]
+  if (next === 0) return keys[0][1]
+  const a = keys[next - 1], b = keys[next]
+  return THREE.MathUtils.lerp(a[1], b[1], (t - a[0]) / (b[0] - a[0]))
 }
 
 function windEntry(value: unknown): value is Wind {
@@ -152,6 +169,11 @@ function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.mapSingleCycle === undefined || (p.mapSingleCycle === true && p.birthWindow !== undefined
       && p.repeatCount === undefined && p.spawnWindow === undefined))
     && (p.pivot === undefined || (p.mapSingleCycle === true && pair(p.pivot)))
+    && (p.frequencyWinds === undefined || (p.mapSingleCycle === true && p.life + p.lifeVariation <= 6
+      && Array.isArray(p.frequencyWinds) && p.frequencyWinds.length > 0 && p.frequencyWinds.length <= MAX_WINDS
+      && p.frequencyWinds.every(frequencyWind)))
+    && (p.birthTint === undefined || (p.mapSingleCycle === true && Array.isArray(p.birthTint)
+      && p.birthTint.length === 4 && p.birthTint.every(keys => curve(keys, 1) && keys[keys.length - 1][0] <= 1)))
     && (p.particleGravity === undefined || (p.mapSingleCycle === true && p.life + p.lifeVariation <= 6
       && curve(p.particleGravity, Infinity, -Infinity)))
     && (p.stretchVelocity === undefined || (p.mapSingleCycle === true && pair(p.stretchVelocity)))
@@ -278,6 +300,8 @@ export function buildParticleGeometry(p: AmbientParticles) {
   const state = new Float32Array(instances * 4)
   const spin = new Float32Array(instances)
   const frame = new Float32Array(instances)
+  const windColumns = p.frequencyWinds && new Float32Array(instances)
+  const tint = p.birthTint && new Float32Array(instances * 4)
   // Y carries its own authored size and variation in every layer; without a
   // dedicated Y curve it follows the X over-life curve (the exporter writes
   // sizeOverLifeY only when X and Y differ).
@@ -367,6 +391,8 @@ export function buildParticleGeometry(p: AmbientParticles) {
     if (p.randomSpinDirection && hash(i + 0.5) < 0.5) spinValue = -spinValue
     spin[i] = spinValue
     sizeY[i] = p.size[1] + p.sizeVariation[1] * hash(i)
+    if (windColumns) windColumns[i] = Math.floor(hash(i + 0.73) * windNoiseSize)
+    if (tint && p.birthTint) tint.set(p.birthTint.map(channel => Math.trunc(birthChannel(channel, hash(i + 0.31)) * 255) / 255), i * 4)
     frame[i] = p.randomFrameOnStart ? Math.floor(hash(i + 0.25) * p.frames.length) : 0
   }
   const geometry = new THREE.InstancedBufferGeometry()
@@ -379,6 +405,8 @@ export function buildParticleGeometry(p: AmbientParticles) {
   geometry.setAttribute('aSpin', new THREE.InstancedBufferAttribute(spin, 1))
   geometry.setAttribute('aSizeY', new THREE.InstancedBufferAttribute(sizeY, 1))
   geometry.setAttribute('aFrame', new THREE.InstancedBufferAttribute(frame, 1))
+  if (windColumns) geometry.setAttribute('aWindColumn', new THREE.InstancedBufferAttribute(windColumns, 1))
+  if (tint) geometry.setAttribute('aBirthTint', new THREE.InstancedBufferAttribute(tint, 4))
   geometry.instanceCount = instances
   return { geometry, instances }
 }

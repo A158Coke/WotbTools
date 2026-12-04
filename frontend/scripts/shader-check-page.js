@@ -249,6 +249,16 @@ try {
     const burstGeometry = buildParticleGeometry(burst).geometry
     const burstMaterial = makeParticleMaterial(burst, texture, 1)
     ambientScene.add(new THREE.Mesh(burstGeometry, burstMaterial))
+    const spark = { ...burst, life: 0.2, lifeVariation: 0.2, birthWindow: [0, 0.1],
+      count: 2000, frequencyWinds: [{ window: [0, 15], direction: [0, 0, 0.3], power: 15, frequency: 5, bias: 1 }],
+      birthTint: [[[0, 1]], [[0, 0.3], [1, 0.8]], [[0, 0.1]], [[0, 1]]],
+    }
+    const sparkMaterial = makeParticleMaterial(spark, texture, 1)
+    sparkMaterial.uniforms.uTime.value = 12.2
+    const sparkMesh = new THREE.Mesh(buildParticleGeometry(spark).geometry, sparkMaterial)
+    sparkMesh.frustumCulled = false
+    ambientScene.add(sparkMesh)
+    built.push('frequency wind and birth tint sparks')
     const flowRow = {
       name: 'map flow mesh', mesh: 0, texture: 0, matrix: new THREE.Matrix4().toArray(),
       rect: [0, 0, 1, 1], color: [1, 0.5, 0.25], blend: 'additive', alphaRamp: [[0, 1, 0, 0]],

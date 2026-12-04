@@ -40,6 +40,25 @@ describe('scene-add particle effects', () => {
     expect(material.defines.STRETCH_VELOCITY).toBe(1)
   })
 
+  it('seeds birth tint and native wind columns reproducibly for a finite spark', () => {
+    const burst = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0, 0.2],
+      frequencyWinds: [{ window: [0, 15], direction: [0, 0, 0.3], power: 15, frequency: 5, bias: 1 }],
+      birthTint: [[[0, 1]], [[0, 0.25], [1, 1]], [[0, 0]], [[0, 1]]],
+    })
+    const first = buildParticleGeometry(burst).geometry
+    const second = buildParticleGeometry(burst).geometry
+    const columns = first.getAttribute('aWindColumn')
+    const tint = first.getAttribute('aBirthTint')
+    expect(columns.array).toEqual(second.getAttribute('aWindColumn').array)
+    expect(tint.array).toEqual(second.getAttribute('aBirthTint').array)
+    expect(Array.from(columns.array).every(c => Number.isInteger(c) && c >= 0 && c < 59)).toBe(true)
+    expect([tint.getX(0), tint.getZ(0), tint.getW(0)]).toEqual([1, 0, 1])
+    expect(tint.getY(0)).toBeGreaterThanOrEqual(0.24)
+    const material = makeParticleMaterial(burst, new THREE.Texture(), 1)
+    expect(material.defines).toMatchObject({ FREQUENCY_WINDS: 1, BIRTH_TINT: 1 })
+    expect(material.uniforms.uWindNoise.value.image).toMatchObject({ width: 59, height: 59 })
+  })
+
   it('requests only shared and matching map-variant atlases', async () => {
     const scene = new THREE.Group()
     scene.userData.ambientParticles = [

@@ -110,7 +110,8 @@ describe('场景 GLB 材质管线（对齐上游的渲染实现）', () => {
     expect(fn).toMatch(/float glossPower = pow\(5000\.0, uEnvGloss \* envMaskValue\);/);
     expect(fn).toMatch(/color = mix\(color, color \* uEnvAddDiffuse \+ refl, min\(envMaskValue \* uEnvLerp, 1\.0\)\)/);
     expect(fn).toMatch(/\+ specular \* maskScaled;/);
-    expect(fn).toMatch(/vWorldN = normalize\(mat3\(im\) \* normal\);/);
+    expect(fn).toMatch(/#include <skinnormal_vertex>/);
+    expect(fn).toMatch(/vWorldN = normalize\(mat3\(im\) \* objectNormal\);/);
     expect(fn).toMatch(/0\.5 - asin\(clamp\(d\.y, -1\.0, 1\.0\)\) \* 0\.3183098861837907/);
     expect(fn).toMatch(/#ifdef ENV_REFLECTION/);
     expect(fn).not.toMatch(/#if ENV_REFLECTION/);

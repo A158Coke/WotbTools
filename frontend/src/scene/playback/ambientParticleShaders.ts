@@ -1,3 +1,4 @@
+import { frequencyWindGlsl, frequencyWindUniforms } from '../particleWindNoise.js'
 import * as THREE from 'three'
 import { alphaSegmentsGlsl, alphaSegmentUniforms, type AlphaSegments } from './attachmentAlphaCurve.js'
 import { particleBlendOutput, particleBlendState, particleBlendUniforms, type ParticleBlend } from './particleBlending.js'
@@ -5,6 +6,11 @@ import { softParticleDistance, softParticleFragment, softParticleOutput, softPar
 import type { AmbientParticles } from './ambientParticles.js'
 
 type Pair = [number, number]
+const BIRTH_TINT_VARYING = `
+  #if BIRTH_TINT
+    varying vec4 vBirthTint;
+  #endif
+`
 
 export const MAX_WINDS = 4
 export const CURVE_KEYS = 8
@@ -59,6 +65,11 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       #include <common>
       #include <logdepthbuf_pars_vertex>
       ${softParticleDistance}
+      ${frequencyWindGlsl}
+      ${BIRTH_TINT_VARYING}
+      #if BIRTH_TINT
+        attribute vec4 aBirthTint;
+      #endif
       attribute vec3 aSpawn;
       attribute vec4 aMotion;   // xyz: unit cone direction, w: authored speed
       attribute vec4 aState;    // x: spawn phase (s), y: life (s), z: size, w: initial rotation
@@ -131,6 +142,9 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
           : (uMapSingleCycle > 0.5 ? aState.y : uCycle);
         float overLife = age / aState.y;
         vOverLife = overLife;
+        #if BIRTH_TINT
+          vBirthTint = aBirthTint;
+        #endif
         #if ALPHA_SEGMENTS > 0
           vOpacity = (overLife < 1.0) ? clamp(segmentedAlpha(overLife), 0.0, 1.0) : 0.0;
         #else
@@ -146,7 +160,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         if (vOpacity <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         float velocityFactor = curveIntegral(uVelocityCurve, overLife);
         vec3 displacement = aMotion.xyz * (aMotion.w * aState.y * velocityFactor);
-        #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY
+        #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0
           vec3 worldSpeed = mat3(modelMatrix) * aMotion.xyz * aMotion.w;
           vec3 worldDisplacement = vec3(0.0);
           const float stepTime = 1.0 / 60.0;
@@ -162,6 +176,15 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
                 vec4 force = uNativeForces[i];
                 if (force.w == 1.0) worldSpeed *= max(vec3(0.0), vec3(1.0) - force.xyz * dt);
                 else worldSpeed.y -= force.x * dt;
+              }
+            #endif
+            #if FREQUENCY_WINDS > 0
+              for (int i = 0; i < FREQUENCY_WINDS; i++) {
+                if (layerTime < uFrequencyWindWindow[i].x || layerTime > uFrequencyWindWindow[i].y) continue;
+                vec4 wind = uFrequencyWindPower[i];
+                vec2 timing = uFrequencyWindTiming[i];
+                float multiplier = timing.y + particleWindNoise(particleTime / aState.y, timing.x);
+                worldSpeed += mat3(modelMatrix) * wind.xyz * (wind.w * 100.0 * dt * dt * multiplier);
               }
             #endif
             #if PARTICLE_GRAVITY
@@ -188,7 +211,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         #else
           center = modelViewMatrix * vec4(aSpawn + displacement + windDisp, 1.0);
         #endif
-        #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY
+        #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0
           center.xyz += mat3(viewMatrix) * worldDisplacement;
         #endif
         float size = aState.z * curveAt(uSizeCurve, overLife);
@@ -238,7 +261,11 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         vec2 rotated = vec2(corner.x * cosAngle - corner.y * sinAngle,
                             corner.x * sinAngle + corner.y * cosAngle);
         #if STRETCH_VELOCITY
-          vec3 speed = mat3(modelViewMatrix) * (aMotion.xyz * aMotion.w);
+          #if FREQUENCY_WINDS > 0
+            vec3 speed = mat3(viewMatrix) * worldSpeed;
+          #else
+            vec3 speed = mat3(modelViewMatrix) * (aMotion.xyz * aMotion.w);
+          #endif
           float velocity = length(speed);
           vec3 along = velocity < 1e-6 ? mat3(modelViewMatrix) * vec3(0.0, 0.0, 1.0) : speed;
           vec3 across = cross(along, vec3(0.0, 0.0, -1.0));
@@ -281,6 +308,7 @@ export const ambientParticleFragment = (blend: ParticleBlend) => `
       varying float vFrameBlend;
       #include <logdepthbuf_pars_fragment>
       ${softParticleFragment}
+      ${BIRTH_TINT_VARYING}
       uniform vec2 uFuseBlendEdges;
       ${CURVE_GLSL}
       vec4 sampleFrame(float frame) {
@@ -304,6 +332,9 @@ export const ambientParticleFragment = (blend: ParticleBlend) => `
                        curveAt(uColorCurveB, vOverLife));
         }
         gl_FragColor = vec4(sprite.rgb * color, sprite.a * uAlpha * vOpacity);
+        #if BIRTH_TINT
+          gl_FragColor *= vBirthTint;
+        #endif
         // @mapFogColor
         ${softParticleOutput(blend)}
         ${particleBlendOutput(blend)}
@@ -370,10 +401,13 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       FORCE_STEPS: Math.ceil((p.life + p.lifeVariation) * 60),
       STRETCH_VELOCITY: p.stretchVelocity ? 1 : 0,
       PARTICLE_GRAVITY: p.particleGravity ? 1 : 0,
+      FREQUENCY_WINDS: p.frequencyWinds?.length ?? 0,
+      BIRTH_TINT: p.birthTint ? 1 : 0,
       DIRECTED_PLANE: p.orientation && p.orientation !== 1 ? 1 : 0,
     },
     uniforms: {
       ...softParticleUniforms(p.softDepthSlope),
+      ...frequencyWindUniforms(p.frequencyWinds),
       ...alphaSegmentUniforms(p.alphaSegments),
       ...spriteSegmentUniforms('SizeX', p.sizeXSegments),
       ...spriteSegmentUniforms('SizeY', p.sizeYSegments),
