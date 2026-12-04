@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { createAppearanceScene, garageViewMatrix, particleMotion } from './appearanceScene.js'
 import { makeParticleMaterial } from '../playback/ambientParticleShaders.js'
-import { attachmentVariantFiles, camouflageChoices, cosmeticPath } from './appearance.js'
-import type { AppearanceSelection, CamoChoice, GarageChoice } from './appearance.js'
+import { attachmentVariantFiles, camouflageChoices, camouflagePreviewStates, cosmeticPath, mergeAppearanceStates } from './appearance.js'
+import type { AppearanceSelection, AttachmentState, CamoChoice, GarageChoice } from './appearance.js'
 import type { AmbientParticles } from '../playback/ambientParticles.js'
 
 const models = vi.hoisted(() => new Map<string, unknown>())
@@ -245,6 +245,74 @@ describe('armor appearance scene', () => {
     expect(scene.children).toEqual([tank])
   })
 
+  it('switches a stateful legendary preset to the selected scene and binds only its clips', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const joint = (name: string) => {
+      const root = new THREE.Group()
+      const node = new THREE.Object3D()
+      node.name = name
+      root.add(node)
+      return { root, node }
+    }
+    const garage = joint('garage_prop')
+    const destroyed = joint('destroyed_prop')
+    const clips = [
+      new THREE.AnimationClip('garage_prop.anim', 2, [
+        new THREE.VectorKeyframeTrack('garage_prop.position', [0, 2], [0, 0, 0, 4, 0, 0]),
+      ]),
+      new THREE.AnimationClip('destroyed_prop.anim', 2, [
+        new THREE.VectorKeyframeTrack('destroyed_prop.position', [0, 2], [0, 0, 0, 4, 0, 0]),
+      ]),
+    ]
+    garage.root.userData.wotbAttachmentMotion = { 'garage_prop.anim': [{ at: 0, repeats: -1 }] }
+    destroyed.root.userData.wotbAttachmentMotion = { 'destroyed_prop.anim': [{ at: 0, repeats: 0 }] }
+    const parser = { getDependency: vi.fn().mockResolvedValue(new THREE.Texture()) }
+    models.set('/camouflage/skins/states.glb', {
+      scene: garage.root, scenes: [garage.root, destroyed.root], animations: clips, parser,
+    })
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    const preview = {
+      file: 'skins/states.glb',
+      states: { garage: { scene: 0 }, destroyed: { scene: 1, partial: true } },
+    }
+    const selection = (state?: AttachmentState): AppearanceSelection => ({
+      tankId: 5, attachment: null, garage: null, attachmentState: state,
+      paint: { key: 'states', names: {}, kind: [], presets: { '5': { preview } } },
+    })
+    expect(await host.select(selection('destroyed'))).toEqual({ paint: 'unsupported' })
+    host.show()
+    expect(garage.root.visible).toBe(false)
+    expect(destroyed.root.visible).toBe(true)
+    expect(destroyed.node.position.x).toBe(0)
+    const stop = vi.spyOn(performance, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1500)
+    try {
+      host.show()
+      host.show()
+      expect(destroyed.node.position.x).toBe(0)
+    } finally {
+      stop.mockRestore()
+    }
+    expect(await host.select(selection('garage'))).toEqual({})
+    const tick = vi.spyOn(performance, 'now').mockReturnValueOnce(1000)
+      .mockReturnValueOnce(1000).mockReturnValueOnce(1500)
+    try {
+      host.show()
+      expect(garage.root.visible).toBe(true)
+      expect(destroyed.root.visible).toBe(false)
+      host.show()
+      host.show()
+      expect(garage.node.position.x).toBeCloseTo(1)
+    } finally {
+      tick.mockRestore()
+      host.dispose()
+    }
+  })
+
   it('loads the mesh layer for a no-garage preview and honors an explicit garage state', async () => {
     const scene = new THREE.Scene()
     const tank = new THREE.Group()
@@ -312,6 +380,18 @@ describe('armor appearance scene', () => {
     expect(camouflageChoices(items, 5).map(({ key }) => key)).toEqual(['valid'])
     expect(cosmeticPath('garage', 'my garage/scene.glb')).toBe('/garage/my%20garage/scene.glb')
     expect(() => cosmeticPath('garage', '../tank/5.json')).toThrow()
+  })
+
+  it('orders legendary preview states canonically and unions selector sources', () => {
+    const preset = { preview: { file: 'skins/states.glb', states: {
+      destroyed: { scene: 2, partial: true }, garage: { scene: 0 }, shoot: { scene: 1 },
+    } } }
+    expect(camouflagePreviewStates(preset as CamoChoice['presets'][string])).toEqual(['garage', 'destroyed', 'shoot'])
+    expect(camouflagePreviewStates(undefined)).toEqual([])
+    expect(camouflagePreviewStates({ preview: { file: 'plain.glb' } })).toEqual([])
+    expect(mergeAppearanceStates([['garage', 'shoot'] as AttachmentState[], ['shoot', 'destroyed', 'ram'] as AttachmentState[]]))
+      .toEqual(['garage', 'shoot', 'destroyed', 'ram'])
+    expect(mergeAppearanceStates([])).toEqual([])
   })
 
   it('collapses auction lots that repeat one numbered skin visual', () => {

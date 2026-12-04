@@ -4,7 +4,7 @@ import { ChevronDown } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import ArmorAppearanceDialog from './ArmorAppearanceDialog.vue'
 import { assetProvider } from '../../scene/assetProvider.js'
-import { ARMOR_GARAGE_ENABLED, attachmentPreviewStates, camouflageChoices, cosmeticPath, selectAttachmentPreviewState } from '../../scene/tankViewer/appearance.js'
+import { ARMOR_GARAGE_ENABLED, attachmentPreviewStates, camouflageChoices, camouflagePreviewStates, cosmeticPath, mergeAppearanceStates, selectAttachmentPreviewState } from '../../scene/tankViewer/appearance.js'
 import { animationOf, resolveLooks } from '../../scene/tankViewer/projectedPaint.js'
 import type { Looks } from '../../scene/tankViewer/projectedPaint.js'
 import type {
@@ -189,10 +189,12 @@ watch(() => props.tankId, () => {
   attachmentKey.value = stock
 }, { flush: 'sync' })
 const selectedAttachment = computed(() => availableAttachments.value.find(item => item.key === attachmentKey.value))
-const previewStates = computed(() =>
+const selectedPaint = computed(() => availablePaint.value.find(item => item.key === paintKey.value))
+const previewStates = computed(() => mergeAppearanceStates([
+  camouflagePreviewStates(selectedPaint.value?.presets?.[props.tankId]),
   attachmentPreviewStates(selectedAttachment.value?.placements[props.tankId]?.parts ?? []),
-)
-watch(attachmentKey, () => { chosenAttachmentState.value = undefined }, { flush: 'sync' })
+]))
+watch([paintKey, attachmentKey], () => { chosenAttachmentState.value = undefined }, { flush: 'sync' })
 const attachmentState = computed({
   get: () => selectAttachmentPreviewState(previewStates.value, garageKey.value !== stock, chosenAttachmentState.value),
   set: state => { chosenAttachmentState.value = state },
@@ -205,7 +207,7 @@ watch([paintKey, attachmentKey, attachmentState, attachmentReplay, garageKey, ap
   if (!props.ready) return
   const request = props.apply({
     tankId: props.tankId,
-    paint: availablePaint.value.find(item => item.key === paintKey.value) ?? null,
+    paint: selectedPaint.value ?? null,
     attachment: selectedAttachment.value ?? null,
     attachmentState: attachmentState.value,
     attachmentReplay: attachmentReplay.value,
