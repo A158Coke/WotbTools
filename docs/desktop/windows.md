@@ -46,6 +46,20 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 4. 官网独立部署 frontend/public/windows-trust.json，默认关闭。审核后填入 enabled=true、channel（preview 或 stable）、完整发布者 publisher、代码签名证书 pin 和发行记录公钥 DER SPKI 的 Base64 字段 spki。不得从下载源自动采信。官网验签成功才展示下载。
 5. 阿里云资产机由 Komodo 管理。部署前由运维在 /srv/wotb-downloads/windows 下准备 preview/x64 和 stable/x64，允许专用 Windows 写入账号操作这些目录。Caddy 仅只读挂载 windows 子树。将 deploy/assets/windows-release-receive.py 作为只读、由管理员持有的强制命令安装，要求 Linux 和 Python 3.11+。专用公钥仅授权 restrict 和该固定接收命令，不授交互 shell、转发或 Android/Agent 目录权限。接收程序只写固定版本制品和两类指针，不能执行任意上传命令。不要复用 Android 的受限接收密钥。仓库 Secret WINDOWS_ORIGIN_KEY 放专用私钥，变量 WINDOWS_ORIGIN_HOST、WINDOWS_ORIGIN_PORT、WINDOWS_ORIGIN_USER、WINDOWS_ORIGIN_HOST_KEY 配置目标及独立核对的 ssh-ed25519 主机公钥。仅网盘回读时不需要写入权限。接收器安装命令固定为 /usr/bin/python3 加管理员维护的 windows-release-receive.py 绝对路径。先核对主机公钥、受限账号目录归属和存储空间，再独立批准部署。
 
+## 手动操作表
+
+| 操作 | 用途 | 所需材料 |
+| --- | --- | --- |
+| `preview` | 构建并签署预览及公告 | 预览签名、公告签名、归档口令 |
+| `preview-link` | 为原包重新签署链接 | 公告签名、归档口令 |
+| `preview-stage` | 匿名回读清华文件，或暂存并回读阿里云文件 | 归档口令，仅阿里云暂存需写入密钥 |
+| `preview-promote` | 验收后切换预览指针 | 归档口令、写入密钥、验收证据 |
+| `preview-withdraw` | 仅撤回预览 | 写入密钥 |
+| `sign` | 构建并签署可信正式包 | 正式签名、记录签名、归档口令 |
+| `stage` | 暂存正式包并回读 | 归档口令、写入密钥 |
+| `promote` | 切换正式更新和下载指针 | 归档口令、写入密钥、验收证据 |
+| `withdraw` | 仅撤回正式版 | 写入密钥 |
+
 ## 预览发行
 
 官网统一入口为 /download/windows。阿里云 https://assets.wotbtools.com/windows/preview/x64/download.json 是版本和摘要来源。构建、公开上传、元数据放行分别需要授权。每次手动 dispatch 只执行选定动作。合并代码不会自动签名或发布。

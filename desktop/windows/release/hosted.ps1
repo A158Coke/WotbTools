@@ -6,11 +6,12 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $operators = $env:OPERATORS -split '[,\s]+' | Where-Object { $_ }
 if ($env:GITHUB_ACTOR -notin $operators -or $env:GITHUB_TRIGGERING_ACTOR -notin $operators) { throw 'Unauthorized release operator' }
 $op = $env:OPERATION
-$preview = $op -like 'preview*'
+$plan = $env:RELEASE_PLAN | ConvertFrom-Json
+$preview = $plan.preview -eq 'true'
 $env:WINDOWS_CERT_SHA256 = if ($preview) { $env:PREVIEW_PIN } else { $env:STABLE_PIN }
-$build = $op -in 'preview','sign'
-$seal = $build -or $op -eq 'preview-link'
-$withdraw = $op -in 'withdraw','preview-withdraw'
+$build = $plan.build -eq 'true'
+$seal = $plan.seal -eq 'true'
+$withdraw = $plan.archive -eq 'false'
 if (!$withdraw -and $env:BUILD_COMMIT -cnotmatch '^[a-f0-9]{40}$') { throw 'Expected exact source' }
 if ($build -and ($env:BUILD_COMMIT -ne $env:GITHUB_SHA -or (git rev-parse HEAD) -ne $env:BUILD_COMMIT)) { throw 'Wrong main SHA' }
 $work = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -44,7 +45,7 @@ function Import-Identity([string]$Encoded, [string]$Password, [string]$Pin, [str
     } finally { Remove-Item -LiteralPath $path -Force }
 }
 
-if (!$build -and !$withdraw) {
+if ($plan.restore -eq 'true') {
     [void](New-Item -ItemType Directory -Path $dest)
         Invoke-ArchiveCrypto open "$env:RUNNER_TEMP/incoming/release.tar.gpg" $bundle $pass
     $members = @(tar.exe -tf $bundle)
@@ -75,8 +76,7 @@ if ($seal) {
     $env:WINDOWS_RECORD_CERT_SHA1 = $record.Thumbprint
 }
 $env:PREVIEW_PFX = $env:PREVIEW_PASSWORD = $env:STABLE_PFX = $env:STABLE_PASSWORD = $env:RECORD_PFX = $env:RECORD_PASSWORD = $null
-$readbackOnly = $op -eq 'preview-stage' -and $env:DELIVERY -eq 'share'
-if (!$seal -and !$readbackOnly) {
+if ($plan.write -eq 'true') {
     if (!$env:ORIGIN_KEY -or $env:ORIGIN_HOST_KEY -notmatch '^ssh-ed25519 [A-Za-z0-9+/]+=*$') { throw 'Missing dedicated origin identity' }
     $env:WINDOWS_IDENTITY_FILE = Join-Path $work 'origin'
     $env:WINDOWS_KNOWN_HOSTS = Join-Path $work 'known_hosts'
@@ -107,5 +107,5 @@ try {
         Write-Host "Archived $($release.channel) $($release.version) source $($release.source) SHA-256 $($release.sha256)"
     }
 } finally {
-    if ($env:WINDOWS_IDENTITY_FILE -and !$seal -and !$readbackOnly) { Remove-Item -LiteralPath (Join-Path $work 'origin') -Force }
+    if ($env:WINDOWS_IDENTITY_FILE -and $plan.write -eq 'true') { Remove-Item -LiteralPath (Join-Path $work 'origin') -Force }
 }

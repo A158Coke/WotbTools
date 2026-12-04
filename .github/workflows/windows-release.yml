@@ -4,7 +4,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [preview, preview-link, sign, stage, promote, withdraw]
+        options: [preview, preview-link, preview-stage, preview-promote, preview-withdraw, sign, stage, promote, withdraw]
         required: true
       prior_run:
         description: Successful signing or relinking run ID for subsequent operations
@@ -62,12 +62,14 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
+            .github/workflows
             desktop/windows
             frontend
             common
             contracts
             scripts
             deploy/agent
+            docs/desktop
             docs/architecture
             docs/research/testing/3d-perf-728/scratch
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -79,31 +81,34 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
+      - name: Resolve action and credential requirements
+        id: plan
+        run: node desktop/windows/release/dispatch.cjs
       - name: Check release operator and reviewed source
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./desktop/windows/release/authorize.ps1
       - name: Prepare source and dependencies without signing secrets
-        if: inputs.operation == 'preview' || inputs.operation == 'sign'
+        if: steps.plan.outputs.build == 'true'
         shell: pwsh
         run: ./desktop/windows/release/prepare.ps1 -InputsOnly
       - name: Verify previous run provenance
-        if: inputs.operation != 'preview' && inputs.operation != 'sign' && !endsWith(inputs.operation, 'withdraw')
+        if: steps.plan.outputs.restore == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           PRIOR_RUN: ${{ inputs.prior_run }}
         run: ./desktop/windows/release/prior-run.ps1
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        if: inputs.operation != 'preview' && inputs.operation != 'sign' && !endsWith(inputs.operation, 'withdraw')
+        if: steps.plan.outputs.restore == 'true'
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.prior_run }}
           name: sealed-windows-${{ inputs.source }}
           path: ${{ runner.temp }}/incoming
       - name: Build or relink approved bytes
-        if: inputs.operation == 'preview' || inputs.operation == 'sign' || inputs.operation == 'preview-link'
+        if: steps.plan.outputs.seal == 'true'
         shell: pwsh
         env:
           PREVIEW_PFX: ${{ inputs.operation == 'preview' && secrets.WINDOWS_PREVIEW_PFX_BASE64 || '' }}
@@ -112,10 +117,11 @@ jobs:
           STABLE_PASSWORD: ${{ inputs.operation == 'sign' && secrets.WINDOWS_STABLE_PFX_PASSWORD || '' }}
           RECORD_PFX: ${{ secrets.WINDOWS_RECORD_PFX_BASE64 }}
           RECORD_PASSWORD: ${{ secrets.WINDOWS_RECORD_PFX_PASSWORD }}
-          ARCHIVE_PASSWORD: ${{ secrets.WINDOWS_ARCHIVE_PASSWORD }}
+          RELEASE_PLAN: ${{ toJSON(steps.plan.outputs) }}
+          ARCHIVE_PASSWORD: ${{ steps.plan.outputs.archive == 'true' && secrets.WINDOWS_ARCHIVE_PASSWORD || '' }}
         run: ./desktop/windows/release/hosted.ps1
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: inputs.operation == 'preview' || inputs.operation == 'sign' || inputs.operation == 'preview-link'
+        if: steps.plan.outputs.seal == 'true'
         with:
           name: sealed-windows-${{ inputs.source }}
           path: ${{ runner.temp }}/release.tar.gpg
@@ -123,14 +129,15 @@ jobs:
           compression-level: 0
           retention-days: 90
       - name: Verify public bytes or change explicitly authorized pointers
-        if: inputs.operation != 'preview' && inputs.operation != 'sign' && inputs.operation != 'preview-link'
+        if: steps.plan.outputs.seal == 'false'
         shell: pwsh
         env:
           ACCEPTANCE: ${{ inputs.acceptance }}
-          ARCHIVE_PASSWORD: ${{ secrets.WINDOWS_ARCHIVE_PASSWORD }}
+          RELEASE_PLAN: ${{ toJSON(steps.plan.outputs) }}
+          ARCHIVE_PASSWORD: ${{ steps.plan.outputs.archive == 'true' && secrets.WINDOWS_ARCHIVE_PASSWORD || '' }}
           WINDOWS_ORIGIN_HOST: ${{ vars.WINDOWS_ORIGIN_HOST }}
           WINDOWS_ORIGIN_PORT: ${{ vars.WINDOWS_ORIGIN_PORT }}
           WINDOWS_ORIGIN_USER: ${{ vars.WINDOWS_ORIGIN_USER }}
           ORIGIN_HOST_KEY: ${{ vars.WINDOWS_ORIGIN_HOST_KEY }}
-          ORIGIN_KEY: ${{ (inputs.operation != 'preview-stage' || inputs.delivery != 'share') && secrets.WINDOWS_ORIGIN_KEY || '' }}
+          ORIGIN_KEY: ${{ steps.plan.outputs.write == 'true' && secrets.WINDOWS_ORIGIN_KEY || '' }}
         run: ./desktop/windows/release/hosted.ps1
