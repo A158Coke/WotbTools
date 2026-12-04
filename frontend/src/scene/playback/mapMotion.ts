@@ -81,14 +81,18 @@ function visibilityTrack(rows: VisibilitySchedule[], initiallyHidden: boolean): 
     || (rows[index - 1].at < row.at && rows[index - 1].after === row.before))
 }
 
+export function hideInitialMapMotionBranches(root: THREE.Object3D): void {
+  root.traverse(node => {
+    if (node.userData.mapInitiallyHidden === true) node.visible = false
+  })
+}
+
 export function installMapMotion(
   root: THREE.Object3D, gltf: ParsedGltf, destructionTimes: ReadonlyMap<string, number> = new Map(),
 ): void {
   const rows: unknown = gltf.scene.userData.mapMotions
   const visibilityRows: unknown = gltf.scene.userData.mapVisibility
-  gltf.scene.traverse(node => {
-    if (node.userData.mapInitiallyHidden === true) node.visible = false
-  })
+  hideInitialMapMotionBranches(gltf.scene)
   if (!Array.isArray(rows) && !Array.isArray(visibilityRows)) return
   const visibility = new Map<THREE.Object3D, VisibilitySchedule[]>()
   for (const row of Array.isArray(visibilityRows) ? visibilityRows : []) {

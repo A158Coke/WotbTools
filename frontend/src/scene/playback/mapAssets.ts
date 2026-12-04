@@ -12,7 +12,7 @@ import { buildAmbientSprites } from './ambientSprites.js'
 import { buildAmbientParticles } from './ambientParticles.js'
 import { buildAttachmentMeshParticles } from '../tankViewer/attachmentMeshParticles.js'
 import { canCastScenerySunShadow } from './sunShadow.js'
-import { bakeMapMotionLightmap, installMapMotion } from './mapMotion.js'
+import { bakeMapMotionLightmap, hideInitialMapMotionBranches, installMapMotion } from './mapMotion.js'
 import { makeWaterCoast, buildCorridorRefineMask } from '../groundPass.js'
 import {
   collectInstanceEntries, groupInstanceBatches, buildInstancedMesh, buildStandaloneLightmappedMeshes,
@@ -83,6 +83,7 @@ export interface MapAssemblyWrites {
 export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').ParsedGltf, ctx: MapAssemblyContext): Promise<{ stale: boolean; writes: MapAssemblyWrites }> {
   const { DATA, Q, DEBUG, groundLayers } = ctx;
   const writes: MapAssemblyWrites = {};
+  hideInitialMapMotionBranches(gltf.scene);
   const skyFlagsAvailable = sceneHasSkyFlags(gltf.scene);
   const variantMappingIncomplete = gltf.scene.userData?.variantMappingIncomplete === true;
   const variantPrune = pruneForeignVariantsDetailed(gltf.scene as Object3D & import('../variantFilter.js').VariantPruneNode, DATA.meta.map_id);
