@@ -18,9 +18,26 @@
   min-height: 0;
 }
 
-.map3d:fullscreen {
+.map3d:is(:fullscreen, .pb-pseudo-fullscreen) {
   padding: 0;
   background: var(--color-canvas);
+}
+
+.map3d.pb-pseudo-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-header) + 1);
+  block-size: 100dvh;
+  height: 100dvh;
+  padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.map3d.pb-pseudo-fullscreen .map3d-root {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .map3d-stage {

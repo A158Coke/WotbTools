@@ -28,7 +28,7 @@ let Replay3DPane
 
 const canonical = vi.hoisted(() => { globalThis.__replay3dPaneTest ||= {}; return globalThis.__replay3dPaneTest.canonical ||= { load: vi.fn(), portrait: vi.fn() } })
 
-vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app' }))
+vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app', isIosDevice: () => false }))
 
 vi.mock('../vehicle-portraits/runtime.js', () => ({ loadVehiclePortrait: canonical.portrait }))
 

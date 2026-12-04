@@ -127,7 +127,7 @@ function toggleTransport() {
 const playbackLifecycle = { active: true }
 const lifecycleVisible = ref(true)
 const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen, exitOwnedFullscreen } = usePlaybackFullscreen({
-  target: () => pbRoot.value, pseudoFallback: true,
+  target: () => pbRoot.value, preferPseudo: true, pseudoFallback: true,
   isPhone: isMobileDevice,
   isActive: () => playbackLifecycle.active && props.active && lifecycleVisible.value,
   onChange: () => nextTick(() => fitViewIfReady(true)),

@@ -40,6 +40,7 @@ export function installSessionRuntime(S: Host) {
     S.mapWorld.resetMapLighting();
     S.battle.dispose();
     S.pickReporter.dispose({ scene: S.scene, disposeObject3D });
+    S.cancelWaterReflectionRefresh?.();
     S.waterReflection.dispose();
     S.mapWorld.dispose();
     if (!keepPresentation) S.annotationScene.clearSessionProjection();
@@ -85,8 +86,10 @@ export function installSessionRuntime(S: Host) {
     S.detachContextEvents?.()
     S.detachContextEvents = undefined
     S.gpu?.detach()
+    S.cancelWaterReflectionRefresh?.()
     S.sizeObserver?.disconnect()
-    removeEventListener('resize', S.onResize)
+    if (S.resizeScheduler) removeEventListener('resize', S.resizeScheduler.schedule)
+    S.resizeScheduler?.dispose()
     const renderer = S.renderer
     if (renderer) {
       renderer.domElement.removeEventListener('pointerdown', S.cameraRuntime.onScenePointerDown)
@@ -98,7 +101,7 @@ export function installSessionRuntime(S: Host) {
     }
     Object.assign(S, { renderer: null, rendererCaps: null, scene: undefined, camera: undefined,
       controls: undefined, clock: undefined, raycaster: undefined, hemiLight: null, sunLight: null,
-      sizeObserver: null, dynResCtl: null })
+      sizeObserver: null, resizeScheduler: null, dynResCtl: null })
     if (S.DEBUG && window.__renderer === renderer) {
       delete window.__renderer; delete window.__scene; delete window.__camera; delete window.__controls
       delete window.__pbV; delete window.__threeCamera; delete window.__renderInfo; delete window.__cameraInfo

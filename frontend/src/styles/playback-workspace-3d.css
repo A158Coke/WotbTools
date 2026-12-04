@@ -79,7 +79,7 @@
 }
 
 @media (orientation: landscape) {
-  .pb-root.playback-workspace.phone-form:not(.portrait-flow, :fullscreen) {
+  .pb-root.playback-workspace.phone-form:not(.portrait-flow, :fullscreen, .pb-pseudo-fullscreen) {
     border: 0;
     border-radius: 0;
     margin-inline: calc(var(--gutter) * -1);
@@ -88,22 +88,22 @@
   }
 }
 @media (orientation: landscape) and (width < 768px) {
-  .pb-root.playback-workspace.phone-form:not(.portrait-flow, :fullscreen) {
+  .pb-root.playback-workspace.phone-form:not(.portrait-flow, :fullscreen, .pb-pseudo-fullscreen) {
     margin-block-start: calc(var(--space-4) * -1);
     margin-block-end: calc(var(--space-8) * -1);
   }
 }
-.pb-root.playback-workspace.phone-form:fullscreen {
+.pb-root.playback-workspace.phone-form:is(:fullscreen, .pb-pseudo-fullscreen) {
   border: 0;
   border-radius: 0;
 }
-.pb-root.playback-workspace.portrait-flow:fullscreen {
+.pb-root.playback-workspace.portrait-flow:is(:fullscreen, .pb-pseudo-fullscreen) {
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.pb-root.playback-workspace.portrait-flow:fullscreen > * { flex-shrink: 0; }
+.pb-root.playback-workspace.portrait-flow:is(:fullscreen, .pb-pseudo-fullscreen) > * { flex-shrink: 0; }
 .pb-root.playback-workspace.phone-form:not(.portrait-flow) {
   --pb-safe-left: env(safe-area-inset-left, 0px);
   --pb-safe-right: env(safe-area-inset-right, 0px);
@@ -303,6 +303,22 @@
   position: fixed;
   inset: 0;
   z-index: calc(var(--z-header) + 1);
+}
+.pb-root.playback-workspace.pb-pseudo-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-header) + 1);
+  inline-size: 100%;
+  block-size: 100dvh;
+  height: 100dvh;
+  max-block-size: none;
+  margin: 0;
+  padding-block-start: env(safe-area-inset-top, 0px);
+  padding-block-end: env(safe-area-inset-bottom, 0px);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
 }
 html[data-pb-pseudo-fullscreen] { overflow: hidden; }
 

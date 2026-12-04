@@ -18,11 +18,25 @@ import { createBaseMarkers } from './bases.js'
 import { createSpawnMarkers } from './spawns.js'
 import type { Host } from '../playbackScene.js'
 import { bind } from '../hostBind.ts'
+import { createTrailingRefresh } from './resizeScheduler.ts'
+
+const WATER_REFLECTION_RESIZE_DELAY_MS = 120
 
 export function installSceneAssembly(S: Host) {
+  const waterReflectionRefresh = createTrailingRefresh({
+    delayMs: WATER_REFLECTION_RESIZE_DELAY_MS,
+    run: () => {
+      if (!S.renderer) return
+      S.requestWaterReflectionRefresh()
+      S.invalidate()
+    },
+  })
+
   Object.assign(S, {
     initScene: bind(S, initScene),
     onResize: bind(S, onResize),
+    scheduleWaterReflectionRefresh: waterReflectionRefresh.schedule,
+    cancelWaterReflectionRefresh: waterReflectionRefresh.cancel,
     reportPick: bind(S, reportPick),
     teamColor: bind(S, teamColor),
     buildBases: bind(S, buildBases),
@@ -71,6 +85,7 @@ export function installSceneAssembly(S: Host) {
     S.controls = core.controls; S.clock = core.clock; S.raycaster = core.raycaster;
     S.rendererCaps = core.rendererCaps;
     S.sizeObserver = core.sizeObserver;
+    S.resizeScheduler = core.resizeScheduler;
     S.perfProbe?.attachRenderer?.(S.renderer);
     S.gpu?.attach(S.renderer);
     S.cameraRuntime.applyMobileTouchControls();
@@ -88,7 +103,7 @@ export function installSceneAssembly(S: Host) {
     S.camera.updateProjectionMatrix();
     S.renderer.setSize(w, h);
     S.session?.resumeSettings();
-    S.requestWaterReflectionRefresh();
+    waterReflectionRefresh.schedule();
     S.invalidate();
   }
   S.pickDownAt = null;

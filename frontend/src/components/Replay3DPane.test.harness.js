@@ -14,7 +14,7 @@ export const here = dirname(fileURLToPath(import.meta.url))
 let Replay3DPane
 
 const canonical = vi.hoisted(() => ({ load: vi.fn(), portrait: vi.fn() }))
-vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app' }))
+vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app', isIosDevice: () => false }))
 vi.mock('../vehicle-portraits/runtime.js', () => ({ loadVehiclePortrait: canonical.portrait }))
 const playback = vi.hoisted(() => ({ api: null, init: null, apis: [] }))
 const connectivityState = vi.hoisted(() => ({ state: null }))

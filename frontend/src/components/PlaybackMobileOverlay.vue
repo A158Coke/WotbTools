@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { PLAYBACK_MOBILE_QUERY } from '../shared/breakpoints.js'
+import { activeFullscreenRoot } from '../shared/fullscreen.js'
 
 defineOptions({ name: 'PlaybackMobileOverlay' })
 
@@ -91,7 +92,7 @@ watch(() => props.fullscreen, (fullscreen) => {
 
 function onDocumentClick(event) {
   if (!isMobileFullscreen()) return
-  const fullscreenRoot = document.fullscreenElement
+  const fullscreenRoot = activeFullscreenRoot()
   const overlayRoot = root.value
   if (!fullscreenRoot || !overlayRoot || !fullscreenRoot.contains(event.target)) return
 

@@ -25,6 +25,8 @@
  *        Toolbar 被卸载，也不回退到 AppShell 的浮动按钮。
  */
 import { computed, inject, onScopeDispose, readonly, ref, watch } from 'vue'
+import { isIosDevice } from '../platform/screenForm.js'
+import { PSEUDO_SCROLL_LOCK_ATTR } from '../shared/fullscreen.js'
 import { SHELL_CHROME_KEY } from '../shared/shellChrome.js'
 import type { Ref } from 'vue'
 import { useReplayAutoFullscreen } from './useReplayAutoFullscreen.js'
@@ -36,20 +38,86 @@ export interface PlaybackFullscreenOptions {
   isPhone?: Ref<boolean> | { value: boolean }
   isActive?: () => boolean
   onChange?: (fullscreen: boolean) => void
+  /** iOS: choose the in-app overlay immediately instead of waiting for a native rejection. */
+  preferPseudo?: boolean
   pseudoFallback?: boolean
   hostsNav?: boolean
   auto?: () => { token: number; key: unknown; ready: boolean; active: boolean }
 }
 
 const PSEUDO_FALLBACK_DELAY_MS = 700
-const PSEUDO_SCROLL_LOCK_ATTR = 'data-pb-pseudo-fullscreen'
 
-export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, onChange, auto, pseudoFallback = false, hostsNav = false }: PlaybackFullscreenOptions) {
+// Multiple keep-alive panes can exist, but only one owns the page lock. Track
+// owners so exiting a stale pane cannot unlock a still-active pseudo session.
+const pseudoLockOwners = new Set<symbol>()
+let pageScrollLock: {
+  scrollY: number
+  body: { position: string; top: string; left: string; right: string; width: string; overflow: string }
+  htmlOverflow: string
+} | null = null
+
+function lockPageScroll(owner: symbol) {
+  if (pseudoLockOwners.has(owner)) return
+  pseudoLockOwners.add(owner)
+  if (pseudoLockOwners.size > 1 || pageScrollLock || typeof document === 'undefined') return
+  const body = document.body
+  if (!body) return
+  pageScrollLock = {
+    scrollY: typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0,
+    body: {
+      position: body.style.position,
+      top: body.style.top,
+      left: body.style.left,
+      right: body.style.right,
+      width: body.style.width,
+      overflow: body.style.overflow,
+    },
+    htmlOverflow: document.documentElement.style.overflow,
+  }
+  // iOS Safari still rubber-bands with `overflow: hidden` alone; fixing the body
+  // at its current offset keeps the pseudo overlay anchored to the visual viewport.
+  body.style.position = 'fixed'
+  body.style.top = `-${pageScrollLock.scrollY}px`
+  body.style.left = '0'
+  body.style.right = '0'
+  body.style.width = '100%'
+  body.style.overflow = 'hidden'
+  document.documentElement.style.overflow = 'hidden'
+  document.documentElement.setAttribute(PSEUDO_SCROLL_LOCK_ATTR, '')
+}
+
+function unlockPageScroll(owner: symbol) {
+  if (!pseudoLockOwners.delete(owner)) return
+  if (pseudoLockOwners.size > 0 || typeof document === 'undefined') return
+  const state = pageScrollLock
+  pageScrollLock = null
+  if (state) {
+    const body = document.body
+    if (body) {
+      body.style.position = state.body.position
+      body.style.top = state.body.top
+      body.style.left = state.body.left
+      body.style.right = state.body.right
+      body.style.width = state.body.width
+      body.style.overflow = state.body.overflow
+    }
+    document.documentElement.style.overflow = state.htmlOverflow
+    try {
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, state.scrollY)
+    } catch { /* happy-dom / restricted browsers may not implement scrollTo */ }
+  }
+  document.documentElement.removeAttribute(PSEUDO_SCROLL_LOCK_ATTR)
+}
+
+export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, onChange, auto, preferPseudo = false, pseudoFallback = false, hostsNav = false }: PlaybackFullscreenOptions) {
   const nativeFullscreen = ref(ownsFullscreen())
   const pseudoFullscreen = ref(false)
   const isFullscreen = computed(() => nativeFullscreen.value || pseudoFullscreen.value)
   const owner = Symbol('playback-fullscreen')
   const shellChrome = inject(SHELL_CHROME_KEY, null)
+  const prefersPseudo = !!preferPseudo
+    && typeof navigator !== 'undefined'
+    && isIosDevice(navigator.userAgent, navigator.maxTouchPoints)
 
   let requestGeneration = 0
   let sessionGeneration: number | null = null
@@ -119,19 +187,24 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
     // hostsNav 会话由下面的 isFullscreen watch 统一请求 chrome；这里再请求会在
     // 伪全屏切到原生全屏时提前释放仍然有效的沉浸外壳。
     if (!hostsNav) shellChrome?.request(owner, on)
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined' && typeof window !== 'undefined') {
       if (on) {
-        document.documentElement.setAttribute(PSEUDO_SCROLL_LOCK_ATTR, '')
+        lockPageScroll(owner)
         window.addEventListener('keydown', onPseudoKeydown)
+        window.addEventListener('pagehide', onPseudoPageHide)
       } else {
-        document.documentElement.removeAttribute(PSEUDO_SCROLL_LOCK_ATTR)
+        unlockPageScroll(owner)
         window.removeEventListener('keydown', onPseudoKeydown)
+        window.removeEventListener('pagehide', onPseudoPageHide)
       }
     }
     onChange?.(isFullscreen.value)
   }
   function onPseudoKeydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented) return
+    exitOwnedFullscreen()
+  }
+  function onPseudoPageHide() {
     exitOwnedFullscreen()
   }
 
@@ -149,7 +222,8 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
 
   const fullscreenSupported = computed(() => {
     const el = target()
-    return typeof document !== 'undefined' && el != null && (pseudoFallback || typeof el.requestFullscreen === 'function')
+    return typeof document !== 'undefined' && el != null
+      && (prefersPseudo || pseudoFallback || typeof el.requestFullscreen === 'function')
   })
 
   function exitOwnedFullscreen() {
@@ -168,7 +242,13 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
   async function enterFullscreen(): Promise<boolean> {
     if (typeof document === 'undefined' || !isActive() || disposed) return false
     const el = target()
-    if (!el || document.fullscreenElement || typeof el.requestFullscreen !== 'function') return false
+    if (!el) return false
+    if (prefersPseudo) {
+      if (pseudoFullscreen.value) return false
+      setPseudoFullscreen(true)
+      return true
+    }
+    if (document.fullscreenElement || typeof el.requestFullscreen !== 'function') return false
     try {
       await el.requestFullscreen()
     } catch { return false }
@@ -194,6 +274,11 @@ export function usePlaybackFullscreen({ target, isPhone, isActive = () => true, 
           if (p && typeof p.catch === 'function') p.catch(() => {})
         } catch { /* unsupported browsers may throw */ }
       }
+      return
+    }
+    if (prefersPseudo) {
+      cancelPendingRequest()
+      setPseudoFullscreen(true)
       return
     }
     cancelPendingRequest()
