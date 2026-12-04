@@ -34,11 +34,9 @@ export interface DiffTankRow {
 export interface DiffMapRow {
   mapId: number | string
   key: string
-  display?: string
-  status?: string
+  display?: string; status?: string; detail?: string
   categories?: string[]
   counts?: Record<string, number | null | undefined>
-  detail?: string
   [key: string]: unknown
 }
 
@@ -104,16 +102,12 @@ export interface TankProfileConfig {
   turret_local?: number
   gun_local?: number
   shells?: Array<{ damage?: number; penetration?: number; [key: string]: unknown }>
-  reload?: number
-  dpm?: number
-  view_range?: number
+  reload?: number; dpm?: number; view_range?: number
   [key: string]: unknown
 }
 
 export interface TankProfile {
-  hp?: number
-  speed_forward?: number
-  speed_reverse?: number
+  hp?: number; speed_forward?: number; speed_reverse?: number
   configs?: TankProfileConfig[]
   armor?: { hull?: { front?: number; sides?: number; rear?: number; [key: string]: unknown }; [key: string]: unknown }
   [key: string]: unknown
@@ -125,13 +119,11 @@ export interface DiffTankDetail extends ArmorDiffDetail {
   configs?: ArmorDiffDetail['configs'] & {
     added?: Array<{ gun?: string; turret?: string; gunLocal?: number; turretLocal?: number; [key: string]: unknown }>
     removed?: Array<{ gun?: string; turret?: string; gunLocal?: number; turretLocal?: number; [key: string]: unknown }>
-    unpairedOld?: unknown[]
-    unpairedNew?: unknown[]
+    unpairedOld?: unknown[]; unpairedNew?: unknown[]
   }
   research?: {
     changes?: DiffChange[]
-    modulesAdded?: unknown[]
-    modulesRemoved?: unknown[]
+    modulesAdded?: unknown[]; modulesRemoved?: unknown[]
     unpaired?: unknown[]
     changed?: boolean
   }
@@ -212,8 +204,7 @@ export function useVersionDiffPage() {
       if (modelIds.value.has(row.id) && !gunHealthIds.value.has(row.id)) return 1
       const detail = statDetails.value[row.id]
       if (!detail) {
-        const categories = row.categories || []
-        return categories.some(category =>
+        return (row.categories || []).some(category =>
           ['firepower', 'mobility', 'survivability', 'identity', 'loadout'].includes(category)) ? 0 : 1
       }
       return gunHealthIds.value.has(row.id)
