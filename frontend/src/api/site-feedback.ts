@@ -1,5 +1,5 @@
 import type { components } from './generated/http-contract.js'
-import { siteFeedbackUnreadCountValidator } from './generated/validators/core.js'
+import { createSiteFeedbackResponseValidator, siteFeedbackUnreadCountValidator } from './generated/validators/core.js'
 import { request } from './auth-request.js'
 import { ApiError } from '../utils/http.js'
 
@@ -44,10 +44,12 @@ export const siteFeedbackStatuses: readonly SiteFeedbackStatus[] = Object.freeze
   'PENDING', 'REPLIED', 'FIXED', 'CLOSED',
 ])
 
-export function createSiteFeedback(body: Request): Promise<Created> {
-  return validatedRequest('/api/site-feedback', v => v.createSiteFeedbackResponseValidator, {
+export async function createSiteFeedback(body: Request): Promise<Created> {
+  const value = await request('/api/site-feedback', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
+  if (!createSiteFeedbackResponseValidator(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
+  return value as Created
 }
 
 // ---- 作者侧（自己的反馈与回复线程）----

@@ -61,7 +61,8 @@ function responseDefinitions(root) {
 const VALIDATOR_GROUPS = {
   core: [
     { exportName: 'apiErrorValidator', id: 'api-error', schemaId: 'wotb-api-error', schemaName: 'ApiError' },
-    'BackendHealth', 'BattleDataRequest', 'OnboardingReceipt', 'SaveOnboardingReceipt',
+    'BackendHealth', 'BattleDataRequest', 'CreateSiteFeedbackResponse',
+    'OnboardingReceipt', 'SaveOnboardingReceipt',
     'RecommendationCategory', 'SiteFeedbackUnreadCount', 'UserProfile',
   ],
   playback: [
@@ -73,7 +74,7 @@ const VALIDATOR_GROUPS = {
     'RecommendationSaveRequest', 'RecommendationCategoryRequest', 'RecommendationMetadata',
   ],
   'site-feedback': [
-    'CreateSiteFeedbackResponse', 'AdminSiteFeedbackPage', 'AdminSiteFeedbackDetail',
+    'AdminSiteFeedbackPage', 'AdminSiteFeedbackDetail',
     'MySiteFeedbackPage', 'MySiteFeedbackThread', 'SiteFeedbackReply',
   ],
   admin: [
