@@ -34,6 +34,8 @@ async function main() {
   requireValue(source === process.env.BUILD_COMMIT, 'Unexpected source')
   requireValue((await hashes(archive)).sha256 === runtimeHash, 'Wrong Electron archive')
   const dist = join(root, 'frontend/dist')
+  requireValue(fs.readFileSync(join(dist, 'windows-trust.json')).equals(
+    fs.readFileSync(join(root, 'frontend/public/windows-trust.json'))), 'Website trust policy missing or stale')
   const identity = JSON.parse(execFileSync(process.execPath, [join(host, 'verify-preview-dist.mjs'), dist, source, '--windows-login']))
   requireValue(!fs.existsSync(join(dist, 'map-3d-local')), 'Local maps are not distributable')
   const out = resolve(output)

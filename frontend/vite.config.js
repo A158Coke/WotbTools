@@ -206,6 +206,11 @@ export default defineConfig(({ command, mode }) => {
         apply: 'build',
         closeBundle() {
           mkdirSync(outDir, { recursive: true })
+          // Vite publicDir points at common/assets. Only the website needs this independent trust policy.
+          if (mode !== 'android') {
+            const trust = readFileSync(resolve(configDirectory, 'public/windows-trust.json'))
+            writeFileSync(resolve(outDir, 'windows-trust.json'), trust)
+          }
           writeFileSync(resolve(outDir, 'version.json'),
             JSON.stringify({
               buildCommit: identity.buildCommit,

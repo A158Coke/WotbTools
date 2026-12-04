@@ -102,6 +102,8 @@ async function main() {
   // A share page need not be a direct file URL. The reviewer downloads the exact
   // public file independently and records the link and receipt before promotion.
   if (record.delivery === 'share') await checkBytes(join(archive, 'readback', record.file), record)
+  const page = await remote('https://wotbtools.com/download/windows')
+  requireValue(page.headers.get('content-type')?.includes('text/html') && (await page.text()).includes('id="app"'), 'Website unavailable')
   const trust = await (await remote(trustUrl)).json()
   const spki = new X509Certificate(Buffer.from(certificate, 'base64')).publicKey.export({ type: 'spki', format: 'der' })
   requireValue(trust.enabled === true && trust.channel === 'preview' && trust.pin === record.pin &&

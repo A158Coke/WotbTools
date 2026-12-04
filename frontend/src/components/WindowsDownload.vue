@@ -4,10 +4,11 @@ import AppButton from './AppButton.vue'
 import { verifiedWindowsDownload } from '../platform/windowsDownload.js'
 
 defineProps({ page: Boolean })
+const loading = ref(true)
 const release = ref<Awaited<ReturnType<typeof verifiedWindowsDownload>>>(null)
 onMounted(async () => {
-  if (location.protocol !== 'https:') return
   try {
+    if (location.protocol !== 'https:') return
     const options = { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000) } as const
     const config = await fetch('/windows-trust.json', options)
     if (!config.ok) return
@@ -19,6 +20,8 @@ onMounted(async () => {
     }
   } catch {
     // Keep the entry closed when publication metadata is unavailable.
+  } finally {
+    loading.value = false
   }
 })
 </script>
@@ -35,7 +38,7 @@ onMounted(async () => {
       <p v-if="release.share">{{ release.url }}</p>
       <AppButton :href="release.url" variant="primary">{{ release.share ? $t('windowsShare') : release.file }}</AppButton>
     </template>
-    <p v-else>{{ $t('windowsUnavailable') }}</p>
+    <p v-else-if="!loading">{{ $t('windowsUnavailable') }}</p>
     <p><a href="/">WoTBTools</a></p>
   </main>
   <AppButton v-else-if="release" href="/download/windows" data-testid="home-windows">{{ $t(release.preview ? 'windowsPreview' : 'windowsDownload') }}</AppButton>
