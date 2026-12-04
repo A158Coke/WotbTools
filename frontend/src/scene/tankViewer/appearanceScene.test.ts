@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { createAppearanceScene, garageViewMatrix, particleMotion } from './appearanceScene.js'
 import { makeParticleMaterial } from '../playback/ambientParticleShaders.js'
 import { attachmentVariantFiles, camouflageChoices, cosmeticPath } from './appearance.js'
-import type { AppearanceSelection, GarageChoice } from './appearance.js'
+import type { AppearanceSelection, CamoChoice, GarageChoice } from './appearance.js'
 import type { AmbientParticles } from '../playback/ambientParticles.js'
 
 const models = vi.hoisted(() => new Map<string, unknown>())
@@ -327,7 +327,7 @@ describe('armor appearance scene', () => {
 
   it('keeps registrations that differ in names or resolve to different previews', () => {
     const preview = { file: 'models/25105/bp/model.glb' }
-    const items = [
+    const items: CamoChoice[] = [
       { key: 'bp', names: { en: { name: 'Expedition' } }, kind: ['summer'], tankIds: [25105],
         presets: { 25105: { preview } } },
       { key: 'bp_2', names: {}, kind: ['summer'], tankIds: [25105], presets: { 25105: { preview } } },
