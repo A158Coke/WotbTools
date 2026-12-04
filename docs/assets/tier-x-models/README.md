@@ -104,7 +104,7 @@ Błyskawica (19585) 与 SPHT (29985) 均经 BlitzKit 真实模型数据确认 **
 SPHT / AC Teichos：GLB turret_01 + gun_01 + gun_01_mask、models.pb turret 模块无 yaw 限位；
 NC 70 Błyskawica：GLB turret_01 为 1-triangle stub（casemate 主体在 hull_nc_01，属 hull 层；
 旋转层实际 = gun_01 + gun_01_mask，yaw ±10° limited-traverse，同 grille-15 处理）。
-三车 turretPivot 均通过 scene-graph 独立反推验证（err≤0.0002m，见 scripts/verify-pivot-independent.mjs）。
+三车 turretPivot 均通过 scene-graph 独立反推验证（err≤0.0002m，见 `frontend/scripts/verify-pivot-independent.mjs`）。
 
 Zmije (23425) 经 BlitzKit 当前真实数据确认 **turreted**：GLB 含 `turret_01`、`gun_01_mask`、
 `gun_01`，`tanks.pb` 选择 turret=33409、gun=38785，`models.pb` 提供可解析的
@@ -174,5 +174,5 @@ xm66f / sheridan 等结构差异最大化组 + 其余批量组；spht / ac-teich
 `modelPivot = correctZYTuple(trackOrigin) + correctZYTuple(turretOrigin)`（hullOrigin + turretOrigin
 向量和；运行时 `turretPosition = R_init(R_yaw(-modelPivot)) + modelPivot`）。bake-report 记录
 `pivotSource`（origins + modelPivot）供 invariant 测试与审计；initial_turret_rotation 只影响
-初始朝向角，不影响顶视 pivot。`scripts/verify-pivot-independent.mjs` 通过独立 scene-graph 反推验证
+初始朝向角，不影响顶视 pivot。`frontend/scripts/verify-pivot-independent.mjs` 通过独立 scene-graph 反推验证
 当前 turreted 资产的 pivot，不依赖待验证的 `computeTurretModelPivot` 结果。

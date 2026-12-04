@@ -10,7 +10,7 @@
 4. **配置 owner** 将 `infra/ansible/inventory/worker-demo.json.example` 复制为 `<节点名>.json`，逐项替换其中的示例值。公钥和节点地址必须唯一。一个目录可以登记多台 worker，入口始终按精确名称、角色、管理地址及登录账号选择一台。每次执行只给出已审查并提交的配置。CLI 的 `--inventory-dir` 也可指向独立受管配置仓库。
 5. **密钥 owner** 在带 age recipient 的节点信封内放入 `wg_private_key`、`core_api_key`、`core_api_secret` 和首次使用的 `onboarding_key`。信封文件名为 `<节点名>.sops.json`。可用 `--secrets-dir` 指定存放密文的独立目录，默认与公开节点资料同目录。已完成节点只需前三项。SSH 私钥留在控制端，支持 `ssh-agent`，显式指定的登录密钥也用于独立对端。
 
-控制端需要 Linux、Python 3.12、Git、OpenSSH、WireGuard 工具、SOPS（支持 age）和可用的 `/dev/shm`。控制端还需能下载 GitHub 上固定的 Periphery 制品，或使用已校验的同摘要缓存。受管节点需能访问签名 APT 源、固定的 Alloy 容器镜像、WG 对端 UDP 端口及 Loki push 端点。首版的管理和隧道地址均使用 IPv4。使用虚拟环境安装 Ansible。角色只使用 ansible-core 自带模块。受管端使用 Ubuntu 24.04 的签名 APT 源。Docker Engine 和 Compose v2 的精确 Debian 包版本见 `infra/ansible/roles/worker_base/defaults/main.yml`。若源不再提供该版本，选用保留该包的签名 Ubuntu 快照，或按 #742 更新版本并重跑隔离演练。基础网络工具跟随 Noble 的安全更新。
+控制端需要 Linux、Python 3.12、Git、OpenSSH、WireGuard 工具、SOPS（支持 age）和可用的 `/dev/shm`。控制端还需能下载 GitHub 上固定的 Periphery 制品，或使用已校验的同摘要缓存。受管节点需能访问签名 APT 源、固定的 Alloy 容器镜像、WG 对端 UDP 端口及 Loki push 端点。首版的管理和隧道地址均使用 IPv4。使用虚拟环境安装 Ansible。角色只使用 ansible-core 自带模块。受管端使用 Ubuntu 24.04 的签名 APT 源。Docker Engine 和 Compose v2 的精确 Debian 包版本见 `infra/ansible/roles/worker_base/defaults/main.yml`。若源不再提供该版本，选用保留该包的签名 Ubuntu 快照，或在评审更新固定版本后重跑隔离演练。基础网络工具跟随 Noble 的安全更新。
 
 ```bash
 python3 -m venv ~/.venvs/wotb-worker

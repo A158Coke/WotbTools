@@ -1,11 +1,11 @@
 # 战局回放坦克标记
 
-AI Review「战局回放」的俯视坦克标记素材契约。最终方案为**通用半立体 MT 双层模型**：
+战局回放（Battle Playback）的俯视坦克标记素材契约。通用标记采用**半立体 MT 双层模型**：
 可独立旋转的透明车体层与透明炮塔层（炮塔外壳 + 完整炮管为刚性整体）。
 
-> **PR2 起（2026-08-19）**：本文件描述 **generic marker**（非 Tier X / fallback）契约。
-> Tier X 车型使用专属俯视模型（frontend/src/vehicle-models/assets/ + VehicleMarker.vue，
-> 系统文档见 docs/assets/tier-x-models/README.md），四张 sprite 不再用于 Tier X。
+> 本文件描述 **generic marker**（非 Tier X / fallback）契约。
+> Tier X 车型使用专属俯视模型（`frontend/src/vehicle-models/assets/` + `VehicleMarker.vue`，
+> 系统文档见 `docs/assets/tier-x-models/README.md`），四张 sprite 不用于 Tier X。
 
 ## 运行时素材
 
@@ -16,9 +16,9 @@ AI Review「战局回放」的俯视坦克标记素材契约。最终方案为**
 不可拆分的刚性整体，禁止增加独立炮管层。友军与敌军版本来自同一套 alpha 蒙版；敌军素材是
 对暖金基材的确定性换色，不依赖未经校验的运行时 CSS filter。
 
-> **2026-11-23 起**：Playback 的轮廓、光晕、标签、HP、炮线与 3D 材质统一由
+> Playback 的轮廓、光晕、标签、HP、炮线与 3D 材质统一由
 > `frontend/src/data/mapTeamColors.js` 的 `PLAYBACK_ROLES` 取色。下述暖金 / 青蓝阵营色仍
-> 烘焙在 PNG 内，本轮未重新生成；这是已知残余，不是运行时 CSS filter 的替代。
+> 烘焙在当前 PNG 内，未重新生成；这是已知残余，不是运行时 CSS filter 的替代。
 
 两层使用相同画布与旋转轴：
 
@@ -28,14 +28,15 @@ AI Review「战局回放」的俯视坦克标记素材契约。最终方案为**
 - 只旋转完整炮塔层；禁止只旋转炮管、修正炮管角度或让炮管与炮塔外壳分离。
 - 0° 组合必须正确覆盖炮塔座；90°/180°/270° 旋转不得绕圈或漂移。
 
-## 接入契约（未来播放器变更）
+## 接入契约
 
 - `hullYaw` / `turretRelativeYaw` / `turretWorldYaw` 已接入播放器：DTO 提供
-  `orientationSegments` 及其 samples，`VehicleMarker.vue`（PR2 起）在 generic 路径用四张运行时素材渲染双层标记
+  `orientationSegments` 及其 samples，`VehicleMarker.vue` 在 generic 路径用四张运行时素材渲染双层标记
   （hull 按 `hullYawDeg`、turret 按 `turretWorldYawDeg` 独立旋转，共同 pivot 256,256）。
 - 阵亡（`pb-destroyed`）：敌我一致——双层素材冻结在最后可信方向（无方向样本时以素材默认 0° 渲染，
-  不代表真实朝向），整体 opacity .35 + grayscale(1) 去饱和，叠加**红色大号 ✕**（PR #92 Review A：
-  VehicleMarker .pb-death，#ff4d4f/22px/多层描边，与仅淡化的 last-known 明显区分）；为独立 UI 状态，
+  不代表真实朝向），`.pb-destroyed .pb-graphics` 使用 `opacity: 0.55` + `grayscale(1)` 去饱和
+  （`opacity: 0.35` 属于 `.pb-last-known .pb-graphics`），并叠加**红色大号 ✕**（`VehicleMarker.vue`
+  `.pb-death`，`#ff4d4f` / `30px` / 多层描边，与仅淡化的 last-known 明显区分）；为独立 UI 状态，
   不并入 `pb-last-known`。
 - 历史轨迹只代表车辆曾经的位置，不代表车体或炮塔朝向。
 - 最后已知状态只使用透明灰，不添加时钟图标。
@@ -43,8 +44,8 @@ AI Review「战局回放」的俯视坦克标记素材契约。最终方案为**
 - generic marker 的显示盒由 `utils/vehicleMarkerSizing.js` 按 vehicle class fallback 计算，
   不再把 `28px/22px` 当作所有车辆的固定尺寸；阵营色由四张基础 sprite 表达，选中、低血量、阵亡、
   悬停和录像者标记由消费组件的独立 UI 覆盖层表达。
-- **有效可见尺寸（2026-08-14 起）**：素材 512×512 含大量透明留白（实测有效车体 bbox ≈210×336，
-  炮塔层 ≈162×323），`BattlePlayback.vue` 将两层 img 放大到按钮的 134% 并以共同 pivot 居中旋转
+- **有效可见尺寸**：素材 512×512 含大量透明留白（实测有效车体 bbox ≈210×336，
+  炮塔层 ≈162×323），`VehicleMarker.vue` / `vehicle-marker.css` 将两层 img 放大到按钮的 134% 并以共同 pivot 居中旋转
   （`translate(-50%,-50%) rotate(...)`）——marker 盒由车型 footprint 与当前地图投影共同决定，
   地图缩放时随地图同比放大。改素材时保持画布中心 pivot 与留白比例，否则需同步该渲染契约。
 - 无障碍名称与车辆状态由消费组件提供；地图上的装饰性实例应设置 `aria-hidden="true"`。

@@ -1,68 +1,73 @@
-# Keycloak Admin REST 用户检索能力（Admin Users 分页 / IdP 过滤前提）
+# Keycloak Admin REST 用户检索能力（Admin Users 分页 / IdP 过滤）
 
-> 本文是 Admin Users 服务端分页与遗留 IdP 用户清理的**能力事实源**。
-> 结论只声明已被证据支持的部分；未被证据支持的写入「局限」，不猜。
+> 本文是 Admin Users 服务端分页与按 IdP 过滤检索的**能力与实现事实源**。
+> 结论只声明已被源码或字节码证据支持的部分；未验证边界在「测试边界」中显式列出。
 
 ## 1. 版本矩阵
 
 | 组件 | 版本 | 来源 |
 |---|---|---|
 | Keycloak 服务器镜像 | `26.6.4` | `docker/Dockerfile.keycloak` |
-| `keycloak-admin-client` | `26.0.9` | `java/wotb-web/pom.xml:123` |
-| `keycloak-core` | `26.6.4` | `java/wotb-web/pom.xml:128` |
+| `keycloak-admin-client` | `26.0.9` | `java/wotb-web/pom.xml` |
+| `keycloak-core` | `26.6.4` | `java/wotb-web/pom.xml` |
 
-## 2. Step 0 时点的缺口（本 PR 已补齐）
+## 2. 当前实现边界
 
-`java/wotb-web/src/main/java/com/wotb/web/config/KeycloakAdminUserService.java` 当前**没有任何用户检索能力**，只有：
+### 2.1 `KeycloakAdminUserService`
 
-```text
-getUser(String)                  :27   单个用户详情
-getFederatedIdentities(String)   :36   单个用户的联合身份
-hasRealmRole / addRealmRole / removeRealmRole
-deleteUser(String)               :82   删除单个用户
-```
+`java/wotb-web/src/main/java/com/wotb/web/config/KeycloakAdminUserService.java` 封装了用户管理与服务端检索调用：
 
-因此 `AdminUserService.searchUsers:52` 的数据源 100% 是本地 `user_profile`
-（`UserProfileRepository.searchAdminUsers(query, Pageable)`），**Keycloak-only 用户不可见**。
+- 单用户与角色管理：`getUser(String)`、`getFederatedIdentities(String)`、`hasRealmRole` / `addRealmRole` / `removeRealmRole`、`deleteUser(String)`。
+- 无 IdP 过滤的分页检索：
+  - `searchUsers(String query, int first, int max)`：有文本时调用 `users.search(query.trim(), first, max, true)`（`briefRepresentation=true`），无文本时调用 `users.list(first, max)`。
+  - `countUsers(String query)`：有文本时调用 `users.count(query.trim())`，无文本时调用 `users.count()`。
+- 按 IdP alias 过滤的分页检索：
+  - `searchUsersByIdpAlias(String idpAlias, String usernameQuery, int first, int max)`：调用 11 参数 `users.search(...)`。
+  - `countUsersByIdpAlias(String idpAlias, String usernameQuery)`：调用 10 参数 `users.count(...)`。
 
-> 上述是本文件写作时（Step 0）的缺口描述，保留作为能力评估依据。
-> 本 PR 已据此补齐实现：`KeycloakAdminUserService` 新增 `searchUsers` / `countUsers` /
-> `searchUsersByIdpAlias` / `countUsersByIdpAlias`；`GET /api/admin/users` 改为
-> `segment=keycloak`（权威源 Keycloak，可发现 Keycloak-only 用户）与 `segment=local`
-> （权威源本地 profile，标记 `keycloakUserMissing` 孤儿绑定）两个 segment 的服务端分页。
+### 2.2 `GET /api/admin/users`
 
-## 3. 结论
+`AdminUserController` 与 `AdminUserService` 对外提供服务端分页入口 `GET /api/admin/users`（参数：`query`、`segment=keycloak|local`、`idpAlias`、`page`，默认 `0`、`size`，默认 `25`，上限 `100`）：
+
+- `segment=keycloak`（默认）：以 Keycloak 作为唯一分页权威源，可发现无本地 `user_profile` 的 Keycloak-only 用户；当提供 `idpAlias` 时路由至 `searchUsersByIdpAlias` / `countUsersByIdpAlias`，否则路由至 `searchUsers` / `countUsers`。当前页本地资料增强使用一次 `findByKeycloakUserIdIn` 批量 IN 查询，避免 N+1。
+- `segment=local`：以本地 `user_profile` 作为分页权威源，并对当前页记录逐条调用 `KeycloakAdminUserService.getUser` 标记 `keycloakUserMissing` 孤儿绑定（每页最多 `size` 次 Admin 调用）。该 segment 不支持 `idpAlias`，传入时返回 HTTP 400（`IDP_FILTER_REQUIRES_KEYCLOAK_SEGMENT`）。
+
+## 3. Admin Client 能力矩阵
 
 | 能力 | 结论 | 证据 |
 |---|---|---|
-| 用户分页检索 | **支持** | `UsersResource.list(Integer first, Integer max)`；`search(String search, Integer first, Integer max)` |
+| 用户分页检索 | **支持** | `UsersResource.list(Integer first, Integer max)`；`search(String search, Integer first, Integer max, Boolean briefRepresentation)` |
 | 总数 count（分页必需） | **支持** | `UsersResource.count()` / `count(String search)` |
 | 按 IdP alias 过滤 | **支持** | admin-client 26.0.9 字节码中 `search`/`count` 重载带 `@QueryParam("idpAlias")` 与 `@QueryParam("idpUserId")` |
 | 按 ids 批量取用户 | **不支持** | 全部重载与 `count` 均无 `ids` 参数；只能逐个 `getUser(id)` |
 
-## 4. 精确签名（`javap -v` 逐参数注解还原，可编译验证）
+## 4. 精确签名与客户端重载约束
 
-带 IdP 过滤的**列表**重载（11 参数）：
+`KeycloakAdminUserService` 实际调用的按 IdP 过滤重载：
+
+- **11 参数 `search`**（列表查询，按 `username` + `idpAlias` 维度过滤，`briefRepresentation=true`）：
 
 ```java
 List<UserRepresentation> search(String username, String firstName, String lastName,
-                               String email, Boolean emailVerified,
-                               String idpAlias, String idpUserId,
-                               Integer first, Integer max,
-                               Boolean enabled, Boolean briefRepresentation)
+                                String email, Boolean emailVerified,
+                                String idpAlias, String idpUserId,
+                                Integer first, Integer max,
+                                Boolean enabled, Boolean briefRepresentation)
+// 实际调用：
+// users.search(usernameQuery, null, null, null, null, idpAlias, null, first, max, null, true)
 ```
 
-带 IdP 过滤的 **count** 重载（13 参数）：
+- **10 参数 `count`**（总数查询，同样使用 `username` + `idpAlias` 维度，确保与列表过滤语义一致）：
 
 ```java
 Integer count(String search, String lastName, String firstName, String email,
-              String emailVerified, String username, Boolean enabled,
-              String idpAlias, String idpUserId,
-              Boolean exact, String q,
-              String createdAfter, String createdBefore)
+              Boolean emailVerified, String username, Boolean enabled,
+              String idpAlias, String idpUserId, Boolean exact)
+// 实际调用：
+// users.count(null, null, null, null, null, usernameQuery, null, idpAlias, null, null)
 ```
 
-无 IdP 过滤的**自由文本列表**重载：
+无 IdP 过滤的自由文本列表重载：
 
 ```java
 List<UserRepresentation> search(String search, Integer first, Integer max)
@@ -70,55 +75,26 @@ List<UserRepresentation> search(String search, Integer first, Integer max, Boole
 List<UserRepresentation> search(String search, Boolean enabled, Integer first, Integer max)
 ```
 
-### 4.1 关键约束（本任务必须绕开的客户端短板）
+### 4.1 关键客户端约束
 
-```text
-admin-client 26.0.9 的列表查询重载中，不存在同时带 search(自由文本) 与 idpAlias 的重载：
-  - 带 idpAlias 的列表重载只有 username / firstName / lastName / email / emailVerified 维度
-  - 带 search 自由文本的列表重载没有 idpAlias
-而 count 重载【同时】支持 search 与 idpAlias。
+`keycloak-admin-client` 26.0.9 的列表查询重载中，不存在同时接受自由文本 `search` 与 `idpAlias` 的方法签名：
 
-服务端（Keycloak 26.x UsersResource）本身同时支持 search 与 idpAlias，
-因此这是【客户端重载缺口】，不是服务端能力缺口。
-```
+- 带 `idpAlias` 的 11 参数 `search` 重载仅支持 `username` / `firstName` / `lastName` / `email` / `emailVerified` 维度；
+- 带自由文本 `search` 的列表重载没有 `idpAlias` 参数。
 
-绕开方式（Step 3 实施时二选一，优先第一种）：
+因此 `idpAlias` 生效时，`searchUsersByIdpAlias` 与 `countUsersByIdpAlias` 统一将文本过滤条件映射到 `username` 维度（Keycloak 对 `username` 执行子串/前缀匹配，覆盖按用户名定位外部 IdP 用户的场景），使分页列表与 `total` 计数口径严格一致。禁止先拉取一页再在内存中过滤 `idpAlias`（避免破坏分页总数与页大小语义）。
 
-```text
-方式 A（纯受支持 API）：idpAlias 生效时，文本条件改用重载的 username 维度
-         （Keycloak username 匹配为前缀/包含语义，覆盖「按用户名找 QQ 用户」这一真实场景），
-         并用 count 的 search+idpAlias 重载取总数 → 分页与总数一致。
-方式 B（自定义 JAX-RS 代理）：keycloak.proxy(Class<T>, URI)
-         （javap 已确认 org.keycloak.admin.client.Keycloak.proxy(Class,URI) 存在），
-         声明只含所需 @QueryParam 的接口，按服务端真实参数集发请求。
-```
+## 5. 设计约束
 
-禁止：把 IdP 过滤做成「先拉一页再在内存里筛」。那会破坏分页正确性，正是任务禁止的 fake pagination。
+- **分页权威**：`segment=keycloak` 以 Keycloak `first` / `max` 为唯一分页权威，本地 profile 增强按当页 ID 集合做一次 IN 查询，禁止列表路径逐用户调用 `getUser` 或 `getFederatedIdentities`。
+- **详情增强**：`getFederatedIdentities` 仅在单用户详情页 `GET /api/admin/users/{keycloakUserId}` 按需拉取。
+- **孤儿绑定检测**：因 Keycloak 无批量按 ID 查询能力，`segment=local` 以本地 DB 分页为权威并对当页候选逐条调用 `getUser`，调用量由每页 `size` 上限（100）界定。
+- **事务边界**：`AdminUserService.searchUsers` 刻意不加外层 `@Transactional`，避免在等待外部 Keycloak Admin HTTP 调用期间长期占用数据库连接池连接。
 
-## 5. 局限（必须显式声明，不得假装已验证）
+## 6. 测试边界
 
-```text
-1. 本地 Docker daemon 未运行（docker version 连接 npipe 失败），
-   因此无法对 26.6.4 容器做端到端实测。
-   第 3 节结论来自：admin-client 26.0.9 字节码（javap -v 逐参数注解）
-   + Keycloak 官方 server-side UsersResource javadoc
-   + 版本单调性（server 26.6.4 晚于 client 26.0.9 发布线）。
-2. 「26.6.4 服务端确实兑现 idpAlias 查询参数」的端到端验证，
-   留给 PR CI（Testcontainers / Docker 可用时）。
-3. 在 CI 验证通过前，不得在文档或 UI 中宣称 IdP 过滤已生产可用。
-```
-
-## 6. 对 Admin Users 设计的直接约束
-
-```text
-- 分页：Keycloak 侧 first/max 作为唯一权威分页；本地 profile 增强必须按【当前页】
-       做一次 IN 查询，禁止逐用户 getUser（N+1）。
-- 详情增强：federated identities 仍只在详情页逐用户拉取（既有能力，非列表路径）。
-- 孤儿 profile 判定需要知道「某 keycloak_user_id 在 Keycloak 是否还存在」，
-  Keycloak 无批量按 id 查询 → 只能对【当页】的候选做逐个 getUser，
-  因此 `segment=local` 的分页权威必须放在本地 DB（user_profile），而不是 Keycloak；
-  该 segment 每页因此产生 N（≤ size）次 Keycloak Admin 调用，代价由默认页大小界定。
-```
+- **已覆盖**：`AdminUserPaginationTest` 与 `KeycloakAdminUserServiceTest` 使用 Mockito 验证了 `segment=keycloak|local` 路由、`idpAlias` 参数传递、`size` 夹紧与错误处理边界。
+- **未覆盖**：仓库目前尚无针对真实 Keycloak `26.6.4` 容器的 `idpAlias` 查询参数集成测试；上述按 `idpAlias` 过滤的服务端行为依据 `keycloak-admin-client` `26.0.9` 字节码参数注解与 Keycloak 服务端 `UsersResource` 文档，尚未经真实容器端到端回归锁定。
 
 ## 7. 引用
 

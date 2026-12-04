@@ -22,11 +22,11 @@ Frontend release 路径固定为：
 
 ```text
 GitHub main
-  -> 精确镜像源码到 Gitee
-  -> TX1 从 Gitee 拉取并构建
-  -> TX1 发布 immutable frontend image 到 TCR
+  -> 独立 Gitee Mirror（gitee-mirror.yml）同步精确 main SHA 到 Gitee
+  -> TX2 从 Gitee 拉取并构建
+  -> TX2 发布 immutable frontend image 到 TCR
   -> TX1 部署该 immutable artifact
-  -> Frontend Replica 解析同一 published artifact
+  -> Frontend Replica（frontend-replica.yml）解析同一 published artifact
   -> TX2 直接从 TCR 拉取
   -> TX2 部署精确 immutable digest
   -> 校验 TX1/TX2 version parity
@@ -57,4 +57,4 @@ Frontend Replica workflow 在 TX2 被接受前刷新该 runtime content。
 
 ## 当前已知边界
 
-K7C 起，稳态镜像/版本 parity 与双实例健康检查由上述 owner 保证；但一次 frontend release 仍可能有 TX1 已更新、TX2 正在 reconcile 同一 TCR artifact 的短暂混合版本窗口。消除该窗口需要单独的 drain/reweight 或 blue-green rollout 设计，不属于当前生产契约。
+稳态下的镜像/版本 parity 与双实例健康检查由上述 owner 保证；但一次 frontend release 仍可能有 TX1 已更新、TX2 正在 reconcile 同一 TCR artifact 的短暂混合版本窗口。消除该窗口需要单独的 drain/reweight 或 blue-green rollout 设计，不属于当前生产契约。

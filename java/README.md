@@ -25,14 +25,20 @@
 [功能契约](../docs/features/league-broadcasts.md)，可选 COS 封面配置和回收见
 [运维说明](../docs/operations/league-broadcast-covers.md)。
 
-bilibili UP/视频推荐使用独立 `creator` 域，公开目录为 `/api/recommendations`；管理员在 `/api/admin/recommendations/**` 使用 `content-admin` 维护 UID/BV、整星、分类、UP 等级与图片。旧 UP-only CRUD/格式适配已移除，既有图片仍由 `/api/creators/avatars/{id}` 读取；该角色不授予积分赛管理，`tournament-admin` 也不拥有内容管理权限。
-V35创建简版目录与无上传者的图片回收台账。UID字符串唯一、主页自动生成；星级默认3，显示分数为星级×2。
-头像随表单一次multipart提交，压到最长边256px，仅存小图；UTC+8每日04:00回收未引用满24小时的图片。
-头像与联赛封面共用COS client/凭据、独立namespace；完整规则见 [UP recommendations](../docs/features/bilibili-creators.md)。
+bilibili UP/视频推荐使用独立 `creator` 域（Flyway `V35` 建立简版目录与无上传者图片回收台账，`V36` 改用事务级 advisory lock，`V37` 扩展为 `UP`/`VIDEO` 统一推荐目录），公开目录为 `/api/recommendations`（含 `/api/recommendations/categories`）；管理员在 `/api/admin/recommendations/**` 使用 `content-admin` 维护 `UP`（1–20 位纯数字 UID）或 `VIDEO`（`BV` + 10 位 ASCII 字母数字）条目、1–5 整星（默认 3，显示分数为星级×2）、分类、UP 专属实力等级与图片。旧 UP-only CRUD/格式适配已移除，既有图片仍由 `/api/creators/avatars/{id}` 读取；该角色不授予积分赛管理，`tournament-admin` 也不拥有内容管理权限。
+UP 头像与视频封面随表单一次 multipart 提交（`payload` + 可选 `image`，`imageAction=KEEP|REPLACE|REMOVE`），缩放至最长边 256px（≤512 KiB），仅存小图；UTC+8 每日 04:00 回收未引用满 24 小时的图片。
+推荐图片与联赛封面共用 `wotb.images.provider`（环境变量 `BUSINESS_IMAGE_PROVIDER`，默认 `cos`，支持 `cos` / `oss`）及对应存储凭据，使用独立前缀/namespace（`wotb.images.avatar-prefix`，默认 `creator-avatars/`）；完整规则见 [Bilibili UP 与视频推荐](../docs/features/bilibili-creators.md)。
+
+`wotb-web` 还包含以下独立业务域与接口：
+- **`battledata`**：匿名战斗数据采集 `POST /api/battle-data`（限流与去重，返回 201/204），站点管理员通过 `GET /api/admin/battle-data/{summary,battles,battles/{id}}` 检索汇总与明细（`wotbtools-admin`）。
+- **`aireviewfeedback`**：登录用户通过 `POST /api/ai-review-feedback` 提交 AI 复盘反馈，站点管理员通过 `/api/admin/ai-review-feedback/**` 分页筛选、查看原文、更新 `PENDING`/`FIXED` 状态与硬删除（`wotbtools-admin`）。
+- **`sitefeedback`**：登录用户通过 `POST /api/site-feedback` 提交站点反馈，作者侧通过 `/api/users/site-feedback/**` 查看列表/未读数/线程、回复与标记已读；站点管理员通过 `/api/admin/site-feedback/**` 管理状态、回复、已读与硬删除（`wotbtools-admin`）。
+- **`observability`**：客户端观测事件上报 `POST /api/observability/events`（匿名允许、可选携带 JWT，返回 204 并受限流保护）。
+- **新手引导记录（`user` 域）**：`GET /api/users/onboarding` 与 `PUT /api/users/onboarding`（需登录），读写当前账号的新手引导完成/跳过记录（`coreEpoch` / `disposition`）。
 
 ## AI Review Harness（双 Call + Team structured result）
 
-随机战个人复盘（ZH）在重建与特征可用时走 `TacticalReviewHarness`（双 Call）：Call #1 用双方阵容 + `common/tank_tactical_profiles.json` + 地图语义（`common/map-semantics/*.semantic.json`，由 `map-semanticizer` 从 Wot Blitz 客户端 SC2 + heightmap 解码生成）建立赛前战略基线（不含任何战斗结果），Backend Evidence Skills（HpMomentum / EngagementTrade / LocalSupport / DeathCascade / Route / CriticalWindow）输出确定性战术证据，Call #2 按 Priority Bookends 对照「预期 vs 实际」输出复盘，输入含走位/区域时间线、逐次对炮明细、≤8 个关键决策窗口完整证据与口语化语气约束；随机战斗不评判 MVP/战犯。任何前提不满足自动降级旧单 Call 路径；EN/RU 保持旧路径。地图战术语义层（`MapTacticalSemanticsRegistry`）：按 `mapCodes` / `mapId` / token 边界别名查询，未收录地图明确 UNKNOWN（禁止编造区域语义）；语义数据 `displayName` 用 `map_names.json` 的 en 名（未收录回退 mapId），Call #1 语义段显示可读地图名 + 内部 code；语义 AREA 标注 `gridRegions`（GRID_REGION_1~9），与 `MapRegionResolver` 同一坐标约定（±250 m → 500×500 → 3×3），回放定位与地图语义共用同一九宫格；Call #1 有独立 45s stage 预算，Call #2 使用剩余预算并留安全余量，整体不超过 `AI_CALL_TIMEOUT_SEC`。**结构化 JSON 小调用关闭 thinking**：Call #1 与团队 Call #2 在请求层按各自 JSON contract 发送（Call #2 使用 `TeamAiReviewResult` + `TeamAiReviewResultParser`，含确定性 salvage / normalization；生产链没有 Team Autopsy、没有 legacy envelope / claims validator）；Call #2 生产结果在 SSE `done.teamReview` 一次性传输，前端负责标题和可选区块渲染。团队复盘（训练房/联赛，`TeamReplayAnalysisService`）与随机战一样**先执行 Call #1**（地图 + 双方阵容赛前先验，按视角队伍重标 TEAM_A=你的队伍 / TEAM_B=对方队伍 后注入团队 Prompt）；该 prior 只是战略基线/可能性空间，不是队伍实际计划，Call #2 只按可观察执行与确定性证据判断，Call #1 失败仅缺 prior 段不阻断复盘。团队输入含每名成员整场路线序列（九宫格）；production Team Review 没有第三次模型调用，也没有 settlement-only autopsy 阶段；Call #2 由 `TeamAiReviewResultParser` 校验 JSON/schema/roster/episode references。
+随机战个人复盘（ZH）在重建与特征可用时走 `TacticalReviewHarness`（双 Call）：Call #1 用双方阵容 + `common/tank_tactical_profiles.json` + 地图语义（`common/map-semantics/*.semantic.json`，由 `map-semanticizer` 从 Wot Blitz 客户端 SC2 + heightmap 解码生成）建立赛前战略基线（不含任何战斗结果），Backend Evidence Skills（HpMomentum / EngagementTrade / LocalSupport / DeathCascade / Route / CriticalWindow）输出确定性战术证据，Call #2 按 Priority Bookends 对照「预期 vs 实际」输出复盘，输入含走位/区域时间线、逐次对炮明细、≤8 个关键决策窗口完整证据与口语化语气约束；随机战斗不评判 MVP/战犯。任何前提不满足自动降级旧单 Call 路径；EN/RU 保持旧路径。地图战术语义层（`MapTacticalSemanticsRegistry`）：按 `mapCodes` / `mapId` / token 边界别名查询，未收录地图明确 UNKNOWN（禁止编造区域语义）；语义数据 `displayName` 用 `map_names.json` 的 en 名（未收录回退 mapId），Call #1 语义段显示可读地图名 + 内部 code；语义 AREA 标注 `gridRegions`（GRID_REGION_1~9），与 `MapRegionResolver` 同一坐标约定（±250 m → 500×500 → 3×3），回放定位与地图语义共用同一九宫格；Call #1 有独立 45s stage 预算，Call #2 使用剩余预算并留安全余量，整体不超过 `AI_CALL_TIMEOUT_SEC`。**Thinking 控制**：Call #1（赛前战略先验）在请求层硬编码关闭 thinking（`thinkingEnabled=false`、`reasoningEffort=null`）；Call #2（个人与团队主复盘）受 `call2ThinkingEnabled`（环境变量 `AI_THINKING_ENABLED_CALL2`，默认 `false`）控制。Call #1 与团队 Call #2 在请求层按各自 JSON contract 发送（Call #2 使用 `TeamAiReviewResult` + `TeamAiReviewResultParser`，含确定性 salvage / normalization；生产链没有 Team Autopsy、没有 legacy envelope / claims validator）；Call #2 生产结果在 SSE `done.teamReview` 一次性传输，前端负责标题和可选区块渲染。团队复盘（训练房/联赛，`TeamReplayAnalysisService`）与随机战一样**先执行 Call #1**（地图 + 双方阵容赛前先验，按视角队伍重标 TEAM_A=你的队伍 / TEAM_B=对方队伍 后注入团队 Prompt）；该 prior 只是战略基线/可能性空间，不是队伍实际计划，Call #2 只按可观察执行与确定性证据判断，Call #1 失败仅缺 prior 段不阻断复盘。团队输入含每名成员整场路线序列（九宫格）；production Team Review 没有第三次模型调用，也没有 settlement-only autopsy 阶段；Call #2 由 `TeamAiReviewResultParser` 校验 JSON/schema/roster/episode references。
 
 ## Web 版（本地开发）
 
@@ -79,7 +85,7 @@ Vite 开发服会把 `/api` 代理到 `http://localhost:8087`。
 ### 积分赛榜单与管理
 
 `GET /api/tournaments` 和 `GET /api/tournaments/{eventId}/standings` 公开读取正式成绩；
-`/api/admin/tournaments/**` 管理规则、共享草稿、发布、修正和证据，要求 `wotbtools-admin`。
+`/api/admin/tournaments/**` 管理规则、共享草稿、发布、修正和证据，要求 `tournament-admin`（`wotbtools-admin` 通过 Keycloak composite role 继承该权限）。
 `POST /api/ai/tournament-groups/recognize` 由独立 AI Service 处理，需要管理员 JWT 和业务签发的短期图片许可。
 截图识别共用已有 `AI_API_KEY`；`TOURNAMENT_RECOGNITION_MODEL` 仅选择识别模型，
 内部 `TOURNAMENT_RECOGNITION_SIGNING_KEY` 同时注入 Business 和 AI 运行时，不是第二个 provider key。
@@ -90,7 +96,7 @@ Vite 开发服会把 `/api` 代理到 `http://localhost:8087`。
 
 返回服务状态与已加载车辆数量。
 
-所有 JSON API 只返回英文 key 与 raw enum；失败统一返回 canonical `ApiErrorResponse`（`code/status/messageKey/traceId/retryable/details/timestamp`），不返回本地化 `*Label`、exception message 或 stack trace。Phase 1 仍兼容既有稳定 `error` code。前端通过三语 locale 显示状态、成功和错误文案；完整契约见 `../docs/api/error-contract.md`。
+所有 JSON API 只返回英文 key 与 raw enum；失败统一返回 canonical `ApiErrorResponse`（`id/errorCode/errorMsg/status/retryable/details/timestamp`，不含 `messageKey` 与 body 级 `traceId`），不返回本地化 `*Label`、exception message 或 stack trace。尚未迁移为 `ApiException` 的领域异常由 `GlobalExceptionHandler` 适配为同一 envelope 并保留稳定错误码。前端通过三语 locale 显示状态、成功和错误文案；完整契约见 `../docs/api/error-contract.md`。
 未显式声明的 `/api/**` 默认拒绝；其他 admin 域一律要求 `wotbtools-admin`。
 
 
@@ -137,7 +143,7 @@ Gateway 由 Review 与 Tournament 共用，两项 feature 保持隔离；Spring 
 
 团队总伤害、承伤、助攻、格挡、击杀、存活和业务死亡秒值来自 `battle_results.dat` 权威结算（`#301 field24 lifeTime`）；Playback/live reconstruction 仅服务播放、HP/动画与诊断，不能覆盖或回写 settlement `PlayerResult`。`deathTimeMillis`/`survivalTimeSec` 仅保留兼容投影，legacy 启发式不作为死亡 authority；事件流伤害只作为观测子集。重建可用时补充每名队员独立移动、阵型、交火和关键事件；重建不可用时仍可生成明确标注的权威结算 fallback。AI 输入不包含原始事件流，prompt 长度由 token 估算器（`AiTokenEstimator`）按 `AiModelProperties` 预算控制（`singleReplayMaxInputTokens` 等），不再使用固定成员数/事件数/字符数截断；超限时返回 `AI_INPUT_TRUNCATED` limitation。
 
-AI 上游与数据错误只向 API 返回稳定英文码（含 `AI_TIMEOUT`、`AI_CANCELLED`、`AI_UPSTREAM_UNAVAILABLE` 等），前端以 zh/en/ru 本地化。`/api/ai/**` 需要 `wotbtools-user` 或 `wotbtools-admin` 角色；未配置 `AI_API_KEY` 时 `POST /api/ai/reviews` 的 SSE `error` 事件返回 `AI_NOT_CONFIGURED`，应用其余功能不受影响。全链路超时对齐：整体 deadline 默认 1100s（团队 3 次 AI 调用 + 余量，`AI_REVIEW_WORKER_OVERALL_DEADLINE_SEC`）→ 前端 review 安全超时 1100s < TX ingress `/api/ai/**` 1120s，`ai-service` AI 单次预算 `AI_CALL_TIMEOUT_SEC=315s` + 解析余量；`AI_TIMEOUT` 不再自动重试（上游可能已计费）。
+AI 上游与数据错误只向 API 返回稳定英文码（含 `AI_TIMEOUT`、`AI_CANCELLED`、`AI_UPSTREAM_UNAVAILABLE` 等），前端以 zh/en/ru 本地化。`/api/ai/tournament-groups/**` 需要 `tournament-admin` 角色（`wotbtools-admin` 通过 Keycloak composite role 继承），其余 `/api/ai/**` 需要 `wotbtools-user` 或 `wotbtools-admin` 角色；未配置 `AI_API_KEY` 时 `POST /api/ai/reviews` 的 SSE `error` 事件返回 `AI_NOT_CONFIGURED`，应用其余功能不受影响。全链路超时对齐：整体 deadline 默认 1100s（Call #1 + Call #2 + 至多一次 recovery + 余量，`AI_REVIEW_WORKER_OVERALL_DEADLINE_SEC`）→ 前端 review 安全超时 1100s < TX ingress `/api/ai/**` 1120s，`ai-service` AI 单次预算 `AI_CALL_TIMEOUT_SEC=315s` + 解析余量；`AI_TIMEOUT` 不再自动重试（上游可能已计费）。
 
 ### 名人堂（Hall of Fame）
 
@@ -170,6 +176,7 @@ AI 上游与数据错误只向 API 返回稳定英文码（含 `AI_TIMEOUT`、`A
 
 - `GET /api/users/profile` — 当前用户资料；未创建返回 404 `PROFILE_NOT_FOUND`（已认证用户经全局 self-heal 后必然存在）。
 - `PUT /api/users/profile` — **幂等 ensure**（account bootstrap 的唯一入口，取代原先的 `POST` 懒创建）。已存在 → 200 原样返回，**不改写任何绑定**（`wotb_server` / `wotb_account_id` / `wotb_nickname` / `wotb_account_source` / `wotb_account_verified_at`）；不存在 → 按 canonical provisioning 创建：JWT 带可信 WG claims（`wotb_verified=true` 且 `wotb_region ∈ {ASIA,EU,NA}` 且账号/昵称有效）时创建对应区服资料（`wotb_account_source=WARGAMING`、`wotb_account_verified_at=首次同步时间`），否则按 CN（`MANUAL`）创建。并发 ensure（同 sub）两个调用方都成功且只留 1 行：`keycloak_user_id` 唯一冲突的败者重读胜者；`(wotb_server, wotb_account_id)` 冲突是真实账号占用，仍返回 409 `WOTB_ACCOUNT_ALREADY_USED`。身份只取自 JWT，不接受 body。
+- `GET /api/users/onboarding` / `PUT /api/users/onboarding` — 读写当前账号的新手引导完成/跳过记录（`coreEpoch` / `disposition`）。
 - `PATCH /api/users/wotb-account` — CN 手动绑定（仅允许 `wotbServer=CN`）；WARGAMING source 资料返回只读错误（ASIA 为 400 `ASIA_PROFILE_READONLY`，EU/NA 为 400 `WARGAMING_PROFILE_READONLY`）。
 - `PUT /api/users/wotb-account/from-login` — WG 登录后的幂等同步（无 body，只读 JWT）；Profile 不存在时原子创建 WARGAMING、空 Profile 升级为 WARGAMING、同 (region, account_id) 刷新官方昵称（不刷新 verified_at）。已绑定 CN 覆盖或跨区服返回 409 `PROFILE_REGION_MISMATCH`、换账号返回 409 `WOTB_ACCOUNT_MISMATCH`、账号被他人占用返回 409 `WOTB_ACCOUNT_ALREADY_USED`、Claims 缺失返回 400 `WOTB_CLAIMS_INVALID`。
 - `DELETE /api/users/wotb-account` — 解绑；WARGAMING source 资料返回只读错误（ASIA 为 400 `ASIA_PROFILE_READONLY`，EU/NA 为 400 `WARGAMING_PROFILE_READONLY`）。
@@ -185,7 +192,7 @@ AI 上游与数据错误只向 API 返回稳定英文码（含 `AI_TIMEOUT`、`A
   - 列表行 DTO（`AdminUserListItemDto`，旧 `AdminUserDto` 已删除）：`keycloakUserId, keycloakUsername, keycloakEmail, keycloakEnabled, profileId, displayName, wotbAccountId, wotbNickname, wotbServer, profileCreatedAt, hasLocalProfile, keycloakUserMissing`。
   - 能力边界（Keycloak 无按 ids 批量查询用户的能力、admin-client 26.0.9 的 IdP 过滤重载缺口）见 [docs/auth/keycloak-admin-user-search.md](../docs/auth/keycloak-admin-user-search.md)。
 - `GET /api/admin/users/{keycloakUserId}` — 用户详情（本地 profile + Keycloak 信息）；Keycloak 用户不存在时返回 `KEYCLOAK_USER_NOT_FOUND` warning。
-- `DELETE /api/admin/users?confirm=true` — 删除用户：**请求体是 Keycloak sub 的 JSON 数组**（删除单个用户就是长度为 1 的数组，因此没有单独的批量端点，也没有单条 `/{keycloakUserId}` 删除端点）。每个 id 都先删本地 profile 再删 Keycloak 用户（`confirm` 缺失/false → 整个请求 400 `CONFIRMATION_REQUIRED`；不能删除自己 → `CANNOT_DELETE_SELF`；有依赖 → `USER_HAS_DEPENDENCIES` / `BOOSTER_HAS_DEPENDENCIES`）。去重后上限 100 → 400 `BULK_LIMIT_EXCEEDED`；**每个用户独立事务**，允许 **partial success**，返回 `{requested, deleted, failed, results:[{userId, deleted, errorCode}]}`。**删除用户必须走本 API**：绕过它直连 Keycloak 会留下孤儿 profile 并阻塞后续重绑（HoF 数据本身不会被连带删除，见下）。
+- `DELETE /api/admin/users?confirm=true` — 删除用户：**请求体是 Keycloak sub 的 JSON 数组**（删除单个用户就是长度为 1 的数组，因此没有单独的批量端点，也没有单条 `/{keycloakUserId}` 删除端点）。每个 id 都先删本地 profile 再删 Keycloak 用户（`confirm` 缺失/false → 整个请求 400 `CONFIRMATION_REQUIRED`；不能删除自己 → `CANNOT_DELETE_SELF`；有依赖 → `USER_HAS_DEPENDENCIES`）。去重后上限 100 → 400 `BULK_LIMIT_EXCEEDED`；**每个用户独立事务**，允许 **partial success**，返回 `{requested, deleted, failed, results:[{userId, deleted, errorCode}]}`。**删除用户必须走本 API**：绕过它直连 Keycloak 会留下孤儿 profile 并阻塞后续重绑（HoF 数据本身不会被连带删除，见下）。
 
 **删除用户 ≠ 删除 HoF 记录**：HoF 数据属于 WotB 游戏账号，仓库中没有任何 FK 指向 `user_profile`（业务证据表的内部外键不会将游戏账号成绩归属绑定到登录用户资料），因此删除 Keycloak 用户不会连带删除任何 HoF 行。
 
@@ -206,7 +213,7 @@ mvn -s settings.xml test
 - 架构测试：`CoreArchitectureTest` / `WebArchitectureTest`（ArchUnit）守护模块边界与分层，随 `mvn test` 自动执行。
 - `HallOfFameReplayApiIntegrationTest`、`HallOfFameConcurrencyIntegrationTest`、`PublicSearchIntegrationTest` 与 `HallOfFameAdminApiIntegrationTest` 覆盖原 `WebApiTest` 的 PostgreSQL/真实回放集成路径；无 Docker 或缺少所需真实回放夹具时按条件跳过。
 
-测试优先使用仓库根目录的 `common/fixtures/replays/`，`common/data/` 可用于本地扩充样本。
+测试优先使用仓库根目录的 `common/fixtures/replays/`；`common/data/` 为开发者本地未追踪的扩充样本目录（不随仓库分发）。
 
 前端测试与构建：
 
@@ -232,25 +239,38 @@ pnpm run build
 - Parent POM 的 Enforcer 在构建时检查 Java/Maven 下限与重复 dependency 声明；Dependency Plugin 在 `test` 阶段报告 advisory analysis warnings，不会阻断构建。SpotBugs Maven Plugin 4.10.5.0 在 `verify` 分析 production classes，High 阻断、Medium/Low 仅报告，分析进程/执行失败会阻断；test classes 不分析。可恢复的单 class 扫描诊断会记录后继续。
 - `frontend/pnpm-lock.yaml`：固定前端依赖版本（pnpm，安装策略见 `frontend/pnpm-workspace.yaml`）。
 
-默认端口在 `wotb-web/src/main/resources/application.yml`：
+核心运行配置位于 `wotb-web/src/main/resources/application.yml`（节选关键项，完整配置以该文件为准）：
 
 ```yaml
 server:
   port: 8087
+battle-data:
+  enabled: ${BATTLE_DATA_ENABLED:true}
 management:
   server:
-    port: 8088   # 独立管理端口：/actuator/health、/actuator/prometheus（仅 Docker 内部网络，不映射公网）
+    port: 8088   # 独立管理端口：health/info/metrics/prometheus（仅 Docker 内部网络，不映射公网）
 spring:
+  threads:
+    virtual:
+      enabled: ${WOTB_VIRTUAL_THREADS_ENABLED:true}
   servlet:
     multipart:
       max-file-size: 20MB
       max-request-size: 200MB
-  web:
-    resources:
-      static-locations: classpath:/static/
+  jpa:
+    open-in-view: false
+    hibernate.ddl-auto: validate
+  flyway:
+    enabled: true
 wotb:
+  images:
+    provider: ${BUSINESS_IMAGE_PROVIDER:cos}   # cos 或 oss
+    cover-prefix: ${wotb.broadcast.cos.prefix:league-broadcasts/covers/}
+    avatar-prefix: ${wotb.creator.cos.prefix:creator-avatars/}
   replay:
     max-concurrent-jobs: ${REPLAY_MAX_CONCURRENT_JOBS:2}
+  hof:
+    replay-dir: ${HOF_REPLAY_DIR:data/replays}
 ```
 
 ## 维护注意

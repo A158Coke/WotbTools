@@ -1,6 +1,6 @@
 # TX Keycloak 新 Realm 启动手册
 
-适用范围：Phase 1 在 TX 创建全新的 `keycloak-postgres` 数据库与 `wotbtools` realm。旧 Yecao Keycloak 数据库不导入；本手册不授权删除任何旧身份或业务数据。
+适用范围：TX 环境中 `keycloak-postgres` 数据库与 `wotbtools` realm 的引导、收敛与只读运行时检查。旧 Yecao Keycloak 数据库不导入；本手册不授权删除任何旧身份或业务数据。
 
 ## Git 中可导入的静态配置
 
@@ -22,7 +22,8 @@ plan，然后 apply，最后要求第二次 plan 全 no-op。因此删除保护�
 
 | 对象 | 保护机制 | 分类 |
 |---|---|---|
-| `keycloak_role.realm`（realm 角色集合） | 无 `prevent_destroy`；plan guard 无 role 删除规则 | 角色成员是期望状态：增删角色是必须由 `tofu plan` 可见、可审计的正常变更，**不存在任何按角色名的例外**（含 Boost 专用白名单） |
+| `keycloak_role.realm`（基础 realm 角色集合） | 无 `prevent_destroy`；plan guard 无 role 删除规则 | 角色成员是期望状态：增删角色是必须由 `tofu plan` 可见、可审计的正常变更，**不存在任何按角色名的例外**（含 Boost 专用白名单） |
+| `keycloak_role.wotbtools_admin`（`wotbtools-admin` 独立 composite role，聚合 `wotbtools-user` / `HoF-admin` / `tournament-admin` / `content-admin`） | 无 `prevent_destroy`；plan guard 无 role 删除规则 | 与普通 realm 角色一样按期望状态收敛，经 `tofu plan` 审计 |
 | `keycloak_realm.wotbtools` | `prevent_destroy` + `terraform_deletion_protection` | 保护身份根：删除 realm 会连带删除全部用户、凭据、client 与角色 |
 | `keycloak_openid_client.{web,android,admin_api,e2e}` | `prevent_destroy` | 保护身份凭据：删除/重建会轮换 client id 与 write-only secret，打断登录与门禁身份 |
 | `keycloak_oidc_identity_provider.qq` | `prevent_destroy` | 保护外部身份绑定：删除会让已绑定用户无法登录 |
@@ -101,9 +102,12 @@ Wargaming IdP representation 与 Keycloak runtime 共用**同一个**已存在�
    JWT mapper 已存在。
 2. 由 OpenTofu 创建 `wargaming-asia`、`wargaming-eu`、`wargaming-na` 三个实例（`provider_id=wargaming`，
    `client_id` = 同一 `WG_APPLICATION_ID`），并在 Keycloak runtime 继续注入 `WG_APPLICATION_ID` 供自定义 SPI 读取。
-3. 镜像构建 `keycloak-qq-provider`、`keycloak-wargaming-provider` 与 `keycloak-session-provider`；
-   运行时验收必须确认三个 JAR 存在且 Keycloak 已以 `start --optimized` 启动。第三个模块是
-   Web 持久会话 authenticator，不是另一套 QQ IdP；历史聚合 QQ provider 已完全退役。
+3. 镜像构建并打包三个自定义 provider JAR：`keycloak-qq-provider.jar`、`keycloak-wargaming-provider.jar`
+   与 `keycloak-session-provider.jar`，且 Keycloak 以 `start --optimized` 启动。第三个模块是
+   Web 持久会话 authenticator，不是另一套 QQ IdP；历史聚合 QQ provider 已完全退役。注：当前自动化脚本
+   （`deploy/test-keycloak-runtime.sh`、`deploy/tx/runtime-check-lib.sh`、`.github/workflows/keycloak.yml`）
+   仅显式断言前两个 JAR 的存在，`keycloak-session-provider.jar` 由镜像构建阶段的测试打包与
+   OpenTofu authentication execution 引用间接覆盖。
 4. OpenTofu 创建唯一官方 QQ alias `idp-qq`（provider id `qq`，enabled）；TX 不创建
    任何聚合 QQ fallback，也不创建裸 alias `qq`。固定 production broker callback 为
    `https://auth.wotbtools.com/realms/wotbtools/broker/idp-qq/endpoint`；QQ Open Platform 与
@@ -218,7 +222,7 @@ delete/replace、flow/PKCE/redirect 精确匹配、android mapper 存在），`d
   fresh TX realm 不迁移旧 Keycloak users。
 - Android 使用 `idp-qq` 官方 OAuth callback contract；本 TX realm 不引入聚合 QQ fallback。
 
-K6A 另增 TX1 WireGuard 私有 service-plane endpoint，同时保留 Keycloak `127.0.0.1:18080` 与两套 PostgreSQL loopback administration；OpenTofu 地址、应用 dependency 与 Caddy upstream 均不切换。端点、跨宿主验收及回滚见 [TX service plane](../operations/tx-service-plane.md)。
+TX1 的 Keycloak 与 PostgreSQL 通过 WireGuard 私有 service-plane endpoint 互联，同时保留 Keycloak `127.0.0.1:18080` 与两套 PostgreSQL 的 loopback 管理入口（供 TX 本地 OpenTofu 与维护使用）。Keycloak 数据库连接已切换至 TX1 WireGuard 端点 `10.20.0.1:15432`（`TX_KEYCLOAK_DB_HOST=10.20.0.1`、`TX_KEYCLOAK_DB_PORT=15432`），Docker-local 地址 `keycloak-postgres:5432` 仅保留为紧急回滚值。端点矩阵、运行时门禁及回滚见 [TX service plane](../operations/tx-service-plane.md)。
 
 ## TX_RUNTIME_READY 只读运行时检查
 
@@ -262,13 +266,11 @@ bash deploy/tx/runtime-check.sh
 ```text
 KEYCLOAK_E2E_CLIENT_SECRET   wotbtools-e2e 机器身份的 client secret（GitHub Secret，write-only）
 可选：
-WOTB_E2E_REPLAY_PATH         探针容器内的回放 fixture（默认 /e2e/random-battle-example.wotbreplay，
-                             由 Deploy 从 common/fixtures/replays staged 到 /opt/wotb-tx/e2e）
 WOTB_E2E_PUBLIC_IP           公网边缘必须由其应答的 TX 地址（默认 118.25.18.105）
 ```
 
 检查用 `wotbtools-e2e`（client_credentials）驱动真实链路并逐项输出
-`hof-replay-storage`、`admin-authz`、`anonymous-rejected`、`retired-replay-switches`（确认服务端回放开关保持退役状态；回放解析相关检查随服务端解析一起删除）。
+`auth-token`、`anonymous-rejected`、`admin-authz`、`business-profile`、`business-hof`、`hof-replay-storage`、`retired-replay-switches`（确认服务端回放开关保持退役状态；回放解析相关检查随服务端解析一起删除）。
 任何一项 FAIL 都输出 `TX_RUNTIME_NOT_READY`：**这是「TX runtime
 不是业务可用状态」的机械含义**。
 
@@ -315,21 +317,8 @@ TX_RUNTIME_READY
   （`172.29.0.0/16`），因为信任边界不再是某个固定对端地址；该子网只包含本 TX 应用栈的容器，
   Caddy 仍是其中唯一的公网入口。
 
-## Keycloak PostgreSQL backup owner
+## Keycloak PostgreSQL 备份归属
 
-`deploy/tx/keycloak-postgres.compose.yml` is the sole Keycloak PostgreSQL service
-definition and is included by the TX main Compose file. The independent
-`keycloak-postgres.yml` owner stages this fragment directly and fixes Compose
-project `deploy`; its existing Docker volume remains
-`deploy_keycloak_postgres_data`. Before recreating the service, the workflow
-requires that volume, checks its Compose labels and any existing container mount,
-and refuses a different identity. It also promotes the validated fragment beside
-the main Compose file for later runtime checks.
+`deploy/tx/keycloak-postgres.compose.yml` 是 Keycloak PostgreSQL 服务的唯一定义，并由 TX 主 Compose 文件引入。独立的 `keycloak-postgres.yml` workflow 直接暂存该片段并固定 Compose project 为 `deploy`；其既有 Docker 卷保持为 `deploy_keycloak_postgres_data`。在重建服务之前，该 workflow 要求此卷存在，校验其 Compose 标签以及任意现有容器的挂载，并拒绝不同身份的卷；同时将校验通过的片段提升至主 Compose 文件同级目录，供后续运行时检查使用。
 
-The scheduled `database-backup.yml` calls
-`deploy/tx/keycloak-postgres-backup.sh`. It only reads the existing running
-service, verifies the same project and volume identity, and publishes regular
-`keycloak-<timestamp>.dump` and `.dump.sha256` files after archive and checksum
-validation. It never starts or recreates PostgreSQL and never mutates the source
-database. Keycloak archives must not be passed to the Business PostgreSQL restore
-tool.
+定时任务 `database-backup.yml` 调用 `deploy/tx/keycloak-postgres-backup.sh`。该脚本仅读取正在运行的现有服务，校验相同的 project 与卷身份，并在归档与校验和验证通过后发布常规的 `keycloak-<timestamp>.dump` 与 `.dump.sha256` 文件。它从不启动或重建 PostgreSQL，也从不修改源数据库。严禁将 Keycloak 备份归档传给 Business PostgreSQL 恢复工具（`deploy/tx/business-postgres-restore.sh`）。

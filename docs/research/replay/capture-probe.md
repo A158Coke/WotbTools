@@ -1,8 +1,8 @@
 # Type 31/7 占点时间线探测报告
 
 > 日期：2026-08-12。样本：用户提供的 4 个训练房回放（Downloads）+ 2 个随机战对照。
-> 探测工具：`CaptureTimelineProbeTest`（`@Tag("ai-capture-probe")`，默认排除）。
-> 复跑：`mvn -s settings.xml -pl wotb-web -am test -Dtest=CaptureTimelineProbeTest -Dai.probe.excludedGroups= -Dai.capture.replayDir=<目录>`
+> 探测工具：`CaptureTimelineProbeTest`（原 2026-08 服务端 Java parser 时期 `@Tag("ai-capture-probe")` 探针，已于 2026-10-02 随服务端解析器退役删除，不再适用于当前 `main`）。
+> 原复跑命令（仅留作当时实验记录，不再适用于当前 `main`）：`mvn -s settings.xml -pl wotb-web -am test -Dtest=CaptureTimelineProbeTest -Dai.probe.excludedGroups= -Dai.capture.replayDir=<目录>`
 >
 > **SUPERSEDED NOTICE (2026-08-27):** 本报告关于 `Type31/Type7` 的负结论仍有效，但“回放中不存在实时占点时间线 / 不升级 CAPTURE_TIMELINE”的更广泛结论已经被 canonical 34 场协议逆向推翻。Avatar method48 **wrapper12** 已被闭环为 Supremacy 基地实时 owner / capturingTeam / captureProgress 状态机。当前结论见 [`wrapper12-supremacy-capture-state.md`](wrapper12-supremacy-capture-state.md)。
 

@@ -32,33 +32,43 @@ WG 登录成功
 
 ## 3. 一个 Mapper 的字段含义
 
-仓库 `infra/tofu/keycloak/protocol-mappers.tf` 中的真实例子：
+仓库 `infra/tofu/keycloak/protocol-mappers.tf` 中的真实 HCL 声明（`local.protocol_mappers` 同时驱动 `wotbtools_web` 与 `wotbtools_android`）：
 
-```json
-{
-  "name": "wotb-region-mapper",
-  "protocol": "openid-connect",
-  "protocolMapper": "oidc-usermodel-attribute-mapper",
-  "config": {
-    "user.attribute": "region",
-    "claim.name": "wotb_region",
-    "claim.value": "attribute_value",
-    "jsonType.label": "String",
-    "id.token.claim": true,
-    "access.token.claim": true,
-    "userinfo.token.claim": true
+```hcl
+locals {
+  protocol_mappers = {
+    region = {
+      name           = "wotb-region-mapper"
+      user_attribute = "region"
+      claim_name     = "wotb_region"
+      claim_type     = "String"
+    }
+    # 其余 display_name / account_id / nickname / verified 见 protocol-mappers.tf
   }
+}
+
+resource "keycloak_openid_user_attribute_protocol_mapper" "wotbtools_web" {
+  for_each = local.protocol_mappers
+
+  realm_id            = keycloak_realm.wotbtools.id
+  client_id           = keycloak_openid_client.web.id
+  name                = each.value.name
+  user_attribute      = each.value.user_attribute
+  claim_name          = each.value.claim_name
+  claim_value_type    = each.value.claim_type
+  add_to_id_token     = true
+  add_to_access_token = true
+  add_to_userinfo     = true
 }
 ```
 
-| 字段 | 含义 |
+| HCL 属性（Keycloak config 键） | 含义 |
 |---|---|
-| `protocolMapper` | 映射器类型。`oidc-usermodel-attribute-mapper` = 用户属性 → JWT claim；另有角色/组成员/硬编码值等类型 |
-| `user.attribute` | **读**哪个用户属性（来源） |
-| `claim.name` | **写**成哪个 claim 名（目标） |
-| `claim.value` | `attribute_value` = 原样写属性值；也可写固定值 |
-| `jsonType.label` | JWT 中值的类型：`String` / `boolean` / `int` 等。`wotb_verified` 必须 boolean，后端才能按 `true` 判断 |
-| `id.token.claim` / `access.token.claim` / `userinfo.token.claim` | 三个开关，决定 claim 进 ID Token / Access Token / UserInfo。后端资源服务器校验 **Access Token**，`access.token.claim` 必须为 true |
+| 资源类型 `keycloak_openid_user_attribute_protocol_mapper`（`oidc-usermodel-attribute-mapper`） | 映射器类型：将用户属性映射为 OIDC JWT claim |
+| `user_attribute`（`user.attribute`） | **读**哪个用户属性（来源） |
+| `claim_name`（`claim.name`） | **写**成哪个 claim 名（目标） |
+| `claim_value_type`（`jsonType.label`） | JWT 中值的类型：`String` / `boolean` / `int` 等。`wotb_verified` 必须为 `boolean`，后端才能按布尔值判断 |
+| `add_to_id_token` / `add_to_access_token` / `add_to_userinfo`（`id.token.claim` / `access.token.claim` / `userinfo.token.claim`） | 三个开关，决定 claim 写入 ID Token / Access Token / UserInfo。后端资源服务器校验 **Access Token**，`add_to_access_token` 必须为 `true` |
 
 ## 4. Client 级 mapper vs Client Scope 级 mapper
 
@@ -109,13 +119,13 @@ client scope 在结构上更优。但 Android 2.0 认证改造刻意**不**顺�
 或手工 `kcadm` 创建配置；apply 后可用 Admin Console 只读核对：
 
 ```bash
-# 只读验证（OpenTofu apply 后执行，勿手工 create/update）
-docker exec wotb-keycloak-1 /opt/keycloak/bin/kcadm.sh config credentials \
+# 只读验证（OpenTofu apply 后执行，勿手工 create/update；TX Compose project 为 deploy，容器名 deploy-keycloak-1）
+docker exec deploy-keycloak-1 /opt/keycloak/bin/kcadm.sh config credentials \
   --server http://localhost:8080 --realm master \
   --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD"
-CID=$(docker exec wotb-keycloak-1 /opt/keycloak/bin/kcadm.sh get clients -r wotbtools \
+CID=$(docker exec deploy-keycloak-1 /opt/keycloak/bin/kcadm.sh get clients -r wotbtools \
   -q clientId=wotbtools-web --fields id | python3 -c 'import sys,json;print(json.load(sys.stdin)[0]["id"])')
-docker exec wotb-keycloak-1 /opt/keycloak/bin/kcadm.sh get \
+docker exec deploy-keycloak-1 /opt/keycloak/bin/kcadm.sh get \
   "clients/$CID/protocol-mappers/models" -r wotbtools
 ```
 
