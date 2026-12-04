@@ -4,8 +4,16 @@ on:
     inputs:
       operation:
         type: choice
-        options: [preview, preview-link, preview-stage, preview-promote, preview-withdraw, sign, stage, promote, withdraw]
+        options: [preview, preview-link, sign, stage, promote, withdraw]
         required: true
+      prior_run:
+        description: Successful signing or relinking run ID for subsequent operations
+        required: false
+        type: string
+      acceptance:
+        description: Promotion only. Public evidence JSON for these exact bytes. Never enter secrets.
+        required: false
+        type: string
       delivery:
         description: Preview installer hosting (version and hashes always stay on Aliyun)
         type: choice
@@ -30,21 +38,24 @@ concurrency:
   group: windows-stable
   cancel-in-progress: false
 jobs:
-  sign:
-    if: github.ref == 'refs/heads/main' && (inputs.operation == 'sign' || inputs.operation == 'preview') && inputs.source == github.sha
-    environment: ${{ inputs.operation == 'preview' && 'windows-preview-signing' || 'windows-signing' }}
-    runs-on: ${{ inputs.operation == 'preview' && 'windows-protected-preview' || 'windows-protected-signing' }}
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'A158Coke/WotbTools'
+    environment: windows-release
+    runs-on: windows-2025
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
     env:
-      BUILD_COMMIT: ${{ github.sha }}
+      OPERATORS: ${{ vars.WINDOWS_OPERATORS }}
       OPERATION: ${{ inputs.operation }}
-      WINDOWS_RECORD_CERT_SHA1: ${{ vars.WINDOWS_RECORD_CERT_SHA1 }}
-      EXPECTED_VERSION: ${{ inputs.version }}
-      WINDOWS_CERT_SHA1: ${{ vars.WINDOWS_CERT_SHA1 }}
-      WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
+      BUILD_COMMIT: ${{ inputs.source }}
+      VERSION: ${{ inputs.version }}
+      DELIVERY: ${{ inputs.delivery }}
+      DOWNLOAD_URL: ${{ inputs.download_url }}
+      WINDOWS_CERT_SHA256: ${{ startsWith(inputs.operation, 'preview') && vars.WINDOWS_PREVIEW_CERT_SHA256 || vars.WINDOWS_STABLE_CERT_SHA256 }}
       WINDOWS_RECORD_CERT_SHA256: ${{ vars.WINDOWS_RECORD_CERT_SHA256 }}
-      WINDOWS_CERT_SHA256: ${{ vars.WINDOWS_CERT_SHA256 }}
-      ARCHIVE_ROOT: ${{ vars.WINDOWS_ARCHIVE_ROOT }}
+      WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -68,58 +79,56 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - name: Sign exact main and retain final bytes in the private archive
+      - name: Check release operator and reviewed source
         shell: pwsh
-        run: ./desktop/windows/release/archive.ps1
-  manual-download:
-    if: github.ref == 'refs/heads/main' && startsWith(inputs.operation, 'preview-')
-    environment: windows-${{ inputs.operation }}
-    runs-on: ${{ inputs.operation == 'preview-link' && 'windows-protected-preview' || 'windows-protected-distribution' }}
-    timeout-minutes: 30
-    env:
-      OPERATION: ${{ inputs.operation }}
-      BUILD_COMMIT: ${{ inputs.source }}
-      VERSION: ${{ inputs.version }}
-      DELIVERY: ${{ inputs.delivery }}
-      DOWNLOAD_URL: ${{ inputs.download_url }}
-      WINDOWS_RECORD_CERT_SHA1: ${{ vars.WINDOWS_RECORD_CERT_SHA1 }}
-      WINDOWS_RECORD_CERT_SHA256: ${{ vars.WINDOWS_RECORD_CERT_SHA256 }}
-      WINDOWS_CERT_SHA256: ${{ vars.WINDOWS_CERT_SHA256 }}
-      WINDOWS_PREVIEW_ROOT: ${{ vars.WINDOWS_PREVIEW_ROOT }}
-      ARCHIVE_ROOT: ${{ vars.WINDOWS_ARCHIVE_ROOT }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-          sparse-checkout: desktop/windows
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24'
-      - name: Authorize or distribute the manual preview
+        run: ./desktop/windows/release/authorize.ps1
+      - name: Prepare source and dependencies without signing secrets
+        if: inputs.operation == 'preview' || inputs.operation == 'sign'
         shell: pwsh
-        run: node desktop/windows/release/preview.cjs
-  publish:
-    if: github.ref == 'refs/heads/main' && inputs.operation != 'sign' && !startsWith(inputs.operation, 'preview')
-    environment: windows-${{ inputs.operation }}
-    runs-on: [self-hosted, Windows, X64, windows-protected-distribution]
-    timeout-minutes: 30
-    env:
-      OPERATION: ${{ inputs.operation }}
-      BUILD_COMMIT: ${{ inputs.source }}
-      VERSION: ${{ inputs.version }}
-      WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
-      WINDOWS_RECORD_CERT_SHA256: ${{ vars.WINDOWS_RECORD_CERT_SHA256 }}
-      WINDOWS_CERT_SHA256: ${{ vars.WINDOWS_CERT_SHA256 }}
-      WINDOWS_ORIGIN_ROOT: ${{ vars.WINDOWS_ORIGIN_ROOT }}
-      ARCHIVE_ROOT: ${{ vars.WINDOWS_ARCHIVE_ROOT }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-          sparse-checkout: desktop/windows
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24'
-      - name: Stage, promote accepted bytes, or withdraw both pointers
+        run: ./desktop/windows/release/prepare.ps1 -InputsOnly
+      - name: Verify previous run provenance
+        if: inputs.operation != 'preview' && inputs.operation != 'sign' && !endsWith(inputs.operation, 'withdraw')
         shell: pwsh
-        run: ./desktop/windows/release/distribute.ps1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR_RUN: ${{ inputs.prior_run }}
+        run: ./desktop/windows/release/prior-run.ps1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        if: inputs.operation != 'preview' && inputs.operation != 'sign' && !endsWith(inputs.operation, 'withdraw')
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.prior_run }}
+          name: sealed-windows-${{ inputs.source }}
+          path: ${{ runner.temp }}/incoming
+      - name: Build or relink approved bytes
+        if: inputs.operation == 'preview' || inputs.operation == 'sign' || inputs.operation == 'preview-link'
+        shell: pwsh
+        env:
+          PREVIEW_PFX: ${{ inputs.operation == 'preview' && secrets.WINDOWS_PREVIEW_PFX_BASE64 || '' }}
+          PREVIEW_PASSWORD: ${{ inputs.operation == 'preview' && secrets.WINDOWS_PREVIEW_PFX_PASSWORD || '' }}
+          STABLE_PFX: ${{ inputs.operation == 'sign' && secrets.WINDOWS_STABLE_PFX_BASE64 || '' }}
+          STABLE_PASSWORD: ${{ inputs.operation == 'sign' && secrets.WINDOWS_STABLE_PFX_PASSWORD || '' }}
+          RECORD_PFX: ${{ secrets.WINDOWS_RECORD_PFX_BASE64 }}
+          RECORD_PASSWORD: ${{ secrets.WINDOWS_RECORD_PFX_PASSWORD }}
+          ARCHIVE_PASSWORD: ${{ secrets.WINDOWS_ARCHIVE_PASSWORD }}
+        run: ./desktop/windows/release/hosted.ps1
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: inputs.operation == 'preview' || inputs.operation == 'sign' || inputs.operation == 'preview-link'
+        with:
+          name: sealed-windows-${{ inputs.source }}
+          path: ${{ runner.temp }}/release.tar.gpg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Verify public bytes or change explicitly authorized pointers
+        if: inputs.operation != 'preview' && inputs.operation != 'sign' && inputs.operation != 'preview-link'
+        shell: pwsh
+        env:
+          ACCEPTANCE: ${{ inputs.acceptance }}
+          ARCHIVE_PASSWORD: ${{ secrets.WINDOWS_ARCHIVE_PASSWORD }}
+          WINDOWS_ORIGIN_HOST: ${{ vars.WINDOWS_ORIGIN_HOST }}
+          WINDOWS_ORIGIN_PORT: ${{ vars.WINDOWS_ORIGIN_PORT }}
+          WINDOWS_ORIGIN_USER: ${{ vars.WINDOWS_ORIGIN_USER }}
+          ORIGIN_HOST_KEY: ${{ vars.WINDOWS_ORIGIN_HOST_KEY }}
+          ORIGIN_KEY: ${{ (inputs.operation != 'preview-stage' || inputs.delivery != 'share') && secrets.WINDOWS_ORIGIN_KEY || '' }}
+        run: ./desktop/windows/release/hosted.ps1

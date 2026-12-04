@@ -6,7 +6,7 @@ const { execFileSync } = require('node:child_process')
 const { generateKeyPairSync, sign, createHash } = require('node:crypto')
 const policy = require('./policy.cjs')
 const { configure } = require('./updates.cjs')
-const { withdraw, accept } = require('./publish.cjs')
+const { accept } = require('./publish.cjs')
 
 // Disposable test identity, never installed in a certificate store.
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -85,14 +85,11 @@ test('fresh and cached bytes require the exact signer, product, timestamp and co
   await assert.rejects(verify(async () => identity), /Damaged/)
 })
 
-test('promotion requires evidence for the exact signed bytes and withdrawal preserves the installer', async t => {
-  const { dir, path, record } = await fixture(t)
+test('promotion requires evidence for the exact signed bytes', async t => {
+  const { record } = await fixture(t)
   assert.throws(() => accept({}, record))
   assert.throws(() => accept({ ...record, previous: '0.9.0' }, record), /evidence/)
-  withdraw(dir)
-  assert.equal(JSON.parse(fs.readFileSync(join(dir, 'download.json'))).enabled, false)
-  assert.equal(JSON.parse(fs.readFileSync(join(dir, 'latest.yml'))).withdrawn, true)
-  assert.ok(fs.existsSync(path))
+
 })
 
 test('the website verifies the actual signed release independently of Aliyun', async t => {
@@ -218,4 +215,20 @@ test('manual notices support a signed share or Aliyun link and the later stable 
     shell: { openExternal: url => opened.push(url) } }, key)
   await item.click()
   assert.deepEqual(opened, ['https://wotbtools.com/download/windows'])
+})
+
+test('share readback follows only the public mirror and rejects HTML, missing files and foreign redirects', async () => {
+  const { shareResponse } = require('./origin.cjs')
+  const record = { url: 'https://cloud.tsinghua.edu.cn/d/example/', file: 'preview.exe' }
+  const urls = []
+  const response = await shareResponse(record, async url => {
+    urls.push(url.href)
+    return urls.length === 1 ? Response.redirect('https://cloud.tsinghua.edu.cn/files/preview.exe') : new Response('bytes')
+  })
+  assert.equal(await response.text(), 'bytes')
+  assert.equal(urls[0], record.url + 'files/?p=/preview.exe&dl=1')
+  for (const bad of [new Response('', { status: 404 }), new Response('', { headers: { 'Content-Type': 'text/html' } }),
+    Response.redirect('https://other.example/file')]) {
+    await assert.rejects(shareResponse(record, async () => bad))
+  }
 })

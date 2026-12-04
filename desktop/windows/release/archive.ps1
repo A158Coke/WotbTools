@@ -9,5 +9,5 @@ $dest = Join-Path $archive $env:BUILD_COMMIT
 if (Test-Path $dest) { throw 'Source already archived' }
 $env:WINDOWS_OUTPUT = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 $mode = if ($preview) { 'preview' } else { 'signed' }
-./desktop/windows/release/prepare.ps1 $mode
+node desktop/windows/release/build.cjs $mode $env:WINDOWS_OUTPUT "$env:RUNNER_TEMP/electron-v45.6.1-win32-x64.zip"
 Copy-Item -LiteralPath "$env:WINDOWS_OUTPUT/artifacts" -Destination $dest -Recurse

@@ -140,6 +140,7 @@ jobs:
           assert "/data" in by_target and "/config" in by_target, by_target
           PY
 
+          python3 deploy/assets/test-windows-release-receive.py
           bash deploy/assets/test-install-android-download.sh
           mkdir -p "$work/downloads/windows" "$work/downloads/android" "$work/assets/current" "$work/assets/datasets/11.21.0"
           printf '%s\n' '{"asset-origin":"fixture"}' > "$work/assets/current/index.json"

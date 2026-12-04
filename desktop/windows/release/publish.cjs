@@ -1,22 +1,13 @@
 // Protected runner only. The mounted directory maps to a separate Aliyun static origin.
 const fs = require('node:fs')
-const { join, isAbsolute } = require('node:path')
+const { join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { pipeline } = require('node:stream/promises')
 const { isDeepStrictEqual } = require('node:util')
 const { base, channel, requireValue, verifyRecord, verifyInstaller, feed, compare, filename } = require('./policy.cjs')
 
-const json = value => JSON.stringify(value, null, 2) + '\n'
+const { send } = require('./origin.cjs')
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
-function replace(root, name, value) {
-  const temp = join(root, '.' + randomUUID())
-  fs.writeFileSync(temp, json(value), { flag: 'wx' })
-  fs.renameSync(temp, join(root, name))
-}
-function withdraw(root) {
-  replace(root, 'download.json', { enabled: false })
-  replace(root, 'latest.yml', { withdrawn: true })
-}
 function accept(evidence, record) {
   requireValue(evidence.sha256 === record.sha256 && evidence.source === record.source &&
     evidence.version === record.version && typeof evidence.previous === 'string' &&
@@ -55,63 +46,44 @@ async function verifyPublic(record, trusted) {
   } finally { fs.rmSync(file, { force: true }) }
 }
 async function main() {
-  const [action, version, evidenceFile] = process.argv.slice(2)
-  const root = process.env.WINDOWS_ORIGIN_ROOT
-  requireValue(root && isAbsolute(root) && /[\\/]stable[\\/]x64[\\/]?$/i.test(root) && fs.statSync(root).isDirectory(), 'Missing dedicated origin mount')
+  const { OPERATION: action, VERSION: version } = process.env
+  if (action === 'withdraw') {
+    await send('stable', 'withdraw', '1.0.0')
+    await match(base + 'latest.yml', { withdrawn: true })
+    return match(base + 'download.json', { enabled: false })
+  }
   const trusted = channel(base, process.env.WINDOWS_CERT_SHA256, process.env.WINDOWS_PUBLISHER, process.env.WINDOWS_RECORD_CERT_SHA256)
   const website = 'https://wotbtools.com/download/windows'
-  if (action === 'withdraw') {
-    withdraw(root)
-    await match(trusted.base + 'latest.yml', { withdrawn: true })
-    return match(trusted.base + 'download.json', { enabled: false })
-  }
   filename(version)
-  const dir = join(root, version)
+  const source = join(process.env.ARCHIVE_ROOT, process.env.BUILD_COMMIT)
+  const record = verifyRecord(read(join(source, 'release.json')), trusted)
+  requireValue(record.source === process.env.BUILD_COMMIT && record.version === version, 'Unexpected signed build')
+  const file = join(source, record.file)
+  await verifyInstaller(file, record, trusted)
   if (action === 'stage') {
-    const source = process.env.WINDOWS_SIGNED_ARTIFACTS
-    const record = verifyRecord(read(join(source, 'release.json')), trusted)
-    requireValue(record.source === process.env.BUILD_COMMIT && record.version === version, 'Unexpected signed build')
-    await verifyInstaller(join(source, record.file), record, trusted)
-    if (!fs.existsSync(dir)) {
-      const temp = fs.mkdtempSync(join(root, '.stage-'))
-      fs.copyFileSync(join(source, 'release.json'), join(temp, 'release.json'), fs.constants.COPYFILE_EXCL)
-      const target = join(root, record.file)
-      if (!fs.existsSync(target)) {
-        const staged = join(root, '.' + randomUUID() + '.exe')
-        fs.copyFileSync(join(source, record.file), staged, fs.constants.COPYFILE_EXCL)
-        await verifyInstaller(staged, record, trusted)
-        fs.renameSync(staged, target)
-      }
-      await verifyInstaller(target, record, trusted)
-      fs.renameSync(temp, dir)
-    }
-    requireValue(isDeepStrictEqual(read(join(dir, 'release.json')), record), 'Immutable version already occupied')
+    await send('stable', 'installer', version, file)
+    await send('stable', 'record', version, record)
   }
-  const record = verifyRecord(read(join(dir, 'release.json')), trusted)
-  requireValue(record.version === version && record.source === process.env.BUILD_COMMIT, 'Wrong staged release')
   await verifyPublic(record, trusted)
   if (action === 'stage') return
   requireValue(action === 'promote', 'Unknown operation')
-  accept(read(evidenceFile), record)
+  accept(JSON.parse(process.env.ACCEPTANCE), record)
   const cert = new (require('node:crypto').X509Certificate)(Buffer.from(record.certificate, 'base64'))
   const spki = cert.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
   const trust = await (await remote('https://wotbtools.com/windows-trust.json')).json()
   requireValue(trust.enabled === true && trust.channel === 'stable' && trust.pin === trusted.pin && trust.publisher === trusted.publisher && trust.spki === spki, 'Website trust configuration differs')
-  const high = join(root, '.highest.json')
-  if (fs.existsSync(high)) requireValue(compare(version, read(high).version) >= 0, 'Cannot downgrade stable')
   const download = { ...record, enabled: true }
-  replace(root, '.highest.json', { version })
   try {
-    replace(root, 'latest.yml', feed(record))
+    await send('stable', 'feed', version, feed(record))
     await match(trusted.base + 'latest.yml', feed(record))
-    replace(root, 'download.json', download)
+    await send('stable', 'download', version, download)
     await match(trusted.base + 'download.json', download)
     const page = await remote(website)
     requireValue(page.headers.get('content-type')?.includes('text/html') && (await page.text()).includes('id="app"'), 'Website unavailable')
   } catch (error) {
-    withdraw(root)
+    await send('stable', 'withdraw', version)
     throw error
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1 })
-module.exports = { accept, withdraw }
+module.exports = { accept }

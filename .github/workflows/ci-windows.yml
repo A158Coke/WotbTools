@@ -40,6 +40,9 @@ jobs:
       - name: Test desktop and build unsigned Windows login installer
         shell: pwsh
         run: ./desktop/windows/release/prepare.ps1 candidate
+      - name: Check disposable preview certificate verification and encrypted archive transfer
+        shell: pwsh
+        run: ./desktop/windows/release/hosted-test.ps1
       - name: Install, upgrade in place, verify profile and UI startup, uninstall
         shell: pwsh
         run: ./desktop/windows/release/smoke.ps1

@@ -30,23 +30,28 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 | preview，0.x | com.wotbtools.desktop，WoTBTools | 项目自签，应用菜单只检查版本并打开固定官网，用户手动安装。没有自动下载安装。 |
 | stable，1.0.0 起 | com.wotbtools.desktop，WoTBTools | Windows 信任链、非自签、时间戳、完整发布者和指纹全部验证通过。正式版才启用受控更新。 |
 
-预览签名环境 windows-preview-signing 使用独立 runner、归档目录和项目证书。预期主体为 `CN=WotBTools, OU=WotBTools, O=WotBTools`。签名机须由管理员预先核验其隔离信任配置。工作流不修改证书库。交付预览时必须附上 NOTICE 和 release.json，明确来源、文件摘要、指纹及 Windows 可能拦截。不得要求用户关闭 SmartScreen 或安装自签根。正式版可用后手动安装，重新登录，不自动迁移预览凭据。
+预览使用独立自签证书，主体为 `CN=WotBTools, OU=WotBTools, O=WotBTools`。不复用 APK 私钥。下载页必须明确来源、摘要、指纹和系统可能拦截的风险。不要要求用户关闭 SmartScreen 或安装自签根。正式版从同一官网入口手动覆盖升级。
 
-正式代码签名使用 electron-builder 调用 Windows SDK 10.0.26100.0 SignTool、证书库/CSP、SHA-256 和 RFC 3161 时间戳。环境变量 WINDOWS_PUBLISHER 为实际完整证书主体，WINDOWS_CERT_SHA256 为独立核对过的 DER 小写指纹，WINDOWS_CERT_SHA1 仅用于选择证书。预览身份不能满足正式验签。未指定任何公信服务商。SignPath 申请和审批由 #1177 跟踪，尚未接入其远程签名服务。若未来签名服务不提供本地证书库/CSP，须先适配并验证其签名调用。
+正式代码签名使用 electron-builder、Windows SDK 10.0.26100.0 SignTool、SHA-256 和 RFC 3161 时间戳。正式版要求 Windows 原生信任链有效、非自签、完整发布者和证书指纹匹配。发行记录另用独立 RSA 密钥签名。正式更新校验新下载和缓存文件，安装前再验。证书轮换需受控过渡版本或独立核验后手动重装。当前适配可导入临时 Windows 证书库的身份。若未来由 SignPath 托管不可导出的密钥，仍要适配和验证其签名调用。未指定或开通公信服务。
 
-发行记录签名和 Windows 二进制签名分开。前者用受保护环境的 RSA 密钥，配置 WINDOWS_RECORD_CERT_SHA1 和 WINDOWS_RECORD_CERT_SHA256。最终签名安装器的版本、架构、来源、发布者和摘要都在签名记录中。客户端对新下载和缓存文件均核对记录签名、实际文件、Windows 信任链与时间戳，安装前再验。缺失配置、证书不匹配或验证不可用时拒绝更新。轮换需受控过渡版本或独立核验后手动重装。
+## 首次配置
 
-官网独立部署 frontend/public/windows-trust.json。默认关闭。审核后填入 enabled=true、当前 channel（preview 或 stable）、对应发布者 publisher、代码签名证书 pin 和发行记录公钥 DER SPKI 的 Base64 字段 spki。不得从下载源自动采信。官网仅在配置和签名记录一致时显示正式下载。
+只用一个 GitHub Environment `windows-release`。预览和正式作业均运行在一次性 windows-2025，不注册常驻 Runner。普通 PR 不绑定发行环境。普通 Repository Secrets 无法限定为 main 专用，写分支的协作者可改变分支工作流，因此签名材料只放在限制为 main 分支的环境中。主线评审必须覆盖工作流和构建脚本。分支限制无法代替可信主线和维护者对发布行为的授权。
 
-## 预览发行和网盘切换
+1. Owner 在可信设备上通过 GitHub 官方登录。运行 `pwsh -File desktop/windows/release/setup-environment.ps1` 只读检查，加 `-Apply -Operators DRKTCoke` 可创建环境、限定精确 main 分支、登记经授权的操作员并回读。示例账号须先得到授权。只需一次环境管理权限，不要把 Owner 凭据交给机器人。既有额外审批不会被删除。默认无需 Owner 每次操作。仅列入 WINDOWS_OPERATORS 且有 Actions 写权限的维护者可触发，重跑者也要符合条件。
+2. 保管人在可信设备生成并备份独立的预览代码签名证书和发行记录 RSA 证书，分别导出带密码的单证书 PFX。通过 GitHub 环境 Secrets 页面或官方 CLI 安全输入 WINDOWS_PREVIEW_PFX_BASE64、WINDOWS_PREVIEW_PFX_PASSWORD、WINDOWS_RECORD_PFX_BASE64、WINDOWS_RECORD_PFX_PASSWORD、WINDOWS_ARCHIVE_PASSWORD。归档口令用高熵的可打印 ASCII，至少 32 字符，不含空格。不要把秘密放入命令参数、聊天、仓库或 dispatch 输入。证书 DER 小写 SHA-256 放环境变量 WINDOWS_PREVIEW_CERT_SHA256、WINDOWS_RECORD_CERT_SHA256。正式版以后才配置 WINDOWS_STABLE_PFX_BASE64、WINDOWS_STABLE_PFX_PASSWORD、WINDOWS_STABLE_CERT_SHA256 和实际 WINDOWS_PUBLISHER。
+3. 托管作业在测试及依赖准备之后才向签名步骤提供凭据。预览验证只在本次临时 Runner 的当前用户证书库中短暂信任精确匹配的公开证书，结束后移除并销毁虚机。不会修改用户电脑。正式验证不添加信任。临时测试证书仅用于 CI 的独立夹具。
+4. 官网独立部署 frontend/public/windows-trust.json，默认关闭。审核后填入 enabled=true、channel（preview 或 stable）、完整发布者 publisher、代码签名证书 pin 和发行记录公钥 DER SPKI 的 Base64 字段 spki。不得从下载源自动采信。官网验签成功才展示下载。
+5. 阿里云资产机由 Komodo 管理。部署前由运维在 /srv/wotb-downloads/windows 下准备 preview/x64 和 stable/x64，允许专用 Windows 写入账号操作这些目录。Caddy 仅只读挂载 windows 子树。将 deploy/assets/windows-release-receive.py 作为只读、由管理员持有的强制命令安装，要求 Linux 和 Python 3.11+。专用公钥仅授权 restrict 和该固定接收命令，不授交互 shell、转发或 Android/Agent 目录权限。接收程序只写固定版本制品和两类指针，不能执行任意上传命令。不要复用 Android 的受限接收密钥。环境 Secret WINDOWS_ORIGIN_KEY 放专用私钥，变量 WINDOWS_ORIGIN_HOST、WINDOWS_ORIGIN_PORT、WINDOWS_ORIGIN_USER、WINDOWS_ORIGIN_HOST_KEY 配置目标及独立核对的 ssh-ed25519 主机公钥。仅网盘回读时不需要写入权限。
 
-版本和摘要始终由阿里云 https://assets.wotbtools.com/windows/preview/x64/download.json 提供。安装器可放网盘或阿里云。网盘只承载文件。没有公开分享地址时不填占位链接。所有操作须经独立授权。
+## 预览发行
 
-1. 受保护的 preview 作业从精确 main 提交生成自签安装器、NOTICE 和 release.json，保存在私有归档 preview/<源码 SHA>。保留该包以便升级失败时修复。
-2. 默认 delivery=share，由维护者手动上传原文件到[清华云盘公开只读目录](https://cloud.tsinghua.edu.cn/d/205e5ddca10944d38a88/)。download_url 可替换为其他公开 HTTPS 分享页。页面展示准确文件名，用户在目录中选择对应版本。禁止将内部上传链接、口令或私密凭据填入工作流。选择 delivery=aliyun 时忽略该字段。用 preview-link 对指定 SHA、版本、摘要和目标链接签署 announcement.json。链接变化只重签元数据。
-3. 用相同输入执行 preview-stage。阿里云方式上传不可变 EXE 并校验完整回读、Range 和缓存。网盘方式由验收者从分享页实际下载，存到私有归档该 SHA 下的 readback/<原文件名>。页面可能有跳转或交互，不把网页响应当成 EXE。当前仅核验了目录匿名访问、可下载和不可上传。具体版本须在上传后核对文件名、长度、签名和摘要。
-4. 独立核验后在同一归档放 acceptance.json，字段为 source、version、sha256、url 和 cleanInstall、firstLaunch、upgrade、dataRetention、uninstall、publicReadback 的 HTTPS 证据链接。审批人核对匿名可达性及文件来源。preview-promote 验证签名、实际字节和官网信任配置后替换指针。preview-withdraw 关闭预览下载。切换网盘与阿里云重复第 2–4 步，不重建应用。
-5. 预览写入身份仅能写 WINDOWS_PREVIEW_ROOT，对应 /srv/wotb-downloads/windows/preview/x64。preview-link 使用预览签名机和独立元数据密钥。其他预览分发操作仅需相应受保护环境与只读归档。按操作名配置 windows-preview-link、windows-preview-stage、windows-preview-promote、windows-preview-withdraw 环境及审批。
+官网统一入口为 /download/windows。阿里云 https://assets.wotbtools.com/windows/preview/x64/download.json 是版本和摘要来源。构建、公开上传、元数据放行分别需要授权。每次手动 dispatch 只执行选定动作。合并代码不会自动签名或发布。
+
+1. 执行 preview，指定已审核 main 的精确 SHA 和版本。默认 delivery=share，使用[清华云盘公开只读目录](https://cloud.tsinghua.edu.cn/d/205e5ddca10944d38a88/)。不要填写内部上传链接。工作流生成签名安装器、NOTICE、release.json 和签名公告。公共仓库 Actions 仅上传 GPG 加密归档，保留最多 90 天。长期保存加密副本、口令和验收记录，勿依赖临时 Runner 磁盘。
+2. 维护者在可信电脑运行 `desktop/windows/release/download-preview.ps1`，提供 Run、Source、独立核对的 CertificatePin 和新的 Destination，按 GnuPG 本地提示解密。获准后手动上传原文件及公开说明。不要上传私有归档、密钥或内部链接。目录可访问不能证明安装包已上传。
+3. 执行 preview-stage，prior_run 填签名或重新授权链接的成功运行编号。作业验证来源、解密和核验原包，按精确文件名匿名回读清华文件，对比长度、完整摘要和签名。拒绝 HTML 和跨站重定向。delivery=aliyun 时改为上传不可覆盖的安装器并验证 Range、缓存和完整字节。网盘与阿里云互换时先执行 preview-link，沿用原始 SHA 与版本，只重签公告。后续改用该次加密归档的运行编号。其他网盘须先实现对应回读规则。
+4. 验收后执行 preview-promote。acceptance 输入公开 JSON，包含 source、version、sha256、url 和 cleanInstall、firstLaunch、upgrade、dataRetention、uninstall、publicReadback 的 HTTPS 证据链接。不得填写内部敏感信息。操作人核对实际证据，脚本复核下载、签名、官网配置并切换指针。失败则尝试关闭并须核对结果。preview-withdraw 单独撤回预览。链接变更后重新回读并验收，无需重建客户端。
 
 ## 换签演练
 
@@ -54,16 +59,13 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 
 切换官网信任配置到 stable 后，预览客户端只校验官网授权的新版通知并引导手动安装，不接收新安装密钥。切换期间如果官网配置和指针暂未就绪，下载保持关闭。正式开放后撤回预览指针。可信签名申请继续由 [#1177](https://github.com/A158Coke/WotbTools/issues/1177) 跟踪。
 
-## 阿里云与正式发行权限
+## 正式发行
 
-复用 assets.wotbtools.com。资产机预建 /srv/wotb-downloads/windows/stable/x64，只将 windows 子树只读挂给 Caddy。专用发布身份仅能写 stable/x64，不得写 Android 或 Agent 数据。受保护分发机通过专用文件系统挂载访问该目录，须支持同目录原子 rename、排他创建和读回。配置单写者，预检空间、权限、跨区吞吐、CORS 和 Range。现有 APK 上传权限不能代替该配置。未部署时官网保持关闭。
+稳定目录为 https://assets.wotbtools.com/windows/stable/x64/。正式签名资源或验收缺失时保持关闭。分发使用相同的受限接收流程。
 
-仅允许受保护 main 手工运行 windows-release.yml。仓库管理员须为 windows-signing、windows-stage、windows-promote、windows-withdraw 配置分支限制和独立审批。两个专用 runner 组仅允许该受保护工作流，不接收 PR 负载。签名机可写私有归档但无公网发布权限，分发机只读归档且无签名私钥。环境变量 WINDOWS_ARCHIVE_ROOT 指向私有归档，WINDOWS_CERT_SHA256 为审核后的指纹。签名机另配 WINDOWS_CERT_SHA1，分发机另配 WINDOWS_ORIGIN_ROOT，精确指向上述 x64 目录。未配置时不得发行。
+1. sign 从精确 main SHA 构建，签主程序和安装器，验证最终签名及时间戳后生成记录并加密归档。正式签名策略和服务审批要求另行遵守。
+2. stage 按 prior_run 取回同一批字节，写入不可变路径并公开回读。知道 URL 的人可能取得文件，执行前须批准。核对容量、区域可达性、Content-Type、Range、缓存、哈希与签名。
+3. promote 的 acceptance 包含 source、version、sha256、previous，以及 cleanInstall、firstLaunch、upgrade、interruptedDownload、damaged、wrongSigner、downgrade、interruptedInstallRecovery、dataRetention、previewMigration、uninstall、originCapacity、publicReadback 各项 HTTPS 证据。先切 latest.yml，再切 download.json，分别原子替换并读回。多对象之间没有全局原子性。
+4. withdraw 关闭推荐。故障时重试并核对实际公网指针。保留所有仍受支持版本的不可变恢复包。已安装用户通过更高版本修复。
 
-1. sign 仅接受已审核且 CI 通过的精确 main SHA 和版本。核对锁、WASM、宿主和前端身份。保留私有归档中的签名安装器和 release.json。禁止同版本重新签名覆盖。
-2. stage 将同一批字节写入不可变路径，验证真实 HTTPS 回读、签名、大小、摘要、缓存和分段请求。此时不切换推荐。知道完整 URL 的人可以访问暂存制品，执行前须有对应授权。
-3. 在干净 Windows 上验证最终包，首发用相同安装身份的受控较低测试版本验证升级。私有归档的 SHA 目录写入 acceptance.json，含 source、version、sha256、previous，以及 cleanInstall、firstLaunch、upgrade、interruptedDownload、damaged、wrongSigner、downgrade、interruptedInstallRecovery、dataRetention、previewMigration、uninstall、originCapacity、publicReadback 各项 HTTPS 证据链接。审批人须查阅实际证据，脚本只检查关联和必填字段。
-4. promote 重新验证同一制品和官网信任配置，先替换 latest.yml，再开放 download.json。两者使用同一签名记录，分别原子替换并读回。上线后实查 /download/windows 和客户端升级。缓存与多个请求之间没有全局原子性。
-5. withdraw 关闭两项推荐并回读。若中途失败，立即重试并核对两条公网路径。保留不可变制品、最高版本记录和事故证据。撤回不删除已安装应用。保留所有仍受支持版本的恢复包。
-
-未执行生产签名、部署或公开发布。生产证书、受保护环境、挂载、容量和最终签名制品均待核实。
+生产签名、部署和公开发布均未执行。环境配置、实际证书、写入权限及最终制品须独立核验。
