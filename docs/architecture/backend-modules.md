@@ -34,12 +34,13 @@ Spring Modulith `Documenter` 会从同一个已经验证过的 `ApplicationModul
 
 - `UserModuleIntegrationTest`：验证用户模块能在不扫描使用方模块的情况下独立完成 Spring 装配，跨域入口仍由 `UserProfiles` 提供；`UserProfileRepository` 使用 mock 替代，因为数据库行为已有独立 Testcontainers 测试。
 - `ReplayModuleIntegrationTest`：验证回放模块独立启动，并通过真实 `ReplayCapacityLimiter` bean 验证配置容量与许可释放语义。
+- `WebModuleArchitectureMutationTest`：使用受控模块夹具反向验证 Spring Modulith 校验本身能够正确拒绝非公开内部类型访问、未声明的跨模块依赖以及模块循环依赖。
 
 运行命令：
 
 ```bash
 mvn -s settings.xml -pl wotb-web -am \
-  -Dtest=UserModuleIntegrationTest,ReplayModuleIntegrationTest,WebModuleArchitectureTest,WebModuleDocumentationTest \
+  -Dtest=UserModuleIntegrationTest,ReplayModuleIntegrationTest,WebModuleArchitectureTest,WebModuleArchitectureMutationTest,WebModuleDocumentationTest \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 

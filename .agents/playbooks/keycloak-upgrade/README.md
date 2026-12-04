@@ -42,9 +42,9 @@
 按 [references/spi-compat.md](references/spi-compat.md) 执行：
 
 - 三个 provider pom 的 `<keycloak.version>` 一起改，禁止只改一个。
-- `mvn -s java/settings.xml test`（在 `keycloak-wargaming-provider`、`keycloak-qq-provider` 与 `keycloak-session-provider` 各跑一次，JAVA_HOME → JDK21）。
-- 修复编译错误；特别留意 `org.keycloak.broker.provider.*`、`org.keycloak.models.*`、`org.keycloak.sessions.*` 的签名变化。
-- 确认 `META-INF/services/org.keycloak.broker.provider.IdentityProviderFactory` 与 `org.keycloak.authentication.AuthenticatorFactory` 注册文件未丢。
+- 在仓库根目录执行 `mvn -s java/settings.xml -f <provider>/pom.xml test`（或在各 provider 子目录内执行 `mvn -s ../java/settings.xml test`），依次覆盖 `keycloak-wargaming-provider`、`keycloak-qq-provider` 与 `keycloak-session-provider`（`JAVA_HOME` 指向 JDK 21）。
+- 修复编译错误；特别留意 `org.keycloak.broker.provider.*`、`org.keycloak.broker.social.*`、`org.keycloak.models.*`、`org.keycloak.sessions.*` 的签名变化。
+- 确认三个模块的 SPI 注册文件未丢：`keycloak-wargaming-provider/src/main/resources/META-INF/services/org.keycloak.broker.provider.IdentityProviderFactory`、`keycloak-qq-provider/src/main/resources/META-INF/services/org.keycloak.broker.social.SocialIdentityProviderFactory` 与 `keycloak-session-provider/src/main/resources/META-INF/services/org.keycloak.authentication.AuthenticatorFactory`。
 - 跑现有单测（`WargamingRegionTest` / `WargamingIdentityProviderTest` / `WargamingEndpointTest` / `WargamingApiClientTest` / `KeycloakFakes` / `PersistentBrowserSessionAuthenticatorTest`）。
 
 ### Phase 3 — 代码与配置同步
@@ -92,6 +92,6 @@
 
 ## 资源
 
-- `scripts/check_versions.py` — 全仓库 Keycloak 版本引用同步检查（镜像 tag + 三个 provider pom）
+- `.agents/playbooks/keycloak-upgrade/scripts/check_versions.py` — 全仓库 Keycloak 版本引用同步检查（镜像 tag + 三个 provider pom）
 - `references/spi-compat.md` — 自定义 provider 的 SPI 表面、风险 API、修复方法
 - `references/edge-cases.md` — 完整边界情况清单与处置

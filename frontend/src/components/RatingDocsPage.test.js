@@ -28,7 +28,7 @@ describe('RatingDocsPage', () => {
     expect(hero.exists()).toBe(true)
     expect(hero.text()).toContain('League Rating V6')
     expect(md.text()).not.toContain('League Rating V6')
-    expect(md.text()).toContain('Research Data Status')
+    expect(md.text()).toContain('研究数据状态')
     expect(md.text()).toContain('Team V6 Rating')
     expect(md.text()).toContain('(T + 475) / (N + 1)')
     expect(md.text()).not.toContain('Mandatory Scope-Risk Checkpoint')

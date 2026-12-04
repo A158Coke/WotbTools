@@ -4,7 +4,7 @@
 > 结论：type-7 propId=2 = 炮塔相对车体偏航；编码 `u16 LE`，角度 = `raw*360/65536 − 180`（度，[-180,180)，完整 360° 且 ±180 回绕）；
 > 炮口世界方向 = `normalize(hullYaw + turretRelativeYaw)`。已落地生产（`TurretDirectionChangedEvent` + `directionSamples` + 双层坦克标记）。
 > 证据链见「受控实验定案」一节。本文档中早期「NOT_PROVEN / 待运行」章节为**没有受控 ground truth 前的历史中间结论，已被以下实验 SUPERSEDED**，保留仅为记录排除过程。
-> 探针：java/wotb-core/src/test/java/com/wotb/core/TurretDirectionProbeTest.java（可重复运行；无样本时 Assumptions 自动跳过）。
+> 探针：`java/wotb-core/src/test/java/com/wotb/core/TurretDirectionProbeTest.java`（原 2026-08 服务端 Java parser 时期探针，已于 2026-10-02 随服务端解析器退役删除，不再适用于当前 `main`）。
 > 受控样本：common/data/test/test.wotbreplay（gitignored research sample，**未入库**；port 训练房、A178_SPHT、11.19.0、≈49s）。
 
 ## 任务定义
@@ -97,6 +97,8 @@
 - 判定判据：若 |prop2-f5| 小 → 同一物理量（f5 是某绝对角）；若 |prop2-yaw-f5| 小 → f5 为相对角而 prop2 为绝对角（或反之）。此交叉检查可为 [7] 提供独立锚点。
 
 ## 运行与复现
+
+> 注：`TurretDirectionProbeTest` 属于 2026-08 服务端 Java parser 时期探针，已于 2026-10-02 随服务端解析器退役删除，以下 Maven 复跑命令不再适用于当前 `main`，仅保留作当时实验记录。
 
 ```
 cd java

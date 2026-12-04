@@ -357,7 +357,7 @@ Trade：directional [0, +5s]（敌方不早于玩家，边界包含）；不是 
    满分由本机 preview metadata（`league.columns`）提供），组件不应现场猜 raw source 或维度顺序。Registry 负责稳定取数与明细，
    共用 `radarScale` 负责相对当前比较组的几何；因此形状会随 Battle/Global Average 改变，必须明确标注
    比较范围，不能宣称跨批次绝对可比。Radar 是 visualization preference，永远不改 Rating。
-7. **如何避免 preview / Excel / PNG 出现三套算法**：评分 core（`frontend/src/replay-local/compute/league-rating.ts`）
+8. **如何避免 preview / Excel / PNG 出现三套算法**：评分 core（`frontend/src/replay-local/compute/league-rating.ts`）
    是纯函数单点实现（原 Java `LeagueRatingCalculator` 已退役）；preview 与 Excel 都由
    `frontend/src/replay-local/analyzeReplays.ts` 的同一次批次结果（`compute/finalize.ts` 的 `ProcessedDataset`
    → `compute/league-batch.ts` 的批次）产出（Excel 复用 `ProcessedDataset`，不二次解析/不二次计算）；
@@ -391,8 +391,6 @@ Team Rating 计算；Radar aggregation 只发生在多场 player summary visuali
 | Summary   | League 七维  | `dimensionMeans`（rated-battle 算术平均） |
 | Battle    | Final Rating | 当前单场 `league_rating`                 |
 | Battle    | League 七维  | 当前单场 `league_*_score`（`dimensionScores`） |
-| Summary   | Contribution/KAST | 当前批次 Performance aggregate（全部已解析场次样本） |
-| Battle    | Contribution/KAST | 当前单场 Performance metric               |
 
 规则：
 

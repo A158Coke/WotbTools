@@ -7,19 +7,19 @@
 ```
 docker/keycloak/themes/wotbtools/login/
 ├── theme.properties          # parent=keycloak；styles=本主题 css；scripts=theme.js；kc* → wbtb-* 类
-├── template.ftl              # 唯一 FTL 覆盖：注册于 Keycloak `registrationLayout` 宏的共享 Shell
+├── template.ftl              # 共享 Shell 模板（与 login.ftl、background-rotation.ftl 共同覆盖登录主题 FTL，注册于 Keycloak `registrationLayout` 宏）
 ├── background-rotation.ftl   # 背景轮换配置 + 选片（服务端；template.ftl 在 <head> 内 include）
 ├── login.ftl                 # 4.0 覆盖：Wargaming 三服主按钮 + QQ 次按钮在上；用户名密码收进「运维登录」<details>
-├── messages/{en,zh,ru}.properties   # 主题文案 wbtb*（hero / chips / footer / theme toggle）+ identity-provider-login-label；zh 另含完整 Keycloak 简体中文副本
+├── messages/messages_{en,zh,ru}.properties   # 主题文案 wbtb*（hero / chips / footer / theme toggle）+ identity-provider-login-label；zh 另含完整 Keycloak 简体中文副本
 └── resources/
     ├── css/{tokens,auth-shell,prism,components,responsive}.css
-    ├── js/theme.js           # theme toggle + localStorage["wotbtools-theme"] 持久化 + 防闪烁
+    ├── js/{theme,authChecker,menu-button-links,passwordVisibility}.js   # theme toggle（localStorage["wotbtools-theme"] 持久化）与 Keycloak 登录表单辅助脚本
     └── img/<背景>.webp（横版 <500KB）+ <背景>-mobile.webp（900×1600 竖版 <300KB）× N / login-favicon.svg / wotbtoolslogo.png(256px/37KB 优化版，白底不透明)
 ```
 
 ## 设计要点
 
-- 深色 = 全屏背景图，按天轮换（见「背景轮换」）；浅色 = Minimal：无背景图。
+- 深色 = 全屏背景图，按 UTC 月份选四季图，配置档期图时在窗口内按天轮换（见「背景（四季主视觉）」）；浅色 = Minimal：无背景图。
 - 登录卡 = **dark 局部毛玻璃 / light 透明 prism**：深色 `background: rgba(8,12,16,0.34)` + `backdrop-filter: blur(10px) saturate(120%)`，仅作用于 `html[data-theme="dark"] .wbtb-card`（token `--auth-card-bg/border/shadow/blur`），保留极弱 amber 高光；浅色 `rgba(255,255,255,0.72)`、`--auth-card-blur: none`。回归守卫：`backdrop-filter` 只允许出现在 dark `.wbtb-card` 作用域。
 - 登录卡（4.0，`login.ftl` 基于 26.6.4 base 改写，字段名 / action / credentialId / passkeys 条件 UI 不变）：普通用户只用 Wargaming 与 QQ 登录。`social.providers` 按 alias 归类——`wargaming-asia/eu/na` 是主按钮（文案 `wbtbIdp_*`：亚服 / 欧服 / 北美服），其余（`idp-qq` 及以后新增的 IdP）在「或」之后作次按钮，不会因归类缺失而消失。用户名密码是运维后门：默认收在卡片底部低对比的「运维登录」`<details>`（无 JS 可用），登录失败或带回用户名时默认展开；无「记住我」「忘记密码」。无 Self Registration（realm 关闭）。卡片 kicker 显示当前季节（`wbtbSeason_*`）。
 - 品牌：topbar 复用主站官方 Logo（`resources/img/wotbtoolslogo.png`，256px/37KB 优化版）。白底来自图片本身且仓库无透明源，**不裁切、不拉伸、不换源**，仅以固定显示高度收敛视觉面积——desktop 36px、mobile(≤767)/tablet-portrait 28px；brand 无额外背景/padding。

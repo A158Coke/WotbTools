@@ -1,11 +1,11 @@
 # Tier X 专属俯视车型资产 — 全局生成规范（Global Generation Spec）
 
-> **正式契约（2026-08-19 迁移，PR91 Review 收敛）**：车型资产 = **Source-faithful PBR top-view
+> **正式契约**：车型资产 = **Source-faithful PBR top-view
 > asset**（texture-baked RGBA WebP，由 `frontend/scripts/bake-tier-x-topview.mjs` 确定性生成）。
 > 视觉信息全部来自 BlitzKit `model.glb` 的真实 LOD0 geometry + 内嵌材质/纹理
 > （baseColor / normal / occlusion / alpha），**禁止 AI / 人工绘制 geometry / 纹理**、
 > 禁止 intentional exaggeration、禁止 fake detail。
-> 几何上限 = BlitzKit/WoTB LOD0 source；runtime 可读性由 PR2 LOD/outline/label 解决。
+> 几何上限 = BlitzKit/WoTB LOD0 source；runtime 可读性由运行期 LOD/outline/label 解决。
 > 旧 `hull.svg / turret.svg`（extractor CLI 输出）仅为 **Legacy/debug extractor** 产物，不属于正式契约。
 
 ## 1. 文件结构与分层契约（正式）
@@ -21,7 +21,7 @@ frontend/src/vehicle-models/assets/<modelKey>/
 - **尺寸契约（RASTER_SIZE_RUNTIME_CONTRACT）**：hull.webp **固定 640×640**（320 logical）；
   turret.webp physical canvas **尺寸可变**（按 turret + mantlet + complete gun bounds 动态扩展），
   authoritative size / placement / pivot 一律来自顶层 `metadata.turretRaster`——
-  runtime 与后续 PR2 禁止假设 turret.webp 是 640×640（例：Grille 15 为 160×1010）。
+  runtime 禁止假设 turret.webp 是 640×640（例：Grille 15 为 160×1010）。
 - turretless 车型只有 `hull.webp`，gun/mantlet/casemate 已 bake 进 hull；**禁止为了统一代码伪造 turret**。
 - 目录内不允许出现任何其他文件（validator 拒绝）。
 - bake 契约：turreted = hull 场景（hull + tracks）+ turret 场景（selected turret + mantlet + gun）
@@ -100,7 +100,7 @@ frontend/src/vehicle-models/assets/<modelKey>/
   **不得**从 generation 推断 turret 尺寸）。
 - **fidelity 契约（正式资产强制）**：`generation.fidelity='high'`、`geometryScale='faithful'`、
   `visibleDetailRetentionTarget ∈ (0,1]`（visual QA target，非几何保留保证）。
-- **desaturate 语义**（Blocker 3 修复）：`neutralize` 的 amount = 去色强度（0=原色，1=纯灰），
+- **desaturate 语义**：`neutralize` 的 amount = 去色强度（0=原色，1=纯灰），
   公式 `rgb*(1-amount) + luma*amount`；bake 默认 `0.25` = 75% 原色 + 25% luma。
 - `turretPivot`：turreted 必填、x/y ∈ [0, 320]；turretless 禁止。
 - `turretRaster.pivotX/pivotY` 必须指向 WebP 内真实 turret ring pixel（raster 与 logical
