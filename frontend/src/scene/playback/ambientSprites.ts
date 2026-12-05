@@ -10,6 +10,7 @@ import { ambientSpriteFragment, ambientSpriteVertex } from './ambientSpriteShade
 type Pair = [number, number]
 type SizeKey = [number, number, number, number]
 type Vec3 = [number, number, number]
+type Vec4 = [number, number, number, number]
 type Axis = 'camera' | 'x' | 'y' | 'z'
 type Lod = { distances: number[]; active: boolean[] }
 
@@ -40,6 +41,9 @@ interface AmbientSprite {
   nativeLife?: boolean
   sortOrigin?: Vec3
   fresnel?: Pair
+  flow?: { texture: number; rect: Vec4; speed: number; strength: number; uvScale: Pair; uvSpeed: Pair }
+  noise?: { texture: number; rect: Vec4; speed: Pair; strength: number }
+  mask?: { texture: number; rect: Vec4 }
   randomFrameOnStart?: boolean
   randomFrameSeed?: number
   rotation?: number
@@ -60,13 +64,13 @@ const axes = { camera: 0, x: 1, y: 2, z: 3 }
 const vector = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every(Number.isFinite)
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const ramp = (keys: unknown): keys is SizeKey[] =>
-  Array.isArray(keys) && keys.length >= 1 && keys.length <= 8
+  Array.isArray(keys) && keys.length >= 1 && keys.length <= 64
     && keys.every((key, i) => vector(key, 4) && (i === 0 || key[0] > keys[i - 1][0]))
 
 function rampUniform(keys?: SizeKey[]) {
   if (!keys) return []
   const values = keys.map(key => new THREE.Vector4(...key))
-  return Array.from({ length: 8 }, (_, index) => values[Math.min(index, values.length - 1)])
+  return Array.from({ length: 64 }, (_, index) => values[Math.min(index, values.length - 1)])
 }
 
 function ambientSprite(value: unknown): value is AmbientSprite {
@@ -87,6 +91,13 @@ function ambientSprite(value: unknown): value is AmbientSprite {
     && (p.sortOrigin === undefined || (p.nativeLife === true && vector(p.sortOrigin, 3)))
     && (p.fresnel === undefined || (vector(p.fresnel, 2)
       && p.fresnel[0] >= 0 && p.fresnel[0] <= 1 && p.fresnel[1] > 0))
+    && (p.flow === undefined || (Number.isSafeInteger(p.flow.texture) && p.flow.texture >= 0
+      && vector(p.flow.rect, 4) && finite(p.flow.speed) && finite(p.flow.strength)
+      && vector(p.flow.uvScale, 2) && vector(p.flow.uvSpeed, 2)))
+    && (p.noise === undefined || (Number.isSafeInteger(p.noise.texture) && p.noise.texture >= 0
+      && vector(p.noise.rect, 4) && vector(p.noise.speed, 2) && finite(p.noise.strength)))
+    && (p.mask === undefined || (Number.isSafeInteger(p.mask.texture) && p.mask.texture >= 0
+      && vector(p.mask.rect, 4)))
     && (p.rotation === undefined || finite(p.rotation))
     && (p.nativeRotation === undefined || vector(p.nativeRotation, 3))
     && (p.prewarm === undefined || (Number.isFinite(p.prewarm) && p.prewarm >= 0))
@@ -136,7 +147,9 @@ function nativeSpriteBasis(axis: Axis, [x, y, z]: Vec3): THREE.Matrix3 {
   return basis.multiply(rotation)
 }
 
-export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture): THREE.ShaderMaterial {
+export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture,
+  flowTexture?: THREE.Texture | null, noiseTexture?: THREE.Texture | null,
+  maskTexture?: THREE.Texture | null): THREE.ShaderMaterial {
   const curve = Array.isArray(p.alpha) ? p.alpha : [[0, p.alpha]]
   texture.colorSpace = THREE.NoColorSpace
   return new THREE.ShaderMaterial({
@@ -146,6 +159,8 @@ export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture): TH
       FRAME_COUNT: p.frames.length, FADE_KEYS: curve.length, DISPLAY_LOD: p.lod ? 1 : 0,
       FRESNEL_ALPHA: p.fresnel ? 1 : 0, RANDOM_FRAME: p.randomFrameOnStart ? 1 : 0,
       SIZE_KEYS: p.sizeRamp ? 8 : 0, ALPHA_RAMP: p.alphaRamp ? 1 : 0,
+      SPRITE_FLOW: p.flow && flowTexture ? 1 : 0, SPRITE_NOISE: p.noise && noiseTexture ? 1 : 0,
+      SPRITE_MASK: p.mask && maskTexture ? 1 : 0,
       ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
       NATIVE_ROTATION: p.nativeRotation ? 1 : 0, PLAY_ONCE: p.playOnce ? 1 : 0,
       FRAME_SPEED_KEYS: p.frameSpeed?.keys.length ?? 0,
@@ -163,6 +178,17 @@ export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture): TH
       uEmitterOffset: { value: new THREE.Vector3(...(p.emitterOffset ?? [0, 0, 0])) },
       uFollowOffset: { value: new THREE.Vector3() },
       uSprite: { value: texture },
+      uFlow: { value: flowTexture ?? null },
+      uFlowRect: { value: new THREE.Vector4(...(p.flow?.rect ?? [0, 0, 1, 1])) },
+      uFlowRateAndStrength: { value: new THREE.Vector2(p.flow?.speed ?? 0, p.flow?.strength ?? 0) },
+      uFlowUvScale: { value: new THREE.Vector2(...(p.flow?.uvScale ?? [1, 1])) },
+      uFlowUvSpeed: { value: new THREE.Vector2(...(p.flow?.uvSpeed ?? [0, 0])) },
+      uNoise: { value: noiseTexture ?? null },
+      uNoiseRect: { value: new THREE.Vector4(...(p.noise?.rect ?? [0, 0, 1, 1])) },
+      uNoiseSpeed: { value: new THREE.Vector2(...(p.noise?.speed ?? [0, 0])) },
+      uNoiseStrength: { value: p.noise?.strength ?? 0 },
+      uMask: { value: maskTexture ?? null },
+      uMaskRect: { value: new THREE.Vector4(...(p.mask?.rect ?? [0, 0, 1, 1])) },
       uSize: { value: new THREE.Vector2(...p.size) },
       uFresnel: { value: new THREE.Vector2(...(p.fresnel ?? [0, 1])) },
       uSizeRampX: { value: rampUniform(p.sizeRamp?.[0]) },
@@ -210,16 +236,25 @@ export async function buildAmbientSprites(gltf: ParsedGltf) {
   const parser = gltf.parser
   if (!parser || !Array.isArray(entries)) return { group, materials }
   const textures = new Map<number, Promise<THREE.Texture | null>>()
+  const loadTexture = (index: number) => {
+    let loading = textures.get(index)
+    if (!loading) {
+      loading = parser.getDependency('texture', index).catch(() => null)
+      textures.set(index, loading)
+    }
+    return loading
+  }
   for (const entry of entries) {
     if (!ambientSprite(entry)) continue
-    let loading = textures.get(entry.texture)
-    if (!loading) {
-      loading = parser.getDependency('texture', entry.texture).catch(() => null)
-      textures.set(entry.texture, loading)
-    }
-    const texture = await loading
+    const texture = await loadTexture(entry.texture)
     if (!texture) continue
-    const material = makeSpriteMaterial(entry, texture)
+    const flow = entry.flow ? await loadTexture(entry.flow.texture) : null
+    if (entry.flow && !flow) continue
+    const noise = entry.noise ? await loadTexture(entry.noise.texture) : null
+    if (entry.noise && !noise) continue
+    const mask = entry.mask ? await loadTexture(entry.mask.texture) : null
+    if (entry.mask && !mask) continue
+    const material = makeSpriteMaterial(entry, texture, flow, noise, mask)
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(), material)
     mesh.position.set(...entry.position)
     if (entry.basis) mesh.quaternion.fromArray(entry.basis)

@@ -89,6 +89,44 @@ describe('scene-add sprite effects', () => {
     expect(material.fragmentShader).not.toContain('gl_FragColor.rgb *= coverage')
   })
 
+  it('loads authored flow and noise textures and enables their shader paths', async () => {
+    const main = new THREE.Texture()
+    const flow = new THREE.Texture()
+    const noise = new THREE.Texture()
+    const scene = new THREE.Group()
+    scene.userData.ambientSprites = [{
+      ...sprite,
+      flow: { texture: 8, rect: [0, 0, 1, 1], speed: 1, strength: .5, uvScale: [1, 1], uvSpeed: [0, 0] },
+      noise: { texture: 9, rect: [0, 0, 1, 1], speed: [1, 1], strength: .2 },
+      mask: { texture: 10, rect: [0, 0, 1, 1] },
+    }]
+    const mask = new THREE.Texture()
+    const getDependency = vi.fn(async (_kind: string, index: number) =>
+      index === 8 ? flow : index === 9 ? noise : index === 10 ? mask : main)
+    const loaded = await buildAmbientSprites({ scene, parser: { getDependency } })
+    expect(loaded.materials).toHaveLength(1)
+    const material = loaded.materials[0]
+    expect(material.defines.SPRITE_FLOW).toBe(1)
+    expect(material.defines.SPRITE_NOISE).toBe(1)
+    expect(material.defines.SPRITE_MASK).toBe(1)
+    expect(material.uniforms.uFlow.value).toBe(flow)
+    expect(material.uniforms.uNoise.value).toBe(noise)
+    expect(material.uniforms.uMask.value).toBe(mask)
+    expect(material.uniforms.uFlowRateAndStrength.value.toArray()).toEqual([1, .5])
+    expect(material.uniforms.uNoiseStrength.value).toBe(.2)
+  })
+
+  it('accepts long authored size ramps up to the 64-key shader table', async () => {
+    const keys = Array.from({ length: 16 }, (_, i) => [i / 15, 1 + i / 16, 0, 0])
+    const scene = new THREE.Group()
+    scene.userData.ambientSprites = [{ ...sprite, sizeRamp: [keys, keys] }]
+    const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(loaded.materials).toHaveLength(1)
+    expect(loaded.materials[0].uniforms.uSizeKeyCount.value.toArray()).toEqual([16, 16])
+    expect(loaded.materials[0].uniforms.uSizeRampX.value).toHaveLength(64)
+    expect(loaded.materials[0].vertexShader).toContain('uSizeRampX[64]')
+  })
+
   it('carries every authored atlas frame with its own trim for blend-next-frame', () => {
     const multiFrame = {
       ...sprite,
