@@ -33,6 +33,7 @@ esac
 
 guard_min_supported "$ANDROID_MIN_SUPPORTED_VERSION_CODE" "$VERSION_CODE"
 guard_local_first_cutover "$ANDROID_MIN_SUPPORTED_VERSION_CODE" "$VERSION_CODE"
+guard_client_compare_cutover "$ANDROID_MIN_SUPPORTED_VERSION_CODE" "$VERSION_CODE"
 FE_VERSIONS="$(python3 - <<'PY'
 import re
 text = open('frontend/src/platform/nativeBridgeContract.js', encoding='utf-8').read()

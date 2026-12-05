@@ -2,7 +2,8 @@
  * 版本变更页的数据层：catalog/summary 加载、release 校验、逐车详情与弹窗状态。
  * 与展示无关的部分集中在这里，组件只保留渲染辅助（AgentVersionDiff.vue ≤500 行）。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
+import { cancelVersionComparison } from '../version-compare/compareClient.js'
 import { useRoute, useRouter } from 'vue-router'
 import { navigateToDataset } from './useDataVersion.js'
 import { useVersionDiffSelection } from './useVersionDiffSelection.js'
@@ -349,6 +350,10 @@ export function useVersionDiffPage() {
     }
   }
   loadSummary.seq = 0
+  onScopeDispose(() => {
+    loadSummary.seq++
+    cancelVersionComparison()
+  })
 
   async function checkReleases(next: DiffPair, request: number) {
     const mismatches: Array<{ side: 'from' | 'to'; expected?: string; actual?: string | null }> = []
@@ -475,7 +480,10 @@ export function useVersionDiffPage() {
   }
 
   async function retryCatalog() {
-    if (await refreshSelection({ force: true }) === 'unchanged') void loadSummary(pair.value)
+    if (await refreshSelection({ force: true }) === 'unchanged') {
+      cancelVersionComparison()
+      void loadSummary(pair.value)
+    }
   }
 
   function schemaEntries(kind: 'added' | 'removed'): Array<[string, number]> {

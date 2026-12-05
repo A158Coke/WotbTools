@@ -207,6 +207,9 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
 
 ## 6. 自检探针（不看画面）
 
+- **版本比较**。用 Agent 静态资产服务提供两份已登记且有逐车、逐图变化的 dataset。从 WotbTools 的 `frontend/` 运行 `node scripts/browser-version-compare-compute.mjs`。可用 `WOTB_VERSION_DIFF_URL` 和 `WOTB_VERSION_DIFF_ASSETS` 指向实际端口。门禁确认旧比较接口不可用，再在浏览器 Worker 内算出摘要、逐车和逐图结果。
+- **更新版本比较器**。Worker 的 Python 文件与地图键表固定在 `frontend/src/version-compare/engine/source.json`。上游改动纳入客户端时，从该上游提交提取同路径文件，更新提交和逐文件 SHA-256，然后跑静态资产门禁。Pyodide 运行时由锁定的 pnpm 依赖随 Web、Android 和桌面构建分发。
+
 - **资产面**：`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8123/index.json` → `200`。
 - **引擎**（dev server 在跑）：
 

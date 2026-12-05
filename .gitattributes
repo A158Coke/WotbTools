@@ -17,3 +17,4 @@
 frontend/scripts/verify-agent-wasm-dist.mjs text eol=lf
 /ops/add-node text eol=lf
 /infra/ansible/** text eol=lf
+/frontend/src/version-compare/engine/** text eol=lf

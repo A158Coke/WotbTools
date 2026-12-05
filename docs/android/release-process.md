@@ -15,7 +15,7 @@ Stage 在主包回读、建 tag 和 staging 身份核验后，按作业启动时
 `android/gradle.properties:wotbVersion=X.Y.Z` 是**当前源码**版本，
 `versionCode=major*1_000_000+minor*1_000+patch`。stage 阶段以它为准，不接受版本覆盖；
 publish 阶段的候选版本由显式 `version` 输入决定：自动续跑传入 stage 解析出的同一版本，手动 recovery 由操作者显式给出（见下节）。
-当前源码版本为 **5.14.0 / 5014000**，见 [5.14.0](releases/5.14.0.md)。Native Bridge v4。最低支持版本由仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 决定（当前 5004001，5.4.1 起已在 production 生效），后续 minor/patch 不抬门槛。
+当前源码版本为 **6.0.0 / 6000000**，Native Bridge v4。仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 已设为 `6000000`，随 6.0.0 发布正式生效。 [Android 6.0.0](releases/6.0.0.md)
 `contracts/android-native-bridge.json` 是协议 SSOT；Gradle、Native 与前端声明必须一致。
 
 Android JVM 测试在 Gradle 依赖解析之外单独下载 Robolectric 框架包。测试进程使用 Maven Central 的 `repo.maven.apache.org` 入口，Robolectric 继续校验框架包的 SHA-512。
@@ -111,14 +111,14 @@ stage 或 publish 已发布重跑都会 fail closed（不再得到 no-op 成功�
 - **major 的发布动作（顺序固定）**：① **先把仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 设为 `X×1_000_000`** → ② 合并候选 PR → ③ 合并到 main 后由正式 workflow 自动执行：Android 自动 stage，以及该 PR 一并带来的基础设施改动（如 Caddy）→ ④ stage 成功即由 `Android Auto Publish` 自动请求 guarded publish（显式 `version=<候选>`、`auto_publish=true`）；它**不等待**基础设施 workflow → ⑤ publish 的 runtime readiness 是真正的 gate：基础设施未就绪时 fail-closed、不写 `version.json` → ⑥ 基础设施成功后对同一 immutable candidate 做 recovery publish，并回读 production `version.json`。真机测试不是这一步的审批门：stage 的技术门与 publish 现有守卫才是发布条件，真机冒烟 / 回归按「Rollout 与验证」在 rollout 之后执行。变量必须在合并/stage **之前**设置——stage preflight 本身就跑 `guard_min_supported` / `guard_local_first_cutover` / `guard_bridge_covered`，floor 没到位会 fail-closed，所以它不只是 publish 的前提。随候选 PR 一起改的基础设施**只能**在合并后由 main-only 的正式 workflow 部署（`caddy.yml` 的手动 dispatch 也只接受 `refs/heads/main` 且做 freshness 校验），不要求、也不允许在合并前部署——不要手工 SSH 改生产、不要从 PR 分支复制文件、不要放宽 workflow 门禁。
 - **发布说明**：继承门槛的 minor/patch 候选在 `docs/android/releases/<版本>.md` 的最低支持版本说明中写明抬升至 `X000000`（继承未发布的 `X.0.0` 门槛）。
 
-## Agent `/diffs` 数据通道门禁（5.8.0+）
+## Agent 版本比较数据门禁（5.8.0+）
 
-5.8.0 起 bundled frontend 含「版本变更」页，依赖资产 origin 的 `/diffs` 静态通道。为避免「文档写了前置、CI 不拦」：
+5.8.0 起 APK 内置「版本变更」页。各版本门禁按随包页面使用的数据通道检查。
 
 - `android-stage` 在 preflight 分类之后、构建/签名/落位之前执行 `scripts/android-release/steps/check-agent-diffs-ready.sh <origin> <wotbVersion>`；
 - publish readiness（`publish-08-api-readiness.sh`）对 staged 版本再执行一次；
-- 检查内容：`/diffs/index.json`（HTTP 200 / schema 1 / pair 非空）→ 每个 pair 的 `summary.json`（schema 1，且自带的 `pair.from/to` 的 `dataset`/`release` 必须与 index 逐项一致——旧 summary 放在新路径下同样失败）→ pair 两端 `/v/<dataset>/version.json` 的 `release` 与 pair 元数据一致（pair 的 `release` 必须是两端的非空字符串，缺字段/空值/错类型同样失败）；任一失败即 `exit 1`（stage 不会产生不可变候选）；前端 `fetchPairSummary` 也做同一身份校验，不一致直接进入错误态；
-- `wotbVersion < 5.8.0` 跳过（页面尚未随包）。通道发布后门禁自动放行，无需改代码。
+- 6.0.0 起从正式版本目录选出默认比较对，校验两侧公开版本戳、manifest SHA-256 及清单中的 `index.json` 和 `data/tank_cache.json`。Worker 比较时继续逐文件校验实际输入。
+- 5.9 至 5.14 使用版本目录、在线摘要和两侧版本戳。5.8.x 校验相邻版本静态 `/diffs` 的索引、摘要和版本戳。低于 5.8.0 的版本跳过该门禁。
 
 ## 两阶段发布（stage → publish）
 
@@ -320,7 +320,8 @@ Native Bearer runtime 请求头集合为 Authorization、Content-Type、Content-
 
 现行及历史强制更新门槛记录：
 
-- **5004001（5.4.1，当前生效）** —— Native Bridge v3 → v4 切换及客户端内置 bundle 放宽 dataset id `_` 字符集后的线上生效门槛。
+- **6000000（6.0.0，随该版本发布生效）**。版本比较改到客户端。退役旧计算端点前回读正式清单核对该下限。
+- **5004001（5.4.1）**。Native Bridge v3 → v4 切换及客户端内置 bundle 放宽 dataset id `_` 字符集。
 - **5004000（5.4.0，2026-11-14）** —— minor 强制更新例外：旧版（≤5.1.0）内置 bundle 早于 2026-11-11 dataset id `_` 字符集放宽，资产 origin 的 `11.21.0_1` 导致版本列表加载失败，同时配合前端切换至 Native Bridge v4。
 - **4001000（4.1.0，2026-11-04）** —— minor 强制更新例外：要求低于 4.1.0 的客户端升级以获取完整场景立体结构。
 - **3017007（3.17.7，2026-10-27）** —— patch 强制更新例外：要求低于 3.17.7 的客户端升级以获取隐藏段（盲炮）掉血在二次点亮兑现的血量链修复。

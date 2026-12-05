@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { execSync } from 'node:child_process'
-import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   NATIVE_AUTH_CAPABILITY,
@@ -19,6 +20,42 @@ const DEV_PROXY_TARGETS = Object.freeze({
   'production-remote': 'https://wotbtools.com',
 })
 const LOCAL_3D_ASSET_DIR = resolve(configDirectory, '../common/assets/map-3d-local')
+const comparePythonDirectory = dirname(createRequire(import.meta.url).resolve('pyodide'))
+const comparePythonFiles = new Map([
+  ['pyodide.mjs', 'text/javascript'],
+  ['pyodide.asm.js', 'text/javascript'],
+  ['pyodide.asm.wasm', 'application/wasm'],
+  ['python_stdlib.zip', 'application/zip'],
+  ['pyodide-lock.json', 'application/json'],
+])
+
+function comparePythonRuntime(outDir) {
+  return {
+    name: 'wotb-compare-python-runtime',
+    configureServer(server) {
+      server.middlewares.use('/compare-python', (req, res, next) => {
+        const name = (req.url || '').split('?')[0].slice(1)
+        const mime = comparePythonFiles.get(name)
+        if (!mime) return next()
+        res.setHeader('Content-Type', mime)
+        const stream = createReadStream(resolve(comparePythonDirectory, name))
+        stream.on('error', () => res.destroy())
+        res.on('close', () => stream.destroy())
+        stream.pipe(res)
+      })
+    },
+    closeBundle() {
+      const dir = resolve(outDir, 'compare-python')
+      mkdirSync(dir, { recursive: true })
+      for (const name of comparePythonFiles.keys()) {
+        copyFileSync(resolve(comparePythonDirectory, name), resolve(dir, name))
+      }
+      const notices = resolve(configDirectory, 'src/version-compare/engine')
+      copyFileSync(resolve(notices, 'LICENSE'), resolve(dir, 'AGENT-LICENSE.txt'))
+      copyFileSync(resolve(notices, 'PYODIDE-LICENSE.txt'), resolve(dir, 'PYODIDE-LICENSE.txt'))
+    },
+  }
+}
 
 function assetProxyTarget() {
   const target = (process.env.WOTB_ASSET_PROXY || '').trim()
@@ -168,6 +205,7 @@ export default defineConfig(({ command, mode }) => {
     test: { testTimeout: 10000, hookTimeout: 20000 },
     plugins: [
       vue(),
+      comparePythonRuntime(outDir),
       ...(mode === 'android' ? [{
         name: 'wotb-android-csp',
         transformIndexHtml: {
