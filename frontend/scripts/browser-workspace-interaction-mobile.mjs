@@ -462,18 +462,12 @@ export async function runReplayCollectionScenario(env) {
     check(failures, await page.evaluate(`!!document.querySelector('[data-testid="replay-battle-picker"]:not(button)')`), 'a single replay shows static battle context')
     const desktopHero = await page.probe(() => {
       const hero = document.querySelector('.workspace-head .showcase-hero')
-      const content = hero.querySelector('.showcase-hero-content')
-      const text = content.querySelector('.showcase-hero-text')
-      const heroStyle = getComputedStyle(hero)
-      const contentStyle = getComputedStyle(content)
-      const expectedHeight = text.getBoundingClientRect().height
-        + parseFloat(contentStyle.paddingBlockStart) + parseFloat(contentStyle.paddingBlockEnd)
-        + parseFloat(heroStyle.borderBlockStartWidth) + parseFloat(heroStyle.borderBlockEndWidth)
-      return { mode: hero.dataset.heightMode, height: hero.getBoundingClientRect().height, expectedHeight }
+      const { width, height } = hero.getBoundingClientRect()
+      return { mode: hero.dataset.heightMode, width, height }
     })
     const singleHero = Math.round(desktopHero.height)
-    check(failures, desktopHero.mode === 'content' && singleHero > 0 && Math.abs(desktopHero.height - desktopHero.expectedHeight) <= 2,
-      `replay hero must fit its content at 1440: ${JSON.stringify(desktopHero)}`)
+    check(failures, desktopHero.mode === 'cover' && singleHero >= Math.max(240, desktopHero.width * 0.26),
+      `replay hero must retain its image area at 1440: ${JSON.stringify(desktopHero)}`)
     const toolbarClearance = `(() => { const t = document.querySelector('.workspace-toolbar')?.getBoundingClientRect(); const h = document.querySelector('.workspace-head .showcase-hero')?.getBoundingClientRect(); return t && h ? Math.round(t.top - h.bottom) : -1 })()`
     check(failures, await page.evaluate(`${toolbarClearance} >= -2 && ${toolbarClearance} <= 24`), `replay toolbar must sit right below the hero: ${await page.evaluate(toolbarClearance)}`)
     const toolbar = await atPageTop('.workspace-toolbar')
@@ -486,11 +480,15 @@ export async function runReplayCollectionScenario(env) {
     await page.waitFor(() => innerHeight === 540 && !document.documentElement.classList.contains('desktop-shell'),
       { label: 'short window uses document scrolling' })
     const shortHero = await page.evaluate(heroHeight)
-    check(failures, shortHero >= 120 && shortHero <= 140, `replay hero must fall back to compact density in short windows: ${shortHero}`)
-    const shortTrigger = await atPageTop('[data-testid="collection-trigger"]')
-    check(failures, shortTrigger.scrollTop === 0 && shortTrigger.top >= shortTrigger.portTop
-      && shortTrigger.bottom > shortTrigger.top && shortTrigger.bottom <= shortTrigger.portBottom,
-    `collection trigger must fit within the initial 1920x540 viewport: ${JSON.stringify(shortTrigger)}`)
+    check(failures, shortHero >= 235, `replay hero must keep a cover in short windows: ${shortHero}`)
+    const shortTrigger = await page.probe(() => {
+      const button = document.querySelector('[data-testid="collection-trigger"]')
+      button.scrollIntoView({ block: 'center', behavior: 'instant' })
+      const { left, top, width, height, bottom } = button.getBoundingClientRect()
+      return top >= 0 && bottom <= innerHeight
+        && button.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+    })
+    check(failures, shortTrigger, 'collection trigger must be reachable at 1920x540')
     await page.emulate({ width: 1440, height: 900, touch: false })
 
     const broken = join(tempDir, 'broken.wotbreplay')
@@ -532,7 +530,7 @@ export async function runReplayCollectionScenario(env) {
       await page.evaluate(`document.querySelector('[data-testid="data-view-summary"]').click()`)
       await page.waitFor(() => !!document.querySelector('[data-testid="series-overview"]'), { label: 'Data summary' })
       const hero = await page.evaluate(heroHeight)
-      if (width === 390) check(failures, hero >= 88 && hero <= 110, `compact hero must stay 88-110px at 390: ${hero}`)
+      if (width === 390) check(failures, hero >= 155, `replay hero must keep a cover at 390px: ${hero}`)
       const { top } = await atPageTop('.workspace-content')
       if (limit) check(failures, top <= limit + hero, `Data content must start within ${limit}px + hero at ${width}: ${top} (hero ${hero})`)
       check(failures, !await page.evaluate(`!!document.querySelector('[data-testid="battle-picker"]')`), 'Data summary must not show a current battle picker')
