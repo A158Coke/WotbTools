@@ -115,7 +115,12 @@ function curve(keys: unknown, high = Infinity, low = 0): keys is Pair[] {
 function frequencyWind(value: unknown): value is FrequencyWind {
   const w = value as FrequencyWind | undefined
   return !!w && triple(w.direction) && pair(w.window) && 0 <= w.window[0] && w.window[0] < w.window[1]
-    && finite(w.power) && finite(w.bias) && finite(w.frequency) && w.frequency > 0
+    && finite(w.power) && finite(w.bias) && finite(w.frequency)
+    && (w.frequency > 0 || (finite(w.turbulence) && w.turbulence > 0))
+    && (w.turbulence === undefined || (finite(w.turbulence) && w.turbulence >= 0 && w.turbulence <= 100))
+    && (w.turbulenceFrequency === undefined || (finite(w.turbulenceFrequency) && w.turbulenceFrequency >= 0))
+    && (w.backward === undefined || (Number.isSafeInteger(w.backward) && w.backward >= 0 && w.backward <= 100))
+    && (w.velocityTurbulence === undefined || typeof w.velocityTurbulence === 'boolean')
 }
 
 function birthChannel(keys: Pair[], t: number): number {

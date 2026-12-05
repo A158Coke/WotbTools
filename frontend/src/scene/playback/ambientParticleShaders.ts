@@ -191,8 +191,21 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
                 if (layerTime < uFrequencyWindWindow[i].x || layerTime > uFrequencyWindWindow[i].y) continue;
                 vec4 wind = uFrequencyWindPower[i];
                 vec2 timing = uFrequencyWindTiming[i];
+                vec3 worldWind = mat3(modelMatrix) * wind.xyz;
+                vec4 turbulence = uFrequencyWindTurbulence[i];
+                if (turbulence.x != 0.0) {
+                  vec3 noise = particleWindNoise3(particleTime / aState.y, turbulence.y);
+                  if (mod(aWindColumn, 100.0) < 100.0 - turbulence.z && dot(worldWind, noise) < 0.0) noise = -noise;
+                  noise *= turbulence.x * dt;
+                  if (turbulence.w > 0.5) {
+                    float nativeSpeed = length(worldSpeed);
+                    worldSpeed = normalize(worldSpeed + noise) * nativeSpeed;
+                  } else {
+                    worldDisplacement += noise * dt;
+                  }
+                }
                 float multiplier = timing.y + particleWindNoise(particleTime / aState.y, timing.x);
-                worldSpeed += mat3(modelMatrix) * wind.xyz * (wind.w * 100.0 * dt * dt * multiplier);
+                worldSpeed += worldWind * (wind.w * 100.0 * dt * dt * multiplier);
               }
             #endif
             #if PARTICLE_GRAVITY

@@ -166,6 +166,20 @@ describe('scene-add particle effects', () => {
     expect(material.uniforms.uWindNoise.value.image).toMatchObject({ width: 59, height: 59 })
   })
 
+  it('accepts an authored turbulence-only wind and keeps its noise axes', () => {
+    const burst = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0, 0.1],
+      life: 0.08, lifeVariation: 0.05,
+      frequencyWinds: [{ window: [0, 15], direction: [0, 1, 0], power: 0, frequency: 0, bias: 1,
+        turbulence: 1, turbulenceFrequency: 0, backward: 0, velocityTurbulence: false }],
+    })
+    const { geometry } = buildParticleGeometry(burst)
+    const material = makeParticleMaterial(burst, new THREE.Texture(), geometry.instanceCount)
+    expect(material.defines.FREQUENCY_WINDS).toBe(1)
+    const value = material.uniforms.uFrequencyWindTurbulence.value[0]
+    expect([value.x, value.y, value.z, value.w]).toEqual([1, 0, 0, 0])
+    expect(material.uniforms.uWindNoise.value.image).toMatchObject({ width: 59, height: 59 })
+  })
+
   it('requests only shared and matching map-variant atlases', async () => {
     const scene = new THREE.Group()
     scene.userData.ambientParticles = [

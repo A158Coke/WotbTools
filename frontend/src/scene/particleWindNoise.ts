@@ -39,14 +39,19 @@ export function windNoise(age: number, frequency: number, seed: number, out: THR
 }
 
 // x = particle phase column, y = successive samples of the engine noise.
+// RGB carries the three noise axes used by the turbulence term.
 export function makeWindNoiseTexture() {
-  const values = new Float32Array(windNoiseSize * windNoiseSize)
+  const values = new Float32Array(windNoiseSize * windNoiseSize * 4)
   for (let row = 0; row < windNoiseSize; row++) {
     for (let column = 0; column < windNoiseSize; column++) {
-      values[row * windNoiseSize + column] = windNoiseCell(row, column).x
+      const cell = windNoiseCell(row, column)
+      const index = (row * windNoiseSize + column) * 4
+      values[index] = cell.x
+      values[index + 1] = cell.y
+      values[index + 2] = cell.z
     }
   }
-  const texture = new THREE.DataTexture(values, windNoiseSize, windNoiseSize, THREE.RedFormat, THREE.FloatType)
+  const texture = new THREE.DataTexture(values, windNoiseSize, windNoiseSize, THREE.RGBAFormat, THREE.FloatType)
   texture.needsUpdate = true
   return texture
 }
@@ -58,6 +63,11 @@ export type FrequencyWind = {
   power: number
   frequency: number
   bias: number
+  /** Constant ParticleForces.cpp turbulenceLine strength (0 = no turbulence). */
+  turbulence?: number
+  turbulenceFrequency?: number
+  backward?: number
+  velocityTurbulence?: boolean
 }
 
 export const frequencyWindGlsl = /* glsl */ `
@@ -67,6 +77,7 @@ export const frequencyWindGlsl = /* glsl */ `
     uniform vec2 uFrequencyWindWindow[FREQUENCY_WINDS];
     uniform vec4 uFrequencyWindPower[FREQUENCY_WINDS];
     uniform vec2 uFrequencyWindTiming[FREQUENCY_WINDS];
+    uniform vec4 uFrequencyWindTurbulence[FREQUENCY_WINDS];
     float particleWindNoise(float age, float frequency) {
       const float width = ${windNoiseSize}.0;
       float coord = age * width * frequency + aWindColumn;
@@ -74,6 +85,14 @@ export const frequencyWindGlsl = /* glsl */ `
       vec2 base = vec2(aWindColumn + 0.5, a + 0.5) / width;
       vec2 next = vec2(base.x, (mod(a + 1.0, width) + 0.5) / width);
       return mix(texture2D(uWindNoise, base).r, texture2D(uWindNoise, next).r, fract(coord));
+    }
+    vec3 particleWindNoise3(float age, float frequency) {
+      const float width = ${windNoiseSize}.0;
+      float coord = age * width * frequency + aWindColumn;
+      float a = mod(floor(coord), width);
+      vec2 base = vec2(aWindColumn + 0.5, a + 0.5) / width;
+      vec2 next = vec2(base.x, (mod(a + 1.0, width) + 0.5) / width);
+      return mix(texture2D(uWindNoise, base).rgb, texture2D(uWindNoise, next).rgb, fract(coord));
     }
   #endif
 `
@@ -85,5 +104,7 @@ export function frequencyWindUniforms(winds?: FrequencyWind[]): Record<string, T
     uFrequencyWindWindow: { value: winds.map(w => new THREE.Vector2(...w.window)) },
     uFrequencyWindPower: { value: winds.map(w => new THREE.Vector4(...w.direction, w.power)) },
     uFrequencyWindTiming: { value: winds.map(w => new THREE.Vector2(w.frequency, w.bias)) },
+    uFrequencyWindTurbulence: { value: winds.map(w =>
+      new THREE.Vector4(w.turbulence ?? 0, w.turbulenceFrequency ?? 0, w.backward ?? 0, w.velocityTurbulence ? 1 : 0)) },
   }
 }
