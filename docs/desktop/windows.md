@@ -79,6 +79,8 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 
 ### 0.9.1 覆盖升级与客户端版本比较
 
+[0.9.1 实机验收及匿名回读](windows-preview-0.9.1-acceptance.md)。
+
 [跟踪 0.9.1 Preview 发布及验收](https://github.com/A158Coke/WotbTools/issues/1193)。Windows 构建检查 Vite 页面引用的比较 Worker、引擎 ZIP 的上游 SHA-256、锁定的 Pyodide 运行时和许可证。electron-builder 完成后，在 `resources/app/ui` 对这些文件重新核对 SHA-256，通过后才导出发布制品。
 
 - 先对照 0.9.0 首发记录核验原安装器的来源、签名和摘要。在同一 Windows 用户下记录安装路径、有效 WG 身份与区服、主题、语言、回放偏好和已有持久业务样本。完全退出后备份 `%APPDATA%\WoTBTools`，保留原安装器。

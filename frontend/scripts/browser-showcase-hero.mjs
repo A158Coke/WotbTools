@@ -55,9 +55,8 @@ function heroProbe() {
   const positions = cs.backgroundPosition.split(',').map(s => s.trim())
   const rect = section.getBoundingClientRect()
   const content = section.querySelector('.showcase-hero-content')
-  const contentStyle = getComputedStyle(content), sectionStyle = getComputedStyle(section)
-  const textHeight = section.querySelector('.showcase-hero-text').getBoundingClientRect().height
-  const contentHeight = textHeight + parseFloat(contentStyle.paddingTop) + parseFloat(contentStyle.paddingBottom)
+  const sectionStyle = getComputedStyle(section)
+  const contentHeight = content.getBoundingClientRect().height
     + parseFloat(sectionStyle.borderTopWidth) + parseFloat(sectionStyle.borderBottomWidth)
   return {
     section: section.dataset.section ?? null,
@@ -119,6 +118,30 @@ function assertMobileCompact(hero, { section, position }) {
 const screenshotDirectory = resolve('../tmp/section-heroes')
 await mkdir(screenshotDirectory, { recursive: true })
 const directory = createAdminDirectory()
+const profileNicknames = ['Atlas', 'North_America_Training_Atlas', 'Atlas'.repeat(24)]
+let profileNickname = profileNicknames[0]
+const toolActions = {
+  'agent-tankopedia': '[data-testid=tank-search]',
+  'map-preview': '[data-testid=map-search]',
+  replay: '[data-testid=file-uploader-empty] .dropzone-actions',
+  'league-broadcasts': '[data-testid=broadcast-toolbar]',
+  recommendations: '[data-testid=recommendation-tabs]',
+  creators: '[data-testid=creator-category-all]',
+  'recommended-videos': '[data-testid=creator-category-all]',
+}
+let populateTables = false
+const hofRows = Array.from({ length: 12 }, (_, index) => ({
+  id: index + 1, rank: index + 1, tankId: FIXTURE_TANK_ID, tankName: 'E 100', nickname: 'Fixture_' + (index + 1),
+  damageDealt: 7640 - index * 230, battleType: 'RANDOM', mapName: 'faust', version: '11.15',
+  battleTime: '2026-01-01T00:00:00Z', createdAt: '2026-01-02T00:00:00Z', replayAvailable: false,
+}))
+const leagueEvent = { id: 1, version: 1, year: 2026, region: 'CN', season: 'SUMMER', roundCount: 4,
+  daysPerRound: 2, dayLabels: ['Day 1', 'Day 2'], configLocked: false }
+const leagueStandings = {
+  event: leagueEvent,
+  days: [{ roundNumber: 1, dayNumber: 1, label: 'Day 1', published: true }],
+  rows: Array.from({ length: 12 }, (_, i) => ({ rank: i + 1, clanTag: 'CLAN-' + (i + 1), totalPoints: 24 - i, rounds: [] })),
+}
 const fixtureData = new Map([
   ['/api/users/profile', { id: 7, keycloakUserId: 'fixture-user', username: 'fixture', displayName: 'Fixture', wotbServer: 'CN', wotbAccountSource: 'MANUAL' }],
   ['/fixture-assets/data/tank_cache.json', FIXTURE_TANK_CACHE],
@@ -126,6 +149,25 @@ const fixtureData = new Map([
   ['/fixture-assets/index.json', { schema: 1, maps: { 26: { key: 'faust', display: 'Faust' } } }],
 ])
 const { server, origin } = await startFixtureServer({ middleware(req, res, next) {
+  const path = req.url.split('?')[0]
+  const list = { page: 1, size: 50, totalPages: 1 }
+  const data = path === '/api/hof/vehicle-options' ? []
+    : path === '/api/hof' ? { ...list, items: hofRows, totalItems: hofRows.length }
+    : ['/api/hof/hundred', '/api/hof/mark3'].includes(path)
+      ? { ...list, items: [], totalItems: 0, vehicleId: null, vehicleName: '' }
+      : path === '/api/tournaments' ? [leagueEvent] : path === '/api/tournaments/1/standings' ? leagueStandings : undefined
+  if (populateTables && data) {
+    res.setHeader('Content-Type', 'application/json')
+    return res.end(JSON.stringify(data))
+  }
+  if (req.url === '/download/android/version.json') {
+    res.setHeader('Content-Type', 'application/json')
+    return res.end(JSON.stringify({ latestVersionName: '1.2.3', apkUrl: '/download/android/fixture.apk', apkSizeBytes: 80 * 1024 ** 2 }))
+  }
+  if (req.url === '/api/users/profile') {
+    res.setHeader('Content-Type', 'application/json')
+    return res.end(JSON.stringify({ ...fixtureData.get(req.url), displayName: profileNickname }))
+  }
   if (fixtureData.has(req.url)) {
     res.setHeader('Content-Type', 'application/json')
     return res.end(JSON.stringify(fixtureData.get(req.url)))
@@ -153,6 +195,94 @@ try {
     return { targetId, page }
   }
 
+
+  for (const [index, nickname] of profileNicknames.entries()) {
+    profileNickname = nickname
+    for (const width of [1366, 390]) {
+      const view = 'profile'
+      const { targetId, page } = await openAppPage({ width, height: width === 390 ? 844 : 900, view, extraAuth: '&ws-auth=1', locale: 'en', readySelector: '.profile-left .info-value' })
+      try {
+        await page.animationsSettled()
+        const { title, identity, lines, clipped, overflow, action } = await page.probe(() => {
+          const title = document.querySelector('.profile-hero h1')
+          const identity = document.querySelector('.profile-left .info-value')
+          const box = title.getBoundingClientRect()
+          const profile = document.querySelector('.profile-page').getBoundingClientRect()
+          const panels = [...document.querySelectorAll('.profile-card, .profile-hero')]
+          const buttons = [...document.querySelectorAll('.profile-hero button, .profile-hero a')]
+          return {
+            title: title.textContent, identity: identity.textContent,
+            lines: Math.round(box.height / parseFloat(getComputedStyle(title).lineHeight)),
+            clipped: title.scrollWidth > title.clientWidth,
+            overflow: document.documentElement.scrollWidth > innerWidth || identity.scrollWidth > identity.clientWidth + 1
+              || panels.some(panel => panel.getBoundingClientRect().right > profile.right + 1),
+            action: buttons.length && buttons.every(button => button.getBoundingClientRect().right <= innerWidth),
+          }
+        })
+        assert.equal(title, nickname)
+        assert.equal(identity, nickname)
+        assert.equal(lines, 1)
+        if (width === 1366 && index < 2) assert.equal(clipped, false)
+        assert.ok(!overflow && action, 'nickname and actions must stay within the viewport')
+        const shot = await chrome.client.send('Page.captureScreenshot', { format: 'webp', quality: 80 }, page.sessionId)
+        await writeFile(resolve(screenshotDirectory, `profile-nickname-${index}-${width}.webp`), Buffer.from(shot.data, 'base64'))
+      } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
+    }
+  }
+  profileNickname = profileNicknames[0]
+
+
+  populateTables = true
+  for (const [view, selector] of [['hof', '.hof-board-body tbody tr'], ['tournament-points', '.tournament-table tbody tr']]) {
+    for (const width of [1366, 390]) {
+      const { targetId, page } = await openAppPage({ width, height: width === 390 ? 844 : 900, view, locale: 'en' })
+      try {
+        const isHof = view === 'hof'
+        const visibleResult = isHof && width === 390 ? '[data-testid=hof-podium]' : selector
+        await page.waitForValue(`!!document.querySelector(${JSON.stringify(visibleResult)})`, Boolean)
+        await page.animationsSettled()
+        const observation = await page.callWith(({ isHof, width }) => {
+          const wrap = document.querySelector(isHof ? '.hof-board-body' : '.tournament-table-wrap')
+          const target = document.querySelector(isHof ? '[data-testid=hof-podium]' : '.tournament-table tbody .clan')
+          const header = wrap.querySelector('thead')?.getBoundingClientRect()
+          const row = wrap.querySelector('tbody tr')?.getBoundingClientRect()
+          const top = target.getBoundingClientRect().left
+          const scrollsHorizontally = wrap.scrollWidth > wrap.clientWidth
+          const outerRight = wrap.getBoundingClientRect().right
+          const innerTop = width === 390 ? 0 : wrap.getBoundingClientRect().top
+          if (scrollsHorizontally) wrap.scrollLeft = wrap.scrollWidth
+          const moved = target.getBoundingClientRect().left - top
+          return {
+            firstRowVisible: !!row && header.top >= innerTop - 1 && row.bottom <= Math.min(innerHeight, wrap.getBoundingClientRect().bottom) + 1,
+            podiumSeparated: isHof && !wrap.contains(target),
+            scrollsHorizontally, hint: !!document.querySelector('.tournament-scroll-hint'),
+            targetVisibleAfterScroll: target.getBoundingClientRect().left >= wrap.getBoundingClientRect().left - 1
+              && target.getBoundingClientRect().right <= outerRight + 1,
+            stickyAtStart: Math.abs(target.getBoundingClientRect().left - wrap.getBoundingClientRect().left - wrap.clientLeft) <= 1,
+            moved, scrollLeft: wrap.scrollLeft, tabindex: wrap.getAttribute('tabindex'),
+          }
+        }, { isHof, width })
+        if (isHof) {
+          assert.ok(observation.podiumSeparated && Math.abs(observation.moved) <= 1, JSON.stringify(observation))
+          if (width === 1366) assert.ok(observation.firstRowVisible, JSON.stringify(observation))
+        } else {
+          assert.equal(observation.hint, observation.scrollsHorizontally, JSON.stringify(observation))
+          assert.equal(observation.tabindex, '0')
+          if (width === 390) assert.ok(observation.scrollLeft > 0 && observation.stickyAtStart && observation.targetVisibleAfterScroll, JSON.stringify(observation))
+        }
+        if (!isHof && width === 390) {
+          await page.evaluate("document.querySelector('.tournament-table tbody').rows[2].scrollIntoView({ block: 'center', inline: 'nearest' })")
+          await page.evaluate("document.querySelector('.tournament-table-wrap').scrollLeft = document.querySelector('.tournament-table-wrap').scrollWidth")
+        }
+        const shot = await chrome.client.send('Page.captureScreenshot', { format: 'webp', quality: 80 }, page.sessionId)
+        await writeFile(resolve(screenshotDirectory, `standings-${view}-${width}.webp`), Buffer.from(shot.data, 'base64'))
+        console.log('[browser-showcase-hero] populated table', view, width, observation)
+      } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
+    }
+  }
+
+  populateTables = false
+
   // Exercise the real routes so a page-specific thumbnail or missing gutter fails here.
   for (const [section, views] of Object.entries({
     tankopedia: ['agent-tankopedia'],
@@ -171,7 +301,7 @@ try {
       try {
         await page.waitForValue("document.querySelector('.showcase-hero')?.dataset.section", value => value === section)
         const hero = await page.probe(heroProbe)
-        if (['admin-ai-review-feedback', 'admin-site-feedback', 'admin-users', 'hof-admin', 'tournament-points', 'hof', 'hof&tab=hundred', 'hof&tab=mark3'].includes(view)) assertContentHeight(hero, view)
+        if (view in toolActions || ['android', 'profile', 'admin-ai-review-feedback', 'admin-site-feedback', 'admin-users', 'hof-admin', 'tournament-points', 'hof', 'hof&tab=hundred', 'hof&tab=mark3'].includes(view)) assertContentHeight(hero, view)
         else assert.equal(hero.height, 480, view + ' expanded height')
         assert.ok(Math.abs(hero.artWidth - hero.width) <= 2, `${view} art width ${hero.artWidth} of ${hero.width}`)
         assert.equal(hero.backgroundSize, 'cover', view)
@@ -183,6 +313,11 @@ try {
           await page.waitForValue("!!document.querySelector('[data-testid=map-search]')", Boolean)
         }
         if (view === 'agent-tankopedia') await page.waitForValue("!!document.querySelector('[data-testid=tankopedia-count]')", Boolean)
+        if (view in toolActions) {
+          const selector = JSON.stringify(toolActions[view])
+          await page.waitForValue(`!!document.querySelector(${selector})`, Boolean)
+          assert.ok(await page.evaluate(`document.querySelector(${selector}).getBoundingClientRect().bottom <= innerHeight`), view + ' primary action is below the fold')
+        }
         await page.evaluate('document.fonts.ready')
         await page.probe(async () => {
           const img = new Image()
@@ -197,6 +332,8 @@ try {
         const mobile = await page.probe(heroProbe)
         assert.ok(mobile.width > 0 && mobile.width <= 390 && mobile.height > 0, view + ' mobile banner bounds')
         assert.ok(mobile.titleBottom <= mobile.heroBottom, view + ' mobile title bounds')
+        const mobileShot = await chrome.client.send('Page.captureScreenshot', { format: 'webp', quality: 80 }, page.sessionId)
+        await writeFile(resolve(screenshotDirectory, view.replaceAll('&', '-') + '-390.webp'), Buffer.from(mobileShot.data, 'base64'))
         console.log('[browser-showcase-hero] ' + view + ' desktop and mobile passed')
       } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
     }
@@ -314,12 +451,10 @@ try {
     try {
       const probe = heroProbe
       const desktop = await page.probe(probe)
-      // 桌面固定外壳下，带 page-fill 的榜单页（HoF / 积分榜）使用紧凑主视觉，
-      // league-broadcasts 仍保持完整主视觉。
+      // 榜单采用 compact，联赛回放保留描述；三个页面都按内容决定桌面封面高度。
       const compact = view !== 'league-broadcasts'
       assert.equal(desktop.compact, compact, `desktop hero on ${view} must ${compact ? '' : 'not '}be compact`)
-      if (compact) assertContentHeight(desktop, view)
-      else assert.equal(desktop.height, 480, view + ' shared section height')
+      assertContentHeight(desktop, view)
       assert.ok(desktop.titleBottom <= desktop.heroBottom, `desktop ${view} title must stay inside the banner`)
       const text = await page.probe(fullTextProbe)
       assert.ok(text.kickerH === null || text.kickerH <= 30, `full hero kicker on ${view} must keep its natural row height (grid rows must not stretch): ${text.kickerH}`)
