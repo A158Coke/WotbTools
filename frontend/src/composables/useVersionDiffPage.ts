@@ -2,15 +2,18 @@
  * 版本变更页的数据层：catalog/summary 加载、release 校验、逐车详情与弹窗状态。
  * 与展示无关的部分集中在这里，组件只保留渲染辅助（AgentVersionDiff.vue ≤500 行）。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
+import { cancelVersionComparison } from '../version-compare/compareClient.js'
 import { useRoute, useRouter } from 'vue-router'
 import { navigateToDataset } from './useDataVersion.js'
 import { useVersionDiffSelection } from './useVersionDiffSelection.js'
 import {
-  datasetAssetUrl, fetchDatasetParamsFormat, fetchDatasetTank, fetchDatasetTankCrops, fetchMapDiff, fetchMatchingTopConfig, fetchPairSummary,
+  fetchDatasetParamsFormat, fetchDatasetTank, fetchDatasetTankCrops, fetchMapDiff, fetchMatchingTopConfig, fetchPairSummary,
   fetchTankDiff,
 } from './useVersionDiff.js'
 import type { DiffPair } from './useVersionDiff.js'
+import { findComparisonReleaseMismatches } from './versionDiffReleaseCheck.js'
+import type { ComparisonReleaseMismatch } from './versionDiffReleaseCheck.js'
 import { encyclopediaParameterRows, needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
 import type { AppearanceChangeRow } from '../components/version-diff/versionDiffAppearance.js'
 import type { DiffChange } from '../components/version-diff/versionDiffFormat.js'
@@ -140,7 +143,7 @@ export function useVersionDiffPage() {
   const summary = ref<DiffSummary | null>(null)
   const summaryState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const summaryError = ref('')
-  const releaseMismatch = ref<Array<{ side: 'from' | 'to'; expected?: string; actual?: string | null }>>([])
+  const releaseMismatch = ref<ComparisonReleaseMismatch[]>([])
   const armorVerification = ref<'pending' | 'verified' | 'mismatch'>('pending')
   const paramFormat = ref<Record<string, unknown> | null>(null)
   const statDetails = ref<Record<string, DiffTankDetail>>({})
@@ -349,26 +352,13 @@ export function useVersionDiffPage() {
     }
   }
   loadSummary.seq = 0
+  onScopeDispose(() => {
+    loadSummary.seq++
+    cancelVersionComparison()
+  })
 
   async function checkReleases(next: DiffPair, request: number) {
-    const mismatches: Array<{ side: 'from' | 'to'; expected?: string; actual?: string | null }> = []
-    const sides: Array<'from' | 'to'> = ['from', 'to']
-    for (const side of sides) {
-      const identity = next[side]
-      try {
-        const response = await fetch(datasetAssetUrl(identity.dataset, '/version.json'), { cache: 'no-cache' })
-        if (!response.ok) {
-          mismatches.push({ side, expected: identity.release, actual: null })
-          continue
-        }
-        const doc = await response.json()
-        if (doc.release !== identity.release || doc.manifest_sha256 !== identity.manifestSha256) {
-          mismatches.push({ side, expected: identity.release, actual: doc.release })
-        }
-      } catch {
-        mismatches.push({ side, expected: identity.release, actual: null })
-      }
-    }
+    const mismatches = await findComparisonReleaseMismatches(next)
     if (request !== loadSummary.seq) return
     releaseMismatch.value = mismatches
     armorVerification.value = mismatches.length ? 'mismatch' : 'verified'
@@ -475,7 +465,10 @@ export function useVersionDiffPage() {
   }
 
   async function retryCatalog() {
-    if (await refreshSelection({ force: true }) === 'unchanged') void loadSummary(pair.value)
+    if (await refreshSelection({ force: true }) === 'unchanged') {
+      cancelVersionComparison()
+      void loadSummary(pair.value)
+    }
   }
 
   function schemaEntries(kind: 'added' | 'removed'): Array<[string, number]> {

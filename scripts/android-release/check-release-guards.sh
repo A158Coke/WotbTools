@@ -60,6 +60,14 @@ guard_local_first_cutover() {
   fi
 }
 
+guard_client_compare_cutover() {
+  local min_supported="$1" new_code="$2"
+  if [ "$new_code" -ge 6000000 ] && [ "$min_supported" -lt 6000000 ]; then
+    guard_error "On-device version comparison requires ANDROID_MIN_SUPPORTED_VERSION_CODE >= 6000000 before the asset origin retires compare/v1"
+    return 1
+  fi
+}
+
 guard_bridge_covered() {
   local prod_bridge="$1" head_bridge="$2" fe_versions="$3" min_supported="$4" new_code="$5"
   case "$prod_bridge" in

@@ -1,23 +1,7 @@
 name: wotbtools-asset-origin
 
-# Origin for Agent assets, request-time comparisons, and Android downloads.
-# Asset data and comparison code are provisioned as read-only host releases.
+# Origin for static Agent assets and app downloads.
 services:
-  compare:
-    image: python:3.13-slim
-    command: ["python", "-B", "/opt/compare/tools/serve_version_compare.py", "--bind", "0.0.0.0", "--datasets-root", "/srv/wotb-assets/datasets"]
-    user: "65534:65534"
-    read_only: true
-    volumes:
-      - /srv/wotb-compare/current:/opt/compare:ro
-      - /srv/wotb-assets:/srv/wotb-assets:ro
-    restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "20m"
-        max-file: "3"
-
   caddy:
     image: caddy:2.10.2-alpine
     ports:
