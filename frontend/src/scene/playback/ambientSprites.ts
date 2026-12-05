@@ -68,9 +68,7 @@ const ramp = (keys: unknown, maxKeys = 64): keys is SizeKey[] =>
     && keys.every((key, i) => vector(key, 4) && (i === 0 || key[0] > keys[i - 1][0]))
 
 function rampUniform(keys?: SizeKey[]) {
-  if (!keys) return []
-  const values = keys.map(key => new THREE.Vector4(...key))
-  return Array.from({ length: 64 }, (_, index) => values[Math.min(index, values.length - 1)])
+  return keys?.map(key => new THREE.Vector4(...key)) ?? []
 }
 
 function ambientSprite(value: unknown): value is AmbientSprite {
@@ -194,9 +192,7 @@ export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture,
       uSizeRampX: { value: rampUniform(p.sizeRamp?.[0]) },
       uSizeRampY: { value: rampUniform(p.sizeRamp?.[1]) },
       uAlphaRamp: { value: rampUniform(p.alphaRamp) },
-      uAlphaRampCount: { value: p.alphaRamp?.length ?? 0 },
       uAlphaSteps: { value: p.alphaSteps ?? 0 },
-      uSizeKeyCount: { value: new THREE.Vector2(p.sizeRamp?.[0].length ?? 0, p.sizeRamp?.[1].length ?? 0) },
       uFrameSeed: { value: p.randomFrameSeed ?? 0 },
       uRotation: { value: p.rotation ?? 0 },
       uNativeBasis: { value: nativeSpriteBasis(p.axes, p.nativeRotation ?? [0, 0, 0]) },
@@ -219,7 +215,8 @@ export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture,
       uLodDistances: { value: new THREE.Vector4(...(p.lod?.distances ?? [0, 0, 0, 0])) },
       uLodMask: { value: new THREE.Vector4(...(p.lod?.active.map(Number) ?? [1, 1, 1, 1])) },
     },
-    vertexShader: ambientSpriteVertex,
+    vertexShader: ambientSpriteVertex(
+      p.sizeRamp?.[0].length ?? 0, p.sizeRamp?.[1].length ?? 0, p.alphaRamp?.length ?? 0),
     fragmentShader: ambientSpriteFragment(p.blend),
     ...particleBlendState(p.blend),
     transparent: true,

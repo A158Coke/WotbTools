@@ -187,6 +187,17 @@ try {
       noise: { texture: 0, rect: [0, 0, 1, 1], speed: [1, 1], strength: .2 },
       mask: { texture: 0, rect: [0, 0, 1, 1] },
     }, texture, texture, texture, texture))
+    // Curve tables are sized to the authored key counts; compile the generated
+    // functions for unequal size ramps and an eight-key segmented alpha ramp.
+    const curveSpriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(), makeSpriteMaterial({
+      ...spriteEntry,
+      sizeRamp: [
+        [[0, 1, 0, 0], [0.5, 2, 0, 0], [1, .5, 0, 0]],
+        [[0, 1, 0, 0], [1, 3, 0, 0]],
+      ],
+      alphaRamp: Array.from({ length: 8 }, (_, i) => [i / 7, 1 - i / 8, 0, 0]),
+      alphaSteps: 0,
+    }, texture))
     const particleMesh = new THREE.Mesh(buildParticleGeometry(particleEntry).geometry,
       makeParticleMaterial(particleEntry, texture, 90 / 60))
     const flowMesh = new THREE.Mesh(new THREE.PlaneGeometry(), makeMeshParticleMaterial({
@@ -200,10 +211,10 @@ try {
       },
     }, texture, texture, texture))
     const ambientScene = new THREE.Scene()
-    ambientScene.add(spriteMesh, flowSpriteMesh, particleMesh, flowMesh)
+    ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh, flowMesh)
     renderer.render(ambientScene, camera)
     logRenderer.render(ambientScene, camera)
-    built.push('appearance particle sprites, flow/noise/mask sprites, rate emitters and animated flow')
+    built.push('appearance particle sprites, flow/noise/mask sprites, sized curve tables, rate emitters and animated flow')
   }
   renderer.render(scene, camera)
   const fxScene = new THREE.Scene()

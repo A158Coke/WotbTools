@@ -117,19 +117,64 @@ describe('scene-add sprite effects', () => {
     expect(material.uniforms.uFlowUvSpeed.value.toArray()).toEqual([.1, .2])
     expect(material.uniforms.uNoiseStrength.value).toBe(.2)
     expect(material.fragmentShader).toContain('(atlasUv - frameRect.xy) / frameRect.zw')
-    expect(material.fragmentShader).toContain('uFlowUvScale')
+    // Scaling, scrolling, noise and flow displacement stay inside the frame
+    // that owns the sample; a neighbouring atlas cell is never read.
+    expect(material.fragmentShader).toContain('fract(local * uFlowUvScale + vAge * uFlowUvSpeed)')
+    expect(material.fragmentShader).toContain('fract(frameLocal + direction * offsets.x)')
+    expect(material.fragmentShader).toContain('fract(frameLocal + direction * offsets.y)')
+    expect(material.fragmentShader).not.toContain('uv = frameRect.xy + (atlasUv - frameRect.xy) * uFlowUvScale')
     expect(material.fragmentShader).toContain('sprite *= texture2D(uMask, uMaskRect.xy + local * uMaskRect.zw)')
   })
 
-  it('accepts long authored size ramps up to the 64-key shader table', async () => {
+  it('maps frame-local noise into the owning frame rect', () => {
+    const material = makeSpriteMaterial(spriteEntry({
+      ...sprite,
+      frames: [
+        [0, 0, 0.5, 1, 0, 0, 1, 1],
+        [0.5, 0, 0.5, 1, 0, 0, 1, 1],
+      ],
+      noise: { texture: 9, rect: [0, 0, 1, 1], speed: [1, 1], strength: .5 },
+    }), new THREE.Texture(), null, new THREE.Texture())
+    const shader = material.fragmentShader
+    expect(shader).toContain('fract(frameLocal + vec2((noise * 2.0 - 1.0) * uNoiseStrength))')
+    expect(shader).toContain('frameRect.xy + clamp(frameLocal, 0.0, 1.0) * frameRect.zw')
+  })
+
+  it('sizes the authored size-ramp table to its actual key count (up to 64)', async () => {
     const keys = Array.from({ length: 16 }, (_, i) => [i / 15, 1 + i / 16, 0, 0])
     const scene = new THREE.Group()
     scene.userData.ambientSprites = [{ ...sprite, sizeRamp: [keys, keys] }]
     const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
     expect(loaded.materials).toHaveLength(1)
-    expect(loaded.materials[0].uniforms.uSizeKeyCount.value.toArray()).toEqual([16, 16])
-    expect(loaded.materials[0].uniforms.uSizeRampX.value).toHaveLength(64)
-    expect(loaded.materials[0].vertexShader).toContain('uSizeRampX[64]')
+    expect(loaded.materials[0].uniforms.uSizeRampX.value).toHaveLength(16)
+    expect(loaded.materials[0].vertexShader).toContain('uSizeRampX[16]')
+    expect(loaded.materials[0].vertexShader).toContain('uSizeRampY[16]')
+  })
+
+  it('keeps a full 32-frame atlas with 64-key size and 8-key alpha curves inside the uniform budget', async () => {
+    const frames = Array.from({ length: 32 }, (_, i) => [i / 32, 0, 1 / 32, 1, 0, 0, 1, 1])
+    const sizeKeys = Array.from({ length: 64 }, (_, i) => [i / 63, 1 + i / 64, 0, 0])
+    const alphaKeys = Array.from({ length: 8 }, (_, i) => [i / 7, 1, 0, 0])
+    const scene = new THREE.Group()
+    scene.userData.ambientSprites = [{
+      ...sprite, frames, sizeRamp: [sizeKeys, sizeKeys], alphaRamp: alphaKeys, alphaSteps: 0,
+    }]
+    const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(loaded.materials).toHaveLength(1)
+    const material = loaded.materials[0]
+    expect(material.uniforms.uSizeRampX.value).toHaveLength(64)
+    expect(material.uniforms.uAlphaRamp.value).toHaveLength(8)
+    expect(material.vertexShader).toContain('uSizeRampX[64]')
+    expect(material.vertexShader).toContain('uSizeRampY[64]')
+    expect(material.vertexShader).toContain('uAlphaRamp[8]')
+    const vectors = [
+      material.uniforms.uAtlas.value, material.uniforms.uTrim.value,
+      material.uniforms.uSizeRampX.value, material.uniforms.uSizeRampY.value,
+      material.uniforms.uAlphaRamp.value,
+    ].reduce((sum: number, value: unknown[]) => sum + value.length, 0)
+    // The old fixed 64-entry alpha table reached exactly 256 vectors on this
+    // sprite before matrices and scalars; exact sizing leaves headroom.
+    expect(vectors).toBe(200)
   })
 
   it('keeps the authored eight-key alpha-ramp contract while size ramps grow', async () => {

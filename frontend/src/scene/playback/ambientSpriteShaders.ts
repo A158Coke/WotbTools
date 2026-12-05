@@ -4,7 +4,33 @@ import type { ParticleBlend } from './particleBlending.js'
 import { softParticleDistance, softParticleFragment, softParticleOutput,
   softParticleVertex } from './softParticleShader.js'
 
-export const ambientSpriteVertex = `
+// Uniform arrays are sized to the authored key counts. A fixed 64-entry table
+// per curve would push a 32-frame sprite past the 256 vertex-uniform vectors a
+// minimal WebGL2 device guarantees, failing to link even for short curves.
+function curveFunction(name: string, array: string, count: number, segmented: boolean) {
+  return `
+        float ${name}(float t) {
+          if (t <= ${array}[0].x) return ${array}[0].y;
+          for (int i = 1; i < ${count}; i++) {
+            vec4 a = ${array}[i - 1];
+            vec4 b = ${array}[i];
+            if (t < b.x) {
+              ${segmented ? 'if ((uAlphaSteps & (1 << (i - 1))) != 0) return a.y;' : ''}
+              float d = b.x - a.x;
+              float u = (t - a.x) / d;
+              float p = a.y + d * a.z / 3.0;
+              float q = b.y - d * a.w / 3.0;
+              float lo = mix(mix(a.y, p, u), mix(p, q, u), u);
+              float hi = mix(mix(p, q, u), mix(q, b.y, u), u);
+              return mix(lo, hi, u);
+            }
+          }
+          return ${array}[${count - 1}].y;
+        }`
+}
+
+export function ambientSpriteVertex(sizeXKeys: number, sizeYKeys: number, alphaKeys: number) {
+  return `
       #include <common>
       #include <logdepthbuf_pars_vertex>
       ${softParticleDistance}
@@ -38,35 +64,19 @@ export const ambientSpriteVertex = `
         uniform float uFrameSeed;
       #endif
       #if SIZE_KEYS > 0
-        uniform vec4 uSizeRampX[64];
-        uniform vec4 uSizeRampY[64];
-        uniform vec2 uSizeKeyCount;
+        uniform vec4 uSizeRampX[${sizeXKeys}];
+        uniform vec4 uSizeRampY[${sizeYKeys}];
       #endif
       #if ALPHA_RAMP
-        uniform vec4 uAlphaRamp[64];
-        uniform int uAlphaRampCount;
+        uniform vec4 uAlphaRamp[${alphaKeys}];
         uniform int uAlphaSteps;
       #endif
-      #if SIZE_KEYS > 0 || ALPHA_RAMP
-        float nativeCurveAt(vec4 keys[64], int count, int steps, float t) {
-          if (t <= keys[0].x || count == 1) return keys[0].y;
-          for (int i = 1; i < 64; i++) {
-            vec4 a = keys[i - 1];
-            vec4 b = keys[i];
-            if (i == count) return a.y;
-            if (t < b.x) {
-              if ((steps & (1 << (i - 1))) != 0) return a.y;
-              float d = b.x - a.x;
-              float u = (t - a.x) / d;
-              float p = a.y + d * a.z / 3.0;
-              float q = b.y - d * a.w / 3.0;
-              float lo = mix(mix(a.y, p, u), mix(p, q, u), u);
-              float hi = mix(mix(p, q, u), mix(q, b.y, u), u);
-              return mix(lo, hi, u);
-            }
-          }
-          return keys[63].y;
-        }
+      #if SIZE_KEYS > 0
+        ${curveFunction('sizeCurveX', 'uSizeRampX', sizeXKeys, false)}
+        ${curveFunction('sizeCurveY', 'uSizeRampY', sizeYKeys, false)}
+      #endif
+      #if ALPHA_RAMP
+        ${curveFunction('alphaCurveAt', 'uAlphaRamp', alphaKeys, true)}
       #endif
       ${alphaSegmentsGlsl}
       uniform vec2 uPivot;
@@ -153,7 +163,7 @@ export const ambientSpriteVertex = `
         #if ALPHA_SEGMENTS > 0
           float opacity = segmentedAlpha(age / uLife);
         #elif ALPHA_RAMP
-          float opacity = nativeCurveAt(uAlphaRamp, uAlphaRampCount, uAlphaSteps, age / uLife);
+          float opacity = alphaCurveAt(age / uLife);
         #else
           float opacity = opacityAt(age / uLife);
         #endif
@@ -203,8 +213,7 @@ export const ambientSpriteVertex = `
         vec2 size = uSize;
         #if SIZE_KEYS > 0
           float normalizedSizeAge = age / uLife;
-          size *= vec2(nativeCurveAt(uSizeRampX, int(uSizeKeyCount.x), 0, normalizedSizeAge),
-                       nativeCurveAt(uSizeRampY, int(uSizeKeyCount.y), 0, normalizedSizeAge));
+          size *= vec2(sizeCurveX(normalizedSizeAge), sizeCurveY(normalizedSizeAge));
         #endif
         vec2 trimPosition = (blendFrames ? corner : uTrim[frame].xy + corner * uTrim[frame].zw) - 0.5;
         #if NATIVE_ROTATION
@@ -244,6 +253,7 @@ export const ambientSpriteVertex = `
         gl_Position = projectionMatrix * center;
         #include <logdepthbuf_vertex>
       }`
+}
 
 export function ambientSpriteFragment(blend: ParticleBlend) {
   return `
@@ -286,23 +296,29 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
         // Auxiliary textures are packed independently of the albedo atlas:
         // map them from the frame-local UV, not from the albedo atlas UV.
         vec2 local = (atlasUv - frameRect.xy) / frameRect.zw;
-        vec2 uv = atlasUv;
+        // All displacement happens in frame-local UV space and repeats inside
+        // this frame. A whole-atlas transform would sample the neighbouring
+        // atlas cell as soon as scaling, scrolling or distortion leaves the
+        // rect, and the atlas wrap mode cannot protect a sub-rectangle.
+        vec2 frameLocal = local;
         #if SPRITE_FLOW
-          uv = frameRect.xy + (atlasUv - frameRect.xy) * uFlowUvScale + vAge * uFlowUvSpeed;
+          frameLocal = fract(local * uFlowUvScale + vAge * uFlowUvSpeed);
         #endif
         #if SPRITE_NOISE
           float noise = texture2D(uNoise, uNoiseRect.xy + local * uNoiseRect.zw
             + vAge * uNoiseSpeed).r;
-          uv += vec2((noise * 2.0 - 1.0) * uNoiseStrength) * frameRect.zw;
+          frameLocal = fract(frameLocal + vec2((noise * 2.0 - 1.0) * uNoiseStrength));
         #endif
         vec4 sprite;
         #if SPRITE_FLOW
           vec2 direction = texture2D(uFlow, uFlowRect.xy + local * uFlowRect.zw).rg * 2.0 - 1.0;
           vec2 phases = fract(vAge * uFlowRateAndStrength.x + vec2(0.0, 0.5)) - 0.5;
           vec2 offsets = phases * uFlowRateAndStrength.y;
-          sprite = mix(texture2D(uSprite, uv + direction * offsets.x),
-                       texture2D(uSprite, uv + direction * offsets.y), abs(phases.x * 2.0));
+          vec2 first = frameRect.xy + fract(frameLocal + direction * offsets.x) * frameRect.zw;
+          vec2 second = frameRect.xy + fract(frameLocal + direction * offsets.y) * frameRect.zw;
+          sprite = mix(texture2D(uSprite, first), texture2D(uSprite, second), abs(phases.x * 2.0));
         #else
+          vec2 uv = frameRect.xy + clamp(frameLocal, 0.0, 1.0) * frameRect.zw;
           sprite = texture2D(uSprite, uv);
         #endif
         #if SPRITE_MASK
