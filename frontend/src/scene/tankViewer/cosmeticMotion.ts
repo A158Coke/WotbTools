@@ -17,6 +17,7 @@ type Binding = { texture: THREE.Texture; scroll: TextureScroll }
 // neighbouring parts never pick up this texture's scrolling offset.
 type Swap = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>; original: THREE.Material; material: THREE.Material }
 export type Motion = { update(now: number): void; dispose(): void }
+type RestartableMotion = Motion & { restart(): void }
 
 const pair = (value: unknown): value is [number, number] =>
   Array.isArray(value) && value.length === 2 && value.every(item => Number.isFinite(item))
@@ -85,8 +86,12 @@ diffuseColor.a *= pow(wotbAngle, wotbAngleBlend.w);
   }
 }
 
-export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.AnimationClip[]): Motion | null {
-  const playable = clips.flatMap(clip => {
+export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.AnimationClip[]): RestartableMotion | null {
+  const previewClips: unknown = model.userData.wotbPreviewAnimations
+  const selectedClips = Array.isArray(previewClips)
+    ? previewClips.flatMap(index => Number.isInteger(index) && clips[index] ? [clips[index]] : [])
+    : clips
+  const playable = selectedClips.flatMap(clip => {
     const tracks = clip.tracks.filter(track => {
       const { nodeName } = THREE.PropertyBinding.parseTrackName(track.name)
       return !!THREE.PropertyBinding.findNode(model, nodeName)
@@ -111,6 +116,7 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
     })
     let begin: number | undefined
     return {
+      restart() { begin = undefined },
       update(now) {
         begin ??= now
         const previewTime = now - begin
@@ -140,20 +146,26 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
   }
 
   const once = new Set<string>(Array.isArray(model.userData.wotbAttachmentOnce) ? model.userData.wotbAttachmentOnce : [])
-  for (const clip of playable) {
+  const actions = playable.map(clip => {
     const action = mixer.clipAction(clip)
     if (once.has(clip.name)) {
       action.setLoop(THREE.LoopOnce, 1)
       action.clampWhenFinished = true
     }
-    action.play()
-  }
+    return action.play()
+  })
   const duration = Math.max(...playable.map(clip => clip.duration))
   const start = model.userData.wotbAttachmentLoopStart
   const loopStart = typeof start === 'number' && start >= 0 && start < duration ? start : null
   let begin: number | undefined
   let previousElapsed = 0
   return {
+    restart() {
+      begin = undefined
+      previousElapsed = 0
+      mixer.setTime(0)
+      for (const action of actions) action.reset().play()
+    },
     update(now) {
       begin ??= now
       const elapsed = now - begin

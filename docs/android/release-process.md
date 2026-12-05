@@ -15,7 +15,7 @@ Stage 在主包回读、建 tag 和 staging 身份核验后，按作业启动时
 `android/gradle.properties:wotbVersion=X.Y.Z` 是**当前源码**版本，
 `versionCode=major*1_000_000+minor*1_000+patch`。stage 阶段以它为准，不接受版本覆盖；
 publish 阶段的候选版本由显式 `version` 输入决定：自动续跑传入 stage 解析出的同一版本，手动 recovery 由操作者显式给出（见下节）。
-当前源码版本为 **6.0.0 / 6000000**，Native Bridge v4。仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 已设为 `6000000`，随 6.0.0 发布正式生效。 [Android 6.0.0](releases/6.0.0.md)
+当前源码版本为 **6.0.1 / 6000001**，见 [6.0.1](releases/6.0.1.md)。Native Bridge v4。仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 为 `6000000`，6.0.x 候选沿用该门槛；6.0.1 不抬门槛。
 `contracts/android-native-bridge.json` 是协议 SSOT；Gradle、Native 与前端声明必须一致。
 
 Android JVM 测试在 Gradle 依赖解析之外单独下载 Robolectric 框架包。测试进程使用 Maven Central 的 `repo.maven.apache.org` 入口，Robolectric 继续校验框架包的 SHA-512。
@@ -117,7 +117,7 @@ stage 或 publish 已发布重跑都会 fail closed（不再得到 no-op 成功�
 
 - `android-stage` 在 preflight 分类之后、构建/签名/落位之前执行 `scripts/android-release/steps/check-agent-diffs-ready.sh <origin> <wotbVersion>`；
 - publish readiness（`publish-08-api-readiness.sh`）对 staged 版本再执行一次；
-- 6.0.0 起从正式版本目录选出默认比较对，校验两侧公开版本戳、manifest SHA-256 及清单中的 `index.json` 和 `data/tank_cache.json`。Worker 比较时继续逐文件校验实际输入。
+- 6.0.1 起从正式版本目录选出默认比较对，校验两侧公开版本戳、manifest SHA-256 及清单中的 `index.json` 和 `data/tank_cache.json`。Worker 比较时继续逐文件校验实际输入。
 - 5.9 至 5.14 使用版本目录、在线摘要和两侧版本戳。5.8.x 校验相邻版本静态 `/diffs` 的索引、摘要和版本戳。低于 5.8.0 的版本跳过该门禁。
 
 ## 两阶段发布（stage → publish）
@@ -320,7 +320,7 @@ Native Bearer runtime 请求头集合为 Authorization、Content-Type、Content-
 
 现行及历史强制更新门槛记录：
 
-- **6000000（6.0.0，随该版本发布生效）**。版本比较改到客户端。退役旧计算端点前回读正式清单核对该下限。
+- **6000000（6.0.1，随该版本发布生效）**。版本比较改到客户端。退役旧计算端点前回读正式清单核对该下限。
 - **5004001（5.4.1）**。Native Bridge v3 → v4 切换及客户端内置 bundle 放宽 dataset id `_` 字符集。
 - **5004000（5.4.0，2026-11-14）** —— minor 强制更新例外：旧版（≤5.1.0）内置 bundle 早于 2026-11-11 dataset id `_` 字符集放宽，资产 origin 的 `11.21.0_1` 导致版本列表加载失败，同时配合前端切换至 Native Bridge v4。
 - **4001000（4.1.0，2026-11-04）** —— minor 强制更新例外：要求低于 4.1.0 的客户端升级以获取完整场景立体结构。
