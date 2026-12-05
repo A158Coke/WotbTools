@@ -1,5 +1,6 @@
 import { PRODUCTION_API_ORIGIN } from './src/platform/runtime.js'
 import { createHash } from 'node:crypto'
+import { unzipSync } from 'fflate'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { execSync } from 'node:child_process'
@@ -21,13 +22,34 @@ const DEV_PROXY_TARGETS = Object.freeze({
 })
 const LOCAL_3D_ASSET_DIR = resolve(configDirectory, '../common/assets/map-3d-local')
 const comparePythonDirectory = dirname(createRequire(import.meta.url).resolve('pyodide'))
+const compareEngineDirectory = resolve(configDirectory, 'src/version-compare/engine')
 const comparePythonFiles = new Map([
-  ['pyodide.mjs', 'text/javascript'],
+  ['pyodide-module.js', 'text/javascript'],
   ['pyodide.asm.js', 'text/javascript'],
   ['pyodide.asm.wasm', 'application/wasm'],
   ['python_stdlib.zip', 'application/zip'],
   ['pyodide-lock.json', 'application/json'],
 ])
+
+function comparePythonSource(name) {
+  return resolve(comparePythonDirectory, name === 'pyodide-module.js' ? 'pyodide.mjs' : name)
+}
+
+function verifyCompareEngine() {
+  const pin = JSON.parse(readFileSync(resolve(compareEngineDirectory, 'source.json'), 'utf8'))
+  const archive = readFileSync(resolve(compareEngineDirectory, 'sources.zip'))
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+  if (digest(archive) !== pin.archiveSha256) throw new Error('Agent comparison archive checksum mismatch')
+  const sources = unzipSync(archive)
+  if (Object.keys(sources).length !== Object.keys(pin.files).length) {
+    throw new Error('Agent comparison archive contains unexpected files')
+  }
+  for (const [path, expected] of Object.entries(pin.files)) {
+    if (!sources[path] || digest(sources[path]) !== expected) {
+      throw new Error(`Agent comparison source checksum mismatch: ${path}`)
+    }
+  }
+}
 
 function comparePythonRuntime(outDir) {
   return {
@@ -38,7 +60,7 @@ function comparePythonRuntime(outDir) {
         const mime = comparePythonFiles.get(name)
         if (!mime) return next()
         res.setHeader('Content-Type', mime)
-        const stream = createReadStream(resolve(comparePythonDirectory, name))
+        const stream = createReadStream(comparePythonSource(name))
         stream.on('error', () => res.destroy())
         res.on('close', () => stream.destroy())
         stream.pipe(res)
@@ -48,11 +70,10 @@ function comparePythonRuntime(outDir) {
       const dir = resolve(outDir, 'compare-python')
       mkdirSync(dir, { recursive: true })
       for (const name of comparePythonFiles.keys()) {
-        copyFileSync(resolve(comparePythonDirectory, name), resolve(dir, name))
+        copyFileSync(comparePythonSource(name), resolve(dir, name))
       }
-      const notices = resolve(configDirectory, 'src/version-compare/engine')
-      copyFileSync(resolve(notices, 'LICENSE'), resolve(dir, 'AGENT-LICENSE.txt'))
-      copyFileSync(resolve(notices, 'PYODIDE-LICENSE.txt'), resolve(dir, 'PYODIDE-LICENSE.txt'))
+      copyFileSync(resolve(compareEngineDirectory, 'LICENSE'), resolve(dir, 'AGENT-LICENSE.txt'))
+      copyFileSync(resolve(compareEngineDirectory, 'PYODIDE-LICENSE.txt'), resolve(dir, 'PYODIDE-LICENSE.txt'))
     },
   }
 }
@@ -198,6 +219,7 @@ const identity = buildIdentity()
 const nativeRuntime = nativeRuntimeIdentity()
 
 export default defineConfig(({ command, mode }) => {
+  verifyCompareEngine()
   assertLocal3dDistributionBoundary(command, existsSync(LOCAL_3D_ASSET_DIR))
   const agent = agentWasmIdentity()
   const outDir = resolve(configDirectory, mode === 'android' ? 'dist-android' : 'dist')

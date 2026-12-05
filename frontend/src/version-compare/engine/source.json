@@ -5,5 +5,6 @@
     "tools/version_diff.py": "ae17cf4608ee88dab775e052572736f2c4f7c8f75a4842a4151db537840bcbc7",
     "tools/asset_release.py": "f1836cdfa5aa9591beb5e4a701077a68b35838094518933bc55be67088a123df",
     "map_index.json": "69b5935db43374cf820eec02cd4f00d7bab5d9ce4de230d7c30d117f152f7148"
-  }
+  },
+  "archiveSha256": "4002f7d925ee3c9f668efa495d1342eb1e3c3073d60d0ca035963f5a4942e1ac"
 }

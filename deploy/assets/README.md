@@ -218,43 +218,37 @@ python3 bin/asset_store.py verify --objects objects --releases releases --links
 
 清理旧 release 与 `incoming-*` 后可执行 `asset_store.py gc --objects objects --releases releases`（先加 `--dry-run` 预演）。GC 仅回收「无任何保留 release manifest 引用**且** `st_nlink == 1`」的对象。`objects` 与 `releases` 必须位于同一文件系统；宿主备份必须保留硬链接（`rsync -aH`），否则对象库会膨胀回逻辑总大小。完整契约见 Agent 仓库 `docs/asset-store.md`。
 
-## 镜像预载契约（Caddy 与 Compare）
+## Caddy 镜像预载
 
-大陆资产宿主无法稳定直连 Docker Hub，因此 `wotbtools-asset-origin` Stack 固定保持 `auto_pull = false`。`deploy/assets/compose.yaml` 共依赖两个固定镜像：
+大陆资产宿主无法稳定直连 Docker Hub，因此 `wotbtools-asset-origin` Stack 保持 `auto_pull = false`。`deploy/assets/compose.yaml` 固定使用以下镜像。
 
 - `caddy:2.10.2-alpine`（`caddy` 静态与反代服务）
 
-在首次部署前、宿主重建后或上述任一镜像 tag 变更时，必须从一台可稳定访问 Docker Hub 的可信主机预拉取精确的 `linux/amd64` 镜像并带外导入。
+在首次部署前、宿主重建后或镜像 tag 变更时，从一台可稳定访问 Docker Hub 的可信主机预拉取精确的 `linux/amd64` 镜像并带外导入。
 
 在源主机拉取并导出：
 
 ```bash
 docker pull --platform linux/amd64 caddy:2.10.2-alpine
-docker pull --platform linux/amd64 python:3.13-slim
 
 CADDY_IMAGE_ID="$(docker image inspect caddy:2.10.2-alpine --format '{{.Id}}')"
-PYTHON_IMAGE_ID="$(docker image inspect python:3.13-slim --format '{{.Id}}')"
-printf 'caddy=%s\npython=%s\n' "$CADDY_IMAGE_ID" "$PYTHON_IMAGE_ID"
+printf 'caddy=%s\n' "$CADDY_IMAGE_ID"
 
 docker save caddy:2.10.2-alpine -o /tmp/caddy-2.10.2-alpine-amd64.tar
-docker save python:3.13-slim -o /tmp/python-3.13-slim-amd64.tar
-sha256sum /tmp/caddy-2.10.2-alpine-amd64.tar /tmp/python-3.13-slim-amd64.tar
+sha256sum /tmp/caddy-2.10.2-alpine-amd64.tar
 ```
 
-将两份 tar 归档带外传输至 `ali-sh-asset-01`，加载前先在两端核对 `sha256sum`，再在阿里云宿主导入并核对镜像 ID 与架构：
+将 tar 归档带外传输至 `ali-sh-asset-01`，加载前先在两端核对 `sha256sum`，再在阿里云宿主导入并核对镜像 ID 与架构。
 
 ```bash
-sha256sum /tmp/caddy-2.10.2-alpine-amd64.tar /tmp/python-3.13-slim-amd64.tar
+sha256sum /tmp/caddy-2.10.2-alpine-amd64.tar
 docker load -i /tmp/caddy-2.10.2-alpine-amd64.tar
-docker load -i /tmp/python-3.13-slim-amd64.tar
 
 docker image inspect caddy:2.10.2-alpine \
   --format 'IMAGE=caddy:2.10.2-alpine ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
-docker image inspect python:3.13-slim \
-  --format 'IMAGE=python:3.13-slim ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
 ```
 
-目标端两个镜像的 `ID` 必须分别与源端 `CADDY_IMAGE_ID`、`PYTHON_IMAGE_ID` 完全一致，且均报告 `OS=linux`、`ARCH=amd64`。全部核对通过后再在 Komodo 执行手动 Stack Deploy，并删除临时 tar 文件。除非明确恢复了宿主直连 Docker Hub 能力，否则不要在该节点使用 Komodo 的 **Pull Images**。
+目标端的镜像 ID 必须与源端 `CADDY_IMAGE_ID` 一致，且报告 `OS=linux`、`ARCH=amd64`。核对后在 Komodo 手动部署 Stack，并删除临时 tar 文件。宿主无法直连 Docker Hub 时使用预载镜像。
 
 ## 首次部署与重建流程
 
@@ -263,7 +257,7 @@ docker image inspect python:3.13-slim \
 3. 在 ResourceSync `wotbtools-main` 中审查待处理差异：确认按名称收编既有 `ali-sh-asset-01` Server 与 `wotbtools-asset-origin` Stack，`address` 保持为空且不引入 `:8120` 入站配置。
 4. 人工点击 Apply ResourceSync 差异；因 `deploy = false`，该步骤不会触发 Stack 部署。
 5. 将资产包放至 `/srv/wotb-assets/releases/<pack-id>`，校验 `manifest.json`，再执行 `dataset.sh link --dataset <id> --release <pack-id> --default` 建立 dataset 链接与 `current` 默认入口。
-6. 按上文「镜像预载契约」预载并核验 `caddy:2.10.2-alpine` 与 `python:3.13-slim` 两个 `linux/amd64` 镜像（确认镜像 ID 与 `OS=linux` / `ARCH=amd64`）。
+6. 按上文「Caddy 镜像预载」预载并核验 `caddy:2.10.2-alpine` 的镜像 ID 和 `linux/amd64` 架构。
 7. 确认阿里云防火墙放行公网 TCP 80/443，严禁开放 Periphery `:8120`。
 8. 将 `assets.wotbtools.com` DNS 指向该服务器以签发 TLS 证书，随后在 Komodo UI 显式部署 `wotbtools-asset-origin` Stack。
 9. 运行 `bash deploy/assets/verify.sh https://assets.wotbtools.com` 核验公网资产路由。

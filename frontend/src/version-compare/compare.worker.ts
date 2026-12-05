@@ -1,7 +1,6 @@
 import type { PyodideInterface } from 'pyodide'
-import assetReleaseSource from './engine/asset_release.py?raw'
-import mapIndexSource from './engine/map_index.json?raw'
-import versionDiffSource from './engine/version_diff.py?raw'
+import { unzipSync } from 'fflate'
+import engineArchive from './engine/sources.zip?url'
 import bridgeSource from './worker_bridge.py?raw'
 import { loadPackIdentity, stageInputs } from './assetInputs'
 import type { AssetEntry, InputPack } from './assetInputs'
@@ -16,14 +15,17 @@ function writeFile(runtime: PyodideInterface, path: string, bytes: Uint8Array | 
 
 async function startRuntime() {
   const indexURL = new URL(`${import.meta.env.BASE_URL}compare-python/`, self.location.href)
-  const moduleUrl = new URL('pyodide.mjs', indexURL).href
-  const { loadPyodide }: typeof import('pyodide') = await import(/* @vite-ignore */ moduleUrl)
-  const runtime = await loadPyodide({ indexURL: indexURL.href })
-  writeFile(runtime, '/compare/engine/asset_release.py', assetReleaseSource)
-  writeFile(runtime, '/compare/engine/version_diff.py', versionDiffSource)
-  writeFile(runtime, '/compare/engine/worker_bridge.py', bridgeSource)
-  writeFile(runtime, '/compare/map_index.json', mapIndexSource)
-  runtime.runPython('import sys; sys.dont_write_bytecode = True; sys.path.insert(0, "/compare/engine"); import worker_bridge as bridge')
+  const moduleUrl = new URL('pyodide-module.js', indexURL).href
+  const [runtimeModule, sourceResponse] = await Promise.all([
+    import(/* @vite-ignore */ moduleUrl) as Promise<typeof import('pyodide')>,
+    fetch(engineArchive),
+  ])
+  if (!sourceResponse.ok) throw new Error(`Compare engine archive: HTTP ${sourceResponse.status}`)
+  const runtime = await runtimeModule.loadPyodide({ indexURL: indexURL.href })
+  const sources = unzipSync(new Uint8Array(await sourceResponse.arrayBuffer()))
+  for (const [path, bytes] of Object.entries(sources)) writeFile(runtime, `/compare/${path}`, bytes)
+  writeFile(runtime, '/compare/tools/worker_bridge.py', bridgeSource)
+  runtime.runPython('import sys; sys.dont_write_bytecode = True; sys.path.insert(0, "/compare/tools"); import worker_bridge as bridge')
   return runtime
 }
 
