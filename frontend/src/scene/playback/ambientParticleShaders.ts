@@ -3,19 +3,15 @@ import { nestedSourceGlsl, nestedUniforms, type NestedPaths } from './mapNestedP
 import { frequencyWindGlsl, frequencyWindUniforms } from '../particleWindNoise.js'
 import * as THREE from 'three'
 import { alphaSegmentsGlsl, alphaSegmentUniforms, type AlphaSegments } from './attachmentAlphaCurve.js'
-import { particleBlendOutput, particleBlendState, particleBlendUniforms, type ParticleBlend } from './particleBlending.js'
-import { softParticleDistance, softParticleFragment, softParticleOutput, softParticleUniforms, softParticleVertex } from './softParticleShader.js'
+import { particleBlendState, particleBlendUniforms } from './particleBlending.js'
+import { softParticleDistance, softParticleUniforms, softParticleVertex } from './softParticleShader.js'
+import { BIRTH_TINT_VARYING, CURVE_GLSL, CURVE_KEYS, ambientParticleFragment } from './ambientParticleFragment.js'
 import type { AmbientParticles } from './ambientParticles.js'
 
-type Pair = [number, number]
-const BIRTH_TINT_VARYING = `
-  #if BIRTH_TINT
-    varying vec4 vBirthTint;
-  #endif
-`
+export { CURVE_KEYS } from './ambientParticleFragment.js'
 
+type Pair = [number, number]
 export const MAX_WINDS = 4
-export const CURVE_KEYS = 8
 function spriteSegmentCode(name: string, curve?: AlphaSegments) {
   if (!curve) return ''
   return alphaSegmentsGlsl.replaceAll('ALPHA_SEGMENTS', String(curve.keys.length))
@@ -24,44 +20,6 @@ function spriteSegmentCode(name: string, curve?: AlphaSegments) {
     .replaceAll('segmentedAlpha', 'segmented' + name)
 }
 
-const CURVE_GLSL = `
-  uniform vec2 uAlphaCurve[${CURVE_KEYS}];
-  uniform vec2 uSizeCurve[${CURVE_KEYS}];
-  uniform vec2 uVelocityCurve[${CURVE_KEYS}];
-  uniform vec2 uAnimSpeedCurve[${CURVE_KEYS}];
-  uniform vec2 uColorCurveR[${CURVE_KEYS}];
-  uniform vec2 uColorCurveG[${CURVE_KEYS}];
-  uniform vec2 uColorCurveB[${CURVE_KEYS}];
-  float curveAt(vec2 keys[${CURVE_KEYS}], float t) {
-    if (t <= keys[0].x) return keys[0].y;
-    for (int i = 1; i < ${CURVE_KEYS}; i++) {
-      if (t <= keys[i].x) {
-        float span = keys[i].x - keys[i - 1].x;
-        float share = span > 0.0 ? (t - keys[i - 1].x) / span : 1.0;
-        return mix(keys[i - 1].y, keys[i].y, share);
-      }
-    }
-    return keys[${CURVE_KEYS - 1}].y;
-  }
-  // Integral of a piecewise-linear over-life curve from 0 to t (client
-  // frame/velocity advance sums the curve each update step).
-  float curveIntegral(vec2 keys[${CURVE_KEYS}], float t) {
-    if (t <= 0.0) return 0.0;
-    if (t <= keys[0].x) return keys[0].y * t;
-    float acc = keys[0].y * keys[0].x;
-    for (int i = 1; i < ${CURVE_KEYS}; i++) {
-      float span = keys[i].x - keys[i - 1].x;
-      if (span <= 0.0) continue;
-      if (t <= keys[i].x) {
-        float dt = t - keys[i - 1].x;
-        float value = mix(keys[i - 1].y, keys[i].y, dt / span);
-        return acc + (keys[i - 1].y + value) * 0.5 * dt;
-      }
-      acc += (keys[i - 1].y + keys[i].y) * 0.5 * span;
-    }
-    return acc + keys[${CURVE_KEYS - 1}].y * max(0.0, t - keys[${CURVE_KEYS - 1}].x);
-  }
-`
 
 export const ambientParticleVertex = (p: AmbientParticles) => `
       #include <common>
@@ -325,53 +283,6 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         #include <logdepthbuf_vertex>
       }`
 
-export const ambientParticleFragment = (blend: ParticleBlend) => `
-      uniform sampler2D uSprite;
-      uniform sampler2D uFrameRects;
-      uniform float uFrameCount;
-      uniform float uHasBlendFrames;
-      uniform vec3 uColor;
-      uniform float uHasColorCurve;
-      uniform float uAlpha;
-      varying vec2 vCornerUv;
-      varying float vOpacity;
-      varying float vOverLife;
-      varying float vFrame;
-      varying float vNextFrame;
-      varying float vFrameBlend;
-      #include <logdepthbuf_pars_fragment>
-      ${softParticleFragment}
-      ${BIRTH_TINT_VARYING}
-      uniform vec2 uFuseBlendEdges;
-      ${CURVE_GLSL}
-      vec4 sampleFrame(float frame) {
-        float u = (frame + 0.5) / uFrameCount;
-        vec4 rect = texture2D(uFrameRects, vec2(u, 0.25));
-        vec4 trim = texture2D(uFrameRects, vec2(u, 0.75));
-        if (any(lessThanEqual(trim.zw, vec2(0.0)))) return vec4(0.0);
-        vec2 cropped = (vCornerUv - trim.xy) / trim.zw;
-        if (any(lessThan(cropped, vec2(0.0))) || any(greaterThan(cropped, vec2(1.0)))) return vec4(0.0);
-        return texture2D(uSprite, cropped * rect.zw + rect.xy);
-      }
-      void main() {
-        if (vOpacity <= 0.0) discard;
-        #include <logdepthbuf_fragment>
-        vec4 sprite = sampleFrame(vFrame);
-        if (uHasBlendFrames > 0.5) sprite = mix(sprite, sampleFrame(vNextFrame), vFrameBlend);
-        vec3 color = uColor;
-        if (uHasColorCurve > 0.5) {
-          color = vec3(curveAt(uColorCurveR, vOverLife),
-                       curveAt(uColorCurveG, vOverLife),
-                       curveAt(uColorCurveB, vOverLife));
-        }
-        gl_FragColor = vec4(sprite.rgb * color, sprite.a * uAlpha * vOpacity);
-        #if BIRTH_TINT
-          gl_FragColor *= vBirthTint;
-        #endif
-        ${softParticleOutput(blend)}
-        // @mapFogColor ${blend}
-        ${particleBlendOutput(blend)}
-      }`
 
 function curveUniform(keys: Pair[]) {
   const filled = keys.map(([t, v]) => new THREE.Vector2(t, v))
