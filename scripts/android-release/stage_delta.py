@@ -137,7 +137,9 @@ def prepare_base(base, scratch, deadline, size, cert, aapt, signer, result):
     if fetched.exit_code:
         raise CandidateUnavailable("base_staging_fetch_failed")
     staging = json.loads(staging_path.read_bytes())
-    if any(staging.get(key) != base[key] for key in ("versionCode", "versionName", "sha256")):
+    if not isinstance(staging, dict) or any(
+        staging.get(key) != base[key] for key in ("versionCode", "versionName", "sha256")
+    ):
         raise CandidateUnavailable("base_staging_identity_failed")
     if "sourceSha" in base:
         tag, _ = event(["git", "rev-parse", "--verify", f"refs/tags/{base['tag']}^{{commit}}"], deadline)

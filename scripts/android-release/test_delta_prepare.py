@@ -116,6 +116,12 @@ else cp android/app/build/outputs/apk/release/app-release.apk "${!#}"; fi""")
         self.staging.write_text(json.dumps({"versionCode": self.code + 1, "sha256": self.manifest["sha256"]}))
         self.assertEqual(self.prepare("bad_staging"), "base_staging_identity_failed")
 
+    def test_non_object_staging_response_only_rejects_its_baseline(self):
+        for response in (None, [], "unexpected", 42, False):
+            with self.subTest(response=response):
+                self.staging.write_text(json.dumps(response), encoding="utf-8")
+                self.assertEqual(self.prepare("bad_staging"), "base_staging_identity_failed")
+
     def test_unverified_candidate_or_tool_and_base_bytes(self):
         self.assertEqual(self.prepare("target_identity_failed"), "base_signature_invalid")
         self.source.write_bytes(b"other base")
