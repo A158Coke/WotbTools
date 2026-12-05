@@ -149,7 +149,7 @@ WGC 11.22.0.6639 的覆盖策略在锁中逐一列出 16 个教程机器人和 4
 
 ### 取证、生成、校验与差异
 
-以下命令使用已冻结的 WGC 样本和来源示例声明的历史对照。source 未声明 `comparison` 时省略 `--comparison`，并按目标选择 diff 的对照版本。
+以下命令使用已冻结的 WGC 样本和来源示例声明的历史对照。source 未声明 `comparison` 时省略 `--comparison`。构建会在候选证据中记录历史对照的差异。独立 `diff` 会验证对照包的完整性，请使用完整资产包。
 
 ```bash
 set -euo pipefail
@@ -164,7 +164,7 @@ candidate_dir=$(tail -n 1 /work/wg-build.jsonl | python -c 'import json,sys; pri
 candidate=${candidate_dir##*/}
 python tools/wg-assets.py verify --candidate "$candidate_dir" \
   --tool-lock tools/wg_assets.lock.json --tool-root /inputs/agent --out /work/verify
-python tools/wg-assets.py diff --base /inputs/comparison-pack --target "$candidate_dir" \
+python tools/wg-assets.py diff --base /inputs/baseline-pack --target "$candidate_dir" \
   --tool-lock tools/wg_assets.lock.json --tool-root /inputs/agent --out /work/diff
 ```
 
