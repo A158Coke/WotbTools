@@ -35,7 +35,8 @@ async function main() {
   const dist = join(root, 'frontend/dist')
   requireValue(fs.readFileSync(join(dist, 'windows-trust.json')).equals(
     fs.readFileSync(join(root, 'frontend/public/windows-trust.json'))), 'Website trust policy missing or stale')
-  const identity = JSON.parse(execFileSync(process.execPath, [join(host, 'verify-preview-dist.mjs'), dist, source, '--windows-login']))
+  const { verifyPreviewDist, verifyPackagedCompareDist } = await import('../verify-preview-dist.mjs')
+  const { identity, compareAssets } = verifyPreviewDist(dist, source, '--windows-login')
   requireValue(!fs.existsSync(join(dist, 'map-3d-local')), 'Local maps are not distributable')
   const out = resolve(output)
   fs.mkdirSync(out)
@@ -75,6 +76,7 @@ async function main() {
   })
   const unpacked = join(destination, 'win-unpacked')
   const resources = join(unpacked, 'resources')
+  verifyPackagedCompareDist(join(resources, 'app/ui'), compareAssets)
   const app = require(join(resources, 'app/package.json'))
   requireValue(app.windowsLogin && app.windowsRelease.source === source && app.version === version, 'Wrong packaged host')
   const installer = join(destination, file)
