@@ -110,12 +110,17 @@ Web、桌面和 Android 6.0.0 的版本比较由客户端 Worker 计算。Caddy 
 `/v/<id>/{version,manifest}.json` 及两侧清单中的静态文件。客户端校验发布身份和所读取文件的 SHA-256。
 静态 `/diffs` 保留已生成的相邻版本差异。
 
-退役接口前先发布 Web 前端和包含该 Worker 的桌面版本。桌面端还必须确认官网
-`https://wotbtools.com/download/windows` 已放出包含客户端比较器的 Preview 安装包：信任文件与
-`https://assets.wotbtools.com/windows/preview/x64/download.json` 指向同一版本，且公开下载、
-签名和摘要均通过回读。已安装的 0.9.0 不会随网页部署升级；只翻转网页、不发布新的 Preview
-安装包，会让旧桌面客户端在接口退役后失去版本比较。同时回读
-`https://wotbtools.com/download/android/version.json` 确认 `minSupportedVersionCode` 已为
+退役接口前先发布 Web 前端和包含该 Worker 的桌面版本。桌面端要分两步确认：
+
+1. **新 Preview 可下载**：官网 `https://wotbtools.com/download/windows` 与
+   `https://assets.wotbtools.com/windows/preview/x64/download.json` 指向同一包含客户端比较器的
+   版本，公开下载、签名和摘要均通过回读。
+2. **旧客户端可升级**：0.x Preview 的更新检查只提示版本并打开官网，不会自动下载安装。用一台仍装
+   0.9.0 的机器实测「检查更新 → 打开官网 → 手动覆盖安装新版 → 用新版跑一次版本比较」的完整链路。
+   官网与指针就绪但用户未手动升级时，旧客户端仍会在接口退役后失去实时版本比较；若按计划退役，
+   必须在发布说明中明确告知未手动升级的用户会受影响。
+
+同时回读 `https://wotbtools.com/download/android/version.json` 确认 `minSupportedVersionCode` 已为
 `6000000` 或更高。然后按资产源正式部署流程 redeploy Caddy，并清理同一 Compose 项目中退役的
 `wotbtools-asset-origin-compare-1`，例如在验证项目名称后用 `docker compose up -d --remove-orphans`。
 退役后验证旧比较路由返回 410、原比较容器已退出且静态就绪检查通过。
