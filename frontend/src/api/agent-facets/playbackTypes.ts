@@ -123,6 +123,11 @@ export interface AgentPlaybackShot {
   leg_secs?: number[]
   shell_speed: number
   hit: boolean
+  /** 命中结果位图（method38 作者专属；他人缺省/0）。命中特效分型优先用它：
+   *  0x0008 跳弹 / 0x0010|0x0040|0x0100|0x1000 击穿族 / 其余未穿。
+   *  缺位图时 `game_hit_result` 兜底：4 = moduleDamageHit（模块损伤/瘫痪，
+   *  11.22.0 客户端定名）属穿透/伤害族。 */
+  hit_flags?: number
   ricochet: boolean
   game_hit_result: number
   damage: number

@@ -53,11 +53,11 @@ export function autoSelectReplayShell(
     {
         const sel = document.getElementById('shell-select') as HTMLSelectElement | null;
         let want = -1;
-        if (window.__worldIsHE) {
-            want = (ctx.getShooterShells() || []).findIndex(sh =>
-                shellTypeOf(sh) === 'he' || (sh && (sh.explosion_radius || 0) > 0));
-        }
-        if (want < 0 && window.__worldShellId) {
+        // 权威优先：shell_id = 服务器命中段里的实际发射弹种（同车多弹种时不可用
+        // "第一个 HE 类"代替——FV215b 183 的配置顺序是 [ap, he_premium, he]，
+        // HE 类快捷分支会永远选中金币 HE，而银币 HE 发次（如 20261205_2339 对
+        // STB-1 那发 21338）被错显为 he_premium 的 220mm/1210dmg）。
+        if (window.__worldShellId) {
             const shooterData = ctx.getShooterData();
             const cfgArr = (shooterData && shooterData.configs) || null;
             const scfg = parseInt(QP.get('scfg') || '', 10);
@@ -76,6 +76,11 @@ export function autoSelectReplayShell(
                     tryGids(cfgArr[ci].shell_global_ids || null);
                 }
             }
+        }
+        // 回退：弹种 id 缺失/不在配置表内时，HE 命中按 HE 类/带爆炸半径的弹种选
+        if (want < 0 && window.__worldIsHE) {
+            want = (ctx.getShooterShells() || []).findIndex(sh =>
+                shellTypeOf(sh) === 'he' || (sh && (sh.explosion_radius || 0) > 0));
         }
         if (want < 0 && window.__worldShellId == null) {
             want = window.__worldShellSlot ?? -1;
