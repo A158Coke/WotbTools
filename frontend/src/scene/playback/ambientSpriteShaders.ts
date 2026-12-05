@@ -16,6 +16,7 @@ export const ambientSpriteVertex = `
       uniform float uPrewarm;
       uniform float uLife;
       uniform float uOffset;
+      uniform float uStopAt;
       uniform vec2 uInterval;
       uniform float uFps;
       uniform float uLoopFrames;
@@ -153,7 +154,8 @@ export const ambientSpriteVertex = `
         #else
           float opacity = opacityAt(age / uLife);
         #endif
-        bool playing = uRepeatCount == 0.0 || elapsed < uDuration * uRepeatCount;
+        bool playing = (uStopAt < 0.0 || uTime < uStopAt)
+          && (uRepeatCount == 0.0 || elapsed < uDuration * uRepeatCount);
         vOpacity = (playing && uTime >= uOffset && effectTime >= uInterval.x && activeLayer)
           ? clamp(opacity, 0.0, 1.0) : 0.0;
         #if COLOR_KEYS > 0
@@ -236,6 +238,7 @@ export const ambientSpriteVertex = `
         #endif
         ${softParticleVertex}
         gl_Position = projectionMatrix * center;
+        // @mapFogView center.xyz
         #include <logdepthbuf_vertex>
       }`
 
@@ -270,6 +273,7 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
           gl_FragColor = vec4(sprite.rgb * uColor, sprite.a * vOpacity);
         #endif
         ${softParticleOutput(blend)}
+        // @mapFogColor ${blend}
         ${particleBlendOutput(blend)}
       }`
 }

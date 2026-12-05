@@ -78,7 +78,11 @@ describe('mapLighting：应用与归一（faust 真值回归）', () => {
   it('复位：灯回兜底常量、曝光 1.0、共享 uniform 回基线', () => {
     const r = rig()
     applyMapLighting({ ...r, lighting: FAUST })
+    r.sunLight.target.position.set(47, 12, -31)
+    r.sunLight.target.updateMatrixWorld()
     resetMapLighting({ ...r })
+    expect(r.sunLight.target.position.toArray()).toEqual([0, 0, 0])
+    expect(r.sunLight.target.getWorldPosition(new THREE.Vector3()).toArray()).toEqual([0, 0, 0])
     expect(r.renderer.toneMappingExposure).toBeCloseTo(1.0, 6)
     expect(r.sunLight.intensity).toBeCloseTo(DEFAULT_SUN_INTENSITY, 6)
     expect(r.hemiLight.intensity).toBeCloseTo(DEFAULT_HEMI_INTENSITY, 6)

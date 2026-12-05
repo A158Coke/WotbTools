@@ -54,14 +54,21 @@ function fakeRenderer(width = 800, height = 600) {
   return {
     render,
     setRenderTarget,
+    shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false },
     getRenderTarget: () => null,
     getDrawingBufferSize: (v: THREE.Vector2) => v.set(width, height),
   } as unknown as THREE.WebGLRenderer & { render: ReturnType<typeof vi.fn> }
 }
 
-function waterMesh() {
+function waterMesh(refraction = false) {
   const mat = new THREE.ShaderMaterial({
+    transparent: true,
     uniforms: {
+      uHasRefractionProps: { value: refraction },
+      uUseRefraction: { value: 0 },
+      uRefractionTex: { value: null },
+      uRefractionDepth: { value: null },
+      uRefractionFar: { value: 1 },
       uReflectionTex: { value: null },
       uReflectionMatrix: { value: new THREE.Matrix4() },
       uUseReflection: { value: 0 },
@@ -75,6 +82,152 @@ function sceneWith(meshes: THREE.Object3D[]) {
   for (const m of meshes) scene.add(m)
   return scene
 }
+
+describe('Ultra water refraction', () => {
+  it('captures scene color and depth from the main camera, switches to opaque water, and releases on downgrade', () => {
+    const upgraded = waterMesh(true)
+    const legacy = waterMesh()
+    const meshes = [upgraded, legacy]
+    const scene = sceneWith(meshes)
+    const cam = camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3(0, 0, 0))
+    const renderer = fakeRenderer()
+    renderer.render.mockImplementation(() => {
+      expect(upgraded.visible).toBe(false)
+      expect(legacy.visible).toBe(false)
+      expect(renderer.shadowMap).toMatchObject({ enabled: true, autoUpdate: false, needsUpdate: false })
+    })
+    const refl = createWaterReflection({ getWaterMeshes: () => meshes, getWaterLevel: () => 0 })
+    refl.setEnabled(true)
+    refl.setRefractionEnabled(true)
+    refl.update(renderer, scene, cam)
+    const uniforms = upgraded.material.uniforms
+    const capture = vi.mocked(renderer.setRenderTarget).mock.calls[1][0]!
+    expect(renderer.render).toHaveBeenCalledTimes(2)
+    expect(renderer.render.mock.calls[0][1]).not.toBe(cam)
+    expect(renderer.render.mock.calls[1][1]).toBe(cam)
+    expect(vi.mocked(renderer.setRenderTarget).mock.lastCall).toEqual([null])
+    expect(renderer.shadowMap).toMatchObject({ enabled: true, autoUpdate: true, needsUpdate: false })
+    expect(upgraded.visible).toBe(true)
+    expect(upgraded.material.transparent).toBe(false)
+    expect(upgraded.material.polygonOffset).toBe(false)
+    expect(legacy.material.transparent).toBe(true)
+    expect(uniforms.uRefractionTex.value).toBe(capture.texture)
+    expect(uniforms.uRefractionDepth.value).toBe(capture.depthTexture)
+    expect(uniforms.uRefractionFar.value).toBe(cam.far)
+    const released = vi.fn()
+    capture.addEventListener('dispose', released)
+    refl.setRefractionEnabled(false)
+    expect(released).toHaveBeenCalledOnce()
+    expect(uniforms.uUseRefraction.value).toBe(0)
+    expect(uniforms.uRefractionDepth.value).toBeNull()
+    expect(upgraded.material.transparent).toBe(true)
+    expect(upgraded.material.polygonOffset).toBe(true)
+    renderer.render.mockClear()
+    refl.update(renderer, scene, cam)
+    expect(renderer.render).toHaveBeenCalledOnce()
+    refl.dispose()
+  })
+
+  it('keeps map ambient effects in reflection and restores them after refraction', () => {
+    const mesh = waterMesh(true)
+    const sprites = new THREE.Group()
+    const particles = new THREE.Group()
+    const hidden = new THREE.Group()
+    hidden.visible = false
+    const bothPasses = new THREE.Group()
+    const renderer = fakeRenderer()
+    const cam = camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3())
+    const seen: boolean[][] = []
+    renderer.render.mockImplementation((_scene, camera) => {
+      seen.push([camera === cam, sprites.visible, particles.visible, hidden.visible, bothPasses.visible])
+    })
+    const refl = createWaterReflection({
+      getWaterMeshes: () => [mesh],
+      getWaterLevel: () => 0,
+      getExcludedRoots: () => [bothPasses],
+      getRefractionExcludedRoots: () => [sprites, particles, hidden, bothPasses],
+    })
+    refl.setEnabled(true)
+    refl.setRefractionEnabled(true)
+    refl.update(renderer, sceneWith([mesh, sprites, particles, hidden, bothPasses]), cam)
+    expect(seen).toEqual([[false, true, true, false, false], [true, false, false, false, false]])
+    expect([sprites.visible, particles.visible, hidden.visible, bothPasses.visible]).toEqual([true, true, false, true])
+    renderer.render.mockImplementation((_scene, camera) => {
+      if (camera === cam) {
+        expect(sprites.visible).toBe(false)
+        throw new Error('refraction render failed')
+      }
+    })
+    expect(() => refl.update(renderer, sceneWith([mesh, sprites, particles, hidden, bothPasses]), cam))
+      .toThrow('refraction render failed')
+    expect([sprites.visible, particles.visible, hidden.visible, bothPasses.visible]).toEqual([true, true, false, true])
+    refl.dispose()
+  })
+
+  it('captures only the depth-writing portions of mixed transparent scenery and restores every material', () => {
+    const water = waterMesh(true)
+    const opaque = new THREE.MeshBasicMaterial()
+    const translucent = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })
+    const translucentDepth = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: true })
+    const hidden = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, visible: false })
+    const mixed = new THREE.Mesh(new THREE.PlaneGeometry(), [opaque, translucent, translucentDepth, hidden])
+    const shared = new THREE.Mesh(new THREE.PlaneGeometry(), translucent)
+    const scene = sceneWith([water, mixed, shared])
+    const cam = camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3())
+    const renderer = fakeRenderer()
+    const seen: boolean[][] = []
+    let failRefraction = false
+    renderer.render.mockImplementation((_scene, camera) => {
+      seen.push([mixed.visible, shared.visible, opaque.visible, translucent.visible, translucentDepth.visible, hidden.visible])
+      if (failRefraction && camera === cam) throw new Error('refraction render failed')
+    })
+    const refl = createWaterReflection({ getWaterMeshes: () => [water], getWaterLevel: () => 0 })
+    refl.setEnabled(true)
+    refl.setRefractionEnabled(true)
+    refl.update(renderer, scene, cam)
+    expect(seen).toEqual([
+      [true, true, true, true, true, false],
+      [true, true, true, false, true, false],
+    ])
+    expect(translucent.visible).toBe(true)
+    expect(hidden.visible).toBe(false)
+    failRefraction = true
+    expect(() => refl.update(renderer, scene, cam)).toThrow('refraction render failed')
+    expect(translucent.visible).toBe(true)
+    expect(hidden.visible).toBe(false)
+    refl.dispose()
+  })
+
+  it('restores an explicitly requested main shadow update even if an offscreen render throws', () => {
+    const mesh = waterMesh()
+    const renderer = fakeRenderer()
+    renderer.shadowMap.autoUpdate = false
+    renderer.shadowMap.needsUpdate = true
+    renderer.render.mockImplementation(() => {
+      expect(renderer.shadowMap.needsUpdate).toBe(false)
+      throw new Error('failed offscreen pass')
+    })
+    const refl = createWaterReflection({ getWaterMeshes: () => [mesh], getWaterLevel: () => 0 })
+    refl.setEnabled(true)
+    expect(() => refl.update(renderer, sceneWith([mesh]),
+      camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3()))).toThrow('failed offscreen pass')
+    expect(renderer.shadowMap).toMatchObject({ enabled: true, autoUpdate: false, needsUpdate: true })
+    expect(mesh.visible).toBe(true)
+    refl.dispose()
+  })
+
+  it('does not allocate a refraction pass for older packs without the two material properties', () => {
+    const mesh = waterMesh()
+    const renderer = fakeRenderer()
+    const refl = createWaterReflection({ getWaterMeshes: () => [mesh], getWaterLevel: () => 0 })
+    refl.setEnabled(true)
+    refl.setRefractionEnabled(true)
+    refl.update(renderer, sceneWith([mesh]), camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3()))
+    expect(renderer.render).toHaveBeenCalledOnce()
+    expect(mesh.material.transparent).toBe(true)
+    refl.dispose()
+  })
+})
 
 describe('createWaterReflection 画质档', () => {
   it('隔帧更新：intervalFrames=2 时只在第 1/3/5… 帧渲染反射', () => {

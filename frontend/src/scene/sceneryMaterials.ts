@@ -71,6 +71,7 @@ export function makeBillboardMaterial(m: GltfSceneMaterial): ShaderMaterial {
         vp += _corner.xyz * ws;
         vViewDist = length(vp);
         gl_Position = projectionMatrix * vec4(vp, 1.0);
+        // @mapFogView vp
         #include <logdepthbuf_vertex>
         vUv = uv;
         vOcc = color.r;
@@ -95,6 +96,7 @@ export function makeBillboardMaterial(m: GltfSceneMaterial): ShaderMaterial {
         if (c.a < uAlphaCut) discard;
         float occ = min(vOcc / max(uOccMean, 0.001), 1.25);
         gl_FragColor = vec4(c.rgb * min(occ * uSH, vec3(uProdClamp)), c.a);
+        // @mapFogColor
       }`,
     side: THREE.DoubleSide,
   });
@@ -138,6 +140,7 @@ export function makeSpeedtreeStaticMaterial(m: GltfSceneMaterial, opaqueEnough: 
         vec4 viewPosition = im * vec4(position, 1.0);
         vViewDist = length(viewPosition.xyz);
         gl_Position = projectionMatrix * viewPosition;
+        // @mapFogView viewPosition.xyz
         #include <logdepthbuf_vertex>
         vUv = uv;
         vOcc = ${hasVC ? 'color.r' : '1.0'};
@@ -158,6 +161,7 @@ export function makeSpeedtreeStaticMaterial(m: GltfSceneMaterial, opaqueEnough: 
         vec4 c = texture2D(map, vUv);
         if (c.a < uAlphaCut) discard;
         gl_FragColor = vec4(c.rgb * (vOcc * uSH), c.a * uOpacity);
+        // @mapFogColor
       }`,
     side: THREE.DoubleSide,
     transparent: blend,
@@ -165,14 +169,36 @@ export function makeSpeedtreeStaticMaterial(m: GltfSceneMaterial, opaqueEnough: 
   });
 }
 
-export function makeSkyMaterial(m: GltfSceneMaterial): ShaderMaterial {
+export interface SceneryFlow {
+  texture: Texture
+  speed: number
+  offset: number
+}
+
+export function makeSkyMaterial(m: GltfSceneMaterial, flow: SceneryFlow | null = null): ShaderMaterial {
   if (m.map) { m.map.colorSpace = THREE.NoColorSpace; m.map.needsUpdate = true; }
+  if (flow) { flow.texture.colorSpace = THREE.NoColorSpace; flow.texture.needsUpdate = true; }
   return new THREE.ShaderMaterial({
-    uniforms: { map: { value: m.map || null } },
+    defines: flow ? { USE_SKY_FLOW: 1 } : {},
+    uniforms: {
+      map: { value: m.map || null },
+      ...(flow && {
+        uFlowmap: { value: flow.texture },
+        uFlowSpeed: { value: flow.speed },
+        uFlowOffset: { value: flow.offset },
+        uTime: { value: 0 },
+      }),
+    },
     vertexShader: `
       // <common> 必须先于 logdepthbuf_vertex（isPerspectiveMatrix 定义在 common 里）
       #include <common>
       varying vec2 vUv;
+      #ifdef USE_SKY_FLOW
+        uniform float uTime;
+        uniform float uFlowSpeed;
+        uniform float uFlowOffset;
+        varying vec3 vFlowData;
+      #endif
       void main() {
         // 实例化分支与叶卡/ST| 同约定：手写 shader 只乘 modelMatrix 而不带 USE_INSTANCING
         // 时，一旦被 InstancedMesh 消费整批实例会叠画在原点。天穹当前恒被排除在合批外
@@ -189,12 +215,29 @@ export function makeSkyMaterial(m: GltfSceneMaterial): ShaderMaterial {
         // 深度钉远平面（客户端 position.w -= 0.0001 的等效）
         gl_Position = vec4(p.xy, p.w, p.w);
         vUv = uv;
+        #ifdef USE_SKY_FLOW
+          float scaledTime = uTime * uFlowSpeed;
+          vec2 phases = fract(vec2(scaledTime, scaledTime + 0.5)) - 0.5;
+          vFlowData = vec3(phases * uFlowOffset, abs(phases.x * 2.0));
+        #endif
       }`,
     fragmentShader: `
       uniform sampler2D map;
       varying vec2 vUv;
+      #ifdef USE_SKY_FLOW
+        uniform sampler2D uFlowmap;
+        varying vec3 vFlowData;
+      #endif
       void main() {
-        gl_FragColor = vec4(texture2D(map, vUv).rgb, 1.0);
+        #ifdef USE_SKY_FLOW
+          // skyobject-materials-fp.sl: signed RG displacement and two staggered samples.
+          vec2 flowDir = texture2D(uFlowmap, vUv).rg * 2.0 - 1.0;
+          vec3 first = texture2D(map, vUv + flowDir * vFlowData.x).rgb;
+          vec3 second = texture2D(map, vUv + flowDir * vFlowData.y).rgb;
+          gl_FragColor = vec4(mix(first, second, vFlowData.z), 1.0);
+        #else
+          gl_FragColor = vec4(texture2D(map, vUv).rgb, 1.0);
+        #endif
       }`,
     side: THREE.DoubleSide,
     depthWrite: false,
@@ -230,28 +273,41 @@ export function applyMaterialTextureAnisotropy(root: Object3D, anisotropy: numbe
   return seen.size;
 }
 
-export function makeBlendLayerMaterial(m: GltfSceneMaterial, maskTex: Texture | null | undefined): ShaderMaterial {
+export function makeBlendLayerMaterial(m: GltfSceneMaterial, maskTex: Texture | null | undefined, flow?: SceneryFlow | null): ShaderMaterial {
   const map = m.map || null;
   if (map) { map.colorSpace = THREE.NoColorSpace; map.needsUpdate = true; }
   if (maskTex) { maskTex.colorSpace = THREE.NoColorSpace; maskTex.needsUpdate = true; }
+  if (flow) { flow.texture.colorSpace = THREE.NoColorSpace; flow.texture.needsUpdate = true; }
   const ud = m.userData || {};
   const anim = Array.isArray(ud.tex0ShiftPerSecond) ? ud.tex0ShiftPerSecond : [0, 0];
   const stat = Array.isArray(ud.texture0Shift) ? ud.texture0Shift : [0, 0];
+  const transparent = !!maskTex || !!m.transparent;
   return new THREE.ShaderMaterial({
+    defines: { ...(maskTex && { USE_LAYER_MASK: 1 }), ...(flow && { USE_LAYER_FLOW: 1 }) },
     uniforms: {
       map: { value: map },
-      mask: { value: maskTex || map },
+      mask: { value: maskTex },
+      ...(flow && {
+        uFlowmap: { value: flow.texture },
+        uFlowSpeed: { value: flow.speed },
+        uFlowOffset: { value: flow.offset },
+      }),
+      uAlphaCut: { value: m.alphaTest || 0 },
+      uUseAlpha: { value: (transparent || m.alphaTest > 0) ? 1 : 0 },
+      uOpacity: { value: m.opacity ?? 1 },
       uTint: { value: m.color ? m.color.clone() : new THREE.Color(0xffffff) },
       uShiftRate: { value: new THREE.Vector2(anim[0] || 0, anim[1] || 0) },
       uShiftStatic: { value: new THREE.Vector2(stat[0] || 0, stat[1] || 0) },
       uTime: { value: 0 },          // 回放秒数，由 playbackScene 每帧写
     },
     vertexShader: `
-      attribute vec2 uv1;   // GLTFLoader 的第二套 UV（TEXCOORD_1）——掩码采样用
+      #ifdef USE_LAYER_MASK
+        attribute vec2 uv1;
+        varying vec2 vUv1;
+      #endif
       // <common> 必须先于 logdepthbuf_vertex（isPerspectiveMatrix 定义在 common 里）
       #include <common>
       varying vec2 vUv;
-      varying vec2 vUv1;
       #include <logdepthbuf_pars_vertex>
       void main() {
         #ifdef USE_INSTANCING
@@ -260,30 +316,57 @@ export function makeBlendLayerMaterial(m: GltfSceneMaterial, maskTex: Texture | 
         mat4 im = modelMatrix;
         #endif
         gl_Position = projectionMatrix * viewMatrix * im * vec4(position, 1.0);
+        // @mapFogView (viewMatrix * im * vec4(position, 1.0)).xyz
         #include <logdepthbuf_vertex>
         vUv = uv;
-        vUv1 = uv1;
+        #ifdef USE_LAYER_MASK
+          vUv1 = uv1;
+        #endif
       }`,
     fragmentShader: `
       uniform sampler2D map;
-      uniform sampler2D mask;
+      #ifdef USE_LAYER_MASK
+        uniform sampler2D mask;
+        varying vec2 vUv1;
+      #endif
+      #ifdef USE_LAYER_FLOW
+        uniform sampler2D uFlowmap;
+        uniform float uFlowSpeed;
+        uniform float uFlowOffset;
+      #endif
+      uniform float uUseAlpha;
+      uniform float uAlphaCut;
+      uniform float uOpacity;
       uniform vec3 uTint;
       uniform vec2 uShiftRate;
       uniform vec2 uShiftStatic;
       uniform float uTime;
       varying vec2 vUv;
-      varying vec2 vUv1;
       #include <logdepthbuf_pars_fragment>
       void main() {
         #include <logdepthbuf_fragment>
         // 客户端 frac(速率 × 时间)：取小数部分（纹理 REPEAT 环绕，避免时间变大掉精度）
         vec2 tc = vUv + uShiftStatic + fract(uShiftRate * uTime);
-        vec4 c = texture2D(map, tc);
-        float a = texture2D(mask, vUv1).a;
-        gl_FragColor = vec4(c.rgb * uTint, a);
+        #ifdef USE_LAYER_FLOW
+          // materials-fp.sl samples flow and both RGBA frames in shifted UV0.
+          float scaledTime = uTime * uFlowSpeed;
+          vec2 phases = fract(vec2(scaledTime, scaledTime + 0.5)) - 0.5;
+          vec2 dir = texture2D(uFlowmap, tc).rg * 2.0 - 1.0;
+          vec4 c = mix(texture2D(map, tc + dir * phases.x * uFlowOffset),
+            texture2D(map, tc + dir * phases.y * uFlowOffset), abs(phases.x * 2.0));
+        #else
+          vec4 c = texture2D(map, tc);
+        #endif
+        float a = c.a * uOpacity;
+        #ifdef USE_LAYER_MASK
+          a *= texture2D(mask, vUv1).a;
+        #endif
+        if (a < uAlphaCut) discard;
+        gl_FragColor = vec4(c.rgb * uTint, mix(1.0, a, uUseAlpha));
+        // @mapFogColor
       }`,
-    transparent: true,
-    depthWrite: false,
+    transparent,
+    depthWrite: !transparent,
     side: THREE.DoubleSide,
   });
 }

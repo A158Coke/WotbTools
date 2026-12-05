@@ -121,6 +121,7 @@ export function installTransport(S: ReturnType<typeof installRenderLoop>, ready:
     S.vehicles.markSeekSnap();
     S.tick();
     S.vehicles.clearSnap();
+    S.battle.restoreMuzzles();
     S.writeHud(true);
     S.requestWaterReflectionRefresh();
     S.invalidate();
