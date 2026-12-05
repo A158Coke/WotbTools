@@ -33,7 +33,16 @@ try {
     await send('Network.enable')
     await send('Network.setBlockedURLs', { urls: ['https://*'] })
     await send('Emulation.setDeviceMetricsOverride', { width, height: 840, deviceScaleFactor: 1, mobile: width < 500 })
+    const withoutHasOwn = path === '/download/android'
+    if (withoutHasOwn) {
+      await send('Page.addScriptToEvaluateOnNewDocument', { source: 'delete Object.hasOwn' })
+    }
     await send('Page.navigate', { url: new URL(path, server.resolvedUrls.local[0]).href })
+    if (withoutHasOwn) {
+      assert.equal(await page.evaluate('typeof Object.hasOwn'), 'undefined')
+      await page.waitForValue("!document.querySelector('#app-startup') && !document.querySelector('#app[inert]')", Boolean)
+      console.log('Built startup without Object.hasOwn OK')
+    }
     for (const windows of [path.endsWith('windows'), !path.endsWith('windows')]) {
       const current = windows ? '/download/windows' : '/download/android'
       await page.waitForValue(`({

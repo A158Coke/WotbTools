@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { bottomRight } from './browser-list-scroll.mjs'
+import { bottomRight, wheel } from './browser-list-scroll.mjs'
 
 const count = 50
 const date = '2026-11-01T00:00:00Z'
@@ -35,6 +35,7 @@ export async function publicListScroll(page, origin, report) {
   const cdp = (method, args) => page.client.send(method, args, page.sessionId)
   const downloadPath = '/api/hof/' + count + '/replay'
   const downloadRequests = []
+  const initialViewport = await page.probe(() => ({ width: innerWidth, height: innerHeight }))
   page.client.on('Fetch.requestPaused', async (request, session) => {
     if (session !== page.sessionId) return
     const path = new URL(request.request.url).pathname
@@ -60,11 +61,41 @@ export async function publicListScroll(page, origin, report) {
     if (tab === 'single') {
       const podium = await page.callWith(sel => {
         const body = document.querySelector(sel)
-        const podium = body.querySelector('[data-testid="hof-podium"]')
-        return { cards: podium?.querySelectorAll('article').length, top: podium?.getBoundingClientRect().top, body: body.getBoundingClientRect().top }
+        const podium = body.parentElement.querySelector('[data-testid="hof-podium"]')
+        return { cards: podium?.querySelectorAll('article').length, separated: !!podium && !body.contains(podium),
+          bottom: podium?.getBoundingClientRect().bottom, bodyTop: body.getBoundingClientRect().top }
       }, selector)
       assert.equal(podium.cards, 3)
-      assert.ok(Math.abs(podium.top - podium.body) <= 2, 'podium starts in the scroll body')
+      assert.ok(podium.separated && podium.bottom <= podium.bodyTop + 1, 'podium is above and outside the results pane')
+      if (await page.evaluate("document.querySelector('.lb-wrap').dataset.scrollMode") === 'main') {
+        const main = '#app > main'
+        await wheel(page, main, 0, await page.evaluate("document.querySelector('main').scrollHeight"))
+        await page.waitForValue("document.querySelector('main').scrollTop", y => y > 0)
+        const fallback = await page.callWith(sel => {
+          const body = document.querySelector(sel)
+          const button = body.querySelector('tbody tr:last-child .lb-download')
+          button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+          const rect = button.getBoundingClientRect()
+          return {
+            hit: button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)),
+            mainTop: document.querySelector('main').scrollTop,
+            bodyTop: body.scrollTop,
+            documentTop: document.scrollingElement.scrollTop,
+          }
+        }, selector)
+        assert.ok(fallback.hit && fallback.mainTop > 0 && fallback.bodyTop === 0 && fallback.documentTop === 0,
+          'main scroll fallback must keep the last replay action reachable: ' + JSON.stringify(fallback))
+        report.push({ view: id, fallback, errors: [] })
+
+        // Preserve the independent horizontal/vertical wheel and sticky header checks in pane mode.
+        await page.emulate({ ...initialViewport, height: 900, touch: false, deviceScaleFactor: 1 })
+        await page.waitForValue("document.querySelector('.lb-wrap').dataset.scrollMode", mode => mode === 'pane')
+        await page.animationsSettled()
+        await page.callWith(sel => {
+          document.querySelector('main').scrollTop = 0
+          document.querySelector(sel).scrollTo(0, 0)
+        }, selector)
+      }
     }
     const { before, after } = await bottomRight(page, selector)
     const last = await page.callWith((sel, download, tournament) => {
@@ -84,6 +115,7 @@ export async function publicListScroll(page, origin, report) {
       await page.tap({ x: last.x, y: last.y, touch: false })
       await page.waitForValue('performance.getEntriesByType("resource").some(r => new URL(r.name).pathname === ' + JSON.stringify(downloadPath) + ')', Boolean)
       assert.deepEqual(downloadRequests, [downloadPath])
+      await page.emulate({ ...initialViewport, touch: false, deviceScaleFactor: 1 })
     }
     report.push({ view: id, before, after, errors: [] })
   }

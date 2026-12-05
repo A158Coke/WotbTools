@@ -72,7 +72,7 @@
       }
       let lang = 'zh'
       try { lang = (localStorage.getItem('wotb-lang') || 'zh').toLowerCase().trim().split('-')[0] } catch {}
-      const copy = Object.hasOwn(messages, lang) ? messages[lang] : messages.zh
+      const copy = Object.prototype.hasOwnProperty.call(messages, lang) ? messages[lang] : messages.zh
       let styles
       let mounted = false
       let state = 'loading'
