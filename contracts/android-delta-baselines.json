@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "maxPatches": 4,
+  "maintenance": "Keep a reviewed, bounded history of official publishes with retained evidence. Remove entries outside the documented window when the 5.12.0 acceptance is complete.",
+  "priority": {
+    "versionCode": 5012000,
+    "reason": "Issue #1103 skipped-update coverage from official 5.12.0.",
+    "retireWhen": "After the official 5.12.0 in-app delta installation is verified, document the change and follow the published support window."
+  },
+  "baselines": [
+    {
+      "versionCode": 5012000,
+      "versionName": "5.12.0",
+      "sha256": "a64e20d3b95f9564f056266e2a322ef092c06ae4cff97c0bb67b4c32871f7d20",
+      "apkSizeBytes": 209492577,
+      "sourceSha": "68b468d04c74c0c245adbe2485352ab1a048d160",
+      "tag": "android-v5.12.0",
+      "certSha256": "bd1b669d799351a4e596bc116b8fae084329ac747af78def619748fcb42806ce",
+      "publish": {
+        "runId": 47037855812,
+        "jobId": 144018551552,
+        "attempt": 1,
+        "productionReadbackAt": "2026-12-03T04:50:04.4480677Z",
+        "url": "https://github.com/A158Coke/WotbTools/actions/runs/47037855812/job/144018551552",
+        "evidencePath": "android-delta-evidence/5012000.json",
+        "evidenceSha256": "ecb9af452a694cad4659a9e2cfad7e6b1365a6a9e7818dbd47d2789a271f2e16"
+      }
+    },
+    {
+      "versionCode": 5012002,
+      "versionName": "5.12.2",
+      "sha256": "564f57e99c0ce183c60cf81009caac0848061ea33dc36bcb9e92db1f46042180",
+      "apkSizeBytes": 209499042,
+      "sourceSha": "1bda567ae8e7938d2d8cc30532959541a27124f2",
+      "tag": "android-v5.12.2",
+      "certSha256": "bd1b669d799351a4e596bc116b8fae084329ac747af78def619748fcb42806ce",
+      "publish": {
+        "runId": 47133173736,
+        "jobId": 144348300042,
+        "attempt": 1,
+        "productionReadbackAt": "2026-12-03T15:02:43.1174832Z",
+        "url": "https://github.com/A158Coke/WotbTools/actions/runs/47133173736/job/144348300042",
+        "evidencePath": "android-delta-evidence/5012002.json",
+        "evidenceSha256": "2eadd2fd913016723c1dbe42f626598c29bb92f06e70d682d604dc67a2998761"
+      }
+    },
+    {
+      "versionCode": 5013000,
+      "versionName": "5.13.0",
+      "sha256": "c63eb79f704d1b280ff85604fbddd3f740754ddc1fadaf0dd38196eb84a7475b",
+      "apkSizeBytes": 209542538,
+      "sourceSha": "181d7f6cb35722f94d920d7a95bea057accced54",
+      "tag": "android-v5.13.0",
+      "certSha256": "bd1b669d799351a4e596bc116b8fae084329ac747af78def619748fcb42806ce",
+      "publish": {
+        "runId": 47251272520,
+        "jobId": 144767386524,
+        "attempt": 1,
+        "productionReadbackAt": "2026-12-04T02:27:11.5214257Z",
+        "url": "https://github.com/A158Coke/WotbTools/actions/runs/47251272520/job/144767386524",
+        "evidencePath": "android-delta-evidence/5013000.json",
+        "evidenceSha256": "4bcee9058cda015b473f08c358d978b972c9b29b4eb300d4b6d1e1531ded04cb"
+      }
+    },
+    {
+      "versionCode": 5014000,
+      "versionName": "5.14.0",
+      "sha256": "a04e57ad937356bab94cc3af18d2254bb6626890df27368a8d1a188936094acb",
+      "apkSizeBytes": 209542506,
+      "sourceSha": "60d2c4c817263cb2c17bdd3ecf5c6b1020c1c7f5",
+      "tag": "android-v5.14.0",
+      "certSha256": "bd1b669d799351a4e596bc116b8fae084329ac747af78def619748fcb42806ce",
+      "publish": {
+        "runId": 47304132408,
+        "jobId": 144942812202,
+        "attempt": 1,
+        "productionReadbackAt": "2026-12-04T09:14:58.6834822Z",
+        "url": "https://github.com/A158Coke/WotbTools/actions/runs/47304132408/job/144942812202",
+        "evidencePath": "android-delta-evidence/5014000.json",
+        "evidenceSha256": "cd8eabc4f9fb7c5ff4c6791b4e150a4598bcce7357392c7bdb4e1888a3f6d1b4"
+      }
+    }
+  ]
+}

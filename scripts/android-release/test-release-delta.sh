@@ -3,6 +3,7 @@ set -euo pipefail
 source "$ROOT/scripts/android-release/test-release-common.sh"
 python3 "$ROOT/scripts/android-release/test_delta_diagnostics.py"
 python3 "$ROOT/scripts/android-release/test_delta_prepare.py"
+python3 "$ROOT/scripts/android-release/test_stage_delta.py"
 
 python3 - "$ROOT" <<'PY'
 import argparse, hashlib, importlib.util, json, pathlib, tempfile
@@ -107,33 +108,24 @@ sys.path.insert(0, str(root / "scripts/android-release"))
 import workflow_model
 release_workflow = workflow_model.load(root)
 delta_step = next(step for step in release_workflow["jobs"]["stage"]["steps"] if step.get("id") == "delta")
-assert 'delta-base-staging.json' in delta_step["run"] and '.versionCode == $code and .sha256 == $sha' in delta_step["run"]
-delta_upload = next(step for step in release_workflow["jobs"]["stage"]["steps"] if step.get("name") == "Upload Android delta to Tsinghua Cloud")
-assert 'replace=0' in delta_upload["run"]
-assert "delta-probe.vcdiff" not in delta_step["run"]
-delta_ids = ("delta_aliyun", "delta_cloud", "delta_tx_prepare", "delta_tx_upload", "delta_tx_install",
-             "delta_tx2_prepare", "delta_tx2_upload", "delta_tx2_install", "delta_public")
 steps = release_workflow["jobs"]["stage"]["steps"]
-assert all(next(step for step in steps if step.get("id") == item).get("continue-on-error") is True for item in delta_ids)
-policy = next(step for step in steps if step.get("name") == "Resolve optional Android delta availability")
-assert all("steps." + item + ".outcome" in policy["env"]["DELTA_RESULTS"] for item in delta_ids)
-# The limits emitted by the real budget gate cover the complete optional chain.
 budget = next(step for step in steps if step.get("id") == "delta_budget")
+policy = next(step for step in steps if step.get("id") == "delta_resolution")
+assert steps.index(budget) < steps.index(delta_step) < steps.index(policy)
+assert "steps.delta_budget.outputs.deltaDeadlineEpoch" in delta_step["env"]["DELTA_DEADLINE_EPOCH"]
+assert "steps.delta_budget.outputs.tryDelta" in policy["if"]
+assert not delta_step.get("continue-on-error", False)
 assert release_workflow["jobs"]["stage"]["timeout-minutes"] * 60 == int(release_workflow["jobs"]["stage"]["env"]["JOB_TIMEOUT_SECONDS"])
 assert steps[0]["timeout-minutes"] == 5
-optional = steps[steps.index(budget) + 1:steps.index(policy)]
-assert [step["id"] for step in optional] == ["delta", *delta_ids]
-expected_limits = ["prepareMinutes", "uploadMinutes", "uploadMinutes"] + ["replicaMinutes"] * 7
-for step, limit in zip(optional, expected_limits, strict=True):
-    assert step["timeout-minutes"] == "${{ fromJSON(steps.delta_budget.outputs." + limit + " || '1') }}"
-    assert step["continue-on-error"] is True
-assert "steps.delta.outcome != 'success'" in policy["if"]
-resolution = policy["run"]
-assert 'EXISTING_EVIDENCE' in resolution and "'.patches = []'" in resolution and 'exit 1' in resolution
+assert all(step.get("uses", "").split("@")[0] != "appleboy/scp-action" for step in steps)
+assert "always()" in next(step for step in steps if step.get("id") == "staging_tx2")["if"]
 staged_source = next(step for step in release_workflow["jobs"]["publish"]["steps"] if step.get("id") == "stagedref")
 assert "android/app/src/main/java/com/wotbtools/app/AgentAssetProxy.kt" in staged_source["run"]
 staged = next(step for step in release_workflow["jobs"]["publish"]["steps"] if step.get("id") == "staged")
 assert 'assetOrigin=$ASSET_ORIGIN' in staged["run"]
+# The real resolver must fetch the complete list before running the patch-dir verifier.
+assert staged["run"].index('done <<< "$patches"') < staged["run"].index('--patch-dir')
+assert ".patches[0]" not in staged["run"]
 readiness = next(step for step in release_workflow["jobs"]["publish"]["steps"] if step.get("name", "").startswith("Verify production API CORS"))
 assert readiness.get("env", {}).get("STEP_STAGED_ASSETORIGIN") == "${{ steps.staged.outputs.assetOrigin }}"
 assert '"$ASSET_ORIGIN/index.json"' in readiness["run"]
@@ -146,40 +138,10 @@ PY
 if command -v jq >/dev/null; then
   POLICY_DIR="$TMP/delta-policy"
   mkdir -p "$POLICY_DIR"
-  python3 - "$ROOT" > "$POLICY_DIR/run.sh" <<'PYCODE'
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1] + "/scripts/android-release")
-import workflow_model
-model = workflow_model.load(Path(sys.argv[1]))
-print(next(step["run"] for step in model["jobs"]["stage"]["steps"]
-           if step.get("name") == "Resolve optional Android delta availability"))
-PYCODE
-  printf '%s\n' '{"apkSizeBytes":100,"patches":[{"sha256":"fixed"}]}' > "$POLICY_DIR/delta-metadata.json"
-  RUNNER_TEMP="$POLICY_DIR" DELTA_RESULTS='success,success,success,success,success,success,success,success,success' EXISTING_EVIDENCE=404 bash "$POLICY_DIR/run.sh"
-  jq -e '.patches | length == 1' "$POLICY_DIR/delta-metadata.json" >/dev/null || fail 'successful delta was dropped'
-  RUNNER_TEMP="$POLICY_DIR" DELTA_RESULTS='failure,success,success,success,success,success,success,success,success' EXISTING_EVIDENCE=404 bash "$POLICY_DIR/run.sh"
-  jq -e '.patches | length == 0' "$POLICY_DIR/delta-metadata.json" >/dev/null || fail 'new delta failure did not use full-only'
-  printf '%s\n' '{"apkSizeBytes":100,"patches":[{"sha256":"fixed"}]}' > "$POLICY_DIR/delta-metadata.json"
-  if RUNNER_TEMP="$POLICY_DIR" DELTA_RESULTS='failure,success,success,success,success,success,success,success,success' EXISTING_EVIDENCE=200 bash "$POLICY_DIR/run.sh"; then
-    fail 'existing immutable delta failure must stop staging'
-  fi
-  jq -e '.patches | length == 1' "$POLICY_DIR/delta-metadata.json" >/dev/null || fail 'existing evidence was changed'
-  echo 'Android optional delta stage policy: PASS'
-
   mkdir -p "$POLICY_DIR/bin" "$POLICY_DIR/release-staging"
   printf 'immutable patch\n' > "$POLICY_DIR/release-staging/fixture.vcdiff"
   expected_sha="$(sha256sum "$POLICY_DIR/release-staging/fixture.vcdiff" | awk '{print $1}')"
-  printf '{"patches":[{"sha256":"%s"}]}\n' "$expected_sha" > "$POLICY_DIR/delta-metadata.json"
-  python3 - "$ROOT" > "$POLICY_DIR/upload.sh" <<'PYCODE'
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1] + "/scripts/android-release")
-import workflow_model
-model = workflow_model.load(Path(sys.argv[1]))
-print(next(step["run"] for step in model["jobs"]["stage"]["steps"]
-           if step.get("name") == "Upload Android delta to Tsinghua Cloud"))
-PYCODE
+  cp "$ROOT/scripts/android-release/stage-21-upload-delta.sh" "$POLICY_DIR/upload.sh"
   cat > "$POLICY_DIR/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -eu
@@ -211,12 +173,12 @@ fi
 CURL
   printf '#!/usr/bin/env bash\nexit 0\n' > "$POLICY_DIR/bin/sleep"
   chmod +x "$POLICY_DIR/bin/curl" "$POLICY_DIR/bin/sleep"
-  (cd "$POLICY_DIR"; PATH="$POLICY_DIR/bin:$PATH" RUNNER_TEMP="$POLICY_DIR" STEP_DELTA_PATCHNAME=fixture.vcdiff MOCK_EXISTING=same TSINGHUA_CLOUD_TOKEN=fixture bash upload.sh)
+  (cd "$POLICY_DIR"; PATH="$POLICY_DIR/bin:$PATH" RUNNER_TEMP="$POLICY_DIR" STEP_DELTA_PATCHNAME=fixture.vcdiff STEP_DELTA_PATCHSHA="$expected_sha" MOCK_EXISTING=same TSINGHUA_CLOUD_TOKEN=fixture bash upload.sh)
   [ ! -e "$POLICY_DIR/upload-called" ] || fail 'identical delta must not be uploaded again'
-  (cd "$POLICY_DIR"; PATH="$POLICY_DIR/bin:$PATH" RUNNER_TEMP="$POLICY_DIR" STEP_DELTA_PATCHNAME=fixture.vcdiff MOCK_EXISTING=absent TSINGHUA_CLOUD_TOKEN=fixture bash upload.sh)
+  (cd "$POLICY_DIR"; PATH="$POLICY_DIR/bin:$PATH" RUNNER_TEMP="$POLICY_DIR" STEP_DELTA_PATCHNAME=fixture.vcdiff STEP_DELTA_PATCHSHA="$expected_sha" MOCK_EXISTING=absent TSINGHUA_CLOUD_TOKEN=fixture bash upload.sh)
   [ -e "$POLICY_DIR/upload-called" ] || fail 'absent delta must be uploaded'
   rm "$POLICY_DIR/upload-called"
-  if (cd "$POLICY_DIR"; PATH="$POLICY_DIR/bin:$PATH" RUNNER_TEMP="$POLICY_DIR" STEP_DELTA_PATCHNAME=fixture.vcdiff MOCK_EXISTING=conflict TSINGHUA_CLOUD_TOKEN=fixture bash upload.sh); then
+  if (cd "$POLICY_DIR"; PATH="$POLICY_DIR/bin:$PATH" RUNNER_TEMP="$POLICY_DIR" STEP_DELTA_PATCHNAME=fixture.vcdiff STEP_DELTA_PATCHSHA="$expected_sha" MOCK_EXISTING=conflict TSINGHUA_CLOUD_TOKEN=fixture bash upload.sh); then
     fail 'conflicting immutable cloud delta must fail'
   fi
   [ ! -e "$POLICY_DIR/upload-called" ] || fail 'conflicting delta must not be overwritten'
