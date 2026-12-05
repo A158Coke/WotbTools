@@ -17,7 +17,7 @@
   别名/英文原文一并修正，与出现顺序无关）、R2 别名与大小写归一化
   （`common/tank-name-aliases.json`，如 KRV/克朗瓦根/埃米尔1951 → 权威名）、R3 无昵称锚定/
   有歧义的非 roster 已知车名只记录不改写（DETECTED，fail closed 不猜测）。
-  `AiReplayReviewService.correctTankNames` 在 `done.analysis` 前对正文与 preBattleSection
+  `PlayerReviewOutputCorrector.correctTankNames`（`java/wotb-ai/src/main/java/com/wotb/ai/review/PlayerReviewOutputCorrector.java`）在 `done.analysis` 前对正文与 preBattleSection
   应用；流式中间 token 不纠正（最终事件为准）。传播 fail closed 边界：source canonical 本身在
   roster（standalone 可能是真车）、或同一错名被多个锚点指向不同 roster 车（映射冲突）时不传播。
 - **对应 golden case**：无（零容忍回归由

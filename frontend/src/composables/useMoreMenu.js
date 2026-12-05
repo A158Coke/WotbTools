@@ -29,7 +29,7 @@ export function useMoreMenu() {
     { view: 'rating-docs', labelKey: 'more.ratingDocs', icon: FileText },
     { view: 'contact', labelKey: 'contact.nav', icon: Mail },
     { view: 'sponsor', labelKey: 'more.sponsor', icon: Heart },
-    !isAndroidApp() && { view: 'android', labelKey: 'android.nav', icon: Download },
+    !isAndroidApp() && { view: 'android', labelKey: 'downloadsTitle', icon: Download },
   ].filter(Boolean))
 
   const openGuide = computed(() => onboarding ? () => onboarding.openDirectory() : null)

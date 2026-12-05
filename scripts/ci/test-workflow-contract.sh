@@ -80,6 +80,8 @@ assert "ci-impact.py" not in json.dumps(ci)
 assert "test-path-filters.py" not in json.dumps(ci)
 source_scan = next(step["run"] for step in jobs["source_quality"]["steps"]
                    if step.get("name") == "Scan duplicate candidates against verified PR base")
+assert source_scan == "bash ../scripts/ci/preflight/duplicates.sh"
+source_scan = (root / "scripts/ci/preflight/duplicates.sh").read_text()
 assert 'git merge-base "$BASE_SHA" "$HEAD_SHA"' in source_scan
 assert "merge-base --is-ancestor" not in source_scan
 assert '--baseline-from-ref "$MERGE_BASE_SHA"' in source_scan
@@ -98,7 +100,8 @@ scanner_self_test = next(step for step in gate_steps if step.get("name") == "Val
 assert scanner_self_test["run"] == "python3 scripts/ci/test-source-lines.py"
 merge_candidate = next(step for step in gate_steps if step.get("name") == "Build the merge candidate tree")
 assert merge_candidate["id"] == "merge_candidate"
-merge_run = merge_candidate["run"]
+assert merge_candidate["run"] == "bash scripts/ci/preflight/merge.sh"
+merge_run = (root / "scripts/ci/preflight/merge.sh").read_text()
 assert 'git merge-tree --write-tree "$BASE_SHA" "$HEAD_SHA"' in merge_run
 assert 'commit-tree "$merge_tree" -p "$BASE_SHA" -p "$HEAD_SHA"' in merge_run
 assert '"$GITHUB_OUTPUT"' in merge_run
@@ -116,7 +119,8 @@ assert gate_steps.index(scanner_self_test) < min(i for i, step in enumerate(gate
 assert gate_steps.index(merge_candidate) < min(i for i, step in enumerate(gate_steps) if "Scan full " in step.get("name", ""))
 assert max(i for i, step in enumerate(gate_steps) if "Scan full " in step.get("name", "")) < gate_steps.index(allowlist_check)
 assert all(step.get("if", "").startswith("${{ always()") for step in gate_steps if "Scan full " in step.get("name", ""))
-assert "scripts/ci/source-line-allowlist.txt" in json.dumps(gate_action)
+assert allowlist_check["run"] == "bash scripts/ci/preflight/allowlists.sh"
+assert "scripts/ci/source-line-allowlist.txt" in (root / "scripts/ci/preflight/allowlists.sh").read_text()
 assert "check-source-lines.py" not in json.dumps(jobs["changes"]), \
     "the source LOC gate must not be conditioned on affected paths"
 # #738：第三方 action 一律 pin 到 immutable SHA（版本号保留在 YAML 行尾注释，parse 后不存在）。
@@ -137,6 +141,8 @@ def covers_production_path(production_path, owner_pattern):
     # with fnmatch alone would incorrectly accept narrower owner patterns.
     return (owner_pattern.endswith("/**")
             and production_path.startswith(owner_pattern[:-2]))
+for path in ("scripts/pr-preflight.mjs", "scripts/ci/preflight/frontend.json"):
+    assert affected(path) == {"frontend", "deployment"}
 assert affected("frontend/src/styles/base.css") == {"frontend"}
 for tier in range(1, 11):
     assert {"python", "frontend", "business_api", "ai_service"} <= affected(
@@ -211,10 +217,11 @@ for production_path in komodo_controller_events["on"]["push"]["paths"]:
 # Frontend production builds now publish from TX through the Gitee exact-SHA builder.
 # The GitHub-runner registry-list/retry helpers are no longer frontend-owned inputs;
 # the Agent WASM pin/fetch contract and freshness gate remain production inputs.
-# The pin is also an Android runtime input (the android owner's bundle→APK chain
-# consumes it; issue #828), while frontend/src/** stays frontend-only on purpose:
-# the frontend owner builds the same bundle, and the release workflow re-packs on main.
-assert affected("deploy/agent/source.json") == {"frontend", "android"}
+# Android and Windows both package the pinned WASM in their application bundles.
+assert affected("deploy/agent/source.json") == {"frontend", "android", "windows"}
+for path in ("desktop/windows/hosted.cjs", "desktop/windows/release/build.cjs",
+             "frontend/src/platform/windowsAuthProvider.ts", ".github/workflows/windows-release.yml"):
+    assert "windows" in affected(path), path
 assert affected("scripts/fetch-agent-wasm.sh") == {"frontend"}
 assert affected("scripts/ci/run-with-network-retry.sh") == {"deployment"}
 assert affected("deploy/check-production-freshness.sh") == {
@@ -282,7 +289,9 @@ fe_caller = jobs["frontend"]
 assert fe_caller["if"] == "needs.changes.outputs.frontend == 'true'", "FE 路由不变"
 # FE-only 覆盖补齐：Frontend job 承担完整 HTTP 检查（lint/check/fixture 各一次，
 # check 不重复），runtime coverage 由既有 pnpm test 承担，不制造新重复。
-fe_steps = [step.get("run", "") for step in fe_ci["jobs"]["frontend"]["steps"]]
+catalog = json.loads((root / "scripts/ci/preflight/frontend.json").read_text())
+fe_steps = [" ".join(catalog[step["run"].split()[-1]][1:]) for step in fe_ci["jobs"]["frontend"]["steps"]
+            if "preflight/leaf.py" in step.get("run", "")]
 assert sum("pnpm run api:lint" in run for run in fe_steps) == 1, fe_steps
 assert sum("pnpm run api:check" in run for run in fe_steps) == 1, fe_steps
 assert sum("pnpm run api:fixture" in run for run in fe_steps) == 1, fe_steps
@@ -301,6 +310,11 @@ assert browser_gates["runs-on"] == "ubuntu-latest"
 assert browser_gates["timeout-minutes"] == "30"
 assert browser_gates["strategy"]["fail-fast"] == "false"
 browser_matrix = browser_gates["strategy"]["matrix"]["gate"]
+for gate in browser_matrix:
+    cwd, executable, command, script, *args = catalog[gate["check"]]
+    assert (cwd, executable, command) == ("frontend", "pnpm", "run")
+    gate["script"] = script
+    if args: gate["args"] = " ".join(args)
 sharded_gates = {
     "test:browser-interaction": "Playback/Workspace interaction",
     "test:browser-armor-mobile": "Armor viewer mobile layout",

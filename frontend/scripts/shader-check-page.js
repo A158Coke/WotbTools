@@ -8,7 +8,11 @@ import { makeGrassMaterial } from '../src/scene/playback/mapGrass.js'
 import { applyTankDestroyedVisual, prepareTankDestroyedVisual } from '../src/scene/tankDestroyedVisual.js'
 import { FX_BUDGETS, createBattleFx } from '../src/scene/battleFx.js'
 import { groundShaderMaterial } from '../src/scene/groundPass.js'
+import { makeSpriteMaterial } from '../src/scene/playback/ambientSprites.js'
+import { makeParticleMaterial } from '../src/scene/playback/ambientParticleShaders.js'
+import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
 import { createArmorShaderContext, standardDepthMaterial } from '../src/scene/viewer/armorShaders.js'
+import { ANIMATION_DEFAULTS, buildPaint } from '../src/scene/tankViewer/projectedPaint.js'
 
 window.__step = 'module-start'
 const log = []
@@ -83,6 +87,11 @@ const cases = [
   ['tank-pbr(ambient-isolated)', () => patchTankMaterial(fakeMat()), geo({ uv1: false })],
   ['tank-pbr(destroyed-charcoal)', () => destroyedTankMaterial(fakeMat()), geo({ uv1: false })],
   ['tank-proxy(destroyed-charcoal)', () => destroyedTankMaterial(new THREE.MeshLambertMaterial()), geo({ uv1: false })],
+  ['tank-camo(pbr:rm+normal)', () => buildPaint(fakeMat(), T, T, 'R', [0.62, 0.64], 1, null, true,
+    { value: 0 }, { normal: T, normalBlend: 1, rm: T }), geo({ uv1: false })],
+  ['tank-camo(pbr-pulse:rm+normal)', () => buildPaint(fakeMat(), T, T, 'R', [0.62, 0.64], 1,
+    { params: { ...ANIMATION_DEFAULTS, isAnimated: true }, phase: [0, 1, 0, -1.855] }, true,
+    { value: 0 }, { normal: T, normalBlend: 0.7, rm: T }), geo({ uv1: false })],
   ['blend-by-angle', () => makeBlendByAngleMaterial(fakeMat(), { bounds: [0, 1], power: 1, inversion: 0 }), geo({ uv1: false })],
   ['sky', () => makeSkyMaterial(fakeMat()), geo({ uv1: false })],
   ['billboard', () => makeBillboardMaterial(fakeMat({ color: new THREE.Color(1.77, 1.77, 1.77) })), geo({ corner: true })],
@@ -147,10 +156,39 @@ try {
   renderer.localClippingEnabled = true
   renderer.render(armorScene(), camera)
   built.push('armor-penetration(primary/spaced/external)')
-  renderer.render(scene, camera)
   const logRenderer = new THREE.WebGLRenderer({ antialias: false, logarithmicDepthBuffer: true })
   logRenderer.setSize(64, 64)
   document.body.appendChild(logRenderer.domElement)
+  // Compile shared attachment and camouflage particle shader paths.
+  {
+    const spriteEntry = {
+      texture: 0, frames: [[0.1, 0.2, 0.3, 0.4, 0, 0, 1, 1], [0.5, 0.2, 0.3, 0.4, 0, 0, 1, 1]],
+      position: [0, 0, 0], size: [20, 11], axes: 'x', blend: 'additive', color: [1, 0.8, 0.5],
+      duration: 100, life: 2, start: 0, end: 100, fps: 15, loopFrames: true, blendFrames: true,
+      alpha: 0.4, lod: { distances: [50, 100, 200, 3.4e38], active: [false, true, true, true] },
+    }
+    const particleEntry = {
+      texture: 0, shape: 'disc', position: [0, 0, 0], frames: [[0.1, 0.2, 0.3, 0.4, 0, 0, 1, 1]],
+      count: 60, countVariation: 3, life: 0.5, lifeVariation: 1, radius: 4, innerRadius: 0,
+      angleBase: 0, angleVariation: 2.6, range: 6.1, speed: 0.8, speedVariation: 0.4,
+      size: [1, 1], sizeVariation: [1, 1], rotation: 0, rotationVariation: 6.2, spin: -0.14,
+      wind: { direction: [1, 0, 1], power: 1, scale: 100, window: 15, step: 1 / 60 },
+      blend: 'alpha', color: [0.9, 0.85, 0.8], alpha: 0.6,
+      alphaOverLife: [[0, 0], [0.3, 0.4], [1, 0]], sizeOverLife: [[0, 0.5], [0.99, 1.5]],
+      duration: 1000, offset: 0, lod: { distances: [5, 80, 200, 3.4e38], active: [false, true, true, false] },
+    }
+    const texture = tex()
+    const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(),
+      makeSpriteMaterial(spriteEntry, texture))
+    const particleMesh = new THREE.Mesh(buildParticleGeometry(particleEntry).geometry,
+      makeParticleMaterial(particleEntry, texture, 90 / 60))
+    const ambientScene = new THREE.Scene()
+    ambientScene.add(spriteMesh, particleMesh)
+    renderer.render(ambientScene, camera)
+    logRenderer.render(ambientScene, camera)
+    built.push('appearance particle sprites and rate emitters')
+  }
+  renderer.render(scene, camera)
   const fxScene = new THREE.Scene()
   fxScene.add(battleFxScene().root)
   logRenderer.render(fxScene, camera)

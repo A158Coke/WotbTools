@@ -5,33 +5,29 @@ import AppButton from './AppButton.vue'
 import AppSelectMenu from './AppSelectMenu.vue'
 import VersionDiffReading from './version-diff/VersionDiffReading.vue'
 import VersionDiffVehicle from './version-diff/VersionDiffVehicle.vue'
+import VersionDiffTankParameters from './version-diff/VersionDiffTankParameters.vue'
+import VersionDiffAppearanceChanges from './version-diff/VersionDiffAppearanceChanges.vue'
 import VersionDiffItemChanges from './version-diff/VersionDiffItemChanges.vue'
-import TankDiffDialog from './version-diff/TankDiffDialog.vue'
-import ArmorDiffDialog from './version-diff/ArmorDiffDialog.vue'
-import ArmorChangeList from './version-diff/ArmorChangeList.vue'
 import ArmorComparisonViewport from './version-diff/ArmorComparisonViewport.vue'
 import MapDiffDialog from './version-diff/MapDiffDialog.vue'
 import { datasetTankImageUrl } from '../composables/useVersionDiff.js'
 import { useVersionDiffPage } from '../composables/useVersionDiffPage.js'
 import type { DiffMapRow, DiffTankRow } from '../composables/useVersionDiffPage.js'
-import {
-  diffPathLabel, diffStatValues, fmtDiffValue, isPitchChange, parameterRows, statusLabel, tankRows as detailRows,
-} from './version-diff/versionDiffFormat.js'
-import type { DiffConfigKey } from './version-diff/versionDiffFormat.js'
-import { shellLabel } from '../scene/tankMeta.js'
+import { fmtDiffValue, statusLabel } from './version-diff/versionDiffFormat.js'
 import { tankIconCropTransform } from '../utils/tankIconCrop.js'
 import { defaultShellIndex, gunCycleOf } from '../replay-local/compute/tankSetupHelpers.js'
 import { calculateGunDamageRate } from '../replay-local/compute/gunCharacteristics.js'
 import './version-diff/version-diff.css'
 
-const { t, te, locale } = useI18n()
+const { t, te } = useI18n()
 const {
   catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
-  paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery, tankDialog, armorDialog, mapDialog,
-  pair, lineup, armorTanks, statTanks, otherTanks, synopsis, allMaps, mapRows,
+  paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery, mapDialog,
+  pair, lineup, tankSections, armorTanks, synopsis, allMaps, mapRows, visibleAppearance, modelIds,
   techTree, presentation, artifacts, unresolved, gameplayItems, techTreeChanged, itemSchemas, hasData,
-  selectVersion, swapVersions, tankDataset, armorDetailFor, openTank, openArmor, openMap,
-  setArmorSelection, armorSelectionKeys, armorSelectionConfigKey, openVersion, openArmorViewer, openMapVersion,
+  appearanceMissing, appearanceResourceChanges, appearanceFileCounts, hasAppearance,
+  selectVersion, swapVersions, tankDataset, armorDetailFor, openMap,
+  setArmorSelection, armorSelectionKeys, armorSelectionConfigKey, openMapVersion,
   retryCatalog, schemaEntries,
 } = useVersionDiffPage()
 
@@ -70,47 +66,6 @@ function mapCategorySummary(row: DiffMapRow): string {
     const key = 'versionDiff.map.' + category
     return te(key) ? t(key) : category
   }).join(' · ')
-}
-
-function fieldName(path: string): string {
-  return diffPathLabel(path, t, te, type => shellLabel({ type }))
-}
-
-function configName(config?: DiffConfigKey | null): string {
-  return [config?.turret, config?.gun].filter(Boolean).join(' · ')
-}
-
-interface CompareGroup {
-  key: string
-  name: string
-  changes: Array<{ path: string } & ReturnType<typeof diffStatValues>>
-}
-
-function compareGroups(row: DiffTankRow): CompareGroup[] {
-  const detail = statDetails.value[row.id]
-  const changes = parameterRows(detail ? detailRows(detail, row) : row.chips || [], topConfigs.value[row.id])
-  const groups = new Map<string, CompareGroup>()
-  const visible = changes.filter(change => {
-    if (change.scope === 'research' || (change.category != null && ['geometry', 'armor'].includes(change.category))) return false
-    if (change.path?.startsWith('armor.') || change.path?.startsWith('armorModel.')) return false
-    return change.old !== 'changed' || change.new !== 'changed'
-  })
-  const loadout = visible.filter(change => change.path?.startsWith('loadout.'))
-  const combat = visible.filter(change => !change.path?.startsWith('loadout.'))
-  const identity = combat.filter(change => change.category === 'identity')
-  const pitch = combat.filter(isPitchChange)
-  const featured = [...identity, ...pitch, ...combat.filter(change => change.category !== 'identity' && !isPitchChange(change))].slice(0, 4)
-  featured.push(...loadout)
-  for (const change of featured) {
-    const config = change.config
-    const key = config ? JSON.stringify([
-      config.turretLocal ?? config.turret, config.gunLocal ?? config.gun,
-    ]) : ''
-    if (!groups.has(key)) groups.set(key, { key, name: configName(config), changes: [] })
-    const path = change.displayPath || change.changePath || change.path || ''
-    groups.get(key)!.changes.push({ path, ...diffStatValues(path, change.old, change.new, t, paramFormat.value, te, locale?.value) })
-  }
-  return [...groups.values()]
 }
 
 function iconCropStyle(row: DiffTankRow): { transform: string } | null {
@@ -152,6 +107,19 @@ function profileStats(row: DiffTankRow): Array<{ key: string; value: unknown; un
     { key: 'agentTanks.view_range', value: config?.view_range, unit: 'METER' },
   ]
   return stats.filter(stat => stat.value != null)
+}
+
+function cardTopics(row: DiffTankRow, includeArmor = true): string {
+  const labels = (row.categories || [])
+    .filter(category => category !== 'research' && (includeArmor || category !== 'armor'))
+    .map(category => {
+      const key = 'versionDiff.categories.' + category
+      return te(key) ? t(key) : ''
+    }).filter(Boolean)
+  if (modelIds.value.has(row.id) || statDetails.value[row.id]?.artifacts?.glb) {
+    labels.push(t('versionDiff.categories.model'))
+  }
+  return labels.join(' · ')
 }
 
 function itemFileLabel(name: string): string {
@@ -208,7 +176,7 @@ function itemFileLabel(name: string): string {
         <AppButton variant="secondary" @click="retryCatalog">{{ t('versionDiff.retry') }}</AppButton>
       </div>
 
-      <p v-else-if="summary && !synopsis.length && !hasData" class="vd-muted vd-state ui-card">{{ t('versionDiff.empty') }}</p>
+      <p v-else-if="summary && !synopsis.length && !hasData && !hasAppearance" class="vd-muted vd-state ui-card">{{ t('versionDiff.empty') }}</p>
       <div v-else-if="summary" :key="pair.path" class="vd-changes">
         <p v-if="synopsis.length" class="vd-synopsis ui-card">
           {{ synopsis.map(item => t(item.key) + ' ' + item.count).join(' · ') }}
@@ -218,15 +186,20 @@ function itemFileLabel(name: string): string {
           <h2 class="vd-section-title">{{ t(section.title) }} <small>{{ section.rows.length }}</small></h2>
           <div class="vd-lineup">
             <article v-for="row in section.rows" :key="row.id" class="vd-lineup-card ui-card">
-              <button type="button" class="vd-identity-action vd-lineup-action" @click="openVersion(tankDataset(row), row)">
-                <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
-                <ChevronRight :size="16" class="vd-lineup-arrow" aria-hidden="true" />
-              </button>
-              <dl v-if="tankProfiles[row.id]" class="vd-stats">
-                <div v-for="{ key, value, unit } in profileStats(row)" :key="key">
-                  <dt>{{ t(key) }}</dt><dd><VersionDiffReading :value="fmtDiffValue(value)" :unit="unit ? t('agentTanks.units.' + unit) : undefined" /></dd>
+              <details class="vd-card-disclosure">
+                <summary class="vd-card-summary">
+                  <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
+                  <ChevronRight :size="16" class="vd-card-chevron" aria-hidden="true" />
+                  <span class="vd-card-topics">{{ statusLabel(row.status, t, te) }}</span>
+                </summary>
+                <div class="vd-card-content">
+                  <dl v-if="tankProfiles[row.id]" class="vd-stats">
+                    <div v-for="{ key, value, unit } in profileStats(row)" :key="key">
+                      <dt>{{ t(key) }}</dt><dd><VersionDiffReading :value="fmtDiffValue(value)" :unit="unit ? t('agentTanks.units.' + unit) : undefined" /></dd>
+                    </div>
+                  </dl>
                 </div>
-              </dl>
+              </details>
             </article>
           </div>
         </section>
@@ -261,69 +234,87 @@ function itemFileLabel(name: string): string {
         <section v-if="armorTanks.length" id="vd-section-armor" class="vd-panel ui-section">
           <h2 class="vd-section-title">{{ t('versionDiff.summary.armorChanged') }} <small>{{ armorTanks.length }}</small></h2>
           <div class="vd-armor-previews">
-            <article v-for="row in armorTanks" :key="row.id" class="vd-armor-preview ui-card">
-              <button type="button" class="vd-identity-action vd-armor-action" @click="openVersion(tankDataset(row), row)">
-                <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
-                <ChevronRight :size="16" aria-hidden="true" />
-              </button>
-              <ArmorComparisonViewport
-                :tank-id="row.id"
-                :tank-name="row.name"
-                :pair="pair"
-                :verification="armorVerification"
-                :load-detail="() => armorDetailFor(row)"
-                :isolate-keys="armorSelectionKeys(row)" :isolate-config-key="armorSelectionConfigKey(row)"
-                @select="keys => setArmorSelection(row, keys)"
-              />
-              <details v-if="statDetails[row.id]" class="vd-armor-changes">
-                <summary>{{ t('versionDiff.armor.detail') }}</summary>
-                <ArmorChangeList
-                  :armor="statDetails[row.id]?.armor"
-                  :detail="statDetails[row.id]"
-                  :pair="pair"
-                  selectable
-                  :selected-keys="armorSelectionKeys(row)"
-                  :selected-config-key="armorSelectionConfigKey(row)"
-                  @select="selection => setArmorSelection(row, selection)"
-                />
+            <article v-for="row in armorTanks" :key="row.id" class="vd-armor-preview ui-card"
+              :data-tank-id="row.id" :data-has-detail="row.detail ? true : undefined">
+              <details class="vd-card-disclosure" open>
+                <summary class="vd-card-summary">
+                  <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
+                  <ChevronRight :size="16" class="vd-card-chevron" aria-hidden="true" />
+                  <span v-if="cardTopics(row)" class="vd-card-topics" :title="cardTopics(row)">{{ cardTopics(row) }}</span>
+                </summary>
+                <div class="vd-card-content">
+                  <ArmorComparisonViewport
+                    :tank-id="row.id"
+                    :tank-name="row.name"
+                    :pair="pair"
+                    :verification="armorVerification"
+                    :load-detail="() => armorDetailFor(row)"
+                    :isolate-keys="armorSelectionKeys(row)" :isolate-config-key="armorSelectionConfigKey(row)"
+                    @select="keys => setArmorSelection(row, keys)"
+                  />
+                  <p v-if="modelIds.has(row.id) || statDetails[row.id]?.artifacts?.glb" class="vd-field-hint">{{ t('versionDiff.vehicleCard.model') }}</p>
+                </div>
               </details>
             </article>
           </div>
         </section>
 
-        <section v-if="statTanks.length" id="vd-section-tanks" class="vd-panel ui-section">
-          <h2 class="vd-section-title">{{ t('versionDiff.log.stats') }} <small>{{ statTanks.length }}</small></h2>
-          <div class="vd-stat-grid">
-            <article v-for="row in statTanks" :key="row.id" class="vd-vehicle ui-card">
-              <button type="button" class="vd-identity-action" @click="openTank(row)">
-                <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
-                <ChevronRight :size="16" aria-hidden="true" />
-              </button>
-              <div v-for="group in compareGroups(row)" :key="group.key" class="vd-stat-group">
-                <p v-if="group.name" class="vd-config-label">{{ group.name }}</p>
-                <dl class="vd-comparison">
-                  <div v-for="change in group.changes" :key="change.path">
-                    <dt><img v-if="change.icon" :src="change.icon" alt="" class="vd-item-icon" />{{ change.label || fieldName(change.path) }}</dt>
-                    <dd><VersionDiffReading :before="change.old" :value="change.new" :unit="change.unit" :delta="change.delta" :good="change.good" /></dd>
+        <section v-if="tankSections.length" id="vd-section-tanks" class="vd-panel ui-section">
+          <h2 class="vd-section-title">{{ t('versionDiff.log.stats') }} <small>{{ tankSections.reduce((count, group) => count + group.rows.length, 0) }}</small></h2>
+          <div v-for="group in tankSections" :id="group.id" :key="group.id" class="vd-tank-section">
+            <div class="vd-stat-grid">
+              <article v-for="row in group.rows" :key="row.id" class="vd-vehicle ui-card"
+                :data-tank-id="row.id" :data-has-detail="row.detail ? true : undefined">
+                <details class="vd-card-disclosure" open>
+                  <summary class="vd-card-summary">
+                    <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
+                    <ChevronRight :size="16" class="vd-card-chevron" aria-hidden="true" />
+                    <span v-if="cardTopics(row, false)" class="vd-card-topics" :title="cardTopics(row, false)">{{ cardTopics(row, false) }}</span>
+                  </summary>
+                  <div class="vd-card-content">
+                    <VersionDiffTankParameters :row="row" :detail="statDetails[row.id]" :top-config="topConfigs[row.id]"
+                      :format="paramFormat" :gun-health="summary.gunHealth?.filter(change => change.id === row.id)" />
+                    <p v-if="modelIds.has(row.id) || statDetails[row.id]?.artifacts?.glb" class="vd-field-hint">{{ t('versionDiff.vehicleCard.model') }}</p>
                   </div>
-                </dl>
-              </div>
-              <p v-if="!compareGroups(row).length" class="vd-muted">{{ t('versionDiff.log.tankDetails') }}</p>
-            </article>
+                </details>
+              </article>
+            </div>
           </div>
+        </section>
+
+        <section v-if="hasAppearance" id="vd-section-appearance" class="vd-panel ui-section">
+          <h2 class="vd-section-title">{{ t('versionDiff.vehicleCard.globalAppearance') }}</h2>
+          <VersionDiffAppearanceChanges v-if="visibleAppearance.length" :items="visibleAppearance"
+            :from="pair.from.dataset" :to="pair.to.dataset" />
+          <ul v-if="appearanceFileCounts.length" class="vd-list">
+            <li v-for="file in appearanceFileCounts" :key="file.name">
+              {{ itemFileLabel(file.name) }}
+              <span v-if="file.added"> · {{ t('versionDiff.added') }} {{ file.added }}</span>
+              <span v-if="file.removed"> · {{ t('versionDiff.removed') }} {{ file.removed }}</span>
+              <span v-if="file.changed"> · {{ t('versionDiff.vehicleCard.updated') }} {{ file.changed }}</span>
+            </li>
+          </ul>
+          <section v-if="appearanceMissing.length || appearanceResourceChanges.length"
+            class="vd-block vd-appearance">
+            <p v-for="item in appearanceMissing" :key="`${item.kind}-${item.side}`" class="vd-muted">
+              {{ t('versionDiff.items.appearanceBaselineMissing', {
+                kind: itemFileLabel(item.kind),
+                side: t(`versionDiff.items.baseline${item.side === 'from' ? 'From' : 'To'}`),
+              }) }}
+            </p>
+            <div v-for="row in appearanceResourceChanges" :key="`res-${row.kind}`" class="vd-chips">
+              <strong>{{ itemFileLabel(row.kind) }}</strong>
+              <span v-for="[table, delta] in row.tables" :key="table" class="vd-chip">
+                {{ t(`versionDiff.items.resourceTables.${table}`) }}
+                +{{ delta.added.length }} / −{{ delta.removed.length }} / ~{{ delta.changed.length }}
+              </span>
+            </div>
+          </section>
         </section>
 
         <details v-if="hasData" class="vd-disclosure ui-card">
           <summary><span>{{ t('versionDiff.log.moreChanges') }}</span><ChevronRight :size="16" aria-hidden="true" /></summary>
           <div class="vd-data-body">
-            <section v-if="otherTanks.length" class="vd-block">
-              <h3 class="vd-block-title">{{ t('versionDiff.log.researchGeometry') }}</h3>
-              <div class="vd-secondary-list">
-                <button v-for="row in otherTanks" :key="row.id" type="button" class="vd-text-link" @click="openTank(row)">
-                  {{ row.name }} <ChevronRight :size="14" aria-hidden="true" />
-                </button>
-              </div>
-            </section>
             <section v-if="gameplayItems.length || techTreeChanged" class="vd-block">
               <h3 class="vd-block-title">{{ t('versionDiff.items.title') }}</h3>
               <ul v-if="gameplayItems.length" class="vd-list">
@@ -345,27 +336,19 @@ function itemFileLabel(name: string): string {
                 +{{ techTree.addedEdges || 0 }} / −{{ techTree.removedEdges || 0 }} / ~{{ techTree.changedEdges || 0 }}
               </p>
             </section>
-
-            <div v-if="summary.modelOnly?.length" class="vd-block">
-              <h3 class="vd-block-title">{{ t('versionDiff.summary.modelOnly') }} · {{ summary.modelOnly.length }}</h3>
-              <div class="vd-inline-actions">
-                <AppButton v-for="row in summary.modelOnly" :key="row.id" variant="secondary"
-                  @click="openTank({ ...row, status: 'modelOnly' })">{{ row.name }}</AppButton>
-              </div>
-            </div>
             <p v-if="summary.counts?.tanks?.technicalOnly" class="vd-muted">
               {{ t('versionDiff.summary.technicalOnly') }} · {{ summary.counts?.tanks?.technicalOnly }}
             </p>
             <div v-if="schemaEntries('added').length || schemaEntries('removed').length || itemSchemas.length" class="vd-block">
               <h3 class="vd-block-title">{{ t('versionDiff.data.schema') }}</h3>
               <div class="vd-chips">
-                <span v-for="[key, count] in schemaEntries('added')" :key="`sa-${key}`" class="vd-chip">{{ key }} ×{{ count }}</span>
-                <span v-for="[key, count] in schemaEntries('removed')" :key="`sr-${key}`" class="vd-chip is-warn">-{{ key }} ×{{ count }}</span>
+                <span v-for="[key, count] in schemaEntries('added')" :key="`sa-${key}`" class="vd-chip">{{ key === 'stats.maxHealth' ? t('versionDiff.vehicleCard.legacyGunHealth') : key }} ×{{ count }}</span>
+                <span v-for="[key, count] in schemaEntries('removed')" :key="`sr-${key}`" class="vd-chip is-warn">-{{ key === 'stats.maxHealth' ? t('versionDiff.vehicleCard.legacyGunHealth') : key }} ×{{ count }}</span>
               </div>
               <div v-for="file in itemSchemas" :key="file.name" class="vd-chips">
                 <strong>{{ itemFileLabel(file.name) }}</strong>
                 <span v-for="[key, count] in Object.entries(file.schema?.added || {})" :key="`a-${key}`" class="vd-chip">+ {{ key }} ×{{ count }}</span>
-                <span v-for="[key, count] in Object.entries(file.schema?.removed || {})" :key="`r-${key}`" class="vd-chip">− {{ key }} ×{{ count }}</span>
+                <span v-for="[key, count] in Object.entries(file.schema?.removed || {})" :key="`r-${key}`" class="vd-chip">− {{ key === 'stats.maxHealth' ? t('versionDiff.vehicleCard.legacyGunHealth') : key }} ×{{ count }}</span>
               </div>
             </div>
             <div v-if="Object.values(presentation).some(Boolean)" class="vd-block">
@@ -396,31 +379,6 @@ function itemFileLabel(name: string): string {
       </div>
     </template>
 
-    <TankDiffDialog
-      :open="tankDialog.open"
-      :row="tankDialog.row"
-      :detail="tankDialog.detail"
-      :param-format="paramFormat"
-      :top-config="tankDialog.row ? topConfigs[tankDialog.row.id] : undefined"
-      :pair="pair"
-      :icon-url="tankDialog.row ? tankIcon(tankDialog.row) : ''"
-      :crop-style="tankDialog.row ? iconCropStyle(tankDialog.row) : null"
-      :loading="tankDialog.loading"
-      :error="tankDialog.error"
-      @close="tankDialog.open = false"
-      @open-armor="openArmor"
-      @open-version="openVersion"
-    />
-    <ArmorDiffDialog
-      :open="armorDialog.open"
-      :tank-name="armorDialog.tankName"
-      :tank-id="armorDialog.tankId"
-      :armor="armorDialog.armor"
-      :detail="armorDialog.detail"
-      :pair="pair"
-      @close="armorDialog.open = false"
-      @open-armor-viewer="openArmorViewer"
-    />
     <MapDiffDialog
       :open="mapDialog.open"
       :row="mapDialog.row"

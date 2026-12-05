@@ -8,6 +8,7 @@
   },
   "packageManager": "pnpm@12.15.0+sha512.b3951d6d6ff4a9f13dc7cf56cd28d2b8eb37dbcc9c68e52e1e1191873ea9f82a017287ab50baadc5ccc494f036c67c0e47eb13608c2fa36f47711b61ea128e61",
   "scripts": {
+    "pr-preflight": "node ../scripts/pr-preflight.mjs",
     "dev": "vite",
     "dev:production-remote": "vite --mode production-remote",
     "test": "vitest run",
@@ -64,6 +65,7 @@
     "lucide-vue-next": "^1.0.0",
     "markdown-it": "^14.3.0",
     "motion-v": "^2.6.0",
+    "pyodide": "0.28.3",
     "reka-ui": "^2.11.0",
     "vue": "^3.5.13",
     "vue-i18n": "11.1.10",
@@ -83,6 +85,7 @@
     "jscpd": "5.4.3",
     "openapi-typescript": "^7.9.1",
     "polygon-clipping": "^0.15.7",
+    "picomatch": "4.0.4",
     "postcss-html": "^2.0.0",
     "protobufjs": "^8.7.2",
     "sharp": "^0.35.5",

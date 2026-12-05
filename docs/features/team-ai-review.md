@@ -231,8 +231,8 @@ Team Call #2 通过 `AiPromptLibrary` 的模块化 include，按 INFORMATION/VIS
 - Call #2 使用 provider `response_format=json_object`（`AiChatRequest.responseFormat=JSON_OBJECT`；Player / Pre-battle / Harness 保持 TEXT）。
 - `TeamAiReviewResultParser` 只校验 DTO、字段类型、数量上限及 roster/episode 引用，不判断战术结论是否正确。
 - 局部可安全修复的 optional reference 由 backend 确定性 salvage：超限 episodes 截断、无效 optional reference 丢弃、optional array 截断、root/nested unknown field 不进入最终 DTO；形成最低可用 contract（`summary` + `episodes`）时直接返回，不触发额外模型调用。
-- 只有 primary 空响应、不可解析 JSON、非 object，或规范化后仍缺少最低 contract（`summary` 的 `verdict`/`primaryDiagnosis` 与 `episodes` 根数组）时，才基于同一 canonical battle context 发起恰好一次 `SINGLE_TEAM_BATTLE_RECOVERY`；失败 completion 不传回模型，也不把 Markdown 或部分 JSON 直接展示。recovery 指令跟随允许语言（中文、English、Русский），复用同一 canonical contract。
-- recovery 仍失败时返回 `AI_REVIEW_SCHEMA_FAILED`；provider 原始错误继续沿用原错误码。成功 recovery 的汇总日志和 token 指标包含 primary 与 recovery 两次调用的累计值。
+- 只有 primary 抛出 `AI_EMPTY_RESPONSE`、返回不可解析 JSON / 非 object，或规范化后仍缺少最低 contract（`summary` 的 `verdict`/`primaryDiagnosis` 与 `episodes` 根数组）时，才基于同一 canonical battle context 发起恰好一次 `SINGLE_TEAM_BATTLE_RECOVERY`；失败 completion 不传回模型，也不把 Markdown 或部分 JSON 直接展示。recovery 指令跟随允许语言（中文、English、Русский），复用同一 canonical contract。
+- recovery 仅接受严格 `ParseStatus.VALID`（不允许 salvage / normalization）；若 recovery 再次返回 `AI_EMPTY_RESPONSE` 或未通过严格 `VALID` 校验，一律返回 `502 AI_REVIEW_SCHEMA_FAILED`；其余 provider 原始错误继续沿用原错误码。成功 recovery 的汇总日志和 token 指标包含 primary 与 recovery 两次调用的累计值。
 - 日志不记录 prompt、completion 或 review 正文；对应事件和低基数指标见 `docs/operations/observability.md`。
 
 ### 8.3 流式与错误

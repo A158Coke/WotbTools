@@ -8,7 +8,7 @@ TX2 当前承担三类已评审的生产职责：
 
 ```text
 TX2_PRODUCTION_WORKER_READY  → host capability proven
-K7C frontend replica         → active production workload
+Frontend replica             → active production workload
 Frontend image build         → immutable TCR artifact（TX1/TX2 共同消费）
 ```
 
@@ -80,7 +80,7 @@ Komodo Periphery 以 **root** 操作 Docker，因此私有生产镜像的凭据�
 凭据因此**绝不**出现在：
 
 ```text
-infra/komodo/resources/**        （K4.1 只有 Servers + ResourceSync，且 managed=false / delete=false / webhook=false）
+infra/komodo/resources/**        （只有已评审的 Servers、ResourceSync 与受控 Stacks，且 managed=false / delete=false / webhook=false / deploy=false）
 deploy/periphery/**              （Periphery 配置/身份/onboarding key 与 registry 无关）
 Compose YAML                     （不用 registry secret 注入）
 仓库内任何 tracked 文件            （契约测试会扫描提交内容）
@@ -179,15 +179,16 @@ TX2_PRODUCTION_WORKER_READY
 ```text
 把 Business API / Keycloak / PostgreSQL / Caddy 放到 TX2
 改变 AI service 的生产归属（当前 Yecao，`10.20.0.2:8089`）
-创建/采纳除已有 Frontend replica 之外的生产 Komodo Stack
-修改 K6B placement、Caddy upstream、DNS 或公网流量（已评审的 K7C frontend pool 除外）
+在 TX2 上创建/采纳除既有 Frontend replica 之外的新生产 Komodo Stack
+修改 TX WireGuard service-plane placement、Caddy upstream、DNS 或公网流量（已评审的 TX1 + TX2 Frontend 双实例池除外）
 启用 ResourceSync 自动 apply、managed=true、delete=true
 ```
 
 ## 参考
 
 - Periphery 边界：`docs/operations/komodo-periphery.md`
-- Komodo 声明式资源（K4.1）：`docs/operations/komodo-resource-sync.md`
-- TX service plane 与 K6B baseline：`docs/operations/tx-service-plane.md`
+- Komodo 声明式资源：`docs/operations/komodo-resource-sync.md`
+- TX service plane 与 placement 基线：`docs/operations/tx-service-plane.md`
 - Frontend replica owner：`.github/workflows/frontend-replica.yml`
-- 当前 TX1 + TX2 Frontend 双实例拓扑：`docs/architecture/TECHNICAL_EVOLUTION.md`
+- 当前 TX1 + TX2 Frontend 双实例拓扑：`docs/operations/tx-service-plane.md`、`docs/operations/komodo-k7c-frontend-cutover.md`
+- 拓扑迁移演进历史（历史记录，非当前拓扑权威）：`docs/architecture/TECHNICAL_EVOLUTION.md`

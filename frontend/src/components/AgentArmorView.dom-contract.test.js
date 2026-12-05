@@ -153,13 +153,21 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(kernel).toMatch(/controls\.target\.set\(0, P\.ty, 0\);/)
     expect(kernel).toMatch(/const camView = QP\.get\('camview'\) \|\| \(view && CAMERA_VIEW_PRESETS\.has\(view\) \? view : null\);/)
   })
-  it('场景风格跟随网页 UI：透明画布、无地面网格、半球光主题表面色', () => {
+  it('场景底色跟随网页主题，粒子与不透明画布内的场景混合', () => {
     const view = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
     expect(kernel).not.toContain('GridHelper')
     expect(kernel).toContain('scene.background = null;')
-    expect(kernel).toContain('antialias: true, alpha: true')
+    expect(kernel).toContain('antialias: true, alpha: false')
+    expect(kernel).toContain("readThemeColor('--color-canvas'")
     expect(kernel).toContain("readThemeColor('--color-surface-2'")
     expect(view).toContain('background: var(--color-canvas);')
+  })
+  it('逐帧推进外观和深度软化，并按车库边界伸展远裁剪面', () => {
+    const loop = read('../scene/tankViewer/tankLoop.ts')
+    const frame = loop.slice(loop.indexOf('function animate('), loop.indexOf('function destroy('))
+    expect(frame).toMatch(/S\.appearance\.show\(\);\s*S\.appearance\.captureAttachmentDepth\(S\.renderer, S\.camera\);/)
+    expect(frame.indexOf('captureAttachmentDepth')).toBeLessThan(frame.indexOf('S.renderer.render('))
+    expect(loop).toMatch(/far = S\.appearance\.garageFarPlane\(S\.camera, 30\);/)
   })
   it('worldOverviewMode 命中/脱靶分支同置、每发重置（MISS 早返回回归）', () => {
     const missStart = kernel.indexOf('const isMiss = !s.target_name;')

@@ -5,7 +5,7 @@
 默认测试只运行 deterministic contract、synthetic prompt harness 和真实回放 offline harness，不访问任何外部模型，也不需要 `AI_API_KEY`：
 
 ```powershell
-mvn -pl wotb-ai -am test "-Dtest=AiEvalHarnessTest,TeamReplayOfflineEvalHarnessTest,LiveAiTestIsolationTest"
+mvn -f java/pom.xml -s java/settings.xml -pl wotb-ai -am test "-Dtest=AiEvalHarnessTest,TeamReplayOfflineEvalHarnessTest,LiveAiTestIsolationTest"
 ```
 
 `AiEvalHarnessTest` 的 synthetic PASS 只代表提示词和规则契约通过；真实回放质量由 offline harness 的证据可用性 gate 与手动 benchmark 分开衡量。
@@ -20,7 +20,7 @@ offline harness 的输入是**冻结的客户端投影夹具**（`common/fixture
 
 ```powershell
 $env:AI_API_KEY = "<provided-out-of-band>"
-mvn -pl wotb-ai -am test `
+mvn -f java/pom.xml -s java/settings.xml -pl wotb-ai -am test `
   "-Dtest=TeamReplayQualityBenchmarkRunnerTest" `
   "-Dai.quality.enabled=true" `
   "-Dai.quality.case=A-flank-local-propagation" `
@@ -28,43 +28,45 @@ mvn -pl wotb-ai -am test `
   "-Dai.probe.excludedGroups="
 ```
 
-多 case 使用逗号分隔；全量必须显式 `-Dai.quality.all=true`。报告写入 `target/ai-eval-report/team-replay-quality-report.json` 和 `.md`，不包含 raw prompt 或 credentials。没有显式 case/all 时不得创建 provider gateway；普通 `mvn test` 即使环境存在 key 也不会运行 benchmark。
+多 case 使用逗号分隔；全量必须显式 `-Dai.quality.all=true`。报告写入 `java/wotb-ai/target/ai-eval-report/team-replay-quality-report.json` 和 `.md`，不包含 raw prompt 或 credentials。没有显式 case/all 时不得创建 provider gateway；普通 `mvn test` 即使环境存在 key 也不会运行 benchmark。
 
-## 2026-10 legacy 契约收敛后的能力变化（已迁移）
+## Live 评估工具的评分维度与边界
 
-两个 `@Tag("ai-live")` 工具已从 legacy envelope / claims validator 迁移到
-`TeamAiReviewResult` + `TeamAiReviewResultParser`（`TeamQualityShortcutValidator` 与 legacy envelope 均已删除）。
+两个 `@Tag("ai-live")` 评估工具均通过 `TeamAiReviewResultParser` 解析 provider 返回的 JSON 结构化结果（`TeamAiReviewResult`），默认 `mvn test` 会通过 `ai.probe.excludedGroups` 排除 `ai-live` tag，不访问外部模型。
 
 ### `TeamReplayQualityBenchmarkRunner`（`TeamReplayQualityBenchmarkRunnerTest`）
 
-- **丢失的 3 个维度**（其唯一生产者已随本次收敛删除）：
-  - `grounding`：`TeamFactualConsistencyValidator` 的 HARD_FACT 冲突判定；
-  - `structural`：test-only `TeamQualityShortcutValidator` 的违规判定（settlement-only / 车种套角色 /
-    未观测信息 / 自动推进 / 无结构性原因的死亡聚集）；
-  - `evidenceBasis`：legacy envelope 的 `primaryDiagnosis.evidenceBasis`（envelope-only 字段）。
-- **保留的维度**：
-  - `contract`：parser 是否可用 + 是否发生确定性 salvage（`parsed.normalized() ? 1 : 2`；0 = 完全不可用）；
-  - gold `must_notice` / `must_not` 预检（report-only lexical preflight，只是提示，不是语义裁判）；
-  - 9 个 lexical 维度：`informationReasoning` / `objectiveReasoning` / `localEngagement` /
-    `crossLocalPropagation` / `positionTempo` / `settlementDiscipline` / `causalDepth` /
-    `coachingUsefulness` / `naturalChinese`。
-- **报告列**：`shortcuts` 列已删除，改名为 `contract`（Markdown 表头为 `| case | run | contract | overall |`）。
-  恒为 `null` 的 `semantic` 占位维度（从不计算、只写进 JSON 报告，造成「存在语义裁判维度」的误导）已一并删除——
-  JSON 报告的 `dimensionScores` 现在只含 `contract` 与上述 9 个 lexical 维度。
-- **语义变化**：`contract` 不再等价于「事实无冲突」。旧的 `grounding` / `structural` 通过意味着
-  「模型没有改写 backend 事实」；`contract` 通过只意味着「能解析出满足最低 contract 的结构」。
-  不要再用迁移后的分数宣称事实一致性。
+- **评分维度**（共 10 项，写入 JSON 报告的 `dimensionScores`，算术平均值为 `overall`）：
+  - `contract`：`TeamAiReviewResultParser` 是否解析可用及是否发生确定性归一化/salvage（`parsed.normalized() ? 1 : 2`；解析失败、timeline 不可用或调用异常为 `0`）；
+  - 9 个确定性词法（lexical）维度（每项 `0` / `1` / `2` 分）：`informationReasoning`、`objectiveReasoning`、`localEngagement`、`crossLocalPropagation`、`positionTempo`、`settlementDiscipline`、`causalDepth`、`coachingUsefulness`、`naturalChinese`。
+- **Gold 预检**：报告同时记录各 case 的 `mustNoticeHits`、`mustNoticeMisses` 与 `mustNotViolations`（report-only lexical preflight，不是语义战术裁判）。
+- **报告格式**：写入 `java/wotb-ai/target/ai-eval-report/team-replay-quality-report.json` 与 `.md`。
+  - JSON 报告含 `metadata`（`judge: "deterministic-only"`）、`baselineComparison`、`summary`、`results`（`dimensionScores` 仅包含 `contract` 与上述 9 个 lexical 维度）。
+  - Markdown 报告包含按 case 统计表（`| case | mean | min | max | variance |`）、逐 run 明细表（`| case | run | contract | overall |`）、gold 预检命中/遗漏/违规列表与 baseline 对比。
+- **语义边界**：`contract` 通过仅表示输出可解析为满足最低契约的 `TeamAiReviewResult` 结构，**不等价于事实无冲突或战术结论正确**。全部维度均为确定性规则/词法评分（不含语义裁判模型），不得仅凭 `contract` 或 `overall` 分数宣称事实一致性。
 
 ### `TeamTacticalSkillLiveBehaviorEvalTest`
 
-- 现存每例 check 共 5 项：`primaryDiagnosis present`、`natural team review text present`、
-  `no communication/call attribution`、`no authoritative tactical label`、`case behavior`（A–H）。
-- **不再有**的两项 check：`grounding validator`（legacy envelope + 事实一致性 validator）与
-  `## 团队复盘` heading（自然复盘标题的 Markdown 结构检查）。
+显式 opt-in 运行命令：
 
-> **未验证项（必须显式确认）**：上述两个 `@Tag("ai-live")` 测试本次**只做了编译验证**——
-> 默认 `mvn test` 因 tag/开关排除不会执行它们，本次收敛的验证命令
-> （`-Dtest=ObservabilityDashboardContractTest`）也不覆盖它们。它们的**运行时等价性尚未验证**，
-> 需要各自显式 live 运行一次（`-Dai.quality.enabled=true` + case/all 或
-> `-Dai.tactical.live.enabled=true`，并清空 `-Dai.probe.excludedGroups=`，配带外 `AI_API_KEY`）
-> 才能确认迁移后的检查项、评分维度与报告内容符合预期。在此之前不要把迁移后的分数与旧报告直接对比。
+```powershell
+$env:AI_API_KEY = "<provided-out-of-band>"
+mvn -f java/pom.xml -s java/settings.xml -pl wotb-ai -am test `
+  "-Dtest=TeamTacticalSkillLiveBehaviorEvalTest" `
+  "-Dai.tactical.live.enabled=true" `
+  "-Dai.probe.excludedGroups="
+```
+
+- 覆盖 A–H 共 8 个战术行为场景，经 `TeamAiReviewResultParser` 解析后对每例执行 5 项检查：
+  1. `primaryDiagnosis present`（`summary.primaryDiagnosis` 非空）
+  2. `natural team review text present`（结构化结果聚合出的复盘正文非空）
+  3. `no communication/call attribution`（禁止猜测语音/沟通/指挥失误）
+  4. `no authoritative tactical label`（禁止输出 `GOOD_TRADE`、`BAD_PUSH`、`HALF_COMMIT_ERROR`）
+  5. `case behavior`（A–H 各场景对应的行为断言）
+- 报告写入 `java/wotb-ai/target/ai-eval-report/team-tactical-skill-live-report.json` 与 `.md`（Markdown 表头为 `| case id | result | violation reason |`，逐项 check 与原始/解析文本保存在 JSON 报告中）。
+
+### Live 核验操作注意
+
+- 常规 `mvn test` 与离线 CI 仅验证编译与 deterministic harness，不会触发外部 provider 调用。
+- 调整 prompt、结构化解析逻辑或评估断言后，若需核验真实模型行为，须带外提供 `AI_API_KEY`、显式开启 `-Dai.quality.enabled=true`（加 `-Dai.quality.case=...` 或 `-Dai.quality.all=true`）或 `-Dai.tactical.live.enabled=true` 并清空 `-Dai.probe.excludedGroups=` 运行，人工核对报告中的维度分、check 结果与复盘正文。
+- 对比基线时须确认两份报告使用同一评分口径与模型配置；不得将不同维度集合的历史报告直接横向比较分数。

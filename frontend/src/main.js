@@ -33,7 +33,7 @@ async function bootstrap() {
   if (!isAndroidApp() && hasAuthReturn()) await useAuth().initPromise
 
   const previewParams = new URLSearchParams(window.location.search)
-  if (previewHost && !previewParams.has('view')) {
+  if (previewHost && !window.location.pathname.startsWith('/download') && !previewParams.has('view')) {
     const previewUrl = new URL(window.location.href)
     previewUrl.searchParams.set('view', 'home')
     window.history.replaceState({}, '', previewUrl.toString())

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -122,6 +123,35 @@ class AgentDiffsReadyTest(unittest.TestCase):
         self.assertEqual(self.check(routes, "5.9.0").returncode, 0)
         routes[route][1]["pair"]["to"]["manifestSha256"] = "c" * 64
         self.assertNotEqual(self.check(routes, "5.9.0").returncode, 0)
+
+    def client_routes(self) -> dict[str, tuple[int, dict]]:
+        routes, live = self.live_routes()
+        routes[live] = (410, {})
+        for entry in routes["/versions.json"][1]["datasets"]:
+            root = f"/v/{entry['id']}"
+            stamp = routes[f"{root}/version.json"][1]
+            manifest: dict = {"version": 1, "files": []}
+            for name, asset in (("index.json", {"maps": {}}), ("data/tank_cache.json", {})):
+                raw = json.dumps(asset).encode()
+                manifest["files"].append({"path": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
+                routes[f"{root}/{name}"] = (200, asset)
+            digest = hashlib.sha256(json.dumps(manifest).encode()).hexdigest()
+            routes[f"{root}/manifest.json"] = (200, manifest)
+            entry["manifest_sha256"] = digest
+            stamp.update(schema=1, manifest_sha256=digest, content_digest=entry["content_digest"], status="active")
+        return routes
+
+    def test_client_compare_reads_static_inputs_with_server_route_gone(self) -> None:
+        result = self.check(self.client_routes(), "6.0.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("client comparison readiness: OK", result.stdout)
+
+    def test_client_compare_rejects_input_from_a_different_release(self) -> None:
+        routes = self.client_routes()
+        routes["/v/new/data/tank_cache.json"] = (200, {"stale": True})
+        result = self.check(routes, "6.0.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match its manifest", result.stderr)
 
     def test_live_missing_public_stamp_fails(self) -> None:
         routes, _ = self.live_routes()

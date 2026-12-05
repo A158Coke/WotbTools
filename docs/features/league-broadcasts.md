@@ -104,7 +104,7 @@ APK 真机、COS 真实上传／展示／回收和生产发布均须按所属运
 
 V41 只纠正国服 2025、中文“战火杯”、仍为旧默认英文“Zhanhuo Cup”且关联 V40 官方视频分 P 的记录，改为 Blitz Professional Cup (BPC)，同步递增版本以使旧编辑草稿触发冲突检查。自定义中英名称、俄文翻译与回放事实保留；重复执行不再次更新。V40 与 seed-ready.json 是原始核验快照，不改历史内容或哈希。
 
-来源：[官方 Prove Your Skill 与阶段规则](https://eu.wotblitz.com/en/content/blitz-masters-legacy-regulations-eu/)、[官方俄文赛事公告](https://na.wotblitz.com/ru/news/tournaments/blitz-masters-legacy-2026/)、[网易官方战火杯冠军海报所在文章](https://game.xiaomi.com/viewpoint/1160758920_1766404215796_16)。此界面修正与时间功能随 Android minor 3.12.0 提供。
+来源：[官方 Prove Your Skill 与阶段规则](https://eu.wotblitz.com/en/content/blitz-masters-legacy-regulations-eu/)、[官方俄文赛事公告](https://na.wotblitz.com/ru/news/tournaments/blitz-masters-legacy-2026/)、[网易官方战火杯冠军海报所在文章](https://game.xiaomi.com/viewpoint/1160758920_1766404215796_16)。
 
 ## 开赛时刻与时区（V42）
 

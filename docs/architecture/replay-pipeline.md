@@ -99,7 +99,7 @@ WotbTools 不把 interaction / segment 展开成额外“射击”，也不在�
 ## 遥测缺失时 UI 必须 fail-closed（`unknown ≠ full`）
 
 上游只对本方全队广播装填遥测（`reloads` / `reload_effective`）。**没有遥测不等于满弹**：
-`frontend/src/scene/reloadBar.js#shellStatesAt` 在无可用相位时返回 `null`，3D 标签直接不画装填条；
+`frontend/src/scene/reloadBar.ts#shellStatesAt` 在无可用相位时返回 `null`，3D 标签直接不画装填条；
 只有"有遥测且当前状态算出来是满弹"才画满条。
 
 2026-10-02 线上故障是这条规则的直接反例：错版 WASM 让 `reloads = 0`，旧实现把"无遥测"兜底成

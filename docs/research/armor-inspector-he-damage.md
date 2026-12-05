@@ -5,7 +5,7 @@
 > （20×40，步长 π/20）、名义层装甲累加（系数 1.0，不是 1.1）、roll 0.75/1.25、
 > `R = shell.explosion_radius`、`he_min/he_max` 分别是 lower/upper 两个 roll 界
 > 的最大值（不是区域 min/max）、`he_avg=(he_min+he_max)/2`。
-> WotbTools 已在 `frontend/src/scene/heSplash.js` 实现，`penetration.js` 通过
+> WotbTools 已在 `frontend/src/scene/heSplash.ts` 实现，`penetration.js` 通过
 > 可选 `he_splash` 消费；无采样数据时的单射线兜底也使用同一公式，不再使用
 > 1.1/effective/min(pen) 旧式。权威证据与 5 目标验证表见 Agent 仓
 > `tmp_analysis/armor-inspector/HE_MECHANISM_EXACT_DECOMPILED.md`。

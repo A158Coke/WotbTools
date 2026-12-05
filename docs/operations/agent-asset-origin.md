@@ -22,18 +22,18 @@ assetBase()  ← 解析出的 asset origin
 配置的 remote asset origin（静态服务器 / 对象存储 / CDN / 镜像皆等价）
 ```
 
-消费方不含任何主机名、bucket、CDN 或 fallback 决策（`frontend/src/scene/assetProvider.js`
+消费方不含任何主机名、bucket、CDN 或 fallback 决策（`frontend/src/scene/assetProvider.ts`
 是唯一边界）。**更换 origin 不需要改任何消费方代码**——改部署配置并重新构建镜像即可。
 
 基础设施选择只出现在本文件与部署配置里，不出现在应用契约中。
 
-## 当前状态（2026-11-05 更新）
+## 当前状态
 
 | 项 | 值 |
 |---|---|
 | Web origin | `https://assets.wotbtools.com` |
 | 版本目录 | `https://assets.wotbtools.com/versions.json`（dataset 列表 + default）；每个游戏版本在 `/v/<dataset-id>/` 下 |
-| Dataset 通道（2026-11-06） | 默认 = `11.21.0`（正式服：`current` 指向它，根路径与未选择 dataset 的用户都读它）/ `supertest`（超测服，随预览轮次重指到最新预览 release：t11b → t11p2 → …，仅显式选择时使用）/ `11.22`（预留，正式服包发布时加入；最终三通道 = 11.21 / 超测服 / 11.22）。旧 `11.21.0-t11-preview` 通道由 `supertest` 取代（`dataset.sh unlink`） |
+| Dataset 通道与别名 | 当前 dataset 列表与默认版本以 `https://assets.wotbtools.com/versions.json` 为准；`current` 指向默认 dataset（根路径与未选择 dataset 的客户端继续读取它），超测等预览通道仅在显式选择时使用。旧 dataset ID 可通过 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 指向最新规范 ID 以保持旧书签兼容，并避免多层别名链 |
 | Dataset 路由 | `deploy/assets/Caddyfile` 提供 `/versions.json`（`max-age=60`）与 `/v/<dataset-id>/...`（`max-age=300`），根路径继续服务 `current`。该配置是 Stack 的 tracked 依赖：合并后经 `asset-origin` 指针分支 → Komodo Stack redeploy 生效；验证用 `deploy/assets/verify.sh https://assets.wotbtools.com` |
 | Web 资产包位置 | Alibaba asset host 的 `/srv/wotb-assets/current`（默认 dataset 的兼容入口）与 `/srv/wotb-assets/datasets/<id>`，由 `deploy/assets/` 的 Komodo Stack 提供 |
 | Android 新版本 origin | Native `AgentAssetProxy` 直连 `https://assets.wotbtools.com`；`/agent-assets` 本机路径保持不变，`/agent-assets/v/<id>/...` 原样透传 |
@@ -62,7 +62,7 @@ dataset（删除持久化选择）。
 
 ### 数据版本（dataset）
 
-国际服 Windows 的离线入口为 `tools/wg-assets.py build`。probe 核验来源并提出样本锁，candidate 从已冻结的 Data 生成车辆、研究、PB、弹种和运行时详情，按固定 release 复用已校验的资源。每个候选有独立的 dataset 和 release 身份、输入输出清单、M47 来源证据及逐车差异。安装、公开回读、默认切换和中断恢复的操作步骤见 [WG 车辆资产候选](../../deploy/assets/README.md#wg-车辆资产候选)。
+国际服 Windows 的离线入口为 `tools/wg-assets.py build`。probe 核验来源并提出样本锁，candidate 从已冻结的 Data 生成车辆、研究、PB、弹种和运行时详情，按固定 release 复用已校验的资源。每个候选有独立的 dataset 和 release 身份、输入输出清单、M47 来源证据及逐车差异。一期按锁定的 WGC `11.22.0.6639` 做独立复跑和隔离验收。安装、公开回读、默认切换和中断恢复的操作步骤见 [WG 车辆资产候选](../../deploy/assets/README.md#wg-车辆资产候选)。
 
 资产面按游戏版本维护，而不是只保留一份 `current`：
 
@@ -77,12 +77,12 @@ dataset（删除持久化选择）。
 - 前端在侧边栏顶部 logo 下方提供显式下拉选择（移动端在「更多 → 显示设置」）；切换写入 `?data=` 并整页重载
 - `versions.json` 是选择器唯一数据源；`default` 对应 `current`，旧客户端继续读根路径
 - 发布/回滚/目录重建由 `deploy/assets/dataset.sh` 完成（`flock` + 原子符号链接 +
-  `tools/asset_release.py` 校验），详见 `deploy/assets/README.md`
+  上游 `WoT-Blitz-Agent` 仓 `tools/asset_release.py` 校验），详见 `deploy/assets/README.md`
 - 存储去重：`objects/<sha[:2]>/<sha256>` 保存唯一内容，release 树为对象硬链接（Caddy
   静态伺服不变）；迁移/发布/gc 用 Agent 仓 `tools/asset_store.py`，见
   `docs/asset-store.md` 与 `deploy/assets/README.md`
 
-### 数据版本覆盖范围（审计，2026-11-05）
+### 数据版本覆盖范围
 
 **资产包内的运行时数据一律经 `assetProvider`（Web / Android）或 `androidAssetBase()`（Android map2d
 OTA）解析**；禁止直接读 `ANDROID_ASSET_BASE` / `VITE_ASSET_BASE_URL`，也禁止手拼
@@ -141,20 +141,21 @@ Web 与新 Android 版本当前统一使用 Alibaba origin。Web 由 tracked wor
    必须 `https://` 开头且**不带结尾 `/`**；`frontend.yml` 的 "Validate production
    asset origin" 步骤 fail-closed 校验 HTTPS 与无尾斜线格式。
 
-2. **触发一次 Frontend 工作流**（新 commit 或 `workflow_dispatch`）。资产源是构建期输入，
-   已计入镜像身份：`identity = sha256(source SHA + ASSET_BASE_URL)[:12]`，tag 为
-   `sha-<identity>`（沿用既有 `sha-<12 hex>` 契约）。因此**只改 `ASSET_BASE_URL` 也会
+2. **触发一次 Frontend 工作流**（新 commit 或 `workflow_dispatch`）。资产源与 Sponsor 内容指纹均是构建期输入，
+   已计入镜像身份：`identity = sha256(source SHA + "\n" + ASSET_BASE_URL + "\n" + sponsor_fingerprint)[:12]`，tag 为
+   `sha-<identity>`（沿用既有 `sha-<12 hex>` 契约）。因此**只改 `ASSET_BASE_URL` 或 Sponsor pin 也会
    得到新 tag、必然重建**——不会被"镜像已存在"复用而停留在旧 origin。复用检查与该镜像的
-   发布校验都会按 bundle 内容自证 source SHA 与 origin 两者一致（见下"发布边界"）。
+   发布校验都会按 bundle 内容自证 source SHA、origin 与 Sponsor 内容一致（见下"发布边界"）。
 
 3. Android 同步更新 `AgentAssetProxy.kt` 中实际使用的远端 origin 常量、`scripts/android-release/android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS`，以及对应的 origin 解析测试；增加 Android 版本号。release readiness 必须继续从已验证 staged tag 源码解析 origin，不要在 workflow 中写死当前生产 origin。`ASSET_BASE_URL` 只包含公开 origin，**不放任何密钥**。
 
-### 发布边界（frontend image，TX 本机构建 → Tencent TCR）
+### 发布边界（frontend image，TX2 本机构建 → Tencent TCR）
 
-Frontend 镜像的发布由 TX 本机构建脚本 `deploy/tx/build-frontend-from-gitee.sh`
-执行（详见下节），当前流程是：
+Frontend 镜像在 **TX2** 上由本机构建脚本 `deploy/tx/build-frontend-from-gitee.sh`
+构建并发布至 Tencent TCR，随后由 **TX1**（`.github/workflows/frontend.yml`）与 **TX2**
+（`.github/workflows/frontend-replica.yml`）分别按 immutable digest 拉取部署（详见下节），当前流程是：
 
-1. **本机构建**：从 Gitee 取得 exact SHA 的源码后构建镜像（不写 registry）。
+1. **TX2 本机构建**：从 Gitee 取得 exact SHA 的源码后在 TX2 构建镜像（不写 registry）。
 2. **发布前验证本地 image identity**：对**任何 registry 写入之前**的本地产物验证
    source SHA / `ASSET_BASE_URL` / WASM / 期望静态文件（`verify_frontend_image`）。
    WASM 不是"文件存在 + magic"而是 **commit-addressed 身份核对**：从该 source commit 的
@@ -169,23 +170,24 @@ Frontend 镜像的发布由 TX 本机构建脚本 `deploy/tx/build-frontend-from
 5. **下载并复检**：新建发布路径在 push 后也按 `image@digest` 执行 `docker pull`，对
    **下载后的产物**再次运行 `verify_frontend_image`；发布不可读或复检失败即 fail closed
    （发布 run 终止，不产生可部署的 digest 输出）。
-6. **生产部署使用经过验证的 digest**：`TX_FRONTEND_IMAGE_REF=...@sha256:...`
+6. **生产部署使用经过验证的 digest**：TX1 通过 `TX_FRONTEND_IMAGE_REF=...@sha256:...`
+   部署该 digest，TX2 由 `frontend-replica.yml` 解析同一 immutable tag 并按 digest 部署
    （见 `docs/operations/ci-supply-chain.md` §5）；frontend 不再发布或依赖 `latest`
    （旧 GitHub runner 构建与 `crane cp -> :latest` 流程已退役，不作为当前流程描述）。
 
-### TX 本机构建车道（build-frontend-from-gitee.sh）
+### TX2 本机构建车道（build-frontend-from-gitee.sh）
 
 - GitHub 是 release authority，不再承担 Frontend Docker build / TCR 大镜像上传；
   独立同步 owner（`gitee-mirror.yml`，不参与发布 run）把 exact GitHub SHA 同步到 Gitee，
   GitHub 侧只把 TX builder 脚本、轻量 Agent WASM archive（`deploy/agent/source.json` 锁定）
-  与可选 pinned Sponsor bundle 暂存到 TX。
-- `deploy/tx/build-frontend-from-gitee.sh` 复用 production Gitee clone 上的 host build lock
-  （与 TX1 Business API 缓存及锁分离）；source 物化只从 Gitee main 历史取得
+  与可选 pinned Sponsor bundle 暂存到 **TX2**。
+- `deploy/tx/build-frontend-from-gitee.sh` 在 **TX2** 上复用 production Gitee clone 的 host build lock
+  （与 TX1 Business API 缓存及锁分离，并与 TX2 主机维护锁 `/opt/wotb-tx2/.deploy.lock` 互斥）；source 物化只从 Gitee main 历史取得
   requested exact SHA：保留 12 次 × 15 秒等待模型，等待耗尽即 fail closed，
   不使用源码 bundle 或 TX→GitHub 后备。
-- 随后创建 exact-SHA worktree、用 SHA256 验证 WASM、构建镜像，并在任何 registry 写入前
-  校验 source SHA / `ASSET_BASE_URL` / WASM / 静态文件；生产必须通过
-  `TX_FRONTEND_IMAGE_REF=...@sha256:...` 部署该 digest。
+- 随后创建 exact-SHA worktree、用 SHA256 验证 WASM、在 TX2 构建镜像，并在任何 registry 写入前
+  校验 source SHA / `ASSET_BASE_URL` / WASM / 静态文件；推送至 TCR 后，由 **TX1**（`frontend.yml`）与
+  **TX2**（`frontend-replica.yml`）分别按经过验证的 `...@sha256:...` digest 部署。
 
 ### 前端边缘 nginx 与 SPA 缓存契约
 
@@ -314,7 +316,7 @@ CORS 未覆盖 `http://localhost:*`，本地 dev 直连该 origin 时 GLB/JSON �
 
 ## 相关
 
-- `frontend/src/scene/assetProvider.js` —— 唯一边界（logical path → origin → bytes/JSON/URL）
+- `frontend/src/scene/assetProvider.ts` —— 唯一边界（logical path → origin → bytes/JSON/URL）
 - `frontend/src/scene/assetBase.ts` —— origin 解析与优先级
 - `frontend/src/scene/assetBase.test.js` —— 优先级与空值语义的回归测试
 - 上游 `scripts/export_asset_pack.py`、`scripts/asset_manifest.py` —— 打包与清单

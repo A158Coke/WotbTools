@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { disposeObject3D } from '../materialDispose.js'
 import { COLOR_UNKNOWN, TRACER_FRIENDLY, TRACER_ENEMY, teamColorOf } from './palette.ts'
 import { createSceneCore } from './renderer.js'
+import { applyViewComposition } from './cameraComposition.js'
 import { createMapWorld } from './mapWorld.ts'
 import { createWaterReflectionRuntime } from './waterReflectionRuntime.ts'
 import { createVehicleRuntime } from './vehicleRuntime.ts'
@@ -56,6 +57,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
       setFollow: (eid: number | null) => S.cameraRuntime.setFollow(eid),
     });
     S.scene = core.scene; S.camera = core.camera; S.renderer = core.renderer;
+    applyViewComposition(S.camera, S.container.clientWidth, S.container.clientHeight);
     S.session.setContextAvailable(true);
     const lost = (event: Event) => {
       event.preventDefault();
@@ -86,8 +88,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     if (!S.renderer || !S.camera) return;
     const w = Math.max(1, Math.round(S.container.clientWidth));
     const h = Math.max(1, Math.round(S.container.clientHeight));
-    S.camera.aspect = w / h;
-    S.camera.updateProjectionMatrix();
+    applyViewComposition(S.camera, w, h);
     S.renderer.setSize(w, h);
     S.session?.resumeSettings();
     S.requestWaterReflectionRefresh();
@@ -343,6 +344,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     perfEnabled: () => !!ready().PERF,
     armorHighlightPref: () => S.ARMOR_HIGHLIGHT,
     recorderReticle: S.recorderReticle ?? null,
+    reloadStateAt: (eid: number, t: number, size?: number) => ready().labels.reloadStateAt(eid, t, size),
     clampCameraTarget: bindings.clampCameraTarget,
     clampOrbitCameraToTerrain: bindings.clampOrbitCameraToTerrain,
     baseMinDistance: () => cameraTerrainClamp.baseMinDistance(),

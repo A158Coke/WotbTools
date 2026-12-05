@@ -1,41 +1,108 @@
-# Alibaba Shanghai asset origin
+# 阿里云上海资产源
 
-This directory declares the Komodo-managed static origin for Agent 3D assets and the candidate Android download replica.
-It does **not** cut production traffic over by itself.
+本目录声明由 Komodo 托管的静态资产源，承载 Agent 版本数据、3D 资产及 Android 和桌面下载文件。
 
-## Runtime ownership
+## 运行时归属
 
-- Komodo Server: `ali-sh-asset-01` (already exists; ResourceSync adopts it by name)
-- Stack: `wotbtools-asset-origin`
-- Public name: `assets.wotbtools.com`
-- Compose source: GitHub is review authority; Gitee is transport for the mainland worker.
-- Stack source ref: `branch = "asset-origin"`. This asset-owned Gitee branch is moved
-  **only** by `.github/workflows/asset-origin.yml`; the Frontend/Business API mirrors
-  can never change what this Stack deploys.
-- Source mirror gate: `.github/workflows/asset-origin.yml` checks out the triggering
-  GitHub `main` event SHA, publishes that frozen commit to the derived GitHub
-  `asset-origin` pointer branch and then to the matching Gitee `asset-origin`
-  transport branch, and requires `refs/heads/asset-origin` on Gitee to equal the same
-  SHA. It never writes shared Gitee `main`, and it fails closed without pushing when
-  the frozen SHA is no longer the exact current GitHub `main`.
-- Why the GitHub pointer branch exists: the Frontend/Business API production mirrors
-  run a pinned `Yikun/hub-mirror-action` that force-pushes **every** GitHub branch to
-  Gitee as `refs/remotes/origin/*:refs/heads/*` with `--tags --prune`. A Gitee-only
-  `asset-origin` branch would be deleted by the next application mirror. Publishing
-  the same frozen SHA to the GitHub `asset-origin` branch makes it part of the mirrored
-  source set, so those mirrors carry the verified SHA instead of pruning it. The
-  shared `production-gitee-mirror` concurrency group serializes this job with both
-  mirror jobs, so the pair is never updated concurrently.
-- Periphery: the Alibaba agent is **manually** bootstrapped and manually
-  lifecycle-managed today (see below); it is not part of `komodo-periphery.yml`.
-- Payload: host state under `/srv/wotb-assets`, mounted read-only into Caddy.
+- Komodo Server：`ali-sh-asset-01`（由 ResourceSync 按名称收编）
+- Komodo Stack：`wotbtools-asset-origin`
+- 公网域名：`assets.wotbtools.com`
+- Compose 源码流向：GitHub 为审查权威源，Gitee 为大陆节点传输源。
+- Stack 跟踪分支：`branch = "asset-origin"`。该资产源专用分支**仅**由 `.github/workflows/asset-origin.yml` 推进，主线 `main` 的 Gitee 同步不会改变该 Stack 消费的源码。
+- Gitee 源码同步分工：
+  - 独立的 `.github/workflows/gitee-mirror.yml`（并发组 `production-gitee-main-sync`）仅将精确 GitHub `main` SHA 同步至 Gitee `main`，不触碰也不清理其他分支（原全分支镜像工具已退役）。
+  - `.github/workflows/asset-origin.yml`（并发组 `production-gitee-mirror`）独立维护 `asset-origin` 分支对：检出触发的 GitHub `main` 精确 SHA，校验其仍是当前最新 GitHub `main` 后，先推至派生的 GitHub `asset-origin` 指针分支，再推至匹配的 Gitee `asset-origin` 传输分支，并验证 Gitee `refs/heads/asset-origin` 等于同一 SHA。它绝不写入共享 Gitee `main`，若冻结 SHA 已落后于最新 `main` 则 fail-closed 且不推送。
+- Periphery 代理：`ali-sh-asset-01` 上的 Periphery 由宿主**手工**引导并手工维护生命周期（详见下文），不纳入 `komodo-periphery.yml` 自动化链。
+- 资产数据位于宿主的 `/srv/wotb-assets`，以只读方式挂载到 Caddy。
 
-WoT-Blitz-Agent owns the game parsers, protobuf encoders and asset-release format. WotbTools
-orchestrates the international WGC vehicle build, validates the resulting pack and serves it by dataset.
+上游 `WoT-Blitz-Agent` 维护游戏解析、编码、标准组包与发布清单。WotbTools 编排固定输入的车辆资产构建，校验候选并沿用资产源的 dataset 发布事务。
+
+## 手工 Periphery 边界
+
+`ali-sh-asset-01` 的出站 Periphery 代理已通过手工方式完成引导并保持健康在线，其生命周期由宿主运维手工维护，不纳入仓库的自动化 Periphery workflow：
+
+- 仓库中不存在阿里云宿主的 Periphery target profile、自动化安装脚本、生命周期 SSH secret 或复用 workflow；
+- ResourceSync 仅声明既有 Komodo Server（`address = ""`、`enabled = true`、纯出站、无 `:8120` 入站监听），代表「Komodo 识别该 Server」，而非「GitHub Actions 管理其 systemd 进程」；
+- 宿主重建、Periphery 升级或手动重启均在仓库外按宿主运维流程执行。
+
+仅当发生宿主重建、必须升级 Periphery、新增第二台大陆节点或手工维护成为运维瓶颈时，才需单独为其引入 target profile、自动化生命周期与共享宿主锁。
+
+## 宿主目录布局
+
+所有资产发布均以不可变 release 目录落盘，完整校验后再原子切换符号链接：
+
+```text
+/srv/wotb-assets/
+  bin/asset_release.py                 # 复制自 WoT-Blitz-Agent tools/
+  bin/asset_store.py                   # 内容寻址对象库工具
+  objects/
+    <sha[:2]>/<sha256>                 # 唯一内容块，每份 blob 对应单个 inode
+  releases/
+    <release-id>/                      # 不可变目录；文件硬链接到 objects/
+      version.json
+      manifest.json
+      index.json
+      glb/
+      map/
+      tank/
+      tank_images/
+      data/
+  datasets/
+    <dataset-id> -> ../releases/<release-id>
+  current -> datasets/<default-id>
+  versions.json                        # 自动生成的版本目录（前端版本选择器数据源）
+  release-log.jsonl                    # 只追加审计日志
+  .publish.lock
+```
+
+线上至少保留当前版本与一个可回滚的上一版本，禁止就地覆写在线 release 目录。资产包上传为独立宿主操作；Git 仅跟踪配置，不保存多 GB 级资产包。
+
+<a id="android-candidate-download-origin"></a>
+
+## Android 候选下载源
+
+`wotbtools-asset-origin` 的 Caddy Stack 通过 `https://assets.wotbtools.com/android/` 伺服带版本号的 APK 与内容寻址 VCDIFF 差分补丁。在 Komodo 部署该 Stack 前，须先在源站准备以下宿主路径；Caddy 仅以只读方式挂载其中的 `android/` 目录：
+
+| `/srv/wotb-downloads` 下宿主路径 | 属主与用途 |
+|---|---|
+| `android/` | 由安装脚本管理的公开正规文件，Caddy 只读访问；仅允许安装账号写入。 |
+| `incoming/` | 私有临时暂存目录（mode `0700`），必须与 `android/` 位于同一文件系统以支持原子硬链接。 |
+| `.install.lock` | 预先创建的常规锁文件，由所有写入与清理任务共享，保持其 inode 稳定。 |
+
+上传前须与宿主运维确认上传身份、传输路径、磁盘余量与目录权限。整个安装过程中源上传文件保持在私有目录内，磁盘需额外预留一份校验副本的空间（最终发布路径与校验副本共享同一 inode）。文件名、字节大小与 SHA-256 必须取自原始签名发布包及对应 staging 证据；补传旧版产物同样需要原始字节与已校验记录。
+
+在源站运行安装脚本，并在外部 Linux 主机运行验证脚本：
+
+```bash
+bash deploy/assets/install-android-download.sh "$upload" "$name" "$size" "$sha256"
+bash deploy/assets/verify-android-download.sh \
+  "https://assets.wotbtools.com/android/$name" "$size" "$sha256"
+```
+
+安装脚本在宿主锁保护下校验私有副本并原子安装：重复安装完全相同的字节会幂等成功，若目标已存在不同内容则保留原文件并报错。验证脚本会记录完整直连 GET 的实际大小与 SHA-256、检查 `immutable` 缓存头，并比对断点续传 Range 响应。重新部署后还应执行 `bash deploy/assets/verify.sh` 核验 Agent 静态资产路由。
+
+为支持 GitHub Actions 的 Stage 与 Repair 流程，需将仓库中已评审的安装脚本作为 root 拥有的可执行文件安装到源站 `/usr/local/libexec/install-android-download`，并创建专用非特权 SSH 账号（仅对 `android/` 与 `incoming/` 有写权限、对 `.install.lock` 有读权限，且无法修改自身 SSH 配置或安装脚本），在服务端 `authorized_keys` 中固定发布公钥为：
+
+```text
+restrict,command="/usr/local/libexec/install-android-download --receive" ssh-ed25519 <runner-public-key>
+```
+
+在仓库 Actions 中配置以下凭据与变量：
+
+- Secrets：`ANDROID_DOWNLOAD_SSH_HOST`、`ANDROID_DOWNLOAD_SSH_USER`、`ANDROID_DOWNLOAD_SSH_KEY`；
+- Variables：`ANDROID_DOWNLOAD_SSH_HOST_PUBLIC_KEY`（独立核验过的服务端主机公钥 `ssh-ed25519 <base64>`）以及可选的 `ANDROID_DOWNLOAD_SSH_PORT`（默认 `22`）。
+
+接收端从 stdin 读取单个产物、校验声明的大小与摘要，并复用与本地补传相同的持锁原子安装路径。若安装成功后发生 SSH 断连，使用完全相同字节重试并校验公网 URL 即可恢复。
+
+Stage 与 Repair 要求候选下载源读取成功；Publish 在公布新版本前会复核全部已暂存对象在双源的公网路径。当前稳定下载入口继续 302 重定向至清华云。可使用以下模式分别独立校验回滚源与切源路径：
+
+- `--replica tsinghua "$name" "$size" "$sha256"`：脱离 TX 路由独立校验清华云回滚源；
+- `--replica stable-aliyun "$name" "$size" "$sha256"`：用于灰度或隔离演练，要求返回单跳 `no-store` 302 至精确阿里云对象，随后满足 `immutable` 缓存且全量与 Range 字节一致；
+- `--replica stable`：双写发布任务默认使用的稳定入口校验（当前指向清华云）。
 
 ## WG 车辆资产候选
 
-使用 Linux x86_64、Python 3.12、Git 和锁定的 Rust 工具链。操作入口是 `tools/wg-assets.py`。build 读取完整、已解包的 Windows `Data/`，支持取证 probe 和严格校验后的 candidate。Steam 首样固定为 app `444200`、depot `444202`、manifest `7030987145872185581`、build `26588673`。仓内 [sample.lock.json](../../tools/wg-assets/sample.lock.json) 标记该首样尚未取得。WGC 国际正式服使用独立的 source 和样本锁。
+使用 Linux x86_64、Python 3.12、Git 和锁定的 Rust 工具链。操作入口是 `tools/wg-assets.py`。build 读取完整、已解包的 Windows `Data/`，支持取证 probe 和严格校验后的 candidate。一期验收使用 WGC 国际正式服 `wg-wgc-win-11220-6639`，安装组件 build 为 `11.22.0.6639`。Steam app `444200`、depot `444202`、manifest `7030987145872185581`、build `26588673` 在仓内 [sample.lock.json](../../tools/wg-assets/sample.lock.json) 保留为未取得的历史参考，状态为 `SAMPLE_UNAVAILABLE`。
 
 ### 准备固定工具与样本
 
@@ -54,7 +121,7 @@ git -C /inputs/agent show "$pin:tools/asset_release.py" > /inputs/asset_release.
 
 工具锁固定脚本、Cargo.lock、Rust/Python 版本、依赖、二进制 SHA-256、语言、规范化 epoch 和应用图标。准备机可用 `--vendor <目录>` 离线编译，或复用经 SHA-256 核对的同一二进制及 `build.json`。正式候选要求已提交的编排器。仓内 Steam 参考锁 `tools/wg-assets/sample.lock.json` 也参与生成器文件哈希与 Git 修改检查。未提交的开发版本可显式传 `--development`，生成物仅可在私有演练源站安装。
 
-WGC 11.22.0.6639 的[独立样本锁](../../tools/wg-assets/samples/wgc-11.22.0.6639.lock.json)固定了 46,721 个 Data 文件的清单摘要、源版本与两份名册身份。复制[同构建来源示例](../../tools/wg-assets/samples/wgc-11.22.0.6639.source.example.json)到私有输入目录，填入可读回的位置，并提供示例指定的安装记录、补充文本、资源与历史对照。指定 Steam manifest 的匿名请求没有取得 app 444200 的许可。维护者可提供有权访问的历史快照和清单，继续该首样的取证。
+WGC 11.22.0.6639 的[独立样本锁](../../tools/wg-assets/samples/wgc-11.22.0.6639.lock.json)固定了 46,721 个 Data 文件的清单摘要、版本文件原文 `11.22.0.30_7407179 release/11.22.0 WOTB_Win7_WGC`、源名册与发布名册的身份。复制[同构建来源示例](../../tools/wg-assets/samples/wgc-11.22.0.6639.source.example.json)到私有输入目录，将 `retrieval.locator` 填为获授权维护者实际可读的不可变快照位置。私下提供冻结 Data 及完整文件清单、WGC 安装记录、锁定的三语补充文本、资源基线和历史对照。
 
 `wg-source-v1` 的 `selection` 须与样本锁相符。Steam 使用保留的 `steam-appmanifest` 和 DepotDownloader 导出的 `steam-depot-files` 记录，核对 app、depot、manifest、build 及逐文件 Steam 摘要。WGC 的 `wgc-game-info` 记录指向安装时的 `game_info.xml`，selection 的 `wgc_build` 为实际安装 build。两个通道都另行记录版本文件原文和解码摘要、全部 Data 文件 SHA-256、名册和覆盖身份。`package.state` 可以是 `not_provided`，`overlays` 为有序空数组。
 
@@ -82,26 +149,32 @@ WGC 11.22.0.6639 的覆盖策略在锁中逐一列出 16 个教程机器人和 4
 
 ### 取证、生成、校验与差异
 
+以下命令使用已冻结的 WGC 样本和来源示例声明的历史对照。source 未声明 `comparison` 时省略 `--comparison`，并按目标选择 diff 的对照版本。
+
 ```bash
-args=(--game-data /inputs/client/Data --source /inputs/source.json
-      --sample-lock /inputs/sample.lock.json --tool-lock tools/wg_assets.lock.json
-      --tool-root /inputs/agent --baseline /inputs/baseline-pack --out /work/wg-assets)
-# source 声明独立 comparison 时，解开下一行注释并指定相同的历史包。
-# args+=(--comparison /inputs/comparison-pack)
-python tools/wg-assets.py build --mode probe "${args[@]}"
-# 核验取得记录、逐文件摘要、版本、完整名册和排除理由后，维护者冻结私有样本锁。
-python tools/wg-assets.py build --mode candidate "${args[@]}"
-python tools/wg-assets.py verify --candidate "/work/wg-assets/candidates/$candidate" \
+set -euo pipefail
+mkdir -p /work
+python tools/wg-assets.py build --mode candidate \
+  --game-data /inputs/client/Data --source /inputs/source.json \
+  --sample-lock tools/wg-assets/samples/wgc-11.22.0.6639.lock.json \
+  --tool-lock tools/wg_assets.lock.json --tool-root /inputs/agent \
+  --baseline /inputs/baseline-pack --comparison /inputs/comparison-pack \
+  --out /work/wg-assets | tee /work/wg-build.jsonl
+candidate_dir=$(tail -n 1 /work/wg-build.jsonl | python -c 'import json,sys; print(json.load(sys.stdin)["candidate"])')
+candidate=${candidate_dir##*/}
+python tools/wg-assets.py verify --candidate "$candidate_dir" \
   --tool-lock tools/wg_assets.lock.json --tool-root /inputs/agent --out /work/verify
-python tools/wg-assets.py diff --base /inputs/baseline-pack --target "/work/wg-assets/candidates/$candidate" \
+python tools/wg-assets.py diff --base /inputs/comparison-pack --target "$candidate_dir" \
   --tool-lock tools/wg_assets.lock.json --tool-root /inputs/agent --out /work/diff
 ```
 
-每次运行从 stdout 最后一行读取 `wg-assets-result-v1`；详细记录见 `runs/<run_id>/result.json`、`stdout.log` 和 `stderr.log`。probe 产生实测值及 `sample.lock.proposed.json`，提议锁保持 unverified。确认原始输入的受控定位、完整身份、名册和取得记录后，冻结锁时保留 identity、identity_sha256、source_proof，清空已解决 blockers，并设 lock_state 为 locked。独立维护者跑完候选后再关联 validation 的工具与报告摘要。缺 Steam 样本返回 10 / SAMPLE_UNAVAILABLE，未锁定样本的 candidate 返回 10 / SAMPLE_NOT_LOCKED。
+每次运行从 stdout 最后一行读取 `wg-assets-result-v1`；详细记录见 `runs/<run_id>/result.json`、`stdout.log` 和 `stderr.log`。新样本取证使用同一 `build` 命令的 `--mode probe`，产生实测值及 `sample.lock.proposed.json`，提议锁保持 unverified。确认原始输入的受控定位、完整身份、名册和取得记录后，冻结锁时保留 identity、identity_sha256、source_proof，清空已解决 blockers，并设 lock_state 为 locked。独立维护者跑完候选后再关联 validation 的工具与报告摘要。缺 Steam 样本返回 10 / SAMPLE_UNAVAILABLE，未锁定样本的 candidate 返回 10 / SAMPLE_NOT_LOCKED。
 
 成功 build 在 `candidates/wg-<recipe 前 32 位>/` 原子落位。release 使用 `wg-<完整 recipe 摘要>`。依次生成完整 research/科技树及 XI 旁路、车辆与 PB、Rust cache/game_data/详情/弹种、闭包检查和资产 manifest。复核 `candidate.json`、`inputs.manifest.json`、`outputs.manifest.json`、`evidence/field-coverage.json`、`diff.md`、`m47-proof.json`、`reuse.json` 和 `protection.json`。原始 exporter meta 留在 runs，稳定副本和随包投影分别校验。两次复跑比较候选 ID、完整 recipe、规范化 manifest 和 reproducible_files；`version.json` 仅忽略首次打戳的 `stamped_at`。
 
-当前锁使用 [Agent #90](https://github.com/fanypcd/WoT-Blitz-Agent/pull/90) 的联调提交。待上游批准最终版本后，更新提交、脚本和二进制摘要，重新验证消费契约。另一位维护者须在干净检出中使用同一 WotbTools 提交、同一授权样本锁、补充资料及两份基线，重新 prepare、build、verify 并记录身份与结果。签收时逐项比对 `candidate_id`、`pack.manifest_sha256`、`pack.content_digest` 和 `outputs_manifest_sha256`，有差异时按输出清单逐路径定位。Steam 首样保持 `SAMPLE_UNAVAILABLE`，取得指定样本或维护者明确批准替代样本后再单独验收。
+当前锁继续固定 `2fc26b2166115d58d232bdb14da35979d27f40b6`。它已通过 [Agent #90](https://github.com/fanypcd/WoT-Blitz-Agent/pull/90) 合入，与合并提交的 Git tree 一致。实际运行仍按工具锁校验脚本、依赖和二进制。
+
+独立维护者使用 PR 最终提交的干净检出，自行读取交接材料，核对完整输入清单、取得记录、两份基线及工具身份，再执行 `prepare`、`build` 和 `verify`。在 PR 签收时记录所用提交、工具身份、输入清单 SHA-256、`candidate_id`、`pack.manifest_sha256`、`pack.content_digest` 和 `outputs_manifest_sha256`。同时关联 M47 同配置来源与消费者读回、覆盖与字段回归、旧 XI dataset 及隔离恢复的验证记录。逐路径比对输出清单可以定位差异。锁文件中的 `validation` 记录以实际签收为准，私人快照和原始输入留在受控位置。
 
 退出码 2 为参数/schema，10 为来源身份或可用性，11 为格式/必需输入，12 为工具，13 为字段、引用或哈希校验，14 为同 ID 冲突，15 为 I/O，16 为不可比较，70 为内部错误，130 为中断。probe、diff 和失败都返回 `publishable=false`。
 
@@ -110,7 +183,7 @@ python tools/wg-assets.py diff --base /inputs/baseline-pack --target "/work/wg-a
 准备固定的旧正式包与独立超测包，安装 Caddy 2.10.2、curl、GNU coreutils、util-linux/flock。下列命令新建私有临时源站，真实执行安装、HTTP 验证、切默认、步骤间中断与恢复。终端输出演练目录，其中保存 Caddy 日志、发布操作和回读凭据。
 
 ```bash
-bash deploy/assets/rehearse-wg-candidate.sh "/work/candidates/$candidate" \
+bash deploy/assets/rehearse-wg-candidate.sh "$candidate_dir" \
   /inputs/agent /inputs/previous-pack /inputs/supertest-pack
 ```
 
@@ -143,241 +216,110 @@ node scripts/verify-wg-candidate.mjs http://127.0.0.1:5173 \
   "/work/wg-assets/candidates/$candidate/candidate.json" "$supertest_dataset" "$comparison_dataset"
 ```
 
-## Manual Periphery boundary (intentional, deferred)
+## Dataset 版本与版本比较
 
-`ali-sh-asset-01` was onboarded by hand before this Stack was declared, and its
-outbound Periphery agent is already connected and healthy. This PR deliberately does
-**not** manage that agent's lifecycle:
+资产源按游戏版本维护 dataset。当前可选版本、默认版本及超测频道列表统一以[线上目录](https://assets.wotbtools.com/versions.json)为准，超测版本须显式选择。
 
-- no Alibaba Periphery target profile, adoption script, lifecycle SSH secret, or reusable Periphery
-  workflow exists in this repository;
-- ResourceSync only declares the existing Komodo Server (`address = ""`,
-  `enabled = true`, outbound only, no inbound `:8120`), which means "Komodo knows
-  this Server", not "GitHub Actions manages its process";
-- a host rebuild, a Periphery upgrade, or a manual restart remains a manual
-  operation outside this repository for now.
+### 客户端版本比较
 
-Automating the Alibaba/mainland Periphery lifecycle becomes worthwhile only when one
-of these happens: the host is rebuilt, a Periphery upgrade becomes necessary, a
-second mainland worker is added, or manual lifecycle management becomes an actual
-operational pain point. That future work would add its own reviewed target profile,
-lifecycle automation, and (if a second host-local mutation owner exists) a shared
-host lock — none of which is part of this PR.
+Web、桌面和 Android 6.0.0 的版本比较由客户端 Worker 计算。Caddy 提供 `/versions.json`、
+`/v/<id>/{version,manifest}.json` 及两侧清单中的静态文件。客户端校验发布身份和所读取文件的 SHA-256。
+静态 `/diffs` 保留已生成的相邻版本差异。
 
-## Host layout
+退役接口前先发布 Web 前端和包含该 Worker 的桌面版本。桌面端要分两步确认：
 
-Publish immutable releases and switch the `current` symlink only after the new
-release is complete:
+1. **新 Preview 可下载**：官网 `https://wotbtools.com/download/windows` 与
+   `https://assets.wotbtools.com/windows/preview/x64/download.json` 指向同一包含客户端比较器的
+   版本，公开下载、签名和摘要均通过回读。
+2. **旧客户端可升级**：0.x Preview 的更新检查只提示版本并打开官网，不会自动下载安装。用一台仍装
+   0.9.0 的机器实测「检查更新 → 打开官网 → 手动覆盖安装新版 → 用新版跑一次版本比较」的完整链路。
+   官网与指针就绪但用户未手动升级时，旧客户端仍会在接口退役后失去实时版本比较；若按计划退役，
+   必须在发布说明中明确告知未手动升级的用户会受影响。
 
-```text
-/srv/wotb-assets/
-  bin/asset_release.py                 # copied from WoT-Blitz-Agent tools/
-  bin/asset_store.py                   # content-addressed store tool
-  objects/
-    <sha[:2]>/<sha256>                 # unique content, one inode per blob
-  releases/
-    <release-id>/                      # immutable; files are hardlinks to objects
-      version.json
-      manifest.json
-      index.json
-      glb/
-      map/
-      tank/
-      tank_images/
-      data/
-  datasets/
-    <dataset-id> -> ../releases/<release-id>
-  current -> datasets/<default-id>
-  versions.json                        # generated catalog (frontend selector source)
-  release-log.jsonl                    # append-only audit
-  .publish.lock
-```
-
-Keep the current release plus at least one previous release while the migration is
-being proven. Do not overwrite the live tree in place. Initial payload upload remains
-manual; Git tracks configuration, not the multi-GB asset pack.
-
-## Android candidate download origin
-
-After redeployment the Caddy Stack can serve versioned APKs and content-addressed VCDIFF files under
-`https://assets.wotbtools.com/android/`. Provision the following host state
-before redeploying the reviewed Stack revision through Komodo. Only the
-`android/` directory is bind-mounted into Caddy, read-only.
-
-| Host path under `/srv/wotb-downloads` | Owner and use |
-|---|---|
-| `android/` | Installer-owned public regular files, readable by Caddy. Restrict writes to the installer. |
-| `incoming/` | Private installer scratch (0700), on the same filesystem as `android/` for atomic hard-link creation. |
-| `.install.lock` | Pre-created regular file shared by all writers and retention jobs. Keep its inode stable. |
-
-Confirm the upload identity, transport, free space and permissions with the
-host operator. Keep the source upload in a private directory for the duration
-of the command. Allow space for a verified scratch copy in addition to the
-upload. The installed name links to the same inode as the scratch copy. Use the name, size and SHA-256 from the original signed
-release and matching staging evidence. A historical backfill needs the
-original bytes and a verified record for that version.
-
-Run the installer on the origin. Run the verifier from an external Linux host.
-
-```bash
-bash deploy/assets/install-android-download.sh "$upload" "$name" "$size" "$sha256"
-bash deploy/assets/verify-android-download.sh \
-  "https://assets.wotbtools.com/android/$name" "$size" "$sha256"
-```
-
-The first command checks its private copy under the host lock and installs
-it atomically. An exact retry succeeds. A conflicting destination requires
-investigation and retains the original bytes. The second command records
-the actual size and SHA of a full direct GET, checks immutable caching and
-compares a resumed range against that download. Run the existing
-`bash deploy/assets/verify.sh` to check the Agent routes after redeployment.
-
-For Stage and Repair, install the reviewed script as a root-owned executable
-at `/usr/local/libexec/install-android-download` on the origin. Configure a
-dedicated unprivileged SSH account with write access to the two directories
-and read access to the lock. Keep its SSH configuration and the installer
-outside the account's write permissions. Pin its release key to this entry
-in the server-managed authorized keys file:
-
-```text
-restrict,command="/usr/local/libexec/install-android-download --receive" ssh-ed25519 <runner-public-key>
-```
-
-Set repository Actions secrets `ANDROID_DOWNLOAD_SSH_HOST`,
-`ANDROID_DOWNLOAD_SSH_USER`, and `ANDROID_DOWNLOAD_SSH_KEY` for this
-account. Set the Actions variable `ANDROID_DOWNLOAD_SSH_HOST_PUBLIC_KEY` to
-the independently verified server key (`ssh-ed25519 <base64>`) and optionally
-`ANDROID_DOWNLOAD_SSH_PORT` (default 22). The receiver reads one artifact
-from stdin, checks its declared size and digest, and uses the same locked
-installation path as local backfill. An SSH disconnect can follow a successful
-installation. Retry with identical bytes and verify the public URL.
-
-Record object identity, run, timestamp, host, and results in the migration
-inventory. Stage and Repair require the candidate reads to succeed. Publish
-rechecks both public paths for every staged object before announcing a new
-version. The stable URL still redirects to Tsinghua. Verify the rollback
-replica and record the production capacity and cost decision before cutover.
-
-To check the rollback source independently of the TX route, run the verifier
-with `--replica tsinghua "$name" "$size" "$sha256"`. For an approved canary
-or an isolated cutover rehearsal, `--replica stable-aliyun "$name" "$size" "$sha256"`
-requires one no-store 302 to the exact Aliyun object, followed by immutable
-responses and matching full and resumed bytes. The dual-write release jobs
-continue to check the current stable-to-Tsinghua route with `--replica stable`.
-On 2026-11-27 the 5.7.2 APK (210,171,637 bytes) passed direct Aliyun and
-Tsinghua full GET and Range checks against its staged SHA-256. The live
-stable URL still redirected to Tsinghua. The single-object cutover and
-rollback were exercised on a loopback Caddy gateway with the real public
-replicas. Production GO and Android device acceptance remain open on #801.
-
-## Dataset versions
-
-资产 origin 按游戏版本维护 dataset。可选版本与默认版本以 [线上目录](https://assets.wotbtools.com/versions.json) 为准。超测版本须显式选择。
-
-### 即时版本比较
-
-`/compare/v1/<from>/<fromRelease>/<to>/<toRelease>/summary.json` 由 Compose 的 `compare`
-服务处理，逐车与逐图使用同前缀的 `tanks/<id>.json`、`maps/<id>.json`。服务读取同一个
-`/srv/wotb-assets/versions.json` 和 `datasets/<id>/{version,manifest}.json`。已发布版本同时提供首页版本变更入口的默认对比。发布一个新 dataset
-后，目录内的版本可直接比较。已有 `/diffs` 路由继续服务旧版客户端。
-
-从本次采用的 WoT-Blitz-Agent 源代码打包比较器，归档内保留以下相对路径。
+同时回读 `https://wotbtools.com/download/android/version.json` 确认 `minSupportedVersionCode` 已为
+`6000000` 或更高。然后按资产源正式部署流程 redeploy Caddy，并清理同一 Compose 项目中退役的
+`wotbtools-asset-origin-compare-1`，例如在验证项目名称后用 `docker compose up -d --remove-orphans`。
+退役后验证旧比较路由返回 410、原比较容器已退出且静态就绪检查通过。
 
 ```sh
-tar -czf version-compare.tar.gz map_index.json tools/asset_release.py tools/version_diff.py tools/serve_version_compare.py
+python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbtools.com 6.0.0
 ```
 
-在资产主机将归档解到新的 `/srv/wotb-compare/releases/<code-id>`，确认 UID 65534 对归档内容和
-已发布资产有读取权限，然后将 `/srv/wotb-compare/current` 原子切换到新代码目录。用本目录
-`docker compose up -d compare caddy` 创建或更新服务，后续更换代码目录后用
-`docker compose up -d --force-recreate compare` 挂载新代码版本。`compare` 只在 Compose 网络内监听，
-公开请求由 Caddy 处理。保留上一个代码目录给回滚。
+### 命名与别名重定向规则
 
-部署后在 WotbTools 应用仓根目录对公网运行 Android 就绪检查，`5.9.0` 起检查在线摘要和两端发布身份。
+超测目录仅列出最新的规范超测频道，其公开 ID 与 release 身份均以 `https://assets.wotbtools.com/versions.json` 实时目录为准；历史 release 目录保留在源站供回退。
 
-```sh
-python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbtools.com 5.9.0
-```
+预览或超测换代时，先使用 `dataset.sh link` 发布并校验新规范 ID，再用 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 将旧路径转为指向最新规范 ID 的同级相对符号链接，使旧书签无缝访问最新数据。既有旧别名也应直接指向最新规范 ID，避免形成多跳别名链；`asset_release.py` 在重建 `versions.json` 时会核查这些路径及对应 release 身份。
 
-超测目录只列最新一项「超测服 11.4.0.138」。其公开 ID 为 `11.4.0.138-r5`，release 为 `t11r3-20261113-r6`，保留了 8 张 XI 车辆新图。原先的 `11.4.0.130` 和 `11.4.0.138` 现在都是该公开 ID 的同级相对符号链接，旧书签也能访问最新数据。目录按规范 ID 生成，历史 release 留在源站供回退。
+`datasets/<id>` 是指向不可变 release 目录的符号链接；`current` 指向默认 dataset（具体默认 ID 见 `versions.json` 的 `default` 字段），旧客户端兼容根路径不受影响。
 
-预览换代时先用 `dataset.sh link` 发布并校验新路径，再用 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 让旧路径指向新数据。已有别名也应直接指向最新规范 ID，避免别名链。新版 `asset_release.py` 会在生成目录时核查这些路径及对应 release 的身份。
-
-`datasets/<id>` 是指向不可变 release 的符号链接；`current` 指向默认 dataset
-（`11.21.0`），旧客户端兼容入口不受影响。
-
-**部署前提**：`Caddyfile` 是 Stack 的 tracked 配置，dataset 路由随 `asset-origin`
-指针分支发布；合并后必须 redeploy Stack 才生效。验证：
+**部署前提**：`Caddyfile` 是 Stack 的 tracked 配置，dataset 路由随 `asset-origin` 分支发布，合并后须在 Komodo 手动 redeploy Stack 才会生效。验证命令：
 
 ```bash
 bash deploy/assets/verify.sh https://assets.wotbtools.com
 ```
 
-该脚本检查 `/versions.json`、默认 dataset 的 `/v/<id>/version.json` 与 manifest，
-以及根路径与默认 dataset 的一致性。
+该脚本检查 `/versions.json`、默认 dataset 的 `/v/<id>/version.json` 与 `manifest.json`，以及根路径与默认 dataset 的一致性。
 
-公开路径：
+公开路径契约：
 
 | 路径 | 含义 |
 |---|---|
 | `/v/<dataset-id>/...` | 指定游戏版本的 dataset |
 | `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`） |
 | `/v/<dataset-id>/version.json` | 不可变的 release 身份 |
+| `/compare/v1/...` | 退役后返回 410 和客户端更新提示，`Cache-Control: no-store` |
+| `/diffs/...` | 旧版客户端兼容的静态差异目录 |
+| `/android/...` | Android 候选下载产物（APK / VCDIFF） |
 | `/...` | 旧客户端兼容入口 = `current`（默认 dataset） |
 
-发布新游戏版本（release 目录已按 `version.json`/`manifest.json` 备好在
-`releases/<id>` 下）：
+发布新游戏版本（release 目录已含完整 `version.json` / `manifest.json` 并位于 `releases/<id>` 下）：
 
 ```bash
-# 在 Alibaba 主机执行
+# 在阿里云资产主机执行
 bash deploy/assets/dataset.sh link --dataset 11.22.0 --release 20261118-3f9a2c1b
-bash deploy/assets/dataset.sh default --dataset 11.22.0        # optional: move legacy root
+bash deploy/assets/dataset.sh default --dataset 11.22.0        # 可选：切换默认根入口
 bash deploy/assets/dataset.sh verify
 bash deploy/assets/verify.sh https://assets.wotbtools.com
 ```
 
-同一游戏版本重建（新 release、dataset id 不变）：
+同一游戏版本重建（新 release、dataset ID 不变）：
 
 ```bash
 bash deploy/assets/dataset.sh link --dataset 11.21.0 --release 20261105-aaaaaaaa
 ```
 
-回滚 = 同样的原子符号链接切换；catalog 记录旧 release：
+回滚使用同样的原子符号链接切换，目录同步记录回滚后的 release：
 
 ```bash
 bash deploy/assets/dataset.sh rollback --dataset 11.21.0 --release 20261015-bbbbbbbb
 ```
 
-下线一个 dataset 通道（只删符号链接；release 目录保留回滚；若该 dataset 是当前
-默认则 fail-closed，先 `default` 切走）：
+下线一个 dataset 通道（仅删除符号链接，保留 release 目录供回退；若为当前默认 dataset 则 fail-closed，须先用 `default` 切走）：
 
 ```bash
 bash deploy/assets/dataset.sh unlink --dataset 11.21.0-t11-preview
 ```
 
-`dataset.sh` 的每次变更都持 `flock`，追加 `release-log.jsonl` 审计，经
-`asset_release.py` 重算 `versions.json` 并在返回前跑 `verify`。
-`asset_release.py` 是唯一事实源；从 Agent 仓复制：
+`dataset.sh` 每次变更均持有 `flock`，追加写入 `release-log.jsonl` 审计日志，通过 `asset_release.py` 重算 `versions.json` 并在返回前运行 `verify`。`asset_release.py` 以 `WoT-Blitz-Agent` 仓库为单一事实源，可按如下方式同步到宿主：
 
 ```bash
 scp tools/asset_release.py admin@47.101.141.111:/srv/wotb-assets/bin/
 ```
 
-`versions.json` 用 `max-age=60`；版本化内容保持 `max-age=300`。
+`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。
 
 ## 内容寻址对象库（空间去重）
 
-`objects/<sha[:2]>/<sha256>` 保存每份唯一内容；每个 release 树都是这些对象的
-**硬链接**集合。Caddy 仍按普通静态文件伺服 `/srv/wotb-assets/current` 与
-`/v/<id>/...`，URL/ETag 语义不变。
+`objects/<sha[:2]>/<sha256>` 保存每份唯一内容；每个 release 目录树都是这些对象的**硬链接**集合。Caddy 仍按普通静态文件伺服 `/srv/wotb-assets/current` 与 `/v/<id>/...`，URL 与 ETag 语义不变。
 
-从 Agent 仓复制工具：
+从 Agent 仓库同步对象库工具：
 
 ```bash
 scp tools/asset_store.py admin@47.101.141.111:/srv/wotb-assets/bin/
 ```
 
-存量迁移（一次性，内容不变）：
+存量 release 一次性导入对象库（对外内容不变）：
 
 ```bash
 python3 bin/asset_store.py import --pack releases/<current> --objects objects
@@ -387,104 +329,74 @@ python3 bin/asset_store.py stats --objects objects --releases releases
 python3 bin/asset_store.py verify --objects objects --releases releases --links
 ```
 
-新 release 两种入库存放方式：
+新 release 支持两种入库方式：
 
-- 沿用 `cp -al` + 断链覆盖 + `--refresh-manifest` 流程，再在 `dataset.sh link`
-  之前跑 `asset_store.py adopt --releases releases/<new> --objects objects`；或
-- 对象原生：把新 `manifest.json` + 变更文件传到 `incoming-<batch>/`，然后
+- 沿用 `cp -al` + 断链覆盖 + `--refresh-manifest` 流程，并在 `dataset.sh link` 之前执行 `asset_store.py adopt --releases releases/<new> --objects objects`；或
+- 对象原生方式：将新 `manifest.json` 与变更文件上传到 `incoming-<batch>/`，再执行：
   ```bash
   python3 bin/asset_store.py import --manifest incoming/manifest.json \
       --files incoming --objects objects
   python3 bin/asset_store.py materialize --manifest incoming/manifest.json \
       --objects objects --out releases/<new> --metadata incoming
   ```
-  最后 `dataset.sh link --dataset <id> --release <new>`。
+  最后运行 `dataset.sh link --dataset <id> --release <new>`。
 
-清理旧 release 与 `incoming-*` 之后跑
-`asset_store.py gc --objects objects --releases releases`（先 `--dry-run`）。GC 只删
-「无保留 release manifest 引用 **且** `st_nlink == 1`」的对象。`objects` 与
-`releases` 必须同文件系统；备份必须保留硬链接（`rsync -aH`），否则对象库会膨胀回
-逻辑总量。完整契约见 Agent 仓 `docs/asset-store.md`。
+清理旧 release 与 `incoming-*` 后可执行 `asset_store.py gc --objects objects --releases releases`（先加 `--dry-run` 预演）。GC 仅回收「无任何保留 release manifest 引用**且** `st_nlink == 1`」的对象。`objects` 与 `releases` 必须位于同一文件系统；宿主备份必须保留硬链接（`rsync -aH`），否则对象库会膨胀回逻辑总大小。完整契约见 Agent 仓库 `docs/asset-store.md`。
 
-## Caddy image preload contract
+## Caddy 镜像预载
 
-The mainland asset host does not reliably reach Docker Hub, so the Stack keeps
-`auto_pull = false`. Before the first deploy, after a host rebuild, or whenever the
-pinned Caddy tag changes, preload the exact Linux/amd64 image from a trusted host that
-can reach the registry.
+大陆资产宿主无法稳定直连 Docker Hub，因此 `wotbtools-asset-origin` Stack 保持 `auto_pull = false`。`deploy/assets/compose.yaml` 固定使用以下镜像。
 
-On the source host:
+- `caddy:2.10.2-alpine`（`caddy` 静态与反代服务）
+
+在首次部署前、宿主重建后或镜像 tag 变更时，从一台可稳定访问 Docker Hub 的可信主机预拉取精确的 `linux/amd64` 镜像并带外导入。
+
+在源主机拉取并导出：
 
 ```bash
 docker pull --platform linux/amd64 caddy:2.10.2-alpine
-SOURCE_IMAGE_ID="$(docker image inspect caddy:2.10.2-alpine --format '{{.Id}}')"
+
+CADDY_IMAGE_ID="$(docker image inspect caddy:2.10.2-alpine --format '{{.Id}}')"
+printf 'caddy=%s\n' "$CADDY_IMAGE_ID"
+
 docker save caddy:2.10.2-alpine -o /tmp/caddy-2.10.2-alpine-amd64.tar
 sha256sum /tmp/caddy-2.10.2-alpine-amd64.tar
 ```
 
-Transfer the archive to `ali-sh-asset-01` out of band. Compare the archive SHA256 on
-both ends before loading it. Then on Alibaba:
+将 tar 归档带外传输至 `ali-sh-asset-01`，加载前先在两端核对 `sha256sum`，再在阿里云宿主导入并核对镜像 ID 与架构。
 
 ```bash
 sha256sum /tmp/caddy-2.10.2-alpine-amd64.tar
 docker load -i /tmp/caddy-2.10.2-alpine-amd64.tar
+
 docker image inspect caddy:2.10.2-alpine \
-  --format 'ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
+  --format 'IMAGE=caddy:2.10.2-alpine ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
 ```
 
-The destination image ID must equal `SOURCE_IMAGE_ID`, and the inspection must report
-`OS=linux` and `ARCH=amd64`. Only then run the manual Komodo Stack Deploy. Delete the
-temporary tar after the destination verification succeeds. Do not use Komodo **Pull
-Images** on this host unless Docker Hub reachability has been deliberately restored.
+目标端的镜像 ID 必须与源端 `CADDY_IMAGE_ID` 一致，且报告 `OS=linux`、`ARCH=amd64`。核对后在 Komodo 手动部署 Stack，并删除临时 tar 文件。宿主无法直连 Docker Hub 时使用预载镜像。
 
-## First rollout
+## 首次部署与重建流程
 
-1. Merge the reviewed GitHub change (Server + Stack declarations and the asset
-   transport workflow).
-2. Require **Asset Origin Source Mirror** to pass. Its exact-SHA push and bounded
-   verification prove Gitee `refs/heads/asset-origin` contains the triggering
-   reviewed GitHub commit; an account-level mirror, shared Gitee `main`, or
-   informal/manual freshness check is not sufficient. A run whose frozen SHA is no
-   longer exact current GitHub `main` fails closed without touching its transport
-   ref — re-dispatch it on the new exact `main`.
-3. In ResourceSync `wotbtools-main`, review the pending diff. The existing
-   `ali-sh-asset-01` Server and `wotbtools-asset-origin` Stack must be adopted by
-   name; `address` stays empty and no inbound Periphery `:8120` is introduced.
-4. Apply the ResourceSync diff by hand. This must not deploy the Stack
-   (`deploy = false`).
-5. 将资产包放到 `/srv/wotb-assets/releases/<pack-id>`，校验 `manifest.json`，然后
-   `dataset.sh link --dataset <id> --release <pack-id> --default`（首次发布还没有
-   `current`，必须用 `--default` 同时建立 dataset 链接与默认入口；从旧
-   `current -> releases/<pack-id>` 布局迁移时同理，见「Dataset versions」）。
-   `current` 最终必须指向默认 dataset，而不是原始 release 目录。
-6. Preload and verify `caddy:2.10.2-alpine` using the image preload contract above.
-7. Ensure the Alibaba firewall allows public TCP 80/443. Do not expose Periphery
-   `:8120`.
-8. Point `assets.wotbtools.com` at the server when ready for certificate issuance,
-   then explicitly deploy the Stack in Komodo (the only Stack mutation owner).
-9. Run `bash deploy/assets/verify.sh https://assets.wotbtools.com`.
-10. 修改主 Frontend 与 TX2 replica workflow 中的 tracked `ASSET_BASE_URL` 前，先用
-    `?assets=https://assets.wotbtools.com` 对 Web 客户端做 canary。
-11. Web 与新 Android 版本统一使用 `https://assets.wotbtools.com`。Android 保留本机
-    `/agent-assets` 路由，由 `AgentAssetProxy` 直连该 origin；旧 APK 仍使用编译时 COS
-    origin，COS 桶、对象与旧 gateway `/agent-assets` 反代继续保留，供 legacy 客户端和临时回滚使用。
+1. 合并已评审的 GitHub 变更（Server / Stack 声明与资产传输 workflow）。
+2. 确认 **Asset Origin Source Mirror**（`.github/workflows/asset-origin.yml`）运行通过，证明 Gitee `refs/heads/asset-origin` 等于触发的评审 GitHub SHA（账号级自动同步、共享 Gitee `main` 或口头检查均不作为依据；若冻结 SHA 已不是最新 `main`，workflow 会 fail-closed 且不改分支，需在最新 `main` 上重新 dispatch）。
+3. 在 ResourceSync `wotbtools-main` 中审查待处理差异：确认按名称收编既有 `ali-sh-asset-01` Server 与 `wotbtools-asset-origin` Stack，`address` 保持为空且不引入 `:8120` 入站配置。
+4. 人工点击 Apply ResourceSync 差异；因 `deploy = false`，该步骤不会触发 Stack 部署。
+5. 将资产包放至 `/srv/wotb-assets/releases/<pack-id>`，校验 `manifest.json`，再执行 `dataset.sh link --dataset <id> --release <pack-id> --default` 建立 dataset 链接与 `current` 默认入口。
+6. 按上文「Caddy 镜像预载」预载并核验 `caddy:2.10.2-alpine` 的镜像 ID 和 `linux/amd64` 架构。
+7. 确认阿里云防火墙放行公网 TCP 80/443，严禁开放 Periphery `:8120`。
+8. 将 `assets.wotbtools.com` DNS 指向该服务器以签发 TLS 证书，随后在 Komodo UI 显式部署 `wotbtools-asset-origin` Stack。
+9. 运行 `bash deploy/assets/verify.sh https://assets.wotbtools.com` 核验公网资产路由。
+10. 修改主 Frontend 与 TX2 replica workflow 中的 `ASSET_BASE_URL` 前，先使用 `?assets=https://assets.wotbtools.com` 对 Web 客户端做灰度验证。
+11. Web 与新版 Android 统一使用 `https://assets.wotbtools.com`。Android 保留本机 `/agent-assets` 路由，由 `AgentAssetProxy` 直连该 origin；旧 APK 仍使用编译期 COS origin，COS 桶、对象与 TX 网关 `/agent-assets/*` 反代继续保留供旧版客户端与临时回滚使用。
 
-## Caddy config/redeploy contract
+## Caddy 配置与重新部署契约
 
-`Caddyfile` is a tracked Komodo Stack config dependency with `requires = "redeploy"`
-for the `caddy` service. Full/manual Stack deploys also pass `--force-recreate`, so a
-Caddyfile-only CORS/cache change cannot report a successful deploy while the old
-Caddy process remains in memory. The Caddy admin API stays disabled.
+`Caddyfile` 在 Komodo Stack 中被声明为 `caddy` 服务的 tracked config 依赖（`requires = "redeploy"`），且 Stack 部署额外传入 `--force-recreate`，确保仅改 `Caddyfile`（如 CORS 或缓存策略调整）时不会出现「部署报绿但旧 Caddy 进程仍在内存运行」的假成功。Caddy admin API 保持关闭（`admin off`）。
 
-## Cache/CORS contract
+## 缓存与 CORS 契约
 
-当前文件名未内容寻址，Caddy 因此用短复验 TTL 而非 `immutable`。版本化 dataset
-（`/v/<id>/...`）按 release 不可变，但文件名仍未内容寻址，故保持同一 300s TTL；
-`versions.json` 和 `/diffs/index.json` 用 60s，让发布和回滚尽快可见。
-`/diffs/` 由主机的 `/srv/wotb-assets/diffs/` 提供，版本对目录独立于默认数据集，
-沿用 300s 的重新验证策略。发布时先写入带两端 release ID 的版本对目录，校验后再原子更新索引。
-浏览器 CORS 只反映
-`https://wotbtools.com` 与 `https://www.wotbtools.com`。可缓存响应无条件带
-`Vary: Origin`，防止共享缓存把无 Origin 的表示复用给允许的浏览器请求。Range 与
-条件请求由 Caddy 静态文件服务器处理；CI 以请求级真实 Caddy 镜像演练，
-`verify.sh` 以有界网络超时检查对外可见行为。
+当前资产文件名尚未内容寻址，Caddy 因此采用短复验 TTL 而非 `immutable`。版本化 dataset（`/v/<id>/...`）按 release 不可变，但文件名同样未内容寻址，故沿用 300s TTL（`public, max-age=300, must-revalidate`）；`versions.json` 与 `/diffs/index.json` 使用 60s（`public, max-age=60, must-revalidate`），使发布与回滚尽快可见；`/compare/v1/*` 固定 `Cache-Control: no-store`；`/android/*` 合法 APK/VCDIFF 的 200/206/304 响应返回 `public, max-age=31536000, immutable`，4xx/5xx 返回 `no-store`。
+
+`/diffs/` 由宿主的 `/srv/wotb-assets/diffs/` 提供，版本对目录独立于默认 dataset 并沿用 300s 复验策略；发布时先写入含两端 release ID 的版本对目录，校验后再原子更新索引。
+
+浏览器 CORS 仅反射 `https://wotbtools.com` 与 `https://www.wotbtools.com`。所有可缓存响应均无条件附加 `Vary: Origin`，防止共享缓存把无 `Origin` 的响应复用给允许的浏览器请求。Range 与条件请求由 Caddy 静态文件服务器原生处理；CI 使用真实 Caddy 容器执行请求级验证，`verify.sh` 以有界网络超时检查公网可见行为。

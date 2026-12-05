@@ -47,6 +47,8 @@ node_modules/
 *.log
 *.exe
 *.zip
+# Agent 版本比较引擎的原始源码包（内容寻址 + source.json 逐文件哈希，构建期校验）
+!frontend/src/version-compare/engine/sources.zip
 
 .claude
 .deepseek

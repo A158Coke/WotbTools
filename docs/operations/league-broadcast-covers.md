@@ -69,8 +69,8 @@ secret 不进入源码、前端、镜像 build args 或主机持久 `.env`。
 
 先部署迁移和后端，再验收 Web／Android 页面。部署只读配置校验不能证明真实 COS 凭据有效，
 由有权限的管理员在本功能中验证一次上传、公开读取、替换／删除及宽限后回收，核对日志中的错误码／诊断 ID，
-不打印密钥、请求签名或完整 SDK 异常请求内容。COS SDK 在请求失败时可能记录带签名的请求头，
-所以 `logging.level.com.qcloud.cos` 固定为 `OFF`；排障也不要临时开启该 SDK 日志。
+不打印密钥、请求签名或完整 SDK 异常请求内容。COS 与 OSS SDK 在请求失败时可能记录带签名的请求头，
+所以 `logging.level.com.qcloud.cos` 与 `logging.level.com.aliyun.sdk.service.oss2` 均固定为 `OFF`；排障也不要临时开启这两项 SDK 日志。
 应用仅记录安全错误码、诊断 ID 或回收失败类型。云端联调不得混入普通 CI 或无凭据单元测试。
 
 回滚应用时保留新增表和待回收 cover 记录，禁止删除历史 migration 或通过清桶恢复。
@@ -81,7 +81,7 @@ secret 不进入源码、前端、镜像 build args 或主机持久 `.env`。
 [下载](https://cloud.tencent.com/document/product/436/65937)、
 [删除](https://cloud.tencent.com/document/product/436/65939)。
 
-## #810 业务图片预复制
+## 业务图片预复制
 
 离线工具从 Business PostgreSQL 的同一语句快照读取联赛封面、UP 头像和视频推荐封面，包括未引用的 READY 和 PENDING。它分页列举两端前缀，在独立 SQLite 文件保存原始台账、清单、逐项检查结果和写入归属。每次新快照使用新文件名，文件和备份放在仅迁移人员可访问的目录。Issue 只附命令输出的聚合数字。
 
@@ -118,6 +118,6 @@ python deploy/business-images/precopy.py verify /restricted/precopy.sqlite
 
 在线预复制期间，数据库、对象正文和分页列举各有读取时点。最终对账前，冻结所有 Business 实例的上传、挂接、替换、删除及清理，同时停掉能写两个前缀的其他迁移进程、人工操作与后台任务。排空在途操作并核查结果不明的 PUT 后，使用新 manifest 依次运行 `snapshot`、`copy`、`verify`。最终 `verify` 完成并切流前保持所有写入方冻结。以新快照识别已经撤销或清理的条目，目标残留结合原 manifest 的创建记录核对，交由 owner 处理。保留所有源清单和 PENDING 清理记录直至实际完成清理。
 
-停止预复制只需停止工具，线上继续读取 COS。恢复 OSS 业务写入后的回切另需按当时的数据库冻结、反向补齐和逐项校验。本工具只实现 COS 到 OSS 方向。#801、Android/Agent 消费者证明、目标 Business adapter、三入口生产生命周期及 owner 退桶验收仍按 [#810 最终方案](https://github.com/A158Coke/WotbTools/issues/810#issuecomment-7197343642) 执行。
+停止预复制只需停止工具，线上继续读取 COS。恢复 OSS 业务写入后的回切另需按当时的数据库冻结、反向补齐和逐项校验。本工具只实现 COS 到 OSS 方向；Business API 的 OSS 适配（`OssImageStorage` / `OssImageTransport`）已落地（见上文「Business API 的 OSS 适配」），#801、Android/Agent 消费者证明、三入口生产生命周期及 owner 退桶验收仍按 [#810 最终方案](https://github.com/A158Coke/WotbTools/issues/810#issuecomment-7197343642) 执行。
 
 本地回归使用临时 PostgreSQL 和 loopback 对象服务。在上述虚拟环境额外安装测试依赖 `pgserver==0.1.4` 后运行 `python -m unittest discover -s deploy/business-images -v`。

@@ -125,6 +125,8 @@ export interface MarkerLabelSource {
   player: string
   tank: string
   target?: string
+  /** target 卡：同一目标上同时生效的第几张（0 = 最靠近目标）。多人同标同一目标时向上错开。 */
+  stack?: number
   x: number
   y: number
   z: number
@@ -291,12 +293,18 @@ export function createMarkerRuntime(deps: MarkerRuntimeDeps): MarkerRuntimeHandl
 
   function labelSources(): readonly MarkerLabelSource[] {
     const out: MarkerLabelSource[] = []
+    const stackByEid = new Map<number, number>()
     for (const v of active.values()) {
       if (!v.card) continue
       if (v.event.kind === 'target' && v.ring && v.ring.visible === false) continue
       if (v.fade === 0) continue
+      let stack = 0
+      if (v.event.kind === 'target') {
+        stack = stackByEid.get(v.event.eid) ?? 0
+        stackByEid.set(v.event.eid, stack + 1)
+      }
       out.push({ key: v.event.id, kind: v.event.kind, intent: v.event.kind === 'target' ? v.event.intent : undefined,
-        fade: v.fade, player: v.card.player, tank: v.card.tank, target: v.card.target, ...v.anchor })
+        fade: v.fade, player: v.card.player, tank: v.card.tank, target: v.card.target, stack, ...v.anchor })
     }
     return out
   }

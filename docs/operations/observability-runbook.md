@@ -15,9 +15,9 @@ docker compose -f docker-compose.yml logs --tail=100 alloy loki prometheus ai-se
 在 TX 上：
 
 ```bash
-cd /opt/wotb-tx
-docker compose -f docker-compose.yml ps
-docker compose -f docker-compose.yml logs --tail=100 alloy-tx business-api keycloak
+cd /opt/wotb-tx/deploy
+docker compose -p deploy -f docker-compose.yml ps
+docker compose -p deploy -f docker-compose.yml logs --tail=100 alloy-tx business-api keycloak
 ```
 
 Prometheus 必须有七个 UP job：wotb-backend（WireGuard `10.20.0.1:8088`）、ai-service、node-exporter、prometheus、loki、grafana、dev-metrics（工程 exporter `dev-metrics-exporter:9108`）。Node-exporter 只覆盖 Yecao；其他宿主资源视图使用既有 Komodo。Keycloak 没有 Prometheus job，也没有独立的管理端点契约；使用 OIDC discovery 与日志。

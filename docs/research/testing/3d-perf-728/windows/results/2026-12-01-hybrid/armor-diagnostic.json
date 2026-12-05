@@ -1,0 +1,78 @@
+[
+  {
+    "runtime": "chrome",
+    "recordedCamera": "recorder",
+    "quality": "high",
+    "glb": true,
+    "frames": 3771,
+    "armorCallFrames": 0,
+    "targetDistanceRangeMetres": [
+      260.4,
+      297.8
+    ],
+    "sampledPolicy": {
+      "equipment_unknown": 35,
+      "no_target": 3
+    },
+    "actualDrawObservations": 0,
+    "sourceChunk": "playbackScene-DFyzXpCD.js",
+    "chunkSha256": "2ad05587e2d48f4b45cd4bf0daf3035876a378b2b9f160fcf67c9ec22f79538e"
+  },
+  {
+    "runtime": "edge",
+    "recordedCamera": "recorder",
+    "quality": "high",
+    "glb": true,
+    "frames": 3844,
+    "armorCallFrames": 0,
+    "targetDistanceRangeMetres": [
+      260.4,
+      297.8
+    ],
+    "sampledPolicy": {
+      "equipment_unknown": 34,
+      "no_target": 4
+    },
+    "actualDrawObservations": 0,
+    "sourceChunk": "playbackScene-DFyzXpCD.js",
+    "chunkSha256": "2ad05587e2d48f4b45cd4bf0daf3035876a378b2b9f160fcf67c9ec22f79538e"
+  },
+  {
+    "runtime": "electron",
+    "recordedCamera": "recorder",
+    "quality": "high",
+    "glb": true,
+    "frames": 3843,
+    "armorCallFrames": 0,
+    "targetDistanceRangeMetres": [
+      260.5,
+      297.8
+    ],
+    "sampledPolicy": {
+      "equipment_unknown": 34,
+      "no_target": 4
+    },
+    "actualDrawObservations": 0,
+    "sourceChunk": "playbackScene-DFyzXpCD.js",
+    "chunkSha256": "2ad05587e2d48f4b45cd4bf0daf3035876a378b2b9f160fcf67c9ec22f79538e"
+  },
+  {
+    "runtime": "tauri",
+    "recordedCamera": "recorder",
+    "quality": "high",
+    "glb": true,
+    "frames": 3745,
+    "armorCallFrames": 0,
+    "targetDistanceRangeMetres": [
+      260.5,
+      297.8
+    ],
+    "sampledPolicy": {
+      "equipment_unknown": 34,
+      "no_target": 4
+    },
+    "actualDrawObservations": 0,
+    "sourceChunk": "playbackScene-DFyzXpCD.js",
+    "chunkSha256": "2ad05587e2d48f4b45cd4bf0daf3035876a378b2b9f160fcf67c9ec22f79538e"
+  }
+]

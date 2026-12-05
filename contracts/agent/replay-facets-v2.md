@@ -119,7 +119,7 @@ WotBTools
 - `client_options.backward_zoom`：method49 各设备分段取值一致时为 bool，否则 `null`。
 - `null` = 协议形状不符合已验证结构（包长度、Type23 迁移、session 外 Type31 等），消费方禁用录像者视角。
   Type39 在录像者死亡或观战后不再代表原车视角，消费方必须按生命史门控。
-- 消费方 wrapper：`validateAgentRecorderCamera(value)`；解析走 `scene/replaySource.js` 的
+- 消费方 wrapper：`validateAgentRecorderCamera(value)`；解析走 `scene/replaySource.ts` 的
   `loadRecorderCameraFromFile(file, signal)`（同一 Worker 与 session 取消语义）。
 
 ## 4. 时序能力（PlaybackData）
@@ -190,7 +190,7 @@ WotBTools
 
 消费路径：2D 的 `replay-local/playback/parseLocalPlayback.ts` 从同一 `parsePlayback`
 结果保留独立的 `reloadTelemetry`，与 canonical 2D dataset 并列传给 Playback；3D
-直接消费 PlaybackData。两者共同使用 `frontend/src/scene/reloadBar.js` 的
+直接消费 PlaybackData。两者共同使用 `frontend/src/scene/reloadBar.ts` 的
 `createReloadStateResolver()`（`reloadStateAt(vehicleId, time)`），不复制装填解释器，
 也不向 `ReplayFacts` 或 HTTP dataset schema 添加装填字段。
 
@@ -209,7 +209,7 @@ WotBTools
 - 敌方没有该遥测：共享车辆标签只为有权威遥测的 friendly team 绘制逐发装填条。无数据时不得把“未知”
   渲染成推测的敌方满弹/空弹状态。
 - **无遥测 = 整条不画（`unknown ≠ full`）**：`reloads` 缺失或该车没有任何闭环相位时，
-  消费方（`frontend/src/scene/reloadBar.js#shellStatesAt`）返回 `null`，渲染侧隐藏整条
+  消费方（`frontend/src/scene/reloadBar.ts#shellStatesAt`）返回 `null`，渲染侧隐藏整条
   装填 UI。**不允许**把"没有遥测"兜底成满弹——2026-10-02 线上故障正是错版 WASM
   （`reloads = 0`）导致每台车画出一根永远不动的白条。有遥测且当前确实满弹的车照常显示。
 - `reload_effective` 对 **autoreloader 多段装填 profile** 仍可能整场为空（method 35 当前
@@ -247,8 +247,8 @@ WotBTools
   （旧产物）时回退 10Hz 网格线性插值（历史行为逐值一致）。`turret_yaw` / `gun_pitch` /
   `hull_roll` 仍只有网格列（prop2 / 原始采样语义，**不参与**折线，不得以折线替代）。
 - 与 `frontend/src/api/agent-replay-facets.ts` 的 `pose_kf?: AgentPoseKeyframes` 逐字对应；
-  渲染侧实现在 `frontend/src/scene/trackInterp.js`（`sampleKeyframes`）与
-  `frontend/src/scene/playbackScene.js`（`kfOf` 分支）。
+  渲染侧实现在 `frontend/src/scene/trackInterp.ts`（`sampleKeyframes`）与
+  `frontend/src/scene/playbackScene.ts`（`kfOf` 分支）。
 
 ## 4g. 弹道折线（`shots[].via` / `shots[].leg_secs`，PlaybackData additive；上游 v0.3.13）
 
@@ -268,9 +268,9 @@ WotBTools
   `target_eid` 的归属窗口以**首个续段时刻**（= 装甲接触时刻，与 method8 同刻）为基准。
 - 消费方契约：字段缺失（旧产物）= 直射单段，渲染回退为 `from → to` 直线（历史行为逐值不变）。
 - 与 `frontend/src/api/agent-replay-facets.ts` 的 `via?: [number,number,number][]` /
-  `leg_secs?: number[]` 逐字对应；渲染侧实现在 `frontend/src/scene/shotPath.js`。
+  `leg_secs?: number[]` 逐字对应；渲染侧实现在 `frontend/src/scene/shotPath.ts`。
 
-## 4h. 实际搭载配置与弹容（`vehicles[].config_idx` / `vehicles[].burst_size`，PlaybackData additive；上游 2026-10-06，pin 待随下一 Release 更新）
+## 4h. 实际搭载配置与弹容（`vehicles[].config_idx` / `vehicles[].burst_size`，PlaybackData additive）
 
 - `config_idx?: number` —— 该车**实际搭载配置**在坦克数据 `configs[]` 数组中的下标
   （comp blob → 弹种 → 血量证据链 = 上游 `resolve_config_index`，与 shots 的
@@ -290,12 +290,12 @@ WotBTools
   `resolve_config_index` 同语义（两侧均有测试锁定）。联表数据未就绪时回退 facet
   `burst_size` → 单发（1）。
 - 消费端契约：`burst_size` 缺省（旧产物 / 坦克数据缺失 / 证据矛盾）→ 按单发（1），不猜；
-  `≤1` 读作单发；脏值由消费方夹到渲染上限（`reloadBar.js` 的 `MAX_PLAUSIBLE_MAG`）。
+  `≤1` 读作单发；脏值由消费方夹到渲染上限（`reloadBar.ts` 的 `MAX_PLAUSIBLE_MAG`）。
   2D / 3D 共用的 `createReloadStateResolver()` 已改为默认从 facet 车辆取 N——
   旧的「2D 异步拉坦克数据 / 3D 相位推断+异步覆盖」两段式维护已移除。
 - 与 `frontend/src/api/agent-replay-facets.ts` 的 `config_idx?` / `burst_size?` 逐字对应。
 
-## 4i. 动态装甲 armorsStates（`armor_states[]` / `shots[].target_armor_state`，PlaybackData additive；上游待发版，pin 待随下一 Release 更新）
+## 4i. 动态装甲 armorsStates（`armor_states[]` / `shots[].target_armor_state`，PlaybackData additive）
 
 - **协议定案**（上游 2026-10-13 两回放交叉实证：0954/1615 样本闭环）：Vehicle 实体
   **propID 16 `armorsStates`，载荷 = `[u8 n][n × u32 LE 状态描述符]`**（n = 该车声明的
@@ -319,7 +319,7 @@ WotBTools
   （前端 vendored 于 `frontend/src/data/armorStates.js`）：每态 `armors` = 该态**激活**的
   `<part>.<armor_N>` 集合；可控板 = 各态并集；`state ∉ 声明集` 的更新丢弃；时间线缺省 →
   声明初态。
-- **前端接线**（`frontend/src/data/armorStates.js` + `scene/tankViewer.js`）：装甲模型
+- **前端接线**（`frontend/src/data/armorStates.js` + `scene/tankViewer.ts`）：装甲模型
   装载后按声明初态摘除非激活可控板（**deco 口径**——与穿透判定/点击分类/跳弹枚举的保留面
   过滤同源，一处摘除全链生效；可控板中未激活板不计入等效装甲）；射击复现进入时按
   `shots[].target_armor_state` 切换（`setArmorState`，声明外值拒绝）。恢复两段式：
@@ -360,13 +360,13 @@ WotBTools
   上游保证第 n 次死亡与第 n-1 次死亡之间必有复活证据。
 - **语义**：复活模式（爆燃等）同一 eid 死而复生，死亡不再是终态。消费方按 `death → resurrection → death …`
   交替重建生命状态：canonical `lifeTransitions`（`replay-local/playback/toBattlePlaybackDataset.ts`）、
-  3D 回退 `defLifeAt`（`utils/battlePlaybackV2.ts`）与 `scene/rosterState.js` 同规则；爆焰按**死亡身份**
+  3D 回退 `defLifeAt`（`utils/battlePlaybackV2.ts`）与 `scene/rosterState.ts` 同规则；爆焰按**死亡身份**
   去重——同一次死亡的重复迁移只爆一次，复活后的新死亡各自爆焰。字段缺省时三者一律走 prop3 采样扫描的
   旧口径。不以 HP 归零、爆焰或位移反推复活时刻。
 - **消费边界 fail closed**：字段出现时必须为数组、元素有限、非负且非降序；形状漂移在
   `validateAgentPlayback`（`frontend/src/api/agent-replay-facets.ts`，前端唯一装载/校验边界）拒绝，
   不静默降级为"缺省 = 死亡终态"。不据数组长度反推复活模式（"≥2 死 / 非空"是上游的输出条件，不是消费方的判据）。
-- **消费侧的四条显式规则**（3.1.0 review P2 落定）：① 复活时刻起、到该实体第一份**可用数值**血量证据之前，
+- **消费侧的四条显式规则**：① 复活时刻起、到该实体第一份**可用数值**血量证据之前，
   血量 transition 落 `currentHp: null`（未知展示），绝不沿用死前值——未知哨兵（`hp = null`，如
   PROP3 `UNKNOWN_FFFF`）与终态 0 都不是"新证据"（`isPlausibleHp` 判据）；② battle-level `events` 的
   DESTROYED 在该账号改用轨道死亡列（**同账号多实体的死亡列合并、升序去重**，每次死亡一条），
@@ -377,7 +377,7 @@ WotBTools
   两处不满足一律回落 canonical 位姿；④ 分离炮塔（§4j）的摘除只属于它发生的那一世：该车复活后
   装回车体炮塔（旧飞头实体照旧按自己的 coverage 渲染）。四条都有对应测试
   （`lifeTransitions.test.ts` / `parseLocalPlayback.test.ts` / `vehiclePose.test.ts` /
-  `BattlePlayback.integration.test.js` / `playbackScene.test.js`）。
+  `BattlePlayback.integration.*.test.js` / `playbackScene.*.test.js`）。
 
 ## 4l. 血量终态分类（`damage.hp_state` / `health.hp_state`，AiReview additive；上游 v0.4.9）
 
@@ -407,7 +407,7 @@ WotBTools
   `DESTROYED`）；终态分类**随 HTTP 投影正式发送**（`ClientAiReviewProjection.hpState`，
   `prop3Health` 与 `healthEvents` 两处载荷都携带 canonical 分类）传到 Java canonical，服务端在场时
   **不再重新分类**（`HpRawState.fromWireName` 显式 wire 映射）。守卫：
-  `canonical/facts.hpTerminal.test.ts`（字段权威 / legacy 缺省两侧）+ `playbackScene.test.js`
+  `canonical/facts.hpTerminal.test.ts`（字段权威 / legacy 缺省两侧）+ `playbackScene.*.test.js`
   终态族用例（含 `hp_state=terminal` 的 0xFFFE/0xFFFF 行与"legacy 0xFFFE 不判死"反例行）。
 - **回归背景**：−1/−2 档弹药架殉爆（实例 1910 局 Intotherainy `0xFFFE`）曾因本层只认
   {0x0000, 0xFFFD} 被判成存活（血量冻在最后正值、装填条继续外播）。裁决与迁移账见上游
@@ -417,9 +417,9 @@ WotBTools
   **字面量 switch** 映射——HTTP 接受的集合与内部枚举增删/改名解耦；**未登记字段仍 fail-closed**
   （`PROJECTION_MAPPER` 保持 `FAIL_ON_UNKNOWN_PROPERTIES`，与各 schema 的
   `additionalProperties: false` 一致），**显式 `null` 拒绝**（读取边界拦截；只有字段缺省才走
-  legacy 口径，服务旧载荷 / 回滚窗口）。写方与读方在本 PR 内同时到位：前端与 `ai-service` 是两条
+  legacy 口径，服务旧载荷 / 回滚窗口）。写方与读方保持契约同步：前端与 `ai-service` 是两条
   独立的 main-push 工作流，若部署顺序产生短暂兼容窗口或某个 workflow 失败，用 rerun / 人工单发
-  deploy 恢复——**不保留 staged writer，也不留 follow-up**。
+  deploy 恢复。
 
 ## 4m. AoI 重入血量台阶（`vehicles[].hp` 语义；上游 v0.4.12→v0.4.14）
 
@@ -451,6 +451,24 @@ WotBTools
   再截断。比较用未取整时钟，`t` 输出取整到 0.01 s。作者未识别时字段缺省。
 - 首条之前弹种未知，消费方不得用首发弹种顶替。语义证据见
   `docs/research/replay/method07-current-shell.md`。
+
+## 4o. 模块状态、维修、聊天指令、掉血明细与战场标记（PlaybackData additive；上游 v0.5.1–v0.5.4）
+
+以下 7 个字段均为 `PlaybackData` v2 additive 可选数组（skip-when-empty），定义在 `frontend/src/api/agent-facets/playbackTypes.ts`，供事件流、3D 断带与损伤徽标及 3D 战场快捷标记消费；旧产物缺省时均按空处理，不阻塞回放：
+
+- `module_crew_states?: AgentModuleCrewState[]`：`{ clock, vehicle_eid, state_code, component_code, component, state, related_eid }`——实录模块与乘员状态记录；2D canonical 经 `replay-local/playback/equipmentTimeline.ts` 消费，3D 经 `scene/playback/componentStateTimeline.ts` 消费。
+- `chat_events?: AgentChatEvent[]`（上游 v0.5.1 / v0.5.3）：`{ t, kind: 'message' | 'command' | 'join' | 'leave' | 'channel_created' | 'other', raw_type, channel, sender, text?, command?, target?, command_name? }`——局内聊天正文与 0x2f 快捷指令（如 `attention_to_cell` / `attack_enemy` / `help_me` 等）；事件流与 3D 聊天滚动流 / 战场快捷标记消费。
+- `module_damage_events?: AgentModuleDamageEvent[]`（上游 v0.5.1）：`{ clock, victim_eid, component_code, component, state_code, state: 'damaged' | 'critical' | 'no_change' | 'unknown' }`——命中反馈对应的逐模块与乘员损伤事件（组件 34 为右履带、35 为左履带）；驱动 3D 断带车模切换与血条上方损伤徽标。
+- `module_repair_events?: AgentModuleRepairEvent[]`：`{ vehicle_eid, component_code, broken_at, clock, state?: 'auto_repaired_to_damaged' | 'full_repaired_clear' }`——模块 / 履带维修完成区间事件（校验器向下兼容旧字段名 `track_repair_events`）。
+- `module_repair_progress?: AgentModuleRepairProgress[]`：`{ vehicle_eid, component_code, clock, progress_pct, remaining_s }`——模块 / 履带维修进度采样（校验器向下兼容旧字段名 `track_repair_progress`）。
+- `damage_events?: AgentDamageEvent[]`（上游 v0.5.2）：`{ t, victim_eid, damage, hp, source_eid, cause }`——局内掉血事件明细；供事件流「掉血」过滤片与炮击行归并消费。
+- `markers?: AgentBattleMarkerEvent[]`（上游 v0.5.4）：`{ t, entity_id, account_id, marker_type, at?: [number, number, number], target_eid?: number }`——Avatar method 0x2e 战场地图标记（`moving_here` / `attack` / `ally_retreat`，与 0x2f 快捷指令走独立包路径）；供事件流「地图标记」过滤片与 3D `scene/playback/markerRuntime.ts` 消费。
+
+**校验与兼容边界（`frontend/src/api/agent-facets/validation.ts`）**：
+
+- `module_repair_progress`（及其 legacy 兼容键 `track_repair_progress`）：存在时校验为数组，每项要求 `vehicle_eid` 为 u32、`progress_pct ∈ [0, 100]`、`clock` 有限、`remaining_s ≥ 0`、`component_code ∈ [31, 38]`；当仅旧键 `track_repair_progress` 出现时，限制 `component_code ∈ {34, 35}`。
+- `module_repair_events`（及其 legacy 兼容键 `track_repair_events`）：存在时校验为数组，每项要求 `vehicle_eid` 为 u32、`clock > broken_at`、`component_code ∈ [31, 38]`，`state` 为 `'auto_repaired_to_damaged' | 'full_repaired_clear'`（仅旧键 `track_repair_events` 且 `component_code ∈ {34, 35}` 时允许 `state` 缺省）。
+- 其余 5 个可选字段（`module_crew_states`、`chat_events`、`module_damage_events`、`damage_events`、`markers`）在 `validateAgentPlayback` 中保持 additive 兼容，由各消费端对畸形条目或未知枚举逐条跳过（fail-closed，不猜语义）。
 
 ## 5. 射击复现能力（ShotReplays）
 
@@ -586,3 +604,11 @@ producer 漂移变成错误的生命态事实）。
   WotbTools 同批正式消费该字段并把它投影给服务端：canonical 分类（2D/3D 生命轨道）与
   AI 投影（`ClientAiReviewProjection.hpState` → Java `HpRawState.fromWireName`）用**同一套**
   terminal 分类；legacy 只用于明确的旧 artifact / 缺字段兼容（见 §4l）。
+- v0.4.12–v0.4.22：依次新增 AoI 重入血量台阶与构建不变式（§4m）、`parseAuthorInitialPosition`（§3a）、
+  `loadout` 结构化 Type5 装载视图、`ShotReplays` 的 `others_error` 与非法注入 fail-closed（§5）、
+  `parseRecorderCamera` 录像者相机独立能力（§3b）与 `author_shell_timeline`（§4n）。
+- v0.5.1–v0.5.4（当前 production pin = **v0.5.4**，`ref ac1715a55797e2bc6809c23194e98ccf7755950c`，
+  `wotb-replay-wasm-v0.5.4.zip`，以 `deploy/agent/source.json` 为唯一权威）：
+  `PlaybackData` v2 additive 新增 `module_crew_states`、`chat_events`（v0.5.1 / v0.5.3）、
+  `module_damage_events`（v0.5.1）、`module_repair_events` / `module_repair_progress`（兼容旧键 `track_repair_*`）、
+  `damage_events`（v0.5.2）与 `markers`（v0.5.4，Avatar method 0x2e 地图标记），契约与校验边界见 §4o。

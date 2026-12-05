@@ -10,7 +10,7 @@
 | 存放 | **不在 Git 历史里**：内容作为 GitHub Release 资产发布（`sponsor-runtime-content-v1`），由仓内 pin `deploy/sponsor/content.json` 钉住 `release/asset/sha256`（与 Agent WASM 的 `deploy/agent/source.json` 同一模式）。构建期下载校验后由 `scripts/ci/inject-sponsor-runtime-content.sh` 注入 publicDir（`common/assets/`），Vite 原样拷进 `dist` / `dist-android` |
 | Web 面 | Frontend 镜像内 `/usr/share/nginx/html/sponsor-config.json` 与 `/sponsor-assets/*`，与 SPA **同源**伺服（无跨域、不依赖桶 CORS） |
 | APK 面 | `assets/web/sponsor-config.json` + `assets/web/sponsor-assets/*`，由本机 origin（3.0 起 `http://127.0.0.1:21653`，Native LocalRuntimeServer）同源伺服 ⇒ **离线也能显示** |
-| TX 侧 | 不挂载、不同步、不下发赞助内容（2026-10-09 前的 host 只读挂载已退场） |
+| TX 侧 | 不挂载、不同步、不下发赞助内容 |
 
 > 为什么不用 Actions secrets 装图片：GitHub 对 secret 值有 48KB 上限，base64 后的收款码超过它。
 > Release 资产没有这个限制，且 sha256 就是内容身份，天然可审计。
@@ -41,7 +41,7 @@ gh release create sponsor-runtime-content-v2 --repo A158Coke/WotbTools \
 - **镜像身份含内容指纹**：`deploy/tx/build-frontend-from-gitee.sh` 把 pin 的 sha256 纳入 immutable tag ⇒ 换码必然新 tag/重建，不会被 tag 复用悄悄吞掉；内容未变则照常复用（可复现）。
 - **构建后校验**：镜像内的赞助文件集**以 staged 包实际声明的文件集为准**（`enabled:false` 的包只有 `sponsor-config.json`，没有 `sponsor-assets/`）——文件集必须完全相同且逐文件 sha256 一致；未注入的构建里**不得**出现它们（防陈旧注入物随复用 tag 混入）。
 - **构建临时目录**：构建成功、复用镜像或构建失败后，均清理临时 worktree 和赞助解压目录；解压失败同样清理，失败退出码保留。PR CI 使用本地临时仓库与模拟构建验证这些退出路径，不访问生产环境。
-- **APK 校验**：pin 存在时 release APK 必须带 `assets/web/sponsor-config.json`，且**配置引用的每一张图**都在包里并与 pin 资产逐字节 sha256 一致（不是「至少一张图」就算过）；`enabled:true` 而 methods 为空同样失败（`android-release.yml`）。
+- **APK 校验**：pin 存在时 release APK 必须带 `assets/web/sponsor-config.json`，且**配置引用的每一张图**都在包里并与 pin 资产逐字节 sha256 一致（不是「至少一张图」就算过）；`enabled:true` 而 methods 为空同样失败（`android-release.yml` / `android-stage.yml`，由 `scripts/android-release/steps/stage-14-verify-bundle.sh` 执行）。
 - **页面降级**：加载失败的方式逐个隐藏；全部不可用回落「暂未配置」，绝不显示 broken image。
 
 ## 安全边界：Release 资产是公开的

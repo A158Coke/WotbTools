@@ -109,11 +109,15 @@ test('score mode requires presented frames across the measured window', () => {
 
 test('trace timing hooks install before scene initialization and only in diagnostic mode', () => {
   const source = readFileSync(new URL('./run.mjs', import.meta.url), 'utf8')
+  const driver = readFileSync(new URL('./lib.mjs', import.meta.url), 'utf8')
   const hook = source.indexOf('if (TRACE) await page.probe(observeSubmissionAndLayout)')
-  const startClick = source.indexOf("document.querySelector('[data-test=\"replay3d-start\"]').click()")
+  const startClick = source.indexOf("document.querySelector('[data-test=\"replay3d-start\"]')?.click()")
   assert.ok(hook > 0, 'trace hook installation is missing')
   assert.ok(startClick > 0, 'replay3d start click is missing')
   assert.ok(hook < startClick, 'timing hook must precede lazy renderer/context creation')
+  const beforeViewer = driver.indexOf('await beforeViewer(page)')
+  assert.ok(beforeViewer > 0 && beforeViewer < driver.indexOf(`document.querySelector('[data-testid="viewer-mode-3d"]').click()`),
+    'auto-start can create the renderer at viewer selection')
   assert.equal((source.match(/page\.probe\(observeSubmissionAndLayout\)/g) || []).length, 1)
 })
 

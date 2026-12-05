@@ -31,7 +31,7 @@ Playback HTTP 端点已删除，OpenAPI schema component 继续作为本地 `Bat
 
 - **FrameHealth**：统一 `currentHp` 权威，去掉 `baseHp/effectiveMaxHp` 业务语义；
   `baseHp` 属 `VehicleReferenceMetadata`（tankopedia 参考展示）。新增
-  `HealthKnowledge(CURRENT/LAST_KNOWN)`；无 HP fact 由空 transition track 表达，
+  `HealthKnowledge(CURRENT/LAST_KNOWN/UNKNOWN)`（HTTP wire 仅输出 `CURRENT`/`LAST_KNOWN`，`UNKNOWN` 为 domain 内部无事实态）；无 HP fact 由空 transition track 表达，
   己方相对满血证明由独立的 `relativeFull` sparse fact 表达；
   presentation-only `displayCapacityHp` = 截至 t 的真实可信 currentHp 最大值（**anti-future-leak**，绝非 canonical max HP）；
   `relativeFull` 是独立的本方相对满血事实，不等同于容量数值。
@@ -74,7 +74,7 @@ consumable 的 `invalidation=true` 是 runtime 全局失效边界，前端不解
    inference（HP_GAP_DELTA：幅度可知、精确时刻/攻击者/原因 UNKNOWN）。
 4. **Knowledge-world 分层**（§49）：canonical model 保留 backend 世界状态（playback/debug），
    FrameVehicle 的 knowledgeState 表达「当时已知」——敌方位置流中断即 LAST_KNOWN（带 age），
-   绝不把 last-known 当 current（§9.1）。**己方 actual combatant（PR #103）**：服务器持续下发完整
+   绝不把 last-known 当 current（§9.1）。**己方 actual combatant**：服务器持续下发完整
    位置 state，静止时不重复发同坐标包（真实样本存活己方静止 10.8s 无新位置）；
    last position + 无 EntityLeave + 未 destroyed = 可 carry-forward 的当前位置，
    不因位置 age 超阈值降级为 LAST_KNOWN——活跃判定按实体 AOI 观察段（`ReplayAoiLifecycle.segmentAt`），
@@ -87,18 +87,18 @@ consumable 的 `invalidation=true` 是 runtime 全局失效边界，前端不解
 
 | 类型 | 职责 |
 |---|---|
-| BattleTimeline | 入口 record：mapCode / durationSec / battleStartRawClockSec / clockResolution / frames / events / validation / limitations；frameAt(t) 确定性查询 |
-| BattleFrame | second / stateAtSec / world / vehicles / events / deltas / tacticalState |
+| BattleTimeline | 入口 record：mapCode / durationSec / battleStartRawClockSec / clockResolution / frames / events / aoiSegments / validation / limitations；frameAt(t) 确定性查询 |
+| BattleFrame | second / stateAtSec / world / vehicles / events / deltas / tacticalState / limitations |
 | FrameVehicle | identity（entityId/accountId/nickname/tankId/tankName/tankClass/tankTier/team/friendly）+ lifeState + health + position + orientation + mapState + knowledgeState + 累计伤害 + destroyedKnownAtSec |
 | FrameHealth | currentHp / observedAtSec / ageSec / source / knowledge / displayCapacityHp / confidence；不含 baseHp/effectiveMaxHp，参考血量不冒充本场 maxHp |
 | FramePosition | position(+observedAt/age) + knowledge(CURRENT/LAST_KNOWN/UNKNOWN) + source(OBSERVED_EVENT/CARRIED_FORWARD) |
 | FrameMapState | gridRegion / areaId / semanticTags / elevation / cover zone 候选；禁止 exact LOS 断言（§16.2） |
 | WorldSummary | 双方存活 / enemyKnown / enemyLastKnown / enemyUnknown / enemyDestroyedKnown / 争霸点数 |
 | BattleTimelineValidationResult | 错误码见下；valid=false → 拒绝 AI Review |
-| BattleDeltaEngine | 帧间确定性 delta（§15）：POSITION_CHANGE / FIRST_KNOWN / ENEMY_LOST / ENEMY_REACQUIRED / HP_CHANGE / HP_GAP_DELTA / DESTROYED / ALIVE_COUNT_CHANGE / LOCAL_FORCE_CHANGE / POINTS_CHANGE / ENGAGEMENT_ACTIVITY |
-| EpisodeDetector | 确定性章节切分（§23）：强信号（首次接敌/阵亡/存活变化/点数变化/HP 空窗）优先，首选 15–45s、硬最小 8s、硬最大 60s，覆盖整场、连续、无重叠；禁止固定 30 秒切块。**state/event boundary contract（PR #102）**：segment 半开秒区间 [start, end)，second=start 的 delta 属于本段；BEFORE = frameWorld(max(0, start−1))（frame(start) 已消费该秒事件，不能用作 BEFORE），首段 start=0 钳制到 0（t=0 前无状态取初始帧），AFTER = 最后包含秒 —— 保证 BEFORE → EVENTS → AFTER 因果顺序 |
+| BattleDeltaEngine | 帧间确定性 delta（§15，共 14 项 `DeltaKind`）：POSITION_CHANGE / REGION_CHANGE / FIRST_CONTACT / FIRST_KNOWN / ENEMY_LOST / ENEMY_REACQUIRED / HP_CHANGE / HP_GAP_DELTA / DESTROYED / ALIVE_COUNT_CHANGE / LOCAL_FORCE_CHANGE / POINTS_CHANGE / ENGAGEMENT_ACTIVITY / SUPPORT_CHANGE |
+| EpisodeDetector | 确定性章节切分（§23）：强信号（首次接敌/阵亡/存活变化/点数变化/HP 空窗）优先，首选 15–45s、硬最小 8s、硬最大 60s，覆盖整场、连续、无重叠；禁止固定 30 秒切块。**state/event boundary contract**：segment 半开秒区间 [start, end)，second=start 的 delta 属于本段；BEFORE = frameWorld(max(0, start−1))（frame(start) 已消费该秒事件，不能用作 BEFORE），首段 start=0 钳制到 0（t=0 前无状态取初始帧），AFTER = 最后包含秒 —— 保证 BEFORE → EVENTS → AFTER 因果顺序 |
 | `toBattlePlaybackDataset`（TypeScript） | 当前 Playback 投影：从客户端 canonical facts 生成 tracks、segments、transitions、events |
-| `BattlePlaybackProjector` / `ReplayArtifactWriter`（历史） | 已删除，不是当前读取或写入边界 |
+| `BattlePlaybackProjector` / `ReplayArtifactWriter` | 已退役删除，不再作为读取或写入边界 |
 
 ## Validation 错误码（§4）
 
@@ -123,7 +123,7 @@ consumable 的 `invalidation=true` 是 runtime 全局失效边界，前端不解
 - **Personal AI hard gate（§3）**：TacticalReviewHarness / analyzePlayerOrFallback 在 Call #1 之前
   构建并验证 canonical timeline（无重建 / 录像者未解析 / timeline 不可用 → AI_TIMELINE_UNUSABLE，
   AI Gateway requests = 0）。
-- **Team AI hard gate（§3，PR #102 ）**：`TeamReplayAnalysisService.analyzeTeam`（Team AI
+- **Team AI hard gate（§3）**：`TeamReplayAnalysisService.analyzeTeam`（Team AI
   唯一 production 编排入口）→ `analyzeTeamContexts` 在 Call #1 / Call #2 之前为每个 context 构建并验证
   canonical timeline（`validatedTeamTimeline`，一次 build、一次 validation）：reconstruction 缺失 /
   timeline 不可用 → `AI_TIMELINE_UNUSABLE`，AI Gateway requests = 0；验证通过后同一 validated timeline
@@ -152,8 +152,8 @@ consumable 的 `invalidation=true` 是 runtime 全局失效边界，前端不解
 | exact LOS / 障碍挡炮 / hull-down | NOT_ALLOWED_FOR_AI | 无 geometry/raycast 证据 |
 | shot fired | NOT_ALLOWED_FOR_AI（无可靠 firing event） | 禁止 DamageEvent 强推开火（§13.1） |
 
-## 未来能力（明确不做/待验证）
+## 当前明确不支持的边界（Non-goals / Unproven Capabilities）
 
 - 逐位置 heightmap 栅格 / 逐对象几何（当前 semantic JSON 仅聚合统计）→ 不做 per-cell 地形断言。
-- exact LOS / raycast：无验证证据前明确标注未来能力（§16.3）。
-- Type-5 精确点亮语义：继续有限 research，不阻塞 V2（§57）。
+- exact LOS / raycast：缺少经过验证的几何与射线证据，当前不支持（§16.3）。
+- Type-5 精确点亮语义：协议门禁尚未证明，不作为 AI 点亮事实来源（§57）。

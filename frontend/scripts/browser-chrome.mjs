@@ -24,6 +24,15 @@ function chromeCandidates() {
   return candidates
 }
 
+export async function closeBrowser(client, timeout = 1500) {
+  let timer
+  try {
+    await Promise.race([client.send('Browser.close'), new Promise(resolve => { timer = setTimeout(resolve, timeout) })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export function findChrome() {
   const candidates = chromeCandidates()
   for (const candidate of candidates) {
@@ -31,7 +40,7 @@ export function findChrome() {
       if (existsSync(candidate)) return candidate
       continue
     }
-    if (spawnSync(candidate, ['--version'], { stdio: 'ignore' }).status === 0) return candidate
+    if (spawnSync(candidate, ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0) return candidate
   }
   throw new Error(`Chrome/Chromium executable not found; tried: ${candidates.join(', ')}`)
 }
@@ -76,9 +85,16 @@ export class CdpClient {
     if (this.closed) return Promise.reject(new Error(`CDP websocket closed before ${method}`))
     const id = this.nextId++
     const payload = sessionId ? { id, method, params, sessionId } : { id, method, params }
+    let timer
     return new Promise((resolve, reject) => {
+      if (process.env.WOTB_PREFLIGHT_GROUP) {
+        timer = setTimeout(() => reject(new Error('CDP response timeout: ' + method)), 90_000)
+      }
       this.pending.set(id, { resolve, reject, method })
       this.socket.send(JSON.stringify(payload))
+    }).finally(() => {
+      clearTimeout(timer)
+      this.pending.delete(id)
     })
   }
 
@@ -92,7 +108,19 @@ export class CdpClient {
   }
 }
 
-export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false } = {}) {
+class ChromeDebugPortTimeout extends Error {}
+
+export async function launchChromeForCdp(chrome, { retryStartupTimeout = false, ...options } = {}) {
+  try {
+    return await launchChromeOnce(chrome, options)
+  } catch (error) {
+    if (!retryStartupTimeout || !(error instanceof ChromeDebugPortTimeout)) throw error
+    console.warn('[browser-chrome] Retrying Chrome once after the debug port startup timeout.', error.message)
+    return launchChromeOnce(chrome, options)
+  }
+}
+
+async function launchChromeOnce(chrome, { extraArgs = [], gpu = false, desktopBenchmark = false }) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'wotb-cdp-'))
   let child
   let stderr = ''
@@ -101,25 +129,26 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
   const stderrLimit = 16 * 1024
   const portFile = join(userDataDir, 'DevToolsActivePort')
   let portState = 'missing'
+  // Under preflight Chrome inherits the supervised process group, including on timeout.
+  const separateGroup = process.platform !== 'win32' && !process.env.WOTB_PREFLIGHT_GROUP
   const cleanup = async (failed = false) => {
     if (child?.pid && (failed || (child.exitCode == null && child.signalCode == null))) {
       try {
-        if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
-        else process.kill(-child.pid, 'SIGTERM')
+        if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', timeout: 5000 })
+        else process.kill(separateGroup ? -child.pid : child.pid, 'SIGTERM')
       } catch { try { child.kill('SIGTERM') } catch { /* already gone */ } }
       for (let i = 0; i < 40 && child.exitCode == null && child.signalCode == null; i++) await delay(50)
       try {
-        if (process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL')
+        if (process.platform !== 'win32') process.kill(separateGroup ? -child.pid : child.pid, 'SIGKILL')
         else if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL')
       } catch { /* already gone */ }
     }
     try { rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch { /* best effort */ }
   }
   try {
-    child = spawn(chrome, [
-      '--headless=new',
-      '--no-sandbox',
-      ...(gpu ? ['--ignore-gpu-blocklist'] : ['--disable-gpu', '--enable-unsafe-swiftshader']),
+    const launchArgs = [
+      ...(desktopBenchmark ? [] : ['--headless=new', '--no-sandbox',
+        ...(gpu ? ['--ignore-gpu-blocklist'] : ['--disable-gpu', '--enable-unsafe-swiftshader'])]),
       '--no-first-run',
       '--no-default-browser-check',
       '--disable-extensions',
@@ -127,11 +156,13 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
       '--disable-component-update',
       '--disable-sync',
       '--mute-audio',
+      '--remote-debugging-address=127.0.0.1',
       '--remote-debugging-port=0',
       `--user-data-dir=${userDataDir}`,
       ...extraArgs,
       'about:blank',
-    ], { stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' })
+    ]
+    child = spawn(chrome, launchArgs, { stdio: ['ignore', 'ignore', 'pipe'], detached: separateGroup })
     child.on('error', error => { spawnError = error })
     child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-stderrLimit) })
     const deadline = Date.now() + 30_000
@@ -141,7 +172,7 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
       if (child.signalCode || (child.exitCode != null && child.exitCode !== 0)) {
         throw new Error(`Chrome exited before publishing DevToolsActivePort (code=${child.exitCode})`)
       }
-      if (Date.now() > deadline) throw new Error('Chrome did not publish DevToolsActivePort within 30s')
+      if (Date.now() > deadline) throw new ChromeDebugPortTimeout('Chrome did not publish DevToolsActivePort within 30s')
       if (existsSync(portFile)) {
         try {
           portState = 'present-invalid'
@@ -164,13 +195,23 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
 
     return {
       client,
+      pid: child.pid,
+      launchArgs: launchArgs.map(arg => arg.replace(userDataDir, '<temporary-profile>')),
       async openPage() {
-        const { targetId } = await client.send('Target.createTarget', { url: 'about:blank' })
+        let targetId
+        if (desktopBenchmark) {
+          const { targetInfos } = await client.send('Target.getTargets')
+          const windows = targetInfos.filter(target => target.type === 'page')
+          if (windows.length !== 1 || windows[0].url !== 'about:blank') throw new Error('Expected one clean benchmark window')
+          targetId = windows[0].targetId
+        } else {
+          targetId = (await client.send('Target.createTarget', { url: 'about:blank' })).targetId
+        }
         const { sessionId } = await client.send('Target.attachToTarget', { targetId, flatten: true })
         return { targetId, sessionId }
       },
       async close() {
-        try { await client.send('Browser.close') } catch { /* best effort */ }
+        try { await closeBrowser(client) } catch { /* best effort */ }
         client.dispose()
         for (let i = 0; i < 60 && child.exitCode == null && child.signalCode == null; i++) await delay(50)
         await cleanup()
@@ -182,6 +223,7 @@ export async function launchChromeForCdp(chrome, { extraArgs = [], gpu = false }
       .replace(/((?:token|password|secret|authorization|api[_-]?key)\s*[=:]\s*)[^\s]+/gi, '$1<redacted>')
     const details = `exitCode=${child?.exitCode ?? 'null'} signal=${child?.signalCode ?? 'null'} profile=${existsSync(userDataDir) ? 'present' : 'missing'} portFile=${portState}`
     await cleanup(true)
-    throw new Error(`${error.message}; ${details}; stderr (last ${stderrLimit} chars): ${safeStderr || '<empty>'}`)
+    const ErrorType = error instanceof ChromeDebugPortTimeout ? ChromeDebugPortTimeout : Error
+    throw new ErrorType(`${error.message}; ${details}; stderr (last ${stderrLimit} chars): ${safeStderr || '<empty>'}`)
   }
 }
