@@ -181,6 +181,12 @@ try {
     const texture = tex()
     const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(),
       makeSpriteMaterial(spriteEntry, texture))
+    const flowSpriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(), makeSpriteMaterial({
+      ...spriteEntry,
+      flow: { texture: 0, rect: [0, 0, 1, 1], speed: 1, strength: .5, uvScale: [2, 2], uvSpeed: [.1, .1] },
+      noise: { texture: 0, rect: [0, 0, 1, 1], speed: [1, 1], strength: .2 },
+      mask: { texture: 0, rect: [0, 0, 1, 1] },
+    }, texture, texture, texture, texture))
     const particleMesh = new THREE.Mesh(buildParticleGeometry(particleEntry).geometry,
       makeParticleMaterial(particleEntry, texture, 90 / 60))
     const flowMesh = new THREE.Mesh(new THREE.PlaneGeometry(), makeMeshParticleMaterial({
@@ -194,10 +200,10 @@ try {
       },
     }, texture, texture, texture))
     const ambientScene = new THREE.Scene()
-    ambientScene.add(spriteMesh, particleMesh, flowMesh)
+    ambientScene.add(spriteMesh, flowSpriteMesh, particleMesh, flowMesh)
     renderer.render(ambientScene, camera)
     logRenderer.render(ambientScene, camera)
-    built.push('appearance particle sprites, rate emitters and animated flow')
+    built.push('appearance particle sprites, flow/noise/mask sprites, rate emitters and animated flow')
   }
   renderer.render(scene, camera)
   const fxScene = new THREE.Scene()

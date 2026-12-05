@@ -118,7 +118,7 @@ describe('scene-add sprite effects', () => {
     expect(material.uniforms.uNoiseStrength.value).toBe(.2)
     expect(material.fragmentShader).toContain('(atlasUv - frameRect.xy) / frameRect.zw')
     expect(material.fragmentShader).toContain('uFlowUvScale')
-    expect(material.fragmentShader).toContain('maskLocal')
+    expect(material.fragmentShader).toContain('sprite *= texture2D(uMask, uMaskRect.xy + local * uMaskRect.zw)')
   })
 
   it('accepts long authored size ramps up to the 64-key shader table', async () => {

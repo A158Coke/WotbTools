@@ -286,31 +286,35 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
         // Auxiliary textures are packed independently of the albedo atlas:
         // map them from the frame-local UV, not from the albedo atlas UV.
         vec2 local = (atlasUv - frameRect.xy) / frameRect.zw;
-        vec2 uv = frameRect.xy + (atlasUv - frameRect.xy) * uFlowUvScale + vAge * uFlowUvSpeed;
+        vec2 uv = atlasUv;
+        #if SPRITE_FLOW
+          uv = frameRect.xy + (atlasUv - frameRect.xy) * uFlowUvScale + vAge * uFlowUvSpeed;
+        #endif
         #if SPRITE_NOISE
           float noise = texture2D(uNoise, uNoiseRect.xy + local * uNoiseRect.zw
             + vAge * uNoiseSpeed).r;
           uv += vec2((noise * 2.0 - 1.0) * uNoiseStrength) * frameRect.zw;
         #endif
+        vec4 sprite;
         #if SPRITE_FLOW
           vec2 direction = texture2D(uFlow, uFlowRect.xy + local * uFlowRect.zw).rg * 2.0 - 1.0;
           vec2 phases = fract(vAge * uFlowRateAndStrength.x + vec2(0.0, 0.5)) - 0.5;
           vec2 offsets = phases * uFlowRateAndStrength.y;
-          return mix(texture2D(uSprite, uv + direction * offsets.x),
-                     texture2D(uSprite, uv + direction * offsets.y), abs(phases.x * 2.0));
+          sprite = mix(texture2D(uSprite, uv + direction * offsets.x),
+                       texture2D(uSprite, uv + direction * offsets.y), abs(phases.x * 2.0));
         #else
-          return texture2D(uSprite, uv);
+          sprite = texture2D(uSprite, uv);
         #endif
+        #if SPRITE_MASK
+          sprite *= texture2D(uMask, uMaskRect.xy + local * uMaskRect.zw);
+        #endif
+        return sprite;
       }
       void main() {
         if (vOpacity <= 0.0) discard;
         #include <logdepthbuf_fragment>
         vec4 sprite = sampleFrame(vAtlasUv, vCrop, vFrameRect);
         if (vFrameBlend > 0.0) sprite = mix(sprite, sampleFrame(vNextUv, vNextCrop, vNextFrameRect), vFrameBlend);
-        #if SPRITE_MASK
-          vec2 maskLocal = (vAtlasUv - vFrameRect.xy) / vFrameRect.zw;
-          sprite *= texture2D(uMask, uMaskRect.xy + maskLocal * uMaskRect.zw);
-        #endif
         #if COLOR_KEYS > 0
           gl_FragColor = vec4(sprite.rgb * vColor, sprite.a * vOpacity);
         #else
