@@ -1,6 +1,6 @@
 # Windows x64 发行与验收
 
-正式宿主、测试、安装器和更新器由 `desktop/windows/` 维护。版本只改该目录的 package.json 并同步 npm lock。首个预览版 0.9.0，正式首发前将版本升至 1.0.0，Electron 45.6.1，electron-builder 26.18.1，electron-updater 6.8.12。研究目录只负责实验和历史预览。保留系统浏览器登录、回环回跳和包内 UI。
+正式宿主、测试、安装器和更新器由 `desktop/windows/` 维护。版本只改该目录的 package.json 并同步 npm lock。首个预览版为 0.9.0，下一版预览为 0.9.1。正式首发前将版本升至 1.0.0，Electron 45.6.1，electron-builder 26.18.1，electron-updater 6.8.12。研究目录只负责实验和历史预览。保留系统浏览器登录、回环回跳和包内 UI。
 
 ## 本次交付状态
 
@@ -48,7 +48,7 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
    ```
 
 3. 后续 GitHub 托管 Windows Runner 自动读取签名材料，仅在构建步骤可用。预览用锁定摘要的 osslsigncode 2.16、独立证书文件和系统公开时间戳根核验，不改根证书库。PR 只用一次性测试身份。可信正式签名到位后再配置 WINDOWS_STABLE_PFX_BASE64、WINDOWS_STABLE_PFX_PASSWORD、WINDOWS_STABLE_CERT_SHA256 和实际 WINDOWS_PUBLISHER。两条路径不同时向同一作业步骤提供两种私钥。
-4. 官网单独部署 frontend/public/windows-trust.json。未授权时仅保留 enabled=false。初始化输出的 windows-trust.disabled.json 只含公开数据。审核后填入 enabled=true、channel、完整发布者 publisher 与证书 pin。Preview 还需从已验证的 release.json 固定 version、source、sha256、size，并填写审核过的公开 url。官网要求前端与安装包来源相同，任一字段不匹配就不展示下载。更换版本或公开目录时同步审核并部署信任文件。官网限制允许的下载域名和路径，版本元数据通过 HTTPS 提供。放行时重新下载、比对摘要、校验签名和来源，不能把下载页显示的摘要当成签名。
+4. 官网单独部署 frontend/public/windows-trust.json。未授权时仅保留 enabled=false。初始化输出的 windows-trust.disabled.json 只含公开数据。审核后填入 enabled=true、channel、完整发布者 publisher 与证书 pin。Preview 还需从已验证的 release.json 固定 version、source、sha256、size，并填写审核过的公开 url。官网要求指针中的包来源和包内前端来源都匹配信任配置中的 source，任一字段不匹配就不展示下载。部署此信任配置的官网提交可以晚于签名包构建提交。更换版本或公开目录时同步审核并部署信任文件。官网限制允许的下载域名和路径，版本元数据通过 HTTPS 提供。放行时重新下载、比对摘要、校验签名和来源，不能把下载页显示的摘要当成签名。
 
 5. 阿里云资产机由 Komodo 管理。部署前由运维在 /srv/wotb-downloads/windows 下准备 preview/x64 和 stable/x64，允许专用 Windows 写入账号操作这些目录。Caddy 仅只读挂载 windows 子树。将 deploy/assets/windows-release-receive.py 作为只读、由管理员持有的强制命令安装，要求 Linux 和 Python 3.11+。专用公钥仅授权 restrict 和该固定接收命令，不授交互 shell、转发或 Android/Agent 目录权限。接收程序只写固定版本制品和两类指针，不能执行任意上传命令。不要复用 Android 的受限接收密钥。仓库 Secret WINDOWS_ORIGIN_KEY 放专用私钥，变量 WINDOWS_ORIGIN_HOST、WINDOWS_ORIGIN_PORT、WINDOWS_ORIGIN_USER、WINDOWS_ORIGIN_HOST_KEY 配置目标及独立核对的 ssh-ed25519 主机公钥。仅网盘回读时不需要写入权限。接收器安装命令固定为 /usr/bin/python3 加管理员维护的 windows-release-receive.py 绝对路径。先核对主机公钥、受限账号目录归属和存储空间，再独立批准部署。
 
@@ -76,6 +76,15 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 4. 验收后执行 preview-promote。acceptance 输入公开 JSON，包含 source、version、sha256、url 和 cleanInstall、firstLaunch、upgrade、dataRetention、uninstall、publicReadback 的 HTTPS 证据链接。不得填写内部敏感信息。操作人核对实际证据，脚本复核下载、签名、官网配置并切换指针。失败则尝试关闭并须核对结果。preview-withdraw 单独撤回预览。链接变更后重新回读并验收，无需重建客户端。
 
 仅对[0.9.0 首发记录](windows-preview-0.9.0-acceptance.md)列明的原包和公开目录，审核通过后，upgrade 与 dataRetention 可链接到各自的首版不适用说明。3D 渲染暂缓另记。后续版本仍需实际跨版本验收。
+
+### 0.9.1 覆盖升级与客户端版本比较
+
+[跟踪 0.9.1 Preview 发布及验收](https://github.com/A158Coke/WotbTools/issues/1193)。Windows 构建检查 Vite 页面引用的比较 Worker、引擎 ZIP 的上游 SHA-256、锁定的 Pyodide 运行时和许可证。electron-builder 完成后，在 `resources/app/ui` 对这些文件重新核对 SHA-256，通过后才导出发布制品。
+
+- 先对照 0.9.0 首发记录核验原安装器的来源、签名和摘要。在同一 Windows 用户下记录安装路径、有效 WG 身份与区服、主题、语言、回放偏好和已有持久业务样本。完全退出后备份 `%APPDATA%\WoTBTools`，保留原安装器。
+- 用本版已暂存回读的签名包手动覆盖，沿用安装位置，确认只有一个卸载项。核对新版和来源回执，以及原设置和业务数据。保持原登录状态，完全退出重启后验证相同 WG 身份、会话续期和受保护访问。导入一份回放，确认 2D 播放推进；另用隔离 Windows 用户完成新装、首启和卸载。候选包的 CI 安装测试与这些结果分别记录。
+- 用最终签名 EXE 验证版本比较摘要、有详情的一辆车及一张图。使用本机或预发静态数据另跑一次打包代码，旧比较路由返回 410。记录应用请求，核对 Worker、Pyodide、WASM 和引擎从包内加载，静态输入来自资产源，应用没有请求 `/compare/v1/*`。3D 实际渲染结果单列。
+- 签名包通过暂存回读和核心实机验收后，用其原始源码、摘要和大小回填官网信任，再执行 `preview-promote`。匿名回读官网下载与指针，检查旧版应用的「检查更新」能引导到新安装器。公告注明 0.9.0 需要手动覆盖，旧接口退役后旧版动态比较将不可用。旧接口退役按 [#1192](https://github.com/A158Coke/WotbTools/pull/1192) 的顺序执行。
 
 ## 换签演练
 
