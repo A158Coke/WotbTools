@@ -46,6 +46,12 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
   let controller = new AbortController()
 
   function prepare(path: string, onReady: () => void) {
+    if (presets.get(path)) {
+      // A vehicle that loads after the shared preset is ready still needs the
+      // caller's seek restore pass for shots that were already replayed.
+      onReady()
+      return
+    }
     if (presets.has(path)) return
     presets.set(path, null)
     const signal = controller.signal

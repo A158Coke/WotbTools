@@ -153,7 +153,10 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
                 vec4 turbulence = uFrequencyWindTurbulence[i];
                 if (turbulence.x != 0.0) {
                   vec3 noise = particleWindNoise3(particleTime / aState.y, turbulence.y);
-                  if (mod(aWindColumn, 100.0) < 100.0 - turbulence.z && dot(worldWind, noise) < 0.0) noise = -noise;
+                  // aWindColumn spans only 0..58; hash it with the spawn phase
+                  // so the authored backward percentage stays uniform.
+                  float windSeed = fract(sin(aWindColumn * 12.9898 + aState.x * 78.233) * 43758.5453) * 100.0;
+                  if (windSeed < 100.0 - turbulence.z && dot(worldWind, noise) < 0.0) noise = -noise;
                   noise *= turbulence.x * dt;
                   if (turbulence.w > 0.5) {
                     float nativeSpeed = length(worldSpeed);
