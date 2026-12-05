@@ -117,10 +117,16 @@ def execute(args, root, helper, lock):
     def release(*params):
         subprocess.run([sys.executable, str(helper), *map(str, params)], check=True)
     def restore(op):
-        name = op["name"]
+        name = dataset_id(op["name"])
         before = op["links"]
         current_links = links(root)
-        expected_links = {**before, name: "../releases/" + op["target"]["release"]}
+        target_link = "../releases/" + op["target"]["release"]
+        expected_links = {**before, name: target_link}
+        staged = root / "datasets" / (name + ".new")
+        interrupted_install = op["command"] == "install-candidate" and os.path.lexists(staged)
+        if interrupted_install:
+            ensure(staged.name not in before and current_links.pop(staged.name, None) == target_link
+                   and current_links == before, "rollback_conflict: 安装临时链接或其他 dataset 已改变")
         ensure(current_links in (before, expected_links), "rollback_conflict: dataset/alias 已有其他更改")
         observed = default(root)
         prior = previous_default(root, op, observed)
@@ -128,7 +134,10 @@ def execute(args, root, helper, lock):
             ensure(op["command"] == "default" and observed == ("datasets/" + name, op["target"]),
                    "rollback_conflict: 默认链接或发布身份已有其他更改")
             ds("default", "--dataset", prior[0].removeprefix("datasets/"))
-        if name not in before and name in links(root):
+        if interrupted_install:
+            staged.unlink()
+            sync_directory(staged.parent)
+        if name not in before and name in current_links:
             (root / "datasets" / name).unlink()
         ds("catalog")
         ds("verify")
@@ -166,6 +175,7 @@ def execute(args, root, helper, lock):
         ensure(not candidate.is_relative_to(root), "候选必须来自发布树外的私有暂存目录")
         c = verify_candidate(candidate)
         name = dataset_id(c["candidate_id"])
+        ensure(not os.path.lexists(root / "datasets" / (name + ".new")), "安装临时链接路径已存在，请先核对现场")
         ensure(candidate.name == name and not any(p.name == "staging" for p in candidate.parents),
                "安装入口只接受按最终 candidate ID 命名的交付目录")
         if c["distribution"] != "approved" or c["recipe"]["generator"]["dirty"]:

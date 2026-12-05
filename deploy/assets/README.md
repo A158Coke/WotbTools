@@ -205,7 +205,7 @@ bash deploy/assets/dataset.sh default --origin "$ASSET_BASE" --dataset "$candida
   --expected-old-manifest-sha256 "$previous_manifest_sha"
 ```
 
-回退使用同一命令，将旧正式版作为目标，把当前候选作为预期旧默认。未完成操作保存在 `.wg-operation.json`。使用其中的 operation ID 执行 `dataset.sh recover-candidate --operation <id>`。恢复会核对原始 `current` 链接和发布内容。如果原链接经过别名，恢复后保留该别名，`versions.json.default` 仍公布对应的规范 dataset ID。操作及 HTTP 验证共用同一把锁，进程退出后遗留的记录会阻止后续修改。遇到 `rollback_conflict` 时保留现场及操作记录，由维护者核对实际指针。旧记录若缺少原链接且无法确定别名，也会报告这一冲突。
+回退使用同一命令，将旧正式版作为目标，把当前候选作为预期旧默认。未完成操作保存在 `.wg-operation.json`。使用其中的 operation ID 执行 `dataset.sh recover-candidate --operation <id>`。恢复会核对原始 `current` 链接和发布内容。若安装在 dataset 链接原子替换前中断，恢复会核对临时链接的名称、目标和已有 dataset 记录，然后清理本次安装留下的 `datasets/<候选>.new`。已有临时路径会阻止新的安装，供维护者核对。如果原链接经过别名，恢复后保留该别名，`versions.json.default` 仍公布对应的规范 dataset ID。操作及 HTTP 验证共用同一把锁，进程退出后遗留的记录会阻止后续修改。遇到 `rollback_conflict` 时保留现场及操作记录，由维护者核对实际指针。旧记录若缺少原链接且无法确定别名，也会报告这一冲突。
 
 ### 产品验收
 

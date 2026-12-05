@@ -63,7 +63,71 @@ export XDG_DATA_HOME="$work/caddy-data" XDG_CONFIG_HOME="$work/caddy-config"
 server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
 curl -fsS --retry 20 --retry-connrefused --retry-delay 1 "$base/versions.json" -o /dev/null
-ds install-candidate --candidate "$candidate" --origin "$base" --private-rehearsal
+install=(install-candidate --candidate "$candidate" --origin "$base" --private-rehearsal)
+link_tmp="$root/datasets/$id.new"
+printf '%s\n' 'existing' > "$link_tmp"
+if ds "${install[@]}" >"$work/existing-link-path.log" 2>&1; then
+  echo "install overwrote an existing temporary path" >&2; exit 1
+fi
+grep -q '安装临时链接路径已存在' "$work/existing-link-path.log"
+[[ "$(cat "$link_tmp")" == existing && ! -f "$root/.wg-operation.json" ]]
+rm "$link_tmp"
+# Hold the real rename so recovery runs with the journal and temporary link on disk.
+mkdir "$work/interrupt-link"
+cat > "$work/interrupt-link/mv" <<'SH'
+#!/usr/bin/env bash
+if [[ "$1" == -T && "$2" == "$WG_TEST_DATASET.new" && "$3" == "$WG_TEST_DATASET" ]]; then
+  exec sleep 240
+fi
+exec "$WG_TEST_REAL_MV" "$@"
+SH
+chmod +x "$work/interrupt-link/mv"
+python3 - "$here/dataset.sh" "$root" "$id" "$work/interrupt-link" "${install[@]}" <<'PY'
+import os, shutil, signal, subprocess, sys, time
+from pathlib import Path
+script, root, name, wrapper = sys.argv[1:5]
+root = Path(root)
+link = root / "datasets" / name
+staged = link.with_suffix(".new")
+env = {**os.environ, "PATH": wrapper + os.pathsep + os.environ["PATH"],
+       "WG_TEST_REAL_MV": shutil.which("mv"), "WG_TEST_DATASET": str(link)}
+process = subprocess.Popen(["bash", script, *sys.argv[5:]], env=env, start_new_session=True)
+try:
+    deadline = time.monotonic() + 240
+    while time.monotonic() < deadline and process.poll() is None:
+        if (root / ".wg-operation.json").is_file() and staged.is_symlink():
+            assert not link.is_symlink()
+            break
+        time.sleep(.025)
+    else:
+        raise RuntimeError("未到达 dataset 临时链接中断点")
+finally:
+    if process.poll() is None:
+        os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
+PY
+install_op="$(field "$root/.wg-operation.json" operation)"
+[[ "$(readlink "$link_tmp")" == "../releases/$release" ]]
+ln -sfn "../releases/$old_release" "$link_tmp"
+if ds recover-candidate --operation "$install_op" >"$work/link-conflict.log" 2>&1; then
+  echo "recovery accepted a temporary link with unrelated content" >&2; exit 1
+fi
+grep -q 'rollback_conflict' "$work/link-conflict.log"
+[[ "$(readlink "$link_tmp")" == "../releases/$old_release" && -f "$root/.wg-operation.json" ]]
+ln -sfn "../releases/$release" "$link_tmp"
+unrelated="$root/datasets/unrelated-rehearsal-alias"
+ln -s "$old" "$unrelated"
+if ds recover-candidate --operation "$install_op" >"$work/unrelated-link-conflict.log" 2>&1; then
+  echo "recovery ignored an unrelated dataset link" >&2; exit 1
+fi
+grep -q 'rollback_conflict' "$work/unrelated-link-conflict.log"
+[[ -L "$link_tmp" && -L "$unrelated" && -f "$root/.wg-operation.json" ]]
+rm "$unrelated"
+ds recover-candidate --operation "$install_op"
+[[ ! -L "$link_tmp" && ! -e "$link_tmp" && ! -L "$root/datasets/$id" && ! -f "$root/.wg-operation.json" ]]
+[[ "$(readlink "$root/current")" == "datasets/$alias_id" ]]
+[[ "$(field "$root/.wg-receipts/$install_op.json" status)" == recovered ]]
+ds "${install[@]}"
 cmp "$root/current/manifest.json" "$3/manifest.json"
 [[ "$(readlink "$root/current")" == "datasets/$alias_id" && "$(field "$root/versions.json" default)" == "$old" ]]
 cp "$root/releases/$release/version.json" "$work/first-version.json"

@@ -136,7 +136,7 @@ def test(repo):
 
         # An interrupted pre-upgrade promotion had no literal current link in its journal.
         receipts = (json.loads(f.read_bytes()) for f in (origin / ".wg-receipts").glob("*.json"))
-        legacy = next(r for r in receipts if r.get("status") == "recovered")
+        legacy = next(r for r in receipts if r.get("status") == "recovered" and r["command"] == "default")
         del legacy["oldCurrent"]
         legacy["status"] = "pending"
         journal = origin / ".wg-operation.json"
