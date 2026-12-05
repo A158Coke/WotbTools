@@ -237,7 +237,7 @@ watch(() => props.initialCapability, (val) => {
 <template>
   <div class="layout-data-workspace replay-workspace" @dragover.prevent @drop.prevent="onWorkspaceDrop">
     <div class="workspace-head">
-      <ShowcaseHero v-if="!wantsImmersive && !forcedLandscape.blocked.value" compact height-mode="content" section="replay" :kicker="$t('nav.replay')" :title="$t('workspace.title')" />
+      <ShowcaseHero v-if="!wantsImmersive && !forcedLandscape.blocked.value" compact height-mode="cover" section="replay" :kicker="$t('nav.replay')" :title="$t('workspace.title')" />
       <div class="workspace-toolbar">
         <ReplayCapabilityTabs class="workspace-capabilities" data-tour="workspace-capabilities" :options="capabilityOptions" :active-capability="activeTab" @select="onTabSelect" />
         <AppButton v-if="onboarding" variant="ghost" size="sm" data-tour="workspace-help" @click="onboarding.openDirectory()">

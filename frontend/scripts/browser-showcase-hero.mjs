@@ -64,6 +64,7 @@ function heroProbe() {
     height: Math.round(rect.height),
     heightMode: section.dataset.heightMode, contentHeight,
     width: rect.width,
+    horizontalOverflow: document.documentElement.scrollWidth > innerWidth || rect.left < 0 || rect.right > innerWidth + 1,
     artWidth: art.getBoundingClientRect().width,
     gutter: rect.left - document.querySelector('main').getBoundingClientRect().left,
     topInset: rect.top - document.querySelector('main').getBoundingClientRect().top,
@@ -108,6 +109,13 @@ function assertContentHeight(hero, view) {
   assert.ok(hero.titleBottom <= hero.heroBottom, view + ' title clipped')
 }
 
+function assertCover(hero, view, minimum) {
+  assert.equal(hero.heightMode, 'cover', view)
+  assert.ok(hero.height >= minimum, view + ' cover must retain its image area: ' + JSON.stringify(hero))
+  assert.ok(hero.titleBottom <= hero.heroBottom, view + ' title must stay inside its cover')
+  assert.equal(hero.horizontalOverflow, false, view + ' cover must stay within the viewport')
+}
+
 function assertMobileCompact(hero, { section, position }) {
   assert.equal(hero.section, section, `mobile ${section} must use its section hero`)
   assert.ok(hero.compact, `mobile ${section} must render compact`)
@@ -129,6 +137,7 @@ const toolActions = {
   creators: '[data-testid=creator-category-all]',
   'recommended-videos': '[data-testid=creator-category-all]',
 }
+const coverViews = new Set([...Object.keys(toolActions), 'hof', 'hof&tab=hundred', 'hof&tab=mark3', 'tournament-points'])
 let populateTables = false
 const hofRows = Array.from({ length: 12 }, (_, index) => ({
   id: index + 1, rank: index + 1, tankId: FIXTURE_TANK_ID, tankName: 'E 100', nickname: 'Fixture_' + (index + 1),
@@ -241,19 +250,23 @@ try {
         const visibleResult = isHof && width === 390 ? '[data-testid=hof-podium]' : selector
         await page.waitForValue(`!!document.querySelector(${JSON.stringify(visibleResult)})`, Boolean)
         await page.animationsSettled()
-        const observation = await page.callWith(({ isHof, width }) => {
+        const observation = await page.callWith(({ isHof, visibleResult }) => {
           const wrap = document.querySelector(isHof ? '.hof-board-body' : '.tournament-table-wrap')
           const target = document.querySelector(isHof ? '[data-testid=hof-podium]' : '.tournament-table tbody .clan')
-          const header = wrap.querySelector('thead')?.getBoundingClientRect()
-          const row = wrap.querySelector('tbody tr')?.getBoundingClientRect()
+          const firstResult = document.querySelector(visibleResult)
+          const mode = wrap.closest('[data-scroll-mode]').dataset.scrollMode
+          if (mode !== 'pane') firstResult.scrollIntoView({ block: 'center', inline: 'nearest' })
+          const result = firstResult.getBoundingClientRect()
+          const main = document.querySelector('.app-main').getBoundingClientRect()
+          const scrollport = mode === 'pane' ? wrap.getBoundingClientRect() : main
           const top = target.getBoundingClientRect().left
           const scrollsHorizontally = wrap.scrollWidth > wrap.clientWidth
           const outerRight = wrap.getBoundingClientRect().right
-          const innerTop = width === 390 ? 0 : wrap.getBoundingClientRect().top
           if (scrollsHorizontally) wrap.scrollLeft = wrap.scrollWidth
           const moved = target.getBoundingClientRect().left - top
           return {
-            firstRowVisible: !!row && header.top >= innerTop - 1 && row.bottom <= Math.min(innerHeight, wrap.getBoundingClientRect().bottom) + 1,
+            mode,
+            firstResultVisible: result.top >= Math.max(0, scrollport.top) - 1 && result.bottom <= Math.min(innerHeight, scrollport.bottom) + 1,
             podiumSeparated: isHof && !wrap.contains(target),
             scrollsHorizontally, hint: !!document.querySelector('.tournament-scroll-hint'),
             targetVisibleAfterScroll: target.getBoundingClientRect().left >= wrap.getBoundingClientRect().left - 1
@@ -261,10 +274,10 @@ try {
             stickyAtStart: Math.abs(target.getBoundingClientRect().left - wrap.getBoundingClientRect().left - wrap.clientLeft) <= 1,
             moved, scrollLeft: wrap.scrollLeft, tabindex: wrap.getAttribute('tabindex'),
           }
-        }, { isHof, width })
+        }, { isHof, visibleResult })
+        assert.ok(observation.firstResultVisible, JSON.stringify(observation))
         if (isHof) {
           assert.ok(observation.podiumSeparated && Math.abs(observation.moved) <= 1, JSON.stringify(observation))
-          if (width === 1366) assert.ok(observation.firstRowVisible, JSON.stringify(observation))
         } else {
           assert.equal(observation.hint, observation.scrollsHorizontally, JSON.stringify(observation))
           assert.equal(observation.tabindex, '0')
@@ -301,7 +314,8 @@ try {
       try {
         await page.waitForValue("document.querySelector('.showcase-hero')?.dataset.section", value => value === section)
         const hero = await page.probe(heroProbe)
-        if (view in toolActions || ['android', 'profile', 'admin-ai-review-feedback', 'admin-site-feedback', 'admin-users', 'hof-admin', 'tournament-points', 'hof', 'hof&tab=hundred', 'hof&tab=mark3'].includes(view)) assertContentHeight(hero, view)
+        if (coverViews.has(view)) assertCover(hero, view, Math.max(240, hero.width * 0.26))
+        else if (['android', 'profile', 'admin-ai-review-feedback', 'admin-site-feedback', 'admin-users', 'hof-admin'].includes(view)) assertContentHeight(hero, view)
         else assert.equal(hero.height, 480, view + ' expanded height')
         assert.ok(Math.abs(hero.artWidth - hero.width) <= 2, `${view} art width ${hero.artWidth} of ${hero.width}`)
         assert.equal(hero.backgroundSize, 'cover', view)
@@ -316,7 +330,11 @@ try {
         if (view in toolActions) {
           const selector = JSON.stringify(toolActions[view])
           await page.waitForValue(`!!document.querySelector(${selector})`, Boolean)
-          assert.ok(await page.evaluate(`document.querySelector(${selector}).getBoundingClientRect().bottom <= innerHeight`), view + ' primary action is below the fold')
+          assert.ok(await page.callWith(sel => {
+            const action = document.querySelector(sel).getBoundingClientRect()
+            const main = document.querySelector('.app-main').getBoundingClientRect()
+            return action.top >= Math.max(0, main.top) && action.bottom <= Math.min(innerHeight, main.bottom)
+          }, toolActions[view]), view + ' primary action is outside the initial scrollport')
         }
         await page.evaluate('document.fonts.ready')
         await page.probe(async () => {
@@ -330,6 +348,7 @@ try {
         // 跨断点时 --sidebar-w 会过渡；先等 shell 布局稳定再量 hero，避免量到过渡中的半宽内容区。
         await page.animationsSettled()
         const mobile = await page.probe(heroProbe)
+        if (coverViews.has(view)) assertCover(mobile, view, 155)
         assert.ok(mobile.width > 0 && mobile.width <= 390 && mobile.height > 0, view + ' mobile banner bounds')
         assert.ok(mobile.titleBottom <= mobile.heroBottom, view + ' mobile title bounds')
         const mobileShot = await chrome.client.send('Page.captureScreenshot', { format: 'webp', quality: 80 }, page.sessionId)
@@ -378,9 +397,9 @@ try {
     } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
   }
 
-  for (const [view, extraAuth, section, mobilePosition, heightLo, heightHi] of [
-    ['replay', '', 'replay', '45% 50%', 88, 112],
-    ['admin-users', '&ws-auth=1&ws-roles=wotbtools-admin', 'admin', '40% 50%', 88, 112],
+  for (const [view, extraAuth, section, mobilePosition] of [
+    ['replay', '', 'replay', '45% 50%'],
+    ['admin-users', '&ws-auth=1&ws-roles=wotbtools-admin', 'admin', '40% 50%'],
   ]) {
     const { targetId, page } = await openAppPage({ width: 1440, view, extraAuth })
     try {
@@ -406,7 +425,7 @@ try {
       await page.animationsSettled()
       const mobile = await page.probe(heroProbe)
       assertMobileCompact(mobile, { section, position: mobilePosition })
-      assert.ok(mobile.height >= heightLo && mobile.height <= heightHi, `mobile ${section} hero height must stay ${heightLo}-${heightHi}px: ${mobile.height}`)
+      if (section === 'admin') assert.ok(mobile.height >= 88 && mobile.height <= 112, `mobile admin hero compact height: ${mobile.height}`)
       await page.evaluate(`localStorage.setItem('wotb-ui-profile', 'winter'); document.documentElement.setAttribute('data-ui-profile', 'winter'); document.documentElement.setAttribute('data-theme', 'light')`)
       await page.waitForValue(`getComputedStyle(document.querySelector('.showcase-hero-art')).backgroundImage`, value => value.includes(WINTER_PORTRAIT_STOPS[0]), { timeout: 20_000, label: 'winter portrait scrim' })
       const winter = await page.probe(heroProbe)
@@ -425,8 +444,7 @@ try {
     const { targetId, page } = await openAppPage({ width: 1920, height: 540, view: 'replay' })
     try {
       const hero = await page.probe(heroProbe)
-      assert.ok(hero.height >= 120 && hero.height <= 140, `replay hero must fall back to compact density in short windows: ${hero.height}`)
-      assert.ok(hero.titleBottom <= hero.heroBottom, 'replay title must stay inside the degraded banner')
+      assertCover(hero, 'short-window replay', 235)
       console.log(`[browser-showcase-hero] short-window replay: height=${hero.height} at 1920x540 passed`)
     } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
   }
@@ -451,11 +469,9 @@ try {
     try {
       const probe = heroProbe
       const desktop = await page.probe(probe)
-      // 榜单采用 compact，联赛回放保留描述；三个页面都按内容决定桌面封面高度。
+      // 榜单采用 compact，联赛回放保留描述。封面高度与内容密度独立。
       const compact = view !== 'league-broadcasts'
       assert.equal(desktop.compact, compact, `desktop hero on ${view} must ${compact ? '' : 'not '}be compact`)
-      assertContentHeight(desktop, view)
-      assert.ok(desktop.titleBottom <= desktop.heroBottom, `desktop ${view} title must stay inside the banner`)
       const text = await page.probe(fullTextProbe)
       assert.ok(text.kickerH === null || text.kickerH <= 30, `full hero kicker on ${view} must keep its natural row height (grid rows must not stretch): ${text.kickerH}`)
       assert.ok(text.titleH <= 90, `full hero title on ${view} must keep its natural row height (grid rows must not stretch): ${text.titleH}`)
@@ -465,13 +481,21 @@ try {
       await page.waitForValue(`window.innerHeight`, v => v === 540, { timeout: 20_000, label: 'short window applied' })
       await page.animationsSettled()
       const short = await page.probe(probe)
-      assert.ok(short.height <= 260, `full hero on ${view} must fall back to content height in short windows: ${short.height}`)
-      assert.ok(short.titleBottom <= short.heroBottom, `short-window ${view} title must stay inside the banner`)
+      assertCover(short, 'short-window ' + view, 235)
       await page.emulate({ width: 390, height: 844, touch: true })
       await page.waitForValue(`window.innerWidth`, v => v === 390, { timeout: 20_000, label: 'mobile viewport applied' })
       await page.animationsSettled()
       const mobile = await page.probe(probe)
-      assert.ok(mobile.height <= 280, `mobile full hero on ${view} must keep the portrait density: ${mobile.height}`)
+      if (view === 'league-broadcasts') {
+        // 模拟多行本地化标题，确认标题可以撑高容器。
+        await page.probe(() => {
+          const title = document.querySelector('.showcase-hero-title')
+          title.textContent = (title.textContent + ' ').repeat(24)
+        })
+        const expanded = await page.probe(heroProbe)
+        assert.ok(expanded.height > mobile.height + 48 && expanded.height >= expanded.contentHeight - 1,
+          'localized title must be able to grow the cover')
+      }
       console.log(`[browser-showcase-hero] full-hero height ${view}: desktop=${desktop.height} short=${short.height} mobile=${mobile.height} kicker=${text.kickerH} title=${text.titleH} desc=${text.descriptionH} passed`)
     } catch (error) {
       console.error(await page.diagnose(heroProbe))

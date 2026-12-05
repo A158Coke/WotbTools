@@ -8,7 +8,7 @@ const props = defineProps<{
   description?: string
   section?: SectionHeroId
   compact?: boolean
-  heightMode?: 'showcase' | 'content'
+  heightMode?: 'showcase' | 'cover' | 'content'
   textLayout?: 'wide' | 'single-line'
 }>()
 
@@ -16,7 +16,7 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
 </script>
 
 <template>
-  <div class="showcase-hero-host" :class="{ 'is-compact-host': compact }">
+  <div class="showcase-hero-host" :class="{ 'is-compact-host': compact, 'is-cover-host': heightMode === 'cover' }">
     <section
       class="showcase-hero"
       :class="{ 'is-compact': compact }"
@@ -86,6 +86,11 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
 .showcase-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: var(--space-3); }
 
 .showcase-hero-host.is-compact-host { display: grid; align-items: start; gap: var(--space-2); margin-block-end: var(--space-4); }
+.showcase-hero-host.is-cover-host {
+  inline-size: 100%;
+  min-inline-size: 0;
+  container-type: inline-size;
+}
 .showcase-hero-host.is-compact-host .showcase-hero { margin-block-end: 0; }
 .showcase-hero-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .showcase-hero.is-compact .showcase-hero-title { font: var(--type-h2); }
@@ -127,6 +132,7 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
 
 /* 长标题（文档页 H1）不得逐字断行，只能在词边界换行 */
 .showcase-hero[data-section] .showcase-hero-title { word-break: keep-all; }
+
 @media (width >= 768px) {
   .showcase-hero:not([data-section]) {
     --theme-hero-kicker-color: var(--color-accent-text);
@@ -170,5 +176,44 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
   }
   .showcase-hero.is-compact .showcase-hero-title { font: var(--type-h3); }
   .showcase-hero-toolbar { justify-content: flex-start; }
+}
+
+.showcase-hero[data-height-mode='cover'] {
+  display: grid;
+  min-block-size: 180px;
+  min-block-size: clamp(160px, 46cqi, 220px);
+}
+
+.showcase-hero[data-height-mode='cover'] .showcase-hero-content {
+  align-content: center;
+  padding-block: var(--space-5);
+}
+
+.showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-h2); }
+
+@media (width < 768px) {
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-art--section {
+    background-position: center, var(--hero-pos-cover-mobile, var(--hero-pos-mobile, center));
+  }
+}
+
+@media (width >= 768px) {
+  .showcase-hero[data-height-mode='cover'] {
+    min-block-size: 300px;
+    min-block-size: clamp(240px, min(30cqi, 54svh), 480px);
+  }
+
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-content { padding-block: var(--space-6); }
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-h1); }
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-art--section {
+    background-position: var(--hero-pos-cover, var(--hero-pos, right center));
+  }
+  .showcase-hero[data-height-mode='cover'].is-compact .showcase-hero-art--section {
+    background-position: var(--hero-pos-cover, var(--hero-pos-compact, var(--hero-pos, right center)));
+  }
+}
+
+@media (width >= 1200px) {
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-display); }
 }
 </style>

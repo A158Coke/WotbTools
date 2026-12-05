@@ -133,7 +133,7 @@ async function refreshPage() {
 
 <template>
   <div class="broadcast-page layout-wide" data-testid="league-broadcasts-page">
-    <ShowcaseHero section="events" height-mode="content" :kicker="t('nav.groups.events')" :title="t('leagueBroadcasts.title')" :description="state.season ? `${state.season.year} · ${broadcastSeasonName(state.season, locale)}` : undefined" />
+    <ShowcaseHero section="events" height-mode="cover" :kicker="t('nav.groups.events')" :title="t('leagueBroadcasts.title')" :description="state.season ? `${state.season.year} · ${broadcastSeasonName(state.season, locale)}` : undefined" />
 
     <div class="broadcast-toolbar" data-testid="broadcast-toolbar">
       <SegmentedControl
