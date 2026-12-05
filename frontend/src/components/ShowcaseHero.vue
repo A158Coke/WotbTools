@@ -9,6 +9,7 @@ const props = defineProps<{
   section?: SectionHeroId
   compact?: boolean
   heightMode?: 'showcase' | 'content'
+  textLayout?: 'wide' | 'single-line'
 }>()
 
 const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section) : undefined))
@@ -21,6 +22,7 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
       :class="{ 'is-compact': compact }"
       :data-section="section"
       :data-height-mode="heightMode ?? 'showcase'"
+      :data-text-layout="textLayout"
       data-testid="showcase-hero"
     >
       <div
@@ -104,6 +106,25 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
   padding-inline-end: var(--title-fade);
   background: linear-gradient(to right, var(--color-hero-photo-scrim) calc(100% - var(--title-fade)), transparent);
 }
+.showcase-hero[data-section][data-text-layout] .showcase-hero-content {
+  --title-fade: clamp(var(--space-5), 13vw, 10rem);
+
+  inline-size: 100%;
+  max-inline-size: none;
+  min-inline-size: 0;
+}
+
+.showcase-hero[data-text-layout] .showcase-hero-text {
+  min-inline-size: 0;
+}
+
+.showcase-hero[data-text-layout='single-line'] .showcase-hero-title {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 长标题（文档页 H1）不得逐字断行，只能在词边界换行 */
 .showcase-hero[data-section] .showcase-hero-title { word-break: keep-all; }
 @media (width >= 768px) {

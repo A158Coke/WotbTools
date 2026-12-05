@@ -37,7 +37,7 @@ const returnLocation = computed(() => {
   if (!['/', '/index.html'].includes(resolved.path) || resolved.query.view !== 'agent-tankopedia') return fallback
   return { path: resolved.path, query: resolved.query, hash: resolved.hash }
 })
-const dataset = useMobilityDataset()
+const { dataset, datasetLoading } = useMobilityDataset()
 const document = shallowRef<ComparisonDocument>(emptyComparison())
 const entries = computed(() => document.value.entries)
 const contexts = shallowReactive(new Map<string, BatchSetup>())
@@ -266,7 +266,7 @@ function rowCells(key: string) {
       <div class="mob-page-actions">
         <span class="mob-selected">{{ t('mob1016.selected', { count: entries.length }) }}</span>
         <AppButton class="mob-action" data-testid="mobility-clear" :disabled="!entries.length" @click="clearVehicles"><Trash2 :size="16" />{{ t('mob1016.clear') }}</AppButton>
-        <AppButton class="mob-action" variant="primary" data-testid="mobility-add" :disabled="!dataset" @click="choose"><Plus :size="18" />{{ t('mobility.add') }}</AppButton>
+        <AppButton v-if="entries.length" class="mob-action" variant="primary" data-testid="mobility-add" :disabled="!dataset" @click="choose"><Plus :size="18" />{{ t('mobility.add') }}</AppButton>
       </div>
     </header>
     <div v-if="undo" class="mob-undo" role="status">
@@ -275,8 +275,15 @@ function rowCells(key: string) {
     </div>
     <p v-if="problem" role="status">{{ t(problem === 'unsupported' ? 'mob1016.unsupported' : problem === 'invalid' ? 'mob1016.invalid' : 'mobility.expired') }}</p>
     <p v-if="storageFallback" role="status">{{ t('mob1016.memoryOnly') }}</p>
-    <p v-if="!dataset" role="status">{{ t('mobility.missingVersion') }} <AppButton size="sm" @click="loadMobilityDataset">{{ t('mobility.retry') }}</AppButton></p>
-    <EmptyState v-if="!entries.length" class="mob-empty" :title="t('mobBulk.emptyTitle')" :description="t('mobBulk.empty')" :icon="GitCompareArrows"><CrewControl /></EmptyState>
+    <p v-if="!dataset" role="status">
+      {{ t(datasetLoading ? 'mobBulk.loadingDataset' : 'mobility.missingVersion') }}
+      <AppButton v-if="!datasetLoading" size="sm" @click="loadMobilityDataset">{{ t('mobility.retry') }}</AppButton>
+    </p>
+    <EmptyState v-if="!entries.length" class="mob-empty" :title="t('mobBulk.emptyTitle')" :description="t('mobBulk.empty')" :icon="GitCompareArrows">
+      <AppButton v-if="dataset" variant="primary" data-testid="mobility-add" @click="choose">
+        <Plus :size="18" />{{ t('mobBulk.addFirst') }}
+      </AppButton>
+    </EmptyState>
     <p v-if="remaining" class="mob-progress" role="status">{{ t('mobBulk.updating', { count: remaining }) }}</p>
     <div v-if="entries.length" class="mob-scroll">
       <div class="mob-table" role="table" :aria-label="t('mobility.compare')" :aria-rowcount="10" :aria-colcount="entries.length + 1">

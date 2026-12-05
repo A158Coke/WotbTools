@@ -94,6 +94,10 @@ function hideBrokenImage(event: Event) {
 .hof-podium-card.is-first { block-size: calc(var(--space-12) * 6.25); border-color: var(--color-accent); }
 .is-compact .hof-podium-card.is-first { block-size: calc(var(--space-12) * 4.5); padding: var(--space-4); }
 
+.hof-podium-fill .hof-podium-card { block-size: clamp(9rem, 22svh, 13rem); }
+.hof-podium-fill .hof-podium-card.is-first { block-size: clamp(11rem, 25svh, 15rem); }
+.hof-podium-fill .hof-podium-damage { font: var(--type-display); }
+
 .hof-podium-map {
   position: absolute;
   inset: 0;

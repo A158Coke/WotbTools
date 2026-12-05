@@ -1151,6 +1151,7 @@
       "aiLoginRequired": "AI 示例复盘也需要登录"
     },
     "leagueBroadcasts": {
+      "menuTitle": "联赛直播回放",
       "title": "联赛直播回放",
       "navTitle": "直播回放",
       "serversTitle": "选择服务器",
@@ -2470,6 +2471,7 @@
       "aiLoginRequired": "AI sample reviews also require sign-in"
     },
     "leagueBroadcasts": {
+      "menuTitle": "Tournament replays",
       "title": "Tournament broadcast replays",
       "navTitle": "Broadcasts",
       "serversTitle": "Choose a server",
@@ -3789,6 +3791,7 @@
       "aiLoginRequired": "Для ИИ-разбора примера тоже нужен вход"
     },
     "leagueBroadcasts": {
+      "menuTitle": "Записи турниров",
       "title": "Записи трансляций турниров",
       "navTitle": "Трансляции",
       "serversTitle": "Выберите сервер",

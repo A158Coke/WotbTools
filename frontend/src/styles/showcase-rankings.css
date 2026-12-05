@@ -70,7 +70,7 @@
   .lb-wrap .lb-toolbar.h100-toolbar > button:nth-child(5) { grid-area: 3 / 2; }
 }
 
-/* 固定工作页中，领奖台、状态和表格共用一个双轴滚动区。 */
+/* 领奖台位于结果滚动区外，固定工作页按剩余高度为表格分配空间。 */
 .lb-wrap[data-scroll-mode]:not([data-scroll-mode='document']) {
   width: 100%;
   padding: var(--space-2) var(--gutter) var(--space-3);

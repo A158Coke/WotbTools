@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, useId, watchPostEffect } from 'vue'
+import { useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import type { TournamentStandings } from '../api/tournament-points.js'
 import { localizedDayLabel, projectTournamentPoints } from '../utils/tournamentPointsExport.js'
@@ -10,6 +11,17 @@ const number = computed(() => new Intl.NumberFormat(locale.value))
 const table = computed(() => projectTournamentPoints(props.standings, locale.value, t))
 const clanCount = computed(() => props.standings.rows.length)
 const publishedDays = computed(() => props.standings.days.filter(day => day.published).length)
+const wrap = ref<HTMLElement | null>(null)
+const tableElement = ref<HTMLTableElement | null>(null)
+const hasHorizontalOverflow = ref(false)
+const scrollHintId = useId()
+function measureOverflow() {
+  const element = wrap.value
+  hasHorizontalOverflow.value = !!element && element.clientWidth > 0 && element.scrollWidth > element.clientWidth
+}
+useResizeObserver([wrap, tableElement], measureOverflow)
+watchPostEffect(measureOverflow)
+
 const display = (value: number | string | null) => value == null ? '—' : typeof value === 'number' ? number.value.format(value) : value
 </script>
 <template>
@@ -21,8 +33,10 @@ const display = (value: number | string | null) => value == null ? '—' : typeo
         <div class="tournament-stat"><dt>{{ $t('tournament.publishedMatchDays') }}</dt><dd data-testid="tournament-published-days">{{ number.format(publishedDays) }} <span>/ {{ number.format(standings.event.roundCount * standings.event.daysPerRound) }}</span></dd></div>
       </dl>
     </header>
-    <div class="tournament-table-wrap" :data-scroll-id="publicView ? 'tournament:standings' : undefined" tabindex="0" :aria-label="$t('tournament.title')">
-      <table class="tournament-table" data-testid="tournament-table" :aria-label="publicView ? table.identity : undefined">
+    <p v-if="publicView && hasHorizontalOverflow" :id="scrollHintId" class="tournament-scroll-hint tournament-muted">{{ $t('tournament.scrollHint') }}</p>
+    <div ref="wrap" class="tournament-table-wrap" :data-scroll-id="publicView ? 'tournament:standings' : undefined" tabindex="0"
+      :aria-label="$t('tournament.title')" :aria-describedby="publicView && hasHorizontalOverflow ? scrollHintId : undefined">
+      <table ref="tableElement" class="tournament-table" data-testid="tournament-table" :aria-label="publicView ? table.identity : undefined">
         <caption v-if="!publicView" class="tournament-muted">{{ table.identity }}</caption>
         <template v-if="groupedView"><colgroup span="3" /><colgroup v-for="round in standings.event.roundCount" :key="round" :span="standings.event.daysPerRound + 1" /></template>
         <thead v-if="groupedView">
