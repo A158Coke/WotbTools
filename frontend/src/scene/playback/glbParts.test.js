@@ -15,10 +15,9 @@ function normalTank() {
   gun01.add(namedMesh('m_barrel'))
   const gunMask = new THREE.Group(); gunMask.name = 'gun_01_mask'
   gunMask.add(namedMesh('m_mask'))
-  gun01.add(gunMask)
   const gun02 = new THREE.Group(); gun02.name = 'gun_02'
   gun02.add(namedMesh('m_barrel2'))
-  const t1 = new THREE.Group(); t1.name = 'turret_01'; t1.add(gun01)
+  const t1 = new THREE.Group(); t1.name = 'turret_01'; t1.add(gun01, gunMask)
   const t2 = new THREE.Group(); t2.name = 'turret_02'; t2.add(gun02)
   root.add(namedMesh('hull'), t1, t2)
   root.add(namedMesh('chassis_track_L'), namedMesh('chassis_track_R'))
