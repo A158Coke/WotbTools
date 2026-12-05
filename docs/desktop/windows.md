@@ -48,7 +48,7 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
    ```
 
 3. 后续 GitHub 托管 Windows Runner 自动读取签名材料，仅在构建步骤可用。预览用锁定摘要的 osslsigncode 2.16、独立证书文件和系统公开时间戳根核验，不改根证书库。PR 只用一次性测试身份。可信正式签名到位后再配置 WINDOWS_STABLE_PFX_BASE64、WINDOWS_STABLE_PFX_PASSWORD、WINDOWS_STABLE_CERT_SHA256 和实际 WINDOWS_PUBLISHER。两条路径不同时向同一作业步骤提供两种私钥。
-4. 官网单独部署 frontend/public/windows-trust.json，默认关闭。初始化输出的 windows-trust.disabled.json 只含公开数据。审核后填入 enabled=true、channel、完整发布者 publisher 与证书 pin。官网限制允许的下载域名和路径，版本元数据通过 HTTPS 提供。放行时重新下载、比对摘要、校验签名和来源，不能把下载页显示的摘要当成签名。
+4. 官网单独部署 frontend/public/windows-trust.json。未授权时仅保留 enabled=false。初始化输出的 windows-trust.disabled.json 只含公开数据。审核后填入 enabled=true、channel、完整发布者 publisher 与证书 pin。Preview 还需从已验证的 release.json 固定 version、source、sha256、size，并填写审核过的公开 url。官网要求前端与安装包来源相同，任一字段不匹配就不展示下载。更换版本或公开目录时同步审核并部署信任文件。官网限制允许的下载域名和路径，版本元数据通过 HTTPS 提供。放行时重新下载、比对摘要、校验签名和来源，不能把下载页显示的摘要当成签名。
 
 5. 阿里云资产机由 Komodo 管理。部署前由运维在 /srv/wotb-downloads/windows 下准备 preview/x64 和 stable/x64，允许专用 Windows 写入账号操作这些目录。Caddy 仅只读挂载 windows 子树。将 deploy/assets/windows-release-receive.py 作为只读、由管理员持有的强制命令安装，要求 Linux 和 Python 3.11+。专用公钥仅授权 restrict 和该固定接收命令，不授交互 shell、转发或 Android/Agent 目录权限。接收程序只写固定版本制品和两类指针，不能执行任意上传命令。不要复用 Android 的受限接收密钥。仓库 Secret WINDOWS_ORIGIN_KEY 放专用私钥，变量 WINDOWS_ORIGIN_HOST、WINDOWS_ORIGIN_PORT、WINDOWS_ORIGIN_USER、WINDOWS_ORIGIN_HOST_KEY 配置目标及独立核对的 ssh-ed25519 主机公钥。仅网盘回读时不需要写入权限。接收器安装命令固定为 /usr/bin/python3 加管理员维护的 windows-release-receive.py 绝对路径。先核对主机公钥、受限账号目录归属和存储空间，再独立批准部署。
 
@@ -74,6 +74,8 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 2. 获授权维护者在可信电脑用 GitHub CLI 登录后运行 `desktop/windows/release/download-preview.ps1`，提供 Source 和新的 Destination。核验通过后按授权手动上传原文件及说明。不要上传私钥、PFX 或内部链接。
 3. 执行 preview-stage，指定相同源码 SHA、版本和下载配置。网盘方式按准确文件名匿名回读并检查最终字节，拒绝 HTML 和跨站重定向。delivery=aliyun 时上传不可变安装器并检查 Range、缓存和完整字节。切换承载时可用 preview-link 检查新地址格式与原包，再执行 stage 和 promote，无需重建。其他网盘须先适配回读规则。
 4. 验收后执行 preview-promote。acceptance 输入公开 JSON，包含 source、version、sha256、url 和 cleanInstall、firstLaunch、upgrade、dataRetention、uninstall、publicReadback 的 HTTPS 证据链接。不得填写内部敏感信息。操作人核对实际证据，脚本复核下载、签名、官网配置并切换指针。失败则尝试关闭并须核对结果。preview-withdraw 单独撤回预览。链接变更后重新回读并验收，无需重建客户端。
+
+仅对[0.9.0 首发记录](windows-preview-0.9.0-acceptance.md)列明的原包和公开目录，审核通过后，upgrade 与 dataRetention 可链接到各自的首版不适用说明。3D 渲染暂缓另记。后续版本仍需实际跨版本验收。
 
 ## 换签演练
 

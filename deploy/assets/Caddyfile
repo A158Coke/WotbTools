@@ -98,10 +98,10 @@ assets.wotbtools.com {
 		file_server
 	}
 
-	# Request-time comparison reads the same read-only versions and manifests as /v.
+	# Old bundles called this route before comparisons moved to the device.
 	handle /compare/v1/* {
 		header Cache-Control "no-store"
-		reverse_proxy compare:8135
+		respond "Update WotbTools to run version comparison on this device." 410
 	}
 
 	# Keep static comparisons available for older bundled clients.

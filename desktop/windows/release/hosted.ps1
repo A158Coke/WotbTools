@@ -51,15 +51,19 @@ if ($build) {
             [Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile((Join-Path $dest $release.file)))
     }
 }
-if ($plan.write -eq 'true') {
-    if (!$env:ORIGIN_KEY -or $env:ORIGIN_HOST_KEY -notmatch '^ssh-ed25519 [A-Za-z0-9+/]+=*$') { throw 'Missing dedicated origin identity' }
-    $env:WINDOWS_IDENTITY_FILE = Join-Path $work 'origin'
-    $env:WINDOWS_KNOWN_HOSTS = Join-Path $work 'known_hosts'
-    [IO.File]::WriteAllText($env:WINDOWS_IDENTITY_FILE, $env:ORIGIN_KEY.TrimEnd() + [Environment]::NewLine)
-    [IO.File]::WriteAllText($env:WINDOWS_KNOWN_HOSTS, "windows-origin $env:ORIGIN_HOST_KEY")
-    $env:ORIGIN_KEY = $null
-}
+$identity = $null
 try {
+    if ($plan.write -eq 'true') {
+        if (!$env:ORIGIN_KEY -or $env:ORIGIN_HOST_KEY -notmatch '^ssh-ed25519 [A-Za-z0-9+/]+=*$') { throw 'Missing dedicated origin identity' }
+        . "$PSScriptRoot/origin-identity.ps1"
+        $path = Join-Path $work 'origin'
+        New-OriginIdentityFile $path $env:ORIGIN_KEY
+        $identity = $path
+        $env:ORIGIN_KEY = $null
+        $env:WINDOWS_IDENTITY_FILE = $identity
+        $env:WINDOWS_KNOWN_HOSTS = Join-Path $work 'known_hosts'
+        [IO.File]::WriteAllText($env:WINDOWS_KNOWN_HOSTS, "windows-origin $env:ORIGIN_HOST_KEY")
+    }
     if ($preview -and !$withdraw) {
         if ($code.Subject -cne 'CN=WotBTools, OU=WotBTools, O=WotBTools' -or $code.Issuer -cne $code.Subject -or
             $code.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -ne $env:WINDOWS_CERT_SHA256) {
@@ -78,5 +82,5 @@ try {
         node desktop/windows/release/publish.cjs
     }
 } finally {
-    if ($env:WINDOWS_IDENTITY_FILE -and $plan.write -eq 'true') { Remove-Item -LiteralPath (Join-Path $work 'origin') -Force }
+    if ($identity) { Remove-Item -LiteralPath $identity -Force }
 }

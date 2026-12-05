@@ -1,6 +1,6 @@
 # 阿里云上海资产源
 
-本目录声明由 Komodo 托管的静态资产与即时版本比较源站，负责承载 Agent 3D 资产、版本比较服务以及 Android 候选下载副本。本目录本身不自动切换客户端生产流量。
+本目录声明由 Komodo 托管的静态资产源，承载 Agent 版本数据、3D 资产及 Android 和桌面下载文件。
 
 ## 运行时归属
 
@@ -13,7 +13,7 @@
   - 独立的 `.github/workflows/gitee-mirror.yml`（并发组 `production-gitee-main-sync`）仅将精确 GitHub `main` SHA 同步至 Gitee `main`，不触碰也不清理其他分支（原全分支镜像工具已退役）。
   - `.github/workflows/asset-origin.yml`（并发组 `production-gitee-mirror`）独立维护 `asset-origin` 分支对：检出触发的 GitHub `main` 精确 SHA，校验其仍是当前最新 GitHub `main` 后，先推至派生的 GitHub `asset-origin` 指针分支，再推至匹配的 Gitee `asset-origin` 传输分支，并验证 Gitee `refs/heads/asset-origin` 等于同一 SHA。它绝不写入共享 Gitee `main`，若冻结 SHA 已落后于最新 `main` 则 fail-closed 且不推送。
 - Periphery 代理：`ali-sh-asset-01` 上的 Periphery 由宿主**手工**引导并手工维护生命周期（详见下文），不纳入 `komodo-periphery.yml` 自动化链。
-- 资产数据：宿主状态位于 `/srv/wotb-assets`，以只读方式挂载进 Caddy 与 `compare` 容器。
+- 资产数据位于宿主的 `/srv/wotb-assets`，以只读方式挂载到 Caddy。
 
 游戏资产包由上游 `WoT-Blitz-Agent` 生成；本仓库不拥有也不构建游戏原始资产。
 
@@ -104,22 +104,20 @@ Stage 与 Repair 要求候选下载源读取成功；Publish 在公布新版本�
 
 资产源按游戏版本维护 dataset。当前可选版本、默认版本及超测频道列表统一以[线上目录](https://assets.wotbtools.com/versions.json)为准，超测版本须显式选择。
 
-### 即时版本比较
+### 客户端版本比较
 
-`/compare/v1/<from>/<fromRelease>/<to>/<toRelease>/summary.json` 由 Compose 中的 `compare` 服务处理，逐车与逐图详情使用同前缀的 `tanks/<id>.json` 与 `maps/<id>.json`。服务读取与静态资产相同的 `/srv/wotb-assets/versions.json` 及 `datasets/<id>/{version,manifest}.json`。新 dataset 发布后，目录内的版本即可直接即时对比；既有 `/diffs` 静态路由继续兼容旧版客户端。
+Web、桌面和 Android 6.0.0 的版本比较由客户端 Worker 计算。Caddy 提供 `/versions.json`、
+`/v/<id>/{version,manifest}.json` 及两侧清单中的静态文件。客户端校验发布身份和所读取文件的 SHA-256。
+静态 `/diffs` 保留已生成的相邻版本差异。
 
-从当前采用的 `WoT-Blitz-Agent` 源代码打包比较器，归档内保留以下相对路径：
-
-```sh
-tar -czf version-compare.tar.gz map_index.json tools/asset_release.py tools/version_diff.py tools/serve_version_compare.py
-```
-
-在资产主机将归档解压至新的 `/srv/wotb-compare/releases/<code-id>`，确认 UID `65534` 对归档内容与已发布资产具备读取权限，然后将 `/srv/wotb-compare/current` 原子切换至新代码目录。使用本目录 `docker compose up -d compare caddy` 创建或更新服务；后续切换代码目录后执行 `docker compose up -d --force-recreate compare` 挂载新代码版本。`compare` 仅在 Compose 内网监听 `8135`，公网请求统一由 Caddy 反代。保留上一个代码目录以便快速回滚。
-
-部署后在 WotBTools 仓库根目录对公网运行 Android 就绪检查（`5.9.0` 起校验在线摘要与两端发布身份）：
+退役接口前先发布 Web 前端和包含该 Worker 的桌面版本，并回读
+`https://wotbtools.com/download/android/version.json` 确认 `minSupportedVersionCode` 已为
+`6000000` 或更高。然后按资产源正式部署流程 redeploy Caddy，并清理同一 Compose 项目中退役的
+`wotbtools-asset-origin-compare-1`，例如在验证项目名称后用 `docker compose up -d --remove-orphans`。
+退役后验证旧比较路由返回 410、原比较容器已退出且静态就绪检查通过。
 
 ```sh
-python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbtools.com 5.9.0
+python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbtools.com 6.0.0
 ```
 
 ### 命名与别名重定向规则
@@ -145,7 +143,7 @@ bash deploy/assets/verify.sh https://assets.wotbtools.com
 | `/v/<dataset-id>/...` | 指定游戏版本的 dataset |
 | `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`） |
 | `/v/<dataset-id>/version.json` | 不可变的 release 身份 |
-| `/compare/v1/...` | 即时版本比较 API（由 `compare` 服务提供，`Cache-Control: no-store`） |
+| `/compare/v1/...` | 退役后返回 410 和客户端更新提示，`Cache-Control: no-store` |
 | `/diffs/...` | 旧版客户端兼容的静态差异目录 |
 | `/android/...` | Android 候选下载产物（APK / VCDIFF） |
 | `/...` | 旧客户端兼容入口 = `current`（默认 dataset） |
@@ -220,44 +218,37 @@ python3 bin/asset_store.py verify --objects objects --releases releases --links
 
 清理旧 release 与 `incoming-*` 后可执行 `asset_store.py gc --objects objects --releases releases`（先加 `--dry-run` 预演）。GC 仅回收「无任何保留 release manifest 引用**且** `st_nlink == 1`」的对象。`objects` 与 `releases` 必须位于同一文件系统；宿主备份必须保留硬链接（`rsync -aH`），否则对象库会膨胀回逻辑总大小。完整契约见 Agent 仓库 `docs/asset-store.md`。
 
-## 镜像预载契约（Caddy 与 Compare）
+## Caddy 镜像预载
 
-大陆资产宿主无法稳定直连 Docker Hub，因此 `wotbtools-asset-origin` Stack 固定保持 `auto_pull = false`。`deploy/assets/compose.yaml` 共依赖两个固定镜像：
+大陆资产宿主无法稳定直连 Docker Hub，因此 `wotbtools-asset-origin` Stack 保持 `auto_pull = false`。`deploy/assets/compose.yaml` 固定使用以下镜像。
 
 - `caddy:2.10.2-alpine`（`caddy` 静态与反代服务）
-- `python:3.13-slim`（`compare` 即时版本比较服务）
 
-在首次部署前、宿主重建后或上述任一镜像 tag 变更时，必须从一台可稳定访问 Docker Hub 的可信主机预拉取精确的 `linux/amd64` 镜像并带外导入。
+在首次部署前、宿主重建后或镜像 tag 变更时，从一台可稳定访问 Docker Hub 的可信主机预拉取精确的 `linux/amd64` 镜像并带外导入。
 
 在源主机拉取并导出：
 
 ```bash
 docker pull --platform linux/amd64 caddy:2.10.2-alpine
-docker pull --platform linux/amd64 python:3.13-slim
 
 CADDY_IMAGE_ID="$(docker image inspect caddy:2.10.2-alpine --format '{{.Id}}')"
-PYTHON_IMAGE_ID="$(docker image inspect python:3.13-slim --format '{{.Id}}')"
-printf 'caddy=%s\npython=%s\n' "$CADDY_IMAGE_ID" "$PYTHON_IMAGE_ID"
+printf 'caddy=%s\n' "$CADDY_IMAGE_ID"
 
 docker save caddy:2.10.2-alpine -o /tmp/caddy-2.10.2-alpine-amd64.tar
-docker save python:3.13-slim -o /tmp/python-3.13-slim-amd64.tar
-sha256sum /tmp/caddy-2.10.2-alpine-amd64.tar /tmp/python-3.13-slim-amd64.tar
+sha256sum /tmp/caddy-2.10.2-alpine-amd64.tar
 ```
 
-将两份 tar 归档带外传输至 `ali-sh-asset-01`，加载前先在两端核对 `sha256sum`，再在阿里云宿主导入并核对镜像 ID 与架构：
+将 tar 归档带外传输至 `ali-sh-asset-01`，加载前先在两端核对 `sha256sum`，再在阿里云宿主导入并核对镜像 ID 与架构。
 
 ```bash
-sha256sum /tmp/caddy-2.10.2-alpine-amd64.tar /tmp/python-3.13-slim-amd64.tar
+sha256sum /tmp/caddy-2.10.2-alpine-amd64.tar
 docker load -i /tmp/caddy-2.10.2-alpine-amd64.tar
-docker load -i /tmp/python-3.13-slim-amd64.tar
 
 docker image inspect caddy:2.10.2-alpine \
   --format 'IMAGE=caddy:2.10.2-alpine ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
-docker image inspect python:3.13-slim \
-  --format 'IMAGE=python:3.13-slim ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
 ```
 
-目标端两个镜像的 `ID` 必须分别与源端 `CADDY_IMAGE_ID`、`PYTHON_IMAGE_ID` 完全一致，且均报告 `OS=linux`、`ARCH=amd64`。全部核对通过后再在 Komodo 执行手动 Stack Deploy，并删除临时 tar 文件。除非明确恢复了宿主直连 Docker Hub 能力，否则不要在该节点使用 Komodo 的 **Pull Images**。
+目标端的镜像 ID 必须与源端 `CADDY_IMAGE_ID` 一致，且报告 `OS=linux`、`ARCH=amd64`。核对后在 Komodo 手动部署 Stack，并删除临时 tar 文件。宿主无法直连 Docker Hub 时使用预载镜像。
 
 ## 首次部署与重建流程
 
@@ -265,8 +256,8 @@ docker image inspect python:3.13-slim \
 2. 确认 **Asset Origin Source Mirror**（`.github/workflows/asset-origin.yml`）运行通过，证明 Gitee `refs/heads/asset-origin` 等于触发的评审 GitHub SHA（账号级自动同步、共享 Gitee `main` 或口头检查均不作为依据；若冻结 SHA 已不是最新 `main`，workflow 会 fail-closed 且不改分支，需在最新 `main` 上重新 dispatch）。
 3. 在 ResourceSync `wotbtools-main` 中审查待处理差异：确认按名称收编既有 `ali-sh-asset-01` Server 与 `wotbtools-asset-origin` Stack，`address` 保持为空且不引入 `:8120` 入站配置。
 4. 人工点击 Apply ResourceSync 差异；因 `deploy = false`，该步骤不会触发 Stack 部署。
-5. 将资产包放至 `/srv/wotb-assets/releases/<pack-id>`，校验 `manifest.json`，再执行 `dataset.sh link --dataset <id> --release <pack-id> --default` 建立 dataset 链接与 `current` 默认入口（`current` 最终必须指向默认 dataset，而不是原始 release 目录），并按「即时版本比较」部署 `/srv/wotb-compare/current`。
-6. 按上文「镜像预载契约」预载并核验 `caddy:2.10.2-alpine` 与 `python:3.13-slim` 两个 `linux/amd64` 镜像（确认镜像 ID 与 `OS=linux` / `ARCH=amd64`）。
+5. 将资产包放至 `/srv/wotb-assets/releases/<pack-id>`，校验 `manifest.json`，再执行 `dataset.sh link --dataset <id> --release <pack-id> --default` 建立 dataset 链接与 `current` 默认入口。
+6. 按上文「Caddy 镜像预载」预载并核验 `caddy:2.10.2-alpine` 的镜像 ID 和 `linux/amd64` 架构。
 7. 确认阿里云防火墙放行公网 TCP 80/443，严禁开放 Periphery `:8120`。
 8. 将 `assets.wotbtools.com` DNS 指向该服务器以签发 TLS 证书，随后在 Komodo UI 显式部署 `wotbtools-asset-origin` Stack。
 9. 运行 `bash deploy/assets/verify.sh https://assets.wotbtools.com` 核验公网资产路由。
