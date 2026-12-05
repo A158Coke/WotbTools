@@ -305,8 +305,10 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
           frameLocal = fract(local * uFlowUvScale + vAge * uFlowUvSpeed);
         #endif
         #if SPRITE_NOISE
-          float noise = texture2D(uNoise, uNoiseRect.xy + local * uNoiseRect.zw
-            + vAge * uNoiseSpeed).r;
+          // Scroll inside the noise sub-rectangle, then map into the atlas:
+          // adding the offset in atlas space would sample the neighbouring cell.
+          vec2 noiseUv = fract(local + vAge * uNoiseSpeed);
+          float noise = texture2D(uNoise, uNoiseRect.xy + noiseUv * uNoiseRect.zw).r;
           frameLocal = fract(frameLocal + vec2((noise * 2.0 - 1.0) * uNoiseStrength));
         #endif
         vec4 sprite;

@@ -219,7 +219,9 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
           vec4 rect = uRects[frame];
           vec2 albedoUv = rect.xy + vAtlasUv * rect.zw * uMeshUvScale + uUvMotion.xy;
           #if MESH_NOISE
-            float rawNoise = texture2D(uNoise, uNoiseRect.xy + vAtlasUv * uNoiseRect.zw + age * uNoiseSpeed).r;
+            // Keep the animated noise sample inside its atlas rectangle.
+            vec2 noiseUv = fract(vAtlasUv + age * uNoiseSpeed);
+            float rawNoise = texture2D(uNoise, uNoiseRect.xy + noiseUv * uNoiseRect.zw).r;
           #endif
           #if MESH_FLOW
             vec2 uv = rect.xy + (albedoUv - rect.xy) * uFlowUvScale + age * uFlowUvSpeed;

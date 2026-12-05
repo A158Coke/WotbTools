@@ -120,6 +120,8 @@ describe('scene-add sprite effects', () => {
     // Scaling, scrolling, noise and flow displacement stay inside the frame
     // that owns the sample; a neighbouring atlas cell is never read.
     expect(material.fragmentShader).toContain('fract(local * uFlowUvScale + vAge * uFlowUvSpeed)')
+    expect(material.fragmentShader).toContain('vec2 noiseUv = fract(local + vAge * uNoiseSpeed)')
+    expect(material.fragmentShader).toContain('texture2D(uNoise, uNoiseRect.xy + noiseUv * uNoiseRect.zw)')
     expect(material.fragmentShader).toContain('fract(frameLocal + direction * offsets.x)')
     expect(material.fragmentShader).toContain('fract(frameLocal + direction * offsets.y)')
     expect(material.fragmentShader).not.toContain('uv = frameRect.xy + (atlasUv - frameRect.xy) * uFlowUvScale')
@@ -136,6 +138,8 @@ describe('scene-add sprite effects', () => {
       noise: { texture: 9, rect: [0, 0, 1, 1], speed: [1, 1], strength: .5 },
     }), new THREE.Texture(), null, new THREE.Texture())
     const shader = material.fragmentShader
+    expect(shader).toContain('vec2 noiseUv = fract(local + vAge * uNoiseSpeed)')
+    expect(shader).toContain('texture2D(uNoise, uNoiseRect.xy + noiseUv * uNoiseRect.zw)')
     expect(shader).toContain('fract(frameLocal + vec2((noise * 2.0 - 1.0) * uNoiseStrength))')
     expect(shader).toContain('frameRect.xy + clamp(frameLocal, 0.0, 1.0) * frameRect.zw')
   })
