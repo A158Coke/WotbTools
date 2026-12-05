@@ -297,7 +297,7 @@ stage 和 publish 分别在两台 origin 的部署锁内读取证据；公开 UR
 1. Keycloak `wotbtools-android` public client 与 private-scheme redirect 可用，认证走 PKCE。
 2. `/api/users/profile` 真实 OPTIONS：Origin 为 staging evidence 的 `runtimeOrigin`（3.0 起 `http://127.0.0.1:21653`，2.x 为 appassets），Authorization 等请求头允许，GET/POST/PUT/PATCH/DELETE/OPTIONS 允许；ACAO 必须精确等于该 origin，不能是 wildcard，不启用 credentialed CORS。无 Bearer 的同一路由 GET 必须返回 401 且携带正确 CORS，证明 backend 可达。`deploy/tx/Caddyfile` 同时放行两个 exact origin（`@android` 与 `@androidLoopback`，字段逐一相同，`validate-caddy-config.sh` 对两者做同样校验）；新 origin 的 Caddy 改动必须在 publish 前已部署（自动续跑不等待该部署；未完成时 CORS readiness 会 fail-closed，之后对同一 immutable candidate 做 recovery publish）。
 3. APK 资产源是**本机路径** `/agent-assets`（bundle identity 钉死，见 `android_contract.py`），由 Native `AgentAssetProxy` 直连对象存储。publish 从已验证的 immutable release tag 中读取候选 APK 对应的 `AgentAssetProxy.kt`，只接受 Alibaba origin `https://assets.wotbtools.com`（新版本）或 legacy COS origin `https://wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com`（旧 staged APK），再对相应 origin 的 `index.json` 执行 GET 并要求返回 JSON object。这样 main 前进不会让旧 staged APK 错探新 origin。Native 资产请求不受 CORS 约束；gateway `/agent-assets` 只服务仍使用 legacy gateway identity 的旧 APK。详见 [资产源运维说明](../operations/agent-asset-origin.md)。
-4. `ANDROID_MIN_SUPPORTED_VERSION_CODE` 须满足 cutover 守卫（当前为 `5004001`，由仓库变量决定）且不超过候选 `latestVersionCode`；当前 Native Bridge 为 v4。
+4. `ANDROID_MIN_SUPPORTED_VERSION_CODE` 须满足 cutover 守卫（由仓库变量决定，当前为 `6000000`）且不超过候选 `latestVersionCode`；当前 Native Bridge 为 v4。
 
 Native Bearer runtime 请求头集合为 Authorization、Content-Type、Content-Encoding、Accept；Content-Encoding 用于 AI gzip。跨站 Cookie 和 WebView Keycloak 不属于这条发布链。
 
