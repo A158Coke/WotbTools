@@ -67,35 +67,37 @@ export async function publicListScroll(page, origin, report) {
       }, selector)
       assert.equal(podium.cards, 3)
       assert.ok(podium.separated && podium.bottom <= podium.bodyTop + 1, 'podium is above and outside the results pane')
-      if (await page.evaluate("document.querySelector('.lb-wrap').dataset.scrollMode") === 'main') {
-        const main = '#app > main'
-        await wheel(page, main, 0, await page.evaluate("document.querySelector('main').scrollHeight"))
-        await page.waitForValue("document.querySelector('main').scrollTop", y => y > 0)
-        const fallback = await page.callWith(sel => {
-          const body = document.querySelector(sel)
-          const button = body.querySelector('tbody tr:last-child .lb-download')
-          button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-          const rect = button.getBoundingClientRect()
-          return {
-            hit: button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)),
-            mainTop: document.querySelector('main').scrollTop,
-            bodyTop: body.scrollTop,
-            documentTop: document.scrollingElement.scrollTop,
-          }
-        }, selector)
-        assert.ok(fallback.hit && fallback.mainTop > 0 && fallback.bodyTop === 0 && fallback.documentTop === 0,
-          'main scroll fallback must keep the last replay action reachable: ' + JSON.stringify(fallback))
-        report.push({ view: id, fallback, errors: [] })
+    }
 
-        // Preserve the independent horizontal/vertical wheel and sticky header checks in pane mode.
-        await page.emulate({ ...initialViewport, height: 900, touch: false, deviceScaleFactor: 1 })
-        await page.waitForValue("document.querySelector('.lb-wrap').dataset.scrollMode", mode => mode === 'pane')
-        await page.animationsSettled()
-        await page.callWith(sel => {
-          document.querySelector('main').scrollTop = 0
-          document.querySelector(sel).scrollTo(0, 0)
-        }, selector)
-      }
+    const mode = await page.callWith(sel => document.querySelector(sel).closest('[data-scroll-mode]').dataset.scrollMode, selector)
+    if (mode === 'main' && (tab === 'single' || tab === 'tournament')) {
+      const main = '#app > main'
+      await wheel(page, main, 0, await page.evaluate("document.querySelector('main').scrollHeight"))
+      await page.waitForValue("document.querySelector('main').scrollTop", y => y > 0)
+      const fallback = await page.callWith(({ sel, action }) => {
+        const body = document.querySelector(sel)
+        const target = body.querySelector('tbody tr:last-child ' + action)
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        const rect = target.getBoundingClientRect()
+        return {
+          hit: target.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)),
+          mainTop: document.querySelector('main').scrollTop,
+          bodyTop: body.scrollTop,
+          documentTop: document.scrollingElement.scrollTop,
+        }
+      }, { sel: selector, action: tab === 'single' ? '.lb-download' : 'td:last-child' })
+      assert.ok(fallback.hit && fallback.mainTop > 0 && fallback.bodyTop === 0 && fallback.documentTop === 0,
+        id + ': main scroll fallback must keep the last result reachable: ' + JSON.stringify(fallback))
+      report.push({ view: id, fallback, errors: [] })
+
+      // Preserve the independent horizontal/vertical wheel and sticky header checks in pane mode.
+      await page.emulate({ ...initialViewport, height: 900, touch: false, deviceScaleFactor: 1 })
+      await page.waitForValue(`document.querySelector(${JSON.stringify(selector)}).closest('[data-scroll-mode]').dataset.scrollMode`, value => value === 'pane')
+      await page.animationsSettled()
+      await page.callWith(sel => {
+        document.querySelector('main').scrollTop = 0
+        document.querySelector(sel).scrollTo(0, 0)
+      }, selector)
     }
     const { before, after } = await bottomRight(page, selector)
     const last = await page.callWith((sel, download, tournament) => {
@@ -115,8 +117,8 @@ export async function publicListScroll(page, origin, report) {
       await page.tap({ x: last.x, y: last.y, touch: false })
       await page.waitForValue('performance.getEntriesByType("resource").some(r => new URL(r.name).pathname === ' + JSON.stringify(downloadPath) + ')', Boolean)
       assert.deepEqual(downloadRequests, [downloadPath])
-      await page.emulate({ ...initialViewport, touch: false, deviceScaleFactor: 1 })
     }
+    if (mode === 'main') await page.emulate({ ...initialViewport, touch: false, deviceScaleFactor: 1 })
     report.push({ view: id, before, after, errors: [] })
   }
 }
