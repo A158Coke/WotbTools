@@ -62,10 +62,12 @@ jobs:
         TX1_SSH_USER: ${{ secrets.TX_VPS_USER }}
         TX1_SSH_PORT: ${{ secrets.TX_VPS_PORT }}
         TX1_SSH_KEY: ${{ secrets.TX_VPS_SSH_KEY }}
+        TX1_SSH_HOST_KEY: ${{ vars.TX1_SSH_HOST_PUBLIC_KEY }}
         TX2_SSH_HOST: ${{ secrets.TX2_VPS_HOST }}
         TX2_SSH_USER: ${{ secrets.TX2_VPS_USER }}
         TX2_SSH_PORT: ${{ secrets.TX2_VPS_PORT }}
         TX2_SSH_KEY: ${{ secrets.TX2_VPS_SSH_KEY }}
+        TX2_SSH_HOST_KEY: ${{ vars.TX2_SSH_HOST_PUBLIC_KEY }}
         REQUESTED_VERSION: ${{ inputs.version }}
         TAG_TARGET: ${{ steps.stagedref.outputs.tagTarget }}
         STAGED_VERSION_CODE: ${{ steps.stagedref.outputs.versionCode }}
@@ -86,10 +88,12 @@ jobs:
         STEP_STAGED_VERSIONNAME: ${{ steps.staged.outputs.versionName }}
         TAG_TARGET: ${{ steps.stagedref.outputs.tagTarget }}
     - name: Verify the wotbtools-android runtime client (readiness, rerun)
+      id: keycloak
       if: steps.pubpreflight.outputs.publishAction == 'publish'
       shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/publish-07-keycloak-client.sh"
     - name: Verify production API CORS and asset storage readiness
+      id: readiness
       if: steps.pubpreflight.outputs.publishAction == 'publish'
       shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/publish-08-api-readiness.sh"
@@ -179,6 +183,8 @@ jobs:
         ACTION: ${{ steps.pubpreflight.outputs.publishAction }}
         RESOLVE: ${{ steps.staged.outcome }}
         PREFLIGHT: ${{ steps.pubpreflight.outcome }}
+        KEYCLOAK: ${{ steps.keycloak.outcome }}
+        READINESS: ${{ steps.readiness.outcome }}
         DISTRIBUTION: ${{ steps.distribution.outcome }}
         PREPARE_MANIFEST: ${{ steps.manifest.outcome }}
         TX1: ${{ steps.tx1.outcome }}

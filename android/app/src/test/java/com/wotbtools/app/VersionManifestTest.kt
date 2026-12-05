@@ -70,6 +70,21 @@ class VersionManifestTest {
         }
     }
 
+    @Test fun malformedPatchAtAnyPositionRejectsTheWholeList() {
+        for (badIndex in listOf(0, 1, 3)) {
+            for ((field, value) in listOf("sha256" to "invalid", "url" to "http://invalid.example",
+                "algorithm" to "other", "size" to 0)) {
+                val patches = JSONArray()
+                repeat(4) { index ->
+                    val item = patch().put("fromVersionCode", 3027000 + index)
+                    patches.put(if (index == badIndex) item.put(field, value) else item)
+                }
+                assertTrue(VersionManifest.fromJson(valid().put("apkSizeBytes", 203738834)
+                    .put("patches", patches).toString()).patches.isEmpty())
+            }
+        }
+    }
+
     @Test fun missingOrInvalidFullSizeDisablesOnlyDelta() {
         val original = VersionManifest.fromJson(valid().toString())
         for (size in listOf(JSONObject.NULL, 0, -1, 1.5, "100", 9_007_199_254_740_992L)) {

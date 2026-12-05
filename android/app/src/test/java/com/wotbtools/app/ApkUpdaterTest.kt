@@ -9,6 +9,7 @@ import android.os.Environment
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
@@ -155,6 +156,49 @@ class ApkUpdaterTest {
         assertEquals(1, shadow.requestCount)
         assertEquals(restored, ApkUpdater(context).recoverFallback(restored))
         assertEquals(1, shadow.requestCount)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun parsedSkipUpdateSelectsOnlyTheExactInstalledBase() {
+        val codes = listOf(5012000, 5012002, 5013000, 5014000)
+        val base = File(context.cacheDir, "skip-update-base.apk")
+        context.applicationInfo.sourceDir = base.path
+        val packageInfo = org.robolectric.Shadows.shadowOf(context.packageManager)
+            .getInternalMutablePackageInfo(context.packageName)
+        fun patchUrl(code: Int, patchSha: String) =
+            "https://wotbtools.com/download/android/wotbtools-android-delta-$code-6001000-$patchSha.vcdiff"
+        fun parsed(bases: List<Int>): VersionManifest {
+            val patches = JSONArray()
+            for (code in bases) {
+                val patchSha = sha("patch $code".toByteArray())
+                patches.put(JSONObject().put("fromVersionCode", code)
+                    .put("fromSha256", sha("installed $code".toByteArray()))
+                    .put("algorithm", "xdelta3-vcdiff").put("url", patchUrl(code, patchSha))
+                    .put("sha256", patchSha).put("size", 100))
+            }
+            return VersionManifest.fromJson(JSONObject().put("schemaVersion", 1)
+                .put("latestVersionCode", 6001000).put("latestVersionName", "6.1.0")
+                .put("minSupportedVersionCode", 6000000).put("nativeBridgeVersion", 3)
+                .put("apkUrl", manifest().apkUrl).put("sha256", manifest().sha256)
+                .put("apkSizeBytes", 1000).put("patches", patches).toString())
+        }
+        val full = ApkUpdater.Task(token = "fixture", downloadId = null, versionCode = 6001000,
+            versionName = "6.1.0", apkUrl = manifest().apkUrl, sha256 = manifest().sha256)
+        fun select(update: VersionManifest) = DeltaSelection(update).decide(full, context, false,
+            hash = { sha(it.readBytes()) }, privateSpace = { Long.MAX_VALUE }, externalSpace = { Long.MAX_VALUE })
+
+        packageInfo.versionCode = 5012000
+        base.writeText("installed 5012000")
+        assertEquals("no_patch_for_base", select(parsed(listOf(5013000))).selectionReason)
+        val update = parsed(codes)
+        for (code in codes) {
+            packageInfo.versionCode = code
+            base.writeText("installed $code")
+            val result = select(update)
+            assertEquals("delta", result.packageType)
+            assertEquals(code, result.baseVersionCode)
+            assertEquals(patchUrl(code, sha("patch $code".toByteArray())), result.patchUrl)
+        }
     }
 
     @Test fun unsuitableDeltaChoosesFullWithoutChangingInstalledPackage() {
