@@ -36,7 +36,7 @@ export const PRIMARY_NAV = Object.freeze([
   Object.freeze({ id: 'techtree', view: 'agent-techtree', labelKey: 'research.title', group: 'reference' }),
   Object.freeze({ id: 'maps', view: 'map-preview', labelKey: 'nav.maps', group: 'reference' }),
   Object.freeze({ id: 'tournament-points', view: 'tournament-points', labelKey: 'tournament.title', group: 'events' }),
-  Object.freeze({ id: 'league-broadcasts', view: 'league-broadcasts', labelKey: 'leagueBroadcasts.title', shortLabelKey: 'leagueBroadcasts.navTitle', group: 'events' }),
+  Object.freeze({ id: 'league-broadcasts', view: 'league-broadcasts', labelKey: 'leagueBroadcasts.menuTitle', titleKey: 'leagueBroadcasts.title', shortLabelKey: 'leagueBroadcasts.navTitle', group: 'events' }),
   Object.freeze({ id: 'creators', view: 'recommendations', labelKey: 'creators.nav', group: 'community' }),
   Object.freeze({ id: 'more', view: 'more', labelKey: 'nav.more' }),
 ])
@@ -178,5 +178,5 @@ export function sectionTitleKey(view) {
   if (view === 'android' && !isAndroidRuntime()) return 'downloadsTitle'
   const section = primarySection(view)
   const item = [...primaryNavItems(), ...ADMIN_NAV].find(entry => entry.id === section)
-  return item?.labelKey ?? (section === 'account' ? 'nav.account' : null)
+  return item?.titleKey ?? item?.labelKey ?? (section === 'account' ? 'nav.account' : null)
 }

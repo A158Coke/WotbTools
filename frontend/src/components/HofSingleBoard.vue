@@ -276,7 +276,7 @@ defineExpose({
       </template>
     </ShowcaseHero>
 
-    <HofPodium v-if="!fill && page === 1 && rows.length >= 3 && !error" :rows="podiumRows" :compact="isCompact" :locale="locale" />
+    <HofPodium v-if="page === 1 && rows.length >= 3 && !error" :class="{ 'hof-podium-fill': fill }" :rows="podiumRows" :compact="isCompact" :locale="locale" />
 
     <AppDialog :open="showUploadModal" :title="$t('hof.upload_title')" class="hof-upload-modal" @close="showUploadModal = false">
         <section class="hof-rules" data-testid="hof-rules-single">
@@ -368,7 +368,6 @@ defineExpose({
     <AppSheet v-if="useFilterSheet" :portal-to="sheetTarget" :open="filterOpen" :title="$t('filters.title')" @close="emit('close-filters')"><ReuseFilters /></AppSheet>
     <ReuseFilters v-else />
     <div class="hof-board-body" data-scroll-id="hof:single">
-      <HofPodium v-if="fill && page === 1 && rows.length >= 3 && !error" :rows="podiumRows" :compact="isCompact" :locale="locale" />
       <p v-if="selectedTankId && !isCompact" class="lb-filter-hint">
         {{ $t('hof.filter_tank') }}: <strong>{{ selectedTankLabel }}</strong>
       </p>
