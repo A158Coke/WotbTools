@@ -41,6 +41,17 @@ describe('scene-add particle effects', () => {
     expect(material.defines.STRETCH_VELOCITY).toBe(1)
   })
 
+  it('integrates authored drag before a velocity-stretched spark quad', () => {
+    const spark = entry({ ...base, wind: undefined, count: 200, life: .08, lifeVariation: .05,
+      size: [.18, .09], sizeVariation: [.07, .05], mapSingleCycle: true, birthWindow: [0, .1],
+      stretchVelocity: [1, 0], constantForces: [{ mode: 1, power: [1, 1, 1], window: [0, 15] }] })
+    const { geometry } = buildParticleGeometry(spark)
+    const material = makeParticleMaterial(spark, new THREE.Texture(), particleCycle(spark, geometry.instanceCount))
+    expect(geometry.instanceCount).toBeGreaterThan(0)
+    expect(material.defines.FORCE_COUNT).toBe(1)
+    expect(material.defines.STRETCH_VELOCITY).toBe(1)
+  })
+
   it('replenishes a short fixed-life muzzle flash only inside its authored birth window', () => {
     const late = entry({ ...base, wind: undefined, mapSingleCycle: true, singleParticle: true,
       singleReplenish: true, life: .05, lifeVariation: 0, birthWindow: [0, .1] })

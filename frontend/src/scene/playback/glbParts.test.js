@@ -47,6 +47,7 @@ describe('collectGlbParts（普通坦克）', () => {
     expect(p).not.toBeNull()
     expect(p.turretNode.name).toBe('turret_01')
     expect(p.gunNodes.map(n => n.name)).toEqual(['gun_01', 'gun_01_mask'])
+    expect(p.recoilNodes.map(n => n.name)).toEqual(['gun_01'])
     expect(model.getObjectByName('turret_01').visible).toBe(true)
     expect(model.getObjectByName('turret_02').visible).toBe(false)
     expect(model.getObjectByName('gun_02').visible).toBe(false)
@@ -96,6 +97,23 @@ describe('collectGlbParts（普通坦克）', () => {
     const names = p.gunNodes.map(n => n.name)
     expect(names).toEqual(['gun_01', 'gun_01_mask'])
     expect(names).not.toContain('gun_01_mask_nc')
+  })
+
+  it('后坐只作用于火炮本体：炮盾及盾上挂件不进 recoilNodes', () => {
+    const model = normalTank()
+    const cap = new THREE.Group(); cap.name = 'gun_01_mask_cap'
+    model.getObjectByName('gun_01_mask').add(cap)
+    const p = collectGlbParts(model, sdOf(), null)
+    expect(p.gunNodes.map(n => n.name)).toEqual(['gun_01', 'gun_01_mask'])
+    expect(p.recoilNodes.map(n => n.name)).toEqual(['gun_01'])
+    expect(p.recoilNodes).not.toContain(cap)
+  })
+
+  it('无炮盾时整组即火炮本体，后坐仍只落在精确 gun_NN', () => {
+    const model = tdTank()
+    const p = collectGlbParts(model, sdOf(), null)
+    expect(p.gunNodes.map(n => n.name)).toEqual(['gun_01'])
+    expect(p.recoilNodes.map(n => n.name)).toEqual(['gun_01'])
   })
 
   it('组内无精确命名节点 → 回落整组（不丢受姿部件）', () => {

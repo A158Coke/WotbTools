@@ -256,7 +256,7 @@ export function createVehicleModelPose(deps: VehicleRuntimeDeps, pose: {
   const _glbEuler = new THREE.Euler();
   const _mRot = new THREE.Matrix4(), _mTmpA = new THREE.Matrix4(), _mTmpB = new THREE.Matrix4();
   const _mTmpC = new THREE.Matrix4(), _mTmpD = new THREE.Matrix4(), _mT = new THREE.Matrix4();
-  const _mG = new THREE.Matrix4(), _mAcc = new THREE.Matrix4();
+  const _mG = new THREE.Matrix4(), _mP = new THREE.Matrix4(), _mAcc = new THREE.Matrix4();
 
   function poseGlb(v: RuntimeVehicle) {
     poseGlbRig(v, deps.getT(), v.group.position);
@@ -282,9 +282,10 @@ export function createVehicleModelPose(deps: VehicleRuntimeDeps, pose: {
       recoil = gunRecoilAt(v.gunRecoil, v.gunFireTimes, t, lastRespawn);
     }
     const mT = glbTurretMatrix(v, p, t);
-    const mG = _mG.copy(_mT).multiply(_mTmpB.makeTranslation(p.gP[0], p.gP[1], p.gP[2]))
+    const mP = _mP.copy(_mT).multiply(_mTmpB.makeTranslation(p.gP[0], p.gP[1], p.gP[2]))
       .multiply(_mTmpC.makeRotationX(gr))
-      .multiply(_mTmpD.makeTranslation(-p.gP[0], -p.gP[1] - recoil, -p.gP[2]));
+      .multiply(_mTmpD.makeTranslation(-p.gP[0], -p.gP[1], -p.gP[2]));
+    const mG = _mG.copy(mP).multiply(_mTmpD.makeTranslation(0, -recoil, 0));
     p.poseT.copy(mT);
     p.poseG.copy(mG);
     const tn = p.turretNode;
@@ -296,7 +297,8 @@ export function createVehicleModelPose(deps: VehicleRuntimeDeps, pose: {
     for (const gn of p.gunNodes) {
       gn.updateMatrix();
       if (!gn.userData.__bake) { gn.userData.__bake = gn.matrix.clone(); gn.matrixAutoUpdate = false; }
-      gn.matrix.copy(_mAcc.copy(mG).multiply(gn.userData.__bake as THREE.Matrix4));
+      const pose = p.recoilNodes?.includes(gn) ? mG : mP;
+      gn.matrix.copy(_mAcc.copy(pose).multiply(gn.userData.__bake as THREE.Matrix4));
     }
   }
   function glbTurretMatrix(v: RuntimeVehicle, p: GlbParts, t: number) {

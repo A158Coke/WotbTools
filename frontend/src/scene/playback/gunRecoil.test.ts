@@ -34,6 +34,12 @@ describe('client-authored replay gun', () => {
     expect(mountedGunEffect(index, 100, 3, 10)).toBe('main-mb.glb')
     expect(mountedGunEffect(index, 100, null, 10)).toBeUndefined()
     expect(mountedGunEffect(index, 100, 9, 10)).toBeUndefined()
+    const custom = { schema: 1 as const, vehicles: { 100: { guns: { '2:10': 'custom' } } },
+      effects: { custom: { customDefaultEffect: 'small.glb' } } }
+    expect(mountedGunEffect(custom, 100, 2, 10)).toBe('small.glb')
+    const both = { schema: 1 as const, vehicles: { 100: { guns: { '2:10': 'both' } } },
+      effects: { both: { effect: 'main.glb', customDefaultEffect: 'small.glb' } } }
+    expect(mountedGunEffect(both, 100, 2, 10)).toBe('main.glb')
     expect(muzzlePoint([0, 7.4, 1.9])).toEqual([0, 7.4, 1.9])
     expect(muzzlePoint([0, 7.4, NaN])).toBeUndefined()
   })

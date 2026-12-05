@@ -274,7 +274,8 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
           float facing = 1.0;
         #endif
         #if STRETCH_VELOCITY
-          #if FREQUENCY_WINDS > 0
+          #if FORCE_COUNT > 0 || SIMPLE_FORCE || PARTICLE_GRAVITY || FREQUENCY_WINDS > 0 || OVER_LIFE_FORCE
+            // Stretch follows the integrated speed, including drag/gravity.
             vec3 speed = mat3(viewMatrix) * worldSpeed;
           #else
             vec3 speed = mat3(modelViewMatrix) * (aMotion.xyz * aMotion.w);

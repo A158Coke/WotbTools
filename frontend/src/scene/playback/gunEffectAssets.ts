@@ -3,7 +3,7 @@ import { assetProvider } from '../assetProvider.js'
 export interface GunEffectIndex {
   schema: 1
   vehicles: Record<string, { recoil?: Record<string, unknown>; guns?: Record<string, string>; muzzles?: Record<string, unknown> }>
-  effects: Record<string, { effect?: string }>
+  effects: Record<string, { effect?: string; customDefaultEffect?: string }>
 }
 
 export async function loadGunEffectIndex(signal: AbortSignal): Promise<GunEffectIndex | null> {
@@ -19,7 +19,10 @@ export function mountedGunEffect(index: GunEffectIndex, tankId: number,
   turretLocal: number | null | undefined, gunLocal: number | null | undefined) {
   if (turretLocal == null || gunLocal == null) return undefined
   const tag = index.vehicles[tankId]?.guns?.[`${turretLocal}:${gunLocal}`]
-  const file = tag && index.effects[tag]?.effect
+  const refs = tag ? index.effects[tag] : undefined
+  // The authored registry has both fields; use the custom default only when
+  // the primary effect is absent (its appearance-state selector is unknown).
+  const file = refs?.effect ?? refs?.customDefaultEffect
   return file && /^[A-Za-z0-9_.-]+\.glb$/.test(file) ? file : undefined
 }
 
