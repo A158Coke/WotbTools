@@ -460,10 +460,22 @@ export async function runReplayCollectionScenario(env) {
     const before = await page.waitForValue(roster, Boolean, { timeout: 60_000, label: 'first battle roster' })
     check(failures, !await page.evaluate(`!!document.querySelector('[data-testid="file-uploader-empty"]')`), 'Ready must not keep the upload card')
     check(failures, await page.evaluate(`!!document.querySelector('[data-testid="replay-battle-picker"]:not(button)')`), 'a single replay shows static battle context')
-    const singleHero = await page.evaluate(heroHeight)
-    check(failures, singleHero >= 478 && singleHero <= 482, `replay compact hero must stay 480px at 1440: ${singleHero}`)
+    const desktopHero = await page.probe(() => {
+      const hero = document.querySelector('.workspace-head .showcase-hero')
+      const content = hero.querySelector('.showcase-hero-content')
+      const text = content.querySelector('.showcase-hero-text')
+      const heroStyle = getComputedStyle(hero)
+      const contentStyle = getComputedStyle(content)
+      const expectedHeight = text.getBoundingClientRect().height
+        + parseFloat(contentStyle.paddingBlockStart) + parseFloat(contentStyle.paddingBlockEnd)
+        + parseFloat(heroStyle.borderBlockStartWidth) + parseFloat(heroStyle.borderBlockEndWidth)
+      return { mode: hero.dataset.heightMode, height: hero.getBoundingClientRect().height, expectedHeight }
+    })
+    const singleHero = Math.round(desktopHero.height)
+    check(failures, desktopHero.mode === 'content' && singleHero > 0 && Math.abs(desktopHero.height - desktopHero.expectedHeight) <= 2,
+      `replay hero must fit its content at 1440: ${JSON.stringify(desktopHero)}`)
     const toolbarClearance = `(() => { const t = document.querySelector('.workspace-toolbar')?.getBoundingClientRect(); const h = document.querySelector('.workspace-head .showcase-hero')?.getBoundingClientRect(); return t && h ? Math.round(t.top - h.bottom) : -1 })()`
-    check(failures, await page.evaluate(`${toolbarClearance} >= -2 && ${toolbarClearance} <= 24`), `replay toolbar must sit right below the taller hero: ${await page.evaluate(toolbarClearance)}`)
+    check(failures, await page.evaluate(`${toolbarClearance} >= -2 && ${toolbarClearance} <= 24`), `replay toolbar must sit right below the hero: ${await page.evaluate(toolbarClearance)}`)
     const toolbar = await atPageTop('.workspace-toolbar')
     check(failures, toolbar.scrollTop === 0 && toolbar.top >= toolbar.portTop && toolbar.bottom <= toolbar.portBottom,
       `replay toolbar must fit within the initial 1440x900 scrollport: ${JSON.stringify(toolbar)}`)
