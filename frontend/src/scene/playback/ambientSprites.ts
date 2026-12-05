@@ -63,8 +63,8 @@ interface AmbientSprite {
 const axes = { camera: 0, x: 1, y: 2, z: 3 }
 const vector = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every(Number.isFinite)
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-const ramp = (keys: unknown): keys is SizeKey[] =>
-  Array.isArray(keys) && keys.length >= 1 && keys.length <= 64
+const ramp = (keys: unknown, maxKeys = 64): keys is SizeKey[] =>
+  Array.isArray(keys) && keys.length >= 1 && keys.length <= maxKeys
     && keys.every((key, i) => vector(key, 4) && (i === 0 || key[0] > keys[i - 1][0]))
 
 function rampUniform(keys?: SizeKey[]) {
@@ -105,12 +105,12 @@ function ambientSprite(value: unknown): value is AmbientSprite {
     && (p.playOnce === undefined || typeof p.playOnce === 'boolean')
     && (p.alphaSegments === undefined || validAlphaSegments(p.alphaSegments))
     && (p.frameSpeed === undefined || (validAlphaSegments(p.frameSpeed) && p.frameSpeed.keys.every(key => key[1] >= 0)))
-    && (p.alphaRamp === undefined || (ramp(p.alphaRamp) && Number.isInteger(p.alphaSteps)
+    && (p.alphaRamp === undefined || (ramp(p.alphaRamp, 8) && Number.isInteger(p.alphaSteps)
       && p.alphaSteps! >= 0 && p.alphaSteps! < 1 << (p.alphaRamp.length - 1)))
     && (p.randomFrameOnStart === undefined || typeof p.randomFrameOnStart === 'boolean')
     && (!p.randomFrameOnStart || (Number.isSafeInteger(p.randomFrameSeed) && p.randomFrameSeed! >= 0))
     && (p.sizeRamp === undefined || (Array.isArray(p.sizeRamp) && p.sizeRamp.length === 2
-      && p.sizeRamp.every(ramp)))
+      && p.sizeRamp.every((keys) => ramp(keys))))
     && (p.colorRamp === undefined || (Array.isArray(p.colorRamp) && p.colorRamp.length > 0
       && p.colorRamp.length <= 24 && p.colorRamp.every((key, i) =>
         vector(key, 4) && (i === 0 || key[0] > p.colorRamp![i - 1][0]))))

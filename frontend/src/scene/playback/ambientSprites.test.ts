@@ -96,7 +96,7 @@ describe('scene-add sprite effects', () => {
     const scene = new THREE.Group()
     scene.userData.ambientSprites = [{
       ...sprite,
-      flow: { texture: 8, rect: [0, 0, 1, 1], speed: 1, strength: .5, uvScale: [1, 1], uvSpeed: [0, 0] },
+      flow: { texture: 8, rect: [0, 0, 1, 1], speed: 1, strength: .5, uvScale: [2, 3], uvSpeed: [.1, .2] },
       noise: { texture: 9, rect: [0, 0, 1, 1], speed: [1, 1], strength: .2 },
       mask: { texture: 10, rect: [0, 0, 1, 1] },
     }]
@@ -113,7 +113,12 @@ describe('scene-add sprite effects', () => {
     expect(material.uniforms.uNoise.value).toBe(noise)
     expect(material.uniforms.uMask.value).toBe(mask)
     expect(material.uniforms.uFlowRateAndStrength.value.toArray()).toEqual([1, .5])
+    expect(material.uniforms.uFlowUvScale.value.toArray()).toEqual([2, 3])
+    expect(material.uniforms.uFlowUvSpeed.value.toArray()).toEqual([.1, .2])
     expect(material.uniforms.uNoiseStrength.value).toBe(.2)
+    expect(material.fragmentShader).toContain('(atlasUv - frameRect.xy) / frameRect.zw')
+    expect(material.fragmentShader).toContain('uFlowUvScale')
+    expect(material.fragmentShader).toContain('maskLocal')
   })
 
   it('accepts long authored size ramps up to the 64-key shader table', async () => {
@@ -125,6 +130,17 @@ describe('scene-add sprite effects', () => {
     expect(loaded.materials[0].uniforms.uSizeKeyCount.value.toArray()).toEqual([16, 16])
     expect(loaded.materials[0].uniforms.uSizeRampX.value).toHaveLength(64)
     expect(loaded.materials[0].vertexShader).toContain('uSizeRampX[64]')
+  })
+
+  it('keeps the authored eight-key alpha-ramp contract while size ramps grow', async () => {
+    const keys = Array.from({ length: 8 }, (_, i) => [i / 7, 1, 0, 0])
+    const make = async (alphaRamp: number[][]) => {
+      const scene = new THREE.Group()
+      scene.userData.ambientSprites = [{ ...sprite, alphaRamp, alphaSteps: 0 }]
+      return buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    }
+    expect((await make(keys)).materials).toHaveLength(1)
+    expect((await make([...keys, [1, 1, 0, 0]])).materials).toHaveLength(0)
   })
 
   it('carries every authored atlas frame with its own trim for blend-next-frame', () => {
@@ -150,7 +166,7 @@ describe('scene-add sprite effects', () => {
     expect(material.vertexShader).toContain('cropUv(corner, uTrim[nextFrame])')
     expect(material.vertexShader).toContain('blendFrames ? corner : uTrim[frame].xy')
     expect(material.fragmentShader).toContain('return vec4(0.0)')
-    expect(material.fragmentShader).toContain('sampleFrame(vNextUv, vNextCrop)')
+    expect(material.fragmentShader).toContain('sampleFrame(vNextUv, vNextCrop, vNextFrameRect)')
     // Playback is a pure function of uTime: the render loop assigns the clock,
     // pause freezes it, and rewinding to an earlier value rewinds every layer.
     material.uniforms.uTime.value = 2.5

@@ -79,6 +79,8 @@ export const ambientSpriteVertex = `
       varying vec2 vNextUv;
       varying vec2 vCrop;
       varying vec2 vNextCrop;
+      varying vec4 vFrameRect;
+      varying vec4 vNextFrameRect;
       varying float vFrameBlend;
       varying float vOpacity;
       varying float vAge;
@@ -193,6 +195,8 @@ export const ambientSpriteVertex = `
         bool blendFrames = uBlendFrames > 0.5 && nextFrame != frame;
         vCrop = blendFrames ? cropUv(corner, uTrim[frame]) : corner;
         vNextCrop = blendFrames ? cropUv(corner, uTrim[nextFrame]) : corner;
+        vFrameRect = uAtlas[frame];
+        vNextFrameRect = uAtlas[nextFrame];
         vAtlasUv = uAtlas[frame].xy + vCrop * uAtlas[frame].zw;
         vNextUv = uAtlas[nextFrame].xy + vNextCrop * uAtlas[nextFrame].zw;
         vFrameBlend = blendFrames ? fract(frameClock) : 0.0;
@@ -252,6 +256,8 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
       varying vec2 vNextUv;
       varying vec2 vCrop;
       varying vec2 vNextCrop;
+      varying vec4 vFrameRect;
+      varying vec4 vNextFrameRect;
       varying float vFrameBlend;
       varying float vOpacity;
       varying float vAge;
@@ -275,16 +281,19 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
       #include <logdepthbuf_pars_fragment>
       ${softParticleFragment}
       uniform vec2 uFuseBlendEdges;
-      vec4 sampleFrame(vec2 atlasUv, vec2 crop) {
+      vec4 sampleFrame(vec2 atlasUv, vec2 crop, vec4 frameRect) {
         if (any(lessThan(crop, vec2(0.0))) || any(greaterThan(crop, vec2(1.0)))) return vec4(0.0);
-        vec2 uv = atlasUv;
+        // Auxiliary textures are packed independently of the albedo atlas:
+        // map them from the frame-local UV, not from the albedo atlas UV.
+        vec2 local = (atlasUv - frameRect.xy) / frameRect.zw;
+        vec2 uv = frameRect.xy + (atlasUv - frameRect.xy) * uFlowUvScale + vAge * uFlowUvSpeed;
         #if SPRITE_NOISE
-          float noise = texture2D(uNoise, uNoiseRect.xy + atlasUv * uNoiseRect.zw
+          float noise = texture2D(uNoise, uNoiseRect.xy + local * uNoiseRect.zw
             + vAge * uNoiseSpeed).r;
-          uv += vec2((noise * 2.0 - 1.0) * uNoiseStrength);
+          uv += vec2((noise * 2.0 - 1.0) * uNoiseStrength) * frameRect.zw;
         #endif
         #if SPRITE_FLOW
-          vec2 direction = texture2D(uFlow, uFlowRect.xy + atlasUv * uFlowRect.zw).rg * 2.0 - 1.0;
+          vec2 direction = texture2D(uFlow, uFlowRect.xy + local * uFlowRect.zw).rg * 2.0 - 1.0;
           vec2 phases = fract(vAge * uFlowRateAndStrength.x + vec2(0.0, 0.5)) - 0.5;
           vec2 offsets = phases * uFlowRateAndStrength.y;
           return mix(texture2D(uSprite, uv + direction * offsets.x),
@@ -296,10 +305,11 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
       void main() {
         if (vOpacity <= 0.0) discard;
         #include <logdepthbuf_fragment>
-        vec4 sprite = sampleFrame(vAtlasUv, vCrop);
-        if (vFrameBlend > 0.0) sprite = mix(sprite, sampleFrame(vNextUv, vNextCrop), vFrameBlend);
+        vec4 sprite = sampleFrame(vAtlasUv, vCrop, vFrameRect);
+        if (vFrameBlend > 0.0) sprite = mix(sprite, sampleFrame(vNextUv, vNextCrop, vNextFrameRect), vFrameBlend);
         #if SPRITE_MASK
-          sprite *= texture2D(uMask, uMaskRect.xy + vAtlasUv * uMaskRect.zw);
+          vec2 maskLocal = (vAtlasUv - vFrameRect.xy) / vFrameRect.zw;
+          sprite *= texture2D(uMask, uMaskRect.xy + maskLocal * uMaskRect.zw);
         #endif
         #if COLOR_KEYS > 0
           gl_FragColor = vec4(sprite.rgb * vColor, sprite.a * vOpacity);
