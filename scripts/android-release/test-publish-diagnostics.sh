@@ -6,7 +6,15 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export RUNNER_TEMP=$scratch DELTA_PHASE=publish GITHUB_STEP_SUMMARY="$scratch/summary"
 export GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=2
-export DELTA_DIAGNOSTICS="$scratch/delta-publish.json"
+export GITHUB_ENV="$scratch/github-env"
+bash scripts/android-release/steps/init-delta-diagnostics.sh
+set -a
+source "$GITHUB_ENV"
+set +a
+printf '{"apkSizeBytes":1000,"patches":[]}\n' > "$scratch/delta-publish.json"
+jq -e '.schemaVersion == 2 and .run.phase == "publish" and .initObserved' "$DELTA_DIAGNOSTICS" >/dev/null
+grep -Fq '/android-delta-diagnostics/' .github/actions/upload-delta-diagnostics/action.yml
+[[ "$DELTA_DIAGNOSTICS" != "$scratch/delta-publish.json" ]]
 step=scripts/android-release/steps
 exercise() {
   local expected=$1 reason=$2 verified=$3
@@ -32,7 +40,8 @@ exercise published_full_only published_full_only true
 cp "$scratch/prod-version-verify.json" "$scratch/prod-version.json"
 exercise already_published already_published true ACTION=already-published READBACK=skipped TX1=skipped TX2=skipped DISTRIBUTION=skipped PREPARE_MANIFEST=skipped
 exercise failed public_verify_failed false DISTRIBUTION=failure PREPARE_MANIFEST=skipped TX1=skipped TX2=skipped READBACK=skipped JOB_STATUS=failure
-exercise failed manifest_write_failed false TX1=failure TX2=skipped READBACK=skipped JOB_STATUS=failure
+exercise failed manifest_write_failed false TX1=success TX2=failure READBACK=skipped JOB_STATUS=failure
+jq -e '.result.jobFailureStep == "publish_tx2" and .steps.publish_tx1.outcome == "success"' "$DELTA_DIAGNOSTICS" >/dev/null
 exercise failed manifest_readback_failed false READBACK=failure JOB_STATUS=failure
 exercise incomplete interrupted_unknown false READBACK=cancelled JOB_STATUS=cancelled
 rm "$scratch/prod-version-verify.json"

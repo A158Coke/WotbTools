@@ -1,5 +1,7 @@
 /* stylelint-disable -- ProfilePage.vue 在 stylelint.legacy.json 旧基线；豁免随文件迁移，样式逐字未改 */
 .profile-page { max-width: 1280px; margin: 0 auto; padding: 24px 20px 64px; }
+.profile-hero :deep(.showcase-hero-content) { padding-block: clamp(var(--space-4), 3vw, var(--space-8)); }
+.profile-hero :deep(.showcase-hero-title) { font: var(--type-h1); font-size: clamp(var(--font-size-h3), 3vw, var(--font-size-h1)); }
 .profile-card { background: var(--showcase-tactical); border: 1px solid var(--showcase-tactical-border); border-radius: 8px; box-shadow: var(--surface-shadow); }
 .profile-message { max-width: 400px; margin: 60px auto; padding: 40px; text-align: center; }
 .profile-empty { padding: 24px 0; text-align: center; color: #a3a6a0; font-size: .9rem; }
@@ -28,14 +30,16 @@
 .profile-right { width: 340px; flex-shrink: 0; }
 .info-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; gap: 16px; }
 .info-label { color: #a3a6a0; font-size: .85rem; flex-shrink: 0; }
-.info-value { color: var(--showcase-tactical-text); font-size: .85rem; font-weight: 500; text-align: right; word-break: break-all; }
+.info-value { color: var(--showcase-tactical-text); font-size: .85rem; font-weight: 500; min-inline-size: 0; text-align: right; overflow-wrap: anywhere; }
 .info-value-copy { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .info-value code { font-family: var(--font-family-mono); font-size: var(--font-size-caption); }
 .role-list { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); }
 .role-chip { padding: var(--space-1) var(--space-2); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-full); corner-shape: round; background: var(--color-surface-2); color: var(--color-text-secondary); font-family: var(--font-family-mono); font-size: var(--font-size-caption); }
 .account-bound { display: flex; flex-direction: column; gap: 10px; }
 .account-row { display: flex; justify-content: space-between; font-size: .88rem; color: var(--showcase-tactical-text); }
+.account-row { gap: var(--space-2); }
 .account-row span { color: #a3a6a0; }
+.account-row strong { min-inline-size: 0; overflow-wrap: anywhere; text-align: end; }
 .account-row code { font-family: monospace; font-size: .8rem; color: #f0a42b; }
 .badge-ok { font-size: .72rem; padding: 2px 8px; border-radius: 6px; background: var(--status-ok-bg); color: var(--status-ok-fg); font-weight: 700; }
 .badge-pending { font-size: .72rem; padding: 2px 8px; border-radius: 6px; background: var(--bg-chip); color: var(--text-sub); font-weight: 700; }
@@ -77,4 +81,6 @@
 
 @media (width < 768px) {
   .profile-right { width: 100%; }
+  .profile-name-row { flex-direction: column; align-items: start; gap: var(--space-1); }
+  .profile-name-row .info-value { max-inline-size: 100%; text-align: start; }
 }

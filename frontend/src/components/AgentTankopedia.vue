@@ -129,7 +129,7 @@ const {
 const listMounted = ref(detailId.value == null)
 watch(detailId, id => { if (id == null) listMounted.value = true })
 
-const dataset = useMobilityDataset()
+const { dataset } = useMobilityDataset()
 const activations = ref({})
 watch(detailId, () => { activations.value = {} }, { flush: 'sync' })
 watch(() => setup.value.consumables, stems => {
@@ -403,7 +403,7 @@ onMounted(() => {
       </template>
     </template>
 
-    <ShowcaseHero v-if="listMounted" v-show="detailId == null" section="tankopedia" :kicker="t('nav.groups.reference')" :title="t('agentTanks.title')" :description="t('agentTanks.hint')">
+    <ShowcaseHero v-if="listMounted" v-show="detailId == null" section="tankopedia" height-mode="cover" :kicker="t('nav.groups.reference')" :title="t('agentTanks.title')" :description="t('agentTanks.hint')">
       <template v-if="tanks.length" #stats><div><span class="tp-hero-stat-label">{{ t('tankopedia.heroCount') }}</span><strong data-testid="tankopedia-count">{{ tanks.length.toLocaleString(locale) }}</strong></div></template>
       <template #actions>
         <AppButton v-if="detailId == null" @click="openMobility(false)">{{ t('mobility.compare') }}</AppButton>

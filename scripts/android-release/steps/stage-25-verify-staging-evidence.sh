@@ -8,7 +8,7 @@ bash scripts/android-release/staging-evidence.sh collect-required "$STEP_STAGING
 cmp "$RUNNER_TEMP/staging-origins.json" "release-staging/$STEP_STAGING_STAGINGNAME"
 URL="https://wotbtools.com/download/android/$STEP_STAGING_STAGINGNAME"
 TMP_STAGING="$RUNNER_TEMP/prod-staging-verify.json"
-curl -fsSL -o "$TMP_STAGING" "$URL"
+curl -fsSL --connect-timeout 10 --max-time 45 -o "$TMP_STAGING" "$URL"
 cmp "$TMP_STAGING" "release-staging/$STEP_STAGING_STAGINGNAME" || {
   echo "::error::Production staging evidence differs from the verified immutable APK identity" >&2
   exit 1

@@ -194,13 +194,38 @@ TX1 出口公网带宽有限且会被 APK 下载打满；APK 随内嵌 bundle �
 
 任务使用现有 TX1 SSH 与清华上传 secrets，并要求仓库 Actions variable `TX1_SSH_HOST_PUBLIC_KEY` 存放 TX1 的 Ed25519 **主机公钥**（格式为 `ssh-ed25519 <base64>`，省略注释）。请从已核实的运维连接读取 `/etc/ssh/ssh_host_ed25519_key.pub`。如遇主机密钥轮换，先核实新指纹再更新变量。
 
+### 差分基线与分发窗口
+
+每个新候选最多尝试四个正式基线，优先当前 production 和 5.12.0（#1103），然后按版本倒序从
+[`android-delta-baselines.json`](../../contracts/android-delta-baselines.json) 补足不重复的历史候选。
+窗口中的版本仍须通过签名、原包身份、重建、10% 收益和全部分发门禁。预算与磁盘空间不足的基线在报告中列出。
+较早的基线仍可更新完整 APK。每次尝试固定 `selected-bases.json`，已有 staging 重跑直接复用其完整列表及原始 evidence 字节。
+
+维护历史目录时，从成功的 Publish 日志核对生产回读及两路 APK 校验，从原始 staging、tag 和签名验证核对制品身份。
+在 `contracts/android-delta-evidence/` 归档最小证据摘要、提取日期和 GitHub 自动遮罩情况，再将摘要 SHA-256
+登记到目录。tag、Stage 记录或候选 APK 单独存在时不能作为正式发布证明。正常发版后评审目录覆盖范围。
+5.12.0 真机验收完成后，在目录及发布记录注明移除优先项的原因，再按通常窗口更新。
+
+Android 发布需预先配置仓库 Actions 变量 `TX1_SSH_HOST_PUBLIC_KEY` 与 `TX2_SSH_HOST_PUBLIC_KEY`。
+两者均为已通过运维信任路径核验的 `ssh-ed25519 <base64>` 主机公钥，使用现有 SSH 登录 secrets。
+Stage 在创建制品前检查主机公钥配置。每个补丁和 staging evidence 使用 run、attempt、副本及制品身份标识的独立 incoming
+目录。在 TX 上以部署锁检验大小、SHA 和 1 GiB 限额，安装前预检占用，安装时再次确认。本轮只回收自己创建的 incoming 文件。
+Stage 按累计时限处理，当前 production 与优先项各保留一次完整尝试，尾段预留 staging evidence、回读、handoff 和诊断时间。
+
 ### 差分诊断与验收
 
-每次运行可从 Actions 摘要或附件 `android-delta-<stage|publish>-<run ID>-<attempt>` 查原因。按 target SHA 关联两个 job；按 run ID 和 attempt 区分重试。诊断附件保留 30 天，公开 manifest 和不可变 staging 仍是发布身份的权威。runner 中断、诊断写入失败或附件缺失时，对应证据记为未知。
+Actions 摘要和附件 `android-delta-<stage|publish>-<run ID>-<attempt>`
+按 target SHA、run ID、attempt 关联并保留 30 天。业务 metadata 和诊断报告使用独立路径。
+诊断遗漏或 runner 中断时将缺失证据记为未知。
 
-1. 在 Stage 中对照 `preflightSnapshot` 和 `effectivePatchBase`。前者是本次读取的生产清单摘要；已有补丁重跑时，后者来自不可变 patch。已有 full-only 只说明这次复用空列表。新候选依次记录基线的版本、下载、身份、工具及编码决策。在 `steps` 查看最先失败的检查点、退出状态及已测耗时。
-2. 查看 `budget` 和 `candidate`。准入使用整数 `patchBytes * 10 <= targetBytes`。超限候选仍保留测量值，未执行的解码没有耗时。合格候选继续检查两处公网分发与 TX1/TX2。对照各步骤原始 `outcome` 和最终 `result.patches`，即可区分编码成功、分发失败、staging 已核验。
-3. 在 Publish 中查 `publish_aliyun`、`publish_stable` 及相应 `_patch` 步骤，然后查清单生成、TX 上传、写后回读。只有 production 回读通过才记录 `published_delta` 或 `published_full_only`；相同版本、相同元数据走 `already_published`。若要重现某个历史尝试，须同时留存当时实际读取的公开基线证据、正式签名 APK 和原始运行身份。参照[真实 APK 离线回放](delta-replay.md)。
+1. Stage 的 `selectedBases` 记录冻结候选、catalog digest 和生产快照摘要。`candidates` 按版本记录编码重建、
+   各副本结果及首个失败。`result.patches` 是最终回读的发布子集。重跑已有 immutable 记录须验证全集合。
+2. 看候选的 `budget_not_admitted`、`disk_budget_unavailable` 和各副本阶段结果。
+   TX 上传失败时该次安装显示 `blocked_by_upload`，另一个节点与必需的 staging 上传拥有独立任务。
+   传输的开始/结束、退出码、超时和脱敏 stderr 按尝试记录。
+3. Publish 的 `publishPatches` 以基线版本码、基线 SHA 和补丁 SHA 关联两路完整 GET。
+   `jobFailureStep` 与 `jobFailureReason` 记录导致 job 终止的门禁。部分提交或回读失败时，按节点原始结果
+   核实 TX1/TX2 的实际清单。只有生产回读通过才记录发布成功。
 4. 获取受控设备样本可运行 `adb logcat -s WotbUpdate:I DeltaBenchmark:I`，按 `update_delta`、任务 ID 和目标版本关联。先查 `selection` 中的 `parseState`、`parseReason` 和初选原因，例如 `manifest_full_only`、`unsupported_split`、`base_hash_mismatch`、`insufficient_private_space` 或 `delta_selected`。这些事件留在本机。旧任务缺失的原始原因记为未知，`restored` 和进度轮询不重复计入选择。
 5. 对差分任务依次核对系统下载的 URL、payload 字节、目标校验与安装。终止下载故障在 `delta_download_terminal.detailReason` 中保留原始受限原因；等待网络仍由系统恢复。回退须分别看 `fallback_attempt`、`fallback_intent_committed` 与 `fallback_enqueued`。全包校验失败不能安装，显式重试沿用该目标的全包。首次从旧版升级运行的是旧 updater，此时以受控请求、字节与安装后版本作证。新事件须在带诊断的基线再观察。
 
@@ -217,16 +242,14 @@ TX1 出口公网带宽有限且会被 APK 下载打满；APK 随内嵌 bundle �
 | `immutable_conflict` / `immutable_unavailable` / `target_identity_failed` | 阻断并核对固定身份；已声明的补丁只能用同字节副本恢复。 |
 | `offload_unavailable` / `public_verify_failed` / `manifest_write_failed` / `manifest_readback_failed` | 根据 `steps` 找到具体副本、写入或回读环节。写后验证失败时先回读现网状态。 |
 
-对于 TX 的 SSH/SCP 等外部 Action，诊断 JSON 保留其原始 outcome；未在 runner 内测得的耗时为 null。要取得这些步骤的实际起止时间，可读取同一次 attempt 的 GitHub Jobs 记录。runner 丢失前未完成的步骤按未知处理。
-
-```sh
-gh api --paginate "repos/A158Coke/WotbTools/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
-  --jq '.jobs[] | .name as $job | .steps[] | [$job,.name,.conclusion,.started_at,.completed_at] | @tsv'
-```
-
 附件只取生产快照的身份字段和原始字节 SHA；完整快照需要从同一时点的可信归档取得。缺失时可以做显式版本配对实验，无法据此断定历史运行选择了哪个基线。
 
 正式验收含 ARM64 物理设备、受支持的 32 位 ARM 覆盖情况、实际请求、增量及最终 APK SHA、下载/重建/校验耗时、覆盖安装后版本与启动。设备 JNI 基准使用 `DeltaApplierDeviceTest`，验收模式传 `-e requireBenchmarkFixture true` 和 `benchmarkBasePath/benchmarkPatchPath/benchmarkTargetSize/benchmarkTargetSha/benchmarkLabel`。同一环境用隔离端点测错 SHA、404、暂停/恢复、损坏 full 与进程重启，不碰正式制品。
+
+#1103 的首个正式验收目标须使用新且未消耗的版本，生产清单须包含正式 5.12.0（5012000）原包 SHA 对应的补丁。
+在安装正式 5.12.0 的真机记录实际下载字节、重建校验、系统安装和新版本启动。
+另验证一项近期基线的下载路径，其余基线由原始签名包回放和客户端 fixture 覆盖。
+将 run/attempt、清单、有序补丁身份及隐去设备标识的日志一起留存。
 
 向 #801 汇报受控样本时列出样本数，按新任务去重。分别计算初选差分数 / 有效初选数、成功进入全包回退的差分任务数 / 初选差分数，并分列 intent 已保存、已入队、已验证和已安装。安装器 intent 或后来观察到目标版本，都不足以单独证明差分安装成功。下载量分列 patch、full、失败前已下载字节与重试；构建及镜像回读单列。未采集到的数据留空。
 
