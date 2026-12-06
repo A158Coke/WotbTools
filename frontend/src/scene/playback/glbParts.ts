@@ -14,7 +14,10 @@ export interface GlbVariantSelection {
 
 export interface GlbParts {
   turretNode: Object3D | null
+  /** Nodes that follow the gun pitch: the barrel plus the mantlet/shield. */
   gunNodes: Object3D[]
+  /** Subset of gunNodes that moves with recoil (the authored gun body only). */
+  recoilNodes: Object3D[]
   tP: [number, number, number]
   gP: [number, number, number]
   hullGroup: THREE.Group | null
@@ -45,8 +48,12 @@ export function collectGlbParts(model: Object3D, sd: GlbStaticData | null, sel: 
   turrets.forEach((n, i) => n.visible = (i === (ti % turrets.length)))
   const turretNode = turrets.length ? turrets[ti % turrets.length] : null
   const grp = gunGroups.length ? gunGroups[gi % gunGroups.length] : []
-  const barrelNodes = grp.filter(n => /^gun_\d+(_mask)?$/.test(n.name || ''))
-  const gunNodes = barrelNodes.length ? barrelNodes : grp
+  // The client recoils `gun_NN` itself; the mantlet (`gun_NN_mask`) only inherits
+  // turret/pitch, never the recoil travel. Extra gun parts (`_nc`, `_obves`,
+  // `_mask_cap`, ...) are children of one of these nodes and follow by hierarchy.
+  const recoilNodes = grp.filter(n => /^gun_\d+$/.test(n.name || ''))
+  const shieldNodes = grp.filter(n => /^gun_\d+_mask$/.test(n.name || ''))
+  const gunNodes = recoilNodes.length || shieldNodes.length ? [...recoilNodes, ...shieldNodes] : grp
   const mo = sd && sd.model_origins
   if (!mo || !mo.track || !mo.turret) {
     console.warn('[playback] glb parts incomplete: turret=' + !!turretNode + ' origins=' + !!(mo && mo.track))
@@ -79,7 +86,7 @@ export function collectGlbParts(model: Object3D, sd: GlbStaticData | null, sel: 
     }
     modelRoot.add(hullGroup)
   }
-  return { turretNode, gunNodes, tP, gP, hullGroup,
+  return { turretNode, gunNodes, recoilNodes, tP, gP, hullGroup,
            poseT: new THREE.Matrix4(), poseG: new THREE.Matrix4(),
            itr: (sd && sd.initial_turret_rotation) || null }
 }

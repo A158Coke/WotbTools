@@ -3,7 +3,7 @@ import {
   yprScene, cloneDetachedTurret,
 } from '../glbRig.js'
 import { collectGlbParts } from './glbParts.js'
-import { resolveMountedConfig } from '../reloadBar.js'
+import { resolveExactMountedConfig, resolveMountedConfig } from '../reloadBar.js'
 import type { TankJsonLike } from '../reloadBar.js'
 import {
   applyTankDestroyedVisual, destroyedVisualAmount, disposeTankDestroyedVisual, prepareTankDestroyedVisual,
@@ -17,6 +17,9 @@ import { ASSET_CONCURRENCY, mapLimit } from './util.js'
 import { createTrailState } from '../treadMarks.js'
 import { createVehicleModelAssets } from './vehicleModelAssets.js'
 import { createVehicleModelPose } from './vehicleModelPose.js'
+import { gunRecoilProfile, shotTimesByVehicle } from './gunRecoil.js'
+import { loadGunEffectIndex, mountedGunEffect, muzzlePoint } from './gunEffectAssets.js'
+import type { GunEffectIndex } from './gunEffectAssets.js'
 import { attachTrackDamage } from './trackDamageModel.js'
 import { componentStateTimeline } from './componentStateTimeline.js'
 import { moduleCrewStatesAt, moduleCrewTransitionOf } from '../../utils/battlePlaybackLoadoutV2.js'
@@ -99,6 +102,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
     const turretGeo = new THREE.BoxGeometry(2.35, 0.85, 3.3);
     const gunGeo = new THREE.CylinderGeometry(0.14, 0.18, 5.4, 8);
     const grilleGeo = new THREE.BoxGeometry(2.0, 0.4, 0.5);
+    const fireTimes = shotTimesByVehicle(data.shots ?? [])
     const moduleTimelines = new Map<number, ModuleCrewTransition[]>()
     for (const event of data.module_crew_states ?? []) {
       const transition = moduleCrewTransitionOf(event, event.clock)
@@ -138,7 +142,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       lastKnownProxy.visible = false;
       scene.add(lastKnownProxy);
       const v: RuntimeVehicle = { def, group: g, turretG, gunPivot, meshHull: hull, hullGroup: hullG,
-        moduleTimeline,
+        moduleTimeline, gunFireTimes: fireTimes.get(def.eid),
         detachedTurrets: [], proxyVisual: null, glbVisual: null,
         labelAnchor: new THREE.Vector3(), lastKnownPose: null, lastKnownAt: NaN, lastReplaced: false, lastKnownProxy,
         trail: null, tread: null, treadMesh: null };
@@ -162,6 +166,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
   }
 
   const { loadGlb, loadTrackDamage, capture, disposeCache, reportIssue, counts } = createVehicleModelAssets(deps)
+  const gunIndexes = new WeakMap<ReturnType<typeof capture>, Promise<GunEffectIndex | null>>()
   const { collectSuspensionParts, poseGlb, poseGlbRig, glbGunWorld, frameTiming, markSeekSnap, clearSnap } = createVehicleModelPose(deps, { yawAt, hullPitchAt, turretAbsAt, gunPitchAt, rollAt, wrapPi })
 
   async function applyGlbToggle(on: boolean, parentSignal?: AbortSignal, onProgress?: () => void) {
@@ -229,6 +234,24 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
               applyPose(v);
               deps.onModelChanged?.(v.def.eid)
               deps.invalidate();
+              let gunIndex = gunIndexes.get(cache)
+              if (!gunIndex) {
+                gunIndex = loadGunEffectIndex(cache.controller.signal)
+                gunIndexes.set(cache, gunIndex)
+              }
+              void gunIndex.then(index => {
+                if (!index || stopped() || v.glb !== inst) return
+                const exact = resolveExactMountedConfig(v.def, loaded.sd as TankJsonLike)
+                const gun = exact && parts.gunNodes.find(node => /^gun_\d+$/.test(node.name))
+                const authored = index.vehicles[v.def.tank_id]
+                v.gunRecoil = gunRecoilProfile(gun && authored?.recoil?.[gun.name])
+                v.muzzlePoint = muzzlePoint(gun && authored?.muzzles?.[gun.name])
+                v.gunEffect = mountedGunEffect(index, v.def.tank_id,
+                  v.def.turret_local ?? exact?.turret_local, v.def.gun_local ?? exact?.gun_local)
+                if (v.gunEffect) deps.onGunEffectResolved?.(v.gunEffect)
+                applyPose(v)
+                deps.invalidate()
+              })
               if (hasTrackFailure) {
                 // Optional sidecar: the intact GLB must be visible immediately. Attach only when
                 // the model arrives and this exact instance is still the mounted one.

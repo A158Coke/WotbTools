@@ -132,6 +132,7 @@ export interface PlaybackHost extends SceneState, Required<Pick<SessionLifecycle
   visibleAt(v: RuntimeVehicle, t: number): boolean
   confirmedSettings(): RenderTarget
   configureRenderer(target: RenderTarget): void
+  syncSunShadow(): void
   resolveSettings: SessionLifecycleDeps['settings']['resolve']
   commitSettings: SessionLifecycleDeps['settings']['commit']
   applyQualityFeatures(): void
@@ -163,6 +164,7 @@ export interface PlaybackHost extends SceneState, Required<Pick<SessionLifecycle
   contactShadowCtl: ReturnType<typeof import('./contactShadowControl.js').createContactShadowControl>
   vehicleLife: ReturnType<typeof import('./vehicleLife.js').createVehicleLife>
   replacedAt: ReturnType<typeof import('./identity.js').makeReplacedAt>
+  mapParticleDepth: ReturnType<typeof import('../particleDepth.js').createParticleDepth>
   frameMeter: ReturnType<typeof import('../frameMeter.js').createFrameMeter>
   perfProbe: ReturnType<typeof import('./perfProbe.js').createPerfProbe>
   pickReporter: ReturnType<typeof import('./pickReport.js').createPickReporter>

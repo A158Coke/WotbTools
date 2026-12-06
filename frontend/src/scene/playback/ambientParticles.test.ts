@@ -1,3 +1,4 @@
+import { bindMapDestructionParticles } from './mapParticleDestruction.js'
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { makeParticleMaterial } from './ambientParticleShaders.js'
@@ -21,6 +22,182 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('uses finite deterministic births for a map burst and keeps the interval until a native restart', () => {
+    const burst = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0.25, 0.5],
+      startEvent: 'battleStart', offset: 12.125, stopAt: 12.25, stretchVelocity: [1, 0.8] })
+    const { geometry } = buildParticleGeometry(burst)
+    expect(geometry.instanceCount).toBe(15)
+    expect(geometry.getAttribute('aState').getX(0)).toBeCloseTo(0.25 + 1 / 60)
+    expect(geometry.getAttribute('aState').getX(14)).toBeCloseTo(0.5)
+    expect(particleInstanceCount(burst, 14)).toBe(15)
+    const varied = entry({ ...burst, countVariation: 100 })
+    expect(particleInstanceCount(varied)).toBeGreaterThan(15)
+    expect(buildParticleGeometry(varied).geometry.getAttribute('aState').array)
+      .toEqual(buildParticleGeometry(varied).geometry.getAttribute('aState').array)
+    const material = makeParticleMaterial(burst, new THREE.Texture(), particleCycle(burst, 15))
+    expect(material.uniforms.uStopAt.value).toBe(12.25)
+    expect(material.uniforms.uMapSingleCycle.value).toBe(1)
+    expect(material.uniforms.uRepeatCount.value).toBe(0)
+    expect(material.defines.STRETCH_VELOCITY).toBe(1)
+  })
+
+  it('integrates authored drag before a velocity-stretched spark quad', () => {
+    const spark = entry({ ...base, wind: undefined, count: 200, life: .08, lifeVariation: .05,
+      size: [.18, .09], sizeVariation: [.07, .05], mapSingleCycle: true, birthWindow: [0, .1],
+      stretchVelocity: [1, 0], constantForces: [{ mode: 1, power: [1, 1, 1], window: [0, 15] }] })
+    const { geometry } = buildParticleGeometry(spark)
+    const material = makeParticleMaterial(spark, new THREE.Texture(), particleCycle(spark, geometry.instanceCount))
+    expect(geometry.instanceCount).toBeGreaterThan(0)
+    expect(material.defines.FORCE_COUNT).toBe(1)
+    expect(material.defines.STRETCH_VELOCITY).toBe(1)
+  })
+
+  it('replenishes a short fixed-life muzzle flash only inside its authored birth window', () => {
+    const late = entry({ ...base, wind: undefined, mapSingleCycle: true, singleParticle: true,
+      singleReplenish: true, life: .05, lifeVariation: 0, birthWindow: [0, .1] })
+    const { geometry } = buildParticleGeometry(late)
+    expect(geometry.instanceCount).toBe(2)
+    expect(geometry.getAttribute('aState').getX(0)).toBeCloseTo(1 / 60)
+    expect(geometry.getAttribute('aState').getX(1)).toBeCloseTo(4 / 60)
+  })
+
+  it('leaves unmatched impact layers dormant and generates one simulated particle at the matching event', async () => {
+    const scene = new THREE.Group()
+    const impact = { ...base, mapSingleCycle: true, singleParticle: true,
+      birthWindow: [0, .1], offset: .25, wind: undefined, destructibleId: 8011 }
+    scene.userData.ambientParticles = [impact, { ...impact, destructibleId: 8014 }]
+    const built = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(built.materials).toHaveLength(2)
+    const offset = () => built.materials.map(mat => mat.uniforms.uOffset.value)
+    expect(offset()).toEqual([Infinity, Infinity])
+    bindMapDestructionParticles(built.materials, new Map([['8014', 13]]))
+    expect(offset()).toEqual([Infinity, 13.25])
+    bindMapDestructionParticles(built.materials, new Map())
+    expect(offset()).toEqual([Infinity, Infinity])
+    const particle = buildParticleGeometry(entry(impact)).geometry
+    expect(particle.instanceCount).toBe(1)
+    expect(particle.getAttribute('aState').getX(0)).toBeCloseTo(1 / 60)
+  })
+
+  it('carries births across native local-loop restarts and caps them at the complete effect end', () => {
+    const loop = entry({ ...base, duration: .2, count: 60, countVariation: 0,
+      birthWindow: [0, 2 / 60], layerLoop: { finish: 10 / 60, gap: 2 / 60, gapVariation: 0, activeVariation: 0 } })
+    const { geometry } = buildParticleGeometry(loop)
+    expect(geometry.instanceCount).toBe(4)
+    const state = geometry.getAttribute('aState')
+    expect([0, 1, 2, 3].map(index => Math.round(state.getX(index) * 60))).toEqual([1, 2, 6, 7])
+    expect(particleInstanceCount(loop, 3)).toBe(4)
+    const material = makeParticleMaterial(loop, new THREE.Texture(), particleCycle(loop, 4))
+    expect(material.uniforms.uAuthoredBirths.value).toBe(2)
+    expect(material.uniforms.uMapSingleCycle.value).toBe(1)
+    expect(material.uniforms.uDuration.value).toBe(13 / 60)
+    expect(material.uniforms.uBirthEnd.value).toBe(10 / 60)
+    const varying = entry({ ...loop, layerLoop: { ...loop.layerLoop, gapVariation: .02 }, countVariation: 15 })
+    expect(buildParticleGeometry(varying).geometry.getAttribute('aState').array)
+      .toEqual(buildParticleGeometry(varying).geometry.getAttribute('aState').array)
+  })
+
+  it('uses a single stable authored-delay draw for all layers of an effect', async () => {
+    const scene = new THREE.Group()
+    const loop = { ...base, duration: 3, offset: .25, orientation: 2,
+      birthWindow: [0, 1], layerLoop: { finish: 3, gap: 0, gapVariation: 0, activeVariation: 0, startJitter: [5, 5] } }
+    scene.userData.ambientParticles = [loop, { ...loop, orientation: 4 }]
+    const first = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    const second = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    const offsets = first.materials.map(material => material.uniforms.uOffset.value)
+    expect(offsets).toHaveLength(2)
+    expect(offsets[0]).toBeGreaterThan(.25)
+    expect(offsets[0]).toBeLessThan(5.25)
+    expect(offsets[1]).toBe(offsets[0])
+    expect(second.materials.map(material => material.uniforms.uOffset.value)).toEqual(offsets)
+  })
+
+  it('spawns each inner emitter at its own parent birth and clamps that source at death', () => {
+    const row = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0, 0.1],
+      count: 150, countVariation: 0, basis: undefined,
+      nestedSource: { inheritPosition: true, source: {
+        shape: 'point', count: 120, life: 0.1, birthWindow: [0, 0.05], size: [2, 3], sizeVariation: [0, 0],
+        radius: 0, innerRadius: 0, angleBase: 0, angleVariation: 0, range: 0,
+        speed: 2, speedVariation: 0, velocity: [[0, 1]], forces: [],
+      } },
+    })
+    const result = buildParticleGeometry(row)
+    expect(result.instances).toBe(90)
+    expect(particleInstanceCount(row, 80)).toBe(81)
+    const states = result.geometry.getAttribute('aState')
+    expect(states.getX(0)).toBeCloseTo(2 / 60)
+    expect(states.getX(30)).toBeCloseTo(3 / 60)
+    expect(result.geometry.getAttribute('aNestedParent').getX(30)).toBe(2)
+    const { data, samples } = result.nestedPaths!
+    expect(samples).toBe(6)
+    expect(data[2]).toBe(0)
+    expect(data[samples * 4 - 2]).toBeCloseTo(2 * 5 / 60)
+    const rotatedChild = buildParticleGeometry({ ...row,
+      basis: [0, Math.SQRT1_2, 0, Math.SQRT1_2],
+      nestedSource: { ...row.nestedSource!, basis: [0, 0, 0, 1] },
+    })
+    expect(rotatedChild.nestedPaths!.data).toEqual(data)
+    const material = makeParticleMaterial(row, new THREE.Texture(), 1, result.nestedPaths)
+    expect(material.defines.NESTED_PARTICLES).toBe(1)
+    expect(material.uniforms.uNestedInheritPosition.value).toBe(true)
+    expect(material.uniforms.uBirthEnd.value).toBeCloseTo(0.15)
+    const detached = makeParticleMaterial({ ...row, nestedSource: { ...row.nestedSource!, inheritPosition: false } },
+      new THREE.Texture(), 1, result.nestedPaths)
+    expect(detached.uniforms.uNestedInheritPosition.value).toBe(false)
+    expect(detached.vertexShader).toContain('effectTime - aNestedParent.y : aNestedParent.z')
+  })
+
+  it('seeds birth tint and native wind columns reproducibly for a finite spark', () => {
+    const burst = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0, 0.2],
+      frequencyWinds: [{ window: [0, 15], direction: [0, 0, 0.3], power: 15, frequency: 5, bias: 1 }],
+      birthTint: [[[0, 1]], [[0, 0.25], [1, 1]], [[0, 0]], [[0, 1]]],
+    })
+    const first = buildParticleGeometry(burst).geometry
+    const second = buildParticleGeometry(burst).geometry
+    const columns = first.getAttribute('aWindColumn')
+    const tint = first.getAttribute('aBirthTint')
+    expect(columns.array).toEqual(second.getAttribute('aWindColumn').array)
+    expect(tint.array).toEqual(second.getAttribute('aBirthTint').array)
+    expect(Array.from(columns.array).every(c => Number.isInteger(c) && c >= 0 && c < 59)).toBe(true)
+    expect([tint.getX(0), tint.getZ(0), tint.getW(0)]).toEqual([1, 0, 1])
+    expect(tint.getY(0)).toBeGreaterThanOrEqual(0.24)
+    const material = makeParticleMaterial(burst, new THREE.Texture(), 1)
+    expect(material.defines).toMatchObject({ FREQUENCY_WINDS: 1, BIRTH_TINT: 1 })
+    expect(material.uniforms.uWindNoise.value.image).toMatchObject({ width: 59, height: 59 })
+  })
+
+  it('accepts an authored turbulence-only wind and keeps its noise axes', () => {
+    const burst = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0, 0.1],
+      life: 0.08, lifeVariation: 0.05,
+      frequencyWinds: [{ window: [0, 15], direction: [0, 1, 0], power: 0, frequency: 0, bias: 1,
+        turbulence: 1, turbulenceFrequency: 0, backward: 50, velocityTurbulence: false }],
+    })
+    const { geometry } = buildParticleGeometry(burst)
+    const material = makeParticleMaterial(burst, new THREE.Texture(), geometry.instanceCount)
+    expect(material.defines.FREQUENCY_WINDS).toBe(1)
+    const value = material.uniforms.uFrequencyWindTurbulence.value[0]
+    expect([value.x, value.y, value.z, value.w]).toEqual([1, 0, 50, 0])
+    expect(material.uniforms.uWindNoise.value.image).toMatchObject({ width: 59, height: 59 })
+    expect(material.vertexShader).toContain('float windSeed = fract(sin(')
+    expect(material.vertexShader).not.toContain('mod(aWindColumn, 100.0)')
+  })
+
+  it('requests only shared and matching map-variant atlases', async () => {
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = [
+      base, { ...base, texture: 8, mdVariant: 'day' }, { ...base, texture: 9, mdVariant: 'night' },
+    ]
+    const getDependency = vi.fn(async () => new THREE.Texture())
+    const gltf = { scene, parser: { getDependency } }
+    const active = await buildAmbientParticles(gltf, 'day')
+    expect(active.materials).toHaveLength(2)
+    expect(getDependency.mock.calls).toEqual([['texture', 7], ['texture', 8]])
+    getDependency.mockClear()
+    const unknown = await buildAmbientParticles(gltf, null)
+    expect(unknown.materials).toHaveLength(1)
+    expect(getDependency).toHaveBeenCalledExactlyOnceWith('texture', 7)
+  })
+
   it('builds analytic instances per layer and loads the atlas once', async () => {
     const scene = new THREE.Group()
     scene.userData.ambientParticles = [base, { ...base, blend: 'additive' }, { ...base, shape: 'ellipse' }]
@@ -56,6 +233,22 @@ describe('scene-add particle effects', () => {
     const result = await buildAmbientParticles({ scene, parser: { getDependency } })
     expect(getDependency.mock.calls.map(([, id]) => id)).toEqual([8, 7])
     expect(result.group.children).toHaveLength(1)
+  })
+
+  it('keeps both authored orientation entries for the velocity-facing muzzle flash', async () => {
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = [{ ...base, wind: undefined, orientation: 6,
+      mapSingleCycle: true, birthWindow: [0, 0.1], startEvent: 'battleStart', offset: 2.19,
+      blend: 'additive', fresnel: [0, 1], stretchVelocity: [1, 2] }]
+    const result = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(result.group.children).toHaveLength(2)
+    expect(result.materials.map(({ uniforms }) => uniforms.uPlaneAxis.value)).toEqual([2, 4])
+    for (const material of result.materials) {
+      expect(material.defines).toMatchObject({ RATE_FRESNEL: 1, STRETCH_VELOCITY: 1 })
+      expect(material.uniforms.uRateFresnel.value.toArray()).toEqual([0, 1])
+      expect(material.uniforms.uStretchVelocity.value.toArray()).toEqual([1, 2])
+      expect(material.vertexShader).toContain('facing = abs(cross(across, along).z)')
+    }
   })
 
   it('shares a bounded instance budget across emitters and orientation planes', async () => {

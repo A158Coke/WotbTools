@@ -142,6 +142,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     getWaterMeshes: () => mapWorld.waterMeshes(),
     getWaterLevel: () => mapWorld.waterLevel(),
     getExcludedRoots: () => [mapWorld.grassRoot(), battle.fxRoot(), annotationScene.annotationRoot()],
+    getRefractionExcludedRoots: () => mapWorld.mapScenery()?.children.filter(root => root.userData.mapAmbientEffect === true),
     qualityKey: () => S.QKEY,
     debug: S.DEBUG,
   });
@@ -165,6 +166,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     showMarkerStatus: () => labels.showMarkerStatus(),
     invalidate: S.invalidate,
     onModelChanged: (eid) => cameraRuntime.refreshFollowMinDistance(eid),
+    onGunEffectResolved: (path) => ready().battle.prepareMuzzle(path),
     visibleAt: (v, t) => S.visibleAt(v, t),
     sceneLifeAt: (v, t) => S.sceneLifeAt(v, t),
     replacedAt: (eid, t) => S.replacedAt(eid, t),
@@ -204,6 +206,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
   });
 
   const battle = createBattleRuntime({
+    bindMuzzleFog: mapWorld.bindDynamicFog,
     getData: () => S.DATA,
     getT: () => S.T,
     getScene: () => S.scene ?? null,

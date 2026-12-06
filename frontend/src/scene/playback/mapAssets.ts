@@ -1,11 +1,18 @@
+import { bindMapDestructionParticles } from './mapParticleDestruction.js'
 import * as THREE from 'three'
 import { registerTextureDependency } from '../materialDispose.js'
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { Group, InstancedMesh, Mesh, Object3D, ShaderMaterial, Texture } from 'three'
 import { sceneHasSkyFlags, strictSurfacesOf, isWaterNode as isWaterNodeRule } from '../sceneryAssemblyRules.js'
 import { resolveSceneryExtras, makeTexResolvers, assembleSceneryMaterials } from '../sceneryAssembly.js'
 import { applyMaterialTextureAnisotropy } from '../sceneryMaterials.js'
-import { pruneForeignVariantsDetailed, activeVariantOf } from '../variantFilter.js'
+import { pruneForeignVariantsDetailed, activeVariantOf, matchesMapVariant } from '../variantFilter.js'
 import { mergeCoincidentWaterMeshes } from './waterMerge.js'
+import { buildAmbientSprites } from './ambientSprites.js'
+import { buildAmbientParticles } from './ambientParticles.js'
+import { buildAttachmentMeshParticles } from '../tankViewer/attachmentMeshParticles.js'
+import { canCastScenerySunShadow } from './sunShadow.js'
+import { bakeMapMotionLightmap, hideInitialMapMotionBranches, installMapMotion } from './mapMotion.js'
 import { makeWaterCoast, buildCorridorRefineMask } from '../groundPass.js'
 import {
   collectInstanceEntries, groupInstanceBatches, buildInstancedMesh, buildStandaloneLightmappedMeshes,
@@ -76,6 +83,7 @@ export interface MapAssemblyWrites {
 export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').ParsedGltf, ctx: MapAssemblyContext): Promise<{ stale: boolean; writes: MapAssemblyWrites }> {
   const { DATA, Q, DEBUG, groundLayers } = ctx;
   const writes: MapAssemblyWrites = {};
+  hideInitialMapMotionBranches(gltf.scene);
   const skyFlagsAvailable = sceneHasSkyFlags(gltf.scene);
   const variantMappingIncomplete = gltf.scene.userData?.variantMappingIncomplete === true;
   const variantPrune = pruneForeignVariantsDetailed(gltf.scene as Object3D & import('../variantFilter.js').VariantPruneNode, DATA.meta.map_id);
@@ -95,14 +103,23 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
       ? '导出器标记变体映射不完整，已 fail-closed 隐藏带标记节点'
       : '变体映射缺失/未知，已隐藏全部带标记节点');
   }
-  const sceneryExtras = await resolveSceneryExtras(gltf, ctx.stale,
-    error => ctx.noteAsset('scenery-textures', 'failed', String(error).slice(0, 200)));
-  if (ctx.stale()) { ctx.disposeObject3D(gltf.scene); return { stale: true, writes }; }
+  const [sceneryExtras, ambient, particles, meshParticles] = await Promise.all([
+    resolveSceneryExtras(gltf, ctx.stale, error => ctx.noteAsset('scenery-textures', 'failed', String(error).slice(0, 200))),
+    buildAmbientSprites(gltf, activeVariant), buildAmbientParticles(gltf, activeVariant),
+    buildAttachmentMeshParticles({ scene: gltf.scene, parser: (gltf.parser ?? undefined) as GLTF['parser'] | undefined },
+      row => matchesMapVariant(row, activeVariant)),
+  ]);
+  if (ctx.stale()) {
+    ctx.disposeObject3D(gltf.scene);
+    ctx.disposeObject3D(ambient.group);
+    ctx.disposeObject3D(particles.group);
+    ctx.disposeObject3D(meshParticles.group);
+    return { stale: true, writes };
+  }
   const strictSurfaces = strictSurfacesOf(gltf.scene);
   const isWaterNode = (name: string, mat: import('../sceneryAssemblyRules.js').SurfaceMaterial | null | undefined) =>
     isWaterNodeRule(name, mat, { strictSurfaces });
-  const { maskTexOf, lmTexOf, detailTexOf, envTexOf, waterTexOf, decalTexOf } =
-    makeTexResolvers(gltf, sceneryExtras);
+  const masks = makeTexResolvers(gltf, sceneryExtras);
   const sceneryMeshes: SceneryMeshSample[] = [];
   let waterCoast: WaterCoastField | null = null;
   if (ctx.heightField && ctx.heightMeta) {
@@ -129,9 +146,14 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   }
   const { animLayerMats: assembledAnimMats } = assembleSceneryMaterials(gltf, {
     strictSurfaces,
-    masks: { maskTexOf, lmTexOf, detailTexOf, envTexOf, waterTexOf, decalTexOf },
+    masks,
     groundLayers, waterCoast, debug: DEBUG,
-    onMesh: (o, waterMarked) => { sceneryMeshes.push({ o, water: waterMarked }); },
+    onMesh: (o, waterMarked) => {
+      if (o.userData.mapMotion === true) {
+        bakeMapMotionLightmap(o);
+        if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
+      } else sceneryMeshes.push({ o, water: waterMarked });
+    },
     skyFlagsAvailable,
   });
 
@@ -157,8 +179,8 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
     writes.waterLevel = waterLevel;
   }
 
-  writes.animLayerMats = assembledAnimMats;
-  if (DEBUG) window.__animLayerMats = assembledAnimMats.length;
+  writes.animLayerMats = [...assembledAnimMats, ...ambient.materials, ...particles.materials, ...meshParticles.materials];
+  if (DEBUG) window.__animLayerMats = writes.animLayerMats.length;
   if (DEBUG) {
     const waterMats: THREE.ShaderMaterial[] = [];
     gltf.scene.traverse((node) => {
@@ -181,6 +203,11 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   mapScenery.rotation.order = 'YXZ';
   mapScenery.rotation.set(-Math.PI / 2, Math.PI, 0);
   mapScenery.add(gltf.scene);
+  for (const effect of [ambient, particles, meshParticles]) {
+    if (!effect.materials.length) continue;
+    effect.group.userData.mapAmbientEffect = true;
+    mapScenery.add(effect.group);
+  }
   ctx.scene.add(mapScenery);
   writes.mapScenery = mapScenery;
   ctx.onSceneryMounted(mapScenery, waterCoast ? (waterCoast.heightTex ?? null) : null);
@@ -200,7 +227,9 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
 
 
   gltf.scene.updateMatrixWorld(true);
-  const allEntries: SlottedEntry[] = canonicalizeEntryMaterials(collectInstanceEntries(gltf.scene));
+  const allEntries: SlottedEntry[] = canonicalizeEntryMaterials(
+    collectInstanceEntries(gltf.scene).filter(entry => entry.node.userData.mapMotion !== true),
+  );
   const batchable = (e: SlottedEntry) =>
     !(e.node.userData && e.node.userData.isSky)
       && !isWaterNode(e.name, e.material)
@@ -303,8 +332,19 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   writes.meshOwner = meshOwner;
   writes.destruct = destruct;
   mapScenery.updateMatrixWorld(true);
+  // Single-cascade sun shadow: scenery/terrain are casters only (tanks receive;
+  // the lightmapped ground keeps its baked shadows and never samples this map).
+  gltf.scene.traverse((node) => {
+    const o = node as THREE.Mesh
+    if (!o.isMesh) return
+    o.castShadow = canCastScenerySunShadow(o)
+  });
   gltf.scene.traverse((o) => { o.matrixAutoUpdate = false; });
   mapScenery.matrixAutoUpdate = false;
+  const destructionTimes = new Map(destruct?.states.filter(state => state.prop !== 3)
+    .map(state => [String(state.inst.id), state.clock]));
+  bindMapDestructionParticles(particles.materials, destructionTimes);
+  installMapMotion(mapScenery, gltf, destructionTimes);
   writes.variantLabel = activeVariant;
   return { stale: false, writes };
 }
