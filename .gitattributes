@@ -19,3 +19,11 @@ frontend/scripts/verify-agent-wasm-dist.mjs text eol=lf
 /infra/ansible/** text eol=lf
 # Agent 版本比较引擎：ZIP 按二进制原样保存，避免换行归一化破坏内容寻址哈希。
 /frontend/src/version-compare/engine/sources.zip binary
+
+# WG 候选在 Linux/WSL 运行，工具锁校验也依赖原始字节。
+deploy/assets/Caddyfile text eol=lf
+deploy/assets/dataset.sh text eol=lf
+deploy/assets/verify.sh text eol=lf
+deploy/assets/rehearse-wg-candidate.sh text eol=lf
+tools/wg_assets.lock.json text eol=lf
+tools/wg-assets/** text eol=lf
