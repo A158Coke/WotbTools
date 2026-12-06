@@ -94,6 +94,12 @@ describe('native animated-flow particle atlas', () => {
     expect(material.defines.MESH_FLOW).toBe(0)
     expect(material.uniforms.uFlow.value).toBe(flow)
     expect(material.uniforms.uMask.value).toBe(mask)
+    // The native atlas is one already-born particle: the emission end only
+    // rejects an empty window; lifetime alone cuts it off. Keep the single-mesh
+    // path's birth-time check distinct from it.
+    expect(material.fragmentShader).toContain('uTiming.x >= uTiming.y')
+    expect(material.fragmentShader).not.toContain('phase >= uTiming.y')
+    expect(material.fragmentShader).toContain('birth >= uTiming.y')
     material.uniforms.uTime.value = 0.25
     const particle = group.children[0]
     particle.onBeforeRender({} as THREE.WebGLRenderer, scene, new THREE.Camera(), geometry, material, group)

@@ -179,8 +179,10 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
           float phase = mod(elapsed, uDuration);
         #endif
         #if MESH_NATIVE_ATLAS
+          // One already-born particle: the emission end only rejects an empty
+          // window; the authored lifetime, not the emission end, cuts it off.
           float age = phase - uTiming.x;
-          if (age < 0.0 || age >= uTiming.z || phase >= uTiming.y) discard;
+          if (uTiming.x >= uTiming.y || age < 0.0 || age >= uTiming.z) discard;
           float count = 1.0;
         #elif SINGLE_MESH_PARTICLE
           if (phase < uTiming.x) discard;
