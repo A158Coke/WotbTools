@@ -34,5 +34,11 @@ export function verifiedWindowsDownload(value: unknown, trust: unknown) {
   const record = windowsDownload(value)
   if (!record || !object(value) || !object(trust) || trust.enabled !== true ||
       value.channel !== trust.channel || record.pin !== trust.pin || record.publisher !== trust.publisher) return null
+  if (record.preview && (
+    typeof value.source !== 'string' || !/^[a-f0-9]{40}$/.test(value.source) ||
+    value.source !== value.frontendSource || value.source !== trust.source ||
+    record.version !== trust.version || record.sha256 !== trust.sha256 ||
+    record.size !== trust.size || record.url !== trust.url
+  )) return null
   return record
 }

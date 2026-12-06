@@ -7,12 +7,25 @@ inputs:
 runs:
   using: composite
   steps:
+    - id: report
+      continue-on-error: true
+      shell: bash
+      env:
+        REPORT_PHASE: ${{ inputs.phase }}
+      run: |
+        case "$REPORT_PHASE" in stage|publish) ;; *) exit 1 ;; esac
+        jq -e --arg phase "$REPORT_PHASE" '
+          .schemaVersion == 2 and .run.phase == $phase and
+          (.target | type == "object") and (.steps | type == "object") and
+          (.result | type == "object")
+        ' "$RUNNER_TEMP/android-delta-diagnostics/$REPORT_PHASE-report.json" >/dev/null
     - id: upload
+      if: steps.report.outcome == 'success'
       continue-on-error: true
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: android-delta-${{ inputs.phase }}-${{ github.run_id }}-${{ github.run_attempt }}
-        path: ${{ runner.temp }}/delta-${{ inputs.phase }}.json
+        path: ${{ runner.temp }}/android-delta-diagnostics/${{ inputs.phase }}-report.json
         if-no-files-found: error
         retention-days: 30
     - if: always() && steps.upload.outcome != 'success'

@@ -56,7 +56,7 @@ Component（可选）       --button-primary-bg: var(--color-accent)     仅复�
 | DC-THM-01 | MUST | 四季主题 | 布局、组件结构、字号、交互完全一致，只替换语义 token 与氛围插槽；不按主题 fork 业务实现，组件不出现主题判断 | 无 | `src/ui-profile-fork-guard.test.js` |
 | DC-THM-02 | MUST | 全站材质验收 | 背景图、装饰渐变与玻璃材质的生产使用必须通过真实叠合背景可读性、触摸可达、设备性能与降级验收；§2 的插槽与 §2.1 页面级玻璃只是当前实现基线，允许经证据验证的设计探索扩展材质到其他区域（包括数据区），不能因旧白名单而拒绝原型 | 不得弱化对比度与业务数据可读性 | 四主题真实背景取样 + 交互/设备验证 |
 | DC-THM-03 | MAY | 工作区页面 | 在数据区之上放一个 Showcase Hero | 无 | 人工 |
-| DC-THM-04 | MUST | Showcase Hero | 只放在数据区之上，不进入表格、筛选、表单、抽屉；expanded 档首屏必须能看到数据区 | 无 | 每页 PR 大屏截图，人工 |
+| DC-THM-04 | MUST | Showcase Hero | 只放在数据区之上，不进入表格、筛选、表单、抽屉；`showcase` 的完整档首屏必须能看到数据区。`cover` 优先保留封面主体和入口，短屏或数据区空间不足时，操作、结果及页尾须可滚动触达 | 无 | 每页 PR 截图，`cover` 验证实际滚动 |
 | DC-THM-05 | MUST | Showcase Hero | 文字落在主题遮罩（`--theme-hero-scrim*`）压出的纯色区上，最差取样点满足 §3 对比度，四套主题都测 | 无 | 人工取样 |
 | DC-THM-06 | MUST | Showcase Hero | `prefers-reduced-motion: reduce` 下无动效 | 无 | 人工；首页由 `pnpm run test:browser-home` 覆盖动效 |
 | DC-THM-07 | MUST | 主题 token | 四套主题的文字 / UI 色在各自四层表面上的最差对比度达到 AA（正文 ≥ 4.5，UI ≥ 3，强调色上的文字 ≥ 4.5）；实际应用的玻璃表面还要按真实 wide / portrait 背景图与 `--theme-backdrop-scrim` 逐像素合成后取样 | 无 | `src/styles/tokens/color-contrast.test.ts` |

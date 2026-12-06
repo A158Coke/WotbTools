@@ -17,3 +17,5 @@
 frontend/scripts/verify-agent-wasm-dist.mjs text eol=lf
 /ops/add-node text eol=lf
 /infra/ansible/** text eol=lf
+# Agent 版本比较引擎：ZIP 按二进制原样保存，避免换行归一化破坏内容寻址哈希。
+/frontend/src/version-compare/engine/sources.zip binary

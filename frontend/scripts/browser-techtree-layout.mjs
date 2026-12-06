@@ -386,7 +386,19 @@ try {
     try {
       await page.enable()
       await page.emulate(scenario)
-      await page.goto(`${origin}/?view=agent-techtree&nation=${NATION}&assets=${encodeURIComponent(assets.origin)}`)
+      if (scenario.name === 'desktop-1440x900') {
+        let paused
+        cdp.client.on('Fetch.requestPaused', (req, owner) => { if (owner === sessionId) paused = req.requestId })
+        await cdp.client.send('Fetch.enable', { patterns: [{ urlPattern: `*/research/tech_tree/${NATION}.json` }] }, sessionId)
+        await cdp.client.send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('wotb-lang', 'en')" }, sessionId)
+        await cdp.client.send('Page.navigate', { url: `${origin}/?view=agent-techtree&nation=${NATION}&assets=${encodeURIComponent(assets.origin)}` }, sessionId)
+        await page.waitForValue("document.querySelector('.tt-status')?.textContent", value => value === 'Loading the tech tree…')
+        assert.ok(paused, 'real tree request held while translated status is visible')
+        await cdp.client.send('Fetch.continueRequest', { requestId: paused }, sessionId)
+        await cdp.client.send('Fetch.disable', {}, sessionId)
+      } else {
+        await page.goto(`${origin}/?view=agent-techtree&nation=${NATION}&assets=${encodeURIComponent(assets.origin)}`)
+      }
       await page.waitForValue(
         'document.querySelectorAll(".tt-cell").length',
         count => count >= ROWS * COLS,

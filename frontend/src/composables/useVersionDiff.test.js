@@ -2,17 +2,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const ORIGIN = 'https://assets.example.com'
+const worker = vi.hoisted(() => ({
+  computeVersionSummary: vi.fn(),
+  readVersionDetail: vi.fn(),
+}))
+vi.mock('../version-compare/compareClient.js', () => worker)
 
 const PAIR = {
-  from: { dataset: '11.21.0_1', release: '20261120-aaaa', manifestSha256: 'a'.repeat(64) },
-  to: { dataset: '11.22.0', release: '20261126-bbbb', manifestSha256: 'b'.repeat(64) },
+  from: { dataset: '11.21.0_1', release: '20261120-aaaa', manifestSha256: 'a'.repeat(64), contentDigest: 'sha256:a' },
+  to: { dataset: '11.22.0', release: '20261126-bbbb', manifestSha256: 'b'.repeat(64), contentDigest: 'sha256:b' },
   path: '11.21.0_1/20261120-aaaa/11.22.0/20261126-bbbb',
 }
 const INDEX = {
   schema: 1, default: '11.22.0',
   datasets: [PAIR.from, PAIR.to].map(side => ({ id: side.dataset, label: side.dataset,
     release: side.release, manifest_sha256: side.manifestSha256, status: 'active',
-    content_digest: `sha256:${side.manifestSha256}` })),
+    content_digest: side.contentDigest })),
 }
 
 async function load({ url = '/', origin = ORIGIN, fetchImpl = null } = {}) {
@@ -30,6 +35,7 @@ function catalogFetch(doc = INDEX) {
 
 describe('useVersionDiff', () => {
   beforeEach(() => {
+    vi.resetAllMocks()
     localStorage.clear()
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
@@ -40,9 +46,9 @@ describe('useVersionDiff', () => {
     localStorage.clear()
   })
 
-  it('builds dataset and pair asset urls from the asset origin', async () => {
+  it('builds dataset asset urls from the asset origin', async () => {
     const {
-      datasetAssetUrl, datasetCoverUrl, datasetMap2dUrl, datasetTankImageUrl, pairAssetUrl,
+      datasetAssetUrl, datasetCoverUrl, datasetMap2dUrl, datasetTankImageUrl,
     } = await load()
     expect(datasetAssetUrl('11.21.0_1', '/tank_images/42.webp'))
       .toBe(`${ORIGIN}/v/11.21.0_1/tank_images/42.webp`)
@@ -54,8 +60,6 @@ describe('useVersionDiff', () => {
       .toBe(`${ORIGIN}/v/11.22.0/map2d/karelia.webp`)
     expect(datasetCoverUrl('11.22.0', 'karelia'))
       .toBe(`${ORIGIN}/v/11.22.0/cover/karelia.webp`)
-    expect(pairAssetUrl(PAIR, 'summary.json'))
-      .toBe(`${ORIGIN}/compare/v1/${PAIR.path}/summary.json`)
   })
 
   it('strips a versioned ?assets= origin before building urls', async () => {
@@ -103,13 +107,15 @@ describe('useVersionDiff', () => {
     const [baseline, target] = INDEX.datasets
     const preview = { ...baseline, id: '11.4.0.138-r5', release: 'test-r5', variant: 'preview' }
     const revoked = { ...target, id: '11.20.0', status: 'revoked' }
-    const { loadVersionDiffCatalog, createDiffPair, pairAssetUrl } = await load({ fetchImpl: catalogFetch({
+    const { loadVersionDiffCatalog, createDiffPair } = await load({ fetchImpl: catalogFetch({
       ...INDEX, datasets: [baseline, revoked, preview, target],
     }) })
     const state = await loadVersionDiffCatalog()
     expect(state.versions).toEqual([baseline, preview, target])
-    expect(pairAssetUrl(createDiffPair(target, preview), 'summary.json')).toBe(
-      `${ORIGIN}/compare/v1/11.22.0/20261126-bbbb/11.4.0.138-r5/test-r5/summary.json`)
+    expect(createDiffPair(target, preview)).toMatchObject({
+      from: { dataset: target.id, release: target.release, contentDigest: target.content_digest },
+      to: { dataset: preview.id, release: preview.release, contentDigest: preview.content_digest },
+    })
     for (const version of [{ release: '' }, { release: 123 }, { manifest_sha256: 'bad' }]) {
       const bad = await load({ fetchImpl: catalogFetch({ ...INDEX, datasets: [{ ...baseline, ...version }] }) })
       expect((await bad.loadVersionDiffCatalog()).status).toBe('error')
@@ -137,18 +143,21 @@ describe('useVersionDiff', () => {
     },
     tanks: [],
   }
-  it('fetches per-pair summary, tank and map documents by relative path', async () => {
-    const docs = {
-      [`${ORIGIN}/compare/v1/${PAIR.path}/summary.json`]: SUMMARY,
-      [`${ORIGIN}/compare/v1/${PAIR.path}/tanks/42.json`]: { tankId: 42 },
-      [`${ORIGIN}/compare/v1/${PAIR.path}/maps/7.json`]: { mapId: 7 },
-    }
-    const fetchMock = vi.fn(async url => ({ ok: true, json: async () => docs[url] }))
+  it('requests summary, tank and map results from the same local ordered comparison', async () => {
+    const fetchMock = vi.fn()
+    worker.computeVersionSummary.mockResolvedValue(SUMMARY)
+    worker.readVersionDetail.mockResolvedValueOnce({ tankId: 42 }).mockResolvedValueOnce({ mapId: 7 })
     const { fetchPairSummary, fetchTankDiff, fetchMapDiff } = await load({ fetchImpl: fetchMock })
 
     await expect(fetchPairSummary(PAIR)).resolves.toEqual(SUMMARY)
     await expect(fetchTankDiff(PAIR, 42)).resolves.toEqual({ tankId: 42 })
     await expect(fetchMapDiff(PAIR, 7)).resolves.toEqual({ mapId: 7 })
+    expect(worker.computeVersionSummary).toHaveBeenCalledWith(ORIGIN, [PAIR.from, PAIR.to])
+    expect(worker.readVersionDetail.mock.calls).toEqual([
+      [ORIGIN, [PAIR.from, PAIR.to], 'tank', 42],
+      [ORIGIN, [PAIR.from, PAIR.to], 'map', 7],
+    ])
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('rejects a summary whose pair identity is stale or missing', async () => {
@@ -156,12 +165,12 @@ describe('useVersionDiff', () => {
       ...SUMMARY,
       pair: { from: { dataset: '11.21.0_1', release: '20261110-old' }, to: SUMMARY.pair.to },
     }
-    const fetchStale = vi.fn(async () => ({ ok: true, json: async () => stale }))
-    const staleLoad = await load({ fetchImpl: fetchStale })
+    worker.computeVersionSummary.mockResolvedValue(stale)
+    const staleLoad = await load()
     await expect(staleLoad.fetchPairSummary(PAIR)).rejects.toThrow('版本身份')
 
-    const missing = vi.fn(async () => ({ ok: true, json: async () => ({ schema: 1, tanks: [] }) }))
-    const missingLoad = await load({ fetchImpl: missing })
+    worker.computeVersionSummary.mockResolvedValue({ schema: 1, tanks: [] })
+    const missingLoad = await load()
     await expect(missingLoad.fetchPairSummary(PAIR)).rejects.toThrow('版本身份')
 
     // 两侧都省略 release：不能因为 undefined === undefined 就放行（与门禁同一口径）。
@@ -169,8 +178,8 @@ describe('useVersionDiff', () => {
       schema: 1,
       pair: { from: { dataset: '11.21.0_1' }, to: { dataset: '11.22.0' } },
     }
-    const noReleaseFetch = vi.fn(async () => ({ ok: true, json: async () => noRelease }))
-    const noReleaseLoad = await load({ fetchImpl: noReleaseFetch })
+    worker.computeVersionSummary.mockResolvedValue(noRelease)
+    const noReleaseLoad = await load()
     await expect(noReleaseLoad.fetchPairSummary(PAIR)).rejects.toThrow('版本身份')
   })
 
@@ -204,8 +213,8 @@ describe('useVersionDiff', () => {
   })
 
   it('rejects a summary with an unsupported schema', async () => {
-    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ schema: 9 }) }))
-    const { fetchPairSummary } = await load({ fetchImpl: fetchMock })
+    worker.computeVersionSummary.mockResolvedValue({ schema: 9 })
+    const { fetchPairSummary } = await load()
     await expect(fetchPairSummary(PAIR)).rejects.toThrow('schema')
   })
 

@@ -29,15 +29,17 @@ interface SectionHero {
   position: string
   mobilePosition: string
   compactPosition?: string
+  coverPosition?: string
+  coverMobilePosition?: string
 }
 
 export const SECTION_HEROES: Record<SectionHeroId, SectionHero> = {
-  hof: { image: heroHof, position: 'center 45%', mobilePosition: '22% center' },
-  mark3: { image: heroMark3, position: 'center 45%', mobilePosition: '18% center' },
+  hof: { image: heroHof, position: 'center 45%', mobilePosition: '22% center', coverMobilePosition: '75% center' },
+  mark3: { image: heroMark3, position: 'center 45%', mobilePosition: '18% center', coverMobilePosition: '75% center' },
   replay: { image: heroReplay, position: 'center 48%', mobilePosition: '45% center', compactPosition: 'center 50%' },
-  tankopedia: { image: heroTankopedia, position: 'center 45%', mobilePosition: '18% center' },
+  tankopedia: { image: heroTankopedia, position: 'center 45%', mobilePosition: '18% center', coverPosition: 'center 64%', coverMobilePosition: '75% center' },
   maps: { image: heroMaps, position: 'center 45%', mobilePosition: '22% center' },
-  events: { image: heroEvents, position: 'center 45%', mobilePosition: '40% center' },
+  events: { image: heroEvents, position: 'center 45%', mobilePosition: '40% center', coverPosition: 'center 55%', coverMobilePosition: '65% center' },
   community: { image: heroCommunity, position: 'center 45%', mobilePosition: '45% center' },
   profile: { image: heroProfile, position: 'center 45%', mobilePosition: '45% center' },
   docs: { image: heroDocs, position: 'center 45%', mobilePosition: '42% center' },
@@ -51,5 +53,7 @@ export function sectionHeroStyle(section: SectionHeroId): Record<string, string>
     '--hero-pos': hero.position,
     '--hero-pos-mobile': hero.mobilePosition,
     ...(hero.compactPosition ? { '--hero-pos-compact': hero.compactPosition } : {}),
+    ...(hero.coverPosition ? { '--hero-pos-cover': hero.coverPosition } : {}),
+    ...(hero.coverMobilePosition ? { '--hero-pos-cover-mobile': hero.coverMobilePosition } : {}),
   }
 }

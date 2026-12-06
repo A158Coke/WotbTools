@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { assetProvider } from '../assetProvider.js'
-import { attachmentPreviewStates, attachmentVariantFiles, cosmeticPath, selectAttachmentPreviewState } from './appearance.js'
+import { attachmentPreviewStates, attachmentVariantFiles, camouflagePreviewStates, cosmeticPath, selectAttachmentPreviewState } from './appearance.js'
 import type { AppearanceResult, AppearanceSelection, GarageChoice } from './appearance.js'
 import { createProjectedPaintLoader } from './projectedPaint.js'
 import { setupAttachmentAnimation, setupCosmeticMotion } from './cosmeticMotion.js'
@@ -189,9 +189,11 @@ export function createAppearanceScene(deps: {
     }
   }
   async function load(dir: string, file: string) {
-    const { scene: model, parser, animations = [] } = await loader.loadAsync(assetProvider.url(cosmeticPath(dir, file)))
+    const gltf = await loader.loadAsync(assetProvider.url(cosmeticPath(dir, file)))
+    const { scene: model, parser, animations = [] } = gltf
+    const scenes = gltf.scenes?.length ? gltf.scenes : [model]
     const anisotropy = deps.textureAnisotropy?.() ?? 1
-    if (deps.textureAnisotropy) applyMaterialTextureAnisotropy(model, anisotropy)
+    if (deps.textureAnisotropy) for (const scene of scenes) applyMaterialTextureAnisotropy(scene, anisotropy)
     if (dir === 'garage') {
       try {
         await configureGarageLighting(model, index => parser.getDependency('texture', index), anisotropy)
@@ -199,11 +201,11 @@ export function createAppearanceScene(deps: {
         deps.disposeDetachedModel(model)
         throw error
       }
-    } else model.traverse(node => {
+    } else for (const scene of scenes) scene.traverse(node => {
       const mesh = node as THREE.Mesh
       if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true
     })
-    return { model, parser, animations }
+    return { model, parser, animations, scenes }
   }
   function show() {
     const visual = deps.paintAllowed()
@@ -255,8 +257,13 @@ export function createAppearanceScene(deps: {
       })])
     } else garage.clear()
     if (paintChoice) {
-      work.push(['paint', paint.select(paintChoice.key, async () => {
-        const preset = paintChoice.presets?.[tankId]
+      const preset = paintChoice.presets?.[tankId]
+      const state = selectAttachmentPreviewState(camouflagePreviewStates(preset), !!garageChoice, selection.attachmentState)
+      const stateEntry = state ? preset?.preview.states?.[state] : undefined
+      // The replay counter belongs in the slot key: clicking 重播 must rebuild
+      // the layer even when no attachment is selected, so the legendary skin's
+      // animation clock and hide-at timer restart from zero.
+      work.push(['paint', paint.select(JSON.stringify([paintChoice.key, state, selection.attachmentReplay ?? 0]), async () => {
         if (!preset) {
           const projected = await paintLoader(tank, tankId, paintChoice.key)
           return projected
@@ -265,7 +272,12 @@ export function createAppearanceScene(deps: {
             : null
         }
         if (!preset.preview.file) return null
-        const { model: skin, parser, animations } = await load('camouflage', preset.preview.file)
+        const { parser, animations, scenes } = await load('camouflage', preset.preview.file)
+        // A stateful preset declares every state as a scene of the shared GLB.
+        // Only the selected scene root enters the scene graph: each state
+        // rebuild re-parses the file, and parenting inactive scenes would feed
+        // invisible meshes into the aim raycaster's first-hit window.
+        const skin = scenes[stateEntry?.scene ?? 0] ?? scenes[0]
         const particles = await setupParticleEffects(skin, parser)
         const skeleton = setupAttachmentAnimation(skin, animations)
         const motion = setupCosmeticMotion(skin)
@@ -278,6 +290,7 @@ export function createAppearanceScene(deps: {
           activeLegendary = null
           tank.visible = tankWasVisible
         }
+        let begin: number | undefined
         return { layer: {
           softMaterials: particles?.softMaterials,
           show(active) {
@@ -293,6 +306,11 @@ export function createAppearanceScene(deps: {
             particles?.update(now)
             skeleton?.update(now)
             motion?.update(now)
+            begin ??= now
+            const hideAt = skin.userData.wotbAttachmentHideAt
+            if (typeof hideAt === 'number' && Number.isFinite(hideAt) && hideAt >= 0) {
+              skin.visible = now - begin < hideAt
+            }
           },
           dispose() {
             restoreTank()
@@ -301,7 +319,7 @@ export function createAppearanceScene(deps: {
             particles?.dispose()
             layer.dispose()
           },
-        }, partial: skin.userData.wotbCosmeticsPartial === true }
+        }, partial: stateEntry?.partial === true || skin.userData.wotbCosmeticsPartial === true }
       })])
     } else paint.clear()
     if (attachmentChoice) {
