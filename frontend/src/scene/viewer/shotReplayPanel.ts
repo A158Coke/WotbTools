@@ -213,21 +213,30 @@ export function installViewSwitch(
         return hits.length ? hits[0].point.clone() : null;
     }
     // resnap：已在弹着点视角时再次点击也要重新吸附回射线上（否则按钮成为空操作）。
+    // 弹着点视角固定从弹着点沿来向退 15m。
+    const IMPACT_CAM_BACK = 15;
+    function impactAimPoint(): THREE.Vector3 | null {
+        const tickCtx = window.__worldTickCtx;
+        const camDir = tickCtx?.camDir ?? tickCtx?.lvDir;
+        if (!tickCtx?.launch || !camDir || !tankModel) return null;
+        const dir = camDir.clone().normalize();
+        const rel = tankModel.position.clone().sub(tickCtx.launch);
+        const proj = Math.max(0, Math.min(tickCtx.rayFar, rel.dot(dir)));
+        return resolveImpactAim(dir) ?? tickCtx.launch.clone().addScaledVector(dir, proj);
+    }
     function setImpactView(on: boolean, resnap = false): void {
         if (on === impactViewOn && !resnap) return;
         if (on) {
             const tickCtx = window.__worldTickCtx;
-            if (!tickCtx?.launch || !tickCtx.lvDir || !tankModel) return;
+            const camDir = tickCtx?.camDir ?? tickCtx?.lvDir;
+            if (!tickCtx?.launch || !camDir || !tankModel) return;
             if (!impactViewOn) {
                 savedOverview = { pos: getCamera().position.clone(), target: getControls().target.clone() };
             }
-            const dir = tickCtx.lvDir.clone().normalize();
-            // 无任何弹着点证据时，把目标投影回弹道射线，镜头仍严格落在射线上。
-            const rel = tankModel.position.clone().sub(tickCtx.launch);
-            const proj = Math.max(0, Math.min(tickCtx.rayFar, rel.dot(dir)));
-            const aim = resolveImpactAim(dir)
-                ?? tickCtx.launch.clone().addScaledVector(dir, proj);
-            getCamera().position.copy(aim.clone().addScaledVector(dir, -15));
+            const dir = camDir.clone().normalize();
+            const aim = impactAimPoint();
+            if (!aim) return;
+            getCamera().position.copy(aim.clone().addScaledVector(dir, -IMPACT_CAM_BACK));
             getControls().target.copy(aim);
         } else if (savedOverview) {
             getCamera().position.copy(savedOverview.pos);
@@ -241,7 +250,7 @@ export function installViewSwitch(
     }
     relBtn.setAttribute('aria-pressed', 'false');
     worldBtn.setAttribute('aria-pressed', 'true');
-    relBtn.disabled = !window.__shotIsHit || !window.__worldTickCtx?.launch || !window.__worldTickCtx?.lvDir;
+    relBtn.disabled = !window.__shotIsHit || !window.__worldTickCtx?.launch || !(window.__worldTickCtx.camDir ?? window.__worldTickCtx.lvDir);
     relBtn.onclick = () => setImpactView(true, true);
     worldBtn.onclick = () => setImpactView(false);
     viewSwitch.append(relBtn, worldBtn);
