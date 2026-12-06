@@ -170,8 +170,9 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
 
             // 服务器段解码（DecodeShotSegment P1/P2）在个别部件上可能与装甲网格
             // 不相交（2026-12-06 Vz.55 模块伤发实测：解码段穿过炮塔内部空隙）。
-            // 此时从服务器段 P1 出发、沿服务器弹道方向再求交一次，避免整发
-            // 命中判定与弹道/命中位置全部丢失；后续展示也按实际使用的射线计算。
+            // 此时仍显示解码段本身（P1→P2），并从服务器段 P1 出发、沿服务器弹道
+            // 方向再求交一次，避免整发命中判定与弹道/命中位置全部丢失。
+            if (armorHits.length === 0 && segRay) window.__showDecodedSegment?.();
             if (armorHits.length === 0 && segRay && __shotRayOrigin && __shotRayTarget) {
                 const dir = __shotRayTarget.clone().sub(__shotRayOrigin).normalize();
                 const origin = (window.__worldSegMk?.p1?.position?.clone() ?? segRay.origin.clone())

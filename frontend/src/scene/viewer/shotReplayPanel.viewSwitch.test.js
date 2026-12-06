@@ -128,14 +128,10 @@ describe('installViewSwitch — impact view follows the shot trajectory', () => 
         expect(camera.position.distanceTo(controls.target)).toBeCloseTo(CAM_BACK, 6)
     })
 
-    it('keeps the side overview on very short shots instead of snapping behind the shooter', () => {
-        // 弹着点距发射点 8m：15m 后撤会把镜头压到射手车体内/车后，挡住弹着点。
-        const { camera, controls } = makeHarness({ p1X: 8 })
-        expect(controls.target.length()).toBeLessThan(1e-6)
-        expect(worldBtn().getAttribute('aria-pressed')).toBe('true')
-        // 手动仍可强制吸附（保持原有 15m 契约）。
-        relBtn().click()
+    it('very short shots also default to the annotated trajectory direction', () => {
+        // 8m 超近弹仍按标注弹道方向吸附；命中段本身由解码线段另行标注。
+        const { camera, controls, dir } = makeHarness({ p1X: 8 })
         expect(controls.target.distanceTo(window.__worldSegMk.p1.position)).toBeLessThan(1e-6)
-        expectBehindImpactOnTrajectory(camera.position, controls.target, window.__worldTickCtx.lvDir)
+        expectBehindImpactOnTrajectory(camera.position, controls.target, dir)
     })
 })

@@ -213,11 +213,8 @@ export function installViewSwitch(
         return hits.length ? hits[0].point.clone() : null;
     }
     // resnap：已在弹着点视角时再次点击也要重新吸附回射线上（否则按钮成为空操作）。
-    // 弹着点视角固定从弹着点沿来向退 15m；弹着点离发射点不足该距离 + 车体
-    // 余量时，镜头会落到射手车体内/车后，射手模型挡住弹着点与结果卡
-    // （2026-12-06 Vz.55 发，弹道弦仅 7.7m）。这种超近弹默认保留侧向总览机位，
-    // 用户仍可手动点「弹着点」强制吸附。
-    const IMPACT_CAM_BACK = 15, IMPACT_AUTO_CLEARANCE = 6;
+    // 弹着点视角固定从弹着点沿来向退 15m。
+    const IMPACT_CAM_BACK = 15;
     function impactAimPoint(): THREE.Vector3 | null {
         const tickCtx = window.__worldTickCtx;
         if (!tickCtx?.launch || !tickCtx.lvDir || !tankModel) return null;
@@ -256,13 +253,6 @@ export function installViewSwitch(
     worldBtn.onclick = () => setImpactView(false);
     viewSwitch.append(relBtn, worldBtn);
     (document.getElementById('corner-br') || document.body).appendChild(viewSwitch);
-    {
-        const tickCtx = window.__worldTickCtx;
-        let autoImpact = !!window.__shotIsHit && !!tickCtx?.launch && !!tickCtx.lvDir;
-        if (autoImpact) {
-            const aim = impactAimPoint();
-            autoImpact = !!aim && aim.distanceTo(tickCtx!.launch!) > IMPACT_CAM_BACK + IMPACT_AUTO_CLEARANCE;
-        }
-        setImpactView(autoImpact);
-    }
+    if (window.__shotIsHit) setImpactView(true);
+    else setImpactView(false);
 }

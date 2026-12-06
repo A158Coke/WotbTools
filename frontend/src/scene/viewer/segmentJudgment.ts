@@ -23,6 +23,9 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
     const { getTankData, rig, tc, showShotError, currentShot, getTurretDeg, getGunDeg } = ctx;
     window.__worldSegMk = null;
     window.__segRay = null;
+    window.__worldSegShort = null;
+    window.__worldSegShortOn = false;
+    window.__showDecodedSegment = null;
     if (window.__worldSegGroup) { getScene().remove(window.__worldSegGroup); window.__worldSegGroup = null; }
     if (!armorModel) return;
     if (s.hit_token && /^[0-9a-f]{12}$/i.test(s.hit_token)) {
@@ -78,12 +81,19 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
                 new THREE.MeshBasicMaterial({ color: 0x22ff88, wireframe: true, transparent: true, opacity: 0.95, depthTest: false }));
             const segLine = new THREE.Line(new THREE.BufferGeometry(),
                 new THREE.LineDashedMaterial({ color: 0xffa500, transparent: true, opacity: 0.85, dashSize: 0.25, gapSize: 0.15, depthTest: false }));
-            mkP1.renderOrder = 998; mkP2.renderOrder = 998; segLine.renderOrder = 997;
+            // 服务器解码段本身：P1→P2。默认隐藏；当该段与装甲网格求交失败时
+            // 由判定回退路径显式显示，保证「段没交网格也仍画出这条线段」。
+            const segShort = new THREE.Line(new THREE.BufferGeometry(),
+                new THREE.LineDashedMaterial({ color: 0xffa500, transparent: true, opacity: 0.95, dashSize: 0.12, gapSize: 0.08, depthTest: false }));
+            mkP1.renderOrder = 998; mkP2.renderOrder = 998; segLine.renderOrder = 997; segShort.renderOrder = 999;
             window.__worldSegGroup = new THREE.Group();
             window.__worldSegGroup.add(mkP1);
             window.__worldSegGroup.add(mkP2);
             window.__worldSegGroup.add(segLine);
-            // 段校验标记（P1/P2）属调试证据，默认隐藏，仅调试模式可见。
+            window.__worldSegGroup.add(segShort);
+            window.__worldSegShort = segShort;
+            // 段校验标记（P1/P2）与长射线属调试证据，默认隐藏，仅调试模式可见；
+            // 短段由 __showDecodedSegment 在求交失败时单独显示。
             window.__worldSegGroup.visible = !!window.__debugOn;
             getScene().add(window.__worldSegGroup);
             const placePt = function(q: number[]): THREE.Vector3 | null {
@@ -121,6 +131,9 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
                     window.__segRay = null;
                     window.__segBoxMissing = true;
                     window.__worldSegMk = null;
+                    window.__worldSegShort = null;
+                    window.__worldSegShortOn = false;
+                    window.__showDecodedSegment = null;
                     tc.tidyTrajectory();
                     if (window.__worldSegGroup) {
                         getScene().remove(window.__worldSegGroup);
@@ -131,6 +144,13 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
                 }
                 mkP1.position.copy(p1);
                 mkP2.position.copy(p2);
+                segShort.geometry.setFromPoints([p1.clone(), p2.clone()]);
+                segShort.computeLineDistances();
+                const segShown = !!window.__worldSegShortOn;
+                segShort.visible = segShown;
+                window.__worldSegGroup!.visible = !!window.__debugOn || segShown;
+                mkP1.visible = mkP2.visible = !!window.__debugOn || segShown;
+                segLine.visible = !!window.__debugOn;
                 const chordL = new THREE.Vector3(
                     qc(hb[3], 0) - qc(hb[0], 0),
                     qc(hb[5], 1) - qc(hb[2], 1),
@@ -181,6 +201,15 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
                 }
             };
             window.__worldSegMk = { update: updSeg, p1: mkP1, p2: mkP2 };
+            window.__showDecodedSegment = function() {
+                window.__worldSegShortOn = true;
+                if (!window.__worldSegGroup || !window.__worldSegMk) return;
+                window.__worldSegGroup.visible = true;
+                segShort.visible = true;
+                mkP1.visible = true;
+                mkP2.visible = true;
+                segLine.visible = !!window.__debugOn;
+            };
             updSeg(!!window.__debugOn);
             window.__segDiag = {
                 hb: hb, sPart: sPart2, partFallback: partFallback,

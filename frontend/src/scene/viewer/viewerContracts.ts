@@ -245,6 +245,9 @@ declare global {
     __shotIsHit?: boolean
     __segRay?: SegmentRay | null
     __segBoxMissing?: boolean
+    __worldSegShort?: THREE.Line | null
+    __worldSegShortOn?: boolean
+    __showDecodedSegment?: (() => void) | null
     __segDiag?: Record<string, unknown> | null
     __fireGunDegT?: number
     __shooterData?: TankData | null
