@@ -170,11 +170,12 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
 
             // 服务器段解码（DecodeShotSegment P1/P2）在个别部件上可能与装甲网格
             // 不相交（2026-12-06 Vz.55 模块伤发实测：解码段穿过炮塔内部空隙）。
-            // 此时回退到服务器弹道射线（ball_a + 发射方向）再求交一次，避免整发
+            // 此时从服务器段 P1 出发、沿服务器弹道方向再求交一次，避免整发
             // 命中判定与弹道/命中位置全部丢失；后续展示也按实际使用的射线计算。
             if (armorHits.length === 0 && segRay && __shotRayOrigin && __shotRayTarget) {
                 const dir = __shotRayTarget.clone().sub(__shotRayOrigin).normalize();
-                getRaycaster().set(__shotRayOrigin.clone(), dir);
+                const origin = window.__worldSegMk?.p1?.position?.clone() ?? segRay.origin.clone();
+                getRaycaster().set(origin, dir);
                 segRay = null;
                 intersects = intersectArmorDoubleSidedSpaced(objects, getRaycaster());
                 ({ hits: armorHits, firstContact } = collectJudgmentHits(intersects, getRaycaster().ray.direction));
