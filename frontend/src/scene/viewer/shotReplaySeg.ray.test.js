@@ -83,19 +83,22 @@ describe('buildTrajectoryAnnotation — 命中视角默认无标注', () => {
         expect(window.__launchPointMk.visible).toBe(true)
     })
 
-    it('默认视角方向取发射速度，不取穿过跳弹拐点的弦', () => {
+    it('相机方向取发射速度，命中几何方向仍取端点弦', () => {
         const res = buildTrajectoryAnnotation(
             makeCtx({ s: { launch_velocity: [0, 0, 100] } }),
             [0, 0, 0], [100, 50, 0], false,
         )
-        expect(res.ctxLvDir.toArray()).toEqual([0, 0, 1])
+        expect(res.ctxCamDir.toArray()).toEqual([0, 0, 1])
+        expect(res.ctxLvDir.x).toBeCloseTo(100 / Math.hypot(100, 50), 6)
+        expect(res.ctxLvDir.y).toBeCloseTo(50 / Math.hypot(100, 50), 6)
+        expect(res.ctxLvDir.z).toBeCloseTo(0, 6)
     })
 
-    it('无发射速度时退回首段 via 方向', () => {
+    it('无发射速度时相机退回首段 via 方向', () => {
         const res = buildTrajectoryAnnotation(
             makeCtx({ s: { launch_velocity: [0, 0, 0], via: [[0, 0, 30]] } }),
             [0, 0, 0], [100, 50, 0], false,
         )
-        expect(res.ctxLvDir.toArray()).toEqual([0, 0, 1])
+        expect(res.ctxCamDir.toArray()).toEqual([0, 0, 1])
     })
 })

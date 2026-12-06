@@ -58,6 +58,7 @@ afterEach(() => {
     delete window.__worldSegMk
     delete window.__worldSegShort
     delete window.__worldSegShortOn
+    delete window.__segCovered
     delete window.__showDecodedSegment
     delete window.__segRay
     delete window.__segBoxMissing
@@ -77,5 +78,16 @@ describe('installSegmentJudgment — 解码段求交失败仍显示线段', () =
         expect(window.__worldSegShort!.visible).toBe(true)
         expect(window.__worldSegMk!.p1.visible).toBe(true)
         expect(window.__worldSegMk!.p2.visible).toBe(true)
+    })
+
+    it('目标覆盖范围之外隐藏已揭示的段，回到覆盖范围再显示', () => {
+        installSegmentJudgment(makeCtx() as never)
+        window.__showDecodedSegment!()
+        window.__worldSegMk!.update(false)
+        expect(window.__worldSegGroup!.visible).toBe(false)
+        expect(window.__worldSegShort!.visible).toBe(false)
+        window.__worldSegMk!.update(true)
+        expect(window.__worldSegGroup!.visible).toBe(true)
+        expect(window.__worldSegShort!.visible).toBe(true)
     })
 })

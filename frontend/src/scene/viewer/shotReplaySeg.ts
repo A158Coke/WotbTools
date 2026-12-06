@@ -99,6 +99,7 @@ export function installAnchorMarkers(
 export interface TrajectoryCtxResult {
     ctxLaunch: THREE.Vector3 | null
     ctxLvDir: THREE.Vector3 | null
+    ctxCamDir: THREE.Vector3 | null
     ctxLvSpd: number
     ctxRayFar: number
 }
@@ -112,26 +113,29 @@ export function buildTrajectoryAnnotation(
     const { s, cx, cy, cz, armorModel, dbgInfo, fmt3 } = ctx;
     let ctxLaunch: THREE.Vector3 | null = null;
     let ctxLvDir: THREE.Vector3 | null = null;
+    let ctxCamDir: THREE.Vector3 | null = null;
     let ctxLvSpd = 0, ctxRayFar = 100;
     if (ba && bb) {
         const chordLen = Math.sqrt(
             (bb[0]-ba[0])**2 + (bb[1]-ba[1])**2 + (bb[2]-ba[2])**2);
         const chordDir = new THREE.Vector3(
             (bb[0]-ba[0])/chordLen, (bb[1]-ba[1])/chordLen, (bb[2]-ba[2])/chordLen);
+        // lvDir 是命中几何方向（端点弦），供判定/拖动 tick 的射线使用；相机
+        // 另取 camDir（method29 发射切线），避免相机方向改动影响装甲求交。
+        ctxLvDir = chordDir;
         const lv0 = s.launch_velocity || [0, 0, 0];
         const lvSpd = Math.sqrt(lv0[0]*lv0[0] + lv0[1]*lv0[1] + lv0[2]*lv0[2]);
-        // 默认弹着点视角沿“射击方向”看：优先取 method29 发射速度；跳弹/多段
-        // 弹的 ball_a→ball_b 弦会穿过跳弹拐点（Castilla t=133.40 对 Type 71 的
-        // 跳弹弦甚至指向服务器终点），不能代表开火方向。无速度时退回首段
+        // 默认弹着点视角沿标注的弹道方向看：优先取发射速度（速度向量标注）；
+        // 跳弹/多段弹的总弦会穿过拐点，不能代表开火方向。无速度时退回首段
         // via 方向，再退回总弦。
         if (lvSpd > 1) {
-            ctxLvDir = new THREE.Vector3(lv0[0], lv0[1], lv0[2]).normalize();
+            ctxCamDir = new THREE.Vector3(lv0[0], lv0[1], lv0[2]).normalize();
         } else if (s.via && s.via.length) {
             const v0 = s.via[0];
-            ctxLvDir = new THREE.Vector3(v0[0]-ba[0], v0[1]-ba[1], v0[2]-ba[2]);
-            if (ctxLvDir.lengthSq() > 1e-12) ctxLvDir.normalize(); else ctxLvDir = chordDir;
+            ctxCamDir = new THREE.Vector3(v0[0]-ba[0], v0[1]-ba[1], v0[2]-ba[2]);
+            if (ctxCamDir.lengthSq() > 1e-12) ctxCamDir.normalize(); else ctxCamDir = chordDir;
         } else {
-            ctxLvDir = chordDir;
+            ctxCamDir = chordDir;
         }
         ctxRayFar = Math.max(chordLen * 1.1, 20);
         const trajLine = createScreenSpacePolyline([
@@ -196,8 +200,8 @@ export function buildTrajectoryAnnotation(
             const partOf = (o: THREE.Object3D): number => { const u = o.userData || {}; const sec = u.armorSectionOrig || u.armorSection;
                 return sec === 'chassis' ? 0 : sec === 'hull' ? 1 : (sec === 'turret' || sec === 'gun') ? 2 : sec === 'gunBarrel' ? 3 : -1; };
             const rc2 = new THREE.Raycaster();
-            // 弹着点射线沿开火方向找第一块装甲；跳弹弹的 ball_a→ball_b 弦会
-            // 穿过拐点指向服务器终点，用它求交会落到远处地形/别的目标上。
+            // 弹着点求交与命中判定共用命中几何方向（端点弦），相机方向另走
+            // camDir；两者不能互相替换。
             rc2.set(lpM.position.clone(), ctxLvDir ?? chordDir);
             rc2.far = Math.max(chordLen * 1.1, 20);
             const allHits = rc2.intersectObject(armorModel, true)
@@ -224,7 +228,7 @@ export function buildTrajectoryAnnotation(
             }
         }
     }
-    return { ctxLaunch, ctxLvDir, ctxLvSpd, ctxRayFar };
+    return { ctxLaunch, ctxLvDir, ctxCamDir, ctxLvSpd, ctxRayFar };
 }
 
 export function placeImpactCamera(

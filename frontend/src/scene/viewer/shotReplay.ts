@@ -338,6 +338,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                             { s, cx, cy, cz, armorModel, dbgInfo, fmt3 }, ba ?? undefined, bb ?? undefined, SHOW_TRAJ_ANNO);
                         const ctxLaunch = trajCtx.ctxLaunch;
                         const ctxLvDir = trajCtx.ctxLvDir;
+                        const ctxCamDir = trajCtx.ctxCamDir;
                         const ctxLvSpd = trajCtx.ctxLvSpd, ctxRayFar = trajCtx.ctxRayFar;
                         if (ba && bb) {
                                 installSegmentJudgment({
@@ -357,7 +358,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         window.__shotIsHit = true;
 
                         window.__worldTickCtx = {
-                            launch: ctxLaunch, lvDir: ctxLvDir, lvSpd: ctxLvSpd, rayFar: ctxRayFar,
+                            launch: ctxLaunch, lvDir: ctxLvDir, camDir: ctxCamDir, lvSpd: ctxLvSpd, rayFar: ctxRayFar,
                         };
                         const st = document.getElementById('turret-controls');
                         if ((s.tick_samples || []).length > 1) autoSelectReplayShell({

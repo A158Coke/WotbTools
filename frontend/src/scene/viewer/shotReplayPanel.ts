@@ -217,8 +217,9 @@ export function installViewSwitch(
     const IMPACT_CAM_BACK = 15;
     function impactAimPoint(): THREE.Vector3 | null {
         const tickCtx = window.__worldTickCtx;
-        if (!tickCtx?.launch || !tickCtx.lvDir || !tankModel) return null;
-        const dir = tickCtx.lvDir.clone().normalize();
+        const camDir = tickCtx?.camDir ?? tickCtx?.lvDir;
+        if (!tickCtx?.launch || !camDir || !tankModel) return null;
+        const dir = camDir.clone().normalize();
         const rel = tankModel.position.clone().sub(tickCtx.launch);
         const proj = Math.max(0, Math.min(tickCtx.rayFar, rel.dot(dir)));
         return resolveImpactAim(dir) ?? tickCtx.launch.clone().addScaledVector(dir, proj);
@@ -227,11 +228,12 @@ export function installViewSwitch(
         if (on === impactViewOn && !resnap) return;
         if (on) {
             const tickCtx = window.__worldTickCtx;
-            if (!tickCtx?.launch || !tickCtx.lvDir || !tankModel) return;
+            const camDir = tickCtx?.camDir ?? tickCtx?.lvDir;
+            if (!tickCtx?.launch || !camDir || !tankModel) return;
             if (!impactViewOn) {
                 savedOverview = { pos: getCamera().position.clone(), target: getControls().target.clone() };
             }
-            const dir = tickCtx.lvDir.clone().normalize();
+            const dir = camDir.clone().normalize();
             const aim = impactAimPoint();
             if (!aim) return;
             getCamera().position.copy(aim.clone().addScaledVector(dir, -IMPACT_CAM_BACK));
@@ -248,7 +250,7 @@ export function installViewSwitch(
     }
     relBtn.setAttribute('aria-pressed', 'false');
     worldBtn.setAttribute('aria-pressed', 'true');
-    relBtn.disabled = !window.__shotIsHit || !window.__worldTickCtx?.launch || !window.__worldTickCtx?.lvDir;
+    relBtn.disabled = !window.__shotIsHit || !window.__worldTickCtx?.launch || !(window.__worldTickCtx.camDir ?? window.__worldTickCtx.lvDir);
     relBtn.onclick = () => setImpactView(true, true);
     worldBtn.onclick = () => setImpactView(false);
     viewSwitch.append(relBtn, worldBtn);

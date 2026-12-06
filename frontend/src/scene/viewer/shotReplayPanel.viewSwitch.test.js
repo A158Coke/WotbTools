@@ -10,7 +10,7 @@ import { installViewSwitch } from './shotReplayPanel.js'
 
 const CAM_BACK = 15
 
-function makeHarness({ withSeg = true, p1X = 50 } = {}) {
+function makeHarness({ withSeg = true, p1X = 50, camDir = null } = {}) {
     const tankModel = new THREE.Group()
     tankModel.position.set(60, 5, 3)
     const armorModel = new THREE.Group() // 空：几何射线无交点，走兜底链
@@ -22,7 +22,7 @@ function makeHarness({ withSeg = true, p1X = 50 } = {}) {
     const setWorldOverviewMode = vi.fn()
     const launch = new THREE.Vector3(0, 1, 0)
     const dir = new THREE.Vector3(1, 0.05, 0).normalize()
-    window.__worldTickCtx = { launch, lvDir: dir, lvSpd: 100, rayFar: 100 }
+    window.__worldTickCtx = { launch, lvDir: dir, camDir: camDir || dir, lvSpd: 100, rayFar: 100 }
     window.__worldImpactMk = null
     window.__worldSegGroup = null
     window.__shotIsHit = true
@@ -133,5 +133,13 @@ describe('installViewSwitch — impact view follows the shot trajectory', () => 
         const { camera, controls, dir } = makeHarness({ p1X: 8 })
         expect(controls.target.distanceTo(window.__worldSegMk.p1.position)).toBeLessThan(1e-6)
         expectBehindImpactOnTrajectory(camera.position, controls.target, dir)
+    })
+
+    it('camera uses camDir while lvDir stays the hit-geometry direction', () => {
+        const camDir = new THREE.Vector3(0, 0, 1)
+        const { camera, controls } = makeHarness({ camDir })
+        expectBehindImpactOnTrajectory(camera.position, controls.target, camDir)
+        const backToLv = new THREE.Vector3().subVectors(controls.target, camera.position)
+        expect(backToLv.angleTo(window.__worldTickCtx.lvDir)).toBeGreaterThan(0.5)
     })
 })

@@ -81,7 +81,7 @@ export function installTimeScrubHandler(ctx: ShotReplayPanelCtx): void {
         if (window.__updateAnchorMarkers) window.__updateAnchorMarkers();
         if (window.__worldTickCtx && window.__worldImpactMk && armorModel && window.__worldTickCtx.lvDir) {
             if (window.__worldSegMk && window.__worldSegMk.p1) {
-                window.__worldSegMk.update(!!window.__debugOn && inCovT);
+                window.__worldSegMk.update(inCovT);
                 const showSeg = !!window.__debugOn && !!inCovT;
                 window.__worldImpactMk.visible = showSeg;
                 const hitPt = window.__worldSegMk.p1.position;
@@ -121,7 +121,7 @@ export function installTimeScrubHandler(ctx: ShotReplayPanelCtx): void {
         }
         if (window.__worldSegMk && armorModel) {
             armorModel.updateWorldMatrix(true, false);
-            window.__worldSegMk.update(!!window.__debugOn && inCovT);
+            window.__worldSegMk.update(inCovT);
         }
         if (window.__worldTickCtx && window.__worldTickCtx.lvDir && window.__worldPenMode) {
             if (timeSlider.__penTimer) clearTimeout(timeSlider.__penTimer);
