@@ -213,6 +213,19 @@ export function installViewSwitch(
         return hits.length ? hits[0].point.clone() : null;
     }
     // resnap：已在弹着点视角时再次点击也要重新吸附回射线上（否则按钮成为空操作）。
+    // 弹着点视角固定从弹着点沿来向退 15m；弹着点离发射点不足该距离 + 车体
+    // 余量时，镜头会落到射手车体内/车后，射手模型挡住弹着点与结果卡
+    // （2026-12-06 Vz.55 发，弹道弦仅 7.7m）。这种超近弹默认保留侧向总览机位，
+    // 用户仍可手动点「弹着点」强制吸附。
+    const IMPACT_CAM_BACK = 15, IMPACT_AUTO_CLEARANCE = 6;
+    function impactAimPoint(): THREE.Vector3 | null {
+        const tickCtx = window.__worldTickCtx;
+        if (!tickCtx?.launch || !tickCtx.lvDir || !tankModel) return null;
+        const dir = tickCtx.lvDir.clone().normalize();
+        const rel = tankModel.position.clone().sub(tickCtx.launch);
+        const proj = Math.max(0, Math.min(tickCtx.rayFar, rel.dot(dir)));
+        return resolveImpactAim(dir) ?? tickCtx.launch.clone().addScaledVector(dir, proj);
+    }
     function setImpactView(on: boolean, resnap = false): void {
         if (on === impactViewOn && !resnap) return;
         if (on) {
@@ -222,12 +235,9 @@ export function installViewSwitch(
                 savedOverview = { pos: getCamera().position.clone(), target: getControls().target.clone() };
             }
             const dir = tickCtx.lvDir.clone().normalize();
-            // 无任何弹着点证据时，把目标投影回弹道射线，镜头仍严格落在射线上。
-            const rel = tankModel.position.clone().sub(tickCtx.launch);
-            const proj = Math.max(0, Math.min(tickCtx.rayFar, rel.dot(dir)));
-            const aim = resolveImpactAim(dir)
-                ?? tickCtx.launch.clone().addScaledVector(dir, proj);
-            getCamera().position.copy(aim.clone().addScaledVector(dir, -15));
+            const aim = impactAimPoint();
+            if (!aim) return;
+            getCamera().position.copy(aim.clone().addScaledVector(dir, -IMPACT_CAM_BACK));
             getControls().target.copy(aim);
         } else if (savedOverview) {
             getCamera().position.copy(savedOverview.pos);
@@ -246,6 +256,13 @@ export function installViewSwitch(
     worldBtn.onclick = () => setImpactView(false);
     viewSwitch.append(relBtn, worldBtn);
     (document.getElementById('corner-br') || document.body).appendChild(viewSwitch);
-    if (window.__shotIsHit) setImpactView(true);
-    else setImpactView(false);
+    {
+        const tickCtx = window.__worldTickCtx;
+        let autoImpact = !!window.__shotIsHit && !!tickCtx?.launch && !!tickCtx.lvDir;
+        if (autoImpact) {
+            const aim = impactAimPoint();
+            autoImpact = !!aim && aim.distanceTo(tickCtx!.launch!) > IMPACT_CAM_BACK + IMPACT_AUTO_CLEARANCE;
+        }
+        setImpactView(autoImpact);
+    }
 }

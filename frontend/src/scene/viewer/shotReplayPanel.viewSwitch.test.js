@@ -10,7 +10,7 @@ import { installViewSwitch } from './shotReplayPanel.js'
 
 const CAM_BACK = 15
 
-function makeHarness({ withSeg = true } = {}) {
+function makeHarness({ withSeg = true, p1X = 50 } = {}) {
     const tankModel = new THREE.Group()
     tankModel.position.set(60, 5, 3)
     const armorModel = new THREE.Group() // 空：几何射线无交点，走兜底链
@@ -33,7 +33,7 @@ function makeHarness({ withSeg = true } = {}) {
             p1: new THREE.Object3D(),
             p2: new THREE.Object3D(),
         }
-        window.__worldSegMk.p1.position.set(50, 1.2, 0)
+        window.__worldSegMk.p1.position.set(p1X, 1.2, 0)
     } else {
         window.__worldSegMk = null
     }
@@ -126,5 +126,16 @@ describe('installViewSwitch — impact view follows the shot trajectory', () => 
         expect(controls.target.distanceTo(expected)).toBeLessThan(1e-6)
         expect(distToRay(camera.position, launch, dir)).toBeLessThan(1e-6)
         expect(camera.position.distanceTo(controls.target)).toBeCloseTo(CAM_BACK, 6)
+    })
+
+    it('keeps the side overview on very short shots instead of snapping behind the shooter', () => {
+        // 弹着点距发射点 8m：15m 后撤会把镜头压到射手车体内/车后，挡住弹着点。
+        const { camera, controls } = makeHarness({ p1X: 8 })
+        expect(controls.target.length()).toBeLessThan(1e-6)
+        expect(worldBtn().getAttribute('aria-pressed')).toBe('true')
+        // 手动仍可强制吸附（保持原有 15m 契约）。
+        relBtn().click()
+        expect(controls.target.distanceTo(window.__worldSegMk.p1.position)).toBeLessThan(1e-6)
+        expectBehindImpactOnTrajectory(camera.position, controls.target, window.__worldTickCtx.lvDir)
     })
 })

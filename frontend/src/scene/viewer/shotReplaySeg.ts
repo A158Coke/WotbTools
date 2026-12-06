@@ -118,7 +118,21 @@ export function buildTrajectoryAnnotation(
             (bb[0]-ba[0])**2 + (bb[1]-ba[1])**2 + (bb[2]-ba[2])**2);
         const chordDir = new THREE.Vector3(
             (bb[0]-ba[0])/chordLen, (bb[1]-ba[1])/chordLen, (bb[2]-ba[2])/chordLen);
-        ctxLvDir = chordDir;
+        const lv0 = s.launch_velocity || [0, 0, 0];
+        const lvSpd = Math.sqrt(lv0[0]*lv0[0] + lv0[1]*lv0[1] + lv0[2]*lv0[2]);
+        // 默认弹着点视角沿“射击方向”看：优先取 method29 发射速度；跳弹/多段
+        // 弹的 ball_a→ball_b 弦会穿过跳弹拐点（Castilla t=133.40 对 Type 71 的
+        // 跳弹弦甚至指向服务器终点），不能代表开火方向。无速度时退回首段
+        // via 方向，再退回总弦。
+        if (lvSpd > 1) {
+            ctxLvDir = new THREE.Vector3(lv0[0], lv0[1], lv0[2]).normalize();
+        } else if (s.via && s.via.length) {
+            const v0 = s.via[0];
+            ctxLvDir = new THREE.Vector3(v0[0]-ba[0], v0[1]-ba[1], v0[2]-ba[2]);
+            if (ctxLvDir.lengthSq() > 1e-12) ctxLvDir.normalize(); else ctxLvDir = chordDir;
+        } else {
+            ctxLvDir = chordDir;
+        }
         ctxRayFar = Math.max(chordLen * 1.1, 20);
         const trajLine = createScreenSpacePolyline([
             new THREE.Vector3(ba[0] - cx, ba[1] - cy, ba[2] - cz),
@@ -143,8 +157,6 @@ export function buildTrajectoryAnnotation(
         lpM.visible = showTrajAnno;
         window.__worldAnno!.add(lpM);
         window.__launchPointMk = lpM;
-        const lv0 = s.launch_velocity || [0, 0, 0];
-        const lvSpd = Math.sqrt(lv0[0]*lv0[0] + lv0[1]*lv0[1] + lv0[2]*lv0[2]);
         ctxLaunch = lpM.position.clone();
         ctxLvSpd = lvSpd;
         if (showTrajAnno) dbgInfo('dbg-launch', cssHex(ANNOTATION_COLORS.launch), '发射点',
@@ -184,7 +196,9 @@ export function buildTrajectoryAnnotation(
             const partOf = (o: THREE.Object3D): number => { const u = o.userData || {}; const sec = u.armorSectionOrig || u.armorSection;
                 return sec === 'chassis' ? 0 : sec === 'hull' ? 1 : (sec === 'turret' || sec === 'gun') ? 2 : sec === 'gunBarrel' ? 3 : -1; };
             const rc2 = new THREE.Raycaster();
-            rc2.set(lpM.position.clone(), chordDir);
+            // 弹着点射线沿开火方向找第一块装甲；跳弹弹的 ball_a→ball_b 弦会
+            // 穿过拐点指向服务器终点，用它求交会落到远处地形/别的目标上。
+            rc2.set(lpM.position.clone(), ctxLvDir ?? chordDir);
             rc2.far = Math.max(chordLen * 1.1, 20);
             const allHits = rc2.intersectObject(armorModel, true)
                 .filter(h => h.object.userData.armorSection !== 'deco');
