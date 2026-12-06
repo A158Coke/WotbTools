@@ -174,7 +174,8 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
             // 命中判定与弹道/命中位置全部丢失；后续展示也按实际使用的射线计算。
             if (armorHits.length === 0 && segRay && __shotRayOrigin && __shotRayTarget) {
                 const dir = __shotRayTarget.clone().sub(__shotRayOrigin).normalize();
-                const origin = window.__worldSegMk?.p1?.position?.clone() ?? segRay.origin.clone();
+                const origin = (window.__worldSegMk?.p1?.position?.clone() ?? segRay.origin.clone())
+                    .addScaledVector(dir, -0.5);
                 getRaycaster().set(origin, dir);
                 segRay = null;
                 intersects = intersectArmorDoubleSidedSpaced(objects, getRaycaster());
