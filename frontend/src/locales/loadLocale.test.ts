@@ -20,6 +20,86 @@ describe('on-demand locale bundle loader', () => {
   })
 })
 
+describe('fetch-backed locale asset loader and retry recovery', () => {
+  afterEach(() => {
+    vi.doUnmock('virtual:locale-bundle/urls')
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  async function importFetchBackedLoader() {
+    vi.resetModules()
+    vi.doMock('virtual:locale-bundle/urls', () => ({
+      LOCALE_URLS: {
+        zh: '/assets/locale-zh-fixture.json',
+        en: '/assets/locale-en-fixture.json',
+        ru: '/assets/locale-ru-fixture.json',
+      },
+      INLINE_LOCALES: null,
+    }))
+    return import('./loadLocale.js')
+  }
+
+  it('retries via fetch with cache reload after a network failure without poisoning the cache', async () => {
+    const { loadLocaleMessages: loadFresh } = await importFetchBackedLoader()
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ nav: { home: 'Home' } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(loadFresh('en')).rejects.toThrow('Failed to fetch')
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/assets/locale-en-fixture.json', undefined)
+
+    const recovered = await loadFresh('en')
+    expect(recovered).toEqual({ nav: { home: 'Home' } })
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/assets/locale-en-fixture.json', { cache: 'reload' })
+
+    // Subsequent loads hit the in-memory cache without re-fetching.
+    expect(await loadFresh('en-US')).toBe(recovered)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects non-OK responses and malformed JSON payloads, allowing subsequent retry to succeed', async () => {
+    const { loadLocaleMessages: loadFresh } = await importFetchBackedLoader()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(['not', 'a', 'tree']), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ nav: { home: 'Главная' } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(loadFresh('ru')).rejects.toThrow('HTTP 503')
+    await expect(loadFresh('ru')).rejects.toThrow('Invalid locale bundle payload')
+    await expect(loadFresh('ru')).resolves.toEqual({ nav: { home: 'Главная' } })
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/assets/locale-ru-fixture.json', undefined)
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/assets/locale-ru-fixture.json', { cache: 'reload' })
+    expect(fetchMock).toHaveBeenNthCalledWith(3, '/assets/locale-ru-fixture.json', { cache: 'reload' })
+  })
+
+  it('deduplicates concurrent in-flight fetches for the same locale', async () => {
+    const { loadLocaleMessages: loadFresh } = await importFetchBackedLoader()
+    let release!: (response: Response) => void
+    const fetchMock = vi.fn(() => new Promise<Response>(resolve => { release = resolve }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const first = loadFresh('en')
+    const second = loadFresh('en-GB')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    release(new Response(JSON.stringify({ nav: { home: 'Home' } }), { status: 200 }))
+    const [a, b] = await Promise.all([first, second])
+    expect(a).toBe(b)
+  })
+})
+
 describe('useMoreMenu async locale switching', () => {
   beforeEach(() => {
     localStorage.clear()

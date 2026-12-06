@@ -20,6 +20,7 @@ pad = "wotbtools-" * 260
 (root / "static-page.html").write_text(f"<!doctype html><html><body>{pad}</body></html>", encoding="utf-8")
 (root / "assets/app.js").write_text(f"export const payload = {pad!r};\n", encoding="utf-8")
 (root / "assets/app.css").write_text(f"/* {pad} */\nbody {{ margin: 0; }}\n", encoding="utf-8")
+(root / "assets/locale.json").write_text(f'{{"payload":"{pad}"}}\n', encoding="utf-8")
 (root / "wasm/0123456789abcdef0123456789abcdef01234567/engine.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00" + b"WOTB" * 600)
 PY
 printf '{"latestVersionName":"1.0.0","apkUrl":"/download/android/wotbtools-android-v1.0.0.apk"}\n' > "$HTML_ROOT/download/android/version.json"
@@ -84,6 +85,7 @@ for CONFIG in generic tx; do
     "static-page.html|text/html" \
     "assets/app.js|(text|application)/javascript" \
     "assets/app.css|text/css" \
+    "assets/locale.json|application/json" \
     "wasm/0123456789abcdef0123456789abcdef01234567/engine.wasm|application/wasm"; do
     path="${spec%%|*}"
     mime="${spec#*|}"

@@ -1,23 +1,8 @@
-declare module 'virtual:locale-bundle/zh' {
+declare module 'virtual:locale-bundle/urls' {
   interface LocaleMessageTree {
     [key: string]: string | LocaleMessageTree
   }
-  const bundle: LocaleMessageTree
-  export default bundle
-}
-
-declare module 'virtual:locale-bundle/en' {
-  interface LocaleMessageTree {
-    [key: string]: string | LocaleMessageTree
-  }
-  const bundle: LocaleMessageTree
-  export default bundle
-}
-
-declare module 'virtual:locale-bundle/ru' {
-  interface LocaleMessageTree {
-    [key: string]: string | LocaleMessageTree
-  }
-  const bundle: LocaleMessageTree
-  export default bundle
+  type SupportedLocaleCode = 'zh' | 'en' | 'ru'
+  export const LOCALE_URLS: Readonly<Record<SupportedLocaleCode, string>>
+  export const INLINE_LOCALES: Readonly<Record<SupportedLocaleCode, () => LocaleMessageTree>> | null
 }

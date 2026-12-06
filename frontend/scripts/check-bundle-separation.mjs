@@ -129,15 +129,29 @@ function checkStartupBundleIsolation(entryAbs) {
     const hit = Object.entries(localeMarkers).filter(([, marker]) => code.includes(marker)).map(([code]) => code)
     if (hit.length > 0) startupLocaleLeaks.push(`${path.basename(f)}(${hit.join('/')})`)
   }
+  const assetsDir = path.join(DIST, 'assets')
+  const assetFiles = fs.readdirSync(assetsDir)
+  const startupCode = [...startupChunks].map((f) => fs.readFileSync(f, 'utf8')).join('\n')
+  const localeAssetFiles = Object.fromEntries(['zh', 'en', 'ru'].map((code) => {
+    const match = assetFiles.find((file) => new RegExp(`^locale-${code}-[A-Za-z0-9_-]+\\.json$`).test(file))
+    return [code, match || null]
+  }))
   const missingLocales = ['zh', 'en', 'ru'].filter((code) => {
-    const entry = manifest[`virtual:locale-bundle/locale-${code}`]
-    return !(entry?.isDynamicEntry && entry.file && fs.existsSync(path.join(DIST, entry.file)))
+    const file = localeAssetFiles[code]
+    return !(file && startupCode.includes(file))
   })
   const crossLocaleLeaks = []
   for (const code of ['zh', 'en', 'ru']) {
-    const entry = manifest[`virtual:locale-bundle/locale-${code}`]
-    if (!entry?.file || !fs.existsSync(path.join(DIST, entry.file))) continue
-    const content = fs.readFileSync(path.join(DIST, entry.file), 'utf8')
+    const file = localeAssetFiles[code]
+    if (!file) continue
+    const content = fs.readFileSync(path.join(assetsDir, file), 'utf8')
+    try {
+      const parsed = JSON.parse(content)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) crossLocaleLeaks.push(`${code}:invalid-json`)
+    } catch {
+      crossLocaleLeaks.push(`${code}:parse-error`)
+      continue
+    }
     if (!content.includes(localeMarkers[code])) crossLocaleLeaks.push(`${code}:missing-self`)
     for (const [other, marker] of Object.entries(localeMarkers)) {
       if (other !== code && content.includes(marker)) crossLocaleLeaks.push(`${code}:contains-${other}`)
@@ -147,7 +161,7 @@ function checkStartupBundleIsolation(entryAbs) {
     console.error(`[FAIL] 多语种词条按需分包校验失败（startupLeaks=${startupLocaleLeaks.join(',') || 'none'}, missing=${missingLocales.join(',') || 'none'}, crossLeaks=${crossLocaleLeaks.join(',') || 'none'}）`)
     failures += 1
   } else {
-    console.log('[PASS] 三语词条已拆分为独立按需动态 chunk（locale-zh/en/ru），首屏主链与跨语种均无全量词条泄漏')
+    console.log(`[PASS] 三语词条已拆分为独立静态 JSON 资产（${Object.values(localeAssetFiles).join(', ')}），首屏主链与跨语种均无全量词条泄漏`)
   }
 
   return failures
