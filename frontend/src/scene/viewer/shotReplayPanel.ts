@@ -61,20 +61,20 @@ export function autoSelectReplayShell(
             const shooterData = ctx.getShooterData();
             const cfgArr = (shooterData && shooterData.configs) || null;
             const scfg = parseInt(QP.get('scfg') || '', 10);
-            const tryGids = (gids: number[] | null): void => {
-                if (!gids || want >= 0) return;
-                const shellGlobalId = window.__worldShellId;
-                if (shellGlobalId == null) return;
-                const gi = gids.indexOf(shellGlobalId);
+            // getShooterShells() 是 dataLoader 按“scfg 有效则用之，否则最后一个
+            // 配置”选出的当前弹表；只有同一配置的 shell_global_ids 与该表下标一一
+            // 对应。不能在别的炮配置里找到 id 后拿它的下标索引当前表——两套配置的
+            // 弹表顺序/弹种 id 可能不同，会把 AP 当 HE 选中。找不到就交给下面的回退。
+            const curCfg = cfgArr && cfgArr.length
+                ? (Number.isInteger(scfg) && scfg >= 0 && scfg < cfgArr.length
+                    ? cfgArr[scfg]
+                    : cfgArr[cfgArr.length - 1])
+                : null;
+            const shellList = ctx.getShooterShells() || [];
+            const gids = (curCfg && curCfg.shell_global_ids) || null;
+            if (gids && gids.length === shellList.length) {
+                const gi = gids.indexOf(window.__worldShellId);
                 if (gi >= 0) want = gi;
-            };
-            if (!isNaN(scfg) && cfgArr && cfgArr[scfg]) {
-                tryGids(cfgArr[scfg].shell_global_ids || null);
-            }
-            if (cfgArr) {
-                for (let ci = cfgArr.length - 1; ci >= 0 && !(want >= 0); ci--) {
-                    tryGids(cfgArr[ci].shell_global_ids || null);
-                }
             }
         }
         // 回退：弹种 id 缺失/不在配置表内时，HE 命中按 HE 类/带爆炸半径的弹种选
