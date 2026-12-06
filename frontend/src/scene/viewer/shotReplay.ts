@@ -361,7 +361,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         };
                         const st = document.getElementById('turret-controls');
                         if ((s.tick_samples || []).length > 1) autoSelectReplayShell({
-                            s, QP, getShooterShells, getShooterData, setSelectedShell,
+                            s, QP, getShooterShells, setSelectedShell,
                             getSelectedShell, getPenetrationMode, hm,
                         });
                         if (st) st.innerHTML = buildWorldPanelHtml({

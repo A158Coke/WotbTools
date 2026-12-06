@@ -21,13 +21,16 @@ describe('impactKind（弹着结果不得靠视觉猜）', () => {
   it('作者路径无 hit_flags 位 → 退化到 game_hit_result', () => {
     expect(impactKind(shot({ is_author: true, hit_flags: 0, game_hit_result: 3 }))).toBe('pen')
     expect(impactKind(shot({ is_author: true, hit_flags: 0, game_hit_result: 1 }))).toBe('nonpen')
+    expect(impactKind(shot({ is_author: true, hit_flags: 0, game_hit_result: 4 }))).toBe('pen')
   })
 
-  it('非作者路径：game_hit_result 枚举里没有跳弹——1/2 必须 nonpen，4 保持 null', () => {
+  it('非作者路径：1/2 nonpen，3 与 4（moduleDamageHit）属穿透/伤害族；0 未分型', () => {
     expect(impactKind(shot({ is_author: false, game_hit_result: 3 }))).toBe('pen')
     expect(impactKind(shot({ is_author: false, game_hit_result: 1 }))).toBe('nonpen')
     expect(impactKind(shot({ is_author: false, game_hit_result: 2 }))).toBe('nonpen')
-    expect(impactKind(shot({ is_author: false, game_hit_result: 4 }))).toBeNull()
+    // 4 = moduleDamageHit（模块损伤/瘫痪）：11.22.0 客户端把 result ≥3 判为“有伤害”，
+    // 效果组映射 @0x472704C 为 4→moduleDamageHit；不是跳弹。
+    expect(impactKind(shot({ is_author: false, game_hit_result: 4 }))).toBe('pen')
     for (const r of [0, 5, 255, undefined]) {
       expect(impactKind(shot({ is_author: false, game_hit_result: r }))).toBeNull()
     }
