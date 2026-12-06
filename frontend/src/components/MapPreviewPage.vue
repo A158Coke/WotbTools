@@ -111,7 +111,7 @@ const modeOptions = computed(() => [
 
 <template>
   <section class="map-preview" :class="{ 'layout-data-workspace': !selected }" data-testid="map-preview-page">
-    <ShowcaseHero v-if="!selected" compact section="maps" :kicker="$t('mapPreview.kicker')" :title="$t('mapPreview.title')">
+    <ShowcaseHero v-if="!selected" compact height-mode="cover" section="maps" :kicker="$t('mapPreview.kicker')" :title="$t('mapPreview.title')">
         <template v-if="indexLoaded && maps.length" #actions>
           <div class="map-picker-tools">
             <input

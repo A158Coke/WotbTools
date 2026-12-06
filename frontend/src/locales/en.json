@@ -3,9 +3,23 @@
   "downloadsTitle": "Download the app",
   "windowsPreview": "Windows preview",
   "windowsShare": "Open download share",
-  "windowsPreviewNotice": "This preview is self-signed. Windows may warn or block installation. Verify the hash and certificate fingerprint. Do not disable protection or install a root certificate. For updates, including the first stable release, exit and install the newer version from this page over the existing copy.",
+  "windowsPreviewNotice": "This preview is self-signed. Windows may warn or block installation. Do not disable system protection or install the self-signed root certificate.",
+  "windowsPreviewInstall": "Check the installer hash and certificate fingerprint before installing. To update or move to the first stable release, exit the app and install the newer version from this page over your existing copy.",
+  "windowsSigningNotice": "Verify the Windows signature, publisher and checksum before installing.",
+  "windowsStableInstall": "Get the installer from this page. To move from the preview to stable, exit the app and install the stable version over your existing copy.",
+  "windowsLoading": "Checking for a Windows version…",
+  "windowsError": "Windows download information could not be loaded.",
+  "windowsRetry": "Retry",
+  "windowsInstaller": "Download installer",
+  "windowsVerification": "Installation and verification",
+  "windowsFile": "Installer",
+  "windowsPublisher": "Publisher",
+  "windowsPackageDigest": "Installer SHA-256",
+  "windowsCertificateDigest": "Certificate SHA-256 fingerprint",
+  "windowsCopy": "Copy",
+  "windowsCopied": "Copied",
+  "windowsCopyFailed": "Copy failed. Select the value to copy it manually.",
   "windowsUnavailable": "Windows downloads are currently unavailable.",
-  "windowsSigningNotice": "Verify the Windows signature, publisher and checksum before installing. Preview users must install the stable version manually.",
   "windowsDownload": "Download Windows installer",
   "windowsLogin": {
     "signingOut": "Signing out",
@@ -74,6 +88,8 @@
     "vehicle": "Vehicle / loadout"
   },
   "mobBulk": {
+    "loadingDataset": "Loading vehicle data…",
+    "addFirst": "Add your first vehicle",
     "back": "Back",
     "updating": "Updating vehicles · {count} remaining…",
     "warnings": "{count} vehicles have items that cannot be applied. See their previews.",
@@ -2479,6 +2495,7 @@
     "result_details": "Shot result — open for layer details"
   },
   "research": {
+    "loading": "Loading the tech tree…",
     "all_types": "All",
     "type_filter": "Vehicle type",
     "no_type_match": "This nation has no vehicles of this type."
@@ -2516,7 +2533,7 @@
     "heroCount": "Vehicles"
   },
   "android": {
-    "heroTitle": "Put it in your pocket, review anytime",
+    "heroTitle": "WoTBTools for Android",
     "downloadApk": "Download APK",
     "wifiHint": "Large file — Wi-Fi recommended",
     "stepsTitle": "Three steps to install",

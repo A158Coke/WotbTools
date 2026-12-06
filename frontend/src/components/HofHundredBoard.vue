@@ -201,7 +201,7 @@ defineExpose({
 
 <template>
   <div ref="pane" class="h100-pane" data-hof-pane="hundred">
-    <ShowcaseHero v-if="active" :compact="fill" :height-mode="fill ? 'content' : 'showcase'" section="hof" :kicker="$t('hof.btn')" :title="$t('hundred.tab')" :description="$t('hundred.subtitle')">
+    <ShowcaseHero v-if="active" :compact="fill" height-mode="cover" section="hof" :kicker="$t('hof.btn')" :title="$t('hundred.tab')" :description="$t('hundred.subtitle')">
       <template v-if="totalItems != null" #stats><div><span class="lb-hero-stat-label">{{ $t('hof.heroTotal') }}</span><strong>{{ totalItems.toLocaleString(locale) }}</strong></div></template>
       <template #actions>
       <div class="lb-submit-row">

@@ -16,8 +16,11 @@
     html[data-ui-profile="winter"]{color-scheme:light;--loader-bg:#eef3f8;--loader-accent:#1f6fd1;--loader-text:#3b5470;--loader-ring:#cbd8e6}
     /* 字体栈与 --type-body 同值，index.html 不能引用 token，所以写死。 */
     body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;color:var(--loader-text);background:var(--loader-bg)}
-    #app:has(.app-loader){display:flex;align-items:center;justify-content:center;min-height:100vh}
-    .app-loader{display:flex;flex-direction:column;align-items:center;gap:16px}
+    #app[inert]{visibility:hidden}
+    .app-loader{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;background:var(--loader-bg)}
+    .app-loader [hidden]{display:none}
+    .app-loader button{min-block-size:44px;padding:0 16px;border:1px solid var(--loader-accent);border-radius:8px;color:var(--loader-text);background:var(--loader-bg);font:inherit;cursor:pointer}
+    .app-loader button:focus-visible{outline:2px solid var(--loader-accent);outline-offset:3px}
     /* 与 src/app/ViewLoadingState.vue 的 .view-loading-spinner 同款：单层环，底色环 + 顶部强调色弧，线性匀速。 */
     .app-loader-spinner {
       display: block;
@@ -59,13 +62,99 @@
       document.documentElement.setAttribute('data-sidebar', sidebar)
     })()
   </script>
+  <script>
+    // Runs before Vite's entry and stylesheet tags, including when the entry never executes.
+    (function () {
+      const messages = {
+        zh: ['加载较慢，可以继续等待或重新加载。', '应用未能启动，请重新加载。', '重新加载'],
+        en: ['Loading is taking longer than usual. You can wait or reload.', 'The app could not start. Please reload.', 'Reload'],
+        ru: ['Загрузка занимает больше времени. Можно подождать или перезагрузить страницу.', 'Приложение не запустилось. Перезагрузите страницу.', 'Перезагрузить'],
+      }
+      let lang = 'zh'
+      try { lang = (localStorage.getItem('wotb-lang') || 'zh').toLowerCase().trim().split('-')[0] } catch {}
+      const copy = Object.prototype.hasOwnProperty.call(messages, lang) ? messages[lang] : messages.zh
+      let styles
+      let mounted = false
+      let state = 'loading'
+
+      function render() {
+        const loader = document.getElementById('app-startup')
+        if (!loader || state === 'loading') return
+        loader.querySelector('.app-loader-spinner').hidden = state === 'failed'
+        loader.querySelector('.loader-text').textContent = copy[state === 'failed' ? 1 : 0]
+        const retry = loader.querySelector('button')
+        retry.hidden = false
+        retry.textContent = copy[2]
+        retry.onclick = () => location.reload()
+      }
+
+      function cleanup() {
+        clearTimeout(timer)
+        window.removeEventListener('error', onResourceError, true)
+        window.removeEventListener('load', onResourceLoad, true)
+        window.removeEventListener('wotb:bootstrap', onBootstrap)
+      }
+
+      function fail() {
+        state = 'failed'
+        cleanup()
+        render()
+      }
+
+      function finish() {
+        if (!mounted || styles.some(link => !link.sheet)) return
+        cleanup()
+        document.getElementById('app').removeAttribute('inert')
+        document.getElementById('app-startup').remove()
+      }
+
+      function onResourceError(event) {
+        const target = event.target
+        if (!(target instanceof Element)) {
+          if (!styles && event.filename && [...document.head.querySelectorAll('script[type="module"][src], link[rel="modulepreload"]')]
+            .some(resource => (resource.src || resource.href) === event.filename)) fail()
+          return
+        }
+        const entryFailed = !styles && target.matches('script[type="module"][src]')
+        const stylesheetFailed = styles
+          ? styles.includes(target)
+          : target.matches('head > link[rel="stylesheet"]')
+        // A static modulepreload is only a hint; actual entry evaluation reports its own failure.
+        if (entryFailed || stylesheetFailed) fail()
+      }
+
+      function onResourceLoad(event) {
+        if (styles?.includes(event.target)) finish()
+      }
+
+      function onBootstrap({ detail }) {
+        if (detail === 'start') {
+          styles = [...document.head.querySelectorAll('link[rel="stylesheet"]')]
+        } else if (detail === 'ready') {
+          mounted = true
+          finish()
+        } else {
+          fail()
+        }
+      }
+
+      const timer = setTimeout(() => {
+        state = 'slow'
+        render()
+      }, 15000)
+      document.addEventListener('DOMContentLoaded', render, { once: true })
+      window.addEventListener('error', onResourceError, true)
+      window.addEventListener('load', onResourceLoad, true)
+      window.addEventListener('wotb:bootstrap', onBootstrap)
+    })()
+  </script>
 </head>
 <body>
-  <div id="app">
-    <div class="app-loader">
-      <span class="app-loader-spinner" aria-hidden="true"></span>
-      <span class="loader-text">WoTBTools</span>
-    </div>
+  <div id="app" inert></div>
+  <div id="app-startup" class="app-loader">
+    <span class="app-loader-spinner" aria-hidden="true"></span>
+    <span class="loader-text" role="status">WoTBTools</span>
+    <button type="button" hidden></button>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>

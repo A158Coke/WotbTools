@@ -35,8 +35,11 @@ export type VehicleCurve = ReturnType<typeof mobilityVehicle>
 export type BoostOption = ReturnType<typeof boostOptions>[number]
 export const modelRevision = 'BF · e8c87476'
 const stamp = ref<string | null>(null)
+const loading = ref(true)
 let pending: Promise<Record<string, unknown>> | null = null
 export async function loadMobilityDataset() {
+  if (stamp.value) return
+  loading.value = true
   try {
     pending ??= assetProvider.json('/version.json')
     const data = await pending
@@ -45,11 +48,12 @@ export async function loadMobilityDataset() {
       stamp.value = 'WG · ' + data.dataset_id + ' · ' + data.release
     } else pending = null
   } catch { pending = null }
+  finally { loading.value = false }
 }
 
 export function useMobilityDataset() {
   onMounted(loadMobilityDataset)
-  return computed(() => stamp.value)
+  return { dataset: computed(() => stamp.value), datasetLoading: computed(() => loading.value) }
 }
 
 export function selectionQuery(next: SetupSelection) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { bottomRight } from './browser-list-scroll.mjs'
+import { bottomRight, wheel } from './browser-list-scroll.mjs'
 
 const count = 50
 const date = '2026-11-01T00:00:00Z'
@@ -31,10 +31,42 @@ const fixtures = new Map([
   }],
 ])
 
+async function verifyPageScroll(page, selector, action, mode, nestedTable = false) {
+  const result = await page.callWith(({ selector, action, mode }) => {
+    const body = document.querySelector(selector)
+    const board = body.closest('[data-scroll-mode]')
+    const main = document.querySelector('main')
+    const footer = document.querySelector('.app-footer')
+    const root = mode === 'main' ? main : document.scrollingElement
+    const otherRoot = mode === 'main' ? document.scrollingElement : main
+    const hit = target => {
+      target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+      const rect = target.getBoundingClientRect()
+      const x = Math.max(0, rect.left) + (Math.min(innerWidth, rect.right) - Math.max(0, rect.left)) / 2
+      return target.contains(document.elementFromPoint(x, rect.top + rect.height / 2))
+    }
+    root.scrollTop = 0
+    const first = hit(body.querySelector('tbody tr:first-child td:first-child'))
+    const last = hit(body.querySelector('tbody tr:last-child ' + action))
+    const offsets = { root: root.scrollTop, body: body.scrollTop, other: otherRoot.scrollTop }
+    const pager = board.querySelector('.pagination .page-jump-input')
+    const pageEnd = (!body.matches('.hof-board-body') || (pager && hit(pager))) && hit(footer.querySelector('a'))
+    root.scrollTop = 0
+    return { mode: board.dataset.scrollMode, first, last, pageEnd, offsets, backToTop: root.scrollTop === 0 }
+  }, { selector, action, mode })
+  assert.equal(result.mode, mode)
+  assert.ok(result.first && result.last && result.pageEnd && result.backToTop
+    && result.offsets.root > 0 && result.offsets.other === 0
+    && (nestedTable ? result.offsets.body > 0 : result.offsets.body === 0),
+    selector + ': page scroll must keep both ends of the list and the footer reachable: ' + JSON.stringify(result))
+  return result
+}
+
 export async function publicListScroll(page, origin, report) {
   const cdp = (method, args) => page.client.send(method, args, page.sessionId)
   const downloadPath = '/api/hof/' + count + '/replay'
   const downloadRequests = []
+  const initialViewport = await page.probe(() => ({ width: innerWidth, height: innerHeight }))
   page.client.on('Fetch.requestPaused', async (request, session) => {
     if (session !== page.sessionId) return
     const path = new URL(request.request.url).pathname
@@ -60,12 +92,32 @@ export async function publicListScroll(page, origin, report) {
     if (tab === 'single') {
       const podium = await page.callWith(sel => {
         const body = document.querySelector(sel)
-        const podium = body.querySelector('[data-testid="hof-podium"]')
-        return { cards: podium?.querySelectorAll('article').length, top: podium?.getBoundingClientRect().top, body: body.getBoundingClientRect().top }
+        const podium = body.parentElement.querySelector('[data-testid="hof-podium"]')
+        return { cards: podium?.querySelectorAll('article').length, separated: !!podium && !body.contains(podium),
+          bottom: podium?.getBoundingClientRect().bottom, bodyTop: body.getBoundingClientRect().top }
       }, selector)
       assert.equal(podium.cards, 3)
-      assert.ok(Math.abs(podium.top - podium.body) <= 2, 'podium starts in the scroll body')
+      assert.ok(podium.separated && podium.bottom <= podium.bodyTop + 1, 'podium is above and outside the results pane')
     }
+
+    const mode = `document.querySelector(${JSON.stringify(selector)}).closest('[data-scroll-mode]').dataset.scrollMode`
+    const action = tab === 'single' ? '.lb-download' : 'td:last-child'
+    if (await page.evaluate(mode) === 'main') {
+      await wheel(page, '#app > main', 0, await page.evaluate("document.querySelector('main').scrollHeight"))
+      await page.waitForValue("document.querySelector('main').scrollTop", y => y > 0)
+      report.push({ view: id, fallback: await verifyPageScroll(page, selector, action, 'main'), errors: [] })
+    }
+    if (tab === 'single' || tab === 'tournament') {
+      await page.emulate({ ...initialViewport, height: 699, touch: false, deviceScaleFactor: 1 })
+      await page.waitForValue(mode, value => value === 'document')
+      await page.animationsSettled()
+      // 短屏积分表保留现有表格内滚动，外部文档负责到达表格和页脚。
+      report.push({ view: id, fallback: await verifyPageScroll(page, selector, action, 'document', !ranking), errors: [] })
+    }
+    // Keep the independent horizontal/vertical wheel and sticky header checks in pane mode.
+    await page.emulate({ ...initialViewport, height: 1100, touch: false, deviceScaleFactor: 1 })
+    await page.waitForValue(mode, value => value === 'pane')
+    await page.animationsSettled()
     const { before, after } = await bottomRight(page, selector)
     const last = await page.callWith((sel, download, tournament) => {
       const body = document.querySelector(sel)
@@ -85,6 +137,7 @@ export async function publicListScroll(page, origin, report) {
       await page.waitForValue('performance.getEntriesByType("resource").some(r => new URL(r.name).pathname === ' + JSON.stringify(downloadPath) + ')', Boolean)
       assert.deepEqual(downloadRequests, [downloadPath])
     }
+    await page.emulate({ ...initialViewport, touch: false, deviceScaleFactor: 1 })
     report.push({ view: id, before, after, errors: [] })
   }
 }

@@ -30,9 +30,15 @@ trap cleanup EXIT
 printf '%s\n' "$ALI_KEY" > "$tmp/key"
 unset ALI_KEY
 printf 'android-download-origin %s\n' "$ALI_HOST_KEY" > "$tmp/known_hosts"
-timeout 25m ssh -F /dev/null -T -p "$ALI_PORT" -l "$ALI_USER" -i "$tmp/key" \
+install_rc=0
+timeout --foreground 25m ssh -F /dev/null -T -p "$ALI_PORT" -l "$ALI_USER" -i "$tmp/key" \
   -o IdentitiesOnly=yes -o BatchMode=yes -o ForwardAgent=no -o StrictHostKeyChecking=yes \
   -o HostKeyAlias=android-download-origin -o "UserKnownHostsFile=$tmp/known_hosts" \
   -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 \
-  -o ServerAliveCountMax=3 -- "$ALI_HOST" "install $name $size $sha" < "$file"
-bash deploy/assets/verify-android-download.sh --replica aliyun "$name" "$size" "$sha"
+  -o ServerAliveCountMax=3 -- "$ALI_HOST" "install $name $size $sha" < "$file" || install_rc=$?
+if (( install_rc )) && [[ $name != *.vcdiff ]]; then exit "$install_rc"; fi
+verify_rc=0
+bash deploy/assets/verify-android-download.sh --replica aliyun "$name" "$size" "$sha" || verify_rc=$?
+if (( verify_rc == 65 )); then exit "$verify_rc"; fi
+if (( install_rc )); then exit "$install_rc"; fi
+exit "$verify_rc"

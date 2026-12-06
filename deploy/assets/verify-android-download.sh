@@ -75,7 +75,13 @@ actual_size=$(stat -c %s "$work/full")
 actual_sha=$(sha256sum < "$work/full")
 actual_sha=${actual_sha%% *}
 echo "GET $url expected_size=$size actual_size=$actual_size expected_sha256=$sha actual_sha256=$actual_sha"
-[[ $actual_size == "$size" && $actual_sha == "$sha" ]] || fail "download identity mismatch"
+if [[ $actual_size != "$size" || $actual_sha != "$sha" ]]; then
+  if [[ ${name:-} == *.vcdiff ]]; then
+    echo "verify Android download: immutable delta byte identity mismatch" >&2
+    exit 65
+  fi
+  fail "download identity mismatch"
+fi
 
 # Read a non-initial range through EOF, then compare it to the verified full GET.
 length=$((size < 4096 ? (size + 1) / 2 : 4096))

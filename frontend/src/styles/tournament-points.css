@@ -32,6 +32,7 @@
 .tournament-source-name { margin: 0; overflow-wrap: anywhere; }
 .tournament-board { min-width: 0; }
 .tournament-board-public { display: grid; gap: var(--space-4); container-type: inline-size; }
+.tournament-scroll-hint { flex: none; font: var(--type-caption); }
 .tournament-board-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-6); padding: var(--space-5) var(--space-6); border: var(--border-width) solid var(--color-border-subtle); border-inline-start: var(--space-1) solid var(--color-accent); border-radius: var(--radius-md); background: var(--color-surface-1); }
 .tournament-board-heading h2 { flex: 1 1 var(--form-field-min); margin: 0; font: var(--type-display); font-size: clamp(var(--font-size-h2), 6cqw, var(--font-size-display)); line-height: clamp(var(--line-height-h2), 8cqw, var(--line-height-display)); overflow-wrap: anywhere; }
 .tournament-board-year { color: var(--color-accent-text); }

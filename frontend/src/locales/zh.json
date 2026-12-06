@@ -3,9 +3,23 @@
   "downloadsTitle": "客户端下载",
   "windowsPreview": "Windows 预览版",
   "windowsShare": "前往网盘下载",
-  "windowsPreviewNotice": "预览版使用项目自签证书，Windows 可能警告或拦截。请核对文件摘要与证书指纹，不要关闭系统保护或安装自签根证书。更新时从本页下载更高版本，退出后手动覆盖安装。正式版也通过本页迁移。",
+  "windowsPreviewNotice": "预览版使用项目自签证书，Windows 可能警告或拦截。不要关闭系统防护或安装自签根证书。",
+  "windowsPreviewInstall": "请核对安装包摘要与证书指纹后安装。更新时先退出应用，从本页下载更高版本并覆盖安装；迁移至正式版同样通过本页手动安装。",
+  "windowsSigningNotice": "首次安装前请核对 Windows 数字签名、发布者和文件摘要。",
+  "windowsStableInstall": "从本页下载安装包。预览版用户请先退出应用，再手动覆盖安装正式版。",
+  "windowsLoading": "正在查询 Windows 版本…",
+  "windowsError": "暂时无法查询 Windows 下载信息。",
+  "windowsRetry": "重试",
+  "windowsInstaller": "下载安装包",
+  "windowsVerification": "安装与校验",
+  "windowsFile": "安装包",
+  "windowsPublisher": "发布者",
+  "windowsPackageDigest": "安装包 SHA-256",
+  "windowsCertificateDigest": "证书 SHA-256 指纹",
+  "windowsCopy": "复制",
+  "windowsCopied": "已复制",
+  "windowsCopyFailed": "复制失败，请选中文本复制。",
   "windowsUnavailable": "Windows 下载暂未开放。",
-  "windowsSigningNotice": "首次安装前请核对 Windows 数字签名、发布者和文件摘要。预览版需手动安装正式版。",
   "windowsDownload": "下载 Windows 安装包",
   "windowsLogin": {
     "signingOut": "正在登出",
@@ -74,6 +88,8 @@
     "vehicle": "车辆 / 配装"
   },
   "mobBulk": {
+    "loadingDataset": "正在加载车辆数据…",
+    "addFirst": "添加第一辆车",
     "back": "返回",
     "updating": "正在更新车辆，还剩 {count} 辆…",
     "warnings": "有 {count} 辆包含无法应用的项目，见逐车说明。",
@@ -2479,6 +2495,7 @@
     "result_details": "判定结果，点开看逐层明细"
   },
   "research": {
+    "loading": "正在加载科技树…",
     "all_types": "全部",
     "type_filter": "车种",
     "no_type_match": "这个国家没有该车种。"

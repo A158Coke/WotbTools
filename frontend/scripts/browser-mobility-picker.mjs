@@ -99,6 +99,10 @@ try {
       await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('wotb-lang','zh');localStorage.setItem('wotb-ui-profile','summer')` })
       await page.goto(`${fixture.origin}/?view=agent-mobility&assets=${encodeURIComponent(assets.origin)}`)
       await page.waitFor(() => !!document.querySelector('[data-testid="mobility-add"]:not([disabled])'))
+      if (!baseline) {
+        await page.waitFor(() => !!document.querySelector('.mob-empty [data-testid="mobility-add"]'))
+        await shot('empty')
+      }
       await tap('[data-testid="mobility-add"]')
       await page.waitFor(() => document.querySelectorAll('[data-testid="tank-card"]').length > 0)
       await page.animationsSettled()
@@ -132,7 +136,12 @@ try {
         await page.animationsSettled()
         const dismissed = !await page.evaluate(`Boolean(document.querySelector('[data-testid="tank-catalog-menu"]'))`)
         await shot('hidden-filter-tap')
-        results.push({ scenario, version, scrollBefore, opened, scrollBlocked, allSelected, hiddenFilterTapDismissedPicker: dismissed })
+        if (!baseline) {
+        await tap('[data-testid="mobility-clear"]')
+        await page.waitFor(() => !!document.querySelector('.mob-empty [data-testid="mobility-add"]'))
+        assert.equal(await page.evaluate("document.querySelector('.mob-empty [data-testid=mobility-crew]')"), null)
+      }
+      results.push({ scenario, version, scrollBefore, opened, scrollBlocked, allSelected, hiddenFilterTapDismissedPicker: dismissed })
         continue
       }
       assert.equal(opened.dialogs.length, 1, 'picker retains a single modal')
@@ -208,6 +217,11 @@ try {
       await shot('747-restored')
       await page.tap({ x: 5, y: 8, touch: true })
       await page.waitFor(() => !document.querySelector('[data-testid="tank-catalog-menu"]'))
+      if (!baseline) {
+        await tap('[data-testid="mobility-clear"]')
+        await page.waitFor(() => !!document.querySelector('.mob-empty [data-testid="mobility-add"]'))
+        assert.equal(await page.evaluate("document.querySelector('.mob-empty [data-testid=mobility-crew]')"), null)
+      }
       results.push({ scenario, version, scrollBefore, opened, overflowGeometry, blockedPanelScroll, panelScroll, scrollAfter, allSelectedScroll, confirmed: true, explicitScrimDismiss: true })
     } catch (error) {
       await shot('failure').catch(() => {})
