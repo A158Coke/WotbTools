@@ -225,7 +225,9 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
             setTimeout(function() {
                 if (!currentShot()) return;
                 if (!window.__worldSegMk) return;
-                window.__worldSegMk.update(true);
+                // 延迟刷新沿用当前覆盖状态：拖到目标时间线外后不能被这里
+                // 无条件 update(true) 重新显示。
+                window.__worldSegMk.update(window.__segCovered !== false);
                 if (window.__worldImpactMk) {
                     const pp = window.__worldSegMk.p1.position;
                     window.__worldImpactMk.position.copy(pp);

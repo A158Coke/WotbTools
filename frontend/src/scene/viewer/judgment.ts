@@ -180,13 +180,16 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
                 const dir = __shotRayTarget.clone().sub(__shotRayOrigin).normalize();
                 const origin = (window.__worldSegMk?.p1?.position?.clone() ?? segRay.origin.clone())
                     .addScaledVector(dir, -0.5);
-                getRaycaster().set(origin, dir);
-                // 补算射线必须限制在弹道有效射程内：拖动到命中前一帧时，
-                // 不能让射线把远端交点当成当前 tick 的命中。
-                getRaycaster().far = origin.distanceTo(__shotRayTarget);
-                segRay = null;
-                intersects = intersectArmorDoubleSidedSpaced(objects, getRaycaster());
-                ({ hits: armorHits, firstContact } = collectJudgmentHits(intersects, getRaycaster().ray.direction));
+                // 补算射线必须限制在弹道有效射程内，且终点要在起点前方：
+                // 拖动到命中前一帧时，不能让射线把区间外的远端板当成本 tick 命中。
+                const remaining = forwardRayRange(origin, dir, __shotRayTarget);
+                if (remaining > 0) {
+                    getRaycaster().set(origin, dir);
+                    getRaycaster().far = remaining;
+                    segRay = null;
+                    intersects = intersectArmorDoubleSidedSpaced(objects, getRaycaster());
+                    ({ hits: armorHits, firstContact } = collectJudgmentHits(intersects, getRaycaster().ray.direction));
+                }
             }
 
             const isCameraClick = !segRay && !(__shotRayOrigin && __shotRayTarget);
@@ -413,6 +416,11 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
 // “命中点→原发射点”代替实际射线反向。
 export function heOutwardDirection(alongRay: boolean, rayDir: THREE.Vector3, viewDir: THREE.Vector3): THREE.Vector3 {
     return alongRay ? rayDir.clone().negate() : viewDir.clone();
+}
+
+// 补算射线的有符号有效长度：终点必须位于射线起点前方。
+export function forwardRayRange(origin: THREE.Vector3, dir: THREE.Vector3, target: THREE.Vector3): number {
+    return target.clone().sub(origin).dot(dir);
 }
 
 export { installSegmentJudgment } from './segmentJudgment.js'

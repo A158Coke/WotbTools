@@ -90,4 +90,15 @@ describe('installSegmentJudgment — 解码段求交失败仍显示线段', () =
         expect(window.__worldSegGroup!.visible).toBe(true)
         expect(window.__worldSegShort!.visible).toBe(true)
     })
+
+    it('1.5s 延迟刷新沿用覆盖状态，不会把拖出后的段重新显示', () => {
+        vi.useFakeTimers()
+        installSegmentJudgment(makeCtx() as never)
+        window.__showDecodedSegment!()
+        window.__worldSegMk!.update(false)
+        vi.advanceTimersByTime(1500)
+        expect(window.__worldSegGroup!.visible).toBe(false)
+        expect(window.__worldSegShort!.visible).toBe(false)
+        vi.useRealTimers()
+    })
 })
