@@ -9,6 +9,7 @@ import { applyTankDestroyedVisual, prepareTankDestroyedVisual } from '../src/sce
 import { FX_BUDGETS, createBattleFx } from '../src/scene/battleFx.js'
 import { groundShaderMaterial } from '../src/scene/groundPass.js'
 import { makeSpriteMaterial } from '../src/scene/playback/ambientSprites.js'
+import { makeMeshParticleMaterial } from '../src/scene/tankViewer/attachmentMeshParticles.js'
 import { makeParticleMaterial } from '../src/scene/playback/ambientParticleShaders.js'
 import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
 import { createArmorShaderContext, standardDepthMaterial } from '../src/scene/viewer/armorShaders.js'
@@ -180,13 +181,40 @@ try {
     const texture = tex()
     const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(),
       makeSpriteMaterial(spriteEntry, texture))
+    const flowSpriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(), makeSpriteMaterial({
+      ...spriteEntry,
+      flow: { texture: 0, rect: [0, 0, 1, 1], speed: 1, strength: .5, uvScale: [2, 2], uvSpeed: [.1, .1] },
+      noise: { texture: 0, rect: [0, 0, 1, 1], speed: [1, 1], strength: .2 },
+      mask: { texture: 0, rect: [0, 0, 1, 1] },
+    }, texture, texture, texture, texture))
+    // Curve tables are sized to the authored key counts; compile the generated
+    // functions for unequal size ramps and an eight-key segmented alpha ramp.
+    const curveSpriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(), makeSpriteMaterial({
+      ...spriteEntry,
+      sizeRamp: [
+        [[0, 1, 0, 0], [0.5, 2, 0, 0], [1, .5, 0, 0]],
+        [[0, 1, 0, 0], [1, 3, 0, 0]],
+      ],
+      alphaRamp: Array.from({ length: 8 }, (_, i) => [i / 7, 1 - i / 8, 0, 0]),
+      alphaSteps: 0,
+    }, texture))
     const particleMesh = new THREE.Mesh(buildParticleGeometry(particleEntry).geometry,
       makeParticleMaterial(particleEntry, texture, 90 / 60))
+    const flowMesh = new THREE.Mesh(new THREE.PlaneGeometry(), makeMeshParticleMaterial({
+      alphaRamp: [[0, 1, 0, 0]], alphaSteps: 0, blend: 'alpha', color: [1, 1, 1],
+      rect: [0, 0, 1, 1], life: 1, start: 0, end: 1, duration: 1, rate: 1,
+      single: true, offset: 0, playOnce: true, softDepthSlope: 2,
+      nativeAtlas: {
+        flowTexture: 1, flowFrames: [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], flowOffset: 0.3,
+        maskTexture: 2, maskFrames: [[0, 0, 1, 1]], step: 1,
+        keys: [[0, 1, 1, 0, 0, 1, 1, 0, 0], [1, 1, 1, 0, 0, 1, 1, 0, 0]],
+      },
+    }, texture, texture, texture))
     const ambientScene = new THREE.Scene()
-    ambientScene.add(spriteMesh, particleMesh)
+    ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh, flowMesh)
     renderer.render(ambientScene, camera)
     logRenderer.render(ambientScene, camera)
-    built.push('appearance particle sprites and rate emitters')
+    built.push('appearance particle sprites, flow/noise/mask sprites, sized curve tables, rate emitters and animated flow')
   }
   renderer.render(scene, camera)
   const fxScene = new THREE.Scene()

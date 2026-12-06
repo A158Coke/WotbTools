@@ -106,7 +106,7 @@ Stage 与 Repair 要求候选下载源读取成功；Publish 在公布新版本�
 
 ### 客户端版本比较
 
-Web、桌面和 Android 6.0.0 的版本比较由客户端 Worker 计算。Caddy 提供 `/versions.json`、
+Web、桌面和 Android 6.0.1 的版本比较由客户端 Worker 计算。Caddy 提供 `/versions.json`、
 `/v/<id>/{version,manifest}.json` 及两侧清单中的静态文件。客户端校验发布身份和所读取文件的 SHA-256。
 静态 `/diffs` 保留已生成的相邻版本差异。
 
@@ -126,7 +126,7 @@ Web、桌面和 Android 6.0.0 的版本比较由客户端 Worker 计算。Caddy 
 退役后验证旧比较路由返回 410、原比较容器已退出且静态就绪检查通过。
 
 ```sh
-python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbtools.com 6.0.0
+python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbtools.com 6.0.1
 ```
 
 ### 命名与别名重定向规则

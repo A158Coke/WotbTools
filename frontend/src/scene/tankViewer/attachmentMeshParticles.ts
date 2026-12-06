@@ -4,6 +4,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { particleBlendState } from '../playback/particleBlending.js'
 import { alphaSegmentUniforms, validAlphaSegments, type AlphaSegments } from '../playback/attachmentAlphaCurve.js'
 import { softParticleUniforms } from '../playback/softParticleShader.js'
+import { applyNativeParticleAtlas, isNativeParticleAtlas, nativeParticleAtlasUniforms, type NativeParticleAtlas } from './nativeParticleAtlas.js'
 
 type Vec3 = [number, number, number]
 type Vec4 = [number, number, number, number]
@@ -26,6 +27,7 @@ type MeshParticle = {
   single?: boolean
   fps?: number
   loopFrames?: boolean
+  nativeAtlas?: NativeParticleAtlas
   blendFrames?: boolean
   frames?: Vec4[]
   mask?: { texture: number; frames: Vec4[]; scale?: number[] }
@@ -73,6 +75,8 @@ function isMeshParticle(value: unknown): value is MeshParticle {
     && (p.fps === undefined || (Number.isFinite(p.fps) && p.fps >= 0))
     && (p.frames === undefined || (Array.isArray(p.frames) && p.frames.length >= 1
       && p.frames.length <= 64 && p.frames.every(frame => vector(frame, 4))))
+    && (p.nativeAtlas === undefined || (p.single === true && !p.flow && !p.mask && !p.noise
+      && !p.vertexAnimation && isNativeParticleAtlas(p.nativeAtlas, p.frames?.length ?? 1)))
     && (p.fixedBasis === undefined || vector(p.fixedBasis, 9))
     && (p.flow === undefined || (p.flow && Number.isInteger(p.flow.texture) && p.flow.texture >= 0
       && vector(p.flow.rect, 4) && [p.flow.speed, p.flow.strength].every(Number.isFinite)
@@ -139,6 +143,8 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       MESH_MOTION: p.motion ? 1 : 0,
       MESH_FIXED_BASIS: p.fixedBasis ? 1 : 0,
       MESH_FLOW: p.flow && flow ? 1 : 0,
+      MESH_NATIVE_ATLAS: p.nativeAtlas && flow ? 1 : 0,
+      MESH_NATIVE_MASK: p.nativeAtlas?.maskTexture !== undefined && mask ? 1 : 0,
       MESH_CAMERA_FACING: p.motion?.facing === null ? 1 : 0,
       FRAME_COUNT: frames.length,
       SINGLE_MESH_PARTICLE: p.single ? 1 : 0,
@@ -149,6 +155,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
     uniforms: {
       ...alphaSegmentUniforms(p.alphaSegments),
       ...softParticleUniforms(p.softDepthSlope),
+      ...(p.nativeAtlas ? nativeParticleAtlasUniforms() : {}),
       uSprite: { value: texture },
       uFresnel: { value: new THREE.Vector2().fromArray(p.fresnel ?? [0, 1]) },
       uMeshUvScale: { value: new THREE.Vector2().fromArray(p.uvScale ?? [1, 1]) },
@@ -222,14 +229,17 @@ export function sampleMeshVertexAnimation(curve: AlphaSegments, age: number, lif
 }
 
 function bindMeshMotion(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>, p: MeshParticle) {
-  if (!p.motion) return
-  const { step, keys, facing } = p.motion
+  if (!p.motion && !p.nativeAtlas) return
+  const motion = p.motion
+  const facing = motion?.facing
+  const atlas = p.nativeAtlas
+  const atlasFrames = atlas && (p.frames ?? [p.rect])
   const basis = facing && !p.worldFacing && new THREE.Matrix3().fromArray(facing)
   const angles = new THREE.Euler(0, 0, 0, 'ZYX')
   const rotation = new THREE.Matrix4()
   const rotationBasis = new THREE.Matrix3()
   const pose = new THREE.Matrix3()
-  const values = new Array<number>(keys[0].length)
+  const values = new Array<number>(motion?.keys[0].length ?? 0)
   const { uniforms } = mesh.material
   const animation = p.vertexAnimation
   const birth = p.vertexBirth
@@ -241,18 +251,22 @@ function bindMeshMotion(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMater
     const elapsed = Math.max(0, uniforms.uTime.value - p.offset) + (p.prewarm ?? 0)
     const phase = p.playOnce ? elapsed : elapsed % p.duration
     const age = THREE.MathUtils.clamp(phase - p.start, 0, p.life)
-    const frame = THREE.MathUtils.clamp(age / step, 0, keys.length - 1)
-    const index = Math.floor(frame)
-    const a = keys[index]
-    const b = keys[Math.min(index + 1, keys.length - 1)]
-    for (let i = 0; i < values.length; i++) values[i] = THREE.MathUtils.lerp(a[i], b[i], frame - index)
-    uniforms.uMotionDisplacement.value.set(values[0], values[1], values[2])
-    angles.set(-values[3], -values[4], -values[5])
-    rotationBasis.setFromMatrix4(rotation.makeRotationFromEuler(angles))
-    pose.set(values[6], 0, 0, 0, values[7], 0, 0, 0, values[8]).multiply(rotationBasis)
-    if (basis) pose.premultiply(basis)
-    uniforms.uMotionBasis.value.copy(pose)
-    if (values.length === 13) uniforms.uUvMotion.value.set(values[9], values[10], values[11], values[12])
+    if (atlas && atlasFrames) applyNativeParticleAtlas(uniforms, atlas, atlasFrames, age, p.loopFrames === true)
+    if (motion) {
+      const { step, keys } = motion
+      const frame = THREE.MathUtils.clamp(age / step, 0, keys.length - 1)
+      const index = Math.floor(frame)
+      const a = keys[index]
+      const b = keys[Math.min(index + 1, keys.length - 1)]
+      for (let i = 0; i < values.length; i++) values[i] = THREE.MathUtils.lerp(a[i], b[i], frame - index)
+      uniforms.uMotionDisplacement.value.set(values[0], values[1], values[2])
+      angles.set(-values[3], -values[4], -values[5])
+      rotationBasis.setFromMatrix4(rotation.makeRotationFromEuler(angles))
+      pose.set(values[6], 0, 0, 0, values[7], 0, 0, 0, values[8]).multiply(rotationBasis)
+      if (basis) pose.premultiply(basis)
+      uniforms.uMotionBasis.value.copy(pose)
+      if (values.length === 13) uniforms.uUvMotion.value.set(values[9], values[10], values[11], values[12])
+    }
     if (animation && birth) {
       const sample = sampleMeshVertexAnimation(animation.overLife, age, p.life,
         p.fps ?? 0, frameCount, initialFrame, p.loopFrames ?? false)
@@ -274,16 +288,18 @@ export async function buildAttachmentMeshParticles({ scene, parser }: { scene: T
   const rows: unknown = scene.userData.ambientMeshParticles
   if (!parser || !Array.isArray(rows)) return { group, materials }
   const meshes = await Promise.all(rows.filter(isMeshParticle).map(async p => {
+    const maskTexture = p.nativeAtlas?.maskTexture ?? p.mask?.texture
+    const flowTexture = p.nativeAtlas?.flowTexture ?? p.flow?.texture
     const [source, texture, mask, flow, noise, vertex] = await Promise.all([
       parser.getDependency('mesh', p.mesh).catch(() => null),
       parser.getDependency('texture', p.texture).catch(() => null),
-      p.mask ? parser.getDependency('texture', p.mask.texture).catch(() => null) : null,
-      p.flow ? parser.getDependency('texture', p.flow.texture).catch(() => null) : null,
+      maskTexture !== undefined ? parser.getDependency('texture', maskTexture).catch(() => null) : null,
+      flowTexture !== undefined ? parser.getDependency('texture', flowTexture).catch(() => null) : null,
       p.noise ? parser.getDependency('texture', p.noise.texture).catch(() => null) : null,
       p.vertexAnimation ? parser.getDependency('texture', p.vertexAnimation.texture).catch(() => null) : null,
     ])
     if (!(source instanceof THREE.Mesh) || !source.geometry.hasAttribute('uv') || !texture
-      || (p.mask && !mask) || (p.flow && !flow) || (p.noise && !noise)
+      || (maskTexture !== undefined && !mask) || (flowTexture !== undefined && !flow) || (p.noise && !noise)
       || (p.vertexAnimation && (!vertex || !source.geometry.hasAttribute('normal')))
       || (p.vertexColors && source.geometry.getAttribute('color')?.itemSize !== 4)) return null
     const material = makeMeshParticleMaterial(p, texture, mask, flow, noise, vertex)
