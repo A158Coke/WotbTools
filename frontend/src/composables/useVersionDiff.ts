@@ -3,11 +3,13 @@ import { assetOrigin, stripDatasetSuffix } from '../scene/assetBase.js'
 import { matchingTopConfig } from '../components/version-diff/versionDiffParameterRows.js'
 import { loadDataVersionCatalog } from './useDataVersion.js'
 import type { DatasetEntry } from './useDataVersion.js'
+import { computeVersionSummary, readVersionDetail } from '../version-compare/compareClient.js'
+import type { CompareIdentity } from '../version-compare/protocol.js'
 
-/** Request-time comparisons use the versions and manifests published by the asset origin. */
+/** The comparison worker uses the versions and manifests published by the asset origin. */
 const CATALOG_SCHEMA = 1
 
-export interface DiffPairSide { dataset: string; release?: string; label?: string; manifestSha256?: string; [key: string]: unknown }
+export interface DiffPairSide { dataset: string; release?: string; label?: string; manifestSha256?: string; contentDigest?: string; [key: string]: unknown }
 export interface DiffPair {
   id: string
   path: string
@@ -51,9 +53,13 @@ export function datasetCoverUrl(datasetId: string, key: string) {
   return `${diffOrigin()}/v/${encodeURIComponent(datasetId)}/cover/${encodeURIComponent(key)}.webp`
 }
 
-export function pairAssetUrl(pair: { path?: string } | null | undefined, rel: string) {
-  const path = String(pair?.path || '').split('/').filter(Boolean).map(encodeURIComponent).join('/')
-  return `${diffOrigin()}/compare/v1/${path}/${rel}`
+function comparisonSides(pair: DiffPair): [CompareIdentity, CompareIdentity] {
+  function identity(side: DiffPairSide): CompareIdentity {
+    const { dataset, release, manifestSha256, contentDigest } = side
+    if (!release || !manifestSha256 || !contentDigest) throw new Error(`${dataset}: 缺少比较所需的版本身份`)
+    return { dataset, release, manifestSha256, contentDigest }
+  }
+  return [identity(pair.from), identity(pair.to)]
 }
 
 function comparableVersion(entry: DatasetEntry): entry is ComparisonVersion {
@@ -65,8 +71,8 @@ export function createDiffPair(from: ComparisonVersion, to: ComparisonVersion): 
   return {
     id: `${from.id}__${to.id}`,
     path: `${from.id}/${from.release}/${to.id}/${to.release}`,
-    from: { dataset: from.id, release: from.release, label: from.label, manifestSha256: from.manifest_sha256 },
-    to: { dataset: to.id, release: to.release, label: to.label, manifestSha256: to.manifest_sha256 },
+    from: { dataset: from.id, release: from.release, label: from.label, manifestSha256: from.manifest_sha256, contentDigest: from.content_digest },
+    to: { dataset: to.id, release: to.release, label: to.label, manifestSha256: to.manifest_sha256, contentDigest: to.content_digest },
     counts: {},
   }
 }
@@ -97,8 +103,8 @@ export function loadVersionDiffCatalog({ force = false }: { force?: boolean } = 
   return inflight
 }
 
-export function fetchPairSummary(pair: DiffPair): Promise<Record<string, unknown>> {
-  return fetchJson(pairAssetUrl(pair, 'summary.json')).then((summary) => {
+export async function fetchPairSummary(pair: DiffPair): Promise<Record<string, unknown>> {
+  return computeVersionSummary(diffOrigin(), comparisonSides(pair)).then((summary) => {
     if (!isRecord(summary) || summary.schema !== CATALOG_SCHEMA) throw new Error('summary.json schema 不支持')
     // 目录与 summary 的版本身份必须一致：旧 summary 落在新 pair 路径下时 fail-closed，
     // 否则页面会把上一组数据的差异当成当前版本的变更展示。
@@ -107,7 +113,8 @@ export function fetchPairSummary(pair: DiffPair): Promise<Record<string, unknown
       const stamped = meta && isRecord(meta[side]) ? meta[side] as Record<string, unknown> : null
       const expected = pair[side]
       if (!stamped || !expected.release || stamped.dataset !== expected.dataset || stamped.release !== expected.release
-        || !expected.manifestSha256 || stamped.manifestSha256 !== expected.manifestSha256) {
+        || !expected.manifestSha256 || stamped.manifestSha256 !== expected.manifestSha256
+        || stamped.contentDigest !== expected.contentDigest) {
         throw new Error(`summary.json ${side} 版本身份与目录不一致`)
       }
     }
@@ -146,11 +153,11 @@ export async function fetchMatchingTopConfig(pair: DiffPair, tankId: number) {
 }
 
 export function fetchTankDiff(pair: DiffPair, tankId: string | number): Promise<unknown> {
-  return fetchJson(pairAssetUrl(pair, `tanks/${tankId}.json`))
+  return readVersionDetail(diffOrigin(), comparisonSides(pair), 'tank', Number(tankId))
 }
 
 export function fetchMapDiff(pair: DiffPair, mapId: string | number): Promise<unknown> {
-  return fetchJson(pairAssetUrl(pair, `maps/${mapId}.json`))
+  return readVersionDetail(diffOrigin(), comparisonSides(pair), 'map', Number(mapId))
 }
 
 export function __resetVersionDiffForTests() {

@@ -72,4 +72,10 @@ async function bootstrap() {
   }
 }
 
+window.dispatchEvent(new CustomEvent('wotb:bootstrap', { detail: 'start' }))
 bootstrap()
+  .then(() => window.dispatchEvent(new CustomEvent('wotb:bootstrap', { detail: 'ready' })))
+  .catch(error => {
+    console.error('[startup]', error)
+    window.dispatchEvent(new CustomEvent('wotb:bootstrap', { detail: 'failed' }))
+  })

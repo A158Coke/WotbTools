@@ -1,1 +1,11 @@
-{ "enabled": false }
+{
+  "enabled": true,
+  "channel": "preview",
+  "publisher": "CN=WotBTools, OU=WotBTools, O=WotBTools",
+  "pin": "108e9ccc8db87fbb159b01460729b72ee67387a1ddec6710f6fe0edd77c9287c",
+  "version": "0.9.1",
+  "source": "9253696071fc8bdbdb80e096dea99526b499396c",
+  "sha256": "efcdfdf112b9554fd13f29fe42a1b4f5b538030776b135ce0f169a7726902234",
+  "size": 154873200,
+  "url": "https://cloud.tsinghua.edu.cn/d/205e5ddca10944d38a88/"
+}

@@ -47,20 +47,76 @@ if [ -z "$lock_ln" ] || [ -z "$sync_ln" ] || [ "$lock_ln" -ge "$sync_ln" ]; then
 fi
 
 python3 - "$ROOT" <<'PY'
-import sys
+import hashlib
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
 root = Path(sys.argv[1])
 sys.path.insert(0, str(root / "scripts/android-release"))
 import workflow_model
+
 model = workflow_model.load(root)
-stage_steps = model["jobs"]["stage"]["steps"]
-def all_text(step):
-    with_ = step.get("with") or {}
-    return "\n".join((step.get("run") or "", with_.get("script") or "", with_.get("source") or "", with_.get("target") or ""))
-stage_text = "\n".join(all_text(step) for step in stage_steps)
-assert "install-staging-evidence.sh" in stage_text, "the release stage must install evidence through the installer"
-assert "--lock /opt/wotb-tx/.deploy.lock" in stage_text, "the TX install must take the TX host deploy lock"
-assert "--lock /opt/wotb-tx2/.deploy.lock" in stage_text, "the TX2 install must take the TX2 host deploy lock"
+stage_steps = {step["id"]: step for step in model["jobs"]["stage"]["steps"] if "id" in step}
+targets = {
+    "tx1": ("/opt/wotb-tx/.deploy.lock", "/opt/wotb-tx/android-release"),
+    "tx2": ("/opt/wotb-tx2/.deploy.lock", "/opt/wotb-tx2/runtime-content/android-release"),
+}
+installer_sha = hashlib.sha256((root / "deploy/tx/install-staging-evidence.sh").read_bytes()).hexdigest()
+evidence = "wotbtools-android-v4.0.1.staging.json"
+
+# Exercise the workflow entry points and real transport. Substitute only the SSH peer.
+with tempfile.TemporaryDirectory(prefix="k7c-stage-lock-") as scratch:
+    work = Path(scratch)
+    for directory in ("scripts", "deploy"):
+        (work / directory).symlink_to(root / directory, target_is_directory=True)
+    (work / "release-staging").mkdir()
+    (work / "release-staging" / evidence).write_bytes(b'{"fixture":true}')
+    trace = work / "ssh.jsonl"
+    ssh = work / "ssh"
+    ssh.write_text("""#!/usr/bin/env python3
+import hashlib, json, os, shlex, sys
+host, remote = sys.argv[-2:]
+command = shlex.split(remote)
+payload_sha = hashlib.sha256(sys.stdin.buffer.read()).hexdigest()
+with open(os.environ["SSH_FIXTURE_TRACE"], "a", encoding="utf-8") as trace:
+    print(json.dumps([host, command, payload_sha]), file=trace)
+if "android-scratch" in command:
+    print(command[-1].removesuffix("XXXXXXXX") + "fixture1")
+""", encoding="utf-8")
+    ssh.chmod(0o700)
+    for replica, (lock, destination) in targets.items():
+        step = stage_steps[f"staging_{replica}"]
+        assert step["env"]["STAGING_REPLICA"] == replica
+        assert step["env"]["STEP_STAGING_STAGINGNAME"] == "${{ steps.staging.outputs.stagingName }}"
+        host = f"{replica}.fixture.invalid"
+        env = dict(os.environ, PATH=str(work) + os.pathsep + os.environ["PATH"],
+                   RUNNER_TEMP=str(work), GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT="1",
+                   DELTA_DIAGNOSTICS="", STAGING_REPLICA=replica, STEP_STAGING_STAGINGNAME=evidence,
+                   SSH_FIXTURE_TRACE=str(trace))
+        env.update({f"{replica.upper()}_SSH_{key}": value for key, value in {
+            "HOST": host, "USER": "fixture", "PORT": "22", "KEY": "fixture", "HOST_KEY": "ssh-ed25519 YWJj",
+        }.items()})
+        trace.write_text("", encoding="utf-8")
+        subprocess.run(["bash", "-eo", "pipefail", str(root / step["run_path"])],
+                       cwd=work, env=env, check=True)
+        calls = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
+        assert all(peer == host for peer, _, _ in calls), (replica, calls)
+        [(install, payload_sha)] = [(command, sha) for _, command, sha in calls
+                                    if "--source" in command and "--preflight" not in command]
+        assert payload_sha == installer_sha, f"{replica} must run the immutable installer"
+        assert install[install.index("--lock") + 1] == lock, f"{replica} must take its host deploy lock"
+        assert install[install.index("--dest-dir") + 1] == destination
+        source = install[install.index("--source") + 1]
+        assert source.startswith(lock.removesuffix("/.deploy.lock") + "/android-evidence.incoming/")
+        assert source.endswith("/" + evidence)
+        [upload] = [command for _, command, _ in calls if "android-upload" in command]
+        assert upload[-1] == source, f"{replica} must upload to isolated incoming storage"
+
+print("TX1 and TX2 staging invoke the immutable installer with their host deploy locks")
 # 被服务目录只允许接收 publish 的 version.json（既有机制）；staging evidence 直接 scp 进去就是
 # 2026-10-09 那个竞态。逐 step 比对 source/target，避免误伤 version.json 的直传。
 served = ("/opt/wotb-tx/android-release", "/opt/wotb-tx2/runtime-content/android-release")
@@ -240,6 +296,7 @@ case "$*" in
   *) exit 255 ;;
 esac
 [ "${UNREACHABLE_NODE:-}" != "$node" ] || exit 255
+[[ " $* " == *' StrictHostKeyChecking=yes '* && " $* " == *" HostKeyAlias=$node-android-origin "* ]] || exit 255
 if [[ "$*" == *read-patch* ]]; then
   exec bash -s -- read-patch "$ORIGIN_TEST_ROOT/$node" "$ORIGIN_TEST_ROOT/$node.lock" "$EVIDENCE_PATCH_NAME" "$EVIDENCE_PATCH_SHA" "$EVIDENCE_PATCH_SIZE"
 fi
@@ -248,15 +305,17 @@ SH
 chmod +x "$origin/bin/ssh"
 export ORIGIN_TEST_ROOT="$origin" EVIDENCE_TEST_NAME=wotbtools-android-v4.0.1.staging.json
 export TX1_SSH_HOST=tx1 TX2_SSH_HOST=tx2 TX1_SSH_USER=user TX2_SSH_USER=user TX1_SSH_PORT=22 TX2_SSH_PORT=22 TX1_SSH_KEY=fixture TX2_SSH_KEY=fixture
+export TX1_SSH_HOST_KEY='ssh-ed25519 YWJj' TX2_SSH_HOST_KEY='ssh-ed25519 ZGVm'
 export RUNNER_TEMP="$work" PATH="$origin/bin:$PATH"
 collector="$ROOT/scripts/android-release/staging-evidence.sh"
-collect() { bash "$collector" "$1" "$EVIDENCE_TEST_NAME" "$origin/result"; }
+collect() { (cd "$ROOT" && bash "$collector" "$1" "$EVIDENCE_TEST_NAME" "$origin/result"); }
 [ "$(collect collect)" = 404 ] || fail 'both missing must permit a new full-only identity'
 printf 'fixture' > "$origin/patch"
 export EVIDENCE_PATCH_SHA="$(sha256sum "$origin/patch" | awk '{print $1}')" EVIDENCE_PATCH_SIZE=7
 export EVIDENCE_PATCH_NAME="wotbtools-android-delta-4000000-4000001-$EVIDENCE_PATCH_SHA.vcdiff"
 cp "$origin/patch" "$origin/tx1/$EVIDENCE_PATCH_NAME"; cp "$origin/patch" "$origin/tx2/$EVIDENCE_PATCH_NAME"
-printf '{"patches":[{"url":"https://wotbtools.com/download/android/%s","sha256":"%s","size":%s}]}\n' "$EVIDENCE_PATCH_NAME" "$EVIDENCE_PATCH_SHA" "$EVIDENCE_PATCH_SIZE" > "$origin/tx1/$EVIDENCE_TEST_NAME"
+printf '{"versionCode":4000001,"sha256":"%s","apkSizeBytes":1000,"patches":[{"fromVersionCode":4000000,"fromSha256":"%s","algorithm":"xdelta3-vcdiff","url":"https://wotbtools.com/download/android/%s","sha256":"%s","size":%s}]}\n' \
+  "$apk_sha" "$apk_sha" "$EVIDENCE_PATCH_NAME" "$EVIDENCE_PATCH_SHA" "$EVIDENCE_PATCH_SIZE" > "$origin/tx1/$EVIDENCE_TEST_NAME"
 [ "$(collect collect)" = 200 ] || fail 'partial stage must recover the existing identity'
 cmp "$origin/result" "$origin/tx1/$EVIDENCE_TEST_NAME" || fail 'partial stage changed evidence'
 collect collect-required >/dev/null 2>&1 && fail 'publish must require both origins'

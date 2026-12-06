@@ -50,4 +50,9 @@ python3 scripts/android-release/replay_delta.py \
 
 先看 `report.json` 的 `result`。身份、签名或工具失败时命令返回非零。`candidate_ready` 写入已核验 patch 以及本地 metadata。`patch_too_large` 保留测量与空列表，并额外生成 `zip-comparison.json`。其中列出变化条目的名称、类别、内容/压缩流 SHA、顺序及偏移、时间戳、extra 摘要、压缩方式和大小，还记录签名块与 ZIP 记录间隙。条目变化有助于确定要单独实验的打包因素，各条目对 VCDIFF 的精确贡献要另作测量。
 
+同一目标需要验证多条补丁时，可通过 `--base-list bases.json` 提供最多四组本地基线，取代两个
+单基线输入选项。格式是 `{"bases":[{"apk":"base.apk","staging":"base.staging.json"}]}`。
+工具依次写入 `pair-1/` 等独立目录，并在 `summary.json` 汇总身份、耗时和结果。
+新诊断使用冻结候选与逐基线编码记录复核 `historical_verified`，旧诊断仍按单基线记录读取。
+
 只检查工具链时运行 `python3 scripts/android-release/test_replay_delta.py --tool-archive xdelta3-3.2.2-linux-x86_64.tar.gz`。该命令用确定性样本执行真实编码、解码和 SHA 校验，并运行身份与 ZIP 回归测试。正式包输入、patch、大型差异明细留在受控测试目录。

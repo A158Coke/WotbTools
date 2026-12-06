@@ -4,7 +4,7 @@ source "$ROOT/scripts/android-release/test-release-common.sh"
 
 if command -v jq >/dev/null && command -v flock >/dev/null; then
 python3 - "$ROOT" "$TMP" <<'PYFLOW'
-import hashlib, importlib.util, json, os, re, shutil, subprocess, sys
+import hashlib, importlib.util, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 import yaml
 root, tmp = map(Path, sys.argv[1:])
@@ -17,8 +17,11 @@ import workflow_model
 work = tmp / "immutable-workflow"
 for directory in ("scripts/android-release", "contracts", "deploy/agent", "release-staging", "bin", "tx1", "tx2", "runner", "android/app/build/outputs/apk/release"):
     (work / directory).mkdir(parents=True, exist_ok=True)
-for name in ("android_contract.py", "apk_signer.py", "delta_artifact.py", "delta_diagnostics.py", "delta-observe.sh", "staging-evidence.sh"):
+for name in ("android_contract.py", "apk_signer.py", "delta_artifact.py", "delta_diagnostics.py", "delta-observe.sh",
+             "staging-evidence.sh", "delta_baselines.py", "stage_delta.py", "tx_artifact_transfer.py"):
     shutil.copyfile(root / "scripts/android-release" / name, work / "scripts/android-release" / name)
+shutil.copyfile(root / "contracts/android-delta-baselines.json", work / "contracts/android-delta-baselines.json")
+shutil.copytree(root / "contracts/android-delta-evidence", work / "contracts/android-delta-evidence")
 shutil.copyfile(tmp / "contract.json", work / "contracts/android-native-bridge.json")
 shutil.copyfile(tmp / "pin.json", work / "deploy/agent/source.json")
 target = work / "android/app/build/outputs/apk/release/app-release.apk"
@@ -49,6 +52,9 @@ node = next((n for n in ("tx1", "tx2") if "user@" + n in sys.argv), None)
 if node is None or os.environ.get("UNREACHABLE_NODE") == node: sys.exit(255)
 args = shlex.split(sys.argv[-1])
 base = Path(os.environ["FIXTURE_ROOT"])
+if node is None: sys.exit(255)
+if "bash" not in args or "--" not in args: sys.exit(255)
+args = args[args.index("bash"):]
 args[4:6] = [(base / node).as_posix(), (base / (node + ".lock")).as_posix()]
 # Git for Windows ships bash under EXEPATH; a bare "bash" would resolve to WSL.
 if os.name == "nt" and os.environ.get("EXEPATH"): args[0] = str(Path(os.environ["EXEPATH"]) / "bash.exe")
@@ -104,15 +110,18 @@ budget_step = next(s for s in steps if s.get("id") == "delta_budget")
 budget, budget_env = budget_step["run"], step_env(budget_step)
 delta, delta_env = delta_step["run"], step_env(delta_step)
 staging = staging_step["run"]
-env = dict(os.environ, CLOCK_EPOCH="10000", JOB_START_EPOCH="10000", JOB_TIMEOUT_SECONDS="12600", FIXTURE_ROOT=work.as_posix(), RUNNER_TEMP=str(runner), GITHUB_OUTPUT=str(work / "output"), BASH_ENV=(work / "shim-env.sh").as_posix())
+resolver = next(s["run"] for s in steps if s.get("id") == "delta_resolution")
+epoch = int(time.time())
+env = dict(os.environ, CLOCK_EPOCH=str(epoch), JOB_START_EPOCH=str(epoch), JOB_TIMEOUT_SECONDS="12600",
+           DELTA_DEADLINE_EPOCH=str(epoch + 7200), GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", FIXTURE_ROOT=work.as_posix(), RUNNER_TEMP=str(runner), GITHUB_OUTPUT=str(work / "output"), BASH_ENV=(work / "shim-env.sh").as_posix())
 for node in ("TX1", "TX2"):
-    for key, value in {"HOST": node.lower(), "USER": "user", "PORT": "22", "KEY": "fixture"}.items():
+    for key, value in {"HOST": node.lower(), "USER": "user", "PORT": "22", "KEY": "fixture", "HOST_KEY": "ssh-ed25519 YWJj"}.items():
         env[node + "_SSH_" + key] = value
 def run(text, success=True, env_extra=None, **overrides):
     result = subprocess.run([bash, "-c", text], cwd=work, env=env | (env_extra or {}) | overrides, text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert (result.returncode == 0) == success, (result.stdout or "") + (result.stderr or "")
     return result
-diagnostic_path = runner / "delta-stage.json"
+diagnostic_path = runner / "stage-report.json"
 env["DELTA_DIAGNOSTICS"] = str(diagnostic_path)
 env["DELTA_PHASE"] = "stage"
 diag_cli = [sys.executable, str(root / "scripts/android-release/delta_diagnostics.py")]
@@ -129,18 +138,20 @@ run(delta, env_extra=delta_env, EXISTING_EVIDENCE="200")
 assert (runner / "delta-existing-staging.json").read_bytes() == original
 assert diagnostic()["effectivePatchBase"]["versionCode"] == 4000000
 assert diagnostic()["effectivePatchBase"]["baseSource"] == "immutable_patch_reuse"
-assert diagnostic()["result"]["reason"] == "existing_patch_reused"
+assert diagnostic()["selectedBases"]["immutable"] is True
+assert diagnostic()["selectedBases"]["selected"][0]["versionCode"] == 4000000
 assert not ".staging.json" in (work / "curl.log").read_text()
 run(staging, env_extra=step_env(staging_step, {"steps.delta_budget.outputs.existingEvidence": "200"}))
 assert (work / "release-staging" / name).read_bytes() == original
 # Existing patch failure/tampering cannot silently turn E[P] into full-only.
-run(delta, False, env_extra=delta_env, EXISTING_EVIDENCE="200", MOCK_PATCH="missing")
+run(delta, env_extra=delta_env, EXISTING_EVIDENCE="200", MOCK_PATCH="missing")
+run(resolver, False, env_extra=delta_env, EXISTING_EVIDENCE="200")
 run(delta, False, env_extra=delta_env, EXISTING_EVIDENCE="200", MOCK_PATCH="corrupt")
 assert (work / "tx1" / name).read_bytes() == original
 # After a slow APK readback only 28 minutes remain. A locked patch cannot be dropped.
-slow_clock = str(10000 + (210 - 28) * 60)
+slow_clock = str(epoch + (210 - 28) * 60)
 result = run(budget, False, env_extra=budget_env, CLOCK_EPOCH=slow_clock)
-assert "Insufficient Stage time for the immutable staged patch" in result.stderr
+assert "Insufficient Stage time for the immutable staged patches" in result.stderr
 assert diagnostic()["result"]["reason"] == "time_budget_exhausted"
 assert (work / "tx1" / name).read_bytes() == original
 # A2: even semantically equal JSON with different bytes is a conflict.
@@ -158,38 +169,23 @@ for node in ("tx1", "tx2"): (work / node / name).write_bytes(original)
 run(budget, False, env_extra=budget_env, UNREACHABLE_NODE="tx2")
 for node in ("tx1", "tx2"): (work / node / name).unlink()
 run(budget, False, env_extra=budget_env, UNREACHABLE_NODE="tx2")
-# A3: both origins explicitly missing; optional base HTTP failure yields a NEW full-only E.
-(runner / "prod-version.json").write_text(json.dumps({"latestVersionCode":4000000, "sha256":"b"*64,
-    "apkUrl":"https://wotbtools.com/download/android/wotbtools-android-v4.0.0.apk"}))
-run(budget, env_extra=budget_env)
-run(delta, env_extra=delta_env, EXISTING_EVIDENCE="404")
-assert diagnostic()["result"]["reason"] == "base_staging_fetch_failed"
-manifest = {"latestVersionCode":4000000, "sha256":"b"*64,
-            "apkUrl":"https://wotbtools.com/download/android/wotbtools-android-v4.0.0.apk"}
-for update, expected in [({"latestVersionCode":3999999},"base_too_old"),
-                         ({"latestVersionCode":4000001},"base_not_older"),
-                         ({"latestVersionCode":4000002},"base_not_older"),
-                         ({"sha256":"invalid"},"base_manifest_invalid")]:
-    start_attempt()
-    (runner / "prod-version.json").write_text(json.dumps(manifest | update))
-    run(delta, env_extra=delta_env, EXISTING_EVIDENCE="404")
-    assert diagnostic()["result"]["reason"] == expected
-    assert diagnostic()["effectivePatchBase"] is None and diagnostic()["candidate"] is None
-start_attempt()
-run(delta, env_extra=delta_env, EXISTING_EVIDENCE="404", BASE_STATUS="404")
-assert diagnostic()["result"]["reason"] == "no_base"
+# A3: both origins explicitly missing; candidates outside the target range
+# are excluded even when the production-snapshot policy floor is high.
+manifest = {"latestVersionCode": 4000000, "latestVersionName": "4.0.0", "sha256": "b" * 64,
+            "apkUrl": "https://wotbtools.com/download/android/wotbtools-android-v4.0.0.apk", "minSupportedVersionCode": 4000001}
 (runner / "prod-version.json").write_text(json.dumps(manifest))
-# Exactly one unit fits above the checkout + finish + runner reserves.
-(work / "output").write_text("")
-run(budget, env_extra=budget_env, CLOCK_EPOCH=str(10000 + (210 - 39) * 60))
-limits = dict(line.split("=") for line in (work / "output").read_text().splitlines())
-assert limits["tryDelta"] == "true"
-assert int(limits["prepareMinutes"]) + 2 * int(limits["uploadMinutes"]) + 7 * int(limits["replicaMinutes"]) == 17
+start_attempt()
+run(budget, env_extra=budget_env)
+run(delta, env_extra=delta_env, EXISTING_EVIDENCE="404", BASE_STATUS="200", DELTA_DEADLINE_EPOCH=str(epoch))
+run(resolver, env_extra=delta_env, EXISTING_EVIDENCE="404")
+assert diagnostic()["candidates"]["4000000"]["reason"] == "budget_not_admitted"
 (work / "output").write_text("")
 run(budget, env_extra=budget_env, CLOCK_EPOCH=slow_clock)
-assert (work / "output").read_text().splitlines() == ["existingEvidence=404"]
+limits = dict(line.split("=") for line in (work / "output").read_text().splitlines())
+assert limits["existingEvidence"] == "404"
+assert int(limits["deltaDeadlineEpoch"]) == epoch + (210 - 35) * 60
 meta = json.loads((runner / "delta-metadata.json").read_text())
-assert meta == {"apkSizeBytes":target.stat().st_size, "patches":[]}
+assert meta == {"apkSizeBytes": target.stat().st_size, "patches": []}
 (runner / "bundle-evidence.json").write_text(json.dumps(evidence | {"patches":[]}))
 run(staging, env_extra=step_env(staging_step, {"steps.delta_budget.outputs.existingEvidence":"404"}))
 assert json.loads((work / "release-staging" / name).read_text())["patches"] == []

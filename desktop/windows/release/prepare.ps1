@@ -15,7 +15,7 @@ python scripts/agent-wasm-artifact.py ingest $wasm $pin.ref $pin.artifact.releas
 Push-Location desktop/windows
 try {
     npm ci --ignore-scripts --no-audit
-    node --test '*.test.cjs' 'release/*.test.cjs'
+    node --test '*.test.cjs' '*.test.mjs' 'release/*.test.cjs'
 } finally { Pop-Location }
 Push-Location docs/research/testing/3d-perf-728/scratch
 try { node --test '*.test.mjs' } finally { Pop-Location }

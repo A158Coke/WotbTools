@@ -27,7 +27,7 @@ async function geometry(page, selector) {
   }, selector)
 }
 
-async function wheel(page, selector, dx, dy) {
+export async function wheel(page, selector, dx, dy) {
   const { x, y } = await page.callWith(sel => {
     const el = document.querySelector(sel), rect = el.getBoundingClientRect()
     const x = rect.left + el.clientWidth / 2, y = rect.top + el.clientHeight / 2

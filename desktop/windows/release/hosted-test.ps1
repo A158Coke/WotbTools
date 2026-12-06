@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable runner required' }
+& "$PSScriptRoot/origin-identity.test.ps1"
 $dir = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 [void](New-Item -ItemType Directory -Path $dir)
 $fixture = Join-Path $dir 'fixture.exe'

@@ -46,6 +46,11 @@ server {
         try_files $uri =404;
     }
 
+    location = /windows-trust.json {
+        add_header Cache-Control "no-store, max-age=0" always;
+        try_files $uri =404;
+    }
+
     location /assets/ {
         # 不加 always：add_header 默认只作用于 2xx/3xx。哈希文件名依赖「index 与
         # 资产来自同一 build」，双实例版本偏差或部署窗口期会出现瞬时 404；404 一旦
@@ -69,11 +74,33 @@ server {
         try_files $uri =404;
     }
 
+    location = /download {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+        try_files /index.html =404;
+    }
+
+    location = /download/ {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+        try_files /index.html =404;
+    }
+
     location = /download/android {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
         try_files /index.html =404;
     }
 
     location = /download/android/ {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+        try_files /index.html =404;
+    }
+
+    location = /download/windows {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+        try_files /index.html =404;
+    }
+
+    location = /download/windows/ {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
         try_files /index.html =404;
     }
 

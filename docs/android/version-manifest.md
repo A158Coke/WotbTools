@@ -20,8 +20,8 @@
 }
 ```
 
-增量字段是可选的：`apkSizeBytes` 是签名目标 APK 的实际字节数，`patches` 是最多一个
-直接从已发布版本到该目标版本的条目。条目包含 `fromVersionCode`、`fromSha256`、
+增量字段可选。`apkSizeBytes` 是签名目标 APK 的实际字节数。发布端生成的 `patches`
+最多包含四条从不同正式基线直达同一目标的补丁，按 `fromVersionCode` 升序写入。条目包含 `fromVersionCode`、`fromSha256`、
 `algorithm`（`xdelta3-vcdiff`）、`url`、`sha256` 和 `size`。客户端仍以完整 APK 的
 `sha256` 为最终身份；缺少或无效的增量字段只使用完整 APK。历史 staging evidence 不补造字段。
 
@@ -29,11 +29,14 @@
 publish 从 immutable tag target 读取该小节，并由 verifier 回读 production 逐字比对；缺失、
 为空或超过 1200 字符会在 stage/publish fail-closed。不要直接手写 manifest 的这个字段。
 
-stage 只考虑当前 production 中 4.0.0 或更高版本，校验包名、版本、签名和 SHA 后以
-xdelta3 3.2.2 的 `-A -a -S none` 生成并重建验证；只有补丁不超过目标 APK 的 10% 才发布。
-当前保守策略保留 10%：只有至少节省 90% 完整包下载字节才值得增加一次重建和磁盘开销；
-它不是对所有设备或未来版本的最优阈值保证。客户端、stage 和 publish verifier 使用同一命名分母，
-发布测试同时检查两端常量和边界行为；不满足条件时使用完整包。
+Stage 依次考虑 preflight 冻结的当前 production、目录中明确优先覆盖的 5.12.0，
+以及受审历史目录中其余最近的合格版本。基线需要至少 4.0.0 且早于目标版本，独立于目标的
+`minSupportedVersionCode`。每条补丁绑定基线版本和原包 SHA，客户端只使用完全匹配的条目。
+5.12.0 的客户端可读最多 32 条，整组拒绝包含重复基线或任意非法条目的列表。
+
+基线按包名、版本、签名和 SHA 核验，用 xdelta3 3.2.2 的 `-A -a -S none`
+编码并重建到同一原始签名目标。准入门槛是 `patchBytes * 10 <= targetBytes`。
+窗口外、未通过校验或未完成分发的基线使用完整 APK。
 
 已发布、同一签名证书的历史 APK 样本（本机 xdelta3 3.2.2 `-A -a -S none`，设备为测试 APK 内实际 JNI）：
 
@@ -52,7 +55,10 @@ VmHWM 最高约 101 MiB（API 26）和 143 MiB（API 34，含整个测试进程�
 覆盖一个回放引擎变化。四组均为 GeckoView 158；
 2.4.0 → 3.0.0 的系统 WebView → GeckoView 切换正式 APK 公网地址目前返回 HTML，不能用于验证，因此该切换样本和
 API 26 ARM 正式包仍未验证，不能把这些数据外推成所有更新均满足该策略。
-4.0 首发没有符合条件的 base。当前 Stage 将通过大小和重建校验的补丁按内容 SHA 命名，写入阿里云、清华及 TX1/TX2。准备、上传、安装及公网回读共九项分发结果均须成功。新候选分发失败时发布已验证的全包；已有 staging 固定了补丁时，验证失败会阻断发布。TX2 换树保留补丁，每节点补丁总量上限为 1 GiB。
+4.0 首发没有符合条件的 base。Stage 为每条候选数据分别校验阿里云、清华云盘、
+TX1/TX2 与 stable 公网下载。新候选发布通过全部门禁的补丁子集，包括合法的空列表。
+已固定不可变 staging 时，任何已列补丁无法恢复或验证都会阻断发布。
+TX2 换树保留补丁，每节点补丁总量上限为 1 GiB。
 
 Publish 对正式 APK 和 staging 中每个补丁分别验证阿里云直链和 stable 入口，再上传清单并回读。Stage 和 Publish 各自保留一份运行诊断。公开清单仍只携带客户端需要的更新身份和已验证的补丁。排查空列表、设备初选和下载后回退时，见[差分诊断与验收](release-process.md#差分诊断与验收)。
 
@@ -85,7 +91,9 @@ stage 和 publish 都要求两节点 evidence 一致并通过远端 artifact 校
    （`android/gradle.properties:wotbVersion`）时才让位给更新候选，docs/backend/infra-only 提交不改变版本。
 
 因此 `version.json` 是**唯一**的强制更新 commit point：stage 技术门未过、自动续跑被更新候选取代、
-或任一 publish 安全守卫失败时，旧客户端读到的仍是上一份 manifest。真机冒烟 / 回归矩阵在 rollout
+或 Publish 在提交前的任一安全守卫失败时，旧客户端继续读上一份 manifest。
+开始写入后，副本上传或读回失败可能留下部分提交，按发布诊断中的逐节点结果核实。
+真机冒烟 / 回归矩阵在 rollout
 之后执行，不再是发布前的人工审批门。协议细节见 [`release-process.md`](release-process.md)。
 
 > 上述 JSON 中的 `minSupportedVersionCode` 仅为字段结构示例；实际值来自 GitHub Actions
