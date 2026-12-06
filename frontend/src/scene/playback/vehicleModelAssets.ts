@@ -2,7 +2,7 @@ import type { Object3D } from 'three'
 import { parsePlaybackGltf } from './playbackGltf.js'
 import { neutralizeDefaultMetalness, dropDuplicateGunMasks } from '../glbRig.js'
 import { assetProvider } from '../assetProvider.js'
-import { anyAbortSignal } from '../../utils/abortSignal.js'
+import { combineAbortSignals } from '../../utils/abortSignal.js'
 import { ASSET_CONCURRENCY, createAssetSlots } from './util.js'
 import type { GlbStaticData } from './glbParts.js'
 import type { GlbCacheEntry, SuspensionJson, VehicleRuntimeDeps } from './vehicleRuntimeTypes.js'
@@ -38,12 +38,20 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
     if (cached) return cached
     const load = slots.run(signal, async () => {
       const metadata = new AbortController()
-      const init = { signal: anyAbortSignal([signal, metadata.signal]) }
-      const [modelBytes, staticData, suspension] = await Promise.allSettled([
-        assetProvider.bytes(`/glb/${tankId}/model.glb`, { signal }, onProgress).catch(error => { metadata.abort(); throw error }),
-        assetProvider.json<GlbStaticData | null>(`/tank/${tankId}.json`, init),
-        assetProvider.json<SuspensionJson | null>(`/suspension/${tankId}.json`, init),
-      ])
+      const metadataCombined = combineAbortSignals([signal, metadata.signal])
+      const init = { signal: metadataCombined.signal }
+      let modelBytes: PromiseSettledResult<Uint8Array>
+      let staticData: PromiseSettledResult<GlbStaticData | null>
+      let suspension: PromiseSettledResult<SuspensionJson | null>
+      try {
+        ;[modelBytes, staticData, suspension] = await Promise.allSettled([
+          assetProvider.bytes(`/glb/${tankId}/model.glb`, { signal }, onProgress).catch(error => { metadata.abort(); throw error }),
+          assetProvider.json<GlbStaticData | null>(`/tank/${tankId}.json`, init),
+          assetProvider.json<SuspensionJson | null>(`/suspension/${tankId}.json`, init),
+        ])
+      } finally {
+        metadataCombined.dispose()
+      }
       signal.throwIfAborted()
       if (modelBytes.status === 'rejected') throw modelBytes.reason
       const bytes = modelBytes.value
@@ -94,7 +102,8 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
         timedOut = true
         timeout.abort(new DOMException('Track damage timed out', 'TimeoutError'))
       }, timeoutMs)
-      const loadSignal = anyAbortSignal([signal, timeout.signal])
+      const loadCombined = combineAbortSignals([signal, timeout.signal])
+      const loadSignal = loadCombined.signal
       try {
         const bytes = await assetProvider.bytes(`/glb/${tankId}/track_damage.glb`, { signal: loadSignal })
         const base = assetProvider.url(`/glb/${tankId}/`)
@@ -108,6 +117,7 @@ export function createVehicleModelAssets(deps: VehicleRuntimeDeps) {
         }
       } finally {
         clearTimeout(timer)
+        loadCombined.dispose()
       }
     }, discardTrack).catch(() => null)
     cache.trackDamage.set(tankId, load)

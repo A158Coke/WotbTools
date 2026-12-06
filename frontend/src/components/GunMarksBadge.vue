@@ -1,24 +1,25 @@
 <script setup>
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { gunMarksCount } from '../utils/gunMarks.js'
-import { cachedGunMarksAtlas, loadGunMarksAtlas } from '../utils/gunMarksAtlas.js'
+import {
+  GUN_MARKS_ATLAS_HEIGHT,
+  GUN_MARKS_ATLAS_WIDTH,
+  gunMarksAtlas,
+  loadGunMarksAtlas,
+} from '../utils/gunMarksAtlas.js'
 
-const props = defineProps({ marks: { default: null }, showCount: Boolean })
+const props = defineProps({ marks: { type: [Number, String], default: null }, showCount: Boolean })
 const count = computed(() => gunMarksCount(props.marks))
 const CELL_LEFT = [173, 898, 1589]
 const CELL_TOP = [175.5, 134, 94]
-const ATLAS_WIDTH = 2172
-const ATLAS_HEIGHT = 724
+const ATLAS_WIDTH = GUN_MARKS_ATLAS_WIDTH
+const ATLAS_HEIGHT = GUN_MARKS_ATLAS_HEIGHT
 const hasMarks = computed(() => count.value != null && count.value > 0)
-const atlas = ref(cachedGunMarksAtlas())
-let disposed = false
-onScopeDispose(() => { disposed = true })
+const atlas = gunMarksAtlas
 
 watch(hasMarks, active => {
   if (!active || atlas.value) return
-  void loadGunMarksAtlas().then(url => {
-    if (!disposed) atlas.value = url
-  }).catch(() => {})
+  void loadGunMarksAtlas().catch(() => {})
 }, { immediate: true })
 
 const viewBox = computed(() => {

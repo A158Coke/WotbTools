@@ -21,7 +21,7 @@ import { attachTrackDamage } from './trackDamageModel.js'
 import { componentStateTimeline } from './componentStateTimeline.js'
 import { moduleCrewStatesAt, moduleCrewTransitionOf } from '../../utils/battlePlaybackLoadoutV2.js'
 import { trackSide } from '../../utils/shotComponentDamage.js'
-import { anyAbortSignal } from '../../utils/abortSignal.js'
+import { combineAbortSignals } from '../../utils/abortSignal.js'
 import type { ModuleCrewTransition } from '../../types/playback-v2.js'
 import type {
   DetachedTurret, RuntimeVehicle,
@@ -177,7 +177,9 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
       const sessionSignal = parentSignal ?? deps.assetSignal?.()
       const signals = [cache.controller.signal, deadline.signal]
       if (sessionSignal) signals.push(sessionSignal)
-      const signal = anyAbortSignal(signals)
+      const combined = combineAbortSignals(signals)
+      const { signal } = combined
+      const sidecars: Array<Promise<unknown>> = []
       const stale = () => cache.controller.signal.aborted || sessionSignal?.aborted
         || gen !== deps.sessionGen() || deps.destroyed() || !glbOn
       const stopped = () => signal.aborted || stale()
@@ -233,7 +235,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
               if (hasTrackFailure) {
                 // Optional sidecar: the intact GLB must be visible immediately. Attach only when
                 // the model arrives and this exact instance is still the mounted one.
-                void loadTrackDamage(v.def.tank_id, cache, signal).then(trackDamage => {
+                const trackLoad = loadTrackDamage(v.def.tank_id, cache, signal).then(trackDamage => {
                   if (!trackDamage || stopped() || v.glb !== inst || v.applyTrackDamage) return
                   const alternate = trackDamage.clone()
                   const applyTrackDamage = attachTrackDamage(inst, alternate)
@@ -245,6 +247,7 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
                     destroyedVisualAmount(deps.sceneLifeAt(v, deps.getT()), deps.getT()))
                   deps.invalidate()
                 })
+                sidecars.push(trackLoad)
               }
             }
           }
@@ -255,6 +258,8 @@ export function createVehicleRuntime(deps: VehicleRuntimeDeps): VehicleRuntimeHa
         }
       } finally {
         clearTimeout(timer)
+        if (sidecars.length === 0) combined.dispose()
+        else void Promise.allSettled(sidecars).finally(() => combined.dispose())
       }
     } else {
       for (const v of V) {

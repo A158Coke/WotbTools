@@ -20,7 +20,16 @@ async function validatedRequest<T>(
   pick: (validators: SiteFeedbackValidators) => (value: unknown) => boolean,
   options?: RequestInit,
 ): Promise<T> {
-  const [value, validators] = await Promise.all([request(url, options), loadSiteFeedbackValidators()])
+  const method = (options?.method ?? 'GET').toUpperCase()
+  let value: unknown
+  let validators: SiteFeedbackValidators
+  if (method === 'GET' || method === 'HEAD') {
+    ;[value, validators] = await Promise.all([request(url, options), loadSiteFeedbackValidators()])
+  } else {
+    // 写操作必须先确保校验器分包可用，避免服务端已落库但前端因分包加载失败误报提交失败。
+    validators = await loadSiteFeedbackValidators()
+    value = await request(url, options)
+  }
   if (!pick(validators)(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE', retryable: false })
   return value as T
 }

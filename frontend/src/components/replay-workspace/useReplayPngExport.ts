@@ -9,6 +9,11 @@ import {
   downloadBlob,
   maxFiniteDimension
 } from '../../utils/exportReplayPng.js'
+import {
+  GUN_MARKS_ATLAS_HEIGHT,
+  GUN_MARKS_ATLAS_WIDTH,
+  loadGunMarksAtlas,
+} from '../../utils/gunMarksAtlas.js'
 
 function readTheme() {
   return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
@@ -107,6 +112,21 @@ function waitForLayout(nextTick: () => Promise<void>) {
   })
 }
 
+function populateGunMarksImages(clone: HTMLElement, atlasUrl: string) {
+  for (const svg of clone.querySelectorAll('[data-gun-marks] svg')) {
+    const existing = svg.querySelector('image')
+    if (existing) {
+      if (!existing.getAttribute('href')) existing.setAttribute('href', atlasUrl)
+      continue
+    }
+    const image = document.createElementNS('http://www.w3.org/2000/svg', 'image')
+    image.setAttribute('href', atlasUrl)
+    image.setAttribute('width', String(GUN_MARKS_ATLAS_WIDTH))
+    image.setAttribute('height', String(GUN_MARKS_ATLAS_HEIGHT))
+    svg.appendChild(image)
+  }
+}
+
 function cleanupExportClone(container: HTMLElement) {
   if (container && container.parentNode) {
     container.parentNode.removeChild(container)
@@ -157,7 +177,13 @@ export function useReplayPngExport(ctxIn: ExportContext) {
     ctxIn.error.value = ''
 
     try {
+      let gunMarksUrl: string | null = null
+      if (target.querySelector('[data-gun-marks] svg')) {
+        gunMarksUrl = await loadGunMarksAtlas()
+        await ctxIn.nextTick()
+      }
       cloneCtx = createExportClone(target, exportTheme)
+      if (gunMarksUrl) populateGunMarksImages(cloneCtx.clone, gunMarksUrl)
       prepareReplayExportClone(cloneCtx.clone)
       expandExportTables(cloneCtx.clone)
       await waitForLayout(ctxIn.nextTick)

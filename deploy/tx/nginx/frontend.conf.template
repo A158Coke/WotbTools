@@ -6,8 +6,8 @@ server {
     client_max_body_size 200m;
     charset utf-8;
 
-    # 文本静态资产与普通 JSON API 启用 gzip，同时压减 TX2→WireGuard→TX1 与 TX1→公网两跳带宽。
-    # text/html 默认包含在 gzip 中不重复列出；text/event-stream 不在此列表中，下方 /api/ai/ 另显式 gzip off。
+    # 静态文本/脚本/样式/图标/WASM 资源启用 gzip，压减 TX2→WireGuard→TX1 与 TX1→公网两跳传输。
+    # text/html 默认包含在 gzip 中不重复列出；下方 /api/ 与 /api/ai/ 均显式 gzip off，不扩大到 API 与 SSE。
     gzip on;
     gzip_vary on;
     gzip_proxied any;
@@ -148,6 +148,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        gzip off;
         proxy_read_timeout 120s;
     }
 }

@@ -10,7 +10,7 @@ import { loadMapGrass } from './mapWorldGrass.js'
 import { assembleMapScenery } from './mapAssets.js'
 import { ASSET_CONCURRENCY, createAssetSlots, mapLimit } from './util.js'
 import { assetProvider } from '../assetProvider.js'
-import { anyAbortSignal } from '../../utils/abortSignal.js'
+import { combineAbortSignals } from '../../utils/abortSignal.js'
 import { createLoadProgress, readAssetBuffer } from '../loadProgress.js'
 import type { MapWorldDeps, MapWorldLoadState, HeightMetaSurface } from './mapWorldLoadState.js'
 import type { MapLightingData } from '../mapLighting.js'
@@ -29,8 +29,11 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
   async function loadMapImage(parentSignal = deps.assetSignal?.(), onProgress?: (stage: 'map-assets' | 'texture-decode' | 'scenery-build') => void) {
     cancelLoad()
     current = new AbortController()
-    const signal = parentSignal ? anyAbortSignal([current.signal, parentSignal]) : current.signal
-    if (signal.aborted) return
+    const combined = parentSignal ? combineAbortSignals([current.signal, parentSignal]) : null
+    const signal = combined ? combined.signal : current.signal
+    let pendingDestruct: Promise<unknown> | null = null
+    try {
+      if (signal.aborted) return
     let decoding = 0
     const heartbeat = () => { if (!stale()) onProgress?.(decoding ? 'texture-decode' : 'map-assets') }
     const fetchAsset = (url: string) => {
@@ -318,6 +321,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
             return null;
           })
         : Promise.resolve(null);
+      pendingDestruct = destructDocPromise;
       if (DEBUG) destructDocPromise.then((d) => { if (!stale()) debugWindow.__destructStage = d ? 'doc-ok' : 'doc-missing'; });
       const sceneryUrl = mapStaticUrl('scenery', undefined, resolvedKey);
       if (!sceneryUrl) {
@@ -377,6 +381,12 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
     }
     if (stale()) return;
     progress.complete('scenery');
+    } finally {
+      if (combined) {
+        if (pendingDestruct) void pendingDestruct.finally(() => combined.dispose());
+        else combined.dispose();
+      }
+    }
   }
   return { loadMapImage, cancelLoad, assetCounts: slots.counts }
 }
