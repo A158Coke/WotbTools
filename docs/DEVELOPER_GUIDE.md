@@ -303,7 +303,7 @@ frontend/src/locales/en.json
 frontend/src/locales/ru.json
 ```
 
-按功能追加的消息使用 `feature-messages.json`、`tournament-messages.json`、`creator-messages.json`，由 `messages.js` 非破坏性 deep merge 基础 JSON。禁止在 `main.js` 或组件初始化阶段直接修改 imported locale 对象；已有 key（例如 `workspace.single_replay_required`）必须保留。`src/i18n/locale-preference.js` 独占 `wotb-lang` storage key 的读取、规范化与持久化；Vue i18n 是唯一 reactive locale owner，显示 helper 通过参数接收 locale，不能隐式读取 browser storage。
+按功能追加的消息使用 `feature-messages.json`、`tournament-messages.json`、`creator-messages.json`，运行时经 `vite.config.js` 的 `virtual:locale-bundle/urls` 产出构建期预合并的静态哈希 JSON 资产，由 `src/locales/loadLocale.ts` 通过 `fetch()` 按激活语种按需拉取（失败后重试附带 `{ cache: 'reload' }` 以绕开旧版 WebKit 的 ES Module Map 失败缓存），`messages.js` 保留完整三语 `mergeLocaleMessages` 组合导出供测试与 fixture 使用。禁止在 `main.js` 或组件初始化阶段直接修改 imported locale 对象；已有 key（例如 `workspace.single_replay_required`）必须保留。`src/i18n/locale-preference.js` 独占 `wotb-lang` storage key 的读取、规范化与持久化；Vue i18n 是唯一 reactive locale owner，显示 helper 通过参数接收 locale，不能隐式读取 browser storage。
 
 ### Layout primitives
 

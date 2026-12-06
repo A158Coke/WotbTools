@@ -15,6 +15,8 @@ import {
   SUPPORTED_NATIVE_BRIDGE_VERSIONS,
 } from './src/platform/nativeBridgeContract.js'
 
+import { localeBundlesPlugin } from './scripts/locale-bundles-plugin.mjs'
+
 const configDirectory = fileURLToPath(new URL('.', import.meta.url))
 const DEV_PROXY_TARGETS = Object.freeze({
   local: 'http://localhost:8087',
@@ -227,6 +229,7 @@ export default defineConfig(({ command, mode }) => {
     test: { testTimeout: 10000, hookTimeout: 20000 },
     plugins: [
       vue(),
+      localeBundlesPlugin(),
       comparePythonRuntime(outDir),
       ...(mode === 'android' ? [{
         name: 'wotb-android-csp',

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { preview } from 'vite'
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
@@ -161,6 +161,35 @@ try {
         await screenshot(sessionId, `android-${locale}-${width}`)
       } finally { await browser.client.send('Target.closeTarget', { targetId }) }
     }
+  }
+  {
+    const enLocaleAsset = (await readdir('dist/assets')).find(name => /^locale-en-[A-Za-z0-9_-]+\.json$/.test(name))
+    assert.ok(enLocaleAsset, 'built dist/assets needs a hashed locale-en JSON asset')
+    const { sessionId, targetId } = await browser.openPage()
+    const page = new Page(browser.client, sessionId)
+    const send = (method, params = {}) => browser.client.send(method, params, sessionId)
+    try {
+      await page.enable()
+      await page.emulate({ width: 1366, height: 900 })
+      await send('Network.enable')
+      await send('Network.setBlockedURLs', { urls: ['https://*', '*/assets/' + enLocaleAsset] })
+      await send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('wotb-lang', 'zh')" })
+      await send('Page.navigate', { url: new URL('/download/android/', previewOrigin).href })
+      await page.waitForValue("!!document.querySelector('[data-testid=android-download-link]')", Boolean)
+      assert.equal(await page.evaluate('document.documentElement.lang'), 'zh-CN')
+      await page.tapSelector('[data-testid=nav-more]')
+      await page.waitForValue("!!document.querySelector('[data-testid=more-panel-language]')", Boolean)
+      await page.tapSelector('[data-testid=more-panel-language] [data-value=en]')
+      await page.waitForValue("!!document.querySelector('[data-testid=more-language-error]')", Boolean)
+      assert.equal(await page.evaluate('document.documentElement.lang'), 'zh-CN')
+      assert.equal(await page.evaluate("localStorage.getItem('wotb-lang')"), 'zh')
+      await send('Network.setBlockedURLs', { urls: ['https://*'] })
+      await page.tapSelector('[data-testid=more-language-retry]')
+      await page.waitForValue("document.documentElement.lang === 'en' && !document.querySelector('[data-testid=more-language-error]')", Boolean)
+      assert.equal(await page.evaluate("localStorage.getItem('wotb-lang')"), 'en')
+      assert.equal(await page.evaluate("document.querySelector('.android-page h1')?.textContent"), 'WoTBTools for Android')
+      console.log('Built locale switch failure and retry OK')
+    } finally { await browser.client.send('Target.closeTarget', { targetId }) }
   }
 } finally {
   await browser?.close()

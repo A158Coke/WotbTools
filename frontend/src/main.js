@@ -15,7 +15,7 @@ import './styles/playback-shared.css'
 import './styles/playback-mobile.css'
 import './styles/playback-workspace.css'
 import './styles/playback-workspace-3d.css'
-import { messages } from './locales/messages.js'
+import { loadLocaleMessages } from './locales/loadLocale.js'
 import { readLocale } from './i18n/locale-preference.js'
 import { sectionTitleKey, viewFromRoute } from './app/navigation.js'
 import { useAuth } from './composables/useAuth.js'
@@ -39,12 +39,16 @@ async function bootstrap() {
     window.history.replaceState({}, '', previewUrl.toString())
   }
 
-  const { default: router } = await import('./app/router.js')
-  const { default: App } = await import('./App.vue')
+  const initialLocale = readLocale()
+  const [{ default: router }, { default: App }, initialMessages] = await Promise.all([
+    import('./app/router.js'),
+    import('./App.vue'),
+    loadLocaleMessages(initialLocale),
+  ])
   const i18n = createI18n({
-    locale: readLocale(),
+    locale: initialLocale,
     fallbackLocale: 'en',
-    messages,
+    messages: { [initialLocale]: initialMessages },
   })
 
   createApp(App).use(i18n).use(router).mount('#app')

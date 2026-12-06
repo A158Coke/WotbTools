@@ -28,7 +28,9 @@ vi.mock('./app/AppShell.vue', async () => {
   }) }
 })
 vi.mock('./app/ViewHost.vue', () => ({ default: { template: '<p>Public tool</p>' } }))
-vi.mock('./locales/messages.js', () => ({ messages: { zh: { nav: { replay: 'Replay', hof: 'HoF', home: 'Home' } } } }))
+vi.mock('./locales/loadLocale.js', () => ({
+  loadLocaleMessages: vi.fn(async () => ({ nav: { replay: 'Replay', hof: 'HoF', home: 'Home' } })),
+}))
 
 function deferred() {
   let resolve, reject

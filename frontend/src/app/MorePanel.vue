@@ -21,7 +21,7 @@ const emit = defineEmits(['close'])
 const navigate = inject(NAVIGATE_VIEW_KEY, null)
 const { unreadCount } = useSiteFeedbackUnread()
 const inline = inject(DIALOG_INLINE_KEY, false)
-const { setLocale, aboutLinks, openGuide, openFeedback, openAndroidUpdate } = useMoreMenu()
+const { setLocale, retryLocale, failedLocale, aboutLinks, openGuide, openFeedback, openAndroidUpdate } = useMoreMenu()
 const panel = ref(null)
 
 function close({ restoreFocus = false } = {}) {
@@ -91,6 +91,12 @@ watch(() => props.open, async (open) => {
           data-testid="more-panel-language"
           @update:model-value="setLocale"
         />
+        <div v-if="failedLocale" class="more-panel-locale-error" role="alert" data-testid="more-language-error">
+          <span>{{ $t('more.languageLoadFailed') }}</span>
+          <button type="button" class="more-panel-locale-retry" data-testid="more-language-retry" @click="retryLocale">
+            {{ $t('more.retry') }}
+          </button>
+        </div>
       </div>
       <div class="more-panel-setting" data-testid="more-panel-feedback">
         <AppSwitch :model-value="feedbackPrefs.haptics" :label="$t('feedbackPrefs.haptics')" @update:model-value="value => setFeedbackPref('haptics', value)" />
@@ -163,6 +169,28 @@ watch(() => props.open, async (open) => {
 }
 
 .more-panel-label { color: var(--color-text-primary); font: var(--type-caption); }
+
+.more-panel-locale-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--color-danger);
+  font: var(--type-caption);
+}
+
+.more-panel-locale-retry {
+  flex: none;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-primary);
+  font: var(--type-caption);
+  cursor: pointer;
+}
+
+.more-panel-locale-retry:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 
 .more-panel-links { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 

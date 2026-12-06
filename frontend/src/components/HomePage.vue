@@ -1,6 +1,5 @@
 <script setup>
 import { computed, inject, onMounted, ref, watch } from 'vue'
-import * as api from '../api/hall-of-fame.js'
 import { ArrowRight, FileDiff, Heart, MessageSquare, Download } from 'lucide-vue-next'
 import AppButton from './AppButton.vue'
 import { useI18n } from 'vue-i18n'
@@ -51,7 +50,8 @@ watch(() => availability(Feature.HALL_OF_FAME).available, (available) => {
 
 async function loadTopDamageRecord() {
   try {
-    const res = await api.hofList({ page: 1, size: 1 })
+    const { hofList } = await import('../api/hall-of-fame.js')
+    const res = await hofList({ page: 1, size: 1 })
     topRecord.value = res?.items?.[0] ?? null
     recordTotal.value = res?.totalItems ?? null
   } catch {

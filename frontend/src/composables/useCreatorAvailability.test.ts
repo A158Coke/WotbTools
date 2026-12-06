@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 import { provideCreatorAvailability, useCreatorAvailability } from './useCreatorAvailability.js'
-import { getCreatorAvailability, listRecommendationCategories } from '../api/creators.js'
+import { getCreatorAvailability, listRecommendationCategories } from '../api/creator-availability.js'
 const state = vi.hoisted(() => ({ online: null as any, auth: null as any }))
 vi.mock('./useFeatureGate.js', () => ({ useFeatureGate: () => ({ availability: () => ({ available: state.online.value }) }) }))
 vi.mock('./useAuth.js', async original => ({ ...await original<typeof import('./useAuth.js')>(), useAuth: () => state.auth }))
-vi.mock('../api/creators.js', () => ({ getCreatorAvailability: vi.fn(), listRecommendationCategories: vi.fn() }))
+vi.mock('../api/creator-availability.js', () => ({ getCreatorAvailability: vi.fn(), listRecommendationCategories: vi.fn() }))
 const supported = { supported: true }
 const Child = defineComponent({ setup: () => useCreatorAvailability(), template: '<button :disabled="loading" @click="refresh">{{available}}/{{directoryVisible}}/{{contentKnown}}</button>' })
 let owner: ReturnType<typeof provideCreatorAvailability>

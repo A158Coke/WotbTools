@@ -1,6 +1,7 @@
 import type { components } from './generated/http-contract.js'
 import type { ValidateFunction } from 'ajv'
-import { validator as playbackValidator, apiErrorValidator as errorValidator } from './generated/contract-validators.js'
+import { apiErrorValidator as errorValidator } from './generated/validators/core.js'
+import { validator as playbackValidator } from './generated/validators/playback.js'
 
 type BattlePlaybackDataset = components['schemas']['BattlePlaybackDataset']
 type ApiErrorWirePayload = components['schemas']['ApiError']
