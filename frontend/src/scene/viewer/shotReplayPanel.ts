@@ -3,7 +3,7 @@ import { shotResultClass } from '../../utils/shotResultClass.js'
 import { shellTypeOf } from './armorPlateModel.js'
 import { ANNOTATION_COLORS, cssHex } from './shotResultPalette.js'
 import type {
-    PoseTickSample, ReplayShot, ShellSpec, TankData, Vec3,
+    PoseTickSample, ReplayShot, ShellSpec, Vec3,
 } from './viewerContracts.js'
 import type { TurretRigHandle } from './turretRig.js'
 
@@ -34,7 +34,6 @@ export interface ShotReplayPanelCtx {
 export function autoSelectReplayShell(
     ctx: Pick<ShotReplayPanelCtx, 's' | 'QP'> & {
         getShooterShells(): ShellSpec[]
-        getShooterData(): TankData | null
         setSelectedShell(shell: ShellSpec): void
         getSelectedShell(): ShellSpec | null
         getPenetrationMode(): boolean
@@ -46,7 +45,7 @@ export function autoSelectReplayShell(
         }
     },
 ): void {
-    const { s, QP, hm } = ctx;
+    const { s, hm } = ctx;
     window.__worldShellSlot = (typeof s.shell_slot === 'number') ? s.shell_slot : null;
     window.__worldIsHE = !!((s.hit_flags || 0) & 0x1000);
     window.__worldShellId = (typeof s.shell_id === 'number' && s.shell_id) ? s.shell_id : null;
@@ -58,24 +57,12 @@ export function autoSelectReplayShell(
         // HE 类快捷分支会永远选中金币 HE，而银币 HE 发次（如 20261205_2339 对
         // STB-1 那发 21338）被错显为 he_premium 的 220mm/1210dmg）。
         if (window.__worldShellId) {
-            const shooterData = ctx.getShooterData();
-            const cfgArr = (shooterData && shooterData.configs) || null;
-            const scfg = parseInt(QP.get('scfg') || '', 10);
-            // getShooterShells() 是 dataLoader 按“scfg 有效则用之，否则最后一个
-            // 配置”选出的当前弹表；只有同一配置的 shell_global_ids 与该表下标一一
-            // 对应。不能在别的炮配置里找到 id 后拿它的下标索引当前表——两套配置的
-            // 弹表顺序/弹种 id 可能不同，会把 AP 当 HE 选中。找不到就交给下面的回退。
-            const curCfg = cfgArr && cfgArr.length
-                ? (Number.isInteger(scfg) && scfg >= 0 && scfg < cfgArr.length
-                    ? cfgArr[scfg]
-                    : cfgArr[cfgArr.length - 1])
-                : null;
-            const shellList = ctx.getShooterShells() || [];
-            const gids = (curCfg && curCfg.shell_global_ids) || null;
-            if (gids && gids.length === shellList.length) {
-                const gi = gids.indexOf(window.__worldShellId);
-                if (gi >= 0) want = gi;
-            }
+            // dataLoader 在加载弹表时把同一配置的 shell_global_ids 逐项附到
+            // shell.global_id（不同源/长度不一致时为 null）。直接按当前弹表对象匹配，
+            // 不再二次解析 scfg 或跨配置扫描，避免把别的炮配置的下标套到当前弹表。
+            const gi = (ctx.getShooterShells() || [])
+                .findIndex(sh => sh != null && sh.global_id === window.__worldShellId);
+            if (gi >= 0) want = gi;
         }
         // 回退：弹种 id 缺失/不在配置表内时，HE 命中按 HE 类/带爆炸半径的弹种选
         if (want < 0 && window.__worldIsHE) {
