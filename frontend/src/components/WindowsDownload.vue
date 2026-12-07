@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppButton from './AppButton.vue'
-import { verifiedWindowsDownload } from '../platform/windowsDownload.js'
+import { verifiedWindowsDownload, windowsDownloadLinks } from '../platform/windowsDownload.js'
 import { copyText } from '../utils/clipboard.js'
 
 const state = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
 const release = ref<ReturnType<typeof verifiedWindowsDownload>>(null)
+const links = computed(() => release.value && windowsDownloadLinks(release.value))
 const copyFeedback = ref<'windowsCopied' | 'windowsCopyFailed'>()
 let activeRequest: AbortController | undefined
 
@@ -21,7 +22,12 @@ async function loadRelease() {
   const controller = new AbortController()
   activeRequest = controller
   state.value = 'loading'
-  const timeout = setTimeout(() => controller.abort(), 5000)
+  const timeout = setTimeout(() => {
+    if (activeRequest !== controller) return
+    activeRequest = undefined
+    controller.abort()
+    state.value = 'error'
+  }, 5000)
   const options = { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal } as const
 
   try {
@@ -41,24 +47,24 @@ async function loadRelease() {
     if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
       throw new Error('Windows metadata request failed')
     }
-    const verified = verifiedWindowsDownload(await response.json(), trust)
-    if (activeRequest !== controller || controller.signal.aborted) return
+    const metadata = await response.json()
+    if (activeRequest !== controller) return
+    const verified = verifiedWindowsDownload(metadata, trust)
     release.value = verified
-    state.value = verified ? 'ready' : 'unavailable'
+    state.value = verified ? 'ready' : metadata?.enabled === false ? 'unavailable' : 'error'
   } catch {
     if (activeRequest === controller) state.value = 'error'
   } finally {
     clearTimeout(timeout)
-    if (activeRequest === controller) {
-      if (controller.signal.aborted) state.value = 'error'
-      activeRequest = undefined
-    }
+    if (activeRequest === controller) activeRequest = undefined
   }
 }
 
 async function copyDigest(value: string) {
+  const copiedRelease = release.value
   copyFeedback.value = undefined
-  copyFeedback.value = await copyText(value) ? 'windowsCopied' : 'windowsCopyFailed'
+  const copied = await copyText(value)
+  if (release.value === copiedRelease) copyFeedback.value = copied ? 'windowsCopied' : 'windowsCopyFailed'
 }
 
 onMounted(loadRelease)
@@ -72,12 +78,28 @@ onBeforeUnmount(() => {
   <main class="windows-download layout-content">
     <section class="windows-download-card">
       <h1>{{ $t(release?.preview ? 'windowsPreview' : 'windowsDownload') }}</h1>
-      <template v-if="state === 'ready' && release">
+      <template v-if="state === 'ready' && release && links">
         <p>WoTBTools {{ release.version }} · x64 · {{ release.minimumOs }}</p>
-        <AppButton class="windows-download-action" :href="release.url" variant="primary">
-          {{ $t(release.share ? 'windowsShare' : 'windowsInstaller') }}
+        <AppButton
+          class="windows-download-action"
+          :href="links.installerUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-describedby="windows-download-help"
+          variant="primary"
+        >
+          {{ $t(release.preview ? 'windowsPreviewInstaller' : 'windowsInstaller') }}
         </AppButton>
         <p>{{ $t(release.preview ? 'windowsPreviewNotice' : 'windowsSigningNotice') }}</p>
+        <div class="windows-download-help">
+          <p id="windows-download-help">{{ $t('windowsInstallerHelp') }}</p>
+          <div class="windows-download-options">
+            <AppButton size="sm" @click="loadRelease">{{ $t('windowsRefresh') }}</AppButton>
+            <AppButton v-if="links.archiveUrl" href="#windows-download-archive" size="sm" variant="ghost">
+              {{ $t('windowsArchiveTitle') }}
+            </AppButton>
+          </div>
+        </div>
 
         <details class="windows-verification">
           <summary>{{ $t('windowsVerification') }}</summary>
@@ -112,6 +134,18 @@ onBeforeUnmount(() => {
           </dl>
           <p role="status">{{ copyFeedback ? $t(copyFeedback) : '' }}</p>
         </details>
+
+        <section
+          v-if="links.archiveUrl"
+          id="windows-download-archive"
+          class="windows-download-archive"
+          aria-labelledby="windows-download-archive-heading"
+          tabindex="-1"
+        >
+          <h2 id="windows-download-archive-heading">{{ $t('windowsArchiveTitle') }}</h2>
+          <p>{{ $t('windowsArchiveHelp') }}</p>
+          <AppButton :href="links.archiveUrl">{{ $t('windowsShare') }}</AppButton>
+        </section>
       </template>
       <p v-else role="status">
         {{ $t(state === 'loading' ? 'windowsLoading' : state === 'error' ? 'windowsError' : 'windowsUnavailable') }}
@@ -142,13 +176,46 @@ onBeforeUnmount(() => {
 .windows-download-card h1 { font: var(--type-h1); }
 
 .windows-download-card h1,
+.windows-download-archive h2,
 .windows-download-card p,
 .windows-release-fields,
 .windows-release-fields dd {
   margin: 0;
 }
 
-.windows-verification {
+.windows-download-action {
+  white-space: normal;
+  text-align: center;
+}
+
+.windows-download-help,
+.windows-download-archive {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+}
+
+.windows-download-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.windows-download-options a {
+  color: var(--color-accent-text);
+  text-decoration: underline;
+  white-space: normal;
+}
+
+.windows-download-archive {
+  scroll-margin-block-start: calc(var(--header-h) + var(--space-4));
+}
+
+.windows-download-archive h2 { font: var(--type-h2); }
+
+.windows-verification,
+.windows-download-archive {
   inline-size: 100%;
   min-inline-size: 0;
   padding-block-start: var(--space-4);
