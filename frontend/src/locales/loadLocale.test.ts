@@ -21,16 +21,22 @@ describe('on-demand locale bundle loader', () => {
 })
 
 describe('fetch-backed locale asset loader and retry recovery', () => {
+  beforeEach(() => {
+    sessionStorage.clear()
+  })
+
   afterEach(() => {
     vi.doUnmock('virtual:locale-bundle/urls')
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    sessionStorage.clear()
     vi.resetModules()
   })
 
-  async function importFetchBackedLoader() {
+  async function importFetchBackedLoader(urls?: { zh: string; en: string; ru: string }) {
     vi.resetModules()
     vi.doMock('virtual:locale-bundle/urls', () => ({
-      LOCALE_URLS: {
+      LOCALE_URLS: urls ?? {
         zh: '/assets/locale-zh-fixture.json',
         en: '/assets/locale-en-fixture.json',
         ru: '/assets/locale-ru-fixture.json',
@@ -97,6 +103,47 @@ describe('fetch-backed locale asset loader and retry recovery', () => {
     release(new Response(JSON.stringify({ nav: { home: 'Home' } }), { status: 200 }))
     const [a, b] = await Promise.all([first, second])
     expect(a).toBe(b)
+  })
+
+  it('triggers guarded once-per-cooldown reload on confirmed stale /assets/ 404 and allows explicit retry reload', async () => {
+    const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    const { loadLocaleMessages: loadFresh } = await importFetchBackedLoader()
+    const fetchMock = vi.fn(async () => new Response('Not Found', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    // 1. First confirmed same-origin /assets/ 404 triggers guarded fresh-bundle reload once.
+    await expect(loadFresh('en')).rejects.toThrow('HTTP 404')
+    expect(reloadSpy).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem('wotb-module-reload')).toBeTruthy()
+
+    // 2. Within the 60s cooldown window, automatic reload is suppressed to prevent reload loops.
+    await expect(loadFresh('en')).rejects.toThrow('HTTP 404')
+    expect(reloadSpy).toHaveBeenCalledTimes(1)
+
+    // 3. Explicit user retry on a confirmed stale 404 triggers an explicit reload to escape the obsolete build.
+    await expect(loadFresh('en', { explicitReload: true })).rejects.toThrow('HTTP 404')
+    expect(reloadSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('never reloads on network failures, 5xx responses, or non-/assets/ 404s', async () => {
+    const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    const { loadLocaleMessages: loadFresh } = await importFetchBackedLoader({
+      zh: '/@wotb-locale/zh.json',
+      en: '/@wotb-locale/en.json',
+      ru: 'https://cdn.example.invalid/assets/locale-ru.json',
+    })
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(new Response('Server Error', { status: 503 }))
+      .mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
+      .mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(loadFresh('en')).rejects.toThrow('Failed to fetch')
+    await expect(loadFresh('en')).rejects.toThrow('HTTP 503')
+    await expect(loadFresh('en')).rejects.toThrow('HTTP 404')
+    await expect(loadFresh('ru')).rejects.toThrow('HTTP 404')
+    expect(reloadSpy).not.toHaveBeenCalled()
   })
 })
 
@@ -254,6 +301,7 @@ describe('useMoreMenu async locale switching', () => {
     await vi.waitFor(() => {
       expect(i18n.global.locale).toBe('en')
     })
+    expect(loadMock).toHaveBeenLastCalledWith('en', { explicitReload: true })
     expect(localStorage.getItem('wotb-lang')).toBe('en')
     expect(wrapper.find('[data-testid="more-language-error"]').exists()).toBe(false)
     wrapper.unmount()

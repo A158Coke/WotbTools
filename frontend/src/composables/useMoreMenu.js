@@ -38,7 +38,7 @@ export function useMoreMenu() {
   const instance = getCurrentInstance()
   const localeState = getLocaleState(resolveLocaleScopeKey(instance))
 
-  function setLocale(value) {
+  function setLocale(value, { explicitReload = false } = {}) {
     const i18n = instance.proxy.$i18n
     const locale = normalizeLocale(value)
     const gen = ++localeState.gen
@@ -49,7 +49,7 @@ export function useMoreMenu() {
       i18n.locale = locale
       return
     }
-    return loadLocaleMessages(locale).then(bundle => {
+    return loadLocaleMessages(locale, explicitReload ? { explicitReload: true } : undefined).then(bundle => {
       i18n.setLocaleMessage(locale, bundle)
       if (gen === localeState.gen) {
         localeState.failedLocale.value = null
@@ -67,7 +67,7 @@ export function useMoreMenu() {
   function retryLocale() {
     const target = localeState.failedLocale.value
     if (!target) return
-    return setLocale(target)
+    return setLocale(target, { explicitReload: true })
   }
 
   const aboutLinks = computed(() => [
