@@ -186,10 +186,6 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       S.cameraRuntime.renderArmorHighlight();
       if (S.store.loadStage === 'first-frame' && !S.renderer.getContext?.()?.isContextLost?.()) {
         S.session.tryMarkFirstReadyFrame(performance.now());
-        if ((S.store.loadStage as string) !== 'first-frame') {
-          (S.vehicles as { onFirstFrameReady?: () => void }).onFirstFrameReady?.();
-          (S.battle as { onFirstFrameReady?: () => void }).onFirstFrameReady?.();
-        }
       }
       S.gpu?.submitFrame();
       const perfR1 = S.PERF ? performance.now() : 0;

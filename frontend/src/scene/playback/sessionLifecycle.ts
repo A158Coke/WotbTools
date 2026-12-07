@@ -51,6 +51,7 @@ export interface SessionLifecycleDeps extends SessionWorldDeps {
   publishMapOnlyData(mapId: number, mapName: string): void
   clearCanonicalClock(): void
   loadRecorderCamera(source: LoadSource, epoch: number): void
+  onFirstFrameReady?: () => void
 }
 
 export function createSessionLifecycle(deps: SessionLifecycleDeps) {
@@ -201,6 +202,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
     perfLoadingStart = null;
     setStage(store.assetDegraded ? 'degraded' : 'ready');
+    deps.onFirstFrameReady?.();
   }
 
   function finishSettings(): ApplyResult {

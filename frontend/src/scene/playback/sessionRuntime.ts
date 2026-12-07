@@ -273,6 +273,10 @@ export function createPlaybackSession(S: ReturnType<typeof installPerfProbe>) {
     cam: () => S.cameraRuntime.cam(),
     forceGlb: () => !!S.Q.forceGlb,
     resetSessionCursors: S.resetSessionCursors,
+    onFirstFrameReady: () => {
+      (S.vehicles as { onFirstFrameReady?: () => void }).onFirstFrameReady?.();
+      (S.battle as { onFirstFrameReady?: () => void }).onFirstFrameReady?.();
+    },
   });
 
   return Object.assign(S, {

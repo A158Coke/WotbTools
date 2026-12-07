@@ -75,15 +75,41 @@ class MemoryCacheStorage implements CacheStorage {
   async match(): Promise<Response | undefined> { return undefined }
 }
 
+class MemoryLockManager {
+  private readonly queues = new Map<string, Promise<void>>()
+
+  async request<T>(
+    name: string,
+    _options: { mode?: 'exclusive' | 'shared' } | undefined,
+    callback: () => Promise<T> | T,
+  ): Promise<T> {
+    const prev = this.queues.get(name) ?? Promise.resolve()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const tail = prev.catch(() => {}).then(() => gate)
+    this.queues.set(name, tail)
+    await prev.catch(() => {})
+    try {
+      return await callback()
+    } finally {
+      release()
+      if (this.queues.get(name) === tail) this.queues.delete(name)
+    }
+  }
+}
+
 const flush = () => new Promise((r) => setTimeout(r, 15))
 
 describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
   let storage: MemoryCacheStorage
+  let locks: MemoryLockManager
 
   beforeEach(() => {
     __resetAssetDiskCacheForTest()
     storage = new MemoryCacheStorage()
+    locks = new MemoryLockManager()
     vi.stubGlobal('caches', storage)
+    vi.stubGlobal('navigator', { locks })
   })
 
   afterEach(() => {
@@ -352,7 +378,7 @@ describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
     const u2 = 'https://assets.wotbtools.com/v/11_9/map/session2/scenery.glb'
     const u3 = 'https://assets.wotbtools.com/v/11_9/map/session3/no-len.glb'
 
-    // 会话 1：写入 60/100，在防抖写 META_KEY 前直接模拟关页（重置全部内存状态与计时器，保留底层 CacheStorage）
+    // 会话 1：写入 60/100，并模拟关页/写索引失败导致 META_KEY 未落盘
     const fetch1 = vi.fn(async () => new Response(new Uint8Array(60).fill(1), {
       status: 200, headers: { 'Content-Length': '60' },
     }))
@@ -360,13 +386,14 @@ describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
     await __flushAssetDiskCacheForTest()
 
     const bucket = storage.buckets.get('wotb-assets-v1:11_9')!
+    bucket.store.delete(META_KEY)
     expect(bucket.store.has(u1)).toBe(true)
     expect(bucket.store.has(META_KEY)).toBe(false)
 
     // 模拟关页重启新会话（不清空 storage，只清进程内存）
     __resetAssetDiskCacheForTest()
 
-    // 会话 2：冷启动请求另一 URL u2（60/100），必须在同一结算路径枚举真实条目并淘汰 u1
+    // 会话 2：冷启动请求另一 URL u2（60/100），必须在锁内枚举真实条目并淘汰 u1
     const fetch2 = vi.fn(async () => new Response(new Uint8Array(60).fill(2), {
       status: 200, headers: { 'Content-Length': '60' },
     }))
@@ -379,10 +406,11 @@ describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
     expect(afterSession2.totalBytes).toBe(60)
     expect(afterSession2.totalBytes).toBeLessThanOrEqual(100)
 
-    // 会话 2 紧接着写入无长度 60B 对象并再次在索引落盘前关页 → 会话 3 仍能从落盘 X-File-Size 核对预算
+    // 会话 2 紧接着写入无长度 60B 对象并再次模拟索引丢失 → 会话 3 仍能从落盘 X-File-Size 核对预算
     const fetch3 = vi.fn(async () => new Response(new Uint8Array(60).fill(3), { status: 200 }))
     await fetchWithAssetDiskCache(u3, undefined, fetch3, { maxBytes: 100, maxEntries: 10 })
     await __flushAssetDiskCacheForTest()
+    bucket.store.delete(META_KEY)
     expect(bucket.store.has(META_KEY)).toBe(false)
 
     __resetAssetDiskCacheForTest()
@@ -442,5 +470,98 @@ describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
     expect(afterDeleteFail.keys).toEqual([uNew])
     expect(afterDeleteFail.totalBytes).toBe(60)
     expect(afterDeleteFail.totalBytes).toBeLessThanOrEqual(100)
+  })
+
+  it('两个仍同时打开的独立模块实例共用同一 CacheStorage：先后与并发写入均守住硬上限', async () => {
+    vi.resetModules()
+    const pageA = await import('./assetDiskCache.ts')
+    vi.resetModules()
+    const pageB = await import('./assetDiskCache.ts')
+    expect(pageA).not.toBe(pageB)
+
+    const uProbeA = 'https://assets.wotbtools.com/v/11_9/map/probe/a.glb'
+    const uProbeB = 'https://assets.wotbtools.com/v/11_9/map/probe/b.glb'
+    const uA = 'https://assets.wotbtools.com/v/11_9/map/tabA/scenery.glb'
+    const uB = 'https://assets.wotbtools.com/v/11_9/map/tabB/scenery.glb'
+    const uC = 'https://assets.wotbtools.com/v/11_9/map/tabA/c.glb'
+    const uD = 'https://assets.wotbtools.com/v/11_9/map/tabB/d.glb'
+
+    // 1. A/B 先各自触达同一个空桶（miss + no-store 不落盘），再先后各写 60/100
+    const noStoreFetch = vi.fn(async () => new Response(new Uint8Array(10), {
+      status: 200, headers: { 'Content-Length': '10', 'Cache-Control': 'no-store' },
+    }))
+    await pageA.fetchWithAssetDiskCache(uProbeA, undefined, noStoreFetch, { maxBytes: 100, maxEntries: 10 })
+    await pageB.fetchWithAssetDiskCache(uProbeB, undefined, noStoreFetch, { maxBytes: 100, maxEntries: 10 })
+
+    const make60 = (fill: number) => vi.fn(async () => new Response(new Uint8Array(60).fill(fill), {
+      status: 200, headers: { 'Content-Length': '60' },
+    }))
+    await pageA.fetchWithAssetDiskCache(uA, undefined, make60(1), { maxBytes: 100, maxEntries: 10 })
+    await pageA.__flushAssetDiskCacheForTest()
+
+    // B 始终保持打开状态，在不知道 A 内存态的情况下写入另一 60/100 对象
+    await pageB.fetchWithAssetDiskCache(uB, undefined, make60(2), { maxBytes: 100, maxEntries: 10 })
+    await pageB.__flushAssetDiskCacheForTest()
+
+    const bucket = storage.buckets.get('wotb-assets-v1:11_9')!
+    const afterSequential = await measureStoredAssetBytes(bucket)
+    expect(afterSequential.keys).toEqual([uB])
+    expect(afterSequential.totalBytes).toBe(60)
+
+    // 2. barrier 控制的跨页面真并发：A 持锁卡在 cache.put 时，B 被跨页排他锁挡住；释放后仍 ≤ 100
+    let entered!: () => void
+    const firstEntered = new Promise<void>((r) => { entered = r })
+    let release!: () => void
+    const barrier = new Promise<void>((r) => { release = r })
+    let held = false
+    bucket.putCount = 0
+    bucket.onPut = async (key) => {
+      if (!held && key === uC) {
+        held = true
+        entered()
+        await barrier
+      }
+    }
+
+    await Promise.all([
+      pageA.fetchWithAssetDiskCache(uC, undefined, make60(3), { maxBytes: 100, maxEntries: 10 }),
+      pageB.fetchWithAssetDiskCache(uD, undefined, make60(4), { maxBytes: 100, maxEntries: 10 }),
+    ])
+    await firstEntered
+    await flush()
+    expect(bucket.putCount).toBe(1)
+
+    release()
+    await Promise.all([pageA.__flushAssetDiskCacheForTest(), pageB.__flushAssetDiskCacheForTest()])
+
+    const afterConcurrent = await measureStoredAssetBytes(bucket)
+    expect(afterConcurrent.keys).toEqual([uD])
+    expect(afterConcurrent.totalBytes).toBe(60)
+    expect(afterConcurrent.totalBytes).toBeLessThanOrEqual(100)
+  })
+
+  it('navigator.locks 不可用（无法跨页协调）时保守跳过共享持久写入，已有缓存仍可只读命中', async () => {
+    const uExisting = 'https://assets.wotbtools.com/v/11_9/map/readonly/existing.glb'
+    const uSkipped = 'https://assets.wotbtools.com/v/11_9/map/readonly/skipped.glb'
+    const bucket = await storage.open('wotb-assets-v1:11_9') as MemoryCache
+    bucket.store.set(uExisting, new Response(new Uint8Array([7, 8]), {
+      status: 200, headers: { 'Content-Length': '2' },
+    }))
+
+    vi.stubGlobal('navigator', {})
+    const fetchImpl = vi.fn(async () => new Response(new Uint8Array(60).fill(5), {
+      status: 200, headers: { 'Content-Length': '60' },
+    }))
+
+    // 已有条目可安全只读返回
+    const hit = await fetchWithAssetDiskCache(uExisting, undefined, fetchImpl, { maxBytes: 100, maxEntries: 10 })
+    expect(new Uint8Array(await hit.arrayBuffer())).toEqual(new Uint8Array([7, 8]))
+    expect(fetchImpl).not.toHaveBeenCalled()
+
+    // 未命中请求走网络返回，但不写入共享桶
+    const miss = await fetchWithAssetDiskCache(uSkipped, undefined, fetchImpl, { maxBytes: 100, maxEntries: 10 })
+    expect((await miss.arrayBuffer()).byteLength).toBe(60)
+    await __flushAssetDiskCacheForTest()
+    expect(bucket.store.has(uSkipped)).toBe(false)
   })
 })

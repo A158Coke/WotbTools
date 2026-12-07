@@ -344,13 +344,13 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
   it('loading（非 first-frame）与 context lost 时硬门控不推进时间不渲染；软粒子归零释放 RT；首帧提交触发 onFirstFrameReady', () => {
     let contextLost = false
     const render = vi.fn()
-    const onFirstFrameReady = vi.fn()
     const rafStub = vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
     try {
       const store: Record<string, unknown> = {
         loading: true, loadStage: 'map-assets', mapReady: false, hasData: false,
         fps: 0, frameMs: 0, framePeakMs: 0,
       }
+      const tryMarkFirstReadyFrame = vi.fn(() => { store.loadStage = 'ready' })
       const host: Record<string, unknown> = {
         destroyed: false, paused: false, rafId: 0,
         T: 10, END: 100, SPEED: 1, DATA: { periods: [] }, PLAYING: true,
@@ -376,10 +376,10 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
         clampOrbitCameraToTerrain: () => {}, clampCameraTarget: () => {},
         labels: { updateLabels: () => {} }, updateBases: () => {}, tick: vi.fn(), setPlaying: vi.fn(),
         battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleDepth: () => ({ root: new THREE.Group(), materials: [] }) },
-        vehicles: { frameTiming: () => {}, getVehicles: () => [], onFirstFrameReady },
+        vehicles: { frameTiming: () => {}, getVehicles: () => [] },
         session: {
           isReadySession: () => true,
-          tryMarkFirstReadyFrame: () => { store.loadStage = 'ready' },
+          tryMarkFirstReadyFrame,
           handleFirstRenderError: () => false,
         },
         waterReflection: { update: vi.fn() },
@@ -400,14 +400,14 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
       expect(host.T).toBe(10)
       expect(render).not.toHaveBeenCalled()
 
-      // 3. first-frame 放行：渲染首帧、无软粒子时释放 RT、提交后触发 onFirstFrameReady
+      // 3. first-frame 放行：渲染首帧、无软粒子时释放 RT、提交后经 session.tryMarkFirstReadyFrame 完成首帧
       contextLost = false
       store.loading = true
       store.loadStage = 'first-frame'
       loop.animate()
       expect(render).toHaveBeenCalledTimes(1)
       expect(disposeDepth).toHaveBeenCalledTimes(1)
-      expect(onFirstFrameReady).toHaveBeenCalledTimes(1)
+      expect(tryMarkFirstReadyFrame).toHaveBeenCalledTimes(1)
     } finally {
       rafStub.unstubAllGlobals()
     }

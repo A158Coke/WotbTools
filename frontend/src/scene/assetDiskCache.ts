@@ -1,28 +1,38 @@
 const CACHE_PREFIX = 'wotb-assets-v1:'
+const LOCK_PREFIX = 'wotb-asset-disk-cache:'
 const META_KEY = 'https://__wotb_asset_cache_meta__.invalid/index.json'
 const MAX_CACHE_BYTES = 512 * 1024 * 1024
 const MAX_CACHE_ENTRIES = 160
 const MAX_UNKNOWN_MEASURE_BYTES = 16 * 1024 * 1024
 const VERSIONED_ASSET_RE = /\/v\/([a-z0-9._-]+)\/.+\.(?:glb|webp|bin|png)$/i
 const SAFE_NS_RE = /^[a-z0-9._-]{1,64}$/i
-const PERSIST_DEBOUNCE_MS = 1000
 
 interface CacheIndexEntry { bytes: number; lastUsedAt: number; etag?: string }
-interface BucketState { index: Map<string, CacheIndexEntry>; verifiable: boolean }
+interface BucketSnapshot { index: Map<string, CacheIndexEntry>; verifiable: boolean; dirty: boolean }
 interface CacheTarget { cacheName: string; key: string }
+interface LockManagerLike {
+  request<T>(
+    name: string,
+    options: { mode?: 'exclusive' | 'shared' },
+    callback: () => Promise<T> | T,
+  ): Promise<T>
+}
 export type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>
 
 let currentNamespace: string | null = null
 let cacheStorageDisabled = false
 let lastTouchMs = 0
-const bucketByCache = new Map<string, BucketState>()
 const writeQueueByCache = new Map<string, Promise<void>>()
 const inflightPersists = new Set<Promise<void>>()
-const persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
-function nextTouchMs(): number {
-  const now = Date.now()
-  lastTouchMs = now > lastTouchMs ? now : lastTouchMs + 1
+function nextTouchMs(index?: Map<string, CacheIndexEntry>): number {
+  let floor = Math.max(Date.now(), lastTouchMs + 1)
+  if (index) {
+    for (const entry of index.values()) {
+      if (entry.lastUsedAt >= floor) floor = entry.lastUsedAt + 1
+    }
+  }
+  lastTouchMs = floor
   return lastTouchMs
 }
 
@@ -33,11 +43,13 @@ function isBucketNamespaceCurrent(cacheName: string): boolean {
   return rest.endsWith(`:${currentNamespace}`)
 }
 
-function clearPersistTimer(cacheName: string): void {
-  const timer = persistTimers.get(cacheName)
-  if (!timer) return
-  clearTimeout(timer)
-  persistTimers.delete(cacheName)
+function getLockManager(): LockManagerLike | null {
+  try {
+    const locks = (globalThis.navigator as { locks?: LockManagerLike } | undefined)?.locks
+    return locks && typeof locks.request === 'function' ? locks : null
+  } catch {
+    return null
+  }
 }
 
 function enqueueBucketWrite(cacheName: string, task: () => Promise<void>): Promise<void> {
@@ -48,6 +60,16 @@ function enqueueBucketWrite(cacheName: string, task: () => Promise<void>): Promi
   })
   writeQueueByCache.set(cacheName, tracked)
   return tracked
+}
+
+function withBucketExclusiveLock(cacheName: string, task: () => Promise<void>): Promise<void> {
+  const locks = getLockManager()
+  if (!locks) return Promise.resolve()
+  return enqueueBucketWrite(cacheName, async () => {
+    try {
+      await locks.request(`${LOCK_PREFIX}${cacheName}`, { mode: 'exclusive' }, task)
+    } catch { /* fail-closed when cross-page lock cannot be acquired */ }
+  })
 }
 
 function getCacheStorage(): CacheStorage | null {
@@ -72,8 +94,6 @@ export function setAssetCacheNamespace(ns: string | null | undefined): void {
     return Promise.all(names
       .filter((name) => name.startsWith(CACHE_PREFIX) && !name.endsWith(suffix))
       .map((name) => {
-        clearPersistTimer(name)
-        bucketByCache.delete(name)
         writeQueueByCache.delete(name)
         return storage.delete(name).catch(() => false)
       }))
@@ -122,24 +142,26 @@ async function readPersistedMeta(cache: Cache): Promise<Map<string, CacheIndexEn
   return map
 }
 
-async function loadBucketState(cacheName: string, cache: Cache): Promise<BucketState> {
-  const existing = bucketByCache.get(cacheName)
-  if (existing) return existing
+async function persistMetaNow(cacheName: string, cache: Cache, index: Map<string, CacheIndexEntry>): Promise<void> {
+  if (!isBucketNamespaceCurrent(cacheName)) return
+  const obj: Record<string, CacheIndexEntry> = {}
+  for (const [k, v] of index.entries()) obj[k] = v
+  await cache.put(META_KEY, new Response(JSON.stringify(obj), {
+    headers: { 'Content-Type': 'application/json' },
+  })).catch(() => {})
+}
 
+async function readLiveBucketSnapshot(cache: Cache): Promise<BucketSnapshot> {
   const metaMap = await readPersistedMeta(cache)
   if (typeof cache.keys !== 'function') {
-    const state: BucketState = { index: new Map(), verifiable: false }
-    bucketByCache.set(cacheName, state)
-    return state
+    return { index: new Map(), verifiable: false, dirty: false }
   }
 
   let realRequests: readonly Request[]
   try {
     realRequests = await cache.keys()
   } catch {
-    const state: BucketState = { index: new Map(), verifiable: false }
-    bucketByCache.set(cacheName, state)
-    return state
+    return { index: new Map(), verifiable: false, dirty: false }
   }
 
   const index = new Map<string, CacheIndexEntry>()
@@ -152,11 +174,7 @@ async function loadBucketState(cacheName: string, cache: Cache): Promise<BucketS
       resp = await cache.match(key)
     } catch {
       const removed = await cache.delete(key).catch(() => false)
-      if (!removed) {
-        const state: BucketState = { index, verifiable: false }
-        bucketByCache.set(cacheName, state)
-        return state
-      }
+      if (!removed) return { index, verifiable: false, dirty }
       dirty = true
       continue
     }
@@ -166,11 +184,7 @@ async function loadBucketState(cacheName: string, cache: Cache): Promise<BucketS
     cancelResponseQuietly(resp)
     if (bytes <= 0) {
       const removed = await cache.delete(key).catch(() => false)
-      if (!removed) {
-        const state: BucketState = { index, verifiable: false }
-        bucketByCache.set(cacheName, state)
-        return state
-      }
+      if (!removed) return { index, verifiable: false, dirty }
       dirty = true
       continue
     }
@@ -183,25 +197,7 @@ async function loadBucketState(cacheName: string, cache: Cache): Promise<BucketS
     if (!prevMeta || prevMeta.bytes !== bytes) dirty = true
   }
   if (!dirty && metaMap.size !== index.size) dirty = true
-
-  const state: BucketState = { index, verifiable: true }
-  bucketByCache.set(cacheName, state)
-  if (dirty) schedulePersist(cacheName, cache, index)
-  return state
-}
-
-function schedulePersist(cacheName: string, cache: Cache, index: Map<string, CacheIndexEntry>): void {
-  if (persistTimers.has(cacheName)) return
-  const timer = setTimeout(() => {
-    persistTimers.delete(cacheName)
-    if (!isBucketNamespaceCurrent(cacheName)) return
-    const obj: Record<string, CacheIndexEntry> = {}
-    for (const [k, v] of index.entries()) obj[k] = v
-    void cache.put(META_KEY, new Response(JSON.stringify(obj), {
-      headers: { 'Content-Type': 'application/json' },
-    })).catch(() => {})
-  }, PERSIST_DEBOUNCE_MS)
-  persistTimers.set(cacheName, timer)
+  return { index, verifiable: true, dirty }
 }
 
 function cancelResponseQuietly(response: Response): void {
@@ -294,16 +290,16 @@ async function commitInBucket(
     return
   }
   try {
-    const state = await loadBucketState(cacheName, cache)
-    if (!state.verifiable) {
+    const snapshot = await readLiveBucketSnapshot(cache)
+    if (!snapshot.verifiable) {
       cancelResponseQuietly(copy)
       return
     }
-    const { index } = state
+    const { index } = snapshot
     const fits = await evictForBudget(cache, index, key, bytes, maxBytes, maxEntries)
     if (!fits) {
       cancelResponseQuietly(copy)
-      schedulePersist(cacheName, cache, index)
+      if (snapshot.dirty) await persistMetaNow(cacheName, cache, index)
       return
     }
     try {
@@ -316,12 +312,12 @@ async function commitInBucket(
           const deleted = await cache.delete(oldKey).catch(() => false)
           if (deleted) index.delete(oldKey)
         }
-        schedulePersist(cacheName, cache, index)
+        await persistMetaNow(cacheName, cache, index)
       }
       return
     }
-    index.set(key, { bytes, lastUsedAt: nextTouchMs(), etag: copy.headers?.get('ETag') || undefined })
-    schedulePersist(cacheName, cache, index)
+    index.set(key, { bytes, lastUsedAt: nextTouchMs(index), etag: copy.headers?.get('ETag') || undefined })
+    await persistMetaNow(cacheName, cache, index)
   } catch { /* zero side-effect fallback */ }
 }
 
@@ -334,8 +330,12 @@ function storeInCache(
   cacheName: string, cache: Cache, key: string, copy: Response,
   rawBytes: number, maxBytes: number, maxEntries: number, maxUnknownBytes: number,
 ): void {
+  if (!getLockManager()) {
+    cancelResponseQuietly(copy)
+    return
+  }
   if (rawBytes > 0) {
-    trackPersist(enqueueBucketWrite(cacheName, () => commitInBucket(
+    trackPersist(withBucketExclusiveLock(cacheName, () => commitInBucket(
       cacheName, cache, key, copy, rawBytes, maxBytes, maxEntries,
     )))
     return
@@ -351,7 +351,7 @@ function storeInCache(
       statusText: copy.statusText,
       headers,
     })
-    await enqueueBucketWrite(cacheName, () => commitInBucket(
+    await withBucketExclusiveLock(cacheName, () => commitInBucket(
       cacheName, cache, key, boundedResp, measured.bytes, maxBytes, maxEntries,
     ))
   })().catch(() => {}))
@@ -375,21 +375,16 @@ export async function fetchWithAssetDiskCache(
     cache = await storage.open(target.cacheName)
     const hit = await cache.match(target.key)
     if (hit && hit.ok) {
-      const existingState = bucketByCache.get(target.cacheName)
-      const prev = existingState?.verifiable ? existingState.index.get(target.key) : undefined
-      if (prev && existingState) {
-        prev.lastUsedAt = nextTouchMs()
-        schedulePersist(target.cacheName, cache, existingState.index)
-      } else {
+      if (getLockManager()) {
         const cacheRef = cache
-        trackPersist(enqueueBucketWrite(target.cacheName, async () => {
+        trackPersist(withBucketExclusiveLock(target.cacheName, async () => {
           if (!isBucketNamespaceCurrent(target.cacheName)) return
-          const state = await loadBucketState(target.cacheName, cacheRef)
-          if (!state.verifiable) return
-          const entry = state.index.get(target.key)
+          const snapshot = await readLiveBucketSnapshot(cacheRef)
+          if (!snapshot.verifiable) return
+          const entry = snapshot.index.get(target.key)
           if (!entry) return
-          entry.lastUsedAt = nextTouchMs()
-          schedulePersist(target.cacheName, cacheRef, state.index)
+          entry.lastUsedAt = nextTouchMs(snapshot.index)
+          await persistMetaNow(target.cacheName, cacheRef, snapshot.index)
         }))
       }
       return hit
@@ -398,7 +393,7 @@ export async function fetchWithAssetDiskCache(
 
   const response = await fetchImpl(url, init)
   const cc = response.headers?.get('Cache-Control') || ''
-  if (!cache || !response.ok || response.status !== 200 || response.type === 'opaque'
+  if (!cache || !getLockManager() || !response.ok || response.status !== 200 || response.type === 'opaque'
     || typeof response.clone !== 'function' || /\bno-store\b/i.test(cc)) {
     return response
   }
@@ -420,9 +415,6 @@ export function __resetAssetDiskCacheForTest(): void {
   currentNamespace = null
   cacheStorageDisabled = false
   lastTouchMs = 0
-  bucketByCache.clear()
   writeQueueByCache.clear()
   inflightPersists.clear()
-  for (const timer of persistTimers.values()) clearTimeout(timer)
-  persistTimers.clear()
 }
