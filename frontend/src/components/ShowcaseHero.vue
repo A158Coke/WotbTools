@@ -229,7 +229,7 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
   .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-display); }
 }
 
-@media (height <= 520px) {
+@media (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
   .showcase-hero {
     margin-block-end: var(--space-3);
   }

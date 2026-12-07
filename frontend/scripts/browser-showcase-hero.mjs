@@ -371,6 +371,26 @@ try {
           assertPhotoHero(short, label + ' short-window', entry.section)
           await screenshot(page, name + '-short')
         }
+        if (entry.ultrawide) {
+          await page.emulate({ width: 1280, height: 500, touch: false, deviceScaleFactor: 1 })
+          await page.animationsSettled()
+          const shortDesktop = await page.probe(heroProbe)
+          assertPhotoHero(shortDesktop, label + ' short-desktop-1280x500', entry.section)
+          assert.ok(shortDesktop.minHeight >= 240 && shortDesktop.height >= 240,
+            label + ' short desktop window must preserve >=240px cover framing: ' + JSON.stringify(shortDesktop))
+          await screenshot(page, name + '-short-desktop-1280x500')
+
+          await page.emulate({ width: 844, height: 390, touch: true, deviceScaleFactor: 1 })
+          await page.animationsSettled()
+          const phoneLandscape = await page.probe(heroProbe)
+          const plDiag = label + ' phone-landscape-844x390: ' + JSON.stringify(phoneLandscape)
+          assert.ok(phoneLandscape && phoneLandscape.section === entry.section, plDiag)
+          assert.ok(phoneLandscape.fullWidth && phoneLandscape.fullHeight && phoneLandscape.photoIsCover && phoneLandscape.titleOnPhoto, plDiag)
+          assert.ok(phoneLandscape.titleFits && !phoneLandscape.horizontalOverflow && !phoneLandscape.textOverflows, plDiag)
+          assert.ok(phoneLandscape.minHeight >= 96 && phoneLandscape.minHeight <= 136.5, plDiag)
+          assert.ok(phoneLandscape.height >= phoneLandscape.minHeight - 1 && phoneLandscape.height < shortDesktop.height, plDiag)
+          await screenshot(page, name + '-phone-landscape-844x390')
+        }
         await page.emulate({ width: 390, height: 844, touch: true, deviceScaleFactor: 1 })
         await page.animationsSettled()
         const mobile = await page.probe(heroProbe)
