@@ -140,7 +140,7 @@
     ]
   },
   "consumer_contract": {
-    "frontend/src/scene/agentData.ts": "8aa7e9b1f90921361f6098b27493993db0825f614ffa7d3827c8ebbd93b511eb",
+    "frontend/src/scene/agentData.ts": "070d39448c87dccc3fbbddeac257bac764d24776c67bb3ea8912de470e2596b0",
     "frontend/src/utils/researchCatalog.js": "0982b9e540e530196a8b5b8a4eb73d8b47049ada6eddaf828756adcc6ed53e92",
     "frontend/src/replay-local/compute/characteristics.ts": "22d47065049c92faf06ed31f5080dcd621e8e0c175897c6e9dbcdece4845ffe3",
     "frontend/src/replay-local/compute/tankSetupCore.ts": "42b7267983f18c1e6ebb893dc5c82b0f19228ad285d99d4c1c0716ba8943d1e7",
