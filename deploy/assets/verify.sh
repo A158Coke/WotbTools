@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 base="${1:-https://assets.wotbtools.com}"
 base="${base%/}"
+if [[ $# -gt 0 ]]; then shift; fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -117,3 +118,6 @@ cmp -s "$work/root.manifest.json" "$work/default.manifest.json" || \
   fail "legacy /manifest.json differs from /v/$default_id/manifest.json"
 
 echo "asset-origin verification: PASS ($base)"
+if [[ $# -gt 0 ]]; then
+  python3 "$(dirname "${BASH_SOURCE[0]}")/verify-wg-dataset.py" "$base" "$@"
+fi
