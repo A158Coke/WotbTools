@@ -70,6 +70,8 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 
 官网统一入口为 /download/windows。阿里云 https://assets.wotbtools.com/windows/preview/x64/download.json 是版本和摘要来源。构建、公开上传、元数据放行分别需要授权。每次手动 dispatch 只执行选定动作。合并代码不会自动签名或发布。
 
+官网下载页校验发布指针与官网信任配置后提供安装包直链。清华云盘分发的 Preview 使用已放行的目录和文件名生成单文件链接，公开目录同时出现在「历史版本／网盘备用下载」。用户点击直链后可留在原页查阅备用入口或核对文件摘要。若发布指针撤回、记录失配或查询失败，两处入口都收起。通过阿里云分发的 Preview 和 Stable 使用各自的安装包链接。
+
 1. 执行 preview，指定已审核 main 的精确 SHA 和版本。默认 delivery=share，使用[清华云盘公开只读目录](https://cloud.tsinghua.edu.cn/d/205e5ddca10944d38a88/)。不要填写内部上传链接。工作流签署安装器，生成 NOTICE 与 release.json，通过 GitHub Actions 对最终字节生成构建来源证明。证明可能公开摘要和构建身份，安装器保存在只有仓库写入者可见的 GitHub Release 草稿。草稿以渠道和完整源码 SHA 定位，不发布该草稿。后续作业按同一 SHA 取回，核对仓库、main、工作流、来源提交、制品摘要和实际签名。无需 GPG、额外归档口令或每次重新提供私钥。
 2. 获授权维护者在可信电脑用 GitHub CLI 登录后运行 `desktop/windows/release/download-preview.ps1`，提供 Source 和新的 Destination。核验通过后按授权手动上传原文件及说明。不要上传私钥、PFX 或内部链接。
 3. 执行 preview-stage，指定相同源码 SHA、版本和下载配置。网盘方式按准确文件名匿名回读并检查最终字节，拒绝 HTML 和跨站重定向。delivery=aliyun 时上传不可变安装器并检查 Range、缓存和完整字节。切换承载时可用 preview-link 检查新地址格式与原包，再执行 stage 和 promote，无需重建。其他网盘须先适配回读规则。

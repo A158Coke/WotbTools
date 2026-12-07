@@ -42,3 +42,11 @@ export function verifiedWindowsDownload(value: unknown, trust: unknown) {
   )) return null
   return record
 }
+
+export function windowsDownloadLinks(release: NonNullable<ReturnType<typeof verifiedWindowsDownload>>) {
+  if (!release.share) return { installerUrl: release.url, archiveUrl: null }
+
+  // Match the public share readback used when promoting a Preview release.
+  const installerUrl = new URL('files/?p=/' + encodeURIComponent(release.file) + '&dl=1', release.url).href
+  return { installerUrl, archiveUrl: release.url }
+}
