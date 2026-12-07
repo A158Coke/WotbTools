@@ -75,7 +75,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="windows-download layout-content">
+  <div class="windows-download layout-content">
     <section class="windows-download-card">
       <h1>{{ $t(release?.preview ? 'windowsPreview' : 'windowsDownload') }}</h1>
       <template v-if="state === 'ready' && release && links">
@@ -152,14 +152,13 @@ onBeforeUnmount(() => {
       </p>
       <AppButton v-if="state === 'error'" @click="loadRelease">{{ $t('windowsRetry') }}</AppButton>
     </section>
-  </main>
+  </div>
 </template>
 
 <style scoped>
 .windows-download {
-  max-inline-size: 48rem;
+  max-inline-size: var(--download-content-max, 48rem);
   margin-inline: auto;
-  padding: var(--space-4);
 }
 
 .windows-download-card {

@@ -28,6 +28,10 @@
   max-inline-size: min(60%, max(14rem, calc(100% - 2 * var(--pb-overlay-lane-w) - var(--space-4))));
 }
 .pb-root.playback-workspace > .hud > .pb-hud { inline-size: auto; }
+.pb-root.playback-workspace:not(.portrait-flow) > .hud > .pb-hud {
+  padding-block: var(--space-1);
+  gap: var(--space-1);
+}
 
 .pb-root.playback-workspace:not(.portrait-flow) > .controls {
   position: absolute;
@@ -50,10 +54,10 @@
 .pb-root.playback-workspace.compact-bar .controls-content > .replay3d-annotations {
   flex: 1 0 100%;
   min-inline-size: 0;
-  min-block-size: calc(var(--control-h-lg) + var(--space-2));
+  min-block-size: var(--control-h-lg);
 }
-.pb-root.playback-workspace.compact-bar .controls-content:has(> .replay3d-annotations) > .pb-progress,
-.pb-root.playback-workspace.compact-bar .controls-content:has(> .replay3d-annotations) .pb-time { display: none; }
+.pb-root.playback-workspace.compact-bar.phone-form .controls-content:has(> .replay3d-annotations) > .pb-progress,
+.pb-root.playback-workspace.compact-bar.phone-form .controls-content:has(> .replay3d-annotations) .pb-time { display: none; }
 .pb-root.playback-workspace.compact-bar:not(.portrait-flow) > .controls {
   --pb-controls-max: calc(100% - var(--space-4));
   align-items: center;
@@ -83,14 +87,6 @@
     border: 0;
     border-radius: 0;
     margin-inline: calc(var(--gutter) * -1);
-    margin-block-start: calc(var(--space-6) * -1);
-    margin-block-end: calc(var(--space-12) * -1);
-  }
-}
-@media (orientation: landscape) and (width < 768px) {
-  .pb-root.playback-workspace.phone-form:not(.portrait-flow, :fullscreen) {
-    margin-block-start: calc(var(--space-4) * -1);
-    margin-block-end: calc(var(--space-8) * -1);
   }
 }
 .pb-root.playback-workspace.phone-form:fullscreen {
@@ -137,7 +133,7 @@
 .pb-root.playback-workspace.transport-docked:not(.portrait-flow) {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
   border: 0;
   border-radius: 0;
   background: var(--color-canvas);
@@ -156,15 +152,21 @@
 .pb-root.playback-workspace.transport-docked:not(.portrait-flow) > .controls {
   position: relative;
   inset: auto;
+  z-index: var(--pb-z-controls);
   order: 1;
   flex: none;
   inline-size: 100%;
   max-inline-size: none;
   margin-inline: 0;
+  margin-block-end: env(safe-area-inset-bottom, 0px);
   padding: 0;
   flex-direction: row;
   align-items: center;
   gap: var(--space-1);
+}
+.pb-root.playback-workspace:not(.portrait-flow) > .controls:has(.pb-speed-menu),
+.pb-root.playback-workspace.transport-docked:not(.portrait-flow) > .controls:has(.pb-speed-menu) {
+  z-index: var(--pb-z-transient);
 }
 .pb-root.playback-workspace.transport-docked:not(.portrait-flow) > .controls > .controls-content {
   flex: 1 1 auto;
@@ -205,14 +207,14 @@
   border-block-start: 0;
   border-block-end: 1px solid var(--color-border-subtle);
   justify-content: flex-start;
-  min-block-size: calc(var(--control-h-lg) + var(--space-2));
+  min-block-size: var(--control-h-lg);
   box-sizing: border-box;
 }
-.pb-root.playback-workspace.transport-docked:not(.portrait-flow) .team-lane {
-  max-block-size: calc(100% - var(--pb-controls-dock-h, 0px) - var(--space-8));
+.pb-root.playback-workspace.transport-docked .controls-content > .pb-progress {
+  margin: 0;
 }
 .pb-root.playback-workspace.transport-docked.phone-form:not(.portrait-flow) .scene-dist {
-  bottom: calc(var(--pb-controls-dock-h, 0px) + max(var(--space-2), var(--pb-safe-bottom)) + var(--space-2));
+  bottom: calc(max(var(--pb-controls-dock-h, 0px), var(--hit-min-comfortable) + max(var(--space-2), var(--pb-safe-bottom))) + var(--space-2) * 2);
 }
 /* 全屏且远近滑块实际显示（根节点 .scene-dist-edge，条件与 Replay3DPane 里的滑块 visible 同源）时：
    滑块保持第 127 行的 right（最右端 + 安全边距），右侧队伍栏与顶部 HUD 共用 --pb-scene-dist-col 为它让出一列。
@@ -246,6 +248,10 @@
 
 .pb-root.playback-workspace.roster-side:not(.portrait-flow) {
   --pb-overlay-lane-w: min(clamp(11rem, 16vw, 15rem), calc(20% - var(--space-2)));
+  --pb-lane-max-h: calc(100% - 4rem);
+}
+.pb-root.playback-workspace.transport-docked.roster-side:not(.portrait-flow) {
+  --pb-lane-max-h: calc(100% - var(--pb-controls-dock-h, 0px) - var(--space-4));
 }
 .pb-root.playback-workspace.roster-side:not(.portrait-flow) .team-lane.side-left,
 .pb-root.playback-workspace.roster-side:not(.portrait-flow) .team-lane.side-right {
@@ -253,7 +259,7 @@
   inset-block-start: var(--space-1);
   z-index: var(--pb-z-hud);
   inline-size: var(--pb-overlay-lane-w);
-  max-block-size: calc(100% - 4rem);
+  max-block-size: var(--pb-lane-max-h);
   overflow-y: auto;
   overflow-x: hidden;
   min-block-size: 0;

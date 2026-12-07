@@ -1,7 +1,7 @@
 import { measureOcclusion, measurePaintOrder, measureReachability } from './browser-occlusion.mjs'
 import { join, resolve } from 'node:path'
 import { closePageTarget, captureMobileReview, Page, check, clickElement, clicked, confirmCollectionRemove, delay, dragPointer, enterReplay3d, fakeAnalysisOrigin, openCollectionRemove, results, sceneHitTarget, setLastPage } from './browser-workspace-interaction-core.mjs'
-import { check3DDrawingSurface, checkPhoneSafeArea, displayPanelProbe, reveal3DTransport, rosterGeometryProbe, sceneDistanceProbe, sceneDistanceViolations, waitForStableLayout, workspaceColumnsProbe } from './browser-workspace-interaction-probes-a.mjs'
+import { check3DDrawingSurface, checkPhoneSafeArea, desktopShellOneScreenProbe, displayPanelProbe, reveal3DTransport, rosterGeometryProbe, sceneDistanceProbe, sceneDistanceViolations, waitForStableLayout, workspaceColumnsProbe } from './browser-workspace-interaction-probes-a.mjs'
 
 function fullscreenCenter() {
   const button = document.querySelector('.pb-root [data-test="pb-fullscreen"]')
@@ -102,6 +102,25 @@ export async function runRosterGeometryScenario(env, scenario) {
     }))
   })()`)
   await waitForStableLayout(page)
+  if (!scenario.fullscreen && !scenario.rotateTo && scenario.layout !== 'portrait') {
+    const oneScreen = await page.probe(desktopShellOneScreenProbe)
+    if (oneScreen.desktopShell) {
+      check(failures, !oneScreen.missing && !!oneScreen.root && !!oneScreen.hud && !!oneScreen.controls && !!oneScreen.range,
+        `desktop-shell one-screen probe missing elements: ${JSON.stringify(oneScreen)}`)
+      if (oneScreen.root && oneScreen.hud && oneScreen.controls) {
+        check(failures, oneScreen.root.h <= oneScreen.main.h + 1,
+          `desktop-shell 3D workspace exceeds .app-main height (${oneScreen.root.h} > ${oneScreen.main.h}): ${JSON.stringify(oneScreen)}`)
+        check(failures, oneScreen.hud.t >= oneScreen.main.t - 1 && oneScreen.hud.b <= oneScreen.main.b + 1,
+          `desktop-shell 3D HUD must sit inside .app-main without manual scroll: ${JSON.stringify(oneScreen)}`)
+        check(failures, oneScreen.controls.t >= oneScreen.main.t - 1 && oneScreen.controls.b <= oneScreen.main.b + 1,
+          `desktop-shell 3D controls/timeline must sit inside .app-main without manual scroll: ${JSON.stringify(oneScreen)}`)
+        check(failures, oneScreen.controls.b <= oneScreen.footerTop + 1,
+          `desktop-shell 3D controls/timeline must not be occluded by fixed footer: ${JSON.stringify(oneScreen)}`)
+        check(failures, oneScreen.rangeHit && oneScreen.playHit,
+          `desktop-shell 3D timeline & play button must be directly hit-testable without manual scroll: ${JSON.stringify(oneScreen)}`)
+      }
+    }
+  }
   if (scenario.profile === 'winter') {
     const contrast = await page.evaluate(`(() => {
       const parse = (value) => (value.match(/[\\d.]+/g) || []).slice(0, 4).map(Number)
@@ -196,6 +215,19 @@ export async function runRosterGeometryScenario(env, scenario) {
       check(failures, dock.right <= dock.rootRight && dock.right >= dock.rootRight - 60 &&
         dock.bottom <= dock.rootBottom && dock.bottom >= dock.rootBottom - 60,
         'collapsed 3D drawer must dock at the bottom-right corner: ' + JSON.stringify(dock))
+      const floatClearance = await page.probe(() => {
+        const fs = document.querySelector('.pb-root .replay3d-floating-fullscreen')
+        const lane = document.querySelector('.pb-root .team-lane.side-right')
+        if (!fs || !lane) return { applicable: false }
+        const f = fs.getBoundingClientRect()
+        const l = lane.getBoundingClientRect()
+        const overlaps = f.left < l.right - 0.5 && l.left < f.right - 0.5 && f.top < l.bottom - 0.5 && l.top < f.bottom - 0.5
+        return { applicable: true, overlaps, fs: [Math.round(f.left), Math.round(f.right)], lane: [Math.round(l.left), Math.round(l.right)] }
+      })
+      if (floatClearance.applicable) {
+        check(failures, !floatClearance.overlaps,
+          `floating 3D fullscreen button must clear the right roster lane: ${JSON.stringify(floatClearance)}`)
+      }
     }
     check(failures, await page.evaluate('window.__sceneMarker === window.__pbPane.sceneApi'), 'toolbar disclosure rebuilt the scene')
     check(failures, await page.evaluate('JSON.stringify({ time: window.__pbPane.store.time, speed: window.__pbPane.store.speed, cam: window.__pbPane.store.cam, playing: window.__pbPane.store.playing })') === sessionBeforeCollapse,

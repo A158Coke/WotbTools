@@ -343,7 +343,7 @@ function rowCells(key: string) {
 .mob-crew-legacy li { overflow-wrap: anywhere; }
 .mob-empty { border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-surface-1); }
 .mob-progress { margin: 0; color: var(--color-text-secondary); font: var(--type-caption); }
-.mob-scroll { min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; }
+.mob-scroll { container-type: inline-size; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; }
 .mob-table { inline-size: max-content; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-surface-1); display: grid; grid-auto-flow: column; grid-template-rows: auto repeat(9, auto); grid-template-columns: var(--mob-label-width); grid-auto-columns: var(--mob-vehicle-width); justify-content: start; gap: 0; }
 .mob-heading { display: grid; grid-row: 1 / span 10; grid-template-rows: subgrid; position: sticky; inset-inline-start: 0; z-index: var(--z-sticky); background: var(--color-surface-1); }
 .mob-heading > div { padding: var(--space-2) var(--space-3); }
@@ -353,8 +353,34 @@ function rowCells(key: string) {
 .mob-heading span small { margin-inline-start: var(--space-2); color: var(--color-text-secondary); font: var(--type-caption); }
 .mob-cross-header { align-self: stretch; display: grid; align-content: center; }
 .mob-cross-header [role="columnheader"] { display: grid; place-items: center; gap: var(--space-2); }
+.mob-table :deep(.mob-col-actions) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); inline-size: 100%; gap: var(--space-1); }
+.mob-table :deep(.mob-col-actions .app-button) { min-inline-size: 0; inline-size: 100%; }
+.mob-table :deep(.mob-col-actions .app-button:first-child) { grid-column: 1 / -1; }
+@media (height <= 520px) {
+  .mob-page { padding: var(--space-3); gap: var(--space-3); }
+  .mob-table { --mob-label-width: 9rem; --mob-vehicle-width: 10.5rem; }
+}
 @media (width < 768px) {
-  .mob-page { --mob-label-width: 9rem; --mob-vehicle-width: 12.5rem; padding: var(--space-3); }
+  .mob-page { padding: var(--space-3) var(--space-2); }
   .mob-page-heading { align-items: start; }
+  .mob-table {
+    --mob-label-width: clamp(5.5rem, 27cqi, 8.5rem);
+    --mob-vehicle-width: clamp(7.5rem, 36.2cqi, 11.5rem);
+  }
+  .mob-heading > div { padding: var(--space-2) var(--space-1); }
+  .mob-heading .mob-ground-row { padding-inline-start: var(--space-3); }
+  .mob-heading span { display: block; overflow-wrap: anywhere; }
+  .mob-heading span small { display: block; margin-inline-start: 0; }
+  .mob-crew-button { padding-inline: var(--space-1); font: var(--type-caption); white-space: normal; overflow-wrap: anywhere; }
+  .mob-table :deep(.mob-col header) { padding: var(--space-2) var(--space-1); }
+  .mob-table :deep(.mob-col img) { max-inline-size: 100%; block-size: 2.75rem; }
+  .mob-table :deep(.mob-col-actions) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mob-table :deep(.mob-col-actions .app-button:first-child) {
+    grid-column: auto;
+    padding-inline: var(--space-1);
+    gap: var(--space-1);
+    font: var(--type-caption);
+  }
+  .mob-table :deep(.mob-col-actions .is-ghost) { padding-inline: var(--space-1); }
 }
 </style>

@@ -100,4 +100,54 @@ describe('BattlePlayback orchestrator integration', () => {
 
     expect(wrapper.find('[data-test="pb-marker-9"]').exists()).toBe(false)
   })
+
+  it('desktop-shell 下按 .app-main.clientHeight 扣除 viewer 与 panel 头部预留写入 --pb-workspace-h', async () => {
+    const app = document.createElement('div')
+    app.id = 'app'
+    const main = document.createElement('main')
+    main.className = 'app-main'
+    Object.defineProperty(main, 'clientHeight', { value: 820, configurable: true })
+    const host = document.createElement('div')
+    host.style.setProperty('--pb-viewer-reserve', '48px')
+    host.style.setProperty('--pb-panel-reserve', '50px')
+    main.append(host)
+    app.append(main)
+    document.body.append(app)
+    document.documentElement.classList.add('desktop-shell')
+    const originalComputed = window.getComputedStyle
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+      const style = originalComputed.call(window, el)
+      if (el?.dataset?.test === 'battle-playback') {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === 'getPropertyValue') {
+              return (name) => {
+                if (name === '--pb-viewer-reserve') return '48px'
+                if (name === '--pb-panel-reserve') return '50px'
+                return target.getPropertyValue(name)
+              }
+            }
+            const value = Reflect.get(target, prop)
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        })
+      }
+      return style
+    })
+    try {
+      const wrapper = mount(BattlePlayback, {
+        props: { playbackV2: dataset },
+        global: { mocks: { $t: key => key } },
+        attachTo: host,
+      })
+      await flushPromises()
+      const root = wrapper.get('[data-test="battle-playback"]').element
+      expect(root.style.getPropertyValue('--pb-workspace-h')).toBe('722px')
+      wrapper.unmount()
+    } finally {
+      vi.restoreAllMocks()
+      document.documentElement.classList.remove('desktop-shell')
+      app.remove()
+    }
+  })
 })

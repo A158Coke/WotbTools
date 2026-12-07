@@ -112,7 +112,11 @@ onBeforeUnmount(() => syncLayer(false))
   z-index: var(--z-dialog);
   display: grid;
   place-items: center;
-  padding: var(--space-4);
+  padding:
+    max(var(--space-4), env(safe-area-inset-top))
+    max(var(--space-4), env(safe-area-inset-right))
+    max(var(--space-4), env(safe-area-inset-bottom))
+    max(var(--space-4), env(safe-area-inset-left));
   background: var(--color-scrim);
   pointer-events: auto;
 }
@@ -121,7 +125,7 @@ onBeforeUnmount(() => syncLayer(false))
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   width: 100%;
-  max-height: calc(100dvh - var(--space-8));
+  max-height: calc(100dvh - max(var(--space-4), env(safe-area-inset-top)) - max(var(--space-4), env(safe-area-inset-bottom)));
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-surface-3);
@@ -134,7 +138,7 @@ onBeforeUnmount(() => syncLayer(false))
 .is-md { max-width: 560px; }
 .is-lg { max-width: 760px; }
 .is-xl { max-width: 1120px; }
-.is-viewport { max-width: none; height: calc(100dvh - var(--space-8)); }
+.is-viewport { max-width: none; height: calc(100dvh - max(var(--space-4), env(safe-area-inset-top)) - max(var(--space-4), env(safe-area-inset-bottom))); }
 
 .dialog-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-4) var(--space-2) var(--space-5); }
 .dialog-title { flex: 1 1 auto; min-width: 0; margin: 0; font: var(--type-h3); }
@@ -177,15 +181,22 @@ onBeforeUnmount(() => syncLayer(false))
 }
 
 @media (width < 768px) {
-  .dialog-scrim { place-items: end stretch; padding: 0; }
+  .dialog-scrim {
+    place-items: end stretch;
+    padding:
+      env(safe-area-inset-top)
+      env(safe-area-inset-right)
+      0
+      env(safe-area-inset-left);
+  }
   .dialog {
     max-width: none;
-    max-height: 90dvh;
+    max-height: min(90dvh, calc(100dvh - env(safe-area-inset-top)));
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     padding-bottom: env(safe-area-inset-bottom);
   }
   .dialog { animation-name: dialog-scrim-in; }
-  .dialog-actions { justify-content: stretch; }
-  .dialog-actions > :deep(*) { flex: 1 1 0; }
+  .dialog-actions { flex-wrap: wrap; justify-content: stretch; }
+  .dialog-actions > :deep(*) { flex: 1 1 auto; }
 }
 </style>

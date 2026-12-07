@@ -674,4 +674,19 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     expect(w.findAll('.es-row')).toHaveLength(3)
   })
+
+  it('事件图标与跳转时刻按钮使用 SVG 线性图标并补齐无障碍标签（DC-ICN-01 / DC-A11-01）', async () => {
+    const w = mountPane()
+    await flushPromises()
+    const icons = w.findAll('.es-icon')
+    expect(icons.length).toBeGreaterThan(0)
+    for (const icon of icons) {
+      expect(icon.find('svg').exists()).toBe(true)
+      expect(icon.text().trim()).toBe('')
+    }
+    const seekBtn = w.get('[data-testid="es-seek"]')
+    expect(seekBtn.find('svg').exists()).toBe(true)
+    expect(seekBtn.text().trim()).toBe('')
+    expect(seekBtn.attributes('aria-label')).toBe('eventStream.seek_here')
+  })
 })

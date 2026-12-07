@@ -401,7 +401,7 @@ function choose(tank) {
 
 @media (width < 768px) {
   .tp-card { padding: var(--space-2); }
-  .tp-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+  .tp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
 }
 </style>
 

@@ -1,7 +1,7 @@
 @media (pointer: coarse) and (orientation: landscape) and (height <= 500px) {
     .armor-view .armor-back { inline-size: var(--hit-min-comfortable); padding: 0; justify-content: center; }
     .armor-view .armor-back-label { display: none; }
-    .armor-view #corner-br { display: none; }
+    .armor-view:not(.is-shot) #corner-br { display: none; }
     .armor-view .armor-back {
         block-size: 38px;
         min-block-size: 38px;
@@ -13,19 +13,15 @@
         box-shadow: none;
     }
     .armor-view #traj-info {
-        inset-block-start: calc(var(--space-5) + 5px);
-        inset-inline-start: calc(max(var(--space-5), env(safe-area-inset-left)) + var(--immersive-nav-reserve) + 14rem + 8px);
+        inset-block-start: var(--armor-edge);
+        inset-inline-start: calc(var(--armor-left) + var(--armor-card-width) + var(--space-2));
         transform: none;
+        max-block-size: 40px;
+        max-inline-size: max(10rem, calc(100% - var(--armor-left) - var(--armor-card-width) - var(--armor-right) - var(--armor-options-width) - var(--space-2) * 2));
     }
-    .armor-view.has-back #traj-info {
-        inset-inline-start: calc(max(var(--space-5), env(safe-area-inset-left)) + var(--immersive-nav-reserve) + 40px + 14rem + 8px);
-    }
-    .armor-view #traj-info { max-block-size: 72px; }
     .armor-view #traj-info.is-expanded {
-        max-block-size: 48px;
-        max-inline-size: max(6rem, calc(100% - 32.5rem - var(--immersive-nav-reserve) - max(var(--space-5), env(safe-area-inset-left)) - max(var(--space-5), env(safe-area-inset-right))));
+        max-block-size: 72px;
     }
-    .armor-view #traj-info:not(.is-expanded) { max-inline-size: max(6rem, calc(100% - 32.5rem - var(--immersive-nav-reserve) - max(var(--space-5), env(safe-area-inset-left)) - max(var(--space-5), env(safe-area-inset-right)))); }
     .armor-view #armor-result-legend { display: none; }
     .armor-view #turret-controls .armor-camera-presets {
         display: flex;
@@ -77,10 +73,9 @@
     }
 }
 @media (pointer: coarse) and (orientation: landscape) and (height <= 500px) and (width < 768px) {
-    .armor-view #traj-info,
-    .armor-view.has-back #traj-info {
-        inset-block-start: calc(var(--space-5) + 44px);
-        inset-inline-start: calc(max(var(--space-5), env(safe-area-inset-left)) + var(--immersive-nav-reserve));
-        max-inline-size: calc(100% - max(var(--space-5), env(safe-area-inset-left)) - max(var(--space-5), env(safe-area-inset-right)) - var(--immersive-nav-reserve));
+    .armor-view #traj-info {
+        inset-block-start: var(--armor-edge);
+        inset-inline-start: calc(var(--armor-left) + var(--armor-card-width) + var(--space-2));
+        max-inline-size: max(10rem, calc(100% - var(--armor-left) - var(--armor-card-width) - var(--armor-right) - var(--armor-options-width) - var(--space-2) * 2));
     }
 }

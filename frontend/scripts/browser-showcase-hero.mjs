@@ -239,6 +239,7 @@ try {
         const observation = await page.callWith(({ isHof, visibleResult }) => {
           const wrap = document.querySelector(isHof ? '.hof-board-body' : '.tournament-table-wrap')
           const target = document.querySelector(isHof ? '[data-testid=hof-podium]' : '.tournament-table tbody .clan')
+          const rankCell = isHof ? null : document.querySelector('.tournament-table tbody .rank')
           const firstResult = document.querySelector(visibleResult)
           const mode = wrap.closest('[data-scroll-mode]').dataset.scrollMode
           if (mode !== 'pane') firstResult.scrollIntoView({ block: 'center', inline: 'nearest' })
@@ -249,15 +250,20 @@ try {
           const scrollsHorizontally = wrap.scrollWidth > wrap.clientWidth
           const outerRight = wrap.getBoundingClientRect().right
           if (scrollsHorizontally) wrap.scrollLeft = wrap.scrollWidth
-          const moved = target.getBoundingClientRect().left - top
+          const targetRect = target.getBoundingClientRect()
+          const rankRect = rankCell ? rankCell.getBoundingClientRect() : null
+          const wrapStart = wrap.getBoundingClientRect().left + wrap.clientLeft
+          const moved = targetRect.left - top
           return {
             mode,
             firstResultVisible: result.top >= Math.max(0, scrollport.top) - 1 && result.bottom <= Math.min(innerHeight, scrollport.bottom) + 1,
             podiumSeparated: isHof && !wrap.contains(target),
             scrollsHorizontally, hint: !!document.querySelector('.tournament-scroll-hint'),
-            targetVisibleAfterScroll: target.getBoundingClientRect().left >= wrap.getBoundingClientRect().left - 1
-              && target.getBoundingClientRect().right <= outerRight + 1,
-            stickyAtStart: Math.abs(target.getBoundingClientRect().left - wrap.getBoundingClientRect().left - wrap.clientLeft) <= 1,
+            targetVisibleAfterScroll: targetRect.left >= wrap.getBoundingClientRect().left - 1
+              && targetRect.right <= outerRight + 1,
+            stickyAtStart: rankRect
+              ? Math.abs(rankRect.left - wrapStart) <= 1 && Math.abs(targetRect.left - rankRect.right) <= 1
+              : Math.abs(targetRect.left - wrapStart) <= 1,
             moved, scrollLeft: wrap.scrollLeft, tabindex: wrap.getAttribute('tabindex'),
           }
         }, { isHof, visibleResult })
@@ -364,6 +370,26 @@ try {
           const short = await page.probe(heroProbe)
           assertPhotoHero(short, label + ' short-window', entry.section)
           await screenshot(page, name + '-short')
+        }
+        if (entry.ultrawide) {
+          await page.emulate({ width: 1280, height: 500, touch: false, deviceScaleFactor: 1 })
+          await page.animationsSettled()
+          const shortDesktop = await page.probe(heroProbe)
+          assertPhotoHero(shortDesktop, label + ' short-desktop-1280x500', entry.section)
+          assert.ok(shortDesktop.minHeight >= 240 && shortDesktop.height >= 240,
+            label + ' short desktop window must preserve >=240px cover framing: ' + JSON.stringify(shortDesktop))
+          await screenshot(page, name + '-short-desktop-1280x500')
+
+          await page.emulate({ width: 844, height: 390, touch: true, deviceScaleFactor: 1 })
+          await page.animationsSettled()
+          const phoneLandscape = await page.probe(heroProbe)
+          const plDiag = label + ' phone-landscape-844x390: ' + JSON.stringify(phoneLandscape)
+          assert.ok(phoneLandscape && phoneLandscape.section === entry.section, plDiag)
+          assert.ok(phoneLandscape.fullWidth && phoneLandscape.fullHeight && phoneLandscape.photoIsCover && phoneLandscape.titleOnPhoto, plDiag)
+          assert.ok(phoneLandscape.titleFits && !phoneLandscape.horizontalOverflow && !phoneLandscape.textOverflows, plDiag)
+          assert.ok(phoneLandscape.minHeight >= 96 && phoneLandscape.minHeight <= 136.5, plDiag)
+          assert.ok(phoneLandscape.height >= phoneLandscape.minHeight - 1 && phoneLandscape.height < shortDesktop.height, plDiag)
+          await screenshot(page, name + '-phone-landscape-844x390')
         }
         await page.emulate({ width: 390, height: 844, touch: true, deviceScaleFactor: 1 })
         await page.animationsSettled()

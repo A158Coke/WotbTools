@@ -140,8 +140,9 @@ import os, shlex, subprocess, sys, time
 args = sys.argv[1:]
 assert 'StrictHostKeyChecking=yes' in args and 'GlobalKnownHostsFile=/dev/null' in args
 host, command = args[-2:]
-if host == 'test-tx1' and 'android-upload' in command and '.vcdiff' in command:
-    print('simulated SCP interruption https://private.invalid/download?token=hidden', file=sys.stderr, flush=True)
+stalled_download = os.getenv("FIXTURE_STALL_DOWNLOAD") and "curl" in command
+if host == 'test-tx1' and '.vcdiff' in command and ('android-upload' in command or stalled_download):
+    print('simulated transfer interruption https://private.invalid/download?token=hidden', file=sys.stderr, flush=True)
     time.sleep(60)
 sys.exit(subprocess.call(shlex.split(command), stdin=sys.stdin.buffer))
 """)
@@ -161,16 +162,43 @@ sys.exit(subprocess.call(shlex.split(command), stdin=sys.stdin.buffer))
         self.sha = hashlib.sha256(b"immutable patch").hexdigest()
         self.patch = self.root / f"wotbtools-android-delta-5012000-6000000-{self.sha}.vcdiff"
         self.patch.write_bytes(b"immutable patch")
+        curl = self.root / "curl"
+        curl.write_text("""#!/usr/bin/env python3
+import os, pathlib, sys
+args = sys.argv[1:]
+fixture = pathlib.Path(os.environ["FIXTURE_PATCH"])
+assert args[-1] == "https://cloud.tsinghua.edu.cn/d/909496de42424204ae11/files/?p=/" + fixture.name + "&dl=1"
+assert args[args.index("--max-filesize") + 1] == str(fixture.stat().st_size)
+data = fixture.read_bytes()
+if os.getenv("FIXTURE_CORRUPT_DOWNLOAD"):
+    data = b"x" + data[1:]
+pathlib.Path(args[args.index("-o") + 1]).write_bytes(data)
+""")
+        curl.chmod(0o700)
+        self.env["FIXTURE_PATCH"] = str(self.patch)
 
-    def test_upload_timeout_blocks_install_then_tx2_and_evidence_succeed(self):
-        with patch.dict(os.environ, self.env), patch.object(tx, "REPLICAS", self.replicas):
-            first = tx.transfer("tx1", self.patch, self.sha, self.patch.stat().st_size, time.monotonic() + 10.5)
-            self.assertEqual(first["install"]["reason"], "blocked_by_upload")
-            attempt = first["upload"]["attempts"][0]
+    def test_stage_delta_distributes_when_runner_to_tx_payload_stalls(self):
+        result = {"distribution": {}}
+        patch_entry = {"url": BASE_URL + self.patch.name, "size": self.patch.stat().st_size, "sha256": self.sha}
+        ok = tx.CommandResult(0, "", "", False, "", "")
+        with (patch.dict(os.environ, self.env), patch.object(tx, "REPLICAS", self.replicas),
+              patch.object(stage_delta, "STAGING", self.root),
+              patch.object(stage_delta, "event", return_value=(ok, {"outcome": "success"}))):
+            stage_delta.install_patch(patch_entry, time.monotonic() + 55, result, self.root)
+        self.assertTrue(stage_delta.distributed(result), result["distribution"])
+        for _, served in self.replicas.values():
+            self.assertEqual((Path(served) / self.patch.name).read_bytes(), self.patch.read_bytes())
+
+    def test_download_timeout_blocks_install_then_tx2_and_evidence_succeed(self):
+        env = self.env | {"FIXTURE_STALL_DOWNLOAD": "1"}
+        with patch.dict(os.environ, env), patch.object(tx, "REPLICAS", self.replicas):
+            first = tx.transfer("tx1", self.patch, self.sha, self.patch.stat().st_size, time.monotonic() + 16)
+            self.assertEqual(first["install"]["reason"], "blocked_by_download")
+            attempt = first["download"]["attempts"][0]
             self.assertTrue(attempt["timedOut"])
-            self.assertIn("simulated SCP interruption", attempt["stderr"])
+            self.assertIn("simulated transfer interruption", attempt["stderr"])
             self.assertNotIn("hidden", attempt["stderr"])
-            second = tx.transfer("tx2", self.patch, self.sha, self.patch.stat().st_size, time.monotonic() + 15)
+            second = tx.transfer("tx2", self.patch, self.sha, self.patch.stat().st_size, time.monotonic() + 16)
             self.assertEqual(second["install"]["outcome"], "success")
             evidence = self.root / "wotbtools-android-v6.0.0.staging.json"
             evidence.write_bytes(b"{}")
@@ -180,6 +208,15 @@ sys.exit(subprocess.call(shlex.split(command), stdin=sys.stdin.buffer))
         self.assertFalse((Path(self.replicas["tx1"][1]) / self.patch.name).exists())
         for root, _ in self.replicas.values():
             self.assertEqual(list((Path(root) / "android-evidence.incoming").iterdir()), [])
+
+    def test_pulled_delta_with_wrong_bytes_is_never_installed(self):
+        env = self.env | {"FIXTURE_CORRUPT_DOWNLOAD": "1"}
+        with patch.dict(os.environ, env), patch.object(tx, "REPLICAS", self.replicas):
+            result = tx.transfer("tx1", self.patch, self.sha, self.patch.stat().st_size, time.monotonic() + 16)
+        self.assertEqual(result["download"]["outcome"], "success")
+        self.assertEqual(result["install"]["outcome"], "failure")
+        self.assertIn("wrong SHA-256", result["install"]["attempts"][0]["stderr"])
+        self.assertFalse((Path(self.replicas["tx1"][1]) / self.patch.name).exists())
 
     def test_capacity_preflight_cannot_override_the_lock_held_recheck(self):
         import subprocess

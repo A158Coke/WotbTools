@@ -292,7 +292,7 @@
       "exportFailed": "PNG export failed"
     },
     "basemapFailed": "Failed to load the basemap",
-    "controlsHint": "Drag to look · WASD/QE move & rise · Wheel for distance (side slider on phones in landscape) · Fixed mode orbits the center · Fullscreen top-right · Keys 1–6 fly speed",
+    "controlsHint": "Drag to look · WASD/QE move & rise · Wheel for distance (side slider on phones in landscape) · Top mode orbits the center · Fullscreen top-right · Keys 1–6 fly speed",
     "controlsHint2d": "Drag to pan · Wheel or pinch to zoom · Fullscreen top-right",
     "kicker": "No replay needed",
     "searchPlaceholder": "Search maps",
@@ -2497,6 +2497,7 @@
     "appearance_default": "None",
     "appearance_load_failed": "Could not load the selected appearance",
     "appearance_unsupported": "Preview limited or unavailable for the selection",
+    "result": "Shot result",
     "result_details": "Shot result — open for layer details"
   },
   "research": {

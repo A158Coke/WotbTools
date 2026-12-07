@@ -513,5 +513,50 @@ describe('Replay3DPane 3D annotation wiring', () => {
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
+
+  it('desktop-shell 下非全屏使用 .app-main.clientHeight 计算 --pb-workspace-h，且 !file 延迟挂载后仍被观测', async () => {
+    mockWebGL('webgl2')
+    const app = document.createElement('div')
+    app.id = 'app'
+    const main = document.createElement('main')
+    main.className = 'app-main'
+    Object.defineProperty(main, 'clientHeight', { value: 827, configurable: true })
+    app.append(main)
+    document.body.append(app)
+    document.documentElement.classList.add('desktop-shell')
+    const observers = []
+    const originalRO = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class {
+      constructor() {
+        this.items = new Set()
+        observers.push(this)
+      }
+      observe(el) { this.items.add(el) }
+      unobserve(el) { this.items.delete(el) }
+      disconnect() { this.items.clear() }
+    }
+    try {
+      const wrapper = mountPane({ file: null })
+      await flush()
+      expect(wrapper.find('.pb-root').exists()).toBe(false)
+
+      await wrapper.setProps({ file: mkFile('delayed.wotbreplay') })
+      await flush()
+      const root = wrapper.get('[data-testid="replay3d-root"]').element
+      expect(root.style.getPropertyValue('--pb-workspace-h')).toBe('827px')
+      expect(observers.some((o) => o.items.has(root))).toBe(true)
+      expect(observers.some((o) => o.items.has(main))).toBe(true)
+
+      Object.defineProperty(main, 'clientHeight', { value: 780, configurable: true })
+      window.dispatchEvent(new Event('resize'))
+      await flush()
+      expect(root.style.getPropertyValue('--pb-workspace-h')).toBe('780px')
+      wrapper.unmount()
+    } finally {
+      globalThis.ResizeObserver = originalRO
+      document.documentElement.classList.remove('desktop-shell')
+      app.remove()
+    }
+  })
 })
 
