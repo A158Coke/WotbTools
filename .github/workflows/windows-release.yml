@@ -13,7 +13,7 @@ on:
         required: false
         type: string
       delivery:
-        description: Preview installer hosting (version and hashes always stay on Aliyun)
+        description: Preview 仅支持清华云盘（share）。aliyun 仅供 Stable 使用。
         type: choice
         options: [share, aliyun]
         default: share
@@ -44,9 +44,8 @@ jobs:
       version: ${{ steps.gate.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        if: github.event_name == 'push'
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
           persist-credentials: false
           sparse-checkout: desktop/windows
       - id: gate
@@ -54,8 +53,12 @@ jobs:
         env:
           AUTO_ENABLED: ${{ vars.WINDOWS_PREVIEW_AUTO_ENABLED }}
         run: node desktop/windows/release/gate.cjs
-      - if: github.event_name == 'workflow_dispatch'
-        run: echo 'Manual release'
+      - name: Validate manual operation before allocating a Windows runner
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          OPERATION: ${{ inputs.operation }}
+          DELIVERY: ${{ inputs.delivery || 'share' }}
+        run: node desktop/windows/release/dispatch.cjs
   release:
     needs: detect
     outputs:

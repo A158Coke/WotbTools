@@ -1,7 +1,12 @@
 // Resolve the release operation before any step receives repository secrets.
+function requirePreviewShare(delivery) {
+  if (delivery !== 'share') throw new Error('Preview 仅支持清华云盘（delivery=share）')
+}
+
 function plan(operation, delivery) {
   if (!['share', 'aliyun'].includes(delivery)) throw new Error('Unknown delivery')
   const preview = operation.startsWith('preview')
+  if (preview) requirePreviewShare(delivery)
   const action = operation === 'preview' || operation === 'sign' ? 'build'
     : operation.startsWith('preview-') ? operation.slice(8) : operation
   if (!['stage', 'promote', 'withdraw'].includes(action) && !['preview-retry', 'preview-rollback'].includes(operation) &&
@@ -19,4 +24,4 @@ if (require.main === module) {
     require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, name + '=' + value + '\n')
   }
 }
-module.exports = { plan }
+module.exports = { plan, requirePreviewShare }

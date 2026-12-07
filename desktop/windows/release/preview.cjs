@@ -6,6 +6,7 @@ const { pipeline } = require('node:stream/promises')
 const { previewBase, requireValue, compare, hashes, verifyPreview } = require('./policy.cjs')
 const { previewTarget, trustUrl } = require('./manual.cjs')
 
+const { requirePreviewShare } = require('./dispatch.cjs')
 const { send, shareResponse } = require('./origin.cjs')
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
 async function remote(url) {
@@ -19,9 +20,9 @@ async function checkBytes(path, record, native = false) {
   if (native) await verifyPreview(path, record.version, record.pin, true)
 }
 function link(record, delivery, location) {
-  requireValue(['share', 'aliyun'].includes(delivery), 'Select preview hosting')
-  if (delivery === 'share') requireValue(typeof location === 'string' && location.length > 0, 'Missing public share directory')
-  return { ...record, delivery, url: delivery === 'share' ? location : previewBase + record.file }
+  requirePreviewShare(delivery)
+  requireValue(typeof location === 'string' && location.length > 0, 'Missing public share directory')
+  return { ...record, delivery, url: location }
 }
 function accepted(evidence, record) {
   requireValue(evidence.sha256 === record.sha256 && evidence.source === record.source &&
@@ -37,6 +38,7 @@ async function confirmPointer(expected) {
 }
 async function main() {
   const env = process.env
+  requirePreviewShare(env.DELIVERY)
   const action = env.OPERATION
   if (action === 'preview-status') {
     const result = await rpc({ op: 'status' })
@@ -71,12 +73,6 @@ async function main() {
     return publishPreview(status.previous, 'rollback', 'rollback', status)
   }
   requireValue(['preview-stage', 'preview-promote', 'preview-auto', 'preview-retry'].includes(action), 'Unknown preview operation')
-  if (record.delivery === 'aliyun') {
-    requireValue(action !== 'preview-stage', 'Preview staging now requires the approved share')
-    const range = await fetch(record.url, { headers: { Range: 'bytes=0-31' }, redirect: 'error', signal: AbortSignal.timeout(30000) })
-    requireValue(range.status === 206 && range.headers.get('content-range') === 'bytes 0-31/' + record.size &&
-      (await range.arrayBuffer()).byteLength === 32, 'Range unavailable')
-  }
   for (let attempt = 0; ; attempt++) {
     try { await verifyPublic(record); break } catch (error) {
       if (attempt >= 2) throw error
@@ -90,23 +86,20 @@ async function main() {
     action === 'preview-promote' ? 'manual' : 'smoke')
 }
 async function verifyPublic(record, share = shareResponse, verify = checkBytes) {
-  {
-    const response = record.delivery === 'share' ? await share(record) : await remote(record.url)
-    if (record.delivery === 'aliyun') requireValue(response.headers.get('cache-control')?.includes('immutable') &&
-      response.headers.get('content-type')?.startsWith('application/octet-stream'), 'Wrong installer headers')
-    const temp = join(require('node:os').tmpdir(), randomUUID() + '.exe')
-    try {
-      let size = 0
-      await pipeline(response.body, async function* (chunks) {
-        for await (const chunk of chunks) {
-          size += chunk.length
-          requireValue(size <= record.size, 'Oversized share download')
-          yield chunk
-        }
-      }, fs.createWriteStream(temp, { flags: 'wx' }))
-      await verify(temp, record, true)
-    } finally { fs.rmSync(temp, { force: true }) }
-  }
+  requirePreviewShare(record.delivery)
+  const response = await share(record)
+  const temp = join(require('node:os').tmpdir(), randomUUID() + '.exe')
+  try {
+    let size = 0
+    await pipeline(response.body, async function* (chunks) {
+      for await (const chunk of chunks) {
+        size += chunk.length
+        requireValue(size <= record.size, 'Oversized share download')
+        yield chunk
+      }
+    }, fs.createWriteStream(temp, { flags: 'wx' }))
+    await verify(temp, record, true)
+  } finally { fs.rmSync(temp, { force: true }) }
   console.log('Anonymous signature and both hashes verified', record.version, record.size, record.sha256)
 }
 

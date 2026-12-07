@@ -167,7 +167,9 @@ test('manual notices support a share or Aliyun link and the later stable handoff
     file: 'WoTBTools-preview-0.9.0-x64-Setup.exe', releaseId: 'preview-x64-0.9.0' }
   assert.throws(() => link(original, 'share', ''))
   for (const url of ['https://cloud.tsinghua.edu.cn/d/example/', '']) {
-    const pointer = link(original, url ? 'share' : 'aliyun', url || 'https://ignored.example/')
+    // Old exact records remain readable by installed clients and the website.
+    const pointer = url ? link(original, 'share', url)
+      : { ...original, delivery: 'aliyun', url: policy.previewBase + original.file }
     const value = { ...pointer, enabled: true }
     const get = async path => path.endsWith('windows-trust.json') ? trust : value
     assert.equal(previewTarget(pointer).sha256, record.sha256)

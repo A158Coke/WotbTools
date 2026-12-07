@@ -72,7 +72,7 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 
 官网统一入口为 /download/windows。阿里云 https://assets.wotbtools.com/windows/preview/x64/download.json 是版本和摘要来源。首次启用、信任迁移、异常恢复见 [Preview 自动发布](windows-preview-automation.md)。默认关闭。启用后，只有受保护 main 的 Windows 0.x 实际提版才自动签名并发布。官网保留最新版直链和网盘备用目录，客户端仍由用户手动安装。
 
-手动 preview 只构建或复用草稿，preview-link 和 preview-stage 可检查公开地址。迁移后只推广已批准的清华目录。手动 preview-promote 仍要求 acceptance 中的 source、version、sha256、url 和 cleanInstall、firstLaunch、upgrade、dataRetention、uninstall、publicReadback 六项公开 HTTPS 证据。正常自动路径使用原包安装和匿名回读结果。不要把私有链接或凭证填进工作流输入。
+手动 preview 只构建或复用草稿，preview-link 和 preview-stage 可检查公开地址。所有手动 Preview 操作均选择 `delivery=share`，仅支持已批准的清华云盘目录。误选 `aliyun` 会在申请 Windows runner、读取草稿和访问公网前被拒绝。该选项保留给 Stable。旧版 exact 配置仍能读取历史阿里云 Preview 记录，不能用新流程暂存或推广这些链接。手动 preview-promote 仍要求 acceptance 中的 source、version、sha256、url 和 cleanInstall、firstLaunch、upgrade、dataRetention、uninstall、publicReadback 六项公开 HTTPS 证据。正常自动路径使用原包安装和匿名回读结果。不要把私有链接或凭证填进工作流输入。
 
 ### 0.9.1 覆盖升级与客户端版本比较
 

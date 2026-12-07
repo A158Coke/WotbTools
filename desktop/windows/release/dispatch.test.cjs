@@ -29,7 +29,8 @@ test('manual, dispatch form and hosted runner agree on every release action', ()
   for (const [op, expected] of Object.entries(matrix)) {
     const [preview, build, restore, write] = expected
     assert.deepEqual(plan(op, 'share'), { preview, build, restore, write })
-    assert.equal(plan(op, 'aliyun').write, write)
+    if (preview) assert.throws(() => plan(op, 'aliyun'), /Preview 仅支持清华云盘/)
+    else assert.deepEqual(plan(op, 'aliyun'), { preview, build, restore, write })
   }
   assert.throws(() => plan('preview-sign', 'share'))
   assert.throws(() => plan('preview-stage', 'unknown'))
@@ -40,6 +41,23 @@ test('manual, dispatch form and hosted runner agree on every release action', ()
   assert.match(read('desktop/windows/release/preview.cjs'), /op: 'withdraw'/)
   assert.match(read('desktop/windows/release/publish.cjs'), /await send\('stable', 'withdraw'/)
 })
+test('manual Preview rejects retired hosting before archive access or output', () => {
+  const { spawnSync } = require('node:child_process')
+  const preflight = workflow.jobs.detect.steps.find(step => step.run?.endsWith('/dispatch.cjs'))
+  assert.equal(job.needs, 'detect')
+  assert.equal(preflight.if, "github.event_name == 'workflow_dispatch'")
+  for (const operation of ['preview-stage', 'preview-promote']) {
+    for (const entry of ['dispatch.cjs', 'preview.cjs']) {
+      const result = spawnSync(process.execPath, [resolve(__dirname, entry)], {
+        encoding: 'utf8', env: { ...process.env, OPERATION: operation, DELIVERY: 'aliyun', GITHUB_OUTPUT: '' },
+      })
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /Preview 仅支持清华云盘/)
+      assert.equal(result.stdout, '')
+    }
+  }
+})
+
 test('only the main dispatch gets scoped release inputs, with no write credential for share readback', () => {
   assert.deepEqual(Object.keys(workflow.on), ['push', 'workflow_dispatch'])
   assert.match(job.if, /refs\/heads\/main/)
