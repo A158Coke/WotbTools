@@ -112,11 +112,11 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
   background: linear-gradient(to right, var(--color-hero-photo-scrim) calc(100% - var(--title-fade)), transparent);
 }
 .showcase-hero[data-section][data-text-layout] .showcase-hero-content {
-  --title-fade: clamp(var(--space-5), 13vw, 10rem);
-
   inline-size: 100%;
   max-inline-size: none;
   min-inline-size: 0;
+  padding-inline-end: clamp(var(--space-5), 13vw, 10rem);
+  background: linear-gradient(to right, var(--color-hero-photo-scrim) 60%, transparent) left / min(100%, 48rem) 100% no-repeat;
 }
 
 .showcase-hero[data-text-layout] .showcase-hero-text {
@@ -175,6 +175,10 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
     padding-inline-start: var(--space-4);
   }
   .showcase-hero.is-compact .showcase-hero-title { font: var(--type-h3); }
+  .showcase-hero[data-section][data-text-layout] .showcase-hero-content {
+    background: linear-gradient(to bottom, var(--color-hero-photo-scrim) 55%, transparent);
+  }
+
   .showcase-hero-toolbar { justify-content: flex-start; }
 }
 
@@ -195,6 +199,10 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
   .showcase-hero[data-height-mode='cover'] .showcase-hero-art--section {
     background-position: center, var(--hero-pos-cover-mobile, var(--hero-pos-mobile, center));
   }
+
+  .showcase-hero[data-height-mode='cover'][data-text-layout] .showcase-hero-art--section {
+    background: var(--hero-image) var(--hero-pos-cover-mobile, var(--hero-pos-mobile, center)) / cover no-repeat;
+  }
 }
 
 @media (width >= 768px) {
@@ -214,6 +222,10 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
 }
 
 @media (width >= 1200px) {
+  .showcase-hero[data-height-mode='cover']:is([data-section='tankopedia'], [data-section='hof'], [data-section='mark3'], [data-section='events']) {
+    min-block-size: clamp(240px, min(34cqi, 68svh), 480px);
+  }
+
   .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-display); }
 }
 </style>
