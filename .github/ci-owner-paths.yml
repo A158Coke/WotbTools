@@ -167,6 +167,7 @@ android:
   - '.github/actions/upload-delta-diagnostics/**'
   - '.github/workflows/android-publish-gate.yml'
   - '.github/workflows/android-publish.yml'
+  - '.github/workflows/android-backfill.yml'
   - '.github/workflows/android-auto-publish.yml'
   - 'android/**'
   - 'contracts/android-native-bridge.json'
