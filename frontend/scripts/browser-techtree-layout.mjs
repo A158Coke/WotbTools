@@ -272,9 +272,19 @@ function layoutProbe() {
     tabs: rect(tabs),
     tabRows: tabs ? new Set([...tabs.children].map((element) => Math.round(element.getBoundingClientRect().top))).size : null,
     grid: !!q('[data-testid="techtree-grid"]'),
-    scroll: scroll ? { ...rect(scroll), clientTop: scroll.clientTop, clientHeight: scroll.clientHeight, scrollHeight: scroll.scrollHeight } : null,
+    scroll: scroll ? {
+      ...rect(scroll),
+      clientTop: scroll.clientTop,
+      clientLeft: scroll.clientLeft,
+      clientWidth: scroll.clientWidth,
+      clientHeight: scroll.clientHeight,
+      scrollWidth: scroll.scrollWidth,
+      scrollHeight: scroll.scrollHeight,
+    } : null,
+    sizer: rect(q('.tt-stage-sizer')),
     body: bodyRect,
     scale,
+    fitMode: q('[data-testid="techtree-zoom-fit"]')?.dataset.fitMode ?? null,
     ruler: rect(ruler),
     tabBar: !!q('[data-testid="app-tab-bar"]'),
     cells: document.querySelectorAll('.tt-cell').length,
@@ -365,6 +375,82 @@ function assertScenario(scenario, layout) {
   }
 }
 
+async function assertScrollMatchesScaledTree(page, label) {
+  const bounds = await page.probe(() => {
+    const scroll = document.querySelector('.tt-scroll')
+    const sizer = document.querySelector('.tt-stage-sizer')
+    const body = document.querySelector('.tt-body')
+    const ruler = document.querySelector('.tt-ruler')
+    const bodyRect = body.getBoundingClientRect()
+    const rulerRect = ruler.getBoundingClientRect()
+    const prevLeft = scroll.scrollLeft
+    const prevTop = scroll.scrollTop
+
+    scroll.scrollLeft = scroll.scrollWidth
+    scroll.scrollTop = scroll.scrollHeight
+    const endScrollRect = scroll.getBoundingClientRect()
+    const endBodyRect = body.getBoundingClientRect()
+    const endRulerRect = ruler.getBoundingClientRect()
+    const maxScrollLeft = scroll.scrollWidth - scroll.clientWidth
+    const maxScrollTop = scroll.scrollHeight - scroll.clientHeight
+
+    // 校验边缘卡片（连同 4px 焦点环余量）与边缘连线箭头完整落在 sizer 裁切边界内
+    const sizerRect = sizer.getBoundingClientRect()
+    const firstCard = document.querySelector('[data-testid="techtree-cell-Fixture_1_1"] .tt-card')?.getBoundingClientRect()
+    const lastCard = document.querySelector('[data-testid="techtree-cell-Fixture_10_4"] .tt-card')?.getBoundingClientRect()
+    const edges = [...document.querySelectorAll('path.tt-edge')].map(el => el.getBoundingClientRect())
+    const edgeOutOfSizer = edges.some(r =>
+      r.left < sizerRect.left - 1 || r.right > sizerRect.right + 1
+      || r.top < sizerRect.top - 1 || r.bottom > sizerRect.bottom + 1,
+    )
+
+    scroll.scrollLeft = prevLeft
+    scroll.scrollTop = prevTop
+    const scrollRight = endScrollRect.left + scroll.clientLeft + scroll.clientWidth
+    return {
+      clientWidth: scroll.clientWidth,
+      clientHeight: scroll.clientHeight,
+      scrollWidth: scroll.scrollWidth,
+      scrollHeight: scroll.scrollHeight,
+      bodyWidth: bodyRect.width,
+      bodyHeight: bodyRect.height,
+      rulerHeight: rulerRect.height,
+      maxScrollLeft,
+      maxScrollTop,
+      endRightGap: Math.round((scrollRight - endBodyRect.right) * 10) / 10,
+      endBottomGap: Math.round((endRulerRect.top - endBodyRect.bottom) * 10) / 10,
+      firstCardMarginOk: !!firstCard && firstCard.left - sizerRect.left >= 4 && firstCard.top - sizerRect.top >= 4,
+      lastCardMarginOk: !!lastCard && sizerRect.right - lastCard.right >= 4 && sizerRect.bottom - lastCard.bottom >= 4,
+      edgeOutOfSizer,
+      smallestCell: [...document.querySelectorAll('.tt-cell')].reduce((min, el) => {
+        const r = el.getBoundingClientRect()
+        return Math.min(min, r.height, r.width)
+      }, Infinity),
+    }
+  })
+
+  const expectedMaxW = Math.max(bounds.clientWidth, Math.ceil(bounds.bodyWidth)) + 2
+  const expectedMaxH = Math.max(bounds.clientHeight, Math.ceil(bounds.bodyHeight + bounds.rulerHeight)) + 2
+  assert.ok(
+    bounds.scrollWidth <= expectedMaxW,
+    `${label}: 缩小后横向滚动范围仍被未缩放画布撑大（scrollWidth=${bounds.scrollWidth} > expectedMaxW=${expectedMaxW}）`,
+  )
+  assert.ok(
+    bounds.scrollHeight <= expectedMaxH,
+    `${label}: 缩小后纵向滚动范围仍被未缩放画布撑大（scrollHeight=${bounds.scrollHeight} > expectedMaxH=${expectedMaxH}）`,
+  )
+  if (bounds.maxScrollLeft > 2) {
+    assert.ok(Math.abs(bounds.endRightGap) <= 2, `${label}: 滚到最右侧时画布右缘留白过大（gap=${bounds.endRightGap}px）`)
+  }
+  if (bounds.maxScrollTop > 2) {
+    assert.ok(Math.abs(bounds.endBottomGap) <= 2, `${label}: 滚到最底部时画布与等级标尺间留白过大（gap=${bounds.endBottomGap}px）`)
+  }
+  assert.equal(bounds.firstCardMarginOk && bounds.lastCardMarginOk, true, `${label}: 边缘卡片焦点环安全留白被 sizer 裁切`)
+  assert.equal(bounds.edgeOutOfSizer, false, `${label}: SVG 研发连线箭头超出 sizer 裁剪边界`)
+  assert.ok(bounds.smallestCell >= 44, `${label}: 当前缩放态节点触控尺寸跌破 44×44（${bounds.smallestCell}px）`)
+  return bounds
+}
+
 async function assertZoomControls(page, scenario) {
   const label = scenario.name
   const bodyWidth = () => page.evaluate("Math.round(document.querySelector('.tt-body').getBoundingClientRect().width * 10) / 10")
@@ -374,6 +460,16 @@ async function assertZoomControls(page, scenario) {
   }
   const initialWidth = await bodyWidth()
 
+  // 初始缩放态即验证滚动范围跟随实际树尺寸
+  await assertScrollMatchesScaledTree(page, `${label} initial-zoom`)
+
+  const expectedFitMode = scenario.portrait ? 'min' : 'fit'
+  assert.equal(
+    await page.evaluate("document.querySelector('[data-testid=\"techtree-zoom-fit\"]')?.dataset.fitMode"),
+    expectedFitMode,
+    `${label}: fit 按钮语义应为 ${expectedFitMode}`,
+  )
+
   await page.tapSelector('[data-testid="techtree-zoom-fit"]', scenario.touch)
   await page.waitForValue(
     "document.querySelector('.tt-body').getBoundingClientRect().width",
@@ -381,6 +477,20 @@ async function assertZoomControls(page, scenario) {
     { label: `${label}: zoom-fit reduces canvas width` },
   )
   await assertNoOverflow('zoom-fit')
+  const fitBounds = await assertScrollMatchesScaledTree(page, `${label} zoom-fit`)
+  if (expectedFitMode === 'min') {
+    assert.equal(
+      await page.evaluate("document.querySelector('[data-testid=\"techtree-zoom-out\"]')?.disabled"),
+      true,
+      `${label}: 缩到可交互最小时缩小按钮应禁用`,
+    )
+    assert.ok(fitBounds.maxScrollLeft > 0 || fitBounds.maxScrollTop > 0, `${label}: 缩到最小时保留平移浏览能力`)
+  } else {
+    assert.ok(
+      fitBounds.scrollWidth <= fitBounds.clientWidth + 2 && fitBounds.scrollHeight <= fitBounds.clientHeight + 2,
+      `${label}: fit 模式点击适应全树后应真实完整放入视口（${JSON.stringify(fitBounds)}）`,
+    )
+  }
 
   await page.tapSelector('[data-testid="techtree-zoom-reset"]', scenario.touch)
   await page.waitForValue(
@@ -513,7 +623,7 @@ try {
       }
       const layout = await page.probe(layoutProbe)
       assertScenario(scenario, layout)
-      if (scenario.portrait) await assertZoomControls(page, scenario)
+      if (scenario.portrait || scenario.name === 'tablet-768x1024') await assertZoomControls(page, scenario)
       if (scenario.name === 'phone-390x844') await nationKeyboardNavigation(page)
       if (scenario.name === 'mouse-850x760') await assertMousePan(page)
       if (scenario.name === 'desktop-1440x900') await assertShortTreeCentered(page, origin, assets.origin)

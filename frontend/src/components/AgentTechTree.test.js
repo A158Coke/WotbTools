@@ -242,13 +242,24 @@ describe('全端统一拓扑画布与缩放控制', () => {
     expect(wrapper.find('[data-testid="techtree-zoom-reset"]').text()).toBe('100%')
 
     const scrollEl = wrapper.find('[data-testid="techtree-grid"]').element
+    const fitBtn = wrapper.find('[data-testid="techtree-zoom-fit"]')
+
+    // 3 列树（648px 宽）在 390px 视口可完整放下（~55% >= 46%），显示 fit 模式与 zoom_fit 语义
     Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 390 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 600 })
-    await wrapper.find('[data-testid="techtree-zoom-fit"]').trigger('click')
-    const fitText = wrapper.find('[data-testid="techtree-zoom-reset"]').text()
-    const fitPct = Number.parseInt(fitText, 10)
-    expect(fitPct).toBeGreaterThanOrEqual(35)
-    expect(fitPct).toBeLessThan(100)
+    await fitBtn.trigger('click')
+    expect(Number.parseInt(wrapper.find('[data-testid="techtree-zoom-reset"]').text(), 10)).toBe(55)
+    expect(fitBtn.attributes('data-fit-mode')).toBe('fit')
+    expect(fitBtn.attributes('aria-label')).toBe('research.zoom_fit')
+
+    // 视口缩窄到 240px（理想比例 32% < 46%）：钳制到 46% 触控底线、禁用缩小并切换为 zoom_min 语义
+    Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 240 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 600 })
+    await fitBtn.trigger('click')
+    expect(Number.parseInt(wrapper.find('[data-testid="techtree-zoom-reset"]').text(), 10)).toBe(46)
+    expect(fitBtn.attributes('data-fit-mode')).toBe('min')
+    expect(fitBtn.attributes('aria-label')).toBe('research.zoom_min')
+    expect(wrapper.find('[data-testid="techtree-zoom-out"]').attributes('disabled')).toBeDefined()
 
     // 竖屏缩放态点击坦克节点仍正确跳转坦克百科
     await wrapper.find('[data-testid="techtree-cell-T-26"]').trigger('click')

@@ -2510,6 +2510,7 @@
     "zoom_in": "Zoom in",
     "zoom_out": "Zoom out",
     "zoom_fit": "Fit tree",
+    "zoom_min": "Zoom to minimum (pan to explore)",
     "zoom_reset": "Reset zoom to 100%"
   },
   "feedbackPrefs": {

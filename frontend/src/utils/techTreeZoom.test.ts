@@ -1,19 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import {
+  TECH_TREE_CELL_HEIGHT,
+  TECH_TREE_CELL_WIDTH,
   TECH_TREE_MAX_SCALE,
   TECH_TREE_MIN_SCALE,
+  TECH_TREE_MIN_TOUCH_TARGET,
   TECH_TREE_PORTRAIT_INITIAL_SCALE,
   TECH_TREE_ZOOM_STEP,
   clampTechTreeScale,
   computeTechTreeFitScale,
   computeTechTreeInitialScale,
   computeZoomScrollOffset,
+  resolveTechTreeFitTarget,
   stepTechTreeScale,
 } from './techTreeZoom.ts'
 
 describe('techTreeZoom 缩放几何纯函数', () => {
-  it('常量定义符合约定边界', () => {
-    expect(TECH_TREE_MIN_SCALE).toBe(0.35)
+  it('常量定义符合约定边界并守住 44×44 触控底线', () => {
+    expect(TECH_TREE_CELL_WIDTH).toBe(216)
+    expect(TECH_TREE_CELL_HEIGHT).toBe(96)
+    expect(TECH_TREE_MIN_TOUCH_TARGET).toBe(44)
+    expect(TECH_TREE_MIN_SCALE).toBe(0.46)
+    expect(TECH_TREE_CELL_WIDTH * TECH_TREE_MIN_SCALE).toBeGreaterThanOrEqual(TECH_TREE_MIN_TOUCH_TARGET)
+    expect(TECH_TREE_CELL_HEIGHT * TECH_TREE_MIN_SCALE).toBeGreaterThanOrEqual(TECH_TREE_MIN_TOUCH_TARGET)
     expect(TECH_TREE_MAX_SCALE).toBe(1.4)
     expect(TECH_TREE_ZOOM_STEP).toBe(0.12)
     expect(TECH_TREE_PORTRAIT_INITIAL_SCALE).toBe(0.72)
@@ -33,18 +42,26 @@ describe('techTreeZoom 缩放几何纯函数', () => {
     expect(computeTechTreeInitialScale(false)).toBe(1)
   })
 
-  it('computeTechTreeFitScale 完整放下整树并钳制在 [MIN, 1]', () => {
-    // 4x10 fixture 树 (864x960) 放入 390x640 视口（默认每侧 padding 16）
-    const fit = computeTechTreeFitScale(390, 640, 864, 960)
-    expect(fit).toBeCloseTo((390 - 32) / 864, 6)
-    expect(fit).toBeGreaterThanOrEqual(TECH_TREE_MIN_SCALE)
-    expect(fit).toBeLessThan(1)
+  it('resolveTechTreeFitTarget 与 computeTechTreeFitScale 区分一屏可装下与受 44px 底线钳制的最小缩放', () => {
+    // 4x10 fixture 树 (864x960) 放入平板视口 (700x800) 可完整装下
+    const tabletFit = resolveTechTreeFitTarget(700, 800, 864, 960)
+    expect(tabletFit.fitsEntireTree).toBe(true)
+    expect(tabletFit.scale).toBeCloseTo((700 - 32) / 864, 6)
+    expect(tabletFit.scale).toBeGreaterThanOrEqual(TECH_TREE_MIN_SCALE)
+    expect(tabletFit.scale).toBeLessThan(1)
+    expect(computeTechTreeFitScale(700, 800, 864, 960)).toBeCloseTo(tabletFit.scale, 6)
 
-    // 超大树下限钳制在 TECH_TREE_MIN_SCALE
+    // 窄手机视口 (360x480) 放超宽树 (2500x1200)：理想比例低于 0.46，钳制至触控底线并标记不可一屏放下
+    const clampedFit = resolveTechTreeFitTarget(360, 480, 2500, 1200)
+    expect(clampedFit.fitsEntireTree).toBe(false)
+    expect(clampedFit.rawFitScale).toBeLessThan(TECH_TREE_MIN_SCALE)
+    expect(clampedFit.scale).toBe(TECH_TREE_MIN_SCALE)
     expect(computeTechTreeFitScale(360, 480, 2500, 1200)).toBe(TECH_TREE_MIN_SCALE)
 
-    // 短树不超过 1.0
-    expect(computeTechTreeFitScale(1400, 800, 216, 96)).toBe(1)
+    // 短树不超过 1.0 且完整放下
+    const shortTree = resolveTechTreeFitTarget(1400, 800, 216, 96)
+    expect(shortTree.fitsEntireTree).toBe(true)
+    expect(shortTree.scale).toBe(1)
 
     // 自定义 padding = 0 与无效尺寸防御
     expect(computeTechTreeFitScale(400, 400, 800, 400, 0)).toBe(0.5)
@@ -75,6 +92,6 @@ describe('techTreeZoom 缩放几何纯函数', () => {
     expect(stepTechTreeScale(TECH_TREE_MAX_SCALE, 1)).toBe(TECH_TREE_MAX_SCALE)
     expect(stepTechTreeScale(1.36, 1)).toBe(TECH_TREE_MAX_SCALE)
     expect(stepTechTreeScale(TECH_TREE_MIN_SCALE, -1)).toBe(TECH_TREE_MIN_SCALE)
-    expect(stepTechTreeScale(0.4, -1)).toBe(TECH_TREE_MIN_SCALE)
+    expect(stepTechTreeScale(0.5, -1)).toBe(TECH_TREE_MIN_SCALE)
   })
 })

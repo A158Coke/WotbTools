@@ -4,9 +4,9 @@ import {
   TECH_TREE_MAX_SCALE,
   TECH_TREE_MIN_SCALE,
   clampTechTreeScale,
-  computeTechTreeFitScale,
   computeTechTreeInitialScale,
   computeZoomScrollOffset,
+  resolveTechTreeFitTarget,
   stepTechTreeScale,
 } from '../utils/techTreeZoom.ts'
 
@@ -76,6 +76,23 @@ export function useTechTreeZoom(options: UseTechTreeZoomOptions) {
   const canZoomOut = computed(() => scale.value > TECH_TREE_MIN_SCALE + 1e-3)
   const zoomPercent = computed(() => `${Math.round(scale.value * 100)}%`)
 
+  const viewportSize = ref({ width: 0, height: 0 })
+
+  function syncViewportSize(el: HTMLElement | null) {
+    const width = el?.clientWidth ?? 0
+    const height = el?.clientHeight ?? 0
+    if (viewportSize.value.width !== width || viewportSize.value.height !== height) {
+      viewportSize.value = { width, height }
+    }
+  }
+
+  const fitTarget = computed(() => {
+    const rulerH = options.rulerHeight ? options.rulerHeight() : DEFAULT_RULER_HEIGHT
+    const availH = Math.max(0, viewportSize.value.height - rulerH)
+    return resolveTechTreeFitTarget(viewportSize.value.width, availH, options.rawWidth(), options.rawHeight())
+  })
+  const canFitEntireTree = computed(() => fitTarget.value.fitsEntireTree)
+
   let pendingScroll: { el: HTMLElement; left: number; top: number } | null = null
   let scrollFlushScheduled = false
 
@@ -132,12 +149,8 @@ export function useTechTreeZoom(options: UseTechTreeZoomOptions) {
   }
 
   function fitTree() {
-    const el = options.scrollEl.value
-    const rulerH = options.rulerHeight ? options.rulerHeight() : DEFAULT_RULER_HEIGHT
-    const viewportW = el?.clientWidth ?? 0
-    const viewportH = Math.max(0, (el?.clientHeight ?? 0) - rulerH)
-    const fitScale = computeTechTreeFitScale(viewportW, viewportH, options.rawWidth(), options.rawHeight())
-    applyScale(fitScale)
+    syncViewportSize(options.scrollEl.value)
+    applyScale(fitTarget.value.scale)
   }
 
   let suppressClick = false
@@ -323,7 +336,13 @@ export function useTechTreeZoom(options: UseTechTreeZoomOptions) {
 
   watch(options.scrollEl, (el, _prev, onCleanup) => {
     resetPinchState()
+    syncViewportSize(el)
     if (!el) return
+    let resizeObserver: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => syncViewportSize(el))
+      resizeObserver.observe(el)
+    }
 
     const onTouchStart = (event: TouchEvent) => {
       if (event.touches.length === 2) {
@@ -394,6 +413,7 @@ export function useTechTreeZoom(options: UseTechTreeZoomOptions) {
     el.addEventListener('pointercancel', onPointerEnd, { passive: true })
 
     onCleanup(() => {
+      resizeObserver?.disconnect()
       el.removeEventListener('touchstart', onTouchStart)
       el.removeEventListener('touchmove', onTouchMove)
       el.removeEventListener('touchend', onTouchEnd)
@@ -418,6 +438,7 @@ export function useTechTreeZoom(options: UseTechTreeZoomOptions) {
     scale,
     canZoomIn,
     canZoomOut,
+    canFitEntireTree,
     zoomPercent,
     zoomIn,
     zoomOut,

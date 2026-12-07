@@ -2510,6 +2510,7 @@
     "zoom_in": "放大",
     "zoom_out": "缩小",
     "zoom_fit": "适应全树",
+    "zoom_min": "缩到最小（可拖动浏览）",
     "zoom_reset": "重置缩放为 100%"
   },
   "feedbackPrefs": {

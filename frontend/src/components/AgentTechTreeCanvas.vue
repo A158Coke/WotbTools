@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Maximize2, RotateCcw, TriangleAlert, ZoomIn, ZoomOut } from 'lucide-vue-next'
+import { Maximize2, Minimize2, RotateCcw, TriangleAlert, ZoomIn, ZoomOut } from 'lucide-vue-next'
 import { formatXpCompact } from '../utils/xpFormat.js'
 import { romanLevel } from '../utils/tierFormat.js'
+import { TECH_TREE_CELL_HEIGHT, TECH_TREE_CELL_WIDTH } from '../utils/techTreeZoom.ts'
 import { useTechTreeZoom } from '../composables/useTechTreeZoom.ts'
 import EmptyState from './EmptyState.vue'
 import AppButton from './AppButton.vue'
@@ -74,8 +75,8 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const CELL_W = 216
-const CELL_H = 96
+const CELL_W = TECH_TREE_CELL_WIDTH
+const CELL_H = TECH_TREE_CELL_HEIGHT
 const summaryOf = (node: TechNode) => props.summaries[String(node.tankId)] || null
 const nameOf = (node: TechNode) => summaryOf(node)?.name || null
 
@@ -91,6 +92,7 @@ const {
   scale,
   canZoomIn,
   canZoomOut,
+  canFitEntireTree,
   zoomPercent,
   zoomIn,
   zoomOut,
@@ -108,9 +110,11 @@ const {
   rulerHeight: () => rulerEl.value?.offsetHeight || 24,
 })
 
+const fitButtonLabel = computed(() => (canFitEntireTree.value ? t('research.zoom_fit') : t('research.zoom_min')))
+
 const scaledSize = computed(() => ({
-  width: Math.round(rawSize.value.width * scale.value * 100) / 100,
-  height: Math.round(rawSize.value.height * scale.value * 100) / 100,
+  width: Math.ceil(rawSize.value.width * scale.value),
+  height: Math.ceil(rawSize.value.height * scale.value),
 }))
 
 const canvasStyle = computed(() => ({
@@ -292,11 +296,13 @@ function hideBrokenImage(event: Event) {
         type="button"
         class="tt-zoom-btn"
         data-testid="techtree-zoom-fit"
-        :aria-label="t('research.zoom_fit')"
-        :title="t('research.zoom_fit')"
+        :data-fit-mode="canFitEntireTree ? 'fit' : 'min'"
+        :aria-label="fitButtonLabel"
+        :title="fitButtonLabel"
         @click="fitTree"
       >
-        <Maximize2 :size="18" aria-hidden="true" />
+        <Maximize2 v-if="canFitEntireTree" :size="18" aria-hidden="true" />
+        <Minimize2 v-else :size="18" aria-hidden="true" />
       </button>
     </div>
   </div>
@@ -331,7 +337,7 @@ function hideBrokenImage(event: Event) {
 .is-panning, .is-panning .tt-cell { cursor: grabbing; }
 
 .tt-canvas { display: flex; flex-direction: column; min-block-size: 100%; }
-.tt-stage-sizer { position: relative; flex: none; margin: auto; }
+.tt-stage-sizer { position: relative; flex: none; margin: auto; overflow: hidden; }
 .tt-body {
   position: absolute;
   inset-block-start: 0;
