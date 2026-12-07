@@ -78,7 +78,7 @@ function rampUniform(keys?: SizeKey[]) {
 
 const MAX_VERTEX_UNIFORM_VECTORS = 256
 // Matrices, camera/log-depth/soft-particle scalars and base sprite scalars.
-const VERTEX_UNIFORM_RESERVE = 48
+const VERTEX_UNIFORM_RESERVE = 64
 const OPTIONAL_CURVES = ['frameSpeed', 'alphaSegments', 'colorRamp', 'alphaRamp', 'sizeRamp'] as const
 
 function vertexArrayVectors(p: AmbientSprite): number {

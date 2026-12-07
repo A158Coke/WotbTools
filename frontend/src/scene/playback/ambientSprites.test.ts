@@ -254,7 +254,7 @@ describe('scene-add sprite effects', () => {
     const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
     expect(loaded.materials).toHaveLength(1)
     const material = loaded.materials[0]
-    // 128 size + 63 keys + 63 hold rows + scalar alpha + reserve exceeds 256;
+    // 128 size + 63 keys + 63 hold rows + scalar alpha + 64-vector reserve exceeds 256;
     // dropping the segmented table keeps the size curves visible.
     expect(material.userData.curveBudgetDropped).toEqual(['alphaSegments'])
     expect(material.uniforms.uSizeRampX.value).toHaveLength(64)
