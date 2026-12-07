@@ -65,8 +65,8 @@ describe('spaced armor double-sided judgment', () => {
     expect(hits).toMatch(/const keep = resolveSpacedHitMask\(candidates, spanEnd\);/)
   })
   it('点击主链与跳弹续飞共用同一双面求交/收集', () => {
-    expect(kernel).toMatch(/const intersects = intersectArmorDoubleSidedSpaced\(objects, getRaycaster\(\)\);/)
-    expect(kernel).toMatch(/const \{ hits: armorHits, firstContact \} = collectJudgmentHits\(intersects, getRaycaster\(\)\.ray\.direction\);/)
+    expect(kernel).toMatch(/(?:const|let) intersects = intersectArmorDoubleSidedSpaced\(objects, getRaycaster\(\)\);/)
+    expect(kernel).toMatch(/(?:const|let) \{ hits: armorHits, firstContact \} = collectJudgmentHits\(intersects, getRaycaster\(\)\.ray\.direction\);/)
     expect(result).toMatch(/const ricIntersects = intersectArmorDoubleSidedSpaced\(objects, rc\);/)
     const collect = /const ricCollect = collectJudgmentHits\(ricIntersects, rc\.ray\.direction, RC\.MIN_CONTINUATION_T\);/
     expect(result).toMatch(collect)

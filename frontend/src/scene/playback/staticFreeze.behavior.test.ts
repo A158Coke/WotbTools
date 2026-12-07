@@ -273,13 +273,20 @@ describe('poseGlb：逐帧姿态不强制全树 updateMatrixWorld（renderer 根
       tread: null,
       treadMesh: null,
       glb: new THREE.Group(),
-      glbParts: {
-        hullGroup: new THREE.Group(),
-        turretNode: null,
-        gunNodes: [new THREE.Group()],
-        tP: [0, 1, 0], gP: [0, 2, 1],
-        poseT: new THREE.Matrix4(), poseG: new THREE.Matrix4(),
-      },
+      glbParts: (() => {
+        const gun = new THREE.Group()
+        gun.name = 'gun_01'
+        const mask = new THREE.Group()
+        mask.name = 'gun_01_mask'
+        return {
+          hullGroup: new THREE.Group(),
+          turretNode: null,
+          gunNodes: [gun, mask],
+          recoilNodes: [gun],
+          tP: [0, 1, 0], gP: [0, 2, 1],
+          poseT: new THREE.Matrix4(), poseG: new THREE.Matrix4(),
+        }
+      })(),
     } as never
     const deps: VehicleRuntimeDeps = {
       store: { glbOn: false, lastKnownOn: false },
@@ -310,5 +317,23 @@ describe('poseGlb：逐帧姿态不强制全树 updateMatrixWorld（renderer 根
     expect((v as unknown as { glb: THREE.Group }).glb.position.equals(new THREE.Vector3(1, 0, 2))).toBe(true)
     expect((v as unknown as { glbParts: { poseT: THREE.Matrix4 } }).glbParts.poseT).not.toEqual(new THREE.Matrix4())
     worldSpy.mockRestore()
+
+    const mounted = v as import('./vehicleRuntimeTypes.js').RuntimeVehicle
+    const gunPose = mounted.glbParts!.poseG.clone()
+    const turretPose = mounted.glbParts!.poseT.clone()
+    const maskPose = mounted.glbParts!.gunNodes[1].matrix.clone()
+    const base = new THREE.Vector3().setFromMatrixPosition(gunPose)
+    const axis = new THREE.Vector3(0, 1, 0).transformDirection(gunPose)
+    mounted.gunFireTimes = [4.9]
+    mounted.gunRecoil = [.33, .1, .8]
+    rt.poseGlbRig(v, 5, new THREE.Vector3(1, 0, 2))
+    const recoiled = new THREE.Vector3().setFromMatrixPosition(mounted.glbParts!.poseG)
+    expect(recoiled.distanceTo(base.addScaledVector(axis, -.33))).toBeCloseTo(0)
+    expect(mounted.glbParts!.poseT).toEqual(turretPose)
+    // 炮盾只跟俯仰/炮塔，不随炮管后坐平移。
+    expect(mounted.glbParts!.gunNodes[1].matrix).toEqual(maskPose)
+    mounted.gunFireTimes = [5.1]
+    rt.poseGlbRig(v, 5, new THREE.Vector3(1, 0, 2))
+    expect(mounted.glbParts!.poseG).toEqual(gunPose)
   })
 })

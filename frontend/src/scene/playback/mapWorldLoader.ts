@@ -19,15 +19,19 @@ export type MapWorldLoaderState = Pick<MapWorldLoadState, 'mapPlane' | 'terrainM
 const errorMessage = (e: unknown) => { const err = e as { message?: unknown }; return err && err.message ? err.message : e }
 const debugWindow = (typeof window !== 'undefined' ? window : {}) as Window & { __terrain?: THREE.Mesh | null; __gdbg?: { layers: boolean; texs: string[]; meta: boolean; sizeM: number | null }; __destructStage?: string }
 const loadTerrainTyped = loadTerrain as (a: { binUrl: string | null; metaUrl: string | null; fetchFn: (u: string) => Promise<Response>; stale: () => boolean; onDiagnostics?: ((d: Record<string, unknown>) => void) | null }) => { field: Float32Array | null; meta: HeightMetaSurface | null; metaStatus: number | null; binStatus: number | null }
-export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState, hooks: { resetTerrainLifecycle: () => void; invalidateTerrainLod: () => void; applyMapLighting: (data: MapLightingData | null) => void; rebuildGround: () => void; terrainSpanOf: () => number; maybeRebuildTerrainLod: () => void; sampleHeight: (x: number, z: number) => number }) {
+export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState, hooks: { resetTerrainLifecycle: () => void; invalidateTerrainLod: () => void; applyMapLighting: (data: MapLightingData | null) => void; rebuildGround: () => void; terrainSpanOf: () => number; maybeRebuildTerrainLod: () => void; sampleHeight: (x: number, z: number) => number
+  configureDynamicFog: (track: unknown, lighting: unknown) => void
+  bindDynamicFog: (root: THREE.Object3D) => void
+}) {
   const store = deps.store
-  const { resetTerrainLifecycle, invalidateTerrainLod, applyMapLighting, rebuildGround, terrainSpanOf, maybeRebuildTerrainLod, sampleHeight } = hooks
+  const { resetTerrainLifecycle, invalidateTerrainLod, applyMapLighting, rebuildGround, terrainSpanOf, maybeRebuildTerrainLod, sampleHeight, configureDynamicFog, bindDynamicFog } = hooks
   let current: AbortController | null = null
   const slots = createAssetSlots(ASSET_CONCURRENCY)
   function cancelLoad() { current?.abort(); current = null }
 
   async function loadMapImage(parentSignal = deps.assetSignal?.(), onProgress?: (stage: 'map-assets' | 'texture-decode' | 'scenery-build') => void) {
     cancelLoad()
+    configureDynamicFog(null, null)
     current = new AbortController()
     const combined = parentSignal ? combineAbortSignals([current.signal, parentSignal]) : null
     const signal = combined ? combined.signal : current.signal
@@ -146,14 +150,16 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
     } catch (e) { if (perf && !stale()) perf.event({ stage: 'map.load', status: 'fallback' }, diagnosticEpoch); noteAsset('map', 'failed', errorMessage(e)); }
     if (stale()) return;
     progress.complete('map');
+    let fogLighting: unknown;
     try {
       const lmUrl = mapStaticUrl('lighting', undefined, resolvedKey);
       if (lmUrl) {
         const lresp = await fetchAsset(lmUrl);
         if (stale()) return;
         if (lresp.ok) {
-          const L = await lresp.json();
+          const L = await lresp.json() as MapLightingData | null;
           if (stale()) return;
+          fogLighting = L?.fog;
           applyMapLighting(L);
         } else {
           noteAsset('lighting', `http-${lresp.status}`, '保留兜底灯光');
@@ -357,6 +363,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
           st.currentMapBases = basesForVariant(entry, w.variantLabel);
         }
         if ('mapScenery' in w) st.mapScenery = w.mapScenery!;
+        configureDynamicFog(gltf.scene.userData.dynamicFog, fogLighting);
         if ('waterMeshes' in w) st.waterMeshes = w.waterMeshes || [];
         if ('waterLevel' in w) st.waterLevel = w.waterLevel ?? null;
         if ('terrainRefineMask' in w) st.terrainRefineMask = w.terrainRefineMask;
@@ -376,7 +383,12 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
     if (grassBudget > 0) {
       const grassLoad = loadMapGrass(deps, { fetchAsset,
         loadGltf: url => slots.run(signal, () => fetchGltf(url), gltf => deps.disposeObject3D(gltf.scene)), grassBudget, resolvedKey, stale, scene, sampleHeight, hasHeightField: () => !!st.heightField,
-        noteAsset, publish: (layer, prototype) => { st.grassLayer = layer; st.grassProtoScene = prototype; st.animLayerMats.push(...layer.materials); } });
+        noteAsset, publish: (layer, prototype) => {
+          st.grassLayer = layer;
+          st.grassProtoScene = prototype;
+          st.animLayerMats.push(...layer.materials);
+          bindDynamicFog(layer.group);
+        } });
       if (grassLoad) await grassLoad;
     }
     if (stale()) return;

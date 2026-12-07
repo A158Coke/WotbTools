@@ -7,6 +7,7 @@ import { TRACER_STREAK_M, createBattleFx, muzzleTipOf, trailOpacityAt } from '..
 import { FLASH_MS, FLOAT_DMG_MS, GHOST_MS } from '../../utils/battlePlayback.js'
 import { tracerSpanSecs } from './pure.js'
 import { createGunfireAudio } from './gunfireAudio.js'
+import { createAuthoredMuzzle } from './authoredMuzzle.js'
 import { createTransientFeedback3d } from './transientFeedback3d.js'
 import type { TransientFeedback3d, TransientLabelOverlay } from './transientFeedback3d.js'
 import type { RuntimeVehicle } from './vehicleRuntime.js'
@@ -42,6 +43,7 @@ export interface BattleRuntimeDeps {
   qualityFx(): Parameters<typeof createBattleFx>[0]
   getLabelOverlay(): TransientLabelOverlay | null
   invalidateLabels(): void
+  bindMuzzleFog?(root: THREE.Object3D): void
 }
 
 export interface BattleRuntimeHandle {
@@ -63,6 +65,9 @@ export interface BattleRuntimeHandle {
   fxStats(): { impacts: number; bursts: number } | null
   prepareGunfire(defs: readonly { tank_id?: number | null, gun_local?: unknown, config_idx?: unknown }[]): void
   updateGunfire(): void
+  prepareMuzzle(path: string): void
+  restoreMuzzles(): void
+  muzzleDepth(): { root: THREE.Group; materials: THREE.ShaderMaterial[] }
   dispose(): void
 }
 
@@ -82,6 +87,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
   });
   const tracers: TracerRuntime[] = [];
   const pendingMuzzles: PendingMuzzle[] = [];
+  const authoredMuzzle = createAuthoredMuzzle(deps.getScene, deps.invalidate, deps.bindMuzzleFog);
   const FX_SCALE = 2;
   let battleFx: ReturnType<typeof createBattleFx> | null = null;
   function ensureBattleFx() {
@@ -149,23 +155,40 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     pendingMuzzles.push({ eid: s.shooter_eid, tFire: s.t_fire, from, dir, seed, tracer, firstTrail });
   }
   const _muzzleTip = new THREE.Vector3(), _firePos = new THREE.Vector3();
+  const authoredPoint = new THREE.Vector3(), authoredForward = new THREE.Vector3(), authoredUp = new THREE.Vector3();
+  let hasAuthoredPose = false;
+  function muzzleAt(v: RuntimeVehicle | undefined, t: number, from: THREE.Vector3, dir: THREE.Vector3) {
+    hasAuthoredPose = false;
+    const parts = v && v.group.visible && v.glb && v.glb.visible ? v.glbParts : null;
+    if (v && parts) {
+      deps.vehicles.poseGlbRig(v, t, deps.vehicles.posAt(v, t, _firePos));
+      v.glb!.updateMatrixWorld(true);
+      const parent = parts.gunNodes[0]?.parent;
+      if (parent && v.muzzlePoint) {
+        authoredPoint.fromArray(v.muzzlePoint).applyMatrix4(parts.poseG).applyMatrix4(parent.matrixWorld);
+        authoredForward.set(0, 1, 0).transformDirection(parts.poseG).transformDirection(parent.matrixWorld);
+        authoredUp.set(0, 0, 1).transformDirection(parts.poseG).transformDirection(parent.matrixWorld);
+        hasAuthoredPose = true;
+      }
+    }
+    const at = muzzleTipOf(parts ? parts.gunNodes : null, from, dir, _muzzleTip);
+    if (v && parts) {
+      deps.vehicles.poseGlbRig(v, deps.getT(), v.group.position);
+      v.glb!.updateMatrixWorld(true);
+    }
+    return at;
+  }
+
   function flushMuzzles() {
     for (const m of pendingMuzzles) {
-      const v = deps.getVehicles().find((x) => x.def.eid === m.eid);
-      const parts = v && v.group.visible && v.glb && v.glb.visible ? v.glbParts : null;
-      if (v && parts) {
-        deps.vehicles.poseGlbRig(v, m.tFire, deps.vehicles.posAt(v, m.tFire, _firePos));
-        v.glb!.updateMatrixWorld(true);
-      }
-      const at = muzzleTipOf(parts ? parts.gunNodes : null, m.from, m.dir, _muzzleTip);
-      if (v && parts) {
-        deps.vehicles.poseGlbRig(v, deps.getT(), v.group.position);
-        v.glb!.updateMatrixWorld(true);
-      }
+      const v = deps.vehicles.vehicleByEid(m.eid);
+      const at = muzzleAt(v, m.tFire, m.from, m.dir);
       const s0 = Math.min(at.distanceTo(m.from), m.tracer.arcEnds[0] || 0);
       m.tracer.s0 = s0;
       if (m.firstTrail) m.firstTrail.s0 = s0;
-      battleFx!.spawnMuzzle(at, m.dir, performance.now(), m.seed);
+      const authored = v?.gunEffect && hasAuthoredPose && authoredMuzzle.spawn(
+        v.gunEffect, m.seed, m.tFire, deps.getT(), authoredPoint, authoredForward, authoredUp);
+      if (!authored) battleFx!.spawnMuzzle(at, m.dir, performance.now(), m.seed);
     }
     pendingMuzzles.length = 0;
   }
@@ -216,6 +239,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
   }
 
   function updateBattleFx() {
+    authoredMuzzle.update(deps.getT());
     visibleWreckSmoke = false;
     if (!battleFx) return;
     battleFx.frame(performance.now(), deps.getCamera(), deps.getViewportHeight(), emitReplayFx);
@@ -268,6 +292,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     for (const tl of trajLines) battleFx!.giveRibbon(tl.mesh);
     trajLines.length = 0;
     pendingMuzzles.length = 0;
+    authoredMuzzle.clear();
     transients.clear();
   }
 
@@ -276,10 +301,31 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     battleFx?.dispose();
     battleFx = null;
     gunfire.dispose();
+    authoredMuzzle.dispose();
     if (deps.debug) delete debugWindow.__battleFx;
   }
 
   let shotPtr = 0;
+
+  const seekFrom = new THREE.Vector3(), seekDirection = new THREE.Vector3();
+  function restoreMuzzles() {
+    const shots = deps.getData()?.shots;
+    if (!shots) return;
+    const now = deps.getT();
+    const start = now - authoredMuzzle.maxDuration();
+    for (let cursor = shotPtr - 1; cursor >= 0 && shots[cursor].t_fire > start; cursor--) {
+      const shot = shots[cursor];
+      const v = deps.vehicles.vehicleByEid(shot.shooter_eid);
+      if (!v?.gunEffect || !authoredMuzzle.canSpawn(v.gunEffect, now - shot.t_fire)) continue;
+      const [from, to] = pathPointsOf(shot);
+      seekFrom.set(-from[0], from[1], from[2]);
+      seekDirection.set(-to[0], to[1], to[2]).sub(seekFrom).normalize();
+      if (seekDirection.lengthSq() === 0) seekDirection.set(0, 0, 1);
+      muzzleAt(v, shot.t_fire, seekFrom, seekDirection);
+      if (hasAuthoredPose) authoredMuzzle.spawn(
+        v.gunEffect, cursor, shot.t_fire, now, authoredPoint, authoredForward, authoredUp);
+    }
+  }
 
   return {
     advanceShotsTo(t: number) {
@@ -304,6 +350,9 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     fxStats() { return battleFx ? battleFx.stats() : null; },
     prepareGunfire: (defs) => gunfire.prepare(defs),
     updateGunfire: () => gunfire.update(),
+    prepareMuzzle: (path) => authoredMuzzle.prepare(path, restoreMuzzles),
+    restoreMuzzles,
+    muzzleDepth: () => ({ root: authoredMuzzle.root, materials: authoredMuzzle.softMaterials() }),
     dispose,
   };
 }

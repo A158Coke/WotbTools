@@ -67,7 +67,13 @@ while (( $# )); do
 done
 case "$url" in
   *.staging.json) [[ "$CASE" != base_staging_fetch_failed ]] && cp "$FIXTURE/base-staging" "$out" ;;
-  *.apk) [[ "$CASE" != base_fetch_failed ]] && cp "$FIXTURE/base.apk" "$out" ;;
+  https://wotbtools.com/*.apk)
+    case "$CASE" in
+      stable_base_html) echo '<html>File does not exist</html>' > "$out" ;;
+      stable_base_fetch_failed|base_fetch_failed) exit 22 ;;
+      *) cp "$FIXTURE/base.apk" "$out" ;;
+    esac ;;
+  https://assets.wotbtools.com/android/*.apk) [[ "$CASE" != base_fetch_failed ]] && cp "$FIXTURE/base.apk" "$out" ;;
   *.tar.gz) [[ "$CASE" != tool_fetch_failed ]] && cp "$FIXTURE/tool.tar.gz" "$out" ;;
   *) exit 1 ;;
 esac""")
@@ -86,7 +92,7 @@ else cp android/app/build/outputs/apk/release/app-release.apk "${!#}"; fi""")
         base = {"versionCode": self.code, "versionName": "4.0.0", "sha256": self.manifest["sha256"],
                 "apkUrl": self.manifest["apkUrl"], "apkSizeBytes": self.source.stat().st_size}
         before = Path.cwd()
-        result = {}
+        self.result = result = {}
         deadline = time.monotonic() + 60
         try:
             os.chdir(self.work)
@@ -107,6 +113,19 @@ else cp android/app/build/outputs/apk/release/app-release.apk "${!#}"; fi""")
     def test_both_build_tools_formats_reach_reconstruction(self):
         for case in ("modern", "legacy"):
             self.assertEqual(self.prepare(case), "candidate_ready")
+            self.assertEqual(set(self.result["apkFetchAttempts"]), {"stable"})
+
+    def test_unavailable_stable_base_uses_verified_aliyun_bytes(self):
+        for case, reason in (
+            ("stable_base_html", "base_size_mismatch"),
+            ("stable_base_fetch_failed", "base_fetch_failed"),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(self.prepare(case), "candidate_ready")
+                self.assertEqual(self.result["apkSource"], "aliyun")
+                attempts = self.result["apkFetchAttempts"]
+                self.assertEqual(attempts["stable"]["reason"], reason)
+                self.assertEqual(attempts["aliyun"]["outcome"], "success")
 
     def test_optional_identity_and_fetch_failures_preserve_full(self):
         for case in ("base_package_mismatch", "base_version_mismatch", "base_signature_invalid",

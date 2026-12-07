@@ -1,0 +1,129 @@
+import type { AmbientParticles } from './ambientParticles.js'
+import type { FrequencyWind } from '../particleWindNoise.js'
+import { isFuseBlendEdges, isParticleBlend } from './particleBlending.js'
+import { isMapParticleLoop } from './mapParticleLoops.js'
+import { isNestedSource, isOverLifeForce } from './mapNestedParticles.js'
+import { validAlphaSegments } from './attachmentAlphaCurve.js'
+import { CURVE_KEYS, MAX_WINDS } from './ambientParticleShaders.js'
+
+export type Pair = [number, number]
+export type Vec3 = [number, number, number]
+export type Wind = { direction: Vec3; power: number; scale: number; window: number; step: number }
+
+export const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+export const pair = (v: unknown): v is Pair => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)
+export const triple = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
+const MAX_FRAMES = 64
+const SHAPES: ReadonlySet<string> = new Set(['point', 'disc', 'ring', 'rect', 'sphere'])
+
+export function curve(keys: unknown, high = Infinity, low = 0): keys is Pair[] {
+  return Array.isArray(keys) && keys.length >= 1 && keys.length <= CURVE_KEYS
+    && keys.every(key => pair(key) && key[0] >= 0 && key[1] >= low && key[1] <= high
+      && keys.every((next, i) => i === 0 || next[0] > keys[i - 1][0]))
+}
+
+export function frequencyWind(value: unknown): value is FrequencyWind {
+  const w = value as FrequencyWind | undefined
+  return !!w && triple(w.direction) && pair(w.window) && 0 <= w.window[0] && w.window[0] < w.window[1]
+    && finite(w.power) && finite(w.bias) && finite(w.frequency)
+    && (w.frequency > 0 || (finite(w.turbulence) && w.turbulence > 0))
+    && (w.turbulence === undefined || (finite(w.turbulence) && w.turbulence >= 0 && w.turbulence <= 100))
+    && (w.turbulenceFrequency === undefined || (finite(w.turbulenceFrequency) && w.turbulenceFrequency >= 0))
+    && (w.backward === undefined || (Number.isSafeInteger(w.backward) && w.backward >= 0 && w.backward <= 100))
+    && (w.velocityTurbulence === undefined || typeof w.velocityTurbulence === 'boolean')
+}
+
+export function windEntry(value: unknown): value is Wind {
+  if (!value || typeof value !== 'object') return false
+  const w = value as Wind
+  return triple(w.direction) && [w.power, w.scale, w.window, w.step].every(finite)
+    && w.power >= 0 && w.scale >= 0 && w.window > 0 && w.step > 0
+}
+
+export function particlesEntry(value: unknown): value is AmbientParticles {
+  if (!value || typeof value !== 'object') return false
+  const p = value as AmbientParticles
+  const winds = p.winds === undefined ? (p.wind ? [p.wind] : []) : p.winds
+  return SHAPES.has(p.shape)
+    && triple(p.position)
+    && Array.isArray(p.frames) && p.frames.length >= 1 && p.frames.length <= MAX_FRAMES
+    && p.frames.every(f => Array.isArray(f) && f.length === 8 && f.every(Number.isFinite))
+    && (p.shape !== 'rect' || (triple(p.rectSize) && p.rectSize.every(v => v >= 0)))
+    && (p.emissionBasis === undefined || (Array.isArray(p.emissionBasis) && p.emissionBasis.length === 4
+      && p.emissionBasis.every(Number.isFinite) && p.emissionBasis.some(v => v !== 0)))
+    && (p.destructibleId === undefined || (Number.isSafeInteger(p.destructibleId) && p.destructibleId > 0
+      && p.mapSingleCycle === true && p.startEvent === undefined))
+    && (p.velocityDirection === undefined || (p.velocityDirection === 'radial' && ['disc', 'ring', 'sphere'].includes(p.shape))
+      || (p.velocityDirection === 'horizontal' && p.shape === 'sphere'))
+    && (p.shape !== 'sphere' || (typeof p.sphereSurface === 'boolean' || p.sphereSurface === undefined))
+    && [p.count, p.life, p.radius, p.innerRadius, p.angleBase, p.angleVariation, p.range,
+      p.speed, p.speedVariation, p.rotation, p.rotationVariation, p.spin,
+      p.alpha, p.duration, p.offset].every(finite)
+    && p.count > 0 && p.life > 0 && p.radius >= 0 && p.innerRadius >= 0 && p.innerRadius <= p.radius
+    && p.angleVariation >= 0 && p.range >= 0 && p.speed >= 0 && p.speedVariation >= 0
+    && p.duration > 0 && p.offset >= 0 && p.alpha >= 0 && p.alpha <= 1
+    && [p.countVariation, p.lifeVariation].every(finite) && p.countVariation >= 0 && p.lifeVariation >= 0
+    && (p.spinVariation === undefined || finite(p.spinVariation))
+    && pair(p.size) && p.size.every(v => v >= 0) && pair(p.sizeVariation) && p.sizeVariation.every(v => v >= 0)
+    && isParticleBlend(p.blend) && triple(p.color)
+    && curve(p.alphaOverLife, 1) && curve(p.sizeOverLife, 1e6)
+    && (p.sizeOverLifeY === undefined || curve(p.sizeOverLifeY, 1e6))
+    && (p.spinOverLife === undefined || curve(p.spinOverLife, 1e6, -1e6))
+    && [p.alphaSegments, p.sizeXSegments, p.sizeYSegments, p.spinSegments]
+      .every(value => value === undefined || validAlphaSegments(value))
+    && (p.fresnel === undefined || (pair(p.fresnel) && p.fresnel[0] >= 0 && p.fresnel[0] <= 1 && p.fresnel[1] > 0))
+    && (p.simpleForce === undefined || (p.simpleForce && typeof p.simpleForce.world === 'boolean'
+      && p.life + p.lifeVariation <= 6 && Array.isArray(p.simpleForce.axes) && p.simpleForce.axes.length === 3
+      && p.simpleForce.axes.every(keys => curve(keys, Infinity, -Infinity))
+      && (p.simpleForce.overLife === undefined || curve(p.simpleForce.overLife, Infinity, -Infinity))))
+    && (p.orientation === undefined || (Number.isSafeInteger(p.orientation) && p.orientation >= 1 && p.orientation <= 15))
+    && (p.constantForces === undefined || (Array.isArray(p.constantForces) && p.constantForces.length > 0
+      && p.constantForces.length <= 4 && p.life + p.lifeVariation <= 6 && p.constantForces.every(f =>
+        f && [1, 2].includes(f.mode) && triple(f.power) && pair(f.window) && f.window[0] >= 0 && f.window[1] >= f.window[0])))
+    && (p.prewarm === undefined || (Number.isFinite(p.prewarm) && p.prewarm >= 0))
+    && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
+    && (p.mapSingleCycle === undefined || (p.mapSingleCycle === true && p.birthWindow !== undefined
+      && p.repeatCount === undefined && p.spawnWindow === undefined))
+    && (p.singleParticle === undefined || (p.singleParticle === true && p.mapSingleCycle === true && p.nestedSource === undefined))
+    && (p.singleReplenish === undefined || (p.singleReplenish === true && p.singleParticle === true && p.lifeVariation === 0))
+    && (p.layerLoop === undefined || (p.birthWindow !== undefined && p.mapSingleCycle === undefined
+      && p.spawnWindow === undefined && p.repeatCount === undefined && isMapParticleLoop(p.layerLoop, p.duration)))
+    && (p.pivot === undefined || (p.mapSingleCycle === true && pair(p.pivot)))
+    && (p.nestedSource === undefined || (p.mapSingleCycle === true && isNestedSource(p.nestedSource)))
+    && (p.overLifeForce === undefined || (p.nestedSource !== undefined && isOverLifeForce(p.overLifeForce)))
+    && (p.frequencyWinds === undefined || (p.mapSingleCycle === true && p.life + p.lifeVariation <= 6
+      && Array.isArray(p.frequencyWinds) && p.frequencyWinds.length > 0 && p.frequencyWinds.length <= MAX_WINDS
+      && p.frequencyWinds.every(frequencyWind)))
+    && (p.birthTint === undefined || (p.mapSingleCycle === true && Array.isArray(p.birthTint)
+      && p.birthTint.length === 4 && p.birthTint.every(keys => curve(keys, 1) && keys[keys.length - 1][0] <= 1)))
+    && (p.particleGravity === undefined || (p.mapSingleCycle === true && p.life + p.lifeVariation <= 6
+      && curve(p.particleGravity, Infinity, -Infinity)))
+    && (p.stretchVelocity === undefined || (p.mapSingleCycle === true && pair(p.stretchVelocity)))
+    && (p.birthWindow === undefined || (pair(p.birthWindow) && p.birthWindow[0] >= 0
+      && p.birthWindow[1] > p.birthWindow[0] && p.birthWindow[1] <= p.duration))
+    && (p.spawnWindow === undefined || (pair(p.spawnWindow) && p.spawnWindow[0] >= 0
+      && p.spawnWindow[1] > p.spawnWindow[0] && p.spawnWindow[1] <= p.duration
+      && p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation))
+    && (p.velocityOverLife === undefined || curve(p.velocityOverLife, 1e6))
+    && (p.animSpeedOverLife === undefined || curve(p.animSpeedOverLife, 1e6))
+    && (p.colorOverLife === undefined
+      || (Array.isArray(p.colorOverLife) && p.colorOverLife.length === 3
+        && p.colorOverLife.every(c => curve(c, 16))))
+    && (p.frameFPS === undefined || (finite(p.frameFPS) && p.frameFPS >= 0))
+    && (p.loopFrames === undefined || typeof p.loopFrames === 'boolean')
+    && (p.blendFrames === undefined || typeof p.blendFrames === 'boolean')
+    && (p.randomFrameOnStart === undefined || typeof p.randomFrameOnStart === 'boolean')
+    && Array.isArray(winds) && winds.length <= MAX_WINDS && winds.every(windEntry)
+    && (p.emitterOffset === undefined || (p.ignoreWorldScale === true && triple(p.emitterOffset)))
+    && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
+    && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
+    && (p.mapFog === undefined || typeof p.mapFog === 'boolean')
+    && (p.stopAt === undefined || (p.startEvent === "battleStart" && finite(p.stopAt) && p.stopAt > (p.offset ?? 0)))
+    && (p.startEvent === undefined || p.startEvent === "battleStart")
+    && (p.softDepthSlope === undefined || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
+    && (p.basis === undefined || (Array.isArray(p.basis) && p.basis.length === 4 && p.basis.every(Number.isFinite)))
+    && (p.lod === undefined || (!!p.lod && Array.isArray(p.lod.distances) && p.lod.distances.length === 4
+      && p.lod.distances.every(Number.isFinite)
+      && Array.isArray(p.lod.active) && p.lod.active.length === 4
+      && p.lod.active.every(active => typeof active === 'boolean')))
+}
