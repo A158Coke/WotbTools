@@ -1,22 +1,63 @@
-<script setup>
+<script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { ScanEye } from 'lucide-vue-next'
 
 defineOptions({ name: 'Replay3DDisplayOptions' })
 
-defineProps({
-  store: { type: Object, required: true },
-  lastKnownPrefs: { type: Object, required: true },
-  markerPrefs: { type: Object, required: true },
-  uiPrefs: { type: Object, required: true },
-  labelPrefs: { type: Object, required: true },
-  hpPrefs: { type: Object, required: true },
-  declutterActive: { type: Boolean, default: false },
-  qualityBadge: { type: String, default: '' },
-})
+interface DisplayStore {
+  treadAllowed?: boolean
+  treadOn?: boolean
+}
 
-const emit = defineEmits(['close', 'set-tread-marks', 'toggle-declutter', 'hide-all-ui'])
+interface LastKnownPrefs {
+  showLastKnown: boolean
+}
+
+interface MarkerPrefs {
+  battleMarkers: boolean
+  classIcons3d: boolean
+  showStatus: boolean
+}
+
+interface UiPrefs {
+  showTopbar: boolean
+  showRoster: boolean
+  showKillfeed: boolean
+  showBaseStatus: boolean
+}
+
+interface LabelPrefs {
+  showPlayerName: boolean
+  showTankName: boolean
+  showReload: boolean
+}
+
+interface HpPrefs {
+  showHp: boolean
+}
+
+defineProps<{
+  store: DisplayStore
+  lastKnownPrefs: LastKnownPrefs
+  markerPrefs: MarkerPrefs
+  uiPrefs: UiPrefs
+  labelPrefs: LabelPrefs
+  hpPrefs: HpPrefs
+  declutterActive?: boolean
+  qualityBadge?: string
+}>()
+
+const emit = defineEmits<{
+  close: []
+  'set-tread-marks': [checked: boolean]
+  'toggle-declutter': []
+  'hide-all-ui': []
+}>()
 const { t } = useI18n()
+
+function checkedOf(event: Event): boolean {
+  return (event.target as HTMLInputElement).checked
+}
 </script>
 
 <template>
@@ -28,29 +69,29 @@ const { t } = useI18n()
   >{{ t('app.close') }}</button>
   <p class="dp-title">{{ t('agentReplay.display_battlefield') }}</p>
   <label class="toggle" :title="store.treadAllowed ? '' : t('agentReplay.tread_gate_hint')">
-    <input type="checkbox" data-testid="disp-tread" :checked="store.treadOn" :disabled="!store.treadAllowed" @change="emit('set-tread-marks', $event.target.checked)"> {{ t('agentReplay.tread_marks') }}
+    <input type="checkbox" data-testid="disp-tread" :checked="store.treadOn" :disabled="!store.treadAllowed" @change="emit('set-tread-marks', checkedOf($event))"> {{ t('agentReplay.tread_marks') }}
   </label>
   <label class="toggle">
-    <input type="checkbox" data-testid="disp-last-known" :checked="lastKnownPrefs.showLastKnown" @change="lastKnownPrefs.showLastKnown = $event.target.checked"> {{ t('agentReplay.display_last_known') }}
+    <input type="checkbox" data-testid="disp-last-known" :checked="lastKnownPrefs.showLastKnown" @change="lastKnownPrefs.showLastKnown = checkedOf($event)"> {{ t('agentReplay.display_last_known') }}
   </label>
   <p class="dp-note" data-testid="replay3d-visibility-note">{{ t('agentReplay.visibility_note') }}</p>
   <label class="toggle">
-    <input type="checkbox" data-testid="disp-battle-markers" :checked="markerPrefs.battleMarkers" @change="markerPrefs.battleMarkers = $event.target.checked"> {{ t('agentReplay.display_battle_markers') }}
+    <input type="checkbox" data-testid="disp-battle-markers" :checked="markerPrefs.battleMarkers" @change="markerPrefs.battleMarkers = checkedOf($event)"> {{ t('agentReplay.display_battle_markers') }}
   </label>
-  <label class="toggle"><input type="checkbox" data-testid="disp-topbar" :checked="uiPrefs.showTopbar" @change="uiPrefs.showTopbar = $event.target.checked"> {{ t('agentReplay.display_topbar') }}</label>
-  <label class="toggle"><input type="checkbox" data-testid="disp-roster" :checked="uiPrefs.showRoster" @change="uiPrefs.showRoster = $event.target.checked"> {{ t('agentReplay.display_roster') }}</label>
-  <label class="toggle"><input type="checkbox" data-testid="disp-killfeed" :checked="uiPrefs.showKillfeed" @change="uiPrefs.showKillfeed = $event.target.checked"> {{ t('agentReplay.display_killfeed') }}</label>
+  <label class="toggle"><input type="checkbox" data-testid="disp-topbar" :checked="uiPrefs.showTopbar" @change="uiPrefs.showTopbar = checkedOf($event)"> {{ t('agentReplay.display_topbar') }}</label>
+  <label class="toggle"><input type="checkbox" data-testid="disp-roster" :checked="uiPrefs.showRoster" @change="uiPrefs.showRoster = checkedOf($event)"> {{ t('agentReplay.display_roster') }}</label>
+  <label class="toggle"><input type="checkbox" data-testid="disp-killfeed" :checked="uiPrefs.showKillfeed" @change="uiPrefs.showKillfeed = checkedOf($event)"> {{ t('agentReplay.display_killfeed') }}</label>
   <button type="button" class="tool-btn dp-declutter" data-test="pb-declutter" :aria-pressed="declutterActive" :title="t('recon.map.playback.declutter_hint_3d')" @click="emit('toggle-declutter')">
     <ScanEye :size="18" aria-hidden="true" /> {{ t('recon.map.playback.declutter') }}
   </button>
-  <label class="toggle"><input type="checkbox" data-testid="disp-base" :checked="uiPrefs.showBaseStatus" @change="uiPrefs.showBaseStatus = $event.target.checked"> {{ t('agentReplay.display_base') }}</label>
+  <label class="toggle"><input type="checkbox" data-testid="disp-base" :checked="uiPrefs.showBaseStatus" @change="uiPrefs.showBaseStatus = checkedOf($event)"> {{ t('agentReplay.display_base') }}</label>
   <p class="dp-title">{{ t('agentReplay.display_labels') }}</p>
-  <label class="toggle"><input type="checkbox" data-testid="disp-class-icons" :checked="markerPrefs.classIcons3d" @change="markerPrefs.classIcons3d = $event.target.checked"> {{ t('recon.map.playback.class_icons') }}</label>
-  <label class="toggle"><input type="checkbox" data-testid="disp-status" :checked="markerPrefs.showStatus" @change="markerPrefs.showStatus = $event.target.checked"> {{ t('recon.map.playback.show_status_3d') }}</label>
-  <label class="toggle"><input type="checkbox" data-testid="disp-player" :checked="labelPrefs.showPlayerName" @change="labelPrefs.showPlayerName = $event.target.checked"> {{ t('recon.map.playback.show_player_name') }}</label>
-  <label class="toggle"><input type="checkbox" data-testid="disp-tank" :checked="labelPrefs.showTankName" @change="labelPrefs.showTankName = $event.target.checked"> {{ t('recon.map.playback.show_tank_name') }}</label>
-  <label class="toggle"><input type="checkbox" data-testid="disp-hp" :checked="hpPrefs.showHp" @change="hpPrefs.showHp = $event.target.checked"> {{ t('recon.map.playback.show_hp') }}</label>
-  <label class="toggle"><input type="checkbox" data-testid="disp-reload" :checked="labelPrefs.showReload" @change="labelPrefs.showReload = $event.target.checked"> {{ t('agentReplay.display_reload') }}</label>
+  <label class="toggle"><input type="checkbox" data-testid="disp-class-icons" :checked="markerPrefs.classIcons3d" @change="markerPrefs.classIcons3d = checkedOf($event)"> {{ t('recon.map.playback.class_icons') }}</label>
+  <label class="toggle"><input type="checkbox" data-testid="disp-status" :checked="markerPrefs.showStatus" @change="markerPrefs.showStatus = checkedOf($event)"> {{ t('recon.map.playback.show_status_3d') }}</label>
+  <label class="toggle"><input type="checkbox" data-testid="disp-player" :checked="labelPrefs.showPlayerName" @change="labelPrefs.showPlayerName = checkedOf($event)"> {{ t('recon.map.playback.show_player_name') }}</label>
+  <label class="toggle"><input type="checkbox" data-testid="disp-tank" :checked="labelPrefs.showTankName" @change="labelPrefs.showTankName = checkedOf($event)"> {{ t('recon.map.playback.show_tank_name') }}</label>
+  <label class="toggle"><input type="checkbox" data-testid="disp-hp" :checked="hpPrefs.showHp" @change="hpPrefs.showHp = checkedOf($event)"> {{ t('recon.map.playback.show_hp') }}</label>
+  <label class="toggle"><input type="checkbox" data-testid="disp-reload" :checked="labelPrefs.showReload" @change="labelPrefs.showReload = checkedOf($event)"> {{ t('agentReplay.display_reload') }}</label>
   <p class="q-badge dp-quality" :title="t('agentReplay.q_title')">{{ qualityBadge }}</p>
   <p class="dp-shortcuts" data-testid="replay3d-shortcuts">{{ t('agentReplay.shortcuts_hint') }}</p>
   <button

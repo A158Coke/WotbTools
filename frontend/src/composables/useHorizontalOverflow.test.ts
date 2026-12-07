@@ -76,9 +76,12 @@ describe('useHorizontalOverflow', () => {
     expect(api.hasHorizontalOverflow.value).toBe(false)
     expect(wrapper.find('.hint').exists()).toBe(false)
 
-    // Reactive dependency update re-measures overflow
+    // Reactive dependency update defers measurement to rAF (no synchronous mid-patch reflow)
     setBoxMetrics(wrapEl, 360, 520)
     colCount.value = 8
+    await nextTick()
+    expect(api.hasHorizontalOverflow.value).toBe(false)
+    await new Promise(resolve => requestAnimationFrame(resolve))
     await nextTick()
     expect(api.hasHorizontalOverflow.value).toBe(true)
     expect(wrapper.find('.hint').exists()).toBe(true)

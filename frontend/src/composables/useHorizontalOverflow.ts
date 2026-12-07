@@ -1,4 +1,4 @@
-import { ref, toValue, watchPostEffect, type MaybeRefOrGetter } from 'vue'
+import { onScopeDispose, ref, toValue, watchPostEffect, type MaybeRefOrGetter } from 'vue'
 import { useEventListener, useResizeObserver, type MaybeComputedElementRef } from '@vueuse/core'
 
 export function useHorizontalOverflow(
@@ -7,12 +7,34 @@ export function useHorizontalOverflow(
   deps?: MaybeRefOrGetter<unknown>[],
 ) {
   const hasHorizontalOverflow = ref(false)
+  let rafId = 0
+
+  function cancelScheduled() {
+    if (rafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId)
+    }
+    rafId = 0
+  }
 
   function measure() {
     const element = toValue(wrapEl)
     hasHorizontalOverflow.value = !!element
       && element.clientWidth > 0
       && element.scrollWidth > element.clientWidth
+  }
+
+  // Defer dep-driven measurement to the next animation frame so mounting/swapping
+  // sibling panes never forces a mid-patch synchronous layout that clamps scrollY.
+  function scheduleMeasure() {
+    if (typeof requestAnimationFrame !== 'function') {
+      measure()
+      return
+    }
+    cancelScheduled()
+    rafId = requestAnimationFrame(() => {
+      rafId = 0
+      measure()
+    })
   }
 
   const targets = contentEl
@@ -31,8 +53,10 @@ export function useHorizontalOverflow(
     if (deps) {
       for (const dep of deps) toValue(dep)
     }
-    measure()
+    scheduleMeasure()
   })
+
+  onScopeDispose(cancelScheduled)
 
   return { hasHorizontalOverflow, measure }
 }
