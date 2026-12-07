@@ -62,6 +62,7 @@ interface AmbientSprite {
   sizeRamp?: [SizeKey[], SizeKey[]]
   colorRamp?: [number, number, number, number][]
   follow?: { step: number; keys: Vec3[] }
+  curveBudgetDropped?: string[]
 }
 
 const axes = { camera: 0, x: 1, y: 2, z: 3 }
@@ -73,6 +74,50 @@ const ramp = (keys: unknown, maxKeys = 64): keys is SizeKey[] =>
 
 function rampUniform(keys?: SizeKey[]) {
   return keys?.map(key => new THREE.Vector4(...key)) ?? []
+}
+
+const MAX_VERTEX_UNIFORM_VECTORS = 256
+// Matrices, camera/log-depth/soft-particle scalars and base sprite scalars.
+const VERTEX_UNIFORM_RESERVE = 48
+const OPTIONAL_CURVES = ['frameSpeed', 'alphaSegments', 'colorRamp', 'alphaRamp', 'sizeRamp'] as const
+
+function vertexArrayVectors(p: AmbientSprite): number {
+  let vectors = Array.isArray(p.alpha) ? p.alpha.length : 1
+  if (p.sizeRamp) vectors += p.sizeRamp[0].length + p.sizeRamp[1].length
+  if (p.alphaRamp) vectors += p.alphaRamp.length
+  if (p.colorRamp) vectors += p.colorRamp.length
+  if (p.alphaSegments) {
+    vectors += p.alphaSegments.keys.length + Math.ceil(p.alphaSegments.keys.length / 4)
+  }
+  if (p.frameSpeed) vectors += p.frameSpeed.keys.length + Math.ceil(p.frameSpeed.keys.length / 4)
+  return vectors
+}
+
+function dropCurve(p: AmbientSprite, key: typeof OPTIONAL_CURVES[number]): boolean {
+  if (p[key] === undefined) return false
+  switch (key) {
+    case 'frameSpeed': p.frameSpeed = undefined; break
+    case 'alphaSegments': p.alphaSegments = undefined; break
+    case 'colorRamp': p.colorRamp = undefined; break
+    case 'alphaRamp': p.alphaRamp = undefined; break
+    case 'sizeRamp': p.sizeRamp = undefined; break
+  }
+  return true
+}
+
+function fitVertexBudget(p: AmbientSprite): AmbientSprite {
+  if (vertexArrayVectors(p) + VERTEX_UNIFORM_RESERVE <= MAX_VERTEX_UNIFORM_VECTORS) return p
+  // Only combinations that cannot fit even with frame data in a texture are
+  // degraded. Frame speed and segmented alpha go first because both have a
+  // scalar-alpha fallback; size and colour curves stay as long as possible.
+  const fit = { ...p }
+  const dropped: string[] = []
+  for (const key of OPTIONAL_CURVES) {
+    if (vertexArrayVectors(fit) + VERTEX_UNIFORM_RESERVE <= MAX_VERTEX_UNIFORM_VECTORS) break
+    if (dropCurve(fit, key)) dropped.push(key)
+  }
+  if (dropped.length) fit.curveBudgetDropped = dropped
+  return fit
 }
 
 function ambientSprite(value: unknown): value is AmbientSprite {
@@ -152,9 +197,10 @@ function nativeSpriteBasis(axis: Axis, [x, y, z]: Vec3): THREE.Matrix3 {
   return basis.multiply(rotation)
 }
 
-export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture,
+export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
   flowTexture?: THREE.Texture | null, noiseTexture?: THREE.Texture | null,
   maskTexture?: THREE.Texture | null): THREE.ShaderMaterial {
+  const p = fitVertexBudget(p0)
   const curve = Array.isArray(p.alpha) ? p.alpha : [[0, p.alpha]]
   const frameValues = new Float32Array(64 * 2 * 4)
   p.frames.forEach((frame, index) => {
@@ -236,7 +282,7 @@ export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture,
       p.sizeRamp?.[0].length ?? 0, p.sizeRamp?.[1].length ?? 0, p.alphaRamp?.length ?? 0),
     fragmentShader: ambientSpriteFragment(p.blend),
     ...particleBlendState(p.blend),
-    userData: { mapFog: p.mapFog },
+    userData: { mapFog: p.mapFog, curveBudgetDropped: p.curveBudgetDropped },
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,

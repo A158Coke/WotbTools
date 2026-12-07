@@ -666,8 +666,18 @@ describe('armor appearance scene', () => {
     const frameSpies = materials.map(material =>
       vi.spyOn(material.uniforms.uFrameRects.value as THREE.DataTexture, 'dispose'))
     const sharedSpy = vi.spyOn(shared, 'dispose')
-    particleMotion(materials, null).dispose()
+    const frameData = new THREE.DataTexture(new Float32Array(4), 1, 1)
+    const nestedPaths = new THREE.DataTexture(new Float32Array(4), 1, 1)
+    const frameDataSpy = vi.spyOn(frameData, 'dispose')
+    const nestedSpy = vi.spyOn(nestedPaths, 'dispose')
+    const spriteMaterial = new THREE.ShaderMaterial({ uniforms: {
+      uSprite: { value: shared }, uFrameData: { value: frameData },
+      uNestedPaths: { value: nestedPaths }, uTime: { value: 0 },
+    } })
+    particleMotion([...materials, spriteMaterial], null).dispose()
     for (const spy of frameSpies) expect(spy.mock.calls).toHaveLength(1)
+    expect(frameDataSpy.mock.calls).toHaveLength(1)
+    expect(nestedSpy.mock.calls).toHaveLength(1)
     expect(sharedSpy.mock.calls).toHaveLength(1)
   })
 })

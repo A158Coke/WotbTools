@@ -18,10 +18,11 @@ export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number 
       for (const material of materials) material.uniforms.uTime.value = time
     },
     dispose() {
-      // uFrameRects is a per-material DataTexture (frame tables rebuilt for
-      // every orientation); the atlas textures stay shared and are deduped.
+      // Per-material data textures (frame rects, sprite frame rows and nested
+      // paths) are rebuilt for every model; the atlas textures stay shared.
       const atlases = new Set<THREE.Texture>(materials.flatMap(({ uniforms }) =>
-        [uniforms.uSprite.value, uniforms.uFrameRects?.value, uniforms.uMask?.value, uniforms.uFlow?.value,
+        [uniforms.uSprite.value, uniforms.uFrameRects?.value, uniforms.uFrameData?.value,
+          uniforms.uNestedPaths?.value, uniforms.uMask?.value, uniforms.uFlow?.value,
           uniforms.uNoise?.value, uniforms.uVertexTexture?.value]
           .filter(texture => texture instanceof THREE.Texture)))
       atlases.forEach(atlas => atlas.dispose())
