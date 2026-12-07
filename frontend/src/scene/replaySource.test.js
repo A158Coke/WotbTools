@@ -495,3 +495,13 @@ it('第二遍解析失败保留首遍结果并标记 fallback', async () => {
     expect(calls).toBe(2)
   } finally { limits.mockRestore() }
 })
+
+it('loadFromLocalFile 将 signal 透传给 buildPitchLimits', async () => {
+  setWasm(v2Doc())
+  const controller = new AbortController()
+  const limits = vi.spyOn(pitchLimits, 'buildPitchLimits').mockResolvedValueOnce({})
+  try {
+    await loadFromLocalFile(blob(), controller.signal)
+    expect(limits).toHaveBeenCalledWith([], controller.signal)
+  } finally { limits.mockRestore() }
+})

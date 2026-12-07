@@ -1,9 +1,10 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { stableSortRows } from '../utils/tableSort.js'
 import { ratingTotalText } from '../utils/helpers.js'
 import { CW_DIM_KEYS } from '../utils/playerSummaryMerge.js'
+import { useHorizontalOverflow } from '../composables/useHorizontalOverflow.ts'
 
 const props = defineProps({
   title: String,
@@ -88,6 +89,14 @@ function teamDisplayName(row) {
 function onTeamNameInput(row, event) {
   emit('update-summary-team-name', { teamKey: row.teamKey, name: event.target.value })
 }
+
+const tableWrap = ref(null)
+const tableEl = ref(null)
+const scrollHintId = useId()
+const { hasHorizontalOverflow } = useHorizontalOverflow(tableWrap, tableEl, [
+  () => props.columns,
+  () => props.rows,
+])
 </script>
 
 <template>
@@ -96,8 +105,10 @@ function onTeamNameInput(row, event) {
       <span class="league-summary-title">{{ title }}</span>
       <span class="league-summary-note">{{ $t('league.summary.battles_note') }}</span>
     </div>
-    <div class="tablewrap">
-      <table>
+    <div ref="tableWrap" class="tablewrap" tabindex="0" role="region"
+         :aria-label="title || $t('league.summary.title_team')"
+         :aria-describedby="hasHorizontalOverflow ? scrollHintId : undefined">
+      <table ref="tableEl">
         <thead><tr>
           <th v-for="c in columns" :key="c.key" @click="sortBy(c)">{{ label(c.key) }}{{ arrow(c.key) }}</th>
         </tr></thead>
@@ -118,6 +129,7 @@ function onTeamNameInput(row, event) {
         </tbody>
       </table>
     </div>
+    <p v-if="hasHorizontalOverflow" :id="scrollHintId" class="scroll-hint">{{ $t('result.scroll_hint') }}</p>
     <p class="league-summary-note">{{ $t('league.summary.no_ranking_note') }}</p>
   </div>
 </template>
@@ -134,4 +146,10 @@ function onTeamNameInput(row, event) {
 }
 .team-name-input:focus { border-color: var(--accent); outline: none; }
 .league-summary-empty { text-align: center; color: var(--text-sub); }
+@media (width < 768px) {
+  .team-name-input { min-width: 0; inline-size: 100%; }
+}
+@media (pointer: coarse) {
+  .team-name-input { min-block-size: var(--hit-min); }
+}
 </style>

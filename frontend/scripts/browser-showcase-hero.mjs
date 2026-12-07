@@ -233,37 +233,60 @@ try {
       const { targetId, page } = await openAppPage({ width, height: width === 390 ? 844 : 900, view, locale: 'en' })
       try {
         const isHof = view === 'hof'
-        const visibleResult = isHof && width === 390 ? '[data-testid=hof-podium]' : selector
+        const visibleResult = selector
         await page.waitForValue(`!!document.querySelector(${JSON.stringify(visibleResult)})`, Boolean)
         await page.animationsSettled()
         const observation = await page.callWith(({ isHof, visibleResult }) => {
-          const wrap = document.querySelector(isHof ? '.hof-board-body' : '.tournament-table-wrap')
-          const target = document.querySelector(isHof ? '[data-testid=hof-podium]' : '.tournament-table tbody .clan')
+          const boardBody = isHof ? document.querySelector('.hof-board-body') : null
+          const mode = (boardBody ?? document.querySelector('.tournament-table-wrap')).closest('[data-scroll-mode]').dataset.scrollMode
+          const wrap = isHof
+            ? (mode === 'document' ? document.querySelector('.hof-board-body .tablewrap') : boardBody)
+            : document.querySelector('.tournament-table-wrap')
+          const podium = isHof ? document.querySelector('[data-testid=hof-podium]') : null
+          const podiumCards = isHof ? document.querySelectorAll('[data-testid=hof-podium] .hof-podium-card').length : 0
+          const target = isHof
+            ? (mode === 'document' ? document.querySelector('.hof-board-body tbody .hof-col-identity') : podium)
+            : document.querySelector('.tournament-table tbody .clan')
+          const rankCell = isHof
+            ? (mode === 'document' ? document.querySelector('.hof-board-body tbody .hof-col-rank') : null)
+            : document.querySelector('.tournament-table tbody .rank')
           const firstResult = document.querySelector(visibleResult)
-          const mode = wrap.closest('[data-scroll-mode]').dataset.scrollMode
           if (mode !== 'pane') firstResult.scrollIntoView({ block: 'center', inline: 'nearest' })
           const result = firstResult.getBoundingClientRect()
           const main = document.querySelector('.app-main').getBoundingClientRect()
           const scrollport = mode === 'pane' ? wrap.getBoundingClientRect() : main
-          const top = target.getBoundingClientRect().left
+          const podiumLeftBefore = podium ? podium.getBoundingClientRect().left : 0
           const scrollsHorizontally = wrap.scrollWidth > wrap.clientWidth
           const outerRight = wrap.getBoundingClientRect().right
           if (scrollsHorizontally) wrap.scrollLeft = wrap.scrollWidth
-          const moved = target.getBoundingClientRect().left - top
+          const targetRect = target.getBoundingClientRect()
+          const rankRect = rankCell ? rankCell.getBoundingClientRect() : null
+          const wrapStart = wrap.getBoundingClientRect().left + wrap.clientLeft
+          const moved = podium ? podium.getBoundingClientRect().left - podiumLeftBefore : 0
           return {
             mode,
             firstResultVisible: result.top >= Math.max(0, scrollport.top) - 1 && result.bottom <= Math.min(innerHeight, scrollport.bottom) + 1,
-            podiumSeparated: isHof && !wrap.contains(target),
-            scrollsHorizontally, hint: !!document.querySelector('.tournament-scroll-hint'),
-            targetVisibleAfterScroll: target.getBoundingClientRect().left >= wrap.getBoundingClientRect().left - 1
-              && target.getBoundingClientRect().right <= outerRight + 1,
-            stickyAtStart: Math.abs(target.getBoundingClientRect().left - wrap.getBoundingClientRect().left - wrap.clientLeft) <= 1,
+            podiumSeparated: isHof && !!podium && !boardBody.contains(podium),
+            podiumCards,
+            horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1,
+            scrollsHorizontally,
+            hint: !!document.querySelector(isHof ? '.hof-scroll-hint' : '.tournament-scroll-hint'),
+            targetVisibleAfterScroll: targetRect.left >= wrap.getBoundingClientRect().left - 1
+              && targetRect.right <= outerRight + 1,
+            stickyAtStart: rankRect
+              ? Math.abs(rankRect.left - wrapStart) <= 1 && Math.abs(targetRect.left - rankRect.right) <= 1
+              : Math.abs(targetRect.left - wrapStart) <= 1,
             moved, scrollLeft: wrap.scrollLeft, tabindex: wrap.getAttribute('tabindex'),
           }
         }, { isHof, visibleResult })
         assert.ok(observation.firstResultVisible, JSON.stringify(observation))
         if (isHof) {
-          assert.ok(observation.podiumSeparated && Math.abs(observation.moved) <= 1, JSON.stringify(observation))
+          assert.ok(observation.podiumSeparated && observation.podiumCards === 3 && Math.abs(observation.moved) <= 1 && !observation.horizontalOverflow, JSON.stringify(observation))
+          if (width === 390) {
+            assert.equal(observation.tabindex, '0', JSON.stringify(observation))
+            assert.equal(observation.hint, observation.scrollsHorizontally, JSON.stringify(observation))
+            assert.ok(observation.scrollsHorizontally && observation.scrollLeft > 0 && observation.stickyAtStart && observation.targetVisibleAfterScroll, JSON.stringify(observation))
+          }
         } else {
           assert.equal(observation.hint, observation.scrollsHorizontally, JSON.stringify(observation))
           assert.equal(observation.tabindex, '0')
@@ -364,6 +387,26 @@ try {
           const short = await page.probe(heroProbe)
           assertPhotoHero(short, label + ' short-window', entry.section)
           await screenshot(page, name + '-short')
+        }
+        if (entry.ultrawide) {
+          await page.emulate({ width: 1280, height: 500, touch: false, deviceScaleFactor: 1 })
+          await page.animationsSettled()
+          const shortDesktop = await page.probe(heroProbe)
+          assertPhotoHero(shortDesktop, label + ' short-desktop-1280x500', entry.section)
+          assert.ok(shortDesktop.minHeight >= 240 && shortDesktop.height >= 240,
+            label + ' short desktop window must preserve >=240px cover framing: ' + JSON.stringify(shortDesktop))
+          await screenshot(page, name + '-short-desktop-1280x500')
+
+          await page.emulate({ width: 844, height: 390, touch: true, deviceScaleFactor: 1 })
+          await page.animationsSettled()
+          const phoneLandscape = await page.probe(heroProbe)
+          const plDiag = label + ' phone-landscape-844x390: ' + JSON.stringify(phoneLandscape)
+          assert.ok(phoneLandscape && phoneLandscape.section === entry.section, plDiag)
+          assert.ok(phoneLandscape.fullWidth && phoneLandscape.fullHeight && phoneLandscape.photoIsCover && phoneLandscape.titleOnPhoto, plDiag)
+          assert.ok(phoneLandscape.titleFits && !phoneLandscape.horizontalOverflow && !phoneLandscape.textOverflows, plDiag)
+          assert.ok(phoneLandscape.minHeight >= 96 && phoneLandscape.minHeight <= 136.5, plDiag)
+          assert.ok(phoneLandscape.height >= phoneLandscape.minHeight - 1 && phoneLandscape.height < shortDesktop.height, plDiag)
+          await screenshot(page, name + '-phone-landscape-844x390')
         }
         await page.emulate({ width: 390, height: 844, touch: true, deviceScaleFactor: 1 })
         await page.animationsSettled()

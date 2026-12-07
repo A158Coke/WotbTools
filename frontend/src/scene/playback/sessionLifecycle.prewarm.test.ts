@@ -8,6 +8,7 @@ vi.mock('../replaySource.js', () => ({
 
 import { createSessionLifecycle } from './sessionLifecycle.js'
 import type { SessionLifecycleDeps, SessionStore } from './sessionLifecycle.js'
+import { getLoadDiagnostics } from './loadDiagnostics.js'
 
 function makeDeps(overrides: Partial<SessionLifecycleDeps> = {}) {
   const order: string[] = []
@@ -137,7 +138,7 @@ describe('当前会话首帧', () => {
 })
 
 describe('加载停滞与撤销', () => {
-  it('共享 Worker 开始解析后关闭文件读取超时，场景重试不会继承失败', async () => {
+  it('共享 Worker 解析阶段受超时保护并在失败后清理计时器，场景重试不会继承失败', async () => {
     vi.useFakeTimers()
     try {
       const { deps } = makeDeps()
@@ -152,14 +153,110 @@ describe('加载停滞与撤销', () => {
       expect(deps.store.loadStage).toBe('replay-read')
       state.sceneBytesRead = true
       expect(deps.store.loadStage).toBe('replay-parse')
-      expect(vi.getTimerCount()).toBe(0)
+      expect(vi.getTimerCount()).toBe(1)
       reject(new Error('Bad replay'))
       await load
+      expect(vi.getTimerCount()).toBe(0)
       expect(deps.store.loadError).toMatchObject({ code: 'REPLAY_PARSE_FAILED', stage: 'replay-parse' })
       await handle.loadMapOnly({ mapId: 6 })
       handle.tryMarkFirstReadyFrame(performance.now())
       expect(deps.store.loadError).toBeNull()
       expect(deps.store.loadStage).toBe('ready')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('replay-parse 阶段停滞满 120s 时触发 LOAD_TIMEOUT 并清理计时器', async () => {
+    vi.useFakeTimers()
+    try {
+      const { deps } = makeDeps()
+      const state = shallowReactive({ sceneBytesRead: true })
+      const source = { file: {} as File, session: {
+        getState: () => state,
+        loadScene: () => new Promise(() => {}),
+      } as never }
+      const handle = createSessionLifecycle(deps)
+      const load = handle.loadData(source)
+      expect(deps.store.loadStage).toBe('replay-parse')
+      await vi.advanceTimersByTimeAsync(120_000)
+      await load
+      expect(deps.store.loadStage).toBe('failed')
+      expect(deps.store.loadError).toMatchObject({ code: 'LOAD_TIMEOUT', stage: 'replay-parse' })
+      expect(deps.store.loadError?.detail).toContain('LOAD_TIMEOUT @ replay-parse')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('超时在 releaseOwner 之前捕获在途资产诊断明细写入 store.loadError.detail 与 perf', async () => {
+    vi.useFakeTimers()
+    try {
+      const perfEvents: Array<Record<string, unknown>> = []
+      const { deps } = makeDeps({
+        perf: () => ({
+          epoch: 1,
+          interrupt: vi.fn(),
+          beginSession: vi.fn(),
+          setIdentity: vi.fn(),
+          event: (ev: Record<string, unknown>) => { perfEvents.push(ev) },
+        }) as never,
+      })
+      deps.loadMapImage = vi.fn().mockImplementation((signal?: AbortSignal) => {
+        const diag = getLoadDiagnostics(signal)
+        const key = diag?.track('map.scenery', 'https://assets.test/v/11_9/map/holland/scenery.glb')
+        if (key) diag?.updateBytes(key, 14.2 * 1024 * 1024, 53.2 * 1024 * 1024)
+        return new Promise<void>(() => {})
+      })
+      const handle = createSessionLifecycle(deps)
+      const load = handle.loadMapOnly({ mapId: 6 })
+      await vi.advanceTimersByTimeAsync(120_000)
+      await load
+      expect(deps.store.loadStage).toBe('failed')
+      expect(deps.store.loadError?.code).toBe('LOAD_TIMEOUT')
+      expect(deps.store.loadError?.detail).toContain('LOAD_TIMEOUT @ map.scenery: /map/holland/scenery.glb')
+      expect(deps.store.loadError?.detail).toContain('14.2/53.2 MB')
+      expect(perfEvents.some((e) => e.stage === 'load.timeout' && String(e.detail).includes('scenery.glb'))).toBe(true)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('rebuildSettings 使用可续期 stall watchdog：持续进展超过 120s 不会误杀超时', async () => {
+    vi.useFakeTimers()
+    try {
+      let finishMap!: () => void
+      let touch!: (stage?: 'map-assets') => void
+      const baseTarget = { qualityKey: 'high' as const, logdepth: false, dynres: true, contactShadows: false }
+      const nextTarget = { qualityKey: 'ultra' as const, logdepth: false, dynres: true, contactShadows: false }
+      const { deps } = makeDeps({
+        settings: {
+          confirmed: () => baseTarget,
+          resolve: () => nextTarget,
+          configure: vi.fn(),
+          commit: () => 'saved',
+          capture: () => ({ playing: false, restore: vi.fn() }),
+          disposeCore: vi.fn(),
+          refreshLive: vi.fn(),
+          freeze: vi.fn(),
+          thaw: vi.fn(),
+          drawable: () => true,
+          prepareHandoff: () => undefined,
+          draw: vi.fn(),
+          recorderPending: () => false,
+        },
+        loadMapImage: vi.fn((_sig, onProgress) => {
+          touch = onProgress!
+          return new Promise<void>((resolve) => { finishMap = resolve })
+        }),
+      })
+      deps.store.hasData = true
+      const handle = createSessionLifecycle(deps)
+      const applying = handle.applySettings({ qualityKey: 'ultra' })
+      await vi.waitFor(() => expect(touch).toBeDefined())
+      await vi.advanceTimersByTimeAsync(90_000)
+      touch()
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(deps.store.settingsPhase).toBe('building')
+      finishMap()
+      const res = await applying
+      expect(res).toMatchObject({ status: 'applied', mode: 'rebuilt' })
+      expect(vi.getTimerCount()).toBe(0)
     } finally { vi.useRealTimers() }
   })
   it('隐藏宿主暂停首帧预算，前台上下文恢复后可提交首帧并保留播放意图', async () => {

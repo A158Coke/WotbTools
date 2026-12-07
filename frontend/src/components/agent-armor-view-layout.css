@@ -5,6 +5,8 @@
     --armor-rail-width: var(--hit-min-comfortable);
     --armor-options-width: calc(var(--armor-rail-width) + var(--space-1) * 2 + 2px);
     --armor-mode-inset: max(var(--space-2), env(safe-area-inset-bottom));
+    --armor-bottom-row-size: calc(var(--hit-min-comfortable) + 2 * var(--space-1) + 2px);
+    --armor-tr-bottom: calc(var(--armor-mode-inset) + var(--armor-bottom-row-size) + var(--space-2));
     --armor-card-width: min(clamp(14rem, 24vi, 16rem), calc(100% - var(--armor-left) - var(--armor-right) - var(--armor-options-width) - var(--space-2)));
 }
 
@@ -26,6 +28,12 @@
     inset-inline-start: var(--armor-left);
     display: block;
     inline-size: var(--armor-card-width);
+    --armor-bottom-rows: 1;
+    --armor-filter-rows: 0;
+    --armor-legend-reserve: 0px;
+    max-block-size: calc(100% - var(--armor-edge) - var(--armor-mode-inset) - var(--armor-legend-reserve) - (var(--armor-bottom-rows) + var(--armor-filter-rows)) * (var(--armor-bottom-row-size) + var(--space-1)) - var(--space-2));
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: var(--space-2);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -33,8 +41,15 @@
     box-shadow: var(--elevation-2);
     z-index: var(--pb-z-hud);
 }
+.armor-view.is-shot .armor-vehicle-card { --armor-bottom-rows: 2; }
+.armor-view .armor-stage:has(#armor-filters:not([hidden])) .armor-vehicle-card { --armor-filter-rows: 1; }
+.armor-view .armor-stage:has(#armor-result-legend:not([hidden])) .armor-vehicle-card { --armor-legend-reserve: calc(var(--line-height-caption) + var(--space-3)); }
 
 .armor-view .armor-vehicle-heading {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: var(--z-sticky);
+    background: var(--panel);
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
@@ -124,7 +139,7 @@
 }
 
 .armor-view #corner-tr {
-    inset-block: var(--armor-edge) calc(var(--armor-mode-inset) + var(--hit-min-comfortable));
+    inset-block: var(--armor-edge) var(--armor-tr-bottom);
     inset-inline-end: var(--armor-right);
     display: grid;
     justify-items: center;
@@ -132,7 +147,7 @@
     margin-block: auto;
     inline-size: var(--armor-options-width);
     block-size: max-content;
-    max-block-size: calc(100% - var(--armor-edge) - var(--armor-mode-inset) - var(--hit-min-comfortable));
+    max-block-size: calc(100% - var(--armor-edge) - var(--armor-tr-bottom));
     padding: var(--space-1);
     overflow-y: auto;
     scrollbar-width: none;
@@ -142,6 +157,13 @@
     border-radius: var(--radius-lg);
     box-shadow: var(--elevation-2);
     z-index: calc(var(--pb-z-hud) - 1);
+}
+.armor-view.is-shot #corner-tr,
+.armor-view .armor-stage:has(#armor-filters:not([hidden])) #corner-tr {
+    --armor-tr-bottom: calc(var(--armor-mode-inset) + 2 * var(--armor-bottom-row-size) + var(--space-3));
+}
+.armor-view.is-shot .armor-stage:has(#armor-filters:not([hidden])) #corner-tr {
+    --armor-tr-bottom: calc(var(--armor-mode-inset) + 3 * var(--armor-bottom-row-size) + var(--space-4));
 }
 
 .armor-view .armor-equipment { display: grid; gap: var(--space-1); }
@@ -188,15 +210,16 @@
     box-shadow: none;
 }
 .armor-view.is-shot #armor-display-panel #corner-br:empty { display: none; }
-.armor-view.is-shot .armor-shot-view-switch .armor-scene-button { min-block-size: var(--hit-min-comfortable); padding: var(--space-1) var(--space-2); font: var(--type-caption); }
+.armor-view.is-shot .armor-shot-view-switch .armor-scene-button { min-block-size: var(--hit-min-comfortable); padding: var(--space-1) var(--space-2); font: var(--type-caption); white-space: nowrap; }
+.armor-view:not(.is-shot) #corner-br { inset-block-end: var(--armor-mode-inset); inset-inline-end: var(--armor-right); }
 
 .armor-view #armor-display-panel {
     position: absolute;
     inset-block-end: var(--armor-mode-inset);
-    inset-inline: var(--armor-left) var(--armor-right);
+    inset-inline: var(--armor-left) calc(var(--armor-right) + var(--armor-options-width) + var(--space-2));
     margin-inline: auto;
     inline-size: max-content;
-    max-inline-size: calc(100% - var(--armor-left) - var(--armor-right));
+    max-inline-size: calc(100% - var(--armor-left) - var(--armor-right) - var(--armor-options-width) - var(--space-2));
     display: grid;
     justify-items: center;
     gap: var(--space-1);
@@ -252,7 +275,21 @@
 
 @media (width < 768px) and (orientation: portrait), (width < 768px) and (pointer: fine) {
     .armor-view { --armor-edge: var(--space-2); }
-    .armor-view #armor-display-panel .armor-legend { display: none; }
+    .armor-view #armor-display-panel .armor-legend {
+        gap: var(--space-1) var(--space-2);
+        padding: var(--space-1) var(--space-2);
+        font-size: var(--font-size-caption-xs);
+        line-height: var(--line-height-caption-xs);
+    }
+}
+
+@media (height <= 500px) {
+    .armor-view #corner-tr,
+    .armor-view.is-shot #corner-tr,
+    .armor-view .armor-stage:has(#armor-filters:not([hidden])) #corner-tr,
+    .armor-view.is-shot .armor-stage:has(#armor-filters:not([hidden])) #corner-tr {
+        --armor-tr-bottom: var(--armor-mode-inset);
+    }
 }
 
 @media (pointer: coarse) and (orientation: landscape) and (height <= 500px) {
@@ -262,22 +299,10 @@
     .armor-view .armor-vehicle-card {
         padding: var(--space-1);
         border-radius: var(--radius-md);
-        --armor-bottom-rows: 1;
-        --armor-filter-rows: 0;
-        --armor-bottom-row-size: calc(var(--hit-min-comfortable) + 2 * var(--space-1) + 2px);
-        max-block-size: calc(100% - var(--armor-edge) - var(--armor-mode-inset) - (var(--armor-bottom-rows) + var(--armor-filter-rows)) * (var(--armor-bottom-row-size) + var(--space-1)) - var(--space-2));
-        overflow-y: auto;
-        overscroll-behavior: contain;
+        --armor-legend-reserve: 0px;
         scroll-padding-block-start: calc(var(--armor-rail-width) + var(--space-1));
     }
-    .armor-view.is-shot .armor-vehicle-card { --armor-bottom-rows: 2; }
-    .armor-view .armor-stage:has(#armor-filters:not([hidden])) .armor-vehicle-card { --armor-filter-rows: 1; }
-    .armor-view .armor-vehicle-heading {
-        position: sticky;
-        inset-block-start: 0;
-        z-index: var(--z-sticky);
-        background: var(--panel);
-    }
+    .armor-view .armor-stage:has(#armor-result-legend:not([hidden])) .armor-vehicle-card { --armor-legend-reserve: 0px; }
     .armor-view .armor-stage.is-tools-open #tank-selectors { max-block-size: none; overflow: visible; }
     .armor-view #info-panel h1 { font-size: var(--font-size-caption); line-height: var(--line-height-caption); }
     .armor-view #info-panel .armor-vehicle-meta { font-size: var(--font-size-caption-xs); line-height: var(--line-height-caption-xs); }

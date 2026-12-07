@@ -76,14 +76,18 @@ export function createCameraArmorHighlight(deps: CameraRuntimeDeps, state: {
     } else if (blocked) return;
     if (!target) return;
     const { shell, caliber } = mountedShell(authorConfig, shellId)!;
-    ensureArmorHighlight().render({
-      scene: deps.getScene(), camera, vehicle: target as AimedVehicleCandidate & { def: { eid: number; tank_id?: number | null; equipment?: unknown } }, tankData: target.tankData as { model_url?: string | null; [key: string]: unknown }, config, shell, caliber,
-      ...armorEquipmentCoeffs(shell, author.def.equipment, target.def.equipment),
-      onReady: deps.invalidate,
-      occluderRoots: occluderRoots(target.def.eid as number),
-      stats: PERF ? armorStats : undefined,
-      gpu: deps.gpu() ?? undefined,
-    });
+    try {
+      ensureArmorHighlight().render({
+        scene: deps.getScene(), camera, vehicle: target as AimedVehicleCandidate & { def: { eid: number; tank_id?: number | null; equipment?: unknown } }, tankData: target.tankData as { model_url?: string | null; [key: string]: unknown }, config, shell, caliber,
+        ...armorEquipmentCoeffs(shell, author.def.equipment, target.def.equipment),
+        onReady: deps.invalidate,
+        occluderRoots: occluderRoots(target.def.eid as number),
+        stats: PERF ? armorStats : undefined,
+        gpu: deps.gpu() ?? undefined,
+      });
+    } finally {
+      _occluderRoots.length = 0;
+    }
   }
   function prewarmArmorHighlight(camera: PerspectiveCamera) {
     const highlight = ensureArmorHighlight();
@@ -91,6 +95,6 @@ export function createCameraArmorHighlight(deps: CameraRuntimeDeps, state: {
     highlight.prefetch(highlightEnemies());
   }
   return { ensureArmorHighlight, renderArmorHighlight, prewarmArmorHighlight, armorStats: () => armorStats,
-    release: () => { armorHighlight?.releaseRenderTargets?.() },
-    dispose: () => { armorHighlight?.dispose(); armorHighlight = null } }
+    release: () => { _occluderRoots.length = 0; armorHighlight?.releaseRenderTargets?.() },
+    dispose: () => { _occluderRoots.length = 0; armorHighlight?.dispose(); armorHighlight = null } }
 }

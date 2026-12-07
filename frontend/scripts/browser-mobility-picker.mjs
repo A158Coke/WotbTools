@@ -46,9 +46,10 @@ function stateProbe() {
   }
   return { url: location.href, expanded: document.querySelector('[data-testid="filter-toggle"]')?.getAttribute('aria-expanded'),
     dialogs: [...document.querySelectorAll('[role="dialog"]')].map(el => ({ state: el.getAttribute('data-state'), modal: el.getAttribute('aria-modal'), ...rect(el) })),
+    primary: rect(document.querySelector('[data-testid="tank-filters-primary"]')),
     filters: rect(document.querySelector('[data-testid="tank-filters"]')),
-    panel: rect(document.querySelector('[data-testid="catalog-filter-panel"]')),
     list: rect(document.querySelector('.tp-results')),
+    bulk: rect(document.querySelector('.tc-bulk-bar')),
     bodyOverflow: getComputedStyle(document.body).overflow,
     selected: document.querySelector('.tc-bulk-bar span')?.textContent,
     focus: document.activeElement?.getAttribute('data-testid') || document.activeElement?.tagName,
@@ -145,61 +146,45 @@ try {
         continue
       }
       assert.equal(opened.dialogs.length, 1, 'picker retains a single modal')
-      assert.ok(opened.panel.reachable, 'filter panel must receive actual input')
+      assert.equal(await page.evaluate('document.querySelectorAll(".sheet, [data-testid=catalog-filter-panel]").length'), 0, 'no blocking sheet or panel replaces the list')
+      assert.ok(opened.primary?.reachable, 'primary inline filter bar must remain reachable')
+      assert.ok(opened.filters?.reachable, 'expanded secondary filters must receive actual input')
+      assert.ok(opened.list?.height > 0 && opened.list?.reachable, 'result list must remain visible while secondary filters are expanded')
+      assert.ok(opened.bulk?.height > 0 && opened.bulk?.reachable, 'bulk action bar must remain visible while secondary filters are expanded')
       assert.equal(opened.url, initialUrl, 'opening filters must not navigate')
-      for (const selector of ['#tp-nation summary', '#tp-type summary', '#tp-category summary']) await tap(selector)
-      const overflowGeometry = await page.probe(async () => {
-        await document.fonts.ready
-        const panel = document.querySelector('[data-testid="catalog-filter-panel"]')
-        const natural = { scrollHeight: panel.scrollHeight, clientHeight: panel.clientHeight }
-        panel.style.maxBlockSize = '320px'
-        panel.scrollTop = 0
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-        return { natural, viewport: { width: innerWidth, height: innerHeight },
-          scrollHeight: panel.scrollHeight, clientHeight: panel.clientHeight,
-          detailsOpen: [...panel.querySelectorAll('details')].every(detail => detail.open) }
-      })
-      assert.deepEqual(overflowGeometry.viewport, { width: scenario.width, height: scenario.height }, 'device viewport stays unchanged')
-      assert.equal(overflowGeometry.detailsOpen, true, 'all filter sections must actually be open')
-      assert.ok(overflowGeometry.scrollHeight > overflowGeometry.clientHeight + 160, 'filter scroll fixture must actually overflow: ' + JSON.stringify(overflowGeometry))
-      await shot('filters-overflow')
-      let blockedPanelScroll = null
-      if (scenario.width === 440) {
-        await page.evaluate(`document.querySelector('[data-testid="catalog-filter-panel"]').style.overflowY='hidden'`)
-        blockedPanelScroll = await swipe(page, send, '[data-testid="catalog-filter-panel"]')
-        assert.equal(blockedPanelScroll.after, blockedPanelScroll.before, 'negative control: hidden overflow must block native panel scroll')
-        await page.evaluate(`document.querySelector('[data-testid="catalog-filter-panel"]').style.removeProperty('overflow-y')`)
-      }
-      const panelScroll = await swipe(page, send, '[data-testid="catalog-filter-panel"]')
-      assert.ok(panelScroll.after > panelScroll.before, 'overflowing filter panel must touch-scroll')
-      await page.evaluate(`document.querySelector('[data-testid="catalog-filter-panel"]').style.removeProperty('max-block-size')`)
-      await tap('[data-testid="filter-sheet-done"]')
-      assert.equal(await page.evaluate(`document.activeElement?.dataset.testid`), 'filter-toggle', 'Done restores focus to filter toggle')
       assert.equal(await page.evaluate(`document.querySelector('.tp-results')===window.__pickerList`), true, 'result DOM remains mounted')
-      assert.equal(await page.evaluate(`document.querySelector('.tp-results').scrollTop`), scrollBefore.after, 'panel switch preserves list position')
+      assert.equal(await page.evaluate(`document.querySelector('.tp-results').scrollTop`), scrollBefore.after, 'expanding filters preserves list scroll position')
+      await tap('[data-testid="filter-toggle"]')
+      await page.waitFor(() => !document.querySelector('[data-testid="tank-filters"]'))
+      assert.equal(await page.evaluate(`document.activeElement?.dataset.testid`), 'filter-toggle', 'toggling off restores focus to filter toggle')
+      assert.equal(await page.evaluate(`document.querySelector('.tp-results')===window.__pickerList`), true, 'result DOM remains mounted after collapse')
+      assert.equal(await page.evaluate(`document.querySelector('.tp-results').scrollTop`), scrollBefore.after, 'collapsing filters preserves list position')
       const scrollAfter = await swipe(page, send, '.tp-results')
       assert.ok(scrollAfter.after > scrollAfter.before, 'list immediately scrolls after closing filters')
       await shot('list-restored')
       await tap('[data-testid="filter-toggle"]')
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 })
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
-      assert.equal(await page.evaluate(`document.activeElement?.classList.contains('dialog-close')`), true, 'Shift-Tab reaches the outer close button')
+      await page.waitFor(() => !!document.querySelector('[data-testid="tank-filters"]'))
       await escape()
-      assert.equal(await page.evaluate(`document.querySelectorAll('[role="dialog"]').length`), 1, 'Escape only closes subpanel')
+      assert.equal(await page.evaluate(`document.querySelectorAll('[role="dialog"]').length`), 1, 'Escape only collapses secondary filters')
+      assert.equal(await page.evaluate(`!document.querySelector('[data-testid="tank-filters"]')`), true, 'Escape hides secondary filters')
       assert.equal(await page.evaluate(`document.activeElement?.dataset.testid`), 'filter-toggle', 'Escape restores focus')
       await tap('[data-testid="tank-search"]')
       await send('Input.insertText', { text: 'e100' })
       await page.waitFor(() => document.querySelectorAll('[data-testid="tank-card"]').length === 1)
       await tap('[data-tank-id="9001"]')
-      await tap('[data-testid="filter-toggle"]')
-      if (!await page.evaluate(`document.querySelector('#tp-nation').open`)) await tap('#tp-nation summary')
-      await tap('#tp-nation button[data-value="ussr"]')
-      await tap('[data-testid="filter-sheet-done"]')
-      assert.equal(await page.evaluate(`document.activeElement?.dataset.testid`), 'filter-toggle')
+      await tap('#tp-nation')
+      await page.waitFor(() => !!document.querySelector('.catalog-select [role="option"][data-value="ussr"]'))
+      await tap('.catalog-select [role="option"][data-value="ussr"]')
+      await page.waitFor(() => !document.querySelector('.catalog-select'))
       assert.equal(await page.evaluate(`document.querySelector('[data-testid="tank-search"]').value`), 'e100')
       assert.ok(await page.evaluate(`document.querySelector('.tc-bulk-bar span').textContent.includes('1')`), 'hidden selected draft survives')
       assert.equal(await page.evaluate('location.href'), initialUrl, 'filtering must not change comparison route')
-      for (let i = 0; i < 3; i++) { await tap('[data-testid="filter-toggle"]'); await tap('[data-testid="filter-sheet-done"]') }
+      for (let i = 0; i < 3; i++) {
+        await tap('[data-testid="filter-toggle"]')
+        await page.waitFor(() => !!document.querySelector('[data-testid="tank-filters"]'))
+        await tap('[data-testid="filter-toggle"]')
+        await page.waitFor(() => !document.querySelector('[data-testid="tank-filters"]'))
+      }
       await shot('hidden-draft')
       await tap('.tc-bulk-bar button:last-of-type')
       await page.waitFor(() => !document.querySelector('[data-testid="tank-catalog-menu"]'))
@@ -210,9 +195,9 @@ try {
       await tap('[data-testid="catalog-clear"]')
       await tap('.tc-bulk-bar button:first-of-type')
       await tap('[data-testid="filter-toggle"]')
-      await tap('[data-testid="filter-sheet-done"]')
+      await tap('[data-testid="filter-toggle"]')
       const allSelectedScroll = await swipe(page, send, '.tp-results.is-dialog-results')
-      assert.ok(allSelectedScroll.after > allSelectedScroll.before, '747 selected: Done must release the actual list for native touch scroll')
+      assert.ok(allSelectedScroll.after > allSelectedScroll.before, '747 selected: list stays scrollable after inline filter toggle')
       assert.ok(await page.evaluate(`document.querySelector('.tc-bulk-bar span').textContent.includes('747')`))
       await shot('747-restored')
       await page.tap({ x: 5, y: 8, touch: true })
@@ -222,7 +207,7 @@ try {
         await page.waitFor(() => !!document.querySelector('.mob-empty [data-testid="mobility-add"]'))
         assert.equal(await page.evaluate("document.querySelector('.mob-empty [data-testid=mobility-crew]')"), null)
       }
-      results.push({ scenario, version, scrollBefore, opened, overflowGeometry, blockedPanelScroll, panelScroll, scrollAfter, allSelectedScroll, confirmed: true, explicitScrimDismiss: true })
+      results.push({ scenario, version, scrollBefore, opened, scrollAfter, allSelectedScroll, confirmed: true, explicitScrimDismiss: true })
     } catch (error) {
       await shot('failure').catch(() => {})
       failures.push({ scenario, error: error.stack, state: await page.probe(stateProbe).catch(() => null), diagnostics: await page.diagnose() })

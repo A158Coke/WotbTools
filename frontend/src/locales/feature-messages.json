@@ -495,6 +495,8 @@
     "filters": {
       "title": "筛选",
       "done": "完成",
+      "more": "更多筛选",
+      "less": "收起筛选",
       "remove": "移除筛选：{label}"
     },
     "searchableSelect": {
@@ -1817,6 +1819,8 @@
     "filters": {
       "title": "Filters",
       "done": "Done",
+      "more": "More filters",
+      "less": "Hide filters",
       "remove": "Remove filter: {label}"
     },
     "searchableSelect": {
@@ -3139,6 +3143,8 @@
     "filters": {
       "title": "Фильтры",
       "done": "Готово",
+      "more": "Ещё фильтры",
+      "less": "Скрыть фильтры",
       "remove": "Убрать фильтр: {label}"
     },
     "searchableSelect": {

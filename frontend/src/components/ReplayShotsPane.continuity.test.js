@@ -54,6 +54,7 @@ globalThis.ResizeObserver = ResizeObserverStub
 vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app' }))
 
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
+import { DIALOG_INLINE_KEY } from '../shared/dialog.js'
 import ReplayShotsPane from './ReplayShotsPane.vue'
 import { assetProvider } from '../scene/assetProvider.js'
 import { fetchShotTankData, fetchTankData, storeShotsForViewer, shotViewerQuery } from '../scene/agentData.js'
@@ -80,7 +81,7 @@ afterEach(() => {
 async function mountPane(props = {}) {
   const wrapper = mount(ReplayShotsPane, {
     props: { file: mkFile(), active: true, ...props },
-    global: { mocks: { $t: i18n.t }, provide: { [ONBOARDING_KEY]: guideHost } },
+    global: { mocks: { $t: i18n.t }, provide: { [ONBOARDING_KEY]: guideHost, [DIALOG_INLINE_KEY]: true } },
     attachTo: document.body,
   })
   const shouldDecode = props.active !== false && !props.blockedReason && props.file !== null
@@ -139,7 +140,7 @@ describe('ReplayShotsPane recorder-first review', () => {
     parseAgentShotsFromBytes.mockResolvedValue({ shots: [{ ...own }, { ...enemy }], author_eid: 7 })
     const registerSurface = vi.fn()
     const wrapper = mount(ReplayShotsPane, { props: { file: mkFile(), active: true },
-      global: { mocks: { $t: i18n.t }, provide: { [ONBOARDING_KEY]: { registerSurface } } }, attachTo: document.body })
+      global: { mocks: { $t: i18n.t }, provide: { [ONBOARDING_KEY]: { registerSurface }, [DIALOG_INLINE_KEY]: true } }, attachTo: document.body })
     await vi.waitFor(() => expect(wrapper.findAll('.shot-row')).toHaveLength(1))
     await wrapper.get('#shots-shooter-select').setValue('all')
     await wrapper.get('[data-testid="shot-row-2"]').trigger('click')
@@ -250,7 +251,6 @@ it('compact shot inspector traps Tab focus and returns focus when closed', async
   ], author_eid: 7 })
   const wrapper = await mountPane()
   observers.at(-1).emit(420)
-  guideCompactInspector()
   await nextTick()
   await wrapper.get('[data-testid="shot-row-1"]').trigger('click')
   await flushPromises()
@@ -309,7 +309,7 @@ describe('ReplayShotsPane 自动全屏与连续性（Android 手机 App）', () 
   async function mountAuto(props, fullscreenOptions) {
     const wrapper = mount(ReplayShotsPane, {
       props: { file: mkFile(), active: true, autoFullscreenToken: 1, ...props },
-      global: { mocks: { $t: i18n.t }, provide: { [ONBOARDING_KEY]: guideHost } },
+      global: { mocks: { $t: i18n.t }, provide: { [ONBOARDING_KEY]: guideHost, [DIALOG_INLINE_KEY]: true } },
       attachTo: document.body,
     })
     const request = stubFullscreen(wrapper.get('[data-testid="replay-shots-pane"]').element, fullscreenOptions)

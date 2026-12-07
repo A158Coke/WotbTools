@@ -1,10 +1,11 @@
 <script setup lang="ts">
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, useId, watch } from 'vue'
 import { createReusableTemplate } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { locationForView } from '../app/navigation'
 import { useI18n } from 'vue-i18n'
+import { useHorizontalOverflow } from '../composables/useHorizontalOverflow'
 import { fetchTankEncyclopedia } from '../scene/agentData.js'
 import { loadResearchCatalog } from '../utils/researchCatalog'
 import { normalizeTankCache } from '../utils/tankopediaQuery.js'
@@ -244,6 +245,10 @@ function crewDescription(crew: CrewSettings) {
 function rowCells(key: string) {
   return rendered.value.map(row => mobilityCellId(row.entry.id, key)).join(' ')
 }
+const scrollWrap = ref<HTMLElement | null>(null)
+const tableEl = ref<HTMLElement | null>(null)
+const scrollHintId = useId()
+const { hasHorizontalOverflow } = useHorizontalOverflow(scrollWrap, tableEl, [() => rendered.value.length])
 </script>
 
 <template>
@@ -285,8 +290,10 @@ function rowCells(key: string) {
       </AppButton>
     </EmptyState>
     <p v-if="remaining" class="mob-progress" role="status">{{ t('mobBulk.updating', { count: remaining }) }}</p>
-    <div v-if="entries.length" class="mob-scroll">
-      <div class="mob-table" role="table" :aria-label="t('mobility.compare')" :aria-rowcount="10" :aria-colcount="entries.length + 1">
+    <div v-if="entries.length" ref="scrollWrap" class="mob-scroll" tabindex="0" role="region"
+         :aria-label="t('mobility.compare')"
+         :aria-describedby="hasHorizontalOverflow ? scrollHintId : undefined">
+      <div ref="tableEl" class="mob-table" role="table" :aria-label="t('mobility.compare')" :aria-rowcount="10" :aria-colcount="entries.length + 1">
         <div class="mob-heading" role="rowgroup">
           <div class="mob-cross-header" role="row" :aria-owns="rowCells('header')" :aria-rowindex="1">
             <div role="columnheader"><CrewControl /></div>
@@ -302,10 +309,11 @@ function rowCells(key: string) {
           @remove="remove(row.entry.id)" @move="move(row.entry.id, $event)" @curve="setCurve(row, $event)" />
       </div>
     </div>
+    <p v-if="entries.length && hasHorizontalOverflow" :id="scrollHintId" class="scroll-hint">{{ t('result.scroll_hint') }}</p>
     <MobilityChart v-if="entries.length" :key="key || 'comparison'" ref="chart" :initial-view="chartRestore" :loading="remaining > 0 || selectedCurves.length < entries.length || selectedCurves.some(curve => curve.loading)" :vehicles="selectedCurves" :dataset="dataset" />
     <MobilityBatchDialog v-if="batch && source" :group="batch.group" :source="source" :dataset="dataset" :entries="entries" :contexts="contexts" @close="batch = null" @apply="applyBatch" />
     <AppDialog :open="picker" :title="t('mobility.add')" size="xl" @close="picker = false">
-      <TankCatalogMenu v-if="picker" multiple inline-filters layout="dialog" :tanks="tanks" :state="state" :filters="filters" @update:filters="filters = $event" @confirm="add" @retry="choose" />
+      <TankCatalogMenu v-if="picker" multiple layout="dialog" :tanks="tanks" :state="state" :filters="filters" @update:filters="filters = $event" @confirm="add" @retry="choose" />
     </AppDialog>
     <AppDialog :open="crewOpen" :title="t('agentTanks.configurator.crew_skills')" size="xl" @close="crewOpen = false">
       <template v-if="catalog">
@@ -343,9 +351,10 @@ function rowCells(key: string) {
 .mob-crew-legacy li { overflow-wrap: anywhere; }
 .mob-empty { border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-surface-1); }
 .mob-progress { margin: 0; color: var(--color-text-secondary); font: var(--type-caption); }
-.mob-scroll { min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; }
+.mob-scroll { container-type: inline-size; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; }
+.mob-scroll:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 .mob-table { inline-size: max-content; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-surface-1); display: grid; grid-auto-flow: column; grid-template-rows: auto repeat(9, auto); grid-template-columns: var(--mob-label-width); grid-auto-columns: var(--mob-vehicle-width); justify-content: start; gap: 0; }
-.mob-heading { display: grid; grid-row: 1 / span 10; grid-template-rows: subgrid; position: sticky; inset-inline-start: 0; z-index: var(--z-sticky); background: var(--color-surface-1); }
+.mob-heading { display: grid; grid-row: 1 / span 10; grid-template-rows: subgrid; position: sticky; inset-inline-start: 0; z-index: var(--z-sticky); background: var(--color-surface-1); box-shadow: var(--table-sticky-shadow); }
 .mob-heading > div { padding: var(--space-2) var(--space-3); }
 .mob-heading > div:not(:first-child) { border-top: 1px solid var(--color-border-subtle); }
 .mob-heading .mob-label-group { background: var(--color-surface-2); font-weight: 600; }
@@ -353,8 +362,44 @@ function rowCells(key: string) {
 .mob-heading span small { margin-inline-start: var(--space-2); color: var(--color-text-secondary); font: var(--type-caption); }
 .mob-cross-header { align-self: stretch; display: grid; align-content: center; }
 .mob-cross-header [role="columnheader"] { display: grid; place-items: center; gap: var(--space-2); }
+.mob-table :deep(.mob-col-actions) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); inline-size: 100%; gap: var(--space-1); }
+.mob-table :deep(.mob-col-actions .app-button) { min-inline-size: 0; inline-size: 100%; }
+.mob-table :deep(.mob-col-actions .app-button:first-child) { grid-column: 1 / -1; }
+@media (height <= 520px) {
+  .mob-page { padding: var(--space-3); gap: var(--space-3); }
+  .mob-table { --mob-label-width: 9rem; --mob-vehicle-width: 10.5rem; }
+}
 @media (width < 768px) {
-  .mob-page { --mob-label-width: 9rem; --mob-vehicle-width: 12.5rem; padding: var(--space-3); }
+  .mob-page { padding: var(--space-3) var(--space-2); }
   .mob-page-heading { align-items: start; }
+  .mob-table {
+    --mob-label-width: clamp(5.5rem, 27cqi, 8.5rem);
+    --mob-vehicle-width: clamp(7.5rem, 36.2cqi, 11.5rem);
+  }
+  .mob-heading > div { padding: var(--table-cell-py-compact) var(--table-cell-px-compact); font: var(--type-table-compact); }
+  .mob-heading .mob-cross-header { padding: var(--space-2) var(--space-1); }
+  .mob-heading .mob-label-group { font-weight: 600; }
+  .mob-heading .mob-ground-row { padding-inline-start: var(--space-3); }
+  .mob-heading span { display: block; overflow-wrap: anywhere; }
+  .mob-heading span small { display: block; margin-inline-start: 0; }
+  .mob-crew-button { padding-inline: var(--space-1); font: var(--type-caption); white-space: normal; overflow-wrap: anywhere; }
+  .mob-table :deep(.mob-col header) { padding: var(--space-2) var(--space-1); }
+  .mob-table :deep(.mob-col img) { max-inline-size: 100%; block-size: 2.75rem; }
+  .mob-table :deep(.mob-col-actions) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mob-table :deep(.mob-col-actions .app-button:first-child) {
+    grid-column: auto;
+    padding-inline: var(--space-1);
+    gap: var(--space-1);
+    font: var(--type-caption);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .mob-table :deep(.mob-col-actions .is-ghost) { padding-inline: var(--space-1); }
+}
+@media (pointer: coarse) {
+  .mob-table :deep(.mob-col-actions .app-button) {
+    min-inline-size: var(--hit-min);
+    min-block-size: var(--hit-min);
+  }
 }
 </style>

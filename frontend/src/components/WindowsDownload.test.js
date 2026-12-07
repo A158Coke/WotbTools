@@ -190,3 +190,9 @@ it('copies each unmodified digest and shows the actual clipboard result', async 
   expect(copyText).toHaveBeenNthCalledWith(2, record.pin)
   expect(wrapper.get('details [role=status]').text()).toBe('windowsCopyFailed')
 })
+
+it('does not render a nested <main> landmark inside ViewHost', async () => {
+  await render()
+  expect(wrapper.element.tagName).not.toBe('MAIN')
+  expect(wrapper.find('main').exists()).toBe(false)
+})

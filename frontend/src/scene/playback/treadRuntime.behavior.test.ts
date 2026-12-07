@@ -2,14 +2,29 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import * as THREE from 'three'
 
+const mocks = vi.hoisted(() => ({
+  base: 'http://assets',
+  json: vi.fn<(p: string, init?: RequestInit) => Promise<unknown>>(async (p: string) =>
+    (p === '/tread/textures.json' ? {} : { width: 0.9, space: 1, texture: '/tread/tex.png' })),
+  fetch: vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(),
+  decode: vi.fn<(resp: Response, url: string, opts?: { flipY?: boolean; signal?: AbortSignal }) => Promise<THREE.Texture>>(),
+  closeImage: vi.fn(),
+}))
+
 vi.mock('../assetProvider.js', () => ({
   assetProvider: {
-    json: vi.fn(async (p: string) => (p === '/tread/textures.json' ? {} : { width: 0.9, space: 1, texture: '/tread/tex.png' })),
-    url: (p: string) => 'http://assets' + p,
+    json: (...args: [string, RequestInit?]) => mocks.json(...args),
+    fetch: (...args: [string, RequestInit?]) => mocks.fetch(...args),
+    url: (p: string) => mocks.base + p,
   },
 }))
 
-import { createTreadRuntime } from './treadRuntime.js'
+vi.mock('../textureDecode.js', () => ({
+  decodeTextureFromResponse: (...args: [Response, string, { flipY?: boolean; signal?: AbortSignal }?]) => mocks.decode(...args),
+  closeDecodedImage: (img: unknown) => mocks.closeImage(img),
+}))
+
+import { __resetTreadParamCacheForTest, createTreadRuntime } from './treadRuntime.js'
 import type { TreadRuntimeDeps } from './treadRuntime.js'
 import { createTrailState } from '../treadMarks.js'
 import type { RuntimeVehicle } from './vehicleRuntime.js'
@@ -24,12 +39,13 @@ function makeVehicle(eid: number): RuntimeVehicle {
   } as never as RuntimeVehicle
 }
 
-function makeRuntime(vehicles: RuntimeVehicle[], opts: { treadOn?: boolean } = {}) {
+function makeRuntime(vehicles: RuntimeVehicle[], opts: { treadOn?: boolean; anisotropy?: number; assetSignal?: () => AbortSignal | undefined } = {}) {
   const scene = new THREE.Scene()
   let t = 0
   const deps: TreadRuntimeDeps = {
     store: { treadOn: opts.treadOn ?? true },
-    quality: () => ({ treadMarks: true, anisotropy: 1 }),
+    assetSignal: opts.assetSignal,
+    quality: () => ({ treadMarks: true, anisotropy: opts.anisotropy ?? 1 }),
     getScene: () => scene,
     destroyed: () => false,
     invalidate: vi.fn(),
@@ -56,6 +72,13 @@ function makeRuntime(vehicles: RuntimeVehicle[], opts: { treadOn?: boolean } = {
 const flushAttach = () => new Promise((r) => setTimeout(r, 0))
 
 beforeEach(() => {
+  __resetTreadParamCacheForTest()
+  mocks.base = 'http://assets'
+  mocks.json.mockReset().mockImplementation(async (p: string) =>
+    (p === '/tread/textures.json' ? {} : { width: 0.9, space: 1, texture: '/tread/tex.png' }))
+  mocks.fetch.mockReset().mockResolvedValue({ ok: true, status: 200, body: { cancel: vi.fn(async () => {}) } } as unknown as Response)
+  mocks.decode.mockReset().mockImplementation(async () => new THREE.Texture())
+  mocks.closeImage.mockReset()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
@@ -139,5 +162,96 @@ describe('createTreadRuntime（行为）', () => {
     expect(v1.tread).toBeNull()
     expect(v1.trail).toBeNull()
     expect(v2.tread).toBeNull()
+    expect(mocks.closeImage).toHaveBeenCalled()
+  })
+
+  it('纹理通过 assetProvider.fetch + decodeTextureFromResponse 加载并保持贴图属性一致；非 2xx 时 cancel body 且不显示白块', async () => {
+    const v = makeVehicle(1)
+    const { rt } = makeRuntime([v], { anisotropy: 4 })
+    rt.attachVehicle(v)
+    await flushAttach()
+    const mat = v.treadMesh!.material as THREE.MeshBasicMaterial
+    expect(mocks.fetch).toHaveBeenCalledWith('http://assets/tread/tex.png', expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    expect(mocks.decode).toHaveBeenCalledWith(expect.anything(), 'http://assets/tread/tex.png', expect.objectContaining({ flipY: true, signal: expect.any(AbortSignal) }))
+    expect(mat.map).toBeTruthy()
+    expect(mat.map!.wrapS).toBe(THREE.ClampToEdgeWrapping)
+    expect(mat.map!.wrapT).toBe(THREE.ClampToEdgeWrapping)
+    expect(mat.map!.colorSpace).toBe(THREE.SRGBColorSpace)
+    expect(mat.map!.anisotropy).toBe(4)
+    rt.dispose()
+
+    const cancel = vi.fn(async () => {})
+    mocks.fetch.mockResolvedValueOnce({ ok: false, status: 404, body: { cancel } } as unknown as Response)
+    const vBad = makeVehicle(2)
+    const { rt: rtBad } = makeRuntime([vBad])
+    rtBad.attachVehicle(vBad)
+    await flushAttach()
+    expect(cancel).toHaveBeenCalledOnce()
+    expect((vBad.treadMesh!.material as THREE.MeshBasicMaterial).map).toBeNull()
+    expect(vBad.treadMesh!.visible).toBe(false)
+    rtBad.dispose()
+  })
+
+  it('treadMeta 失败时清除缓存允许重试；静态履带参数跨场复用且按资产 URL 隔离', async () => {
+    // Promise.all 先调 param 再调 meta：安排第 2 次为 meta 失败
+    mocks.json.mockReset()
+      .mockImplementationOnce(async () => ({ width: 0.9, space: 1, texture: '/tread/tex.png' }))
+      .mockRejectedValueOnce(new Error('HTTP 503'))
+      .mockImplementation(async (p: string) =>
+        (p === '/tread/textures.json'
+          ? { textures: { 'tex.png': { scale: 2.5 } } }
+          : { width: 0.9, space: 1, texture: '/tread/tex.png' }))
+
+    const v1 = makeVehicle(1)
+    const v2 = makeVehicle(2)
+    const { rt } = makeRuntime([v1, v2])
+    rt.attachVehicle(v1)
+    await flushAttach()
+    expect(v1.tread?.texScale).toBe(1)
+
+    rt.attachVehicle(v2)
+    await flushAttach()
+    expect(v2.tread?.texScale).toBe(2.5)
+    rt.dispose()
+
+    // 下一场同版本同 tank_id 复用只读履带参数，不再请求 /tread/10002.json
+    const beforeCalls = mocks.json.mock.calls.filter(([p]) => p === '/tread/10002.json').length
+    const vNext = makeVehicle(1)
+    const { rt: rtNext } = makeRuntime([vNext])
+    rtNext.attachVehicle(vNext)
+    await flushAttach()
+    expect(mocks.json.mock.calls.filter(([p]) => p === '/tread/10002.json').length).toBe(beforeCalls)
+    rtNext.dispose()
+
+    // 切换版本 URL 前缀后按 key 隔离重新请求
+    mocks.base = 'http://assets/v/2'
+    const vOtherVer = makeVehicle(1)
+    const { rt: rtOther } = makeRuntime([vOtherVer])
+    rtOther.attachVehicle(vOtherVer)
+    await flushAttach()
+    expect(mocks.json.mock.calls.filter(([p]) => p === '/tread/10002.json').length).toBe(beforeCalls + 1)
+    rtOther.dispose()
+  })
+
+  it('切场 dispose 中止在途纹理请求，且解码迟到时立即释放贴图与位图不泄漏', async () => {
+    let finishDecode!: (tex: THREE.Texture) => void
+    const lateTex = new THREE.Texture({ close: vi.fn() })
+    const lateDispose = vi.spyOn(lateTex, 'dispose')
+    mocks.decode.mockImplementationOnce(() => new Promise<THREE.Texture>(r => { finishDecode = r }))
+
+    const v = makeVehicle(1)
+    const { rt } = makeRuntime([v])
+    rt.attachVehicle(v)
+    await vi.waitFor(() => expect(mocks.fetch).toHaveBeenCalledOnce())
+    const fetchSignal = mocks.fetch.mock.calls[0][1]?.signal
+    expect(fetchSignal?.aborted).toBe(false)
+
+    rt.dispose()
+    expect(fetchSignal?.aborted).toBe(true)
+
+    finishDecode(lateTex)
+    await flushAttach()
+    expect(lateDispose).toHaveBeenCalledOnce()
+    expect(mocks.closeImage).toHaveBeenCalledWith(lateTex.image)
   })
 })

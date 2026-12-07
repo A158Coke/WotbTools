@@ -241,6 +241,7 @@ const modeOptions = computed(() => [
 .map-preview {
   display: flex;
   flex-direction: column;
+  min-inline-size: 0;
   min-height: 100%;
 }
 
@@ -266,6 +267,12 @@ const modeOptions = computed(() => [
 .map-picker-empty { margin: var(--space-4) 0; color: var(--color-text-secondary); font: var(--type-body); }
 @media (width < 768px) {
   .map-picker-tools, .map-picker-search { inline-size: 100%; }
+  .map-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr));
+    gap: var(--space-2);
+  }
+  .map-stage-head { gap: var(--space-2); }
+  .map-bases-switch { margin-inline-start: 0; }
 }
 
 .map-picker-switch {
@@ -325,7 +332,7 @@ const modeOptions = computed(() => [
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
   gap: var(--space-3);
 }
 
@@ -397,29 +404,35 @@ const modeOptions = computed(() => [
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-inline-size: 0;
   min-height: 0;
 }
 
 .map-stage-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
+  min-inline-size: 0;
   padding: var(--space-2) var(--space-3);
 }
 
 .map-stage-name {
+  flex: 1 1 auto;
   font-size: var(--font-size-h3);
   line-height: var(--line-height-h3);
   margin: 0;
-  min-width: 0;
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.map-variant-switch,
 .map-bases-switch,
 .map-mode-switch {
   flex-shrink: 0;
+  max-inline-size: 100%;
 }
 
 .map-bases-switch {
@@ -430,6 +443,7 @@ const modeOptions = computed(() => [
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-inline-size: 0;
   min-height: 0;
 }
 </style>

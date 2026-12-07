@@ -2,7 +2,7 @@
 
 import { nextTick, ref, watch } from 'vue'
 import { createReusableTemplate } from '@vueuse/core'
-import AppDialog from './AppDialog.vue'
+import PlaybackPortraitRosterDialog from './PlaybackPortraitRosterDialog.vue'
 import { mapLabel } from '../utils/helpers.js'
 import { ChevronDown, ChevronUp, PencilRuler, ScanEye } from 'lucide-vue-next'
 import { ANNOT_COLORS, ANNOT_FONT_SIZE, ANNOT_WIDTH_MAX, ANNOT_WIDTH_MIN, canRedo, canUndo } from '../utils/annotation.js'
@@ -405,9 +405,14 @@ defineExpose({
       <div v-if="!uiHidden && inlineStack && detailsState && !portraitRosterOpen" class="pb-inline-area" data-test="pb-inline-area">
         <PortraitDetails />
       </div>
-      <AppDialog v-if="inlineStack" :open="portraitRosterOpen" :portal-to="isFullscreen ? pbRoot : null" :return-focus-to="rosterAnchor"
-        :title="$t('agentReplay.display_roster')" data-test="pb-roster-dialog"
-        @keydown.esc.stop.prevent="closePortraitRoster" @close="closePortraitRoster">
+      <PlaybackPortraitRosterDialog
+        v-if="inlineStack"
+        :open="portraitRosterOpen"
+        :portal-to="isFullscreen ? pbRoot : null"
+        :return-focus-to="rosterAnchor"
+        :title="$t('agentReplay.display_roster')"
+        @close="closePortraitRoster"
+      >
         <PortraitDetails v-if="detailsState" />
         <PlaybackRoster v-else ref="portraitRosterList"
           :gun-marks="gunMarks"
@@ -417,7 +422,7 @@ defineExpose({
           :selected-id="selectedAccountId"
           @select="selectPortraitPlayer"
         />
-      </AppDialog>
+      </PlaybackPortraitRosterDialog>
 
 
       <div v-if="!uiHidden && uiPrefs.showKillfeed && visibleFeed.length" class="pb-kill-feed" data-test="pb-kill-feed" aria-hidden="true">

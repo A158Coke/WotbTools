@@ -51,8 +51,8 @@ const SCENARIOS = [
 const CATALOG_SCENARIOS = [
   { name: 'catalog-desktop', width: 1440, height: 900, touch: false, mode: 'inline' },
   { name: 'catalog-tablet-menu', width: 1024, height: 768, touch: false, mode: 'menu', profile: 'winter', locale: 'ru' },
-  { name: 'catalog-phone-sheet', width: 390, height: 844, touch: true, mode: 'sheet', rotate: true },
-  { name: 'catalog-short-landscape', width: 844, height: 390, touch: true, mode: 'sheet' },
+  { name: 'catalog-phone-inline', width: 390, height: 844, touch: true, mode: 'compact', rotate: true },
+  { name: 'catalog-short-landscape', width: 844, height: 390, touch: true, mode: 'compact' },
 ]
 
 async function catalogState(page, category, ids) {
@@ -176,15 +176,27 @@ async function catalogScenario(page, scenario) {
     await page.tapSelector('[role="option"][data-value=premium]', false)
     await catalogState(page, 'premium', ['9129'])
   } else {
+    assert.equal(await page.evaluate('!!document.querySelector("[data-testid=tank-filters-primary] #tp-nation")'), true, `${scenario.name}: primary inline nation trigger visible without opening a sheet`)
+    assert.equal(await page.evaluate('!!document.querySelector("[role=dialog]")'), false, `${scenario.name}: no modal filter sheet`)
+    await page.tapSelector('#tp-nation')
+    await page.waitFor(() => !!document.querySelector('.catalog-select [role="option"]'), { label: 'compact primary nation menu open' })
+    await assertCatalogMenu(page, '#tp-nation')
+    await assertCatalogIcons(page)
+    await page.client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, page.sessionId)
+    await page.client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, page.sessionId)
+    await page.waitFor(() => !document.querySelector('[role="option"]'), { label: 'compact nation menu closes on Escape' })
     await page.tapSelector('[data-testid=tank-search]')
     await page.client.send('Input.insertText', { text: 'Fixture' }, page.sessionId)
     await page.waitForValue(`new URLSearchParams(location.search).get('q')`, value => value === 'Fixture', { label: 'search committed' })
     await page.tapSelector('[data-testid=filter-toggle]')
-    await page.tapSelector('#tp-category summary')
-    await page.tapSelector('#tp-category [data-value=premium]')
+    await page.waitFor(() => !!document.querySelector('[data-testid="tank-filters"] #tp-category'), { label: 'inline secondary filters expanded' })
+    assert.equal(await page.evaluate('!!document.querySelector("[role=dialog]")'), false, `${scenario.name}: expanding secondary filters keeps inline layout without dialog`)
+    assert.equal(await page.evaluate('document.querySelectorAll("[data-testid=tank-card]").length > 0'), true, `${scenario.name}: results stay visible while secondary filters are open`)
+    await page.tapSelector('#tp-category')
+    await page.waitFor(() => !!document.querySelector('.catalog-select [role="option"]'), { label: 'compact category menu open' })
+    await assertCatalogMenu(page, '#tp-category')
+    await page.tapSelector('[role="option"][data-value=premium]')
     await catalogState(page, 'premium', ['9129'])
-    await page.tapSelector('#tp-nation summary')
-    await assertCatalogIcons(page)
     await saveCatalogScreenshot(page, scenario.name)
     if (scenario.rotate) {
       await page.emulate({ width: 844, height: 390, touch: true })
@@ -192,14 +204,15 @@ async function catalogScenario(page, scenario) {
       assert.equal(await page.evaluate('document.querySelector("[data-testid=tank-search]").value'), 'Fixture')
       await catalogState(page, 'premium', ['9129'])
     }
-    await page.tapSelector('[data-testid=filter-sheet-done]')
-    await page.waitFor(() => !document.querySelector('[role="dialog"]'), { label: 'filter sheet closed' })
+    await page.tapSelector('[data-testid=filter-toggle]')
+    await page.waitFor(() => !document.querySelector('[data-testid="tank-filters"]'), { label: 'inline secondary filters collapsed' })
     await catalogState(page, 'premium', ['9129'])
     assert.equal(await page.evaluate('document.querySelector("[data-testid=tank-search]").value'), 'Fixture')
     if (scenario.rotate) {
       await page.tapSelector('[data-testid=filter-toggle]')
+      await page.waitFor(() => !!document.querySelector('[data-testid="tank-filters"]'), { label: 'secondary filters re-expanded before rotation' })
       await page.emulate({ width: 1440, height: 900, touch: false })
-      await page.waitFor(() => !document.querySelector('[role="dialog"]'), { label: 'sheet closes when rotating into wide layout' })
+      await page.waitFor(() => !!document.querySelector('#tp-category [data-value=premium]'), { label: 'rotates cleanly into wide inline bar' })
       await catalogState(page, 'premium', ['9129'])
       assert.equal(await page.evaluate('document.querySelector("[data-testid=tank-search]").value'), 'Fixture')
     }
@@ -227,14 +240,25 @@ function layoutProbe() {
     }
   }
   const q = selector => document.querySelector(selector)
-  const scroll = q('.tt-scroll') || q('.tt-tiers')
+  const scroll = q('.tt-scroll')
   const ruler = q('.tt-ruler')
   const header = q('.tt-header')
   const tabs = q('.tt-tabs')
-  // 竖屏卡片与网格节点共用 .tt-cell + data-testid（前者多一个 .tt-tier-cell），
-  // 单一选择器同时覆盖两种形态；两种形态都必须看到封面布旗层。
+  const body = q('.tt-body')
+  const bodyRect = rect(body)
+  const rawW = Number(q('.tt-edges')?.getAttribute('width') || 0)
+  const scale = bodyRect && rawW > 0 ? Math.round((bodyRect.width / rawW) * 1000) / 1000 : null
   const icon = q('.tt-cell[data-testid="techtree-cell-Fixture_10_1"] .tt-card-icon')
   const coverImg = icon?.querySelector('.tank-cover-flag img')
+  const zoomButtons = ['techtree-zoom-out', 'techtree-zoom-reset', 'techtree-zoom-in', 'techtree-zoom-fit'].map(id => {
+    const el = q(`[data-testid="${id}"]`)
+    const r = rect(el)
+    return {
+      id,
+      rect: r,
+      visible: !!r && r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1,
+    }
+  })
   return {
     viewport: { width: innerWidth, height: innerHeight },
     document: {
@@ -247,23 +271,43 @@ function layoutProbe() {
     tankopedia: rect(header?.querySelector('[data-testid="techtree-tankopedia"]')),
     tabs: rect(tabs),
     tabRows: tabs ? new Set([...tabs.children].map((element) => Math.round(element.getBoundingClientRect().top))).size : null,
-    scroll: scroll ? { ...rect(scroll), clientTop: scroll.clientTop, clientHeight: scroll.clientHeight, scrollHeight: scroll.scrollHeight } : null,
+    grid: !!q('[data-testid="techtree-grid"]'),
+    scroll: scroll ? {
+      ...rect(scroll),
+      clientTop: scroll.clientTop,
+      clientLeft: scroll.clientLeft,
+      clientWidth: scroll.clientWidth,
+      clientHeight: scroll.clientHeight,
+      scrollWidth: scroll.scrollWidth,
+      scrollHeight: scroll.scrollHeight,
+    } : null,
+    sizer: rect(q('.tt-stage-sizer')),
+    body: bodyRect,
+    scale,
+    fitMode: q('[data-testid="techtree-zoom-fit"]')?.dataset.fitMode ?? null,
     ruler: rect(ruler),
     tabBar: !!q('[data-testid="app-tab-bar"]'),
     cells: document.querySelectorAll('.tt-cell').length,
+    edges: document.querySelectorAll('path.tt-edge').length,
     tierRows: document.querySelectorAll('.tt-tier-row').length,
     iconFrame: rect(icon),
     // 坦克图是 .tt-card-icon 的直接子元素；:scope 避免命中 TankCoverNation 的布旗 img。
     iconImage: rect(icon?.querySelector(':scope > img')),
     iconCoverLoaded: !!coverImg && coverImg.complete && coverImg.naturalWidth > 0,
     typeFilter: rect(q('[data-testid="techtree-type-filter"]')),
-    smallestCell: [...document.querySelectorAll('.tt-tier-cell')].reduce((min, el) => { const r = el.getBoundingClientRect(); return Math.min(min, r.height, r.width) }, Infinity),
+    zoomControls: rect(q('[data-testid="techtree-zoom-controls"]')),
+    zoomButtons,
+    smallestCell: [...document.querySelectorAll('.tt-cell')].reduce((min, el) => { const r = el.getBoundingClientRect(); return Math.min(min, r.height, r.width) }, Infinity),
   }
 }
 
 function assertScenario(scenario, layout) {
   const label = scenario.name
+  assert.equal(layout.grid, true, `${label}: 必须渲染统一拓扑画布 techtree-grid`)
+  assert.equal(layout.tierRows, 0, `${label}: 不得渲染已废除的竖屏无连线列表（tierRows=${layout.tierRows}）`)
+  assert.equal(layout.typeFilter, null, `${label}: 不得渲染已废除的车种筛选条`)
   assert.ok(layout.cells >= ROWS * COLS, `${label}: 科技树未完整渲染（cells=${layout.cells}）`)
+  assert.ok(layout.edges > 0, `${label}: 缺少 SVG 研发连线 path.tt-edge（edges=${layout.edges}）`)
   assert.equal(layout.banner, false, `${label}: 科技树不渲染装饰横幅`)
   assert.ok(layout.header.height <= 60, `${label}: 标题栏应为单行（height=${layout.header.height}）`)
   assert.ok(layout.title && layout.tankopedia && layout.title.right <= layout.tankopedia.left,
@@ -282,14 +326,14 @@ function assertScenario(scenario, layout) {
     layout.document.scrollWidth <= layout.viewport.width,
     `${label}: 页面横向溢出（scrollWidth=${layout.document.scrollWidth} > ${layout.viewport.width}）`,
   )
-  if (scenario.portrait) {
-    assert.equal(layout.ruler, null, `${label}: 竖屏不得渲染等级标尺`)
-    assert.equal(layout.tierRows, ROWS, `${label}: 每个等级一行（rows=${layout.tierRows}）`)
-    assert.equal(layout.tabRows, 1, `${label}: 国别页签必须单行横滑（rows=${layout.tabRows}）`)
-    assert.ok(layout.typeFilter && layout.typeFilter.bottom <= layout.scroll.top + 1, `${label}: 车种分段必须在等级列表之上`)
-    assert.ok(layout.smallestCell >= 44, `${label}: 坦克卡片触控尺寸不足（${layout.smallestCell}px）`)
-    assert.deepEqual(layout.iconImage, layout.iconFrame, `${label}: 无裁剪变换的封面图应恰好填满自己的图标盒`)
-    return
+  assert.ok(layout.smallestCell >= 44, `${label}: 节点触控尺寸不足 44×44（${layout.smallestCell}px）`)
+  assert.ok(layout.zoomControls, `${label}: 缺少缩放控制栏 techtree-zoom-controls`)
+  for (const button of layout.zoomButtons) {
+    assert.equal(button.visible, true, `${label}: 缩放按钮 ${button.id} 不可见或超出视口`)
+    assert.ok(
+      button.rect.width >= 44 && button.rect.height >= 44,
+      `${label}: 缩放按钮 ${button.id} 触控尺寸不足 44×44（${button.rect.width}×${button.rect.height}）`,
+    )
   }
   assert.ok(layout.ruler, `${label}: 缺少等级条`)
   assert.ok(
@@ -303,12 +347,174 @@ function assertScenario(scenario, layout) {
   const visibleBottom = layout.scroll.top + layout.scroll.clientTop + layout.scroll.clientHeight
   assert.ok(Math.abs(layout.ruler.bottom - visibleBottom) <= 1,
     `${label}: 等级条应贴合树视口底部（${layout.ruler.bottom} ≠ ${visibleBottom}）`)
+  if (scenario.portrait) {
+    assert.equal(layout.tabRows, 1, `${label}: 国别页签必须单行横滑（rows=${layout.tabRows}）`)
+    assert.ok(
+      layout.scale != null && layout.scale < 1 && layout.scale >= 0.6,
+      `${label}: 竖屏初始缩放应为适度缩放（scale=${layout.scale}）`,
+    )
+    assert.equal(layout.iconCoverLoaded, true, `${label}: 节点封面布旗未加载`)
+    assert.ok(layout.iconImage && layout.iconFrame, `${label}: 缺少节点图标盒或图标`)
+    for (const key of ['top', 'bottom', 'left', 'right', 'width', 'height']) {
+      assert.ok(
+        Math.abs(layout.iconImage[key] - layout.iconFrame[key]) <= 1,
+        `${label}: 缩放态无裁剪封面图 ${key} 偏差超 1px（${layout.iconImage[key]} vs ${layout.iconFrame[key]}）`,
+      )
+    }
+  } else {
+    assert.ok(
+      layout.scale != null && Math.abs(layout.scale - 1) <= 0.01,
+      `${label}: 非竖屏初始缩放应为 100%（scale=${layout.scale}）`,
+    )
+  }
   if (scenario.landscape) {
     assert.ok(
       layout.scroll.height >= NODE_H * 2,
       `${label}: 矮横屏树视口只有 ${layout.scroll.height}px（应至少 ${NODE_H * 2}px）`,
     )
   }
+}
+
+async function assertScrollMatchesScaledTree(page, label) {
+  const bounds = await page.probe(() => {
+    const scroll = document.querySelector('.tt-scroll')
+    const sizer = document.querySelector('.tt-stage-sizer')
+    const body = document.querySelector('.tt-body')
+    const ruler = document.querySelector('.tt-ruler')
+    const bodyRect = body.getBoundingClientRect()
+    const rulerRect = ruler.getBoundingClientRect()
+    const prevLeft = scroll.scrollLeft
+    const prevTop = scroll.scrollTop
+
+    scroll.scrollLeft = scroll.scrollWidth
+    scroll.scrollTop = scroll.scrollHeight
+    const endScrollRect = scroll.getBoundingClientRect()
+    const endBodyRect = body.getBoundingClientRect()
+    const endRulerRect = ruler.getBoundingClientRect()
+    const maxScrollLeft = scroll.scrollWidth - scroll.clientWidth
+    const maxScrollTop = scroll.scrollHeight - scroll.clientHeight
+
+    // 校验边缘卡片（连同 4px 焦点环余量）与边缘连线箭头完整落在 sizer 裁切边界内
+    const sizerRect = sizer.getBoundingClientRect()
+    const firstCard = document.querySelector('[data-testid="techtree-cell-Fixture_1_1"] .tt-card')?.getBoundingClientRect()
+    const lastCard = document.querySelector('[data-testid="techtree-cell-Fixture_10_4"] .tt-card')?.getBoundingClientRect()
+    const edges = [...document.querySelectorAll('path.tt-edge')].map(el => el.getBoundingClientRect())
+    const edgeOutOfSizer = edges.some(r =>
+      r.left < sizerRect.left - 1 || r.right > sizerRect.right + 1
+      || r.top < sizerRect.top - 1 || r.bottom > sizerRect.bottom + 1,
+    )
+
+    scroll.scrollLeft = prevLeft
+    scroll.scrollTop = prevTop
+    const scrollRight = endScrollRect.left + scroll.clientLeft + scroll.clientWidth
+    return {
+      clientWidth: scroll.clientWidth,
+      clientHeight: scroll.clientHeight,
+      scrollWidth: scroll.scrollWidth,
+      scrollHeight: scroll.scrollHeight,
+      bodyWidth: bodyRect.width,
+      bodyHeight: bodyRect.height,
+      rulerHeight: rulerRect.height,
+      maxScrollLeft,
+      maxScrollTop,
+      endRightGap: Math.round((scrollRight - endBodyRect.right) * 10) / 10,
+      endBottomGap: Math.round((endRulerRect.top - endBodyRect.bottom) * 10) / 10,
+      firstCardMarginOk: !!firstCard && firstCard.left - sizerRect.left >= 4 && firstCard.top - sizerRect.top >= 4,
+      lastCardMarginOk: !!lastCard && sizerRect.right - lastCard.right >= 4 && sizerRect.bottom - lastCard.bottom >= 4,
+      edgeOutOfSizer,
+      smallestCell: [...document.querySelectorAll('.tt-cell')].reduce((min, el) => {
+        const r = el.getBoundingClientRect()
+        return Math.min(min, r.height, r.width)
+      }, Infinity),
+    }
+  })
+
+  const expectedMaxW = Math.max(bounds.clientWidth, Math.ceil(bounds.bodyWidth)) + 2
+  const expectedMaxH = Math.max(bounds.clientHeight, Math.ceil(bounds.bodyHeight + bounds.rulerHeight)) + 2
+  assert.ok(
+    bounds.scrollWidth <= expectedMaxW,
+    `${label}: 缩小后横向滚动范围仍被未缩放画布撑大（scrollWidth=${bounds.scrollWidth} > expectedMaxW=${expectedMaxW}）`,
+  )
+  assert.ok(
+    bounds.scrollHeight <= expectedMaxH,
+    `${label}: 缩小后纵向滚动范围仍被未缩放画布撑大（scrollHeight=${bounds.scrollHeight} > expectedMaxH=${expectedMaxH}）`,
+  )
+  if (bounds.maxScrollLeft > 2) {
+    assert.ok(Math.abs(bounds.endRightGap) <= 2, `${label}: 滚到最右侧时画布右缘留白过大（gap=${bounds.endRightGap}px）`)
+  }
+  if (bounds.maxScrollTop > 2) {
+    assert.ok(Math.abs(bounds.endBottomGap) <= 2, `${label}: 滚到最底部时画布与等级标尺间留白过大（gap=${bounds.endBottomGap}px）`)
+  }
+  assert.equal(bounds.firstCardMarginOk && bounds.lastCardMarginOk, true, `${label}: 边缘卡片焦点环安全留白被 sizer 裁切`)
+  assert.equal(bounds.edgeOutOfSizer, false, `${label}: SVG 研发连线箭头超出 sizer 裁剪边界`)
+  assert.ok(bounds.smallestCell >= 44, `${label}: 当前缩放态节点触控尺寸跌破 44×44（${bounds.smallestCell}px）`)
+  return bounds
+}
+
+async function assertZoomControls(page, scenario) {
+  const label = scenario.name
+  const bodyWidth = () => page.evaluate("Math.round(document.querySelector('.tt-body').getBoundingClientRect().width * 10) / 10")
+  const assertNoOverflow = async (step) => {
+    const overflow = await page.evaluate('document.documentElement.scrollWidth > innerWidth')
+    assert.equal(overflow, false, `${label} (${step}): 缩放后出现页面横向溢出`)
+  }
+  const initialWidth = await bodyWidth()
+
+  // 初始缩放态即验证滚动范围跟随实际树尺寸
+  await assertScrollMatchesScaledTree(page, `${label} initial-zoom`)
+
+  const expectedFitMode = scenario.portrait ? 'min' : 'fit'
+  assert.equal(
+    await page.evaluate("document.querySelector('[data-testid=\"techtree-zoom-fit\"]')?.dataset.fitMode"),
+    expectedFitMode,
+    `${label}: fit 按钮语义应为 ${expectedFitMode}`,
+  )
+
+  await page.tapSelector('[data-testid="techtree-zoom-fit"]', scenario.touch)
+  await page.waitForValue(
+    "document.querySelector('.tt-body').getBoundingClientRect().width",
+    width => width < initialWidth - 10,
+    { label: `${label}: zoom-fit reduces canvas width` },
+  )
+  await assertNoOverflow('zoom-fit')
+  const fitBounds = await assertScrollMatchesScaledTree(page, `${label} zoom-fit`)
+  if (expectedFitMode === 'min') {
+    assert.equal(
+      await page.evaluate("document.querySelector('[data-testid=\"techtree-zoom-out\"]')?.disabled"),
+      true,
+      `${label}: 缩到可交互最小时缩小按钮应禁用`,
+    )
+    assert.ok(fitBounds.maxScrollLeft > 0 || fitBounds.maxScrollTop > 0, `${label}: 缩到最小时保留平移浏览能力`)
+  } else {
+    assert.ok(
+      fitBounds.scrollWidth <= fitBounds.clientWidth + 2 && fitBounds.scrollHeight <= fitBounds.clientHeight + 2,
+      `${label}: fit 模式点击适应全树后应真实完整放入视口（${JSON.stringify(fitBounds)}）`,
+    )
+  }
+
+  await page.tapSelector('[data-testid="techtree-zoom-reset"]', scenario.touch)
+  await page.waitForValue(
+    "document.querySelector('.tt-body').getBoundingClientRect().width",
+    width => Math.abs(width - COLS * NODE_W) <= 1.5,
+    { label: `${label}: zoom-reset restores 100% width` },
+  )
+  await assertNoOverflow('zoom-reset')
+
+  await page.tapSelector('[data-testid="techtree-zoom-in"]', scenario.touch)
+  await page.waitForValue(
+    "document.querySelector('.tt-body').getBoundingClientRect().width",
+    width => width > COLS * NODE_W + 10,
+    { label: `${label}: zoom-in enlarges canvas width` },
+  )
+  await assertNoOverflow('zoom-in')
+
+  await page.tapSelector('[data-testid="techtree-zoom-out"]', scenario.touch)
+  await page.waitForValue(
+    "document.querySelector('.tt-body').getBoundingClientRect().width",
+    width => Math.abs(width - COLS * NODE_W) <= 1.5,
+    { label: `${label}: zoom-out restores 100% width` },
+  )
+  await assertNoOverflow('zoom-out')
 }
 
 async function assertMousePan(page) {
@@ -417,6 +623,7 @@ try {
       }
       const layout = await page.probe(layoutProbe)
       assertScenario(scenario, layout)
+      if (scenario.portrait || scenario.name === 'tablet-768x1024') await assertZoomControls(page, scenario)
       if (scenario.name === 'phone-390x844') await nationKeyboardNavigation(page)
       if (scenario.name === 'mouse-850x760') await assertMousePan(page)
       if (scenario.name === 'desktop-1440x900') await assertShortTreeCentered(page, origin, assets.origin)
@@ -425,7 +632,8 @@ try {
         tabs: layout.tabRows,
         scroll: layout.scroll.height,
         rulerBottom: layout.ruler?.bottom ?? null,
-        tierRows: layout.tierRows,
+        scale: layout.scale,
+        edges: layout.edges,
       })}`)
 
 

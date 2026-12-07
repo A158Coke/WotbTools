@@ -130,4 +130,8 @@ function preset(kind: 'stock' | 'top') {
 .mob-col > .mob-group { padding-block: var(--space-2); background: var(--color-surface-2); }
 .mob-col > span { font-variant-numeric: tabular-nums; border-top: 1px solid var(--color-border-subtle); padding: var(--space-2); }
 .mob-col img { object-fit: contain; max-width: 9rem; height: 4rem; }
+@media (width < 768px) {
+  .mob-col > span { padding: var(--table-cell-py-compact) var(--table-cell-px-compact); font: var(--type-table-compact); }
+  .mob-col > .mob-group { padding-block: var(--table-cell-py-compact); }
+}
 </style>

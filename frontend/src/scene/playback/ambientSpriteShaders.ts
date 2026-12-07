@@ -4,14 +4,20 @@ import type { ParticleBlend } from './particleBlending.js'
 import { softParticleDistance, softParticleFragment, softParticleOutput,
   softParticleVertex } from './softParticleShader.js'
 
-// Uniform arrays are sized to the authored key counts. A fixed 64-entry table
-// per curve would push a 32-frame sprite past the 256 vertex-uniform vectors a
-// minimal WebGL2 device guarantees, failing to link even for short curves.
-function curveFunction(name: string, array: string, count: number, segmented: boolean) {
+export const MAX_SPRITE_SIZE_KEYS = 64
+export const MAX_SPRITE_ALPHA_RAMP_KEYS = 8
+export const MAX_SPRITE_COLOR_KEYS = 24
+export const MAX_SPRITE_FADE_KEYS = 16
+
+// Fixed-capacity curve uniforms with runtime count uniforms avoid compiling a
+// separate WebGL program per authored key count while staying within WebGL2's
+// 256-vector minimum vertex uniform budget (64+64+8+24+16+64 = 240 <= 256).
+function curveFunction(name: string, array: string, maxCount: number, countUniform: string, segmented: boolean) {
   return `
         float ${name}(float t) {
           if (t <= ${array}[0].x) return ${array}[0].y;
-          for (int i = 1; i < ${count}; i++) {
+          for (int i = 1; i < ${maxCount}; i++) {
+            if (i >= ${countUniform}) break;
             vec4 a = ${array}[i - 1];
             vec4 b = ${array}[i];
             if (t < b.x) {
@@ -25,11 +31,11 @@ function curveFunction(name: string, array: string, count: number, segmented: bo
               return mix(lo, hi, u);
             }
           }
-          return ${array}[${count - 1}].y;
+          return ${array}[${maxCount - 1}].y;
         }`
 }
 
-export function ambientSpriteVertex(sizeXKeys: number, sizeYKeys: number, alphaKeys: number) {
+export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _alphaKeys?: number) {
   return `
       #include <common>
       #include <logdepthbuf_pars_vertex>
@@ -45,11 +51,13 @@ export function ambientSpriteVertex(sizeXKeys: number, sizeYKeys: number, alphaK
       uniform float uStopAt;
       uniform vec2 uInterval;
       uniform float uFps;
+      uniform int uFrameCount;
       uniform float uLoopFrames;
       uniform float uBlendFrames;
       uniform int uAxis;
       #if COLOR_KEYS > 0
-        uniform vec4 uColorRamp[COLOR_KEYS];
+        uniform vec4 uColorRamp[${MAX_SPRITE_COLOR_KEYS}];
+        uniform int uColorRampCount;
         varying vec3 vColor;
       #endif
       uniform vec2 uSize;
@@ -65,19 +73,22 @@ export function ambientSpriteVertex(sizeXKeys: number, sizeYKeys: number, alphaK
         uniform float uFrameSeed;
       #endif
       #if SIZE_KEYS > 0
-        uniform vec4 uSizeRampX[${sizeXKeys}];
-        uniform vec4 uSizeRampY[${sizeYKeys}];
+        uniform vec4 uSizeRampX[${MAX_SPRITE_SIZE_KEYS}];
+        uniform vec4 uSizeRampY[${MAX_SPRITE_SIZE_KEYS}];
+        uniform int uSizeRampXCount;
+        uniform int uSizeRampYCount;
       #endif
       #if ALPHA_RAMP
-        uniform vec4 uAlphaRamp[${alphaKeys}];
+        uniform vec4 uAlphaRamp[${MAX_SPRITE_ALPHA_RAMP_KEYS}];
+        uniform int uAlphaRampCount;
         uniform int uAlphaSteps;
       #endif
       #if SIZE_KEYS > 0
-        ${curveFunction('sizeCurveX', 'uSizeRampX', sizeXKeys, false)}
-        ${curveFunction('sizeCurveY', 'uSizeRampY', sizeYKeys, false)}
+        ${curveFunction('sizeCurveX', 'uSizeRampX', MAX_SPRITE_SIZE_KEYS, 'uSizeRampXCount', false)}
+        ${curveFunction('sizeCurveY', 'uSizeRampY', MAX_SPRITE_SIZE_KEYS, 'uSizeRampYCount', false)}
       #endif
       #if ALPHA_RAMP
-        ${curveFunction('alphaCurveAt', 'uAlphaRamp', alphaKeys, true)}
+        ${curveFunction('alphaCurveAt', 'uAlphaRamp', MAX_SPRITE_ALPHA_RAMP_KEYS, 'uAlphaRampCount', true)}
       #endif
       ${alphaSegmentsGlsl}
       uniform vec2 uPivot;
@@ -87,7 +98,8 @@ export function ambientSpriteVertex(sizeXKeys: number, sizeYKeys: number, alphaK
       vec4 frameAt(int index, float row) {
         return texture2D(uFrameData, vec2((float(index) + 0.5) / 64.0, (row + 0.5) / 2.0));
       }
-      uniform vec2 uAlpha[FADE_KEYS];
+      uniform vec2 uAlpha[${MAX_SPRITE_FADE_KEYS}];
+      uniform int uAlphaCount;
       uniform vec4 uLodDistances;
       uniform vec4 uLodMask;
       varying vec2 vAtlasUv;
@@ -102,7 +114,8 @@ export function ambientSpriteVertex(sizeXKeys: number, sizeYKeys: number, alphaK
 
       float opacityAt(float t) {
         float alpha = uAlpha[0].y;
-        for (int i = 1; i < FADE_KEYS; i++) {
+        for (int i = 1; i < ${MAX_SPRITE_FADE_KEYS}; i++) {
+          if (i >= uAlphaCount) break;
           vec2 a = uAlpha[i - 1];
           vec2 b = uAlpha[i];
           alpha = mix(a.y, b.y, clamp((t - a.x) / (b.x - a.x), 0.0, 1.0));
@@ -179,7 +192,8 @@ export function ambientSpriteVertex(sizeXKeys: number, sizeYKeys: number, alphaK
         #if COLOR_KEYS > 0
           float normalizedAge = age / uLife;
           vColor = uColorRamp[0].yzw;
-          for (int i = 1; i < COLOR_KEYS; i++) {
+          for (int i = 1; i < ${MAX_SPRITE_COLOR_KEYS}; i++) {
+            if (i >= uColorRampCount) break;
             vec4 a = uColorRamp[i - 1];
             vec4 b = uColorRamp[i];
             vColor = mix(a.yzw, b.yzw, clamp((normalizedAge - a.x) / (b.x - a.x), 0.0, 1.0));
@@ -202,11 +216,11 @@ export function ambientSpriteVertex(sizeXKeys: number, sizeYKeys: number, alphaK
           float spawn = floor(layerTime / uLife);
           float effectCycle = floor(max(uTime - uOffset, 0.0) / uDuration);
           float frameRandom = fract(sin(dot(vec3(uFrameSeed, spawn, effectCycle), vec3(12.9898, 78.233, 23.014))) * 43758.5453);
-          frameNumber += floor(frameRandom * float(FRAME_COUNT));
+          frameNumber += floor(frameRandom * float(uFrameCount));
         #endif
-        int frame = int(uLoopFrames > 0.5 ? mod(frameNumber, float(FRAME_COUNT)) : min(frameNumber, float(FRAME_COUNT - 1)));
+        int frame = int(uLoopFrames > 0.5 ? mod(frameNumber, float(uFrameCount)) : min(frameNumber, float(uFrameCount - 1)));
         vec2 corner = vec2(uv.x, 1.0 - uv.y);
-        int nextFrame = uLoopFrames > 0.5 ? (frame + 1) % FRAME_COUNT : min(frame + 1, FRAME_COUNT - 1);
+        int nextFrame = uLoopFrames > 0.5 ? int(mod(float(frame + 1), float(uFrameCount))) : min(frame + 1, uFrameCount - 1);
         // Place both crops in the same full sprite before blending their pixels.
         bool blendFrames = uBlendFrames > 0.5 && nextFrame != frame;
         vec4 trim = frameAt(frame, 1.0);

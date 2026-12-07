@@ -9,6 +9,8 @@ import { createLoadRetry } from './armorHighlightPolicy.js'
 import type { ArmorHighlightFrame, ArmorHighlightPerfStats, ArmorRenderTargetStats } from './armorHighlightTypes.js'
 import { createArmorShaderContext, createDepthStencilTexture, standardDepthMaterial } from '../viewer/armorShaders.js'
 import { useFaceNormals } from '../viewer/armorPlateModel.js'
+import { disposeObject3D } from '../materialDispose.js'
+import { anyAbortSignal } from './abortSignal.js'
 
 export { OCCLUDER_LAYER } from './armorHighlightPick.js'
 const SCISSOR_MARGIN_PX = 2
@@ -61,11 +63,14 @@ export function isSolidOccluder(object: Object3D): boolean {
 }
 
 
-export function createArmorHighlight({ renderer, assetProvider }: {
+export function createArmorHighlight({ renderer, assetProvider, signal: outerSignal }: {
   renderer: WebGLRenderer
-  assetProvider: { bytes(path: string): Promise<Uint8Array> }
+  assetProvider: { bytes(path: string, init?: RequestInit): Promise<Uint8Array> }
+  signal?: AbortSignal
 }): { render(frame: ArmorHighlightFrame): void; prefetch(vehicles: AimedVehicleCandidate[]): void; prewarm(camera: PerspectiveCamera): void; releaseRenderTargets(): void; dispose(): void } {
   const shaders = createArmorShaderContext()
+  const loadAbort = new AbortController()
+  const loadSignal = anyAbortSignal([outerSignal, loadAbort.signal])
   const templates = new Map<number, Promise<Object3D | null>>()
   const targets = new Map<number, { glb: Group; armor: BuiltTarget | null }>()
   const pending = new Set<number>()
@@ -128,18 +133,39 @@ export function createArmorHighlight({ renderer, assetProvider }: {
     try { renderer.render(scene, camera) } finally { if (started) frame.gpu?.end() }
   }
 
-  function loadTemplate(tankId: number, url: string): Promise<Object3D | null> {
+  function loadTemplate(tankId: number, url: string, signal?: AbortSignal): Promise<Object3D | null> {
+    if (disposed || loadSignal.signal.aborted || signal?.aborted) return Promise.resolve(null)
     const cached = templates.get(tankId)
     if (cached) return cached
-    const promise: Promise<Object3D | null> = assetProvider.bytes(url)
-      .then((bytes) => new Promise<Object3D | null>((resolve) => {
-        new GLTFLoader().parse(bytes.buffer as ArrayBuffer, '', (gltf) => resolve(gltf.scene), () => resolve(null))
-      }))
-      .then((model) => { if (model) useFaceNormals(model); return model })
-      .catch((error) => { console.warn('[playback] armor 模型加载失败 tank_id=' + tankId + ':', error); return null })
+    const reqAbort = signal ? anyAbortSignal([loadSignal.signal, signal]) : null
+    const reqSignal = reqAbort ? reqAbort.signal : loadSignal.signal
+    const promise: Promise<Object3D | null> = assetProvider.bytes(url, { signal: reqSignal })
+      .then((bytes) => {
+        if (disposed || reqSignal.aborted) return null
+        return new Promise<Object3D | null>((resolve) => {
+          new GLTFLoader().parse(bytes.buffer as ArrayBuffer, '', (gltf) => resolve(gltf.scene), () => resolve(null))
+        })
+      })
       .then((model) => {
+        if (!model) return null
+        if (disposed || reqSignal.aborted) {
+          disposeObject3D(model)
+          return null
+        }
+        useFaceNormals(model)
+        return model
+      })
+      .catch((error) => {
+        if (!disposed && !reqSignal.aborted) console.warn('[playback] armor 模型加载失败 tank_id=' + tankId + ':', error)
+        return null
+      })
+      .then((model) => {
+        reqAbort?.dispose()
         if (model) templateRetry.succeed(tankId)
-        else { templates.delete(tankId); templateRetry.fail(tankId) }
+        else {
+          templates.delete(tankId)
+          if (!disposed && !reqSignal.aborted) templateRetry.fail(tankId)
+        }
         return model
       })
     templates.set(tankId, promise)
@@ -182,7 +208,11 @@ export function createArmorHighlight({ renderer, assetProvider }: {
       u.spacedArmorDepth.value = spaced.depthTexture
       u.spacedSatGuard.value = satGuard
       u.inverseProjectionMatrix.value = camera.projectionMatrixInverse
-      if (u.spacedRect) u.spacedRect.value = spacedRect.clone()
+      if (u.spacedRect) {
+        const cur = u.spacedRect.value as THREE.Vector4 | undefined
+        if (cur?.isVector4) cur.copy(spacedRect)
+        else u.spacedRect.value = spacedRect.clone()
+      }
     })
   }
 
@@ -367,10 +397,12 @@ export function createArmorHighlight({ renderer, assetProvider }: {
   function dispose(): void {
     if (disposed) return
     disposed = true
+    loadAbort.abort()
+    loadSignal.dispose()
     for (const target of targets.values()) armorTargets.disposeTarget(target.armor)
     targets.clear()
     for (const promise of templates.values()) {
-      promise.then((model) => model?.traverse((node) => (node as Mesh).geometry?.dispose()))
+      promise.then((model) => { if (model) disposeObject3D(model) })
     }
     templates.clear()
     disposeTargets()
@@ -383,6 +415,7 @@ export function createArmorHighlight({ renderer, assetProvider }: {
   function prewarm(camera: PerspectiveCamera): void {
     if (warmMaterials || disposed) return
     if (typeof renderer.compile !== 'function') return
+    let geo: THREE.BoxGeometry | null = null
     try {
       const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
       const clippedDepth = depthMaterials.externalDepth.clone()
@@ -397,7 +430,7 @@ export function createArmorHighlight({ renderer, assetProvider }: {
         shaders.externalMaterial(20, 200, null), shaders.externalMaterial(20, 200, clipPlane),
         shaders.moduleStateMaterial(null), shaders.moduleStateMaterial(clipPlane),
       ]
-      const geo = new THREE.BoxGeometry(1, 1, 1)
+      geo = new THREE.BoxGeometry(1, 1, 1)
       const scene = new THREE.Scene()
       for (const material of warmMaterials) {
         const mesh = new THREE.Mesh(geo, material)
@@ -410,6 +443,8 @@ export function createArmorHighlight({ renderer, assetProvider }: {
       scene.clear()
     } catch (e) {
       console.warn('[playback] armor 材质预热失败（忽略）:', e)
+    } finally {
+      geo?.dispose()
     }
   }
 

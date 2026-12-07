@@ -1,12 +1,26 @@
 import * as THREE from 'three'
 import { assetProvider } from '../assetProvider.js'
-import { disposeObject3D } from '../materialDispose.js'
+import { collectMaterialTextures, disposeObject3D } from '../materialDispose.js'
 import { buildAmbientParticles } from './ambientParticles.js'
 import { parsePlaybackGltf } from './playbackGltf.js'
 
 type Layer = THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
 type Muzzle = { group: THREE.Group; materials: THREE.ShaderMaterial[] }
 type Preset = Muzzle & { end: number; complete: boolean; spare: Muzzle[] }
+
+function collectRetainedResources(root: THREE.Object3D): Set<object> {
+  const keep = new Set<object>()
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (mesh.geometry) keep.add(mesh.geometry)
+    const mats = Array.isArray(mesh.material) ? mesh.material : (mesh.material ? [mesh.material] : [])
+    for (const mat of mats) {
+      keep.add(mat)
+      for (const tex of collectMaterialTextures(mat)) keep.add(tex)
+    }
+  })
+  return keep
+}
 
 function instanceFor(preset: Preset): Muzzle {
   const spare = preset.spare.pop()
@@ -36,7 +50,8 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
   bindFog?: (root: THREE.Object3D) => void) {
   const root = new THREE.Group()
   root.name = 'AuthoredMuzzleParticles'
-  const presets = new Map<string, Preset | null>()
+  const presets = new Map<string, Preset>()
+  const pending = new Map<string, Set<() => void>>()
   const active = new Map<number, { preset: Preset; instance: Muzzle; start: number }>()
   const right = new THREE.Vector3()
   const up = new THREE.Vector3()
@@ -46,32 +61,73 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
   let controller = new AbortController()
 
   function prepare(path: string, onReady: () => void) {
-    if (presets.get(path)) {
+    if (presets.has(path)) {
       // A vehicle that loads after the shared preset is ready still needs the
       // caller's seek restore pass for shots that were already replayed.
       onReady()
       return
     }
-    if (presets.has(path)) return
-    presets.set(path, null)
+    const existing = pending.get(path)
+    if (existing) {
+      existing.add(onReady)
+      return
+    }
+    const callbacks = new Set<() => void>([onReady])
+    pending.set(path, callbacks)
     const signal = controller.signal
     void (async () => {
-      const bytes = await assetProvider.bytes('/gun-effects/' + path, { signal })
-      const gltf = await parsePlaybackGltf(bytes.buffer as ArrayBuffer, assetProvider.url('/gun-effects/'), signal)
-      const end: unknown = gltf.scene.userData.gunEffectEnd
-      if (typeof end !== 'number' || !Number.isFinite(end) || end <= 0) return
-      const effects = await buildAmbientParticles(gltf)
-      if (signal.aborted || !effects.materials.length) {
-        disposeObject3D(effects.group)
-        return
+      let gltf: Awaited<ReturnType<typeof parsePlaybackGltf>> | null = null
+      try {
+        const bytes = await assetProvider.bytes('/gun-effects/' + path, { signal })
+        if (signal.aborted) return
+        const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+          ? bytes.buffer as ArrayBuffer
+          : bytes.slice().buffer
+        gltf = await parsePlaybackGltf(buffer, assetProvider.url('/gun-effects/'), signal)
+        if (signal.aborted) {
+          disposeObject3D(gltf.scene)
+          gltf = null
+          return
+        }
+        const end: unknown = gltf.scene.userData.gunEffectEnd
+        if (typeof end !== 'number' || !Number.isFinite(end) || end <= 0) {
+          disposeObject3D(gltf.scene)
+          gltf = null
+          return
+        }
+        const effects = await buildAmbientParticles(gltf)
+        if (signal.aborted || !effects.materials.length) {
+          const released = new Set<object>()
+          disposeObject3D(effects.group, released)
+          disposeObject3D(gltf.scene, released)
+          gltf = null
+          return
+        }
+        const rows = Array.isArray(gltf.scene.userData.ambientParticles) ? gltf.scene.userData.ambientParticles : []
+        const orientations = rows.reduce((count: number, row: { orientation?: number }) =>
+          count + [1, 2, 4, 8].filter(bit => (row.orientation ?? 1) & bit).length, 0)
+        const complete = gltf.scene.userData.gunEffectComplete === true && orientations === effects.materials.length
+        const keep = collectRetainedResources(effects.group)
+        disposeObject3D(gltf.scene, keep)
+        gltf = null
+        if (pending.get(path) === callbacks) pending.delete(path)
+        presets.set(path, { ...effects, end, complete, spare: [] })
+        for (const cb of callbacks) {
+          if (signal.aborted) break
+          cb()
+        }
+        if (!signal.aborted) invalidate()
+      } catch {
+        if (gltf) {
+          disposeObject3D(gltf.scene)
+          gltf = null
+        }
+        presets.delete(path)
+        /* Legacy datasets and unavailable presets retain the generic effect. */
+      } finally {
+        if (pending.get(path) === callbacks) pending.delete(path)
       }
-      const orientations = gltf.scene.userData.ambientParticles.reduce((count: number, row: { orientation?: number }) =>
-        count + [1, 2, 4, 8].filter(bit => (row.orientation ?? 1) & bit).length, 0)
-      const complete = gltf.scene.userData.gunEffectComplete === true && orientations === effects.materials.length
-      presets.set(path, { ...effects, end, complete, spare: [] })
-      onReady()
-      invalidate()
-    })().catch(() => { /* Legacy datasets and unavailable presets retain the generic effect. */ })
+    })()
   }
 
   function canSpawn(path: string, elapsed: number) {
@@ -121,9 +177,9 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
   function dispose() {
     controller.abort()
     controller = new AbortController()
+    pending.clear()
     clear()
     for (const preset of presets.values()) {
-      if (!preset) continue
       for (const instance of preset.spare) {
         for (const material of instance.materials) material.dispose()
       }

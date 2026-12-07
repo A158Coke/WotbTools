@@ -18,7 +18,7 @@ describe('单级太阳阴影接线', () => {
 
   it('每帧跟焦（target 落在视点、方向沿用地图太阳）', () => {
     const src = read('renderLoop.ts')
-    expect(src).toMatch(/updateSunShadowFocus\(S\.sunLight, S\.controls\.target\);/)
+    expect(src).toMatch(/updateSunShadowFocus\(S\.sunLight, S\.controls\.target,\s*shadowDynamic\);/)
   })
 
   it('静态几何 / 地形投射阴影，坦克投射并接收；水面与天空不投射', () => {
@@ -31,8 +31,9 @@ describe('单级太阳阴影接线', () => {
     expect(vehicles.match(/configureVehicleMeshShadows\(model\)/g)).toHaveLength(2)
   })
 
-  it('销毁场景时释放阴影贴图', () => {
+  it('销毁与切场时释放阴影贴图', () => {
     const src = read('sessionRuntime.ts')
+    expect(src).toMatch(/disposeSunShadow\(S\.sunLight\)/)
     expect(src).toMatch(/S\.sunLight\?\.shadow\?\.dispose\(\)/)
   })
 })

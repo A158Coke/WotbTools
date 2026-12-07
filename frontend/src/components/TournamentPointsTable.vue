@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, useId, watchPostEffect } from 'vue'
-import { useResizeObserver } from '@vueuse/core'
+import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { TournamentStandings } from '../api/tournament-points.js'
+import { useHorizontalOverflow } from '../composables/useHorizontalOverflow'
 import { localizedDayLabel, projectTournamentPoints } from '../utils/tournamentPointsExport.js'
 const props = withDefaults(defineProps<{ standings: TournamentStandings; publicView?: boolean; grouped?: boolean }>(), { publicView: false })
 const { locale, t } = useI18n()
@@ -13,14 +13,8 @@ const clanCount = computed(() => props.standings.rows.length)
 const publishedDays = computed(() => props.standings.days.filter(day => day.published).length)
 const wrap = ref<HTMLElement | null>(null)
 const tableElement = ref<HTMLTableElement | null>(null)
-const hasHorizontalOverflow = ref(false)
 const scrollHintId = useId()
-function measureOverflow() {
-  const element = wrap.value
-  hasHorizontalOverflow.value = !!element && element.clientWidth > 0 && element.scrollWidth > element.clientWidth
-}
-useResizeObserver([wrap, tableElement], measureOverflow)
-watchPostEffect(measureOverflow)
+const { hasHorizontalOverflow } = useHorizontalOverflow(wrap, tableElement, [() => props.standings, () => groupedView.value])
 
 const display = (value: number | string | null) => value == null ? '—' : typeof value === 'number' ? number.value.format(value) : value
 </script>
@@ -57,7 +51,7 @@ const display = (value: number | string | null) => value == null ? '—' : typeo
         <tbody>
           <tr v-for="row in table.rows" :key="row.clanTag" :data-scroll-anchor="row.clanTag">
             <template v-for="(column, index) in table.columns" :key="column.key">
-              <th v-if="column.kind === 'clan'" scope="row" class="clan">{{ display(row.cells[index]) }}</th>
+              <th v-if="column.kind === 'clan'" scope="row" class="clan" :title="String(display(row.cells[index]))">{{ display(row.cells[index]) }}</th>
               <td v-else :class="column.kind">{{ display(row.cells[index]) }}</td>
             </template>
           </tr>

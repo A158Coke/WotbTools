@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
+import { usePlaybackPhoneForm } from '../composables/usePlaybackPhoneForm.js'
 import { isOfficialDemo, OFFICIAL_DEMO } from '../replay-local/demo.js'
 import { parseLocalPlayback } from '../replay-local/playback/index.js'
 import { ReplayEngineUnavailableError } from '../replay-local/parseReplays.js'
@@ -24,16 +25,20 @@ const props = defineProps({
   autoFullscreenToken: { type: Number, default: 0 },
 })
 
-const mapOverview = ref<Record<string, any> | null>(null)
-const poseFacet = ref<Record<string, any> | null>(null)
+const mapOverview = shallowRef<Record<string, any> | null>(null)
+const poseFacet = shallowRef<Record<string, any> | null>(null)
 const clockOffset = ref<number | null>(null)
 const onboarding = inject(ONBOARDING_KEY, null)
+const { isPhone } = usePlaybackPhoneForm()
+const panelEl = ref<HTMLElement | null>(null)
+const panelHeadEl = ref<HTMLElement | null>(null)
+const capabilityNoteEl = ref<HTMLElement | null>(null)
 const playbackView = ref<InstanceType<typeof BattlePlayback> | null>(null)
 let guideOpenedAnnotations = false
 let guideOpenedDisplay = false
-const mapPlaybackV2 = ref<BattlePlaybackDataset | null>(null)
-const reloadTelemetry = ref<PlaybackReloadTelemetry | null>(null)
-const result = ref<AgentBattleResult | null>(null)
+const mapPlaybackV2 = shallowRef<BattlePlaybackDataset | null>(null)
+const reloadTelemetry = shallowRef<PlaybackReloadTelemetry | null>(null)
+const result = shallowRef<AgentBattleResult | null>(null)
 const playbackV2State = ref('LOADING')
 const paneReady = computed(() => !props.file || !!props.blockedReason || playbackV2State.value !== 'LOADING')
 const playbackV2Error = ref('')
@@ -138,13 +143,51 @@ watch([() => props.seekRequest, playbackView, () => props.active], ([req, view, 
   view.seekAndPlay?.(req.sec, req.playing, req.speed)
 }, { immediate: true })
 
+let panelReserveObserver: ResizeObserver | null = null
+function measurePanelReserve() {
+  const panel = panelEl.value
+  if (!panel) return
+  if (isPhone.value) {
+    panel.style.setProperty('--pb-panel-reserve', '0px')
+    return
+  }
+  let reserve = 0
+  for (const node of [panelHeadEl.value, capabilityNoteEl.value]) {
+    if (!node) continue
+    const rect = node.getBoundingClientRect()
+    if (rect.height <= 0) continue
+    const style = getComputedStyle(node)
+    reserve += rect.height + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0)
+  }
+  panel.style.setProperty('--pb-panel-reserve', `${Math.ceil(reserve)}px`)
+}
+function observePanelReserve() {
+  panelReserveObserver?.disconnect()
+  panelReserveObserver = null
+  if (typeof ResizeObserver !== 'function') return
+  const targets = [panelEl.value, panelHeadEl.value, capabilityNoteEl.value].filter((el): el is HTMLElement => !!el)
+  if (!targets.length) return
+  panelReserveObserver = new ResizeObserver(measurePanelReserve)
+  for (const el of targets) panelReserveObserver.observe(el)
+}
+watch([panelEl, panelHeadEl, capabilityNoteEl, isPhone, panelView, playbackV2State], () => {
+  observePanelReserve()
+  measurePanelReserve()
+}, { flush: 'post' })
+
 onBeforeUnmount(() => {
-  parseSeq++
+  reset()
+  panelReserveObserver?.disconnect()
+  panelReserveObserver = null
+  window.removeEventListener('resize', measurePanelReserve)
   onboarding?.registerSurface('playback', null)
   onboarding?.registerSurface('annotations', null)
   onboarding?.registerSurface('display', null)
 })
 onMounted(() => {
+  observePanelReserve()
+  measurePanelReserve()
+  window.addEventListener('resize', measurePanelReserve)
   onboarding?.registerSurface('playback', {
     ready: () => props.active && !!mapPlaybackV2.value && !!playbackView.value,
     failed: () => ['ERROR', 'UNAVAILABLE'].includes(playbackV2State.value) || !!props.blockedReason,
@@ -188,8 +231,8 @@ onMounted(() => {
   <div :data-pane-ready="paneReady ? 'true' : undefined">
     <p v-if="blockedReason" class="ws-note map-dataset-error" data-test="map-dataset-status">{{ blockedReason }}</p>
     <p v-else-if="!file" class="ws-note">{{ $t('workspace.playback_empty') }}</p>
-    <div v-else class="map-panel" data-test="map-panel">
-      <div class="pb-panel-head">
+    <div v-else ref="panelEl" class="map-panel" data-test="map-panel">
+      <div ref="panelHeadEl" class="pb-panel-head">
         <h2>{{ $t('recon.playback.title') }}</h2>
         <div class="pb-view-toggle" role="tablist" aria-label="Replay playback views">
           <button type="button" class="pb-view-tab" :class="{ active: panelView === 'playback' }" data-test="pb-view-playback" @click="panelView = 'playback'">{{ $t('recon.playback.view_playback') }}</button>
@@ -199,7 +242,7 @@ onMounted(() => {
 
       <div v-show="panelView === 'playback'" data-test="pb-primary">
         <template v-if="playbackV2State === 'FULL' || playbackV2State === 'PARTIAL'">
-          <p v-if="playbackV2State === 'PARTIAL'" class="pb-capability-note" data-test="pb-capability-partial">{{ $t('recon.playback.partial') }}</p>
+          <p v-if="playbackV2State === 'PARTIAL'" ref="capabilityNoteEl" class="pb-capability-note" data-test="pb-capability-partial">{{ $t('recon.playback.partial') }}</p>
           <BattlePlayback
             ref="playbackView"
             v-if="pbOverview"

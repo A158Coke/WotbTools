@@ -521,4 +521,75 @@ describe('createWaterReflection 保守可见性剔除（W3）', () => {
     expect(refl.debugTarget()).toBeNull()
     refl.dispose()
   })
+
+  it('切往无水图、setEnabled(false) 与 dispose() 均清空 boundsKey 与材质/折射引用', () => {
+    const mesh = horizontalWaterMesh()
+    const mat = mesh.material as THREE.ShaderMaterial
+    mat.uniforms.uHasRefractionProps.value = true
+    mesh.position.z = 100000
+    mesh.updateMatrixWorld(true)
+    const meshes = [mesh]
+    let active: THREE.Object3D[] | null = meshes
+    let level: number | null = 0
+    const scene = sceneWith(meshes)
+    const renderer = fakeRenderer()
+    const cam = camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3(0, 0, 0))
+    const refl = createWaterReflection({ getWaterMeshes: () => active, getWaterLevel: () => level })
+    refl.setEnabled(true)
+    refl.setRefractionEnabled(true)
+
+    // 先缓存远处的包围体，使当帧被视锥剔除
+    refl.update(renderer, scene, cam)
+    expect(renderer.render).not.toHaveBeenCalled()
+
+    // 切往无水图，清空 boundsKey；把同数组内的水网移回原点后再切回，应重算包围体并渲染
+    active = []
+    level = null
+    refl.update(renderer, scene, cam)
+    mesh.position.z = 0
+    mesh.updateMatrixWorld(true)
+    active = meshes
+    level = 0
+    refl.update(renderer, scene, cam)
+    expect(renderer.render).toHaveBeenCalledTimes(2)
+
+    const refractionRt = vi.mocked(renderer.setRenderTarget).mock.calls[1][0]!
+    const refrDisposed = vi.fn()
+    refractionRt.addEventListener('dispose', refrDisposed)
+
+    // 切无水图时释放折射 RT 与材质引用
+    active = []
+    refl.update(renderer, scene, cam)
+    expect(refrDisposed).toHaveBeenCalledOnce()
+    expect(mat.uniforms.uUseReflection.value).toBe(0)
+    expect(mat.uniforms.uReflectionTex.value).toBeNull()
+
+    // setEnabled(false) 同样清空 boundsKey，使移动后的同数组重新建包围体
+    active = meshes
+    mesh.position.z = 100000
+    mesh.updateMatrixWorld(true)
+    renderer.render.mockClear()
+    refl.update(renderer, scene, cam)
+    expect(renderer.render).not.toHaveBeenCalled()
+    refl.setEnabled(false)
+    mesh.position.z = 0
+    mesh.updateMatrixWorld(true)
+    refl.setEnabled(true)
+    refl.update(renderer, scene, cam)
+    expect(renderer.render).toHaveBeenCalledTimes(2)
+
+    // dispose() 同样清空 boundsKey
+    mesh.position.z = 100000
+    mesh.updateMatrixWorld(true)
+    refl.dispose()
+    renderer.render.mockClear()
+    refl.update(renderer, scene, cam)
+    expect(renderer.render).not.toHaveBeenCalled()
+    refl.dispose()
+    mesh.position.z = 0
+    mesh.updateMatrixWorld(true)
+    refl.update(renderer, scene, cam)
+    expect(renderer.render).toHaveBeenCalledTimes(2)
+    refl.dispose()
+  })
 })

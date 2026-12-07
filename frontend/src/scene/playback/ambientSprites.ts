@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { registerTextureDependency } from '../materialDispose.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import { alphaSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
@@ -6,7 +7,10 @@ import type { ParsedGltf } from '../sceneryAssembly.js'
 import { isFuseBlendEdges, isParticleBlend, particleBlendState, particleBlendUniforms } from './particleBlending.js'
 import type { ParticleBlend } from './particleBlending.js'
 import { softParticleUniforms } from './softParticleShader.js'
-import { ambientSpriteFragment, ambientSpriteVertex } from './ambientSpriteShaders.js'
+import {
+  MAX_SPRITE_ALPHA_RAMP_KEYS, MAX_SPRITE_COLOR_KEYS, MAX_SPRITE_FADE_KEYS, MAX_SPRITE_SIZE_KEYS,
+  ambientSpriteFragment, ambientSpriteVertex,
+} from './ambientSpriteShaders.js'
 
 type Pair = [number, number]
 type SizeKey = [number, number, number, number]
@@ -72,8 +76,19 @@ const ramp = (keys: unknown, maxKeys = 64): keys is SizeKey[] =>
   Array.isArray(keys) && keys.length >= 1 && keys.length <= maxKeys
     && keys.every((key, i) => vector(key, 4) && (i === 0 || key[0] > keys[i - 1][0]))
 
-function rampUniform(keys?: SizeKey[]) {
-  return keys?.map(key => new THREE.Vector4(...key)) ?? []
+function rampUniform(keys: SizeKey[] | undefined, maxKeys: number) {
+  if (!keys?.length) return []
+  const filled = keys.map(key => new THREE.Vector4(...key))
+  const last = filled[filled.length - 1]
+  while (filled.length < maxKeys) filled.push(last.clone())
+  return filled
+}
+
+function fadeUniform(curve: Pair[]) {
+  const filled = curve.map(([t, value]) => new THREE.Vector2(t, value))
+  const last = filled[filled.length - 1]
+  while (filled.length < MAX_SPRITE_FADE_KEYS) filled.push(last.clone())
+  return filled
 }
 
 const MAX_VERTEX_UNIFORM_VECTORS = 256
@@ -82,10 +97,10 @@ const VERTEX_UNIFORM_RESERVE = 64
 const OPTIONAL_CURVES = ['frameSpeed', 'alphaSegments', 'colorRamp', 'alphaRamp', 'sizeRamp'] as const
 
 function vertexArrayVectors(p: AmbientSprite): number {
-  let vectors = Array.isArray(p.alpha) ? p.alpha.length : 1
-  if (p.sizeRamp) vectors += p.sizeRamp[0].length + p.sizeRamp[1].length
-  if (p.alphaRamp) vectors += p.alphaRamp.length
-  if (p.colorRamp) vectors += p.colorRamp.length
+  let vectors = MAX_SPRITE_FADE_KEYS
+  if (p.sizeRamp) vectors += MAX_SPRITE_SIZE_KEYS * 2
+  if (p.alphaRamp) vectors += MAX_SPRITE_ALPHA_RAMP_KEYS
+  if (p.colorRamp) vectors += MAX_SPRITE_COLOR_KEYS
   if (p.alphaSegments) {
     // GLSL ES packs a one-dimensional scalar array by column, so each hold
     // entry spends a full uniform row; do not divide by four.
@@ -203,7 +218,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
   flowTexture?: THREE.Texture | null, noiseTexture?: THREE.Texture | null,
   maskTexture?: THREE.Texture | null): THREE.ShaderMaterial {
   const p = fitVertexBudget(p0)
-  const curve = Array.isArray(p.alpha) ? p.alpha : [[0, p.alpha]]
+  const curve: Array<[number, number]> = Array.isArray(p.alpha) ? p.alpha : [[0, p.alpha]]
   const frameValues = new Float32Array(64 * 2 * 4)
   p.frames.forEach((frame, index) => {
     frameValues.set(frame.slice(0, 4), index * 4)
@@ -218,8 +233,8 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
   return new THREE.ShaderMaterial({
     defines: {
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1,
-      NATIVE_LIFE: p.nativeLife ? 1 : 0, COLOR_KEYS: p.colorRamp?.length ?? 0,
-      FRAME_COUNT: p.frames.length, FADE_KEYS: curve.length, DISPLAY_LOD: p.lod ? 1 : 0,
+      NATIVE_LIFE: p.nativeLife ? 1 : 0, COLOR_KEYS: p.colorRamp?.length ? 1 : 0,
+      DISPLAY_LOD: p.lod ? 1 : 0,
       FRESNEL_ALPHA: p.fresnel ? 1 : 0, RANDOM_FRAME: p.randomFrameOnStart ? 1 : 0,
       SIZE_KEYS: p.sizeRamp ? 8 : 0, ALPHA_RAMP: p.alphaRamp ? 1 : 0,
       SPRITE_FLOW: p.flow && flowTexture ? 1 : 0, SPRITE_NOISE: p.noise && noiseTexture ? 1 : 0,
@@ -254,18 +269,24 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       uMaskRect: { value: new THREE.Vector4(...(p.mask?.rect ?? [0, 0, 1, 1])) },
       uSize: { value: new THREE.Vector2(...p.size) },
       uFresnel: { value: new THREE.Vector2(...(p.fresnel ?? [0, 1])) },
-      uSizeRampX: { value: rampUniform(p.sizeRamp?.[0]) },
-      uSizeRampY: { value: rampUniform(p.sizeRamp?.[1]) },
-      uAlphaRamp: { value: rampUniform(p.alphaRamp) },
+      uSizeRampX: { value: rampUniform(p.sizeRamp?.[0], MAX_SPRITE_SIZE_KEYS) },
+      uSizeRampY: { value: rampUniform(p.sizeRamp?.[1], MAX_SPRITE_SIZE_KEYS) },
+      uSizeRampXCount: { value: p.sizeRamp?.[0].length ?? 0 },
+      uSizeRampYCount: { value: p.sizeRamp?.[1].length ?? 0 },
+      uAlphaRamp: { value: rampUniform(p.alphaRamp, MAX_SPRITE_ALPHA_RAMP_KEYS) },
+      uAlphaRampCount: { value: p.alphaRamp?.length ?? 0 },
       uAlphaSteps: { value: p.alphaSteps ?? 0 },
       uFrameSeed: { value: p.randomFrameSeed ?? 0 },
       uRotation: { value: p.rotation ?? 0 },
       uNativeBasis: { value: nativeSpriteBasis(p.axes, p.nativeRotation ?? [0, 0, 0]) },
       uPivot: { value: new THREE.Vector2(...(p.pivot ?? [0, 0])) },
       uColor: { value: new THREE.Vector3(...p.color) },
-      uColorRamp: { value: p.colorRamp?.map(key => new THREE.Vector4(...key)) ?? [] },
+      uColorRamp: { value: rampUniform(p.colorRamp, MAX_SPRITE_COLOR_KEYS) },
+      uColorRampCount: { value: p.colorRamp?.length ?? 0 },
       uFrameData: { value: frameData },
-      uAlpha: { value: curve.map(([t, value]) => new THREE.Vector2(t, value)) },
+      uFrameCount: { value: p.frames.length },
+      uAlpha: { value: fadeUniform(curve) },
+      uAlphaCount: { value: curve.length },
       uDuration: { value: p.duration },
       uRepeatCount: { value: p.repeatCount ?? 0 },
       uPrewarm: { value: p.prewarm ?? 0 },
@@ -280,8 +301,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       uLodDistances: { value: new THREE.Vector4(...(p.lod?.distances ?? [0, 0, 0, 0])) },
       uLodMask: { value: new THREE.Vector4(...(p.lod?.active.map(Number) ?? [1, 1, 1, 1])) },
     },
-    vertexShader: ambientSpriteVertex(
-      p.sizeRamp?.[0].length ?? 0, p.sizeRamp?.[1].length ?? 0, p.alphaRamp?.length ?? 0),
+    vertexShader: ambientSpriteVertex(),
     fragmentShader: ambientSpriteFragment(p.blend),
     ...particleBlendState(p.blend),
     userData: { mapFog: p.mapFog, curveBudgetDropped: p.curveBudgetDropped },
@@ -291,57 +311,108 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
   })
 }
 
-export async function buildAmbientSprites(gltf: ParsedGltf, activeVariant: string | null = null) {
+export interface AmbientSpriteBuildOptions {
+  stale?: () => boolean
+  onProgress?: () => void
+}
+
+function disposeBuiltSprites(group: THREE.Group, materials: THREE.ShaderMaterial[]) {
+  for (const child of group.children) (child as THREE.Mesh).geometry?.dispose()
+  for (const material of materials) {
+    const frameData = material.uniforms.uFrameData?.value
+    if (frameData instanceof THREE.Texture) frameData.dispose()
+    material.dispose()
+  }
+  group.clear()
+  materials.length = 0
+}
+
+export async function buildAmbientSprites(
+  gltf: ParsedGltf,
+  activeVariant: string | null = null,
+  options: AmbientSpriteBuildOptions = {},
+) {
   const entries: unknown = gltf.scene.userData.ambientSprites
   const group = new THREE.Group()
   group.name = 'AmbientSprites'
   const materials: THREE.ShaderMaterial[] = []
   const parser = gltf.parser
-  if (!parser || !Array.isArray(entries)) return { group, materials }
+  if (!parser || !Array.isArray(entries) || options.stale?.()) return { group, materials }
+  const validEntries = entries.filter((entry): entry is AmbientSprite =>
+    matchesMapVariant(entry, activeVariant) && ambientSprite(entry))
   const textures = new Map<number, Promise<THREE.Texture | null>>()
   const loadTexture = (index: number) => {
     let loading = textures.get(index)
     if (!loading) {
-      loading = parser.getDependency('texture', index).catch(() => null)
+      loading = Promise.resolve()
+        .then(() => parser.getDependency('texture', index))
+        .then((texture) => {
+          if (texture instanceof THREE.Texture) registerTextureDependency(gltf.scene, texture)
+          return texture
+        })
+        .catch(() => null)
       textures.set(index, loading)
     }
     return loading
   }
-  for (const entry of entries) {
-if (!matchesMapVariant(entry, activeVariant) || !ambientSprite(entry)) continue
-    const texture = await loadTexture(entry.texture)
-    if (!texture) continue
-    const flow = entry.flow ? await loadTexture(entry.flow.texture) : null
-    if (entry.flow && !flow) continue
-    const noise = entry.noise ? await loadTexture(entry.noise.texture) : null
-    if (entry.noise && !noise) continue
-    const mask = entry.mask ? await loadTexture(entry.mask.texture) : null
-    if (entry.mask && !mask) continue
-    const material = makeSpriteMaterial(entry, texture, flow, noise, mask)
-    material.userData.startEvent = entry.startEvent
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(), material)
-    mesh.position.set(...entry.position)
-    if (entry.basis) mesh.quaternion.fromArray(entry.basis)
-    if (entry.follow) {
-      const { step, keys } = entry.follow
-      const { uTime, uFollowOffset } = material.uniforms
-      mesh.onBeforeRender = () => {
-        const elapsed = Math.max(0, uTime.value - (entry.offset ?? 0))
-        const age = entry.playOnce ? elapsed : elapsed % entry.duration
-        const f = Math.min(age / step, keys.length - 1)
-        const i = Math.floor(f)
-        const a = keys[i]
-        const b = keys[Math.min(i + 1, keys.length - 1)]
-        uFollowOffset.value.set(THREE.MathUtils.lerp(a[0], b[0], f - i),
-          THREE.MathUtils.lerp(a[1], b[1], f - i), THREE.MathUtils.lerp(a[2], b[2], f - i))
-        material.uniformsNeedUpdate = true
-      }
+  for (const entry of validEntries) {
+    loadTexture(entry.texture)
+    if (entry.flow) loadTexture(entry.flow.texture)
+    if (entry.noise) loadTexture(entry.noise.texture)
+    if (entry.mask) loadTexture(entry.mask.texture)
+  }
+  for (const entry of validEntries) {
+    if (options.stale?.()) {
+      disposeBuiltSprites(group, materials)
+      return { group, materials }
     }
-    if (entry.sortOrigin) mesh.userData.attachmentParticleSortOrigin = new THREE.Vector3().fromArray(entry.sortOrigin)
-    // The vertex shader owns the trimmed sprite size and orientation.
-    mesh.frustumCulled = false
-    group.add(mesh)
-    materials.push(material)
+    const [texture, flow, noise, mask] = await Promise.all([
+      loadTexture(entry.texture),
+      entry.flow ? loadTexture(entry.flow.texture) : null,
+      entry.noise ? loadTexture(entry.noise.texture) : null,
+      entry.mask ? loadTexture(entry.mask.texture) : null,
+    ])
+    if (options.stale?.()) {
+      disposeBuiltSprites(group, materials)
+      return { group, materials }
+    }
+    if (!texture || (entry.flow && !flow) || (entry.noise && !noise) || (entry.mask && !mask)) continue
+    let material: THREE.ShaderMaterial | undefined
+    let geometry: THREE.PlaneGeometry | undefined
+    try {
+      material = makeSpriteMaterial(entry, texture, flow, noise, mask)
+      material.userData.startEvent = entry.startEvent
+      geometry = new THREE.PlaneGeometry()
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.position.set(...entry.position)
+      if (entry.basis) mesh.quaternion.fromArray(entry.basis)
+      if (entry.follow) {
+        const { step, keys } = entry.follow
+        const { uTime, uFollowOffset } = material.uniforms
+        mesh.onBeforeRender = () => {
+          const elapsed = Math.max(0, uTime.value - (entry.offset ?? 0))
+          const age = entry.playOnce ? elapsed : elapsed % entry.duration
+          const f = Math.min(age / step, keys.length - 1)
+          const i = Math.floor(f)
+          const a = keys[i]
+          const b = keys[Math.min(i + 1, keys.length - 1)]
+          uFollowOffset.value.set(THREE.MathUtils.lerp(a[0], b[0], f - i),
+            THREE.MathUtils.lerp(a[1], b[1], f - i), THREE.MathUtils.lerp(a[2], b[2], f - i))
+          material!.uniformsNeedUpdate = true
+        }
+      }
+      if (entry.sortOrigin) mesh.userData.attachmentParticleSortOrigin = new THREE.Vector3().fromArray(entry.sortOrigin)
+      // The vertex shader owns the trimmed sprite size and orientation.
+      mesh.frustumCulled = false
+      group.add(mesh)
+      materials.push(material)
+      options.onProgress?.()
+    } catch {
+      geometry?.dispose()
+      const frameData = material?.uniforms.uFrameData?.value
+      if (frameData instanceof THREE.Texture) frameData.dispose()
+      material?.dispose()
+    }
   }
   return { group, materials }
 }

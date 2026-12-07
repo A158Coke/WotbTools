@@ -141,7 +141,12 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
   const waterReflection = createWaterReflectionRuntime({
     getWaterMeshes: () => mapWorld.waterMeshes(),
     getWaterLevel: () => mapWorld.waterLevel(),
-    getExcludedRoots: () => [mapWorld.grassRoot(), battle.fxRoot(), annotationScene.annotationRoot()],
+    getExcludedRoots: () => [
+      mapWorld.grassRoot(),
+      battle.fxRoot(),
+      annotationScene.annotationRoot(),
+      S.contactShadowCtl.handle()?.shadowRoot,
+    ],
     getRefractionExcludedRoots: () => mapWorld.mapScenery()?.children.filter(root => root.userData.mapAmbientEffect === true),
     qualityKey: () => S.QKEY,
     debug: S.DEBUG,
@@ -177,6 +182,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     visByEid: () => S.VIS_BY_EID,
     contactShadows: () => S.contactShadowCtl.handle(),
     scopedHiddenEid: () => cameraRuntime.scopedHiddenEid(),
+    deferSecondaryAssets: true,
     get perfAdd() { return S.perfAddStage },
   });
   const battleMarkers = createBattleMarkerHost({
@@ -191,6 +197,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
   });
   const tread = createTreadRuntime({
     store: S.store,
+    assetSignal: () => ready().session.assetSignal(),
     quality: () => S.Q,
     getScene: () => S.scene ?? null,
     destroyed: () => S.destroyed,
@@ -224,6 +231,8 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     qualityFx: () => S.Q.fx,
     getLabelOverlay: () => S.labelOverlay ?? null,
     invalidateLabels: () => labels.invalidateLabels(),
+    assetSignal: () => ready().session.assetSignal(),
+    deferGunfire: true,
   });
 
   const annotationScene = createAnnotationScene({
@@ -243,6 +252,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
 
   const labels = createLabelsRuntime({
     store: S.store,
+    assetSignal: () => ready().session.assetSignal(),
     getViewportSize,
     getCamera: () => requireSceneValue(S.camera, 'camera'),
     getRaycaster: () => requireSceneValue(S.raycaster, 'raycaster'),
