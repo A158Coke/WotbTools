@@ -109,6 +109,38 @@ describe('装配分派（assembleSceneryMaterials）', () => {
     expect(s3.material).not.toBe(s1.material)
   })
 
+  it('loads FlowMap surfaces and keeps material alpha mode and animation clock', async () => {
+    const root = new THREE.Group()
+    const flowTexture = new THREE.Texture()
+    const opaque = new THREE.MeshStandardMaterial({ map: new THREE.Texture() })
+    const cloud = new THREE.MeshStandardMaterial({ map: new THREE.Texture(), transparent: true })
+    const plain = new THREE.MeshStandardMaterial({ map: new THREE.Texture() })
+    plain.userData.tex0ShiftPerSecond = [0.25, -0.125]
+    const meshes = [opaque, cloud, plain].map(m => new THREE.Mesh(new THREE.PlaneGeometry(), m))
+    for (const mesh of meshes) root.add(mesh)
+    const gltf = { scene: root, parser: {
+      json: { materials: [
+        { extras: { surfaceFlow: { texture: 0, speed: -0.25, offset: 0.125 } } },
+        { extras: { surfaceFlow: { texture: 0, speed: 0.5, offset: 0.75 } } },
+      ] },
+      associations: new Map([[opaque, { materials: 0 }], [cloud, { materials: 1 }]]),
+      getDependency: vi.fn().mockResolvedValue(flowTexture),
+    } }
+    const result = assembleSceneryMaterials(gltf, {
+      strictSurfaces: true, masks: makeTexResolvers(gltf, await resolveSceneryExtras(gltf)),
+    })
+    const [a, b, c] = meshes.map(mesh => mesh.material as unknown as THREE.ShaderMaterial)
+    expect(a.uniforms.uFlowmap.value).toBe(flowTexture)
+    expect(a.uniforms.uFlowSpeed.value).toBe(-0.25)
+    expect(a.depthWrite).toBe(true)
+    expect(b.transparent).toBe(true)
+    expect(b.depthWrite).toBe(false)
+    expect(b.uniforms.uFlowOffset.value).toBe(0.75)
+    expect(c.uniforms.uShiftRate.value.toArray()).toEqual([0.25, -0.125])
+    expect(c.defines.USE_LAYER_FLOW).toBeUndefined()
+    expect(result.animLayerMats).toEqual([a, b, c])
+  })
+
   it(':233 water extras（对象）→ makeWaterMaterial 专用材质（透明 + 写深度 + 双面）', () => {
     const root = new THREE.Group()
     const waterMat = new THREE.MeshStandardMaterial({ name: 'water', transparent: true, opacity: 0.8 })
@@ -116,7 +148,7 @@ describe('装配分派（assembleSceneryMaterials）', () => {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), waterMat)
     root.add(mesh)
     const normalTex = new THREE.Texture(), cubeTex = new THREE.Texture()
-    assembleSceneryMaterials({ scene: root } as never, {
+    const { animLayerMats } = assembleSceneryMaterials({ scene: root } as never, {
       strictSurfaces: true,
       masks: masks({ waterTexOf: () => [normalTex, cubeTex] }),
     })
@@ -125,6 +157,8 @@ describe('装配分派（assembleSceneryMaterials）', () => {
     expect(mat.transparent).toBe(true)
     expect(mat.depthWrite).toBe(true)
     expect(mat.side).toBe(THREE.DoubleSide)
+    expect(animLayerMats).toContain(mat)
+    expect(mat.uniforms.uTime.value).toBe(0)
     expect(mat.uniforms.normalmap.value).toBe(normalTex)
     expect(mat.uniforms.cubemap.value).toBe(cubeTex)
   })
@@ -355,6 +389,43 @@ describe(':457 采样空间（显示内容 vs 原样采样）', () => {
 })
 
 describe('extras 真实解析链路（resolveSceneryExtras → makeTexResolvers → 装配）', () => {
+  it('activates authored sky flow on the replay clock and keeps legacy skies static', async () => {
+    const scene = new THREE.Group()
+    const texture = new THREE.Texture()
+    texture.colorSpace = THREE.SRGBColorSpace
+    const flowing = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+    const legacy = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+    flowing.material.userData.sky = true
+    legacy.material.userData.sky = true
+    scene.add(flowing, legacy)
+    const gltf = {
+      scene,
+      parser: {
+        json: { materials: [
+          { extras: { sky: true, skyFlow: { texture: 0, speed: -0.1, offset: 1 } } },
+          { extras: { sky: true } },
+        ] },
+        associations: new Map([
+          [flowing.material, { materials: 0 }], [legacy.material, { materials: 1 }],
+        ]),
+        getDependency: async (_type: 'texture', index: number) => index === 0 ? texture : null,
+      },
+    }
+    const masks = makeTexResolvers(gltf, await resolveSceneryExtras(gltf))
+    const { animLayerMats } = assembleSceneryMaterials(gltf, { masks })
+    const active = flowing.material as unknown as THREE.ShaderMaterial
+    const frozen = legacy.material as unknown as THREE.ShaderMaterial
+    expect(animLayerMats).toEqual([active])
+    expect(active.uniforms.uFlowmap.value).toBe(texture)
+    expect(texture.colorSpace).toBe(THREE.NoColorSpace)
+    expect(active.uniforms.uFlowSpeed.value).toBe(-0.1)
+    expect(active.uniforms.uFlowOffset.value).toBe(1)
+    expect(active.uniforms.uTime.value).toBe(0)
+    expect(active.vertexShader).toContain('fract(vec2(scaledTime, scaledTime + 0.5)) - 0.5')
+    expect(active.fragmentShader).toContain('mix(first, second, vFlowData.z)')
+    expect(frozen.uniforms.uTime).toBeUndefined()
+  })
+
   const addUv1 = (mesh: THREE.Mesh) => mesh.geometry.setAttribute('uv1', new THREE.BufferAttribute(
     new Float32Array(mesh.geometry.attributes.position.count * 2), 2,
   ))

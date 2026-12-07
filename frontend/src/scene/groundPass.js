@@ -281,6 +281,7 @@ export function groundShaderMaterial(L, texs, size, cx, cz) {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vXZ = wp.xz;
         gl_Position = projectionMatrix * viewMatrix * wp;
+        // @mapFogView (viewMatrix * wp).xyz
         #include <logdepthbuf_vertex>
       }`,
     fragmentShader: `
@@ -366,6 +367,7 @@ export function groundShaderMaterial(L, texs, size, cx, cz) {
         #endif
 
         gl_FragColor = vec4(detail * shadowColor * 2.0, 1.0);
+        // @mapFogColor
       }`,
   });
 }

@@ -15,7 +15,7 @@ Stage 在主包回读、建 tag 和 staging 身份核验后，按作业启动时
 `android/gradle.properties:wotbVersion=X.Y.Z` 是**当前源码**版本，
 `versionCode=major*1_000_000+minor*1_000+patch`。stage 阶段以它为准，不接受版本覆盖；
 publish 阶段的候选版本由显式 `version` 输入决定：自动续跑传入 stage 解析出的同一版本，手动 recovery 由操作者显式给出（见下节）。
-当前源码版本为 **6.0.1 / 6000001**，见 [6.0.1](releases/6.0.1.md)。Native Bridge v4。仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 为 `6000000`，6.0.x 候选沿用该门槛；6.0.1 不抬门槛。
+当前源码版本为 **6.1.0 / 6001000**，见 [6.1.0](releases/6.1.0.md)。Native Bridge v4。仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 已设为 `6000000`，随 6.0.0 发布正式生效；6.1.0 不抬门槛。
 `contracts/android-native-bridge.json` 是协议 SSOT；Gradle、Native 与前端声明必须一致。
 
 Android JVM 测试在 Gradle 依赖解析之外单独下载 Robolectric 框架包。测试进程使用 Maven Central 的 `repo.maven.apache.org` 入口，Robolectric 继续校验框架包的 SHA-512。

@@ -49,10 +49,13 @@ type MeshParticle = {
   alphaSteps: number
   rate: number
   life: number
+  lifeVariation?: number
   start: number
   end: number
   duration: number
   offset: number
+  startEvent?: 'battleStart'
+  stopAt?: number
   playOnce: boolean
   repeatCount?: number
   prewarm?: number
@@ -63,6 +66,11 @@ type MeshParticle = {
 
 const vector = (value: unknown, length: number): value is number[] =>
   Array.isArray(value) && value.length === length && value.every(Number.isFinite)
+
+function meshBirthSlots(p: MeshParticle) {
+  const seconds = Math.min(p.life + (p.lifeVariation ?? 0), Math.min(p.end, p.duration) - p.start)
+  return Math.ceil(p.rate * seconds)
+}
 
 function isMeshParticle(value: unknown): value is MeshParticle {
   if (!value || typeof value !== 'object') return false
@@ -108,6 +116,10 @@ function isMeshParticle(value: unknown): value is MeshParticle {
       && (p.mask.scale === undefined || vector(p.mask.scale, 2))))
     && [p.rate, p.life, p.start, p.end, p.duration, p.offset].every(Number.isFinite)
     && p.rate > 0 && p.life > 0 && p.duration > 0 && p.offset >= 0 && p.start >= 0 && p.start < p.end
+    && (p.startEvent === undefined || p.startEvent === 'battleStart')
+    && (p.stopAt === undefined || (p.startEvent === 'battleStart' && Number.isFinite(p.stopAt) && p.stopAt > p.offset))
+    && (p.lifeVariation === undefined || (Number.isFinite(p.lifeVariation) && p.lifeVariation >= 0
+      && p.single === false && !p.motion && meshBirthSlots(p) > 0 && meshBirthSlots(p) <= 64))
     && (p.prewarm === undefined || (Number.isFinite(p.prewarm) && p.prewarm >= 0))
     && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
     && typeof p.playOnce === 'boolean' && (p.blend === 'additive' || p.blend === 'premultiplied' || p.blend === 'alpha')
@@ -124,13 +136,14 @@ function isMeshParticle(value: unknown): value is MeshParticle {
 
 export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture, mask: THREE.Texture | null = null,
   flow: THREE.Texture | null = null, noise: THREE.Texture | null = null,
-  vertexTexture: THREE.Texture | null = null) {
+  vertexTexture: THREE.Texture | null = null, slot = 0) {
   const keys = p.alphaRamp.map(key => new THREE.Vector4(...key))
   const frames = (p.frames ?? [p.rect]).map(rect => new THREE.Vector4(...rect))
   return new THREE.ShaderMaterial({
     name: 'AttachmentMeshParticle',
     defines: {
       ALPHA_KEYS: keys.length,
+      MAP_MESH_BIRTHS: p.lifeVariation !== undefined ? 1 : 0,
       ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
       MESH_NOISE: p.noise && noise ? 1 : 0,
       MESH_VERTEX_ANIMATION: p.vertexAnimation && vertexTexture ? 1 : 0,
@@ -192,6 +205,9 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       uPrewarm: { value: p.prewarm ?? 0 },
       uOffset: { value: p.offset },
       uTime: { value: 0 },
+      uStopAt: { value: p.stopAt ?? -1 },
+      uMeshBirth: { value: new THREE.Vector3(slot,
+        meshBirthSlots(p), p.lifeVariation ?? 0) },
       uLodDistances: { value: new THREE.Vector3().fromArray(p.lod?.distances ?? [0, 0, 0]) },
       uLodMask: { value: new THREE.Vector4().fromArray(p.lod?.active.map(Number) ?? [1, 1, 1, 1]) },
     },
@@ -281,13 +297,16 @@ function bindMeshMotion(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMater
   }
 }
 
-export async function buildAttachmentMeshParticles({ scene, parser }: { scene: THREE.Object3D; parser?: GLTF['parser'] }) {
+export async function buildAttachmentMeshParticles(
+  { scene, parser }: { scene: THREE.Object3D; parser?: GLTF['parser'] },
+  accept: (raw: unknown) => boolean = () => true,
+) {
   const group = new THREE.Group()
   group.name = 'AttachmentMeshParticles'
   const materials: THREE.ShaderMaterial[] = []
   const rows: unknown = scene.userData.ambientMeshParticles
   if (!parser || !Array.isArray(rows)) return { group, materials }
-  const meshes = await Promise.all(rows.filter(isMeshParticle).map(async p => {
+const meshes = await Promise.all(rows.filter(accept).filter(isMeshParticle).map(async p => {
     const maskTexture = p.nativeAtlas?.maskTexture ?? p.mask?.texture
     const flowTexture = p.nativeAtlas?.flowTexture ?? p.flow?.texture
     const [source, texture, mask, flow, noise, vertex] = await Promise.all([
@@ -302,19 +321,24 @@ export async function buildAttachmentMeshParticles({ scene, parser }: { scene: T
       || (maskTexture !== undefined && !mask) || (flowTexture !== undefined && !flow) || (p.noise && !noise)
       || (p.vertexAnimation && (!vertex || !source.geometry.hasAttribute('normal')))
       || (p.vertexColors && source.geometry.getAttribute('color')?.itemSize !== 4)) return null
-    const material = makeMeshParticleMaterial(p, texture, mask, flow, noise, vertex)
-    const mesh = new THREE.Mesh(source.geometry, material)
-    mesh.name = p.name
-    mesh.matrixAutoUpdate = false
-    mesh.matrix.fromArray(p.matrix)
-    bindMeshMotion(mesh, p)
-    if (p.sortOrigin) mesh.userData.attachmentParticleSortOrigin = new THREE.Vector3().fromArray(p.sortOrigin)
-    return mesh
+    const slots = p.lifeVariation === undefined ? 1 : meshBirthSlots(p)
+    return Array.from({ length: slots }, (_, slot) => {
+      const material = makeMeshParticleMaterial(p, texture, mask, flow, noise, vertex, slot)
+      material.userData.startEvent = p.startEvent
+      const mesh = new THREE.Mesh(source.geometry, material)
+      mesh.name = p.name
+      mesh.matrixAutoUpdate = false
+      mesh.matrix.fromArray(p.matrix)
+      bindMeshMotion(mesh, p)
+      if (p.sortOrigin) mesh.userData.attachmentParticleSortOrigin = new THREE.Vector3().fromArray(p.sortOrigin)
+      return mesh
+    })
   }))
-  for (const mesh of meshes) {
-    if (!mesh) continue
-    group.add(mesh)
-    materials.push(mesh.material)
+  for (const row of meshes) {
+    for (const mesh of row ?? []) {
+      group.add(mesh)
+      materials.push(mesh.material)
+    }
   }
   return { group, materials }
 }

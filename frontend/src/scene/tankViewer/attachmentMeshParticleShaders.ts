@@ -134,6 +134,8 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
       uniform float uRepeatCount;
       uniform float uPrewarm;
       uniform float uOffset;
+      uniform float uStopAt;
+      uniform vec3 uMeshBirth;
       uniform float uTime;
       varying vec2 vAtlasUv;
       varying float vLodActive;
@@ -172,17 +174,27 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
 
       void main() {
         float elapsed = uTime - uOffset + uPrewarm;
-        if (uTime < uOffset || vLodActive < 0.5 || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)) discard;
+        if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || vLodActive < 0.5 || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)) discard;
         #if PLAY_ONCE
           float phase = elapsed;
         #else
           float phase = mod(elapsed, uDuration);
         #endif
+float particleLife = uTiming.z;
         #if MESH_NATIVE_ATLAS
           // One already-born particle: the emission end only rejects an empty
           // window; the authored lifetime, not the emission end, cuts it off.
           float age = phase - uTiming.x;
-          if (uTiming.x >= uTiming.y || age < 0.0 || age >= uTiming.z) discard;
+          if (uTiming.x >= uTiming.y || age < 0.0 || age >= particleLife) discard;
+          float count = 1.0;
+        #elif MAP_MESH_BIRTHS
+          float born = birthsAt(phase);
+          float birthIndex = born - mod(born - 1.0 - uMeshBirth.x, uMeshBirth.y);
+          if (birthIndex < 1.0) discard;
+          float age = phase - uTiming.x - birthIndex / uTiming.w;
+          float randomLife = fract(sin(birthIndex * 12.9898) * 43758.5453);
+          particleLife += randomLife * uMeshBirth.z;
+          if (age < 0.0 || age >= particleLife) discard;
           float count = 1.0;
         #elif SINGLE_MESH_PARTICLE
           if (phase < uTiming.x) discard;
@@ -250,9 +262,9 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
           #endif
         #endif
         #if ALPHA_SEGMENTS > 0
-          float opacity = segmentedAlpha(age / uTiming.z);
+          float opacity = segmentedAlpha(age / particleLife);
         #else
-          float opacity = opacityAt(age / uTiming.z);
+          float opacity = opacityAt(age / particleLife);
         #endif
         vec4 color = sprite * vec4(uColor, clamp(opacity, 0.0, 1.0));
         #if MESH_VERTEX_COLOR

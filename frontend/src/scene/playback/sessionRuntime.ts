@@ -42,6 +42,7 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
     S.battle.dispose();
     S.pickReporter.dispose({ scene: S.scene, disposeObject3D });
     S.waterReflection.dispose();
+    S.mapParticleDepth.dispose();
     S.mapWorld.dispose();
     if (!keepPresentation) S.annotationScene.clearSessionProjection();
     S.clearBases();
@@ -94,6 +95,7 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
       renderer.domElement.removeEventListener('pointerdown', S.cameraRuntime.onScenePointerDown)
       renderer.domElement.removeEventListener('pointerup', S.cameraRuntime.onScenePointerUp)
       S.controls?.dispose()
+      S.sunLight?.shadow?.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
       renderer.domElement.remove()
@@ -125,6 +127,7 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
       } catch (error) { S.disposeCore(); throw error }
     }
     if (!S.renderer || !S.rendererCaps || !S.scene || !S.camera || !S.controls) throw new Error("Playback renderer initialization failed")
+    S.syncSunShadow();
     if (S.DEBUG) installDebugProbes({ renderer: S.renderer, scene: S.scene, camera: S.camera, controls: S.controls, cameraRuntime: S.cameraRuntime })
     if (S.rendererCaps.dynres !== S.DYNRES) {
       const cap = Math.min(devicePixelRatio, S.Q.maxDpr)

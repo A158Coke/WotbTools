@@ -32,6 +32,7 @@ export function makeBlendByAngleMaterial(m: GltfSceneMaterial, props: { bounds?:
         #endif
         vec4 wp = im * vec4(position, 1.0);
         gl_Position = projectionMatrix * viewMatrix * wp;
+        // @mapFogView (viewMatrix * wp).xyz
         #include <logdepthbuf_vertex>
         vUv = uv;
         vWorldP = wp.xyz;
@@ -56,6 +57,7 @@ export function makeBlendByAngleMaterial(m: GltfSceneMaterial, props: { bounds?:
         VdotN = mix(VdotN, 1.0 - VdotN, uInversion);
         float ang = clamp((VdotN - uBounds.x) / max(uBounds.y - uBounds.x, 1e-6), 0.0, 1.0);
         gl_FragColor = vec4(c.rgb, c.a * pow(ang, uPower));
+        // @mapFogColor
       }`,
     transparent: true,
     depthWrite: false,

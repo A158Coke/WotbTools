@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { matchesMapVariant } from '../variantFilter.js'
 import { alphaSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
@@ -36,6 +37,9 @@ interface AmbientSprite {
   emitterOffset?: Vec3
   ignoreWorldScale?: boolean
   softDepthSlope?: number
+  mapFog?: boolean
+  startEvent?: "battleStart"
+  stopAt?: number
   fuseBlendEdges?: [number, number]
   lod?: Lod
   nativeLife?: boolean
@@ -120,6 +124,9 @@ function ambientSprite(value: unknown): value is AmbientSprite {
     && (p.emitterOffset === undefined || (p.ignoreWorldScale === true && vector(p.emitterOffset, 3)))
     && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
     && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
+    && (p.mapFog === undefined || typeof p.mapFog === 'boolean')
+    && (p.stopAt === undefined || (p.startEvent === "battleStart" && finite(p.stopAt) && p.stopAt > (p.offset ?? 0)))
+    && (p.startEvent === undefined || p.startEvent === "battleStart")
     && (p.softDepthSlope === undefined || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
     && (p.basis === undefined || vector(p.basis, 4))
     && (p.lod === undefined || (!!p.lod && vector(p.lod.distances, 4)
@@ -206,6 +213,7 @@ export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture,
       uRepeatCount: { value: p.repeatCount ?? 0 },
       uPrewarm: { value: p.prewarm ?? 0 },
       uLife: { value: p.life },
+      uStopAt: { value: p.stopAt ?? -1 },
       uOffset: { value: p.offset ?? 0 },
       uInterval: { value: new THREE.Vector2(p.start, p.end) },
       uFps: { value: p.fps },
@@ -219,13 +227,14 @@ export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture,
       p.sizeRamp?.[0].length ?? 0, p.sizeRamp?.[1].length ?? 0, p.alphaRamp?.length ?? 0),
     fragmentShader: ambientSpriteFragment(p.blend),
     ...particleBlendState(p.blend),
+    userData: { mapFog: p.mapFog },
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
   })
 }
 
-export async function buildAmbientSprites(gltf: ParsedGltf) {
+export async function buildAmbientSprites(gltf: ParsedGltf, activeVariant: string | null = null) {
   const entries: unknown = gltf.scene.userData.ambientSprites
   const group = new THREE.Group()
   group.name = 'AmbientSprites'
@@ -242,7 +251,7 @@ export async function buildAmbientSprites(gltf: ParsedGltf) {
     return loading
   }
   for (const entry of entries) {
-    if (!ambientSprite(entry)) continue
+if (!matchesMapVariant(entry, activeVariant) || !ambientSprite(entry)) continue
     const texture = await loadTexture(entry.texture)
     if (!texture) continue
     const flow = entry.flow ? await loadTexture(entry.flow.texture) : null
@@ -252,6 +261,7 @@ export async function buildAmbientSprites(gltf: ParsedGltf) {
     const mask = entry.mask ? await loadTexture(entry.mask.texture) : null
     if (entry.mask && !mask) continue
     const material = makeSpriteMaterial(entry, texture, flow, noise, mask)
+    material.userData.startEvent = entry.startEvent
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(), material)
     mesh.position.set(...entry.position)
     if (entry.basis) mesh.quaternion.fromArray(entry.basis)

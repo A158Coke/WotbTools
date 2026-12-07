@@ -215,9 +215,10 @@ describe('播放时钟与速度档位（对齐上游的纯函数入口）', () =
     expect(glb).toMatch(/_mAcc\.copy\(mT\)\.multiply\(tn\.userData\.__bake as THREE\.Matrix4\)/)
   })
 
-  it('按需渲染：脏帧判定覆盖播放/相机/特效/幽灵闪，跳帧时不跑更新与 render', () => {
+  it('地图动画持续渲染，空闲回放按需渲染', () => {
     const animate = stripComments(readSrc(resolve(here, 'playback/renderLoop.ts')))
     const busy = animate.slice(animate.indexOf('const busy ='), animate.indexOf('if (!busy) {'))
+    expect(busy).toContain('const busy = mapAnimating')
     expect(busy).toContain('S.PLAYING')
     expect(busy).toContain('cameraMoved')
     expect(busy).toContain('S.frameDirty')

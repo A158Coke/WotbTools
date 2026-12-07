@@ -9,7 +9,7 @@ import { setupParticleEffects } from './cosmeticParticles.js'
 import { setupCosmeticVisibility } from './cosmeticVisibility.js'
 import { setupAttachmentMaterials } from './attachmentMaterials.js'
 import type { Motion } from './cosmeticMotion.js'
-import { createAttachmentParticleDepth } from './attachmentParticleDepth.js'
+import { createParticleDepth } from '../particleDepth.js'
 import { applyMaterialTextureAnisotropy } from '../sceneryMaterials.js'
 import { configureGarageLighting, loadGarageLightRig } from './garageLighting.js'
 import type { GarageLightRig } from './garageLighting.js'
@@ -81,7 +81,7 @@ export function createAppearanceScene(deps: {
 }) {
   const paintLoader = createProjectedPaintLoader(deps.textureAnisotropy)
   const loader = new GLTFLoader()
-  const particleDepth = createAttachmentParticleDepth()
+  const particleDepth = createParticleDepth()
   function slot() {
     let key: string | null = null
     let layer: Layer | null = null
