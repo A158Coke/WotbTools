@@ -18,12 +18,14 @@ export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number 
       for (const material of materials) material.uniforms.uTime.value = time
     },
     dispose() {
-      // Per-material data textures (frame rects, sprite frame rows and nested
-      // paths) are rebuilt for every model; the atlas textures stay shared.
+      // Per-material data textures (frame rects, sprite frame rows, nested
+      // paths and wind noise) are rebuilt for every model; the atlas textures
+      // stay shared and are deduped. The soft-depth render target is owned by
+      // the renderer, not this model.
       const atlases = new Set<THREE.Texture>(materials.flatMap(({ uniforms }) =>
         [uniforms.uSprite.value, uniforms.uFrameRects?.value, uniforms.uFrameData?.value,
-          uniforms.uNestedPaths?.value, uniforms.uMask?.value, uniforms.uFlow?.value,
-          uniforms.uNoise?.value, uniforms.uVertexTexture?.value]
+          uniforms.uNestedPaths?.value, uniforms.uWindNoise?.value, uniforms.uMask?.value,
+          uniforms.uFlow?.value, uniforms.uNoise?.value, uniforms.uVertexTexture?.value]
           .filter(texture => texture instanceof THREE.Texture)))
       atlases.forEach(atlas => atlas.dispose())
     },
