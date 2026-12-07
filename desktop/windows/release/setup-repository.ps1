@@ -14,7 +14,7 @@ if (!($rules | Where-Object { $_.type -eq 'pull_request' -and $_.parameters.requ
 $required = @('WINDOWS_PREVIEW_AUTO_ENABLED','WINDOWS_PREVIEW_SHARE_URL','WINDOWS_PREVIEW_CERT_SHA256',
     'WINDOWS_ORIGIN_HOST','WINDOWS_ORIGIN_PORT','WINDOWS_ORIGIN_USER','WINDOWS_ORIGIN_HOST_KEY')
 $secretNames = @('WINDOWS_PREVIEW_AUTO_KEY','WINDOWS_PREVIEW_OPERATOR_KEY',
-    'WINDOWS_PREVIEW_CLOUD_TOKEN','WINDOWS_PREVIEW_CLOUD_REPO','WINDOWS_PREVIEW_CLOUD_DIR',
+    'TSINGHUA_CLOUD_TOKEN','WINDOWS_PREVIEW_CLOUD_REPO','WINDOWS_PREVIEW_CLOUD_DIR',
     'WINDOWS_PREVIEW_PFX_BASE64','WINDOWS_PREVIEW_PFX_PASSWORD','WINDOWS_ORIGIN_KEY')
 $existing = @(gh api "$api/actions/variables?per_page=100" --paginate --jq '.variables[].name')
 $secrets = @(gh api "$api/actions/secrets?per_page=100" --paginate --jq '.secrets[].name')

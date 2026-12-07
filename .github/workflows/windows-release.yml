@@ -125,7 +125,7 @@ jobs:
       - name: Check required configuration before automatic signing
         if: github.event_name == 'push'
         env:
-          CLOUD_READY: ${{ secrets.WINDOWS_PREVIEW_CLOUD_TOKEN != '' && secrets.WINDOWS_PREVIEW_CLOUD_REPO != '' && secrets.WINDOWS_PREVIEW_CLOUD_DIR != '' }}
+          CLOUD_READY: ${{ secrets.TSINGHUA_CLOUD_TOKEN != '' && secrets.WINDOWS_PREVIEW_CLOUD_REPO != '' && secrets.WINDOWS_PREVIEW_CLOUD_DIR != '' }}
           ORIGIN_READY: ${{ secrets.WINDOWS_PREVIEW_AUTO_KEY != '' && vars.WINDOWS_ORIGIN_HOST != '' && vars.WINDOWS_ORIGIN_USER != '' && vars.WINDOWS_ORIGIN_PORT != '' && vars.WINDOWS_ORIGIN_HOST_KEY != '' }}
         shell: pwsh
         run: ./desktop/windows/release/preview-steps.ps1 check
@@ -303,7 +303,7 @@ jobs:
       - name: Upload without replacement
         env:
           SMOKE_SHA: ${{ needs.smoke.outputs.clean == needs.release.outputs.sha && needs.smoke.outputs.upgrade == needs.release.outputs.sha && needs.release.outputs.sha || '' }}
-          CLOUD_TOKEN: ${{ secrets.WINDOWS_PREVIEW_CLOUD_TOKEN }}
+          CLOUD_TOKEN: ${{ secrets.TSINGHUA_CLOUD_TOKEN }}
           CLOUD_REPO: ${{ secrets.WINDOWS_PREVIEW_CLOUD_REPO }}
           CLOUD_DIR: ${{ secrets.WINDOWS_PREVIEW_CLOUD_DIR }}
         run: node desktop/windows/release/cloud.cjs

@@ -97,3 +97,18 @@ test('signed outputs use GitHub provenance and an unpublished draft without a se
   assert.match(transfer, /gh release create .*--draft --target/)
   assert.doesNotMatch(transfer, /gh release publish|--draft=false/)
 })
+
+test('Preview shares the Android token only for cloud transfer and keeps its own destination', () => {
+  const steps = Object.values(workflow.jobs).flatMap(job => job.steps)
+  const consumers = steps.filter(step => step.env?.CLOUD_TOKEN)
+  assert.equal(consumers.length, 1)
+  const upload = consumers[0]
+  assert.match(upload.run, /release\/cloud\.cjs$/)
+  assert.equal(upload.env.CLOUD_TOKEN, '${{ secrets.TSINGHUA_CLOUD_TOKEN }}')
+  assert.equal(upload.env.CLOUD_REPO, '${{ secrets.WINDOWS_PREVIEW_CLOUD_REPO }}')
+  assert.equal(upload.env.CLOUD_DIR, '${{ secrets.WINDOWS_PREVIEW_CLOUD_DIR }}')
+  assert.equal(upload.env.ORIGIN_KEY, undefined)
+  const ready = job.steps.find(step => step.env?.CLOUD_READY)
+  assert.match(ready.env.CLOUD_READY, /secrets\.TSINGHUA_CLOUD_TOKEN != ''/)
+  assert.match(read('desktop/windows/release/setup-repository.ps1'), /'TSINGHUA_CLOUD_TOKEN'/)
+})
