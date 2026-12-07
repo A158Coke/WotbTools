@@ -10,10 +10,12 @@ class FakeWorker {
   onmessage: ((e: MessageEvent<CanonicalMessage>) => void) | null = null
   onerror: ((e: unknown) => void) | null = null
   requests: CanonicalRequest[] = []
+  transfers: Array<Transferable[] | undefined> = []
   mode: 'done' | 'error' | 'silent' | 'crash' = 'done'
   reply: unknown = { marker: 'canonical' }
-  postMessage(req: CanonicalRequest) {
+  postMessage(req: CanonicalRequest, transfer?: Transferable[]) {
     this.requests.push(req)
+    this.transfers.push(transfer)
     if (this.mode === 'silent') return
     queueMicrotask(() => {
       if (this.mode === 'crash') { this.onerror?.(new Error('boom')); return }
@@ -72,7 +74,7 @@ describe('canonicalRuntime：规范投影线程化（Worker 优先）', () => {
     expect(fallback).toHaveBeenCalledOnce()
   })
 
-  it('postMessage 同步抛错 → inflight 立即清理 + 回退主线程（不泄漏 stale handler）', async () => {
+  it('postMessage 同步抛错 → 直接拒绝并清理 inflight，绝不回退主线程加载第三份 WASM', async () => {
     const fake = new FakeWorker()
     fake.mode = 'silent'
     let throwOnPost = true
@@ -80,14 +82,60 @@ describe('canonicalRuntime：规范投影线程化（Worker 优先）', () => {
     Object.defineProperty(throwingWorker, 'postMessage', {
       value: () => { if (throwOnPost) throw new Error('clone failed') },
     })
-    const {parse} = createCanonicalRuntime(() => (throwOnPost ? throwingWorker : fake) as unknown as Worker)
-    fallback.mockResolvedValueOnce({ marker: 'fallback' })
-    await expect(parse(new ArrayBuffer(8))).resolves.toEqual({ marker: 'fallback' })
+    const runtime = createCanonicalRuntime(() => (throwOnPost ? throwingWorker : fake) as unknown as Worker)
+    await expect(runtime.parse(new ArrayBuffer(8))).rejects.toThrow('clone failed')
+    expect(fallback).not.toHaveBeenCalled()
+    expect(throwingWorker.terminate).toHaveBeenCalledOnce()
+    expect(runtime.pendingCount()).toBe(0)
     throwOnPost = false
     fake.mode = 'done'
-    const out = await parse(new ArrayBuffer(4))
+    const out = await runtime.parse(new ArrayBuffer(4))
     expect(out).toBe(fake.reply)
     expect(fake.requests).toHaveLength(1)
+    runtime.dispose()
+  })
+
+  it('transfer=true 时将 ArrayBuffer 零拷贝移交 Worker；fallback 遇 detached buffer 时自动重载', async () => {
+    const fake = new FakeWorker()
+    const runtime = createCanonicalRuntime(() => fake as unknown as Worker)
+    const bytes = new Uint8Array([1, 2, 3, 4]).buffer
+    await runtime.parse(bytes, undefined, undefined, { transfer: true })
+    expect(fake.transfers[0]).toEqual([bytes])
+    runtime.dispose()
+
+    const noWorker = createCanonicalRuntime(() => { throw new Error('unsupported') })
+    const reloadBytes = vi.fn(async () => new Uint8Array([9, 8]).buffer)
+    fallback.mockResolvedValueOnce({ marker: 'fallback' })
+    await noWorker.parse(new Uint8Array([5, 6]).buffer, undefined, undefined, { transfer: true, reloadBytes })
+    expect(reloadBytes).not.toHaveBeenCalled()
+    expect(Array.from(fallback.mock.calls[0][0])).toEqual([5, 6])
+  })
+
+  it('空闲 60 秒后自动回收常驻 Worker，期间新请求续期，回收后下次请求懒重建', async () => {
+    vi.useFakeTimers()
+    const first = new FakeWorker()
+    const second = new FakeWorker()
+    const create = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second)
+    const runtime = createCanonicalRuntime(create)
+    await runtime.parse(new ArrayBuffer(4))
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(first.terminate).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(50_000)
+    await runtime.parse(new ArrayBuffer(4))
+    expect(first.terminate).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(first.terminate).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(first.terminate).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+
+    await runtime.parse(new ArrayBuffer(4))
+    expect(create).toHaveBeenCalledTimes(2)
+    runtime.dispose()
+    expect(second.terminate).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('playback facet 复用：canonical 请求携带 scene 侧已解析的 playback（不二次 parsePlayback）', async () => {

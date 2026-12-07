@@ -412,5 +412,42 @@ describe('Blocker 修复回归（review B1-1 / B1-2 / B1-3 / B2）', () => {
     await flushPromises()
     expect(rafScheduled).toBe(scheduledAtEnd)
   })
+
+  it('2D .pb-hud 隐藏重挂时 ResizeObserver unobserve 旧节点', async () => {
+    const observed = new Set()
+    const unobserved = []
+    class TrackResizeObserver {
+      observe(el) { observed.add(el) }
+      unobserve(el) { unobserved.push(el); observed.delete(el) }
+      disconnect() { observed.clear() }
+    }
+    vi.stubGlobal('ResizeObserver', TrackResizeObserver)
+    const prefs = usePlaybackPreferences()
+    prefs.uiPrefs.showTopbar = false
+    prefs.uiPrefs.showBaseStatus = false
+    const wrapper = mountPlayback(makeOverview(), 0, makePlaybackV2())
+    await flushPromises()
+    expect(wrapper.find('.pb-hud').exists()).toBe(false)
+
+    prefs.uiPrefs.showTopbar = true
+    await flushPromises()
+    const firstHud = wrapper.find('.pb-hud').element
+    expect(firstHud).toBeTruthy()
+    expect(observed.has(firstHud)).toBe(true)
+
+    prefs.uiPrefs.showTopbar = false
+    await flushPromises()
+    expect(unobserved).toContain(firstHud)
+    expect(observed.has(firstHud)).toBe(false)
+
+    prefs.uiPrefs.showTopbar = true
+    await flushPromises()
+    const secondHud = wrapper.find('.pb-hud').element
+    expect(secondHud).toBeTruthy()
+    expect(secondHud).not.toBe(firstHud)
+    expect(observed.has(secondHud)).toBe(true)
+    expect(observed.has(firstHud)).toBe(false)
+    wrapper.unmount()
+  })
 })
 

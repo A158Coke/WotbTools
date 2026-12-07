@@ -329,7 +329,8 @@ describe('playbackScene 名册运行时状态对 Vue 可见', () => {
 
     it('开镜从渲染里摘掉本车时不留接地阴影；回到 Arcade 后恢复', async () => {
       const { api, run } = await load({ shadows: true })
-      const shadow = () => window.__scene.children.find((o) => o.name === 'tankContactShadow')
+      const shadow = () => window.__scene.getObjectByName('tankContactShadowRoot')?.children.find((o) => o.name === 'tankContactShadow')
+        ?? window.__scene.children.find((o) => o.name === 'tankContactShadow')
       api.seekTime(50)
       expect(shadow().visible).toBe(true)
       api.setCam('recorder')

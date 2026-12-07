@@ -480,8 +480,11 @@ describe('destroyed vehicle visuals in the real scene lifecycle', () => {
     await Promise.resolve()
     expect(window.__scene.children).not.toContain(head.root)
     for (const dispose of activeDisposed) expect(dispose).toHaveBeenCalledTimes(1)
-    expect(texDispose).toHaveBeenCalledTimes(1); expect(geoDispose).toHaveBeenCalledTimes(1)
+    // 跨场 LRU 保留完整 GLB 模板，直至被驱逐或宿主 destroy 时统一释放
+    expect(texDispose).not.toHaveBeenCalled(); expect(geoDispose).not.toHaveBeenCalled()
     expect(window.__pbV[0].detachedTurrets).toHaveLength(0)
+    api.destroy()
+    expect(texDispose).toHaveBeenCalledTimes(1); expect(geoDispose).toHaveBeenCalledTimes(1)
   })
 
   it('converts canonical battle seconds, keeps labels/roster/model consistent and rewinds without HP inference', async () => {
@@ -596,11 +599,16 @@ describe('destroyed vehicle visuals in the real scene lifecycle', () => {
     await api.loadData({ kind: 'local', file: new File(['next'], 'next.wotbreplay'), session: nextSession })
     await Promise.resolve()
     for (const dispose of [...activeDisposes, ...proxyDisposes]) expect(dispose).toHaveBeenCalledTimes(1)
+    // 跨场切换释放每车克隆材质，但保留跨场共享模板于有界 LRU；仅在宿主 destroy 时释放共享模板
+    expect(texDispose).not.toHaveBeenCalled()
+    expect(geoDispose).not.toHaveBeenCalled()
+    expect(templateDispose).not.toHaveBeenCalled()
+    expect(window.__pbV[0].proxyVisual.amount).toBe(0)
+    expect(store.roster.team1[0].dead).toBe(false)
+    api.destroy()
     expect(texDispose).toHaveBeenCalledTimes(1)
     expect(geoDispose).toHaveBeenCalledTimes(1)
     expect(templateDispose).toHaveBeenCalledTimes(1)
-    expect(window.__pbV[0].proxyVisual.amount).toBe(0)
-    expect(store.roster.team1[0].dead).toBe(false)
   })
 
   it.each(['fetch', 'parse'])('replacing a session during GLB %s never attaches a late template', async phase => {

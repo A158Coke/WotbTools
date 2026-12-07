@@ -22,6 +22,17 @@ export interface WaterReflection {
   dispose(): void
 }
 
+const _mirrorForward = new THREE.Vector3()
+const _mirrorRotation = new THREE.Matrix4()
+const _mirrorUp = new THREE.Vector3()
+const _mirrorLookTarget = new THREE.Vector3()
+const _mirrorPlane = new THREE.Plane()
+const _mirrorPlaneNormal = new THREE.Vector3(0, 1, 0)
+const _mirrorClip = new THREE.Vector4()
+const _mirrorQ = new THREE.Vector4()
+const _worldBox = new THREE.Box3()
+const _drawingSize = new THREE.Vector2()
+
 export function mirrorCameraForPlane(
   camera: THREE.PerspectiveCamera,
   level: number,
@@ -29,15 +40,14 @@ export function mirrorCameraForPlane(
 ): boolean {
   if (!Number.isFinite(level) || !(camera.position.y > level + 1e-3)) return false
   out.position.set(camera.position.x, 2 * level - camera.position.y, camera.position.z)
-  const forward = new THREE.Vector3()
-  camera.getWorldDirection(forward)
-  forward.y *= -1
-  const rotation = new THREE.Matrix4().extractRotation(camera.matrixWorld)
-  const up = new THREE.Vector3(0, 1, 0).applyMatrix4(rotation)
-  up.y *= -1
-  if (Math.abs(up.dot(forward)) > 0.9999) return false
-  out.up.copy(up)
-  out.lookAt(out.position.clone().add(forward))
+  camera.getWorldDirection(_mirrorForward)
+  _mirrorForward.y *= -1
+  _mirrorRotation.extractRotation(camera.matrixWorld)
+  _mirrorUp.set(0, 1, 0).applyMatrix4(_mirrorRotation)
+  _mirrorUp.y *= -1
+  if (Math.abs(_mirrorUp.dot(_mirrorForward)) > 0.9999) return false
+  out.up.copy(_mirrorUp)
+  out.lookAt(_mirrorLookTarget.copy(out.position).add(_mirrorForward))
   out.near = camera.near
   out.far = camera.far
   out.fov = camera.fov
@@ -53,23 +63,23 @@ export function mirrorCameraForPlane(
   out.updateMatrixWorld(true)
   out.matrixWorldInverse.copy(out.matrixWorld).invert()
 
-  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -level)
-  plane.applyMatrix4(out.matrixWorldInverse)
-  const clip = new THREE.Vector4(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant)
+  _mirrorPlane.set(_mirrorPlaneNormal.set(0, 1, 0), -level)
+  _mirrorPlane.applyMatrix4(out.matrixWorldInverse)
+  _mirrorClip.set(_mirrorPlane.normal.x, _mirrorPlane.normal.y, _mirrorPlane.normal.z, _mirrorPlane.constant)
   const pm = out.projectionMatrix
-  const q = new THREE.Vector4(
-    (Math.sign(clip.x) + pm.elements[8]) / pm.elements[0],
-    (Math.sign(clip.y) + pm.elements[9]) / pm.elements[5],
+  _mirrorQ.set(
+    (Math.sign(_mirrorClip.x) + pm.elements[8]) / pm.elements[0],
+    (Math.sign(_mirrorClip.y) + pm.elements[9]) / pm.elements[5],
     -1.0,
     (1.0 + pm.elements[10]) / pm.elements[14],
   )
-  const denom = clip.dot(q)
+  const denom = _mirrorClip.dot(_mirrorQ)
   if (!Number.isFinite(denom) || Math.abs(denom) < 1e-8) return false
-  clip.multiplyScalar(2.0 / denom)
-  pm.elements[2] = clip.x
-  pm.elements[6] = clip.y
-  pm.elements[10] = clip.z + 1.0 - CLIP_BIAS
-  pm.elements[14] = clip.w
+  _mirrorClip.multiplyScalar(2.0 / denom)
+  pm.elements[2] = _mirrorClip.x
+  pm.elements[6] = _mirrorClip.y
+  pm.elements[10] = _mirrorClip.z + 1.0 - CLIP_BIAS
+  pm.elements[14] = _mirrorClip.w
   out.projectionMatrixInverse.copy(pm).invert()
   return true
 }
@@ -137,6 +147,20 @@ export function createWaterReflection({
   let boundsValid = false
   let lastWaterVisible = true
 
+  function clearTrackedMeshes(): void {
+    releaseRefraction()
+    for (const mat of materials) {
+      mat.uniforms.uUseReflection.value = 0
+      if (mat.uniforms.uReflectionTex) mat.uniforms.uReflectionTex.value = null
+    }
+    materials.clear()
+    activeMeshes = null
+    boundsKey = null
+    boundsValid = false
+    waterBounds.makeEmpty()
+    lastWaterVisible = true
+  }
+
   function collectMaterials(meshes: THREE.Object3D[]): void {
     for (const mesh of meshes) {
       const m = mesh as THREE.Mesh
@@ -161,11 +185,11 @@ export function createWaterReflection({
       if (!geometry.boundingBox) geometry.computeBoundingBox()
       const box = geometry.boundingBox
       if (!box || box.isEmpty()) return
-      const world = box.clone().applyMatrix4(mesh.matrixWorld)
-      const e = world.min
-      const f = world.max
+      _worldBox.copy(box).applyMatrix4(mesh.matrixWorld)
+      const e = _worldBox.min
+      const f = _worldBox.max
       if (![e.x, e.y, e.z, f.x, f.y, f.z].every(Number.isFinite)) return
-      waterBounds.union(world)
+      waterBounds.union(_worldBox)
       boxes++
     }
     if (!boxes || waterBounds.isEmpty()) return
@@ -181,7 +205,7 @@ export function createWaterReflection({
   }
 
   function ensureTarget(renderer: THREE.WebGLRenderer): void {
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2())
+    const size = renderer.getDrawingBufferSize(_drawingSize)
     const factor = THREE.MathUtils.clamp(rtScale, 0.25, 1)
     const w = Math.max(64, Math.floor(size.x * factor))
     const h = Math.max(64, Math.floor(size.y * factor))
@@ -209,21 +233,13 @@ export function createWaterReflection({
       const meshes = getWaterMeshes()
       if (activeMeshes !== meshes && (!meshes || activeMeshes?.length !== meshes.length
         || !meshes.every((mesh, i) => mesh === activeMeshes?.[i]))) {
-        releaseRefraction()
-        for (const mat of materials) {
-          mat.uniforms.uUseReflection.value = 0
-          mat.uniforms.uReflectionTex.value = null
-        }
-        materials.clear()
+        clearTrackedMeshes()
         activeMeshes = meshes ?? null
         if (meshes) collectMaterials(meshes)
       }
       if (level == null || !meshes || !meshes.length) {
-        lastWaterVisible = false
-        if (scheduled) {
-          forceRefresh = false
-          for (const mat of materials) mat.uniforms.uUseReflection.value = 0
-        }
+        clearTrackedMeshes()
+        if (scheduled) forceRefresh = false
         return
       }
       const visible = waterProbablyVisible(camera, meshes)
@@ -308,15 +324,11 @@ export function createWaterReflection({
     setEnabled(on) {
       enabled = on
       if (!on) {
-        for (const mat of materials) {
-          mat.uniforms.uUseReflection.value = 0
-          if (mat.uniforms.uReflectionTex) mat.uniforms.uReflectionTex.value = null
-        }
+        clearTrackedMeshes()
         target?.dispose()
         target = null
         targetW = 0
         targetH = 0
-        releaseRefraction()
         frame = 0
         forceRefresh = false
       }
@@ -338,13 +350,7 @@ export function createWaterReflection({
     },
     debugTarget: () => target,
     dispose() {
-      releaseRefraction()
-      for (const mat of materials) {
-        mat.uniforms.uUseReflection.value = 0
-        mat.uniforms.uReflectionTex.value = null
-      }
-      materials.clear()
-      activeMeshes = null
+      clearTrackedMeshes()
       target?.dispose()
       target = null
       targetW = 0

@@ -1,7 +1,6 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import { useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
-import { useSceneActivity } from '../composables/useSceneActivity.js'
 import { useLoadingLongWait } from '../composables/useLoadingLongWait.js'
 import { useSceneDistEdge } from '../composables/useSceneDistEdge.js'
 import type { createPlaybackStore } from '../scene/playbackStore.js'
@@ -11,6 +10,7 @@ type ComponentElLike = { $el?: HTMLElement | null } | null
 
 export interface R3dDParts {
   store: Store
+  renderActive: Ref<boolean>
   rootEl: Ref<HTMLElement | null>
   controlsEl: Ref<HTMLElement | null>
   isPhone: Ref<boolean>
@@ -35,8 +35,7 @@ export interface R3dDProps {
 
 export function r3dD(S: R3dDParts, props: R3dDProps) {
   const loadingStatus = ref<ComponentElLike>(null)
-  const renderActiveState = useSceneActivity(() => props.active)
-  const loadingLongWait = useLoadingLongWait(S.store, renderActiveState)
+  const loadingLongWait = useLoadingLongWait(S.store, S.renderActive)
   const stageSquare = ref<HTMLElement | null>(null)
   const floatingFullscreenButton = ref<ComponentElLike>(null)
   const floatingSettingsEntry = ref<ComponentElLike>(null)

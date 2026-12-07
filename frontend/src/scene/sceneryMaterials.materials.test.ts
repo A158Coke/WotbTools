@@ -2,11 +2,13 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import * as THREE from 'three'
 import {
-  makeBillboardMaterial, patchTankMaterial,
+  makeBillboardMaterial, makeWaterMaterial, patchTankMaterial,
   applyMaterialTextureAnisotropy, clearSceneryMatCache, SCENERY_LAMBERT_EXPOSURE,
 } from './sceneryMaterials.ts'
 import { assembleSceneryMaterials, resolveSceneryExtras, makeTexResolvers } from './sceneryAssembly.ts'
 import type { SceneryTexResolvers } from './sceneryAssembly.ts'
+import { disposeObject3D, isSharedResource } from './materialDispose.ts'
+import { makeWindNoiseTexture } from './particleWindNoise.ts'
 
 const NO_TEX = () => null
 const masks = (over: Partial<SceneryTexResolvers> = {}): SceneryTexResolvers => ({
@@ -524,5 +526,149 @@ describe('extras 真实解析链路（resolveSceneryExtras → makeTexResolvers 
     expect(maskOut.isShaderMaterial ?? false).toBe(false)
     expect(maskOut.isMeshLambertMaterial).toBe(true)
     expect(maskOut.uniforms).toBeUndefined()
+  })
+
+  it('resolveSceneryExtras 支持 usedMaterialIndices 剪枝跳过、去重受限并发、进度心跳与 stale 早退', async () => {
+    const scene = new THREE.Group()
+    let inflight = 0
+    let maxInflight = 0
+    const fetched: number[] = []
+    const texMap = new Map<number, { tex: THREE.Texture; close: ReturnType<typeof vi.fn> }>()
+    const gltf = {
+      scene,
+      parser: {
+        json: {
+          materials: [
+            { extras: { maskTexture: 0, lightmap: 1, decalTexture: 2, detail: { texture: 3 }, envMask: 4, envCube: 5 } },
+            { extras: { maskTexture: 0, lightmap: 6, decalTexture: 7 } }, // 0 重复，6/7 应被 usedMaterialIndices 跳过
+          ],
+        },
+        getDependency: async (_type: 'texture', index: number) => {
+          fetched.push(index)
+          inflight++
+          maxInflight = Math.max(maxInflight, inflight)
+          await new Promise((r) => setTimeout(r, 5))
+          inflight--
+          const close = vi.fn()
+          const tex = new THREE.Texture({ close } as never)
+          texMap.set(index, { tex, close })
+          return tex
+        },
+      },
+    }
+    const onProgress = vi.fn()
+    const maps = await resolveSceneryExtras(gltf as never, {
+      usedMaterialIndices: new Set([0]),
+      concurrency: 3,
+      onProgress,
+    })
+    expect([...fetched].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5])
+    expect(maxInflight).toBeLessThanOrEqual(3)
+    expect(maxInflight).toBeGreaterThanOrEqual(2)
+    expect(onProgress).toHaveBeenCalledTimes(6)
+    expect(maps.maskTexByMatIndex.has(1)).toBe(false)
+
+    // 注册在 gltf.scene 上的 extras 纹理在整场释放时被安全 close
+    disposeObject3D(scene)
+    for (const { close } of texMap.values()) expect(close).toHaveBeenCalledOnce()
+
+    // stale 中途生效时不再继续领取新纹理
+    let staleFlag = false
+    const staleFetched: number[] = []
+    const staleGltf = {
+      scene: new THREE.Group(),
+      parser: {
+        json: {
+          materials: [
+            { extras: { maskTexture: 10, lightmap: 11, decalTexture: 12, detail: { texture: 13 } } },
+          ],
+        },
+        getDependency: async (_type: 'texture', index: number) => {
+          staleFetched.push(index)
+          staleFlag = true
+          return new THREE.Texture()
+        },
+      },
+    }
+    const staleMaps = await resolveSceneryExtras(staleGltf as never, {
+      stale: () => staleFlag,
+      concurrency: 1,
+    })
+    expect(staleFetched).toEqual([10])
+    expect(staleMaps.maskTexByMatIndex.size).toBe(0)
+  })
+
+  it('assembleSceneryMaterials 释放被替换的旧材质与废弃贴图，保留接管贴图及共享 Source，且单次判定 underWater', () => {
+    const root = new THREE.Group()
+    const waterMat = new THREE.MeshStandardMaterial({ name: 'water' })
+    waterMat.userData.water = { props: {} }
+    const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(50, 50), waterMat)
+    waterMesh.position.set(0, 0, 10)
+
+    const keptBitmap = { close: vi.fn() }
+    const keptMap = new THREE.Texture(keptBitmap as never)
+    const clonedOrphan = keptMap.clone()
+    const orphanBitmap = { close: vi.fn() }
+    const orphanNormal = new THREE.Texture(orphanBitmap as never)
+
+    const origMat = new THREE.MeshStandardMaterial({ name: 'lm_box', map: keptMap, normalMap: orphanNormal })
+    origMat.aoMap = clonedOrphan
+    origMat.userData.lightmap = true
+    const origMatDispose = vi.spyOn(origMat, 'dispose')
+    const keptMapDispose = vi.spyOn(keptMap, 'dispose')
+    const orphanNormalDispose = vi.spyOn(orphanNormal, 'dispose')
+    const clonedOrphanDispose = vi.spyOn(clonedOrphan, 'dispose')
+
+    const box = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), origMat)
+    addUv1(box)
+    box.position.set(0, 0, 20) // 高于水面，进入 lightmap 分支
+    root.add(waterMesh, box)
+
+    const setFromObjectSpy = vi.spyOn(THREE.Box3.prototype, 'setFromObject')
+    const atlas = new THREE.Texture()
+    const normalTex = new THREE.Texture()
+    const cubeTex = new THREE.Texture()
+    assembleSceneryMaterials({ scene: root } as never, {
+      strictSurfaces: true,
+      masks: masks({ lmTexOf: () => atlas, waterTexOf: () => [normalTex, cubeTex] }),
+    })
+
+    // collectWaterSurfaces 1 次（waterMesh）+ underWater 缓存仅 1 次（waterMesh + box 各 1 次，非 box 2 次）
+    const boxCalls = setFromObjectSpy.mock.calls.filter(([obj]) => obj === box)
+    expect(boxCalls).toHaveLength(1)
+
+    expect(origMatDispose).toHaveBeenCalledOnce()
+    expect(keptMapDispose).not.toHaveBeenCalled()
+    expect(keptBitmap.close).not.toHaveBeenCalled()
+    expect(orphanNormalDispose).toHaveBeenCalledOnce()
+    expect(orphanBitmap.close).toHaveBeenCalledOnce()
+    // 与 keptMap 共享 Source 的 clonedOrphan 仅释放壳子，不误关 keptBitmap
+    expect(clonedOrphanDispose).toHaveBeenCalledOnce()
+    expect(keptBitmap.close).not.toHaveBeenCalled()
+  })
+
+  it('共享单例纹理（windNoise 与 EMPTY_REFLECTION_TEX）受 sharedResource 保护不被 disposeObject3D 销毁', () => {
+    const w1 = makeWindNoiseTexture()
+    const w2 = makeWindNoiseTexture()
+    expect(w1).toBe(w2)
+    expect(isSharedResource(w1)).toBe(true)
+    const windDispose = vi.spyOn(w1, 'dispose')
+
+    const waterMat = makeWaterMaterial(new THREE.MeshStandardMaterial() as never, {
+      normalTex: new THREE.Texture(),
+      cubeTex: new THREE.Texture(),
+    })
+    const emptyRefl = waterMat.uniforms.uReflectionTex.value as THREE.Texture
+    expect(isSharedResource(emptyRefl)).toBe(true)
+    const emptyReflDispose = vi.spyOn(emptyRefl, 'dispose')
+
+    const group = new THREE.Group()
+    group.add(
+      new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: { uWindNoise: { value: w1 } } })),
+      new THREE.Mesh(new THREE.PlaneGeometry(1, 1), waterMat),
+    )
+    disposeObject3D(group)
+    expect(windDispose).not.toHaveBeenCalled()
+    expect(emptyReflDispose).not.toHaveBeenCalled()
   })
 })

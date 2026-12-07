@@ -400,7 +400,7 @@ watch(() => props.initialCapability, (val) => {
               @settings-open="on3dSettingsOpen"
             />
           </template>
-          <template #events>
+          <template #events="{ visible }">
             <ReplayCapabilityAuthGate
               v-if="!canUseDemoCapabilities && activeCapability === 'events'"
               :title="$t('workspace.tab_events')"
@@ -421,7 +421,7 @@ watch(() => props.initialCapability, (val) => {
               v-else-if="eventsMounted"
               embedded
               :file="targetFile"
-              :active="viewerActive"
+              :active="viewerActive && visible"
               :page-active="pageActive"
               :playback-session="workspace.playbackSession"
               :navigate="navigate"

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { ShaderMaterial, Texture } from 'three'
+import { markSharedResource } from './materialDispose.js'
 import type { GltfSceneMaterial } from './sceneryMaterialTypes.js'
 import { sunUniforms } from './sceneryLightingMaterials.js'
 
@@ -124,7 +125,7 @@ export interface WroWaterUv {
   inputTangent?: number[] | null
 }
 
-const EMPTY_REFLECTION_TEX = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
+const EMPTY_REFLECTION_TEX = markSharedResource(new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1))
 EMPTY_REFLECTION_TEX.needsUpdate = true
 
 export function makeWaterMaterial(m: GltfSceneMaterial, { normalTex, cubeTex, props, coast = null, wro = null }: {

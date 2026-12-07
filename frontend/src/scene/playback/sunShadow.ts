@@ -17,6 +17,14 @@ import type { DirectionalLight, Mesh, OrthographicCamera, WebGLRenderer } from '
 const SHADOW_RANGE: Readonly<Record<string, number>> = Object.freeze({ high: 64, ultra: 84 })
 const MAP_SIZE = 2048
 
+interface ShadowFocusState {
+  renderer: WebGLRenderer
+  focus: THREE.Vector3 | null
+  dir: THREE.Vector3 | null
+}
+
+const shadowFocusStates = new WeakMap<DirectionalLight, ShadowFocusState>()
+
 export interface SunShadowState {
   enabled: boolean
   range: number
@@ -49,6 +57,8 @@ export function configureSunShadow(
   if (renderer) {
     renderer.shadowMap.enabled = on
     renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.shadowMap.autoUpdate = false
+    renderer.shadowMap.needsUpdate = on
   }
   if (sunLight) {
     sunLight.castShadow = on
@@ -64,7 +74,9 @@ export function configureSunShadow(
       cam.far = 4 * range
       cam.updateProjectionMatrix()
       shadow.needsUpdate = true
+      shadowFocusStates.set(sunLight, { renderer, focus: null, dir: null })
     } else {
+      shadowFocusStates.delete(sunLight)
       shadow.map?.dispose()
       shadow.map = null
     }
@@ -78,6 +90,7 @@ export function configureSunShadow(
 export function updateSunShadowFocus(
   sunLight: DirectionalLight | null,
   focus: { x: number; y: number; z: number } | null,
+  forceUpdate = false,
 ): void {
   if (!sunLight || !sunLight.castShadow || !focus) return
   const tx = sunLight.target.position.x - sunLight.position.x
@@ -89,14 +102,30 @@ export function updateSunShadowFocus(
   const cam = sunLight.shadow.camera as OrthographicCamera
   const range = Number.isFinite(cam.top) && cam.top > 0 ? cam.top : 64
   const back = 2 * range
-  sunLight.target.position.set(focus.x, focus.y, focus.z)
-  sunLight.position.set(focus.x - ux * back, focus.y - uy * back, focus.z - uz * back)
-  sunLight.target.updateMatrixWorld()
-  sunLight.updateMatrixWorld()
+  const halfTexel = range / MAP_SIZE
+  const state = shadowFocusStates.get(sunLight)
+  const focusMoved = !state?.focus
+    || Math.hypot(focus.x - state.focus.x, focus.y - state.focus.y, focus.z - state.focus.z) > halfTexel
+  const dirChanged = !state?.dir
+    || (ux * state.dir.x + uy * state.dir.y + uz * state.dir.z) < 1 - 1e-6
+  if (focusMoved || dirChanged) {
+    sunLight.target.position.set(focus.x, focus.y, focus.z)
+    sunLight.position.set(focus.x - ux * back, focus.y - uy * back, focus.z - uz * back)
+    sunLight.target.updateMatrixWorld()
+    sunLight.updateMatrixWorld()
+    if (state) {
+      state.focus = (state.focus ?? new THREE.Vector3()).set(focus.x, focus.y, focus.z)
+      state.dir = (state.dir ?? new THREE.Vector3()).set(ux, uy, uz)
+    }
+  }
+  if (state && (focusMoved || dirChanged || forceUpdate || !sunLight.shadow.map)) {
+    state.renderer.shadowMap.needsUpdate = true
+  }
 }
 
 export function disposeSunShadow(sunLight: DirectionalLight | null): void {
   if (!sunLight) return
+  shadowFocusStates.delete(sunLight)
   sunLight.castShadow = false
   sunLight.shadow.map?.dispose()
   sunLight.shadow.map = null

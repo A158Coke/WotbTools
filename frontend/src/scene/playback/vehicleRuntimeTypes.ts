@@ -207,6 +207,8 @@ export interface VehicleRuntimeDeps {
   perfAdd?(key: string, ms: number, count?: number): void
   /** Optional sidecar budget per started load; releases its concurrency slot when exceeded. */
   trackDamageTimeoutMs?: number
+  /** Defer non-first-frame sidecars (treads, track_damage, authored muzzle) until first frame submits. */
+  deferSecondaryAssets?: boolean
 }
 
 export interface VehicleRuntimeHandle {
@@ -233,6 +235,8 @@ export interface VehicleRuntimeHandle {
   markSeekSnap(): void
   clearSnap(): void
   dispose(): void
+  disposeCacheAll?(): void
+  onFirstFrameReady?(): void
   syncContactShadow(v: RuntimeVehicle): void
 }
 

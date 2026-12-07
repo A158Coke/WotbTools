@@ -237,10 +237,27 @@ const PANE_PLACEHOLDER_SELECTOR = '[data-pane-placeholder="true"]'
 let centerToken = 0
 let centerObserver: ResizeObserver | null = null
 let centerMutationObserver: MutationObserver | null = null
+let detachCenterCancel: (() => void) | null = null
 function cancelPendingCenter() {
   centerToken += 1
   centerObserver?.disconnect?.()
   centerObserver = null
+  centerMutationObserver?.disconnect?.()
+  centerMutationObserver = null
+  detachCenterCancel?.()
+  detachCenterCancel = null
+}
+function armUserCancelForCenter() {
+  if (detachCenterCancel || typeof document === 'undefined') return
+  const onUserInput = () => cancelPendingCenter()
+  document.addEventListener('pointerdown', onUserInput, { capture: true, passive: true })
+  document.addEventListener('mousedown', onUserInput, { capture: true, passive: true })
+  document.addEventListener('wheel', onUserInput, { capture: true, passive: true })
+  detachCenterCancel = () => {
+    document.removeEventListener('pointerdown', onUserInput, true)
+    document.removeEventListener('mousedown', onUserInput, true)
+    document.removeEventListener('wheel', onUserInput, true)
+  }
 }
 function paneIsReady(pane: Element | null): boolean {
   if (initialLoading.value) return false
@@ -283,30 +300,28 @@ function scheduleCenterWhenLaidOut(): void {
   if (tryOnce()) return
   const pane = activePaneEl()
   if (!pane || typeof ResizeObserver === 'undefined') return
-  centerObserver = new ResizeObserver(() => {
-    if (tryOnce()) { centerObserver?.disconnect?.(); centerObserver = null }
+  armUserCancelForCenter()
+  const ro = new ResizeObserver(() => {
+    if (tryOnce()) ro.disconnect()
   })
-  centerObserver.observe(pane)
+  centerObserver = ro
+  ro.observe(pane)
   if (typeof MutationObserver !== 'undefined') {
-    centerMutationObserver?.disconnect?.()
-    centerMutationObserver = new MutationObserver(() => {
-      if (tryOnce()) { centerMutationObserver?.disconnect?.(); centerMutationObserver = null }
+    const mo = new MutationObserver(() => {
+      if (tryOnce()) mo.disconnect()
     })
-    centerMutationObserver.observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-pane-ready'] })
+    centerMutationObserver = mo
+    mo.observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-pane-ready'] })
   }
 }
 
 watch(activeCapability, (cap) => {
   cancelPendingCenter()
-  centerMutationObserver?.disconnect?.()
-  centerMutationObserver = null
   if (!REPLAY_CAPABILITIES.has(cap)) return
   nextTick(scheduleCenterWhenLaidOut)
 }, { immediate: true })
 onBeforeUnmount(() => {
   cancelPendingCenter()
-  centerMutationObserver?.disconnect?.()
-  centerMutationObserver = null
 })
 
   return { workspaceContentEl }

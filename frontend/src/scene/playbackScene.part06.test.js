@@ -749,7 +749,11 @@ describe('3D annotation pointer ownership', () => {
 })
 
 describe('坦克接地阴影（High / Ultra，默认开启）', () => {
-  const shadowMeshes = () => (window.__scene?.children ?? []).filter((o) => o.name === 'tankContactShadow')
+  const shadowMeshes = () => (
+    window.__scene?.getObjectByName('tankContactShadowRoot')?.children
+    ?? window.__scene?.children
+    ?? []
+  ).filter((o) => o.name === 'tankContactShadow')
   const N = 120
   beforeEach(() => { localStorage.clear() })
   function movingData() {

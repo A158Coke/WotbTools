@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { effectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useNativeReplayImport } from './useNativeReplayImport.js'
 
@@ -466,5 +467,25 @@ describe('useNativeReplayImport', () => {
     await expect(first).resolves.toBe(true)
     expect(onPendingFile).toHaveBeenCalledTimes(1)
     expect(native.methods.filter(m => m === 'consumePendingReplay')).toHaveLength(1)
+  })
+
+  it('effectScope 销毁时仅清理自己注册的 window.wotbtoolsOnReplay，不误删新实例回调', () => {
+    const scope1 = effectScope()
+    scope1.run(() => useNativeReplayImport({ isReady: () => true }))
+    const handler1 = window.wotbtoolsOnReplay
+    expect(typeof handler1).toBe('function')
+
+    scope1.stop()
+    expect(window.wotbtoolsOnReplay).toBeUndefined()
+
+    const scopeA = effectScope()
+    const scopeB = effectScope()
+    scopeA.run(() => useNativeReplayImport({ isReady: () => true }))
+    scopeB.run(() => useNativeReplayImport({ isReady: () => true }))
+    const handlerB = window.wotbtoolsOnReplay
+    scopeA.stop()
+    expect(window.wotbtoolsOnReplay).toBe(handlerB)
+    scopeB.stop()
+    expect(window.wotbtoolsOnReplay).toBeUndefined()
   })
 })

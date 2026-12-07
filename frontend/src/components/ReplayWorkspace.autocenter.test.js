@@ -238,6 +238,19 @@ describe('ReplayWorkspace 回放视窗自动居中', () => {
     wrapper.unmount()
   })
 
+  it('等待就绪期间用户按下指针或滚轮后取消迟到的自动居中（不劫持点击）', async () => {
+    const wrapper = mountWorkspace('data')
+    await flushPromises()
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true })
+    await switchTo(wrapper, 'playback')
+    const before = scrollCalls.length
+
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    setStage(wrapper, { height: 500, ready: true })
+    expect(scrollCalls.length).toBe(before)
+    wrapper.unmount()
+  })
+
   it('批次目标准备中（多文件未解析）不定位；落定后按真实视窗定位', async () => {
     const wrapper = mountWorkspace('data')
     await flushPromises()

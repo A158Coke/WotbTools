@@ -25,7 +25,7 @@ export interface ArmorTargetsCtx {
   pending: Set<number>
   templateRetry: { allowed(key: number): boolean; succeed(key: number): void; fail(key: number): void }
   isDisposed(): boolean
-  loadTemplate(tankId: number, url: string): Promise<Object3D | null>
+  loadTemplate(tankId: number, url: string, signal?: AbortSignal): Promise<Object3D | null>
   identity: THREE.Matrix4
   clipNormal: THREE.Vector3
   clipPoint: THREE.Vector3
@@ -89,6 +89,13 @@ export function buildTarget(ctx: ArmorTargetsCtx, template: Object3D, vehicle: A
 
 
 export function createArmorTargets(ctx: ArmorTargetsCtx) {
+  const sharedMaterials = new Set<Material>([
+    ctx.excludeMaterial,
+    ctx.depthMaterials.omit,
+    ctx.depthMaterials.spacedOmit,
+    ctx.depthMaterials.externalDepth,
+  ])
+
   function targetArmor(vehicle: ArmorHighlightFrame['vehicle'], tankData: ArmorHighlightFrame['tankData'], cfg: import('../viewer/armorPlateModel.js').TankArmorConfig | null | undefined, onReady: () => void): BuiltTarget | null {
     const eid = vehicle.def.eid
     const known = ctx.targets.get(eid)
@@ -146,12 +153,17 @@ export function createArmorTargets(ctx: ArmorTargetsCtx) {
   }
   function disposeTarget(target: BuiltTarget | null): void {
     if (!target) return
-    const released = new Set()
+    const released = new Set<Material>()
     for (const clone of target.clones) {
-      if (released.has(clone.material)) continue
-      released.add(clone.material)
-      ;(clone.material as Material).dispose()
+      const mat = clone.material as Material | null | undefined
+      if (!mat || sharedMaterials.has(mat) || released.has(mat)) continue
+      released.add(mat)
+      mat.dispose()
     }
+    target.clones.length = 0
+    target.state.clear()
+    target.thickness.clear()
+    target.color.clear()
   }
 
   return {

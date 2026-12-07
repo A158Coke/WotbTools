@@ -31,7 +31,7 @@ describe('lastKnown 接线 guard（源码级）', () => {
     expect(src).toMatch(/opacity:\s*0\.35/)
     expect(src).toMatch(/v\.lastKnownPose = null;/)
     expect(src).toMatch(/v\.lastKnownProxy\.visible = false;/)
-    expect(src).toMatch(/disposeObject3D\(v\.lastKnownProxy\)/)
+    expect(src).toMatch(/disposeObject3D\(v\.lastKnownProxy(?:,\s*released)?\)/)
   })
 
   it('开关经 setLabelPrefs 推入场景并在暂停态立即重摆', () => {

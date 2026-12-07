@@ -127,9 +127,17 @@ describe('createVehicleRuntime GLB 装载失败路径', () => {
       expect(provider.bytes).toHaveBeenCalledTimes(1)
       expect(fetchBuffer.mock.calls[0][0]).toBe('https://assets.test/v/dataset/glb/7/coords.bin')
       expect(rt.assetCounts().templates).toBe(1)
+      // 普通切场保留跨场有界 LRU 模板；仅 disposeCacheAll 全清并幂等释放一次。
       rt.dispose()
-      rt.dispose()
+      expect(rt.assetCounts().templates).toBe(1)
+      expect(deps.disposeObject3D).not.toHaveBeenCalledWith(a!.template)
+      const hot = await rt.loadGlb(7)
+      expect(hot).toBe(a)
+      expect(provider.bytes).toHaveBeenCalledTimes(1)
+      rt.disposeCacheAll()
+      rt.disposeCacheAll()
       await Promise.resolve()
+      expect(rt.assetCounts().templates).toBe(0)
       expect(deps.disposeObject3D).toHaveBeenCalledExactlyOnceWith(a!.template)
     } finally { fetchBuffer.mockRestore() }
   })
