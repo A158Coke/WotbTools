@@ -55,6 +55,7 @@ import { fallMatrix } from '../sceneryInstancing.js'
 import { createPerf } from './perf.ts'
 import { installRenderLoop } from './renderLoop.js'
 import { installSessionRuntime } from './sessionRuntime.js'
+import { configureSunShadow } from './sunShadow.js'
 
 beforeEach(() => {
   urls.map = {}
@@ -488,6 +489,75 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
       expect(dbg.__waterReflection).toBeUndefined()
     } finally {
       vi.unstubAllGlobals()
+    }
+  })
+
+  it('暂停态焦点未变时，仅延迟几何失效（frameDirty）刷新太阳阴影，相机原地旋转不重绘阴影图', () => {
+    const rafStub = vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+    try {
+      const sunLight = new THREE.DirectionalLight(0xffffff, 1)
+      sunLight.position.set(100, 120, 80)
+      sunLight.target.position.set(0, 0, 0)
+      const shadowMap = { enabled: false, type: 0, autoUpdate: false, needsUpdate: false }
+      const renderer = {
+        render: vi.fn(),
+        info: { autoReset: true, reset: vi.fn() },
+        getContext: () => ({ isContextLost: () => false }),
+        getDrawingBufferSize: (v: THREE.Vector2) => v.set(64, 32),
+        getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+        setRenderTarget: vi.fn(), clear: vi.fn(), autoClear: true,
+        shadowMap,
+      }
+      configureSunShadow(renderer as unknown as THREE.WebGLRenderer, sunLight, 'high', true)
+      sunLight.shadow.map = {} as THREE.WebGLRenderTarget
+      let cameraMoved = false
+      const store: Record<string, unknown> = {
+        loading: false, loadStage: 'ready', mapReady: false, hasData: true,
+        fps: 0, frameMs: 0, framePeakMs: 0,
+      }
+      const host: Record<string, unknown> = {
+        destroyed: false, paused: false, rafId: 0,
+        T: 10, END: 100, SPEED: 1, DATA: { periods: [] }, PLAYING: false,
+        frameDirty: true, lastRenderAt: 0, followAnchor: null,
+        PERF: false, DEBUG: false,
+        container: { clientWidth: 100, clientHeight: 100 },
+        renderer,
+        clock: { getDelta: () => 0.016 },
+        camera: new THREE.PerspectiveCamera(),
+        scene: new THREE.Scene(),
+        controls: { update: () => cameraMoved, target: new THREE.Vector3(0, 0, 0), enabled: true, minDistance: 0 },
+        sunLight,
+        store,
+        mapWorld: { animLayerMats: () => [], mapScenery: () => null, hasDynamicFog: () => false, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
+        cameraRuntime: { cam: () => 'free', cameraDriven: () => false, cameraBlend: () => false, fovRestore: () => false, flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => {}, armorStats: () => ({}) },
+        clampOrbitCameraToTerrain: () => {}, clampCameraTarget: () => {},
+        labels: { updateLabels: () => {} }, updateBases: () => {}, tick: vi.fn(), setPlaying: vi.fn(),
+        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleDepth: () => ({ root: new THREE.Group(), materials: [] }) },
+        vehicles: { frameTiming: () => {}, getVehicles: () => [] },
+        session: { isReadySession: () => true, tryMarkFirstReadyFrame: vi.fn(), handleFirstRenderError: () => false },
+        waterReflection: { update: vi.fn() },
+      }
+      const loop = installRenderLoop(host as never, () => host as never)
+
+      // 首帧初始化焦点与阴影后清掉 needsUpdate
+      loop.animate()
+      expect(shadowMap.needsUpdate).toBe(true)
+      shadowMap.needsUpdate = false
+      expect(host.frameDirty).toBe(false)
+
+      // 1. 仅绕同一焦点旋转相机（frameDirty=false, T 未变, target 未变）：不重绘太阳阴影图
+      cameraMoved = true
+      loop.animate()
+      expect(shadowMap.needsUpdate).toBe(false)
+
+      // 2. 延迟几何变更（如受损履带挂入触发 invalidate() -> frameDirty=true）：立即刷新太阳阴影图
+      cameraMoved = false
+      host.frameDirty = true
+      loop.animate()
+      expect(shadowMap.needsUpdate).toBe(true)
+      expect(host.frameDirty).toBe(false)
+    } finally {
+      rafStub.unstubAllGlobals()
     }
   })
 })

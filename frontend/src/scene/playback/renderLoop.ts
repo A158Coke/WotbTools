@@ -125,7 +125,8 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     mapMotion?.(mapSeconds, battleSeconds);
     if (hasDynamicFog) S.mapWorld.updateDynamicFog(S.T, S.DATA?.periods, mapMode ? previewClock : undefined);
     S.mapWorld.tickDynamicLights?.(S.camera.position);
-    const shadowDynamic = S.PLAYING || S.T !== lastShadowT || S.store.loadStage === 'first-frame' || !!S.mapWorld.destruct()?.animating;
+    const shadowDynamic = S.PLAYING || S.T !== lastShadowT || S.frameDirty
+      || S.store.loadStage === 'first-frame' || !!S.mapWorld.destruct()?.animating;
     lastShadowT = S.T;
     updateSunShadowFocus(S.sunLight, S.controls.target, shadowDynamic);
     const cameraFinished = S.PERF ? performance.now() : 0;
