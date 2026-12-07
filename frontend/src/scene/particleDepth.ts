@@ -79,6 +79,24 @@ function bindDepth(
   }
 }
 
+function isAlphaCutoutMaterial(material: THREE.Material): boolean {
+  if (material.alphaTest > 0) return true
+  if (!(material instanceof THREE.ShaderMaterial)) return false
+  const alphaCut = material.uniforms?.uAlphaCut?.value
+  if (typeof alphaCut === 'number' && alphaCut > 0) return true
+  const alphaCutoff = material.uniforms?.uAlphaCutoff?.value
+  return typeof alphaCutoff === 'number' && alphaCutoff > 0
+}
+
+function shouldHideMeshForDepth(mats: readonly (THREE.Material | null | undefined)[]): boolean {
+  if (!mats.length) return false
+  if (mats.every(m => !m || m.transparent || m.depthWrite === false)) return true
+  // Plain MeshDepthMaterial override has neither alpha-test maps nor custom shader discard
+  // (e.g. billboard foliage uAlphaCut / grass uAlphaCutoff / standard alphaTest), so skip cutout
+  // meshes here to prevent solid card-shaped depth from occluding soft particles behind holes.
+  return mats.some(m => !!m && !m.transparent && m.depthWrite !== false && isAlphaCutoutMaterial(m))
+}
+
 function hideNonDepthObjects(node: THREE.Object3D, hidden: THREE.Object3D[]) {
   if (!node.visible) return
   if (node.userData?.isSky || (node as THREE.Points).isPoints
@@ -90,7 +108,7 @@ function hideNonDepthObjects(node: THREE.Object3D, hidden: THREE.Object3D[]) {
   const mesh = node as THREE.Mesh
   if (mesh.material) {
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    if (mats.length > 0 && mats.every(m => !m || m.transparent || m.depthWrite === false)) {
+    if (shouldHideMeshForDepth(mats)) {
       node.visible = false
       hidden.push(node)
       return

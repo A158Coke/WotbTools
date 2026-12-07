@@ -580,4 +580,98 @@ describe('ReplayEventStreamPane', () => {
     w.unmount()
     expect(signals[3].aborted).toBe(true)
   })
+
+  it('pageActive=false 中止在途加载，切回 pageActive=true 自动恢复并不重复解析', async () => {
+    const signals = []
+    const resolvers = []
+    const session = {
+      loadScene: vi.fn((_file, opts) => {
+        signals.push(opts?.signal)
+        return new Promise((res, rej) => {
+          resolvers.push({ res, rej })
+          opts?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), { once: true })
+        })
+      }),
+    }
+    const w = mountPane({ session, active: true })
+    await flushPromises()
+    expect(signals).toHaveLength(1)
+    expect(signals[0].aborted).toBe(false)
+
+    // 切离页面（active 仍为 true，仅 pageActive 变为 false）
+    await w.setProps({ pageActive: false })
+    await flushPromises()
+    expect(signals[0].aborted).toBe(true)
+    expect(w.find('.es-err').exists()).toBe(false)
+
+    // 切回页面自动重启加载并渲染事件列表
+    await w.setProps({ pageActive: true })
+    await flushPromises()
+    expect(signals).toHaveLength(2)
+    expect(signals[1].aborted).toBe(false)
+    resolvers[1].res(FACET)
+    await flushPromises()
+    expect(w.findAll('.es-row')).toHaveLength(3)
+
+    // 已加载完成后再离页/回页不重复触发解析
+    await w.setProps({ pageActive: false })
+    await w.setProps({ pageActive: true })
+    await flushPromises()
+    expect(session.loadScene).toHaveBeenCalledTimes(2)
+  })
+
+  it('KeepAlive 失活中止在途加载，重新激活（onActivated）自动重启加载', async () => {
+    const { defineComponent, h, KeepAlive, ref } = await import('vue')
+    const signals = []
+    const resolvers = []
+    const session = {
+      loadScene: vi.fn((_file, opts) => {
+        signals.push(opts?.signal)
+        return new Promise((res, rej) => {
+          resolvers.push({ res, rej })
+          opts?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), { once: true })
+        })
+      }),
+    }
+    const file = new File(['x'], 'keepalive.wotbreplay')
+    const show = ref(true)
+    const pageActive = ref(true)
+    const DummyOther = defineComponent({ setup: () => () => h('div', { 'data-testid': 'other-view' }) })
+    const Host = defineComponent({
+      setup() {
+        return () => h(KeepAlive, null, {
+          default: () => show.value
+            ? h(ReplayEventStreamPane, {
+              file,
+              active: true,
+              pageActive: pageActive.value,
+              playbackSession: session,
+              navigate: vi.fn(),
+            })
+            : h(DummyOther),
+        })
+      },
+    })
+    const w = mount(Host, { global: { mocks: { $t: i18n.t } } })
+    await flushPromises()
+    expect(signals).toHaveLength(1)
+    expect(signals[0].aborted).toBe(false)
+
+    // 模拟 ViewHost KeepAlive 切走到其他页面（active prop 保持 true）
+    show.value = false
+    pageActive.value = false
+    await flushPromises()
+    expect(signals[0].aborted).toBe(true)
+
+    // 模拟返回回放页（onActivated + pageActive=true 同时恢复，只发起一次加载）
+    show.value = true
+    pageActive.value = true
+    await flushPromises()
+    expect(signals).toHaveLength(2)
+    expect(signals[1].aborted).toBe(false)
+
+    resolvers[1].res(FACET)
+    await flushPromises()
+    expect(w.findAll('.es-row')).toHaveLength(3)
+  })
 })

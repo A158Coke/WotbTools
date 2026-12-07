@@ -153,4 +153,52 @@ describe('scene particle depth', () => {
     expect(material.uniforms.uSoftDepth.value).toBeNull()
     depth.dispose()
   })
+
+  it('excludes opaque alpha-cutout materials from the override depth pass and keeps solid shaders', () => {
+    const { depth, scene, renderer, capture } = fixture()
+    const solidShader = new THREE.Mesh(
+      new THREE.BoxGeometry(),
+      new THREE.ShaderMaterial({ uniforms: { uAlphaCut: { value: 0 } }, transparent: false, depthWrite: true }),
+    )
+    const billboardCutout = new THREE.Mesh(
+      new THREE.PlaneGeometry(),
+      new THREE.ShaderMaterial({ uniforms: { uAlphaCut: { value: 0.33 } }, transparent: false, depthWrite: true }),
+    )
+    const grassCutout = new THREE.Mesh(
+      new THREE.PlaneGeometry(),
+      new THREE.ShaderMaterial({ uniforms: { uAlphaCutoff: { value: 0.5 } }, transparent: false, depthWrite: true }),
+    )
+    const alphaTestMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(),
+      new THREE.MeshBasicMaterial({ alphaTest: 0.33 }),
+    )
+    const multiMatCutout = new THREE.Mesh(
+      new THREE.BoxGeometry(),
+      [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial({ alphaTest: 0.5 })],
+    )
+    const alreadyHiddenCutout = new THREE.Mesh(
+      new THREE.PlaneGeometry(),
+      new THREE.MeshBasicMaterial({ alphaTest: 0.5 }),
+    )
+    alreadyHiddenCutout.visible = false
+    scene.add(solidShader, billboardCutout, grassCutout, alphaTestMesh, multiMatCutout, alreadyHiddenCutout)
+
+    renderer.render.mockImplementationOnce(() => {
+      expect(solidShader.visible).toBe(true)
+      expect(billboardCutout.visible).toBe(false)
+      expect(grassCutout.visible).toBe(false)
+      expect(alphaTestMesh.visible).toBe(false)
+      expect(multiMatCutout.visible).toBe(false)
+      expect(alreadyHiddenCutout.visible).toBe(false)
+    })
+
+    capture()
+    expect(solidShader.visible).toBe(true)
+    expect(billboardCutout.visible).toBe(true)
+    expect(grassCutout.visible).toBe(true)
+    expect(alphaTestMesh.visible).toBe(true)
+    expect(multiMatCutout.visible).toBe(true)
+    expect(alreadyHiddenCutout.visible).toBe(false)
+    depth.dispose()
+  })
 })

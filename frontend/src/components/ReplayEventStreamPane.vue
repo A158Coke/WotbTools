@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
@@ -46,6 +46,7 @@ const parsedFile = shallowRef<File | null>(null)
 let loadGen = 0
 let loadController: AbortController | null = null
 let handoffSeq = 0
+let keptActive = true
 const filter = ref<EventFilterKey>('all')
 const RenderCap = 800
 const showCount = ref(RenderCap)
@@ -67,6 +68,23 @@ const counts = computed<Record<string, number>>(() => {
 function abortLoad() {
   loadController?.abort()
   loadController = null
+}
+
+function cancelInflightLoad() {
+  if (!loadController) return
+  loadGen++
+  abortLoad()
+  loading.value = false
+}
+
+function isEffectivelyActive(): boolean {
+  return Boolean(props.active && props.pageActive && keptActive)
+}
+
+function resumeFacetIfNeeded() {
+  if (!isEffectivelyActive()) return
+  void useTankNames()
+  if (!facet.value && !loadController) void ensureFacet()
 }
 
 async function ensureFacet() {
@@ -106,34 +124,29 @@ watch(
     loading.value = false
     shotsCache = { file: null, rows: [] }
     handoffSeq++
-    if (props.active) void ensureFacet()
+    resumeFacetIfNeeded()
   },
 )
 watch(
-  () => props.active,
-  (active) => {
-    if (!active) {
+  () => [props.active, props.pageActive] as const,
+  ([active, pageActive]) => {
+    if (!active || !pageActive) {
       handoffSeq++
-      if (loadController) {
-        loadGen++
-        abortLoad()
-        loading.value = false
-      }
+      cancelInflightLoad()
       return
     }
-    void useTankNames()
-    if (!facet.value) void ensureFacet()
+    resumeFacetIfNeeded()
   },
   { immediate: true },
 )
-watch(() => props.pageActive, (on) => { if (!on) handoffSeq++ })
+onActivated(() => {
+  keptActive = true
+  resumeFacetIfNeeded()
+})
 onDeactivated(() => {
+  keptActive = false
   handoffSeq++
-  if (loadController) {
-    loadGen++
-    abortLoad()
-    loading.value = false
-  }
+  cancelInflightLoad()
 })
 onBeforeUnmount(() => {
   loadGen++
