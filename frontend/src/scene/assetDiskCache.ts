@@ -8,14 +8,14 @@ const SAFE_NS_RE = /^[a-z0-9._-]{1,64}$/i
 const PERSIST_DEBOUNCE_MS = 1000
 
 interface CacheIndexEntry { bytes: number; lastUsedAt: number; etag?: string }
+interface BucketState { index: Map<string, CacheIndexEntry>; verifiable: boolean }
 interface CacheTarget { cacheName: string; key: string }
 export type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>
 
 let currentNamespace: string | null = null
 let cacheStorageDisabled = false
 let lastTouchMs = 0
-const indexByCache = new Map<string, Map<string, CacheIndexEntry>>()
-const indexLoadingByCache = new Map<string, Promise<Map<string, CacheIndexEntry>>>()
+const bucketByCache = new Map<string, BucketState>()
 const writeQueueByCache = new Map<string, Promise<void>>()
 const inflightPersists = new Set<Promise<void>>()
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -73,8 +73,7 @@ export function setAssetCacheNamespace(ns: string | null | undefined): void {
       .filter((name) => name.startsWith(CACHE_PREFIX) && !name.endsWith(suffix))
       .map((name) => {
         clearPersistTimer(name)
-        indexByCache.delete(name)
-        indexLoadingByCache.delete(name)
+        bucketByCache.delete(name)
         writeQueueByCache.delete(name)
         return storage.delete(name).catch(() => false)
       }))
@@ -105,33 +104,90 @@ function shouldSkipCacheByInit(init?: RequestInit): boolean {
   return init.cache === 'no-store' || init.cache === 'reload'
 }
 
-function loadIndex(cacheName: string, cache: Cache): Promise<Map<string, CacheIndexEntry>> {
-  const existing = indexByCache.get(cacheName)
-  if (existing) return Promise.resolve(existing)
-  const inflight = indexLoadingByCache.get(cacheName)
-  if (inflight) return inflight
-  const promise = (async () => {
-    const map = new Map<string, CacheIndexEntry>()
-    try {
-      const metaResp = await cache.match(META_KEY)
-      if (metaResp && metaResp.ok) {
-        const parsed = await metaResp.json() as Record<string, CacheIndexEntry> | null
-        if (parsed && typeof parsed === 'object') {
-          for (const [k, v] of Object.entries(parsed)) {
-            if (v && typeof v.bytes === 'number' && typeof v.lastUsedAt === 'number') {
-              map.set(k, { bytes: Math.max(0, v.bytes), lastUsedAt: v.lastUsedAt, etag: v.etag })
-            }
+async function readPersistedMeta(cache: Cache): Promise<Map<string, CacheIndexEntry>> {
+  const map = new Map<string, CacheIndexEntry>()
+  try {
+    const metaResp = await cache.match(META_KEY)
+    if (metaResp && metaResp.ok) {
+      const parsed = await metaResp.json() as Record<string, CacheIndexEntry> | null
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (k !== META_KEY && v && typeof v.bytes === 'number' && typeof v.lastUsedAt === 'number') {
+            map.set(k, { bytes: Math.max(0, v.bytes), lastUsedAt: v.lastUsedAt, etag: v.etag })
           }
         }
       }
-    } catch { /* ignore corrupt metadata */ }
-    indexByCache.set(cacheName, map)
-    return map
-  })().finally(() => {
-    if (indexLoadingByCache.get(cacheName) === promise) indexLoadingByCache.delete(cacheName)
-  })
-  indexLoadingByCache.set(cacheName, promise)
-  return promise
+    }
+  } catch { /* ignore corrupt metadata */ }
+  return map
+}
+
+async function loadBucketState(cacheName: string, cache: Cache): Promise<BucketState> {
+  const existing = bucketByCache.get(cacheName)
+  if (existing) return existing
+
+  const metaMap = await readPersistedMeta(cache)
+  if (typeof cache.keys !== 'function') {
+    const state: BucketState = { index: new Map(), verifiable: false }
+    bucketByCache.set(cacheName, state)
+    return state
+  }
+
+  let realRequests: readonly Request[]
+  try {
+    realRequests = await cache.keys()
+  } catch {
+    const state: BucketState = { index: new Map(), verifiable: false }
+    bucketByCache.set(cacheName, state)
+    return state
+  }
+
+  const index = new Map<string, CacheIndexEntry>()
+  let dirty = false
+  for (const req of realRequests) {
+    const key = typeof req === 'string' ? req : req?.url
+    if (!key || key === META_KEY) continue
+    let resp: Response | undefined
+    try {
+      resp = await cache.match(key)
+    } catch {
+      const removed = await cache.delete(key).catch(() => false)
+      if (!removed) {
+        const state: BucketState = { index, verifiable: false }
+        bucketByCache.set(cacheName, state)
+        return state
+      }
+      dirty = true
+      continue
+    }
+    if (!resp) continue
+    const bytes = estimateResponseBytes(resp)
+    const etag = resp.headers?.get('ETag') || undefined
+    cancelResponseQuietly(resp)
+    if (bytes <= 0) {
+      const removed = await cache.delete(key).catch(() => false)
+      if (!removed) {
+        const state: BucketState = { index, verifiable: false }
+        bucketByCache.set(cacheName, state)
+        return state
+      }
+      dirty = true
+      continue
+    }
+    const prevMeta = metaMap.get(key)
+    index.set(key, {
+      bytes,
+      lastUsedAt: prevMeta?.lastUsedAt ?? 0,
+      etag: prevMeta?.etag ?? etag,
+    })
+    if (!prevMeta || prevMeta.bytes !== bytes) dirty = true
+  }
+  if (!dirty && metaMap.size !== index.size) dirty = true
+
+  const state: BucketState = { index, verifiable: true }
+  bucketByCache.set(cacheName, state)
+  if (dirty) schedulePersist(cacheName, cache, index)
+  return state
 }
 
 function schedulePersist(cacheName: string, cache: Cache, index: Map<string, CacheIndexEntry>): void {
@@ -204,21 +260,29 @@ function totalIndexBytes(index: Map<string, CacheIndexEntry>): number {
 async function evictForBudget(
   cache: Cache, index: Map<string, CacheIndexEntry>,
   incomingKey: string, incomingBytes: number, maxBytes: number, maxEntries: number,
-): Promise<void> {
+): Promise<boolean> {
   const existing = index.get(incomingKey)
   const deltaBytes = existing ? incomingBytes - existing.bytes : incomingBytes
   const deltaEntries = existing ? 0 : 1
   let total = totalIndexBytes(index)
-  if (total + deltaBytes <= maxBytes && index.size + deltaEntries <= maxEntries) return
+  if (total + deltaBytes <= maxBytes && index.size + deltaEntries <= maxEntries) return true
   const ordered = [...index.entries()]
     .filter(([k]) => k !== incomingKey)
     .sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt)
   for (const [key, entry] of ordered) {
     if (total + deltaBytes <= maxBytes && index.size + deltaEntries <= maxEntries) break
+    const deleted = await cache.delete(key).catch(() => false)
+    if (!deleted) {
+      const stillExists = await cache.match(key).then((r) => {
+        if (r) cancelResponseQuietly(r)
+        return Boolean(r)
+      }).catch(() => true)
+      if (stillExists) continue
+    }
     index.delete(key)
     total -= entry.bytes
-    await cache.delete(key).catch(() => false)
   }
+  return total + deltaBytes <= maxBytes && index.size + deltaEntries <= maxEntries
 }
 
 async function commitInBucket(
@@ -230,8 +294,18 @@ async function commitInBucket(
     return
   }
   try {
-    const index = await loadIndex(cacheName, cache)
-    await evictForBudget(cache, index, key, bytes, maxBytes, maxEntries)
+    const state = await loadBucketState(cacheName, cache)
+    if (!state.verifiable) {
+      cancelResponseQuietly(copy)
+      return
+    }
+    const { index } = state
+    const fits = await evictForBudget(cache, index, key, bytes, maxBytes, maxEntries)
+    if (!fits) {
+      cancelResponseQuietly(copy)
+      schedulePersist(cacheName, cache, index)
+      return
+    }
     try {
       await cache.put(key, copy)
     } catch (err) {
@@ -239,8 +313,8 @@ async function commitInBucket(
         const half = Math.max(1, Math.ceil(index.size / 2))
         const oldest = [...index.entries()].sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt).slice(0, half)
         for (const [oldKey] of oldest) {
-          index.delete(oldKey)
-          await cache.delete(oldKey).catch(() => false)
+          const deleted = await cache.delete(oldKey).catch(() => false)
+          if (deleted) index.delete(oldKey)
         }
         schedulePersist(cacheName, cache, index)
       }
@@ -301,23 +375,21 @@ export async function fetchWithAssetDiskCache(
     cache = await storage.open(target.cacheName)
     const hit = await cache.match(target.key)
     if (hit && hit.ok) {
-      const index = await loadIndex(target.cacheName, cache)
-      const prev = index.get(target.key)
-      if (prev) {
+      const existingState = bucketByCache.get(target.cacheName)
+      const prev = existingState?.verifiable ? existingState.index.get(target.key) : undefined
+      if (prev && existingState) {
         prev.lastUsedAt = nextTouchMs()
-        schedulePersist(target.cacheName, cache, index)
+        schedulePersist(target.cacheName, cache, existingState.index)
       } else {
-        const hitBytes = estimateResponseBytes(hit)
-        const hitEtag = hit.headers?.get('ETag') || undefined
         const cacheRef = cache
         trackPersist(enqueueBucketWrite(target.cacheName, async () => {
           if (!isBucketNamespaceCurrent(target.cacheName)) return
-          const curIndex = await loadIndex(target.cacheName, cacheRef)
-          if (curIndex.has(target.key)) return
-          const stillPresent = await cacheRef.match(target.key).catch(() => undefined)
-          if (!stillPresent || !stillPresent.ok) return
-          curIndex.set(target.key, { bytes: hitBytes, lastUsedAt: nextTouchMs(), etag: hitEtag })
-          schedulePersist(target.cacheName, cacheRef, curIndex)
+          const state = await loadBucketState(target.cacheName, cacheRef)
+          if (!state.verifiable) return
+          const entry = state.index.get(target.key)
+          if (!entry) return
+          entry.lastUsedAt = nextTouchMs()
+          schedulePersist(target.cacheName, cacheRef, state.index)
         }))
       }
       return hit
@@ -348,8 +420,7 @@ export function __resetAssetDiskCacheForTest(): void {
   currentNamespace = null
   cacheStorageDisabled = false
   lastTouchMs = 0
-  indexByCache.clear()
-  indexLoadingByCache.clear()
+  bucketByCache.clear()
   writeQueueByCache.clear()
   inflightPersists.clear()
   for (const timer of persistTimers.values()) clearTimeout(timer)

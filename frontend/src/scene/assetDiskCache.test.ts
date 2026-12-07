@@ -9,19 +9,27 @@ import {
 
 const META_KEY = 'https://__wotb_asset_cache_meta__.invalid/index.json'
 
+function cacheKey(request: RequestInfo | URL): string {
+  if (typeof request === 'string') return request
+  if (request instanceof URL) return request.href
+  return request.url
+}
+
 class MemoryCache implements Cache {
   readonly store = new Map<string, Response>()
   quotaFail = false
+  keysFail = false
+  deleteFailKeys = new Set<string>()
   onPut?: (key: string) => Promise<void> | void
   putCount = 0
 
   async match(request: RequestInfo | URL): Promise<Response | undefined> {
-    const key = typeof request === 'string' ? request : String(request)
+    const key = cacheKey(request)
     const found = this.store.get(key)
     return found ? found.clone() : undefined
   }
   async put(request: RequestInfo | URL, response: Response): Promise<void> {
-    const key = typeof request === 'string' ? request : String(request)
+    const key = cacheKey(request)
     if (key !== META_KEY) {
       this.putCount++
       if (this.onPut) await this.onPut(key)
@@ -32,13 +40,26 @@ class MemoryCache implements Cache {
     this.store.set(key, response.clone())
   }
   async delete(request: RequestInfo | URL): Promise<boolean> {
-    const key = typeof request === 'string' ? request : String(request)
+    const key = cacheKey(request)
+    if (this.deleteFailKeys.has(key)) return false
     return this.store.delete(key)
   }
   async add(): Promise<void> { throw new Error('unused') }
   async addAll(): Promise<void> { throw new Error('unused') }
-  async keys(): Promise<readonly Request[]> { return [] }
+  async keys(): Promise<readonly Request[]> {
+    if (this.keysFail) throw new DOMException('Keys unavailable', 'InvalidStateError')
+    return [...this.store.keys()].map((k) => new Request(k))
+  }
   async matchAll(): Promise<readonly Response[]> { return [] }
+}
+
+async function measureStoredAssetBytes(bucket: MemoryCache): Promise<{ keys: string[]; totalBytes: number }> {
+  const keys = [...bucket.store.keys()].filter((k) => k !== META_KEY)
+  let totalBytes = 0
+  for (const k of keys) {
+    totalBytes += (await bucket.store.get(k)!.clone().arrayBuffer()).byteLength
+  }
+  return { keys, totalBytes }
 }
 
 class MemoryCacheStorage implements CacheStorage {
@@ -324,5 +345,102 @@ describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
     expect(cloneCancelled).toBe(true)
     expect(clonePulled).toBeLessThanOrEqual(4)
     expect(bucket.store.has(uCapped)).toBe(false)
+  })
+
+  it('跨会话冷启动：资产已写入、索引未落盘 → 新会话写另一对象仍守住实际 CacheStorage 预算', async () => {
+    const u1 = 'https://assets.wotbtools.com/v/11_9/map/session1/scenery.glb'
+    const u2 = 'https://assets.wotbtools.com/v/11_9/map/session2/scenery.glb'
+    const u3 = 'https://assets.wotbtools.com/v/11_9/map/session3/no-len.glb'
+
+    // 会话 1：写入 60/100，在防抖写 META_KEY 前直接模拟关页（重置全部内存状态与计时器，保留底层 CacheStorage）
+    const fetch1 = vi.fn(async () => new Response(new Uint8Array(60).fill(1), {
+      status: 200, headers: { 'Content-Length': '60' },
+    }))
+    await fetchWithAssetDiskCache(u1, undefined, fetch1, { maxBytes: 100, maxEntries: 10 })
+    await __flushAssetDiskCacheForTest()
+
+    const bucket = storage.buckets.get('wotb-assets-v1:11_9')!
+    expect(bucket.store.has(u1)).toBe(true)
+    expect(bucket.store.has(META_KEY)).toBe(false)
+
+    // 模拟关页重启新会话（不清空 storage，只清进程内存）
+    __resetAssetDiskCacheForTest()
+
+    // 会话 2：冷启动请求另一 URL u2（60/100），必须在同一结算路径枚举真实条目并淘汰 u1
+    const fetch2 = vi.fn(async () => new Response(new Uint8Array(60).fill(2), {
+      status: 200, headers: { 'Content-Length': '60' },
+    }))
+    const r2 = await fetchWithAssetDiskCache(u2, undefined, fetch2, { maxBytes: 100, maxEntries: 10 })
+    expect((await r2.arrayBuffer()).byteLength).toBe(60)
+    await __flushAssetDiskCacheForTest()
+
+    const afterSession2 = await measureStoredAssetBytes(bucket)
+    expect(afterSession2.keys).toEqual([u2])
+    expect(afterSession2.totalBytes).toBe(60)
+    expect(afterSession2.totalBytes).toBeLessThanOrEqual(100)
+
+    // 会话 2 紧接着写入无长度 60B 对象并再次在索引落盘前关页 → 会话 3 仍能从落盘 X-File-Size 核对预算
+    const fetch3 = vi.fn(async () => new Response(new Uint8Array(60).fill(3), { status: 200 }))
+    await fetchWithAssetDiskCache(u3, undefined, fetch3, { maxBytes: 100, maxEntries: 10 })
+    await __flushAssetDiskCacheForTest()
+    expect(bucket.store.has(META_KEY)).toBe(false)
+
+    __resetAssetDiskCacheForTest()
+    const u4 = 'https://assets.wotbtools.com/v/11_9/map/session4/scenery.glb'
+    const fetch4 = vi.fn(async () => new Response(new Uint8Array(60).fill(4), {
+      status: 200, headers: { 'Content-Length': '60' },
+    }))
+    await fetchWithAssetDiskCache(u4, undefined, fetch4, { maxBytes: 100, maxEntries: 10 })
+    await __flushAssetDiskCacheForTest()
+
+    const afterSession3 = await measureStoredAssetBytes(bucket)
+    expect(afterSession3.keys).toEqual([u4])
+    expect(afterSession3.totalBytes).toBe(60)
+    expect(afterSession3.totalBytes).toBeLessThanOrEqual(100)
+  })
+
+  it('冷启动不可核对降级：清理无长度孤儿、keys() 失败跳过写入、淘汰失败 fail-closed', async () => {
+    const uOrphan = 'https://assets.wotbtools.com/v/11_9/map/legacy/orphan.glb'
+    const uNew = 'https://assets.wotbtools.com/v/11_9/map/fresh/new.glb'
+    const uNext = 'https://assets.wotbtools.com/v/11_9/map/fresh/next.glb'
+    const bucket = await storage.open('wotb-assets-v1:11_9') as MemoryCache
+
+    // 1. 桶中残留无长度头的 80B 孤儿对象且无索引：冷启动对账应保守清理后安全写入 60B 新对象
+    bucket.store.set(uOrphan, new Response(new Uint8Array(80).fill(9), { status: 200 }))
+    const fetchNew = vi.fn(async () => new Response(new Uint8Array(60).fill(1), {
+      status: 200, headers: { 'Content-Length': '60' },
+    }))
+    await fetchWithAssetDiskCache(uNew, undefined, fetchNew, { maxBytes: 100, maxEntries: 10 })
+    await __flushAssetDiskCacheForTest()
+
+    const afterOrphanCleanup = await measureStoredAssetBytes(bucket)
+    expect(afterOrphanCleanup.keys).toEqual([uNew])
+    expect(afterOrphanCleanup.totalBytes).toBe(60)
+
+    // 2. 新会话且 cache.keys() 抛错不可核对：保守跳过写入，原有对象不被突破
+    __resetAssetDiskCacheForTest()
+    bucket.keysFail = true
+    const fetchNext = vi.fn(async () => new Response(new Uint8Array(60).fill(2), {
+      status: 200, headers: { 'Content-Length': '60' },
+    }))
+    const resp = await fetchWithAssetDiskCache(uNext, undefined, fetchNext, { maxBytes: 100, maxEntries: 10 })
+    expect((await resp.arrayBuffer()).byteLength).toBe(60)
+    await __flushAssetDiskCacheForTest()
+
+    const afterKeysFail = await measureStoredAssetBytes(bucket)
+    expect(afterKeysFail.keys).toEqual([uNew])
+    expect(afterKeysFail.totalBytes).toBe(60)
+
+    // 3. 淘汰旧对象时 cache.delete() 失败无法腾出空间：fail-closed 放弃写入新对象
+    __resetAssetDiskCacheForTest()
+    bucket.keysFail = false
+    bucket.deleteFailKeys.add(uNew)
+    await fetchWithAssetDiskCache(uNext, undefined, fetchNext, { maxBytes: 100, maxEntries: 10 })
+    await __flushAssetDiskCacheForTest()
+
+    const afterDeleteFail = await measureStoredAssetBytes(bucket)
+    expect(afterDeleteFail.keys).toEqual([uNew])
+    expect(afterDeleteFail.totalBytes).toBe(60)
+    expect(afterDeleteFail.totalBytes).toBeLessThanOrEqual(100)
   })
 })
