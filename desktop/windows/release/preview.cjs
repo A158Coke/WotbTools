@@ -38,10 +38,16 @@ async function confirmPointer(expected) {
 async function main() {
   const env = process.env
   const action = env.OPERATION
-  if (action === 'preview-withdraw') {
-    await send('preview', 'withdraw', '0.0.0')
-    return confirmPointer({ enabled: false })
+  if (action === 'preview-status') {
+    const result = await rpc({ op: 'status' })
+    requireValue(result.result === 'ready', 'Receiver not ready')
+    const trust = await (await remote(trustUrl)).json()
+    await authorized({ ...result.state, url: env.DOWNLOAD_URL }, trust)
+    console.log('Receiver ready at revision', result.state.publication.revision)
+    return
   }
+  if (action === 'preview-withdraw') return withdraw()
+
   requireValue(/^[a-f0-9]{40}$/.test(env.BUILD_COMMIT), 'Missing exact source')
   const archive = join(env.ARCHIVE_ROOT, 'preview', env.BUILD_COMMIT)
   const original = read(join(archive, 'release.json'))
@@ -56,15 +62,36 @@ async function main() {
     console.log('Validated proposed public URL for', record.file, record.sha256)
     return
   }
-  requireValue(['preview-stage', 'preview-promote'].includes(action), 'Unknown preview operation')
+  if (action === 'preview-check') return
+  if (action === 'preview-rollback') {
+    const status = await rpc({ op: 'status' })
+    requireValue(status.previous && status.previous.source === original.source &&
+      status.previous.sha256 === original.sha256, 'Expected the previous active archive')
+    await verifyPublic(status.previous)
+    return publishPreview(status.previous, 'rollback', 'rollback', status)
+  }
+  requireValue(['preview-stage', 'preview-promote', 'preview-auto', 'preview-retry'].includes(action), 'Unknown preview operation')
   if (record.delivery === 'aliyun') {
-    if (action === 'preview-stage') await send('preview', 'installer', record.version, file)
+    requireValue(action !== 'preview-stage', 'Preview staging now requires the approved share')
     const range = await fetch(record.url, { headers: { Range: 'bytes=0-31' }, redirect: 'error', signal: AbortSignal.timeout(30000) })
     requireValue(range.status === 206 && range.headers.get('content-range') === 'bytes 0-31/' + record.size &&
       (await range.arrayBuffer()).byteLength === 32, 'Range unavailable')
   }
+  for (let attempt = 0; ; attempt++) {
+    try { await verifyPublic(record); break } catch (error) {
+      if (attempt >= 2) throw error
+      await pause()
+    }
+  }
+  if (action === 'preview-stage') return
+  if (action === 'preview-promote') accepted(JSON.parse(env.ACCEPTANCE), record)
+  else requireValue(env.SMOKE_SHA === record.sha256, 'Missing exact installer smoke result')
+  await publishPreview(record, action === 'preview-auto' ? 'publish' : 'resume',
+    action === 'preview-promote' ? 'manual' : 'smoke')
+}
+async function verifyPublic(record, share = shareResponse, verify = checkBytes) {
   {
-    const response = record.delivery === 'share' ? await shareResponse(record) : await remote(record.url)
+    const response = record.delivery === 'share' ? await share(record) : await remote(record.url)
     if (record.delivery === 'aliyun') requireValue(response.headers.get('cache-control')?.includes('immutable') &&
       response.headers.get('content-type')?.startsWith('application/octet-stream'), 'Wrong installer headers')
     const temp = join(require('node:os').tmpdir(), randomUUID() + '.exe')
@@ -77,28 +104,95 @@ async function main() {
           yield chunk
         }
       }, fs.createWriteStream(temp, { flags: 'wx' }))
-      await checkBytes(temp, record, true)
+      await verify(temp, record, true)
     } finally { fs.rmSync(temp, { force: true }) }
   }
-  console.log('Public download verified', record.version, record.sha256)
-  if (action === 'preview-stage') return
-  requireValue(action === 'preview-promote', 'Unknown preview operation')
-  accepted(JSON.parse(env.ACCEPTANCE), record)
+  console.log('Anonymous signature and both hashes verified', record.version, record.size, record.sha256)
+}
+
+const rpc = payload => send('preview', 'v2', '0.0.0', { protocol: 2, ...payload })
+const expected = ({ publication: { revision, current } }) => ({ revision, current })
+const pause = () => new Promise(resolve => setTimeout(resolve, 3000))
+async function confirm(state, readback = confirmPointer, wait = pause) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try { await readback(state); return true } catch {
+      if (attempt < 3) await wait()
+    }
+  }
+  return false
+}
+async function change(before, request, call = rpc) {
+  const payload = { ...request, expected: expected(before.state) }
+  let result
+  try { result = await call(payload) } catch {
+    try { result = await call({ op: 'status' }) } catch {
+      throw Error('Publication state unknown. Check receiver status and public pointer before retry.')
+    }
+    if (isDeepStrictEqual(result.state, before.state)) throw Error('No observed change. Inspect receiver and retry.')
+    requireValue(result.state.publication.revision === payload.expected.revision + 1 &&
+      result.state.publication.current && (request.op === 'withdraw'
+        ? !result.state.enabled && result.state.publication.current === payload.expected.current
+        : result.state.publication.run === request.evidence.run && result.state.publication.attempt === request.evidence.attempt),
+    'Publication changed or unknown. Inspect status.')
+  }
+  requireValue(['ready', 'published', 'already-published'].includes(result.result),
+    ['conflict', 'superseded'].includes(result.result) ? result.result : 'Receiver rejected request')
+  const { publication, enabled, ...record } = result.state
+  requireValue(Number.isSafeInteger(publication.revision) &&
+    (result.result === 'already-published' || publication.revision === payload.expected.revision + 1),
+  'Unexpected receiver revision')
+  requireValue(request.op === 'withdraw' ? enabled === false : enabled === true &&
+    isDeepStrictEqual(record, request.record), 'Unexpected publication receipt')
+  console.log('Preview revision', payload.expected.revision, '->', publication.revision, result.result)
+  return result
+}
+async function withdraw() {
+  const before = await rpc({ op: 'status' })
+  requireValue(before.state.version === process.env.VERSION && before.state.source === process.env.BUILD_COMMIT,
+    'Withdrawal must identify the current source and version')
+  const result = await change(before, { op: 'withdraw' })
+  requireValue(await confirm(result.state), 'Withdrawal confirmation unknown. Check status.')
+}
+function evidence(record, kind) {
+  return { run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT,
+    source: record.source, sha256: record.sha256, kind }
+}
+async function authorized(record, trust) {
+  const { verifiedWindowsDownload } = await import('../../../frontend/src/platform/windowsDownload.ts')
+  requireValue(trust.mode === 'preview-policy' &&
+    verifiedWindowsDownload({ ...record, enabled: true }, trust)?.preview, 'Website has not authorized this preview')
+}
+async function publishPreview(record, op, kind, status) {
   const page = await remote('https://wotbtools.com/download/windows')
   requireValue(page.headers.get('content-type')?.includes('text/html') && (await page.text()).includes('id="app"'), 'Website unavailable')
   const trust = await (await remote(trustUrl)).json()
-  await publishPreview(record, trust)
-}
-async function publishPreview(record, trust, write = send, confirm = confirmPointer) {
-  // Use the download page's exact decision before replacing the public pointer.
-  const { verifiedWindowsDownload } = await import('../../../frontend/src/platform/windowsDownload.ts')
-  const download = { ...record, enabled: true }
-  requireValue(verifiedWindowsDownload(download, trust)?.preview === true, 'Website has not authorized this preview')
-  await write('preview', 'download', record.version, download)
-  try { await confirm(download) } catch (error) {
-    await write('preview', 'withdraw', record.version)
-    throw error
+  await authorized(record, trust)
+  const before = status || await rpc({ op: 'status' })
+  if (op === 'publish' || (op === 'resume' && record.version !== before.state.publication.high)) requireValue(require('./gate.cjs').fresh(record.source, record.version), 'superseded')
+  const result = await change(before, { op, record, evidence: evidence(record, kind) })
+  if (await confirm(result.state)) {
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      'Confirmed ' + record.version + ' ' + record.source + ' ' + record.sha256 + ' (' + record.size +
+      ' bytes, signature and public hashes verified), revision ' + before.state.publication.revision +
+      ' → ' + result.state.publication.revision + '\n')
+    return
   }
+  requireValue(op !== 'rollback' && result.result !== 'already-published' && result.previous &&
+    result.state.publication.revision === before.state.publication.revision + 1 &&
+    result.state.publication.run === process.env.GITHUB_RUN_ID &&
+    result.state.publication.attempt === process.env.GITHUB_RUN_ATTEMPT,
+  'Public confirmation unknown. Inspect status before manual recovery.')
+  const prior = result.previous
+  await authorized(prior, trust)
+  await verifyPublic(prior)
+  const restored = await change(result, { op: 'rollback', record: prior, evidence: evidence(prior, 'rollback') })
+  requireValue(await confirm(restored.state), 'Rollback confirmation unknown. Inspect status.')
+  throw Error('Public confirmation failed. Previous version restored. Use preview-retry after investigation.')
 }
-if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1 })
-module.exports = { link, accepted, publishPreview }
+if (require.main === module) main().catch(error => {
+  // Network errors can contain transient service URLs. Never print nested exceptions.
+  console.error(/https?:|[\r\n]/i.test(error.message)
+    ? 'Preview verification or cloud transfer failed. Check credentials, exact path and archived bytes.' : error.message)
+  process.exitCode = 1
+})
+module.exports = { link, accepted, authorized, change, confirm, verifyPublic }

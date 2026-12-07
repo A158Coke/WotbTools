@@ -4,13 +4,13 @@ function plan(operation, delivery) {
   const preview = operation.startsWith('preview')
   const action = operation === 'preview' || operation === 'sign' ? 'build'
     : operation.startsWith('preview-') ? operation.slice(8) : operation
-  if (!['stage', 'promote', 'withdraw'].includes(action) &&
+  if (!['stage', 'promote', 'withdraw'].includes(action) && !['preview-retry', 'preview-rollback'].includes(operation) &&
       !['preview', 'sign', 'preview-link'].includes(operation)) throw new Error('Unknown operation')
   const build = action === 'build'
   return {
     preview, build,
     restore: !build && action !== 'withdraw',
-    write: !build && action !== 'link' && !(preview && action === 'stage' && delivery === 'share'),
+    write: !build && action !== 'link' && !(preview && action === 'stage'),
   }
 }
 if (require.main === module) {

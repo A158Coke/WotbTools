@@ -23,8 +23,11 @@ const preview = {
   source, frontendSource: source,
 }
 
+const exact = { ...preview }
+delete exact.schemaVersion
+
 it('derives page URLs without replacing the approved directory in the release record', () => {
-  const verified = Object.freeze(verifiedWindowsDownload(preview, preview))
+  const verified = Object.freeze(verifiedWindowsDownload(preview, exact))
   expect(windowsDownloadLinks(verified)).toEqual({
     installerUrl: 'https://cloud.tsinghua.edu.cn/d/example/files/?p=/WoTBTools-preview-0.9.0-x64-Setup.exe&dl=1',
     archiveUrl: preview.url,
@@ -43,6 +46,6 @@ it.each([
   { url: preview.url + 'files/?p=/WoTBTools-preview-0.9.0-x64-Setup.exe&dl=1' },
 ])('rejects an unauthorized release override %o', change => {
   const value = { ...preview, ...change }
-  expect(verifiedWindowsDownload(value, preview)).toBeNull()
+  expect(verifiedWindowsDownload(value, exact)).toBeNull()
   if (change.file || change.url) expect(verifiedWindowsDownload(value, value)).toBeNull()
 })

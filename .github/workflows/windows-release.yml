@@ -1,10 +1,12 @@
 name: Windows protected release
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       operation:
         type: choice
-        options: [preview, preview-link, preview-stage, preview-promote, preview-withdraw, sign, stage, promote, withdraw]
+        options: [preview, preview-link, preview-stage, preview-promote, preview-withdraw, preview-retry, preview-rollback, sign, stage, promote, withdraw]
         required: true
       acceptance:
         description: Promotion only. Public evidence JSON for these exact bytes. Never enter secrets.
@@ -30,23 +32,49 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-stable
+  group: ${{ (github.event_name == 'push' || startsWith(inputs.operation, 'preview')) && 'windows-preview' || 'windows-stable' }}
+  queue: max
   cancel-in-progress: false
 jobs:
+  detect:
+    if: github.ref == 'refs/heads/main' && github.repository == 'A158Coke/WotbTools' && github.ref_protected
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: desktop/windows
+      - id: gate
+        if: github.event_name == 'push'
+        env:
+          AUTO_ENABLED: ${{ vars.WINDOWS_PREVIEW_AUTO_ENABLED }}
+        run: node desktop/windows/release/gate.cjs
+      - if: github.event_name == 'workflow_dispatch'
+        run: echo 'Manual release'
   release:
-    if: github.ref == 'refs/heads/main' && github.repository == 'A158Coke/WotbTools'
+    needs: detect
+    outputs:
+      sha: ${{ steps.identity.outputs.sha }}
+    if: (github.event_name == 'workflow_dispatch' || needs.detect.outputs.run == 'true') && github.ref == 'refs/heads/main' && github.repository == 'A158Coke/WotbTools'
     # Repository secrets do not enforce branch isolation. Keep dispatch checks and review all workflow changes.
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
       contents: write
+      actions: read
       id-token: write
       attestations: write
     env:
-      OPERATION: ${{ inputs.operation }}
-      BUILD_COMMIT: ${{ inputs.source }}
-      VERSION: ${{ inputs.version }}
-      DELIVERY: ${{ inputs.delivery }}
+      AUTO_ENABLED: ${{ vars.WINDOWS_PREVIEW_AUTO_ENABLED }}
+      OPERATION: ${{ inputs.operation || 'preview' }}
+      BUILD_COMMIT: ${{ inputs.source || github.sha }}
+      VERSION: ${{ inputs.version || needs.detect.outputs.version }}
+      DELIVERY: ${{ inputs.delivery || 'share' }}
       DOWNLOAD_URL: ${{ inputs.download_url || vars.WINDOWS_PREVIEW_SHARE_URL }}
       PREVIEW_PIN: ${{ vars.WINDOWS_PREVIEW_CERT_SHA256 }}
       STABLE_PIN: ${{ vars.WINDOWS_STABLE_CERT_SHA256 }}
@@ -55,6 +83,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
             .github/workflows
@@ -84,41 +113,93 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./desktop/windows/release/authorize.ps1
+      - name: Reserve one source per Preview version
+        id: archive
+        if: steps.plan.outputs.preview == 'true' && (steps.plan.outputs.build == 'true' || inputs.operation == 'preview-retry')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./desktop/windows/release/archive-plan.ps1
+      - name: Check required configuration before automatic signing
+        if: github.event_name == 'push'
+        env:
+          CLOUD_READY: ${{ secrets.WINDOWS_PREVIEW_CLOUD_TOKEN != '' && secrets.WINDOWS_PREVIEW_CLOUD_REPO != '' && secrets.WINDOWS_PREVIEW_CLOUD_DIR != '' }}
+          ORIGIN_READY: ${{ secrets.WINDOWS_PREVIEW_AUTO_KEY != '' && vars.WINDOWS_ORIGIN_HOST != '' && vars.WINDOWS_ORIGIN_USER != '' && vars.WINDOWS_ORIGIN_PORT != '' && vars.WINDOWS_ORIGIN_HOST_KEY != '' }}
+        run: |
+          if ($env:CLOUD_READY -ne 'true' -or $env:ORIGIN_READY -ne 'true' -or !$env:DOWNLOAD_URL -or !$env:PREVIEW_PIN) {
+            throw 'Missing Windows Preview configuration. Run setup-repository.ps1 for the inventory.'
+          }
       - name: Prepare source and dependencies without signing secrets
-        if: steps.plan.outputs.build == 'true'
+        if: steps.plan.outputs.build == 'true' && steps.archive.outputs.reuse != 'true'
         shell: pwsh
         run: ./desktop/windows/release/prepare.ps1 -InputsOnly
       - name: Read the exact draft and verify GitHub provenance
-        if: steps.plan.outputs.restore == 'true'
+        if: steps.plan.outputs.restore == 'true' || steps.archive.outputs.reuse == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TRACK: ${{ steps.plan.outputs.preview == 'true' && 'preview' || 'stable' }}
         run: ./desktop/windows/release/transfer.ps1 read
       - name: Build and sign approved source
-        if: steps.plan.outputs.build == 'true'
+        if: steps.plan.outputs.build == 'true' && steps.archive.outputs.reuse != 'true'
         shell: pwsh
         env:
           RELEASE_PLAN: ${{ toJSON(steps.plan.outputs) }}
-          PREVIEW_PFX: ${{ inputs.operation == 'preview' && secrets.WINDOWS_PREVIEW_PFX_BASE64 || '' }}
-          PREVIEW_PASSWORD: ${{ inputs.operation == 'preview' && secrets.WINDOWS_PREVIEW_PFX_PASSWORD || '' }}
+          PREVIEW_PFX: ${{ (github.event_name == 'push' || inputs.operation == 'preview') && secrets.WINDOWS_PREVIEW_PFX_BASE64 || '' }}
+          PREVIEW_PASSWORD: ${{ (github.event_name == 'push' || inputs.operation == 'preview') && secrets.WINDOWS_PREVIEW_PFX_PASSWORD || '' }}
           STABLE_PFX: ${{ inputs.operation == 'sign' && secrets.WINDOWS_STABLE_PFX_BASE64 || '' }}
           STABLE_PASSWORD: ${{ inputs.operation == 'sign' && secrets.WINDOWS_STABLE_PFX_PASSWORD || '' }}
         run: ./desktop/windows/release/hosted.ps1
+      - name: Reserve the signed version even if later archival is interrupted
+        if: steps.plan.outputs.preview == 'true' && steps.plan.outputs.build == 'true' && steps.archive.outputs.reuse != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "windows-preview-$env:BUILD_COMMIT" --repo $env:GITHUB_REPOSITORY --draft --target $env:BUILD_COMMIT --title "Windows preview $env:VERSION staging" --notes 'Reserved signed Preview. Keep in draft. Never replace missing bytes by signing again.'
       - name: Attest the final Windows installer and release record
-        if: steps.plan.outputs.build == 'true'
+        if: steps.plan.outputs.build == 'true' && steps.archive.outputs.reuse != 'true'
         uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018
         with:
           subject-path: ${{ runner.temp }}/windows-signed/*
+      - name: Preserve the exact attested original before writing the draft
+        id: original
+        if: steps.plan.outputs.preview == 'true' && steps.plan.outputs.build == 'true' && steps.archive.outputs.reuse != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-original-${{ env.VERSION }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-signed/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Record original identity
+        if: steps.original.outcome == 'success'
+        run: |
+          $r = Get-Content "$env:RUNNER_TEMP/windows-signed/release.json" -Raw | ConvertFrom-Json
+          "Original ${{ steps.original.outputs.artifact-id }} (${{ steps.original.outputs.artifact-digest }}), run $env:GITHUB_RUN_ID attempt $env:GITHUB_RUN_ATTEMPT. EXE $($r.sha256), $($r.size) bytes." >> $env:GITHUB_STEP_SUMMARY
       - name: Retain verified bytes in an unpublished GitHub draft
-        if: steps.plan.outputs.build == 'true'
+        if: steps.plan.outputs.build == 'true' && steps.archive.outputs.reuse != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TRACK: ${{ steps.plan.outputs.preview == 'true' && 'preview' || 'stable' }}
         run: ./desktop/windows/release/transfer.ps1 save
+      - name: Bind downstream checks to the original installer
+        id: identity
+        if: github.event_name == 'push' || inputs.operation == 'preview-retry'
+        run: |
+          $dir = if ('${{ steps.archive.outputs.reuse }}' -eq 'true') {
+            "$env:RUNNER_TEMP/windows-input/preview/$env:BUILD_COMMIT"
+          } else { "$env:RUNNER_TEMP/windows-signed" }
+          $record = Get-Content "$dir/release.json" -Raw | ConvertFrom-Json
+          if ($record.sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Missing original digest' }
+          "sha=$($record.sha256)" >> $env:GITHUB_OUTPUT
+      - name: Verify reused manual build
+        if: steps.archive.outputs.reuse == 'true' && inputs.operation == 'preview'
+        env:
+          OPERATION: preview-check
+          RELEASE_PLAN: '{"preview":"true","build":"false","write":"false"}'
+        run: ./desktop/windows/release/hosted.ps1
       - name: Verify public bytes or change explicitly authorized pointers
-        if: steps.plan.outputs.build == 'false'
+        if: steps.plan.outputs.build == 'false' && inputs.operation != 'preview-retry'
         shell: pwsh
         env:
           ACCEPTANCE: ${{ inputs.acceptance }}
@@ -127,5 +208,115 @@ jobs:
           WINDOWS_ORIGIN_PORT: ${{ vars.WINDOWS_ORIGIN_PORT }}
           WINDOWS_ORIGIN_USER: ${{ vars.WINDOWS_ORIGIN_USER }}
           ORIGIN_HOST_KEY: ${{ vars.WINDOWS_ORIGIN_HOST_KEY }}
-          ORIGIN_KEY: ${{ steps.plan.outputs.write == 'true' && secrets.WINDOWS_ORIGIN_KEY || '' }}
+          ORIGIN_KEY: ${{ steps.plan.outputs.write == 'true' && (steps.plan.outputs.preview == 'true' && secrets.WINDOWS_PREVIEW_OPERATOR_KEY || steps.plan.outputs.preview != 'true' && secrets.WINDOWS_ORIGIN_KEY) || '' }}
         run: ./desktop/windows/release/hosted.ps1
+
+  smoke:
+    needs: [detect, release]
+    if: github.event_name == 'push' || inputs.operation == 'preview-retry'
+    strategy:
+      matrix:
+        scenario: [clean, upgrade]
+    outputs:
+      clean: ${{ steps.install.outputs.clean }}
+      upgrade: ${{ steps.install.outputs.upgrade }}
+    runs-on: windows-2025
+    timeout-minutes: 55
+    # GitHub requires push access to read unpublished drafts. Pass the token only to restore.
+    permissions:
+      contents: write
+      attestations: read
+    env:
+      TRACK: preview
+      BUILD_COMMIT: ${{ inputs.source || github.sha }}
+      VERSION: ${{ inputs.version || needs.detect.outputs.version }}
+      PREVIEW_PIN: ${{ vars.WINDOWS_PREVIEW_CERT_SHA256 }}
+      DELIVERY: share
+      DOWNLOAD_URL: ${{ vars.WINDOWS_PREVIEW_SHARE_URL }}
+      OPERATION: preview-check
+      RELEASE_PLAN: '{"preview":"true","build":"false","write":"false"}'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            desktop/windows
+            frontend/src/platform
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify signed drafts and provenance
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./desktop/windows/release/smoke-input.ps1
+      - id: install
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: ./desktop/windows/release/smoke.ps1
+
+  publish-preview:
+    needs: [detect, release, smoke]
+    runs-on: windows-2025
+    timeout-minutes: 55
+    # GitHub requires push access to read unpublished drafts. Pass the token only to restore.
+    permissions:
+      contents: write
+      attestations: read
+    env:
+      TRACK: preview
+      BUILD_COMMIT: ${{ inputs.source || github.sha }}
+      VERSION: ${{ inputs.version || needs.detect.outputs.version }}
+      PREVIEW_PIN: ${{ vars.WINDOWS_PREVIEW_CERT_SHA256 }}
+      DELIVERY: share
+      DOWNLOAD_URL: ${{ vars.WINDOWS_PREVIEW_SHARE_URL }}
+      OPERATION: preview-check
+      RELEASE_PLAN: '{"preview":"true","build":"false","write":"false"}'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            desktop/windows
+            frontend/src/platform
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Restore original signed bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./desktop/windows/release/transfer.ps1 read
+      - name: Check deployed policy and receiver before upload
+        env:
+          OPERATION: preview-status
+          RELEASE_PLAN: '{"preview":"true","build":"false","write":"true"}'
+          WINDOWS_ORIGIN_HOST: ${{ vars.WINDOWS_ORIGIN_HOST }}
+          WINDOWS_ORIGIN_PORT: ${{ vars.WINDOWS_ORIGIN_PORT }}
+          WINDOWS_ORIGIN_USER: ${{ vars.WINDOWS_ORIGIN_USER }}
+          ORIGIN_HOST_KEY: ${{ vars.WINDOWS_ORIGIN_HOST_KEY }}
+          ORIGIN_KEY: ${{ github.event_name == 'push' && secrets.WINDOWS_PREVIEW_AUTO_KEY || github.event_name == 'workflow_dispatch' && secrets.WINDOWS_PREVIEW_OPERATOR_KEY || '' }}
+        run: ./desktop/windows/release/hosted.ps1
+      - name: Verify the restored installer before exposing cloud credentials
+        run: ./desktop/windows/release/hosted.ps1
+      - name: Upload without replacement
+        env:
+          SMOKE_SHA: ${{ needs.smoke.outputs.clean == needs.release.outputs.sha && needs.smoke.outputs.upgrade == needs.release.outputs.sha && needs.release.outputs.sha || '' }}
+          CLOUD_TOKEN: ${{ secrets.WINDOWS_PREVIEW_CLOUD_TOKEN }}
+          CLOUD_REPO: ${{ secrets.WINDOWS_PREVIEW_CLOUD_REPO }}
+          CLOUD_DIR: ${{ secrets.WINDOWS_PREVIEW_CLOUD_DIR }}
+        run: node desktop/windows/release/cloud.cjs
+      - name: Verify anonymous bytes and conditionally promote
+        env:
+          OPERATION: ${{ github.event_name == 'push' && 'preview-auto' || 'preview-retry' }}
+          SMOKE_SHA: ${{ needs.smoke.outputs.clean == needs.release.outputs.sha && needs.smoke.outputs.upgrade == needs.release.outputs.sha && needs.release.outputs.sha || '' }}
+          RELEASE_PLAN: '{"preview":"true","build":"false","write":"true"}'
+          WINDOWS_ORIGIN_HOST: ${{ vars.WINDOWS_ORIGIN_HOST }}
+          WINDOWS_ORIGIN_PORT: ${{ vars.WINDOWS_ORIGIN_PORT }}
+          WINDOWS_ORIGIN_USER: ${{ vars.WINDOWS_ORIGIN_USER }}
+          ORIGIN_HOST_KEY: ${{ vars.WINDOWS_ORIGIN_HOST_KEY }}
+          ORIGIN_KEY: ${{ github.event_name == 'push' && secrets.WINDOWS_PREVIEW_AUTO_KEY || github.event_name == 'workflow_dispatch' && secrets.WINDOWS_PREVIEW_OPERATOR_KEY || '' }}
+        run: ./desktop/windows/release/hosted.ps1
+      - if: failure()
+        run: Add-Content $env:GITHUB_STEP_SUMMARY 'Inspect receiver status and public download.json. Use preview-retry with the original version and source. Never replace a conflicting archive.'
