@@ -171,8 +171,24 @@ describe('scene-add sprite effects', () => {
     expect(loaded.materials[0].vertexShader).toContain('uSizeRampY[16]')
   })
 
-  it('keeps a full 32-frame atlas with 64-key size and 8-key alpha curves inside the uniform budget', async () => {
-    const frames = Array.from({ length: 32 }, (_, i) => [i / 32, 0, 1 / 32, 1, 0, 0, 1, 1])
+  it('keeps authored curves when the atlas and curves fit the vertex budget', async () => {
+    const frames = Array.from({ length: 8 }, (_, i) => [i / 8, 0, 1 / 8, 1, 0, 0, 1, 1])
+    const sizeKeys = Array.from({ length: 8 }, (_, i) => [i / 7, 1 + i / 8, 0, 0])
+    const alphaKeys = Array.from({ length: 8 }, (_, i) => [i / 7, 1, 0, 0])
+    const scene = new THREE.Group()
+    scene.userData.ambientSprites = [{
+      ...sprite, frames, sizeRamp: [sizeKeys, sizeKeys], alphaRamp: alphaKeys, alphaSteps: 0,
+    }]
+    const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(loaded.materials).toHaveLength(1)
+    const material = loaded.materials[0]
+    expect(material.uniforms.uSizeRampX.value).toHaveLength(8)
+    expect(material.uniforms.uAlphaRamp.value).toHaveLength(8)
+    expect(material.userData.curveBudgetDropped).toBeUndefined()
+  })
+
+  it('degrades size curves when a 64-frame atlas would exceed the 256-vector budget', async () => {
+    const frames = Array.from({ length: 64 }, (_, i) => [i / 64, 0, 1 / 64, 1, 0, 0, 1, 1])
     const sizeKeys = Array.from({ length: 64 }, (_, i) => [i / 63, 1 + i / 64, 0, 0])
     const alphaKeys = Array.from({ length: 8 }, (_, i) => [i / 7, 1, 0, 0])
     const scene = new THREE.Group()
@@ -182,19 +198,18 @@ describe('scene-add sprite effects', () => {
     const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
     expect(loaded.materials).toHaveLength(1)
     const material = loaded.materials[0]
-    expect(material.uniforms.uSizeRampX.value).toHaveLength(64)
+    // 64 frames alone spend 128 vectors; the two 64-key size tables would push
+    // the five curve arrays to 264 before matrices and scalars. Size ramps are
+    // dropped first, keeping the sprite and its alpha ramp.
+    expect(material.userData.curveBudgetDropped).toEqual(['sizeRamp'])
+    expect(material.defines.SIZE_KEYS).toBe(0)
+    expect(material.uniforms.uSizeRampX.value).toHaveLength(0)
+    expect(material.defines.ALPHA_RAMP).toBe(1)
     expect(material.uniforms.uAlphaRamp.value).toHaveLength(8)
-    expect(material.vertexShader).toContain('uSizeRampX[64]')
-    expect(material.vertexShader).toContain('uSizeRampY[64]')
     expect(material.vertexShader).toContain('uAlphaRamp[8]')
-    const vectors = [
-      material.uniforms.uAtlas.value, material.uniforms.uTrim.value,
-      material.uniforms.uSizeRampX.value, material.uniforms.uSizeRampY.value,
-      material.uniforms.uAlphaRamp.value,
-    ].reduce((sum: number, value: unknown[]) => sum + value.length, 0)
-    // The old fixed 64-entry alpha table reached exactly 256 vectors on this
-    // sprite before matrices and scalars; exact sizing leaves headroom.
-    expect(vectors).toBe(200)
+    const vectors = material.uniforms.uAtlas.value.length + material.uniforms.uTrim.value.length
+      + material.uniforms.uAlphaRamp.value.length
+    expect(vectors + 112).toBeLessThanOrEqual(256)
   })
 
   it('keeps the authored eight-key alpha-ramp contract while size ramps grow', async () => {
