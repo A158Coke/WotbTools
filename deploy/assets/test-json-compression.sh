@@ -29,8 +29,16 @@ request() {
   grep -Eqi '^vary:.*origin' "$work/$label.headers"
 }
 
+assert_no_content_encoding() {
+  local label=$1
+  if grep -Eqi '^content-encoding:' "$work/$label.headers"; then
+    echo "unexpected Content-Encoding for $label representation" >&2
+    exit 1
+  fi
+}
+
 request identity identity
-! grep -Eqi '^content-encoding:' "$work/identity.headers"
+assert_no_content_encoding identity
 cmp "$fixture" "$work/identity.body"
 
 request gzip gzip
@@ -44,7 +52,7 @@ zstd -dc "$work/zstd.body" > "$work/zstd.decoded"
 cmp "$fixture" "$work/zstd.decoded"
 
 request plain none
-! grep -Eqi '^content-encoding:' "$work/plain.headers"
+assert_no_content_encoding plain
 cmp "$fixture" "$work/plain.body"
 
 echo "JSON compression and Vary: PASS"
