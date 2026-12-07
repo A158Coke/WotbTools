@@ -87,9 +87,11 @@ function vertexArrayVectors(p: AmbientSprite): number {
   if (p.alphaRamp) vectors += p.alphaRamp.length
   if (p.colorRamp) vectors += p.colorRamp.length
   if (p.alphaSegments) {
-    vectors += p.alphaSegments.keys.length + Math.ceil(p.alphaSegments.keys.length / 4)
+    // GLSL ES packs a one-dimensional scalar array by column, so each hold
+    // entry spends a full uniform row; do not divide by four.
+    vectors += p.alphaSegments.keys.length * 2
   }
-  if (p.frameSpeed) vectors += p.frameSpeed.keys.length + Math.ceil(p.frameSpeed.keys.length / 4)
+  if (p.frameSpeed) vectors += p.frameSpeed.keys.length * 2
   return vectors
 }
 

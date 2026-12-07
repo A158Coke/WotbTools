@@ -229,14 +229,36 @@ describe('scene-add sprite effects', () => {
     const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
     expect(loaded.materials).toHaveLength(1)
     const material = loaded.materials[0]
-    // 128 size + 64 segmented + 16 hold + 64 frame-speed + 16 hold exceeds the
-    // budget; both optional alpha tables fall back to scalar alpha while the
-    // 64-key size curves and the 8-frame atlas are retained.
+    // The size tables and both segmented-alpha + frame-speed table pairs are
+    // counted conservatively (scalar hold arrays cost a full row per key);
+    // both optional alpha tables fall back to scalar alpha while the 64-key
+    // size curves and the 8-frame atlas are retained.
     expect(material.userData.curveBudgetDropped).toEqual(['frameSpeed', 'alphaSegments'])
     expect(material.defines.SIZE_KEYS).toBe(8)
     expect(material.uniforms.uSizeRampX.value).toHaveLength(64)
     expect(material.defines.ALPHA_SEGMENTS).toBe(0)
     expect(material.defines.FRAME_SPEED_KEYS).toBe(0)
+  })
+
+  it('counts segmented-alpha hold rows conservatively at the budget boundary', async () => {
+    const sizeKeys = Array.from({ length: 64 }, (_, i) => [i / 63, 1 + i / 64, 0, 0])
+    const keys = Array.from({ length: 63 }, (_, i) => [i / 62, 1, 0, 0])
+    const hold = Array.from({ length: 63 }, () => 0)
+    const scene = new THREE.Group()
+    scene.userData.ambientSprites = [{
+      ...sprite,
+      frames: Array.from({ length: 8 }, (_, i) => [i / 8, 0, 1 / 8, 1, 0, 0, 1, 1]),
+      sizeRamp: [sizeKeys, sizeKeys],
+      alphaSegments: { keys, hold },
+    }]
+    const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(loaded.materials).toHaveLength(1)
+    const material = loaded.materials[0]
+    // 128 size + 63 keys + 63 hold rows + scalar alpha + reserve exceeds 256;
+    // dropping the segmented table keeps the size curves visible.
+    expect(material.userData.curveBudgetDropped).toEqual(['alphaSegments'])
+    expect(material.uniforms.uSizeRampX.value).toHaveLength(64)
+    expect(material.defines.ALPHA_SEGMENTS).toBe(0)
   })
 
   it('keeps the authored eight-key alpha-ramp contract while size ramps grow', async () => {
