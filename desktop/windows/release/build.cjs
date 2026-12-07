@@ -42,8 +42,9 @@ async function main() {
   fs.mkdirSync(out)
   const projectDir = join(out, 'project')
   fs.mkdirSync(join(projectDir, 'release'), { recursive: true })
-  for (const name of ['hosted-entry', 'hosted', 'hosted-policy', 'protocol', 'desktop-auth', 'desktop-callback',
-    'desktop-config', 'desktop-ipc', 'desktop-preload', 'desktop-print', 'desktop-return', 'desktop-store', 'desktop-transport']) {
+  const hostModules = ['hosted-entry', 'hosted', 'hosted-policy', 'protocol', 'desktop-auth', 'desktop-callback',
+    'desktop-config', 'desktop-ipc', 'desktop-preload', 'desktop-print', 'desktop-return', 'desktop-store', 'desktop-transport']
+  for (const name of hostModules) {
     fs.copyFileSync(join(host, name + '.cjs'), join(projectDir, name + '.cjs'))
   }
   for (const name of ['updates.cjs', 'policy.cjs', 'manual.cjs']) fs.copyFileSync(join(__dirname, name), join(projectDir, 'release', name))
@@ -54,6 +55,8 @@ async function main() {
     ...require('../package.json'), version, name: packageName, main: 'hosted-entry.cjs', author: product, description: 'WoTBTools Windows Desktop',
     windowsLogin: true, windowsRelease: { appId: id, data, track, trusted, source, arch: 'x64' },
   })
+  const { stageSecurity, verifySecurity } = await import('../build-security-manifest.mjs')
+  const security = stageSecurity(dist, projectDir, 'windows-login', source)
   execFileSync('cmd.exe', ['/d', '/c', 'npm ci --omit=dev --ignore-scripts --no-audit'], { cwd: projectDir, stdio: 'inherit' })
   const destination = join(out, 'builder')
   if (!signed) process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false'
@@ -76,6 +79,13 @@ async function main() {
   })
   const unpacked = join(destination, 'win-unpacked')
   const resources = join(unpacked, 'resources')
+  for (const name of hostModules) {
+    const file = name + '.cjs'
+    requireValue(fs.readFileSync(join(resources, 'app', file)).equals(fs.readFileSync(join(host, file))),
+      'Packaged host module differs: ' + file)
+  }
+  verifySecurity(join(resources, 'app'), 'windows-login', source, security)
+  console.log('Verified Windows security manifest', source, require('node:crypto').createHash('sha256').update(security).digest('hex'))
   verifyPackagedCompareDist(join(resources, 'app/ui'), compareAssets)
   const app = require(join(resources, 'app/package.json'))
   requireValue(app.windowsLogin && app.windowsRelease.source === source && app.version === version, 'Wrong packaged host')

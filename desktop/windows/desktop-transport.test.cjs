@@ -41,3 +41,20 @@ test('only API responses expose the two tournament capabilities, preserving abse
   }
   for (const name of ['set-cookie', 'x-other', 'content-encoding']) assert.equal(api.headers.has(name), false)
 })
+
+test('production asset requests stay on the CDN without credentials or redirects', async t => {
+  let sent
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    sent = { url, options }
+    return new Response()
+  })
+  const request = new Request('wotbtools://app/agent-assets/v/42/index.json?host=other', {
+    headers: { Cookie: 'private', Authorization: 'private' },
+  })
+  await serveOnline(null, request, null, require('./desktop-config.cjs').production, assert.fail)
+  assert.equal(sent.url.href, 'https://assets.wotbtools.com/v/42/index.json?host=other')
+  assert.equal(sent.options.credentials, 'omit')
+  assert.equal(sent.options.redirect, 'error')
+  assert.equal(sent.options.headers.has('cookie'), false)
+  assert.equal(sent.options.headers.has('authorization'), false)
+})

@@ -1,5 +1,5 @@
 const { app, BrowserWindow, net, protocol, session } = require('electron')
-const { mkdirSync, mkdtempSync, realpathSync } = require('node:fs')
+const { mkdirSync, mkdtempSync } = require('node:fs')
 const { join, resolve } = require('node:path')
 const { serveBundle } = require('./protocol.cjs')
 
@@ -31,7 +31,7 @@ protocol.registerSchemesAsPrivileged([{
 }])
 
 app.whenReady().then(async () => {
-  const root = realpathSync(join(__dirname, 'ui'))
+  const root = require('./bundle-policy.cjs').loadBundle(__dirname, 'offline')
   protocol.handle('wotbtools', request => serveBundle(root, request, url => net.fetch(url)))
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)

@@ -1,5 +1,5 @@
 const { app, BrowserWindow, Menu, net, protocol, session, shell } = require('electron')
-const { mkdirSync, realpathSync } = require('node:fs')
+const { mkdirSync } = require('node:fs')
 const { join } = require('node:path')
 const { serveBundle } = require('./protocol.cjs')
 const { site, offline, allowsNavigation, externalLink, protectSiteDocument, preferWindowsGpu } = require('./hosted-policy.cjs')
@@ -29,7 +29,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
   app.on('window-all-closed', () => app.quit())
 
   return app.whenReady().then(async () => {
-    const bundle = realpathSync(join(__dirname, 'ui'))
+    const bundle = require('./bundle-policy.cjs').loadBundle(__dirname, desktop ? 'windows-login' : 'hosted')
     const web = session.fromPartition('persist:website')
     const local = session.fromPartition('persist:offline-replay')
     for (const isolated of [web, local]) {

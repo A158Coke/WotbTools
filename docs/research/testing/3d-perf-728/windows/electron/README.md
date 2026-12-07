@@ -6,7 +6,7 @@
 
 ## Windows x64 集成预览包
 
-先从待测前端提交在隔离目录安装锁定依赖、准备仓库 pin 对应的 WASM。按正常 Vite 生产入口构建，不使用研究服务器的认证替身插件，并将 `BUILD_COMMIT` 设为前端完整 SHA，`SOURCE_DATE_EPOCH` 设为该提交的 Unix 时间，`VITE_ASSET_BASE_URL` 设为 `https://assets.wotbtools.com`。产物的源提交、WASM、正式认证模块和资产来源由打包脚本检查。
+先从待测前端提交在隔离目录安装锁定依赖、准备仓库 pin 对应的 WASM。按正常 Vite 生产入口构建，不使用研究服务器的认证替身插件，并将 `BUILD_COMMIT` 设为前端完整 SHA，`SOURCE_DATE_EPOCH` 设为该提交的 Unix 时间，`VITE_ASSET_BASE_URL` 设为 `https://assets.wotbtools.com`。打包脚本检查源提交、WASM、研究夹具污染和实际宿主配置。所有 staging 模式先在 `desktop/windows` 运行 `npm ci --ignore-scripts`。离线、Hosted、WindowsLogin 分别使用 `offline`、`hosted`、`windows-login` 清单，均需完整构建 SHA 和最终 HTML。
 
 ```powershell
 .\package-preview.ps1 -ElectronArchive $electronZip -RcEditPath $rceditExe `

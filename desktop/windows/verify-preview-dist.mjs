@@ -1,3 +1,4 @@
+import policy from './bundle-policy.cjs'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -70,7 +71,7 @@ export function verifyCompareDist(dist, manifest, { archiveSha256, pyodideLock }
   return hashes
 }
 
-export function verifyPreviewDist(directory, sourceCommit, mode) {
+export function verifyPreviewDist(directory, sourceCommit, mode, configDir = import.meta.dirname) {
   if (!directory || !/^[a-f0-9]{40}$/.test(sourceCommit ?? '')) {
     throw new Error('Usage: node verify-preview-dist.mjs <dist> <source-commit> [--windows-login]')
   }
@@ -83,20 +84,14 @@ export function verifyPreviewDist(directory, sourceCommit, mode) {
     throw new Error('Missing normal Vite HTML entry')
   }
   const jsFiles = readdirSync(join(dist, 'assets')).filter(name => name.endsWith('.js'))
-  let realAuth = false
-  let productionAssets = false
-  let desktopBridge = false
+  if (mode !== undefined && mode !== '--windows-login') throw new Error('Unknown preview mode')
+  policy.readConfig(configDir)
   for (const name of jsFiles) {
     const text = readFileSync(join(dist, 'assets', name), 'utf8')
     if (/__wsAuth|fixture-user|\/__assets(?:[/'"]|$)/.test(text)) {
       throw new Error('Research authentication or loopback assets are present in ' + name)
     }
-    if (text.includes('https://auth.wotbtools.com') && text.includes('wotbtools-web')) realAuth = true
-    if (text.includes('https://assets.wotbtools.com')) productionAssets = true
-    if (text.includes('wotbWindowsAuth')) desktopBridge = true
   }
-  if (!realAuth || !productionAssets) throw new Error('Production web authentication module or asset origin is missing')
-  if (mode === '--windows-login' && !desktopBridge) throw new Error('Missing Windows authentication adapter')
   const wasm = verifyAgentWasmDist(dist)
   const wasmFile = join(wasm.dir, 'wotb_replay_wasm_bg.wasm')
   const compareAssets = verifyCompareDist(dist, manifest, {
@@ -130,5 +125,5 @@ export function verifyPackagedCompareDist(directory, compareAssets) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  console.log(JSON.stringify(verifyPreviewDist(...process.argv.slice(2)).identity, null, 2))
+  console.log(JSON.stringify(verifyPreviewDist(...process.argv.slice(2, 5)).identity, null, 2))
 }

@@ -68,6 +68,9 @@ try {
         Rename-Item -LiteralPath $exe -NewName 'WoTBTools.exe'
     }
     Copy-Item -LiteralPath $dist -Destination (Join-Path $app 'ui') -Recurse
+    $profileName = if ($WindowsLogin) { 'windows-login' } elseif ($Hosted) { 'hosted' } else { 'offline' }
+    & node (Join-Path $hostRoot 'build-security-manifest.mjs') $dist $app $profileName
+    if ($LASTEXITCODE -ne 0) { throw 'Windows security staging failed' }
     if ($staging.Parent.FullName -ne $parent -or $staging.Name -ne $stageName) { throw 'Unexpected staging directory' }
     [IO.Directory]::Move($staging.FullName, $destinationPath)
     $staging = $null
