@@ -15,10 +15,9 @@ function normalTank() {
   gun01.add(namedMesh('m_barrel'))
   const gunMask = new THREE.Group(); gunMask.name = 'gun_01_mask'
   gunMask.add(namedMesh('m_mask'))
-  gun01.add(gunMask)
   const gun02 = new THREE.Group(); gun02.name = 'gun_02'
   gun02.add(namedMesh('m_barrel2'))
-  const t1 = new THREE.Group(); t1.name = 'turret_01'; t1.add(gun01)
+  const t1 = new THREE.Group(); t1.name = 'turret_01'; t1.add(gun01, gunMask)
   const t2 = new THREE.Group(); t2.name = 'turret_02'; t2.add(gun02)
   root.add(namedMesh('hull'), t1, t2)
   root.add(namedMesh('chassis_track_L'), namedMesh('chassis_track_R'))
@@ -47,6 +46,7 @@ describe('collectGlbParts（普通坦克）', () => {
     expect(p).not.toBeNull()
     expect(p.turretNode.name).toBe('turret_01')
     expect(p.gunNodes.map(n => n.name)).toEqual(['gun_01', 'gun_01_mask'])
+    expect(p.recoilNodes.map(n => n.name)).toEqual(['gun_01'])
     expect(model.getObjectByName('turret_01').visible).toBe(true)
     expect(model.getObjectByName('turret_02').visible).toBe(false)
     expect(model.getObjectByName('gun_02').visible).toBe(false)
@@ -96,6 +96,23 @@ describe('collectGlbParts（普通坦克）', () => {
     const names = p.gunNodes.map(n => n.name)
     expect(names).toEqual(['gun_01', 'gun_01_mask'])
     expect(names).not.toContain('gun_01_mask_nc')
+  })
+
+  it('后坐只作用于火炮本体：炮盾及盾上挂件不进 recoilNodes', () => {
+    const model = normalTank()
+    const cap = new THREE.Group(); cap.name = 'gun_01_mask_cap'
+    model.getObjectByName('gun_01_mask').add(cap)
+    const p = collectGlbParts(model, sdOf(), null)
+    expect(p.gunNodes.map(n => n.name)).toEqual(['gun_01', 'gun_01_mask'])
+    expect(p.recoilNodes.map(n => n.name)).toEqual(['gun_01'])
+    expect(p.recoilNodes).not.toContain(cap)
+  })
+
+  it('无炮盾时整组即火炮本体，后坐仍只落在精确 gun_NN', () => {
+    const model = tdTank()
+    const p = collectGlbParts(model, sdOf(), null)
+    expect(p.gunNodes.map(n => n.name)).toEqual(['gun_01'])
+    expect(p.recoilNodes.map(n => n.name)).toEqual(['gun_01'])
   })
 
   it('组内无精确命名节点 → 回落整组（不丢受姿部件）', () => {

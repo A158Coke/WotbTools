@@ -12,6 +12,7 @@ import {
 } from '../mapLighting.js'
 import { buildDecalMeshes } from './deferredDecals.js'
 import { createMapWorldTerrain } from './mapWorldTerrain.js'
+import { createDynamicMapFog } from './dynamicMapFog.js'
 import { createMapWorldLoader, type MapWorldLoaderState } from './mapWorldLoader.js'
 import type { MapLightingData } from '../mapLighting.js'
 import type { GroundLayersField } from '../sceneryAssembly.js'
@@ -46,6 +47,7 @@ export function createMapWorld(deps: MapWorldDeps) {
   let waterLevel: number | null = null;
   let WORLD_CENTER: { cx: number; cz: number; ext: number } = { cx: 0, cz: 0, ext: 300 };
   let animLayerMats: ShaderMaterial[] = [];
+  let dynamicFog: ReturnType<typeof createDynamicMapFog> = null;
   let occlGrid: Map<string, unknown[]> | null = null;
   let annotationSurfaceGrid: unknown = null;
 
@@ -133,10 +135,22 @@ export function createMapWorld(deps: MapWorldDeps) {
     get WORLD_CENTER() { return WORLD_CENTER }, set WORLD_CENTER(value) { WORLD_CENTER = value },
   }
   const terrain = createMapWorldTerrain(deps, mapLoadState)
-  const { sampleHeight, sampleRenderedTerrainHeight, annotationSurfaceHeightAt, terrainSpanOf, maybeRebuildTerrainLod, rebuildGround, groundY, terrainCounters, resetTerrainCounters } = terrain
+  const { sampleHeight, sampleRenderedTerrainHeight, annotationSurfaceHeightAt, terrainSpanOf, maybeRebuildTerrainLod, groundY, terrainCounters, resetTerrainCounters } = terrain
+  function bindDynamicFog(root: THREE.Object3D | null) { dynamicFog?.bind(root) }
+  function configureDynamicFog(track: unknown, lighting: unknown) {
+    dynamicFog?.dispose()
+    dynamicFog = createDynamicMapFog(track, lighting)
+    bindDynamicFog(mapScenery)
+    bindDynamicFog(terrainMesh ?? mapPlane)
+    bindDynamicFog(grassLayer?.group ?? null)
+  }
+  function rebuildGround() {
+    terrain.rebuildGround()
+    bindDynamicFog(terrainMesh ?? mapPlane)
+  }
   const { loadMapImage, cancelLoad, assetCounts } = createMapWorldLoader(deps, mapLoadState, {
     resetTerrainLifecycle: terrain.resetTerrainLifecycle, invalidateTerrainLod: terrain.invalidateTerrainLod,
-    applyMapLighting, rebuildGround, terrainSpanOf, maybeRebuildTerrainLod, sampleHeight,
+    applyMapLighting, rebuildGround, terrainSpanOf, maybeRebuildTerrainLod, sampleHeight, configureDynamicFog, bindDynamicFog,
   })
 
 
@@ -212,6 +226,7 @@ export function createMapWorld(deps: MapWorldDeps) {
 
   function dispose() {
     cancelLoad();
+    configureDynamicFog(null, null)
     const scene = deps.getScene()
     const disposeObject3D = deps.disposeObject3D
     const released = new Set<object>()
@@ -289,6 +304,11 @@ export function createMapWorld(deps: MapWorldDeps) {
     gridHelper: () => gridHelper,
     worldCenter: () => WORLD_CENTER,
     animLayerMats: () => animLayerMats,
+    bindDynamicFog,
+    hasDynamicFog: () => dynamicFog !== null,
+    updateDynamicFog(rawTime: number, periods: readonly { period: number; clock: number }[] | null | undefined, previewElapsed?: number) {
+      dynamicFog?.update(rawTime, periods, previewElapsed)
+    },
     tickDynamicLights: (camPos: { x: number; y: number; z: number } | null | undefined) => {
       const scene = deps.getScene();
       if (scene) updateDynamicLightsCore(scene, camPos);

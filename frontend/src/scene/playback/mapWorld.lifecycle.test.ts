@@ -221,6 +221,22 @@ describe('assembleMapScenery 会话失效复查（每个 await 之后）', () =>
     expect(dispose).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the wreck hidden from the first mount while the destruction index is pending', async () => {
+    let resolveDoc!: (value: null) => void
+    const destructDocPromise = new Promise<null>(resolve => { resolveDoc = resolve })
+    const gltf = minimalGltf()
+    const intact = new THREE.Group()
+    const wreck = new THREE.Group()
+    wreck.userData.mapInitiallyHidden = true
+    gltf.scene.add(intact, wreck)
+    const { ctx } = makeCtx({ destructDocPromise, onSceneryMounted: () => {
+      expect(intact.visible).toBe(true)
+      expect(wreck.visible).toBe(false)
+      resolveDoc(null)
+    } })
+    expect((await assembleMapScenery(gltf as never, ctx)).stale).toBe(false)
+  })
+
   it('destructDoc 晚 resolve + stale：只返回空 writes，不摘除已挂载宿主布景', async () => {
     let resolveDoc!: (d: unknown) => void
     const destructDocPromise = new Promise((res) => { resolveDoc = res })

@@ -4,7 +4,7 @@ import { ChevronDown } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import ArmorAppearanceDialog from './ArmorAppearanceDialog.vue'
 import { assetProvider } from '../../scene/assetProvider.js'
-import { ARMOR_GARAGE_ENABLED, attachmentPreviewStates, camouflageChoices, camouflagePreviewStates, cosmeticPath, mergeAppearanceStates, selectAttachmentPreviewState } from '../../scene/tankViewer/appearance.js'
+import { ARMOR_GARAGE_ENABLED, attachmentPreviewStates, camouflageChoices, camouflagePreviewStates, cosmeticPath, selectAppearancePreviewState } from '../../scene/tankViewer/appearance.js'
 import { animationOf, resolveLooks } from '../../scene/tankViewer/projectedPaint.js'
 import type { Looks } from '../../scene/tankViewer/projectedPaint.js'
 import type {
@@ -25,6 +25,8 @@ const icons = ref<Record<string, { file: string | null }>>({})
 const stock = 'stock'
 const paintKey = ref(stock)
 const attachmentKey = ref(stock)
+const chosenPaintState = ref<AttachmentState>()
+const paintReplay = ref(0)
 const chosenAttachmentState = ref<AttachmentState>()
 const attachmentReplay = ref(0)
 const garageKey = ref(stock)
@@ -190,16 +192,19 @@ watch(() => props.tankId, () => {
 }, { flush: 'sync' })
 const selectedAttachment = computed(() => availableAttachments.value.find(item => item.key === attachmentKey.value))
 const selectedPaint = computed(() => availablePaint.value.find(item => item.key === paintKey.value))
-const previewStates = computed(() => mergeAppearanceStates([
-  camouflagePreviewStates(selectedPaint.value?.presets?.[props.tankId]),
-  attachmentPreviewStates(selectedAttachment.value?.placements[props.tankId]?.parts ?? []),
-]))
-watch([paintKey, attachmentKey], () => { chosenAttachmentState.value = undefined }, { flush: 'sync' })
+const paintStates = computed(() => camouflagePreviewStates(selectedPaint.value?.presets?.[props.tankId]))
+const attachmentStates = computed(() => attachmentPreviewStates(selectedAttachment.value?.placements[props.tankId]?.parts ?? []))
+watch(paintKey, () => { chosenPaintState.value = undefined }, { flush: 'sync' })
+watch(attachmentKey, () => { chosenAttachmentState.value = undefined }, { flush: 'sync' })
+const paintState = computed({
+  get: () => selectAppearancePreviewState(paintStates.value, garageKey.value !== stock, chosenPaintState.value),
+  set: state => { chosenPaintState.value = state },
+})
 const attachmentState = computed({
-  get: () => selectAttachmentPreviewState(previewStates.value, garageKey.value !== stock, chosenAttachmentState.value),
+  get: () => selectAppearancePreviewState(attachmentStates.value, garageKey.value !== stock, chosenAttachmentState.value),
   set: state => { chosenAttachmentState.value = state },
 })
-watch([paintKey, attachmentKey, attachmentState, attachmentReplay, garageKey, appearanceRetry,
+watch([paintKey, paintState, paintReplay, attachmentKey, attachmentState, attachmentReplay, garageKey, appearanceRetry,
   () => props.ready, () => props.tankId], async () => {
   const run = ++generation
   loading.value = false
@@ -208,6 +213,8 @@ watch([paintKey, attachmentKey, attachmentState, attachmentReplay, garageKey, ap
   const request = props.apply({
     tankId: props.tankId,
     paint: selectedPaint.value ?? null,
+    paintState: paintState.value,
+    paintReplay: paintReplay.value,
     attachment: selectedAttachment.value ?? null,
     attachmentState: attachmentState.value,
     attachmentReplay: attachmentReplay.value,
@@ -243,11 +250,24 @@ watch([paintKey, attachmentKey, attachmentState, attachmentReplay, garageKey, ap
         {{ control.options.find(item => item.value === control.key)?.label }}
       </span>
     </button>
-    <div v-if="previewStates.length > 1" class="armor-appearance-preview">
+    <div v-if="paintStates.length" class="armor-appearance-preview">
+      <label>
+        <span>{{ t('armor.appearance_paint_preview_state') }}</span>
+        <select v-model="paintState" :disabled="!ready" data-testid="armor-paint-preview-state">
+          <option v-for="state in paintStates" :key="state" :value="state">
+            {{ t('armor.appearance_state_' + state) }}
+          </option>
+        </select>
+      </label>
+      <button type="button" class="armor-scene-button" :disabled="!ready" @click="paintReplay++">
+        {{ t('armor.appearance_paint_preview_replay') }}
+      </button>
+    </div>
+    <div v-if="attachmentStates.length > 1" class="armor-appearance-preview">
       <label>
         <span>{{ t('armor.appearance_preview_state') }}</span>
         <select v-model="attachmentState" :disabled="!ready" data-testid="armor-attachment-preview-state">
-          <option v-for="state in previewStates" :key="state" :value="state">
+          <option v-for="state in attachmentStates" :key="state" :value="state">
             {{ t('armor.appearance_state_' + state) }}
           </option>
         </select>

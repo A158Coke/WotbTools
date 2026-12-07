@@ -160,9 +160,13 @@ describe('playback track damage and observed module states', () => {
       time = t
       runtime.applyPose(vehicle)
       // 组件 34 = 语义右；场景镜像换算后由模型 suffix L 承担（trackDamageModel 配对表）。
-      expect(vehicle.glb?.getObjectByName('chassis_track_L')?.visible).toBe(!broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_L')).toMatchObject({
+        visible: !broken, castShadow: true, receiveShadow: true,
+      })
       expect(vehicle.glb?.getObjectByName('chassis_track_R')?.visible).toBe(true)
-      expect(vehicle.glb?.getObjectByName('chassis_track_crash_L')?.visible).toBe(broken)
+      expect(vehicle.glb?.getObjectByName('chassis_track_crash_L')).toMatchObject({
+        visible: broken, castShadow: true, receiveShadow: true,
+      })
       expect(vehicle.glb?.getObjectByName('chassis_track_crash_R')?.visible).toBe(false)
       expect(runtime.moduleStatesAt(vehicle, t).some(s => s.component === 'RIGHT_TRACK' && s.state === 'CRITICAL_DISABLED')).toBe(broken)
     }

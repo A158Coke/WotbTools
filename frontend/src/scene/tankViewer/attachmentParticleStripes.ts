@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { windNoise } from '../particleWindNoise.js'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { validAlphaSegments, type AlphaSegments } from '../playback/attachmentAlphaCurve.js'
 import { softParticleDistance, softParticleFragment, softParticleOutput, softParticleUniforms, softParticleVertex } from '../playback/softParticleShader.js'
@@ -114,7 +115,6 @@ function isStripe(value: unknown): value is Stripe {
 
 const { clamp, lerp } = THREE.MathUtils
 const dt = 1 / 60
-const noiseSize = 59
 const randomTableSize = 1024
 const f32 = Math.fround
 const nativeColor = (v: number) => Math.trunc(f32(f32(clamp(v, 0, 1)) * 255)) / 255
@@ -136,38 +136,6 @@ function curveValue(curve: AlphaSegments, time: number) {
   const p = a[1] + d * a[2] / 3, q = b[1] - d * a[3] / 3
   const mid = lerp(p, q, t)
   return lerp(lerp(lerp(a[1], p, t), mid, t), lerp(mid, lerp(q, b[1], t), t), t)
-}
-
-// DAVA's two-octave noise. Steam 11.22.0 fills a 59 × 59 table at 0xf77e10.
-function perlin(x: number, y: number, wrap: number) {
-  const a = Math.floor(x), b = Math.floor(y), u = x - a, v = y - b
-  const permute = (n: number) => (34 * n * n + n) % 289
-  function dot(ix: number, iy: number, dx: number, dy: number) {
-    const seed = f32(permute(permute(ix % wrap) + iy % wrap) / 41)
-    const g = 2 * Math.abs(seed - Math.floor(seed)) - 1
-    const gx = g - Math.floor(g + 0.5), gy = Math.abs(g) - 0.5
-    return (gx * dx + gy * dy) * (1.792842914 - 0.853734721 * (gx * gx + gy * gy))
-  }
-  const s = u * u * (3 - 2 * u), t = v * v * (3 - 2 * v)
-  return 2.3 * lerp(lerp(dot(a, b, u, v), dot(a + 1, b, u - 1, v), s),
-    lerp(dot(a, b + 1, u, v - 1), dot(a + 1, b + 1, u - 1, v - 1), s), t)
-}
-
-const noiseGrid: THREE.Vector3[] = []
-function windNoise(age: number, frequency: number, seed: number, out: THREE.Vector3) {
-  const column = seed % noiseSize
-  const coord = age * frequency * noiseSize + column
-  const row = Math.floor(coord)
-  function lookup(i: number) {
-    const index = (i % noiseSize) * noiseSize + column
-    return noiseGrid[index] ??= new THREE.Vector3().fromArray(
-      [[0, 0], [123.4, 129845.6], [-9519, 9051]].map(([ox, oy]) => {
-        const x = f32(f32(ox) + f32((i % noiseSize) * f32(2 / (noiseSize - 1))))
-        const y = f32(f32(oy) + f32(column * f32(2 / (noiseSize - 1))))
-        return perlin(x, y, 8) + 0.5 * perlin(x, y, 16)
-      }))
-  }
-  return out.copy(lookup(row)).lerp(lookup(row + 1), coord - row)
 }
 
 function random01(index: number, salt: number) {

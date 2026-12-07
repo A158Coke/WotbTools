@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DirectionalLight, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from 'three'
 import { createPlaybackHost } from '../playbackScene.js'
 import { createPlaybackStore } from '../playbackStore.js'
 import type { WorkspacePlayback } from '../../composables/useReplayWorkspace.js'
@@ -60,6 +61,26 @@ function pendingReplay(name: string) {
 }
 
 describe('same-replay render settings', () => {
+  it('synchronizes sun shadows in both directions when a new mode reuses the renderer', () => {
+    const { host, session } = playback('?q=high&contactshadows=1')
+    const renderer = { getContext: () => ({ isContextLost: () => false }), shadowMap: { enabled: false } }
+    const scene = new Scene()
+    const material = new MeshStandardMaterial()
+    scene.add(new Mesh(undefined, material))
+    const sunLight = new DirectionalLight()
+    Object.assign(host, { renderer, scene, sunLight, camera: new PerspectiveCamera(), controls: {},
+      rendererCaps: { qualityKey: host.QKEY, logdepth: host.LOGDEPTH, dynres: host.DYNRES, stencil: true } })
+
+    for (const mode of ['map', 'replay', 'map'] as const) {
+      session.setSessionMode(mode)
+      host.ensureRenderer()
+      expect(host.renderer).toBe(renderer)
+      expect(renderer.shadowMap.enabled).toBe(mode === 'replay')
+      expect(sunLight.castShadow).toBe(mode === 'replay')
+    }
+    expect(material.version).toBe(2)
+  })
+
   it('combines quality, depth and effective shadows in one restored world, then commits without navigation', async () => {
     const { api, settings, restore, buildVehicles, store } = playback('?q=high&logdepth=0&contactshadows=0&shadows=1&unrelated=x', '1')
     const navigate = vi.spyOn(location, 'replace')
