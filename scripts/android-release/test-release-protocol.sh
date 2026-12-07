@@ -98,10 +98,10 @@ workflow = workflow_model.load(Path(sys.argv[1]))
 trigger = workflow["on"]
 mode = trigger["workflow_dispatch"]["inputs"]["mode"]
 assert mode["default"] == "stage", mode
-assert mode["options"] == ["stage", "publish"], mode
+assert mode["options"] == ["stage", "publish", "backfill"], mode
 
 jobs = workflow["jobs"]
-assert set(jobs) == {"stage", "publish_gate", "publish"}, sorted(jobs)
+assert set(jobs) == {"stage", "publish_gate", "publish", "backfill"}, sorted(jobs)
 stage, gate, publish = jobs["stage"], jobs["publish_gate"], jobs["publish"]
 
 # --- 调度不变量：生产 mutation 仍串行，但 stage / publish 请求不因单 pending 槽互相替换 ---
@@ -297,6 +297,10 @@ assert (preflight_step.get("env") or {}).get("TAG_TARGET") == \
     "the already-published no-op path must resolve release notes from the immutable tag"
 assert "guard_release_notes" in (preflight_step.get("run") or ""), \
     "preflight must compare production releaseNotes with the tagged 更新内容"
+equal_path = preflight_step["run"].split("prod_equal_ok)", 1)[1].split("prod_equal_conflict)", 1)[0]
+origin_check = '    python3 scripts/android-release/delta_backfill.py verify-origin-manifests "$PROD_JSON"'
+assert origin_check in equal_path.splitlines()
+assert equal_path.index(origin_check) < equal_path.index('echo "publishAction=already-published"')
 assert "protocol/openid-connect/auth" in publish_runs, "publish must re-verify the Keycloak client"
 assert "android_contract.py bundle" in publish_runs, "publish must validate the APK manifest/auth identity"
 assert "--evidence" in publish_runs and "--output" in stage_runs, "stage and publish must share evidence validation"
