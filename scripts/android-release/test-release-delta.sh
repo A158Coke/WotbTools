@@ -4,6 +4,7 @@ source "$ROOT/scripts/android-release/test-release-common.sh"
 python3 "$ROOT/scripts/android-release/test_delta_diagnostics.py"
 python3 "$ROOT/scripts/android-release/test_delta_prepare.py"
 python3 "$ROOT/scripts/android-release/test_stage_delta.py"
+python3 "$ROOT/scripts/android-release/test_delta_backfill.py"
 
 python3 - "$ROOT" <<'PY'
 import argparse, hashlib, importlib.util, json, pathlib, tempfile
