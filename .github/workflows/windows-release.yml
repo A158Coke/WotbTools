@@ -124,10 +124,8 @@ jobs:
         env:
           CLOUD_READY: ${{ secrets.WINDOWS_PREVIEW_CLOUD_TOKEN != '' && secrets.WINDOWS_PREVIEW_CLOUD_REPO != '' && secrets.WINDOWS_PREVIEW_CLOUD_DIR != '' }}
           ORIGIN_READY: ${{ secrets.WINDOWS_PREVIEW_AUTO_KEY != '' && vars.WINDOWS_ORIGIN_HOST != '' && vars.WINDOWS_ORIGIN_USER != '' && vars.WINDOWS_ORIGIN_PORT != '' && vars.WINDOWS_ORIGIN_HOST_KEY != '' }}
-        run: |
-          if ($env:CLOUD_READY -ne 'true' -or $env:ORIGIN_READY -ne 'true' -or !$env:DOWNLOAD_URL -or !$env:PREVIEW_PIN) {
-            throw 'Missing Windows Preview configuration. Run setup-repository.ps1 for the inventory.'
-          }
+        shell: pwsh
+        run: ./desktop/windows/release/preview-steps.ps1 check
       - name: Prepare source and dependencies without signing secrets
         if: steps.plan.outputs.build == 'true' && steps.archive.outputs.reuse != 'true'
         shell: pwsh
@@ -153,8 +151,8 @@ jobs:
         if: steps.plan.outputs.preview == 'true' && steps.plan.outputs.build == 'true' && steps.archive.outputs.reuse != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "windows-preview-$env:BUILD_COMMIT" --repo $env:GITHUB_REPOSITORY --draft --target $env:BUILD_COMMIT --title "Windows preview $env:VERSION staging" --notes 'Reserved signed Preview. Keep in draft. Never replace missing bytes by signing again.'
+        shell: pwsh
+        run: ./desktop/windows/release/preview-steps.ps1 reserve
       - name: Attest the final Windows installer and release record
         if: steps.plan.outputs.build == 'true' && steps.archive.outputs.reuse != 'true'
         uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018
@@ -172,9 +170,11 @@ jobs:
           retention-days: 30
       - name: Record original identity
         if: steps.original.outcome == 'success'
-        run: |
-          $r = Get-Content "$env:RUNNER_TEMP/windows-signed/release.json" -Raw | ConvertFrom-Json
-          "Original ${{ steps.original.outputs.artifact-id }} (${{ steps.original.outputs.artifact-digest }}), run $env:GITHUB_RUN_ID attempt $env:GITHUB_RUN_ATTEMPT. EXE $($r.sha256), $($r.size) bytes." >> $env:GITHUB_STEP_SUMMARY
+        env:
+          ARTIFACT_ID: ${{ steps.original.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.original.outputs.artifact-digest }}
+        shell: pwsh
+        run: ./desktop/windows/release/preview-steps.ps1 record
       - name: Retain verified bytes in an unpublished GitHub draft
         if: steps.plan.outputs.build == 'true' && steps.archive.outputs.reuse != 'true'
         shell: pwsh
@@ -185,13 +185,10 @@ jobs:
       - name: Bind downstream checks to the original installer
         id: identity
         if: github.event_name == 'push' || inputs.operation == 'preview-retry'
-        run: |
-          $dir = if ('${{ steps.archive.outputs.reuse }}' -eq 'true') {
-            "$env:RUNNER_TEMP/windows-input/preview/$env:BUILD_COMMIT"
-          } else { "$env:RUNNER_TEMP/windows-signed" }
-          $record = Get-Content "$dir/release.json" -Raw | ConvertFrom-Json
-          if ($record.sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Missing original digest' }
-          "sha=$($record.sha256)" >> $env:GITHUB_OUTPUT
+        env:
+          REUSE: ${{ steps.archive.outputs.reuse }}
+        shell: pwsh
+        run: ./desktop/windows/release/preview-steps.ps1 identity
       - name: Verify reused manual build
         if: steps.archive.outputs.reuse == 'true' && inputs.operation == 'preview'
         env:
