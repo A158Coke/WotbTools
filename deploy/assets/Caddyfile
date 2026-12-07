@@ -5,6 +5,9 @@
 assets.wotbtools.com {
 	root * /srv/wotb-assets/current
 
+	@compressible path *.json
+	encode @compressible zstd gzip
+
 	# Every cacheable response varies by Origin, including requests with no Origin or
 	# an untrusted Origin. Otherwise a shared cache can reuse a headerless response
 	# for an allowed browser request and cause a transient CORS failure.
