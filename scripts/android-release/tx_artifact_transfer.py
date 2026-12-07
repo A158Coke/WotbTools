@@ -18,7 +18,7 @@ REPLICAS = {
     "tx1": ("/opt/wotb-tx", "/opt/wotb-tx/android-release"),
     "tx2": ("/opt/wotb-tx2", "/opt/wotb-tx2/runtime-content/android-release"),
 }
-EVIDENCE_NAME = re.compile(r"wotbtools-android-v[0-9]+[.][0-9]+[.][0-9]+[.]staging[.]json")
+EVIDENCE_NAME = re.compile(r"wotbtools-android-v[0-9]+[.][0-9]+[.][0-9]+(?:[.]delta-[0-9]+)?[.]staging[.]json")
 TSINGHUA_DOWNLOAD = "https://cloud.tsinghua.edu.cn/d/909496de42424204ae11/files/"
 INSTALLER = Path("deploy/tx/install-staging-evidence.sh")
 HOST_KEY = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]+=*")
@@ -37,7 +37,7 @@ def utc():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
-def run_bounded(arguments, deadline, *, stdin=None, env=None, redact=()):
+def run_bounded(arguments, deadline, *, stdin=None, env=None, redact=(), stdout_limit=4096):
     started = utc()
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -70,7 +70,7 @@ def run_bounded(arguments, deadline, *, stdin=None, env=None, redact=()):
         stderr = re.sub(r"(?i)(?:https?://\S+|\b(?:token|authorization)[:= ]+\S+)", "[redacted]", stderr)
         stderr = "".join(c for c in stderr if c in "\n\t" or c.isprintable())[:1024]
         out.seek(0)
-        return CommandResult(rc, out.read(4096).decode("utf-8", errors="replace"), stderr, timed_out,
+        return CommandResult(rc, out.read(stdout_limit).decode("utf-8", errors="replace"), stderr, timed_out,
                              started, utc())
 
 

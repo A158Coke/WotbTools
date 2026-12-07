@@ -98,10 +98,10 @@ workflow = workflow_model.load(Path(sys.argv[1]))
 trigger = workflow["on"]
 mode = trigger["workflow_dispatch"]["inputs"]["mode"]
 assert mode["default"] == "stage", mode
-assert mode["options"] == ["stage", "publish"], mode
+assert mode["options"] == ["stage", "publish", "backfill"], mode
 
 jobs = workflow["jobs"]
-assert set(jobs) == {"stage", "publish_gate", "publish"}, sorted(jobs)
+assert set(jobs) == {"stage", "publish_gate", "publish", "backfill"}, sorted(jobs)
 stage, gate, publish = jobs["stage"], jobs["publish_gate"], jobs["publish"]
 
 # --- 调度不变量：生产 mutation 仍串行，但 stage / publish 请求不因单 pending 槽互相替换 ---

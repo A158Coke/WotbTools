@@ -10,6 +10,14 @@ Stage 在主包回读、建 tag 和 staging 身份核验后，按作业启动时
 
 生产试切另按 [#801 实施方案](https://github.com/A158Coke/WotbTools/issues/801#issuecomment-7197531164) 记录带宽、费用与余量，取得 GO 并验证回滚源。
 
+## 给当前正式版本补发差分
+
+在 `main` 上手动运行 `Release / Android`，选择 `mode=backfill`。将当前正式版本填入 `version`，将差分起始版本填入 `baseline`。起始版本需要有经过审核的正式发布证据并已登记到 `contracts/android-delta-baselines.json`。例如，目标填 `6.1.0`，起始填 `5.12.0`。默认预演会下载、核验两份正式签名 APK 并验证差分重建结果。确认后勾选 `apply_backfill`，通过同一发布队列正式执行。
+
+执行时先核对两台 TX 的当前清单和不可变 staging 证据，再验证重建 APK 逐字节匹配、收益门槛和补丁分发。两台 TX 各自落位一份追加证据，绑定原始 staging 字节的 SHA-256、目标 APK 和补丁身份。随后在各自的宿主部署锁内检查清单原始 SHA-256，原子追加单条差分，并回读两台 TX 和公网。APK、tag 和原始 staging 记录保持原字节。生产版本已前进、清单存在其他差异、已到四条上限或有同基线的不同补丁时会阻断。
+
+若一次写入只完成一台 TX，可以用同一对版本重跑。流程只接受两台清单相同，或两份清单仅相差此次追加的同一补丁。后续对同版本重跑正常 Publish 时，额外补丁须有两台 TX 上一致的追加证据和制品。
+
 ## 版本与 Bridge 契约
 
 `android/gradle.properties:wotbVersion=X.Y.Z` 是**当前源码**版本，

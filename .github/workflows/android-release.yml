@@ -33,7 +33,8 @@ name: Release / Android
 # 当前 main 在 publish 里的角色只有「策略与历史」：ancestry、minSupported、runtime compatibility
 # 以及 workflow 代码本身。它**不**决定发布哪个候选 —— main 前进到 2.0.2 不能作废已 staged 的 2.0.1。
 #
-# `version.json` 是强制更新的开关：只有 publish 阶段会动它，因此 publish 守卫失败 / 自动发布被更新候选
+# `version.json` 是强制更新的开关，publish 负责发布新目标，手动 backfill 可为当前目标追加已核验的差分。
+# publish 守卫失败 / 自动发布被更新候选
 # 取代时线上 manifest 保持不变，旧客户端不会被推向一个未经守卫验证的客户端。
 #
 # 手动 `workflow_dispatch(mode=publish, version=X)` 是 recovery / rerun 入口：它不受自动发布
@@ -54,11 +55,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "stage = 构建/签名/staging（默认）；publish = 发布已 staged 的 immutable 候选并写 version.json"
+        description: "stage = 构建和暂存；publish = 正式发布；backfill = 给当前正式版本补充差分"
         type: choice
         options:
           - stage
           - publish
+          - backfill
         default: stage
       version:
         # publish **必须**显式给出要发布的已 staged 版本。GitHub 的 input schema 无法做
@@ -69,7 +71,7 @@ on:
         # 「当前 main 的 android/gradle.properties」当作发布候选 —— 那份文件的 owner 是
         # **当前策略**（ancestry / minSupported / compatibility），候选身份来自操作者给出的
         # 这个版本 + 它对应的 immutable tag target。自动续跑传入 stage 解析出的同一个版本。
-        description: "Immutable staged Android version to publish, e.g. 2.0.1 (required for mode=publish; unused for mode=stage)"
+        description: "目标版本 X.Y.Z（publish 和 backfill 必填）"
         required: false
         type: string
       auto_publish:
@@ -82,6 +84,14 @@ on:
           - "false"
           - "true"
         default: "false"
+      baseline:
+        description: "待补差分的旧正式版本 X.Y.Z（backfill 必填）"
+        required: false
+        type: string
+      apply_backfill:
+        description: "写入生产清单（关闭时只校验和重建差分）"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -105,7 +115,7 @@ env:
 
 jobs:
   stage:
-    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'publish'
+    if: github.event_name != 'workflow_dispatch' || inputs.mode == 'stage'
     permissions:
       contents: write
       id-token: write
@@ -131,4 +141,14 @@ jobs:
     uses: ./.github/workflows/android-publish.yml
     with:
       version: ${{ inputs.version }}
+    secrets: inherit
+  backfill:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'backfill'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android-backfill.yml
+    with:
+      version: ${{ inputs.version }}
+      baseline: ${{ inputs.baseline }}
+      apply: ${{ inputs.apply_backfill }}
     secrets: inherit
