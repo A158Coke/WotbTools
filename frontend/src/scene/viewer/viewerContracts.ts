@@ -137,6 +137,7 @@ export interface ShellSpec {
   name?: string
   type?: string
   type_id?: number | null
+  global_id?: number | null
   caliber?: number | null
   damage?: number | null
   penetration?: number | null
