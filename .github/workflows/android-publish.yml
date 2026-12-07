@@ -80,6 +80,16 @@ jobs:
       shell: bash
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/publish-06-preflight.sh"
       env:
+        TX1_SSH_HOST: ${{ secrets.TX_VPS_HOST }}
+        TX1_SSH_USER: ${{ secrets.TX_VPS_USER }}
+        TX1_SSH_PORT: ${{ secrets.TX_VPS_PORT }}
+        TX1_SSH_KEY: ${{ secrets.TX_VPS_SSH_KEY }}
+        TX1_SSH_HOST_KEY: ${{ vars.TX1_SSH_HOST_PUBLIC_KEY }}
+        TX2_SSH_HOST: ${{ secrets.TX2_VPS_HOST }}
+        TX2_SSH_USER: ${{ secrets.TX2_VPS_USER }}
+        TX2_SSH_PORT: ${{ secrets.TX2_VPS_PORT }}
+        TX2_SSH_KEY: ${{ secrets.TX2_VPS_SSH_KEY }}
+        TX2_SSH_HOST_KEY: ${{ vars.TX2_SSH_HOST_PUBLIC_KEY }}
         STEP_STAGEDREF_APKNAME: ${{ steps.stagedref.outputs.apkName }}
         STEP_STAGED_APKSHA: ${{ steps.staged.outputs.apkSha }}
         STEP_STAGED_NATIVEBRIDGEVERSION: ${{ steps.staged.outputs.nativeBridgeVersion }}

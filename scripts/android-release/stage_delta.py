@@ -90,7 +90,7 @@ def install_patch(patch, cutoff, result, scratch):
             except (OSError, ValueError):
                 phases = {"prepare": {"outcome": "failure", "reason": "ssh_configuration_or_process_failed"}}
             ok = all(phases.get(phase, {}).get("outcome") == "success"
-                     for phase in ("prepare", "capacity", "upload", "install"))
+                     for phase in ("prepare", "capacity", "download", "install"))
             distribution[replica] = {"outcome": "success" if ok else "failure", "steps": phases}
         if distribution[replica]["outcome"] == "failure":
             result.setdefault("firstFailure", replica)

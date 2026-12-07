@@ -68,7 +68,9 @@ source SHA、APK SHA、bundle 身份与 immutable patch artifact，再复用该�
 两节点均明确缺失且没有相反的可信 release identity 证据时，才允许新建 full-only evidence；节点不可达、
 记录无效或冲突、既有补丁无法验证均 fail closed，不能把既有非空 `patches` 降级成空列表。
 锁内安装采用同文件系统临时文件和原子 no-clobber 落位：相同字节幂等成功，不同字节拒绝覆盖；
-stage 和 publish 都要求两节点 evidence 一致并通过远端 artifact 校验。完整恢复规则见 [发布流程](release-process.md#证据的存续)。
+stage 和 publish 都要求两节点 evidence 一致并通过远端 artifact 校验。
+当前正式版本可通过受控补发流程追加一个已核验的差分。追加条目绑定独立证据，原始 staging 仍保留原始 patch 列表。
+完整恢复规则见 [发布流程](release-process.md#证据的存续)和[补发差分](release-process.md#给当前正式版本补发差分)。
 
 `latestVersionCode`、`latestVersionName` 来自 staged 源码（tag target）的 `android/gradle.properties`；
 `nativeBridgeVersion` 来自同一 source 的 `contracts/android-native-bridge.json`；`sourceSha` 是生成 APK

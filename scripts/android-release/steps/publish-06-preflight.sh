@@ -56,11 +56,15 @@ case "$PROD_STATE" in
       exit 1
     fi
     if ! jq -n -e --slurpfile prod "$PROD_JSON" --slurpfile staged "$RUNNER_TEMP/delta-publish.json" '($prod[0].apkSizeBytes // null) == ($staged[0].apkSizeBytes // null) and ($prod[0].patches // []) == ($staged[0].patches // [])' >/dev/null; then
-      echo "::error::Published delta metadata differs from immutable staging evidence" >&2; exit 1
+      python3 scripts/android-release/delta_backfill.py verify-published "$PROD_JSON" "$RUNNER_TEMP/staging.json" || {
+        echo "::error::Published delta metadata differs from immutable staging evidence and verified additions" >&2
+        exit 1
+      }
     fi
     NOTE_PATH="docs/android/releases/$VERSION_NAME.md"
     guard_release_notes "$TAG_TARGET" "$NOTE_PATH" "$PROD_JSON"
-    echo "This version is already published with identical metadata and APK SHA; no-op success."
+    python3 scripts/android-release/delta_backfill.py verify-origin-manifests "$PROD_JSON"
+    echo "This version is already published with verified metadata and APK SHA; no-op success."
     echo "publishAction=already-published" >> "$GITHUB_OUTPUT"
     ;;
   prod_equal_conflict)
