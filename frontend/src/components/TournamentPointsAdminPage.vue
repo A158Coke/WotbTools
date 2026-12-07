@@ -237,7 +237,7 @@ onScopeDispose(clearLocal)
 </script>
 <template>
   <div class="tournament-page tournament-stack tournament-admin" :class="{ 'is-compact-review': compactReviewing }">
-    <ShowcaseHero compact section="admin" :kicker="$t('more.sections.admin')" :title="$t('tournament.adminTitle')"><template #actions>
+    <ShowcaseHero height-mode="cover" compact section="admin" :kicker="$t('more.sections.admin')" :title="$t('tournament.adminTitle')"><template #actions>
       <TournamentEventSelect v-if="allowed" v-model="eventId" compact :events="events" :disabled="busy || recognizing || eventsLoading" />
       <RouterLink class="tournament-header-link" :to="{ path: '/', query: { view: 'tournament-points' } }">{{ $t('tournament.publicBoard') }}</RouterLink>
       <RouterLink class="tournament-header-link" :to="{ path: '/', query: { view: 'tournament-points-config' } }">{{ $t('tournament.configure') }}</RouterLink>

@@ -52,7 +52,7 @@ onMounted(loadManifest)
 
 <template>
   <main class="android-page layout-content">
-    <ShowcaseHero section="community" height-mode="content" text-layout="wide" :kicker="t('android.nav')" :title="t('android.heroTitle')" :description="t('android.description')" />
+    <ShowcaseHero height-mode="cover" section="community" text-layout="wide" :kicker="t('android.nav')" :title="t('android.heroTitle')" :description="t('android.description')" />
 
     <section v-if="isAndroidApp()" class="installed-banner" data-testid="android-installed">
       <p>{{ t('android.installed') }}</p>

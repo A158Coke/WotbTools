@@ -266,7 +266,7 @@ onBeforeUnmount(() => { ++summaryGeneration; ++listGeneration; ++detailGeneratio
 
 <template>
   <section class="battle-admin admin-page">
-    <ShowcaseHero compact section="admin" :kicker="t('battleDataAdmin.kicker')" :title="t('battleDataAdmin.title')">
+    <ShowcaseHero height-mode="cover" compact section="admin" :kicker="t('battleDataAdmin.kicker')" :title="t('battleDataAdmin.title')">
       <template #actions>
         <SegmentedControl :model-value="range" :options="rangeOptions" :ariaLabel="t('battleDataAdmin.range')" data-testid="range-control" @update:model-value="onRangeChange" />
         <AppButton size="sm" :disabled="!availability.available || loading" data-testid="battle-refresh" @click="refresh">{{ t('battleDataAdmin.refresh') }}</AppButton>

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ShowcaseHero from './ShowcaseHero.vue'
-import { SECTION_HERO_IDS, SECTION_HEROES, sectionHeroStyle } from '../shared/sectionHeroes'
+import { SECTION_HERO_IDS, SECTION_HEROES, sectionHeroStyle, sectionHeroViewBox } from '../shared/sectionHeroes'
 
 describe('ShowcaseHero', () => {
   it('只渲染给出的标题区内容；主视觉层是装饰（aria-hidden）', () => {
@@ -24,17 +24,23 @@ describe('ShowcaseHero', () => {
     expect(wrapper.find('.showcase-hero-actions').exists()).toBe(false)
   })
 
-  it('section 映射到对应分区的固定主视觉与焦点位置', () => {
-    for (const section of SECTION_HERO_IDS) {
-      const wrapper = mount(ShowcaseHero, { props: { title: '页面标题', section } })
-      const art = wrapper.get('.showcase-hero-art')
-      const style = art.attributes('style') || ''
-      expect(wrapper.get('[data-testid="showcase-hero"]').attributes('data-section')).toBe(section)
-      expect(art.classes()).toContain('showcase-hero-art--section')
-      expect(style).toContain(`hero-${section}.webp`)
-      expect(style).toContain('--hero-pos')
-      expect(style).toContain('--hero-pos-mobile')
-    }
+  it.each(SECTION_HERO_IDS)('用唯一分区原图等比渲染 %s，禁用旧背景层', section => {
+    const wrapper = mount(ShowcaseHero, { props: { title: '页面标题', section, heightMode: 'cover' } })
+    const image = wrapper.get('.showcase-hero-photo image')
+    const artwork = SECTION_HEROES[section].coverArtwork
+    expect(image.attributes('href')).toBe(SECTION_HEROES[section].image)
+    expect(wrapper.get('svg').attributes('viewBox')).toBe(sectionHeroViewBox(artwork)?.join(' '))
+    expect(wrapper.get('svg').attributes('preserveAspectRatio')).toBe('xMaxYMid meet')
+    expect(wrapper.get('.showcase-hero-photo').attributes('aria-hidden')).toBe('true')
+    expect(wrapper.find('.showcase-hero-art').exists()).toBe(false)
+  })
+
+  it('缺失或越界的保护框回退到全图，非法原图尺寸不能形成 viewBox', () => {
+    expect(sectionHeroViewBox({ sourceSize: [2400, 1351] })).toEqual([0, 0, 2400, 1351])
+    expect(sectionHeroViewBox({ sourceSize: [2400, 1351], safeViewBox: [0, 0, 2401, 1351] })).toEqual([0, 0, 2400, 1351])
+    expect(sectionHeroViewBox({ sourceSize: [2400, 1351], safeViewBox: [0, NaN, 200, 100] })).toEqual([0, 0, 2400, 1351])
+    expect(sectionHeroViewBox({ sourceSize: [0, 1351] })).toBeNull()
+    expect(sectionHeroViewBox({ sourceSize: [2400, Infinity] })).toBeNull()
   })
 
   it('未传 section 时保留季节主视觉，不注入分区图片', () => {

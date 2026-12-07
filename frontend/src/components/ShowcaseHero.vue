@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { sectionHeroStyle, type SectionHeroId } from '../shared/sectionHeroes'
+import { SECTION_HEROES, sectionHeroStyle, sectionHeroViewBox, type SectionHeroId } from '../shared/sectionHeroes'
 
 const props = defineProps<{
   kicker?: string
@@ -12,20 +12,32 @@ const props = defineProps<{
   textLayout?: 'wide' | 'single-line'
 }>()
 
-const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section) : undefined))
+const photo = computed(() => props.section && props.heightMode === 'cover' ? SECTION_HEROES[props.section] : null)
+const photoViewBox = computed(() => photo.value && sectionHeroViewBox(photo.value.coverArtwork)?.join(' '))
+const artStyle = computed(() => props.section && !photo.value ? sectionHeroStyle(props.section) : undefined)
 </script>
 
 <template>
   <div class="showcase-hero-host" :class="{ 'is-compact-host': compact, 'is-cover-host': heightMode === 'cover' }">
     <section
       class="showcase-hero"
-      :class="{ 'is-compact': compact }"
+      :class="{ 'is-compact': compact, 'has-framed-art': photo }"
       :data-section="section"
       :data-height-mode="heightMode ?? 'showcase'"
       :data-text-layout="textLayout"
       data-testid="showcase-hero"
     >
-      <div
+      <div v-if="photo" class="showcase-hero-photo" aria-hidden="true">
+        <svg v-if="photoViewBox" :viewBox="photoViewBox" preserveAspectRatio="xMaxYMid meet" focusable="false">
+          <image
+            :href="photo.image"
+            :width="photo.coverArtwork.sourceSize[0]"
+            :height="photo.coverArtwork.sourceSize[1]"
+          />
+        </svg>
+        <img v-else :src="photo.image" alt="" />
+      </div>
+      <div v-else
         class="showcase-hero-art"
         :class="{ 'showcase-hero-art--section': section }"
         :style="artStyle"
@@ -103,7 +115,7 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
   min-block-size: 132px;
   padding: var(--space-4) var(--space-6);
 }
-.showcase-hero[data-section] .showcase-hero-content {
+.showcase-hero[data-section]:not(.has-framed-art) .showcase-hero-content {
   --title-fade: clamp(var(--space-12), 12vw, 12rem);
   inline-size: fit-content;
   max-inline-size: min(100%, calc(42rem + var(--title-fade)));
@@ -111,7 +123,7 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
   padding-inline-end: var(--title-fade);
   background: linear-gradient(to right, var(--color-hero-photo-scrim) calc(100% - var(--title-fade)), transparent);
 }
-.showcase-hero[data-section][data-text-layout] .showcase-hero-content {
+.showcase-hero[data-section][data-text-layout]:not(.has-framed-art) .showcase-hero-content {
   --title-fade: clamp(var(--space-5), 13vw, 10rem);
 
   inline-size: 100%;
@@ -144,7 +156,7 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
     background-position: var(--hero-pos-compact, var(--hero-pos, right center));
   }
   .showcase-hero[data-section] { display: grid; }
-  .showcase-hero[data-section] .showcase-hero-content {
+  .showcase-hero[data-section]:not(.has-framed-art) .showcase-hero-content {
     align-content: center;
     padding-inline-start: var(--gutter);
   }
@@ -191,12 +203,6 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
 
 .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-h2); }
 
-@media (width < 768px) {
-  .showcase-hero[data-height-mode='cover'] .showcase-hero-art--section {
-    background-position: center, var(--hero-pos-cover-mobile, var(--hero-pos-mobile, center));
-  }
-}
-
 @media (width >= 768px) {
   .showcase-hero[data-height-mode='cover'] {
     min-block-size: 300px;
@@ -205,15 +211,64 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
 
   .showcase-hero[data-height-mode='cover'] .showcase-hero-content { padding-block: var(--space-6); }
   .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-h1); }
-  .showcase-hero[data-height-mode='cover'] .showcase-hero-art--section {
-    background-position: var(--hero-pos-cover, var(--hero-pos, right center));
-  }
-  .showcase-hero[data-height-mode='cover'].is-compact .showcase-hero-art--section {
-    background-position: var(--hero-pos-cover, var(--hero-pos-compact, var(--hero-pos, right center)));
-  }
 }
 
 @media (width >= 1200px) {
   .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-display); }
+}
+.showcase-hero.has-framed-art {
+  --theme-hero-kicker-color: var(--color-accent-text);
+  --theme-hero-title-color: var(--color-text-primary);
+  --theme-hero-description-color: var(--color-text-secondary);
+  --theme-hero-stat-color: var(--color-accent-text);
+  --theme-hero-title-halo: none;
+  --theme-hero-text-shadow: none;
+
+  grid-template: "copy photo" 1fr / minmax(0, 38fr) minmax(0, 62fr);
+  background: linear-gradient(to right, var(--color-surface-1), var(--color-canvas));
+}
+
+.showcase-hero.has-framed-art[data-text-layout] {
+  grid-template-columns: minmax(0, 57fr) minmax(0, 43fr);
+}
+
+.showcase-hero.has-framed-art .showcase-hero-content {
+  grid-area: copy;
+  align-content: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+  max-inline-size: none;
+  overflow-wrap: anywhere;
+}
+
+.showcase-hero-photo {
+  position: relative;
+  grid-area: photo;
+  min-inline-size: 0;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(to right, transparent, currentColor var(--space-6));
+}
+
+.showcase-hero-photo :is(svg, img) { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
+.showcase-hero-photo img { object-fit: contain; object-position: right center; }
+.showcase-hero-photo image { mask-image: linear-gradient(to right, transparent, currentColor 10%); mask-origin: fill-box; }
+
+@container (width < 700px) {
+  .showcase-hero.has-framed-art[data-height-mode] {
+    grid-template: "copy" auto "photo" 1fr / minmax(0, 1fr);
+    background: linear-gradient(to bottom, var(--color-surface-1), var(--color-canvas));
+  }
+
+  .showcase-hero.has-framed-art .showcase-hero-content { padding: var(--space-4); }
+
+  .showcase-hero-photo {
+    min-block-size: clamp(160px, 46cqi, 220px);
+    mask-image: linear-gradient(to bottom, transparent, currentColor var(--space-5));
+  }
+
+  .showcase-hero:is([data-section='admin'], [data-section='maps']) .showcase-hero-photo {
+    min-block-size: clamp(168px, 56cqi, 220px);
+  }
 }
 </style>

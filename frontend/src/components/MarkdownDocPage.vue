@@ -159,7 +159,7 @@ onBeforeUnmount(() => {
       </ol>
     </details>
 
-    <ShowcaseHero v-if="sectionHero && doc.title" class="doc-hero" section="docs" :title="doc.title" />
+    <ShowcaseHero height-mode="cover" v-if="sectionHero && doc.title" class="doc-hero" section="docs" text-layout="wide" :title="doc.title" />
 
     <div class="doc-main">
       <slot name="header" />

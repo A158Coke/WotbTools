@@ -57,14 +57,14 @@ Component（可选）       --button-primary-bg: var(--color-accent)     仅复�
 | DC-THM-02 | MUST | 全站材质验收 | 背景图、装饰渐变与玻璃材质的生产使用必须通过真实叠合背景可读性、触摸可达、设备性能与降级验收；§2 的插槽与 §2.1 页面级玻璃只是当前实现基线，允许经证据验证的设计探索扩展材质到其他区域（包括数据区），不能因旧白名单而拒绝原型 | 不得弱化对比度与业务数据可读性 | 四主题真实背景取样 + 交互/设备验证 |
 | DC-THM-03 | MAY | 工作区页面 | 在数据区之上放一个 Showcase Hero | 无 | 人工 |
 | DC-THM-04 | MUST | Showcase Hero | 只放在数据区之上，不进入表格、筛选、表单、抽屉；`showcase` 的完整档首屏必须能看到数据区。`cover` 优先保留封面主体和入口，短屏或数据区空间不足时，操作、结果及页尾须可滚动触达 | 无 | 每页 PR 截图，`cover` 验证实际滚动 |
-| DC-THM-05 | MUST | Showcase Hero | 文字落在主题遮罩（`--theme-hero-scrim*`）压出的纯色区上，最差取样点满足 §3 对比度，四套主题都测 | 无 | 人工取样 |
+| DC-THM-05 | MUST | Showcase Hero | 文字位于可读的主题表面，最差取样点满足 §3 对比度 | 无 | 人工取样 |
 | DC-THM-06 | MUST | Showcase Hero | `prefers-reduced-motion: reduce` 下无动效 | 无 | 人工；首页由 `pnpm run test:browser-home` 覆盖动效 |
 | DC-THM-07 | MUST | 主题 token | 四套主题的文字 / UI 色在各自四层表面上的最差对比度达到 AA（正文 ≥ 4.5，UI ≥ 3，强调色上的文字 ≥ 4.5）；实际应用的玻璃表面还要按真实 wide / portrait 背景图与 `--theme-backdrop-scrim` 逐像素合成后取样 | 无 | `src/styles/tokens/color-contrast.test.ts` |
 | DC-THM-08 | MUST | 场景外壳 | 2D / 3D 回放、装甲查看器、地图 3D 的根元素带 `data-scene-surface`，正常渲染态自铺不透明底，寒冬下仍是深色玻璃，不跟随浅色表面，也不叠页面环境光 | 装甲查看器 `is-unsupported` 无 WebGL 降级态（不渲染游戏画面，保留透明 fallback） | `color-contrast.test.ts` 的场景块断言 + 人工 |
 | DC-THM-09 | MUST | 全站环境背景 | 全站只由 `AppShell.vue` 的 `.app-backdrop` 渲染环境背景层：`position: fixed; inset: 0; pointer-events: none`，层级低于内容；环境光、背景图、遮罩、位置全部读 `--theme-backdrop*` token；禁止在 `body` 上用 `background-attachment: fixed` | 无 | 人工；`pnpm run test:browser-home`、`test:browser-view-transition` |
 | DC-THM-10 | MUST | 首屏与主题切换 | 环境背景先显示 `--color-canvas` 纯色，图片解码后淡入，不得阻塞首屏；`prefers-reduced-motion: reduce` 下直接显示、不做过渡；切换主题时背景随 token 同步切换 | 无 | 人工；`src/index-firstpaint.test.js` 保持通过 |
 | DC-THM-11 | MUST | 生产内容表面 | 当前页面级卡片/面板采用 `--color-surface-{1,2,3}-glass`（表面色 82%–90% 不透明 + `backdrop-filter: blur(16px) saturate(1.2)`），当前表格、数据密集区、输入框、回放 HUD 采用纯色；这是实现事实而非未来设计禁令。任何扩展玻璃材质的生产变更必须先证明真实背景对比度、合成性能和不支持 `backdrop-filter` 时的纯色降级；场景根必须保持不透明（DC-THM-08） | 受控设计原型可先探索，生产需独立验收 | `color-contrast.test.ts` 的真实背景取样 + 浏览器/设备审查 |
-| DC-THM-12 | MUST | 分区主视觉 | 每个导航分区用一张固定 key visual（与季节无关），由 `ShowcaseHero` 的 `section` prop 选择；图片经 `import` 由 Vite 生成 hash URL，只加载当前页面用到的一张；标题必须落在主题遮罩压出的可读区 | 首页季节主视觉铺满正文 | 人工四主题 × 双视口截图；`ShowcaseHero.test.ts` |
+| DC-THM-12 | MUST | 分区主视觉 | 每个导航分区用一张固定 key visual（与季节无关），由 `ShowcaseHero` 的 `section` prop 选择；图片经 `import` 由 Vite 生成 hash URL，只加载当前页面用到的一张；分区图片遵循 §2.2 的取景保护框，标题位于独立文字区 | 首页季节主视觉铺满正文 | 实际浏览器代表截图；`ShowcaseHero.test.ts` |
 
 | | **春 · 青山** `spring` | **夏 · 盛夏** `summer`（默认） | **秋 · 金秋** `autumn` | **冬 · 寒冬** `winter` |
 |---|---|---|---|---|
@@ -115,28 +115,15 @@ Component（可选）       --button-primary-bg: var(--color-accent)     仅复�
 
 **素材与产物：** 原图在 `frontend/art-source/heroes/hero-<分区>.webp`（1672×941，16:9，不得修改），由 `frontend/scripts/build-section-heroes.mjs`（`pnpm run assets:heroes`）输出到 `frontend/src/assets/theme/hero-<分区>.webp`：Lanczos 放大到 2400 宽、轻度锐化、WebP q≈80 且单张 ≤ 250KB。运行时通过 `src/shared/sectionHeroes.ts` 的 `import` 拿到 Vite hash URL，不复制到每套主题，也不在 CSS 里写死路径。
 
-**唯一映射表：** 代码里的 `SECTION_HEROES` 是唯一事实源，本表是它的文档镜像。`--hero-pos` / `--hero-pos-mobile` 是 `background-position` 的焦点，用来保证坦克主体不被左侧标题压住：桌面横幅很宽，横向焦点恒为 `center`，只调纵向；手机竖版把主体推到右侧。
+**唯一映射表：** `SECTION_HEROES` 持有各分区的 WebP、原图尺寸与取景保护框。百科、名人堂、回放、社区、赛事、账户和文档保留坦克主要轮廓。赛事还保留奖杯及台座，文档还保留模型木座。地图与管理页适配完整场景。原图之外的景物无需补绘。
 
-| 分区 `section` | 使用页面 | 原图 | 桌面焦点 | 手机焦点 |
-|---|---|---|---|---|
-| `hof` | `HoFPage` 单场 / 百场 tab | `hero-hof.webp` | `center 45%` | `22% center` |
-| `mark3` | `HoFPage` 三环 tab | `hero-mark3.webp` | `center 45%` | `18% center` |
-| `replay` | `ReplayWorkspace`、`BattleTable` league 概览 | `hero-replay.webp` | `center 48%` | `45% center` |
-| `tankopedia` | `AgentTankopedia` 列表 | `hero-tankopedia.webp` | `center 45%` | `18% center` |
-| `maps` | `MapPreviewPage` 选择态 | `hero-maps.webp` | `center 45%` | `22% center` |
-| `events` | `TournamentPointsPage`、`LeagueBroadcastsPage` | `hero-events.webp` | `center 45%` | `40% center` |
-| `community` | `CreatorsPage`、`ContactPage`、`MorePage`、`AndroidDownloadPage`、`SponsorPage` | `hero-community.webp` | `center 45%` | `45% center` |
-| `profile` | `ProfilePage` | `hero-profile.webp` | `center 45%` | `45% center` |
-| `docs` | `HistoryPage`、`TechnicalEvolutionPage`、`RatingDocsPage` | `hero-docs.webp` | `center 45%` | `42% center` |
-| `admin` | 全部后台页（用户、战斗数据、反馈、名人堂、赛事积分、创作者配置） | `hero-admin.webp` | `center 45%` | `40% center` |
+**配图与文字：** 分区封面在宽容器里分列排放文字和配图，窄容器上下堆叠。SVG 通过 `viewBox` 和 `preserveAspectRatio="xMaxYMid meet"` 等比适配保护框，保护框外的环境随可用图幅裁切。保护框缺失或无效时显示全图，尺寸无效时用单张图片等比适配。独立文字区使用主题语义色。账户、Android 与长文档标题使用较宽的文字区。
 
-科技树使用单行标题栏，百科详情将标题放在车辆信息卡，两者直接展示工作区。首页内容卡使用统一的季节卡片底色与磨砂表面，减少透明度时切换为实色，高对比模式使用强边框。
+**分区页头尺寸：** 已有带图页头显式使用 `height-mode="cover"`。桌面最小高度为 `clamp(240px, min(30cqi, 54svh), 480px)`，窄屏基础最小高度为 `clamp(160px, 46cqi, 220px)`。窄容器图片有独立高度，标题和操作可按内容把页头撑高。`compact` 控制信息密度和工具条位置。固定桌面外壳空间不足时，表格可随主区域滚动。地图列表的封面、搜索和地图卡片共享工作区边距。
 
-**配图与文字：** 分区配图等比铺满整个横幅。标题、说明、统计和操作所在区域使用随内容宽度渐隐的深色遮罩（`--color-hero-photo-scrim`）。寒冬使用浅色标题和正文，右侧保留原图色彩。手机沿用各分区的竖屏焦点和季节遮罩。
+首页使用自己的季节主视觉。版本变更、科技树、机动和装甲等工作区使用工具页头。百科详情、已选地图及沉浸式回放沿用原可见性条件。回放比分汇总卡仍通过 `sectionHeroStyle()` 读取原图与位置变量。
 
-**分区页头尺寸：** 默认高度模式（`showcase`）下，完整档和紧凑档共用桌面最小高度 `clamp(132px, min(36vw, 54svh), 480px)`。紧凑档将操作放在横幅下方，完整档在横幅内显示说明、统计和操作。低于 700px 的桌面视口按内容调整高度，紧凑档保留 132px；手机紧凑档保留 96px。桌面固定外壳内的榜单、科技树和管理列表使用 `compact` 搭配 `heightMode="content"`。横幅由标题、kicker 和内边距撑高，长标题可换行，页脚或筛选栏变高时也保留相同的横幅规格。地图选择页的页头、搜索与地图列表使用同一组工作区边距，进入单张地图后使用全宽工作区。
-
-**验收：** 每个分区至少一个页面，四套主题 × 1440×900 / 390×844 截图人工确认：坦克主体可见、未被标题压住、标题可读、无横向滚动；`ShowcaseHero.test.ts` 覆盖 `section` 映射与紧凑档结构。
+**验收：** `test:browser-showcase-hero` 对照消费者与路由清单，检查桌面和窄屏实际图片尺寸、保护框投影、文字和入口边界。重点截图核对宽短窗口中的主体、明暗主题的对比度，以及账户、Android 和管理页；滚动验收检查数据和操作可触达。组件测试覆盖取景回退与紧凑档结构。
 
 ---
 
@@ -577,7 +564,7 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 | ID | 强度 | 范围 | 规则 | 例外 | 验证 |
 |---|---|---|---|---|---|
 | DC-ARC-01 | MUST | 页面 | 自上而下是 Showcase Hero（可选）+ 控制条 + 数据区；同一页不并存两套标题区 | 场景型工作台（2D / 3D、装甲查看器）、长文档页 | 人工 |
-| DC-ARC-02 | MUST | 工作区 / 工具页 | 页头用 `ShowcaseHero` 的 `compact` 档：横幅只保留 kicker + h1（按 §2.2，桌面固定列表按内容计高，其余页面用展示高度，矮桌面 132px / 手机 96px），操作放横幅下方工具条；kicker + h1 + 说明 + 标签块不得占掉首屏 | 内容型页面用完整档 Showcase Hero | 人工；`ShowcaseHero.test.ts` |
+| DC-ARC-02 | MUST | 工作区 / 工具页 | 页头用 `ShowcaseHero` 的 `compact` 档：文字只保留 kicker + h1，操作放横幅下方工具条。带图封面使用 §2.2 的 cover 尺寸；kicker + h1 + 说明 + 标签块不得占掉首屏 | 内容型页面用完整档 Showcase Hero | 人工；`ShowcaseHero.test.ts` |
 | DC-ARC-03 | MUST | 筛选 | expanded / medium 行内工具栏；compact 用「筛选」按钮 + sheet，已生效条件显示为 chip | 名人堂三榜在 medium 固定外壳使用筛选按钮与 sheet，保留桌面表格、领奖台和常驻分页；机动选车在原 Dialog 内切换筛选子面板，保持同一模态与列表草稿；装甲选车与百科保持独立 Sheet | `pnpm run test:browser-interaction`（`overlay-catalog-` / `overlay-hof-`）；`pnpm run test:browser-mobility-picker` |
 | DC-ARC-04 | MUST | 主导航 | 成员、分组与栏目归属只由 `app/navigation.js` 定义；侧边栏与手机抽屉渲染同一份分组，「更多」页不复制导航列表 | 无 | `src/app/navigation.test.js` |
 | DC-ARC-07 | MUST | 主导航 | `PRIMARY_NAV` 的每个入口在大屏（侧边栏）与小屏（菜单 → 左侧抽屉）都能经真实点击到达；没有底部常驻导航 | 无 | `pnpm run test:browser-interaction shell-overlay`；主站 Logo 回首页由 `test:browser-creators`（`production-`，小屏）与 `test:browser-broadcasts`（`-desktop`，大屏）验证 |
@@ -588,7 +575,7 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 | 模式 | 规则 |
 |---|---|
 | **AppShell** | 平板 / 桌面：左侧边栏（`--z-header`，铺满视口高度），没有顶栏（`--header-h: 0`）。桌面默认展开（240px，图标 + 文字），可折叠成 72px 图标栏并记住偏好；平板固定为图标栏。侧边栏从上到下：品牌 · 数据版本 · 首页 · 按战斗、资料、赛事、社区分组的主栏目（`group`，图标栏用分隔线代替分组名）· 管理组（按角色）；底部：更多（弹出面板，只放低频的显示设置与关于 / 支持）· 账户 · 折叠开关。手机竖屏与手机横屏（抽屉外壳，见下方 L1 / L3）：48px 顶栏（菜单 · Logo · 当前栏目名 · 账户）+ 左侧抽屉（`AppNavDrawer`，内容是侧边栏的同一份分组、管理组与数据版本，底部「更多」整页链接与账户）。Logo 回默认落地页：主站回首页，APK / 本地回回放。手机横屏的回放工作台（2D / 3D，回放就绪）与装甲查看器（WebGL 可用）进入沉浸态：顶栏让出，`--header-block` / `--header-h` 归零，转竖屏或离开页面即恢复。当前侧边栏宽度写入 `--sidebar-w`（抽屉外壳为 0）；顶栏为内容让出的固定空间是 `--header-block`，吸顶偏移与高度预算读 `--header-h` |
-| **Showcase Hero** | `components/ShowcaseHero.vue`：页面数据区之上的主视觉（DC-THM-03…06、DC-THM-12）。不传 `section` 时用当前主题的季节主视觉；传 `section` 时用该导航分区的固定 key visual（§2.2），四套主题只换遮罩。`compact` 档只保留 kicker + 标题，操作在横幅下方工具条 |
+| **Showcase Hero** | `components/ShowcaseHero.vue`：页面数据区之上的主视觉（DC-THM-03…06、DC-THM-12）。不传 `section` 时用当前主题的季节主视觉；传 `section` 的带图页头使用该导航分区的固定 key visual 与 §2.2 的取景保护框。`compact` 档只保留 kicker + 标题，操作在横幅下方工具条 |
 | **控制条** | `app-shell.css` 的 `.control-bar`：数据区之上的筛选 / 排序 / 搜索一行，窄屏换行，`.control-bar-end` 推到行尾，`.is-sticky` 吸顶读 `--header-h` |
 | **紧凑页头** | 工作区、工具页与后台用 `ShowcaseHero` 的 `compact` 档：横幅只显示 kicker + h1，操作 / 搜索 / 刷新放在下方工具条。原 `PageHeader.vue` 已由本档取代并删除；首页 hero 是 `HomePage.vue` 自己的整段落地页板块。**工作区禁止用 kicker + h1 + 说明 + 标签块占掉首屏** |
 | **容器宽度** | `content` → `--layout-content-max`；`wide` → `--layout-wide-max`；`workspace` → `--layout-workspace-max`；长文阅读宽度 → `--reading-measure`。具体数值由 `frontend/src/styles/tokens/scale.css` 定义，布局原语见 [UI 系统](ui-system.md) |

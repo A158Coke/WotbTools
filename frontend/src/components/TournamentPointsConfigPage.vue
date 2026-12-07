@@ -65,7 +65,7 @@ const missingCells = computed(() => Array.from({ length: dayTotal.value }, (_, i
 </script>
 <template>
   <div class="tournament-page tournament-stack tournament-admin tournament-config">
-    <ShowcaseHero compact section="admin" :kicker="$t('more.sections.admin')" :title="$t('tournament.configTitle')"><template #actions>
+    <ShowcaseHero height-mode="cover" compact section="admin" :kicker="$t('more.sections.admin')" :title="$t('tournament.configTitle')"><template #actions>
       <TournamentEventSelect v-if="allowed" compact :model-value="eventId" :events="events" :disabled="busy" :include-global="!!defaults" :global-selected="globalMode" @update:model-value="selectEvent" @select-global="selectGlobal" />
       <AppButton v-if="allowed" :disabled="busy" data-testid="config-new-event" @click="newEvent"><Plus :size="16" aria-hidden="true" />{{ $t('tournament.newEvent') }}</AppButton>
       <RouterLink class="tournament-header-link" :to="{ path: '/', query: { view: 'tournament-points-admin' } }">{{ $t('tournament.statistics') }}</RouterLink>
