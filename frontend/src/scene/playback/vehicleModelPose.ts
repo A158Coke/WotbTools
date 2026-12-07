@@ -1,13 +1,15 @@
 import * as THREE from 'three'
-import { poseFromYPR } from '../glbRig.js'
+import { poseFromYPR, yprScene } from '../glbRig.js'
+import { applyTankDestroyedVisual, destroyedVisualAmount } from '../tankDestroyedVisual.js'
+import { sampleDetachedPose } from '../trackInterp.js'
 import { gunRecoilAt } from './gunRecoil.js'
 import { clampTravel, rateLimitTravel, spinStep, treadScrollStep, groundDropLocal,
-  attachChainToWheels, chainSpanBoundaries, solveChain, vertexChainParams, applyChainToVertices, chainChanged, chainDrift, sideTravel,
+  attachChainToWheels, chainSpanBoundaries, solveChain, vertexChainParams, applyChainToVertices, chainDrift, sideTravel,
   parseWheelNodeName, parseTrackNodeName, wheelRadiusFromExtents,
   applyWheelSpin, measureBeltUvSlope, chainBottomRunDir, writeUvOffsetV } from '../suspension.js'
 import { markPickBoundsStale } from './armorHighlight.js'
 import type { GlbParts } from './glbParts.js'
-import type { RuntimeVehicle, SuspensionJson, SuspensionParts, SuspensionSide, SuspensionTrackPart, SuspensionWheelPart, VehicleRuntimeDeps } from './vehicleRuntimeTypes.js'
+import type { DetachedTurret, RuntimeVehicle, SuspensionJson, SuspensionParts, SuspensionSide, SuspensionTrackPart, SuspensionWheelPart, VehicleRuntimeDeps } from './vehicleRuntimeTypes.js'
 
 export function createVehicleModelPose(deps: VehicleRuntimeDeps, pose: {
   yawAt: (v: RuntimeVehicle, t: number) => number; hullPitchAt: (v: RuntimeVehicle, t: number) => number
@@ -18,6 +20,7 @@ export function createVehicleModelPose(deps: VehicleRuntimeDeps, pose: {
   let suspDt = 0, suspSnap = false
   const SUSP_AXIS = new THREE.Vector3(0, 0, 1);
   const SUSP_SPIN_AXIS = new THREE.Vector3(1, 0, 0);
+  const CHAIN_CHANGE_EPS = 1e-4;
   const _spQ = new THREE.Quaternion(), _spQ2 = new THREE.Quaternion();
   const _spV = new THREE.Vector3(), _spP = new THREE.Vector3(), _spC = new THREE.Vector3();
   const _spUp = new THREE.Vector3(), _spFwd = new THREE.Vector3();
@@ -29,136 +32,150 @@ export function createVehicleModelPose(deps: VehicleRuntimeDeps, pose: {
     if (!Array.isArray(chainsBySide.L) || !Array.isArray(chainsBySide.R)) return null;
     root.updateMatrixWorld(true);
     const disposables: Array<{ dispose(): void }> = [];
+    const clonedMeshes: Array<{ mesh: THREE.Mesh; orig: THREE.BufferGeometry }> = [];
+    const fail = (): null => {
+      for (const item of clonedMeshes) item.mesh.geometry = item.orig;
+      for (const g of disposables) g.dispose();
+      return null;
+    };
     const sides: Partial<Record<'L' | 'R', SuspensionSide>> = {};
-    for (const side of ['L', 'R'] as const) {
-      const wheelNodes: Array<[number, THREE.Object3D]> = [];
-      const trackNodes: Array<[number, THREE.Object3D]> = [];
-      root.traverse((n) => {
-        const wp = parseWheelNodeName(n.name);
-        if (wp && wp.side === side) wheelNodes.push([wp.index, n]);
-        const tp = parseTrackNodeName(n.name);
-        if (tp && tp.side === side) trackNodes.push([tp.segment, n]);
-      });
-      wheelNodes.sort((a, b) => a[0] - b[0]);
-      trackNodes.sort((a, b) => a[0] - b[0]);
-      const chains = chainsBySide[side];
-      if (!wheelNodes.length || wheelNodes.length !== susp.wheels.length) return null;
-      if (!trackNodes.length || trackNodes.length !== chains.length) return null;
-      const wheels: SuspensionWheelPart[] = [];
-      for (const [idx, node] of wheelNodes) {
-        const rec = susp.wheels[idx - 1];
-        if (!Array.isArray(rec) || rec.length < 3) return null;
-        const flag = rec[0], up = rec[1], down = rec[2];
-        _spBox.makeEmpty();
-        node.traverse((o) => {
-          const mesh = o as THREE.Mesh
-          if (!(mesh as THREE.Mesh).isMesh || !mesh.geometry) return;
-          if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-          if (mesh.geometry.boundingBox) {
-            _spBox.union(_spBox2.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld));
-          }
+    try {
+      for (const side of ['L', 'R'] as const) {
+        const wheelNodes: Array<[number, THREE.Object3D]> = [];
+        const trackNodes: Array<[number, THREE.Object3D]> = [];
+        root.traverse((n) => {
+          const wp = parseWheelNodeName(n.name);
+          if (wp && wp.side === side) wheelNodes.push([wp.index, n]);
+          const tp = parseTrackNodeName(n.name);
+          if (tp && tp.side === side) trackNodes.push([tp.segment, n]);
         });
-        if (_spBox.isEmpty()) return null;
-        const ctr = _spBox.getCenter(new THREE.Vector3());
-        const size = _spBox.getSize(new THREE.Vector3());
-        const radius = wheelRadiusFromExtents(size.y, size.z);
-        const travelAxis = SUSP_AXIS.clone().applyQuaternion(node.quaternion.clone().invert());
-        const upHull = SUSP_AXIS.clone().applyQuaternion(node.quaternion);
-        const pivot = node.parent ? node.parent.worldToLocal(ctr.clone()) : ctr.clone();
-        const restPivotRot = pivot.clone().applyQuaternion(node.quaternion);
-        wheels.push({
-          node, flag,
-          up: flag ? up : 0, down: flag ? down : 0,
-          radius, centerHull: ctr, travelAxis, upHull, pivot, restPivotRot,
-          restPos: node.position.clone(), restQuat: node.quaternion.clone(),
-          travel: 0, spin: 0,
-        });
-      }
-      const tracks: SuspensionTrackPart[] = [];
-      for (let ti = 0; ti < trackNodes.length; ti++) {
-        const node = trackNodes[ti][1];
-        const chain = chains[ti];
-        if (!Array.isArray(chain) || chain.length < 4) return null;
-        _spBox.makeEmpty();
-        const meshes: THREE.Mesh[] = [];
-        node.traverse((o) => {
-          const mesh = o as THREE.Mesh
-          if (!mesh.isMesh || !mesh.geometry) return;
-          meshes.push(mesh);
-          if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-          if (mesh.geometry.boundingBox) {
-            _spBox.union(_spBox2.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld));
-          }
-        });
-        if (!meshes.length || _spBox.isEmpty()) return null;
-        const lateral = _spBox.getCenter(new THREE.Vector3()).x;
-        const beltW = _spBox.getSize(new THREE.Vector3()).x;
-        const chain2: Array<[number, number]> = chain.map((pt): [number, number] => [pt[0], pt[1]]);
-        const restZ = chain.map((pt) => pt[1]);
-        const segArc: number[] = [];
-        const cumArc = [0];
-        for (let i = 0; i + 1 < chain2.length; i++) {
-          segArc.push(Math.hypot(chain2[i + 1][0] - chain2[i][0], chain2[i + 1][1] - chain2[i][1]));
-          cumArc.push(cumArc[cumArc.length - 1] + segArc[i]);
-        }
-        const uvSamples: Array<[number, number]> = [];
-        const wheelCfg = wheels.map((w) => ({
-          longitudinal: w.centerHull.y, centerZ: w.centerHull.z, radius: w.radius,
-        }));
-        const attach = attachChainToWheels(chain2, wheelCfg);
-        const spans = chainSpanBoundaries(attach,
-          chain.some((pt) => Number.isFinite(pt[2])) ? chain.map((pt) => Number(pt[2])) : null);
-        const parts: SuspensionTrackPart['parts'] = [];
-        for (const mesh of meshes) {
-          mesh.geometry = mesh.geometry.clone();
-          disposables.push(mesh.geometry);
-          const posAttr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | null;
-          if (!posAttr) continue;
-          const basePos = new Float32Array(posAttr.array);
-          const nv = basePos.length / 3;
-          const rootPos = new Float32Array(basePos.length);
-          const m = mesh.matrixWorld;
-          for (let vi = 0; vi < nv; vi++) {
-            _spV.set(basePos[vi * 3], basePos[vi * 3 + 1], basePos[vi * 3 + 2]).applyMatrix4(m);
-            rootPos[vi * 3] = _spV.x; rootPos[vi * 3 + 1] = _spV.y; rootPos[vi * 3 + 2] = _spV.z;
-          }
-          const params = vertexChainParams(rootPos, chain2);
-          const localAxis = SUSP_AXIS.clone().applyQuaternion(mesh.quaternion.clone().invert());
-          const uvAttr = mesh.geometry.getAttribute('uv') as THREE.BufferAttribute | null;
-          const uvBase = uvAttr ? new Float32Array(uvAttr.array) : null;
-          if (uvAttr) {
-            for (let vi = 0; vi < nv; vi++) {
-              const sg = params.seg[vi];
-              const arc = cumArc[sg] + params.t[vi] * segArc[sg];
-              uvSamples.push([arc, uvAttr.array[vi * 2 + 1]]);
+        wheelNodes.sort((a, b) => a[0] - b[0]);
+        trackNodes.sort((a, b) => a[0] - b[0]);
+        const chains = chainsBySide[side];
+        if (!wheelNodes.length || wheelNodes.length !== susp.wheels.length) return fail();
+        if (!trackNodes.length || trackNodes.length !== chains.length) return fail();
+        const wheels: SuspensionWheelPart[] = [];
+        for (const [idx, node] of wheelNodes) {
+          const rec = susp.wheels[idx - 1];
+          if (!Array.isArray(rec) || rec.length < 3) return fail();
+          const flag = rec[0], up = rec[1], down = rec[2];
+          _spBox.makeEmpty();
+          node.traverse((o) => {
+            const mesh = o as THREE.Mesh
+            if (!(mesh as THREE.Mesh).isMesh || !mesh.geometry) return;
+            if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+            if (mesh.geometry.boundingBox) {
+              _spBox.union(_spBox2.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld));
             }
+          });
+          if (_spBox.isEmpty()) return fail();
+          const ctr = _spBox.getCenter(new THREE.Vector3());
+          const size = _spBox.getSize(new THREE.Vector3());
+          const radius = wheelRadiusFromExtents(size.y, size.z);
+          const travelAxis = SUSP_AXIS.clone().applyQuaternion(node.quaternion.clone().invert());
+          const upHull = SUSP_AXIS.clone().applyQuaternion(node.quaternion);
+          const pivot = node.parent ? node.parent.worldToLocal(ctr.clone()) : ctr.clone();
+          const restPivotRot = pivot.clone().applyQuaternion(node.quaternion);
+          wheels.push({
+            node, flag,
+            up: flag ? up : 0, down: flag ? down : 0,
+            radius, centerHull: ctr, travelAxis, upHull, pivot, restPivotRot,
+            restPos: node.position.clone(), restQuat: node.quaternion.clone(),
+            travel: 0, spin: 0,
+          });
+        }
+        const tracks: SuspensionTrackPart[] = [];
+        for (let ti = 0; ti < trackNodes.length; ti++) {
+          const node = trackNodes[ti][1];
+          const chain = chains[ti];
+          if (!Array.isArray(chain) || chain.length < 4) return fail();
+          _spBox.makeEmpty();
+          const meshes: THREE.Mesh[] = [];
+          node.traverse((o) => {
+            const mesh = o as THREE.Mesh
+            if (!mesh.isMesh || !mesh.geometry) return;
+            meshes.push(mesh);
+            if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+            if (mesh.geometry.boundingBox) {
+              _spBox.union(_spBox2.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld));
+            }
+          });
+          if (!meshes.length || _spBox.isEmpty()) return fail();
+          const lateral = _spBox.getCenter(new THREE.Vector3()).x;
+          const beltW = _spBox.getSize(new THREE.Vector3()).x;
+          const chain2: Array<[number, number]> = chain.map((pt): [number, number] => [pt[0], pt[1]]);
+          const restZ = chain.map((pt) => pt[1]);
+          const segArc: number[] = [];
+          const cumArc = [0];
+          for (let i = 0; i + 1 < chain2.length; i++) {
+            segArc.push(Math.hypot(chain2[i + 1][0] - chain2[i][0], chain2[i + 1][1] - chain2[i][1]));
+            cumArc.push(cumArc[cumArc.length - 1] + segArc[i]);
           }
-          parts.push({ mesh, posAttr, basePos, params, axis3: [localAxis.x, localAxis.y, localAxis.z],
-                       uvAttr, uvBase, appliedUv: 0 });
+          const uvSamples: Array<[number, number]> = [];
+          const wheelCfg = wheels.map((w) => ({
+            longitudinal: w.centerHull.y, centerZ: w.centerHull.z, radius: w.radius,
+          }));
+          const attach = attachChainToWheels(chain2, wheelCfg);
+          const spans = chainSpanBoundaries(attach,
+            chain.some((pt) => Number.isFinite(pt[2])) ? chain.map((pt) => Number(pt[2])) : null);
+          const parts: SuspensionTrackPart['parts'] = [];
+          for (const mesh of meshes) {
+            const origGeo = mesh.geometry;
+            const clonedGeo = origGeo.clone();
+            mesh.geometry = clonedGeo;
+            disposables.push(clonedGeo);
+            clonedMeshes.push({ mesh, orig: origGeo });
+            const posAttr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | null;
+            if (!posAttr) continue;
+            const basePos = new Float32Array(posAttr.array);
+            const nv = basePos.length / 3;
+            const rootPos = new Float32Array(basePos.length);
+            const m = mesh.matrixWorld;
+            for (let vi = 0; vi < nv; vi++) {
+              _spV.set(basePos[vi * 3], basePos[vi * 3 + 1], basePos[vi * 3 + 2]).applyMatrix4(m);
+              rootPos[vi * 3] = _spV.x; rootPos[vi * 3 + 1] = _spV.y; rootPos[vi * 3 + 2] = _spV.z;
+            }
+            const params = vertexChainParams(rootPos, chain2);
+            const localAxis = SUSP_AXIS.clone().applyQuaternion(mesh.quaternion.clone().invert());
+            const uvAttr = mesh.geometry.getAttribute('uv') as THREE.BufferAttribute | null;
+            const uvBase = uvAttr ? new Float32Array(uvAttr.array) : null;
+            if (uvAttr) {
+              for (let vi = 0; vi < nv; vi++) {
+                const sg = params.seg[vi];
+                const arc = cumArc[sg] + params.t[vi] * segArc[sg];
+                uvSamples.push([arc, uvAttr.array[vi * 2 + 1]]);
+              }
+            }
+            parts.push({ mesh, posAttr, basePos, params, axis3: [localAxis.x, localAxis.y, localAxis.z],
+                         uvAttr, uvBase, appliedUv: 0 });
+          }
+          if (!parts.length) return fail();
+          const uvFit = measureBeltUvSlope(uvSamples);
+          const dvPerM = uvFit.ok ? chainBottomRunDir(chain2) * uvFit.slope : 0;
+          if (!uvFit.ok) {
+            console.warn('[playback] 履带 UV 沿带斜率不可测（花纹停滚）tank=' + (tankId || '?')
+              + ' pairs=' + uvFit.pairs);
+          }
+          tracks.push({
+            node, parts, chain: chain2, restZ, attach, spans, wheelCfg, lateral, beltW,
+            groundDrop: new Float64Array(chain2.length),
+            chainZ: new Float64Array(chain2.length),
+            appliedChainZ: null,
+            normalChainZ: null,
+            dvPerM, uv: 0,
+          });
         }
-        if (!parts.length) return null;
-        const uvFit = measureBeltUvSlope(uvSamples);
-        const dvPerM = uvFit.ok ? chainBottomRunDir(chain2) * uvFit.slope : 0;
-        if (!uvFit.ok) {
-          console.warn('[playback] 履带 UV 沿带斜率不可测（花纹停滚）tank=' + (tankId || '?')
-            + ' pairs=' + uvFit.pairs);
-        }
-        tracks.push({
-          node, parts, chain: chain2, restZ, attach, spans, wheelCfg, lateral, beltW,
-          groundDrop: new Float64Array(chain2.length),
-          chainZ: new Float64Array(chain2.length),
-          appliedChainZ: null,
-          normalChainZ: null,
-          dvPerM, uv: 0,
-        });
+        let sum = 0, wsum = 0;
+        for (const tg of tracks) { sum += Math.abs(tg.lateral); wsum += tg.beltW || 0; }
+        sides[side] = {
+          wheels, tracks, wheelDelta: new Float64Array(wheels.length),
+          halfW: tracks.length ? sum / tracks.length : 0,
+          beltW: tracks.length ? wsum / tracks.length : 0, prev: null,
+        };
       }
-      let sum = 0, wsum = 0;
-      for (const tg of tracks) { sum += Math.abs(tg.lateral); wsum += tg.beltW || 0; }
-      sides[side] = {
-        wheels, tracks, wheelDelta: new Float64Array(wheels.length),
-        halfW: tracks.length ? sum / tracks.length : 0,
-        beltW: tracks.length ? wsum / tracks.length : 0, prev: null,
-      };
+    } catch (error) {
+      fail();
+      throw error;
     }
     return {
       sides, disposables, bend: susp.track_bending || null,
@@ -219,7 +236,7 @@ export function createVehicleModelPose(deps: VehicleRuntimeDeps, pose: {
         const uv = (dS && tg.dvPerM)
           ? (tg.uv = treadScrollStep(tg.uv, dS, tg.dvPerM))
           : tg.uv;
-        const chainMoved = snap || !tg.appliedChainZ || chainChanged(tg.appliedChainZ, tg.chainZ);
+        const chainMoved = snap || !tg.appliedChainZ || chainDrift(tg.appliedChainZ, tg.chainZ) > CHAIN_CHANGE_EPS;
         if (chainMoved) {
           const dNorm = (snap || !tg.normalChainZ) ? Infinity : chainDrift(tg.normalChainZ, tg.chainZ);
           const redoNormals = dNorm > 0.02;
@@ -325,7 +342,40 @@ export function createVehicleModelPose(deps: VehicleRuntimeDeps, pose: {
     pos.set(p!.gP[0], p!.gP[1], p!.gP[2]).applyMatrix4(turret).applyMatrix4(parent.matrixWorld);
     return true;
   }
-  return { collectSuspensionParts, poseGlb, poseGlbRig, glbGunWorld,
+  const detachedPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };
+  function detachmentAppliesNow(v: RuntimeVehicle, head: DetachedTurret) {
+    const T = deps.getT();
+    const startRaw = head.track.pose_kf.t[0];
+    if (!(T >= startRaw)) return false;
+    for (const r of v.def.resurrection_times || []) {
+      if (r > startRaw && r <= T + 1e-6) return false;
+    }
+    return true;
+  }
+  function applyDetachedTurrets(v: RuntimeVehicle) {
+    const T = deps.getT();
+    let separated = false;
+    for (const head of v.detachedTurrets) {
+      const known = T >= head.track.pose_kf.t[0];
+      separated ||= known && detachmentAppliesNow(v, head);
+      head.root.visible = known && !deps.classIconsVisible() && sampleDetachedPose(head.track, T, detachedPose);
+      if (head.root.visible) {
+        head.root.position.set(detachedPose.x, detachedPose.y, detachedPose.z);
+        yprScene(detachedPose.yaw, detachedPose.pitch, detachedPose.roll, head.root.quaternion);
+      }
+      head.proxy.visible = !head.glb;
+      if (head.glb) head.glb.visible = true;
+      const amount = destroyedVisualAmount({ lifeState: 'DESTROYED', destroyedKnownAtSec: head.track.pose_kf.t[0] }, T);
+      applyTankDestroyedVisual(head.proxyVisual, amount);
+      applyTankDestroyedVisual(head.glbVisual, amount);
+    }
+    v.turretG.visible = !separated;
+    if (v.glbParts) {
+      if (v.glbParts.turretNode) v.glbParts.turretNode.visible = !separated;
+      for (const node of v.glbParts.gunNodes) node.visible = !separated;
+    }
+  }
+  return { collectSuspensionParts, applyDetachedTurrets, poseGlb, poseGlbRig, glbGunWorld,
     frameTiming: (dt: number, snap: boolean) => { suspDt = dt; suspSnap = snap },
     markSeekSnap: () => { suspSnap = true; suspDt = 0 }, clearSnap: () => { suspSnap = false } }
 }

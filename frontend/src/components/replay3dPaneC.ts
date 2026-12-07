@@ -160,6 +160,8 @@ async function retryLoad(): Promise<void> {
 
 function dismissLoadError(): void {
   S.store.err = ''
+  S.store.loadError = null
+  if (S.store.loadStage === 'failed') S.store.loadStage = 'idle'
   startedFile.value = null
   S.loadedFile = null
   exitOwnedFullscreen()
@@ -231,20 +233,39 @@ function startReplay(): void {
   reconcileScene()
 }
 
-function maybeAutoStart(): void {
+function tryAutoStart(file: File): boolean {
   autoStart.refresh()
-  if (!props.active || !S.renderActive.value) return
-  const file = props.file
-  if (!file) return
-  if (startedFile.value === file) { S.consumeResume?.(); return }
-  if (!S.online.value.available || !S.webgl.supported || props.blockedReason) return
-  if (!S.requireFeature(Feature.PLAYBACK_3D)) return
+  if (!props.active || !S.renderActive.value) return false
+  if (!S.online.value.available || !S.webgl.supported || props.blockedReason) return false
+  if (!S.requireFeature(Feature.PLAYBACK_3D)) return false
   const resume = S.resumePending?.value === true
   // 没有 Profile 用户标识（本地 / fixture / 未登录）时没有可关闭的偏好，默认直接开始；
   // 已登录用户仍尊重 Profile 的自动播放开关。
-  if (!resume && autoStart.available.value && !autoStart.enabled.value) return
-  if (resume && !S.claimResume?.()) return
-  startReplay()
+  if (!resume && autoStart.available.value && !autoStart.enabled.value) return false
+  if (resume && !S.claimResume?.()) return false
+  S.consumeResume?.()
+  startedFile.value = file
+  return true
+}
+
+function clearLoadedReplayState(resetScene: boolean): void {
+  if (resetScene) S.sceneApi?.reset?.()
+  abortParse()
+  S.loadedFile = null
+  S.selectedEid.value = null
+  S.detailsOpen.value = false
+  S.displayOpen.value = false
+}
+
+function maybeAutoStart(): void {
+  const file = props.file
+  if (!file) return
+  if (startedFile.value === file) {
+    if (props.active && S.renderActive.value) S.consumeResume?.()
+    return
+  }
+  if (!tryAutoStart(file)) return
+  reconcileScene()
 }
 
 function reconcileScene(): void {
@@ -256,19 +277,20 @@ function reconcileScene(): void {
   }
   const created = ensureScene()
   const file = props.file
+  if (!file) return
   if (file !== startedFile.value) {
-    if (S.loadedFile) {
-      S.sceneApi?.reset?.()
-      abortParse()
-      S.loadedFile = null
-      S.selectedEid.value = null
-      S.detailsOpen.value = false
-      S.displayOpen.value = false
+    if (tryAutoStart(file)) {
+      if (S.loadedFile) clearLoadedReplayState(false)
+    } else {
+      startedFile.value = null
+      if (S.loadedFile) clearLoadedReplayState(true)
+      return
     }
-    return
+  } else if (props.active && S.renderActive.value) {
+    S.consumeResume?.()
   }
   if (created || file !== S.loadedFile) {
-    if (!file) return
+    if (!S.renderActive.value) return
     S.loadedFile = file
     loadFile(file)
   }
@@ -317,8 +339,15 @@ function observeLaneBounds(): void {
   S.laneBoundsObserver = new ResizeObserver(measurePresentationBounds)
   for (const el of [rootEl.value, hudEl.value, controlsEl.value]) if (el) S.laneBoundsObserver.observe(el)
 }
-watch([controlsEl, hudEl], (elements) => {
-  for (const el of elements) if (el && S.laneBoundsObserver) S.laneBoundsObserver.observe(el)
+watch([controlsEl, hudEl], (elements, previous) => {
+  if (S.laneBoundsObserver) {
+    for (let i = 0; i < elements.length; i++) {
+      const prev = previous?.[i]
+      const next = elements[i]
+      if (prev && prev !== next) S.laneBoundsObserver.unobserve(prev)
+      if (next && next !== prev) S.laneBoundsObserver.observe(next)
+    }
+  }
   measurePresentationBounds()
 }, { flush: 'post' })
 
@@ -344,7 +373,6 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
 
 onMounted(() => {
   reconcileScene()
-  maybeAutoStart()
   observeLaneBounds()
   window.addEventListener('keydown', S.onUiToggleKeydown)
 })
@@ -360,7 +388,6 @@ onBeforeUnmount(() => {
 const sceneLiveness = computed(() => [props.file, props.blockedReason, S.renderActive.value, S.online.value.available] as const)
 watch(sceneLiveness, (next, previous) => {
   reconcileScene()
-  maybeAutoStart()
   const active = next[2]
   const activeChanged = previous != null && previous.length >= 3 && previous[2] !== active
   if (activeChanged) {

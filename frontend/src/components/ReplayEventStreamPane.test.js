@@ -531,4 +531,53 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     expect(navigate).not.toHaveBeenCalled()
   })
+
+  it('向 loadScene 透传受控 signal：切 file / active=false / 卸载时立即 abort，重新展开可恢复加载', async () => {
+    const signals = []
+    const resolvers = []
+    const session = {
+      loadScene: vi.fn((_file, opts) => {
+        signals.push(opts?.signal)
+        return new Promise((res, rej) => {
+          resolvers.push({ res, rej })
+          opts?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), { once: true })
+        })
+      }),
+    }
+    const w = mountPane({ session, active: true })
+    await flushPromises()
+    expect(signals).toHaveLength(1)
+    expect(signals[0]).toBeInstanceOf(AbortSignal)
+    expect(signals[0].aborted).toBe(false)
+
+    // 折叠（active -> false）立即 abort，不报错
+    await w.setProps({ active: false })
+    await flushPromises()
+    expect(signals[0].aborted).toBe(true)
+    expect(w.find('.es-err').exists()).toBe(false)
+
+    // 重新展开后重新发起加载并正常渲染
+    await w.setProps({ active: true })
+    await flushPromises()
+    expect(signals).toHaveLength(2)
+    expect(signals[1].aborted).toBe(false)
+    resolvers[1].res(FACET)
+    await flushPromises()
+    expect(w.findAll('.es-row')).toHaveLength(3)
+
+    // 切换 file 时先 abort 在途加载（再切另一场触发新 signal）
+    await w.setProps({ file: new File(['b'], 'b.wotbreplay') })
+    await flushPromises()
+    expect(signals).toHaveLength(3)
+    expect(signals[2].aborted).toBe(false)
+    await w.setProps({ file: new File(['c'], 'c.wotbreplay') })
+    await flushPromises()
+    expect(signals[2].aborted).toBe(true)
+    expect(signals).toHaveLength(4)
+    expect(signals[3].aborted).toBe(false)
+
+    // 卸载时 abort 剩余在途请求
+    w.unmount()
+    expect(signals[3].aborted).toBe(true)
+  })
 })

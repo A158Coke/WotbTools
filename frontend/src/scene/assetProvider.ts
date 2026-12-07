@@ -2,7 +2,9 @@ import { isAndroidRuntime } from '../platform/runtime.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { assetBase } from './assetBase.js'
+import { fetchWithAssetDiskCache } from './assetDiskCache.js'
 import { readAssetBuffer } from './loadProgress.js'
+import { anyAbortSignal, createTimeoutSignal } from './playback/abortSignal.js'
 
 function requireBase(): string {
   if (isAndroidRuntime() && !useFeatureGate().requireFeature(Feature.PLAYBACK_3D)) {
@@ -17,12 +19,59 @@ function requireBase(): string {
   return base
 }
 
+function cancelBodyQuietly(response: Response | null | undefined): void {
+  try {
+    void response?.body?.cancel?.().catch(() => {})
+  } catch {
+    /* ignore */
+  }
+}
+
 export type AssetPath = string
 
+export interface AssetFetchInit extends RequestInit {
+  timeoutMs?: number
+  skipDiskCache?: boolean
+}
+
+function prepareRequestInit(init?: AssetFetchInit): {
+  cleanInit: RequestInit | undefined
+  signal: AbortSignal | undefined
+  skipDiskCache: boolean
+  dispose: () => void
+} {
+  if (!init) {
+    return { cleanInit: undefined, signal: undefined, skipDiskCache: false, dispose: () => {} }
+  }
+  const { timeoutMs, skipDiskCache = false, ...rest } = init
+  const hasTimeout = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+  if (!hasTimeout) {
+    const cleanInit = Object.keys(rest).length ? rest : undefined
+    return { cleanInit, signal: rest.signal ?? undefined, skipDiskCache, dispose: () => {} }
+  }
+  const timeout = createTimeoutSignal(timeoutMs)
+  const combined = anyAbortSignal([rest.signal, timeout.signal])
+  return {
+    cleanInit: { ...rest, signal: combined.signal },
+    signal: combined.signal,
+    skipDiskCache,
+    dispose: () => {
+      combined.dispose()
+      timeout.dispose()
+    },
+  }
+}
+
+function doFetch(url: string, cleanInit: RequestInit | undefined, skipDiskCache: boolean): Promise<Response> {
+  if (skipDiskCache) return fetch(url, cleanInit)
+  return fetchWithAssetDiskCache(url, cleanInit, (u, i) => fetch(u, i))
+}
+
 export const assetProvider = {
-  fetch(url: string, init?: RequestInit): Promise<Response> {
+  fetch(url: string, init?: AssetFetchInit): Promise<Response> {
     requireBase()
-    return fetch(url, init)
+    const { cleanInit, skipDiskCache, dispose } = prepareRequestInit(init)
+    return doFetch(url, cleanInit, skipDiskCache).finally(dispose)
   },
   url(path: AssetPath): string {
     return requireBase() + path
@@ -35,16 +84,43 @@ export const assetProvider = {
     return base + path
   },
 
-  async bytes(path: AssetPath, init?: RequestInit, onBytes?: (loaded: number, total: number) => void): Promise<Uint8Array> {
-    const resp = await this.fetch(this.url(path), init)
-    if (!resp.ok) throw new Error(`asset ${path}: HTTP ${resp.status}`)
-    return new Uint8Array(await readAssetBuffer(resp, onBytes))
+  async bytes(
+    path: AssetPath,
+    init?: AssetFetchInit,
+    onBytes?: (loaded: number, total: number) => void,
+  ): Promise<Uint8Array> {
+    const url = this.url(path)
+    const { cleanInit, signal, skipDiskCache, dispose } = prepareRequestInit(init)
+    try {
+      const resp = await doFetch(url, cleanInit, skipDiskCache)
+      if (!resp.ok) {
+        cancelBodyQuietly(resp)
+        throw new Error(`asset ${path}: HTTP ${resp.status}`)
+      }
+      return new Uint8Array(await readAssetBuffer(resp, onBytes, signal))
+    } finally {
+      dispose()
+    }
   },
 
-  async json<T = Record<string, unknown>>(path: AssetPath, init?: RequestInit): Promise<T> {
-    const resp = await this.fetch(this.url(path), init)
-    if (!resp.ok) throw new Error(`asset ${path}: HTTP ${resp.status}`)
-    return await resp.json() as T
+  async json<T = Record<string, unknown>>(path: AssetPath, init?: AssetFetchInit): Promise<T> {
+    const url = this.url(path)
+    const { cleanInit, skipDiskCache, dispose } = prepareRequestInit(init)
+    try {
+      const resp = await doFetch(url, cleanInit, skipDiskCache)
+      if (!resp.ok) {
+        cancelBodyQuietly(resp)
+        throw new Error(`asset ${path}: HTTP ${resp.status}`)
+      }
+      try {
+        return await resp.json() as T
+      } catch (err) {
+        cancelBodyQuietly(resp)
+        throw err
+      }
+    } finally {
+      dispose()
+    }
   },
 
   configured(): boolean {

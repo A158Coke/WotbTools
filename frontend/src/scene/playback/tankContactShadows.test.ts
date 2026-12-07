@@ -224,7 +224,7 @@ describe('车模轮廓投影（silhouettes）', () => {
     sunLight.position.set(-1000, 600, 0)
     scene.add(sunLight, sunLight.target)
     const shadows = createTankContactShadows({ scene, sunLight, heightAt, silhouettes })
-    const named = (n: string) => scene.children.filter(o => o.name === n) as THREE.Mesh[]
+    const named = (n: string) => shadows.shadowRoot.children.filter(o => o.name === n) as THREE.Mesh[]
     return { scene, shadows, named }
   }
   const outerPlusX = (m: THREE.Mesh) => m.geometry.getAttribute('position').array[4 * 3]
@@ -256,7 +256,7 @@ describe('车模轮廓投影（silhouettes）', () => {
     shadows.attachModel(v, root)
     shadows.update(v, 0, 0, 0, true)
     expect(shadows.silhouetteCount()).toBe(1)
-    const shadow = scene.children.find(o => o.name === 'tankSilhouetteShadow') as THREE.Mesh
+    const shadow = shadows.shadowRoot.children.find(o => o.name === 'tankSilhouetteShadow') as THREE.Mesh
     root.updateMatrixWorld(true)
     shadow.onBeforeRender({} as THREE.WebGLRenderer, scene, new THREE.PerspectiveCamera(), shadow.geometry,
       shadow.material as THREE.Material, new THREE.Group())
@@ -297,7 +297,42 @@ describe('车模轮廓投影（silhouettes）', () => {
     shadows.reground()
     expect(shadows.silhouetteCount()).toBe(2)
     shadows.dispose()
+    expect(shadows.shadowRoot.children).toHaveLength(0)
+    expect(scene.children.includes(shadows.shadowRoot)).toBe(false)
     expect(scene.children.filter(o => o.name === 'tankSilhouetteShadow' || o.name === 'tankContactShadow')).toHaveLength(0)
+  })
+
+  it('所有阴影收敛到 tankContactShadowRoot，不散挂到 scene.children；detachModel 清理剪影并恢复代理 footprint', () => {
+    const { scene, shadows, named } = setup(true)
+    expect(shadows.shadowRoot).toBeInstanceOf(THREE.Group)
+    expect(shadows.shadowRoot.name).toBe('tankContactShadowRoot')
+    expect(scene.children).toContain(shadows.shadowRoot)
+
+    const v = {}
+    const fp = { halfW: 1.5, halfL: 3 }
+    shadows.setFootprint(v, fp)
+    shadows.attachModel(v, tank())
+    shadows.update(v, 0, 0, 0, true)
+    expect(shadows.silhouetteCount()).toBe(2)
+    expect(named('tankContactShadow')).toHaveLength(1)
+    expect(named('tankSilhouetteShadow')).toHaveLength(2)
+    expect(scene.children.filter(o => o.name === 'tankContactShadow' || o.name === 'tankSilhouetteShadow')).toHaveLength(0)
+
+    const withoutTailPlusX = outerPlusX(named('tankContactShadow')[0])
+    shadows.detachModel(v)
+    expect(shadows.silhouetteCount()).toBe(0)
+    expect(named('tankSilhouetteShadow')).toHaveLength(0)
+    const proxyWithTailPlusX = outerPlusX(named('tankContactShadow')[0])
+    expect(proxyWithTailPlusX).toBeGreaterThan(withoutTailPlusX + 0.5)
+    expect(proxyWithTailPlusX).toBeGreaterThan(PROXY_FOOTPRINT.halfW + shadowMargin(PROXY_FOOTPRINT) + 0.5)
+
+    // 尚未 update 前 detachModel，之后 update 不会重建旧模型剪影
+    const pending = {}
+    shadows.setFootprint(pending, { halfW: 2.5, halfL: 5 })
+    shadows.attachModel(pending, tank())
+    shadows.detachModel(pending)
+    shadows.update(pending, 20, 0, 0, true)
+    expect(shadows.silhouetteCount()).toBe(0)
   })
 })
 
@@ -349,7 +384,7 @@ function harness(heightAt: (x: number, z: number) => number | null = () => 5) {
   scene.add(sunLight); scene.add(sunLight.target)
   const sampler = vi.fn(heightAt)
   const shadows = createTankContactShadows({ scene, sunLight, heightAt: sampler })
-  const meshes = () => scene.children.filter(o => o.name === 'tankContactShadow') as THREE.Mesh[]
+  const meshes = () => shadows.shadowRoot.children.filter(o => o.name === 'tankContactShadow') as THREE.Mesh[]
   return { scene, sunLight, sampler, shadows, meshes }
 }
 

@@ -202,7 +202,7 @@ describe('播放时钟与速度档位（对齐上游的纯函数入口）', () =
   it('资产加载走有限并发（地表贴图 / 坦克 GLB 都受上限约束）', () => {
     expect(mapLoaderSrc).toMatch(/await mapLimit\(need, ASSET_CONCURRENCY/)
     expect(mapLoaderSrc.replace('await mapLimit(need, ASSET_CONCURRENCY', '')).not.toMatch(/await mapLimit\(need, ASSET_CONCURRENCY/)
-    expect(vehSrc).toMatch(/await mapLimit\(V\.filter\(v => v\.def\.tank_id > 0\), ASSET_CONCURRENCY/)
+    expect(vehSrc).toMatch(/await mapLimit\(\[\.\.\.byTank\.entries\(\)\], ASSET_CONCURRENCY/)
   })
 
   it('GLB 位姿零分配：poseFromYPR 支持 out 参数，poseGlb 用模块级 scratch', () => {

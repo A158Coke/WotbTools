@@ -5,6 +5,9 @@ const gate = vi.hoisted(() => ({
   bytesDelay: null as Promise<void> | null,
   jsonFail: { remaining: 0, permanent: false },
   jsonRequests: 0,
+  lastJsonSignal: undefined as AbortSignal | undefined,
+  lastBytesSignal: undefined as AbortSignal | undefined,
+  contextState: 'running' as AudioContextState,
 }))
 const assets = vi.hoisted(() => ({
   index: {
@@ -23,8 +26,10 @@ const assets = vi.hoisted(() => ({
 }))
 vi.mock('../assetProvider.js', () => ({
   assetProvider: {
-    json: async (path: string) => {
+    json: async (path: string, init?: RequestInit) => {
       gate.jsonRequests++
+      gate.lastJsonSignal = init?.signal ?? undefined
+      if (init?.signal?.aborted) throw init.signal.reason ?? new DOMException('Aborted', 'AbortError')
       if (gate.jsonFail.remaining > 0) {
         gate.jsonFail.remaining--
         throw new Error(`asset ${path}: HTTP ${gate.jsonFail.permanent ? 404 : 503}`)
@@ -33,8 +38,11 @@ vi.mock('../assetProvider.js', () => ({
       if (path === '/sound/wpn/gun_class.json') return assets.gunClass
       throw new Error(`unexpected ${path}`)
     },
-    bytes: async (path: string) => {
+    bytes: async (path: string, init?: RequestInit) => {
+      gate.lastBytesSignal = init?.signal ?? undefined
+      if (init?.signal?.aborted) throw init.signal.reason ?? new DOMException('Aborted', 'AbortError')
       if (gate.bytesDelay) await gate.bytesDelay
+      if (init?.signal?.aborted) throw init.signal.reason ?? new DOMException('Aborted', 'AbortError')
       return new TextEncoder().encode(`bytes:${path}`)
     },
   },
@@ -46,7 +54,10 @@ vi.mock('../agentData.js', () => ({
   },
 }))
 
-import { createGunfireAudio, gainForDistance, panForCameraSpace, GUN_MAX_ATTENUATION_M, __resetGunfireAudioForTest } from './gunfireAudio.ts'
+import {
+  createGunfireAudio, gainForDistance, panForCameraSpace, GUN_MAX_ATTENUATION_M,
+  GUNFIRE_BUFFER_CACHE_LIMIT, __resetGunfireAudioForTest, __touchBufferCacheForTest,
+} from './gunfireAudio.ts'
 import { __reloadFeedbackPrefsForTest, setFeedbackPref } from '../../composables/useFeedbackPrefs.js'
 import * as THREE from 'three'
 import type { AgentPlaybackShot } from '../../api/agent-replay-facets.js'
@@ -58,9 +69,10 @@ function shotOf(eid: number): AgentPlaybackShot {
 const audio = {
   started: [] as string[],
   stopped: 0,
-  gains: [] as Array<{ gain: { value: number } }>,
+  gains: [] as Array<{ gain: { value: number }; disconnect: ReturnType<typeof vi.fn> }>,
   gainTargets: [] as Array<{ value: number; time: number; timeConstant: number }>,
-  sources: [] as Array<{ onended: (() => void) | null }>,
+  sources: [] as Array<{ onended: (() => void) | null; disconnect: ReturnType<typeof vi.fn> }>,
+  panners: [] as Array<{ pan: { value: number }; disconnect: ReturnType<typeof vi.fn> }>,
 }
 class FakeContext {
   currentTime = 1
@@ -69,11 +81,12 @@ class FakeContext {
     const node: Record<string, unknown> = {
       buffer: null,
       connect: (n: unknown) => n,
+      disconnect: vi.fn(),
       start: () => { audio.started.push(String(node.buffer)) },
       stop: () => { audio.stopped += 1 },
       onended: null,
     }
-    audio.sources.push(node as unknown as { onended: (() => void) | null })
+    audio.sources.push(node as unknown as { onended: (() => void) | null; disconnect: ReturnType<typeof vi.fn> })
     return node
   }
   createGain() {
@@ -84,12 +97,16 @@ class FakeContext {
         audio.gainTargets.push({ value, time, timeConstant })
       },
     }
-    const node = { gain: param, connect: (n: unknown) => n }
+    const node = { gain: param, connect: (n: unknown) => n, disconnect: vi.fn() }
     audio.gains.push(node)
     return node
   }
-  createStereoPanner() { return { pan: { value: 0 }, connect: (n: unknown) => n } }
-  state = 'running'
+  createStereoPanner() {
+    const node = { pan: { value: 0 }, connect: (n: unknown) => n, disconnect: vi.fn() }
+    audio.panners.push(node)
+    return node
+  }
+  get state() { return gate.contextState }
   resume() { return Promise.resolve() }
   destination = {}
 }
@@ -114,10 +131,14 @@ beforeEach(() => {
   audio.gains.length = 0
   audio.gainTargets.length = 0
   audio.sources.length = 0
+  audio.panners.length = 0
   gate.bytesDelay = null
   gate.jsonFail.remaining = 0
   gate.jsonFail.permanent = false
   gate.jsonRequests = 0
+  gate.lastJsonSignal = undefined
+  gate.lastBytesSignal = undefined
+  gate.contextState = 'running'
   vi.stubGlobal('AudioContext', FakeContext)
 })
 afterEach(() => {
@@ -341,5 +362,64 @@ describe('createGunfireAudio（炮→等级联表 + 触发）', () => {
     gate.bytesDelay = null
     await new Promise(r => setTimeout(r, 30))
     expect(audio.started).toHaveLength(0)
+  })
+
+  it('suspended 状态直接跳过创建节点与 start，恢复 running 后不积压齐鸣', async () => {
+    gate.contextState = 'suspended'
+    const { gunfire, defs } = makeHarness()
+    defs.set(1, { tank_id: 1, gun_local: 5 })
+    for (let i = 0; i < 6; i++) gunfire.onShot(shotOf(1), new THREE.Vector3(10, 0, 0))
+    await new Promise(r => setTimeout(r, 30))
+    expect(audio.sources).toHaveLength(0)
+    expect(audio.gains).toHaveLength(0)
+    expect(audio.panners).toHaveLength(0)
+    expect(audio.started).toHaveLength(0)
+
+    gate.contextState = 'running'
+    gunfire.onShot(shotOf(1), new THREE.Vector3(10, 0, 0))
+    await vi.waitFor(() => expect(audio.started).toHaveLength(1))
+    expect(audio.sources).toHaveLength(1)
+  })
+
+  it('stopVoices 清空 onended 并对 src/gain/panner 调用 disconnect；prepare 透传 signal', async () => {
+    const ac = new AbortController()
+    const { gunfire, defs } = makeHarness()
+    defs.set(1, { tank_id: 1, gun_local: 5 })
+    let release!: () => void
+    gate.bytesDelay = new Promise<void>((r) => { release = r })
+    gunfire.prepare([{ tank_id: 1, gun_local: 5 }], ac.signal)
+    await vi.waitFor(() => expect(gate.lastBytesSignal).toBeDefined())
+    expect(gate.lastJsonSignal).toBeDefined()
+    expect(gate.lastBytesSignal?.aborted).toBe(false)
+    ac.abort()
+    expect(gate.lastBytesSignal?.aborted).toBe(true)
+    gate.bytesDelay = null
+    release()
+
+    gunfire.onShot(shotOf(1), new THREE.Vector3(10, 0, 0))
+    await vi.waitFor(() => expect(audio.started).toHaveLength(1))
+    const src = audio.sources[0]
+    const gain = audio.gains[0]
+    const panner = audio.panners[0]
+    expect(src.onended).toBeTypeOf('function')
+
+    gunfire.dispose()
+    expect(src.onended).toBeNull()
+    expect(src.disconnect).toHaveBeenCalled()
+    expect(gain.disconnect).toHaveBeenCalled()
+    expect(panner.disconnect).toHaveBeenCalled()
+  })
+
+  it('模块级 bufferCache 严格有界 LRU（上限 48 条，命中刷新顺序）', () => {
+    for (let i = 0; i < GUNFIRE_BUFFER_CACHE_LIMIT; i++) {
+      __touchBufferCacheForTest(`k:${i}`)
+    }
+    // 刷新 k:0 使其变成最近使用
+    __touchBufferCacheForTest('k:0')
+    const keys = __touchBufferCacheForTest('k:overflow')
+    expect(keys).toHaveLength(GUNFIRE_BUFFER_CACHE_LIMIT)
+    expect(keys).toContain('k:0')
+    expect(keys).not.toContain('k:1')
+    expect(keys.at(-1)).toBe('k:overflow')
   })
 })

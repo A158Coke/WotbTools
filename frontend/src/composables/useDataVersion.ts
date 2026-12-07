@@ -8,6 +8,7 @@ import {
   dataVersionId,
   stripDatasetSuffix,
 } from '../scene/assetBase.js'
+import { setAssetCacheNamespace } from '../scene/assetDiskCache.js'
 
 
 const CATALOG_SCHEMA = 1
@@ -151,6 +152,10 @@ export function loadDataVersionCatalog({ force = false }: { force?: boolean } = 
       if (!doc.datasets.every(validDataset)) throw new Error('versions.json 含非法 dataset')
       const defaultId = typeof doc.default === 'string' ? doc.default : null
       const datasets = doc.datasets.filter(validDataset)
+      const defaultEntry = defaultId ? datasets.find((entry) => entry.id === defaultId) : null
+      if (defaultEntry?.content_digest) {
+        setAssetCacheNamespace(defaultEntry.content_digest)
+      }
       state.value = {
         status: 'ready',
         datasets,
@@ -179,6 +184,11 @@ export function useDataVersion() {
 
   const selected = ref(requestedDatasetId())
   watch(state, async (snapshot) => {
+    if (snapshot.status === 'ready') {
+      const activeId = selected.value || snapshot.defaultId
+      const activeEntry = activeId ? snapshot.datasets.find((entry) => entry.id === activeId) : null
+      if (activeEntry?.content_digest) setAssetCacheNamespace(activeEntry.content_digest)
+    }
     const requested = selected.value
     if (resolvingStaleSelection || snapshot.status !== 'ready' || !requested) return
     if (snapshot.datasets.some(entry => entry.id === requested)) return

@@ -52,18 +52,37 @@ describe('createSilhouetteShadow', () => {
     root.add(hull, turretPivot, variant)
     return { root, hull, turret, turretPivot }
   }
-  const shadowsIn = (scene: THREE.Scene) => scene.children.filter(o => o.name === 'tankSilhouetteShadow') as THREE.Mesh[]
+  const shadowsIn = (container: THREE.Object3D) => container.children.filter(o => o.name === 'tankSilhouetteShadow') as THREE.Mesh[]
 
-  it('每个网格一个共享几何体的影子；隐藏的部件（炮塔变体）不投影', () => {
+  it('仅遍历当前可见分支构建影子；跳过隐藏变体炮塔/炮管，不产生无效影子网格', () => {
     const scene = new THREE.Scene()
     const { root, hull } = model()
+    const hiddenBranch = new THREE.Group()
+    hiddenBranch.visible = false
+    hiddenBranch.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)))
+    root.add(hiddenBranch)
     const s = createSilhouetteShadow(scene, root, makeSilhouetteMaterial(0, 0.5))
-    expect(shadowsIn(scene)).toHaveLength(3)
+    expect(shadowsIn(scene)).toHaveLength(2)
     expect(shadowsIn(scene).some(m => m.geometry === hull.geometry)).toBe(true)
     s.setVisible(true)
     expect(s.count()).toBe(2)
     s.setVisible(false)
     expect(s.count()).toBe(0)
+  })
+
+  it('支持挂载到独立 shadowRoot 容器，且 root 暂不可见时仍为可见子部件建影子', () => {
+    const shadowRoot = new THREE.Group()
+    const { root, turretPivot } = model()
+    root.visible = false
+    const s = createSilhouetteShadow(shadowRoot, root, makeSilhouetteMaterial(0, 0.5))
+    expect(shadowsIn(shadowRoot)).toHaveLength(2)
+    s.setVisible(true)
+    expect(s.count()).toBe(2)
+    turretPivot.visible = false
+    s.setVisible(true)
+    expect(s.count()).toBe(1)
+    s.dispose()
+    expect(shadowsIn(shadowRoot)).toHaveLength(0)
   })
 
   it('渲染前按「投影 × 部件 matrixWorld」写矩阵：炮塔转动后影子跟着转', () => {

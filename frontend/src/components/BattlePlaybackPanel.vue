@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { isOfficialDemo, OFFICIAL_DEMO } from '../replay-local/demo.js'
 import { parseLocalPlayback } from '../replay-local/playback/index.js'
@@ -24,16 +24,16 @@ const props = defineProps({
   autoFullscreenToken: { type: Number, default: 0 },
 })
 
-const mapOverview = ref<Record<string, any> | null>(null)
-const poseFacet = ref<Record<string, any> | null>(null)
+const mapOverview = shallowRef<Record<string, any> | null>(null)
+const poseFacet = shallowRef<Record<string, any> | null>(null)
 const clockOffset = ref<number | null>(null)
 const onboarding = inject(ONBOARDING_KEY, null)
 const playbackView = ref<InstanceType<typeof BattlePlayback> | null>(null)
 let guideOpenedAnnotations = false
 let guideOpenedDisplay = false
-const mapPlaybackV2 = ref<BattlePlaybackDataset | null>(null)
-const reloadTelemetry = ref<PlaybackReloadTelemetry | null>(null)
-const result = ref<AgentBattleResult | null>(null)
+const mapPlaybackV2 = shallowRef<BattlePlaybackDataset | null>(null)
+const reloadTelemetry = shallowRef<PlaybackReloadTelemetry | null>(null)
+const result = shallowRef<AgentBattleResult | null>(null)
 const playbackV2State = ref('LOADING')
 const paneReady = computed(() => !props.file || !!props.blockedReason || playbackV2State.value !== 'LOADING')
 const playbackV2Error = ref('')
@@ -139,7 +139,7 @@ watch([() => props.seekRequest, playbackView, () => props.active], ([req, view, 
 }, { immediate: true })
 
 onBeforeUnmount(() => {
-  parseSeq++
+  reset()
   onboarding?.registerSurface('playback', null)
   onboarding?.registerSurface('annotations', null)
   onboarding?.registerSurface('display', null)

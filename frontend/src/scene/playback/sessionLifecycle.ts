@@ -5,6 +5,7 @@ import { createRenderBuildRunner, changedRenderSettings, requiresRenderBuild, ty
 import type { useReplayWorkspace } from '../../composables/useReplayWorkspace'
 import { loadPlaybackData } from '../replaySource.js'
 import type { SceneLoadStage, SceneLoadError } from '../playbackStore'
+import { bindLoadDiagnostics, createLoadDiagnosticsTracker } from './loadDiagnostics.js'
 import { buildSessionWorld, type SessionWorldDeps, type SessionWorldStore } from './sessionWorld'
 
 export type { SessionPlaybackData } from './sessionWorld'
@@ -65,15 +66,14 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
   // 延用本地解析 watchdog 的 120s 容错预算；地图阶段持续有进展时续期。
   const stallBudgetMs = 120_000;
+  const diagnostics = createLoadDiagnosticsTracker();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let latestProgressAt = 0;
+  let buildProgressAt = 0;
   let timerStart = 0, remaining = stallBudgetMs;
   let hostActive = true, contextAvailable = true;
 
-  function stopTimer() {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-  }
+  function stopTimer() { if (timer !== null) clearTimeout(timer); timer = null; }
 
   function armTimer() {
     stopTimer();
@@ -82,38 +82,32 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     timerStart = performance.now();
     timer = setTimeout(() => {
       if (epoch !== sessionEpoch || deps.destroyed()) return;
-      if (store.assetStage) {
-        const idleMs = performance.now() - latestProgressAt;
-        if (idleMs < stallBudgetMs) {
-          remaining = stallBudgetMs - idleMs;
-          armTimer();
-          return;
-        }
-      }
+      const idleMs = performance.now() - (store.assetStage ? latestProgressAt : timerStart);
+      if (store.assetStage && idleMs < stallBudgetMs) { remaining = stallBudgetMs - idleMs; armTimer(); return; }
       const reason = store.loadStage === 'first-frame' && !contextAvailable ? 'WEBGL_CONTEXT_LOST' : 'LOAD_TIMEOUT';
-      finishError(new DOMException(reason, 'TimeoutError'), reason);
+      const detail = reason === 'LOAD_TIMEOUT' ? diagnostics.formatTimeoutDetail(store.loadStage, idleMs) : reason;
+      if (reason === 'LOAD_TIMEOUT') deps.perf()?.event({ stage: 'load.timeout', status: 'error', detail, ...diagnostics.snapshot() }, perfLoadingEpoch);
+      finishError(new DOMException(detail, 'TimeoutError'), reason);
     }, remaining);
   }
 
   function setStage(stage: SceneLoadStage) {
     stopTimer();
-    store.loadStage = stage;
-    store.assetProgress = null;
+    store.loadStage = stage; store.assetProgress = null;
     store.assetStage = stage === 'map-assets' || stage === 'texture-decode' || stage === 'scenery-build' || stage === 'vehicle-models';
+    diagnostics.setSubstage(stage);
     deps.perf()?.event({ stage: 'load.' + stage, status: 'entered' }, perfLoadingEpoch);
     // A render-settings rebuild has its own deadline and retry path.
     if (snapshot) return;
-    if (stage === 'replay-read' || stage === 'map-resolve' || store.assetStage || stage === 'first-frame') {
-      remaining = stallBudgetMs;
-      latestProgressAt = performance.now();
-      armTimer();
+    if (stage === 'replay-read' || stage === 'replay-parse' || stage === 'map-resolve' || store.assetStage || stage === 'first-frame') {
+      remaining = stallBudgetMs; latestProgressAt = performance.now(); armTimer();
     }
   }
 
   function updateRenderActivity(active: boolean, context: boolean) {
     if (hostActive === active && contextAvailable === context) return;
-    hostActive = active;
-    contextAvailable = context;
+    hostActive = active; contextAvailable = context;
+    if (!context && store.loading && store.playing) deps.setPlaying(false);
     if (snapshot || store.loadStage !== 'first-frame') return;
     if (timer !== null) remaining = Math.max(0, remaining - (performance.now() - timerStart));
     armTimer();
@@ -121,15 +115,10 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   }
 
   function releaseOwner() {
-    ++sessionEpoch;
-    readyEpoch = null;
-    perfLoadingStart = null;
-    stopTimer();
-    detachSource?.();
-    detachSource = undefined;
-    owner?.abort();
-    owner = null;
-    workspaceDiagnostics = undefined;
+    ++sessionEpoch; readyEpoch = null; perfLoadingStart = null; stopTimer();
+    detachSource?.(); detachSource = undefined;
+    owner?.abort(); owner = null;
+    workspaceDiagnostics = undefined; diagnostics.reset();
   }
 
   function finishError(error: unknown, codeOverride?: SceneLoadError['code']) {
@@ -162,6 +151,8 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
   function renewAssetRequests() {
     assetRequests?.abort()
     assetRequests = new AbortController()
+    diagnostics.reset()
+    bindLoadDiagnostics(assetRequests.signal, diagnostics)
     return assetRequests.signal
   }
   let pending: RenderTarget | undefined
@@ -182,6 +173,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
     if (pending) deps.settings.configure(deps.settings.confirmed())
     pending = undefined
+    pendingLoadEpoch = undefined
     snapshot = undefined
     store.settingsPhase = 'idle'
     store.settingsError = ''
@@ -227,6 +219,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const persistence = deps.settings.commit(pending)
     const playing = handoff?.playing ?? snapshot.playing
     pending = undefined
+    pendingLoadEpoch = undefined
     snapshot = undefined
     store.settingsPhase = 'idle'
     store.settingsSaveWarning = persistence === 'warning'
@@ -292,10 +285,20 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
       settings.disposeCore()
       settings.configure(target)
       if (replaySource && settings.recorderPending()) deps.loadRecorderCamera(replaySource, epoch)
+      buildProgressAt = performance.now()
       const deadline = new Promise<never>((_, reject) => {
         cancelWait = () => reject(new Error('Session replaced'))
         stopWaiting = cancelWait
-        timer = setTimeout(() => reject(new Error('3D scene build timed out')), 120_000)
+        const armBuildWatchdog = (waitMs: number) => {
+          timer = setTimeout(() => {
+            const idleMs = performance.now() - buildProgressAt
+            if (idleMs < stallBudgetMs) { armBuildWatchdog(stallBudgetMs - idleMs); return }
+            const detail = diagnostics.formatTimeoutDetail(store.loadStage, idleMs)
+            deps.perf()?.event({ stage: 'render-settings.timeout', status: 'error', detail, ...diagnostics.snapshot() })
+            reject(new Error(detail))
+          }, waitMs)
+        }
+        armBuildWatchdog(stallBudgetMs)
       })
       deps.perf()?.event({ stage: 'render-settings.build', status: 'start' })
       const ready = await Promise.race([runRenderBuild(signal, () => startPlayback(epoch, true)), deadline])
@@ -326,15 +329,15 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
   async function loadSession(mode: 'replay' | 'map', source?: LoadSource, map?: LoadMapOnlyOptions) {
     // Only a rebuild already in progress may pass its preferences to the next replay.
-    const previous = mode === 'replay' && pendingLoadEpoch !== sessionEpoch ? pending : undefined
+    const previous = mode === 'replay' && Boolean(snapshot || activeBuild) ? pending : undefined
     const confirmed = previous && deps.settings.confirmed()
     cancelSettings()
+    replaySource = source
+    releaseOwner();
     if (previous && confirmed) {
       pending = deps.settings.resolve(changedRenderSettings(previous, confirmed))
       store.settingsPhase = 'loading'
     }
-    replaySource = source
-    releaseOwner();
     const epoch = sessionEpoch;
     const perf = deps.perf();
     if (perf) {
@@ -359,6 +362,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const ctrl = new AbortController();
     owner = ctrl;
     const signal = ctrl.signal;
+    bindLoadDiagnostics(signal, diagnostics);
     workspaceDiagnostics = source?.session?.diagnostics;
     if (source?.signal) {
       const external = source.signal;
@@ -429,7 +433,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
       mode: SESSION_MODE, restoring, replaceLostContext: !contextAvailable,
       signal: assetSignal(), perfLoadingEpoch,
       current: () => epoch === sessionEpoch && !deps.destroyed(),
-      setStage, progress: () => { latestProgressAt = performance.now(); },
+      setStage, progress: () => { const ts = performance.now(); latestProgressAt = ts; buildProgressAt = ts; diagnostics.touch(); },
     });
   }
 

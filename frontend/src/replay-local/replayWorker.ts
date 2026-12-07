@@ -1,17 +1,41 @@
+const DEFAULT_IDLE_TIMEOUT_MS = 60_000
+
 // Scene and canonical parsing use different workers, but both use request IDs and the
 // same cancellation boundary: terminate only when the withdrawing request is the last one.
 export function createReplayWorker<Request extends { id: number }, Reply extends { id: number }>(
-  create: () => Worker, label: string,
+  create: () => Worker, label: string, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
 ) {
   let worker: Worker | undefined
   let sequence = 0
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
   const pending = new Map<number, {
     resolve: (reply: Reply) => void
     reject: (error: unknown) => void
     cleanup: () => void
   }>()
 
+  function clearIdleTimer() {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer)
+      idleTimer = undefined
+    }
+  }
+
+  function scheduleIdleTerminate() {
+    clearIdleTimer()
+    if (!worker || pending.size > 0 || idleTimeoutMs <= 0) return
+    const current = worker
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined
+      if (worker === current && pending.size === 0) {
+        stop(new DOMException('Replay worker idle', 'AbortError'))
+      }
+    }, idleTimeoutMs)
+    ;(idleTimer as { unref?: () => void }).unref?.()
+  }
+
   function stop(error: unknown) {
+    clearIdleTimer()
     const previous = worker
     worker = undefined
     for (const task of pending.values()) {
@@ -35,6 +59,7 @@ export function createReplayWorker<Request extends { id: number }, Reply extends
       pending.delete(id)
       task.cleanup()
       task.resolve(event.data)
+      if (worker === instance && !pending.size) scheduleIdleTerminate()
       return true
     }
     instance.onerror = event => {
@@ -46,12 +71,17 @@ export function createReplayWorker<Request extends { id: number }, Reply extends
     return worker
   }
 
-  // null means dispatch was impossible. A dispatched task always has a terminal result,
-  // and runtime failures are never silently repeated on the UI thread.
-  async function request(payload: Omit<Request, 'id'>, signal?: AbortSignal): Promise<Reply | null> {
+  // null means Worker construction is unsupported in this environment. Once a Worker exists,
+  // postMessage/runtime failures reject directly and never silently repeat on the UI thread.
+  async function request(
+    payload: Omit<Request, 'id'>,
+    signal?: AbortSignal,
+    transfer?: Transferable[],
+  ): Promise<Reply | null> {
     signal?.throwIfAborted()
     const instance = open()
     if (!instance) return null
+    clearIdleTimer()
     const id = ++sequence
     return new Promise((resolve, reject) => {
       const abort = () => {
@@ -70,12 +100,16 @@ export function createReplayWorker<Request extends { id: number }, Reply extends
       pending.set(id, { resolve, reject, cleanup })
       signal?.addEventListener('abort', abort, { once: true })
       try {
-        instance.postMessage({ ...payload, id })
-      } catch {
+        if (transfer?.length) instance.postMessage({ ...payload, id }, transfer)
+        else instance.postMessage({ ...payload, id })
+      } catch (error) {
         pending.delete(id)
         cleanup()
-        if (!pending.size) stop(new Error(label + ' Worker dispatch failed'))
-        resolve(null)
+        const failure = error instanceof Error
+          ? error
+          : new Error(label + ' Worker dispatch failed: ' + String(error))
+        if (!pending.size) stop(failure)
+        reject(failure)
       }
     })
   }

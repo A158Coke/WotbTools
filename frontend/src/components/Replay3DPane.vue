@@ -25,7 +25,6 @@ import SegmentedControl from './SegmentedControl.vue'
 import AppButton from './AppButton.vue'
 import AnnotationToolbar from './AnnotationToolbar.vue'
 import { PLAYBACK_SPEEDS, PLAYBACK_STEP_SECONDS } from '../composables/usePlaybackTransport.js'
-import { useSceneActivity } from '../composables/useSceneActivity.js'
 import { useLoadingLongWait } from '../composables/useLoadingLongWait.js'
 import { formatPlaybackClock } from '../utils/playbackClock'
 import { teamCssVars } from '../data/mapTeamColors.js'
@@ -96,8 +95,7 @@ const {
 } = S
 
 const loadingStatus = ref(null)
-const renderActiveState = useSceneActivity(() => props.active)
-const loadingLongWait = useLoadingLongWait(store, renderActiveState)
+const loadingLongWait = useLoadingLongWait(store, renderActive)
 const stageSquare = ref(null)
 const floatingFullscreenButton = ref(null)
 const floatingSettingsEntry = ref(null)

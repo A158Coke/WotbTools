@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { Mesh, Object3D, ShaderMaterial, Texture } from 'three'
+import { collectMaterialTextures, disposeObject3D, isSharedResource } from './materialDispose.js'
 import type { GltfSceneMaterial } from './sceneryMaterialTypes.js'
 import { duckProps } from './sceneryMaterialTypes.js'
 export type { GltfSceneMaterial } from './sceneryMaterialTypes.js'
@@ -376,24 +377,16 @@ export function disposeSceneGroup(g: Object3D): { materials: number; textures: n
   const mats = new Set<THREE.Material>(), texs = new Set<Texture>()
   g.traverse((node) => {
     const o = node as Mesh
-    if (o.geometry) o.geometry.dispose()
     const ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : [])
     for (const m of ms) {
-      if (!m) continue
+      if (!m || isSharedResource(m)) continue
       mats.add(m)
-      const props = duckProps(m)
-      for (const k in props) { const v = props[k]; if (v && v.isTexture) texs.add(v as Texture) }
-      const uniforms = (m as { uniforms?: Record<string, { value?: unknown }> }).uniforms
-      if (uniforms) {
-        for (const k in uniforms) {
-          const v = uniforms[k] && uniforms[k].value as { isTexture?: unknown } | undefined
-          if (v && v.isTexture) texs.add(v as Texture)
-        }
+      for (const t of collectMaterialTextures(m)) {
+        if (!isSharedResource(t)) texs.add(t)
       }
     }
   })
-  for (const t of texs) t.dispose()
-  for (const m of mats) m.dispose()
+  disposeObject3D(g)
   clearSceneryMatCache()
   return { materials: mats.size, textures: texs.size }
 }

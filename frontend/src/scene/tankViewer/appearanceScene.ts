@@ -27,6 +27,13 @@ export function garageViewMatrix(anchor: GarageChoice['anchor']): THREE.Matrix4 
   ).invert()
 }
 
+const PARTICLE_ROOT_NAMES = new Set(['AmbientParticles', 'AmbientSprites', 'AttachmentMeshParticles', 'AttachmentParticleStripes'])
+function collectParticleRoots(root: THREE.Object3D): THREE.Object3D[] {
+  const roots: THREE.Object3D[] = []
+  root.traverse(node => { if (PARTICLE_ROOT_NAMES.has(node.name)) roots.push(node) })
+  return roots
+}
+
 type PaintPreview = { scene: number; replay: number; partial?: boolean }
 type Layer = {
   show(active: boolean): void
@@ -34,6 +41,7 @@ type Layer = {
   selectPreview?: (preview: PaintPreview) => Promise<Outcome>
   dispose(): void
   softMaterials?: THREE.ShaderMaterial[]
+  particleRoots?: THREE.Object3D[]
 }
 type Outcome = 'unsupported' | 'error' | undefined
 type LoadedLayer = { layer: Layer; partial?: boolean; bounds?: THREE.Sphere; lighting?: GarageLightRig }
@@ -90,43 +98,24 @@ export function createAppearanceScene(deps: {
     let pending: Promise<Outcome> = Promise.resolve(undefined)
     let epoch = 0
     function clear() {
-      epoch += 1
-      key = null
-      layer?.dispose()
-      layer = null
-      bounds = undefined
-      lighting = undefined
-      pending = Promise.resolve(undefined)
+      epoch += 1; key = null; layer?.dispose(); layer = null
+      bounds = undefined; lighting = undefined; pending = Promise.resolve(undefined)
     }
     return {
-      clear,
-      getBounds: () => bounds,
-      getLighting: () => lighting,
+      clear, getBounds: () => bounds, getLighting: () => lighting,
       getSoftMaterials: () => layer?.softMaterials ?? [],
-      show(active: boolean, now?: number) {
-        layer?.show(active)
-        if (active && now !== undefined) layer?.update?.(now)
-      },
-      select(next: string, load: () => Promise<LoadedLayer | null>, preview?: PaintPreview) {
+      getParticleRoots: () => layer?.particleRoots ?? [],
+      show(active: boolean, now?: number) { layer?.show(active); if (active && now !== undefined) layer?.update?.(now) },
+      select(next: string, load: (isCurrent: () => boolean) => Promise<LoadedLayer | null>, preview?: PaintPreview) {
         if (key !== next) {
-          clear()
-          key = next
+          clear(); key = next
           const stamp = epoch
-          pending = load().then(value => {
-            if (stamp !== epoch) {
-              value?.layer.dispose()
-              return undefined
-            }
+          pending = load(() => stamp === epoch).then(value => {
+            if (stamp !== epoch) { value?.layer.dispose(); return undefined }
             if (!value) return 'unsupported'
-            layer = value.layer
-            bounds = value.bounds
-            lighting = value.lighting
+            layer = value.layer; bounds = value.bounds; lighting = value.lighting
             return value.partial ? 'unsupported' : undefined
-          }).catch(() => {
-            if (stamp !== epoch) return undefined
-            key = null
-            return 'error'
-          })
+          }).catch(() => { if (stamp !== epoch) return undefined; key = null; return 'error' })
         }
         if (!preview) return pending
         const stamp = epoch
@@ -195,45 +184,26 @@ export function createAppearanceScene(deps: {
       return {
         skin,
         softMaterials: particles?.softMaterials,
-        attach() {
-          skin.visible = false
-          deps.getScene().add(skin)
-        },
-        detach() {
-          restoreTank()
-          skin.removeFromParent()
-        },
+        particleRoots: particles ? collectParticleRoots(skin) : undefined,
+        attach() { skin.visible = false; deps.getScene().add(skin) },
+        detach() { restoreTank(); skin.removeFromParent() },
         show(visible: boolean) {
           if (visible) {
             pose.sync()
             if (activeLegendary !== skin) tankWasVisible = tank.visible
-            tank.visible = false
-            activeLegendary = skin
+            tank.visible = false; activeLegendary = skin
           } else restoreTank()
           skin.visible = visible
         },
-        restart() {
-          begin = undefined
-          particles?.restart()
-          skeleton?.restart()
-        },
+        restart() { begin = undefined; particles?.restart(); skeleton?.restart() },
         update(now: number) {
-          begin ??= now
-          particles?.update(now)
-          skeleton?.update(now)
+          begin ??= now; particles?.update(now); skeleton?.update(now)
           const elapsed = now - begin
-          motion?.update(elapsed)
-          applyVisibility(elapsed)
+          motion?.update(elapsed); applyVisibility(elapsed)
           const hideAt = skin.userData.wotbAttachmentHideAt
-          if (typeof hideAt === 'number' && Number.isFinite(hideAt) && hideAt >= 0) {
-            skin.visible &&= elapsed < hideAt
-          }
+          if (typeof hideAt === 'number' && Number.isFinite(hideAt) && hideAt >= 0) skin.visible &&= elapsed < hideAt
         },
-        dispose() {
-          skeleton?.dispose()
-          motion?.dispose()
-          particles?.dispose()
-        },
+        dispose() { skeleton?.dispose(); motion?.dispose(); particles?.dispose() },
       }
     }
 
@@ -244,6 +214,7 @@ export function createAppearanceScene(deps: {
 
     return {
       get softMaterials() { return active?.softMaterials },
+      get particleRoots() { return active?.particleRoots },
       selectPreview(preview) {
         if (requested?.scene === preview.scene && requested.replay === preview.replay
             && requested.partial === preview.partial) return selection
@@ -311,7 +282,10 @@ export function createAppearanceScene(deps: {
     const bounds = deps.garageAllowed() ? garage.getBounds() : undefined
     return bounds ? Math.max(minimum, bounds.center.distanceTo(camera.position) + bounds.radius) : minimum
   }
+  let restoreAfterRender: (() => void) | null = null
+  function clearAfterRenderHook() { restoreAfterRender?.(); restoreAfterRender = null }
   function dispose() {
+    clearAfterRenderHook()
     clearTank()
     garage.clear()
     particleDepth.dispose()
@@ -322,7 +296,7 @@ export function createAppearanceScene(deps: {
     if (!tank || Number(deps.getTankId()) !== tankId) return {}
     const work: [keyof AppearanceResult, Promise<Outcome>][] = []
     if (garageChoice) {
-      work.push(['garage', garage.select(garageChoice.id, async () => {
+      work.push(['garage', garage.select(garageChoice.id, async (isCurrent) => {
         const matrix = garageViewMatrix(garageChoice.anchor)
         const { model: scene, parser } = await load('garage', garageChoice.file)
         let lighting: GarageLightRig | undefined
@@ -334,6 +308,7 @@ export function createAppearanceScene(deps: {
           deps.disposeDetachedModel(scene)
           throw error
         }
+        if (!isCurrent()) { lighting?.dispose(); deps.disposeDetachedModel(scene); return null }
         scene.applyMatrix4(matrix)
         const box = new THREE.Box3().setFromObject(scene)
         return {
@@ -369,7 +344,7 @@ export function createAppearanceScene(deps: {
       const states = attachmentPreviewStates(placement?.parts ?? [])
       const state = selectAppearancePreviewState(states, !!garageChoice, selection.attachmentState)
       const inGarage = state ? state === 'garage' : !!garageChoice
-      work.push(['attachment', attachment.select(JSON.stringify([attachmentChoice.key, state, inGarage, selection.attachmentReplay ?? 0]), async () => {
+      work.push(['attachment', attachment.select(JSON.stringify([attachmentChoice.key, state, inGarage, selection.attachmentReplay ?? 0]), async (isCurrent) => {
         if (!placement || placement.error || !placement.parts?.length) return null
         const parts = inGarage ? placement.parts : placement.parts.filter(part => !part.hangarOnly)
         const variants = attachmentVariants(parts)
@@ -407,20 +382,42 @@ export function createAppearanceScene(deps: {
         }
         const scene = new THREE.Group()
         loaded.forEach(({ mount }) => scene.add(mount))
-        const layer = sceneLayer(scene, undefined, loaded.flatMap(part => part.inactive))
-        const motion: Motion | null = setupCosmeticMotion(scene)
-        setupAttachmentMaterials(scene)
-        const effects = await Promise.all(loaded.map(({ model, parser }) => setupParticleEffects(model, parser)))
-        const skeletons = loaded.flatMap(({ model, animations }) => {
-          const animation = setupAttachmentAnimation(model, animations)
-          return animation ? [animation] : []
-        })
-        const applyVisibility = setupCosmeticVisibility(scene)
+        const inactive = loaded.flatMap(part => part.inactive)
+        let motion: Motion | null = null
+        let effects: Awaited<ReturnType<typeof setupParticleEffects>>[] = []
+        let skeletons: NonNullable<ReturnType<typeof setupAttachmentAnimation>>[] = []
+        let applyVisibility!: ReturnType<typeof setupCosmeticVisibility>
+        let layer: Layer | null = null
+        const rollback = () => {
+          skeletons.forEach(animation => animation.dispose())
+          motion?.dispose()
+          effects.forEach(effect => effect?.dispose())
+          if (layer) layer.dispose()
+          else { deps.disposeDetachedModel(scene); inactive.forEach(deps.disposeDetachedModel) }
+        }
+        try {
+          motion = setupCosmeticMotion(scene)
+          setupAttachmentMaterials(scene)
+          const settled = await Promise.allSettled(loaded.map(({ model, parser }) => setupParticleEffects(model, parser)))
+          effects = settled.flatMap(entry => entry.status === 'fulfilled' ? [entry.value] : [])
+          const failed = settled.find(entry => entry.status === 'rejected')
+          if (failed) throw failed.reason
+          skeletons = loaded.flatMap(({ model, animations }) => {
+            const animation = setupAttachmentAnimation(model, animations)
+            return animation ? [animation] : []
+          })
+          applyVisibility = setupCosmeticVisibility(scene)
+          if (!isCurrent()) { rollback(); return null }
+          layer = sceneLayer(scene, undefined, inactive)
+        } catch (error) { rollback(); throw error }
+        const attachedLayer = layer
+        const particleRoots = collectParticleRoots(scene)
         let begin: number | undefined
         return { layer: {
           softMaterials: effects.flatMap(effect => effect?.softMaterials ?? []),
+          particleRoots,
           show(active) {
-            layer.show(active)
+            attachedLayer.show(active)
             if (!active) return
             for (const { anchor, mount, local } of loaded) {
               anchor.updateWorldMatrix(true, false)
@@ -447,12 +444,7 @@ export function createAppearanceScene(deps: {
             applyVisibility(now - begin)
             skeletons.forEach(animation => animation.update(now))
           },
-          dispose() {
-            skeletons.forEach(animation => animation.dispose())
-            motion?.dispose()
-            effects.forEach(effect => effect?.dispose())
-            layer.dispose()
-          },
+          dispose: rollback,
         }, partial: placement.partial || parts.some((part, index) => (stateAssets[index]?.partial ?? part.partial) === true) }
       })])
     } else attachment.clear()
@@ -466,9 +458,24 @@ export function createAppearanceScene(deps: {
   return {
     show, select, clearTank, dispose, garageFarPlane,
     captureAttachmentDepth(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      clearAfterRenderHook()
+      const scene = deps.getScene()
       const materials = deps.paintAllowed() ? [...paint.getSoftMaterials(), ...attachment.getSoftMaterials()] : []
-      particleDepth.capture(renderer, deps.getScene(), camera, materials)
+      const excludedRoots = deps.paintAllowed() ? [...paint.getParticleRoots(), ...attachment.getParticleRoots()] : []
+      particleDepth.capture(renderer, scene, camera, materials, excludedRoots)
+      if (!materials.length) return
+      const prev = scene.onAfterRender
+      const restore = () => { if (scene.onAfterRender === wrapped) scene.onAfterRender = prev }
+      const wrapped: typeof scene.onAfterRender = (...args) => {
+        restore()
+        restoreAfterRender = null
+        particleDepth.unbind()
+        prev.apply(scene, args)
+      }
+      scene.onAfterRender = wrapped
+      restoreAfterRender = restore
     },
+    unbindAttachmentDepth() { clearAfterRenderHook(); particleDepth.unbind() },
     hasGarage: () => deps.garageAllowed() && !!garage.getBounds(),
     getVisualModel: () => activeLegendary ?? deps.getTank(),
   }

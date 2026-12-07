@@ -8,7 +8,7 @@ import { createConsumableStateResolver } from '../../utils/consumableRuntime.js'
 import { GHOST_MS } from '../../utils/battlePlayback.js'
 import { createHudFeed } from './hudFeed.js'
 import type { HudFeedStore } from './hudFeed.js'
-import { assetProvider } from '../assetProvider.js'
+import { fetchTankJsonCached } from '../agentData.js'
 import type { TransientFeedback3d } from './transientFeedback3d.js'
 import type { RuntimeVehicle } from './vehicleRuntime.js'
 import type { MarkerLabelSource } from './markerRuntime.js'
@@ -37,6 +37,7 @@ export type LabelsStore = HudFeedStore & { labelsOn: boolean; lastKnownOn: boole
 
 export interface LabelsRuntimeDeps {
   store: LabelsStore
+  assetSignal?(): AbortSignal | undefined
   getViewportSize(): { x: number; y: number }
   getCamera(): PerspectiveCamera
   getRaycaster(): THREE.Raycaster
@@ -329,13 +330,15 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
     consumableStateAt = createConsumableStateResolver(DATA as Parameters<typeof createConsumableStateResolver>[0]);
     {
       const mySession = deps.getSessionGen();
+      const signal = deps.assetSignal?.();
       const vehicles = DATA.vehicles ?? [];
       const tankIds = new Set(vehicles
         .filter((v) => v.team === DATA.meta.friendly_team && v.tank_id != null && v.tank_id > 0)
         .map((v) => v.tank_id as number));
       for (const tid of tankIds) {
-        assetProvider.json(`/tank/${tid}.json`).then((t) => {
-          if (mySession !== deps.getSessionGen() || !t || tankDataByTankId.get(tid)) return;
+        if (signal?.aborted) break;
+        fetchTankJsonCached(tid, signal).then((t) => {
+          if (signal?.aborted || mySession !== deps.getSessionGen() || !t || tankDataByTankId.get(tid)) return;
           tankDataByTankId.set(tid, t);
           labelsTime = null;
           deps.invalidate();
@@ -347,6 +350,8 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
   function resetSessionState() {
     deps.getLabelOverlay()?.clear();
     labelsTime = null; labelsWrittenMs = -Infinity;
+    labelsReloadActive = false;
+    lastMarkerSignature = '';
     reloadStateAt = () => null;
     consumableStateAt = () => [];
     tankDataByTankId = new Map();

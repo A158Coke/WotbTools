@@ -4,6 +4,7 @@ import { windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
 import { mapParticleLoopBirths, type MapParticleLoop } from './mapParticleLoops.js'
 import { makeParticleMaterial } from './ambientParticleShaders.js'
 import * as THREE from 'three'
+import { registerTextureDependency } from '../materialDispose.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
@@ -301,9 +302,9 @@ export function buildParticleGeometry(p: AmbientParticles) {
     frame[i] = p.randomFrameOnStart ? Math.floor(hash(i + 0.25) * p.frames.length) : 0
   }
   const geometry = new THREE.InstancedBufferGeometry()
-  geometry.index = QUAD.index
-  geometry.setAttribute('position', QUAD.getAttribute('position')!)
-  geometry.setAttribute('uv', QUAD.getAttribute('uv')!)
+  geometry.setIndex(new THREE.BufferAttribute(QUAD_INDICES, 1))
+  geometry.setAttribute('position', new THREE.BufferAttribute(QUAD_POSITIONS, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(QUAD_UVS, 2))
   geometry.setAttribute('aSpawn', new THREE.InstancedBufferAttribute(spawn, 3))
   geometry.setAttribute('aMotion', new THREE.InstancedBufferAttribute(motion, 4))
   geometry.setAttribute('aState', new THREE.InstancedBufferAttribute(state, 4))
@@ -317,32 +318,78 @@ export function buildParticleGeometry(p: AmbientParticles) {
   return { geometry, instances, nestedPaths: nested?.paths }
 }
 
-const QUAD = (() => {
-  const position = new Float32Array(12)
-  const uv = new Float32Array(8)
-  ;[[0, 1], [1, 1], [0, 0], [1, 0]].forEach(([x, y], i) => {
-    position.set([0, 0, 0], i * 3)
-    uv.set([x, y], i * 2)
-  })
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  geometry.setIndex([0, 2, 1, 1, 2, 3])
-  return geometry
-})()
+const QUAD_POSITIONS = new Float32Array(12)
+const QUAD_UVS = new Float32Array([0, 1, 1, 1, 0, 0, 1, 0])
+const QUAD_INDICES = new Uint16Array([0, 2, 1, 1, 2, 3])
 
-export async function buildAmbientParticles(gltf: ParsedGltf, activeVariant: string | null = null) {
+export interface AmbientParticleBuildOptions {
+  stale?: () => boolean
+  onProgress?: () => void
+}
+
+function disposeParticleMaterial(material: THREE.ShaderMaterial) {
+  for (const key of ['uFrameRects', 'uWindNoise', 'uNestedPaths'] as const) {
+    const tex = material.uniforms[key]?.value
+    if (tex instanceof THREE.Texture) tex.dispose()
+  }
+  material.dispose()
+}
+
+function disposeBuiltGroup(group: THREE.Group, materials: THREE.ShaderMaterial[]) {
+  const geometries = new Set<THREE.BufferGeometry>()
+  for (const child of group.children) {
+    const mesh = child as THREE.Mesh
+    if (mesh.geometry) geometries.add(mesh.geometry)
+  }
+  for (const material of materials) disposeParticleMaterial(material)
+  for (const geometry of geometries) geometry.dispose()
+  group.clear()
+  materials.length = 0
+}
+
+export async function buildAmbientParticles(
+  gltf: ParsedGltf,
+  activeVariant: string | null = null,
+  options: AmbientParticleBuildOptions = {},
+) {
   const entries: unknown = gltf.scene.userData.ambientParticles
   const group = new THREE.Group()
   group.name = 'AmbientParticles'
   const materials: THREE.ShaderMaterial[] = []
   const parser = gltf.parser
-  if (!parser || !Array.isArray(entries)) return { group, materials }
-  const textures = new Map<number, Promise<THREE.Texture | null>>()
-  let remaining = MAX_SCENE_INSTANCES
+  if (!parser || !Array.isArray(entries) || options.stale?.()) return { group, materials }
+  const candidates: { entry: AmbientParticles; orientations: number[] }[] = []
   for (const entry of entries) {
     if (!matchesMapVariant(entry, activeVariant) || !particlesEntry(entry)) continue
     const orientations = [1, 2, 4, 8].filter(bit => (entry.orientation ?? 1) & bit)
+    const maxPerEmitter = Math.min(MAX_EMITTER_INSTANCES, Math.floor(MAX_SCENE_INSTANCES / orientations.length))
+    const instances = particleInstanceCount(entry, maxPerEmitter)
+    if (!Number.isSafeInteger(instances) || instances <= 0 || instances > maxPerEmitter) continue
+    candidates.push({ entry, orientations })
+  }
+  const textures = new Map<number, Promise<THREE.Texture | null>>()
+  const loadTexture = (index: number) => {
+    let loading = textures.get(index)
+    if (!loading) {
+      loading = Promise.resolve()
+        .then(() => parser.getDependency('texture', index))
+        .then((texture) => {
+          if (texture instanceof THREE.Texture) registerTextureDependency(gltf.scene, texture)
+          return texture
+        })
+        .catch(() => null)
+      textures.set(index, loading)
+    }
+    return loading
+  }
+  // 并发预取所有候选粒子的去重纹理索引，保持首次出现顺序
+  for (const { entry } of candidates) loadTexture(entry.texture)
+  let remaining = MAX_SCENE_INSTANCES
+  for (const { entry, orientations } of candidates) {
+    if (options.stale?.()) {
+      disposeBuiltGroup(group, materials)
+      return { group, materials }
+    }
     const limit = Math.min(MAX_EMITTER_INSTANCES, Math.floor(remaining / orientations.length))
     const instances = particleInstanceCount(entry, limit)
     if (!Number.isSafeInteger(instances) || instances <= 0 || instances > limit) continue
@@ -351,13 +398,13 @@ export async function buildAmbientParticles(gltf: ParsedGltf, activeVariant: str
     let geometry: THREE.InstancedBufferGeometry | undefined
     let nestedPaths: NestedPaths | undefined
     const meshes: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>[] = []
+    const createdMaterials: THREE.ShaderMaterial[] = []
     try {
-      let loading = textures.get(entry.texture)
-      if (!loading) {
-        loading = Promise.resolve().then(() => parser.getDependency('texture', entry.texture)).catch(() => null)
-        textures.set(entry.texture, loading)
+      const texture = await loadTexture(entry.texture)
+      if (options.stale?.()) {
+        disposeBuiltGroup(group, materials)
+        return { group, materials }
       }
-      const texture = await loading
       if (!texture) continue
       const built = buildParticleGeometry(entry)
       geometry = built.geometry
@@ -367,6 +414,7 @@ export async function buildAmbientParticles(gltf: ParsedGltf, activeVariant: str
       // The native loop draws each enabled bit even when isLong replaces its basis.
       for (const orientation of orientations) {
         const material = makeParticleMaterial({ ...entry, orientation, offset }, texture, particleCycle(entry, instances), nestedPaths)
+        createdMaterials.push(material)
         material.userData.startEvent = entry.startEvent
         if (entry.destructibleId !== undefined) registerMapDestructionParticle(material, entry.destructibleId, offset)
         if (entry.mapSingleCycle && entry.birthWindow) {
@@ -383,10 +431,11 @@ export async function buildAmbientParticles(gltf: ParsedGltf, activeVariant: str
         materials.push(mesh.material)
       }
       remaining -= cost
+      options.onProgress?.()
     } catch {
       geometry?.dispose()
       nestedPaths?.texture.dispose()
-      for (const mesh of meshes) mesh.material.dispose()
+      for (const material of createdMaterials) disposeParticleMaterial(material)
     }
   }
   return { group, materials }
