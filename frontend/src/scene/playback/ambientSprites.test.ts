@@ -171,9 +171,9 @@ describe('scene-add sprite effects', () => {
     expect(loaded.materials[0].vertexShader).toContain('uSizeRampY[16]')
   })
 
-  it('keeps authored curves when the atlas and curves fit the vertex budget', async () => {
-    const frames = Array.from({ length: 8 }, (_, i) => [i / 8, 0, 1 / 8, 1, 0, 0, 1, 1])
-    const sizeKeys = Array.from({ length: 8 }, (_, i) => [i / 7, 1 + i / 8, 0, 0])
+  it('keeps a 32-frame atlas with 64-key size and 8-key alpha curves', async () => {
+    const frames = Array.from({ length: 32 }, (_, i) => [i / 32, 0, 1 / 32, 1, 0, 0, 1, 1])
+    const sizeKeys = Array.from({ length: 64 }, (_, i) => [i / 63, 1 + i / 64, 0, 0])
     const alphaKeys = Array.from({ length: 8 }, (_, i) => [i / 7, 1, 0, 0])
     const scene = new THREE.Group()
     scene.userData.ambientSprites = [{
@@ -182,12 +182,14 @@ describe('scene-add sprite effects', () => {
     const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
     expect(loaded.materials).toHaveLength(1)
     const material = loaded.materials[0]
-    expect(material.uniforms.uSizeRampX.value).toHaveLength(8)
+    expect(material.uniforms.uSizeRampX.value).toHaveLength(64)
     expect(material.uniforms.uAlphaRamp.value).toHaveLength(8)
-    expect(material.userData.curveBudgetDropped).toBeUndefined()
+    expect(material.vertexShader).toContain('uSizeRampX[64]')
+    expect(material.vertexShader).toContain('uAlphaRamp[8]')
+    expect(material.uniforms.uFrameData.value.image).toMatchObject({ width: 64, height: 2 })
   })
 
-  it('degrades size curves when a 64-frame atlas would exceed the 256-vector budget', async () => {
+  it('keeps 64-frame atlases and long curves out of the vertex uniform arrays', async () => {
     const frames = Array.from({ length: 64 }, (_, i) => [i / 64, 0, 1 / 64, 1, 0, 0, 1, 1])
     const sizeKeys = Array.from({ length: 64 }, (_, i) => [i / 63, 1 + i / 64, 0, 0])
     const alphaKeys = Array.from({ length: 8 }, (_, i) => [i / 7, 1, 0, 0])
@@ -198,18 +200,16 @@ describe('scene-add sprite effects', () => {
     const loaded = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
     expect(loaded.materials).toHaveLength(1)
     const material = loaded.materials[0]
-    // 64 frames alone spend 128 vectors; the two 64-key size tables would push
-    // the five curve arrays to 264 before matrices and scalars. Size ramps are
-    // dropped first, keeping the sprite and its alpha ramp.
-    expect(material.userData.curveBudgetDropped).toEqual(['sizeRamp'])
-    expect(material.defines.SIZE_KEYS).toBe(0)
-    expect(material.uniforms.uSizeRampX.value).toHaveLength(0)
-    expect(material.defines.ALPHA_RAMP).toBe(1)
+    // Frame rects and trims are sampled from the 64x2 texture; the only large
+    // uniform arrays left are the two 64-key size ramps and the 8-key alpha
+    // ramp (136 vectors, no longer 264).
+    expect(material.uniforms.uSizeRampX.value).toHaveLength(64)
     expect(material.uniforms.uAlphaRamp.value).toHaveLength(8)
-    expect(material.vertexShader).toContain('uAlphaRamp[8]')
-    const vectors = material.uniforms.uAtlas.value.length + material.uniforms.uTrim.value.length
-      + material.uniforms.uAlphaRamp.value.length
-    expect(vectors + 112).toBeLessThanOrEqual(256)
+    expect(material.uniforms.uAtlas).toBeUndefined()
+    expect(material.uniforms.uTrim).toBeUndefined()
+    expect(material.vertexShader).toContain('frameAt(frame, 1.0)')
+    expect(material.vertexShader).toContain('frameAt(frame, 0.0)')
+    expect(material.uniforms.uFrameData.value.image).toMatchObject({ width: 64, height: 2 })
   })
 
   it('keeps the authored eight-key alpha-ramp contract while size ramps grow', async () => {
@@ -234,17 +234,17 @@ describe('scene-add sprite effects', () => {
     }
     const material = makeSpriteMaterial(spriteEntry(multiFrame), new THREE.Texture())
     expect(material.defines.FRAME_COUNT).toBe(3)
-    const atlas = material.uniforms.uAtlas.value
-    const trim = material.uniforms.uTrim.value
-    expect(atlas.map((v: THREE.Vector4) => v.toArray())).toEqual([
-      [0, 0, 0.25, 0.5], [0.25, 0, 0.25, 0.5], [0.5, 0, 0.25, 0.5],
-    ])
-    expect(trim[1].toArray()).toEqual([0.3, 0.1, 0.2, 0.4])
+    const data = material.uniforms.uFrameData.value.image.data as Float32Array
+    const rect = (index: number) => Array.from(data.slice(index * 4, index * 4 + 4))
+    const trim = (index: number) => Array.from(data.slice(64 * 4 + index * 4, 64 * 4 + index * 4 + 4))
+    expect(rect(0)).toEqual([0, 0, 0.25, 0.5])
+    expect(rect(2)).toEqual([0.5, 0, 0.25, 0.5])
+    expect(trim(1).map((value) => expect.closeTo(value, 6))).toEqual([0.3, 0.1, 0.2, 0.4])
     expect(material.uniforms.uFps.value).toBe(15)
     expect(material.uniforms.uBlendFrames.value).toBe(1)
-    expect(material.vertexShader).toContain('cropUv(corner, uTrim[frame])')
-    expect(material.vertexShader).toContain('cropUv(corner, uTrim[nextFrame])')
-    expect(material.vertexShader).toContain('blendFrames ? corner : uTrim[frame].xy')
+    expect(material.vertexShader).toContain('cropUv(corner, trim)')
+    expect(material.vertexShader).toContain('cropUv(corner, nextTrim)')
+    expect(material.vertexShader).toContain('blendFrames ? corner : trim.xy')
     expect(material.fragmentShader).toContain('return vec4(0.0)')
     expect(material.fragmentShader).toContain('sampleFrame(vNextUv, vNextCrop, vNextFrameRect)')
     // Playback is a pure function of uTime: the render loop assigns the clock,

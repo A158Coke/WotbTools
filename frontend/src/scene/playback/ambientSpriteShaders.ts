@@ -81,8 +81,12 @@ export function ambientSpriteVertex(sizeXKeys: number, sizeYKeys: number, alphaK
       #endif
       ${alphaSegmentsGlsl}
       uniform vec2 uPivot;
-      uniform vec4 uAtlas[FRAME_COUNT];
-      uniform vec4 uTrim[FRAME_COUNT];
+      // Frame rectangles and trims live in a 64x2 data texture. Keeping them
+      // out of uniform arrays leaves the vertex budget for the curve tables.
+      uniform sampler2D uFrameData;
+      vec4 frameAt(int index, float row) {
+        return texture2D(uFrameData, vec2((float(index) + 0.5) / 64.0, (row + 0.5) / 2.0));
+      }
       uniform vec2 uAlpha[FADE_KEYS];
       uniform vec4 uLodDistances;
       uniform vec4 uLodMask;
@@ -205,19 +209,23 @@ export function ambientSpriteVertex(sizeXKeys: number, sizeYKeys: number, alphaK
         int nextFrame = uLoopFrames > 0.5 ? (frame + 1) % FRAME_COUNT : min(frame + 1, FRAME_COUNT - 1);
         // Place both crops in the same full sprite before blending their pixels.
         bool blendFrames = uBlendFrames > 0.5 && nextFrame != frame;
-        vCrop = blendFrames ? cropUv(corner, uTrim[frame]) : corner;
-        vNextCrop = blendFrames ? cropUv(corner, uTrim[nextFrame]) : corner;
-        vFrameRect = uAtlas[frame];
-        vNextFrameRect = uAtlas[nextFrame];
-        vAtlasUv = uAtlas[frame].xy + vCrop * uAtlas[frame].zw;
-        vNextUv = uAtlas[nextFrame].xy + vNextCrop * uAtlas[nextFrame].zw;
+        vec4 trim = frameAt(frame, 1.0);
+        vec4 nextTrim = frameAt(nextFrame, 1.0);
+        vec4 frameRect = frameAt(frame, 0.0);
+        vec4 nextFrameRect = frameAt(nextFrame, 0.0);
+        vCrop = blendFrames ? cropUv(corner, trim) : corner;
+        vNextCrop = blendFrames ? cropUv(corner, nextTrim) : corner;
+        vFrameRect = frameRect;
+        vNextFrameRect = nextFrameRect;
+        vAtlasUv = frameRect.xy + vCrop * frameRect.zw;
+        vNextUv = nextFrameRect.xy + vNextCrop * nextFrameRect.zw;
         vFrameBlend = blendFrames ? fract(frameClock) : 0.0;
         vec2 size = uSize;
         #if SIZE_KEYS > 0
           float normalizedSizeAge = age / uLife;
           size *= vec2(sizeCurveX(normalizedSizeAge), sizeCurveY(normalizedSizeAge));
         #endif
-        vec2 trimPosition = (blendFrames ? corner : uTrim[frame].xy + corner * uTrim[frame].zw) - 0.5;
+        vec2 trimPosition = (blendFrames ? corner : trim.xy + corner * trim.zw) - 0.5;
         #if NATIVE_ROTATION
           mat3 basis = uNativeBasis;
           vec2 pos = (trimPosition - 0.5 * uPivot) * size;

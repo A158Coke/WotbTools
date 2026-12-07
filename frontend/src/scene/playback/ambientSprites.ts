@@ -62,7 +62,6 @@ interface AmbientSprite {
   sizeRamp?: [SizeKey[], SizeKey[]]
   colorRamp?: [number, number, number, number][]
   follow?: { step: number; keys: Vec3[] }
-  curveBudgetDropped?: string[]
 }
 
 const axes = { camera: 0, x: 1, y: 2, z: 3 }
@@ -74,50 +73,6 @@ const ramp = (keys: unknown, maxKeys = 64): keys is SizeKey[] =>
 
 function rampUniform(keys?: SizeKey[]) {
   return keys?.map(key => new THREE.Vector4(...key)) ?? []
-}
-
-const MAX_VERTEX_UNIFORM_VECTORS = 256
-// Matrices, camera/log-depth/soft-particle scalars, base sprite scalars, fade
-// keys and the int hold arrays are not curve tables. Keep room for them.
-const VERTEX_UNIFORM_RESERVE = 112
-const OPTIONAL_CURVES = ['sizeRamp', 'frameSpeed', 'alphaSegments', 'alphaRamp', 'colorRamp'] as const
-
-function vertexArrayVectors(p: AmbientSprite): number {
-  let vectors = p.frames.length * 2 // uAtlas and uTrim
-  if (p.sizeRamp) vectors += p.sizeRamp[0].length + p.sizeRamp[1].length
-  if (p.alphaRamp) vectors += p.alphaRamp.length
-  if (p.colorRamp) vectors += p.colorRamp.length
-  if (p.alphaSegments) vectors += p.alphaSegments.keys.length
-  if (p.frameSpeed) vectors += p.frameSpeed.keys.length
-  return vectors
-}
-
-function dropCurve(p: AmbientSprite, key: typeof OPTIONAL_CURVES[number]): boolean {
-  if (p[key] === undefined) return false
-  switch (key) {
-    case 'sizeRamp': p.sizeRamp = undefined; break
-    case 'frameSpeed': p.frameSpeed = undefined; break
-    case 'alphaSegments': p.alphaSegments = undefined; break
-    case 'alphaRamp': p.alphaRamp = undefined; break
-    case 'colorRamp': p.colorRamp = undefined; break
-  }
-  return true
-}
-
-function fitVertexBudget(p: AmbientSprite): AmbientSprite {
-  if (vertexArrayVectors(p) + VERTEX_UNIFORM_RESERVE <= MAX_VERTEX_UNIFORM_VECTORS) return p
-  // Degrade optional animation curves before dropping the sprite. Size ramps
-  // go first: a 64-frame atlas keeps alpha and colour while losing only size
-  // scaling, and the remaining vector count stays inside the guaranteed
-  // 256-vector vertex uniform budget.
-  const fit = { ...p }
-  const dropped: string[] = []
-  for (const key of OPTIONAL_CURVES) {
-    if (vertexArrayVectors(fit) + VERTEX_UNIFORM_RESERVE <= MAX_VERTEX_UNIFORM_VECTORS) break
-    if (dropCurve(fit, key)) dropped.push(key)
-  }
-  if (dropped.length) fit.curveBudgetDropped = dropped
-  return fit
 }
 
 function ambientSprite(value: unknown): value is AmbientSprite {
@@ -197,11 +152,20 @@ function nativeSpriteBasis(axis: Axis, [x, y, z]: Vec3): THREE.Matrix3 {
   return basis.multiply(rotation)
 }
 
-export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
+export function makeSpriteMaterial(p: AmbientSprite, texture: THREE.Texture,
   flowTexture?: THREE.Texture | null, noiseTexture?: THREE.Texture | null,
   maskTexture?: THREE.Texture | null): THREE.ShaderMaterial {
-  const p = fitVertexBudget(p0)
   const curve = Array.isArray(p.alpha) ? p.alpha : [[0, p.alpha]]
+  const frameValues = new Float32Array(64 * 2 * 4)
+  p.frames.forEach((frame, index) => {
+    frameValues.set(frame.slice(0, 4), index * 4)
+    frameValues.set(frame.slice(4, 8), 64 * 4 + index * 4)
+  })
+  const frameData = new THREE.DataTexture(frameValues, 64, 2, THREE.RGBAFormat, THREE.FloatType)
+  frameData.minFilter = THREE.NearestFilter
+  frameData.magFilter = THREE.NearestFilter
+  frameData.generateMipmaps = false
+  frameData.needsUpdate = true
   texture.colorSpace = THREE.NoColorSpace
   return new THREE.ShaderMaterial({
     defines: {
@@ -252,8 +216,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       uPivot: { value: new THREE.Vector2(...(p.pivot ?? [0, 0])) },
       uColor: { value: new THREE.Vector3(...p.color) },
       uColorRamp: { value: p.colorRamp?.map(key => new THREE.Vector4(...key)) ?? [] },
-      uAtlas: { value: p.frames.map((frame) => new THREE.Vector4(frame[0], frame[1], frame[2], frame[3])) },
-      uTrim: { value: p.frames.map((frame) => new THREE.Vector4(frame[4], frame[5], frame[6], frame[7])) },
+      uFrameData: { value: frameData },
       uAlpha: { value: curve.map(([t, value]) => new THREE.Vector2(t, value)) },
       uDuration: { value: p.duration },
       uRepeatCount: { value: p.repeatCount ?? 0 },
@@ -273,7 +236,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       p.sizeRamp?.[0].length ?? 0, p.sizeRamp?.[1].length ?? 0, p.alphaRamp?.length ?? 0),
     fragmentShader: ambientSpriteFragment(p.blend),
     ...particleBlendState(p.blend),
-    userData: { mapFog: p.mapFog, curveBudgetDropped: p.curveBudgetDropped },
+    userData: { mapFog: p.mapFog },
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
