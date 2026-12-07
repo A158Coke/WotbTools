@@ -1,10 +1,11 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fmtDuration, mapLabel, leagueMaxByKey, ratingCellText, ratingTotalText } from '../utils/helpers.js'
 import { replayValueLabel } from '../utils/display.js'
 import { stableSortRows } from '../utils/tableSort.js'
 import { useStickyColumns } from '../utils/stickyColumns.js'
+import { useHorizontalOverflow } from '../composables/useHorizontalOverflow.ts'
 import PlayerCardList from './PlayerCardList.vue'
 import GunMarksBadge from './GunMarksBadge.vue'
 import StatStrip from './StatStrip.vue'
@@ -136,6 +137,16 @@ const { headerRefs, isStickyCol, colStyle, schedule } = useStickyColumns({
   watchCols: computed(() => props.shownCols),
 })
 
+const tableWrap = ref(null)
+const tableEl = ref(null)
+const scrollHintId = useId()
+const { hasHorizontalOverflow } = useHorizontalOverflow(tableWrap, tableEl, [
+  () => props.layout,
+  () => props.active,
+  () => props.shownCols,
+  () => props.battle?.players,
+])
+
 watch([() => props.sortKey, () => props.sortReverse], schedule)
 
 const battleStats = computed(() => {
@@ -235,8 +246,10 @@ function onCardSelect(accountId) {
       @sort="onCardSort"
       @select="onCardSelect"
     />
-    <div v-show="layout !== 'cards'" class="tablewrap">
-      <table :class="isLeague ? 'league-table' : ''">
+    <div v-show="layout !== 'cards'" ref="tableWrap" class="tablewrap" tabindex="0" role="region"
+         :aria-label="mapLabel(battle.mapName, locale) || $t('result.single_tab')"
+         :aria-describedby="hasHorizontalOverflow ? scrollHintId : undefined">
+      <table ref="tableEl" :class="isLeague ? 'league-table' : ''">
         <thead><tr>
           <th v-for="c in shownCols" :key="c.key"
               :ref="(el) => { if (c.key === 'nickname' || c.key === 'league_rating') headerRefs[c.key] = el }"
@@ -253,7 +266,8 @@ function onCardSelect(accountId) {
               @click="onRowClick(row)">
             <td v-for="c in shownCols" :key="c.key"
                 :class="{ 'sticky-col': isStickyCol(c.key), 'sticky-t1': isStickyCol(c.key) && row.team === 1, 'sticky-t2': isStickyCol(c.key) && row.team === 2 }"
-                :style="colStyle(c.key)">
+                :style="colStyle(c.key)"
+                :title="c.key === 'nickname' ? String(row.cells[c.key] ?? '') : undefined">
               <span v-if="c.key === 'tank_name'">{{ row.cells[c.key] }} <GunMarksBadge :marks="row.cells.gun_marks" /></span>
               <GunMarksBadge v-else-if="c.key === 'gun_marks'" :marks="row.cells.gun_marks" show-count />
               <span v-else-if="c.key === 'survived_label'" :class="survivalClass(row.cells[c.key])">{{ survivalLabel(row.cells[c.key]) }}</span>
@@ -272,7 +286,7 @@ function onCardSelect(accountId) {
         </tbody>
       </table>
     </div>
-    <p v-show="layout !== 'cards'" class="scroll-hint">{{ $t('result.scroll_hint') }}</p>
+    <p v-if="layout !== 'cards' && hasHorizontalOverflow" :id="scrollHintId" class="scroll-hint">{{ $t('result.scroll_hint') }}</p>
   </div>
 </template>
 

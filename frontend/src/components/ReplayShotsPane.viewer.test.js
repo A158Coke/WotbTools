@@ -157,35 +157,74 @@ describe('ReplayShotsPane → 装甲查看器交接', () => {
     author_path: 'ok', author_eid: 100, others: baseOthers,
   }
 
-  it('compact（手机）：点一发直接进入射击复现，不弹检视面板', async () => {
+  it('compact（手机）：点行主体统一打开全屏检视面板，不再直跳 3D；点详情按钮或行尾 3D 按钮才进入装甲查看器', async () => {
     parseAgentShotsFromBytes.mockResolvedValue(hitShot)
     const navigate = vi.fn()
     const wrapper = await mountPane({ navigate })
     observers.at(-1).emit(420)
     await nextTick()
+    expect(wrapper.get('[data-testid="replay-shots-pane"]').classes()).toContain('is-compact')
+    expect(wrapper.find('.shots-scope-switch').exists()).toBe(false)
     await wrapper.get('[data-testid="shot-row-2"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="shot-inspector"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="shot-inspector"]').exists()).toBe(true)
+    expect(navigate).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="shot-open-viewer"]').trigger('click')
+    await flushPromises()
     expect(navigate).toHaveBeenCalledWith({ query: expect.objectContaining({ view: 'agent-armor', shot: '2' }) })
     wrapper.unmount()
   })
 
-  it('compact（手机）离线：3D 不可用时退回本地射击详情，不丢失这一发', async () => {
+  it('行尾 3D 按钮无需先点行选中即可直达装甲查看器；连续点击不同发仅保留最新请求（viewerRequestSeq）', async () => {
+    const twoShots = {
+      shots: [
+        hitShot.shots[0],
+        { ...hitShot.shots[0], index: 5, time_s: 52.0, target_tank_id: 24577 },
+      ],
+      author_path: 'ok', author_eid: 100, others: baseOthers,
+    }
+    parseAgentShotsFromBytes.mockResolvedValue(twoShots)
+    const resolvers = []
+    shotViewerQuery.mockImplementation((shot) => new Promise((resolve) => {
+      resolvers.push({ shot, resolve })
+    }))
+    const navigate = vi.fn()
+    const wrapper = await mountPane({ navigate })
+    observers.at(-1).emit(420)
+    await nextTick()
+    // 未先点行选中（selectedIndex=null），直接点行尾 3D 按钮
+    await wrapper.get('[data-testid="shot-row-viewer-2"]').trigger('click')
+    await wrapper.get('[data-testid="shot-row-viewer-5"]').trigger('click')
+    expect(resolvers).toHaveLength(2)
+    // 后发先到、先发迟到，旧请求不得覆盖新导航
+    resolvers[1].resolve({ view: 'agent-armor', shot: '5' })
+    await flushPromises()
+    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(navigate).toHaveBeenLastCalledWith({ query: { view: 'agent-armor', shot: '5' } })
+    resolvers[0].resolve({ view: 'agent-armor', shot: '2' })
+    await flushPromises()
+    expect(navigate).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('离线：行主体仍打开本地详情；行尾或详情 3D 入口在能力检查处拒绝导航', async () => {
     parseAgentShotsFromBytes.mockResolvedValue(hitShot)
     const navigate = vi.fn()
     const wrapper = await mountPane({ navigate })
     connectivityState.state.value = 'offline'
     observers.at(-1).emit(420)
     await nextTick()
-    await wrapper.get('[data-testid="shot-row-2"]').trigger('click')
+    await wrapper.get('[data-testid="shot-row-viewer-2"]').trigger('click')
     await flushPromises()
     expect(navigate).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="shot-row-2"]').trigger('click')
+    await flushPromises()
     expect(wrapper.find('[data-testid="shot-inspector"]').exists()).toBe(true)
     connectivityState.state.value = 'online'
     wrapper.unmount()
   })
 
-  it('compact（手机）点击后、导航前断网：第二次能力检查拒绝导航，退回本地射击详情', async () => {
+  it('行尾 3D 点击后、导航前断网：第二次能力检查拒绝导航', async () => {
     parseAgentShotsFromBytes.mockResolvedValue(hitShot)
     let finishQuery
     shotViewerQuery.mockImplementationOnce(() => new Promise((resolve) => { finishQuery = resolve }))
@@ -193,14 +232,12 @@ describe('ReplayShotsPane → 装甲查看器交接', () => {
     const wrapper = await mountPane({ navigate })
     observers.at(-1).emit(420)
     await nextTick()
-    await wrapper.get('[data-testid="shot-row-2"]').trigger('click')
+    await wrapper.get('[data-testid="shot-row-viewer-2"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="shot-inspector"]').exists()).toBe(false)
     connectivityState.state.value = 'offline'
     finishQuery({ view: 'agent-armor', shot: '2' })
     await flushPromises()
     expect(navigate).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="shot-inspector"]').exists()).toBe(true)
     connectivityState.state.value = 'online'
     wrapper.unmount()
   })
@@ -235,6 +272,7 @@ describe('ReplayShotsPane → 装甲查看器交接', () => {
     await wrapper.get('[data-testid="shot-row-3"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="shot-inspector"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="shot-row-viewer-3"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="shot-open-viewer"]').exists()).toBe(false)
     expect(storeShotsForViewer).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()

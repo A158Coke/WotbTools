@@ -45,12 +45,12 @@
 
 | 档位 | 呈现 |
 |---|---|
-| 手机竖屏 | 2D 依次显示 HUD、正方形 Stage 和传输条。名册按钮打开临时对话框，选人后可在框内读详情。地图选车与 Display 仍在页面中展开。3D 沿用纵向排列的详情与两队名册 |
-| 手机横屏（740×360、844×390） | 2D 正方形 Stage 居中占满全宽、3D 横屏铺满；外壳让出（沉浸态）、HUD 一行含地图名/时钟/双方血量与比分；2D 的传输条是最底部**全宽一行**（时间轴 + 六个动作 + 名册/折叠入口 + 时间，高约 44px）。**2D 名册默认收纳（地图优先）**：传输条上的 roster 入口（Users 图标）按需展开左右浮层（dense 名册固定 30px 行、7 人不滚动，贴 Stage 左右边缘、落在地图两侧的空隙里，不盖 HUD / 传输条）；3D 名册仍是两侧常驻悬浮车道 |
+| 手机竖屏 | 2D 与 3D 统一依次显示 HUD、正方形 Stage 和传输条。名册按钮打开共享临时对话框，2D 选人后可在框内读详情，3D 选人跟随并收起对话框回到 3D 画面；场景选车与 Display 仍在页面中展开 |
+| 手机横屏（740×360、844×390） | 2D 正方形 Stage 居中占满全宽、3D 横屏铺满；外壳让出（沉浸态）、HUD 一行含地图名/时钟/双方血量与比分；2D 的传输条是最底部**全宽一行**（时间轴 + 六个动作 + 名册/折叠入口 + 时间，高约 44px）。**2D 与 3D 手机横屏名册均默认收纳（舞台优先）**：传输条上的 roster 入口（Users 图标）按需在当前会话内展开/收起左右浮层（dense 名册固定 30px 行、7 人不滚动，贴 Stage 左右边缘、不盖 HUD / 传输条），不改写持久化 `uiPrefs.showRoster` |
 | 手机全屏横屏 | **同一个**几何：`己方 │ Stage │ 敌方`（2D 正方形，3D 横屏铺满），传输控件在 Stage 之下；没有常驻侧栏，⚙ 打开的是锚定在 gear 上的 Display 浮面 |
 | 平板 / 桌面（含全屏） | `己方 │ Stage │ 敌方`（2D 正方形，3D 横屏铺满）；六个 primary 控件在中心列 Stage 之下，不存在「控件进左栏」的形态 |
 | 名册关闭（`uiPrefs.showRoster=false`） | 两侧车道与 2D 浮层入口**整体不存在**，2D Stage 仍为居中正方形；3D 横屏填满可用中心区域，竖屏保持正方形；数据、选中、详情、跟随、相机、播放与倍速都保留 |
-| 异常数据（远超 7v7） | 横向布局允许车道内滚动。2D 竖屏可在同一名册对话框内滚动到两队的最后一名 |
+| 异常数据（远超 7v7） | 横向布局允许车道内滚动。2D 与 3D 竖屏均可在同一名册对话框内滚动到两队的最后一名 |
 
 - **Recorder 视角**：己方在左、敌方在右；录像者属于 Team 2 时交换两队车道。HP 条、圆点与行边框使用己方绿／敌方红，未知视角保持中性，未识别阵营独立列在左侧。物理 `vehicle.team` 身份保持不变。
 - **列宽**：2D 名册不再拥有 Grid 列——地图 Stage 恒为全宽，正方形只由纵向预算决定（名册开合不改变地图面积，`test:browser-layout` 有独立 mapShare 度量）。展开的浮层车道宽度：宽档 `min(clamp(11rem, 16vw, 15rem), 20%)`、手机横屏 `clamp(8.25rem, 17vw, 9rem)`，与 3D 的悬浮车道同一 token 契约；地图居中时浮层落在两侧空隙里，宽度受限形态才覆盖地图侧带。横条模式下战场血量位于 16px 血条内，装填轨道等宽、厚 2px，不重复显示血量百分比。2D 可切换车辆外围的血量环，环形模式隐藏装填条；一键防遮使用类型图标、车型名及血量环。类型图标按表面独立：2D `classIcons` 只影响 2D，3D 的 `classIcons3d` 默认关闭且只在 3D 面板显式开启时替换车模。昵称与车型共用轻薄半透明毛玻璃底。玩家名开关控制战场标签，3D 名字读取回放 `nickname`。
@@ -63,8 +63,8 @@
 - **详情**：同一个 `VehicleDetailsPanel`。宽档 / 横屏是**整个战场 workspace** 顶层的可拖动浮窗（2D 宿主 `.pb-main`，3D 宿主 `.pb-root`；浮窗是宿主的直接子元素，定位、夹紧与拖动同一坐标系），可以拖到 Team 1 / Stage / Team 2 任意一栏之上；边界 = workspace 内容盒（左右 / 上内边距不算，那里是 workspace 的留白与顶部 HUD）减去受保护的传输控件。位置归 `usePlaybackDetailsPlacement.ts` 独占，不持久化；同一次打开内换车不重置用户拖过的位置，关闭后重开是新的一次。未拖过时的初始落位：点左车道 → 右侧，点右车道 → 左侧，点场景里的车 → 与它相对的一侧。手机竖屏复用 `presentation="inline"`。2D 从地图选车时详情排在传输条下方，从名册选车时详情显示在对话框内。名册可凭账号查看该帧尚无地图坐标的参战者，详情读取同一条回放轨迹，缺少的读数按未知显示。3D 详情排在传输条与名册之间。
 - **全屏**：3D 场景的传输条可见且展开时使用内联入口，加载、收起、隐藏或传输条移出视口时使用画布内的浮动按钮；手机竖屏沿用浮动样式。两处入口互斥，画布部分被站点顶栏遮住时浮动入口向下避让，侧名册展开且未隐藏 UI 时浮动入口向内让开右侧名册车道，不遮挡名册首行血量。全屏只改变容器尺寸；`document.fullscreenElement` 是权威状态。3D 进出全屏不重建场景、不丢选中 / 跟随 / 时间；控制条档位按非全屏工作台高度判定，全屏不切换紧凑 / 宽形态。
 - **2D 工具栏折叠**：传输条右端的 chevron 按钮折叠 / 展开底部工具栏（沿用现有折叠状态 owner；模式行与传输内容在流内做高度过渡，节奏沿用 3D 的 `duration-slow × 2` / `ease-standard`，不复制其 dock 状态机；支持中途反向，Reduced Motion 直接到终态）。折叠时关闭 Display 面与标注会话，工具栏行作为抽屉从布局流移出（Stage 吃满高度，仅剩右下恢复手柄；手机竖屏保留流内 44px 手柄），全屏时导航仍由回放会话托管、外壳不出现浮动菜单，展开后菜单入口恢复；展开时按钮位于工具栏右上角，折叠后只剩这个始终可触达且固定在工具栏右端的恢复入口（`aria-expanded` / `aria-controls` 指向仍在 DOM 的折叠区域；收起动画期间该区域立即 inert，完成后清理测量高度，取消时从当前可见高度接续）；折叠与展开都不动播放时刻 / 选中 / 偏好。紧凑标注态（手机横屏 + 标注打开）整行隐藏——标注工具条接替传输行，折叠按钮随之消失（此时不存在指向被隐藏内容的 aria-expanded）。
-- **2D 名册开关**由传输条承载。手机竖屏打开对话框后，点选车辆可读详情，关闭详情回到选中行。关闭名册或按 Esc 后，焦点回到入口，原战场位置和播放时刻得以保留。手机横屏默认收起两侧名册，桌面和平板默认展开。开合状态仅在当前会话有效，Display 中的 `uiPrefs.showRoster` 控制名册入口与车道的可见性。
-- **Display**：`PlaybackDisplaySurface.vue` 是 gear 锚定的配置面（不可拖动），与可拖动的 Details 语义分离。宽档 / 横屏是绝对定位浮层，优先开在 gear 上方、右侧空间不足向左平移、上方高度不足改用下方，并夹在 workspace 内；竖屏是 100% 宽的流内面（有界内部滚动），顺序由宿主自己给——2D 的 `.pb-main` 竖屏下就是文档流，3D 的 `.portrait-flow` 有显式 order 阶梯。
+- **2D / 3D 名册开关**均由传输条承载（全端含手机竖屏可见）。手机竖屏打开共享名册对话框：2D 点选车辆可读详情、关闭详情回到选中行；3D 点选车辆切换跟随并收起对话框；关闭名册或按 Esc 后焦点回到入口，原战场位置和播放时刻保留。手机横屏默认收起两侧名册，桌面和平板默认展开。开合状态仅在当前会话有效，不改写持久化偏好；Display 中的 `uiPrefs.showRoster` 统一控制名册入口与车道的可见性。
+- **Display**：`PlaybackDisplaySurface.vue` 是 gear 锚定的配置面（不可拖动），关闭按钮统一置顶，与可拖动的 Details 语义分离。宽档 / 横屏是绝对定位浮层，优先开在传输条（`.pb-transport-slot` / `.controls`）上方、右侧空间不足向左平移、上方高度不足改用下方，按 `visualViewport` 与工作台边界夹紧并限制最大宽度；竖屏是 100% 宽的流内面（有界内部滚动且隔离滚动链），顺序由宿主自己给——2D 的 `.pb-main` 竖屏下就是文档流，3D 的 `.portrait-flow` 有显式 order 阶梯。
 
 ## Android 手机 App：自动横屏全屏（2D / 3D / 射击复现）
 
@@ -78,7 +78,7 @@
 ## 稳定边界
 
 - Playback 2D/3D 共用 `usePlaybackPhoneForm()` / `PLAYBACK_MOBILE_QUERY`：844×390 coarse 手机横屏仍用 compact transport 与二级面板；3D CSS 由根 `.phone-form` 驱动，不单凭宽度切回 tablet。真正平板保留 tablet。共享 `usePlaybackFullscreen` 只在当前 target 拥有 `document.fullscreenElement` 时报告全屏；另一个 keep-alive 面板不冒认或退出别人的全屏。场景宿主的全屏入口统一由 `SceneFullscreenButton` / `usePlaybackFullscreen` 提供：地图预览、装甲等宿主使用根元素右上角的浮动按钮；Replay 2D/3D 手机横屏把入口内联进传输条；2D 手机横屏的 compact annotation 把同一个按钮移到标注工具条右侧（DOM 中仍只有一个入口，关闭标注后回到传输条）。2D/3D 手机竖屏用右上浮动入口（名册在传输条下方，不遮挡），2D/3D 隐藏全部 UI 时显示右上浮动入口，恢复控件让开其命中区。Replay 3D 的距离滑条 `SceneDistanceSlider` 在手机横屏固定在右侧名册车道左侧、传输条上方，使用竖向大轨道（轨道 160–260px、拇指 ≥26px、命中区 ≥40px；标签横排避免加宽右侧通道；2026-11-29 用户裁定优先可精调与右手可达，不再压成 ≤64px 紧凑单行）；Map Preview 3D 仍用竖向布局停在全屏按钮下方。滑条仅手机横屏显示——判据与布局同一 `usePlaybackPortraitViewport`；free/top 可用，Follow/Recorder 隐藏；值由场景 `cameraDistanceState()` 从相机真实状态反推，`setCameraDistance()` 只改真实相机位置/OrbitControls 半径，FOV 不变、无第二套倍率状态。landscape orientation 尝试只属于 phone 的自身全屏。
-- 3D 名册没有「临时名册面」：竖屏走纵向流，其余一律两侧常驻车道（见上表）。`uiPrefs.showRoster` 是唯一的呈现偏好，隐藏不能清空名册、selection、follow 或播放时刻。
+- 3D 与 2D 统一名册交互契约：手机竖屏通过共享临时名册对话框打开，手机横屏默认收纳、传输条一键展开/收起，桌面和平板默认两侧常驻车道（见上表）。`uiPrefs.showRoster` 是唯一的持久化总开关，隐藏不能清空名册、selection、follow 或播放时刻；传输条开合仅维护会话态，不改写 `uiPrefs.showRoster`。
 - `Replay3DPane` 独占 selected vehicle；`Replay3DPane` 同时独占 3D drawing 的 history/tool/color/width/visibility，`playbackScene` 只拥有 pointer/touch ownership、surface/ground picking、draft 与 GPU geometry；annotation 以 semantic XZ 为 canonical（scene 在边界做 x 取负）；3D 点可携带 optional session-local `surfaceY` / `surfaceN`，只用于 selected-surface projection / 倾斜截面，不持久化、不进入 2D。`onAnnotationCommit` / `onAnnotationErase` 每次 gesture 最多各一次；工具关闭 / 换场 / 组件销毁都会取消未提交 draft 并恢复 OrbitControls。场景 raycast 执行选择、打开共享 `VehicleDetailsPanel.vue` 并跟随；3D roster 行选择并跟随。`store.cam` 取 `free` / `top` / `follow` / `recorder`，recorder 下点车只选中不跟随：Follow 没有相机档位，只由点击车辆或 roster 进入；`top`（固定）是持续的总览模式（OrbitControls 绕**地图中心**旋转/缩放，selection 保持不变）；控制条的 `俯视` 按钮是一次性回到俯视机位的动作，完成后是 Free。切换 capability 打开 2D/3D/射击/AI 时自动把当前视窗垂直居中（3D 先居中 lazy loading 外壳，真实视窗就绪且位置变化时再定位一次；其他能力在就绪后定位一次；切走即撤销）。2D / 3D 共用 canonical evidence；3D 在 canonical 就绪前保留场景身份 / 权威 HP / 阵亡基础子集，就绪后按账号增强统计、日志与装备状态（见文末 canonical parity），不伪造缺失伤害统计；详情开关不重建场景或重新解析。（`selected` 与 `followed` 是独立状态；3D 行点击选择并跟随，场景点击选择、打开详情并跟随。）
 
 - Free 相机低于当前渲染地形三角面时会被地形约束托起；其绝对 Y 硬上限与 Top 总览的默认高度相同。缺少有效高度场或位于覆盖范围外时不施加地面约束。移动端触屏相机契约由宿主经 `sceneApi.setMobileTouch()` 下发：Free 单指=贴地平移、Fixed 单指=OrbitControls 左键式旋转、**双指不承担任何相机控制**（取消 look/pinch 意图分类，OrbitControls 双指 DOLLY_PAN 关闭）；桌面鼠标/键盘/滚轮行为不变。
@@ -91,7 +91,7 @@
 - 3D 射击复现的 hash6 解码盒只取坦克数据里的客户端 `collision_boxes`（Parameters YAML 的部件代理盒，也是服务器量化框）；盒缺失时设置 `__segBoxMissing` 并在统一判定入口阻断（world 初始化、时间轴重判、换弹都覆盖，清除旧结果；普通相机点击不受影响），同时在常显 `#shot-replay-error` 错误条展示原因（不进入 debug details/隐藏面板），**不从 collision.glb 的装甲网格自算 AABB**——网格 AABB 与客户端量化框不是同一份数据。
 - 「查看弹着点 / 世界视图」切换（`installViewSwitch`）：查看弹着点**每次点击都重新吸附**（拖动后再点不再是空操作）——目标取弹着点证据优先级 DecodeShotSegment P1 > 弹着点标注 > 几何射线求交 > 射线投影兜底（保证镜头-目标轴始终沿弹道来向、目标距镜头 15 m，与 `browser-armor-shot-readiness` 门禁口径一致）；世界视图恢复进入弹着点视角前的机位（重复吸附不覆盖该快照）。命中弹默认场景**无任何场景标注**：弹道弦/发射点/速度向量/服务器终点维持 MISS 结果才显示，红色弹着点标记、DecodeShotSegment P1/P2 段校验标记、炮闩/基准点等仅 debug 模式可见，移动方向标注（行进箭头 + tick 路径）已删除。
 - 无主装甲门禁（`require_primary`）命中时 `penetration.js` 返回 `blocked_no_primary`，结果卡同步禁用概率链与满伤回填：保持 BLOCKED/0%，不会重新显示「可能击穿」或满伤；续飞路径同样传递该标记。
-- 射击面板按容器宽度使用 Master–Detail（expanded 常驻详情 / medium 有界双栏 / compact 模态详情）；窄屏详情经 `<Teleport to="body">` 脱离工作台局部层叠上下文（全屏时保留在全屏子树内），扣除顶栏与上下安全区，并在切走或 KeepAlive 停用时关闭，同时保留焦点约束与关闭后焦点恢复。expanded / medium 双栏下详情卡 `position: sticky` 吸附在应用顶栏之下（按 `--scrollport-height` 封顶 + 内部滚动），列表滚到很深时详情卡保持可见。命中弹「在装甲查看器里打开」通过既有本地交接通道只保存当前筛选内可检查的命中弹，保留原始索引与时间，随后经注入的 `navigate` 打开装甲页。
+- 射击面板按容器宽度使用 Master–Detail（expanded 常驻详情 / medium 有界双栏 / compact 模态详情）；全端点击射击行统一先打开详情面板，并在可复现行的行尾与详情面板内均提供明确的 3D 装甲查看器入口（全端共用同一射击者下拉，不重复渲染分段开关）。窄屏详情经 `<Teleport to="body">` 脱离工作台局部层叠上下文（全屏时保留在全屏子树内），扣除顶栏与上下安全区，并在切走或 KeepAlive 停用时关闭，同时保留焦点约束与关闭后焦点恢复。expanded / medium 双栏下详情卡 `position: sticky` 吸附在应用顶栏之下（按 `--scrollport-height` 封顶 + 内部滚动），列表滚到很深时详情卡保持可见。命中弹「在装甲查看器里打开」通过既有本地交接通道只保存当前筛选内可检查的命中弹，保留原始索引与时间，随后经注入的 `navigate` 打开装甲页。
 - 装甲页逐发导航复用 `scene/agentData.ts` 的 `shotViewerQuery` 和 Router：上一发 / 下一发保持当前命中快照，返回恢复列表。相同页面 query 更新时先销毁旧场景再重建 DOM 契约；迟到的 snapshot、模型加载、计时器和状态回调不能覆盖下一发。页面顶部展示双方车型、记录时间、结果和伤害；模拟参数与记录结果明确分开，技术证据默认折叠。
 - AI/Playback 详细接口与回放管线以以下文档为准，不在本索引重复维护：
   - [`docs/architecture/ai-review.md`](../architecture/ai-review.md)
@@ -148,7 +148,7 @@ Playback 布局有两条**真实浏览器门禁**（jsdom / happy-dom 没有布�
 
 3D 回放控制条在手机横屏与高度 ≤ 700px 的工作台保留两行：镜头 / GLB / Drawing 工具行独占一行、时间轴与主按钮合在下一行；镜头与 GLB 始终在工具栏、不收进「显示」面板，绘制期间工具条占时间轴的位置。工具栏右侧支持收起／展开，默认展开（3D；2D 的折叠入口在传输条右端，见上「2D 工具栏折叠」）。收起时 controls 作为抽屉从 docked 布局流移出、Stage 吃满高度，仅保留右下恢复手柄；全屏收起态导航仍由回放会话托管、不出现外壳浮动按钮，展开后菜单入口恢复；播放继续，进度、倍速、选车和相机保持；切换文件恢复展开（3D），全屏和视口变化保留状态。此开关独立于“隐藏全部 UI”。Drawing 打开时收起 controls 会同时关闭 drawing 并取消未提交草稿；打开 Display / 隐藏全部 UI / 切换能力同样关闭 drawing。窄容器（workspace inline-size < 640px，如 600×320 沉浸态 + 真实 Shell 导航托管）传输条时钟让位给紧凑 HUD 中心列的同一时钟（pb-hud-time，可触达替代），时间轴下限同步 120 → 96px——导航 + 九控件 + 时间轴 + 折叠入口的 min-content 在该宽度超出行宽，不收缩时钟会溢出视口并与折叠按钮重叠（真实 Shell 场景 pb-shellnav-600x320 锁定此契约）。
 
-2D/3D 共用 primary composition `-5 / Play-Pause / +5 / current speed / Fullscreen / Display`。速度选项按需展开；六个控件都保留自身触控目标。HUD、Stage 与 Transport 形成一个紧凑的中央栈。2D Stage 保持正方形；3D canvas 横屏填满可用中央宽高、竖屏保持正方形。横向名册将录像者友军排在左侧、敌军排在右侧。竖屏的 2D 名册由传输条打开，3D 名册沿页面纵向排列。名册宽度在工作台相对范围内有界增长。视口容量与实测 persistent HUD/Transport 高度决定 Stage 容量；滚动、选择和展示切换不重建 renderer、不重新解析回放、不重新加载资产。
+2D/3D 共用 primary composition `-5 / Play-Pause / +5 / current speed / Fullscreen / Display`。速度选项按需展开；六个控件都保留自身触控目标。HUD、Stage 与 Transport 形成一个紧凑的中央栈。2D Stage 保持正方形；3D canvas 横屏填满可用中央宽高、竖屏保持正方形。横向名册将录像者友军排在左侧、敌军排在右侧（手机横屏默认收纳、传输条一键展开）。竖屏的 2D 与 3D 名册均由传输条打开共享临时对话框。名册宽度在工作台相对范围内有界增长。视口容量与实测 persistent HUD/Transport 高度决定 Stage 容量；滚动、选择和展示切换不重建 renderer、不重新解析回放、不重新加载资产。
 
 3D 性能设置是标题栏锚定的非模态下拉面。全屏时改用当前回放根内的入口和宿主。加载就绪或传输条滚动造成设置入口切换时，已打开的面板跟随当前入口定位，保留草稿，按 Esc 关闭后焦点回到当前入口。手机面板内部滚动，有浮动全屏入口时为它留出触控区域。加载进度与资产降级反馈均位于画布内，设置开合、资产提示出现或关闭均不改变画布尺寸。
 

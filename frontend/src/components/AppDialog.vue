@@ -24,6 +24,17 @@ const content = ref(null)
 const layer = ref(0)
 
 let opener = null
+let pointerDownInside = false
+function onScrimPointerDown(event) {
+  pointerDownInside = event.target !== event.currentTarget
+}
+function onScrimClick() {
+  if (pointerDownInside) {
+    pointerDownInside = false
+    return
+  }
+  if (props.closeOnScrim) emit('close')
+}
 function restoreOpener(panel = content.value?.$el) {
   const activeModal = document.activeElement?.closest('[role="dialog"][aria-modal="true"]')
   if (opener?.isConnected && typeof opener.focus === 'function' && (!activeModal || activeModal === panel)) opener.focus({ preventScroll: true })
@@ -58,6 +69,7 @@ function syncLayer(open) {
 }
 
 watch(() => props.open, (open) => {
+  pointerDownInside = false
   syncLayer(open)
   if (open) opener = props.returnFocusTo ?? document.activeElement
   else if (props.keepMounted) nextTick(() => restoreOpener())
@@ -75,7 +87,9 @@ onBeforeUnmount(() => syncLayer(false))
         :class="scrimClass"
         :style="{ zIndex: `calc(var(--z-dialog) + ${layer})` }"
         data-testid="dialog-scrim"
-        @click.self="closeOnScrim && emit('close')"
+        @pointerdown="onScrimPointerDown"
+        @touchstart="onScrimPointerDown"
+        @click.self="onScrimClick"
       >
         <DialogContent
           ref="content"

@@ -270,10 +270,12 @@ describe('AgentTankopedia', () => {
     expect(wrapper.find('[data-testid="tank-detail-error"]').exists()).toBe(true)
   })
 
-  it('手机：筛选收进 sheet，已生效条件显示为 chip，可移除', async () => {
+  it('手机：高频筛选顶部常驻，已生效条件显示为 chip 可移除，更多筛选原地展开（无遮屏 Sheet）', async () => {
     layout.compact = true
     const { wrapper, router } = await mountAt({ nation: 'ussr' })
+    expect(wrapper.find('[data-testid="tank-filters-primary"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="tank-filters"]').exists()).toBe(false)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     const chips = wrapper.findAll('[data-testid="filter-chip"]')
     expect(chips).toHaveLength(1)
     await chips[0].trigger('click')
@@ -281,7 +283,10 @@ describe('AgentTankopedia', () => {
     expect(router.currentRoute.value.query).toEqual({ view: 'agent-tankopedia' })
     await wrapper.find('[data-testid="filter-toggle"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[role="dialog"] [data-testid="tank-filters"]').exists()).toBe(true)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tank-filters"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="tank-filters"] #tp-category').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="tank-filters"] #tp-sort').exists()).toBe(true)
   })
 
   it('俯仰角与弹种数值按紧凑小数呈现，不直出 f32 扩宽尾数', async () => {

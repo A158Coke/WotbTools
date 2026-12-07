@@ -248,33 +248,30 @@ async function runMobileScenario(env, scenario) {
     check(failures, picker.pickerFilterToggle && Math.min(picker.pickerFilterToggle.width, picker.pickerFilterToggle.height) >= 43.5,
       `${label}: 筛选入口 ${JSON.stringify(picker.pickerFilterToggle)}，低于 44px`)
     if (picker.pickerFilterToggle) {
+      const initialFilters = await page.probe(pickerInlineFiltersProbe)
+      check(failures, !initialFilters.sheet && initialFilters.primaryBoxes.every(box => box?.visible && box.height >= 43.5 && box.width >= 43.5),
+        `${label}: 选车常驻高频筛选缺失、弹出 Sheet 或低于 44px（${JSON.stringify(initialFilters)}）`)
       await page.tap({
         x: picker.pickerFilterToggle.left + Math.round(picker.pickerFilterToggle.width / 2),
         y: picker.pickerFilterToggle.top + Math.round(picker.pickerFilterToggle.height / 2),
         touch: scenario.touch,
       })
-      const sheet = await page.waitForValue(`(${pickerSheetProbe.toString()})()`, value => value?.sheet === true && value.boxes.every(box => box?.visible),
-        { timeout: 5000, label: 'picker filter sheet' }).catch(() => null)
-      check(failures, !!sheet && sheet.boxes.every(box => box && box.height >= 43.5) && sheet.done && sheet.done.height >= 43.5,
-        `${label}: 筛选 sheet 的筛选控件/完成按钮缺失或低于 44px（boxes=${JSON.stringify(sheet?.boxes)} done=${JSON.stringify(sheet?.done)}）`)
-      await page.waitForValue(`document.getAnimations().every(animation => animation.playState !== 'running')`, value => value === true,
-        { timeout: 3000, label: 'sheet enter animation settled' }).catch(() => {})
-      const done = await page.evaluate(`(() => {
-        const el = document.querySelector('[data-testid="filter-sheet-done"]')
-        if (!el) return null
-        const rect = el.getBoundingClientRect()
-        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, visible: rect.width > 0 && rect.height > 0 }
-      })()`)
-      check(failures, !!done?.visible, `${label}: 筛选 sheet 缺少可点击的「完成」按钮`)
-      if (done?.visible) {
-        await page.tap({ x: done.x, y: done.y, touch: scenario.touch })
-      }
-      await page.waitForValue(`!document.querySelector('[role="dialog"] [data-testid="tank-filters"]')`, value => value === true,
-        { timeout: 5000, label: 'picker filter sheet closed' }).catch(() => {})
+      const expandedFilters = await page.waitForValue(`(${pickerInlineFiltersProbe.toString()})()`, value => value?.moreOpen === true && value.moreBoxes.every(box => box?.visible),
+        { timeout: 5000, label: 'picker inline more filters' }).catch(() => null)
+      check(failures, !!expandedFilters && !expandedFilters.sheet && expandedFilters.resultsVisible
+        && expandedFilters.moreBoxes.every(box => box && box.height >= 43.5 && box.width >= 43.5),
+        `${label}: 选车原地展开次要筛选缺失、弹出 Sheet、遮挡列表或低于 44px（${JSON.stringify(expandedFilters)}）`)
+      await page.tap({
+        x: picker.pickerFilterToggle.left + Math.round(picker.pickerFilterToggle.width / 2),
+        y: picker.pickerFilterToggle.top + Math.round(picker.pickerFilterToggle.height / 2),
+        touch: scenario.touch,
+      })
+      const collapsedFilters = await page.waitForValue(`!document.querySelector('[data-testid="tank-filters"]')`, value => value === true,
+        { timeout: 5000, label: 'picker inline more filters collapsed' }).then(() => true).catch(() => false)
+      check(failures, collapsedFilters, `${label}: 再次点击更多筛选未能原地收起`)
       const released = await page.waitForValue(`getComputedStyle(document.body).pointerEvents !== 'none'`, value => value === true,
         { timeout: 3000, label: 'body pointer-events released' }).then(() => true).catch(() => false)
-      const releaseState = released ? null : await page.evaluate(`JSON.stringify({ style: document.body.getAttribute('style'), layers: [...document.querySelectorAll('[data-dismissable-layer],[data-state]')].filter(e => /sheet|dialog|drawer/i.test(e.className + e.getAttribute('role'))).map(e => e.className + '|' + e.getAttribute('data-state')), scrims: document.querySelectorAll('[data-testid=sheet-scrim]').length, sheets: document.querySelectorAll('.sheet').length })`)
-      check(failures, released, `${label}: 筛选 sheet 关闭后 body 仍是 pointer-events: none ${releaseState || ''}`)
+      check(failures, released, `${label}: 筛选操作后 body 仍是 pointer-events: none`)
     }
     await page.tap({ x: picker.pickerClose.left + Math.round(picker.pickerClose.width / 2), y: picker.pickerClose.top + Math.round(picker.pickerClose.height / 2), touch: scenario.touch })
     const closed = await page.waitForValue(`document.querySelector('#tank-picker').classList.contains('open')`, (value) => value === false, { timeout: 5000, label: 'tank picker closed' })
@@ -936,20 +933,23 @@ function pickerCardsProbe() {
     wheel: { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) },
   }
 }
-function pickerSheetProbe() {
-  const sheet = document.querySelector('[role="dialog"] [data-testid="tank-filters"]')
-  const boxes = ['#tp-tier', '#tp-nation', '#tp-type', '#tp-sort'].map(selector => {
+function pickerInlineFiltersProbe() {
+  const measure = selector => {
     const el = document.querySelector(selector)
     if (!el) return null
     const rect = el.getBoundingClientRect()
     return { width: Math.round(rect.width), height: Math.round(rect.height), visible: rect.width > 0 && rect.height > 0 }
-  })
-  const doneEl = document.querySelector('[data-testid="filter-sheet-done"]')
-  const doneRect = doneEl ? doneEl.getBoundingClientRect() : null
-  const done = doneRect
-    ? { width: Math.round(doneRect.width), height: Math.round(doneRect.height), visible: doneRect.width > 0 && doneRect.height > 0 }
-    : null
-  return { sheet: !!sheet, boxes, done }
+  }
+  const results = document.querySelector('#tp-grid')
+  const resultsRect = results ? results.getBoundingClientRect() : null
+  return {
+    sheet: !!document.querySelector('.sheet'),
+    moreOpen: document.querySelector('[data-testid="filter-toggle"]')?.getAttribute('aria-expanded') === 'true'
+      && !!document.querySelector('[data-testid="tank-filters"]'),
+    primaryBoxes: ['#tp-tier', '#tp-nation', '#tp-type'].map(measure),
+    moreBoxes: ['#tp-category', '#tp-sort'].map(measure),
+    resultsVisible: !!resultsRect && resultsRect.width > 0 && resultsRect.height > 0,
+  }
 }
 async function runPickerCardsScenario(env, scenario) {
   const failures = []

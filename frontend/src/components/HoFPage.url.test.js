@@ -162,7 +162,11 @@ describe('HoFPage 手机布局', () => {
     layout.compact = true
     lbApi.hofVehicleOptions.mockResolvedValue([])
     lbApi.hofList.mockResolvedValue({
-      items: [{ id: 1, rank: 1, nickname: 'A', tankId: 7, tankName: 'Leopard 1', battleType: 'RANDOM', damageDealt: 10483, mapName: 'm', replayAvailable: true }],
+      items: [{
+        id: 1, rank: 1, nickname: 'A', tankId: 7, tankName: 'Leopard 1', battleType: 'RANDOM',
+        damageDealt: 10483, mapName: 'm', version: '11.15.0_eu', battleTime: '2026-08-20T10:00:00Z',
+        createdAt: '2026-08-21T12:30:00Z', replayAvailable: true,
+      }],
       page: 1, size: 50, totalItems: 1, totalPages: 1,
     })
   })
@@ -175,15 +179,37 @@ describe('HoFPage 手机布局', () => {
     return wrapper
   }
 
-  it('默认只显示「筛选」按钮与卡片，工具栏收起；点筛选打开 sheet', async () => {
+  it('默认紧凑表格 + 原地高频筛选（无 Sheet）；支持原地展开次高频筛选与表格/卡片无损切换', async () => {
     const wrapper = await mountCompact()
-    expect(wrapper.find('[data-testid="hof-cards"]').exists()).toBe(true)
-    expect(wrapper.find('.tablewrap').exists()).toBe(false)
-    expect(wrapper.find('.lb-toolbar').exists()).toBe(false)
-    await wrapper.findAll('[data-testid="filter-toggle"]')[0].trigger('click')
-    expect(wrapper.find('.lb-toolbar-host.is-sheet .lb-toolbar').exists()).toBe(true)
-    await wrapper.get('[data-testid="filter-done"]').trigger('click')
-    expect(wrapper.find('.lb-toolbar').exists()).toBe(false)
+    const single = wrapper.get('[data-hof-pane="single"]')
+    expect(single.find('.tablewrap').exists()).toBe(true)
+    expect(single.find('[data-testid="hof-cards"]').exists()).toBe(false)
+    expect(single.find('[data-testid="hof-primary-filters"] .hof-vehicle-select').exists()).toBe(true)
+    expect(single.find('[data-testid="hof-primary-filters"] .lb-nick-input').exists()).toBe(true)
+    expect(single.find('[data-testid="hof-more-filters"]').exists()).toBe(false)
+    expect(wrapper.find('.sheet').exists()).toBe(false)
+    expect(wrapper.findAll('.dialog-scrim').every(scrim => (scrim.attributes('style') || '').includes('display: none'))).toBe(true)
+
+    await single.get('[data-testid="filter-toggle"]').trigger('click')
+    expect(single.get('[data-testid="filter-toggle"]').attributes('aria-expanded')).toBe('true')
+    expect(single.find('[data-testid="hof-more-filters"]').exists()).toBe(true)
+    expect(wrapper.find('.sheet').exists()).toBe(false)
+    expect(wrapper.findAll('.dialog-scrim').every(scrim => (scrim.attributes('style') || '').includes('display: none'))).toBe(true)
+    await single.get('[data-testid="filter-toggle"]').trigger('click')
+    expect(single.find('[data-testid="hof-more-filters"]').exists()).toBe(false)
+
+    await single.get('[data-testid="hof-layout-cards"]').trigger('click')
+    expect(single.find('[data-testid="hof-cards"]').exists()).toBe(true)
+    expect(single.find('.tablewrap').exists()).toBe(false)
+    const cardText = single.get('[data-testid="hof-cards"] .lb-card').text()
+    expect(cardText).toContain('11.15.0')
+    expect(cardText).toContain('2026-08-21T12:30:00Z')
+    expect(cardText).toContain('hof.version')
+    expect(cardText).toContain('hof.upload_time')
+
+    await single.get('[data-testid="hof-layout-table"]').trigger('click')
+    expect(single.find('.tablewrap').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('已生效的筛选显示为 chip；移除 chip 清掉该条件并重新请求', async () => {
@@ -194,9 +220,10 @@ describe('HoFPage 手机布局', () => {
     await wrapper.find('[data-testid="filter-chip"][data-key="bt"]').trigger('click')
     await flushPromises()
     expect(lbApi.hofList).toHaveBeenCalledWith(expect.objectContaining({ battleType: '', nickname: 'abc', page: 1 }))
+    wrapper.unmount()
   })
 
-  it('三环手机卡片右侧高亮主值展示三环场数，场均移入左侧副信息', async () => {
+  it('三环手机端默认紧凑表格 + 3 维筛选顶部常驻，切卡片后右侧主值仍高亮三环场数', async () => {
     lbApi.hofMark3List.mockResolvedValue({
       vehicleId: null,
       vehicleName: '',
@@ -210,7 +237,14 @@ describe('HoFPage 手机布局', () => {
       totalPages: 1,
     })
     const wrapper = await mountCompact({ tab: 'mark3' })
-    const cards = wrapper.findAll('[data-testid="mark3-cards"] .lb-card')
+    const mark3 = wrapper.get('[data-hof-pane="mark3"]')
+    expect(mark3.find('.tablewrap').exists()).toBe(true)
+    expect(mark3.find('[data-testid="filter-toggle"]').exists()).toBe(false)
+    expect(mark3.findAll('.mark3-filter select')).toHaveLength(2)
+    expect(mark3.find('.mark3-vehicle-select').exists()).toBe(true)
+
+    await mark3.get('[data-testid="hof-layout-cards"]').trigger('click')
+    const cards = mark3.findAll('[data-testid="mark3-cards"] .lb-card')
     expect(cards).toHaveLength(2)
     expect(cards[0].get('.lb-card-value').text()).toContain('76')
     expect(cards[0].get('.lb-card-value').text()).toContain('mark3.battleCount')

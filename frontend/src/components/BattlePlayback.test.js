@@ -150,4 +150,49 @@ describe('BattlePlayback orchestrator integration', () => {
       app.remove()
     }
   })
+
+  it('2D 手机竖屏通过共享 PlaybackPortraitRosterDialog 开关名册并保留选车详情与焦点回归', async () => {
+    const savedMatchMedia = window.matchMedia
+    vi.stubGlobal('innerWidth', 390)
+    vi.stubGlobal('matchMedia', (query) => ({
+      matches: query.includes('pointer: coarse') || query.includes('orientation: portrait') || query.includes('width < 768px'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    const host = document.createElement('div')
+    document.body.append(host)
+    try {
+      const wrapper = mount(BattlePlayback, {
+        props: { playbackV2: dataset },
+        global: { mocks: { $t: key => key } },
+        attachTo: host,
+      })
+      await flushPromises()
+      const dialogComp = wrapper.findComponent({ name: 'PlaybackPortraitRosterDialog' })
+      expect(dialogComp.exists()).toBe(true)
+      const entry = wrapper.get('[data-test="pb-roster-entry"]')
+      expect(entry.attributes('aria-haspopup')).toBe('dialog')
+      await entry.trigger('click')
+      await flushPromises()
+      const dialog = document.body.querySelector('[data-test="pb-roster-dialog"]')
+      expect(dialog).not.toBeNull()
+      const row = dialog.querySelector('[data-test="pb-roster-row"]')
+      expect(row).not.toBeNull()
+      row.click()
+      await flushPromises()
+      expect(dialog.querySelector('[data-test="pb-sb-close"]')).not.toBeNull()
+      dialog.querySelector('[data-test="pb-sb-close"]').click()
+      await flushPromises()
+      expect(dialog.querySelector('[data-test="pb-roster-row"]')).not.toBeNull()
+      dialog.querySelector('.dialog-close').click()
+      await flushPromises()
+      expect(document.body.querySelector('[data-test="pb-roster-dialog"]')).toBeNull()
+      wrapper.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.stubGlobal('matchMedia', savedMatchMedia)
+      host.remove()
+    }
+  })
 })

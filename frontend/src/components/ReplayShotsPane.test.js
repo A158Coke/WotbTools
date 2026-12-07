@@ -350,12 +350,13 @@ describe('ReplayShotsPane Master–Detail 与可访问性', () => {
     wrapper.unmount()
   })
 
-  it('容器 < 600px（教程引导中）→ 检视面板整屏，打开时焦点进入面板，Esc 关闭', async () => {
+  it('容器 < 600px（无需引导特判）→ 检视面板整屏，打开时焦点进入面板，Esc 关闭，且无重复范围分段控件', async () => {
     parseAgentShotsFromBytes.mockResolvedValue(oneShot)
     const wrapper = await mountPane()
     observers.at(-1).emit(420)
-    guideCompactInspector()
     await nextTick()
+    expect(wrapper.get('[data-testid="replay-shots-pane"]').classes()).toContain('is-compact')
+    expect(wrapper.find('.shots-scope-switch').exists()).toBe(false)
     expect(wrapper.get('.shots-split').classes()).toContain('is-compact')
     await wrapper.get('[data-testid="shot-row-7"]').trigger('click')
     await flushPromises()
@@ -412,7 +413,6 @@ describe('ReplayShotsPane Master–Detail 与可访问性', () => {
     parseAgentShotsFromBytes.mockResolvedValue(oneShot)
     const wrapper = await mountPane({}, { inlineOverlay: false })
     observers.at(-1).emit(420)
-    guideCompactInspector()
     await nextTick()
     await wrapper.get('[data-testid="shot-row-7"]').trigger('click')
     await flushPromises()

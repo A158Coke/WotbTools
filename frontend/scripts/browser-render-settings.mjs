@@ -92,9 +92,13 @@ export async function runRenderSettings(env, scenario) {
     })
     const selected = await page.probe(async () => {
       const v = window.__pbV.find(v => v.group.visible)
-      if (!document.querySelector('.pb-root [data-test="pb-roster-row"]')) document.querySelector('.pb-root [data-test="pb-roster-entry"]')?.click()
-      await new Promise(resolve => requestAnimationFrame(resolve))
-      const roster = document.querySelector('.pb-root [data-test="pb-roster-row"][data-account-id="' + v.def.eid + '"]')
+      const rowAnySelector = '.pb-root [data-test="pb-roster-row"], [data-test="pb-roster-dialog"] [data-test="pb-roster-row"]'
+      if (!document.querySelector(rowAnySelector)) {
+        document.querySelector('.pb-root [data-test="pb-roster-entry"]')?.click()
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      }
+      const rowSelector = '[data-test="pb-roster-row"][data-account-id="' + v.def.eid + '"]'
+      const roster = document.querySelector(`.pb-root ${rowSelector}, [data-test="pb-roster-dialog"] ${rowSelector}`)
       const label = document.querySelector('.pb-root .vehicle-class-button')
       ;(roster ?? label)?.click()
       return window.__pbPane.selectedEid

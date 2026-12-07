@@ -5,9 +5,11 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const PARTS = [
   'Replay3DPane.vue',
+  'Replay3DDisplayOptions.vue',
   'replay3dPaneA.ts',
   'replay3dPaneB.ts',
   'replay3dPaneC.ts',
+  'replay3dPaneD.ts',
 ]
 
 export const REPLAY_3D_PANE_SOURCE = PARTS

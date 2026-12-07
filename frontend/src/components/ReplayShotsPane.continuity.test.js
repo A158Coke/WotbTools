@@ -251,7 +251,6 @@ it('compact shot inspector traps Tab focus and returns focus when closed', async
   ], author_eid: 7 })
   const wrapper = await mountPane()
   observers.at(-1).emit(420)
-  guideCompactInspector()
   await nextTick()
   await wrapper.get('[data-testid="shot-row-1"]').trigger('click')
   await flushPromises()

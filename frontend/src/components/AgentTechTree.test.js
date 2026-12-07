@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 vi.mock('vue-i18n', () => ({
@@ -50,18 +50,42 @@ const TREE = {
   ],
 }
 
-async function mountView(query = {}) {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div/>' } }] })
-  await router.push({ query: { view: 'agent-techtree', ...query } })
-  await router.isReady()
-  const wrapper = mount(AgentTechTree, { global: { plugins: [router] } })
+const originalMatchMedia = window.matchMedia
+
+function stubPortraitMatchMedia(matches) {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: vi.fn((query) => ({
+      matches: query.includes('orientation: portrait') ? matches : false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  })
+}
+
+async function mountView(query = {}, router) {
+  const activeRouter = router ?? createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div/>' } }] })
+  await activeRouter.push({ query: { view: 'agent-techtree', ...query } })
+  await activeRouter.isReady()
+  const wrapper = mount(AgentTechTree, { global: { plugins: [activeRouter] } })
   await flushPromises()
-  return { wrapper, router }
+  return { wrapper, router: activeRouter }
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   research.loadTechTree.mockImplementation(async nation => ({ ...TREE, meta: { ...TREE.meta, nation } }))
+})
+
+afterEach(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: originalMatchMedia,
+  })
+  vi.useRealTimers()
 })
 
 describe('视图注册', () => {
@@ -189,4 +213,95 @@ it('nation keyboard navigation moves focus until activation', async () => {
   await flushPromises()
   expect(router.currentRoute.value.query.nation).toBe('european')
   wrapper.unmount()
+})
+
+describe('全端统一拓扑画布与缩放控制', () => {
+  it('竖屏统一渲染 techtree-grid + 连线 + 等级标尺 + 缩放栏，废除 tierRows 与车种筛选', async () => {
+    stubPortraitMatchMedia(true)
+    const { wrapper, router } = await mountView({ nation: 'ussr' })
+
+    expect(wrapper.find('[data-testid="techtree-grid"]').exists()).toBe(true)
+    expect(wrapper.findAll('path.tt-edge')).toHaveLength(1)
+    expect(wrapper.find('.tt-ruler').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="techtree-zoom-controls"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="techtree-tiers"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="techtree-type-filter"]').exists()).toBe(false)
+
+    // 竖屏初始为 72% 适度缩放
+    expect(wrapper.find('[data-testid="techtree-zoom-reset"]').text()).toBe('72%')
+    expect(wrapper.find('.tt-body').attributes('style')).toContain('scale(0.72)')
+
+    // 缩放操作：放大、缩小、重置、适应全树
+    await wrapper.find('[data-testid="techtree-zoom-in"]').trigger('click')
+    expect(wrapper.find('[data-testid="techtree-zoom-reset"]').text()).toBe('84%')
+
+    await wrapper.find('[data-testid="techtree-zoom-out"]').trigger('click')
+    expect(wrapper.find('[data-testid="techtree-zoom-reset"]').text()).toBe('72%')
+
+    await wrapper.find('[data-testid="techtree-zoom-reset"]').trigger('click')
+    expect(wrapper.find('[data-testid="techtree-zoom-reset"]').text()).toBe('100%')
+
+    const scrollEl = wrapper.find('[data-testid="techtree-grid"]').element
+    Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: 390 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 600 })
+    await wrapper.find('[data-testid="techtree-zoom-fit"]').trigger('click')
+    const fitText = wrapper.find('[data-testid="techtree-zoom-reset"]').text()
+    const fitPct = Number.parseInt(fitText, 10)
+    expect(fitPct).toBeGreaterThanOrEqual(35)
+    expect(fitPct).toBeLessThan(100)
+
+    // 竖屏缩放态点击坦克节点仍正确跳转坦克百科
+    await wrapper.find('[data-testid="techtree-cell-T-26"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ view: 'agent-tankopedia', tank: '1' })
+    wrapper.unmount()
+  })
+
+  it('同国家返回沿用会话缩放记忆，切换新国家复位为默认缩放', async () => {
+    stubPortraitMatchMedia(true)
+    const { wrapper, router } = await mountView({ nation: 'ussr' })
+    await wrapper.find('[data-testid="techtree-zoom-in"]').trigger('click')
+    expect(wrapper.find('[data-testid="techtree-zoom-reset"]').text()).toBe('84%')
+
+    // 模拟跳转坦克详情后返回同一国家科技树
+    wrapper.unmount()
+    const returned = await mountView({ nation: 'ussr' }, router)
+    expect(returned.wrapper.find('[data-testid="techtree-zoom-reset"]').text()).toBe('84%')
+
+    // 切换未调过的新国家 → 复位到竖屏默认 72%
+    await returned.wrapper.find('[data-testid="techtree-nation-germany"]').trigger('click')
+    await flushPromises()
+    expect(returned.wrapper.find('[data-testid="techtree-zoom-reset"]').text()).toBe('72%')
+    returned.wrapper.unmount()
+  })
+
+  it('双指捏合连续缩放并短暂抑制松手误点击卡片跳转', async () => {
+    vi.useFakeTimers()
+    stubPortraitMatchMedia(true)
+    const { wrapper, router } = await mountView({ nation: 'ussr' })
+    const scrollEl = wrapper.find('[data-testid="techtree-grid"]').element
+
+    scrollEl.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 200 }))
+    scrollEl.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 2, pointerType: 'touch', clientX: 200, clientY: 200 }))
+    scrollEl.dispatchEvent(new PointerEvent('pointermove', { pointerId: 2, pointerType: 'touch', clientX: 250, clientY: 200, cancelable: true }))
+    await nextTick()
+
+    // 间距从 100 扩到 150 -> 0.72 * 1.5 = 1.08 (108%)
+    expect(wrapper.find('[data-testid="techtree-zoom-reset"]').text()).toBe('108%')
+
+    scrollEl.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, pointerType: 'touch', clientX: 250, clientY: 200 }))
+    scrollEl.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 200 }))
+
+    // 松手瞬间触发误点卡片应被抑制
+    await wrapper.find('[data-testid="techtree-cell-T-26"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.view).toBe('agent-techtree')
+
+    // 抑制窗口结束后正常点击卡片可跳转
+    vi.advanceTimersByTime(400)
+    await wrapper.find('[data-testid="techtree-cell-T-26"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ view: 'agent-tankopedia', tank: '1' })
+    wrapper.unmount()
+  })
 })

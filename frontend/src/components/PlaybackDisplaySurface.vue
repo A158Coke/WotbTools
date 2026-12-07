@@ -102,15 +102,26 @@ function measure() {
   const paddingTop = parseFloat(style.paddingTop) || 0
   const paddingRight = parseFloat(style.paddingRight) || 0
   const clip = clipBounds(props.host)
-  const scrollRoot = !document.fullscreenElement ? getScrollRoot() : null
+  const vv = window.visualViewport
+  const vvLeft = vv?.offsetLeft || 0
+  const vvTop = vv?.offsetTop || 0
+  const vvRight = vvLeft + (vv?.width || window.innerWidth)
+  const vvBottom = vvTop + (vv?.height || window.innerHeight)
+  const fullscreen = !!document.fullscreenElement
+  const headerH = fullscreen
+    ? 0
+    : (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 0)
+  const scrollRoot = !fullscreen ? getScrollRoot() : null
   const scrollRect = scrollRoot && scrollRoot.clientHeight > 0 ? scrollRoot.getBoundingClientRect() : null
-  const viewportTop = Math.max(host.top, clip.top, scrollRect ? scrollRect.top : 0)
-  const viewportBottom = Math.min(host.bottom, clip.bottom, scrollRect ? scrollRect.top + scrollRoot.clientHeight : window.innerHeight)
+  const visibleTop = scrollRect ? Math.max(scrollRect.top, vvTop) : vvTop + headerH
+  const visibleBottom = scrollRect ? Math.min(scrollRect.top + scrollRoot.clientHeight, vvBottom) : vvBottom
+  const viewportTop = Math.max(host.top, clip.top, visibleTop)
+  const viewportBottom = Math.min(host.bottom, clip.bottom, visibleBottom)
   const anchorTop = Math.min(Math.max(anchor.top, viewportTop), Math.max(viewportTop, viewportBottom))
   const anchorBottom = Math.min(Math.max(anchor.bottom, anchorTop), Math.max(viewportTop, viewportBottom))
   const compactLandscape = typeof window.matchMedia === 'function'
     && window.matchMedia('(pointer: coarse) and (orientation: landscape) and (height <= 520px)').matches
-  const transport = compactLandscape ? props.anchor.closest?.('.pb-transport-slot') : null
+  const transport = compactLandscape ? props.anchor.closest?.('.pb-transport-slot, .controls') : null
   const aboveAnchorTop = transport
     ? Math.max(viewportTop, transport.getBoundingClientRect().top)
     : anchorTop
@@ -123,7 +134,10 @@ function measure() {
   const belowPane = Math.max(below, Math.min(minimumPane, visibleBudget))
   const abovePreferred = panel.value.scrollHeight <= abovePane || abovePane >= belowPane
   const available = abovePreferred ? abovePane : belowPane
-  const width = Math.min(panel.value.offsetWidth, hostWidth - paddingLeft - paddingRight - edge * 2)
+  const visibleLeft = Math.max(originLeft + paddingLeft, vvLeft) + edge
+  const visibleRight = Math.min(originLeft + hostWidth - paddingRight, vvRight) - edge
+  const maxWidth = Math.max(0, visibleRight - visibleLeft)
+  const width = Math.min(panel.value.offsetWidth, maxWidth)
   const borderY = Math.max(0, panel.value.offsetHeight - panel.value.clientHeight)
   const outerAvailable = Math.min(available + borderY, visibleBudget)
   const height = Math.min(panel.value.scrollHeight + borderY, outerAvailable, visibleHeight)
@@ -136,8 +150,9 @@ function measure() {
     ? Math.min(outerAvailable, Math.max(0, aboveAnchorTop - originTop - gap - finalTop))
     : Math.min(outerAvailable, Math.max(0, viewportBottom - originTop - edge - (abovePreferred ? topMin : finalTop)))
   placement.value = {
-    left: `${Math.max(paddingLeft + edge, Math.min(anchor.right - originLeft - width, hostWidth - paddingRight - width - edge))}px`,
+    left: `${Math.max(visibleLeft, Math.min(anchor.right - width, visibleRight - width)) - originLeft}px`,
     top: `${finalTop}px`,
+    maxWidth: `${maxWidth}px`,
     maxHeight: `${maxHeight}px`,
   }
 }
@@ -237,7 +252,12 @@ useEventListener(() => document, 'keydown', dismiss)
   max-block-size: calc(100dvh - var(--space-4));
   overscroll-behavior: contain;
 }
-.pb-display-portrait { position: static; inline-size: 100%; max-block-size: 60dvh; }
+.pb-display-portrait {
+  position: static;
+  inline-size: 100%;
+  max-block-size: 60dvh;
+  overscroll-behavior: contain;
+}
 .pb-display-surface:focus { outline: none; }
 @media (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
   .pb-display-surface { padding: var(--space-2); }

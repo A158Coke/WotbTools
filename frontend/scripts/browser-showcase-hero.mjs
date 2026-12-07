@@ -233,32 +233,44 @@ try {
       const { targetId, page } = await openAppPage({ width, height: width === 390 ? 844 : 900, view, locale: 'en' })
       try {
         const isHof = view === 'hof'
-        const visibleResult = isHof && width === 390 ? '[data-testid=hof-podium]' : selector
+        const visibleResult = selector
         await page.waitForValue(`!!document.querySelector(${JSON.stringify(visibleResult)})`, Boolean)
         await page.animationsSettled()
         const observation = await page.callWith(({ isHof, visibleResult }) => {
-          const wrap = document.querySelector(isHof ? '.hof-board-body' : '.tournament-table-wrap')
-          const target = document.querySelector(isHof ? '[data-testid=hof-podium]' : '.tournament-table tbody .clan')
-          const rankCell = isHof ? null : document.querySelector('.tournament-table tbody .rank')
+          const boardBody = isHof ? document.querySelector('.hof-board-body') : null
+          const mode = (boardBody ?? document.querySelector('.tournament-table-wrap')).closest('[data-scroll-mode]').dataset.scrollMode
+          const wrap = isHof
+            ? (mode === 'document' ? document.querySelector('.hof-board-body .tablewrap') : boardBody)
+            : document.querySelector('.tournament-table-wrap')
+          const podium = isHof ? document.querySelector('[data-testid=hof-podium]') : null
+          const podiumCards = isHof ? document.querySelectorAll('[data-testid=hof-podium] .hof-podium-card').length : 0
+          const target = isHof
+            ? (mode === 'document' ? document.querySelector('.hof-board-body tbody .hof-col-identity') : podium)
+            : document.querySelector('.tournament-table tbody .clan')
+          const rankCell = isHof
+            ? (mode === 'document' ? document.querySelector('.hof-board-body tbody .hof-col-rank') : null)
+            : document.querySelector('.tournament-table tbody .rank')
           const firstResult = document.querySelector(visibleResult)
-          const mode = wrap.closest('[data-scroll-mode]').dataset.scrollMode
           if (mode !== 'pane') firstResult.scrollIntoView({ block: 'center', inline: 'nearest' })
           const result = firstResult.getBoundingClientRect()
           const main = document.querySelector('.app-main').getBoundingClientRect()
           const scrollport = mode === 'pane' ? wrap.getBoundingClientRect() : main
-          const top = target.getBoundingClientRect().left
+          const podiumLeftBefore = podium ? podium.getBoundingClientRect().left : 0
           const scrollsHorizontally = wrap.scrollWidth > wrap.clientWidth
           const outerRight = wrap.getBoundingClientRect().right
           if (scrollsHorizontally) wrap.scrollLeft = wrap.scrollWidth
           const targetRect = target.getBoundingClientRect()
           const rankRect = rankCell ? rankCell.getBoundingClientRect() : null
           const wrapStart = wrap.getBoundingClientRect().left + wrap.clientLeft
-          const moved = targetRect.left - top
+          const moved = podium ? podium.getBoundingClientRect().left - podiumLeftBefore : 0
           return {
             mode,
             firstResultVisible: result.top >= Math.max(0, scrollport.top) - 1 && result.bottom <= Math.min(innerHeight, scrollport.bottom) + 1,
-            podiumSeparated: isHof && !wrap.contains(target),
-            scrollsHorizontally, hint: !!document.querySelector('.tournament-scroll-hint'),
+            podiumSeparated: isHof && !!podium && !boardBody.contains(podium),
+            podiumCards,
+            horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1,
+            scrollsHorizontally,
+            hint: !!document.querySelector(isHof ? '.hof-scroll-hint' : '.tournament-scroll-hint'),
             targetVisibleAfterScroll: targetRect.left >= wrap.getBoundingClientRect().left - 1
               && targetRect.right <= outerRight + 1,
             stickyAtStart: rankRect
@@ -269,7 +281,12 @@ try {
         }, { isHof, visibleResult })
         assert.ok(observation.firstResultVisible, JSON.stringify(observation))
         if (isHof) {
-          assert.ok(observation.podiumSeparated && Math.abs(observation.moved) <= 1, JSON.stringify(observation))
+          assert.ok(observation.podiumSeparated && observation.podiumCards === 3 && Math.abs(observation.moved) <= 1 && !observation.horizontalOverflow, JSON.stringify(observation))
+          if (width === 390) {
+            assert.equal(observation.tabindex, '0', JSON.stringify(observation))
+            assert.equal(observation.hint, observation.scrollsHorizontally, JSON.stringify(observation))
+            assert.ok(observation.scrollsHorizontally && observation.scrollLeft > 0 && observation.stickyAtStart && observation.targetVisibleAfterScroll, JSON.stringify(observation))
+          }
         } else {
           assert.equal(observation.hint, observation.scrollsHorizontally, JSON.stringify(observation))
           assert.equal(observation.tabindex, '0')

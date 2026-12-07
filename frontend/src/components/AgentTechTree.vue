@@ -6,12 +6,11 @@ import { useI18n } from 'vue-i18n'
 import { BookOpen } from 'lucide-vue-next'
 import { fetchTankEncyclopedia, loadTankIconCrops, tankImageUrl } from '../scene/agentData.js'
 import { tankIconCropTransform } from '../utils/tankIconCrop.js'
-import { tankNationLabel, tankTypeLabel } from '../scene/tankMeta.js'
+import { tankNationLabel } from '../scene/tankMeta.js'
 import { loadTechTree } from '../utils/researchCatalog.js'
 import { techTreeGrid, techTreeNations } from '../utils/techTreeLayout.js'
 import { locationForView } from '../app/navigation'
 import AppButton from './AppButton.vue'
-import SegmentedControl from './SegmentedControl.vue'
 import TankCatalogIcon from './TankCatalogIcon.vue'
 import AgentTechTreeCanvas from './AgentTechTreeCanvas.vue'
 import { useTableFill } from '../composables/useDesktopFill.js'
@@ -100,9 +99,6 @@ async function loadCache() {
 }
 onMounted(loadCache)
 
-const summaryOf = node => cache.value?.[String(node.tankId)] || null
-const nameOf = node => summaryOf(node)?.name || null
-
 const ICON_ASPECT = 97 / 60
 const iconCrops = ref(null)
 onMounted(() => {
@@ -127,39 +123,21 @@ const costByStem = computed(() => {
 const grid = computed(() => (tree.value ? techTreeGrid(tree.value) : null))
 
 const PORTRAIT_QUERY = '(width < 768px) and (orientation: portrait)'
-const portrait = ref(false)
-let portraitQuery = null
+const portraitQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia(PORTRAIT_QUERY)
+  : null
+const portrait = ref(!!portraitQuery?.matches)
 const syncPortrait = () => { portrait.value = !!portraitQuery?.matches }
 onMounted(() => {
-  if (typeof window.matchMedia !== 'function') return
-  portraitQuery = window.matchMedia(PORTRAIT_QUERY)
-  portraitQuery.addEventListener?.('change', syncPortrait)
+  portraitQuery?.addEventListener?.('change', syncPortrait)
   syncPortrait()
 })
 onBeforeUnmount(() => portraitQuery?.removeEventListener?.('change', syncPortrait))
 
-const TYPE_FILTERS = ['all', 'heavyTank', 'mediumTank', 'lightTank', 'AT-SPG']
 const pageScroll = usePageScrollScope('techtree:canvas')
-const restoredFilter = pageScroll.initial?.type
-const typeFilter = ref(TYPE_FILTERS.includes(restoredFilter) ? restoredFilter : 'all')
-watch([tree, typeFilter], ([data, type]) => {
-  if (data) pageScroll.request({ nation: urlNation.value, type }).commit()
+watch(tree, (data) => {
+  if (data) pageScroll.request({ nation: urlNation.value }).commit()
 }, { flush: 'sync' })
-const typeOptions = computed(() => TYPE_FILTERS.map(value => ({
-  value,
-  label: value === 'all' ? t('research.all_types') : tankTypeLabel(t, te, value),
-  testid: `techtree-type-${value}`,
-})))
-const tierRows = computed(() => {
-  if (!portrait.value || !tree.value) return null
-  const rows = new Map()
-  for (const node of tree.value.nodes || []) {
-    if (typeFilter.value !== 'all' && summaryOf(node)?.type !== typeFilter.value) continue
-    if (!rows.has(node.tier)) rows.set(node.tier, [])
-    rows.get(node.tier).push(node)
-  }
-  return [...rows.entries()].sort((a, b) => b[0] - a[0]).map(([tier, nodes]) => ({ tier, nodes: nodes.sort((a, b) => a.y - b.y || a.x - b.x) }))
-})
 function openResearch(node) {
   if (!node?.tankId) return
   const dest = locationForView('agent-tankopedia', route)
@@ -196,51 +174,39 @@ const { mode } = useTableFill(fillRoot, 'techtree:canvas')
 
     <p v-if="cacheState === 'error'" class="tt-status" role="status">{{ t('research.cache_unavailable') }}</p>
 
-    <div class="tt-filters" :class="{ 'is-sticky': tierRows }">
     <div ref="nationTabs" class="tt-tabs" role="tablist" @keydown="onNationKeydown" :aria-label="t('research.nation_tabs')">
-        <button
-          v-for="nation in NATIONS"
-          :key="nation"
-          type="button"
-          role="tab"
-          class="tt-tab"
-          :class="{ 'is-on': nation === urlNation }"
-          :tabindex="nation === focusedNation ? 0 : -1"
-          :data-nation="nation"
-          @focus="focusedNation = nation"
-          :aria-selected="nation === urlNation ? 'true' : 'false'"
-          :data-testid="`techtree-nation-${nation}`"
-          @click="writeState({ nation, tank: null })"
-        >
-          <TankCatalogIcon kind="nation" :value="nation" />{{ nationLabel(nation) }}
-        </button>
-      </div>
-      <SegmentedControl
-        v-if="tierRows"
-        scrollable
-        :model-value="typeFilter"
-        :options="typeOptions"
-        :aria-label="t('research.type_filter')"
-        data-testid="techtree-type-filter"
-        @update:model-value="value => typeFilter = value"
+      <button
+        v-for="nation in NATIONS"
+        :key="nation"
+        type="button"
+        role="tab"
+        class="tt-tab"
+        :class="{ 'is-on': nation === urlNation }"
+        :tabindex="nation === focusedNation ? 0 : -1"
+        :data-nation="nation"
+        @focus="focusedNation = nation"
+        :aria-selected="nation === urlNation ? 'true' : 'false'"
+        :data-testid="`techtree-nation-${nation}`"
+        @click="writeState({ nation, tank: null })"
       >
-        <template #option="{ option }"><TankCatalogIcon kind="type" :value="option.value" />{{ option.label }}</template>
-      </SegmentedControl>
+        <TankCatalogIcon kind="nation" :value="nation" />{{ nationLabel(nation) }}
+      </button>
     </div>
 
     <AgentTechTreeCanvas
       :state="treeState"
       :error="treeError"
-      :tier-rows="tierRows"
       :grid="grid"
       :nation="urlNation"
+      :portrait="portrait"
       :summaries="cache"
       :cost-by-stem="costByStem"
       :image-url="tankImageUrl"
       :icon-style="iconCropStyle"
       @retry="loadTree(urlNation)"
       @select-node="openResearch"
-    />  </section>
+    />
+  </section>
 </template>
 
 <style scoped>
@@ -286,10 +252,6 @@ const { mode } = useTableFill(fillRoot, 'techtree:canvas')
 .tt-tab.is-on { border-color: var(--color-accent); color: var(--color-accent-text); background: color-mix(in oklab, var(--color-accent) 14%, var(--color-surface-1)); }
 .tt-tab:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 
-.tt-filters { display: grid; flex: none; gap: var(--space-2); min-inline-size: 0; }
-.tt-filters :deep(.segmented-label) { display: inline-flex; align-items: center; gap: var(--space-1); }
-.tt-filters.is-sticky .tt-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-.tt-filters.is-sticky .tt-tab { flex: none; min-block-size: var(--hit-min-comfortable); }
 @media (hover: hover) {
   .tt-tab:hover { border-color: var(--color-border-strong); color: var(--color-text-primary); }
 }
