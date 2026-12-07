@@ -5,7 +5,7 @@ const MAX_CACHE_BYTES = 512 * 1024 * 1024
 const MAX_CACHE_ENTRIES = 160
 const MAX_UNKNOWN_MEASURE_BYTES = 16 * 1024 * 1024
 const VERSIONED_ASSET_RE = /\/v\/([a-z0-9._-]+)\/.+\.(?:glb|webp|bin|png)$/i
-const SAFE_NS_RE = /^[a-z0-9._-]{1,64}$/i
+const SAFE_NS_RE = /^(?:[a-z0-9._-]{1,16}:)?[a-z0-9._-]{1,128}$/i
 
 interface CacheIndexEntry { bytes: number; lastUsedAt: number; etag?: string }
 interface BucketSnapshot { index: Map<string, CacheIndexEntry>; verifiable: boolean; dirty: boolean }
@@ -83,8 +83,17 @@ function getCacheStorage(): CacheStorage | null {
   }
 }
 
+function normalizeAssetCacheNamespace(ns: string | null | undefined): string | null {
+  if (typeof ns !== 'string') return null
+  const trimmed = ns.trim()
+  if (!trimmed || !SAFE_NS_RE.test(trimmed)) return null
+  // Production content_digest uses `sha256:<64 hex>` (71 chars with colon).
+  // Replace the separator colon with `-` so `:` stays reserved for `${datasetId}:${namespace}`.
+  return trimmed.replace(':', '-').toLowerCase()
+}
+
 export function setAssetCacheNamespace(ns: string | null | undefined): void {
-  const normalized = typeof ns === 'string' && SAFE_NS_RE.test(ns.trim()) ? ns.trim() : null
+  const normalized = normalizeAssetCacheNamespace(ns)
   if (normalized === currentNamespace) return
   currentNamespace = normalized
   const storage = getCacheStorage()

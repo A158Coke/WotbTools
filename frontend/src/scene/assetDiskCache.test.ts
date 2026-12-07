@@ -170,21 +170,32 @@ describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
     expect(bucket.store.has(u2)).toBe(false)
   })
 
-  it('setAssetCacheNamespace 隔离不同版本摘要并清理陈旧桶', async () => {
-    setAssetCacheNamespace('digest-v1')
-    const url = 'https://assets.wotbtools.com/v/11_9/map/a/scenery.glb'
+  it('setAssetCacheNamespace 隔离不同版本摘要并清理陈旧桶（含生产 sha256:<64 hex> 格式）', async () => {
+    const digestV1 = 'sha256:9198d0ca1561a85d7fd58f02896f6b0ec6121063f03b8044fb6a38006ce7e197'
+    const digestV2 = 'sha256:4944aea49fff06a2dc87191b8956e0bc39e78993ee97665f1c67e5927a9e5718'
+    const bucketV1 = 'wotb-assets-v1:11.21.0:sha256-9198d0ca1561a85d7fd58f02896f6b0ec6121063f03b8044fb6a38006ce7e197'
+    const bucketV2 = 'wotb-assets-v1:11.21.0:sha256-4944aea49fff06a2dc87191b8956e0bc39e78993ee97665f1c67e5927a9e5718'
+
+    setAssetCacheNamespace(digestV1)
+    const url = 'https://assets.wotbtools.com/v/11.21.0/map/a/scenery.glb'
+    expect(parseCacheableAssetTarget(url)).toEqual({ cacheName: bucketV1, key: url })
+
     const fetchImpl = vi.fn(async () => new Response(new Uint8Array([9]), { status: 200, headers: { 'Content-Length': '1' } }))
     await fetchWithAssetDiskCache(url, undefined, fetchImpl)
-    await flush()
-    expect(storage.buckets.has('wotb-assets-v1:11_9:digest-v1')).toBe(true)
+    await __flushAssetDiskCacheForTest()
+    expect(storage.buckets.has(bucketV1)).toBe(true)
 
-    setAssetCacheNamespace('digest-v2')
+    setAssetCacheNamespace(digestV2)
     await flush()
-    expect(storage.buckets.has('wotb-assets-v1:11_9:digest-v1')).toBe(false)
+    expect(storage.buckets.has(bucketV1)).toBe(false)
     await fetchWithAssetDiskCache(url, undefined, fetchImpl)
-    await flush()
+    await __flushAssetDiskCacheForTest()
     expect(fetchImpl).toHaveBeenCalledTimes(2)
-    expect(storage.buckets.has('wotb-assets-v1:11_9:digest-v2')).toBe(true)
+    expect(storage.buckets.has(bucketV2)).toBe(true)
+
+    // 非法输入（空白/路径分隔/多冒号）仍回退为无命名空间
+    setAssetCacheNamespace('bad/ns:extra:colon')
+    expect(parseCacheableAssetTarget(url)).toEqual({ cacheName: 'wotb-assets-v1:11.21.0', key: url })
   })
 
   it('caches 不可用、SecurityError、QuotaExceededError 或 no-store 时静默降级不抛错', async () => {
