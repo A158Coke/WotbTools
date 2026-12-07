@@ -22,7 +22,7 @@ const helpLinks = computed(() => aboutLinks.value.filter(link => link.view !== '
 
 <template>
   <div class="more-page layout-content" data-testid="more-page">
-    <ShowcaseHero height-mode="cover" section="community" :kicker="$t('nav.groups.community')" :title="$t('more.title')" />
+    <ShowcaseHero section="community" :kicker="$t('nav.groups.community')" :title="$t('more.title')" />
     <section class="more-support" :aria-label="$t('more.sections.support')">
       <RouterLink class="more-sponsor" to="/sponsor" data-testid="more-link-sponsor">
         <span class="more-sponsor-icon" aria-hidden="true"><Heart :size="20" /></span>

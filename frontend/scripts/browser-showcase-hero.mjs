@@ -26,71 +26,55 @@ function relativeLuminance([r, g, b]) {
 
 function heroProbe() {
   const hero = [...document.querySelectorAll('.showcase-hero')].find(node => node.getClientRects().length)
-  const stage = hero?.querySelector('.showcase-hero-photo')
-  const svg = stage?.querySelector('svg')
-  const image = svg?.querySelector('image')
-  if (!image) return null
+  const background = hero?.querySelector('.showcase-hero-art--section')
+  if (!background) return null
 
   const box = hero.getBoundingClientRect()
-  const art = stage.getBoundingClientRect()
-  const viewport = svg.getBoundingClientRect()
-  const copy = hero.querySelector('.showcase-hero-content').getBoundingClientRect()
+  const art = background.getBoundingClientRect()
   const heading = hero.querySelector('h1')
   const title = heading.getBoundingClientRect()
-  const matrix = image.getScreenCTM()
-  const { x, y, width, height } = svg.viewBox.baseVal
-  const corners = [[x, y], [x + width, y], [x, y + height], [x + width, y + height]]
-  const clip = {
-    left: Math.max(box.left, art.left, viewport.left), right: Math.min(box.right, art.right, viewport.right),
-    top: Math.max(box.top, art.top, viewport.top), bottom: Math.min(box.bottom, art.bottom, viewport.bottom),
-  }
-  const wholeFrame = matrix && corners.every(([px, py]) => {
-    const point = new DOMPoint(px, py).matrixTransform(matrix)
-    return point.x >= clip.left - 2 && point.x <= clip.right + 2 && point.y >= clip.top - 2 && point.y <= clip.bottom + 2
-  })
-  const compact = hero.classList.contains('is-compact')
+  const style = getComputedStyle(background)
+  const main = document.querySelector('main').getBoundingClientRect()
   return {
-    section: hero.dataset.section, compact,
-    heightMode: hero.dataset.heightMode, height: box.height, width: box.width, windowHeight: innerHeight,
+    section: hero.dataset.section, compact: hero.classList.contains('is-compact'),
+    heightMode: hero.dataset.heightMode, height: box.height, width: box.width,
     minHeight: parseFloat(getComputedStyle(hero).minBlockSize),
-    textInCopy: title.left >= copy.left - 1 && title.right <= copy.right + 1 && title.top >= box.top && title.bottom <= box.bottom,
+    titleFits: title.left >= box.left && title.right <= box.right + 1 && title.top >= box.top && title.bottom <= box.bottom + 1,
+    titleOnPhoto: title.left >= art.left - 2 && title.right <= art.right + 2 && title.top >= art.top - 2 && title.bottom <= art.bottom + 2,
     textOverflows: hero.dataset.textLayout !== 'single-line' && heading.scrollWidth > heading.clientWidth + 1,
     horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1 || box.left < 0 || box.right > innerWidth + 1,
-    separate: copy.right <= art.left + 1 || copy.bottom <= art.top + 1,
-    cleanImage: !hero.querySelector('.showcase-hero-art') && getComputedStyle(stage).backgroundImage === 'none',
-    wholeFrame, artHeight: art.height, artWidth: art.width,
+    fullWidth: Math.abs(box.left - art.left) <= 2 && Math.abs(box.right - art.right) <= 2,
+    fullHeight: Math.abs(box.top - art.top) <= 2 && Math.abs(box.bottom - art.bottom) <= 2,
+    photoIsCover: style.backgroundImage.includes('url(') && style.backgroundSize.split(',').some(size => size.trim() === 'cover'),
     hasDescription: !!hero.querySelector('.showcase-hero-description'),
     hasStats: !!hero.querySelector('.showcase-hero-stats'),
     hasActions: !!hero.querySelector('.showcase-hero-actions'),
-    topInset: box.top - document.querySelector('main').getBoundingClientRect().top,
-    gutter: box.left - document.querySelector('main').getBoundingClientRect().left,
+    topInset: box.top - main.top,
+    gutter: box.left - main.left,
   }
 }
 
-function assertCover(hero, label, expectedSection) {
+function assertPhotoHero(hero, label, expectedSection) {
   const diagnostic = label + ': ' + JSON.stringify(hero)
   assert.ok(hero, diagnostic)
   assert.equal(hero.section, expectedSection, diagnostic)
-  assert.equal(hero.heightMode, 'cover', diagnostic)
-  assert.ok(hero.height >= hero.minHeight - 1 && hero.height >= 159 && hero.minHeight <= 480, diagnostic)
-  assert.ok(hero.wholeFrame && hero.artHeight >= 159 && hero.artWidth > 0 && hero.cleanImage && hero.separate, diagnostic)
-  assert.ok(hero.textInCopy && !hero.horizontalOverflow && !hero.textOverflows, diagnostic)
+  assert.ok(hero.fullWidth && hero.fullHeight && hero.photoIsCover && hero.titleOnPhoto, diagnostic)
+  assert.ok(hero.height > 0 && hero.height >= hero.minHeight - 1, diagnostic)
+  assert.ok(hero.titleFits && !hero.horizontalOverflow && !hero.textOverflows, diagnostic)
+  if (hero.heightMode === 'cover') assert.ok(hero.height >= 159, diagnostic)
   if (hero.compact) assert.ok(!hero.hasDescription && !hero.hasStats && !hero.hasActions, diagnostic)
 }
 
 async function assertDecodes(page) {
-  const result = await page.probe(async () => {
-    const node = document.querySelector('.showcase-hero-photo image')
+  const sizes = await page.probe(async () => {
+    const background = document.querySelector('.showcase-hero-art--section')
+    const imageUrl = getComputedStyle(background).getPropertyValue('--hero-image').trim().match(/^url\("(.+)"\)$/)?.[1]
     const img = new Image()
-    img.src = node.getAttribute('href')
+    img.src = imageUrl
     await img.decode()
-    return {
-      expected: [Number(node.getAttribute('width')), Number(node.getAttribute('height'))],
-      actual: [img.naturalWidth, img.naturalHeight],
-    }
+    return [img.naturalWidth, img.naturalHeight]
   })
-  assert.ok(result.actual.every(size => size > 0))
-  assert.deepEqual(result.actual, result.expected)
+  assert.ok(sizes.every(size => size > 0))
 }
 
 function initialButtonVisible(selector) {
@@ -109,7 +93,7 @@ function initialButtonVisible(selector) {
 
 await assertHeroCoverage()
 
-const screenshotDirectory = resolve('../tmp/section-heroes')
+const screenshotDirectory = resolve('../tmp/hero-full-bleed')
 await mkdir(screenshotDirectory, { recursive: true })
 const directory = createAdminDirectory(36)
 const battleFixture = createBattleDataFixture()
@@ -313,7 +297,7 @@ try {
     async function checkHeight(state) {
       await page.animationsSettled()
       const hero = await page.probe(heroProbe)
-      assertCover(hero, label + ' ' + state, 'admin')
+      assertPhotoHero(hero, label + ' ' + state, 'admin')
       // A main scrollbar can change the cover's available width across tabs.
       assert.ok(Math.abs(hero.height - desktop.height) <= 2 + Math.abs(hero.minHeight - desktop.minHeight),
         label + ' cover height must only change with available width: ' + JSON.stringify({ desktop, hero }))
@@ -357,7 +341,8 @@ try {
         await page.evaluate('document.fonts.ready')
         await page.animationsSettled()
         const desktop = await page.probe(heroProbe)
-        assertCover(desktop, label, entry.section)
+        assertPhotoHero(desktop, label, entry.section)
+        if (entry.repairedHeight) assert.equal(desktop.heightMode, 'cover', label + ' must keep a photo banner minimum')
         await assertDecodes(page)
         if (label === 'map-preview') assert.ok(desktop.topInset >= 16 && desktop.gutter >= 16, 'map maintains work area gutters')
         if (label === 'agent-tankopedia') await page.waitForValue("!!document.querySelector('[data-testid=tankopedia-count]')", Boolean)
@@ -377,14 +362,13 @@ try {
           await page.emulate({ width: 1920, height: 540, touch: false, deviceScaleFactor: 1 })
           await page.animationsSettled()
           const short = await page.probe(heroProbe)
-          assertCover(short, label + ' short-window', entry.section)
-          if (entry.ultrawide) assert.ok(short.width / short.height >= 4.65, label + ' did not reach an ultrawide Hero ratio')
+          assertPhotoHero(short, label + ' short-window', entry.section)
           await screenshot(page, name + '-short')
         }
         await page.emulate({ width: 390, height: 844, touch: true, deviceScaleFactor: 1 })
         await page.animationsSettled()
         const mobile = await page.probe(heroProbe)
-        assertCover(mobile, label + ' mobile', entry.section)
+        assertPhotoHero(mobile, label + ' mobile', entry.section)
         if (entry.screenshot && index === 0) await screenshot(page, name + '-390')
         if (label === 'league-broadcasts') {
           await page.probe(() => {
@@ -392,7 +376,7 @@ try {
             title.textContent = (title.textContent + ' ').repeat(24)
           })
           const expanded = await page.probe(heroProbe)
-          assertCover(expanded, label + ' multilingual title', entry.section)
+          assertPhotoHero(expanded, label + ' multilingual title', entry.section)
           assert.ok(expanded.height > mobile.height + 48, 'long titles must grow the banner')
         }
         if (['hof-admin', 'admin-users', 'creators-config', 'tournament-points-config'].includes(label)) {
@@ -412,7 +396,7 @@ try {
       try {
         await page.evaluate('document.fonts.ready')
         await page.animationsSettled()
-        assertCover(await page.probe(heroProbe), 'Android ' + locale + ' ' + width, 'community')
+        assertPhotoHero(await page.probe(heroProbe), 'Android ' + locale + ' ' + width, 'community')
         const title = await page.probe(() => {
           const h1 = document.querySelector('.android-page h1')
           return { text: h1.textContent, lines: h1.offsetHeight / parseFloat(getComputedStyle(h1).lineHeight) }

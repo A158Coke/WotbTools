@@ -12,12 +12,12 @@ export const heroPages = [
   { component: 'LeagueBroadcastsPage', section: 'events', views: ['league-broadcasts'] },
   { component: 'TournamentPointsPage', section: 'events', views: ['tournament-points'], screenshot: true, ultrawide: true },
   { component: 'CreatorsPage', section: 'community', views: ['recommendations', 'creators', 'recommended-videos'], screenshot: true },
-  { component: 'ProfilePage', section: 'profile', views: ['profile'], auth: 'member', ready: '.profile-left .info-value', screenshot: true },
-  { component: 'AndroidDownloadPage', section: 'community', views: ['android'], paths: ['/download', '/download/', '/download/android'], ready: '[data-testid=android-download-link]' },
-  { component: 'AdminUsersPage', section: 'admin', views: ['admin-users'], auth: 'admin', ready: '[data-testid=admin-row-open]', screenshot: true },
-  { component: 'AdminAiReviewFeedbackPage', section: 'admin', views: ['admin-ai-review-feedback'], auth: 'admin', ready: '[data-testid=feedback-row-open]', screenshot: true },
-  { component: 'AdminSiteFeedbackPage', section: 'admin', views: ['admin-site-feedback'], auth: 'admin', ready: '[data-testid=feedback-row-open]', screenshot: true },
-  { component: 'HoFAdminPage', section: 'admin', views: ['hof-admin'], auth: 'admin', ready: '.hof-admin-tabs' },
+  { component: 'ProfilePage', repairedHeight: true, section: 'profile', views: ['profile'], auth: 'member', ready: '.profile-left .info-value', screenshot: true },
+  { component: 'AndroidDownloadPage', repairedHeight: true, section: 'community', views: ['android'], paths: ['/download', '/download/', '/download/android'], ready: '[data-testid=android-download-link]' },
+  { component: 'AdminUsersPage', repairedHeight: true, section: 'admin', views: ['admin-users'], auth: 'admin', ready: '[data-testid=admin-row-open]', screenshot: true },
+  { component: 'AdminAiReviewFeedbackPage', repairedHeight: true, section: 'admin', views: ['admin-ai-review-feedback'], auth: 'admin', ready: '[data-testid=feedback-row-open]', screenshot: true },
+  { component: 'AdminSiteFeedbackPage', repairedHeight: true, section: 'admin', views: ['admin-site-feedback'], auth: 'admin', ready: '[data-testid=feedback-row-open]', screenshot: true },
+  { component: 'HoFAdminPage', repairedHeight: true, section: 'admin', views: ['hof-admin'], auth: 'admin', ready: '.hof-admin-tabs' },
   { component: 'BattleDataAdminPage', section: 'admin', views: ['admin-battle-data'], auth: 'admin', ready: '[data-testid=battle-row-open]' },
   { component: 'TournamentPointsConfigPage', section: 'admin', views: ['tournament-points-config'], auth: 'admin', ready: '[data-testid=event-compact]' },
   { component: 'TournamentPointsAdminPage', section: 'admin', views: ['tournament-points-admin'], auth: 'admin', ready: '[data-testid=tournament-admin-more]' },
@@ -42,7 +42,6 @@ export async function assertHeroCoverage() {
     for (const [tag] of source.matchAll(/<ShowcaseHero\b[^>]*>/g)) {
       const section = tag.match(/\ssection="([^"]+)"/)?.[1]
       assert.ok(section, path + ' must declare its section')
-      assert.match(tag, /\sheight-mode="cover"/, path)
       calls.push([path.split(/[\\/]/).at(-1).replace(/\.vue$/, ''), section].join(':'))
     }
   }

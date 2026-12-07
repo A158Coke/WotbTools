@@ -31,7 +31,7 @@ async function copyContact(contact) {
 
 <template>
   <div class="contact-page layout-content">
-    <ShowcaseHero height-mode="cover" section="community" :kicker="$t('nav.groups.community')" :title="$t('contact.title')" :description="$t('contact.subtitle')" />
+    <ShowcaseHero section="community" :kicker="$t('nav.groups.community')" :title="$t('contact.title')" :description="$t('contact.subtitle')" />
 
     <button v-if="openFeedback" type="button" class="contact-feedback" data-testid="contact-feedback" @click="openFeedback()">
       <MessageSquare class="contact-feedback-icon" :size="24" aria-hidden="true" />

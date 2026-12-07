@@ -135,5 +135,6 @@ onMounted(loadManifest)
   .download-card, .installed-banner, .unavailable { padding: var(--space-4); }
   .download-actions :deep(.app-button) { inline-size: 100%; }
   .wifi-hint { inline-size: 100%; text-align: center; }
+  .android-page :deep(.showcase-hero[data-text-layout='wide'] .showcase-hero-content) { padding-block-end: calc(var(--space-12) + var(--space-8)); }
 }
 </style>
