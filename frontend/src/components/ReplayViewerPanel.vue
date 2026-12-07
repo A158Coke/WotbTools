@@ -103,7 +103,7 @@ watch([() => props.mode, narrow], () => nextTick(measureReserve), { flush: 'post
         <h3 class="viewer-events-title">{{ t('workspace.tab_events') }}</h3>
       </header>
       <div class="viewer-events-body">
-        <slot name="events" />
+        <slot name="events" :visible="showEventDetails" />
       </div>
     </section>
   </section>

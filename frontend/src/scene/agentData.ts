@@ -18,6 +18,149 @@ export type ShotViewerInput = {
 
 
 const tankDataInflight = new Map()
+export const READONLY_JSON_CACHE_MAX = 96
+
+interface ReadonlyJsonInflight {
+  controller: AbortController
+  waiters: number
+  promise: Promise<unknown>
+}
+
+const readonlyJsonCache = new Map<string, unknown>()
+const readonlyJsonInflight = new Map<string, ReadonlyJsonInflight>()
+
+function abortReasonOf(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('Aborted', 'AbortError')
+}
+
+function readonlyJsonCacheKey(suffix: string): string {
+  try {
+    const base = typeof assetProvider.url === 'function' ? assetProvider.url('') : ''
+    if (base) return `${base}::${suffix}`
+  } catch { /* assetBase 未配置时退回逻辑键 */ }
+  return suffix
+}
+
+function putReadonlyJsonCache(key: string, value: unknown): void {
+  if (value == null) return
+  readonlyJsonCache.delete(key)
+  readonlyJsonCache.set(key, value)
+  while (readonlyJsonCache.size > READONLY_JSON_CACHE_MAX) {
+    const oldest = readonlyJsonCache.keys().next().value
+    if (oldest === undefined) break
+    readonlyJsonCache.delete(oldest)
+  }
+}
+
+function fetchReadonlyJsonCached<T>(
+  cacheSuffix: string,
+  load: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) return Promise.reject(abortReasonOf(signal))
+  const key = readonlyJsonCacheKey(cacheSuffix)
+  if (readonlyJsonCache.has(key)) {
+    const hit = readonlyJsonCache.get(key)
+    readonlyJsonCache.delete(key)
+    readonlyJsonCache.set(key, hit)
+    return Promise.resolve(hit as T)
+  }
+  let inflight = readonlyJsonInflight.get(key)
+  if (!inflight) {
+    const controller = new AbortController()
+    const entry: ReadonlyJsonInflight = {
+      controller,
+      waiters: 0,
+      promise: Promise.resolve(null),
+    }
+    entry.promise = load(controller.signal).then(
+      (value) => {
+        if (readonlyJsonInflight.get(key) === entry) {
+          readonlyJsonInflight.delete(key)
+          putReadonlyJsonCache(key, value)
+        }
+        return value
+      },
+      (error) => {
+        if (readonlyJsonInflight.get(key) === entry) readonlyJsonInflight.delete(key)
+        throw error
+      },
+    )
+    // 防止所有等待方中途取消后底层 abort 变成未处理 rejection。
+    void entry.promise.catch(() => {})
+    readonlyJsonInflight.set(key, entry)
+    inflight = entry
+  }
+  const active = inflight
+  active.waiters++
+  if (!signal) {
+    return (active.promise as Promise<T>).finally(() => {
+      active.waiters = Math.max(0, active.waiters - 1)
+    })
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const release = () => {
+      active.waiters = Math.max(0, active.waiters - 1)
+      signal.removeEventListener('abort', onAbort)
+    }
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      release()
+      if (active.waiters === 0 && readonlyJsonInflight.get(key) === active) {
+        readonlyJsonInflight.delete(key)
+        active.controller.abort(abortReasonOf(signal))
+      }
+      reject(abortReasonOf(signal))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    ;(active.promise as Promise<T>).then(
+      (value) => {
+        if (settled) return
+        settled = true
+        release()
+        resolve(value)
+      },
+      (error) => {
+        if (settled) return
+        settled = true
+        release()
+        reject(error)
+      },
+    )
+  })
+}
+
+export function fetchTankJsonCached<T = Record<string, unknown>>(
+  tid: TankId,
+  signal?: AbortSignal,
+): Promise<T> {
+  return fetchReadonlyJsonCached<T>(
+    `tank:${String(tid)}`,
+    (sig) => assetProvider.json<T>(`/tank/${String(tid)}.json`, { signal: sig }),
+    signal,
+  )
+}
+
+export function fetchSuspensionJsonCached<T = Record<string, unknown>>(
+  tid: TankId,
+  signal?: AbortSignal,
+): Promise<T> {
+  return fetchReadonlyJsonCached<T>(
+    `suspension:${String(tid)}`,
+    (sig) => assetProvider.json<T>(`/suspension/${String(tid)}.json`, { signal: sig }),
+    signal,
+  )
+}
+
+export function clearReadonlyJsonCache(): void {
+  for (const entry of readonlyJsonInflight.values()) {
+    entry.controller.abort(new DOMException('Cache cleared', 'AbortError'))
+  }
+  readonlyJsonInflight.clear()
+  readonlyJsonCache.clear()
+}
 
 function isMissingTankModules(error: unknown, nation: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)

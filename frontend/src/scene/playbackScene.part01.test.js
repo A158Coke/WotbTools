@@ -970,6 +970,12 @@ describe('playbackScene 会话代数契约', () => {
       vi.spyOn(assetProvider, 'json').mockImplementation((path) =>
         Promise.resolve(String(path) === '/tread/textures.json' ? {} : null))
       vi.spyOn(assetProvider, 'url').mockImplementation((path) => 'http://assets.test' + path)
+      vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1, height: 1, close: vi.fn() })))
+      vi.spyOn(assetProvider, 'fetch').mockImplementation(async (url) => (
+        String(url).includes('/tread/')
+          ? new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'image/png' } })
+          : Promise.reject(new Error('unit tests run without network'))
+      ))
       source.loadPlaybackData.mockResolvedValue(data)
       await api.loadData({ kind: 'local', file: new File(['replay'], 'tread-review.wotbreplay') })
       await new Promise((r) => setTimeout(r, 0))

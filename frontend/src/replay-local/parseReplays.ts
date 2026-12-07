@@ -36,10 +36,21 @@ export async function parseReplayFiles(files: File[], options: ParseReplaysOptio
   const worker = workerFactory()
   const results: ParsedReplayFile[] = new Array(files.length)
   let done = 0
+  let detachAbort: (() => void) | undefined
   try {
     return await new Promise<ParsedReplayFile[]>((resolve, reject) => {
-      const abort = () => reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
-      signal?.addEventListener('abort', abort, { once: true })
+      const cleanup = () => {
+        detachAbort?.()
+        detachAbort = undefined
+      }
+      const abort = () => {
+        cleanup()
+        reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+      }
+      if (signal) {
+        signal.addEventListener('abort', abort, { once: true })
+        detachAbort = () => signal.removeEventListener('abort', abort)
+      }
       worker.onmessage = (event: MessageEvent<ParseMessage>) => {
         const message = event.data
         if (message.type === 'file') {
@@ -49,16 +60,22 @@ export async function parseReplayFiles(files: File[], options: ParseReplaysOptio
           onProgress?.(done, files.length)
           if (message.file.result && !message.file.error) tryCollect(files[message.index], message.file.result)
         } else if (message.type === 'fatal') {
+          cleanup()
           reject(new ReplayEngineUnavailableError(message.error))
         } else {
-          signal?.removeEventListener('abort', abort)
+          cleanup()
           resolve(results)
         }
       }
-      worker.onerror = (event) => reject(new ReplayEngineUnavailableError(event.message || 'parse worker crashed'))
+      worker.onerror = (event) => {
+        cleanup()
+        reject(new ReplayEngineUnavailableError(event.message || 'parse worker crashed'))
+      }
       worker.postMessage({ files: payload }, payload.map((f) => f.bytes))
     })
   } finally {
+    detachAbort?.()
+    detachAbort = undefined
     worker.terminate()
   }
 }

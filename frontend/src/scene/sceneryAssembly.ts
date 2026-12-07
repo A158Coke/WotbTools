@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { registerTextureDependency } from './materialDispose.js'
+import { collectMaterialTextures, disposeOnce, disposeTexture, registerTextureDependency } from './materialDispose.js'
 import type { BufferGeometry, Mesh, Object3D, ShaderMaterial, Texture } from 'three'
 import {
   cachedSceneryMat, makeBillboardMaterial, makeBlendByAngleMaterial, makeBlendLayerMaterial,
@@ -32,71 +32,120 @@ export interface SceneryExtrasMaps {
   surfaceFlowByMatIndex: Map<number, SceneryFlow>
 }
 
-export async function resolveSceneryExtras(gltf: ParsedGltf, stale?: () => boolean, onError?: (error: unknown) => void): Promise<SceneryExtrasMaps> {
-  const maskTexByMatIndex = new Map<number, Texture>();
-  const lmTexByMatIndex = new Map<number, Texture>();
-  const detailTexByMatIndex = new Map<number, Texture>();
-  const envTexByMatIndex = new Map<number, [Texture, Texture]>();
-  const waterTexByMatIndex = new Map<number, [Texture, Texture]>();
-  const decalTexByMatIndex = new Map<number, Texture>();
-  const skyFlowByMatIndex = new Map<number, SceneryFlow>();
-  const surfaceFlowByMatIndex = new Map<number, SceneryFlow>();
+export interface ResolveSceneryExtrasOptions {
+  stale?: () => boolean
+  onError?: (error: unknown) => void
+  onProgress?: () => void
+  usedMaterialIndices?: ReadonlySet<number> | null
+  owner?: Object3D | null
+  concurrency?: number
+}
+
+const EXTRAS_DECODE_CONCURRENCY = 5
+
+function validFlowSpec(flow: unknown): flow is { texture: number; speed: number; offset: number } {
+  const f = flow as { texture?: unknown; speed?: unknown; offset?: unknown } | null | undefined
+  return !!f && typeof f.texture === 'number' && Number.isSafeInteger(f.texture) && f.texture >= 0
+    && typeof f.speed === 'number' && Number.isFinite(f.speed)
+    && typeof f.offset === 'number' && Number.isFinite(f.offset)
+}
+
+export async function resolveSceneryExtras(
+  gltf: ParsedGltf,
+  staleOrOpts?: (() => boolean) | ResolveSceneryExtrasOptions,
+  onErrorArg?: (error: unknown) => void,
+  extraOptsOrProgress?: (() => void) | Omit<ResolveSceneryExtrasOptions, 'stale' | 'onError'>,
+): Promise<SceneryExtrasMaps> {
+  const extraOpts: Partial<ResolveSceneryExtrasOptions> = typeof extraOptsOrProgress === 'function'
+    ? { onProgress: extraOptsOrProgress }
+    : (extraOptsOrProgress ?? {})
+  const opts: ResolveSceneryExtrasOptions = typeof staleOrOpts === 'function'
+    ? { ...extraOpts, stale: staleOrOpts, onError: onErrorArg }
+    : { ...staleOrOpts, ...(onErrorArg ? { onError: onErrorArg } : null), ...extraOpts }
+  const { stale, onError, onProgress, usedMaterialIndices } = opts
+  const owner = opts.owner === undefined ? gltf.scene : opts.owner
+  const maps: SceneryExtrasMaps = {
+    maskTexByMatIndex: new Map(), lmTexByMatIndex: new Map(), detailTexByMatIndex: new Map(),
+    envTexByMatIndex: new Map(), waterTexByMatIndex: new Map(), decalTexByMatIndex: new Map(),
+    skyFlowByMatIndex: new Map(), surfaceFlowByMatIndex: new Map(),
+  }
   try {
-    const parser = gltf.parser;
-    const jsonMats = (parser?.json?.materials) || [];
-    const dep = async (index: unknown): Promise<Texture> => {
-      if (stale?.()) throw new DOMException('Stale scenery', 'AbortError')
-      const texture = await parser!.getDependency('texture', index as number) as Texture
-      if (texture) registerTextureDependency(gltf.scene, texture)
-      return texture
+    const parser = gltf.parser
+    const jsonMats = parser?.json?.materials || []
+    if (!parser || !jsonMats.length) return maps
+    const taskOptional = new Map<number, boolean>()
+    const binders: Array<(resolved: Map<number, Texture>) => void> = []
+    const addTask = (idx: unknown, optional: boolean): void => {
+      if (idx === undefined || idx === null) return
+      const key = idx as number
+      const prev = taskOptional.get(key)
+      taskOptional.set(key, prev === undefined ? optional : (prev && optional))
+    }
+    const bindSingle = (target: Map<number, Texture>, matIdx: number, texIdx: unknown): void => {
+      if (texIdx === undefined) return
+      addTask(texIdx, false)
+      binders.push((r) => { const t = r.get(texIdx as number); if (t) target.set(matIdx, t) })
     }
     for (let i = 0; i < jsonMats.length; i++) {
-      if (stale?.()) break
-      const mat = jsonMats[i];
-      const ex = (mat && mat.extras) || {};
-      if (ex.maskTexture !== undefined) {
-        maskTexByMatIndex.set(i, await dep(ex.maskTexture));
-      }
-      if (ex.lightmap !== undefined) {
-        lmTexByMatIndex.set(i, await dep(ex.lightmap));
-      }
-      if (ex.decalTexture !== undefined) {
-        decalTexByMatIndex.set(i, await dep(ex.decalTexture));
-      }
-      const detail = ex.detail as { texture?: number } | undefined;
-      if (detail && detail.texture !== undefined) {
-        detailTexByMatIndex.set(i, await dep(detail.texture));
-      }
-      const water = ex.water as { normal?: number; cube?: number } | undefined;
+      if (usedMaterialIndices && !usedMaterialIndices.has(i)) continue
+      const ex = jsonMats[i]?.extras || {}
+      bindSingle(maps.maskTexByMatIndex, i, ex.maskTexture)
+      bindSingle(maps.lmTexByMatIndex, i, ex.lightmap)
+      bindSingle(maps.decalTexByMatIndex, i, ex.decalTexture)
+      const detail = ex.detail as { texture?: number } | undefined
+      if (detail) bindSingle(maps.detailTexByMatIndex, i, detail.texture)
+      const water = ex.water as { normal?: number; cube?: number } | undefined
       if (water && typeof water === 'object' && water.normal !== undefined) {
-        waterTexByMatIndex.set(i, [
-          await dep(water.normal),
-          await dep(water.cube),
-        ]);
+        addTask(water.normal, false); addTask(water.cube, false)
+        binders.push((r) => maps.waterTexByMatIndex.set(i, [r.get(water.normal!) as Texture, (water.cube !== undefined ? r.get(water.cube) : undefined) as Texture]))
       }
       if (ex.envMask !== undefined && ex.envCube !== undefined) {
-        envTexByMatIndex.set(i, [
-          await dep(ex.envMask),
-          await dep(ex.envCube),
-        ]);
+        addTask(ex.envMask, false); addTask(ex.envCube, false)
+        binders.push((r) => maps.envTexByMatIndex.set(i, [r.get(ex.envMask as number) as Texture, r.get(ex.envCube as number) as Texture]))
       }
-      const isSky = ex.sky === true;
-      const flow = (isSky ? ex.skyFlow : ex.surfaceFlow) as { texture?: number; speed?: number; offset?: number } | undefined;
-      if (flow && typeof flow.texture === 'number' && Number.isSafeInteger(flow.texture) && flow.texture >= 0
-          && typeof flow.speed === 'number' && Number.isFinite(flow.speed)
-          && typeof flow.offset === 'number' && Number.isFinite(flow.offset)) {
-        const texture = await dep(flow.texture).catch(() => null);
-        const flows = isSky ? skyFlowByMatIndex : surfaceFlowByMatIndex;
-        if (texture) flows.set(i, { texture, speed: flow.speed, offset: flow.offset });
+      const isSky = ex.sky === true
+      const flow = isSky ? ex.skyFlow : ex.surfaceFlow
+      if (validFlowSpec(flow)) {
+        addTask(flow.texture, true)
+        const target = isSky ? maps.skyFlowByMatIndex : maps.surfaceFlowByMatIndex
+        binders.push((r) => { const t = r.get(flow.texture); if (t) target.set(i, { texture: t, speed: flow.speed, offset: flow.offset }) })
       }
     }
+    const tasks = [...taskOptional.entries()].map(([index, optional]) => ({ index, optional }))
+    const resolved = new Map<number, Texture>()
+    if (tasks.length && !stale?.()) {
+      const concurrency = Math.max(1, Math.min(opts.concurrency ?? EXTRAS_DECODE_CONCURRENCY, tasks.length))
+      let cursor = 0
+      let firstFatal: unknown = null
+      const worker = async (): Promise<void> => {
+        while (cursor < tasks.length) {
+          if (stale?.() || firstFatal !== null) return
+          const task = tasks[cursor++]
+          try {
+            const texture = await parser.getDependency('texture', task.index)
+            if (texture) {
+              if (owner) registerTextureDependency(owner, texture)
+              resolved.set(task.index, texture)
+              onProgress?.()
+            }
+          } catch (err) {
+            if (task.optional) continue
+            if (firstFatal === null) firstFatal = err
+            return
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: concurrency }, worker))
+      if (firstFatal !== null) throw firstFatal
+    }
+    if (!stale?.()) for (const bind of binders) bind(resolved)
   } catch (e) {
     if (!stale?.()) {
       if (onError) onError(e)
       else console.warn('场景 extras 贴图预解析失败（回退原口径）:', e)
     }
   }
-  return { maskTexByMatIndex, lmTexByMatIndex, detailTexByMatIndex, envTexByMatIndex, waterTexByMatIndex, decalTexByMatIndex, skyFlowByMatIndex, surfaceFlowByMatIndex };
+  return maps
 }
 
 export interface SceneryTexResolvers {
@@ -151,9 +200,10 @@ export function collectWaterSurfaces(root: Object3D): WaterSurfaceFootprint[] {
 }
 
 export function makeUnderWater(waterSurfaces: readonly WaterSurfaceFootprint[]): (o: Mesh) => boolean {
+  const bb = new THREE.Box3();
   return (o) => {
     if (!waterSurfaces.length || !o.geometry) return false;
-    const bb = new THREE.Box3().setFromObject(o);
+    bb.setFromObject(o);
     if (bb.isEmpty()) return false;
     for (const w of waterSurfaces) {
       if (bb.min.x >= w.x0 - 0.5 && bb.max.x <= w.x1 + 0.5
@@ -271,6 +321,14 @@ export function assembleSceneryMaterials(gltf: ParsedGltf, {
     const ms = Array.isArray(mats) ? mats : [mats];
     for (const mm of ms) if (mm && mm.userData) mm.userData.annotationSurface = false;
   };
+  const replacedMaterials = new Set<THREE.Material>();
+  const recordPrevMaterials = (prev: THREE.Material | THREE.Material[]): void => {
+    if (Array.isArray(prev)) {
+      for (const m of prev) if (m) replacedMaterials.add(m);
+    } else if (prev) {
+      replacedMaterials.add(prev);
+    }
+  };
   gltf.scene.traverse((node) => {
     const o = node as Mesh
     if (!o.isMesh || !o.material) return;
@@ -278,6 +336,7 @@ export function assembleSceneryMaterials(gltf: ParsedGltf, {
     if (onMesh) onMesh(o, waterMarked);
     let annotationSurface = !waterMarked && !isWaterNode(o.name, o.material, { strictSurfaces });
     if (!waterMarked && isSkyNode(o)) {
+      recordPrevMaterials(o.material);
       const skyMaterial = (m: THREE.Material) => makeSkyMaterial(m as GltfSceneMaterial, masks.skyFlowOf?.(m))
       o.material = Array.isArray(o.material) ? o.material.map(skyMaterial) : skyMaterial(o.material);
       o.userData.isSky = true;
@@ -335,7 +394,7 @@ export function assembleSceneryMaterials(gltf: ParsedGltf, {
         }
       }
       if (ud.lightmap !== undefined && !isWaterNode(o.name, m, { strictSurfaces })
-          && !isSkyNode(o) && !underWater(o)) {
+          && !isSkyNode(o) && !uw) {
         const atlas = lmTexOf(m);
         if (atlas && o.geometry.attributes.uv1) {
           const et = envTexOf(m);
@@ -377,6 +436,7 @@ export function assembleSceneryMaterials(gltf: ParsedGltf, {
       }
       return convMat(m, isCard);
     };
+    recordPrevMaterials(o.material);
     o.material = Array.isArray(o.material) ? o.material.map((m) => assignMat(m as GltfSceneMaterial)) : assignMat(o.material as GltfSceneMaterial);
     if (!annotationSurface) markNotDrawable(o.material);
     if (isWaterNode(o.name, o.material, { strictSurfaces })) {
@@ -395,16 +455,36 @@ export function assembleSceneryMaterials(gltf: ParsedGltf, {
     }
   });
   const animLayerMats: ShaderMaterial[] = [];
+  const keptMaterials = new Set<THREE.Material>();
+  const keptTextures = new Set<Texture>();
   gltf.scene.traverse((node) => {
     const o = node as Mesh
     if (!o.isMesh) return;
     const ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
     for (const mm of ms) {
-      const u = (mm as ShaderMaterial | undefined)?.uniforms
-      if (mm && u?.uTime) {
-        animLayerMats.push(mm as ShaderMaterial)
+      const u = (mm as ShaderMaterial | undefined)?.uniforms;
+      if (mm) {
+        keptMaterials.add(mm);
+        collectMaterialTextures(mm, keptTextures);
       }
+      if (mm && u?.uTime) animLayerMats.push(mm as ShaderMaterial);
     }
   });
+  if (replacedMaterials.size > 0) {
+    const released = new Set<object>();
+    for (const tex of keptTextures) {
+      const src = (tex as { source?: object | null }).source;
+      if (src && typeof src === 'object') released.add(src);
+    }
+    const orphanTextures = new Set<Texture>();
+    for (const oldMat of replacedMaterials) {
+      if (keptMaterials.has(oldMat)) continue;
+      collectMaterialTextures(oldMat, orphanTextures);
+      disposeOnce(oldMat, released);
+    }
+    for (const tex of orphanTextures) {
+      if (!keptTextures.has(tex)) disposeTexture(tex, released);
+    }
+  }
   return { animLayerMats, skyMeshes };
 }

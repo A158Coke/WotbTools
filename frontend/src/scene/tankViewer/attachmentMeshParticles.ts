@@ -1,6 +1,7 @@
 import { attachmentMeshParticleVertex, attachmentMeshParticleFragment } from './attachmentMeshParticleShaders.js'
 import * as THREE from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import { registerTextureDependency } from '../materialDispose.js'
 import { particleBlendState } from '../playback/particleBlending.js'
 import { alphaSegmentUniforms, validAlphaSegments, type AlphaSegments } from '../playback/attachmentAlphaCurve.js'
 import { softParticleUniforms } from '../playback/softParticleShader.js'
@@ -297,30 +298,62 @@ function bindMeshMotion(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMater
   }
 }
 
+function collectMaterials(material: THREE.Material | THREE.Material[] | null | undefined, out: Set<THREE.Material>) {
+  if (!material) return
+  if (Array.isArray(material)) {
+    for (const item of material) if (item) out.add(item)
+  } else {
+    out.add(material)
+  }
+}
+
 export async function buildAttachmentMeshParticles(
   { scene, parser }: { scene: THREE.Object3D; parser?: GLTF['parser'] },
   accept: (raw: unknown) => boolean = () => true,
+  options: { stale?: () => boolean; onProgress?: () => void } = {},
 ) {
   const group = new THREE.Group()
   group.name = 'AttachmentMeshParticles'
   const materials: THREE.ShaderMaterial[] = []
   const rows: unknown = scene.userData.ambientMeshParticles
-  if (!parser || !Array.isArray(rows)) return { group, materials }
-const meshes = await Promise.all(rows.filter(accept).filter(isMeshParticle).map(async p => {
+  if (!parser || !Array.isArray(rows) || options.stale?.()) return { group, materials }
+  const unusedMaterials = new Set<THREE.Material>()
+  const mountedGeometries = new Set<THREE.BufferGeometry>()
+  const discardedGeometries = new Set<THREE.BufferGeometry>()
+  const trackTex = (tex: unknown): THREE.Texture | null => {
+    if (tex instanceof THREE.Texture) {
+      registerTextureDependency(scene, tex)
+      return tex
+    }
+    return null
+  }
+  const meshes = await Promise.all(rows.filter(accept).filter(isMeshParticle).map(async p => {
+    if (options.stale?.()) return null
     const maskTexture = p.nativeAtlas?.maskTexture ?? p.mask?.texture
     const flowTexture = p.nativeAtlas?.flowTexture ?? p.flow?.texture
-    const [source, texture, mask, flow, noise, vertex] = await Promise.all([
-      parser.getDependency('mesh', p.mesh).catch(() => null),
-      parser.getDependency('texture', p.texture).catch(() => null),
-      maskTexture !== undefined ? parser.getDependency('texture', maskTexture).catch(() => null) : null,
-      flowTexture !== undefined ? parser.getDependency('texture', flowTexture).catch(() => null) : null,
-      p.noise ? parser.getDependency('texture', p.noise.texture).catch(() => null) : null,
-      p.vertexAnimation ? parser.getDependency('texture', p.vertexAnimation.texture).catch(() => null) : null,
+    const [source, rawTexture, rawMask, rawFlow, rawNoise, rawVertex] = await Promise.all([
+      Promise.resolve().then(() => parser.getDependency('mesh', p.mesh)).catch(() => null),
+      Promise.resolve().then(() => parser.getDependency('texture', p.texture)).catch(() => null),
+      maskTexture !== undefined ? Promise.resolve().then(() => parser.getDependency('texture', maskTexture)).catch(() => null) : null,
+      flowTexture !== undefined ? Promise.resolve().then(() => parser.getDependency('texture', flowTexture)).catch(() => null) : null,
+      p.noise ? Promise.resolve().then(() => parser.getDependency('texture', p.noise!.texture)).catch(() => null) : null,
+      p.vertexAnimation ? Promise.resolve().then(() => parser.getDependency('texture', p.vertexAnimation!.texture)).catch(() => null) : null,
     ])
-    if (!(source instanceof THREE.Mesh) || !source.geometry.hasAttribute('uv') || !texture
+    const texture = trackTex(rawTexture)
+    const mask = trackTex(rawMask)
+    const flow = trackTex(rawFlow)
+    const noise = trackTex(rawNoise)
+    const vertex = trackTex(rawVertex)
+    if (source instanceof THREE.Mesh) collectMaterials(source.material, unusedMaterials)
+    if (options.stale?.() || !(source instanceof THREE.Mesh) || !source.geometry.hasAttribute('uv') || !texture
       || (maskTexture !== undefined && !mask) || (flowTexture !== undefined && !flow) || (p.noise && !noise)
       || (p.vertexAnimation && (!vertex || !source.geometry.hasAttribute('normal')))
-      || (p.vertexColors && source.geometry.getAttribute('color')?.itemSize !== 4)) return null
+      || (p.vertexColors && source.geometry.getAttribute('color')?.itemSize !== 4)) {
+      if (source instanceof THREE.Mesh && source.geometry) discardedGeometries.add(source.geometry)
+      return null
+    }
+    mountedGeometries.add(source.geometry)
+    options.onProgress?.()
     const slots = p.lifeVariation === undefined ? 1 : meshBirthSlots(p)
     return Array.from({ length: slots }, (_, slot) => {
       const material = makeMeshParticleMaterial(p, texture, mask, flow, noise, vertex, slot)
@@ -334,6 +367,17 @@ const meshes = await Promise.all(rows.filter(accept).filter(isMeshParticle).map(
       return mesh
     })
   }))
+  if (options.stale?.()) {
+    for (const row of meshes) for (const mesh of row ?? []) mesh.material.dispose()
+    for (const geo of mountedGeometries) discardedGeometries.add(geo)
+    for (const mat of unusedMaterials) mat.dispose()
+    for (const geo of discardedGeometries) geo.dispose()
+    return { group, materials }
+  }
+  for (const mat of unusedMaterials) mat.dispose()
+  for (const geo of discardedGeometries) {
+    if (!mountedGeometries.has(geo)) geo.dispose()
+  }
   for (const row of meshes) {
     for (const mesh of row ?? []) {
       group.add(mesh)

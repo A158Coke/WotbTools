@@ -1,6 +1,6 @@
 import { bindMapDestructionParticles } from './mapParticleDestruction.js'
 import * as THREE from 'three'
-import { registerTextureDependency } from '../materialDispose.js'
+import { collectMaterialTextures, registerTextureDependency } from '../materialDispose.js'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { Group, InstancedMesh, Mesh, Object3D, ShaderMaterial, Texture } from 'three'
 import { sceneHasSkyFlags, strictSurfacesOf, isWaterNode as isWaterNodeRule } from '../sceneryAssemblyRules.js'
@@ -22,7 +22,7 @@ import { buildMeshOwnerMap } from '../pickDebug.js'
 import { assembleDestructibleSlots } from './mapAssetsDestructibles.ts'
 import { occlusionFootprintCells } from './pure.js'
 import { buildAnnotationSurfaceGrid } from './annotationSurface.ts'
-import type { GroundLayersField } from '../sceneryAssembly.js'
+import type { GroundLayersField, ParsedGltf } from '../sceneryAssembly.js'
 import type { WaterCoastField } from '../sceneryMaterials.js'
 import type { DestructibleArea, DestructibleEvent, DestructibleFoldState, DestructibleInstance } from '../destructibles.js'
 import type { MeshOwnerValue, PickMeshEntry } from '../pickDebug.js'
@@ -38,6 +38,54 @@ interface SceneryMeshSample {
 type SlottedEntry = InstanceEntry & { batch?: InstanceBatch; idx?: number; hidden?: boolean }
 type BuiltBatch = InstanceBatch & { mesh: InstancedMesh }
 export type BatchedEntry = InstanceEntry & { batch: BuiltBatch; idx: number; hidden?: boolean }
+
+function collectLiveResources(root: Object3D): Set<object> {
+  const keep = new Set<object>()
+  root.traverse((node) => {
+    const mesh = node as Mesh
+    if (mesh.geometry) keep.add(mesh.geometry)
+    const mats = Array.isArray(mesh.material) ? mesh.material : (mesh.material ? [mesh.material] : [])
+    for (const mat of mats) {
+      if (!mat) continue
+      keep.add(mat)
+      const texs = collectMaterialTextures(mat)
+      for (const tex of texs) {
+        keep.add(tex)
+        const src = (tex as { source?: object | null }).source
+        if (src) keep.add(src)
+      }
+    }
+  })
+  return keep
+}
+
+function collectUsedMaterialIndices(gltf: ParsedGltf): Set<number> | undefined {
+  const associations = gltf.parser?.associations
+  if (!associations || associations.size === 0) return undefined
+  const used = new Set<number>()
+  gltf.scene.traverse((node) => {
+    const mesh = node as Mesh
+    if (!mesh.isMesh || !mesh.material) return
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const mat of mats) {
+      const idx = associations.get(mat)?.materials
+      if (typeof idx === 'number') used.add(idx)
+    }
+  })
+  return used.size > 0 ? used : undefined
+}
+
+function collectTaggedVariants(root: Object3D): Object3D[] {
+  const tagged: Object3D[] = []
+  const stack: Object3D[] = [...(root.children || [])]
+  while (stack.length) {
+    const node = stack.pop()
+    if (!node) break
+    for (const child of node.children || []) stack.push(child)
+    if (node.userData?.mdVariant) tagged.push(node)
+  }
+  return tagged
+}
 
 export interface MapAssemblyContext {
   DATA: {
@@ -57,9 +105,11 @@ export interface MapAssemblyContext {
   heightMeta?: { size?: number; span?: number } | null
   terrainSpan: number
   stale(): boolean
-  disposeObject3D(o: Object3D): void
+  disposeObject3D(o: Object3D, released?: Set<object>): void
   noteAsset(key: string, status: string, detail?: string): void
   sampleHeight(x: number, z: number): number
+  onProgress?: () => void
+  onBeforeMount?: (group: Object3D) => void
   onSceneryMounted(group: Object3D, heightTex: Texture | null): void
   onRefineMaskBuilt(mask: unknown): void
   destructDocPromise: Promise<{ instances?: DestructibleInstance[] } | null | undefined>
@@ -80,14 +130,23 @@ export interface MapAssemblyWrites {
   destruct?: { states: DestructibleFoldState[]; ptr: number; lastT: number; animating: boolean } | null
 }
 
-export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').ParsedGltf, ctx: MapAssemblyContext): Promise<{ stale: boolean; writes: MapAssemblyWrites }> {
+export async function assembleMapScenery(gltf: ParsedGltf, ctx: MapAssemblyContext): Promise<{ stale: boolean; writes: MapAssemblyWrites }> {
   const { DATA, Q, DEBUG, groundLayers } = ctx;
   const writes: MapAssemblyWrites = {};
   hideInitialMapMotionBranches(gltf.scene);
   const skyFlagsAvailable = sceneHasSkyFlags(gltf.scene);
   const variantMappingIncomplete = gltf.scene.userData?.variantMappingIncomplete === true;
+  const taggedBeforePrune = collectTaggedVariants(gltf.scene);
   const variantPrune = pruneForeignVariantsDetailed(gltf.scene as Object3D & import('../variantFilter.js').VariantPruneNode, DATA.meta.map_id);
   const prunedVariants = variantPrune.removed;
+  const explicitRemovedNodes = (variantPrune as { removedNodes?: Object3D[] }).removedNodes;
+  const prunedNodes = Array.isArray(explicitRemovedNodes)
+    ? explicitRemovedNodes
+    : taggedBeforePrune.filter((node) => node.parent === null);
+  if (prunedNodes.length > 0) {
+    const keep = collectLiveResources(gltf.scene);
+    for (const node of prunedNodes) ctx.disposeObject3D(node, keep);
+  }
   const activeVariant = activeVariantOf(
     (gltf.scene as { userData?: { variantByMapId?: unknown } }).userData?.variantByMapId,
     DATA.meta.map_id,
@@ -103,19 +162,27 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
       ? '导出器标记变体映射不完整，已 fail-closed 隐藏带标记节点'
       : '变体映射缺失/未知，已隐藏全部带标记节点');
   }
+  const builderOpts = { stale: ctx.stale, onProgress: ctx.onProgress };
+  const usedMaterialIndices = collectUsedMaterialIndices(gltf);
   const [sceneryExtras, ambient, particles, meshParticles] = await Promise.all([
-    resolveSceneryExtras(gltf, ctx.stale, error => ctx.noteAsset('scenery-textures', 'failed', String(error).slice(0, 200))),
-    buildAmbientSprites(gltf, activeVariant), buildAmbientParticles(gltf, activeVariant),
+    resolveSceneryExtras(gltf, ctx.stale, error => ctx.noteAsset('scenery-textures', 'failed', String(error).slice(0, 200)), {
+      onProgress: ctx.onProgress,
+      usedMaterialIndices,
+    }),
+    buildAmbientSprites(gltf, activeVariant, builderOpts),
+    buildAmbientParticles(gltf, activeVariant, builderOpts),
     buildAttachmentMeshParticles({ scene: gltf.scene, parser: (gltf.parser ?? undefined) as GLTF['parser'] | undefined },
-      row => matchesMapVariant(row, activeVariant)),
+      row => matchesMapVariant(row, activeVariant), builderOpts),
   ]);
   if (ctx.stale()) {
-    ctx.disposeObject3D(gltf.scene);
-    ctx.disposeObject3D(ambient.group);
-    ctx.disposeObject3D(particles.group);
-    ctx.disposeObject3D(meshParticles.group);
+    const released = new Set<object>();
+    ctx.disposeObject3D(gltf.scene, released);
+    ctx.disposeObject3D(ambient.group, released);
+    ctx.disposeObject3D(particles.group, released);
+    ctx.disposeObject3D(meshParticles.group, released);
     return { stale: true, writes };
   }
+  ctx.onProgress?.();
   const strictSurfaces = strictSurfacesOf(gltf.scene);
   const isWaterNode = (name: string, mat: import('../sceneryAssemblyRules.js').SurfaceMaterial | null | undefined) =>
     isWaterNodeRule(name, mat, { strictSurfaces });
@@ -131,7 +198,7 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
           const glc = ctx.renderer && ctx.renderer.getContext && ctx.renderer.getContext();
           const b = glc && glc.getParameter && glc.getParameter(glc.DEPTH_BITS);
           if (Number.isFinite(b) && b >= 16 && b <= 32) depthBits = b;
-        } catch (e) { /* 取不到按 24bit 缺省 */ }
+        } catch { /* 取不到按 24bit 缺省 */ }
         waterCoast = makeWaterCoast({
           field: ctx.heightField, n: hn, span: ctx.terrainSpan,
           near: ctx.camera && Number.isFinite(ctx.camera.near) ? ctx.camera.near : 0.5,
@@ -208,9 +275,6 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
     effect.group.userData.mapAmbientEffect = true;
     mapScenery.add(effect.group);
   }
-  ctx.scene.add(mapScenery);
-  writes.mapScenery = mapScenery;
-  ctx.onSceneryMounted(mapScenery, waterCoast ? (waterCoast.heightTex ?? null) : null);
 
   if (sceneryMeshes.length && ctx.heightField) try {
     mapScenery.updateMatrixWorld(true);
@@ -218,13 +282,12 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
       meshes: sceneryMeshes, field: ctx.heightField,
       n: ctx.heightMeta?.size || 512, span: ctx.heightMeta?.span || 600,
     });
-      if (built) {
-        writes.terrainRefineMask = built.mask;
-        if (DEBUG) window.__terrainRefineMask = { meshes: built.candidates, texels: built.texels };
-        if (ctx.terrainMesh && ctx.camera && ctx.controls) ctx.onRefineMaskBuilt(built.mask);
-      }
+    if (built) {
+      writes.terrainRefineMask = built.mask;
+      if (DEBUG) window.__terrainRefineMask = { meshes: built.candidates, texels: built.texels };
+      if (ctx.terrainMesh && ctx.camera && ctx.controls) ctx.onRefineMaskBuilt(built.mask);
+    }
   } catch (e) { console.warn('走廊掩码构建失败（地形保持客户端口径）:', e); }
-
 
   gltf.scene.updateMatrixWorld(true);
   const allEntries: SlottedEntry[] = canonicalizeEntryMaterials(
@@ -282,6 +345,19 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
       z: surfaceMatrix[2] * item.x + surfaceMatrix[6] * item.y + surfaceMatrix[10] * item.z + surfaceMatrix[14],
     }),
   });
+  // Single-cascade sun shadow: scenery/terrain are casters only (tanks receive;
+  // the lightmapped ground keeps its baked shadows and never samples this map).
+  gltf.scene.traverse((node) => {
+    const o = node as THREE.Mesh
+    if (!o.isMesh) return
+    o.castShadow = canCastScenerySunShadow(o)
+  });
+  ctx.onBeforeMount?.(mapScenery);
+  // 合批、阴影标记与动态雾配置全部完成后，再一次性加入实时 scene，不再塞未合批半成品。
+  ctx.scene.add(mapScenery);
+  writes.mapScenery = mapScenery;
+  ctx.onSceneryMounted(mapScenery, waterCoast ? (waterCoast.heightTex ?? null) : null);
+
   const findMeshes = (px: number, py: number, wantDestroyed: boolean, r = MESH_MATCH_R): BatchedEntry[] => {
     const out: BatchedEntry[] = [];
     const gx = Math.round(px / 2), gy = Math.round(py / 2);
@@ -297,6 +373,7 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   if (ctx.stale()) {
     return { stale: true, writes: {} };
   }
+  ctx.onProgress?.();
   if (DEBUG) window.__destructStage = destructDoc
     ? (Array.isArray(DATA.destructible_events) ? `events-${DATA.destructible_events.length}` : 'no-events-old-wasm')
     : 'doc-missing';
@@ -332,13 +409,6 @@ export async function assembleMapScenery(gltf: import('../sceneryAssembly.js').P
   writes.meshOwner = meshOwner;
   writes.destruct = destruct;
   mapScenery.updateMatrixWorld(true);
-  // Single-cascade sun shadow: scenery/terrain are casters only (tanks receive;
-  // the lightmapped ground keeps its baked shadows and never samples this map).
-  gltf.scene.traverse((node) => {
-    const o = node as THREE.Mesh
-    if (!o.isMesh) return
-    o.castShadow = canCastScenerySunShadow(o)
-  });
   gltf.scene.traverse((o) => { o.matrixAutoUpdate = false; });
   mapScenery.matrixAutoUpdate = false;
   const destructionTimes = new Map(destruct?.states.filter(state => state.prop !== 3)

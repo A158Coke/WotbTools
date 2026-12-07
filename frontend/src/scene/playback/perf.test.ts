@@ -111,4 +111,14 @@ describe('performance samples', () => {
     p.reset(); expect(p.snapshot().capture).toBeNull()
     vi.useRealTimers()
   })
+  it('resets event buffer and droppedEvents on beginSession across 60 sequential sessions', () => {
+    const p = createPerf({ now: () => 0 })
+    for (let s = 0; s < 60; s++) {
+      p.beginSession()
+      for (let i = 0; i < 60; i++) p.event({ stage: `stage-${i}` })
+      expect(p.snapshot().droppedEvents).toBe(0)
+      expect(p.loadSnapshot().droppedEvents).toBe(0)
+      expect(p.snapshot().events).toHaveLength(60)
+    }
+  })
 })

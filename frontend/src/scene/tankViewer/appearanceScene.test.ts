@@ -229,17 +229,30 @@ describe('armor appearance scene', () => {
       const renderer = {
         getDrawingBufferSize: (size: THREE.Vector2) => size.set(300, 200),
         getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
-        setRenderTarget: vi.fn(), clear: vi.fn(), render: vi.fn(), autoClear: true,
-        shadowMap: { autoUpdate: true },
+        setRenderTarget: vi.fn(), clear: vi.fn(),
+        render: vi.fn(() => {
+          // Particle roots are excluded from the depth prepass so particles never self-occlude.
+          expect(skinEffect.getObjectByName('AmbientSprites')?.visible).toBe(false)
+          expect(particle.getObjectByName('AmbientSprites')?.visible).toBe(false)
+        }),
+        autoClear: true, shadowMap: { autoUpdate: true },
       }
       host.captureAttachmentDepth(renderer as unknown as THREE.WebGLRenderer, new THREE.PerspectiveCamera())
       expect(renderer.render).toHaveBeenCalledOnce()
       for (const node of [skinEffect, particle]) {
         const sprites = node.getObjectByName('AmbientSprites')
         const sprite = sprites?.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+        expect(sprites?.visible).toBe(true)
         expect(sprite.material.uniforms.uTime.value).toBeCloseTo(0.5)
         expect(sprite.material.uniforms.uSoftDepth.value).toBeInstanceOf(THREE.DepthTexture)
         expect(sprite.material.uniforms.uSoftDepthSize.value.toArray()).toEqual([300, 200])
+      }
+      // After the main scene render completes, scene.onAfterRender unbinds uSoftDepth automatically.
+      scene.onAfterRender(renderer as unknown as THREE.WebGLRenderer, scene, new THREE.PerspectiveCamera(), null as never, null as never, null as never)
+      for (const node of [skinEffect, particle]) {
+        const sprites = node.getObjectByName('AmbientSprites')
+        const sprite = sprites?.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+        expect(sprite.material.uniforms.uSoftDepth.value).toBeNull()
       }
     } finally {
       now.mockRestore()
@@ -682,5 +695,43 @@ describe('armor appearance scene', () => {
     expect(nestedSpy.mock.calls).toHaveLength(1)
     expect(windSpy.mock.calls).toHaveLength(1)
     expect(sharedSpy.mock.calls).toHaveLength(1)
+  })
+
+  it('defers adding attachment scenes until particle setup completes and rolls back if superseded', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const addSpy = vi.spyOn(scene, 'add')
+    const disposeDetachedModel = vi.fn()
+    const staleAttachment = new THREE.Group()
+    const entry = {
+      texture: 0, frames: [[0, 0, 1, 1, 0, 0, 1, 1]], position: [0, 0, 0], size: [2, 2],
+      color: [1, 1, 1], duration: 2, life: 2, start: 0, end: 2, fps: 0, offset: 0,
+      axes: 'camera', blend: 'alpha', alpha: 1, loopFrames: false, blendFrames: false,
+    }
+    staleAttachment.userData.ambientSprites = [entry]
+    let resolveTex!: (t: THREE.Texture) => void
+    const parser = { getDependency: vi.fn(() => new Promise<THREE.Texture>(resolve => { resolveTex = resolve })) }
+    models.set('/attachments/parts/slow.glb', { scene: staleAttachment, parser })
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel,
+    })
+    const pending = host.select({
+      tankId: 5, garage: null, paint: null,
+      attachment: { key: 'slow', names: {}, placements: { '5': { parts: [
+        { file: 'parts/slow.glb', anchor: null, matrix: new THREE.Matrix4().toArray() },
+      ] } } },
+    })
+    await vi.waitFor(() => expect(parser.getDependency).toHaveBeenCalledTimes(1))
+    // Scene has NOT been mounted while async particle setup is still pending.
+    expect(addSpy).not.toHaveBeenCalled()
+    // Supersede by clearing attachment before particle setup finishes.
+    await host.select({ tankId: 5, garage: null, paint: null, attachment: null })
+    resolveTex(new THREE.Texture())
+    await pending
+    expect(addSpy).not.toHaveBeenCalled()
+    expect(disposeDetachedModel).toHaveBeenCalled()
+    host.dispose()
   })
 })

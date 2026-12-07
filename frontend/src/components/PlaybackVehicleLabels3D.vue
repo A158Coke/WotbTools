@@ -1,5 +1,5 @@
 <script setup>
-import { ref, shallowRef, watch } from 'vue'
+import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import PlaybackVehicleLabel from './PlaybackVehicleLabel.vue'
 import TankClassIcon from './TankClassIcon.vue'
 import { LABEL_OCCLUDED_OPACITY } from '../utils/labelLayout.js'
@@ -24,8 +24,8 @@ const markerEls = new Map()
 const markerAnchors = new Map()
 const rootEl = ref(null)
 const damages = shallowRef([])
+const damageTimers = new Map()
 let damageSeq = 0
-let labelsSeq = 0
 const DMG_GAP_PX = 8
 const DMG_FALLBACK_LIFT_PX = 20
 const DMG_STACK_PX = 20
@@ -85,7 +85,6 @@ function damageLayoutKey(anchorVisible) {
     props.labelPrefs?.showTankName === false ? 0 : 1,
     props.labelPrefs?.showReload ? 1 : 0,
     props.markerPrefs?.classIcons ? 1 : 0,
-    labelsSeq,
   ].join('|')
 }
 /**
@@ -168,6 +167,8 @@ function flushAnchors(eids, stageW) {
       if (d.eid !== eid || !d.el) continue
       if (!projected) {
         d.wasProjected = false
+        d.layout = null
+        d.layoutKey = null
         d.layoutPending = false
         setHidden(d.el, true)
         continue
@@ -222,15 +223,28 @@ function spawnDamage(eid, hpLoss, durationMs) {
     id, eid, stack, text: '-' + hpLoss, bornMs: performance.now(), durationMs,
     layout: null, layoutKey: null, side: null, el: null, wasProjected: null, layoutPending: false,
   }]
-  setTimeout(() => removeDamage(id), Math.max(1, Number(durationMs) || 0))
+  const timer = setTimeout(() => {
+    damageTimers.delete(id)
+    removeDamage(id)
+  }, Math.max(1, Number(durationMs) || 0))
+  damageTimers.set(id, timer)
   return id
 }
 function removeDamage(id) {
+  const timer = damageTimers.get(id)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    damageTimers.delete(id)
+  }
   const next = damages.value.filter((d) => d.id !== id)
   if (next.length === damages.value.length) return
   damages.value = next
 }
-function clearDamages() { damages.value = [] }
+function clearDamages() {
+  for (const timer of damageTimers.values()) clearTimeout(timer)
+  damageTimers.clear()
+  damages.value = []
+}
 function damageAnimStyle(d) { return { animationDuration: `${d.durationMs}ms` } }
 let batchingAnchors = false
 let batchStageW = 0
@@ -258,7 +272,7 @@ function setAnchor(eid, anchor, stage) {
   if (batchingAnchors) { batchEids.push(eid); return }
   flushAnchors([eid], Number.isFinite(stage?.x) ? stage.x : batchStageW)
 }
-function setLabels(rows) { labels.value = rows; labelsSeq++ }
+function setLabels(rows) { labels.value = rows }
 function setMarkerLabels(rows) { markerLabels.value = rows }
 function setMarkerAnchor(key, anchor) {
   let cur = markerAnchors.get(key)
@@ -279,6 +293,7 @@ function clear() {
   batchingAnchors = false; batchEids.length = 0; batchStageW = 0
   clearDamages()
 }
+onBeforeUnmount(clear)
 defineExpose({ setLabels, setAnchor, beginAnchors, endAnchors, clear, spawnDamage, removeDamage, clearDamages, setMarkerLabels, setMarkerAnchor })
 </script>
 

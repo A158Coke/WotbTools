@@ -44,6 +44,8 @@ export interface BattleRuntimeDeps {
   getLabelOverlay(): TransientLabelOverlay | null
   invalidateLabels(): void
   bindMuzzleFog?(root: THREE.Object3D): void
+  assetSignal?(): AbortSignal | undefined
+  deferGunfire?: boolean
 }
 
 export interface BattleRuntimeHandle {
@@ -64,6 +66,7 @@ export interface BattleRuntimeHandle {
   trajLineCount(): number
   fxStats(): { impacts: number; bursts: number } | null
   prepareGunfire(defs: readonly { tank_id?: number | null, gun_local?: unknown, config_idx?: unknown }[]): void
+  onFirstFrameReady?(): void
   updateGunfire(): void
   prepareMuzzle(path: string): void
   restoreMuzzles(): void
@@ -84,7 +87,10 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
   const gunfire = createGunfireAudio({
     getCamera: deps.getCamera,
     getVehicleDef: (shot) => deps.vehicles.vehicleByEid(shot.shooter_eid)?.def ?? null,
+    assetSignal: deps.assetSignal,
   });
+  let deferredGunfireDefs: readonly { tank_id?: number | null, gun_local?: unknown, config_idx?: unknown }[] | null = null;
+  let firstFrameReady = !deps.deferGunfire;
   const tracers: TracerRuntime[] = [];
   const pendingMuzzles: PendingMuzzle[] = [];
   const authoredMuzzle = createAuthoredMuzzle(deps.getScene, deps.invalidate, deps.bindMuzzleFog);
@@ -348,12 +354,30 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     tracerCount: () => tracers.length,
     trajLineCount: () => trajLines.length,
     fxStats() { return battleFx ? battleFx.stats() : null; },
-    prepareGunfire: (defs) => gunfire.prepare(defs),
+    prepareGunfire: (defs) => {
+      if (deps.deferGunfire && !firstFrameReady) {
+        deferredGunfireDefs = defs;
+        return;
+      }
+      gunfire.prepare(defs, deps.assetSignal?.());
+    },
+    onFirstFrameReady() {
+      firstFrameReady = true;
+      if (deferredGunfireDefs) {
+        const defs = deferredGunfireDefs;
+        deferredGunfireDefs = null;
+        gunfire.prepare(defs, deps.assetSignal?.());
+      }
+    },
     updateGunfire: () => gunfire.update(),
     prepareMuzzle: (path) => authoredMuzzle.prepare(path, restoreMuzzles),
     restoreMuzzles,
     muzzleDepth: () => ({ root: authoredMuzzle.root, materials: authoredMuzzle.softMaterials() }),
-    dispose,
+    dispose() {
+      deferredGunfireDefs = null;
+      firstFrameReady = !deps.deferGunfire;
+      dispose();
+    },
   };
 }
 

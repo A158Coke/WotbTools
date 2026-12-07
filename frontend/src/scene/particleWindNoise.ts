@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { markSharedResource } from './materialDispose.js'
 
 export const windNoiseSize = 59
 const f32 = Math.fround
@@ -40,7 +41,10 @@ export function windNoise(age: number, frequency: number, seed: number, out: THR
 
 // x = particle phase column, y = successive samples of the engine noise.
 // RGB carries the three noise axes used by the turbulence term.
-export function makeWindNoiseTexture() {
+let sharedWindNoiseTexture: THREE.DataTexture | null = null
+
+export function makeWindNoiseTexture(): THREE.DataTexture {
+  if (sharedWindNoiseTexture) return sharedWindNoiseTexture
   const values = new Float32Array(windNoiseSize * windNoiseSize * 4)
   for (let row = 0; row < windNoiseSize; row++) {
     for (let column = 0; column < windNoiseSize; column++) {
@@ -53,7 +57,8 @@ export function makeWindNoiseTexture() {
   }
   const texture = new THREE.DataTexture(values, windNoiseSize, windNoiseSize, THREE.RGBAFormat, THREE.FloatType)
   texture.needsUpdate = true
-  return texture
+  sharedWindNoiseTexture = markSharedResource(texture)
+  return sharedWindNoiseTexture
 }
 
 

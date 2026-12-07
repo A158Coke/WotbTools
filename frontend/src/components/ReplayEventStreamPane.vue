@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
 import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -22,7 +22,7 @@ import type { PlaybackEventRow } from '../utils/playbackEventStream'
 import type { EventFilterKey } from '../utils/playbackEventStream'
 
 interface PlaybackSessionLike {
-  loadScene?: (file: File) => Promise<AgentPlaybackFacet>
+  loadScene?: (file: File, options?: { signal?: AbortSignal }) => Promise<AgentPlaybackFacet>
 }
 type ShotReplayRow = ShotViewerInput & {
   time_s?: number
@@ -46,10 +46,12 @@ const { requireFeature } = useFeatureGate()
 
 const loading = ref(false)
 const err = ref('')
-const facet = ref<AgentPlaybackFacet | null>(null)
-const parsedFile = ref<File | null>(null)
+const facet = shallowRef<AgentPlaybackFacet | null>(null)
+const parsedFile = shallowRef<File | null>(null)
 let loadGen = 0
+let loadController: AbortController | null = null
 let handoffSeq = 0
+let keptActive = true
 const filter = ref<EventFilterKey>('all')
 const RenderCap = 800
 const showCount = ref(RenderCap)
@@ -68,24 +70,50 @@ const counts = computed<Record<string, number>>(() => {
   return out
 })
 
+function abortLoad() {
+  loadController?.abort()
+  loadController = null
+}
+
+function cancelInflightLoad() {
+  if (!loadController) return
+  loadGen++
+  abortLoad()
+  loading.value = false
+}
+
+function isEffectivelyActive(): boolean {
+  return Boolean(props.active && props.pageActive && keptActive)
+}
+
+function resumeFacetIfNeeded() {
+  if (!isEffectivelyActive()) return
+  void useTankNames()
+  if (!facet.value && !loadController) void ensureFacet()
+}
+
 async function ensureFacet() {
   const file = props.file
   if (!file || !props.playbackSession?.loadScene) return
   if (parsedFile.value === file) return
   void useTankNames()
+  abortLoad()
+  const controller = new AbortController()
+  loadController = controller
   const gen = ++loadGen
   loading.value = true
   err.value = ''
   try {
-    const loaded = await props.playbackSession.loadScene(file)
-    if (gen !== loadGen) return
+    const loaded = await props.playbackSession.loadScene(file, { signal: controller.signal })
+    if (gen !== loadGen || controller.signal.aborted) return
     facet.value = loaded
     parsedFile.value = file
     shotsCache = { file: null, rows: [] }
   } catch (e) {
-    if (gen !== loadGen) return
+    if (gen !== loadGen || controller.signal.aborted || (e as { name?: string } | null)?.name === 'AbortError') return
     err.value = String((e as Error)?.message || e)
   } finally {
+    if (loadController === controller) loadController = null
     if (gen === loadGen) loading.value = false
   }
 }
@@ -94,29 +122,45 @@ watch(
   () => props.file,
   () => {
     loadGen++
+    abortLoad()
     facet.value = null
     parsedFile.value = null
     err.value = ''
     loading.value = false
     shotsCache = { file: null, rows: [] }
     handoffSeq++
-    if (props.active) void ensureFacet()
+    resumeFacetIfNeeded()
   },
 )
 watch(
-  () => props.active,
-  (active) => {
-    if (!active) handoffSeq++
-    if (active) {
-      void useTankNames()
-      if (!facet.value) void ensureFacet()
+  () => [props.active, props.pageActive] as const,
+  ([active, pageActive]) => {
+    if (!active || !pageActive) {
+      handoffSeq++
+      cancelInflightLoad()
+      return
     }
+    resumeFacetIfNeeded()
   },
   { immediate: true },
 )
-watch(() => props.pageActive, (on) => { if (!on) handoffSeq++ })
-onDeactivated(() => { handoffSeq++ })
-onBeforeUnmount(() => { handoffSeq++ })
+onActivated(() => {
+  keptActive = true
+  resumeFacetIfNeeded()
+})
+onDeactivated(() => {
+  keptActive = false
+  handoffSeq++
+  cancelInflightLoad()
+})
+onBeforeUnmount(() => {
+  loadGen++
+  abortLoad()
+  handoffSeq++
+  facet.value = null
+  parsedFile.value = null
+  shotsCache = { file: null, rows: [] }
+})
 
 function onClick(ev: PlaybackEventRow | null) {
   if (ev == null) return
