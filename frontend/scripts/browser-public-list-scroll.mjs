@@ -115,7 +115,7 @@ export async function publicListScroll(page, origin, report) {
       report.push({ view: id, fallback: await verifyPageScroll(page, selector, action, 'document', !ranking), errors: [] })
     }
     // Keep the independent horizontal/vertical wheel and sticky header checks in pane mode.
-    await page.emulate({ ...initialViewport, height: 1100, touch: false, deviceScaleFactor: 1 })
+    await page.emulate({ ...initialViewport, height: 1450, touch: false, deviceScaleFactor: 1 })
     await page.waitForValue(mode, value => value === 'pane')
     await page.animationsSettled()
     const { before, after } = await bottomRight(page, selector)

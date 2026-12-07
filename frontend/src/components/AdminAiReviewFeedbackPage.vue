@@ -186,12 +186,12 @@ watch(() => availability(Feature.ADMIN_AI_FEEDBACK).available, available => {
   if (available && blockedInitialLoad && !hasLoadedOnce && !loading.value) void load()
 })
 onBeforeUnmount(() => { generation++; detailGeneration++; pendingDetailId.value = null })
-const { desktop: fill, mode } = useTableFill(pageRoot, 'admin-ai-feedback:list')
+const { mode } = useTableFill(pageRoot, 'admin-ai-feedback:list')
 </script>
 
 <template>
   <section ref="pageRoot" class="feedback-admin admin-page" :data-scroll-mode="mode" :class="{ 'page-fill': mode === 'pane' }" tabindex="-1" :aria-label="$t('aiFeedback.adminTitle')">
-    <ShowcaseHero :height-mode="fill ? 'content' : 'showcase'" compact section="admin" :kicker="$t('aiFeedback.adminKicker')" :title="$t('aiFeedback.adminTitle')">
+    <ShowcaseHero height-mode="cover" compact section="admin" :kicker="$t('aiFeedback.adminKicker')" :title="$t('aiFeedback.adminTitle')">
       <template #actions>
         <AppButton size="sm" :disabled="loading" @click="load">{{ $t('aiFeedback.refresh') }}</AppButton>
       </template>
