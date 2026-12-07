@@ -19,6 +19,7 @@ from tx_artifact_transfer import REPLICAS, run_bounded, transfer
 SCRIPTS = Path("scripts/android-release")
 TARGET = Path("android/app/build/outputs/apk/release/app-release.apk")
 STAGING = Path("release-staging")
+ALIYUN_DOWNLOAD = "https://assets.wotbtools.com/android/"
 MIN_PATH_SECONDS = 7 * 60
 MAX_PATH_SECONDS = 23 * 60
 REQUIRED = {"aliyun", "cloud", "tx1", "tx2", "stable"}
@@ -128,6 +129,30 @@ def latest_tool(name):
     return max(tools, key=version)
 
 
+def fetch_base_apk(base, path, deadline, expected, budget, result):
+    stable = base["apkUrl"]
+    aliyun = ALIYUN_DOWNLOAD + stable.rsplit("/", 1)[-1]
+    attempts = result["apkFetchAttempts"] = {}
+    for replica, url, cutoff in (
+        ("stable", stable, share_deadline(deadline, 0.5)),
+        ("aliyun", aliyun, deadline),
+    ):
+        path.unlink(missing_ok=True)
+        fetched, attempt = fetch(url, path, cutoff, budget)
+        attempts[replica] = result["apkFetch"] = attempt
+        if fetched.exit_code:
+            reason = "base_fetch_failed"
+        elif expected is not None and path.stat().st_size != expected:
+            reason = "base_size_mismatch"
+        elif digest(path) != base["sha256"]:
+            reason = "base_sha_mismatch"
+        else:
+            result["apkSource"] = replica
+            return
+        attempt.update(outcome="failure", reason=reason)
+    raise CandidateUnavailable(reason)
+
+
 def prepare_base(base, scratch, deadline, size, cert, aapt, signer, result):
     staging_path = scratch / "base-staging.json"
     base_apk = scratch / "base.apk"
@@ -152,13 +177,7 @@ def prepare_base(base, scratch, deadline, size, cert, aapt, signer, result):
     base_budget = expected or 2_100_000_000
     if shutil.disk_usage(scratch).free < base_budget + size + 2 * MAX_PATCHES * (size // 10):
         raise CandidateUnavailable("disk_budget_unavailable")
-    fetched, result["apkFetch"] = fetch(base["apkUrl"], base_apk, share_deadline(deadline, 0.65), base_budget)
-    if fetched.exit_code:
-        raise CandidateUnavailable("base_fetch_failed")
-    if expected is not None and base_apk.stat().st_size != expected:
-        raise CandidateUnavailable("base_size_mismatch")
-    if digest(base_apk) != base["sha256"]:
-        raise CandidateUnavailable("base_sha_mismatch")
+    fetch_base_apk(base, base_apk, share_deadline(deadline, 0.65), expected, base_budget, result)
     badging = run_bounded([str(aapt), "dump", "badging", str(base_apk)], deadline)
     if badging.exit_code or not badging.stdout.startswith("package: name='com.wotbtools.app' "):
         raise CandidateUnavailable("base_package_mismatch")
@@ -195,7 +214,7 @@ def restore_patch(patch, deadline):
     name = patch["url"].rsplit("/", 1)[-1]
     with tempfile.TemporaryDirectory(prefix="immutable-patch-", dir=STAGING) as scratch:
         file = Path(scratch, name)
-        for url in (patch["url"], f"https://assets.wotbtools.com/android/{name}"):
+        for url in (patch["url"], ALIYUN_DOWNLOAD + name):
             read, _ = fetch(url, file, share_deadline(deadline, 0.5) if url == patch["url"] else deadline,
                             patch["size"] + 1)
             if read.exit_code == 0:
