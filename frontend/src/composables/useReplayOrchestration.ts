@@ -1,6 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { REPLACE_DECLINED } from '../shared/onboarding.js'
+import { getScrollRoot } from '../shared/scrollRoot.js'
 import { loadOfficialDemo } from '../replay-local/demo.js'
 import { mapLabel } from '../utils/helpers.js'
 import { Feature } from '../app/featureCapabilities.js'
@@ -211,12 +212,22 @@ function activePaneEl(): Element | null {
   return root?.querySelector?.(`[data-testid="${id}"]`) ?? null
 }
 
+function containerBounds(): { top: number; bottom: number; height: number } {
+  const scrollRoot = getScrollRoot()
+  if (scrollRoot && scrollRoot.clientHeight > 0) {
+    const rect = scrollRoot.getBoundingClientRect()
+    return { top: rect.top, bottom: rect.top + scrollRoot.clientHeight, height: scrollRoot.clientHeight }
+  }
+  const height = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 0
+  return { top: 0, bottom: height, height }
+}
+
 function centerReplayPane(): void {
   const pane = activePaneEl()
   if (!pane || typeof pane.scrollIntoView !== 'function') return
   const rect = pane.getBoundingClientRect()
-  const viewportH = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 0
-  const tallerThanViewport = viewportH > 0 && rect.height > viewportH
+  const bounds = containerBounds()
+  const tallerThanViewport = bounds.height > 0 && rect.height > bounds.height
   pane.scrollIntoView({ block: tallerThanViewport ? 'start' : 'center' })
 }
 
@@ -239,7 +250,7 @@ function paneIsReady(pane: Element | null): boolean {
 function scheduleCenterWhenLaidOut(): void {
   const token = centerToken
   let centeredPlaceholder = false
-  let placeholderTop: number | null = null
+  let placeholderRect: { top: number; bottom: number } | null = null
   const tryOnce = () => {
     if (token !== centerToken) return true
     const pane = activePaneEl()
@@ -248,11 +259,20 @@ function scheduleCenterWhenLaidOut(): void {
       if (!centeredPlaceholder) {
         centerReplayPane()
         centeredPlaceholder = true
-        placeholderTop = pane.getBoundingClientRect().top
+        const rect = pane.getBoundingClientRect()
+        placeholderRect = { top: rect.top, bottom: rect.bottom }
       }
       return false
     }
-    if (placeholderTop !== null && Math.abs(pane.getBoundingClientRect().top - placeholderTop) < 2) {
+    const rect = pane.getBoundingClientRect()
+    const bounds = containerBounds()
+    const overflowsContainer = bounds.height > 0 && (rect.bottom > bounds.bottom + 1 || rect.top < bounds.top - 1)
+    if (
+      placeholderRect !== null
+      && Math.abs(rect.top - placeholderRect.top) < 2
+      && Math.abs(rect.bottom - placeholderRect.bottom) < 2
+      && !overflowsContainer
+    ) {
       cancelPendingCenter()
       return true
     }

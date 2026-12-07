@@ -217,7 +217,7 @@ const { mode } = useTableFill(fillRoot, 'techtree:canvas')
       </div>
       <SegmentedControl
         v-if="tierRows"
-        presentation="tiles"
+        scrollable
         :model-value="typeFilter"
         :options="typeOptions"
         :aria-label="t('research.type_filter')"
@@ -267,9 +267,12 @@ const { mode } = useTableFill(fillRoot, 'techtree:canvas')
 
 .tt-status { margin: 0; color: var(--color-text-secondary); font: var(--type-body); }
 
-.tt-tab { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); }
-.tt-tabs { display: flex; flex: none; flex-wrap: wrap; gap: var(--space-1); }
 .tt-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-block-size: var(--hit-min);
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-full);
@@ -279,18 +282,33 @@ const { mode } = useTableFill(fillRoot, 'techtree:canvas')
   font: var(--type-body);
   cursor: pointer;
 }
-.tt-tab:hover { border-color: var(--color-border-strong); color: var(--color-text-primary); }
+.tt-tabs { display: flex; flex: none; flex-wrap: wrap; gap: var(--space-1); }
 .tt-tab.is-on { border-color: var(--color-accent); color: var(--color-accent-text); background: color-mix(in oklab, var(--color-accent) 14%, var(--color-surface-1)); }
 .tt-tab:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 
-.tt-filters { display: grid; flex: none; gap: var(--space-2); }
+.tt-filters { display: grid; flex: none; gap: var(--space-2); min-inline-size: 0; }
+.tt-filters :deep(.segmented-label) { display: inline-flex; align-items: center; gap: var(--space-1); }
 .tt-filters.is-sticky .tt-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .tt-filters.is-sticky .tt-tab { flex: none; min-block-size: var(--hit-min-comfortable); }
+@media (hover: hover) {
+  .tt-tab:hover { border-color: var(--color-border-strong); color: var(--color-text-primary); }
+}
 @media (width < 768px) {
   .techtree {
     gap: var(--space-2);
     padding-block: var(--space-3);
   }
+}
+
+@media (height <= 520px) {
+  .techtree {
+    gap: var(--space-1);
+    padding-block: var(--space-1) var(--space-2);
+  }
+  .tt-header { padding-block: 0; }
+}
+
+@media (width < 768px), (height <= 520px) {
   .tt-tabs {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -298,13 +316,6 @@ const { mode } = useTableFill(fillRoot, 'techtree:canvas')
     scrollbar-width: none;
   }
   .tt-tabs::-webkit-scrollbar { display: none; }
-  .tt-tab { flex: 0 0 auto; }
-}
-
-@media (height <= 520px) {
-  .techtree {
-    gap: var(--space-2);
-    padding-block: var(--space-3);
-  }
+  .tt-tab { flex: 0 0 auto; white-space: nowrap; }
 }
 </style>

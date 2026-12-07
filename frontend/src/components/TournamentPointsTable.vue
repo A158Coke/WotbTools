@@ -57,7 +57,7 @@ const display = (value: number | string | null) => value == null ? '—' : typeo
         <tbody>
           <tr v-for="row in table.rows" :key="row.clanTag" :data-scroll-anchor="row.clanTag">
             <template v-for="(column, index) in table.columns" :key="column.key">
-              <th v-if="column.kind === 'clan'" scope="row" class="clan">{{ display(row.cells[index]) }}</th>
+              <th v-if="column.kind === 'clan'" scope="row" class="clan" :title="String(display(row.cells[index]))">{{ display(row.cells[index]) }}</th>
               <td v-else :class="column.kind">{{ display(row.cells[index]) }}</td>
             </template>
           </tr>

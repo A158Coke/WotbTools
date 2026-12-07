@@ -315,9 +315,9 @@ defineExpose({
           <div class="lb-card-main">
             <strong class="lb-card-name">{{ row.nickname }}</strong>
             <span class="lb-card-tank">{{ row.vehicleName }}</span>
-            <span class="lb-card-meta">{{ $t('mark3.battleCount') }} {{ formatHofNumber(row.approvedBattleCount) }} · {{ $t('mark3.winRate') }} {{ formatHofWinRate(row.approvedWinRate) }} · {{ fmtDate(row.approvedAt) || '-' }}</span>
+            <span class="lb-card-meta">{{ $t('mark3.avgDamage') }} {{ formatHofNumber(row.approvedAverageDamage) }} · {{ $t('mark3.winRate') }} {{ formatHofWinRate(row.approvedWinRate) }} · {{ fmtDate(row.approvedAt) || '-' }}</span>
           </div>
-          <span class="lb-card-value">{{ formatHofNumber(row.approvedAverageDamage) }}<small>{{ $t('mark3.avgDamage') }}</small></span>
+          <span class="lb-card-value">{{ formatHofNumber(row.approvedBattleCount) }}<small>{{ $t('mark3.battleCount') }}</small></span>
         </li>
       </ol>
     </div>

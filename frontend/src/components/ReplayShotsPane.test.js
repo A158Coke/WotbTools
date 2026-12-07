@@ -55,6 +55,7 @@ globalThis.ResizeObserver = ResizeObserverStub
 vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app' }))
 
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
+import { DIALOG_INLINE_KEY } from '../shared/dialog.js'
 import ReplayShotsPane from './ReplayShotsPane.vue'
 import { assetProvider } from '../scene/assetProvider.js'
 import { fetchShotTankData, fetchTankData, storeShotsForViewer, shotViewerQuery } from '../scene/agentData.js'
@@ -71,10 +72,10 @@ const guideHost = { guideActive, registerSurface: (id, surface) => { guideSurfac
 function guideCompactInspector() { guideActive.value = true; guideSurfaces.shots?.setGuideInset(120) }
 afterEach(() => { guideActive.value = false })
 
-async function mountPane(props = {}) {
+async function mountPane(props = {}, { inlineOverlay = true } = {}) {
   const wrapper = mount(ReplayShotsPane, {
     props: { file: mkFile(), active: true, ...props },
-    global: { mocks: { $t: i18n.t }, provide: { [ONBOARDING_KEY]: guideHost } },
+    global: { mocks: { $t: i18n.t }, provide: { [ONBOARDING_KEY]: guideHost, ...(inlineOverlay ? { [DIALOG_INLINE_KEY]: true } : {}) } },
     attachTo: document.body,
   })
   const shouldDecode = props.active !== false && !props.blockedReason && props.file !== null
@@ -404,6 +405,33 @@ describe('ReplayShotsPane Master–Detail 与可访问性', () => {
     const split = wrapper.get('.shots-split')
     expect(split.classes()).toContain('is-medium')
     expect(split.classes()).not.toContain('is-compact')
+    wrapper.unmount()
+  })
+
+  it('compact 真实 Teleport 到 body 脱离孤立堆叠，Esc 可关闭，失活同步关闭不残留', async () => {
+    parseAgentShotsFromBytes.mockResolvedValue(oneShot)
+    const wrapper = await mountPane({}, { inlineOverlay: false })
+    observers.at(-1).emit(420)
+    guideCompactInspector()
+    await nextTick()
+    await wrapper.get('[data-testid="shot-row-7"]').trigger('click')
+    await flushPromises()
+    const inspector = document.body.querySelector('[data-testid="shot-inspector"]')
+    expect(inspector).toBeTruthy()
+    expect(inspector.parentElement).toBe(document.body)
+    expect(inspector.classList.contains('is-overlay')).toBe(true)
+    expect(document.body.querySelector('.shot-detail-scrim')).toBeTruthy()
+    inspector.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="shot-inspector"]')).toBeNull()
+
+    await wrapper.get('[data-testid="shot-row-7"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="shot-inspector"]')).toBeTruthy()
+    await wrapper.setProps({ active: false })
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="shot-inspector"]')).toBeNull()
+    expect(document.body.querySelector('.shot-detail-scrim')).toBeNull()
     wrapper.unmount()
   })
 })

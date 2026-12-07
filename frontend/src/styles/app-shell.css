@@ -195,10 +195,13 @@ tbody tr.t2 td { background: color-mix(in oklab, var(--color-team-enemy) 8%, var
   .collist .cat { grid-column: 2; }
   .collist .colmove { grid-column: 3; grid-row: 1 / span 2; }
   .colpanel .linkbtn { width: 100%; padding-inline: var(--space-1); }
-  input, select, textarea { font-size: max(var(--font-size-h3), 1em); }
   .modal { width: calc(100% - var(--gutter) * 2); }
   .scroll-hint { display: block; text-align: center; color: var(--color-text-tertiary); font: var(--type-caption); margin: var(--space-2) 0 0; padding-bottom: var(--space-1); }
   .lb-toolbar { flex-wrap: wrap; gap: var(--space-2); }
+}
+
+@media (width < 768px), (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
+  input, select, textarea { font-size: max(var(--font-size-h3), 1em); }
 }
 
 /* 页脚和提示条按内容占位，只有当前页面的直接根能把滚动交给数据区。 */

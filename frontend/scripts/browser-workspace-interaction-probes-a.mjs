@@ -308,10 +308,21 @@ export function rosterGeometryProbe() {
       if (overlap(b, h)) out.errors.push(`${name} overlaps hud child #${i} (${JSON.stringify(h)})`)
     })
   }
-  const controls = rect(document.querySelector('.controls'))
-  if (controls && !FLOATING_LAYOUT) {
+  const controlsEl = document.querySelector('.controls')
+  const controls = rect(controlsEl)
+  const dockedControls = !!controlsEl && root.classList.contains('transport-docked') && !out.portrait
+    && !controlsEl.classList.contains('controls-docked')
+  if (controls && (!FLOATING_LAYOUT || dockedControls)) {
     for (const [name, b] of Object.entries(panels)) {
       if (overlap(b, controls)) out.errors.push(`${name} overlaps controls (${JSON.stringify(controls)})`)
+    }
+    if (dockedControls && out.side) {
+      for (const [name, sel] of [['left', '.side-left'], ['right', '.side-right']]) {
+        const lane = rect(root.querySelector(sel))
+        if (lane && lane.bottom > controls.top + 0.5) {
+          out.errors.push(`docked ${name} lane exceeds controls top (lane.bottom=${lane.bottom.toFixed(1)} > controls.top=${controls.top.toFixed(1)})`)
+        }
+      }
     }
   }
   const pairs = [['team1', 'team2'], ['team1', 'team-unknown'], ['team2', 'team-unknown']]
@@ -708,14 +719,60 @@ export async function phoneOverlayBoxes(page) {
   })
 }
 
+export function desktopShellOneScreenProbe() {
+  if (!document.documentElement.classList.contains('desktop-shell') || document.fullscreenElement) {
+    return { desktopShell: false }
+  }
+  const main = document.querySelector('#app > .app-main')
+  const root = document.querySelector('.pb-root')
+  if (!main || !root) return { desktopShell: true, missing: true }
+  const mainRect = main.getBoundingClientRect()
+  const mainTop = mainRect.top
+  const mainBottom = mainRect.top + main.clientHeight
+  const footer = document.querySelector('.app-footer')
+  const footerTop = footer ? footer.getBoundingClientRect().top : mainBottom
+  const box = (el) => {
+    if (!el || !el.getClientRects().length) return null
+    const r = el.getBoundingClientRect()
+    return { l: +r.left.toFixed(1), t: +r.top.toFixed(1), r: +r.right.toFixed(1), b: +r.bottom.toFixed(1), h: +r.height.toFixed(1) }
+  }
+  const hitSelf = (el) => {
+    if (!el || !el.getClientRects().length) return false
+    const r = el.getBoundingClientRect()
+    const x = r.left + r.width / 2
+    const y = r.top + r.height / 2
+    if (y < mainTop || y > mainBottom) return false
+    const target = document.elementFromPoint(x, y)
+    return target === el || el.contains(target)
+  }
+  const hudEl = root.querySelector('.hud')
+  const controlsEl = root.querySelector('.controls')
+  const rangeEl = root.querySelector('.pb-range')
+  const playEl = root.querySelector('[data-test="pb-play"]')
+  const headEl = document.querySelector('.replay-viewer-panel .viewer-head')
+  return {
+    desktopShell: true,
+    main: { t: +mainTop.toFixed(1), b: +mainBottom.toFixed(1), h: main.clientHeight },
+    footerTop: +footerTop.toFixed(1),
+    viewerHead: box(headEl),
+    root: box(root),
+    hud: box(hudEl),
+    controls: box(controlsEl),
+    range: box(rangeEl),
+    rangeHit: hitSelf(rangeEl),
+    playHit: hitSelf(playEl),
+  }
+}
+
 export async function checkPhoneSafeArea(page, failures, label) {
   const inset = 44
+  const bottomInset = 21
   const before = await phoneOverlayBoxes(page)
   if (!before.root) {
     failures.push(label + ': safe-area check needs .pb-root')
     return
   }
-  await page.client.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: inset, right: inset } }, page.sessionId)
+  await page.client.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: inset, right: inset, bottom: bottomInset } }, page.sessionId)
   await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   await waitForStableLayout(page)
   const safe = await phoneOverlayBoxes(page)
@@ -726,20 +783,34 @@ export async function checkPhoneSafeArea(page, failures, label) {
   })
   check(failures, outside.length === 0,
     `${label}: interactive overlays enter the horizontal safe area: ${JSON.stringify(outside.map((name) => [name, safe[name]]))}`)
+  const outsideBottom = interactive.filter((name) => {
+    const b = safe[name]
+    return b && b.b > safe.root.b - bottomInset + 1
+  })
+  check(failures, outsideBottom.length === 0,
+    `${label}: interactive overlays enter the bottom safe area (${bottomInset}px): ${JSON.stringify(outsideBottom.map((name) => [name, safe[name], safe.root]))}`)
+  if (safe.controls) {
+    for (const laneName of ['laneLeft', 'laneRight']) {
+      const lane = safe[laneName]
+      if (lane && lane.b > safe.controls.t + 1) {
+        check(failures, false, `${label}: ${laneName} intrudes into controls under bottom safe-area (${lane.b.toFixed(1)} > ${safe.controls.t.toFixed(1)})`)
+      }
+    }
+  }
   check(failures, safe.root.l <= 0.5 && safe.root.r >= safe.width - 0.5,
     `${label}: scene root must stay edge-to-edge with safe-area insets: ${JSON.stringify({ root: safe.root, width: safe.width })}`)
   check(failures, safe.stage && safe.stage.l <= 0.5 && safe.stage.r >= safe.width - 0.5,
     `${label}: scene stage must stay edge-to-edge with safe-area insets: ${JSON.stringify(safe.stage)}`)
   check(failures, safe.scrollWidth <= safe.clientWidth + 1,
     `${label}: page must not overflow horizontally with safe-area insets: ${safe.scrollWidth} > ${safe.clientWidth}`)
-  console.log(`[browser-interaction] ${label} safe-area=${JSON.stringify({ inset, lanes: [safe.laneLeft?.l, safe.laneRight?.r], hud: [safe.hud?.l, safe.hud?.r], controls: [safe.controls?.l, safe.controls?.r], slider: [safe.slider?.l, safe.slider?.r], fps: [safe.fps?.l, safe.fps?.r], root: [safe.root.l, safe.root.r] })}`)
-  await page.client.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 0, right: 0 } }, page.sessionId)
+  console.log(`[browser-interaction] ${label} safe-area=${JSON.stringify({ inset, bottomInset, lanes: [safe.laneLeft?.l, safe.laneRight?.r], hud: [safe.hud?.l, safe.hud?.r], controls: [safe.controls?.l, safe.controls?.r, safe.controls?.b], slider: [safe.slider?.l, safe.slider?.r], fps: [safe.fps?.l, safe.fps?.r], root: [safe.root.l, safe.root.r, safe.root.b] })}`)
+  await page.client.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 0, right: 0, bottom: 0 } }, page.sessionId)
   await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   await waitForStableLayout(page)
   const reset = await phoneOverlayBoxes(page)
   const drift = ['root', 'stage', 'laneLeft', 'laneRight', 'hud', 'controls', 'fullscreen', 'slider', 'fps', 'restore']
     .filter((name) => before[name] && reset[name])
-    .filter((name) => Math.abs(before[name].l - reset[name].l) > 1.5 || Math.abs(before[name].r - reset[name].r) > 1.5)
+    .filter((name) => Math.abs(before[name].l - reset[name].l) > 1.5 || Math.abs(before[name].r - reset[name].r) > 1.5 || Math.abs(before[name].b - reset[name].b) > 1.5)
   check(failures, drift.length === 0,
     `${label}: zero-inset layout must be restored exactly after safe-area probe: ${JSON.stringify(drift.map((name) => [name, before[name], reset[name]]))}`)
 }

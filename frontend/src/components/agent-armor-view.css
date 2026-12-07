@@ -10,7 +10,7 @@
     --input-bg: var(--color-surface-2); --input-bg-hover: var(--color-surface-3);
     --tooltip-bg: var(--color-surface-1); --scrub: var(--color-info);
     position: relative; display: flex; flex-direction: column; isolation: isolate;
-    inline-size: 100%; block-size: calc(100dvh - var(--header-h) - env(safe-area-inset-bottom)); min-block-size: 420px;
+    inline-size: 100%; block-size: calc(100dvh - var(--header-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); min-block-size: 0;
     margin: 0; padding: 0; overflow: hidden; background: var(--color-canvas); color: var(--txt); font: var(--type-body);
 }
 .armor-view .armor-stage { position: relative; flex: 1; min-block-size: 0; inline-size: 100%; }
@@ -78,6 +78,6 @@
 .armor-view :is(#view-toggle button, #armor-filters button, .armor-scene-button) { padding: var(--space-2) var(--space-3); background: var(--input-bg); color: var(--txt); border: 1px solid var(--border); border-radius: var(--radius-md); font: var(--type-caption); }
 .armor-view :is(#view-toggle, #armor-filters) button:hover { border-color: var(--accent); }
 .armor-view :is(#view-toggle button.active, #armor-filters button.active, .armor-scene-button[aria-pressed="true"]) { background: var(--color-accent); color: var(--color-on-accent); border-color: transparent; }
-.armor-view #corner-br { inset-block-end: var(--space-5); inset-inline-end: var(--space-5); align-items: flex-end; flex-direction: column; max-inline-size: 38%; }
-.armor-view #controls-hint { font: var(--type-caption); color: var(--color-playback-label-text); text-shadow: var(--text-shadow-playback-label); }
+.armor-view #corner-br { inset-block-end: var(--space-5); inset-inline-end: var(--space-5); align-items: flex-end; flex-direction: column; max-inline-size: min(26%, 18rem); text-align: end; }
+.armor-view #controls-hint { font: var(--type-caption); color: var(--color-playback-label-text); text-shadow: var(--text-shadow-playback-label); overflow-wrap: anywhere; }
 .armor-view #turret-controls { display: none; overflow-wrap: anywhere; }

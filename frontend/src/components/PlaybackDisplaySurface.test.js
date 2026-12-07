@@ -140,4 +140,44 @@ describe('PlaybackDisplaySurface', () => {
     expect(panel.attributes('aria-label')).toBe('recon.map.playback.panel_display')
   })
 
+  it('clamps Display within .app-main scrollport under desktop-shell and prevents bottom overflow', async () => {
+    const app = document.createElement('div')
+    app.id = 'app'
+    const main = document.createElement('main')
+    main.className = 'app-main'
+    Object.defineProperty(main, 'clientHeight', { value: 500, configurable: true })
+    main.getBoundingClientRect = () => rect(0, 0, 1280, 500)
+    app.appendChild(main)
+    document.body.appendChild(app)
+    containers.push(app)
+    document.documentElement.classList.add('desktop-shell')
+    try {
+      const { wrapper } = await openSurface(rect(0, 50, 800, 600), rect(700, 90, 44, 44))
+      const panel = wrapper.get('section').element
+      const top = parseFloat(panel.style.top)
+      const maxH = parseFloat(panel.style.maxHeight)
+      // host.top = 50, .app-main bottom = 500 -> bottom relative to host <= 450 - edge(8) = 442
+      expect(top + maxH).toBeLessThanOrEqual(442)
+    } finally {
+      document.documentElement.classList.remove('desktop-shell')
+    }
+  })
+
+  it('shrinks maxHeight when top clamping pushes a tall panel down in compact landscape', async () => {
+    const { wrapper } = await openSurface(rect(0, 0, 844, 360), rect(700, 315, 36, 36), {
+      transportRect: rect(0, 310, 844, 44),
+      compact: true,
+    })
+    const panel = wrapper.get('section').element
+    Object.defineProperty(panel, 'scrollHeight', { configurable: true, value: 520 })
+    Object.defineProperty(panel, 'offsetHeight', { configurable: true, value: 300 })
+    Object.defineProperty(panel, 'clientHeight', { configurable: true, value: 298 })
+    window.dispatchEvent(new Event('resize'))
+    await wrapper.vm.$nextTick()
+    const top = parseFloat(panel.style.top)
+    const maxH = parseFloat(panel.style.maxHeight)
+    expect(top).toBeGreaterThanOrEqual(8)
+    expect(top + maxH).toBeLessThanOrEqual(306)
+  })
+
 })

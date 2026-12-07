@@ -324,3 +324,30 @@ describe('122 回放真值的目标身份', () => {
     expect(button.attributes('aria-pressed')).toBe('false')
   })
 })
+
+describe('#traj-info 桌面只读态与小屏折叠态语义边界', () => {
+  it('桌面端使用 region 只读语义，不挂 button/tabindex 与误导文案', async () => {
+    const { wrapper } = await setup({ query: { view: 'agent-armor', tank: '1' }, phone: false })
+    const card = wrapper.get('[data-testid="armor-result-pill"]')
+    expect(card.attributes('role')).toBe('region')
+    expect(card.attributes('tabindex')).toBeUndefined()
+    expect(card.attributes('aria-expanded')).toBeUndefined()
+    expect(card.attributes('aria-label')).toBe('armor.result')
+    expect(card.classes()).toContain('is-expanded')
+    await card.trigger('click')
+    expect(card.classes()).toContain('is-expanded')
+  })
+
+  it('手机/窄屏可折叠态启用 button 语义、tabindex 与展开切换', async () => {
+    const { wrapper } = await setup({ query: { view: 'agent-armor', shot: '6' }, phone: true })
+    const card = wrapper.get('[data-testid="armor-result-pill"]')
+    expect(card.attributes('role')).toBe('button')
+    expect(card.attributes('tabindex')).toBe('0')
+    expect(card.attributes('aria-expanded')).toBe('false')
+    expect(card.attributes('aria-label')).toBe('armor.result_details')
+    await card.trigger('click')
+    expect(card.attributes('aria-expanded')).toBe('true')
+    await card.trigger('keydown', { key: 'Enter' })
+    expect(card.attributes('aria-expanded')).toBe('false')
+  })
+})

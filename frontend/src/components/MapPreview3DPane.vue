@@ -181,6 +181,7 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
         <div
           v-if="!uiHidden && store.mapReady && store.assetDegraded"
           class="map3d-degraded"
+          :class="{ 'map3d-degraded-shifted': fullscreenSupported }"
           data-testid="map-3d-asset-degraded"
           role="status"
           aria-live="polite"
@@ -195,6 +196,10 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
           data-testid="map-3d-fps"
           aria-hidden="true"
         >{{ fpsText }}</div>
+        <SceneDistanceSlider
+          :get-scene-api="getSceneApi"
+          :visible="isPhone && !isPortrait && !uiHidden && (store.cam === 'free' || store.cam === 'top')"
+        />
       </div>
       <div v-if="!uiHidden" class="map3d-controls">
         <div v-if="annotationOpen" class="map3d-annotations" data-testid="map-3d-annotations">
@@ -276,10 +281,6 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
       :is-fullscreen="isFullscreen"
       data-testid="map-3d-fullscreen"
       @toggle="toggleFullscreen()"
-    />
-    <SceneDistanceSlider
-      :get-scene-api="getSceneApi"
-      :visible="isPhone && !isPortrait && !uiHidden && (store.cam === 'free' || store.cam === 'top')"
     />
   </div>
 </template>

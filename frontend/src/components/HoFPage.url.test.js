@@ -195,4 +195,29 @@ describe('HoFPage 手机布局', () => {
     await flushPromises()
     expect(lbApi.hofList).toHaveBeenCalledWith(expect.objectContaining({ battleType: '', nickname: 'abc', page: 1 }))
   })
+
+  it('三环手机卡片右侧高亮主值展示三环场数，场均移入左侧副信息', async () => {
+    lbApi.hofMark3List.mockResolvedValue({
+      vehicleId: null,
+      vehicleName: '',
+      items: [
+        { id: 31, rank: 1, vehicleId: 385, vehicleName: 'Progetto 65', nickname: 'Fast', approvedBattleCount: 76, approvedAverageDamage: 3980, approvedWinRate: 68.25, approvedAt: '2026-08-24T00:00:00Z' },
+        { id: 32, rank: 2, vehicleId: 385, vehicleName: 'Progetto 65', nickname: 'HigherDmg', approvedBattleCount: 84, approvedAverageDamage: 4320, approvedWinRate: 70.5, approvedAt: '2026-08-25T00:00:00Z' },
+      ],
+      page: 1,
+      size: 50,
+      totalItems: 2,
+      totalPages: 1,
+    })
+    const wrapper = await mountCompact({ tab: 'mark3' })
+    const cards = wrapper.findAll('[data-testid="mark3-cards"] .lb-card')
+    expect(cards).toHaveLength(2)
+    expect(cards[0].get('.lb-card-value').text()).toContain('76')
+    expect(cards[0].get('.lb-card-value').text()).toContain('mark3.battleCount')
+    expect(cards[0].get('.lb-card-value').text()).not.toContain('3,980')
+    expect(cards[0].get('.lb-card-meta').text()).toContain('mark3.avgDamage')
+    expect(cards[0].get('.lb-card-meta').text()).toContain('3,980')
+    expect(cards[1].get('.lb-card-value').text()).toContain('84')
+    wrapper.unmount()
+  })
 })
