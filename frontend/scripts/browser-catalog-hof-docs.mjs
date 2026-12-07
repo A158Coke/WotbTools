@@ -194,17 +194,20 @@ export async function runCatalogHofDocScenario(env, scenario) {
       await page.waitForValue('document.querySelector("#dialog-vehicle").getAttribute("aria-expanded")', value => value === 'false')
     } else if (scenario.mode === 'catalog') {
       await checkCovers(page)
-      await tap('[data-testid=filter-toggle]')
-      await page.waitForValue('!!document.querySelector(".sheet [data-testid=tank-filters]")', Boolean)
-      await reachableControls('.sheet select, .sheet [data-testid=filter-sheet-done]')
+      assert.equal(await page.evaluate('document.querySelectorAll(".sheet").length'), 0, '百科紧凑筛选不得弹出遮屏 Sheet')
+      await reachableControls('[data-testid=tank-filters-primary] select, [data-testid=tank-filters-primary] button, [data-testid=filter-toggle]')
       await tap('[data-testid=filter-tier]')
       for (const [key, code] of [['ArrowDown', 40], ['Enter', 13]]) {
         await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: code })
         await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code })
       }
       await page.waitForValue('document.querySelector("[data-testid=filter-tier]").value', value => value === '9')
-      await tap('[data-testid=filter-sheet-done]')
-      await page.waitForValue('!document.querySelector(".sheet")', Boolean)
+      await tap('[data-testid=filter-toggle]')
+      await page.waitForValue('!!document.querySelector("[data-testid=tank-filters]")', Boolean)
+      assert.equal(await page.evaluate('document.querySelectorAll(".sheet").length'), 0, '展开更多筛选不得弹出遮屏 Sheet')
+      await reachableControls('[data-testid=tank-filters] select, [data-testid=tank-filters] button')
+      await tap('[data-testid=filter-toggle]')
+      await page.waitForValue('!document.querySelector("[data-testid=tank-filters]")', Boolean)
       await tap('[data-testid=filter-chip][data-key=tier]')
       await page.waitForValue('!document.querySelector("[data-testid=filter-chip][data-key=tier]")', Boolean)
       await tap('[data-tank-id="9002"]')
@@ -218,18 +221,22 @@ export async function runCatalogHofDocScenario(env, scenario) {
     } else if (scenario.mode === 'hof') {
       for (const [tab, nth] of [['single', 1], ['hundred', 2], ['mark3', 3]]) {
         if (nth > 1) await tap(`[data-tour=hof-tabs] button:nth-child(${nth})`)
-        await tap(`[data-hof-pane=${tab}] [data-testid=filter-toggle]`)
-        await page.waitForValue('!!document.querySelector(".sheet .lb-toolbar-host")', Boolean)
-        await page.animationsSettled()
-        await reachableControls('.sheet select:not(:disabled), .sheet input:not(:disabled), .sheet button:not(:disabled)')
-        await page.waitForValue('!!document.querySelector(".sheet [role=combobox]:not(:disabled)")', Boolean)
-        await tap('.sheet [role=combobox]')
-        await page.waitForValue('document.querySelector(".sheet [role=combobox]").getAttribute("aria-expanded")', value => value === 'true')
-        await tap('.sheet .vp-option:nth-child(2)')
-        await page.waitForValue('document.querySelector(".sheet [role=combobox]").dataset.value', Boolean)
-        await page.waitForValue('document.querySelector(".sheet [role=combobox]").getAttribute("aria-expanded")', value => value === 'false')
-        await tap('.sheet [data-testid=filter-done]')
-        await page.waitForValue('!document.querySelector(".sheet")', Boolean)
+        assert.equal(await page.evaluate('document.querySelectorAll(".sheet").length'), 0, `${tab} 榜单不得弹出遮屏 Sheet`)
+        await page.waitForValue(`!!document.querySelector('[data-hof-pane=${tab}] .hof-filter-bar [role=combobox]:not(:disabled)')`, Boolean)
+        await reachableControls(`[data-hof-pane=${tab}] .hof-filter-bar select:not(:disabled), [data-hof-pane=${tab}] .hof-filter-bar input:not(:disabled), [data-hof-pane=${tab}] .hof-filter-bar button:not(:disabled)`)
+        if (tab === 'single') {
+          await tap('[data-hof-pane=single] [data-testid=filter-toggle]')
+          await page.waitForValue('!!document.querySelector("[data-hof-pane=single] [data-testid=hof-more-filters]")', Boolean)
+          assert.equal(await page.evaluate('document.querySelectorAll(".sheet").length'), 0, '单场展开次高频筛选不得弹出遮屏 Sheet')
+          await reachableControls('[data-hof-pane=single] [data-testid=hof-more-filters] select:not(:disabled), [data-hof-pane=single] [data-testid=hof-more-filters] button:not(:disabled)')
+          await tap('[data-hof-pane=single] [data-testid=filter-toggle]')
+          await page.waitForValue('!document.querySelector("[data-hof-pane=single] [data-testid=hof-more-filters]")', Boolean)
+        }
+        await tap(`[data-hof-pane=${tab}] .hof-filter-bar [role=combobox]`)
+        await page.waitForValue(`document.querySelector('[data-hof-pane=${tab}] .hof-filter-bar [role=combobox]').getAttribute('aria-expanded')`, value => value === 'true')
+        await tap(`[data-hof-pane=${tab}] .vp-option:nth-child(2)`)
+        await page.waitForValue(`document.querySelector('[data-hof-pane=${tab}] .hof-filter-bar [role=combobox]').dataset.value`, Boolean)
+        await page.waitForValue(`document.querySelector('[data-hof-pane=${tab}] .hof-filter-bar [role=combobox]').getAttribute('aria-expanded')`, value => value === 'false')
         await tap(`[data-hof-pane=${tab}] [data-testid=filter-chip][data-key=vehicle]`)
         await page.waitForValue(`!document.querySelector('[data-hof-pane=${tab}] [data-testid=filter-chip][data-key=vehicle]')`, Boolean)
       }
@@ -325,7 +332,7 @@ export async function runCatalogHofDocScenario(env, scenario) {
       assert.deepEqual(touch.failures, [])
     }
   } catch (error) {
-    failures.push(error.message, ...await page.diagnose(() => [...document.querySelectorAll('.sheet, .sheet-body, .lb-toolbar-host, .lb-sheet-head, [data-testid=filter-done]')].map(el => {
+    failures.push(error.message, ...await page.diagnose(() => [...document.querySelectorAll('.hof-filter-bar, [data-testid=hof-more-filters], [data-testid=tank-filters-primary], [data-testid=tank-filters]')].map(el => {
       const r = el.getBoundingClientRect(), s = getComputedStyle(el)
       return { name: el.className, x:r.x, y:r.y, w:r.width, h:r.height, clientWidth:el.clientWidth, scrollWidth:el.scrollWidth, overflow:s.overflow, position:s.position, transform:s.transform }
     })))

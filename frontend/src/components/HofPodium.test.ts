@@ -39,10 +39,16 @@ describe('HofPodium', () => {
     expect(cards[1].get('.hof-podium-meta').text()).toContain('Oasis Palms')
   })
 
-  it('小屏只显示第 1 名', () => {
+  it('小屏保留完整 3 人领奖台（含 1/2/3 名），第 1 名标记为 is-first', () => {
     const wrapper = mountPodium(true)
-    expect(wrapper.findAll('.hof-podium-card')).toHaveLength(1)
-    expect(wrapper.get('.hof-podium-name').text()).toBe('first')
+    expect(wrapper.get('.hof-podium').classes()).toContain('is-compact')
+    const cards = wrapper.findAll('.hof-podium-card')
+    expect(cards).toHaveLength(3)
+    expect(cards.map(card => card.get('.hof-podium-name').text())).toEqual(['second', 'first', 'third'])
+    expect(cards[1].classes()).toContain('is-first')
+    expect(cards[1].get('.hof-podium-damage').text()).toBe('10,483')
+    expect(cards[0].get('.hof-podium-damage').text()).toBe('10,294')
+    expect(cards[2].get('.hof-podium-damage').text()).toBe('10,103')
   })
 
   it('车辆图加载失败时隐藏，不显示破图标', async () => {

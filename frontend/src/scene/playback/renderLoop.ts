@@ -8,6 +8,10 @@ import { createPerfProbe } from './perfProbe.ts'
 import { addPerfStage } from './perfStages.ts'
 import type { PlaybackHost as Host } from './sceneHost.js'
 import { bind } from '../hostBind.js'
+import { updateSunShadowFocus } from './sunShadow.js'
+import { activeMapSoftDepthMaterials, createParticleDepth } from '../particleDepth.js'
+import { battleEffectTime, mapBattleStart } from './mapEffectClock.js'
+import { mapMotionFor } from './mapMotion.js'
 
 export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready: () => Host) {
   const bindings = {
@@ -22,7 +26,11 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
   function invalidate(S: Pick<Host, 'frameDirty'>) { S.frameDirty = true; }
 
   const frameMeter = createFrameMeter();
+  const mapParticleDepth = createParticleDepth();
   let fpsIdle = false;
+  let previewClock = 0;
+  let previewEpoch: number | undefined;
+  let lastShadowT = Number.NaN;
 
   function animate() {
     const S = ready();
@@ -30,6 +38,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     if (S.paused) { S.rafId = 0; return; }
     S.rafId = requestAnimationFrame(S.animate);
     if (!S.renderer || !S.clock || !S.camera || !S.scene || !S.controls || S.store.loadStage === 'failed') return;
+    if ((S.store.loading && S.store.loadStage !== 'first-frame') || S.renderer.getContext?.()?.isContextLost?.()) return;
     const cpuStarted = S.PERF ? performance.now() : 0;
     if (S.PERF) S.perfStages = Object.create(null);
     const dt = Math.min(S.clock.getDelta(), 0.1);
@@ -41,15 +50,31 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     }
     const tickFinished = S.PERF ? performance.now() : 0;
     const animLayerMats = S.mapWorld.animLayerMats();
+    const mapMode = !!S.store.mapReady && !S.store.hasData;
+    const mapScenery = S.mapWorld.mapScenery();
+    const mapMotion = mapMotionFor(mapScenery);
+    const hasDynamicFog = S.mapWorld.hasDynamicFog();
+    const mapAnimating = mapMode && (animLayerMats.length > 0 || !!mapMotion || hasDynamicFog);
+    if (mapAnimating) {
+      const epoch = S.session.sessionEpoch();
+      if (previewEpoch !== epoch) {
+        previewEpoch = epoch;
+        previewClock = 0;
+      }
+      previewClock += dt;
+    }
+    const replaySeconds = S.T;
+    const mapSeconds = mapMode ? previewClock : replaySeconds;
+    const battleSeconds = mapMode ? previewClock : battleEffectTime(replaySeconds, mapBattleStart(S.DATA?.periods));
     if (animLayerMats.length) {
-      const mapMode = !!S.store.mapReady && !S.store.hasData;
-      if (!mapMode) {
-        const secs = S.T / 1000;
-        for (const mm of animLayerMats) mm.uniforms.uTime.value = secs;
+      for (const material of animLayerMats) {
+        material.uniforms.uTime.value = material.userData.startEvent === 'battleStart'
+          ? battleSeconds
+          : mapSeconds;
       }
       if (S.DEBUG) {
         const frames = ((window.__ambient?.frames) || 0) + 1;
-        window.__ambient = { mapMode, frozen: mapMode, mats: animLayerMats.length,
+        window.__ambient = { mapMode, frozen: false, mats: animLayerMats.length,
           frames, paused: S.paused, dtMs: Math.round(dt * 1000 * 100) / 100 };
       }
     }
@@ -84,7 +109,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     if (S.cameraRuntime.flyMode()) S.camera.lookAt(S.controls.target);
     const cameraMoved = !S.cameraRuntime.cameraDriven() && S.controls.update();
     S.clampOrbitCameraToTerrain();
-    const busy = S.store.loadStage === 'first-frame' || S.PLAYING || S.PERF
+    const busy = mapAnimating || S.store.loadStage === 'first-frame' || S.PLAYING || S.PERF
       || cameraMoved || S.cameraRuntime.cameraBlend() || S.cameraRuntime.fovRestore()
       || S.frameDirty || S.mapWorld.destruct()?.animating || S.battle.isActive();
     if (!busy) {
@@ -97,7 +122,13 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       return;
     }
     if (fpsIdle) { S.frameMeter.reset(); fpsIdle = false; }
+    mapMotion?.(mapSeconds, battleSeconds);
+    if (hasDynamicFog) S.mapWorld.updateDynamicFog(S.T, S.DATA?.periods, mapMode ? previewClock : undefined);
     S.mapWorld.tickDynamicLights?.(S.camera.position);
+    const shadowDynamic = S.PLAYING || S.T !== lastShadowT || S.frameDirty
+      || S.store.loadStage === 'first-frame' || !!S.mapWorld.destruct()?.animating;
+    lastShadowT = S.T;
+    updateSunShadowFocus(S.sunLight, S.controls.target, shadowDynamic);
     const cameraFinished = S.PERF ? performance.now() : 0;
     S.lastRenderAt = performance.now();
     const fpsStats = S.frameMeter.sample(S.lastRenderAt);
@@ -136,8 +167,22 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       const reflectionStarted = S.PERF ? performance.now() : 0;
       S.waterReflection.update(S.renderer, S.scene, S.camera, S.gpu);
       const mainStarted = S.PERF ? performance.now() : 0;
+      const muzzleDepth = S.battle.muzzleDepth();
+      const softParticles = activeMapSoftDepthMaterials([...animLayerMats, ...muzzleDepth.materials]);
+      if (softParticles.length) {
+        const ambientRoots = mapScenery?.children.filter(root => root.userData.mapAmbientEffect === true) ?? [];
+        if (muzzleDepth.materials.length) ambientRoots.push(muzzleDepth.root);
+        const shadowRoot = S.contactShadowCtl.handle()?.shadowRoot;
+        if (shadowRoot) ambientRoots.push(shadowRoot);
+        mapParticleDepth.capture(S.renderer, S.scene, S.camera, softParticles, ambientRoots);
+      } else {
+        mapParticleDepth.dispose();
+      }
       const gpuMainStarted = S.gpu?.begin('main') ?? false;
-      try { S.renderer.render(S.scene, S.camera); } finally { if (gpuMainStarted) S.gpu?.end(); }
+      try { S.renderer.render(S.scene, S.camera); } finally {
+        mapParticleDepth.unbind();
+        if (gpuMainStarted) S.gpu?.end();
+      }
       const perfR0 = S.PERF ? performance.now() : 0;
       S.cameraRuntime.renderArmorHighlight();
       if (S.store.loadStage === 'first-frame' && !S.renderer.getContext?.()?.isContextLost?.()) {
@@ -156,7 +201,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
   }
 
   return Object.assign(S, bindings, {
-    tmpV, tmpDir, FOLLOW_SNAP_DIST, FOLLOW_MIN_HEIGHT, frameMeter,
+    tmpV, tmpDir, FOLLOW_SNAP_DIST, FOLLOW_MIN_HEIGHT, frameMeter, mapParticleDepth,
   })
 }
 

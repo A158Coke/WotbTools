@@ -278,4 +278,36 @@ describe('useDataVersion', () => {
     expect(target.searchParams.get('data')).toBe('11.21.0-t11-preview')
     vi.restoreAllMocks()
   })
+
+  it('非默认数据集重载时直接以当前选中数据集的摘要初始化缓存命名空间，不误删其已有缓存桶', async () => {
+    const selectedBucket = 'wotb-assets-v1:11.4.0.138-r5:sha256-dc4a5a7e96d5178356148d504722e15b6fbe7c4d882d25f7101e2e8b2e96fc76'
+    const defaultBucket = 'wotb-assets-v1:11.21.0_1:sha256-4944aea49fff06a2dc87191b8956e0bc39e78993ee97665f1c67e5927a9e5718'
+    const buckets = new Set([selectedBucket, defaultBucket])
+    const deleted = []
+    vi.stubGlobal('caches', {
+      open: vi.fn(async () => ({})),
+      keys: vi.fn(async () => [...buckets]),
+      delete: vi.fn(async (name) => { deleted.push(name); return buckets.delete(name) }),
+    })
+    try {
+      const fetchMock = vi.fn(async () => ({ ok: true, json: async () => PRODUCTION_CATALOG }))
+      const mod = await load({ url: '/?data=11.4.0.138-r5', fetchImpl: fetchMock })
+      const cacheMod = await import('../scene/assetDiskCache.ts')
+      cacheMod.__resetAssetDiskCacheForTest()
+
+      await mod.loadDataVersionCatalog()
+      mod.useDataVersion()
+      await new Promise((r) => setTimeout(r, 15))
+
+      expect(buckets.has(selectedBucket)).toBe(true)
+      expect(deleted).not.toContain(selectedBucket)
+      expect(buckets.has(defaultBucket)).toBe(false)
+      expect(cacheMod.parseCacheableAssetTarget('https://assets.example.com/v/11.4.0.138-r5/map/a/scenery.glb')).toEqual({
+        cacheName: selectedBucket,
+        key: 'https://assets.example.com/v/11.4.0.138-r5/map/a/scenery.glb',
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

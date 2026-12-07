@@ -72,6 +72,12 @@
   font-size: .78rem;
   word-break: break-word;
 }
+@media (pointer: coarse) {
+  .lf-toggle,
+  .lf-group-head {
+    min-block-size: var(--hit-min);
+  }
+}
 .replay-export-root.replay-export-light {
   --exp-bg: #ffffff;
   --exp-card-bg: #f8f9fa;

@@ -53,6 +53,9 @@ import type { VehicleRuntimeDeps } from './vehicleRuntime.js'
 import { treeFrame } from '../destructibles.js'
 import { fallMatrix } from '../sceneryInstancing.js'
 import { createPerf } from './perf.ts'
+import { installRenderLoop } from './renderLoop.js'
+import { installSessionRuntime } from './sessionRuntime.js'
+import { configureSunShadow } from './sunShadow.js'
 
 beforeEach(() => {
   urls.map = {}
@@ -273,13 +276,20 @@ describe('poseGlb：逐帧姿态不强制全树 updateMatrixWorld（renderer 根
       tread: null,
       treadMesh: null,
       glb: new THREE.Group(),
-      glbParts: {
-        hullGroup: new THREE.Group(),
-        turretNode: null,
-        gunNodes: [new THREE.Group()],
-        tP: [0, 1, 0], gP: [0, 2, 1],
-        poseT: new THREE.Matrix4(), poseG: new THREE.Matrix4(),
-      },
+      glbParts: (() => {
+        const gun = new THREE.Group()
+        gun.name = 'gun_01'
+        const mask = new THREE.Group()
+        mask.name = 'gun_01_mask'
+        return {
+          hullGroup: new THREE.Group(),
+          turretNode: null,
+          gunNodes: [gun, mask],
+          recoilNodes: [gun],
+          tP: [0, 1, 0], gP: [0, 2, 1],
+          poseT: new THREE.Matrix4(), poseG: new THREE.Matrix4(),
+        }
+      })(),
     } as never
     const deps: VehicleRuntimeDeps = {
       store: { glbOn: false, lastKnownOn: false },
@@ -310,5 +320,244 @@ describe('poseGlb：逐帧姿态不强制全树 updateMatrixWorld（renderer 根
     expect((v as unknown as { glb: THREE.Group }).glb.position.equals(new THREE.Vector3(1, 0, 2))).toBe(true)
     expect((v as unknown as { glbParts: { poseT: THREE.Matrix4 } }).glbParts.poseT).not.toEqual(new THREE.Matrix4())
     worldSpy.mockRestore()
+
+    const mounted = v as import('./vehicleRuntimeTypes.js').RuntimeVehicle
+    const gunPose = mounted.glbParts!.poseG.clone()
+    const turretPose = mounted.glbParts!.poseT.clone()
+    const maskPose = mounted.glbParts!.gunNodes[1].matrix.clone()
+    const base = new THREE.Vector3().setFromMatrixPosition(gunPose)
+    const axis = new THREE.Vector3(0, 1, 0).transformDirection(gunPose)
+    mounted.gunFireTimes = [4.9]
+    mounted.gunRecoil = [.33, .1, .8]
+    rt.poseGlbRig(v, 5, new THREE.Vector3(1, 0, 2))
+    const recoiled = new THREE.Vector3().setFromMatrixPosition(mounted.glbParts!.poseG)
+    expect(recoiled.distanceTo(base.addScaledVector(axis, -.33))).toBeCloseTo(0)
+    expect(mounted.glbParts!.poseT).toEqual(turretPose)
+    // 炮盾只跟俯仰/炮塔，不随炮管后坐平移。
+    expect(mounted.glbParts!.gunNodes[1].matrix).toEqual(maskPose)
+    mounted.gunFireTimes = [5.1]
+    rt.poseGlbRig(v, 5, new THREE.Vector3(1, 0, 2))
+    expect(mounted.glbParts!.poseG).toEqual(gunPose)
+  })
+})
+
+describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；sessionRuntime 切场清理', () => {
+  it('loading（非 first-frame）与 context lost 时硬门控不推进时间不渲染；软粒子归零释放 RT；首帧提交触发 onFirstFrameReady', () => {
+    let contextLost = false
+    const render = vi.fn()
+    const rafStub = vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+    try {
+      const store: Record<string, unknown> = {
+        loading: true, loadStage: 'map-assets', mapReady: false, hasData: false,
+        fps: 0, frameMs: 0, framePeakMs: 0,
+      }
+      const tryMarkFirstReadyFrame = vi.fn(() => { store.loadStage = 'ready' })
+      const host: Record<string, unknown> = {
+        destroyed: false, paused: false, rafId: 0,
+        T: 10, END: 100, SPEED: 1, DATA: { periods: [] }, PLAYING: true,
+        frameDirty: true, lastRenderAt: 0, followAnchor: null,
+        PERF: false, DEBUG: false,
+        container: { clientWidth: 100, clientHeight: 100 },
+        renderer: {
+          render, info: { autoReset: true, reset: vi.fn() },
+          getContext: () => ({ isContextLost: () => contextLost }),
+          getDrawingBufferSize: (v: THREE.Vector2) => v.set(64, 32),
+          getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+          setRenderTarget: vi.fn(), clear: vi.fn(), autoClear: true,
+          shadowMap: { autoUpdate: false, needsUpdate: false },
+        },
+        clock: { getDelta: () => 0.05 },
+        camera: new THREE.PerspectiveCamera(),
+        scene: new THREE.Scene(),
+        controls: { update: () => false, target: new THREE.Vector3(), enabled: true, minDistance: 0 },
+        sunLight: null,
+        store,
+        mapWorld: { animLayerMats: () => [], mapScenery: () => null, hasDynamicFog: () => false, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
+        cameraRuntime: { cam: () => 'free', cameraDriven: () => false, cameraBlend: () => false, fovRestore: () => false, flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => {}, armorStats: () => ({}) },
+        clampOrbitCameraToTerrain: () => {}, clampCameraTarget: () => {},
+        labels: { updateLabels: () => {} }, updateBases: () => {}, tick: vi.fn(), setPlaying: vi.fn(),
+        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleDepth: () => ({ root: new THREE.Group(), materials: [] }) },
+        vehicles: { frameTiming: () => {}, getVehicles: () => [] },
+        session: {
+          isReadySession: () => true,
+          tryMarkFirstReadyFrame,
+          handleFirstRenderError: () => false,
+        },
+        waterReflection: { update: vi.fn() },
+      }
+      const loop = installRenderLoop(host as never, () => host as never)
+      const disposeDepth = vi.spyOn(loop.mapParticleDepth, 'dispose')
+
+      // 1. 加载中（map-assets）：完全停帧，不推进 T、不渲染
+      loop.animate()
+      expect(host.T).toBe(10)
+      expect(render).not.toHaveBeenCalled()
+
+      // 2. context lost：同样不推进 T、不渲染
+      store.loading = false
+      store.loadStage = 'ready'
+      contextLost = true
+      loop.animate()
+      expect(host.T).toBe(10)
+      expect(render).not.toHaveBeenCalled()
+
+      // 3. first-frame 放行：渲染首帧、无软粒子时释放 RT、提交后经 session.tryMarkFirstReadyFrame 完成首帧
+      contextLost = false
+      store.loading = true
+      store.loadStage = 'first-frame'
+      loop.animate()
+      expect(render).toHaveBeenCalledTimes(1)
+      expect(disposeDepth).toHaveBeenCalledTimes(1)
+      expect(tryMarkFirstReadyFrame).toHaveBeenCalledTimes(1)
+    } finally {
+      rafStub.unstubAllGlobals()
+    }
+  })
+
+  it('teardownSession 释放 renderLists / 太阳阴影 / gpu pending / baseViews / debug 引用，disposeCore 清理车模缓存', () => {
+    const renderListsDispose = vi.fn()
+    const shadowMapDispose = vi.fn()
+    const gpuPoll = vi.fn()
+    const gpuDetach = vi.fn()
+    const disposeCacheAll = vi.fn()
+    const sunLight = new THREE.DirectionalLight()
+    sunLight.castShadow = true
+    ;(sunLight.shadow as unknown as { map: unknown }).map = { dispose: shadowMapDispose }
+    const dbg: Record<string, unknown> = {
+      __waterMats: ['m'], __destructDebug: () => ({}), __terrain: {}, __waterReflection: {},
+      __grass: {}, __pbV: [], __ambient: { frames: 1 },
+    }
+    vi.stubGlobal('window', dbg)
+    vi.stubGlobal('removeEventListener', vi.fn())
+    try {
+      const domElement = { removeEventListener: vi.fn(), remove: vi.fn() }
+      const host: Record<string, unknown> = {
+        DEBUG: true, destroyed: false, sunLight,
+        renderer: {
+          domElement, renderLists: { dispose: renderListsDispose },
+          dispose: vi.fn(), forceContextLoss: vi.fn(),
+        },
+        store: {
+          mapReady: true, recorderCameraStatus: 'ready', recorderViewAvailable: true, recorderModeUnknown: false,
+          baseViews: [{ baseId: 'A' }], playbackSession: {}, hasData: true, killfeed: [], banner: null,
+          pointsFriend: null, pointsEnemy: null, scoreFriend: 0, scoreEnemy: 0,
+          hpFriend: 0, hpFriendMax: 0, hpEnemy: 0, hpEnemyMax: 0, hpFriendPct: 100, hpEnemyPct: 100,
+          friendlyTeam: 1, roster: { team1: [], team2: [], unknown: [] },
+        },
+        POSE_GRID: { tStart: 1, samples: 2 },
+        session: { bumpSessionGen: vi.fn(), setSessionMode: vi.fn() },
+        cameraRuntime: { resetSessionState: vi.fn(), resetFollow: vi.fn(), detachListeners: vi.fn(), releaseCore: vi.fn(), onScenePointerDown: vi.fn(), onScenePointerUp: vi.fn() },
+        contactShadowCtl: { dispose: vi.fn() },
+        mapWorld: { resetMapLighting: vi.fn(), dispose: vi.fn() },
+        battle: { dispose: vi.fn(), resetShotPtr: vi.fn() },
+        pickReporter: { dispose: vi.fn() },
+        waterReflection: { dispose: vi.fn() },
+        mapParticleDepth: { dispose: vi.fn() },
+        annotationScene: { clearSessionProjection: vi.fn(), cancelAnnotationGesture: vi.fn(), restoreTouches: vi.fn(), detach: vi.fn(), dispose: vi.fn() },
+        clearBases: vi.fn(), clearSpawns: vi.fn(),
+        tread: { dispose: vi.fn() },
+        vehicles: { dispose: vi.fn(), disposeCacheAll },
+        vehicleLife: { reset: vi.fn() },
+        battleMarkers: { clear: vi.fn() },
+        labels: { resetSessionState: vi.fn(), resetCursors: vi.fn(), resetRoster: vi.fn() },
+        gpu: { poll: gpuPoll, detach: gpuDetach },
+        perfProbe: { attachRenderer: vi.fn() },
+        onResize: vi.fn(),
+      }
+      const runtime = installSessionRuntime(host as never, () => host as never)
+      runtime.teardownSession()
+      expect(renderListsDispose).toHaveBeenCalledTimes(1)
+      expect(shadowMapDispose).toHaveBeenCalledTimes(1)
+      expect(sunLight.castShadow).toBe(false)
+      expect(gpuPoll).toHaveBeenCalledTimes(1)
+      expect((host.store as { baseViews: unknown[] }).baseViews).toEqual([])
+      expect(dbg.__waterMats).toBeUndefined()
+      expect(dbg.__destructDebug).toBeUndefined()
+      expect(dbg.__terrain).toBeUndefined()
+      expect(dbg.__waterReflection).toBeDefined()
+      expect(dbg.__grass).toBeUndefined()
+      expect(dbg.__pbV).toBeUndefined()
+      expect(dbg.__ambient).toBeUndefined()
+
+      runtime.disposeCore()
+      expect(disposeCacheAll).toHaveBeenCalledTimes(1)
+      expect(gpuDetach).toHaveBeenCalledTimes(1)
+      expect(dbg.__waterReflection).toBeDefined()
+
+      host.destroyed = true
+      runtime.disposeCore()
+      expect(dbg.__waterReflection).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('暂停态焦点未变时，仅延迟几何失效（frameDirty）刷新太阳阴影，相机原地旋转不重绘阴影图', () => {
+    const rafStub = vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+    try {
+      const sunLight = new THREE.DirectionalLight(0xffffff, 1)
+      sunLight.position.set(100, 120, 80)
+      sunLight.target.position.set(0, 0, 0)
+      const shadowMap = { enabled: false, type: 0, autoUpdate: false, needsUpdate: false }
+      const renderer = {
+        render: vi.fn(),
+        info: { autoReset: true, reset: vi.fn() },
+        getContext: () => ({ isContextLost: () => false }),
+        getDrawingBufferSize: (v: THREE.Vector2) => v.set(64, 32),
+        getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+        setRenderTarget: vi.fn(), clear: vi.fn(), autoClear: true,
+        shadowMap,
+      }
+      configureSunShadow(renderer as unknown as THREE.WebGLRenderer, sunLight, 'high', true)
+      sunLight.shadow.map = {} as THREE.WebGLRenderTarget
+      let cameraMoved = false
+      const store: Record<string, unknown> = {
+        loading: false, loadStage: 'ready', mapReady: false, hasData: true,
+        fps: 0, frameMs: 0, framePeakMs: 0,
+      }
+      const host: Record<string, unknown> = {
+        destroyed: false, paused: false, rafId: 0,
+        T: 10, END: 100, SPEED: 1, DATA: { periods: [] }, PLAYING: false,
+        frameDirty: true, lastRenderAt: 0, followAnchor: null,
+        PERF: false, DEBUG: false,
+        container: { clientWidth: 100, clientHeight: 100 },
+        renderer,
+        clock: { getDelta: () => 0.016 },
+        camera: new THREE.PerspectiveCamera(),
+        scene: new THREE.Scene(),
+        controls: { update: () => cameraMoved, target: new THREE.Vector3(0, 0, 0), enabled: true, minDistance: 0 },
+        sunLight,
+        store,
+        mapWorld: { animLayerMats: () => [], mapScenery: () => null, hasDynamicFog: () => false, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
+        cameraRuntime: { cam: () => 'free', cameraDriven: () => false, cameraBlend: () => false, fovRestore: () => false, flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => {}, armorStats: () => ({}) },
+        clampOrbitCameraToTerrain: () => {}, clampCameraTarget: () => {},
+        labels: { updateLabels: () => {} }, updateBases: () => {}, tick: vi.fn(), setPlaying: vi.fn(),
+        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleDepth: () => ({ root: new THREE.Group(), materials: [] }) },
+        vehicles: { frameTiming: () => {}, getVehicles: () => [] },
+        session: { isReadySession: () => true, tryMarkFirstReadyFrame: vi.fn(), handleFirstRenderError: () => false },
+        waterReflection: { update: vi.fn() },
+      }
+      const loop = installRenderLoop(host as never, () => host as never)
+
+      // 首帧初始化焦点与阴影后清掉 needsUpdate
+      loop.animate()
+      expect(shadowMap.needsUpdate).toBe(true)
+      shadowMap.needsUpdate = false
+      expect(host.frameDirty).toBe(false)
+
+      // 1. 仅绕同一焦点旋转相机（frameDirty=false, T 未变, target 未变）：不重绘太阳阴影图
+      cameraMoved = true
+      loop.animate()
+      expect(shadowMap.needsUpdate).toBe(false)
+
+      // 2. 延迟几何变更（如受损履带挂入触发 invalidate() -> frameDirty=true）：立即刷新太阳阴影图
+      cameraMoved = false
+      host.frameDirty = true
+      loop.animate()
+      expect(shadowMap.needsUpdate).toBe(true)
+      expect(host.frameDirty).toBe(false)
+    } finally {
+      rafStub.unstubAllGlobals()
+    }
   })
 })

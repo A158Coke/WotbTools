@@ -1,23 +1,21 @@
-import { CURVE_KEYS, MAX_WINDS, makeParticleMaterial } from './ambientParticleShaders.js'
+import { registerMapDestructionParticle } from './mapParticleDestruction.js'
+import { makeNestedBirths, prepareNestedGeometry, type NestedSource, type OverLifeForce, type NestedPaths } from './mapNestedParticles.js'
+import { windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
+import { mapParticleLoopBirths, type MapParticleLoop } from './mapParticleLoops.js'
+import { makeParticleMaterial } from './ambientParticleShaders.js'
 import * as THREE from 'three'
-import { validAlphaSegments } from './attachmentAlphaCurve.js'
+import { registerTextureDependency } from '../materialDispose.js'
+import { matchesMapVariant } from '../variantFilter.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
-import { isFuseBlendEdges, isParticleBlend } from './particleBlending.js'
 import type { ParticleBlend } from './particleBlending.js'
+import { particlesEntry, type Pair, type Vec3, type Wind } from './ambientParticleSchema.js'
 
-// Rate-based particle layers exported to scene extras "ambientParticles"
-// (tools/export_map_ambient_sprites.py). Everything rendered is an analytic
-// function of the replay clock, so pause, seek and rewind replay identical
-// frames. Two documented differences from the client: the global-RNG draws
-// (radius lerp, per-layer variations) become per-particle seeded hashes, and
-// wind integrates in fixed 1/60 s steps (the client steps by real frame time).
+// Particle layers use the replay clock, per-particle hashes for client RNG
+// draws, and fixed 1/60 s wind integration for deterministic seeking.
 
-type Pair = [number, number]
-type Vec3 = [number, number, number]
 type Frame = number[] // [atlasU, atlasV, atlasW, atlasH, trimX, trimY, trimW, trimH]
 type Shape = 'point' | 'disc' | 'ring' | 'rect' | 'sphere'
-type Wind = { direction: Vec3; power: number; scale: number; window: number; step: number }
 
 export interface AmbientParticles {
   texture: number
@@ -57,10 +55,19 @@ export interface AmbientParticles {
   spinSegments?: AlphaSegments
   orientation?: number
   fresnel?: Pair
-  simpleForce?: { axes: [Pair[], Pair[], Pair[]]; world: boolean }
+  simpleForce?: { axes: [Pair[], Pair[], Pair[]]; world: boolean; overLife?: Pair[] }
   constantForces?: { mode: number; power: Vec3; window: Pair }[]
   spawnWindow?: Pair
   birthWindow?: Pair
+  mapSingleCycle?: true
+  layerLoop?: MapParticleLoop
+  stretchVelocity?: Pair
+  pivot?: Pair
+  particleGravity?: Pair[]
+  frequencyWinds?: FrequencyWind[]
+  birthTint?: [Pair[], Pair[], Pair[], Pair[]]
+  nestedSource?: NestedSource
+  overLifeForce?: OverLifeForce
   repeatCount?: number
   prewarm?: number
   sizeOverLife: Pair[]
@@ -77,95 +84,25 @@ export interface AmbientParticles {
   offset: number
   basis?: number[]
   emissionBasis?: number[]
+  singleParticle?: true
+  singleReplenish?: true
+  destructibleId?: number
   emitterOffset?: Vec3
   ignoreWorldScale?: boolean
   softDepthSlope?: number
+  mapFog?: boolean
+  startEvent?: "battleStart"
+  stopAt?: number
   fuseBlendEdges?: [number, number]
   lod?: { distances: number[]; active: boolean[] }
 }
 
-const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-const pair = (v: unknown): v is Pair => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)
-const triple = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
-const MAX_FRAMES = 64
-const SHAPES: ReadonlySet<string> = new Set(['point', 'disc', 'ring', 'rect', 'sphere'])
-
-function curve(keys: unknown, high = Infinity, low = 0): keys is Pair[] {
-  return Array.isArray(keys) && keys.length >= 1 && keys.length <= CURVE_KEYS
-    && keys.every(key => pair(key) && key[0] >= 0 && key[1] >= low && key[1] <= high
-      && keys.every((next, i) => i === 0 || next[0] > keys[i - 1][0]))
-}
-
-function windEntry(value: unknown): value is Wind {
-  if (!value || typeof value !== 'object') return false
-  const w = value as Wind
-  return triple(w.direction) && [w.power, w.scale, w.window, w.step].every(finite)
-    && w.power >= 0 && w.scale >= 0 && w.window > 0 && w.step > 0
-}
-
-function particlesEntry(value: unknown): value is AmbientParticles {
-  if (!value || typeof value !== 'object') return false
-  const p = value as AmbientParticles
-  const winds = p.winds === undefined ? (p.wind ? [p.wind] : []) : p.winds
-  return SHAPES.has(p.shape)
-    && triple(p.position)
-    && Array.isArray(p.frames) && p.frames.length >= 1 && p.frames.length <= MAX_FRAMES
-    && p.frames.every(f => Array.isArray(f) && f.length === 8 && f.every(Number.isFinite))
-    && (p.shape !== 'rect' || (triple(p.rectSize) && p.rectSize.every(v => v >= 0)))
-    && (p.emissionBasis === undefined || (Array.isArray(p.emissionBasis) && p.emissionBasis.length === 4
-      && p.emissionBasis.every(Number.isFinite) && p.emissionBasis.some(v => v !== 0)))
-    && (p.velocityDirection === undefined || (p.velocityDirection === 'radial' && ['disc', 'ring', 'sphere'].includes(p.shape))
-      || (p.velocityDirection === 'horizontal' && p.shape === 'sphere'))
-    && (p.shape !== 'sphere' || (typeof p.sphereSurface === 'boolean' || p.sphereSurface === undefined))
-    && [p.count, p.life, p.radius, p.innerRadius, p.angleBase, p.angleVariation, p.range,
-      p.speed, p.speedVariation, p.rotation, p.rotationVariation, p.spin,
-      p.alpha, p.duration, p.offset].every(finite)
-    && p.count > 0 && p.life > 0 && p.radius >= 0 && p.innerRadius >= 0 && p.innerRadius <= p.radius
-    && p.angleVariation >= 0 && p.range >= 0 && p.speed >= 0 && p.speedVariation >= 0
-    && p.duration > 0 && p.offset >= 0 && p.alpha >= 0 && p.alpha <= 1
-    && [p.countVariation, p.lifeVariation].every(finite) && p.countVariation >= 0 && p.lifeVariation >= 0
-    && (p.spinVariation === undefined || finite(p.spinVariation))
-    && pair(p.size) && p.size.every(v => v >= 0) && pair(p.sizeVariation) && p.sizeVariation.every(v => v >= 0)
-    && isParticleBlend(p.blend) && triple(p.color)
-    && curve(p.alphaOverLife, 1) && curve(p.sizeOverLife, 1e6)
-    && (p.sizeOverLifeY === undefined || curve(p.sizeOverLifeY, 1e6))
-    && (p.spinOverLife === undefined || curve(p.spinOverLife, 1e6, -1e6))
-    && [p.alphaSegments, p.sizeXSegments, p.sizeYSegments, p.spinSegments]
-      .every(value => value === undefined || validAlphaSegments(value))
-    && (p.fresnel === undefined || (pair(p.fresnel) && p.fresnel[0] >= 0 && p.fresnel[0] <= 1 && p.fresnel[1] > 0))
-    && (p.simpleForce === undefined || (p.simpleForce && typeof p.simpleForce.world === 'boolean'
-      && p.life + p.lifeVariation <= 6 && Array.isArray(p.simpleForce.axes) && p.simpleForce.axes.length === 3
-      && p.simpleForce.axes.every(keys => curve(keys, Infinity, -Infinity))))
-    && (p.orientation === undefined || (Number.isSafeInteger(p.orientation) && p.orientation >= 1 && p.orientation <= 15))
-    && (p.constantForces === undefined || (Array.isArray(p.constantForces) && p.constantForces.length > 0
-      && p.constantForces.length <= 4 && p.life + p.lifeVariation <= 6 && p.constantForces.every(f =>
-        f && [1, 2].includes(f.mode) && triple(f.power) && pair(f.window) && f.window[0] >= 0 && f.window[1] >= f.window[0])))
-    && (p.prewarm === undefined || (Number.isFinite(p.prewarm) && p.prewarm >= 0))
-    && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
-    && (p.birthWindow === undefined || (pair(p.birthWindow) && p.birthWindow[0] >= 0
-      && p.birthWindow[1] > p.birthWindow[0] && p.birthWindow[1] <= p.duration))
-    && (p.spawnWindow === undefined || (pair(p.spawnWindow) && p.spawnWindow[0] >= 0
-      && p.spawnWindow[1] > p.spawnWindow[0] && p.spawnWindow[1] <= p.duration
-      && p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation))
-    && (p.velocityOverLife === undefined || curve(p.velocityOverLife, 1e6))
-    && (p.animSpeedOverLife === undefined || curve(p.animSpeedOverLife, 1e6))
-    && (p.colorOverLife === undefined
-      || (Array.isArray(p.colorOverLife) && p.colorOverLife.length === 3
-        && p.colorOverLife.every(c => curve(c, 16))))
-    && (p.frameFPS === undefined || (finite(p.frameFPS) && p.frameFPS >= 0))
-    && (p.loopFrames === undefined || typeof p.loopFrames === 'boolean')
-    && (p.blendFrames === undefined || typeof p.blendFrames === 'boolean')
-    && (p.randomFrameOnStart === undefined || typeof p.randomFrameOnStart === 'boolean')
-    && Array.isArray(winds) && winds.length <= MAX_WINDS && winds.every(windEntry)
-    && (p.emitterOffset === undefined || (p.ignoreWorldScale === true && triple(p.emitterOffset)))
-    && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
-    && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
-    && (p.softDepthSlope === undefined || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
-    && (p.basis === undefined || (Array.isArray(p.basis) && p.basis.length === 4 && p.basis.every(Number.isFinite)))
-    && (p.lod === undefined || (!!p.lod && Array.isArray(p.lod.distances) && p.lod.distances.length === 4
-      && p.lod.distances.every(Number.isFinite)
-      && Array.isArray(p.lod.active) && p.lod.active.length === 4
-      && p.lod.active.every(active => typeof active === 'boolean')))
+function birthChannel(keys: Pair[], t: number): number {
+  const next = keys.findIndex(([time]) => time > t)
+  if (next < 0) return keys[keys.length - 1][1]
+  if (next === 0) return keys[0][1]
+  const a = keys[next - 1], b = keys[next]
+  return THREE.MathUtils.lerp(a[1], b[1], (t - a[0]) / (b[0] - a[0]))
 }
 
 // Van der Corput radical inverse, digit-reversed in the given base — mirrors
@@ -200,7 +137,6 @@ const MAX_SCENE_INSTANCES = 65536
 // draw and the steady-state pool spans ceil(life + lifeVariation) windows —
 // every window's births then stay alive at most once per pool cycle. Zero
 // variation keeps the analytic pool (ceil(count × max life), phase i/count).
-// Authored lifetime windows keep the analytical pool and fixed rate/phase stride.
 function particleWindows(p: AmbientParticles): number {
   return Math.max(1, Math.ceil(p.life + p.lifeVariation))
 }
@@ -209,11 +145,44 @@ function windowInstances(p: AmbientParticles, window: number): number {
   return Math.max(1, Math.round(p.count + p.countVariation * hash(window)))
 }
 
+/** The archive omits the global RNG state. Integrate the authored rate on
+ * deterministic 60 Hz steps so a finite burst can be sought in either direction. */
+function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation' | 'singleParticle'>
+  & Partial<Pick<AmbientParticles, 'singleReplenish' | 'life'>>, limit: number): number[] | null {
+  const [start, end] = p.birthWindow!
+  if (p.singleParticle) {
+    const first = start + 1 / 60
+    if (first > end) return []
+    if (!p.singleReplenish || !p.life) return [first]
+    const spacing = Math.ceil(p.life * 60) / 60
+    const count = Math.floor((end - first) / spacing) + 1
+    return count <= limit ? Array.from({ length: count }, (_, index) => first + index * spacing) : null
+  }
+  if (Math.floor(p.count * (end - start)) > limit) return null
+  const births: number[] = []
+  const steps = Math.ceil((end - start) * 60)
+  // A stalled or malicious asset cannot spend an unbounded number of simulation steps.
+  if (!Number.isSafeInteger(steps) || steps > 60 * 1024) return null
+  let pending = 0
+  for (let step = 0; step < steps; step++) {
+    const from = start + step / 60
+    const to = Math.min(end, start + (step + 1) / 60)
+    pending += (p.count + p.countVariation * hash(step)) * (to - from)
+    const born = Math.floor(pending + 1e-9)
+    if (births.length + born > limit) return null
+    pending -= born
+    for (let index = 0; index < born; index++) births.push(to)
+  }
+  return births
+}
+
 export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_INSTANCES): number {
+  if (p.nestedSource) return makeNestedBirths(p, mapBurstBirths, limit)?.length ?? limit + 1
+  if (p.layerLoop) return mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, limit, hash)?.length ?? limit + 1
+  if (p.mapSingleCycle) return mapBurstBirths(p, limit)?.length ?? limit + 1
   if (p.spawnWindow) return Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
   if (p.birthWindow || !p.countVariation) return Math.max(1, Math.ceil(p.count * (p.life + p.lifeVariation)))
   const windows = particleWindows(p)
-  // Every window contributes at least one birth.
   if (windows > limit) return limit + 1
   let total = 0
   for (let window = 0; window < windows; window++) {
@@ -230,18 +199,21 @@ export function particleCycle(p: AmbientParticles, instances: number): number {
 }
 
 export function buildParticleGeometry(p: AmbientParticles) {
-  const instances = particleInstanceCount(p)
+  const childBirths = p.nestedSource ? makeNestedBirths(p, mapBurstBirths, MAX_EMITTER_INSTANCES) : null
+  const burstBirths = p.layerLoop
+    ? mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, MAX_EMITTER_INSTANCES, hash)
+    : p.mapSingleCycle && !p.nestedSource ? mapBurstBirths(p, MAX_EMITTER_INSTANCES) : null
+  const instances = childBirths?.length ?? burstBirths?.length ?? particleInstanceCount(p)
   if (!Number.isSafeInteger(instances) || instances <= 0 || instances > MAX_EMITTER_INSTANCES) {
     throw new RangeError('Ambient particle emitter instance budget exceeded')
   }
+  const nested = childBirths && prepareNestedGeometry(p, childBirths, hash)
   const spawn = new Float32Array(instances * 3)
   const motion = new Float32Array(instances * 4)
   const state = new Float32Array(instances * 4)
-  const spin = new Float32Array(instances)
-  const frame = new Float32Array(instances)
-  // Y carries its own authored size and variation in every layer; without a
-  // dedicated Y curve it follows the X over-life curve (the exporter writes
-  // sizeOverLifeY only when X and Y differ).
+  const spin = new Float32Array(instances), frame = new Float32Array(instances)
+  const windColumns = p.frequencyWinds && new Float32Array(instances)
+  const tint = p.birthTint && new Float32Array(instances * 4)
   const sizeY = new Float32Array(instances)
   const windowed = !p.spawnWindow && !p.birthWindow && p.countVariation > 0
   const windowCounts: number[] = []
@@ -252,6 +224,8 @@ export function buildParticleGeometry(p: AmbientParticles) {
   let windowStart = 0
   // Calls walk the geometry slots in order, so each age window is visited once.
   function birthPhase(i: number): number {
+    if (nested) return nested.time(i)
+    if (burstBirths) return burstBirths[i]
     if (p.spawnWindow) return p.spawnWindow[0] + (i + 1) / p.count
     if (p.birthWindow) return p.birthWindow[0] + (i + 1) / p.count
     if (windowed) {
@@ -264,14 +238,11 @@ export function buildParticleGeometry(p: AmbientParticles) {
     return i / p.count
   }
   const quaternion = p.basis && p.basis.every(Number.isFinite)
-    ? new THREE.Quaternion(p.basis[0], p.basis[1], p.basis[2], p.basis[3]).normalize() : new THREE.Quaternion()
-  if (p.emissionBasis) {
-    quaternion.multiply(new THREE.Quaternion().fromArray(p.emissionBasis).normalize())
-  }
+    ? new THREE.Quaternion().fromArray(p.basis).normalize() : new THREE.Quaternion()
+  if (p.emissionBasis) quaternion.multiply(new THREE.Quaternion().fromArray(p.emissionBasis).normalize())
   const radial = new THREE.Vector3()
   const vector = new THREE.Vector3()
   for (let i = 0; i < instances; i++) {
-    // ParticleEffectSystem::PrepareEmitterParameters spawn sampling.
     if (p.shape === 'rect') {
       const size = p.rectSize ?? [0, 0, 0]
       vector.set(size[0] * (vanDerCorput(i, 3) - 0.5),
@@ -299,7 +270,6 @@ export function buildParticleGeometry(p: AmbientParticles) {
     radial.copy(vector).normalize()
     vector.applyQuaternion(quaternion)
     spawn.set([vector.x, vector.y, vector.z], i * 3)
-    // Speed cone through emissionRange (lines 1217-1223).
     if (p.velocityDirection === 'radial') {
       vector.copy(radial)
     } else if (p.velocityDirection === 'horizontal') {
@@ -318,7 +288,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
     state.set([
       birthPhase(i),
       p.life + p.lifeVariation * hash(i),
-      p.size[0] + p.sizeVariation[0] * hash(i),
+      (p.size[0] + p.sizeVariation[0] * hash(i)) * (nested?.sizeMultiplier(i, 0) ?? 1),
       p.rotation + p.rotationVariation * hash(i),
     ], i * 4)
     let spinValue = p.spinVariation === undefined
@@ -326,67 +296,130 @@ export function buildParticleGeometry(p: AmbientParticles) {
       : p.spin + p.spinVariation * hash(i)
     if (p.randomSpinDirection && hash(i + 0.5) < 0.5) spinValue = -spinValue
     spin[i] = spinValue
-    sizeY[i] = p.size[1] + p.sizeVariation[1] * hash(i)
+    sizeY[i] = (p.size[1] + p.sizeVariation[1] * hash(i)) * (nested?.sizeMultiplier(i, 1) ?? 1)
+    if (windColumns) windColumns[i] = Math.floor(hash(i + 0.73) * windNoiseSize)
+    if (tint && p.birthTint) tint.set(p.birthTint.map(channel => Math.trunc(birthChannel(channel, hash(i + 0.31)) * 255) / 255), i * 4)
     frame[i] = p.randomFrameOnStart ? Math.floor(hash(i + 0.25) * p.frames.length) : 0
   }
   const geometry = new THREE.InstancedBufferGeometry()
-  geometry.index = QUAD.index
-  geometry.setAttribute('position', QUAD.getAttribute('position')!)
-  geometry.setAttribute('uv', QUAD.getAttribute('uv')!)
+  geometry.setIndex(new THREE.BufferAttribute(QUAD_INDICES, 1))
+  geometry.setAttribute('position', new THREE.BufferAttribute(QUAD_POSITIONS, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(QUAD_UVS, 2))
   geometry.setAttribute('aSpawn', new THREE.InstancedBufferAttribute(spawn, 3))
   geometry.setAttribute('aMotion', new THREE.InstancedBufferAttribute(motion, 4))
   geometry.setAttribute('aState', new THREE.InstancedBufferAttribute(state, 4))
   geometry.setAttribute('aSpin', new THREE.InstancedBufferAttribute(spin, 1))
   geometry.setAttribute('aSizeY', new THREE.InstancedBufferAttribute(sizeY, 1))
   geometry.setAttribute('aFrame', new THREE.InstancedBufferAttribute(frame, 1))
+  if (windColumns) geometry.setAttribute('aWindColumn', new THREE.InstancedBufferAttribute(windColumns, 1))
+  if (tint) geometry.setAttribute('aBirthTint', new THREE.InstancedBufferAttribute(tint, 4))
   geometry.instanceCount = instances
-  return { geometry, instances }
+  if (nested) geometry.setAttribute('aNestedParent', new THREE.InstancedBufferAttribute(nested.childPath, 3))
+  return { geometry, instances, nestedPaths: nested?.paths }
 }
 
-const QUAD = (() => {
-  const position = new Float32Array(12)
-  const uv = new Float32Array(8)
-  ;[[0, 1], [1, 1], [0, 0], [1, 0]].forEach(([x, y], i) => {
-    position.set([0, 0, 0], i * 3)
-    uv.set([x, y], i * 2)
-  })
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  geometry.setIndex([0, 2, 1, 1, 2, 3])
-  return geometry
-})()
+const QUAD_POSITIONS = new Float32Array(12)
+const QUAD_UVS = new Float32Array([0, 1, 1, 1, 0, 0, 1, 0])
+const QUAD_INDICES = new Uint16Array([0, 2, 1, 1, 2, 3])
 
-export async function buildAmbientParticles(gltf: ParsedGltf) {
+export interface AmbientParticleBuildOptions {
+  stale?: () => boolean
+  onProgress?: () => void
+}
+
+function disposeParticleMaterial(material: THREE.ShaderMaterial) {
+  for (const key of ['uFrameRects', 'uWindNoise', 'uNestedPaths'] as const) {
+    const tex = material.uniforms[key]?.value
+    if (tex instanceof THREE.Texture) tex.dispose()
+  }
+  material.dispose()
+}
+
+function disposeBuiltGroup(group: THREE.Group, materials: THREE.ShaderMaterial[]) {
+  const geometries = new Set<THREE.BufferGeometry>()
+  for (const child of group.children) {
+    const mesh = child as THREE.Mesh
+    if (mesh.geometry) geometries.add(mesh.geometry)
+  }
+  for (const material of materials) disposeParticleMaterial(material)
+  for (const geometry of geometries) geometry.dispose()
+  group.clear()
+  materials.length = 0
+}
+
+export async function buildAmbientParticles(
+  gltf: ParsedGltf,
+  activeVariant: string | null = null,
+  options: AmbientParticleBuildOptions = {},
+) {
   const entries: unknown = gltf.scene.userData.ambientParticles
   const group = new THREE.Group()
   group.name = 'AmbientParticles'
   const materials: THREE.ShaderMaterial[] = []
   const parser = gltf.parser
-  if (!parser || !Array.isArray(entries)) return { group, materials }
-  const textures = new Map<number, Promise<THREE.Texture | null>>()
-  let remaining = MAX_SCENE_INSTANCES
+  if (!parser || !Array.isArray(entries) || options.stale?.()) return { group, materials }
+  const candidates: { entry: AmbientParticles; orientations: number[] }[] = []
   for (const entry of entries) {
-    if (!particlesEntry(entry)) continue
+    if (!matchesMapVariant(entry, activeVariant) || !particlesEntry(entry)) continue
     const orientations = [1, 2, 4, 8].filter(bit => (entry.orientation ?? 1) & bit)
+    const maxPerEmitter = Math.min(MAX_EMITTER_INSTANCES, Math.floor(MAX_SCENE_INSTANCES / orientations.length))
+    const instances = particleInstanceCount(entry, maxPerEmitter)
+    if (!Number.isSafeInteger(instances) || instances <= 0 || instances > maxPerEmitter) continue
+    candidates.push({ entry, orientations })
+  }
+  const textures = new Map<number, Promise<THREE.Texture | null>>()
+  const loadTexture = (index: number) => {
+    let loading = textures.get(index)
+    if (!loading) {
+      loading = Promise.resolve()
+        .then(() => parser.getDependency('texture', index))
+        .then((texture) => {
+          if (texture instanceof THREE.Texture) registerTextureDependency(gltf.scene, texture)
+          return texture
+        })
+        .catch(() => null)
+      textures.set(index, loading)
+    }
+    return loading
+  }
+  // 并发预取所有候选粒子的去重纹理索引，保持首次出现顺序
+  for (const { entry } of candidates) loadTexture(entry.texture)
+  let remaining = MAX_SCENE_INSTANCES
+  for (const { entry, orientations } of candidates) {
+    if (options.stale?.()) {
+      disposeBuiltGroup(group, materials)
+      return { group, materials }
+    }
     const limit = Math.min(MAX_EMITTER_INSTANCES, Math.floor(remaining / orientations.length))
     const instances = particleInstanceCount(entry, limit)
     if (!Number.isSafeInteger(instances) || instances <= 0 || instances > limit) continue
     const cost = instances * orientations.length
 
     let geometry: THREE.InstancedBufferGeometry | undefined
+    let nestedPaths: NestedPaths | undefined
     const meshes: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>[] = []
+    const createdMaterials: THREE.ShaderMaterial[] = []
     try {
-      let loading = textures.get(entry.texture)
-      if (!loading) {
-        loading = Promise.resolve().then(() => parser.getDependency('texture', entry.texture)).catch(() => null)
-        textures.set(entry.texture, loading)
+      const texture = await loadTexture(entry.texture)
+      if (options.stale?.()) {
+        disposeBuiltGroup(group, materials)
+        return { group, materials }
       }
-      const texture = await loading
       if (!texture) continue
-      geometry = buildParticleGeometry(entry).geometry
+      const built = buildParticleGeometry(entry)
+      geometry = built.geometry
+      nestedPaths = built.nestedPaths
+      const jitter = entry.layerLoop?.startJitter
+      const offset = entry.offset + (jitter ? hash(jitter[0]) * jitter[1] : 0)
+      // The native loop draws each enabled bit even when isLong replaces its basis.
       for (const orientation of orientations) {
-        const material = makeParticleMaterial({ ...entry, orientation }, texture, particleCycle(entry, instances))
+        const material = makeParticleMaterial({ ...entry, orientation, offset }, texture, particleCycle(entry, instances), nestedPaths)
+        createdMaterials.push(material)
+        material.userData.startEvent = entry.startEvent
+        if (entry.destructibleId !== undefined) registerMapDestructionParticle(material, entry.destructibleId, offset)
+        if (entry.mapSingleCycle && entry.birthWindow) {
+          material.userData.mapSoftDepthEnd = entry.birthWindow[1] + (entry.nestedSource?.source.birthWindow[1] ?? 0) + entry.life + entry.lifeVariation
+        }
         const mesh = new THREE.Mesh(geometry, material)
         mesh.position.set(...entry.position)
         // The vertex shader owns spawn placement and motion.
@@ -398,9 +431,11 @@ export async function buildAmbientParticles(gltf: ParsedGltf) {
         materials.push(mesh.material)
       }
       remaining -= cost
+      options.onProgress?.()
     } catch {
       geometry?.dispose()
-      for (const mesh of meshes) mesh.material.dispose()
+      nestedPaths?.texture.dispose()
+      for (const material of createdMaterials) disposeParticleMaterial(material)
     }
   }
   return { group, materials }

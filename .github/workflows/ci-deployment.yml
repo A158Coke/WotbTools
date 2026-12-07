@@ -42,7 +42,7 @@ jobs:
           deploy/tx/runtime-check.sh deploy/tx/runtime-check-lib.sh
           deploy/tx/publish-loaded-image-to-tcr.sh deploy/tx/k7c-preflight.sh
           deploy/tx/k7c-sync-runtime-content.sh
-          deploy/assets/verify.sh
+          deploy/assets/verify.sh deploy/assets/test-json-compression.sh
           deploy/test-tx-runtime-config.sh deploy/test-user-profile-reset-audit.sh
           deploy/test-yecao-wireguard-boundary.sh deploy/test-tx-runtime-check.sh
           deploy/test-deploy-contract.sh deploy/test-nginx-grafana-recreate.sh
@@ -159,6 +159,12 @@ jobs:
           catalog["datasets"][0].pop("dataset_id")
           (root / "versions.json").write_text(json.dumps(catalog, indent=1) + "\n", encoding="utf-8")
           PY
+          python3 - "$work/assets/current/compression-fixture.json" <<'PY'
+          import json, sys
+          rows = [{"id": i, "name": f"fixture-{i}", "payload": "x" * 32} for i in range(200)]
+          with open(sys.argv[1], "w", encoding="utf-8") as handle:
+              json.dump({"schema": 1, "rows": rows}, handle, separators=(",", ":"))
+          PY
           diff_path='11.20.0__11.21.0/fixture-before__fixture-after'
           mkdir -p "$work/assets/diffs/$diff_path" "$work/assets/current/diffs"
           printf '%s\n' '{"schema":1,"pairs":[]}' > "$work/assets/diffs/index.json"
@@ -208,6 +214,8 @@ jobs:
           grep -Eqi '^access-control-allow-origin: https://wotbtools\.com\s*$' "$work/compare.headers"
           bash deploy/assets/test-windows-download-http.sh "$base" "$work/downloads/windows"
           bash deploy/assets/test-android-download-http.sh "$base" "$work/downloads"
+          bash deploy/assets/test-json-compression.sh "$base" /compression-fixture.json \
+            "$work/assets/current/compression-fixture.json"
           echo 'asset-origin Compose and Caddy request-level smoke: PASS'
       - name: WG candidate staging and recovery with the pinned release helper
         shell: bash

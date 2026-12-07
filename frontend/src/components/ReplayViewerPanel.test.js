@@ -163,4 +163,29 @@ describe('ReplayViewerPanel 统一回放面板', () => {
     await nextTick()
     expect(root.style.getPropertyValue('--pb-viewer-reserve')).toBe('0px')
   })
+
+  it('events scoped slot 透传 visible 状态：折叠为 false、展开为 true、eventsFocused 初始为 true，始终保持挂载', async () => {
+    const EventsVisibleProbe = defineComponent({
+      props: { visible: { type: Boolean, default: false } },
+      setup(props) {
+        return () => h('div', { 'data-test': 'events-visible-probe', 'data-visible': String(props.visible) })
+      },
+    })
+    const wrapper = mountPanel({}, {
+      events: (slotProps) => h(EventsVisibleProbe, { visible: slotProps.visible }),
+    })
+    const probe = () => wrapper.get('[data-test="events-visible-probe"]')
+    expect(probe().attributes('data-visible')).toBe('false')
+
+    await eventsButton(wrapper).trigger('click')
+    expect(probe().attributes('data-visible')).toBe('true')
+
+    await eventsButton(wrapper).trigger('click')
+    expect(probe().attributes('data-visible')).toBe('false')
+
+    const focused = mountPanel({ eventsFocused: true }, {
+      events: (slotProps) => h(EventsVisibleProbe, { visible: slotProps.visible }),
+    })
+    expect(focused.get('[data-test="events-visible-probe"]').attributes('data-visible')).toBe('true')
+  })
 })

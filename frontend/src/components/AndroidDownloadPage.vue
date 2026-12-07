@@ -51,8 +51,8 @@ onMounted(loadManifest)
 </script>
 
 <template>
-  <main class="android-page layout-content">
-    <ShowcaseHero section="community" height-mode="content" text-layout="wide" :kicker="t('android.nav')" :title="t('android.heroTitle')" :description="t('android.description')" />
+  <div class="android-page layout-content">
+    <ShowcaseHero height-mode="cover" section="community" text-layout="wide" :kicker="t('android.nav')" :title="t('android.heroTitle')" :description="t('android.description')" />
 
     <section v-if="isAndroidApp()" class="installed-banner" data-testid="android-installed">
       <p>{{ t('android.installed') }}</p>
@@ -97,11 +97,11 @@ onMounted(loadManifest)
     <section v-else class="unavailable" data-testid="android-unavailable">
       <p>{{ loadFailed ? t('android.unavailable') : t('android.loading') }}</p>
     </section>
-  </main>
+  </div>
 </template>
 
 <style scoped>
-.android-page { display: grid; gap: var(--space-4); max-width: calc(var(--reading-measure) + var(--gutter) * 2); color: var(--color-text-primary); font: var(--type-body); }
+.android-page { display: grid; gap: var(--space-4); max-inline-size: var(--download-content-max, 48rem); color: var(--color-text-primary); font: var(--type-body); }
 .android-page :deep(.showcase-hero) { margin-block-end: 0; }
 .android-page :deep(.showcase-hero-content) { padding-block: clamp(var(--space-4), 4vw, var(--space-8)); }
 .android-page :deep(.showcase-hero-title) {
@@ -135,5 +135,10 @@ onMounted(loadManifest)
   .download-card, .installed-banner, .unavailable { padding: var(--space-4); }
   .download-actions :deep(.app-button) { inline-size: 100%; }
   .wifi-hint { inline-size: 100%; text-align: center; }
+  .android-page :deep(.showcase-hero[data-text-layout='wide'] .showcase-hero-content) { padding-block-end: calc(var(--space-12) + var(--space-8)); }
+}
+@media (height <= 520px) {
+  .android-page :deep(.showcase-hero-content),
+  .android-page :deep(.showcase-hero[data-text-layout='wide'] .showcase-hero-content) { padding-block: var(--space-3); }
 }
 </style>

@@ -102,6 +102,58 @@ describe('armor appearance picker', () => {
     }
   })
 
+  it('selects and replays camouflage independently of the attachment', async () => {
+    const indexes: Record<string, unknown> = {
+      '/camouflage/index.json': { schema: 1, profile: 'runtime', items: [{
+        key: 'skin', kind: [], names: {}, presets: { 1: { preview: {
+          file: 'skin.glb', states: { battle: { scene: 0 }, shoot: { scene: 1 } },
+        } } },
+      }] },
+      '/attachments/index.json': { schema: 1, items: [{
+        key: 'prop', names: {}, tankIds: [1], placements: { 1: { parts: [{
+          file: 'prop.glb', states: { battle: { file: 'prop.glb' }, destroyed: { file: 'prop-hit.glb' } },
+        }] } },
+      }] },
+      '/camouflage/icons.json': {},
+      '/camouflage/catalog.json': { items: [] },
+      '/camouflage/patterns.json': {},
+      '/camouflage/vehicles/1.json': { vehicle: 'uk:test' },
+    }
+    const fetchJson = vi.spyOn(assetProvider, 'json').mockImplementation(async <T,>(url: string) => indexes[url] as T)
+    const apply = vi.fn().mockResolvedValue({})
+    const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false,
+      messages: { en: { armor: { appearance_paint_preview_replay: 'Replay camouflage' } } } })
+    const wrapper = shallowMount(ArmorAppearanceControls, {
+      props: { tankId: 1, ready: true, apply },
+      global: { plugins: [i18n] },
+    })
+    try {
+      await flushPromises()
+      const choose = async (kind: string, key: string) => {
+        await wrapper.get(`[data-testid="armor-appearance-${kind}"]`).trigger('click')
+        wrapper.getComponent(ArmorAppearanceDialog).vm.$emit('select', key)
+        await flushPromises()
+      }
+      await choose('paint', 'skin')
+      const paint = wrapper.get('[data-testid="armor-paint-preview-state"]')
+      await paint.setValue('shoot')
+      await choose('attachment', 'prop')
+      const attachment = wrapper.get('[data-testid="armor-attachment-preview-state"]')
+      await attachment.setValue('destroyed')
+      expect(paint.findAll('option').map(option => option.attributes('value'))).toEqual(['battle', 'shoot'])
+      expect(attachment.findAll('option').map(option => option.attributes('value'))).toEqual(['battle', 'destroyed'])
+      const replay = wrapper.findAll('button').find(button => button.text() === 'Replay camouflage')
+      expect(replay).toBeDefined()
+      await replay!.trigger('click')
+      expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({
+        paintState: 'shoot', paintReplay: 1, attachmentState: 'destroyed', attachmentReplay: 0,
+      }))
+    } finally {
+      wrapper.unmount()
+      fetchJson.mockRestore()
+    }
+  })
+
   it('pages image cards, searches the full list, and keeps the selected state', async () => {
     const options = Array.from({ length: 80 }, (_, i) => ({
       value: 'paint-' + i,

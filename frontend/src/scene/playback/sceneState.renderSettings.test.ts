@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DirectionalLight, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from 'three'
 import { createPlaybackHost } from '../playbackScene.js'
 import { createPlaybackStore } from '../playbackStore.js'
 import type { WorkspacePlayback } from '../../composables/useReplayWorkspace.js'
@@ -27,11 +28,12 @@ function playback(query: string, storedContact?: string, override?: boolean) {
     draw: vi.fn(), disposeCore: vi.fn(), refreshLive: vi.fn(), drawable: vi.fn(() => true),
     prepareHandoff: vi.fn(), recorderPending: () => false,
   }
+  const onFirstFrameReady = vi.fn()
   const deps = {
     settings, store: S.store, destroyed: () => false, perf: () => null,
     data: () => ({ meta: { map_id: 12 } }), battleRange: () => [10, 240],
     loadMapImage: vi.fn(async () => {}), transients: { rebuildSources: vi.fn(), rewindBursts: vi.fn() },
-    buildVehicles: vi.fn(), setPlaying: vi.fn(),
+    buildVehicles: vi.fn(), setPlaying: vi.fn(), onFirstFrameReady,
   }
   S.session = createSessionLifecycle(new Proxy(deps, {
     get(target, key) { return Reflect.has(target, key) ? Reflect.get(target, key) : vi.fn() },
@@ -60,6 +62,26 @@ function pendingReplay(name: string) {
 }
 
 describe('same-replay render settings', () => {
+  it('synchronizes sun shadows in both directions when a new mode reuses the renderer', () => {
+    const { host, session } = playback('?q=high&contactshadows=1')
+    const renderer = { getContext: () => ({ isContextLost: () => false }), shadowMap: { enabled: false } }
+    const scene = new Scene()
+    const material = new MeshStandardMaterial()
+    scene.add(new Mesh(undefined, material))
+    const sunLight = new DirectionalLight()
+    Object.assign(host, { renderer, scene, sunLight, camera: new PerspectiveCamera(), controls: {},
+      rendererCaps: { qualityKey: host.QKEY, logdepth: host.LOGDEPTH, dynres: host.DYNRES, stencil: true } })
+
+    for (const mode of ['map', 'replay', 'map'] as const) {
+      session.setSessionMode(mode)
+      host.ensureRenderer()
+      expect(host.renderer).toBe(renderer)
+      expect(renderer.shadowMap.enabled).toBe(mode === 'replay')
+      expect(sunLight.castShadow).toBe(mode === 'replay')
+    }
+    expect(material.version).toBe(2)
+  })
+
   it('combines quality, depth and effective shadows in one restored world, then commits without navigation', async () => {
     const { api, settings, restore, buildVehicles, store } = playback('?q=high&logdepth=0&contactshadows=0&shadows=1&unrelated=x', '1')
     const navigate = vi.spyOn(location, 'replace')
@@ -312,5 +334,38 @@ describe('same-replay render settings', () => {
     expect(await api.setLogdepth(true)).toMatchObject({ status: 'applied', persistence: 'warning' })
     expect(settings.thaw).toHaveBeenCalledOnce()
     expect(store.logdepth).toBe(true)
+  })
+
+  it('releases deferred secondary assets via onFirstFrameReady after initial load, immediate rebuild, and resumed rebuild', async () => {
+    const { api, session, settings, store, onFirstFrameReady } = playback('?q=high')
+    const file = pendingReplay('first-frame')
+    const load = api.loadData(file)
+    file.finish()
+    await load
+    expect(store.loadStage).toBe('first-frame')
+    expect(onFirstFrameReady).not.toHaveBeenCalled()
+
+    // 1. 初始加载首帧提交
+    session.tryMarkFirstReadyFrame(performance.now())
+    expect(store.loadStage).toBe('ready')
+    expect(onFirstFrameReady).toHaveBeenCalledTimes(1)
+
+    // 2. render-settings 立即重建首帧提交（finishSettings）
+    expect(await api.setLogdepth(true)).toMatchObject({ status: 'applied', mode: 'rebuilt' })
+    expect(store.loadStage).toBe('ready')
+    expect(onFirstFrameReady).toHaveBeenCalledTimes(2)
+
+    // 3. 面板不可见先推迟到 inactive，恢复可见后 resumeSettings 提交首帧才释放
+    vi.mocked(settings.drawable).mockReturnValueOnce(false)
+    expect(await api.setQuality('ultra')).toEqual({ status: 'deferred', reason: 'inactive' })
+    expect(onFirstFrameReady).toHaveBeenCalledTimes(2)
+    session.resumeSettings()
+    expect(store.loadStage).toBe('ready')
+    expect(onFirstFrameReady).toHaveBeenCalledTimes(3)
+
+    // 4. draw 失败不误触发释放
+    vi.mocked(settings.draw).mockImplementationOnce(() => { throw new Error('draw failed') })
+    expect(await api.setQuality('low')).toMatchObject({ status: 'failed' })
+    expect(onFirstFrameReady).toHaveBeenCalledTimes(3)
   })
 })

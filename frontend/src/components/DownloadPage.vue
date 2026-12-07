@@ -21,16 +21,22 @@ const windows = computed(() => !native && route.path.replace(/\/$/, '') === '/do
       <RouterLink to="/download/android" :aria-current="!windows ? 'page' : undefined">Android</RouterLink>
       <RouterLink to="/download/windows" :aria-current="windows ? 'page' : undefined">Windows</RouterLink>
     </nav>
-    <main v-if="openDownloads" class="layout-content">
+    <section v-if="openDownloads" class="download-fallback layout-content">
       <h1>{{ $t('downloadsTitle') }}</h1>
       <AppButton variant="primary" @click="openDownloads()">{{ $t('openOfficialDownloads') }}</AppButton>
-    </main>
+    </section>
     <WindowsDownload v-else-if="windows" />
     <AndroidDownloadPage v-else />
   </div>
 </template>
 
 <style scoped>
+.download-page {
+  --download-content-max: 48rem;
+}
+.download-fallback {
+  max-inline-size: var(--download-content-max, 48rem);
+}
 .platforms {
   display: flex;
   gap: var(--space-2);

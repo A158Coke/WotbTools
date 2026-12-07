@@ -160,7 +160,8 @@ test('manual notices support a share or Aliyun link and the later stable handoff
   const { record } = await fixture(t)
   const { link, accepted } = require('./preview.cjs')
   const { announcement, previewTarget, manualMenu } = require('./manual.cjs')
-  const { verifiedWindowsDownload } = await import('../../../frontend/src/platform/windowsDownload.ts')
+  const { verifiedWindowsDownload, windowsDownloadLinks } = await import('../../../frontend/src/platform/windowsDownload.ts')
+  const { shareResponse } = require('./origin.cjs')
   const trust = { enabled: true, channel: 'preview', pin: trusted.pin, publisher: policy.previewPublisher }
   const original = { ...record, version: '0.9.0', channel: 'preview', publisher: trust.publisher,
     file: 'WoTBTools-preview-0.9.0-x64-Setup.exe', releaseId: 'preview-x64-0.9.0' }
@@ -171,7 +172,14 @@ test('manual notices support a share or Aliyun link and the later stable handoff
     const get = async path => path.endsWith('windows-trust.json') ? trust : value
     assert.equal(previewTarget(pointer).sha256, record.sha256)
     const exact = { ...trust, version: value.version, source: value.source, sha256: value.sha256, size: value.size, url: value.url }
-    assert.equal((await verifiedWindowsDownload(value, exact)).url, url || policy.previewBase + original.file)
+    const verified = verifiedWindowsDownload(value, exact)
+    assert.equal(verified.url, url || policy.previewBase + original.file)
+    if (url) {
+      await shareResponse(pointer, async requestUrl => {
+        assert.equal(requestUrl.href, windowsDownloadLinks(verified).installerUrl)
+        return new Response('bytes')
+      })
+    }
     assert.equal(await verifiedWindowsDownload(value, trust), null)
     assert.equal(await verifiedWindowsDownload({ ...value, url: 'https://other.example/' }, exact), null)
     assert.throws(() => previewTarget({ ...pointer, url: 'file:///bad' }))

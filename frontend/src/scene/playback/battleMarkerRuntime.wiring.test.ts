@@ -166,7 +166,7 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
       camera,
       controls: { update: () => false, target: new THREE.Vector3(), enabled: true, minDistance: 0 },
       store,
-      mapWorld: { animLayerMats: () => [], tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
+      mapWorld: { animLayerMats: () => [], mapScenery: () => null, hasDynamicFog: () => false, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
       cameraRuntime: {
         cam: () => 'free', cameraDriven: () => false, cameraBlend: () => false, fovRestore: () => false,
         flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => {}, armorStats: () => ({}),
@@ -175,7 +175,7 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
       clampCameraTarget: () => {},
       labels,
       updateBases: vi.fn(),
-      battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {} },
+      battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleDepth: () => ({ root: new THREE.Group(), materials: [] }) },
       battleMarkers: markerRuntime,
       vehicles: { frameTiming: () => {}, getVehicles: () => [] },
       session: { isReadySession: () => false, tryMarkFirstReadyFrame: () => {} },

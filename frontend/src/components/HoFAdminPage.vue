@@ -85,7 +85,7 @@ watch(() => hofAvailability.value.available, (available, previous) => {
   section.value?.reload()
 })
 const fillRoot = ref<HTMLElement | null>(null)
-const { desktop: fill, mode } = useTableFill(fillRoot, () => ['records', 'audit'].includes(activeTab.value) && !denied.value && authPhase.value !== 'login' ? 'hof-admin:' + activeTab.value : null)
+const { mode } = useTableFill(fillRoot, () => ['records', 'audit'].includes(activeTab.value) && !denied.value && authPhase.value !== 'login' ? 'hof-admin:' + activeTab.value : null)
 </script>
 
 <template>
@@ -99,7 +99,7 @@ const { desktop: fill, mode } = useTableFill(fillRoot, () => ['records', 'audit'
     </div>
 
     <template v-else>
-      <ShowcaseHero :height-mode="fill && (activeTab === 'records' || activeTab === 'audit') ? 'content' : 'showcase'" compact section="admin" :kicker="$t('more.sections.admin')" :title="$t('hofAdmin.cardTitle')" />
+      <ShowcaseHero height-mode="cover" compact section="admin" :kicker="$t('more.sections.admin')" :title="$t('hofAdmin.cardTitle')" />
       <div v-if="pendingStatus !== 'hidden'" class="hof-pending-summary" data-testid="hof-pending-summary">
         <p role="status">{{ pendingDescription }}</p>
         <AppButton type="button" size="sm" :disabled="pendingStatus === 'loading'" data-testid="hof-pending-refresh" @click="pending?.retry()">

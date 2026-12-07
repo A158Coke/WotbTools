@@ -202,7 +202,7 @@ describe('播放时钟与速度档位（对齐上游的纯函数入口）', () =
   it('资产加载走有限并发（地表贴图 / 坦克 GLB 都受上限约束）', () => {
     expect(mapLoaderSrc).toMatch(/await mapLimit\(need, ASSET_CONCURRENCY/)
     expect(mapLoaderSrc.replace('await mapLimit(need, ASSET_CONCURRENCY', '')).not.toMatch(/await mapLimit\(need, ASSET_CONCURRENCY/)
-    expect(vehSrc).toMatch(/await mapLimit\(V\.filter\(v => v\.def\.tank_id > 0\), ASSET_CONCURRENCY/)
+    expect(vehSrc).toMatch(/await mapLimit\(\[\.\.\.byTank\.entries\(\)\], ASSET_CONCURRENCY/)
   })
 
   it('GLB 位姿零分配：poseFromYPR 支持 out 参数，poseGlb 用模块级 scratch', () => {
@@ -215,9 +215,10 @@ describe('播放时钟与速度档位（对齐上游的纯函数入口）', () =
     expect(glb).toMatch(/_mAcc\.copy\(mT\)\.multiply\(tn\.userData\.__bake as THREE\.Matrix4\)/)
   })
 
-  it('按需渲染：脏帧判定覆盖播放/相机/特效/幽灵闪，跳帧时不跑更新与 render', () => {
+  it('地图动画持续渲染，空闲回放按需渲染', () => {
     const animate = stripComments(readSrc(resolve(here, 'playback/renderLoop.ts')))
     const busy = animate.slice(animate.indexOf('const busy ='), animate.indexOf('if (!busy) {'))
+    expect(busy).toContain('const busy = mapAnimating')
     expect(busy).toContain('S.PLAYING')
     expect(busy).toContain('cameraMoved')
     expect(busy).toContain('S.frameDirty')

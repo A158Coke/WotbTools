@@ -5,6 +5,7 @@ import type {
 } from '../../api/agent-facets/playbackTypes.js'
 import type { SceneLoadStage } from '../playbackStore'
 import { resolveMapKey } from '../replaySource.js'
+import { getLoadDiagnostics } from './loadDiagnostics.js'
 import type { createPerf } from './perf'
 
 export interface SessionPlaybackData {
@@ -45,7 +46,7 @@ export interface SessionWorldDeps {
   setCam(mode: string): void
   clampCameraTarget(): void
   constrainFreeCameraAltitude(): void
-  loadMapImage(signal?: AbortSignal, onProgress?: (stage: 'map-assets' | 'texture-decode' | 'scenery-build') => void): Promise<void>
+  loadMapImage(signal?: AbortSignal, onProgress?: (stage?: 'map-assets' | 'texture-decode' | 'scenery-build') => void): Promise<void>
   buildBases(): void
   buildSpawns(): void
   buildVehicles(): void
@@ -87,8 +88,10 @@ interface WorldBuild {
 export async function buildSessionWorld(deps: SessionWorldDeps, build: WorldBuild): Promise<boolean> {
   const { store } = deps
   const { current, restoring, setStage, perfLoadingEpoch } = build
+  const diag = getLoadDiagnostics(build.signal)
   if (!current()) return false;
   setStage('map-resolve');
+  diag?.setSubstage('map-resolve');
   deps.ensureRenderer(build.replaceLostContext);
   const dataAtStart = deps.data();
   store.mapName = dataAtStart.meta.map_name || ('map_' + dataAtStart.meta.map_id);
@@ -97,7 +100,7 @@ export async function buildSessionWorld(deps: SessionWorldDeps, build: WorldBuil
     const mid0 = dataAtStart.meta.map_id || 0;
     const mq0 = mid0 ? ('id=' + mid0) : ('name=' + encodeURIComponent(dataAtStart.meta.map_name || ''));
     const perfMapResolveAt = perf ? performance.now() : 0;
-    const resolvedKey = await resolveMapKey(mq0).catch(() => null);
+    const resolvedKey = await resolveMapKey(mq0, build.signal).catch(() => null);
     if (perf && current()) perf.event({ stage: 'map-resolution', durationMs: performance.now() - perfMapResolveAt }, perfLoadingEpoch);
     if (!current()) return false;
     deps.setMapKey(resolvedKey);
@@ -107,12 +110,13 @@ export async function buildSessionWorld(deps: SessionWorldDeps, build: WorldBuil
   if (!restoring && (deps.topViewOnLoad() || deps.cam() === 'top')) deps.setCam('top');
   else if (!restoring && deps.cam() === 'free') { deps.clampCameraTarget(); deps.constrainFreeCameraAltitude(); }
   setStage('map-assets');
+  diag?.setSubstage('map-assets');
   const perf = deps.perf();
   const perfMapAt = perf ? performance.now() : 0;
   try {
     await deps.loadMapImage(build.signal, (stage) => {
       if (!current()) return;
-      if (store.loadStage !== stage) setStage(stage);
+      if (stage && store.loadStage !== stage) setStage(stage);
       build.progress();
     });
   } catch (e) {
@@ -138,7 +142,7 @@ export async function buildSessionWorld(deps: SessionWorldDeps, build: WorldBuil
   const perfGlbAt = perf ? performance.now() : 0;
   if (deps.getGlbOn()) {
     const required = deps.forceGlb();
-    if (required) setStage('vehicle-models');
+    if (required) { setStage('vehicle-models'); diag?.setSubstage('vehicle-models'); }
     const attach = deps.applyGlbToggle(true, required ? build.signal : undefined, () => {
       if (current() && store.loadStage === 'vehicle-models') build.progress();
     });
@@ -175,6 +179,7 @@ export async function buildSessionWorld(deps: SessionWorldDeps, build: WorldBuil
   if (deps.debug) deps.exposeVehicles();
   const perfWarmAt = perf ? performance.now() : 0;
   setStage('shader-prepare');
+  diag?.setSubstage('shader-prepare');
   deps.prewarmShaders();
   if (perf && current()) perf.event({ stage: 'shader-prewarm', durationMs: performance.now() - perfWarmAt }, perfLoadingEpoch);
   store.startTime = start;

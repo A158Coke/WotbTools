@@ -195,6 +195,7 @@ export function createMapWorldTerrain(deps: MapWorldDeps, st: TerrainState) {
     const geometry = groundGeometryFromDataTyped(data)
     st.terrainMesh.geometry = geometry
     const adoption = perf ? adoptGeometry(geometry) : null
+    if (old.userData) old.userData.terrainBuild = null
     old.dispose()
     if (perf) perfGeometryDisposed += 1
     terrainLodPrev = job.snapshot
@@ -244,6 +245,7 @@ export function createMapWorldTerrain(deps: MapWorldDeps, st: TerrainState) {
     const geometry = buildTerrainGeometry(reason, 'sync-fallback');
     st.terrainMesh.geometry = geometry;
     const adoption = perf ? adoptGeometry(geometry) : null;
+    if (old.userData) old.userData.terrainBuild = null;
     old.dispose();
     if (perf) perfGeometryDisposed += 1;
     deps.constrainFreeCameraAltitude();
@@ -261,8 +263,24 @@ export function createMapWorldTerrain(deps: MapWorldDeps, st: TerrainState) {
   function rebuildGround() {
     const scene = deps.getScene()
     if (!scene) return
-    if (st.mapPlane) { scene.remove(st.mapPlane); st.mapPlane = null; }
-    if (st.terrainMesh) { scene.remove(st.terrainMesh); st.terrainMesh = null; }
+    const keepTextures = new Set<object>()
+    if (st.mapTexture) keepTextures.add(st.mapTexture)
+    if (st.groundLayers) {
+      for (const tex of Object.values(st.groundLayers.texs)) {
+        if (tex) keepTextures.add(tex)
+      }
+    }
+    if (st.mapPlane) {
+      scene.remove(st.mapPlane)
+      deps.disposeObject3D(st.mapPlane, keepTextures)
+      st.mapPlane = null
+    }
+    if (st.terrainMesh) {
+      scene.remove(st.terrainMesh)
+      if (st.terrainMesh.geometry?.userData) st.terrainMesh.geometry.userData.terrainBuild = null
+      deps.disposeObject3D(st.terrainMesh, keepTextures)
+      st.terrainMesh = null
+    }
     if (!st.mapTexture && !st.heightField) return;
     const meta = st.mapMetaInfo || {};
     const size = meta.size_m || st.heightMeta?.span || 600;
@@ -275,6 +293,7 @@ export function createMapWorldTerrain(deps: MapWorldDeps, st: TerrainState) {
         layers: st.groundLayers && st.groundLayers.layers, texs: st.groundLayers && st.groundLayers.texs,
         size, cx: meta.x || 0, cz: meta.z || 0, mapTexture: st.mapTexture,
       }));
+      st.terrainMesh.castShadow = true
       scene.add(st.terrainMesh);
       if (perf) perf.event({ stage: 'terrain-geometry', owner: 'mapWorldTerrain', mode: 'initial', reason: 'map-load',
         ...adoption, disposed: perfGeometryDisposed, swapMs: performance.now() - buildStarted, at: performance.now() });
@@ -315,6 +334,7 @@ export function createMapWorldTerrain(deps: MapWorldDeps, st: TerrainState) {
     terrainLodWake.cancel()
     terrainScheduler?.dispose()
     terrainScheduler = null
+    terrainWorkerFailed = false
     terrainSrcField = null
     terrainSrcMask = null
     terrainLodPrev = null

@@ -54,6 +54,7 @@ globalThis.ResizeObserver = ResizeObserverStub
 vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app' }))
 
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
+import { DIALOG_INLINE_KEY } from '../shared/dialog.js'
 import ReplayShotsPane from './ReplayShotsPane.vue'
 import { assetProvider } from '../scene/assetProvider.js'
 import { fetchShotTankData, fetchTankData, storeShotsForViewer, shotViewerQuery } from '../scene/agentData.js'
@@ -80,7 +81,7 @@ afterEach(() => {
 async function mountPane(props = {}) {
   const wrapper = mount(ReplayShotsPane, {
     props: { file: mkFile(), active: true, ...props },
-    global: { mocks: { $t: i18n.t }, provide: { [ONBOARDING_KEY]: guideHost } },
+    global: { mocks: { $t: i18n.t }, provide: { [ONBOARDING_KEY]: guideHost, [DIALOG_INLINE_KEY]: true } },
     attachTo: document.body,
   })
   const shouldDecode = props.active !== false && !props.blockedReason && props.file !== null
@@ -129,7 +130,6 @@ describe('ReplayShotsPane compact 上一发 / 下一发', () => {
   async function mountCompact() {
     const wrapper = await mountPane()
     observers.at(-1).emit(420)
-    guideCompactInspector()
     await nextTick()
     return wrapper
   }

@@ -83,6 +83,31 @@ describe('disposeSceneGroup —— 双图资源生命周期（评审 P2）', () 
     expect(again).not.toBe(m1)
     clearSceneryMatCache()
   })
+
+  it('disposeSceneGroup 关闭非共享纹理的 ImageBitmap 且跳过 sharedResource', async () => {
+    const { vi } = await import('vitest')
+    const THREE = await import('three')
+    const { disposeSceneGroup, clearSceneryMatCache } = await import('./sceneryMaterials.ts')
+    const { markSharedResource } = await import('./materialDispose.ts')
+    clearSceneryMatCache()
+    const ownedBmp = { close: vi.fn() }
+    const sharedBmp = { close: vi.fn() }
+    const ownedTex = new THREE.Texture(ownedBmp)
+    const sharedTex = markSharedResource(new THREE.Texture(sharedBmp))
+    const sharedDispose = vi.spyOn(sharedTex, 'dispose')
+    const g = new THREE.Group()
+    g.add(new THREE.Mesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.ShaderMaterial({ uniforms: { a: { value: ownedTex }, b: { value: sharedTex } } }),
+    ))
+    const stats = disposeSceneGroup(g)
+    expect(stats.materials).toBe(1)
+    expect(stats.textures).toBe(1)
+    expect(ownedBmp.close).toHaveBeenCalledOnce()
+    expect(sharedBmp.close).not.toHaveBeenCalled()
+    expect(sharedDispose).not.toHaveBeenCalled()
+    clearSceneryMatCache()
+  })
 })
 
 

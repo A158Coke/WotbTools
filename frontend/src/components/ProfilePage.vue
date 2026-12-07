@@ -189,7 +189,7 @@ function formatTime(value) {
     </div>
 
     <div v-else-if="profile" class="profile-main">
-      <ShowcaseHero class="profile-hero" section="profile" height-mode="content" text-layout="single-line" :title="displayName" :description="heroSubtitle">
+      <ShowcaseHero height-mode="cover" class="profile-hero" section="profile" text-layout="single-line" :title="displayName" :description="heroSubtitle">
         <template v-if="navigateView" #actions>
           <AppButton data-testid="profile-settings-link" @click="navigateView('more')">{{ $t('profile.settingsLink') }}</AppButton>
           <AppButton data-testid="profile-submit-link" @click="navigateView('hof')">{{ $t('profile.submitLink') }}</AppButton>

@@ -14,14 +14,15 @@ async function geometry(page, selector) {
       return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, height: r.height }
     }
     const main = document.querySelector('main'), footer = document.querySelector('.app-footer')
-    const header = body.querySelector('thead'), row = body.querySelector('tbody tr')
+    const header = body.querySelector('thead')
+    const rowHeight = parseFloat(getComputedStyle(body).getPropertyValue('--row-h'))
     const pager = [...main.querySelectorAll('.admin-pagination,.lb-wrap .pagination,.hof-admin-section .pagination')].find(el => el.getClientRects().length)
     const hero = [...main.querySelectorAll('.showcase-hero')].find(el => el.getClientRects().length)
     return { scope: body.dataset.scrollId, mode: body.closest('[data-scroll-mode]')?.dataset.scrollMode,
       clientHeight: body.clientHeight, clientWidth: body.clientWidth, scrollHeight: body.scrollHeight, scrollWidth: body.scrollWidth,
       top: body.scrollTop, left: body.scrollLeft, body: rect(body), main: rect(main), footer: rect(footer),
       hero: hero && rect(hero), pager: pager && rect(pager),
-      budget: header && row ? rect(header).height + 3 * rect(row).height : null,
+      budget: header && rowHeight ? rect(header).height + 3 * rowHeight : null,
       overflow: getComputedStyle(body).overflowY, docTop: document.scrollingElement.scrollTop,
       mainTop: main.scrollTop, docRange: document.scrollingElement.scrollHeight - innerHeight }
   }, selector)
@@ -87,13 +88,26 @@ async function hitPoint(page, selector) {
   }, selector)
 }
 
+export async function waitForListOwner(page, selector, desktop) {
+  await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  return page.waitForValue('(' + function (sel) {
+    const body = document.querySelector(sel)
+    const mode = body?.closest('[data-scroll-mode]')?.dataset.scrollMode
+    if (mode !== 'pane') return mode
+    const rowHeight = parseFloat(getComputedStyle(body).getPropertyValue('--row-h'))
+    const headerHeight = body.querySelector('thead')?.getBoundingClientRect().height ?? rowHeight
+    return body.clientHeight >= headerHeight + 3 * rowHeight - 2 ? mode : null
+  }.toString() + ')(' + JSON.stringify(selector) + ')',
+  mode => desktop ? ['pane', 'main'].includes(mode) : mode === 'document', { label: 'settled scroll owner for ' + selector })
+}
+
 export async function layoutMatrix(page, rows, capture) {
-  for (const [width, height] of [[767,800],[768,699],[768,700],[900,740],[1023,768],[1024,768],[1280,720],[1440,900],[390,844],[844,390]]) {
+  const sizes = [[767,800],[768,699],[768,700],[900,740],[1023,768],[1024,768],[1280,720],[1440,900],[390,844],[844,390]]
+  for (const [width, height] of sizes) {
     await page.emulate({ width, height, touch: width < 768, deviceScaleFactor: 1 })
     const fixed = width >= 768 && height >= 700
-    await page.waitForValue('document.querySelector(' + JSON.stringify(users) + ')?.closest("[data-scroll-mode]")?.dataset.scrollMode',
-      mode => mode === (fixed ? 'pane' : 'document'), { label: 'layout mode for ' + width + 'x' + height })
     await page.animationsSettled()
+    await waitForListOwner(page, users, fixed)
     const m = await geometry(page, users)
     if (new Set(['768x700', '1024x768', '1440x900', '390x844']).has(width + 'x' + height)) {
       await capture(page, width + '-' + height)
@@ -101,31 +115,55 @@ export async function layoutMatrix(page, rows, capture) {
     if (fixed) {
       assert.ok(m.main.bottom <= m.footer.y + 1, 'main overlaps footer at ' + width)
       assert.ok(m.docRange <= 2, 'document scrolls at ' + width)
+    }
+    if (m.mode === 'pane') {
       assert.ok(m.clientHeight >= m.budget - 2, 'data budget: ' + JSON.stringify({width,height,m}))
       assert.ok(m.pager.y >= m.body.bottom - 2 && m.pager.bottom <= m.footer.y + 2, 'pager must remain within main')
-      if (width === 768) await bottomRight(page, users)
-    } else assert.ok(m.docRange > 2, 'long page must be scrollable at ' + width + 'x' + height)
+    } else {
+      assert.ok(m.scrollHeight - m.clientHeight <= 2, 'inner table must release vertical scroll')
+      if (m.mode === 'document') assert.ok(m.docRange > 2, 'long page must be scrollable at ' + width + 'x' + height)
+      await assertUsersReachable(page, m.mode)
+    }
     rows.push({ view: 'admin-users', width, height, ...m, errors: [] })
   }
-  // Grow the actual fixed title without a resize. At this text size one scroller must keep the last row reachable.
-  await page.emulate({ width: 768, height: 700, touch: false, deviceScaleFactor: 1 })
+
+  // Prove that a change in content height alone can hand scrolling to main.
+  await page.emulate({ width: 1440, height: 900, touch: false, deviceScaleFactor: 1 })
   await page.waitForValue("document.querySelector('.admin-users')?.dataset.scrollMode", m => m === 'pane')
   await page.probe(() => {
     const title = document.querySelector('.admin-users h1')
     title.style.fontSize = '3rem'
-    title.textContent = Array.from({ length: 16 }, () => title.textContent).join(' ')
+    title.textContent = (title.textContent + ' ').repeat(30)
   })
   await page.waitForValue("document.querySelector('.admin-users')?.dataset.scrollMode", m => m === 'main')
-  const fallback = await geometry(page, users)
-  assert.ok(fallback.scrollHeight - fallback.clientHeight < 2, 'fallback released the inner vertical scroller')
-  const main = '#app > main'
-  await wheel(page, main, 0, await page.evaluate("document.querySelector('main').scrollHeight"))
-  await page.waitForValue("(() => {const main=document.querySelector('main'); return main.scrollHeight-main.clientHeight-main.scrollTop})()", d => Math.abs(d) <= 2)
-  const pager = await hitPoint(page, '.admin-page-next')
-  assert.ok(pager.matches, 'fallback pager must be reachable below the table')
-  assert.equal(await page.evaluate('window.scrollY'), 0)
-  rows.push({ view: 'admin-users', largeText: true, fallback, pager, errors: [] })
+  await assertUsersReachable(page, 'main')
+  rows.push({ view: 'admin-users', largeText: true, fallback: await geometry(page, users), errors: [] })
+}
 
+async function assertUsersReachable(page, mode) {
+  const result = await page.callWith(({ selector, mode }) => {
+    const table = document.querySelector(selector)
+    const main = document.querySelector('main')
+    const root = mode === 'main' ? main : document.scrollingElement
+    const otherRoot = mode === 'main' ? document.scrollingElement : main
+    const visible = element => {
+      element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      const box = element.getBoundingClientRect()
+      const hit = document.elementFromPoint((Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2, box.top + box.height / 2)
+      return element.contains(hit)
+    }
+    const header = visible(table.querySelector('thead th'))
+    const row = visible(table.querySelector('tbody tr:last-child [data-testid=admin-row-open]'))
+    const lastCell = visible(table.querySelector('tbody tr:last-child td:last-child'))
+    const pager = visible(document.querySelector('.admin-page-next'))
+    const offsets = [root.scrollTop, otherRoot.scrollTop, table.scrollTop]
+    root.scrollTo({ top: 0, behavior: 'instant' })
+    table.scrollLeft = 0
+    return { header, row, lastCell, pager, offsets }
+  }, { selector: users, mode })
+  assert.ok(result.header && result.row && result.lastCell && result.pager
+    && result.offsets[0] > 0 && result.offsets[1] === 0 && result.offsets[2] === 0,
+    mode + ' must keep table header, last user, rightmost cell and pager reachable: ' + JSON.stringify(result))
 }
 
 export async function lastHofActions(page, rows, fixture) {
@@ -192,7 +230,7 @@ export async function historyAndBreakpoint(page, rows, directory, delayNext) {
   }, users)
   assert.ok(anchor, 'identify a real row before crossing the breakpoint')
   for (const width of [767, 900]) {
-    await page.emulate({ width, height: 740, touch: false, deviceScaleFactor: 1 })
+    await page.emulate({ width, height: 1000, touch: false, deviceScaleFactor: 1 })
     await page.waitForValue('(() => {const pane=document.querySelector(' + JSON.stringify(users) + ');const box=pane.querySelector('
       + JSON.stringify('[data-scroll-anchor="' + anchor + '"]') + ').getBoundingClientRect();const fixed=innerWidth>=768;const bounds=fixed?pane.getBoundingClientRect():{top:0,bottom:innerHeight};'
       + 'return {mode:pane.closest("[data-scroll-mode]").dataset.scrollMode,visible:box.bottom>bounds.top+1&&box.top<bounds.bottom-1}})()',

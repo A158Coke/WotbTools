@@ -31,7 +31,6 @@ const props = defineProps({
   pageSize: { type: Number, default: 48 },
   multiple: { type: Boolean, default: false },
   autofocus: { type: Boolean, default: false },
-  inlineFilters: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:filters', 'select', 'confirm', 'retry', 'close'])
 
@@ -43,9 +42,8 @@ const root = ref(null)
 const { width: containerWidth } = useElementSize(root)
 const shortTouch = useMediaQuery(SHELL_DRAWER_QUERY)
 const isCompact = computed(() => compactViewport.value || shortTouch.value || (containerWidth.value > 0 && containerWidth.value < BREAKPOINT_MEDIUM))
-const choiceMode = computed(() => isCompact.value ? 'sheet' : isExpanded.value ? 'inline' : 'menu')
+const choiceMode = computed(() => isExpanded.value && !isCompact.value ? 'inline' : 'menu')
 const filtersOpen = ref(false)
-const filterPanelOpen = computed(() => props.inlineFilters && props.layout === 'dialog' && isCompact.value && filtersOpen.value)
 
 const local = reactive({ ...DEFAULT_FILTERS, ...props.filters })
 const lastExternal = { ...DEFAULT_FILTERS, ...props.filters }
@@ -181,7 +179,6 @@ function choose(tank) {
       :filtered-count="filtered.length"
       :is-compact="isCompact"
       :filters-open="filtersOpen"
-      :inline-filters="inlineFilters"
       :has-filters="hasFilters"
       :chips="chips"
       :filters="local"
@@ -202,7 +199,7 @@ function choose(tank) {
       @close="emit('close')"
     />
 
-    <div v-show="!filterPanelOpen" id="tp-grid" class="tp-results" :class="{ 'is-dialog-results': layout === 'dialog' }">
+    <div id="tp-grid" class="tp-results" :class="{ 'is-dialog-results': layout === 'dialog' }">
       <EmptyState
         v-if="state === 'error'"
         role="alert"
@@ -401,7 +398,7 @@ function choose(tank) {
 
 @media (width < 768px) {
   .tp-card { padding: var(--space-2); }
-  .tp-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+  .tp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
 }
 </style>
 

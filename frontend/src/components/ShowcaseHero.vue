@@ -112,11 +112,11 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
   background: linear-gradient(to right, var(--color-hero-photo-scrim) calc(100% - var(--title-fade)), transparent);
 }
 .showcase-hero[data-section][data-text-layout] .showcase-hero-content {
-  --title-fade: clamp(var(--space-5), 13vw, 10rem);
-
   inline-size: 100%;
   max-inline-size: none;
   min-inline-size: 0;
+  padding-inline-end: clamp(var(--space-5), 13vw, 10rem);
+  background: linear-gradient(to right, var(--color-hero-photo-scrim) 60%, transparent) left / min(100%, 48rem) 100% no-repeat;
 }
 
 .showcase-hero[data-text-layout] .showcase-hero-text {
@@ -175,6 +175,10 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
     padding-inline-start: var(--space-4);
   }
   .showcase-hero.is-compact .showcase-hero-title { font: var(--type-h3); }
+  .showcase-hero[data-section][data-text-layout] .showcase-hero-content {
+    background: linear-gradient(to bottom, var(--color-hero-photo-scrim) 55%, transparent);
+  }
+
   .showcase-hero-toolbar { justify-content: flex-start; }
 }
 
@@ -195,6 +199,10 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
   .showcase-hero[data-height-mode='cover'] .showcase-hero-art--section {
     background-position: center, var(--hero-pos-cover-mobile, var(--hero-pos-mobile, center));
   }
+
+  .showcase-hero[data-height-mode='cover'][data-text-layout] .showcase-hero-art--section {
+    background: var(--hero-image) var(--hero-pos-cover-mobile, var(--hero-pos-mobile, center)) / cover no-repeat;
+  }
 }
 
 @media (width >= 768px) {
@@ -214,6 +222,49 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
 }
 
 @media (width >= 1200px) {
+  .showcase-hero[data-height-mode='cover']:is([data-section='tankopedia'], [data-section='hof'], [data-section='mark3'], [data-section='events']) {
+    min-block-size: clamp(240px, min(34cqi, 68svh), 480px);
+  }
+
   .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-display); }
+}
+
+@media (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
+  .showcase-hero {
+    margin-block-end: var(--space-3);
+  }
+
+  .showcase-hero:not([data-section]) .showcase-hero-content {
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .showcase-hero[data-section] .showcase-hero-content {
+    gap: var(--space-1);
+    padding-block: var(--space-3);
+    padding-inline-start: var(--space-4);
+  }
+
+  .showcase-hero-title { font: var(--type-h2); }
+
+  .showcase-hero-stats,
+  .showcase-hero-actions { margin-block-start: var(--space-2); }
+
+  .showcase-hero.is-compact .showcase-hero-content {
+    min-block-size: 64px;
+    padding-block: var(--space-2);
+    padding-inline-start: var(--space-4);
+  }
+
+  .showcase-hero.is-compact .showcase-hero-title { font: var(--type-h3); }
+
+  .showcase-hero[data-height-mode='cover'],
+  .showcase-hero[data-height-mode='cover']:is([data-section='tankopedia'], [data-section='hof'], [data-section='mark3'], [data-section='events']) {
+    min-block-size: clamp(96px, 28dvh, 136px);
+  }
+
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-content { padding-block: var(--space-3); }
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-h2); }
+  .showcase-hero[data-section][data-height-mode='showcase'] { min-block-size: 0; }
 }
 </style>

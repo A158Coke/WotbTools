@@ -14,7 +14,7 @@
 
 版本变更页的版本对使用 `AppSelectMenu`，浮层在可用空间内与触发按钮等宽，沿用菜单的 `surface-3` 底色和 `elevation-2` 阴影。回放的 `BattlePicker` 在弹出式布局中按 Reka 提供的可用空间限高，搜索框保持可见，场次列表在面板内滚动。`test:browser-interaction menu-viewport` 在 844 × 310 视口打开 14 场的列表，检查浮层边界并点选最后一场。
 
-桌面固定列表的 Hero 可以用 `compact` 减少说明和统计，将操作移到封面下方。后台列表用 `content`；名人堂与联赛积分榜用 `cover`。名单的分页与名人堂单场领奖台位于数据滚动区外。若封面、筛选或字号占用较多空间，固定桌面外壳由主区域整体滚动；短屏和窄屏可随文档滚动。
+桌面固定列表的 Hero 可以用 `compact` 减少说明和统计，将操作移到封面下方。用户管理、AI 复盘反馈、站点反馈和名人堂管理使用 `cover` 保留照片体量，封面高度与表格滚动模式独立。名单的分页与名人堂单场领奖台位于数据滚动区外。若封面、筛选或字号占用较多空间，固定桌面外壳由主区域整体滚动；短屏和窄屏可随文档滚动。
 
 ## 文本选择边界（控件 chrome）
 
@@ -53,16 +53,16 @@
 
 ## 布局与响应式契约
 
-- 应用壳：`app/AppSidebar.vue`（平板图标栏 / 桌面可折叠侧栏）、`AppTopBar.vue` + `AppNavDrawer.vue`（手机竖屏 / 横屏的顶栏菜单与左侧抽屉，内容与侧边栏同一份分组，没有底部常驻导航，见 design-language §9 L1–L6）。导航、账户及 Profile owner 不变；导航表面使用不透明语义色，当前栏目同时用背景、强调色和位置标识区分。
+- 应用壳：`app/AppSidebar.vue`（平板图标栏 / 桌面可折叠侧栏）、`AppTopBar.vue` + `AppNavDrawer.vue`（手机竖屏 / 横屏的顶栏菜单与左侧抽屉，内容与侧边栏同一份分组，没有底部常驻导航，见 design-language §9 L1–L6）。侧边栏与手机抽屉均采用独立可滚导航区 + 底部固定操作区（「更多 / 通知 / 登录 / 收起侧栏」），短视口下底栏常驻可见不被裁切。导航、账户及 Profile owner 不变；导航表面使用不透明语义色，当前栏目同时用背景、强调色和位置标识区分。
 - 通用元素：`frontend/src/styles/app-shell.css` 负责页面底色、基础按钮、表格、提示、footer 与列选择器；`ShowcaseHero.vue` 负责页头主视觉与标题：完整档保留说明 / 统计 / 操作，compact 档只保留 kicker + 标题、操作移到横幅下方工具条（DC-ARC-02）；原 `PageHeader.vue` 已由 compact 档取代并删除。两者只使用设计语言 token，并受 CSS lint 严格检查。列选择器手机布局把分类说明放到下一行，重排按钮保持 `--hit-min`，不与字段名称争抢横向空间。
 - `tokens.css` 保留现有 layout class；它们从 `tokens/scale.css` 读取 `--layout-content-max` / `--layout-wide-max` / `--layout-workspace-max` 与 `--gutter`。当前最大宽度分别为 1420 / 1720 / 1760px；文本阅读区另用 `--reading-measure`，不限制表格宽度。
 - Showcase 页面层位于 `showcase.css`、`showcase-pages.css`、`showcase-rankings.css`、`showcase-cohesion.css` 和 `showcase-regressions.css`；Profile / HoF 的局部装饰也在这层，颜色全部取语义 token。
 - 页面底色、通用按钮与表格使用语义 token。
 - 页面环境背景由 `AppShell.vue` 管理。首屏及切换主题或横竖屏时先显示画布底色，当前背景图解码成功后淡入。减少动效时直接显示。旧主题的解码结果不能覆盖当前主题，图片解码失败时沿用画布底色。
-- Showcase Hero（`ShowcaseHero.vue`，design-language DC-THM-03…06、DC-THM-12）按导航分区使用固定 key visual（`src/shared/sectionHeroes.ts` 是唯一映射表）：名人堂三个榜（单场 / 百场 / 三环）、坦克百科列表、回放工作台、地图预览、赛事、社区、账户、文档与后台页（科技树使用单行标题栏、百科详情将标题放在车辆信息卡，均不挂载 `ShowcaseHero`）；名人堂、社区、赛事等完整档保留 stats / actions，工具页与后台用 compact 档。名人堂单场榜第 1 页在 Hero 之下另有 `HofPodium.vue` 前三名领奖台（大屏 2 · 1 · 3，小屏只显示第 1 名；车辆图缺失或资产源未配置时只隐藏图片），表格仍完整列出前三名。
-  - `heightMode` 独立控制画面体量。默认 `showcase` 沿用分区主视觉的桌面大封面；`content` 供以文字和操作为主的入口使用；`cover` 供回放、百科列表、地图列表、联赛直播回放、Bilibili 推荐、名人堂三榜和联赛积分榜使用。它按封面的实际宽度设最小高度，短窗温和收紧，长内容可继续撑高。取景可按分区分别指定桌面与手机焦点。标题换行及操作位置仍由原有文字布局与 `compact` 决定。
+- Showcase Hero（`ShowcaseHero.vue`，design-language DC-THM-03…06、DC-THM-12）按导航分区使用固定 key visual（`src/shared/sectionHeroes.ts` 是唯一映射表）：名人堂三个榜（单场 / 百场 / 三环）、坦克百科列表、回放工作台、地图预览、赛事、社区、账户、文档与后台页（科技树使用单行标题栏、百科详情将标题放在车辆信息卡，均不挂载 `ShowcaseHero`）；名人堂、社区、赛事等完整档保留 stats / actions，工具页与后台用 compact 档。名人堂单场榜第 1 页在 Hero 之下另有 `HofPodium.vue` 前三名领奖台（大屏 2 · 1 · 3 三列，小屏采用第 1 名跨顶主卡 + 第 2/3 名并列双卡完整呈现三人；车辆图缺失或资产源未配置时只隐藏图片），表格仍完整列出前三名。
+  - `heightMode` 独立控制画面体量。原有展示型封面沿用默认 `showcase`，工具入口、公开榜单及需要恢复封面体量的账户、Android 和部分管理页使用 `cover`。按页宽、窗口高度及素材取景决定最低高度，仅在触屏短视口横屏（`(pointer: coarse) and (orientation: landscape) and (height <= 520px)`）收紧封面最小高度与内边距以保留首屏正文空间，矮桌面窗口保留封面最小高度与纵向构图；标题、说明及操作可以继续撑高。
 - 回放赛后数据的联赛概览（`BattleTable.vue` 的 `.league-overview`）是比分主视觉：复用 `replay` 分区图（`hero-replay.webp`）+ **均匀**遮罩（`--color-canvas` 86%，两队文字左右分布，不用 Hero 的左深右浅遮罩），队伍 Rating 用 `--type-display-hero`，胜方强调色。
-- 回放、坦克百科列表、地图预览、联赛回放、推荐、Android 下载页和账户页的封面随内容定高，主操作紧邻封面或在封面内。账户封面允许过长昵称在单行视觉省略，身份卡保留完整可换行的昵称。名人堂单场榜的领奖台在表格滚动区之外；公开积分榜仅在表格可横向滚动时显示操作提示。
+- 回放、坦克百科列表、地图预览、联赛回放、推荐、Android 下载页和账户页的主操作紧邻封面或在封面内。封面照片等比铺满，文字叠在同一幅照片上。账户封面允许过长昵称在单行视觉省略，身份卡保留完整可换行的昵称。名人堂单场榜的领奖台在表格滚动区之外；公开积分榜仅在表格可横向滚动时显示操作提示。
 - 下载页使用当前发布记录显示 Windows 版本与架构。Windows 查询失败时可原地重试，校验通过后才会显示下载链接。安装说明、安装包 SHA-256 和签名证书指纹放在可键盘展开的「安装与校验」区域，两种摘要均可完整选中或复制。Android 页继续通过发布清单获取 APK 地址。
 - 入口 HTML 提供独立启动状态，等待应用和入口样式就绪；启动缓慢可等待或手动重载，入口或关键样式失败时保留同一重载入口。应用运行后的路由与请求错误由各页面处理。
 - 公开 Web 首页（`HomePage.vue`）首屏标题展示 WotbTools，主要操作是 Android 下载，同组提供赞助和站内反馈。名人堂实时统计用无底板的文字显示在按钮行下方左侧。当前季节的封面铺满首页正文，从标题区延伸至版本入口下方，手机沿用对应的竖版封面。设计参考见[首页预览截图](homepage-design-reference.png)。
@@ -72,9 +72,9 @@
 - 层级与遮挡（`design-language.md` §5）的实现位置：局部层叠上下文在 `playback-workspace.css` 的 `.playback-workspace` 与 `BattleMap.vue` 的 `.pb-map`（两处 `isolation: isolate`），局部刻度 token 在 `tokens/scale.css`（`--pb-z-canvas/hud/scrim/controls/transient/modal`）。遮挡与可达由浏览器门禁强制：共享探针在 `frontend/scripts/browser-occlusion.mjs`，几何档接在 `pnpm run test:browser-layout`（含故意盖住主内容的负向场景，以及可达性探针自测：部分裁剪、部分覆盖、`pointer-events` 穿透必须判失败，可滚动触达与逃出 overflow 的 fixed 元素必须判通过），真实命中与状态组合接在 `pnpm run test:browser-interaction`（含把常驻控制条提到瞬态面之上的负向对照；空跑守卫按形态逐场景判定：宽档 / 横屏的 Display 锚在 gear 上，必须与常驻传输条重叠，竖屏的 Display 是流内静态面、不要求重叠，因此按名字单跑或分片都不会误报；宽档 / 横屏还断言 Display 压过同时打开的车辆详情面板；可达性检查覆盖面板内的按钮与复选框行，并要求至少有一个选项真的做了命中采样）。3D 的控制条与名册由 `roster-geometry-` 场景按 §5 例外段判定，实现位置是 `Replay3DPane.vue` 的 `compact-bar` 与 `playback-workspace.css`。探针的判定常量与 `design-language.md` §5 双向校验（`assertDocumentedLimits()`），任一侧漂移即失败。
 - 回放结果表格的滚动 / sticky 接线由 `showcase-workspaces.css` 提供，容器建立局部隔离层叠；表头、首列及交叉角使用 `--table-z-*`，背景保持不透明，阵营底色与非 sticky 单元格使用同一表达式。
 - 复用 `layout-content`、`layout-wide`、`layout-data-workspace`、`layout-full-workspace` 等已有 primitive；宽表优先保持信息密度，横向滚动只能是字段过多时的明确 fallback。
-- 当前支持 Desktop `>=1200px`、Tablet `768–1199px`、Mobile `<768px` 三档。窄屏保留任务语义，不能整体缩放页面来规避 overflow。
+- 当前支持 Desktop `>=1200px`、Tablet `768–1199px`、Mobile `<768px` 三档。窄屏保留任务语义，禁止整页/viewport 级缩放来规避页面 overflow；允许在组件或工作区内部做受控适度缩放（如科技树拓扑画布缩放、宽表紧凑数据密度），同时守住无页面横向溢出、可读底线与 ≥44px 交互命中区（视觉更紧凑的控件可通过互不重叠的透明扩展区补足）。赛后数据与名人堂三榜手机端默认展示紧凑表格（冻结窄首列 + 容器内横滚），并保留不丢字段的卡片视图切换。
 - Mobile 档断点统一写作 `@media (width < 768px)`（range 语法，无 1px 缝隙/重叠），JS 判断统一 `window.innerWidth < 768`；禁止引入 `max-width: 767/768px` 或 640/560/520 等新散值。
-- Mobile 档交互约定：`input/select/textarea` 字号 ≥16px（防 iOS 聚焦缩放，`app-shell.css` 全局兜底）；共享主要控件在 coarse pointer 下用 `--control-h-md` / `--hit-min`，目标 ≥44px（场景短视口横屏紧凑档 ≥40px；装甲短横屏 38px 胶囊的 36px 分段开关为显式例外，见 design-language §5/§9）；modal 遮罩使用 `--color-scrim`，禁止由文字颜色混合得到（深色/浅色主题间会语义反转）。
+- Mobile 档交互约定：`input/select/textarea` 字号 ≥16px（防 iOS 聚焦缩放，`app-shell.css` 全局兜底，覆盖 `<768px` 及触屏短视口横屏 `height <= 520px`）；共享主要控件在 coarse pointer 下用 `--control-h-md` / `--hit-min`，目标 ≥44px（场景短视口横屏紧凑档 ≥40px；装甲短横屏 38px 胶囊的 36px 分段开关为显式例外，见 design-language §5/§9）；modal 遮罩使用 `--color-scrim`，禁止由文字颜色混合得到（深色/浅色主题间会语义反转）。`ThemePicker` 在窄容器（`<420px`）切为 2×2 网格；公开赛事积分表在横滚时第 1 列排名与第 2 列军团联动冻结，军团列不遮挡排名。
 - `index.html` viewport 已带 `viewport-fit=cover`；topbar、底部 sheet、drawer 预留 `env(safe-area-inset-*)`（当前非 edge-to-edge 解析为 0），新增贴顶/贴底固定元素时同步加 inset。
 - 装甲查看器（`AgentArmorView.vue` + `scene/tankViewer.ts`）与射击复现共用**三区布局**：
   1. **左上角卡片**（`ArmorToolsPanel.vue` / `#corner-tl`）：标题区集中显示返回按钮、车名与车型信息（等级 / 类型 / 国籍）及默认收起的选车/配置开关（`.armor-tools`）；卡片内包含 `#turret-controls`（静态查看器提供 `ArmorAppearanceControls` 外观涂装与挂件、「正面 / 压坡卖头」视角预设、炮塔 / 炮管角度读数）；点击开关展开后（`.armor-stage.is-tools-open`）在同一张卡内嵌 `#tank-selectors`（双方坦克选择与模块配置；静态查看器同时内嵌按米输入的数字观察距离 `#armor-view-distance`，射击复现使用只读记录距离）。手机短横屏展开时内容在标题区下方滚动，标题区操作保持可见；`?clean=1` 时独立保留退出按钮。
@@ -92,7 +92,7 @@
 
 ## 管理后台列表模板
 
-管理页与其他导航分区共用 ShowcaseHero 的全幅配图、随视口调整的高度和文字渐隐遮罩。管理页手机使用紧凑构图。分页的跳页和每页条数控件同排时上下沿对齐，空间不足时按翻页、带标签的跳页和每页条数分组换行。用户管理、AI 复盘反馈、站点反馈、战斗数据共用同一页面骨架（推荐视频配置只统一页头 kicker，表单仍是原有双栏）：
+管理页与其他导航分区共用 ShowcaseHero 的全幅配图、随视口调整的高度和文字渐隐遮罩。管理页在手机上沿用满幅叠字，按当前页头密度调整内边距。分页的跳页和每页条数控件同排时上下沿对齐，空间不足时按翻页、带标签的跳页和每页条数分组换行。用户管理、AI 复盘反馈、站点反馈、战斗数据共用同一页面骨架（推荐视频配置只统一页头 kicker，表单仍是原有双栏）：
 `ShowcaseHero` compact（分区 kicker + 标题，操作在下方工具条）→ `AdminFilterBar`（搜索与筛选）→ `AdminBulkBar`（勾选后出现，现有批量能力）→ `admin-list-table`（表格）→ 分页。
 共享样式在 `components/admin-list.css`，类名统一 `admin-list-` 前缀，只用语义 token。战斗数据的高级筛选和名人堂列表的复选框在触控档使用至少 44×44 的命中区。
 

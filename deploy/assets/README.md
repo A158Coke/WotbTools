@@ -222,7 +222,7 @@ node scripts/verify-wg-candidate.mjs http://127.0.0.1:5173 \
 
 ### 客户端版本比较
 
-Web、桌面和 Android 6.0.0 的版本比较由客户端 Worker 计算。Caddy 提供 `/versions.json`、
+Web、桌面和 Android 6.0.1 的版本比较由客户端 Worker 计算。Caddy 提供 `/versions.json`、
 `/v/<id>/{version,manifest}.json` 及两侧清单中的静态文件。客户端校验发布身份和所读取文件的 SHA-256。
 静态 `/diffs` 保留已生成的相邻版本差异。
 
@@ -242,7 +242,7 @@ Web、桌面和 Android 6.0.0 的版本比较由客户端 Worker 计算。Caddy 
 退役后验证旧比较路由返回 410、原比较容器已退出且静态就绪检查通过。
 
 ```sh
-python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbtools.com 6.0.0
+python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbtools.com 6.0.1
 ```
 
 ### 命名与别名重定向规则
@@ -399,4 +399,4 @@ docker image inspect caddy:2.10.2-alpine \
 
 `/diffs/` 由宿主的 `/srv/wotb-assets/diffs/` 提供，版本对目录独立于默认 dataset 并沿用 300s 复验策略；发布时先写入含两端 release ID 的版本对目录，校验后再原子更新索引。
 
-浏览器 CORS 仅反射 `https://wotbtools.com` 与 `https://www.wotbtools.com`。所有可缓存响应均无条件附加 `Vary: Origin`，防止共享缓存把无 `Origin` 的响应复用给允许的浏览器请求。Range 与条件请求由 Caddy 静态文件服务器原生处理；CI 使用真实 Caddy 容器执行请求级验证，`verify.sh` 以有界网络超时检查公网可见行为。
+浏览器 CORS 仅反射 `https://wotbtools.com` 与 `https://www.wotbtools.com`。所有可缓存响应均无条件附加 `Vary: Origin`，防止共享缓存把无 `Origin` 的响应复用给允许的浏览器请求。`*.json` 响应按 `Accept-Encoding` 协商 zstd/gzip，并显式附加 `Vary: Accept-Encoding`（未压缩的 identity 表示同样携带），避免共享缓存把无压缩响应复用给支持压缩的客户端；固定镜像的 identity/gzip/zstd 头与解压后字节一致性由 `test-json-compression.sh` 验证。Range 与条件请求由 Caddy 静态文件服务器原生处理；CI 使用真实 Caddy 容器执行请求级验证，`verify.sh` 以有界网络超时检查公网可见行为。

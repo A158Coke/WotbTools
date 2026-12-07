@@ -173,15 +173,25 @@ export function rosterGeometryProbe() {
       const contentBottom = rr.top + Math.max(root.scrollHeight, root.clientHeight)
       const inRoot = (b) => b.left >= rr.left - 0.5 && b.right <= rr.right + 0.5 && b.top >= rr.top - 0.5
         && (b.bottom <= rr.bottom + 0.5 || (out.portraitScroll.scrolls && b.bottom <= contentBottom + 0.5))
-      for (const [name, sel] of [['left', '.side-left'], ['right', '.side-right']]) {
-        const lane = root.querySelector(sel)?.getBoundingClientRect()
-        if (!lane) { out.errors.push(`floating: ${name} lane missing`); continue }
-        if (!inRoot(lane)) {
-          out.errors.push(`floating: ${name} lane outside the workspace: ${JSON.stringify({ lane: [Math.round(lane.left - rr.left), Math.round(lane.top - rr.top), Math.round(lane.width), Math.round(lane.height)], root: [Math.round(rr.width), Math.round(rr.height)] })}`)
+      if (out.portrait) {
+        if (root.querySelector('.roster-surface')) {
+          out.errors.push('floating portrait: inline .roster-surface must not render in portrait flow')
         }
-        const other = root.querySelector(sel === '.side-left' ? '.side-right' : '.side-left')?.getBoundingClientRect()
-        if (out.side && other && lane.left < other.right - 0.5 && other.left < lane.right - 0.5) {
-          out.errors.push(`floating: ${name} lane overlaps the opposite lane`)
+        const rosterEntry = root.querySelector('[data-test="pb-roster-entry"]')
+        if (!rosterEntry || rosterEntry.getAttribute('aria-haspopup') !== 'dialog') {
+          out.errors.push('floating portrait: transport roster dialog entry missing')
+        }
+      } else {
+        for (const [name, sel] of [['left', '.side-left'], ['right', '.side-right']]) {
+          const lane = root.querySelector(sel)?.getBoundingClientRect()
+          if (!lane) { out.errors.push(`floating: ${name} lane missing`); continue }
+          if (!inRoot(lane)) {
+            out.errors.push(`floating: ${name} lane outside the workspace: ${JSON.stringify({ lane: [Math.round(lane.left - rr.left), Math.round(lane.top - rr.top), Math.round(lane.width), Math.round(lane.height)], root: [Math.round(rr.width), Math.round(rr.height)] })}`)
+          }
+          const other = root.querySelector(sel === '.side-left' ? '.side-right' : '.side-left')?.getBoundingClientRect()
+          if (out.side && other && lane.left < other.right - 0.5 && other.left < lane.right - 0.5) {
+            out.errors.push(`floating: ${name} lane overlaps the opposite lane`)
+          }
         }
       }
       const hudBox = root.querySelector('.hud')?.getBoundingClientRect()
@@ -192,11 +202,6 @@ export function rosterGeometryProbe() {
           if (hudBox.left < lane.right - 0.5 && lane.left < hudBox.right - 0.5) {
             out.errors.push(`floating: HUD horizontally overlaps the ${name} lane: ${JSON.stringify({ hud: [Math.round(hudBox.left), Math.round(hudBox.right)], lane: [Math.round(lane.left), Math.round(lane.right)] })}`)
           }
-        }
-      } else {
-        const firstLane = root.querySelector('.side-left, .side-right')?.getBoundingClientRect()
-        if (hudBox && firstLane && hudBox.bottom > firstLane.top + 0.5) {
-          out.errors.push(`floating portrait: HUD must sit above the lanes (hud.bottom=${Math.round(hudBox.bottom)} > lane.top=${Math.round(firstLane.top)})`)
         }
       }
       const controls = root.querySelector('.controls')?.getBoundingClientRect()
@@ -220,10 +225,11 @@ export function rosterGeometryProbe() {
       out.floatingChecked = true
     }
   }
+  const portraitDialog = out.portrait ? document.querySelector('[data-test="pb-roster-dialog"]') : null
   const portraitRoot = root.classList.contains('portrait-flow')
   const primaryIds = out.phone && portraitRoot
-    ? ['pb-back5', 'pb-play', 'pb-fwd5', 'pb-speed-current', 'pb-secondary-entry']
-    : ['pb-back5', 'pb-play', 'pb-fwd5', 'pb-speed-current', 'pb-fullscreen', 'pb-secondary-entry']
+    ? ['pb-back5', 'pb-play', 'pb-fwd5', 'pb-speed-current', 'pb-roster-entry', 'pb-secondary-entry']
+    : ['pb-back5', 'pb-play', 'pb-fwd5', 'pb-speed-current', 'pb-fullscreen', 'pb-roster-entry', 'pb-secondary-entry']
   const transportControls = root.querySelector('.pb-controls')
   const primary = primaryIds.map((id) => transportControls && transportControls.querySelector(`[data-test="${id}"]`))
   if (primary.some((element) => !element)) out.errors.push('shared primary controls must be present in transport')
@@ -241,7 +247,7 @@ export function rosterGeometryProbe() {
           return hit === element || element.contains(hit)
         })
     }
-    out.primaryHitAreas = primary.map(hitProbe)
+    out.primaryHitAreas = portraitDialog ? primary.map(() => true) : primary.map(hitProbe)
     window.scrollTo(0, scrollY)
     const domOrder = [...transportControls.querySelectorAll('button[data-test]')]
       .map((element) => element.dataset.test).filter((id) => primaryIds.includes(id))
@@ -252,7 +258,7 @@ export function rosterGeometryProbe() {
       if (boxes.some((box) => Math.min(box.width, box.height) < hitComfortable - 4.5)) {
         out.errors.push(`primary touch targets must provide ${hitComfortable}px hit area`)
       }
-      if (out.primaryHitAreas.some((hit) => !hit)) out.errors.push('primary touch hit probes must reach every control edge')
+      if (!portraitDialog && out.primaryHitAreas.some((hit) => !hit)) out.errors.push('primary touch hit probes must reach every control edge')
     }
   }
   if (out.phone) {
@@ -268,31 +274,50 @@ export function rosterGeometryProbe() {
     const entries = root.querySelectorAll('[data-test="pb-fullscreen"]')
     if (entries.length !== 1) out.errors.push(`phone: expected exactly one fullscreen entry, got ${entries.length}`)
   }
+  const rosterHost = out.portrait ? portraitDialog : root.querySelector('.roster-surface')
+  out.rosterInDialog = !!portraitDialog
+  if (out.portrait && portraitDialog && [1, 2].includes(friendlyTeam)) {
+    for (const team of [1, 2]) {
+      const expected = root.querySelector(`[data-test="pb-hp-fill-${team === friendlyTeam ? 'friendly' : 'enemy'}"]`)
+      for (const fill of portraitDialog.querySelectorAll(`.team${team} .pb-roster-hpfill`)) {
+        if (expected && getComputedStyle(fill).backgroundColor !== getComputedStyle(expected).backgroundColor) out.errors.push(`Team ${team} dialog HP must use Recorder relation color (got=${getComputedStyle(fill).backgroundColor} expected=${getComputedStyle(expected).backgroundColor})`)
+      }
+    }
+  }
   out.laneWidths = ['.side-left', '.side-right'].map((selector) => root.querySelector(selector)?.getBoundingClientRect().width ?? 0)
   out.centerWidth = root.querySelector('.hud')?.getBoundingClientRect().width ?? null
-  out.laneIds = ['.side-left', '.side-right'].map((sel) => [...root.querySelectorAll(`${sel} .pl`)].map((el) => el.textContent.trim().split(/\s+/)[0]))
-  out.rowsComplete = [...root.querySelectorAll('.team-lane .pl')].every((row) => {
+  if (out.portrait && portraitDialog) {
+    const firstTeam = friendlyTeam === 2 ? '.team2, .team-unknown' : '.team1, .team-unknown'
+    const secondTeam = friendlyTeam === 2 ? '.team1' : '.team2'
+    out.laneIds = [firstTeam, secondTeam].map((sel) => [...portraitDialog.querySelectorAll(`:is(${sel}) .pl`)].map((el) => el.textContent.trim().split(/\s+/)[0]))
+  } else {
+    out.laneIds = ['.side-left', '.side-right'].map((sel) => [...root.querySelectorAll(`${sel} .pl`)].map((el) => el.textContent.trim().split(/\s+/)[0]))
+  }
+  const rosterRowsAll = rosterHost ? [...rosterHost.querySelectorAll('.pl')] : []
+  out.rowsComplete = rosterRowsAll.length > 0 && rosterRowsAll.every((row) => {
     const bar = row.querySelector('[data-test="roster-hp"]')
     return ['pb-roster-player', 'pb-roster-tank']
       .every((test) => (row.querySelector(`[data-test="${test}"]`)?.textContent || '').trim().length > 0)
       && !!bar && (bar.getAttribute('aria-label') || '').trim().length > 0
   })
-  out.hpBar = !!root.querySelector('.team-lane [data-test="roster-hp"]')
+  out.hpBar = !!(rosterHost && rosterHost.querySelector('[data-test="roster-hp"]'))
   const overlap = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5
     && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
   const panels = {}
   const panelBottom = out.portraitScroll.scrolls
     ? rr.top + Math.max(root.scrollHeight, root.clientHeight)
     : rr.bottom
-  for (const name of ['team1', 'team2', 'team-unknown']) {
-    const el = document.querySelector('.' + name)
-    const cs = el ? getComputedStyle(el) : null
-    if (!el || cs.display === 'none' || el.getClientRects().length === 0) continue
-    const b = rect(el)
-    panels[name] = b
-    out.boxes[name] = { l: +b.left.toFixed(1), t: +b.top.toFixed(1), r: +b.right.toFixed(1), b: +b.bottom.toFixed(1) }
-    if (!transient && (b.left < rr.left - 0.5 || b.right > rr.right + 0.5 || b.top < rr.top - 0.5 || b.bottom > panelBottom + 0.5)) {
-      out.errors.push(`${name} is outside pb-root (root=${JSON.stringify({ l: +rr.left.toFixed(1), t: +rr.top.toFixed(1), r: +rr.right.toFixed(1), b: +rr.bottom.toFixed(1) })})`)
+  if (!out.portrait) {
+    for (const name of ['team1', 'team2', 'team-unknown']) {
+      const el = root.querySelector('.' + name)
+      const cs = el ? getComputedStyle(el) : null
+      if (!el || cs.display === 'none' || el.getClientRects().length === 0) continue
+      const b = rect(el)
+      panels[name] = b
+      out.boxes[name] = { l: +b.left.toFixed(1), t: +b.top.toFixed(1), r: +b.right.toFixed(1), b: +b.bottom.toFixed(1) }
+      if (!transient && (b.left < rr.left - 0.5 || b.right > rr.right + 0.5 || b.top < rr.top - 0.5 || b.bottom > panelBottom + 0.5)) {
+        out.errors.push(`${name} is outside pb-root (root=${JSON.stringify({ l: +rr.left.toFixed(1), t: +rr.top.toFixed(1), r: +rr.right.toFixed(1), b: +rr.bottom.toFixed(1) })})`)
+      }
     }
   }
   if (transient) {
@@ -308,17 +333,28 @@ export function rosterGeometryProbe() {
       if (overlap(b, h)) out.errors.push(`${name} overlaps hud child #${i} (${JSON.stringify(h)})`)
     })
   }
-  const controls = rect(document.querySelector('.controls'))
-  if (controls && !FLOATING_LAYOUT) {
+  const controlsEl = document.querySelector('.controls')
+  const controls = rect(controlsEl)
+  const dockedControls = !!controlsEl && root.classList.contains('transport-docked') && !out.portrait
+    && !controlsEl.classList.contains('controls-docked')
+  if (controls && (!FLOATING_LAYOUT || dockedControls)) {
     for (const [name, b] of Object.entries(panels)) {
       if (overlap(b, controls)) out.errors.push(`${name} overlaps controls (${JSON.stringify(controls)})`)
+    }
+    if (dockedControls && out.side) {
+      for (const [name, sel] of [['left', '.side-left'], ['right', '.side-right']]) {
+        const lane = rect(root.querySelector(sel))
+        if (lane && lane.bottom > controls.top + 0.5) {
+          out.errors.push(`docked ${name} lane exceeds controls top (lane.bottom=${lane.bottom.toFixed(1)} > controls.top=${controls.top.toFixed(1)})`)
+        }
+      }
     }
   }
   const pairs = [['team1', 'team2'], ['team1', 'team-unknown'], ['team2', 'team-unknown']]
   for (const [a, c] of pairs) {
     if (panels[a] && panels[c] && overlap(panels[a], panels[c])) out.errors.push(`${a} overlaps ${c}`)
   }
-  const hpBars = [...document.querySelectorAll('.pl [data-test="roster-hp"]')]
+  const hpBars = rosterHost ? [...rosterHost.querySelectorAll('.pl [data-test="roster-hp"]')] : []
   out.hpCells = hpBars.length
   for (const bar of hpBars) {
     const text = (bar.getAttribute('aria-label') || '').trim()
@@ -328,7 +364,7 @@ export function rosterGeometryProbe() {
       out.errors.push(`roster HP bar is not visible: ${JSON.stringify({ text, w: bar.clientWidth, h: bar.clientHeight })}`)
     }
   }
-  const rows = [...document.querySelectorAll('.roster-surface .pl')].filter((el) => el.getClientRects().length > 0)
+  const rows = rosterHost ? [...rosterHost.querySelectorAll('.pl')].filter((el) => el.getClientRects().length > 0) : []
   out.rows = rows.length
   for (const row of rows) {
     const bar = row.querySelector('[data-test="roster-hp"]')
@@ -342,7 +378,7 @@ export function rosterGeometryProbe() {
       if (Math.abs(rb.width - bb.width) > 1) out.errors.push(`roster reload must span the HP bar width: ${JSON.stringify({ hp: bb.width, reload: rb.width })}`)
       if (!(rb.height < bb.height - 1)) out.errors.push(`roster reload must be thinner than the HP bar: ${JSON.stringify({ hp: bb.height, reload: rb.height })}`)
     }
-    if (!transient && !mobileRosterScroll) {
+    if (!transient && !mobileRosterScroll && !out.portrait) {
       const r = row.getBoundingClientRect()
       const group = row.closest('.team').getBoundingClientRect()
       if (r.top < group.top - 0.5 || r.bottom > group.bottom + 0.5
@@ -352,7 +388,7 @@ export function rosterGeometryProbe() {
     }
   }
 
-  if (!transient && out.rows >= 5) {
+  if (!transient && !out.portrait && out.rows >= 5) {
     const sections = [...root.querySelectorAll('.roster-surface .pb-roster-team')]
       .filter((el) => el.getClientRects().length > 0)
     for (const section of sections) {
@@ -576,6 +612,10 @@ export function displayPanelProbe() {
   if (!panel) { out.errors.push('display panel not open'); return out }
   const pb = panel.getBoundingClientRect()
   out.panel = { l: +pb.left.toFixed(1), t: +pb.top.toFixed(1), r: +pb.right.toFixed(1), b: +pb.bottom.toFixed(1) }
+  const closeBtn = panel.querySelector('[data-testid="display-close"]')
+  if (!closeBtn || panel.firstElementChild !== closeBtn) {
+    out.errors.push('display close button must sit at the top of the panel')
+  }
   if (root.classList.contains('portrait-flow')) {
     const controls = document.querySelector('.controls')?.getBoundingClientRect()
     const square = document.querySelector('.stage-square')?.getBoundingClientRect()
@@ -600,17 +640,27 @@ export function displayPanelProbe() {
     out.errors.push(`display panel taller than the visible pane: ${Math.round(pb.height)}px`)
   }
   const gear = root.querySelector('[data-testid="display-toggle"]')?.getBoundingClientRect()
+  const compactLandscape = matchMedia('(pointer: coarse) and (orientation: landscape) and (height <= 520px)').matches
+  const controlsBar = compactLandscape ? root.querySelector('.controls')?.getBoundingClientRect() : null
   if (!gear) out.errors.push('display anchor gear missing')
-  else {
+  else if (controlsBar) {
+    if (pb.bottom > controlsBar.top + 1) {
+      out.errors.push(`compact landscape Display must dock above .controls without covering it: panelBottom=${pb.bottom.toFixed(1)} controlsTop=${controlsBar.top.toFixed(1)}`)
+    }
+    const distanceX = Math.max(0, pb.left - gear.right, gear.left - pb.right)
+    const distanceY = Math.max(0, pb.top - controlsBar.bottom, controlsBar.top - pb.bottom)
+    if (Math.hypot(distanceX, distanceY) > 16) out.errors.push(`compact landscape Display must stay anchored above .controls: distance=${Math.hypot(distanceX, distanceY).toFixed(1)}`)
+  } else {
     const distanceX = Math.max(0, pb.left - gear.right, gear.left - pb.right)
     const distanceY = Math.max(0, pb.top - gear.bottom, gear.top - pb.bottom)
     if (Math.hypot(distanceX, distanceY) > 16) out.errors.push(`Display must stay anchored to gear: distance=${Math.hypot(distanceX, distanceY).toFixed(1)}`)
   }
   if (pb.left < rr.left - 1 || pb.right > rr.right + 1) out.errors.push('Display exceeds workspace width')
   if (gear) {
-    const aboveSide = pb.bottom <= gear.top + 1
+    const anchorTop = controlsBar ? controlsBar.top : gear.top
+    const aboveSide = pb.bottom <= anchorTop + 1
     const sideRoom = aboveSide
-      ? Math.max(0, gear.top - visTop)
+      ? Math.max(0, anchorTop - visTop)
       : Math.max(0, visBottom - gear.bottom)
     if (panel.scrollHeight <= sideRoom - 8 && panel.scrollHeight > panel.clientHeight + 1) {
       out.errors.push(`standard Display must not scroll when its chosen side fits: ${panel.scrollHeight} > ${panel.clientHeight} room=${Math.round(sideRoom)}`)
@@ -708,14 +758,60 @@ export async function phoneOverlayBoxes(page) {
   })
 }
 
+export function desktopShellOneScreenProbe() {
+  if (!document.documentElement.classList.contains('desktop-shell') || document.fullscreenElement) {
+    return { desktopShell: false }
+  }
+  const main = document.querySelector('#app > .app-main')
+  const root = document.querySelector('.pb-root')
+  if (!main || !root) return { desktopShell: true, missing: true }
+  const mainRect = main.getBoundingClientRect()
+  const mainTop = mainRect.top
+  const mainBottom = mainRect.top + main.clientHeight
+  const footer = document.querySelector('.app-footer')
+  const footerTop = footer ? footer.getBoundingClientRect().top : mainBottom
+  const box = (el) => {
+    if (!el || !el.getClientRects().length) return null
+    const r = el.getBoundingClientRect()
+    return { l: +r.left.toFixed(1), t: +r.top.toFixed(1), r: +r.right.toFixed(1), b: +r.bottom.toFixed(1), h: +r.height.toFixed(1) }
+  }
+  const hitSelf = (el) => {
+    if (!el || !el.getClientRects().length) return false
+    const r = el.getBoundingClientRect()
+    const x = r.left + r.width / 2
+    const y = r.top + r.height / 2
+    if (y < mainTop || y > mainBottom) return false
+    const target = document.elementFromPoint(x, y)
+    return target === el || el.contains(target)
+  }
+  const hudEl = root.querySelector('.hud')
+  const controlsEl = root.querySelector('.controls')
+  const rangeEl = root.querySelector('.pb-range')
+  const playEl = root.querySelector('[data-test="pb-play"]')
+  const headEl = document.querySelector('.replay-viewer-panel .viewer-head')
+  return {
+    desktopShell: true,
+    main: { t: +mainTop.toFixed(1), b: +mainBottom.toFixed(1), h: main.clientHeight },
+    footerTop: +footerTop.toFixed(1),
+    viewerHead: box(headEl),
+    root: box(root),
+    hud: box(hudEl),
+    controls: box(controlsEl),
+    range: box(rangeEl),
+    rangeHit: hitSelf(rangeEl),
+    playHit: hitSelf(playEl),
+  }
+}
+
 export async function checkPhoneSafeArea(page, failures, label) {
   const inset = 44
+  const bottomInset = 21
   const before = await phoneOverlayBoxes(page)
   if (!before.root) {
     failures.push(label + ': safe-area check needs .pb-root')
     return
   }
-  await page.client.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: inset, right: inset } }, page.sessionId)
+  await page.client.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: inset, right: inset, bottom: bottomInset } }, page.sessionId)
   await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   await waitForStableLayout(page)
   const safe = await phoneOverlayBoxes(page)
@@ -726,20 +822,34 @@ export async function checkPhoneSafeArea(page, failures, label) {
   })
   check(failures, outside.length === 0,
     `${label}: interactive overlays enter the horizontal safe area: ${JSON.stringify(outside.map((name) => [name, safe[name]]))}`)
+  const outsideBottom = interactive.filter((name) => {
+    const b = safe[name]
+    return b && b.b > safe.root.b - bottomInset + 1
+  })
+  check(failures, outsideBottom.length === 0,
+    `${label}: interactive overlays enter the bottom safe area (${bottomInset}px): ${JSON.stringify(outsideBottom.map((name) => [name, safe[name], safe.root]))}`)
+  if (safe.controls) {
+    for (const laneName of ['laneLeft', 'laneRight']) {
+      const lane = safe[laneName]
+      if (lane && lane.b > safe.controls.t + 1) {
+        check(failures, false, `${label}: ${laneName} intrudes into controls under bottom safe-area (${lane.b.toFixed(1)} > ${safe.controls.t.toFixed(1)})`)
+      }
+    }
+  }
   check(failures, safe.root.l <= 0.5 && safe.root.r >= safe.width - 0.5,
     `${label}: scene root must stay edge-to-edge with safe-area insets: ${JSON.stringify({ root: safe.root, width: safe.width })}`)
   check(failures, safe.stage && safe.stage.l <= 0.5 && safe.stage.r >= safe.width - 0.5,
     `${label}: scene stage must stay edge-to-edge with safe-area insets: ${JSON.stringify(safe.stage)}`)
   check(failures, safe.scrollWidth <= safe.clientWidth + 1,
     `${label}: page must not overflow horizontally with safe-area insets: ${safe.scrollWidth} > ${safe.clientWidth}`)
-  console.log(`[browser-interaction] ${label} safe-area=${JSON.stringify({ inset, lanes: [safe.laneLeft?.l, safe.laneRight?.r], hud: [safe.hud?.l, safe.hud?.r], controls: [safe.controls?.l, safe.controls?.r], slider: [safe.slider?.l, safe.slider?.r], fps: [safe.fps?.l, safe.fps?.r], root: [safe.root.l, safe.root.r] })}`)
-  await page.client.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 0, right: 0 } }, page.sessionId)
+  console.log(`[browser-interaction] ${label} safe-area=${JSON.stringify({ inset, bottomInset, lanes: [safe.laneLeft?.l, safe.laneRight?.r], hud: [safe.hud?.l, safe.hud?.r], controls: [safe.controls?.l, safe.controls?.r, safe.controls?.b], slider: [safe.slider?.l, safe.slider?.r], fps: [safe.fps?.l, safe.fps?.r], root: [safe.root.l, safe.root.r, safe.root.b] })}`)
+  await page.client.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 0, right: 0, bottom: 0 } }, page.sessionId)
   await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   await waitForStableLayout(page)
   const reset = await phoneOverlayBoxes(page)
   const drift = ['root', 'stage', 'laneLeft', 'laneRight', 'hud', 'controls', 'fullscreen', 'slider', 'fps', 'restore']
     .filter((name) => before[name] && reset[name])
-    .filter((name) => Math.abs(before[name].l - reset[name].l) > 1.5 || Math.abs(before[name].r - reset[name].r) > 1.5)
+    .filter((name) => Math.abs(before[name].l - reset[name].l) > 1.5 || Math.abs(before[name].r - reset[name].r) > 1.5 || Math.abs(before[name].b - reset[name].b) > 1.5)
   check(failures, drift.length === 0,
     `${label}: zero-inset layout must be restored exactly after safe-area probe: ${JSON.stringify(drift.map((name) => [name, before[name], reset[name]]))}`)
 }

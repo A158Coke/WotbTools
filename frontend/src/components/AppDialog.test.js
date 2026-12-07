@@ -146,6 +146,22 @@ describe('AppDialog', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('弹窗内容区按下后点击穿透到遮罩不误关弹窗', async () => {
+    mountDialog()
+    document.getElementById('opener').click()
+    await flushPromises()
+    const field = document.getElementById('field')
+    const scrim = document.querySelector('[data-testid="dialog-scrim"]')
+    field.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    scrim.click()
+    await flushPromises()
+    expect(dialog()).not.toBeNull()
+    scrim.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    scrim.click()
+    await flushPromises()
+    expect(dialog()).toBeNull()
+  })
+
   it('嵌套对话框：Esc 只关闭最上层，下层保持打开', async () => {
     const closed = []
     const first = mount(AppDialog, { props: { open: true, title: 'Outer', onClose: () => closed.push('outer') }, attachTo: document.body, global: { mocks } })
