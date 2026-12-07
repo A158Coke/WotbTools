@@ -34,12 +34,12 @@ interface SectionHero {
 }
 
 export const SECTION_HEROES: Record<SectionHeroId, SectionHero> = {
-  hof: { image: heroHof, position: 'center 45%', mobilePosition: '22% center', coverMobilePosition: '75% center' },
-  mark3: { image: heroMark3, position: 'center 45%', mobilePosition: '18% center', coverMobilePosition: '75% center' },
+  hof: { image: heroHof, position: 'center 45%', mobilePosition: '22% center', coverPosition: 'center 50%', coverMobilePosition: '75% center' },
+  mark3: { image: heroMark3, position: 'center 45%', mobilePosition: '18% center', coverPosition: 'center 34%', coverMobilePosition: '75% center' },
   replay: { image: heroReplay, position: 'center 48%', mobilePosition: '45% center', compactPosition: 'center 50%' },
-  tankopedia: { image: heroTankopedia, position: 'center 45%', mobilePosition: '18% center', coverPosition: 'center 64%', coverMobilePosition: '75% center' },
+  tankopedia: { image: heroTankopedia, position: 'center 45%', mobilePosition: '18% center', coverPosition: 'center 54%', coverMobilePosition: '75% center' },
   maps: { image: heroMaps, position: 'center 45%', mobilePosition: '22% center' },
-  events: { image: heroEvents, position: 'center 45%', mobilePosition: '40% center', coverPosition: 'center 55%', coverMobilePosition: '65% center' },
+  events: { image: heroEvents, position: 'center 45%', mobilePosition: '40% center', coverPosition: 'center 59%', coverMobilePosition: '65% center' },
   community: { image: heroCommunity, position: 'center 45%', mobilePosition: '45% center' },
   profile: { image: heroProfile, position: 'center 45%', mobilePosition: '45% center' },
   docs: { image: heroDocs, position: 'center 45%', mobilePosition: '42% center' },

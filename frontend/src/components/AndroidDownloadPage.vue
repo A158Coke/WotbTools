@@ -52,7 +52,7 @@ onMounted(loadManifest)
 
 <template>
   <main class="android-page layout-content">
-    <ShowcaseHero section="community" height-mode="content" text-layout="wide" :kicker="t('android.nav')" :title="t('android.heroTitle')" :description="t('android.description')" />
+    <ShowcaseHero height-mode="cover" section="community" text-layout="wide" :kicker="t('android.nav')" :title="t('android.heroTitle')" :description="t('android.description')" />
 
     <section v-if="isAndroidApp()" class="installed-banner" data-testid="android-installed">
       <p>{{ t('android.installed') }}</p>
@@ -135,5 +135,6 @@ onMounted(loadManifest)
   .download-card, .installed-banner, .unavailable { padding: var(--space-4); }
   .download-actions :deep(.app-button) { inline-size: 100%; }
   .wifi-hint { inline-size: 100%; text-align: center; }
+  .android-page :deep(.showcase-hero[data-text-layout='wide'] .showcase-hero-content) { padding-block-end: calc(var(--space-12) + var(--space-8)); }
 }
 </style>
