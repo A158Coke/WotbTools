@@ -197,6 +197,7 @@ export interface SegmentRay {
 export interface WorldTickCtx {
   launch?: THREE.Vector3 | null
   lvDir?: THREE.Vector3 | null
+  camDir?: THREE.Vector3 | null
   lvSpd?: number | null
   rayFar: number
 }
@@ -245,6 +246,10 @@ declare global {
     __shotIsHit?: boolean
     __segRay?: SegmentRay | null
     __segBoxMissing?: boolean
+    __worldSegShort?: THREE.Line | null
+    __worldSegShortOn?: boolean
+    __segCovered?: boolean
+    __showDecodedSegment?: (() => void) | null
     __segDiag?: Record<string, unknown> | null
     __fireGunDegT?: number
     __shooterData?: TankData | null
