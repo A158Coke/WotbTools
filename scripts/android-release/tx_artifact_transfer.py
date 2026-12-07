@@ -19,6 +19,7 @@ REPLICAS = {
     "tx2": ("/opt/wotb-tx2", "/opt/wotb-tx2/runtime-content/android-release"),
 }
 EVIDENCE_NAME = re.compile(r"wotbtools-android-v[0-9]+[.][0-9]+[.][0-9]+[.]staging[.]json")
+TSINGHUA_DOWNLOAD = "https://cloud.tsinghua.edu.cn/d/909496de42424204ae11/files/"
 INSTALLER = Path("deploy/tx/install-staging-evidence.sh")
 HOST_KEY = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]+=*")
 
@@ -103,6 +104,7 @@ def transfer(replica, path, sha, size, deadline):
         raise ValueError("invalid TX artifact name")
     if not re.fullmatch(r"[0-9a-f]{64}", sha) or size <= 0 or path.is_symlink() or path.stat().st_size != size:
         raise ValueError("invalid local TX artifact identity")
+    transfer_phase = "download" if match else "upload"
     run, attempt = (os.environ.get(key, "") for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
     if not all(re.fullmatch(r"[0-9]{1,18}", value) for value in (run, attempt)):
         raise ValueError("invalid Actions attempt identity")
@@ -130,7 +132,7 @@ def transfer(replica, path, sha, size, deadline):
                 if result.exit_code != 255 or time.monotonic() + 5 >= cutoff:
                     break
             outcomes[phase] = {"outcome": "success" if result.exit_code == 0 else "failure", "attempts": attempts}
-            if result.exit_code == 65:
+            if phase in ("capacity", "install") and result.exit_code == 65:
                 raise ReleaseIdentityError(f"immutable {replica} artifact conflicts with {name}")
             return result
 
@@ -152,14 +154,24 @@ def transfer(replica, path, sha, size, deadline):
 
             with INSTALLER.open("rb") as script:
                 if call("capacity", lambda left: [*installer(left), "--preflight"], stdin=script).exit_code:
-                    outcomes["upload"] = {"outcome": "skipped", "reason": "blocked_by_preflight"}
-                    outcomes["install"] = {"outcome": "skipped", "reason": "blocked_by_upload"}
+                    outcomes[transfer_phase] = {"outcome": "skipped", "reason": "blocked_by_preflight"}
+                    outcomes["install"] = {"outcome": "skipped", "reason": f"blocked_by_{transfer_phase}"}
                     return outcomes
-            with path.open("rb") as source:
-                upload = call("upload", lambda _: ["bash", "-c", 'umask 077; cat > "$1"', "android-upload", remote],
-                              stdin=source, retry=True)
-            if upload.exit_code:
-                outcomes["install"] = {"outcome": "skipped", "reason": "blocked_by_upload"}
+            if match:
+                url = f"{TSINGHUA_DOWNLOAD}?p=/{name}&dl=1"
+                # Fetch into private scratch and leave time for the locked install.
+                moved = call(transfer_phase, lambda left: [
+                    "curl", "--disable", "--globoff", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+                    "--max-redirs", "1", "--retry", "1", "--connect-timeout", "10",
+                    "--max-time", str(left), "--max-filesize", str(size), "-o", remote, "--", url,
+                ], retry=True, cutoff=work_deadline - 5)
+            else:
+                with path.open("rb") as source:
+                    moved = call(transfer_phase,
+                                 lambda _: ["bash", "-c", 'umask 077; cat > "$1"', "android-upload", remote],
+                                 stdin=source, retry=True)
+            if moved.exit_code:
+                outcomes["install"] = {"outcome": "skipped", "reason": f"blocked_by_{transfer_phase}"}
                 return outcomes
             with INSTALLER.open("rb") as script:
                 call("install", installer, stdin=script)
