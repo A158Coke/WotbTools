@@ -198,6 +198,35 @@ describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
     expect(parseCacheableAssetTarget(url)).toEqual({ cacheName: 'wotb-assets-v1:11.21.0', key: url })
   })
 
+  it('连续切换命名空间时，已过期的旧清理任务作废，不误删新命名空间的现有缓存桶', async () => {
+    const digestDefault = 'sha256:4944aea49fff06a2dc87191b8956e0bc39e78993ee97665f1c67e5927a9e5718'
+    const digestSelected = 'sha256:dc4a5a7e96d5178356148d504722e15b6fbe7c4d882d25f7101e2e8b2e96fc76'
+    const selectedBucket = 'wotb-assets-v1:11.4.0.138-r5:sha256-dc4a5a7e96d5178356148d504722e15b6fbe7c4d882d25f7101e2e8b2e96fc76'
+    const staleBucket = 'wotb-assets-v1:11.21.0:sha256-9198d0ca1561a85d7fd58f02896f6b0ec6121063f03b8044fb6a38006ce7e197'
+    await storage.open(selectedBucket)
+    await storage.open(staleBucket)
+
+    let releaseFirstKeys!: (names: string[]) => void
+    let keysCall = 0
+    const origKeys = storage.keys.bind(storage)
+    storage.keys = async () => {
+      keysCall++
+      if (keysCall === 1) {
+        return new Promise<string[]>((resolve) => { releaseFirstKeys = resolve })
+      }
+      return origKeys()
+    }
+
+    setAssetCacheNamespace(digestDefault)
+    setAssetCacheNamespace(digestSelected)
+    // 放行第一次已被取代的 default 清理任务
+    releaseFirstKeys([selectedBucket, staleBucket])
+    await flush()
+
+    expect(storage.buckets.has(selectedBucket)).toBe(true)
+    expect(storage.buckets.has(staleBucket)).toBe(false)
+  })
+
   it('caches 不可用、SecurityError、QuotaExceededError 或 no-store 时静默降级不抛错', async () => {
     const url = 'https://assets.wotbtools.com/v/11_9/map/a/scenery.glb'
     const fetchImpl = vi.fn(async () => new Response(new Uint8Array([5]), { status: 200, headers: { 'Content-Length': '1' } }))

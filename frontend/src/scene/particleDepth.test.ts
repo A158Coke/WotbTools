@@ -48,6 +48,7 @@ describe('scene particle depth', () => {
       expect(sky.visible).toBe(false)
       expect(scene.overrideMaterial).toBeInstanceOf(THREE.MeshDepthMaterial)
       expect((scene.overrideMaterial as THREE.MeshDepthMaterial).colorWrite).toBe(false)
+      expect((scene.overrideMaterial as THREE.MeshDepthMaterial).side).toBe(THREE.DoubleSide)
       expect(colorMask).toHaveBeenLastCalledWith(false, false, false, false)
       expect(renderer.shadowMap).toEqual({ autoUpdate: false, needsUpdate: false })
       expect(material.uniforms.uSoftDepth.value).toBeNull()

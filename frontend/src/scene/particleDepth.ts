@@ -164,7 +164,7 @@ export function createParticleDepth() {
     } else if (target.width !== width || target.height !== height) {
       target.setSize(width, height)
     }
-    depthOnlyMaterial ??= new THREE.MeshDepthMaterial({ colorWrite: false })
+    depthOnlyMaterial ??= new THREE.MeshDepthMaterial({ colorWrite: false, side: THREE.DoubleSide })
     const previousTarget = renderer.getRenderTarget()
     const previousFace = renderer.getActiveCubeFace()
     const previousMipmap = renderer.getActiveMipmapLevel()

@@ -20,6 +20,7 @@ interface LockManagerLike {
 export type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>
 
 let currentNamespace: string | null = null
+let namespaceGen = 0
 let cacheStorageDisabled = false
 let lastTouchMs = 0
 const writeQueueByCache = new Map<string, Promise<void>>()
@@ -96,13 +97,16 @@ export function setAssetCacheNamespace(ns: string | null | undefined): void {
   const normalized = normalizeAssetCacheNamespace(ns)
   if (normalized === currentNamespace) return
   currentNamespace = normalized
+  const gen = ++namespaceGen
   const storage = getCacheStorage()
   if (!storage || typeof storage.keys !== 'function' || !normalized) return
   void storage.keys().then((names) => {
+    if (gen !== namespaceGen || currentNamespace !== normalized) return
     const suffix = `:${normalized}`
     return Promise.all(names
       .filter((name) => name.startsWith(CACHE_PREFIX) && !name.endsWith(suffix))
       .map((name) => {
+        if (gen !== namespaceGen || currentNamespace !== normalized) return false
         writeQueueByCache.delete(name)
         return storage.delete(name).catch(() => false)
       }))
@@ -422,6 +426,7 @@ export async function __flushAssetDiskCacheForTest(): Promise<void> {
 
 export function __resetAssetDiskCacheForTest(): void {
   currentNamespace = null
+  namespaceGen = 0
   cacheStorageDisabled = false
   lastTouchMs = 0
   writeQueueByCache.clear()
