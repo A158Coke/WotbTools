@@ -211,10 +211,7 @@
 .pb-root input[type="checkbox"] { flex: none; width: auto; min-width: 0; margin: 0; }
 
 .dp-title { margin: var(--space-1) 0 0; color: var(--color-text-secondary); font: var(--type-caption); font-weight: 600; }
-.dp-shortcuts { margin: var(--space-1) 0 0; color: var(--color-text-secondary); font: var(--type-caption); overflow-wrap: anywhere; }
 .dp-note { margin: var(--space-1) 0 0; color: var(--color-text-secondary); font: var(--type-caption); overflow-wrap: anywhere; }
-.dp-declutter { inline-size: 100%; }
-.dp-hide { margin-block-start: var(--space-2); inline-size: 100%; }
 .settings-group { display: grid; gap: var(--space-1); margin-block-start: var(--space-1); }
 .settings-actions { position: sticky; inset-block-end: calc(var(--space-3) * -1); display: flex; justify-content: flex-end; gap: var(--space-2); margin-block-start: var(--space-3); padding-block: var(--space-2); background: var(--color-surface-2); }
 .settings-save { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); }
@@ -251,7 +248,6 @@
 }
 
 
-.phone-form .dp-close { inline-size: 100%; }
 .tool-row { display: flex; align-items: center; justify-content: center; gap: var(--space-2); flex-wrap: wrap; padding-block-start: var(--space-2); border-block-start: 1px solid var(--color-border-subtle); }
 .phone-form .tool-row { gap: var(--space-1); }
 
@@ -274,9 +270,7 @@
 }
 
 .portrait-flow > .vehicle-details { order: 5; }
-.portrait-flow > .roster-surface { order: 6; display: grid; gap: var(--space-2); }
 .portrait-flow > .pb-display-surface { order: 4; }
-.portrait-flow .team-lane { position: static; width: auto; }
 .portrait-flow > .banner { position: absolute; top: var(--space-12); }
 
 @media (pointer: coarse) {

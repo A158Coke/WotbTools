@@ -149,11 +149,11 @@ function selectBattle(sourceId) {
 }
 
 const { isCompact } = useBreakpoint()
-const layoutChoice = ref('cards')
+const layoutChoice = ref('table')
 const dataLayout = computed(() => (isCompact.value ? layoutChoice.value : 'table'))
 const layoutOptions = computed(() => [
-  { value: 'cards', label: t('workspace.layout_cards'), testid: 'data-layout-cards' },
   { value: 'table', label: t('workspace.layout_table'), testid: 'data-layout-table' },
+  { value: 'cards', label: t('workspace.layout_cards'), testid: 'data-layout-cards' },
 ])
 
 const columnCounts = computed(() => {

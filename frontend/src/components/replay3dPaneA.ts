@@ -1,11 +1,12 @@
 import { useI18n } from 'vue-i18n'
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { usePlaybackPreferences } from '../composables/usePlaybackPreferences.js'
 import { usePlaybackPhoneForm } from '../composables/usePlaybackPhoneForm.js'
 import { usePlaybackPortraitViewport } from '../composables/usePlaybackPortraitViewport.js'
+import { usePlaybackWorkspaceToggles } from '../composables/usePlaybackWorkspaceToggles.js'
 import { isInteractiveTarget } from '../composables/usePlaybackTransport.js'
 import type { EventTargetLike } from '../composables/usePlaybackTransport.js'
 import type { Ref } from 'vue'
@@ -93,6 +94,7 @@ function toggleSettings(anchor: HTMLElement | null): void {
   if (settingsOpen.value) { settingsOpen.value = false; return }
   if (uiHidden.value) setUiHidden(false)
   displayOpen.value = false
+  closePortraitRoster()
   S.closeAnnotation()
   settingsBaseline = { ...currentSettings(), ...S.sceneApi?.pendingSettings?.() }
   settingsDraft.value = { ...settingsBaseline }
@@ -185,13 +187,38 @@ S.consumeResume = consumeResume
 const displayOpen = ref(false)
 const displayAnchor = ref<HTMLElement | null>(null)
 function toggleDisplay(anchor: HTMLElement | null): void {
-  if (!displayOpen.value) { S.closeAnnotation(); settingsOpen.value = false }
+  if (!displayOpen.value) { S.closeAnnotation(); settingsOpen.value = false; closePortraitRoster() }
   displayAnchor.value = anchor
   displayOpen.value = !displayOpen.value
 }
 
-const controlsCollapsed = ref(false)
-const controlsContentId = useId()
+const { isPhone } = usePlaybackPhoneForm()
+const { isPortrait } = usePlaybackPortraitViewport()
+const portraitFlow = computed(() => isPortrait.value)
+const compactBar = computed(() => !portraitFlow.value && (isPhone.value || S.shortWorkspace.value))
+const phoneLandscape = computed(() => isPhone.value && !portraitFlow.value)
+
+const portraitRosterOpen = ref(false)
+const rosterAnchor = ref<HTMLElement | null>(null)
+function closePortraitRoster(): void {
+  portraitRosterOpen.value = false
+}
+
+const {
+  controlsCollapsed,
+  controlsContentId,
+  toggleControlsCollapsed: toggleControls,
+  rosterLanesOpen,
+  toggleRosterLanes,
+} = usePlaybackWorkspaceToggles({
+  phoneLandscape,
+  onCollapse: () => {
+    displayOpen.value = false
+    settingsOpen.value = false
+    closePortraitRoster()
+    S.closeAnnotation()
+  },
+})
 const controlsDocked = ref(false)
 function slideContentFrom(el: HTMLElement): void {
   controlsDocked.value = false
@@ -214,25 +241,13 @@ function dockControls(el: HTMLElement): void {
   clearSlideHeight(el)
   controlsDocked.value = true
 }
-function toggleControls() {
-  controlsCollapsed.value = !controlsCollapsed.value
-  if (controlsCollapsed.value) {
-    displayOpen.value = false
-    settingsOpen.value = false
-    S.closeAnnotation()
-  }
-}
 watch(() => props.file, () => {
   controlsCollapsed.value = false
   controlsDocked.value = false
   settingsOpen.value = false
+  closePortraitRoster()
   S.resetAnnotationState()
 })
-const { isPhone } = usePlaybackPhoneForm()
-const { isPortrait } = usePlaybackPortraitViewport()
-const portraitFlow = computed(() => isPortrait.value)
-const compactBar = computed(() => !portraitFlow.value && (isPhone.value || S.shortWorkspace.value))
-const phoneLandscape = computed(() => isPhone.value && !portraitFlow.value)
 
 const selectedEid = ref<number | null>(null)
 const detailsOpen = ref(false)
@@ -282,6 +297,7 @@ function setUiHidden(hidden: boolean): void {
   if (hidden) {
     displayOpen.value = false
     settingsOpen.value = false
+    closePortraitRoster()
     S.closeAnnotation()
   }
 }
@@ -296,9 +312,29 @@ function onUiToggleKeydown(event: KeyboardEvent): void {
 }
 
 const showTopbar = computed(() => !uiHidden.value && uiPrefs.showTopbar)
-const showRoster = computed(() => !uiHidden.value && uiPrefs.showRoster)
-const rosterEntryVisible = computed(() => !portraitFlow.value)
-function toggleRoster() { uiPrefs.showRoster = !uiPrefs.showRoster }
+const showRosterPresentation = computed(() => !uiHidden.value && uiPrefs.showRoster)
+const rosterLanesVisible = computed(() => showRosterPresentation.value && !portraitFlow.value && rosterLanesOpen.value)
+const rosterEntryVisible = computed(() => showRosterPresentation.value)
+function toggleRoster(anchor: HTMLElement | null = null): void {
+  if (!portraitFlow.value) {
+    toggleRosterLanes()
+    return
+  }
+  if (portraitRosterOpen.value) {
+    closePortraitRoster()
+    return
+  }
+  displayOpen.value = false
+  settingsOpen.value = false
+  S.closeAnnotation()
+  rosterAnchor.value = anchor
+  portraitRosterOpen.value = true
+}
+function selectPortraitRoster(eid: number): void {
+  if (S.settingsLocked.value) return
+  followFromRoster(eid)
+  closePortraitRoster()
+}
 const showKillfeed = computed(() => !uiHidden.value && uiPrefs.showKillfeed)
 const showBaseStatus = computed(() => !uiHidden.value && uiPrefs.showBaseStatus)
 const showFps = computed(() => !uiHidden.value && S.store.hasData)
@@ -364,9 +400,15 @@ const fpsJanky = computed(() => S.store.fps > 0
     toggleUiHidden,
     onUiToggleKeydown,
     showTopbar,
-    showRoster,
+    showRosterPresentation,
+    rosterLanesOpen,
+    rosterLanesVisible,
     rosterEntryVisible,
+    portraitRosterOpen,
+    rosterAnchor,
     toggleRoster,
+    closePortraitRoster,
+    selectPortraitRoster,
     showKillfeed,
     showBaseStatus,
     showFps,

@@ -578,12 +578,12 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 |---|---|---|---|---|---|
 | DC-ARC-01 | MUST | 页面 | 自上而下是 Showcase Hero（可选）+ 控制条 + 数据区；同一页不并存两套标题区 | 场景型工作台（2D / 3D、装甲查看器）、长文档页 | 人工 |
 | DC-ARC-02 | MUST | 工作区 / 工具页 | 页头用 `ShowcaseHero` 的 `compact` 档：文字保留 kicker + h1，操作放横幅下方工具条；带图封面尺寸按 §2.2 和页面用途选择；kicker + h1 + 说明 + 标签块不得占掉首屏 | 内容型页面用完整档 Showcase Hero | 人工；`ShowcaseHero.test.ts` |
-| DC-ARC-03 | MUST | 筛选 | expanded / medium 行内工具栏；compact 用「筛选」按钮 + sheet，已生效条件显示为 chip | 名人堂三榜在 medium 固定外壳使用筛选按钮与 sheet，保留桌面表格、领奖台和常驻分页；机动选车在原 Dialog 内切换筛选子面板，保持同一模态与列表草稿；装甲选车与百科保持独立 Sheet | `pnpm run test:browser-interaction`（`overlay-catalog-` / `overlay-hof-`）；`pnpm run test:browser-mobility-picker` |
+| DC-ARC-03 | MUST | 筛选 | expanded / medium 行内工具栏；面向玩家的 compact 页面使用顶部紧凑行内筛选条（搜索 + 高频维直达 + 原地展开「更多筛选」），不弹遮屏 Sheet，已生效条件显示为 chip | 后台管理页（`AdminFilterBar`）保持手机 Sheet | `pnpm run test:browser-interaction`（`overlay-catalog-` / `overlay-hof-`）；`pnpm run test:browser-techtree-layout`；`pnpm run test:browser-mobility-picker`；`pnpm run test:browser-armor-mobile` |
 | DC-ARC-04 | MUST | 主导航 | 成员、分组与栏目归属只由 `app/navigation.js` 定义；侧边栏与手机抽屉渲染同一份分组，「更多」页不复制导航列表 | 无 | `src/app/navigation.test.js` |
 | DC-ARC-07 | MUST | 主导航 | `PRIMARY_NAV` 的每个入口在大屏（侧边栏）与小屏（菜单 → 左侧抽屉）都能经真实点击到达；没有底部常驻导航 | 无 | `pnpm run test:browser-interaction shell-overlay`；主站 Logo 回首页由 `test:browser-creators`（`production-`，小屏）与 `test:browser-broadcasts`（`-desktop`，大屏）验证 |
 | DC-ARC-08 | MUST | 小屏外壳 | 满足下方「小屏布局契约」L1–L6 | 无 | `pnpm run test:browser-interaction mobile-pages`（L4 / L6）、`shell-overlay`（L1 / L3）、`src/app/navigation.test.js`（L5 例外清单） |
 | DC-ARC-05 | SHOULD | 页面状态 | 筛选、Tab、分页写进 URL，可深链和前进后退 | 无 | `src/app/router.test.js` + 人工 |
-| DC-ARC-06 | MUST | 表格 | 手机上复杂表格转卡片或关键列 + 容器内横向滚动，不撑破页面 | 无 | 人工 |
+| DC-ARC-06 | MUST | 表格 | 手机端宽表与榜单默认采用紧凑表格优先（冻结窄首列/核心身份列 + 容器内横向滚动 + 紧凑数据单元密度），不撑破页面；保留卡片作为可选视图且不丢失字段 | 后台运营列表（`admin-list.css`）保留窄屏块级卡片化 | `pnpm run test:browser-drawer-tables`；`pnpm run test:browser-showcase-hero`；`pnpm run test:browser-public-list-scroll` |
 
 | 模式 | 规则 |
 |---|---|
@@ -593,7 +593,7 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 | **紧凑页头** | 工作区、工具页与后台用 `ShowcaseHero` 的 `compact` 档：横幅只显示 kicker + h1，操作 / 搜索 / 刷新放在下方工具条。原 `PageHeader.vue` 已由本档取代并删除；首页 hero 是 `HomePage.vue` 自己的整段落地页板块。**工作区禁止用 kicker + h1 + 说明 + 标签块占掉首屏** |
 | **容器宽度** | `content` → `--layout-content-max`；`wide` → `--layout-wide-max`；`workspace` → `--layout-workspace-max`；长文阅读宽度 → `--reading-measure`。具体数值由 `frontend/src/styles/tokens/scale.css` 定义，布局原语见 [UI 系统](ui-system.md) |
 | **Master–Detail** | expanded：列表 + 常驻详情。medium：列表 + 推开式详情。compact：列表 → 全屏详情（支持左右滑动切换）。回放工作台、射击分析、坦克百科都用这个模式 |
-| **筛选** | expanded / medium：行内工具栏。compact：一个"筛选"按钮 → sheet，已生效的条件以 chip 显示在列表上方；机动选车显式启用同一 Dialog 内的筛选子面板，完成 / Esc 回到原列表并恢复筛选按钮焦点，搜索、滚动位置和未确认选择保留，只有「添加 N 辆」提交 |
+| **筛选** | expanded / medium：行内工具栏。面向玩家的 compact 页面（坦克百科、装甲选车、机动选车、名人堂三榜）：顶部紧凑行内筛选条（搜索 + 高频维直达 + 原地展开「更多筛选」，不弹遮屏 Sheet，选完实时反馈下方结果），已生效条件以 chip 显示在列表上方；机动选车保留原 Dialog 列表草稿与滚动位置，只有「添加 N 辆」提交；后台管理页保留 `AdminFilterBar` 手机 Sheet |
 | **主操作位置** | expanded：页面头部右侧。compact：底部固定操作栏（带安全区） |
 
 ### 小屏布局契约（L1–L6）
@@ -620,10 +620,10 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 - **装甲查看与射击复现**共用**三区布局**：① **左上角卡片**（`ArmorToolsPanel` / `#corner-tl`）包含返回、车名与车型信息、外观（`ArmorAppearanceControls`）、正面 / 压坡卖头视角与炮塔 / 炮管角度（`#turret-controls`）；选车入口默认收起，展开后在同一卡片内显示双方坦克与模块，静态查看器另内嵌按米输入的数字观察距离（`#armor-view-distance`，射击复现使用只读记录距离）；② **右侧居中竖条**（`#corner-tr`）由 `ArmorShotHud.vue` 按弹种和装备分组排列图标（启用项高亮），动态装甲使用客户端消耗品图标（`#armor-state-opt`）；点按弹种图标弹出 Reka Popover（`.hud-shell-detail`）显示弹名、按当前距离计算的穿深、预估伤害与距离基准，再次点按收起（桌面悬停保留原生提示），真实命中距离与判定结果显示在点选结果卡；③ **底部横条**（`#armor-display-panel`）经 `#view-toggle` 互斥切换模型、击穿视图与装甲厚度，横条上方按模式排列 `#armor-filters` 厚度板件筛选、`#armor-result-legend` 结果色图例以及射击复现的视角切换（`#corner-br`）。手机横屏保留安全区，左右面板内容过高时在各自区域内滚动；自动门禁通过 `elementFromPoint` 检查触控是否被其他面板盖住。
 - **结果卡（单窗口）**：判定模式只保留逐层结果卡 `#traj-info`（交战距离 / 有效穿深 / 击穿概率 / 伤害 + 逐层明细），厚度模式保留五行点选卡 `#click-info`（基础装甲 / 入射角 / 等效装甲；该模式不判定，穿深与结果保持 `—`）。判定结果卡跟随**世界命中点的屏幕投影**：`trajectoryCard.ts` 每帧用当前相机把命中点投到画布容器坐标再写 `left/top`，旋转视角时卡片随命中点移动，命中点转到相机后方时隐藏；厚度点选卡仍跟随点击屏幕坐标。两卡都用共享 `resultCardPosition` 纯函数避让固定操作区（含展开后的选车栏、右侧竖条与底部显示横条 / 射击复现视角切换）并在容器内钳制；脚本定位失效时保留 CSS 顶部停靠作为防御回退。装甲查看器小屏默认展开逐层明细，点卡片可收起为最终判定一行胶囊；射击复现的结果卡保持默认收起（空间受限，紧凑横屏收起上限 40px）、点开看明细（展开高度上限 72px）；桌面 / 平板卡片为只读展开区域（`role="region"`），`pointer-events: none` 不拦截场景点击，明细被高度上限裁剪时自动恢复指针事件以支持滚轮 / 触控滚动；手机档字号 / 间距按视口短边比例缩小，卡片宽度不超过画布 82%、紧凑横屏展开高度上限 72px，不铺满视口。手机竖屏底部保留紧凑版击穿结果色图例，紧凑短横屏隐藏。底部击穿视图的**结果色图例**（`#armor-result-legend`：击穿/可能/跳弹/未穿）与射线/层点/卡片标题共用 `--green/--yellow/--purple/--red` 别名（跳弹紫对齐热力图跳弹高亮，HE 溅射仍用 `--orange`）；厚度视图隐藏该图例，并用「装甲厚度」按钮的 tooltip 说明厚度色阶。厚度视图的 5 档色阶与结果色同一标定语言：<30 绿 / 30–60 黄 / 60–100 橙 / 100–200 红 / ≥200 深红，未知灰（`viewer/armorThicknessPalette.ts`；阈值不变，不再使用森林绿/金色的网页色）。厚度表面为平涂 `MeshBasicMaterial`（`toneMapped:false`）：primary 不透明、spaced 按厚度半透明（`clamp(t/200+0.5,0.5,1)`）、external 1/8 且不写深度；每块板/模块有 45° 硬边勾线，点单侧履带/负重轮时整侧 `chassis` 模块作为一组高亮，厚度点击会先失效在途判定，再清轨迹与上一发命中点。判定射线为屏幕空间 2px 核心 + 4px 深色描边（线宽不随距离变化），命中靶环已删除，片元校验差异改由结果卡 `frag-mismatch` 徽标表达。每个 3D 接触点表示**当前层自身**的击穿状态：跳弹层优先显示跳弹紫，概率模式用该层局部概率（`layerChance`）而不是累计概率；挡下层之后**未到达**的层用中性灰（`UNREACHED`），不再和挡下层一样红。卡片层行圆点与 3D 接触点**共用同一份 `layerRoles`**（`trajectoryCard.ts` 一次计算，renderer/几何都直接消费，不再各自维护颜色分支）；卡片的总体标题/概率行仍按总体累计概率。射线与 HE 命中点按卡片**最终展示结果**取角色（HE 溅射 = `SPLASH` 橙、续飞 1–99% = 可能黄、HE 采样不可用 = 红），与卡片标题/边框同源；普通弹命中点取**首层角色**，与卡片第一层行同色（双层装甲首层可穿、次层挡下时命中点为绿）。结果卡与命中点额外错开水平 24px / 垂直 40px，避免贴住命中点遮挡附近装甲读数。
 
-### 射击分析与科技树（小屏）
+### 射击分析与科技树（跨端统一）
 
-- **射击分析**（窗格 < 600px）：射击者先给「我的射击 / 全部玩家」两项分段，按玩家筛选保留在下拉里；四项统计以 2×2 网格排布；时间线每行一发，点一发直接进入射击复现（新手教程引导中保留检视面板，教程步骤仍有目标）。
-- **科技树**（竖屏手机）：国家页签单行横滑 + 车种分段在列表之上；按等级从高到低、每级一行横向卡片（卡片压缩到 92×48、图标盒等比缩小、行距收紧，一行可容 3 张、整树近一屏可见）；不渲染等级标尺与连线。手机横屏、平板、桌面保持客户端网格。
+- **射击分析**：全端（含窗格 < 600px）复用同一套筛选下拉（含「我的射击 / 全部玩家 / 各玩家」，不再叠加重复分段开关）；窄屏四项统计以 2×2 网格排布；全端点击射击行先打开详情面板（expanded 右栏 / medium 推开栏 / compact 全屏覆盖层并支持左右滑动切发），同时在可复现行的行尾与详情面板内均提供明确的 3D 装甲查看器入口。
+- **科技树**：全端（含竖屏手机）统一渲染带 SVG 研发连线与底部粘性等级标尺的客户端拓扑画布，并提供统一缩放工具条（`− / 百分比 / + / 适应全树或缩到最小`，支持双指捏合锚点缩放与单指原生平移，缩放档位随会话记忆）。桌面、平板与手机横屏默认 `100%`，竖屏手机初始采用适度缩放（`0.72×`）以一屏呈现上下游研发连线；可交互缩放下限由单格 44×44px 触控底线锁定（`0.46×`，单格最小边 ≥44px），视口受触控底线限制无法一屏容纳整树时该按钮明确呈现为「缩到最小」并保留容器内平移；缩放占位容器在缩放边界内裁切未缩放画布的布局溢出，确保滚动范围严格跟随当前缩放后的树尺寸。
 - **科技树卡片名字带**：名字横贯卡片下缘、正压在坦克贴图下半上（客户端 TankNode 布局），名字自带一层卡片表面色 → 透明的雾化 scrim（`.tt-card-name` 的 background）——文字永远落在自家表面色上，浅色主题（冬）的近黑文字不与深色车体贴图混色。
 
 ---

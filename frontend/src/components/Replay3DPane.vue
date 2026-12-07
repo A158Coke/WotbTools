@@ -2,17 +2,15 @@
 defineOptions({ name: 'Replay3DPane' })
 
 import PlaybackChatFeed from './PlaybackChatFeed.vue'
-import { computed, nextTick, ref, watch } from 'vue'
-import { useEventListener, useIntersectionObserver, useResizeObserver } from '@vueuse/core'
 import { shadowQualityEligible } from '../scene/playback/quality.js'
-import { usePlaybackPortraitViewport } from '../composables/usePlaybackPortraitViewport.js'
-import { useSceneDistEdge } from '../composables/useSceneDistEdge.js'
 import { sceneStageMessage, sceneStageProgress } from '../scene/playbackStore.js'
 import Scene3DStatus from './Scene3DStatus.vue'
 import PlaybackTransport from './PlaybackTransport.vue'
 import SceneFullscreenButton from './SceneFullscreenButton.vue'
 import SceneDistanceSlider from './SceneDistanceSlider.vue'
 import PlaybackDisplaySurface from './PlaybackDisplaySurface.vue'
+import PlaybackPortraitRosterDialog from './PlaybackPortraitRosterDialog.vue'
+import Replay3DDisplayOptions from './Replay3DDisplayOptions.vue'
 import RecorderReticle from './RecorderReticle.vue'
 import ReplayCameraTools from './ReplayCameraTools.vue'
 import Replay3DSettingsEntry from './Replay3DSettingsEntry.vue'
@@ -25,13 +23,13 @@ import SegmentedControl from './SegmentedControl.vue'
 import AppButton from './AppButton.vue'
 import AnnotationToolbar from './AnnotationToolbar.vue'
 import { PLAYBACK_SPEEDS, PLAYBACK_STEP_SECONDS } from '../composables/usePlaybackTransport.js'
-import { useLoadingLongWait } from '../composables/useLoadingLongWait.js'
 import { formatPlaybackClock } from '../utils/playbackClock'
 import { teamCssVars } from '../data/mapTeamColors.js'
-import { ChevronDown, ChevronUp, PencilRuler, ScanEye } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, PencilRuler } from 'lucide-vue-next'
 import { r3dA } from './replay3dPaneA.js'
 import { r3dB } from './replay3dPaneB.js'
 import { r3dC } from './replay3dPaneC.js'
+import { r3dD } from './replay3dPaneD.js'
 
 const props = defineProps({
   file: { type: Object, default: null },
@@ -55,6 +53,7 @@ const playbackTeamCssVars = teamCssVars('')
 
 const S = {}
 S.emitResumeConsumed = () => emit('resume-consumed')
+S.emitSettingsOpen = (open) => emit('settings-open', open)
 let sceneApi = null
 let jumpBase = null
 let portraitGeneration = 0
@@ -78,8 +77,8 @@ const {
   controlsCollapsed, controlsContentId, controlsDocked, slideContentFrom, slideContentOpen, slideContentClose, slideContentShut,
   clearSlideHeight, dockControls, toggleControls, isPhone, isPortrait, portraitFlow, compactBar, phoneLandscape,
   selectedEid, detailsOpen, detailsSide, followFromRoster, followUnlessRecorder, handleSceneSelect, selectVehicle, detailsSideFor,
-  closeDetails, cameraTools, chooseCamera, setUiHidden, toggleUiHidden, onUiToggleKeydown, showTopbar, showRoster,
-  rosterEntryVisible, toggleRoster, showKillfeed, showBaseStatus, showFps, fpsText, fpsJanky, store,
+  closeDetails, cameraTools, chooseCamera, setUiHidden, toggleUiHidden, onUiToggleKeydown, showTopbar, showRosterPresentation,
+  rosterLanesVisible, rosterEntryVisible, portraitRosterOpen, rosterAnchor, toggleRoster, closePortraitRoster, selectPortraitRoster, showKillfeed, showBaseStatus, showFps, fpsText, fpsJanky, store,
   stage, labelOverlay, recorderReticle, annotationOpen, annotationTool, pushAnnotationProjection, pushAnnotationInteraction, pushAnnotationVisibility,
   commitAnnotationFromScene, eraseFromScene, openAnnotation, closeAnnotation, resetAnnotationState, annotationToolbarProps, annotationToolbarHandlers, playbackFacet,
   markerKindLabels, facetShots, facetKills, timelineHighlightEid, shotTicks, killTicks, jumpShot, rideRoster,
@@ -94,65 +93,11 @@ const {
   shellChrome,
 } = S
 
-const loadingStatus = ref(null)
-const loadingLongWait = useLoadingLongWait(store, renderActive)
-const stageSquare = ref(null)
-const floatingFullscreenButton = ref(null)
-const floatingSettingsEntry = ref(null)
-const inlineSettingsEntry = ref(null)
-const floatingBounds = ref({ inset: 0, bottom: 0 })
-const assetWarningDismissed = ref(false)
-const controlsInViewport = ref(true)
-useIntersectionObserver(controlsEl, ([entry]) => {
-  controlsInViewport.value = !!entry?.isIntersecting && entry.intersectionRatio >= 0.99
-}, { threshold: [0, 0.99] })
-const transportUnavailable = computed(() => !store.hasData || uiHidden.value
-  || controlsCollapsed.value || !controlsInViewport.value)
-// 远近滑块的显示条件：模板里的 SceneDistanceSlider 与根节点 .scene-dist-edge（全屏时给滑块让列）共用这一份
-const sceneDistVisible = computed(() => isPhone.value && !isPortrait.value && !uiHidden.value
-  && (store.cam === 'free' || store.cam === 'top'))
-const { sceneDistEdge, sceneDistSlider, sceneDistCssVars } = useSceneDistEdge(isFullscreen, sceneDistVisible)
-const floatingFullscreen = computed(() => transportUnavailable.value || (isPhone.value && isPortrait.value))
-const floatingSettings = computed(() => isFullscreen.value && !uiHidden.value
-  && (transportUnavailable.value || annotationOpen.value))
-watch([floatingSettingsEntry, inlineSettingsEntry], ([floating, inline]) => {
-  const entry = floating || inline
-  if (isFullscreen.value && settingsOpen.value && entry) settingsAnchor.value = entry.$el
-}, { flush: 'post' })
-function measureFloatingViewportInset() {
-  if (!floatingFullscreen.value && !floatingSettings.value) return
-  const stageBounds = stageSquare.value?.getBoundingClientRect()
-  const root = rootEl.value
-  if (!stageBounds || !root) return
-  const header = isFullscreen.value ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 0
-  const originTop = root.getBoundingClientRect().top + root.clientTop
-  const inset = Math.max(stageBounds.top, (window.visualViewport?.offsetTop || 0) + header) - originTop
-  const bottom = stageBounds.bottom - originTop
-  if (inset !== floatingBounds.value.inset || bottom !== floatingBounds.value.bottom) {
-    floatingBounds.value = { inset, bottom }
-  }
-}
-useEventListener(window, ['resize', 'scroll'], measureFloatingViewportInset, { capture: true, passive: true })
-useEventListener(() => window.visualViewport, ['resize', 'scroll'], measureFloatingViewportInset)
-useResizeObserver(stageSquare, measureFloatingViewportInset)
-watch([floatingFullscreen, floatingSettings, isFullscreen], measureFloatingViewportInset, { flush: 'post' })
-watch(floatingFullscreen, async () => {
-  const focused = document.activeElement
-  if (!rootEl.value?.contains(focused) || !focused.matches('[data-test="pb-fullscreen"]')) return
-  await nextTick()
-  rootEl.value?.querySelector('[data-test="pb-fullscreen"]')?.focus({ preventScroll: true })
-})
-watch([() => props.file, () => store.loading, () => store.assetDegraded], ([file, loading, degraded], [previousFile]) => {
-  if (file !== previousFile || loading || !degraded) assetWarningDismissed.value = false
-})
-const settingsSurfaceHost = computed(() => isFullscreen.value ? rootEl.value : props.settingsHost)
-watch(isFullscreen, closeSettings)
-watch(settingsOpen, (open) => emit('settings-open', Boolean(open)))
-watch(() => props.settingsRequest, (request) => {
-  if (!request) return
-  if (request.open) toggleSettings(request.anchor ?? null)
-  else closeSettings()
-}, { immediate: true })
+const {
+  loadingStatus, loadingLongWait, stageSquare, floatingFullscreenButton, floatingSettingsEntry, inlineSettingsEntry,
+  floatingBounds, assetWarningDismissed, sceneDistVisible, sceneDistEdge, sceneDistSlider, sceneDistCssVars,
+  floatingFullscreen, floatingSettings, settingsSurfaceHost,
+} = r3dD(S, props)
 </script>
 
 <template>
@@ -163,7 +108,7 @@ watch(() => props.settingsRequest, (request) => {
     <Scene3DStatus v-else-if="!webgl.supported" mode="unsupported" :webgl-status="webgl.status" />
     <p v-else-if="blockedReason" class="pb-note" data-testid="replay3d-blocked">{{ blockedReason }}</p>
     <p v-else-if="!file" class="pb-note" data-testid="replay3d-empty">{{ $t('agentReplay.no_file') }}</p>
-    <div v-else class="pb-root playback-workspace transport-docked" ref="rootEl" :class="{ 'phone-form': isPhone, 'portrait-flow': portraitFlow, 'roster-side': showRoster && !portraitFlow, 'compact-bar': compactBar, 'scene-dist-edge': sceneDistEdge }" :style="[playbackTeamCssVars, { '--pb-floating-inset': `${floatingBounds.inset}px`, '--pb-floating-bottom': `${floatingBounds.bottom}px` }, sceneDistCssVars]" data-testid="replay3d-root" data-scene-surface data-tour="replay3d-workspace">
+    <div v-else class="pb-root playback-workspace transport-docked" ref="rootEl" :class="{ 'phone-form': isPhone, 'portrait-flow': portraitFlow, 'roster-side': rosterLanesVisible, 'compact-bar': compactBar, 'scene-dist-edge': sceneDistEdge }" :style="[playbackTeamCssVars, { '--pb-floating-inset': `${floatingBounds.inset}px`, '--pb-floating-bottom': `${floatingBounds.bottom}px` }, sceneDistCssVars]" data-testid="replay3d-root" data-scene-surface data-tour="replay3d-workspace">
       <SceneFullscreenButton
         v-if="fullscreenSupported && floatingFullscreen"
         ref="floatingFullscreenButton"
@@ -270,7 +215,7 @@ watch(() => props.settingsRequest, (request) => {
         @close="closeDetails"
       />
 
-      <div v-if="store.hasData && showRoster" class="roster-surface" data-testid="roster-surface">
+      <div v-if="store.hasData && rosterLanesVisible" class="roster-surface" data-testid="roster-surface">
         <div class="team-lane side-left" data-testid="replay3d-lane-left">
           <PlaybackRoster :gun-marks="gunMarks" variant="3d" :compact="!portraitFlow" :dense="phoneLandscape" :teams="rosterLanes.left" :friendly-team="store.friendlyTeam" :selected-id="selectedEid" @select="followFromRoster" />
         </div>
@@ -278,6 +223,17 @@ watch(() => props.settingsRequest, (request) => {
           <PlaybackRoster :gun-marks="gunMarks" variant="3d" :compact="!portraitFlow" :dense="phoneLandscape" :teams="rosterLanes.right" :friendly-team="store.friendlyTeam" :selected-id="selectedEid" @select="followFromRoster" />
         </div>
       </div>
+
+      <PlaybackPortraitRosterDialog
+        v-if="portraitFlow && store.hasData"
+        :open="portraitRosterOpen && showRosterPresentation"
+        :portal-to="isFullscreen ? rootEl : null"
+        :return-focus-to="rosterAnchor"
+        :style="playbackTeamCssVars"
+        @close="closePortraitRoster"
+      >
+        <PlaybackRoster :gun-marks="gunMarks" variant="3d" :teams="store.roster" :friendly-team="store.friendlyTeam" :selected-id="selectedEid" @select="selectPortraitRoster" />
+      </PlaybackPortraitRosterDialog>
 
       <div v-if="!uiHidden && store.banner" class="banner" :style="{ color: bannerColor }">{{ bannerText() }}</div>
 
@@ -337,7 +293,8 @@ watch(() => props.settingsRequest, (request) => {
             :compact="isPhone"
             :nav-eligible="active && !controlsCollapsed"
             :roster-entry-visible="rosterEntryVisible"
-            :roster-open="showRoster"
+            :roster-dialog="portraitFlow"
+            :roster-open="portraitFlow ? portraitRosterOpen : rosterLanesVisible"
             @toggle-roster="toggleRoster"
             :shot-ticks="shotTicks"
             :kill-ticks="killTicks"
@@ -356,41 +313,12 @@ watch(() => props.settingsRequest, (request) => {
       </div>
 
       <PlaybackDisplaySurface :open="displayOpen && !uiHidden" :portrait="portraitFlow" :anchor="displayAnchor" :host="rootEl" @close="displayOpen = false">
-          <p class="dp-title">{{ t('agentReplay.display_battlefield') }}</p>
-        <label class="toggle" :title="store.treadAllowed ? '' : t('agentReplay.tread_gate_hint')">
-          <input type="checkbox" data-testid="disp-tread" :checked="store.treadOn" :disabled="!store.treadAllowed" @change="sceneApi.setTreadMarks($event.target.checked)"> {{ t('agentReplay.tread_marks') }}
-        </label>
-        <label class="toggle">
-          <input type="checkbox" data-testid="disp-last-known" :checked="lastKnownPrefs.showLastKnown" @change="lastKnownPrefs.showLastKnown = $event.target.checked"> {{ t('agentReplay.display_last_known') }}
-        </label>
-        <p class="dp-note" data-testid="replay3d-visibility-note">{{ t('agentReplay.visibility_note') }}</p>
-        <label class="toggle">
-          <input type="checkbox" data-testid="disp-battle-markers" :checked="markerPrefs.battleMarkers" @change="markerPrefs.battleMarkers = $event.target.checked"> {{ t('agentReplay.display_battle_markers') }}
-        </label>
-        <label class="toggle"><input type="checkbox" data-testid="disp-topbar" :checked="uiPrefs.showTopbar" @change="uiPrefs.showTopbar = $event.target.checked"> {{ t('agentReplay.display_topbar') }}</label>
-        <label class="toggle"><input type="checkbox" data-testid="disp-roster" :checked="uiPrefs.showRoster" @change="uiPrefs.showRoster = $event.target.checked"> {{ t('agentReplay.display_roster') }}</label>
-        <label class="toggle"><input type="checkbox" data-testid="disp-killfeed" :checked="uiPrefs.showKillfeed" @change="uiPrefs.showKillfeed = $event.target.checked"> {{ t('agentReplay.display_killfeed') }}</label>
-        <button type="button" class="tool-btn dp-declutter" data-test="pb-declutter" :aria-pressed="declutterActive" :title="t('recon.map.playback.declutter_hint_3d')" @click="toggleDeclutter('hidden', '3d')">
-          <ScanEye :size="18" aria-hidden="true" /> {{ t('recon.map.playback.declutter') }}
-        </button>
-        <label class="toggle"><input type="checkbox" data-testid="disp-base" :checked="uiPrefs.showBaseStatus" @change="uiPrefs.showBaseStatus = $event.target.checked"> {{ t('agentReplay.display_base') }}</label>
-        <p class="dp-title">{{ t('agentReplay.display_labels') }}</p>
-        <label class="toggle"><input type="checkbox" data-testid="disp-class-icons" :checked="markerPrefs.classIcons3d" @change="markerPrefs.classIcons3d = $event.target.checked"> {{ t('recon.map.playback.class_icons') }}</label>
-        <label class="toggle"><input type="checkbox" data-testid="disp-status" :checked="markerPrefs.showStatus" @change="markerPrefs.showStatus = $event.target.checked"> {{ t('recon.map.playback.show_status_3d') }}</label>
-        <label class="toggle"><input type="checkbox" data-testid="disp-player" :checked="labelPrefs.showPlayerName" @change="labelPrefs.showPlayerName = $event.target.checked"> {{ t('recon.map.playback.show_player_name') }}</label>
-        <label class="toggle"><input type="checkbox" data-testid="disp-tank" :checked="labelPrefs.showTankName" @change="labelPrefs.showTankName = $event.target.checked"> {{ t('recon.map.playback.show_tank_name') }}</label>
-        <label class="toggle"><input type="checkbox" data-testid="disp-hp" :checked="hpPrefs.showHp" @change="hpPrefs.showHp = $event.target.checked"> {{ t('recon.map.playback.show_hp') }}</label>
-        <label class="toggle"><input type="checkbox" data-testid="disp-reload" :checked="labelPrefs.showReload" @change="labelPrefs.showReload = $event.target.checked"> {{ t('agentReplay.display_reload') }}</label>
-        <p class="q-badge dp-quality" :title="t('agentReplay.q_title')">{{ qualityBadge }}</p>
-        <p class="dp-shortcuts" data-testid="replay3d-shortcuts">{{ t('agentReplay.shortcuts_hint') }}</p>
-        <button
-          type="button" class="tool-btn dp-hide" data-testid="hide-all-ui"
-          @click="setUiHidden(true)"
-        >{{ t('agentReplay.hide_all_ui') }}</button>
-        <button
-          type="button" class="tool-btn dp-close"
-          data-testid="display-close" @click="displayOpen = false"
-        >{{ t('app.close') }}</button>
+        <Replay3DDisplayOptions
+          :store="store" :last-known-prefs="lastKnownPrefs" :marker-prefs="markerPrefs" :ui-prefs="uiPrefs"
+          :label-prefs="labelPrefs" :hp-prefs="hpPrefs" :declutter-active="declutterActive" :quality-badge="qualityBadge"
+          @close="displayOpen = false" @set-tread-marks="sceneApi.setTreadMarks($event)"
+          @toggle-declutter="toggleDeclutter('hidden', '3d')" @hide-all-ui="setUiHidden(true)"
+        />
       </PlaybackDisplaySurface>
 
       <Teleport :to="settingsSurfaceHost || 'body'" :disabled="!settingsSurfaceHost || isFullscreen">

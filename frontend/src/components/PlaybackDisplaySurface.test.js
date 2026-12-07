@@ -11,14 +11,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height })
-async function openSurface(hostRect, anchorRect, { transportRect, compact = false, dropdown = false, avoid } = {}) {
+async function openSurface(hostRect, anchorRect, { transportRect, transportClass = 'pb-transport-slot', compact = false, dropdown = false, avoid } = {}) {
   const host = document.createElement('div')
   const anchor = document.createElement('button')
   host.getBoundingClientRect = () => hostRect
   anchor.getBoundingClientRect = () => anchorRect
   if (transportRect) {
     const transport = document.createElement('div')
-    transport.className = 'pb-transport-slot'
+    transport.className = transportClass
     transport.getBoundingClientRect = () => transportRect
     transport.appendChild(anchor)
   }
@@ -178,6 +178,55 @@ describe('PlaybackDisplaySurface', () => {
     const maxH = parseFloat(panel.style.maxHeight)
     expect(top).toBeGreaterThanOrEqual(8)
     expect(top + maxH).toBeLessThanOrEqual(306)
+  })
+
+  it('stacks above the 3D .controls bar in compact landscape without covering tools or timeline', async () => {
+    const { wrapper } = await openSurface(rect(0, 0, 844, 390), rect(700, 344, 36, 36), {
+      transportRect: rect(0, 296, 844, 88),
+      transportClass: 'controls panel',
+      compact: true,
+    })
+    const panel = wrapper.get('section').element
+    expect(parseFloat(panel.style.top)).toBe(12)
+    expect(parseFloat(panel.style.maxHeight)).toBe(284)
+    expect(parseFloat(panel.style.maxWidth)).toBe(828)
+
+    Object.defineProperty(panel, 'scrollHeight', { configurable: true, value: 520 })
+    Object.defineProperty(panel, 'offsetHeight', { configurable: true, value: 300 })
+    Object.defineProperty(panel, 'clientHeight', { configurable: true, value: 298 })
+    window.dispatchEvent(new Event('resize'))
+    await wrapper.vm.$nextTick()
+    const top = parseFloat(panel.style.top)
+    const maxH = parseFloat(panel.style.maxHeight)
+    expect(top).toBeGreaterThanOrEqual(8)
+    expect(top + maxH).toBeLessThanOrEqual(292)
+  })
+
+  it('clamps Display against visualViewport, --header-h, and narrow host maxWidth', async () => {
+    document.documentElement.style.setProperty('--header-h', '56px')
+    const savedVV = window.visualViewport
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: { offsetLeft: 0, offsetTop: 10, width: 320, height: 480, addEventListener() {}, removeEventListener() {} },
+    })
+    try {
+      const { wrapper } = await openSurface(rect(0, 0, 280, 500), rect(220, 440, 44, 44))
+      const panel = wrapper.get('section').element
+      Object.defineProperty(panel, 'scrollHeight', { configurable: true, value: 420 })
+      window.dispatchEvent(new Event('resize'))
+      await wrapper.vm.$nextTick()
+      const top = parseFloat(panel.style.top)
+      const maxH = parseFloat(panel.style.maxHeight)
+      const maxW = parseFloat(panel.style.maxWidth)
+      // visibleTop = vvTop(10) + headerH(56) = 66 -> topMin = 66 + edge(8) = 74
+      expect(top).toBeGreaterThanOrEqual(74)
+      expect(top + maxH).toBeLessThanOrEqual(436)
+      expect(maxW).toBe(264)
+      expect(parseFloat(panel.style.left)).toBe(8)
+    } finally {
+      document.documentElement.style.removeProperty('--header-h')
+      Object.defineProperty(window, 'visualViewport', { configurable: true, value: savedVV })
+    }
   })
 
 })

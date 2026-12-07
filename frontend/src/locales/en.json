@@ -2423,6 +2423,7 @@
     "inspector_title": "Shot inspector",
     "inspector_hint": "The armor scene opens in Tankopedia → Armor viewer: trajectory, hit verdict and armor test live there.",
     "open_viewer": "Open in armor viewer",
+    "viewer_short": "3D",
     "close": "Close",
     "detail_impact": "Impact",
     "impact_hit": "Hit a target",
@@ -2504,7 +2505,13 @@
     "loading": "Loading the tech tree…",
     "all_types": "All",
     "type_filter": "Vehicle type",
-    "no_type_match": "This nation has no vehicles of this type."
+    "no_type_match": "This nation has no vehicles of this type.",
+    "zoom_controls": "Tech tree zoom",
+    "zoom_in": "Zoom in",
+    "zoom_out": "Zoom out",
+    "zoom_fit": "Fit tree",
+    "zoom_min": "Zoom to minimum (pan to explore)",
+    "zoom_reset": "Reset zoom to 100%"
   },
   "feedbackPrefs": {
     "title": "Feedback",

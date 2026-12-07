@@ -62,6 +62,9 @@ export interface R3dCParts {
   isPhone: Ref<boolean>
   markerPrefs: { battleMarkers?: boolean }
   uiHidden: Ref<boolean>
+  showRosterPresentation: Ref<boolean>
+  controlsCollapsed: Ref<boolean>
+  closePortraitRoster: () => void
   compactBar: Ref<boolean>
   portraitFlow: Ref<boolean>
   portraitGeneration: number
@@ -182,6 +185,7 @@ function destroyScene(): void {
   S.resetAnnotationState()
   S.selectedEid.value = null
   S.detailsOpen.value = false
+  S.closePortraitRoster()
   S.fly.stopLoop()
   if (!S.sceneApi) return
   S.sceneApi.destroy?.()
@@ -256,6 +260,7 @@ function clearLoadedReplayState(resetScene: boolean): void {
   S.selectedEid.value = null
   S.detailsOpen.value = false
   S.displayOpen.value = false
+  S.closePortraitRoster()
 }
 
 function maybeAutoStart(): void {
@@ -419,8 +424,13 @@ watch(sceneLiveness, (next, previous) => {
 }, { flush: 'post' })
 
 watch(() => props.active, (active) => {
-  if (!active) { S.closeAnnotation(); unlockOrientation(); exitOwnedFullscreen() }
+  if (!active) { S.closeAnnotation(); S.closePortraitRoster(); unlockOrientation(); exitOwnedFullscreen() }
 })
+
+watch(
+  [S.portraitFlow, S.showRosterPresentation, S.controlsCollapsed, () => props.active, () => S.store.hasData, isFullscreen],
+  S.closePortraitRoster,
+)
 
 watch([() => props.active, () => props.autoStartUserId, () => autoStart.enabled.value], () => {
   maybeAutoStart()

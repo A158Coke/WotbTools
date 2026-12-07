@@ -18,11 +18,12 @@
 .tournament-check input { width: var(--control-check); height: var(--control-check); }
 .tournament-table-wrap { overflow: auto; max-width: 100%; isolation: isolate; }
 .tournament-table { --tp-rank-w: 3.25rem; width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
-.tournament-table th, .tournament-table td { padding: var(--space-2) var(--space-3); min-height: var(--row-h); border-bottom: 1px solid var(--color-border-subtle); white-space: nowrap; text-align: end; }
+.tournament-table th, .tournament-table td { padding: var(--table-cell-py-compact) var(--table-cell-px-compact); min-height: var(--row-h); border-bottom: 1px solid var(--color-border-subtle); white-space: nowrap; text-align: end; }
 .tournament-table thead th { position: sticky; top: 0; z-index: var(--table-z-head); background: var(--color-surface-2); font: var(--type-caption); font-weight: 600; }
+.tournament-table tbody th, .tournament-table tbody td { font: var(--type-table-compact); }
 .tournament-table .rank { box-sizing: border-box; position: sticky; inset-inline-start: 0; z-index: var(--table-z-row); inline-size: var(--tp-rank-w); min-inline-size: var(--tp-rank-w); max-inline-size: var(--tp-rank-w); background: var(--color-surface-1); text-align: center; }
 .tournament-table thead th.rank { z-index: var(--table-z-corner); background: var(--color-surface-2); }
-.tournament-table .clan { position: sticky; inset-inline-start: var(--tp-rank-w); z-index: var(--table-z-row); background: var(--color-surface-1); text-align: start; }
+.tournament-table .clan { position: sticky; inset-inline-start: var(--tp-rank-w); z-index: var(--table-z-row); background: var(--color-surface-1); box-shadow: var(--table-sticky-shadow); text-align: start; }
 .tournament-table thead th.clan { z-index: var(--table-z-corner); background: var(--color-surface-2); }
 .tournament-table .round-total { font-weight: 600; background: var(--color-surface-2); }
 .tournament-review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); }
@@ -71,7 +72,7 @@
     inline-size: var(--tp-clan-w);
     min-inline-size: var(--tp-clan-w);
     max-inline-size: var(--tp-clan-w);
-    padding-inline: var(--space-2);
+    padding-inline: var(--table-cell-px-compact);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

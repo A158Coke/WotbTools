@@ -2,16 +2,14 @@
 import { computed, ref } from 'vue'
 import { usePageScrollScope } from '../composables/usePageScrollScope.js'
 import { useI18n } from 'vue-i18n'
-import { createReusableTemplate } from '@vueuse/core'
 import { confirm } from '../composables/useConfirm.js'
 import { apiErrorLabel } from '../utils/display.js'
 import { HUNDRED_VEHICLES } from '../utils/hundredVehicles.js'
 import * as api from '../api/hall-of-fame.js'
 import type { components } from '../api/generated/http-contract.js'
-import { findVehicleStatus, fmtDate, pageTotalItems, rankClass, scrollBoardIntoView, tierXPickerOption, uniqueValues, useHofAccess, useHofBoardLayout, useHofEpoch, vehicleChips, vehicleValueLabel as valueLabel, type HofQuery } from './hofBoardShared.js'
-import FilterChips from './FilterChips.vue'
-import AppSheet from './AppSheet.vue'
-import AppButton from './AppButton.vue'
+import { findVehicleStatus, fmtDate, pageTotalItems, rankClass, scrollBoardIntoView, tierXPickerOption, uniqueValues, useHofAccess, useHofBoardLayout, useHofBoardViewMode, useHofEpoch, vehicleChips, vehicleValueLabel as valueLabel, type HofBoardLayout, type HofQuery } from './hofBoardShared.js'
+import HofFilterBar from './HofFilterBar.vue'
+import HofTableWrap from './HofTableWrap.vue'
 import ShowcaseHero from './ShowcaseHero.vue'
 import HofPager from './HofPager.vue'
 import HofHundredSubmitDialog from './HofHundredSubmitDialog.vue'
@@ -20,14 +18,14 @@ import VehiclePicker from './VehiclePicker.vue'
 type LeaderboardItem = components['schemas']['HundredLeaderboardItem']
 type SubmissionSummary = components['schemas']['HundredSubmissionSummary']
 
-const props = defineProps<{ active?: boolean, filterOpen?: boolean, sheetTarget?: HTMLElement | null }>()
+const props = withDefaults(defineProps<{ active?: boolean, layout?: HofBoardLayout }>(), { layout: undefined })
 const pageScroll = usePageScrollScope('hof:hundred', { active: () => !!props.active })
-const emit = defineEmits<{ 'query-change': [], 'toggle-filters': [], 'close-filters': [] }>()
+const emit = defineEmits<{ 'query-change': [], 'update:layout': [value: HofBoardLayout] }>()
 
 const { locale, t, te } = useI18n()
-const { fill, isCompact, useFilterSheet } = useHofBoardLayout()
+const { fill, isCompact } = useHofBoardLayout()
 const { hofAvailability, isAuthenticated, requireHofOnline } = useHofAccess()
-const [DefineFilters, ReuseFilters] = createReusableTemplate()
+const { activeLayout, showCards } = useHofBoardViewMode(() => props.layout, value => emit('update:layout', value), isCompact)
 const pane = ref<HTMLElement | null>(null)
 const submitDialog = ref<InstanceType<typeof HofHundredSubmitDialog> | null>(null)
 
@@ -212,39 +210,38 @@ defineExpose({
       </template>
     </ShowcaseHero>
 
-    <FilterChips data-tour="hof-filters" v-if="useFilterSheet" :chips="chips" :open="filterOpen" @toggle="emit('toggle-filters')" @remove="removeFilter" />
-    <DefineFilters>
-    <div class="lb-toolbar-host" :data-tour="useFilterSheet ? 'hof-filter-options' : 'hof-filters'" :class="{ 'is-sheet': useFilterSheet }">
-      <div v-if="useFilterSheet" class="lb-sheet-head">
-        <strong>{{ $t('filters.title') }}</strong>
-        <AppButton variant="primary" data-testid="filter-done" @click="emit('close-filters')">{{ $t('filters.done') }}</AppButton>
-      </div>
-      <div class="lb-toolbar h100-toolbar">
-      <label class="lb-limit h100-filter"><span class="lb-label">{{ $t('hundred.nation') }}</span>
-        <select v-model="nation" @change="onVehicleFilterChange">
-          <option value="">{{ $t('hundred.allNations') }}</option>
-          <option v-for="item in nations" :key="item" :value="item">{{ vehicleValueLabel(item) }}</option>
-        </select>
-      </label>
-      <label class="lb-limit h100-filter"><span class="lb-label">{{ $t('hundred.vehicleType') }}</span>
-        <select v-model="vehicleType" @change="onVehicleFilterChange">
-          <option value="">{{ $t('hundred.allVehicleTypes') }}</option>
-          <option v-for="item in vehicleTypes" :key="item" :value="item">{{ vehicleValueLabel(item) }}</option>
-        </select>
-      </label>
-      <div class="lb-limit h100-vehicle-filter"><label class="lb-label" for="hof-hundred-vehicle">{{ $t('hundred.selectVehicle') }}</label>
-        <VehiclePicker :inline="useFilterSheet" :model-value="vehicleId ?? undefined" @update:model-value="vehicleId = $event" class="h100-vehicle-select" input-id="hof-hundred-vehicle"
-                       :options="pickerOptions" :null-label="$t('hundred.default')" :fallback-label="vehicleLabel"
-                       @change="onVehicleChange" />
-      </div>
-      <button type="button" class="ghost sm" :disabled="loading" @click="loadList">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v6h-6" /></svg>{{ $t('hof.refresh') }}
-      </button>
-    </div>
-    </div>
-    </DefineFilters>
-    <AppSheet v-if="useFilterSheet" :portal-to="sheetTarget" :open="filterOpen" :title="$t('filters.title')" @close="emit('close-filters')"><ReuseFilters /></AppSheet>
-    <ReuseFilters v-else />
+    <HofFilterBar
+      v-model:layout="activeLayout"
+      :chips="chips"
+      :show-layout-toggle="isCompact"
+      toolbar-class="h100-toolbar"
+      @remove-chip="removeFilter"
+    >
+      <template #primary>
+        <label class="lb-limit h100-filter"><span class="lb-label">{{ $t('hundred.nation') }}</span>
+          <select v-model="nation" @change="onVehicleFilterChange">
+            <option value="">{{ $t('hundred.allNations') }}</option>
+            <option v-for="item in nations" :key="item" :value="item">{{ vehicleValueLabel(item) }}</option>
+          </select>
+        </label>
+        <label class="lb-limit h100-filter"><span class="lb-label">{{ $t('hundred.vehicleType') }}</span>
+          <select v-model="vehicleType" @change="onVehicleFilterChange">
+            <option value="">{{ $t('hundred.allVehicleTypes') }}</option>
+            <option v-for="item in vehicleTypes" :key="item" :value="item">{{ vehicleValueLabel(item) }}</option>
+          </select>
+        </label>
+        <div class="lb-limit h100-vehicle-filter"><label class="lb-label" for="hof-hundred-vehicle">{{ $t('hundred.selectVehicle') }}</label>
+          <VehiclePicker :model-value="vehicleId ?? undefined" @update:model-value="vehicleId = $event" class="h100-vehicle-select" input-id="hof-hundred-vehicle"
+                         :options="pickerOptions" :null-label="$t('hundred.default')" :fallback-label="vehicleLabel"
+                         @change="onVehicleChange" />
+        </div>
+      </template>
+      <template #actions>
+        <button type="button" class="ghost sm" :disabled="loading" @click="loadList">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v6h-6" /></svg>{{ $t('hof.refresh') }}
+        </button>
+      </template>
+    </HofFilterBar>
 
     <div class="hof-board-body" data-scroll-id="hof:hundred">
       <p v-if="vehicleId && !isCompact" class="lb-filter-hint">
@@ -273,30 +270,28 @@ defineExpose({
         <p class="lb-empty-title">{{ $t(vehicleId ? 'hundred.empty' : 'hundred.emptyDefault') }}</p>
         <p class="lb-empty-how">{{ $t('hofHowTo.hundred', { action: $t('hundred.submit') }) }}</p>
       </div>
-      <div v-else-if="!isCompact" class="tablewrap" data-hof-board data-tour="hof-records" :class="{ 'is-stale': loading }" :aria-busy="loading">
-        <table>
-          <thead>
-            <tr>
-              <th>{{ $t('hundred.rank') }}</th>
-              <th>{{ $t('hundred.vehicle') }}</th>
-              <th>{{ $t('hundred.nickname') }}</th>
-              <th>{{ $t('hundred.avgDamage') }}</th>
-              <th>{{ $t('hundred.battleCount') }}</th>
-              <th>{{ $t('hundred.approvedAt') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in rows" :key="r.id" :data-scroll-anchor="r.id">
-              <td><span class="rk" :class="rankClass(r.rank)">{{ r.rank }}</span></td>
-              <td>{{ r.vehicleName }}</td>
-              <td>{{ r.nickname }}</td>
-              <td class="lb-dmg">{{ r.approvedAverageDamage.toLocaleString() }}</td>
-              <td>{{ r.approvedBattleCount }}</td>
-              <td class="lb-time">{{ fmtDate(r.approvedAt) || '-' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <HofTableWrap v-else-if="!showCards" :loading="loading">
+        <thead>
+          <tr>
+            <th class="hof-col-rank">{{ $t('hundred.rank') }}</th>
+            <th class="hof-col-identity">{{ $t('hundred.vehicle') }}</th>
+            <th>{{ $t('hundred.nickname') }}</th>
+            <th class="hof-col-metric">{{ $t('hundred.avgDamage') }}</th>
+            <th>{{ $t('hundred.battleCount') }}</th>
+            <th>{{ $t('hundred.approvedAt') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in rows" :key="r.id" :data-scroll-anchor="r.id">
+            <td class="hof-col-rank"><span class="rk" :class="rankClass(r.rank)">{{ r.rank }}</span></td>
+            <td class="hof-col-identity" :title="r.vehicleName">{{ r.vehicleName }}</td>
+            <td>{{ r.nickname }}</td>
+            <td class="lb-dmg">{{ r.approvedAverageDamage.toLocaleString() }}</td>
+            <td>{{ r.approvedBattleCount }}</td>
+            <td class="lb-time">{{ fmtDate(r.approvedAt) || '-' }}</td>
+          </tr>
+        </tbody>
+      </HofTableWrap>
       <ol v-else class="lb-cards" data-hof-board data-tour="hof-records" :class="{ 'is-stale': loading }" :aria-busy="loading" data-testid="hundred-cards">
         <li v-for="r in rows" :key="r.id" :data-scroll-anchor="r.id" class="lb-card">
           <span class="rk" :class="rankClass(r.rank)">{{ r.rank }}</span>

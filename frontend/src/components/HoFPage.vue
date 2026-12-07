@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { parseHofQuery, sameHofQuery, serializeHofQuery } from '../utils/hofQuery.js'
 import { useHofAccess } from './hofBoardShared.js'
@@ -48,24 +48,10 @@ if (route) {
 }
 
 const boardTop = ref(null)
-const filterSheet = ref(null)
-let filterSheetOpener = null
-function toggleFilterSheet(tab) {
-  if (filterSheet.value === tab) return closeFilterSheet()
-  filterSheetOpener = document.activeElement
-  filterSheet.value = tab
-  nextTick(() => document.querySelector('.lb-toolbar-host.is-sheet select, .lb-toolbar-host.is-sheet input')?.focus())
-}
-function closeFilterSheet() {
-  filterSheet.value = null
-  const opener = filterSheetOpener
-  filterSheetOpener = null
-  nextTick(() => opener?.focus?.())
-}
+const boardLayout = ref('table')
 
 function switchTab(tab) {
   activeTab.value = tab
-  filterSheet.value = null
   writeHofQuery()
   boards[tab].value.activate()
 }
@@ -98,21 +84,16 @@ const { mode } = useTableFill(boardTop, () => 'hof:' + activeTab.value)
     </div>
 
     <HofSingleBoard v-show="activeTab === 'single'" ref="singleBoard" :active="activeTab === 'single'"
-                    :filter-open="filterSheet === 'single'" :sheet-target="boardTop"
-                    @query-change="writeHofQuery" @toggle-filters="toggleFilterSheet('single')" @close-filters="closeFilterSheet" />
+                    v-model:layout="boardLayout" @query-change="writeHofQuery" />
     <HofHundredBoard v-show="activeTab === 'hundred'" ref="hundredBoard" :active="activeTab === 'hundred'"
-                     :filter-open="filterSheet === 'hundred'" :sheet-target="boardTop"
-                     @query-change="writeHofQuery" @toggle-filters="toggleFilterSheet('hundred')" @close-filters="closeFilterSheet" />
+                     v-model:layout="boardLayout" @query-change="writeHofQuery" />
     <HofMark3Board v-show="activeTab === 'mark3'" ref="mark3Board" :active="activeTab === 'mark3'"
-                   :filter-open="filterSheet === 'mark3'" :sheet-target="boardTop"
-                   @query-change="writeHofQuery" @toggle-filters="toggleFilterSheet('mark3')" @close-filters="closeFilterSheet" />
+                   v-model:layout="boardLayout" @query-change="writeHofQuery" />
   </div>
 </template>
 
 <style>
-:is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-toolbar-host.is-sheet { display: grid; gap: var(--space-3); }
-:is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-toolbar-host.is-sheet .lb-toolbar :is(select, input, button) { min-height: var(--hit-min); }
-:is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-sheet-head { display: flex; align-items: center; justify-content: space-between; color: var(--color-text-primary); font: var(--type-h3); }
+:is(.lb-wrap, .hof-upload-modal, .h100-modal) .hof-scroll-hint { margin: var(--space-2) 0 0; color: var(--color-text-secondary); font: var(--type-caption); }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-cards { display: grid; gap: var(--space-2); margin: var(--space-3) 0 0; padding: 0; list-style: none; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-card {
   display: grid;
@@ -347,6 +328,8 @@ const { mode } = useTableFill(boardTop, () => 'hof:' + activeTab.value)
 @media (pointer: coarse) {
   :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-download,
   :is(.lb-wrap, .hof-upload-modal, .h100-modal) .h100-remove-file {
+    width: auto;
+    height: auto;
     min-width: var(--hit-min);
     min-height: var(--hit-min);
   }
@@ -354,9 +337,15 @@ const { mode } = useTableFill(boardTop, () => 'hof:' + activeTab.value)
   :is(.lb-wrap, .hof-upload-modal, .h100-modal) .page-jump input {
     min-height: var(--hit-min);
   }
-  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-tank-link {
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-toolbar button:not(.vp-btn) {
+    min-width: var(--hit-min);
+    min-height: var(--hit-min);
+  }
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-tank-link,
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) button.lb-card-tank {
     display: inline-flex;
     align-items: center;
+    min-width: var(--hit-min);
     min-height: var(--hit-min);
   }
 }

@@ -216,16 +216,19 @@ describe('Replay3DPane 3D annotation wiring', () => {
     return wrapper
   }
 
-  it('统一传输条：3D 主进度条带名册入口（与 2D 同位），切换不改变共用按键位置', async () => {
+  it('统一传输条：3D 主进度条带名册入口（与 2D 同位），切换会话态不改写持久化 showRoster', async () => {
     mockWebGL('webgl2')
     const wrapper = mountPane()
     const api = playback.api
     api.store.hasData = true
     await nextTick()
     const entry = () => wrapper.get('.pb-controls [data-test="pb-roster-entry"]')
-    const pressed = entry().attributes('aria-pressed')
+    expect(entry().attributes('aria-pressed')).toBe('true')
     await entry().trigger('click')
-    expect(entry().attributes('aria-pressed')).toBe(pressed === 'true' ? 'false' : 'true')
+    expect(entry().attributes('aria-pressed')).toBe('false')
+    await wrapper.get('[data-testid="display-toggle"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="disp-roster"]').element.checked).toBe(true)
     wrapper.unmount()
   })
 

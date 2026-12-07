@@ -130,7 +130,6 @@ describe('ReplayShotsPane compact 上一发 / 下一发', () => {
   async function mountCompact() {
     const wrapper = await mountPane()
     observers.at(-1).emit(420)
-    guideCompactInspector()
     await nextTick()
     return wrapper
   }

@@ -34,7 +34,14 @@ describe('ReplayShotsPane detail sticky contract', () => {
     expect(compactBlock[0]).not.toContain('sticky')
   })
 
-  it('compact 手机端统计条采用 2×2 网格避免窄屏挤压', () => {
-    expect(css).toContain('.shots-pane:has(.shots-scope-switch) :deep(.stat-strip) { grid-template-columns: repeat(2, minmax(0, 1fr)); }')
+  it('compact 手机端统计条采用 2×2 网格避免窄屏挤压，不再依赖重复分段控件', () => {
+    expect(css).toContain('.shots-pane.is-compact :deep(.stat-strip) { grid-template-columns: repeat(2, minmax(0, 1fr)); }')
+    expect(css).not.toContain('.shots-scope-switch')
+  })
+
+  it('行尾 3D 入口在粗指针设备上保留触控热区下限', () => {
+    const coarseBlock = css.match(/@media \(pointer: coarse\) \{[\s\S]*?\n\}/)
+    expect(coarseBlock).toBeTruthy()
+    expect(coarseBlock[0]).toContain('.shot-row-viewer { min-width: var(--hit-min); min-height: var(--hit-min); }')
   })
 })

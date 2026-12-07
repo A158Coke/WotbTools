@@ -154,6 +154,7 @@
   .lb-wrap .lb-download:hover:not(:disabled) { background: var(--color-surface-3) !important; color: var(--color-accent-text) !important; }
   .lb-wrap .pagination button:hover:not(:disabled) { background: var(--color-surface-3) !important; }
   .lb-wrap table tbody tr:hover { background: color-mix(in srgb, var(--color-surface-3) 96%, transparent) !important; }
+  .lb-wrap table tbody tr:hover :is(.hof-col-rank, .hof-col-identity) { background: var(--color-surface-3); }
 }
 
 .lb-wrap .lb-upload-msg.err {
@@ -184,6 +185,10 @@
   .lb-wrap .lb-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
+  .lb-wrap .lb-toolbar.hof-toolbar-primary .lb-limit:has(.hof-vehicle-select),
+  .lb-wrap .lb-toolbar.hof-toolbar-primary .lb-limit:has(.lb-nick-input) {
+    grid-column: span 1;
+  }
 }
 
 @media (width < 768px) {
@@ -192,6 +197,8 @@
     gap: 8px 10px !important;
     overflow: visible !important;
   }
+  .lb-wrap .lb-toolbar.hof-toolbar-primary .lb-limit:has(.hof-vehicle-select),
+  .lb-wrap .lb-toolbar.hof-toolbar-primary .lb-limit:has(.lb-nick-input),
   .lb-wrap .lb-toolbar .lb-limit:has(.hof-vehicle-select, .h100-vehicle-select, .mark3-vehicle-select, .lb-nick-input) {
     grid-column: 1 / -1;
   }
