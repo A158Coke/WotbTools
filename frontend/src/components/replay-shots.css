@@ -20,7 +20,7 @@
 
 .shots-filter { display: grid; gap: var(--space-1); min-width: 0; max-width: 100%; }
 .shots-scope-switch { flex: 1 1 100%; }
-.shots-pane:has(.shots-scope-switch) :deep(.stat-strip) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.shots-pane:has(.shots-scope-switch) :deep(.stat-strip) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .shots-pane:has(.shots-scope-switch) :deep(.stat-strip .stat) { min-width: 0; padding-inline: var(--space-2); }
 .shots-filter-label { color: var(--color-text-secondary); font: var(--type-caption); }
 .shots-select {
@@ -135,25 +135,29 @@
 .shots-split.is-medium.has-detail .shot-detail {
   position: sticky;
   top: calc(var(--header-h) + var(--space-3));
-  max-block-size: calc(100dvh - var(--header-h) - 2 * var(--space-3));
+  max-block-size: calc(var(--scrollport-height, 100dvh) - var(--header-h) - 2 * var(--space-3));
   overflow-y: auto;
 }
 
-.shots-split.is-compact .shot-detail {
+.shot-detail.is-overlay {
   position: fixed;
   inset: 0;
-  inset-block-start: var(--header-h);
+  inset-block-start: calc(var(--header-h) + env(safe-area-inset-top));
   z-index: var(--z-sheet);
   align-content: start;
   padding: var(--space-4);
+  padding-block-end: max(var(--space-4), env(safe-area-inset-bottom));
   border: 0;
   border-radius: 0;
   background: var(--color-surface-1);
   overflow-y: auto;
 }
 
-.shots-split.is-compact.has-detail::before {
-  content: '';
+.shots-pane:fullscreen .shot-detail.is-overlay {
+  inset-block-start: env(safe-area-inset-top);
+}
+
+.shot-detail-scrim {
   position: fixed;
   inset: 0;
   z-index: var(--z-drawer);

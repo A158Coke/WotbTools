@@ -152,14 +152,14 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="doc-page layout-wide" :class="{ 'has-toc': doc.toc.length > 1 }">
+    <ShowcaseHero v-if="sectionHero && doc.title" class="doc-hero" section="docs" :title="doc.title" />
+
     <details v-if="doc.toc.length > 1" class="doc-toc-compact" data-testid="doc-toc-compact">
       <summary><ListTree :size="16" aria-hidden="true" />{{ $t('doc.toc') }}<span v-if="activeTitle" class="doc-toc-current"> · {{ activeTitle }}</span></summary>
       <ol class="doc-toc-list" @click="followHeading">
         <li v-for="item in doc.toc" :key="item.id"><a :href="`#${item.id}`">{{ item.title }}</a></li>
       </ol>
     </details>
-
-    <ShowcaseHero v-if="sectionHero && doc.title" class="doc-hero" section="docs" :title="doc.title" />
 
     <div class="doc-main">
       <slot name="header" />
@@ -199,6 +199,7 @@ onBeforeUnmount(() => {
 }
 
 .doc-hero { grid-column: 1 / -1; }
+.doc-hero :deep(.showcase-hero) { margin-block-end: 0; }
 .doc-main { grid-column: 1; min-width: 0; }
 .doc-body { min-width: 0; padding: var(--space-6); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); font: var(--type-body); font-size: var(--font-size-doc); line-height: var(--line-height-doc); overflow-wrap: anywhere; }
 .doc-body :deep(h1),

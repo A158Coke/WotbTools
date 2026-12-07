@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
+import {
+  Circle, Clock, Cog, Crosshair, Dot, Eye, Flag, Flame, Info,
+  MapPin, Megaphone, MessageSquare, Plus, Skull, Timer, Trees,
+} from 'lucide-vue-next'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { useTankNames } from '../composables/useTankNames.js'
@@ -178,11 +183,11 @@ async function openInArmorViewer(ev: PlaybackEventRow | null) {
   }
 }
 
-const KIND_ICON: Record<string, string> = {
-  shot: '◎', damage: '✦', kill: '☠', capture: '🚩', observed: '👁',
-  chat: '💬', command: '📣', marker: '📍', presence: '·',
-  notice: 'ℹ', module: '⚙', moduleDamage: '⚙', destructible: '🌳',
-  consumable: '⏱', death: '☠', revive: '✚',
+const KIND_ICON: Record<string, Component> = {
+  shot: Crosshair, damage: Flame, kill: Skull, capture: Flag, observed: Eye,
+  chat: MessageSquare, command: Megaphone, marker: MapPin, presence: Dot,
+  notice: Info, module: Cog, moduleDamage: Cog, destructible: Trees,
+  consumable: Timer, death: Skull, revive: Plus,
 }
 
 function verdictClass(ev: PlaybackEventRow): string {
@@ -250,7 +255,9 @@ function filterCount(key: EventFilterKey): number {
         <ul class="es-list" data-testid="event-list">
           <li v-for="(ev, i) in shown" :key="`${ev.t}-${ev.kind}-${i}`" class="es-row">
             <output class="es-time">{{ ev.t.toFixed(1) }}s</output>
-            <span class="es-icon" :class="verdictClass(ev)" aria-hidden="true">{{ KIND_ICON[ev.kind] || '•' }}</span>
+            <span class="es-icon" :class="verdictClass(ev)" aria-hidden="true">
+              <component :is="KIND_ICON[ev.kind] || Circle" :size="14" aria-hidden="true" />
+            </span>
             <button
               type="button"
               class="es-body"
@@ -268,9 +275,10 @@ function filterCount(key: EventFilterKey): number {
               class="es-armor"
               data-testid="es-seek"
               :title="$t('eventStream.seek_here')"
+              :aria-label="$t('eventStream.seek_here')"
               @click.stop="onClick(ev)"
             >
-              ⏱
+              <Clock :size="14" aria-hidden="true" />
             </button>
           </li>
         </ul>
@@ -301,9 +309,8 @@ function filterCount(key: EventFilterKey): number {
 .es-chip.on .es-count { opacity: 1; }
 .es-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .es-row { display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--space-1); border-radius: var(--radius-sm); min-inline-size: 0; }
-.es-row:hover { background: color-mix(in srgb, var(--color-text-primary) 5%, transparent); }
 .es-time { font-variant-numeric: tabular-nums; font: var(--type-caption); color: var(--color-text-tertiary); min-inline-size: 56px; }
-.es-icon { inline-size: 18px; text-align: center; }
+.es-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; inline-size: 18px; }
 .es-icon.ev-kill { color: var(--color-danger); }
 .es-icon.ev-penetrated, .es-icon.ev-he { color: var(--color-warning); }
 .es-icon.ev-ricochet, .es-icon.ev-blocked { color: var(--color-text-tertiary); }
@@ -323,6 +330,9 @@ function filterCount(key: EventFilterKey): number {
 .es-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .es-kind { font: var(--type-caption); color: var(--color-text-tertiary); }
 .es-armor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--color-border-subtle);
   background: none;
   color: var(--color-text-primary);
@@ -336,4 +346,17 @@ function filterCount(key: EventFilterKey): number {
 .es-err { color: var(--color-danger); }
 .es-overflow { font: var(--type-caption); color: var(--color-text-tertiary); margin: 0; }
 .es-more { margin-inline-start: var(--space-2); font: var(--type-caption); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm); background: none; color: var(--color-text-primary); padding: 0 var(--space-2); cursor: pointer; }
+@media (hover: hover) {
+  .es-row:hover { background: color-mix(in srgb, var(--color-text-primary) 5%, transparent); }
+}
+@media (pointer: coarse) {
+  .es-chip,
+  .es-body,
+  .es-armor,
+  .es-more {
+    min-block-size: var(--hit-min);
+  }
+  .es-armor { min-inline-size: var(--hit-min); }
+  .es-body { align-items: center; }
+}
 </style>

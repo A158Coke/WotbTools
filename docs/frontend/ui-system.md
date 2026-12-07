@@ -53,14 +53,14 @@
 
 ## 布局与响应式契约
 
-- 应用壳：`app/AppSidebar.vue`（平板图标栏 / 桌面可折叠侧栏）、`AppTopBar.vue` + `AppNavDrawer.vue`（手机竖屏 / 横屏的顶栏菜单与左侧抽屉，内容与侧边栏同一份分组，没有底部常驻导航，见 design-language §9 L1–L6）。导航、账户及 Profile owner 不变；导航表面使用不透明语义色，当前栏目同时用背景、强调色和位置标识区分。
+- 应用壳：`app/AppSidebar.vue`（平板图标栏 / 桌面可折叠侧栏）、`AppTopBar.vue` + `AppNavDrawer.vue`（手机竖屏 / 横屏的顶栏菜单与左侧抽屉，内容与侧边栏同一份分组，没有底部常驻导航，见 design-language §9 L1–L6）。侧边栏与手机抽屉均采用独立可滚导航区 + 底部固定操作区（「更多 / 通知 / 登录 / 收起侧栏」），短视口下底栏常驻可见不被裁切。导航、账户及 Profile owner 不变；导航表面使用不透明语义色，当前栏目同时用背景、强调色和位置标识区分。
 - 通用元素：`frontend/src/styles/app-shell.css` 负责页面底色、基础按钮、表格、提示、footer 与列选择器；`ShowcaseHero.vue` 负责页头主视觉与标题：完整档保留说明 / 统计 / 操作，compact 档只保留 kicker + 标题、操作移到横幅下方工具条（DC-ARC-02）；原 `PageHeader.vue` 已由 compact 档取代并删除。两者只使用设计语言 token，并受 CSS lint 严格检查。列选择器手机布局把分类说明放到下一行，重排按钮保持 `--hit-min`，不与字段名称争抢横向空间。
 - `tokens.css` 保留现有 layout class；它们从 `tokens/scale.css` 读取 `--layout-content-max` / `--layout-wide-max` / `--layout-workspace-max` 与 `--gutter`。当前最大宽度分别为 1420 / 1720 / 1760px；文本阅读区另用 `--reading-measure`，不限制表格宽度。
 - Showcase 页面层位于 `showcase.css`、`showcase-pages.css`、`showcase-rankings.css`、`showcase-cohesion.css` 和 `showcase-regressions.css`；Profile / HoF 的局部装饰也在这层，颜色全部取语义 token。
 - 页面底色、通用按钮与表格使用语义 token。
 - 页面环境背景由 `AppShell.vue` 管理。首屏及切换主题或横竖屏时先显示画布底色，当前背景图解码成功后淡入。减少动效时直接显示。旧主题的解码结果不能覆盖当前主题，图片解码失败时沿用画布底色。
 - Showcase Hero（`ShowcaseHero.vue`，design-language DC-THM-03…06、DC-THM-12）按导航分区使用固定 key visual（`src/shared/sectionHeroes.ts` 是唯一映射表）：名人堂三个榜（单场 / 百场 / 三环）、坦克百科列表、回放工作台、地图预览、赛事、社区、账户、文档与后台页（科技树使用单行标题栏、百科详情将标题放在车辆信息卡，均不挂载 `ShowcaseHero`）；名人堂、社区、赛事等完整档保留 stats / actions，工具页与后台用 compact 档。名人堂单场榜第 1 页在 Hero 之下另有 `HofPodium.vue` 前三名领奖台（大屏 2 · 1 · 3，小屏只显示第 1 名；车辆图缺失或资产源未配置时只隐藏图片），表格仍完整列出前三名。
-  - `heightMode` 独立控制画面体量。原有展示型封面沿用默认 `showcase`，工具入口、公开榜单及需要恢复封面体量的账户、Android 和部分管理页使用 `cover`。按页宽、窗口高度及素材取景决定最低高度，标题、说明及操作可以继续撑高。
+  - `heightMode` 独立控制画面体量。原有展示型封面沿用默认 `showcase`，工具入口、公开榜单及需要恢复封面体量的账户、Android 和部分管理页使用 `cover`。按页宽、窗口高度及素材取景决定最低高度，短视口横屏（`height <= 520px`）收紧封面最小高度与内边距以保留首屏正文空间，标题、说明及操作可以继续撑高。
 - 回放赛后数据的联赛概览（`BattleTable.vue` 的 `.league-overview`）是比分主视觉：复用 `replay` 分区图（`hero-replay.webp`）+ **均匀**遮罩（`--color-canvas` 86%，两队文字左右分布，不用 Hero 的左深右浅遮罩），队伍 Rating 用 `--type-display-hero`，胜方强调色。
 - 回放、坦克百科列表、地图预览、联赛回放、推荐、Android 下载页和账户页的主操作紧邻封面或在封面内。封面照片等比铺满，文字叠在同一幅照片上。账户封面允许过长昵称在单行视觉省略，身份卡保留完整可换行的昵称。名人堂单场榜的领奖台在表格滚动区之外；公开积分榜仅在表格可横向滚动时显示操作提示。
 - 下载页使用当前发布记录显示 Windows 版本与架构。Windows 查询失败时可原地重试，校验通过后才会显示下载链接。安装说明、安装包 SHA-256 和签名证书指纹放在可键盘展开的「安装与校验」区域，两种摘要均可完整选中或复制。Android 页继续通过发布清单获取 APK 地址。
@@ -74,7 +74,7 @@
 - 复用 `layout-content`、`layout-wide`、`layout-data-workspace`、`layout-full-workspace` 等已有 primitive；宽表优先保持信息密度，横向滚动只能是字段过多时的明确 fallback。
 - 当前支持 Desktop `>=1200px`、Tablet `768–1199px`、Mobile `<768px` 三档。窄屏保留任务语义，不能整体缩放页面来规避 overflow。
 - Mobile 档断点统一写作 `@media (width < 768px)`（range 语法，无 1px 缝隙/重叠），JS 判断统一 `window.innerWidth < 768`；禁止引入 `max-width: 767/768px` 或 640/560/520 等新散值。
-- Mobile 档交互约定：`input/select/textarea` 字号 ≥16px（防 iOS 聚焦缩放，`app-shell.css` 全局兜底）；共享主要控件在 coarse pointer 下用 `--control-h-md` / `--hit-min`，目标 ≥44px（场景短视口横屏紧凑档 ≥40px；装甲短横屏 38px 胶囊的 36px 分段开关为显式例外，见 design-language §5/§9）；modal 遮罩使用 `--color-scrim`，禁止由文字颜色混合得到（深色/浅色主题间会语义反转）。
+- Mobile 档交互约定：`input/select/textarea` 字号 ≥16px（防 iOS 聚焦缩放，`app-shell.css` 全局兜底，覆盖 `<768px` 及触屏短视口横屏 `height <= 520px`）；共享主要控件在 coarse pointer 下用 `--control-h-md` / `--hit-min`，目标 ≥44px（场景短视口横屏紧凑档 ≥40px；装甲短横屏 38px 胶囊的 36px 分段开关为显式例外，见 design-language §5/§9）；modal 遮罩使用 `--color-scrim`，禁止由文字颜色混合得到（深色/浅色主题间会语义反转）。`ThemePicker` 在窄容器（`<420px`）切为 2×2 网格；公开赛事积分表在横滚时第 1 列排名与第 2 列军团联动冻结，军团列不遮挡排名。
 - `index.html` viewport 已带 `viewport-fit=cover`；topbar、底部 sheet、drawer 预留 `env(safe-area-inset-*)`（当前非 edge-to-edge 解析为 0），新增贴顶/贴底固定元素时同步加 inset。
 - 装甲查看器（`AgentArmorView.vue` + `scene/tankViewer.ts`）与射击复现共用**三区布局**：
   1. **左上角卡片**（`ArmorToolsPanel.vue` / `#corner-tl`）：标题区集中显示返回按钮、车名与车型信息（等级 / 类型 / 国籍）及默认收起的选车/配置开关（`.armor-tools`）；卡片内包含 `#turret-controls`（静态查看器提供 `ArmorAppearanceControls` 外观涂装与挂件、「正面 / 压坡卖头」视角预设、炮塔 / 炮管角度读数）；点击开关展开后（`.armor-stage.is-tools-open`）在同一张卡内嵌 `#tank-selectors`（双方坦克选择与模块配置；静态查看器同时内嵌按米输入的数字观察距离 `#armor-view-distance`，射击复现使用只读记录距离）。手机短横屏展开时内容在标题区下方滚动，标题区操作保持可见；`?clean=1` 时独立保留退出按钮。

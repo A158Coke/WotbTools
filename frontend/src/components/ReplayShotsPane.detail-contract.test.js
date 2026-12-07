@@ -21,14 +21,20 @@ describe('ReplayShotsPane detail sticky contract', () => {
 
   it('吸附位置跟随应用顶栏并封顶视口高度', () => {
     expect(stickyBlock[0]).toContain('top: calc(var(--header-h)')
-    expect(stickyBlock[0]).toContain('max-block-size: calc(100dvh')
+    expect(stickyBlock[0]).toContain('max-block-size: calc(var(--scrollport-height, 100dvh)')
     expect(stickyBlock[0]).toContain('overflow-y: auto')
   })
 
-  it('compact 模态详情仍是 fixed 覆盖层，不被 sticky 规则波及', () => {
-    const compactBlock = css.match(/\.shots-split\.is-compact \.shot-detail\s*{[^}]+}/)
+  it('compact 模态详情是带安全区的 fixed 覆盖层，不被 sticky 规则波及', () => {
+    const compactBlock = css.match(/\.shot-detail\.is-overlay\s*{[^}]+}/)
     expect(compactBlock).toBeTruthy()
     expect(compactBlock[0]).toContain('position: fixed')
+    expect(compactBlock[0]).toContain('inset-block-start: calc(var(--header-h) + env(safe-area-inset-top))')
+    expect(compactBlock[0]).toContain('padding-block-end: max(var(--space-4), env(safe-area-inset-bottom))')
     expect(compactBlock[0]).not.toContain('sticky')
+  })
+
+  it('compact 手机端统计条采用 2×2 网格避免窄屏挤压', () => {
+    expect(css).toContain('.shots-pane:has(.shots-scope-switch) :deep(.stat-strip) { grid-template-columns: repeat(2, minmax(0, 1fr)); }')
   })
 })

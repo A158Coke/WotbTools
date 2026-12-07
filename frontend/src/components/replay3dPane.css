@@ -9,12 +9,18 @@
   );
   z-index: var(--pb-z-transient);
 }
+.pb-root.playback-workspace {
+  --pb-floating-end: max(var(--space-2), var(--pb-safe-right, 0px));
+}
+.pb-root.playback-workspace.roster-side:not(.portrait-flow):has(> .roster-surface) {
+  --pb-floating-end: calc(max(var(--space-2), var(--pb-safe-right, 0px)) + var(--pb-scene-dist-col, 0px) + var(--pb-overlay-lane-w) + var(--space-2));
+}
 .pb-root.playback-workspace .replay3d-floating-fullscreen {
-  inset-inline-end: max(var(--space-2), var(--pb-safe-right, 0px));
+  inset-inline-end: var(--pb-floating-end);
 }
 .pb-root.playback-workspace .replay3d-floating-settings {
   position: absolute;
-  inset-inline-end: calc(max(var(--space-2), var(--pb-safe-right, 0px)) + max(var(--control-h-sm), var(--hit-min-comfortable)) + var(--space-2));
+  inset-inline-end: calc(var(--pb-floating-end) + max(var(--control-h-sm), var(--hit-min-comfortable)) + var(--space-2));
 }
 .phone-form .replay3d-floating-fullscreen,
 .phone-form .replay3d-floating-settings {
@@ -163,7 +169,6 @@
 .base-status { pointer-events: none; }
 
 .controls {
-  z-index: var(--pb-z-hud);
   display: flex; flex-direction: column; gap: var(--space-2);
 }
 .controls-content { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -215,15 +220,19 @@
 .settings-save { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); }
 
 .ui-restore {
-  position: absolute; right: var(--space-2); top: var(--space-2);
-  z-index: var(--pb-z-hud);
+  position: absolute;
+  inset-inline-end: max(var(--space-2), var(--pb-safe-right, 0px));
+  inset-block-start: calc(var(--pb-floating-inset, 0px) + max(var(--space-2), var(--pb-safe-top, 0px)));
+  z-index: var(--pb-z-transient);
   box-shadow: var(--elevation-3);
 }
 .ui-restore.ui-restore-shifted {
-  top: calc(var(--space-2) + var(--control-h-sm) + var(--space-2));
+  inset-block-start: calc(var(--pb-floating-inset, 0px) + max(var(--space-2), var(--pb-safe-top, 0px)) + max(var(--control-h-sm), var(--hit-min-comfortable)) + var(--space-2));
 }
 @media (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
-  .ui-restore.ui-restore-shifted { top: calc(var(--space-2) + var(--hit-min-comfortable) + var(--space-2)); }
+  .ui-restore.ui-restore-shifted {
+    inset-block-start: calc(var(--pb-floating-inset, 0px) + max(var(--space-2), var(--pb-safe-top, 0px)) + var(--hit-min-comfortable) + var(--space-2));
+  }
 }
 
 .banner {

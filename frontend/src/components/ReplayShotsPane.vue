@@ -1,6 +1,7 @@
 <script setup>
 import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
+import { DIALOG_INLINE_KEY } from '../shared/dialog.js'
 import { isOfficialDemo, OFFICIAL_DEMO } from '../replay-local/demo.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
@@ -39,6 +40,7 @@ const props = defineProps({
 })
 const { t } = useI18n()
 const onboarding = inject(ONBOARDING_KEY, null)
+const inlineOverlay = inject(DIALOG_INLINE_KEY, false)
 const selectedIndex = ref(null)
 const shooter = ref('own')
 const decodeApi = useShotsDecode({
@@ -92,8 +94,17 @@ const { isFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, 
   auto: () => ({ token: props.autoFullscreenToken, key: props.file, active: viewerActive(), ready: !!props.file && !props.blockedReason && !parsing.value && !err.value && parsedFileNow() === props.file && shots.value.length > 0 }),
 })
 const releaseFullscreen = () => { unlockOrientation(); exitOwnedFullscreen() }
-watch(() => props.active, (active) => { if (!active) releaseFullscreen() })
-onDeactivated(() => { lifecycleVisible.value = false; releaseFullscreen() })
+watch(() => props.active, (active) => {
+  if (!active) {
+    releaseFullscreen()
+    if (isOverlay.value) selectedIndex.value = null
+  }
+})
+onDeactivated(() => {
+  lifecycleVisible.value = false
+  releaseFullscreen()
+  if (isOverlay.value) selectedIndex.value = null
+})
 onActivated(() => { lifecycleVisible.value = true })
 
 
@@ -113,6 +124,8 @@ const {
   shots, filteredShots, selectedIndex, paneRoot, onboarding,
   availability3d: () => availability(Feature.PLAYBACK_3D), openInViewer, rowHas3d,
 })
+const detailVisible = computed(() => detailOpen.value && (!isOverlay.value || (props.active && lifecycleVisible.value)))
+const teleportOverlay = computed(() => isOverlay.value && !inlineOverlay && !isFullscreen.value)
 
 async function openInViewer(s) {
   if (!requireFeature(Feature.PLAYBACK_3D)) return false
@@ -229,21 +242,30 @@ async function openInViewer(s) {
         </ul>
         </div>
 
-        <aside
-          v-if="detailOpen"
-          ref="detailPane"
-          class="shot-detail"
-          tabindex="-1"
-          data-testid="shot-inspector"
-          data-tour="shots-inspector"
-          :style="guideInset > 0 ? { insetBlockEnd: `${guideInset}px` } : undefined"
-          :role="isOverlay ? 'dialog' : undefined"
-          :aria-modal="isOverlay ? 'true' : undefined"
-          :aria-label="$t('agentShots.inspector_title')"
-          @pointerdown="onDetailPointerDown"
-          @pointerup="onDetailPointerUp"
-          @pointercancel="onDetailPointerCancel"
-        >
+        <Teleport to="body" :disabled="!teleportOverlay">
+          <div
+            v-if="detailVisible && isOverlay"
+            class="shot-detail-scrim"
+            aria-hidden="true"
+            @click="closeDetail"
+          />
+          <aside
+            v-if="detailVisible"
+            ref="detailPane"
+            class="shot-detail"
+            :class="{ 'is-overlay': isOverlay }"
+            tabindex="-1"
+            data-testid="shot-inspector"
+            data-tour="shots-inspector"
+            :style="guideInset > 0 ? { insetBlockEnd: `${guideInset}px` } : undefined"
+            :role="isOverlay ? 'dialog' : undefined"
+            :aria-modal="isOverlay ? 'true' : undefined"
+            :aria-label="$t('agentShots.inspector_title')"
+            @keydown="teleportOverlay && onDetailKeydown($event)"
+            @pointerdown="onDetailPointerDown"
+            @pointerup="onDetailPointerUp"
+            @pointercancel="onDetailPointerCancel"
+          >
           <header class="shot-detail-head">
             <div><h3 class="shot-detail-title">{{ $t('agentShots.inspector_title') }}</h3><p class="shot-detail-position">{{ $t('agentShots.shot_position', { current: selectedPosition + 1, total: filteredShots.length }) }} · {{ shotClock(selectedShot) }}</p></div>
             <div class="shot-detail-nav">
@@ -317,8 +339,9 @@ async function openInViewer(s) {
           </details>
 
           <p class="shot-detail-hint">{{ $t('agentShots.inspector_hint') }}</p>
-        </aside>
-        <div v-else-if="layout === 'expanded'" class="shot-detail-placeholder"><h3>{{ $t('agentShots.select_shot') }}</h3><p>{{ $t('agentShots.select_shot_hint') }}</p></div>
+          </aside>
+        </Teleport>
+        <div v-if="!detailOpen && layout === 'expanded'" class="shot-detail-placeholder"><h3>{{ $t('agentShots.select_shot') }}</h3><p>{{ $t('agentShots.select_shot_hint') }}</p></div>
       </div>
     </template>
   </div>

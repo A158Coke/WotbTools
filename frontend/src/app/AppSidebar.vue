@@ -222,18 +222,18 @@ function linkAttrs(id) {
   width: var(--sidebar-w);
   padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom));
   padding-inline-start: calc(var(--space-3) + env(safe-area-inset-left));
-  overflow-x: hidden;
-  overflow-y: auto;
-  /* 全页只保留窗口一个可见滚动条；内容超高时滚轮仍可滚动 */
-  scrollbar-width: none;
+  overflow: hidden;
   border-inline-end: 1px solid var(--color-border-subtle);
   background: var(--color-surface-1);
 }
 
+.app-sidebar > :not(.sidebar-nav) { flex: none; }
+
 .app-sidebar.is-drawer {
   position: static;
   width: 100%;
-  min-height: 100%;
+  height: 100%;
+  max-block-size: 100%;
   padding: var(--space-2) var(--space-3) var(--space-3);
   border-inline-end: 0;
   background: transparent;
@@ -288,11 +288,23 @@ function linkAttrs(id) {
   white-space: nowrap;
 }
 
-.sidebar-nav { display: flex; flex-direction: column; gap: var(--space-1); }
+.sidebar-nav {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-block-end: var(--space-1);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 全页只保留窗口一个可见滚动条；导航超高时仅中间导航区独立滚动，底栏常驻可见 */
+  scrollbar-width: none;
+}
 .sidebar-list { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 
 .sidebar-group-title {
-  margin: var(--space-4) 0 var(--space-1);
+  margin: var(--space-2) 0 0;
   padding-inline: var(--space-3);
   color: var(--color-text-tertiary);
   font: var(--type-caption);
@@ -307,10 +319,10 @@ function linkAttrs(id) {
 }
 
 .sidebar-footer {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  margin-top: auto;
   padding-top: var(--space-2);
   border-top: 1px solid var(--color-border-subtle);
 }
@@ -320,8 +332,8 @@ function linkAttrs(id) {
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  min-height: var(--control-h-lg);
-  padding: var(--space-2) var(--space-3);
+  min-height: var(--control-h-md);
+  padding: var(--space-1) var(--space-3);
   border: 0;
   border-inline-start: var(--space-1) solid transparent;
   border-radius: var(--radius-md);

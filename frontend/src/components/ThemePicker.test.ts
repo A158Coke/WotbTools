@@ -14,9 +14,10 @@ afterEach(() => {
 })
 
 describe('ThemePicker', () => {
-  it('是一组四季单选项，选中项反映已保存的主题', () => {
+  it('是一组四季单选项，选中项反映已保存的主题并包裹在容器查询宿主中', () => {
     window.localStorage.setItem(UI_PROFILE_STORAGE_KEY, 'autumn')
     const wrapper = mountPicker()
+    expect(wrapper.classes()).toContain('theme-picker-host')
     const radios = wrapper.findAll('[role=radio]')
     expect(radios.map(radio => radio.attributes('data-value'))).toEqual(['spring', 'summer', 'autumn', 'winter'])
     expect(wrapper.get('[data-value=autumn]').attributes('aria-checked')).toBe('true')

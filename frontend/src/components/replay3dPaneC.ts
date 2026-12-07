@@ -6,6 +6,7 @@ import { detailsDamageLogAtV2 } from '../utils/playbackDetails.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { usePlaybackFullscreen } from '../composables/usePlaybackFullscreen.js'
 import { SHELL_CHROME_KEY } from '../shared/shellChrome.js'
+import { getScrollRoot } from '../shared/scrollRoot.js'
 import { initPlayback } from '../scene/playbackScene.js'
 import { contactShadowOverrideFor, type ReplayShadowRequest } from './replay3dShadowRequest.js'
 import type { SceneApiLike } from './replay3dPaneA.js'
@@ -278,7 +279,7 @@ const rootEl = ref<HTMLElement | null>(null)
 const hudEl = ref<HTMLElement | null>(null)
 const controlsEl = ref<HTMLElement | null>(null)
 
-const SHORT_WORKSPACE_MAX_H = 700
+const SHORT_WORKSPACE_MAX_H = 650
 const KILLFEED_MAX_LINES = 3
 const KILLFEED_ROW_BORDER_PX = 2
 const killfeedMaxLines = ref(KILLFEED_MAX_LINES)
@@ -290,35 +291,57 @@ function measurePresentationBounds(): void {
   if (!root) return
   const pageStyle = getComputedStyle(document.documentElement)
   const header = parseFloat(pageStyle.getPropertyValue('--header-h')) || 0
-  const viewportH = window.visualViewport?.height || window.innerHeight
   const full = document.fullscreenElement === root
+  const scrollRoot = full ? null : getScrollRoot()
+  const scrollRootH = scrollRoot && scrollRoot.clientHeight > 0 ? scrollRoot.clientHeight : 0
+  const viewportH = scrollRootH || window.visualViewport?.height || window.innerHeight
   const top = full ? 0 : header
-  const workspaceH = Math.max(1, viewportH - top - (full ? 0 : (parseFloat(getComputedStyle(root).getPropertyValue('--pb-viewer-reserve')) || 0)))
+  const style = getComputedStyle(root)
+  const workspaceH = Math.max(1, viewportH - top - (full ? 0 : (parseFloat(style.getPropertyValue('--pb-viewer-reserve')) || 0)))
   root.style.setProperty('--pb-workspace-h', `${workspaceH}px`)
   if (!full) windowedWorkspaceH = workspaceH
   shortWorkspace.value = (windowedWorkspaceH || workspaceH) <= SHORT_WORKSPACE_MAX_H
-  const style = getComputedStyle(root)
   const gap = parseFloat(style.getPropertyValue('--space-1')) || 0
-  const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
+  const paddingTop = parseFloat(style.paddingTop) || 0
+  const paddingBottom = parseFloat(style.paddingBottom) || 0
+  const padding = paddingTop + paddingBottom
   const border = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0)
   const hudH = hudEl.value?.getBoundingClientRect().height || 0
-  const controlsH = controlsEl.value?.getBoundingClientRect().height || 0
-  const budget = Math.max(1, workspaceH - padding - border - hudH - controlsH - gap * 2)
+  const controlsNode = controlsEl.value
+  const controlsH = controlsNode?.getBoundingClientRect().height || 0
+  const controlsMarginBottom = controlsNode ? (parseFloat(getComputedStyle(controlsNode).marginBottom) || 0) : 0
+  const budget = Math.max(1, workspaceH - padding - border - hudH - controlsH - controlsMarginBottom - gap * 2)
   root.style.setProperty('--pb-square-avail-h', `${Math.floor(budget)}px`)
   const hudBottom = (hudEl.value?.getBoundingClientRect().bottom ?? 0) - root.getBoundingClientRect().top
   const killfeedLineH = (parseFloat(style.getPropertyValue('--line-height-caption')) || 16) + KILLFEED_ROW_BORDER_PX + gap
-  const lineBudget = Math.floor(((root.clientHeight - controlsH - gap * 2) * 0.2 - hudBottom - gap) / killfeedLineH)
+  const lineBudget = Math.floor(((root.clientHeight - controlsH - controlsMarginBottom - gap * 2) * 0.2 - hudBottom) / killfeedLineH)
   killfeedMaxLines.value = S.compactBar.value || S.portraitFlow.value || !root.clientHeight ? KILLFEED_MAX_LINES : Math.min(KILLFEED_MAX_LINES, Math.max(1, lineBudget))
-  root.style.setProperty('--pb-controls-dock-h', `${Math.ceil(controlsH)}px`)
+  root.style.setProperty('--pb-controls-dock-h', `${Math.ceil(controlsH + controlsMarginBottom + paddingBottom)}px`)
+}
+let observedScrollRoot: HTMLElement | null = null
+function syncScrollRootObserver(): void {
+  const observer = S.laneBoundsObserver
+  if (!observer) return
+  const next = getScrollRoot()
+  if (next === observedScrollRoot) return
+  if (observedScrollRoot) observer.unobserve(observedScrollRoot)
+  if (next) observer.observe(next)
+  observedScrollRoot = next
 }
 function observeLaneBounds(): void {
   if (typeof ResizeObserver !== 'function') return
   S.laneBoundsObserver?.disconnect()
+  observedScrollRoot = null
   S.laneBoundsObserver = new ResizeObserver(measurePresentationBounds)
   for (const el of [rootEl.value, hudEl.value, controlsEl.value]) if (el) S.laneBoundsObserver.observe(el)
+  syncScrollRootObserver()
 }
-watch([controlsEl, hudEl], (elements) => {
-  for (const el of elements) if (el && S.laneBoundsObserver) S.laneBoundsObserver.observe(el)
+watch([rootEl, controlsEl, hudEl], (elements) => {
+  if (!S.laneBoundsObserver) observeLaneBounds()
+  else {
+    for (const el of elements) if (el) S.laneBoundsObserver.observe(el)
+    syncScrollRootObserver()
+  }
   measurePresentationBounds()
 }, { flush: 'post' })
 
@@ -353,6 +376,7 @@ onBeforeUnmount(() => {
   destroyScene()
   S.laneBoundsObserver?.disconnect()
   S.laneBoundsObserver = null
+  observedScrollRoot = null
   window.removeEventListener('keydown', S.onUiToggleKeydown)
   if (debugWindow.__pbPane?.store === S.store) delete debugWindow.__pbPane
 })
@@ -377,9 +401,10 @@ watch([() => props.active, () => props.autoStartUserId, () => autoStart.enabled.
   maybeAutoStart()
 }, { flush: 'post' })
 
-function onViewportResize(): void { measurePresentationBounds() }
+function onViewportResize(): void { syncScrollRootObserver(); measurePresentationBounds() }
 const shellChrome = inject(SHELL_CHROME_KEY, null)
-watch(() => shellChrome?.immersive.value, () => nextTick(measurePresentationBounds))
+watch(() => shellChrome?.immersive.value, () => nextTick(() => { syncScrollRootObserver(); measurePresentationBounds() }))
+watch(isFullscreen, () => nextTick(() => { syncScrollRootObserver(); measurePresentationBounds() }))
 onMounted(() => window.addEventListener('resize', onViewportResize))
 onBeforeUnmount(() => window.removeEventListener('resize', onViewportResize))
   Object.assign(S, {

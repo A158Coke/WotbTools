@@ -239,6 +239,7 @@ try {
         const observation = await page.callWith(({ isHof, visibleResult }) => {
           const wrap = document.querySelector(isHof ? '.hof-board-body' : '.tournament-table-wrap')
           const target = document.querySelector(isHof ? '[data-testid=hof-podium]' : '.tournament-table tbody .clan')
+          const rankCell = isHof ? null : document.querySelector('.tournament-table tbody .rank')
           const firstResult = document.querySelector(visibleResult)
           const mode = wrap.closest('[data-scroll-mode]').dataset.scrollMode
           if (mode !== 'pane') firstResult.scrollIntoView({ block: 'center', inline: 'nearest' })
@@ -249,15 +250,20 @@ try {
           const scrollsHorizontally = wrap.scrollWidth > wrap.clientWidth
           const outerRight = wrap.getBoundingClientRect().right
           if (scrollsHorizontally) wrap.scrollLeft = wrap.scrollWidth
-          const moved = target.getBoundingClientRect().left - top
+          const targetRect = target.getBoundingClientRect()
+          const rankRect = rankCell ? rankCell.getBoundingClientRect() : null
+          const wrapStart = wrap.getBoundingClientRect().left + wrap.clientLeft
+          const moved = targetRect.left - top
           return {
             mode,
             firstResultVisible: result.top >= Math.max(0, scrollport.top) - 1 && result.bottom <= Math.min(innerHeight, scrollport.bottom) + 1,
             podiumSeparated: isHof && !wrap.contains(target),
             scrollsHorizontally, hint: !!document.querySelector('.tournament-scroll-hint'),
-            targetVisibleAfterScroll: target.getBoundingClientRect().left >= wrap.getBoundingClientRect().left - 1
-              && target.getBoundingClientRect().right <= outerRight + 1,
-            stickyAtStart: Math.abs(target.getBoundingClientRect().left - wrap.getBoundingClientRect().left - wrap.clientLeft) <= 1,
+            targetVisibleAfterScroll: targetRect.left >= wrap.getBoundingClientRect().left - 1
+              && targetRect.right <= outerRight + 1,
+            stickyAtStart: rankRect
+              ? Math.abs(rankRect.left - wrapStart) <= 1 && Math.abs(targetRect.left - rankRect.right) <= 1
+              : Math.abs(targetRect.left - wrapStart) <= 1,
             moved, scrollLeft: wrap.scrollLeft, tabindex: wrap.getAttribute('tabindex'),
           }
         }, { isHof, visibleResult })

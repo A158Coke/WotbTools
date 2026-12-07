@@ -171,11 +171,5 @@ defineExpose({ reveal, hide, open, transientFullscreen })
   pointer-events: auto;
 }
 
-@media (width < 768px) {
-  .pb-mobile-overlay { position: absolute; inset: 0; z-index: var(--pb-z-controls); display: block; pointer-events: none; opacity: 0; transition: opacity .18s ease; }
-  .pb-mobile-overlay-visible { opacity: 1; }
-  .pb-mobile-overlay-visible .pb-mobile-overlay-content { pointer-events: auto; }
-  .pb-mobile-overlay-content { position: absolute; right: 4px; bottom: calc(4px + env(safe-area-inset-bottom)); left: 4px; display: grid; gap: 4px; padding: 4px; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--bg-card2) 78%, transparent); backdrop-filter: blur(8px); pointer-events: none; }
-}
 @media (prefers-reduced-motion: reduce) { .pb-mobile-overlay { transition: none; } }
 </style>

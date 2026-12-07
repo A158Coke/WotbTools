@@ -209,7 +209,7 @@ const selectedShell = computed(() => props.shells.find(shell => shell.selected) 
 .tp-summary-unit { color: var(--color-text-secondary); font: var(--type-caption); }
 .tp-param-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--tank-param-column-min)), 1fr)); gap: var(--space-4); align-items: start; }
 .tp-param-column { display: grid; gap: var(--space-4); min-inline-size: 0; align-content: start; }
-.tp-param-group { display: grid; gap: var(--space-3); min-inline-size: 0; align-content: start; }
+.tp-param-group { --tp-reading-slot: var(--space-12); --tp-unit-pad-end: var(--space-3); display: grid; gap: var(--space-3); min-inline-size: 0; align-content: start; }
 .tp-param-group h3 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-2); margin: 0; padding-block-end: var(--space-2); border-block-end: 1px solid var(--color-border-strong); color: var(--color-text-primary); font: var(--type-h3); }
 .tp-gun-meta { color: var(--color-text-secondary); font: var(--type-caption); }
 .tp-armor-table { inline-size: 100%; border-collapse: collapse; font: var(--type-caption); font-variant-numeric: tabular-nums; }
@@ -222,7 +222,7 @@ const selectedShell = computed(() => props.shells.find(shell => shell.selected) 
 .tp-shells { display: grid; gap: var(--space-2); }
 .tp-shells-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-2); color: var(--color-text-primary); font: var(--type-body); font-weight: 600; }
 .tp-shell-icons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.tp-shell-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-inline-size: var(--control-h-lg); min-block-size: max(var(--control-h-lg), var(--space-12)); padding: var(--space-1) var(--space-2); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); background: var(--color-surface-2); cursor: pointer; }
+.tp-shell-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-inline-size: var(--control-h-lg); min-block-size: max(var(--control-h-lg), var(--hit-min-comfortable)); padding: var(--space-1) var(--space-2); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); background: var(--color-surface-2); cursor: pointer; }
 .tp-shell-btn.is-on { border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 12%, var(--color-surface-1)); }
 .tp-shell-btn.is-premium:not(.is-on) { border-color: color-mix(in oklab, var(--color-warning) 55%, var(--color-border-subtle)); }
 .tp-shell-btn:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
@@ -244,14 +244,21 @@ const selectedShell = computed(() => props.shells.find(shell => shell.selected) 
 .tp-param-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-2); padding-block: var(--space-2); }
 .tp-param-row + .tp-param-row { border-block-start: 1px solid var(--color-border-subtle); }
 .tp-param-row dt { color: var(--color-text-secondary); font: var(--type-body); overflow-wrap: anywhere; }
-.tp-param-row dd, .tp-shell-stats dd { display: grid; grid-template-columns: max-content var(--space-12) calc(var(--space-12) + var(--space-2)); align-items: baseline; gap: var(--space-1); margin: 0; font-variant-numeric: tabular-nums; }
+.tp-param-row dd, .tp-shell-stats dd { display: grid; grid-template-columns: max-content var(--tp-reading-slot, var(--space-12)) calc(var(--tp-reading-slot, var(--space-12)) + var(--space-2)); align-items: baseline; gap: var(--space-1); margin: 0; font-variant-numeric: tabular-nums; }
 .tp-param-row .tp-param-reading { display: contents; }
-.tp-param-row .tp-param-unit, .tp-shell-stats .tp-param-unit { grid-column: 3; grid-row: 1; padding-inline-end: var(--space-3); text-align: end; }
+.tp-param-row .tp-param-unit, .tp-shell-stats .tp-param-unit { grid-column: 3; grid-row: 1; padding-inline-end: var(--tp-unit-pad-end, var(--space-3)); text-align: end; }
 .tp-param-row .tp-param-delta { grid-column: 2; grid-row: 1; }
-.tp-param-reading { display: grid; grid-template-columns: max-content var(--space-12); justify-content: end; align-items: baseline; gap: var(--space-1); }
+.tp-param-reading { display: grid; grid-template-columns: max-content var(--tp-reading-slot, var(--space-12)); justify-content: end; align-items: baseline; gap: var(--space-1); }
 .tp-params-note { padding-block-start: var(--space-3); border-block-start: 1px solid var(--color-border-subtle); }
 @media (hover: hover) { .tp-shell-btn:hover { border-color: var(--color-border-strong); } .tp-param-row:hover { background: var(--color-surface-2); } }
-@media (width < 768px) { .tp-summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tp-params { padding: var(--space-3); } }
+@media (width < 768px) {
+  .tp-summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tp-params { padding: var(--space-3); }
+  .tp-param-group { --tp-reading-slot: var(--space-10); --tp-unit-pad-end: var(--space-1); gap: var(--space-2); }
+  .tp-param-row { gap: var(--space-1); }
+  .tp-shell-stats > div { padding-inline-start: var(--space-2); }
+  .tp-shell-tray { padding: var(--space-2); }
+}
 </style>
 
 <style scoped src="./tank-param-readings.css"></style>
