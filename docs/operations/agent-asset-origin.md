@@ -191,6 +191,8 @@ Frontend 镜像在 **TX2** 上由本机构建脚本 `deploy/tx/build-frontend-fr
 
 ### 前端边缘 nginx 与 SPA 缓存契约
 
+- 两份前端配置均将 `/download`、`/download/android`、`/download/windows`（含尾斜杠）精确匹配至不缓存的 SPA HTML。Android 清单、APK 及 Windows 信任记录仍由静态路径提供，缺失时源站返回 404。Caddy 继续负责公网 APK/VCDIFF 分发。
+
 - 线上边缘配置是 `deploy/tx/nginx/frontend.conf.template`（Caddy 终 TLS 后整站转
   `wotb-frontend:80`，由 frontend 镜像的 nginx template entrypoint 渲染）；镜像内的
   `deploy/nginx/nginx.conf` 只是烘焙副本，运行时被同路径覆盖，**不得据它判断线上路由**。

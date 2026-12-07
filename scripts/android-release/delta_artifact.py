@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 ALGORITHM = "xdelta3-vcdiff"
 MAX_DELTA_RATIO_DENOMINATOR = 10
+MAX_PATCHES = 4
 ENCODE_OPTIONS = ("-e", "-A", "-a", "-S", "none")
 TOOL_ARCHIVE_URL = "https://github.com/jmacd/xdelta/releases/download/v3.2.2/xdelta3-3.2.2-linux-x86_64.tar.gz"
 TOOL_ARCHIVE_SHA256 = "a8ce7d2c943ae2b3d308942643cb36d4805a1f16775abe1be64fee292d7c2506"
@@ -31,6 +32,19 @@ def digest(path):
     return result.hexdigest()
 
 
+def atomic_json(path, data):
+    destination = Path(path)
+    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False, mode="w", encoding="utf-8") as stream:
+        scratch = Path(stream.name)
+        try:
+            json.dump(data, stream, ensure_ascii=True, indent=2)
+            stream.write("\n")
+            stream.close()
+            os.replace(scratch, destination)
+        finally:
+            scratch.unlink(missing_ok=True)
+
+
 def integer(value):
     return type(value) is int and 0 < value <= 2_100_000_000
 
@@ -38,11 +52,13 @@ def integer(value):
 def validate(meta, target_code, target_sha, target_size):
     if not integer(target_code) or not SHA.fullmatch(target_sha) or not integer(target_size):
         raise ValueError("invalid target identity")
+    if type(meta) is not dict:
+        raise ValueError("invalid delta metadata")
     size = meta.get("apkSizeBytes")
     patches = meta.get("patches", [])
     if size is None and patches == [] and "apkSizeBytes" not in meta:
         return []
-    if type(size) is not int or size != target_size or type(patches) is not list or len(patches) > 1:
+    if type(size) is not int or size != target_size or type(patches) is not list or len(patches) > MAX_PATCHES:
         raise ValueError("invalid staged target size or patch list")
     seen = set()
     for patch in patches:
@@ -64,14 +80,7 @@ def validate(meta, target_code, target_sha, target_size):
             raise ValueError("patch size exceeds the release benefit limit")
         if patch.get("algorithm") != ALGORITHM or not isinstance(url, str):
             raise ValueError("unsupported patch algorithm or URL")
-        parsed = urlsplit(url)
-        if parsed.scheme != "https" or parsed.netloc != "wotbtools.com" or parsed.query or parsed.fragment:
-            raise ValueError("untrusted patch URL")
-        if not parsed.path.startswith("/download/android/"):
-            raise ValueError("untrusted patch path")
-        filename = parsed.path.removeprefix("/download/android/")
-        match = NAME.fullmatch(filename)
-        if not match or (int(match[1]), int(match[2]), match[3]) != (source, target_code, patch_sha):
+        if url != BASE_URL + f"wotbtools-android-delta-{source}-{target_code}-{patch_sha}.vcdiff":
             raise ValueError("patch URL does not bind source, target and bytes")
     return patches
 
@@ -84,6 +93,10 @@ def build(args):
     target = Path(args.target)
     target_size = target.stat().st_size
     target_sha = digest(target)
+    return build_for_target(args, target_sha, target_size)
+
+
+def build_for_target(args, target_sha, target_size):
     metadata = {"apkSizeBytes": target_size, "patches": []}
     if target_sha != args.target_sha or not integer(args.target_code) or not integer(target_size):
         raise ReleaseIdentityError("target artifact identity mismatch")
@@ -98,7 +111,9 @@ def build(args):
                 if patch:
                     metadata["patches"].append(patch)
     validate(metadata, args.target_code, target_sha, target_size)
-    Path(args.output).write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    if args.output:
+        atomic_json(args.output, metadata)
+    return metadata
 
 
 def build_patch(args, temp, code, sha, target_size):

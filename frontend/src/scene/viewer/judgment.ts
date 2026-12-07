@@ -153,21 +153,46 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
                 if (mesh.visible === false) mesh.visible = true;
             }
 
-            if (window.__segRay) {
-                getRaycaster().set(window.__segRay.origin.clone(), window.__segRay.dir);
+            let segRay = window.__segRay;
+            if (segRay) {
+                getRaycaster().set(segRay.origin.clone(), segRay.dir);
+                getRaycaster().far = Number.isFinite(segRay.far) ? segRay.far : Infinity;
             } else if (__shotRayOrigin && __shotRayTarget) {
                 const dir = __shotRayTarget.clone().sub(__shotRayOrigin).normalize();
                 getRaycaster().set(__shotRayOrigin.clone(), dir);
+                getRaycaster().far = __shotRayOrigin.distanceTo(__shotRayTarget);
             } else {
                 getMouse().x = ndcX;
                 getMouse().y = ndcY;
                 getRaycaster().setFromCamera(getMouse(), getCamera());
+                getRaycaster().far = Infinity;
             }
             const objects = [models.armorModel, ...activeModules];
-            const intersects = intersectArmorDoubleSidedSpaced(objects, getRaycaster());
-            const { hits: armorHits, firstContact } = collectJudgmentHits(intersects, getRaycaster().ray.direction);
+            let intersects = intersectArmorDoubleSidedSpaced(objects, getRaycaster());
+            let { hits: armorHits, firstContact } = collectJudgmentHits(intersects, getRaycaster().ray.direction);
 
-            const isCameraClick = !window.__segRay && !(__shotRayOrigin && __shotRayTarget);
+            // 服务器段解码（DecodeShotSegment P1/P2）在个别部件上可能与装甲网格
+            // 不相交（2026-12-06 Vz.55 模块伤发实测：解码段穿过炮塔内部空隙）。
+            // 此时仍显示解码段本身（P1→P2），并从服务器段 P1 出发、沿服务器弹道
+            // 方向再求交一次，避免整发命中判定与弹道/命中位置全部丢失。
+            if (armorHits.length === 0 && segRay) window.__showDecodedSegment?.();
+            if (armorHits.length === 0 && segRay && __shotRayOrigin && __shotRayTarget) {
+                const dir = __shotRayTarget.clone().sub(__shotRayOrigin).normalize();
+                const origin = (window.__worldSegMk?.p1?.position?.clone() ?? segRay.origin.clone())
+                    .addScaledVector(dir, -0.5);
+                // 补算射线必须限制在弹道有效射程内，且终点要在起点前方：
+                // 拖动到命中前一帧时，不能让射线把区间外的远端板当成本 tick 命中。
+                const remaining = forwardRayRange(origin, dir, __shotRayTarget);
+                if (remaining > 0) {
+                    getRaycaster().set(origin, dir);
+                    getRaycaster().far = remaining;
+                    segRay = null;
+                    intersects = intersectArmorDoubleSidedSpaced(objects, getRaycaster());
+                    ({ hits: armorHits, firstContact } = collectJudgmentHits(intersects, getRaycaster().ray.direction));
+                }
+            }
+
+            const isCameraClick = !segRay && !(__shotRayOrigin && __shotRayTarget);
             if (isCameraClick && shellTypeNow !== 'he' && armorHits.length > 0
                 && !armorHits.some(h => isPrimary(h.section))) {
                 disposeHitMarker(getFxScene());
@@ -226,13 +251,13 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
             }
             const worldPen = window.__worldPenMode === true && !!models.armorModel.parent;
             const toLocalPt = (p: THREE.Vector3) => (worldPen ? models.armorModel!.worldToLocal(p.clone()) : p.clone());
-            const viewDir = (window.__segRay)
-                ? window.__segRay.dir.clone()
+            const viewDir = segRay
+                ? segRay.dir.clone()
                 : (__shotRayOrigin && __shotRayTarget)
-                    ? __shotRayOrigin.clone().sub(point).normalize()
+                    ? getRaycaster().ray.direction.clone().negate()
                     : getCamera().position.clone().sub(point).normalize();
             const incomingDirection = getRaycaster().ray.direction.clone();
-            const shotRayO = (window.__segRay || __shotRayOrigin)
+            const shotRayO = (segRay || __shotRayOrigin)
                 ? getRaycaster().ray.origin.clone() : null;
 
             const shotLenForDist = (window.__shotCtx && window.__shotCtx.shot)
@@ -270,7 +295,9 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
             let heSplash: HeSplashResult | null = null;
             let heSplashError: string | null = null;
             const heOutsideDir = isHE
-                ? (window.__segRay ? window.__segRay.dir.clone().negate() : viewDir.clone())
+                ? heOutwardDirection(
+                    !!(segRay || (__shotRayOrigin && __shotRayTarget)),
+                    getRaycaster().ray.direction, viewDir)
                 : null;
             if (heOutsideDir && heOutsideDir.lengthSq() < 1e-12) heOutsideDir.copy(first.normal);
             if (isHE) {
@@ -382,6 +409,18 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
         getJudgmentCount: () => judgmentCount,
         getLastClickNdc, setLastClickNdc, clearLastClickNdc,
     };
+}
+
+// HE 爆点外法向：有服务器段/弹道射线时取实际射线方向的反向；只有相机点击
+// 时才用 viewDir。补算射线从 P1 出发时，P1 可能横向偏离原发射射线，不能用
+// “命中点→原发射点”代替实际射线反向。
+export function heOutwardDirection(alongRay: boolean, rayDir: THREE.Vector3, viewDir: THREE.Vector3): THREE.Vector3 {
+    return alongRay ? rayDir.clone().negate() : viewDir.clone();
+}
+
+// 补算射线的有符号有效长度：终点必须位于射线起点前方。
+export function forwardRayRange(origin: THREE.Vector3, dir: THREE.Vector3, target: THREE.Vector3): number {
+    return target.clone().sub(origin).dot(dir);
 }
 
 export { installSegmentJudgment } from './segmentJudgment.js'

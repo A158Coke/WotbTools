@@ -28,6 +28,25 @@ export interface ShooterTankConfig extends TankConfig {
     caliber?: number
 }
 
+// 把配置的 shell_global_ids 逐项附到已加载弹表对象上：只有长度与弹表一致
+// （同源、同序）时才可信；否则全部置 null，让消费方回退，而不是把别的炮配置
+// 的 ID/下标套到当前弹表上。
+export function withShellGlobalIds(
+    shells: ShellSpec[],
+    gids: Array<number | null> | null | undefined,
+    caliber: number | null,
+): ShellSpec[] {
+    const ids = (gids && gids.length === shells.length)
+        ? gids.map(v => (typeof v === 'number' ? v : null))
+        : null;
+    return shells.map((s, i) => {
+        const base = (s && s.caliber == null && Number.isFinite(caliber) && caliber! > 0)
+            ? Object.assign({}, s, { caliber })
+            : s;
+        return Object.assign({}, base, { global_id: ids ? ids[i] : null });
+    });
+}
+
 export interface PendingShooterConfig {
     tankId: number | null
     index: number
@@ -310,13 +329,17 @@ async function loadShooter(tid: number | string): Promise<void> {
                 const scfgCfg = (Number.isInteger(scfgWanted) && scfgWanted >= 0 && scfgWanted < cfgArr.length)
                     ? cfgArr[scfgWanted] : defaultCfg;
                 let shells: ShellSpec[] | null = null, caliber: number | null = null;
+                let shellIds: Array<number | null> | null = null;
                 if (scfgCfg && (scfgCfg.shells || []).length) {
                     shells = scfgCfg.shells || [];
+                    const gids = scfgCfg.shell_global_ids || null;
+                    shellIds = (gids && gids.length === shells.length) ? gids : null;
                     caliber = (Number.isFinite(scfgCfg.caliber) && scfgCfg.caliber! > 0)
                         ? scfgCfg.caliber! : null;
                 }
                 if (!shells || shells.length === 0) {
                     shells = shooterData!.shells || [];
+                    shellIds = null;
                     caliber = (Number.isFinite(shooterData!.caliber) && shooterData!.caliber! > 0)
                         ? shooterData!.caliber! : null;
                 }
@@ -330,10 +353,10 @@ async function loadShooter(tid: number | string): Promise<void> {
                         shells = data.shells || [];
                         caliber = (Number.isFinite(data.caliber) && data.caliber > 0) ? data.caliber : null;
                     }
+                    shellIds = null;
                 }
                 if (!shells) shells = [];
-                shooterShells = shells.map(s => (s && s.caliber == null && Number.isFinite(caliber) && caliber! > 0)
-                    ? Object.assign({}, s, { caliber: caliber }) : s);
+                shooterShells = withShellGlobalIds(shells, shellIds, caliber);
                 shooterCaliber = caliber;
                 populateShellSelector(shooterShells, requestedShellIndex());
                 const loadedShell = getSelectedShell();

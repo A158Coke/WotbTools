@@ -13,15 +13,20 @@ record_outcome() {
     success|skipped) diag record "$step" "$outcome" ;;
     failure)
       diag record "$step" failure --reason "$failure"
-      if [[ $state != failed ]]; then state=failed; reason=$failure; fi ;;
+      if [[ $state != failed ]]; then
+        state=failed; reason=$failure; diag job-failure "$step" "$failure"
+      fi ;;
     cancelled)
       diag record "$step" cancelled --reason interrupted_unknown
+      diag job-failure "$step" interrupted_unknown
       incomplete=(--incomplete)
       if [[ $state != failed ]]; then reason=interrupted_unknown; fi ;;
   esac
 }
 record_outcome publish_resolve "$RESOLVE" staged_identity_failed
 record_outcome publish_preflight "$PREFLIGHT" publish_preflight_failed
+record_outcome publish_keycloak "${KEYCLOAK:-skipped}" mandatory_gate_failed
+record_outcome publish_readiness "${READINESS:-skipped}" mandatory_gate_failed
 record_outcome publish_distribution "$DISTRIBUTION" public_verify_failed
 record_outcome publish_prepare_manifest "$PREPARE_MANIFEST" manifest_write_failed
 record_outcome publish_tx1 "$TX1" manifest_write_failed
@@ -34,7 +39,7 @@ if [[ $READBACK == success && $ACTION == publish ]]; then
 elif [[ $PREFLIGHT == success && $ACTION == already-published ]]; then
   verified="$RUNNER_TEMP/prod-version.json"
 fi
-if [[ -n $verified ]]; then
+if [[ -n $verified && $state != failed ]]; then
   # The no-op guard and the readback guard both compared identity and patch metadata.
   if count=$(jq -er '(.patches // []) | length' "$verified"); then
     state=published_full_only
@@ -47,7 +52,7 @@ if [[ -n $verified ]]; then
   fi
 elif [[ $state != failed ]]; then
   case "$JOB_STATUS" in
-    failure) state=failed; reason=mandatory_gate_failed; diag record publish_guard failure --reason "$reason" ;;
+    failure) state=failed; reason=mandatory_gate_failed; diag record publish_guard failure --reason "$reason"; diag job-failure publish_guard "$reason" ;;
     cancelled) reason=interrupted_unknown; incomplete=(--incomplete) ;;
     *) incomplete=(--incomplete) ;;
   esac

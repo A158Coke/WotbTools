@@ -9,7 +9,7 @@ import AgentMobility from './AgentMobility.vue'
 
 vi.mock('../scene/agentData.js', () => ({ fetchTankEncyclopedia: async () => ({ 14977: { name: 'CS-63' } }) }))
 vi.mock('../composables/tankMobility', async original => ({
-  ...await original(), useMobilityDataset: () => ref('wg'),
+  ...await original(), useMobilityDataset: () => ({ dataset: ref('wg'), datasetLoading: ref(false) }),
 }))
 
 it.each([

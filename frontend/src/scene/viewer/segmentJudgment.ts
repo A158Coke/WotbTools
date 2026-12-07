@@ -23,6 +23,10 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
     const { getTankData, rig, tc, showShotError, currentShot, getTurretDeg, getGunDeg } = ctx;
     window.__worldSegMk = null;
     window.__segRay = null;
+    window.__worldSegShort = null;
+    window.__worldSegShortOn = false;
+    window.__segCovered = true;
+    window.__showDecodedSegment = null;
     if (window.__worldSegGroup) { getScene().remove(window.__worldSegGroup); window.__worldSegGroup = null; }
     if (!armorModel) return;
     if (s.hit_token && /^[0-9a-f]{12}$/i.test(s.hit_token)) {
@@ -78,12 +82,19 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
                 new THREE.MeshBasicMaterial({ color: 0x22ff88, wireframe: true, transparent: true, opacity: 0.95, depthTest: false }));
             const segLine = new THREE.Line(new THREE.BufferGeometry(),
                 new THREE.LineDashedMaterial({ color: 0xffa500, transparent: true, opacity: 0.85, dashSize: 0.25, gapSize: 0.15, depthTest: false }));
-            mkP1.renderOrder = 998; mkP2.renderOrder = 998; segLine.renderOrder = 997;
+            // 服务器解码段本身：P1→P2。默认隐藏；当该段与装甲网格求交失败时
+            // 由判定回退路径显式显示，保证「段没交网格也仍画出这条线段」。
+            const segShort = new THREE.Line(new THREE.BufferGeometry(),
+                new THREE.LineDashedMaterial({ color: 0xffa500, transparent: true, opacity: 0.95, dashSize: 0.12, gapSize: 0.08, depthTest: false }));
+            mkP1.renderOrder = 998; mkP2.renderOrder = 998; segLine.renderOrder = 997; segShort.renderOrder = 999;
             window.__worldSegGroup = new THREE.Group();
             window.__worldSegGroup.add(mkP1);
             window.__worldSegGroup.add(mkP2);
             window.__worldSegGroup.add(segLine);
-            // 段校验标记（P1/P2）属调试证据，默认隐藏，仅调试模式可见。
+            window.__worldSegGroup.add(segShort);
+            window.__worldSegShort = segShort;
+            // 段校验标记（P1/P2）与长射线属调试证据，默认隐藏，仅调试模式可见；
+            // 短段由 __showDecodedSegment 在求交失败时单独显示。
             window.__worldSegGroup.visible = !!window.__debugOn;
             getScene().add(window.__worldSegGroup);
             const placePt = function(q: number[]): THREE.Vector3 | null {
@@ -121,6 +132,9 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
                     window.__segRay = null;
                     window.__segBoxMissing = true;
                     window.__worldSegMk = null;
+                    window.__worldSegShort = null;
+                    window.__worldSegShortOn = false;
+                    window.__showDecodedSegment = null;
                     tc.tidyTrajectory();
                     if (window.__worldSegGroup) {
                         getScene().remove(window.__worldSegGroup);
@@ -131,6 +145,16 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
                 }
                 mkP1.position.copy(p1);
                 mkP2.position.copy(p2);
+                segShort.geometry.setFromPoints([p1.clone(), p2.clone()]);
+                segShort.computeLineDistances();
+                window.__segCovered = visible;
+                const dbg = !!window.__debugOn;
+                const reveal = !!window.__worldSegShortOn;
+                const show = visible && (dbg || reveal);
+                segShort.visible = visible && reveal;
+                window.__worldSegGroup!.visible = show;
+                mkP1.visible = mkP2.visible = show;
+                segLine.visible = visible && dbg;
                 const chordL = new THREE.Vector3(
                     qc(hb[3], 0) - qc(hb[0], 0),
                     qc(hb[5], 1) - qc(hb[2], 1),
@@ -165,13 +189,13 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
                 };
                 if (window.__worldImpactMk) {
                     window.__worldImpactMk.position.copy(mkP1.position);
-                    if (visible) {
+                    if (dbg) {
                         dbgInfo('dbg-impact', '#ff2222', '弹着点',
                             fmt3(mkP1.position.x + cx, mkP1.position.y + cy, mkP1.position.z + cz)
                             + ' · DecodeShotSegment P1' + (sPart2 != null ? ' · 部件P' + sPart2 : ''));
                     }
                 }
-                if (visible) {
+                if (dbg) {
                     dbgInfo('dbg-seg', '#ffa500', 'DecodeShotSegment',
                         'P1 ' + fmt3(mkP1.position.x + cx, mkP1.position.y + cy, mkP1.position.z + cz) +
                         ' · P2 ' + fmt3(mkP2.position.x + cx, mkP2.position.y + cy, mkP2.position.z + cz) +
@@ -181,7 +205,17 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
                 }
             };
             window.__worldSegMk = { update: updSeg, p1: mkP1, p2: mkP2 };
-            updSeg(!!window.__debugOn);
+            window.__showDecodedSegment = function() {
+                window.__worldSegShortOn = true;
+                if (!window.__worldSegGroup || !window.__worldSegMk) return;
+                window.__worldSegGroup.visible = true;
+                segShort.visible = true;
+                mkP1.visible = true;
+                mkP2.visible = true;
+                segLine.visible = !!window.__debugOn;
+                updSeg(window.__segCovered !== false);
+            };
+            updSeg(true);
             window.__segDiag = {
                 hb: hb, sPart: sPart2, partFallback: partFallback,
                 boxFrame: boxFrame,
@@ -191,7 +225,9 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
             setTimeout(function() {
                 if (!currentShot()) return;
                 if (!window.__worldSegMk) return;
-                window.__worldSegMk.update(!!window.__debugOn);
+                // 延迟刷新沿用当前覆盖状态：拖到目标时间线外后不能被这里
+                // 无条件 update(true) 重新显示。
+                window.__worldSegMk.update(window.__segCovered !== false);
                 if (window.__worldImpactMk) {
                     const pp = window.__worldSegMk.p1.position;
                     window.__worldImpactMk.position.copy(pp);
