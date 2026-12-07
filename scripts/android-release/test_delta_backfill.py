@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -80,6 +81,44 @@ class Append(unittest.TestCase):
         with (patch.object(backfill, "read_origin", return_value=b"{}"),
               self.assertRaisesRegex(ValueError, "supplement evidence differs")):
             backfill.verify_published(self.extended, self.staged, raw)
+
+    def test_publish_noop_rejects_split_origins_even_when_backfill_evidence_is_valid(self):
+        raw = json.dumps(self.staged).encode()
+        record = json.dumps(backfill.record_for(self.staged, raw, self.addition)).encode()
+        origins = {"tx1": self.extended, "tx2": self.original}
+
+        def read(replica, name):
+            if name == "version.json":
+                return json.dumps(origins[replica]).encode()
+            return record
+
+        with patch.object(backfill, "read_origin", side_effect=read), patch.object(backfill, "verify_patch_origin"):
+            for public in (self.original, self.extended):
+                with self.subTest(public=public):
+                    backfill.verify_published(public, self.staged, raw)
+                    with self.assertRaisesRegex(ValueError, "rerun it with the same target and baseline"):
+                        backfill.verify_origin_manifests(public)
+            origins["tx2"] = self.extended
+            backfill.verify_origin_manifests(self.extended)
+
+    def test_backfill_normalizes_signing_pin_for_both_apks(self):
+        expected = "ab" * 32
+        configured = ":".join(["AB"] * 32)
+        base = {"versionCode": 5012000, "sha256": self.addition["fromSha256"]}
+        staged = self.staged | {"apkName": "wotbtools-android-v6.1.0.apk"}
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(tmp)
+            with (patch.dict(os.environ, {"ANDROID_SIGNING_CERT_SHA256": configured}),
+                  patch.object(backfill, "fetch", return_value=(SimpleNamespace(exit_code=0), {})),
+                  patch.object(backfill, "latest_tool", side_effect=lambda name: name),
+                  patch.object(backfill, "verify_apk") as target, patch.object(backfill, "subprocess"),
+                  patch.object(backfill, "prepare_base", return_value=scratch / "source.apk") as source,
+                  patch.object(backfill, "get_tool", return_value="xdelta3"),
+                  patch.object(backfill.Path, "mkdir"),
+                  patch.object(backfill.delta, "build_for_target", return_value={"patches": [self.addition]})):
+                self.assertEqual(backfill.build_patch(base, staged, scratch / "staging.json", scratch), self.addition)
+            self.assertEqual(target.call_args.args[2].cert_sha256, expected)
+            self.assertEqual(source.call_args.args[4], expected)
 
     def test_failed_distribution_stops_before_receipts_and_manifest_writes(self):
         with tempfile.TemporaryDirectory() as tmp:

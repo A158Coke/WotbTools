@@ -116,6 +116,16 @@ def verify_published(manifest, staged, staged_raw):
             verify_patch_origin(replica, patch)
 
 
+def verify_origin_manifests(public):
+    origins = {replica: json.loads(read_origin(replica, "version.json")) for replica in REPLICAS}
+    mismatches = [replica for replica, manifest in origins.items() if manifest != public]
+    if mismatches:
+        raise ValueError(
+            f"Production manifest differs on {', '.join(mismatches)}. "
+            "If a delta backfill partially committed, rerun it with the same target and baseline."
+        )
+
+
 def plan_append(origins, public, staged, patch):
     if public not in origins.values():
         raise ValueError("Public manifest differs from both origin manifests")
@@ -149,7 +159,7 @@ def build_patch(base, target, target_evidence, scratch):
                       time.monotonic() + 300, target["apkSizeBytes"])
     if result.exit_code:
         raise ValueError("Verified target APK could not be read from Aliyun")
-    cert = os.environ["ANDROID_SIGNING_CERT_SHA256"]
+    cert = os.environ["ANDROID_SIGNING_CERT_SHA256"].replace(":", "").lower()
     aapt, signer = latest_tool("aapt"), latest_tool("apksigner")
     args = SimpleNamespace(repository=Path.cwd(), aapt=str(aapt), apksigner=str(signer), cert_sha256=cert)
     verify_apk(target_apk, target_evidence, args)
@@ -254,13 +264,17 @@ def main():
     check = commands.add_parser("verify-published")
     check.add_argument("production", type=Path)
     check.add_argument("staging", type=Path)
+    origins = commands.add_parser("verify-origin-manifests")
+    origins.add_argument("production", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "run":
             backfill(args.version, args.baseline, args.apply)
-        else:
+        elif args.command == "verify-published":
             raw = args.staging.read_bytes()
             verify_published(json.loads(args.production.read_bytes()), json.loads(raw), raw)
+        else:
+            verify_origin_manifests(json.loads(args.production.read_bytes()))
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Android delta backfill: {error}\n")
 
