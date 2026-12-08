@@ -123,3 +123,18 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 | 固定取第一层 | [255,0,0,255] | 失败 |
 
 恢复源码后两个分支与两组样本再次通过。所有权守卫仍校验布景模块没有接管该 uniform。该记录属于定向故障证据。
+
+## 装甲渲染与宿主接线证据
+
+冻结 Scene 样本在 `50103803f` 运行旧 oracle，在 `e11019e43` 运行接替者，后者已移除对应空遮挡与 RT 收缩文本用例。固定样本的结果为语义捕获 **6/7 → 7/7**，等价改名误报 **1/1 → 0/1**，无已捕获的语义故障丢失。新增捕获是面积条件中断仍沿用旧 streak。Before 矩阵 SHA-256 为 `6936512b84924744cd9a1bfbdc07a9e0d0d1dd75d03e16fd17b18a6b5749d202`，After 为 `631828648f9f0b02b664d99c1fc31d833d07d1f5597e4df524b0a3bac2f09f7a`。
+
+- `armorHighlight.lifecycle.test.ts` 和 `battleMarkerRuntime.wiring.test.ts` 运行实际目标与遮挡根选取、门控与主 pass 顺序。逐一破坏偏好、录像者模式、开镜、混合门控、记录瞄准点、地形遮挡根与宿主调用均失败。
+- `recorderCameraRuntime.scheduling.test.ts` 和 `sceneState.renderSettings.test.ts` 捕获开镜不预热、关闭开镜或退出录像者不释放、公开设置关闭不释放。移除作用域变化的反射刷新调用也会失败，保留图层转换验证。
+- `tankScene.context.test.ts` 捕获缺失 context lost 监听、清理遗漏及目标代际未失效；`browser-armor-mobile.mjs armor-context-lost-init` 在 Chrome 实跑通过。
+- `occlusionTracer.behavior.test.ts` 在飞行结束时间点检查释放，捕获将 `>=` 改为 `>`。`sessionLifecycle.prewarm.test.ts` 捕获等待挂载期间代际切换后仍继续构建。
+- 距离与相机预设测试直接走生产 binder。破坏相机方向或丢弃用户取景会失败。名册旧冲突来自历史 D 范围边界把两个 R case 纳入，现按旧 ID 排除，`hudFeed.roster.test.ts` 捕获缺失死亡判据与未清旧会话行。
+### 其余生命周期故障复核
+
+`battleRuntime.seek.test.ts` 由真实 `installTransport().seekTo` 驱动。断开射击游标重定或 transient rewind 分别使行为测试失败，恢复后不补播历史且新射击和反馈只发生一次，替代原 seek 源码接线断言。
+
+`mapWorld.lifecycle.test.ts` 捕获地图销毁遗漏，`MapPreview3DPane.wiring.test.js` 捕获缺少地图会话加载，`vehicleRuntime.failure.test.ts` 捕获半装载模型诊断丢失，`heatmap.lifecycle.test.ts` 捕获已释放主热图引用未清空。逐个恢复源码后相关测试通过。

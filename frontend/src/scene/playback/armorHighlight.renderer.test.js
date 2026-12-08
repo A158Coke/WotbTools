@@ -219,3 +219,51 @@ describe('armor renderer execution', () => {
     f.effect.dispose(); oldTarget.dispose()
   })
 })
+
+function renderTargetAt(f, distance, frames = 1) {
+  f.glb.position.z = -distance
+  f.scene.updateMatrixWorld(true)
+  f.renderer.setRenderTarget.mockClear()
+  for (let i = 0; i < frames; i++) f.effect.render(f.frame)
+  return f.renderer.setRenderTarget.mock.calls.findLast(([target]) => target)?.[0]
+}
+
+it('requires 90 uninterrupted frames at a quarter of the allocated bucket area', async () => {
+  const f = highlightFixture()
+  try {
+    await readyHighlight(f)
+    // 从最小目标开始，确认两种需求分别落在 128、192 和 256 的正方形 bucket。
+    const small = renderTargetAt(f, 50)
+    const medium = renderTargetAt(f, 42)
+    const large = renderTargetAt(f, 30)
+    expect([small.width, small.height, medium.width, medium.height, large.width, large.height])
+      .toEqual([128, 128, 192, 192, 256, 256])
+
+    expect(renderTargetAt(f, 42, 90), '[827:rt-over-quarter]').toBe(large)
+    expect(renderTargetAt(f, 50, 60)).toBe(large)
+    expect(renderTargetAt(f, 42)).toBe(large)
+    expect(renderTargetAt(f, 50, 89), '[827:rt-interrupted-streak]').toBe(large)
+    const shrunk = renderTargetAt(f, 50)
+    expect(shrunk, '[827:rt-quarter-shrink]').not.toBe(large)
+    expect([shrunk.width, shrunk.height]).toEqual([128, 128])
+  } finally {
+    f.effect.dispose()
+  }
+})
+
+it('starts the shrink window over after the render targets are released', async () => {
+  const f = highlightFixture()
+  try {
+    await readyHighlight(f)
+    const beforeRelease = renderTargetAt(f, 30)
+    expect(renderTargetAt(f, 50, 89), '[827:rt-before-release]').toBe(beforeRelease)
+    f.effect.releaseRenderTargets()
+
+    const recreated = renderTargetAt(f, 30)
+    expect(recreated).not.toBe(beforeRelease)
+    expect(renderTargetAt(f, 50, 89), '[827:rt-after-release-limits]').toBe(recreated)
+    expect(renderTargetAt(f, 50), '[827:rt-after-release-shrink]').not.toBe(recreated)
+  } finally {
+    f.effect.dispose()
+  }
+})

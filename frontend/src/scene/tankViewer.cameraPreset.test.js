@@ -1,46 +1,32 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs'
-import { URL as NodeURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
-import { transformWithEsbuild } from 'vite'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { armorCameraPreset, armorPresetGunPitch, armorPresetViewPlacement } from './viewer/cameraPresets.js'
+import { bindTankTransport } from './tankViewer/tankTransport.js'
 
-const source = readFileSync(new NodeURL('./tankViewer/tankTransport.ts', import.meta.url), 'utf8')
-const presetSource = (await transformWithEsbuild(source.slice(
-  source.indexOf('function setCameraPreset('),
-  source.indexOf('function applyUrlOptionsOnce('),
-), 'tankPreset.ts', { loader: 'ts' })).code
-
-function bindPreset(camera, controls) {
-  return new Function('THREE', 'camera', 'controls', 'armorPresetGunPitch', 'armorCameraPreset', 'armorPresetViewPlacement', `
-    const byId = (id) => document.getElementById(id);
-    const destroyed = false, contextLost = false, ARMOR_REF_DIST = 15;
-    const QP = new URLSearchParams();
-    // #820 拆分后：模型/世界米制 owner = modelLifecycle.ts（ml），炮塔/炮管 owner = turretRig.ts（rig），
-    // 瞄准设备 owner = equipmentState.ts（eqs），轨迹 owner = trajectoryCard.ts（tc）。
-    const ml = { models: { tankModel: { matrixWorld: new THREE.Matrix4() }, armorModel: {} } };
-    const rig = {
+function bindPreset(camera, controls, query = '') {
+  const host = {
+    destroyed: false, contextLost: false, ARMOR_REF_DIST: 15, QP: new URLSearchParams(query),
+    camera, controls, ml: { models: { tankModel: new THREE.Group(), armorModel: new THREE.Group() } },
+    rig: {
       gunPoseMatrix: new THREE.Matrix4(),
       getArmorPivotGun: () => new THREE.Vector3(0, 0, 2),
-      updateTurretGun: (turret, gun) => { currentTurretDeg = turret; currentGunDeg = gun; },
-    };
-    const eqs = { effectivePitchDevice: () => false, getPitchDeviceBonusValue: () => 0 };
-    const tc = { tidyTrajectory: () => {} };
-    let invalidated = 0;
-    const invalidateJudgment = () => { invalidated++; };
-    let currentTurretDeg = 0, currentGunDeg = 0;
-    const pitchAtBearing = () => ({ down: -20, up: 20 });
-    const currentConfig = () => ({ pitch_limits: { down: -20, up: 20 } });
-    const S = {
-      destroyed: false, contextLost: false, ARMOR_REF_DIST: 15, QP: new URLSearchParams(),
-      ml, rig, eqs, tc, camera, controls, currentConfig, invalidateJudgment,
-      currentTurretDeg: 0, currentGunDeg: 0,
-    };
-    ${presetSource}
-    return { setCameraPreset: (kind, opts) => setCameraPreset(S, kind, opts), pose: () => ({ turretDeg: S.currentTurretDeg, gunDeg: S.currentGunDeg }), invalidatedCount: () => invalidated };
-  `)(THREE, camera, controls, armorPresetGunPitch, armorCameraPreset, armorPresetViewPlacement)
+      updateTurretGun: vi.fn(),
+    },
+    eqs: { effectivePitchDevice: () => false },
+    dl: { populateShellSelector: vi.fn(), getShooterShells: () => [] },
+    tankData: { configs: [{ pitch_limits: { min: -20, max: 20 } }] },
+    invalidateJudgment: vi.fn(),
+    currentTurretDeg: 0, currentGunDeg: 0,
+  }
+  host.dl.getCurrentConfigIdx = () => 0
+  Object.assign(host, bindTankTransport(() => host))
+  return {
+    setCameraPreset: host.setCameraPreset,
+    applyUrlOptionsOnce: host.applyUrlOptionsOnce,
+    pose: () => ({ turretDeg: host.currentTurretDeg, gunDeg: host.currentGunDeg }),
+    invalidatedCount: () => host.invalidateJudgment.mock.calls.length,
+  }
 }
 
 function makeScene() {
@@ -143,9 +129,9 @@ describe('装甲相机预设保留用户取景（preserveView）', () => {
 
   it('无 preserveView（URL 首载）保持完整预设摆位：target = 炮线枢轴、距离 = 15m', () => {
     const { canvas, camera, controls } = makeScene()
-    const preset = bindPreset(camera, controls)
+    const preset = bindPreset(camera, controls, 'camview=front&heatmap=0')
     try {
-      expect(preset.setCameraPreset('front')).toBe(true)
+      preset.applyUrlOptionsOnce()
       expect(controls.target.toArray()).toEqual([0, 0, 2])
       expect(camera.position.distanceTo(controls.target)).toBeCloseTo(15, 8)
     } finally {

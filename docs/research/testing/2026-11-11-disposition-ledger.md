@@ -122,12 +122,12 @@
 | 140 | suspension 只标 stale | R: markPickBoundsStale spy、computeBoundingSphere 不调用 | MED |
 | 149 | armorhl 默认关 | D（prefOf 单测在别处） | LOW |
 | 153 | 精确挂载配置 | R: 缺挂载件 → 无高亮（不用最近回退） | MED |
-| 160/167 | RT 释放路径 | R: recorder scoped→unscoped / pref-off → releaseRenderTargets spy | MED |
+| 160/167 | RT 释放路径 | R: recorderCameraRuntime.scheduling.test.ts + sceneState.renderSettings.test.ts，退出开镜／关闭设置使真实宿主调用释放 | MED |
 | 176 | 遮挡剔除批 AABB 优先 | R: armorHighlight markOccluders box/sphere 路径 | MED |
 | 186 | spacedRect UV 公式 | PK（GLSL）+ R-lite: RT bucket 尺寸数值 | MED |
 | 200 | perfFrame 统计接线 | R（并入 124 harness） | LOW |
 | 208 | 遮挡根=语义清单 | R: occluderRoots() 返回确切数组（stub deps） | MED |
-| 224 | SNIPER 预热 | R: scoped 转换 → prewarmArmorHighlight spy | MED |
+| 224 | SNIPER 预热 | R: recorderCameraRuntime.scheduling.test.ts 以记录时间轴进入开镜验证预热 | MED |
 | 230 | 零遮挡快路径 | R: 空 roots → 深度 pass 不调用 | MED |
 | 238 | RT 收缩迟滞 90 帧 | R: 90 帧序列 → RT 变小；release → 重置 | MED |
 
@@ -297,5 +297,5 @@ Chrome 158 的 home-glass-accessibility 场景在 reduce、contrast 和两者同
 ## 备注
 
 - 所有 REWRITE 锚点（owner 模块导出）已在映射当日验证存在；实施时需重新核对（探针曾临时改写生产源）。
-- tankViewer.distance/cameraPreset 的 K 依赖源码切片执行；若 #827 后续禁止切片，需把 setter/preset 逻辑迁入可注入 owner（生产改动，另行决策）。
+- tankViewer.distance/cameraPreset 已运行生产 bindTankTransport、真实 OrbitControls 与 URL 首载入口。
 - PK 项合计约 34 处，须用户逐条复核后才能删除或保留。

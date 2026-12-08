@@ -152,7 +152,8 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
       canonicalVehicles: () => [],
       invalidate: () => {},
     })
-    const render = vi.fn()
+    const passes: string[] = []
+    const render = vi.fn(() => { passes.push('main') })
     const S = {
       ...createSceneHost({ container: document.createElement('div'), store: createPlaybackStore() }),
       renderer: { render, info: { autoReset: true, reset: vi.fn() }, domElement: { style: {} } },
@@ -169,7 +170,7 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
       mapWorld: { animLayerMats: () => [], mapScenery: () => null, hasDynamicFog: () => false, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
       cameraRuntime: {
         cam: () => 'free', cameraDriven: () => false, cameraBlend: () => false, fovRestore: () => false,
-        flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => {}, armorStats: () => ({}),
+        flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => { passes.push('armor') }, armorStats: () => ({}),
       },
       clampOrbitCameraToTerrain: () => {},
       clampCameraTarget: () => {},
@@ -196,6 +197,7 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
     setDirty(true)
     animate()
     expect(render).toHaveBeenCalledTimes(1)
+    expect(passes).toEqual(['main', 'armor'])
     expect(ring().visible).toBe(true)
     expect(ring().geometry.boundingSphere!.center.x).toBeCloseTo(1, 5)
     const firstX = lastTargetAnchor().x

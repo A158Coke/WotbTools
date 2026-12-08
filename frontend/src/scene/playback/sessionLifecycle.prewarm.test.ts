@@ -114,6 +114,27 @@ describe(':1283 场景就绪时的着色器预热时序', () => {
     expect(deps.store.assetStage).toBe(false)
   })
 
+  it.each(['map', 'models'] as const)('切换会话时仍在等待 %s：旧会话完成 I/O 后不预热、不开播', async (phase) => {
+    const { deps, order } = makeDeps()
+    let release!: () => void
+    const wait = new Promise<void>((resolve) => { release = resolve })
+    if (phase === 'map') deps.loadMapImage = vi.fn(() => wait)
+    else deps.applyGlbToggle = vi.fn(() => wait)
+    const awaited = phase === 'map' ? deps.loadMapImage : deps.applyGlbToggle
+    const handle = createSessionLifecycle(deps)
+    const epoch = handle.sessionEpoch()
+    const pending = handle.startPlayback(epoch)
+    await vi.waitFor(() => expect(awaited).toHaveBeenCalledOnce())
+    handle.invalidateLoadingTokens()
+    expect(handle.sessionEpoch()).toBeGreaterThan(epoch)
+    release()
+    expect(await pending).toBe(false)
+    expect(order).not.toContain('prewarmShaders')
+    expect(order).not.toContain('setPlaying')
+    if (phase === 'map') expect(order).not.toContain('buildVehicles')
+    expect(order).not.toContain('buildRoster')
+  })
+
   it('过期会话（epoch 失效）：不预热、不开播', async () => {
     const { deps, order } = makeDeps()
     const handle = createSessionLifecycle(deps)
