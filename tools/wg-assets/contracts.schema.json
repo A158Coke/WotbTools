@@ -1,0 +1,339 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "schema",
+        "provider",
+        "channel",
+        "platform",
+        "profile",
+        "selection",
+        "source_records",
+        "package",
+        "overlays",
+        "supplements",
+        "retrieval",
+        "baseline",
+        "distribution"
+      ],
+      "properties": {
+        "schema": {"const": "wg-source-v1"},
+        "provider": {"const": "wg"},
+        "channel": {"enum": ["steam-international-windows", "wgc-international-windows"]},
+        "platform": {"const": "windows"},
+        "profile": {"const": "wg-win-dvpl-v1"},
+        "selection": {
+          "type": "object",
+          "required": ["profile", "channel", "documented_client_version", "overlays"],
+          "properties": {
+            "profile": {"const": "wg-win-dvpl-v1"},
+            "channel": {"enum": ["steam-international-windows", "wgc-international-windows"]},
+            "app_id": {"type": "string", "minLength": 1},
+            "depot_id": {"type": "string", "minLength": 1},
+            "depot_manifest_id": {"type": "string", "minLength": 1},
+            "steam_build_id": {"type": "string", "minLength": 1},
+            "documented_client_version": {"type": "string", "minLength": 1},
+            "overlays": {"type": "array", "items": {"type": "object"}},
+            "wgc_build": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": true,
+          "allOf": [
+            {
+              "if": {"properties": {"channel": {"const": "steam-international-windows"}}},
+              "then": {"required": ["app_id", "depot_id", "depot_manifest_id", "steam_build_id"]}
+            },
+            {
+              "if": {"properties": {"channel": {"const": "wgc-international-windows"}}},
+              "then": {"required": ["wgc_build"]}
+            }
+          ]
+        },
+        "source_records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "path", "sha256"],
+            "properties": {
+              "kind": {"type": "string", "minLength": 1},
+              "path": {"type": "string", "minLength": 1},
+              "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+            },
+            "additionalProperties": true
+          },
+          "minItems": 1
+        },
+        "package": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state"],
+              "properties": {"state": {"const": "not_provided"}},
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["state", "path", "sha256"],
+              "properties": {
+                "state": {"const": "provided"},
+                "path": {"type": "string", "minLength": 1},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+              },
+              "additionalProperties": true
+            }
+          ]
+        },
+        "overlays": {"type": "array", "items": {"type": "object"}},
+        "supplements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["purpose", "path", "sha256", "allowed_fields", "language"],
+            "properties": {
+              "purpose": {"type": "string", "minLength": 1},
+              "path": {"type": "string", "minLength": 1},
+              "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "allowed_fields": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "language": {"enum": ["en", "ru", "zh-Hans"]}
+            },
+            "additionalProperties": true
+          }
+        },
+        "retrieval": {
+          "type": "object",
+          "required": ["locator", "acquisition"],
+          "properties": {"locator": {"type": "string", "minLength": 1}, "acquisition": {"type": "string", "minLength": 1}},
+          "additionalProperties": true
+        },
+        "distribution": {"enum": ["private", "approved"]},
+        "baseline": {
+          "type": "object",
+          "required": ["dataset", "release", "manifestSha256", "contentDigest"],
+          "properties": {
+            "dataset": {"type": "string", "minLength": 1},
+            "release": {"type": "string", "minLength": 1},
+            "manifestSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "contentDigest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+          },
+          "additionalProperties": true
+        },
+        "comparison": {"type": "object"},
+        "visualRefresh": {"type": "object"},
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["tankId", "nation", "stem", "source_ref", "reason"],
+            "properties": {
+              "tankId": {"type": "integer"},
+              "nation": {"type": "string", "minLength": 1},
+              "stem": {"type": "string", "minLength": 1},
+              "source_ref": {"type": "string", "minLength": 1},
+              "reason": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "required": [
+        "schema",
+        "sample_id",
+        "selection",
+        "lock_state",
+        "identity",
+        "identity_sha256",
+        "source_proof",
+        "validation",
+        "blockers"
+      ],
+      "properties": {
+        "schema": {"const": "wg-sample-lock-v1"},
+        "sample_id": {"type": "string", "minLength": 1},
+        "selection": {
+          "type": "object",
+          "required": ["profile", "channel", "documented_client_version", "overlays"],
+          "properties": {
+            "profile": {"const": "wg-win-dvpl-v1"},
+            "channel": {"enum": ["steam-international-windows", "wgc-international-windows"]},
+            "app_id": {"type": "string", "minLength": 1},
+            "depot_id": {"type": "string", "minLength": 1},
+            "depot_manifest_id": {"type": "string", "minLength": 1},
+            "steam_build_id": {"type": "string", "minLength": 1},
+            "documented_client_version": {"type": "string", "minLength": 1},
+            "overlays": {"type": "array", "items": {"type": "object"}},
+            "wgc_build": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": true,
+          "allOf": [
+            {
+              "if": {"properties": {"channel": {"const": "steam-international-windows"}}},
+              "then": {"required": ["app_id", "depot_id", "depot_manifest_id", "steam_build_id"]}
+            },
+            {
+              "if": {"properties": {"channel": {"const": "wgc-international-windows"}}},
+              "then": {"required": ["wgc_build"]}
+            }
+          ]
+        },
+        "lock_state": {"enum": ["locked", "unverified"]},
+        "identity": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "required": [
+                "profile",
+                "provider",
+                "channel",
+                "platform",
+                "build",
+                "display_version",
+                "input_kind",
+                "input_manifest_sha256",
+                "version_file",
+                "languages",
+                "package",
+                "roster",
+                "source_locator"
+              ],
+              "properties": {
+                "profile": {"type": "string", "minLength": 1},
+                "provider": {"type": "string", "minLength": 1},
+                "channel": {"type": "string", "minLength": 1},
+                "platform": {"type": "string", "minLength": 1},
+                "build": {"type": "string", "minLength": 1},
+                "display_version": {"type": "string", "minLength": 1},
+                "input_kind": {"const": "extracted-data-directory"},
+                "input_manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "version_file": {
+                  "type": "object",
+                  "required": ["path", "raw_sha256", "decoded_sha256", "observed_value"],
+                  "properties": {
+                    "path": {"type": "string", "minLength": 1},
+                    "raw_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "decoded_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "observed_value": {"type": "string", "minLength": 1}
+                  },
+                  "additionalProperties": true
+                },
+                "languages": {"const": ["en", "zh-Hans"]},
+                "package": {"type": "object"},
+                "roster": {
+                  "type": "object",
+                  "required": ["source_sha256", "target_sha256", "exclusions_sha256"],
+                  "properties": {
+                    "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "target_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "exclusions_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+                  },
+                  "additionalProperties": true
+                },
+                "source_locator": {"type": "object"}
+              },
+              "additionalProperties": true
+            }
+          ]
+        },
+        "identity_sha256": {"oneOf": [{"type": "null"}, {"type": "string", "pattern": "^[0-9a-f]{64}$"}]},
+        "source_proof": {"type": ["null", "object"]},
+        "validation": {
+          "type": "object",
+          "required": ["state"],
+          "properties": {"state": {"enum": ["passed", "not_run", "failed"]}},
+          "additionalProperties": true
+        },
+        "blockers": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {"properties": {"lock_state": {"const": "locked"}}},
+          "then": {
+            "properties": {
+              "identity": {"type": "object"},
+              "identity_sha256": {"type": "string"},
+              "source_proof": {"type": "object"},
+              "blockers": {"maxItems": 0}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "required": [
+        "schema",
+        "profile",
+        "upstream",
+        "files",
+        "runtime",
+        "normalization_version",
+        "normalization_epoch",
+        "languages",
+        "allowed_supplement_fields",
+        "consumer_contract",
+        "icon_inventory_sha256",
+        "exclusions"
+      ],
+      "properties": {
+        "schema": {"const": "wg-assets-tools-v1"},
+        "profile": {"const": "wg-win-dvpl-v1"},
+        "upstream": {
+          "type": "object",
+          "required": ["repository", "commit"],
+          "properties": {
+            "repository": {"type": "string", "minLength": 1},
+            "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
+          },
+          "additionalProperties": true
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "sha256"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+            },
+            "additionalProperties": true
+          }
+        },
+        "runtime": {
+          "type": "object",
+          "required": ["platform", "python", "rust_toolchain", "dependencies", "cargo_lock_sha256", "agent_binary"],
+          "properties": {
+            "platform": {"type": "string", "minLength": 1},
+            "python": {"type": "string", "minLength": 1},
+            "rust_toolchain": {"type": "string", "minLength": 1},
+            "dependencies": {"type": "object"},
+            "cargo_lock_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "agent_binary": {
+              "type": "object",
+              "required": ["sha256", "path"],
+              "properties": {
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "path": {"type": "string", "minLength": 1}
+              },
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": true
+        },
+        "normalization_version": {"type": "integer"},
+        "normalization_epoch": {"type": "string", "minLength": 1},
+        "languages": {"const": ["en", "zh-Hans"]},
+        "allowed_supplement_fields": {"type": "object"},
+        "consumer_contract": {"type": "object"},
+        "icon_inventory_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "exclusions": {"type": "object"}
+      },
+      "additionalProperties": true
+    }
+  ]
+}

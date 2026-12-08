@@ -138,7 +138,8 @@ describe('Sniper 穿深着色接线', () => {
 
   it('装甲 RT 按目标矩形分配：视口偏移相机 + spacedRect 采样映射（full → rect 局部）', () => {
     const hl = readFileSync(resolve(__dirname, 'playback/armorHighlight.ts'), 'utf8')
-    expect(hl).toMatch(/armorCamera\.setViewOffset\(size\.x, size\.y, scissor\.x, size\.y - \(scissor\.y \+ scissor\.w\), scissor\.z, scissor\.w\)/)
+    expect(hl).toMatch(/composeArmorViewOffset\(camera\.view, scissor, size\)/)
+    expect(hl).toMatch(/armorCamera\.setViewOffset\(\s*armorView\.fullWidth, armorView\.fullHeight,/)
     expect(hl).toMatch(/bucketedRtSize\(scissor\.z, size\.x\)/)
     expect(hl).toMatch(/bindBuffers\(target, camera, spacedRect\)/)
     const shaders = ['viewer/armorShaders.ts', 'viewer/armorPrimaryShader.ts'].map(path => readFileSync(resolve(__dirname, path), 'utf8')).join('\n')

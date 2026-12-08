@@ -1,0 +1,58 @@
+{
+  "blockers": [],
+  "identity": {
+    "build": "11.22.0.30_7407179 release/11.22.0 WOTB_Win7_WGC",
+    "channel": "wgc-international-windows",
+    "display_version": "release/11.22.0",
+    "input_kind": "extracted-data-directory",
+    "input_manifest_sha256": "c6d24f70bf60b5a5bb8ccbc04306de826dcc78c851c73fb72c76c7dba308d3b7",
+    "languages": [
+      "en",
+      "zh-Hans"
+    ],
+    "package": {
+      "state": "not_provided"
+    },
+    "platform": "windows",
+    "profile": "wg-win-dvpl-v1",
+    "provider": "wg",
+    "roster": {
+      "exclusions_sha256": "3a063e156ec401d93cc150ebc57ab7520b9596874879d07e13864944e4f67d91",
+      "source_sha256": "1a216a4e4813e034fc2f251588f80ec8c477dcf26ab24e612f47692254605534",
+      "target_sha256": "d953372595c0e86ec27eccb17b8ee6e457b9b80a3d4719dab50672f8b71b6a93"
+    },
+    "source_locator": {
+      "wgc_build": "11.22.0.6639"
+    },
+    "version_file": {
+      "decoded_sha256": "85a1d14d3903fa8a8341b4392b637a405fcdabf7a591087101bede7832850716",
+      "observed_value": "11.22.0.30_7407179 release/11.22.0 WOTB_Win7_WGC",
+      "path": "version.txt.dvpl",
+      "raw_sha256": "fb81425b0437b48ff0c28fb26c71240418e6b93f67043ec459ad7a2b9371850c"
+    }
+  },
+  "identity_sha256": "e30319e0a70327902f7d3cda34d014bff4b471bb83680fe2c60108e256266f70",
+  "lock_state": "locked",
+  "sample_id": "wg-wgc-win-11220-6639",
+  "schema": "wg-sample-lock-v1",
+  "selection": {
+    "channel": "wgc-international-windows",
+    "documented_client_version": "11.22.0.30_7407179 release/11.22.0 WOTB_Win7_WGC",
+    "overlays": [],
+    "profile": "wg-win-dvpl-v1",
+    "wgc_build": "11.22.0.6639"
+  },
+  "source_proof": {
+    "records": [
+      {
+        "kind": "wgc-game-info",
+        "sha256": "9afe54debd9fd7797f20130735d9a784bca1d71e20102f48ba8fe53f01b75c76"
+      }
+    ]
+  },
+  "validation": {
+    "report_sha256": null,
+    "state": "not_run",
+    "tool_identity_sha256": null
+  }
+}

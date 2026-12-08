@@ -5,13 +5,18 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { serveBundle } = require('./protocol.cjs')
 
+const { digest } = require('./bundle-policy.cjs')
+const documents = {
+  'index.html': { sha256: digest('<script>window.boot=true</script>'), inlineScriptHashes: [digest('window.boot=true')] },
+}
+
 test('应用协议返回可执行资源的正确类型，HTML 刷新不会吞掉缺失资源', async t => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'wotb-protocol-')))
   t.after(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, 'assets'))
   await writeFile(join(dir, 'index.html'), '<script>window.boot=true</script>')
   await writeFile(join(dir, 'assets', 'parser.wasm'), Uint8Array.of(0, 97, 115, 109))
-  const get = (path, headers) => serveBundle(dir, new Request('wotbtools://app' + path, { headers }), async url => new Response(await readFile(new URL(url))))
+  const get = (path, headers) => serveBundle({ root: dir, documents }, new Request('wotbtools://app' + path, { headers }), async url => new Response(await readFile(new URL(url))))
   const { isAppPage } = require('./desktop-config.cjs')
   for (const path of ['/download', '/download/android', '/download/windows']) {
     for (const suffix of ['', '/?lang=en']) {
@@ -33,7 +38,7 @@ test('应用协议返回可执行资源的正确类型，HTML 刷新不会吞掉
   assert.equal(wasm.headers.get('Content-Type'), 'application/wasm')
   assert.equal((await wasm.arrayBuffer()).byteLength, 4)
   for (const url of ['wotbtools://foreign/', 'wotbtools://app/%2e%2e%2foutside', 'wotbtools://app/C%3a/Windows']) {
-    assert.equal((await serveBundle(dir, new Request(url), () => assert.fail('unexpected read'))).status, 403)
+    assert.equal((await serveBundle({ root: dir, documents }, new Request(url), () => assert.fail('unexpected read'))).status, 403)
   }
 })
 
@@ -49,7 +54,7 @@ test('比较 Worker、Pyodide 和引擎 ZIP 以包内资源从应用协议加载
     ['compare-python/pyodide.asm.wasm', 'application/wasm', Buffer.of(0, 97, 115, 109)],
     ['assets/sources-test.zip', null, Buffer.of(80, 75, 3, 4)],
   ]
-  const get = path => serveBundle(dir, new Request('wotbtools://app/' + path, {
+  const get = path => serveBundle({ root: dir, documents }, new Request('wotbtools://app/' + path, {
     headers: { Accept: 'text/html' },
   }), async url => new Response(await readFile(new URL(url))))
   for (const [file, type, bytes] of files) {

@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { Box3, Frustum, Group, Material, Mesh, Object3D, PerspectiveCamera, Scene, Sphere, WebGLRenderer } from 'three'
 import type { AimedVehicleCandidate } from './armorHighlightPick.js'
-import { bucketedRtSize, cropFrustum, OCCLUDER_LAYER, screenRect, spacedRectOf } from './armorHighlightPick.js'
+import { bucketedRtSize, composeArmorViewOffset, cropFrustum, OCCLUDER_LAYER, screenRect, spacedRectOf } from './armorHighlightPick.js'
 import { createArmorTargets } from './armorHighlightTargets.js'
 import type { BuiltTarget } from './armorHighlightTargets.js'
 import { createLoadRetry } from './armorHighlightPolicy.js'
@@ -315,7 +315,12 @@ export function createArmorHighlight({ renderer, assetProvider, signal: outerSig
     shaders.resUniform.value.copy(size)
     spacedRectOf(scissor.x, scissor.y, scissor.z, scissor.w, size.x, size.y, spacedRect)
     armorCamera.copy(camera)
-    armorCamera.setViewOffset(size.x, size.y, scissor.x, size.y - (scissor.y + scissor.w), scissor.z, scissor.w)
+    const armorView = composeArmorViewOffset(camera.view, scissor, size)
+    armorCamera.setViewOffset(
+      armorView.fullWidth, armorView.fullHeight,
+      armorView.offsetX, armorView.offsetY,
+      armorView.width, armorView.height,
+    )
     armorCamera.updateProjectionMatrix()
     bindBuffers(target, camera, spacedRect)
     for (const rt of [stateRT, spacedRT]) {

@@ -12,6 +12,7 @@ $wasm = Join-Path $env:RUNNER_TEMP $pin.artifact.asset
 curl.exe -fsSL --retry 2 --proto '=https' --proto-redir '=https' -o $wasm "$($pin.repo)/releases/download/$($pin.artifact.release)/$($pin.artifact.asset)"
 if ((Get-FileHash $wasm).Hash -ne $pin.artifact.sha256) { throw 'Wrong WASM archive' }
 python scripts/agent-wasm-artifact.py ingest $wasm $pin.ref $pin.artifact.release "common/assets/wasm/$($pin.ref)"
+& "$PSScriptRoot/archive.test.ps1"
 Push-Location desktop/windows
 try {
     npm ci --ignore-scripts --no-audit
@@ -22,9 +23,10 @@ try { node --test '*.test.mjs' } finally { Pop-Location }
 Push-Location frontend
 try {
     pnpm install --frozen-lockfile
-    pnpm exec vitest run windowsAuthProvider WindowsLoginDialog tournamentPointsExport TournamentPointsPage useAuth windowsDownload HomePage app/router.test
+    pnpm exec vitest run assetBase.test windowsAuthProvider WindowsLoginDialog tournamentPointsExport TournamentPointsPage useAuth windowsDownload HomePage app/router.test
     pnpm run build
     node scripts/browser-downloads.mjs
+    node ../desktop/windows/browser-security.mjs
 } finally { Pop-Location }
 $archive = Join-Path $env:RUNNER_TEMP 'electron-v45.6.1-win32-x64.zip'
 curl.exe -fsSL --retry 2 --proto '=https' --proto-redir '=https' -o $archive 'https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-win32-x64.zip'

@@ -27,7 +27,7 @@ export type BattleEvent = components['schemas']['BattleEvent']
 export type PointsSample = components['schemas']['PointsSample']
 export type BaseStateTransition = components['schemas']['BaseStateTransition']
 
-export interface PlaybackReloadTelemetry extends Pick<AgentPlaybackFacet, 'reloads' | 'reload_effective' | 'shots'> {
+export interface PlaybackReloadTelemetry extends Pick<AgentPlaybackFacet, 'reloads' | 'reload_states' | 'reload_effective' | 'shots'> {
   vehicles: Array<Pick<AgentVehicleTrack, 'eid' | 'account_id' | 'team' | 'tank_id' | 'shell_ids' | 'max_hp' | 'config_idx' | 'burst_size' | 'turret_local' | 'gun_local'>>
   timeOrigin: number
   friendlyTeam: number | null

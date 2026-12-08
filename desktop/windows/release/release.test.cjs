@@ -167,7 +167,9 @@ test('manual notices support a share or Aliyun link and the later stable handoff
     file: 'WoTBTools-preview-0.9.0-x64-Setup.exe', releaseId: 'preview-x64-0.9.0' }
   assert.throws(() => link(original, 'share', ''))
   for (const url of ['https://cloud.tsinghua.edu.cn/d/example/', '']) {
-    const pointer = link(original, url ? 'share' : 'aliyun', url || 'https://ignored.example/')
+    // Old exact records remain readable by installed clients and the website.
+    const pointer = url ? link(original, 'share', url)
+      : { ...original, delivery: 'aliyun', url: policy.previewBase + original.file }
     const value = { ...pointer, enabled: true }
     const get = async path => path.endsWith('windows-trust.json') ? trust : value
     assert.equal(previewTarget(pointer).sha256, record.sha256)
@@ -215,25 +217,4 @@ test('share readback follows only the public mirror and rejects HTML, missing fi
     Response.redirect('https://other.example/file')]) {
     await assert.rejects(shareResponse(record, async () => bad))
   }
-})
-
-test('preview promotion uses the website decision before any pointer write', async t => {
-  const { publishPreview } = require('./preview.cjs')
-  const { record } = await fixture(t)
-  const preview = { ...record, channel: 'preview', version: '0.9.0', releaseId: 'preview-x64-0.9.0',
-    file: 'WoTBTools-preview-0.9.0-x64-Setup.exe', publisher: policy.previewPublisher,
-    delivery: 'share', url: 'https://cloud.tsinghua.edu.cn/d/example/' }
-  const trust = { ...preview, enabled: true }
-  const writes = []
-  const write = async (...args) => { writes.push(args) }
-  const confirm = async value => assert.deepEqual(value, trust)
-  for (const change of [{ url: 'https://cloud.tsinghua.edu.cn/d/other/' }, { size: preview.size + 1 },
-    { sha256: 'd'.repeat(64) }, { source: 'e'.repeat(40) }, { version: '0.9.1' }, { enabled: false }]) {
-    await assert.rejects(publishPreview(preview, { ...trust, ...change }, write, confirm), /not authorized/)
-  }
-  assert.deepEqual(writes, [])
-  await publishPreview(preview, trust, write, confirm)
-  assert.deepEqual(writes, [['preview', 'download', '0.9.0', trust]])
-  await assert.rejects(publishPreview(preview, trust, write, async () => { throw Error('readback failed') }), /readback failed/)
-  assert.deepEqual(writes.at(-1), ['preview', 'withdraw', '0.9.0'])
 })

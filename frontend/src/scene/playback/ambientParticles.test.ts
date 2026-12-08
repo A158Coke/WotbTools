@@ -23,6 +23,27 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('repeats steady map force windows on the effect cycle', async () => {
+    const steady = entry({ ...base, wind: undefined, countVariation: 0, lifeVariation: 0,
+      constantForces: [{ mode: 2, power: [2, 0, 0], window: [0, 5] }] })
+    const build = async (row: Entry, mapParticles = true) => {
+      const scene = new THREE.Scene()
+      scene.userData.ambientParticles = [row]
+      return buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } },
+        null, { mapParticles })
+    }
+    const mapped = await build(steady)
+    expect(mapped.materials[0].uniforms.uForceCycle.value).toBe(1000)
+    expect(mapped.materials[0].vertexShader).toContain('mod(layerTime, uForceCycle)')
+    // Attachment particle paths do not opt into the map forcing clock.
+    const attachment = await build(steady, false)
+    expect(attachment.materials[0].uniforms.uForceCycle.value).toBe(0)
+    const explicit = await build(entry({ ...steady, forceCycle: 12 }))
+    expect(explicit.materials[0].uniforms.uForceCycle.value).toBe(12)
+    const finite = await build(entry({ ...steady, mapSingleCycle: true, birthWindow: [0, 1] }))
+    expect(finite.materials[0].uniforms.uForceCycle.value).toBe(0)
+  })
+
   it('uses finite deterministic births for a map burst and keeps the interval until a native restart', () => {
     const burst = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0.25, 0.5],
       startEvent: 'battleStart', offset: 12.125, stopAt: 12.25, stretchVelocity: [1, 0.8] })

@@ -2,10 +2,9 @@ const { site, identity, assets } = require('./hosted-policy.cjs')
 
 const { isDownloadPage } = require('./protocol.cjs')
 
-const clientId = 'wotbtools-windows'
-const callback = 'http://127.0.0.1:49173/windows/'
+const { windowsClientId: clientId, callback, realm } = require('./bundle-policy.cjs').config
 const providers = new Set(['idp-qq', 'wargaming-asia', 'wargaming-eu', 'wargaming-na', 'local'])
-const production = { site, assets, issuer: identity + '/realms/wotbtools' }
+const production = { site, assets, issuer: identity + '/realms/' + realm }
 
 function isAppPage(value) {
   const url = URL.parse(value)

@@ -293,3 +293,18 @@ test('network failure exposes only the controlled login code', async () => {
   await assert.rejects(f.start().login('idp-qq'), { code: 'network', message: 'network' })
   assert.equal(f.saved, null)
 })
+
+test('production login opens the Windows authorization URL and cancels locally', async () => {
+  let opened
+  const auth = desktopAuth({
+    ...require('./desktop-config.cjs').production,
+    store: { requireAvailable() {}, clear() {}, read: () => null },
+    request: assert.fail,
+    open: async value => { opened = new URL(value); auth.cancel() },
+  })
+  assert.equal(await auth.login('idp-qq'), null)
+  assert.equal(opened.origin, 'https://auth.wotbtools.com')
+  assert.equal(opened.pathname, '/realms/wotbtools/protocol/openid-connect/auth')
+  assert.equal(opened.searchParams.get('client_id'), 'wotbtools-windows')
+  assert.equal(opened.searchParams.get('redirect_uri'), 'http://127.0.0.1:49173/windows/login')
+})
