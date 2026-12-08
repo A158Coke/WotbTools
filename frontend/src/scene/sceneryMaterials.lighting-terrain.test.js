@@ -80,10 +80,8 @@ describe('照明与地形材质合同', () => {
     for (const name of used) {
       expect(decls.has(name), `地面片元用到 ${name} 但未声明`).toBe(true)
     }
-    const vat = gpSrc.indexOf('uniform vec4 uHbSoft;')
-    expect(vat).toBeGreaterThan(-1)
     expect(src).not.toMatch(/uniform sampler2D uCM;/)
-    expect(src).not.toMatch(/uniform vec4 uHbSoft;/)
+    expect(src).not.toMatch(/\buniform\s+\w+\s+uHbSoft\s*;/)
   })
 
 
@@ -221,13 +219,6 @@ describe('照明与地形材质合同', () => {
     const gdSrc = readSrc(resolve(here, 'groundGeometryData.ts'), 'utf8')
     expect(gdSrc).toMatch(/buildAdaptiveTerrain\(\{/)
     expect(mapWorldSrc).toMatch(/buildGroundGeometryTyped\(\{/)
-  })
-
-
-
-  it('地面分层混合 uniform 类型对齐：uHbSoft 必须 vec4（曾误写 float ⇒ 值 NaN ⇒ 地面取错层色）', () => {
-    expect(gpSrc).toMatch(/uniform vec4 uHbSoft;/)
-    expect(gpSrc).not.toMatch(/uniform float uHbSoft;/)
   })
 
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { sampleHeightBlend } from './shader-check-height-blend.js'
 import {
   makeLightmappedMaterial, makeBlendLayerMaterial, makeSkyMaterial,
   makeBillboardMaterial, makeBlendByAngleMaterial, makeSpeedtreeStaticMaterial, makeWaterMaterial,
@@ -454,6 +455,17 @@ ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh)
   waterLogScene.add(new THREE.Mesh(ultraWaterGeometry, makeUltraWater()))
   logRenderer.render(waterLogScene, camera)
   built.push('water(ULTRA WRO, logdepth)')
+  const heightBlend = [
+    { scenario: 'height-blend', samples: sampleHeightBlend(renderer) },
+    { scenario: 'height-blend-scaled-logdepth', samples: sampleHeightBlend(logRenderer, true) },
+  ]
+  const gl = renderer.getContext()
+  const debugRenderer = gl.getExtension('WEBGL_debug_renderer_info')
+  const platform = {
+    renderer: gl.getParameter(debugRenderer?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER),
+    version: gl.getParameter(gl.VERSION),
+    browser: navigator.userAgent,
+  }
   const programs = [...(renderer.info.programs || []), ...(logRenderer.info.programs || [])].map((p) => ({
     name: p.name,
     diag: p.diagnostics ? {
@@ -463,7 +475,7 @@ ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh)
       fragmentLog: String((p.diagnostics.fragmentShader && p.diagnostics.fragmentShader.log) || '').slice(0, 3000),
     } : null,
   }))
-  window.__shaderCheck = { cases: built, programs, log }
+  window.__shaderCheck = { cases: built, programs, log, heightBlend, platform }
 } catch (e) {
   window.__shaderCheck = { error: (e && e.stack) ? e.stack : String(e), log }
 }

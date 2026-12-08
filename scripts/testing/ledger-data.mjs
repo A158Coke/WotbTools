@@ -31,7 +31,7 @@ export const blocks = [
     [679,'K','clause','[K-shader: 公式逐字 + test:shader-check 编译门 + uniform 行为半句已行为化] 海岸线公式逐字；makeWaterCoast uniform R → uniform → DONE：groundPass.behavior.test.ts','MED'],
     [728,'R','case','collectWaterSurfaces/makeUnderWater 边界','MED'],
     [759,'K','case','细分判据负面守卫','LOW'],
-    [773,'R','case','makeGroundMaterial uHbSoft Vector4 → DONE：groundPass.behavior.test.ts（uHbSoft Vector4）','MED'],
+    [773,'R','case','groundPass.behavior.test.ts 运行 HEIGHT_BLEND 校验 Vector4；test:shader-check 对照双分支离屏像素，捕获 vec4→float 与取层色故障','MED'],
     [788,'R','case','mapLighting 曝光归一 clamp','MED'],
     [804,'R','case','水面材质标志；SSOT 半句 D(sceneryAssemblyRules.test) → DONE：sceneryMaterials.materials.test.ts','MED'],
     [831,'R','case','createSceneCore logdepth → PARTIAL：窄化保留宿主接线子句（F3 Integration Contract，无注入点）；shader-lint PK','LOW'],
