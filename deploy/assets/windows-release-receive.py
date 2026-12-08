@@ -23,11 +23,22 @@ def atomic(path, data):
     os.replace(tmp.name, path)
 
 
-def receive(root, command, stream):
+def receive(root, command, stream, role='legacy'):
+    require(role in ('legacy', 'auto', 'operator', 'local'))
+    if role != 'legacy':
+        from windows_preview import transact, read
+        require(command == 'preview-v2')
+        folder = root / 'preview/x64'
+        require(folder.resolve() == folder)
+        with (folder / '.publish.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = stream.read(65537)
+            require(len(data) <= 65536)
+            return transact(folder, role, json.loads(data), read(Path('/etc/wotb-preview.json')))
     parts = command.split()
     require(len(parts) == 5)
     track, kind, version, size, digest = parts
-    require(track in ('preview', 'stable') and re.fullmatch(VERSION, version))
+    require(track == 'stable' and re.fullmatch(VERSION, version))
     require(re.fullmatch('[0-9a-f]{64}', digest) and re.fullmatch('[0-9]{1,10}', size))
     size = int(size)
     require(0 < size <= (1073741824 if kind == 'installer' else 65536))
@@ -48,14 +59,14 @@ def receive(root, command, stream):
                     out.write(chunk)
                     remaining -= len(chunk)
             require(not stream.read(1) and sha.hexdigest() == digest)
-            filename = 'WoTBTools-' + ('preview-' if track == 'preview' else '') + version + '-x64-Setup.exe'
+            filename = 'WoTBTools-' + version + '-x64-Setup.exe'
             if kind == 'withdraw':
                 require(staged.read_bytes() == b'withdraw')
                 atomic(directory / 'download.json', b'{"enabled":false}')
                 if track == 'stable':
                     atomic(directory / 'latest.yml', b'{"withdrawn":true}')
                 return
-            require((track == 'preview') == version.startswith('0.'))
+            require(not version.startswith('0.'))
             if kind in ('installer', 'record'):
                 if kind == 'installer':
                     target = directory / filename
@@ -98,6 +109,10 @@ def receive(root, command, stream):
 
 if __name__ == '__main__':
     try:
-        receive(Path('/srv/wotb-downloads/windows'), os.environ.get('SSH_ORIGINAL_COMMAND', ''), sys.stdin.buffer)
+        role = sys.argv[1] if len(sys.argv) == 2 else 'legacy'
+        command = 'preview-v2' if role == 'local' else os.environ.get('SSH_ORIGINAL_COMMAND', '')
+        result = receive(Path('/srv/wotb-downloads/windows'), command, sys.stdin.buffer, role)
+        if result:
+            print(json.dumps(result))
     except (OSError, KeyError, ValueError, TypeError):
         sys.exit('Windows publication rejected')

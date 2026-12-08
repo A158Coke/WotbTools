@@ -1,14 +1,18 @@
-# Manual release only. Repository secrets have no server-side branch restriction.
+# Protected main release. Repository secrets have no server-side branch restriction.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-    $env:GITHUB_REF -ne 'refs/heads/main' -or $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Protected main dispatch required' }
+    $env:GITHUB_REF -ne 'refs/heads/main' -or ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -and
+    !($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_PROTECTED -eq 'true' -and
+      $env:GITHUB_REPOSITORY -ceq 'A158Coke/WotbTools' -and ($env:BUILD_COMMIT -ceq $env:GITHUB_SHA -or $env:OPERATION -eq 'preview-check') -and
+      $env:OPERATION -in 'preview','preview-check','preview-auto','preview-status'))) { throw 'Protected main dispatch required' }
 $op = $env:OPERATION
 $plan = $env:RELEASE_PLAN | ConvertFrom-Json
 $preview = $plan.preview -eq 'true'
+if ($env:GITHUB_EVENT_NAME -eq 'push' -and (!$preview -or $env:DELIVERY -ne 'share')) { throw 'Preview only' }
 $env:WINDOWS_CERT_SHA256 = if ($preview) { $env:PREVIEW_PIN } else { $env:STABLE_PIN }
 $build = $plan.build -eq 'true'
-$withdraw = $op -in 'withdraw','preview-withdraw'
+$withdraw = $op -in 'withdraw','preview-withdraw','preview-status'
 if (!$withdraw -and $env:BUILD_COMMIT -cnotmatch '^[a-f0-9]{40}$') { throw 'Expected exact source' }
 $work = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 [void](New-Item -ItemType Directory -Path $work)
