@@ -119,3 +119,8 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 - `tankScene.context.test.ts` 捕获缺失 context lost 监听、清理遗漏及目标代际未失效；`browser-armor-mobile.mjs armor-context-lost-init` 在 Chrome 实跑通过。
 - `occlusionTracer.behavior.test.ts` 在飞行结束时间点检查释放，捕获将 `>=` 改为 `>`。`sessionLifecycle.prewarm.test.ts` 捕获等待挂载期间代际切换后仍继续构建。
 - 距离与相机预设测试直接走生产 binder。破坏相机方向或丢弃用户取景会失败。名册旧冲突来自历史 D 范围边界把两个 R case 纳入，现按旧 ID 排除，`hudFeed.roster.test.ts` 捕获缺失死亡判据与未清旧会话行。
+## 历史台账缺口回填
+
+历史基线的 17 个未映射 case 已按固定 case ID 回填。9 项归入所有权或运行时数据契约，包括地图帧、WASM 版本、Android 来源配置与依赖边界。8 项归入行为处置，覆盖 2.5D 投影、回放标记、时间轴、车辆标签及详情侧栏。已存在真实挂载的两个标记用例继续验证其 DOM。时间轴已有两种真实宿主接替。其余行为项仍需相应故障与运行证据。
+
+两处名册冲突由历史 D 区间边界误包 R case 造成。对齐范围已收窄，名册死亡判据与 teardown 清旧行的测试分别经故障验证。此处的缺口和冲突为历史映射统计，不代表全量迁移已验收。
