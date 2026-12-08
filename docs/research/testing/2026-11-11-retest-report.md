@@ -109,3 +109,17 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 | 遮挡计数局部绑定等价重命名 | 误报 | 通过 |
 
 该试跑覆盖 Scene 的两条行为。语义捕获为 3/3 → 3/3，等价改名误报为 1/1 → 0/1。CSS、Vue 与 Issue 全范围改善验收待完整审计。
+
+## HEIGHT_BLEND 像素证据
+
+以 `50103803f` 的生产 `makeGroundMaterial` 与新增合成纹理夹具运行 `pnpm run test:shader-check`。Windows Headless Chrome 158、WebGL 2、ANGLE SwiftShader 下，普通与 scaled/logdepth 分支的两组中心像素均为 `[26,51,77,255]` 和 `[77,26,102,255]`，与独立算得的字节值一致，读回允许 1 个量化单位。
+
+| 单独注入的故障 | 第一组样本 RGBA | 浏览器 gate |
+|---|---|---|
+| `uHbSoft` 改为 float | [64,64,64,255] | 失败 |
+| 交换 softness 的前两项 | [51,26,77,255] | 失败 |
+| 归一化分母漏最后一层 | [43,85,128,255] | 失败 |
+| 关闭 HEIGHT_BLEND | [0,0,0,255] | 失败 |
+| 固定取第一层 | [255,0,0,255] | 失败 |
+
+恢复源码后两个分支与两组样本再次通过。所有权守卫仍校验布景模块没有接管该 uniform。该记录属于定向故障证据。

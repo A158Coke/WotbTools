@@ -1,7 +1,7 @@
 import { measureReachability } from './browser-occlusion.mjs'
 import { join, resolve } from 'node:path'
 import { closePageTarget, captureMobileReview, PARSE_LIFECYCLE_BRIDGE, Page, check, clickCenterExpression, clickElement, clicked, delay, fakeAnalysisOrigin, playbackControlProbe, results, sceneHitTarget, setLastPage, startFixtureServer, tapElement } from './browser-workspace-interaction-core.mjs'
-import { capabilityHitProbe, capabilityLayoutProbe, capabilityStateProbe } from './browser-workspace-interaction-probes-a.mjs'
+import { capabilityHitProbe, capabilityLayoutProbe, capabilityStateProbe, playbackTimelineViolations } from './browser-workspace-interaction-probes-a.mjs'
 
 export const APP_SCENARIOS = [
   // capability 基础流只保留代表形态：竖屏 coarse（390）、短横屏 coarse（740）与桌面 fine（1600）。
@@ -511,6 +511,7 @@ export async function runPlaybackControlScenario(env, scenario) {
 
   await page.goto(`${env.origin}/scripts/browser-fixtures/playback-controls.html?duration=${scenario.duration}${scenario.query ? `&${scenario.query}` : ''}`)
   await page.waitFor(() => !!document.querySelector('[data-test="pb-play"]'), { label: 'playback controls' })
+  failures.push(...await page.probe(playbackTimelineViolations))
   const sceneHit = await sceneHitTarget(page)
 
   if (scenario.markers) {

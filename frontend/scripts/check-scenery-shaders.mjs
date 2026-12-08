@@ -17,6 +17,7 @@ async function main() {
     root: frontendRoot,
     cacheDir: 'node_modules/.vite-shader-check',
     logLevel: 'error',
+    optimizeDeps: { entries: ['scripts/shader-check-page.js'] },
     plugins: [{
       name: 'shader-check-page',
       configureServer(s) {
@@ -63,7 +64,11 @@ async function main() {
     for (const line of (data.log || [])) console.log('  [console.error]', String(line).slice(0, 800))
     console.log(`用例 ${data.cases.length} 个：${data.cases.join(', ')}`)
     console.log(`程序 ${data.programs.length} 个，编译失败 ${failed} 个，console.error ${(data.log || []).length} 条`)
-    process.exitCode = (failed || (data.log || []).length) ? 1 : 0
+    const heightBlendPassed = data.heightBlend.length === 2 && data.heightBlend.every(
+      ({ samples }) => samples.length === 2 && samples.every(({ passed }) => passed),
+    )
+    console.log('HEIGHT_BLEND 像素：', JSON.stringify({ scenarios: data.heightBlend, platform: data.platform }))
+    process.exitCode = (failed || (data.log || []).length || !heightBlendPassed) ? 1 : 0
   } finally {
     await env.close?.()
     await server.close()

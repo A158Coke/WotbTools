@@ -47,7 +47,7 @@
 | 679 | 海岸线按深度分辨率淡出 | PK + R: `groundPass.makeWaterCoast` → uDepthUlp=2/2^depthBits | MED |
 | 728 | 水下静态网格跳过 lightmap | R: collectWaterSurfaces+makeUnderWater 边界（0.05/0.5m）；主体 D（groundPass.test.js:198-242 已行为） | MED |
 | 759 | 无第 4 条细分判据 | K（负面守卫） | LOW |
-| 773 | uHbSoft 必须 Vector4 | R: `groundPass.makeGroundMaterial` → uniforms.uHbSoft.value instanceof Vector4；类型声明子句 PK | MED |
+| 773 | uHbSoft 必须 Vector4 | R: `groundPass.behavior.test.ts` 运行 HEIGHT_BLEND 校验 JS Vector4；`test:shader-check` 使用生产材质离屏读回，保留分层配色保护 | MED |
 | 788 | 每-map 曝光归一 clamp 0.05–4 | R: intensity 8 fixture → toneMappingExposure≈clamp(3/8) | MED |
 | 804 | 水面 transparent depthWrite+DoubleSide；extras SSOT | R: DoubleSide/renderOrder 断言（主体 D: groundPass.test.js:198）；SSOT 子句 D（sceneryAssemblyRules.test.js） | MED |
 | 831 | logdepth 默认关 + 逃生参数 | R-lite: createSceneCore → capabilities.logarithmicDepthBuffer；include 子句 PK | LOW |
@@ -267,13 +267,17 @@
 |---|---|---|---|---|
 | agent-theme-css.test.js | 4（C×4 裸色→stylelint 覆盖，`#canvas-container` 转 inline disable 注释） | 9（var() 完整性×7→stylelint 自定义规则；E 收藏车边框→browser gate；别名契约） | 2（token 自检 meta、tankViewer 内联标记色 sync 契约） |
 | light-theme-source-regression.test.js | 0 | 3（负半句 stylelint 覆盖、正半句需 browser gate computed-style） | 3（ProfilePage/MarkdownContent 在 legacy 基线、ReplayCapabilityTabs 所有权守卫） |
-| glass-accessibility.test.js | 4（backdrop none×2、块序、无硬编码色） | 2（surface token 映射、border-strong 边界→扩展 home-glass 场景） | 0 |
+| glass-accessibility.test.js | 4（backdrop none×2、块序、无硬编码色） | 2（表面与边界 token 映射→home-glass-accessibility 的动态变量扰动） | 0 |
 | corner-shape.test.js | 0 | 2（radius+corner-shape 配对→自定义规则+index.html 构建检查；squircle @supports→browser gate） | 0 |
-| hof-admin-tabs-css.test.js | 0 | 1（吸顶 Tab 条→无既有 browser 场景，需新建） | 1（全局表所有权守卫） |
-| replay3d-hud-layout.test.js | 0 | 2（flex:none+横向滚动、coarse 命中面积→browser gate） | 0 |
+| hof-admin-tabs-css.test.js | 0 | 1（桌面吸顶与 320px 可达→browser-hof-admin-tabs） | 1（全局表所有权守卫） |
+| replay3d-hud-layout.test.js | 0 | 2（SegmentedControl 狭宽滚动末项及 coarse 命中尺寸→browser-replay3d-hud） | 0 |
 | tokens/color-contrast.test.ts | 1（spawn-seg CSS 映射→spawn-bar gate computed 严格包含） | 0 | 3（对比度计算本身即行为测试；寒冬继承 bug 守卫） |
 
-跨组发现：stylelint 无法表达正向 token 映射、跨声明配对、selector 优先级、var() 完整性、所有权——这些是 R 组的主体；`hof-admin-tabs-css.test.js:26` 文件头声称的 browser 覆盖实际不存在（需在 #827 补）。
+Chrome 158 的 home-glass-accessibility 场景在 reduce、contrast 和两者同时开启时分别改写各档变量，并单独扰动第二档。固定第二档为默认夏季色、第三档错接第二档、边界错接表面变量都使场景失败，恢复原 CSS 后四个 home 场景均通过。
+
+历史 PlaybackTimeline:47 的 native range 布局由现有 Browser Interaction 的实际 2D 控制与 3D 名册宿主场景接替。Chrome 390×844 下，恢复 UA margin、把输入缩至 80%、把 touch-action 改成 pan-y，三种故障在两个宿主中均被捕获，恢复后通过。
+
+跨组发现：stylelint 无法表达正向 token 映射、跨声明配对、selector 优先级、var() 完整性、所有权——这些是 R 组的主体。HoF 的桌面吸顶与窄屏场景实跑通过，桌面 scoped `position: sticky` 改为 `relative` 时吸顶场景失败。Replay3D SegmentedControl 的布局场景实跑通过，将 `overflow-x: auto` 改为 `hidden` 时滚动场景失败。恢复源码再跑通过。宿主 HUD 与名册的独立布局仍需要各自的测试。
 
 ---
 

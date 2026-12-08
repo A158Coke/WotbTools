@@ -3,9 +3,10 @@ import * as THREE from 'three'
 import { makeGroundMaterial, makeWaterCoast } from './groundPass.js'
 
 const layers = {
+  height_blend: true,
   tiling: [1, 1],
   tile_scale: [1, 1, 1, 1],
-  tile_colors: [[1, 1, 1], [0.5, 0.5, 0.5]],
+  tile_colors: [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 0]],
   flat_color: [0, 0, 0],
   lm_adjust: [0, 1, 1],
   tilemask_weight: 0.5,
@@ -21,17 +22,16 @@ const texs = {
 }
 
 describe('makeGroundMaterial（分层地表）', () => {
-  it(':773 HEIGHT_BLEND 下发值 uHbSoft/uHbScale/uHbOffset 均为 Vector4（声明类型对齐）', () => {
+  it(':773 HEIGHT_BLEND 下发值 uHbSoft/uHbScale/uHbOffset 均下发 Vector4', () => {
     const mat = makeGroundMaterial({ layers, texs, size: 600 } as never) as THREE.ShaderMaterial
     expect(mat.isShaderMaterial).toBe(true)
+    expect(mat.defines.HEIGHT_BLEND).toBe(true)
     for (const u of ['uHbSoft', 'uHbScale', 'uHbOffset']) {
       expect(mat.uniforms[u].value).toBeInstanceOf(THREE.Vector4)
     }
     const hb = mat.uniforms.uHbSoft.value as THREE.Vector4
     expect(hb.x).toBeCloseTo(0.25)
     expect(hb.w).toBeCloseTo(1.0)
-    expect(mat.fragmentShader).toMatch(/uniform vec4 uHbSoft;/)
-    expect(mat.fragmentShader).not.toMatch(/uniform float uHbSoft;/)
   })
 
   it('无分层（旧包）→ 回退底图 MeshBasicMaterial', () => {
