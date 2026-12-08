@@ -328,14 +328,23 @@ export const migrations = [
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playbackScene.occlusion.test.js",
-          "name": "Sniper 穿深着色接线 > 零遮挡快速路径：走廊内无遮挡物时跳过世界深度重绘"
+          "name": "Sniper 穿深着色接线 > 零遮挡快速路径：走廊内无遮挡物时跳过世界深度重绘",
+          "assertions": [
+            "    expect(hl).toMatch(/object\\.layers\\.enable\\(OCCLUDER_LAYER\\)\\s*\\n\\s*count\\+\\+/)",
+            "    expect(hl).toMatch(/const count = markOccluders\\(camera, vehicle, view, roots\\)/)",
+            "    expect(hl).toMatch(/if \\(count === 0\\) return/)"
+          ]
         }
       ],
       "after": [
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
-          "name": "armor renderer execution > skips world render for only the target and retains wall/vehicle occluders"
+          "name": "armor renderer execution > skips world render for only the target and retains wall/vehicle occluders",
+          "assertions": [
+            "    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene), '[827:no-world-depth]').toHaveLength(0)",
+            "    f.frame.occluderRoots = [f.glb, wall]\n    f.renderer.render.mockClear()\n    f.effect.render(f.frame)\n    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene), '[827:world-depth-with-wall]').toHaveLength(1)"
+          ]
         }
       ]
     },
@@ -365,24 +374,42 @@ export const migrations = [
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playbackScene.occlusion.test.js",
-          "name": "Sniper 穿深着色接线 > RT 收缩滞回：需求持续减半才重建，防近距全尺寸 RT 挂满会话"
+          "name": "Sniper 穿深着色接线 > RT 收缩滞回：需求持续减半才重建，防近距全尺寸 RT 挂满会话",
+          "assertions": [
+            "    expect(hl).toMatch(/rtW \\* rtH \\* 4 <= stateRT\\.width \\* stateRT\\.height/)",
+            "    expect(hl).toMatch(/\\+\\+rtShrinkStreak >= 90/)"
+          ]
         }
       ],
       "after": [
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
-          "name": "armor renderer execution > allocates bucketed targets, grows for a closer view, and releases each once"
+          "name": "armor renderer execution > allocates bucketed targets, grows for a closer view, and releases each once",
+          "assertions": [
+            "    expect(newDispose.map(fn => fn.mock.calls.length), '[827:rt-before-shrink-boundary]').toEqual([0, 0])",
+            "    expect(newDispose.map(fn => fn.mock.calls.length), '[827:rt-at-shrink-boundary]').toEqual([1, 1])"
+          ]
         },
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
-          "name": "requires 90 uninterrupted frames at a quarter of the allocated bucket area"
+          "name": "requires 90 uninterrupted frames at a quarter of the allocated bucket area",
+          "assertions": [
+            "expect(renderTargetAt(f, 42, 90), '[827:rt-over-quarter]').toBe(large)",
+            "expect(renderTargetAt(f, 50, 89), '[827:rt-interrupted-streak]').toBe(large)",
+            "expect(shrunk, '[827:rt-quarter-shrink]').not.toBe(large)"
+          ]
         },
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
-          "name": "starts the shrink window over after the render targets are released"
+          "name": "starts the shrink window over after the render targets are released",
+          "assertions": [
+            "expect(renderTargetAt(f, 50, 89), '[827:rt-before-release]').toBe(beforeRelease)",
+            "expect(renderTargetAt(f, 50, 89), '[827:rt-after-release-limits]').toBe(recreated)",
+            "expect(renderTargetAt(f, 50), '[827:rt-after-release-shrink]').not.toBe(recreated)"
+          ]
         }
       ]
     },
