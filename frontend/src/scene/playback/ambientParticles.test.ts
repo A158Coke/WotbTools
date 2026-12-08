@@ -23,16 +23,25 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
-  it('repeats steady force windows on the effect cycle', () => {
-    const steady = entry({ ...base, wind: undefined, mapFog: true,
+  it('repeats steady map force windows on the effect cycle', async () => {
+    const steady = entry({ ...base, wind: undefined, countVariation: 0, lifeVariation: 0,
       constantForces: [{ mode: 2, power: [2, 0, 0], window: [0, 5] }] })
-    const material = makeParticleMaterial(steady, new THREE.Texture(), particleCycle(steady, 1))
-    expect(material.uniforms.uForceCycle.value).toBe(1000)
-    expect(material.vertexShader).toContain('mod(layerTime, uForceCycle)')
-    const explicit = entry({ ...steady, forceCycle: 12 })
-    expect(makeParticleMaterial(explicit, new THREE.Texture(), 1).uniforms.uForceCycle.value).toBe(12)
-    const finite = entry({ ...steady, mapSingleCycle: true, birthWindow: [0, 1] })
-    expect(makeParticleMaterial(finite, new THREE.Texture(), 1).uniforms.uForceCycle.value).toBe(0)
+    const build = async (row: Entry, mapParticles = true) => {
+      const scene = new THREE.Scene()
+      scene.userData.ambientParticles = [row]
+      return buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } },
+        null, { mapParticles })
+    }
+    const mapped = await build(steady)
+    expect(mapped.materials[0].uniforms.uForceCycle.value).toBe(1000)
+    expect(mapped.materials[0].vertexShader).toContain('mod(layerTime, uForceCycle)')
+    // Attachment particle paths do not opt into the map forcing clock.
+    const attachment = await build(steady, false)
+    expect(attachment.materials[0].uniforms.uForceCycle.value).toBe(0)
+    const explicit = await build(entry({ ...steady, forceCycle: 12 }))
+    expect(explicit.materials[0].uniforms.uForceCycle.value).toBe(12)
+    const finite = await build(entry({ ...steady, mapSingleCycle: true, birthWindow: [0, 1] }))
+    expect(finite.materials[0].uniforms.uForceCycle.value).toBe(0)
   })
 
   it('uses finite deterministic births for a map burst and keeps the interval until a native restart', () => {

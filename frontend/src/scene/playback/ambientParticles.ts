@@ -327,6 +327,15 @@ const QUAD_INDICES = new Uint16Array([0, 2, 1, 1, 2, 3])
 export interface AmbientParticleBuildOptions {
   stale?: () => boolean
   onProgress?: () => void
+  /** Map scene GLBs: steady rows repeat authored force windows per effect cycle. */
+  mapParticles?: boolean
+}
+
+function mapForceCycle(entry: AmbientParticles, mapParticles: boolean): number | undefined {
+  if (entry.forceCycle !== undefined) return entry.forceCycle
+  const steady = mapParticles && !entry.mapSingleCycle && !entry.layerLoop
+    && !!(entry.frequencyWinds?.length || entry.constantForces?.length || entry.simpleForce)
+  return steady ? entry.duration : undefined
 }
 
 function disposeParticleMaterial(material: THREE.ShaderMaterial) {
@@ -415,7 +424,10 @@ export async function buildAmbientParticles(
       const offset = entry.offset + (jitter ? hash(jitter[0]) * jitter[1] : 0)
       // The native loop draws each enabled bit even when isLong replaces its basis.
       for (const orientation of orientations) {
-        const material = makeParticleMaterial({ ...entry, orientation, offset }, texture, particleCycle(entry, instances), nestedPaths)
+        const material = makeParticleMaterial({
+          ...entry, orientation, offset,
+          forceCycle: mapForceCycle(entry, options.mapParticles === true),
+        }, texture, particleCycle(entry, instances), nestedPaths)
         createdMaterials.push(material)
         material.userData.startEvent = entry.startEvent
         if (entry.destructibleId !== undefined) registerMapDestructionParticle(material, entry.destructibleId, offset)

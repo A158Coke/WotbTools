@@ -349,12 +349,9 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
   while (windEnd.length < MAX_WINDS) windEnd.push(-1)
   const frameTex = frameTexture(p.frames)
   const identity: Pair[] = [[0, 1]]
-  // Steady rows (no mapSingleCycle/layerLoop) keep emitting past their first
-  // force window. Reuse the effect duration as the force layer clock so a
-  // restarting scene effect reapplies its authored wind/gravity windows.
-  const steadyForces = p.mapFog !== undefined && !p.mapSingleCycle && !p.layerLoop
-    && !!(p.frequencyWinds?.length || p.constantForces?.length || p.simpleForce)
-  const forceCycle = p.forceCycle ?? (steadyForces ? p.duration : 0)
+  // Steady map rows carry an explicit forceCycle from the map build path so
+// restarting scene effects reapply their authored wind/gravity windows.
+  const forceCycle = p.forceCycle ?? 0
   const usesForceLoop = Boolean((p.constantForces?.length ?? 0) > 0 || p.simpleForce || p.particleGravity
     || (p.frequencyWinds?.length ?? 0) > 0 || p.overLifeForce || (p.spinSegments?.keys.length ?? 0) > 0)
   const rawForceSteps = usesForceLoop ? Math.max(0, Math.ceil((p.life + p.lifeVariation) * 60)) : 0
