@@ -13,8 +13,8 @@ const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'inherit'
 const onCI = process.env.GITHUB_ACTIONS === 'true'
 const read = (p) => JSON.parse(readFileSync(p, 'utf8'))
 
-function install(checkout) {
-  execFileSync('pnpm', ['install', '--frozen-lockfile', '--offline'], {
+function install(checkout, cacheMode = '--offline') {
+  execFileSync('pnpm', ['install', '--frozen-lockfile', cacheMode], {
     cwd: join(checkout, 'frontend'), stdio: 'inherit',
   })
 }
@@ -48,7 +48,8 @@ test('source-text probes use clean checkouts of the exact commits', { skip: !onC
     git('fetch', '--no-tags', '--depth=1', 'origin', manifest.auditBase)
     git('worktree', 'add', '--detach', before, manifest.auditBase)
     beforeCreated = true
-    install(before)
+    // The historical lockfile can require packages absent from the current PR cache.
+    install(before, '--prefer-offline')
     const directories = [join(directory, 'before-evidence'), join(directory, 'after-evidence')]
     const codes = await Promise.allSettled([run(before, 'before', directories[0]), run(after, 'after', directories[1])])
     const matrices = directories.map((folder) => read(join(folder, 'matrix.json')))
