@@ -59,6 +59,8 @@ ai_service:
   - 'common/tank_tactical_profiles.json'
   - 'common/map-semantics/**'
 frontend:
+  - 'scripts/testing/**'
+  - 'docs/research/testing/2026-11-11-ledger-stats.md'
   - 'scripts/pr-preflight.mjs'
   - 'scripts/ci/preflight/**'
   - '.github/workflows/frontend.yml'
