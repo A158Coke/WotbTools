@@ -21,6 +21,65 @@ export function spacedRectOf(px: number, py: number, pw: number, ph: number, ful
 export function spacedBufferUv(scX: number, scY: number, rect: THREE.Vector4, out: THREE.Vector2): THREE.Vector2 {
   return out.set((scX - rect.x) / rect.z, (scY - rect.y) / rect.w)
 }
+
+export interface CameraViewOffset {
+  enabled: boolean
+  fullWidth: number
+  fullHeight: number
+  offsetX: number
+  offsetY: number
+  width: number
+  height: number
+}
+
+export interface ComposedArmorViewOffset {
+  fullWidth: number
+  fullHeight: number
+  offsetX: number
+  offsetY: number
+  width: number
+  height: number
+}
+
+/**
+ * Compose the camera's existing view offset with the target's scissor crop.
+ *
+ * The replay stage shifts its principal point via
+ * `setViewOffset(w, h, 0, -viewShiftPx(h), w, h)` (`applyViewComposition`).
+ * The armor RT must render exactly the rays the on-screen color pass renders
+ * inside the scissor: replacing the view offset with the crop alone drops the
+ * composition shift, so the spaced/state RT is sampled at the wrong texels
+ * (spaced armor reads as empty → the shield shows the primary armor color
+ * only). Treat the crop as a sub-window of the current view instead.
+ */
+export function composeArmorViewOffset(
+  view: CameraViewOffset | null | undefined,
+  scissor: { x: number; y: number; z: number; w: number },
+  size: { x: number; y: number },
+): ComposedArmorViewOffset {
+  const active = !!view && view.enabled
+  const fullWidth = active ? view!.fullWidth : size.x
+  const fullHeight = active ? view!.fullHeight : size.y
+  const viewWidth = active ? view!.width : fullWidth
+  const viewHeight = active ? view!.height : fullHeight
+  const offsetX = active ? view!.offsetX : 0
+  const offsetY = active ? view!.offsetY : 0
+  if (!(size.x > 0) || !(size.y > 0)) {
+    return { fullWidth, fullHeight, offsetX, offsetY, width: viewWidth, height: viewHeight }
+  }
+  const left = scissor.x / size.x
+  const top = (size.y - (scissor.y + scissor.w)) / size.y
+  const width = scissor.z / size.x
+  const height = scissor.w / size.y
+  return {
+    fullWidth,
+    fullHeight,
+    offsetX: offsetX + left * viewWidth,
+    offsetY: offsetY + top * viewHeight,
+    width: width * viewWidth,
+    height: height * viewHeight,
+  }
+}
 const _aimNdc = new THREE.Vector3()
 export function reticleAimDirection(camera: Camera, aimPoint: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 | null {
   _aimNdc.copy(aimPoint).project(camera)
