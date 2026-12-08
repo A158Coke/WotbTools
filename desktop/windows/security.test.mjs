@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inlineHashes, stageSecurity, verifySecurity } from './build-security-manifest.mjs'
@@ -76,20 +77,35 @@ test('HTML parser hashes browser text once and rejects unsupported script types'
   assert.throws(() => parse('<script type=importmap>{}</script>'), /Unsupported/)
 })
 
+test('bundle root matches protocol path resolution and rejects links outside the UI', async t => {
+  const { app, ui, write } = fixture(t)
+  const bundle = loadBundle(app, profile)
+  assert.equal(bundle.root, await realpath(ui))
+  const outside = join(app, 'outside')
+  mkdirSync(outside)
+  write('outside/asset.js', 'private')
+  symlinkSync(outside, join(ui, 'linked'), 'junction')
+  const response = await protocol.serveBundle(bundle, new Request('wotbtools://app/linked/asset.js'), assert.fail)
+  assert.equal(response.status, 403)
+})
+
 test('both sessions use document-specific permissions for GET and HEAD and reject drift', async t => {
   const { app, write } = fixture(t)
   const bundle = loadBundle(app, profile)
   const request = (path, method) => new Request('wotbtools://app' + path, { method, headers: { accept: 'text/html' } })
   const get = (path, method) => protocol.serveBundle(bundle, request(path, method), assert.fail)
   const home = await get('/?view=replay')
+  assert.equal(home.status, 200)
   const csp = home.headers.get('content-security-policy')
   assert.equal(await home.text(), html)
   for (const script of ['boot()', 'retry()']) assert.ok(csp.includes(digest(script)))
   assert.ok(!csp.includes(digest('sso()')))
   const sso = await get('/silent-check-sso.html')
+  assert.equal(sso.status, 200)
   assert.ok(sso.headers.get('content-security-policy').includes(digest('sso()')))
   assert.ok(!sso.headers.get('content-security-policy').includes(digest('boot()')))
   const head = await transport.serveOnline(bundle, request('/download/windows/?x', 'HEAD'), assert.fail)
+  assert.equal(head.status, 200)
   assert.deepEqual([...head.headers], [...home.headers])
   assert.equal(head.body, null)
   unlinkSync(join(bundle.root, 'silent-check-sso.html'))

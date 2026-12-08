@@ -20,7 +20,8 @@ function validHash(value) {
 }
 
 function loadBundle(app, profile) {
-  const root = realpathSync(join(app, 'ui'))
+  // Match fs.promises.realpath in serveBundle, including Windows 8.3 path expansion.
+  const root = realpathSync.native(join(app, 'ui'))
   const pkg = JSON.parse(readFileSync(join(app, 'package.json')))
   const source = JSON.parse(readFileSync(join(root, 'version.json'))).buildCommit
   const raw = readFileSync(join(app, manifestName), 'utf8')
