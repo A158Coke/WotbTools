@@ -1716,6 +1716,16 @@
     }
   },
   "workspace": {
+    "key_moment_return": "返回批次",
+    "key_moment_located": "已定位录像者阵亡（{time}）",
+    "key_moment_first_death": "已定位录像者首次阵亡（{time}）",
+    "key_moment_started": "已从头打开回放",
+    "key_moment_no_event": "这场回放没有可定位的录像者阵亡事件。",
+    "key_moment_invalid_clock": "这场回放的阵亡时刻无法映射到 2D 时间轴。",
+    "key_moment_missing_identity": "这场回放的录像者身份无法确认。",
+    "key_moment_unavailable": "这场回放没有可用的 2D 播放数据。",
+    "key_moment_error": "回放加载失败，可在播放器中重试。",
+    "key_moment_from_start": "从头打开",
     "tab_results": "解析结果",
     "ai_empty": "选择一场回放后开始 AI 复盘",
     "playback_empty": "选择一场回放后查看战局回放",

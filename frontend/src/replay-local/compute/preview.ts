@@ -22,6 +22,7 @@ import {
 import type { Battle, PlayerResult, PlayerVehicleUsage } from './model.js'
 import { aggAvg, aggregatePlayers, computePerformance, type Agg, type PerformanceRow } from './performance.js'
 import type { Tankopedia } from './tankopedia.js'
+import type { BatchRecorderSummary } from '../../types/replay.js'
 
 
 export interface ColumnDef {
@@ -74,6 +75,7 @@ export interface BattleDto {
   draw?: boolean
   sourceId: string | null
   sourceName: string
+  recorder?: BatchRecorderSummary | null
   players: PlayerRowDto[]
   league: LeagueBattleDto | null
 }

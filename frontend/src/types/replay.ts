@@ -27,6 +27,16 @@ export interface AggregateRow {
   accountId: number
 }
 
+export interface BatchRecorderSummary {
+  accountId: number
+  tankId: number | null
+  tankName: string | null
+  damage: number | null
+  survived: boolean | null
+  survivalSeconds: number | null
+  singleLife: boolean
+}
+
 export interface Battle {
   arenaId: string | null
   mapName: string | null
@@ -37,6 +47,7 @@ export interface Battle {
   draw?: boolean
   sourceId: SourceId
   sourceName: string | null
+  recorder?: BatchRecorderSummary | null
   players: PlayerRow[]
   league: JsonObject | null
 }
