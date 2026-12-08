@@ -2,6 +2,14 @@
 
 正式宿主、测试、安装器和更新器由 `desktop/windows/` 维护。版本只改该目录的 package.json 并同步 npm lock。首个预览版为 0.9.0，下一版预览为 0.9.1。正式首发前将版本升至 1.0.0，Electron 45.6.1，electron-builder 26.18.1，electron-updater 6.8.12。研究目录只负责实验和历史预览。保留系统浏览器登录、回环回跳和包内 UI。
 
+## 包内配置与脚本授权
+
+在 `desktop/windows` 运行 `npm ci --ignore-scripts` 安装锁定的构建依赖。主进程与打包检查共用 `runtime-config.json`。变更服务地址、realm、Windows client ID 或本机回调时同步审查 `runtime-policy.cjs` 的独立约束。服务来源只接受指定 HTTPS 地址及可选的单个尾斜杠。回调保留固定的本机 HTTP 地址。
+
+candidate、preview、stable 均使用 `windows-login`。构建脚本用 parse5 读取最终 UI，按文档生成 `windows-security-manifest.json`。新增 HTML 或特殊脚本类型需先审查并更新登记及测试。清单和配置位于 `resources/app`，协议只服务其下的 `ui`。包后校验将实际文件与打包前记录对照，日志输出提交和清单 SHA-256。运行时核对构建身份、配置摘要与每次 HTML 响应的原始字节，在线和离线会话仅使用对应文档的固定许可。远程官网独立维护 CSP。
+
+校验失败时重新构建或重装同一已验证版本的整套文件。不要单独替换清单。可以同时改写主进程、清单和 UI 的攻击者也能改写校验逻辑，分发仍依赖受保护源码、来源证明、签名和安装包摘要。
+
 ## 本次交付状态
 
 | 评审项 | 代码与自动化 | 仍需实机或生产证据 |
