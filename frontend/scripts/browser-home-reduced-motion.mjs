@@ -219,6 +219,50 @@ async function setPreferences(chrome, sessionId, features) {
   await chrome.client.send('Emulation.setEmulatedMedia', { media: '', features }, sessionId)
 }
 
+async function checkGlassTokenDependencies(page, gate, scenario, checkBorder) {
+  const tokens = {
+    '--color-surface-1': 'rgb(19, 41, 73)',
+    '--color-surface-2': 'rgb(31, 67, 107)',
+    '--color-surface-3': 'rgb(53, 89, 131)',
+    '--color-border-strong': 'rgb(101, 149, 193)',
+  }
+  const saved = await page.callWith((values) => {
+    const style = document.documentElement.style
+    const entries = Object.entries(values)
+    const original = entries.map(([name]) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)])
+    for (const [name, value] of entries) style.setProperty(name, value)
+    return original
+  }, tokens)
+  try {
+    function checkColors(state, phase) {
+      for (const [index, glass] of state.glass.entries()) {
+        const name = '--color-surface-' + (index + 1)
+        gate(glass.background === tokens[name],
+          scenario + ' ' + phase + ': glass background must follow ' + name + ' (got ' + glass.background + ')')
+        if (checkBorder) {
+          gate(glass.border === tokens['--color-border-strong'],
+            scenario + ' ' + phase + ': glass border must follow --color-border-strong (got ' + glass.border + ')')
+        }
+      }
+    }
+
+    checkColors(await page.probe(glassProbe), 'distinct tokens')
+    tokens['--color-surface-2'] = 'rgb(79, 113, 163)'
+    await page.callWith((value) => {
+      document.documentElement.style.setProperty('--color-surface-2', value)
+    }, tokens['--color-surface-2'])
+    checkColors(await page.probe(glassProbe), 'change only tier 2')
+  } finally {
+    await page.callWith((original) => {
+      const style = document.documentElement.style
+      for (const [name, value, priority] of original) {
+        if (value) style.setProperty(name, value, priority)
+        else style.removeProperty(name)
+      }
+    }, saved)
+  }
+}
+
 async function runGlassAccessibility(env) {
   const failures = []
   const { page, targetId } = await openHome(env, 'no-preference')
@@ -246,6 +290,8 @@ async function runGlassAccessibility(env) {
       gate(glass.background === state[`opaque${tier}`], `reduce-transparency: glass tier ${tier} background must equal --color-surface-${tier} (got ${glass.background}, want ${state[`opaque${tier}`]})`)
     }
 
+    await checkGlassTokenDependencies(page, gate, 'reduce-transparency', false)
+
     await setPreferences(env.chrome, page.sessionId, P('prefers-contrast', 'more'))
     state = await probe()
     gate(state.media.supportedContrast, 'prefers-contrast unsupported in this browser: scenario UNVERIFIED, cannot gate')
@@ -259,6 +305,8 @@ async function runGlassAccessibility(env) {
       gate(glass.border === state.borderStrong, `contrast-more: glass tier ${tier} border must equal --color-border-strong (got ${glass.border}, want ${state.borderStrong})`)
     }
 
+    await checkGlassTokenDependencies(page, gate, 'contrast-more', true)
+
     await setPreferences(env.chrome, page.sessionId, [
       { name: 'prefers-reduced-transparency', value: 'reduce' },
       { name: 'prefers-contrast', value: 'more' },
@@ -267,6 +315,9 @@ async function runGlassAccessibility(env) {
     gate(state.backdrop === 'none', `combined: backdrop-filter must be off (got ${state.backdrop})`)
     gate(state.background === state.opaque1, `combined: background must equal --color-surface-1 (got ${state.background}, want ${state.opaque1})`)
     gate(state.border === state.borderStrong, `combined: border must equal --color-border-strong (got ${state.border}, want ${state.borderStrong})`)
+
+    gate(state.media.reducedTransparency && state.media.contrastMore, 'combined: both preferences must apply')
+    await checkGlassTokenDependencies(page, gate, 'combined', true)
 
     await setPreferences(env.chrome, page.sessionId, [
       { name: 'prefers-reduced-motion', value: 'reduce' },
