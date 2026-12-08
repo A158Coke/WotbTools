@@ -34,10 +34,25 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function expectedOracle(checkout, oracle) {
+  const source = fs.readFileSync(path.join(checkout, oracle.file), 'utf8').replaceAll('\r\n', '\n');
+  const assertionLines = [];
+  for (const anchor of oracle.assertions) {
+    const start = source.indexOf(anchor);
+    if (start < 0 || source.indexOf(anchor, start + 1) >= 0) return null;
+    assertionLines.push(source.slice(0, start + anchor.length).split('\n').length);
+  }
+  // 显式断言标签用于 Vitest mock 提升会移动运行时行号的测试。
+  const assertionTags = oracle.assertions.flatMap((line) => line.match(/\[827:[a-z0-9-]+\]/g) ?? []);
+  return { ...oracle, assertionLines, assertionTags };
+}
+
 function runVitest(checkout, oracle, source, output, baseline) {
   const frontend = path.join(checkout, 'frontend');
   const reportPath = path.join(output, 'vitest.json');
   fs.mkdirSync(output);
+  const expected = expectedOracle(checkout, oracle);
+  if (!expected) return { status: 'not-executed', reason: 'assertion-anchor-mismatch', expected: [oracle] };
   // Vitest 选测使用空格连接 suite/test。报告核对保留完整的层级与文件名。
   const args = [reporter, oracle.file.slice('frontend/'.length),
     '^' + escapeRegex(oracle.name.split(' > ').join(' ')) + '$'];
@@ -49,7 +64,7 @@ function runVitest(checkout, oracle, source, output, baseline) {
   let report;
   try { report = readJson(reportPath); } catch { /* 分类时显式记录缺报告。 */ }
   return {
-    ...classifyProbeRun(child, report, [oracle], source, baseline),
+    ...classifyProbeRun(child, report, [expected], source, baseline),
     reportSha256: fs.existsSync(reportPath) ? fileHash(reportPath) : null,
   };
 }
