@@ -11,7 +11,7 @@
 | `scripts/testing/source-text-inventory.json` | 分类器输出快照（生成于 2026-11-16，PR #957 head）。 |
 | `scripts/testing/probe-matrix-*.json` | 探针原始矩阵；各组来源提交见下表，不代表同一棵树。 |
 
-复现方式：干净 checkout → `node scripts/testing/classify-source-text-tests.mjs` → `node scripts/testing/source-text-probes.mjs --inventory ... --out ...`。探针在独立检出上运行（会临时改写生产源文件），不要在未提交工作区运行。
+历史矩阵复现使用生成该矩阵时的 runner。干净 checkout → `node scripts/testing/classify-source-text-tests.mjs` → `node scripts/testing/source-text-probes.mjs --inventory ... --out ...`。探针在独立检出上运行（会临时改写生产源文件），不要在未提交工作区运行。
 
 快照口径：当前 inventory 固定到 `133e7ef8d38d3000c00c92f4fe63de12ecf60cfe` 的树（Wave 1–3 已改写 / 删除文本守卫后的树，且已合并最新 main）。inventory 重跑为 **444 个测试文件 / 69 个读取生产源码 / 231 个文本断言用例**（parseAnomalies=0；含 `.toContain`、`stripComments(readSrc(...))` 包装器与 `[read(...), ...].join()` 数组聚合读取变量）；矩阵使用 seed=827；各组来源独立记录，不能把跨提交数字汇总为当前 head 的测量结果。历史基线用同一分类器在历史提交 67fdb2be 的树上重建为 `scripts/testing/source-text-inventory-wave0.json`（300 个文本用例），只用于历史台账对齐，不与当前 231 例直接比较。
 
@@ -96,3 +96,30 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 - 等价重命名只在单文件内按 TS symbol 重命名；`.vue` 跳过（模板引用不在同一 AST），跨文件导出名不改。shorthand / 无别名 export / 新名冲突的绑定整条 fail-closed 跳过，**不进入 rename 分母**；有别名 export 只改 local、保留对外名（见 `selfCheck.bindingSafety`）。
 - Windows 上通过 `shell:true` 调用 vitest；超时/转换错误与断言失败已分开记录（invalid/inconclusive），不再把非零退出一律计 killed。
 - baselineRed 的源仍会被跳过（本轮 0）；其守卫效力无法用本工具评估，台账需单独标注。
+
+## 受控场景探针试跑
+
+在独立检出 `50103803f87005358c7e0c5a3b611cb434182cb6` 上，运行 `probe-manifest.json` 的四个固定样本。Before 只运行旧文本测试，After 只运行现有 renderer 行为测试。每侧都验证基线与源码恢复后的状态。
+
+| 样本 | Before | After |
+|---|---|---|
+| 空遮挡也绘制世界深度 | 捕获 | 捕获 |
+| RT 第 89 帧收缩 | 捕获 | 捕获 |
+| RT 第 91 帧收缩 | 捕获 | 捕获 |
+| 遮挡计数局部绑定等价重命名 | 误报 | 通过 |
+
+该试跑覆盖 Scene 的两条行为。语义捕获为 3/3 → 3/3，等价改名误报为 1/1 → 0/1。CSS、Vue 与 Issue 全范围改善验收待完整审计。
+
+## HEIGHT_BLEND 像素证据
+
+以 `50103803f` 的生产 `makeGroundMaterial` 与新增合成纹理夹具运行 `pnpm run test:shader-check`。Windows Headless Chrome 158、WebGL 2、ANGLE SwiftShader 下，普通与 scaled/logdepth 分支的两组中心像素均为 `[26,51,77,255]` 和 `[77,26,102,255]`，与独立算得的字节值一致，读回允许 1 个量化单位。
+
+| 单独注入的故障 | 第一组样本 RGBA | 浏览器 gate |
+|---|---|---|
+| `uHbSoft` 改为 float | [64,64,64,255] | 失败 |
+| 交换 softness 的前两项 | [51,26,77,255] | 失败 |
+| 归一化分母漏最后一层 | [43,85,128,255] | 失败 |
+| 关闭 HEIGHT_BLEND | [0,0,0,255] | 失败 |
+| 固定取第一层 | [255,0,0,255] | 失败 |
+
+恢复源码后两个分支与两组样本再次通过。所有权守卫仍校验布景模块没有接管该 uniform。该记录属于定向故障证据。

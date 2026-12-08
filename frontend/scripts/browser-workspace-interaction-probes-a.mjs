@@ -987,3 +987,21 @@ export async function check3DDrawingSurface(page, failures, scenario, viewport, 
   label + ': transport geometry must stay unchanged after Drawing closes')
 }
 
+
+export function playbackTimelineViolations() {
+  const range = document.querySelector('.pb-progress > input.pb-range')
+  if (!range) return ['playback timeline range was not rendered']
+  const style = getComputedStyle(range)
+  const bounds = range.getBoundingClientRect()
+  const container = range.parentElement.getBoundingClientRect()
+  const failures = []
+  if (container.width <= 0 || bounds.height <= 0 ||
+      Math.abs(bounds.left - container.left) > 0.5 || Math.abs(bounds.right - container.right) > 0.5) {
+    failures.push('playback timeline range must span its visible container without overflow')
+  }
+  if ([style.marginTop, style.marginRight, style.marginBottom, style.marginLeft].some((margin) => margin !== '0px')) {
+    failures.push('playback timeline range must have zero margin')
+  }
+  if (style.touchAction !== 'none') failures.push('playback timeline must own touch scrubbing')
+  return failures
+}

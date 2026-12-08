@@ -31,7 +31,7 @@ export const blocks = [
     [679,'K','clause','[K-shader: 公式逐字 + test:shader-check 编译门 + uniform 行为半句已行为化] 海岸线公式逐字；makeWaterCoast uniform R → uniform → DONE：groundPass.behavior.test.ts','MED'],
     [728,'R','case','collectWaterSurfaces/makeUnderWater 边界','MED'],
     [759,'K','case','细分判据负面守卫','LOW'],
-    [773,'R','case','makeGroundMaterial uHbSoft Vector4 → DONE：groundPass.behavior.test.ts（uHbSoft Vector4）','MED'],
+    [773,'R','case','groundPass.behavior.test.ts 运行 HEIGHT_BLEND 校验 Vector4；test:shader-check 对照双分支离屏像素，捕获 vec4→float 与取层色故障','MED'],
     [788,'R','case','mapLighting 曝光归一 clamp','MED'],
     [804,'R','case','水面材质标志；SSOT 半句 D(sceneryAssemblyRules.test) → DONE：sceneryMaterials.materials.test.ts','MED'],
     [831,'R','case','createSceneCore logdepth → PARTIAL：窄化保留宿主接线子句（F3 Integration Contract，无注入点）；shader-lint PK','LOW'],
@@ -259,9 +259,9 @@ export const blocks = [
     [78,'K','case','所有权守卫+legacy 基线','MED'],
   ]},
   { file: 'glass-accessibility.test', rows: [
-    [24,'R','case','surface token 映射：扩展 home-glass 场景','MED'],
+    [24,'R','case','home-glass-accessibility 三组媒体偏好验证动态表面 token','MED'],
     [32,'D','case','browser-home-reduced-motion.mjs:274 computed 门禁','MED'],
-    [38,'R','case','border-strong 边界：扩展场景','MED'],
+    [38,'R','case','home-glass-accessibility 验证对比偏好动态 border-strong','MED'],
     [48,'D','case','块序→双偏好 computed 门禁 :286-292','MED'],
     [52,'D','case','stylelint 覆盖 app-shell.css','MED'],
     [59,'D','case','browser-home-reduced-motion.mjs:265-266/316','MED'],
@@ -272,11 +272,11 @@ export const blocks = [
   ]},
   { file: 'hof-admin-tabs-css.test', rows: [
     [18,'K','case','CSS 所有权守卫','MED'],
-    [26,'R','case','吸顶 Tab 条：browser gate（文件头声称的覆盖实际不存在）','MED'],
+    [26,'R','case','browser-hof-admin-tabs：桌面实际滚动吸顶，320px 横向可达；sticky→relative 失败','MED'],
   ]},
   { file: 'replay3d-hud-layout.test', rows: [
-    [15,'R','case','flex:none+滚动：browser gate 几何断言','MED'],
-    [21,'R','case','coarse 命中面积：browser gate','MED'],
+    [15,'R','case','browser-replay3d-hud：SegmentedControl 狭宽夹具滚动末项；overflow-x:auto→hidden 失败','MED'],
+    [21,'R','case','browser-replay3d-hud：SegmentedControl coarse 命中区尺寸','MED'],
   ]},
   { file: 'color-contrast.test', rows: [
     [{from:136,to:160},'K','case','WCAG 计算本身即行为测试','MED'],
@@ -306,4 +306,93 @@ export const blocks = [
   { file: 'encode.test', rows: [[39,'K','case','审计范围外：CSV BOM 契约（编码器行为面另有单测）','LOW']] },
   { file: 'extractor.test', rows: [[{from:241,to:640},'K','case','审计范围外：数据契约组（资产产物/_metadata 契约，审计明文保留）','LOW']] },
   { file: 'texture-bake.test', rows: [[165,'K','case','审计范围外：数据契约（bake 库无网络调用负面守卫）','LOW']] },
+];
+
+/** 延续历史 case 身份，按实际接替的子句记录。运行证据完整前保持 PARTIAL。 */
+export const migrations = [
+  {
+    "behaviorId": "armor-empty-occluders",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/scene/playbackScene.occlusion.test.js",
+      "caseId": "playbackScene.occlusion:228",
+      "clauses": [
+        "empty-world-draw"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playbackScene.occlusion.test.js",
+          "name": "Sniper 穿深着色接线 > 零遮挡快速路径：走廊内无遮挡物时跳过世界深度重绘",
+          "assertions": [
+            "    expect(hl).toMatch(/object\\.layers\\.enable\\(OCCLUDER_LAYER\\)\\s*\\n\\s*count\\+\\+/)",
+            "    expect(hl).toMatch(/const count = markOccluders\\(camera, vehicle, view, roots\\)/)",
+            "    expect(hl).toMatch(/if \\(count === 0\\) return/)"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
+          "name": "armor renderer execution > skips world render for only the target and retains wall/vehicle occluders",
+          "assertions": [
+            "    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene), '[827:no-world-depth]').toHaveLength(0)",
+            "    f.frame.occluderRoots = [f.glb, wall]\n    f.renderer.render.mockClear()\n    f.effect.render(f.frame)\n    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene), '[827:world-depth-with-wall]').toHaveLength(1)"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "armor-empty-depth-pass",
+      "armor-occluder-count-rename"
+    ]
+  },
+  {
+    "behaviorId": "armor-rt-shrink",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/scene/playbackScene.occlusion.test.js",
+      "caseId": "playbackScene.occlusion:236",
+      "clauses": [
+        "shrink-after-ninety-frames"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playbackScene.occlusion.test.js",
+          "name": "Sniper 穿深着色接线 > RT 收缩滞回：需求持续减半才重建，防近距全尺寸 RT 挂满会话",
+          "assertions": [
+            "    expect(hl).toMatch(/rtW \\* rtH \\* 4 <= stateRT\\.width \\* stateRT\\.height/)",
+            "    expect(hl).toMatch(/\\+\\+rtShrinkStreak >= 90/)"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
+          "name": "armor renderer execution > allocates bucketed targets, grows for a closer view, and releases each once",
+          "assertions": [
+            "    expect(newDispose.map(fn => fn.mock.calls.length), '[827:rt-before-shrink-boundary]').toEqual([0, 0])",
+            "    expect(newDispose.map(fn => fn.mock.calls.length), '[827:rt-at-shrink-boundary]').toEqual([1, 1])"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "armor-rt-shrink-at-89",
+      "armor-rt-shrink-at-91"
+    ]
+  }
 ];
