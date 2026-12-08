@@ -4,7 +4,29 @@ import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { useAuth } from '../composables/useAuth.js'
 import { appendReplayFacts, replayFactsJson } from '../replay-local/submissionFacts.js'
-import * as validators from './generated/contract-validators.js'
+import {
+  bulkDeleteResultValidator,
+  hallOfFamePageValidator,
+  hofAdminAuditPageValidator,
+  hofAdminPageValidator,
+  hofUploadResponseValidator,
+  hofVehicleOptionValidator,
+  hundredAdminDetailValidator,
+  hundredAdminPageValidator,
+  hundredCreateResultValidator,
+  hundredLeaderboardPageValidator,
+  hundredReplayEvidenceValidator,
+  hundredSubmissionSummaryValidator,
+  hundredUserStatusValidator,
+  mark3AdminDetailValidator,
+  mark3AdminPageValidator,
+  mark3CreateResultValidator,
+  mark3LeaderboardPageValidator,
+  mark3ReplayEvidenceValidator,
+  mark3SubmissionSummaryValidator,
+  mark3UserStatusValidator,
+  personalHallOfFameRecordValidator,
+} from './generated/validators/hall-of-fame.js'
 
 type Schemas = components['schemas']
 type ResourceId = string | number
@@ -60,13 +82,13 @@ async function downloadResponse(response: Response, fallbackName: string) {
 export async function hofList(params = {}): Promise<HallOfFamePage> {
   requireHofOnline()
   const r = await requireOk(await apiFetch(withQuery('/api/hof', params)))
-  return readHofJson<HallOfFamePage>(r, validators.hallOfFamePageValidator)
+  return readHofJson<HallOfFamePage>(r, hallOfFamePageValidator)
 }
 
 export async function hofVehicleOptions(): Promise<Schemas['HofVehicleOption'][]> {
   requireHofOnline()
   const r = await requireOk(await apiFetch('/api/hof/vehicle-options'))
-  return readHofJson<Schemas['HofVehicleOption'][]>(r, value => Array.isArray(value) && value.every(item => validators.hofVehicleOptionValidator(item)))
+  return readHofJson<Schemas['HofVehicleOption'][]>(r, value => Array.isArray(value) && value.every(item => hofVehicleOptionValidator(item)))
 }
 
 export async function hofUpload(file: Blob): Promise<Schemas['HofUploadResponse']> {
@@ -89,7 +111,7 @@ export async function hofUpload(file: Blob): Promise<Schemas['HofUploadResponse'
     throw await apiErrorFromResponse(r)
   }
   await requireOk(r)
-  return readHofJson<Schemas['HofUploadResponse']>(r, validators.hofUploadResponseValidator)
+  return readHofJson<Schemas['HofUploadResponse']>(r, hofUploadResponseValidator)
 }
 
 export async function hofDownload(id: ResourceId) {
@@ -177,17 +199,17 @@ async function hofAdminRequest(url: string, options: RequestInit = {}, backgroun
 
 export async function hofAdminList(params = {}): Promise<Schemas['HofAdminPage']> {
   const r = await hofAdminRequest(withQuery('/api/admin/hof', params))
-  return readHofJson<Schemas['HofAdminPage']>(r, validators.hofAdminPageValidator)
+  return readHofJson<Schemas['HofAdminPage']>(r, hofAdminPageValidator)
 }
 
 export async function hofAdminVehicleOptions(): Promise<Schemas['HofVehicleOption'][]> {
   const r = await hofAdminRequest('/api/admin/hof/vehicle-options')
-  return readHofJson<Schemas['HofVehicleOption'][]>(r, value => Array.isArray(value) && value.every(item => validators.hofVehicleOptionValidator(item)))
+  return readHofJson<Schemas['HofVehicleOption'][]>(r, value => Array.isArray(value) && value.every(item => hofVehicleOptionValidator(item)))
 }
 
 export async function hofAdminAudit(params = {}): Promise<Schemas['HofAdminAuditPage']> {
   const r = await hofAdminRequest(withQuery('/api/admin/hof/audit', params))
-  return readHofJson<Schemas['HofAdminAuditPage']>(r, validators.hofAdminAuditPageValidator)
+  return readHofJson<Schemas['HofAdminAuditPage']>(r, hofAdminAuditPageValidator)
 }
 
 export async function hofAdminDelete(id: ResourceId) {
@@ -198,7 +220,7 @@ export async function hofAdminBulkDeleteRecords(ids: Schemas['BulkDeleteRecordsR
   const r = await hofAdminRequest('/api/admin/hof/records/bulk-delete', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }),
   })
-  return readHofJson<Schemas['BulkDeleteResult']>(r, validators.bulkDeleteResultValidator)
+  return readHofJson<Schemas['BulkDeleteResult']>(r, bulkDeleteResultValidator)
 }
 
 export async function hofAdminDownload(id: ResourceId) {
@@ -239,7 +261,7 @@ async function hofAuthRequest(url: string, options: RequestInit = {}) {
 export async function hofHundredList(params = {}): Promise<Schemas['HundredLeaderboardPage']> {
   requireHofOnline()
   const r = await requireOk(await apiFetch(withQuery('/api/hof/hundred', params)))
-  return readHofJson<Schemas['HundredLeaderboardPage']>(r, validators.hundredLeaderboardPageValidator)
+  return readHofJson<Schemas['HundredLeaderboardPage']>(r, hundredLeaderboardPageValidator)
 }
 
 export async function hofHundredSubmit(formData: FormData): Promise<Schemas['HundredCreateResult']> {
@@ -259,34 +281,34 @@ export async function hofHundredSubmit(formData: FormData): Promise<Schemas['Hun
     throw await apiErrorFromResponse(r)
   }
   await requireOk(r)
-  return readHofJson<Schemas['HundredCreateResult']>(r, validators.hundredCreateResultValidator)
+  return readHofJson<Schemas['HundredCreateResult']>(r, hundredCreateResultValidator)
 }
 
 export async function hofHundredCancel(id: ResourceId): Promise<Schemas['HundredSubmissionSummary']> {
   const r = await hofAuthRequest(`/api/hof/hundred/submissions/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
-  return readHofJson<Schemas['HundredSubmissionSummary']>(r, validators.hundredSubmissionSummaryValidator)
+  return readHofJson<Schemas['HundredSubmissionSummary']>(r, hundredSubmissionSummaryValidator)
 }
 
 export async function hofHundredMyStatus(): Promise<Schemas['HundredUserStatus']> {
   const r = await hofAuthRequest('/api/users/hundred/status')
-  return readHofJson<Schemas['HundredUserStatus']>(r, validators.hundredUserStatusValidator)
+  return readHofJson<Schemas['HundredUserStatus']>(r, hundredUserStatusValidator)
 }
 
 
 export async function hofAdminHundredList(params = {}, background?: BackgroundRead): Promise<Schemas['HundredAdminPage']> {
   const r = await hofAdminRequest(withQuery('/api/admin/hof/hundred/submissions', params), {}, background)
-  return readHofJson<Schemas['HundredAdminPage']>(r, validators.hundredAdminPageValidator)
+  return readHofJson<Schemas['HundredAdminPage']>(r, hundredAdminPageValidator)
 }
 
 export async function hofAdminHundredDetail(id: ResourceId): Promise<Schemas['HundredAdminDetail']> {
   const r = await hofAdminRequest(`/api/admin/hof/hundred/submissions/${encodeURIComponent(id)}`)
-  return readHofJson<Schemas['HundredAdminDetail']>(r, validators.hundredAdminDetailValidator)
+  return readHofJson<Schemas['HundredAdminDetail']>(r, hundredAdminDetailValidator)
 }
 
 export async function hofAdminHundredReplays(submissionId: ResourceId): Promise<Schemas['HundredReplayEvidence'][]> {
   const r = await hofAdminRequest(`/api/admin/hof/hundred/submissions/${encodeURIComponent(submissionId)}/replays`)
   return readHofJson<Schemas['HundredReplayEvidence'][]>(r, value =>
-    Array.isArray(value) && value.every(item => validators.hundredReplayEvidenceValidator(item)))
+    Array.isArray(value) && value.every(item => hundredReplayEvidenceValidator(item)))
 }
 
 export async function hofAdminHundredReplayDownload(submissionId: ResourceId, replayId: ResourceId) {
@@ -300,35 +322,35 @@ export async function hofAdminHundredApprove(id: ResourceId): Promise<Schemas['H
   const r = await hofAdminRequest(`/api/admin/hof/hundred/submissions/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
   })
-  return readHofJson<Schemas['HundredSubmissionSummary']>(r, validators.hundredSubmissionSummaryValidator)
+  return readHofJson<Schemas['HundredSubmissionSummary']>(r, hundredSubmissionSummaryValidator)
 }
 
 export async function hofAdminHundredReject(id: ResourceId, body: Schemas['HundredRejectRequest']): Promise<Schemas['HundredSubmissionSummary']> {
   const r = await hofAdminRequest(`/api/admin/hof/hundred/submissions/${encodeURIComponent(id)}/reject`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
-  return readHofJson<Schemas['HundredSubmissionSummary']>(r, validators.hundredSubmissionSummaryValidator)
+  return readHofJson<Schemas['HundredSubmissionSummary']>(r, hundredSubmissionSummaryValidator)
 }
 
 export async function hofAdminHundredDelete(id: ResourceId, body: Schemas['HundredDeleteRequest']): Promise<Schemas['HundredSubmissionSummary']> {
   const r = await hofAdminRequest(`/api/admin/hof/hundred/submissions/${encodeURIComponent(id)}/delete`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
-  return readHofJson<Schemas['HundredSubmissionSummary']>(r, validators.hundredSubmissionSummaryValidator)
+  return readHofJson<Schemas['HundredSubmissionSummary']>(r, hundredSubmissionSummaryValidator)
 }
 
 export async function hofAdminBulkDeleteHundred(ids: BulkDeleteModerationRequest['ids'], body: Omit<BulkDeleteModerationRequest, 'ids'>): Promise<Schemas['BulkDeleteResult']> {
   const r = await hofAdminRequest('/api/admin/hof/hundred/submissions/bulk-delete', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, ...body }),
   })
-  return readHofJson<Schemas['BulkDeleteResult']>(r, validators.bulkDeleteResultValidator)
+  return readHofJson<Schemas['BulkDeleteResult']>(r, bulkDeleteResultValidator)
 }
 
 
 export async function hofMark3List(params = {}): Promise<Schemas['Mark3LeaderboardPage']> {
   requireHofOnline()
   const r = await requireOk(await apiFetch(withQuery('/api/hof/mark3', params)))
-  return readHofJson<Schemas['Mark3LeaderboardPage']>(r, validators.mark3LeaderboardPageValidator)
+  return readHofJson<Schemas['Mark3LeaderboardPage']>(r, mark3LeaderboardPageValidator)
 }
 
 export async function hofMark3Submit(formData: FormData): Promise<Schemas['Mark3CreateResult']> {
@@ -336,33 +358,33 @@ export async function hofMark3Submit(formData: FormData): Promise<Schemas['Mark3
   await appendReplayFacts(formData)
   requireHofOnline()
   const r = await hofAuthRequest('/api/hof/mark3/submissions', { method: 'POST', body: formData })
-  return readHofJson<Schemas['Mark3CreateResult']>(r, validators.mark3CreateResultValidator)
+  return readHofJson<Schemas['Mark3CreateResult']>(r, mark3CreateResultValidator)
 }
 
 export async function hofMark3Cancel(id: ResourceId): Promise<Schemas['Mark3SubmissionSummary']> {
   const r = await hofAuthRequest(`/api/hof/mark3/submissions/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
-  return readHofJson<Schemas['Mark3SubmissionSummary']>(r, validators.mark3SubmissionSummaryValidator)
+  return readHofJson<Schemas['Mark3SubmissionSummary']>(r, mark3SubmissionSummaryValidator)
 }
 
 export async function hofMark3MyStatus(): Promise<Schemas['Mark3UserStatus']> {
   const r = await hofAuthRequest('/api/users/mark3/status')
-  return readHofJson<Schemas['Mark3UserStatus']>(r, validators.mark3UserStatusValidator)
+  return readHofJson<Schemas['Mark3UserStatus']>(r, mark3UserStatusValidator)
 }
 
 
 export async function hofAdminMark3List(params = {}, background?: BackgroundRead): Promise<Schemas['Mark3AdminPage']> {
   const r = await hofAdminRequest(withQuery('/api/admin/hof/mark3/submissions', params), {}, background)
-  return readHofJson<Schemas['Mark3AdminPage']>(r, validators.mark3AdminPageValidator)
+  return readHofJson<Schemas['Mark3AdminPage']>(r, mark3AdminPageValidator)
 }
 
 export async function hofAdminMark3Detail(id: ResourceId): Promise<Schemas['Mark3AdminDetail']> {
   const r = await hofAdminRequest(`/api/admin/hof/mark3/submissions/${encodeURIComponent(id)}`)
-  return readHofJson<Schemas['Mark3AdminDetail']>(r, validators.mark3AdminDetailValidator)
+  return readHofJson<Schemas['Mark3AdminDetail']>(r, mark3AdminDetailValidator)
 }
 
 export async function hofAdminMark3Replays(submissionId: ResourceId): Promise<Schemas['Mark3ReplayEvidence'][]> {
   const r = await hofAdminRequest(`/api/admin/hof/mark3/submissions/${encodeURIComponent(submissionId)}/replays`)
-  return readHofJson<Schemas['Mark3ReplayEvidence'][]>(r, value => Array.isArray(value) && value.every(item => validators.mark3ReplayEvidenceValidator(item)))
+  return readHofJson<Schemas['Mark3ReplayEvidence'][]>(r, value => Array.isArray(value) && value.every(item => mark3ReplayEvidenceValidator(item)))
 }
 
 export async function hofAdminMark3ReplayDownload(submissionId: ResourceId, replayId: ResourceId) {
@@ -376,28 +398,28 @@ export async function hofAdminMark3Approve(id: ResourceId): Promise<Schemas['Mar
   const r = await hofAdminRequest(`/api/admin/hof/mark3/submissions/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
   })
-  return readHofJson<Schemas['Mark3SubmissionSummary']>(r, validators.mark3SubmissionSummaryValidator)
+  return readHofJson<Schemas['Mark3SubmissionSummary']>(r, mark3SubmissionSummaryValidator)
 }
 
 export async function hofAdminMark3Reject(id: ResourceId, body: Schemas['Mark3RejectRequest']): Promise<Schemas['Mark3SubmissionSummary']> {
   const r = await hofAdminRequest(`/api/admin/hof/mark3/submissions/${encodeURIComponent(id)}/reject`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
-  return readHofJson<Schemas['Mark3SubmissionSummary']>(r, validators.mark3SubmissionSummaryValidator)
+  return readHofJson<Schemas['Mark3SubmissionSummary']>(r, mark3SubmissionSummaryValidator)
 }
 
 export async function hofAdminMark3Delete(id: ResourceId, body: Schemas['Mark3DeleteRequest']): Promise<Schemas['Mark3SubmissionSummary']> {
   const r = await hofAdminRequest(`/api/admin/hof/mark3/submissions/${encodeURIComponent(id)}/delete`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
-  return readHofJson<Schemas['Mark3SubmissionSummary']>(r, validators.mark3SubmissionSummaryValidator)
+  return readHofJson<Schemas['Mark3SubmissionSummary']>(r, mark3SubmissionSummaryValidator)
 }
 
 export async function hofAdminBulkDeleteMark3(ids: BulkDeleteModerationRequest['ids'], body: Omit<BulkDeleteModerationRequest, 'ids'>): Promise<Schemas['BulkDeleteResult']> {
   const r = await hofAdminRequest('/api/admin/hof/mark3/submissions/bulk-delete', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, ...body }),
   })
-  return readHofJson<Schemas['BulkDeleteResult']>(r, validators.bulkDeleteResultValidator)
+  return readHofJson<Schemas['BulkDeleteResult']>(r, bulkDeleteResultValidator)
 }
 
 export async function getUserHofRecords(): Promise<Schemas['PersonalHallOfFameRecord'][] | null> {
@@ -414,5 +436,5 @@ export async function getUserHofRecords(): Promise<Schemas['PersonalHallOfFameRe
   await requireOk(r)
   if (r.status === 204) return null
   return readHofJson<Schemas['PersonalHallOfFameRecord'][]>(r, value =>
-    Array.isArray(value) && value.every(item => validators.personalHallOfFameRecordValidator(item)))
+    Array.isArray(value) && value.every(item => personalHallOfFameRecordValidator(item)))
 }

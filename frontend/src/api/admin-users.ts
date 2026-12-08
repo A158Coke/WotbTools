@@ -1,5 +1,5 @@
 import type { components, operations } from './generated/http-contract.js'
-import { adminUserPageValidator, adminUserDetailValidator, deleteUsersResponseValidator } from './generated/contract-validators.js'
+import { adminUserPageValidator, adminUserDetailValidator, deleteUsersResponseValidator } from './generated/validators/admin.js'
 import { useAuth } from '../composables/useAuth.js'
 import { ApiError, apiErrorFromResponse, apiFetch } from '../utils/http.js'
 

@@ -205,10 +205,11 @@ Frontend 镜像在 **TX2** 上由本机构建脚本 `deploy/tx/build-frontend-fr
   改缓存头会影响用户能否看到新前端版本/新引擎，改动需在 `?view=hof-admin` 等页验证。
 - 反向代理路由：`location ^~ /api/ai/` 反代到 `${AI_UPSTREAM}`（Yecao ai-service
   `10.20.0.2:8089`，仅 WireGuard，不重写 path），固定 `proxy_read/send_timeout 1120s` +
-  `proxy_buffering off`（SSE）；其余 `/api/` 120s，没有按 IP 限流的回放专用 location
+  `proxy_buffering off` + `gzip off`（SSE）；其余 `/api/` 120s 且显式 `gzip off`，没有按 IP 限流的回放专用 location
   （preview/export/performance/processing/export jobs 均已删除；真实 IP 信任由
   `deploy/test-nginx-real-ip.sh` 守护）。`TX_AI_UPSTREAM` 与 `TX_BACKEND_UPSTREAM` 一样在
   `deploy/tx/deploy.sh` fail-closed。
+- 静态资产压缩：两份前端 nginx 配置仅对静态 HTML/JS/CSS/JSON/XML/SVG/WASM 启用 `gzip on` + `gzip_vary on` + `gzip_proxied any`（`gzip_comp_level 5`、`gzip_min_length 1024`），由 `deploy/test-nginx-android-route.sh` 在 `generic` / `tx` 双配置容器内结合 `Via: 1.1 Caddy` 校验响应头、gunzip 一致性及 `/api/`、`/api/ai/` 的 `gzip off`。
 
 ### 验证（不需要凭据——公开读）
 

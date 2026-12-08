@@ -228,4 +228,26 @@ describe('GLTF 外部资源生命周期', () => {
     expect(cancel).toHaveBeenCalledOnce()
     expect(((gltf.scene.children[0] as Mesh).material as MeshStandardMaterial).map).toBeNull()
   })
+
+  it('旧 Safari 缺少 AbortSignal.any 时，正常解析完成即释放 owner 监听且后续 extras 仍可随 owner 取消', async () => {
+    const originalAny = AbortSignal.any
+    Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true, writable: true })
+    try {
+      vi.stubGlobal('createImageBitmap', vi.fn())
+      const fetch = vi.spyOn(assetProvider, 'fetch').mockImplementation((_url, init) =>
+        new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))))
+      const owner = new AbortController()
+      const removeSpy = vi.spyOn(owner.signal, 'removeEventListener')
+      const gltf = await parsePlaybackGltf(model({ unused: true }), base, owner.signal)
+      expect(removeSpy).toHaveBeenCalledTimes(1)
+      const extra = gltf.parser.getDependency('texture', 0)
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+      owner.abort('late-cancel')
+      expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true)
+      expect(fetch.mock.calls[0][1]?.signal?.reason).toBe('late-cancel')
+      await expect(extra).resolves.toBeNull()
+    } finally {
+      Object.defineProperty(AbortSignal, 'any', { value: originalAny, configurable: true, writable: true })
+    }
+  })
 })

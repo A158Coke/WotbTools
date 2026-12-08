@@ -487,6 +487,8 @@
         "support": "赞助与反馈"
       },
       "language": "语言",
+      "languageLoadFailed": "语言包加载失败，请重试",
+      "retry": "重试",
       "sponsor": "赞助",
       "ratingDocs": "Rating 文档"
     },
@@ -1809,6 +1811,8 @@
         "support": "Sponsor & feedback"
       },
       "language": "Language",
+      "languageLoadFailed": "Failed to load language pack. Please try again.",
+      "retry": "Retry",
       "sponsor": "Sponsor",
       "ratingDocs": "Rating docs"
     },
@@ -3131,6 +3135,8 @@
         "support": "Поддержка и отзывы"
       },
       "language": "Язык",
+      "languageLoadFailed": "Не удалось загрузить языковой пакет. Повторите попытку.",
+      "retry": "Повторить",
       "sponsor": "Поддержать",
       "ratingDocs": "Документация Rating"
     },

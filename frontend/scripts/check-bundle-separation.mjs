@@ -70,6 +70,103 @@ function checkMappedVehicleAssets() {
   return 0
 }
 
+function checkStartupBundleIsolation(entryAbs) {
+  const manifestPath = path.join(DIST, '.vite', 'manifest.json')
+  if (!fs.existsSync(manifestPath)) {
+    console.error('[FAIL] dist/.vite/manifest.json 不存在——无法检查首屏分离不变量')
+    return 1
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+  const routerEntry = Object.values(manifest).find((v) => v.name === 'router')
+  const appEntry = manifest['src/App.vue']
+  if (!routerEntry?.file || !appEntry?.file) {
+    console.error('[FAIL] manifest 缺少 router 或 src/App.vue 入口，无法验证首屏启动链')
+    return 1
+  }
+
+  const startupChunks = new Set([
+    ...collectReachable(entryAbs),
+    ...collectReachable(path.join(DIST, routerEntry.file)),
+    ...collectReachable(path.join(DIST, appEntry.file)),
+  ])
+  let failures = 0
+
+  const pngLeaks = [...startupChunks].filter((f) => fs.readFileSync(f, 'utf8').includes('data:image/png;base64,'))
+  const gunMarksEntry = Object.entries(manifest).find(([k]) => k.includes('gun-marks.png?inline'))?.[1]
+  const gunMarksOk = gunMarksEntry?.isDynamicEntry && gunMarksEntry.file
+    && fs.existsSync(path.join(DIST, gunMarksEntry.file))
+    && fs.readFileSync(path.join(DIST, gunMarksEntry.file), 'utf8').includes('data:image/png;base64,')
+  if (pngLeaks.length > 0 || !gunMarksOk) {
+    console.error(`[FAIL] GunMarks 内联 PNG 图集未与首屏隔离（leaks=${pngLeaks.map((f) => path.basename(f)).join(',') || 'none'}, lazyChunk=${Boolean(gunMarksOk)}）`)
+    failures += 1
+  } else {
+    console.log(`[PASS] GunMarks 内联 PNG 图集已隔离到按需动态 chunk（${path.basename(gunMarksEntry.file)}），首屏 ${startupChunks.size} 个 chunk 均无 base64 PNG`)
+  }
+
+  const forbiddenValidatorMarks = ['TournamentCsvChanges', 'BroadcastReplaySave', 'Mark3SubmissionSummary', 'BattlePlaybackDataset', 'tournament-TournamentDayView']
+  const validatorLeaks = []
+  for (const f of startupChunks) {
+    const code = fs.readFileSync(f, 'utf8')
+    const hit = forbiddenValidatorMarks.filter((mark) => code.includes(mark))
+    if (hit.length > 0) validatorLeaks.push(`${path.basename(f)}(${hit.join('/')})`)
+  }
+  if (validatorLeaks.length > 0) {
+    console.error(`[FAIL] 首屏启动链泄漏非首屏业务 Ajv 校验器：${validatorLeaks.join(', ')}`)
+    failures += 1
+  } else {
+    console.log('[PASS] 首屏启动链不含非首屏业务 / 回放 Ajv 校验器')
+  }
+
+  const featureLocales = JSON.parse(fs.readFileSync(path.resolve(DIST, '../src/locales/feature-messages.json'), 'utf8'))
+  const localeMarkers = {
+    zh: featureLocales.zh.connectivityNotice.serviceUnavailable,
+    en: featureLocales.en.connectivityNotice.serviceUnavailable,
+    ru: featureLocales.ru.connectivityNotice.serviceUnavailable,
+  }
+  const startupLocaleLeaks = []
+  for (const f of startupChunks) {
+    const code = fs.readFileSync(f, 'utf8')
+    const hit = Object.entries(localeMarkers).filter(([, marker]) => code.includes(marker)).map(([code]) => code)
+    if (hit.length > 0) startupLocaleLeaks.push(`${path.basename(f)}(${hit.join('/')})`)
+  }
+  const assetsDir = path.join(DIST, 'assets')
+  const assetFiles = fs.readdirSync(assetsDir)
+  const startupCode = [...startupChunks].map((f) => fs.readFileSync(f, 'utf8')).join('\n')
+  const localeAssetFiles = Object.fromEntries(['zh', 'en', 'ru'].map((code) => {
+    const match = assetFiles.find((file) => new RegExp(`^locale-${code}-[A-Za-z0-9_-]+\\.json$`).test(file))
+    return [code, match || null]
+  }))
+  const missingLocales = ['zh', 'en', 'ru'].filter((code) => {
+    const file = localeAssetFiles[code]
+    return !(file && startupCode.includes(file))
+  })
+  const crossLocaleLeaks = []
+  for (const code of ['zh', 'en', 'ru']) {
+    const file = localeAssetFiles[code]
+    if (!file) continue
+    const content = fs.readFileSync(path.join(assetsDir, file), 'utf8')
+    try {
+      const parsed = JSON.parse(content)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) crossLocaleLeaks.push(`${code}:invalid-json`)
+    } catch {
+      crossLocaleLeaks.push(`${code}:parse-error`)
+      continue
+    }
+    if (!content.includes(localeMarkers[code])) crossLocaleLeaks.push(`${code}:missing-self`)
+    for (const [other, marker] of Object.entries(localeMarkers)) {
+      if (other !== code && content.includes(marker)) crossLocaleLeaks.push(`${code}:contains-${other}`)
+    }
+  }
+  if (startupLocaleLeaks.length > 0 || missingLocales.length > 0 || crossLocaleLeaks.length > 0) {
+    console.error(`[FAIL] 多语种词条按需分包校验失败（startupLeaks=${startupLocaleLeaks.join(',') || 'none'}, missing=${missingLocales.join(',') || 'none'}, crossLeaks=${crossLocaleLeaks.join(',') || 'none'}）`)
+    failures += 1
+  } else {
+    console.log(`[PASS] 三语词条已拆分为独立静态 JSON 资产（${Object.values(localeAssetFiles).join(', ')}），首屏主链与跨语种均无全量词条泄漏`)
+  }
+
+  return failures
+}
+
 function main() {
   const indexHtml = path.join(DIST, 'index.html')
   if (!fs.existsSync(indexHtml)) {
@@ -94,6 +191,7 @@ function main() {
   const reachable = collectReachable(entryAbs)
   let failures = 0
   failures += checkMappedVehicleAssets()
+  failures += checkStartupBundleIsolation(entryAbs)
 
   const badReach = [...reachable].filter((f) => {
     const c = fs.readFileSync(f, 'utf8')
