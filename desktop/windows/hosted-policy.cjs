@@ -1,6 +1,4 @@
-const site = 'https://wotbtools.com'
-const identity = 'https://auth.wotbtools.com'
-const assets = 'https://assets.wotbtools.com'
+const { siteOrigin: site, authOrigin: identity, assetOrigin: assets } = require('./bundle-policy.cjs').config
 const offline = 'wotbtools://app'
 const realm = '/realms/wotbtools/'
 const oidc = realm + 'protocol/openid-connect/'

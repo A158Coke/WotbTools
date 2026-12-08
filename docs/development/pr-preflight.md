@@ -21,7 +21,7 @@ node scripts/pr-preflight.mjs prepush --base origin/main --json
 
 - Node 24、Git（支持 merge-tree --write-tree）、frontend/package.json 固定的 pnpm。在 frontend 预先运行 `pnpm install --frozen-lockfile`，提供 YAML、picomatch 和离线 store。隔离安装沿用 lock 与构建脚本策略。缓存缺失先补齐。Windows 使用 PATH 中可直接启动的 pnpm.exe、Git Bash、python3 和 UTF-8，推荐与 CI 一致的 Linux 环境。
 - 全局和 builder 需要 Bash、Python 3、PyYAML 和现有脚本使用的 Unix 工具。Chrome/Chromium 可由 CHROME_BIN 指定。设置 WOTB_AGENT_ARTIFACT_FILE 为与 deploy/agent/source.json 匹配的本地 ZIP，仍经原脚本校验摘要和 fingerprint。缺 ZIP 时保留可独立运行的检查。
-- 不需要 GitHub token。预检不 fetch 远端、不自动安装系统工具。仅对可信代码运行，副本隔离文件和 Git 状态，子脚本仍是本机普通进程。留出临时磁盘空间。Windows 换行、文件模式、浏览器和 Linux CI 可能不同。
+- 不需要 GitHub token。预检不 fetch 远端、不自动安装系统工具。预检信任本机 PATH、CHROME_BIN 和工具安装目录。不要继承不可信的环境或浏览器路径。迁移至共享或低信任 runner 时需单独限制可执行程序来源。仅对可信代码运行，副本隔离文件和 Git 状态，子脚本仍是本机普通进程。留出临时磁盘空间。Windows 换行、文件模式、浏览器和 Linux CI 可能不同。
 
 ### Windows 上运行部署回归
 

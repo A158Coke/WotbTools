@@ -24,6 +24,17 @@ describe('assetBase origin precedence', () => {
     localStorage.clear()
   })
 
+  it('pins the Windows bridge to the local proxy despite query and storage overrides', async () => {
+    const { assetOrigin } = await loadAssetBase({ storage: 'https://stored.invalid' })
+    vi.stubGlobal('location', new URL('wotbtools://app/?assets=https://query.invalid'))
+    vi.stubGlobal('wotbWindowsAuth', {})
+    try {
+      expect(assetOrigin()).toBe('/agent-assets')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('falls back to the production build default when nothing else is configured', async () => {
     const { assetBase } = await loadAssetBase({ productionDefault: `${PROD}/` })
     expect(assetBase()).toBe(PROD)
