@@ -16,7 +16,7 @@
 | frontend/src/scene/pickDebug.test.js | 21/7 | 6 | 0 | 1 | 0 | 0 | 0 | 0 | 7 | 0 |
 | frontend/src/scene/seekPointer.test.js | 10/6 | 4 | 0 | 1 | 0 | 2 | 0 | 0 | 5 | 0 |
 | frontend/src/scene/supremacyPoints.test.js | 10/4 | 4 | 1 | 1 | 0 | 0 | 0 | 0 | 6 | 0 |
-| frontend/src/scene/rosterState.test.js | 23/2 | 2 | 0 | 22 | 0 | 0 | 0 | 0 | 22 | 2 |
+| frontend/src/scene/rosterState.test.js | 23/2 | 2 | 0 | 20 | 0 | 0 | 0 | 0 | 22 | 0 |
 | frontend/src/scene/treadMarks.test.js | 42/8 | 7 | 0 | 27 | 0 | 1 | 0 | 0 | 34 | 0 |
 | frontend/src/scene/tankViewer.distance.test.js | 1/0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | frontend/src/scene/tankViewer.cameraPreset.test.js | 3/0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 |
@@ -52,9 +52,9 @@
 | frontend/src/shared/tabular/csv/encode.test.ts | 7/1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | frontend/src/vehicle-models/extractor.test.js | 92/7 | 0 | 41 | 0 | 0 | 0 | 0 | 0 | 41 | 0 |
 | frontend/src/vehicle-models/texture-bake.test.js | 23/1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
-| **合计（已映射 44 文件）** | — | **136** | **160** | **79** | **0** | **28** | **0** | **0** | **373** | **2** |
+| **合计（已映射 44 文件）** | — | **136** | **160** | **77** | **0** | **28** | **0** | **0** | **373** | **0** |
 
-> R/K/D/PK 是**处置覆盖计数**（同一 case 跨处置会重复计入，不能相加当唯一 case 数）。全表唯一 case（按 `testFile:caseId` 并集）= **373**；跨处置冲突 **2** 例；未映射单行 **0** 行（未计入 R/K/D）。映射到非文本（行为）case 的台账行 **128** 行，见下节人工确认。
+> R/K/D/PK 是**处置覆盖计数**（同一 case 跨处置会重复计入，不能相加当唯一 case 数）。全表唯一 case（按 `testFile:caseId` 并集）= **373**；跨处置冲突 **0** 例；未映射单行 **0** 行（未计入 R/K/D）。映射到非文本（行为）case 的台账行 **128** 行，见下节人工确认。
 
 ## 台账未覆盖的 text 断言文件（scope 缺口，Wave 2/3 前需补映射）
 
@@ -112,8 +112,6 @@ scope 缺口合计 17 例 / baseline inventory 全量 300 例。
 | rosterState:96 | MED | rosterState.js 行为测试覆盖 | PENDING |
 | rosterState:108 | MED | rosterState.js 行为测试覆盖 | PENDING |
 | rosterState:118 | MED | rosterState.js 行为测试覆盖 | PENDING |
-| rosterState:131 | MED | rosterState.js 行为测试覆盖 | PENDING |
-| rosterState:138 | MED | rosterState.js 行为测试覆盖 | PENDING |
 | rosterState:150 | MED | rosterState.js 行为测试覆盖 | PENDING |
 | rosterState:184 | MED | rosterState.js 行为测试覆盖 | PENDING |
 | rosterState:192 | MED | rosterState.js 行为测试覆盖 | PENDING |
@@ -158,7 +156,7 @@ scope 缺口合计 17 例 / baseline inventory 全量 300 例。
 | glass-accessibility:57 | MED | browser-home-reduced-motion.mjs:265-266/316 | PENDING |
 | color-contrast:188 | MED | browser-battle-data-spawn-bar.mjs:63-65 computed 严格包含 | PENDING |
 
-D 项处置覆盖 79；BLOCKED 0。
+D 项处置覆盖 77；BLOCKED 0。
 
 ## 映射到非文本（行为）case 的台账行（人工确认）
 
@@ -189,15 +187,15 @@ D 项处置覆盖 79；BLOCKED 0。
 - rosterState.test:22 → rosterState:96
 - rosterState.test:22 → rosterState:108
 - rosterState.test:22 → rosterState:118
-- rosterState.test:141 → rosterState:150
-- rosterState.test:141 → rosterState:184
-- rosterState.test:141 → rosterState:192
-- rosterState.test:141 → rosterState:198
-- rosterState.test:141 → rosterState:211
-- rosterState.test:141 → rosterState:217
-- rosterState.test:141 → rosterState:227
-- rosterState.test:141 → rosterState:239
-- rosterState.test:141 → rosterState:245
+- rosterState.test:147 → rosterState:150
+- rosterState.test:147 → rosterState:184
+- rosterState.test:147 → rosterState:192
+- rosterState.test:147 → rosterState:198
+- rosterState.test:147 → rosterState:211
+- rosterState.test:147 → rosterState:217
+- rosterState.test:147 → rosterState:227
+- rosterState.test:147 → rosterState:239
+- rosterState.test:147 → rosterState:245
 - treadMarks.test:43 → treadMarks:42
 - treadMarks.test:79 → treadMarks:79
 - treadMarks.test:79 → treadMarks:85
@@ -293,17 +291,15 @@ D 项处置覆盖 79；BLOCKED 0。
 
 ## 跨处置冲突（同一 case 被不同处置行引用，人工复核）
 
-- frontend/src/scene/rosterState.test.js:rosterState:131：D / R
-- frontend/src/scene/rosterState.test.js:rosterState:138：R / D
+（无）
 
 ## 对齐异常（人工复核清单）
 
-- rosterState.test: case rosterState:131 跨处置冲突（D/R）
-- rosterState.test: case rosterState:138 跨处置冲突（R/D）
+（无）
 
 ## 已登记的行为接替子句
 
 | 历史 case ID | 子句 | 处置 | validation_status | 探针 ID |
 |---|---|---|---|---|
-| playbackScene.occlusion:228 | empty-world-draw | R | PARTIAL | armor-empty-depth-pass、armor-occluder-count-rename |
-| playbackScene.occlusion:236 | shrink-after-ninety-frames | R | PARTIAL | armor-rt-shrink-at-89、armor-rt-shrink-at-91 |
+| playbackScene.occlusion:228 | empty-world-draw | R | PARTIAL | armor-empty-depth-pass、armor-occluder-count-rename、armor-occluders-not-counted |
+| playbackScene.occlusion:236 | shrink-after-ninety-frames、quarter-bucket-area、restart-after-release | R | PARTIAL | armor-rt-shrink-at-89、armor-rt-shrink-at-91、armor-rt-exact-quarter-excluded、armor-rt-over-quarter-admitted、armor-rt-shrink-not-reset |

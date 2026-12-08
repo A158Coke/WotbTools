@@ -85,6 +85,90 @@
           "to": "if (++rtShrinkStreak >= 91)"
         }
       }
+    },
+    {
+      "id": "armor-occluders-not-counted",
+      "behaviorId": "armor-empty-occluders",
+      "domain": "scene",
+      "kind": "semantic",
+      "fault": "遮挡物被加入 layer 后未计数，跳过实际世界深度绘制",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "    count++",
+          "to": "    count += 0"
+        },
+        "after": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "    count++",
+          "to": "    count += 0"
+        }
+      }
+    },
+    {
+      "id": "armor-rt-exact-quarter-excluded",
+      "behaviorId": "armor-rt-shrink",
+      "domain": "scene",
+      "kind": "semantic",
+      "fault": "桶面积恰为原 RT 四分之一时无法收缩",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "rtW * rtH * 4 <= stateRT.width * stateRT.height",
+          "to": "rtW * rtH * 4 < stateRT.width * stateRT.height"
+        },
+        "after": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "rtW * rtH * 4 <= stateRT.width * stateRT.height",
+          "to": "rtW * rtH * 4 < stateRT.width * stateRT.height"
+        }
+      }
+    },
+    {
+      "id": "armor-rt-over-quarter-admitted",
+      "behaviorId": "armor-rt-shrink",
+      "domain": "scene",
+      "kind": "semantic",
+      "fault": "桶面积超过四分之一仍累计收缩",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "rtW * rtH * 4 <= stateRT.width * stateRT.height",
+          "to": "rtW * rtH * 1.5 <= stateRT.width * stateRT.height"
+        },
+        "after": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "rtW * rtH * 4 <= stateRT.width * stateRT.height",
+          "to": "rtW * rtH * 1.5 <= stateRT.width * stateRT.height"
+        }
+      }
+    },
+    {
+      "id": "armor-rt-shrink-not-reset",
+      "behaviorId": "armor-rt-shrink",
+      "domain": "scene",
+      "kind": "semantic",
+      "fault": "单帧不满足面积要求后继承先前的收缩计数",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "} else rtShrinkStreak = 0",
+          "to": "} else { /* mutation */ }"
+        },
+        "after": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "} else rtShrinkStreak = 0",
+          "to": "} else { /* mutation */ }"
+        }
+      }
     }
   ]
 }

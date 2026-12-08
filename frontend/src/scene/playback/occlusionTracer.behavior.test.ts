@@ -91,6 +91,18 @@ describe('tracer 折线生命周期（行为）', () => {
     handle.updateTracers()
     expect(spawnSpy).toHaveBeenCalledTimes(1)
     expect(giveSpy).not.toHaveBeenCalled()
+    deps.getT = () => 1.5 - 1e-6
+    handle.updateTracers()
+    expect(handle.tracerCount()).toBe(2)
+    expect(giveSpy).not.toHaveBeenCalled()
+    deps.getT = () => 1.5
+    handle.updateTracers()
+    expect(handle.tracerCount()).toBe(1)
+    expect(giveSpy).toHaveBeenCalledTimes(1)
+    deps.getT = () => 1.5 + 1e-6
+    handle.updateTracers()
+    expect(handle.tracerCount()).toBe(1)
+    expect(giveSpy).toHaveBeenCalledTimes(1)
     deps.getT = () => 1.7
     handle.updateTracers()
     expect(handle.tracerCount()).toBe(0)

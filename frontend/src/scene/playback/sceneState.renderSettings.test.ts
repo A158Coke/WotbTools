@@ -114,8 +114,9 @@ describe('same-replay render settings', () => {
   })
 
   it.each([false, true])('retains the temporary shadow override when changing other settings, armor=%s', async (armor) => {
-    const { api, store } = playback('?q=high&contactshadows=1&armorhl=0&logdepth=0', '0', true)
+    const { host, api, store } = playback('?q=high&contactshadows=1&armorhl=0&logdepth=0', '0', true)
     api.setArmorHighlight(armor)
+    expect(host.cameraRuntime.releaseArmorHighlightRenderTargets).toHaveBeenCalledTimes(armor ? 0 : 1)
     await api.setLogdepth(true)
     const search = new URLSearchParams(location.search)
     expect(search.get('contactshadows')).toBe('1')
