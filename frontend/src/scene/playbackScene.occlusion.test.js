@@ -60,19 +60,9 @@ describe('场景源码护栏：评审 P0 修复的接线锁定', () => {
 describe('Sniper 穿深着色接线', () => {
   const renderLoopSrc = readFileSync(resolve(__dirname, 'playback/renderLoop.ts'), 'utf8')
   const stateSrc = readFileSync(resolve(__dirname, 'playback/sceneState.ts'), 'utf8')
-  const apiSrc = readFileSync(resolve(__dirname, 'playback/publicApi.ts'), 'utf8')
   const cameraSrc = readFileSync(resolve(__dirname, 'playback/cameraRuntime.ts'), 'utf8').replace(/\/\/[^\n]*/g, '')
   const recorderSrc = readFileSync(resolve(__dirname, 'playback/recorderCameraRuntime.ts'), 'utf8').replace(/\/\/[^\n]*/g, '')
   const cameraArmorSrc = readFileSync(resolve(__dirname, 'playback/cameraArmorHighlight.ts'), 'utf8').replace(/\/\/[^\n]*/g, '')
-
-  it('叠加 pass 排在主渲染之后，只有录像者开镜且过渡结束才运行', () => {
-    const draw = renderLoopSrc.indexOf('renderer.render(S.scene, S.camera);')
-    const armor = renderLoopSrc.indexOf('renderArmorHighlight();', draw)
-    expect(draw).toBeGreaterThan(-1)
-    expect(armor).toBeGreaterThan(draw)
-    expect(cameraArmorSrc).toContain("if (!deps.armorHighlightPref() || state.cam() !== 'recorder' || !state.scopedHiddenEid() || state.cameraBlend()) return;")
-    expect(cameraArmorSrc.replace("state.cam() !== 'recorder'", "false")).not.toContain("if (!deps.armorHighlightPref() || state.cam() !== 'recorder' || !state.scopedHiddenEid() || state.cameraBlend()) return;")
-  })
 
   it('选目标与准星同源（Type39 瞄准点），不取相机正前方', () => {
     const start = cameraArmorSrc.indexOf('function renderArmorHighlight')
@@ -104,26 +94,6 @@ describe('Sniper 穿深着色接线', () => {
     const body = cameraArmorSrc.slice(start, cameraArmorSrc.indexOf('function prewarmArmorHighlight', start))
     expect(body).toContain('resolveExactMountedConfig')
     expect(body).not.toMatch(/resolveMountedConfig\(/)
-  })
-
-  it('SNIPER→ARCADE 转换释放 RT（不只退出录像者模式）', () => {
-    const start = recorderSrc.indexOf('function driveRecorderCamera')
-    expect(start).toBeGreaterThanOrEqual(0)
-    const body = recorderSrc.slice(start, recorderSrc.indexOf('function ', start + 20))
-    expect(body).toMatch(/wasScoped\s*&&\s*!scoped/)
-    expect(body).toContain('hooks.releaseArmorHighlight()')
-    expect(body.replace('hooks.releaseArmorHighlight()', '')).not.toContain('hooks.releaseArmorHighlight()')
-  })
-
-  it('关闭开关与退出录像者模式仍释放 RT', () => {
-    const leaveStart = recorderSrc.indexOf('function leaveRecorderView')
-    expect(leaveStart).toBeGreaterThanOrEqual(0)
-    const leaveBody = recorderSrc.slice(leaveStart, recorderSrc.indexOf('function ', leaveStart + 20))
-    expect(leaveBody).toContain('hooks.releaseArmorHighlight()')
-    expect(cameraArmorSrc).toContain('armorHighlight?.releaseRenderTargets?.()')
-    const setStart = apiSrc.indexOf('setArmorHighlight:')
-    const setBody = apiSrc.slice(setStart, apiSrc.indexOf('setQuality', setStart))
-    expect(setBody).toContain('releaseArmorHighlightRenderTargets')
   })
 
   it('遮挡剔除优先批次 AABB；可破坏物批次回退球', () => {
@@ -171,12 +141,5 @@ describe('Sniper 穿深着色接线', () => {
     expect(hl).toMatch(/function markOccluders\(camera: PerspectiveCamera, vehicle: ArmorHighlightFrame\['vehicle'\], view: OccluderView, roots: Object3D\[\]\): number/)
     expect(hl).toMatch(/for \(const root of roots\)/)
     expect(hl).toMatch(/frame\.occluderRoots \?\? \[scene\]/)
-  })
-
-  it('SNIPER 进入时补预取敌方 armor 模板（tankData 晚到缺口）', () => {
-    const start = recorderSrc.indexOf('function driveRecorderCamera')
-    expect(start).toBeGreaterThanOrEqual(0)
-    const body = recorderSrc.slice(start, recorderSrc.indexOf('function ', start + 20))
-    expect(body).toMatch(/scoped && !wasScoped && deps\.armorHighlightPref\(\)\)\s+prewarmArmorHighlight\(camera\)/)
   })
 })

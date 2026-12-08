@@ -268,12 +268,12 @@ describe('armorHighlight 生命周期与泄漏防护', () => {
     expect(aimedVehicle(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 1), [good])).toBe(good)
   })
 
-  it('cameraArmorHighlight 在 renderArmorHighlight 结束及 release/dispose 后清空 _occluderRoots', () => {
+  it('仅在录像者稳定开镜时按记录瞄准点渲染目标、提交非目标遮挡根', () => {
     const f = createFixture()
     const terrain = new THREE.Mesh(new THREE.BoxGeometry(10, 1, 10), new THREE.MeshBasicMaterial())
     const enemyGlb = new THREE.Group()
     enemyGlb.add(new THREE.Mesh(new THREE.BoxGeometry(4, 2, 6), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })))
-    enemyGlb.position.set(0, 0, -50)
+    enemyGlb.position.set(9, 0, -50)
     enemyGlb.updateMatrixWorld(true)
     const enemy = {
       glb: enemyGlb,
@@ -292,6 +292,14 @@ describe('armorHighlight 生命周期与泄漏防护', () => {
         configs: [{ turret_local: 1, gun_local: 1, caliber: 100, shell_global_ids: [10], shells: [AP] }],
       },
     }
+    const scenery = new THREE.Group()
+    const plane = new THREE.Mesh()
+    const ground = new THREE.Mesh()
+    const turret = new THREE.Group()
+    const friendly = { group: new THREE.Group(), glb: new THREE.Group(), def: { eid: 3, team: 1 }, detachedTurrets: [{ root: turret }] }
+    const gate = { enabled: true, cam: 'recorder', hiddenEid: 1, blend: null as object | null }
+    const recorderSample = {} as never
+    const aim = vi.fn((_sample: unknown, out: THREE.Vector3) => out.set(9, 0, -50))
     const camHl = createCameraArmorHighlight(
       {
         getCamera: () => f.camera,
@@ -300,38 +308,56 @@ describe('armorHighlight 生命周期与泄漏防护', () => {
         getData: () => ({ meta: { friendly_team: 1 }, author_shell_timeline: [{ t: 0, shell_id: 10 }] }),
         getT: () => 5,
         perfEnabled: () => false,
-        armorHighlightPref: () => true,
+        armorHighlightPref: () => gate.enabled,
         invalidate: vi.fn(),
         gpu: () => null,
         deathAt: () => false,
-        vehicles: { getVehicles: () => [author, enemy] },
+        vehicles: { getVehicles: () => [author, enemy, friendly] },
         mapWorld: {
           terrainMesh: () => terrain,
-          mapScenery: () => null,
-          mapPlane: () => null,
-          groundMesh: () => null,
+          mapScenery: () => scenery,
+          mapPlane: () => plane,
+          groundMesh: () => ground,
         },
       } as never,
       {
-        cam: () => 'recorder',
-        scopedHiddenEid: () => 1,
-        cameraBlend: () => null,
+        cam: () => gate.cam,
+        scopedHiddenEid: () => gate.hiddenEid,
+        cameraBlend: () => gate.blend,
         recorderVehicle: () => author as never,
-        recorderAimPoint: (_s, out) => out.set(0, 0, -50),
-        recorderSample: {} as never,
+        recorderAimPoint: aim,
+        recorderSample,
       },
     )
     const hl = camHl.ensureArmorHighlight()
+    const releaseTargets = vi.spyOn(hl, 'releaseRenderTargets')
     let capturedRoots: THREE.Object3D[] | undefined
-    vi.spyOn(hl, 'render').mockImplementation((frame) => {
+    const render = vi.spyOn(hl, 'render').mockImplementation((frame) => {
       capturedRoots = frame.occluderRoots
-      expect(frame.occluderRoots!.length).toBeGreaterThan(0)
+      expect(frame.vehicle).toBe(enemy)
+      expect(frame.config).toBe(enemy.tankData.configs[0])
+      expect(frame.shell).toBe(AP)
+      expect(frame.occluderRoots).toEqual([
+        terrain, scenery, plane, ground, author.group, author.glb, friendly.group, friendly.glb, turret,
+      ])
       throw new Error('render boom')
     })
-    expect(() => camHl.renderArmorHighlight()).toThrow('render boom')
-    expect(capturedRoots).toBeDefined()
-    expect(capturedRoots!.length).toBe(0)
-    camHl.release()
-    camHl.dispose()
+    try {
+      for (const blocked of [{ enabled: false }, { cam: 'free' }, { hiddenEid: 0 }, { blend: {} }]) {
+        const active = { ...gate }
+        Object.assign(gate, blocked)
+        expect(() => camHl.renderArmorHighlight()).not.toThrow()
+        expect(render).not.toHaveBeenCalled()
+        Object.assign(gate, active)
+      }
+      expect(() => camHl.renderArmorHighlight()).toThrow('render boom')
+      expect(aim).toHaveBeenCalledOnce()
+      expect(aim.mock.calls[0][0]).toBe(recorderSample)
+      expect(capturedRoots).toHaveLength(0)
+      camHl.release()
+      expect(releaseTargets).toHaveBeenCalledOnce()
+    } finally {
+      camHl.dispose()
+    }
   })
 })
