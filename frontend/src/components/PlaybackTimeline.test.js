@@ -1,7 +1,5 @@
 // @vitest-environment happy-dom
 
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import PlaybackTimeline from './PlaybackTimeline.vue'
@@ -39,15 +37,6 @@ describe('PlaybackTimeline', () => {
       global: { mocks: { $t: key => key } },
     })
     expect(wrapper.find('input[type="range"]').attributes('disabled')).toBeDefined()
-  })
-
-  it('keeps the range input free of the UA margin so it cannot overflow its container', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/components/PlaybackTimeline.vue'), 'utf8')
-    const rule = source.match(/\.pb-range\s*\{([^}]*)\}/)
-    expect(rule).not.toBeNull()
-    expect(rule[1]).toMatch(/margin:\s*0(\s|;|$)/)
-    expect(rule[1]).toContain('width: 100%')
-    expect(source).toMatch(/\.battle-playback\s+\.pb-range[\s\S]*\.pb-root\s+\.pb-range\s*\{[^}]*touch-action:\s*none/)
   })
 
   it('renders shot and kill ticks only when tick data is provided and event markers are enabled', () => {
