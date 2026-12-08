@@ -1,7 +1,7 @@
 import { measureOcclusion, measurePaintOrder, measureReachability } from './browser-occlusion.mjs'
 import { join, resolve } from 'node:path'
 import { closePageTarget, captureMobileReview, Page, check, clickElement, clicked, confirmCollectionRemove, delay, dragPointer, enterReplay3d, fakeAnalysisOrigin, openCollectionRemove, results, sceneHitTarget, setLastPage } from './browser-workspace-interaction-core.mjs'
-import { check3DDrawingSurface, checkPhoneSafeArea, desktopShellOneScreenProbe, displayPanelProbe, reveal3DTransport, rosterGeometryProbe, sceneDistanceProbe, sceneDistanceViolations, waitForStableLayout, workspaceColumnsProbe } from './browser-workspace-interaction-probes-a.mjs'
+import { check3DDrawingSurface, checkPhoneSafeArea, desktopShellOneScreenProbe, displayPanelProbe, playbackTimelineViolations, reveal3DTransport, rosterGeometryProbe, sceneDistanceProbe, sceneDistanceViolations, waitForStableLayout, workspaceColumnsProbe } from './browser-workspace-interaction-probes-a.mjs'
 
 function fullscreenCenter() {
   const button = document.querySelector('.pb-root [data-test="pb-fullscreen"]')
@@ -102,6 +102,7 @@ export async function runRosterGeometryScenario(env, scenario) {
     }))
   })()`)
   await waitForStableLayout(page)
+  failures.push(...await page.probe(playbackTimelineViolations))
   if (!scenario.fullscreen && !scenario.rotateTo && scenario.layout !== 'portrait') {
     const oneScreen = await page.probe(desktopShellOneScreenProbe)
     if (oneScreen.desktopShell) {
@@ -902,4 +903,3 @@ export async function runRosterGeometryScenario(env, scenario) {
   await closePageTarget(env.chrome, targetId)
   results.push({ name: scenario.name, failures, viewport: `${scenario.width}x${scenario.height}`, geometry, xfail: scenario.xfail })
 }
-

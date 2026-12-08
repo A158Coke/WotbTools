@@ -275,6 +275,8 @@
 
 Chrome 158 的 home-glass-accessibility 场景在 reduce、contrast 和两者同时开启时分别改写各档变量，并单独扰动第二档。固定第二档为默认夏季色、第三档错接第二档、边界错接表面变量都使场景失败，恢复原 CSS 后四个 home 场景均通过。
 
+历史 PlaybackTimeline:47 的 native range 布局由现有 Browser Interaction 的实际 2D 控制与 3D 名册宿主场景接替。Chrome 390×844 下，恢复 UA margin、把输入缩至 80%、把 touch-action 改成 pan-y，三种故障在两个宿主中均被捕获，恢复后通过。
+
 跨组发现：stylelint 无法表达正向 token 映射、跨声明配对、selector 优先级、var() 完整性、所有权——这些是 R 组的主体。HoF 的桌面吸顶与窄屏场景实跑通过，桌面 scoped `position: sticky` 改为 `relative` 时吸顶场景失败。Replay3D SegmentedControl 的布局场景实跑通过，将 `overflow-x: auto` 改为 `hidden` 时滚动场景失败。恢复源码再跑通过。宿主 HUD 与名册的独立布局仍需要各自的测试。
 
 ---
