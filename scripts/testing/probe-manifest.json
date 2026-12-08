@@ -401,5 +401,12 @@
         }
       }
     }
+  ],
+  "auditBase": "50103803f87005358c7e0c5a3b611cb434182cb6",
+  "smokeProbes": [
+    "armor-empty-depth-pass",
+    "armor-occluder-count-rename",
+    "armor-rt-shrink-at-89",
+    "armor-rt-shrink-at-91"
   ]
 }

@@ -149,11 +149,12 @@ function runRole(checkout, probe, migration, role, output) {
   return { status, inputs, baseline, mutation, restored };
 }
 
-export function runPairedProbes({ checkout, role, manifestPath, output, domain }) {
+export function runPairedProbes({ checkout, role, manifestPath, output, domain, ids }) {
   checkout = fs.realpathSync(checkout);
   const manifest = readJson(manifestPath);
   const migrationById = validateManifest(manifest, migrations);
-  const selected = domain ? manifest.probes.filter((probe) => probe.domain === domain) : manifest.probes;
+  const selected = manifest.probes.filter((probe) => (!domain || probe.domain === domain) && (!ids || ids.includes(probe.id)));
+  if (ids?.some((id) => !selected.some((probe) => probe.id === id))) throw new Error('指定探针未找到');
   if (!selected.length) throw new Error('指定域没有探针：' + domain);
   const lock = path.join(git(checkout, 'rev-parse', '--absolute-git-dir'), 'wotb-probes.lock');
   fs.mkdirSync(lock);

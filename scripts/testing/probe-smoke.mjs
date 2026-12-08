@@ -8,8 +8,9 @@ const checkout = resolve(process.env.WOTB_PROBE_CHECKOUT || root);
 const artifactDir = resolve(process.env.WOTB_PROBE_ARTIFACTS || join(root, 'tmp/source-text-probes'));
 mkdirSync(artifactDir, { recursive: true });
 const output = join(mkdtempSync(join(artifactDir, 'pilot-')), 'run');
-const complete = runPairedProbes({
-  checkout, role: 'after', manifestPath: join(import.meta.dirname, 'probe-manifest.json'), output,
+const manifestPath = join(import.meta.dirname, 'probe-manifest.json');
+const { smokeProbes } = JSON.parse(readFileSync(manifestPath, 'utf8'));
+const complete = runPairedProbes({ checkout, role: 'after', manifestPath, output, ids: smokeProbes,
 });
 const matrix = readFileSync(join(output, 'matrix.json'), 'utf8');
 if (process.env.GITHUB_ACTIONS === 'true') console.log(matrix.trim());
