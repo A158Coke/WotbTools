@@ -131,7 +131,8 @@ const leagueUnavailableMessage = computed(() => {
 const aggregatePlayerCount = computed(() => replayAggregatePlayerCount(resp.value))
 
 const hasSummaryView = computed(() => !!resp.value
-  && (series.value.battles.length > 1 || resp.value.aggregate.length > 0 || leagueMode.value))
+  && (resp.value.aggregate.length > 0 || leagueMode.value
+    || (props.keyMomentBatchId !== null && series.value.battles.length > 1)))
 const hasSingleView = computed(() => (resp.value?.battles?.length || 0) > 0)
 const dataViewOptions = computed(() => [
   { value: 'SUMMARY', label: t('result.aggregate_tab', { count: aggregatePlayerCount.value }), testid: 'data-view-summary' },

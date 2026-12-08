@@ -122,8 +122,7 @@ describe('ReplayPage READY 第一帧渲染（同一提交周期内结果立即�
     expect(wrapper.find('.battle-table-stub').element.parentElement.style.display).not.toBe('none')
     expect(wrapper.find('.agg-table-stub').exists()).toBe(false)
     expect(wrapper.find('.league-summary-stub').exists()).toBe(false)
-    await wrapper.get('[data-testid="data-view-summary"]').trigger('click')
-    expect(wrapper.get('[data-testid="series-overview"]').isVisible()).toBe(true)
+    expect(wrapper.find('[data-testid="data-view-summary"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -157,6 +156,9 @@ describe('ReplayPage READY 第一帧渲染（同一提交周期内结果立即�
     const wrapper = await runReadyFlow(result, 0)
     const input = '[data-testid="series-min-damage"]'
     const overview = '[data-testid="series-overview"]'
+    expect(wrapper.get(overview).isVisible()).toBe(true)
+    expect(wrapper.get('[data-testid="data-view-summary"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.findAll('[data-testid="series-key-moment"]')).toHaveLength(2)
     await wrapper.get(input).setValue('9000')
     expect(wrapper.get('[data-testid="series-no-results"]').isVisible()).toBe(true)
 
