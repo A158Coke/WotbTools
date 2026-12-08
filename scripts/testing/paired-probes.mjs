@@ -17,6 +17,19 @@ const git = (checkout, ...args) => execFileSync('git', args, { cwd: checkout, en
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const writeJson = (file, value, options) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', options);
 
+function checkoutChanges(checkout) {
+  const status = execFileSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], {
+    cwd: checkout, encoding: 'utf8',
+  });
+  return status.split('\0').filter(Boolean).filter((entry) => {
+    if (!entry.startsWith(' M ')) return true;
+    const file = entry.slice(3);
+    // 一些历史 CSV 的 tree blob 已经是 CRLF，text 过滤会把未变更字节报为 modified。
+    // 只在磁盘字节完全等同 HEAD blob 时消除误报，暂存或真正的内容变化仍阻断。
+    return git(checkout, 'hash-object', '--no-filters', '--', file) !== git(checkout, 'rev-parse', 'HEAD:' + file);
+  });
+}
+
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -127,9 +140,9 @@ export function runPairedProbes({ checkout, role, manifestPath, output }) {
   const lock = path.join(git(checkout, 'rev-parse', '--absolute-git-dir'), 'wotb-probes.lock');
   fs.mkdirSync(lock);
   try {
-    const initialStatus = git(checkout, 'status', '--porcelain=v1', '--untracked-files=all');
-    if (initialStatus) {
-      throw new Error('配对探针要求使用干净的独立 checkout：' + initialStatus);
+    const initialStatus = checkoutChanges(checkout);
+    if (initialStatus.length) {
+      throw new Error('配对探针要求使用干净的独立 checkout：' + initialStatus.join('\n'));
     }
     fs.mkdirSync(output);
     const results = {
@@ -155,7 +168,7 @@ export function runPairedProbes({ checkout, role, manifestPath, output }) {
       results.probes.push(result);
       writeJson(path.join(output, 'matrix.json'), results);
     }
-    if (git(checkout, 'status', '--porcelain=v1', '--untracked-files=all')) {
+    if (checkoutChanges(checkout).length) {
       throw new Error('探针运行后 checkout 发生变动');
     }
     return results.probes.every((probe) => ['before', 'after'].every((side) => !probe[side]
