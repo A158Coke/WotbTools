@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
 .menu-button[aria-expanded="true"] { background: var(--color-surface-2); }
 .menu-button:active { background: var(--color-surface-3); }
 
-.brand { display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: var(--control-h-lg); }
+.brand { display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: var(--hit-min-comfortable); }
 .brand-logo { height: 24px; }
 
 .section-title {
@@ -174,8 +174,8 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: var(--control-h-lg);
-  min-height: var(--control-h-lg);
+  min-width: var(--hit-min-comfortable);
+  min-height: var(--hit-min-comfortable);
   border-radius: var(--radius-md);
   margin-inline-start: auto;
   color: var(--color-text-secondary);
@@ -186,7 +186,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-1);
   flex: none;
-  min-height: var(--control-h-lg);
+  min-height: var(--hit-min-comfortable);
   margin-inline-start: auto;
   padding: 0 var(--space-3);
   border: 1px solid var(--color-accent);
@@ -210,7 +210,6 @@ onBeforeUnmount(() => {
     content: "";
     pointer-events: none;
   }
-  .account-link { min-width: var(--hit-min-comfortable); }
 }
 .sponsor-link + .notification-bell,
 .sponsor-link + .account-link,

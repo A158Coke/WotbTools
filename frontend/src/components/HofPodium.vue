@@ -19,7 +19,6 @@ const props = defineProps<{ rows: PodiumRow[], compact?: boolean, locale: string
 
 const ordered = computed(() => {
   const [first, second, third] = props.rows
-  if (props.compact) return first ? [first] : []
   return [second, first, third].filter((row): row is PodiumRow => Boolean(row))
 })
 
@@ -79,7 +78,12 @@ function hideBrokenImage(event: Event) {
   gap: var(--space-4);
   margin-block-end: var(--space-5);
 }
-.hof-podium.is-compact { grid-template-columns: minmax(0, 1fr); }
+.hof-podium.is-compact {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--space-2);
+  margin-block-end: var(--space-4);
+}
 
 .hof-podium-card {
   position: relative;
@@ -92,7 +96,13 @@ function hideBrokenImage(event: Event) {
   background: var(--color-card);
 }
 .hof-podium-card.is-first { block-size: calc(var(--space-12) * 6.25); border-color: var(--color-accent); }
-.is-compact .hof-podium-card.is-first { block-size: calc(var(--space-12) * 4.5); padding: var(--space-4); }
+.is-compact .hof-podium-card { block-size: calc(var(--space-12) * 3); padding: var(--space-3); }
+.is-compact .hof-podium-card.is-first {
+  grid-column: 1 / -1;
+  order: -1;
+  block-size: calc(var(--space-12) * 3.5);
+  padding: var(--space-4);
+}
 
 .hof-podium-fill .hof-podium-card { block-size: clamp(9rem, 22svh, 13rem); }
 .hof-podium-fill .hof-podium-card.is-first { block-size: clamp(11rem, 25svh, 15rem); }
@@ -138,4 +148,10 @@ function hideBrokenImage(event: Event) {
 .hof-podium-who { margin-block-start: auto; min-inline-size: 0; }
 .hof-podium-name { margin: 0; overflow: hidden; color: var(--color-text-primary); font: var(--type-h3); text-overflow: ellipsis; white-space: nowrap; }
 .hof-podium-meta { margin: 0; overflow: hidden; color: var(--color-text-secondary); font: var(--type-caption); text-overflow: ellipsis; white-space: nowrap; }
+.is-compact .hof-podium-damage { font: var(--type-h2); }
+.is-compact .is-first .hof-podium-damage { font: var(--type-display); }
+.is-compact .hof-podium-watermark { font: var(--type-display); }
+.is-compact .hof-podium-tank { inset-block-end: var(--space-10); inline-size: 46%; }
+.is-compact .hof-podium-card:not(.is-first) .hof-podium-tank { inset-block-end: var(--space-8); inline-size: 44%; }
+.is-compact .hof-podium-card:not(.is-first) .hof-podium-name { font: var(--type-body); font-weight: 600; }
 </style>

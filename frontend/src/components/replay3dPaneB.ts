@@ -15,6 +15,7 @@ export interface R3dBParts {
   jumpBase: number | null
   sceneApi: SceneApiLike | null
   displayOpen: Ref<boolean>
+  closePortraitRoster?: () => void
   followFromRoster: (eid: number) => void
   hpPrefs: { showHp: boolean }
   labelPrefs: { showPlayerName: boolean; showTankName: boolean; showReload: boolean }
@@ -67,7 +68,7 @@ const {
   getSceneApi: () => S.sceneApi,
   interactionReady: () => store.hasData && !settingsLocked.value,
   canOpen: () => store.cam !== 'recorder',
-  onOpen: () => { S.displayOpen.value = false },
+  onOpen: () => { S.displayOpen.value = false; S.closePortraitRoster?.() },
 })
 const playbackFacet = computed(() => store.playbackSession?.scenePlayback ?? null)
 const markerKindLabels = computed(() => ({

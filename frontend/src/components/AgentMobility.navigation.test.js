@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createI18n } from 'vue-i18n'
 import zh from '../locales/zh.json'
@@ -54,5 +54,35 @@ it.each([undefined, 'https://example.com/', '//example.com/', '/?view=admin-user
     await wrapper.get('[data-testid=mobility-back]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({ view: 'agent-tankopedia' })
+  } finally { wrapper.unmount() }
+})
+
+it('exposes keyboard horizontal scroll and dynamic overflow hint on the mobility comparison grid', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })
+  await router.push({ path: '/', query: { view: 'agent-mobility' } })
+  const wrapper = mount(AgentMobility, { global: {
+    plugins: [router, createI18n({ legacy: false, locale: 'zh', messages: { zh } })],
+    stubs: {
+      MobilityVehicleColumn: { name: 'MobilityVehicleColumn', props: ['entry', 'dataset'], template: '<div />' },
+      MobilityChart: { props: ['vehicles', 'dataset', 'initialView'], methods: { snapshotView: () => undefined, restoreView: () => {} }, template: '<div />' },
+      TankCatalogMenu: true,
+      AppDialog: { props: { open: Boolean }, template: '<div v-if="open"><slot /></div>' },
+    },
+  } })
+  try {
+    await wrapper.get('[data-testid=mobility-add]').trigger('click')
+    await flushPromises()
+    wrapper.getComponent({ name: 'TankCatalogMenu' }).vm.$emit('confirm', [{ id: 14977, name: 'CS-63' }])
+    await flushPromises()
+    const scroll = wrapper.get('.mob-scroll')
+    expect(scroll.attributes('tabindex')).toBe('0')
+    expect(scroll.attributes('role')).toBe('region')
+    expect(wrapper.find('.scroll-hint').exists()).toBe(false)
+    Object.defineProperty(scroll.element, 'clientWidth', { value: 360, configurable: true })
+    Object.defineProperty(scroll.element, 'scrollWidth', { value: 720, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    const hint = wrapper.get('.scroll-hint')
+    expect(scroll.attributes('aria-describedby')).toBe(hint.attributes('id'))
   } finally { wrapper.unmount() }
 })

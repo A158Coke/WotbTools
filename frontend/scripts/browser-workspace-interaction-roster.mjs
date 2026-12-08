@@ -1,7 +1,7 @@
 import { measureOcclusion, measurePaintOrder, measureReachability } from './browser-occlusion.mjs'
 import { join, resolve } from 'node:path'
 import { closePageTarget, captureMobileReview, Page, check, clickElement, clicked, confirmCollectionRemove, delay, dragPointer, enterReplay3d, fakeAnalysisOrigin, openCollectionRemove, results, sceneHitTarget, setLastPage } from './browser-workspace-interaction-core.mjs'
-import { check3DDrawingSurface, checkPhoneSafeArea, displayPanelProbe, reveal3DTransport, rosterGeometryProbe, sceneDistanceProbe, sceneDistanceViolations, waitForStableLayout, workspaceColumnsProbe } from './browser-workspace-interaction-probes-a.mjs'
+import { check3DDrawingSurface, checkPhoneSafeArea, desktopShellOneScreenProbe, displayPanelProbe, reveal3DTransport, rosterGeometryProbe, sceneDistanceProbe, sceneDistanceViolations, waitForStableLayout, workspaceColumnsProbe } from './browser-workspace-interaction-probes-a.mjs'
 
 function fullscreenCenter() {
   const button = document.querySelector('.pb-root [data-test="pb-fullscreen"]')
@@ -102,6 +102,25 @@ export async function runRosterGeometryScenario(env, scenario) {
     }))
   })()`)
   await waitForStableLayout(page)
+  if (!scenario.fullscreen && !scenario.rotateTo && scenario.layout !== 'portrait') {
+    const oneScreen = await page.probe(desktopShellOneScreenProbe)
+    if (oneScreen.desktopShell) {
+      check(failures, !oneScreen.missing && !!oneScreen.root && !!oneScreen.hud && !!oneScreen.controls && !!oneScreen.range,
+        `desktop-shell one-screen probe missing elements: ${JSON.stringify(oneScreen)}`)
+      if (oneScreen.root && oneScreen.hud && oneScreen.controls) {
+        check(failures, oneScreen.root.h <= oneScreen.main.h + 1,
+          `desktop-shell 3D workspace exceeds .app-main height (${oneScreen.root.h} > ${oneScreen.main.h}): ${JSON.stringify(oneScreen)}`)
+        check(failures, oneScreen.hud.t >= oneScreen.main.t - 1 && oneScreen.hud.b <= oneScreen.main.b + 1,
+          `desktop-shell 3D HUD must sit inside .app-main without manual scroll: ${JSON.stringify(oneScreen)}`)
+        check(failures, oneScreen.controls.t >= oneScreen.main.t - 1 && oneScreen.controls.b <= oneScreen.main.b + 1,
+          `desktop-shell 3D controls/timeline must sit inside .app-main without manual scroll: ${JSON.stringify(oneScreen)}`)
+        check(failures, oneScreen.controls.b <= oneScreen.footerTop + 1,
+          `desktop-shell 3D controls/timeline must not be occluded by fixed footer: ${JSON.stringify(oneScreen)}`)
+        check(failures, oneScreen.rangeHit && oneScreen.playHit,
+          `desktop-shell 3D timeline & play button must be directly hit-testable without manual scroll: ${JSON.stringify(oneScreen)}`)
+      }
+    }
+  }
   if (scenario.profile === 'winter') {
     const contrast = await page.evaluate(`(() => {
       const parse = (value) => (value.match(/[\\d.]+/g) || []).slice(0, 4).map(Number)
@@ -137,8 +156,12 @@ export async function runRosterGeometryScenario(env, scenario) {
 
   if (scenario.rotateTo) {
     await page.emulate({ ...scenario, ...scenario.rotateTo })
-    await page.waitFor(() => document.querySelector('.pb-root')?.classList.contains('roster-side'),
-      { label: 'rotated 3D pane switches to Team 1 | Stage | Team 2' })
+    await page.waitFor(() => {
+      const root = document.querySelector('.pb-root')
+      const entry = root?.querySelector('[data-test="pb-roster-entry"]')
+      return !!root && !root.classList.contains('portrait-flow') && !root.classList.contains('roster-side')
+        && entry?.getAttribute('aria-pressed') === 'false'
+    }, { label: 'rotated 3D pane switches to phone landscape with collapsed roster' })
     await waitForStableLayout(page)
     sceneHit = await sceneHitTarget(page)
   }
@@ -196,6 +219,19 @@ export async function runRosterGeometryScenario(env, scenario) {
       check(failures, dock.right <= dock.rootRight && dock.right >= dock.rootRight - 60 &&
         dock.bottom <= dock.rootBottom && dock.bottom >= dock.rootBottom - 60,
         'collapsed 3D drawer must dock at the bottom-right corner: ' + JSON.stringify(dock))
+      const floatClearance = await page.probe(() => {
+        const fs = document.querySelector('.pb-root .replay3d-floating-fullscreen')
+        const lane = document.querySelector('.pb-root .team-lane.side-right')
+        if (!fs || !lane) return { applicable: false }
+        const f = fs.getBoundingClientRect()
+        const l = lane.getBoundingClientRect()
+        const overlaps = f.left < l.right - 0.5 && l.left < f.right - 0.5 && f.top < l.bottom - 0.5 && l.top < f.bottom - 0.5
+        return { applicable: true, overlaps, fs: [Math.round(f.left), Math.round(f.right)], lane: [Math.round(l.left), Math.round(l.right)] }
+      })
+      if (floatClearance.applicable) {
+        check(failures, !floatClearance.overlaps,
+          `floating 3D fullscreen button must clear the right roster lane: ${JSON.stringify(floatClearance)}`)
+      }
     }
     check(failures, await page.evaluate('window.__sceneMarker === window.__pbPane.sceneApi'), 'toolbar disclosure rebuilt the scene')
     check(failures, await page.evaluate('JSON.stringify({ time: window.__pbPane.store.time, speed: window.__pbPane.store.speed, cam: window.__pbPane.store.cam, playing: window.__pbPane.store.playing })') === sessionBeforeCollapse,
@@ -226,6 +262,44 @@ export async function runRosterGeometryScenario(env, scenario) {
     const floating = await page.probe(fullscreenCenter)
     check(failures, transport.top < portBottom && transport.bottom > portBottom && transport.buttons === 1 && floating?.floating,
       `partially offscreen transport must offer exactly one hit-testable floating fullscreen button: ${JSON.stringify({ transport, portBottom, floating })}`)
+  }
+  const isPhoneLandscape = scenario.touch && scenario.layout !== 'portrait'
+  if (isPhoneLandscape) {
+    const collapsedRoster = await page.probe(() => {
+      const root = document.querySelector('.pb-root')
+      const entry = root?.querySelector('[data-test="pb-roster-entry"]')
+      return {
+        rosterSide: !!root?.classList.contains('roster-side'),
+        lanes: root ? root.querySelectorAll('.team-lane').length : -1,
+        pressed: entry?.getAttribute('aria-pressed') ?? null,
+      }
+    })
+    check(failures, !collapsedRoster.rosterSide && collapsedRoster.lanes === 0 && collapsedRoster.pressed === 'false',
+      `phone landscape must default to collapsed roster with 0 lane occlusion: ${JSON.stringify(collapsedRoster)}`)
+    await page.evaluate(`document.querySelector('.pb-root .scene').scrollIntoView({ block: 'center' })`)
+    await waitForStableLayout(page)
+    const collapsedOcclusion = await measureOcclusion(page, {
+      primary: '.pb-root .scene',
+      persistent: ['.pb-root .hud', '.pb-root .killfeed'],
+      overlayHud: true,
+      edgeDocked: ['.killfeed', '.scene-dist'],
+    })
+    for (const failure of collapsedOcclusion.failures) check(failures, false, `手机横屏默认收纳 3D 遮挡: ${failure}`)
+    check(failures, !collapsedOcclusion.items?.some((item) => item.label.includes('replay3d-lane')),
+      `手机横屏默认收纳态不得出现车道遮挡: ${JSON.stringify(collapsedOcclusion.items)}`)
+
+    await reveal3DTransport(page)
+    const openRoster = await clickElement(page, '.pb-root [data-test="pb-roster-entry"]')
+    check(failures, clicked(openRoster), `phone landscape roster toggle not clickable: ${openRoster}`)
+    if (clicked(openRoster)) {
+      await page.waitFor(() => {
+        const root = document.querySelector('.pb-root')
+        return !!root?.classList.contains('roster-side')
+          && root.querySelector('[data-test="pb-roster-entry"]')?.getAttribute('aria-pressed') === 'true'
+          && root.querySelectorAll('.team-lane').length === 2
+      }, { label: 'phone landscape roster lanes expanded' })
+      await waitForStableLayout(page)
+    }
   }
   if (scenario.layout !== 'portrait') await reveal3DTransport(page)
   const geometry = await page.probe(rosterGeometryProbe)
@@ -430,23 +504,27 @@ export async function runRosterGeometryScenario(env, scenario) {
   check(failures, geometry.viewport.width === viewport.width && geometry.viewport.height === viewport.height,
     `viewport collapsed: requested ${viewport.width}x${viewport.height}, measured ${JSON.stringify(geometry.viewport)}`)
   check(failures, geometry.errors.length === 0, `geometry violations: ${geometry.errors.join('; ')}`)
-  check(failures, geometry.hpCells >= 2, 'roster HP cells missing in real browser')
   const expectedRows = scenario.players * 2 + (scenario.unknown ?? 2)
-  check(failures, geometry.rows === expectedRows, `roster hides players: ${geometry.rows} rows, expected ${expectedRows}`)
-  check(failures, geometry.rowsComplete, 'roster rows must show player / tank / HP bar with in-bar text')
-  check(failures, geometry.hpBar, 'roster rows must render an HP bar')
-  check(failures, geometry.laneIds[0].every((nick) => nick.startsWith(scenario.recorder === 2 ? 'Enemy' : 'Ally') || nick.startsWith('Neutral'))
-    && geometry.laneIds[1].every((nick) => nick.startsWith(scenario.recorder === 2 ? 'Ally' : 'Enemy')),
-    `lanes must follow Recorder perspective (friendly left / enemy right): ${JSON.stringify(geometry.laneIds)}`)
   if (scenario.layout === 'portrait') {
     check(failures, geometry.portrait && !geometry.side, `portrait must be the vertical flow (class portrait-flow): ${JSON.stringify(geometry)}`)
     const order = await page.evaluate(`(() => {
       const top = (sel) => document.querySelector(sel)?.getBoundingClientRect().top ?? null
-      return { stage: top('.stage-square'), controls: top('.controls'), left: top('.side-left'), right: top('.side-right') }
+      return {
+        stage: top('.stage-square'),
+        controls: top('.controls'),
+        inlineRoster: !!document.querySelector('.pb-root .roster-surface'),
+      }
     })()`)
-    check(failures, order.stage < order.controls && order.controls < order.left && order.left < order.right,
-      `portrait order must be Stage → Transport → Team 1 → Team 2: ${JSON.stringify(order)}`)
+    check(failures, order.stage < order.controls && !order.inlineRoster,
+      `portrait order must be Stage → Transport without inline roster-surface: ${JSON.stringify(order)}`)
   } else {
+    check(failures, geometry.hpCells >= 2, 'roster HP cells missing in real browser')
+    check(failures, geometry.rows === expectedRows, `roster hides players: ${geometry.rows} rows, expected ${expectedRows}`)
+    check(failures, geometry.rowsComplete, 'roster rows must show player / tank / HP bar with in-bar text')
+    check(failures, geometry.hpBar, 'roster rows must render an HP bar')
+    check(failures, geometry.laneIds[0].every((nick) => nick.startsWith(scenario.recorder === 2 ? 'Enemy' : 'Ally') || nick.startsWith('Neutral'))
+      && geometry.laneIds[1].every((nick) => nick.startsWith(scenario.recorder === 2 ? 'Ally' : 'Enemy')),
+      `lanes must follow Recorder perspective (friendly left / enemy right): ${JSON.stringify(geometry.laneIds)}`)
     check(failures, geometry.side && !geometry.portrait, `expected Team 1 | Stage | Team 2 (class roster-side): portrait=${geometry.portrait} side=${geometry.side}`)
   }
 
@@ -522,28 +600,82 @@ export async function runRosterGeometryScenario(env, scenario) {
   }
 
   const timeBeforeFollow = await page.evaluate('window.__pbPane.store.time')
-  await page.evaluate(`document.querySelector('.team1 .pl:nth-child(2)')?.scrollIntoView({ block: 'center' })`)
-  const row2Id = await page.evaluate(`(() => { const r = document.querySelector('.team1 .pl:nth-child(2)'); return Number(r?.dataset.accountId) })()`)
-  const rowClick = await clickElement(page, '.team1 .pl:nth-child(2)')
-  check(failures, clicked(rowClick), `roster row not selectable: ${rowClick}`)
-  await page.waitForValue(
-    `JSON.stringify({ cam: window.__pbPane.store.cam, sel: window.__pbPane.selectedEid })`,
-    (s) => { const o = JSON.parse(s); return o.cam === 'follow' && o.sel === row2Id },
-    { label: 'roster click follows the row', timeout: 8000 },
-  )
-  check(failures, await page.evaluate('window.__pbPane.selectedEid') === row2Id, `roster click must select the clicked row: expected ${row2Id}`)
-  check(failures, await page.evaluate('window.__pbPane.store.time') === timeBeforeFollow, 'entering follow must not alter playback time')
-  check(failures, await page.evaluate(`!!document.querySelector('.team1 .pl:nth-child(2).selected')`), 'clicked row must carry .selected')
-  check(failures, await page.evaluate(`!document.querySelector('[data-test="pb-info"]')`), 'roster click must not open details (follow only)')
+  let row3Id = null
+  if (scenario.layout === 'portrait') {
+    const dialogSel = '[data-test="pb-roster-dialog"]'
+    const openPortraitDialog = async () => {
+      await reveal3DTransport(page)
+      const clickedEntry = await clickElement(page, '.pb-root [data-test="pb-roster-entry"]')
+      check(failures, clicked(clickedEntry), `portrait roster entry not clickable: ${clickedEntry}`)
+      await page.waitFor(() => !!document.querySelector('[data-test="pb-roster-dialog"]'), { label: '3D portrait roster dialog opens' })
+      await waitForStableLayout(page)
+    }
+    await openPortraitDialog()
+    const dialogGeo = await page.probe(rosterGeometryProbe)
+    check(failures, dialogGeo.rosterInDialog && dialogGeo.errors.length === 0,
+      `portrait roster dialog violations: ${dialogGeo.errors.join('; ')}`)
+    check(failures, dialogGeo.hpCells >= 2, 'portrait dialog roster HP cells missing')
+    check(failures, dialogGeo.rows === expectedRows, `portrait dialog roster hides players: ${dialogGeo.rows} rows, expected ${expectedRows}`)
+    check(failures, dialogGeo.rowsComplete && dialogGeo.hpBar, 'portrait dialog roster rows must show player / tank / HP bar')
+    check(failures, dialogGeo.laneIds[0].every((nick) => nick.startsWith(scenario.recorder === 2 ? 'Enemy' : 'Ally') || nick.startsWith('Neutral'))
+      && dialogGeo.laneIds[1].every((nick) => nick.startsWith(scenario.recorder === 2 ? 'Ally' : 'Enemy')),
+      `portrait dialog roster must follow Recorder perspective: ${JSON.stringify(dialogGeo.laneIds)}`)
 
-  await page.evaluate(`document.querySelector('.team2 .pl:nth-child(3)')?.scrollIntoView({ block: 'center' })`)
-  const row3Id = await page.evaluate(`(() => { const r = document.querySelector('.team2 .pl:nth-child(3)'); return Number(r?.dataset.accountId) })()`)
-  const team2Click = await clickElement(page, '.team2 .pl:nth-child(3)')
-  check(failures, clicked(team2Click), `Team 2 row not clickable: ${team2Click}`)
-  await page.waitFor(() => window.__pbPane.store.cam === 'follow', { label: 'Team 2 click switches follow' })
-  check(failures, await page.evaluate('window.__pbPane.selectedEid') === row3Id, `Team 2 click must select the clicked row: expected ${row3Id}`)
-  check(failures, await page.evaluate('window.__pbPane.store.cam') === 'follow', 'follow switch keeps cam=follow')
-  check(failures, await page.evaluate(`!document.querySelector('[data-test="pb-info"]')`), 'follow switch must not open details')
+    const row2Sel = `${dialogSel} .team1 .pl:nth-child(2)`
+    await page.evaluate(`document.querySelector(${JSON.stringify(row2Sel)})?.scrollIntoView({ block: 'center' })`)
+    const row2Id = await page.evaluate(`Number(document.querySelector(${JSON.stringify(row2Sel)})?.dataset.accountId)`)
+    const rowClick = await clickElement(page, row2Sel)
+    check(failures, clicked(rowClick), `portrait dialog roster row not selectable: ${rowClick}`)
+    await page.waitForValue(
+      `JSON.stringify({ cam: window.__pbPane.store.cam, sel: window.__pbPane.selectedEid, open: !!document.querySelector('${dialogSel}') })`,
+      (s) => { const o = JSON.parse(s); return o.cam === 'follow' && o.sel === row2Id && !o.open },
+      { label: 'portrait roster click follows row and closes dialog', timeout: 8000 },
+    )
+    check(failures, await page.evaluate('window.__pbPane.store.time') === timeBeforeFollow, 'entering follow must not alter playback time')
+    check(failures, await page.evaluate(`!document.querySelector('[data-test="pb-info"]')`), 'roster click must not open details (follow only)')
+
+    await openPortraitDialog()
+    const row3Sel = `${dialogSel} .team2 .pl:nth-child(3)`
+    await page.evaluate(`document.querySelector(${JSON.stringify(row3Sel)})?.scrollIntoView({ block: 'center' })`)
+    row3Id = await page.evaluate(`Number(document.querySelector(${JSON.stringify(row3Sel)})?.dataset.accountId)`)
+    const team2Click = await clickElement(page, row3Sel)
+    check(failures, clicked(team2Click), `portrait dialog Team 2 row not clickable: ${team2Click}`)
+    await page.waitForValue(
+      `JSON.stringify({ cam: window.__pbPane.store.cam, sel: window.__pbPane.selectedEid, open: !!document.querySelector('${dialogSel}') })`,
+      (s) => { const o = JSON.parse(s); return o.cam === 'follow' && o.sel === row3Id && !o.open },
+      { label: 'portrait Team 2 click switches follow and closes dialog', timeout: 8000 },
+    )
+    check(failures, await page.evaluate(`!document.querySelector('[data-test="pb-info"]')`), 'follow switch must not open details')
+
+    await openPortraitDialog()
+    const closeBtn = await clickElement(page, `${dialogSel} .dialog-close`)
+    check(failures, clicked(closeBtn), `portrait roster dialog close not clickable: ${closeBtn}`)
+    await page.waitFor(() => !document.querySelector('[data-test="pb-roster-dialog"]'), { label: 'portrait roster dialog closed via close button' })
+    await page.waitFor(() => document.activeElement?.dataset.test === 'pb-roster-entry', { label: 'portrait roster focus returns to entry' })
+  } else {
+    await page.evaluate(`document.querySelector('.team1 .pl:nth-child(2)')?.scrollIntoView({ block: 'center' })`)
+    const row2Id = await page.evaluate(`(() => { const r = document.querySelector('.team1 .pl:nth-child(2)'); return Number(r?.dataset.accountId) })()`)
+    const rowClick = await clickElement(page, '.team1 .pl:nth-child(2)')
+    check(failures, clicked(rowClick), `roster row not selectable: ${rowClick}`)
+    await page.waitForValue(
+      `JSON.stringify({ cam: window.__pbPane.store.cam, sel: window.__pbPane.selectedEid })`,
+      (s) => { const o = JSON.parse(s); return o.cam === 'follow' && o.sel === row2Id },
+      { label: 'roster click follows the row', timeout: 8000 },
+    )
+    check(failures, await page.evaluate('window.__pbPane.selectedEid') === row2Id, `roster click must select the clicked row: expected ${row2Id}`)
+    check(failures, await page.evaluate('window.__pbPane.store.time') === timeBeforeFollow, 'entering follow must not alter playback time')
+    check(failures, await page.evaluate(`!!document.querySelector('.team1 .pl:nth-child(2).selected')`), 'clicked row must carry .selected')
+    check(failures, await page.evaluate(`!document.querySelector('[data-test="pb-info"]')`), 'roster click must not open details (follow only)')
+
+    await page.evaluate(`document.querySelector('.team2 .pl:nth-child(3)')?.scrollIntoView({ block: 'center' })`)
+    row3Id = await page.evaluate(`(() => { const r = document.querySelector('.team2 .pl:nth-child(3)'); return Number(r?.dataset.accountId) })()`)
+    const team2Click = await clickElement(page, '.team2 .pl:nth-child(3)')
+    check(failures, clicked(team2Click), `Team 2 row not clickable: ${team2Click}`)
+    await page.waitFor(() => window.__pbPane.store.cam === 'follow', { label: 'Team 2 click switches follow' })
+    check(failures, await page.evaluate('window.__pbPane.selectedEid') === row3Id, `Team 2 click must select the clicked row: expected ${row3Id}`)
+    check(failures, await page.evaluate('window.__pbPane.store.cam') === 'follow', 'follow switch keeps cam=follow')
+    check(failures, await page.evaluate(`!document.querySelector('[data-test="pb-info"]')`), 'follow switch must not open details')
+  }
 
   if (scenario.fullscreen) {
     await page.evaluate('document.exitFullscreen()')
@@ -578,6 +710,8 @@ export async function runRosterGeometryScenario(env, scenario) {
   if (clicked(displayToggle)) {
     await page.waitFor(() => !!document.querySelector('[data-testid="display-panel"]:not([hidden])'), { label: 'display panel opens' })
     await captureMobileReview(page, scenario, 'display')
+    check(failures, await page.evaluate(`document.activeElement?.getAttribute('data-testid') === 'display-close'`),
+      '3D Display opening must focus the top display-close button (aligned with 2D)')
     const panel = await page.probe(displayPanelProbe)
     check(failures, panel.errors.length === 0, `display panel violations: ${panel.errors.join('; ')}`)
 

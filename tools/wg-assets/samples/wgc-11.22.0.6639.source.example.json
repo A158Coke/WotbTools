@@ -1,0 +1,99 @@
+{
+  "baseline": {
+    "contentDigest": "sha256:f2a4509aa248df248e3fbd61c51b60f46484c6487e5ede58e2d31e6e55686016",
+    "dataset": "11.22.0",
+    "manifestSha256": "16aa97079ec90b7bba4ef8c66ac3a56aa4eb0c945f8cfe126c86bd5b159a9863",
+    "release": "11.22.0-20261129-map-dynamics"
+  },
+  "channel": "wgc-international-windows",
+  "comparison": {
+    "dataset": "11.21.0_1",
+    "manifestSha256": "ff1d24528c3ad1021e59805d2075963dc0439077017a0e5166fe67785c2e6fbc",
+    "release": "11.21.0_1-20261125-ui1"
+  },
+  "distribution": "private",
+  "overlays": [],
+  "package": {
+    "state": "not_provided"
+  },
+  "platform": "windows",
+  "profile": "wg-win-dvpl-v1",
+  "provider": "wg",
+  "retrieval": {
+    "acquisition": "Wargaming Game Center full international Windows client, installed component 11.22.0.6639",
+    "locator": "<private immutable snapshot locator>"
+  },
+  "schema": "wg-source-v1",
+  "selection": {
+    "channel": "wgc-international-windows",
+    "documented_client_version": "11.22.0.30_7407179 release/11.22.0 WOTB_Win7_WGC",
+    "overlays": [],
+    "profile": "wg-win-dvpl-v1",
+    "wgc_build": "11.22.0.6639"
+  },
+  "source_records": [
+    {
+      "kind": "wgc-game-info",
+      "path": "records/wgc.xml",
+      "sha256": "9afe54debd9fd7797f20130735d9a784bca1d71e20102f48ba8fe53f01b75c76"
+    }
+  ],
+  "supplements": [
+    {
+      "allowed_fields": [
+        "title",
+        "description"
+      ],
+      "language": "en",
+      "path": "localizations/en.yaml",
+      "purpose": "mechanic-localization",
+      "sha256": "c3a46af40a801b55af4a9cdf18e412dc99920cb2e99dd05bba2cae325d7c328d"
+    },
+    {
+      "allowed_fields": [
+        "title",
+        "description"
+      ],
+      "language": "ru",
+      "path": "localizations/ru.yaml",
+      "purpose": "mechanic-localization",
+      "sha256": "337adefb243155e5aefa60a3c1ccf836222352a6e73cc5e4da396b3b516a08d2"
+    },
+    {
+      "allowed_fields": [
+        "title",
+        "description"
+      ],
+      "language": "zh-Hans",
+      "path": "localizations/zh-Hans.yaml",
+      "purpose": "mechanic-localization",
+      "sha256": "0dbc7e1af3efd1178168fcc5c96d7874407bbcb7b01dda7b81f6c311d3c33b98"
+    }
+  ],
+  "visualRefresh": {
+    "19217": [
+      "3d/Tanks/German/images_pbr/G56_E_100_upd_track_BC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G56_E_100_upd_track_MASK.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G56_E_100_upd_track_MISC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G56_E_100_upd_track_NM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G56_E_100_upd_track_RM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/Grille_15_L63_BC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/Grille_15_L63_MASK.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/Grille_15_L63_MISC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/Grille_15_L63_NM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/Grille_15_L63_RM.dx11.dds.dvpl"
+    ],
+    "20497": [
+      "3d/Tanks/German/images_pbr/G115_VK10001P_BC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_MASK.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_MISC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_NM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_RM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_track_BC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_track_MASK.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_track_MISC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_track_NM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_track_RM.dx11.dds.dvpl"
+    ]
+  }
+}

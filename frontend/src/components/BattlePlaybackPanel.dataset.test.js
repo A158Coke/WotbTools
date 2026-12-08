@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, isProxy } from 'vue'
 import { ReplayEngineUnavailableError } from '../replay-local/parseReplays.js'
 import BattlePlayback from './BattlePlayback.vue'
 import BattlePlaybackPanel from './BattlePlaybackPanel.vue'
@@ -292,6 +292,34 @@ describe('BattlePlaybackPanel local playback parse', () => {
     expect(wrapper.text()).toContain('workspace.playback_empty')
     expect(playback.parseLocalPlayback).not.toHaveBeenCalled()
   })
+
+  it('writes --pb-panel-reserve from .pb-panel-head height and margin so 2D workspace fits one screen', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      const height = this.classList?.contains('pb-panel-head') ? 38 : 0
+      return { height, width: 800, top: 0, left: 0, right: 800, bottom: height, x: 0, y: 0, toJSON: () => ({}) }
+    })
+    const originalComputed = window.getComputedStyle
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+      const style = originalComputed.call(window, el)
+      if (el?.classList?.contains('pb-panel-head')) {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === 'marginBottom') return '12px'
+            if (prop === 'marginTop') return '0px'
+            const value = Reflect.get(target, prop)
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        })
+      }
+      return style
+    })
+    playback.parseLocalPlayback.mockResolvedValue({ dataset: dataset(), overview: null, result: {} })
+    const wrapper = mountPanel()
+    await flushPromises()
+    const panel = wrapper.get('[data-test="map-panel"]').element
+    expect(panel.style.getPropertyValue('--pb-panel-reserve')).toBe('50px')
+    wrapper.unmount()
+  })
 })
 
 it('passes result marks beside the dataset and rejects stale marks after replacing the file', async () => {
@@ -309,5 +337,27 @@ it('passes result marks beside the dataset and rejects stale marks after replaci
   expect(wrapper.getComponent(BattlePlayback).props('result')).toEqual(resultB)
   await wrapper.setProps({ file: null })
   expect(wrapper.findComponent(BattlePlayback).exists()).toBe(false)
+  wrapper.unmount()
+})
+
+it('大数据对象保持 shallowRef（不被递归 Proxy 化），卸载时调用 reset 清理', async () => {
+  const ds = dataset({ vehicles: [{ accountId: 42, positionSegments: [] }] })
+  const telemetry = { timeOrigin: 10, friendlyTeam: 1, vehicles: [], reloads: [] }
+  const res = { players: [{ account_id: 42 }] }
+  const poseFacet = { tStart: 0, samples: 1, vehicles: [] }
+  playback.parseLocalPlayback.mockResolvedValueOnce({
+    dataset: ds, overview: { mapCode: 'holland' }, reloadTelemetry: telemetry, result: res, poseFacet,
+  })
+  const wrapper = mountPanel()
+  await flushPromises()
+  const pb = wrapper.getComponent(BattlePlayback)
+  expect(pb.props('playbackV2')).toBe(ds)
+  expect(pb.props('reloadTelemetry')).toBe(telemetry)
+  expect(pb.props('result')).toBe(res)
+  expect(isProxy(pb.props('playbackV2'))).toBe(false)
+  expect(isProxy(pb.props('reloadTelemetry'))).toBe(false)
+  expect(isProxy(pb.props('result'))).toBe(false)
+  expect(isProxy(ds.vehicles)).toBe(false)
+  expect(wrapper.find('[data-test="pb-stub"]').exists()).toBe(true)
   wrapper.unmount()
 })

@@ -12,6 +12,15 @@ export { CURVE_KEYS } from './ambientParticleFragment.js'
 
 type Pair = [number, number]
 export const MAX_WINDS = 4
+const FORCE_STEP_BUCKETS = [32, 64, 128, 256, 360] as const
+
+export function bucketForceSteps(steps: number): number {
+  if (!Number.isFinite(steps) || steps <= 0) return 0
+  for (const bucket of FORCE_STEP_BUCKETS) {
+    if (steps <= bucket) return bucket
+  }
+  return Math.ceil(steps / 256) * 256
+}
 function spriteSegmentCode(name: string, curve?: AlphaSegments) {
   if (!curve) return ''
   return alphaSegmentsGlsl.replaceAll('ALPHA_SEGMENTS', String(curve.keys.length))
@@ -63,6 +72,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
         uniform vec2 uOverLifeAcceleration[8];
       #endif
       uniform float uBirthStart;
+      uniform int uForceSteps;
       #if FORCE_COUNT > 0
         uniform vec4 uNativeForces[FORCE_COUNT];
         uniform vec2 uForceWindow[FORCE_COUNT];
@@ -132,6 +142,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
           vec3 worldDisplacement = vec3(0.0);
           const float stepTime = 1.0 / 60.0;
           for (int step = 0; step < FORCE_STEPS; step++) {
+            if (step >= uForceSteps) break;
             float dt = clamp(age - float(step) * stepTime, 0.0, stepTime);
             if (dt <= 0.0) break;
             float particleTime = float(step) * stepTime + dt;
@@ -232,6 +243,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
           spinAge = 0.0;
           const float spinStep = 1.0 / 60.0;
           for (int step = 0; step < FORCE_STEPS; step++) {
+            if (step >= uForceSteps) break;
             float dt = clamp(age - float(step) * spinStep, 0.0, spinStep);
             if (dt <= 0.0) break;
             spinAge += dt * segmentedSpin((float(step) * spinStep + dt) / aState.y);
@@ -343,6 +355,10 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
   const steadyForces = p.mapFog !== undefined && !p.mapSingleCycle && !p.layerLoop
     && !!(p.frequencyWinds?.length || p.constantForces?.length || p.simpleForce)
   const forceCycle = p.forceCycle ?? (steadyForces ? p.duration : 0)
+  const usesForceLoop = Boolean((p.constantForces?.length ?? 0) > 0 || p.simpleForce || p.particleGravity
+    || (p.frequencyWinds?.length ?? 0) > 0 || p.overLifeForce || (p.spinSegments?.keys.length ?? 0) > 0)
+  const rawForceSteps = usesForceLoop ? Math.max(0, Math.ceil((p.life + p.lifeVariation) * 60)) : 0
+  const forceStepsBucket = bucketForceSteps(rawForceSteps)
   return new THREE.ShaderMaterial({
     defines: {
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1, DISPLAY_LOD: p.lod ? 1 : 0,
@@ -355,7 +371,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       FORCE_COUNT: p.constantForces?.length ?? 0,
       SIMPLE_FORCE: p.simpleForce ? 1 : 0,
       RATE_FRESNEL: p.fresnel ? 1 : 0,
-      FORCE_STEPS: Math.ceil((p.life + p.lifeVariation) * 60),
+      FORCE_STEPS: forceStepsBucket,
       STRETCH_VELOCITY: p.stretchVelocity ? 1 : 0,
       PARTICLE_GRAVITY: p.particleGravity ? 1 : 0,
       FREQUENCY_WINDS: p.frequencyWinds?.length ?? 0,
@@ -372,6 +388,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       ...spriteSegmentUniforms('SizeX', p.sizeXSegments),
       ...spriteSegmentUniforms('SizeY', p.sizeYSegments),
       ...spriteSegmentUniforms('Spin', p.spinSegments),
+      uForceSteps: { value: rawForceSteps },
       uLocalFacing: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(
         p.basis ? new THREE.Quaternion().fromArray(p.basis).normalize() : new THREE.Quaternion())) },
       uParticleGravity: { value: curveUniform(p.particleGravity ?? identity) },

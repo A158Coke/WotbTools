@@ -1,7 +1,8 @@
 import { bindMapDestructionParticles } from './mapParticleDestruction.js'
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { makeParticleMaterial } from './ambientParticleShaders.js'
+import { disposeObject3D } from '../materialDispose.js'
+import { bucketForceSteps, makeParticleMaterial } from './ambientParticleShaders.js'
 import { buildAmbientParticles, buildParticleGeometry, particleCycle, particleInstanceCount } from './ambientParticles.js'
 
 type Entry = Parameters<typeof buildParticleGeometry>[0]
@@ -502,5 +503,64 @@ describe('scene-add particle effects', () => {
     scene.userData.ambientParticles = rejected
     const loaded = buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
     return expect(loaded.then(l => l.materials)).resolves.toHaveLength(0)
+  })
+
+  it('buckets FORCE_STEPS into fixed tiers and collapses non-force emitters to 0', () => {
+    expect(bucketForceSteps(0)).toBe(0)
+    expect(bucketForceSteps(12)).toBe(32)
+    expect(bucketForceSteps(64)).toBe(64)
+    expect(bucketForceSteps(100)).toBe(128)
+    expect(bucketForceSteps(200)).toBe(256)
+    expect(bucketForceSteps(350)).toBe(360)
+    expect(bucketForceSteps(500)).toBe(512)
+    const plain = makeParticleMaterial(entry(base), new THREE.Texture(), 1.5)
+    expect(plain.defines.FORCE_STEPS).toBe(0)
+    expect(plain.uniforms.uForceSteps.value).toBe(0)
+    const f1 = makeParticleMaterial(entry({ ...base, life: 0.25, lifeVariation: 0,
+      constantForces: [{ mode: 1, power: [1, 1, 1], window: [0, 5] }] }), new THREE.Texture(), 1)
+    const f2 = makeParticleMaterial(entry({ ...base, life: 0.5, lifeVariation: 0,
+      constantForces: [{ mode: 1, power: [1, 1, 1], window: [0, 5] }] }), new THREE.Texture(), 1)
+    expect(f1.defines.FORCE_STEPS).toBe(32)
+    expect(f2.defines.FORCE_STEPS).toBe(32)
+    expect(f1.uniforms.uForceSteps.value).toBe(15)
+    expect(f2.uniforms.uForceSteps.value).toBe(30)
+    expect(f1.vertexShader).toContain('if (step >= uForceSteps) break;')
+  })
+
+  it('gives each built geometry independent quad BufferAttributes so disposing one preserves others', () => {
+    const a = buildParticleGeometry(entry(base)).geometry
+    const b = buildParticleGeometry(entry(base)).geometry
+    expect(a.getAttribute('position')).not.toBe(b.getAttribute('position'))
+    expect(a.getAttribute('uv')).not.toBe(b.getAttribute('uv'))
+    expect(a.index).not.toBe(b.index)
+    expect(a.getAttribute('position').array).toBe(b.getAttribute('position').array)
+    a.dispose()
+    expect(b.getAttribute('uv').count).toBe(4)
+    b.dispose()
+  })
+
+  it('registers fetched textures, supports stale cancellation, and disposes built data textures on failure', async () => {
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = [base, { ...base, texture: 8 }]
+    const tex7 = new THREE.Texture()
+    const tex8 = new THREE.Texture()
+    const dispose7 = vi.spyOn(tex7, 'dispose')
+    let release8!: (t: THREE.Texture) => void
+    const pending8 = new Promise<THREE.Texture>(resolve => { release8 = resolve })
+    const getDependency = vi.fn((_k: string, id: number) => id === 7 ? Promise.resolve(tex7) : pending8)
+    let cancelled = false
+    const onProgress = vi.fn(() => { cancelled = true })
+    const task = buildAmbientParticles({ scene, parser: { getDependency } }, null, { stale: () => cancelled, onProgress })
+    await Promise.resolve()
+    // Both unique textures are prefetched concurrently before awaiting the pending second texture.
+    expect(getDependency.mock.calls).toEqual([['texture', 7], ['texture', 8]])
+    release8(tex8)
+    const built = await task
+    expect(onProgress).toHaveBeenCalledTimes(1)
+    expect(built.materials).toHaveLength(0)
+    expect(built.group.children).toHaveLength(0)
+    // Registered textures on gltf.scene are released when disposing the scene root.
+    disposeObject3D(scene)
+    expect(dispose7).toHaveBeenCalledTimes(1)
   })
 })

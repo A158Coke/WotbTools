@@ -455,15 +455,15 @@ onBeforeUnmount(() => {
         <div
             id="traj-info"
             style="display:none;"
-            role="button"
-            tabindex="0"
+            :role="isPhone ? 'button' : 'region'"
+            :tabindex="isPhone ? 0 : undefined"
             :class="{ 'is-expanded': resultExpanded }"
-            :aria-expanded="resultExpanded ? 'true' : 'false'"
-            :aria-label="$t('armor.result_details')"
+            :aria-expanded="isPhone ? (resultExpanded ? 'true' : 'false') : undefined"
+            :aria-label="$t(isPhone ? 'armor.result_details' : 'armor.result')"
             data-testid="armor-result-pill"
-            @click="resultExpanded = !resultExpanded"
-            @keydown.enter.prevent="resultExpanded = !resultExpanded"
-            @keydown.space.prevent="resultExpanded = !resultExpanded"
+            @click="isPhone && (resultExpanded = !resultExpanded)"
+            @keydown.enter="isPhone && ($event.preventDefault(), resultExpanded = !resultExpanded)"
+            @keydown.space="isPhone && ($event.preventDefault(), resultExpanded = !resultExpanded)"
         ></div>
         <div id="shot-replay-error" role="alert" aria-live="assertive" style="display:none;"></div>
         <Scene3DStatus

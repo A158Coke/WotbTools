@@ -116,6 +116,7 @@ h2 { margin: 0 0 var(--space-3); color: var(--color-text-primary); font: var(--t
 .tabs button.active { background: var(--color-surface-3); color: var(--color-accent-text); }
 .tabs button:disabled { opacity: .5; cursor: not-allowed; }
 .tablewrap { overflow-x: auto; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-surface-1); box-shadow: var(--elevation-1); scrollbar-color: var(--color-border-strong) var(--color-surface-1); }
+.tablewrap:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 table { width: 100%; border-collapse: collapse; font: var(--type-body); font-variant-numeric: tabular-nums; }
 th, td { height: var(--row-h); padding: var(--space-2) var(--space-3); text-align: left; white-space: nowrap; }
 th { background: var(--color-surface-2); color: var(--color-text-secondary); font: var(--type-caption); font-weight: 600; border-bottom: 1px solid var(--color-border-subtle); }
@@ -173,7 +174,7 @@ tbody tr.t2 td { background: color-mix(in oklab, var(--color-team-enemy) 8%, var
 .colmove { display: inline-flex; gap: var(--space-1); }
 .colmove-btn { width: max(var(--control-h-sm), var(--hit-min)); height: max(var(--control-h-sm), var(--hit-min)); padding: 0; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface-1); color: var(--color-text-secondary); cursor: pointer; font: var(--type-caption); }
 .colmove-btn:disabled { opacity: .35; cursor: default; }
-.scroll-hint { display: none; }
+.scroll-hint { display: block; text-align: center; color: var(--color-text-tertiary); font: var(--type-caption); margin: var(--space-2) 0 0; padding-bottom: var(--space-1); }
 @media (hover: hover) {
   a:hover { color: var(--color-accent-text); text-decoration: underline; }
   .tabs button:hover:not(.active, :disabled) { color: var(--color-text-primary); background: var(--color-surface-2); }
@@ -195,10 +196,12 @@ tbody tr.t2 td { background: color-mix(in oklab, var(--color-team-enemy) 8%, var
   .collist .cat { grid-column: 2; }
   .collist .colmove { grid-column: 3; grid-row: 1 / span 2; }
   .colpanel .linkbtn { width: 100%; padding-inline: var(--space-1); }
-  input, select, textarea { font-size: max(var(--font-size-h3), 1em); }
   .modal { width: calc(100% - var(--gutter) * 2); }
-  .scroll-hint { display: block; text-align: center; color: var(--color-text-tertiary); font: var(--type-caption); margin: var(--space-2) 0 0; padding-bottom: var(--space-1); }
   .lb-toolbar { flex-wrap: wrap; gap: var(--space-2); }
+}
+
+@media (width < 768px), (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
+  input, select, textarea { font-size: max(var(--font-size-h3), 1em); }
 }
 
 /* 页脚和提示条按内容占位，只有当前页面的直接根能把滚动交给数据区。 */

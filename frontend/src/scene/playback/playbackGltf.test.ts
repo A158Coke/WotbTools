@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mesh, MeshStandardMaterial } from 'three'
 import { assetProvider } from '../assetProvider.js'
+import { disposeObject3D } from '../materialDispose.js'
 import { parsePlaybackGltf } from './playbackGltf.js'
 import { createAssetSlots } from './util.js'
 
@@ -65,7 +66,10 @@ describe('GLTF 外部资源生命周期', () => {
     const body = new TransformStream<Uint8Array, Uint8Array>()
     const writer = body.writable.getWriter()
     vi.spyOn(assetProvider, 'fetch').mockResolvedValue(new Response(body.readable, {
-      headers: { 'Content-Type': isBuffer ? 'application/octet-stream' : 'image/png' },
+      headers: {
+        'Content-Type': isBuffer ? 'application/octet-stream' : 'image/png',
+        'Content-Length': String(payload.byteLength),
+      },
     }))
     const progress = vi.fn()
     const loading = parsePlaybackGltf(model({ buffer: isBuffer, unused: isBuffer }), base, new AbortController().signal, progress)
@@ -125,5 +129,103 @@ describe('GLTF 外部资源生命周期', () => {
     owner.abort()
     expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true)
     await expect(extra).resolves.toBeNull()
+  })
+
+  function buildGlbWithEmbeddedImage(imageBytes: Uint8Array, mimeType = 'image/webp'): ArrayBuffer {
+    const posBytes = new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer)
+    const binPad = (4 - ((posBytes.byteLength + imageBytes.byteLength) % 4)) % 4
+    const bin = new Uint8Array(posBytes.byteLength + imageBytes.byteLength + binPad)
+    bin.set(posBytes, 0)
+    bin.set(imageBytes, posBytes.byteLength)
+    const jsonText = JSON.stringify({
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
+      buffers: [{ byteLength: bin.byteLength }],
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: posBytes.byteLength },
+        { buffer: 0, byteOffset: posBytes.byteLength, byteLength: imageBytes.byteLength },
+      ],
+      materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+      textures: [{ source: 0 }],
+      images: [{ bufferView: 1, mimeType }],
+    })
+    const jsonRaw = new TextEncoder().encode(jsonText)
+    const jsonPad = (4 - (jsonRaw.byteLength % 4)) % 4
+    const jsonChunk = new Uint8Array(jsonRaw.byteLength + jsonPad)
+    jsonChunk.set(jsonRaw)
+    jsonChunk.fill(0x20, jsonRaw.byteLength)
+    const total = 12 + 8 + jsonChunk.byteLength + 8 + bin.byteLength
+    const glb = new ArrayBuffer(total)
+    const dv = new DataView(glb)
+    const out = new Uint8Array(glb)
+    dv.setUint32(0, 0x46546c67, true)
+    dv.setUint32(4, 2, true)
+    dv.setUint32(8, total, true)
+    dv.setUint32(12, jsonChunk.byteLength, true)
+    dv.setUint32(16, 0x4e4f534a, true)
+    out.set(jsonChunk, 20)
+    const binOff = 20 + jsonChunk.byteLength
+    dv.setUint32(binOff, bin.byteLength, true)
+    dv.setUint32(binOff + 4, 0x004e4942, true)
+    out.set(bin, binOff + 8)
+    return glb
+  }
+
+  it('内嵌 GLB bufferView 图片走 ImageDecoder 零 createObjectURL 解码，触发心跳并在释放时 close bitmap', async () => {
+    const frameClose = vi.fn()
+    const decoderClose = vi.fn()
+    const bitmap = { close: vi.fn(), width: 2, height: 2 }
+    class FakeImageDecoder {
+      static isTypeSupported = vi.fn(async () => true)
+      decode = vi.fn(async () => ({ image: { close: frameClose } }))
+      close = decoderClose
+    }
+    vi.stubGlobal('ImageDecoder', FakeImageDecoder)
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => bitmap))
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL')
+
+    const progress = vi.fn()
+    const glb = buildGlbWithEmbeddedImage(new Uint8Array([10, 20, 30, 40]), 'image/webp')
+    const result = await parsePlaybackGltf(glb, base, new AbortController().signal, progress)
+    const mesh = result.scene.children[0] as Mesh
+    const map = (mesh.material as MeshStandardMaterial).map
+    expect(map?.isTexture).toBe(true)
+    expect(map?.image).toBe(bitmap)
+    expect(createObjectURL).not.toHaveBeenCalled()
+    expect(progress).toHaveBeenCalledTimes(1)
+    expect(frameClose).toHaveBeenCalledOnce()
+    expect(decoderClose).toHaveBeenCalledOnce()
+
+    disposeObject3D(result.scene)
+    expect(bitmap.close).toHaveBeenCalledOnce()
+  })
+
+  it('内嵌 GLB 图片解码中途 owner 取消时关闭已解出 bitmap 且不泄漏', async () => {
+    let finish!: (bmp: { close(): void }) => void
+    const bitmap = { close: vi.fn() }
+    vi.stubGlobal('ImageDecoder', undefined)
+    vi.stubGlobal('createImageBitmap', vi.fn(() => new Promise(resolve => { finish = resolve })))
+
+    const owner = new AbortController()
+    const glb = buildGlbWithEmbeddedImage(new Uint8Array([1, 2, 3, 4]), 'image/png')
+    const loading = parsePlaybackGltf(glb, base, owner.signal)
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+    owner.abort()
+    finish(bitmap)
+    await expect(loading).rejects.toMatchObject({ name: 'AbortError' })
+    expect(bitmap.close).toHaveBeenCalledOnce()
+  })
+
+  it('外部依赖 HTTP 非 2xx 时取消响应体以释放连接', async () => {
+    const cancel = vi.fn(async () => {})
+    const badResp = { ok: false, status: 404, body: { cancel } } as unknown as Response
+    vi.spyOn(assetProvider, 'fetch').mockResolvedValueOnce(badResp)
+    const gltf = await parsePlaybackGltf(model(), base, new AbortController().signal)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(((gltf.scene.children[0] as Mesh).material as MeshStandardMaterial).map).toBeNull()
   })
 })

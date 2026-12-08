@@ -128,7 +128,7 @@ function itemFileLabel(name: string): string {
 </script>
 
 <template>
-  <main class="vd-page">
+  <div class="vd-page">
     <header class="vd-hero ui-card">
       <div>
         <h1 class="vd-title">{{ pair ? t('versionDiff.log.title', { version: pair.to.dataset }) : t('versionDiff.title') }}</h1>
@@ -391,5 +391,5 @@ function itemFileLabel(name: string): string {
       @close="mapDialog.open = false"
       @open-map="openMapVersion"
     />
-  </main>
+  </div>
 </template>

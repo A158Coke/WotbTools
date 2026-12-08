@@ -30,6 +30,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
   let fpsIdle = false;
   let previewClock = 0;
   let previewEpoch: number | undefined;
+  let lastShadowT = Number.NaN;
 
   function animate() {
     const S = ready();
@@ -37,6 +38,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     if (S.paused) { S.rafId = 0; return; }
     S.rafId = requestAnimationFrame(S.animate);
     if (!S.renderer || !S.clock || !S.camera || !S.scene || !S.controls || S.store.loadStage === 'failed') return;
+    if ((S.store.loading && S.store.loadStage !== 'first-frame') || S.renderer.getContext?.()?.isContextLost?.()) return;
     const cpuStarted = S.PERF ? performance.now() : 0;
     if (S.PERF) S.perfStages = Object.create(null);
     const dt = Math.min(S.clock.getDelta(), 0.1);
@@ -123,7 +125,10 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     mapMotion?.(mapSeconds, battleSeconds);
     if (hasDynamicFog) S.mapWorld.updateDynamicFog(S.T, S.DATA?.periods, mapMode ? previewClock : undefined);
     S.mapWorld.tickDynamicLights?.(S.camera.position);
-    updateSunShadowFocus(S.sunLight, S.controls.target);
+    const shadowDynamic = S.PLAYING || S.T !== lastShadowT || S.frameDirty
+      || S.store.loadStage === 'first-frame' || !!S.mapWorld.destruct()?.animating;
+    lastShadowT = S.T;
+    updateSunShadowFocus(S.sunLight, S.controls.target, shadowDynamic);
     const cameraFinished = S.PERF ? performance.now() : 0;
     S.lastRenderAt = performance.now();
     const fpsStats = S.frameMeter.sample(S.lastRenderAt);
@@ -167,7 +172,11 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       if (softParticles.length) {
         const ambientRoots = mapScenery?.children.filter(root => root.userData.mapAmbientEffect === true) ?? [];
         if (muzzleDepth.materials.length) ambientRoots.push(muzzleDepth.root);
+        const shadowRoot = S.contactShadowCtl.handle()?.shadowRoot;
+        if (shadowRoot) ambientRoots.push(shadowRoot);
         mapParticleDepth.capture(S.renderer, S.scene, S.camera, softParticles, ambientRoots);
+      } else {
+        mapParticleDepth.dispose();
       }
       const gpuMainStarted = S.gpu?.begin('main') ?? false;
       try { S.renderer.render(S.scene, S.camera); } finally {

@@ -8,6 +8,7 @@ import { usePlaybackCamera } from '../composables/usePlaybackCamera.js'
 import type { PlaybackMapBridge, PlaybackMapViewLike } from '../composables/usePlaybackCamera.js'
 import { usePlaybackMapGestures } from '../composables/usePlaybackMapGestures.js'
 import { SHELL_CHROME_KEY } from '../shared/shellChrome.js'
+import { getScrollRoot } from '../shared/scrollRoot.js'
 import { usePlaybackReplayData } from '../composables/usePlaybackReplayData.js'
 import { usePlaybackAnnotationEditor } from '../composables/usePlaybackAnnotationEditor.js'
 import { usePlaybackVehicleSelection } from '../composables/usePlaybackVehicleSelection.js'
@@ -164,18 +165,32 @@ const {
 )
 
 let stageResizeObserver: ResizeObserver | null = null
+let observedScrollRoot: HTMLElement | null = null
+function syncScrollRootObserver(): void {
+  if (!stageResizeObserver) return
+  const next = getScrollRoot()
+  if (next === observedScrollRoot) return
+  if (observedScrollRoot) stageResizeObserver.unobserve(observedScrollRoot)
+  if (next) stageResizeObserver.observe(next)
+  observedScrollRoot = next
+}
 function writeSquareAvailHeight(): void {
+  syncScrollRootObserver()
   const root = pbRoot.value
   if (!root) return
   const hud = root.querySelector('.pb-hud')
   const transport = transportEl.value
   const rootRect = root.getBoundingClientRect()
   const style = getComputedStyle(root)
-  const viewportH = window.visualViewport?.height || window.innerHeight
+  const scrollRoot = isFullscreen.value ? null : getScrollRoot()
+  const scrollRootH = scrollRoot && scrollRoot.clientHeight > 0 ? scrollRoot.clientHeight : 0
+  const viewportH = scrollRootH || window.visualViewport?.height || window.innerHeight
   const pageStyle = getComputedStyle(document.documentElement)
   const headerH = parseFloat(pageStyle.getPropertyValue('--header-h')) || 0
   const top = isFullscreen.value ? 0 : headerH
-  const reserve = isFullscreen.value ? 0 : (parseFloat(style.getPropertyValue('--pb-viewer-reserve')) || 0)
+  const viewerReserve = parseFloat(style.getPropertyValue('--pb-viewer-reserve')) || 0
+  const panelReserve = parseFloat(style.getPropertyValue('--pb-panel-reserve')) || 0
+  const reserve = isFullscreen.value ? 0 : (viewerReserve + panelReserve)
   const workspaceH = Math.max(1, viewportH - top - reserve)
   root.style.setProperty('--pb-workspace-h', `${workspaceH}px`)
   const main = battlefieldWorkspaceEl.value
@@ -188,26 +203,32 @@ function writeSquareAvailHeight(): void {
     : content?.getBoundingClientRect().height || transport?.getBoundingClientRect().height || 0
   const gap = parseFloat(style.getPropertyValue('--space-1')) || 4
   const bottom = parseFloat(style.paddingBottom) || 0
+  const stageStyle = mapStageEl.value ? getComputedStyle(mapStageEl.value) : null
+  const stageBorder = (parseFloat(stageStyle?.borderTopWidth || '') || 0) + (parseFloat(stageStyle?.borderBottomWidth || '') || 0)
   const hudH = hud?.getBoundingClientRect().height || 0
-  const budget = Math.max(1, workspaceH - above - hudH - controlsH - gap * 2 - bottom)
+  const budget = Math.max(1, workspaceH - above - hudH - controlsH - stageBorder - gap * 2 - bottom)
   root.style.setProperty('--pb-square-avail-h', `${Math.floor(budget)}px`)
 }
 
 const shellChrome = inject(SHELL_CHROME_KEY, null)
 watch(controlsCollapsed, () => nextTick(writeSquareAvailHeight))
+watch(isFullscreen, () => nextTick(writeSquareAvailHeight))
 watch(() => shellChrome?.immersive.value, () => nextTick(() => { writeSquareAvailHeight(); fitViewIfReady(true) }))
 
-watch(() => mapStageEl.value, (el) => {
-  if (stageResizeObserver) { stageResizeObserver.disconnect(); stageResizeObserver = null }
+watch([mapStageEl, pbRoot], ([el, root]) => {
+  if (stageResizeObserver) { stageResizeObserver.disconnect(); stageResizeObserver = null; observedScrollRoot = null }
   if (!el || typeof ResizeObserver !== 'function') return
   stageResizeObserver = new ResizeObserver(writeSquareAvailHeight)
   stageResizeObserver.observe(el)
-  if (pbRoot.value) stageResizeObserver.observe(pbRoot.value)
+  if (root) stageResizeObserver.observe(root)
   if (transportEl.value) stageResizeObserver.observe(transportEl.value)
-  const hud = pbRoot.value?.querySelector('.pb-hud')
+  const hud = root?.querySelector('.pb-hud')
   if (hud) stageResizeObserver.observe(hud)
+  const panelHead = root?.closest?.('.map-panel')?.querySelector?.('.pb-panel-head')
+  if (panelHead) stageResizeObserver.observe(panelHead)
+  syncScrollRootObserver()
   writeSquareAvailHeight()
-}, { immediate: true })
+}, { immediate: true, flush: 'post' })
 watch(transportEl, (el, previous) => {
   if (previous && stageResizeObserver) stageResizeObserver.unobserve(previous)
   if (el && stageResizeObserver) stageResizeObserver.observe(el)

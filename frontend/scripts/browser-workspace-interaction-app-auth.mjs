@@ -155,14 +155,16 @@ export async function runAuthCapabilityScenario(env, scenario) {
       }
     }
     if (scenario.reconstruct) {
+      check(failures, await page.evaluate(`!document.querySelector('.shots-scope-switch')`),
+        'shots pane must not render duplicate compact scope switch')
       const row = await page.evaluate(clickCenterExpression('[data-testid="shot-row-1"]'))
       if (!row) throw new Error('shot row must be hit-testable')
       await page.tap({ ...row, touch: scenario.touch })
       check(failures, await page.evaluate('window.__wsInput.click?.testId') === 'shot-row-1',
         'real selection click must land on the selected shot row')
-      const directOpen = scenario.width < 600
-      if (directOpen) check(failures, await page.evaluate('!document.querySelector("[data-testid=shot-inspector]")'), 'compact shot tap must not open the inspector overlay')
-      if (!directOpen) for (const selector of ['[data-testid=shot-next]', '[data-testid=shot-prev]', '[data-testid=shot-detail-close]']) {
+      await page.waitFor(() => !!document.querySelector('[data-testid="shot-inspector"]'),
+        { label: 'shot inspector opens on row click across all viewports' })
+      for (const selector of ['[data-testid=shot-next]', '[data-testid=shot-prev]', '[data-testid=shot-detail-close]']) {
         await page.callWith((sel) => document.querySelector(sel).scrollIntoView({ block: 'center' }), selector)
         const reach = await measureReachability(page, { options: [selector], touch: scenario.touch })
         check(failures, reach.sampled > 0, `${selector}: no hit-test samples`)
@@ -171,22 +173,22 @@ export async function runAuthCapabilityScenario(env, scenario) {
         if (!point) throw new Error(`${selector} must be hit-testable`)
         await page.tap({ ...point, touch: scenario.touch })
       }
-      if (!directOpen) {
-        await page.waitForValue('!document.querySelector("[data-testid=shot-inspector]")', Boolean)
-        await page.evaluate('document.querySelector("[data-testid=shot-row-1]").scrollIntoView({block:"center"})')
-        const reopened = await page.evaluate(clickCenterExpression('[data-testid=shot-row-1]'))
-        if (!reopened) throw new Error('shot row cannot be reopened')
-        await page.tap({ ...reopened, touch: scenario.touch })
-        await page.evaluate('document.querySelector("[data-testid=shot-open-viewer]").scrollIntoView({block:"center"})')
-        const viewerReach = await measureReachability(page, { options: ['[data-testid=shot-open-viewer]'], touch: scenario.touch })
-        check(failures, viewerReach.sampled > 0, 'armor handoff reachability is empty')
-        failures.push(...viewerReach.failures)
-        const open = await page.evaluate(clickCenterExpression('[data-testid="shot-open-viewer"]'))
-        if (!open) throw new Error('armor handoff button must be hit-testable')
-        await page.tap({ ...open, touch: scenario.touch })
-        check(failures, await page.evaluate('window.__wsInput.click?.testId') === 'shot-open-viewer',
-          'real armor handoff click must land on its button')
-      }
+      await page.waitForValue('!document.querySelector("[data-testid=shot-inspector]")', Boolean)
+      await page.evaluate('document.querySelector("[data-testid=shot-row-1]").scrollIntoView({block:"center"})')
+      const reopened = await page.evaluate(clickCenterExpression('[data-testid=shot-row-1]'))
+      if (!reopened) throw new Error('shot row cannot be reopened')
+      await page.tap({ ...reopened, touch: scenario.touch })
+      await page.waitFor(() => !!document.querySelector('[data-testid="shot-open-viewer"]'),
+        { label: 'shot-open-viewer button in inspector' })
+      await page.evaluate('document.querySelector("[data-testid=shot-open-viewer]").scrollIntoView({block:"center"})')
+      const viewerReach = await measureReachability(page, { options: ['[data-testid=shot-open-viewer]'], touch: scenario.touch })
+      check(failures, viewerReach.sampled > 0, 'armor handoff reachability is empty')
+      failures.push(...viewerReach.failures)
+      const open = await page.evaluate(clickCenterExpression('[data-testid="shot-open-viewer"]'))
+      if (!open) throw new Error('armor handoff button must be hit-testable')
+      await page.tap({ ...open, touch: scenario.touch })
+      check(failures, await page.evaluate('window.__wsInput.click?.testId') === 'shot-open-viewer',
+        'real armor handoff click must land on its button')
       await page.waitForValue('window.__wsArmorScene?.shot || null', (shot) => shot?.index === 1,
         { label: 'armor scene received the selected shot' })
       const scene = await page.evaluate('window.__wsArmorScene')
@@ -224,6 +226,34 @@ export async function runAuthCapabilityScenario(env, scenario) {
         { label: 'return preserves the selected replay and its shot list' })
       check(failures, await page.evaluate(`document.querySelector('[data-testid="shots-shooter-select"]')?.value === 'own'`),
         'return must preserve recorder scope')
+
+      // 验证行尾独立 3D 按钮（shot-row-viewer-*）无需先打开详情即可直达 3D 装甲页
+      if (await page.evaluate('!!document.querySelector("[data-testid=shot-detail-close]")')) {
+        const closeBtn = await page.evaluate(clickCenterExpression('[data-testid="shot-detail-close"]'))
+        if (closeBtn) {
+          await page.tap({ ...closeBtn, touch: scenario.touch })
+          await page.waitForValue('!document.querySelector("[data-testid=shot-inspector]")', Boolean)
+        }
+      }
+      await page.evaluate('document.querySelector("[data-testid=shot-row-viewer-1]").scrollIntoView({block:"center"})')
+      const rowViewerReach = await measureReachability(page, { options: ['[data-testid=shot-row-viewer-1]'], touch: scenario.touch })
+      check(failures, rowViewerReach.sampled > 0, 'row-end 3D button reachability is empty')
+      failures.push(...rowViewerReach.failures)
+      const rowViewer = await page.evaluate(clickCenterExpression('[data-testid="shot-row-viewer-1"]'))
+      if (!rowViewer) throw new Error('row-end 3D button must be hit-testable')
+      await page.evaluate('window.__wsArmorScene = null')
+      await page.tap({ ...rowViewer, touch: scenario.touch })
+      check(failures, await page.evaluate('window.__wsInput.click?.testId') === 'shot-row-viewer-1',
+        'real row-end 3D click must land on shot-row-viewer-1')
+      await page.waitForValue('window.__wsArmorScene?.shot || null', (shot) => shot?.index === 1,
+        { label: 'row-end 3D button opens armor scene with shot context' })
+      const backAgain = await page.evaluate(clickCenterExpression('.armor-shot-back'))
+      if (!backAgain) throw new Error('return to shots after row-end 3D handoff must be hit-testable')
+      await page.tap({ ...backAgain, touch: scenario.touch })
+      await page.waitFor(() => !!document.querySelector('[data-testid="shot-row-1"]'),
+        { label: 'return after row-end 3D handoff preserves shot list' })
+      check(failures, await page.evaluate(`document.querySelector('[data-testid="shots-shooter-select"]')?.value === 'own'`),
+        'return after row-end 3D handoff must preserve recorder scope')
     }
   }
   check(failures, page.consoleErrors.length === 0, `JS errors: ${page.consoleErrors.join(' | ')}`)

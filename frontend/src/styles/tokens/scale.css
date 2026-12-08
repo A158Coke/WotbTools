@@ -145,6 +145,13 @@
     --scene-hit: 44px;
     --scene-control-h-lg: 48px;
 
+    --table-cell-px-compact: var(--space-3);
+    --table-cell-py-compact: var(--space-2);
+    --font-size-table-compact: var(--font-size-body);
+    --line-height-table-compact: var(--line-height-body);
+    --type-table-compact: var(--type-body);
+    --table-sticky-shadow: 4px 0 8px -4px var(--color-scrim);
+
     --duration-fast: 120ms;
     --duration-base: 200ms;
     --duration-slow: 300ms;
@@ -197,6 +204,16 @@
 
   :root { --immersive-nav-reserve: 0px; }
   :root[data-shell-chrome="immersive"] { --immersive-nav-reserve: calc(var(--hit-min-comfortable) + var(--space-2)); }
+
+  @media (width < 768px) {
+    :root {
+      --table-cell-px-compact: 6px;
+      --table-cell-py-compact: 6px;
+      --font-size-table-compact: 13px;
+      --line-height-table-compact: 18px;
+      --type-table-compact: 400 var(--font-size-table-compact) / var(--line-height-table-compact) var(--font-family-sans);
+    }
+  }
 
   @media (pointer: coarse) {
     :root {

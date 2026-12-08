@@ -27,6 +27,7 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
       compactStore.roster = roster
       await nextTick()
       expect(compactPane.find('[data-testid="replay3d-camera"]').exists()).toBe(true)
+      expect(compactPane.find('[data-test="pb-roster-entry"]').exists()).toBe(true)
       await compactPane.get('[data-testid="display-toggle"]').trigger('click')
       expect(compactPane.find('[data-testid="display-panel"] .dp-camera').exists()).toBe(false)
       expect(compactPane.find('[data-testid="disp-roster"]').exists()).toBe(true)
@@ -39,6 +40,7 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
       wideStore.hasData = true
       wideStore.roster = roster
       await nextTick()
+      expect(widePane.find('[data-test="pb-roster-entry"]').exists()).toBe(true)
       await widePane.get('[data-testid="display-toggle"]').trigger('click')
       expect(widePane.find('[data-testid="replay3d-camera"]').exists()).toBe(true)
       expect(widePane.find('[data-testid="roster-toggle-compact"]').exists()).toBe(false)
@@ -57,8 +59,10 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
 
       await wrapper.get('[data-testid="display-toggle"]').trigger('click')
       await nextTick()
-      expect(wrapper.find('[data-testid="display-panel"]').exists()).toBe(true)
+      const panel = wrapper.get('[data-testid="display-panel"]')
+      expect(panel.exists()).toBe(true)
       expect(wrapper.get('[data-testid="display-close"]').exists()).toBe(true)
+      expect(panel.element.firstElementChild?.getAttribute('data-testid')).toBe('display-close')
       expect(playback.api).toBe(apiAfterStart)
       expect(playback.init).toHaveBeenCalledTimes(1)
       expect(playback.api.reset).not.toHaveBeenCalled()
@@ -543,7 +547,7 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
       wrapper.unmount()
     })
 
-    it('手机横屏 / 全屏横屏：Team 1 | Stage | Team 2 常驻两侧车道（不需要 Display → Roster）', async () => {
+    it('手机横屏：默认收纳名册（舞台优先），点击传输条名册按钮展开/收起会话态车道且不改写持久化偏好', async () => {
       layout.compact = true
       layout.portrait = false
       mockWebGL('webgl2')
@@ -553,8 +557,17 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
       api.store.roster = roster
       await nextTick()
       const root = wrapper.get('.pb-root')
-      expect(root.classes()).toEqual(expect.arrayContaining(['phone-form', 'roster-side']))
+      const entry = () => wrapper.get('[data-test="pb-roster-entry"]')
+      expect(root.classes()).toContain('phone-form')
+      expect(root.classes()).not.toContain('roster-side')
       expect(root.classes()).not.toContain('portrait-flow')
+      expect(wrapper.find('.roster-surface').exists()).toBe(false)
+      expect(entry().attributes('aria-pressed')).toBe('false')
+
+      await entry().trigger('click')
+      await nextTick()
+      expect(root.classes()).toEqual(expect.arrayContaining(['phone-form', 'roster-side']))
+      expect(entry().attributes('aria-pressed')).toBe('true')
       expect(wrapper.get('[data-testid="replay3d-lane-left"]').find('.team1').exists()).toBe(true)
       expect(wrapper.get('[data-testid="replay3d-lane-right"]').find('.team2').exists()).toBe(true)
       expect(wrapper.get('.roster-surface').isVisible()).toBe(true)
@@ -563,11 +576,31 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
       expect(row.get('[data-test="pb-roster-tank"]').text()).toBe('Kranvagn')
       expect(row.get('[data-test="roster-hp"]').attributes('aria-label')).toBe('1800 / 1950')
       expect(wrapper.find('.controls').exists()).toBe(true)
+
+      await entry().trigger('click')
+      await nextTick()
+      expect(wrapper.find('.roster-surface').exists()).toBe(false)
+      expect(root.classes()).not.toContain('roster-side')
+      await wrapper.get('[data-testid="display-toggle"]').trigger('click')
+      await nextTick()
+      expect(wrapper.get('[data-testid="disp-roster"]').element.checked).toBe(true)
+
+      // 视口从手机横屏切到桌面：会话态重置为默认展开
+      layout.compact = false
+      await flush()
+      expect(wrapper.find('.roster-surface').exists()).toBe(true)
+      expect(root.classes()).toContain('roster-side')
+      // 切回手机横屏：会话态重置为默认收纳
+      layout.compact = true
+      await flush()
+      expect(wrapper.find('.roster-surface').exists()).toBe(false)
+      expect(root.classes()).not.toContain('roster-side')
+
       wrapper.unmount()
       layout.compact = false
     })
 
-    it('手机竖屏：纵向流（HUD / Stage / 传输控件 / 详情 inline / Team 1 / Team 2），没有浮层名册', async () => {
+    it('手机竖屏：移除页面流直出名册，经传输条按钮打开共享对话框；选车跟随并自动关闭，状态变化自动收起', async () => {
       layout.compact = true
       layout.portrait = true
       mockWebGL('webgl2')
@@ -577,16 +610,63 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
       api.store.roster = roster
       await nextTick()
       const root = wrapper.get('.pb-root')
+      const entry = () => wrapper.get('[data-test="pb-roster-entry"]')
+      const dialog = () => document.body.querySelector('[data-test="pb-roster-dialog"]')
       expect(root.classes()).toContain('portrait-flow')
       expect(root.classes()).not.toContain('roster-side')
-      expect(wrapper.get('.roster-surface').isVisible()).toBe(true)
-      expect(wrapper.find('.roster-surface.transient').exists()).toBe(false)
-      const rows = wrapper.findAll('.team-lane .pl')
+      expect(wrapper.find('.roster-surface').exists()).toBe(false)
+      expect(entry().attributes('aria-haspopup')).toBe('dialog')
+      expect(entry().attributes('aria-expanded')).toBe('false')
+      expect(entry().attributes('aria-pressed')).toBeUndefined()
+      expect(dialog()).toBeNull()
+
+      await entry().trigger('click')
+      await flush()
+      expect(entry().attributes('aria-expanded')).toBe('true')
+      expect(dialog()).not.toBeNull()
+      const rows = [...dialog().querySelectorAll('.pl')]
       expect(rows).toHaveLength(3)
-      expect(rows[0].get('[data-test="pb-roster-tank"]').text()).toBe('Kranvagn')
-      expect(rows[0].get('[data-test="roster-hp"]').attributes('aria-label')).toBe('1800 / 1950')
-      expect(wrapper.get('[data-test="pb-shell-roster"]').classes()).not.toContain('pb-roster-compact')
-      expect(wrapper.get('[data-test="pb-shell-roster"]').classes()).not.toContain('pb-roster-fill')
+      expect(rows[0].querySelector('[data-test="pb-roster-tank"]').textContent).toBe('Kranvagn')
+      expect(rows[0].querySelector('[data-test="roster-hp"]').getAttribute('aria-label')).toBe('1800 / 1950')
+      const shellRoster = dialog().querySelector('[data-test="pb-shell-roster"]')
+      expect(shellRoster.classList.contains('pb-roster-compact')).toBe(false)
+      expect(shellRoster.classList.contains('pb-roster-fill')).toBe(false)
+
+      // 竖屏对话框内选车：触发 3D 跟随并关闭对话框，不打开详情
+      rows[0].click()
+      await flush()
+      expect(api.setFollow).toHaveBeenCalledExactlyOnceWith(11)
+      expect(dialog()).toBeNull()
+      expect(wrapper.find('[data-testid="replay3d-details"]').exists()).toBe(false)
+
+      // 控制条折叠 / 切走能力 / 隐藏 UI / 切横屏均自动关闭竖屏对话框
+      await entry().trigger('click')
+      await flush()
+      expect(dialog()).not.toBeNull()
+      await wrapper.get('[data-testid="replay3d-controls-toggle"]').trigger('click')
+      await flush()
+      expect(dialog()).toBeNull()
+      await wrapper.get('[data-testid="replay3d-controls-toggle"]').trigger('click')
+      await flush()
+
+      await entry().trigger('click')
+      await flush()
+      expect(dialog()).not.toBeNull()
+      await wrapper.setProps({ active: false })
+      await flush()
+      expect(dialog()).toBeNull()
+      await wrapper.setProps({ active: true })
+      await flush()
+
+      await entry().trigger('click')
+      await flush()
+      expect(dialog()).not.toBeNull()
+      layout.portrait = false
+      await flush()
+      expect(dialog()).toBeNull()
+      layout.portrait = true
+      await flush()
+
       await openDetailsViaScene(roster.team1[0].eid)
       const details = wrapper.get('[data-testid="replay3d-details"]')
       expect(details.attributes('data-presentation')).toBe('inline')
@@ -596,7 +676,7 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
       layout.portrait = false
     })
 
-    it('名册关闭（uiPrefs.showRoster=false）：两条车道消失；数据、选中、详情、跟随与播放都保留', async () => {
+    it('名册关闭（uiPrefs.showRoster=false）：两条车道与传输条入口消失；数据、选中、详情、跟随与播放都保留', async () => {
       layout.compact = true
       mockWebGL('webgl2')
       const wrapper = mountPane()
@@ -605,17 +685,22 @@ describe('Replay3DPane mobile / fullscreen / roster', () => {
       api.store.roster = roster
       api.store.time = 45
       await nextTick()
+      await wrapper.get('[data-test="pb-roster-entry"]').trigger('click')
+      await nextTick()
+      expect(wrapper.find('.roster-surface').exists()).toBe(true)
       playback.init.mock.calls.at(-1)[3].onVehicleSelect(11)
       await nextTick()
       await wrapper.get('[data-testid="display-toggle"]').trigger('click')
       await wrapper.get('[data-testid="disp-roster"]').setValue(false)
       expect(wrapper.find('.roster-surface').exists()).toBe(false)
+      expect(wrapper.find('[data-test="pb-roster-entry"]').exists()).toBe(false)
       expect(wrapper.get('.pb-root').classes()).not.toContain('roster-side')
       expect(wrapper.get('[data-test="pb-sb-player"]').text()).toBe('Alpha')
       expect(api.store.roster).toEqual(roster)
       expect(api.store.time).toBe(45)
       expect(api.setFollow).toHaveBeenCalledExactlyOnceWith(11)
       await wrapper.get('[data-testid="disp-roster"]').setValue(true)
+      expect(wrapper.find('[data-test="pb-roster-entry"]').exists()).toBe(true)
       expect(wrapper.get('[data-testid="replay3d-lane-left"] .pl').classes()).toContain('selected')
       expect(api.loadData).toHaveBeenCalledTimes(1)
       expect(playback.init).toHaveBeenCalledTimes(1)
