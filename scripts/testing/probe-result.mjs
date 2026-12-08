@@ -35,6 +35,7 @@ export function classifyProbeRun(processResult, report, expected, source, baseli
   // 夹具/外部错误与无法归因的测试失败保留原始堆栈，供人工审查。
   const errors = failed.flatMap((test) => test.errors ?? []);
   function attributable({ name, stack, hookFailure }) {
+    if (name === 'BrowserAssertion') return expected.every(({ runner }) => runner === 'browser');
     if (hookFailure || !stack) return false;
     if (name === 'AssertionError') return true;
     const firstFrame = stack.split('\n').find((line) => /^\s+at\s/.test(line));

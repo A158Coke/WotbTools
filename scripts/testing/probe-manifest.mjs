@@ -37,11 +37,13 @@ export function validateManifest(manifest, migrations) {
     for (const role of ['before', 'after']) {
       const entries = oracles[role] ?? [];
       const seen = new Set();
-      for (const { runner, file, name } of entries) {
+      for (const { runner, file, name, fixtures = [] } of entries) {
         const key = JSON.stringify([file, name]);
-        requireThat(runner === 'vitest' && repoPath(file) && file.startsWith('frontend/')
-          && /\.test\.[cm]?[jt]sx?$/.test(file) && typeof name === 'string' && name.trim()
-          && !seen.has(key), '测试入口重复或无效：' + behaviorId + ' ' + role);
+        const validRunner = runner === 'vitest' && file?.startsWith('frontend/src/') && /\.test\.[cm]?[jt]sx?$/.test(file)
+          || runner === 'browser' && file?.startsWith('frontend/scripts/') && file.endsWith('.mjs');
+        requireThat(validRunner && repoPath(file) && typeof name === 'string' && name.trim()
+          && Array.isArray(fixtures) && fixtures.every(repoPath) && !seen.has(key),
+        '测试入口重复或无效：' + behaviorId + ' ' + role);
         seen.add(key);
       }
     }

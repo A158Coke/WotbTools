@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { Page } from './browser-page.mjs'
+import { browserProbeScenario, writeBrowserProbe } from './browser-probe-report.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const frontendRoot = resolve(here, '..')
@@ -11,12 +12,16 @@ const frontendRoot = resolve(here, '..')
 const PAGE_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>shader-check</title></head>
 <body><script type="module" src="/scripts/shader-check-page.js"></script></body></html>`
 
+const probeScenario = browserProbeScenario()
+if (probeScenario && probeScenario !== 'ground-height-blend') throw new Error('未知 shader 探针场景：' + probeScenario)
+
 async function main() {
   const server = await createServer({
     configFile: false,
     root: frontendRoot,
     cacheDir: 'node_modules/.vite-shader-check',
     logLevel: 'error',
+    optimizeDeps: { entries: ['scripts/shader-check-page.js'] },
     plugins: [{
       name: 'shader-check-page',
       configureServer(s) {
@@ -63,7 +68,16 @@ async function main() {
     for (const line of (data.log || [])) console.log('  [console.error]', String(line).slice(0, 800))
     console.log(`用例 ${data.cases.length} 个：${data.cases.join(', ')}`)
     console.log(`程序 ${data.programs.length} 个，编译失败 ${failed} 个，console.error ${(data.log || []).length} 条`)
-    process.exitCode = (failed || (data.log || []).length) ? 1 : 0
+    const heightBlendPassed = data.heightBlend.length === 2 && data.heightBlend.every(
+      ({ samples }) => samples.length === 2 && samples.every(({ passed }) => passed),
+    )
+    console.log('HEIGHT_BLEND 像素：', JSON.stringify({ scenarios: data.heightBlend, platform: data.platform }))
+    writeBrowserProbe(import.meta.url, 'ground-height-blend', {
+      failures: heightBlendPassed ? [] : ['HEIGHT_BLEND 的离屏颜色与独立期望不一致'],
+      infrastructureErrors: failed || data.log?.length ? ['WebGL 编译或运行产生诊断'] : [],
+      observations: { scenarios: data.heightBlend, platform: data.platform },
+    })
+    process.exitCode = (failed || (data.log || []).length || !heightBlendPassed) ? 1 : 0
   } finally {
     await env.close?.()
     await server.close()

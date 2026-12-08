@@ -34,22 +34,23 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function runVitest(checkout, oracle, source, output, baseline) {
+function runOracle(checkout, oracle, source, output, baseline) {
   const frontend = path.join(checkout, 'frontend');
-  const reportPath = path.join(output, 'vitest.json');
+  const reportPath = path.join(output, oracle.runner + '.json');
   fs.mkdirSync(output);
   // Vitest 选测使用空格连接 suite/test。报告核对保留完整的层级与文件名。
-  const args = [reporter, oracle.file.slice('frontend/'.length),
+  const args = oracle.runner === 'browser' ? [path.join(checkout, oracle.file)] : [reporter, oracle.file.slice('frontend/'.length),
     '^' + escapeRegex(oracle.name.split(' > ').join(' ')) + '$'];
   const child = spawnSync(process.execPath, args, {
     cwd: frontend, encoding: 'utf8', timeout: 300_000, maxBuffer: 16 * 1024 * 1024,
-    env: { ...process.env, WOTB_PROBE_REPORT: reportPath, WOTB_PROBE_CHECKOUT: checkout },
+    env: { ...process.env, WOTB_PROBE_REPORT: reportPath, WOTB_PROBE_CHECKOUT: checkout, WOTB_PROBE_SCENARIO: oracle.name },
   });
-  fs.writeFileSync(path.join(output, 'vitest.log'), (child.stdout ?? '') + (child.stderr ?? ''));
+  fs.writeFileSync(path.join(output, oracle.runner + '.log'), (child.stdout ?? '') + (child.stderr ?? ''));
   let report;
   try { report = readJson(reportPath); } catch { /* 分类时显式记录缺报告。 */ }
   return {
     ...classifyProbeRun(child, report, [oracle], source, baseline),
+    observations: report?.observations,
     reportSha256: fs.existsSync(reportPath) ? fileHash(reportPath) : null,
   };
 }
@@ -91,7 +92,7 @@ function runRole(checkout, probe, migration, role, output) {
   }
   const source = input(checkout, target.file);
   const original = fs.readFileSync(source);
-  const files = [...new Set([...oracles.map(({ file }) => file), ...migration.fixtures])];
+  const files = [...new Set([...oracles.flatMap(({ file, fixtures = [] }) => [file, ...fixtures]), ...migration.fixtures])];
   const inputs = {
     sourceSha256: digest(original),
     oracleAndFixtureSha256: Object.fromEntries(files.map((file) => [file, fileHash(input(checkout, file))])),
@@ -100,7 +101,7 @@ function runRole(checkout, probe, migration, role, output) {
   if (mutated === null) return { status: 'not-executed', reason: 'source-hash-or-anchor-mismatch', inputs };
   const parseIssues = parseMutation(checkout, source, mutated);
   if (parseIssues.length) return { status: 'invalid-mutation', reason: 'parse-error', parseIssues, inputs };
-  const run = (stage, baseline) => oracles.map((oracle, index) => runVitest(
+  const run = (stage, baseline) => oracles.map((oracle, index) => runOracle(
     checkout, oracle, target.file, path.join(output, stage + '-' + (index + 1)), baseline,
   ));
   fs.mkdirSync(output);

@@ -303,3 +303,7 @@ D 项处置覆盖 77；BLOCKED 0。
 |---|---|---|---|---|
 | playbackScene.occlusion:228 | empty-world-draw | R | PARTIAL | armor-empty-depth-pass、armor-occluder-count-rename、armor-occluders-not-counted |
 | playbackScene.occlusion:236 | shrink-after-ninety-frames、quarter-bucket-area、restart-after-release | R | PARTIAL | armor-rt-shrink-at-89、armor-rt-shrink-at-91、armor-rt-exact-quarter-excluded、armor-rt-over-quarter-admitted、armor-rt-shrink-not-reset |
+| glass-accessibility:23 | tier-surface-dependency | R | PARTIAL | glass-tier-two-hardcoded、glass-contrast-tier-three-uses-tier-two |
+| glass-accessibility:36 | high-contrast-border-dependency | R | PARTIAL | glass-contrast-border-uses-surface |
+| sceneryMaterials:771 | height-blend-color | R | PARTIAL | ground-softness-scalar、ground-softness-swapped、ground-normalization-misses-layer、ground-height-blend-disabled、ground-only-first-layer |
+| PlaybackTimeline:47 | range-bounds、touch-scrubbing | R | PARTIAL | timeline-ua-margin、timeline-narrow-range、timeline-loses-touch-scrubbing |

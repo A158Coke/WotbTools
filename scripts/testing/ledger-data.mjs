@@ -393,5 +393,171 @@ export const migrations = [
       "armor-rt-over-quarter-admitted",
       "armor-rt-shrink-not-reset"
     ]
+  },
+  {
+    "behaviorId": "glass-surface-token",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/styles/glass-accessibility.test.js",
+      "caseId": "glass-accessibility:23",
+      "clauses": [
+        "tier-surface-dependency"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/styles/glass-accessibility.test.js",
+          "name": "app-shell.css 玻璃表面可访问性降级（F-05） > reduce 块把每个玻璃档位映射到对应的不透明语义表面 token"
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-home-reduced-motion.mjs",
+          "name": "home-glass-accessibility",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "glass-tier-two-hardcoded",
+      "glass-contrast-tier-three-uses-tier-two"
+    ]
+  },
+  {
+    "behaviorId": "glass-border-token",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/styles/glass-accessibility.test.js",
+      "caseId": "glass-accessibility:36",
+      "clauses": [
+        "high-contrast-border-dependency"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/styles/glass-accessibility.test.js",
+          "name": "app-shell.css 玻璃表面可访问性降级（F-05） > contrast 块给玻璃面 --color-border-strong 边界"
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-home-reduced-motion.mjs",
+          "name": "home-glass-accessibility",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "glass-contrast-border-uses-surface"
+    ]
+  },
+  {
+    "behaviorId": "ground-height-blend",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/scene/sceneryMaterials.test.js",
+      "caseId": "sceneryMaterials:771",
+      "clauses": [
+        "height-blend-color"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/sceneryMaterials.lighting-terrain.test.js",
+          "name": "照明与地形材质合同 > 地面分层混合 uniform 类型对齐：uHbSoft 必须 vec4（曾误写 float ⇒ 值 NaN ⇒ 地面取错层色）"
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/check-scenery-shaders.mjs",
+          "name": "ground-height-blend",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs",
+            "frontend/scripts/shader-check-page.js",
+            "frontend/scripts/shader-check-height-blend.js"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "ground-softness-scalar",
+      "ground-softness-swapped",
+      "ground-normalization-misses-layer",
+      "ground-height-blend-disabled",
+      "ground-only-first-layer"
+    ]
+  },
+  {
+    "behaviorId": "playback-timeline-range",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/components/PlaybackTimeline.test.js",
+      "caseId": "PlaybackTimeline:47",
+      "clauses": [
+        "range-bounds",
+        "touch-scrubbing"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/components/PlaybackTimeline.test.js",
+          "name": "PlaybackTimeline > keeps the range input free of the UA margin so it cannot overflow its container"
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-workspace-interaction.mjs",
+          "name": "play-390x844-coarse",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs",
+            "frontend/scripts/browser-workspace-interaction-probes-a.mjs",
+            "frontend/scripts/browser-workspace-interaction-app-auth.mjs"
+          ]
+        },
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-workspace-interaction.mjs",
+          "name": "roster-geometry-390x844-portrait-coarse",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs",
+            "frontend/scripts/browser-workspace-interaction-probes-a.mjs",
+            "frontend/scripts/browser-workspace-interaction-roster.mjs"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "timeline-ua-margin",
+      "timeline-narrow-range",
+      "timeline-loses-touch-scrubbing"
+    ]
   }
 ];

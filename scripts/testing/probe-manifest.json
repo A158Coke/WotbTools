@@ -169,6 +169,237 @@
           "to": "} else { /* mutation */ }"
         }
       }
+    },
+    {
+      "id": "glass-tier-two-hardcoded",
+      "behaviorId": "glass-surface-token",
+      "domain": "css",
+      "kind": "semantic",
+      "fault": "把减少透明度模式的第二档背景固定为默认夏季色",
+      "targets": {
+        "before": {
+          "file": "frontend/src/styles/app-shell.css",
+          "sha256Lf": "168afc2d812e3dd3deacd7097c4405bf256e999fa3f1101ca9428b87a900ddf9",
+          "from": "@media (prefers-reduced-transparency: reduce) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: var(--color-surface-2); }\n  .surface-glass-3 { background: var(--color-surface-3); }\n}",
+          "to": "@media (prefers-reduced-transparency: reduce) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: #2f2311; }\n  .surface-glass-3 { background: var(--color-surface-3); }\n}"
+        },
+        "after": {
+          "file": "frontend/src/styles/app-shell.css",
+          "sha256Lf": "168afc2d812e3dd3deacd7097c4405bf256e999fa3f1101ca9428b87a900ddf9",
+          "from": "@media (prefers-reduced-transparency: reduce) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: var(--color-surface-2); }\n  .surface-glass-3 { background: var(--color-surface-3); }\n}",
+          "to": "@media (prefers-reduced-transparency: reduce) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: #2f2311; }\n  .surface-glass-3 { background: var(--color-surface-3); }\n}"
+        }
+      }
+    },
+    {
+      "id": "glass-contrast-tier-three-uses-tier-two",
+      "behaviorId": "glass-surface-token",
+      "domain": "css",
+      "kind": "semantic",
+      "fault": "增加对比度模式的第三档背景误用第二档",
+      "targets": {
+        "before": {
+          "file": "frontend/src/styles/app-shell.css",
+          "sha256Lf": "168afc2d812e3dd3deacd7097c4405bf256e999fa3f1101ca9428b87a900ddf9",
+          "from": "@media (prefers-contrast: more) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: var(--color-surface-2); }\n  .surface-glass-3 { background: var(--color-surface-3); }\n  .surface-glass-1.surface-glass-1.surface-glass-1,\n  .surface-glass-2.surface-glass-2.surface-glass-2,\n  .surface-glass-3.surface-glass-3.surface-glass-3 {\n    border-color: var(--color-border-strong);\n  }\n}",
+          "to": "@media (prefers-contrast: more) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: var(--color-surface-2); }\n  .surface-glass-3 { background: var(--color-surface-2); }\n  .surface-glass-1.surface-glass-1.surface-glass-1,\n  .surface-glass-2.surface-glass-2.surface-glass-2,\n  .surface-glass-3.surface-glass-3.surface-glass-3 {\n    border-color: var(--color-border-strong);\n  }\n}"
+        },
+        "after": {
+          "file": "frontend/src/styles/app-shell.css",
+          "sha256Lf": "168afc2d812e3dd3deacd7097c4405bf256e999fa3f1101ca9428b87a900ddf9",
+          "from": "@media (prefers-contrast: more) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: var(--color-surface-2); }\n  .surface-glass-3 { background: var(--color-surface-3); }\n  .surface-glass-1.surface-glass-1.surface-glass-1,\n  .surface-glass-2.surface-glass-2.surface-glass-2,\n  .surface-glass-3.surface-glass-3.surface-glass-3 {\n    border-color: var(--color-border-strong);\n  }\n}",
+          "to": "@media (prefers-contrast: more) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: var(--color-surface-2); }\n  .surface-glass-3 { background: var(--color-surface-2); }\n  .surface-glass-1.surface-glass-1.surface-glass-1,\n  .surface-glass-2.surface-glass-2.surface-glass-2,\n  .surface-glass-3.surface-glass-3.surface-glass-3 {\n    border-color: var(--color-border-strong);\n  }\n}"
+        }
+      }
+    },
+    {
+      "id": "glass-contrast-border-uses-surface",
+      "behaviorId": "glass-border-token",
+      "domain": "css",
+      "kind": "semantic",
+      "fault": "增加对比度模式的边界误用表面色",
+      "targets": {
+        "before": {
+          "file": "frontend/src/styles/app-shell.css",
+          "sha256Lf": "168afc2d812e3dd3deacd7097c4405bf256e999fa3f1101ca9428b87a900ddf9",
+          "from": "@media (prefers-contrast: more) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: var(--color-surface-2); }\n  .surface-glass-3 { background: var(--color-surface-3); }\n  .surface-glass-1.surface-glass-1.surface-glass-1,\n  .surface-glass-2.surface-glass-2.surface-glass-2,\n  .surface-glass-3.surface-glass-3.surface-glass-3 {\n    border-color: var(--color-border-strong);\n  }\n}",
+          "to": "@media (prefers-contrast: more) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: var(--color-surface-2); }\n  .surface-glass-3 { background: var(--color-surface-3); }\n  .surface-glass-1.surface-glass-1.surface-glass-1,\n  .surface-glass-2.surface-glass-2.surface-glass-2,\n  .surface-glass-3.surface-glass-3.surface-glass-3 {\n    border-color: var(--color-surface-1);\n  }\n}"
+        },
+        "after": {
+          "file": "frontend/src/styles/app-shell.css",
+          "sha256Lf": "168afc2d812e3dd3deacd7097c4405bf256e999fa3f1101ca9428b87a900ddf9",
+          "from": "@media (prefers-contrast: more) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: var(--color-surface-2); }\n  .surface-glass-3 { background: var(--color-surface-3); }\n  .surface-glass-1.surface-glass-1.surface-glass-1,\n  .surface-glass-2.surface-glass-2.surface-glass-2,\n  .surface-glass-3.surface-glass-3.surface-glass-3 {\n    border-color: var(--color-border-strong);\n  }\n}",
+          "to": "@media (prefers-contrast: more) {\n  .surface-glass-1,\n  .surface-glass-2,\n  .surface-glass-3 {\n    -webkit-backdrop-filter: none;\n    backdrop-filter: none;\n  }\n  .surface-glass-1 { background: var(--color-surface-1); }\n  .surface-glass-2 { background: var(--color-surface-2); }\n  .surface-glass-3 { background: var(--color-surface-3); }\n  .surface-glass-1.surface-glass-1.surface-glass-1,\n  .surface-glass-2.surface-glass-2.surface-glass-2,\n  .surface-glass-3.surface-glass-3.surface-glass-3 {\n    border-color: var(--color-surface-1);\n  }\n}"
+        }
+      }
+    },
+    {
+      "id": "ground-softness-scalar",
+      "behaviorId": "ground-height-blend",
+      "domain": "scene",
+      "kind": "semantic",
+      "fault": "高度混合软度作为标量上传",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/groundPass.js",
+          "sha256Lf": "3fea7915c8b4f6b2b93f97aff45872d788c5c9000bf965114d2a206cfc88d8c8",
+          "from": "uniform vec4 uHbSoft;",
+          "to": "uniform float uHbSoft;"
+        },
+        "after": {
+          "file": "frontend/src/scene/groundPass.js",
+          "sha256Lf": "3fea7915c8b4f6b2b93f97aff45872d788c5c9000bf965114d2a206cfc88d8c8",
+          "from": "uniform vec4 uHbSoft;",
+          "to": "uniform float uHbSoft;"
+        }
+      }
+    },
+    {
+      "id": "ground-softness-swapped",
+      "behaviorId": "ground-height-blend",
+      "domain": "scene",
+      "kind": "semantic",
+      "fault": "前两层软度错位",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/groundPass.js",
+          "sha256Lf": "3fea7915c8b4f6b2b93f97aff45872d788c5c9000bf965114d2a206cfc88d8c8",
+          "from": "vec4(mx) - uHbSoft)",
+          "to": "vec4(mx) - uHbSoft.yxzw)"
+        },
+        "after": {
+          "file": "frontend/src/scene/groundPass.js",
+          "sha256Lf": "3fea7915c8b4f6b2b93f97aff45872d788c5c9000bf965114d2a206cfc88d8c8",
+          "from": "vec4(mx) - uHbSoft)",
+          "to": "vec4(mx) - uHbSoft.yxzw)"
+        }
+      }
+    },
+    {
+      "id": "ground-normalization-misses-layer",
+      "behaviorId": "ground-height-blend",
+      "domain": "scene",
+      "kind": "semantic",
+      "fault": "归一化漏掉最后一层",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/groundPass.js",
+          "sha256Lf": "3fea7915c8b4f6b2b93f97aff45872d788c5c9000bf965114d2a206cfc88d8c8",
+          "from": "(hb.x + hb.y + hb.z + hb.w)",
+          "to": "(hb.x + hb.y + hb.z)"
+        },
+        "after": {
+          "file": "frontend/src/scene/groundPass.js",
+          "sha256Lf": "3fea7915c8b4f6b2b93f97aff45872d788c5c9000bf965114d2a206cfc88d8c8",
+          "from": "(hb.x + hb.y + hb.z + hb.w)",
+          "to": "(hb.x + hb.y + hb.z)"
+        }
+      }
+    },
+    {
+      "id": "ground-height-blend-disabled",
+      "behaviorId": "ground-height-blend",
+      "domain": "scene",
+      "kind": "semantic",
+      "fault": "HEIGHT_BLEND 在有配置时仍关闭",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/groundPass.js",
+          "sha256Lf": "3fea7915c8b4f6b2b93f97aff45872d788c5c9000bf965114d2a206cfc88d8c8",
+          "from": "HEIGHT_BLEND: !!L.height_blend",
+          "to": "HEIGHT_BLEND: false"
+        },
+        "after": {
+          "file": "frontend/src/scene/groundPass.js",
+          "sha256Lf": "3fea7915c8b4f6b2b93f97aff45872d788c5c9000bf965114d2a206cfc88d8c8",
+          "from": "HEIGHT_BLEND: !!L.height_blend",
+          "to": "HEIGHT_BLEND: false"
+        }
+      }
+    },
+    {
+      "id": "ground-only-first-layer",
+      "behaviorId": "ground-height-blend",
+      "domain": "scene",
+      "kind": "semantic",
+      "fault": "输出固定为第一层",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/groundPass.js",
+          "sha256Lf": "3fea7915c8b4f6b2b93f97aff45872d788c5c9000bf965114d2a206cfc88d8c8",
+          "from": "gl_FragColor = vec4(detail * shadowColor * 2.0, 1.0);",
+          "to": "gl_FragColor = vec4(uTC[0] * shadowColor * 2.0, 1.0);"
+        },
+        "after": {
+          "file": "frontend/src/scene/groundPass.js",
+          "sha256Lf": "3fea7915c8b4f6b2b93f97aff45872d788c5c9000bf965114d2a206cfc88d8c8",
+          "from": "gl_FragColor = vec4(detail * shadowColor * 2.0, 1.0);",
+          "to": "gl_FragColor = vec4(uTC[0] * shadowColor * 2.0, 1.0);"
+        }
+      }
+    },
+    {
+      "id": "timeline-ua-margin",
+      "behaviorId": "playback-timeline-range",
+      "domain": "vue",
+      "kind": "semantic",
+      "fault": "回放时间轴恢复用户代理默认外边距",
+      "targets": {
+        "before": {
+          "file": "frontend/src/components/PlaybackTimeline.vue",
+          "sha256Lf": "e0c1632ce13f107974c92d66d0e96756f5b5ff76d19ff08e1ee20dcf95168528",
+          "from": "min-block-size: var(--hit-min); margin: 0; accent-color",
+          "to": "min-block-size: var(--hit-min); accent-color"
+        },
+        "after": {
+          "file": "frontend/src/components/PlaybackTimeline.vue",
+          "sha256Lf": "e0c1632ce13f107974c92d66d0e96756f5b5ff76d19ff08e1ee20dcf95168528",
+          "from": "min-block-size: var(--hit-min); margin: 0; accent-color",
+          "to": "min-block-size: var(--hit-min); accent-color"
+        }
+      }
+    },
+    {
+      "id": "timeline-narrow-range",
+      "behaviorId": "playback-timeline-range",
+      "domain": "vue",
+      "kind": "semantic",
+      "fault": "回放时间轴宽度仅为父容器的 80%",
+      "targets": {
+        "before": {
+          "file": "frontend/src/components/PlaybackTimeline.vue",
+          "sha256Lf": "e0c1632ce13f107974c92d66d0e96756f5b5ff76d19ff08e1ee20dcf95168528",
+          "from": ".pb-range { display: block; width: 100%;",
+          "to": ".pb-range { display: block; width: 80%;"
+        },
+        "after": {
+          "file": "frontend/src/components/PlaybackTimeline.vue",
+          "sha256Lf": "e0c1632ce13f107974c92d66d0e96756f5b5ff76d19ff08e1ee20dcf95168528",
+          "from": ".pb-range { display: block; width: 100%;",
+          "to": ".pb-range { display: block; width: 80%;"
+        }
+      }
+    },
+    {
+      "id": "timeline-loses-touch-scrubbing",
+      "behaviorId": "playback-timeline-range",
+      "domain": "vue",
+      "kind": "semantic",
+      "fault": "回放时间轴让出触屏拖动",
+      "targets": {
+        "before": {
+          "file": "frontend/src/components/PlaybackTimeline.vue",
+          "sha256Lf": "e0c1632ce13f107974c92d66d0e96756f5b5ff76d19ff08e1ee20dcf95168528",
+          "from": ".pb-root .pb-range { touch-action: none; }",
+          "to": ".pb-root .pb-range { touch-action: pan-y; }"
+        },
+        "after": {
+          "file": "frontend/src/components/PlaybackTimeline.vue",
+          "sha256Lf": "e0c1632ce13f107974c92d66d0e96756f5b5ff76d19ff08e1ee20dcf95168528",
+          "from": ".pb-root .pb-range { touch-action: none; }",
+          "to": ".pb-root .pb-range { touch-action: pan-y; }"
+        }
+      }
     }
   ]
 }
