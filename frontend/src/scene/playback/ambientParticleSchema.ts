@@ -14,6 +14,9 @@ export const finite = (v: unknown): v is number => typeof v === 'number' && Numb
 export const pair = (v: unknown): v is Pair => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)
 export const triple = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
 const MAX_FRAMES = 64
+// The map exporter recycles sentinel-lifetime single particles at 30 s so the
+// bounded force integration stays finite; allow that window in the contract.
+const MAX_SIMPLE_FORCE_LIFE = 30
 const SHAPES: ReadonlySet<string> = new Set(['point', 'disc', 'ring', 'rect', 'sphere'])
 
 export function curve(keys: unknown, high = Infinity, low = 0): keys is Pair[] {
@@ -73,7 +76,7 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
       .every(value => value === undefined || validAlphaSegments(value))
     && (p.fresnel === undefined || (pair(p.fresnel) && p.fresnel[0] >= 0 && p.fresnel[0] <= 1 && p.fresnel[1] > 0))
     && (p.simpleForce === undefined || (p.simpleForce && typeof p.simpleForce.world === 'boolean'
-      && p.life + p.lifeVariation <= 6 && Array.isArray(p.simpleForce.axes) && p.simpleForce.axes.length === 3
+      && p.life + p.lifeVariation <= MAX_SIMPLE_FORCE_LIFE && Array.isArray(p.simpleForce.axes) && p.simpleForce.axes.length === 3
       && p.simpleForce.axes.every(keys => curve(keys, Infinity, -Infinity))
       && (p.simpleForce.overLife === undefined || curve(p.simpleForce.overLife, Infinity, -Infinity))))
     && (p.orientation === undefined || (Number.isSafeInteger(p.orientation) && p.orientation >= 1 && p.orientation <= 15))
@@ -91,12 +94,12 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.pivot === undefined || (p.mapSingleCycle === true && pair(p.pivot)))
     && (p.nestedSource === undefined || (p.mapSingleCycle === true && isNestedSource(p.nestedSource)))
     && (p.overLifeForce === undefined || (p.nestedSource !== undefined && isOverLifeForce(p.overLifeForce)))
-    && (p.frequencyWinds === undefined || (p.mapSingleCycle === true && p.life + p.lifeVariation <= 6
+    && (p.frequencyWinds === undefined || (p.life + p.lifeVariation <= 6
       && Array.isArray(p.frequencyWinds) && p.frequencyWinds.length > 0 && p.frequencyWinds.length <= MAX_WINDS
       && p.frequencyWinds.every(frequencyWind)))
     && (p.birthTint === undefined || (p.mapSingleCycle === true && Array.isArray(p.birthTint)
       && p.birthTint.length === 4 && p.birthTint.every(keys => curve(keys, 1) && keys[keys.length - 1][0] <= 1)))
-    && (p.particleGravity === undefined || (p.mapSingleCycle === true && p.life + p.lifeVariation <= 6
+    && (p.particleGravity === undefined || (p.life + p.lifeVariation <= 6
       && curve(p.particleGravity, Infinity, -Infinity)))
     && (p.stretchVelocity === undefined || (p.mapSingleCycle === true && pair(p.stretchVelocity)))
     && (p.birthWindow === undefined || (pair(p.birthWindow) && p.birthWindow[0] >= 0
