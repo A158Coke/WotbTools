@@ -272,11 +272,11 @@ export const blocks = [
   ]},
   { file: 'hof-admin-tabs-css.test', rows: [
     [18,'K','case','CSS 所有权守卫','MED'],
-    [26,'R','case','吸顶 Tab 条：browser gate（文件头声称的覆盖实际不存在）','MED'],
+    [26,'R','case','browser-hof-admin-tabs：桌面实际滚动吸顶，320px 横向可达；sticky→relative 失败','MED'],
   ]},
   { file: 'replay3d-hud-layout.test', rows: [
-    [15,'R','case','flex:none+滚动：browser gate 几何断言','MED'],
-    [21,'R','case','coarse 命中面积：browser gate','MED'],
+    [15,'R','case','browser-replay3d-hud：SegmentedControl 狭宽夹具滚动末项；overflow-x:auto→hidden 失败','MED'],
+    [21,'R','case','browser-replay3d-hud：SegmentedControl coarse 命中区尺寸','MED'],
   ]},
   { file: 'color-contrast.test', rows: [
     [{from:136,to:160},'K','case','WCAG 计算本身即行为测试','MED'],

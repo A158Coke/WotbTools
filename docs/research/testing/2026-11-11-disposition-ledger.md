@@ -269,13 +269,13 @@
 | light-theme-source-regression.test.js | 0 | 3（负半句 stylelint 覆盖、正半句需 browser gate computed-style） | 3（ProfilePage/MarkdownContent 在 legacy 基线、ReplayCapabilityTabs 所有权守卫） |
 | glass-accessibility.test.js | 4（backdrop none×2、块序、无硬编码色） | 2（表面与边界 token 映射→home-glass-accessibility 的动态变量扰动） | 0 |
 | corner-shape.test.js | 0 | 2（radius+corner-shape 配对→自定义规则+index.html 构建检查；squircle @supports→browser gate） | 0 |
-| hof-admin-tabs-css.test.js | 0 | 1（吸顶 Tab 条→无既有 browser 场景，需新建） | 1（全局表所有权守卫） |
-| replay3d-hud-layout.test.js | 0 | 2（flex:none+横向滚动、coarse 命中面积→browser gate） | 0 |
+| hof-admin-tabs-css.test.js | 0 | 1（桌面吸顶与 320px 可达→browser-hof-admin-tabs） | 1（全局表所有权守卫） |
+| replay3d-hud-layout.test.js | 0 | 2（SegmentedControl 狭宽滚动末项及 coarse 命中尺寸→browser-replay3d-hud） | 0 |
 | tokens/color-contrast.test.ts | 1（spawn-seg CSS 映射→spawn-bar gate computed 严格包含） | 0 | 3（对比度计算本身即行为测试；寒冬继承 bug 守卫） |
 
 Chrome 158 的 home-glass-accessibility 场景在 reduce、contrast 和两者同时开启时分别改写各档变量，并单独扰动第二档。固定第二档为默认夏季色、第三档错接第二档、边界错接表面变量都使场景失败，恢复原 CSS 后四个 home 场景均通过。
 
-跨组发现：stylelint 无法表达正向 token 映射、跨声明配对、selector 优先级、var() 完整性、所有权——这些是 R 组的主体；`hof-admin-tabs-css.test.js:26` 文件头声称的 browser 覆盖实际不存在（需在 #827 补）。
+跨组发现：stylelint 无法表达正向 token 映射、跨声明配对、selector 优先级、var() 完整性、所有权——这些是 R 组的主体。HoF 的桌面吸顶与窄屏场景实跑通过，桌面 scoped `position: sticky` 改为 `relative` 时吸顶场景失败。Replay3D SegmentedControl 的布局场景实跑通过，将 `overflow-x: auto` 改为 `hidden` 时滚动场景失败。恢复源码再跑通过。宿主 HUD 与名册的独立布局仍需要各自的测试。
 
 ---
 
