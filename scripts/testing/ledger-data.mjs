@@ -347,7 +347,15 @@ export const blocks = [
   ]},
 ];
 
-/** 延续历史 case 身份，按实际接替的子句记录。运行证据完整前保持 PARTIAL。 */
+/** 固定清单完整 Before/After 审计（2026-12-09，ci-gate workflow_dispatch）。 */
+export const probeAudit = {
+  runId: 48104431202,
+  beforeCommit: '50103803f87005358c7e0c5a3b611cb434182cb6',
+  afterCommit: '8a281b235df07f4443522ff6e14032a5cc48bebf',
+  conclusion: 'success',
+};
+
+/** 延续历史 case 身份，按实际接替的子句记录。 */
 export const migrations = [
   {
     "behaviorId": "armor-empty-occluders",
@@ -360,7 +368,8 @@ export const migrations = [
       ]
     },
     "disposition": "R",
-    "validationStatus": "PARTIAL",
+    "validationStatus": "DONE",
+    "runtimeEvidence": probeAudit,
     "fixtures": [],
     "oracles": {
       "before": [
@@ -406,7 +415,8 @@ export const migrations = [
       ]
     },
     "disposition": "R",
-    "validationStatus": "PARTIAL",
+    "validationStatus": "DONE",
+    "runtimeEvidence": probeAudit,
     "fixtures": [],
     "oracles": {
       "before": [
@@ -471,7 +481,8 @@ export const migrations = [
       ]
     },
     "disposition": "R",
-    "validationStatus": "PARTIAL",
+    "validationStatus": "DONE",
+    "runtimeEvidence": probeAudit,
     "fixtures": [],
     "oracles": {
       "before": [
@@ -511,7 +522,8 @@ export const migrations = [
       ]
     },
     "disposition": "R",
-    "validationStatus": "PARTIAL",
+    "validationStatus": "DONE",
+    "runtimeEvidence": probeAudit,
     "fixtures": [],
     "oracles": {
       "before": [
@@ -550,7 +562,8 @@ export const migrations = [
       ]
     },
     "disposition": "R",
-    "validationStatus": "PARTIAL",
+    "validationStatus": "DONE",
+    "runtimeEvidence": probeAudit,
     "fixtures": [],
     "oracles": {
       "before": [
@@ -596,7 +609,8 @@ export const migrations = [
       ]
     },
     "disposition": "R",
-    "validationStatus": "PARTIAL",
+    "validationStatus": "DONE",
+    "runtimeEvidence": probeAudit,
     "fixtures": [],
     "oracles": {
       "before": [

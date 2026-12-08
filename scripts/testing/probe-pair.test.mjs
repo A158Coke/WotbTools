@@ -86,7 +86,7 @@ test('rejects declared closure and deletion even with plausible hashes and renam
     matrixSha256: '0'.repeat(64), checkoutCommit: '0'.repeat(40),
     baseline: 'passed', mutation: 'killed', restored: 'passed',
   };
-  const claimed = { ...entry, probeIds: [rename.id], evidence };
+  const claimed = { ...entry, probeIds: [rename.id], evidence, runtimeEvidence: undefined };
   assert.throws(() => validateManifest(definition, [{ ...claimed, validationStatus: 'DONE' }]), /须核验实际运行证据/);
   assert.throws(() => validateManifest(definition, [{ ...claimed, disposition: 'D' }]), /须核验实际运行证据/);
 });

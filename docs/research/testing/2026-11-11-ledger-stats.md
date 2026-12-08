@@ -302,12 +302,14 @@ D 项处置覆盖 77；BLOCKED 0。
 
 | 历史 case ID | 子句 | 处置 | validation_status | 探针 ID |
 |---|---|---|---|---|
-| playbackScene.occlusion:228 | empty-world-draw | R | PARTIAL | armor-empty-depth-pass、armor-occluder-count-rename、armor-occluders-not-counted |
-| playbackScene.occlusion:236 | shrink-after-ninety-frames、quarter-bucket-area、restart-after-release | R | PARTIAL | armor-rt-shrink-at-89、armor-rt-shrink-at-91、armor-rt-exact-quarter-excluded、armor-rt-over-quarter-admitted、armor-rt-shrink-not-reset |
-| glass-accessibility:23 | tier-surface-dependency | R | PARTIAL | glass-tier-two-hardcoded、glass-contrast-tier-three-uses-tier-two |
-| glass-accessibility:36 | high-contrast-border-dependency | R | PARTIAL | glass-contrast-border-uses-surface |
-| sceneryMaterials:771 | height-blend-color | R | PARTIAL | ground-softness-scalar、ground-softness-swapped、ground-normalization-misses-layer、ground-height-blend-disabled、ground-only-first-layer |
-| PlaybackTimeline:47 | range-bounds、touch-scrubbing | R | PARTIAL | timeline-ua-margin、timeline-narrow-range、timeline-loses-touch-scrubbing |
+| playbackScene.occlusion:228 | empty-world-draw | R | DONE | armor-empty-depth-pass、armor-occluder-count-rename、armor-occluders-not-counted |
+| playbackScene.occlusion:236 | shrink-after-ninety-frames、quarter-bucket-area、restart-after-release | R | DONE | armor-rt-shrink-at-89、armor-rt-shrink-at-91、armor-rt-exact-quarter-excluded、armor-rt-over-quarter-admitted、armor-rt-shrink-not-reset |
+| glass-accessibility:23 | tier-surface-dependency | R | DONE | glass-tier-two-hardcoded、glass-contrast-tier-three-uses-tier-two |
+| glass-accessibility:36 | high-contrast-border-dependency | R | DONE | glass-contrast-border-uses-surface |
+| sceneryMaterials:771 | height-blend-color | R | DONE | ground-softness-scalar、ground-softness-swapped、ground-normalization-misses-layer、ground-height-blend-disabled、ground-only-first-layer |
+| PlaybackTimeline:47 | range-bounds、touch-scrubbing | R | DONE | timeline-ua-margin、timeline-narrow-range、timeline-loses-touch-scrubbing |
+
+审计证据：run 48104431202（50103803f → 8a281b235，success）。
 
 ## 已完成的行为接替（未纳入固定探针清单）
 

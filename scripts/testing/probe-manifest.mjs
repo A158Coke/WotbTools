@@ -26,8 +26,13 @@ export function validateManifest(manifest, migrations) {
     }
     requireThat(['R', 'K', 'D', 'PK'].includes(disposition)
       && ['PENDING', 'PARTIAL', 'DONE', 'BLOCKED'].includes(validationStatus), '处置状态无效：' + behaviorId);
-    requireThat(disposition !== 'D' && validationStatus !== 'DONE',
-      '删除或结项须核验实际运行证据，当前只接受未结项条目：' + behaviorId);
+    requireThat(disposition !== 'D', '删除须核验实际运行证据：' + behaviorId);
+    if (validationStatus === 'DONE') {
+      const evidence = migration.runtimeEvidence;
+      requireThat(evidence && Number.isInteger(evidence.runId)
+        && /^[a-f0-9]{40}$/.test(evidence.beforeCommit) && /^[a-f0-9]{40}$/.test(evidence.afterCommit)
+        && evidence.conclusion === 'success', '结项须核验实际运行证据：' + behaviorId);
+    }
     requireThat(Array.isArray(migration.fixtures) && migration.fixtures.every(repoPath), '夹具路径无效：' + behaviorId);
     for (const role of ['before', 'after']) {
       const entries = oracles[role] ?? [];

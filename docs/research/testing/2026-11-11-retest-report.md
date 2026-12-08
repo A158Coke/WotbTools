@@ -151,7 +151,22 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 | `PlaybackVehicleLabel:160` | HP/reload 同宽 token | `browser-playback-layout.mjs` 的 `3d-damage-overlay`（真实组件 computed style） | 初始两轨同为 64px；token 扰动到 96px 后两轨同步；reload 写死 72px → 场景失败（64px vs 72px） |
 | `PlayerDetailDrawer:448` | 桌面顶栏偏移 + 手机 sheet 层级 | `browser-drawer-tables.mjs`（真实宿主 computed style） | 桌面 `top` 改为 56px → 失败（期望 `--header-h` + `--space-2`）；手机 backdrop `z-index` 改为 5 → 失败（期望 `--z-sheet` = 400） |
 
-`PlaybackTimeline:47` 已有两个真实宿主与三类故障证据；它和其余 5 条 `PARTIAL` 仍待固定清单的完整 Before/After CI 审计（`ci-gate.yml` 手动入口，传入 PR 号与精确 head SHA）。
+`PlaybackTimeline:47` 已有两个真实宿主与三类故障证据；它与其余 5 条 `PARTIAL` 已由 `ci-gate.yml` 手动入口完成固定清单完整 Before/After 审计（见下节）。
+
+## 固定清单完整 After 对照（2026-12-09）
+
+`ci-gate.yml` workflow_dispatch，run **48104431202**（conclusion success），对照 `auditBase=50103803f87005358c7e0c5a3b611cb434182cb6` 与 PR head `8a281b235df07f4443522ff6e14032a5cc48bebf`。19 个固定样本全部有效（excluded=0）。
+
+| 域 | 类型 | 声明/有效 | Before 捕获 | After 捕获 | 丢失保护 |
+|---|---|---|---|---|---|
+| scene | semantic | 12/12 | 7 | **12** | 0 |
+| scene | rename | 1/1 | 1（误报） | **0** | — |
+| css | semantic | 3/3 | 2 | **3** | 0 |
+| css | rename | 0/0 | — | — | — |
+| vue | semantic | 3/3 | 3 | **3** | 0 |
+| vue | rename | 0/0 | — | — | — |
+
+逐例：12 个 `killed→killed`、6 个 `survived→killed`（scene 5、css 1）、1 个 rename `killed→survived`（误报消除）；无语义保护丢失。原始矩阵与分域对照保存在该 run 的 Frontend job 日志。
 
 ## 历史台账缺口回填
 
