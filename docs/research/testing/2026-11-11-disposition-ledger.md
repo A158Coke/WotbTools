@@ -47,7 +47,7 @@
 | 679 | 海岸线按深度分辨率淡出 | PK + R: `groundPass.makeWaterCoast` → uDepthUlp=2/2^depthBits | MED |
 | 728 | 水下静态网格跳过 lightmap | R: collectWaterSurfaces+makeUnderWater 边界（0.05/0.5m）；主体 D（groundPass.test.js:198-242 已行为） | MED |
 | 759 | 无第 4 条细分判据 | K（负面守卫） | LOW |
-| 773 | uHbSoft 必须 Vector4 | R: `groundPass.makeGroundMaterial` → uniforms.uHbSoft.value instanceof Vector4；类型声明子句 PK | MED |
+| 773 | uHbSoft 必须 Vector4 | R: `groundPass.behavior.test.ts` 运行 HEIGHT_BLEND 校验 JS Vector4；`test:shader-check` 使用生产材质离屏读回，保留分层配色保护 | MED |
 | 788 | 每-map 曝光归一 clamp 0.05–4 | R: intensity 8 fixture → toneMappingExposure≈clamp(3/8) | MED |
 | 804 | 水面 transparent depthWrite+DoubleSide；extras SSOT | R: DoubleSide/renderOrder 断言（主体 D: groundPass.test.js:198）；SSOT 子句 D（sceneryAssemblyRules.test.js） | MED |
 | 831 | logdepth 默认关 + 逃生参数 | R-lite: createSceneCore → capabilities.logarithmicDepthBuffer；include 子句 PK | LOW |

@@ -96,3 +96,17 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 - 等价重命名只在单文件内按 TS symbol 重命名；`.vue` 跳过（模板引用不在同一 AST），跨文件导出名不改。shorthand / 无别名 export / 新名冲突的绑定整条 fail-closed 跳过，**不进入 rename 分母**；有别名 export 只改 local、保留对外名（见 `selfCheck.bindingSafety`）。
 - Windows 上通过 `shell:true` 调用 vitest；超时/转换错误与断言失败已分开记录（invalid/inconclusive），不再把非零退出一律计 killed。
 - baselineRed 的源仍会被跳过（本轮 0）；其守卫效力无法用本工具评估，台账需单独标注。
+
+## HEIGHT_BLEND 像素证据
+
+以 `50103803f` 的生产 `makeGroundMaterial` 与新增合成纹理夹具运行 `pnpm run test:shader-check`。Windows Headless Chrome 158、WebGL 2、ANGLE SwiftShader 下，普通与 scaled/logdepth 分支的两组中心像素均为 `[26,51,77,255]` 和 `[77,26,102,255]`，与独立算得的字节值一致，读回允许 1 个量化单位。
+
+| 单独注入的故障 | 第一组样本 RGBA | 浏览器 gate |
+|---|---|---|
+| `uHbSoft` 改为 float | [64,64,64,255] | 失败 |
+| 交换 softness 的前两项 | [51,26,77,255] | 失败 |
+| 归一化分母漏最后一层 | [43,85,128,255] | 失败 |
+| 关闭 HEIGHT_BLEND | [0,0,0,255] | 失败 |
+| 固定取第一层 | [255,0,0,255] | 失败 |
+
+恢复源码后两个分支与两组样本再次通过。所有权守卫仍校验布景模块没有接管该 uniform。该记录属于定向故障证据。
