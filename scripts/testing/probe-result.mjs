@@ -34,6 +34,7 @@ export function classifyProbeRun(processResult, report, expected, source, baseli
   // 仅将目标测试中的断言，或源文件自身抛出的运行时错误计为捕获。
   // 夹具/外部错误与无法归因的测试失败保留原始堆栈，供人工审查。
   function attributable(test, { name, message, stack, hookFailure }) {
+    if (name === 'BrowserAssertion') return expected.every(({ runner }) => runner === 'browser');
     if (hookFailure || !stack) return false;
     const firstFrame = stack.replaceAll('\\', '/').split('\n')
       .find((line) => /^\s+at\s/.test(line) && /:\d+:\d+\)?$/.test(line)

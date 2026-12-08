@@ -306,6 +306,45 @@ export const blocks = [
   { file: 'encode.test', rows: [[39,'K','case','审计范围外：CSV BOM 契约（编码器行为面另有单测）','LOW']] },
   { file: 'extractor.test', rows: [[{from:241,to:640},'K','case','审计范围外：数据契约组（资产产物/_metadata 契约，审计明文保留）','LOW']] },
   { file: 'texture-bake.test', rows: [[165,'K','case','审计范围外：数据契约（bake 库无网络调用负面守卫）','LOW']] },
+  { file: "agent-wasm-loader.test", rows: [
+    ["agent-wasm-loader:54","K","case","WASM 构建版本路径与发布契约","MED"],
+  ]},
+  { file: "BattlePlayback.coordinate.test", rows: [
+    ["BattlePlayback.coordinate:17","R","case","2.5D 生产投影与标记、碰撞、瞬态接线，需执行行为接替","MED"],
+    ["BattlePlayback.coordinate:29","R","case","标注逆投影和文字正投影，需执行行为接替","MED"],
+    ["BattlePlayback.coordinate:35","K","case","MapRenderRect 屏幕空间所有权","MED"],
+  ]},
+  { file: "BattlePlayback.integration.test", rows: [
+    ["BattlePlayback.integration:608","R","case","当前 part01 运行真实挂载，比较双方阵亡标记的 hull/turret SVG 层","MED"],
+    ["BattlePlayback.integration:702","R","case","当前 part01 运行真实挂载，核对 Tier X 专用车体及炮塔 DOM","MED"],
+    ["BattlePlayback.integration:1182","R","case","当前 part02 保留真实坐标与 renderBox 接线文本；需要生产投影故障证据","MED"],
+  ]},
+  { file: "PlaybackTimeline.test", rows: [
+    ["PlaybackTimeline:47","R","case","Browser Interaction 真实 2D/3D 宿主验证宽度、外边距与 touch-action","MED"],
+  ]},
+  { file: "PlaybackVehicleLabel.test", rows: [
+    ["PlaybackVehicleLabel:160","R","case","HP 与 reload 同宽的 token 依赖，需浏览器变量扰动","MED"],
+  ]},
+  { file: "PlayerDetailDrawer.test", rows: [
+    ["PlayerDetailDrawer:448","R","case","桌面顶栏偏移与手机 sheet 层级，需真实宿主覆盖","MED"],
+    ["PlayerDetailDrawer:589","K","case","导出与 Drawer 的数据及按需载入所有权","MED"],
+  ]},
+  { file: "map2dOverlay.test", rows: [
+    ["map2dOverlay:343","K","case","地图清单生成与 bundle 输入契约","MED"],
+  ]},
+  { file: "geckoBridgeOriginGate.test", rows: [
+    ["geckoBridgeOriginGate:79","K","case","Android/Gecko 来源安全配置契约","MED"],
+    ["geckoBridgeOriginGate:92","K","case","Gecko 端口匹配限制下的统一来源配置契约","MED"],
+  ]},
+  { file: "agent-wasm-smoke.test", rows: [
+    ["agent-wasm-smoke:83","K","case","可执行 WASM SHOT 输出契约与能力探测","MED"],
+  ]},
+  { file: "ui-dependency-ownership.test", rows: [
+    ["ui-dependency-ownership:61","K","case","依赖、断点、持久化所有权","MED"],
+  ]},
+  { file: "vite-proxy.test", rows: [
+    ["vite-proxy:113","K","case","Android 构建发布门禁所需的打包契约","MED"],
+  ]},
 ];
 
 /** 延续历史 case 身份，按实际接替的子句记录。运行证据完整前保持 PARTIAL。 */
@@ -419,6 +458,186 @@ export const migrations = [
       "armor-rt-exact-quarter-excluded",
       "armor-rt-over-quarter-admitted",
       "armor-rt-shrink-not-reset"
+    ]
+  },
+  {
+    "behaviorId": "glass-surface-token",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/styles/glass-accessibility.test.js",
+      "caseId": "glass-accessibility:23",
+      "clauses": [
+        "tier-surface-dependency"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/styles/glass-accessibility.test.js",
+          "name": "app-shell.css 玻璃表面可访问性降级（F-05） > reduce 块把每个玻璃档位映射到对应的不透明语义表面 token",
+          "assertions": [
+            "      expect(reduce).toContain(`.surface-glass-${tier} { background: var(--color-surface-${tier}); }`)"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-home-reduced-motion.mjs",
+          "name": "home-glass-accessibility",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "glass-tier-two-hardcoded",
+      "glass-contrast-tier-three-uses-tier-two"
+    ]
+  },
+  {
+    "behaviorId": "glass-border-token",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/styles/glass-accessibility.test.js",
+      "caseId": "glass-accessibility:36",
+      "clauses": [
+        "high-contrast-border-dependency"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/styles/glass-accessibility.test.js",
+          "name": "app-shell.css 玻璃表面可访问性降级（F-05） > contrast 块给玻璃面 --color-border-strong 边界",
+          "assertions": [
+            "    expect(contrast).toContain('border-color: var(--color-border-strong)')"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-home-reduced-motion.mjs",
+          "name": "home-glass-accessibility",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "glass-contrast-border-uses-surface"
+    ]
+  },
+  {
+    "behaviorId": "ground-height-blend",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/scene/sceneryMaterials.test.js",
+      "caseId": "sceneryMaterials:771",
+      "clauses": [
+        "height-blend-color"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/sceneryMaterials.lighting-terrain.test.js",
+          "name": "照明与地形材质合同 > 地面分层混合 uniform 类型对齐：uHbSoft 必须 vec4（曾误写 float ⇒ 值 NaN ⇒ 地面取错层色）",
+          "assertions": [
+            "    expect(gpSrc).toMatch(/uniform vec4 uHbSoft;/)"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/check-scenery-shaders.mjs",
+          "name": "ground-height-blend",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs",
+            "frontend/scripts/shader-check-page.js",
+            "frontend/scripts/shader-check-height-blend.js"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "ground-softness-scalar",
+      "ground-softness-swapped",
+      "ground-normalization-misses-layer",
+      "ground-height-blend-disabled",
+      "ground-only-first-layer"
+    ]
+  },
+  {
+    "behaviorId": "playback-timeline-range",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/components/PlaybackTimeline.test.js",
+      "caseId": "PlaybackTimeline:47",
+      "clauses": [
+        "range-bounds",
+        "touch-scrubbing"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/components/PlaybackTimeline.test.js",
+          "name": "PlaybackTimeline > keeps the range input free of the UA margin so it cannot overflow its container",
+          "assertions": [
+            "    expect(rule[1]).toMatch(/margin:\\s*0(\\s|;|$)/)",
+            "    expect(rule[1]).toContain('width: 100%')",
+            "    expect(source).toMatch(/\\.battle-playback\\s+\\.pb-range[\\s\\S]*\\.pb-root\\s+\\.pb-range\\s*\\{[^}]*touch-action:\\s*none/)"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-workspace-interaction.mjs",
+          "name": "play-390x844-coarse",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs",
+            "frontend/scripts/browser-workspace-interaction-probes-a.mjs",
+            "frontend/scripts/browser-workspace-interaction-app-auth.mjs"
+          ]
+        },
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-workspace-interaction.mjs",
+          "name": "roster-geometry-390x844-portrait-coarse",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs",
+            "frontend/scripts/browser-workspace-interaction-probes-a.mjs",
+            "frontend/scripts/browser-workspace-interaction-roster.mjs"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "timeline-ua-margin",
+      "timeline-narrow-range",
+      "timeline-loses-touch-scrubbing"
     ]
   }
 ];

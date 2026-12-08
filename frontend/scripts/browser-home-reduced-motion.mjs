@@ -1,5 +1,6 @@
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { Page } from './browser-page.mjs'
+import { browserProbeScenario, writeBrowserProbe } from './browser-probe-report.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
 
 
@@ -417,6 +418,16 @@ async function runMobileNavigation(env) {
   return failures
 }
 
+const scenarios = [
+  ['home-reduced-motion', runReducedMotion],
+  ['home-motion-enabled', runMotionEnabled],
+  ['home-glass-accessibility', runGlassAccessibility],
+  ['home-mobile-navigation', runMobileNavigation],
+]
+const probeScenario = browserProbeScenario()
+const selected = probeScenario ? scenarios.filter(([name]) => name === probeScenario) : scenarios
+if (selected.length === 0) throw new Error('未知首页探针场景：' + probeScenario)
+
 const chromeBinary = findChrome()
 const dataset = id => ({
   id, label: id, game_version: id, release: `${id}-fixture`,
@@ -437,6 +448,7 @@ const middleware = (request, response, next) => {
 const { server, origin } = await startFixtureServer({ middleware })
 let chromeCdp = null
 const results = []
+let probeBrowser
 try {
   chromeCdp = await launchChromeForCdp(chromeBinary, {
     extraArgs: [
@@ -448,16 +460,27 @@ try {
     ],
   })
   const env = { origin, chrome: chromeCdp }
-  for (const [name, run] of [['home-reduced-motion', runReducedMotion], ['home-motion-enabled', runMotionEnabled], ['home-glass-accessibility', runGlassAccessibility], ['home-mobile-navigation', runMobileNavigation]]) {
+  if (probeScenario) probeBrowser = await chromeCdp.client.send('Browser.getVersion', {})
+  for (const [name, run] of selected) {
     try {
       results.push({ name, failures: await run(env) })
     } catch (error) {
-      results.push({ name, failures: [error.message] })
+      results.push({ name, failures: [error.message], infrastructureErrors: [error.message] })
     }
   }
 } finally {
   if (chromeCdp) await chromeCdp.close()
   await server.close()
+}
+
+if (probeScenario) {
+  const [result] = results
+  const unsupported = result.failures.filter((message) => /unsupported in this browser|emulation did not enable|emulation lost|emulation did not clear|both preferences must apply/.test(message))
+  writeBrowserProbe(import.meta.url, result.name, {
+    failures: result.failures,
+    infrastructureErrors: result.infrastructureErrors ?? unsupported,
+    observations: { browser: probeBrowser },
+  })
 }
 
 let failed = 0

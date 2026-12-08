@@ -8,7 +8,7 @@ const kinds = ['semantic', 'rename'];
 export function compareProbeMatrices(before, after) {
   if (before.schemaVersion !== 1 || after.schemaVersion !== 1
       || !before.hashes?.manifest || before.hashes.manifest !== after.hashes?.manifest
-      || before.seed !== after.seed) throw new Error('探针矩阵须基于同一固定清单');
+      || before.seed !== after.seed || (before.domain ?? null) !== (after.domain ?? null)) throw new Error('探针矩阵须基于同一固定清单');
   if (JSON.stringify(before.hashes.runner) !== JSON.stringify(after.hashes.runner)) {
     throw new Error('探针矩阵须使用相同 runner 和台账映射');
   }
