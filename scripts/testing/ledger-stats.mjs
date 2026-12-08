@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { blocks, completedMigrations, migrations, probeAudit } from './ledger-data.mjs';
+import { blocks, completedMigrations, migrations } from './ledger-data.mjs';
 import { validateManifest } from './probe-manifest.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -174,9 +174,7 @@ md += '| 历史 case ID | 子句 | 处置 | validation_status | 探针 ID |\n|--
 for (const { legacy, disposition, validationStatus, probeIds } of migrations) {
   md += '| ' + [legacy.caseId, legacy.clauses.join('、'), disposition, validationStatus, probeIds.join('、')].join(' | ') + ' |\n';
 }
-md += `
-审计证据：run ${probeAudit.runId}（${probeAudit.beforeCommit.slice(0, 9)} → ${probeAudit.afterCommit.slice(0, 9)}，${probeAudit.conclusion}）。
-`;
+md += '\n固定探针的逐项运行结果见[复测报告](2026-11-11-retest-report.md)。上表记录台账校验器接受的映射状态，人工核对的结果随复测报告留存。\n';
 
 md += '\n## 已完成的行为接替（未纳入固定探针清单）\n\n';
 md += '| 历史 case ID | 子句 | 接替者 | 运行/故障注入证据 |\n|---|---|---|---|\n';

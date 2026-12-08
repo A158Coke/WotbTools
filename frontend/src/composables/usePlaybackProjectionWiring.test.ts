@@ -13,6 +13,16 @@ import { usePlaybackReplayData } from './usePlaybackReplayData.js'
 import { usePlaybackVehicleProjection } from './usePlaybackVehicleProjection.js'
 import { usePlaybackVehicleSelection } from './usePlaybackVehicleSelection.js'
 
+// 这组用例验证投影和尺寸，使用通用车型的回退预加载结果。
+vi.mock('../vehicle-models/runtime.js', () => ({
+  preloadBattleModels: async () => ({
+    resolved: new Map(),
+    failed: new Set(),
+    failureReasons: new Map(),
+    byTank: new Map(),
+  }),
+}))
+
 const MAP_CODE = 'projection-wiring'
 const MAP_VIEW = { W: 4, H: 4, toX: (x: number) => x + 2, toY: (y: number) => y + 2 }
 const RECT = { left: 0, top: 0, width: 100, height: 100 }
