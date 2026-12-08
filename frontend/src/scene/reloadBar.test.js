@@ -11,6 +11,8 @@ const gap = (clock, eid, d, count = null) => ({ clock, eid, phase: PHASE_MAG_INT
 const drum = (clock, eid, d, count = null) => ({ clock, eid, phase: PHASE_DRUM_SHELL, duration_s: d, count })
 const ammo = (clock, eid, count) => ({ clock, eid, phase: PHASE_AMMO_COUNT, duration_s: null, count })
 const chg = (clock, eid, d) => ({ clock, eid, phase: PHASE_DURATION_CHANGE, duration_s: d, count: null })
+const snapshot = (clock, eid, d, count) => ({ clock, eid, duration_s: d, count })
+const state0 = (clock, eid, d, count) => ({ clock, eid, phase: 0, duration_s: d, count })
 const states = (arr) => arr.map((s) => s.state)
 
 describe('shared Playback reloadStateAt resolver', () => {
@@ -84,6 +86,82 @@ describe('shared Playback reloadStateAt resolver', () => {
     const at = createReloadStateResolver(raw)
     expect(at(7, 12)).toEqual([{ state: 'loading', progress: 0.5 }])
     expect(raw).toEqual(original)
+  })
+
+  it('无 f2 状态快照让整场未开火的本方车显示满弹；敌方/无遥测仍隐藏', () => {
+    const raw = telemetry({
+      vehicles: [{ eid: 7, team: 1, burst_size: 3 }, { eid: 8, team: 2 }, { eid: 9, team: 1 }],
+      reloads: [],
+      reload_effective: [],
+      reload_states: [snapshot(0, 7, 6.057, 3)],
+      shots: [],
+    })
+    const at = createReloadStateResolver(raw)
+    expect(at(7, 0)).toEqual(Array.from({ length: 3 }, () => ({ state: 'full', progress: 1 })))
+    expect(at(7, 120)).toEqual(Array.from({ length: 3 }, () => ({ state: 'full', progress: 1 })))
+    // 只有快照、没有开火/相位：敌方与完全没有遥测的本方车仍不得画条
+    expect(at(8, 0)).toBeNull()
+    expect(at(9, 0)).toBeNull()
+  })
+
+  it('中途状态快照按服务器已装填发数重锚（弹夹从 3 发变 1 发）', () => {
+    const raw = telemetry({
+      vehicles: [{ eid: 7, team: 1, burst_size: 3 }, { eid: 8, team: 2 }, { eid: 9, team: 1 }],
+      reloads: [],
+      reload_effective: [],
+      reload_states: [snapshot(0, 7, 14.5, 3), snapshot(50, 7, 2.5, 1)],
+      shots: [],
+    })
+    const at = createReloadStateResolver(raw)
+    expect(at(7, 0)).toEqual(Array.from({ length: 3 }, () => ({ state: 'full', progress: 1 })))
+    expect(at(7, 50)).toEqual([
+      { state: 'full', progress: 1 },
+      { state: 'empty', progress: 0 },
+      { state: 'empty', progress: 0 },
+    ])
+  })
+})
+
+describe('reloadBar · 状态快照与预估结束去重', () => {
+  it('完成快照略早于 f2=6 预估结束：不得再 +1（含 seek 往返）', () => {
+    // 3 槽弹鼓：9s 开火（剩 2 发）→ 10s f2=6 补槽（事件 f4=1）→ 14.9s 权威完成快照 count=2，
+    // 本地预估 15s 才结束；若快照只更新发数而保留 active，15s 会错误变成 3 发。
+    const ev = [state0(0, 7, 20, 3), drum(10, 7, 5, 1), state0(14.9, 7, 20, 2)]
+    const fires = [9]
+    expect(states(shellStatesAt(ev, fires, 14.95, 3))).toEqual(['full', 'full', 'locked'])
+    expect(states(shellStatesAt(ev, fires, 15, 3))).toEqual(['full', 'full', 'locked'])
+    expect(states(shellStatesAt(ev, fires, 15.1, 3))).toEqual(['full', 'full', 'locked'])
+    // seek 回快照之前：预估仍在进行（第 2 格 loading），不得被后到的快照污染
+    const mid = shellStatesAt(ev, fires, 12, 3)
+    expect(states(mid)).toEqual(['full', 'loading', 'locked'])
+    expect(mid[1].progress).toBeCloseTo((12 - 10) / 5, 6)
+    expect(states(shellStatesAt(ev, fires, 14.95, 3))).toEqual(['full', 'full', 'locked'])
+  })
+
+  it('发数不变的时长快照不注销进行中的相位（GSOR 夹内完成前下发下一发节奏）', () => {
+    // 2 发夹：f2=7 从 10s 开始 2.5s 推弹（事件 f4=1）；12.4s 下发 count 仍为 1 的时长快照。
+    const ev = [state0(0, 7, 20, 1), gap(10, 7, 2.5, 1), state0(12.4, 7, 14.486, 1)]
+    const near = shellStatesAt(ev, [], 12.45, 3)
+    expect(states(near)).toEqual(['loading', 'empty', 'empty'])
+    expect(near[0].progress).toBeCloseTo((12.45 - 10) / 2.5, 6)
+    // 预估结束后：f2=7 不补弹，仍只有 1 发
+    expect(states(shellStatesAt(ev, [], 12.6, 3))).toEqual(['full', 'empty', 'empty'])
+  })
+
+  it('旧版 WASM（无 reload_states）：f2=1 发数校正不取消进行中的整夹装填', () => {
+    // 3 发夹 f2=3（8s）进行中，12s 仅有一条 f2=1 发数校正（不是完成快照）：旧行为保持装填。
+    const ev = [clip(10, 7, 8), ammo(12, 7, 1)]
+    const mid = shellStatesAt(ev, [], 12.1, 3)
+    expect(states(mid)).toEqual(['loading'])
+    expect(mid[0].progress).toBeCloseTo((12.1 - 10) / 8, 6)
+    expect(states(shellStatesAt(ev, [], 18, 3))).toEqual(['full', 'full', 'full'])
+  })
+
+  it('状态快照发数未达本次完成态（中途校正）不取消整夹装填', () => {
+    // f2=3 整夹重装（满 3 发）进行中，12s 快照仅校正为 1 发：不得当作完成态注销。
+    const ev = [state0(0, 7, 20, 0), clip(10, 7, 8), state0(12, 7, 20, 1)]
+    expect(states(shellStatesAt(ev, [], 12.1, 3))).toEqual(['loading'])
+    expect(states(shellStatesAt(ev, [], 18, 3))).toEqual(['full', 'full', 'full'])
   })
 })
 
@@ -422,4 +500,14 @@ describe('reloadBar · 无遥测不得伪造满弹（fake-full 回归）', () =>
     expect(mid[2].progress).toBeCloseTo((46.0 - 42.56) / 6.56, 6)
   })
 
+  it('无 f2 状态快照算可信遥测：从未开火的本方车显示满弹；只有 f2=5 仍不画', () => {
+    // resolver 会把 reload_states 合成为 phase=0 的 count 快照
+    const snap = { clock: 0, eid: 7, phase: 0, duration_s: 6.057, count: 1 }
+    expect(hasReloadTelemetry([snap])).toBe(true)
+    expect(states(shellStatesAt([snap], [], 100, 1))).toEqual(['full'])
+
+    const readyOnly = { clock: 1, eid: 7, phase: 5, duration_s: null, count: 1 }
+    expect(hasReloadTelemetry([readyOnly])).toBe(false)
+    expect(shellStatesAt([readyOnly], [], 100, 1)).toBeNull()
+  })
 })

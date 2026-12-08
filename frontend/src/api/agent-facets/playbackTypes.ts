@@ -187,6 +187,17 @@ export interface AgentReloadEffectiveEvent {
   duration_s: number
 }
 
+/** 装填状态快照（上游 `reload_states`，arena subtype 15/17 的无 f2 条目）：
+ *  `duration_s` = 该状态下下一发的装填节奏时长（单发=完整装填；弹夹/弹鼓=当前生效的
+ *  装填间隔：满弹为夹内间隔、空夹为整夹/补槽时长）；`count` = 该时刻已装填发数。
+ *  开局列表 = 本方全队满弹清单，所以“整场未开火的本方车”也有可信装填遥测。 */
+export interface AgentReloadStateEvent {
+  clock: number
+  eid: number
+  duration_s: number
+  count: number
+}
+
 export interface AgentArmorStateTrack {
   eid: number
   t: number[]
@@ -224,6 +235,7 @@ export interface AgentPlaybackFacet {
   consumables?: AgentConsumableEvent[]
   module_crew_states?: AgentModuleCrewState[]
   reloads?: AgentReloadEvent[]
+  reload_states?: AgentReloadStateEvent[]
   reload_effective?: AgentReloadEffectiveEvent[]
   author_shell_timeline?: AgentAuthorShellEvent[]
   armor_states?: AgentArmorStateTrack[]
