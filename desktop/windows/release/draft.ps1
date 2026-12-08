@@ -34,6 +34,31 @@ if ((Get-FileHash $file).Hash -ne $r.sha256 -or (Get-Item $file).Length -ne $r.s
 if ($Action -eq 'save') {
     $files = @($metadata, $file)
     if ($Track -eq 'preview') { $files += Join-Path $Directory 'NOTICE.txt' }
-    gh release create $tag --repo $repo --draft --target $Source --title "Windows $Track $($r.version) staging" --notes 'Private staging for verified Windows distribution. Keep this release in draft.' @files
+    if ($Track -eq 'stable') {
+        gh release create $tag --repo $repo --draft --target $Source --title "Windows $Track $($r.version) staging" --notes 'Private staging for verified Windows distribution. Keep this release in draft.' @files
+    } else {
+        if ($r.version -cne $env:VERSION -or $r.file -cne "WoTBTools-preview-$env:VERSION-x64-Setup.exe") { throw 'Wrong Preview version' }
+        $pages = gh api "repos/$repo/releases?per_page=100" --paginate --slurp | ConvertFrom-Json
+        $matchesByTag = @($pages | ForEach-Object { $_ } | Where-Object tag_name -ceq $tag)
+        $draft = $matchesByTag[0]
+        if ($matchesByTag.Count -ne 1 -or !$draft.draft -or $draft.target_commitish -cne $Source) { throw 'Wrong draft' }
+        $missing = @{}
+        foreach ($path in $files) { $missing[[IO.Path]::GetFileName($path)] = $path }
+        foreach ($asset in $draft.assets) {
+            if (!$missing.ContainsKey($asset.name) -or $asset.state -ne 'uploaded') { throw 'Unexpected or unfinished asset' }
+            $path = $missing[$asset.name]
+            if ($asset.digest -ne "sha256:$((Get-FileHash $path).Hash)" -or $asset.size -ne (Get-Item $path).Length) {
+                throw 'Archive conflict. Never overwrite an existing asset.'
+            }
+            $missing.Remove($asset.name)
+        }
+        foreach ($name in $missing.Keys) {
+            $path = $missing[$name]
+            $uri = "https://uploads.github.com/repos/$repo/releases/$($draft.id)/assets?name=$name"
+            $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+            $saved = Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -MaximumRedirection 0 -TimeoutSec 600 -ContentType 'application/octet-stream' -InFile $path
+            if ($saved.name -cne $name -or $saved.digest -ne "sha256:$((Get-FileHash $path).Hash)") { throw 'Wrong saved asset' }
+        }
+    }
 }
 Write-Output "Verified $($r.file) from $Source, SHA-256 $($r.sha256)"

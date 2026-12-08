@@ -14,7 +14,11 @@ const record = {
   minimumOs: 'Windows 10', size: 123, sha256: 'a'.repeat(64),
 }
 const download = { ...record, enabled: true }
-const trust = { ...download }
+function exact(value) {
+  const { enabled, channel, publisher, pin, version, source, sha256, size, url } = value
+  return { enabled, channel, publisher, pin, version, source, sha256, size, url }
+}
+const trust = exact(download)
 const installerUrl = record.url + 'files/?p=/WoTBTools-preview-0.9.0-x64-Setup.exe&dl=1'
 const nextDownload = {
   ...download, version: '0.9.1', releaseId: 'preview-x64-0.9.1', file: 'WoTBTools-preview-0.9.1-x64-Setup.exe',
@@ -69,7 +73,7 @@ it.each([
     file: 'WoTBTools-1.2.3-x64-Setup.exe', url: 'https://assets.wotbtools.com/windows/stable/x64/WoTBTools-1.2.3-x64-Setup.exe',
   },
 ])('uses the canonical $channel asset URL without a share fallback', async value => {
-  await render(value, value)
+  await render(exact(value), value)
   const link = wrapper.get('a.windows-download-action')
   expect(link.attributes('href')).toBe(value.url)
   expect(link.text()).toBe(value.channel === 'preview' ? 'windowsPreviewInstaller' : 'windowsInstaller')
@@ -90,6 +94,24 @@ it.each([
   expect(wrapper.find('a').exists()).toBe(false)
 })
 
+it('keeps direct and archive links across Preview versions under one explicit policy', async () => {
+  const policy = {
+    enabled: true, schemaVersion: 2, mode: 'preview-policy', channel: 'preview',
+    publisher: record.publisher, pin: record.pin, directories: [record.url],
+  }
+  const sha512 = 'A'.repeat(86) + '=='
+  const fetch = await render(policy, { ...download, sha512 })
+  expect(wrapper.get('a.windows-download-action').attributes('href')).toBe(installerUrl)
+  fetch.mockResolvedValueOnce(Response.json(policy)).mockResolvedValueOnce(Response.json({
+    ...nextDownload, sha512, publication: { schema: 2, revision: 2 },
+  }))
+  await wrapper.get('.windows-download-options button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('a.windows-download-action').attributes('href')).toContain(nextDownload.file)
+  expect(wrapper.get('#windows-download-archive a').attributes('href')).toBe(record.url)
+  expect(wrapper.text()).toContain(nextDownload.sha256)
+})
+
 it('honors a withdrawn pointer while website trust remains enabled', async () => {
   const fetch = await render()
   fetch.mockResolvedValueOnce(Response.json(trust)).mockResolvedValueOnce(Response.json({ enabled: false }))
@@ -104,13 +126,13 @@ it('clears both links on retry and exposes the next version only when both recor
   const copy = Promise.withResolvers()
   copyText.mockReturnValueOnce(copy.promise)
   await wrapper.get('details button').trigger('click')
-  fetch.mockResolvedValueOnce(Response.json(nextDownload)).mockResolvedValueOnce(Response.json(download))
+  fetch.mockResolvedValueOnce(Response.json(exact(nextDownload))).mockResolvedValueOnce(Response.json(download))
   await wrapper.get('.windows-download-options button').trigger('click')
   await flushPromises()
   expect(wrapper.get('[role=status]').text()).toBe('windowsError')
   expect(wrapper.find('a').exists()).toBe(false)
 
-  fetch.mockResolvedValueOnce(Response.json(nextDownload)).mockResolvedValueOnce(Response.json(nextDownload))
+  fetch.mockResolvedValueOnce(Response.json(exact(nextDownload))).mockResolvedValueOnce(Response.json(nextDownload))
   await wrapper.get('button').trigger('click')
   await flushPromises()
   expect(wrapper.get('a.windows-download-action').attributes('href')).toBe(
@@ -154,7 +176,7 @@ it('clears both links on timeout and ignores the timed-out response during a new
   expect(wrapper.find('a').exists()).toBe(false)
 
   const newPointer = Promise.withResolvers()
-  fetch.mockResolvedValueOnce(Response.json(nextDownload)).mockReturnValueOnce(newPointer.promise)
+  fetch.mockResolvedValueOnce(Response.json(exact(nextDownload))).mockReturnValueOnce(newPointer.promise)
   await wrapper.get('button').trigger('click')
   oldPointer.resolve(Response.json(download))
   await vi.advanceTimersByTimeAsync(0)

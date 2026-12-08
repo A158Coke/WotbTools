@@ -36,7 +36,7 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 
 ## 首次配置
 
-沿用 APK 模式，使用仓库级 Actions Secrets 和 Variables、一次性 windows-2025 以及手动 workflow_dispatch。无需 Environment、常驻 Runner 或每次 Owner 审批。普通 PR 工作流只运行测试与未签名候选构建，临时测试证书与真实签名材料无关。
+沿用 APK 模式，使用仓库级 Actions Secrets 和 Variables、一次性 windows-2025 以及受保护 main 提版触发和手动 workflow_dispatch。无需 Environment、常驻 Runner 或每次 Owner 审批。普通 PR 工作流只运行测试与未签名候选构建，临时测试证书与真实签名材料无关。
 
 **权限边界。** 仓库级 Secrets 没有 Environment 的强制分支隔离。当前发行工作流只接受本仓库 main 和指定的精确 SHA，并核验触发人和重跑人仍有仓库写权限。其他可修改工作流的写入者仍处在信任范围内，main 评审不能阻止其他分支修改工作流来引用仓库秘密。启用前须确认写入者和自动化均可信，限制协作者与发布密钥权限，定期审计工作流及轮换密钥。无法接受时保持签名关闭。
 
@@ -48,7 +48,7 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
    ```
 
 3. 后续 GitHub 托管 Windows Runner 自动读取签名材料，仅在构建步骤可用。预览用锁定摘要的 osslsigncode 2.16、独立证书文件和系统公开时间戳根核验，不改根证书库。PR 只用一次性测试身份。可信正式签名到位后再配置 WINDOWS_STABLE_PFX_BASE64、WINDOWS_STABLE_PFX_PASSWORD、WINDOWS_STABLE_CERT_SHA256 和实际 WINDOWS_PUBLISHER。两条路径不同时向同一作业步骤提供两种私钥。
-4. 官网单独部署 frontend/public/windows-trust.json。未授权时仅保留 enabled=false。初始化输出的 windows-trust.disabled.json 只含公开数据。审核后填入 enabled=true、channel、完整发布者 publisher 与证书 pin。Preview 还需从已验证的 release.json 固定 version、source、sha256、size，并填写审核过的公开 url。官网要求指针中的包来源和包内前端来源都匹配信任配置中的 source，任一字段不匹配就不展示下载。部署此信任配置的官网提交可以晚于签名包构建提交。更换版本或公开目录时同步审核并部署信任文件。官网限制允许的下载域名和路径，版本元数据通过 HTTPS 提供。放行时重新下载、比对摘要、校验签名和来源，不能把下载页显示的摘要当成签名。
+4. 官网单独部署 frontend/public/windows-trust.json。未授权时仅保留 enabled=false。初始化输出的 windows-trust.disabled.json 只含公开数据。审核后填入 enabled=true、channel、完整发布者 publisher 与证书 pin。旧 Preview exact 模式逐版固定来源、摘要、大小和链接。迁移后使用 schema 2 的 preview-policy，独立固定发布者、证书和准确的只读目录。接收器按完整身份登记每版，官网核对来源与包内前端来源一致。更换证书或目录时同步审核两端策略。官网限制允许的下载域名和路径，版本元数据通过 HTTPS 提供。放行时重新下载、比对摘要、校验签名和来源，不能把下载页显示的摘要当成签名。
 
 5. 阿里云资产机由 Komodo 管理。部署前由运维在 /srv/wotb-downloads/windows 下准备 preview/x64 和 stable/x64，允许专用 Windows 写入账号操作这些目录。Caddy 仅只读挂载 windows 子树。将 deploy/assets/windows-release-receive.py 作为只读、由管理员持有的强制命令安装，要求 Linux 和 Python 3.11+。专用公钥仅授权 restrict 和该固定接收命令，不授交互 shell、转发或 Android/Agent 目录权限。接收程序只写固定版本制品和两类指针，不能执行任意上传命令。不要复用 Android 的受限接收密钥。仓库 Secret WINDOWS_ORIGIN_KEY 放专用私钥，变量 WINDOWS_ORIGIN_HOST、WINDOWS_ORIGIN_PORT、WINDOWS_ORIGIN_USER、WINDOWS_ORIGIN_HOST_KEY 配置目标及独立核对的 ssh-ed25519 主机公钥。仅网盘回读时不需要写入权限。接收器安装命令固定为 /usr/bin/python3 加管理员维护的 windows-release-receive.py 绝对路径。先核对主机公钥、受限账号目录归属和存储空间，再独立批准部署。
 
@@ -58,9 +58,11 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 | --- | --- | --- |
 | `preview` | 构建并签署预览及公告 | 预览签名 |
 | `preview-link` | 验证原包与拟用链接 | GitHub 来源证明 |
-| `preview-stage` | 匿名回读清华文件，或暂存并回读阿里云文件 | 原制品，仅阿里云暂存需写入密钥 |
+| `preview-stage` | 匿名回读清华文件 | 原制品 |
 | `preview-promote` | 验收后切换预览指针 | 原制品、写入密钥、验收证据 |
 | `preview-withdraw` | 仅撤回预览 | 写入密钥 |
+| `preview-retry` | 仅恢复原包，重新验证后允许解除暂停 | 原 source、版本、云盘和操作员密钥 |
+| `preview-rollback` | 回到接收器记录的上一版 | 上一版 source、版本和操作员密钥 |
 | `sign` | 构建并签署可信正式包 | 正式签名 |
 | `stage` | 暂存正式包并回读 | 原制品、写入密钥 |
 | `promote` | 切换正式更新和下载指针 | 原制品、写入密钥、验收证据 |
@@ -68,16 +70,9 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 
 ## 预览发行
 
-官网统一入口为 /download/windows。阿里云 https://assets.wotbtools.com/windows/preview/x64/download.json 是版本和摘要来源。构建、公开上传、元数据放行分别需要授权。每次手动 dispatch 只执行选定动作。合并代码不会自动签名或发布。
+官网统一入口为 /download/windows。阿里云 https://assets.wotbtools.com/windows/preview/x64/download.json 是版本和摘要来源。首次启用、信任迁移、异常恢复见 [Preview 自动发布](windows-preview-automation.md)。默认关闭。启用后，只有受保护 main 的 Windows 0.x 实际提版才自动签名并发布。官网保留最新版直链和网盘备用目录，客户端仍由用户手动安装。
 
-官网下载页校验发布指针与官网信任配置后提供安装包直链。清华云盘分发的 Preview 使用已放行的目录和文件名生成单文件链接，公开目录同时出现在「历史版本／网盘备用下载」。用户点击直链后可留在原页查阅备用入口或核对文件摘要。若发布指针撤回、记录失配或查询失败，两处入口都收起。通过阿里云分发的 Preview 和 Stable 使用各自的安装包链接。
-
-1. 执行 preview，指定已审核 main 的精确 SHA 和版本。默认 delivery=share，使用[清华云盘公开只读目录](https://cloud.tsinghua.edu.cn/d/205e5ddca10944d38a88/)。不要填写内部上传链接。工作流签署安装器，生成 NOTICE 与 release.json，通过 GitHub Actions 对最终字节生成构建来源证明。证明可能公开摘要和构建身份，安装器保存在只有仓库写入者可见的 GitHub Release 草稿。草稿以渠道和完整源码 SHA 定位，不发布该草稿。后续作业按同一 SHA 取回，核对仓库、main、工作流、来源提交、制品摘要和实际签名。无需 GPG、额外归档口令或每次重新提供私钥。
-2. 获授权维护者在可信电脑用 GitHub CLI 登录后运行 `desktop/windows/release/download-preview.ps1`，提供 Source 和新的 Destination。核验通过后按授权手动上传原文件及说明。不要上传私钥、PFX 或内部链接。
-3. 执行 preview-stage，指定相同源码 SHA、版本和下载配置。网盘方式按准确文件名匿名回读并检查最终字节，拒绝 HTML 和跨站重定向。delivery=aliyun 时上传不可变安装器并检查 Range、缓存和完整字节。切换承载时可用 preview-link 检查新地址格式与原包，再执行 stage 和 promote，无需重建。其他网盘须先适配回读规则。
-4. 验收后执行 preview-promote。acceptance 输入公开 JSON，包含 source、version、sha256、url 和 cleanInstall、firstLaunch、upgrade、dataRetention、uninstall、publicReadback 的 HTTPS 证据链接。不得填写内部敏感信息。操作人核对实际证据，脚本复核下载、签名、官网配置并切换指针。失败则尝试关闭并须核对结果。preview-withdraw 单独撤回预览。链接变更后重新回读并验收，无需重建客户端。
-
-仅对[0.9.0 首发记录](windows-preview-0.9.0-acceptance.md)列明的原包和公开目录，审核通过后，upgrade 与 dataRetention 可链接到各自的首版不适用说明。3D 渲染暂缓另记。后续版本仍需实际跨版本验收。
+手动 preview 只构建或复用草稿，preview-link 和 preview-stage 可检查公开地址。所有手动 Preview 操作均选择 `delivery=share`，仅支持已批准的清华云盘目录。误选 `aliyun` 会在申请 Windows runner、读取草稿和访问公网前被拒绝。该选项保留给 Stable。旧版 exact 配置仍能读取历史阿里云 Preview 记录，不能用新流程暂存或推广这些链接。手动 preview-promote 仍要求 acceptance 中的 source、version、sha256、url 和 cleanInstall、firstLaunch、upgrade、dataRetention、uninstall、publicReadback 六项公开 HTTPS 证据。正常自动路径使用原包安装和匿名回读结果。不要把私有链接或凭证填进工作流输入。
 
 ### 0.9.1 覆盖升级与客户端版本比较
 
