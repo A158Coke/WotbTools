@@ -12,6 +12,7 @@ const drum = (clock, eid, d, count = null) => ({ clock, eid, phase: PHASE_DRUM_S
 const ammo = (clock, eid, count) => ({ clock, eid, phase: PHASE_AMMO_COUNT, duration_s: null, count })
 const chg = (clock, eid, d) => ({ clock, eid, phase: PHASE_DURATION_CHANGE, duration_s: d, count: null })
 const snapshot = (clock, eid, d, count) => ({ clock, eid, duration_s: d, count })
+const state0 = (clock, eid, d, count) => ({ clock, eid, phase: 0, duration_s: d, count })
 const states = (arr) => arr.map((s) => s.state)
 
 describe('shared Playback reloadStateAt resolver', () => {
@@ -118,6 +119,33 @@ describe('shared Playback reloadStateAt resolver', () => {
       { state: 'empty', progress: 0 },
       { state: 'empty', progress: 0 },
     ])
+  })
+})
+
+describe('reloadBar · 状态快照与预估结束去重', () => {
+  it('完成快照略早于 f2=6 预估结束：不得再 +1（含 seek 往返）', () => {
+    // 3 槽弹鼓：9s 开火（剩 2 发）→ 10s f2=6 补槽（事件 f4=1）→ 14.9s 权威完成快照 count=2，
+    // 本地预估 15s 才结束；若快照只更新发数而保留 active，15s 会错误变成 3 发。
+    const ev = [state0(0, 7, 20, 3), drum(10, 7, 5, 1), state0(14.9, 7, 20, 2)]
+    const fires = [9]
+    expect(states(shellStatesAt(ev, fires, 14.95, 3))).toEqual(['full', 'full', 'locked'])
+    expect(states(shellStatesAt(ev, fires, 15, 3))).toEqual(['full', 'full', 'locked'])
+    expect(states(shellStatesAt(ev, fires, 15.1, 3))).toEqual(['full', 'full', 'locked'])
+    // seek 回快照之前：预估仍在进行（第 2 格 loading），不得被后到的快照污染
+    const mid = shellStatesAt(ev, fires, 12, 3)
+    expect(states(mid)).toEqual(['full', 'loading', 'locked'])
+    expect(mid[1].progress).toBeCloseTo((12 - 10) / 5, 6)
+    expect(states(shellStatesAt(ev, fires, 14.95, 3))).toEqual(['full', 'full', 'locked'])
+  })
+
+  it('发数不变的时长快照不注销进行中的相位（GSOR 夹内完成前下发下一发节奏）', () => {
+    // 2 发夹：f2=7 从 10s 开始 2.5s 推弹（事件 f4=1）；12.4s 下发 count 仍为 1 的时长快照。
+    const ev = [state0(0, 7, 20, 1), gap(10, 7, 2.5, 1), state0(12.4, 7, 14.486, 1)]
+    const near = shellStatesAt(ev, [], 12.45, 3)
+    expect(states(near)).toEqual(['loading', 'empty', 'empty'])
+    expect(near[0].progress).toBeCloseTo((12.45 - 10) / 2.5, 6)
+    // 预估结束后：f2=7 不补弹，仍只有 1 发
+    expect(states(shellStatesAt(ev, [], 12.6, 3))).toEqual(['full', 'empty', 'empty'])
   })
 })
 

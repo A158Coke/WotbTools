@@ -208,7 +208,18 @@ export function shellStatesAt(
   for (const m of marks) {
     if (m.kind === 'count') {
       const c = Number(m.e.count);
-      if (Number.isFinite(c) && c >= 0 && c <= n) loaded = c;
+      if (Number.isFinite(c) && c >= 0 && c <= n) {
+        // 权威发数与本地预测去重（服务器完成快照可能比预估结束早一拍到达）：
+        // - 同一事件（begin 自带的 f4）只更新发数，不注销刚建立的相位；
+        // - 发数变化 = 服务器已包含/撤销这次装填的结算 → 注销预测，避免 end 再 +1；
+        // - 发数不变 = 纯时长/状态快照（如 GSOR 夹内完成时下发的下一发节奏）→ 保留相位。
+        if (active && m.e !== active && c !== loaded) {
+          active = null;
+          ready = 0;
+          dur = 0;
+        }
+        loaded = c;
+      }
       continue;
     }
     if (m.kind === 'fire') { loaded = Math.max(0, loaded - 1); active = null; ready = 0; dur = 0; continue; }
