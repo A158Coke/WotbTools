@@ -12,6 +12,7 @@ $wasm = Join-Path $env:RUNNER_TEMP $pin.artifact.asset
 curl.exe -fsSL --retry 2 --proto '=https' --proto-redir '=https' -o $wasm "$($pin.repo)/releases/download/$($pin.artifact.release)/$($pin.artifact.asset)"
 if ((Get-FileHash $wasm).Hash -ne $pin.artifact.sha256) { throw 'Wrong WASM archive' }
 python scripts/agent-wasm-artifact.py ingest $wasm $pin.ref $pin.artifact.release "common/assets/wasm/$($pin.ref)"
+& "$PSScriptRoot/archive.test.ps1"
 Push-Location desktop/windows
 try {
     npm ci --ignore-scripts --no-audit
