@@ -347,7 +347,7 @@ export const blocks = [
   ]},
 ];
 
-/** 延续历史 case 身份，按实际接替的子句记录。运行证据完整前保持 PARTIAL。 */
+/** 延续历史 case 身份，按实际接替的子句记录。 */
 export const migrations = [
   {
     "behaviorId": "armor-empty-occluders",
@@ -640,4 +640,38 @@ export const migrations = [
       "timeline-loses-touch-scrubbing"
     ]
   }
+];
+
+/** 已有运行/故障注入证据、但未纳入固定探针清单的行为接替（2026-12-08）。 */
+export const completedMigrations = [
+  {
+    caseId: 'BattlePlayback.coordinate:17',
+    clauses: ['terrain-relief-marker-anchors'],
+    successor: 'frontend/src/composables/usePlaybackProjectionWiring.test.ts + frontend/src/components/BattlePlayback.integration.hud.test.js',
+    evidence: '真实宿主浮字锚点跟随浮雕（宿主改平面映射注入 → top 367.57 vs 225.59 变红）；选择点击以回退 ID 8 调用仍选 7，命中框外回退 8；浮雕旁路注入使 3 条用例变红。',
+  },
+  {
+    caseId: 'BattlePlayback.coordinate:29',
+    clauses: ['annotation-inverse-projection', 'projected-text-placement'],
+    successor: 'frontend/src/composables/usePlaybackProjectionWiring.test.ts',
+    evidence: 'semanticPoint 逆投影与 textInputStyle 正向放置运行生产 composable；旁路 reliefUnproject 后两条断言变红。',
+  },
+  {
+    caseId: 'BattlePlayback.integration:1182',
+    clauses: ['marker-real-position', 'renderbox-sizing'],
+    successor: 'frontend/src/composables/usePlaybackProjectionWiring.test.ts',
+    evidence: 'markerStyle 取真实语义位置与 renderBox；把宽度改为 collisionFootprint 注入后宽度断言变红（5.09px vs 10px）。',
+  },
+  {
+    caseId: 'PlaybackVehicleLabel:160',
+    clauses: ['label-bar-width-token'],
+    successor: 'frontend/scripts/browser-playback-layout.mjs',
+    evidence: '真实组件 computed style：HP/reload 同为 64px，token 扰动到 96px 后两轨同步；reload 写死 72px 注入使场景失败。',
+  },
+  {
+    caseId: 'PlayerDetailDrawer:448',
+    clauses: ['desktop-header-offset', 'mobile-sheet-layer'],
+    successor: 'frontend/scripts/browser-drawer-tables.mjs',
+    evidence: '真实宿主 computed style：桌面 top = --header-h + --space-2，手机 backdrop z-index = --z-sheet 且 inset 0；56px 与 z-index 5 注入分别使对应视口失败。',
+  },
 ];

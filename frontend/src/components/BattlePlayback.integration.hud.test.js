@@ -9,6 +9,13 @@ import {
   mountPlayback, trackOf, setPositionSamples,
   rafState, stubRaf, installIntegrationLifecycle,
 } from './BattlePlayback.integration.test.harness.js'
+import {
+  activateTerrainRelief, clearTerrainRelief, createTerrainReliefModel, projectTerrainPoint,
+} from '../utils/terrainReliefProjection.js'
+
+afterEach(() => {
+  clearTerrainRelief()
+})
 
 const i18n = vi.hoisted(() => ({
   t: vi.fn(key => key)
@@ -123,6 +130,52 @@ describe('PR5 — HP HUD / combat feedback / detail sidebar（§4–§16）', ()
     rafState.cb(1500)
     await flushPromises()
     expect(w2.find('[data-test="pb-float-dmg"]').exists()).toBe(false)
+  })
+
+  it('§10 实际宿主的浮字锚点跟随激活的地形浮雕投影', async () => {
+    const model = createTerrainReliefModel({
+      mapCode: 'holland',
+      worldBounds: { xMin: -300, yMin: -300, xMax: 300, yMax: 300 },
+      heightRangeMeters: { min: 0, max: 300 },
+      samplesPerAxis: 2,
+      heights: new Float32Array([
+        0, 0,
+        0, 300,
+      ]),
+      zExaggeration: 1,
+      padding: 0,
+    })
+    const mountFloat = async (relief) => {
+      if (relief) activateTerrainRelief(model)
+      else clearTerrainRelief()
+      stubRaf()
+      const clock = fakeClock()
+      const ds = makePlaybackV2()
+      setPositionSamples(ds, 2001, [{ x: 0, y: 0, timeSec: 0 }, { x: 0, y: 0, timeSec: 20 }], 0, 20)
+      const wrapper = mountPlayback(makeOverview(), 11, ds)
+      await flushPromises()
+      Object.defineProperty(wrapper.find('[data-test="pb-map"]').element, 'clientWidth', { value: 800, configurable: true })
+      await wrapper.find('[data-test="pb-play"]').trigger('click')
+      clock.now = 100
+      rafState.cb(0)
+      clock.now = 1300
+      rafState.cb(1300)
+      await flushPromises()
+      const float = wrapper.find('[data-test="pb-float-dmg"]')
+      expect(float.exists()).toBe(true)
+      return { left: parseFloat(float.element.style.left), top: parseFloat(float.element.style.top) }
+    }
+    const relief = await mountFloat(true)
+    const flat = await mountFloat(false)
+
+    const projected = projectTerrainPoint(model, 0, 0)
+    const mapWidth = 800
+    const mapHeight = mapWidth * (769 / 766)
+    expect(relief.left).toBeCloseTo(projected.xNorm * mapWidth, 1)
+    expect(relief.top).toBeCloseTo(projected.yNorm * mapHeight - 34, 1)
+    expect(flat.left).toBeCloseTo(0.5 * mapWidth, 1)
+    expect(flat.top).toBeCloseTo(0.5 * mapHeight - 34, 1)
+    expect(Math.abs(relief.top - flat.top)).toBeGreaterThan(100)
   })
 
   it('hidden AoI DamageLoss keeps canonical stats/log but suppresses all transient feedback', async () => {

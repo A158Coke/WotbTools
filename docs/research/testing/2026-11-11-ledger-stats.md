@@ -308,3 +308,15 @@ D 项处置覆盖 77；BLOCKED 0。
 | glass-accessibility:36 | high-contrast-border-dependency | R | PARTIAL | glass-contrast-border-uses-surface |
 | sceneryMaterials:771 | height-blend-color | R | PARTIAL | ground-softness-scalar、ground-softness-swapped、ground-normalization-misses-layer、ground-height-blend-disabled、ground-only-first-layer |
 | PlaybackTimeline:47 | range-bounds、touch-scrubbing | R | PARTIAL | timeline-ua-margin、timeline-narrow-range、timeline-loses-touch-scrubbing |
+
+固定探针的逐项运行结果见[复测报告](2026-11-11-retest-report.md)。上表记录台账校验器接受的映射状态，人工核对的结果随复测报告留存。
+
+## 已完成的行为接替（未纳入固定探针清单）
+
+| 历史 case ID | 子句 | 接替者 | 运行/故障注入证据 |
+|---|---|---|---|
+| BattlePlayback.coordinate:17 | terrain-relief-marker-anchors | `frontend/src/composables/usePlaybackProjectionWiring.test.ts + frontend/src/components/BattlePlayback.integration.hud.test.js` | 真实宿主浮字锚点跟随浮雕（宿主改平面映射注入 → top 367.57 vs 225.59 变红）；选择点击以回退 ID 8 调用仍选 7，命中框外回退 8；浮雕旁路注入使 3 条用例变红。 |
+| BattlePlayback.coordinate:29 | annotation-inverse-projection、projected-text-placement | `frontend/src/composables/usePlaybackProjectionWiring.test.ts` | semanticPoint 逆投影与 textInputStyle 正向放置运行生产 composable；旁路 reliefUnproject 后两条断言变红。 |
+| BattlePlayback.integration:1182 | marker-real-position、renderbox-sizing | `frontend/src/composables/usePlaybackProjectionWiring.test.ts` | markerStyle 取真实语义位置与 renderBox；把宽度改为 collisionFootprint 注入后宽度断言变红（5.09px vs 10px）。 |
+| PlaybackVehicleLabel:160 | label-bar-width-token | `frontend/scripts/browser-playback-layout.mjs` | 真实组件 computed style：HP/reload 同为 64px，token 扰动到 96px 后两轨同步；reload 写死 72px 注入使场景失败。 |
+| PlayerDetailDrawer:448 | desktop-header-offset、mobile-sheet-layer | `frontend/scripts/browser-drawer-tables.mjs` | 真实宿主 computed style：桌面 top = --header-h + --space-2，手机 backdrop z-index = --z-sheet 且 inset 0；56px 与 z-index 5 注入分别使对应视口失败。 |

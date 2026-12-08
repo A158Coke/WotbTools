@@ -642,6 +642,30 @@ async function probeDamageOverlay() {
     `0x0 fallback must sit above the anchor (dmg=${JSON.stringify(dmg)})`)
   metrics.emptyLabel = dmg
 
+  // 历史 case PlaybackVehicleLabel:160：HP 与 reload 消费同一宽度 token。
+  // 用真实组件 + 生产样式，扰动 token 后两条轨道必须同时跟随。
+  api.clearDamages()
+  await api.prefs({ labelPrefs: { showReload: true }, hpPrefs: { showHp: true } })
+  await api.setLabels([row(7, { reload: [{ state: 'full', progress: 1 }] })])
+  await api.setAnchor(7, anchorAt(300, 260))
+  const widthOf = (selector) => getComputedStyle(document.querySelector(selector)).width
+  const initialHpWidth = widthOf('.pb-hp-bar')
+  require(!!document.querySelector('.reload-bar'), 'reload bar must render for a friendly row with shell data')
+  require(initialHpWidth === widthOf('.reload-bar'),
+    `HP and reload must share one width token (${initialHpWidth} vs ${widthOf('.reload-bar')})`)
+  const stage = document.getElementById('stage')
+  stage.style.setProperty('--pb-label-hp-bar-width', '96px')
+  await new Promise(requestAnimationFrame)
+  await new Promise(requestAnimationFrame)
+  const perturbedHp = widthOf('.pb-hp-bar')
+  const perturbedReload = widthOf('.reload-bar')
+  require(perturbedHp === '96px' && perturbedReload === '96px',
+    `both bars must follow --pb-label-hp-bar-width (${perturbedHp} / ${perturbedReload})`)
+  require(perturbedHp !== initialHpWidth, 'token perturbation must change the measured width')
+  metrics.labelBarWidths = { initialHpWidth, perturbedHp, perturbedReload }
+  stage.style.removeProperty('--pb-label-hp-bar-width')
+  await api.prefs({ labelPrefs: { showReload: false } })
+
   api.clearDamages()
   return { failures, metrics }
 }
