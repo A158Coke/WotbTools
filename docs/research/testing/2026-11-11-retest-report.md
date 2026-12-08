@@ -110,6 +110,20 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 
 该试跑覆盖 Scene 的两条行为。语义捕获为 3/3 → 3/3，等价改名误报为 1/1 → 0/1。CSS、Vue 与 Issue 全范围改善验收待完整审计。
 
+## HEIGHT_BLEND 像素证据
+
+以 `50103803f` 的生产 `makeGroundMaterial` 与新增合成纹理夹具运行 `pnpm run test:shader-check`。Windows Headless Chrome 158、WebGL 2、ANGLE SwiftShader 下，普通与 scaled/logdepth 分支的两组中心像素均为 `[26,51,77,255]` 和 `[77,26,102,255]`，与独立算得的字节值一致，读回允许 1 个量化单位。
+
+| 单独注入的故障 | 第一组样本 RGBA | 浏览器 gate |
+|---|---|---|
+| `uHbSoft` 改为 float | [64,64,64,255] | 失败 |
+| 交换 softness 的前两项 | [51,26,77,255] | 失败 |
+| 归一化分母漏最后一层 | [43,85,128,255] | 失败 |
+| 关闭 HEIGHT_BLEND | [0,0,0,255] | 失败 |
+| 固定取第一层 | [255,0,0,255] | 失败 |
+
+恢复源码后两个分支与两组样本再次通过。所有权守卫仍校验布景模块没有接管该 uniform。该记录属于定向故障证据。
+
 ## 装甲渲染与宿主接线证据
 
 冻结 Scene 样本在 `50103803f` 运行旧 oracle，在 `e11019e43` 运行接替者，后者已移除对应空遮挡与 RT 收缩文本用例。固定样本的结果为语义捕获 **6/7 → 7/7**，等价改名误报 **1/1 → 0/1**，无已捕获的语义故障丢失。新增捕获是面积条件中断仍沿用旧 streak。Before 矩阵 SHA-256 为 `6936512b84924744cd9a1bfbdc07a9e0d0d1dd75d03e16fd17b18a6b5749d202`，After 为 `631828648f9f0b02b664d99c1fc31d833d07d1f5597e4df524b0a3bac2f09f7a`。
