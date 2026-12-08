@@ -33,15 +33,25 @@ export function classifyProbeRun(processResult, report, expected, source, baseli
 
   // 仅将目标测试中的断言，或源文件自身抛出的运行时错误计为捕获。
   // 夹具/外部错误与无法归因的测试失败保留原始堆栈，供人工审查。
-  const errors = failed.flatMap((test) => test.errors ?? []);
-  function attributable({ name, stack, hookFailure }) {
+  function attributable(test, { name, message, stack, hookFailure }) {
     if (name === 'BrowserAssertion') return expected.every(({ runner }) => runner === 'browser');
     if (hookFailure || !stack) return false;
-    if (name === 'AssertionError') return true;
-    const firstFrame = stack.split('\n').find((line) => /^\s+at\s/.test(line));
-    return firstFrame?.replaceAll('\\', '/').includes('/' + source + ':') ?? false;
+    const firstFrame = stack.replaceAll('\\', '/').split('\n')
+      .find((line) => /^\s+at\s/.test(line) && /:\d+:\d+\)?$/.test(line)
+        && !/\/node_modules\/(?:@vitest\/|chai\/|vite-node\/)/.test(line));
+    if (name === 'AssertionError') {
+      const oracle = expected.find((entry) => key(entry) === key(test));
+      const marker = '/' + test.file + ':';
+      if (!firstFrame?.includes(marker)) return false;
+      if (oracle?.assertionTags?.length) {
+        return oracle.assertionTags.some((tag) => typeof message === 'string' && message.startsWith(tag + ':'));
+      }
+      const line = Number(firstFrame.split(marker).at(-1).split(':')[0]);
+      return oracle?.assertionLines?.includes(line) ?? false;
+    }
+    return firstFrame?.includes('/' + source + ':') ?? false;
   }
-  return errors.length && failed.every((test) => test.errors?.length) && errors.every(attributable)
+  return failed.every((test) => test.errors?.length && test.errors.every((error) => attributable(test, error)))
     ? result('killed', 'oracle-failed')
     : result('inconclusive', 'unattributed-oracle-error');
 }

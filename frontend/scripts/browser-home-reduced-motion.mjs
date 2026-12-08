@@ -448,6 +448,7 @@ const middleware = (request, response, next) => {
 const { server, origin } = await startFixtureServer({ middleware })
 let chromeCdp = null
 const results = []
+let probeBrowser
 try {
   chromeCdp = await launchChromeForCdp(chromeBinary, {
     extraArgs: [
@@ -459,6 +460,7 @@ try {
     ],
   })
   const env = { origin, chrome: chromeCdp }
+  if (probeScenario) probeBrowser = await chromeCdp.client.send('Browser.getVersion', {})
   for (const [name, run] of selected) {
     try {
       results.push({ name, failures: await run(env) })
@@ -477,10 +479,12 @@ if (probeScenario) {
   writeBrowserProbe(import.meta.url, result.name, {
     failures: result.failures,
     infrastructureErrors: result.infrastructureErrors ?? unsupported,
+    observations: { browser: probeBrowser },
   })
 }
 
-let failed = 0for (const result of results) {
+let failed = 0
+for (const result of results) {
   if (result.failures.length === 0) {
     console.log(`[browser-home] ${result.name} OK`)
     continue

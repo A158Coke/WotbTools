@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 function errorsOf(errors = []) {
   return errors.map(({ name, nameStr, message, stack, stackStr }) => ({
-    name: name ?? nameStr, message, stack: stack ?? stackStr,
+    name: name ?? nameStr, message, stack: stackStr ?? stack,
     hookFailure: /\b(?:callSuiteHook|callCleanupHooks|callTestHooks)\b/.test(stack ?? stackStr ?? ''),
   }));
 }

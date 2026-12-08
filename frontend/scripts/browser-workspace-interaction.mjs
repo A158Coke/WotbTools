@@ -129,7 +129,7 @@ try {
     writeBrowserProbe(import.meta.url, result.name, {
       failures,
       infrastructureErrors: result.infrastructureErrors ?? result.failures.filter((failure) => !failures.includes(failure)),
-      observations: { viewport: result.viewport },
+      observations: { viewport: result.viewport, browser: await chromeCdp.client.send('Browser.getVersion', {}) },
     })
   }
   let failed = 0
@@ -162,4 +162,3 @@ try {
   await closeShellNavServer()
   await server.close()
 }
-

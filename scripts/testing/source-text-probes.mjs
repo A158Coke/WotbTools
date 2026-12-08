@@ -15,7 +15,7 @@ import { parseArgs } from 'node:util';
 if (process.argv.includes('--manifest')) {
   const { values } = parseArgs({ options: {
     manifest: { type: 'string' }, checkout: { type: 'string' },
-    role: { type: 'string' }, out: { type: 'string' },
+    role: { type: 'string' }, out: { type: 'string' }, domain: { type: 'string' },
   } });
   if (!['before', 'after', 'both'].includes(values.role) || !values.out || !values.checkout || !values.manifest) {
     throw new Error('配对执行需要 --manifest、--checkout、--role before|after|both 和 --out');
@@ -24,6 +24,7 @@ if (process.argv.includes('--manifest')) {
   process.exit(runPairedProbes({
     checkout: path.resolve(values.checkout),
     role: values.role,
+    domain: values.domain,
     manifestPath: path.resolve(values.manifest),
     output: path.resolve(values.out),
   }) ? 0 : 1);

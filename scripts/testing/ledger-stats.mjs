@@ -50,7 +50,13 @@ for (const b of blocks) {
     const from = typeof key === 'object' ? key.from : key;
     const to = typeof key === 'object' ? key.to : key;
     if (u === 'clause') { clauseRows++; continue; }
-    const aligned = typeof key === 'object' ? mapRangeCases(allCases, from, to) : mapSingleCase(allCases, from);
+    let aligned;
+    if (typeof key === 'string') {
+      if (!byId.has(key)) throw new Error('台账中的明确 case ID 不在历史清单：' + key);
+      aligned = [key];
+    } else {
+      aligned = typeof key === 'object' ? mapRangeCases(allCases, from, to) : mapSingleCase(allCases, from);
+    }
     const unique = [...new Set(aligned ?? [])];
     if (!unique.length) {
       anomalies.push(`${b.file}:${from}-${to} [${d}] 未对齐任何 case`);

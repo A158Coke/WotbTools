@@ -26,22 +26,20 @@ export function validateManifest(manifest, migrations) {
     }
     requireThat(['R', 'K', 'D', 'PK'].includes(disposition)
       && ['PENDING', 'PARTIAL', 'DONE', 'BLOCKED'].includes(validationStatus), '处置状态无效：' + behaviorId);
-    if (disposition === 'D' || validationStatus === 'DONE') {
-      const evidence = migration.evidence;
-      requireThat(oracles?.after?.length && probeIds.length && /^[a-f0-9]{64}$/.test(evidence?.matrixSha256)
-        && /^[a-f0-9]{40}$/.test(evidence?.checkoutCommit)
-        && evidence?.baseline === 'passed' && evidence?.mutation === 'killed' && evidence?.restored === 'passed',
-      '删除或结项缺少运行证据：' + behaviorId);
-    }
+    requireThat(disposition !== 'D' && validationStatus !== 'DONE',
+      '删除或结项须核验实际运行证据，当前只接受未结项条目：' + behaviorId);
     requireThat(Array.isArray(migration.fixtures) && migration.fixtures.every(repoPath), '夹具路径无效：' + behaviorId);
     for (const role of ['before', 'after']) {
       const entries = oracles[role] ?? [];
       const seen = new Set();
-      for (const { runner, file, name, fixtures = [] } of entries) {
+      for (const { runner, file, name, assertions, fixtures = [] } of entries) {
         const key = JSON.stringify([file, name]);
         const validRunner = runner === 'vitest' && file?.startsWith('frontend/src/') && /\.test\.[cm]?[jt]sx?$/.test(file)
           || runner === 'browser' && file?.startsWith('frontend/scripts/') && file.endsWith('.mjs');
-        requireThat(validRunner && repoPath(file) && typeof name === 'string' && name.trim()
+        const witnesses = runner === 'browser' || Array.isArray(assertions) && assertions.length
+          && new Set(assertions).size === assertions.length && assertions.every((anchor) => typeof anchor === 'string'
+            && !anchor.includes('\r') && anchor.split('\n').at(-1).trimStart().startsWith('expect('));
+        requireThat(witnesses && validRunner && repoPath(file) && typeof name === 'string' && name.trim()
           && Array.isArray(fixtures) && fixtures.every(repoPath) && !seen.has(key),
         '测试入口重复或无效：' + behaviorId + ' ' + role);
         seen.add(key);

@@ -52,25 +52,26 @@
 | frontend/src/shared/tabular/csv/encode.test.ts | 7/1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | frontend/src/vehicle-models/extractor.test.js | 92/7 | 0 | 41 | 0 | 0 | 0 | 0 | 0 | 41 | 0 |
 | frontend/src/vehicle-models/texture-bake.test.js | 23/1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
-| **合计（已映射 44 文件）** | — | **136** | **160** | **77** | **0** | **28** | **0** | **0** | **373** | **0** |
+| frontend/src/api/agent-wasm-loader.test.ts | 14/1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| frontend/src/components/BattlePlayback.coordinate.test.js | 3/3 | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 3 | 0 |
+| frontend/src/components/BattlePlayback.integration.test.js | 106/3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 |
+| frontend/src/components/PlaybackTimeline.test.js | 4/1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| frontend/src/components/PlaybackVehicleLabel.test.js | 23/1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| frontend/src/components/PlayerDetailDrawer.test.js | 53/2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
+| frontend/src/data/map2dOverlay.test.js | 26/1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| frontend/src/platform/geckoBridgeOriginGate.test.js | 5/2 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
+| frontend/src/replay-local/agent-wasm-smoke.test.ts | 10/1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| frontend/src/shared/ui-dependency-ownership.test.ts | 2/1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| frontend/src/vite-proxy.test.js | 10/1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| **合计（已映射 55 文件）** | — | **144** | **169** | **77** | **0** | **28** | **0** | **0** | **390** | **0** |
 
-> R/K/D/PK 是**处置覆盖计数**（同一 case 跨处置会重复计入，不能相加当唯一 case 数）。全表唯一 case（按 `testFile:caseId` 并集）= **373**；跨处置冲突 **0** 例；未映射单行 **0** 行（未计入 R/K/D）。映射到非文本（行为）case 的台账行 **128** 行，见下节人工确认。
+> R/K/D/PK 是**处置覆盖计数**（同一 case 跨处置会重复计入，不能相加当唯一 case 数）。全表唯一 case（按 `testFile:caseId` 并集）= **390**；跨处置冲突 **0** 例；未映射单行 **0** 行（未计入 R/K/D）。映射到非文本（行为）case 的台账行 **128** 行，见下节人工确认。
 
 ## 台账未覆盖的 text 断言文件（scope 缺口，Wave 2/3 前需补映射）
 
-- frontend/src/api/agent-wasm-loader.test.ts（1 例）
-- frontend/src/components/BattlePlayback.coordinate.test.js（3 例）
-- frontend/src/components/BattlePlayback.integration.test.js（3 例）
-- frontend/src/components/PlaybackTimeline.test.js（1 例）
-- frontend/src/components/PlaybackVehicleLabel.test.js（1 例）
-- frontend/src/components/PlayerDetailDrawer.test.js（2 例）
-- frontend/src/data/map2dOverlay.test.js（1 例）
-- frontend/src/platform/geckoBridgeOriginGate.test.js（2 例）
-- frontend/src/replay-local/agent-wasm-smoke.test.ts（1 例）
-- frontend/src/shared/ui-dependency-ownership.test.ts（1 例）
-- frontend/src/vite-proxy.test.js（1 例）
+（无）
 
-scope 缺口合计 17 例 / baseline inventory 全量 300 例。
+scope 缺口合计 0 例 / baseline inventory 全量 300 例。
 
 ## D 项安全门禁（F2）
 

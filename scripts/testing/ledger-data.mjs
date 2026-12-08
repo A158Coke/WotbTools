@@ -306,6 +306,45 @@ export const blocks = [
   { file: 'encode.test', rows: [[39,'K','case','审计范围外：CSV BOM 契约（编码器行为面另有单测）','LOW']] },
   { file: 'extractor.test', rows: [[{from:241,to:640},'K','case','审计范围外：数据契约组（资产产物/_metadata 契约，审计明文保留）','LOW']] },
   { file: 'texture-bake.test', rows: [[165,'K','case','审计范围外：数据契约（bake 库无网络调用负面守卫）','LOW']] },
+  { file: "agent-wasm-loader.test", rows: [
+    ["agent-wasm-loader:54","K","case","WASM 构建版本路径与发布契约","MED"],
+  ]},
+  { file: "BattlePlayback.coordinate.test", rows: [
+    ["BattlePlayback.coordinate:17","R","case","2.5D 生产投影与标记、碰撞、瞬态接线，需执行行为接替","MED"],
+    ["BattlePlayback.coordinate:29","R","case","标注逆投影和文字正投影，需执行行为接替","MED"],
+    ["BattlePlayback.coordinate:35","K","case","MapRenderRect 屏幕空间所有权","MED"],
+  ]},
+  { file: "BattlePlayback.integration.test", rows: [
+    ["BattlePlayback.integration:608","R","case","当前 part01 运行真实挂载，比较双方阵亡标记的 hull/turret SVG 层","MED"],
+    ["BattlePlayback.integration:702","R","case","当前 part01 运行真实挂载，核对 Tier X 专用车体及炮塔 DOM","MED"],
+    ["BattlePlayback.integration:1182","R","case","当前 part02 保留真实坐标与 renderBox 接线文本；需要生产投影故障证据","MED"],
+  ]},
+  { file: "PlaybackTimeline.test", rows: [
+    ["PlaybackTimeline:47","R","case","Browser Interaction 真实 2D/3D 宿主验证宽度、外边距与 touch-action","MED"],
+  ]},
+  { file: "PlaybackVehicleLabel.test", rows: [
+    ["PlaybackVehicleLabel:160","R","case","HP 与 reload 同宽的 token 依赖，需浏览器变量扰动","MED"],
+  ]},
+  { file: "PlayerDetailDrawer.test", rows: [
+    ["PlayerDetailDrawer:448","R","case","桌面顶栏偏移与手机 sheet 层级，需真实宿主覆盖","MED"],
+    ["PlayerDetailDrawer:589","K","case","导出与 Drawer 的数据及按需载入所有权","MED"],
+  ]},
+  { file: "map2dOverlay.test", rows: [
+    ["map2dOverlay:343","K","case","地图清单生成与 bundle 输入契约","MED"],
+  ]},
+  { file: "geckoBridgeOriginGate.test", rows: [
+    ["geckoBridgeOriginGate:79","K","case","Android/Gecko 来源安全配置契约","MED"],
+    ["geckoBridgeOriginGate:92","K","case","Gecko 端口匹配限制下的统一来源配置契约","MED"],
+  ]},
+  { file: "agent-wasm-smoke.test", rows: [
+    ["agent-wasm-smoke:83","K","case","可执行 WASM SHOT 输出契约与能力探测","MED"],
+  ]},
+  { file: "ui-dependency-ownership.test", rows: [
+    ["ui-dependency-ownership:61","K","case","依赖、断点、持久化所有权","MED"],
+  ]},
+  { file: "vite-proxy.test", rows: [
+    ["vite-proxy:113","K","case","Android 构建发布门禁所需的打包契约","MED"],
+  ]},
 ];
 
 /** 延续历史 case 身份，按实际接替的子句记录。运行证据完整前保持 PARTIAL。 */
@@ -328,14 +367,23 @@ export const migrations = [
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playbackScene.occlusion.test.js",
-          "name": "Sniper 穿深着色接线 > 零遮挡快速路径：走廊内无遮挡物时跳过世界深度重绘"
+          "name": "Sniper 穿深着色接线 > 零遮挡快速路径：走廊内无遮挡物时跳过世界深度重绘",
+          "assertions": [
+            "    expect(hl).toMatch(/object\\.layers\\.enable\\(OCCLUDER_LAYER\\)\\s*\\n\\s*count\\+\\+/)",
+            "    expect(hl).toMatch(/const count = markOccluders\\(camera, vehicle, view, roots\\)/)",
+            "    expect(hl).toMatch(/if \\(count === 0\\) return/)"
+          ]
         }
       ],
       "after": [
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
-          "name": "armor renderer execution > skips world render for only the target and retains wall/vehicle occluders"
+          "name": "armor renderer execution > skips world render for only the target and retains wall/vehicle occluders",
+          "assertions": [
+            "    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene), '[827:no-world-depth]').toHaveLength(0)",
+            "    f.frame.occluderRoots = [f.glb, wall]\n    f.renderer.render.mockClear()\n    f.effect.render(f.frame)\n    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene), '[827:world-depth-with-wall]').toHaveLength(1)"
+          ]
         }
       ]
     },
@@ -365,24 +413,42 @@ export const migrations = [
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playbackScene.occlusion.test.js",
-          "name": "Sniper 穿深着色接线 > RT 收缩滞回：需求持续减半才重建，防近距全尺寸 RT 挂满会话"
+          "name": "Sniper 穿深着色接线 > RT 收缩滞回：需求持续减半才重建，防近距全尺寸 RT 挂满会话",
+          "assertions": [
+            "    expect(hl).toMatch(/rtW \\* rtH \\* 4 <= stateRT\\.width \\* stateRT\\.height/)",
+            "    expect(hl).toMatch(/\\+\\+rtShrinkStreak >= 90/)"
+          ]
         }
       ],
       "after": [
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
-          "name": "armor renderer execution > allocates bucketed targets, grows for a closer view, and releases each once"
+          "name": "armor renderer execution > allocates bucketed targets, grows for a closer view, and releases each once",
+          "assertions": [
+            "    expect(newDispose.map(fn => fn.mock.calls.length), '[827:rt-before-shrink-boundary]').toEqual([0, 0])",
+            "    expect(newDispose.map(fn => fn.mock.calls.length), '[827:rt-at-shrink-boundary]').toEqual([1, 1])"
+          ]
         },
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
-          "name": "requires 90 uninterrupted frames at a quarter of the allocated bucket area"
+          "name": "requires 90 uninterrupted frames at a quarter of the allocated bucket area",
+          "assertions": [
+            "expect(renderTargetAt(f, 42, 90), '[827:rt-over-quarter]').toBe(large)",
+            "expect(renderTargetAt(f, 50, 89), '[827:rt-interrupted-streak]').toBe(large)",
+            "expect(shrunk, '[827:rt-quarter-shrink]').not.toBe(large)"
+          ]
         },
         {
           "runner": "vitest",
           "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
-          "name": "starts the shrink window over after the render targets are released"
+          "name": "starts the shrink window over after the render targets are released",
+          "assertions": [
+            "expect(renderTargetAt(f, 50, 89), '[827:rt-before-release]').toBe(beforeRelease)",
+            "expect(renderTargetAt(f, 50, 89), '[827:rt-after-release-limits]').toBe(recreated)",
+            "expect(renderTargetAt(f, 50), '[827:rt-after-release-shrink]').not.toBe(recreated)"
+          ]
         }
       ]
     },
@@ -412,7 +478,10 @@ export const migrations = [
         {
           "runner": "vitest",
           "file": "frontend/src/styles/glass-accessibility.test.js",
-          "name": "app-shell.css 玻璃表面可访问性降级（F-05） > reduce 块把每个玻璃档位映射到对应的不透明语义表面 token"
+          "name": "app-shell.css 玻璃表面可访问性降级（F-05） > reduce 块把每个玻璃档位映射到对应的不透明语义表面 token",
+          "assertions": [
+            "      expect(reduce).toContain(`.surface-glass-${tier} { background: var(--color-surface-${tier}); }`)"
+          ]
         }
       ],
       "after": [
@@ -449,7 +518,10 @@ export const migrations = [
         {
           "runner": "vitest",
           "file": "frontend/src/styles/glass-accessibility.test.js",
-          "name": "app-shell.css 玻璃表面可访问性降级（F-05） > contrast 块给玻璃面 --color-border-strong 边界"
+          "name": "app-shell.css 玻璃表面可访问性降级（F-05） > contrast 块给玻璃面 --color-border-strong 边界",
+          "assertions": [
+            "    expect(contrast).toContain('border-color: var(--color-border-strong)')"
+          ]
         }
       ],
       "after": [
@@ -485,7 +557,10 @@ export const migrations = [
         {
           "runner": "vitest",
           "file": "frontend/src/scene/sceneryMaterials.lighting-terrain.test.js",
-          "name": "照明与地形材质合同 > 地面分层混合 uniform 类型对齐：uHbSoft 必须 vec4（曾误写 float ⇒ 值 NaN ⇒ 地面取错层色）"
+          "name": "照明与地形材质合同 > 地面分层混合 uniform 类型对齐：uHbSoft 必须 vec4（曾误写 float ⇒ 值 NaN ⇒ 地面取错层色）",
+          "assertions": [
+            "    expect(gpSrc).toMatch(/uniform vec4 uHbSoft;/)"
+          ]
         }
       ],
       "after": [
@@ -528,7 +603,12 @@ export const migrations = [
         {
           "runner": "vitest",
           "file": "frontend/src/components/PlaybackTimeline.test.js",
-          "name": "PlaybackTimeline > keeps the range input free of the UA margin so it cannot overflow its container"
+          "name": "PlaybackTimeline > keeps the range input free of the UA margin so it cannot overflow its container",
+          "assertions": [
+            "    expect(rule[1]).toMatch(/margin:\\s*0(\\s|;|$)/)",
+            "    expect(rule[1]).toContain('width: 100%')",
+            "    expect(source).toMatch(/\\.battle-playback\\s+\\.pb-range[\\s\\S]*\\.pb-root\\s+\\.pb-range\\s*\\{[^}]*touch-action:\\s*none/)"
+          ]
         }
       ],
       "after": [
