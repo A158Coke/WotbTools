@@ -200,6 +200,14 @@ WotBTools
   生产者按 clock 升序输出，并且协议只给**本方全队**。
 - `reload_effective[]`: `{clock, eid, duration_s}`。来源为 method 35（0x23），表示该时刻
   **当前生效的完整装填配置时长**；同样仅本方可见、按 clock 升序。
+- `reload_states[]`: `{clock, eid, duration_s, count}`（上游 additive，随下一次 Release
+  生效）。来源为 arena subtype 15/17 中**没有 f2** 的装填状态快照：`duration_s` = 该状态下
+  **下一发的装填节奏时长**（单发=完整装填；弹夹/弹鼓=当前生效的装填间隔——满弹为夹内间隔、
+  空夹为整夹/补槽时长；含消耗品/乘员修正），`count` = 该时刻**已装填发数**。开局列表 =
+  本方全队满弹清单（单发 1、弹夹 = `burst_size`），之后在装填完成/时长变化时更新。
+  它是“装填状态已知”的权威证据：**整场未开火的本方车只有这一路遥测**。消费方
+  （`reloadBar.ts#createReloadStateResolver`）把它合成为 `phase=0` 的 count 快照，
+  只更新已装填发数、不生成装填相位；不得伪造成 f2=1/3/4/6/7。
 - WotbTools 2D / 3D 共同只解释已在真实回放与客户端 OTM 交叉闭环的子集：
   `f2=1` = 剩余发数快照；`3` = 整夹装填；`4` = 当前装填时长变更；
   `5` 的 `f4=1` = 就绪/取消标志（**不是**剩余发数）；`6` = 弹鼓逐发补槽；
@@ -208,10 +216,11 @@ WotBTools
   求值按时间归并而不是累加计时器，因此 seek / 拖动时间轴必须得到相同状态。
 - 敌方没有该遥测：共享车辆标签只为有权威遥测的 friendly team 绘制逐发装填条。无数据时不得把“未知”
   渲染成推测的敌方满弹/空弹状态。
-- **无遥测 = 整条不画（`unknown ≠ full`）**：`reloads` 缺失或该车没有任何闭环相位时，
+- **无遥测 = 整条不画（`unknown ≠ full`）**：`reloads` 与 `reload_states` **都缺失**时，
   消费方（`frontend/src/scene/reloadBar.ts#shellStatesAt`）返回 `null`，渲染侧隐藏整条
   装填 UI。**不允许**把"没有遥测"兜底成满弹——2026-10-02 线上故障正是错版 WASM
-  （`reloads = 0`）导致每台车画出一根永远不动的白条。有遥测且当前确实满弹的车照常显示。
+  （`reloads = 0`）导致每台车画出一根永远不动的白条。有遥测且当前确实满弹的车照常显示
+  （包括只有开局满弹快照的未开火车：`phase=0` + `count` 已给出权威发数）。
 - `reload_effective` 对 **autoreloader 多段装填 profile** 仍可能整场为空（method 35 当前
   只解码 `[eid][single duration]` 形状）。这属于**上游 producer 语义**，消费方不得据坦克
   型号/burst size 推断，也不得用 shots 反推时长；需要时在上游修并发新 Release。

@@ -1,4 +1,4 @@
-import type { AgentReloadEvent, AgentReloadEffectiveEvent } from '../api/agent-replay-facets'
+import type { AgentReloadEvent, AgentReloadEffectiveEvent, AgentReloadStateEvent } from '../api/agent-replay-facets'
 
 
 export const PHASE_AMMO_COUNT = 1;
@@ -7,6 +7,10 @@ export const PHASE_DURATION_CHANGE = 4;
 export const PHASE_READY = 5;
 export const PHASE_DRUM_SHELL = 6;
 export const PHASE_MAG_INTERVAL = 7;
+/** 上游 `reload_states` 快照在状态机里的合成相位码（0 **不是** wire f2）：
+ *  无 f2 的权威状态快照会被解析器合并为 `{phase: 0, duration_s, count}`，
+ *  仅用于复用逐发状态机的 “count 快照” 路径，不生成装填相位。 */
+export const PHASE_STATE_SNAPSHOT = 0;
 
 export interface ShellState {
   state: 'full' | 'loading' | 'locked' | 'empty'
@@ -15,6 +19,7 @@ export interface ShellState {
 
 export type ReloadPhaseEvent = AgentReloadEvent
 export type ReloadEffectiveEntry = AgentReloadEffectiveEvent
+export type ReloadStateEvent = AgentReloadStateEvent
 
 type ScheduledChange =
   | { clock: number; kind: 'phase'; e: ReloadPhaseEvent }
@@ -39,7 +44,16 @@ export function isUsablePhase(e: ReloadPhaseEvent | null | undefined): e is Relo
 }
 
 export function hasReloadTelemetry(events: readonly (ReloadPhaseEvent | null | undefined)[] | null | undefined): boolean {
-  return (events || []).some((e) => !!e && (e.phase === PHASE_AMMO_COUNT || isUsablePhase(e)));
+  return (events || []).some((e) => {
+    if (!e) return false;
+    // 无 f2 的权威状态快照（解析器合成为 phase=0 + count）：已装填发数已知，算可信遥测。
+    if (e.phase === PHASE_STATE_SNAPSHOT) {
+      return e.count != null
+        && Number.isFinite(Number(e.duration_s))
+        && Number(e.duration_s) > 0;
+    }
+    return e.phase === PHASE_AMMO_COUNT || isUsablePhase(e);
+  });
 }
 
 export function usablePhases(reloads: readonly (ReloadPhaseEvent | null | undefined)[] | null | undefined): ReloadPhaseEvent[] {
@@ -110,6 +124,8 @@ export function lastIndexAtOrBefore(events: readonly { clock: number }[], t: num
  *
  * **无装填遥测 → 返回 `null`**（`unknown ≠ full`）：调用方必须隐藏整条装填 UI，
  * 不得退化成满条。`hasReloadTelemetry()` 是同一判据的显式版本，供渲染侧预检。
+ * 可信遥测包括：闭环相位（f2=1/3/4/6/7）**与**上游 `reload_states` 的无 f2 状态快照
+ * （解析器合成为 phase=0 + count；整场未开火的本方车只有开局满弹快照，仍应画条）。
  *
  * `durations`（可选）= 该方法 35 的"当前生效完整装填时长"序列（{clock, eid, duration_s}）。
  * 有它时：装填**起点**采用该时刻已知的权威时长；中途再来一条（消耗品/乘员/配件生效）时按
