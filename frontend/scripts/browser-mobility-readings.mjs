@@ -194,7 +194,16 @@ try {
   await page.tapSelector('.mob-tools .mob-action', true)
   await page.animationsSettled()
   assert.ok(await page.evaluate('Boolean(document.querySelector(".mob-expanded"))'), 'fullscreen chart must remain usable')
+  await page.evaluate("window.expandedPlot = new WeakRef(document.querySelector('.mob-expanded'))")
   await page.evaluate('mobilityTest.unmount()')
+  await page.waitFor(() => !document.querySelector('.mob-expanded'))
+  // 等本轮布局动画收尾后，确认卸载的图表不再被共享布局栈持有。
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    await send('HeapProfiler.collectGarbage')
+    if (await page.evaluate('window.expandedPlot.deref() === undefined')) break
+  }
+  assert.equal(await page.evaluate('window.expandedPlot.deref() === undefined'), true, 'unmounted chart must be collectible')
   assert.ok(page.consoleErrors.length === 0, page.consoleErrors.join('\n'))
   if (evidence) await writeFile(resolve(evidence, 'results.json'), JSON.stringify({ version, results }, null, 2))
   console.log('mobility readings: PASS geometry, 16 native drags, Alt/wheel, touch, shared time and fullscreen; ' + version.product)
