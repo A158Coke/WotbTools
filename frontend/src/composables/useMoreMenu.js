@@ -5,7 +5,7 @@ import { FEEDBACK_KEY } from '../shared/feedback.js'
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { ANDROID_UPDATE_KEY } from '../shared/androidUpdate.js'
 import { normalizeLocale, persistLocale } from '../i18n/locale-preference.js'
-import { loadLocaleMessages } from '../locales/loadLocale.js'
+import { loadLocaleMessages, recoverStaleLocaleAsset } from '../locales/loadLocale.js'
 
 export const LANGUAGES = Object.freeze([
   { value: 'zh', label: '中文' },
@@ -49,18 +49,18 @@ export function useMoreMenu() {
       i18n.locale = locale
       return
     }
-    return loadLocaleMessages(locale, explicitReload ? { explicitReload: true } : undefined).then(bundle => {
+    return loadLocaleMessages(locale).then(bundle => {
       i18n.setLocaleMessage(locale, bundle)
       if (gen === localeState.gen) {
         localeState.failedLocale.value = null
         persistLocale(locale)
         i18n.locale = locale
       }
-    }).catch(() => {
-      // 保留当前语言与持久化偏好；仅最新一次请求失败时展示可重试提示，过时请求失败不打扰用户。
-      if (gen === localeState.gen) {
-        localeState.failedLocale.value = locale
-      }
+    }).catch(error => {
+      // 保留当前语言与持久化偏好；仅最新一次请求失败时展示可重试提示并按需恢复过期资产，过时请求失败（含晚到 404）静默丢弃。
+      if (gen !== localeState.gen) return
+      localeState.failedLocale.value = locale
+      recoverStaleLocaleAsset(error, { explicit: explicitReload })
     })
   }
 

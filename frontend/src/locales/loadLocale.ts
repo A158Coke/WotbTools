@@ -8,8 +8,20 @@ interface LocaleMessageTree {
 }
 type SupportedLocale = 'zh' | 'en' | 'ru'
 
-interface LoadLocaleOptions {
-  explicitReload?: boolean
+interface StaleLocaleRecoveryOptions {
+  explicit?: boolean
+}
+
+class StaleLocaleAssetError extends Error {
+  readonly locale: SupportedLocale
+  readonly url: string
+
+  constructor(locale: SupportedLocale, url: string) {
+    super(`Stale locale bundle "${locale}" (HTTP 404)`)
+    this.name = 'StaleLocaleAssetError'
+    this.locale = locale
+    this.url = url
+  }
 }
 
 const cache = new Map<SupportedLocale, LocaleMessageTree>()
@@ -20,25 +32,32 @@ function isMessageTree(value: unknown): value is LocaleMessageTree {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function recoverStaleLocaleAsset(url: string, explicitReload: boolean): void {
-  if (typeof window === 'undefined' || !sameOriginAssetUrl(url, window)) return
-  // 跨版本部署后旧哈希 /assets/locale-*.json 返回 404：复用 60s 冷却守卫做一次性刷新；
-  // 若自动刷新因冷却期或受限 storage 未执行，用户显式点「重试」仍可通过 explicit 重载恢复。
-  tryReloadForFreshBundle(
+/**
+ * 仅对已确认过期的同源 `/assets/*.json` 404 错误执行受守护的一次性刷新恢复。
+ * 由调用方在确认该请求仍代表当前有效目标后调用（如 `useMoreMenu` 校验 `gen === localeState.gen` 后，或 `main.js` 启动失败路径），
+ * 避免晚到的过时语言切换请求触发整页刷新。
+ */
+export function recoverStaleLocaleAsset(
+  error: unknown,
+  { explicit = false }: StaleLocaleRecoveryOptions = {},
+): boolean {
+  if (!(error instanceof StaleLocaleAssetError) || typeof window === 'undefined') return false
+  return tryReloadForFreshBundle(
     undefined,
     window,
-    explicitReload ? { explicit: true } : { requirePersistentGuard: true },
+    explicit ? { explicit: true } : { requirePersistentGuard: true },
   )
 }
 
-async function fetchLocaleBundle(locale: SupportedLocale, explicitReload: boolean): Promise<LocaleMessageTree> {
+async function fetchLocaleBundle(locale: SupportedLocale): Promise<LocaleMessageTree> {
   // 通过静态 JSON 资产的 fetch() 加载语种，避免旧版 WebKit 将模块网络失败缓存进 ES Module Map（Bug 319492）。
   const url = LOCALE_URLS[locale]
   const init: RequestInit | undefined = failedOnce.has(locale) ? { cache: 'reload' } : undefined
   const response = await fetch(url, init)
   if (!response.ok) {
-    if (response.status === 404) {
-      recoverStaleLocaleAsset(response.url || url, explicitReload)
+    const resolvedUrl = response.url || url
+    if (response.status === 404 && typeof window !== 'undefined' && sameOriginAssetUrl(resolvedUrl, window)) {
+      throw new StaleLocaleAssetError(locale, resolvedUrl)
     }
     throw new Error(`Failed to load locale bundle "${locale}" (HTTP ${response.status})`)
   }
@@ -49,7 +68,7 @@ async function fetchLocaleBundle(locale: SupportedLocale, explicitReload: boolea
   return parsed
 }
 
-export function loadLocaleMessages(locale: string, options: LoadLocaleOptions = {}): Promise<LocaleMessageTree> {
+export function loadLocaleMessages(locale: string): Promise<LocaleMessageTree> {
   const normalized = normalizeLocale(locale) as SupportedLocale
   const hit = cache.get(normalized)
   if (hit) return Promise.resolve(hit)
@@ -59,7 +78,7 @@ export function loadLocaleMessages(locale: string, options: LoadLocaleOptions = 
   const inlineLoader = INLINE_LOCALES?.[normalized]
   const request = (inlineLoader
     ? Promise.resolve().then(inlineLoader)
-    : fetchLocaleBundle(normalized, Boolean(options.explicitReload))
+    : fetchLocaleBundle(normalized)
   ).then(bundle => {
     cache.set(normalized, bundle)
     failedOnce.delete(normalized)

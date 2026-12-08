@@ -105,29 +105,35 @@ describe('fetch-backed locale asset loader and retry recovery', () => {
     expect(a).toBe(b)
   })
 
-  it('triggers guarded once-per-cooldown reload on confirmed stale /assets/ 404 and allows explicit retry reload', async () => {
+  it('throws a recoverable stale-asset error on same-origin /assets/ 404 without reloading directly, and delegates guarded/explicit reload to recoverStaleLocaleAsset', async () => {
     const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
-    const { loadLocaleMessages: loadFresh } = await importFetchBackedLoader()
+    const { loadLocaleMessages: loadFresh, recoverStaleLocaleAsset } = await importFetchBackedLoader()
     const fetchMock = vi.fn(async () => new Response('Not Found', { status: 404 }))
     vi.stubGlobal('fetch', fetchMock)
 
-    // 1. First confirmed same-origin /assets/ 404 triggers guarded fresh-bundle reload once.
-    await expect(loadFresh('en')).rejects.toThrow('HTTP 404')
+    const error = await loadFresh('en').catch(err => err)
+    expect(error).toBeInstanceOf(Error)
+    expect(error.name).toBe('StaleLocaleAssetError')
+    // Loader itself must never reload before the caller verifies latest-wins state.
+    expect(reloadSpy).not.toHaveBeenCalled()
+
+    // 1. Caller invokes guarded recovery -> reloads once and writes cooldown key.
+    expect(recoverStaleLocaleAsset(error)).toBe(true)
     expect(reloadSpy).toHaveBeenCalledTimes(1)
     expect(sessionStorage.getItem('wotb-module-reload')).toBeTruthy()
 
-    // 2. Within the 60s cooldown window, automatic reload is suppressed to prevent reload loops.
-    await expect(loadFresh('en')).rejects.toThrow('HTTP 404')
+    // 2. Within the 60s cooldown window, guarded recovery is suppressed to prevent reload loops.
+    expect(recoverStaleLocaleAsset(error)).toBe(false)
     expect(reloadSpy).toHaveBeenCalledTimes(1)
 
-    // 3. Explicit user retry on a confirmed stale 404 triggers an explicit reload to escape the obsolete build.
-    await expect(loadFresh('en', { explicitReload: true })).rejects.toThrow('HTTP 404')
+    // 3. Explicit user retry still reloads to escape the obsolete build.
+    expect(recoverStaleLocaleAsset(error, { explicit: true })).toBe(true)
     expect(reloadSpy).toHaveBeenCalledTimes(2)
   })
 
-  it('never reloads on network failures, 5xx responses, or non-/assets/ 404s', async () => {
+  it('never marks network failures, 5xx responses, or non-/assets/ 404s as stale-asset reloads', async () => {
     const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
-    const { loadLocaleMessages: loadFresh } = await importFetchBackedLoader({
+    const { loadLocaleMessages: loadFresh, recoverStaleLocaleAsset } = await importFetchBackedLoader({
       zh: '/@wotb-locale/zh.json',
       en: '/@wotb-locale/en.json',
       ru: 'https://cdn.example.invalid/assets/locale-ru.json',
@@ -139,11 +145,69 @@ describe('fetch-backed locale asset loader and retry recovery', () => {
       .mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(loadFresh('en')).rejects.toThrow('Failed to fetch')
-    await expect(loadFresh('en')).rejects.toThrow('HTTP 503')
-    await expect(loadFresh('en')).rejects.toThrow('HTTP 404')
-    await expect(loadFresh('ru')).rejects.toThrow('HTTP 404')
+    for (const [locale, pattern] of [
+      ['en', /Failed to fetch/],
+      ['en', /HTTP 503/],
+      ['en', /HTTP 404/],
+      ['ru', /HTTP 404/],
+    ] as const) {
+      const error = await loadFresh(locale).catch(err => err)
+      expect(error).toBeInstanceOf(Error)
+      expect(error.message).toMatch(pattern)
+      expect(recoverStaleLocaleAsset(error)).toBe(false)
+      expect(recoverStaleLocaleAsset(error, { explicit: true })).toBe(false)
+    }
     expect(reloadSpy).not.toHaveBeenCalled()
+  })
+
+  it('does not reload when a superseded locale switch resolves with a late stale 404, while reloading for the active switch and explicit retry', async () => {
+    localStorage.clear()
+    const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    await importFetchBackedLoader()
+    let finishEnFetch!: (response: Response) => void
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finishEnFetch = resolve }))
+      .mockResolvedValue(new Response('Not Found', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { useMoreMenu } = await import('../composables/useMoreMenu.js')
+    const i18n = createI18n({
+      locale: 'zh',
+      fallbackLocale: 'en',
+      messages: { zh: { nav: { home: '首页' } } },
+    })
+    let menu!: ReturnType<typeof useMoreMenu>
+    const Host = defineComponent({
+      setup() { menu = useMoreMenu(); return () => null },
+    })
+    const wrapper = mount(Host, { global: { plugins: [i18n] } })
+
+    // 1. User clicks unloaded English, then immediately switches back to already-loaded Chinese.
+    const lateEnglish = menu.setLocale('en')
+    menu.setLocale('zh')
+    expect(i18n.global.locale).toBe('zh')
+    expect(localStorage.getItem('wotb-lang')).toBe('zh')
+
+    // Late 404 from the superseded English request must NOT reload or surface an error.
+    finishEnFetch(new Response('Not Found', { status: 404 }))
+    await lateEnglish
+    expect(reloadSpy).not.toHaveBeenCalled()
+    expect(menu.failedLocale.value).toBeNull()
+    expect(i18n.global.locale).toBe('zh')
+
+    // 2. Active English switch hitting a stale 404 triggers guarded once-per-cooldown reload.
+    await menu.setLocale('en')
+    expect(reloadSpy).toHaveBeenCalledTimes(1)
+    expect(menu.failedLocale.value).toBe('en')
+    expect(i18n.global.locale).toBe('zh')
+    expect(localStorage.getItem('wotb-lang')).toBe('zh')
+
+    // 3. Within cooldown, another switch does not loop-reload, while explicit retry reloads.
+    await menu.setLocale('en')
+    expect(reloadSpy).toHaveBeenCalledTimes(1)
+    await menu.retryLocale()
+    expect(reloadSpy).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
   })
 })
 
@@ -163,7 +227,7 @@ describe('useMoreMenu async locale switching', () => {
     const loadMock = vi.fn((locale: string) => new Promise<Record<string, unknown>>((resolve, reject) => {
       pending[locale] = { resolve, reject }
     }))
-    vi.doMock('./loadLocale.js', () => ({ loadLocaleMessages: loadMock }))
+    vi.doMock('./loadLocale.js', () => ({ loadLocaleMessages: loadMock, recoverStaleLocaleAsset: vi.fn(() => false) }))
     const { useMoreMenu } = await import('../composables/useMoreMenu.js')
     const i18n = createI18n({
       locale: 'zh',
@@ -216,7 +280,7 @@ describe('useMoreMenu async locale switching', () => {
     const loadMock = vi.fn((locale: string) => new Promise<Record<string, unknown>>((resolve, reject) => {
       calls.push({ locale, resolve, reject })
     }))
-    vi.doMock('./loadLocale.js', () => ({ loadLocaleMessages: loadMock }))
+    vi.doMock('./loadLocale.js', () => ({ loadLocaleMessages: loadMock, recoverStaleLocaleAsset: vi.fn(() => false) }))
     const { useMoreMenu } = await import('../composables/useMoreMenu.js')
     const i18n = createI18n({
       locale: 'zh',
@@ -273,7 +337,7 @@ describe('useMoreMenu async locale switching', () => {
       if (shouldFail) throw new Error('network error')
       return messages[locale as keyof typeof messages]
     })
-    vi.doMock('./loadLocale.js', () => ({ loadLocaleMessages: loadMock }))
+    vi.doMock('./loadLocale.js', () => ({ loadLocaleMessages: loadMock, recoverStaleLocaleAsset: vi.fn(() => false) }))
     const { default: MorePanel } = await import('../app/MorePanel.vue')
     const { DIALOG_INLINE_KEY } = await import('../shared/dialog.js')
     const i18n = createI18n({
@@ -301,7 +365,7 @@ describe('useMoreMenu async locale switching', () => {
     await vi.waitFor(() => {
       expect(i18n.global.locale).toBe('en')
     })
-    expect(loadMock).toHaveBeenLastCalledWith('en', { explicitReload: true })
+    expect(loadMock).toHaveBeenLastCalledWith('en')
     expect(localStorage.getItem('wotb-lang')).toBe('en')
     expect(wrapper.find('[data-testid="more-language-error"]').exists()).toBe(false)
     wrapper.unmount()

@@ -15,7 +15,7 @@ import './styles/playback-shared.css'
 import './styles/playback-mobile.css'
 import './styles/playback-workspace.css'
 import './styles/playback-workspace-3d.css'
-import { loadLocaleMessages } from './locales/loadLocale.js'
+import { loadLocaleMessages, recoverStaleLocaleAsset } from './locales/loadLocale.js'
 import { readLocale } from './i18n/locale-preference.js'
 import { sectionTitleKey, viewFromRoute } from './app/navigation.js'
 import { useAuth } from './composables/useAuth.js'
@@ -77,5 +77,6 @@ bootstrap()
   .then(() => window.dispatchEvent(new CustomEvent('wotb:bootstrap', { detail: 'ready' })))
   .catch(error => {
     console.error('[startup]', error)
+    recoverStaleLocaleAsset(error)
     window.dispatchEvent(new CustomEvent('wotb:bootstrap', { detail: 'failed' }))
   })
