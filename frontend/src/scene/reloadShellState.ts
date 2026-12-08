@@ -209,11 +209,15 @@ export function shellStatesAt(
     if (m.kind === 'count') {
       const c = Number(m.e.count);
       if (Number.isFinite(c) && c >= 0 && c <= n) {
-        // 权威发数与本地预测去重（服务器完成快照可能比预估结束早一拍到达）：
-        // - 同一事件（begin 自带的 f4）只更新发数，不注销刚建立的相位；
-        // - 发数变化 = 服务器已包含/撤销这次装填的结算 → 注销预测，避免 end 再 +1；
-        // - 发数不变 = 纯时长/状态快照（如 GSOR 夹内完成时下发的下一发节奏）→ 保留相位。
-        if (active && m.e !== active && c !== loaded) {
+        // 状态快照与本地预测去重（服务器完成快照可能比预估结束早一拍到达）：
+        // - 只处理合成的 phase=0（reload_states）；旧 WASM 的 f2 发数修正行为保持不变；
+        // - 只有快照发数达到**本次相位的完成态**才注销预测（f2=6 补回一发 / f2=3 补满整夹），
+        //   避免 end 再 +1；发数未达完成态（中途校正）或不变的时长快照都保留相位。
+        const confirmsCompletion = !!active && (
+          (active.phase === PHASE_DRUM_SHELL && c > loaded)
+          || (active.phase === PHASE_START && c >= n)
+        );
+        if (active && m.e !== active && m.e.phase === PHASE_STATE_SNAPSHOT && confirmsCompletion) {
           active = null;
           ready = 0;
           dur = 0;

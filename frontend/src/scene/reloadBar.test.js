@@ -147,6 +147,22 @@ describe('reloadBar · 状态快照与预估结束去重', () => {
     // 预估结束后：f2=7 不补弹，仍只有 1 发
     expect(states(shellStatesAt(ev, [], 12.6, 3))).toEqual(['full', 'empty', 'empty'])
   })
+
+  it('旧版 WASM（无 reload_states）：f2=1 发数校正不取消进行中的整夹装填', () => {
+    // 3 发夹 f2=3（8s）进行中，12s 仅有一条 f2=1 发数校正（不是完成快照）：旧行为保持装填。
+    const ev = [clip(10, 7, 8), ammo(12, 7, 1)]
+    const mid = shellStatesAt(ev, [], 12.1, 3)
+    expect(states(mid)).toEqual(['loading'])
+    expect(mid[0].progress).toBeCloseTo((12.1 - 10) / 8, 6)
+    expect(states(shellStatesAt(ev, [], 18, 3))).toEqual(['full', 'full', 'full'])
+  })
+
+  it('状态快照发数未达本次完成态（中途校正）不取消整夹装填', () => {
+    // f2=3 整夹重装（满 3 发）进行中，12s 快照仅校正为 1 发：不得当作完成态注销。
+    const ev = [state0(0, 7, 20, 0), clip(10, 7, 8), state0(12, 7, 20, 1)]
+    expect(states(shellStatesAt(ev, [], 12.1, 3))).toEqual(['loading'])
+    expect(states(shellStatesAt(ev, [], 18, 3))).toEqual(['full', 'full', 'full'])
+  })
 })
 
 describe('reloadBar · 相位语义与筛选', () => {
