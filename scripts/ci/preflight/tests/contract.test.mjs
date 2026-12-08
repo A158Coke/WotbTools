@@ -23,6 +23,8 @@ test('actual owner rules, dot paths, shared inputs, ordinary docs and unsupporte
   assert.deepEqual(route('docs/README.md'), [])
   assert.ok(route('HISTORY.md').includes('frontend'))
   assert.deepEqual(route('frontend/.hidden/file'), ['frontend'])
+  assert.deepEqual(route('scripts/testing/probe-manifest.json'), ['frontend'])
+  assert.deepEqual(route('docs/research/testing/2026-11-11-ledger-stats.md'), ['frontend'])
   assert.deepEqual(route('scripts/pr-preflight.mjs'), ['deployment', 'frontend'])
   assert.deepEqual(route('frontend/src/platform/nativeBridgeContract.js'), ['android', 'frontend'])
   assert.deepEqual(route('deploy/agent/source.json'), ['android', 'frontend', 'windows'])

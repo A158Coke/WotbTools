@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { classifyProbeRun } from './probe-result.mjs';
+import { validateManifest } from './probe-manifest.mjs';
+import { migrations } from './ledger-data.mjs';
+
+const expected = [{ file: 'frontend/src/example.test.ts', name: 'suite > target' }];
+const source = 'frontend/src/example.ts';
+const good = { status: 0, signal: null };
+const failed = { status: 1, signal: null };
+const report = (tests, reason = 'passed', infrastructureErrors = []) => ({
+  schemaVersion: 1, tests, reason, infrastructureErrors,
+});
+const result = (process, document, baseline = false) =>
+  classifyProbeRun(process, document, expected, source, baseline).status;
+const pass = { ...expected[0], state: 'passed' };
+const fail = (error = {}) => ({
+  ...expected[0], state: 'failed',
+  errors: [{ name: 'AssertionError', stack: 'Error\n    at /repo/frontend/src/example.test.ts:1:1', ...error }],
+});
+
+test('requires the exact executed file and full name, even if Vitest exits zero', () => {
+  assert.equal(result(good, report([pass]), true), 'passed');
+  assert.equal(result(good, report([pass])), 'survived');
+  assert.equal(result(good, null, true), 'not-executed');
+  assert.equal(result(good, report([]), true), 'not-executed');
+  assert.equal(result(good, report([{ ...pass, state: 'skipped' }]), true), 'not-executed');
+  assert.equal(result(good, report([{ ...pass, name: 'suite > renamed' }]), true), 'not-executed');
+  assert.equal(result(good, report([pass, pass]), true), 'not-executed');
+});
+
+test('a timeout, cancellation, collection or hook failure never counts as a kill', () => {
+  const red = report([fail()], 'failed');
+  assert.equal(result({ ...failed, error: { code: 'ETIMEDOUT' } }, red), 'inconclusive');
+  assert.equal(result({ ...failed, signal: 'SIGTERM' }, red), 'inconclusive');
+  assert.equal(result(failed, report([fail()], 'failed', [{ message: 'fixture failed' }])), 'inconclusive');
+  assert.equal(result(failed, report([fail({ hookFailure: true })], 'failed')), 'inconclusive');
+  assert.equal(result(failed, report([pass], 'failed')), 'inconclusive');
+  assert.equal(result(failed, red, true), 'baseline-red');
+  assert.equal(result(failed, red), 'killed');
+});
+
+test('attributes a runtime error only when the changed source is its first frame', () => {
+  const runtime = (stack) => report([fail({ name: 'ReferenceError', stack })], 'failed');
+  assert.equal(result(failed, runtime('Error\n    at fixture (/repo/frontend/src/example.test.ts:1:1)')), 'inconclusive');
+  assert.equal(result(failed, runtime('Error\n    at render (/repo/frontend/src/example.ts:1:1)')), 'killed');
+});
+
+const manifest = JSON.parse(readFileSync(new URL('./probe-manifest.json', import.meta.url), 'utf8'));
+
+test('reuses the stable ledger mapping and rejects missing or duplicate probes', () => {
+  assert.equal(validateManifest(manifest, migrations).size, migrations.length);
+  assert.throws(() => validateManifest({ ...manifest, probes: manifest.probes.slice(1) }, migrations), /缺少清单定义/);
+  assert.throws(() => validateManifest({ ...manifest, probes: [...manifest.probes, manifest.probes[0]] }, migrations), /重复/);
+  const incomplete = [{ ...migrations[0], disposition: 'D' }, ...migrations.slice(1)];
+  assert.throws(() => validateManifest(manifest, incomplete), /缺少运行证据/);
+});
+
+test('the checked-in ledger report is current and read-only', () => {
+  execFileSync(process.execPath, [fileURLToPath(new URL('./ledger-stats.mjs', import.meta.url)), '--check']);
+});

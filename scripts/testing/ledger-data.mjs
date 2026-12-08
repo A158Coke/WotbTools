@@ -307,3 +307,75 @@ export const blocks = [
   { file: 'extractor.test', rows: [[{from:241,to:640},'K','case','审计范围外：数据契约组（资产产物/_metadata 契约，审计明文保留）','LOW']] },
   { file: 'texture-bake.test', rows: [[165,'K','case','审计范围外：数据契约（bake 库无网络调用负面守卫）','LOW']] },
 ];
+
+/** 延续历史 case 身份，按实际接替的子句记录。运行证据完整前保持 PARTIAL。 */
+export const migrations = [
+  {
+    "behaviorId": "armor-empty-occluders",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/scene/playbackScene.occlusion.test.js",
+      "caseId": "playbackScene.occlusion:228",
+      "clauses": [
+        "empty-world-draw"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playbackScene.occlusion.test.js",
+          "name": "Sniper 穿深着色接线 > 零遮挡快速路径：走廊内无遮挡物时跳过世界深度重绘"
+        }
+      ],
+      "after": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
+          "name": "armor renderer execution > skips world render for only the target and retains wall/vehicle occluders"
+        }
+      ]
+    },
+    "probeIds": [
+      "armor-empty-depth-pass",
+      "armor-occluder-count-rename"
+    ]
+  },
+  {
+    "behaviorId": "armor-rt-shrink",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/scene/playbackScene.occlusion.test.js",
+      "caseId": "playbackScene.occlusion:236",
+      "clauses": [
+        "shrink-after-ninety-frames"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playbackScene.occlusion.test.js",
+          "name": "Sniper 穿深着色接线 > RT 收缩滞回：需求持续减半才重建，防近距全尺寸 RT 挂满会话"
+        }
+      ],
+      "after": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
+          "name": "armor renderer execution > allocates bucketed targets, grows for a closer view, and releases each once"
+        }
+      ]
+    },
+    "probeIds": [
+      "armor-rt-shrink-at-89",
+      "armor-rt-shrink-at-91"
+    ]
+  }
+];

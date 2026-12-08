@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "seed": 827,
+  "probes": [
+    {
+      "id": "armor-empty-depth-pass",
+      "behaviorId": "armor-empty-occluders",
+      "kind": "semantic",
+      "domain": "scene",
+      "fault": "无遮挡物也提交世界深度绘制",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "if (count === 0) return",
+          "to": "if (count < 0) return"
+        },
+        "after": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "if (count === 0) return",
+          "to": "if (count < 0) return"
+        }
+      }
+    },
+    {
+      "id": "armor-occluder-count-rename",
+      "behaviorId": "armor-empty-occluders",
+      "kind": "rename",
+      "domain": "scene",
+      "fault": "对 drawOccluderDepth 中未导出、无属性简写的局部绑定做等价改名",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "const count = markOccluders(camera, vehicle, view, roots)\n    if (count === 0) return",
+          "to": "const occluderCount = markOccluders(camera, vehicle, view, roots)\n    if (occluderCount === 0) return"
+        },
+        "after": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "const count = markOccluders(camera, vehicle, view, roots)\n    if (count === 0) return",
+          "to": "const occluderCount = markOccluders(camera, vehicle, view, roots)\n    if (occluderCount === 0) return"
+        }
+      }
+    },
+    {
+      "id": "armor-rt-shrink-at-89",
+      "behaviorId": "armor-rt-shrink",
+      "kind": "semantic",
+      "domain": "scene",
+      "fault": "符合收缩条件时在第 89 帧提前重建 RT",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "if (++rtShrinkStreak >= 90)",
+          "to": "if (++rtShrinkStreak >= 89)"
+        },
+        "after": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "if (++rtShrinkStreak >= 90)",
+          "to": "if (++rtShrinkStreak >= 89)"
+        }
+      }
+    },
+    {
+      "id": "armor-rt-shrink-at-91",
+      "behaviorId": "armor-rt-shrink",
+      "kind": "semantic",
+      "domain": "scene",
+      "fault": "符合收缩条件时在第 91 帧延迟重建 RT",
+      "targets": {
+        "before": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "if (++rtShrinkStreak >= 90)",
+          "to": "if (++rtShrinkStreak >= 91)"
+        },
+        "after": {
+          "file": "frontend/src/scene/playback/armorHighlight.ts",
+          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "from": "if (++rtShrinkStreak >= 90)",
+          "to": "if (++rtShrinkStreak >= 91)"
+        }
+      }
+    }
+  ]
+}
