@@ -114,3 +114,12 @@ test('paired comparison retains invalid and missing outcomes and reports lost pr
   assert.equal(sceneResult.excluded[1].after, 'unpaired');
   assert.throws(() => compareProbeMatrices(before, { ...after, hashes: { manifest: 'drifted' } }), /同一固定清单/);
 });
+
+test('accepts only executed browser assertions without fixture or startup errors', () => {
+  const browserOracle = [{ runner: 'browser', file: 'frontend/scripts/browser-gate.mjs', name: 'scenario' }];
+  const red = { ...browserOracle[0], state: 'failed', errors: [{ name: 'BrowserAssertion', message: 'bad geometry' }] };
+  const apply = (result) => classifyProbeRun(failed, result, browserOracle, source, false).status;
+  assert.equal(apply(report([red], 'failed')), 'killed');
+  assert.equal(apply(report([red], 'failed', [{ message: 'fixture not ready' }])), 'inconclusive');
+  assert.equal(apply(report([{ ...red, name: 'different scenario' }], 'failed')), 'not-executed');
+});

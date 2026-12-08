@@ -32,14 +32,16 @@ export function validateManifest(manifest, migrations) {
     for (const role of ['before', 'after']) {
       const entries = oracles[role] ?? [];
       const seen = new Set();
-      for (const { runner, file, name, assertions } of entries) {
+      for (const { runner, file, name, assertions, fixtures = [] } of entries) {
         const key = JSON.stringify([file, name]);
-        requireThat(runner === 'vitest' && repoPath(file) && file.startsWith('frontend/')
-          && /\.test\.[cm]?[jt]sx?$/.test(file) && typeof name === 'string' && name.trim()
-          && Array.isArray(assertions) && assertions.length && new Set(assertions).size === assertions.length
-          && assertions.every((anchor) => typeof anchor === 'string' && !anchor.includes('\r')
-            && anchor.split('\n').at(-1).trimStart().startsWith('expect('))
-          && !seen.has(key), '测试入口或断言锚点重复或无效：' + behaviorId + ' ' + role);
+        const validRunner = runner === 'vitest' && file?.startsWith('frontend/src/') && /\.test\.[cm]?[jt]sx?$/.test(file)
+          || runner === 'browser' && file?.startsWith('frontend/scripts/') && file.endsWith('.mjs');
+        const witnesses = runner === 'browser' || Array.isArray(assertions) && assertions.length
+          && new Set(assertions).size === assertions.length && assertions.every((anchor) => typeof anchor === 'string'
+            && !anchor.includes('\r') && anchor.split('\n').at(-1).trimStart().startsWith('expect('));
+        requireThat(witnesses && validRunner && repoPath(file) && typeof name === 'string' && name.trim()
+          && Array.isArray(fixtures) && fixtures.every(repoPath) && !seen.has(key),
+        '测试入口重复或无效：' + behaviorId + ' ' + role);
         seen.add(key);
       }
     }

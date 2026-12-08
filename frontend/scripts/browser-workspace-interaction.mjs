@@ -1,5 +1,6 @@
 import { FIT_SCENARIOS, runFitScenario } from './browser-playback-fit.mjs'
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
+import { browserProbeScenario, writeBrowserProbe } from './browser-probe-report.mjs'
 import { parseScenarioArgs, selectShard } from './browser-scenario-args.mjs'
 import { SHELL_OVERLAY_SCENARIOS, MOBILE_PAGE_SCENARIOS, runShellOverlayScenario, runMobilePageScenario } from './browser-shell-overlays.mjs'
 import { DIALOG_SHEET_SCENARIOS, DRAWER_EXIT_SCENARIOS, runDialogSheetScenario, runDrawerExitScenario } from './browser-dialog-sheet.mjs'
@@ -29,6 +30,7 @@ import { FULLSCREEN_CLOCK_SCENARIOS, runFullscreenClock } from './browser-playba
 import { settingsScenarios, runRenderSettings } from './browser-render-settings.mjs'
 import { ASSET_DISK_CACHE_SCENARIOS, runAssetDiskCacheScenario } from './browser-asset-disk-cache.mjs'
 
+const probeScenario = browserProbeScenario()
 const chrome = findChrome()
 const { server, origin } = await startFixtureServer()
 let chromeCdp = null
@@ -82,7 +84,8 @@ try {
     : process.argv.includes('--mobile-visual')
     ? runs.filter(({ scenario }) => scenario.width < 900 && /^(roster-geometry|ws2d)-/.test(scenario.name))
     : nameFilter ? runs.filter(({ scenario }) => scenario.name.includes(nameFilter)) : runs
-  const selected = selectShard(base, scenarioArgs)
+  const selected = probeScenario ? runs.filter(({ scenario }) => scenario.name === probeScenario) : selectShard(base, scenarioArgs)
+  if (!selected.length) throw new Error('未知工作区探针场景：' + probeScenario)
   for (const { scenario, run } of selected) {
     try {
       await run()
@@ -96,6 +99,7 @@ try {
         failures: [error.message, ...(getLastPage() ? await getLastPage().diagnose().catch(() => []) : [])],
         viewport: `${scenario.width}x${scenario.height}`,
         xfail: scenario.xfail,
+        infrastructureErrors: [error.message],
       })
       if (scenario.name.startsWith('onboarding-')) console.error(`[browser-interaction-progress] ${scenario.name} FAILED: ${error.message}`)
     }
@@ -117,6 +121,16 @@ try {
         `${name} roster matrix: center must be twice the roster lane width (center=${center} square=${g.square.w})`)
     }
     results.push({ name: 'roster-fluid-width-matrix', failures, viewport: '1024 → 1600 → 1792' })
+  }
+  if (probeScenario) {
+    const result = results.find(({ name }) => name === probeScenario)
+    if (!result) throw new Error('工作区探针场景缺少执行结果：' + probeScenario)
+    const failures = result.failures.filter((failure) => failure.startsWith('playback timeline'))
+    writeBrowserProbe(import.meta.url, result.name, {
+      failures,
+      infrastructureErrors: result.infrastructureErrors ?? result.failures.filter((failure) => !failures.includes(failure)),
+      observations: { viewport: result.viewport, browser: await chromeCdp.client.send('Browser.getVersion', {}) },
+    })
   }
   let failed = 0
   let knownIssues = 0
@@ -148,4 +162,3 @@ try {
   await closeShellNavServer()
   await server.close()
 }
-

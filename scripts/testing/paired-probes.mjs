@@ -47,24 +47,25 @@ function expectedOracle(checkout, oracle) {
   return { ...oracle, assertionLines, assertionTags };
 }
 
-function runVitest(checkout, oracle, source, output, baseline) {
+function runOracle(checkout, oracle, source, output, baseline) {
   const frontend = path.join(checkout, 'frontend');
-  const reportPath = path.join(output, 'vitest.json');
+  const reportPath = path.join(output, oracle.runner + '.json');
   fs.mkdirSync(output);
-  const expected = expectedOracle(checkout, oracle);
+  const expected = oracle.runner === 'browser' ? oracle : expectedOracle(checkout, oracle);
   if (!expected) return { status: 'not-executed', reason: 'assertion-anchor-mismatch', expected: [oracle] };
   // Vitest 选测使用空格连接 suite/test。报告核对保留完整的层级与文件名。
-  const args = [reporter, oracle.file.slice('frontend/'.length),
+  const args = oracle.runner === 'browser' ? [path.join(checkout, oracle.file)] : [reporter, oracle.file.slice('frontend/'.length),
     '^' + escapeRegex(oracle.name.split(' > ').join(' ')) + '$'];
   const child = spawnSync(process.execPath, args, {
     cwd: frontend, encoding: 'utf8', timeout: 300_000, maxBuffer: 16 * 1024 * 1024,
-    env: { ...process.env, WOTB_PROBE_REPORT: reportPath, WOTB_PROBE_CHECKOUT: checkout },
+    env: { ...process.env, WOTB_PROBE_REPORT: reportPath, WOTB_PROBE_CHECKOUT: checkout, WOTB_PROBE_SCENARIO: oracle.name },
   });
-  fs.writeFileSync(path.join(output, 'vitest.log'), (child.stdout ?? '') + (child.stderr ?? ''));
+  fs.writeFileSync(path.join(output, oracle.runner + '.log'), (child.stdout ?? '') + (child.stderr ?? ''));
   let report;
   try { report = readJson(reportPath); } catch { /* 分类时显式记录缺报告。 */ }
   return {
     ...classifyProbeRun(child, report, [expected], source, baseline),
+    observations: report?.observations,
     reportSha256: fs.existsSync(reportPath) ? fileHash(reportPath) : null,
   };
 }
@@ -106,7 +107,7 @@ function runRole(checkout, probe, migration, role, output) {
   }
   const source = input(checkout, target.file);
   const original = fs.readFileSync(source);
-  const files = [...new Set([...oracles.map(({ file }) => file), ...migration.fixtures])];
+  const files = [...new Set([...oracles.flatMap(({ file, fixtures = [] }) => [file, ...fixtures]), ...migration.fixtures])];
   const inputs = {
     sourceSha256: digest(original),
     oracleAndFixtureSha256: Object.fromEntries(files.map((file) => [file, fileHash(input(checkout, file))])),
@@ -115,7 +116,7 @@ function runRole(checkout, probe, migration, role, output) {
   if (mutated === null) return { status: 'not-executed', reason: 'source-hash-or-anchor-mismatch', inputs };
   const parseIssues = parseMutation(checkout, source, mutated);
   if (parseIssues.length) return { status: 'invalid-mutation', reason: 'parse-error', parseIssues, inputs };
-  const run = (stage, baseline) => oracles.map((oracle, index) => runVitest(
+  const run = (stage, baseline) => oracles.map((oracle, index) => runOracle(
     checkout, oracle, target.file, path.join(output, stage + '-' + (index + 1)), baseline,
   ));
   fs.mkdirSync(output);
@@ -148,10 +149,13 @@ function runRole(checkout, probe, migration, role, output) {
   return { status, inputs, baseline, mutation, restored };
 }
 
-export function runPairedProbes({ checkout, role, manifestPath, output }) {
+export function runPairedProbes({ checkout, role, manifestPath, output, domain, ids }) {
   checkout = fs.realpathSync(checkout);
   const manifest = readJson(manifestPath);
   const migrationById = validateManifest(manifest, migrations);
+  const selected = manifest.probes.filter((probe) => (!domain || probe.domain === domain) && (!ids || ids.includes(probe.id)));
+  if (ids?.some((id) => !selected.some((probe) => probe.id === id))) throw new Error('指定探针未找到');
+  if (!selected.length) throw new Error('指定域没有探针：' + domain);
   const lock = path.join(git(checkout, 'rev-parse', '--absolute-git-dir'), 'wotb-probes.lock');
   fs.mkdirSync(lock);
   try {
@@ -161,7 +165,7 @@ export function runPairedProbes({ checkout, role, manifestPath, output }) {
     }
     fs.mkdirSync(output);
     const results = {
-      schemaVersion: 1, checkoutCommit: git(checkout, 'rev-parse', 'HEAD'), role, seed: manifest.seed,
+      schemaVersion: 1, checkoutCommit: git(checkout, 'rev-parse', 'HEAD'), role, domain: domain ?? null, seed: manifest.seed,
       hashes: {
         manifest: fileHash(manifestPath),
         lockfile: fileHash(input(checkout, 'frontend/pnpm-lock.yaml')),
@@ -172,7 +176,7 @@ export function runPairedProbes({ checkout, role, manifestPath, output }) {
       },
       node: process.version, platform: process.platform, probes: [],
     };
-    for (const probe of manifest.probes) {
+    for (const probe of selected) {
       const result = { id: probe.id, behaviorId: probe.behaviorId, domain: probe.domain, kind: probe.kind };
       const migration = migrationById.get(probe.behaviorId);
       const roles = role === 'both' ? ['before', 'after'] : [role];

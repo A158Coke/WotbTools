@@ -138,3 +138,9 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 `battleRuntime.seek.test.ts` 由真实 `installTransport().seekTo` 驱动。断开射击游标重定或 transient rewind 分别使行为测试失败，恢复后不补播历史且新射击和反馈只发生一次，替代原 seek 源码接线断言。
 
 `mapWorld.lifecycle.test.ts` 捕获地图销毁遗漏，`MapPreview3DPane.wiring.test.js` 捕获缺少地图会话加载，`vehicleRuntime.failure.test.ts` 捕获半装载模型诊断丢失，`heatmap.lifecycle.test.ts` 捕获已释放主热图引用未清空。逐个恢复源码后相关测试通过。
+
+## 历史台账缺口回填
+
+历史基线的 17 个未映射 case 已按固定 case ID 回填。9 项归入所有权或运行时数据契约，包括地图帧、WASM 版本、Android 来源配置与依赖边界。8 项归入行为处置，覆盖 2.5D 投影、回放标记、时间轴、车辆标签及详情侧栏。已存在真实挂载的两个标记用例继续验证其 DOM。时间轴已有两种真实宿主接替。其余行为项仍需相应故障与运行证据。
+
+两处名册冲突由历史 D 区间边界误包 R case 造成。对齐范围已收窄，名册死亡判据与 teardown 清旧行的测试分别经故障验证。此处的缺口和冲突为历史映射统计，不代表全量迁移已验收。
