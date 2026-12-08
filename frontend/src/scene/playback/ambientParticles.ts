@@ -69,6 +69,8 @@ export interface AmbientParticles {
   overLifeForce?: OverLifeForce
   repeatCount?: number
   prewarm?: number
+  /** Steady map rows: repeat force/wind layer-time windows on this period. */
+  forceCycle?: number
   sizeOverLife: Pair[]
   sizeOverLifeY?: Pair[]
   spinOverLife?: Pair[]

@@ -50,5 +50,8 @@ describe('map particle schema force/wind contract', () => {
     })).toBe(true)
     expect(particlesEntry({ ...steady, particleGravity: [[0, 1], [1, 2]] })).toBe(true)
     expect(particlesEntry({ ...steady, particleGravity: [[0, 1]] })).toBe(true)
+    expect(particlesEntry({ ...steady, forceCycle: 5 })).toBe(true)
+    expect(particlesEntry({ ...steady, forceCycle: 0 })).toBe(false)
+    expect(particlesEntry({ ...steady, forceCycle: -1 })).toBe(false)
   })
 })

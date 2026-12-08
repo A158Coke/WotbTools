@@ -84,6 +84,7 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
       && p.constantForces.length <= 4 && p.life + p.lifeVariation <= 6 && p.constantForces.every(f =>
         f && [1, 2].includes(f.mode) && triple(f.power) && pair(f.window) && f.window[0] >= 0 && f.window[1] >= f.window[0])))
     && (p.prewarm === undefined || (Number.isFinite(p.prewarm) && p.prewarm >= 0))
+    && (p.forceCycle === undefined || (finite(p.forceCycle) && p.forceCycle > 0))
     && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
     && (p.mapSingleCycle === undefined || (p.mapSingleCycle === true && p.birthWindow !== undefined
       && p.repeatCount === undefined && p.spawnWindow === undefined))

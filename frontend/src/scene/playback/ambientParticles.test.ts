@@ -22,6 +22,18 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('repeats steady force windows on the effect cycle', () => {
+    const steady = entry({ ...base, wind: undefined, mapFog: true,
+      constantForces: [{ mode: 2, power: [2, 0, 0], window: [0, 5] }] })
+    const material = makeParticleMaterial(steady, new THREE.Texture(), particleCycle(steady, 1))
+    expect(material.uniforms.uForceCycle.value).toBe(1000)
+    expect(material.vertexShader).toContain('mod(layerTime, uForceCycle)')
+    const explicit = entry({ ...steady, forceCycle: 12 })
+    expect(makeParticleMaterial(explicit, new THREE.Texture(), 1).uniforms.uForceCycle.value).toBe(12)
+    const finite = entry({ ...steady, mapSingleCycle: true, birthWindow: [0, 1] })
+    expect(makeParticleMaterial(finite, new THREE.Texture(), 1).uniforms.uForceCycle.value).toBe(0)
+  })
+
   it('uses finite deterministic births for a map burst and keeps the interval until a native restart', () => {
     const burst = entry({ ...base, wind: undefined, mapSingleCycle: true, birthWindow: [0.25, 0.5],
       startEvent: 'battleStart', offset: 12.125, stopAt: 12.25, stretchVelocity: [1, 0.8] })
