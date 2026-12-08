@@ -647,8 +647,8 @@ export const completedMigrations = [
   {
     caseId: 'BattlePlayback.coordinate:17',
     clauses: ['terrain-relief-marker-anchors'],
-    successor: 'frontend/src/composables/usePlaybackProjectionWiring.test.ts',
-    evidence: 'marker/transient 屏幕锚点与选择命中运行生产 composable；浮雕旁路注入使 3 条用例变红，选择改回平面映射会选中错误车辆。',
+    successor: 'frontend/src/composables/usePlaybackProjectionWiring.test.ts + frontend/src/components/BattlePlayback.integration.hud.test.js',
+    evidence: '真实宿主浮字锚点跟随浮雕（宿主改平面映射注入 → top 367.57 vs 225.59 变红）；选择点击以回退 ID 8 调用仍选 7，命中框外回退 8；浮雕旁路注入使 3 条用例变红。',
   },
   {
     caseId: 'BattlePlayback.coordinate:29',

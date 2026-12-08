@@ -145,7 +145,7 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 
 | 历史 case | 子句 | 接替者 | 故障注入 → 结果 |
 |---|---|---|---|
-| `BattlePlayback.coordinate:17` | marker/collision/transient 锚点走 2.5D 浮雕投影 | `composables/usePlaybackProjectionWiring.test.ts`（运行 `usePlaybackReplayData` / `usePlaybackVehicleProjection` / `usePlaybackVehicleSelection`） | 旁路 `projectedSemanticNorm` 的 relief 分支 → 3 条用例变红（0.625 vs 0.198）；命中测试改回平面映射 → 选中诱饵车 `8` 而不是目标 `7` |
+| `BattlePlayback.coordinate:17` | marker/collision/transient 锚点走 2.5D 浮雕投影 | `composables/usePlaybackProjectionWiring.test.ts`（投影/选择）+ `components/BattlePlayback.integration.hud.test.js`（真实宿主浮字） | 宿主浮字锚点：浮雕 `top=225.59` vs 平面 `367.57`；把宿主改回平面映射注入 → 变红；选择以回退 ID `8` 调用仍选 `7`，命中框外回退 `8`；旁路 relief → 3 条用例变红（0.625 vs 0.198） |
 | `BattlePlayback.coordinate:29` | 标注输入逆投影 + 文字正向放置 | 同上（运行 `semanticPoint` / `textInputStyle`） | 关闭 `reliefUnproject` 分支 → 语义点回退平面映射，断言变红 |
 | `BattlePlayback.integration:1182` | marker 真实位置 + renderBox 尺寸 | 同上（`markerStyle` 的 left/top/width/height） | 宽度/高度改用 `collisionFootprint` → 宽度断言变红（5.09px vs 10px） |
 | `PlaybackVehicleLabel:160` | HP/reload 同宽 token | `browser-playback-layout.mjs` 的 `3d-damage-overlay`（真实组件 computed style） | 初始两轨同为 64px；token 扰动到 96px 后两轨同步；reload 写死 72px → 场景失败（64px vs 72px） |

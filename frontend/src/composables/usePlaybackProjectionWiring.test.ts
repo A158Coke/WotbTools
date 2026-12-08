@@ -167,8 +167,13 @@ describe('2.5D 地形浮雕投影行为接线', () => {
           t: (key: string) => key,
         },
       )
-      selection.selectAt(7, projected.xNorm * RECT.width, projected.yNorm * RECT.height)
+      selection.selectAt(8, projected.xNorm * RECT.width, projected.yNorm * RECT.height)
+      // 坐标命中必须压过调用方传入的回退 ID（8）；若命中测试失效会选到 8。
       expect(selection.selectedAccountId.value).toBe(7)
+
+      // 负向对照：点击不在任何命中框内时，回退 ID 仍然生效。
+      selection.selectAt(8, 5, 5)
+      expect(selection.selectedAccountId.value).toBe(8)
     })
   })
 
