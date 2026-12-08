@@ -86,6 +86,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       uniform float uDuration;
       uniform float uRepeatCount;
       uniform float uPrewarm;
+      uniform float uForceCycle;
       uniform sampler2D uFrameRects;
       uniform float uFrameCount;
       uniform float uHasFrameAnim;
@@ -147,9 +148,12 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
             float particleTime = float(step) * stepTime + dt;
             worldDisplacement += worldSpeed * (dt * curveAt(uVelocityCurve, particleTime / aState.y));
             float layerTime = effectTime - age - uBirthStart + particleTime;
+            // Steady looping rows have no birthWindow/layerLoop clock of their
+            // own; repeat the authored force/wind windows on the effect cycle.
+            float forceTime = uForceCycle > 0.0 ? mod(layerTime, uForceCycle) : layerTime;
             #if FORCE_COUNT > 0
               for (int i = 0; i < FORCE_COUNT; i++) {
-                if (layerTime < uForceWindow[i].x || layerTime > uForceWindow[i].y) continue;
+                if (forceTime < uForceWindow[i].x || forceTime > uForceWindow[i].y) continue;
                 vec4 force = uNativeForces[i];
                 if (force.w == 1.0) worldSpeed *= max(vec3(0.0), vec3(1.0) - force.xyz * dt);
                 else worldSpeed.y -= force.x * dt;
@@ -157,7 +161,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
             #endif
             #if FREQUENCY_WINDS > 0
               for (int i = 0; i < FREQUENCY_WINDS; i++) {
-                if (layerTime < uFrequencyWindWindow[i].x || layerTime > uFrequencyWindWindow[i].y) continue;
+                if (forceTime < uFrequencyWindWindow[i].x || forceTime > uFrequencyWindWindow[i].y) continue;
                 vec4 wind = uFrequencyWindPower[i];
                 vec2 timing = uFrequencyWindTiming[i];
                 vec3 worldWind = mat3(modelMatrix) * wind.xyz;
@@ -184,7 +188,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
               worldSpeed.y -= curveAt(uParticleGravity, particleTime / aState.y) * dt;
             #endif
             #if SIMPLE_FORCE
-              vec3 acceleration = vec3(curveAt(uSimpleX, layerTime), curveAt(uSimpleY, layerTime), curveAt(uSimpleZ, layerTime));
+              vec3 acceleration = vec3(curveAt(uSimpleX, forceTime), curveAt(uSimpleY, forceTime), curveAt(uSimpleZ, forceTime));
               worldSpeed += (uSimpleIsWorldAligned == 1 ? vec3(acceleration.x, acceleration.z, -acceleration.y)
                 : mat3(modelMatrix) * uLocalFacing * acceleration) * (dt * curveAt(uSimpleOverLife, particleTime / aState.y));
             #endif
@@ -345,6 +349,9 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
   while (windEnd.length < MAX_WINDS) windEnd.push(-1)
   const frameTex = frameTexture(p.frames)
   const identity: Pair[] = [[0, 1]]
+  // Steady map rows carry an explicit forceCycle from the map build path so
+// restarting scene effects reapply their authored wind/gravity windows.
+  const forceCycle = p.forceCycle ?? 0
   const usesForceLoop = Boolean((p.constantForces?.length ?? 0) > 0 || p.simpleForce || p.particleGravity
     || (p.frequencyWinds?.length ?? 0) > 0 || p.overLifeForce || (p.spinSegments?.keys.length ?? 0) > 0)
   const rawForceSteps = usesForceLoop ? Math.max(0, Math.ceil((p.life + p.lifeVariation) * 60)) : 0
@@ -414,6 +421,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uDuration: { value: p.layerLoop ? mapParticleLoopCycle(p.duration) : p.duration },
       uRepeatCount: { value: p.repeatCount ?? 0 },
       uPrewarm: { value: p.prewarm ?? 0 },
+      uForceCycle: { value: forceCycle },
       uColor: { value: new THREE.Vector3(...p.color) },
       uHasColorCurve: { value: p.colorOverLife ? 1 : 0 },
       uColorCurveR: { value: curveUniform(p.colorOverLife?.[0] ?? identity) },

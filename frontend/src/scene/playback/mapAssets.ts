@@ -170,7 +170,7 @@ export async function assembleMapScenery(gltf: ParsedGltf, ctx: MapAssemblyConte
       usedMaterialIndices,
     }),
     buildAmbientSprites(gltf, activeVariant, builderOpts),
-    buildAmbientParticles(gltf, activeVariant, builderOpts),
+    buildAmbientParticles(gltf, activeVariant, { ...builderOpts, mapParticles: true }),
     buildAttachmentMeshParticles({ scene: gltf.scene, parser: (gltf.parser ?? undefined) as GLTF['parser'] | undefined },
       row => matchesMapVariant(row, activeVariant), builderOpts),
   ]);
