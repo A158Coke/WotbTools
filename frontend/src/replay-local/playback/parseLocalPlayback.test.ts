@@ -96,6 +96,7 @@ describe('parseLocalPlayback', () => {
       ...f.playback!,
       meta: { ...f.playback!.meta, t_start: clock.startRaw - 20 },
       reloads: [{ eid: vehicle.eid, clock: clock.startRaw + 10, phase: 3, duration_s: 8, count: null }],
+      reload_states: [{ eid: vehicle.eid, clock: clock.startRaw, duration_s: 8, count: 1 }],
       reload_effective: [{ eid: vehicle.eid, clock: clock.startRaw, duration_s: 4 }],
       shots: [],
     }
@@ -103,6 +104,7 @@ describe('parseLocalPlayback', () => {
     const out = await parseLocalPlayback(new Uint8Array([1]), { tankopedia })
     expect(out.reloadTelemetry?.timeOrigin).toBe(clock.startRaw)
     expect(out.reloadTelemetry?.reloads).toBe(raw.reloads)
+    expect(out.reloadTelemetry?.reload_states).toBe(raw.reload_states)
     expect(out.reloadTelemetry?.reload_effective).toBe(raw.reload_effective)
     const at = createReloadStateResolver(out.reloadTelemetry)
     expect(at(vehicle.eid, out.reloadTelemetry!.timeOrigin + 12)).toEqual([{ state: 'loading', progress: 0.5 }])

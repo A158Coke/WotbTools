@@ -71,6 +71,7 @@ export async function parseLocalPlayback(
       eid, account_id, team, tank_id, shell_ids, max_hp, config_idx, burst_size, turret_local, gun_local,
     }) => ({ eid, account_id, team, tank_id, shell_ids, max_hp, config_idx, burst_size, turret_local, gun_local })),
     reloads: playback.reloads,
+    reload_states: playback.reload_states,
     reload_effective: playback.reload_effective,
     shots: playback.shots,
   } : null
