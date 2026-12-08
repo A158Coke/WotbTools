@@ -230,15 +230,9 @@ describe('PR4 Blocker 2 — Fullscreen（原生 API + resize 契约）', () => {
       .join(String.fromCharCode(10))
   }
 
-  it('车体不再参与防重叠布局（marker 只按真实位置摆放；位移与虚线整体删除）', () => {
-    const src = readPlaybackSource()
-    const projectionSrc = readFileSync(resolve(process.cwd(), 'src/composables/usePlaybackVehicleProjection.ts'), 'utf8')
-    expect(src).not.toContain('computeTankCollisionLayout')
-    expect(src).not.toContain('presentationOffset')
-    expect(projectionSrc).toContain('state.markerSize.renderBox.width')
-    expect(src).not.toContain('state.markerSize.collisionFootprint.width * view.scale')
-  })
-
+  // [827:marker-renderbox] 真实位置 + renderBox 接线由
+  // composables/usePlaybackProjectionWiring.test.ts 的运行代码断言接替（历史 case
+  // BattlePlayback.integration:1182）；这里不再读取生产源码文本。
   it('keeps the mobile and pc breakpoints strictly complementary', () => {
     const src = readPlaybackSource()
     const mobileMax = /max-width:\s*([\d.]+)px\)/.exec(PLAYBACK_MOBILE_QUERY)

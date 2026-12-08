@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { blocks, migrations } from './ledger-data.mjs';
+import { blocks, completedMigrations, migrations } from './ledger-data.mjs';
 import { validateManifest } from './probe-manifest.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -173,6 +173,14 @@ md += '\n## 已登记的行为接替子句\n\n';
 md += '| 历史 case ID | 子句 | 处置 | validation_status | 探针 ID |\n|---|---|---|---|---|\n';
 for (const { legacy, disposition, validationStatus, probeIds } of migrations) {
   md += '| ' + [legacy.caseId, legacy.clauses.join('、'), disposition, validationStatus, probeIds.join('、')].join(' | ') + ' |\n';
+}
+
+md += '\n## 已完成的行为接替（未纳入固定探针清单）\n\n';
+md += '| 历史 case ID | 子句 | 接替者 | 运行/故障注入证据 |\n|---|---|---|---|\n';
+for (const { caseId, clauses, successor, evidence } of completedMigrations) {
+  const known = inv.files.some(({ cases }) => cases.some(({ id }) => id === caseId));
+  if (!known) throw new Error('已完成接替引用了未知历史 case：' + caseId);
+  md += '| ' + [caseId, clauses.join('、'), '`' + successor + '`', evidence].join(' | ') + ' |\n';
 }
 
 const reportPath = path.join(REPO, 'docs/research/testing/2026-11-11-ledger-stats.md');
