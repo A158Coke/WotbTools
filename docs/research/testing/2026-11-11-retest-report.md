@@ -119,3 +119,8 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 - `tankScene.context.test.ts` 捕获缺失 context lost 监听、清理遗漏及目标代际未失效；`browser-armor-mobile.mjs armor-context-lost-init` 在 Chrome 实跑通过。
 - `occlusionTracer.behavior.test.ts` 在飞行结束时间点检查释放，捕获将 `>=` 改为 `>`。`sessionLifecycle.prewarm.test.ts` 捕获等待挂载期间代际切换后仍继续构建。
 - 距离与相机预设测试直接走生产 binder。破坏相机方向或丢弃用户取景会失败。名册旧冲突来自历史 D 范围边界把两个 R case 纳入，现按旧 ID 排除，`hudFeed.roster.test.ts` 捕获缺失死亡判据与未清旧会话行。
+### 其余生命周期故障复核
+
+`battleRuntime.seek.test.ts` 由真实 `installTransport().seekTo` 驱动。断开射击游标重定或 transient rewind 分别使行为测试失败，恢复后不补播历史且新射击和反馈只发生一次，替代原 seek 源码接线断言。
+
+`mapWorld.lifecycle.test.ts` 捕获地图销毁遗漏，`MapPreview3DPane.wiring.test.js` 捕获缺少地图会话加载，`vehicleRuntime.failure.test.ts` 捕获半装载模型诊断丢失，`heatmap.lifecycle.test.ts` 捕获已释放主热图引用未清空。逐个恢复源码后相关测试通过。
