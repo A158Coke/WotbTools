@@ -8,7 +8,7 @@
 |---|---|
 | `scripts/testing/classify-source-text-tests.mjs` | 结构化扫描 frontend/src 全部 `*.test.*`，按用例粒度分类「引用生产源码文本」的断言；输出逐例清单 JSON。用例切块会跳过注释、字符串与正则字面量（源码守卫常用的 `/...\{.../` 不再截断用例体）；边界未闭合的用例记入 `parseAnomalies`，不静默判成非文本测试；Windows CRLF 检出统一归一为 LF。仍非完整 AST，逐例处置需人工复核（见台账）。 |
 | `scripts/testing/source-text-probes.mjs` | 对每个「生产源文件 → 读取方测试集合」执行语义变异探针（FLIP_CMP / NUM_OFF，变异点必须落在注释/字符串区间外）与等价重命名探针。变异先过解析校验：不可解析的变异记 invalid，不计入捕获率；vitest 非零退出但无断言失败（转换/收集错误、超时）记 invalid/inconclusive。等价重命名按 TypeScript symbol 的绑定身份，只改声明与同 symbol 引用（保留关键字、属性键、字符串与对外导出名）；内置 `from` 负面控制自检（整词替换会破坏 import，绑定重命名不会）。固定 seed=827；未变异基线必须全绿否则跳过该源并如实记录。 |
-| `scripts/testing/source-text-inventory.json` | 分类器输出快照（生成于 2026-11-16，PR #957 head）。 |
+| `scripts/testing/source-text-inventory.json` | 分类器输出快照（当前树；2026-12-08 重新生成，671 扫描 / 80 读取源 / 217 文本断言）。 |
 | `scripts/testing/probe-matrix-*.json` | 探针原始矩阵；各组来源提交见下表，不代表同一棵树。 |
 
 历史矩阵复现使用生成该矩阵时的 runner。干净 checkout → `node scripts/testing/classify-source-text-tests.mjs` → `node scripts/testing/source-text-probes.mjs --inventory ... --out ...`。探针在独立检出上运行（会临时改写生产源文件），不要在未提交工作区运行。
@@ -139,8 +139,59 @@ Vue 矩阵由 `source-text-probes.mjs` 写出 `sourceCommit`、inventory SHA-256
 
 `mapWorld.lifecycle.test.ts` 捕获地图销毁遗漏，`MapPreview3DPane.wiring.test.js` 捕获缺少地图会话加载，`vehicleRuntime.failure.test.ts` 捕获半装载模型诊断丢失，`heatmap.lifecycle.test.ts` 捕获已释放主热图引用未清空。逐个恢复源码后相关测试通过。
 
+## 剩余 R 项行为接替（2026-12-08，main `cfd3f76bf`）
+
+历史回填的 5 个 R 用例已从源码文本守卫替换为运行生产代码的接替者，并完成故障注入抽查。分类器在新树上的快照为 **671 扫描测试文件 / 80 读取生产源码 / 217 文本断言用例（parseAnomalies=0）**；`source-text-inventory.json` 已按该树重新生成（原 2026-11-18 快照为 524/78/234）。
+
+| 历史 case | 子句 | 接替者 | 故障注入 → 结果 |
+|---|---|---|---|
+| `BattlePlayback.coordinate:17` | marker/collision/transient 锚点走 2.5D 浮雕投影 | `composables/usePlaybackProjectionWiring.test.ts`（投影/选择）+ `components/BattlePlayback.integration.hud.test.js`（真实宿主浮字） | 宿主浮字锚点：浮雕 `top=225.59` vs 平面 `367.57`；把宿主改回平面映射注入 → 变红；选择以回退 ID `8` 调用仍选 `7`，命中框外回退 `8`；旁路 relief → 3 条用例变红（0.625 vs 0.198） |
+| `BattlePlayback.coordinate:29` | 标注输入逆投影 + 文字正向放置 | 同上（运行 `semanticPoint` / `textInputStyle`） | 关闭 `reliefUnproject` 分支 → 语义点回退平面映射，断言变红 |
+| `BattlePlayback.integration:1182` | marker 真实位置 + renderBox 尺寸 | 同上（`markerStyle` 的 left/top/width/height） | 宽度/高度改用 `collisionFootprint` → 宽度断言变红（5.09px vs 10px） |
+| `PlaybackVehicleLabel:160` | HP/reload 同宽 token | `browser-playback-layout.mjs` 的 `3d-damage-overlay`（真实组件 computed style） | 初始两轨同为 64px；token 扰动到 96px 后两轨同步；reload 写死 72px → 场景失败（64px vs 72px） |
+| `PlayerDetailDrawer:448` | 桌面顶栏偏移 + 手机 sheet 层级 | `browser-drawer-tables.mjs`（真实宿主 computed style） | 桌面 `top` 改为 56px → 失败（期望 `--header-h` + `--space-2`）；手机 backdrop `z-index` 改为 5 → 失败（期望 `--z-sheet` = 400） |
+
+`PlaybackTimeline:47` 已有两个真实宿主与三类故障证据，和另外五条固定探针映射一同完成了下节的 Before/After 审计。上表五项另有各自的故障注入记录。
+
+## 固定清单完整 After 对照（2026-12-09）
+
+`ci-gate.yml` 手动审计对照 `50103803f87005358c7e0c5a3b611cb434182cb6` 与 `4c91c707fae52105f7c6af655c2dbdb4a9168321`。按该候选提交中的固定清单和台账映射逐条核对日志，19 个样本均取得有效的 Before/After 结果，排除 0 项。[Actions Frontend job](https://github.com/A158Coke/WotbTools/actions/runs/48116253283/job/147654815796)
+
+| 域 | 类型 | 声明/有效 | Before 捕获 | After 捕获 | 丢失保护 |
+|---|---|---|---|---|---|
+| scene | semantic | 12/12 | 7 | **12** | 0 |
+| scene | rename | 1/1 | 1（误报） | **0** | — |
+| css | semantic | 3/3 | 2 | **3** | 0 |
+| css | rename | 0/0 | — | — | — |
+| vue | semantic | 3/3 | 3 | **3** | 0 |
+| vue | rename | 0/0 | — | — | — |
+
+逐例：12 个 `killed→killed`、6 个 `survived→killed`（scene 5、css 1）、1 个 rename `killed→survived`（误报消除）；无语义保护丢失。以下是从 Frontend job 日志逐项核对的结果。复测报告记录本次运行的人工核验，台账校验器仅验证映射结构。
+
+| 历史 case ID | 探针 ID | Before | After |
+|---|---|---|---|
+| `playbackScene.occlusion:228` | `armor-empty-depth-pass` | killed | killed |
+| `playbackScene.occlusion:228` | `armor-occluder-count-rename` | killed | survived |
+| `playbackScene.occlusion:236` | `armor-rt-shrink-at-89` | killed | killed |
+| `playbackScene.occlusion:236` | `armor-rt-shrink-at-91` | killed | killed |
+| `playbackScene.occlusion:228` | `armor-occluders-not-counted` | killed | killed |
+| `playbackScene.occlusion:236` | `armor-rt-exact-quarter-excluded` | killed | killed |
+| `playbackScene.occlusion:236` | `armor-rt-over-quarter-admitted` | killed | killed |
+| `playbackScene.occlusion:236` | `armor-rt-shrink-not-reset` | survived | killed |
+| `glass-accessibility:23` | `glass-tier-two-hardcoded` | killed | killed |
+| `glass-accessibility:23` | `glass-contrast-tier-three-uses-tier-two` | survived | killed |
+| `glass-accessibility:36` | `glass-contrast-border-uses-surface` | killed | killed |
+| `sceneryMaterials:771` | `ground-softness-scalar` | killed | killed |
+| `sceneryMaterials:771` | `ground-softness-swapped` | survived | killed |
+| `sceneryMaterials:771` | `ground-normalization-misses-layer` | survived | killed |
+| `sceneryMaterials:771` | `ground-height-blend-disabled` | survived | killed |
+| `sceneryMaterials:771` | `ground-only-first-layer` | survived | killed |
+| `PlaybackTimeline:47` | `timeline-ua-margin` | killed | killed |
+| `PlaybackTimeline:47` | `timeline-narrow-range` | killed | killed |
+| `PlaybackTimeline:47` | `timeline-loses-touch-scrubbing` | killed | killed |
+
 ## 历史台账缺口回填
 
-历史基线的 17 个未映射 case 已按固定 case ID 回填。9 项归入所有权或运行时数据契约，包括地图帧、WASM 版本、Android 来源配置与依赖边界。8 项归入行为处置，覆盖 2.5D 投影、回放标记、时间轴、车辆标签及详情侧栏。已存在真实挂载的两个标记用例继续验证其 DOM。时间轴已有两种真实宿主接替。其余行为项仍需相应故障与运行证据。
+历史基线的 17 个未映射 case 已按固定 case ID 回填。9 项归入所有权或运行时数据契约，包括地图帧、WASM 版本、Android 来源配置与依赖边界。8 项归入行为处置，覆盖 2.5D 投影、回放标记、时间轴、车辆标签及详情侧栏。已存在真实挂载的两个标记用例继续验证其 DOM。时间轴已有两种真实宿主接替。另五项的接替与故障证据见上文。
 
 两处名册冲突由历史 D 区间边界误包 R case 造成。对齐范围已收窄，名册死亡判据与 teardown 清旧行的测试分别经故障验证。此处的缺口和冲突为历史映射统计，不代表全量迁移已验收。

@@ -91,6 +91,24 @@ test('rejects declared closure and deletion even with plausible hashes and renam
   assert.throws(() => validateManifest(definition, [{ ...claimed, disposition: 'D' }]), /须核验实际运行证据/);
 });
 
+test('a successful historical run cannot close an unaudited probe', () => {
+  const [entry] = migrations;
+  const probe = { ...manifest.probes[0], id: 'probe-added-after-audit' };
+  const definition = { ...manifest, probes: [probe] };
+  const candidate = { ...entry, probeIds: [probe.id] };
+  const runtimeEvidence = {
+    runId: 48116253283,
+    beforeCommit: '50103803f87005358c7e0c5a3b611cb434182cb6',
+    afterCommit: '4c91c707fae52105f7c6af655c2dbdb4a9168321',
+    conclusion: 'success',
+  };
+  assert.equal(validateManifest(definition, [candidate]).size, 1);
+  assert.throws(
+    () => validateManifest(definition, [{ ...candidate, validationStatus: 'DONE', runtimeEvidence }]),
+    /结项须核验实际运行证据/,
+  );
+});
+
 test('the checked-in ledger report is current and read-only', () => {
   execFileSync(process.execPath, [fileURLToPath(new URL('./ledger-stats.mjs', import.meta.url)), '--check']);
 });
