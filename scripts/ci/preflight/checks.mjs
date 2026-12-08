@@ -39,7 +39,7 @@ export function checks(opts, input, owners, catalog) {
   add('duplicates', ['frontend', 'bash', '../' + dir + 'duplicates.sh'], ['install'])
   add('wasm', ['.', 'bash', 'scripts/fetch-agent-wasm.sh'], [], { owner: 'frontend', applies: fe || extra, fast: extra })
   add('preflight-tests', ['.', 'node', '--test', 'scripts/ci/preflight/tests/*.test.mjs'], ['install'],
-    { owner: 'frontend', applies: fe, fast: fe && input.changes.some(c => c.path.includes('preflight')) })
+    { owner: 'frontend', applies: fe, fast: fe && input.changes.some(c => (c.path.includes('preflight') || c.path.startsWith('scripts/testing/'))) })
 
   if (quick) {
     const sources = input.changes.filter(c => c.status !== 'D' && /^frontend\/src\/.*\.(vue|[cm]?[jt]sx?)$/.test(c.path))

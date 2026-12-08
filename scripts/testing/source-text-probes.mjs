@@ -1,35 +1,34 @@
 #!/usr/bin/env node
 /**
- * Issue #827 Step 0 — 源码文本断言效力探针。
- *
- * 对每个「生产源文件 → 读取它的测试文件集合」执行：
- *  - 语义变异探针：翻转比较运算符 / 数值字面量偏移（真实语义变更），
- *    跑读取方测试，变红 = 捕获（killed）。
- *  - 等价重命名探针：按 **AST 绑定身份** 重命名一个未导出的局部标识符
- *    （语义不变；不再做整文件词替换——那会改 import 关键字、对象键、
- *    字符串和对外导出名），变红 = 误报（false positive）。
- *
- * 诚实分类（#827 复测 review P2）：
- *  - 变异后源码先过解析校验；解析失败 = invalid，不计入捕获率；
- *  - vitest 退出码非零但没有任何断言失败（转换/收集错误、超时、基础设施
- *    异常）= invalid/inconclusive，不计入捕获率；
- *  - 只有真实断言失败才算 killed。
- *
- * 基线先行：源文件未变异时读取方测试必须全绿；否则该源标记 baselineRed 并跳过。
- * 固定 seed，可重复；变异只在工作区文件上临时生效，每个探针后立即还原。
- *
- * 用法:
- *   node scripts/testing/source-text-probes.mjs --inventory <inventory.json> \
- *     --out <matrix.json> [--max-semantic 6] [--max-rename 3] [--filter <path-substr>]
+ * #827 探针候选发现及固定清单执行。
+ * --inventory ... --out ... 只生成候选，评分使用 --manifest。
  */
-
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+
+import { parseArgs } from 'node:util';
+
+if (process.argv.includes('--manifest')) {
+  const { values } = parseArgs({ options: {
+    manifest: { type: 'string' }, checkout: { type: 'string' },
+    role: { type: 'string' }, out: { type: 'string' },
+  } });
+  if (!['before', 'after', 'both'].includes(values.role) || !values.out || !values.checkout || !values.manifest) {
+    throw new Error('配对执行需要 --manifest、--checkout、--role before|after|both 和 --out');
+  }
+  const { runPairedProbes } = await import('./paired-probes.mjs');
+  process.exit(runPairedProbes({
+    checkout: path.resolve(values.checkout),
+    role: values.role,
+    manifestPath: path.resolve(values.manifest),
+    output: path.resolve(values.out),
+  }) ? 0 : 1);
+}
+
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const FRONTEND = path.join(REPO, 'frontend');
@@ -372,178 +371,25 @@ function renameSelfCheck() {
   }
 }
 
-// ---------- vitest 执行 ----------
-// vitest JSON 报告写到系统临时目录：这是运行期草稿，不属于仓库内容。
-const tmpOut = path.join(os.tmpdir(), 'wotb-probe-last-run.json');
-function runVitest(testFilesRel) {
-  const files = [...testFilesRel].map((f) => f.replace(/^frontend\//, ''));
-  if (fs.existsSync(tmpOut)) fs.rmSync(tmpOut);
-  let status = 0;
-  let timedOut = false;
-  try {
-    execFileSync('pnpm', ['exec', 'vitest', 'run', ...files, '--reporter=json', `--outputFile=${tmpOut}`], {
-      cwd: FRONTEND,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 300000,
-      shell: process.platform === 'win32',
-    });
-  } catch (e) {
-    status = e.status ?? 1;
-    timedOut = !!(e.signal || e.killed || e.code === 'ETIMEDOUT');
-  }
-  let report = null;
-  if (fs.existsSync(tmpOut)) {
-    try { report = JSON.parse(fs.readFileSync(tmpOut, 'utf8')); } catch { report = null; }
-  }
-  const failed = [];
-  let assertionFailures = 0;
-  let suiteErrors = 0;
-  if (report) {
-    for (const tr of report.testResults || []) {
-      const assertionResults = tr.assertionResults || [];
-      for (const ar of assertionResults) {
-        if (ar.status === 'failed') {
-          assertionFailures++;
-          failed.push(ar.fullName?.slice(0, 160) || ar.title?.slice(0, 160) || '(unknown)');
-        }
-      }
-      if (tr.status === 'failed' && !assertionResults.some((a) => a.status === 'failed')) suiteErrors++;
-    }
-    if (typeof report.numFailedTests === 'number' && report.numFailedTests > assertionFailures) {
-      assertionFailures = report.numFailedTests;
-    }
-  }
-  const red = status !== 0;
-  const killed = assertionFailures > 0;                        // 真正的断言失败
-  const invalid = !killed && red && !timedOut && (suiteErrors > 0 || !report);   // 变异本身编译/收集失败
-  const inconclusive = !killed && !invalid && red;              // 其余非零退出：超时/基础设施异常，不计 killed
-  return { red, killed, failed, timedOut, suiteErrors, invalid, inconclusive, status };
-}
+const selfCheck = renameSelfCheck();
+if (!selfCheck.ok || !vueSfc) throw new Error('候选生成自检失败或缺少 Vue 编译器');
+if (!entries.length) throw new Error('inventory 未选中任何候选源文件');
 
-// ---------- 主循环 ----------
-const sha256File = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const matrix = {
-  seed: SEED, generatedAt: new Date().toISOString().slice(0, 10),
-  maxSemantic: MAX_SEMANTIC, maxRename: MAX_RENAME,
-  // 证据来源：矩阵结果只对这两个输入成立（源码树提交 + inventory 字节）。
-  // 变异 index 是源码 UTF-8 文本的字符偏移；读取方/源内容变化后必须重跑，不能沿用旧矩阵。
-  sourceCommit: (() => {
-    try { return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim(); }
-    catch { return null; }
-  })(),
-  inventorySha256: sha256File(inventoryPath),
-  selfCheck: renameSelfCheck(),
-  sources: [],
-};
-function saveMatrix() {
-  fs.writeFileSync(outPath, JSON.stringify(matrix, null, 2));
-}
-if (!matrix.selfCheck.ok) console.error(`# SELF-CHECK FAILED ${JSON.stringify(matrix.selfCheck)}`);
-// 逐源增量落盘：单源异常不丢已完成的矩阵
-process.on('uncaughtException', (err) => {
-  console.error(`# CRASH ${err.stack}`);
-  saveMatrix();
-  process.exit(1);
-});
-for (const e of entries) {
-  const original = fs.readFileSync(e.abs, 'utf8');
-  const t0 = Date.now();
-  const baseline = runVitest(e.testFiles);
-  if (baseline.red) {
-    matrix.sources.push({
-      source: e.rel, testFiles: [...e.testFiles], baselineRed: true,
-      sourceSha256: sha256File(e.abs),
-      testFileSha256: Object.fromEntries([...e.testFiles].map((tf) => [tf, sha256File(path.join(REPO, tf))])),
-      baselineInconclusive: baseline.red && !baseline.killed,
-      baselineFailed: baseline.failed, semantic: [], rename: [],
-    });
-    console.error(`# SKIP ${e.rel} baseline red (${baseline.failed.length} assertion failures)`);
-    continue;
-  }
-
-  const semantic = [];
-  // .css/.vue：比较符翻转与 `<` 在模板/CSS 里不是语义位点（会变成编译破坏，虚增捕获率），只做数值偏移
-  const markupLike = /\.(css|vue|html)$/.test(e.abs);
-  let semSites = shuffle(semanticSites(original));
-  if (markupLike) semSites = semSites.filter((s) => s.op === 'NUM_OFF');
-  semSites = semSites.slice(0, MAX_SEMANTIC);
-  for (const [i, site] of semSites.entries()) {
+const sources = entries.map((entry) => {
+  const original = fs.readFileSync(entry.abs, 'utf8');
+  const markupLike = /\.(css|vue|html)$/.test(entry.abs);
+  const sites = shuffle(semanticSites(original)).filter((site) => !markupLike || site.op === 'NUM_OFF');
+  const semantic = sites.slice(0, MAX_SEMANTIC).flatMap((site) => {
     const mutated = applySemantic(original, site);
-    if (mutated === original) continue;
-    const parse = parseIssues(mutated, e.abs);
-    if (parse && parse.length) {
-      semantic.push({
-        id: `sem-${i}`, op: site.op, index: site.index,
-        killed: false, invalid: true, reason: 'parse-error', parseIssues: parse.slice(0, 3), failedTests: [],
-      });
-      continue;
-    }
-    fs.writeFileSync(e.abs, mutated);
-    const r = runVitest(e.testFiles);
-    semantic.push({
-      id: `sem-${i}`, op: site.op, index: site.index,
-      killed: r.killed,
-      ...(r.killed ? {} : r.timedOut ? { inconclusive: true, reason: 'timeout' } : {}),
-      ...(!r.killed && !r.timedOut && r.invalid ? { invalid: true, reason: 'run-invalid' } : {}),
-      ...(!r.killed && !r.timedOut && r.inconclusive ? { inconclusive: true, reason: 'run-inconclusive' } : {}),
-      failedTests: r.failed.slice(0, 5),
-    });
-    fs.writeFileSync(e.abs, original);
-  }
-
-  const rename = [];
-  // .vue：脚本标识符也被模板引用；模板引用不在同一 AST，重命名必须同时改模板，跳过（FP 指标不纳入）
-  const renPlans = e.abs.endsWith('.vue')
-    ? []
-    : shuffle(bindingRenamePlans(original, e.abs)).slice(0, MAX_RENAME);
-  for (const [i, plan] of renPlans.entries()) {
-    const renamed = applyRename(original, plan);
-    const parse = parseIssues(renamed, e.abs);
-    if (parse && parse.length) {
-      rename.push({ id: `ren-${i}`, name: plan.name, falsePositive: false, invalid: true, reason: 'parse-error', parseIssues: parse.slice(0, 3), failedTests: [] });
-      continue;
-    }
-    fs.writeFileSync(e.abs, renamed);
-    const r = runVitest(e.testFiles);
-    rename.push({
-      id: `ren-${i}`, name: plan.name,
-      falsePositive: r.killed,
-      ...(r.killed ? {} : r.timedOut ? { inconclusive: true, reason: 'timeout' } : {}),
-      ...(!r.killed && !r.timedOut && r.invalid ? { invalid: true, reason: 'run-invalid' } : {}),
-      failedTests: r.failed.slice(0, 5),
-    });
-    fs.writeFileSync(e.abs, original);
-  }
-
-  const killed = semantic.filter((p) => p.killed).length;
-  const semanticInvalid = semantic.filter((p) => p.invalid).length;
-  const semanticInconclusive = semantic.filter((p) => p.inconclusive).length;
-  const fps = rename.filter((p) => p.falsePositive).length;
-  const renameInvalid = rename.filter((p) => p.invalid).length;
-  matrix.sources.push({
-    source: e.rel, testFiles: [...e.testFiles], baselineRed: false,
-    sourceSha256: sha256File(e.abs),
-    testFileSha256: Object.fromEntries([...e.testFiles].map((tf) => [tf, sha256File(path.join(REPO, tf))])),
-    semantic, rename,
-    semanticKilled: killed,
-    semanticTotal: semantic.length - semanticInvalid - semanticInconclusive,
-    semanticInvalid,
-    semanticInconclusive,
-    renameFalsePositives: fps,
-    renameTotal: rename.filter((p) => !p.invalid && !p.inconclusive).length,
-    renameInvalid,
-    ms: Date.now() - t0,
+    if (mutated === original) return [];
+    const from = original.slice(site.index, site.index + site.len);
+    const to = mutated.slice(site.index, mutated.length - original.length + site.index + site.len);
+    return [{ ...site, from, to, parseIssues: parseIssues(mutated, entry.abs) }];
   });
-  console.error(`# ${e.rel} sem ${killed}/${semantic.length - semanticInvalid - semanticInconclusive} (invalid ${semanticInvalid}, inconclusive ${semanticInconclusive}) rename-fp ${fps}/${rename.filter((p) => !p.invalid && !p.inconclusive).length}`);
-  saveMatrix();
-}
-
-saveMatrix();
-const tot = matrix.sources.filter((s) => !s.baselineRed);
-const semK = tot.reduce((a, s) => a + s.semanticKilled, 0);
-const semT = tot.reduce((a, s) => a + s.semanticTotal, 0);
-const semI = tot.reduce((a, s) => a + s.semanticInvalid, 0);
-const semC = tot.reduce((a, s) => a + s.semanticInconclusive, 0);
-const renFp = tot.reduce((a, s) => a + s.renameFalsePositives, 0);
-const renT = tot.reduce((a, s) => a + s.renameTotal, 0);
-console.error(`# SUMMARY semantic ${semK}/${semT} (${semT ? ((100 * semK) / semT).toFixed(1) : 0}%; invalid ${semI}, inconclusive ${semC}) rename-fp ${renFp}/${renT} (${renT ? ((100 * renFp) / renT).toFixed(1) : 0}%)`);
+  const rename = shuffle(bindingRenamePlans(original, entry.abs)).slice(0, MAX_RENAME);
+  return {
+    source: entry.rel, textTestFiles: [...entry.testFiles],
+    sourceSha256: createHash('sha256').update(original).digest('hex'), semantic, rename,
+  };
+});
+fs.writeFileSync(outPath, JSON.stringify({ mode: 'candidate-only', seed: SEED, selfCheck, sources }, null, 2) + '\n', { flag: 'wx' });
