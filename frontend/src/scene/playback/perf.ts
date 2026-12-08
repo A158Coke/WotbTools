@@ -79,7 +79,7 @@ export function createPerf({ now = () => performance.now(), capacity = 240, capt
     interrupt(reason: string) { if (capture && capture.stoppedAt === null) { capture.interrupted = true; finish(reason) } },
     get epoch() { return epoch },
     beginSession() {
-      sessionId++; sessionDroppedEvents = 0; sessionStartSequence = sequence; frames = []; lastAt = null
+      sessionId++; droppedEvents = 0; sessionDroppedEvents = 0; sessionStartSequence = sequence; frames = []; events = []; lastAt = null
       gpuFrames = new Map((capture?.frames ?? []).filter(f => typeof f.gpuFrameId === 'number').map(f => [f.gpuFrameId!, f]))
     },
     event(event: Record<string, unknown>, expectedEpoch = epoch) {

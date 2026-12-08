@@ -175,9 +175,11 @@ export interface TankContactShadowsOptions {
 }
 
 export interface TankContactShadows {
+  readonly shadowRoot: THREE.Group
   syncSun(): void
   setFootprint(owner: object, footprint: ShadowFootprint): void
   attachModel(owner: object, model: Object3D): void
+  detachModel(owner: object): void
   update(owner: object, x: number, z: number, yaw: number, visible: boolean): void
   reground(): void
   count(): number
@@ -186,6 +188,9 @@ export interface TankContactShadows {
 }
 
 export function createTankContactShadows({ scene, sunLight, heightAt, silhouettes = false }: TankContactShadowsOptions): TankContactShadows {
+  const shadowRoot = new THREE.Group()
+  shadowRoot.name = 'tankContactShadowRoot'
+  scene.add(shadowRoot)
   const texture = makeGradientTexture()
   const material = new THREE.MeshBasicMaterial({
     color: SHADOW_COLOR, map: texture, transparent: true, opacity: OPACITY,
@@ -236,10 +241,10 @@ export function createTankContactShadows({ scene, sunLight, heightAt, silhouette
     mesh.name = 'tankContactShadow'
     mesh.visible = false
     mesh.matrixAutoUpdate = false
-    scene.add(mesh)
+    shadowRoot.add(mesh)
     e = { mesh, pos, footprint: footprints.get(owner) ?? PROXY_FOOTPRINT, x: NaN, z: NaN, yaw: NaN, stamp: 0, wanted: false, grounded: false, silhouette: null }
     const model = models.get(owner)
-    if (model && silhouetteMaterial) e.silhouette = createSilhouetteShadow(scene, model, silhouetteMaterial)
+    if (model && silhouetteMaterial) e.silhouette = createSilhouetteShadow(shadowRoot, model, silhouetteMaterial)
     entries.set(owner, e)
     return e
   }
@@ -277,6 +282,7 @@ export function createTankContactShadows({ scene, sunLight, heightAt, silhouette
   }
 
   const api: TankContactShadows = {
+    get shadowRoot() { return shadowRoot },
     syncSun() {
       if (disposed) return
       sunLight.updateMatrixWorld()
@@ -302,8 +308,23 @@ export function createTankContactShadows({ scene, sunLight, heightAt, silhouette
       const e = entries.get(owner)
       if (e && silhouetteMaterial) {
         e.silhouette?.dispose()
-        e.silhouette = createSilhouetteShadow(scene, model, silhouetteMaterial)
+        e.silhouette = createSilhouetteShadow(shadowRoot, model, silhouetteMaterial)
         e.stamp = 0
+      }
+    },
+    detachModel(owner) {
+      if (disposed) return
+      models.delete(owner)
+      footprints.delete(owner)
+      const e = entries.get(owner)
+      if (!e) return
+      e.silhouette?.dispose()
+      e.silhouette = null
+      e.footprint = PROXY_FOOTPRINT
+      e.stamp = 0
+      if (e.wanted && Number.isFinite(e.x) && Number.isFinite(e.z) && Number.isFinite(e.yaw)) {
+        e.stamp = version
+        place(e)
       }
     },
     update(owner, x, z, yaw, visible) {
@@ -347,10 +368,11 @@ export function createTankContactShadows({ scene, sunLight, heightAt, silhouette
       if (disposed) return
       disposed = true
       for (const e of entries.values()) {
-        scene.remove(e.mesh)
+        shadowRoot.remove(e.mesh)
         e.mesh.geometry.dispose()
         e.silhouette?.dispose()
       }
+      scene.remove(shadowRoot)
       entries.clear()
       footprints.clear()
       models.clear()

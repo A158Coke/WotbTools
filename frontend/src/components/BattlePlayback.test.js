@@ -100,4 +100,99 @@ describe('BattlePlayback orchestrator integration', () => {
 
     expect(wrapper.find('[data-test="pb-marker-9"]').exists()).toBe(false)
   })
+
+  it('desktop-shell 下按 .app-main.clientHeight 扣除 viewer 与 panel 头部预留写入 --pb-workspace-h', async () => {
+    const app = document.createElement('div')
+    app.id = 'app'
+    const main = document.createElement('main')
+    main.className = 'app-main'
+    Object.defineProperty(main, 'clientHeight', { value: 820, configurable: true })
+    const host = document.createElement('div')
+    host.style.setProperty('--pb-viewer-reserve', '48px')
+    host.style.setProperty('--pb-panel-reserve', '50px')
+    main.append(host)
+    app.append(main)
+    document.body.append(app)
+    document.documentElement.classList.add('desktop-shell')
+    const originalComputed = window.getComputedStyle
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+      const style = originalComputed.call(window, el)
+      if (el?.dataset?.test === 'battle-playback') {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === 'getPropertyValue') {
+              return (name) => {
+                if (name === '--pb-viewer-reserve') return '48px'
+                if (name === '--pb-panel-reserve') return '50px'
+                return target.getPropertyValue(name)
+              }
+            }
+            const value = Reflect.get(target, prop)
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        })
+      }
+      return style
+    })
+    try {
+      const wrapper = mount(BattlePlayback, {
+        props: { playbackV2: dataset },
+        global: { mocks: { $t: key => key } },
+        attachTo: host,
+      })
+      await flushPromises()
+      const root = wrapper.get('[data-test="battle-playback"]').element
+      expect(root.style.getPropertyValue('--pb-workspace-h')).toBe('722px')
+      wrapper.unmount()
+    } finally {
+      vi.restoreAllMocks()
+      document.documentElement.classList.remove('desktop-shell')
+      app.remove()
+    }
+  })
+
+  it('2D 手机竖屏通过共享 PlaybackPortraitRosterDialog 开关名册并保留选车详情与焦点回归', async () => {
+    const savedMatchMedia = window.matchMedia
+    vi.stubGlobal('innerWidth', 390)
+    vi.stubGlobal('matchMedia', (query) => ({
+      matches: query.includes('pointer: coarse') || query.includes('orientation: portrait') || query.includes('width < 768px'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    const host = document.createElement('div')
+    document.body.append(host)
+    try {
+      const wrapper = mount(BattlePlayback, {
+        props: { playbackV2: dataset },
+        global: { mocks: { $t: key => key } },
+        attachTo: host,
+      })
+      await flushPromises()
+      const dialogComp = wrapper.findComponent({ name: 'PlaybackPortraitRosterDialog' })
+      expect(dialogComp.exists()).toBe(true)
+      const entry = wrapper.get('[data-test="pb-roster-entry"]')
+      expect(entry.attributes('aria-haspopup')).toBe('dialog')
+      await entry.trigger('click')
+      await flushPromises()
+      const dialog = document.body.querySelector('[data-test="pb-roster-dialog"]')
+      expect(dialog).not.toBeNull()
+      const row = dialog.querySelector('[data-test="pb-roster-row"]')
+      expect(row).not.toBeNull()
+      row.click()
+      await flushPromises()
+      expect(dialog.querySelector('[data-test="pb-sb-close"]')).not.toBeNull()
+      dialog.querySelector('[data-test="pb-sb-close"]').click()
+      await flushPromises()
+      expect(dialog.querySelector('[data-test="pb-roster-row"]')).not.toBeNull()
+      dialog.querySelector('.dialog-close').click()
+      await flushPromises()
+      expect(document.body.querySelector('[data-test="pb-roster-dialog"]')).toBeNull()
+      wrapper.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.stubGlobal('matchMedia', savedMatchMedia)
+      host.remove()
+    }
+  })
 })

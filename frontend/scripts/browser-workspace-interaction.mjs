@@ -27,6 +27,7 @@ import { WORKSPACE_2D_SCENARIOS, runWorkspace2DScenario } from './browser-worksp
 
 import { FULLSCREEN_CLOCK_SCENARIOS, runFullscreenClock } from './browser-playback-fullscreen-clock.mjs'
 import { settingsScenarios, runRenderSettings } from './browser-render-settings.mjs'
+import { ASSET_DISK_CACHE_SCENARIOS, runAssetDiskCacheScenario } from './browser-asset-disk-cache.mjs'
 
 const chrome = findChrome()
 const { server, origin } = await startFixtureServer()
@@ -72,6 +73,7 @@ try {
     ...settingsScenarios.map(scenario => ({ scenario, run: () => runRenderSettings(env, scenario) })),
     ...WORKSPACE_2D_SCENARIOS.map((scenario) => ({ scenario, run: () => runWorkspace2DScenario(env, scenario) })),
     { scenario: PLAYBACK_FULLSCREEN_SETTINGS_SCENARIO, run: () => runPlaybackFullscreenSettingsScenario(env, PLAYBACK_FULLSCREEN_SETTINGS_SCENARIO) },
+    ...ASSET_DISK_CACHE_SCENARIOS.map((scenario) => ({ scenario, run: async () => results.push(await runAssetDiskCacheScenario(env, scenario)) })),
   ]
   const scenarioArgs = parseScenarioArgs(process.argv.slice(2))
   const { nameFilter } = scenarioArgs

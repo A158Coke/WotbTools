@@ -47,6 +47,7 @@ describe('PlaybackTimeline', () => {
     expect(rule).not.toBeNull()
     expect(rule[1]).toMatch(/margin:\s*0(\s|;|$)/)
     expect(rule[1]).toContain('width: 100%')
+    expect(source).toMatch(/\.battle-playback\s+\.pb-range[\s\S]*\.pb-root\s+\.pb-range\s*\{[^}]*touch-action:\s*none/)
   })
 
   it('renders shot and kill ticks only when tick data is provided and event markers are enabled', () => {

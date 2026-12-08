@@ -276,7 +276,7 @@ async function refreshPage() {
 .broadcast-toolbar-actions { margin-inline-start: auto; }
 .broadcast-empty { margin: 0; padding: var(--space-4); color: var(--color-text-secondary); font: var(--type-body); }
 .broadcast-select, .broadcast-time-zone { position: relative; display: inline-flex; min-width: 0; max-width: 100%; color: var(--color-text-secondary); }
-.broadcast-select select, .broadcast-time-zone select { appearance: none; min-width: 0; max-width: 100%; min-height: var(--control-h-md); padding-block: 0; border: var(--border-width) solid var(--color-border-strong); border-radius: var(--radius-md); background: var(--color-surface-1); color: var(--color-text-primary); font: var(--type-body); text-overflow: ellipsis; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard); }
+.broadcast-select select, .broadcast-time-zone select { -webkit-appearance: none; -moz-appearance: none; appearance: none; background-image: none; min-width: 0; max-width: 100%; min-height: var(--control-h-md); padding-block: 0; border: var(--border-width) solid var(--color-border-strong); border-radius: var(--radius-md); background-color: var(--color-surface-1); color: var(--color-text-primary); font: var(--type-body); text-overflow: ellipsis; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard); }
 .broadcast-select select { padding-inline: var(--space-3) calc(var(--space-3) + var(--space-4) + var(--space-2)); }
 .broadcast-time-zone select { padding-inline: calc(var(--space-3) + var(--space-4) + var(--space-2)); }
 .broadcast-time-zone-icon, .broadcast-time-zone-chevron, .broadcast-select-chevron { position: absolute; top: 50%; transform: translateY(-50%); pointer-events: none; }
@@ -324,8 +324,6 @@ async function refreshPage() {
   .broadcast-stage-body.has-rounds { grid-template-columns: minmax(0, 1fr); }
   .broadcast-rounds { display: flex; gap: var(--space-2); overflow-x: auto; padding-block-end: var(--space-1); }
   .broadcast-round { flex: none; border-color: var(--color-border-subtle); border-radius: var(--radius-full); corner-shape: round; }
-  .broadcast-records { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
-  .broadcast-record { display: grid; grid-template-columns: calc(var(--space-12) * 2.75) minmax(0, 1fr); align-items: start; gap: var(--space-3); }
-  .broadcast-record > .broadcast-actions { grid-column: 1 / -1; }
+  .broadcast-records { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 }
 </style>

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { Mesh, Object3D, Vector3 } from 'three'
+import { isSharedResource } from '../materialDispose.js'
 import { SHELL_TOKEN_KIND } from '../penetration.js'
 
 export interface TankArmorData {
@@ -99,13 +100,31 @@ export function tagArmorPlates(model: Object3D, thicknessOf: (section: string, p
 }
 
 export function useFaceNormals(model: Object3D): void {
+  const oldIndexed = new Set<THREE.BufferGeometry>()
+  const remaining = new Set<THREE.BufferGeometry>()
+  const converted = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
   model.traverse(function(node) {
     const n = node as Mesh
-    if (n.isMesh && n.geometry) {
-      if (n.geometry.index) n.geometry = n.geometry.toNonIndexed()
-      n.geometry.computeVertexNormals()
+    if (!n.isMesh || !n.geometry) return
+    const prev = n.geometry
+    if (prev.index) {
+      let next = converted.get(prev)
+      if (!next) {
+        next = prev.toNonIndexed()
+        next.computeVertexNormals()
+        converted.set(prev, next)
+        oldIndexed.add(prev)
+      }
+      n.geometry = next
+      remaining.add(next)
+    } else {
+      prev.computeVertexNormals()
+      remaining.add(prev)
     }
   })
+  for (const geo of oldIndexed) {
+    if (!remaining.has(geo) && !isSharedResource(geo)) geo.dispose()
+  }
 }
 
 function moduleDoubleSided(node: Mesh): boolean {

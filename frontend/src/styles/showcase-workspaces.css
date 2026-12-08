@@ -1,8 +1,9 @@
 .layout-data-workspace { padding-right: var(--pd-drawer-offset, 0px); }
-.layout-data-workspace .tablewrap { position: relative; isolation: isolate; overflow: auto; max-width: 100%; }
-.layout-data-workspace table { width: max-content; min-width: 100%; color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
-.layout-data-workspace table thead th { position: sticky; top: 0; z-index: var(--table-z-head); height: var(--row-h); background: var(--color-surface-2); color: var(--color-text-secondary); }
-.layout-data-workspace table tbody td { height: var(--row-h); }
+.layout-data-workspace .tablewrap { container-type: inline-size; position: relative; isolation: isolate; overflow: auto; max-width: 100%; }
+.layout-data-workspace .tablewrap:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
+.layout-data-workspace table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
+.layout-data-workspace table thead th { position: sticky; top: 0; z-index: var(--table-z-head); block-size: var(--row-h); background: var(--color-surface-2); color: var(--color-text-secondary); }
+.layout-data-workspace table tbody td { block-size: var(--row-h); }
 .layout-data-workspace table th:first-child,
 .layout-data-workspace table td:first-child { position: sticky; left: 0; z-index: var(--table-z-row); background: var(--color-surface-1); }
 .layout-data-workspace table tbody tr.t1 td:first-child { background: color-mix(in oklab, var(--color-team-ally) 8%, var(--color-surface-1)); }
@@ -10,4 +11,28 @@
 .layout-data-workspace table thead th:first-child { z-index: var(--table-z-corner); background: var(--color-surface-2); }
 @media (hover: hover) {
   .layout-data-workspace table tbody tr:hover td:first-child { background: var(--color-surface-2); }
+}
+@media (width < 768px) {
+  .layout-data-workspace table thead th {
+    padding: var(--table-cell-py-compact) var(--table-cell-px-compact);
+  }
+  .layout-data-workspace table tbody td {
+    block-size: auto;
+    padding: var(--table-cell-py-compact) var(--table-cell-px-compact);
+    font: var(--type-table-compact);
+  }
+  .layout-data-workspace table th:first-child,
+  .layout-data-workspace table td:first-child {
+    max-inline-size: clamp(5.5rem, 30cqi, 8rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-shadow: var(--table-sticky-shadow);
+  }
+}
+@media (pointer: coarse) {
+  .layout-data-workspace table thead th,
+  .layout-data-workspace table tbody tr.player-row td {
+    block-size: var(--hit-min);
+    min-block-size: var(--hit-min);
+  }
 }

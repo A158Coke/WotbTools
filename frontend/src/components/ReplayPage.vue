@@ -149,11 +149,11 @@ function selectBattle(sourceId) {
 }
 
 const { isCompact } = useBreakpoint()
-const layoutChoice = ref('cards')
+const layoutChoice = ref('table')
 const dataLayout = computed(() => (isCompact.value ? layoutChoice.value : 'table'))
 const layoutOptions = computed(() => [
-  { value: 'cards', label: t('workspace.layout_cards'), testid: 'data-layout-cards' },
   { value: 'table', label: t('workspace.layout_table'), testid: 'data-layout-table' },
+  { value: 'cards', label: t('workspace.layout_cards'), testid: 'data-layout-cards' },
 ])
 
 const columnCounts = computed(() => {
@@ -263,14 +263,14 @@ function openRatingDocs() {
             <span class="lf-title">{{ $t('league.title') }}</span>
             <span class="lf-rated">{{ $t('league.rated_count', { rated: ratedBattleCount, total: resp.battles.length }) }}</span>
             <span v-if="leagueData.failures?.length" class="lf-unrated">{{ $t('league.unrated_count', { count: resp.battles.length - ratedBattleCount }) }}</span>
-            <button v-if="leagueData.failures?.length" class="lf-toggle" data-testid="league-failure-toggle" :aria-expanded="showLeagueFailures"
+            <button v-if="leagueData.failures?.length" type="button" class="lf-toggle" data-testid="league-failure-toggle" :aria-expanded="showLeagueFailures"
                     @click="toggleLeagueFailures">
               {{ showLeagueFailures ? $t('league.failure_hide') : $t('league.failure_view') }}
             </button>
           </div>
           <div v-if="showLeagueFailures && leagueData.failures?.length" class="league-failure-detail" data-testid="league-failure-detail">
             <div v-for="(group, code) in leagueFailureGroups" :key="code" class="league-failure-group">
-              <button class="lf-group-head" data-testid="league-failure-group" :aria-expanded="!!expandedLeagueGroups[code]"
+              <button type="button" class="lf-group-head" data-testid="league-failure-group" :aria-expanded="!!expandedLeagueGroups[code]"
                       @click="toggleLeagueGroup(code)">
                 {{ apiErrorLabel(t, te, { code }) }} · {{ group.length }}
               </button>

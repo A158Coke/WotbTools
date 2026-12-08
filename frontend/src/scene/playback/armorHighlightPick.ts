@@ -107,39 +107,47 @@ export function aimedVehicle(origin: THREE.Vector3, direction: THREE.Vector3, ve
   }
   _pickCandidates.length = 0
   _pickPoolUsed = 0
-  for (const v of vehicles) {
-    _pickRoot.setFromMatrixPosition(v.glb.matrixWorld)
-    if (_pickRaycaster.ray.distanceSqToPoint(_pickRoot) > VEHICLE_PICK_RADIUS_M ** 2) continue
-    if (camera) {
-      _pickSphere.center.copy(_pickRoot)
-      _pickSphere.radius = VEHICLE_PICK_RADIUS_M
-      if (!_pickFrustum.intersectsSphere(_pickSphere)) continue
+  try {
+    for (const v of vehicles) {
+      _pickRoot.setFromMatrixPosition(v.glb.matrixWorld)
+      if (_pickRaycaster.ray.distanceSqToPoint(_pickRoot) > VEHICLE_PICK_RADIUS_M ** 2) continue
+      if (camera) {
+        _pickSphere.center.copy(_pickRoot)
+        _pickSphere.radius = VEHICLE_PICK_RADIUS_M
+        if (!_pickFrustum.intersectsSphere(_pickSphere)) continue
+      }
+      const along = _pickOffset.subVectors(_pickRoot, origin).dot(_pickRaycaster.ray.direction)
+      const c = _pickPool[_pickPoolUsed] || (_pickPool[_pickPoolUsed] = { v: null as AimedVehicleCandidate | null, lower: 0 })
+      _pickPoolUsed++
+      c.v = v
+      c.lower = Math.max(0, along - VEHICLE_PICK_RADIUS_M)
+      _pickCandidates.push(c)
     }
-    const along = _pickOffset.subVectors(_pickRoot, origin).dot(_pickRaycaster.ray.direction)
-    const c = _pickPool[_pickPoolUsed] || (_pickPool[_pickPoolUsed] = { v: null as AimedVehicleCandidate | null, lower: 0 })
-    _pickPoolUsed++
-    c.v = v
-    c.lower = Math.max(0, along - VEHICLE_PICK_RADIUS_M)
-    _pickCandidates.push(c)
-  }
-  _pickCandidates.sort((a, b) => a.lower - b.lower)
-  let best: AimedVehicleCandidate | null = null, bestDistance = Infinity
-  for (const cand of _pickCandidates) {
-    const v = cand.v
-    const lower = cand.lower
-    if (!v || lower > bestDistance) continue
+    _pickCandidates.sort((a, b) => a.lower - b.lower)
+    let best: AimedVehicleCandidate | null = null, bestDistance = Infinity
+    for (const cand of _pickCandidates) {
+      const v = cand.v
+      const lower = cand.lower
+      if (!v || lower > bestDistance) continue
+      _pickMeshes.length = 0
+      _pickHits.length = 0
+      collectVisibleMeshes(v.glb, _pickMeshes)
+      for (const mesh of _pickMeshes) {
+        refreshPickBounds(mesh.geometry)
+        mesh.raycast(_pickRaycaster, _pickHits)
+      }
+      for (const hit of _pickHits) {
+        if (hit.distance < bestDistance) { best = v; bestDistance = hit.distance }
+      }
+    }
+    return best
+  } finally {
     _pickMeshes.length = 0
     _pickHits.length = 0
-    collectVisibleMeshes(v.glb, _pickMeshes)
-    for (const mesh of _pickMeshes) {
-      refreshPickBounds(mesh.geometry)
-      mesh.raycast(_pickRaycaster, _pickHits)
-    }
-    for (const hit of _pickHits) {
-      if (hit.distance < bestDistance) { best = v; bestDistance = hit.distance }
-    }
+    _pickCandidates.length = 0
+    for (let i = 0; i < _pickPoolUsed; i++) _pickPool[i].v = null
+    _pickPoolUsed = 0
   }
-  return best
 }
 
 const _rectCorner = new THREE.Vector3()

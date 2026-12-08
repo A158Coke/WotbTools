@@ -89,6 +89,7 @@
 .battle-playback.playback-workspace .pb-main > .pb-mobile-overlay {
   position: relative;
   inset: auto;
+  z-index: var(--pb-z-controls);
   grid-column: 1;
   grid-row: 3;
   inline-size: 100%;
@@ -96,12 +97,19 @@
   pointer-events: auto;
   padding: 0;
 }
+.battle-playback.playback-workspace .pb-main > .pb-mobile-overlay:has(.pb-speed-menu) {
+  z-index: var(--pb-z-transient);
+}
 .battle-playback.playback-workspace .pb-mobile-overlay .pb-mobile-overlay-content {
   position: relative;
   inset: auto;
   display: block;
   margin: 0;
   padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
   pointer-events: auto;
 }
 /* 工具栏收起时退化为抽屉手柄：整层脱离栅格流，手柄贴场景右下角，不占布局高度。 */
@@ -175,6 +183,10 @@
   flex: 1 0 100%;
   min-inline-size: 0;
   flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
 }
 .pb-root.playback-workspace.compact-bar .controls-content > .tool-row > :not([data-testid="replay3d-camera-hint"]) {
   flex: none;

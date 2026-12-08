@@ -28,11 +28,12 @@ function playback(query: string, storedContact?: string, override?: boolean) {
     draw: vi.fn(), disposeCore: vi.fn(), refreshLive: vi.fn(), drawable: vi.fn(() => true),
     prepareHandoff: vi.fn(), recorderPending: () => false,
   }
+  const onFirstFrameReady = vi.fn()
   const deps = {
     settings, store: S.store, destroyed: () => false, perf: () => null,
     data: () => ({ meta: { map_id: 12 } }), battleRange: () => [10, 240],
     loadMapImage: vi.fn(async () => {}), transients: { rebuildSources: vi.fn(), rewindBursts: vi.fn() },
-    buildVehicles: vi.fn(), setPlaying: vi.fn(),
+    buildVehicles: vi.fn(), setPlaying: vi.fn(), onFirstFrameReady,
   }
   S.session = createSessionLifecycle(new Proxy(deps, {
     get(target, key) { return Reflect.has(target, key) ? Reflect.get(target, key) : vi.fn() },
@@ -333,5 +334,38 @@ describe('same-replay render settings', () => {
     expect(await api.setLogdepth(true)).toMatchObject({ status: 'applied', persistence: 'warning' })
     expect(settings.thaw).toHaveBeenCalledOnce()
     expect(store.logdepth).toBe(true)
+  })
+
+  it('releases deferred secondary assets via onFirstFrameReady after initial load, immediate rebuild, and resumed rebuild', async () => {
+    const { api, session, settings, store, onFirstFrameReady } = playback('?q=high')
+    const file = pendingReplay('first-frame')
+    const load = api.loadData(file)
+    file.finish()
+    await load
+    expect(store.loadStage).toBe('first-frame')
+    expect(onFirstFrameReady).not.toHaveBeenCalled()
+
+    // 1. 初始加载首帧提交
+    session.tryMarkFirstReadyFrame(performance.now())
+    expect(store.loadStage).toBe('ready')
+    expect(onFirstFrameReady).toHaveBeenCalledTimes(1)
+
+    // 2. render-settings 立即重建首帧提交（finishSettings）
+    expect(await api.setLogdepth(true)).toMatchObject({ status: 'applied', mode: 'rebuilt' })
+    expect(store.loadStage).toBe('ready')
+    expect(onFirstFrameReady).toHaveBeenCalledTimes(2)
+
+    // 3. 面板不可见先推迟到 inactive，恢复可见后 resumeSettings 提交首帧才释放
+    vi.mocked(settings.drawable).mockReturnValueOnce(false)
+    expect(await api.setQuality('ultra')).toEqual({ status: 'deferred', reason: 'inactive' })
+    expect(onFirstFrameReady).toHaveBeenCalledTimes(2)
+    session.resumeSettings()
+    expect(store.loadStage).toBe('ready')
+    expect(onFirstFrameReady).toHaveBeenCalledTimes(3)
+
+    // 4. draw 失败不误触发释放
+    vi.mocked(settings.draw).mockImplementationOnce(() => { throw new Error('draw failed') })
+    expect(await api.setQuality('low')).toMatchObject({ status: 'failed' })
+    expect(onFirstFrameReady).toHaveBeenCalledTimes(3)
   })
 })

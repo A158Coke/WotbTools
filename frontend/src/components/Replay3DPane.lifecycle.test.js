@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   installPaneTestLifecycle, mountPane, mockWebGL, mkFile, flush, start, here, testState,
   nextTick, readFileSync, resolve,
@@ -216,16 +216,19 @@ describe('Replay3DPane 3D annotation wiring', () => {
     return wrapper
   }
 
-  it('统一传输条：3D 主进度条带名册入口（与 2D 同位），切换不改变共用按键位置', async () => {
+  it('统一传输条：3D 主进度条带名册入口（与 2D 同位），切换会话态不改写持久化 showRoster', async () => {
     mockWebGL('webgl2')
     const wrapper = mountPane()
     const api = playback.api
     api.store.hasData = true
     await nextTick()
     const entry = () => wrapper.get('.pb-controls [data-test="pb-roster-entry"]')
-    const pressed = entry().attributes('aria-pressed')
+    expect(entry().attributes('aria-pressed')).toBe('true')
     await entry().trigger('click')
-    expect(entry().attributes('aria-pressed')).toBe(pressed === 'true' ? 'false' : 'true')
+    expect(entry().attributes('aria-pressed')).toBe('false')
+    await wrapper.get('[data-testid="display-toggle"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="disp-roster"]').element.checked).toBe(true)
     wrapper.unmount()
   })
 
@@ -413,6 +416,150 @@ describe('Replay3DPane 3D annotation wiring', () => {
     expect(docked).toContain('padding: 0')
     const collapsed = /\.pb-root\.playback-workspace\.transport-docked:not\(\.portrait-flow\) > \.controls\.controls-docked \{([\s\S]*?)\}/.exec(css)?.[1] ?? ''
     expect(collapsed).toContain('inline-size: fit-content')
+  })
+
+  it('非 3D Tab（active=false）切场 A → B → A 清理旧场并清空 startedFile，绝不后台暗中启动 3D 加载', async () => {
+    mockWebGL('webgl2')
+    const fileA = mkFile('a.wotbreplay')
+    const fileB = mkFile('b.wotbreplay')
+    const wrapper = mountPane({ file: fileA, autoStartUserId: 'user-a' })
+    await flush()
+    const api = playback.api
+    expect(api.loadData).toHaveBeenCalledTimes(1)
+    expect(api.loadData).toHaveBeenLastCalledWith(expect.objectContaining({ file: fileA }))
+
+    await wrapper.setProps({ active: false })
+    await flush()
+    expect(api.loadData).toHaveBeenCalledTimes(1)
+
+    // 在非 3D Tab 切到 B：清理 A 并 reset
+    await wrapper.setProps({ file: fileB })
+    await flush()
+    expect(api.reset).toHaveBeenCalledTimes(1)
+    expect(api.loadData).toHaveBeenCalledTimes(1)
+
+    // 再切回 A（仍在非 3D Tab）：绝不暗中启动 A 的 3D 加载
+    await wrapper.setProps({ file: fileA })
+    await flush()
+    expect(api.loadData).toHaveBeenCalledTimes(1)
+
+    // 切回 3D Tab：此时才按自动开始策略正常加载 A
+    await wrapper.setProps({ active: true })
+    await flush()
+    expect(api.loadData).toHaveBeenCalledTimes(2)
+    expect(api.loadData).toHaveBeenLastCalledWith(expect.objectContaining({ file: fileA }))
+    wrapper.unmount()
+  })
+
+  it('自动启动模式切场 A → B 合并对账：直接 loadData(B) 而不先多余调用 reset()', async () => {
+    mockWebGL('webgl2')
+    const fileA = mkFile('auto-a.wotbreplay')
+    const fileB = mkFile('auto-b.wotbreplay')
+    const wrapper = mountPane({ file: fileA, autoStartUserId: 'user-a' })
+    await flush()
+    const api = playback.api
+    expect(api.loadData).toHaveBeenCalledTimes(1)
+    expect(api.reset).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ file: fileB })
+    await flush()
+    expect(api.reset).not.toHaveBeenCalled()
+    expect(api.loadData).toHaveBeenCalledTimes(2)
+    expect(api.loadData).toHaveBeenLastCalledWith(expect.objectContaining({ file: fileB }))
+    wrapper.unmount()
+  })
+
+  it('dismissLoadError 同时清除 store.err、store.loadError 并把 failed 阶段复位为 idle', async () => {
+    mockWebGL('webgl2')
+    const wrapper = mountPane({ file: mkFile('err.wotbreplay') })
+    await flush()
+    const { store } = playback.api
+    store.err = 'boom'
+    store.loadStage = 'failed'
+    store.loadError = { code: 'SCENE_LOAD_FAILED', stage: 'map-assets', sessionEpoch: 1, detail: 'boom' }
+    await flush()
+
+    await wrapper.get('[data-testid="scene3d-dismiss"]').trigger('click')
+    await flush()
+    expect(store.err).toBe('')
+    expect(store.loadError).toBeNull()
+    expect(store.loadStage).toBe('idle')
+    wrapper.unmount()
+  })
+
+  it('controlsEl / hudEl 切换隐藏重挂时 ResizeObserver unobserve 旧节点', async () => {
+    mockWebGL('webgl2')
+    const observed = new Set()
+    const unobserved = []
+    class TrackResizeObserver {
+      observe(el) { observed.add(el) }
+      unobserve(el) { unobserved.push(el); observed.delete(el) }
+      disconnect() { observed.clear() }
+    }
+    vi.stubGlobal('ResizeObserver', TrackResizeObserver)
+    const wrapper = mountPane({ file: mkFile('ro.wotbreplay') })
+    await flush()
+    const { store } = playback.api
+    store.hasData = true
+    await flush()
+    const firstHud = wrapper.get('.hud').element
+    const firstControls = wrapper.get('.controls').element
+    expect(observed.has(firstHud)).toBe(true)
+    expect(observed.has(firstControls)).toBe(true)
+
+    store.hasData = false
+    await flush()
+    expect(unobserved).toContain(firstHud)
+    expect(unobserved).toContain(firstControls)
+    expect(observed.has(firstHud)).toBe(false)
+    expect(observed.has(firstControls)).toBe(false)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('desktop-shell 下非全屏使用 .app-main.clientHeight 计算 --pb-workspace-h，且 !file 延迟挂载后仍被观测', async () => {
+    mockWebGL('webgl2')
+    const app = document.createElement('div')
+    app.id = 'app'
+    const main = document.createElement('main')
+    main.className = 'app-main'
+    Object.defineProperty(main, 'clientHeight', { value: 827, configurable: true })
+    app.append(main)
+    document.body.append(app)
+    document.documentElement.classList.add('desktop-shell')
+    const observers = []
+    const originalRO = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class {
+      constructor() {
+        this.items = new Set()
+        observers.push(this)
+      }
+      observe(el) { this.items.add(el) }
+      unobserve(el) { this.items.delete(el) }
+      disconnect() { this.items.clear() }
+    }
+    try {
+      const wrapper = mountPane({ file: null })
+      await flush()
+      expect(wrapper.find('.pb-root').exists()).toBe(false)
+
+      await wrapper.setProps({ file: mkFile('delayed.wotbreplay') })
+      await flush()
+      const root = wrapper.get('[data-testid="replay3d-root"]').element
+      expect(root.style.getPropertyValue('--pb-workspace-h')).toBe('827px')
+      expect(observers.some((o) => o.items.has(root))).toBe(true)
+      expect(observers.some((o) => o.items.has(main))).toBe(true)
+
+      Object.defineProperty(main, 'clientHeight', { value: 780, configurable: true })
+      window.dispatchEvent(new Event('resize'))
+      await flush()
+      expect(root.style.getPropertyValue('--pb-workspace-h')).toBe('780px')
+      wrapper.unmount()
+    } finally {
+      globalThis.ResizeObserver = originalRO
+      document.documentElement.classList.remove('desktop-shell')
+      app.remove()
+    }
   })
 })
 
