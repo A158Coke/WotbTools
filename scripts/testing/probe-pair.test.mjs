@@ -6,6 +6,7 @@ import test from 'node:test';
 import { classifyProbeRun } from './probe-result.mjs';
 import { validateManifest } from './probe-manifest.mjs';
 import { migrations } from './ledger-data.mjs';
+import { compareProbeMatrices } from './compare-probe-matrices.mjs';
 
 const expected = [{ file: 'frontend/src/example.test.ts', name: 'suite > target' }];
 const source = 'frontend/src/example.ts';
@@ -61,4 +62,24 @@ test('reuses the stable ledger mapping and rejects missing or duplicate probes',
 
 test('the checked-in ledger report is current and read-only', () => {
   execFileSync(process.execPath, [fileURLToPath(new URL('./ledger-stats.mjs', import.meta.url)), '--check']);
+});
+
+test('paired comparison retains invalid and missing outcomes and reports lost protection', () => {
+  const matrix = { schemaVersion: 1, seed: 827, hashes: { manifest: 'frozen', runner: {} } };
+  const scene = { domain: 'scene', kind: 'semantic' };
+  const before = { ...matrix, probes: [
+    { ...scene, id: 'lost', before: { status: 'killed' } },
+    { ...scene, id: 'timeout', before: { status: 'passed' } },
+    { ...scene, id: 'only-before', before: { status: 'killed' } },
+  ] };
+  const after = { ...matrix, probes: [
+    { ...scene, id: 'lost', after: { status: 'survived' } },
+    { ...scene, id: 'timeout', after: { status: 'inconclusive' } },
+  ] };
+  const [sceneResult] = compareProbeMatrices(before, after).summary;
+  assert.equal(sceneResult.declared, 3);
+  assert.equal(sceneResult.valid, 1);
+  assert.deepEqual(sceneResult.lost, ['lost']);
+  assert.equal(sceneResult.excluded[1].after, 'unpaired');
+  assert.throws(() => compareProbeMatrices(before, { ...after, hashes: { manifest: 'drifted' } }), /同一固定清单/);
 });

@@ -341,7 +341,8 @@ export const migrations = [
     },
     "probeIds": [
       "armor-empty-depth-pass",
-      "armor-occluder-count-rename"
+      "armor-occluder-count-rename",
+      "armor-occluders-not-counted"
     ]
   },
   {
@@ -351,7 +352,9 @@ export const migrations = [
       "testFile": "frontend/src/scene/playbackScene.occlusion.test.js",
       "caseId": "playbackScene.occlusion:236",
       "clauses": [
-        "shrink-after-ninety-frames"
+        "shrink-after-ninety-frames",
+        "quarter-bucket-area",
+        "restart-after-release"
       ]
     },
     "disposition": "R",
@@ -370,12 +373,25 @@ export const migrations = [
           "runner": "vitest",
           "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
           "name": "armor renderer execution > allocates bucketed targets, grows for a closer view, and releases each once"
+        },
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
+          "name": "requires 90 uninterrupted frames at a quarter of the allocated bucket area"
+        },
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
+          "name": "starts the shrink window over after the render targets are released"
         }
       ]
     },
     "probeIds": [
       "armor-rt-shrink-at-89",
-      "armor-rt-shrink-at-91"
+      "armor-rt-shrink-at-91",
+      "armor-rt-exact-quarter-excluded",
+      "armor-rt-over-quarter-admitted",
+      "armor-rt-shrink-not-reset"
     ]
   }
 ];

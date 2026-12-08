@@ -179,20 +179,4 @@ describe('Sniper 穿深着色接线', () => {
     const body = recorderSrc.slice(start, recorderSrc.indexOf('function ', start + 20))
     expect(body).toMatch(/scoped && !wasScoped && deps\.armorHighlightPref\(\)\)\s+prewarmArmorHighlight\(camera\)/)
   })
-
-  it('零遮挡快速路径：走廊内无遮挡物时跳过世界深度重绘', () => {
-    const hl = readFileSync(resolve(__dirname, 'playback/armorHighlight.ts'), 'utf8')
-    expect(hl).toMatch(/let count = 0/)
-    expect(hl).toMatch(/object\.layers\.enable\(OCCLUDER_LAYER\)\s*\n\s*count\+\+/)
-    expect(hl).toMatch(/const count = markOccluders\(camera, vehicle, view, roots\)/)
-    expect(hl).toMatch(/if \(count === 0\) return/)
-  })
-
-  it('RT 收缩滞回：需求持续减半才重建，防近距全尺寸 RT 挂满会话', () => {
-    const hl = readFileSync(resolve(__dirname, 'playback/armorHighlight.ts'), 'utf8')
-    expect(hl).toMatch(/let rtShrinkStreak = 0/)
-    expect(hl).toMatch(/rtW \* rtH \* 4 <= stateRT\.width \* stateRT\.height/)
-    expect(hl).toMatch(/\+\+rtShrinkStreak >= 90/)
-    expect(hl).toMatch(/releaseRenderTargets\(\): void \{\s*disposeTargets\(\)\s*rtShrinkStreak = 0\s*\}/)
-  })
 })

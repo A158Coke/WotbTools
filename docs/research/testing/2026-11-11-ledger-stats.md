@@ -305,5 +305,5 @@ D 项处置覆盖 79；BLOCKED 0。
 
 | 历史 case ID | 子句 | 处置 | validation_status | 探针 ID |
 |---|---|---|---|---|
-| playbackScene.occlusion:228 | empty-world-draw | R | PARTIAL | armor-empty-depth-pass、armor-occluder-count-rename |
-| playbackScene.occlusion:236 | shrink-after-ninety-frames | R | PARTIAL | armor-rt-shrink-at-89、armor-rt-shrink-at-91 |
+| playbackScene.occlusion:228 | empty-world-draw | R | PARTIAL | armor-empty-depth-pass、armor-occluder-count-rename、armor-occluders-not-counted |
+| playbackScene.occlusion:236 | shrink-after-ninety-frames、quarter-bucket-area、restart-after-release | R | PARTIAL | armor-rt-shrink-at-89、armor-rt-shrink-at-91、armor-rt-exact-quarter-excluded、armor-rt-over-quarter-admitted、armor-rt-shrink-not-reset |
