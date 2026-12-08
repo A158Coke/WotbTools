@@ -127,8 +127,9 @@ export function runPairedProbes({ checkout, role, manifestPath, output }) {
   const lock = path.join(git(checkout, 'rev-parse', '--absolute-git-dir'), 'wotb-probes.lock');
   fs.mkdirSync(lock);
   try {
-    if (git(checkout, 'status', '--porcelain=v1', '--untracked-files=all')) {
-      throw new Error('配对探针要求使用干净的独立 checkout');
+    const initialStatus = git(checkout, 'status', '--porcelain=v1', '--untracked-files=all');
+    if (initialStatus) {
+      throw new Error('配对探针要求使用干净的独立 checkout：' + initialStatus);
     }
     fs.mkdirSync(output);
     const results = {

@@ -3,8 +3,9 @@ import { mkdtempSync, readFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { runPairedProbes } from './paired-probes.mjs';
 
-const checkout = resolve(import.meta.dirname, '../..');
-const artifactDir = resolve(process.env.WOTB_PROBE_ARTIFACTS || join(checkout, 'tmp/source-text-probes'));
+const root = resolve(import.meta.dirname, '../..');
+const checkout = resolve(process.env.WOTB_PROBE_CHECKOUT || root);
+const artifactDir = resolve(process.env.WOTB_PROBE_ARTIFACTS || join(root, 'tmp/source-text-probes'));
 mkdirSync(artifactDir, { recursive: true });
 const output = join(mkdtempSync(join(artifactDir, 'pilot-')), 'run');
 const complete = runPairedProbes({
