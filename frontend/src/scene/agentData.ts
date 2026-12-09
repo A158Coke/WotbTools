@@ -1,4 +1,5 @@
 import { assetProvider } from './assetProvider.js'
+import { isEqualizerMode } from './playback/equalizerMode.js'
 
 export { assetProvider }
 
@@ -14,6 +15,8 @@ export type ShotViewerInput = {
   target_config_idx?: number | null
   shell_slot?: number | null
   is_author?: boolean | null
+  /** 调用方在当前回放里捕获的战斗模式；不从跨标签页共享存储反读。 */
+  gameMode?: string | null
 }
 
 
@@ -425,6 +428,8 @@ export async function shotViewerQuery(shot: ShotViewerInput) {
     ...(shellIdx != null ? { shell: String(shellIdx) } : {}),
     ...(hit ? { scfg: String(hit.cfg) } : {}),
     ...(shot.target_config_idx != null ? { config: String(shot.target_config_idx) } : {}),
+    // 射击复现自动识别并驾齐驱：模式由调用方从当前回放显式传入，命中时装甲查看器按客户端静态系数缩放。
+    ...(isEqualizerMode(shot.gameMode) ? { equalize: '1' } : {}),
     world: '1', heatmap: '1',
   }
 }
@@ -442,8 +447,8 @@ export function shotBallisticLength(shot: { ball_a?: unknown; via?: unknown; bal
   return len
 }
 
-export function storeShotsForViewer(shots: unknown, meta: { battleStartRaw?: number } = {}) {
-  const payload = JSON.stringify({ at: Date.now(), shots, battleStartRaw: meta.battleStartRaw ?? 0 })
+export function storeShotsForViewer(shots: unknown, meta: { battleStartRaw?: number; gameMode?: string } = {}) {
+  const payload = JSON.stringify({ at: Date.now(), shots, battleStartRaw: meta.battleStartRaw ?? 0, gameMode: meta.gameMode ?? '' })
   try {
     localStorage.setItem(SHOTS_KEY, payload)
   } catch { /* 配额/隐私模式：剩余通道兜底 */ }
@@ -462,7 +467,8 @@ export async function fetchReplayShots() {
       const at = Array.isArray(parsed) ? 0 : parsed.at || 0
       if (Array.isArray(shots) && shots.length && Date.now() - at < SHOTS_TTL_MS) {
         const start = Array.isArray(parsed) ? 0 : Number(parsed.battleStartRaw)
-        return { shots, battleStartRaw: Number.isFinite(start) ? start : 0 }
+        const gameMode = Array.isArray(parsed) || typeof parsed.gameMode !== 'string' ? '' : parsed.gameMode
+        return { shots, battleStartRaw: Number.isFinite(start) ? start : 0, gameMode }
       }
     } catch { /* 损坏条目按下个通道处理 */ }
   }

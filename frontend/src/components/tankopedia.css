@@ -26,6 +26,70 @@
 }
 .tp-field select:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 
+.tp-equalize-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+}
+.tp-equalize-card.is-on {
+  border-color: var(--color-accent);
+  background: color-mix(in oklab, var(--color-accent) 10%, var(--color-surface-1));
+}
+.tp-equalize-card.is-disabled { opacity: 0.6; cursor: default; }
+.tp-equalize-card:has(:focus-visible) { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
+.tp-equalize-input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.tp-equalize-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-3);
+  color: var(--color-text-secondary);
+}
+.tp-equalize-card.is-on .tp-equalize-icon { background: var(--color-accent); color: var(--color-on-accent); }
+.tp-equalize-copy { display: grid; gap: 2px; min-inline-size: 0; }
+.tp-equalize-title { font: var(--type-body); font-weight: 600; }
+.tp-equalize-sub { color: var(--color-text-secondary); font: var(--type-caption); }
+.tp-equalize-hint { color: var(--color-text-secondary); font: var(--type-caption); }
+.tp-equalize-switch {
+  position: relative;
+  flex: none;
+  margin-inline-start: auto;
+  inline-size: 2.5rem;
+  block-size: 1.4rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--color-surface-3);
+  transition: background .16s ease, border-color .16s ease;
+}
+.tp-equalize-switch::after {
+  content: '';
+  position: absolute;
+  inset-block: 2px;
+  inset-inline-start: 2px;
+  inline-size: calc(1.4rem - 6px);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--color-text-secondary);
+  transition: transform .16s ease, background .16s ease;
+}
+.tp-equalize-card.is-on .tp-equalize-switch { background: var(--color-accent); border-color: transparent; }
+.tp-equalize-card.is-on .tp-equalize-switch::after { background: var(--color-on-accent); transform: translateX(1.1rem); }
+
 .tp-media {
   position: relative;
   display: grid;

@@ -38,6 +38,7 @@ export type { TankDimensions } from './tankDimensions'
 
 export function computeCharacteristics(input: ComputeInput): TankCharacteristics {
   const { modules } = input
+  const equalizer = input.equalizer ?? null
   const turret = modules.turrets?.[input.turretIdx]
   const gun = turret?.guns?.[input.gunIdx]
   const engine = modules.engines?.[input.engineIdx]
@@ -83,7 +84,7 @@ export function computeCharacteristics(input: ComputeInput): TankCharacteristics
     [hasProvision('largeHPStock'), 0.06],
     [has(111), 0.05], // highQualityAssembly
   )
-  const maxHealth = Math.round(((modules.hull?.hp ?? 0) + (turret.stats?.maxHealth ?? 0)) * hpCoeff)
+  const maxHealth = Math.round(((modules.hull?.hp ?? 0) + (turret.stats?.maxHealth ?? 0)) * hpCoeff * (equalizer?.health ?? 1))
   const hasTurret = modules.hasTurret !== false
 
   const radio = modules.radios?.[0]
@@ -251,7 +252,7 @@ export function computeCharacteristics(input: ComputeInput): TankCharacteristics
   const shell = input.standardShell
   const calibrated = has(103)
   const penCoeff = penetrationCoefficient(shell?.type, calibrated)
-  const penetration = shell ? shell.penetration * penCoeff : null
+  const penetration = shell ? shell.penetration * penCoeff * (equalizer?.penetration ?? 1) : null
   const tungstenFactor = (() => {
     if (!hasConsumable('tungstenTip')) return 1
     const params = input.consumableScripts?.tungstenTip?.params
@@ -259,7 +260,7 @@ export function computeCharacteristics(input: ComputeInput): TankCharacteristics
     const max = Number(params?.maxDamageFactor)
     return Number.isFinite(min) && Number.isFinite(max) && min > 0 && max > 0 ? (min + max) / 2 : 1
   })()
-  const damage = shell ? shell.damage * tungstenFactor : null
+  const damage = shell ? shell.damage * tungstenFactor * (equalizer?.damage ?? 1) : null
   const clipDamage = isMagazine && cycle.shellCount > 0 && damage != null
     ? Math.round(damage * cycle.shellCount * 100) / 100
     : null
@@ -270,7 +271,7 @@ export function computeCharacteristics(input: ComputeInput): TankCharacteristics
   const shellVelocity = shell?.velocity != null ? shell.velocity * shellVelocityFactor : null
   const farPenetrationFalloffFactor = has(107) ? 0.4 : 1
 
-  const armorFactor = Number(input.armorFactor) > 0 ? Number(input.armorFactor) : 1
+  const armorFactor = (Number(input.armorFactor) > 0 ? Number(input.armorFactor) : 1) * (equalizer?.armor ?? 1)
   const armorValue = (v: number | null | undefined) => (v == null ? null : Math.round(v * armorFactor * 100) / 100)
   const armor = input.armor || null
 
@@ -385,7 +386,8 @@ export function computeCharacteristics(input: ComputeInput): TankCharacteristics
     hullArmorFront: armorValue(armor?.hull?.front),
     hullArmorSide: armorValue(armor?.hull?.sides),
     hullArmorRear: armorValue(armor?.hull?.rear),
-    _damageCoeff: tungstenFactor,
+    _damageCoeff: tungstenFactor * (equalizer?.damage ?? 1),
+    _equalizerPenetration: equalizer?.penetration ?? 1,
     _shellVelocityFactor: shellVelocityFactor,
     _farPenetrationFalloffFactor: farPenetrationFalloffFactor,
     _weightKg: weightKg,

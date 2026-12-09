@@ -190,9 +190,20 @@ export async function lastHofActions(page, rows, fixture) {
 }
 
 export async function historyAndBreakpoint(page, rows, directory, delayNext) {
-  await page.tapSelector('[data-testid=admin-search-input]', false)
+  const searchInput = '[data-testid=admin-search-input]'
+  await page.callWith(sel => document.querySelector(sel).focus(), searchInput)
   await page.client.send('Input.insertText', { text: 'fixture-' }, page.sessionId)
+  await page.waitForValue(`document.querySelector(${JSON.stringify(searchInput)}).value`,
+    value => value === 'fixture-', { label: 'search input contains the fixture filter' })
+  // Page buttons use the last successful query. Wait for the filtered response and its rows before paging.
+  delayNext()
   await page.tapSelector('[data-testid=admin-search-btn]', false)
+  await page.waitFor(() => performance.getEntriesByType('resource').some(entry => {
+    const url = new URL(entry.name)
+    return url.pathname === '/api/admin/users' && url.searchParams.get('query') === 'fixture-'
+      && url.searchParams.get('page') === '0'
+  }), { label: 'filtered first page response completed' })
+  await page.waitForValue(`document.querySelector(${JSON.stringify(userButton)})?.textContent.trim()`, s => s === 'fixture-1')
   for (const first of ['fixture-26', 'fixture-51']) {
     await page.tapSelector('.admin-page-next', false)
     await page.waitForValue('document.querySelector(' + JSON.stringify(userButton) + ')?.textContent.trim()', s => s === first)

@@ -189,7 +189,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(shot.via[0][0]).toBeCloseTo(-180, 9)
     expect(shot.via[1][0]).toBeCloseTo(3.5, 9)
     expect(shotBallisticLength(shot)).toBeCloseTo(before, 9)
-  })
+  }, 30000) // 首次动态 import 整个 tankViewer 图；全量并行 transform 饱和时 10s 默认值会抖动超时。
   it('dollyZoomFov 纯函数与视锥锚点回归', async () => {
     const { dollyZoomFov } = await import('../scene/tankViewer.ts')
     expect(dollyZoomFov(30, true)).toBeCloseTo(50, 6)

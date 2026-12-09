@@ -62,28 +62,6 @@ async function verifyPageScroll(page, selector, action, mode, nestedTable = fals
   return result
 }
 
-async function wheelMain(page, id) {
-  const main = '#app > main'
-  const extent = await page.callWith(selector => {
-    const root = document.querySelector(selector)
-    root.scrollTop = 0
-    return root.scrollHeight - root.clientHeight
-  }, main)
-  assert.ok(extent > 0, id + ': main must have room to scroll')
-  const readOffset = `document.querySelector(${JSON.stringify(main)}).scrollTop`
-  const maxAttempts = 4
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    await wheel(page, main, 0, extent)
-    try {
-      await page.waitForValue(readOffset, top => top > 0, { timeout: 1000, label: id + ' main scroll after wheel' })
-      return
-    } catch (error) {
-      // Chromium can ignore the first wheel after switching scroll containers.
-      if (attempt === maxAttempts) throw error
-    }
-  }
-}
-
 export async function publicListScroll(page, origin, report) {
   const cdp = (method, args) => page.client.send(method, args, page.sessionId)
   const downloadPath = '/api/hof/' + count + '/replay'
@@ -125,8 +103,27 @@ export async function publicListScroll(page, origin, report) {
     const mode = `document.querySelector(${JSON.stringify(selector)}).closest('[data-scroll-mode]').dataset.scrollMode`
     const action = tab === 'single' ? '.lb-download' : 'td:last-child'
     if (await waitForListOwner(page, selector, true) === 'main') {
-      await wheelMain(page, id)
-      report.push({ view: id, fallback: await verifyPageScroll(page, selector, action, 'main'), errors: [] })
+      const scrollRange = await page.waitForValue(
+        "document.querySelector('main').scrollHeight - document.querySelector('main').clientHeight",
+        range => range > 0, { label: id + ' main has a vertical scroll range' },
+      )
+      await page.probe(() => document.querySelector('main').scrollTo({ top: 0, behavior: 'instant' }))
+      // Chromium can ignore the first wheel gesture after changing the scroll owner.
+      // Re-hit-test before retrying and require the real gesture to move main.
+      const maxAttempts = 4
+      let wheelAttempts = 0
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        await wheel(page, '#app > main', 0, scrollRange)
+        wheelAttempts = attempt
+        try {
+          await page.waitForValue("document.querySelector('main').scrollTop", y => y > 0,
+            { timeout: 1000, label: id + ' real wheel moves main (attempt ' + attempt + ')' })
+          break
+        } catch (error) {
+          if (attempt === maxAttempts) throw error
+        }
+      }
+      report.push({ view: id, wheelAttempts, fallback: await verifyPageScroll(page, selector, action, 'main'), errors: [] })
     }
     if (tab === 'single' || tab === 'tournament') {
       await page.emulate({ ...initialViewport, height: 699, touch: false, deviceScaleFactor: 1 })

@@ -199,6 +199,102 @@
 .armor-view .armor-rail-control:has(:focus-visible) { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 .armor-view .armor-rail-control:has(input:disabled) { opacity: .55; cursor: default; }
 
+/* 左上卡片栈：车辆/配置卡片与并驾齐驱卡片上下排列；开关常驻，缺系数时禁用。 */
+.armor-view .armor-left-stack {
+    position: absolute;
+    inset-block-start: var(--armor-edge);
+    inset-inline-start: var(--armor-left);
+    inline-size: var(--armor-card-width);
+    max-block-size: calc(100% - var(--armor-edge) - var(--armor-mode-inset) - var(--hit-min-comfortable) - var(--space-2));
+    display: grid;
+    align-content: start;
+    gap: var(--space-2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    z-index: var(--pb-z-hud);
+    pointer-events: none;
+}
+.armor-view .armor-left-stack > * { pointer-events: auto; }
+.armor-view .armor-left-stack .armor-vehicle-card {
+    position: static;
+    inset: auto;
+    inline-size: 100%;
+    /* 卡片不再相对 .armor-stage 绝对定位后，移动端 `max-block-size: 100%`
+       会相对卡片栈的 auto 高度解析而塌缩；滚动的职责交给卡片栈。 */
+    max-block-size: none;
+    overflow: visible;
+}
+
+.armor-view #equalize-card {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    inline-size: 100%;
+    padding: var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--elevation-2);
+    color: var(--txt);
+    cursor: pointer;
+}
+.armor-view #equalize-card.is-on {
+    border-color: var(--color-accent);
+    background: color-mix(in oklab, var(--color-accent) 12%, var(--color-surface-1));
+}
+.armor-view #equalize-card.is-disabled { opacity: .6; cursor: not-allowed; }
+.armor-view #equalize-card:has(:focus-visible) { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
+.armor-view .armor-equalize-input {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+}
+.armor-view .armor-equalize-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: var(--armor-rail-width);
+    block-size: var(--armor-rail-width);
+    border-radius: var(--radius-md);
+    background: var(--input-bg);
+    color: var(--color-text-secondary);
+}
+.armor-view #equalize-card.is-on .armor-equalize-icon { background: var(--color-accent); color: var(--color-on-accent); }
+.armor-view .armor-equalize-copy { display: grid; gap: 1px; min-inline-size: 0; text-align: start; }
+.armor-view .armor-equalize-title { font: var(--type-body); font-weight: 700; white-space: nowrap; }
+.armor-view .armor-equalize-sub { color: var(--color-text-secondary); font: var(--type-caption); white-space: nowrap; }
+.armor-view .armor-equalize-switch {
+    position: relative;
+    flex: none;
+    margin-inline-start: auto;
+    inline-size: 2.25rem;
+    block-size: 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-full);
+    corner-shape: round;
+    background: var(--input-bg);
+    transition: background .16s ease, border-color .16s ease;
+}
+.armor-view .armor-equalize-switch::after {
+    content: '';
+    position: absolute;
+    inset-block: 2px;
+    inset-inline-start: 2px;
+    inline-size: calc(1.25rem - 6px);
+    border-radius: var(--radius-full);
+    corner-shape: round;
+    background: var(--color-text-secondary);
+    transition: transform .16s ease, background .16s ease;
+}
+.armor-view #equalize-card.is-on .armor-equalize-switch { background: var(--color-accent); border-color: transparent; }
+.armor-view #equalize-card.is-on .armor-equalize-switch::after { background: var(--color-on-accent); transform: translateX(1rem); }
+
 .armor-view.is-shot #armor-display-panel #corner-br {
     position: static;
     display: block;
@@ -228,7 +324,7 @@
 }
 
 .armor-view.is-clean .armor-stage #corner-tl,
-.armor-view.is-clean.has-back :is(#armor-display-panel, #corner-tr) { display: none; }
+.armor-view.is-clean.has-back :is(#armor-display-panel, #corner-tr, #equalize-card) { display: none; }
 
 .armor-view #armor-display-panel #view-toggle {
     display: grid;
@@ -317,4 +413,13 @@
 
 @media (width < 768px) {
     .armor-view #armor-display-panel #view-toggle > button { padding-inline: var(--space-2); }
+}
+
+/* 移动端横屏：车辆卡片保留自身滚动（既有门禁要求可滚动），高度按视口计算，
+   并为下方常驻的并驾齐驱卡片预留一行。 */
+@media (pointer: coarse) and (orientation: landscape) and (height <= 500px) {
+    .armor-view .armor-left-stack .armor-vehicle-card {
+        max-block-size: calc(100dvh - var(--armor-edge) - var(--armor-mode-inset) - (var(--armor-bottom-rows) + var(--armor-filter-rows)) * (var(--armor-bottom-row-size) + var(--space-1)) - var(--space-2) - 4rem);
+        overflow-y: auto;
+    }
 }

@@ -5,7 +5,7 @@ import { locationForView } from '../app/navigation'
 import { useI18n } from 'vue-i18n'
 import { useTankopediaDetailData } from './tankopedia/useTankopediaDetailData.ts'
 import { useTankopediaSetupModel } from './tankopedia/useTankopediaSetupModel.ts'
-import { ArrowLeft, Box, GitBranch, Network, RotateCcw, TriangleAlert } from 'lucide-vue-next'
+import { ArrowLeft, Box, GitBranch, Network, RotateCcw, Swords, TriangleAlert } from 'lucide-vue-next'
 import { fetchTankEncyclopedia, tankImageUrl } from '../scene/agentData.js'
 import { useTankCoverCrop } from '../composables/useTankCoverCrop.js'
 import { romanLevel } from '../utils/tierFormat.js'
@@ -119,7 +119,7 @@ const {
   researchOpen, isXiResearch, augmentInstalled, augmentChosen, augmentWritable,
   onAugmentResearch, onAugmentResearchAll, onAugmentResearchNone,
   researchPrevVehicles, researchNextVehicles, installFromGraph, openVehicleFromGraph,
-  computeInput, characteristics, previousCharacteristics, paramTable, deviceIds,
+  computeInput, characteristics, previousCharacteristics, equalize, equalizerAvailable, paramTable, deviceIds,
   mechanicRows, shellRows, moduleName, currentTurret, currentGun, currentEngine, currentTrack,
   gunMeta, yawLimits, pitchBonus,
   applyModulePreset, writeSetup, selectShell, cycleSkill, maxSkills, clearSkills, resetSetup,
@@ -130,6 +130,29 @@ const listMounted = ref(detailId.value == null)
 watch(detailId, id => { if (id == null) listMounted.value = true })
 
 const { dataset } = useMobilityDataset()
+const equalizerNoBonus = computed(() => equalizerAvailable.value && !detail.value?.equalizer)
+const equalizerSummary = computed(() => {
+  const eq = detail.value?.equalizer
+  if (!eq) return equalizerNoBonus.value ? t('agentTanks.equalize.noBonus') : ''
+  return t('agentTanks.equalize.factors', {
+    hp: fmtNum(eq.health),
+    pen: fmtNum(eq.penetration),
+    dmg: fmtNum(eq.damage),
+    armor: fmtNum(eq.armor),
+  })
+})
+
+const equalizerHint = computed(() => equalizerNoBonus.value
+  ? t('agentTanks.equalize.noBonus')
+  : t('agentTanks.equalize.hint'))
+// 不可配置坦克的 fallback 面板直接读 curCfg；伤害系数只影响弹种伤害，
+// 装填时间不变，DPM 必须随伤害同步缩放才能与弹种表一致。
+const fallbackDpm = computed(() => {
+  const dpm = curCfg.value?.dpm
+  if (dpm == null) return null
+  const damageMul = equalize.value ? (detail.value?.equalizer?.damage ?? 1) : 1
+  return dpm * damageMul
+})
 const activations = ref({})
 watch(detailId, () => { activations.value = {} }, { flush: 'sync' })
 watch(() => setup.value.consumables, stems => {
@@ -163,20 +186,24 @@ function openTechTree() {
 
 function open3d() {
   const dest = locationForView('agent-armor', route)
-  const handoff = setup.value.canConfigure
-    ? {
-        ...(upgradeSelection.value.available ? {
-          upgrade: setup.value.upgrade ?? 'top',
-          ...(setup.value.abilities?.length ? { abilities: setup.value.abilities.join(',') } : {}),
-        } : {}),
-        dev: encodeDevices(setup.value.devices),
-        cons: setup.value.consumables.join(','),
-        prov: setup.value.provisions.join(','),
-        ...(deviceIds.value.has(103) ? { eqcal: '1' } : {}),
-        ...(deviceIds.value.has(110) ? { eqenh: '1' } : {}),
-        ...(deviceIds.value.has(122) ? { eqpitch: '1' } : {}),
-      }
-    : {}
+  const handoff = {
+    ...(setup.value.canConfigure
+      ? {
+          ...(upgradeSelection.value.available ? {
+            upgrade: setup.value.upgrade ?? 'top',
+            ...(setup.value.abilities?.length ? { abilities: setup.value.abilities.join(',') } : {}),
+          } : {}),
+          dev: encodeDevices(setup.value.devices),
+          cons: setup.value.consumables.join(','),
+          prov: setup.value.provisions.join(','),
+          ...(deviceIds.value.has(103) ? { eqcal: '1' } : {}),
+          ...(deviceIds.value.has(110) ? { eqenh: '1' } : {}),
+          ...(deviceIds.value.has(122) ? { eqpitch: '1' } : {}),
+        }
+      : {}),
+    // 并驾齐驱与配置器无关：非可配置坦克也应把开关带进装甲查看器。
+    ...(equalize.value ? { equalize: '1' } : {}),
+  }
   router.push({
     path: dest.path,
     query: {
@@ -285,6 +312,30 @@ onMounted(() => {
             </p>
           </section>
 
+          <label
+            class="tp-equalize-card ui-card"
+            :class="{ 'is-on': equalize, 'is-disabled': !equalizerAvailable }"
+            :title="equalizerAvailable ? equalizerHint : t('agentTanks.equalize.unavailable')"
+          >
+            <input
+              class="tp-equalize-input"
+              type="checkbox"
+              :checked="equalize"
+              :disabled="!equalizerAvailable"
+              data-testid="tank-equalize"
+              @change="writeState({ equalize: $event.target.checked })"
+            >
+            <span class="tp-equalize-icon" aria-hidden="true"><Swords :size="18" /></span>
+            <span class="tp-equalize-copy">
+              <span class="tp-equalize-title">{{ t('agentTanks.equalize.label') }}</span>
+              <span class="tp-equalize-sub">Tier Equalizer</span>
+              <span class="tp-equalize-hint" data-testid="tank-equalize-hint">
+                {{ equalizerAvailable ? equalizerSummary : t('agentTanks.equalize.unavailable') }}
+              </span>
+            </span>
+            <span class="tp-equalize-switch" aria-hidden="true"></span>
+          </label>
+
           <TankConfigPanel
             v-if="setup.canConfigure && catalog"
             :detail="detail"
@@ -348,7 +399,7 @@ onMounted(() => {
         <section v-else class="tp-card-section ui-card">
           <h2 class="tp-section-title">{{ t('agentTanks.mobility') }}</h2>
           <dl class="tp-stats">
-            <div><dt>{{ t('agentTanks.hp') }}</dt><dd>{{ fmtNum(upgradeProjection.detail?.hp ?? detail.hp, 0) }}</dd></div>
+            <div><dt>{{ t('agentTanks.hp') }}</dt><dd>{{ fmtNum((upgradeProjection.detail?.hp ?? detail.hp) * (equalize ? (detail.equalizer?.health ?? 1) : 1), 0) }}</dd></div>
             <div><dt>{{ t('agentTanks.speed_fwd') }}</dt><dd>{{ fmtNum(detail.speed_forward ?? summary?.speed_forward ?? detail.speed) }} km/h</dd></div>
             <div><dt>{{ t('agentTanks.speed_rev') }}</dt><dd>{{ fmtNum(detail.speed_reverse ?? summary?.speed_reverse) }} km/h</dd></div>
             <div><dt>{{ t('agentTanks.view_range') }}</dt><dd>{{ fmtNum(curCfg?.view_range ?? summary?.view_range, 0) }} m</dd></div>
@@ -356,7 +407,7 @@ onMounted(() => {
             <div><dt>{{ t('agentTanks.turret_traverse') }}</dt><dd>{{ fmt(curCfg?.turret_traverse_speed ?? summary?.turret_traverse_speed, 0) }} °/s</dd></div>
             <div><dt>{{ t('agentTanks.gun_dep_ele') }}</dt><dd>{{ fmtNum(gunDepression) }}° / {{ fmtNum(gunElevation) }}°</dd></div>
             <div v-if="curCfg?.reload_time != null"><dt>{{ t('agentTanks.reload') }}</dt><dd>{{ fmt(curCfg.reload_time, 1) }} s</dd></div>
-            <div v-if="curCfg?.dpm != null"><dt>{{ t('agentTanks.dpm') }}</dt><dd>{{ fmt(curCfg.dpm, 0) }}</dd></div>
+            <div v-if="fallbackDpm != null"><dt>{{ t('agentTanks.dpm') }}</dt><dd data-testid="fallback-dpm">{{ fmt(fallbackDpm, 0) }}</dd></div>
             <div v-if="curCfg?.aim_time != null"><dt>{{ t('agentTanks.aim_time') }}</dt><dd>{{ fmt(curCfg.aim_time, 1) }} s</dd></div>
           </dl>
         </section>

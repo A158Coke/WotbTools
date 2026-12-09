@@ -3,6 +3,14 @@ import type { Mesh, Object3D, Vector3 } from 'three'
 import { isSharedResource } from '../materialDispose.js'
 import { SHELL_TOKEN_KIND } from '../penetration.js'
 
+export interface TankEqualizer {
+  health: number
+  penetration: number
+  module_health: number
+  damage: number
+  armor: number
+}
+
 export interface TankArmorData {
   armor_model?: {
     hull?: { plates?: Record<string, number | null>; spaced?: readonly (string | number)[] | null }
@@ -11,6 +19,9 @@ export interface TankArmorData {
   } | null
   hull_spaced?: readonly (string | number)[] | null
   model_origins?: { track?: number[]; turret?: number[] } | null
+  tier?: number | null
+  /** 客户端 Tier Equalizer（并驾齐驱）五系数；缺省且非十级 = 不参与，十级 = 参与但无加成。 */
+  equalizer?: TankEqualizer | null
   [key: string]: unknown
 }
 

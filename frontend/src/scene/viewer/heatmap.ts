@@ -8,6 +8,7 @@ import { createHeatmapMaterialDisposal } from './heatmapMaterialDisposal.js'
 import { createHeSplashVisual } from './heSplashVisual.js'
 import { createHeatmapPasses } from './heatmapPasses.js'
 import { createHeatmapRicochet } from './heatmapRicochet.js'
+import { createSpacedSecondTargets } from './spacedSecondTargets.js'
 import { createArmorShaderContext, createDepthStencilTexture } from './armorShaders.js'
 import type { TankArmorConfig } from './armorPlateModel.js'
 import type { ModelReferences } from './modelLifecycle.js'
@@ -54,6 +55,8 @@ export interface HeatmapDeps {
     getPenetrationMode: () => boolean;
     getCollisionMode: () => boolean;
     equipmentCoeffs: () => HeatmapEquipmentCoeffs;
+    /** Tier Equalizer 伤害系数（射手车；关闭/缺系数时 1）。 */
+    equalizerDamageMul: () => number;
     resolveCaliberFor: (shell: ShellSpec | null | undefined) => number;
     applyArmorViewStyle: (collision: boolean) => void;
     getFxScene: () => THREE.Scene;
@@ -66,7 +69,7 @@ export function createHeatmapPipeline(deps: HeatmapDeps) {
         models, rig, getWorldMetersPerUnit, getModuleMeshes, getRenderer, getCamera,
         getTankData, getCurrentConfig, getActiveGunNumber,
         getSelectedShell, getShooterShells, getPenetrationMode, getCollisionMode,
-        equipmentCoeffs, resolveCaliberFor, applyArmorViewStyle,
+        equipmentCoeffs, equalizerDamageMul, resolveCaliberFor, applyArmorViewStyle,
         applyCategoryFilters: applyCategoryFiltersFn,
     } = deps
     const armorShaders = createArmorShaderContext();
@@ -81,6 +84,12 @@ export function createHeatmapPipeline(deps: HeatmapDeps) {
     const { disposeHeSplashVisual, updateHeSplashVisual } = heVisual
     let penetrationRT: THREE.WebGLRenderTarget | null = null;
     let spacedStateRT: THREE.WebGLRenderTarget | null = null;
+    // HEAT 逐 gap 衰减的辅助深度目标（第二近层 + 主甲上界），生命周期见模块。
+    const spacedSecond = createSpacedSecondTargets(
+        getRenderer,
+        () => spacedRTFloatCapable(),
+        () => { const sh = getSelectedShell(); return !!sh && shellTypeOf(sh) === 'heat' },
+    );
     let primaryMeshes: THREE.Mesh[] = [], spacedMeshes: THREE.Mesh[] = [], externalMeshes: THREE.Mesh[] = [];
     let gunClipPlane: THREE.Plane | null = null;
     const _gunClipPlaneObj = new THREE.Plane();
@@ -139,6 +148,7 @@ function ensurePenetrationRT() {
             const cx = getRenderer().domElement;
             penetrationRT.setSize(cx.width, cx.height);
             spacedStateRT.setSize(cx.width, cx.height);
+            spacedSecond.sync(cx.width, cx.height);
             return penetrationRT;
         }
 
@@ -164,6 +174,7 @@ function syncPenetrationRT() {
                 }
                 srt.setSize(w, h);
             }
+            spacedSecond.sync(w, h);
             return rt;
         }
 
@@ -325,6 +336,7 @@ function disposePenetrationResources() {
                 penetrationRT.dispose();
                 penetrationRT = null;
             }
+            spacedSecond.dispose();
             ricochet.reset();
         }
 
@@ -401,7 +413,7 @@ function updatePenetrationUniforms(sh: ShellSpec) {
                 if (u.normalization) u.normalization.value = norm;
                 if (u.isExplosive) u.isExplosive.value = isExplosive;
                 if (u.canSplash) u.canSplash.value = isHE;
-                if (u.damage) u.damage.value = sh.damage || 0;
+                if (u.damage) u.damage.value = (sh.damage || 0) * equalizerDamageMul();
                 if (u.explosionRadius) u.explosionRadius.value = sh.explosion_radius || 0;
                 if (u.heActive) u.heActive.value = isHE && !!heHeatmapCenter;
                 if (u.heCenter && heHeatmapCenter) u.heCenter.value.copy(heHeatmapCenter);
@@ -427,7 +439,8 @@ function updatePenetrationUniforms(sh: ShellSpec) {
     const { refreshPenetrationResolution, updatePenetrationDistanceUniforms, renderSpacedArmorPass, updateHeatMaskUniforms } = createHeatmapPasses({
         getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit,
         getPrimaryArmorScene: () => primaryArmorScene, getSpacedArmorScene: () => spacedArmorScene,
-        getSpacedStateScene: () => spacedStateScene, syncPenetrationRT, ensureSpacedStateRT,
+        getSpacedStateScene: () => spacedStateScene, ensureSpacedSecondTargets: spacedSecond.ensure,
+        syncPenetrationRT, ensureSpacedStateRT,
         syncCloneMatrices, computeGunClipPlane, getGunClipPlane: () => gunClipPlane, spacedRTFloatCapable, rcUniforms,
     })
     return {
@@ -442,6 +455,8 @@ function updatePenetrationUniforms(sh: ShellSpec) {
         rebuildRicochetPack, collectRicochetEntries,
         heGradientWanted, applyArmorStateToHeatmapClones, syncCloneMatrices,
         getHeHeatmapCenter: () => heHeatmapCenter,
+        /** 诊断：分层消耗目标是否已创建（HEAT 分层 pass 已执行过至少一帧）。 */
+        hasSpacedLayerTargets: spacedSecond.hasLayerConsumption,
         setHeHeatmapCenter: (v: THREE.Vector3 | null) => { heHeatmapCenter = v; },
         clearHeBlast: () => { heHeatmapCenter = null; updateHeHeatmapUniforms(); disposeHeSplashVisual(); },
         getPrimaryArmorScene: () => primaryArmorScene,

@@ -131,7 +131,7 @@ export function viewFromRoute(route) {
 const HOF_QUERY_KEYS = ['tab', 'page', 'tank', 'nation', 'type', 'tier', 'bt', 'nick', 'limit']
 const ARMOR_SCENE_QUERY_KEYS = [
   'tank', 'shooter', 'config', 'scfg', 'sengine', 'strack', 'sdev', 'shell', 'shot', 'world', 'heatmap',
-  'az', 'h', 'd', 'eqcal', 'eqenh', 'eqpitch', 'quality', 'move', 'rel', 'clean', 'debug',
+  'az', 'h', 'd', 'eqcal', 'eqenh', 'eqpitch', 'equalize', 'quality', 'move', 'rel', 'clean', 'debug',
   'upgrade', 'abilities', 'supgrade', 'sabilities',
 ]
 const BROADCAST_QUERY_KEYS = ['lbServer', 'lbSeason', 'lbCategory']
