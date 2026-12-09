@@ -171,6 +171,8 @@ export function useVersionDiffPage() {
   const modelIds = computed(() => new Set((summary.value?.modelOnly || []).map(row => row.id)))
   const gunHealthIds = computed(() => new Set((summary.value?.gunHealth || []).map(row => row.id)))
   const equalizerRows = computed(() => summary.value?.equalizer || [])
+  // 空行不等于无变化：comparable=false（缺一侧表）或元数据缺失（旧 summary）要分开呈现。
+  const equalizerMeta = computed(() => summary.value?.equalizerMeta ?? null)
   const changedTanks = computed(() => {
     const ids = new Map<number, DiffTankRow>()
     for (const row of summary.value?.modelOnly || []) ids.set(row.id, { ...row, status: 'modelOnly' })
@@ -484,7 +486,7 @@ export function useVersionDiffPage() {
 
   return {
     catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
-    equalizerRows,
+    equalizerRows, equalizerMeta,
     paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery,
     armorSelection, mapDialog,
     pair, tankRows, changedTanks, armorTanks, lineup, tankSections, synopsis, visibleAppearance, modelIds,

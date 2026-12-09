@@ -4,6 +4,7 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
 interface ArmorEqualizerViewer {
   equalizerAvailable?: () => boolean | null
   equalizerHasBonus?: () => boolean | null
+  setEqualizer?: (on: boolean) => void
 }
 
 /**
@@ -36,6 +37,14 @@ export function useArmorEqualizer(deps: {
   }
 
   watch(deps.sources, () => { nextTick(refresh) }, { flush: 'post' })
+
+  // 相邻射击导航/前进后退只改 URL 的 equalize 参数（不重建 viewer）：
+  // 必须把路由派生的开关同步到场景，否则装甲/热力图/判定仍停在旧模式。
+  // setEqualizer 在场景内核里按当前值短路，与 onChange 的显式调用重复也无副作用。
+  watch(equalizeOn, (on) => {
+    const viewer = deps.viewer() as ArmorEqualizerViewer | null
+    viewer?.setEqualizer?.(on)
+  })
 
   return { available, hasBonus, equalizeOn, refresh, onChange }
 }

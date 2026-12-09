@@ -255,6 +255,31 @@ describe('AgentVersionDiff', () => {
     expect(wrapper.get('.vd-synopsis').text()).toContain('versionDiff.summary.equalizerChanged 1')
   })
 
+  it('两版系数一致（comparable=true 且空行）显示无变化，不隐藏也不误报缺表', async () => {
+    mocks.fetchPairSummary.mockResolvedValueOnce({
+      ...SUMMARY, equalizer: [], equalizerMeta: { ...SUMMARY.equalizerMeta, comparable: true },
+    })
+    const { wrapper } = await openAt()
+    expect(wrapper.get('[data-testid="vd-equalizer-unchanged"]').text()).toBe('versionDiff.equalizer.unchanged')
+    expect(wrapper.find('[data-testid="vd-equalizer-incomparable"]').exists()).toBe(false)
+  })
+
+  it('缺一侧并驾齐驱表（comparable=false 且空行）显示无法比较', async () => {
+    mocks.fetchPairSummary.mockResolvedValueOnce({
+      ...SUMMARY, equalizer: [], equalizerMeta: { ...SUMMARY.equalizerMeta, comparable: false },
+    })
+    const { wrapper } = await openAt()
+    expect(wrapper.get('[data-testid="vd-equalizer-incomparable"]').text()).toBe('versionDiff.equalizer.incomparable')
+    expect(wrapper.find('[data-testid="vd-equalizer-unchanged"]').exists()).toBe(false)
+  })
+
+  it('旧 summary 无 equalizerMeta 且空行时保持不显示该区（不当无变化）', async () => {
+    const { equalizerMeta, ...legacy } = SUMMARY
+    mocks.fetchPairSummary.mockResolvedValueOnce({ ...legacy, equalizer: [] })
+    const { wrapper } = await openAt()
+    expect(wrapper.find('#vd-section-equalizer').exists()).toBe(false)
+  })
+
   it('keeps lineup cards collapsed while armor previews and parameter cards open by default', async () => {
     const { wrapper } = await openAt()
     const lineup = wrapper.findAll('#vd-section-added .vd-card-disclosure')

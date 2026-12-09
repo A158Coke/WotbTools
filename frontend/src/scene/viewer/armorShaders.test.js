@@ -118,6 +118,14 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(passSource).toContain('spacedLayersValid')
   })
 
+  it('首次 HEAT 渲染必须先 ensure 层目标再取 RT（空引用短路会永远不建）', () => {
+    const ensureAt = passSource.indexOf('const layersValid = ensureSpacedLayerTargets();')
+    expect(ensureAt).toBeGreaterThan(-1)
+    expect(passSource.indexOf('getSpacedNearLayerRT()', ensureAt)).toBeGreaterThan(ensureAt)
+    expect(passSource.indexOf('getSpacedSecondLayerRT()', ensureAt)).toBeGreaterThan(ensureAt)
+    expect(passSource).toContain('mat.uniforms.spacedLayersValid.value = layersValid')
+  })
+
   it('第二近层 pass 去掉最近层与主甲之后，用 LessEqual 取剩余入射面', () => {
     expect(passSource).toContain("const SECOND_DEPTH_FRAG")
     expect(passSource).toContain('texture2D(nearDepth')

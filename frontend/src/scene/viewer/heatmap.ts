@@ -458,6 +458,8 @@ function updatePenetrationUniforms(sh: ShellSpec) {
         rebuildRicochetPack, collectRicochetEntries,
         heGradientWanted, applyArmorStateToHeatmapClones, syncCloneMatrices,
         getHeHeatmapCenter: () => heHeatmapCenter,
+        /** 诊断：分层消耗目标是否已创建（HEAT 分层 pass 已执行过至少一帧）。 */
+        hasSpacedLayerTargets: () => !!spacedSecond.getNearLayer(),
         setHeHeatmapCenter: (v: THREE.Vector3 | null) => { heHeatmapCenter = v; },
         clearHeBlast: () => { heHeatmapCenter = null; updateHeHeatmapUniforms(); disposeHeSplashVisual(); },
         getPrimaryArmorScene: () => primaryArmorScene,

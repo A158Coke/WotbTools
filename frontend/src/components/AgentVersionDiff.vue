@@ -24,7 +24,7 @@ const { t, te } = useI18n()
 const {
   catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
   paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery, mapDialog,
-  pair, lineup, tankSections, armorTanks, equalizerRows, synopsis, allMaps, mapRows, visibleAppearance, modelIds,
+  pair, lineup, tankSections, armorTanks, equalizerRows, equalizerMeta, synopsis, allMaps, mapRows, visibleAppearance, modelIds,
   techTree, presentation, artifacts, unresolved, gameplayItems, techTreeChanged, itemSchemas, hasData,
   appearanceMissing, appearanceResourceChanges, appearanceFileCounts, hasAppearance,
   selectVersion, swapVersions, tankDataset, armorDetailFor, openMap,
@@ -260,9 +260,11 @@ function itemFileLabel(name: string): string {
           </div>
         </section>
 
-        <section v-if="equalizerRows.length" id="vd-section-equalizer" class="vd-panel ui-section">
-          <h2 class="vd-section-title">{{ t('versionDiff.summary.equalizerChanged') }} <small>{{ equalizerRows.length }}</small></h2>
-          <VersionDiffEqualizerChanges :rows="equalizerRows" />
+        <section v-if="equalizerRows.length || equalizerMeta" id="vd-section-equalizer" class="vd-panel ui-section">
+          <h2 class="vd-section-title">{{ t('versionDiff.summary.equalizerChanged') }} <small v-if="equalizerRows.length">{{ equalizerRows.length }}</small></h2>
+          <VersionDiffEqualizerChanges v-if="equalizerRows.length" :rows="equalizerRows" />
+          <p v-else-if="equalizerMeta?.comparable === true" class="vd-muted" data-testid="vd-equalizer-unchanged">{{ t('versionDiff.equalizer.unchanged') }}</p>
+          <p v-else class="vd-muted" data-testid="vd-equalizer-incomparable">{{ t('versionDiff.equalizer.incomparable') }}</p>
         </section>
 
         <section v-if="tankSections.length" id="vd-section-tanks" class="vd-panel ui-section">

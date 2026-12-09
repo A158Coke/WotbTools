@@ -215,8 +215,10 @@ function renderSpacedSecondPass(): { second: boolean; layers: boolean } {
                 // 恢复原材质后再做层选择（选择 pass 必须用原材质输出消耗值）。
                 for (const { mesh, material } of swapped) mesh.material = material;
                 swapped.length = 0;
-                const layerNear = getSpacedNearLayerRT(), layerSecond = getSpacedSecondLayerRT();
-                const layersValid = !!(layerNear && layerSecond && ensureSpacedLayerTargets());
+                // 必须先创建（首次 HEAT 渲染时两张 RT 还是 null），再取目标做选择 pass。
+                const layersValid = ensureSpacedLayerTargets();
+                const layerNear = layersValid ? getSpacedNearLayerRT() : null;
+                const layerSecond = layersValid ? getSpacedSecondLayerRT() : null;
                 if (layersValid && layerNear && layerSecond) {
                     renderSelectedLayer(scene, layers, layerNear, nearRT.depthTexture, rt.width, rt.height);
                     renderSelectedLayer(scene, layers, layerSecond, rt.depthTexture, rt.width, rt.height);

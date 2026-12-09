@@ -238,6 +238,10 @@
         "modelOnly": "仅模型/贴图",
         "technicalOnly": "仅技术字段"
       },
+      "equalizer": {
+        "unchanged": "两个数据版本的并驾齐驱系数一致",
+        "incomparable": "缺少一侧数据版本的并驾齐驱表，无法比较"
+      },
       "tabs": { "tanks": "坦克", "maps": "地图", "items": "物品与研究", "data": "数据与产物", "summary": "摘要", "firepower": "火力", "mobility": "机动", "survivability": "生存", "loadout": "装配", "armor": "装甲", "research": "研发" },
       "filters": {
         "all": "全部",
@@ -1569,6 +1573,10 @@
         "modelOnly": "Model only",
         "technicalOnly": "Technical only"
       },
+      "equalizer": {
+        "unchanged": "Equalizer coefficients are identical in both datasets",
+        "incomparable": "The equalizer table is missing on one side; comparison unavailable"
+      },
       "tabs": { "tanks": "Tanks", "maps": "Maps", "items": "Items & research", "data": "Data & artifacts", "summary": "Summary", "firepower": "Firepower", "mobility": "Mobility", "survivability": "Survivability", "loadout": "Loadout", "armor": "Armor", "research": "Research" },
       "filters": {
         "all": "All",
@@ -2899,6 +2907,10 @@
         "mapsChanged": "Изменено карт",
         "modelOnly": "Только модель",
         "technicalOnly": "Только технические поля"
+      },
+      "equalizer": {
+        "unchanged": "Коэффициенты Equalizer одинаковы в обоих датасетах",
+        "incomparable": "Таблица Equalizer отсутствует с одной стороны; сравнение недоступно"
       },
       "tabs": { "tanks": "Танки", "maps": "Карты", "items": "Предметы и исследования", "data": "Данные и артефакты", "summary": "Сводка", "firepower": "Огневая мощь", "mobility": "Подвижность", "survivability": "Живучесть", "loadout": "Оснащение", "armor": "Броня", "research": "Исследования" },
       "filters": {
