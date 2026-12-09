@@ -8,7 +8,8 @@ interface HeatLayerTargets {
 }
 
 /**
- * HEAT 的两层目标各自同时记录选中表面深度和消耗（R=等效厚度/P，A=模块种类）。
+ * HEAT 先在两层目标各自记录表面深度，再累计同深度消耗（R=等效厚度/P）。
+ * G 标记履带，A 用最大值标记炮管。
  * 8 位颜色只用于读取模块种类，主甲着色器仍使用聚合厚度。
  */
 export function createSpacedSecondTargets(

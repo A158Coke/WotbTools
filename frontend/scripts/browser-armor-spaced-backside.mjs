@@ -269,6 +269,8 @@ try {
   for (const [label, pixel, count, c1, c2, total] of [
     ['近背／远正的同板', result.heat.openPlate, 1, 100, 0, 100],
     ['投影深度相隔 0.8ε／1.5ε 的三块独立板', result.heat.closePlates, 3, 10, 60, 80],
+    ['最近层两块同深度的独立板', result.heat.coplanarNear, 2, 120, 0, 120],
+    ['次近层两块同深度的独立板及一块同板背面', result.heat.coplanarSecond, 3, 6, 120, 126],
   ]) {
     const closeMm = (actual, expected) => Math.abs(actual - expected) < 0.1
     check(pixel.armorCount === count && closeMm(pixel.nearMm, c1) && closeMm(pixel.secondMm, c2) && closeMm(pixel.totalMm, total),
@@ -277,9 +279,12 @@ try {
       `${label}的 HEAT 像素与点击判定一致（GPU ${pixel.gpuChance}，CPU ${pixel.cpuChance}）`)
   }
 
-  const module = result.byteModule
-  check(module.covered && module.secondMm === 0 && module.cpuChance === 0 && module.gpuChance === 0,
-    `8 位目标仍排除同类履带后续表面（${JSON.stringify(module)}）`)
+  for (const [label, pixel] of [
+    ['单条履带', result.byteModule.track], ['同深度履带与炮管', result.byteModule.coplanarModules],
+  ]) {
+    check(pixel.covered && pixel.secondMm === 0 && pixel.cpuChance === 0 && pixel.gpuChance === 0,
+      `8 位目标仍排除${label}的同类后续表面（${JSON.stringify(pixel)}）`)
+  }
 
   await chromeCdp.client.send('Target.closeTarget', { targetId })
 } catch (error) {

@@ -119,9 +119,14 @@ export function probeHeatLayerPixels(floatCapable = true) {
 
   try {
     if (!floatCapable) {
-      return runCase([], makePlate(4.08, 35, 0, 'hull'), [
+      const track = runCase([], makePlate(4.08, 35, 0, 'hull'), [
         makePlate(2, 20, 'leftTrack', 'chassis'), makePlate(2.4, 20, 'rightTrack', 'chassis'),
       ])
+      const coplanarModules = runCase([], makePlate(4.08, 35, 0, 'hull'), [
+        makePlate(2, 20, 'leftTrack', 'chassis'), makePlate(2, 35, 'gun', 'gunBarrel'),
+        makePlate(2.4, 20, 'rightTrack', 'chassis'), makePlate(2.6, 35, 'gun', 'gunBarrel'),
+      ])
+      return { track, coplanarModules }
     }
     const depthToDistance = (depth) => -new THREE.Vector3(0, 0, depth * 2 - 1)
       .applyMatrix4(camera.projectionMatrixInverse).z
@@ -132,7 +137,17 @@ export function probeHeatLayerPixels(floatCapable = true) {
       makePlate(depthToDistance(start + 0.8e-6), 60, 2),
       makePlate(depthToDistance(start + 1.5e-6), 10, 3),
     ], makePlate(21, 46, 0, 'hull'))
-    return { openPlate, closePlates }
+    const coplanarNear = runCase([
+      makePlate(2, 60, 1),
+      makePlate(2, 60, 2),
+    ], makePlate(3, 30, 0, 'hull'))
+    const coplanarSecond = runCase([
+      makePlate(1.75, 6, 1),
+      makePlate(2, 60, 2, 'spaced', true),
+      makePlate(2, 60, 2),
+      makePlate(2, 60, 3),
+    ], makePlate(2.8, 20, 0, 'hull'))
+    return { openPlate, closePlates, coplanarNear, coplanarSecond }
   } finally {
     renderer.setRenderTarget(null)
     targets.dispose()

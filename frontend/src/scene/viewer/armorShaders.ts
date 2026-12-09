@@ -27,8 +27,9 @@ const LAYER_SELECTION_GLSL = `
       if (gl_FragCoord.z >= texture2D(layerPrimaryDepth, uv).r - 1e-7) discard;
       if (layerSelectMode > 1.5) {
         if (gl_FragCoord.z <= texture2D(layerNearDepth, uv).r + 1e-7) discard;
-        float nearClass = texture2D(layerNearColor, uv).a;
-        if (nearClass > 0.1 && abs(nearClass - layerSelectClass) < 0.05) discard;
+        vec4 nearLayer = texture2D(layerNearColor, uv);
+        if ((layerSelectClass == 0.25 && nearLayer.g > 0.5)
+            || (layerSelectClass == 0.5 && nearLayer.a > 0.4)) discard;
       }
     }
 `;
@@ -53,11 +54,10 @@ const EXTERNAL_FRAG = `
       #include <clipping_planes_fragment>
       selectSpacedLayer();
       // R = 该层总消耗（模块 flat 也计入 R）；B 仅标记模块子集，供 RT1 读取。
-      // A = 模块种类（0.25=履带，0.5=炮管，0=装甲板），只在层选择 pass 写入：
-      // 第二近层 pass 据此丢弃与最近层同种类的模块表面——点击链 collectFilteredHits
-      // 对同一 moduleVariant 只保留首次命中，履带背/侧面不是独立层，也不能把
-      // 其后 gap 拆成两段（0.5/m 的乘积会放大穿透）。
-      gl_FragColor = vec4(thickness / penetration, 0.0, thickness / penetration,
+      // 层选择的 G 标记履带，A 保留模块种类的最大值（0.5=炮管）。两个通道能同时记录
+      // 落在同一深度的履带与炮管，让下一层各自排除已命中的种类。
+      float trackFlag = layerSelectMode > 0.5 && layerSelectClass == 0.25 ? 1.0 : 0.0;
+      gl_FragColor = vec4(thickness / penetration, trackFlag, thickness / penetration,
                           layerSelectMode > 0.5 ? layerSelectClass : 1.0);
     }
 `;
@@ -137,7 +137,7 @@ const SPACED_FRAG = `
         : normalization;
       // 与 resolveLayerGeometry 同一 1e-6 余弦下界，防掠射角 inf/负厚度。
       highp float finalThick = thickness / max(cos(max(0.0, angle - finalNorm)), 1e-6);
-      gl_FragColor = vec4(finalThick / penetration, 1.0, 0.0,
+      gl_FragColor = vec4(finalThick / penetration, layerSelectMode > 0.5 ? 0.0 : 1.0, 0.0,
                           layerSelectMode > 0.5 ? layerSelectClass : 1.0);
     }
 `;

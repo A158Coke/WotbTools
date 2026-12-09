@@ -102,6 +102,9 @@ function renderSpacedSecondPass() {
         }
         const savedMaterials = [...selectedMaterials].map(mat => ({
             mat, blending: mat.blending, colorWrite: mat.colorWrite, depthWrite: mat.depthWrite,
+            depthFunc: mat.depthFunc, blendEquation: mat.blendEquation, blendEquationAlpha: mat.blendEquationAlpha,
+            blendSrc: mat.blendSrc, blendDst: mat.blendDst,
+            blendSrcAlpha: mat.blendSrcAlpha, blendDstAlpha: mat.blendDstAlpha,
         }));
         try {
             const needsStencil = savedMaterials.some(({ mat }) => mat.stencilZPass === THREE.ReplaceStencilOp);
@@ -109,11 +112,12 @@ function renderSpacedSecondPass() {
             for (const target of [near, second]) {
                 renderer.setRenderTarget(target);
                 renderer.clear(true, true, true);
-                for (const { mat } of savedMaterials) {
+                for (const { mat, depthFunc } of savedMaterials) {
                     mat.uniforms.layerSelectMode.value = 1;
                     mat.uniforms.layerPrimaryDepth.value = primary.depthTexture;
                     mat.uniforms.resolution.value.set(target.width, target.height);
                     mat.blending = THREE.NoBlending;
+                    mat.depthFunc = depthFunc;
                     mat.depthWrite = false;
                     mat.colorWrite = false;
                 }
@@ -125,16 +129,26 @@ function renderSpacedSecondPass() {
                     mat.uniforms.layerNearDepth.value = isSecond ? near.depthTexture : null;
                     mat.uniforms.layerNearColor.value = isSecond ? near.texture : null;
                     mat.depthWrite = true;
-                    mat.colorWrite = true;
                 }
-                // 深度测试选中的表面同时写入深度、消耗和模块种类。
+                renderer.render(scene, camera);
+                // 只累计落在已选深度的片元，保留同板正背面 stencil。RGB 纯加，A 保留最大模块编码。
+                for (const { mat } of savedMaterials) {
+                    mat.depthFunc = THREE.EqualDepth;
+                    mat.depthWrite = false;
+                    mat.colorWrite = true;
+                    mat.blending = THREE.CustomBlending;
+                    mat.blendEquation = THREE.AddEquation;
+                    mat.blendSrc = THREE.OneFactor;
+                    mat.blendDst = THREE.OneFactor;
+                    mat.blendEquationAlpha = THREE.MaxEquation;
+                    mat.blendSrcAlpha = THREE.OneFactor;
+                    mat.blendDstAlpha = THREE.OneFactor;
+                }
                 renderer.render(scene, camera);
             }
         } finally {
-            for (const { mat, blending, colorWrite, depthWrite } of savedMaterials) {
-                mat.blending = blending;
-                mat.colorWrite = colorWrite;
-                mat.depthWrite = depthWrite;
+            for (const { mat, ...state } of savedMaterials) {
+                Object.assign(mat, state);
                 mat.uniforms.layerSelectMode.value = 0;
                 mat.uniforms.layerPrimaryDepth.value = null;
                 mat.uniforms.layerNearDepth.value = null;

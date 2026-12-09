@@ -116,8 +116,8 @@ export function populateSpacedArmorScene(scene: Object3D, meshes: { primary: rea
     }
     cmat.side = side
     // 模块种类（与点击链 collectFilteredHits 的 moduleVariant 同口径）：
-    // 1=履带/chassis，2=炮管/gunBarrel。层选择 pass 把它写进 alpha，第二近层
-    // pass 据此丢弃同种类的重复表面（履带第 2/3 个命中不是独立层）。
+    // 1=履带/chassis，2=炮管/gunBarrel。层选择按种类写标记，第二近层据此
+    // 丢弃同种类的重复表面（履带第 2/3 个命中不是独立层）。
     const layerClass = node.userData.armorSection === 'chassis' ? 1
       : node.userData.armorSection === 'gunBarrel' ? 2 : 0
     cmat.uniforms.layerSelectClass.value = layerClass / 4
