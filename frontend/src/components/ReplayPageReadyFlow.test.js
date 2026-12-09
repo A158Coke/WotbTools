@@ -50,8 +50,8 @@ function baseResp(overrides = {}) {
 }
 
 const twoBattles = [
-  { mapName: 'Lagoon', sourceName: 'a.wotbreplay', players: [{ cells: { nickname: 'P1', damage_dealt: 5000 } }] },
-  { mapName: 'Frozen', sourceName: 'b.wotbreplay', players: [{ cells: { nickname: 'P2', damage_dealt: 4000 } }] },
+  { sourceId: 'r0', mapName: 'Lagoon', sourceName: 'a.wotbreplay', players: [{ cells: { nickname: 'P1', damage_dealt: 5000 } }] },
+  { sourceId: 'r1', mapName: 'Frozen', sourceName: 'b.wotbreplay', players: [{ cells: { nickname: 'P2', damage_dealt: 4000 } }] },
 ]
 const league = { mode: 'LEAGUE_RATING', columns: [], playerSummaries: [], teamSummaries: [], failures: [] }
 
@@ -59,14 +59,21 @@ const TEST_FILES = [new File(['x'], 'a.wotbreplay'), new File(['y'], 'b.wotbrepl
 
 let replay
 const Host = defineComponent({
-  setup() {
+  props: { keyMomentBatchId: { type: Number, default: null } },
+  setup(props) {
     replay = useReplay()
-    return () => h(ReplayPage, { embedded: true, replayContext: replay })
+    return () => h(ReplayPage, {
+      embedded: true,
+      replayContext: replay,
+      workspaceContext: props.keyMomentBatchId === null ? null : replay.session,
+      keyMomentBatchId: props.keyMomentBatchId,
+    })
   },
 })
 
-function mountPage() {
+function mountPage(keyMomentBatchId) {
   return mount(Host, {
+    props: { keyMomentBatchId },
     global: {
       mocks: { $t: i18n.t },
       provide: {
@@ -98,11 +105,11 @@ describe('ReplayPage READY 第一帧渲染（同一提交周期内结果立即�
     vi.clearAllMocks()
   })
 
-  async function runReadyFlow(result) {
+  async function runReadyFlow(result, keyMomentBatchId) {
     local.parseReplayFiles.mockImplementation(async files => files.map(f => ({ name: f.name, result: {}, error: null })))
     local.analyzeReplayBatch.mockReturnValue({ dataset: {}, preview: result })
 
-    const wrapper = mountPage()
+    const wrapper = mountPage(keyMomentBatchId)
     replay.updateFiles(TEST_FILES)
     await flushPromises()
     await expect(replay.analyze()).resolves.toEqual({ completed: true })
@@ -115,6 +122,7 @@ describe('ReplayPage READY 第一帧渲染（同一提交周期内结果立即�
     expect(wrapper.find('.battle-table-stub').element.parentElement.style.display).not.toBe('none')
     expect(wrapper.find('.agg-table-stub').exists()).toBe(false)
     expect(wrapper.find('.league-summary-stub').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="data-view-summary"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -140,6 +148,34 @@ describe('ReplayPage READY 第一帧渲染（同一提交周期内结果立即�
 
     await flushPromises()
     expect(local.parseReplayFiles).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('同批减为一场再加回时保留筛选；替换批次后恢复默认值', async () => {
+    const result = baseResp({ battles: twoBattles })
+    const wrapper = await runReadyFlow(result, 0)
+    const input = '[data-testid="series-min-damage"]'
+    const overview = '[data-testid="series-overview"]'
+    expect(wrapper.get(overview).isVisible()).toBe(true)
+    expect(wrapper.get('[data-testid="data-view-summary"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.findAll('[data-testid="series-key-moment"]')).toHaveLength(2)
+    await wrapper.get(input).setValue('9000')
+    expect(wrapper.get('[data-testid="series-no-results"]').isVisible()).toBe(true)
+
+    local.analyzeReplayBatch.mockReturnValue({ dataset: {}, preview: baseResp({ battles: [twoBattles[0]] }) })
+    await replay.changeFiles([TEST_FILES[0]])
+    await flushPromises()
+    expect(wrapper.get(overview).element.style.display).toBe('none')
+    local.analyzeReplayBatch.mockReturnValue({ dataset: {}, preview: result })
+    await replay.changeFiles(TEST_FILES)
+    await flushPromises()
+    expect(wrapper.get(overview).element.style.display).not.toBe('none')
+    expect(wrapper.get(input).element.value).toBe('9000')
+    expect(local.parseReplayFiles).toHaveBeenCalledTimes(1)
+
+    await wrapper.setProps({ keyMomentBatchId: 1 })
+    expect(wrapper.get(input).element.value).toBe('')
+    expect(wrapper.findAll('[data-testid="series-key-moment"]')).toHaveLength(2)
     wrapper.unmount()
   })
 

@@ -83,8 +83,15 @@ vi.mock('../composables/useAuth.js', async () => {
 vi.mock('./ReplayPage.vue', () => ({
   default: {
     name: 'ReplayPageMock',
-    props: ['embedded', 'replayContext', 'workspaceContext', 'active'],
-    template: '<div data-test="data-pane" />',
+    props: ['embedded', 'replayContext', 'workspaceContext', 'active', 'keyMomentBatchId'],
+    emits: ['open-key-moment'],
+    methods: {
+      restoreKeyMomentFocus(sourceId) {
+        this.$el.dataset.restoredSource = sourceId ?? 'heading'
+        this.$el.focus({ preventScroll: true })
+      },
+    },
+    template: '<div tabindex="-1" data-test="data-pane" />',
   },
 }))
 export function paneMock(name, testid) {
@@ -92,8 +99,8 @@ export function paneMock(name, testid) {
     __esModule: true,
     default: {
       name,
-      props: ['file', 'active', 'blockedReason', 'navigate', 'playbackSession', 'autoFullscreenToken', 'seekTo', 'seekRequest', 'pendingSeek', 'showEventMarkers', 'autoStartUserId', 'settingsRequest', 'resumeRequest', 'replayFiles', 'selectionRevision', 'shadowRequest', 'demo'],
-      emits: ['settings-open', 'resume-consumed'],
+      props: ['file', 'active', 'blockedReason', 'navigate', 'playbackSession', 'autoFullscreenToken', 'seekTo', 'seekRequest', 'keyMomentRequest', 'pendingSeek', 'showEventMarkers', 'autoStartUserId', 'settingsRequest', 'resumeRequest', 'replayFiles', 'selectionRevision', 'shadowRequest', 'demo'],
+      emits: ['settings-open', 'resume-consumed', 'key-moment-result'],
       template: `<div data-test="${testid}" data-testid="${testid}" data-pane-ready="true" :data-show-event-markers="String(showEventMarkers)" :data-auto-start-user-id="autoStartUserId">{{ file && file.name }}|{{ blockedReason }}|{{ active }}</div>`,
     },
   }

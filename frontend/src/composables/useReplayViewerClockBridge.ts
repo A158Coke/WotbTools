@@ -51,9 +51,19 @@ export function useReplayViewerClockBridge(deps: {
     deps.switchCapability(key, false)
     if (next && src) pushHandoff(next, src)
   }
+  let eventSeekRevision = 0
   function apply2dEventSeek(elapsed: number): void {
+    const revision = ++eventSeekRevision
     playbackSeek.value = null
-    nextTick(() => { playbackSeek.value = elapsed })
+    nextTick(() => {
+      if (revision === eventSeekRevision) playbackSeek.value = elapsed
+    })
+  }
+  function clearPlaybackSeek(): void {
+    eventSeekRevision++
+    playbackSeek.value = null
+    playbackSeekRequest.value = null
+    pending2dRawSeek = null
   }
   let pending2dRawSeek: number | null = null
   watch(() => viewerClocks['2d'].ready, (ready) => {
@@ -81,6 +91,6 @@ export function useReplayViewerClockBridge(deps: {
 
   return {
     playbackSeek, playbackSeekRequest, pending3dSeek,
-    setViewerMode, applyCapabilityFromRoute, onEventSeek, resetViewerClockBridge,
+    setViewerMode, applyCapabilityFromRoute, onEventSeek, resetViewerClockBridge, clearPlaybackSeek,
   }
 }

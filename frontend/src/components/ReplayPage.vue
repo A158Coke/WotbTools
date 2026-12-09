@@ -33,7 +33,9 @@ const props = defineProps({
   replayContext: { type: Object, default: null },
   workspaceContext: { type: Object, default: null },
   active: { type: Boolean, default: true },
+  keyMomentBatchId: { type: Number, default: null },
 })
+const emit = defineEmits(['open-key-moment'])
 const { locale, t, te } = useI18n()
 const replay = props.replayContext || useReplay()
 const replayWorkspace = props.workspaceContext
@@ -128,7 +130,9 @@ const leagueUnavailableMessage = computed(() => {
 })
 const aggregatePlayerCount = computed(() => replayAggregatePlayerCount(resp.value))
 
-const hasSummaryView = computed(() => !!resp.value && (resp.value.aggregate.length > 0 || leagueMode.value))
+const hasSummaryView = computed(() => !!resp.value
+  && (resp.value.aggregate.length > 0 || leagueMode.value
+    || (props.keyMomentBatchId !== null && series.value.battles.length > 1)))
 const hasSingleView = computed(() => (resp.value?.battles?.length || 0) > 0)
 const dataViewOptions = computed(() => [
   { value: 'SUMMARY', label: t('result.aggregate_tab', { count: aggregatePlayerCount.value }), testid: 'data-view-summary' },
@@ -137,6 +141,15 @@ const dataViewOptions = computed(() => [
 const series = computed(() => buildSeriesOverview(resp.value, summaryTeamNames.value, battleTeamNames.value))
 const pickerOptions = computed(() => battlePickerOptions(series.value, { t, locale: locale.value, mapLabel }))
 const currentSourceId = computed(() => resp.value?.battles?.[currentSingleIndex.value]?.sourceId ?? null)
+const seriesOverviewRef = ref(null)
+const dataToolbar = ref(null)
+
+function restoreKeyMomentFocus(sourceId) {
+  if (isSummaryView.value && series.value.battles.length > 1 && seriesOverviewRef.value?.focusKeyMoment(sourceId)) return
+  dataToolbar.value?.focus({ preventScroll: true })
+}
+
+defineExpose({ restoreKeyMomentFocus })
 
 function selectBattle(sourceId) {
   showColPicker.value = false
@@ -284,7 +297,7 @@ function openRatingDocs() {
         </Banner>
         </div>
 
-        <div class="data-toolbar" data-testid="data-toolbar" data-tour="data-toolbar">
+        <div ref="dataToolbar" class="data-toolbar" data-testid="data-toolbar" data-tour="data-toolbar" tabindex="-1">
           <SegmentedControl
             v-if="hasSummaryView && hasSingleView"
             :model-value="isSummaryView ? 'SUMMARY' : 'SINGLE'"
@@ -337,8 +350,11 @@ function openRatingDocs() {
 
         <p v-if="!resp.battles.length && !resp.aggregate.length && !leagueData" class="replay-empty-note">{{ $t('replay.no_results') }}</p>
 
-        <div v-show="isSummaryView && (resp.aggregate.length || leagueMode)" ref="aggregateRef">
-          <SeriesOverview v-if="series.battles.length > 1" :series="series" @select-battle="selectBattle" />
+        <div v-show="isSummaryView && hasSummaryView" ref="aggregateRef">
+          <SeriesOverview v-if="keyMomentBatchId !== null || series.battles.length > 1" v-show="series.battles.length > 1"
+            ref="seriesOverviewRef" :series="series"
+            :key-moment-batch-id="keyMomentBatchId" :selected-source-id="replayWorkspace?.currentBattleId?.value"
+            @select-battle="selectBattle" @open-key-moment="emit('open-key-moment', $event)" />
           <template v-if="!leagueMode && resp.aggregate.length">
             <h2 class="replay-section-title" data-testid="base-aggregate-title">{{ $t('result.base_summary_title') }}</h2>
             <AggregateTable :aggregate="resp.aggregate" :shown-cols="shownAggCols" :agg-stats="aggStats" :layout="dataLayout" />

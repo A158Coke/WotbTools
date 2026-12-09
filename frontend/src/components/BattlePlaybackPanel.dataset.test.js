@@ -22,6 +22,36 @@ function dataset(overrides = {}) {
   }
 }
 
+function keyMoment(file, overrides = {}) {
+  return { id: 1, file, sourceId: 'r0', selectionRevision: 1, kind: 'death', accountId: 42, ...overrides }
+}
+
+function destroyed(timeSec, accountId = 42) {
+  return { type: 'DESTROYED', timeSec, accountId, targetAccountId: null, observedHpLoss: null }
+}
+
+function playbackResult(events, options = {}) {
+  return {
+    dataset: dataset({ events, ...options.dataset }),
+    overview: null,
+    // The projected event seconds are already relative to this nonzero origin.
+    clock: { startRaw: 47, durationSec: 300, estimated: false, ...options.clock },
+    streamEndSec: options.streamEndSec ?? 300,
+  }
+}
+
+function controlledTimeline() {
+  const seekAndPlay = vi.fn(sec => sec)
+  const PlaybackStub = defineComponent({
+    name: 'BattlePlayback',
+    setup(_, { expose }) {
+      expose({ canSeekKeyMoment: () => true, seekAndPlay, pause: () => {} })
+      return () => h('div', { 'data-test': 'pb-stub' })
+    },
+  })
+  return { seekAndPlay, stubs: { BattlePlayback: PlaybackStub } }
+}
+
 function deferred() {
   let resolve, reject
   const promise = new Promise((res, rej) => { resolve = res; reject = rej })
@@ -107,6 +137,104 @@ describe('BattlePlaybackPanel local playback parse', () => {
     wrapper.unmount()
   })
 
+  it('关键时刻取本场录像者首次死亡的相对秒，实际播放器在该秒暂停', async () => {
+    playback.parseLocalPlayback.mockResolvedValue(playbackResult([destroyed(7, 9), destroyed(74), destroyed(61)]))
+    const file = new File(['a'], 'recording.wotbreplay')
+    const request = keyMoment(file)
+    const wrapper = mountPanel({ file, keyMomentRequest: request }, { BattlePlayback: false })
+    await flushPromises()
+
+    expect(wrapper.emitted('key-moment-result')).toEqual([[{ request, status: 'located', timeSec: 61, firstDeath: true }]])
+    const controls = wrapper.getComponent({ name: 'PlaybackControls' })
+    expect(controls.props('currentTime')).toBe(61)
+    expect(controls.props('playing')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['录像者活到结算', [destroyed(60, 11)], {}, {}, 'no-event'],
+    ['录像者身份缺失', [destroyed(66)], { dataset: { recorderAccountId: null } }, {}, 'missing-identity'],
+    ['录像者身份冲突', [destroyed(66)], {}, { accountId: 81 }, 'missing-identity'],
+    ['实体映射冲突', [destroyed(66)], { dataset: { limitations: ['TEAM_ENTITY_MAPPING_CONFLICT'] } }, {}, 'missing-identity'],
+    ['时钟为估算值', [destroyed(66)], { clock: { estimated: true } }, {}, 'invalid-clock'],
+    ['时钟起点异常', [destroyed(66)], { clock: { startRaw: NaN } }, {}, 'invalid-clock'],
+    ['事件时间异常', [destroyed(NaN)], {}, {}, 'invalid-clock'],
+    ['超出播放器范围', [destroyed(301)], {}, {}, 'invalid-clock'],
+    ['录像末尾截断', [destroyed(91)], { streamEndSec: 80 }, {}, 'invalid-clock'],
+  ])('%s时给出原因，主动从头打开才请求 0 秒', async (_label, events, canonical, options, status) => {
+    playback.parseLocalPlayback.mockResolvedValue(playbackResult(events, canonical))
+    const { seekAndPlay, stubs } = controlledTimeline()
+    const file = new File(['a'], 'recording.wotbreplay')
+    const request = keyMoment(file, options)
+    const wrapper = mountPanel({ file, keyMomentRequest: request }, stubs)
+    await flushPromises()
+
+    expect(wrapper.emitted('key-moment-result')).toEqual([[{ request, status }]])
+    expect(seekAndPlay).not.toHaveBeenCalled()
+    const restart = keyMoment(file, { id: 2, kind: 'start' })
+    await wrapper.setProps({ keyMomentRequest: restart })
+    expect(seekAndPlay).toHaveBeenCalledExactlyOnceWith(0, false, undefined)
+    expect(wrapper.emitted('key-moment-result').at(-1)).toEqual([{ request: restart, status: 'started', timeSec: 0 }])
+    wrapper.unmount()
+  })
+
+  it('同名不同 File 快速换场只定位新场一次，真实 0 秒可被定位', async () => {
+    const first = deferred()
+    const second = deferred()
+    playback.parseLocalPlayback.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const { seekAndPlay, stubs } = controlledTimeline()
+    const fileA = new File(['a'], 'same.wotbreplay')
+    const fileB = new File(['b'], 'same.wotbreplay')
+    const request = keyMoment(fileB, { id: 2, sourceId: 'r1', accountId: null })
+    const wrapper = mountPanel({ file: fileA, keyMomentRequest: keyMoment(fileA) }, stubs)
+    await wrapper.setProps({ file: fileB, keyMomentRequest: request })
+    expect(wrapper.emitted('key-moment-result')).toBeUndefined()
+    expect(seekAndPlay).not.toHaveBeenCalled()
+
+    second.resolve(playbackResult([destroyed(0)]))
+    await flushPromises()
+    first.resolve(playbackResult([destroyed(50)]))
+    await flushPromises()
+    await wrapper.setProps({ active: false })
+    await wrapper.setProps({ active: true, keyMomentRequest: { ...request } })
+    expect(wrapper.emitted('key-moment-result')).toEqual([[{ request, status: 'located', timeSec: 0, firstDeath: false }]])
+    expect(seekAndPlay).toHaveBeenCalledExactlyOnceWith(0, false, undefined)
+    wrapper.unmount()
+  })
+
+  it('取消打开后，迟到的回放就绪不能定位或产生回执', async () => {
+    const pending = deferred()
+    playback.parseLocalPlayback.mockReturnValue(pending.promise)
+    const { seekAndPlay, stubs } = controlledTimeline()
+    const file = new File(['a'], 'same.wotbreplay')
+    const wrapper = mountPanel({ file, keyMomentRequest: keyMoment(file) }, stubs)
+    await wrapper.setProps({ active: false, keyMomentRequest: null })
+    pending.resolve(playbackResult([destroyed(73)]))
+    await flushPromises()
+    await wrapper.setProps({ active: true })
+    expect(wrapper.emitted('key-moment-result')).toBeUndefined()
+    expect(seekAndPlay).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('关键时刻解析失败后可重试同一 File，成功后只定位一次', async () => {
+    const retry = deferred()
+    playback.parseLocalPlayback.mockRejectedValueOnce(new Error('transient')).mockReturnValueOnce(retry.promise)
+    const { seekAndPlay, stubs } = controlledTimeline()
+    const file = new File(['a'], 'recording.wotbreplay')
+    const request = keyMoment(file)
+    const wrapper = mountPanel({ file, keyMomentRequest: request }, stubs)
+    await flushPromises()
+    expect(wrapper.emitted('key-moment-result')).toEqual([[{ request, status: 'error' }]])
+    await find(wrapper, 'pb-retry').trigger('click')
+    expect(playback.parseLocalPlayback.mock.calls).toEqual([[file], [file]])
+    retry.resolve(playbackResult([destroyed(66)]))
+    await flushPromises()
+    expect(wrapper.emitted('key-moment-result').at(-1)).toEqual([{ request, status: 'located', timeSec: 66, firstDeath: false }])
+    expect(seekAndPlay).toHaveBeenCalledExactlyOnceWith(66, false, undefined)
+    wrapper.unmount()
+  })
+
   it('consumes the workspace session result without invoking its own parser', async () => {
     const playbackSession = { loadCanonical: vi.fn().mockResolvedValue({ dataset: dataset(), overview: null, reloadTelemetry: null }) }
     const wrapper = mountPanel({ playbackSession })
@@ -186,13 +314,17 @@ describe('BattlePlaybackPanel local playback parse', () => {
 
   it('null dataset → explicit UNAVAILABLE without retry; overview still usable in map view', async () => {
     playback.parseLocalPlayback.mockResolvedValue({ dataset: null, overview: { mapCode: 'lagoon' }, result: {} })
-    const wrapper = mountPanel()
+    const file = new File(['a'], 'recording.wotbreplay')
+    const request = keyMoment(file)
+    const wrapper = mountPanel({ file, keyMomentRequest: request })
     await flushPromises()
 
     expect(find(wrapper, 'pb-unavailable').text()).toContain('recon.playback.unavailable')
     expect(find(wrapper, 'pb-retry').exists()).toBe(false)
     expect(find(wrapper, 'pb-stub').exists()).toBe(false)
     expect(find(wrapper, 'map-stub').text()).toBe('lagoon')
+    expect(wrapper.emitted('key-moment-result')).toEqual([[{ request, status: 'unavailable' }]])
+    wrapper.unmount()
   })
 
   it('engine unavailable → recon.playback.engine_unavailable + retry', async () => {
