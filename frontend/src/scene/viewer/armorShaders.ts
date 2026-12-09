@@ -15,9 +15,17 @@ const EXTERNAL_VERT = `
 const EXTERNAL_FRAG = `
     uniform float thickness;
     uniform float penetration;
+    uniform sampler2D layerSelectDepth;
+    uniform float layerSelectEnabled;
+    uniform vec2 resolution;
     #include <clipping_planes_pars_fragment>
     void main() {
       #include <clipping_planes_fragment>
+      // 层选择 pass：只保留深度等于目标层的片元，把该层的消耗写进独立通道。
+      if (layerSelectEnabled > 0.5) {
+        float sd = texture2D(layerSelectDepth, gl_FragCoord.xy / resolution).r;
+        if (abs(gl_FragCoord.z - sd) > 1e-5) discard;
+      }
       gl_FragColor = vec4(thickness / penetration, 0.0, thickness / penetration, 1.0);
     }
 `;
@@ -39,7 +47,11 @@ export function externalMaterial(thickness: number, penetration: number | null |
         depthWrite: false, depthTest: true,
         blending: THREE.AdditiveBlending,
         ...(clip != null ? { clipping: true, clippingPlanes: [clip] } : {}),
-        uniforms: { thickness: { value: thickness }, penetration: { value: penetration || 200 } },
+        uniforms: {
+            thickness: { value: thickness }, penetration: { value: penetration || 200 },
+            layerSelectDepth: { value: null }, layerSelectEnabled: { value: 0 },
+            resolution: { value: new THREE.Vector2(1, 1) },
+        },
     });
 }
 const SPACED_VERT = `
@@ -68,7 +80,14 @@ const SPACED_FRAG = `
     uniform float caliber;
     uniform float ricochet;
     uniform float normalization;
+    uniform sampler2D layerSelectDepth;
+    uniform float layerSelectEnabled;
+    uniform vec2 resolution;
     void main() {
+      if (layerSelectEnabled > 0.5) {
+        float sd = texture2D(layerSelectDepth, gl_FragCoord.xy / resolution).r;
+        if (abs(gl_FragCoord.z - sd) > 1e-5) discard;
+      }
       highp vec3 viewDir = normalize(vViewPos);
       // 同一 flat vNormal 面法线；不要用 dFdx/dFdy(vViewPos)（移动端 mediump 导数会错乱）。
       // 视线方向用 highp：500 m 处 mediump length() 会在平方时溢出。
@@ -215,6 +234,11 @@ export function createArmorShaderContext() {
                 spacedArmorDepth: { value: null },
                 spacedSecondDepth: { value: emptySpacedTexture() },
                 spacedSecondValid: { value: false },
+                // 最近层/第二近层各自的消耗（R=间隙板等效/P，B=模块 flat/P），
+                // 层选择 pass 写入；valid=0（回放/未渲染）时主甲按聚合厚度回退。
+                spacedLayerNear: { value: emptySpacedTexture() },
+                spacedLayerSecond: { value: emptySpacedTexture() },
+                spacedLayersValid: { value: false },
                 spacedStateBuffer: { value: emptySpacedTexture() },
                 spacedSatGuard: { value: 0 },
                 spacedRect: { value: new THREE.Vector4(0, 0, 1, 1) },
@@ -241,6 +265,8 @@ export function createArmorShaderContext() {
         return {
             thickness: { value: thickness }, penetration: { value: penetration || 200 },
             caliber: { value: 120 }, ricochet: { value: 70 * Math.PI / 180 }, normalization: { value: 0 },
+            layerSelectDepth: { value: null }, layerSelectEnabled: { value: 0 },
+            resolution: { value: new THREE.Vector2(1, 1) },
             rcThickMul: rcUniforms.rcThickMul,
             rcEnabled: rcUniforms.rcEnabled,
             rcMode: rcUniforms.rcMode,

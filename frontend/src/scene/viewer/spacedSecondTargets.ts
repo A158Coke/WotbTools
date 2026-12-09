@@ -2,11 +2,14 @@ import * as THREE from 'three'
 import { createDepthStencilTexture } from './armorShaders.js'
 
 /**
- * HEAT 逐 gap 衰减的辅助深度目标：
- * - second：第二近层入射面深度（去掉最近层与主甲之后，以 LessEqual 取剩余最近表面）；
- * - primary：主甲自身深度上界，保证第二层不会越过主甲。
+ * HEAT 逐 gap 衰减的辅助目标：
+ * - second / primary：第二近层与主甲的入射面深度（选择 pass 的判别基准）；
+ * - nearLayer / secondLayer：最近层与第二近层**各自的消耗**（原材质经层选择
+ *   discard 后写入：R=间隙板等效厚度/P，B=模块 flat/P），供主甲着色器按
+ *   penetration.js 的「扣该层 → 乘该段 gap 衰减」顺序逐层重放。
  *
- * 只在选中 HEAT 时创建；其他弹种保持 null，主甲着色器按 spacedSecondValid=0 回退。
+ * 只在选中 HEAT 时创建；层消耗目标还要求半浮点颜色缓冲（8 位会把 >1 的
+ * 单层厚度截断，宁可退回聚合回退也不写错）。其他弹种保持 null。
  */
 export function createSpacedSecondTargets(
   getRenderer: () => THREE.WebGLRenderer,
@@ -15,6 +18,8 @@ export function createSpacedSecondTargets(
 ) {
   let second: THREE.WebGLRenderTarget | null = null
   let primary: THREE.WebGLRenderTarget | null = null
+  let nearLayer: THREE.WebGLRenderTarget | null = null
+  let secondLayer: THREE.WebGLRenderTarget | null = null
 
   function make(width: number, height: number): THREE.WebGLRenderTarget {
     return new THREE.WebGLRenderTarget(width, height, {
@@ -22,6 +27,10 @@ export function createSpacedSecondTargets(
       depthTexture: createDepthStencilTexture(width, height),
       stencilBuffer: true,
     })
+  }
+
+  function makeLayer(width: number, height: number): THREE.WebGLRenderTarget {
+    return new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType })
   }
 
   function ensure(): boolean {
@@ -34,11 +43,22 @@ export function createSpacedSecondTargets(
     return true
   }
 
+  /** 层消耗目标只在半浮点可用的 HEAT 路径创建；返回 false 时主甲走聚合回退。 */
+  function ensureLayers(): boolean {
+    if (!isHeat() || !floatCapable()) return false
+    const c = getRenderer().domElement
+    nearLayer ??= makeLayer(c.width, c.height)
+    secondLayer ??= makeLayer(c.width, c.height)
+    nearLayer.setSize(c.width, c.height)
+    secondLayer.setSize(c.width, c.height)
+    return true
+  }
+
   function sync(width: number, height: number): void {
-    for (const rt of [second, primary]) {
+    for (const rt of [second, primary, nearLayer, secondLayer]) {
       if (!rt) continue
-      if (!rt.depthTexture || rt.depthTexture.width !== width || rt.depthTexture.height !== height) {
-        rt.depthTexture?.dispose()
+      if (rt.depthTexture && (rt.depthTexture.width !== width || rt.depthTexture.height !== height)) {
+        rt.depthTexture.dispose()
         rt.depthTexture = createDepthStencilTexture(width, height)
       }
       rt.setSize(width, height)
@@ -46,14 +66,20 @@ export function createSpacedSecondTargets(
   }
 
   function dispose(): void {
-    for (const rt of [second, primary]) {
+    for (const rt of [second, primary, nearLayer, secondLayer]) {
       if (!rt) continue
       rt.depthTexture?.dispose()
       rt.dispose()
     }
     second = null
     primary = null
+    nearLayer = null
+    secondLayer = null
   }
 
-  return { ensure, sync, dispose, getSecond: () => second, getPrimary: () => primary }
+  return {
+    ensure, ensureLayers, sync, dispose,
+    getSecond: () => second, getPrimary: () => primary,
+    getNearLayer: () => nearLayer, getSecondLayer: () => secondLayer,
+  }
 }

@@ -9,6 +9,9 @@ type PassDeps = Pick<HeatmapDeps, 'getRenderer' | 'getCamera' | 'getSelectedShel
   getSpacedSecondRT: () => THREE.WebGLRenderTarget | null
   getSpacedPrimaryRT: () => THREE.WebGLRenderTarget | null
   ensureSpacedSecondTargets: () => boolean
+  ensureSpacedLayerTargets: () => boolean
+  getSpacedNearLayerRT: () => THREE.WebGLRenderTarget | null
+  getSpacedSecondLayerRT: () => THREE.WebGLRenderTarget | null
   getPenetrationRT: () => THREE.WebGLRenderTarget | null
   syncPenetrationRT: () => THREE.WebGLRenderTarget; ensureSpacedStateRT: () => THREE.WebGLRenderTarget | null
   syncCloneMatrices: (obj: THREE.Object3D | null) => void; computeGunClipPlane: () => void
@@ -18,6 +21,7 @@ type PassDeps = Pick<HeatmapDeps, 'getRenderer' | 'getCamera' | 'getSelectedShel
 export function createHeatmapPasses(deps: PassDeps) {
   const { getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit, getPrimaryArmorScene,
     getSpacedArmorScene, getSpacedStateScene, getSpacedSecondRT, getSpacedPrimaryRT, ensureSpacedSecondTargets, getPenetrationRT, syncPenetrationRT, ensureSpacedStateRT, syncCloneMatrices,
+    ensureSpacedLayerTargets, getSpacedNearLayerRT, getSpacedSecondLayerRT,
     computeGunClipPlane, getGunClipPlane, spacedRTFloatCapable, rcUniforms } = deps
 function refreshPenetrationResolution() {
   const primaryArmorScene = getPrimaryArmorScene()
@@ -114,12 +118,56 @@ function secondDepthMaterialFor(node: THREE.Mesh): THREE.ShaderMaterial {
             return mat;
         }
 
-function renderSpacedSecondPass(): boolean {
+/**
+ * 层选择 pass：用目标层深度做判别，只让该层片元写入它自己的消耗
+ * （原材质输出 R=间隙板等效/P、B=模块 flat/P）。这样主甲着色器能按
+ * penetration.js 的逐层顺序重放 HEAT 衰减，而不是只看聚合厚度。
+ */
+function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: THREE.WebGLRenderTarget,
+    depthTexture: THREE.Texture, width: number, height: number): void {
+    const renderer = getRenderer();
+    const savedTarget = renderer.getRenderTarget();
+    const savedAutoClear = renderer.autoClear;
+    const depthBuffer = renderer.state.buffers.depth;
+    const savedClearColor = renderer.getClearColor(new THREE.Color());
+    const savedClearAlpha = renderer.getClearAlpha();
+    const touched: THREE.ShaderMaterial[] = [];
+    for (const mesh of meshes) {
+        const material = mesh.material as THREE.Material | THREE.Material[];
+        for (const mat of (Array.isArray(material) ? material : [material])) {
+            const uniforms = (mat as THREE.ShaderMaterial | undefined)?.uniforms;
+            if (!uniforms?.layerSelectEnabled) continue;
+            uniforms.layerSelectDepth.value = depthTexture;
+            uniforms.layerSelectEnabled.value = 1;
+            uniforms.resolution.value.set(width, height);
+            touched.push(mat as THREE.ShaderMaterial);
+        }
+    }
+    try {
+        renderer.autoClear = true;
+        renderer.setRenderTarget(target);
+        renderer.setClearColor(0x000000, 0);
+        depthBuffer.setClear(1);
+        renderer.clear(true, true, true);
+        renderer.render(scene, getCamera());
+    } finally {
+        for (const mat of touched) {
+            mat.uniforms.layerSelectEnabled.value = 0;
+            mat.uniforms.layerSelectDepth.value = null;
+        }
+        depthBuffer.setClear(1);
+        renderer.setClearColor(savedClearColor, savedClearAlpha);
+        renderer.autoClear = savedAutoClear;
+        renderer.setRenderTarget(savedTarget);
+    }
+}
+
+function renderSpacedSecondPass(): { second: boolean; layers: boolean } {
   const scene = getSpacedArmorScene(), sh = getSelectedShell()
-            if (!scene || !sh || shellTypeOf(sh) !== 'heat') return false;
-            if (!ensureSpacedSecondTargets()) return false;
+            if (!scene || !sh || shellTypeOf(sh) !== 'heat') return { second: false, layers: false };
+            if (!ensureSpacedSecondTargets()) return { second: false, layers: false };
             const rt = getSpacedSecondRT(), primaryRT = getSpacedPrimaryRT(), nearRT = getPenetrationRT();
-            if (!rt || !primaryRT || !nearRT || !rt.depthTexture || !primaryRT.depthTexture || !nearRT.depthTexture) return false;
+            if (!rt || !primaryRT || !nearRT || !rt.depthTexture || !primaryRT.depthTexture || !nearRT.depthTexture) return { second: false, layers: false };
             const renderer = getRenderer();
             const savedTarget = renderer.getRenderTarget();
             const savedAutoClear = renderer.autoClear;
@@ -164,7 +212,16 @@ function renderSpacedSecondPass(): boolean {
                 depthBuffer.setClear(1);
                 renderer.clear(true, true, true);
                 renderer.render(scene, getCamera());
-                return true;
+                // 恢复原材质后再做层选择（选择 pass 必须用原材质输出消耗值）。
+                for (const { mesh, material } of swapped) mesh.material = material;
+                swapped.length = 0;
+                const layerNear = getSpacedNearLayerRT(), layerSecond = getSpacedSecondLayerRT();
+                const layersValid = !!(layerNear && layerSecond && ensureSpacedLayerTargets());
+                if (layersValid && layerNear && layerSecond) {
+                    renderSelectedLayer(scene, layers, layerNear, nearRT.depthTexture, rt.width, rt.height);
+                    renderSelectedLayer(scene, layers, layerSecond, rt.depthTexture, rt.width, rt.height);
+                }
+                return { second: true, layers: layersValid };
             } finally {
                 for (const { mesh, material } of swapped) mesh.material = material;
                 for (const { mesh, visible } of primaryVis) mesh.visible = visible;
@@ -207,10 +264,14 @@ function renderSpacedArmorPass() {
             getRenderer().autoClear = false;
             getRenderer().setRenderTarget(null);
             getRenderer().clear(true, true, true);
-            // 第二近层深度必须在近层 RT 之后单独渲染，供主甲着色器把 HEAT 的
-            // 0.5/m 衰减拆回逐 gap 乘积；非 HEAT 时 valid=0 走旧单 gap。
-            const secondValid = renderSpacedSecondPass();
+            // 第二近层深度 + 最近/第二层各自消耗必须在近层 RT 之后单独渲染，供主甲
+            // 着色器按 penetration.js 的逐层顺序重放 HEAT 衰减；非 HEAT 时 valid=0。
+            const secondPass = renderSpacedSecondPass();
+            const secondValid = secondPass.second;
+            const layersValid = secondPass.layers;
             const secondRT = getSpacedSecondRT();
+            const nearLayerRT = getSpacedNearLayerRT();
+            const secondLayerRT = getSpacedSecondLayerRT();
             const inject = (obj: THREE.Object3D) => { obj.traverse(function(node){
                 const mesh = node as THREE.Mesh;
                 const mat = mesh.material as THREE.ShaderMaterial | undefined;
@@ -221,6 +282,9 @@ function renderSpacedArmorPass() {
                     if (mat.uniforms.spacedArmorDepth && rt.depthTexture) mat.uniforms.spacedArmorDepth.value = rt.depthTexture;
                     if (mat.uniforms.spacedSecondDepth && secondRT && secondRT.depthTexture) mat.uniforms.spacedSecondDepth.value = secondRT.depthTexture;
                     if (mat.uniforms.spacedSecondValid) mat.uniforms.spacedSecondValid.value = secondValid ? 1 : 0;
+                    if (mat.uniforms.spacedLayersValid) mat.uniforms.spacedLayersValid.value = layersValid;
+                    if (mat.uniforms.spacedLayerNear && nearLayerRT) mat.uniforms.spacedLayerNear.value = nearLayerRT.texture;
+                    if (mat.uniforms.spacedLayerSecond && secondLayerRT) mat.uniforms.spacedLayerSecond.value = secondLayerRT.texture;
                     if (mat.uniforms.inverseProjectionMatrix) mat.uniforms.inverseProjectionMatrix.value = getCamera().projectionMatrixInverse;
                 }
             }); };

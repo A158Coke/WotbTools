@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { createArmorShaderContext, createDepthStencilTexture, PBR_FRAG } from './armorShaders.ts'
 
 const passSource = readFileSync(fileURLToPath(new URL('./heatmapPasses.ts', import.meta.url)), 'utf8')
+const armorShadersSource = readFileSync(fileURLToPath(new URL('./armorShaders.ts', import.meta.url)), 'utf8')
 
 describe('armorShaders per-viewer context（评审 P1）', () => {
   it('两个 context 的 uniforms / 占位纹理互不共享', () => {
@@ -65,12 +66,15 @@ describe('createDepthStencilTexture（厚度通道深度纹理）', () => {
 })
 
 describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
-  it('主甲材质带第二近层 uniform，默认无效（回放退回单 gap）', () => {
+  it('主甲材质带第二近层与层消耗 uniform，默认无效（回放退回聚合厚度）', () => {
     const ctx = createArmorShaderContext()
     const mat = ctx.penetrationMaterial(100)
     expect(mat.uniforms.spacedSecondDepth).toBeTruthy()
     expect(mat.uniforms.spacedSecondValid.value).toBe(false)
     expect(mat.uniforms.spacedSecondDepth.value).toBe(ctx.emptySpacedTexture())
+    expect(mat.uniforms.spacedLayerNear).toBeTruthy()
+    expect(mat.uniforms.spacedLayerSecond).toBeTruthy()
+    expect(mat.uniforms.spacedLayersValid.value).toBe(false)
     mat.dispose()
   })
 
@@ -84,19 +88,34 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(PBR_FRAG).toContain('1.0 - 0.5 * distArmor')
   })
 
-  it('厚度扣除在全部间隙衰减之后（保守顺序，不把卡片 BLOCKED 画成绿）', () => {
-    // 逐层「扣厚→衰减」的剩余穿深 ≥ P·Πf − Σt（Σt 提前扣除会多衰减一层厚度）。
-    // 着色器必须先乘 gapLoss 再扣 totalConsume，禁止回到 (P−Σt)·Πf 的旧顺序。
-   expect(PBR_FRAG).toContain('pMin = pMin * gapLoss - consumed * (1.0 - gapLoss)')
-    expect(PBR_FRAG).toContain('pMax = pMax * gapLoss - consumed * (1.0 - gapLoss)')
-    expect(PBR_FRAG).not.toContain('pMin *= gapLoss')
-    // 评审反例：200 穿 / 10+100 两层间隙甲 / 0.5m+0.5m / 50 主甲。
-    const pen = 200, consumed = 10 + 100, hull = 50
-    const gapLoss = (1 - 0.5 * 0.5) * (1 - 0.5 * 0.5)
-    const conservative = pen * gapLoss - consumed
-    const overstated = (pen - consumed) * gapLoss
-    expect(conservative).toBeLessThan(hull) // 与 calculate() 的 BLOCKED 同向
-    expect(overstated).toBeGreaterThan(hull) // 旧顺序会给出约 63% 的假绿
+  it('层消耗通道与判定同序：扣 c1 → f1 → 扣 c2 → f2 → 其余厚度', () => {
+    expect(PBR_FRAG).toContain('spacedLayersValid')
+    expect(PBR_FRAG).toContain('texture2D(spacedLayerNear')
+    expect(PBR_FRAG).toContain('texture2D(spacedLayerSecond')
+    expect(PBR_FRAG).toContain('pMin = ((pMinPre - c1) * f1 - c2) * f2 - cRest')
+    expect(PBR_FRAG).toContain('pMin = (pMinPre - c1) * f1 - cRest')
+    // 选择通道缺失时才是聚合回退；禁止把聚合式当成主路径。
+    expect(PBR_FRAG).toContain('pMin *= gapLoss')
+    // 评审反例 A（单层）：200 穿 / 100 板 / 0.5m / 60 主甲。
+    // 判定链：(200−100)×0.75 = 75 > 60 → PENETRATION；保守式会误判 BLOCKED。
+    const f = 0.75, single = (200 - 100) * f
+    expect(single).toBeGreaterThan(60)
+    expect(200 * f - 100).toBeLessThan(60)
+    // 评审反例 B（两层）：10 + 100 板、0.5m + 0.5m、50 主甲。
+    // 判定链：((200−10)×0.75−100)×0.75 = 26.25 < 50 → BLOCKED；
+    // 旧「聚合厚度先扣」顺序给出 50.6 → 假绿。
+    const twoLayer = ((200 - 10) * f - 100) * f
+    expect(twoLayer).toBeLessThan(50)
+    expect((200 - 110) * f * f).toBeGreaterThan(50)
+  })
+
+  it('层选择 pass 用目标层深度判别，只写该层消耗', () => {
+    expect(armorShadersSource).toContain('layerSelectEnabled')
+    expect(armorShadersSource).toContain('texture2D(layerSelectDepth')
+    expect(armorShadersSource).toContain('layerSelectDepth: { value: null }')
+    expect(passSource).toContain('renderSelectedLayer')
+    expect(passSource).toContain('ensureSpacedLayerTargets')
+    expect(passSource).toContain('spacedLayersValid')
   })
 
   it('第二近层 pass 去掉最近层与主甲之后，用 LessEqual 取剩余入射面', () => {
@@ -117,11 +136,12 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
 
   it('故障回放：1.17m + 0.76m 两 gap 的乘积可穿，单段聚合不可穿', () => {
     const pen = 1328.94, armor = 230.2 // Type 5：52mm 板 → 履带 → 145.6mm 板（等效 230.2）
-    const perGap = (1 - 0.5 * 1.17) * (1 - 0.5 * 0.76)
+    const f1 = 1 - 0.5 * 1.17, f2 = 1 - 0.5 * 0.76
+    const perGap = f1 * f2
     const aggregate = Math.max(0, 1 - 0.5 * (1.17 + 0.76))
     expect(pen * perGap).toBeGreaterThan(armor)
     expect(pen * aggregate).toBeLessThan(armor)
-    // 保守顺序（先衰减后扣厚）在该实例上仍判击穿：间隙甲只有 52mm 板一层。
-    expect(pen * perGap - 52).toBeGreaterThan(armor)
+    // 逐层同序（c1=52mm 板、c2≈20mm 履带，典型值）仍判击穿，与点击链 100% 同向。
+    expect(((pen - 52) * f1 - 20) * f2).toBeGreaterThan(armor)
   })
 })

@@ -440,7 +440,10 @@ function updatePenetrationUniforms(sh: ShellSpec) {
         getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit,
         getPrimaryArmorScene: () => primaryArmorScene, getSpacedArmorScene: () => spacedArmorScene,
         getSpacedStateScene: () => spacedStateScene, getSpacedSecondRT: spacedSecond.getSecond,
-        getSpacedPrimaryRT: spacedSecond.getPrimary, ensureSpacedSecondTargets: spacedSecond.ensure, getPenetrationRT: () => penetrationRT, syncPenetrationRT, ensureSpacedStateRT,
+        getSpacedPrimaryRT: spacedSecond.getPrimary, ensureSpacedSecondTargets: spacedSecond.ensure,
+        ensureSpacedLayerTargets: spacedSecond.ensureLayers, getSpacedNearLayerRT: spacedSecond.getNearLayer,
+        getSpacedSecondLayerRT: spacedSecond.getSecondLayer,
+        getPenetrationRT: () => penetrationRT, syncPenetrationRT, ensureSpacedStateRT,
         syncCloneMatrices, computeGunClipPlane, getGunClipPlane: () => gunClipPlane, spacedRTFloatCapable, rcUniforms,
     })
     return {
