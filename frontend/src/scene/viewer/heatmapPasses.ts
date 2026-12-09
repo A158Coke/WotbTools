@@ -10,8 +10,10 @@ type PassDeps = Pick<HeatmapDeps, 'getRenderer' | 'getCamera' | 'getSelectedShel
   getSpacedPrimaryRT: () => THREE.WebGLRenderTarget | null
   ensureSpacedSecondTargets: () => boolean
   ensureSpacedLayerTargets: () => boolean
+  ensureSpacedNearClassRT: () => boolean
   getSpacedNearLayerRT: () => THREE.WebGLRenderTarget | null
   getSpacedSecondLayerRT: () => THREE.WebGLRenderTarget | null
+  getSpacedNearClassRT: () => THREE.WebGLRenderTarget | null
   getPenetrationRT: () => THREE.WebGLRenderTarget | null
   syncPenetrationRT: () => THREE.WebGLRenderTarget; ensureSpacedStateRT: () => THREE.WebGLRenderTarget | null
   syncCloneMatrices: (obj: THREE.Object3D | null) => void; computeGunClipPlane: () => void
@@ -22,6 +24,7 @@ export function createHeatmapPasses(deps: PassDeps) {
   const { getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit, getPrimaryArmorScene,
     getSpacedArmorScene, getSpacedStateScene, getSpacedSecondRT, getSpacedPrimaryRT, ensureSpacedSecondTargets, getPenetrationRT, syncPenetrationRT, ensureSpacedStateRT, syncCloneMatrices,
     ensureSpacedLayerTargets, getSpacedNearLayerRT, getSpacedSecondLayerRT,
+    ensureSpacedNearClassRT, getSpacedNearClassRT,
     computeGunClipPlane, getGunClipPlane, spacedRTFloatCapable, rcUniforms } = deps
 function refreshPenetrationResolution() {
   const primaryArmorScene = getPrimaryArmorScene()
@@ -106,7 +109,7 @@ const SECOND_DEPTH_FRAG = `
     // 写在层选择 pass 的 alpha 里：1=履带，2=炮管）。
     if (classDedupEnabled > 0.5) {
       float nc = texture2D(nearClass, uv).a;
-      if (nc > 0.5 && abs(nc - layerClass) < 0.5) discard;
+      if (nc > 0.1 && abs(nc - layerClass) < 0.05) discard;
     }
     gl_FragColor = vec4(0.0);
   }
@@ -275,8 +278,19 @@ function renderSpacedSecondPass(): { second: boolean; layers: boolean } {
                 const layersValid = ensureSpacedLayerTargets();
                 const layerNear = layersValid ? getSpacedNearLayerRT() : null;
                 const layerSecond = layersValid ? getSpacedSecondLayerRT() : null;
+                // 模块种类通道：半浮点路径直接复用 near 层 RT 的 alpha；8 位回退
+                // 单独建一张 UnsignedByte RT（class/4 不需要浮点），保证第二近层
+                // 仍按 moduleVariant 去重。
+                let classTexture: THREE.Texture | null = null;
                 if (layerNear) {
                     renderSelectedLayer(scene, layers, layerNear, nearRT.depthTexture, rt.width, rt.height);
+                    classTexture = layerNear.texture;
+                } else if (ensureSpacedNearClassRT()) {
+                    const classRT = getSpacedNearClassRT();
+                    if (classRT) {
+                        renderSelectedLayer(scene, layers, classRT, nearRT.depthTexture, rt.width, rt.height);
+                        classTexture = classRT.texture;
+                    }
                 }
                 // 3) 第二近层：去掉最近层后取剩余最近表面（LessEqual）；点击链的
                 //    moduleVariant 去重要求跳过与最近层同种类的模块表面。
@@ -288,9 +302,9 @@ function renderSpacedSecondPass(): { second: boolean; layers: boolean } {
                     const secondMat = secondDepthMaterialFor(mesh);
                     secondMat.uniforms.nearDepth.value = nearRT.depthTexture;
                     secondMat.uniforms.primaryDepth.value = primaryRT.depthTexture;
-                    secondMat.uniforms.nearClass.value = layerNear ? layerNear.texture : null;
-                    secondMat.uniforms.classDedupEnabled.value = layerNear ? 1 : 0;
-                    secondMat.uniforms.layerClass.value = Number(mesh.userData._layerClass) || 0;
+                    secondMat.uniforms.nearClass.value = classTexture;
+                    secondMat.uniforms.classDedupEnabled.value = classTexture ? 1 : 0;
+                    secondMat.uniforms.layerClass.value = (Number(mesh.userData._layerClass) || 0) / 4;
                     secondMat.uniforms.resolution.value.set(rt.width, rt.height);
                     swapped.push({ mesh, material });
                     mesh.material = secondMat;
@@ -305,8 +319,7 @@ function renderSpacedSecondPass(): { second: boolean; layers: boolean } {
                 for (const { mesh, material } of swapped) mesh.material = material;
                 swapped.length = 0;
                 if (layerSecond) {
-                    renderSelectedLayer(scene, layers, layerSecond, rt.depthTexture, rt.width, rt.height, true,
-                        layerNear ? layerNear.texture : null);
+                    renderSelectedLayer(scene, layers, layerSecond, rt.depthTexture, rt.width, rt.height, true, classTexture);
                 }
                 return { second: true, layers: layersValid };
             } finally {

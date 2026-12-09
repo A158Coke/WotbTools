@@ -35,7 +35,7 @@ const EXTERNAL_FRAG = `
         // （模块消耗材质不写深度，无法靠深度测试遮挡）。
         if (layerSelectClassDedup > 0.5) {
           float nc = texture2D(layerSelectNearClass, gl_FragCoord.xy / resolution).a;
-          if (nc > 0.5 && abs(nc - layerSelectClass) < 0.5) discard;
+          if (nc > 0.1 && abs(nc - layerSelectClass) < 0.05) discard;
         }
       }
       // R = 该层总消耗（模块 flat 也计入 R）；B 仅标记模块子集，供 RT1 读取。

@@ -120,7 +120,7 @@ export function populateSpacedArmorScene(scene: Object3D, meshes: { primary: rea
     // pass 据此丢弃同种类的重复表面（履带第 2/3 个命中不是独立层）。
     const layerClass = node.userData.armorSection === 'chassis' ? 1
       : node.userData.armorSection === 'gunBarrel' ? 2 : 0
-    cmat.uniforms.layerSelectClass.value = layerClass
+    cmat.uniforms.layerSelectClass.value = layerClass / 4
     const od = addClone(scene, node, mats.omit, 3)
     od.material = dmat
     od.userData._layerClass = layerClass

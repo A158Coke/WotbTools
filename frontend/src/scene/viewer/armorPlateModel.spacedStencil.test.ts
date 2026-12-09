@@ -68,7 +68,7 @@ describe('populateSpacedArmorScene 模块种类标记（点击链 moduleVariant 
     const depth = all.filter((n) => n.renderOrder === 3)
     expect(consumption).toHaveLength(2)
     expect(depth).toHaveLength(2)
-    expect(consumption.map((n) => (n.material as THREE.ShaderMaterial).uniforms.layerSelectClass.value)).toEqual([1, 2])
+    expect(consumption.map((n) => (n.material as THREE.ShaderMaterial).uniforms.layerSelectClass.value)).toEqual([0.25, 0.5])
     expect(depth.map((n) => n.userData._layerClass)).toEqual([1, 2])
     m.ctx.dispose()
   })

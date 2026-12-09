@@ -443,6 +443,7 @@ function updatePenetrationUniforms(sh: ShellSpec) {
         getSpacedPrimaryRT: spacedSecond.getPrimary, ensureSpacedSecondTargets: spacedSecond.ensure,
         ensureSpacedLayerTargets: spacedSecond.ensureLayers, getSpacedNearLayerRT: spacedSecond.getNearLayer,
         getSpacedSecondLayerRT: spacedSecond.getSecondLayer,
+        ensureSpacedNearClassRT: spacedSecond.ensureClass, getSpacedNearClassRT: spacedSecond.getNearClass,
         getPenetrationRT: () => penetrationRT, syncPenetrationRT, ensureSpacedStateRT,
         syncCloneMatrices, computeGunClipPlane, getGunClipPlane: () => gunClipPlane, spacedRTFloatCapable, rcUniforms,
     })

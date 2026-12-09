@@ -31,4 +31,17 @@ describe('spacedSecondTargets 层消耗目标', () => {
     expect(notHeat.ensureLayers()).toBe(false)
     expect(notHeat.getNearLayer()).toBeNull()
   })
+
+  it('模块种类目标不要求半浮点：8 位回退仍能按 moduleVariant 去重', () => {
+    const noFloat = createSpacedSecondTargets(renderer, () => false, () => true)
+    expect(noFloat.ensureClass()).toBe(true)
+    const cls = noFloat.getNearClass()!
+    expect(cls).not.toBeNull()
+    expect(cls.texture.type).toBe(THREE.UnsignedByteType)
+    noFloat.dispose()
+    expect(noFloat.getNearClass()).toBeNull()
+    const notHeat = createSpacedSecondTargets(renderer, () => false, () => false)
+    expect(notHeat.ensureClass()).toBe(false)
+    expect(notHeat.getNearClass()).toBeNull()
+  })
 })

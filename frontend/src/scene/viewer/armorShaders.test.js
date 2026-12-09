@@ -185,7 +185,7 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(armorShadersSource).toContain('layerSelectEnabled > 0.5 ? layerSelectClass : 1.0')
     expect(passSource).toContain('nearClass')
     expect(passSource).toContain('classDedupEnabled')
-    expect(passSource).toContain('abs(nc - layerClass) < 0.5')
+    expect(passSource).toContain('abs(nc - layerClass) < 0.05')
     // 第二层消耗选择也要复用同一模块排除：同种类重复表面即使落在目标层
     // ±1e-6 深度窗口内（例如 near 履带 d、重复表面 d+2.2e-6、有效板 d+2.5e-6）
     // 也不得计入 c2（模块消耗材质不写深度，深度测试挡不住）。
@@ -193,7 +193,11 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(armorShadersSource).toContain('layerSelectClassDedup')
     expect(passSource).toContain('uniforms.layerSelectNearClass.value = nearClassTexture')
     expect(passSource).toContain('uniforms.layerSelectClassDedup.value = 1')
-    expect(passSource).toContain('layerNear ? layerNear.texture : null')
+    // 8 位回退没有 near 层 RT，仍需单独建 UnsignedByte 的 class 通道，
+    // 否则第二近层无法按 moduleVariant 去重（重复履带表面又会拆 gap）。
+    expect(passSource).toContain('ensureSpacedNearClassRT')
+    expect(passSource).toContain('getSpacedNearClassRT')
+    expect(passSource).toContain('classTexture = classRT.texture')
     // 最近层选择必须先于第二近层 pass（class 通道是后者的输入）。
     const nearSel = passSource.indexOf('layerNear, nearRT.depthTexture')
     const swap = passSource.indexOf('secondMat.uniforms.nearClass')
