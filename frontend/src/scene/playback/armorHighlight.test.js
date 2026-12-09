@@ -2,9 +2,10 @@ import { describe, it, expect, vi } from 'vitest'
 import * as THREE from 'three'
 import {
   aimedVehicle, armorEquipmentCoeffs, armorHighlightBlock, armorPosePart, armorWorldMatrix,
-  authorShellAt, bucketedRtSize, createLoadRetry, equalizerHighlightFactors,
+  authorShellAt, bucketedRtSize, createLoadRetry,
   markPickBoundsStale, mountedShell, reticleAimDirection, spacedBufferUv, spacedRectOf,
 } from './armorHighlight.js'
+import { equalizerHighlightFactors } from './armorHighlightPolicy.js'
 import { isEqualizerMode } from './equalizerMode.js'
 
 const AP = { type: 'ap', penetration: 200, caliber: 100 }

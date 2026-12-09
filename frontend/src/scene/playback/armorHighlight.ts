@@ -475,10 +475,9 @@ export {
   armorHighlightBlock,
   authorShellAt,
   createLoadRetry,
-  equalizerHighlightFactors,
   mountedShell,
 } from './armorHighlightPolicy.js'
-export type { EqualizerFactors, LoadRetry, MountedShell, HighlightConfig } from './armorHighlightPolicy.js'
+export type { LoadRetry, MountedShell, HighlightConfig } from './armorHighlightPolicy.js'
 export type { ArmorHighlightFrame, ArmorHighlightPerfStats, ArmorRenderTargetStats } from './armorHighlightTypes.js'
 export { buildTarget } from './armorHighlightTargets.js'
 export type { BuiltTarget } from './armorHighlightTargets.js'
