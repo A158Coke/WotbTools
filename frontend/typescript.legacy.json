@@ -97,7 +97,6 @@
     "src/components/ReplayWorkspace.vue",
     "src/components/Scene3DStatus.vue",
     "src/components/SegmentedControl.vue",
-    "src/components/SeriesOverview.vue",
     "src/components/SponsorPage.vue",
     "src/components/StatStrip.vue",
     "src/components/TankCatalogMenu.vue",

@@ -87,6 +87,7 @@ try {
   const selected = probeScenario ? runs.filter(({ scenario }) => scenario.name === probeScenario) : selectShard(base, scenarioArgs)
   if (!selected.length) throw new Error('未知工作区探针场景：' + probeScenario)
   for (const { scenario, run } of selected) {
+    console.log(`[browser-interaction-progress] ${scenario.name} START`)
     try {
       await run()
       if (scenario.name.startsWith('onboarding-')) {
@@ -94,6 +95,7 @@ try {
         console.log(`[browser-interaction-progress] ${scenario.name} ${completed?.failures.length ? 'FAILED' : 'OK'}`)
       }
     } catch (error) {
+      console.error(`[browser-interaction-progress] ${scenario.name} FAILED: ${error.message}`)
       results.push({
         name: scenario.name,
         failures: [error.message, ...(getLastPage() ? await getLastPage().diagnose().catch(() => []) : [])],
@@ -101,7 +103,6 @@ try {
         xfail: scenario.xfail,
         infrastructureErrors: [error.message],
       })
-      if (scenario.name.startsWith('onboarding-')) console.error(`[browser-interaction-progress] ${scenario.name} FAILED: ${error.message}`)
     }
   }
 

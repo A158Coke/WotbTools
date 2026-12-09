@@ -107,6 +107,7 @@ export async function publicListScroll(page, origin, report) {
         "document.querySelector('main').scrollHeight - document.querySelector('main').clientHeight",
         range => range > 0, { label: id + ' main has a vertical scroll range' },
       )
+      await page.probe(() => document.querySelector('main').scrollTo({ top: 0, behavior: 'instant' }))
       // Chromium can ignore the first wheel gesture after changing the scroll owner.
       // Re-hit-test before retrying and require the real gesture to move main.
       const maxAttempts = 4

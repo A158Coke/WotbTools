@@ -10,7 +10,7 @@ import type { BattlePlaybackDataset, PlaybackReloadTelemetry } from '../../types
 import { loadTankopedia, type Tankopedia } from '../compute/tankopedia.js'
 import { toBattlePlaybackDataset } from './toBattlePlaybackDataset.js'
 import { indexMapGridProfiles, toMapOverview, type LocalMapOverview, type MapGridProfile } from './toMapOverview.js'
-import { buildCanonicalReplayFacts, entityFirstSeenByAccount, resolveReplayClock } from '../canonical/facts.js'
+import { buildCanonicalReplayFacts, entityFirstSeenByAccount, type ReplayClock } from '../canonical/facts.js'
 import { buildPoseFacet, type PoseFacet } from '../pose/vehiclePose.js'
 
 export interface LocalPlayback {
@@ -18,7 +18,8 @@ export interface LocalPlayback {
   overview: LocalMapOverview | null
   entityStartsByAccount?: Map<number, Map<number, number | null>>
   result: AgentBattleResult
-  clock: ReturnType<typeof resolveReplayClock>
+  clock: ReplayClock | null
+  streamEndSec: number | null
   reloadTelemetry: PlaybackReloadTelemetry | null
   poseFacet: PoseFacet | null
 }
@@ -63,7 +64,7 @@ export async function parseLocalPlayback(
     tankopedia, sampleStepSec: options.sampleStepSec, canonicalFacts: facts,
   })
   const overview = dataset ? toMapOverview(dataset, mapProfiles(), result) : null
-  const clock = resolveReplayClock(aiReview.battle.periods, result, playback.meta.duration)
+  const clock = facts?.clock ?? null
   const reloadTelemetry: PlaybackReloadTelemetry | null = dataset && clock ? {
     timeOrigin: clock.startRaw,
     friendlyTeam: dataset.friendlyTeam,
@@ -76,5 +77,5 @@ export async function parseLocalPlayback(
     shots: playback.shots,
   } : null
   const poseFacet = playback ? buildPoseFacet(playback, entityStartsByAccount) : null
-  return { dataset, overview, result, reloadTelemetry, clock, entityStartsByAccount, poseFacet }
+  return { dataset, overview, result, reloadTelemetry, clock, streamEndSec: facts?.streamEndSec ?? null, entityStartsByAccount, poseFacet }
 }

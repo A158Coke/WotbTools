@@ -1716,6 +1716,16 @@
     }
   },
   "workspace": {
+    "key_moment_return": "Back to batch",
+    "key_moment_located": "Recorder’s death at {time}",
+    "key_moment_first_death": "Recorder’s first death at {time}",
+    "key_moment_started": "Replay opened from the start",
+    "key_moment_no_event": "No recorder death event is available in this replay.",
+    "key_moment_invalid_clock": "The recorder’s death cannot be placed on the 2D timeline.",
+    "key_moment_missing_identity": "The recorder’s identity could not be confirmed.",
+    "key_moment_unavailable": "This replay has no 2D playback data.",
+    "key_moment_error": "The replay failed to load. You can retry in the player.",
+    "key_moment_from_start": "Open from start",
     "tab_results": "Parse Results",
     "ai_empty": "Select a replay to start AI review",
     "playback_empty": "Select a replay to view battle playback",

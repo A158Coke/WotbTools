@@ -152,7 +152,7 @@ function switchCapability(key: string, pushHistory: boolean): void {
 
 const {
   playbackSeek, playbackSeekRequest, pending3dSeek,
-  setViewerMode, applyCapabilityFromRoute, onEventSeek, resetViewerClockBridge,
+  setViewerMode, applyCapabilityFromRoute, onEventSeek, resetViewerClockBridge, clearPlaybackSeek,
 } = useReplayViewerClockBridge({ viewerMode, activeCapability, switchCapability })
 
 const sceneFacet = computed(() => {
@@ -167,6 +167,11 @@ async function viewIn2d(sec: number): Promise<void> {
   playbackSeek.value = null
   await nextTick()
   playbackSeek.value = sec
+}
+
+function openKeyMomentPlayback(): void {
+  clearPlaybackSeek()
+  void setCapability('playback')
 }
 
 watch(targetFile, () => resetViewerClockBridge())
@@ -195,7 +200,7 @@ return {
   failedReplayCount, acknowledgedResult, partialFailureVisible,
   showBattlePicker, battlePickerTestId, viewFor,
   playbackSeek, playbackSeekRequest, viewerShotFacet, viewerKillFacet,
-  viewIn2d, pending3dSeek, onTabSelect, setViewerMode, applyCapabilityFromRoute, onEventSeek, setCapability,
+  viewIn2d, openKeyMomentPlayback, pending3dSeek, onTabSelect, setViewerMode, applyCapabilityFromRoute, onEventSeek, setCapability,
   threeAvailability, aiAvailability,
 }
 }

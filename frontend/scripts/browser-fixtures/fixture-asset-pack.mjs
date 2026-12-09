@@ -371,8 +371,10 @@ export async function startFixtureAssetPack({ tankCache = FIXTURE_TANK_CACHE, de
     const delay = path === '/data/tank_cache.json' ? (delays.tankCache || 0)
       : path.endsWith('/armor.glb') ? (delays.armor || 0)
       : path.endsWith('/visual.glb') ? (delays.visual || 0) : 0
-    if (delay > 0) setTimeout(send, delay)
-    else send()
+    if (delay > 0) {
+      const timer = setTimeout(send, delay)
+      res.once('close', () => clearTimeout(timer))
+    } else send()
   })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -383,6 +385,9 @@ export async function startFixtureAssetPack({ tankCache = FIXTURE_TANK_CACHE, de
     server,
     origin: `http://127.0.0.1:${port}`,
     requests,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: () => new Promise((resolve) => {
+      server.close(resolve)
+      server.closeAllConnections()
+    }),
   }
 }

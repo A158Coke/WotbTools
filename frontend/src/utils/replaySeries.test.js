@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { battleWinnerText, buildSeriesOverview, replayCollectionRows } from './replaySeries.js'
+import { battleWinnerText, buildSeriesOverview, filterSeriesBattles, replayCollectionRows } from './replaySeries.js'
 
 function battle(i, winnerTeam, extra = {}) {
   return { sourceId: `r${i}`, arenaId: `a${i}`, mapName: `map_${i}`, durationS: 300 + i, startTime: 1_700_000_000 + i, winnerTeam, players: [], ...extra }
@@ -87,6 +87,37 @@ describe('battlePickerOptions', () => {
       search: 'a.wotbreplay map_0',
     })
     expect(options[1].meta).toBe('workspace.series_unknown_winner')
+  })
+})
+
+describe('filterSeriesBattles', () => {
+  const recorder = { accountId: 45, tankId: 42, tankName: 'LT', damage: 0, survived: false, survivalSeconds: 60, singleLife: true }
+  const rows = buildSeriesOverview({ battles: [
+    battle(0, 1, { mapName: 'rift', recorder }),
+    battle(1, 1, { mapName: 'rift', recorder: { ...recorder, damage: null } }),
+    battle(2, 1, { mapName: 'rift', recorder: { ...recorder, survived: true, damage: 200 } }),
+    battle(3, 1, { mapName: 'rift', recorder: { ...recorder, singleLife: false, damage: 300 } }),
+    battle(4, 1, { mapName: 'rift', recorder: { ...recorder, survivalSeconds: null } }),
+    battle(5, 1, { mapName: 'lagoon', recorder }),
+    battle(6, 1, { mapName: 'rift', recorder: { ...recorder, tankId: 43 } }),
+    battle(7, 1, { mapName: 'rift' }),
+  ] }).battles
+  const defaults = { tank: '', map: '', minDamage: null, earlyDeath: null, sort: 'import' }
+  const ids = (overrides) => filterSeriesBattles(rows, { ...defaults, ...overrides }).map(row => row.sourceId)
+
+  it('按稳定 ID 取交集，边界秒与真实零伤害匹配，缺值、存活及非单命不匹配', () => {
+    const criteria = { tank: '42', map: 'rift', minDamage: 0, earlyDeath: 60 }
+    expect(ids(criteria)).toEqual(['r0'])
+    expect(ids({ ...criteria, earlyDeath: 59 })).toEqual([])
+    expect(ids({ ...criteria, minDamage: null })).toEqual(['r0', 'r1'])
+    expect(ids({ map: 'rift' })).toContain('r7')
+  })
+
+  it('双向排序都把未知放在最后，同值使用导入顺序，原列表不变', () => {
+    expect(ids({ sort: 'damage-desc' })).toEqual(['r3', 'r2', 'r0', 'r4', 'r5', 'r6', 'r1', 'r7'])
+    expect(ids({ sort: 'damage-asc' })).toEqual(['r0', 'r4', 'r5', 'r6', 'r2', 'r3', 'r1', 'r7'])
+    expect(ids({ sort: 'survival-asc' })).toEqual(['r0', 'r1', 'r2', 'r3', 'r5', 'r6', 'r4', 'r7'])
+    expect(rows.map(row => row.sourceId)).toEqual(['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7'])
   })
 })
 

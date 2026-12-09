@@ -110,7 +110,14 @@ watch([isPhonePortrait, showRosterPresentation, controlsCollapsed, lifecycleVisi
 
 defineExpose({
   pause: S.pause,
-  seekAndPlay: (sec, playing, speed) => { S.seek(sec); if (Number.isFinite(speed)) S.setSpeed(speed); if (playing) S.play(); else S.pause() },
+  canSeekKeyMoment: dataset => props.playbackV2 === dataset && !!S.pbRoot.value && S.duration.value > 0,
+  seekAndPlay: (sec, playing, speed) => {
+    S.seek(sec)
+    if (Number.isFinite(speed)) S.setSpeed(speed)
+    if (playing) S.play()
+    else S.pause()
+    return S.currentTime.value
+  },
   displayOpened: () => S.displayOpen.value,
   openDisplay: () => {
     if (S.displayOpen.value) return false

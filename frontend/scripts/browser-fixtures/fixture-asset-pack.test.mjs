@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as THREE from 'three'
@@ -206,6 +207,16 @@ describe('固定战斗室夹具（无 turret_NN）', () => {
 })
 
 describe('夹具资产服务器', () => {
+    it('关闭资产服务器时断开仍在等待响应的连接', async () => {
+        const pack = await startFixtureAssetPack({ delays: { tankCache: 3000 } })
+        const incoming = once(pack.server, 'request')
+        const response = fetch(`${pack.origin}/data/tank_cache.json`, { signal: AbortSignal.timeout(1000) })
+            .catch(error => error)
+        await incoming
+        await pack.close()
+        expect(await response).toMatchObject({ name: 'TypeError' })
+    })
+
     it('名册覆盖按实例隔离，不改变默认名册或车辆数据', async () => {
         const tankCache = { ...FIXTURE_TANK_CACHE, 9002: { ...FIXTURE_TANK_CACHE[FIXTURE_TANK_ID], id: 9002, name: 'Second Medium' } }
         const custom = await startFixtureAssetPack({ tankCache })
