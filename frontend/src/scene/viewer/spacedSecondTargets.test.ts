@@ -16,6 +16,8 @@ describe('spacedSecondTargets 层消耗目标', () => {
     expect(targets.getSecondLayer()).not.toBeNull()
     expect(near.width).toBe(160)
     expect(near.height).toBe(96)
+    // 开式间隙板正/背面同板去重依赖聚合 pass 同款 stencil。
+    expect((near as THREE.WebGLRenderTarget).stencilBuffer).toBe(true)
     targets.dispose()
     expect(targets.getNearLayer()).toBeNull()
     expect(targets.getSecondLayer()).toBeNull()

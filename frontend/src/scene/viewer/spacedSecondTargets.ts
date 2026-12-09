@@ -30,7 +30,8 @@ export function createSpacedSecondTargets(
   }
 
   function makeLayer(width: number, height: number): THREE.WebGLRenderTarget {
-    return new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType })
+    // 与聚合 RT 相同的 stencil：开式间隙板的正/背面同板去重要在选择 pass 里保留。
+    return new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, stencilBuffer: true })
   }
 
   function ensure(): boolean {

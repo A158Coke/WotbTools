@@ -124,7 +124,7 @@ function secondDepthMaterialFor(node: THREE.Mesh): THREE.ShaderMaterial {
  * penetration.js 的逐层顺序重放 HEAT 衰减，而不是只看聚合厚度。
  */
 function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: THREE.WebGLRenderTarget,
-    depthTexture: THREE.Texture, width: number, height: number): void {
+    depthTexture: THREE.Texture, width: number, height: number, dedupeSamePlate = false): void {
     const renderer = getRenderer();
     const savedTarget = renderer.getRenderTarget();
     const savedAutoClear = renderer.autoClear;
@@ -149,19 +149,37 @@ function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: T
             const uniforms = (mat as THREE.ShaderMaterial | undefined)?.uniforms;
             if (!uniforms?.layerSelectEnabled) continue;
             uniforms.layerSelectDepth.value = depthTexture;
-            uniforms.layerSelectEnabled.value = 1;
+            uniforms.layerSelectEnabled.value = 0;
             uniforms.resolution.value.set(width, height);
             touched.push(mat as THREE.ShaderMaterial);
         }
     }
+    const savedColorWrite: Array<[THREE.ShaderMaterial, boolean]> = [];
     try {
         renderer.autoClear = true;
         renderer.setRenderTarget(target);
         renderer.setClearColor(0x000000, 0);
         depthBuffer.setClear(1);
         renderer.clear(true, true, true);
+        if (dedupeSamePlate) {
+            // 开式间隙板的正/背面同板去重沿用聚合 pass 的 stencil 位：正面 clone
+            // 先写位，背面 clone 的 NotEqual 测试被抑制。选择 pass 的深度判别会
+            // discard 近层片元（discard 发生在 stencil 之前），所以必须在选择渲染
+            // 前单独跑一次“只写 stencil”的预写；随后清颜色/深度但保留 stencil，
+            // 并关闭 autoClear 防止正式渲染前又把 stencil 清掉。
+            for (const mat of touched) {
+                savedColorWrite.push([mat, mat.colorWrite]);
+                mat.colorWrite = false;
+            }
+            renderer.render(scene, getCamera());
+            for (const [mat, colorWrite] of savedColorWrite) mat.colorWrite = colorWrite;
+            renderer.clear(true, true, false);
+            renderer.autoClear = false;
+        }
+        for (const mat of touched) mat.uniforms.layerSelectEnabled.value = 1;
         renderer.render(scene, getCamera());
     } finally {
+        for (const [mat, colorWrite] of savedColorWrite) mat.colorWrite = colorWrite;
         for (const mesh of hidden) mesh.visible = true;
         for (const mat of touched) {
             mat.uniforms.layerSelectEnabled.value = 0;
@@ -233,7 +251,7 @@ function renderSpacedSecondPass(): { second: boolean; layers: boolean } {
                 const layerSecond = layersValid ? getSpacedSecondLayerRT() : null;
                 if (layersValid && layerNear && layerSecond) {
                     renderSelectedLayer(scene, layers, layerNear, nearRT.depthTexture, rt.width, rt.height);
-                    renderSelectedLayer(scene, layers, layerSecond, rt.depthTexture, rt.width, rt.height);
+                    renderSelectedLayer(scene, layers, layerSecond, rt.depthTexture, rt.width, rt.height, true);
                 }
                 return { second: true, layers: layersValid };
             } finally {

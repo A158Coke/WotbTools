@@ -131,6 +131,11 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(passSource).toContain('const selectable = list.some')
     expect(passSource).toContain('mesh.visible = false')
     expect(passSource).toContain('for (const mesh of hidden) mesh.visible = true')
+    // 第二层选择前的 stencil 预写：同板正/背面去重（与聚合 pass 一致）。
+    expect(passSource).toContain('dedupeSamePlate')
+    expect(passSource).toContain('renderer.clear(true, true, false)')
+    expect(passSource).toContain('mat.colorWrite = false')
+    expect(passSource).toContain('layerSecond, rt.depthTexture, rt.width, rt.height, true)')
   })
 
   it('首次 HEAT 渲染必须先 ensure 层目标再取 RT（空引用短路会永远不建）', () => {
