@@ -4,8 +4,8 @@ import { createDepthStencilTexture } from './armorShaders.js'
 /**
  * HEAT 逐 gap 衰减的辅助目标：
  * - second / primary：第二近层与主甲的入射面深度（选择 pass 的判别基准）；
- * - nearLayer / secondLayer：最近层与第二近层**各自的消耗**（原材质经层选择
- *   discard 后写入：R=间隙板等效厚度/P，B=模块 flat/P），供主甲着色器按
+ * - nearLayer / secondLayer：最近层与第二近层**各自的总消耗**（原材质经层选择
+ *   discard 后写入：R=该层总消耗/P，模块 flat 已含在 R；B 仅标记模块子集），供主甲着色器按
  *   penetration.js 的「扣该层 → 乘该段 gap 衰减」顺序逐层重放。
  *
  * 只在选中 HEAT 时创建；层消耗目标还要求半浮点颜色缓冲（8 位会把 >1 的

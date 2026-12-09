@@ -120,7 +120,7 @@ function secondDepthMaterialFor(node: THREE.Mesh): THREE.ShaderMaterial {
 
 /**
  * 层选择 pass：用目标层深度做判别，只让该层片元写入它自己的消耗
- * （原材质输出 R=间隙板等效/P、B=模块 flat/P）。这样主甲着色器能按
+ * （原材质输出 R=该层总消耗/P，模块 flat 也计入 R；B 只是模块子集标记）。这样主甲着色器能按
  * penetration.js 的逐层顺序重放 HEAT 衰减，而不是只看聚合厚度。
  */
 function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: THREE.WebGLRenderTarget,
@@ -132,9 +132,20 @@ function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: T
     const savedClearColor = renderer.getClearColor(new THREE.Color());
     const savedClearAlpha = renderer.getClearAlpha();
     const touched: THREE.ShaderMaterial[] = [];
+    const hidden: THREE.Mesh[] = [];
     for (const mesh of meshes) {
         const material = mesh.material as THREE.Material | THREE.Material[];
-        for (const mat of (Array.isArray(material) ? material : [material])) {
+        const list = Array.isArray(material) ? material : [material];
+        // 深度占位 clone（colorWrite=false、depthWrite=true，renderOrder 3/5）会在
+        // 目标层片元之前写深度，把更远的第二层挡在深度测试之外；选择 pass 只保留
+        // 有层选择 uniform 的消耗材质，其余 mesh 临时隐藏。
+        const selectable = list.some((mat) => !!(mat as THREE.ShaderMaterial | undefined)?.uniforms?.layerSelectEnabled);
+        if (!selectable) {
+            hidden.push(mesh);
+            mesh.visible = false;
+            continue;
+        }
+        for (const mat of list) {
             const uniforms = (mat as THREE.ShaderMaterial | undefined)?.uniforms;
             if (!uniforms?.layerSelectEnabled) continue;
             uniforms.layerSelectDepth.value = depthTexture;
@@ -151,6 +162,7 @@ function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: T
         renderer.clear(true, true, true);
         renderer.render(scene, getCamera());
     } finally {
+        for (const mesh of hidden) mesh.visible = true;
         for (const mat of touched) {
             mat.uniforms.layerSelectEnabled.value = 0;
             mat.uniforms.layerSelectDepth.value = null;

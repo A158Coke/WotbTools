@@ -94,6 +94,10 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(PBR_FRAG).toContain('texture2D(spacedLayerSecond')
     expect(PBR_FRAG).toContain('pMin = ((pMinPre - c1) * f1 - c2) * f2 - cRest')
     expect(PBR_FRAG).toContain('pMin = (pMinPre - c1) * f1 - cRest')
+    // 层消耗只读 R：模块 flat 同时写在 R 和 B，B 是 R 的子集，相加会双计。
+    expect(PBR_FRAG).toContain('c1 = nearLayer.r * penetration')
+    expect(PBR_FRAG).toContain('c2 = secondLayer.r * penetration')
+    expect(PBR_FRAG).not.toContain('nearLayer.r + nearLayer.b')
     // 选择通道缺失时才是聚合回退；禁止把聚合式当成主路径。
     expect(PBR_FRAG).toContain('pMin *= gapLoss')
     // 评审反例 A（单层）：200 穿 / 100 板 / 0.5m / 60 主甲。
@@ -107,15 +111,26 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     const twoLayer = ((200 - 10) * f - 100) * f
     expect(twoLayer).toBeLessThan(50)
     expect((200 - 110) * f * f).toBeGreaterThan(50)
+    // 模块只计一次：200 穿 / 20mm 模块 / 0.5m gap / 125 主甲。
+    // 逐层 (200−20)×0.75 = 135 > 125；R+B 双计会得到 (200−40)×0.75 = 120 → 误判 BLOCKED。
+    expect((200 - 20) * f).toBeGreaterThan(125)
+    expect((200 - 40) * f).toBeLessThan(125)
   })
 
   it('层选择 pass 用目标层深度判别，只写该层消耗', () => {
     expect(armorShadersSource).toContain('layerSelectEnabled')
     expect(armorShadersSource).toContain('texture2D(layerSelectDepth')
     expect(armorShadersSource).toContain('layerSelectDepth: { value: null }')
+    // 与第二近层 pass 同阈值：secondDepth > near+1e-6，两个选择带互斥。
+    expect(armorShadersSource).toContain('abs(gl_FragCoord.z - sd) > 1e-6')
+    expect(armorShadersSource).not.toContain('abs(gl_FragCoord.z - sd) > 1e-5')
     expect(passSource).toContain('renderSelectedLayer')
     expect(passSource).toContain('ensureSpacedLayerTargets')
     expect(passSource).toContain('spacedLayersValid')
+    // 深度占位 clone 必须在选择 pass 里隐藏，不能挡住更远的第二层片元。
+    expect(passSource).toContain('const selectable = list.some')
+    expect(passSource).toContain('mesh.visible = false')
+    expect(passSource).toContain('for (const mesh of hidden) mesh.visible = true')
   })
 
   it('首次 HEAT 渲染必须先 ensure 层目标再取 RT（空引用短路会永远不建）', () => {

@@ -22,10 +22,13 @@ const EXTERNAL_FRAG = `
     void main() {
       #include <clipping_planes_fragment>
       // 层选择 pass：只保留深度等于目标层的片元，把该层的消耗写进独立通道。
+      // 阈值与第二近层 pass 的 1e-6 一致：secondDepth 保证 > near+1e-6，
+      // 因此 near/second 两个选择带互斥，同一片元不会同时写进两层。
       if (layerSelectEnabled > 0.5) {
         float sd = texture2D(layerSelectDepth, gl_FragCoord.xy / resolution).r;
-        if (abs(gl_FragCoord.z - sd) > 1e-5) discard;
+        if (abs(gl_FragCoord.z - sd) > 1e-6) discard;
       }
+      // R = 该层总消耗（模块 flat 也计入 R）；B 仅标记模块子集，供 RT1 读取。
       gl_FragColor = vec4(thickness / penetration, 0.0, thickness / penetration, 1.0);
     }
 `;
@@ -86,7 +89,7 @@ const SPACED_FRAG = `
     void main() {
       if (layerSelectEnabled > 0.5) {
         float sd = texture2D(layerSelectDepth, gl_FragCoord.xy / resolution).r;
-        if (abs(gl_FragCoord.z - sd) > 1e-5) discard;
+        if (abs(gl_FragCoord.z - sd) > 1e-6) discard;
       }
       highp vec3 viewDir = normalize(vViewPos);
       // 同一 flat vNormal 面法线；不要用 dFdx/dFdy(vViewPos)（移动端 mediump 导数会错乱）。

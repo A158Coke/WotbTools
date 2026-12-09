@@ -42,7 +42,7 @@ export const PBR_FRAG = `
     uniform highp sampler2D spacedArmorDepth; // 最近一层间隙甲/模块的深度（HE 溅射用）
     uniform highp sampler2D spacedSecondDepth; // 第二近层的深度（HEAT 逐 gap 衰减用）
     uniform float spacedSecondValid;           // 0 = 未渲染第二层（回放/旧路径），退回单 gap 衰减
-    // 最近层/第二近层各自的消耗（层选择 pass 写入）：R=间隙板等效/P，B=模块 flat/P。
+    // 最近层/第二近层各自的消耗（层选择 pass 写入）：R=该层总消耗/P（模块 flat 也计入 R）。
     uniform sampler2D spacedLayerNear;
     uniform sampler2D spacedLayerSecond;
     uniform float spacedLayersValid;           // 0 = 无层消耗通道（回放/8 位回退），按聚合厚度回退
@@ -248,7 +248,7 @@ export const PBR_FRAG = `
             } else {
               // HEAT gap decay：与 penetration.js 同一 0.5/m，并按同一顺序重放：
               //   剩余 = P − c1; ×f(gap1); − c2; ×f(gap2); − 其余聚合厚度
-              // c1/c2 = 最近层/第二近层各自的消耗（层选择 pass 的 R+B 通道）；
+              // c1/c2 = 最近层/第二近层各自的总消耗（层选择 pass 的 R 通道；模块 flat 已含在 R）；
               // 其余层（第二层之后 / 未被选择通道覆盖）合并到最后扣除。
               // 单层（无第二层）即 (P−c1)·f，与点击链的「先扣板再衰减」一致；
               // 层消耗通道缺失（3D 回放/8 位回退）才退回聚合厚度的一次扣除。
@@ -272,11 +272,11 @@ export const PBR_FRAG = `
               highp float consumed = totalConsume * penetration;
               if (spacedLayersValid > 0.5) {
                 highp vec4 nearLayer = texture2D(spacedLayerNear, scBuf);
-                highp float c1 = (nearLayer.r + nearLayer.b) * penetration;
+                highp float c1 = nearLayer.r * penetration; // R = 该层总消耗（已含模块 flat；B 是其子集，不能再加）
                 highp float c2 = 0.0;
                 if (hasSecond) {
                   highp vec4 secondLayer = texture2D(spacedLayerSecond, scBuf);
-                  c2 = (secondLayer.r + secondLayer.b) * penetration;
+                  c2 = secondLayer.r * penetration;
                 }
                 highp float cRest = max(0.0, consumed - c1 - c2);
                 highp float pMinPre = pMin + consumed;
