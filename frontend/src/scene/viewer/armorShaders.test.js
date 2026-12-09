@@ -126,6 +126,19 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(passSource).toContain('mat.uniforms.spacedLayersValid.value = layersValid')
   })
 
+  it('两层但无分层通道（8 位回退）用保守界，不把 31.9mm 的判定画成 50.6mm', () => {
+    expect(PBR_FRAG).toContain('pMin = pMinPre * gapLoss - consumed')
+    expect(PBR_FRAG).toContain('pMax = pMaxPre * gapLoss - consumed')
+    const f = 0.75, pen = 200, consumed = 110, hull = 50
+    // 逐层：((200−10)·0.75−100)·0.75 = 26.25（< 50，BLOCKED）
+    expect(((pen - 10) * f - 100) * f).toBeLessThan(hull)
+    // 8 位回退保守界：200·0.5625 − 110 = 2.5，不会高估到旧式的 50.6。
+    expect(pen * f * f - consumed).toBeLessThan(hull)
+    expect((pen - consumed) * f * f).toBeGreaterThan(hull)
+    // 单层/旧回放保持先扣板再衰减。
+    expect(PBR_FRAG).toContain('pMin *= gapLoss')
+  })
+
   it('第二近层 pass 去掉最近层与主甲之后，用 LessEqual 取剩余入射面', () => {
     expect(passSource).toContain("const SECOND_DEPTH_FRAG")
     expect(passSource).toContain('texture2D(nearDepth')

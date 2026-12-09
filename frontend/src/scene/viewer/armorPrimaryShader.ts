@@ -288,7 +288,17 @@ export const PBR_FRAG = `
                   pMin = (pMinPre - c1) * f1 - cRest;
                   pMax = (pMaxPre - c1) * f1 - cRest;
                 }
+              } else if (hasSecond) {
+                // 8 位回退且确有第二层：拿不到各层厚度，旧式 (P−Σt)·f1·f2 会把
+                // 第二层厚度多衰减一次、系统性高估（例如 200/10+100/0.5+0.5/50
+                // 桌上 50.6mm vs 逐层 31.9mm）。改用对任意层厚拆分都不大于逐层
+                // 剩余的顺序：全部间隙衰减作用在未扣厚度上，再一次性扣总消耗。
+                highp float pMinPre = pMin + consumed;
+                highp float pMaxPre = pMax + consumed;
+                pMin = pMinPre * gapLoss - consumed;
+                pMax = pMaxPre * gapLoss - consumed;
               } else {
+                // 单层与旧回放：无第二层时 (P−c1)·f 与逐层顺序一致，保持现状。
                 pMin *= gapLoss;
                 pMax *= gapLoss;
               }
