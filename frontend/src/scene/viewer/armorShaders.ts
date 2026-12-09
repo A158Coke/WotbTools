@@ -17,6 +17,7 @@ const EXTERNAL_FRAG = `
     uniform float penetration;
     uniform sampler2D layerSelectDepth;
     uniform float layerSelectEnabled;
+    uniform float layerSelectClass;
     uniform vec2 resolution;
     #include <clipping_planes_pars_fragment>
     void main() {
@@ -29,7 +30,12 @@ const EXTERNAL_FRAG = `
         if (abs(gl_FragCoord.z - sd) > 1e-6) discard;
       }
       // R = 该层总消耗（模块 flat 也计入 R）；B 仅标记模块子集，供 RT1 读取。
-      gl_FragColor = vec4(thickness / penetration, 0.0, thickness / penetration, 1.0);
+      // A = 模块种类（1=履带/chassis，2=炮管/gun，0=装甲板），只在层选择 pass 写入：
+      // 第二近层 pass 据此丢弃与最近层同种类的模块表面——点击链 collectFilteredHits
+      // 对同一 moduleVariant 只保留首次命中，履带背/侧面不是独立层，也不能把
+      // 其后 gap 拆成两段（0.5/m 的乘积会放大穿透）。
+      gl_FragColor = vec4(thickness / penetration, 0.0, thickness / penetration,
+                          layerSelectEnabled > 0.5 ? layerSelectClass : 1.0);
     }
 `;
 export function standardDepthMaterial(side: Side = THREE.FrontSide): ShaderMaterial {
@@ -53,6 +59,7 @@ export function externalMaterial(thickness: number, penetration: number | null |
         uniforms: {
             thickness: { value: thickness }, penetration: { value: penetration || 200 },
             layerSelectDepth: { value: null }, layerSelectEnabled: { value: 0 },
+            layerSelectClass: { value: 0 },
             resolution: { value: new THREE.Vector2(1, 1) },
         },
     });
@@ -85,6 +92,7 @@ const SPACED_FRAG = `
     uniform float normalization;
     uniform sampler2D layerSelectDepth;
     uniform float layerSelectEnabled;
+    uniform float layerSelectClass;
     uniform vec2 resolution;
     void main() {
       if (layerSelectEnabled > 0.5) {
@@ -114,7 +122,8 @@ const SPACED_FRAG = `
         : normalization;
       // 与 resolveLayerGeometry 同一 1e-6 余弦下界，防掠射角 inf/负厚度。
       highp float finalThick = thickness / max(cos(max(0.0, angle - finalNorm)), 1e-6);
-      gl_FragColor = vec4(finalThick / penetration, 1.0, 0.0, 1.0);
+      gl_FragColor = vec4(finalThick / penetration, 1.0, 0.0,
+                          layerSelectEnabled > 0.5 ? layerSelectClass : 1.0);
     }
 `;
 const SPACED_STATE_FRAG = `
@@ -269,6 +278,7 @@ export function createArmorShaderContext() {
             thickness: { value: thickness }, penetration: { value: penetration || 200 },
             caliber: { value: 120 }, ricochet: { value: 70 * Math.PI / 180 }, normalization: { value: 0 },
             layerSelectDepth: { value: null }, layerSelectEnabled: { value: 0 },
+            layerSelectClass: { value: 0 },
             resolution: { value: new THREE.Vector2(1, 1) },
             rcThickMul: rcUniforms.rcThickMul,
             rcEnabled: rcUniforms.rcEnabled,

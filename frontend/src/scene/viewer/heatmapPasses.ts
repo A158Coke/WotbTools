@@ -86,6 +86,9 @@ const SECOND_DEPTH_VERT = `
 const SECOND_DEPTH_FRAG = `
   uniform sampler2D nearDepth;
   uniform sampler2D primaryDepth;
+  uniform sampler2D nearClass;
+  uniform float layerClass;
+  uniform float classDedupEnabled;
   uniform vec2 resolution;
   #include <clipping_planes_pars_fragment>
   void main() {
@@ -97,6 +100,14 @@ const SECOND_DEPTH_FRAG = `
     float nd = texture2D(nearDepth, uv).r;
     if (gl_FragCoord.z <= nd + 1e-6) discard;
     if (gl_FragCoord.z >= pd - 1e-6) discard;
+    // 点击链 collectFilteredHits 对模块按 moduleVariant（track/gun）只计首次命中：
+    // 履带背面、另一段履带或同一炮管的后续片元都不是独立层。最近层若无 class
+    // （0=装甲板），照常保留；若最近层是模块，则丢弃同种类的候选表面（class 值
+    // 写在层选择 pass 的 alpha 里：1=履带，2=炮管）。
+    if (classDedupEnabled > 0.5) {
+      float nc = texture2D(nearClass, uv).a;
+      if (nc > 0.5 && abs(nc - layerClass) < 0.5) discard;
+    }
     gl_FragColor = vec4(0.0);
   }
 `;
@@ -112,7 +123,7 @@ function secondDepthMaterialFor(node: THREE.Mesh): THREE.ShaderMaterial {
                 side: THREE.FrontSide,
                 clipping: !!(orig.clippingPlanes && orig.clippingPlanes.length),
                 clippingPlanes: orig.clippingPlanes ?? null,
-                uniforms: { nearDepth: { value: null }, primaryDepth: { value: null }, resolution: { value: new THREE.Vector2(1, 1) } },
+                uniforms: { nearDepth: { value: null }, primaryDepth: { value: null }, nearClass: { value: null }, layerClass: { value: 0 }, classDedupEnabled: { value: 0 }, resolution: { value: new THREE.Vector2(1, 1) } },
             });
             node.userData._secondDepthMat = mat;
             return mat;
@@ -155,6 +166,8 @@ function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: T
         }
     }
     const savedColorWrite: Array<[THREE.ShaderMaterial, boolean]> = [];
+    type BlendState = [THREE.ShaderMaterial, THREE.Blending, THREE.BlendingSrcFactor, THREE.BlendingDstFactor, THREE.BlendingEquation, THREE.BlendingSrcFactor | null, THREE.BlendingDstFactor | null];
+    const savedBlend: BlendState[] = [];
     try {
         renderer.autoClear = true;
         renderer.setRenderTarget(target);
@@ -176,9 +189,31 @@ function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: T
             renderer.clear(true, true, false);
             renderer.autoClear = false;
         }
+        // 选择通道的 alpha 承载模块种类（1=履带 2=炮管 0=装甲板）。原材质的
+        // AdditiveBlending 会按 SrcAlpha 乘 RGB 并累加 alpha：class=0 的装甲板
+        // 会把 R 也乘成 0，重复模块片元又会把 class 相加。选择期间改为
+        // RGB 纯加、alpha 直写（replace），渲染后恢复原混合状态。
+        for (const mat of touched) {
+            savedBlend.push([mat, mat.blending, mat.blendSrc, mat.blendDst, mat.blendEquation, mat.blendSrcAlpha, mat.blendDstAlpha]);
+            mat.blending = THREE.CustomBlending;
+            mat.blendEquation = THREE.AddEquation;
+            mat.blendSrc = THREE.OneFactor;
+            mat.blendDst = THREE.OneFactor;
+            mat.blendEquationAlpha = THREE.AddEquation;
+            mat.blendSrcAlpha = THREE.OneFactor;
+            mat.blendDstAlpha = THREE.ZeroFactor;
+        }
         for (const mat of touched) mat.uniforms.layerSelectEnabled.value = 1;
         renderer.render(scene, getCamera());
     } finally {
+        for (const [mat, blending, blendSrc, blendDst, blendEquation, blendSrcAlpha, blendDstAlpha] of savedBlend) {
+            mat.blending = blending;
+            mat.blendSrc = blendSrc;
+            mat.blendDst = blendDst;
+            mat.blendEquation = blendEquation;
+            mat.blendSrcAlpha = blendSrcAlpha;
+            mat.blendDstAlpha = blendDstAlpha;
+        }
         for (const [mat, colorWrite] of savedColorWrite) mat.colorWrite = colorWrite;
         for (const mesh of hidden) mesh.visible = true;
         for (const mat of touched) {
@@ -222,8 +257,18 @@ function renderSpacedSecondPass(): { second: boolean; layers: boolean } {
                 renderer.clear(true, true, true);
                 renderer.render(scene, getCamera());
                 for (const { mesh, visible } of layerVis) mesh.visible = visible;
-                // 2) 第二近层：隐藏主甲，去掉最近层后取剩余最近表面（LessEqual）。
+                // 2) 最近层选择必须先于第二近层 pass：选择通道的 alpha 承载模块
+                //    种类（1=履带 2=炮管），第二近层 pass 用它丢弃同种类的重复表面。
                 for (const { mesh } of primaryVis) mesh.visible = false;
+                // 必须先创建（首次 HEAT 渲染时两张 RT 还是 null），再取目标做选择 pass。
+                const layersValid = ensureSpacedLayerTargets();
+                const layerNear = layersValid ? getSpacedNearLayerRT() : null;
+                const layerSecond = layersValid ? getSpacedSecondLayerRT() : null;
+                if (layerNear) {
+                    renderSelectedLayer(scene, layers, layerNear, nearRT.depthTexture, rt.width, rt.height);
+                }
+                // 3) 第二近层：去掉最近层后取剩余最近表面（LessEqual）；点击链的
+                //    moduleVariant 去重要求跳过与最近层同种类的模块表面。
                 for (const mesh of layers) {
                     const material = mesh.material as THREE.Material | THREE.Material[];
                     if (!material) continue;
@@ -232,6 +277,9 @@ function renderSpacedSecondPass(): { second: boolean; layers: boolean } {
                     const secondMat = secondDepthMaterialFor(mesh);
                     secondMat.uniforms.nearDepth.value = nearRT.depthTexture;
                     secondMat.uniforms.primaryDepth.value = primaryRT.depthTexture;
+                    secondMat.uniforms.nearClass.value = layerNear ? layerNear.texture : null;
+                    secondMat.uniforms.classDedupEnabled.value = layerNear ? 1 : 0;
+                    secondMat.uniforms.layerClass.value = Number(mesh.userData._layerClass) || 0;
                     secondMat.uniforms.resolution.value.set(rt.width, rt.height);
                     swapped.push({ mesh, material });
                     mesh.material = secondMat;
@@ -245,12 +293,7 @@ function renderSpacedSecondPass(): { second: boolean; layers: boolean } {
                 // 恢复原材质后再做层选择（选择 pass 必须用原材质输出消耗值）。
                 for (const { mesh, material } of swapped) mesh.material = material;
                 swapped.length = 0;
-                // 必须先创建（首次 HEAT 渲染时两张 RT 还是 null），再取目标做选择 pass。
-                const layersValid = ensureSpacedLayerTargets();
-                const layerNear = layersValid ? getSpacedNearLayerRT() : null;
-                const layerSecond = layersValid ? getSpacedSecondLayerRT() : null;
-                if (layersValid && layerNear && layerSecond) {
-                    renderSelectedLayer(scene, layers, layerNear, nearRT.depthTexture, rt.width, rt.height);
+                if (layerSecond) {
                     renderSelectedLayer(scene, layers, layerSecond, rt.depthTexture, rt.width, rt.height, true);
                 }
                 return { second: true, layers: layersValid };

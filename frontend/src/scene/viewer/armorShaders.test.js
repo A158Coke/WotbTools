@@ -175,6 +175,31 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(passSource).not.toContain('GreaterDepth')
   })
 
+  it('同一模块种类的重复表面不是独立层（点击链 moduleVariant 去重）', () => {
+    // 层选择 alpha 编码模块种类（1=履带 2=炮管 0=装甲板）；第二近层 pass 丢弃同种类表面。
+    expect(armorShadersSource).toContain('layerSelectClass')
+    expect(armorShadersSource).toContain('layerSelectEnabled > 0.5 ? layerSelectClass : 1.0')
+    expect(passSource).toContain('nearClass')
+    expect(passSource).toContain('classDedupEnabled')
+    expect(passSource).toContain('abs(nc - layerClass) < 0.5')
+    // 最近层选择必须先于第二近层 pass（class 通道是后者的输入）。
+    const nearSel = passSource.indexOf('layerNear, nearRT.depthTexture')
+    const swap = passSource.indexOf('secondMat.uniforms.nearClass')
+    expect(nearSel).toBeGreaterThan(-1)
+    expect(swap).toBeGreaterThan(nearSel)
+    // 选择期间 RGB 纯加、alpha 直写：class=0 不能把 R 乘掉，重复片元也不能累加 class。
+    expect(passSource).toContain('mat.blendSrc = THREE.OneFactor')
+    expect(passSource).toContain('mat.blendSrcAlpha = THREE.OneFactor')
+    expect(passSource).toContain('mat.blendDstAlpha = THREE.ZeroFactor')
+    // 上报回放：P=1328.94，履带 26mm，点击链唯一 gap 2.08m → BLOCKED。
+    const pen = 1328.94, track = 26, gap = 2.08
+    const dedup = Math.max(0, 1 - 0.5 * gap)
+    expect((pen - track) * dedup).toBe(0)
+    // 若把履带第 2/3 个表面当独立层，2.08m 被拆成两段，反而算出可穿（假绿）。
+    const split = ((pen - track) * (1 - 0.5 * 0.33) - track) * (1 - 0.5 * (gap - 0.33))
+    expect(split).toBeGreaterThan(52.83)
+  })
+
   it('故障回放：1.17m + 0.76m 两 gap 的乘积可穿，单段聚合不可穿', () => {
     const pen = 1328.94, armor = 230.2 // Type 5：52mm 板 → 履带 → 145.6mm 板（等效 230.2）
     const f1 = 1 - 0.5 * 1.17, f2 = 1 - 0.5 * 0.76
