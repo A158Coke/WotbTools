@@ -84,6 +84,21 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(PBR_FRAG).toContain('1.0 - 0.5 * distArmor')
   })
 
+  it('厚度扣除在全部间隙衰减之后（保守顺序，不把卡片 BLOCKED 画成绿）', () => {
+    // 逐层「扣厚→衰减」的剩余穿深 ≥ P·Πf − Σt（Σt 提前扣除会多衰减一层厚度）。
+    // 着色器必须先乘 gapLoss 再扣 totalConsume，禁止回到 (P−Σt)·Πf 的旧顺序。
+   expect(PBR_FRAG).toContain('pMin = pMin * gapLoss - consumed * (1.0 - gapLoss)')
+    expect(PBR_FRAG).toContain('pMax = pMax * gapLoss - consumed * (1.0 - gapLoss)')
+    expect(PBR_FRAG).not.toContain('pMin *= gapLoss')
+    // 评审反例：200 穿 / 10+100 两层间隙甲 / 0.5m+0.5m / 50 主甲。
+    const pen = 200, consumed = 10 + 100, hull = 50
+    const gapLoss = (1 - 0.5 * 0.5) * (1 - 0.5 * 0.5)
+    const conservative = pen * gapLoss - consumed
+    const overstated = (pen - consumed) * gapLoss
+    expect(conservative).toBeLessThan(hull) // 与 calculate() 的 BLOCKED 同向
+    expect(overstated).toBeGreaterThan(hull) // 旧顺序会给出约 63% 的假绿
+  })
+
   it('第二近层 pass 去掉最近层与主甲之后，用 LessEqual 取剩余入射面', () => {
     expect(passSource).toContain("const SECOND_DEPTH_FRAG")
     expect(passSource).toContain('texture2D(nearDepth')
@@ -106,5 +121,7 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     const aggregate = Math.max(0, 1 - 0.5 * (1.17 + 0.76))
     expect(pen * perGap).toBeGreaterThan(armor)
     expect(pen * aggregate).toBeLessThan(armor)
+    // 保守顺序（先衰减后扣厚）在该实例上仍判击穿：间隙甲只有 52mm 板一层。
+    expect(pen * perGap - 52).toBeGreaterThan(armor)
   })
 })

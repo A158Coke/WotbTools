@@ -79,9 +79,8 @@ export function createCameraArmorHighlight(deps: CameraRuntimeDeps, state: {
 const data = deps.getData();
     const equalizer = equalizerHighlightFactors({
       gameMode: data?.game_mode,
-      tierEqualizer: data?.tier_equalizer,
-      authorTankId: author.def.tank_id,
-      targetTankId: target.def.tank_id,
+      // tier_equalizer 的 vehicle_id 与 tank_id/eid 不同域且无 VEHICLE_LIST 映射，
+      // 不参与缩放（见 armorHighlightPolicy.equalizerHighlightFactors）。
       authorStatic: (author.tankData as { equalizer?: { penetration?: number | null } | null } | null)?.equalizer,
       targetStatic: (target.tankData as { equalizer?: { armor?: number | null } | null } | null)?.equalizer,
     });

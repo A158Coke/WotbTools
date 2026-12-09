@@ -84,9 +84,9 @@ export function armorHighlightBlock({ targetTankId, targetConfig, authorConfig, 
 }
 
 export interface EqualizerFactors {
-  /** 射手车穿深系数（TierEqualizerVehicleData.piercing_power_factor 或静态表 penetration）。 */
+  /** 射手车穿深系数（静态 CSV 的 penetration；十级车无加成 = 1）。 */
   penMul: number
-  /** 目标车装甲系数（TierEqualizerVehicleData.armor_factor 或静态表 armor）。 */
+  /** 目标车装甲系数（静态 CSV 的 armor；十级车无加成 = 1）。 */
   thickMul: number
 }
 
@@ -95,24 +95,22 @@ function positiveFactor(value: unknown): number | null {
 }
 
 export function equalizerHighlightFactors({
-  gameMode, tierEqualizer, authorTankId, targetTankId, authorStatic, targetStatic,
+  gameMode, authorStatic, targetStatic,
 }: {
   gameMode: string | null | undefined
-  tierEqualizer: ReadonlyArray<{ vehicle_id?: number; armor_factor?: number; piercing_power_factor?: number }> | null | undefined
-  authorTankId: number | null | undefined
-  targetTankId: number | null | undefined
+  /**
+   * 逐场 `tier_equalizer[].vehicle_id` 属于战斗局部编号域（与 VEHICLE_LIST /
+   * VEHICLE_KILLED 同域），既不是车型 `tank_id` 也不是实体 `eid`；上游尚未提供
+   * VEHICLE_LIST 交叉映射，无法把条目可靠关联到实际车辆，因此这里不消费该表。
+   * 只能用客户端静态 CSV 系数（按车型）；不做数值碰巧相同的猜测（会取错车）。
+   */
   authorStatic: { penetration?: number | null } | null | undefined
   targetStatic: { armor?: number | null } | null | undefined
 }): EqualizerFactors {
   if (!isEqualizerMode(gameMode)) return { penMul: 1, thickMul: 1 }
-  const entryFor = (id: number | null | undefined) => (id == null ? null
-    : (tierEqualizer || []).find(entry => Number(entry.vehicle_id) === Number(id)) ?? null)
-  // 逐场原始系数优先；没有该车条目时回落到客户端静态 CSV 系数。
-  // 十级车两者都缺 = 参与模式但无加成，系数 1；其他车缺条目同样不缩放，不推断系数。
-  const authorPen = positiveFactor(entryFor(authorTankId)?.piercing_power_factor)
-    ?? positiveFactor(authorStatic?.penetration) ?? 1
-  const targetArmor = positiveFactor(entryFor(targetTankId)?.armor_factor)
-    ?? positiveFactor(targetStatic?.armor) ?? 1
+  // 十级车（及静态表无条目的车）参与模式但无加成，系数 1；不推断系数。
+  const authorPen = positiveFactor(authorStatic?.penetration) ?? 1
+  const targetArmor = positiveFactor(targetStatic?.armor) ?? 1
   return { penMul: authorPen, thickMul: targetArmor }
 }
 

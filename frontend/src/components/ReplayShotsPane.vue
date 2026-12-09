@@ -139,7 +139,7 @@ async function openInViewer(s) {
   const sequence = parseSeqNow()
 const requestSeq = ++viewerRequestSeq
   storeShotsForViewer(JSON.parse(JSON.stringify(filteredShots.value.filter(rowHas3d))), { battleStartRaw: battleStartRaw.value, gameMode: gameMode.value })
-  const query = await shotViewerQuery(s)
+  const query = await shotViewerQuery({ ...s, gameMode: gameMode.value })
   if (
     sequence !== parseSeqNow()
     || requestSeq !== viewerRequestSeq

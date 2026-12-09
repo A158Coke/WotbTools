@@ -218,7 +218,7 @@ async function openInArmorViewer(ev: PlaybackEventRow | null) {
       facetSnap?.periods || [], null, facetSnap?.meta?.duration,
     )?.startRaw ?? 0
     storeShotsForViewer(JSON.parse(JSON.stringify(shotsCache.rows)), { battleStartRaw, gameMode: facetSnap?.game_mode })
-    const query = await shotViewerQuery(snapshot)
+    const query = await shotViewerQuery({ ...snapshot, gameMode: facetSnap?.game_mode })
     if (!query) return
     if (!stillCurrent()) return
     props.navigate({ query: query as Record<string, string> })

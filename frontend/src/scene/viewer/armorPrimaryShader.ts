@@ -242,12 +242,16 @@ export const PBR_FRAG = `
               }
               penChance = 0.0;
             } else {
-              // HEAT gap decay：与 penetration.js 同一 0.5/m，必须逐 gap 相乘。
-              // RT0 只保留最近层深度；辅助的 spacedSecondDepth 再给出第二近层的
-              // 入射面深度。n<=2（间隙板 + 履带/模块的最常见组合）时两段乘积与
-              // 卡片逐 gap 完全一致；n>2 时把第二层之后合并成一段，乘积只会更小
-              // （fail-closed，不会把卡片判 BLOCKED 的像素画成绿）。spacedSecondValid=0
-              // （3D 回放暂未渲染第二层）时退回单 gap 保守衰减，与旧行为一致。
+              // HEAT gap decay：与 penetration.js 同一 0.5/m。RT0 只保留最近层深度；
+              // 辅助的 spacedSecondDepth 再给出第二近层的入射面深度。
+              // 厚度与间隙的交叉顺序取保守端：先让全部间隙衰减作用在未扣厚度的
+              // 穿深上，再一次性扣除间隙甲/模块的有效厚度。对任意「逐层扣厚→gap
+              // 衰减」顺序，逐层结果的剩余穿深都不小于该式（差值为
+              // Σ t·(1−f) ≥ 0），因此不会把卡片判 BLOCKED 的像素画成绿；
+              // n<=2 的两段乘积与卡片逐 gap 衰减同源，n>2 时第二层之后合并为
+              // 一段（1−0.5·Σd ≤ Π(1−0.5·d_i)，同样偏保守）。
+              // pMin/pMax 在上面的 underSpaced 块已扣过 totalConsume·P，这里
+              // 用 pMin·g − c·(1−g) 等价还原为 (0.95P)·g − c 的保守顺序。
               float gapLoss;
               if (spacedSecondValid > 0.5) {
                 highp float secondLayerDist = getDist(sc, texture2D(spacedSecondDepth, scBuf).r);
@@ -260,9 +264,9 @@ export const PBR_FRAG = `
               } else {
                 gapLoss = max(0.0, 1.0 - 0.5 * distArmor);
               }
-              pMin *= gapLoss;
-              pMax *= gapLoss;
-              rem -= 0.5 * rem * distArmor;
+              highp float consumed = totalConsume * penetration;
+              pMin = pMin * gapLoss - consumed * (1.0 - gapLoss);
+              pMax = pMax * gapLoss - consumed * (1.0 - gapLoss);
             }
           }
         }

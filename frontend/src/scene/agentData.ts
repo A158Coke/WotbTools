@@ -15,6 +15,8 @@ export type ShotViewerInput = {
   target_config_idx?: number | null
   shell_slot?: number | null
   is_author?: boolean | null
+  /** 调用方在当前回放里捕获的战斗模式；不从跨标签页共享存储反读。 */
+  gameMode?: string | null
 }
 
 
@@ -426,30 +428,10 @@ export async function shotViewerQuery(shot: ShotViewerInput) {
     ...(shellIdx != null ? { shell: String(shellIdx) } : {}),
     ...(hit ? { scfg: String(hit.cfg) } : {}),
     ...(shot.target_config_idx != null ? { config: String(shot.target_config_idx) } : {}),
-    // 射击复现自动识别并驾齐驱：战斗模式随射击快照交接，命中时装甲查看器按客户端静态系数缩放。
-    ...(isEqualizerMode(storedShotGameMode()) ? { equalize: '1' } : {}),
+    // 射击复现自动识别并驾齐驱：模式由调用方从当前回放显式传入，命中时装甲查看器按客户端静态系数缩放。
+    ...(isEqualizerMode(shot.gameMode) ? { equalize: '1' } : {}),
     world: '1', heatmap: '1',
   }
-}
-
-/** 从射击快照交接读回战斗模式内部名；无快照或非浏览器环境返回空串。 */
-function storedShotGameMode(): string {
-  const stores: Storage[] = []
-  for (const name of ['localStorage', 'sessionStorage'] as const) {
-    try {
-      const store = globalThis[name]
-      if (store) stores.push(store)
-    } catch { /* 隐私模式/非浏览器环境：无该通道 */ }
-  }
-  for (const store of stores) {
-    try {
-      const raw = store.getItem(SHOTS_KEY)
-      if (!raw) continue
-      const parsed = JSON.parse(raw)
-      if (!Array.isArray(parsed) && typeof parsed.gameMode === 'string') return parsed.gameMode
-    } catch { /* 损坏条目按下一通道处理 */ }
-  }
-  return ''
 }
 
 export function shotBallisticLength(shot: { ball_a?: unknown; via?: unknown; ball_b?: unknown } | null | undefined) {
@@ -485,7 +467,8 @@ export async function fetchReplayShots() {
       const at = Array.isArray(parsed) ? 0 : parsed.at || 0
       if (Array.isArray(shots) && shots.length && Date.now() - at < SHOTS_TTL_MS) {
         const start = Array.isArray(parsed) ? 0 : Number(parsed.battleStartRaw)
-        return { shots, battleStartRaw: Number.isFinite(start) ? start : 0 }
+        const gameMode = Array.isArray(parsed) || typeof parsed.gameMode !== 'string' ? '' : parsed.gameMode
+        return { shots, battleStartRaw: Number.isFinite(start) ? start : 0, gameMode }
       }
     } catch { /* 损坏条目按下个通道处理 */ }
   }
