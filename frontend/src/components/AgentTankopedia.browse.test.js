@@ -250,6 +250,22 @@ describe('AgentTankopedia', () => {
     unavailable.unmount()
   })
 
+  it('并驾齐驱：不可配置坦克的 fallback DPM 随伤害系数同步缩放', async () => {
+    data.fetchTankData.mockResolvedValueOnce({
+      name: 'IS-7', tier: 9, nation: 'ussr', type: 'heavyTank', hp: 2400,
+      equalizer: { health: 4.1, penetration: 2.83, module_health: 1.6, damage: 2.56, armor: 3.1 },
+      configs: [{ label: 'Top', dpm: 1000, reload_time: 10, shells: [{ type: 'ap', penetration: 300, damage: 400 }] }],
+    })
+    const { wrapper, router } = await mountAt({ tank: '999' })
+    const readDpm = () => Number(wrapper.get('[data-testid="fallback-dpm"]').text().replace(/[^\d.]/g, ''))
+    expect(readDpm()).toBe(1000)
+    await wrapper.get('.tp-equalize-card input').setValue(true)
+    await flushPromises()
+    expect(router.currentRoute.value.query.equalize).toBe('1')
+    expect(readDpm()).toBe(2560)
+    wrapper.unmount()
+  })
+
   it('十级车无 CSV 系数也参与模式，开关可用并提示无加成', async () => {
     const { wrapper, router } = await mountAt({ tank: '999' })
     const card = wrapper.get('.tp-equalize-card')

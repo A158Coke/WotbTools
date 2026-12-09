@@ -145,6 +145,14 @@ const equalizerSummary = computed(() => {
 const equalizerHint = computed(() => equalizerNoBonus.value
   ? t('agentTanks.equalize.noBonus')
   : t('agentTanks.equalize.hint'))
+// 不可配置坦克的 fallback 面板直接读 curCfg；伤害系数只影响弹种伤害，
+// 装填时间不变，DPM 必须随伤害同步缩放才能与弹种表一致。
+const fallbackDpm = computed(() => {
+  const dpm = curCfg.value?.dpm
+  if (dpm == null) return null
+  const damageMul = equalize.value ? (detail.value?.equalizer?.damage ?? 1) : 1
+  return dpm * damageMul
+})
 const activations = ref({})
 watch(detailId, () => { activations.value = {} }, { flush: 'sync' })
 watch(() => setup.value.consumables, stems => {
@@ -399,7 +407,7 @@ onMounted(() => {
             <div><dt>{{ t('agentTanks.turret_traverse') }}</dt><dd>{{ fmt(curCfg?.turret_traverse_speed ?? summary?.turret_traverse_speed, 0) }} °/s</dd></div>
             <div><dt>{{ t('agentTanks.gun_dep_ele') }}</dt><dd>{{ fmtNum(gunDepression) }}° / {{ fmtNum(gunElevation) }}°</dd></div>
             <div v-if="curCfg?.reload_time != null"><dt>{{ t('agentTanks.reload') }}</dt><dd>{{ fmt(curCfg.reload_time, 1) }} s</dd></div>
-            <div v-if="curCfg?.dpm != null"><dt>{{ t('agentTanks.dpm') }}</dt><dd>{{ fmt(curCfg.dpm, 0) }}</dd></div>
+            <div v-if="fallbackDpm != null"><dt>{{ t('agentTanks.dpm') }}</dt><dd data-testid="fallback-dpm">{{ fmt(fallbackDpm, 0) }}</dd></div>
             <div v-if="curCfg?.aim_time != null"><dt>{{ t('agentTanks.aim_time') }}</dt><dd>{{ fmt(curCfg.aim_time, 1) }} s</dd></div>
           </dl>
         </section>
