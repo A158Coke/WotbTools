@@ -144,7 +144,9 @@ function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: T
     const savedClearColor = renderer.getClearColor(new THREE.Color());
     const savedClearAlpha = renderer.getClearAlpha();
     const touched: THREE.ShaderMaterial[] = [];
-    const hidden: THREE.Mesh[] = [];
+    // 保存每个被临时隐藏 mesh 的原可见性：动态装甲状态失效的深度 clone 进场时
+    // 就是 visible=false（tagStateClone），清理时不能无条件设回 true。
+    const hidden: Array<{ mesh: THREE.Mesh; visible: boolean }> = [];
     for (const mesh of meshes) {
         const material = mesh.material as THREE.Material | THREE.Material[];
         const list = Array.isArray(material) ? material : [material];
@@ -153,7 +155,7 @@ function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: T
         // 有层选择 uniform 的消耗材质，其余 mesh 临时隐藏。
         const selectable = list.some((mat) => !!(mat as THREE.ShaderMaterial | undefined)?.uniforms?.layerSelectEnabled);
         if (!selectable) {
-            hidden.push(mesh);
+            hidden.push({ mesh, visible: mesh.visible });
             mesh.visible = false;
             continue;
         }
@@ -222,7 +224,7 @@ function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: T
             mat.blendDstAlpha = blendDstAlpha;
         }
         for (const [mat, colorWrite] of savedColorWrite) mat.colorWrite = colorWrite;
-        for (const mesh of hidden) mesh.visible = true;
+        for (const { mesh, visible } of hidden) mesh.visible = visible;
         for (const mat of touched) {
             mat.uniforms.layerSelectEnabled.value = 0;
             mat.uniforms.layerSelectDepth.value = null;

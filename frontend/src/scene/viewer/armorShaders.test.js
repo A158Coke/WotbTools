@@ -130,7 +130,11 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     // 深度占位 clone 必须在选择 pass 里隐藏，不能挡住更远的第二层片元。
     expect(passSource).toContain('const selectable = list.some')
     expect(passSource).toContain('mesh.visible = false')
-    expect(passSource).toContain('for (const mesh of hidden) mesh.visible = true')
+    // 动态装甲状态失效的深度 clone 进场即 visible=false，清理必须恢复原值，
+    // 不能无条件设 true（否则失效状态的克隆会重现）。
+    expect(passSource).toContain('hidden.push({ mesh, visible: mesh.visible })')
+    expect(passSource).toContain('for (const { mesh, visible } of hidden) mesh.visible = visible')
+    expect(passSource).not.toContain('for (const mesh of hidden) mesh.visible = true')
     // 第二层选择前的 stencil 预写：同板正/背面去重（与聚合 pass 一致）。
     expect(passSource).toContain('dedupeSamePlate')
     expect(passSource).toContain('renderer.clear(true, true, false)')
