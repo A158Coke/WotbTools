@@ -1,10 +1,11 @@
 {
   "repo": "fanypcd/WoT-Blitz-Agent",
-  "ref": "0b4521f80c905d324c274a9169fd9a19364f4d09",
+  "ref": "77cfee3cb484c5fb6a49657b1bf592eebd9a9e56",
   "files": {
-    "tools/version_diff.py": "ae17cf4608ee88dab775e052572736f2c4f7c8f75a4842a4151db537840bcbc7",
-    "tools/asset_release.py": "f1836cdfa5aa9591beb5e4a701077a68b35838094518933bc55be67088a123df",
-    "map_index.json": "69b5935db43374cf820eec02cd4f00d7bab5d9ce4de230d7c30d117f152f7148"
+    "tools/version_diff.py": "417705084bf9f2e9da6d664124011d0118e3b3c0e020212f765cc98afab6e26c",
+    "tools/asset_release.py": "e0382df7eca879eb603bed734263d779ab237bbf30879ddc8c174aef5192ab09",
+    "tools/common_io.py": "39a262ada58dded0fcc0d7e2b74237dfb11c8d5b22edbd53f97aceeb6430d9ee",
+    "map_index.json": "233ee64fb178172c1c6008000fdda30384abba27011360abe334c7f6558d3e13"
   },
-  "archiveSha256": "4002f7d925ee3c9f668efa495d1342eb1e3c3073d60d0ca035963f5a4942e1ac"
+  "archiveSha256": "3d6466dcbb2dbbfd73b3cf3acb1611ab1f66616b6c23cbc1e15cf9d50fc0536e"
 }

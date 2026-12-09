@@ -23,6 +23,9 @@ SUMMARY_FILES = REQUIRED | {
     "attachments/index.json", "attachments/effects/index.json", "garage/index.json",
     "camouflage/index.json", "camouflage/catalog.json", "camouflage/patterns.json",
     "camouflage/masks.json", "camouflage/icons.json",
+    # 逐版本 Equalizer sidecar：版本比较的权威源；旧包没有该文件时
+    # version_diff 回退 tank_cache 内嵌字段。
+    "data/equalizer.json",
 } | {f"research/{name}.json" for name in ITEM_CATALOGS}
 
 
