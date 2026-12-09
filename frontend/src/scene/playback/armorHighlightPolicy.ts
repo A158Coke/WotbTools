@@ -1,6 +1,7 @@
 import type { AgentAuthorShellEvent, AgentPlaybackShot } from '../../api/agent-replay-facets.js'
 import { dynamicDeclarationByTankId } from '../../data/armorStates.js'
 import { calibratedPenMul, ENHANCED_ARMOR_THICK_MUL, shellTypeOf } from '../viewer/armorPlateModel.js'
+import { isEqualizerMode } from './equalizerMode.js'
 
 const EQ_CALIBRATED_SHELLS = 103
 const EQ_ENHANCED_ARMOR = 110
@@ -82,9 +83,51 @@ export function armorHighlightBlock({ targetTankId, targetConfig, authorConfig, 
   return null
 }
 
-export function armorEquipmentCoeffs(shell: AgentPlaybackShot | Record<string, unknown>, authorEquipment: unknown, targetEquipment: unknown): { penMul: number; thickMul: number } {
+export interface EqualizerFactors {
+  /** 射手车穿深系数（TierEqualizerVehicleData.piercing_power_factor 或静态表 penetration）。 */
+  penMul: number
+  /** 目标车装甲系数（TierEqualizerVehicleData.armor_factor 或静态表 armor）。 */
+  thickMul: number
+}
+
+function positiveFactor(value: unknown): number | null {
+  return (typeof value === 'number' && Number.isFinite(value) && value > 0) ? value : null
+}
+
+export function equalizerHighlightFactors({
+  gameMode, tierEqualizer, authorTankId, targetTankId, authorStatic, targetStatic,
+}: {
+  gameMode: string | null | undefined
+  tierEqualizer: ReadonlyArray<{ vehicle_id?: number; armor_factor?: number; piercing_power_factor?: number }> | null | undefined
+  authorTankId: number | null | undefined
+  targetTankId: number | null | undefined
+  authorStatic: { penetration?: number | null } | null | undefined
+  targetStatic: { armor?: number | null } | null | undefined
+}): EqualizerFactors {
+  if (!isEqualizerMode(gameMode)) return { penMul: 1, thickMul: 1 }
+  const entryFor = (id: number | null | undefined) => (id == null ? null
+    : (tierEqualizer || []).find(entry => Number(entry.vehicle_id) === Number(id)) ?? null)
+  // 逐场原始系数优先；没有该车条目时回落到客户端静态 CSV 系数。
+  // 十级车两者都缺 = 参与模式但无加成，系数 1；其他车缺条目同样不缩放，不推断系数。
+  const authorPen = positiveFactor(entryFor(authorTankId)?.piercing_power_factor)
+    ?? positiveFactor(authorStatic?.penetration) ?? 1
+  const targetArmor = positiveFactor(entryFor(targetTankId)?.armor_factor)
+    ?? positiveFactor(targetStatic?.armor) ?? 1
+  return { penMul: authorPen, thickMul: targetArmor }
+}
+
+export function armorEquipmentCoeffs(
+  shell: AgentPlaybackShot | Record<string, unknown>,
+  authorEquipment: unknown,
+  targetEquipment: unknown,
+  equalizer?: EqualizerFactors | null,
+): { penMul: number; thickMul: number } {
+  const calibrated = Array.isArray(authorEquipment) && authorEquipment.includes(EQ_CALIBRATED_SHELLS)
+    ? calibratedPenMul(shellTypeOf(shell as { type?: unknown })) : 1.0
+  const enhanced = Array.isArray(targetEquipment) && targetEquipment.includes(EQ_ENHANCED_ARMOR)
+    ? ENHANCED_ARMOR_THICK_MUL : 1.0
   return {
-    penMul: Array.isArray(authorEquipment) && authorEquipment.includes(EQ_CALIBRATED_SHELLS) ? calibratedPenMul(shellTypeOf(shell as { type?: unknown })) : 1.0,
-    thickMul: Array.isArray(targetEquipment) && targetEquipment.includes(EQ_ENHANCED_ARMOR) ? ENHANCED_ARMOR_THICK_MUL : 1.0,
+    penMul: calibrated * (positiveFactor(equalizer?.penMul) ?? 1),
+    thickMul: enhanced * (positiveFactor(equalizer?.thickMul) ?? 1),
   }
 }

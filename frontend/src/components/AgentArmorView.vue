@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onMounted, onBeforeUnmount, ref, watch } fr
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
-import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, List, MousePointer2 } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, List, MousePointer2, Swords } from 'lucide-vue-next'
 import { formatShotBattleClock } from '../utils/playbackClock.js'
 import { initTankViewer } from '../scene/tankViewer.js'
 import { recordedTargetMatchesShot } from '../replay-local/compute/tankSetup'
@@ -65,6 +65,7 @@ const SCENE_QUERY_KEYS = [
 const sceneSignature = () => SCENE_QUERY_KEYS.map(key => `${key}=${route.query[key] ?? ''}`).join('&')
 let lastSceneSignature = null
 let preserveToolsOnRebuild = false
+let selectionQuerySync = false
 const loadoutActive = ref(false)
 watch(toolsOpen, (open) => { if (open) loadoutActive.value = true }, { immediate: true })
 watch([editorsReady, hudReady], ([editors, hud]) => {
@@ -192,6 +193,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPickerKeydown))
 
 watch(pitchDeviceBonusValue, value => { viewer?.setPitchDeviceBonus?.(value) })
 
+const equalizerAvailable = ref(null)
+const equalizerHasBonus = ref(null)
+const equalizeOn = computed(() => route.query.equalize === '1')
+
+function refreshEqualizerAvailability() {
+    const state = viewer?.equalizerAvailable?.()
+    equalizerAvailable.value = state === true || state === false ? state : null
+    const bonus = viewer?.equalizerHasBonus?.()
+    equalizerHasBonus.value = bonus === true || bonus === false ? bonus : null
+    if (state === false && route.query.equalize != null) applyShotSetup({ equalize: false })
+}
+function onEqualizeChange(value) {
+    applyShotSetup({ equalize: !!value })
+}
+watch([viewerReady, load, shooterReady, targetReady], () => { nextTick(refreshEqualizerAvailability) }, { flush: 'post' })
+
 function startViewer(preserveSelection = false) {
     distanceState.value = null
     const seq = currentNavSeq()
@@ -223,6 +240,23 @@ function startViewer(preserveSelection = false) {
             if (!isSeqCurrent(seq)) return
             selectedShooterId.value = selection.shooter
             selectedTargetId.value = selection.target
+            const target = Number(selection.target) || null
+            const shooter = Number(selection.shooter) || target
+            const routeTarget = Number(route.query.tank) || null
+            const routeShooter = Number(route.query.shooter) || routeTarget
+            if (!target || (target === routeTarget && shooter === routeShooter)) return
+            // 场景内换车不走重建；URL 仍要立即同步 target/shooter，否则刷新/分享会回到旧车。
+            const nextQuery = { ...route.query, tank: String(target) }
+            if (shooter && shooter !== target) nextQuery.shooter = String(shooter)
+            else delete nextQuery.shooter
+            // 先按即将写入的 query 记下签名；路由 watcher 即使晚于本次回调也不再重建场景。
+            lastSceneSignature = SCENE_QUERY_KEYS.map(key => `${key}=${nextQuery[key] ?? ''}`).join('&')
+            selectionQuerySync = true
+            void replaceArmorSetupQuery((query) => {
+                query.tank = String(target)
+                if (shooter && shooter !== target) query.shooter = String(shooter)
+                else delete query.shooter
+            }).finally(() => { selectionQuerySync = false })
         },
         onDistanceChange: state => { if (isSeqCurrent(seq)) distanceState.value = state },
         onConfigSelection: index => syncNativeTargetConfig(index),
@@ -262,6 +296,10 @@ onMounted(async () => {
 })
 watch(() => route.fullPath, async () => {
     if (route.query.view !== 'agent-armor') return
+    if (selectionQuerySync) {
+        lastSceneSignature = sceneSignature()
+        return
+    }
     if (viewer && sceneSignature() === lastSceneSignature) return
     requestSeqNext()
     viewerReady.value = false
@@ -322,51 +360,77 @@ onBeforeUnmount(() => {
     <div v-else :key="attempt" class="armor-stage" :class="{ 'is-tools-open': toolsOpen }" data-testid="armor-stage">
         <div class="armor-legacy-loading" hidden><div id="loading">{{ $t('armor.loading') }}</div></div>
         <div id="canvas-container"></div>
-        <ArmorToolsPanel
-            :clean-query="cleanQuery"
-            :is-shot-page="isShotPage"
-            v-model:tools-open="toolsOpen"
-            :is-xi-tank="isXiTank"
-            :shooter-setup-id="shooterSetupId"
-            :target-setup-id="targetSetupId"
-            :shooter-config-value="shooterConfigValue"
-            :loadout-active="loadoutActive"
-            v-model:shooter-open="shooterOpen"
-            v-model:target-open="targetOpen"
-            :armor-upgrade="armorUpgrade"
-            @open-picker="openPicker"
-            @apply-side="applySide"
-            @shooter-ready="value => shooterReady = value"
-            @target-ready="value => targetReady = value"
-        >
-            <template #back>
-                <button v-if="!isShotPage && !standaloneExit" type="button" class="armor-back" data-testid="armor-back" :aria-label="$t('armor.back')" @click="backOrTankopedia"><ArrowLeft :size="16" aria-hidden="true" /></button>
-            </template>
-            <template #posture>
-                <div id="turret-controls">
-                    <ArmorAppearanceControls
-                        v-if="!isShotPage && !cleanQuery"
-                        :tank-id="Number(targetSetupId) || 0"
-                        :ready="viewerReady && load.state === 'ready'"
-                        :apply="applyAppearance"
-                    />
-                    <div v-if="!isShotPage && !cleanQuery" class="armor-camera-presets" role="group" :aria-label="$t('armor.camera_presets')">
-                        <button type="button" class="armor-scene-button" data-testid="armor-camera-front" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('front', { preserveView: true })">{{ $t('armor.camera_front') }}</button>
-                        <button type="button" class="armor-scene-button" data-testid="armor-camera-hull-down" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('hull_down', { preserveView: true })">{{ $t('armor.camera_hull_down') }}</button>
+        <div class="armor-left-stack">
+            <ArmorToolsPanel
+                :clean-query="cleanQuery"
+                :is-shot-page="isShotPage"
+                v-model:tools-open="toolsOpen"
+                :is-xi-tank="isXiTank"
+                :shooter-setup-id="shooterSetupId"
+                :target-setup-id="targetSetupId"
+                :shooter-config-value="shooterConfigValue"
+                :loadout-active="loadoutActive"
+                v-model:shooter-open="shooterOpen"
+                v-model:target-open="targetOpen"
+                :armor-upgrade="armorUpgrade"
+                @open-picker="openPicker"
+                @apply-side="applySide"
+                @shooter-ready="value => shooterReady = value"
+                @target-ready="value => targetReady = value"
+            >
+                <template #back>
+                    <button v-if="!isShotPage && !standaloneExit" type="button" class="armor-back" data-testid="armor-back" :aria-label="$t('armor.back')" @click="backOrTankopedia"><ArrowLeft :size="16" aria-hidden="true" /></button>
+                </template>
+                <template #posture>
+                    <div id="turret-controls">
+                        <ArmorAppearanceControls
+                            v-if="!isShotPage && !cleanQuery"
+                            :tank-id="Number(targetSetupId) || 0"
+                            :ready="viewerReady && load.state === 'ready'"
+                            :apply="applyAppearance"
+                        />
+                        <div v-if="!isShotPage && !cleanQuery" class="armor-camera-presets" role="group" :aria-label="$t('armor.camera_presets')">
+                            <button type="button" class="armor-scene-button" data-testid="armor-camera-front" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('front', { preserveView: true })">{{ $t('armor.camera_front') }}</button>
+                            <button type="button" class="armor-scene-button" data-testid="armor-camera-hull-down" :disabled="load.state !== 'ready'" @click="viewer?.setCameraPreset?.('hull_down', { preserveView: true })">{{ $t('armor.camera_hull_down') }}</button>
+                        </div>
+                        <div class="ctrl-row"><label>{{ $t('armor.turret') }}</label><span id="turret-val">0°</span></div>
+                        <div class="ctrl-row"><label>{{ $t('armor.gun') }}</label><span id="gun-val">0°</span></div>
                     </div>
-                    <div class="ctrl-row"><label>{{ $t('armor.turret') }}</label><span id="turret-val">0°</span></div>
-                    <div class="ctrl-row"><label>{{ $t('armor.gun') }}</label><span id="gun-val">0°</span></div>
-                </div>
-            </template>
-            <template #distance>
-                <div v-if="toolsOpen && !isShotPage && load.state === 'ready' && distanceState && !distanceState.readOnly" class="armor-distance-field">
-                    <label for="armor-view-distance">{{ $t('armor.view_distance') }} ({{ $t('armor.distance_unit') }})</label>
-                    <input id="armor-view-distance" type="number" inputmode="numeric" step="1"
-                        :min="Math.ceil(distanceState.min)" :max="Math.floor(distanceState.max)"
-                        :value="distanceState.distance" @change="applyViewDistance">
-                </div>
-            </template>
-        </ArmorToolsPanel>
+                </template>
+                <template #distance>
+                    <div v-if="toolsOpen && !isShotPage && load.state === 'ready' && distanceState && !distanceState.readOnly" class="armor-distance-field">
+                        <label for="armor-view-distance">{{ $t('armor.view_distance') }} ({{ $t('armor.distance_unit') }})</label>
+                        <input id="armor-view-distance" type="number" inputmode="numeric" step="1"
+                            :min="Math.ceil(distanceState.min)" :max="Math.floor(distanceState.max)"
+                            :value="distanceState.distance" @change="applyViewDistance">
+                    </div>
+                </template>
+            </ArmorToolsPanel>
+            <label
+                v-if="!cleanQuery"
+                id="equalize-card"
+                class="armor-equalize-card"
+                :class="{ 'is-on': equalizeOn && equalizerAvailable === true, 'is-disabled': equalizerAvailable !== true }"
+                :title="equalizerAvailable === true ? $t('armor.equalize_hint') : $t('armor.equalize_unavailable')"
+                data-testid="armor-equalize"
+            >
+                <input
+                    type="checkbox"
+                    id="eq-equalize"
+                    class="armor-equalize-input"
+                    :checked="equalizeOn"
+                    :disabled="equalizerAvailable !== true"
+                    :aria-label="$t('armor.equalize')"
+                    @change="onEqualizeChange($event.target.checked)"
+                >
+                <span class="armor-equalize-icon" aria-hidden="true"><Swords :size="18" /></span>
+                <span class="armor-equalize-copy">
+                    <span class="armor-equalize-title">{{ $t('armor.equalize') }}</span>
+                    <span class="armor-equalize-sub">{{ equalizerAvailable === true && equalizerHasBonus === false ? $t('armor.equalize_no_bonus') : 'Tier Equalizer' }}</span>
+                </span>
+                <span class="armor-equalize-switch" aria-hidden="true"></span>
+            </label>
+        </div>
         <div id="tank-picker" role="dialog" aria-modal="true" aria-labelledby="tp-title" :class="{ open: pickerOpen }" @click.self="closePicker">
             <TankCatalogMenu
                 v-if="pickerOpen"
@@ -401,6 +465,7 @@ onBeforeUnmount(() => {
                 :eqcal="route.query.eqcal"
                 :eqenh="route.query.eqenh"
                 :eqpitch="route.query.eqpitch"
+                :equalize="equalizeOn"
                 :calibrated-default="!!activeShot?.shooter_equipment?.calibrated_shells"
                 :enhanced-default="!!activeShot?.target_equipment?.enhanced_armor"
                 :pitch-default="recordedPitchDevice"

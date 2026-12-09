@@ -43,6 +43,8 @@ class TankSceneState {
   penetrationMode = false
   worldOverviewMode = false
   collisionMode = false
+  /** 并驾齐驱（Tier Equalizer）显示开关；URL `equalize=1` 初始化，宿主经 `setEqualizer` 实时切换。 */
+  equalizeMode = false
   lastPresetTarget: THREE.Vector3 | null = null
   lastCameraPos: THREE.Vector3 | null = null
   lastReportedDistance?: string
@@ -92,6 +94,9 @@ interface TankBindings {
   applyArmorConfigVisible(config: TankArmorConfig): void
   setShell(index: number): boolean
   setEquipmentOverride(kind: 'calibrated' | 'enhanced' | 'pitch', value: boolean | null | undefined): void
+  setEqualizer(on: boolean): void
+  equalizerAvailable(): boolean | null
+  equalizerHasBonus(): boolean | null
   setShooterConfig(index: number): Promise<boolean>
   rerunAuthoritativeShotCheck(): boolean
   refreshEquipmentEffects(): void

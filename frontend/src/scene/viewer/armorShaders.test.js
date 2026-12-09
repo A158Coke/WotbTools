@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
-import { createArmorShaderContext, createDepthStencilTexture } from './armorShaders.ts'
+import { createArmorShaderContext, createDepthStencilTexture, PBR_FRAG } from './armorShaders.ts'
+
+const passSource = readFileSync(fileURLToPath(new URL('./heatmapPasses.ts', import.meta.url)), 'utf8')
 
 describe('armorShaders per-viewer context（评审 P1）', () => {
   it('两个 context 的 uniforms / 占位纹理互不共享', () => {
@@ -57,5 +61,50 @@ describe('createDepthStencilTexture（厚度通道深度纹理）', () => {
     const a = createDepthStencilTexture(64, 64)
     const b = createDepthStencilTexture(64, 64)
     expect(a).not.toBe(b)
+  })
+})
+
+describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
+  it('主甲材质带第二近层 uniform，默认无效（回放退回单 gap）', () => {
+    const ctx = createArmorShaderContext()
+    const mat = ctx.penetrationMaterial(100)
+    expect(mat.uniforms.spacedSecondDepth).toBeTruthy()
+    expect(mat.uniforms.spacedSecondValid.value).toBe(false)
+    expect(mat.uniforms.spacedSecondDepth.value).toBe(ctx.emptySpacedTexture())
+    mat.dispose()
+  })
+
+  it('PBR_FRAG 按「最近层→第二近层→主甲」拆成两段 0.5/m 乘积', () => {
+    expect(PBR_FRAG).toContain('spacedSecondDepth')
+    expect(PBR_FRAG).toContain('spacedSecondValid')
+    expect(PBR_FRAG).toContain('secondLayerDist - spacedDist')
+    expect(PBR_FRAG).toContain('primaryDist - secondLayerDist')
+    expect(PBR_FRAG).toContain('spacedSecondValid > 0.5')
+    // 无第二层时仍保留单 gap 回退（回放 / 单层）
+    expect(PBR_FRAG).toContain('1.0 - 0.5 * distArmor')
+  })
+
+  it('第二近层 pass 去掉最近层与主甲之后，用 LessEqual 取剩余入射面', () => {
+    expect(passSource).toContain("const SECOND_DEPTH_FRAG")
+    expect(passSource).toContain('texture2D(nearDepth')
+    expect(passSource).toContain('texture2D(primaryDepth')
+    expect(passSource).toContain('gl_FragCoord.z <= nd')
+    expect(passSource).toContain('gl_FragCoord.z >= pd')
+    expect(passSource).toContain('depthFunc: THREE.LessEqualDepth')
+    expect(passSource).toContain('side: THREE.FrontSide')
+    // 沿用原材质 side 会把 DoubleSide 模块的背面当成额外一层（非保守），禁止回归。
+    expect(passSource).not.toContain('side: orig.side')
+    expect(passSource).toContain('renderSpacedSecondPass')
+    expect(passSource).toContain('spacedSecondValid')
+    // 最远层（GreaterDepth）语义会把履带背面当成另一层，禁止回归。
+    expect(passSource).not.toContain('GreaterDepth')
+  })
+
+  it('故障回放：1.17m + 0.76m 两 gap 的乘积可穿，单段聚合不可穿', () => {
+    const pen = 1328.94, armor = 230.2 // Type 5：52mm 板 → 履带 → 145.6mm 板（等效 230.2）
+    const perGap = (1 - 0.5 * 1.17) * (1 - 0.5 * 0.76)
+    const aggregate = Math.max(0, 1 - 0.5 * (1.17 + 0.76))
+    expect(pen * perGap).toBeGreaterThan(armor)
+    expect(pen * aggregate).toBeLessThan(armor)
   })
 })

@@ -65,6 +65,7 @@ function makePipeline() {
     getPenetrationMode: () => false,
     getCollisionMode: () => false,
     equipmentCoeffs: () => ({ thickMul: 1, penMul: 1 }),
+    equalizerDamageMul: () => 1,
     resolveCaliberFor: () => 0,
     applyArmorViewStyle: vi.fn(),
     getFxScene: () => new THREE.Scene(),

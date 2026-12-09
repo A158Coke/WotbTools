@@ -293,6 +293,7 @@ export function diffPathLabel(path: string, t: Translate, te: Exists, shellLabel
   if (exact[path]) return label(t, te, exact[path], path)
   if (path.startsWith('pitch_limits.')) return pitchLabel(path.slice('pitch_limits.'.length), t, te) ?? path
   if (path.startsWith('armor.') && ARMOR_FACES[path.slice(6)]) return armorFaceLabel(path.slice(6), t, te)
+  if (path.startsWith('equalizer.')) return t('versionDiff.equalizer.' + path.slice('equalizer.'.length))
   let match = path.match(/^shells\.([^.]+)\.(.+)$/)
   if (match) {
     const shell = typeof shellLabelFn === 'function' ? shellLabelFn(match[1]) : match[1]
@@ -328,6 +329,7 @@ export function categoryLabel(category: string, t: Translate, te: Exists): strin
     mobility: 'versionDiff.categories.mobility',
     survivability: 'versionDiff.categories.survivability',
     armor: 'versionDiff.categories.armor',
+    equalizer: 'versionDiff.categories.equalizer',
     research: 'versionDiff.categories.research',
     geometry: 'versionDiff.categories.geometry',
     identity: 'versionDiff.categories.identity',

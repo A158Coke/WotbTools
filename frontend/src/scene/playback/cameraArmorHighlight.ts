@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { PerspectiveCamera } from 'three'
 import { assetProvider } from '../assetProvider.js'
-import { aimedVehicle, armorEquipmentCoeffs, armorHighlightBlock, authorShellAt, createArmorHighlight, mountedShell, reticleAimDirection } from './armorHighlight.js'
+import { aimedVehicle, armorEquipmentCoeffs, armorHighlightBlock, authorShellAt, createArmorHighlight, equalizerHighlightFactors, mountedShell, reticleAimDirection } from './armorHighlight.js'
 import type { AimedVehicleCandidate, ArmorHighlightPerfStats, HighlightConfig } from './armorHighlight.js'
 import { resolveExactMountedConfig } from '../reloadBar.js'
 import type { MountedConfigEvidence, TankJsonLike } from '../reloadBar.js'
@@ -76,10 +76,19 @@ export function createCameraArmorHighlight(deps: CameraRuntimeDeps, state: {
     } else if (blocked) return;
     if (!target) return;
     const { shell, caliber } = mountedShell(authorConfig, shellId)!;
+const data = deps.getData();
+    const equalizer = equalizerHighlightFactors({
+      gameMode: data?.game_mode,
+      tierEqualizer: data?.tier_equalizer,
+      authorTankId: author.def.tank_id,
+      targetTankId: target.def.tank_id,
+      authorStatic: (author.tankData as { equalizer?: { penetration?: number | null } | null } | null)?.equalizer,
+      targetStatic: (target.tankData as { equalizer?: { armor?: number | null } | null } | null)?.equalizer,
+    });
     try {
       ensureArmorHighlight().render({
         scene: deps.getScene(), camera, vehicle: target as AimedVehicleCandidate & { def: { eid: number; tank_id?: number | null; equipment?: unknown } }, tankData: target.tankData as { model_url?: string | null; [key: string]: unknown }, config, shell, caliber,
-        ...armorEquipmentCoeffs(shell, author.def.equipment, target.def.equipment),
+        ...armorEquipmentCoeffs(shell, author.def.equipment, target.def.equipment, equalizer),
         onReady: deps.invalidate,
         occluderRoots: occluderRoots(target.def.eid as number),
         stats: PERF ? armorStats : undefined,

@@ -253,6 +253,17 @@ export interface AgentPlaybackFacet {
   track_repair_progress?: AgentModuleRepairProgress[]
   damage_events?: AgentDamageEvent[]
   markers?: AgentBattleMarkerEvent[]
+  /** 客户端 GAME_MODE_DATA 的模式内部名（如 `regular` / `rating` / `pure_equalizer`）。 */
+  game_mode?: string
+  /** Tier Equalizer（并驾齐驱）逐车原始系数（客户端 TIER_EQUALIZER_DATA）。
+   * `vehicle_id` 是客户端战斗局部编号域，不是实体 eid；缺省 = 非该模式/无广播。 */
+  tier_equalizer?: AgentTierEqualizerEntry[]
+}
+
+export interface AgentTierEqualizerEntry {
+  vehicle_id: number
+  armor_factor: number
+  piercing_power_factor: number
 }
 
 export interface AgentDamageEvent {

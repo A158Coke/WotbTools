@@ -6,6 +6,7 @@ import AppSelectMenu from './AppSelectMenu.vue'
 import VersionDiffReading from './version-diff/VersionDiffReading.vue'
 import VersionDiffVehicle from './version-diff/VersionDiffVehicle.vue'
 import VersionDiffTankParameters from './version-diff/VersionDiffTankParameters.vue'
+import VersionDiffEqualizerChanges from './version-diff/VersionDiffEqualizerChanges.vue'
 import VersionDiffAppearanceChanges from './version-diff/VersionDiffAppearanceChanges.vue'
 import VersionDiffItemChanges from './version-diff/VersionDiffItemChanges.vue'
 import ArmorComparisonViewport from './version-diff/ArmorComparisonViewport.vue'
@@ -23,7 +24,7 @@ const { t, te } = useI18n()
 const {
   catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
   paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery, mapDialog,
-  pair, lineup, tankSections, armorTanks, synopsis, allMaps, mapRows, visibleAppearance, modelIds,
+  pair, lineup, tankSections, armorTanks, equalizerRows, synopsis, allMaps, mapRows, visibleAppearance, modelIds,
   techTree, presentation, artifacts, unresolved, gameplayItems, techTreeChanged, itemSchemas, hasData,
   appearanceMissing, appearanceResourceChanges, appearanceFileCounts, hasAppearance,
   selectVersion, swapVersions, tankDataset, armorDetailFor, openMap,
@@ -257,6 +258,11 @@ function itemFileLabel(name: string): string {
               </details>
             </article>
           </div>
+        </section>
+
+        <section v-if="equalizerRows.length" id="vd-section-equalizer" class="vd-panel ui-section">
+          <h2 class="vd-section-title">{{ t('versionDiff.summary.equalizerChanged') }} <small>{{ equalizerRows.length }}</small></h2>
+          <VersionDiffEqualizerChanges :rows="equalizerRows" />
         </section>
 
         <section v-if="tankSections.length" id="vd-section-tanks" class="vd-panel ui-section">

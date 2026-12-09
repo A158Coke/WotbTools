@@ -54,6 +54,8 @@ export interface HeatmapDeps {
     getPenetrationMode: () => boolean;
     getCollisionMode: () => boolean;
     equipmentCoeffs: () => HeatmapEquipmentCoeffs;
+    /** Tier Equalizer 伤害系数（射手车；关闭/缺系数时 1）。 */
+    equalizerDamageMul: () => number;
     resolveCaliberFor: (shell: ShellSpec | null | undefined) => number;
     applyArmorViewStyle: (collision: boolean) => void;
     getFxScene: () => THREE.Scene;
@@ -66,7 +68,7 @@ export function createHeatmapPipeline(deps: HeatmapDeps) {
         models, rig, getWorldMetersPerUnit, getModuleMeshes, getRenderer, getCamera,
         getTankData, getCurrentConfig, getActiveGunNumber,
         getSelectedShell, getShooterShells, getPenetrationMode, getCollisionMode,
-        equipmentCoeffs, resolveCaliberFor, applyArmorViewStyle,
+        equipmentCoeffs, equalizerDamageMul, resolveCaliberFor, applyArmorViewStyle,
         applyCategoryFilters: applyCategoryFiltersFn,
     } = deps
     const armorShaders = createArmorShaderContext();
@@ -81,6 +83,10 @@ export function createHeatmapPipeline(deps: HeatmapDeps) {
     const { disposeHeSplashVisual, updateHeSplashVisual } = heVisual
     let penetrationRT: THREE.WebGLRenderTarget | null = null;
     let spacedStateRT: THREE.WebGLRenderTarget | null = null;
+    // HEAT 逐 gap 衰减：最近层深度在 penetrationRT.depthTexture，第二近层深度单独一张。
+    let spacedSecondRT: THREE.WebGLRenderTarget | null = null;
+    // 第二层必须限定在主甲之前；该 RT 只存主甲自身深度作为上界。
+    let spacedPrimaryRT: THREE.WebGLRenderTarget | null = null;
     let primaryMeshes: THREE.Mesh[] = [], spacedMeshes: THREE.Mesh[] = [], externalMeshes: THREE.Mesh[] = [];
     let gunClipPlane: THREE.Plane | null = null;
     const _gunClipPlaneObj = new THREE.Plane();
@@ -139,7 +145,33 @@ function ensurePenetrationRT() {
             const cx = getRenderer().domElement;
             penetrationRT.setSize(cx.width, cx.height);
             spacedStateRT.setSize(cx.width, cx.height);
+            if (spacedSecondRT) spacedSecondRT.setSize(cx.width, cx.height);
+            if (spacedPrimaryRT) spacedPrimaryRT.setSize(cx.width, cx.height);
             return penetrationRT;
+        }
+
+function ensureSpacedSecondTargets() {
+            const sh = getSelectedShell();
+            if (!sh || shellTypeOf(sh) !== 'heat') return false;
+            const rtType = spacedRTFloatCapable() ? THREE.HalfFloatType : THREE.UnsignedByteType;
+            const c = getRenderer().domElement;
+            if (!spacedSecondRT) {
+                spacedSecondRT = new THREE.WebGLRenderTarget(c.width, c.height, {
+                    type: rtType,
+                    depthTexture: createDepthStencilTexture(c.width, c.height),
+                    stencilBuffer: true,
+                });
+            }
+            if (!spacedPrimaryRT) {
+                spacedPrimaryRT = new THREE.WebGLRenderTarget(c.width, c.height, {
+                    type: rtType,
+                    depthTexture: createDepthStencilTexture(c.width, c.height),
+                    stencilBuffer: true,
+                });
+            }
+            spacedSecondRT.setSize(c.width, c.height);
+            spacedPrimaryRT.setSize(c.width, c.height);
+            return true;
         }
 
 function ensureSpacedStateRT() {
@@ -163,6 +195,22 @@ function syncPenetrationRT() {
                     srt.depthTexture = new THREE.DepthTexture(w, h);
                 }
                 srt.setSize(w, h);
+            }
+            const srt2 = spacedSecondRT;
+            if (srt2) {
+                if (!srt2.depthTexture || srt2.depthTexture.width !== w || srt2.depthTexture.height !== h) {
+                    if (srt2.depthTexture) srt2.depthTexture.dispose();
+                    srt2.depthTexture = createDepthStencilTexture(w, h);
+                }
+                srt2.setSize(w, h);
+            }
+            const prt = spacedPrimaryRT;
+            if (prt) {
+                if (!prt.depthTexture || prt.depthTexture.width !== w || prt.depthTexture.height !== h) {
+                    if (prt.depthTexture) prt.depthTexture.dispose();
+                    prt.depthTexture = createDepthStencilTexture(w, h);
+                }
+                prt.setSize(w, h);
             }
             return rt;
         }
@@ -325,6 +373,16 @@ function disposePenetrationResources() {
                 penetrationRT.dispose();
                 penetrationRT = null;
             }
+            if (spacedSecondRT) {
+                if (spacedSecondRT.depthTexture) spacedSecondRT.depthTexture.dispose();
+                spacedSecondRT.dispose();
+                spacedSecondRT = null;
+            }
+            if (spacedPrimaryRT) {
+                if (spacedPrimaryRT.depthTexture) spacedPrimaryRT.depthTexture.dispose();
+                spacedPrimaryRT.dispose();
+                spacedPrimaryRT = null;
+            }
             ricochet.reset();
         }
 
@@ -401,7 +459,7 @@ function updatePenetrationUniforms(sh: ShellSpec) {
                 if (u.normalization) u.normalization.value = norm;
                 if (u.isExplosive) u.isExplosive.value = isExplosive;
                 if (u.canSplash) u.canSplash.value = isHE;
-                if (u.damage) u.damage.value = sh.damage || 0;
+                if (u.damage) u.damage.value = (sh.damage || 0) * equalizerDamageMul();
                 if (u.explosionRadius) u.explosionRadius.value = sh.explosion_radius || 0;
                 if (u.heActive) u.heActive.value = isHE && !!heHeatmapCenter;
                 if (u.heCenter && heHeatmapCenter) u.heCenter.value.copy(heHeatmapCenter);
@@ -427,7 +485,8 @@ function updatePenetrationUniforms(sh: ShellSpec) {
     const { refreshPenetrationResolution, updatePenetrationDistanceUniforms, renderSpacedArmorPass, updateHeatMaskUniforms } = createHeatmapPasses({
         getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit,
         getPrimaryArmorScene: () => primaryArmorScene, getSpacedArmorScene: () => spacedArmorScene,
-        getSpacedStateScene: () => spacedStateScene, syncPenetrationRT, ensureSpacedStateRT,
+        getSpacedStateScene: () => spacedStateScene, getSpacedSecondRT: () => spacedSecondRT,
+        getSpacedPrimaryRT: () => spacedPrimaryRT, ensureSpacedSecondTargets, getPenetrationRT: () => penetrationRT, syncPenetrationRT, ensureSpacedStateRT,
         syncCloneMatrices, computeGunClipPlane, getGunClipPlane: () => gunClipPlane, spacedRTFloatCapable, rcUniforms,
     })
     return {

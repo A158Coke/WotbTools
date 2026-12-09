@@ -213,6 +213,8 @@ export function createArmorShaderContext() {
                 opacity: { value: 1 },
                 spacedArmorBuffer: { value: emptySpacedTexture() },
                 spacedArmorDepth: { value: null },
+                spacedSecondDepth: { value: emptySpacedTexture() },
+                spacedSecondValid: { value: false },
                 spacedStateBuffer: { value: emptySpacedTexture() },
                 spacedSatGuard: { value: 0 },
                 spacedRect: { value: new THREE.Vector4(0, 0, 1, 1) },

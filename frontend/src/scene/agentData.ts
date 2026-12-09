@@ -1,4 +1,5 @@
 import { assetProvider } from './assetProvider.js'
+import { isEqualizerMode } from './playback/equalizerMode.js'
 
 export { assetProvider }
 
@@ -425,8 +426,30 @@ export async function shotViewerQuery(shot: ShotViewerInput) {
     ...(shellIdx != null ? { shell: String(shellIdx) } : {}),
     ...(hit ? { scfg: String(hit.cfg) } : {}),
     ...(shot.target_config_idx != null ? { config: String(shot.target_config_idx) } : {}),
+    // 射击复现自动识别并驾齐驱：战斗模式随射击快照交接，命中时装甲查看器按客户端静态系数缩放。
+    ...(isEqualizerMode(storedShotGameMode()) ? { equalize: '1' } : {}),
     world: '1', heatmap: '1',
   }
+}
+
+/** 从射击快照交接读回战斗模式内部名；无快照或非浏览器环境返回空串。 */
+function storedShotGameMode(): string {
+  const stores: Storage[] = []
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const store = globalThis[name]
+      if (store) stores.push(store)
+    } catch { /* 隐私模式/非浏览器环境：无该通道 */ }
+  }
+  for (const store of stores) {
+    try {
+      const raw = store.getItem(SHOTS_KEY)
+      if (!raw) continue
+      const parsed = JSON.parse(raw)
+      if (!Array.isArray(parsed) && typeof parsed.gameMode === 'string') return parsed.gameMode
+    } catch { /* 损坏条目按下一通道处理 */ }
+  }
+  return ''
 }
 
 export function shotBallisticLength(shot: { ball_a?: unknown; via?: unknown; ball_b?: unknown } | null | undefined) {
@@ -442,8 +465,8 @@ export function shotBallisticLength(shot: { ball_a?: unknown; via?: unknown; bal
   return len
 }
 
-export function storeShotsForViewer(shots: unknown, meta: { battleStartRaw?: number } = {}) {
-  const payload = JSON.stringify({ at: Date.now(), shots, battleStartRaw: meta.battleStartRaw ?? 0 })
+export function storeShotsForViewer(shots: unknown, meta: { battleStartRaw?: number; gameMode?: string } = {}) {
+  const payload = JSON.stringify({ at: Date.now(), shots, battleStartRaw: meta.battleStartRaw ?? 0, gameMode: meta.gameMode ?? '' })
   try {
     localStorage.setItem(SHOTS_KEY, payload)
   } catch { /* 配额/隐私模式：剩余通道兜底 */ }

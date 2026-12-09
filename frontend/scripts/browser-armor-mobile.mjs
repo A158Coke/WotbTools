@@ -1187,7 +1187,9 @@ async function runContextLossRouteRebuildScenario(env, scenario) {
     target: document.querySelector('#target-select')?.textContent || '',
     shooter: document.querySelector('#shooter-select')?.textContent || '',
   }))()`)
-  check(failures, labels.target.includes('Fixture Medium') && labels.shooter.includes('Fixture Heavy'),
+  // 目标选择已立即同步到 URL；随后路由把 shooter 改为第二辆，重试应恢复最新的
+  // target/shooter（都是 Fixture Heavy），而不是旧路由里的 Fixture Medium。
+  check(failures, labels.target.includes('Fixture Heavy') && labels.shooter.includes('Fixture Heavy'),
     `${scenario.name}: retry 恢复了上一条路由的选择（${JSON.stringify(labels)}）`)
   check(failures, page.consoleErrors.length === 0, `${scenario.name}: JS errors: ${page.consoleErrors.join(' | ')}`)
   await env.chrome.client.send('Target.closeTarget', { targetId })

@@ -48,7 +48,7 @@ const decodeApi = useShotsDecode({
   resetScope: () => { shooter.value = 'own' },
 })
 const {
-  shots, parsing, err, authorError, othersError, authorEid, recorderTankName, battleStartRaw,
+  shots, parsing, err, authorError, othersError, authorEid, recorderTankName, battleStartRaw, gameMode,
   beginDecode, dispose: disposeDecode, parseSeqNow, parsedFileNow, decodingNow,
 } = decodeApi
 
@@ -137,8 +137,8 @@ async function openInViewer(s) {
   if (!tank) return false
   s = JSON.parse(JSON.stringify(s))
   const sequence = parseSeqNow()
-  const requestSeq = ++viewerRequestSeq
-  storeShotsForViewer(JSON.parse(JSON.stringify(filteredShots.value.filter(rowHas3d))), { battleStartRaw: battleStartRaw.value })
+const requestSeq = ++viewerRequestSeq
+  storeShotsForViewer(JSON.parse(JSON.stringify(filteredShots.value.filter(rowHas3d))), { battleStartRaw: battleStartRaw.value, gameMode: gameMode.value })
   const query = await shotViewerQuery(s)
   if (
     sequence !== parseSeqNow()

@@ -62,6 +62,12 @@ const SUMMARY = {
     presentation: { tankImagesChanged: 739, map2dChanged: 40, coverChanged: 40, groundChanged: 39 },
     artifacts: { modelChanged: 10, suspensionChanged: 1, treadChanged: 0, dataFilesAdded: ['data/tankMechanics.json'] },
   },
+  equalizer: [{
+    id: 3889, name: 'WZ-132', tier: 8, nation: 'china', type: 'lightTank',
+    factors: { armor: { old: 3.64, new: 3.1 } },
+    detail: 'tanks/3889.json',
+  }],
+  equalizerMeta: { comparable: true, from: { source: 'data/equalizer.json', clientVersion: '11.21.0' }, to: { source: 'data/equalizer.json', clientVersion: '11.22.0' } },
   tanks: [TANK_ROW, ADDED_TANK, RESEARCH_ONLY],
   modelOnly: [MODEL_ONLY],
   maps: [MAP_ROW],
@@ -239,6 +245,16 @@ describe('AgentVersionDiff', () => {
     expect(wrapper.find('.vd-warning').exists()).toBe(false)
   })
 
+  it('shows per-tank Equalizer coefficient changes', async () => {
+    const { wrapper } = await openAt()
+    const section = wrapper.get('#vd-section-equalizer')
+    expect(section.text()).toContain('WZ-132')
+    expect(section.text()).toContain('versionDiff.equalizer.armor')
+    expect(section.text()).toContain('3.64')
+    expect(section.text()).toContain('3.1')
+    expect(wrapper.get('.vd-synopsis').text()).toContain('versionDiff.summary.equalizerChanged 1')
+  })
+
   it('keeps lineup cards collapsed while armor previews and parameter cards open by default', async () => {
     const { wrapper } = await openAt()
     const lineup = wrapper.findAll('#vd-section-added .vd-card-disclosure')
@@ -300,7 +316,7 @@ describe('AgentVersionDiff', () => {
     })
     const { wrapper } = await openAt()
     // 装甲改动独立成区，参数区内仍保留同一台车的非装甲字段。
-    expect(wrapper.findAll('[data-tank-id="3889"]')).toHaveLength(2)
+    expect(wrapper.findAll('[data-tank-id="3889"]')).toHaveLength(3)
     const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
     for (const text of ['1100', '85 mm test gun', 'versionDiff.vehicleCard.notExported', '200',
       'Reload Boost', 'Test Scope', 'versionDiff.loadoutRemoved']) {

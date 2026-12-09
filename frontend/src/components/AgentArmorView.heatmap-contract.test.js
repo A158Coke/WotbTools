@@ -80,7 +80,8 @@ describe('gap-armor first-layer ricochet surfacing (heatmap)', () => {
     expect(rtFn).toMatch(/getRenderer\(\)\.extensions\.has\('EXT_color_buffer_float'\)/)
     expect(rtFn).toMatch(/getRenderer\(\)\.extensions\.has\('EXT_color_buffer_half_float'\)/)
     expect(rtFn).toMatch(/spacedRTFloatCapable\(\) \? THREE\.HalfFloatType : THREE\.UnsignedByteType/)
-    expect((rtFn.match(/type: rtType,/g) || []).length).toBe(2)
+    // 颜色/状态两个累计 RT + HEAT 逐 gap 的第二近层深度与主甲深度上界各一个。
+    expect((rtFn.match(/type: rtType,/g) || []).length).toBe(4)
     expect(kernel).toMatch(/spacedSatGuard: \{ value: 0 \},/)
     expect(heatmapPass).toMatch(/spacedSatGuard\.value = rtIsFloat \? 0 : 1;/)
     expect(heatmapPass.replace('spacedSatGuard.value = rtIsFloat ? 0 : 1;', '')).not.toMatch(/spacedSatGuard\.value = rtIsFloat \? 0 : 1;/)

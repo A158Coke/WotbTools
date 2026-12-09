@@ -52,6 +52,8 @@ const MESSAGES = {
   'versionDiff.armor.hullFront': 'Hull front',
   'versionDiff.categories.research': 'Research',
   'versionDiff.categories.armor': 'Armor',
+  'versionDiff.categories.equalizer': 'Equalizer',
+  'versionDiff.equalizer.armor': 'Armor coefficient',
   'versionDiff.status.changed': 'Changed',
   'versionDiff.status.added': 'Added',
   'versionDiff.modules.gun': 'Gun',
@@ -158,6 +160,8 @@ describe('versionDiffFormat change paths', () => {
     expect(diffPathLabel('hp', t, te, shellLabelFn)).toBe('Hit points')
     expect(diffPathLabel('hull_hp', t, te, shellLabelFn)).toBe('Hull HP')
     expect(diffPathLabel('mechanics', t, te, shellLabelFn)).toBe('Mechanics')
+    expect(diffPathLabel('equalizer.armor', t, te, shellLabelFn)).toBe('Armor coefficient')
+    expect(categoryLabel('equalizer', t, te)).toBe('Equalizer')
   })
 
   it('routes bare configuration fields through the encyclopedia param names', () => {

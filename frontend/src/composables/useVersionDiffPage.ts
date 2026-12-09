@@ -34,6 +34,23 @@ export interface DiffTankRow {
   [key: string]: unknown
 }
 
+export interface DiffEqualizerFactor {
+  old?: number | null
+  new?: number | null
+}
+
+export interface DiffEqualizerRow {
+  id: number | string
+  name?: string
+  tier?: number
+  nation?: string
+  type?: string
+  premium?: boolean
+  collector?: boolean
+  factors: Record<string, DiffEqualizerFactor>
+  detail?: string | null
+}
+
 export interface DiffMapRow {
   mapId: number | string
   key: string
@@ -86,6 +103,12 @@ export interface DiffResourceTable {
 
 export interface DiffSummary {
   gunHealth?: Array<DiffTankRow & { gun?: string; turret?: string; old?: unknown; new?: unknown }>
+  equalizer?: DiffEqualizerRow[]
+  equalizerMeta?: {
+    comparable?: boolean
+    from?: { source?: string | null; clientVersion?: string | null; tanks?: number }
+    to?: { source?: string | null; clientVersion?: string | null; tanks?: number }
+  }
   itemChanges?: Record<string, DiffCatalogItemChange[]>
   appearanceAvailability?: Record<string, DiffAppearanceState>
   appearanceResources?: Record<string, Record<string, DiffResourceTable>>
@@ -167,6 +190,7 @@ export function useVersionDiffPage() {
     .filter(row => !row.vehicleScoped || row.affectedVehicles?.length))
   const modelIds = computed(() => new Set((summary.value?.modelOnly || []).map(row => row.id)))
   const gunHealthIds = computed(() => new Set((summary.value?.gunHealth || []).map(row => row.id)))
+  const equalizerRows = computed(() => summary.value?.equalizer || [])
   const changedTanks = computed(() => {
     const ids = new Map<number, DiffTankRow>()
     for (const row of summary.value?.modelOnly || []) ids.set(row.id, { ...row, status: 'modelOnly' })
@@ -224,6 +248,7 @@ export function useVersionDiffPage() {
     ...lineup.value.map(section => ({ key: section.title, count: section.rows.length })),
     { key: 'versionDiff.log.stats', count: parameterTanks.value.length },
     { key: 'versionDiff.summary.armorChanged', count: armorTanks.value.length },
+    { key: 'versionDiff.summary.equalizerChanged', count: equalizerRows.value.length },
     { key: 'versionDiff.summary.mapsChanged', count: allMaps.value.length },
     { key: 'versionDiff.vehicleCard.globalAppearance', count: new Set(visibleAppearance.value.map(row => row.kind + ':' + row.id)).size },
   ].filter(item => item.count))
@@ -479,6 +504,7 @@ export function useVersionDiffPage() {
 
   return {
     catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
+    equalizerRows,
     paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery,
     armorSelection, mapDialog,
     pair, tankRows, changedTanks, armorTanks, lineup, tankSections, synopsis, visibleAppearance, modelIds,

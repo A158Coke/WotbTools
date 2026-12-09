@@ -219,6 +219,49 @@ describe('AgentTankopedia', () => {
     expect(router.currentRoute.value.query).toEqual({ view: 'agent-armor', tank: '999', config: '0' })
   })
 
+  it('并驾齐驱独立卡片：列出系数并读写 URL；缺系数时禁用并提示', async () => {
+    data.fetchTankData.mockResolvedValueOnce({
+      name: 'IS-7', tier: 9, nation: 'ussr', type: 'heavyTank', hp: 2400,
+      equalizer: { health: 4.1, penetration: 2.83, module_health: 1.6, damage: 2.56, armor: 3.1 },
+      configs: [{ label: 'Top', shells: [{ type: 'ap', penetration: 300 }] }],
+    })
+    const { wrapper, router } = await mountAt({ tank: '999' })
+    const card = wrapper.get('.tp-equalize-card')
+    expect(card.classes()).not.toContain('is-disabled')
+    expect(card.text()).toContain('agentTanks.equalize.factors')
+    await card.get('input').setValue(true)
+    await flushPromises()
+    expect(router.currentRoute.value.query.equalize).toBe('1')
+    expect(card.classes()).toContain('is-on')
+    await card.get('input').setValue(false)
+    await flushPromises()
+    expect(router.currentRoute.value.query.equalize).toBeUndefined()
+    wrapper.unmount()
+
+    data.fetchTankData.mockResolvedValueOnce({
+      name: 'IS-7', tier: 8, nation: 'ussr', type: 'heavyTank', hp: 2400,
+      configs: [{ label: 'Top', shells: [{ type: 'ap', penetration: 300 }] }],
+    })
+    const { wrapper: unavailable } = await mountAt({ tank: '999' })
+    const disabled = unavailable.get('.tp-equalize-card')
+    expect(disabled.classes()).toContain('is-disabled')
+    expect(disabled.get('input').attributes('disabled')).toBeDefined()
+    expect(disabled.text()).toContain('agentTanks.equalize.unavailable')
+    unavailable.unmount()
+  })
+
+  it('十级车无 CSV 系数也参与模式，开关可用并提示无加成', async () => {
+    const { wrapper, router } = await mountAt({ tank: '999' })
+    const card = wrapper.get('.tp-equalize-card')
+    expect(card.classes()).not.toContain('is-disabled')
+    expect(card.text()).toContain('agentTanks.equalize.noBonus')
+    await card.get('input').setValue(true)
+    await flushPromises()
+    expect(router.currentRoute.value.query.equalize).toBe('1')
+    expect(card.classes()).toContain('is-on')
+    wrapper.unmount()
+  })
+
   it('加载更多 → 详情 → 返回保留增量条数', async () => {
     const { wrapper } = await mountAt()
     expect(wrapper.findAll('[data-testid="tank-card"]')).toHaveLength(48)

@@ -54,6 +54,8 @@ function openSpacedKey(node: Mesh): string {
 export function populateSpacedArmorScene(scene: Object3D, meshes: { primary: readonly Mesh[]; spaced: readonly Mesh[]; external: readonly Mesh[] }, mats: SpacedArmorSceneMats, pen: number, gunClipPlane: Plane | null | undefined): void {
   meshes.primary.forEach(function(node) {
     const c = addClone(scene, node, mats.omit, 0)
+    // 主甲 omit 是 RT 的终点，不是 HEAT 间隙链上的一层；第二近层深度 pass 必须排除它。
+    c.userData._primaryOmit = true
     tagStateClone(c, node)
   })
   const openSpacedKeys = meshes.spaced

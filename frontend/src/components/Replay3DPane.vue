@@ -2,8 +2,10 @@
 defineOptions({ name: 'Replay3DPane' })
 
 import PlaybackChatFeed from './PlaybackChatFeed.vue'
+import { computed } from 'vue'
 import { shadowQualityEligible } from '../scene/playback/quality.js'
 import { sceneStageMessage, sceneStageProgress } from '../scene/playbackStore.js'
+import { isEqualizerMode } from '../scene/playback/equalizerMode.js'
 import Scene3DStatus from './Scene3DStatus.vue'
 import PlaybackTransport from './PlaybackTransport.vue'
 import SceneFullscreenButton from './SceneFullscreenButton.vue'
@@ -98,6 +100,7 @@ const {
   floatingBounds, assetWarningDismissed, sceneDistVisible, sceneDistEdge, sceneDistSlider, sceneDistCssVars,
   floatingFullscreen, floatingSettings, settingsSurfaceHost,
 } = r3dD(S, props)
+const equalizerMode = computed(() => isEqualizerMode(playbackFacet.value?.game_mode))
 </script>
 
 <template>
@@ -148,6 +151,7 @@ const {
           </div>
           <p v-else-if="store.settingsSaveWarning" class="settings-status" role="status">{{ t('agentReplay.settings_save_warning') }}</p>
           <PlaybackChatFeed :facet="playbackFacet" :time="store.time" :hidden="uiHidden || !store.hasData" />
+          <div v-if="equalizerMode && store.hasData && !uiHidden" class="pb-mode-badge" data-testid="replay3d-equalizer">{{ t('agentReplay.equalizer_badge') }}</div>
           <Scene3DStatus
             v-if="!uiHidden && (store.loading || store.loadStage === 'first-frame')"
             ref="loadingStatus"

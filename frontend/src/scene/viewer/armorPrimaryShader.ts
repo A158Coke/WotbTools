@@ -38,8 +38,10 @@ export const PBR_FRAG = `
     uniform bool opaque;
     uniform vec2 resolution;
     uniform float metersPerUnit;   // 视空间单位 → 米（场景原生米制，恒为 1，保留 uniform 兼容热力图管线）
-    uniform sampler2D spacedArmorBuffer;   // R=外部/间隙甲 thickness/penetration, alpha!=0 表示有覆盖
-    uniform highp sampler2D spacedArmorDepth; // 深度（HE 溅射用）
+    uniform sampler2D spacedArmorBuffer;   // R=外部/间隙甲 thickness/penetration, B=模块 flat, alpha!=0 表示有覆盖
+    uniform highp sampler2D spacedArmorDepth; // 最近一层间隙甲/模块的深度（HE 溅射用）
+    uniform highp sampler2D spacedSecondDepth; // 第二近层的深度（HEAT 逐 gap 衰减用）
+    uniform float spacedSecondValid;           // 0 = 未渲染第二层（回放/旧路径），退回单 gap 保守衰减
     uniform sampler2D spacedStateBuffer;      // RT1 状态通道：R=首层跳弹标志, G=续飞结果编码
     uniform float spacedSatGuard;
     // 辅助 RT 在整幅画面里的归一化矩形（x0,y0,w,h，原点左下）：3D 回放按目标屏幕矩形分配
@@ -240,11 +242,24 @@ export const PBR_FRAG = `
               }
               penChance = 0.0;
             } else {
-              // HEAT gap decay：与 penetration.js 同一 0.5/m；概率区间同样衰减。
-              // RT0 深度只保留最近覆盖层→主甲的总距离，多层前置时这里是
-              // 1−0.5·Σd（卡片是逐 gap 乘积，严格更小）；精确需要逐层有序
-              // 深度/depth peeling，与多间隙层 CDF 同一 RT0 限制（已知近似）。
-              float gapLoss = max(0.0, 1.0 - 0.5 * distArmor);
+              // HEAT gap decay：与 penetration.js 同一 0.5/m，必须逐 gap 相乘。
+              // RT0 只保留最近层深度；辅助的 spacedSecondDepth 再给出第二近层的
+              // 入射面深度。n<=2（间隙板 + 履带/模块的最常见组合）时两段乘积与
+              // 卡片逐 gap 完全一致；n>2 时把第二层之后合并成一段，乘积只会更小
+              // （fail-closed，不会把卡片判 BLOCKED 的像素画成绿）。spacedSecondValid=0
+              // （3D 回放暂未渲染第二层）时退回单 gap 保守衰减，与旧行为一致。
+              float gapLoss;
+              if (spacedSecondValid > 0.5) {
+                highp float secondLayerDist = getDist(sc, texture2D(spacedSecondDepth, scBuf).r);
+                if (secondLayerDist > spacedDist + 1e-3 && secondLayerDist < primaryDist - 1e-3) {
+                  gapLoss = max(0.0, 1.0 - 0.5 * (secondLayerDist - spacedDist))
+                          * max(0.0, 1.0 - 0.5 * (primaryDist - secondLayerDist));
+                } else {
+                  gapLoss = max(0.0, 1.0 - 0.5 * distArmor);
+                }
+              } else {
+                gapLoss = max(0.0, 1.0 - 0.5 * distArmor);
+              }
               pMin *= gapLoss;
               pMax *= gapLoss;
               rem -= 0.5 * rem * distArmor;

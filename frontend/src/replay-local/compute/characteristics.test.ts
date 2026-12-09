@@ -119,6 +119,25 @@ describe('computeCharacteristics（T-34 参数与机动回归）', () => {
     expect(out.maxHealth).toBeUndefined()
     expect(out.gunShellReloadTime).toBeUndefined()
   })
+
+  it('并驾齐驱：五系数按客户端 CSV 统一缩放血量/穿深/伤害/装甲，未知系数保持原值', () => {
+    const armor = { hull: { front: 100, sides: 45, rear: 40 }, turret: { front: 120, sides: 60, rear: 50 } }
+    const base = computeCharacteristics(setup({ armor }))
+    const equalizer = { health: 2, penetration: 3, module_health: 1.5, damage: 4, armor: 5 }
+    const eq = computeCharacteristics(setup({ armor, equalizer }))
+    expect(Math.abs(eq.maxHealth - base.maxHealth * 2)).toBeLessThanOrEqual(1)
+    expect(eq.baseShellAvgPiercingPower).toBeCloseTo(base.baseShellAvgPiercingPower * 3, 6)
+    expect(Math.abs(eq.gunCommonDamagePerMin - base.gunCommonDamagePerMin * 4)).toBeLessThanOrEqual(4)
+    expect(eq.hullArmorFront).toBeCloseTo(base.hullArmorFront * 5, 6)
+    expect(eq.turretArmorFront).toBeCloseTo(base.turretArmorFront * 5, 6)
+    expect(eq._equalizerPenetration).toBe(3)
+    expect(eq._damageCoeff).toBeCloseTo(4, 9)
+    // 机动/视野不属于五系数语义，不应变化。
+    expect(eq.maxFrontSpeed).toBe(base.maxFrontSpeed)
+    expect(eq.circularVisionRadius).toBe(base.circularVisionRadius)
+    // 未注入 equalizer（旧调用方）时等价于全 1 系数。
+    expect(computeCharacteristics(setup({ armor, equalizer: null }))).toEqual(base)
+  })
 })
 
 describe('Type 5 Heavy Zetsu（普通炮，无输弹机）', () => {
