@@ -12,39 +12,53 @@ const EXTERNAL_VERT = `
       #include <clipping_planes_vertex>
     }
 `;
+const LAYER_SELECTION_GLSL = `
+    // 0 = 聚合，1 = 主甲之前（含 stencil 预写），2 = 剥离最近层后的候选。
+    uniform float layerSelectMode;
+    uniform highp sampler2D layerPrimaryDepth;
+    uniform highp sampler2D layerNearDepth;
+    uniform sampler2D layerNearColor;
+    uniform float layerSelectClass;
+    uniform vec2 resolution;
+    void selectSpacedLayer() {
+      if (layerSelectMode < 0.5) return;
+      vec2 uv = gl_FragCoord.xy / resolution;
+      // 深度纹理为 24 位。留出约两个量化单位，避免同一表面在下一层重现。
+      if (gl_FragCoord.z >= texture2D(layerPrimaryDepth, uv).r - 1e-7) discard;
+      if (layerSelectMode > 1.5) {
+        if (gl_FragCoord.z <= texture2D(layerNearDepth, uv).r + 1e-7) discard;
+        float nearClass = texture2D(layerNearColor, uv).a;
+        if (nearClass > 0.1 && abs(nearClass - layerSelectClass) < 0.05) discard;
+      }
+    }
+`;
+
+function layerSelectionUniforms() {
+    return {
+        layerSelectMode: { value: 0 },
+        layerPrimaryDepth: { value: null },
+        layerNearDepth: { value: null },
+        layerNearColor: { value: null },
+        layerSelectClass: { value: 0 },
+        resolution: { value: new THREE.Vector2(1, 1) },
+    };
+}
+
 const EXTERNAL_FRAG = `
     uniform float thickness;
     uniform float penetration;
-    uniform sampler2D layerSelectDepth;
-    uniform float layerSelectEnabled;
-    uniform float layerSelectClass;
-    uniform sampler2D layerSelectNearClass;
-    uniform float layerSelectClassDedup;
-    uniform vec2 resolution;
+    ${LAYER_SELECTION_GLSL}
     #include <clipping_planes_pars_fragment>
     void main() {
       #include <clipping_planes_fragment>
-      // 层选择 pass：只保留深度等于目标层的片元，把该层的消耗写进独立通道。
-      // 阈值与第二近层 pass 的 1e-6 一致：secondDepth 保证 > near+1e-6，
-      // 因此 near/second 两个选择带互斥，同一片元不会同时写进两层。
-      if (layerSelectEnabled > 0.5) {
-        float sd = texture2D(layerSelectDepth, gl_FragCoord.xy / resolution).r;
-        if (abs(gl_FragCoord.z - sd) > 1e-6) discard;
-        // 第二层消耗选择复用第二近层深度 pass 的模块排除条件：最近层是履带/炮管时，
-        // 同种类的重复表面即使落在第二层的 ±1e-6 深度窗口内也不得计入 c2
-        // （模块消耗材质不写深度，无法靠深度测试遮挡）。
-        if (layerSelectClassDedup > 0.5) {
-          float nc = texture2D(layerSelectNearClass, gl_FragCoord.xy / resolution).a;
-          if (nc > 0.1 && abs(nc - layerSelectClass) < 0.05) discard;
-        }
-      }
+      selectSpacedLayer();
       // R = 该层总消耗（模块 flat 也计入 R）；B 仅标记模块子集，供 RT1 读取。
-      // A = 模块种类（1=履带/chassis，2=炮管/gun，0=装甲板），只在层选择 pass 写入：
+      // A = 模块种类（0.25=履带，0.5=炮管，0=装甲板），只在层选择 pass 写入：
       // 第二近层 pass 据此丢弃与最近层同种类的模块表面——点击链 collectFilteredHits
       // 对同一 moduleVariant 只保留首次命中，履带背/侧面不是独立层，也不能把
       // 其后 gap 拆成两段（0.5/m 的乘积会放大穿透）。
       gl_FragColor = vec4(thickness / penetration, 0.0, thickness / penetration,
-                          layerSelectEnabled > 0.5 ? layerSelectClass : 1.0);
+                          layerSelectMode > 0.5 ? layerSelectClass : 1.0);
     }
 `;
 export function standardDepthMaterial(side: Side = THREE.FrontSide): ShaderMaterial {
@@ -67,10 +81,7 @@ export function externalMaterial(thickness: number, penetration: number | null |
         ...(clip != null ? { clipping: true, clippingPlanes: [clip] } : {}),
         uniforms: {
             thickness: { value: thickness }, penetration: { value: penetration || 200 },
-            layerSelectDepth: { value: null }, layerSelectEnabled: { value: 0 },
-            layerSelectClass: { value: 0 },
-            layerSelectNearClass: { value: null }, layerSelectClassDedup: { value: 0 },
-            resolution: { value: new THREE.Vector2(1, 1) },
+            ...layerSelectionUniforms(),
         },
     });
 }
@@ -100,17 +111,9 @@ const SPACED_FRAG = `
     uniform float caliber;
     uniform float ricochet;
     uniform float normalization;
-    uniform sampler2D layerSelectDepth;
-    uniform float layerSelectEnabled;
-    uniform float layerSelectClass;
-    uniform sampler2D layerSelectNearClass;
-    uniform float layerSelectClassDedup;
-    uniform vec2 resolution;
+    ${LAYER_SELECTION_GLSL}
     void main() {
-      if (layerSelectEnabled > 0.5) {
-        float sd = texture2D(layerSelectDepth, gl_FragCoord.xy / resolution).r;
-        if (abs(gl_FragCoord.z - sd) > 1e-6) discard;
-      }
+      selectSpacedLayer();
       highp vec3 viewDir = normalize(vViewPos);
       // 同一 flat vNormal 面法线；不要用 dFdx/dFdy(vViewPos)（移动端 mediump 导数会错乱）。
       // 视线方向用 highp：500 m 处 mediump length() 会在平方时溢出。
@@ -135,7 +138,7 @@ const SPACED_FRAG = `
       // 与 resolveLayerGeometry 同一 1e-6 余弦下界，防掠射角 inf/负厚度。
       highp float finalThick = thickness / max(cos(max(0.0, angle - finalNorm)), 1e-6);
       gl_FragColor = vec4(finalThick / penetration, 1.0, 0.0,
-                          layerSelectEnabled > 0.5 ? layerSelectClass : 1.0);
+                          layerSelectMode > 0.5 ? layerSelectClass : 1.0);
     }
 `;
 const SPACED_STATE_FRAG = `
@@ -289,10 +292,7 @@ export function createArmorShaderContext() {
         return {
             thickness: { value: thickness }, penetration: { value: penetration || 200 },
             caliber: { value: 120 }, ricochet: { value: 70 * Math.PI / 180 }, normalization: { value: 0 },
-            layerSelectDepth: { value: null }, layerSelectEnabled: { value: 0 },
-            layerSelectClass: { value: 0 },
-            layerSelectNearClass: { value: null }, layerSelectClassDedup: { value: 0 },
-            resolution: { value: new THREE.Vector2(1, 1) },
+            ...layerSelectionUniforms(),
             rcThickMul: rcUniforms.rcThickMul,
             rcEnabled: rcUniforms.rcEnabled,
             rcMode: rcUniforms.rcMode,

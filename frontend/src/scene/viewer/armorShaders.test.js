@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
 import { createArmorShaderContext, createDepthStencilTexture, PBR_FRAG } from './armorShaders.ts'
-
-const passSource = readFileSync(fileURLToPath(new URL('./heatmapPasses.ts', import.meta.url)), 'utf8')
-const armorShadersSource = readFileSync(fileURLToPath(new URL('./armorShaders.ts', import.meta.url)), 'utf8')
 
 describe('armorShaders per-viewer context（评审 P1）', () => {
   it('两个 context 的 uniforms / 占位纹理互不共享', () => {
@@ -117,39 +112,6 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect((200 - 40) * f).toBeLessThan(125)
   })
 
-  it('层选择 pass 用目标层深度判别，只写该层消耗', () => {
-    expect(armorShadersSource).toContain('layerSelectEnabled')
-    expect(armorShadersSource).toContain('texture2D(layerSelectDepth')
-    expect(armorShadersSource).toContain('layerSelectDepth: { value: null }')
-    // 与第二近层 pass 同阈值：secondDepth > near+1e-6，两个选择带互斥。
-    expect(armorShadersSource).toContain('abs(gl_FragCoord.z - sd) > 1e-6')
-    expect(armorShadersSource).not.toContain('abs(gl_FragCoord.z - sd) > 1e-5')
-    expect(passSource).toContain('renderSelectedLayer')
-    expect(passSource).toContain('ensureSpacedLayerTargets')
-    expect(passSource).toContain('spacedLayersValid')
-    // 深度占位 clone 必须在选择 pass 里隐藏，不能挡住更远的第二层片元。
-    expect(passSource).toContain('const selectable = list.some')
-    expect(passSource).toContain('mesh.visible = false')
-    // 动态装甲状态失效的深度 clone 进场即 visible=false，清理必须恢复原值，
-    // 不能无条件设 true（否则失效状态的克隆会重现）。
-    expect(passSource).toContain('hidden.push({ mesh, visible: mesh.visible })')
-    expect(passSource).toContain('for (const { mesh, visible } of hidden) mesh.visible = visible')
-    expect(passSource).not.toContain('for (const mesh of hidden) mesh.visible = true')
-    // 第二层选择前的 stencil 预写：同板正/背面去重（与聚合 pass 一致）。
-    expect(passSource).toContain('dedupeSamePlate')
-    expect(passSource).toContain('renderer.clear(true, true, false)')
-    expect(passSource).toContain('mat.colorWrite = false')
-    expect(passSource).toContain('layerSecond, rt.depthTexture, rt.width, rt.height, true,')
-  })
-
-  it('首次 HEAT 渲染必须先 ensure 层目标再取 RT（空引用短路会永远不建）', () => {
-    const ensureAt = passSource.indexOf('const layersValid = ensureSpacedLayerTargets();')
-    expect(ensureAt).toBeGreaterThan(-1)
-    expect(passSource.indexOf('getSpacedNearLayerRT()', ensureAt)).toBeGreaterThan(ensureAt)
-    expect(passSource.indexOf('getSpacedSecondLayerRT()', ensureAt)).toBeGreaterThan(ensureAt)
-    expect(passSource).toContain('mat.uniforms.spacedLayersValid.value = layersValid')
-  })
-
   it('两层但无分层通道（8 位回退）用保守界，不把 31.9mm 的判定画成 50.6mm', () => {
     expect(PBR_FRAG).toContain('pMin = pMinPre * gapLoss - consumed')
     expect(PBR_FRAG).toContain('pMax = pMaxPre * gapLoss - consumed')
@@ -163,50 +125,7 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(PBR_FRAG).toContain('pMin *= gapLoss')
   })
 
-  it('第二近层 pass 去掉最近层与主甲之后，用 LessEqual 取剩余入射面', () => {
-    expect(passSource).toContain("const SECOND_DEPTH_FRAG")
-    expect(passSource).toContain('texture2D(nearDepth')
-    expect(passSource).toContain('texture2D(primaryDepth')
-    expect(passSource).toContain('gl_FragCoord.z <= nd')
-    expect(passSource).toContain('gl_FragCoord.z >= pd')
-    expect(passSource).toContain('depthFunc: THREE.LessEqualDepth')
-    expect(passSource).toContain('side: THREE.FrontSide')
-    // 沿用原材质 side 会把 DoubleSide 模块的背面当成额外一层（非保守），禁止回归。
-    expect(passSource).not.toContain('side: orig.side')
-    expect(passSource).toContain('renderSpacedSecondPass')
-    expect(passSource).toContain('spacedSecondValid')
-    // 最远层（GreaterDepth）语义会把履带背面当成另一层，禁止回归。
-    expect(passSource).not.toContain('GreaterDepth')
-  })
-
-  it('同一模块种类的重复表面不是独立层（点击链 moduleVariant 去重）', () => {
-    // 层选择 alpha 编码模块种类（1=履带 2=炮管 0=装甲板）；第二近层 pass 丢弃同种类表面。
-    expect(armorShadersSource).toContain('layerSelectClass')
-    expect(armorShadersSource).toContain('layerSelectEnabled > 0.5 ? layerSelectClass : 1.0')
-    expect(passSource).toContain('nearClass')
-    expect(passSource).toContain('classDedupEnabled')
-    expect(passSource).toContain('abs(nc - layerClass) < 0.05')
-    // 第二层消耗选择也要复用同一模块排除：同种类重复表面即使落在目标层
-    // ±1e-6 深度窗口内（例如 near 履带 d、重复表面 d+2.2e-6、有效板 d+2.5e-6）
-    // 也不得计入 c2（模块消耗材质不写深度，深度测试挡不住）。
-    expect(armorShadersSource).toContain('layerSelectNearClass')
-    expect(armorShadersSource).toContain('layerSelectClassDedup')
-    expect(passSource).toContain('uniforms.layerSelectNearClass.value = nearClassTexture')
-    expect(passSource).toContain('uniforms.layerSelectClassDedup.value = 1')
-    // 8 位回退没有 near 层 RT，仍需单独建 UnsignedByte 的 class 通道，
-    // 否则第二近层无法按 moduleVariant 去重（重复履带表面又会拆 gap）。
-    expect(passSource).toContain('ensureSpacedNearClassRT')
-    expect(passSource).toContain('getSpacedNearClassRT')
-    expect(passSource).toContain('classTexture = classRT.texture')
-    // 最近层选择必须先于第二近层 pass（class 通道是后者的输入）。
-    const nearSel = passSource.indexOf('layerNear, nearRT.depthTexture')
-    const swap = passSource.indexOf('secondMat.uniforms.nearClass')
-    expect(nearSel).toBeGreaterThan(-1)
-    expect(swap).toBeGreaterThan(nearSel)
-    // 选择期间 RGB 纯加、alpha 直写：class=0 不能把 R 乘掉，重复片元也不能累加 class。
-    expect(passSource).toContain('mat.blendSrc = THREE.OneFactor')
-    expect(passSource).toContain('mat.blendSrcAlpha = THREE.OneFactor')
-    expect(passSource).toContain('mat.blendDstAlpha = THREE.ZeroFactor')
+  it('同一模块种类的重复表面不拆分 HEAT 间隙', () => {
     // 上报回放：P=1328.94，履带 26mm，点击链唯一 gap 2.08m → BLOCKED。
     const pen = 1328.94, track = 26, gap = 2.08
     const dedup = Math.max(0, 1 - 0.5 * gap)

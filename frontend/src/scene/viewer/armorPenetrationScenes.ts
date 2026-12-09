@@ -123,10 +123,8 @@ export function populateSpacedArmorScene(scene: Object3D, meshes: { primary: rea
     cmat.uniforms.layerSelectClass.value = layerClass / 4
     const od = addClone(scene, node, mats.omit, 3)
     od.material = dmat
-    od.userData._layerClass = layerClass
     const cm2 = addClone(scene, node, cmat, 4)
     cm2.userData._baseThickness = t
-    cm2.userData._layerClass = layerClass
   })
 }
 

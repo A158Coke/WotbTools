@@ -96,20 +96,4 @@ describe('heatmap 叠加层释放/重建生命周期', () => {
     expect(second).not.toBe(first)
     expect(second!.children.length).toBeGreaterThan(0)
   })
-
-  it('dispose 释放第二近层深度 pass 缓存在 userData 的替换材质（评审 P2）', () => {
-    const hm = makePipeline()
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    hm.rebuildHeatmapScenes()
-    const scene = hm.getPrimaryArmorScene()!
-    const mesh = scene.children.find((node) => (node as THREE.Mesh).isMesh) as THREE.Mesh
-    expect(mesh).toBeTruthy()
-    const cached = { dispose: vi.fn() } as unknown as THREE.Material
-    mesh.userData._secondDepthMat = cached
-
-    hm.disposePenetrationResources()
-
-    expect(cached.dispose).toHaveBeenCalledTimes(1)
-    expect(mesh.userData._secondDepthMat).toBeUndefined()
-  })
 })

@@ -17,7 +17,7 @@ describe('gap-armor first-layer ricochet surfacing (heatmap)', () => {
     expect(thickness).toMatch(/bool twoCal = caliber > thickness \* 2\.0 && thickness > 0\.0;/)
     expect(thickness).toMatch(/float finalNorm = twoCal/)
     expect(thickness).toMatch(/float finalThick = thickness \/ max\(cos\(max\(0\.0, angle - finalNorm\)\), 1e-6\);/)
-    expect(thickness).toMatch(/gl_FragColor = vec4\(finalThick \/ penetration, 1\.0, 0\.0,\s*layerSelectEnabled > 0\.5 \? layerSelectClass : 1\.0\);/)
+    expect(thickness).toMatch(/gl_FragColor = vec4\(finalThick \/ penetration, 1\.0, 0\.0,\s*layerSelectMode > 0\.5 \? layerSelectClass : 1\.0\);/)
     expect(thickness).not.toMatch(/angle >= ricochet/)
     expect(thickness).not.toMatch(/isFirstSpaced|linState|stateD|camNear|camFar|0\.05/)
     expect(state).toMatch(/rcContinue\(wPosR, reflR, penetration \* RC_RICO_MUL/)
@@ -48,7 +48,7 @@ describe('gap-armor first-layer ricochet surfacing (heatmap)', () => {
     expect(kernel).not.toMatch(/bool threeCal = caliber > thickness \* 3\.0 \|\| underSpaced;/)
     expect(kernel).toMatch(/bool noRicochet = threeCal \|\| underSpaced;/)
     expect(kernel).toMatch(/float norm = twoCal/)
-    expect(kernel).toMatch(/gl_FragColor = vec4\(thickness \/ penetration, 0\.0, thickness \/ penetration,\s*layerSelectEnabled > 0\.5 \? layerSelectClass : 1\.0\);/)
+    expect(kernel).toMatch(/gl_FragColor = vec4\(thickness \/ penetration, 0\.0, thickness \/ penetration,\s*layerSelectMode > 0\.5 \? layerSelectClass : 1\.0\);/)
     expect(kernel).toMatch(/if \(spacedEff > 0\.0\)/)
     const gapStart = kernel.indexOf('if (gapRicochet) {')
     expect(gapStart).toBeGreaterThan(-1)
@@ -80,14 +80,8 @@ describe('gap-armor first-layer ricochet surfacing (heatmap)', () => {
     expect(rtFn).toMatch(/getRenderer\(\)\.extensions\.has\('EXT_color_buffer_float'\)/)
     expect(rtFn).toMatch(/getRenderer\(\)\.extensions\.has\('EXT_color_buffer_half_float'\)/)
     expect(rtFn).toMatch(/spacedRTFloatCapable\(\) \? THREE\.HalfFloatType : THREE\.UnsignedByteType/)
-    // 颜色/状态两个累计 RT 仍在本文件；HEAT 逐 gap 的第二近层深度与主甲深度上界
-    // 各一个移入 spacedSecondTargets（同一 make() 工厂，仍带 stencil + depthTexture）。
+    // 颜色/状态两个累计 RT 仍由 heatmap 管理；分层目标的能力与生命周期由 spacedSecondTargets.test.ts 验证。
     expect((rtFn.match(/type: rtType,/g) || []).length).toBe(2)
-    const spacedTargets = read('../scene/viewer/spacedSecondTargets.ts')
-    expect(spacedTargets).toMatch(/type: floatCapable\(\) \? THREE\.HalfFloatType : THREE\.UnsignedByteType,/)
-    expect(spacedTargets).toMatch(/depthTexture: createDepthStencilTexture\(width, height\),/)
-    expect(spacedTargets).toMatch(/second \?\?= make\(c\.width, c\.height\)/)
-    expect(spacedTargets).toMatch(/primary \?\?= make\(c\.width, c\.height\)/)
     expect(kernel).toMatch(/spacedSatGuard: \{ value: 0 \},/)
     expect(heatmapPass).toMatch(/spacedSatGuard\.value = rtIsFloat \? 0 : 1;/)
     expect(heatmapPass.replace('spacedSatGuard.value = rtIsFloat ? 0 : 1;', '')).not.toMatch(/spacedSatGuard\.value = rtIsFloat \? 0 : 1;/)

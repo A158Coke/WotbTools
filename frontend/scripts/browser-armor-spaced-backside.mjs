@@ -53,13 +53,13 @@ try {
       await new Promise((resolve, reject) => {
         const s = document.createElement('script');
         s.type = 'module';
-        s.textContent = "import * as shaders from '/src/scene/viewer/armorShaders.ts'; import * as plate from '/src/scene/viewer/armorPlateModel.ts'; window.__spacedBackside = { shaders, plate }; window.dispatchEvent(new Event('spaced-backside-module-ready'));";
+        s.textContent = "import * as shaders from '/src/scene/viewer/armorShaders.ts'; import * as plate from '/src/scene/viewer/armorPlateModel.ts'; import { probeHeatLayerPixels } from '/scripts/browser-fixtures/heat-layer-pixels.mjs'; window.__spacedBackside = { shaders, plate, probeHeatLayerPixels }; window.dispatchEvent(new Event('spaced-backside-module-ready'));";
         s.onerror = () => reject(new Error('module script failed'));
         window.addEventListener('spaced-backside-module-ready', () => resolve(), { once: true });
         document.head.appendChild(s);
       });
     }
-    const { shaders, plate } = window.__spacedBackside;
+    const { shaders, plate, probeHeatLayerPixels } = window.__spacedBackside;
     const THREE = window.__DBG__.THREE;
     if (!shaders || typeof shaders.createArmorShaderContext !== 'function') throw new Error('armorShaders module missing createArmorShaderContext');
     if (!plate || typeof plate.populateSpacedArmorScene !== 'function') throw new Error('armorPlateModel module missing populateSpacedArmorScene');
@@ -239,6 +239,8 @@ try {
       reversedShellBrokenR: reversedAssembly.broken,
       closedShellR: closedAssembly.single,
       twoBackFacesR: runTwoBackFaces(),
+      heat: probeHeatLayerPixels(),
+      byteModule: probeHeatLayerPixels(false),
     };
     renderer.dispose();
     return out;
@@ -263,6 +265,21 @@ try {
     `背面屏 R = ${PROBE.expectedPlane}——FLIP_SIDED 翻回几何法线（实际 ${result.backPlane}；修复前 ≈ ${PROBE.planeThickness / PROBE.penetration * 1e6}）`)
   check(near(result.backCulled, 0),
     `BackSide 正对相机被剔除，R = 0（实际 ${result.backCulled}）`)
+
+  for (const [label, pixel, count, c1, c2, total] of [
+    ['近背／远正的同板', result.heat.openPlate, 1, 100, 0, 100],
+    ['投影深度相隔 0.8ε／1.5ε 的三块独立板', result.heat.closePlates, 3, 10, 60, 80],
+  ]) {
+    const closeMm = (actual, expected) => Math.abs(actual - expected) < 0.1
+    check(pixel.armorCount === count && closeMm(pixel.nearMm, c1) && closeMm(pixel.secondMm, c2) && closeMm(pixel.totalMm, total),
+      `${label}仅按实际表面扣厚（${JSON.stringify(pixel)}）`)
+    check(pixel.covered && near(pixel.cpuChance, 1) && near(pixel.gpuChance, pixel.cpuChance),
+      `${label}的 HEAT 像素与点击判定一致（GPU ${pixel.gpuChance}，CPU ${pixel.cpuChance}）`)
+  }
+
+  const module = result.byteModule
+  check(module.covered && module.secondMm === 0 && module.cpuChance === 0 && module.gpuChance === 0,
+    `8 位目标仍排除同类履带后续表面（${JSON.stringify(module)}）`)
 
   await chromeCdp.client.send('Target.closeTarget', { targetId })
 } catch (error) {

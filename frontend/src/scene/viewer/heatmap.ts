@@ -439,12 +439,8 @@ function updatePenetrationUniforms(sh: ShellSpec) {
     const { refreshPenetrationResolution, updatePenetrationDistanceUniforms, renderSpacedArmorPass, updateHeatMaskUniforms } = createHeatmapPasses({
         getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit,
         getPrimaryArmorScene: () => primaryArmorScene, getSpacedArmorScene: () => spacedArmorScene,
-        getSpacedStateScene: () => spacedStateScene, getSpacedSecondRT: spacedSecond.getSecond,
-        getSpacedPrimaryRT: spacedSecond.getPrimary, ensureSpacedSecondTargets: spacedSecond.ensure,
-        ensureSpacedLayerTargets: spacedSecond.ensureLayers, getSpacedNearLayerRT: spacedSecond.getNearLayer,
-        getSpacedSecondLayerRT: spacedSecond.getSecondLayer,
-        ensureSpacedNearClassRT: spacedSecond.ensureClass, getSpacedNearClassRT: spacedSecond.getNearClass,
-        getPenetrationRT: () => penetrationRT, syncPenetrationRT, ensureSpacedStateRT,
+        getSpacedStateScene: () => spacedStateScene, ensureSpacedSecondTargets: spacedSecond.ensure,
+        syncPenetrationRT, ensureSpacedStateRT,
         syncCloneMatrices, computeGunClipPlane, getGunClipPlane: () => gunClipPlane, spacedRTFloatCapable, rcUniforms,
     })
     return {
@@ -460,7 +456,7 @@ function updatePenetrationUniforms(sh: ShellSpec) {
         heGradientWanted, applyArmorStateToHeatmapClones, syncCloneMatrices,
         getHeHeatmapCenter: () => heHeatmapCenter,
         /** 诊断：分层消耗目标是否已创建（HEAT 分层 pass 已执行过至少一帧）。 */
-        hasSpacedLayerTargets: () => !!spacedSecond.getNearLayer(),
+        hasSpacedLayerTargets: spacedSecond.hasLayerConsumption,
         setHeHeatmapCenter: (v: THREE.Vector3 | null) => { heHeatmapCenter = v; },
         clearHeBlast: () => { heHeatmapCenter = null; updateHeHeatmapUniforms(); disposeHeSplashVisual(); },
         getPrimaryArmorScene: () => primaryArmorScene,
