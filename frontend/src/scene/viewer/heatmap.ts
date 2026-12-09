@@ -8,6 +8,7 @@ import { createHeatmapMaterialDisposal } from './heatmapMaterialDisposal.js'
 import { createHeSplashVisual } from './heSplashVisual.js'
 import { createHeatmapPasses } from './heatmapPasses.js'
 import { createHeatmapRicochet } from './heatmapRicochet.js'
+import { createSpacedSecondTargets } from './spacedSecondTargets.js'
 import { createArmorShaderContext, createDepthStencilTexture } from './armorShaders.js'
 import type { TankArmorConfig } from './armorPlateModel.js'
 import type { ModelReferences } from './modelLifecycle.js'
@@ -83,10 +84,12 @@ export function createHeatmapPipeline(deps: HeatmapDeps) {
     const { disposeHeSplashVisual, updateHeSplashVisual } = heVisual
     let penetrationRT: THREE.WebGLRenderTarget | null = null;
     let spacedStateRT: THREE.WebGLRenderTarget | null = null;
-    // HEAT 逐 gap 衰减：最近层深度在 penetrationRT.depthTexture，第二近层深度单独一张。
-    let spacedSecondRT: THREE.WebGLRenderTarget | null = null;
-    // 第二层必须限定在主甲之前；该 RT 只存主甲自身深度作为上界。
-    let spacedPrimaryRT: THREE.WebGLRenderTarget | null = null;
+    // HEAT 逐 gap 衰减的辅助深度目标（第二近层 + 主甲上界），生命周期见模块。
+    const spacedSecond = createSpacedSecondTargets(
+        getRenderer,
+        () => spacedRTFloatCapable(),
+        () => { const sh = getSelectedShell(); return !!sh && shellTypeOf(sh) === 'heat' },
+    );
     let primaryMeshes: THREE.Mesh[] = [], spacedMeshes: THREE.Mesh[] = [], externalMeshes: THREE.Mesh[] = [];
     let gunClipPlane: THREE.Plane | null = null;
     const _gunClipPlaneObj = new THREE.Plane();
@@ -145,33 +148,8 @@ function ensurePenetrationRT() {
             const cx = getRenderer().domElement;
             penetrationRT.setSize(cx.width, cx.height);
             spacedStateRT.setSize(cx.width, cx.height);
-            if (spacedSecondRT) spacedSecondRT.setSize(cx.width, cx.height);
-            if (spacedPrimaryRT) spacedPrimaryRT.setSize(cx.width, cx.height);
+            spacedSecond.sync(cx.width, cx.height);
             return penetrationRT;
-        }
-
-function ensureSpacedSecondTargets() {
-            const sh = getSelectedShell();
-            if (!sh || shellTypeOf(sh) !== 'heat') return false;
-            const rtType = spacedRTFloatCapable() ? THREE.HalfFloatType : THREE.UnsignedByteType;
-            const c = getRenderer().domElement;
-            if (!spacedSecondRT) {
-                spacedSecondRT = new THREE.WebGLRenderTarget(c.width, c.height, {
-                    type: rtType,
-                    depthTexture: createDepthStencilTexture(c.width, c.height),
-                    stencilBuffer: true,
-                });
-            }
-            if (!spacedPrimaryRT) {
-                spacedPrimaryRT = new THREE.WebGLRenderTarget(c.width, c.height, {
-                    type: rtType,
-                    depthTexture: createDepthStencilTexture(c.width, c.height),
-                    stencilBuffer: true,
-                });
-            }
-            spacedSecondRT.setSize(c.width, c.height);
-            spacedPrimaryRT.setSize(c.width, c.height);
-            return true;
         }
 
 function ensureSpacedStateRT() {
@@ -196,22 +174,7 @@ function syncPenetrationRT() {
                 }
                 srt.setSize(w, h);
             }
-            const srt2 = spacedSecondRT;
-            if (srt2) {
-                if (!srt2.depthTexture || srt2.depthTexture.width !== w || srt2.depthTexture.height !== h) {
-                    if (srt2.depthTexture) srt2.depthTexture.dispose();
-                    srt2.depthTexture = createDepthStencilTexture(w, h);
-                }
-                srt2.setSize(w, h);
-            }
-            const prt = spacedPrimaryRT;
-            if (prt) {
-                if (!prt.depthTexture || prt.depthTexture.width !== w || prt.depthTexture.height !== h) {
-                    if (prt.depthTexture) prt.depthTexture.dispose();
-                    prt.depthTexture = createDepthStencilTexture(w, h);
-                }
-                prt.setSize(w, h);
-            }
+            spacedSecond.sync(w, h);
             return rt;
         }
 
@@ -373,16 +336,7 @@ function disposePenetrationResources() {
                 penetrationRT.dispose();
                 penetrationRT = null;
             }
-            if (spacedSecondRT) {
-                if (spacedSecondRT.depthTexture) spacedSecondRT.depthTexture.dispose();
-                spacedSecondRT.dispose();
-                spacedSecondRT = null;
-            }
-            if (spacedPrimaryRT) {
-                if (spacedPrimaryRT.depthTexture) spacedPrimaryRT.depthTexture.dispose();
-                spacedPrimaryRT.dispose();
-                spacedPrimaryRT = null;
-            }
+            spacedSecond.dispose();
             ricochet.reset();
         }
 
@@ -485,8 +439,8 @@ function updatePenetrationUniforms(sh: ShellSpec) {
     const { refreshPenetrationResolution, updatePenetrationDistanceUniforms, renderSpacedArmorPass, updateHeatMaskUniforms } = createHeatmapPasses({
         getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit,
         getPrimaryArmorScene: () => primaryArmorScene, getSpacedArmorScene: () => spacedArmorScene,
-        getSpacedStateScene: () => spacedStateScene, getSpacedSecondRT: () => spacedSecondRT,
-        getSpacedPrimaryRT: () => spacedPrimaryRT, ensureSpacedSecondTargets, getPenetrationRT: () => penetrationRT, syncPenetrationRT, ensureSpacedStateRT,
+        getSpacedStateScene: () => spacedStateScene, getSpacedSecondRT: spacedSecond.getSecond,
+        getSpacedPrimaryRT: spacedSecond.getPrimary, ensureSpacedSecondTargets: spacedSecond.ensure, getPenetrationRT: () => penetrationRT, syncPenetrationRT, ensureSpacedStateRT,
         syncCloneMatrices, computeGunClipPlane, getGunClipPlane: () => gunClipPlane, spacedRTFloatCapable, rcUniforms,
     })
     return {

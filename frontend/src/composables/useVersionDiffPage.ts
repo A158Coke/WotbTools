@@ -16,6 +16,7 @@ import { findComparisonReleaseMismatches } from './versionDiffReleaseCheck.js'
 import type { ComparisonReleaseMismatch } from './versionDiffReleaseCheck.js'
 import { encyclopediaParameterRows, needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
 import type { AppearanceChangeRow } from '../components/version-diff/versionDiffAppearance.js'
+import type { DiffEqualizerMeta, DiffEqualizerRow } from '../components/version-diff/equalizerTypes.js'
 import type { DiffChange } from '../components/version-diff/versionDiffFormat.js'
 import type { ArmorDiffDetail } from '../scene/viewer/armorComparisonModel.js'
 
@@ -32,23 +33,6 @@ export interface DiffTankRow {
   chips?: DiffChange[]
   detail?: string
   [key: string]: unknown
-}
-
-export interface DiffEqualizerFactor {
-  old?: number | null
-  new?: number | null
-}
-
-export interface DiffEqualizerRow {
-  id: number | string
-  name?: string
-  tier?: number
-  nation?: string
-  type?: string
-  premium?: boolean
-  collector?: boolean
-  factors: Record<string, DiffEqualizerFactor>
-  detail?: string | null
 }
 
 export interface DiffMapRow {
@@ -104,11 +88,7 @@ export interface DiffResourceTable {
 export interface DiffSummary {
   gunHealth?: Array<DiffTankRow & { gun?: string; turret?: string; old?: unknown; new?: unknown }>
   equalizer?: DiffEqualizerRow[]
-  equalizerMeta?: {
-    comparable?: boolean
-    from?: { source?: string | null; clientVersion?: string | null; tanks?: number }
-    to?: { source?: string | null; clientVersion?: string | null; tanks?: number }
-  }
+  equalizerMeta?: DiffEqualizerMeta
   itemChanges?: Record<string, DiffCatalogItemChange[]>
   appearanceAvailability?: Record<string, DiffAppearanceState>
   appearanceResources?: Record<string, Record<string, DiffResourceTable>>

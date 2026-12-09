@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import type { DiffEqualizerRow } from '../../composables/useVersionDiffPage.js'
+import type { DiffEqualizerRow } from './equalizerTypes.js'
 import VersionDiffReading from './VersionDiffReading.vue'
 import { fmtDiffValue } from './versionDiffFormat.js'
 

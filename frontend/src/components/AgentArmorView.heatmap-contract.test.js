@@ -80,8 +80,14 @@ describe('gap-armor first-layer ricochet surfacing (heatmap)', () => {
     expect(rtFn).toMatch(/getRenderer\(\)\.extensions\.has\('EXT_color_buffer_float'\)/)
     expect(rtFn).toMatch(/getRenderer\(\)\.extensions\.has\('EXT_color_buffer_half_float'\)/)
     expect(rtFn).toMatch(/spacedRTFloatCapable\(\) \? THREE\.HalfFloatType : THREE\.UnsignedByteType/)
-    // 颜色/状态两个累计 RT + HEAT 逐 gap 的第二近层深度与主甲深度上界各一个。
-    expect((rtFn.match(/type: rtType,/g) || []).length).toBe(4)
+    // 颜色/状态两个累计 RT 仍在本文件；HEAT 逐 gap 的第二近层深度与主甲深度上界
+    // 各一个移入 spacedSecondTargets（同一 make() 工厂，仍带 stencil + depthTexture）。
+    expect((rtFn.match(/type: rtType,/g) || []).length).toBe(2)
+    const spacedTargets = read('../scene/viewer/spacedSecondTargets.ts')
+    expect(spacedTargets).toMatch(/type: floatCapable\(\) \? THREE\.HalfFloatType : THREE\.UnsignedByteType,/)
+    expect(spacedTargets).toMatch(/depthTexture: createDepthStencilTexture\(width, height\),/)
+    expect(spacedTargets).toMatch(/second \?\?= make\(c\.width, c\.height\)/)
+    expect(spacedTargets).toMatch(/primary \?\?= make\(c\.width, c\.height\)/)
     expect(kernel).toMatch(/spacedSatGuard: \{ value: 0 \},/)
     expect(heatmapPass).toMatch(/spacedSatGuard\.value = rtIsFloat \? 0 : 1;/)
     expect(heatmapPass.replace('spacedSatGuard.value = rtIsFloat ? 0 : 1;', '')).not.toMatch(/spacedSatGuard\.value = rtIsFloat \? 0 : 1;/)

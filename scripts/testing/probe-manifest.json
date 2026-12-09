@@ -17,7 +17,7 @@
         },
         "after": {
           "file": "frontend/src/scene/playback/armorHighlight.ts",
-          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "sha256Lf": "4d8d7de2f313e1f975e7158faa10f1f3ea57836ef6d367827c5110f0bed5d07c",
           "from": "if (count === 0) return",
           "to": "if (count < 0) return"
         }
@@ -38,7 +38,7 @@
         },
         "after": {
           "file": "frontend/src/scene/playback/armorHighlight.ts",
-          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "sha256Lf": "4d8d7de2f313e1f975e7158faa10f1f3ea57836ef6d367827c5110f0bed5d07c",
           "from": "const count = markOccluders(camera, vehicle, view, roots)\n    if (count === 0) return",
           "to": "const occluderCount = markOccluders(camera, vehicle, view, roots)\n    if (occluderCount === 0) return"
         }
@@ -59,7 +59,7 @@
         },
         "after": {
           "file": "frontend/src/scene/playback/armorHighlight.ts",
-          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "sha256Lf": "4d8d7de2f313e1f975e7158faa10f1f3ea57836ef6d367827c5110f0bed5d07c",
           "from": "if (++rtShrinkStreak >= 90)",
           "to": "if (++rtShrinkStreak >= 89)"
         }
@@ -80,7 +80,7 @@
         },
         "after": {
           "file": "frontend/src/scene/playback/armorHighlight.ts",
-          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "sha256Lf": "4d8d7de2f313e1f975e7158faa10f1f3ea57836ef6d367827c5110f0bed5d07c",
           "from": "if (++rtShrinkStreak >= 90)",
           "to": "if (++rtShrinkStreak >= 91)"
         }
@@ -101,7 +101,7 @@
         },
         "after": {
           "file": "frontend/src/scene/playback/armorHighlight.ts",
-          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "sha256Lf": "4d8d7de2f313e1f975e7158faa10f1f3ea57836ef6d367827c5110f0bed5d07c",
           "from": "    count++",
           "to": "    count += 0"
         }
@@ -122,7 +122,7 @@
         },
         "after": {
           "file": "frontend/src/scene/playback/armorHighlight.ts",
-          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "sha256Lf": "4d8d7de2f313e1f975e7158faa10f1f3ea57836ef6d367827c5110f0bed5d07c",
           "from": "rtW * rtH * 4 <= stateRT.width * stateRT.height",
           "to": "rtW * rtH * 4 < stateRT.width * stateRT.height"
         }
@@ -143,7 +143,7 @@
         },
         "after": {
           "file": "frontend/src/scene/playback/armorHighlight.ts",
-          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "sha256Lf": "4d8d7de2f313e1f975e7158faa10f1f3ea57836ef6d367827c5110f0bed5d07c",
           "from": "rtW * rtH * 4 <= stateRT.width * stateRT.height",
           "to": "rtW * rtH * 1.5 <= stateRT.width * stateRT.height"
         }
@@ -164,7 +164,7 @@
         },
         "after": {
           "file": "frontend/src/scene/playback/armorHighlight.ts",
-          "sha256Lf": "3d47bf6191225385ce99c698153a7bd9379023608b04fc1a5ad0266219686e29",
+          "sha256Lf": "4d8d7de2f313e1f975e7158faa10f1f3ea57836ef6d367827c5110f0bed5d07c",
           "from": "} else rtShrinkStreak = 0",
           "to": "} else { /* mutation */ }"
         }
