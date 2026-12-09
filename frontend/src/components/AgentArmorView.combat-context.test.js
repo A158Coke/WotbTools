@@ -60,6 +60,64 @@ describe('Shooter/Target 主炮配置解耦（射击方决定炮弹，受击方�
     expect(router.currentRoute.value.query.shell).toBe('2')
   })
 
+  it('并驾齐驱：独立卡片只在系数可用时显示，切换同步 URL 与 viewer', async () => {
+    mocks.init.mockImplementationOnce(options => {
+      const scene = {
+        destroy: vi.fn(), setDistance: vi.fn(), options, setPitchDeviceBonus: vi.fn(), setPitchDeviceAvailable: vi.fn(),
+        setEquipmentOverride: vi.fn(), setEqualizer: vi.fn(), equalizerAvailable: vi.fn(() => true), equalizerHasBonus: vi.fn(() => true),
+      }
+      scenes.push(scene)
+      options.onLoadState({ state: 'ready' })
+      return scene
+    })
+    const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1', equalize: '1' } })
+    const card = wrapper.get('[data-testid="armor-equalize"]')
+    expect(card.classes()).toContain('is-on')
+    expect(card.text()).toContain('Tier Equalizer')
+    expect(wrapper.find('#corner-tr [data-testid="armor-equalize"]').exists()).toBe(false)
+    await card.get('input').setValue(false)
+    await flushPromises()
+    expect(router.currentRoute.value.query.equalize).toBe('0')
+    expect(scenes.at(-1).setEqualizer).toHaveBeenCalledWith(false)
+  })
+
+  it('十级车无系数也参与模式：开关可用并显示无加成', async () => {
+    mocks.init.mockImplementationOnce(options => {
+      const scene = {
+        destroy: vi.fn(), setDistance: vi.fn(), options, setPitchDeviceBonus: vi.fn(), setPitchDeviceAvailable: vi.fn(),
+        setEquipmentOverride: vi.fn(), setEqualizer: vi.fn(), equalizerAvailable: vi.fn(() => true), equalizerHasBonus: vi.fn(() => false),
+      }
+      scenes.push(scene)
+      options.onLoadState({ state: 'ready' })
+      return scene
+    })
+    const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1' } })
+    const card = wrapper.get('[data-testid="armor-equalize"]')
+    expect(card.classes()).not.toContain('is-disabled')
+    expect(card.text()).toContain('armor.equalize_no_bonus')
+    await card.get('input').setValue(true)
+    await flushPromises()
+    expect(router.currentRoute.value.query.equalize).toBe('1')
+  })
+
+  it('无客户端系数时卡片仍常驻但禁用（fail-closed）', async () => {
+    const { wrapper } = await setup({ query: { view: 'agent-armor', tank: '1' } })
+    const card = wrapper.get('[data-testid="armor-equalize"]')
+    expect(card.classes()).toContain('is-disabled')
+    expect(card.get('input').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('#corner-tr [data-testid="armor-equalize"]').exists()).toBe(false)
+    expect(wrapper.get('.armor-left-stack [data-testid="armor-equalize"]').exists()).toBe(true)
+  })
+
+  it('场景内换车立即同步 URL 的 tank/shooter，且不重建场景', async () => {
+    const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1' } })
+    scenes[0].options.onTankSelection({ target: 15153, shooter: 30497 })
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ tank: '15153', shooter: '30497' })
+    expect(scenes).toHaveLength(1)
+    expect(wrapper.find('[data-testid="armor-stage"]').exists()).toBe(true)
+  })
+
   it('射击方换主炮写 scfg 并清除旧 shell 下标；换发动机不清 shell', async () => {
     const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1', shell: '2' } })
     await openTools(wrapper)

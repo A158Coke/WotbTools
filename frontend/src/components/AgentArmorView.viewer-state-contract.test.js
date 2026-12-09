@@ -182,9 +182,9 @@ describe('spaced armor surface selection', () => {
 })
 
 describe('tank picker keyboard isolation from nested modal layers', () => {
-  const template = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/useArmorShotPage.ts'), read('./agent-armor/useArmorPitchAvailability.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
+  const template = [read('./AgentArmorView.vue'), read('./agent-armor/useArmorTankPicker.ts'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/useArmorShotPage.ts'), read('./agent-armor/useArmorPitchAvailability.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
   it('onPickerKeydown 在 #tank-picker 之外的 dialog 内直接放行', () => {
-    const start = template.indexOf('function onPickerKeydown(event)')
+    const start = template.indexOf('onPickerKeydown(event')
     expect(start).toBeGreaterThan(-1)
     const body = template.slice(start, template.indexOf('onMounted(', start))
     const guard = body.indexOf("closest('[role=\"dialog\"]')")

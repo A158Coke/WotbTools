@@ -1,6 +1,7 @@
 import type { AgentAuthorShellEvent, AgentPlaybackShot } from '../../api/agent-replay-facets.js'
 import { dynamicDeclarationByTankId } from '../../data/armorStates.js'
 import { calibratedPenMul, ENHANCED_ARMOR_THICK_MUL, shellTypeOf } from '../viewer/armorPlateModel.js'
+import { isEqualizerMode } from './equalizerMode.js'
 
 const EQ_CALIBRATED_SHELLS = 103
 const EQ_ENHANCED_ARMOR = 110
@@ -82,9 +83,49 @@ export function armorHighlightBlock({ targetTankId, targetConfig, authorConfig, 
   return null
 }
 
-export function armorEquipmentCoeffs(shell: AgentPlaybackShot | Record<string, unknown>, authorEquipment: unknown, targetEquipment: unknown): { penMul: number; thickMul: number } {
+export interface EqualizerFactors {
+  /** 射手车穿深系数（静态 CSV 的 penetration；十级车无加成 = 1）。 */
+  penMul: number
+  /** 目标车装甲系数（静态 CSV 的 armor；十级车无加成 = 1）。 */
+  thickMul: number
+}
+
+function positiveFactor(value: unknown): number | null {
+  return (typeof value === 'number' && Number.isFinite(value) && value > 0) ? value : null
+}
+
+export function equalizerHighlightFactors({
+  gameMode, authorStatic, targetStatic,
+}: {
+  gameMode: string | null | undefined
+  /**
+   * 逐场 `tier_equalizer[].vehicle_id` 属于战斗局部编号域（与 VEHICLE_LIST /
+   * VEHICLE_KILLED 同域），既不是车型 `tank_id` 也不是实体 `eid`；上游尚未提供
+   * VEHICLE_LIST 交叉映射，无法把条目可靠关联到实际车辆，因此这里不消费该表。
+   * 只能用客户端静态 CSV 系数（按车型）；不做数值碰巧相同的猜测（会取错车）。
+   */
+  authorStatic: { penetration?: number | null } | null | undefined
+  targetStatic: { armor?: number | null } | null | undefined
+}): EqualizerFactors {
+  if (!isEqualizerMode(gameMode)) return { penMul: 1, thickMul: 1 }
+  // 十级车（及静态表无条目的车）参与模式但无加成，系数 1；不推断系数。
+  const authorPen = positiveFactor(authorStatic?.penetration) ?? 1
+  const targetArmor = positiveFactor(targetStatic?.armor) ?? 1
+  return { penMul: authorPen, thickMul: targetArmor }
+}
+
+export function armorEquipmentCoeffs(
+  shell: AgentPlaybackShot | Record<string, unknown>,
+  authorEquipment: unknown,
+  targetEquipment: unknown,
+  equalizer?: EqualizerFactors | null,
+): { penMul: number; thickMul: number } {
+  const calibrated = Array.isArray(authorEquipment) && authorEquipment.includes(EQ_CALIBRATED_SHELLS)
+    ? calibratedPenMul(shellTypeOf(shell as { type?: unknown })) : 1.0
+  const enhanced = Array.isArray(targetEquipment) && targetEquipment.includes(EQ_ENHANCED_ARMOR)
+    ? ENHANCED_ARMOR_THICK_MUL : 1.0
   return {
-    penMul: Array.isArray(authorEquipment) && authorEquipment.includes(EQ_CALIBRATED_SHELLS) ? calibratedPenMul(shellTypeOf(shell as { type?: unknown })) : 1.0,
-    thickMul: Array.isArray(targetEquipment) && targetEquipment.includes(EQ_ENHANCED_ARMOR) ? ENHANCED_ARMOR_THICK_MUL : 1.0,
+    penMul: calibrated * (positiveFactor(equalizer?.penMul) ?? 1),
+    thickMul: enhanced * (positiveFactor(equalizer?.thickMul) ?? 1),
   }
 }

@@ -14,7 +14,7 @@ describe('parseTankopediaQuery', () => {
   it('空 query 得到默认状态', () => {
     expect(parseTankopediaQuery({})).toEqual({
       q: '', tier: '', nation: '', type: '', category: '', sort: 'tier', tank: null, config: null,
-      engine: null, track: null, shell: null, dev: '', eq: null, cons: null, prov: null, skills: {}, conditionalSkills: false, camo: false,
+      engine: null, track: null, shell: null, dev: '', eq: null, cons: null, prov: null, skills: {}, conditionalSkills: false, camo: false, equalize: false,
       upgrade: null, abilities: [],
     })
   })
@@ -92,11 +92,13 @@ describe('parseTankopediaQuery', () => {
     expect(parseTankopediaQuery({ tank: '5', cons: 'a,a,b,c,d,!!' }).cons).toEqual(['a', 'b', 'c', 'd'])
     expect(parseTankopediaQuery({ tank: '5', cons: '' }).cons).toEqual([])
     expect(parseTankopediaQuery({ tank: '5', camo: '0' }).camo).toBe(false)
+    expect(parseTankopediaQuery({ tank: '5', equalize: '1' }).equalize).toBe(true)
+    expect(parseTankopediaQuery({ tank: '5', equalize: '0' }).equalize).toBe(false)
   })
 
   it('配置器键只在详情态解析（列表态不保留别车残留）', () => {
-    expect(parseTankopediaQuery({ dev: '01', cons: 'a', camo: '1' })).toMatchObject({
-      shell: null, dev: '', cons: null, prov: null, camo: false,
+    expect(parseTankopediaQuery({ dev: '01', cons: 'a', camo: '1', equalize: '1' })).toMatchObject({
+      shell: null, dev: '', cons: null, prov: null, camo: false, equalize: false,
     })
   })
 })
@@ -111,7 +113,7 @@ describe('serializeTankopediaQuery', () => {
   it('往返保持一致', () => {
     const query = {
       q: 'e100', tier: '10', nation: 'germany', type: 'heavyTank', category: 'collector', sort: 'hp', tank: '9', config: '2',
-      engine: '1', track: '0', shell: '1', dev: '01-1', cons: 'afterburning,berserk', prov: 'ration', skills: 'smooth_driving:7,camouflage:3', camo: '1',
+      engine: '1', track: '0', shell: '1', dev: '01-1', cons: 'afterburning,berserk', prov: 'ration', skills: 'smooth_driving:7,camouflage:3', camo: '1', equalize: '1',
     }
     expect(serializeTankopediaQuery(parseTankopediaQuery(query))).toEqual(query)
   })
@@ -157,7 +159,7 @@ describe('sameTankopediaQuery / withTankopediaState', () => {
     const all = serializeTankopediaQuery({
       q: 'x', tier: 1, nation: 'a', type: 'b', category: 'regular', sort: 'hp', tank: 1, config: 0,
       engine: 0, track: 0, shell: 0, dev: '0', cons: [], prov: [], skills: { smooth_turn: 7 }, conditionalSkills: true, camo: true,
-      eq: [103], upgrade: 'top', abilities: [23],
+      eq: [103], equalize: true, upgrade: 'top', abilities: [23],
     })
     expect(Object.keys(all).sort()).toEqual([...TANKOPEDIA_QUERY_KEYS].sort())
   })

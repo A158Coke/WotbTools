@@ -1884,6 +1884,7 @@
     "perf_load_note": "The log depth buffer and armor highlight add rendering cost when turned on.",
     "perf_armor_highlight": "Sniper armor highlight",
     "perf_armor_highlight_hint": "While the recorder is scoped, colors the aimed enemy's armor for the current shell. Hidden when configuration, shell or equipment is uncertain. Default OFF.",
+    "equalizer_badge": "Equalizer",
     "perf_contact_shadows": "Tank contact shadows",
     "perf_contact_shadows_hint": "High / Ultra only; off by default and best on capable devices. The setting is kept across replays; lower quality only pauses the effect. Draws an approximate soft shadow under each tank following the map's sun direction. May add GPU load; not full real-time scene shadows (buildings and trees cast none).",
     "display_scene": "Scene",
@@ -1966,6 +1967,13 @@
     "reload": "Reload",
     "aim_time": "Aim time",
     "open3d_hint": "Armor values, effective thickness and penetration verdicts are authoritative in the 3D inspector.",
+    "equalize": {
+      "label": "Equalizer",
+      "hint": "Applies the client's Equalizer coefficients to HP, penetration, damage and armor (display only).",
+      "unavailable": "The client data does not include this vehicle in Equalizer mode.",
+      "noBonus": "Tier X participates in Equalizer without bonuses.",
+      "factors": "HP ×{hp} · Pen ×{pen} · Damage ×{dmg} · Armor ×{armor}"
+    },
     "configurator": {
       "upgrade_title": "Tier XI upgrades",
       "upgrade_stock": "Initial",

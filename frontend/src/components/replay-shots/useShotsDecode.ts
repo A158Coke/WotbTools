@@ -26,6 +26,7 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
   const authorEid = ref<number | null>(null)
   const recorderTankName = ref('')
   const battleStartRaw = ref(0)
+  const gameMode = ref('')
   let parseSeq = 0
   let parsedFile: File | null = null
   let decoding = Promise.resolve()
@@ -77,6 +78,7 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
     authorEid.value = null
     recorderTankName.value = ''
     battleStartRaw.value = 0
+    gameMode.value = ''
     shots.value = []
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
@@ -92,6 +94,7 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
         console.warn('pitch limits skipped:', e)
       }
       if (seq !== parseSeq) return
+      gameMode.value = typeof playback?.game_mode === 'string' ? playback.game_mode : ''
       const shellTablePromise = loadShellTable().catch(() => undefined)
       let outcome
       try {
@@ -154,6 +157,7 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
       shots.value = []
       recorderTankName.value = ''
       battleStartRaw.value = 0
+      gameMode.value = ''
       authorEid.value = null
       resetSelection()
       resetScope()
@@ -176,7 +180,7 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
   }
 
   return {
-    shots, parsing, err, authorError, othersError, authorEid, recorderTankName, battleStartRaw,
+    shots, parsing, err, authorError, othersError, authorEid, recorderTankName, battleStartRaw, gameMode,
     decode, invalidateForFile, beginDecode, dispose,
     parseSeqNow: () => parseSeq,
     parsedFileNow: () => parsedFile,

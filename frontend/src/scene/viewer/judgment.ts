@@ -51,6 +51,8 @@ export interface JudgmentDeps {
     effectiveCalibrated: EquipmentStateHandle['effectiveCalibrated']
     effectiveEnhanced: EquipmentStateHandle['effectiveEnhanced']
     shellPenMul: (shell: ShellSpec | null) => number
+    equalizerPenMul: () => number
+    equalizerDamageMul: () => number
     L: { partName?: (name: string) => string; shellUnavailable: string }
     showShotError: (msg: string) => void
     onJudgmentDistance?: (state: { exactDistance: number; distance: number; factor: number | null } | null) => void
@@ -79,7 +81,7 @@ export function createJudgment(deps: JudgmentDeps) {
         getSelectedShell, getShooterCaliber, getShooterData,
         isDestroyed, isShooterLoading, armorDebug,
         getModuleMeshes, getWorldMetersPerUnit,
-        equipmentCoeffs, effectiveCalibrated, effectiveEnhanced, shellPenMul,
+        equipmentCoeffs, effectiveCalibrated, effectiveEnhanced, shellPenMul, equalizerPenMul, equalizerDamageMul,
         L, showShotError, onJudgmentDistance,
     } = deps
     let __shotRayOrigin: THREE.Vector3 | null = null;
@@ -270,8 +272,10 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
             const pen = getSelectedShell() ? (getSelectedShell()!.penetration || 0) : 0;
             const trayShell = trayShellFor(getShooterData()?.mechanics, getSelectedShell());
             const trayFactor = trayShell ? damageFactorAt(trayShell.sectors, dist) : null;
+            // 并驾齐驱的伤害系数与穿深同属射手车，必须进入判定请求与结果卡。
+            const eqDamageMul = equalizerDamageMul();
             const dmg = trayShellDamage(
-                getSelectedShell() ? (getSelectedShell()!.damage || 0) : 0,
+                getSelectedShell() ? (getSelectedShell()!.damage || 0) * eqDamageMul : 0,
                 trayShell?.sectors,
                 dist,
             ) || 0;
@@ -280,7 +284,7 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
                 distance: Math.round(dist),
                 factor: trayFactor,
             });
-            const modDmg = getSelectedShell() ? (getSelectedShell()!.module_damage || 0) : 0;
+            const modDmg = getSelectedShell() ? (getSelectedShell()!.module_damage || 0) * eqDamageMul : 0;
             const caliber = resolveShotCaliber();
             const isHE = shellType === 'he';
             const eqCal = effectiveCalibrated(null);
@@ -346,9 +350,11 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
             hm.syncHeatOverlay();
 
             const requirePrimary = window.__worldPenMode === true;
+            // 并驾齐驱的穿深加成在这里并入原始穿深；calibrated/enhanced 仍由 penetration.js 处理，避免重复叠乘。
+            const eqPenMul = equalizerPenMul();
             const req: PenetrationRequest = {
                 shell_type: shellType, shell_type_id: getSelectedShell() ? (getSelectedShell()!.type_id ?? null) : null,
-                penetration: pen,
+                penetration: pen * eqPenMul,
                 caliber: caliber,
                 damage: dmg,
                 explosion_radius: isHE ? heRadius : 0,
@@ -360,7 +366,7 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
                 require_primary: requirePrimary,
                 distance_m: effDistM > 0 ? effDistM : undefined,
                 penetration_far: (getSelectedShell() && (getSelectedShell()!.penetration_far ?? 0) > 0)
-                    ? (getSelectedShell()!.penetration_far ?? undefined)
+                    ? ((getSelectedShell()!.penetration_far as number) * eqPenMul)
                     : undefined,
                 he_splash: heSplash,
                 he_splash_error: heSplashError,

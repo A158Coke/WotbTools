@@ -46,6 +46,47 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+function externalMesh(section: string, plateId: string): Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial())
+  mesh.userData.armorSection = section
+  mesh.userData.armorPlateId = plateId
+  mesh.userData.armorThickness = 25
+  return mesh
+}
+
+describe('populateSpacedArmorScene 模块种类标记（点击链 moduleVariant 同口径）', () => {
+  it('消耗材质用 0.25 表示履带、0.5 表示炮管', () => {
+    const m = mats()
+    const scene = new THREE.Scene()
+    populateSpacedArmorScene(scene, {
+      primary: [],
+      spaced: [],
+      external: [externalMesh('chassis', 'leftTrack'), externalMesh('gunBarrel', 'gun')],
+    }, m, 200, null)
+    const all = scene.children.filter((n): n is Mesh => (n as Mesh).isMesh)
+    const consumption = all.filter((n) => n.renderOrder === 4)
+    const depth = all.filter((n) => n.renderOrder === 3)
+    expect(consumption).toHaveLength(2)
+    expect(depth).toHaveLength(2)
+    expect(consumption.map((n) => (n.material as THREE.ShaderMaterial).uniforms.layerSelectClass.value)).toEqual([0.25, 0.5])
+    m.ctx.dispose()
+  })
+
+  it('间隙甲 clone 的 class=0（第二近层 pass 不按模块去重）', () => {
+    const m = mats()
+    const scene = new THREE.Scene()
+    populateSpacedArmorScene(scene, {
+      primary: [],
+      spaced: [spacedMesh(new THREE.BoxGeometry(1, 1, 1), 'hull', '6')],
+      external: [],
+    }, m, 200, null)
+    const clones = spacedClones(scene, m)
+    expect(clones).toHaveLength(1)
+    expect((clones[0].material as THREE.ShaderMaterial).uniforms.layerSelectClass.value).toBe(0)
+    m.ctx.dispose()
+  })
+})
+
 describe('populateSpacedArmorScene 同板去重装配', () => {
   it('闭合网格保持单 clone FrontSide、无 stencil 状态', () => {
     const m = mats()

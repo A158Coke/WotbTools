@@ -175,7 +175,7 @@ describe('ReplayShotsPane → 装甲查看器交接', () => {
     wrapper.unmount()
   })
 
-  it('行尾 3D 按钮无需先点行选中即可直达装甲查看器；连续点击不同发仅保留最新请求（viewerRequestSeq）', async () => {
+it('行尾 3D 按钮无需先点行选中即可直达装甲查看器；连续点击不同发仅保留最新请求（viewerRequestSeq）', async () => {
     const twoShots = {
       shots: [
         hitShot.shots[0],
@@ -204,6 +204,23 @@ describe('ReplayShotsPane → 装甲查看器交接', () => {
     resolvers[0].resolve({ view: 'agent-armor', shot: '2' })
     await flushPromises()
     expect(navigate).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('并驾齐驱回放：射击快照交接携带 game_mode，供查看器自动开启 equalize', async () => {
+    parseAgentPlaybackFromBytes.mockResolvedValue({ vehicles: [], game_mode: 'pure_equalizer' })
+    parseAgentShotsFromBytes.mockResolvedValue(hitShot)
+    const navigate = vi.fn()
+    const wrapper = await mountPane({ navigate })
+    observers.at(-1).emit(420)
+    await nextTick()
+    await wrapper.get('[data-testid="shot-row-2"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="shot-open-viewer"]').trigger('click')
+    await flushPromises()
+    expect(storeShotsForViewer).toHaveBeenCalledWith(
+      expect.any(Array), expect.objectContaining({ gameMode: 'pure_equalizer' }),
+    )
     wrapper.unmount()
   })
 

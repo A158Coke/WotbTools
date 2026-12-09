@@ -54,6 +54,8 @@ function openSpacedKey(node: Mesh): string {
 export function populateSpacedArmorScene(scene: Object3D, meshes: { primary: readonly Mesh[]; spaced: readonly Mesh[]; external: readonly Mesh[] }, mats: SpacedArmorSceneMats, pen: number, gunClipPlane: Plane | null | undefined): void {
   meshes.primary.forEach(function(node) {
     const c = addClone(scene, node, mats.omit, 0)
+    // 主甲 omit 是 RT 的终点，不是 HEAT 间隙链上的一层；第二近层深度 pass 必须排除它。
+    c.userData._primaryOmit = true
     tagStateClone(c, node)
   })
   const openSpacedKeys = meshes.spaced
@@ -109,8 +111,15 @@ export function populateSpacedArmorScene(scene: Object3D, meshes: { primary: rea
         return m
       })()
       : mats.externalDepth
-    const cmat = mats.externalMaterial(t, pen, clipped ? gunClipPlane : null)
+    const cmat = mats.externalMaterial(t, pen, clipped ? gunClipPlane : null) as Material & {
+      uniforms: { layerSelectClass: { value: number } }
+    }
     cmat.side = side
+    // 模块种类（与点击链 collectFilteredHits 的 moduleVariant 同口径）：
+    // 1=履带/chassis，2=炮管/gunBarrel。HEAT 按种类选首个命中，再共用于分层和聚合。
+    const layerClass = node.userData.armorSection === 'chassis' ? 1
+      : node.userData.armorSection === 'gunBarrel' ? 2 : 0
+    cmat.uniforms.layerSelectClass.value = layerClass / 4
     const od = addClone(scene, node, mats.omit, 3)
     od.material = dmat
     const cm2 = addClone(scene, node, cmat, 4)

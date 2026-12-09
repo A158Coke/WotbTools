@@ -70,7 +70,7 @@ export function installHarness(mocks) {
     mocks.fetch.mockResolvedValue({ shots })
     mocks.query.mockImplementation(async shot => ({ view: 'agent-armor', shot: String(shot.index), tank: String(shot.target_tank_id) }))
     mocks.init.mockImplementation(options => {
-      const scene = { destroy: vi.fn(), setDistance: vi.fn(), options, setPitchDeviceBonus: vi.fn(), setPitchDeviceAvailable: vi.fn(), setEquipmentOverride: vi.fn() }
+      const scene = { destroy: vi.fn(), setDistance: vi.fn(), options, setPitchDeviceBonus: vi.fn(), setPitchDeviceAvailable: vi.fn(), setEquipmentOverride: vi.fn(), setEqualizer: vi.fn(), equalizerAvailable: vi.fn(() => false), equalizerHasBonus: vi.fn(() => false) }
       scenes.push(scene)
       options.onLoadState({ state: 'ready' })
       return scene

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { bottomRight, wheel } from './browser-list-scroll.mjs'
+import { bottomRight, waitForListOwner, wheel } from './browser-list-scroll.mjs'
 
 const count = 50
 const date = '2026-11-01T00:00:00Z'
@@ -102,10 +102,27 @@ export async function publicListScroll(page, origin, report) {
 
     const mode = `document.querySelector(${JSON.stringify(selector)}).closest('[data-scroll-mode]').dataset.scrollMode`
     const action = tab === 'single' ? '.lb-download' : 'td:last-child'
-    if (await page.evaluate(mode) === 'main') {
-      await wheel(page, '#app > main', 0, await page.evaluate("document.querySelector('main').scrollHeight"))
-      await page.waitForValue("document.querySelector('main').scrollTop", y => y > 0)
-      report.push({ view: id, fallback: await verifyPageScroll(page, selector, action, 'main'), errors: [] })
+    if (await waitForListOwner(page, selector, true) === 'main') {
+      const scrollRange = await page.waitForValue(
+        "document.querySelector('main').scrollHeight - document.querySelector('main').clientHeight",
+        range => range > 0, { label: id + ' main has a vertical scroll range' },
+      )
+      // Chromium can ignore the first wheel gesture after changing the scroll owner.
+      // Re-hit-test before retrying and require the real gesture to move main.
+      const maxAttempts = 4
+      let wheelAttempts = 0
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        await wheel(page, '#app > main', 0, scrollRange)
+        wheelAttempts = attempt
+        try {
+          await page.waitForValue("document.querySelector('main').scrollTop", y => y > 0,
+            { timeout: 1000, label: id + ' real wheel moves main (attempt ' + attempt + ')' })
+          break
+        } catch (error) {
+          if (attempt === maxAttempts) throw error
+        }
+      }
+      report.push({ view: id, wheelAttempts, fallback: await verifyPageScroll(page, selector, action, 'main'), errors: [] })
     }
     if (tab === 'single' || tab === 'tournament') {
       await page.emulate({ ...initialViewport, height: 699, touch: false, deviceScaleFactor: 1 })

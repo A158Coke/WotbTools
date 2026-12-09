@@ -16,6 +16,7 @@ import { findComparisonReleaseMismatches } from './versionDiffReleaseCheck.js'
 import type { ComparisonReleaseMismatch } from './versionDiffReleaseCheck.js'
 import { encyclopediaParameterRows, needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
 import type { AppearanceChangeRow } from '../components/version-diff/versionDiffAppearance.js'
+import type { DiffEqualizerMeta, DiffEqualizerRow } from '../components/version-diff/equalizerTypes.js'
 import type { DiffChange } from '../components/version-diff/versionDiffFormat.js'
 import type { ArmorDiffDetail } from '../scene/viewer/armorComparisonModel.js'
 
@@ -86,6 +87,8 @@ export interface DiffResourceTable {
 
 export interface DiffSummary {
   gunHealth?: Array<DiffTankRow & { gun?: string; turret?: string; old?: unknown; new?: unknown }>
+  equalizer?: DiffEqualizerRow[]
+  equalizerMeta?: DiffEqualizerMeta
   itemChanges?: Record<string, DiffCatalogItemChange[]>
   appearanceAvailability?: Record<string, DiffAppearanceState>
   appearanceResources?: Record<string, Record<string, DiffResourceTable>>
@@ -167,6 +170,9 @@ export function useVersionDiffPage() {
     .filter(row => !row.vehicleScoped || row.affectedVehicles?.length))
   const modelIds = computed(() => new Set((summary.value?.modelOnly || []).map(row => row.id)))
   const gunHealthIds = computed(() => new Set((summary.value?.gunHealth || []).map(row => row.id)))
+  const equalizerRows = computed(() => summary.value?.equalizer || [])
+  // 空行不等于无变化：comparable=false（缺一侧表）或元数据缺失（旧 summary）要分开呈现。
+  const equalizerMeta = computed(() => summary.value?.equalizerMeta ?? null)
   const changedTanks = computed(() => {
     const ids = new Map<number, DiffTankRow>()
     for (const row of summary.value?.modelOnly || []) ids.set(row.id, { ...row, status: 'modelOnly' })
@@ -224,6 +230,7 @@ export function useVersionDiffPage() {
     ...lineup.value.map(section => ({ key: section.title, count: section.rows.length })),
     { key: 'versionDiff.log.stats', count: parameterTanks.value.length },
     { key: 'versionDiff.summary.armorChanged', count: armorTanks.value.length },
+    { key: 'versionDiff.summary.equalizerChanged', count: equalizerRows.value.length },
     { key: 'versionDiff.summary.mapsChanged', count: allMaps.value.length },
     { key: 'versionDiff.vehicleCard.globalAppearance', count: new Set(visibleAppearance.value.map(row => row.kind + ':' + row.id)).size },
   ].filter(item => item.count))
@@ -479,6 +486,7 @@ export function useVersionDiffPage() {
 
   return {
     catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
+    equalizerRows, equalizerMeta,
     paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery,
     armorSelection, mapDialog,
     pair, tankRows, changedTanks, armorTanks, lineup, tankSections, synopsis, visibleAppearance, modelIds,

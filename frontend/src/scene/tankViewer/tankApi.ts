@@ -2,7 +2,7 @@ import type { TankHost } from './sceneHost.js'
 import type { AppearanceSelection } from './appearance.js'
 
 type TankApiHost = Pick<TankHost, 'destroy' | 'retry' | 'isContextLost' | 'setCameraPreset' | 'setDistance'
-  | 'setShell' | 'setShooterConfig' | 'setEquipmentOverride'> & {
+  | 'setShell' | 'setShooterConfig' | 'setEquipmentOverride' | 'setEqualizer' | 'equalizerAvailable' | 'equalizerHasBonus'> & {
   appearance: Pick<TankHost['appearance'], 'select' | 'show'>
   dl: Pick<TankHost['dl'], 'canPick' | 'selectTank' | 'applyConfig' | 'setConfigUiVisible' | 'setShellUiVisible'>
   eqs: Pick<TankHost['eqs'], 'setPitchDeviceBonus' | 'setPitchDeviceAvailable'>
@@ -33,6 +33,9 @@ export function createTankApi(S: TankApiHost) {
     setShell: S.setShell,
     setShooterConfig: S.setShooterConfig,
     setEquipmentOverride: S.setEquipmentOverride,
+    setEqualizer: (on: boolean) => S.setEqualizer(on),
+    equalizerAvailable: () => S.equalizerAvailable(),
+    equalizerHasBonus: () => S.equalizerHasBonus(),
     setPitchDeviceBonus: (value: Parameters<typeof S.eqs.setPitchDeviceBonus>[0]) => S.eqs.setPitchDeviceBonus(value),
     setPitchDeviceAvailable: (value: boolean) => S.eqs.setPitchDeviceAvailable(value),
   }

@@ -57,6 +57,20 @@ describe('ArmorShotHud（右侧弹种与装备图标）', () => {
     expect(shells[0].penetration).toBe(200.49)
   })
 
+  it('并驾齐驱：HUD 弹种穿深与期望伤害按射手车五系数缩放', async () => {
+    data.fetchTankData.mockResolvedValueOnce({
+      configs: [{ shells: [{ type: 'ap', damage: 400, penetration: 200 }] }],
+      equalizer: { health: 1, penetration: 2, module_health: 1, damage: 1.5, armor: 1 },
+    })
+    const wrapper = mount(ArmorShotHud, { props: { shooterId: 1, equalize: false } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain('200mm')
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toMatch(/ · 400$/)
+    await wrapper.setProps({ equalize: true })
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toContain('400mm')
+    expect(wrapper.get('[data-testid="hud-shell-0"]').attributes('title')).toMatch(/ · 600$/)
+  })
+
   it('突击弹图标提示按当前距离计算期望伤害（APCR 专用）', async () => {
     data.fetchTankData.mockResolvedValueOnce({
       mechanics: [{
