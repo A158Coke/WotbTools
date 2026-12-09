@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { Plane, Side, ShaderMaterial } from 'three'
 import { RC_GLSL_CONST, RC_GLSL_FUNCS } from '../armorCollisionPack.js'
 import { PBR_FRAG, PBR_VERT } from './armorPrimaryShader.js'
+import { HEAT_DEPTH_EPSILON_GLSL } from './heatModuleHits.js'
 export { PBR_FRAG, PBR_VERT }
 
 const EXTERNAL_VERT = `
@@ -17,20 +18,14 @@ const LAYER_SELECTION_GLSL = `
     uniform float layerSelectMode;
     uniform highp sampler2D layerPrimaryDepth;
     uniform highp sampler2D layerNearDepth;
-    uniform sampler2D layerNearColor;
     uniform float layerSelectClass;
     uniform vec2 resolution;
     void selectSpacedLayer() {
       if (layerSelectMode < 0.5) return;
       vec2 uv = gl_FragCoord.xy / resolution;
       // 深度纹理为 24 位。留出约两个量化单位，避免同一表面在下一层重现。
-      if (gl_FragCoord.z >= texture2D(layerPrimaryDepth, uv).r - 1e-7) discard;
-      if (layerSelectMode > 1.5) {
-        if (gl_FragCoord.z <= texture2D(layerNearDepth, uv).r + 1e-7) discard;
-        vec4 nearLayer = texture2D(layerNearColor, uv);
-        if ((layerSelectClass == 0.25 && nearLayer.g > 0.5)
-            || (layerSelectClass == 0.5 && nearLayer.a > 0.4)) discard;
-      }
+      if (gl_FragCoord.z >= texture2D(layerPrimaryDepth, uv).r - ${HEAT_DEPTH_EPSILON_GLSL}) discard;
+      if (layerSelectMode > 1.5 && gl_FragCoord.z <= texture2D(layerNearDepth, uv).r + ${HEAT_DEPTH_EPSILON_GLSL}) discard;
     }
 `;
 
@@ -39,7 +34,6 @@ function layerSelectionUniforms() {
         layerSelectMode: { value: 0 },
         layerPrimaryDepth: { value: null },
         layerNearDepth: { value: null },
-        layerNearColor: { value: null },
         layerSelectClass: { value: 0 },
         resolution: { value: new THREE.Vector2(1, 1) },
     };
@@ -54,10 +48,7 @@ const EXTERNAL_FRAG = `
       #include <clipping_planes_fragment>
       selectSpacedLayer();
       // R = 该层总消耗（模块 flat 也计入 R）；B 仅标记模块子集，供 RT1 读取。
-      // 层选择的 G 标记履带，A 保留模块种类的最大值（0.5=炮管）。两个通道能同时记录
-      // 落在同一深度的履带与炮管，让下一层各自排除已命中的种类。
-      float trackFlag = layerSelectMode > 0.5 && layerSelectClass == 0.25 ? 1.0 : 0.0;
-      gl_FragColor = vec4(thickness / penetration, trackFlag, thickness / penetration,
+      gl_FragColor = vec4(thickness / penetration, 0.0, thickness / penetration,
                           layerSelectMode > 0.5 ? layerSelectClass : 1.0);
     }
 `;
@@ -137,8 +128,7 @@ const SPACED_FRAG = `
         : normalization;
       // 与 resolveLayerGeometry 同一 1e-6 余弦下界，防掠射角 inf/负厚度。
       highp float finalThick = thickness / max(cos(max(0.0, angle - finalNorm)), 1e-6);
-      gl_FragColor = vec4(finalThick / penetration, layerSelectMode > 0.5 ? 0.0 : 1.0, 0.0,
-                          layerSelectMode > 0.5 ? layerSelectClass : 1.0);
+      gl_FragColor = vec4(finalThick / penetration, 1.0, 0.0, 1.0);
     }
 `;
 const SPACED_STATE_FRAG = `

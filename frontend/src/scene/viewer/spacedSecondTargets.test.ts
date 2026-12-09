@@ -37,6 +37,25 @@ describe('HEAT 分层目标', () => {
     targets.dispose()
   })
 
+  it('模块首个命中目标按需创建，并随 HEAT 目标重用、缩放和释放', () => {
+    const targets = createSpacedSecondTargets(renderer, () => true, () => true)
+    expect(targets.ensure()!.moduleHits).toBeNull()
+    const hits = targets.ensure(true)!.moduleHits!
+    expect(targets.ensure(true)!.moduleHits).toBe(hits)
+    expect(hits.targets).toHaveLength(2)
+    targets.sync(80, 48)
+    const disposals = hits.targets.flatMap(rt => {
+      expect(rt.width).toBe(80)
+      expect(rt.depthTexture?.height).toBe(48)
+      return [vi.spyOn(rt, 'dispose'), vi.spyOn(rt.depthTexture!, 'dispose')]
+    })
+    const disposeComposite = vi.spyOn(hits, 'dispose')
+    targets.dispose()
+    for (const dispose of [...disposals, disposeComposite]) expect(dispose).toHaveBeenCalledOnce()
+    expect(targets.ensure()!.moduleHits).toBeNull()
+    targets.dispose()
+  })
+
   it('非 HEAT 不创建目标', () => {
     const targets = createSpacedSecondTargets(renderer, () => true, () => false)
     expect(targets.ensure()).toBeNull()

@@ -69,24 +69,40 @@ function updatePenetrationDistanceUniforms() {
             apply(spacedStateScene);
         }
 
-function renderSpacedSecondPass() {
+function renderHeatSpacedArmor(aggregate: THREE.WebGLRenderTarget) {
     const scene = getSpacedArmorScene();
     const targets = scene && ensureSpacedSecondTargets();
     if (!scene || !targets) return null;
 
     const renderer = getRenderer();
     const camera = getCamera();
-    const savedTarget = renderer.getRenderTarget();
-    const savedAutoClear = renderer.autoClear;
-    const savedClearColor = renderer.getClearColor(new THREE.Color());
-    const savedClearAlpha = renderer.getClearAlpha();
     const visibleMeshes: THREE.Mesh[] = [];
     scene.traverseVisible((node) => {
         const mesh = node as THREE.Mesh;
         if (mesh.isMesh) visibleMeshes.push(mesh);
     });
+    const plateMeshes = new Set<THREE.Mesh>();
+    const moduleKinds = new Map<THREE.Mesh, number>();
     const selectedMaterials = new Set<THREE.ShaderMaterial>();
+    for (const mesh of visibleMeshes) {
+        const mat = mesh.material as THREE.ShaderMaterial;
+        if (!mat.uniforms?.layerSelectMode) continue;
+        selectedMaterials.add(mat);
+        const kind = mat.uniforms.layerSelectClass.value as number;
+        if (kind > 0) moduleKinds.set(mesh, kind);
+        else plateMeshes.add(mesh);
+    }
+    if (moduleKinds.size) ensureSpacedSecondTargets(true);
     const { near, second, primary } = targets;
+    const moduleHits = moduleKinds.size ? targets.moduleHits : null;
+
+    const savedTarget = renderer.getRenderTarget();
+    const savedAutoClear = renderer.autoClear;
+    const savedClearColor = renderer.getClearColor(new THREE.Color());
+    const savedClearAlpha = renderer.getClearAlpha();
+    const savedMaterials = [...selectedMaterials].map(mat => ({
+        mat, blending: mat.blending, colorWrite: mat.colorWrite, depthWrite: mat.depthWrite, depthFunc: mat.depthFunc,
+    }));
 
     try {
         renderer.autoClear = true;
@@ -95,67 +111,71 @@ function renderSpacedSecondPass() {
         for (const mesh of visibleMeshes) mesh.visible = !!mesh.userData._primaryOmit;
         renderer.render(scene, camera);
 
-        for (const mesh of visibleMeshes) {
-            const mat = mesh.material as THREE.ShaderMaterial;
-            mesh.visible = !!mat.uniforms?.layerSelectMode;
-            if (mesh.visible) selectedMaterials.add(mat);
-        }
-        const savedMaterials = [...selectedMaterials].map(mat => ({
-            mat, blending: mat.blending, colorWrite: mat.colorWrite, depthWrite: mat.depthWrite,
-            depthFunc: mat.depthFunc, blendEquation: mat.blendEquation, blendEquationAlpha: mat.blendEquationAlpha,
-            blendSrc: mat.blendSrc, blendDst: mat.blendDst,
-            blendSrcAlpha: mat.blendSrcAlpha, blendDstAlpha: mat.blendDstAlpha,
-        }));
-        try {
-            const needsStencil = savedMaterials.some(({ mat }) => mat.stencilZPass === THREE.ReplaceStencilOp);
-            renderer.autoClear = false;
-            for (const target of [near, second]) {
+        if (moduleHits) {
+            // 每种模块使用独立的深度缓冲。LessDepth 只保留最近命中，等深时保留先绘制的命中。
+            for (const mesh of moduleKinds.keys()) {
+                const mat = mesh.material as THREE.ShaderMaterial;
+                mat.uniforms.layerSelectMode.value = 1;
+                mat.uniforms.layerPrimaryDepth.value = primary.depthTexture;
+                mat.uniforms.resolution.value.set(primary.width, primary.height);
+                mat.blending = THREE.NoBlending;
+                mat.depthWrite = true;
+                mat.depthFunc = THREE.LessDepth;
+            }
+            for (const [index, target] of moduleHits.targets.entries()) {
+                for (const mesh of visibleMeshes) mesh.visible = moduleKinds.get(mesh) === (index + 1) / 4;
                 renderer.setRenderTarget(target);
-                renderer.clear(true, true, true);
-                for (const { mat, depthFunc } of savedMaterials) {
-                    mat.uniforms.layerSelectMode.value = 1;
-                    mat.uniforms.layerPrimaryDepth.value = primary.depthTexture;
-                    mat.uniforms.resolution.value.set(target.width, target.height);
-                    mat.blending = THREE.NoBlending;
-                    mat.depthFunc = depthFunc;
-                    mat.depthWrite = false;
-                    mat.colorWrite = false;
-                }
-                // 正面在任一层深度范围外也要写同板 stencil 位，但主甲之后的正面不得遮住背面。
-                if (needsStencil) renderer.render(scene, camera);
-                const isSecond = target === second;
-                for (const { mat } of savedMaterials) {
-                    mat.uniforms.layerSelectMode.value = isSecond ? 2 : 1;
-                    mat.uniforms.layerNearDepth.value = isSecond ? near.depthTexture : null;
-                    mat.uniforms.layerNearColor.value = isSecond ? near.texture : null;
-                    mat.depthWrite = true;
-                }
-                renderer.render(scene, camera);
-                // 只累计落在已选深度的片元，保留同板正背面 stencil。RGB 纯加，A 保留最大模块编码。
-                for (const { mat } of savedMaterials) {
-                    mat.depthFunc = THREE.EqualDepth;
-                    mat.depthWrite = false;
-                    mat.colorWrite = true;
-                    mat.blending = THREE.CustomBlending;
-                    mat.blendEquation = THREE.AddEquation;
-                    mat.blendSrc = THREE.OneFactor;
-                    mat.blendDst = THREE.OneFactor;
-                    mat.blendEquationAlpha = THREE.MaxEquation;
-                    mat.blendSrcAlpha = THREE.OneFactor;
-                    mat.blendDstAlpha = THREE.OneFactor;
-                }
                 renderer.render(scene, camera);
             }
-        } finally {
-            for (const { mat, ...state } of savedMaterials) {
-                Object.assign(mat, state);
-                mat.uniforms.layerSelectMode.value = 0;
-                mat.uniforms.layerPrimaryDepth.value = null;
-                mat.uniforms.layerNearDepth.value = null;
-                mat.uniforms.layerNearColor.value = null;
+        }
+
+        // 保留 RT0 的物理接触点深度。模块的颜色只由上述首个命中写入。
+        for (const mesh of visibleMeshes) mesh.visible = !moduleKinds.has(mesh);
+        renderer.setRenderTarget(aggregate);
+        renderer.render(scene, camera);
+        renderer.autoClear = false;
+        moduleHits?.draw(renderer, camera, 'aggregate');
+
+        for (const mesh of visibleMeshes) mesh.visible = plateMeshes.has(mesh);
+        const plateMaterials = savedMaterials.filter(({ mat }) => mat.uniforms.layerSelectClass.value === 0);
+        const needsStencil = plateMaterials.some(({ mat }) => mat.stencilZPass === THREE.ReplaceStencilOp);
+        for (const target of [near, second]) {
+            renderer.setRenderTarget(target);
+            renderer.clear(true, true, true);
+            const previousDepth = target === second ? near.depthTexture : null;
+            for (const { mat, depthFunc } of plateMaterials) {
+                mat.uniforms.layerSelectMode.value = 1;
+                mat.uniforms.layerPrimaryDepth.value = primary.depthTexture;
+                mat.uniforms.resolution.value.set(target.width, target.height);
+                mat.depthFunc = depthFunc;
+                mat.depthWrite = false;
+                mat.colorWrite = false;
             }
+            // 正面在任一层深度范围外也要写同板 stencil 位，但主甲之后的正面不得遮住背面。
+            if (needsStencil) renderer.render(scene, camera);
+            for (const { mat } of plateMaterials) {
+                mat.uniforms.layerSelectMode.value = previousDepth ? 2 : 1;
+                mat.uniforms.layerNearDepth.value = previousDepth;
+                mat.depthWrite = true;
+            }
+            renderer.render(scene, camera);
+            moduleHits?.draw(renderer, camera, 'depth', previousDepth);
+            for (const { mat } of plateMaterials) {
+                mat.depthFunc = THREE.EqualDepth;
+                mat.depthWrite = false;
+                mat.colorWrite = true;
+                mat.blending = THREE.AdditiveBlending;
+            }
+            renderer.render(scene, camera);
+            moduleHits?.draw(renderer, camera, 'color', previousDepth);
         }
     } finally {
+        for (const { mat, ...state } of savedMaterials) {
+            Object.assign(mat, state);
+            mat.uniforms.layerSelectMode.value = 0;
+            mat.uniforms.layerPrimaryDepth.value = null;
+            mat.uniforms.layerNearDepth.value = null;
+        }
         for (const mesh of visibleMeshes) mesh.visible = true;
         renderer.setClearColor(savedClearColor, savedClearAlpha);
         renderer.autoClear = savedAutoClear;
@@ -188,14 +208,16 @@ function renderSpacedArmorPass() {
                 getRenderer().render(spacedStateScene, getCamera());
             }
             const rtIsFloat = spacedRTFloatCapable();
-            getRenderer().autoClear = true;
-            getRenderer().setRenderTarget(rt);
-            getRenderer().setClearColor(0x000000, 0);
-            getRenderer().render(spacedArmorScene, getCamera());
+            const heatLayers = renderHeatSpacedArmor(rt);
+            if (!heatLayers) {
+                getRenderer().autoClear = true;
+                getRenderer().setRenderTarget(rt);
+                getRenderer().setClearColor(0x000000, 0);
+                getRenderer().render(spacedArmorScene, getCamera());
+            }
             getRenderer().autoClear = false;
             getRenderer().setRenderTarget(null);
             getRenderer().clear(true, true, true);
-            const heatLayers = renderSpacedSecondPass();
             const inject = (obj: THREE.Object3D) => { obj.traverse(function(node){
                 const mesh = node as THREE.Mesh;
                 const mat = mesh.material as THREE.ShaderMaterial | undefined;

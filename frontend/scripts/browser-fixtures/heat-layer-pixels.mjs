@@ -120,7 +120,8 @@ export function probeHeatLayerPixels(floatCapable = true) {
   try {
     if (!floatCapable) {
       const track = runCase([], makePlate(4.08, 35, 0, 'hull'), [
-        makePlate(2, 20, 'leftTrack', 'chassis'), makePlate(2.4, 20, 'rightTrack', 'chassis'),
+        makePlate(2, 20, 'leftTrack', 'chassis'), makePlate(2, 40, 'rightTrack', 'chassis'),
+        makePlate(2.4, 30, 'rightTrack', 'chassis'),
       ])
       const coplanarModules = runCase([], makePlate(4.08, 35, 0, 'hull'), [
         makePlate(2, 20, 'leftTrack', 'chassis'), makePlate(2, 35, 'gun', 'gunBarrel'),
@@ -147,7 +148,17 @@ export function probeHeatLayerPixels(floatCapable = true) {
       makePlate(2, 60, 2),
       makePlate(2, 60, 3),
     ], makePlate(2.8, 20, 0, 'hull'))
-    return { openPlate, closePlates, coplanarNear, coplanarSecond }
+    const duplicateTrack = runCase([], makePlate(3, 60, 0, 'hull'), [
+      makePlate(2, 60, 'leftTrack', 'chassis'), makePlate(2, 80, 'rightTrack', 'chassis'),
+    ])
+    const duplicateGun = runCase([makePlate(1.75, 10, 1)], makePlate(3, 45, 0, 'hull'), [
+      makePlate(2, 60, 'gun', 'gunBarrel'), makePlate(2, 80, 'gun', 'gunBarrel'),
+    ])
+    const distinctModules = runCase([], makePlate(2.9, 60, 0, 'hull'), [
+      makePlate(2, 20, 'leftTrack', 'chassis'), makePlate(2.4, 20, 'rightTrack', 'chassis'),
+      makePlate(2.4, 35, 'gun', 'gunBarrel'), makePlate(2.6, 35, 'gun', 'gunBarrel'),
+    ])
+    return { openPlate, closePlates, coplanarNear, coplanarSecond, duplicateTrack, duplicateGun, distinctModules }
   } finally {
     renderer.setRenderTarget(null)
     targets.dispose()
