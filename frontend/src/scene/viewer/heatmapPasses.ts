@@ -135,7 +135,8 @@ function secondDepthMaterialFor(node: THREE.Mesh): THREE.ShaderMaterial {
  * penetration.js 的逐层顺序重放 HEAT 衰减，而不是只看聚合厚度。
  */
 function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: THREE.WebGLRenderTarget,
-    depthTexture: THREE.Texture, width: number, height: number, dedupeSamePlate = false): void {
+    depthTexture: THREE.Texture, width: number, height: number, dedupeSamePlate = false,
+    nearClassTexture: THREE.Texture | null = null): void {
     const renderer = getRenderer();
     const savedTarget = renderer.getRenderTarget();
     const savedAutoClear = renderer.autoClear;
@@ -162,6 +163,12 @@ function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: T
             uniforms.layerSelectDepth.value = depthTexture;
             uniforms.layerSelectEnabled.value = 0;
             uniforms.resolution.value.set(width, height);
+            // 第二层消耗选择：复用第二近层深度 pass 的模块排除条件，避免与最近层同
+            // 种类的重复表面（落在目标层 ±1e-6 窗口内）再次计入 c2。
+            if (nearClassTexture) {
+                uniforms.layerSelectNearClass.value = nearClassTexture;
+                uniforms.layerSelectClassDedup.value = 1;
+            }
             touched.push(mat as THREE.ShaderMaterial);
         }
     }
@@ -219,6 +226,8 @@ function renderSelectedLayer(scene: THREE.Scene, meshes: THREE.Mesh[], target: T
         for (const mat of touched) {
             mat.uniforms.layerSelectEnabled.value = 0;
             mat.uniforms.layerSelectDepth.value = null;
+            mat.uniforms.layerSelectNearClass.value = null;
+            mat.uniforms.layerSelectClassDedup.value = 0;
         }
         depthBuffer.setClear(1);
         renderer.setClearColor(savedClearColor, savedClearAlpha);
@@ -294,7 +303,8 @@ function renderSpacedSecondPass(): { second: boolean; layers: boolean } {
                 for (const { mesh, material } of swapped) mesh.material = material;
                 swapped.length = 0;
                 if (layerSecond) {
-                    renderSelectedLayer(scene, layers, layerSecond, rt.depthTexture, rt.width, rt.height, true);
+                    renderSelectedLayer(scene, layers, layerSecond, rt.depthTexture, rt.width, rt.height, true,
+                        layerNear ? layerNear.texture : null);
                 }
                 return { second: true, layers: layersValid };
             } finally {

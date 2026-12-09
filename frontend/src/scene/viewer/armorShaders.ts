@@ -18,6 +18,8 @@ const EXTERNAL_FRAG = `
     uniform sampler2D layerSelectDepth;
     uniform float layerSelectEnabled;
     uniform float layerSelectClass;
+    uniform sampler2D layerSelectNearClass;
+    uniform float layerSelectClassDedup;
     uniform vec2 resolution;
     #include <clipping_planes_pars_fragment>
     void main() {
@@ -28,6 +30,13 @@ const EXTERNAL_FRAG = `
       if (layerSelectEnabled > 0.5) {
         float sd = texture2D(layerSelectDepth, gl_FragCoord.xy / resolution).r;
         if (abs(gl_FragCoord.z - sd) > 1e-6) discard;
+        // 第二层消耗选择复用第二近层深度 pass 的模块排除条件：最近层是履带/炮管时，
+        // 同种类的重复表面即使落在第二层的 ±1e-6 深度窗口内也不得计入 c2
+        // （模块消耗材质不写深度，无法靠深度测试遮挡）。
+        if (layerSelectClassDedup > 0.5) {
+          float nc = texture2D(layerSelectNearClass, gl_FragCoord.xy / resolution).a;
+          if (nc > 0.5 && abs(nc - layerSelectClass) < 0.5) discard;
+        }
       }
       // R = 该层总消耗（模块 flat 也计入 R）；B 仅标记模块子集，供 RT1 读取。
       // A = 模块种类（1=履带/chassis，2=炮管/gun，0=装甲板），只在层选择 pass 写入：
@@ -60,6 +69,7 @@ export function externalMaterial(thickness: number, penetration: number | null |
             thickness: { value: thickness }, penetration: { value: penetration || 200 },
             layerSelectDepth: { value: null }, layerSelectEnabled: { value: 0 },
             layerSelectClass: { value: 0 },
+            layerSelectNearClass: { value: null }, layerSelectClassDedup: { value: 0 },
             resolution: { value: new THREE.Vector2(1, 1) },
         },
     });
@@ -93,6 +103,8 @@ const SPACED_FRAG = `
     uniform sampler2D layerSelectDepth;
     uniform float layerSelectEnabled;
     uniform float layerSelectClass;
+    uniform sampler2D layerSelectNearClass;
+    uniform float layerSelectClassDedup;
     uniform vec2 resolution;
     void main() {
       if (layerSelectEnabled > 0.5) {
@@ -279,6 +291,7 @@ export function createArmorShaderContext() {
             caliber: { value: 120 }, ricochet: { value: 70 * Math.PI / 180 }, normalization: { value: 0 },
             layerSelectDepth: { value: null }, layerSelectEnabled: { value: 0 },
             layerSelectClass: { value: 0 },
+            layerSelectNearClass: { value: null }, layerSelectClassDedup: { value: 0 },
             resolution: { value: new THREE.Vector2(1, 1) },
             rcThickMul: rcUniforms.rcThickMul,
             rcEnabled: rcUniforms.rcEnabled,

@@ -135,7 +135,7 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(passSource).toContain('dedupeSamePlate')
     expect(passSource).toContain('renderer.clear(true, true, false)')
     expect(passSource).toContain('mat.colorWrite = false')
-    expect(passSource).toContain('layerSecond, rt.depthTexture, rt.width, rt.height, true)')
+    expect(passSource).toContain('layerSecond, rt.depthTexture, rt.width, rt.height, true,')
   })
 
   it('首次 HEAT 渲染必须先 ensure 层目标再取 RT（空引用短路会永远不建）', () => {
@@ -182,6 +182,14 @@ describe('HEAT 逐 gap 衰减（第二近层深度）', () => {
     expect(passSource).toContain('nearClass')
     expect(passSource).toContain('classDedupEnabled')
     expect(passSource).toContain('abs(nc - layerClass) < 0.5')
+    // 第二层消耗选择也要复用同一模块排除：同种类重复表面即使落在目标层
+    // ±1e-6 深度窗口内（例如 near 履带 d、重复表面 d+2.2e-6、有效板 d+2.5e-6）
+    // 也不得计入 c2（模块消耗材质不写深度，深度测试挡不住）。
+    expect(armorShadersSource).toContain('layerSelectNearClass')
+    expect(armorShadersSource).toContain('layerSelectClassDedup')
+    expect(passSource).toContain('uniforms.layerSelectNearClass.value = nearClassTexture')
+    expect(passSource).toContain('uniforms.layerSelectClassDedup.value = 1')
+    expect(passSource).toContain('layerNear ? layerNear.texture : null')
     // 最近层选择必须先于第二近层 pass（class 通道是后者的输入）。
     const nearSel = passSource.indexOf('layerNear, nearRT.depthTexture')
     const swap = passSource.indexOf('secondMat.uniforms.nearClass')
