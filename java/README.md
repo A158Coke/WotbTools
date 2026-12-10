@@ -20,8 +20,8 @@
 > 车辆库 `common/tankopedia-tier{1..10}.json` 与地图名映射 `common/map_names.json`（仓库根的共享目录）都会在 `wotb-core` 构建时自动复制到 classpath，无需在模块内再放副本。
 
 联赛直播回放目录由 `wotb-web` 的 tournament 域内 `Broadcast*` 独立管理，公开 API 为
-`/api/tournament-broadcasts/**`，管理 API 为 `/api/admin/tournament-broadcasts/**`（真实
-`wotbtools-admin`）。它不关联积分榜赛事，五服／季赛／分类／根节点规则见
+`/api/tournament-broadcasts/**`，管理 API 为 `/api/admin/tournament-broadcasts/**`（联赛管理员
+`tournament-admin` 或全站管理员 `wotbtools-admin`）。它不关联积分榜赛事，五服／季赛／分类／根节点规则见
 [功能契约](../docs/features/league-broadcasts.md)，可选 COS 封面配置和回收见
 [运维说明](../docs/operations/league-broadcast-covers.md)。
 

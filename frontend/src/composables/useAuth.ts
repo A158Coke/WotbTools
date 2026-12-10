@@ -297,7 +297,8 @@ const isContentAdmin = computed(() => contentAdminAllowed({ authenticated, token
 
 export function leagueBroadcastAdminAllowed(auth: AuthRoleSource = useAuth()) {
   const roles = auth.tokenParsed.value?.realm_access?.roles
-  return auth.authenticated.value && Array.isArray(roles) && roles.includes('wotbtools-admin')
+  return auth.authenticated.value && Array.isArray(roles)
+    && (roles.includes('tournament-admin') || roles.includes('wotbtools-admin'))
 }
 const isLeagueBroadcastAdmin = computed(() => leagueBroadcastAdminAllowed({ authenticated, tokenParsed }))
 

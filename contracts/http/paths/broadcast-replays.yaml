@@ -62,7 +62,7 @@
             schema:
               $ref: "../openapi.yaml#/components/schemas/ApiError"
       "403":
-        description: "Real site administrator required"
+        description: "Tournament administrator or site administrator required"
         content:
           application/json:
             schema:
@@ -143,7 +143,7 @@
             schema:
               $ref: "../openapi.yaml#/components/schemas/ApiError"
       "403":
-        description: "Real site administrator required"
+        description: "Tournament administrator or site administrator required"
         content:
           application/json:
             schema:

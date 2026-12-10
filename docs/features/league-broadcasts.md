@@ -5,9 +5,10 @@
 折叠侧边栏采用三语短标题，完整名称仍供辅助技术读取。
 5.0 起页面为单页版式：主题主视觉页头之下是同一顶栏——区服分段（`broadcast-server-*`）、赛季下拉（`broadcast-season-select`，按年份倒序）、显示时区与管理操作；赛段（积分赛 / 八强 / 四强）是页签并标轮数与回放数；左侧轮次列表、右侧 16:9 封面视频网格（标题、日期 / 赛日 / 组号 / 视角、队伍，点开外链到原地址）。小屏轮次变横向胶囊，视频变左图右文列表。进入页面时区服缺省第一个（国服）、赛季缺省最新一届，缺省选择用 `router.replace` 写进 URL，不新增历史记录；原来的区服大卡片与地球 SVG 已删除。
 区服英文名称为 `CN Server / APAC Server / NA Server / EU Server / Lesta`。
-访客无需登录，真实 `wotbtools-admin` 在同一页面增加管理按钮和表单；积分榜专属
-`tournament-admin` 或 HoF 角色不授予本功能管理权限。本地开发同样只认真实 token 中的
-`wotbtools-admin`，URL 参数不能提升权限。后端对每个管理请求独立校验角色。
+访客无需登录，真实 `tournament-admin`（联赛管理员）或全站 `wotbtools-admin` 在同一页面增加
+管理按钮和表单；名人堂 `HoF-admin`、内容 `content-admin` 与普通用户不授予本功能管理权限。
+本地开发同样只认真实 token 中的联赛管理角色，URL 参数不能提升权限。后端对每个管理请求独立
+校验角色。
 
 ## 浏览与录入
 
@@ -72,7 +73,7 @@ Android 通过现有业务 API URL resolver 读取图片，不能把 `/api/...` 
 - HTTP SSOT：`contracts/http/openapi.yaml` 的 `Broadcast*` schema，仅保留现代三语及时间结构。
 - 赛事同页读取：`GET /api/tournament-broadcasts/seasons/{id}/contents` 返回同一 repeatable-read 快照中的 `season/categories/nodes/defaultTimeZone/replayStarts/coverUploadAvailable`；子类型复用现有契约。分类整类删除使用管理路径 `categories/{id}/deletion-preview` 与 `DELETE categories/{id}?expectedVersion=...&confirm=true`，复用季赛锁和封面解除引用流程。
 - 公开 API：统一 `/api/tournament-broadcasts`、`/seasons/{id}`、`/categories/{id}`。分类返回既有 `BroadcastTimedCategoryView`，包含 `data`、`defaultTimeZone`、`replayStarts`，不重新设计字段；封面路径保持 `/api/tournament-broadcasts/covers/{id}`。
-- 管理 API：统一 `/api/admin/tournament-broadcasts/**`；回放保存使用既有 `BroadcastTimedReplaySave`，明确传 `replay` 与 `startsAt`。真实全站管理员角色及赛事版本保护所有树内写操作。旧版本路径、旧单名/文字小组请求及对应格式转换已移除。
+- 管理 API：统一 `/api/admin/tournament-broadcasts/**`；回放保存使用既有 `BroadcastTimedReplaySave`，明确传 `replay` 与 `startsAt`。联赛管理员（或全站管理员）角色及赛事版本保护所有树内写操作。旧版本路径、旧单名/文字小组请求及对应格式转换已移除。
 - 持久模型：Business API 的 tournament 域内 `Broadcast*`，独立 `tournament_broadcast_*` 表，
   不引用积分榜 `TournamentEvent`；Flyway V33 创建结构，V38增加三语名称，V39规范小组号，V40初始化已核实分场回放。
 - 前端：`useLeagueBroadcasts` 是公共数据和请求生命周期唯一 owner；API 模块负责 Bearer、错误、

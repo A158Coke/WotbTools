@@ -417,7 +417,7 @@ Keycloak 登录页为 V8 Unified Theme（深色=Battlefield/浅色=Minimal、深
 
 ## API / DTO / 权限约定
 
-积分赛应用只检查 `tournament-admin`；全站 `wotbtools-admin` 由 Keycloak 复合角色继承此权限，前端入口、业务管理 API 和独立 AI 识别共用此权限边界；内容域管理使用独立的 `content-admin`（与积分赛 `tournament-admin` 完全分离）。该专属角色不授予其它管理权限，也不是默认角色。规则细节见 [`features/tournament-points.md`](features/tournament-points.md) 与 [`features/bilibili-creators.md`](features/bilibili-creators.md)。
+积分赛应用只检查 `tournament-admin`；全站 `wotbtools-admin` 由 Keycloak 复合角色继承此权限，前端入口、业务管理 API 和独立 AI 识别共用此权限边界；同属联赛域的联赛直播目录（`/api/admin/tournament-broadcasts/**`）由 `tournament-admin` 与 `wotbtools-admin` 共同维护；内容域管理使用独立的 `content-admin`（与积分赛 `tournament-admin` 完全分离）。该专属角色不授予其它管理权限，也不是默认角色。规则细节见 [`features/tournament-points.md`](features/tournament-points.md) 与 [`features/bilibili-creators.md`](features/bilibili-creators.md)。
 
 API 只输出稳定英文 key/enum。前端 `player_labels` / `agg_labels` 渲染三语；Excel 继续使用中文表头。新增任何 `code/error/warningCode` 必须同步三语 `api_codes/api_errors`。
 

@@ -212,6 +212,25 @@ class SecurityConfigTest {
                 .andExpect(status().isOk());
     }
 
+    /**
+     * 联赛直播目录与积分赛同属联赛域：`tournament-admin` 与 `wotbtools-admin` 都能维护，
+     * 其余领域角色（HoF / 内容 / 普通用户）仍被拒绝。
+     */
+    @Test
+    void broadcastRealmRoleAcceptsLeagueAndSiteAdministrators() throws Exception {
+        final String path = "/api/admin/tournament-broadcasts/probe";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        for (final String role : List.of("tournament-admin", "wotbtools-admin")) {
+            mvc.perform(get(path).with(jwt().authorities(new SimpleGrantedAuthority("ROLE_" + role))))
+                    .andExpect(status().isOk());
+        }
+        for (final String role : List.of("HoF-admin", "content-admin", "wotbtools-user")) {
+            mvc.perform(get(path).with(jwt().authorities(new SimpleGrantedAuthority("ROLE_" + role))))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    /** HoF-admin 只管理名人堂；wotbtools-admin 拥有全部 admin 权限。 */
     @Test
     void hofAdminRoleGatesAreExact() throws Exception {
         mvc.perform(get("/api/admin/hof/probe"))
@@ -322,6 +341,7 @@ class SecurityConfigTest {
                 "/api/admin/hof/probe",
                 "/api/admin/hof/audit",
                 "/api/admin/tournaments/probe",
+                "/api/admin/tournament-broadcasts/probe",
                 "/api/admin/recommendations/probe",
                 "/static-probe"
         })

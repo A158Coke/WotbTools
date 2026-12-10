@@ -27,6 +27,7 @@ import java.util.Map;
 import static com.wotb.web.config.ApiPaths.ADMIN_PATTERN;
 import static com.wotb.web.config.ApiPaths.ADMIN_USERS_PATTERN;
 import static com.wotb.web.config.ApiPaths.API_PATTERN;
+import static com.wotb.web.config.ApiPaths.BROADCASTS_ADMIN_PATTERN;
 import static com.wotb.web.config.ApiPaths.HEALTH;
 import static com.wotb.web.config.ApiPaths.HOF_ADMIN_PATTERN;
 import static com.wotb.web.config.ApiPaths.HOF_HUNDRED_SUBMISSIONS_PATTERN;
@@ -82,6 +83,11 @@ public class SecurityConfig {
 
                 .requestMatchers(TOURNAMENTS_ADMIN_PATTERN)
                     .hasRole("tournament-admin")
+
+                // 联赛直播目录属于联赛（tournament）域：联赛管理员与全站管理员都能维护。
+                // wotbtools-admin 在 Keycloak 里是 composite，但应用不展开 composite，两个角色都要显式列出。
+                .requestMatchers(BROADCASTS_ADMIN_PATTERN)
+                    .hasAnyRole("tournament-admin", "wotbtools-admin")
 
                 .requestMatchers(ApiPaths.RECOMMENDATIONS_ADMIN_PATTERN)
                     .hasRole("content-admin")
