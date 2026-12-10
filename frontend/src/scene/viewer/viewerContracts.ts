@@ -34,6 +34,7 @@ export interface ShotQuality {
   target_anchor_src?: 'nearest' | 'extrapolated' | 'filtered' | string | null
   turret_degraded?: string[] | null
   dmg_unattributed?: boolean | null
+  hit_attribution_ambiguous?: boolean | null
 }
 
 export interface TerrainImpact {

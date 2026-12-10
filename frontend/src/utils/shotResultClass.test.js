@@ -35,6 +35,16 @@ describe('shotResultClass · 服务器结果枚举', () => {
   })
 })
 
+describe('shotResultClass · 同刻命中归属', () => {
+  it('无目标证据时保留未知归属，明确落地或残骸命中仍按脱靶处理', () => {
+    const ambiguous = shot({ target_eid: null, target_name: '', quality: { hit_attribution_ambiguous: true } })
+    expect(shotResultClass(ambiguous)).toBe('UNATTRIBUTED')
+    expect(shotResultClass({ ...ambiguous, terrain_impact: { impact_point: [0, 0, 0] } })).toBe('MISS')
+    expect(shotResultClass({ ...ambiguous, quality: { ...ambiguous.quality, target_dead: true } })).toBe('MISS')
+    expect(shotResultClass({ ...ambiguous, target_eid: 7, hit_flags: 0x0010 })).toBe('PENETRATION')
+  })
+})
+
 describe('shotResultClass · 作者位图优先', () => {
   it('HE / 材料击穿 / 跳弹 / 其余未穿', () => {
     expect(shotResultClass(shot({ hit_flags: 0x1000, game_hit_result: 4, damage: 500 }))).toBe('HE BLAST')

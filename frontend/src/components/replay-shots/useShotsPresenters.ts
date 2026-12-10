@@ -3,6 +3,7 @@ import type { Ref } from 'vue'
 import type { AgentShotReplay } from '../../api/agent-facets/shotTypes.js'
 import type { useI18n } from 'vue-i18n'
 import { shotResultBadge } from '../../utils/shotPresentation.js'
+import { SHOT_RESULT, shotResultClass } from '../../utils/shotResultClass.js'
 import { formatShotBattleClock } from '../../utils/playbackClock.js'
 import { isShotHit } from '../../api/agent-replay-facets.js'
 
@@ -60,7 +61,8 @@ export function useShotsPresenters({ shots, authorEid, recorderTankName, battleS
     if (q.shell_from_terrain) issues.push(t('agentShots.q_shell_terrain'))
     if (q.shooter_pitch_from_velocity) issues.push(t('agentShots.q_pitch_velocity'))
     if (s.target_name && !s.shell_id) issues.push(t('agentShots.q_shell_unknown'))
-    if (s.target_name && s.game_hit_result === 255) issues.push(t('agentShots.q_result_unknown'))
+    if (q.hit_attribution_ambiguous === true) issues.push(t('agentShots.q_hit_attribution_ambiguous'))
+    else if (s.target_name && s.game_hit_result === 255) issues.push(t('agentShots.q_result_unknown'))
     return issues
   }
 
@@ -127,12 +129,14 @@ export function useShotsPresenters({ shots, authorEid, recorderTankName, battleS
   const shotSummary = computed(() => {
     const rows = filteredShots.value
     const total = rows.length
-    const hits = rows.filter(isShotHit).length
+    const classified = rows.filter((s) => shotResultClass(s) !== SHOT_RESULT.UNATTRIBUTED)
+    const hits = classified.filter(isShotHit).length
     const pens = rows.filter((s) => (s.is_author ? s.hit_flags & 0x0010 : s.game_hit_result === 3)).length
     const damage = rows.reduce((sum, s) => sum + (s.damage || 0), 0)
     return {
       total, hits, pens, damage,
-      hitRate: total ? (100 * hits) / total : 0,
+      hitRateBase: classified.length,
+      hitRate: classified.length ? (100 * hits) / classified.length : total === 0 ? 0 : null,
       penRate: hits ? (100 * pens) / hits : 0,
     }
   })
@@ -141,7 +145,7 @@ export function useShotsPresenters({ shots, authorEid, recorderTankName, battleS
     const s = shotSummary.value
     return [
       { key: 'shots', label: t('agentShots.stat_shots'), value: String(s.total) },
-      { key: 'hit', label: t('agentShots.stat_hit'), value: `${s.hitRate.toFixed(0)}%`, sub: `${s.hits}/${s.total}` },
+      { key: 'hit', label: t('agentShots.stat_hit'), value: s.hitRate == null ? '—' : `${s.hitRate.toFixed(0)}%`, sub: `${s.hits}/${s.hitRateBase}` },
       { key: 'pen', label: t('agentShots.stat_pen'), value: `${s.penRate.toFixed(0)}%`, sub: `${s.pens}/${s.hits}` },
       { key: 'damage', label: t('agentShots.recorded_damage'), value: String(s.damage) },
     ]
