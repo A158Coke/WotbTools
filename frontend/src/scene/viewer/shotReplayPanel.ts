@@ -95,8 +95,7 @@ export function buildWorldPanelHtml(
     },
 ): string {
     const { s } = ctx;
-    const cls2 = shotResultClass(s) === 'UNATTRIBUTED' ? '?'
-        : shotResultClass(s) === 'MISS' ? 'MISS'
+    const cls2 = shotResultClass(s) === 'MISS' ? 'MISS'
         : (shotResultClass(s) === 'RICOCHET') ? 'RICO'
         : (shotResultClass(s) === 'PENETRATION') ? 'PEN'
         : (shotResultClass(s) === 'HE BLAST') ? 'HE'
