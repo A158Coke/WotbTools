@@ -357,6 +357,9 @@ macOS 可指定 `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Goog
 
 ## 射击复现的交战距离
 
+Agent 标记 `quality.hit_attribution_ambiguous` 时，能由 method38 确认的原生判定继续显示。
+无独立受击证据的连发在列表和 3D 世界视图均显示「命中归属未知」，不计入命中率分母。可用 Pz. II J 原回放在 71.252 秒核对该质量提示。
+
 射击复现的交战距离取服务端解码的弹道折线长度（`ball_a → via… → ball_b` 折线总长，包含跳弹续飞段），而非相机距离；静态装甲检视则保持相机到命中点的距离。本地验证最快方式是通过 `storeShotsForViewer()` 注入夹具射击数据（参见 `frontend/scripts/browser-armor-shot-readiness.mjs`）。
 
 

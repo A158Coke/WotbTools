@@ -217,9 +217,14 @@ describe('runShotReplay branch dispatch (P1-C)', () => {
     expect(loaderState.calls).toHaveLength(1)
   })
 
-  it('miss shot hides the target and still loads the shooter exactly once', async () => {
+  it('confirmed terrain miss hides the target and displays MISS even in a burst', async () => {
     agentMocks.fetchReplayShots.mockResolvedValue({
-      shots: [makeShot({ target_name: undefined })],
+      shots: [makeShot({
+        target_name: undefined,
+        damage: 0,
+        quality: { hit_attribution_ambiguous: true },
+        terrain_impact: { material: 1, terminal_dir: [1, 0, 1] },
+      })],
     })
     const { deps, tankModel, armorModel } = makeHarness()
 
@@ -228,6 +233,25 @@ describe('runShotReplay branch dispatch (P1-C)', () => {
     await vi.waitFor(() => expect(tankModel.visible).toBe(false))
     expect(armorModel.visible).toBe(false)
     expect(loaderState.calls).toHaveLength(1)
+    expect(deps.jc.doPenetrationCheck).not.toHaveBeenCalled()
+    expect(document.getElementById('turret-controls').textContent).toContain('DMG 0 · MISS')
+  })
+
+  it('draws an unattributed burst trajectory without claiming a miss or zero damage', async () => {
+    agentMocks.fetchReplayShots.mockResolvedValue({
+      shots: [makeShot({ target_name: undefined, damage: 0, quality: { hit_attribution_ambiguous: true } })],
+    })
+    const { deps, tankModel, armorModel } = makeHarness()
+
+    runShotReplay(deps)
+
+    await vi.waitFor(() => expect(window.__worldAnno?.children.length).toBeGreaterThan(0))
+    const panel = document.getElementById('turret-controls').textContent
+    expect(panel).toContain('DMG — · 命中归属未知')
+    expect(panel).not.toContain('MISS')
+    expect(panel).not.toContain('脱靶')
+    expect(tankModel.visible).toBe(false)
+    expect(armorModel.visible).toBe(false)
     expect(deps.jc.doPenetrationCheck).not.toHaveBeenCalled()
   })
 })

@@ -1,6 +1,7 @@
 
 export const SHOT_RESULT = Object.freeze({
   MISS: 'MISS',
+  UNATTRIBUTED: 'UNATTRIBUTED',
   UNVERIFIED: 'UNVERIFIED',
   PENETRATION: 'PENETRATION',
   RICOCHET: 'RICOCHET',
@@ -10,11 +11,17 @@ export const SHOT_RESULT = Object.freeze({
 })
 
 /** @param {{target_eid?: number|null, target_name?: string|null, hit_flags?: number|null,
- *           damage?: number|null, game_hit_result?: number|null}} shot */
+ *           damage?: number|null, game_hit_result?: number|null, terrain_impact?: object|null,
+ *           quality?: {hit_attribution_ambiguous?: unknown, target_dead?: unknown}|null}} shot */
 export function shotResultClass(shot) {
   if (!shot) return SHOT_RESULT.HIT
   const hasTarget = shot.target_eid != null || !!(shot.target_name || '').trim()
-  if (!hasTarget) return SHOT_RESULT.MISS
+  if (!hasTarget) {
+    if (shot.quality?.hit_attribution_ambiguous === true && shot.quality.target_dead !== true && !shot.terrain_impact) {
+      return SHOT_RESULT.UNATTRIBUTED
+    }
+    return SHOT_RESULT.MISS
+  }
 
   const f = shot.hit_flags || 0
   const r = shot.game_hit_result

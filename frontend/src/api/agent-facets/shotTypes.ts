@@ -48,6 +48,9 @@ export interface AgentShotReplay {
   shooter_config_idx?: number
   shooter_equipment?: AgentVehicleEquipment
   target_equipment?: AgentVehicleEquipment
-  quality?: Record<string, unknown>
+  quality?: Record<string, unknown> & {
+    hit_attribution_ambiguous?: boolean | null
+    target_dead?: boolean | null
+  }
   [key: string]: unknown
 }
