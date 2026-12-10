@@ -142,9 +142,12 @@ describe('useAuth — tokens and identity claims', () => {
     auth.tokenParsed.value = { realm_access: { roles: ['tournament-admin'] } }
     expect(auth.isTournamentAdmin.value).toBe(true)
     expect(auth.isContentAdmin.value).toBe(false)
-    expect(auth.isLeagueBroadcastAdmin.value).toBe(false)
+    expect(auth.isLeagueBroadcastAdmin.value).toBe(true)
     expect(auth.isAdmin.value).toBe(false)
     expect(auth.isHofAdmin.value).toBe(false)
+
+    auth.tokenParsed.value = { realm_access: { roles: ['wotbtools-admin'] } }
+    expect(auth.isLeagueBroadcastAdmin.value).toBe(true)
 
     auth.tokenParsed.value = { realm_access: { roles: ['content-admin'] } }
     expect(auth.isContentAdmin.value).toBe(true)
