@@ -8,6 +8,29 @@ export function decodeB255(b: number, min: number, size: number): number {
     return min + size * (b / 255)
 }
 
+/**
+ * DecodeShotSegment 部件盒所在帧相对 `armorModel` 根（模型原点 / 地面接触点）的平移。
+ *
+ * `game_data` 的 `collision_boxes` 来自 `collision.glb` 几何坐标：
+ * - **hull 盒以 track 节点为原点**（`model_origins.track`，Pz. II J = 0.753m；
+ *   安装 `installArmorPivots` 时 hull 网格整体 +track，盒与网格同帧）；
+ * - chassis 盒已在地面/模型原点帧；
+ * - turret/gun 由 `findPartMesh(...).localToWorld()` 使用部件网格矩阵（含 pivot）处理。
+ *
+ * 漏加 hull 偏移会让 P1/P2/弹着点整体下沉 track 高度（Pz. II J 0.75m，FCM 50 t 1.37m），
+ * 与服务器 method20 终点/弹道弦脱离。
+ */
+export function segmentBoxFrameOffset(
+    tankData: Pick<TankData, 'model_origins'> | null | undefined,
+    part: number | null,
+): [number, number, number] | null {
+    if (part !== 1) return null
+    const track = tankData?.model_origins?.track
+    if (!Array.isArray(track) || track.length < 3) return null
+    if (!track.every((v) => typeof v === 'number' && Number.isFinite(v))) return null
+    return [track[0], track[1], track[2]]
+}
+
 export interface SegmentJudgmentCtx extends Pick<ShotReplayAnnotationCtx, 's' | 'cx' | 'cy' | 'cz' | 'armorModel' | 'getScene' | 'dbgInfo' | 'fmt3'> {
     getTankData(): TankData
     rig: TurretRigHandle
@@ -123,6 +146,8 @@ export function installSegmentJudgment(ctx: SegmentJudgmentCtx): void {
                     }
                     return armorModel.localToWorld(pl);
                 }
+                const off = segmentBoxFrameOffset(getTankData(), sPart2);
+                if (off) pl.add(new THREE.Vector3(off[0], off[1], off[2]));
                 return armorModel.localToWorld(pl);
             };
             const updSeg = function(visible: boolean): void {
