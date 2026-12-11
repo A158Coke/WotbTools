@@ -1,3 +1,12 @@
+<script setup lang="ts">
+import type { VNode } from 'vue'
+
+defineSlots<{
+    back(): VNode[]
+    posture(): VNode[]
+}>()
+</script>
+
 <template>
 <section id="corner-tl" class="armor-vehicle-card">
     <div class="armor-vehicle-heading">

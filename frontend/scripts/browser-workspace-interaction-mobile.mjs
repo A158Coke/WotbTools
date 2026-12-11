@@ -530,7 +530,18 @@ export async function runReplayCollectionScenario(env) {
       await page.evaluate(`document.querySelector('[data-testid="data-view-summary"]').click()`)
       await page.waitFor(() => !!document.querySelector('[data-testid="series-overview"]'), { label: 'Data summary' })
       const hero = await page.evaluate(heroHeight)
-      if (width === 390) check(failures, hero >= 155, `replay hero must keep a cover at 390px: ${hero}`)
+      if (width === 390) {
+        const mobileHero = await page.probe(() => {
+          const title = document.querySelector('.workspace-head .showcase-hero-title')
+          const art = document.querySelector('.workspace-head .showcase-hero-art')
+          return {
+            title: title?.getBoundingClientRect().height ?? 0,
+            cover: art ? getComputedStyle(art).backgroundImage.includes('url(') : false,
+          }
+        })
+        check(failures, hero >= 44 && hero <= 120 && mobileHero.title > 0 && mobileHero.cover,
+          `replay hero must retain a compact cover and visible title at 390px: ${JSON.stringify({ hero, ...mobileHero })}`)
+      }
       const { top } = await atPageTop('.workspace-content')
       if (limit) check(failures, top <= limit + hero, `Data content must start within ${limit}px + hero at ${width}: ${top} (hero ${hero})`)
       check(failures, !await page.evaluate(`!!document.querySelector('[data-testid="battle-picker"]')`), 'Data summary must not show a current battle picker')

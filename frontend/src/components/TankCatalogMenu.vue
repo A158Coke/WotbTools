@@ -414,7 +414,6 @@ function choose(tank) {
     overflow-wrap: anywhere;
   }
 
-  .tank-catalog-menu:not(.is-dialog) .tp-card .tp-media { aspect-ratio: 2; }
   .tank-catalog-menu:not(.is-dialog) .tp-card-name { min-block-size: 0; }
   .tank-catalog-menu:not(.is-dialog) .tp-card-stats { padding-block-start: var(--space-1); }
   .tank-catalog-menu:not(.is-dialog) .tp-stat-label { font-size: var(--font-size-caption-xs); }

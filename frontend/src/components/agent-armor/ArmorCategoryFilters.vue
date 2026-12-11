@@ -1,4 +1,4 @@
-<script setup>
+<script setup lang="ts">
 import primaryArmorImage from '../../assets/armor-filters/primary.webp'
 import spacedArmorImage from '../../assets/armor-filters/spaced.webp'
 import externalModulesImage from '../../assets/armor-filters/external.webp'

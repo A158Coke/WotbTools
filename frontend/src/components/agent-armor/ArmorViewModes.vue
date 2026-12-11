@@ -1,4 +1,4 @@
-<script setup>
+<script setup lang="ts">
 import modelModeImage from '../../assets/armor-modes/model.webp'
 import penetrationModeImage from '../../assets/armor-modes/penetration.webp'
 import thicknessModeImage from '../../assets/armor-modes/thickness.webp'
