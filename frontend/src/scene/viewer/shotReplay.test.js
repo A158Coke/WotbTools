@@ -418,6 +418,22 @@ describe('renderMissShotAnnotation async guard (P2-F)', () => {
   })
 })
 
+it('uses the terrain landing point for module-only explosion feedback', async () => {
+  agentMocks.fetchReplayShots.mockResolvedValue({ shots: [makeShot({
+    target_eid: 52, hit_flags: 0x4c000, damage: 0, shell_kind: 'he',
+    terrain_impact: { impact_point: [6, 1, 10], terminal_dir: [1, 0, 1], material: 1 },
+  })] })
+  const { deps } = makeHarness()
+  deps.rig.getArmorPivotGun = () => null
+  runShotReplay(deps)
+  await vi.waitFor(() => expect(deps.setWorldOverviewMode).toHaveBeenCalledWith(true))
+  expect(deps.showShotError).not.toHaveBeenCalled()
+  expect(deps.jc.setShotRay).not.toHaveBeenCalled()
+  expect(deps.dbgInfo).toHaveBeenCalledWith('dbg-end', expect.any(String), '落点', '-6,1,10 · 材质1')
+  expect(document.getElementById('turret-controls').textContent).toContain('地形爆炸')
+  expect(document.getElementById('turret-controls').textContent).toContain('HE BLAST')
+})
+
 describe('hit path ?debug=1 wiring (review P2)', () => {
   it('applies the debug query after installing the debug setter', async () => {
     agentMocks.fetchReplayShots.mockResolvedValue({ shots: [makeShot()] })

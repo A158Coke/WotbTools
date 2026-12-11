@@ -38,6 +38,13 @@ describe('shot viewer mounted-config handoff', () => {
     expect(await shotViewerQuery({ index: 6, shooter_tank_id: 101, target_tank_id: 202, shell_id: 42, shooter_config_idx: 0, target_config_idx: 3 }))
       .toEqual({ view: 'agent-armor', shot: '6', shooter: '101', tank: '202', scfg: '0', config: '3', shell: '1', world: '1', heatmap: '1' })
   })
+  it('opens the terrain trajectory when explosion feedback has a vehicle and no armor segment', async () => {
+    const blast = { index: 10, shooter_tank_id: 101, target_tank_id: 202, target_eid: 52, shell_id: 42,
+      shooter_config_idx: 0, target_config_idx: 3, terrain_impact: { impact_point: [0, 0, 0] }, hit_flags: 0xc000 }
+    expect(await shotViewerQuery(blast)).toMatchObject({ tank: '101', config: '0', shell: '1' })
+    expect(await shotViewerQuery({ ...blast, hit_token: '56ff185be70c' }))
+      .toMatchObject({ tank: '202', config: '3', shell: '1' })
+  })
   it('leaves the replay configuration unresolved when multiple guns share the shell', async () => {
     const query = await shotViewerQuery({ index: 8, shooter_tank_id: 101, target_tank_id: 202, shell_id: 42 })
     expect(query).not.toHaveProperty('scfg')

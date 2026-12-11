@@ -34,6 +34,8 @@ export interface AgentShotReplay {
   ball_b: number[]
   launch_velocity: number[]
   hit_flags: number
+  hit_token?: string | null
+  terrain_impact?: { impact_point: number[]; terminal_dir: number[]; material: number } | null
   shell_id: number
   shell_kind?: string
   shell_slot?: number
