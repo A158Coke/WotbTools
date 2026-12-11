@@ -116,7 +116,13 @@ Agent 深链不再有 admin route gate：匿名个人回放的 3D / shots 保留
 
 ### 装甲查看器布局
 
-装甲查看页和射击复现共用三处操作区：① **左上角卡片**（`ArmorToolsPanel` / `#corner-tl`）随视口调整宽度，返回、车辆信息和选车入口共用标题区（车型信息排在车名下方），卡片内集中显示外观（`ArmorAppearanceControls`）、正面 / 压坡卖头视角与炮塔 / 炮管角度（`#turret-controls`）；选车入口默认收起，展开后在同一卡片内选择射击方、受击方与模块，普通装甲页还可在卡片内按米输入数字观察距离（`#armor-view-distance`，射击复现使用只读记录距离）；手机短横屏展开选车时，内容在标题区下滚动（标题区操作保持可见），并给底部筛选和显示模式留出空间。② **右侧居中竖条**（`#corner-tr`）由 `ArmorShotHud.vue` 按弹种和装备分组排列图标；动态装甲使用客户端消耗品图标（`#armor-state-opt`），并按目标车辆的装甲状态声明显示；点按弹种图标弹出 Reka Popover（`.hud-shell-detail`）显示弹名、按当前距离计算的穿深、预估伤害与距离基准，再次点按收起，真实命中距离与判定结果显示在点选结果卡。③ **底部横条**（`#armor-display-panel`）经 `#view-toggle` 互斥切换模型、击穿视图与装甲厚度，横条上方按模式显示 `#armor-filters` 厚度筛选、`#armor-result-legend` 结果色图例与射击复现的视角切换（`#corner-br`）。模型深链仍可通过 `heatmap=0` 打开，未指定时默认开启击穿视图。布局与激活状态参考 [BlitzKit Options](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/index.tsx) 和 [DynamicArmorSwitcher](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/components/DynamicArmorSwitcher.tsx)。
+装甲查看页和射击复现共用三处操作区。
+
+- 左上显示返回、车辆信息、外观和姿态。普通装甲页提供正面 / 压坡卖头预设；炮塔与炮管角度位于车辆信息下方。
+- 右侧竖条显示弹种、装备及可用的动态装甲。点按弹种可查看当前距离下的穿深、伤害和距离基准。
+- 底栏中央用示意图按钮切换模型、击穿或厚度模式，射击方和受击方的封面分列在模式开关两侧。三张按钮配图使用装甲查看器的原有模式渲染流程，从超级征服者正面向右偏转 17° 的远距离视角输出透明图片，三种模式按共用的车体边界紧裁。击穿配图使用该车的标准 AP 弹。点按封面会在底栏上方打开相应的配置卡。卡片顶部的车辆封面可点按换车，下方沿用百科的模块分组和预设，宽度足够时并列显示炮塔、火炮、发动机与履带。换车后，本方默认使用新车的顶级模块，XI 级车按升满级初始化，对方保留当前配置。两张配置卡互斥，短横屏可在卡内滚动。手机百科在紧凑卡片中保留 8:5 封面比例，回放工作台的紧凑标题栏仍保留封面图。普通查看的距离跟随镜头缩放，射击复现使用记录距离。厚度模式的主装甲、间隙装甲与外部模块筛选使用同视角的透明分类图，位于底栏上方。图例和复现视角切换也位于底栏上方。宽屏普通查看的操作提示贴底且靠右显示。模型深链仍支持 `heatmap=0`。
+
+手机竖屏与短横屏使用按内容定高的页面横幅。百科列表使用紧凑封面网格，车辆详情收紧封面、统计和配置区。分别检查手机竖屏的列表浏览和短横屏的筛选、选车弹层与底栏点击区域。
 
 ### 装甲查看器的涂装和挂件
 
@@ -270,8 +276,8 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
   - `pnpm run test:browser-layout` —— Playback 布局（PC / tablet / mobile 实际 CSS geometry 与 form isolation）。Chrome 若在用例开始前未发布调试端口，脚本清理首个进程和临时配置后重试一次。第二次启动失败或任一布局断言失败时，门禁返回失败；
   - `pnpm run test:browser-mobility-readings` —— 机动读数的滑轨几何、快慢正反拖动、Alt 浮层滚动、触屏和大屏；可用 `CHROME_BIN` 指定浏览器，`MOBILITY_EVIDENCE_DIR` 保存截图、输入记录和带时间戳的录屏帧。CI 接入 `Browser fast gates`；原生 Windows Edge 菜单行为需在对应浏览器另验。
   - `pnpm run test:browser-mobility-picker` —— 使用 747 辆确定性夹具，真实应用与 portal 覆盖 440×956、360×640、390×844 的原生触摸和桌面；检查筛选可见可滚、完成后结果列表实际 `scrollTop` 变化、搜索/隐藏草稿/位置保留、Escape 焦点和确认添加。筛选滚动用例固定子面板测试视窗为 320px，先断言内容实际溢出，再以原生触摸验证；设备 CSS 视口保持不变，440×956 另有禁用滚动的负向对照，避免字体差异使不溢出的内容被误判为滚动失败。`PICKER_EVIDENCE_DIR` 保存截图、事件和几何 JSON；`PICKER_WIDTH` 可只选一个已定义宽度。修前对照在原始 main 的独立 worktree 中运行同一脚本并设置 `PICKER_BASELINE=1`。桌面触摸模拟不证明 Android / iOS 真机、系统输入法或系统返回键行为。
-  - `pnpm run test:browser-interaction` —— 交互（hit target、pointer-events、capability 切换、认证门禁、播放控件）。
-  - `pnpm run test:browser-armor-mobile` —— 装甲页三档布局与触控；选车弹窗与坦克百科共用 `TankCatalogMenu`，门禁通过真实名册响应覆盖共 121 张卡片（共享增量列表首屏 48，滚轮/哨兵/加载更多续页），在四季主题下（picker 全视口矩阵由 `summer` 代表，主题值断言由专用冬季场景承担）检查图片框、车型名和元数据不裁切、首末车型名实际可命中、内部滚动不带动外层页面、真实关闭按钮点击与弹窗关闭状态；手机上检查搜索框与筛选入口 44px；横屏短视口场景从场景根读取 `--hit-min-comfortable`（常规 44 / 紧凑 40）作为触控下限，筛选 chips 打开 sheet 后四个筛选控件可用，并覆盖 4K、筛选和视口扩大时的名册补齐。夹具只验证图片框几何，不证明真实缩略图加载或 3D 视觉效果。不带参数时跑完整 35 个场景；CI 用 `--shard 1/3`、`--shard 2/3`、`--shard 3/3` 分三片并行，本地可写 `pnpm run test:browser-armor-mobile -- --shard 1/3 [场景名]`，先按名过滤再分片，分片参数非法时直接失败。
+  - `pnpm run test:browser-interaction` —— 交互（hit target、pointer-events、capability 切换、认证门禁、播放控件）。CI 按同一场景清单的下标取模分四片并行。Chrome 关闭分页后，待处理和后续的分页命令会立即报错，Chrome 未回复的单条命令最迟 90 秒退出。
+  - `pnpm run test:browser-armor-mobile` —— 装甲页三档布局与触控；选车弹窗与坦克百科共用 `TankCatalogMenu`，门禁通过真实名册响应覆盖共 121 张卡片（共享增量列表首屏 48，滚轮/哨兵/加载更多续页），在四季主题下（picker 全视口矩阵由 `summer` 代表，主题值断言由专用冬季场景承担）检查图片框、车型名和元数据不裁切、首末车型名实际可命中、内部滚动不带动外层页面、真实关闭按钮点击与弹窗关闭状态；手机上检查搜索框与筛选入口 44px；横屏短视口场景从场景根读取 `--hit-min-comfortable`（常规 44 / 紧凑 40）作为触控下限，筛选 chips 打开 sheet 后四个筛选控件可用，并覆盖 4K、筛选和视口扩大时的名册补齐。夹具只验证图片框几何，不证明真实缩略图加载或 3D 视觉效果。不带参数时跑完整 35 个场景；CI 用 `--shard 1/4` 至 `--shard 4/4` 分四片并行，本地可写 `pnpm run test:browser-armor-mobile -- --shard 1/4 [场景名]`，先按名过滤再分片，分片参数非法时直接失败。
   - `pnpm run test:browser-armor-aiming` —— 瞄准 / 指针交互；部位取样同时检查几何分类与
     `elementFromPoint` 实际命中 canvas，避免选车按钮等面板遮挡导致手势误入弹窗。
     既有像素扫描单测覆盖按钮 / 弹窗遮挡及空命中，浏览器门禁用临时覆盖控件验证重新取样。

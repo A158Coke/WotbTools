@@ -7,7 +7,7 @@ const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)),
 const plateModel = read('../scene/viewer/armorPlateModel.ts') + '\n' + read('../scene/viewer/armorPenetrationScenes.ts')
 
 describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
-  const template = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
+  const template = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/ArmorCategoryFilters.vue'), read('./agent-armor/ArmorViewModes.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
   const kernel = [tankViewerSource(), read('../scene/viewer/turretRig.ts'), read('../scene/viewer/modelLifecycle.ts'), read('../scene/viewer/heatmap.ts'), read('../scene/viewer/judgment.ts'), read('../scene/viewer/judgmentClick.ts'), read('../scene/viewer/trajectoryCard.ts'), read('../scene/viewer/resultCardPosition.ts'), read('../scene/viewer/resultCardAnchor.ts'), read('../scene/viewer/diagnosticProbe.ts'), read('../scene/viewer/shotReplay.ts'), read('../scene/viewer/shotReplayMiss.ts'), read('../scene/viewer/debugUi.ts'), read('../scene/viewer/equipmentState.ts'), read('../scene/viewer/collisionView.ts'), read('../scene/viewer/viewerMath.ts'), read('../scene/viewer/dataLoader.ts'), read('../scene/viewer/aimInput.ts')].join('\n')
 
   it('内核 getElementById 的静态 ID 全部由模板提供', () => {
@@ -65,7 +65,7 @@ describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
     expect(viewer).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#armor-display-panel']\)/)
     expect(template).toMatch(/const resultExpanded = ref\(!isShotPage\.value\)/)
     expect(template).toMatch(/watch\(isShotPage, shot => \{ resultExpanded\.value = !shot \}\)/)
-    expect(template).toMatch(/watch\(resultExpanded, \(\) => nextTick\(\(\) => viewer\?\.repositionResultCard\?\.\(\)\)\)/)
+    expect(template).toMatch(/watch\(\[resultExpanded, openSide\], \(\) => nextTick\(\(\) => viewer\?\.repositionResultCard\?\.\(\)\)\)/)
     expect(kernel).toMatch(/shotResultCardMetrics\(compactCard, shotResultCardScale\(/)
     const metrics = read('../utils/shotResultCardMetrics.js')
     expect(metrics).toMatch(/export function shotResultCardScale\(/)
@@ -266,7 +266,8 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(read('./AgentArmorView.vue')).toMatch(/id="armor-result-legend"/)
     expect(kernel).toMatch(/setResultLegendVisible\(!collisionMode\)/)
     expect(kernel).toMatch(/if \(!collisionMode\) cvs\.resetArmorFilters\(\);/)
-    expect(read('./AgentArmorView.vue')).toMatch(/id="armor-filters"/)
+    expect(read('./AgentArmorView.vue')).toContain('<ArmorCategoryFilters />')
+    expect(read('./agent-armor/ArmorCategoryFilters.vue')).toMatch(/id="armor-filters"/)
     expect(kernel).toMatch(/const hiddenCategories(?:: Record<ArmorCategory, boolean>)? = \{ primary: false, spaced: false, external: false \}/)
     expect(kernel).toMatch(/function applyCategoryFilters\(/)
     expect(kernel).toMatch(/if \(QP\.get\('heatmap'\) !== '0' && !penetrationMode && !collisionMode\)/)

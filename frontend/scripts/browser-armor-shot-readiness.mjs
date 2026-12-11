@@ -3,7 +3,7 @@ import featureMessages from '../src/locales/feature-messages.json' with { type: 
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { Page, delay } from './browser-page.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
-import { FIXTURE_TANK_ID, FIXTURE_TANK_DATA, startFixtureAssetPack } from './browser-fixtures/fixture-asset-pack.mjs'
+import { FIXTURE_TANK_ID, FIXTURE_TANK_CACHE, FIXTURE_TANK_DATA, startFixtureAssetPack } from './browser-fixtures/fixture-asset-pack.mjs'
 import { ArmorSection } from '../src/scene/penetration.js'
 import { buildFindSpotsExpr } from './armor-spot-scan.mjs'
 import upgradeFixtures from '../src/replay-local/compute/__fixtures__/upgrades/tanks.json' with { type: 'json' }
@@ -43,9 +43,15 @@ const researchRoutes = {
   '/research/camouflage.json': { categories: {} },
   '/research/skills.json': { items: [], classes: {} },
 }
-const assets = await startFixtureAssetPack({ extraRoutes: Object.fromEntries(
-  Object.entries(researchRoutes).map(([path, value]) => [path, { type: 'application/json', body: JSON.stringify(value) }]),
-) })
+const assets = await startFixtureAssetPack({
+  tankCache: {
+    ...FIXTURE_TANK_CACHE,
+    [shooterId]: { ...FIXTURE_TANK_CACHE[FIXTURE_TANK_ID], id: shooterId, name: 'Fixture Alternate' },
+  },
+  extraRoutes: Object.fromEntries(
+    Object.entries(researchRoutes).map(([path, value]) => [path, { type: 'application/json', body: JSON.stringify(value) }]),
+  ),
+})
 let browser
 let page
 try {
@@ -70,11 +76,16 @@ try {
     responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }],
     body: Buffer.from(JSON.stringify(payload)).toString('base64'),
   })
-  const pickFirstCard = async (buttonId) => {
+  const pickFixtureTank = async (buttonId) => {
+    await page.callWith(id => {
+      const cover = document.querySelector('[data-testid=armor-loadout-' + id.replace('-select', '') + ']')
+      if (cover.ariaExpanded !== 'true') cover.click()
+    }, buttonId)
     await page.evaluate(`document.getElementById(${JSON.stringify(buttonId)}).click()`)
-    await page.waitForValue(`document.querySelectorAll('#tp-grid .tank-card').length`, count => count > 0,
-      { timeout: 5000, label: `picker cards after ${buttonId}` })
-    await page.evaluate(`document.querySelector('#tp-grid .tank-card').click()`)
+    const selector = JSON.stringify(`#tp-grid [data-tank-id="${FIXTURE_TANK_ID}"]`)
+    await page.waitForValue(`!!document.querySelector(${selector})`, Boolean,
+      { timeout: 5000, label: `fixture tank after ${buttonId}` })
+    await page.evaluate(`document.querySelector(${selector}).click()`)
   }
   browser.client.on('Fetch.requestPaused', (event, session) => {
     if (session !== sessionId) return
@@ -137,15 +148,15 @@ try {
   assert.equal(await page.evaluate('document.querySelector("#shell-select").value'), '1', 'replay ammo selected before judgment')
   assert.equal(await page.evaluate('window.__armorRicochet.info().judgments'), 1, 'exactly one initial judgment')
   assert.equal(await page.evaluate(`['#shooter-select', '#target-select'].every(id => !document.querySelector(id).disabled) && document.querySelector('#tank-selection-status').hidden`), true, 'ready viewer restores selection and hides the loading hint')
-  await page.tapSelector('[data-testid="armor-tools"]', false)
-  await page.waitFor(() => document.querySelector('.armor-stage').classList.contains('is-tools-open'), { label: 'recorded shot settings open' })
+  await page.tapSelector('[data-testid="armor-loadout-target"]', false)
+  await page.waitFor(() => document.querySelector('[data-testid=armor-loadout-target]').ariaExpanded === 'true', { label: 'recorded shot settings open' })
   assert.equal(await page.evaluate('!!document.querySelector("#armor-view-distance")'), false, 'recorded shot distance is kept read-only')
-  await page.tapSelector('[data-testid="armor-tools"]', false)
+  await page.tapSelector('[data-testid="armor-loadout-target"]', false)
   console.log('[shot-readiness] PASS: slow ammo, bootstrap ownership, automatic selection and first judgment')
 
   const shooterRequestsBeforeTargetFailure = shooterRequests
   failTarget = true
-  await pickFirstCard('target-select')
+  await pickFixtureTank('target-select')
   await waitHeld(failedTargetRequests)
   await Promise.all(failedTargetRequests.splice(0).map(requestId => send('Fetch.fulfillRequest', {
     requestId, responseCode: 503, responseHeaders: [{ name: 'Access-Control-Allow-Origin', value: '*' }], body: '',
@@ -158,7 +169,7 @@ try {
   console.log('[shot-readiness] PASS: target-only failure and retry reuse ready ammo')
 
   failShooterSwitch = true
-  await pickFirstCard('shooter-select')
+  await pickFixtureTank('shooter-select')
   await waitHeld(failedSwitchRequests)
   await page.evaluate(`document.querySelector('#shell-select').dispatchEvent(new Event('change'))`)
   await Promise.all(failedSwitchRequests.splice(0).map(requestId => send('Fetch.fulfillRequest', {
@@ -244,6 +255,25 @@ try {
   }
   console.log('[shot-readiness] PASS: plain configuration ammo, deep-link selection, invalid indices and shooter/target gun independence')
 
+  response = { ...plainAmmo, tank_id: shooterId }
+  await page.goto(`${origin}/?view=agent-armor&ws-auth=1&tank=${shooterId}&shooter=${shooterId}&heatmap=1&config=0&scfg=0&shell=1&upgrade=stock&supgrade=stock&assets=${encodeURIComponent(assets.origin)}`)
+  const targetConfig = "document.querySelector('#config-select').value"
+  await page.waitForValue(targetConfig, value => value === '0', { timeout: 30000, label: 'explicit starting target config' })
+  await assertShellTable(1, [200, 300])
+  await pickFixtureTank('target-select')
+  await page.waitForValue(targetConfig, value => value === '1', { timeout: 30000, label: 'replacement target top config' })
+  await assertShellTable(1, [200, 300])
+  await page.evaluate(`document.querySelector('#config-select').value = '0'; document.querySelector('#config-select').dispatchEvent(new Event('change'))`)
+  await pickFixtureTank('shooter-select')
+  await page.waitForValue("new URLSearchParams(location.search).get('supgrade')", value => value === 'top',
+    { timeout: 10000, label: 'replacement shooter top upgrade' })
+  await page.waitForValue("document.querySelector('#shell-select').options[0]?.textContent", text => text?.includes('400mm'),
+    { timeout: 30000, label: 'replacement shooter top ammo' })
+  await assertShellTable(0, [400, 500])
+  assert.equal(await page.evaluate(targetConfig), '0', 'shooter switch keeps the target config')
+  response = ammo
+  console.log('[shot-readiness] PASS: both vehicle switches use their top configuration and preserve the opposite side')
+
   const emptyCfgAmmo = structuredClone(FIXTURE_TANK_DATA)
   emptyCfgAmmo.shells = [{ ...emptyCfgAmmo.shells[0], penetration: 200, caliber: 100 }]
   const emptyCfgBase = emptyCfgAmmo.configs[0]
@@ -318,23 +348,12 @@ try {
   const penetration = Math.round(300 - 40 * Math.max(0, view.cameraDistance - 100) / 400)
   await page.waitForValue(selectedShellTitle, title => title?.includes(` · ${penetration}mm · `),
     { timeout: 5000, label: 'shell tooltip follows the actual camera distance' })
-  assert.equal(await page.evaluate('!!document.querySelector("#armor-view-distance")'), false, 'distance input stays inside collapsed settings')
-  await page.tapSelector('[data-testid="armor-tools"]', false)
-  await page.waitFor(() => !!document.querySelector('#tank-selectors #armor-view-distance'), { label: 'precise distance input in armor settings' })
-  for (const [meters, expected] of [[50, 300], [500, 260]]) {
-    await page.callWith(distance => {
-      const input = document.querySelector('#armor-view-distance')
-      input.value = distance
-      input.dispatchEvent(new Event('change', { bubbles: true }))
-    }, meters)
-    await page.waitForValue('window.__armorRicochet.aimingState().cameraDistance', value => Math.abs(value - meters) < 0.1,
-      { label: `camera reaches the entered ${meters}m` })
-    await page.waitForValue(selectedShellTitle, title => title?.includes(` · ${expected}mm · `),
-      { label: `shell tooltip updates at ${meters}m` })
-  }
+  await page.tapSelector('[data-testid="armor-loadout-target"]', false)
+  await page.waitFor(() => !!document.querySelector('#target-select').getClientRects().length, { label: 'target configuration opened' })
+  assert.equal(await page.evaluate('!!document.querySelector("#armor-view-distance")'), false, 'expanded target configuration has no distance input')
   assert.equal(await page.evaluate('location.search'), distanceQuery, 'distance gestures never rewrite URL')
   assert.equal(await page.evaluate('!!document.querySelector("#armor-readouts, #armor-distance")'), false, 'separate distance UI is absent')
-  console.log('[shot-readiness] PASS: exact armor settings and wheel zoom update shell penetration without rewriting the URL')
+  console.log('[shot-readiness] PASS: wheel zoom updates shell penetration without rewriting the URL')
   {
     const trayAmmo = structuredClone(FIXTURE_TANK_DATA)
     trayAmmo.tank_id = shooterId
@@ -533,16 +552,19 @@ try {
       return page.evaluate('window.__armorRicochet.aimingState().gunDeg')
     }
     const chooseXiUpgrade = async (side, mode) => {
-      await page.evaluate(`document.querySelector('[data-testid="armor-tools"]').click()`)
-      await page.waitFor(() => document.querySelectorAll('[data-testid="tank-upgrade-top"]').length === 2,
-        { timeout: 20000, label: 'independent XI side controls ready' })
-      await page.evaluate(`(() => {
-        window.__xiPreviousCanvas = document.querySelector('#canvas-container canvas');
-        const index = ${side === 'shooter' ? 0 : 1};
-        const toggle = document.querySelector('[data-testid="armor-side-toggle-${side}"]');
-        if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
-        document.querySelectorAll('[data-testid="armor-side-config"]')[index].querySelector('[data-testid="tank-upgrade-${mode}"]').click();
-      })()`)
+      const panel = '#armor-loadout-panel-' + side
+      const cover = '[data-testid=armor-loadout-' + side + ']'
+      await page.callWith(selector => {
+        const trigger = document.querySelector(selector)
+        if (trigger.ariaExpanded !== 'true') trigger.click()
+      }, cover)
+      const option = panel + ' [data-testid=tank-upgrade-' + mode + ']'
+      await page.waitForValue('!!document.querySelector(' + JSON.stringify(option) + ')', Boolean,
+        { timeout: 20000, label: 'active XI side controls ready' })
+      await page.callWith(selector => {
+        window.__xiPreviousCanvas = document.querySelector('#canvas-container canvas')
+        document.querySelector(selector).click()
+      }, option)
       await page.waitFor(() => document.querySelector('#canvas-container canvas') !== window.__xiPreviousCanvas,
         { timeout: 20000, label: 'upgrade replaces the previous scene' })
       await waitXiReady()

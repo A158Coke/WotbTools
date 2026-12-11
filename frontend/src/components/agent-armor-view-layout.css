@@ -51,7 +51,7 @@
     z-index: var(--z-sticky);
     background: var(--panel);
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
 }
 
@@ -81,7 +81,7 @@
 .armor-view #info-panel .stat { min-inline-size: 0; color: var(--muted); }
 .armor-view #info-panel .label { display: none; }
 
-.armor-view .armor-vehicle-heading :is(.armor-back, .armor-tools) {
+.armor-view .armor-vehicle-heading .armor-back {
     position: static;
     display: grid;
     place-items: center;
@@ -95,48 +95,7 @@
 }
 
 .armor-view .armor-vehicle-heading .armor-back { grid-area: 1 / 1; }
-.armor-view .armor-vehicle-heading .armor-tools { grid-area: 1 / 3; }
-.armor-view .armor-vehicle-heading :is(.armor-back, .armor-tools):hover,
-.armor-view .armor-vehicle-heading .armor-tools[aria-expanded="true"] { background: var(--input-bg); }
-.armor-view .armor-tools[aria-expanded="true"] { color: var(--accent); }
-
-.armor-view #tank-selectors { display: none; }
-
-.armor-view .armor-stage.is-tools-open #tank-selectors {
-    display: block;
-    max-block-size: min(25rem, 40dvh);
-    margin-block-start: var(--space-2);
-    padding: var(--space-2) 0 0;
-    border: 0;
-    border-block-start: 1px solid var(--border);
-    border-radius: 0;
-    background: none;
-    box-shadow: none;
-    overscroll-behavior: contain;
-}
-
-.armor-view #tank-selectors .armor-setup-head { position: static; margin: 0; padding: 0; }
-.armor-view #tank-selectors .armor-panel-title { display: block; margin: 0 0 var(--space-2); }
-.armor-view #tank-selectors #config-row { flex-wrap: wrap; }
-.armor-view #tank-selectors #config-row > label { flex-basis: 100%; }
-
-.armor-view .armor-distance-field {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-1);
-    margin-block-start: var(--space-2);
-}
-.armor-view .armor-distance-field input {
-    inline-size: min(100%, 6rem);
-    min-block-size: var(--hit-min-comfortable);
-    padding: var(--space-1) var(--space-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--input-bg);
-    color: var(--txt);
-}
+.armor-view .armor-vehicle-heading .armor-back:hover { background: var(--input-bg); }
 
 .armor-view #corner-tr {
     inset-block: var(--armor-edge) var(--armor-tr-bottom);
@@ -307,16 +266,20 @@
 }
 .armor-view.is-shot #armor-display-panel #corner-br:empty { display: none; }
 .armor-view.is-shot .armor-shot-view-switch .armor-scene-button { min-block-size: var(--hit-min-comfortable); padding: var(--space-1) var(--space-2); font: var(--type-caption); white-space: nowrap; }
-.armor-view:not(.is-shot) #corner-br { inset-block-end: var(--armor-mode-inset); inset-inline-end: var(--armor-right); }
+.armor-view:not(.is-shot) #corner-br {
+    inset-block-end: var(--armor-mode-inset);
+    inset-inline-end: var(--armor-right);
+    pointer-events: none;
+}
 
 .armor-view #armor-display-panel {
+    --armor-mode-width: 4rem;
     position: absolute;
     inset-block-end: var(--armor-mode-inset);
     inset-inline: var(--armor-left) calc(var(--armor-right) + var(--armor-options-width) + var(--space-2));
     margin-inline: auto;
-    inline-size: max-content;
-    max-inline-size: calc(100% - var(--armor-left) - var(--armor-right) - var(--armor-options-width) - var(--space-2));
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     gap: var(--space-1);
     pointer-events: none;
@@ -326,12 +289,100 @@
 .armor-view.is-clean .armor-stage #corner-tl,
 .armor-view.is-clean.has-back :is(#armor-display-panel, #corner-tr, #equalize-card) { display: none; }
 
-.armor-view #armor-display-panel #view-toggle {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-1);
-    padding: var(--space-1);
+.armor-view .armor-bottom-row {
+    --armor-cover-width: 6.5rem;
+    display: flex;
+    align-items: end;
+    justify-content: center;
+    gap: var(--space-2);
+    inline-size: max-content;
     max-inline-size: 100%;
+}
+
+.armor-view .armor-side-card { flex: 0 0 var(--armor-cover-width); min-inline-size: 0; }
+.armor-view .armor-side-card.is-clean { display: none; }
+.armor-view .armor-side-cover {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: end;
+    align-items: center;
+    gap: var(--space-1);
+    inline-size: 100%;
+    min-block-size: var(--armor-bottom-row-size);
+    padding: var(--space-1);
+    isolation: isolate;
+    overflow: hidden;
+    pointer-events: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--input-bg);
+    color: var(--color-text-primary);
+}
+.armor-view .armor-side-cover:hover,
+.armor-view .armor-side-cover[aria-expanded="true"] { border-color: var(--accent); }
+.armor-view .armor-side-image,
+.armor-view .armor-side-cover::after { position: absolute; inset: 0; z-index: var(--z-backdrop); }
+.armor-view .armor-side-image { display: grid; place-items: center; }
+.armor-view .armor-side-image > img { position: absolute; block-size: 100%; inline-size: min(100%, 5rem); object-fit: contain; }
+.armor-view .armor-side-cover::after { content: ''; background: linear-gradient(transparent 25%, var(--color-canvas)); }
+.armor-view .armor-side-role { font: var(--type-caption); font-weight: 700; overflow-wrap: anywhere; }
+.armor-view .armor-side-panel {
+    --armor-loadout-width: min(100%, 32rem);
+    --armor-loadout-inset: max(0px, calc((100% - var(--armor-loadout-width)) / 2 - 2rem));
+    position: absolute;
+    inset-block-end: calc(100% + var(--space-2));
+    inset-inline-start: var(--armor-loadout-inset);
+    z-index: var(--z-sticky);
+    inline-size: var(--armor-loadout-width);
+    max-block-size: min(27rem, 44dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    pointer-events: auto;
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface-1);
+    box-shadow: var(--elevation-2);
+}
+.armor-view .armor-side-card.is-target .armor-side-panel { inset-inline: auto var(--armor-loadout-inset); }
+.armor-view .armor-side-tank,
+.armor-view .armor-native-config select {
+    inline-size: 100%;
+    min-inline-size: 0;
+    margin-block-end: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--input-bg);
+    color: var(--txt);
+}
+.armor-view .armor-side-tank {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+    text-align: start;
+}
+.armor-view .armor-side-tank:hover { border-color: var(--accent); }
+.armor-view .armor-side-tank-art {
+    position: relative;
+    inline-size: 5rem;
+    aspect-ratio: 8 / 5;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--panel2);
+}
+.armor-view .armor-side-tank-art > img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
+.armor-view .armor-side-tank-label { display: grid; overflow-wrap: anywhere; }
+.armor-view .armor-side-tank-role { color: var(--muted); font: var(--type-caption); }
+
+.armor-view #armor-display-panel :is(#view-toggle, #armor-filters:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(var(--hit-min-comfortable), var(--armor-mode-width)));
+    min-inline-size: 0;
+    gap: 2px;
+    padding: 2px;
     pointer-events: auto;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -339,25 +390,29 @@
     box-shadow: var(--elevation-2);
 }
 
-.armor-view #armor-display-panel #view-toggle > button {
+.armor-view #armor-display-panel :is(#view-toggle, #armor-filters) > button {
+    display: grid;
+    place-items: center;
     min-block-size: var(--hit-min-comfortable);
     block-size: auto;
-    padding: var(--space-1) var(--space-3);
     min-inline-size: 0;
+    padding: 1px;
     border-color: transparent;
     background: transparent;
-    white-space: normal;
 }
 
+.armor-view #armor-display-panel :is(#view-toggle, #armor-filters) > button:hover { border-color: var(--accent); }
 .armor-view #armor-display-panel #view-toggle > button.active { background: var(--color-accent); }
-.armor-view #armor-display-panel :is(#armor-filters, #corner-br) { pointer-events: auto; }
-.armor-view #armor-display-panel #armor-filters { justify-content: center; }
-.armor-view #armor-display-panel .armor-filters > button {
-    flex: 1 1 auto;
-    min-inline-size: var(--hit-min-comfortable);
-    min-block-size: var(--hit-min-comfortable);
-    padding: var(--space-1);
+.armor-view #armor-display-panel #armor-filters > button.active { border-color: var(--accent); background: var(--input-bg); }
+.armor-view #armor-filters > button[aria-pressed="false"] > img { opacity: .5; }
+.armor-view :is(#view-toggle, #armor-filters) img {
+    inline-size: 100%;
+    block-size: auto;
+    max-block-size: calc(var(--hit-min-comfortable) - 4px);
+    object-fit: contain;
+    pointer-events: none;
 }
+.armor-view #armor-display-panel :is(#armor-filters, #corner-br) { pointer-events: auto; }
 .armor-view #armor-display-panel .armor-legend { justify-content: center; padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); background: var(--panel); }
 
 .armor-view #turret-controls {
@@ -399,7 +454,6 @@
         scroll-padding-block-start: calc(var(--armor-rail-width) + var(--space-1));
     }
     .armor-view .armor-stage:has(#armor-result-legend:not([hidden])) .armor-vehicle-card { --armor-legend-reserve: 0px; }
-    .armor-view .armor-stage.is-tools-open #tank-selectors { max-block-size: none; overflow: visible; }
     .armor-view #info-panel h1 { font-size: var(--font-size-caption); line-height: var(--line-height-caption); }
     .armor-view #info-panel .armor-vehicle-meta { font-size: var(--font-size-caption-xs); line-height: var(--line-height-caption-xs); }
 
@@ -412,7 +466,14 @@
 }
 
 @media (width < 768px) {
-    .armor-view #armor-display-panel #view-toggle > button { padding-inline: var(--space-2); }
+    .armor-view #armor-display-panel { --armor-mode-width: clamp(var(--hit-min-comfortable), 13vi, 3.25rem); }
+    .armor-view .armor-bottom-row {
+        --armor-cover-width: clamp(var(--hit-min-comfortable), 14vi, 4rem);
+        gap: var(--space-1);
+    }
+    .armor-view .armor-side-cover { grid-template-columns: minmax(0, 1fr); }
+    .armor-view .armor-side-cover > svg { display: none; }
+    .armor-view .armor-side-role { font-size: var(--font-size-caption-xs); }
 }
 
 /* 移动端横屏：车辆卡片保留自身滚动（既有门禁要求可滚动），高度按视口计算，

@@ -106,8 +106,12 @@ export async function runSceneActivityScenario(env, scenario) {
     await page.waitForValue('window.__activityProbe.pauses.at(-1)', value => value === false, { label: 'shown scene resumes' })
     check(failures, await page.evaluate('window.__activityProbe.scene === window.__pbPane.sceneApi'), 'foreground transition must reuse scene')
     check(failures, await page.evaluate('window.__activityProbe.plays.length') === 0, 'foreground transition must preserve playback intent')
-    const data = await page.waitForValue(clickCenterExpression('[data-testid="ws-tab"][data-cap="data"]'), Boolean, { label: 'data capability tab' })
-    await page.tap({ ...data, touch: scenario.touch })
+    const switched = await tapElement(page, '[data-testid="ws-tab"][data-cap="data"]', {
+      touch: scenario.touch,
+      verify: () => page.waitFor(() => document.querySelector('[data-testid="ws-data"]')?.getClientRects().length > 0,
+        { timeout: 4000, label: 'data capability is visible' }),
+    })
+    if (!switched) throw new Error('Data capability tap did not activate the pane')
     await page.waitForValue('window.__activityProbe.pauses.at(-1)', value => value === true, { label: 'inactive 3D scene pauses' })
     await page.evaluate(`window.dispatchEvent(new PageTransitionEvent('pagehide')); window.dispatchEvent(new PageTransitionEvent('pageshow'))`)
     await page.evaluate('new Promise(resolve => setTimeout(resolve, 0))')
@@ -530,7 +534,18 @@ export async function runReplayCollectionScenario(env) {
       await page.evaluate(`document.querySelector('[data-testid="data-view-summary"]').click()`)
       await page.waitFor(() => !!document.querySelector('[data-testid="series-overview"]'), { label: 'Data summary' })
       const hero = await page.evaluate(heroHeight)
-      if (width === 390) check(failures, hero >= 155, `replay hero must keep a cover at 390px: ${hero}`)
+      if (width === 390) {
+        const mobileHero = await page.probe(() => {
+          const title = document.querySelector('.workspace-head .showcase-hero-title')
+          const art = document.querySelector('.workspace-head .showcase-hero-art')
+          return {
+            title: title?.getBoundingClientRect().height ?? 0,
+            cover: art ? getComputedStyle(art).backgroundImage.includes('url(') : false,
+          }
+        })
+        check(failures, hero >= 44 && hero <= 120 && mobileHero.title > 0 && mobileHero.cover,
+          `replay hero must retain a compact cover and visible title at 390px: ${JSON.stringify({ hero, ...mobileHero })}`)
+      }
       const { top } = await atPageTop('.workspace-content')
       if (limit) check(failures, top <= limit + hero, `Data content must start within ${limit}px + hero at ${width}: ${top} (hero ${hero})`)
       check(failures, !await page.evaluate(`!!document.querySelector('[data-testid="battle-picker"]')`), 'Data summary must not show a current battle picker')

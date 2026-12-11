@@ -1,6 +1,3 @@
-@media (width >= 768px), (pointer: coarse) and (orientation: landscape) {
-    .armor-view .armor-tools[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
-}
 .armor-view .ctrl-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-1) 0; font: var(--type-caption); }
 .armor-view .ctrl-row > * { min-inline-size: 0; }
 .armor-view .ctrl-row label { color: var(--muted); }
@@ -61,7 +58,6 @@
 }
 .armor-view #shot-replay-error { position: absolute; z-index: var(--z-toast); inset-block-start: var(--space-3); inset-inline: var(--space-4); margin-inline: auto; max-inline-size: 30rem; padding: var(--space-2) var(--space-3); background: var(--tooltip-bg); border-inline-start: 4px solid var(--red); border-radius: var(--radius-md); color: var(--red); font: var(--type-caption); box-shadow: var(--elevation-2); pointer-events: none; }
 .armor-view .armor-back { position: absolute; z-index: calc(var(--z-sticky) + 1); inset-block-start: var(--space-5); inset-inline-start: var(--space-5); display: inline-flex; align-items: center; gap: var(--space-2); min-block-size: var(--scene-hit); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--panel); color: var(--txt); }
-.armor-view .armor-tools { display: none; }
 .armor-view.is-shot #corner-br { display: flex; flex-direction: row; flex-wrap: wrap; align-items: stretch; gap: var(--space-2); max-inline-size: calc(100% - var(--space-10)); padding: var(--space-2); background: var(--color-surface-1); border: 1px solid var(--color-border-strong); border-radius: var(--radius-lg); box-shadow: var(--elevation-2); z-index: var(--pb-z-hud); }
 .armor-view.is-shot #corner-br:empty { display: none; }
 .armor-view .armor-shot-view-switch { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1); background: var(--color-surface-2); border-radius: var(--radius-md); }
@@ -101,8 +97,6 @@
     .armor-view .armor-interaction-help h2 { font: var(--type-caption); font-weight: 600; }
     .armor-view .armor-interaction-help dl { gap: var(--space-2); }
 
-    .armor-view .armor-tools { grid-column: 2; grid-row: 1; display: inline-flex; align-items: center; justify-content: center; inline-size: var(--scene-hit); block-size: var(--scene-hit); padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--input-bg); color: var(--txt); }
-    .armor-view .armor-tools[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
     .armor-view #turret-controls .ctrl-row { display: inline-flex; flex-wrap: nowrap; vertical-align: middle; gap: var(--space-1); margin: 0 var(--space-1); }
     .armor-view #turret-controls .armor-camera-presets { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0 0 var(--space-1); }
     .armor-view #turret-controls .armor-camera-presets button { flex: none; padding: var(--space-1) var(--space-2); }

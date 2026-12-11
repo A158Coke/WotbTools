@@ -338,10 +338,10 @@ function onCardSelect(accountId) {
 .league-mvp { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); font: var(--type-body); }
 .lm-label { color: var(--color-text-secondary); }
 .lm-value { color: var(--color-text-primary); font-weight: 600; }
-@media (width < 768px) {
-  .league-overview { padding: var(--space-4); background: linear-gradient(var(--league-hero-scrim), var(--league-hero-scrim)), var(--hero-image) var(--hero-pos-mobile, center) / cover, var(--color-surface-1); }
+@media (width < 768px), (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
+  .league-overview { gap: var(--space-2); padding: var(--space-2) var(--space-3); background: linear-gradient(var(--league-hero-scrim), var(--league-hero-scrim)), var(--hero-image) var(--hero-pos-mobile, center) / cover, var(--color-surface-1); }
   .league-teams { gap: var(--space-3); }
-  .league-team-rating { font: var(--type-display); }
+  .league-team-rating { font: var(--type-h2); }
   .team-name-input { font: var(--type-h3); }
 }
 
