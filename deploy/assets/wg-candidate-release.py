@@ -100,6 +100,13 @@ def check_public(origin, root, expected_default, protected):
     _, expected = expected_default
     ensure(json.loads(read("versions.json"))["default"] == expected["dataset"], "公网默认目录与预期不符")
     ensure(hashlib.sha256(read("manifest.json")).hexdigest() == expected["manifest"], "公网默认内容不符")
+    version = json.loads(read(f"v/{expected['dataset']}/version.json"))
+    ensure((version["release"], version["manifest_sha256"], version["content_digest"]) ==
+           (expected["release"], expected["manifest"], expected["content"]), "默认版本身份不符")
+    rows = json.loads((root / "current/manifest.json").read_bytes())["files"]
+    for row in rows:
+        if row["path"] in ("index.json", "tank/23105.json", "research/modules/france.json"):
+            ensure(hashlib.sha256(read(row["path"])).hexdigest() == row["sha256"], "默认关键资源内容不符")
     for name, prior in protected.items():
         ensure(identity(root, name) == prior, f"受保护的 {name} 发生变化")
         v = json.loads(read(f"v/{name}/version.json"))
@@ -116,6 +123,9 @@ def execute(args, root, helper, lock):
         subprocess.run(["bash", str(HERE / "dataset.sh"), *params], env=env, pass_fds=(lock,), check=True)
     def release(*params):
         subprocess.run([sys.executable, str(helper), *map(str, params)], check=True)
+    def validate_release(target):
+        release("verify", "--pack", root / "releases" / target["release"], "--full")
+
     def restore(op):
         name = dataset_id(op["name"])
         before = op["links"]
@@ -130,6 +140,7 @@ def execute(args, root, helper, lock):
         ensure(current_links in (before, expected_links), "rollback_conflict: dataset/alias 已有其他更改")
         observed = default(root)
         prior = previous_default(root, op, observed)
+        validate_release(op["default"])
         if observed != prior:
             ensure(op["command"] == "default" and observed == ("datasets/" + name, op["target"]),
                    "rollback_conflict: 默认链接或发布身份已有其他更改")
@@ -151,7 +162,14 @@ def execute(args, root, helper, lock):
         op = json.loads(journal.read_bytes())
         ensure(args.operation == op["operation"], "恢复 operation ID 不匹配")
         completed = receipts / (op["operation"] + ".json")
-        if completed.is_file() and json.loads(completed.read_bytes())["status"] == "verified":
+        if completed.is_file():
+            saved = json.loads(completed.read_bytes())
+            ensure(saved["status"] in ("verified", "recovered") and saved == {**op, "status": saved["status"]},
+                   "rollback_conflict: COMMIT_UNKNOWN")
+        if completed.is_file() and saved["status"] == "verified":
+            ensure(links(root) == {**op["links"], op["name"]: "../releases/" + op["target"]["release"]},
+                   "rollback_conflict: aliases")
+            validate_release(op["target"])
             expected = (previous_default(root, op, default(root)) if op["command"] == "install-candidate"
                         else ("datasets/" + op["name"], op["target"]))
             ensure(identity(root, op["name"]) == op["target"], "rollback_conflict: 已验证的目标身份改变")
@@ -174,11 +192,13 @@ def execute(args, root, helper, lock):
         candidate = args.candidate.resolve(strict=True)
         ensure(not candidate.is_relative_to(root), "候选必须来自发布树外的私有暂存目录")
         c = verify_candidate(candidate)
+        if "approval" in c["recipe"] and not args.private_rehearsal:
+            ensure(getattr(args, "guard", None), "自动候选必须通过受限发布入口")
         name = dataset_id(c["candidate_id"])
         ensure(not os.path.lexists(root / "datasets" / (name + ".new")), "安装临时链接路径已存在，请先核对现场")
         ensure(candidate.name == name and not any(p.name == "staging" for p in candidate.parents),
                "安装入口只接受按最终 candidate ID 命名的交付目录")
-        if c["distribution"] != "approved" or c["recipe"]["generator"]["dirty"]:
+        if args.private_rehearsal or c["distribution"] != "approved" or c["recipe"]["generator"]["dirty"]:
             ensure(args.private_rehearsal and (root / ".private-rehearsal").is_file()
                    and urlsplit(args.origin).hostname in ("localhost", "127.0.0.1", "::1")
                    and root != Path("/srv/wotb-assets"), "候选仅允许在私有隔离源站验收")
@@ -213,6 +233,9 @@ def execute(args, root, helper, lock):
     op = {"operation": uuid4().hex, "command": args.command, "origin": args.origin,
           "name": name, "oldCurrent": old_link, "default": old, "target": target, "links": before,
           "oldCatalogSha256": sha_file(root / "versions.json"), "protected": protected, "status": "pending"}
+    guard = getattr(args, "guard", None)
+    if guard:
+        op["automation"] = guard(old, target)
     write_state(journal, op)
     try:
         if args.command == "install-candidate":
@@ -223,15 +246,28 @@ def execute(args, root, helper, lock):
                         target["release"], "--expected-manifest-sha256", target["manifest"]], env=env, check=True, timeout=900)
         expected = (old_link, old) if args.command == "install-candidate" else ("datasets/" + name, target)
         check_public(args.origin, root, expected, protected)
-        write_state(receipts / (op["operation"] + ".json"), {**op, "status": "verified"})
-        if args.command == "install-candidate":
-            write_state(receipts / (name + ".verified.json"), {"origin": args.origin, "target": target,
-                       "operation": op["operation"]})
-        journal.unlink()
-        sync_directory(root)
     except Exception:
         restore(op)
         raise
+    commit(root, op)
+    return op
+
+
+def commit(root, op):
+    # replace may already be durable even if the subsequent directory fsync failed.
+    receipts = root / ".wg-receipts"
+    try:
+        write_state(receipts / (op["operation"] + ".json"), {**op, "status": "verified"})
+    except OSError as exc:
+        raise RuntimeError("COMMIT_UNKNOWN") from exc
+    try:
+        if op["command"] == "install-candidate":
+            write_state(receipts / (op["name"] + ".verified.json"), {"origin": op["origin"],
+                        "target": op["target"], "operation": op["operation"]})
+        (root / ".wg-operation.json").unlink()
+        sync_directory(root)
+    except OSError as exc:
+        raise RuntimeError("COMMITTED_CLEANUP_PENDING") from exc
 
 
 def main():

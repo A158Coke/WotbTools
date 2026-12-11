@@ -102,6 +102,8 @@ Stage 与 Repair 要求候选下载源读取成功；Publish 在公布新版本�
 
 ## WG 车辆资产候选
 
+每日检查、策略建锁、私有缓存、受限接收和恢复见[WG 资产自动化运维说明](../../docs/operations/wg-assets-automation.md)。自动化默认关闭。自动生成的候选只从受限入口申请公开安装，私有演练仍需隔离标记和回环源站。下文的一期固定样本和手工命令用于复核。
+
 使用 Linux x86_64、Python 3.12、Git 和锁定的 Rust 工具链。操作入口是 `tools/wg-assets.py`。build 读取完整、已解包的 Windows `Data/`，支持取证 probe 和严格校验后的 candidate。一期验收使用 WGC 国际正式服 `wg-wgc-win-11220-6639`，安装组件 build 为 `11.22.0.6639`。Steam app `444200`、depot `444202`、manifest `7030987145872185581`、build `26588673` 在仓内 [sample.lock.json](../../tools/wg-assets/sample.lock.json) 保留为未取得的历史参考，状态为 `SAMPLE_UNAVAILABLE`。
 
 ### 准备固定工具与样本

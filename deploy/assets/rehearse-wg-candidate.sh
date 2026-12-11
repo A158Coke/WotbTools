@@ -188,6 +188,21 @@ ds recover-candidate --operation "$op"
 [[ "$(readlink "$root/current")" == "datasets/$alias_id" && "$(field "$root/versions.json" default)" == "$old" ]]
 cmp "$root/current/manifest.json" "$3/manifest.json"
 ds "${promote[@]}"
+# Simulate the precise state after the verified receipt fsync, before journal unlink.
+committed="$(python3 - "$root" "$id" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+ops = [json.loads(p.read_bytes()) for p in (root / ".wg-receipts").glob("*.json")]
+op, = [r for r in ops if r.get("status") == "verified" and r["command"] == "default" and r["name"] == sys.argv[2]]
+op["status"] = "pending"
+(root / ".wg-operation.json").write_text(json.dumps(op))
+print(op["operation"])
+PY
+)"
+ds recover-candidate --operation "$committed"
+[[ "$(readlink "$root/current")" == "datasets/$id" && ! -f "$root/.wg-operation.json" ]]
+[[ "$(field "$root/.wg-receipts/$committed.json" status)" == verified ]]
 if ds "${promote[@]}"; then echo "stale old identity accepted" >&2; exit 1; fi
 ds default --dataset "$old" --origin "$base" --expected-release "$old_release" --expected-manifest-sha256 "$old_sha" \
   --expected-old-dataset "$id" --expected-old-release "$release" --expected-old-manifest-sha256 "$sha"

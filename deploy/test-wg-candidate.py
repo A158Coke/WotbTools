@@ -22,7 +22,8 @@ def run(label, script, *args):
 def test_layout(work, agent):
     baseline, data = work / "baseline", work / "data"
     write_json(baseline / "index.json", {"maps": {"17": {"key": "baked"}}})
-    for rel in ("map/baked/ground.webp", "map2d/index.json", "cover/baked.webp", "sound/wpn/test",
+    for rel in ("attachments/a", "garage/hangar/scene.glb", "gun-effects/index.json", "camouflage/catalog.json",
+                "data/equalizer.json", "glb/1/phase.json", "glb/1/track_damage.glb", "map/baked/ground.webp", "map2d/index.json", "cover/baked.webp", "sound/wpn/test",
                 "glb/1/model.glb", "glb/1/collision.glb", "suspension/1.json", "tread/1.json",
                 "tread/textures.json", "tread/textures/track.webp", "tank/2.json", "glb/2/model.glb",
                 "tank_images/1.webp", "ui/flags/stale.webp"):
