@@ -224,7 +224,7 @@ class WGUpdate(unittest.TestCase):
         store(journal, {"operation": "a" * 32})
         control = self.root / "policy"
         store(control, {"enabled": False, "generation": 4})
-        with patch.multiple(host, CONTROL=control, JOURNAL=journal, RECEIPTS=self.root):
+        with patch.multiple(host, CONTROL=control, JOURNAL=journal, RECEIPTS=self.root, PRIVATE=self.root):
             for phase in ("pending", "verified"):
                 if phase == "verified":
                     store(self.root / ("a" * 32 + ".json"), {"status": phase, "operation": "a" * 32})
@@ -245,6 +245,7 @@ class WGUpdate(unittest.TestCase):
             with patch.object(release, "execute") as recover:
                 self.assertEqual(host.recover({"operation": "a" * 32, "reason": "test"}, 1)["status"], "verified")
             recover.assert_called_once()
+            self.assertEqual(load(self.root / "audit" / ("a" * 32 + ".json"))["reason"], "test")
             self.assertFalse(load(control)["enabled"])
 
     def test_commit_uncertainty_and_cleanup_failure(self):
