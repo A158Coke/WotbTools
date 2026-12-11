@@ -10,9 +10,9 @@ vi.mock('../scene/agentData.js', () => ({
   storeShotsForViewer,
   shotViewerQuery,
   fetchTankEncyclopedia: vi.fn(async () => ({})),
-  assetProvider: { json: vi.fn() },
   fetchShotTankData: vi.fn(),
 }))
+vi.mock('../scene/assetProvider.js', () => ({ assetProvider: { json: vi.fn() } }))
 vi.mock('../composables/useConnectivity.js', async () => {
   const { ref } = await import('vue')
   const state = ref('online')
@@ -48,7 +48,8 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: i18n.t }) }))
 
 import ReplayEventStreamPane from './ReplayEventStreamPane.vue'
 import { parseAgentShotsFromBytes, enrichShotsFromRoster } from '../api/agent-replay-facets.js'
-import { assetProvider, fetchTankEncyclopedia } from '../scene/agentData.js'
+import { fetchTankEncyclopedia } from '../scene/agentData.js'
+import { assetProvider } from '../scene/assetProvider.js'
 
 const FACET = {
   shots: [
