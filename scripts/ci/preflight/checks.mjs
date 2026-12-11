@@ -102,5 +102,5 @@ export function conclude(report) {
   else if (missing) report.localProfileStatus = 'incomplete'
   else report.localProfileStatus = required.length ? 'passed' : 'no_local_checks'
   report.exitCode = error === 130 || error === 3 ? error : failed ? 1 : error ||
-    (!plan && missing ? 2 : 0)
+    (!plan && (missing || report.unsupportedOwners.length) ? 2 : 0)
 }

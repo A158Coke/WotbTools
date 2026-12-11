@@ -71,12 +71,12 @@ async function verify(t, { java = '25.0.1', maven = '3.9.9', code = 0, xml = sui
   if (missing) process.env.PATH = join(root, 'bin')
   mock('pnpm', runtime ? "console.log(' ✓ src/api/contract-runtime.test.ts (2 tests)')" : '')
   before?.(put)
-  const owners = ['business_api', 'ai_service', ...fe ? ['frontend'] : []]
+  const owners = ['business_api', ...fe ? ['frontend'] : []]
   const catalog = JSON.parse(readFileSync(join(ci, 'preflight/frontend.json')))
   const rows = checks({ mode: 'prepush', tests: [] }, { changes: [] }, owners, catalog, backend)
   const row = id => rows.find(c => c.checkId === id)
   const target = row('maven-verify')
-  const report = { input: { baseSha: 'B', headSha: 'H' }, unsupportedOwners: ['ai_service'], checks: rows }
+  const report = { input: { baseSha: 'B', headSha: 'H' }, unsupportedOwners: [], checks: rows }
   for (const c of rows) {
     if (c.requiredByLocalProfile && !['maven-version', 'maven-verify', 'test', 'api-runtime'].includes(c.checkId))
       Object.assign(c, { status: 'passed', reasonCode: 'ok' })
@@ -109,8 +109,30 @@ test('CI and planner pass identical Maven argv and preserve native results, incl
   assert.equal(target.maven.modules['wotb-core'].tests, 1)
   assert.equal(target.maven.lombokInvoker, 'success')
   for (const module of Object.values(target.maven.modules)) assert.equal(module.spotbugsXml, true)
-  assert.ok(report.checks.some(c => c.checkId === 'owner-ai_service' && c.status === 'not_run'))
   assert.ok(report.checks.some(c => c.checkId === 'business-api-image-readiness' && c.status === 'not_run'))
+})
+
+test('remote jobs and unsupported owners have distinct exit semantics', () => {
+  const catalog = JSON.parse(readFileSync(join(ci, 'preflight/frontend.json')))
+  for (const mode of ['quick', 'prepush']) {
+    for (const [owners, unsupportedOwners, exitCode] of [
+      [['business_api'], [], 0],
+      [['business_api', 'ai_service'], ['ai_service'], 2],
+      [['android'], ['android'], 2],
+    ]) {
+      const rows = checks({ mode, tests: [] }, { changes: [] }, owners, catalog, backend)
+      const report = { checks: rows, unsupportedOwners, kind: 'plan' }
+      conclude(report)
+      assert.equal(report.exitCode, 0)
+      assert.deepEqual(rows.filter(c => c.reasonCode === 'outside_v1_owner').map(c => c.owner), unsupportedOwners)
+      for (const row of rows.filter(c => c.requiredByLocalProfile)) row.status = 'passed'
+      report.kind = 'run'
+      conclude(report)
+      const noChecks = mode === 'quick' && owners.includes('android')
+      assert.equal(report.localProfileStatus, noChecks ? 'no_local_checks' : 'passed')
+      assert.equal(report.exitCode, exitCode, mode + ' ' + owners.join(','))
+    }
+  }
 })
 
 test('combined Jupiter and ArchUnit reports count every actual test case', posix, async t => {

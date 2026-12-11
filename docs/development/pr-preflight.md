@@ -64,7 +64,7 @@ mvn --batch-mode --no-transfer-progress -s settings-ci.xml -Dmaven.repo.local=.m
 
 owner 由同一份路径表逐项匹配（dot、任一命中），不支持的新语法会报错。全局 prepush 验证本地计划文件政策、历史卫生及自测、Zero-Debt 自测与 head/合并双树、重复扫描自测及 fork-point 报告。重复候选供人工审查。合并冲突仍保留 head 诊断。临时合并提交只存在于一次性副本。
 
-前端 CI 和本地读取同一 [命令清单](../../scripts/ci/preflight/frontend.json)。prepush 串行执行 builder、契约、类型与样式、单测、构建、产物检查及全部矩阵、fast、medium 浏览器项。生成差异保留补丁并恢复副本，构建失败阻断产物检查。浏览器使用真实夹具，可独立于构建运行。CI 继续并行、每次下载上游、构建 Docker 和验证镜像。Business API 的镜像与启动就绪检查，以及 AI Service、Android、部署和 OpenTofu 等未接入的 owner 仍需远端执行。远端待验项单列，不影响本次本地计划的退出码。
+前端 CI 和本地读取同一 [命令清单](../../scripts/ci/preflight/frontend.json)。prepush 串行执行 builder、契约、类型与样式、单测、构建、产物检查及全部矩阵、fast、medium 浏览器项。生成差异保留补丁并恢复副本，构建失败阻断产物检查。浏览器使用真实夹具，可独立于构建运行。CI 继续并行、每次下载上游、构建 Docker 和验证镜像。Business API 的镜像与启动就绪检查，以及 AI Service、Android、部署和 OpenTofu 等未接入的 owner 仍需远端执行。纯 Business API 的本地必跑项通过后返回 0，镜像和启动就绪检查单列为远端待验。若还命中未接入的 owner，例如同时命中 AI Service，即使 `localProfileStatus=passed`，运行仍返回 2。仅命中 Android 的 quick 没有本地必跑项，状态为 `no_local_checks`，同样返回 2。只打印计划时不受此限制。
 
 `--json` 给出单份 schemaVersion 1 报告。运行证据在忽略的 `tmp/pr-preflight/<run>/`，含 summary.txt、report.json、独立日志和适用产物。分享前检查路径和日志。每项区分 passed、failed、not_applicable、not_run，结合 reasonCode、rawExitCode 和 remediation 阅读。localProfileStatus 只描述所选本地范围，同时查看 coverage、unsupportedOwners 和 remoteRequired。remoteValidation 始终待核实。
 
@@ -72,7 +72,7 @@ owner 由同一份路径表逐项匹配（dot、任一命中），不支持的�
 |---|---|
 | 0 | 计划生成或本地档位完成 |
 | 1 | 实际检查失败，同时可能存在缺口 |
-| 2 | 输入、工具、选测或本地必跑项覆盖不完整 |
+| 2 | 输入、工具、选测或 owner 覆盖不完整 |
 | 3 | 参数、配置或报告内部错误 |
 | 130 | 中断 |
 
