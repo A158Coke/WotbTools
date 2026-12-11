@@ -71,19 +71,19 @@ export async function execute(command, cwd, env, log, timeout, signal) {
         cwd, env, detached: !windows, windowsHide: true, stdio: ['ignore', fd, fd],
       })
       let done = false
-      function finish(code, reason, terminate = false) {
+      function finish(code, reason, terminate = false, exitSignal = null) {
         if (done) return
         done = true
         clearTimeout(timer)
         signal.removeEventListener('abort', interrupt)
         if (terminate || !windows) killTree(child)
         if (terminate) child.unref()
-        resolve({ rawExitCode: code, reasonCode: reason })
+        resolve({ rawExitCode: code, reasonCode: reason, exitSignal })
       }
       const interrupt = () => finish(null, 'interrupted', true)
       const timer = setTimeout(() => finish(null, 'timeout', true), timeout)
       child.once('error', () => finish(null, 'missing_tool'))
-      child.once('exit', code => finish(code, code === 0 ? 'ok' : 'check_failed'))
+      child.once('exit', (code, sig) => finish(code, code === 0 ? 'ok' : 'check_failed', false, sig))
       signal.addEventListener('abort', interrupt)
       if (signal.aborted) interrupt()
     })

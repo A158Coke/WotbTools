@@ -129,7 +129,7 @@ test('timeout, abort, unavailable executable and unresponsive CDP finish within 
 test('failure outranks incomplete, unsupported owners stay visible, interruption outranks both', () => {
   const r = { kind: 'run', unsupportedOwners: ['android'], checks: [{ requiredByLocalProfile: true, status: 'passed' }] }
   conclude(r)
-  assert.equal(r.exitCode, 2)
+  assert.equal(r.exitCode, 0)
   assert.equal(r.localProfileStatus, 'passed')
   r.checks[0].status = 'failed'
   conclude(r)

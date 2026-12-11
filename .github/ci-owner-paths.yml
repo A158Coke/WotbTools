@@ -1,4 +1,7 @@
 business_api:
+  - 'scripts/ci/business-api.json'
+  - 'scripts/ci/preflight/leaf.py'
+  - 'java/src/it/**'
   - '.github/workflows/business-api.yml'
   - '.dockerignore'
   - 'docker/Dockerfile.business-api'
@@ -38,6 +41,7 @@ business_api:
   - 'deploy/record-running-deployment.py'
   - '.github/workflows/ci-business-api.yml'
 ai_service:
+  - 'java/src/it/**'
   - '.github/workflows/ai-service.yml'
   - '.github/workflows/ci-ai-service.yml'
   - 'deploy/test-running-deployment.sh'
