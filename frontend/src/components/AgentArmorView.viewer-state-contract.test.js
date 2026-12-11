@@ -77,9 +77,9 @@ describe('spaced armor double-sided judgment', () => {
 describe('armor shell and readiness ownership', () => {
   const kernel = [tankViewerSource(), read('../scene/viewer/turretRig.ts'), read('../scene/viewer/modelLifecycle.ts'), read('../scene/viewer/heatmap.ts'), read('../scene/viewer/judgment.ts'), read('../scene/viewer/trajectoryCard.ts'), read('../scene/viewer/diagnosticProbe.ts'), read('../scene/viewer/shotReplay.ts'), read('../scene/viewer/shotReplayMiss.ts'), read('../scene/viewer/debugUi.ts'), read('../scene/viewer/equipmentState.ts'), read('../scene/viewer/collisionView.ts'), read('../scene/viewer/viewerMath.ts'), read('../scene/viewer/dataLoader.ts'), read('../scene/viewer/aimInput.ts')].join('\n')
   const view = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/useArmorShotPage.ts'), read('./agent-armor/useArmorPitchAvailability.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
-  it('换目标后从当前 URL 恢复 shell，setShell 不再保留旧 QP 快照', () => {
+  it('保留当前射手时从实时 URL 读取弹种，切换射手时重置弹种下标', () => {
     expect(kernel).toMatch(/function requestedShellIndex\(\)/)
-    expect(kernel).toMatch(/populateShellSelector\(shooterShells, requestedShellIndex\(\)\)/)
+    expect(kernel).toMatch(/populateShellSelector\(shooterShells, resetConfig \? 0 : requestedShellIndex\(\)\)/)
     expect(kernel).toMatch(/QP\.set\('shell', String\(i\)\);/)
   })
   it('选车器换车时重置编辑器/HUD 就绪标志，HUD 不再套用受击方 config', () => {
