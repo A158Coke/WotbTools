@@ -60,11 +60,13 @@ async function main() {
   execFileSync('cmd.exe', ['/d', '/c', 'npm ci --omit=dev --ignore-scripts --no-audit'], { cwd: projectDir, stdio: 'inherit' })
   const destination = join(out, 'builder')
   if (!signed) process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+  const compression = signed ? 'normal' : 'store'
+  const startedAt = performance.now()
   await build({
     projectDir, targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64), publish: 'never',
     config: {
       appId: id, productName: name, electronVersion, electronDist: resolve(archive), npmRebuild: false,
-      directories: { output: destination }, compression: 'normal', asar: false, forceCodeSigning: signed,
+      directories: { output: destination }, compression, asar: false, forceCodeSigning: signed,
       publish: [{ provider: 'generic', url: stable ? base : 'https://assets.wotbtools.com/windows/preview/x64/' }],
       win: {
         icon: join(projectDir, 'icon.ico'), signAndEditExecutable: true, signExecutable: signed,
@@ -77,6 +79,7 @@ async function main() {
         include: join(__dirname, stable ? 'installer.nsh' : 'preview.nsh'), installerLanguages: ['en_US'], multiLanguageInstaller: false },
     },
   })
+  console.log(`Windows NSIS ${track} ${version} (${compression}) built in ${((performance.now() - startedAt) / 1_000).toFixed(1)}s`)
   const unpacked = join(destination, 'win-unpacked')
   const resources = join(unpacked, 'resources')
   for (const name of hostModules) {

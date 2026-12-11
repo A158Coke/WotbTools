@@ -52,6 +52,7 @@ export class CdpClient {
     this.socket = socket
     this.nextId = 1
     this.pending = new Map()
+    this.detachedSessions = new Set()
     this.listeners = new Map()
     this.closed = false
     socket.addEventListener('close', () => {
@@ -69,6 +70,15 @@ export class CdpClient {
         else entry.resolve(message.result)
         return
       }
+      if (message.method === 'Target.detachedFromTarget' && message.params?.sessionId) {
+        const detachedId = message.params.sessionId
+        this.detachedSessions.add(detachedId)
+        for (const [id, request] of this.pending) {
+          if (request.sessionId !== detachedId) continue
+          this.pending.delete(id)
+          request.reject(new Error(`CDP session detached during ${request.method}`))
+        }
+      }
       for (const handler of this.listeners.get(message.method) || []) handler(message.params, message.sessionId)
     })
   }
@@ -83,14 +93,13 @@ export class CdpClient {
 
   send(method, params = {}, sessionId) {
     if (this.closed) return Promise.reject(new Error(`CDP websocket closed before ${method}`))
+    if (this.detachedSessions.has(sessionId)) return Promise.reject(new Error(`CDP session detached before ${method}`))
     const id = this.nextId++
     const payload = sessionId ? { id, method, params, sessionId } : { id, method, params }
     let timer
     return new Promise((resolve, reject) => {
-      if (process.env.WOTB_PREFLIGHT_GROUP) {
-        timer = setTimeout(() => reject(new Error('CDP response timeout: ' + method)), 90_000)
-      }
-      this.pending.set(id, { resolve, reject, method })
+      timer = setTimeout(() => reject(new Error('CDP response timeout: ' + method)), 90_000)
+      this.pending.set(id, { resolve, reject, method, sessionId })
       this.socket.send(JSON.stringify(payload))
     }).finally(() => {
       clearTimeout(timer)

@@ -106,8 +106,12 @@ export async function runSceneActivityScenario(env, scenario) {
     await page.waitForValue('window.__activityProbe.pauses.at(-1)', value => value === false, { label: 'shown scene resumes' })
     check(failures, await page.evaluate('window.__activityProbe.scene === window.__pbPane.sceneApi'), 'foreground transition must reuse scene')
     check(failures, await page.evaluate('window.__activityProbe.plays.length') === 0, 'foreground transition must preserve playback intent')
-    const data = await page.waitForValue(clickCenterExpression('[data-testid="ws-tab"][data-cap="data"]'), Boolean, { label: 'data capability tab' })
-    await page.tap({ ...data, touch: scenario.touch })
+    const switched = await tapElement(page, '[data-testid="ws-tab"][data-cap="data"]', {
+      touch: scenario.touch,
+      verify: () => page.waitFor(() => document.querySelector('[data-testid="ws-data"]')?.getClientRects().length > 0,
+        { timeout: 4000, label: 'data capability is visible' }),
+    })
+    if (!switched) throw new Error('Data capability tap did not activate the pane')
     await page.waitForValue('window.__activityProbe.pauses.at(-1)', value => value === true, { label: 'inactive 3D scene pauses' })
     await page.evaluate(`window.dispatchEvent(new PageTransitionEvent('pagehide')); window.dispatchEvent(new PageTransitionEvent('pageshow'))`)
     await page.evaluate('new Promise(resolve => setTimeout(resolve, 0))')

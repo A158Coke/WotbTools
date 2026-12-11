@@ -10,12 +10,14 @@ frontend frontend pnpm test
 frontend frontend pnpm run build
 frontend frontend node scripts/verify-agent-wasm-dist.mjs --dist dist
 frontend frontend node scripts/check-bundle-separation.mjs
-browser-gates frontend pnpm run test:browser-interaction --shard 1/3
-browser-gates frontend pnpm run test:browser-interaction --shard 2/3
-browser-gates frontend pnpm run test:browser-interaction --shard 3/3
-browser-gates frontend pnpm run test:browser-armor-mobile --shard 1/3
-browser-gates frontend pnpm run test:browser-armor-mobile --shard 2/3
-browser-gates frontend pnpm run test:browser-armor-mobile --shard 3/3
+browser-gates frontend pnpm run test:browser-interaction --shard 1/4
+browser-gates frontend pnpm run test:browser-interaction --shard 2/4
+browser-gates frontend pnpm run test:browser-interaction --shard 3/4
+browser-gates frontend pnpm run test:browser-interaction --shard 4/4
+browser-gates frontend pnpm run test:browser-armor-mobile --shard 1/4
+browser-gates frontend pnpm run test:browser-armor-mobile --shard 2/4
+browser-gates frontend pnpm run test:browser-armor-mobile --shard 3/4
+browser-gates frontend pnpm run test:browser-armor-mobile --shard 4/4
 browser-gates frontend pnpm run test:browser-armor-aiming
 browser-gates frontend pnpm run test:browser-armor-spaced-backside
 browser-gates frontend pnpm run test:browser-creators

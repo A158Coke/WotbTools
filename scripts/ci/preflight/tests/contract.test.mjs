@@ -95,7 +95,7 @@ function verify(w, commands) {
   }
   assert.deepEqual(seen.sort(), Object.keys(commands).sort())
   assert.deepEqual(leaves, read('scripts/ci/preflight/tests/original-commands.txt').trim().split(/\r?\n/))
-  assert.equal(local.filter(r => browser(r.checkId)).length, 25)
+  assert.equal(local.filter(r => browser(r.checkId)).length, 27)
 }
 
 test('CI consumes every local frontend leaf with original argv, cwd and shards', () => verify(workflow, catalog))
@@ -128,7 +128,7 @@ test('unmapped steps, missing shards, changed parameters, cwd and relaxed failur
     w => { w.jobs.frontend.steps[1]['working-directory'] = 'frontend' },
     w => { w.jobs.frontend.steps[1]['continue-on-error'] = true },
     w => { w.jobs.frontend.steps[1].if = 'false' },
-    (_, c) => { c['browser-armor-mobile-2'][5] = '1/3' },
+    (_, c) => { c['browser-armor-mobile-2'][5] = '1/4' },
   ]) {
     const w = structuredClone(workflow), c = structuredClone(catalog)
     mutate(w, c)
@@ -164,7 +164,7 @@ test('quick adds all armor shards, explicit and related tests without enabling g
   const rows = checks({ mode: 'quick', check: 'armor-mobile', tests: ['frontend/src/a.test.js'] },
     { changes: [{ path: 'frontend/src/中文 file.vue', status: 'M' }] }, ['frontend'], catalog)
   const active = rows.filter(c => c.requiredByLocalProfile)
-  assert.deepEqual(active.filter(c => browser(c.checkId)).map(c => c.argv.at(-1)), ['1/3', '2/3', '3/3'])
+  assert.deepEqual(active.filter(c => browser(c.checkId)).map(c => c.argv.at(-1)), ['1/4', '2/4', '3/4', '4/4'])
   assert.equal(active.find(c => c.checkId === 'selected').argv.at(-1), './src/a.test.js')
   assert.equal(active.find(c => c.checkId === 'related').argv.at(-1), './src/中文 file.vue')
   assert.equal(rows.find(c => c.checkId === 'api-check').reasonCode, 'profile_quick')
