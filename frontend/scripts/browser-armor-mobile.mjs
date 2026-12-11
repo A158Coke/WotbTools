@@ -69,7 +69,7 @@ async function runHudBoundary(env) {
       }
     }
   }
-  await page.goto(url + '&shot=1&clean=1')
+  await page.goto(url + '&shot=1&config=0&scfg=0&clean=1')
   await page.waitFor(() => !!document.querySelector('.armor-standalone-exit'), { label: 'clean exit' })
   const exit = await page.callWith(() => {
     const r = document.querySelector('.armor-standalone-exit').getBoundingClientRect()

@@ -24,6 +24,7 @@ ammo.configs[0].shell_global_ids = [1, 2]
 const shot = {
   index: 1, time_s: 12, shooter_eid: 7, target_eid: 8, is_author: true,
   shooter_tank_id: shooterId, target_tank_id: FIXTURE_TANK_ID,
+  shooter_config_idx: 0, target_config_idx: 0,
   shooter_name: 'Shooter', target_name: 'Target',
   shell_id: 2, shell_slot: 1, damage: 320, hit_flags: 16, game_hit_result: 3,
   shooter_pos: [0, 0, 60], target_pos: [0, 0, 0], shooter_ang: [0, 0, 0], target_ang: [0, 0, 0],
@@ -107,7 +108,7 @@ try {
     const { storeShotsForViewer } = await import('/src/scene/agentData.js');
     storeShotsForViewer([${JSON.stringify(shot)}]);
   })()`)
-  const url = `${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shot=1&shell=0&scfg=0&assets=${encodeURIComponent(assets.origin)}`
+  const url = `${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shot=1&config=0&shell=0&scfg=0&assets=${encodeURIComponent(assets.origin)}`
   await page.goto(url)
   const waitHeld = async (requests = held) => {
     const end = Date.now() + 20000
@@ -273,19 +274,29 @@ try {
     assert.ok(state.buttons.every(b => b.width >= 43.5 && b.height >= 43.5), `shell icons retain 44px touch targets: ${JSON.stringify(state.buttons)}`)
     return state
   }
+  for (const [index, reason] of [
+    ['0', 'no shells for shooter configuration'],
+    ['9', 'invalid shooter configuration'],
+    ['invalid', 'invalid shooter configuration'],
+  ]) {
+    await page.goto(plainUrl + '&scfg=' + index + '&shell=0')
+    const errorSelector = '[data-testid="scene3d-error"]'
+    await page.waitForValue(`document.querySelector(${JSON.stringify(errorSelector)})?.textContent`, message => message?.includes(reason),
+      { timeout: 30000, label: 'shooter configuration error for ' + index })
+    const errorText = await page.callWith(selector => document.querySelector(selector).textContent, errorSelector)
+    assert.ok(errorText.includes(shellFailurePrefix))
+    assert.equal(await page.evaluate('window.__armorRicochet?.info().judgments ?? 0'), 0)
+  }
   for (const scenario of [
-    { query: '&scfg=0&shell=0', pens: [200], label: 'explicit scfg with empty config shells falls back to the top-level table' },
     { query: '&scfg=1&shell=0', pens: [500], label: 'explicit scfg with a populated config uses that table' },
     { query: '&shell=0', pens: [500], label: 'missing scfg uses the shooter default last config' },
-    { query: '&scfg=9&shell=0', pens: [500], label: 'out-of-range scfg follows the HUD default rule' },
-    { query: '&scfg=invalid&shell=0', pens: [500], label: 'non-numeric scfg follows the HUD default rule' },
   ]) {
     await page.goto(plainUrl + scenario.query)
     await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"]') && !document.querySelector('[data-testid="scene3d-error"]') && window.__armorRicochet?.info().meshCount > 0, { timeout: 30000, label: `empty-config viewer ready (${scenario.label})` })
     await assertShellTable(0, scenario.pens)
     await assertHudMatchesNative()
   }
-  console.log('[shot-readiness] PASS: explicit empty-config scfg, HUD/native/judgment share one table (top-level fallback, HUD default rule for invalid scfg)')
+  console.log('[shot-readiness] PASS: invalid or empty shooter configurations report the shell-data error and valid ones share one shell table')
   for (const expected of ['530mm', '500mm']) {
     const point = await page.evaluate(`(() => {
       const r = document.querySelector('[data-testid="hud-calibrated"]').getBoundingClientRect();
@@ -485,7 +496,7 @@ try {
       const { storeShotsForViewer } = await import('/src/scene/agentData.js');
       storeShotsForViewer([${JSON.stringify(boxlessShot)}]);
     })()`)
-    await page.goto(`${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shot=1&shell=0&scfg=0&assets=${encodeURIComponent(assets.origin)}`)
+    await page.goto(`${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shot=1&config=0&shell=0&scfg=0&assets=${encodeURIComponent(assets.origin)}`)
     await page.waitForValue(`(() => {
       const e = document.querySelector('#shot-replay-error');
       return !!e && e.getClientRects().length > 0

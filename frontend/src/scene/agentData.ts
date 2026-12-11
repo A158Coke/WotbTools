@@ -404,30 +404,32 @@ const SHOTS_TTL_MS = 30 * 60 * 1000
 
 export async function shotViewerQuery(shot: ShotViewerInput) {
   const shooterTank = shot.shooter_tank_id || 0
-  const tank = shot.target_tank_id || shooterTank
+  const targetTank = shot.target_tank_id || 0
+  const tank = targetTank || shooterTank
   if (!tank) return null
-  let hit: { cfg: number; idx: number } | null = null
+  const reportedConfig = shot.shooter_config_idx
+  let shooterConfig = reportedConfig != null && Number.isSafeInteger(reportedConfig) && reportedConfig >= 0
+    ? reportedConfig : null
+  let matchedShellIndex: number | null = null
   if (shot.shell_id && shooterTank) {
     try {
       const data = await fetchShotTankData(shooterTank)
       const configs = data.configs || []
-      const pinned = Number.isInteger(shot.shooter_config_idx) ? configs[shot.shooter_config_idx as number] : null
-      const pinnedShell = (pinned?.shell_global_ids || []).indexOf(shot.shell_id)
-      if (pinnedShell >= 0) hit = { cfg: shot.shooter_config_idx as number, idx: pinnedShell }
-      for (let ci = configs.length - 1; !hit && ci >= 0; ci--) {
-        const idx = (configs[ci].shell_global_ids || []).indexOf(shot.shell_id)
-        if (idx >= 0) hit = { cfg: ci, idx }
-      }
+      if (shooterConfig == null && configs.length === 1) shooterConfig = 0
+      const config = shooterConfig == null ? null : configs[shooterConfig]
+      const index = config?.shell_global_ids?.indexOf(shot.shell_id) ?? -1
+      if (index >= 0) matchedShellIndex = index
     } catch { /* Keep the existing slot fallback when local inputs are unavailable. */ }
   }
-  const shellIdx = hit ? hit.idx : (shot.is_author && shot.shell_slot != null) ? shot.shell_slot : null
+  const shellIdx = matchedShellIndex ?? (shot.is_author ? shot.shell_slot : null)
+  const targetConfig = targetTank ? shot.target_config_idx : shooterConfig
   return {
     view: 'agent-armor', tank: String(tank),
     ...(shooterTank ? { shooter: String(shooterTank) } : {}),
     shot: String(shot.index),
     ...(shellIdx != null ? { shell: String(shellIdx) } : {}),
-    ...(hit ? { scfg: String(hit.cfg) } : {}),
-    ...(shot.target_config_idx != null ? { config: String(shot.target_config_idx) } : {}),
+    ...(shooterConfig != null ? { scfg: String(shooterConfig) } : {}),
+    ...(targetConfig != null ? { config: String(targetConfig) } : {}),
     // 射击复现自动识别并驾齐驱：模式由调用方从当前回放显式传入，命中时装甲查看器按客户端静态系数缩放。
     ...(isEqualizerMode(shot.gameMode) ? { equalize: '1' } : {}),
     world: '1', heatmap: '1',

@@ -1,3 +1,4 @@
+import { FIXTURE_TANK_DATA } from './browser-fixtures/fixture-asset-pack.mjs'
 import { callPageFunction } from './browser-page.mjs'
 import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -72,7 +73,20 @@ export async function startFixtureServer({ realReplay = false, fakeAnalysis = fa
 
 export let fakeAnalysisServer = null
 export async function fakeAnalysisOrigin() {
-  if (!fakeAnalysisServer) fakeAnalysisServer = await startFixtureServer({ fakeAnalysis: true })
+  if (!fakeAnalysisServer) {
+    const [stock, top] = FIXTURE_TANK_DATA.configs
+    const configs = [{ ...stock, shells: [stock.shells[0], stock.shells[0], stock.shells[0]], shell_global_ids: [1, 2, 3] }, top]
+    fakeAnalysisServer = await startFixtureServer({
+      fakeAnalysis: true,
+      middleware(req, res, next) {
+        const path = req.url?.split('?')[0]
+        if (path !== '/fixture-assets/tank/1.json' && path !== '/fixture-assets/tank/2.json') return next()
+        const tankId = path.endsWith('/1.json') ? 1 : 2
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ ...FIXTURE_TANK_DATA, tank_id: tankId, configs }))
+      },
+    })
+  }
   return fakeAnalysisServer.origin
 }
 

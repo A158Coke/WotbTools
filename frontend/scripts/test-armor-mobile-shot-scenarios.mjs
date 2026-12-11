@@ -10,6 +10,7 @@ export const SHOT_SCENARIOS = [
 const FIXTURE_SHOT = {
   index: 1, time_s: 12, shooter_eid: 7, target_eid: 8, is_author: true,
   shooter_tank_id: FIXTURE_TANK_ID, target_tank_id: FIXTURE_TANK_ID,
+  shooter_config_idx: 0, target_config_idx: 0,
   shooter_name: 'Shooter', target_name: 'Target', shooter_tank_name: 'Fixture tank', target_tank_name: 'Fixture tank',
   shell_slot: 0, damage: 100, hit_flags: 16, game_hit_result: 3,
   shooter_pos: [0, 0, 60], target_pos: [0, 0, 0], shooter_ang: [0, 0, 0], target_ang: [0, 0, 0],
@@ -31,7 +32,7 @@ export async function runShotActionsScenario(env, scenario, { trackPage, results
     const { storeShotsForViewer } = await import('/src/scene/agentData.js')
     storeShotsForViewer(${JSON.stringify(FIXTURE_SHOTS)})
   })()`)
-  await page.goto(`${env.origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${FIXTURE_TANK_ID}&shot=1&world=1&assets=${encodeURIComponent(env.assets)}`)
+  await page.goto(`${env.origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${FIXTURE_TANK_ID}&shot=1&config=0&scfg=0&world=1&assets=${encodeURIComponent(env.assets)}`)
   await page.waitFor(() => !!document.querySelector('#world-view-toggle'), { timeout: 30000, label: 'real shot scene controls' })
   const state = `(() => ({
     impact: document.querySelector('#rel-view-toggle')?.getAttribute('aria-pressed'),
@@ -194,7 +195,7 @@ export async function runShotLandscapeScenario(env, scenario, { trackPage, resul
     const { storeShotsForViewer } = await import('/src/scene/agentData.js')
     storeShotsForViewer(${JSON.stringify(FIXTURE_SHOTS)})
   })()`)
-  await page.goto(`${env.origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${FIXTURE_TANK_ID}&shot=1&world=1&assets=${encodeURIComponent(env.compactAssets)}`)
+  await page.goto(`${env.origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${FIXTURE_TANK_ID}&shot=1&config=0&scfg=0&world=1&assets=${encodeURIComponent(env.compactAssets)}`)
   await page.waitFor(() => !!document.querySelector('#world-view-toggle'),
     { timeout: 30000, label: 'real shot view-switch controls' })
   await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"]') && !document.querySelector('[data-testid="scene3d-error"]'),
