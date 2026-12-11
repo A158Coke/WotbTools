@@ -3,7 +3,7 @@ import featureMessages from '../src/locales/feature-messages.json' with { type: 
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { Page, delay } from './browser-page.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
-import { FIXTURE_TANK_ID, FIXTURE_TANK_DATA, startFixtureAssetPack } from './browser-fixtures/fixture-asset-pack.mjs'
+import { FIXTURE_TANK_CACHE, FIXTURE_TANK_ID, FIXTURE_TANK_DATA, startFixtureAssetPack } from './browser-fixtures/fixture-asset-pack.mjs'
 import { ArmorSection } from '../src/scene/penetration.js'
 import { buildFindSpotsExpr } from './armor-spot-scan.mjs'
 import upgradeFixtures from '../src/replay-local/compute/__fixtures__/upgrades/tanks.json' with { type: 'json' }
@@ -44,9 +44,15 @@ const researchRoutes = {
   '/research/camouflage.json': { categories: {} },
   '/research/skills.json': { items: [], classes: {} },
 }
-const assets = await startFixtureAssetPack({ extraRoutes: Object.fromEntries(
-  Object.entries(researchRoutes).map(([path, value]) => [path, { type: 'application/json', body: JSON.stringify(value) }]),
-) })
+const assets = await startFixtureAssetPack({
+  tankCache: {
+    ...FIXTURE_TANK_CACHE,
+    [shooterId]: { ...FIXTURE_TANK_CACHE[FIXTURE_TANK_ID], id: shooterId, name: 'Z fixture single-config' },
+  },
+  extraRoutes: Object.fromEntries(
+    Object.entries(researchRoutes).map(([path, value]) => [path, { type: 'application/json', body: JSON.stringify(value) }]),
+  ),
+})
 let browser
 let page
 try {
@@ -584,6 +590,35 @@ try {
     targetResponse = null
     console.log('[shot-readiness] PASS: XI initial/max controls drive scene armor, real drag pitch limits and independent shooter ammunition (official progression, controlled model)')
   }
+  response = {
+    ...ammo, name: 'Z fixture single-config', configs: [ammo.configs[0]],
+    model_url: '/glb/' + shooterId + '/armor.glb',
+    visual_model_url: '/glb/' + shooterId + '/visual.glb',
+  }
+  await page.goto(plainUrl + '&config=9')
+  await page.waitForValue('document.querySelector("[data-testid=scene3d-error]")?.textContent',
+    message => message?.includes('invalid viewer configuration 9'), { label: 'explicit invalid target deep link still fails' })
+  for (const [side, ownPin, otherPin] of [['target', 'config', 'scfg'], ['shooter', 'scfg', 'config']]) {
+    await page.goto(plainUrl + '&config=1&scfg=1&shell=0')
+    await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"], [data-testid="scene3d-error"]')
+      && window.__armorRicochet?.info().meshCount > 0, { label: 'pinned multi-config tank ready' })
+    const buttonId = side + '-select'
+    await page.callWith(id => document.getElementById(id).click(), buttonId)
+    const card = '[data-testid="tank-card"][data-tank-id="' + shooterId + '"]'
+    await page.waitForValue('!!document.querySelector(' + JSON.stringify(card) + ')', Boolean, { label: 'single-config tank card' })
+    await page.callWith(selector => document.querySelector(selector).click(), card)
+    await page.waitForValue('document.querySelector("#' + buttonId + '")?.textContent',
+      text => text?.includes('Z fixture single-config'), { label: 'single-config tank selected' })
+    await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"], [data-testid="scene3d-error"]')
+      && window.__armorRicochet?.info().meshCount > 0, { label: 'single-config tank ready after switch' })
+    const query = await page.evaluate('Object.fromEntries(new URLSearchParams(location.search))')
+    assert.equal(query[side === 'target' ? 'tank' : 'shooter'], String(shooterId))
+    assert.equal(query[ownPin], undefined, side + ' change clears the previous config')
+    assert.equal(query[otherPin], '1', side + ' change retains the opposite config')
+    assert.equal(query.shell, side === 'shooter' ? undefined : '0')
+    if (side === 'shooter') await assertShellTable(0, [1, 300])
+  }
+  console.log('[shot-readiness] PASS: manual tank changes clear only the switched side configuration and invalid target deep links still fail')
   assert.deepEqual(page.consoleErrors.filter(message => message.startsWith('uncaught:')), [])
   await Promise.all(operations)
 } catch (error) {

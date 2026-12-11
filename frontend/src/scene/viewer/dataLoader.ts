@@ -189,8 +189,12 @@ function updateInfoPanel(): void {
             document.getElementById('info-panel')!.style.display = 'block';
         }
 
-async function loadTarget(tid: number | string): Promise<boolean> {
+async function loadTarget(tid: number | string, resetConfig = false): Promise<boolean> {
             if (isDestroyed() || isContextLost()) return false;
+            const q = new URLSearchParams(location.search);
+            const pinnedTank = q.get('tank');
+            const differentTank = pinnedTank !== null && Number(pinnedTank) !== Number(tid);
+            const rawConfig = resetConfig || (!QP.get('shot') && differentTank) ? null : q.get('config');
             const gen = targetLoadGen.bump();
             loadGen.bump();
             jcRef().bumpPenSeq();
@@ -203,8 +207,6 @@ async function loadTarget(tid: number | string): Promise<boolean> {
             if (isDestroyed() || gen !== targetLoadGen.get()) return false;
             setTankData(nextTankData);
             cvsRef().resolveArmorStateDecl(tid);
-            const q = new URLSearchParams(location.search);
-            const rawConfig = q.get("config");
             const wantCfg = rawConfig == null || rawConfig.trim() === "" ? NaN : Number(rawConfig);
             const configs = getTankData().configs || [];
             const defaultCfg = Math.max(0, configs.length - 1);
@@ -304,7 +306,7 @@ function populateShellSelector(shells: ShellSpec[], requestedIndex = 0): void {
             document.getElementById('shell-selector')!.style.display = (!shellUiHidden && shells.length > 0) ? 'block' : 'none';
         }
 
-async function loadShooter(tid: number | string): Promise<void> {
+async function loadShooter(tid: number | string, resetConfig = false): Promise<void> {
             if (isDestroyed() || isContextLost()) return;
             const gen = ++shooterLoadGen;
             shooterLoading = true;
@@ -372,7 +374,7 @@ async function loadShooter(tid: number | string): Promise<void> {
                 if (!shells) shells = [];
                 shooterShells = withShellGlobalIds(shells, shellIds, caliber);
                 shooterCaliber = caliber;
-                populateShellSelector(shooterShells, requestedShellIndex());
+                populateShellSelector(shooterShells, resetConfig ? 0 : requestedShellIndex());
                 const loadedShell = getSelectedShell();
                 const loadedShellType = loadedShell ? shellTypeOf(loadedShell) : null;
                 if (!loadedShell || !loadedShellType
@@ -417,16 +419,23 @@ function selectTank(mode: 'shooter' | 'target' | string, id: number | string): b
             if (!initDone) return false;
             id = parseInt(String(id), 10);
             if (!Number.isFinite(id)) return false;
+            const manual = !QP.get('shot');
             if (mode === 'shooter') {
+                const resetConfig = manual && currentShooterId !== id;
+                if (resetConfig) {
+                    QP.delete('scfg');
+                    QP.delete('shell');
+                }
                 currentShooterId = id;
                 updateTankLabels();
-                loadShooter(id).catch((e) => {
+                loadShooter(id, resetConfig).catch((e) => {
                     if (currentShooterId === id) reportLoad({ state: 'error', message: loadFailed('shell data', errorMessage(e)) });
                 });
             } else if (mode === 'target') {
+                const resetConfig = manual && currentTargetId !== id;
                 currentTargetId = id;
                 updateTankLabels();
-                loadTarget(id).catch((e) => reportLoad({ state: 'error', message: loadFailed('tank data', errorMessage(e)) }));
+                loadTarget(id, resetConfig).catch((e) => reportLoad({ state: 'error', message: loadFailed('tank data', errorMessage(e)) }));
             } else {
                 return false;
             }

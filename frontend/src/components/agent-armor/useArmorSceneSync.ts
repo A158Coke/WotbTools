@@ -39,17 +39,26 @@ export function useArmorSceneSync(route: RouteLocationNormalizedLoaded, replaceQ
     const routeTarget = Number(route.query.tank) || null
     const routeShooter = Number(route.query.shooter) || routeTarget
     if (!target || (target === routeTarget && shooter === routeShooter)) return
-    const nextQuery: LocationQuery = { ...route.query, tank: String(target) }
-    if (shooter && shooter !== target) nextQuery.shooter = String(shooter)
-    else delete nextQuery.shooter
-    // 先按即将写入的 query 记下签名；路由 watcher 即使晚于本次回调也不再重建场景。
-    lastSignature = signature(nextQuery)
-    selectionSyncing = true
-    void replaceQuery((query) => {
+    const updateSelection = (query: LocationQuery) => {
+      const previousTarget = Number(query.tank) || null
+      const previousShooter = Number(query.shooter) || previousTarget
+      if (!query.shot && previousTarget !== null) {
+        if (target !== previousTarget) delete query.config
+        if (shooter !== previousShooter) {
+          delete query.scfg
+          delete query.shell
+        }
+      }
       query.tank = String(target)
       if (shooter && shooter !== target) query.shooter = String(shooter)
       else delete query.shooter
-    }).finally(() => { selectionSyncing = false })
+    }
+    const nextQuery: LocationQuery = { ...route.query }
+    updateSelection(nextQuery)
+    // 先按即将写入的 query 记下签名；路由 watcher 即使晚于本次回调也不再重建场景。
+    lastSignature = signature(nextQuery)
+    selectionSyncing = true
+    void replaceQuery(updateSelection).finally(() => { selectionSyncing = false })
   }
 
   return { markBuilt, shouldRebuild, syncSelection }
