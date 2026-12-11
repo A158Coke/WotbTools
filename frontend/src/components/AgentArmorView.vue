@@ -22,6 +22,10 @@ import ArmorShotHud from './ArmorShotHud.vue'
 import VehicleDamageBadges from './VehicleDamageBadges.vue'
 import { shotComponentDamage } from '../utils/shotComponentDamage.js'
 import ArmorToolsPanel from './agent-armor/ArmorToolsPanel.vue'
+import ArmorSideCard from './agent-armor/ArmorSideCard.vue'
+import ArmorViewModes from './agent-armor/ArmorViewModes.vue'
+import ArmorCategoryFilters from './agent-armor/ArmorCategoryFilters.vue'
+import ArmorSideConfig from './ArmorSideConfig.vue'
 import ArmorAppearanceControls from './agent-armor/ArmorAppearanceControls.vue'
 import { useArmorShotPage } from './agent-armor/useArmorShotPage.ts'
 import { useArmorSetupQuery } from './agent-armor/useArmorSetupQuery.ts'
@@ -51,15 +55,16 @@ const tankList = ref([])
 const tankListState = ref('loading')
 const selectedShooterId = ref(null)
 const selectedTargetId = ref(null)
-const toolsOpen = ref(false)
+const openSide = ref(null)
 const shooterReady = ref(false)
 const targetReady = ref(false)
 const hudReady = ref(false)
-const shooterOpen = ref(false)
-const targetOpen = ref(false)
 const editorsReady = computed(() => shooterReady.value && targetReady.value)
 const loadoutActive = ref(false)
-watch(toolsOpen, (open) => { if (open) loadoutActive.value = true }, { immediate: true })
+function toggleSide(side) {
+    openSide.value = openSide.value === side ? null : side
+    if (openSide.value) loadoutActive.value = true
+}
 watch([editorsReady, hudReady], ([editors, hud]) => {
   viewer?.setConfigUiVisible?.(!editors)
   viewer?.setShellUiVisible?.(!hud)
@@ -68,7 +73,15 @@ const loadoutTankId = computed(() => selectedTargetId.value ?? (Number(route.que
 const cleanQuery = computed(() => route.query.clean === '1')
 const shooterSetupId = computed(() => (selectedShooterId.value ?? Number(route.query.shooter)) || loadoutTankId.value)
 const targetSetupId = computed(() => selectedTargetId.value ?? loadoutTankId.value)
-const isXiTank = id => Number(tankList.value.find(tank => Number(tank.id) === Number(id))?.tier) === 11
+const findTank = id => tankList.value.find(tank => Number(tank.id) === Number(id))
+const shooterTank = computed(() => findTank(shooterSetupId.value))
+const targetTank = computed(() => findTank(targetSetupId.value))
+function queryValue(value) {
+    return (Array.isArray(value) ? value[0] : value) ?? undefined
+}
+function tankIdValue(value) {
+    return value == null ? undefined : Number(value)
+}
 const { pitchFromModules, pitchFromModulesKnown, pitchDeviceBonusValue } = useArmorPitchAvailability(targetSetupId)
 const recordedPitchDevice = computed(
   () => recordedTargetMatchesShot(activeShot.value, targetSetupId.value)
@@ -85,11 +98,11 @@ const {
   viewer: () => viewer,
   targetSetupId: () => targetSetupId.value,
   shooterSetupId: () => shooterSetupId.value,
-  onUpgradesChanged: () => { preserveToolsOnRebuild = true },
+  onUpgradesChanged: () => { preserveSideOnRebuild = true },
 })
 
 let viewer = null
-let preserveToolsOnRebuild = false
+let preserveSideOnRebuild = false
 const armorSceneSync = useArmorSceneSync(route, replaceArmorSetupQuery)
 const {
   pickerOpen, pickerMode, pickerFilters, openPicker, closePicker, onPickerSelect, setPickerFilters,
@@ -116,7 +129,7 @@ onBeforeUnmount(() => {
 const forcedLandscape = useForcedLandscape(computed(() => webgl.supported))
 const resultExpanded = ref(!isShotPage.value)
 watch(isShotPage, shot => { resultExpanded.value = !shot })
-watch(resultExpanded, () => nextTick(() => viewer?.repositionResultCard?.()))
+watch([resultExpanded, openSide], () => nextTick(() => viewer?.repositionResultCard?.()))
 const onboarding = inject(ONBOARDING_KEY, null)
 onMounted(() => onboarding?.registerSurface('armor', {
     ready: () => load.value.state === 'ready',
@@ -127,11 +140,6 @@ const attempt = ref(0)
 
 function onLoadState(next) {
     load.value = { state: next.state, progress: next.progress ?? null, message: next.message || '' }
-}
-
-function applyViewDistance({ currentTarget: input }) {
-    if (input.validity.valid && Number.isFinite(input.valueAsNumber) && viewer?.setDistance?.(input.valueAsNumber)) return
-    input.value = distanceState.value?.distance ?? ''
 }
 
 function applyAppearance(selection) {
@@ -196,7 +204,7 @@ function startViewer(preserveSelection = false) {
             if (!isSeqCurrent(seq)) return
             selectedShooterId.value = selection.shooter
             selectedTargetId.value = selection.target
-            armorSceneSync.syncSelection(selection.target, selection.shooter)
+            armorSceneSync.syncSelection(selection.target, selection.shooter, selection.changedSide)
         },
         onDistanceChange: state => { if (isSeqCurrent(seq)) distanceState.value = state },
         onConfigSelection: index => syncNativeTargetConfig(index),
@@ -241,8 +249,8 @@ watch(() => route.fullPath, async () => {
     viewerReady.value = false
     viewer?.destroy?.()
     viewer = null
-    if (!preserveToolsOnRebuild) toolsOpen.value = false
-    preserveToolsOnRebuild = false
+    if (!preserveSideOnRebuild) openSide.value = null
+    preserveSideOnRebuild = false
     pickerOpen.value = false
     tankList.value = []
     tankListState.value = 'loading'
@@ -293,27 +301,11 @@ onBeforeUnmount(() => {
         <dl><div v-for="gesture in shotGestures" :key="gesture.action"><dt>{{ gesture.input }}</dt><dd>{{ gesture.action }}</dd></div></dl>
     </section>
     <Scene3DStatus v-if="!webgl.supported" mode="unsupported" :webgl-status="webgl.status" />
-    <div v-else :key="attempt" class="armor-stage" :class="{ 'is-tools-open': toolsOpen }" data-testid="armor-stage">
+    <div v-else :key="attempt" class="armor-stage" data-testid="armor-stage">
         <div class="armor-legacy-loading" hidden><div id="loading">{{ $t('armor.loading') }}</div></div>
-        <div id="canvas-container"></div>
+        <div id="canvas-container" @pointerdown="openSide = null"></div>
         <div class="armor-left-stack">
-            <ArmorToolsPanel
-                :clean-query="cleanQuery"
-                :is-shot-page="isShotPage"
-                v-model:tools-open="toolsOpen"
-                :is-xi-tank="isXiTank"
-                :shooter-setup-id="shooterSetupId"
-                :target-setup-id="targetSetupId"
-                :shooter-config-value="shooterConfigValue"
-                :loadout-active="loadoutActive"
-                v-model:shooter-open="shooterOpen"
-                v-model:target-open="targetOpen"
-                :armor-upgrade="armorUpgrade"
-                @open-picker="openPicker"
-                @apply-side="applySide"
-                @shooter-ready="value => shooterReady = value"
-                @target-ready="value => targetReady = value"
-            >
+            <ArmorToolsPanel>
                 <template #back>
                     <button v-if="!isShotPage && !standaloneExit" type="button" class="armor-back" data-testid="armor-back" :aria-label="$t('armor.back')" @click="backOrTankopedia"><ArrowLeft :size="16" aria-hidden="true" /></button>
                 </template>
@@ -333,14 +325,6 @@ onBeforeUnmount(() => {
                         <div class="ctrl-row"><label>{{ $t('armor.gun') }}</label><span id="gun-val">0°</span></div>
                     </div>
                 </template>
-                <template #distance>
-                    <div v-if="toolsOpen && !isShotPage && load.state === 'ready' && distanceState && !distanceState.readOnly" class="armor-distance-field">
-                        <label for="armor-view-distance">{{ $t('armor.view_distance') }} ({{ $t('armor.distance_unit') }})</label>
-                        <input id="armor-view-distance" type="number" inputmode="numeric" step="1"
-                            :min="Math.ceil(distanceState.min)" :max="Math.floor(distanceState.max)"
-                            :value="distanceState.distance" @change="applyViewDistance">
-                    </div>
-                </template>
             </ArmorToolsPanel>
             <ArmorEqualizerCard
                 v-if="!cleanQuery"
@@ -350,6 +334,7 @@ onBeforeUnmount(() => {
                 @change="onEqualizeChange"
             />
         </div>
+        <p id="tank-selection-status" class="armor-picker-status" role="status" v-show="!cleanQuery">{{ $t('armor.picker_loading') }}</p>
         <div id="tank-picker" role="dialog" aria-modal="true" aria-labelledby="tp-title" :class="{ open: pickerOpen }" @click.self="closePicker">
             <TankCatalogMenu
                 v-if="pickerOpen"
@@ -419,18 +404,53 @@ onBeforeUnmount(() => {
             </label>
         </div>
         <div id="armor-display-panel">
-            <div id="armor-filters" class="armor-filters" hidden>
-                <button id="filter-primary" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_primary') }}</button>
-                <button id="filter-spaced" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_spaced') }}</button>
-                <button id="filter-external" type="button" class="active" aria-pressed="true">{{ $t('armor.filter_external') }}</button>
-            </div>
+            <ArmorCategoryFilters />
             <div id="armor-result-legend" class="armor-legend" hidden role="list" :aria-label="$t('armor.result_legend')"><span class="armor-legend-item is-pen" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_penetration') }}</span><span class="armor-legend-item is-may" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_may_penetrate') }}</span>
                 <span class="armor-legend-item is-rico" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_ricochet') }}</span><span class="armor-legend-item is-blocked" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_blocked') }}</span></div>
             <div v-if="isShotPage" id="corner-br"></div>
-            <div id="view-toggle" role="group" :aria-label="$t('armor.display_mode')">
-                <button id="armor-model-btn" type="button" class="active" aria-pressed="true" :disabled="!viewerReady">{{ $t('armor.model_view') }}</button>
-                <button id="penetration-btn" type="button" aria-pressed="false" :disabled="!viewerReady">{{ $t('armor.penetration_view') }}</button>
-                <button id="collision-btn" type="button" aria-pressed="false" :title="$t('armor.thickness_scale')" :disabled="!viewerReady">{{ $t('armor.show_collision') }}</button>
+            <div class="armor-bottom-row">
+                <ArmorSideCard side="shooter" select-id="shooter-select" :role-label="$t('armor.loadout_shooter')" :tank="shooterTank"
+                    :expanded="openSide === 'shooter'" :clean="cleanQuery"
+                    @toggle="toggleSide('shooter')" @pick="openPicker('shooter')">
+                    <ArmorSideConfig
+                        v-if="loadoutActive"
+                        :key="`shooter-${shooterSetupId ?? 'none'}`"
+                        :tank-id="tankIdValue(shooterSetupId)"
+                        :expanded="openSide === 'shooter'"
+                        :config="shooterConfigValue ?? undefined"
+                        :engine="queryValue(route.query.sengine)"
+                        :track="queryValue(route.query.strack)"
+                        :dev="queryValue(route.query.sdev)"
+                        :upgrade="armorUpgrade(queryValue(route.query.supgrade))"
+                        :abilities="queryValue(route.query.sabilities)"
+                        @apply="patch => applySide('shooter', patch)"
+                        @ready="value => shooterReady = value"
+                    />
+                </ArmorSideCard>
+                <ArmorViewModes :ready="viewerReady" />
+                <ArmorSideCard side="target" select-id="target-select" :role-label="$t('armor.loadout_target')" :tank="targetTank"
+                    :expanded="openSide === 'target'" :clean="cleanQuery"
+                    @toggle="toggleSide('target')" @pick="openPicker('target')">
+                    <p v-if="isShotPage" class="armor-setup-note">{{ $t('armor.recording_vs_preview') }}</p>
+                    <div id="config-row" class="armor-native-config" style="display:none;">
+                        <label id="config-label" for="config-select">{{ $t('armor.config') }}</label>
+                        <select id="config-select"></select>
+                    </div>
+                    <ArmorSideConfig
+                        v-if="loadoutActive"
+                        :key="`target-${targetSetupId ?? 'none'}`"
+                        :tank-id="tankIdValue(targetSetupId)"
+                        :expanded="openSide === 'target'"
+                        :config="queryValue(route.query.config)"
+                        :engine="queryValue(route.query.engine)"
+                        :track="queryValue(route.query.track)"
+                        :dev="queryValue(route.query.dev)"
+                        :upgrade="armorUpgrade(queryValue(route.query.upgrade))"
+                        :abilities="queryValue(route.query.abilities)"
+                        @apply="patch => applySide('target', patch)"
+                        @ready="value => targetReady = value"
+                    />
+                </ArmorSideCard>
             </div>
         </div>
         <div v-if="!isShotPage" id="corner-br">

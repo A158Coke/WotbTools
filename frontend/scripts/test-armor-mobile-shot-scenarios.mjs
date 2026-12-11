@@ -82,9 +82,9 @@ export async function runShotActionsScenario(env, scenario, { trackPage, results
   await tapControl('#penetration-btn')
   check(failures, await page.evaluate(`document.querySelector('#view-toggle > button[aria-pressed="true"]')?.id === 'penetration-btn'
     && document.querySelectorAll('#view-toggle > button[aria-pressed="true"]').length === 1`), 'shot viewer must share the three mutually exclusive modes')
-  await tapControl('[data-testid="armor-tools"]')
-  check(failures, await page.evaluate(`document.querySelector('#tank-selectors').getClientRects().length > 0`), 'vehicle and module drawer opens in shot view')
-  await tapControl('[data-testid="armor-tools"]')
+  await tapControl('[data-testid="armor-loadout-target"]')
+  check(failures, await page.evaluate(`document.querySelector('#armor-loadout-panel-target').getClientRects().length > 0`), 'vehicle and module drawer opens in shot view')
+  await tapControl('[data-testid="armor-loadout-target"]')
   check(failures, await page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'shot toolbar must not create horizontal overflow')
   for (const { label, index, damage } of [
     { label: '下一发', index: '2', damage: '200' },
@@ -294,19 +294,19 @@ export async function runShotLandscapeScenario(env, scenario, { trackPage, resul
   await page.waitForValue(`!!document.querySelector('#traj-info.is-expanded, #click-info.is-expanded')`, value => value === false,
     { label: 'result details collapsed' })
   await page.tap({ ...layout.tools.center, touch: scenario.touch })
-  await page.waitForValue(`document.querySelector('.armor-stage').className`, value => value.includes('is-tools-open'),
+  await page.waitForValue(`document.querySelector('[data-testid=armor-loadout-target]').ariaExpanded`, value => value === 'true',
     { label: 'tools drawer open' })
   assertShotGeometry(await page.probe(shotLandscapeProbe), ' 参数展开')
   await page.evaluate(`(() => {
-    const drawer = document.querySelector('#tank-selectors')
+    const drawer = document.querySelector('#armor-loadout-panel-target')
     if (drawer) drawer.scrollTop = drawer.scrollHeight
   })()`)
   await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   const drawerLayout = await page.probe(armorLayoutProbe)
-  check(failures, drawerLayout.selectors?.visible && drawerLayout.unifiedVehicleCard && drawerLayout.selectors.top >= drawerLayout.heading.bottom
-    && drawerLayout.tools.hitIsTools, `${label}: the drawer must expand inside the reachable vehicle card`)
+  check(failures, drawerLayout.selectors?.visible && drawerLayout.unifiedVehicleCard && drawerLayout.selectors.bottom <= drawerLayout.bottomBar.top
+    && drawerLayout.tools.hitIsTools, `${label}: the configuration card must open above the reachable bottom controls`)
   await page.tap({ ...drawerLayout.tools.center, touch: scenario.touch })
-  await page.waitForValue(`document.querySelector('.armor-stage').className`, value => !value.includes('is-tools-open'),
+  await page.waitForValue(`document.querySelector('[data-testid=armor-loadout-target]').ariaExpanded`, value => value === 'false',
     { label: 'tools drawer closed' })
   await page.waitFor(() => !!document.querySelector('#world-view-toggle')
     && !document.querySelector('[data-testid="scene3d-loading"], [data-testid="scene3d-error"]'),

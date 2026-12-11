@@ -36,6 +36,7 @@ function heroProbe() {
   const style = getComputedStyle(background)
   const main = document.querySelector('main').getBoundingClientRect()
   return {
+    phone: matchMedia('(width < 768px), (pointer: coarse) and (orientation: landscape) and (height <= 520px)').matches,
     section: hero.dataset.section, compact: hero.classList.contains('is-compact'),
     heightMode: hero.dataset.heightMode, height: box.height, width: box.width,
     minHeight: parseFloat(getComputedStyle(hero).minBlockSize),
@@ -61,7 +62,7 @@ function assertPhotoHero(hero, label, expectedSection) {
   assert.ok(hero.fullWidth && hero.fullHeight && hero.photoIsCover && hero.titleOnPhoto, diagnostic)
   assert.ok(hero.height > 0 && hero.height >= hero.minHeight - 1, diagnostic)
   assert.ok(hero.titleFits && !hero.horizontalOverflow && !hero.textOverflows, diagnostic)
-  if (hero.heightMode === 'cover') assert.ok(hero.height >= 159, diagnostic)
+  if (hero.heightMode === 'cover' && !hero.phone) assert.ok(hero.height >= 159, diagnostic)
   if (hero.compact) assert.ok(!hero.hasDescription && !hero.hasStats && !hero.hasActions, diagnostic)
 }
 
@@ -93,7 +94,7 @@ function initialButtonVisible(selector) {
 
 await assertHeroCoverage()
 
-const screenshotDirectory = resolve('../tmp/hero-full-bleed')
+const screenshotDirectory = resolve(process.env.WOTB_LAYOUT_SCREENSHOTS || '../tmp/hero-full-bleed')
 await mkdir(screenshotDirectory, { recursive: true })
 const directory = createAdminDirectory(36)
 const battleFixture = createBattleDataFixture()
@@ -379,8 +380,8 @@ try {
           }, selector)
           assert.ok(inside, label + ' primary action is outside the initial scrollport')
         }
-        const name = label.replaceAll('&', '-')
-        if (entry.screenshot && index === 0) await screenshot(page, name)
+        const name = target.path ? 'path-' + target.path.split('/').filter(Boolean).join('-') + (target.path.endsWith('/') ? '-slash' : '') : label.replaceAll('&', '-')
+        await screenshot(page, name + '-1440x900')
         if (entry.ultrawide || label === 'replay') {
           await page.emulate({ width: 1920, height: 540, touch: false, deviceScaleFactor: 1 })
           await page.animationsSettled()
@@ -397,22 +398,22 @@ try {
             label + ' short desktop window must preserve >=240px cover framing: ' + JSON.stringify(shortDesktop))
           await screenshot(page, name + '-short-desktop-1280x500')
 
-          await page.emulate({ width: 844, height: 390, touch: true, deviceScaleFactor: 1 })
+        }
+        for (const [width, height, touch] of [[390, 844, true], [844, 390, true], [740, 360, true], [320, 568, true], [1024, 768, true]]) {
+          await page.emulate({ width, height, touch, deviceScaleFactor: 1 })
           await page.animationsSettled()
-          const phoneLandscape = await page.probe(heroProbe)
-          const plDiag = label + ' phone-landscape-844x390: ' + JSON.stringify(phoneLandscape)
-          assert.ok(phoneLandscape && phoneLandscape.section === entry.section, plDiag)
-          assert.ok(phoneLandscape.fullWidth && phoneLandscape.fullHeight && phoneLandscape.photoIsCover && phoneLandscape.titleOnPhoto, plDiag)
-          assert.ok(phoneLandscape.titleFits && !phoneLandscape.horizontalOverflow && !phoneLandscape.textOverflows, plDiag)
-          assert.ok(phoneLandscape.minHeight >= 96 && phoneLandscape.minHeight <= 136.5, plDiag)
-          assert.ok(phoneLandscape.height >= phoneLandscape.minHeight - 1 && phoneLandscape.height < shortDesktop.height, plDiag)
-          await screenshot(page, name + '-phone-landscape-844x390')
+          const mobile = await page.probe(heroProbe)
+          const viewport = width + 'x' + height
+          assertPhotoHero(mobile, label + ' ' + viewport, entry.section)
+          if (mobile.phone) {
+            assert.ok(mobile.minHeight === 0 && mobile.height < desktop.height,
+              label + ' ' + viewport + ' should size to its content: ' + JSON.stringify(mobile))
+          }
+          await screenshot(page, name + '-' + viewport)
         }
         await page.emulate({ width: 390, height: 844, touch: true, deviceScaleFactor: 1 })
         await page.animationsSettled()
         const mobile = await page.probe(heroProbe)
-        assertPhotoHero(mobile, label + ' mobile', entry.section)
-        if (entry.screenshot && index === 0) await screenshot(page, name + '-390')
         if (label === 'league-broadcasts') {
           await page.probe(() => {
             const title = document.querySelector('.showcase-hero-title')
@@ -457,15 +458,15 @@ try {
   {
     const { targetId, page } = await openAppPage({ width: 1440, view: homeView, readySelector: '.home-stage' })
     try {
-      for (const [width, height] of [[1440, 900], [390, 844]]) {
-        await page.emulate({ width, height, touch: width === 390, deviceScaleFactor: 1 })
+      for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [844, 390], [740, 360], [320, 568]]) {
+        await page.emulate({ width, height, touch: width < 1200, deviceScaleFactor: 1 })
         await page.animationsSettled()
         assert.ok(await page.probe(() => {
           const stage = document.querySelector('.home-stage')
           return stage.getBoundingClientRect().height > 0 && getComputedStyle(stage, '::before').backgroundImage.includes('url(')
             && !document.querySelector('.showcase-hero') && document.documentElement.scrollWidth <= innerWidth + 1
         }), 'home maintains its independent artwork at ' + width)
-        await screenshot(page, 'home-' + width)
+        await screenshot(page, 'home-' + width + 'x' + height)
       }
     } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
   }
@@ -499,6 +500,7 @@ try {
       await page.emulate({ width: 390, height: 844, touch: true })
       await page.animationsSettled()
       await assertTankDetailHeader()
+      await screenshot(page, "tankopedia-detail-390x844")
       await page.tapSelector('[data-testid="tank-back"]', true)
       await page.waitFor(() => !!document.querySelector('.showcase-hero')?.getClientRects().length)
       await page.tapSelector('[data-testid="tank-card"][data-tank-id="' + FIXTURE_TANK_ID + '"]', true)

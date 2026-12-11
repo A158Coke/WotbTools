@@ -116,7 +116,13 @@ Agent 深链不再有 admin route gate：匿名个人回放的 3D / shots 保留
 
 ### 装甲查看器布局
 
-装甲查看页和射击复现共用三处操作区：① **左上角卡片**（`ArmorToolsPanel` / `#corner-tl`）随视口调整宽度，返回、车辆信息和选车入口共用标题区（车型信息排在车名下方），卡片内集中显示外观（`ArmorAppearanceControls`）、正面 / 压坡卖头视角与炮塔 / 炮管角度（`#turret-controls`）；选车入口默认收起，展开后在同一卡片内选择射击方、受击方与模块，普通装甲页还可在卡片内按米输入数字观察距离（`#armor-view-distance`，射击复现使用只读记录距离）；手机短横屏展开选车时，内容在标题区下滚动（标题区操作保持可见），并给底部筛选和显示模式留出空间。② **右侧居中竖条**（`#corner-tr`）由 `ArmorShotHud.vue` 按弹种和装备分组排列图标；动态装甲使用客户端消耗品图标（`#armor-state-opt`），并按目标车辆的装甲状态声明显示；点按弹种图标弹出 Reka Popover（`.hud-shell-detail`）显示弹名、按当前距离计算的穿深、预估伤害与距离基准，再次点按收起，真实命中距离与判定结果显示在点选结果卡。③ **底部横条**（`#armor-display-panel`）经 `#view-toggle` 互斥切换模型、击穿视图与装甲厚度，横条上方按模式显示 `#armor-filters` 厚度筛选、`#armor-result-legend` 结果色图例与射击复现的视角切换（`#corner-br`）。模型深链仍可通过 `heatmap=0` 打开，未指定时默认开启击穿视图。布局与激活状态参考 [BlitzKit Options](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/index.tsx) 和 [DynamicArmorSwitcher](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/components/DynamicArmorSwitcher.tsx)。
+装甲查看页和射击复现共用三处操作区。
+
+- 左上显示返回、车辆信息、外观和姿态。普通装甲页提供正面 / 压坡卖头预设；炮塔与炮管角度位于车辆信息下方。
+- 右侧竖条显示弹种、装备及可用的动态装甲。点按弹种可查看当前距离下的穿深、伤害和距离基准。
+- 底栏中央用示意图按钮切换模型、击穿或厚度模式，射击方和受击方的封面分列在模式开关两侧。三张按钮配图使用装甲查看器的原有模式渲染流程，从超级征服者正面向右偏转 17° 的远距离视角输出透明图片，三种模式按共用的车体边界紧裁。击穿配图使用该车的标准 AP 弹。点按封面会在底栏上方打开相应的配置卡。卡片顶部的车辆封面可点按换车，下方沿用百科的模块分组和预设，宽度足够时并列显示炮塔、火炮、发动机与履带。换车后，本方默认使用新车的顶级模块，XI 级车按升满级初始化，对方保留当前配置。两张配置卡互斥，短横屏可在卡内滚动。普通查看的距离跟随镜头缩放，射击复现使用记录距离。厚度模式的主装甲、间隙装甲与外部模块筛选使用同视角的透明分类图，位于底栏上方。图例和复现视角切换也位于底栏上方。宽屏普通查看的操作提示贴底且靠右显示。模型深链仍支持 `heatmap=0`。
+
+手机竖屏与短横屏使用按内容定高的页面横幅。百科列表使用紧凑封面网格，车辆详情收紧封面、统计和配置区。分别检查手机竖屏的列表浏览和短横屏的筛选、选车弹层与底栏点击区域。
 
 ### 装甲查看器的涂装和挂件
 

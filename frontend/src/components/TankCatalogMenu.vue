@@ -400,6 +400,25 @@ function choose(tank) {
   .tp-card { padding: var(--space-2); }
   .tp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
 }
+@media (width < 768px), (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
+  .tank-catalog-menu:not(.is-dialog) { gap: var(--space-2); }
+  .tank-catalog-menu:not(.is-dialog) .tp-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(5.4rem, 27vi, 6.1rem)), 1fr));
+    gap: var(--space-1);
+  }
+
+  .tank-catalog-menu:not(.is-dialog) .tp-card {
+    gap: var(--space-1);
+    padding: var(--space-1);
+    font: var(--type-caption);
+    overflow-wrap: anywhere;
+  }
+
+  .tank-catalog-menu:not(.is-dialog) .tp-card .tp-media { aspect-ratio: 2; }
+  .tank-catalog-menu:not(.is-dialog) .tp-card-name { min-block-size: 0; }
+  .tank-catalog-menu:not(.is-dialog) .tp-card-stats { padding-block-start: var(--space-1); }
+  .tank-catalog-menu:not(.is-dialog) .tp-stat-label { font-size: var(--font-size-caption-xs); }
+}
 </style>
 
 <style scoped src="./tank-catalog-identity.css"></style>

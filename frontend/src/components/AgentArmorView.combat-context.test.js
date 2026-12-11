@@ -12,6 +12,8 @@ vi.mock('../scene/agentData.js', () => ({
   fetchReplayShots: mocks.fetch,
   shotViewerQuery: mocks.query,
   fetchTankData: mocks.tank,
+  loadTankIconCrops: async () => null,
+  tankImageUrl: id => "/tank_images/" + id + ".webp",
 }))
 vi.mock('../utils/researchCatalog.js', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -25,7 +27,7 @@ import { installHarness } from '../test/AgentArmorViewTestHarness.js'
 const { deferred, restoredMedia, scenes, setup, shots } = installHarness(mocks)
 describe('Shooter/Target 主炮配置解耦（射击方决定炮弹，受击方决定装甲）', () => {
   async function openTools(wrapper) {
-    await wrapper.get('[data-testid="armor-tools"]').trigger('click')
+    await wrapper.get('[data-testid="armor-loadout-target"]').trigger('click')
     await flushPromises()
   }
 
@@ -135,7 +137,7 @@ describe('Shooter/Target 主炮配置解耦（射击方决定炮弹，受击方�
 
 describe('XI armor upgrade handoff', () => {
   async function editors(wrapper) {
-    await wrapper.get('[data-testid="armor-tools"]').trigger('click')
+    await wrapper.get('[data-testid="armor-loadout-target"]').trigger('click')
     await flushPromises()
     return wrapper.findAllComponents(ArmorSideConfig)
   }
@@ -146,6 +148,24 @@ describe('XI armor upgrade handoff', () => {
     expect(target.props('upgrade')).toBe('stock')
     expect(shooter.props('upgrade')).toBe('stock')
     expect(wrapper.getComponent(ArmorShotHud).props('upgrade')).toBe('stock')
+  })
+
+  it.each([
+    ['target', { target: 15154, shooter: 30497 }, { tank: '15154', shooter: '30497', upgrade: 'top', scfg: '0', sengine: '2', strack: '3', sdev: '4', supgrade: 'custom', sabilities: '401', shell: '1' }],
+    ['shooter', { target: 15153, shooter: 15153 }, { tank: '15153', config: '0', engine: '2', track: '3', dev: '4', upgrade: 'stock', supgrade: 'top' }],
+  ])('switches the %s to top modules while preserving the other side', async (changedSide, ids, expected) => {
+    const { wrapper, router } = await setup({ query: {
+      view: 'agent-armor', shot: '6', tank: '15153', shooter: '30497',
+      config: '0', engine: '2', track: '3', dev: '4', upgrade: 'stock',
+      scfg: '0', sengine: '2', strack: '3', sdev: '4', supgrade: 'custom', sabilities: '401', shell: '1',
+    } })
+    scenes[0].options.onTankSelection({ ...ids, changedSide })
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ view: 'agent-armor', shot: '6', ...expected })
+    const [shooter, target] = await editors(wrapper)
+    expect(target.props('upgrade')).toBe(expected.upgrade)
+    expect(shooter.props('upgrade')).toBe(expected.supgrade)
+    expect(scenes).toHaveLength(1)
   })
 
   it('keeps shooter default independent when only the same target has an explicit upgrade', async () => {
@@ -168,7 +188,7 @@ describe('XI armor upgrade handoff', () => {
     expect(scenes).toHaveLength(2)
     expect(scenes[0].destroy).toHaveBeenCalledOnce()
     expect(wrapper.getComponent(ArmorShotHud).props('abilities')).toBe('401')
-    expect(wrapper.get('[data-testid="armor-tools"]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-testid="armor-loadout-target"]').attributes('aria-expanded')).toBe('true')
     await router.replace({ query: { view: 'agent-armor', tank: '15153', shooter: '30497' } })
     await flushPromises()
     expect(scenes).toHaveLength(3)

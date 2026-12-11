@@ -31,34 +31,22 @@
 .armor-view #info-panel .label { color: var(--muted); }
 .armor-view #info-panel .value { font-weight: 600; }
 .armor-view .armor-setup-note { margin: 0 0 var(--space-3); color: var(--muted); font: var(--type-caption); }
-.armor-view .armor-panel-title { margin: 0 0 var(--space-2); color: var(--muted); font: var(--type-caption); }
-.armor-view .armor-side-cards { display: grid; gap: var(--space-3); min-inline-size: 0; }
-.armor-view .armor-side-card { display: grid; gap: var(--space-2); min-inline-size: 0; }
-.armor-view .armor-side-card + .armor-side-card { border-block-start: 1px solid var(--color-border-subtle); padding-block-start: var(--space-3); }
-.armor-view .armor-side-head { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; padding-block: var(--space-1); }
-.armor-view .armor-side-role { color: var(--color-accent-text); font: var(--type-caption); font-weight: 700; white-space: nowrap; }
-.armor-view .armor-side-tank { flex: 1 1 auto; inline-size: auto; min-inline-size: 0; }
-.armor-view .armor-side-toggle { display: grid; place-items: center; flex: none; inline-size: var(--hit-min); block-size: var(--hit-min); padding: 0; border: 0; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
-.armor-view .armor-side-toggle svg { transition: transform var(--duration-fast) var(--ease-standard); }
-.armor-view .armor-side-toggle svg.is-open { transform: rotate(180deg); }
-.armor-view .armor-side-body { padding-block-start: var(--space-1); }
 .armor-view .armor-camera-presets { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-end: var(--space-2); }
 .armor-view .armor-camera-presets button { flex: 1; min-inline-size: var(--hit-min); white-space: nowrap; }
 .armor-view #turret-controls .ctrl-row { display: inline-flex; gap: var(--space-2); margin-inline-end: var(--space-3); }
 .armor-view #turret-controls .ctrl-row span { font-weight: 700; font-variant-numeric: tabular-nums; }
-.armor-view #tank-selectors { overflow-y: auto; }
-.armor-view #tank-selectors .sel-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-1) 0; }
-.armor-view #tank-selectors label { color: var(--muted); font: var(--type-caption); }
-.armor-view #tank-selectors .sel-row > label:first-child { flex: 0 0 100%; }
+.armor-view .armor-native-config { display: grid; gap: var(--space-1); }
+.armor-view .armor-native-config label { color: var(--muted); font: var(--type-caption); }
 .armor-view input[type="checkbox"] { flex: none; min-inline-size: 0; inline-size: var(--control-check); block-size: var(--control-check); margin: 0; accent-color: var(--color-accent); }
-.armor-view #tank-selectors :is(.tank-btn, select) { inline-size: 100%; min-inline-size: 0; padding: var(--space-2) var(--space-3); background: var(--input-bg); border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--txt); }
-.armor-view #tank-selectors .tank-btn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
-.armor-view #tank-selectors .tank-btn:hover { border-color: var(--accent); background: var(--input-bg-hover); }
-.armor-view #tank-selectors .tank-btn:disabled { color: var(--color-text-tertiary); cursor: wait; }
-.armor-view #tank-selection-status { margin: var(--space-2) 0 0; color: var(--color-text-secondary); font: var(--type-caption); }
-.armor-view #shooter-label { color: var(--color-accent-text); }
-.armor-view #target-label { color: var(--color-info); }
-.armor-view .armor-filters { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.armor-view .armor-picker-status {
+    position: absolute;
+    inset-block-end: var(--armor-mode-inset);
+    inset-inline-start: var(--armor-left);
+    margin: 0;
+    color: var(--muted);
+    font: var(--type-caption);
+    pointer-events: none;
+}
 .armor-view .armor-filters[hidden] { display: none; }
 .armor-view .armor-legend {
     display: flex;

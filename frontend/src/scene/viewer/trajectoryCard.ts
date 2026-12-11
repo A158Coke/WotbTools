@@ -291,7 +291,7 @@ function updateTrajInfoPos(): void {
             if (!anchor) return;
             const anchorRect = anchor.getBoundingClientRect();
             const panels: ResultCardRect[] = [];
-            for (const selector of ['#corner-tl', '#corner-tr', '#armor-display-panel']) {
+            for (const selector of ['#corner-tl', '#corner-tr', '#armor-display-panel', '#armor-loadout-panel-shooter', '#armor-loadout-panel-target']) {
                 const el = document.querySelector(selector) as HTMLElement | null;
                 if (!el) continue;
                 const style = getComputedStyle(el);

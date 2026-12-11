@@ -874,18 +874,18 @@ try {
 
     {
       const toolsPoint = await page.evaluate(`(() => {
-        const r = document.querySelector('[data-testid="armor-tools"]').getBoundingClientRect();
+        const r = document.querySelector('[data-testid="armor-loadout-target"]').getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       })()`)
       await mouseTap(toolsPoint)
-      await page.waitForValue(`getComputedStyle(document.querySelector('#tank-selectors')).display`,
+      await page.waitForValue(`getComputedStyle(document.querySelector('#armor-loadout-panel-target')).display`,
         (value) => value !== 'none', { timeout: 5000, label: 'tools panel expanded' })
       await page.evaluate(`(() => {
-        const r = document.getElementById('tank-selectors').getBoundingClientRect();
+        const r = document.getElementById('armor-loadout-panel-target').getBoundingClientRect();
         window.__expandedToolsRect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
       })()`)
-      await page.evaluate(`document.querySelector('[data-testid="armor-tools"]').click()`)
-      await page.waitForValue(`getComputedStyle(document.querySelector('#tank-selectors')).display`,
+      await page.evaluate(`document.querySelector('[data-testid="armor-loadout-target"]').click()`)
+      await page.waitForValue(`getComputedStyle(document.querySelector('#armor-loadout-panel-target')).display`,
         (value) => value === 'none', { timeout: 5000, label: 'tools panel collapsed' })
       await page.evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
       await page.evaluate(`(() => {
@@ -903,10 +903,10 @@ try {
       await mouseTap(toolsPoint)
       const avoided = await page.waitForValue(`(() => {
         const card = document.getElementById('traj-info');
-        const panel = document.getElementById('tank-selectors');
+        const panel = document.getElementById('armor-loadout-panel-target');
         const stage = document.querySelector('[data-testid="armor-stage"]');
         const c = card.getBoundingClientRect(), p = panel.getBoundingClientRect(), s = stage.getBoundingClientRect();
-        const expanded = getComputedStyle(document.querySelector('#tank-selectors')).display !== 'none';
+        const expanded = getComputedStyle(document.querySelector('#armor-loadout-panel-target')).display !== 'none';
         const overlap = c.right > p.left + 0.5 && c.left < p.right - 0.5 && c.bottom > p.top + 0.5 && c.top < p.bottom - 0.5;
         const inside = c.left >= s.left - 1 && c.right <= s.right + 1 && c.top >= s.top - 1 && c.bottom <= s.bottom + 1;
         return {
@@ -920,8 +920,8 @@ try {
       { timeout: 5000, label: 'result card avoids expanded tools panel' })
       check(avoided.expanded === true && avoided.overlap === false && avoided.inside === true,
         `结果卡没有避开展开后的参数面板（${JSON.stringify(avoided)}）`)
-      await page.evaluate(`document.querySelector('[data-testid="armor-tools"]').click()`)
-      await page.waitForValue(`getComputedStyle(document.querySelector('#tank-selectors')).display`,
+      await page.evaluate(`document.querySelector('[data-testid="armor-loadout-target"]').click()`)
+      await page.waitForValue(`getComputedStyle(document.querySelector('#armor-loadout-panel-target')).display`,
         (value) => value === 'none', { timeout: 5000, label: 'tools panel collapsed after avoidance test' })
     }
   }

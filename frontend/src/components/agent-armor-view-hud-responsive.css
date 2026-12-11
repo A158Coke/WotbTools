@@ -59,18 +59,6 @@
         line-height: var(--line-height-caption-xs);
     }
     .armor-view #turret-controls .ctrl-row:last-child { margin-inline-end: 0; }
-    .armor-view .armor-setup-head {
-        position: sticky;
-        inset-block-start: 0;
-        z-index: var(--z-sticky);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: var(--space-2);
-        margin-block-end: var(--space-2);
-        padding-block: 2px;
-        background: var(--color-surface-1);
-    }
 }
 @media (pointer: coarse) and (orientation: landscape) and (height <= 500px) and (width < 768px) {
     .armor-view #traj-info {
