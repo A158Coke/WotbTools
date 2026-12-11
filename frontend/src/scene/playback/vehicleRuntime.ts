@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { cloneDetachedTurret } from '../glbRig.js'
 import { collectGlbParts } from './glbParts.js'
-import { resolveExactMountedConfig, resolveMountedConfig, type TankJsonLike } from '../reloadBar.js'
+import { resolveExactMountedConfig, type TankJsonLike } from '../reloadBar.js'
 import { applyTankDestroyedVisual, destroyedVisualAmount, disposeTankDestroyedVisual, prepareTankDestroyedVisual } from '../tankDestroyedVisual.js'
 import { spanStartAt } from '../trackInterp.js'
 import { sampleVehiclePoseGame, type VehiclePoseGame } from '../../replay-local/pose/vehiclePose.js'
@@ -215,10 +215,18 @@ export function createVehicleRuntime(deps: VehicleRuntimeCreateDeps): VehicleRun
   ) {
     const inst = loaded.template.clone();
     inst.scale.setScalar(1);
-    const mounted = loaded.sd ? resolveMountedConfig(v.def, loaded.sd as TankJsonLike) : null;
-    const parts = collectGlbParts(inst, loaded.sd, mounted
-      ? { turret_index: (mounted as { turret_index?: number | null }).turret_index ?? null, gun_index: (mounted as { gun_index?: number | null }).gun_index ?? null }
-      : { turret_index: v.def.turret_index ?? null, gun_index: v.def.gun_index ?? null });
+    const mounted = resolveExactMountedConfig(v.def, loaded.sd as TankJsonLike | null);
+    let parts: ReturnType<typeof collectGlbParts>;
+    try {
+      if (!mounted) {
+        throw new Error("replay vehicle " + v.def.eid + ": missing or ambiguous client loadout (turret_local="
+          + (v.def.turret_local ?? "?") + ", gun_local=" + (v.def.gun_local ?? "?") + ")");
+      }
+      parts = collectGlbParts(inst, loaded.sd, mounted);
+    } catch (error) {
+      reportIssue(v.def.tank_id, "incomplete", error);
+      return;
+    }
     if (!parts) {
       console.warn('[playback] GLB 部位不全，保留代理车 tank_id=' + v.def.tank_id);
       reportIssue(v.def.tank_id, 'incomplete', 'Incomplete GLB rig');

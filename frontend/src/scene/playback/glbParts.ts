@@ -1,15 +1,14 @@
 import * as THREE from 'three'
 import type { Object3D } from 'three'
+import { modelPartNumber, requireModelConfig, selectModelPart, type ModelPartConfig } from '../modelPartConfig.js'
+
+type GlbTankConfig = ModelPartConfig & { gun_origin?: number[] }
 
 export interface GlbStaticData {
-  configs?: Array<{ turret_index: number; gun_index: number; gun_origin?: number[] }> | null
+  tank_id?: number
+  configs?: GlbTankConfig[] | null
   model_origins?: { track?: number[]; turret?: number[] } | null
   initial_turret_rotation?: { pitch?: number; roll?: number; yaw?: number } | null
-}
-
-export interface GlbVariantSelection {
-  turret_index: number | null
-  gun_index: number | null
 }
 
 export interface GlbParts {
@@ -26,7 +25,7 @@ export interface GlbParts {
   itr: { pitch?: number; roll?: number; yaw?: number } | null
 }
 
-export function collectGlbParts(model: Object3D, sd: GlbStaticData | null, sel: GlbVariantSelection | null): GlbParts | null {
+export function collectGlbParts(model: Object3D, sd: GlbStaticData | null, sel: GlbTankConfig | null): GlbParts | null {
   const byGroup = new Map<number, Object3D[]>(); const turrets: Object3D[] = []
   model.traverse(n => {
     const nm = n.name || ''
@@ -39,32 +38,21 @@ export function collectGlbParts(model: Object3D, sd: GlbStaticData | null, sel: 
     .map(k => byGroup.get(k)!.sort((a, b) => ((a.name || '') < (b.name || '') ? -1 : 1)))
   const turretNo = (n: Object3D) => parseInt(n.name.match(/\d+/)?.[0] ?? '', 10) || 0
   turrets.sort((a, b) => (turretNo(a) - turretNo(b)))
-  const cfgs = (sd && sd.configs && sd.configs.length) ? sd.configs : null
-  const gi = (sel && sel.gun_index != null) ? sel.gun_index
-    : (cfgs ? cfgs[cfgs.length - 1].gun_index : 0)
-  const ti = (sel && sel.turret_index != null) ? sel.turret_index
-    : (cfgs ? cfgs[cfgs.length - 1].turret_index : 0)
-  gunGroups.forEach((grp, i) => grp.forEach(n => n.visible = (i === (gi % gunGroups.length))))
-  turrets.forEach((n, i) => n.visible = (i === (ti % turrets.length)))
-  const turretNode = turrets.length ? turrets[ti % turrets.length] : null
-  const grp = gunGroups.length ? gunGroups[gi % gunGroups.length] : []
+  const cfg = sel ?? requireModelConfig(sd?.configs, null, sd?.tank_id)
+  const turretNode = selectModelPart(turrets, cfg, "turret", "visual", sd?.tank_id, node => modelPartNumber(node.name)) ?? null
+  const grp = selectModelPart(gunGroups, cfg, "gun", "visual", sd?.tank_id, group => modelPartNumber(group[0].name)) ?? []
+  gunGroups.forEach(group => group.forEach(node => { node.visible = group === grp }))
+  turrets.forEach(node => { node.visible = node === turretNode })
   // The client recoils `gun_NN` itself; the mantlet (`gun_NN_mask`) only inherits
   // turret/pitch, never the recoil travel. Extra gun parts (`_nc`, `_obves`,
   // `_mask_cap`, ...) are children of one of these nodes and follow by hierarchy.
   const recoilNodes = grp.filter(n => /^gun_\d+$/.test(n.name || ''))
   const shieldNodes = grp.filter(n => /^gun_\d+_mask$/.test(n.name || ''))
-  const gunNodes = recoilNodes.length || shieldNodes.length ? [...recoilNodes, ...shieldNodes] : grp
+  if (recoilNodes.length !== 1) throw new Error("tank " + sd?.tank_id + ": expected one gun barrel for node " + cfg.gun_node)
+  const gunNodes = [...recoilNodes, ...shieldNodes]
   const mo = sd && sd.model_origins
-  if (!mo || !mo.track || !mo.turret) {
-    console.warn('[playback] glb parts incomplete: turret=' + !!turretNode + ' origins=' + !!(mo && mo.track))
-    return null
-  }
-  if (!turretNode && !gunNodes.length) {
-    console.warn('[playback] GLB 部位不全，保留代理车（无炮塔且无炮管组）')
-    return null
-  }
+  if (!mo?.track || !mo.turret) throw new Error("tank " + sd?.tank_id + ": missing model pivots")
   const tP: [number, number, number] = [mo.track[0] + mo.turret[0], mo.track[1] + mo.turret[1], mo.track[2] + mo.turret[2]]
-  const cfg = cfgs ? (cfgs.find(c => c.turret_index === ti && c.gun_index === gi) || cfgs[cfgs.length - 1]) : null
   const gP: [number, number, number] = (cfg && cfg.gun_origin)
     ? [tP[0] + cfg.gun_origin[0], tP[1] + cfg.gun_origin[1], tP[2] + cfg.gun_origin[2]]
     : [tP[0], tP[1], tP[2]]

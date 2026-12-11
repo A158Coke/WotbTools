@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { poseFromYPR } from '../glbRig.js'
 import { fetchReplayShots } from '../agentData.js'
 import { poseShooterTurretGun } from './shotReplayPose.js'
+import { modelPartNumber, requireModelConfig, selectModelPart } from '../modelPartConfig.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { neutralizeDefaultMetalness } from '../glbRig.js'
 import { fetchTankData, assetProvider } from '../agentData.js'
@@ -14,12 +15,13 @@ export { decodeB255 } from './segmentJudgment.js'
 export interface LoadedShooterModel {
     sd: TankData | null
     sModel: THREE.Object3D
-    breechGunLocal: THREE.Vector3 | null
+    gunNode: THREE.Object3D
+    breechGunLocal: THREE.Vector3
 }
 
 export interface LoadShooterModelOptions {
     castShadow?: boolean
-    logTag?: string
+    configIndex?: number | null
     applyPose?: (sModel: THREE.Object3D) => void
 }
 
@@ -36,45 +38,45 @@ export interface ShooterModelFactoryDeps {
 
 export function createShooterModelFactory(deps: ShooterModelFactoryDeps):
     (tid: number, opts?: LoadShooterModelOptions) => Promise<LoadedShooterModel | null> {
-    const { getTankData, getShooterData, getSelectedShell, ml, getScene, currentShot } = deps;
+    const { getShooterData, getSelectedShell, ml, getScene, currentShot } = deps;
     const cloneMaterial = (m: THREE.Material | THREE.Material[]): THREE.Material | THREE.Material[] =>
         Array.isArray(m) ? m.map((x) => x.clone()) : m.clone();
-    return function loadShooterModel(tid: number, opts?: LoadShooterModelOptions): Promise<LoadedShooterModel | null> {
-        const castShadow = !!(opts && opts.castShadow);
-        const logTag = (opts && opts.logTag) || '[world]';
-        const shooterGlbUrl = assetProvider.url(getTankData().visual_model_url.replace(/\/glb\/\d+\//, '/glb/' + tid + '/'));
-        const reuseShooterData = getShooterData() && getSelectedShell() && !deps.isShooterLoading()
-            && String(deps.getCurrentShooterId()) === String(tid);
-        return Promise.all([
-            reuseShooterData ? Promise.resolve(getShooterData()) : fetchTankData(tid).catch(() => null),
-            new Promise<THREE.Group | null>(function(res) {
-                new GLTFLoader().load(shooterGlbUrl,
-                    function(g) { res(g.scene); }, undefined, function() { res(null); });
-            }),
-        ]).then(function(arr): LoadedShooterModel | null {
-            const sd = arr[0], sModel = arr[1];
-            if (!currentShot()) { ml.disposeDetachedModel(sModel); return null; }
-            if (!sModel) { console.warn(logTag + ' shooter model load failed'); return null; }
-            sModel.scale.setScalar(1);
-            if (opts && opts.applyPose) opts.applyPose(sModel);
-            let breechGunLocal: THREE.Vector3 | null = null;
-            try {
-                const gunPreMatches: THREE.Object3D[] = [];
-                sModel.traverse(function(n: THREE.Object3D) {
-                    if (!gunPreMatches.length && /^gun_\d+$/.test(n.name || '')) gunPreMatches.push(n);
-                });
-                const gunPre = gunPreMatches[0] ?? null;
-                const moPre = sd && sd.model_origins;
-                if (gunPre && moPre) {
-                    const scP = (sd.configs && sd.configs.length) ? sd.configs[sd.configs.length - 1] : null;
-                    const breechModel = new THREE.Vector3(
-                        moPre.track[0]+moPre.turret[0]+((scP && scP.gun_origin) ? scP.gun_origin[0] : 0),
-                        moPre.track[1]+moPre.turret[1]+((scP && scP.gun_origin) ? scP.gun_origin[1] : 0),
-                        moPre.track[2]+moPre.turret[2]+((scP && scP.gun_origin) ? scP.gun_origin[2] : 0));
-                    sModel.updateMatrixWorld(true);
-                    breechGunLocal = gunPre.worldToLocal(sModel.localToWorld(breechModel));
-                }
-            } catch (e) { console.warn(logTag + ' breech capture failed:', e); }
+    return async function loadShooterModel(tid: number, opts?: LoadShooterModelOptions): Promise<LoadedShooterModel | null> {
+        const castShadow = !!opts?.castShadow;
+        const cached = !deps.isShooterLoading() && getSelectedShell()
+            && String(deps.getCurrentShooterId()) === String(tid) ? getShooterData() : null;
+        const sd = cached ?? await fetchTankData(tid) as TankData;
+        if (!currentShot()) return null;
+        if (!sd?.visual_model_url) throw new Error("tank " + tid + ": missing shooter model URL");
+        const cfg = requireModelConfig(sd.configs, opts?.configIndex, tid);
+        const origins = sd.model_origins;
+        if (!origins?.track || !origins.turret) {
+            throw new Error("tank " + tid + ": missing shooter pivot for configuration " + (cfg.id ?? "?"));
+        }
+        const sModel = await new Promise<THREE.Group>((resolve, reject) => {
+            new GLTFLoader().load(assetProvider.url(sd.visual_model_url), gltf => resolve(gltf.scene), undefined, reject);
+        });
+        if (!currentShot()) { ml.disposeDetachedModel(sModel); return null; }
+        sModel.scale.setScalar(1);
+        opts?.applyPose?.(sModel);
+        const barrels: THREE.Object3D[] = [], turrets: THREE.Object3D[] = [];
+        sModel.traverse(node => {
+            if (/^gun_\d+$/.test(node.name)) barrels.push(node);
+            if (/^turret_\d+$/.test(node.name)) turrets.push(node);
+        });
+        let gunNode: THREE.Object3D;
+        try {
+            selectModelPart(turrets, cfg, "turret", "visual", tid, node => modelPartNumber(node.name));
+            gunNode = selectModelPart(barrels, cfg, "gun", "visual", tid, node => modelPartNumber(node.name))!;
+        } catch (error) {
+            ml.disposeDetachedModel(sModel);
+            throw error;
+        }
+        const breechModel = new THREE.Vector3().fromArray(origins.track)
+            .add(new THREE.Vector3().fromArray(origins.turret))
+            .add(new THREE.Vector3().fromArray(cfg.gun_origin ?? [0, 0, 0]));
+        sModel.updateMatrixWorld(true);
+        const breechGunLocal = gunNode.worldToLocal(sModel.localToWorld(breechModel));
             sModel.traverse(function(node: THREE.Object3D) {
                 if ((node as THREE.Mesh).isMesh) {
                     const mesh = node as THREE.Mesh;
@@ -89,8 +91,7 @@ export function createShooterModelFactory(deps: ShooterModelFactoryDeps):
             neutralizeDefaultMetalness(sModel);
             sModel.updateMatrixWorld(true);
             getScene().add(sModel);
-            return { sd, sModel, breechGunLocal };
-        });
+            return { sd, sModel, gunNode, breechGunLocal };
     };
 }
 import { mirrorShotData } from './viewerMath.js'
@@ -149,6 +150,7 @@ export interface ShotReplayDeps {
     setSelectedShell(shell: ShellSpec): void
     getShooterShells(): ShellSpec[]
     getShooterData(): TankData | null
+    getShooterConfigIdx(): number | null
     getPenetrationMode(): boolean
     getArmorStateDecl: import('./collisionView.js').CollisionViewHandle['getArmorStateDecl']
     getTurretDeg(): number
@@ -191,9 +193,10 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                 fetchReplayShots().then(d => {
                     if (!currentShot()) return;
                     const shots = d.shots || d;
-                    const s: ReplayShot | undefined = (Array.isArray(shots) ? shots : [])
+                    const recordedShot: ReplayShot | undefined = (Array.isArray(shots) ? shots : [])
                         .find((x: ReplayShot) => x.index === parseInt(shotQuery, 10));
-                    if (!s) { showShotError('shot #' + parseInt(shotQuery, 10) + ' 不存在（接口返回 ' + (Array.isArray(shots) ? shots.length : 0) + ' 发）'); return; }
+                    if (!recordedShot) { showShotError('shot #' + parseInt(shotQuery, 10) + ' 不存在（接口返回 ' + (Array.isArray(shots) ? shots.length : 0) + ' 发）'); return; }
+                    const s = { ...recordedShot, shooter_config_idx: deps.getShooterConfigIdx() };
                     if (!rig.getArmorPivotGun()) { showShotError('炮管枢轴未安装（模型装配异常）'); return; }
                     const ta = s.target_ang || [0, 0, 0];
                     const isWorld = true;
@@ -298,7 +301,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         if (shooterTid > 0) {
                             loadShooterModel(shooterTid, {
                                 castShadow: true,
-                                logTag: '[world]',
+                                configIndex: s.shooter_config_idx,
                                 applyPose: function(sModel) {
                                     const sR = s.shooter_render;
                                     const sYaw = sR ? sR.ang[0] : (sHit ? sHit.yaw : 0);
@@ -320,11 +323,13 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                                 poseShooterTurretGun(sModel, sd, s.shooter_turret_yaw, s.launch_velocity, sYaw,
                                     sR2 ? sR2.ang[1] : (sHit ? (sHit.pitch ?? 0) : 0),
                                     sR2 ? sR2.ang[2] : (sHit ? sHit.roll : 0), sgp, sRel, s.shooter_config_idx);
-                                installShooterMuzzleMarker(sModel, breechGunLocal,
+                                installShooterMuzzleMarker(res.gunNode, breechGunLocal,
                                     { cx, cy, cz, getScene, dbgInfo, fmt3 });
                                 window.__shooterModel = sModel;
                                 window.__shooterData = sd;
                                 if (window.__updateAnchorMarkers) window.__updateAnchorMarkers();
+                            }).catch(error => {
+                                if (currentShot()) showShotError(String(error));
                             });
                         }
 

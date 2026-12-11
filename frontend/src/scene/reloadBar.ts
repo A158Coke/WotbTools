@@ -1,4 +1,5 @@
 import type { AgentPlaybackShot } from '../api/agent-replay-facets.js'
+import type { ModelPartConfig } from './modelPartConfig.js'
 import { PHASE_STATE_SNAPSHOT, shellStatesAt } from './reloadShellState.js'
 import type {
   ReloadEffectiveEntry,
@@ -28,7 +29,8 @@ export type { ReloadEffectiveEntry, ReloadPhaseEvent, ReloadStateEvent, ShellSta
 
 const MAX_PLAUSIBLE_MAG = 10;
 
-export interface MountedTankConfig extends MountedConfigEvidence {
+export interface MountedTankConfig extends MountedConfigEvidence, ModelPartConfig {
+  gun_origin?: number[]
   shell_global_ids?: number[]
   hull_hp?: number | null
   turret_health?: number | null
@@ -122,11 +124,11 @@ export function resolveExactMountedConfig(
   tankJson: TankJsonLike | null | undefined,
 ): MountedTankConfig | null {
   const cfgs = (tankJson && tankJson.configs) || [];
-  if (cfgs.length === 1) return cfgs[0] ?? null;
   const tl = vehicle?.turret_local, gl = vehicle?.gun_local;
+  if (tl == null && gl == null && cfgs.length === 1) return cfgs[0] ?? null;
   if (tl == null || gl == null) return null;
   const exact = cfgs.filter((c) => c && c.turret_local === tl && c.gun_local === gl);
-  return exact.length ? (exact[exact.length - 1] ?? null) : null;
+  return exact.length === 1 ? exact[0] ?? null : null;
 }
 
 export function magazineSizeForVehicle(

@@ -128,6 +128,7 @@ function makeHarness(shot) {
     setSelectedShell: vi.fn(),
     getShooterShells: () => [],
     getShooterData: () => null,
+    getShooterConfigIdx: () => null,
     getPenetrationMode: () => false,
     getArmorStateDecl: () => null,
     getTurretDeg: () => 0,
@@ -194,7 +195,8 @@ beforeEach(() => {
   loaderState.sceneFactory = makeShooterScene
   agentMocks.fetchTankData.mockResolvedValue({
     model_origins: { track: [0, 0, 0], turret: [0, 0, 0] },
-    configs: [{ gun_origin: [0, 0, 0], turret_index: 0, gun_index: 0 }],
+    visual_model_url: "/glb/123/model.glb",
+    configs: [{ gun_origin: [0, 0, 0], turret_node: 1, gun_node: 1 }],
   })
 })
 

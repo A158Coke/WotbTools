@@ -24,6 +24,7 @@ ammo.configs[0].shell_global_ids = [1, 2]
 const shot = {
   index: 1, time_s: 12, shooter_eid: 7, target_eid: 8, is_author: true,
   shooter_tank_id: shooterId, target_tank_id: FIXTURE_TANK_ID,
+  shooter_config_idx: 0, target_config_idx: 0,
   shooter_name: 'Shooter', target_name: 'Target',
   shell_id: 2, shell_slot: 1, damage: 320, hit_flags: 16, game_hit_result: 3,
   shooter_pos: [0, 0, 60], target_pos: [0, 0, 0], shooter_ang: [0, 0, 0], target_ang: [0, 0, 0],
@@ -76,13 +77,13 @@ try {
     responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }],
     body: Buffer.from(JSON.stringify(payload)).toString('base64'),
   })
-  const pickFixtureTank = async (buttonId) => {
+  const pickFixtureTank = async (buttonId, tankId = FIXTURE_TANK_ID) => {
     await page.callWith(id => {
       const cover = document.querySelector('[data-testid=armor-loadout-' + id.replace('-select', '') + ']')
       if (cover.ariaExpanded !== 'true') cover.click()
     }, buttonId)
     await page.evaluate(`document.getElementById(${JSON.stringify(buttonId)}).click()`)
-    const selector = JSON.stringify(`#tp-grid [data-tank-id="${FIXTURE_TANK_ID}"]`)
+    const selector = JSON.stringify(`#tp-grid [data-tank-id="${tankId}"]`)
     await page.waitForValue(`!!document.querySelector(${selector})`, Boolean,
       { timeout: 5000, label: `fixture tank after ${buttonId}` })
     await page.evaluate(`document.querySelector(${selector}).click()`)
@@ -118,7 +119,7 @@ try {
     const { storeShotsForViewer } = await import('/src/scene/agentData.js');
     storeShotsForViewer([${JSON.stringify(shot)}]);
   })()`)
-  const url = `${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shot=1&shell=0&scfg=0&assets=${encodeURIComponent(assets.origin)}`
+  const url = `${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shot=1&config=0&shell=0&scfg=0&assets=${encodeURIComponent(assets.origin)}`
   await page.goto(url)
   const waitHeld = async (requests = held) => {
     const end = Date.now() + 20000
@@ -168,6 +169,9 @@ try {
   assert.equal(shooterRequests, shooterRequestsBeforeTargetFailure, 'target retry does not reload ready shooter ammo')
   console.log('[shot-readiness] PASS: target-only failure and retry reuse ready ammo')
 
+  targetResponse = structuredClone(FIXTURE_TANK_DATA)
+  targetResponse.configs[1].shells[0].penetration = 470
+  targetResponse.configs[1].shell_global_ids = [2]
   failShooterSwitch = true
   await pickFixtureTank('shooter-select')
   await waitHeld(failedSwitchRequests)
@@ -187,8 +191,35 @@ try {
   assert.equal(await page.evaluate(`document.querySelector('[data-testid="scene3d-error"]').textContent.includes(${JSON.stringify(shellFailurePrefix)})`), true, 'shooter retry failure has the shell-data phase')
   await page.evaluate('document.querySelector("[data-testid=scene3d-retry]").click()')
   await page.waitForValue(`!document.querySelector('[data-testid="scene3d-error"]') && !document.querySelector('[data-testid="scene3d-loading"]') && document.querySelector('#traj-info')?.textContent.includes(${JSON.stringify(penetrationText)})`, value => value === true, { timeout: 30000, label: 'retry reloads changed shooter ammo and target' })
-  assert.equal(await page.evaluate('document.querySelector("#shell-select").options.length'), 1)
-  console.log('[shot-readiness] PASS: shooter switch failure and retry')
+  const topReplayAmmo = 'document.querySelector("#shell-select").options[0]?.textContent'
+  const shooterQuery = 'new URLSearchParams(location.search).get("shooter")'
+  const shooterConfigQuery = 'new URLSearchParams(location.search).get("scfg")'
+  const assertReplayShooter = async () => {
+    await page.waitForValue(topReplayAmmo, text => text?.includes('470mm'), { label: 'manual replay shooter uses the top gun ammo' })
+    await page.waitForValue('window.__shooterData?.tank_id === ' + FIXTURE_TANK_ID + ' && window.__shotCtx?.shot.shooter_config_idx === 1',
+      Boolean, { label: 'manual replay shooter model uses the same configuration' })
+    assert.equal(await page.evaluate(shooterQuery), String(FIXTURE_TANK_ID), 'same-tank replay keeps the explicit shooter')
+    assert.equal(await page.evaluate(shooterConfigQuery), 'top')
+  }
+  await assertReplayShooter()
+  await page.goto(await page.evaluate('location.href'))
+  await assertReplayShooter()
+  await pickFixtureTank('target-select', shooterId)
+  await page.waitForValue('new URLSearchParams(location.search).get("config")', value => value === 'top',
+    { label: 'manual replay target records top configuration' })
+  await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"], [data-testid="scene3d-error"]')
+    && document.querySelector('#config-select')?.value === '1', { label: 'manual replay target top config loaded' })
+  await assertReplayShooter()
+  response = structuredClone(ammo)
+  response.configs[1].shells[0].penetration = 490
+  await pickFixtureTank('shooter-select', shooterId)
+  await page.waitForValue(topReplayAmmo, text => text?.includes('490mm'), { label: 'successful shooter change selects the new ammo' })
+  await page.waitForValue('window.__shooterData?.tank_id === ' + shooterId + ' && window.__shotCtx?.shot.shooter_config_idx === 1',
+    Boolean, { label: 'successful shooter change rebuilds its world model' })
+  assert.equal(await page.evaluate(shooterConfigQuery), 'top')
+  targetResponse = null
+  response = ammo
+  console.log('[shot-readiness] PASS: switching a recorded shot to either multi-config vehicle selects an explicit top loadout across retry and reload')
 
   const navigate = query => page.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$router.push(${JSON.stringify({ query })})`)
   await navigate({ view: 'home', 'ws-auth': '1' })
@@ -303,19 +334,29 @@ try {
     assert.ok(state.buttons.every(b => b.width >= 43.5 && b.height >= 43.5), `shell icons retain 44px touch targets: ${JSON.stringify(state.buttons)}`)
     return state
   }
+  for (const [index, reason] of [
+    ['0', 'no shells for shooter configuration'],
+    ['9', 'invalid shooter configuration'],
+    ['invalid', 'invalid shooter configuration'],
+  ]) {
+    await page.goto(plainUrl + '&scfg=' + index + '&shell=0')
+    const errorSelector = '[data-testid="scene3d-error"]'
+    await page.waitForValue(`document.querySelector(${JSON.stringify(errorSelector)})?.textContent`, message => message?.includes(reason),
+      { timeout: 30000, label: 'shooter configuration error for ' + index })
+    const errorText = await page.callWith(selector => document.querySelector(selector).textContent, errorSelector)
+    assert.ok(errorText.includes(shellFailurePrefix))
+    assert.equal(await page.evaluate('window.__armorRicochet?.info().judgments ?? 0'), 0)
+  }
   for (const scenario of [
-    { query: '&scfg=0&shell=0', pens: [200], label: 'explicit scfg with empty config shells falls back to the top-level table' },
     { query: '&scfg=1&shell=0', pens: [500], label: 'explicit scfg with a populated config uses that table' },
     { query: '&shell=0', pens: [500], label: 'missing scfg uses the shooter default last config' },
-    { query: '&scfg=9&shell=0', pens: [500], label: 'out-of-range scfg follows the HUD default rule' },
-    { query: '&scfg=invalid&shell=0', pens: [500], label: 'non-numeric scfg follows the HUD default rule' },
   ]) {
     await page.goto(plainUrl + scenario.query)
     await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"]') && !document.querySelector('[data-testid="scene3d-error"]') && window.__armorRicochet?.info().meshCount > 0, { timeout: 30000, label: `empty-config viewer ready (${scenario.label})` })
     await assertShellTable(0, scenario.pens)
     await assertHudMatchesNative()
   }
-  console.log('[shot-readiness] PASS: explicit empty-config scfg, HUD/native/judgment share one table (top-level fallback, HUD default rule for invalid scfg)')
+  console.log('[shot-readiness] PASS: invalid or empty shooter configurations report the shell-data error and valid ones share one shell table')
   for (const expected of ['530mm', '500mm']) {
     const point = await page.evaluate(`(() => {
       const r = document.querySelector('[data-testid="hud-calibrated"]').getBoundingClientRect();
@@ -504,7 +545,7 @@ try {
       const { storeShotsForViewer } = await import('/src/scene/agentData.js');
       storeShotsForViewer([${JSON.stringify(boxlessShot)}]);
     })()`)
-    await page.goto(`${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shot=1&shell=0&scfg=0&assets=${encodeURIComponent(assets.origin)}`)
+    await page.goto(`${origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${shooterId}&heatmap=1&shot=1&config=0&shell=0&scfg=0&assets=${encodeURIComponent(assets.origin)}`)
     await page.waitForValue(`(() => {
       const e = document.querySelector('#shot-replay-error');
       return !!e && e.getClientRects().length > 0
@@ -595,6 +636,40 @@ try {
     targetResponse = null
     console.log('[shot-readiness] PASS: XI initial/max controls drive scene armor, real drag pitch limits and independent shooter ammunition (official progression, controlled model)')
   }
+  response = ammo
+  for (const [param, side] of [['config', 'target'], ['scfg', 'shooter']]) {
+    const missingPin = new URL(url)
+    missingPin.searchParams.delete(param)
+    await page.goto(missingPin.href)
+    await page.waitForValue('document.querySelector("[data-testid=scene3d-error]")?.textContent',
+      text => text?.includes('replay ' + side + ' configuration is unresolved'), { label: 'missing replay pin fails for ' + side })
+  }
+  response = {
+    ...ammo, name: 'Fixture Alternate', configs: [ammo.configs[0]],
+    model_url: '/glb/' + shooterId + '/armor.glb',
+    visual_model_url: '/glb/' + shooterId + '/visual.glb',
+  }
+  await page.goto(plainUrl + '&config=9')
+  await page.waitForValue('document.querySelector("[data-testid=scene3d-error]")?.textContent',
+    message => message?.includes('invalid viewer configuration 9'), { label: 'explicit invalid target deep link still fails' })
+  for (const [side, ownPin, otherPin] of [['target', 'config', 'scfg'], ['shooter', 'scfg', 'config']]) {
+    await page.goto(plainUrl + '&config=1&scfg=1&shell=0')
+    await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"], [data-testid="scene3d-error"]')
+      && window.__armorRicochet?.info().meshCount > 0, { label: 'pinned multi-config tank ready' })
+    const buttonId = side + '-select'
+    await pickFixtureTank(buttonId, shooterId)
+    await page.waitForValue('document.querySelector("#' + buttonId + '")?.textContent',
+      text => text?.includes('Fixture Alternate'), { label: 'single-config tank selected' })
+    await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"], [data-testid="scene3d-error"]')
+      && window.__armorRicochet?.info().meshCount > 0, { label: 'single-config tank ready after switch' })
+    const query = await page.evaluate('Object.fromEntries(new URLSearchParams(location.search))')
+    assert.equal(query[side === 'target' ? 'tank' : 'shooter'], String(shooterId))
+    assert.equal(query[ownPin], undefined, side + ' change clears the previous config')
+    assert.equal(query[otherPin], '1', side + ' change retains the opposite config')
+    assert.equal(query.shell, side === 'shooter' ? undefined : '0')
+    if (side === 'shooter') await assertShellTable(0, [1, 300])
+  }
+  console.log('[shot-readiness] PASS: manual tank changes clear only the switched side configuration and invalid target deep links still fail')
   assert.deepEqual(page.consoleErrors.filter(message => message.startsWith('uncaught:')), [])
   await Promise.all(operations)
 } catch (error) {

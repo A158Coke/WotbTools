@@ -30,6 +30,7 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
   let parseSeq = 0
   let parsedFile: File | null = null
   let decoding = Promise.resolve()
+  let mountedConfigs = Promise.resolve()
 
   let shellTablePromise: Promise<AgentShellTable> | null = null
   function loadShellTable() {
@@ -69,6 +70,7 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
 
   async function decode(file: File) {
     const seq = ++parseSeq
+    mountedConfigs = Promise.resolve()
     parsing.value = true
     err.value = ''
     authorError.value = ''
@@ -125,6 +127,11 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
           : playback?.vehicles?.find((vehicle) => vehicle.is_author)?.eid ?? null
       const recorder = playback?.vehicles?.find((vehicle) => vehicle.eid === authorEid.value || vehicle.is_author)
       recorderTankName.value = recorder?.tank_name || ''
+      if (playback) {
+        mountedConfigs = annotateMountedConfigs(parsedShots, playback.vehicles).catch((e) => {
+          console.warn('mounted-config annotation skipped:', e)
+        })
+      }
       shots.value = parsedShots
       shellTablePromise.then((shellTable) => {
         if (seq !== parseSeq || !shellTable) return
@@ -135,11 +142,6 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
           }
         }
       })
-      if (playback) {
-        annotateMountedConfigs(parsedShots, playback?.vehicles).catch((e) => {
-          console.warn('mounted-config annotation skipped:', e)
-        })
-      }
     } catch (e) {
       if (seq !== parseSeq) return
       shots.value = []
@@ -153,6 +155,7 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
     if (parsedFile && parsedFile !== nextFile) {
       parseSeq++
       parsedFile = null
+      mountedConfigs = Promise.resolve()
       parsing.value = false
       shots.value = []
       recorderTankName.value = ''
@@ -185,5 +188,6 @@ export function useShotsDecode({ t, resetSelection, resetScope }: { t: (key: str
     parseSeqNow: () => parseSeq,
     parsedFileNow: () => parsedFile,
     decodingNow: () => decoding,
+    mountedConfigsNow: () => mountedConfigs,
   }
 }

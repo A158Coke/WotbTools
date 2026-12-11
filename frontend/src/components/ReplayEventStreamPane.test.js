@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
 const { storeShotsForViewer, shotViewerQuery } = vi.hoisted(() => ({
@@ -10,9 +10,9 @@ vi.mock('../scene/agentData.js', () => ({
   storeShotsForViewer,
   shotViewerQuery,
   fetchTankEncyclopedia: vi.fn(async () => ({})),
-  assetProvider: { json: vi.fn() },
   fetchShotTankData: vi.fn(),
 }))
+vi.mock('../scene/assetProvider.js', () => ({ assetProvider: { json: vi.fn() } }))
 vi.mock('../composables/useConnectivity.js', async () => {
   const { ref } = await import('vue')
   const state = ref('online')
@@ -48,7 +48,8 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: i18n.t }) }))
 
 import ReplayEventStreamPane from './ReplayEventStreamPane.vue'
 import { parseAgentShotsFromBytes, enrichShotsFromRoster } from '../api/agent-replay-facets.js'
-import { assetProvider, fetchTankEncyclopedia } from '../scene/agentData.js'
+import { fetchTankEncyclopedia } from '../scene/agentData.js'
+import { assetProvider } from '../scene/assetProvider.js'
 
 const FACET = {
   shots: [
@@ -82,6 +83,8 @@ beforeEach(() => {
   fetchTankEncyclopedia.mockReset()
   fetchTankEncyclopedia.mockResolvedValue({})
 })
+
+afterEach(() => { vi.useRealTimers() })
 
 describe('ReplayEventStreamPane', () => {
   it('loads facet via playbackSession cache channel and renders merged stream', async () => {
@@ -208,11 +211,10 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     await w.find('[data-kind="shot"]').trigger('click')
     await flushPromises()
-    await new Promise((r) => setTimeout(r, 1600))
-    await flushPromises()
     await w.setProps({ pageActive: false })
     resolveQuery({ shooter: '10005', shot: '0' })
     await flushPromises()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()
   })
 
@@ -225,11 +227,10 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     await w.find('[data-kind="shot"]').trigger('click')
     await flushPromises()
-    await new Promise((r) => setTimeout(r, 1600))
-    await flushPromises()
     w.unmount()
     resolveQuery({ shooter: '10005', shot: '0' })
     await flushPromises()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()
   })
 
@@ -366,7 +367,9 @@ describe('ReplayEventStreamPane', () => {
     expect(handoff.annotateMountedConfigs.mock.calls[0][0]).toHaveLength(2)
   })
 
-  it('有界等待到期时，已返回车型的配置证据保留在交接快照（评审 4597024398 回归）', async () => {
+  it('等到晚到的目标配置后再保存整组射击，保留请求失败前已确认的配置', async () => {
+    const lateTarget = Promise.withResolvers()
+    const missingNeighbor = Promise.withResolvers()
     const navigate = vi.fn()
     parseAgentShotsFromBytes.mockResolvedValue({
       shots: [
@@ -386,20 +389,29 @@ describe('ReplayEventStreamPane', () => {
     }
     assetProvider.json.mockImplementation((url) => {
       if (url === '/tank/100.json') return Promise.resolve({ configs: [{ turret_local: 5, gun_local: 'gun_a' }] })
-      if (url === '/tank/200.json') return Promise.resolve({ configs: [{ turret_local: 6, gun_local: 'gun_b' }] })
-      if (url === '/tank/300.json') return new Promise(() => {})
+      if (url === '/tank/200.json') return lateTarget.promise
+      if (url === '/tank/300.json') return missingNeighbor.promise
       return Promise.resolve(null)
     })
     const w = mountPane({ session: makeSession(facet), navigate })
     await flushPromises()
+    vi.useFakeTimers()
     await w.find('[data-kind="shot"]').trigger('click')
-    await new Promise((r) => setTimeout(r, 1600))
+    await vi.advanceTimersByTimeAsync(1600)
+    vi.useRealTimers()
+    expect(shotViewerQuery).not.toHaveBeenCalled()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+
+    lateTarget.resolve({ configs: [{ turret_local: 6, gun_local: 'stock' }, { turret_local: 6, gun_local: 'gun_b' }] })
+    missingNeighbor.reject(new Error('tank config request timed out'))
     await flushPromises()
+    expect(shotViewerQuery).toHaveBeenCalledWith(expect.objectContaining({ shooter_config_idx: 0, target_config_idx: 1 }))
     expect(storeShotsForViewer).toHaveBeenCalledTimes(1)
     const rows = storeShotsForViewer.mock.calls[0][0]
     expect(rows).toHaveLength(3)
-    expect([rows[0].shooter_config_idx, rows[0].target_config_idx]).toEqual([0, 0])
-    expect([rows[1].shooter_config_idx, rows[1].target_config_idx]).toEqual([0, 0])
+    expect([rows[0].shooter_config_idx, rows[0].target_config_idx]).toEqual([0, 1])
+    expect([rows[1].shooter_config_idx, rows[1].target_config_idx]).toEqual([0, 1])
     expect(rows[2].shooter_config_idx).toBe(0)
     expect(rows[2].target_config_idx).toBeUndefined()
     expect(navigate).toHaveBeenCalledTimes(1)
@@ -434,7 +446,7 @@ describe('ReplayEventStreamPane', () => {
     expect(chats).toHaveLength(2)
   })
 
-  it('无关车型慢请求不阻塞所选射击的导航（评审 4595675888）', async () => {
+  it('生成的查看器查询返回后才导航', async () => {
     const navigate = vi.fn()
     let resolveQuery
     parseAgentShotsFromBytes.mockResolvedValue({ shots: [{ time_s: 30, shooter_eid: 1, target_eid: 2, ball_a: [0, 0, 0] }] })
@@ -442,7 +454,6 @@ describe('ReplayEventStreamPane', () => {
     const w = mountPane({ navigate })
     await flushPromises()
     await w.find('[data-kind="shot"]').trigger('click')
-    await new Promise((r) => setTimeout(r, 1700))
     await flushPromises()
     resolveQuery({ shooter: '10005', shot: '0' })
     await flushPromises()
@@ -502,12 +513,11 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     await w.find('[data-kind="shot"]').trigger('click')
     await flushPromises()
-    await new Promise((r) => setTimeout(r, 1600))
-    await flushPromises()
     expect(shotViewerQuery).toHaveBeenCalledTimes(1)
     await w.setProps({ active: false })
     resolveQuery({ shooter: '10005', shot: '0' })
     await flushPromises()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()
   })
 
@@ -522,13 +532,12 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     await w.find('[data-kind="shot"]').trigger('click')
     await flushPromises()
-    await new Promise((r) => setTimeout(r, 1600))
-    await flushPromises()
     expect(shotViewerQuery).toHaveBeenCalledTimes(1)
     await w.setProps({ file: new File(['y'], 'b.wotbreplay'), playbackSession: makeSession() })
     await flushPromises()
     resolveQuery({ shooter: '10005', shot: '0' })
     await flushPromises()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()
   })
 

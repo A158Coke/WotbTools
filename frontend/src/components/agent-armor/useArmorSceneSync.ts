@@ -1,5 +1,5 @@
 import type { LocationQuery, RouteLocationNormalizedLoaded } from 'vue-router'
-import { armorTankSetupQuery } from '../../shared/armorTankSetupQuery.js'
+import { armorTankSetupQuery, TOP_ARMOR_CONFIG } from '../../shared/armorTankSetupQuery.js'
 import type { ArmorTankSide } from '../../shared/armorTankSetupQuery.js'
 
 const SCENE_QUERY_KEYS = [
@@ -44,12 +44,14 @@ export function useArmorSceneSync(route: RouteLocationNormalizedLoaded, replaceQ
     selectionSyncing = true
     void replaceQuery((query) => {
       query.tank = String(target)
-      if (shooter && shooter !== target) query.shooter = String(shooter)
+      const explicitReplayShooter = query.shot && (query.shooter || changedSide === 'shooter')
+      if (shooter && (shooter !== target || explicitReplayShooter)) query.shooter = String(shooter)
       else delete query.shooter
       if (changedSide) {
-        const { clear, upgrade } = armorTankSetupQuery[changedSide]
+        const { clear, config, upgrade } = armorTankSetupQuery[changedSide]
         for (const key of clear) delete query[key]
         query[upgrade] = 'top'
+        if (query.shot) query[config] = TOP_ARMOR_CONFIG
       }
       lastSignature = signature(query)
     }).finally(() => { selectionSyncing = false })

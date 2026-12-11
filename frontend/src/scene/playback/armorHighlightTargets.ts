@@ -48,7 +48,7 @@ export function buildTarget(ctx: ArmorTargetsCtx, template: Object3D, vehicle: A
     const model = template.clone(true)
     const thicknessOf = (section: string, plateId: string): number => plateThickness(tankData, cfg, section, plateId)
     tagArmorPlates(model, thicknessOf)
-    applyArmorConfigVisible(model, cfg, collectArmorPrefixes(model))
+    applyArmorConfigVisible(model, cfg, collectArmorPrefixes(model), vehicle.def.tank_id)
     retagSpacedSections(model, tankData, cfg)
     model.traverse((node) => { const mesh = node as Mesh; if (mesh.isMesh && mesh.userData.armorSection === 'deco') mesh.visible = false })
     installArmorPivots(model, pivots)
@@ -109,6 +109,11 @@ export function createArmorTargets(ctx: ArmorTargetsCtx) {
       if (ctx.isDisposed() || !vehicle.glb || !template) return
       ctx.targets.set(eid, { glb: vehicle.glb, armor: buildTarget(ctx, template, vehicle, tankData, cfg as TankArmorConfig) })
       onReady()
+    }).catch(error => {
+      ctx.pending.delete(eid)
+      if (ctx.isDisposed()) return
+      ctx.templateRetry.fail(tankId)
+      console.error("tank " + tankId + ": cannot build armor overlay", error)
     })
     return null
   }

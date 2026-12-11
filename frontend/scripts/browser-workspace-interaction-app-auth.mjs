@@ -1,3 +1,4 @@
+import { startOnboardingReplayAssets } from './browser-fixtures/fixture-onboarding-assets.mjs'
 import { measureReachability } from './browser-occlusion.mjs'
 import { join, resolve } from 'node:path'
 import { closePageTarget, captureMobileReview, PARSE_LIFECYCLE_BRIDGE, Page, check, clickCenterExpression, clickElement, clicked, delay, fakeAnalysisOrigin, playbackControlProbe, results, sceneHitTarget, setLastPage, startFixtureServer, tapElement } from './browser-workspace-interaction-core.mjs'
@@ -193,7 +194,7 @@ export async function runAuthCapabilityScenario(env, scenario) {
         { label: 'armor scene received the selected shot' })
       const scene = await page.evaluate('window.__wsArmorScene')
       check(failures, scene.tank === 2 && scene.shooter === 1, `armor scene tank context lost: ${JSON.stringify(scene)}`)
-      const expected = { view: 'agent-armor', tank: '2', shooter: '1', config: '1', shell: '2', shot: '1', world: '1', heatmap: '1' }
+      const expected = { view: 'agent-armor', tank: '2', shooter: '1', config: '1', scfg: '0', shell: '2', shot: '1', world: '1', heatmap: '1' }
       check(failures, Object.entries(expected).every(([key, value]) => scene.query[key] === value),
         `armor scene query lost: ${JSON.stringify(scene.query)}`)
       check(failures, scene.shot.target_eid === 8 && scene.shot.shooter_eid === 7,
@@ -645,8 +646,12 @@ export const ONBOARDING_SCENARIOS = [...['zh', 'en', 'ru'].flatMap(language => [
   { name: 'onboarding-narrow-desktop-840', width: 840, height: 900, touch: false, language: 'zh', profile: 'summer' },
   { name: 'onboarding-fullscreen-transition-844', width: 844, height: 390, touch: true, language: 'zh', profile: 'summer', fullscreen: true, fullscreenTransition: true }]
 export let onboardingServer = null
+let onboardingAssets = null
 export async function runOnboardingScenario(env, scenario) {
-  if (!onboardingServer) onboardingServer = await startFixtureServer({ realReplay: true })
+  if (!onboardingServer) {
+    onboardingServer = await startFixtureServer({ realReplay: true })
+    onboardingAssets = await startOnboardingReplayAssets()
+  }
   const { targetId, sessionId } = await env.chrome.openPage()
   const page = new Page(env.chrome.client, sessionId)
   const failures = []
@@ -655,7 +660,7 @@ export async function runOnboardingScenario(env, scenario) {
     await page.emulate(scenario)
     await env.chrome.client.send('Page.addScriptToEvaluateOnNewDocument', { source:
       `localStorage.setItem('wotb-lang', ${JSON.stringify(scenario.language)}); localStorage.setItem('wotb-ui-profile', ${JSON.stringify(scenario.profile)});` }, sessionId)
-    const url = `${onboardingServer.origin}/?view=home&ws-auth=0&ws-onboarding=${scenario.name}`
+    const url = `${onboardingServer.origin}/?view=home&ws-auth=0&ws-onboarding=${scenario.name}&assets=${encodeURIComponent(onboardingAssets.origin)}`
     await page.goto(url)
     await page.installInputTrace()
     const hit = async selector => {
@@ -936,4 +941,5 @@ export async function runMenuViewportScenario(env, scenario) {
 
 export async function closeOnboardingServer() {
   if (onboardingServer) await onboardingServer.server.close()
+  if (onboardingAssets) await onboardingAssets.close()
 }

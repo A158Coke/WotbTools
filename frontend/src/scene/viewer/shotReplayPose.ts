@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { poseFromYPR } from '../glbRig.js'
 import type { TankData, Vec3 } from './viewerContracts.js'
+import { modelPartNumber, requireModelConfig, selectModelPart } from '../modelPartConfig.js'
 
 export { poseFromYPR }
 
@@ -28,25 +29,14 @@ export function poseShooterTurretGun(sModel: THREE.Object3D | null, sd: TankData
         return ai - bi;
     });
     const gKeys = Array.from(gunGroups.keys()).sort(function(a, b) { return a - b; });
-    const cfgArr = sd.configs || null;
-    const nCfg = (cfgArr && cfgArr.length) || 1;
-    const cfgSel = (typeof cfgIdx === 'number' && Number.isInteger(cfgIdx) && cfgIdx >= 0 && cfgIdx < nCfg)
-        ? cfgIdx : nCfg - 1;
-    const selCfg = cfgArr ? cfgArr[cfgSel] : null;
-    const selTi = selCfg ? (selCfg.turret_index ?? 0) : 0;
-    const selGi = selCfg ? (selCfg.gun_index ?? 0) : 0;
-    turrets.forEach(function(n: THREE.Object3D, i: number) { n.visible = (i === (selTi % turrets.length)); });
-    gKeys.forEach(function(k: number, i: number) {
-        (gunGroups.get(k) || []).forEach(function(n: THREE.Object3D) { n.visible = (i === (selGi % gKeys.length)); });
-    });
-    const turretNode: THREE.Object3D | null = turrets.length ? turrets[selTi % turrets.length] : null;
-    const gunNodes: THREE.Object3D[] = gKeys.length ? (gunGroups.get(gKeys[selGi % gKeys.length]) || []) : [];
+    const selCfg = requireModelConfig(sd.configs, cfgIdx, sd.tank_id);
+    const turretNode = selectModelPart(turrets, selCfg, "turret", "visual", sd.tank_id, node => modelPartNumber(node.name));
+    const gunKey = selectModelPart(gKeys, selCfg, "gun", "visual", sd.tank_id, Number);
+    const gunNodes = gunKey === undefined ? [] : gunGroups.get(gunKey) ?? [];
+    turrets.forEach(node => { node.visible = node === turretNode; });
+    gunGroups.forEach((group, key) => group.forEach(node => { node.visible = key === gunKey; }));
     const mo = sd.model_origins;
-    if (!turretNode || !(mo && mo.track && mo.turret)) {
-        console.warn('[world] shooter turret/gun pose skipped:',
-            !turretNode ? 'no turret node' : 'no model_origins');
-        return;
-    }
+    if (!(mo && mo.track && mo.turret)) throw new Error("tank " + sd.tank_id + ": missing shooter model origins");
     const cfg = selCfg;
     const tP: number[] = [mo.track[0]+mo.turret[0], mo.track[1]+mo.turret[1], mo.track[2]+mo.turret[2]];
     let gP: number[] = tP.slice();
@@ -78,18 +68,16 @@ export function poseShooterTurretGun(sModel: THREE.Object3D | null, sd: TankData
     const mG = mT.clone().multiply(new THREE.Matrix4().makeTranslation(gP[0], gP[1], gP[2]))
         .multiply(new THREE.Matrix4().makeRotationX(gr))
         .multiply(new THREE.Matrix4().makeTranslation(-gP[0], -gP[1], -gP[2]));
-    turretNode.updateMatrix(); turretNode.matrixAutoUpdate = false;
-    if (!turretNode.userData.__poseBaked) {
-        turretNode.userData.__poseBaked = turretNode.matrix.clone();
-        for (const gn of gunNodes) {
-            gn.userData.__poseBaked = gn.matrix.clone();
-            gn.matrixAutoUpdate = false;
+    function applyPose(node: THREE.Object3D, pose: THREE.Matrix4): void {
+        if (!node.userData.__poseBaked) {
+            node.updateMatrix();
+            node.userData.__poseBaked = node.matrix.clone();
+            node.matrixAutoUpdate = false;
         }
+        node.matrix.copy(pose.clone().multiply(node.userData.__poseBaked));
     }
-    turretNode.matrix.copy(mT.clone().multiply(turretNode.userData.__poseBaked));
-    for (const gn of gunNodes) {
-        gn.matrix.copy(mG.clone().multiply(gn.userData.__poseBaked));
-    }
+    if (turretNode) applyPose(turretNode, mT);
+    for (const gn of gunNodes) applyPose(gn, mG);
     sModel.updateMatrixWorld(true);
     console.log('[world] shooter turret/gun posed: turretRel=' +
         (-((turretAbsYaw ?? 0) - hullYawS) * 180 / Math.PI).toFixed(1) + '° gunPitch=' +

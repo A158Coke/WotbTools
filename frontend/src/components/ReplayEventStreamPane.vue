@@ -48,6 +48,7 @@ const loading = ref(false)
 const err = ref('')
 const facet = shallowRef<AgentPlaybackFacet | null>(null)
 const parsedFile = shallowRef<File | null>(null)
+const openingShotEvent = shallowRef<PlaybackEventRow | null>(null)
 let loadGen = 0
 let loadController: AbortController | null = null
 let handoffSeq = 0
@@ -129,6 +130,7 @@ watch(
     loading.value = false
     shotsCache = { file: null, rows: [] }
     handoffSeq++
+    openingShotEvent.value = null
     resumeFacetIfNeeded()
   },
 )
@@ -137,6 +139,7 @@ watch(
   ([active, pageActive]) => {
     if (!active || !pageActive) {
       handoffSeq++
+      openingShotEvent.value = null
       cancelInflightLoad()
       return
     }
@@ -151,6 +154,7 @@ onActivated(() => {
 onDeactivated(() => {
   keptActive = false
   handoffSeq++
+  openingShotEvent.value = null
   cancelInflightLoad()
 })
 onBeforeUnmount(() => {
@@ -167,7 +171,6 @@ function onClick(ev: PlaybackEventRow | null) {
   emit('seek', ev.t)
 }
 
-const shotsBusy = ref(false)
 let shotsCache: { file: File | null; rows: ShotReplayRow[] } = { file: null, rows: [] }
 
 function rowHas3d(s: ShotReplayRow): boolean {
@@ -183,7 +186,7 @@ async function openInArmorViewer(ev: PlaybackEventRow | null) {
   const facetSnap = facet.value
   const seq = ++handoffSeq
   const stillCurrent = () => seq === handoffSeq && file === props.file && props.active && props.pageActive
-  shotsBusy.value = true
+  openingShotEvent.value = ev
   try {
     if (shotsCache.file !== file) {
       const bytes = new Uint8Array(await file.arrayBuffer())
@@ -207,23 +210,19 @@ async function openInArmorViewer(ev: PlaybackEventRow | null) {
     )
     if (!row) return
     const vehicles = facetSnap?.vehicles
-    const ordered = [row, ...shotsCache.rows.filter((r) => r !== row)]
-    await Promise.race([
-      annotateMountedConfigs(ordered as never[], vehicles),
-      new Promise((r) => setTimeout(r, 1500)),
-    ])
+    await annotateMountedConfigs(shotsCache.rows as never[], vehicles)
     if (!stillCurrent()) return
     const snapshot = JSON.parse(JSON.stringify(row)) as ShotReplayRow
     const battleStartRaw = resolveReplayClock(
       facetSnap?.periods || [], null, facetSnap?.meta?.duration,
     )?.startRaw ?? 0
-    storeShotsForViewer(JSON.parse(JSON.stringify(shotsCache.rows)), { battleStartRaw, gameMode: facetSnap?.game_mode })
+    const rows = JSON.parse(JSON.stringify(shotsCache.rows))
     const query = await shotViewerQuery({ ...snapshot, gameMode: facetSnap?.game_mode })
-    if (!query) return
-    if (!stillCurrent()) return
+    if (!query || !stillCurrent() || !requireFeature(Feature.PLAYBACK_3D) || !props.navigate) return
+    storeShotsForViewer(rows, { battleStartRaw, gameMode: facetSnap?.game_mode })
     props.navigate({ query: query as Record<string, string> })
   } finally {
-    shotsBusy.value = false
+    if (seq === handoffSeq) openingShotEvent.value = null
   }
 }
 
@@ -306,6 +305,8 @@ function filterCount(key: EventFilterKey): number {
               type="button"
               class="es-body"
               :data-kind="ev.kind"
+              :disabled="openingShotEvent === ev"
+              :aria-busy="openingShotEvent === ev ? 'true' : undefined"
               :class="{ 'es-body-shot': canOpenShot(ev) }"
               :title="rowTitle(ev)"
               @click="onRowClick(ev)"

@@ -43,7 +43,7 @@ function highlightFixture() {
   glb.add(targetMesh); glb.position.z = -50; scene.add(glb); scene.updateMatrixWorld(true)
   const vehicle = { glb, def: { eid: 1, tank_id: 1 }, glbParts: { poseT: new THREE.Matrix4(), poseG: new THREE.Matrix4() } }
   const ready = vi.fn()
-  const frame = { scene, camera, vehicle, tankData: { model_url: 'fixture', model_origins: { track: [0, 0, 0], turret: [0, 0, 0] } }, config: {}, shell: AP, caliber: 100, penMul: 1, thickMul: 1, onReady: ready, occluderRoots: [glb] }
+  const frame = { scene, camera, vehicle, tankData: { model_url: 'fixture', model_origins: { track: [0, 0, 0], turret: [0, 0, 0] } }, config: { turret_node: 1, gun_node: 1 }, shell: AP, caliber: 100, penMul: 1, thickMul: 1, onReady: ready, occluderRoots: [glb] }
   const effect = createArmorHighlight({ renderer, assetProvider: { bytes: async () => new Uint8Array() } })
   return { scene, camera, glb, renderer, effect, frame, ready, scissor, color, viewport }
 }

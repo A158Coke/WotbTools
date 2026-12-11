@@ -35,12 +35,14 @@ function tdTank() {
 }
 
 const origins = { track: [1, 2, 3], turret: [10, 20, 30] }
-const sdOf = (extra = {}) => ({ model_origins: origins, configs: null, ...extra })
+const defaultConfig = { turret_node: 1, gun_node: 1 }
+const fixedGunConfig = { ...defaultConfig, model_has_turret: false }
+const sdOf = (extra = {}) => ({ model_origins: origins, configs: [defaultConfig], ...extra })
 
 afterEach(() => vi.restoreAllMocks())
 
 describe('collectGlbParts（普通坦克）', () => {
-  it('缺省 sel + 无 configs → 顶级配置 = 最后一组的 dense 索引（这里只有一组）', () => {
+  it('没有选择时使用唯一的客户端配置', () => {
     const model = normalTank()
     const p = collectGlbParts(model, sdOf(), null)
     expect(p).not.toBeNull()
@@ -58,16 +60,16 @@ describe('collectGlbParts（普通坦克）', () => {
     expect(p.poseG).toEqual(new THREE.Matrix4())
   })
 
-  it('configs 存在时 sel.gun_index 选组，gun_origin 进 gP', () => {
+  it('按明确配置的节点号选组并使用该配置的炮位', () => {
     const sd = {
       model_origins: origins,
       configs: [
-        { turret_index: 0, gun_index: 0, gun_origin: [0, 1, 2] },
-        { turret_index: 1, gun_index: 1, gun_origin: [0.5, 1.5, 2.5] },
+        { turret_node: 1, gun_node: 1, gun_origin: [0, 1, 2] },
+        { turret_node: 2, gun_node: 2, gun_origin: [0.5, 1.5, 2.5] },
       ],
     }
     const model = normalTank()
-    const p = collectGlbParts(model, sd, { turret_index: 1, gun_index: 1 })
+    const p = collectGlbParts(model, sd, sd.configs[1])
     expect(p.turretNode.name).toBe('turret_02')
     expect(p.gunNodes.map(n => n.name)).toEqual(['gun_02'])
     expect(model.getObjectByName('gun_01').visible).toBe(false)
@@ -75,17 +77,21 @@ describe('collectGlbParts（普通坦克）', () => {
     expect(p.gP).toEqual([11.5, 23.5, 35.5])
   })
 
-  it('sel 传 null（如 v.def 无索引）→ 回退 configs 顶级', () => {
-    const sd = {
-      model_origins: origins,
-      configs: [
-        { turret_index: 0, gun_index: 0 },
-        { turret_index: 1, gun_index: 1 },
-      ],
-    }
-    const p = collectGlbParts(normalTank(), sd, { turret_index: null, gun_index: null })
-    expect(p.turretNode.name).toBe('turret_02')
-    expect(p.gunNodes.map(n => n.name)).toEqual(['gun_02'])
+  it('ambiguous replay loadout and index-only data report an error', () => {
+    const sd = sdOf({ configs: [defaultConfig, { turret_node: 2, gun_node: 2 }] })
+    expect(() => collectGlbParts(normalTank(), sd, null)).toThrow(/unresolved configuration/)
+    expect(() => collectGlbParts(normalTank(), sdOf({ configs: [{ gun_index: 0, turret_index: 0 }] }), null))
+      .toThrow(/missing authoritative turret_node/)
+  })
+
+  it('uses the mounted client loadout and its pivot when legacy indices agree', () => {
+    const legacy = { turret_index: 0, gun_index: 0 }
+    const stock = { ...legacy, turret_node: 1, gun_node: 1, gun_origin: [0, 1, 2] }
+    const top = { ...legacy, turret_node: 2, gun_node: 2, gun_origin: [3, 4, 5] }
+    const parts = collectGlbParts(normalTank(), sdOf({ configs: [stock, top] }), top)
+    expect(parts.turretNode.name).toBe('turret_02')
+    expect(parts.recoilNodes.map(n => n.name)).toEqual(['gun_02'])
+    expect(parts.gP).toEqual([14, 26, 38])
   })
 
   it('炮盾子树：摆位只取 gun_NN(+_mask)，其余 gun_XX_* 不进 gunNodes（避免双重旋转）', () => {
@@ -110,19 +116,17 @@ describe('collectGlbParts（普通坦克）', () => {
 
   it('无炮盾时整组即火炮本体，后坐仍只落在精确 gun_NN', () => {
     const model = tdTank()
-    const p = collectGlbParts(model, sdOf(), null)
+    const p = collectGlbParts(model, sdOf(), fixedGunConfig)
     expect(p.gunNodes.map(n => n.name)).toEqual(['gun_01'])
     expect(p.recoilNodes.map(n => n.name)).toEqual(['gun_01'])
   })
 
-  it('组内无精确命名节点 → 回落整组（不丢受姿部件）', () => {
+  it('只剩附件时报告炮管几何缺失', () => {
     const root = new THREE.Group()
     const gun = new THREE.Group(); gun.name = 'gun_01_weird'
     gun.add(namedMesh('m_barrel'))
     root.add(gun, namedMesh('hull'))
-    const p = collectGlbParts(root, sdOf(), null)
-    expect(p).not.toBeNull()
-    expect(p.gunNodes.map(n => n.name)).toEqual(['gun_01_weird'])
+    expect(() => collectGlbParts(root, sdOf(), fixedGunConfig)).toThrow(/expected one gun barrel/)
   })
 
   it('__hullGroup：非底盘子树移入 hullGroup，底盘留根上，hullGroup 挂回根', () => {
@@ -142,7 +146,7 @@ describe('collectGlbParts（普通坦克）', () => {
     const gun = new THREE.Group(); gun.name = 'gun_01'
     gun.add(namedMesh('m_barrel'))
     root.add(namedMesh('hull'), gun, namedMesh('bogey_left'))
-    const p = collectGlbParts(root, sdOf(), null)
+    const p = collectGlbParts(root, sdOf(), fixedGunConfig)
     expect(p).not.toBeNull()
     expect(p.hullGroup).toBeNull()
   })
@@ -157,7 +161,7 @@ describe('collectGlbParts（固定战斗室 TD）', () => {
   it('无 turret_N 实体但炮管组在 → 正常装配，turretNode=null（fallback 而非退代理车）', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const model = tdTank()
-    const p = collectGlbParts(model, sdOf(), null)
+    const p = collectGlbParts(model, sdOf(), fixedGunConfig)
     expect(warn).not.toHaveBeenCalled()
     expect(p).not.toBeNull()
     expect(p.turretNode).toBeNull()
@@ -165,34 +169,30 @@ describe('collectGlbParts（固定战斗室 TD）', () => {
     expect(p.tP).toEqual([11, 22, 33])
   })
 
-  it('连炮管组都没有（无受姿部件）→ 返回 null 退代理车（fail-visible）', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  it('缺少炮管组时报告视觉部件错误', () => {
     const root = new THREE.Group()
     root.add(namedMesh('hull'))
-    expect(collectGlbParts(root, sdOf(), null)).toBeNull()
-    expect(warn).toHaveBeenCalledWith('[playback] GLB 部位不全，保留代理车（无炮塔且无炮管组）')
+    expect(() => collectGlbParts(root, sdOf(), fixedGunConfig)).toThrow(/missing visual gun_01/)
   })
 })
 
 describe('collectGlbParts（数据不全）', () => {
-  it('缺失 model_origins（或 track/turret）→ null，不挂半装载 GLB', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(collectGlbParts(normalTank(), null, null)).toBeNull()
-    expect(collectGlbParts(normalTank(), { model_origins: { track: [1, 2, 3] } }, null)).toBeNull()
-    expect(collectGlbParts(normalTank(), {}, null)).toBeNull()
-    expect(warn).toHaveBeenCalled()
+  it('缺失模式数据或原点时报告错误', () => {
+    expect(() => collectGlbParts(normalTank(), null, null)).toThrow(/unresolved configuration/)
+    expect(() => collectGlbParts(normalTank(), { model_origins: { track: [1, 2, 3] } }, defaultConfig))
+      .toThrow(/missing model pivots/)
   })
 })
 
 describe('collectGlbParts（节点顺序契约）', () => {
-  it('turret 节点乱序出现 → 按编号升序分组（dense 索引语义，与出现顺序无关）', () => {
+  it('炮塔按客户端节点号匹配，与出现顺序无关', () => {
     const root = new THREE.Group()
     const gun = new THREE.Group(); gun.name = 'gun_01'
     gun.add(namedMesh('m_barrel'))
     const t3 = new THREE.Group(); t3.name = 'turret_03'; t3.add(namedMesh('m_t3'))
     const t1 = new THREE.Group(); t1.name = 'turret_01'; t1.add(gun)
     root.add(t3, t1)
-    const p = collectGlbParts(root, sdOf(), { turret_index: 1, gun_index: 0 })
+    const p = collectGlbParts(root, sdOf(), { turret_node: 3, gun_node: 1 })
     expect(p.turretNode.name).toBe('turret_03')
   })
 })

@@ -120,7 +120,8 @@ describe('armor adjacent-shot teardown ownership', () => {
   it('guards shot handoff, shooter models and delayed callbacks after scene disposal', () => {
     expect(kernel).toMatch(/const shotGen = deps\.loadGen\.get\(\);\s*const currentShot = \(\) => !deps\.isDestroyed\(\) && shotGen === deps\.loadGen\.get\(\);/)
     expect(kernel).toMatch(/fetchReplayShots\(\)\.then\(d => \{\s*if \(!currentShot\(\)\) return;/)
-    expect(kernel).toMatch(/const sd = arr\[0\], (?:gltf|sModel) = arr\[1\];\s*if \(!currentShot\(\)\) \{ ml\.disposeDetachedModel\((?:gltf\?\.scene|sModel)\); return null;/)
+    expect(kernel).toMatch(/const sd = cached \?\? await fetchTankData\(tid\) as TankData;\s*if \(!currentShot\(\)\) return null;/)
+    expect(kernel).toMatch(/const sModel = await new Promise<THREE\.Group>\([\s\S]*?\n\s*}\);\s*if \(!currentShot\(\)\) \{ ml\.disposeDetachedModel\(sModel\); return null;/)
     expect(kernel).toContain('if (!status.destroyed) callback();')
     expect(kernel).toContain('pendingTimers.forEach(window.clearTimeout)')
     expect(kernel).toMatch(/function showShotError\(msg(?:: string)?\)(?:: void)? \{\s*if \(isDestroyed\(\)\) return;/)

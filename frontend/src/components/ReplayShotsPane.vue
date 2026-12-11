@@ -42,14 +42,18 @@ const onboarding = inject(ONBOARDING_KEY, null)
 const inlineOverlay = inject(DIALOG_INLINE_KEY, false)
 const selectedIndex = ref(null)
 const shooter = ref('own')
+const openingShot = ref(null)
 const decodeApi = useShotsDecode({
   t,
-  resetSelection: () => { selectedIndex.value = null },
+  resetSelection: () => {
+    selectedIndex.value = null
+    openingShot.value = null
+  },
   resetScope: () => { shooter.value = 'own' },
 })
 const {
   shots, parsing, err, authorError, othersError, authorEid, recorderTankName, battleStartRaw, gameMode,
-  beginDecode, dispose: disposeDecode, parseSeqNow, parsedFileNow, decodingNow,
+  beginDecode, dispose: disposeDecode, parseSeqNow, parsedFileNow, decodingNow, mountedConfigsNow,
 } = decodeApi
 
 onMounted(() => onboarding?.registerSurface('shots', {
@@ -98,6 +102,7 @@ const releaseFullscreen = () => { unlockOrientation(); exitOwnedFullscreen() }
 watch(() => props.active, (active) => {
   if (!active) {
     viewerRequestSeq += 1
+    openingShot.value = null
     releaseFullscreen()
     if (isOverlay.value) selectedIndex.value = null
   }
@@ -105,6 +110,7 @@ watch(() => props.active, (active) => {
 onDeactivated(() => {
   lifecycleVisible.value = false
   viewerRequestSeq += 1
+  openingShot.value = null
   releaseFullscreen()
   if (isOverlay.value) selectedIndex.value = null
 })
@@ -135,22 +141,27 @@ async function openInViewer(s) {
   const shooterTank = s.shooter_tank_id || 0
   const tank = s.target_tank_id || shooterTank || 0
   if (!tank) return false
-  s = JSON.parse(JSON.stringify(s))
+  const file = props.file
   const sequence = parseSeqNow()
-const requestSeq = ++viewerRequestSeq
-  storeShotsForViewer(JSON.parse(JSON.stringify(filteredShots.value.filter(rowHas3d))), { battleStartRaw: battleStartRaw.value, gameMode: gameMode.value })
-  const query = await shotViewerQuery({ ...s, gameMode: gameMode.value })
-  if (
-    sequence !== parseSeqNow()
-    || requestSeq !== viewerRequestSeq
-    || !props.active
-    || !lifecycleVisible.value
-    || !query
-    || !requireFeature(Feature.PLAYBACK_3D)
-  ) return false
-  if (!props.navigate) return false
-  props.navigate({ query })
-  return true
+  const requestSeq = ++viewerRequestSeq
+  const rows = filteredShots.value.filter(rowHas3d)
+  const isCurrent = () => file === props.file && sequence === parseSeqNow()
+    && requestSeq === viewerRequestSeq && viewerActive()
+  openingShot.value = s.index
+  try {
+    await mountedConfigsNow()
+    if (!isCurrent() || !requireFeature(Feature.PLAYBACK_3D)) return false
+    const shot = JSON.parse(JSON.stringify(s))
+    const snapshot = JSON.parse(JSON.stringify(rows))
+    const meta = { battleStartRaw: battleStartRaw.value, gameMode: gameMode.value }
+    const query = await shotViewerQuery({ ...shot, gameMode: meta.gameMode })
+    if (!isCurrent() || !query || !requireFeature(Feature.PLAYBACK_3D) || !props.navigate) return false
+    storeShotsForViewer(snapshot, meta)
+    props.navigate({ query })
+    return true
+  } finally {
+    if (requestSeq === viewerRequestSeq) openingShot.value = null
+  }
 }
 </script>
 
@@ -241,6 +252,8 @@ const requestSeq = ++viewerRequestSeq
               type="button"
               class="shot-row-viewer"
               :data-testid="`shot-row-viewer-${s.index}`"
+              :disabled="openingShot === s.index"
+              :aria-busy="openingShot === s.index ? 'true' : undefined"
               :aria-label="$t('agentShots.open_viewer')"
               :title="$t('agentShots.open_viewer')"
               @click="openInViewer(s)"
@@ -310,6 +323,8 @@ const requestSeq = ++viewerRequestSeq
             variant="primary"
             data-testid="shot-open-viewer"
             data-tour="shot-open-viewer"
+            :loading="openingShot === selectedShot.index"
+            :disabled="openingShot === selectedShot.index"
             @click="openInViewer(selectedShot)"
           >{{ $t('agentShots.open_viewer') }}</AppButton>
           <dl class="shot-detail-grid">

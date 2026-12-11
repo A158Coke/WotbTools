@@ -23,7 +23,7 @@ export interface CollisionHeatmapHandle {
 }
 
 export interface CollisionRigHandle {
-    applyConfigVisible(model: THREE.Object3D, gunIndex: number, turretIndex: number): void
+    applyConfigVisible(model: THREE.Object3D, cfg: TankArmorConfig | null): void
     updateTurretGun(turretDeg: number, gunDeg: number): void
     alignArmorModules(): void
     getLastAppliedTurretDeg(): number
@@ -350,7 +350,7 @@ function applyArmorViewStyle(collision: boolean): void {
                         mesh.visible = true;
                     });
                     const cfg = getCurrentConfig();
-                    applyConfigVisibleFn(models.tankModel, cfg ? cfg.gun_index ?? 0 : 0, cfg ? cfg.turret_index ?? 0 : 0);
+                    applyConfigVisibleFn(models.tankModel, cfg);
                 }
             }
             models.armorModel.traverse(function(node: THREE.Object3D) {
