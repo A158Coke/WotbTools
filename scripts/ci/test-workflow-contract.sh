@@ -302,7 +302,7 @@ assert fe_ci["jobs"]["frontend"]["steps"][0]["with"]["ref"] == "${{ inputs.head_
 for dedupe_workflow in (ba_ci, fe_ci, ci):
     assert "continue-on-error" not in json.dumps(dedupe_workflow), "HTTP contract dedupe must not weaken the gate"
 
-# 浏览器门禁分片矩阵：两条最慢的真浏览器门禁各三片，标签、script 与 args 必须一致；
+# 浏览器门禁分片矩阵：两条真浏览器门禁各四片，标签、script 与 args 必须一致；
 # 其它门禁保持独立且顺序不变。分片选择逻辑本身由
 # frontend/scripts/browser-scenario-args.test.mjs 对 n=1..4 验证；这里只锁定真实 workflow。
 browser_gates = fe_ci["jobs"]["browser-gates"]
@@ -321,12 +321,12 @@ sharded_gates = {
 }
 for script, label_prefix in sharded_gates.items():
     entries = [gate for gate in browser_matrix if gate["script"] == script]
-    assert len(entries) == 3, (script, entries)
+    assert len(entries) == 4, (script, entries)
     assert [gate["label"] for gate in entries] == [
-        f"{label_prefix} ({index}/3)" for index in (1, 2, 3)
+        f"{label_prefix} ({index}/4)" for index in range(1, 5)
     ], entries
     assert [gate["args"] for gate in entries] == [
-        f"--shard {index}/3" for index in (1, 2, 3)
+        f"--shard {index}/4" for index in range(1, 5)
     ], entries
 unsharded_gates = [gate for gate in browser_matrix if gate["script"] not in sharded_gates]
 assert [gate["label"] for gate in unsharded_gates] == [
@@ -352,7 +352,7 @@ assert [gate["script"] for gate in unsharded_gates] == [
     "test:browser-replay3d-hud",
 ], unsharded_gates
 assert all("args" not in gate for gate in unsharded_gates), unsharded_gates
-assert len(browser_matrix) == 15, browser_matrix
+assert len(browser_matrix) == 17, browser_matrix
 
 # R2：对真实 Required Gate 聚合逻辑（ci-gate.yml 内嵌 Python）做失败传播测试，
 # 断言具体失败原因，而不是只断言任意非零退出。
