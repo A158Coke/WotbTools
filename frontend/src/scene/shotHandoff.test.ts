@@ -6,10 +6,8 @@ const mocks = vi.hoisted(() => ({
   fetchShotTankData: vi.fn(),
 }))
 
-vi.mock('./agentData.js', () => ({
-  assetProvider: { json: mocks.json },
-  fetchShotTankData: mocks.fetchShotTankData,
-}))
+vi.mock('./assetProvider.js', () => ({ assetProvider: { json: mocks.json } }))
+vi.mock('./agentData.js', () => ({ fetchShotTankData: mocks.fetchShotTankData }))
 vi.mock('./reloadBar.js', () => ({
   resolveExactMountedConfig: mocks.resolveExactMountedConfig,
 }))

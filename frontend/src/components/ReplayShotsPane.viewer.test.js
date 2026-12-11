@@ -333,11 +333,13 @@ describe('ReplayShotsPane viewer snapshot lifecycle', () => {
     const wrapper = await mountPane({ navigate })
     await wrapper.get('[data-testid="shot-row-1"]').trigger('click')
     await wrapper.get('[data-testid="shot-open-viewer"]').trigger('click')
+    await flushPromises()
     live.shooter_config_idx = 0
     expect(shotViewerQuery.mock.calls[0][0].shooter_config_idx).toBeUndefined()
-    expect(storeShotsForViewer.mock.calls[0][0][0].shooter_config_idx).toBeUndefined()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
     finishQuery({ view: 'agent-armor', scfg: '2' })
     await flushPromises()
+    expect(storeShotsForViewer.mock.calls[0][0][0].shooter_config_idx).toBeUndefined()
     expect(navigate).toHaveBeenCalledWith({ query: { view: 'agent-armor', scfg: '2' } })
     wrapper.unmount()
   })
@@ -350,16 +352,92 @@ describe('ReplayShotsPane viewer snapshot lifecycle', () => {
     const wrapper = await mountPane({ navigate })
     await wrapper.get('[data-testid="shot-row-1"]').trigger('click')
     await wrapper.get('[data-testid="shot-open-viewer"]').trigger('click')
+    await flushPromises()
     await wrapper.setProps({ file: null })
     finishQuery({ view: 'agent-armor' })
     await flushPromises()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })
 
 
-describe('ReplayShotsPane 搭载配置注解（评审 P1 回归）', () => {
+describe('ReplayShotsPane 搭载配置注解', () => {
+  function arrangeMountedLoadouts() {
+    const shooter = Promise.withResolvers()
+    const target = Promise.withResolvers()
+    assetProvider.json.mockImplementation(async (path) => {
+      if (path === '/tank/3649.json') return shooter.promise
+      if (path === '/tank/1.json') return target.promise
+      throw new Error('unexpected asset ' + path)
+    })
+    parseAgentPlaybackFromBytes.mockResolvedValue({
+      vehicles: [
+        { eid: 7, tank_id: 3649, turret_local: 12, gun_local: 14, is_author: true },
+        { eid: 101, tank_id: 1, turret_local: 18, gun_local: 21 },
+      ],
+    })
+    const shot = { shooter_eid: 7, shooter_tank_id: 3649, target_eid: 101, target_tank_id: 1 }
+    parseAgentShotsFromBytes.mockResolvedValue({
+      shots: [{ ...shot, index: 1, time_s: 5 }, { ...shot, index: 2, time_s: 10 }],
+      author_eid: 7, author_path: 'ok',
+    })
+    return {
+      resolveShooter: () => shooter.resolve({
+        configs: [{ turret_local: 12, gun_local: 14 }, { turret_local: 12, gun_local: 15 }],
+      }),
+      resolveTarget: () => target.resolve({
+        configs: [{ turret_local: 18, gun_local: 20 }, { turret_local: 18, gun_local: 21 }],
+      }),
+    }
+  }
+
+  it('shows the local list immediately and waits for both loadouts before storing and opening 3D', async () => {
+    const { shotViewerQuery: buildQuery } = await vi.importActual('../scene/agentData.js')
+    shotViewerQuery.mockImplementation(buildQuery)
+    const loadouts = arrangeMountedLoadouts()
+    const navigate = vi.fn()
+    const wrapper = await mountPane({ navigate })
+    expect(wrapper.findAll('.shot-row')).toHaveLength(2)
+    await wrapper.get('[data-testid="shot-row-1"]').trigger('click')
+    const open = wrapper.get('[data-testid="shot-open-viewer"]')
+    await open.trigger('click')
+    expect(open.attributes('aria-busy')).toBe('true')
+
+    loadouts.resolveShooter()
+    await flushPromises()
+    expect(shotViewerQuery).not.toHaveBeenCalled()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+
+    loadouts.resolveTarget()
+    await flushPromises()
+    expect(navigate).toHaveBeenCalledWith({ query: expect.objectContaining({ shot: '1', config: '1', scfg: '0' }) })
+    expect(storeShotsForViewer.mock.calls[0][0]).toEqual([
+      expect.objectContaining({ index: 1, shooter_config_idx: 0, target_config_idx: 1 }),
+      expect.objectContaining({ index: 2, shooter_config_idx: 0, target_config_idx: 1 }),
+    ])
+    expect(open.attributes('aria-busy')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('does not publish or open a snapshot when the replay changes during loadout lookup', async () => {
+    const loadouts = arrangeMountedLoadouts()
+    const navigate = vi.fn()
+    const wrapper = await mountPane({ navigate })
+    await wrapper.get('[data-testid="shot-row-1"]').trigger('click')
+    await wrapper.get('[data-testid="shot-open-viewer"]').trigger('click')
+    await wrapper.setProps({ file: null })
+    loadouts.resolveShooter()
+    loadouts.resolveTarget()
+    await flushPromises()
+    expect(shotViewerQuery).not.toHaveBeenCalled()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('远端资产请求挂起不得阻塞本地列表发布（WASM 解析完成即出结果）', async () => {
     assetProvider.json.mockImplementationOnce(() => new Promise(() => {}))
     parseAgentPlaybackFromBytes.mockResolvedValue({
