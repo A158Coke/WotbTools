@@ -63,7 +63,7 @@ function makeRuntime() {
   const rt = createVehicleRuntime(deps)
   rt.buildVehicles()
   const v = rt.getVehicles()[0]
-  return { rt, v, scene }
+  return { rt, v, scene, store: deps.store }
 }
 
 function triangleGlb(uri: string) {
@@ -231,14 +231,13 @@ describe('createVehicleRuntime GLB 装载失败路径', () => {
     rt.dispose()
   })
 
-  it('部位/枢轴链不全（sd 缺失）：warn "GLB 部位不全，保留代理车"，不落半装载 GLB', async () => {
-    const { rt, v } = makeRuntime()
+  it('静态配置缺失时报告车型与缺失证据，保留代理车', async () => {
+    const { rt, v, store } = makeRuntime()
     gltfMock.mode = 'empty-scene'
     provider.bytes.mockResolvedValue(new ArrayBuffer(8))
     try {
       await rt.applyGlbToggle(true)
-      const warns = (console.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))
-      expect(warns.some((w) => w.includes('[playback] GLB 部位不全，保留代理车 tank_id=10001'))).toBe(true)
+      expect(store.assetIssues).toContainEqual({ key: 'vehicle-10001', status: 'incomplete', detail: expect.stringContaining('missing or ambiguous client loadout') })
       expect(v.glb).toBeUndefined()
       expect(v.glbParts).toBeUndefined()
       expect(v.meshHull.visible).toBe(true)

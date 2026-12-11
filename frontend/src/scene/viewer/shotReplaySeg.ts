@@ -15,17 +15,13 @@ export interface ShotReplayAnnotationCtx {
 }
 
 export function installShooterMuzzleMarker(
-    sModel: THREE.Object3D,
+    gunNode: THREE.Object3D,
     breechGunLocal: THREE.Vector3 | null,
     ctx: Pick<ShotReplayAnnotationCtx, 'cx' | 'cy' | 'cz' | 'getScene' | 'dbgInfo' | 'fmt3'>,
 ): void {
     const { cx, cy, cz, getScene, dbgInfo, fmt3 } = ctx;
     try {
         if (breechGunLocal) {
-            let gunNode: THREE.Object3D | null = null;
-            sModel.traverse(function(n: THREE.Object3D) {
-                if (!gunNode && /^gun_\d+$/.test(n.name || '')) gunNode = n;
-            });
             if (gunNode) {
                 window.__shooterGunNode = gunNode;
                 window.__updateMuzzleMarker = function() {

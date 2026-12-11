@@ -1,5 +1,5 @@
 import { assetProvider, fetchShotTankData } from './agentData.js'
-import { resolveMountedConfig } from './reloadBar.js'
+import { resolveExactMountedConfig } from './reloadBar.js'
 import type { MountedConfigEvidence, TankJsonLike } from './reloadBar.js'
 
 export const PITCH_ANCHOR_WAIT_MS = 1500
@@ -80,7 +80,7 @@ export async function annotateMountedConfigs(
     if (tid == null) return null
     const data = configsByTank.get(tid)
     if (!data || !vehicle) return null
-    const cfg = resolveMountedConfig(vehicle, data)
+    const cfg = resolveExactMountedConfig(vehicle, data)
     const idx = cfg && data.configs ? data.configs.indexOf(cfg) : -1
     return idx >= 0 ? idx : null
   }
@@ -104,6 +104,6 @@ export async function annotateMountedConfigs(
         configsByTank.set(tid, data)
         injectTank(tid)
       }
-    } catch { /* 数据缺失：该车不注入 */ }
+    } catch (error) { console.error("shot replay tank " + tid + ": cannot load client configurations", error) }
   }))
 }

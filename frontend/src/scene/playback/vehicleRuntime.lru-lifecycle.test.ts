@@ -11,7 +11,7 @@ const SUSP = {
 }
 const SD = {
   model_origins: { track: [1, 2, 3], turret: [10, 20, 30] },
-  configs: [{ turret_index: 0, gun_index: 0, turret_local: 1, gun_local: 2 }],
+  configs: [{ turret_node: 1, gun_node: 1, turret_local: 1, gun_local: 2 }],
 }
 
 const namedMesh = (name: string, geo = new THREE.BufferGeometry()) => {

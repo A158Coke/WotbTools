@@ -24,6 +24,7 @@ interface MissShotDeps {
 interface LoadedShooter {
   sd: TankData | null
   sModel: THREE.Object3D
+  gunNode: THREE.Object3D
   breechGunLocal: THREE.Vector3 | null
 }
 
@@ -31,7 +32,7 @@ interface MissShotCtx {
   s: ReplayShot
   QP: { get(name: string): string | null }
   currentShot(): boolean
-  loadShooterModel(tid: number, opts: { logTag: string; applyPose(sModel: THREE.Object3D): void }): Promise<LoadedShooter | null>
+  loadShooterModel(tid: number, opts: { configIndex?: number | null; applyPose(sModel: THREE.Object3D): void }): Promise<LoadedShooter | null>
   poseShooterTurretGun(sModel: THREE.Object3D | null, sd: TankData | null, turretYaw: number | null | undefined, launchVelocity: Vec3 | null | undefined, yaw: number, pitch: number, roll: number, gunPitch: number | null, gunYawRel: number, configIdx: number | null | undefined): void
 }
 
@@ -58,7 +59,7 @@ export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): 
                         const shooterTid2 = parseInt(deps.QP.get('shooter') ?? '', 10);
                         if (shooterTid2 > 0) {
                             loadShooterModel(shooterTid2, {
-                                logTag: '[world-miss]',
+                                configIndex: s.shooter_config_idx,
                                 applyPose: function(sModel: THREE.Object3D) {
                                     const sYaw2 = sHit2 ? sHit2.yaw : 0;
                                     sModel.quaternion.copy(poseFromYPR(sYaw2, sHit2?.pitch ?? 0, sHit2 ? sHit2.roll : 0));
@@ -86,11 +87,7 @@ export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): 
                                 }
                                 try {
                                     if (breechGunLocal2 && window.__worldAnno) {
-                                        const gunNodes2: THREE.Object3D[] = [];
-                                        sModel.traverse(function(n: THREE.Object3D) {
-                                            if (!gunNodes2.length && /^gun_\d+$/.test(n.name || '')) gunNodes2.push(n);
-                                        });
-                                        const gunNode2 = gunNodes2[0];
+                                        const gunNode2 = res.gunNode;
                                         if (gunNode2) {
                                             gunNode2.updateMatrixWorld(true);
                                             const bpos = breechGunLocal2.clone().applyMatrix4(gunNode2.matrixWorld);
@@ -113,6 +110,8 @@ export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): 
                                         }
                                     }
                                 } catch (e) { console.warn('[world-miss] muzzle marker failed:', e); }
+                            }).catch(error => {
+                                if (currentShot()) deps.showShotError(String(error));
                             });
                         }
                         if (window.__worldAnno) {

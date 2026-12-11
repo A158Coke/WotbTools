@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { createHeatmapPipeline } from './heatmap.js'
 import { createTurretRig } from './turretRig.js'
+import { applyArmorConfigVisible } from './armorPlateModel.js'
 
 const TANK_DATA = {
   model_origins: { track: [0, 1, 0], turret: [0, 2, 0], gun: [0, 0, 0] },
@@ -11,8 +12,8 @@ const TANK_DATA = {
 }
 
 const CONFIG = {
-  gun_index: 0,
-  turret_index: 0,
+  gun_node: 1,
+  turret_node: 1,
   gun_mask: 0.5,
   gun_origin: [0, 1, 0],
   turret_spaced: [],
@@ -46,12 +47,12 @@ function makePipeline({ rig, models }) {
   })
 }
 
-function makeRig({ tankModel, armorModel, onPoseChanged = vi.fn() }) {
+function makeRig({ tankModel, armorModel, config = CONFIG, onPoseChanged = vi.fn() }) {
   return createTurretRig({
     getTankModel: () => tankModel,
     getArmorModel: () => armorModel,
     getTankData: () => TANK_DATA,
-    getConfig: () => CONFIG,
+    getConfig: () => config,
     updateCollisionWorldMatrices: vi.fn(),
     getCollisionMode: () => false,
     computeGunClipPlane: vi.fn(),
@@ -75,6 +76,36 @@ function makeTurretPlate() {
 }
 
 describe('heatmap + turret rig pose ownership', () => {
+  it('matches visual and collision variants by client node number with unequal lists', () => {
+    const tankModel = new THREE.Group()
+    const armorModel = new THREE.Group()
+    for (const name of ['turret_01', 'turret_02', 'gun_01', 'gun_11', 'gun_11_mask']) {
+      const node = new THREE.Group()
+      node.name = name
+      tankModel.add(node)
+    }
+    for (const name of ['turret_02_armor_11', 'gun_11_state_01_armor_4', 'gun_12_armor_4']) {
+      const mesh = makeTurretPlate()
+      mesh.name = name
+      armorModel.add(mesh)
+    }
+    const config = { ...CONFIG, turret_node: 2, gun_node: 11 }
+    const rig = makeRig({ tankModel, armorModel, config })
+    rig.collectConfigNodes(tankModel)
+    rig.applyConfigVisible(tankModel, config)
+    applyArmorConfigVisible(armorModel, config, rig.collectArmorPrefixes())
+    rig.updateTurretGun(30, 15)
+    expect(tankModel.children.filter(n => n.visible).map(n => n.name)).toEqual(['turret_02', 'gun_11', 'gun_11_mask'])
+    expect(armorModel.children.filter(n => n.visible).map(n => n.name)).toEqual(['turret_02_armor_11', 'gun_11_state_01_armor_4'])
+    expect(rig.getTurretNode().name).toBe('turret_02')
+    expect([...rig.getArmorOrigMatrices().keys()].map(n => n.name)).toEqual(['turret_02_armor_11', 'gun_11_state_01_armor_4'])
+
+    const missing = { ...config, turret_node: null, gun_node: 99 }
+    expect(() => rig.applyConfigVisible(tankModel, missing)).toThrow(/missing visual gun_99/)
+    expect(() => applyArmorConfigVisible(armorModel, missing, rig.collectArmorPrefixes())).toThrow(/missing authoritative turret_node/)
+    expect(tankModel.getObjectByName('gun_11').visible).toBe(true)
+  })
+
   it('gun_mask clip plane follows the rig gun pose matrix', () => {
     const tankModel = new THREE.Group()
     const turret = new THREE.Group()

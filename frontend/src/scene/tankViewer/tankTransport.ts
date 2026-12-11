@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { modelPartNumber, selectModelPart } from '../modelPartConfig.js'
 import { pitchAtBearing } from '../../replay-local/compute/tankSetup'
 import { shotBallisticLength } from '../agentData.js'
 import { applyArmorConfigVisible as applyArmorPrefixVisibility } from '../viewer/armorPlateModel.js'
@@ -210,7 +211,7 @@ function currentConfig(S: Host): import('../viewer/viewerContracts.js').TankConf
 
 function applyArmorConfigVisible(S: Host, cfg: Parameters<typeof applyArmorPrefixVisibility>[1]) {
             if (!S.ml.models.armorModel) { return; }
-            applyArmorPrefixVisibility(S.ml.models.armorModel, cfg, S.rig.collectArmorPrefixes());
+            applyArmorPrefixVisibility(S.ml.models.armorModel, cfg, S.rig.collectArmorPrefixes(), S.tankData?.tank_id);
         }
 
 export function bindTankTransport(host: () => Host) {
@@ -228,9 +229,9 @@ export function bindTankTransport(host: () => Host) {
 
 function activeGunNumber(S: Host): number | null {
             const cfg = S.currentConfig();
-            if (cfg?.gun_index == null) return null;
+            if (!S.ml.models.tankModel || !cfg) return null;
             const gunGroups = S.rig.getConfigGunGroups();
-            const grp = gunGroups[cfg.gun_index % Math.max(1, gunGroups.length)];
+            const grp = selectModelPart(gunGroups, cfg, "gun", "visual", S.tankData?.tank_id, group => modelPartNumber(group[0].name));
             if (!grp) return null;
             for (const n of grp) {
                 const m = (n.name || '').match(/^gun_(\d+)$/);

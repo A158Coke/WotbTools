@@ -5,6 +5,7 @@ import {
 } from './armorPlateModel.js'
 import type { TankArmorConfig } from './armorPlateModel.js'
 import type { TankData } from './viewerContracts.js'
+import { modelPartNumber, selectModelPart } from '../modelPartConfig.js'
 
 export interface TurretRigDeps {
     getTankModel: () => THREE.Object3D | null
@@ -20,7 +21,7 @@ export interface TurretRigDeps {
 
 export interface TurretRigHandle {
     collectConfigNodes(model: THREE.Object3D | null): void
-    applyConfigVisible(model: THREE.Object3D | null, gi: number, ti: number): void
+    applyConfigVisible(model: THREE.Object3D | null, cfg: TankArmorConfig | null): void
     collectTurretGunNodes(): void
     collectArmorNodes(): void
     collectArmorPrefixes(): { gun: string[]; turret: string[] }
@@ -90,28 +91,24 @@ export function createTurretRig({ getTankModel, getArmorModel, getTankData, getC
         configTurretNodes = turrets.sort((a, b) => Number(a.name.match(/\d+/)?.[0] ?? 0) - Number(b.name.match(/\d+/)?.[0] ?? 0));
     }
 
-    function applyConfigVisible(model: THREE.Object3D | null, gi: number, ti: number): void {
+    function applyConfigVisible(model: THREE.Object3D | null, cfg: TankArmorConfig | null): void {
         if (!model) return;
-        const gCount = Math.max(1, configGunGroups.length);
-        const tCount = Math.max(1, configTurretNodes.length);
-        configGunGroups.forEach((grp, i) => { grp.forEach(n => { n.visible = (i === (gi % gCount)); }); });
-        configTurretNodes.forEach((n, i) => { n.visible = (i === (ti % tCount)); });
+        const gun = selectModelPart(configGunGroups, cfg, "gun", "visual", getTankData().tank_id, group => modelPartNumber(group[0].name));
+        const turret = selectModelPart(configTurretNodes, cfg, "turret", "visual", getTankData().tank_id, node => modelPartNumber(node.name));
+        configGunGroups.forEach(group => group.forEach(node => { node.visible = group === gun; }));
+        configTurretNodes.forEach(node => { node.visible = node === turret; });
     }
 
     function collectTurretGunNodes(): void {
         const tankModel = getTankModel();
-        if (!tankModel || (!configTurretNodes.length && !configGunGroups.length)) return;
-        const cfg = getConfig()!;
-        turretNode = configTurretNodes.length
-            ? configTurretNodes[cfg.turret_index! % configTurretNodes.length] || null
-            : null;
-        if (configGunGroups.length) {
-            const grp = configGunGroups[cfg.gun_index! % configGunGroups.length];
-            gunNodesList = grp || [];
-        } else {
-            gunNodesList = [];
-        }
+        if (!tankModel) return;
+        const cfg = getConfig();
+        turretNode = selectModelPart(configTurretNodes, cfg, "turret", "visual", getTankData().tank_id, node => modelPartNumber(node.name)) ?? null;
+        gunNodesList = selectModelPart(configGunGroups, cfg, "gun", "visual", getTankData().tank_id, group => modelPartNumber(group[0].name)) ?? [];
         gunBarrelNodes = gunNodesList.filter(n => /^gun_\d+(_mask)?$/.test(n.name || ''));
+        if (gunBarrelNodes.filter(n => /^gun_\d+$/.test(n.name)).length !== 1) {
+            throw new Error("tank " + getTankData().tank_id + ": invalid gun barrel for configuration " + (cfg?.id ?? "?"));
+        }
         origMatrices = new Map();
         if (turretNode) {
             turretNode.updateMatrix();
@@ -133,8 +130,10 @@ export function createTurretRig({ getTankModel, getArmorModel, getTankData, getC
         lastAppliedTurretDeg = turretDeg;
         lastAppliedGunDeg = gunDeg;
 
-        const tPivot = armorPivotTurret ? _aimPivotT.copy(armorPivotTurret) : _aimPivotT.set(0, 0, 1.7);
-        const gPivot = armorPivotGun ? _aimPivotG.copy(armorPivotGun) : _aimPivotG.set(0, 0, 2.0);
+        const pivots = armorPivots(getTankData(), getConfig());
+        if (!pivots) throw new Error("tank " + getTankData().tank_id + ": missing model pivots");
+        const tPivot = _aimPivotT.copy(pivots.turret);
+        const gPivot = _aimPivotG.copy(pivots.gun);
 
         const tr = THREE.MathUtils.degToRad(turretDeg);
         const gr = THREE.MathUtils.degToRad(gunDeg);
@@ -167,8 +166,7 @@ export function createTurretRig({ getTankModel, getArmorModel, getTankData, getC
             turretNode.matrix.copy(_aimMNode.copy(mTurret).multiply(orig));
             turretNode.matrixWorldNeedsUpdate = true;
         }
-        const barrelNodes = gunBarrelNodes.length ? gunBarrelNodes : gunNodesList;
-        for (const gn of barrelNodes) {
+        for (const gn of gunBarrelNodes) {
             const orig = origMatrices.get(gn)!;
             gn.matrix.copy(_aimMNode.copy(mGun).multiply(orig));
             gn.matrixWorldNeedsUpdate = true;
@@ -209,13 +207,9 @@ export function createTurretRig({ getTankModel, getArmorModel, getTankData, getC
         const armorModel = getArmorModel();
         if (!armorModel) return;
         const cfg = getConfig();
-        let gunPrefix: string | null = null, turretPrefix: string | null = null;
-        if (cfg) {
-            const pk = collectArmorPrefixes();
-            const gunPk = pk.gun, turPk = pk.turret;
-            if (gunPk.length) gunPrefix = gunPk[cfg.gun_index! % gunPk.length];
-            if (turPk.length) turretPrefix = turPk[cfg.turret_index! % turPk.length];
-        }
+        const prefixes = collectArmorPrefixes();
+        const gunPrefix = selectModelPart(prefixes.gun, cfg, "gun", "collision", getTankData().tank_id, modelPartNumber);
+        const turretPrefix = selectModelPart(prefixes.turret, cfg, "turret", "collision", getTankData().tank_id, modelPartNumber);
         armorOrigMatrices = new Map();
         armorModel.traverse(function(node: THREE.Object3D) {
             const mesh = node as THREE.Mesh;
@@ -223,8 +217,8 @@ export function createTurretRig({ getTankModel, getArmorModel, getTankData, getC
             const name = mesh.name || '';
             const gm = name.match(/^(gun_\d+)(?:_state_\d+)?_armor_/);
             const tm = name.match(/^(turret_\d+)(?:_state_\d+)?_armor_/);
-            const isGun = gm && (!gunPrefix || gm[1] === gunPrefix);
-            const isTurret = tm && (!turretPrefix || tm[1] === turretPrefix);
+            const isGun = gm && gm[1] === gunPrefix;
+            const isTurret = tm && tm[1] === turretPrefix;
             if (isGun || isTurret) {
                 mesh.updateMatrix();
                 armorOrigMatrices!.set(mesh, mesh.matrix.clone());

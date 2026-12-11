@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { selectModelPart } from '../modelPartConfig.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { disposeObject3D } from '../materialDispose.js'
 import {
@@ -137,7 +138,7 @@ export function createArmorThicknessScene(source: Source, models: Models, choice
     return plates?.[id] ?? null
   }
   tagArmorPlates(collision, thicknessOf)
-  applyArmorConfigVisible(collision, config, collectArmorPrefixes(collision))
+  applyArmorConfigVisible(collision, config, collectArmorPrefixes(collision), tank.tank_id)
   retagSpacedSections(collision, tank, config)
   installArmorPivots(collision, pivots)
   collision.rotation.x = -Math.PI / 2
@@ -145,9 +146,7 @@ export function createArmorThicknessScene(source: Source, models: Models, choice
 
   const { primary, spaced } = partitionArmorMeshes(collision)
   const meshes = [...primary, ...spaced].filter(mesh => mesh.userData.armorSectionOrig)
-  // 厚度模式下的模块网格（炮管 + 履带），可见性与装甲查看器 rig.applyConfigVisible 同口径：
-  // gun_N / turret_N 组按 N 排序，cfg.gun_index / turret_index 是 0 基组序号——
-  // 之前拿组号 N 直接比 gun_index，导致主炮被错误隐藏。
+  // 厚度模式的炮管和履带使用同一套部件选择规则。
   if (models.chassis) {
     const chassis = models.chassis.clone(true)
     chassis.rotation.x = collision.rotation.x
@@ -165,18 +164,16 @@ export function createArmorThicknessScene(source: Source, models: Models, choice
       }
     })
     const gunKeys = [...gunGroups.keys()].sort((a, b) => a - b)
-    const gunIndex = config.gun_index ?? 0
-    const activeGun = gunKeys.length ? gunKeys[gunIndex % gunKeys.length] : null
+    const activeGun = selectModelPart(gunKeys, config, "gun", "visual", tank.tank_id, Number)
     const turretNumbers = turretNodes
       .map(node => parseInt(node.name.match(/\d+/)![0], 10))
       .sort((a, b) => a - b)
-    const turretIndex = config.turret_index ?? 0
-    const activeTurret = turretNumbers.length ? turretNumbers[turretIndex % turretNumbers.length] : null
+    const activeTurret = selectModelPart(turretNumbers, config, "turret", "visual", tank.tank_id, Number)
     chassis.traverse(node => {
       const gm = node.name.match(/^gun_(\d+)/)
       const tm = node.name.match(/^turret_(\d+)$/)
-      if (gm) node.visible = activeGun != null && parseInt(gm[1], 10) !== activeGun ? false : node.visible
-      else if (tm) node.visible = activeTurret != null && parseInt(tm[1], 10) !== activeTurret ? false : node.visible
+      if (gm) node.visible = node.visible && parseInt(gm[1], 10) === activeGun
+      else if (tm) node.visible = node.visible && parseInt(tm[1], 10) === activeTurret
     })
     convertFaceNormals(chassis, ownedGeometries)
     chassis.updateMatrixWorld(true)

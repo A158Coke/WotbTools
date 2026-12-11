@@ -204,10 +204,17 @@ async function loadTarget(tid: number | string): Promise<boolean> {
             setTankData(nextTankData);
             cvsRef().resolveArmorStateDecl(tid);
             const q = new URLSearchParams(location.search);
-            const wantCfg = parseInt(q.get('config') ?? '', 10);
+            const rawConfig = q.get("config");
+            const wantCfg = rawConfig == null || rawConfig.trim() === "" ? NaN : Number(rawConfig);
             const configs = getTankData().configs || [];
             const defaultCfg = Math.max(0, configs.length - 1);
-            currentConfigIdx = ((Number.isInteger(wantCfg) && wantCfg >= 0 && wantCfg < configs.length) ? wantCfg : defaultCfg);
+            if (!configs.length || (rawConfig !== null && !(Number.isSafeInteger(wantCfg) && wantCfg >= 0 && wantCfg < configs.length))) {
+                throw new Error("tank " + tid + ": invalid viewer configuration " + (rawConfig ?? "(missing)") + " (" + configs.length + " available)");
+            }
+            if (QP.get("shot") && rawConfig === null && configs.length !== 1) {
+                throw new Error("tank " + tid + ": replay target configuration is unresolved");
+            }
+            currentConfigIdx = rawConfig === null ? defaultCfg : wantCfg;
             setupConfigSelect();
             updateInfoPanel();
             ml.loadModels();
@@ -244,14 +251,15 @@ function setupConfigSelect(): void {
         }
 
 function applyConfig(idx: number): void {
-            currentConfigIdx = idx;
-            const cfg = deps.getCurrentConfig();
-            if (!cfg) return;
-            (document.getElementById('config-select') as HTMLSelectElement).value = String(idx);
+            const cfg = getTankData().configs?.[idx];
+            if (!Number.isSafeInteger(idx) || idx < 0 || !cfg) throw new Error("tank " + getTankData().tank_id + ": invalid configuration " + idx);
+            if (cfg.model_mapping_error) throw new Error(cfg.model_mapping_error);
 
             rig.collectConfigNodes(ml.models.tankModel);
-            rig.applyConfigVisible(ml.models.tankModel, cfg.gun_index!, cfg.turret_index!);
-            if (ml.models.armorModel) applyArmorPrefixVisibility(ml.models.armorModel, cfg, rig.collectArmorPrefixes());
+            rig.applyConfigVisible(ml.models.tankModel, cfg);
+            if (ml.models.armorModel) applyArmorPrefixVisibility(ml.models.armorModel, cfg, rig.collectArmorPrefixes(), getTankData().tank_id);
+            currentConfigIdx = idx;
+            (document.getElementById("config-select") as HTMLSelectElement).value = String(idx);
             ml.retagSpacedSections();
             ml.refreshConfigArmorThickness();
             rig.alignArmorModules();
@@ -326,8 +334,13 @@ async function loadShooter(tid: number | string): Promise<void> {
                 const scfgWanted = (scfgRaw == null || scfgRaw === '') ? NaN : Number(scfgRaw);
                 const cfgArr = shooterData!.configs || [];
                 const defaultCfg = cfgArr.length ? cfgArr[cfgArr.length - 1] : null;
-                const scfgCfg = (Number.isInteger(scfgWanted) && scfgWanted >= 0 && scfgWanted < cfgArr.length)
-                    ? cfgArr[scfgWanted] : defaultCfg;
+                if (scfgRaw !== null && (!Number.isSafeInteger(scfgWanted) || scfgWanted < 0 || !cfgArr[scfgWanted])) {
+                    throw new Error("tank " + tid + ": invalid shooter configuration " + scfgRaw);
+                }
+                if (QP.get("shot") && scfgRaw === null && cfgArr.length !== 1) {
+                    throw new Error("tank " + tid + ": replay shooter configuration is unresolved");
+                }
+                const scfgCfg = scfgRaw === null ? defaultCfg : cfgArr[scfgWanted];
                 let shells: ShellSpec[] | null = null, caliber: number | null = null;
                 let shellIds: Array<number | null> | null = null;
                 if (scfgCfg && (scfgCfg.shells || []).length) {
@@ -338,6 +351,7 @@ async function loadShooter(tid: number | string): Promise<void> {
                         ? scfgCfg.caliber! : null;
                 }
                 if (!shells || shells.length === 0) {
+                    if (scfgCfg) throw new Error("tank " + tid + ": no shells for shooter configuration " + scfgCfg.id);
                     shells = shooterData!.shells || [];
                     shellIds = null;
                     caliber = (Number.isFinite(shooterData!.caliber) && shooterData!.caliber! > 0)

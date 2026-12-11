@@ -4,7 +4,7 @@ import { applyArmorComparisonFocus } from './armorComparisonLayer.js'
 import { armorComparisonChoices, armorCompareWidth } from './armorComparisonModel.js'
 import { createArmorThicknessScene } from './armorComparisonScene.js'
 
-const cfg = { turret_local: 11, gun_local: 22, turret_index: 0, gun_index: 0, label: 'Gun' }
+const cfg = { turret_local: 11, gun_local: 22, turret_node: 1, gun_node: 1, label: 'Gun' }
 
 describe('armor version comparison', () => {
   it('matches local configurations and isolates new, removed, and changed plate IDs by side', () => {

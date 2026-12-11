@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   json: vi.fn(),
-  resolveMountedConfig: vi.fn(),
+  resolveExactMountedConfig: vi.fn(),
   fetchShotTankData: vi.fn(),
 }))
 
@@ -11,7 +11,7 @@ vi.mock('./agentData.js', () => ({
   fetchShotTankData: mocks.fetchShotTankData,
 }))
 vi.mock('./reloadBar.js', () => ({
-  resolveMountedConfig: mocks.resolveMountedConfig,
+  resolveExactMountedConfig: mocks.resolveExactMountedConfig,
 }))
 
 import { annotateMountedConfigs } from './shotHandoff.ts'
@@ -42,8 +42,8 @@ interface TestShot {
 
 beforeEach(() => {
   mocks.json.mockReset()
-  mocks.resolveMountedConfig.mockReset()
-  mocks.resolveMountedConfig.mockImplementation((vehicle: { config_index?: number } | undefined, data: {
+  mocks.resolveExactMountedConfig.mockReset()
+  mocks.resolveExactMountedConfig.mockImplementation((vehicle: { config_index?: number } | undefined, data: {
     configs?: ReadonlyArray<unknown>
   } | null | undefined) => data?.configs?.[vehicle?.config_index ?? 0] ?? null)
 })

@@ -75,6 +75,12 @@
 - **为什么需要原生配置**：Gecko 的 `full-screen-api.allow-trusted-requests-only` 默认 true，只接受用户输入事件内的 `requestFullscreen()`，解析完成后的异步自动进入必被拒绝。`GeckoRuntimeConfig` 经 `GeckoRuntimeSettings.Builder.configFilePath` 写入 `prefs: full-screen-api.allow-trusted-requests-only: false`（Gecko 文档：release 构建也可强制读取），全屏仍由 Gecko 唯一持有（`document.fullscreenElement` → `onFullScreen` → `FullscreenOrientation`）。`enterFullscreen()` resolve 真实结果（成功才 true，迟到完成会立刻退出），`useReplayAutoFullscreen().result` 可观察 entered / failed，不重试。
 - **真机门槛**：该 pref 是否被本 GeckoView 版本接受、自动进入是否真的成功，无 `adb` 无法验证；失败时退化为手动全屏。
 
+## 炮塔与主炮部件
+
+版本资产的 `tank/{id}.json` 配置以 `turret_node` / `gun_node` 提供客户端节点号。装甲查看、版本装甲对比、射击复现和 3D 回放都按此编号匹配，两份 GLB 可以有不同的节点顺序。节点缺失、重复、配置无法唯一解析或缺少视觉几何时报告车型与配置。旧包须用同版本 `models.pb` 刷新。
+
+`model_has_turret=false` 来自客户端固定战斗室标记。碰撞场景缺少对应批次时记录诊断，并保留能确认的装甲板。射击复现按同一配置选择炮管和炮闩原点。
+
 ## 稳定边界
 
 - Playback 2D/3D 共用 `usePlaybackPhoneForm()` / `PLAYBACK_MOBILE_QUERY`：844×390 coarse 手机横屏仍用 compact transport 与二级面板；3D CSS 由根 `.phone-form` 驱动，不单凭宽度切回 tablet。真正平板保留 tablet。共享 `usePlaybackFullscreen` 只在当前 target 拥有 `document.fullscreenElement` 时报告全屏；另一个 keep-alive 面板不冒认或退出别人的全屏。场景宿主的全屏入口统一由 `SceneFullscreenButton` / `usePlaybackFullscreen` 提供：地图预览、装甲等宿主使用根元素右上角的浮动按钮；Replay 2D/3D 手机横屏把入口内联进传输条；2D 手机横屏的 compact annotation 把同一个按钮移到标注工具条右侧（DOM 中仍只有一个入口，关闭标注后回到传输条）。2D/3D 手机竖屏用右上浮动入口（名册在传输条下方，不遮挡），2D/3D 隐藏全部 UI 时显示右上浮动入口，恢复控件让开其命中区。Replay 3D 的距离滑条 `SceneDistanceSlider` 在手机横屏固定在右侧名册车道左侧、传输条上方，使用竖向大轨道（轨道 160–260px、拇指 ≥26px、命中区 ≥40px；标签横排避免加宽右侧通道；2026-11-29 用户裁定优先可精调与右手可达，不再压成 ≤64px 紧凑单行）；Map Preview 3D 仍用竖向布局停在全屏按钮下方。滑条仅手机横屏显示——判据与布局同一 `usePlaybackPortraitViewport`；free/top 可用，Follow/Recorder 隐藏；值由场景 `cameraDistanceState()` 从相机真实状态反推，`setCameraDistance()` 只改真实相机位置/OrbitControls 半径，FOV 不变、无第二套倍率状态。landscape orientation 尝试只属于 phone 的自身全屏。

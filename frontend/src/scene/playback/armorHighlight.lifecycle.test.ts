@@ -76,7 +76,7 @@ function createFixture() {
     camera,
     vehicle,
     tankData: { model_url: '/armor/1.glb', model_origins: { track: [0, 0, 0], turret: [0, 0, 0] } },
-    config: {},
+    config: { turret_node: 1, gun_node: 1 },
     shell: AP,
     caliber: 100,
     penMul: 1,

@@ -443,11 +443,11 @@ describe('destroyed vehicle visuals in the real scene lifecycle', () => {
     const parked = track(deferred())
     vi.spyOn(assetProvider, 'bytes').mockReturnValue(parked.promise)
     vi.spyOn(assetProvider, 'json').mockImplementation(path => Promise.resolve(
-      String(path).startsWith('/tank/') ? { model_origins: { track: [0, 0, 0], turret: [0, 0, 2] }, configs: [] } : null))
+      String(path).startsWith('/tank/') ? { model_origins: { track: [0, 0, 0], turret: [0, 0, 2] }, configs: [{ turret_node: 1, gun_node: 1 }] } : null))
     const texture = new THREE.Texture(), geometry = new THREE.BoxGeometry()
     const material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.4 })
     const template = new THREE.Group()
-    for (const name of ['hull', 'turret_0', 'gun_0']) {
+    for (const name of ['hull', 'turret_01', 'gun_01']) {
       const mesh = new THREE.Mesh(geometry, material); mesh.name = name; template.add(mesh)
     }
     vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementation((_bytes, _path, done) => done({ scene: template }))
@@ -557,12 +557,12 @@ describe('destroyed vehicle visuals in the real scene lifecycle', () => {
     const parked = track(deferred())
     vi.spyOn(assetProvider, 'bytes').mockReturnValue(parked.promise)
     vi.spyOn(assetProvider, 'json').mockImplementation(path => Promise.resolve(
-      String(path).startsWith('/tank/') ? { model_origins: { track: [0, 0, 0], turret: [0, 0, 0] }, configs: [] } : null))
+      String(path).startsWith('/tank/') ? { model_origins: { track: [0, 0, 0], turret: [0, 0, 0] }, configs: [{ turret_node: 1, gun_node: 1 }] } : null))
     const texture = new THREE.Texture()
     const material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.4 })
     const geometry = new THREE.BoxGeometry()
     const template = new THREE.Group()
-    for (const name of ['hull', 'turret_0', 'gun_0']) {
+    for (const name of ['hull', 'turret_01', 'gun_01']) {
       const mesh = new THREE.Mesh(geometry, material)
       mesh.name = name
       template.add(mesh)
@@ -777,12 +777,12 @@ describe('destroyed vehicle visuals in the real scene lifecycle', () => {
     const parked = track(deferred())
     vi.spyOn(assetProvider, 'bytes').mockReturnValue(parked.promise)
     vi.spyOn(assetProvider, 'json').mockImplementation(path => Promise.resolve(
-      String(path).startsWith('/tank/') ? { model_origins: { track: [0, 0, 0], turret: [0, 0, 0] }, configs: [] } : null))
+      String(path).startsWith('/tank/') ? { model_origins: { track: [0, 0, 0], turret: [0, 0, 0] }, configs: [{ turret_node: 1, gun_node: 1 }] } : null))
     const template = new THREE.Group()
     for (const [name, geometry] of [
       ['hull', new THREE.BoxGeometry(3, 6, 2)],
-      ['turret_0', new THREE.BoxGeometry(2, 2, 1)],
-      ['gun_0', new THREE.BoxGeometry(0.2, 4.5, 0.2).translate(0, 2.25, 0)],   // GLB 系 +y = 车头
+      ['turret_01', new THREE.BoxGeometry(2, 2, 1)],
+      ['gun_01', new THREE.BoxGeometry(0.2, 4.5, 0.2).translate(0, 2.25, 0)],   // GLB 系 +y = 车头
     ]) {
       const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial())
       mesh.name = name
@@ -1071,14 +1071,14 @@ describe('turretless GLB（固定战斗室歼击车）挂载与摆姿', () => {
     vi.spyOn(assetProvider, 'bytes').mockImplementation(() => Promise.resolve(new Uint8Array([1])))
     vi.spyOn(assetProvider, 'json').mockImplementation((path) => Promise.resolve(
       String(path).startsWith('/tank/')
-        ? { model_origins: { track: [0, 0, 0], turret: [0, 0, 0] }, configs: [] }
+        ? { model_origins: { track: [0, 0, 0], turret: [0, 0, 0] }, configs: [{ turret_node: 1, gun_node: 1, model_has_turret: false }] }
         : null))
     const template = new THREE.Group()
     for (const [name, geometry] of [
       ['hull', new THREE.BoxGeometry(3, 6, 2)],
       ...(withGun ? [
-        ['gun_0', new THREE.BoxGeometry(0.2, 4.5, 0.2).translate(0, 2.25, 0)],
-        ['gun_0_mask', new THREE.BoxGeometry(0.6, 1, 0.6)],
+        ['gun_01', new THREE.BoxGeometry(0.2, 4.5, 0.2).translate(0, 2.25, 0)],
+        ['gun_01_mask', new THREE.BoxGeometry(0.6, 1, 0.6)],
       ] : []),
     ]) {
       const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial())
@@ -1111,7 +1111,7 @@ describe('turretless GLB（固定战斗室歼击车）挂载与摆姿', () => {
     stubTurretlessGlb()
     vi.mocked(assetProvider.json).mockImplementation((path) => Promise.resolve(
       String(path).startsWith('/tank/')
-        ? { model_origins: { track: [0, 0, 0], turret: [0, 3.5, 1.8] }, configs: [] }
+        ? { model_origins: { track: [0, 0, 0], turret: [0, 3.5, 1.8] }, configs: [{ turret_node: 1, gun_node: 1, model_has_turret: false }] }
         : null))
     source.loadRecorderCameraFromFile.mockResolvedValue({
       version: 1, author_eid: 1,

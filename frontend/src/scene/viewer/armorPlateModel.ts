@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { Mesh, Object3D, Vector3 } from 'three'
 import { isSharedResource } from '../materialDispose.js'
 import { SHELL_TOKEN_KIND } from '../penetration.js'
+import { modelPartNumber, selectModelPart, type ModelPartConfig } from '../modelPartConfig.js'
 
 export interface TankEqualizer {
   health: number
@@ -12,6 +13,7 @@ export interface TankEqualizer {
 }
 
 export interface TankArmorData {
+  tank_id?: number
   armor_model?: {
     hull?: { plates?: Record<string, number | null>; spaced?: readonly (string | number)[] | null }
     chassis?: { left_track?: number; right_track?: number }
@@ -25,7 +27,7 @@ export interface TankArmorData {
   [key: string]: unknown
 }
 
-export interface TankArmorConfig {
+export interface TankArmorConfig extends ModelPartConfig {
   turret_plates?: Record<string, number | null>
   gun_plates?: Record<string, number | null>
   gun_thickness?: number | null
@@ -33,8 +35,6 @@ export interface TankArmorConfig {
   gun_spaced?: readonly (string | number)[] | null
   gun_origin?: number[]
   gun_mask?: number | null
-  gun_index?: number
-  turret_index?: number
   [key: string]: unknown
 }
 
@@ -207,10 +207,9 @@ export function collectArmorPrefixes(model: Object3D): { gun: string[]; turret: 
   return { gun: sortPk(gunSet), turret: sortPk(turSet) }
 }
 
-export function applyArmorConfigVisible(model: Object3D, cfg: TankArmorConfig, prefixes: { gun: string[]; turret: string[] }): void {
-  const gunPk = prefixes.gun, turPk = prefixes.turret
-  const activeGun = gunPk.length ? gunPk[(cfg.gun_index as number) % gunPk.length] : null
-  const activeTur = turPk.length ? turPk[(cfg.turret_index as number) % turPk.length] : null
+export function applyArmorConfigVisible(model: Object3D, cfg: TankArmorConfig, prefixes: { gun: string[]; turret: string[] }, tankId?: number | null): void {
+  const activeGun = selectModelPart(prefixes.gun, cfg, "gun", "collision", tankId, modelPartNumber)
+  const activeTur = selectModelPart(prefixes.turret, cfg, "turret", "collision", tankId, modelPartNumber)
   model.traverse(function(node) {
     const n = node as Mesh
     if (!n.isMesh) return
@@ -218,12 +217,12 @@ export function applyArmorConfigVisible(model: Object3D, cfg: TankArmorConfig, p
     const gm = name.match(GUN_ARMOR_NAME)
     const tm = name.match(TURRET_ARMOR_NAME)
     if (gm) {
-      const visible = activeGun ? gm[1] === activeGun : true
+      const visible = gm[1] === activeGun
       n.visible = visible
       n.userData.configHidden = !visible
       if (visible) n.userData.armorSection = n.userData.armorSection || 'gun'
     } else if (tm) {
-      const visible = activeTur ? tm[1] === activeTur : true
+      const visible = tm[1] === activeTur
       n.visible = visible
       n.userData.configHidden = !visible
       if (visible) n.userData.armorSection = n.userData.armorSection || 'turret'

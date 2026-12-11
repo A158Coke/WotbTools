@@ -10,7 +10,7 @@ const SUSP = {
   wheels_reaction_speed: 5,
   track_bending: null,
 }
-const SD = { model_origins: { track: [1, 2, 3], turret: [10, 20, 30] }, configs: null }
+const SD = { model_origins: { track: [1, 2, 3], turret: [10, 20, 30] }, configs: [{ turret_node: 1, gun_node: 1 }] }
 
 const namedMesh = (name: string, geo = new THREE.BufferGeometry()) => {
   const m = new THREE.Mesh(geo)
