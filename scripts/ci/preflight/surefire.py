@@ -1,4 +1,4 @@
-"""Summarize fresh Surefire XML in the isolated Business API checkout."""
+"""Summarize fresh Maven verification reports in the isolated Business API checkout."""
 import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -8,6 +8,20 @@ gaps = []
 failures = []
 skipped = []
 fields = ("tests", "failures", "errors", "skipped")
+
+
+def required_report(path, root_tag):
+    if not path.is_file():
+        gaps.append(f"Missing {path.as_posix()}")
+        return None
+    try:
+        root = ET.parse(path).getroot()
+        if root.tag != root_tag:
+            raise ValueError(f"Expected {root_tag}")
+        return root
+    except (ET.ParseError, OSError, ValueError, LookupError) as error:
+        gaps.append(f"Invalid {path.as_posix()}: {error}")
+        return None
 
 
 def read_suite(report, totals):
@@ -65,15 +79,17 @@ for module in ("wotb-core", "wotb-web"):
             gaps.append(f"Invalid {xml}: {error}")
     if not data["suites"]:
         gaps.append(f"No executed Surefire tests for {module}.")
-    data["spotbugsXml"] = (target / "spotbugsXml.xml").is_file()
+    # The Maven plugin remains responsible for the severity threshold.
+    data["spotbugsXml"] = required_report(target / "spotbugsXml.xml", "BugCollection") is not None
 
 invoker = Path("java/target/invoker-reports/BUILD-lombok-ban.xml")
 result = None
-if invoker.is_file():
-    try:
-        result = ET.parse(invoker).getroot().get("result")
+job = required_report(invoker, "build-job")
+if job is not None:
+    if job.get("project") != "lombok-ban/pom.xml":
+        gaps.append(f"Unexpected project in {invoker.as_posix()}")
+    else:
+        result = job.get("result")
         if result != "success":
-            gaps.append("Check the Lombok Invoker fixture result.")
-    except (ET.ParseError, OSError):
-        gaps.append("Invalid Invoker report.")
+            gaps.append(f"Check the Lombok fixture result in {invoker.as_posix()}")
 print(json.dumps(dict(modules=modules, lombokInvoker=result, skipped=skipped, failures=failures, gaps=gaps)))

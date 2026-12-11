@@ -40,7 +40,8 @@ function suite(detail = '') {
 }
 
 async function verify(t, { java = '25.0.1', maven = '3.9.9', code = 0, xml = suite(), message = 'BUILD FAILURE',
-  before, fe = false, runtime = true, http = true, timeout, missing, abort, versionExit = 0 } = {}) {
+  invoker = '<build-job project="lombok-ban/pom.xml" result="success"/>',
+  spotbugs = {}, before, fe = false, runtime = true, http = true, timeout, missing, abort, versionExit = 0 } = {}) {
   const { root, put, mock } = fixture(t)
   const out = join(root, 'logs')
   mkdirSync(out)
@@ -53,9 +54,16 @@ async function verify(t, { java = '25.0.1', maven = '3.9.9', code = 0, xml = sui
     }
     fs.writeFileSync('../argv.json', JSON.stringify([process.cwd(), ...process.argv.slice(2)]))
     console.log(${JSON.stringify(message)})
+    const invoker = ${JSON.stringify(invoker)}
+    if (invoker !== null) {
+      fs.mkdirSync('target/invoker-reports', { recursive: true })
+      fs.writeFileSync('target/invoker-reports/BUILD-lombok-ban.xml', invoker)
+    }
+    const bugs = { 'wotb-core': '<BugCollection/>', 'wotb-web': '<BugCollection/>', ...${JSON.stringify(spotbugs)} }
     if (${JSON.stringify(xml)}) for (const module of ['wotb-core', 'wotb-web']) {
       const reports = module + '/target/surefire-reports'
       fs.mkdirSync(reports, { recursive: true })
+      if (bugs[module] !== null) fs.writeFileSync(module + '/target/spotbugsXml.xml', bugs[module])
       fs.writeFileSync(reports + '/TEST-Suite.xml', ${JSON.stringify(xml)})
     }
     ${timeout || abort ? 'setInterval(() => {}, 1000)' : 'process.exit(' + code + ')'}
@@ -99,6 +107,8 @@ test('CI and planner pass identical Maven argv and preserve native results, incl
   assert.equal(report.exitCode, 0)
   assert.equal(report.httpContract.status, 'passed')
   assert.equal(target.maven.modules['wotb-core'].tests, 1)
+  assert.equal(target.maven.lombokInvoker, 'success')
+  for (const module of Object.values(target.maven.modules)) assert.equal(module.spotbugsXml, true)
   assert.ok(report.checks.some(c => c.checkId === 'owner-ai_service' && c.status === 'not_run'))
   assert.ok(report.checks.some(c => c.checkId === 'business-api-image-readiness' && c.status === 'not_run'))
 })
@@ -144,6 +154,28 @@ test('failure, incomplete evidence and interruption never turn green', posix, as
     assert.equal(target.rawExitCode, raw)
     assert.equal(target.reasonCode, reason)
     assert.notEqual(report.exitCode, 0)
+  })
+})
+
+test('successful Maven and Surefire still require the Invoker and both SpotBugs reports', posix, async t => {
+  for (const [label, options, path] of [
+    ['missing Invoker', { invoker: null }, 'BUILD-lombok-ban.xml'],
+    ['broken Invoker', { invoker: '<build-job' }, 'BUILD-lombok-ban.xml'],
+    ['wrong Invoker project', { invoker: '<build-job project="other" result="success"/>' }, 'BUILD-lombok-ban.xml'],
+    ['failed Invoker', { invoker: '<build-job project="lombok-ban/pom.xml" result="failure"/>' }, 'BUILD-lombok-ban.xml'],
+    ['missing core', { spotbugs: { 'wotb-core': null } }, 'wotb-core/target/spotbugsXml.xml'],
+    ['missing web', { spotbugs: { 'wotb-web': null } }, 'wotb-web/target/spotbugsXml.xml'],
+    ['broken SpotBugs', { spotbugs: { 'wotb-core': '<BugCollection' } }, 'wotb-core/target/spotbugsXml.xml'],
+    ['wrong SpotBugs root', { spotbugs: { 'wotb-web': '<testsuite/>' } }, 'wotb-web/target/spotbugsXml.xml'],
+  ]) await t.test(label, async child => {
+    const { target, report } = await verify(child, options)
+    assert.equal(target.rawExitCode, 0)
+    assert.equal(target.status, 'not_run')
+    assert.equal(target.reasonCode, 'coverage_unproven')
+    assert.ok(target.maven.gaps.some(gap => gap.includes(path)))
+    assert.equal(report.localProfileStatus, 'incomplete')
+    assert.equal(report.exitCode, 2)
+    assert.equal(report.httpContract.status, 'passed')
   })
 })
 

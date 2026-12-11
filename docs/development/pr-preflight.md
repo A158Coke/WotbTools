@@ -57,7 +57,7 @@ mvn --batch-mode --no-transfer-progress -s settings-ci.xml -Dmaven.repo.local=.m
 - 验证 parent、core、web，包括现有 Enforcer、Invoker 负例、Surefire、ArchUnit、Modulith 和 SpotBugs。依赖分析告警及 SpotBugs 阈值遵从 POM。先运行 Maven，再安装和构建前端，避免混入旧 dist。提交中只使用已跟踪的共享夹具，忽略本地样本和构建产物。
 - 每次从空缓存开始。可选设置 `WOTB_PREFLIGHT_MAVEN_CACHE` 指向可信 Maven 仓库目录，预检只复制依赖到副本的 `java/.m2repo`，不会写回。不要指向整个用户主目录或工作区。
 - `maven_override` 表示启动参数可能改变验证范围。排查摘要指出的环境变量、`.mvn/maven.config`、`.mvn/jvm.config` 或 Maven 启动文件。可用干净的终端重试。常见内存、代理及证书设置可以保留。不要把密钥放在命令行或会回显的 JVM 参数中。
-- 在 `maven-verify` 查看 `rawExitCode` 与 `maven`，在报告目录查看 `maven-version.log`、`maven-verify.log` 和 `surefire.json`。进程非零或报告含失败、错误时检查原始日志。即使 Maven 返回 0，缺失或损坏的报告、容器或回放夹具不足、无法确认的跳过也会让本地计划不完整。按具体原因修复环境或补回夹具后重新运行。
+- 在 `maven-verify` 查看 `rawExitCode` 与 `maven`，在报告目录查看 `maven-version.log`、`maven-verify.log` 和 `surefire.json`。进程非零或报告含失败、错误时检查原始日志。预检要求 parent 的 `target/invoker-reports/BUILD-lombok-ban.xml` 记录 Lombok 负例成功，core 和 web 各自的 `target/spotbugsXml.xml` 可解析为 SpotBugs 报告。即使 Maven 返回 0，缺失或损坏的报告、容器或回放夹具不足、无法确认的跳过也会让本地计划不完整。按具体原因修复环境或补回夹具后重新运行。
 - `httpContract` 引用实际负责的四项检查。仅后端命中时运行 lint、生成物对比、共享夹具和 runtime 契约测试。前端也命中时使用同一组前三项及完整 `pnpm test` 中的 runtime 结果。依赖安装失败或缺少运行证据时保留缺口。Maven 和 HTTP 独立报告。
 
 ## 覆盖与结果
