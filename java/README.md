@@ -67,8 +67,9 @@ OpenTofu state；不需要 production secrets。
 cd java
 set JAVA_HOME=<JDK 25 安装目录>
 mvn -s settings.xml test
-# PR 等价的完整 Java 验证另运行：mvn -s settings.xml verify
 ```
+
+推送前从仓库根目录使用[统一 PR 预检](../docs/development/pr-preflight.md)。先运行 `node scripts/pr-preflight.mjs plan --mode prepush --base origin/main`，再对干净提交运行 `node scripts/pr-preflight.mjs prepush --base origin/main --owner business_api`。后端档需要可用的 Testcontainers、Node 24 和固定版 pnpm，验证 parent、core、web 及共享 HTTP 契约。查看 Maven 退出码和实际测试覆盖，AI Service、镜像和启动就绪仍需远端 CI。
 
 前端：
 

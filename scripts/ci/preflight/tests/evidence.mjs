@@ -1,5 +1,6 @@
 // Opt-in real-tool diagnostics. Only mutate a disposable clone. These focused runs
 // exercise failure reporting and are deliberately separate from full profile reports.
+import backend from '../../business-api.json' with { type: 'json' }
 import assert from 'node:assert/strict'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,7 +18,7 @@ const output = join(root, 'tmp/pr-preflight')
 mkdirSync(output, { recursive: true })
 const out = mkdtempSync(join(output, 'diagnostic-'))
 const catalog = JSON.parse(readFileSync(join(root, 'scripts/ci/preflight/frontend.json')))
-const rows = checks({ mode: 'prepush', tests: [] }, input, ['frontend'], catalog)
+const rows = checks({ mode: 'prepush', tests: [] }, input, ['frontend'], catalog, backend)
 const signal = new AbortController()
 process.on('SIGINT', () => signal.abort())
 console.log(out)

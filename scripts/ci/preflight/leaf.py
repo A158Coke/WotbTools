@@ -5,7 +5,9 @@ from pathlib import Path
 import sys
 
 here = Path(__file__).resolve().parent
-cwd, *args = json.loads((here / "frontend.json").read_text())[sys.argv[1]]
+check = sys.argv[1]
+catalog = here.parent / "business-api.json" if check in ("maven-verify", "api-runtime") else here / "frontend.json"
+cwd, *args = json.loads(catalog.read_text())[check]
 if Path.cwd() != (here.parents[2] / cwd).resolve():
     raise SystemExit(f"Expected working-directory {cwd}")
 args = [os.environ["BASE_SHA"] if arg == "@base" else arg for arg in args]

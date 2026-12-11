@@ -10,16 +10,17 @@ import { capabilities, configureDeployment, packageVersion } from './ci/prefligh
 import { readiness, run, skip } from './ci/preflight/runner.mjs'
 
 const root = realpathSync(resolve(import.meta.dirname, '..'))
-const usage = 'node scripts/pr-preflight.mjs (plan --mode quick|prepush | quick | prepush) --base REF [--event pull_request|workflow_dispatch] [--json] [quick only: --check armor-mobile --tests frontend/file.test.js ...]'
+const usage = 'node scripts/pr-preflight.mjs (plan --mode quick|prepush | quick | prepush) --base REF [--owner business_api] [--event pull_request|workflow_dispatch] [--json] [quick only: --check armor-mobile --tests frontend/file.test.js ...]'
 function options() {
   const { values, positionals, tokens } = parseArgs({ allowPositionals: true, tokens: true, options: {
-    base: { type: 'string' }, mode: { type: 'string' }, event: { type: 'string', default: 'pull_request' },
+    owner: { type: 'string' }, base: { type: 'string' }, mode: { type: 'string' }, event: { type: 'string', default: 'pull_request' },
     json: { type: 'boolean' }, check: { type: 'string' }, tests: { type: 'string', multiple: true, default: [] },
   } })
   const single = tokens.filter(t => t.kind === 'option' && t.name !== 'tests').map(t => t.name)
   const plan = positionals[0] === 'plan'
   const mode = plan ? values.mode : positionals[0]
   if (new Set(single).size !== single.length || positionals.length !== 1 || !values.base ||
+      values.owner !== undefined && values.owner !== 'business_api' ||
       !['quick', 'prepush'].includes(mode) || !plan && values.mode ||
       !['pull_request', 'workflow_dispatch'].includes(values.event) ||
       values.check !== undefined && values.check !== 'armor-mobile' ||
@@ -45,7 +46,11 @@ function summary(r) {
   return [r.kind + ' ' + r.mode + ' ' + r.localProfileStatus,
     i && JSON.stringify(i), 'Owners ' + JSON.stringify(r.owners), 'Environment ' + JSON.stringify(r.environment),
     ...r.checks.map(c => [c.checkId, c.status, c.reasonCode, c.cwd, c.executable, ...c.argv.map(a => JSON.stringify(a)),
+      c.logPath && 'log=' + c.logPath, c.rawExitCode !== null && 'exit=' + c.rawExitCode,
       c.dependencyIds.length ? 'requires=' + c.dependencyIds : '', c.remediation].filter(Boolean).join(' ')),
+    r.httpContract && 'HTTP ' + JSON.stringify(r.httpContract),
+    ...r.checks.filter(c => c.maven).map(c => 'Maven ' + JSON.stringify(c.maven,
+      (key, value) => key === 'suites' ? value.length : value)),
     r.error && r.error.reasonCode + ' ' + r.error.message, 'Coverage ' + r.coverage + '. Remote base freshness, review and latest PR Required Gate remain unverified.',
     r.directory, 'Exit ' + r.exitCode].filter(Boolean).join('\n')
 }
@@ -89,14 +94,15 @@ async function main() {
     report.environment = capabilities(root)
     const lib = libraries(root)
     report.owners = routes(lib, read(rules[0]), input.changes, read('.github/workflows/ci-gate.yml'))
+    if (opts.owner) (report.owners[opts.owner] ??= []).push({ reason: 'explicit' })
     const owners = Object.keys(report.owners)
-    report.unsupportedOwners = owners.filter(o => o !== 'frontend')
+    report.unsupportedOwners = owners.filter(o => !['frontend', 'business_api'].includes(o))
     report.coverage = report.unsupportedOwners.length ? 'mixed_or_unsupported' : opts.mode === 'quick' ? 'partial' : 'v1_local'
     report.ruleDigests = Object.fromEntries(rules.map(p => [p, digest(read(p))]))
     const pin = JSON.parse(read('frontend/package.json')).packageManager.match(/^pnpm@([^+]+)/)[1]
     report.environment.requiredPnpm = pin
     const catalog = JSON.parse(read('scripts/ci/preflight/frontend.json'))
-    report.checks = checks(opts, input, owners, catalog)
+    report.checks = checks(opts, input, owners, catalog, JSON.parse(read('scripts/ci/business-api.json')))
     configureDeployment(report.checks, report.environment, root, process.env.WOTB_PREFLIGHT_WSL_DISTRO)
     for (const row of report.checks.filter(c => c.requiredByLocalProfile)) {
       const issue = readiness(row, report.environment, pin)

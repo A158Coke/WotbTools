@@ -237,6 +237,10 @@ assert affected("common/fixtures/hall-of-fame/training-room-example.wotbreplay")
 assert affected("common/fixtures/tabular/csv/x.csv") == {"frontend", "business_api"}
 assert affected("common/fixtures/tournament/csv/x.csv") == {"frontend", "business_api"}
 assert affected("common/fixtures/replay-facts/random-battle-example.json.gz") == {"ai_service", "business_api"}
+assert affected("scripts/ci/business-api.json") == {"business_api", "deployment"}
+assert affected("scripts/ci/preflight/leaf.py") == {"business_api", "frontend", "deployment"}
+for file in ("verify.groovy", "invoker.properties"):
+    assert affected("java/src/it/lombok-ban/" + file) == {"business_api", "ai_service"}
 assert affected("java/settings-ci.xml") == {"business_api", "ai_service", "keycloak"}
 assert affected("common/tank-name-aliases.json") == {"business_api", "ai_service"}
 # review R1 P3：crew-skills 无任何 Java 消费方（pom classpath 无此资源），只归 python
@@ -268,6 +272,15 @@ for owner in jobs["changes"]["outputs"]:
 # 全部从真实 YAML 断言 input 类型/default、with 连接与 job 条件，不维护第二份路由实现。
 ba_ci = load(workflow_dir / "ci-business-api.yml")
 fe_ci = load(workflow_dir / "ci-frontend.yml")
+backend = ba_ci["jobs"]["backend"]
+assert backend["name"] == "Business API modules" and backend["timeout-minutes"] == "30"
+assert "if" not in backend and all("if" not in s for s in backend["steps"])
+checkout, setup, cache, verify = backend["steps"]
+assert checkout["with"]["ref"] == "${{ inputs.head_sha }}"
+assert setup["with"] == {"distribution": "temurin", "java-version": "25"}
+assert cache["with"]["path"] == "java/.m2repo"
+assert verify["working-directory"] == "java" and verify["run"] == "python3 ../scripts/ci/preflight/leaf.py maven-verify"
+assert ba_ci["jobs"]["http_contract"]["steps"][-1]["run"] == "python3 ../scripts/ci/preflight/leaf.py api-runtime"
 ba_inputs = ba_ci["on"]["workflow_call"]["inputs"]
 assert ba_inputs["frontend_affected"]["type"] == "boolean", ba_inputs["frontend_affected"]
 assert ba_inputs["frontend_affected"]["required"] == "false", ba_inputs["frontend_affected"]

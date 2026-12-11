@@ -231,10 +231,14 @@ jobs:
           docker cp "$container:/usr/bin/caddy" "$work/caddy"
           docker rm "$container" >/dev/null
           CADDY="$work/caddy" python3 deploy/test-wg-candidate.py "$agent"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
       - name: Workflow and ToFu safety fixtures
         run: |
           set -euo pipefail
           bash scripts/ci/test-workflow-contract.sh
+          node --test scripts/ci/preflight/tests/business-api.test.mjs
           bash scripts/ci/test-tofu-workflow-contract.sh
           bash deploy/test-asset-dataset.sh
           bash scripts/ci/test-postgres-keycloak-tofu-contract.sh
