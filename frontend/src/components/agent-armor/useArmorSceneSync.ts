@@ -1,4 +1,6 @@
 import type { LocationQuery, RouteLocationNormalizedLoaded } from 'vue-router'
+import { armorTankSetupQuery } from '../../shared/armorTankSetupQuery.js'
+import type { ArmorTankSide } from '../../shared/armorTankSetupQuery.js'
 
 const SCENE_QUERY_KEYS = [
   'tank', 'shooter', 'shot', 'world', 'heatmap', 'az', 'h', 'd', 'quality', 'move', 'rel', 'clean', 'debug',
@@ -33,32 +35,24 @@ export function useArmorSceneSync(route: RouteLocationNormalizedLoaded, replaceQ
   }
 
   /** 场景内换车不走重建；URL 仍要立即同步 target/shooter，否则刷新/分享会回到旧车。 */
-  function syncSelection(targetId: unknown, shooterId: unknown): void {
+  function syncSelection(targetId: unknown, shooterId: unknown, changedSide?: ArmorTankSide): void {
     const target = Number(targetId) || null
     const shooter = Number(shooterId) || target
     const routeTarget = Number(route.query.tank) || null
     const routeShooter = Number(route.query.shooter) || routeTarget
-    if (!target || (target === routeTarget && shooter === routeShooter)) return
-    const updateSelection = (query: LocationQuery) => {
-      const previousTarget = Number(query.tank) || null
-      const previousShooter = Number(query.shooter) || previousTarget
-      if (!query.shot && previousTarget !== null) {
-        if (target !== previousTarget) delete query.config
-        if (shooter !== previousShooter) {
-          delete query.scfg
-          delete query.shell
-        }
-      }
+    if (!target || (!changedSide && target === routeTarget && shooter === routeShooter)) return
+    selectionSyncing = true
+    void replaceQuery((query) => {
       query.tank = String(target)
       if (shooter && shooter !== target) query.shooter = String(shooter)
       else delete query.shooter
-    }
-    const nextQuery: LocationQuery = { ...route.query }
-    updateSelection(nextQuery)
-    // 先按即将写入的 query 记下签名；路由 watcher 即使晚于本次回调也不再重建场景。
-    lastSignature = signature(nextQuery)
-    selectionSyncing = true
-    void replaceQuery(updateSelection).finally(() => { selectionSyncing = false })
+      if (changedSide) {
+        const { clear, upgrade } = armorTankSetupQuery[changedSide]
+        for (const key of clear) delete query[key]
+        query[upgrade] = 'top'
+      }
+      lastSignature = signature(query)
+    }).finally(() => { selectionSyncing = false })
   }
 
   return { markBuilt, shouldRebuild, syncSelection }

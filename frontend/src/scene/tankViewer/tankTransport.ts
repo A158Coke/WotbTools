@@ -199,7 +199,7 @@ function applyUrlOptionsOnce(S: Host) {
                 });
             }
             if (S.QP.get('clean') === '1' && !isShotReplay) {
-                ['info-panel','shell-selector','view-toggle','tank-selectors','turret-controls','controls-hint','loading'].forEach(id => {
+                ['info-panel','shell-selector','view-toggle','turret-controls','controls-hint','loading'].forEach(id => {
                     const el = document.getElementById(id); if (el) el.style.display = 'none';
                 });
             }

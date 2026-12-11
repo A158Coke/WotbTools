@@ -79,14 +79,14 @@ describe('armor shell and readiness ownership', () => {
   const view = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/useArmorShotPage.ts'), read('./agent-armor/useArmorPitchAvailability.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
   it('保留当前射手时从实时 URL 读取弹种，切换射手时重置弹种下标', () => {
     expect(kernel).toMatch(/function requestedShellIndex\(\)/)
-    expect(kernel).toMatch(/populateShellSelector\(shooterShells, resetConfig \? 0 : requestedShellIndex\(\)\)/)
+    expect(kernel).toMatch(/populateShellSelector\(shooterShells, shellIndex \?\? requestedShellIndex\(\)\)/)
     expect(kernel).toMatch(/QP\.set\('shell', String\(i\)\);/)
   })
   it('选车器换车时重置编辑器/HUD 就绪标志，HUD 不再套用受击方 config', () => {
     expect(view).toMatch(/watch\(shooterSetupId, \(\) => \{ shooterReady\.value = false; hudReady\.value = false \}\)/)
     expect(view).toMatch(/watch\(targetSetupId, \(\) => \{ targetReady\.value = false \}\)/)
-    expect(view).toMatch(/@shooter-ready="value => shooterReady = value"/)
-    expect(view).toMatch(/@target-ready="value => targetReady = value"/)
+    expect(view).toMatch(/@ready="value => shooterReady = value"/)
+    expect(view).toMatch(/@ready="value => targetReady = value"/)
     expect(read('./ArmorSideConfig.vue')).toMatch(/const canConfigure = computed\(\(\) => selection\.value\?\.canConfigure === true\)/)
     expect(read('./ArmorSideConfig.vue')).toMatch(/watch\(canConfigure, value => \{ emit\('ready', value\) \}, \{ immediate: true \}\)/)
     const hud = view.match(/<ArmorShotHud[\s\S]*?\/>/)[0]

@@ -407,4 +407,17 @@ if (props.autofocus) nextTick(() => searchInput.value?.focus())
 @media (width < 768px) {
   .tp-toolbar:not(.is-dialog) { padding: var(--space-2); }
 }
+
+@media (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
+  .tp-toolbar.is-compact:not(.is-dialog) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    padding: var(--space-2);
+  }
+
+  .tp-toolbar.is-compact:not(.is-dialog) .tp-search-row { flex: 5 1 22rem; min-inline-size: 0; }
+  .tp-toolbar.is-compact:not(.is-dialog) .tp-filters-primary { flex: 4 1 17rem; min-inline-size: 0; }
+  .tp-toolbar.is-compact:not(.is-dialog) :is(.tp-active-chips, .tp-filters.is-more) { flex-basis: 100%; }
+}
 </style>

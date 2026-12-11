@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { fetchTankData, fetchShells, fetchTankEncyclopedia } from '../agentData.js'
 import { normalizeTankCache } from '../../utils/tankopediaQuery.js'
 import { romanLevel } from '../../utils/tierFormat.js'
+import { armorTankSetupQuery } from '../../shared/armorTankSetupQuery.js'
+import type { ArmorTankSide } from '../../shared/armorTankSetupQuery.js'
 import { shellTypeOf } from './armorPlateModel.js'
 import { applyArmorConfigVisible as applyArmorPrefixVisibility } from './armorPlateModel.js'
 import { disposeHitMarker } from './overlayStroke.js'
@@ -117,7 +119,7 @@ export interface DataLoaderDeps {
     }
     getFxScene: () => THREE.Scene
     onTankList?: (list: TankListEntry[]) => void
-    onTankSelection?: (selection: { shooter: number | null; target: number | null }) => void
+    onTankSelection?: (selection: { shooter: number | null; target: number | null; changedSide?: ArmorTankSide }) => void
     getCollisionMode: () => boolean
     clearShotState?: () => void
 }
@@ -189,12 +191,12 @@ function updateInfoPanel(): void {
             document.getElementById('info-panel')!.style.display = 'block';
         }
 
-async function loadTarget(tid: number | string, resetConfig = false): Promise<boolean> {
+async function loadTarget(tid: number | string, useTopConfig = false): Promise<boolean> {
             if (isDestroyed() || isContextLost()) return false;
             const q = new URLSearchParams(location.search);
             const pinnedTank = q.get('tank');
             const differentTank = pinnedTank !== null && Number(pinnedTank) !== Number(tid);
-            const rawConfig = resetConfig || (!QP.get('shot') && differentTank) ? null : q.get('config');
+            const rawConfig = useTopConfig || (!QP.get('shot') && differentTank) ? null : q.get('config');
             const gen = targetLoadGen.bump();
             loadGen.bump();
             jcRef().bumpPenSeq();
@@ -306,7 +308,7 @@ function populateShellSelector(shells: ShellSpec[], requestedIndex = 0): void {
             document.getElementById('shell-selector')!.style.display = (!shellUiHidden && shells.length > 0) ? 'block' : 'none';
         }
 
-async function loadShooter(tid: number | string, resetConfig = false): Promise<void> {
+async function loadShooter(tid: number | string, shellIndex?: number): Promise<void> {
             if (isDestroyed() || isContextLost()) return;
             const gen = ++shooterLoadGen;
             shooterLoading = true;
@@ -374,7 +376,7 @@ async function loadShooter(tid: number | string, resetConfig = false): Promise<v
                 if (!shells) shells = [];
                 shooterShells = withShellGlobalIds(shells, shellIds, caliber);
                 shooterCaliber = caliber;
-                populateShellSelector(shooterShells, resetConfig ? 0 : requestedShellIndex());
+                populateShellSelector(shooterShells, shellIndex ?? requestedShellIndex());
                 const loadedShell = getSelectedShell();
                 const loadedShellType = loadedShell ? shellTypeOf(loadedShell) : null;
                 if (!loadedShell || !loadedShellType
@@ -406,40 +408,35 @@ async function loadShooter(tid: number | string, resetConfig = false): Promise<v
         }
 
 function updateTankLabels(): void {
-            const find = (id: number | null) => tanksList.find(t => String(t.id) === String(id));
-            const s = find(currentShooterId), t = find(currentTargetId);
-            (document.getElementById('shooter-select') as HTMLButtonElement).textContent = s ? s.name! : '—';
-            (document.getElementById('target-select') as HTMLButtonElement).textContent = t ? t.name! : '—';
             (document.getElementById('shooter-select') as HTMLButtonElement).disabled = !initDone;
             (document.getElementById('target-select') as HTMLButtonElement).disabled = !initDone;
             document.getElementById('tank-selection-status')!.hidden = initDone;
         }
 
 function selectTank(mode: 'shooter' | 'target' | string, id: number | string): boolean {
-            if (!initDone) return false;
+            if (!initDone || (mode !== 'shooter' && mode !== 'target')) return false;
             id = parseInt(String(id), 10);
             if (!Number.isFinite(id)) return false;
-            const manual = !QP.get('shot');
+            const previousId = mode === 'shooter' ? currentShooterId : currentTargetId;
+            const changedSide = id === previousId ? undefined : mode;
+            if (changedSide) {
+                const { clear, upgrade } = armorTankSetupQuery[changedSide];
+                for (const key of clear) QP.delete(key);
+                QP.set(upgrade, 'top');
+                if (changedSide === 'shooter') pendingShooterConfig = null;
+            }
             if (mode === 'shooter') {
-                const resetConfig = manual && currentShooterId !== id;
-                if (resetConfig) {
-                    QP.delete('scfg');
-                    QP.delete('shell');
-                }
                 currentShooterId = id;
                 updateTankLabels();
-                loadShooter(id, resetConfig).catch((e) => {
+                loadShooter(id, changedSide ? 0 : undefined).catch((e) => {
                     if (currentShooterId === id) reportLoad({ state: 'error', message: loadFailed('shell data', errorMessage(e)) });
                 });
-            } else if (mode === 'target') {
-                const resetConfig = manual && currentTargetId !== id;
+            } else {
                 currentTargetId = id;
                 updateTankLabels();
-                loadTarget(id, resetConfig).catch((e) => reportLoad({ state: 'error', message: loadFailed('tank data', errorMessage(e)) }));
-            } else {
-                return false;
+                loadTarget(id, !!changedSide).catch((e) => reportLoad({ state: 'error', message: loadFailed('tank data', errorMessage(e)) }));
             }
-            onTankSelection?.({ shooter: currentShooterId, target: currentTargetId });
+            onTankSelection?.({ shooter: currentShooterId, target: currentTargetId, changedSide });
             return true;
         }
 

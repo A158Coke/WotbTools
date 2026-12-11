@@ -12,7 +12,7 @@ export function armorLayoutProbe() {
       visible: rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden',
     }
   }
-  const tools = document.querySelector('[data-testid="armor-tools"]')
+  const tools = document.querySelector('[data-testid="armor-loadout-target"]')
   const toolsRect = tools ? tools.getBoundingClientRect() : null
   const toolsCenter = toolsRect
     ? { x: Math.round(toolsRect.left + toolsRect.width / 2), y: Math.round(toolsRect.top + toolsRect.height / 2) }
@@ -53,7 +53,7 @@ export function armorLayoutProbe() {
     unifiedVehicleCard: (document.querySelector('[data-testid="scene3d-error"]')
       ? !!document.querySelector('.armor-view > .armor-standalone-exit, .armor-shot-header .armor-shot-back')
       : !document.querySelector('.armor-back') || !!document.querySelector('#corner-tl .armor-back'))
-      && ['#info-panel', '.armor-tools', '#turret-controls', '#tank-selectors']
+      && ['#info-panel', '#turret-controls']
         .every(selector => !document.querySelector(selector) || !!document.querySelector('#corner-tl ' + selector)),
     rightControls: [...document.querySelectorAll('#corner-tr :is(.hud-shell, .hud-eq, .armor-rail-control)')]
       .map(control => control.getBoundingClientRect())
@@ -61,7 +61,9 @@ export function armorLayoutProbe() {
       .map(rect => ({ x: (rect.left + rect.right) / 2, top: rect.top, bottom: rect.bottom })),
     bottomBar: box('#armor-display-panel'),
     infoPanel: box('#info-panel'),
-    selectors: box('#tank-selectors'),
+    selectors: box('#armor-loadout-panel-target'),
+    shooterCover: box('[data-testid=armor-loadout-shooter]'),
+    targetCover: box('[data-testid=armor-loadout-target]'),
     back: box('.armor-back'),
     viewToggle: box('#view-toggle'),
     viewToggleDisplay: viewToggle ? getComputedStyle(viewToggle).display : null,
@@ -74,7 +76,7 @@ export function armorLayoutProbe() {
     viewToggleButtons: [...document.querySelectorAll('#view-toggle button')].map((button) => {
       const rect = button.getBoundingClientRect()
       return {
-        text: button.textContent.trim(),
+        text: button.getAttribute('aria-label') ?? button.textContent.trim(),
         top: Math.round(rect.top),
         width: Math.round(rect.width),
         height: Math.round(rect.height),
@@ -156,13 +158,13 @@ export function armorLayoutProbe() {
       }
     })(),
     closeTools: (() => {
-      const element = document.querySelector('[data-testid="armor-tools"]')
+      const element = document.querySelector('[data-testid="armor-loadout-target"]')
       if (!element) return null
       const rect = element.getBoundingClientRect()
       const center = { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
       const hit = document.elementFromPoint(center.x, center.y)
       return {
-        ...box('[data-testid="armor-tools"]'),
+        ...box('[data-testid="armor-loadout-target"]'),
         center,
         hitIsClose: hit === element || (!!hit && element.contains(hit)),
         hitDescription: hit ? `${hit.tagName}${typeof hit.className === 'string' && hit.className.trim() ? `.${hit.className.trim().split(/\s+/).join('.')}` : ''}` : null,
@@ -174,12 +176,12 @@ export function armorLayoutProbe() {
     tankName: box('#tank-name'),
     tankMeta: box('.armor-vehicle-meta'),
     vehicleCardWidthLimit: 16 * parseFloat(getComputedStyle(document.documentElement).fontSize),
-    requiredNodes: ['#corner-tl', '#info-panel', '#tank-name', '#tank-selectors', '#click-info', '#traj-info', '#corner-tr', '#turret-controls', '.armor-back']
+    requiredNodes: ['#corner-tl', '#info-panel', '#tank-name', '#armor-loadout-panel-target', '#click-info', '#traj-info', '#corner-tr', '#turret-controls', '.armor-back']
       .map(selector => ({ selector, present: !!document.querySelector(selector) })),
     turretRowsInline: turretRows.length === 2 ? Math.abs(Math.round(turretRows[0].top) - Math.round(turretRows[1].top)) <= 2 : null,
     tools: tools && toolsRect
       ? {
-          ...box('[data-testid="armor-tools"]'),
+          ...box('[data-testid="armor-loadout-target"]'),
           center: toolsCenter,
           ariaExpanded: tools.getAttribute('aria-expanded'),
           hitIsTools: toolsHit === tools || (!!toolsHit && tools.contains(toolsHit)),
@@ -189,7 +191,7 @@ export function armorLayoutProbe() {
         }
       : null,
     stageClass: stage ? stage.className : null,
-    toolsOpen: !!document.querySelector('.armor-stage.is-tools-open'),
+    toolsOpen: !!document.querySelector('[data-testid=armor-loadout-target][aria-expanded=true]'),
     picker: box('#tank-picker'),
     pickerOpen: !!document.querySelector('#tank-picker.open'),
     pickerTitle: box('#tp-title'),
@@ -349,17 +351,21 @@ export function checkInspectorRegions(failures, layout, label) {
   check(failures, layout.topBar.width <= layout.vehicleCardWidthLimit + 1, `${label}: vehicle card exceeds its compact width`)
   if (layout.infoPanel?.visible && layout.tankName?.visible && layout.tankMeta?.visible) {
     check(failures, layout.tankName.top >= layout.heading.top - 1 && layout.tankMeta.top >= layout.tankName.bottom - 1
-      && layout.tankMeta.bottom <= layout.heading.bottom + 1 && layout.infoPanel.right <= layout.tools.left + 1,
+      && layout.tankMeta.bottom <= layout.heading.bottom + 1 && layout.infoPanel.right <= layout.topBar.right + 1,
     `${label}: vehicle name and metadata must fit alongside the setup button`)
   }
   check(failures, !rectsOverlap(layout.topBar, layout.rightBar), `${label}: left card overlaps the right rail`)
   if (layout.selectors?.visible) {
-    check(failures, layout.selectors.left >= layout.topBar.left && layout.selectors.top >= layout.heading.bottom,
-      `${label}: vehicle setup must expand inside the card under its heading`)
-    check(failures, layout.tools.hitIsTools && layout.targetSelect.visible, `${label}: vehicle selector and collapse button must be reachable`)
-  } else {
-    check(failures, layout.tools?.hitIsTools && layout.tools.left >= layout.topBar.left && layout.tools.right <= layout.topBar.right,
-      `${label}: the vehicle setup button should be reachable inside the card`)
+    check(failures, layout.selectors.bottom <= layout.bottomBar.top + 1 && layout.selectors.top >= layout.root.top,
+      label + ': configuration card must stay above the bottom bar and within the scene')
+    check(failures, layout.targetSelect.visible, label + ': expanded vehicle picker must be visible')
+  }
+  if (layout.targetCover?.visible && layout.shooterCover?.visible) {
+    const shooterGap = layout.viewToggle.left - layout.shooterCover.right
+    const targetGap = layout.targetCover.left - layout.viewToggle.right
+    check(failures, shooterGap >= -1 && targetGap >= -1 && Math.max(shooterGap, targetGap) <= layout.sceneTokens.space2 + 1,
+      label + ': vehicle covers must sit next to the central display modes')
+    check(failures, layout.tools.hitIsTools, label + ': target cover must remain reachable')
   }
 }
 
