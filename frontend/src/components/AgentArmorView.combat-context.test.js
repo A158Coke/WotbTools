@@ -151,8 +151,8 @@ describe('XI armor upgrade handoff', () => {
   })
 
   it.each([
-    ['target', { target: 15154, shooter: 30497 }, { tank: '15154', shooter: '30497', upgrade: 'top', scfg: '0', sengine: '2', strack: '3', sdev: '4', supgrade: 'custom', sabilities: '401', shell: '1' }],
-    ['shooter', { target: 15153, shooter: 15153 }, { tank: '15153', config: '0', engine: '2', track: '3', dev: '4', upgrade: 'stock', supgrade: 'top' }],
+    ['target', { target: 15154, shooter: 30497 }, { tank: '15154', shooter: '30497', config: 'top', upgrade: 'top', scfg: '0', sengine: '2', strack: '3', sdev: '4', supgrade: 'custom', sabilities: '401', shell: '1' }],
+    ['shooter', { target: 15153, shooter: 15153 }, { tank: '15153', shooter: '15153', config: '0', engine: '2', track: '3', dev: '4', upgrade: 'stock', scfg: 'top', supgrade: 'top' }],
   ])('switches the %s to top modules while preserving the other side', async (changedSide, ids, expected) => {
     const { wrapper, router } = await setup({ query: {
       view: 'agent-armor', shot: '6', tank: '15153', shooter: '30497',

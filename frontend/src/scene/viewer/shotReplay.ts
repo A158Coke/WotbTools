@@ -150,6 +150,7 @@ export interface ShotReplayDeps {
     setSelectedShell(shell: ShellSpec): void
     getShooterShells(): ShellSpec[]
     getShooterData(): TankData | null
+    getShooterConfigIdx(): number | null
     getPenetrationMode(): boolean
     getArmorStateDecl: import('./collisionView.js').CollisionViewHandle['getArmorStateDecl']
     getTurretDeg(): number
@@ -192,9 +193,10 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                 fetchReplayShots().then(d => {
                     if (!currentShot()) return;
                     const shots = d.shots || d;
-                    const s: ReplayShot | undefined = (Array.isArray(shots) ? shots : [])
+                    const recordedShot: ReplayShot | undefined = (Array.isArray(shots) ? shots : [])
                         .find((x: ReplayShot) => x.index === parseInt(shotQuery, 10));
-                    if (!s) { showShotError('shot #' + parseInt(shotQuery, 10) + ' 不存在（接口返回 ' + (Array.isArray(shots) ? shots.length : 0) + ' 发）'); return; }
+                    if (!recordedShot) { showShotError('shot #' + parseInt(shotQuery, 10) + ' 不存在（接口返回 ' + (Array.isArray(shots) ? shots.length : 0) + ' 发）'); return; }
+                    const s = { ...recordedShot, shooter_config_idx: deps.getShooterConfigIdx() };
                     if (!rig.getArmorPivotGun()) { showShotError('炮管枢轴未安装（模型装配异常）'); return; }
                     const ta = s.target_ang || [0, 0, 0];
                     const isWorld = true;

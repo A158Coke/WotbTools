@@ -128,6 +128,7 @@ function makeHarness(shot) {
     setSelectedShell: vi.fn(),
     getShooterShells: () => [],
     getShooterData: () => null,
+    getShooterConfigIdx: () => null,
     getPenetrationMode: () => false,
     getArmorStateDecl: () => null,
     getTurretDeg: () => 0,

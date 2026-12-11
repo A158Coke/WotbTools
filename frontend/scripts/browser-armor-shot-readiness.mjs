@@ -169,7 +169,9 @@ try {
   assert.equal(shooterRequests, shooterRequestsBeforeTargetFailure, 'target retry does not reload ready shooter ammo')
   console.log('[shot-readiness] PASS: target-only failure and retry reuse ready ammo')
 
-  targetResponse = { ...FIXTURE_TANK_DATA, configs: [FIXTURE_TANK_DATA.configs[0]] }
+  targetResponse = structuredClone(FIXTURE_TANK_DATA)
+  targetResponse.configs[1].shells[0].penetration = 470
+  targetResponse.configs[1].shell_global_ids = [2]
   failShooterSwitch = true
   await pickFixtureTank('shooter-select')
   await waitHeld(failedSwitchRequests)
@@ -189,9 +191,35 @@ try {
   assert.equal(await page.evaluate(`document.querySelector('[data-testid="scene3d-error"]').textContent.includes(${JSON.stringify(shellFailurePrefix)})`), true, 'shooter retry failure has the shell-data phase')
   await page.evaluate('document.querySelector("[data-testid=scene3d-retry]").click()')
   await page.waitForValue(`!document.querySelector('[data-testid="scene3d-error"]') && !document.querySelector('[data-testid="scene3d-loading"]') && document.querySelector('#traj-info')?.textContent.includes(${JSON.stringify(penetrationText)})`, value => value === true, { timeout: 30000, label: 'retry reloads changed shooter ammo and target' })
-  assert.equal(await page.evaluate('document.querySelector("#shell-select").options.length'), 1)
+  const topReplayAmmo = 'document.querySelector("#shell-select").options[0]?.textContent'
+  const shooterQuery = 'new URLSearchParams(location.search).get("shooter")'
+  const shooterConfigQuery = 'new URLSearchParams(location.search).get("scfg")'
+  const assertReplayShooter = async () => {
+    await page.waitForValue(topReplayAmmo, text => text?.includes('470mm'), { label: 'manual replay shooter uses the top gun ammo' })
+    await page.waitForValue('window.__shooterData?.tank_id === ' + FIXTURE_TANK_ID + ' && window.__shotCtx?.shot.shooter_config_idx === 1',
+      Boolean, { label: 'manual replay shooter model uses the same configuration' })
+    assert.equal(await page.evaluate(shooterQuery), String(FIXTURE_TANK_ID), 'same-tank replay keeps the explicit shooter')
+    assert.equal(await page.evaluate(shooterConfigQuery), 'top')
+  }
+  await assertReplayShooter()
+  await page.goto(await page.evaluate('location.href'))
+  await assertReplayShooter()
+  await pickFixtureTank('target-select', shooterId)
+  await page.waitForValue('new URLSearchParams(location.search).get("config")', value => value === 'top',
+    { label: 'manual replay target records top configuration' })
+  await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"], [data-testid="scene3d-error"]')
+    && document.querySelector('#config-select')?.value === '1', { label: 'manual replay target top config loaded' })
+  await assertReplayShooter()
+  response = structuredClone(ammo)
+  response.configs[1].shells[0].penetration = 490
+  await pickFixtureTank('shooter-select', shooterId)
+  await page.waitForValue(topReplayAmmo, text => text?.includes('490mm'), { label: 'successful shooter change selects the new ammo' })
+  await page.waitForValue('window.__shooterData?.tank_id === ' + shooterId + ' && window.__shotCtx?.shot.shooter_config_idx === 1',
+    Boolean, { label: 'successful shooter change rebuilds its world model' })
+  assert.equal(await page.evaluate(shooterConfigQuery), 'top')
   targetResponse = null
-  console.log('[shot-readiness] PASS: shooter switch failure and retry')
+  response = ammo
+  console.log('[shot-readiness] PASS: switching a recorded shot to either multi-config vehicle selects an explicit top loadout across retry and reload')
 
   const navigate = query => page.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$router.push(${JSON.stringify({ query })})`)
   await navigate({ view: 'home', 'ws-auth': '1' })
@@ -607,6 +635,14 @@ try {
     assert.equal(xiQuery.supgrade, undefined)
     targetResponse = null
     console.log('[shot-readiness] PASS: XI initial/max controls drive scene armor, real drag pitch limits and independent shooter ammunition (official progression, controlled model)')
+  }
+  response = ammo
+  for (const [param, side] of [['config', 'target'], ['scfg', 'shooter']]) {
+    const missingPin = new URL(url)
+    missingPin.searchParams.delete(param)
+    await page.goto(missingPin.href)
+    await page.waitForValue('document.querySelector("[data-testid=scene3d-error]")?.textContent',
+      text => text?.includes('replay ' + side + ' configuration is unresolved'), { label: 'missing replay pin fails for ' + side })
   }
   response = {
     ...ammo, name: 'Fixture Alternate', configs: [ammo.configs[0]],

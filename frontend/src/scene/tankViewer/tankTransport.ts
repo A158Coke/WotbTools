@@ -170,6 +170,7 @@ function applyUrlOptionsOnce(S: Host) {
                     setSelectedShell: (v) => { S.selectedShell = v; },
                     getShooterShells: () => S.dl.getShooterShells(),
                     getShooterData: () => S.dl.getShooterData(),
+                    getShooterConfigIdx: () => S.dl.getShooterConfigIdx(),
                     isShooterLoading: () => S.dl.isShooterLoading(),
                     getTankData: () => requireTankResource(S.tankData, 'tankData'),
                     getCurrentShooterId: () => S.dl.getCurrentShooterId(),
