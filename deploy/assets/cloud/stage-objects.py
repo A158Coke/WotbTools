@@ -167,10 +167,14 @@ def stage(snapshot, sources, roots, jobs, token):
             detail = exc.args[0] if type(exc) is ValueError and isinstance(exc.args[0], str) else type(exc).__name__
             raise ValueError(f"{digest}: {detail}") from None
 
+    objects = list(entries.values())
+    batch_size = jobs * 4
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for count, _ in enumerate(pool.map(stage_one, entries.values()), 1):
-            if count % 100 == 0 or count == len(entries):
-                print(f"Cloud readback verified {count}/{len(entries)} objects", flush=True)
+        for start in range(0, len(objects), batch_size):
+            batch = objects[start:start + batch_size]
+            for count, _ in enumerate(pool.map(stage_one, batch), start + 1):
+                if count % 100 == 0 or count == len(objects):
+                    print(f"Cloud readback verified {count}/{len(objects)} objects", flush=True)
 
 
 def main():

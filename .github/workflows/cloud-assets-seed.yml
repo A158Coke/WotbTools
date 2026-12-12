@@ -1,0 +1,31 @@
+name: Seed the frozen live cloud assets
+on:
+  push:
+    branches: [codex/cloud-assets-bootstrap-20261213]
+    paths: ['.github/workflows/cloud-assets-seed.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cloud-assets-full-seed
+  cancel-in-progress: false
+jobs:
+  seed:
+    if: github.repository == 'A158Coke/WotbTools'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Reconstruct and verify the frozen inventory
+        run: |
+          python3 -B deploy/assets/cloud/expand-origin-seed.py \
+            --seed deploy/assets/cloud/migration-seed.json \
+            --sha256 "$(cat deploy/assets/cloud/migration.sha256)" \
+            --out "$RUNNER_TEMP/cloud-seed"
+      - name: Copy immutable objects and verify public readback
+        env:
+          TSINGHUA_CLOUD_TOKEN: ${{ secrets.TSINGHUA_CLOUD_TOKEN }}
+        run: |
+          python3 -B deploy/assets/cloud/stage-objects.py \
+            --index "$RUNNER_TEMP/cloud-seed/index.json" \
+            --sources "$RUNNER_TEMP/cloud-seed/sources.json" \
+            --share 744bd65a50194b538f0b --jobs 6
