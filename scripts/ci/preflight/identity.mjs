@@ -21,10 +21,11 @@ const nul = s => s ? s.split('\0').slice(0, -1) : []
 export const digest = data => createHash('sha256').update(data).digest('hex')
 export const rules = ['.github/ci-owner-paths.yml', '.github/workflows/ci-frontend.yml',
   '.github/workflows/ci-gate.yml', '.github/actions/zero-debt/action.yml',
+  '.github/workflows/ci-business-api.yml', 'scripts/ci/business-api.json',
   'scripts/ci/preflight/frontend.json', 'scripts/ci/source-line-policy.json', 'deploy/agent/source.json',
   'frontend/package.json', 'frontend/pnpm-lock.yaml', 'frontend/pnpm-workspace.yaml',
   'scripts/pr-preflight.mjs', ...['checks.mjs', 'identity.mjs', 'routes.mjs', 'runner.mjs', 'process.mjs',
-    'leaf.py', 'merge.sh', 'allowlists.sh', 'duplicates.sh'].map(p => 'scripts/ci/preflight/' + p)]
+    'business-api.mjs', 'surefire.py', 'leaf.py', 'merge.sh', 'allowlists.sh', 'duplicates.sh'].map(p => 'scripts/ci/preflight/' + p)]
 
 // Materialize only this manifest, never overlay a checkout. A cached deletion may still exist
 // on disk as an ignored file. Reading index blobs would also lose edits made after staging.

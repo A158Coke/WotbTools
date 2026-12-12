@@ -1,3 +1,4 @@
+import backend from '../../business-api.json' with { type: 'json' }
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -16,7 +17,7 @@ const workflow = lib.yaml.parse(read('.github/workflows/ci-frontend.yml'))
 const catalog = lib.yaml.parse(read('scripts/ci/preflight/frontend.json'))
 const scripts = JSON.parse(read('frontend/package.json')).scripts
 const plan = (owners, commands = catalog) => checks({ mode: 'prepush', tests: [] },
-  { changes: [], baseSha: 'B', headSha: 'H' }, owners, commands)
+  { changes: [], baseSha: 'B', headSha: 'H' }, owners, commands, backend)
 const route = path => Object.keys(routes(lib, filters, [{ path }], gate)).sort()
 
 test('actual owner rules, dot paths, shared inputs, ordinary docs and unsupported combinations', () => {
@@ -34,11 +35,48 @@ test('actual owner rules, dot paths, shared inputs, ordinary docs and unsupporte
   assert.deepEqual(shared, ['business_api', 'frontend'])
   const mixed = plan(shared)
   assert.equal(mixed.filter(r => r.checkId === 'api-check' && r.requiredByLocalProfile).length, 1)
-  assert.ok(mixed.some(r => r.reasonCode === 'outside_v1_owner'))
+  assert.ok(mixed.some(r => r.checkId === 'business-api-image-readiness' && r.reasonCode === 'remote_required'))
   assert.ok(plan([]).find(r => r.checkId === 'hygiene').requiredByLocalProfile)
   assert.equal(plan([]).find(r => r.checkId === 'build').status, 'not_applicable')
   for (const bad of ['', 'foo: [', filters + '\nunknown: [x]', filters.replace('frontend:', 'frontend: &alias'),
     filters.replace('frontend:', 'frontend: {}')]) assert.throws(() => routes(lib, bad, [], gate))
+})
+
+test('Business API inputs use CI rules and a single HTTP runtime owner', () => {
+  const ba = 'business_api', ai = 'ai_service', fe = 'frontend'
+  for (const [path, owners] of [
+    ['java/wotb-web/README.md', [ba]], ['java/wotb-web/src/F.java', [ba]],
+    ['java/wotb-core/src/F.java', [ai, ba]], ['java/wotb-ai/src/F.java', [ai, ba]],
+    ['java/pom.xml', [ai, ba]], ['java/settings-ci.xml', [ai, ba, 'keycloak']],
+    ['java/src/it/lombok-ban/verify.groovy', [ai, ba]], ['java/src/it/lombok-ban/invoker.properties', [ai, ba]],
+    ['scripts/ci/business-api.json', [ba, 'deployment']], ['scripts/ci/preflight/leaf.py', [ba, 'deployment', fe]],
+    ['scripts/ci/unrelated.sh', ['deployment']], ['contracts/http/openapi.yaml', [ai, ba, fe]],
+    ['frontend/src/F.vue', [fe]], ['docs/README.md', []], ['docs/architecture/TECHNICAL_EVOLUTION.md', [fe]],
+    ['docs/WotBTools_League_Rating_V6.md', [fe]], ['common/fixtures/replays/f', [ba, fe]],
+    ['common/fixtures/tabular/f', [ba, fe]], ['common/fixtures/tournament/f', [ba, fe]],
+    ['common/fixtures/replay-facts/f', [ai, ba]], ['common/tankopedia-tier1.json', [ai, ba, fe, 'python']],
+    ['common/crew-skills.json', ['python']],
+  ]) {
+    assert.deepEqual(route(path), owners, path)
+    const rows = plan(route(path))
+    const active = id => rows.find(c => c.checkId === id).requiredByLocalProfile
+    assert.equal(active('maven-verify'), owners.includes(ba), path)
+    assert.equal(active('maven-version'), owners.includes(ba), path)
+    assert.equal(active('api-runtime'), owners.includes(ba) && !owners.includes(fe), path)
+    assert.equal(active('test'), owners.includes(fe), path)
+    assert.equal(active('api-check'), owners.includes(fe) || owners.includes(ba), path)
+    assert.deepEqual(rows, plan(route(path)))
+  }
+  const baSteps = lib.yaml.parse(read('.github/workflows/ci-business-api.yml')).jobs.http_contract.steps
+  const commands = baSteps.slice(-4).map(s => s.run)
+  const local = plan([ba]).filter(r => r.checkId.startsWith('api-'))
+  assert.deepEqual(local.map(r => [r.executable, ...r.argv].join(' ')), [
+    ...commands.slice(0, 3), 'pnpm exec vitest run src/api/contract-runtime.test.ts',
+  ])
+  assert.ok(local.every(r => r.requiredByLocalProfile && r.cwd === 'frontend'))
+  const quick = checks({ mode: 'quick', tests: [] }, { changes: [] }, [ba], catalog, backend)
+  for (const row of quick.filter(c => c.checkId.startsWith('maven-')))
+    assert.equal(row.reasonCode, 'profile_quick')
 })
 
 // Independent expectations from the original workflow. Never execute workflow text.
@@ -162,7 +200,7 @@ test('global CI and docs-only prepush retain history, fork-point, double scans a
 
 test('quick adds all armor shards, explicit and related tests without enabling generators', () => {
   const rows = checks({ mode: 'quick', check: 'armor-mobile', tests: ['frontend/src/a.test.js'] },
-    { changes: [{ path: 'frontend/src/中文 file.vue', status: 'M' }] }, ['frontend'], catalog)
+    { changes: [{ path: 'frontend/src/中文 file.vue', status: 'M' }] }, ['frontend'], catalog, backend)
   const active = rows.filter(c => c.requiredByLocalProfile)
   assert.deepEqual(active.filter(c => browser(c.checkId)).map(c => c.argv.at(-1)), ['1/4', '2/4', '3/4', '4/4'])
   assert.equal(active.find(c => c.checkId === 'selected').argv.at(-1), './src/a.test.js')
