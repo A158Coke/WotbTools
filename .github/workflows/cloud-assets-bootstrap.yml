@@ -1,0 +1,99 @@
+name: Cloud asset directory bootstrap
+on:
+  push:
+    branches: [codex/cloud-assets-bootstrap-20261213]
+    paths: ['.github/workflows/cloud-assets-bootstrap.yml']
+permissions: {}
+concurrency:
+  group: production-maintenance
+  cancel-in-progress: false
+jobs:
+  provision:
+    if: github.repository == 'A158Coke/WotbTools'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TSINGHUA_CLOUD_TOKEN: ${{ secrets.TSINGHUA_CLOUD_TOKEN }}
+    steps:
+      - name: Provision isolated asset directories and verify anonymous read access
+        run: |
+          python3 - <<'PY'
+          from http.client import HTTPSConnection
+          import json
+          import os
+          import re
+          from urllib.parse import urlencode, urlsplit
+
+          host = "cloud.tsinghua.edu.cn"
+          repo = "a757b2fa-9bc9-42f9-bc90-d6a2c0a94ed0"
+          root = "/wotbtools-assets"
+          public = root + "/public"
+          token = os.environ["TSINGHUA_CLOUD_TOKEN"]
+          if not token:
+              raise SystemExit("The repository publishing credential is unavailable")
+
+          def request(method, path, body=None, content_type=None, private=True):
+              conn = HTTPSConnection(host, timeout=15)
+              headers = {"Accept": "application/json", "User-Agent": "WotbTools-cloud-assets/1.0"}
+              if private:
+                  headers["Authorization"] = "Token " + token
+              if content_type:
+                  headers["Content-Type"] = content_type
+              try:
+                  conn.request(method, path, body=body, headers=headers)
+                  with conn.getresponse() as response:
+                      return response.status, response.read(1_048_577)
+              finally:
+                  conn.close()
+
+          def expect(status, allowed, operation):
+              if status not in allowed:
+                  raise SystemExit(f"{operation} returned HTTP {status}")
+
+          for path in (root, public, public + "/objects", root + "/archive"):
+              endpoint = "/api2/repos/" + repo + "/dir/?" + urlencode({"p": path})
+              status, _ = request("GET", endpoint)
+              if status == 404:
+                  status, _ = request("POST", endpoint, "operation=mkdir", "application/x-www-form-urlencoded")
+                  expect(status, {201}, "create directory")
+                  status, _ = request("GET", endpoint)
+              expect(status, {200}, "verify directory")
+
+          endpoint = "/api/v2.1/share-links/"
+          status, body = request("GET", endpoint + "?" + urlencode({"repo_id": repo, "path": public}))
+          expect(status, {200}, "list shares")
+          rows = json.loads(body)
+          if isinstance(rows, dict):
+              rows = rows["share_links"]
+          candidates = [row for row in rows if row["repo_id"] == repo and row["path"].rstrip("/") == public]
+          if not candidates:
+              payload = {"repo_id": repo, "path": public, "permissions": {"can_download": True, "can_edit": False}}
+              status, body = request("POST", endpoint, json.dumps(payload), "application/json")
+              expect(status, {200, 201}, "create read-only share")
+              candidates = [json.loads(body)]
+          for row in candidates:
+              target = urlsplit(row.get("link", ""))
+              perms = row.get("permissions", {})
+              if (target.scheme, target.netloc) != ("https", host) or target.query or target.fragment:
+                  continue
+              if not re.fullmatch(r"/d/[A-Za-z0-9]{16,64}/?", target.path):
+                  continue
+              if perms.get("can_edit") is not False or perms.get("can_download") is not True:
+                  continue
+              if row.get("is_expired") or row.get("expire_date"):
+                  continue
+              share = target.path.rstrip("/").split("/")[-1]
+              status, body = request("GET", f"/api/v2.1/share-links/{share}/dirents/?path=%2F", private=False)
+              if status != 200:
+                  continue
+              names = {entry.get("file_name") for entry in json.loads(body)["dirent_list"]}
+              if names != {"objects"}:
+                  raise SystemExit("The public root is not the dedicated asset object directory")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as report:
+                  report.write(f"Read-only asset share: https://{host}/d/{share}/\n")
+              print(f"Read-only asset share: https://{host}/d/{share}/")
+              break
+          else:
+              raise SystemExit("No verified anonymous read-only asset share")
+          PY
+
