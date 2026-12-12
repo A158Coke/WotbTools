@@ -298,6 +298,55 @@ describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
     expect(bucket.store.has(url(9))).toBe(true)
   })
 
+  it.each<[string, Record<string, string>]>([
+    ['仅有 Content-Length', { 'Content-Length': '1' }],
+    ['压缩响应', { 'Content-Length': '1', 'Content-Encoding': 'gzip' }],
+    ['文件大小偏小', { 'X-File-Size': '1', 'Content-Length': '4' }],
+  ])('写盘阻塞且声明小于正文时，在等锁前放弃超额副本并归还额度（%s）', async (_, headers) => {
+    const bucket = await storage.open('wotb-assets-v1:11_9') as MemoryCache
+    const entered = deferred()
+    const barrier = deferred()
+    bucket.onPut = () => { entered.resolve(); return barrier.promise }
+    const base = 'https://assets.wotbtools.com/v/11_9/map/'
+    const loadSmall = (i: number) => fetchWithAssetDiskCache(base + i + '.bin', undefined,
+      async () => new Response(new Uint8Array([i]), { headers: { 'Content-Length': '1' } }))
+    const oversized = base + 'oversized.glb'
+    await loadSmall(0)
+    await entered.promise
+    try {
+      const original = new Response(new Uint8Array([1, 2, 3, 4]), { headers })
+      const result = await fetchWithAssetDiskCache(oversized, undefined, async () => original, { maxUnknownBytes: 2 })
+      expect(result).toBe(original)
+      expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]))
+      // The blocked write owns one slot. All three remaining slots must be available now.
+      for (let i = 1; i <= 3; i++) await loadSmall(i)
+    } finally {
+      barrier.resolve()
+      await __flushAssetDiskCacheForTest()
+    }
+    expect(bucket.store.has(oversized)).toBe(false)
+    expect(bucket.store.has(base + '3.bin')).toBe(true)
+  })
+
+  it('缓存压缩响应时按实际解码长度记录并回读，保留网络响应头', async () => {
+    const url = 'https://assets.wotbtools.com/v/11_9/map/compressed.glb'
+    const fetchImpl = vi.fn(async () => new Response(new Uint8Array([1, 2, 3, 4]), {
+      headers: { 'Content-Encoding': 'gzip', 'Content-Length': '2', ETag: '"asset"' },
+    }))
+    const first = await fetchWithAssetDiskCache(url, undefined, fetchImpl, { maxUnknownBytes: 4 })
+    expect(first.headers.get('Content-Encoding')).toBe('gzip')
+    expect(first.headers.get('Content-Length')).toBe('2')
+    await __flushAssetDiskCacheForTest()
+    const hit = await fetchWithAssetDiskCache(url, undefined, fetchImpl)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(new Uint8Array(await hit.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]))
+    expect(hit.headers.get('Content-Encoding')).toBeNull()
+    expect(hit.headers.get('Content-Length')).toBe('4')
+    expect(hit.headers.get('X-File-Size')).toBe('4')
+    expect(hit.headers.get('ETag')).toBe('"asset"')
+    await __flushAssetDiskCacheForTest()
+  })
+
   it('待写声明字节耗尽时跳过响应克隆，归还额度后可以缓存', async () => {
     const bucket = await storage.open('wotb-assets-v1:11_9') as MemoryCache
     const entered = deferred()
