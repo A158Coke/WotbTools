@@ -153,6 +153,14 @@ def stage_baseline(baseline, data, target_ids, refresh, removals):
     reused, retained = {}, []
     for row in rows:
         rel = row["path"]
+        # These deployed resources have independent producers. Keep their exact bytes.
+        if (rel == "data/equalizer.json" or rel.startswith(("attachments/", "garage/", "gun-effects/", "camouflage/"))
+                or (rel.startswith("glb/") and rel.endswith(("/phase.json", "/track_damage.glb")))):
+            if rel.startswith("glb/") and rel.split("/")[1] not in target_ids:
+                raise ValueError(f"资源没有对应车型: {rel}")
+            retained.append(rel)
+            reused[rel] = row["sha256"]
+            continue
         if rel == "provenance.json" or rel.startswith(("data/", "research/", "tank/", "game_data/", "ui/", "tank_images/")):
             continue
         if rel == "index.json" or rel.startswith(("map/", "map2d/", "cover/", "sound/")):

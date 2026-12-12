@@ -190,6 +190,15 @@ def verify_candidate(root):
     identity = recipe["source_identity"]
     for key, filename in (("source_sha256", "source-roster"), ("target_sha256", "target-roster"), ("exclusions_sha256", "exclusions")):
         check(identity["roster"][key] == sha_file(root / "evidence" / (filename + ".json")), "名册证据不符")
+    proof = json.loads((root / "evidence/input-source-proof.json").read_bytes())
+    if "approval" in recipe or any(row["kind"] == "wgc-acquisition" for row in proof.get("records", [])):
+        from wg_policy import verify_policy
+        verify_policy(recipe, proof["records"])
+        sample = json.loads((root / "evidence/policy-lock.json").read_bytes())
+        check(recipe["sampleSha256"] == digest(json_bytes(sample)) and sample["approval"] == recipe["approval"]
+              and sample["identity"] == identity and sample["identity_sha256"] == r["source_identity_sha256"]
+              and sample["source_proof"]["records"] == proof["records"] and sample["lock_state"] == "locked"
+              and not sample["blockers"] and sample["validation"]["state"] == "not_run", "自动建锁证明不符")
     return r
 
 
@@ -291,9 +300,9 @@ def build(args, work, run_dir):
         raise ContractError(10, "SAMPLE_SELECTION_MISMATCH", "source 与 sample lock 的选择不一致")
     if not args.game_data.is_dir():
         raise ContractError(10, "SAMPLE_UNAVAILABLE", "缺完整已解包 Data 目录", path=args.game_data)
-    if not args.baseline.is_dir():
+    if args.mode != "lock-source" and not args.baseline.is_dir():
         raise ContractError(10, "BASELINE_UNAVAILABLE", "缺固定资源基线", path=args.baseline)
-    data, baseline, upstream = [p.resolve(strict=True) for p in (args.game_data, args.baseline, args.tool_root)]
+    data, baseline, upstream = args.game_data.resolve(), args.baseline.resolve(), args.tool_root.resolve()
     write_json(run_dir / "source.json", cfg)
     args.stage = "tool_preflight"
     verify_python_runtime()
@@ -306,9 +315,8 @@ def build(args, work, run_dir):
     pin = binary_identity(binary)
     if pin["sha256"] != LOCK["runtime"]["agent_binary"]["sha256"]:
         raise ContractError(12, "BINARY_IDENTITY_MISMATCH", pin["sha256"], path=binary)
-    for rel, sha in LOCK["consumer_contract"].items():
-        if digest(safe_path(repo, rel).read_bytes().replace(b"\r\n", b"\n")) != sha:
-            raise ContractError(12, "CONSUMER_CONTRACT_CHANGED", rel)
+    from wg_asset_contract import check
+    check(repo, LOCK)
     args.stage = "source_preflight"
     records = source_records(cfg, args.source.resolve().parent)
     inputs = measure_tree(data)
@@ -317,6 +325,10 @@ def build(args, work, run_dir):
     if cfg["channel"] == "steam-international-windows":
         bind_steam_inventory(records["steam-depot-files"], data, inputs)
     refresh = cfg.get("visualRefresh", {})
+    from wg_policy import apply_rules, approval, gate
+    automatic = args.mode == "lock-source" or "approval" in sample or "wgc-acquisition" in records
+    if automatic:
+        apply_rules(cfg)
     excluded = exclusions_for(cfg, LOCK)
     args.stage = "input_format"
     identity, version_file, all_vehicles, geometry, roster = snapshot(data, records, work / "Data", cfg, excluded, refresh)
@@ -338,22 +350,15 @@ def build(args, work, run_dir):
     if args.mode == "candidate" and (sample["identity"] != source_id or sample["identity_sha256"] != source_sha
             or sample["source_proof"] != proposed["source_proof"] or sample["blockers"]):
         raise ContractError(10, "SAMPLE_IDENTITY_MISMATCH", source_sha, expected=sample["identity_sha256"], path=args.sample_lock)
-    from export_tank_mechanics import LANGUAGES
-    overlays = {}
-    for entry in cfg["supplements"]:
-        if entry["purpose"] != "mechanic-localization" or entry["allowed_fields"] != LOCK["allowed_supplement_fields"]["mechanic-localization"]:
-            raise ContractError(13, "UNDECLARED_SUPPLEMENT", entry["purpose"])
-        lang = entry["language"]
-        src = safe_path(args.source.resolve().parent, entry["path"])
-        blob = src.read_bytes()
-        if lang not in LANGUAGES or lang in overlays or digest(blob) != entry["sha256"]:
-            raise ContractError(10, "SUPPLEMENT_IDENTITY_MISMATCH", lang, path=src)
-        dest = work / "localizations" / (lang + ".yaml")
-        dest.parent.mkdir(exist_ok=True)
-        dest.write_bytes(blob)
-        overlays[lang] = entry["sha256"]
-    if set(overlays) != set(LANGUAGES):
-        raise ContractError(11, "MISSING_MECHANIC_LOCALIZATION", sorted(set(LANGUAGES) - overlays.keys()))
+    from wg_asset_source import freeze_supplements
+    overlays = freeze_supplements(cfg, args.source.resolve().parent, work)
+    if automatic:
+        proof = approval(cfg, args.source.resolve().parent, source_id)
+        if args.mode == "lock-source":
+            write_json(run_dir / "sample.lock.json", {**proposed, "lock_state": "locked",
+                       "approval": proof, "blockers": []})
+            return None
+        gate(sample.get("approval") == proof, "lock proof")
     audit = run_dir / "stages"
     audit.mkdir()
     def run(label, executable, *params):
@@ -402,6 +407,10 @@ def build(args, work, run_dir):
               "exclusions": excluded, "distribution": cfg["distribution"], "visualRefresh": refresh,
               "approvedRemovals": cfg.get("approvedRemovals", {}),
               "iconsSha256": digest(json_bytes(inventory(icons)))}
+    if automatic:
+        recipe["approval"] = proof
+        recipe["sampleSha256"] = digest(json_bytes(sample))
+        write_json(evidence / "policy-lock.json", sample)
     recipe_sha = digest(json_bytes(recipe))
     name = "wg-" + recipe_sha[:32]
     release_id = "wg-" + recipe_sha
@@ -459,6 +468,7 @@ def build(args, work, run_dir):
     # The resource baseline remains a read-only input throughout extraction and assembly.
     asset_release.verify_dataset(baseline, full=True)
     args.stage = "source_recheck"
+    check(repo, LOCK)
     after_sha = digest(json_bytes(measure_tree(data)))
     if after_sha != input_sha:
         raise ContractError(10, "SOURCE_CHANGED_DURING_BUILD", after_sha, expected=input_sha)

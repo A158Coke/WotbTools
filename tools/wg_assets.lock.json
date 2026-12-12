@@ -140,9 +140,9 @@
     ]
   },
   "consumer_contract": {
-    "frontend/src/scene/agentData.ts": "070d39448c87dccc3fbbddeac257bac764d24776c67bb3ea8912de470e2596b0",
+    "frontend/src/scene/agentData.ts": "ad2556c6f83e54710cc54ef2513b1ba83d22de0d388afbe9026e70aa87a310f7",
     "frontend/src/utils/researchCatalog.js": "0982b9e540e530196a8b5b8a4eb73d8b47049ada6eddaf828756adcc6ed53e92",
-    "frontend/src/replay-local/compute/characteristics.ts": "22d47065049c92faf06ed31f5080dcd621e8e0c175897c6e9dbcdece4845ffe3",
+    "frontend/src/replay-local/compute/characteristics.ts": "c12733cb15c3eb279eaa2a9b63b4c6249a50392e3a1b271ac90278084501489d",
     "frontend/src/replay-local/compute/tankSetupCore.ts": "42b7267983f18c1e6ebb893dc5c82b0f19228ad285d99d4c1c0716ba8943d1e7",
     "frontend/src/replay-local/compute/tankUpgradeProjection.ts": "b4d713962b7fb16f3f64663d0942fb9605af20e3252a9cc5631d7992fe2ada88",
     "frontend/src/replay-local/compute/tankUpgradeMechanics.ts": "23867267b86b749a8d19bfce0188d92ad417227c9781f4ae61f8daf35d64a1f5"
