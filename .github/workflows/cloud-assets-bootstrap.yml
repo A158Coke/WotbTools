@@ -86,8 +86,9 @@ jobs:
               status, body = request("GET", f"/api/v2.1/share-links/{share}/dirents/?path=%2F", private=False)
               if status != 200:
                   continue
-              names = {entry.get("file_name") for entry in json.loads(body)["dirent_list"]}
-              if names != {"objects"}:
+              entries = json.loads(body)["dirent_list"]
+              child_status, _ = request("GET", f"/api/v2.1/share-links/{share}/dirents/?path=%2Fobjects", private=False)
+              if len(entries) != 1 or not entries[0].get("is_dir") or child_status != 200:
                   raise SystemExit("The public root is not the dedicated asset object directory")
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as report:
                   report.write(f"Read-only asset share: https://{host}/d/{share}/\n")
@@ -96,4 +97,3 @@ jobs:
           else:
               raise SystemExit("No verified anonymous read-only asset share")
           PY
-
