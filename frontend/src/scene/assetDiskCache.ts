@@ -4,6 +4,8 @@ const META_KEY = 'https://__wotb_asset_cache_meta__.invalid/index.json'
 const MAX_CACHE_BYTES = 512 * 1024 * 1024
 const MAX_CACHE_ENTRIES = 160
 const MAX_UNKNOWN_MEASURE_BYTES = 16 * 1024 * 1024
+const MAX_PENDING_CACHE_BODIES = 4
+const MAX_PENDING_CACHE_BYTES = 64 * 1024 * 1024
 const VERSIONED_ASSET_RE = /\/v\/([a-z0-9._-]+)\/.+\.(?:glb|webp|bin|png)$/i
 const SAFE_NS_RE = /^(?:[a-z0-9._-]{1,16}:)?[a-z0-9._-]{1,128}$/i
 
@@ -25,6 +27,7 @@ let cacheStorageDisabled = false
 let lastTouchMs = 0
 const writeQueueByCache = new Map<string, Promise<void>>()
 const inflightPersists = new Set<Promise<void>>()
+const pendingCacheBodies = new Map<Response, number>()
 
 function nextTouchMs(index?: Map<string, CacheIndexEntry>): number {
   let floor = Math.max(Date.now(), lastTouchMs + 1)
@@ -131,6 +134,12 @@ function estimateResponseBytes(response: Response): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
 }
 
+function pendingCacheBytes(): number {
+  let bytes = 0
+  for (const size of pendingCacheBodies.values()) bytes += size
+  return bytes
+}
+
 function shouldSkipCacheByInit(init?: RequestInit): boolean {
   if (!init) return false
   if (init.method && init.method.toUpperCase() !== 'GET') return true
@@ -233,14 +242,16 @@ async function readBoundedBody(response: Response, limit: number): Promise<{ bod
         if (!value || value.byteLength === 0) continue
         total += value.byteLength
         if (total > limit) {
-          await reader.cancel().catch(() => {})
+          void reader.cancel().catch(() => {})
           return null
         }
         chunks.push(value)
       }
     } catch {
-      await reader.cancel().catch(() => {})
+      void reader.cancel().catch(() => {})
       return null
+    } finally {
+      reader.releaseLock()
     }
     if (total === 0) return null
     const merged = new Uint8Array(total)
@@ -339,23 +350,18 @@ function trackPersist(promise: Promise<void>): void {
   void promise.finally(() => { inflightPersists.delete(promise) })
 }
 
-function storeInCache(
+async function storeInCache(
   cacheName: string, cache: Cache, key: string, copy: Response,
-  rawBytes: number, maxBytes: number, maxEntries: number, maxUnknownBytes: number,
-): void {
-  if (!getLockManager()) {
-    cancelResponseQuietly(copy)
-    return
-  }
-  if (rawBytes > 0) {
-    trackPersist(withBucketExclusiveLock(cacheName, () => commitInBucket(
-      cacheName, cache, key, copy, rawBytes, maxBytes, maxEntries,
-    )))
-    return
-  }
-  const measureLimit = Math.min(maxBytes, maxUnknownBytes)
-  trackPersist((async () => {
-    const measured = await readBoundedBody(copy, measureLimit)
+  rawBytes: number, reservedBytes: number, maxBytes: number, maxEntries: number,
+): Promise<void> {
+  try {
+    if (rawBytes > 0) {
+      await withBucketExclusiveLock(cacheName, () => commitInBucket(
+        cacheName, cache, key, copy, rawBytes, maxBytes, maxEntries,
+      ))
+      return
+    }
+    const measured = await readBoundedBody(copy, reservedBytes)
     if (!measured) return
     const headers = new Headers(copy.headers)
     headers.set('X-File-Size', String(measured.bytes))
@@ -367,7 +373,11 @@ function storeInCache(
     await withBucketExclusiveLock(cacheName, () => commitInBucket(
       cacheName, cache, key, boundedResp, measured.bytes, maxBytes, maxEntries,
     ))
-  })().catch(() => {}))
+  } catch { /* use the original network response when persistence fails */ }
+  finally {
+    if (!copy.bodyUsed) cancelResponseQuietly(copy)
+    pendingCacheBodies.delete(copy)
+  }
 }
 
 export async function fetchWithAssetDiskCache(
@@ -412,9 +422,15 @@ export async function fetchWithAssetDiskCache(
   }
   const rawBytes = estimateResponseBytes(response)
   if (rawBytes > maxBytes || maxBytes <= 0 || maxEntries <= 0) return response
+  // A queued clone can buffer the entire body while playback reads its branch.
+  // Admit it before cloning, including writes waiting for another tab or dataset.
+  const reservedBytes = rawBytes || Math.min(maxBytes, maxUnknownBytes)
+  if (reservedBytes <= 0 || pendingCacheBodies.size >= MAX_PENDING_CACHE_BODIES
+    || reservedBytes + pendingCacheBytes() > MAX_PENDING_CACHE_BYTES) return response
   let copy: Response
   try { copy = response.clone() } catch { return response }
-  storeInCache(target.cacheName, cache, target.key, copy, rawBytes, maxBytes, maxEntries, maxUnknownBytes)
+  pendingCacheBodies.set(copy, reservedBytes)
+  trackPersist(storeInCache(target.cacheName, cache, target.key, copy, rawBytes, reservedBytes, maxBytes, maxEntries))
   return response
 }
 
@@ -431,4 +447,5 @@ export function __resetAssetDiskCacheForTest(): void {
   lastTouchMs = 0
   writeQueueByCache.clear()
   inflightPersists.clear()
+  pendingCacheBodies.clear()
 }
