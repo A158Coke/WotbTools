@@ -170,10 +170,8 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(frame.indexOf('captureAttachmentDepth')).toBeLessThan(frame.indexOf('S.renderer.render('))
     expect(loop).toMatch(/far = S\.appearance\.garageFarPlane\(S\.camera, 30\);/)
   })
-  it('worldOverviewMode 命中/脱靶分支同置、每发重置（MISS 早返回回归）', () => {
-    const missStart = kernel.indexOf('const isMiss = !s.target_name;')
-    expect(missStart).toBeGreaterThan(-1)
-    expect(kernel).toMatch(/const isMiss = !s\.target_name;\s*if \(isMiss\) \{[\s\S]*?renderMissShotAnnotation\((?:deps|missDeps)/)
+  it('worldOverviewMode 在每发重置，脱靶和地形爆炸进入轨迹视图', () => {
+    expect(kernel).toMatch(/const trajectoryOnly = [^;]+\|\| isTerrainBlast\(s\);\s*if \(trajectoryOnly\) \{[\s\S]*?renderMissShotAnnotation\((?:deps|missDeps)/)
     expect(kernel).toMatch(/window\.__worldPenMode = true;\s*deps\.setWorldOverviewMode\(true\);/)
     expect(kernel).toMatch(/window\.__worldPenMode = false;[\s\S]{0,160}deps\.setWorldOverviewMode\(false\);/)
   })
