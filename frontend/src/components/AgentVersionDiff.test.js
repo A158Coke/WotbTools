@@ -201,6 +201,18 @@ async function openAt(query = {}) {
   return { wrapper, router }
 }
 
+async function expand(details) {
+  details.element.open = true
+  await details.trigger('toggle')
+  await flushPromises()
+}
+
+async function revealTank(wrapper, section = 'tanks', id = 3889) {
+  const group = wrapper.get('#vd-section-' + section)
+  if (!group.element.open) await expand(group)
+  await expand(group.get(`[data-tank-id="${id}"] .vd-card-disclosure`))
+}
+
 beforeEach(() => {
   mocks.loadVersionDiffCatalog.mockClear()
   mocks.fetchPairSummary.mockClear()
@@ -221,6 +233,9 @@ afterEach(() => {
 describe('AgentVersionDiff', () => {
   it('shows stat changes and uses the encyclopedia identity on new vehicles', async () => {
     const { wrapper } = await openAt()
+    await expand(wrapper.get('#vd-section-added'))
+    await expand(wrapper.get('#vd-section-added .vd-card-disclosure'))
+    await revealTank(wrapper)
     expect(wrapper.get('.vd-title').text()).toContain('11.22.0')
     expect(wrapper.get('#vd-from-value').text()).toBe('11.21.0_1')
     expect(wrapper.get('#vd-to-value').text()).toBe('11.22.0')
@@ -240,7 +255,7 @@ describe('AgentVersionDiff', () => {
     expect(wrapper.get('.vd-disclosure:last-child').element.open).toBe(false)
     expect(wrapper.get('#vd-section-tanks [data-tank-id="4385"]').text()).toContain('T32')
     expect(mocks.fetchTankDiff).toHaveBeenCalledWith(PAIR, 3889)
-    expect(mocks.fetchTankDiff).toHaveBeenCalledWith(PAIR, 4449)
+    expect(mocks.fetchTankDiff).not.toHaveBeenCalledWith(PAIR, 4449)
     expect(mocks.fetchMapDiff).not.toHaveBeenCalled()
     expect(wrapper.find('.vd-warning').exists()).toBe(false)
   })
@@ -248,6 +263,7 @@ describe('AgentVersionDiff', () => {
   it('shows per-tank Equalizer coefficient changes', async () => {
     const { wrapper } = await openAt()
     const section = wrapper.get('#vd-section-equalizer')
+    await expand(section)
     expect(section.text()).toContain('WZ-132')
     expect(section.text()).toContain('versionDiff.equalizer.armor')
     expect(section.text()).toContain('3.64')
@@ -280,17 +296,20 @@ describe('AgentVersionDiff', () => {
     expect(wrapper.find('#vd-section-equalizer').exists()).toBe(false)
   })
 
-  it('keeps lineup cards collapsed while armor previews and parameter cards open by default', async () => {
+  it('shows only the comparison overview and mounts no per-tank cards or requests details at first', async () => {
     const { wrapper } = await openAt()
-    const lineup = wrapper.findAll('#vd-section-added .vd-card-disclosure')
-    expect(lineup.length).toBeGreaterThan(0)
-    expect(lineup.every(card => !card.element.open)).toBe(true)
-    const armor = wrapper.findAll('#vd-section-armor .vd-card-disclosure')
-    expect(armor.length).toBeGreaterThan(0)
-    expect(armor.every(card => card.element.open)).toBe(true)
-    const parameters = wrapper.findAll('#vd-section-tanks .vd-card-disclosure')
-    expect(parameters.length).toBeGreaterThan(0)
-    expect(parameters.every(card => card.element.open)).toBe(true)
+    for (const name of ['added', 'armor', 'tanks']) {
+      const section = wrapper.get('#vd-section-' + name)
+      expect(section.element.open).toBe(false)
+      expect(section.find('.vd-card-disclosure').exists()).toBe(false)
+      await expand(section)
+      expect(section.findAll('.vd-card-disclosure').length).toBeGreaterThan(0)
+      expect(section.find('.vd-card-content').exists()).toBe(false)
+    }
+    expect(mocks.fetchTankDiff).not.toHaveBeenCalled()
+    await revealTank(wrapper)
+    expect(wrapper.get('.vd-comparison').text()).toContain('1100')
+    expect(mocks.fetchTankDiff).toHaveBeenCalledExactlyOnceWith(PAIR, TANK_ROW.id)
   })
 
   it('shows the localized item change directly on a loadout-only tank', async () => {
@@ -300,6 +319,7 @@ describe('AgentVersionDiff', () => {
     mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, tanks: [row] })
     mocks.fetchTankDiff.mockResolvedValueOnce({ ...TANK_DETAIL, changes: [change], configs: { configs: [] } })
     const { wrapper } = await openAt()
+    await revealTank(wrapper)
     const section = wrapper.get('#vd-section-tanks')
     expect(section.get('.vd-comparison').text()).toContain('炮弹装填加速')
     expect(section.get('.vd-item-icon').attributes('src')).toContain('reload.webp')
@@ -340,8 +360,11 @@ describe('AgentVersionDiff', () => {
       ],
     })
     const { wrapper } = await openAt()
+    await revealTank(wrapper)
+    await expand(wrapper.get('#vd-section-armor'))
+    await expand(wrapper.get('#vd-section-appearance'))
     // 装甲改动独立成区，参数区内仍保留同一台车的非装甲字段。
-    expect(wrapper.findAll('[data-tank-id="3889"]')).toHaveLength(3)
+    expect(wrapper.findAll('article[data-tank-id="3889"]')).toHaveLength(2)
     const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
     for (const text of ['1100', '85 mm test gun', 'versionDiff.vehicleCard.notExported', '200',
       'Reload Boost', 'Test Scope', 'versionDiff.loadoutRemoved']) {
@@ -374,6 +397,7 @@ describe('AgentVersionDiff', () => {
       counts: { items: { files: { camouflageAppearance: { added: 1 } } } },
     })
     const { wrapper } = await openAt()
+    await expand(wrapper.get('#vd-section-appearance'))
     expect(wrapper.find('#vd-section-tanks').exists()).toBe(false)
     const camouflage = wrapper.get('[data-appearance-family="camouflage"]')
     expect(camouflage.findAll('.vd-cosmetic-entry')).toHaveLength(1)
@@ -391,6 +415,7 @@ describe('AgentVersionDiff', () => {
       { id: '29', field: 'script.params.cooldown', status: 'changed', item, old: 75, new: 65 },
     ] } })
     const { wrapper } = await openAt()
+    await expand(wrapper.get('#vd-section-data'))
     const items = wrapper.get('.vd-item-changes')
     expect(items.text()).toContain('Lorraine 120 Alby')
     expect(items.text()).toContain('75→65')
@@ -413,6 +438,7 @@ describe('AgentVersionDiff', () => {
       },
     })
     const { wrapper } = await openAt()
+    await expand(wrapper.get('#vd-section-appearance'))
     const block = wrapper.get('.vd-appearance')
     expect(block.text()).toContain('versionDiff.items.appearanceBaselineMissing')
     expect(block.text()).toContain('"kind":"camouflageAppearance"')
@@ -457,6 +483,27 @@ describe('AgentVersionDiff', () => {
     expect(wrapper.get('#vd-to-value').text()).toBe(PAIR.to.label)
   })
 
+  it('keeps the new pair detail after an old opened card finishes late', async () => {
+    let finishOld
+    let finishNew
+    mocks.fetchTankDiff.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+    mocks.fetchTankDiff.mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve }))
+    const { wrapper } = await openAt()
+    await revealTank(wrapper)
+    expect(finishOld).toBeTypeOf('function')
+    await wrapper.get('.vd-swap-versions').trigger('click')
+    await flushPromises()
+    await revealTank(wrapper)
+    expect(finishNew).toBeTypeOf('function')
+    finishNew(TANK_DETAIL)
+    await flushPromises()
+    expect(wrapper.get('.vd-comparison').text()).toContain('1100')
+    finishOld({ ...TANK_DETAIL, changes: [{ path: 'hp', category: 'survivability', old: 1, new: 9876 }] })
+    await flushPromises()
+    expect(wrapper.get('.vd-comparison').text()).toContain('1100')
+    expect(wrapper.get('.vd-comparison').text()).not.toContain('9876')
+  })
+
   it('includes presentation-only maps in the map list and count', async () => {
     mocks.fetchPairSummary.mockImplementationOnce(async () => ({
       ...SUMMARY,
@@ -473,14 +520,17 @@ describe('AgentVersionDiff', () => {
 
   it('shows research-only vehicles inline and keeps catalog counts in the secondary section', async () => {
     const { wrapper } = await openAt()
+    await expand(wrapper.get('#vd-section-tanks'))
+    await expand(wrapper.get('#vd-section-data'))
     expect(wrapper.get('#vd-section-tanks').text()).toContain('IS-2 Pravda SP')
     expect(wrapper.get('.vd-data-body').text()).not.toContain('IS-2 Pravda SP')
     expect(wrapper.get('.vd-data-body').text()).toContain('versionDiff.log.changedFields')
     expect(wrapper.get('#vd-section-maps').element.open).toBe(false)
   })
 
-  it('opens armor previews by default without the numeric change rows', async () => {
+  it('opens only the selected armor preview without the numeric change rows', async () => {
     const { wrapper } = await openAt()
+    await revealTank(wrapper, 'armor')
     const section = wrapper.get('#vd-section-armor')
     expect(section.get('[data-tank-id="3889"] .vd-card-disclosure').element.open).toBe(true)
     expect(section.find('.vd-armor-changes').exists()).toBe(false)
@@ -504,6 +554,7 @@ describe('AgentVersionDiff', () => {
       },
     })
     const { wrapper } = await openAt()
+    await revealTank(wrapper)
     const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
     const rows = card.findAll('.vd-card-content > .vd-stat-group .vd-comparison > div')
     const values = rows.map(row => [row.find('.vd-reading-before').text(), row.find('.tp-param-value strong, strong.tp-param-value').text()])
@@ -529,6 +580,7 @@ describe('AgentVersionDiff', () => {
       },
     })
     const { wrapper } = await openAt()
+    await revealTank(wrapper)
     // 详情加载后卡片不能因为缺少百科参数行而消失。
     const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
     expect(card.findAll('.vd-comparison > div')).toHaveLength(2)
@@ -552,6 +604,7 @@ describe('AgentVersionDiff', () => {
       research: { changes: [], modulesAdded: [], modulesRemoved: [] },
     })
     const { wrapper } = await openAt()
+    await revealTank(wrapper)
     const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
     expect(card.findAll('.vd-comparison > div')).toHaveLength(2)
     expect(card.text()).toContain('versionDiff.tank.configAdded')
@@ -577,6 +630,7 @@ describe('AgentVersionDiff', () => {
       },
     })
     const { wrapper } = await openAt()
+    await revealTank(wrapper)
     const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
     expect(card.findAll('.vd-comparison > div')).toHaveLength(2)
     expect(card.text()).toContain('dispersionFactors.afterShot')
@@ -584,7 +638,7 @@ describe('AgentVersionDiff', () => {
     expect(card.text()).not.toContain('unlock-x')
   })
 
-  it('opens parameter cards by default and shows every parameter row', async () => {
+  it('shows every parameter row once the selected card is opened', async () => {
     mocks.fetchTankDiff.mockResolvedValueOnce({
       ...TANK_DETAIL,
       research: {
@@ -598,6 +652,7 @@ describe('AgentVersionDiff', () => {
       },
     })
     const { wrapper } = await openAt()
+    await revealTank(wrapper)
     const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
     expect(card.get('.vd-card-disclosure').element.open).toBe(true)
     expect(card.findAll('.vd-card-content > .vd-stat-group .vd-comparison > div')).toHaveLength(6)
@@ -608,30 +663,29 @@ describe('AgentVersionDiff', () => {
     const modelOnly = { ...MODEL_ONLY, id: 9999, name: 'Model Only', tier: 10 }
     mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, tanks: [TANK_ROW], modelOnly: [modelOnly] })
     const { wrapper } = await openAt()
+    await expand(wrapper.get('#vd-section-tanks'))
     expect(wrapper.get('#vd-section-armor').exists()).toBe(true)
     const order = wrapper.findAll('#vd-section-tanks [data-tank-id]').map(card => card.attributes('data-tank-id'))
     expect(order).toEqual(['3889', '9999'])
   })
 
   it('keeps raw research-only records out of the visible tank list', async () => {
-    mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, tanks: [RESEARCH_ONLY], modelOnly: [] })
-    mocks.fetchTankDiff.mockResolvedValueOnce({
-      changes: [],
-      research: { changes: [{ path: 'tags', category: 'research', old: ['testTank'], new: [] }] },
-    })
+    const row = { ...RESEARCH_ONLY, parameterContent: 'none' }
+    mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, tanks: [row], modelOnly: [] })
     const { wrapper } = await openAt()
     expect(wrapper.find('#vd-section-tanks').exists()).toBe(false)
-    expect(mocks.fetchTankDiff).toHaveBeenCalledWith(PAIR, RESEARCH_ONLY.id)
+    expect(mocks.fetchTankDiff).not.toHaveBeenCalled()
   })
 
   it('shows only the armor preview in the armor section, not the numeric change rows', async () => {
     const { wrapper } = await openAt()
+    await revealTank(wrapper, 'armor')
     const section = wrapper.get('#vd-section-armor')
     expect(section.text()).not.toContain('versionDiff.armor.directions')
     expect(section.find('.vd-armor-changes').exists()).toBe(false)
     expect(section.find('.vd-armor-list').exists()).toBe(false)
     expect(section.findComponent(ArmorComparisonViewport).exists()).toBe(true)
-    expect(mocks.fetchTankDiff).toHaveBeenCalledWith(PAIR, 3889)
+    expect(mocks.fetchTankDiff).not.toHaveBeenCalled()
   })
 
   it('hides map version actions until the side identities are loaded', async () => {

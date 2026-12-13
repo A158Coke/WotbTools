@@ -5,6 +5,7 @@ import AppButton from './AppButton.vue'
 import AppSelectMenu from './AppSelectMenu.vue'
 import VersionDiffReading from './version-diff/VersionDiffReading.vue'
 import VersionDiffVehicle from './version-diff/VersionDiffVehicle.vue'
+import VersionDiffDisclosure from './version-diff/VersionDiffDisclosure.vue'
 import VersionDiffTankParameters from './version-diff/VersionDiffTankParameters.vue'
 import VersionDiffEqualizerChanges from './version-diff/VersionDiffEqualizerChanges.vue'
 import VersionDiffAppearanceChanges from './version-diff/VersionDiffAppearanceChanges.vue'
@@ -23,11 +24,11 @@ import './version-diff/version-diff.css'
 const { t, te } = useI18n()
 const {
   catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
-  paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery, mapDialog,
+  paramFormat, statDetails, statStates, topConfigs, coverCrops, tankProfiles, mapQuery, mapDialog,
   pair, lineup, tankSections, armorTanks, equalizerRows, equalizerMeta, synopsis, allMaps, mapRows, visibleAppearance, modelIds,
   techTree, presentation, artifacts, unresolved, gameplayItems, techTreeChanged, itemSchemas, hasData,
   appearanceMissing, appearanceResourceChanges, appearanceFileCounts, hasAppearance,
-  selectVersion, swapVersions, tankDataset, armorDetailFor, openMap,
+  selectVersion, swapVersions, tankDataset, loadLineupProfile, loadParameterDetail, armorDetailFor, openMap,
   setArmorSelection, armorSelectionKeys, armorSelectionConfigKey, openMapVersion,
   retryCatalog, schemaEntries,
 } = useVersionDiffPage()
@@ -183,16 +184,19 @@ function itemFileLabel(name: string): string {
           {{ synopsis.map(item => t(item.key) + ' ' + item.count).join(' · ') }}
         </p>
 
-        <section v-for="section in lineup" :id="'vd-section-' + section.id" :key="section.id" class="vd-panel ui-section">
-          <h2 class="vd-section-title">{{ t(section.title) }} <small>{{ section.rows.length }}</small></h2>
-          <div class="vd-lineup">
+        <VersionDiffDisclosure v-for="section in lineup" :id="'vd-section-' + section.id" :key="section.id" class="vd-disclosure ui-section">
+          <template #summary>
+            <span>{{ t(section.title) }} <small>{{ section.rows.length }}</small></span>
+            <ChevronRight :size="16" aria-hidden="true" />
+          </template>
+          <div class="vd-lineup vd-section-content">
             <article v-for="row in section.rows" :key="row.id" class="vd-lineup-card ui-card">
-              <details class="vd-card-disclosure">
-                <summary class="vd-card-summary">
+              <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary" @open="loadLineupProfile(row)">
+                <template #summary>
                   <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
                   <ChevronRight :size="16" class="vd-card-chevron" aria-hidden="true" />
                   <span class="vd-card-topics">{{ statusLabel(row.status, t, te) }}</span>
-                </summary>
+                </template>
                 <div class="vd-card-content">
                   <dl v-if="tankProfiles[row.id]" class="vd-stats">
                     <div v-for="{ key, value, unit } in profileStats(row)" :key="key">
@@ -200,10 +204,10 @@ function itemFileLabel(name: string): string {
                     </div>
                   </dl>
                 </div>
-              </details>
+              </VersionDiffDisclosure>
             </article>
           </div>
-        </section>
+        </VersionDiffDisclosure>
 
         <details v-if="allMaps.length" id="vd-section-maps" class="vd-disclosure ui-card">
           <summary>
@@ -232,17 +236,20 @@ function itemFileLabel(name: string): string {
           </div>
         </details>
 
-        <section v-if="armorTanks.length" id="vd-section-armor" class="vd-panel ui-section">
-          <h2 class="vd-section-title">{{ t('versionDiff.summary.armorChanged') }} <small>{{ armorTanks.length }}</small></h2>
-          <div class="vd-armor-previews">
+        <VersionDiffDisclosure v-if="armorTanks.length" id="vd-section-armor" class="vd-disclosure ui-section">
+          <template #summary>
+            <span>{{ t('versionDiff.summary.armorChanged') }} <small>{{ armorTanks.length }}</small></span>
+            <ChevronRight :size="16" aria-hidden="true" />
+          </template>
+          <div class="vd-armor-previews vd-section-content">
             <article v-for="row in armorTanks" :key="row.id" class="vd-armor-preview ui-card"
               :data-tank-id="row.id" :data-has-detail="row.detail ? true : undefined">
-              <details class="vd-card-disclosure" open>
-                <summary class="vd-card-summary">
+              <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary">
+                <template #summary>
                   <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
                   <ChevronRight :size="16" class="vd-card-chevron" aria-hidden="true" />
                   <span v-if="cardTopics(row)" class="vd-card-topics" :title="cardTopics(row)">{{ cardTopics(row) }}</span>
-                </summary>
+                </template>
                 <div class="vd-card-content">
                   <ArmorComparisonViewport
                     :tank-id="row.id"
@@ -255,43 +262,58 @@ function itemFileLabel(name: string): string {
                   />
                   <p v-if="modelIds.has(row.id) || statDetails[row.id]?.artifacts?.glb" class="vd-field-hint">{{ t('versionDiff.vehicleCard.model') }}</p>
                 </div>
-              </details>
+              </VersionDiffDisclosure>
             </article>
           </div>
-        </section>
+        </VersionDiffDisclosure>
 
-        <section v-if="equalizerRows.length || equalizerMeta" id="vd-section-equalizer" class="vd-panel ui-section">
-          <h2 class="vd-section-title">{{ t('versionDiff.summary.equalizerChanged') }} <small v-if="equalizerRows.length">{{ equalizerRows.length }}</small></h2>
-          <VersionDiffEqualizerChanges v-if="equalizerRows.length" :rows="equalizerRows" />
-          <p v-else-if="equalizerMeta?.comparable === true" class="vd-muted" data-testid="vd-equalizer-unchanged">{{ t('versionDiff.equalizer.unchanged') }}</p>
-          <p v-else class="vd-muted" data-testid="vd-equalizer-incomparable">{{ t('versionDiff.equalizer.incomparable') }}</p>
-        </section>
+        <VersionDiffDisclosure v-if="equalizerRows.length" id="vd-section-equalizer" class="vd-disclosure ui-section">
+          <template #summary>
+            <span>{{ t('versionDiff.summary.equalizerChanged') }} <small>{{ equalizerRows.length }}</small></span>
+            <ChevronRight :size="16" aria-hidden="true" />
+          </template>
+          <VersionDiffEqualizerChanges class="vd-section-content" :rows="equalizerRows" />
+        </VersionDiffDisclosure>
+        <p v-else-if="equalizerMeta?.comparable === true" class="vd-synopsis ui-card" data-testid="vd-equalizer-unchanged">{{ t('versionDiff.equalizer.unchanged') }}</p>
+        <p v-else-if="equalizerMeta" class="vd-synopsis ui-card" data-testid="vd-equalizer-incomparable">{{ t('versionDiff.equalizer.incomparable') }}</p>
 
-        <section v-if="tankSections.length" id="vd-section-tanks" class="vd-panel ui-section">
-          <h2 class="vd-section-title">{{ t('versionDiff.log.stats') }} <small>{{ tankSections.reduce((count, group) => count + group.rows.length, 0) }}</small></h2>
-          <div v-for="group in tankSections" :id="group.id" :key="group.id" class="vd-tank-section">
+        <VersionDiffDisclosure v-if="tankSections.length" id="vd-section-tanks" class="vd-disclosure ui-section">
+          <template #summary>
+            <span>{{ t('versionDiff.log.stats') }} <small>{{ tankSections.reduce((count, group) => count + group.rows.length, 0) }}</small></span>
+            <ChevronRight :size="16" aria-hidden="true" />
+          </template>
+          <div v-for="group in tankSections" :id="group.id" :key="group.id" class="vd-tank-section vd-section-content">
             <div class="vd-stat-grid">
               <article v-for="row in group.rows" :key="row.id" class="vd-vehicle ui-card"
                 :data-tank-id="row.id" :data-has-detail="row.detail ? true : undefined">
-                <details class="vd-card-disclosure" open>
-                  <summary class="vd-card-summary">
+                <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary" @open="loadParameterDetail(row)">
+                  <template #summary>
                     <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
                     <ChevronRight :size="16" class="vd-card-chevron" aria-hidden="true" />
                     <span v-if="cardTopics(row, false)" class="vd-card-topics" :title="cardTopics(row, false)">{{ cardTopics(row, false) }}</span>
-                  </summary>
+                  </template>
                   <div class="vd-card-content">
-                    <VersionDiffTankParameters :row="row" :detail="statDetails[row.id]" :top-config="topConfigs[row.id]"
+                    <p v-if="statStates[row.id] === 'loading'" class="vd-muted" role="status">{{ t('versionDiff.loading') }}</p>
+                    <div v-else-if="statStates[row.id] === 'error'">
+                      <span class="vd-error">{{ t('versionDiff.loadFailed') }}</span>
+                      <AppButton variant="secondary" @click="loadParameterDetail(row)">{{ t('versionDiff.retry') }}</AppButton>
+                    </div>
+                    <VersionDiffTankParameters v-else :row="row" :detail="statDetails[row.id]" :top-config="topConfigs[row.id]"
                       :format="paramFormat" :gun-health="summary.gunHealth?.filter(change => change.id === row.id)" />
                     <p v-if="modelIds.has(row.id) || statDetails[row.id]?.artifacts?.glb" class="vd-field-hint">{{ t('versionDiff.vehicleCard.model') }}</p>
                   </div>
-                </details>
+                </VersionDiffDisclosure>
               </article>
             </div>
           </div>
-        </section>
+        </VersionDiffDisclosure>
 
-        <section v-if="hasAppearance" id="vd-section-appearance" class="vd-panel ui-section">
-          <h2 class="vd-section-title">{{ t('versionDiff.vehicleCard.globalAppearance') }}</h2>
+        <VersionDiffDisclosure v-if="hasAppearance" id="vd-section-appearance" class="vd-disclosure ui-section">
+          <template #summary>
+            <span>{{ t('versionDiff.vehicleCard.globalAppearance') }}</span>
+            <ChevronRight :size="16" aria-hidden="true" />
+          </template>
+          <div class="vd-section-content vd-appearance-content">
           <VersionDiffAppearanceChanges v-if="visibleAppearance.length" :items="visibleAppearance"
             :from="pair.from.dataset" :to="pair.to.dataset" />
           <ul v-if="appearanceFileCounts.length" class="vd-list">
@@ -318,10 +340,11 @@ function itemFileLabel(name: string): string {
               </span>
             </div>
           </section>
-        </section>
+          </div>
+        </VersionDiffDisclosure>
 
-        <details v-if="hasData" class="vd-disclosure ui-card">
-          <summary><span>{{ t('versionDiff.log.moreChanges') }}</span><ChevronRight :size="16" aria-hidden="true" /></summary>
+        <VersionDiffDisclosure v-if="hasData" id="vd-section-data" class="vd-disclosure ui-card">
+          <template #summary><span>{{ t('versionDiff.log.moreChanges') }}</span><ChevronRight :size="16" aria-hidden="true" /></template>
           <div class="vd-data-body">
             <section v-if="gameplayItems.length || techTreeChanged" class="vd-block">
               <h3 class="vd-block-title">{{ t('versionDiff.items.title') }}</h3>
@@ -383,7 +406,7 @@ function itemFileLabel(name: string): string {
               <p v-if="unresolved.length" class="vd-warning">{{ t('versionDiff.tank.unresolved') }}: {{ unresolved.join(', ') }}</p>
             </div>
           </div>
-        </details>
+        </VersionDiffDisclosure>
       </div>
     </template>
 

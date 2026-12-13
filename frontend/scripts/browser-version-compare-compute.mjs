@@ -47,9 +47,10 @@ try {
   assert.ok(actual.map && Number(actual.map.mapId) === Number(actual.mapId), 'worker must compute map detail')
   if (expectedFile) {
     const expected = JSON.parse(readFileSync(expectedFile, 'utf8'))
-    // Calculation time is the only generated field in this fixture.
+    // Compare the upstream engine JSON separately from the browser's presentation flags.
     delete actual.summary.meta.generated
     delete expected.summary.meta.generated
+    for (const row of actual.summary.tanks || []) delete row.parameterContent
     assert.deepEqual(actual.summary, expected.summary)
     assert.deepEqual(actual.tank, expected.tank)
     assert.deepEqual(actual.map, expected.map)

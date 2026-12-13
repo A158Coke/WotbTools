@@ -14,6 +14,7 @@ export interface InputPack {
 
 const SHA256 = /^[0-9a-f]{64}$/
 const lanes = 12
+const retryableHttp = new Set([429, 500, 502, 503, 504])
 
 function assetUrl(origin: string, dataset: string, path: string) {
   const parts = path.split('/')
@@ -29,9 +30,25 @@ async function sha256(bytes: ArrayBuffer) {
 }
 
 async function getBytes(url: string, options: RequestInit = {}) {
-  const response = await fetch(url, { credentials: 'omit', ...options })
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
-  return response.arrayBuffer()
+  for (let attempt = 0; ; attempt++) {
+    options.signal?.throwIfAborted()
+    let response: Response | undefined
+    try {
+      response = await fetch(url, { credentials: 'omit', ...options })
+      if (response.ok) return await response.arrayBuffer()
+    } catch (error) {
+      if (attempt === 2 || options.signal?.aborted) throw error
+    }
+    if (response && !response.ok && (attempt === 2 || !retryableHttp.has(response.status))) {
+      throw new Error(`${url}: HTTP ${response.status}`)
+    }
+    const retryAfter = response?.headers.get('Retry-After')
+    const delay = retryAfter != null && /^\d+$/.test(retryAfter)
+      ? Math.min(Number(retryAfter) * 1000, 2000)
+      : 200 * (attempt + 1)
+    await response?.body?.cancel().catch(() => {})
+    await new Promise(resolve => setTimeout(resolve, delay))
+  }
 }
 
 export async function loadPackIdentity(origin: string, identity: CompareIdentity) {

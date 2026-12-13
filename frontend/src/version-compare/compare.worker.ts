@@ -5,6 +5,8 @@ import bridgeSource from './worker_bridge.py?raw'
 import { loadPackIdentity, stageInputs } from './assetInputs'
 import type { AssetEntry, InputPack } from './assetInputs'
 import type { CompareMessage, CompareRequest, CompareResponse } from './protocol'
+import type { DiffSummary, DiffTankDetail } from '../composables/useVersionDiffPage.js'
+import { encyclopediaParameterRows, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
 
 type SummaryRequest = Extract<CompareRequest, { kind: 'summary' }>
 
@@ -60,10 +62,22 @@ async function compare(request: SummaryRequest) {
 
 let context: Awaited<ReturnType<typeof compare>> | undefined
 
+function summarize(runtime: PyodideInterface) {
+  const summary = result<DiffSummary>(runtime, 'resources["summary.json"]')
+  for (const row of summary.tanks || []) {
+    if (row.status !== 'changed' || !row.detail) continue
+    if (!Number.isSafeInteger(row.id) || row.id < 0) throw new Error('Invalid tank ID in comparison summary')
+    const detail = result<DiffTankDetail>(runtime, `resources["tanks/${row.id}.json"]`)
+    if (encyclopediaParameterRows(row, detail, onlyPairedConfig(detail.configs)).length) row.parameterContent = 'parameters'
+    else row.parameterContent = detail.artifacts?.glb ? 'model' : 'none'
+  }
+  return summary
+}
+
 async function handle(request: CompareRequest): Promise<unknown> {
   if (request.kind === 'summary') {
     context = await compare(request)
-    return result(context.runtime, 'resources["summary.json"]')
+    return summarize(context.runtime)
   }
   if (!context) throw new Error('Version comparison has not completed')
   const { runtime, origin, packs } = context

@@ -34,8 +34,8 @@ describe('TankCoverNation（整幅封面国籍背景）', () => {
     expect(crop.attributes('style')).toContain('block-size: 100%')
     expect(image.attributes('style')).toContain('inline-size: 115.83')
     expect(image.attributes('style')).toContain('block-size: 103.22')
-    expect(image.attributes('style')).toContain('inset-inline-start: 0%')
-    expect(image.attributes('style')).toContain('inset-block-start: 0%')
+    expect(image.attributes('style')).toContain('left: 0%')
+    expect(image.attributes('style')).toContain('top: 0%')
     wrapper.unmount()
   })
 
