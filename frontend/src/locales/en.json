@@ -2494,6 +2494,8 @@
     "appearance_preview_state": "Attachment state",
     "appearance_state_garage": "Garage",
     "appearance_state_battle": "Battle idle",
+    "appearance_state_idle": "Idle",
+    "appearance_state_alarm-clock": "Ambient action",
     "appearance_state_kill": "Enemy destroyed",
     "appearance_state_ammo-bay": "Ammo rack destroyed",
     "appearance_state_ram": "Enemy rammed",
