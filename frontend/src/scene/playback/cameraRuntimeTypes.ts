@@ -3,6 +3,7 @@ import type { PerspectiveCamera, Raycaster, Scene, WebGLRenderer } from 'three'
 import type { CameraVec3 } from './cameraRig.js'
 import type { loadRecorderCameraFromFile } from '../replaySource.js'
 import type { AgentAuthorShellEvent } from '../../api/agent-replay-facets.js'
+import type { AgentTierEqualizerEntry } from '../../api/agent-facets/playbackTypes.js'
 import type { ShellState } from '../reloadBar.js'
 import type { createArmorHighlight, ArmorHighlightPerfStats } from './armorHighlight.js'
 import type { RuntimeVehicle, VehicleRuntimeHandle } from './vehicleRuntime.js'
@@ -43,6 +44,8 @@ export interface CameraRuntimeControls {
 export interface CameraRuntimeData {
   meta: { author_eid?: number; friendly_team?: number; [key: string]: unknown }
   author_shell_timeline?: readonly AgentAuthorShellEvent[] | null
+  game_mode?: string
+  tier_equalizer?: AgentTierEqualizerEntry[]
   [key: string]: unknown
 }
 

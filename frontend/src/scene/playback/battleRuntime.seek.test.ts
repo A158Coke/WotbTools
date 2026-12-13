@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createBattleRuntime } from './battleRuntime.js'
 import type { BattleRuntimeData, BattleRuntimeDeps } from './battleRuntime.js'
-import { firstIndexAfter } from '../seekPointer.js'
+import { installTransport } from './transport.js'
+import type { PlaybackHost } from './sceneHost.js'
 import type { TransientVehicle } from './transientFeedback3d.js'
 
 const HP: Array<[number, number]> = [
@@ -13,7 +14,7 @@ const HP: Array<[number, number]> = [
   [28, 30],
 ]
 const DATA = {
-  shots: [{ t_fire: 10 }, { t_fire: 20 }, { t_fire: 30 }],
+  shots: [10, 20, 30].map(t_fire => ({ t_fire, shooter_eid: 7, from: [0, 1, 0], to: [50, 1, 50] })),
   vehicles: [{ eid: 7, team: 1, hp: HP }],
   meta: { friendly_team: 1 },
   kills: [{ t: 28 }],
@@ -44,53 +45,69 @@ function makeDeps() {
     tracerEnemy: 0xff8866,
     invalidate: () => {},
     deathTimesOf: () => [28],
-    qualityFx: () => ({}) as never,
+    qualityFx: () => ({ capacity: 64 }) as never,
     getLabelOverlay: () => ({ spawnDamage, clearDamages: () => {} }),
     invalidateLabels: () => {},
   }
   return { deps, spawnDamage }
 }
 
+function mountTransport() {
+  const { deps, spawnDamage } = makeDeps()
+  const battle = createBattleRuntime(deps)
+  battle.transients.rebuildSources()
+  const host = {
+    DATA, START: 0, END: 35, T: 0, store: {},
+    battle, vehicles: { getVehicles: () => [], markSeekSnap: () => {}, clearSnap: () => {} },
+    labels: { rebuildFeed: () => {}, resetScore: () => {}, publishLabels: () => {}, updateRoster: () => {} },
+    cameraRuntime: { recorderModeUnknown: () => false, recorderViewAvailable: () => false },
+    requestWaterReflectionRefresh: () => {}, invalidate: () => {},
+    tick: () => { battle.advanceShotsTo(host.T); battle.transients.advanceTo(host.T) },
+  }
+  deps.getT = () => host.T
+  const ready = () => host as unknown as PlaybackHost
+  const transport = installTransport(ready(), ready)
+  function advanceTo(time: number) {
+    host.T = time
+    host.tick()
+  }
+  return { battle, spawnDamage, seekTo: transport.seekTo, advanceTo }
+}
+
 describe('battleRuntime seek 游标语义（行为测试，接替 seekPointer 源码文本守卫）', () => {
   it('seek 编排（clearEffects → resetShotsTo → transients.rewind）后不补播历史：壁钟反馈清空', () => {
-    const { deps, spawnDamage } = makeDeps()
-    const handle = createBattleRuntime(deps)
-    handle.transients.rebuildSources()
+    const { battle: handle, spawnDamage, seekTo, advanceTo } = mountTransport()
 
-    handle.transients.advanceTo(9)
+    advanceTo(9)
     expect(spawnDamage).toHaveBeenCalledTimes(1)
     expect(handle.transients.hasActive()).toBe(true)
 
-    const T = 25
-    handle.clearEffects()
-    handle.resetShotsTo(firstIndexAfter(DATA.shots, T, (s) => (s as { t_fire: number }).t_fire))
-    handle.transients.rewind(T)
+    seekTo(25)
+    expect(handle.tracerCount()).toBe(0)
 
     expect(handle.transients.hasActive()).toBe(false)
     expect(handle.transients.ghostOf(7)).toBeUndefined()
     expect(handle.transients.hasFlash(7)).toBe(false)
 
     spawnDamage.mockClear()
-    handle.transients.advanceTo(30)
+    advanceTo(30)
     expect(spawnDamage).toHaveBeenCalledTimes(1)
     expect(spawnDamage.mock.calls[0][1]).toBe(30)
   })
 
   it('seek 之后的新事件仍然触发（游标重定 ≠ 永久丢弃）', () => {
-    const { deps, spawnDamage } = makeDeps()
-    const handle = createBattleRuntime(deps)
-    handle.transients.rebuildSources()
+    const { battle: handle, spawnDamage, seekTo, advanceTo } = mountTransport()
 
-    const T = 25
-    handle.clearEffects()
-    handle.resetShotsTo(firstIndexAfter(DATA.shots, T, (s) => (s as { t_fire: number }).t_fire))
-    handle.transients.rewind(T)
+    seekTo(25)
+    expect(handle.tracerCount()).toBe(0)
 
-    handle.transients.advanceTo(30)
+    advanceTo(30)
     expect(spawnDamage).toHaveBeenCalledTimes(1)
     expect(handle.fxStats()?.bursts).toBe(1)
-    handle.transients.advanceTo(30)
+    expect(handle.tracerCount()).toBe(1)
+    advanceTo(30)
     expect(spawnDamage).toHaveBeenCalledTimes(1)
     expect(handle.fxStats()?.bursts).toBe(1)
+    expect(handle.tracerCount()).toBe(1)
   })
 })

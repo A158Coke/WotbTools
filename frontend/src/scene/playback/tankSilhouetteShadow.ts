@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Material, Object3D, Scene } from 'three'
+import type { Material, Object3D } from 'three'
 
 interface Vec3Like { x: number, y: number, z: number }
 
@@ -39,12 +39,17 @@ function visibleWithin(node: Object3D, root: Object3D): boolean {
   return true
 }
 
-export function createSilhouetteShadow(scene: Scene, root: Object3D, material: Material): SilhouetteShadow {
+function visitVisibleParts(node: Object3D, isRoot: boolean, fn: (part: THREE.Mesh) => void): void {
+  if (!isRoot && !node.visible) return
+  const part = node as THREE.Mesh
+  if (part.isMesh && part.geometry) fn(part)
+  for (const child of node.children) visitVisibleParts(child, false, fn)
+}
+
+export function createSilhouetteShadow(parent: Object3D, root: Object3D, material: Material): SilhouetteShadow {
   const projection = new THREE.Matrix4()
   const pairs: { part: THREE.Mesh, shadow: THREE.Mesh }[] = []
-  root.traverse((node) => {
-    const part = node as THREE.Mesh
-    if (!part.isMesh || !part.geometry) return
+  visitVisibleParts(root, true, (part) => {
     const shadow = new THREE.Mesh(part.geometry, material)
     shadow.name = 'tankSilhouetteShadow'
     shadow.matrixAutoUpdate = false
@@ -52,7 +57,7 @@ export function createSilhouetteShadow(scene: Scene, root: Object3D, material: M
     shadow.frustumCulled = false
     shadow.visible = false
     shadow.onBeforeRender = () => { shadow.matrixWorld.multiplyMatrices(projection, part.matrixWorld) }
-    scene.add(shadow)
+    parent.add(shadow)
     pairs.push({ part, shadow })
   })
   return {
@@ -66,7 +71,10 @@ export function createSilhouetteShadow(scene: Scene, root: Object3D, material: M
       return n
     },
     dispose() {
-      for (const { shadow } of pairs) scene.remove(shadow)
+      for (const { shadow } of pairs) {
+        shadow.onBeforeRender = THREE.Object3D.prototype.onBeforeRender
+        parent.remove(shadow)
+      }
       pairs.length = 0
     },
   }

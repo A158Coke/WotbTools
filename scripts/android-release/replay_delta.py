@@ -87,22 +87,35 @@ def verify_generation(args, base, target):
     raw = read_record(args.production_snapshot)
     diagnostic = read_record(args.stage_diagnostics)
     run, observed = diagnostic["run"], diagnostic["preflightSnapshot"]
-    used, generated_target = diagnostic["effectivePatchBase"], diagnostic["target"]
+    generated_target = diagnostic["target"]
     snapshot_sha = delta.digest(args.production_snapshot)
-    require(all(isinstance(part, dict) for part in (run, observed, used, generated_target)),
-            "generation_evidence_mismatch")
-    require(diagnostic.get("schemaVersion") == 1 and run.get("phase") == "stage"
+    require(all(isinstance(part, dict) for part in (run, observed, generated_target)) and run.get("phase") == "stage"
             and (run.get("runId"), run.get("attempt")) == (args.stage_run_id, args.stage_attempt)
             and (run.get("sourceSha"), run.get("tag")) == (target["sourceSha"], target["tag"])
             and observed.get("rawSha256") == snapshot_sha
-            and used.get("baseSource") == "fresh_preflight" and used.get("stagingVerified") is True
-            and used.get("generationSnapshotKnown") is True
-            and (observed.get("versionCode"), observed.get("sha256")) == (base["versionCode"], base["sha256"])
-            and (used.get("versionCode"), used.get("sha256")) == (base["versionCode"], base["sha256"])
-            and (raw.get("latestVersionCode"), raw.get("sha256")) == (base["versionCode"], base["sha256"])
-            and (generated_target.get("versionCode"), generated_target.get("sha256")) == (target["versionCode"], target["sha256"])
-            and diagnostic.get("steps", {}).get("encode", {}).get("outcome") in {"success", "failure"},
+            and (generated_target.get("versionCode"), generated_target.get("sha256")) == (target["versionCode"], target["sha256"]),
             "generation_evidence_mismatch")
+    if diagnostic.get("schemaVersion") == 1:
+        used = diagnostic["effectivePatchBase"]
+        require(used.get("baseSource") == "fresh_preflight" and used.get("stagingVerified") is True
+                and used.get("generationSnapshotKnown") is True
+                and (observed.get("versionCode"), observed.get("sha256")) == (base["versionCode"], base["sha256"])
+                and (used.get("versionCode"), used.get("sha256")) == (base["versionCode"], base["sha256"])
+                and (raw.get("latestVersionCode"), raw.get("sha256")) == (base["versionCode"], base["sha256"])
+                and diagnostic.get("steps", {}).get("encode", {}).get("outcome") in {"success", "failure"},
+                "generation_evidence_mismatch")
+    elif diagnostic.get("schemaVersion") == 2:
+        selection = diagnostic["selectedBases"]
+        candidate = diagnostic["candidates"][str(base["versionCode"])]
+        require(selection.get("productionSnapshotSha256") == snapshot_sha
+                and any(b.get("versionCode") == base["versionCode"] and b.get("sha256") == base["sha256"]
+                        for b in selection["selected"])
+                and candidate.get("source") in {"production", "priority", "history"}
+                and candidate.get("baseSha256") == base["sha256"] and candidate.get("stagingVerified") is True
+                and type(candidate.get("measurements", {}).get("encodeMs")) is int,
+                "generation_evidence_mismatch")
+    else:
+        raise ReplayFailure("generation_evidence_mismatch")
     return snapshot_sha
 
 
@@ -150,10 +163,47 @@ def replay(args, report):
     report["result"] = measurements["reason"]
 
 
+def replay_pair(args):
+    report = {"schemaVersion": 1, "pairKind": args.pair_kind, "historicalBaseVerified": False,
+              "stageRunId": args.stage_run_id, "stageAttempt": args.stage_attempt,
+              "host": {"os": platform.system(), "release": platform.release(), "arch": platform.machine()},
+              "jni": "not_run", "measurements": {}, "result": "incomplete"}
+    try:
+        replay(args, report)
+    except ReplayFailure as exc:
+        report["result"] = str(exc)
+    except (OSError, KeyError, TypeError, AttributeError, ValueError, tarfile.TarError, subprocess.SubprocessError):
+        reason = report["measurements"].get("reason")
+        report["result"] = reason if reason and reason not in {"patch_too_large", "candidate_ready"} else "invalid_input_or_tool_failure"
+    delta.atomic_json(args.out / "report.json", report)
+    return report
+
+
+def batch(args):
+    manifest = read_record(args.base_list)
+    rows = manifest.get("bases")
+    require(isinstance(rows, list) and 1 <= len(rows) <= delta.MAX_PATCHES, "invalid_batch")
+    results = []
+    for index, row in enumerate(rows, 1):
+        output = args.out / f"pair-{index}"
+        output.mkdir()
+        pair = SimpleNamespace(**(vars(args) | {"base_apk": Path(row["apk"]),
+                                              "base_staging": Path(row["staging"]), "out": output}))
+        report = replay_pair(pair)
+        results.append({"index": index, "baseVersionCode": (report.get("base") or {}).get("versionCode"),
+                        "result": report["result"], "measurements": report["measurements"],
+                        "report": f"{output.name}/report.json"})
+    delta.atomic_json(args.out / "summary.json", {"pairs": results})
+    return all(result["result"] in {"candidate_ready", "patch_too_large"} for result in results)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("base-apk", "base-staging", "target-apk", "target-staging", "tool-archive", "out"):
+    for name in ("target-apk", "target-staging", "tool-archive", "out"):
         parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--base-apk", type=Path)
+    parser.add_argument("--base-staging", type=Path)
+    parser.add_argument("--base-list", type=Path, help="JSON object with a bases array of up to four {apk, staging} pairs")
     parser.add_argument("--repository", type=Path, default=Path(__file__).resolve().parents[2],
                         help="Offline repository containing the trusted original release tags")
     parser.add_argument("--pair-kind", required=True, choices=("historical_verified", "candidate", "exploratory"))
@@ -166,24 +216,19 @@ def main():
     parser.add_argument("--apksigner", default="apksigner")
     parser.add_argument("--timeout-seconds", type=int, default=1200)
     args = parser.parse_args()
+    if args.base_list and (args.base_apk or args.base_staging) or not args.base_list and not (args.base_apk and args.base_staging):
+        parser.error("specify --base-list or both --base-apk and --base-staging")
     os.environ.pop("DELTA_DIAGNOSTICS", None)  # Replay evidence belongs only to this output.
     try:
         args.out.mkdir(exist_ok=False)
     except OSError:
         parser.exit(2, "Output must be a new directory under an existing writable parent.\n")
-    report = {"schemaVersion": 1, "pairKind": args.pair_kind, "historicalBaseVerified": False,
-              "stageRunId": args.stage_run_id, "stageAttempt": args.stage_attempt,
-              "host": {"os": platform.system(), "release": platform.release(), "arch": platform.machine()},
-              "jni": "not_run", "measurements": {}, "result": "incomplete"}
-    try:
-        replay(args, report)
-    except ReplayFailure as exc:
-        report["result"] = str(exc)
-    except (OSError, KeyError, TypeError, AttributeError, ValueError, tarfile.TarError, subprocess.SubprocessError):
-        reason = report["measurements"].get("reason")
-        report["result"] = reason if reason and reason not in {"patch_too_large", "candidate_ready"} else "invalid_input_or_tool_failure"
-    finally:
-        (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.base_list:
+        try:
+            return 0 if batch(args) else 1
+        except (KeyError, TypeError, OSError, ValueError):
+            parser.exit(2, "Invalid replay batch.\n")
+    report = replay_pair(args)
     print(report["result"])
     return 0 if report["result"] in {"candidate_ready", "patch_too_large"} else 1
 

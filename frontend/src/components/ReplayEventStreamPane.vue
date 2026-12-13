@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
+import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
+import {
+  Circle, Clock, Cog, Crosshair, Dot, Eye, Flag, Flame, Info,
+  MapPin, Megaphone, MessageSquare, Plus, Skull, Timer, Trees,
+} from 'lucide-vue-next'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { useTankNames } from '../composables/useTankNames.js'
@@ -17,7 +22,7 @@ import type { PlaybackEventRow } from '../utils/playbackEventStream'
 import type { EventFilterKey } from '../utils/playbackEventStream'
 
 interface PlaybackSessionLike {
-  loadScene?: (file: File) => Promise<AgentPlaybackFacet>
+  loadScene?: (file: File, options?: { signal?: AbortSignal }) => Promise<AgentPlaybackFacet>
 }
 type ShotReplayRow = ShotViewerInput & {
   time_s?: number
@@ -41,10 +46,13 @@ const { requireFeature } = useFeatureGate()
 
 const loading = ref(false)
 const err = ref('')
-const facet = ref<AgentPlaybackFacet | null>(null)
-const parsedFile = ref<File | null>(null)
+const facet = shallowRef<AgentPlaybackFacet | null>(null)
+const parsedFile = shallowRef<File | null>(null)
+const openingShotEvent = shallowRef<PlaybackEventRow | null>(null)
 let loadGen = 0
+let loadController: AbortController | null = null
 let handoffSeq = 0
+let keptActive = true
 const filter = ref<EventFilterKey>('all')
 const RenderCap = 800
 const showCount = ref(RenderCap)
@@ -63,24 +71,50 @@ const counts = computed<Record<string, number>>(() => {
   return out
 })
 
+function abortLoad() {
+  loadController?.abort()
+  loadController = null
+}
+
+function cancelInflightLoad() {
+  if (!loadController) return
+  loadGen++
+  abortLoad()
+  loading.value = false
+}
+
+function isEffectivelyActive(): boolean {
+  return Boolean(props.active && props.pageActive && keptActive)
+}
+
+function resumeFacetIfNeeded() {
+  if (!isEffectivelyActive()) return
+  void useTankNames()
+  if (!facet.value && !loadController) void ensureFacet()
+}
+
 async function ensureFacet() {
   const file = props.file
   if (!file || !props.playbackSession?.loadScene) return
   if (parsedFile.value === file) return
   void useTankNames()
+  abortLoad()
+  const controller = new AbortController()
+  loadController = controller
   const gen = ++loadGen
   loading.value = true
   err.value = ''
   try {
-    const loaded = await props.playbackSession.loadScene(file)
-    if (gen !== loadGen) return
+    const loaded = await props.playbackSession.loadScene(file, { signal: controller.signal })
+    if (gen !== loadGen || controller.signal.aborted) return
     facet.value = loaded
     parsedFile.value = file
     shotsCache = { file: null, rows: [] }
   } catch (e) {
-    if (gen !== loadGen) return
+    if (gen !== loadGen || controller.signal.aborted || (e as { name?: string } | null)?.name === 'AbortError') return
     err.value = String((e as Error)?.message || e)
   } finally {
+    if (loadController === controller) loadController = null
     if (gen === loadGen) loading.value = false
   }
 }
@@ -89,36 +123,54 @@ watch(
   () => props.file,
   () => {
     loadGen++
+    abortLoad()
     facet.value = null
     parsedFile.value = null
     err.value = ''
     loading.value = false
     shotsCache = { file: null, rows: [] }
     handoffSeq++
-    if (props.active) void ensureFacet()
+    openingShotEvent.value = null
+    resumeFacetIfNeeded()
   },
 )
 watch(
-  () => props.active,
-  (active) => {
-    if (!active) handoffSeq++
-    if (active) {
-      void useTankNames()
-      if (!facet.value) void ensureFacet()
+  () => [props.active, props.pageActive] as const,
+  ([active, pageActive]) => {
+    if (!active || !pageActive) {
+      handoffSeq++
+      openingShotEvent.value = null
+      cancelInflightLoad()
+      return
     }
+    resumeFacetIfNeeded()
   },
   { immediate: true },
 )
-watch(() => props.pageActive, (on) => { if (!on) handoffSeq++ })
-onDeactivated(() => { handoffSeq++ })
-onBeforeUnmount(() => { handoffSeq++ })
+onActivated(() => {
+  keptActive = true
+  resumeFacetIfNeeded()
+})
+onDeactivated(() => {
+  keptActive = false
+  handoffSeq++
+  openingShotEvent.value = null
+  cancelInflightLoad()
+})
+onBeforeUnmount(() => {
+  loadGen++
+  abortLoad()
+  handoffSeq++
+  facet.value = null
+  parsedFile.value = null
+  shotsCache = { file: null, rows: [] }
+})
 
 function onClick(ev: PlaybackEventRow | null) {
   if (ev == null) return
   emit('seek', ev.t)
 }
 
-const shotsBusy = ref(false)
 let shotsCache: { file: File | null; rows: ShotReplayRow[] } = { file: null, rows: [] }
 
 function rowHas3d(s: ShotReplayRow): boolean {
@@ -134,7 +186,7 @@ async function openInArmorViewer(ev: PlaybackEventRow | null) {
   const facetSnap = facet.value
   const seq = ++handoffSeq
   const stillCurrent = () => seq === handoffSeq && file === props.file && props.active && props.pageActive
-  shotsBusy.value = true
+  openingShotEvent.value = ev
   try {
     if (shotsCache.file !== file) {
       const bytes = new Uint8Array(await file.arrayBuffer())
@@ -158,31 +210,27 @@ async function openInArmorViewer(ev: PlaybackEventRow | null) {
     )
     if (!row) return
     const vehicles = facetSnap?.vehicles
-    const ordered = [row, ...shotsCache.rows.filter((r) => r !== row)]
-    await Promise.race([
-      annotateMountedConfigs(ordered as never[], vehicles),
-      new Promise((r) => setTimeout(r, 1500)),
-    ])
+    await annotateMountedConfigs(shotsCache.rows as never[], vehicles)
     if (!stillCurrent()) return
     const snapshot = JSON.parse(JSON.stringify(row)) as ShotReplayRow
     const battleStartRaw = resolveReplayClock(
       facetSnap?.periods || [], null, facetSnap?.meta?.duration,
     )?.startRaw ?? 0
-    storeShotsForViewer(JSON.parse(JSON.stringify(shotsCache.rows)), { battleStartRaw })
-    const query = await shotViewerQuery(snapshot)
-    if (!query) return
-    if (!stillCurrent()) return
+    const rows = JSON.parse(JSON.stringify(shotsCache.rows))
+    const query = await shotViewerQuery({ ...snapshot, gameMode: facetSnap?.game_mode })
+    if (!query || !stillCurrent() || !requireFeature(Feature.PLAYBACK_3D) || !props.navigate) return
+    storeShotsForViewer(rows, { battleStartRaw, gameMode: facetSnap?.game_mode })
     props.navigate({ query: query as Record<string, string> })
   } finally {
-    shotsBusy.value = false
+    if (seq === handoffSeq) openingShotEvent.value = null
   }
 }
 
-const KIND_ICON: Record<string, string> = {
-  shot: '◎', damage: '✦', kill: '☠', capture: '🚩', observed: '👁',
-  chat: '💬', command: '📣', marker: '📍', presence: '·',
-  notice: 'ℹ', module: '⚙', moduleDamage: '⚙', destructible: '🌳',
-  consumable: '⏱', death: '☠', revive: '✚',
+const KIND_ICON: Record<string, Component> = {
+  shot: Crosshair, damage: Flame, kill: Skull, capture: Flag, observed: Eye,
+  chat: MessageSquare, command: Megaphone, marker: MapPin, presence: Dot,
+  notice: Info, module: Cog, moduleDamage: Cog, destructible: Trees,
+  consumable: Timer, death: Skull, revive: Plus,
 }
 
 function verdictClass(ev: PlaybackEventRow): string {
@@ -250,11 +298,15 @@ function filterCount(key: EventFilterKey): number {
         <ul class="es-list" data-testid="event-list">
           <li v-for="(ev, i) in shown" :key="`${ev.t}-${ev.kind}-${i}`" class="es-row">
             <output class="es-time">{{ ev.t.toFixed(1) }}s</output>
-            <span class="es-icon" :class="verdictClass(ev)" aria-hidden="true">{{ KIND_ICON[ev.kind] || '•' }}</span>
+            <span class="es-icon" :class="verdictClass(ev)" aria-hidden="true">
+              <component :is="KIND_ICON[ev.kind] || Circle" :size="14" aria-hidden="true" />
+            </span>
             <button
               type="button"
               class="es-body"
               :data-kind="ev.kind"
+              :disabled="openingShotEvent === ev"
+              :aria-busy="openingShotEvent === ev ? 'true' : undefined"
               :class="{ 'es-body-shot': canOpenShot(ev) }"
               :title="rowTitle(ev)"
               @click="onRowClick(ev)"
@@ -268,9 +320,10 @@ function filterCount(key: EventFilterKey): number {
               class="es-armor"
               data-testid="es-seek"
               :title="$t('eventStream.seek_here')"
+              :aria-label="$t('eventStream.seek_here')"
               @click.stop="onClick(ev)"
             >
-              ⏱
+              <Clock :size="14" aria-hidden="true" />
             </button>
           </li>
         </ul>
@@ -301,9 +354,8 @@ function filterCount(key: EventFilterKey): number {
 .es-chip.on .es-count { opacity: 1; }
 .es-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .es-row { display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--space-1); border-radius: var(--radius-sm); min-inline-size: 0; }
-.es-row:hover { background: color-mix(in srgb, var(--color-text-primary) 5%, transparent); }
 .es-time { font-variant-numeric: tabular-nums; font: var(--type-caption); color: var(--color-text-tertiary); min-inline-size: 56px; }
-.es-icon { inline-size: 18px; text-align: center; }
+.es-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; inline-size: 18px; }
 .es-icon.ev-kill { color: var(--color-danger); }
 .es-icon.ev-penetrated, .es-icon.ev-he { color: var(--color-warning); }
 .es-icon.ev-ricochet, .es-icon.ev-blocked { color: var(--color-text-tertiary); }
@@ -323,6 +375,9 @@ function filterCount(key: EventFilterKey): number {
 .es-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .es-kind { font: var(--type-caption); color: var(--color-text-tertiary); }
 .es-armor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--color-border-subtle);
   background: none;
   color: var(--color-text-primary);
@@ -336,4 +391,17 @@ function filterCount(key: EventFilterKey): number {
 .es-err { color: var(--color-danger); }
 .es-overflow { font: var(--type-caption); color: var(--color-text-tertiary); margin: 0; }
 .es-more { margin-inline-start: var(--space-2); font: var(--type-caption); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm); background: none; color: var(--color-text-primary); padding: 0 var(--space-2); cursor: pointer; }
+@media (hover: hover) {
+  .es-row:hover { background: color-mix(in srgb, var(--color-text-primary) 5%, transparent); }
+}
+@media (pointer: coarse) {
+  .es-chip,
+  .es-body,
+  .es-armor,
+  .es-more {
+    min-block-size: var(--hit-min);
+  }
+  .es-armor { min-inline-size: var(--hit-min); }
+  .es-body { align-items: center; }
+}
 </style>

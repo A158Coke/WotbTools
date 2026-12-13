@@ -1,5 +1,5 @@
 import type { components } from './generated/http-contract.js'
-import { battleDataRequestValidator } from './generated/contract-validators.js'
+import { battleDataRequestValidator } from './generated/validators/core.js'
 import { resolveApiUrl } from '../platform/runtime.js'
 
 export async function postBattleData(payload: components['schemas']['BattleDataRequest']): Promise<void> {

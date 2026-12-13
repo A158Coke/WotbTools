@@ -3,7 +3,7 @@ import { shotResultClass } from '../../utils/shotResultClass.js'
 import { shellTypeOf } from './armorPlateModel.js'
 import { ANNOTATION_COLORS, cssHex } from './shotResultPalette.js'
 import type {
-    PoseTickSample, ReplayShot, ShellSpec, TankData, Vec3,
+    PoseTickSample, ReplayShot, ShellSpec, Vec3,
 } from './viewerContracts.js'
 import type { TurretRigHandle } from './turretRig.js'
 
@@ -34,7 +34,6 @@ export interface ShotReplayPanelCtx {
 export function autoSelectReplayShell(
     ctx: Pick<ShotReplayPanelCtx, 's' | 'QP'> & {
         getShooterShells(): ShellSpec[]
-        getShooterData(): TankData | null
         setSelectedShell(shell: ShellSpec): void
         getSelectedShell(): ShellSpec | null
         getPenetrationMode(): boolean
@@ -46,36 +45,29 @@ export function autoSelectReplayShell(
         }
     },
 ): void {
-    const { s, QP, hm } = ctx;
+    const { s, hm } = ctx;
     window.__worldShellSlot = (typeof s.shell_slot === 'number') ? s.shell_slot : null;
     window.__worldIsHE = !!((s.hit_flags || 0) & 0x1000);
     window.__worldShellId = (typeof s.shell_id === 'number' && s.shell_id) ? s.shell_id : null;
     {
         const sel = document.getElementById('shell-select') as HTMLSelectElement | null;
         let want = -1;
-        if (window.__worldIsHE) {
+        // 权威优先：shell_id = 服务器命中段里的实际发射弹种（同车多弹种时不可用
+        // "第一个 HE 类"代替——FV215b 183 的配置顺序是 [ap, he_premium, he]，
+        // HE 类快捷分支会永远选中金币 HE，而银币 HE 发次（如 20261205_2339 对
+        // STB-1 那发 21338）被错显为 he_premium 的 220mm/1210dmg）。
+        if (window.__worldShellId) {
+            // dataLoader 在加载弹表时把同一配置的 shell_global_ids 逐项附到
+            // shell.global_id（不同源/长度不一致时为 null）。直接按当前弹表对象匹配，
+            // 不再二次解析 scfg 或跨配置扫描，避免把别的炮配置的下标套到当前弹表。
+            const gi = (ctx.getShooterShells() || [])
+                .findIndex(sh => sh != null && sh.global_id === window.__worldShellId);
+            if (gi >= 0) want = gi;
+        }
+        // 回退：弹种 id 缺失/不在配置表内时，HE 命中按 HE 类/带爆炸半径的弹种选
+        if (want < 0 && window.__worldIsHE) {
             want = (ctx.getShooterShells() || []).findIndex(sh =>
                 shellTypeOf(sh) === 'he' || (sh && (sh.explosion_radius || 0) > 0));
-        }
-        if (want < 0 && window.__worldShellId) {
-            const shooterData = ctx.getShooterData();
-            const cfgArr = (shooterData && shooterData.configs) || null;
-            const scfg = parseInt(QP.get('scfg') || '', 10);
-            const tryGids = (gids: number[] | null): void => {
-                if (!gids || want >= 0) return;
-                const shellGlobalId = window.__worldShellId;
-                if (shellGlobalId == null) return;
-                const gi = gids.indexOf(shellGlobalId);
-                if (gi >= 0) want = gi;
-            };
-            if (!isNaN(scfg) && cfgArr && cfgArr[scfg]) {
-                tryGids(cfgArr[scfg].shell_global_ids || null);
-            }
-            if (cfgArr) {
-                for (let ci = cfgArr.length - 1; ci >= 0 && !(want >= 0); ci--) {
-                    tryGids(cfgArr[ci].shell_global_ids || null);
-                }
-            }
         }
         if (want < 0 && window.__worldShellId == null) {
             want = window.__worldShellSlot ?? -1;
@@ -221,21 +213,30 @@ export function installViewSwitch(
         return hits.length ? hits[0].point.clone() : null;
     }
     // resnap：已在弹着点视角时再次点击也要重新吸附回射线上（否则按钮成为空操作）。
+    // 弹着点视角固定从弹着点沿来向退 15m。
+    const IMPACT_CAM_BACK = 15;
+    function impactAimPoint(): THREE.Vector3 | null {
+        const tickCtx = window.__worldTickCtx;
+        const camDir = tickCtx?.camDir ?? tickCtx?.lvDir;
+        if (!tickCtx?.launch || !camDir || !tankModel) return null;
+        const dir = camDir.clone().normalize();
+        const rel = tankModel.position.clone().sub(tickCtx.launch);
+        const proj = Math.max(0, Math.min(tickCtx.rayFar, rel.dot(dir)));
+        return resolveImpactAim(dir) ?? tickCtx.launch.clone().addScaledVector(dir, proj);
+    }
     function setImpactView(on: boolean, resnap = false): void {
         if (on === impactViewOn && !resnap) return;
         if (on) {
             const tickCtx = window.__worldTickCtx;
-            if (!tickCtx?.launch || !tickCtx.lvDir || !tankModel) return;
+            const camDir = tickCtx?.camDir ?? tickCtx?.lvDir;
+            if (!tickCtx?.launch || !camDir || !tankModel) return;
             if (!impactViewOn) {
                 savedOverview = { pos: getCamera().position.clone(), target: getControls().target.clone() };
             }
-            const dir = tickCtx.lvDir.clone().normalize();
-            // 无任何弹着点证据时，把目标投影回弹道射线，镜头仍严格落在射线上。
-            const rel = tankModel.position.clone().sub(tickCtx.launch);
-            const proj = Math.max(0, Math.min(tickCtx.rayFar, rel.dot(dir)));
-            const aim = resolveImpactAim(dir)
-                ?? tickCtx.launch.clone().addScaledVector(dir, proj);
-            getCamera().position.copy(aim.clone().addScaledVector(dir, -15));
+            const dir = camDir.clone().normalize();
+            const aim = impactAimPoint();
+            if (!aim) return;
+            getCamera().position.copy(aim.clone().addScaledVector(dir, -IMPACT_CAM_BACK));
             getControls().target.copy(aim);
         } else if (savedOverview) {
             getCamera().position.copy(savedOverview.pos);
@@ -249,7 +250,7 @@ export function installViewSwitch(
     }
     relBtn.setAttribute('aria-pressed', 'false');
     worldBtn.setAttribute('aria-pressed', 'true');
-    relBtn.disabled = !window.__shotIsHit || !window.__worldTickCtx?.launch || !window.__worldTickCtx?.lvDir;
+    relBtn.disabled = !window.__shotIsHit || !window.__worldTickCtx?.launch || !(window.__worldTickCtx.camDir ?? window.__worldTickCtx.lvDir);
     relBtn.onclick = () => setImpactView(true, true);
     worldBtn.onclick = () => setImpactView(false);
     viewSwitch.append(relBtn, worldBtn);

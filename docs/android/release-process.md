@@ -4,34 +4,40 @@
 
 Stage 将同一份签名 APK 写入阿里云和清华。生成的差分也写入两处。客户端与 manifest 继续使用主站的稳定下载 URL，TX 仍将流量导向清华。每个产物分别通过阿里云直链和稳定入口检查 HTTP 200、实际大小、完整 SHA-256 和尾段续传字节。稳定入口还要返回该文件对应的清华分享地址。已有 staging evidence 引用的差分验证失败会阻断重跑；首次生成的可选差分仍可退回全量包。
 
-Stage 在主包回读、建 tag 和 staging 身份核验后，按作业启动时刻计算差分剩余时间。预算扣除 checkout 上限 5 分钟、写入与回读 staging evidence 的 15 分钟，以及步骤切换的 2 分钟。准备差分、两个云端上传、六个 TX 操作和稳定入口回读均有独立时限，总和受剩余预算约束。预算不足时，首次候选直接生成全量包记录；已有差分记录则明确失败，已有全量包记录可直接复用。
+Stage 在主包回读、建 tag 和 staging 身份核验后，按作业启动时刻计算差分剩余时间。预算扣除 checkout 上限 5 分钟、写入与回读 staging evidence 的 15 分钟，以及步骤切换的 2 分钟。准备差分、两个云端上传、TX1/TX2 分发和稳定入口回读均有独立时限，总和受剩余预算约束。TX1/TX2 经固定主机密钥的 SSH 接收指令，从清华分享地址把差分下载到各自的临时目录，再在宿主部署锁下核验长度和 SHA-256 并原子落位。Staging evidence 仍通过 SSH 传输。预算不足时，首次候选直接生成全量包记录；已有差分记录则明确失败，已有全量包记录可直接复用。
 
 首次双写前按[资产源操作说明](../../deploy/assets/README.md#android-candidate-download-origin)准备受限 SSH 上传身份、目录与 Caddy 服务。缺少必需配置会阻断发布。Publish 在首次上传生产清单前，按指定版本的已核验 APK 和 staging 差分清单复核两个下载源。既有全量包证据缺少大小字段时，从已核验 SHA 的 APK 读取实际大小。
 
 生产试切另按 [#801 实施方案](https://github.com/A158Coke/WotbTools/issues/801#issuecomment-7197531164) 记录带宽、费用与余量，取得 GO 并验证回滚源。
+
+## 给当前正式版本补发差分
+
+在 `main` 上手动运行 `Release / Android`，选择 `mode=backfill`。将当前正式版本填入 `version`，将差分起始版本填入 `baseline`。起始版本需要有经过审核的正式发布证据并已登记到 `contracts/android-delta-baselines.json`。例如，目标填 `6.1.0`，起始填 `5.12.0`。默认预演会下载、核验两份正式签名 APK 并验证差分重建结果。确认后勾选 `apply_backfill`，通过同一发布队列正式执行。
+
+执行时先核对两台 TX 的当前清单和不可变 staging 证据，再验证重建 APK 逐字节匹配、收益门槛和补丁分发。两台 TX 各自落位一份追加证据，绑定原始 staging 字节的 SHA-256、目标 APK 和补丁身份。随后在各自的宿主部署锁内检查清单原始 SHA-256，原子追加单条差分，并回读两台 TX 和公网。APK、tag 和原始 staging 记录保持原字节。生产版本已前进、清单存在其他差异、已到四条上限或有同基线的不同补丁时会阻断。
+
+若一次写入只完成一台 TX，可以用同一对版本重跑。流程只接受两台清单相同，或两份清单仅相差此次追加的同一补丁。对同版本重跑正常 Publish 时，两台 TX 的生产清单须与公开入口一致，每条额外补丁须有两台 TX 上一致的追加证据和制品。
 
 ## 版本与 Bridge 契约
 
 `android/gradle.properties:wotbVersion=X.Y.Z` 是**当前源码**版本，
 `versionCode=major*1_000_000+minor*1_000+patch`。stage 阶段以它为准，不接受版本覆盖；
 publish 阶段的候选版本由显式 `version` 输入决定：自动续跑传入 stage 解析出的同一版本，手动 recovery 由操作者显式给出（见下节）。
-当前源码版本为 **5.13.0 / 5013000**，见 [5.13.0](releases/5.13.0.md)。Native Bridge v4。最低支持版本由仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 决定（当前 5004001，5.4.1 起已在 production 生效），后续 minor/patch 不抬门槛。
+当前源码版本为 **6.3.8 / 6003008**，见 [6.3.8](releases/6.3.8.md)。Native Bridge v4。仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 保持 `6000000`（6.0.0 起生效）。
 `contracts/android-native-bridge.json` 是协议 SSOT；Gradle、Native 与前端声明必须一致。
 
 Android JVM 测试在 Gradle 依赖解析之外单独下载 Robolectric 框架包。测试进程使用 Maven Central 的 `repo.maven.apache.org` 入口，Robolectric 继续校验框架包的 SHA-512。
 
-Native Bridge 为 **v3**（3.0.0 起）：可信本地 origin 是 LocalRuntimeServer 的固定 loopback
-`http://127.0.0.1:21653`，transport 是 GeckoView 内置扩展；RPC 方法 / 参数 / 结果 / capability 与 v2 完全相同。
-v2 → v3 只因 origin 与 synthetic resource URL 改变（`android_contract.py` 把 origin 变化判为 breaking）。
-前端随 APK 打包、与 Native 同版本发布，因此只声明 `[4]`；`guard_bridge_covered` 因此要求
-`ANDROID_MIN_SUPPORTED_VERSION_CODE ≥ 4000000`，与 major 规则一致。注意该守卫在 **stage preflight 与
-publish 两处都执行**：floor 是 stage prerequisite，必须在合并（触发自动 stage）之前设好，见下节
-「强制更新门槛（minSupportedVersionCode）的抬升」。删除方法、改变参数/字段类型等
-breaking 变更仍须递增 bridgeVersion 并同步 Native/FE。版本已经产生 immutable tag、immutable origin APK
+当前 Native Bridge 为 **v4**：可信本地 origin 是 LocalRuntimeServer 的固定 loopback
+`http://127.0.0.1:21653`，transport 是 GeckoView 内置 WebExtension（`android/app/src/main/assets/gecko-bridge`）。
+前端随 APK 打包、与 Native 同版本发布，当前只声明 `[4]`；`guard_bridge_covered` 采用动态门槛语义——
+当生产 `version.json` 的 `nativeBridgeVersion` 小于候选 `bridgeVersion` 且前端不再支持旧 bridge 时，
+要求 `ANDROID_MIN_SUPPORTED_VERSION_CODE >= new_code`（强制旧 bridge 客户端升级至该候选版本），
+当生产与候选 bridge 版本相同时不因 bridge 守卫额外抬升门槛。该守卫在 **stage preflight 与
+publish 两处都执行**：涉及 bridge cutover 或 major 抬升时，floor 必须在合并（触发自动 stage）之前设好，
+见下节「强制更新门槛（minSupportedVersionCode）的抬升」。删除方法、改变参数/字段类型或变更可信 origin 等
+breaking 变更须递增 `bridgeVersion` 并同步 Native/FE。版本已经产生 immutable tag、immutable origin APK
 或 staging evidence 后不能复用；修改 runtime 必须选新版本。
-
-PR B 的初始候选版本是 **2.0.1 / 2000001**。2026-10-03 的只读审计确认它没有 tag/release，
-公开 APK 与 staging evidence 均为 404；已 staged 的 2.0.0 属于 PR A，不能作为 local-first APK 发布。
 
 ## 发布说明（更新内容）
 
@@ -93,13 +99,13 @@ stage 或 publish 已发布重跑都会 fail closed（不再得到 no-op 成功�
   全部不存在 → 版本尚未被消耗，可以继续修复并复用；任意一项存在 → 版本已锁：已完整 stage 的候选可以照常
   publish（main 上的无关修改不影响它）；部分 stage 只有在 `origin/main` 仍是原提交时才能幂等重跑补齐；任何会
   改变 candidate identity 的修改都必须使用更高版本。也就是：PR 合并前的 review fix 通常保持原版本；合并后
-  stage 一旦部分成功，就可能已经锁定版本，此后改变 Android candidate 的修改不能再复用 3.0.0。
+  stage 一旦部分成功，就可能已经锁定版本，此后改变 Android candidate 的修改不能再复用同一版本。
 - **bug 的大小**：中大型 = 影响核心结果的正确性或可用性（回放/统计/判定结果错误、崩溃、无法登录、
   数据丢失等），或旧客户端继续使用会持续得到错误结果；小 = 显示/样式/边缘场景，影响面有限。拿不准时
   由用户裁定——等级决定是否强制全部用户更新，是产品决策。
-- **记录**：PR 描述写明所选等级与理由；`docs/android/releases/<版本>.md` 的
-  `Minimum supported version` 行与等级一致（major 写 `raised to <新 versionCode> (<版本>)`，
-  minor/patch 写 `unchanged at …`）。
+- **记录**：PR 描述写明所选等级与理由；`docs/android/releases/<版本>.md` 按现行中文元数据格式记录
+  `versionName：<版本>`、`versionCode：<versionCode>`、`Native Bridge：v<bridgeVersion>` 与最低支持版本说明
+  （major 写明抬升至目标 `versionCode` / 版本，minor/patch 写明保持现值），并包含非空 `## 更新内容`。
 - **门槛按发布候选相对线上版本判定（批量发布）**：两次 publish 之间可以合并多个 PR，最终只 publish
   其中最新的候选。门槛义务看**候选 major 与线上 `version.json` 的 `latestVersionName` major** 的比较，
   不看候选自身最后一次递增的等级：
@@ -111,16 +117,16 @@ stage 或 publish 已发布重跑都会 fail closed（不再得到 no-op 成功�
   - 包含 Native Bridge wire breaking 时，门槛还须满足 publish 现有的 bridge / cutover 守卫（以守卫为准）。
   - 现有 publish 守卫在 bridge 不变时**不会**从历史推导未发布 major 的门槛要求（只校验门槛 ≤ 候选 versionCode），这一步由操作者按本条执行。也可以选择先 publish 每个 major 再发布后续 minor/patch；在没有更严格的 bridge / cutover 要求时两种做法的门槛结果相同。
 - **major 的发布动作（顺序固定）**：① **先把仓库变量 `ANDROID_MIN_SUPPORTED_VERSION_CODE` 设为 `X×1_000_000`** → ② 合并候选 PR → ③ 合并到 main 后由正式 workflow 自动执行：Android 自动 stage，以及该 PR 一并带来的基础设施改动（如 Caddy）→ ④ stage 成功即由 `Android Auto Publish` 自动请求 guarded publish（显式 `version=<候选>`、`auto_publish=true`）；它**不等待**基础设施 workflow → ⑤ publish 的 runtime readiness 是真正的 gate：基础设施未就绪时 fail-closed、不写 `version.json` → ⑥ 基础设施成功后对同一 immutable candidate 做 recovery publish，并回读 production `version.json`。真机测试不是这一步的审批门：stage 的技术门与 publish 现有守卫才是发布条件，真机冒烟 / 回归按「Rollout 与验证」在 rollout 之后执行。变量必须在合并/stage **之前**设置——stage preflight 本身就跑 `guard_min_supported` / `guard_local_first_cutover` / `guard_bridge_covered`，floor 没到位会 fail-closed，所以它不只是 publish 的前提。随候选 PR 一起改的基础设施**只能**在合并后由 main-only 的正式 workflow 部署（`caddy.yml` 的手动 dispatch 也只接受 `refs/heads/main` 且做 freshness 校验），不要求、也不允许在合并前部署——不要手工 SSH 改生产、不要从 PR 分支复制文件、不要放宽 workflow 门禁。
-- **发布说明**：继承门槛的 minor/patch 候选，`Minimum supported version` 行写 `raised to X000000 (X.0.0 floor, inherited from unpublished X.0.0)`。
+- **发布说明**：继承门槛的 minor/patch 候选在 `docs/android/releases/<版本>.md` 的最低支持版本说明中写明抬升至 `X000000`（继承未发布的 `X.0.0` 门槛）。
 
-## Agent `/diffs` 数据通道门禁（5.8.0+）
+## Agent 版本比较数据门禁（5.8.0+）
 
-5.8.0 起 bundled frontend 含「版本变更」页，依赖资产 origin 的 `/diffs` 静态通道。为避免「文档写了前置、CI 不拦」：
+5.8.0 起 APK 内置「版本变更」页。各版本门禁按随包页面使用的数据通道检查。
 
 - `android-stage` 在 preflight 分类之后、构建/签名/落位之前执行 `scripts/android-release/steps/check-agent-diffs-ready.sh <origin> <wotbVersion>`；
 - publish readiness（`publish-08-api-readiness.sh`）对 staged 版本再执行一次；
-- 检查内容：`/diffs/index.json`（HTTP 200 / schema 1 / pair 非空）→ 每个 pair 的 `summary.json`（schema 1，且自带的 `pair.from/to` 的 `dataset`/`release` 必须与 index 逐项一致——旧 summary 放在新路径下同样失败）→ pair 两端 `/v/<dataset>/version.json` 的 `release` 与 pair 元数据一致（pair 的 `release` 必须是两端的非空字符串，缺字段/空值/错类型同样失败）；任一失败即 `exit 1`（stage 不会产生不可变候选）；前端 `fetchPairSummary` 也做同一身份校验，不一致直接进入错误态；
-- `wotbVersion < 5.8.0` 跳过（页面尚未随包）。通道发布后门禁自动放行，无需改代码。
+- 6.1.0 起从正式版本目录选出默认比较对，校验两侧公开版本戳、manifest SHA-256 及清单中的 `index.json` 和 `data/tank_cache.json`。Worker 比较时继续逐文件校验实际输入。
+- 5.9 至 5.14 使用版本目录、在线摘要和两侧版本戳。5.8.x 校验相邻版本静态 `/diffs` 的索引、摘要和版本戳。低于 5.8.0 的版本跳过该门禁。
 
 ## 两阶段发布（stage → publish）
 
@@ -196,13 +202,38 @@ TX1 出口公网带宽有限且会被 APK 下载打满；APK 随内嵌 bundle �
 
 任务使用现有 TX1 SSH 与清华上传 secrets，并要求仓库 Actions variable `TX1_SSH_HOST_PUBLIC_KEY` 存放 TX1 的 Ed25519 **主机公钥**（格式为 `ssh-ed25519 <base64>`，省略注释）。请从已核实的运维连接读取 `/etc/ssh/ssh_host_ed25519_key.pub`。如遇主机密钥轮换，先核实新指纹再更新变量。
 
+### 差分基线与分发窗口
+
+每个新候选最多尝试四个正式基线，优先当前 production 和 5.12.0（#1103），然后按版本倒序从
+[`android-delta-baselines.json`](../../contracts/android-delta-baselines.json) 补足不重复的历史候选。
+窗口中的版本仍须通过签名、原包身份、重建、10% 收益和全部分发门禁。预算与磁盘空间不足的基线在报告中列出。
+较早的基线仍可更新完整 APK。每次尝试固定 `selected-bases.json`，已有 staging 重跑直接复用其完整列表及原始 evidence 字节。
+
+维护历史目录时，从成功的 Publish 日志核对生产回读及两路 APK 校验，从原始 staging、tag 和签名验证核对制品身份。
+在 `contracts/android-delta-evidence/` 归档最小证据摘要、提取日期和 GitHub 自动遮罩情况，再将摘要 SHA-256
+登记到目录。tag、Stage 记录或候选 APK 单独存在时不能作为正式发布证明。正常发版后评审目录覆盖范围。
+5.12.0 真机验收完成后，在目录及发布记录注明移除优先项的原因，再按通常窗口更新。
+
+Android 发布需预先配置仓库 Actions 变量 `TX1_SSH_HOST_PUBLIC_KEY` 与 `TX2_SSH_HOST_PUBLIC_KEY`。
+两者均为已通过运维信任路径核验的 `ssh-ed25519 <base64>` 主机公钥，使用现有 SSH 登录 secrets。
+Stage 在创建制品前检查主机公钥配置。每个补丁和 staging evidence 使用 run、attempt、副本及制品身份标识的独立 incoming
+目录。在 TX 上以部署锁检验大小、SHA 和 1 GiB 限额，安装前预检占用，安装时再次确认。本轮只回收自己创建的 incoming 文件。
+Stage 按累计时限处理，当前 production 与优先项各保留一次完整尝试，尾段预留 staging evidence、回读、handoff 和诊断时间。
+
 ### 差分诊断与验收
 
-每次运行可从 Actions 摘要或附件 `android-delta-<stage|publish>-<run ID>-<attempt>` 查原因。按 target SHA 关联两个 job；按 run ID 和 attempt 区分重试。诊断附件保留 30 天，公开 manifest 和不可变 staging 仍是发布身份的权威。runner 中断、诊断写入失败或附件缺失时，对应证据记为未知。
+Actions 摘要和附件 `android-delta-<stage|publish>-<run ID>-<attempt>`
+按 target SHA、run ID、attempt 关联并保留 30 天。业务 metadata 和诊断报告使用独立路径。
+诊断遗漏或 runner 中断时将缺失证据记为未知。
 
-1. 在 Stage 中对照 `preflightSnapshot` 和 `effectivePatchBase`。前者是本次读取的生产清单摘要；已有补丁重跑时，后者来自不可变 patch。已有 full-only 只说明这次复用空列表。新候选依次记录基线的版本、下载、身份、工具及编码决策。在 `steps` 查看最先失败的检查点、退出状态及已测耗时。
-2. 查看 `budget` 和 `candidate`。准入使用整数 `patchBytes * 10 <= targetBytes`。超限候选仍保留测量值，未执行的解码没有耗时。合格候选继续检查两处公网分发与 TX1/TX2。对照各步骤原始 `outcome` 和最终 `result.patches`，即可区分编码成功、分发失败、staging 已核验。
-3. 在 Publish 中查 `publish_aliyun`、`publish_stable` 及相应 `_patch` 步骤，然后查清单生成、TX 上传、写后回读。只有 production 回读通过才记录 `published_delta` 或 `published_full_only`；相同版本、相同元数据走 `already_published`。若要重现某个历史尝试，须同时留存当时实际读取的公开基线证据、正式签名 APK 和原始运行身份。参照[真实 APK 离线回放](delta-replay.md)。
+1. Stage 的 `selectedBases` 记录冻结候选、catalog digest 和生产快照摘要。`candidates` 按版本记录编码重建、
+   各副本结果及首个失败。`result.patches` 是最终回读的发布子集。重跑已有 immutable 记录须验证全集合。
+2. 看候选的 `budget_not_admitted`、`disk_budget_unavailable` 和各副本阶段结果。
+   TX 上传失败时该次安装显示 `blocked_by_upload`，另一个节点与必需的 staging 上传拥有独立任务。
+   传输的开始/结束、退出码、超时和脱敏 stderr 按尝试记录。
+3. Publish 的 `publishPatches` 以基线版本码、基线 SHA 和补丁 SHA 关联两路完整 GET。
+   `jobFailureStep` 与 `jobFailureReason` 记录导致 job 终止的门禁。部分提交或回读失败时，按节点原始结果
+   核实 TX1/TX2 的实际清单。只有生产回读通过才记录发布成功。
 4. 获取受控设备样本可运行 `adb logcat -s WotbUpdate:I DeltaBenchmark:I`，按 `update_delta`、任务 ID 和目标版本关联。先查 `selection` 中的 `parseState`、`parseReason` 和初选原因，例如 `manifest_full_only`、`unsupported_split`、`base_hash_mismatch`、`insufficient_private_space` 或 `delta_selected`。这些事件留在本机。旧任务缺失的原始原因记为未知，`restored` 和进度轮询不重复计入选择。
 5. 对差分任务依次核对系统下载的 URL、payload 字节、目标校验与安装。终止下载故障在 `delta_download_terminal.detailReason` 中保留原始受限原因；等待网络仍由系统恢复。回退须分别看 `fallback_attempt`、`fallback_intent_committed` 与 `fallback_enqueued`。全包校验失败不能安装，显式重试沿用该目标的全包。首次从旧版升级运行的是旧 updater，此时以受控请求、字节与安装后版本作证。新事件须在带诊断的基线再观察。
 
@@ -219,16 +250,14 @@ TX1 出口公网带宽有限且会被 APK 下载打满；APK 随内嵌 bundle �
 | `immutable_conflict` / `immutable_unavailable` / `target_identity_failed` | 阻断并核对固定身份；已声明的补丁只能用同字节副本恢复。 |
 | `offload_unavailable` / `public_verify_failed` / `manifest_write_failed` / `manifest_readback_failed` | 根据 `steps` 找到具体副本、写入或回读环节。写后验证失败时先回读现网状态。 |
 
-对于 TX 的 SSH/SCP 等外部 Action，诊断 JSON 保留其原始 outcome；未在 runner 内测得的耗时为 null。要取得这些步骤的实际起止时间，可读取同一次 attempt 的 GitHub Jobs 记录。runner 丢失前未完成的步骤按未知处理。
-
-```sh
-gh api --paginate "repos/A158Coke/WotbTools/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
-  --jq '.jobs[] | .name as $job | .steps[] | [$job,.name,.conclusion,.started_at,.completed_at] | @tsv'
-```
-
 附件只取生产快照的身份字段和原始字节 SHA；完整快照需要从同一时点的可信归档取得。缺失时可以做显式版本配对实验，无法据此断定历史运行选择了哪个基线。
 
 正式验收含 ARM64 物理设备、受支持的 32 位 ARM 覆盖情况、实际请求、增量及最终 APK SHA、下载/重建/校验耗时、覆盖安装后版本与启动。设备 JNI 基准使用 `DeltaApplierDeviceTest`，验收模式传 `-e requireBenchmarkFixture true` 和 `benchmarkBasePath/benchmarkPatchPath/benchmarkTargetSize/benchmarkTargetSha/benchmarkLabel`。同一环境用隔离端点测错 SHA、404、暂停/恢复、损坏 full 与进程重启，不碰正式制品。
+
+#1103 的首个正式验收目标须使用新且未消耗的版本，生产清单须包含正式 5.12.0（5012000）原包 SHA 对应的补丁。
+在安装正式 5.12.0 的真机记录实际下载字节、重建校验、系统安装和新版本启动。
+另验证一项近期基线的下载路径，其余基线由原始签名包回放和客户端 fixture 覆盖。
+将 run/attempt、清单、有序补丁身份及隐去设备标识的日志一起留存。
 
 向 #801 汇报受控样本时列出样本数，按新任务去重。分别计算初选差分数 / 有效初选数、成功进入全包回退的差分任务数 / 初选差分数，并分列 intent 已保存、已入队、已验证和已安装。安装器 intent 或后来观察到目标版本，都不足以单独证明差分安装成功。下载量分列 patch、full、失败前已下载字节与重试；构建及镜像回读单列。未采集到的数据留空。
 
@@ -299,7 +328,7 @@ stage 和 publish 分别在两台 origin 的部署锁内读取证据；公开 UR
 1. Keycloak `wotbtools-android` public client 与 private-scheme redirect 可用，认证走 PKCE。
 2. `/api/users/profile` 真实 OPTIONS：Origin 为 staging evidence 的 `runtimeOrigin`（3.0 起 `http://127.0.0.1:21653`，2.x 为 appassets），Authorization 等请求头允许，GET/POST/PUT/PATCH/DELETE/OPTIONS 允许；ACAO 必须精确等于该 origin，不能是 wildcard，不启用 credentialed CORS。无 Bearer 的同一路由 GET 必须返回 401 且携带正确 CORS，证明 backend 可达。`deploy/tx/Caddyfile` 同时放行两个 exact origin（`@android` 与 `@androidLoopback`，字段逐一相同，`validate-caddy-config.sh` 对两者做同样校验）；新 origin 的 Caddy 改动必须在 publish 前已部署（自动续跑不等待该部署；未完成时 CORS readiness 会 fail-closed，之后对同一 immutable candidate 做 recovery publish）。
 3. APK 资产源是**本机路径** `/agent-assets`（bundle identity 钉死，见 `android_contract.py`），由 Native `AgentAssetProxy` 直连对象存储。publish 从已验证的 immutable release tag 中读取候选 APK 对应的 `AgentAssetProxy.kt`，只接受 Alibaba origin `https://assets.wotbtools.com`（新版本）或 legacy COS origin `https://wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com`（旧 staged APK），再对相应 origin 的 `index.json` 执行 GET 并要求返回 JSON object。这样 main 前进不会让旧 staged APK 错探新 origin。Native 资产请求不受 CORS 约束；gateway `/agent-assets` 只服务仍使用 legacy gateway identity 的旧 APK。详见 [资产源运维说明](../operations/agent-asset-origin.md)。
-4. `ANDROID_MIN_SUPPORTED_VERSION_CODE >= 3015003` 且不超过 `latestVersionCode`；实际生效值由 repository variable 决定。Native Bridge 保持 v3。
+4. `ANDROID_MIN_SUPPORTED_VERSION_CODE` 须满足 cutover 守卫（由仓库变量决定，当前为 `6000000`）且不超过候选 `latestVersionCode`；当前 Native Bridge 为 v4。
 
 Native Bearer runtime 请求头集合为 Authorization、Content-Type、Content-Encoding、Accept；Content-Encoding 用于 AI gzip。跨站 Cookie 和 WebView Keycloak 不属于这条发布链。
 
@@ -316,15 +345,17 @@ Native Bearer runtime 请求头集合为 Authorization、Content-Type、Content-
 3. 合并 main → 自动 stage（构建/签名/上传/seed/tag/evidence，不写 `version.json`）；若该 PR 同时带有基础设施改动（例如 Caddy），由对应的 main-only workflow 在合并后自动部署。自动续跑**不等待**它：两者并行，publish 的 readiness 会在基础设施未就绪时 fail-closed；
 4. 该 PR 合并触发的自动 stage 成功后，`Android Auto Publish` 自动续跑 `mode=publish, version=<新版本>` 写新 manifest（publish 身份核验不变）；自动 dispatch 失败或需要幂等重跑时，仍用 `workflow_dispatch(mode=publish, version=<新版本>)` 做 recovery。真机测试不再阻塞这一步。
 
-设置变量本身**不动** production `version.json`，因此**不会立刻**强制线上旧客户端更新——真正影响客户端的 commit point 仍是 publish 最后写入 `version.json`。但变量设为 `X×1_000_000` 之后，**不要再 stage / publish 任何低于该门槛的旧 major 候选**；这是有意的 cutover。若顺序搞错导致 stage fail-closed，修好变量后对同一版本幂等重跑即可（恢复路径，不是正常流程）——floor 守卫在 stage preflight 就失败，发生在任何 immutable artifact 之前，版本未被消耗。
+设置变量本身**不动** production `version.json`，因此**不会立刻**强制线上旧客户端更新——真正影响客户端的 commit point 仍是 publish 最后写入 `version.json`。但变量设为 `X×1_000_000` 之后，**不要再 stage / publish 任何低于该门槛的旧 major 候选**；这是有意的 cutover。典型后果：`6000000` 提前设定后，仍在队列中的 5.14.1 候选会在 stage preflight 的 `guard_min_supported` 被直接拒绝，不用等到 6.0.0 合并或发布；这类低版本改动应并入当前 major 候选（或后续 6.0.x），不要单独发布。若顺序搞错导致 stage fail-closed，修好变量后对同一版本幂等重跑即可（恢复路径，不是正常流程）——floor 守卫在 stage preflight 就失败，发生在任何 immutable artifact 之前，版本未被消耗。
 
-客户端语义（`MainActivity.onVersionReady`，读 `version.json`）：`installedVersionCode < minSupportedVersionCode` ⇒ **强制更新**屏（阻塞入口）；`installedVersionCode < latestVersionCode` ⇒ 仅可选更新提示；其余不动。
+客户端语义（`UpdateCoordinator.classify` 分类、`MainActivity.onUpdateStateChanged` 投影，读取 `version.json`）：`installedVersionCode < minSupportedVersionCode` ⇒ **强制更新**屏（阻塞入口）；`installedVersionCode < latestVersionCode` ⇒ 仅可选更新提示；其余不动。
 
-- **5004000（5.4.0；2026-11-14 用户要求，随本候选 publish 生效）** —— 用户指令的 minor 强制更新例外：生产全体客户端（≤5.1.0）内置 bundle 早于 2026-11-11 dataset id `_` 字符集放宽，资产 origin 的 `11.21.0_1` 使其版本选择器整目录 fail-closed（用户反馈「版本列表加载失败」）；且前端已只支持 Native Bridge 4，`guard_min_supported` fail-closed 要求 floor 强制 bridge-3 客户端升级。目标为 `latestVersionCode = minSupportedVersionCode = 5004000`（候选 versionCode）。仓库变量已在 5.4.0 候选 stage 前设置（2026-11-14）；设置变量不等于线上门槛已生效。
+现行及历史强制更新门槛记录：
 
-- **4001000（4.1.0；2026-11-04 用户明确要求，随候选 publish 生效）** —— 用户选择 minor 版本强制更新例外，要求低于 4.1.0 的客户端升级，以取得完整场景立体结构。仓库变量需在该候选合并前设置；设置变量不等于线上门槛已生效。
-
-- **3017007（3.17.7；2026-10-27 用户要求，随本候选 publish 生效）** —— 用户指令的 patch 强制更新例外延续：所有低于 3.17.7 的客户端必须升级，以取得隐藏段（盲炮）掉血在二次点亮兑现的血量链修复。目标为 `latestVersionCode = minSupportedVersionCode = 3017007`；设置仓库变量或完成 stage 均不代表该门槛已经对线上客户端生效。
+- **6000000（6.1.0，Publish 写入 production `version.json` 后正式生效）**。版本比较改到客户端。退役旧计算端点前回读正式清单核对该下限。
+- **5004001（5.4.1）**。Native Bridge v3 → v4 切换及客户端内置 bundle 放宽 dataset id `_` 字符集。
+- **5004000（5.4.0，2026-11-14）** —— minor 强制更新例外：旧版（≤5.1.0）内置 bundle 早于 2026-11-11 dataset id `_` 字符集放宽，资产 origin 的 `11.21.0_1` 导致版本列表加载失败，同时配合前端切换至 Native Bridge v4。
+- **4001000（4.1.0，2026-11-04）** —— minor 强制更新例外：要求低于 4.1.0 的客户端升级以获取完整场景立体结构。
+- **3017007（3.17.7，2026-10-27）** —— patch 强制更新例外：要求低于 3.17.7 的客户端升级以获取隐藏段（盲炮）掉血在二次点亮兑现的血量链修复。
 
 ## Rollout 与验证
 
@@ -357,8 +388,8 @@ CI 还构建 debug APK，验证本地启动/Bridge/replay 合约及离线 bundle
 
 **回滚**：floor 一旦为 `3000000` 或更高，2.x 不再是合法的生产回滚目标；`version.json` 也不能指回 2.x、不能复用已存在的 immutable release tag、不能手工上传 APK。
 
-- **Tier A（首选）**：只换引擎——写一个 System WebView 版适配器，加载同一 `http://127.0.0.1:21653`（AndroidX `addWebMessageListener` 支持 IP + 端口的 origin rule），复用 LocalRuntimeServer 与全部 Native 能力，补 `onRenderProcessGone`。contract v3 / 前端 / CORS 都不变，因此不触发 bridge gate；发布一个高于当前 production 的新版本，版本等级按实际修复严重度重新分类，floor 按上文版本规则计算；同 major 的 minor/patch 不抬 floor，跨 major 的候选继承对应 major 的强制升级义务。
-- **Tier B（最后手段）**：恢复 appassets + WebViewAssetLoader runtime。contract 的 origin 再次改变，必须 bridge 4、前端 `[4]`；发布版本与 floor 按上文 wire breaking 的 major 规则计算，且依赖 Caddy 仍保留 appassets CORS（因此不要急于删除 `@android`）。
+- **Tier A（首选）**：只换引擎——写一个 System WebView 版适配器，加载同一 `http://127.0.0.1:21653`（AndroidX `addWebMessageListener` 支持 IP + 端口的 origin rule），复用 LocalRuntimeServer 与全部 Native 能力，补 `onRenderProcessGone`。contract 保持当前 v4、前端与 CORS 都不变，因此不触发 bridge gate；发布一个高于当前 production 的新版本，版本等级按实际修复严重度重新分类，floor 按上文版本规则计算；同 major 的 minor/patch 不抬 floor，跨 major 的候选继承对应 major 的强制升级义务。
+- **Tier B（最后手段）**：恢复 appassets + WebViewAssetLoader runtime。contract 的 origin 再次改变，必须递增至下一个更高的 `bridgeVersion`（例如 v5）并同步前端声明；发布版本与 floor 按上文 wire breaking 的 major 规则计算，且依赖 Caddy 仍保留 appassets CORS（因此不要急于删除 `@android`）。
 
 ## 签名与基础设施
 

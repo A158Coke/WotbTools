@@ -1,4 +1,7 @@
-import { assetProvider } from './assetProvider.js'
+import { fetchTankJsonCached } from './agentData.js'
+import { mapLimit } from './playback/util.js'
+
+const PITCH_LIMITS_CONCURRENCY = 6
 
 export interface PitchRange {
   dep: number
@@ -17,7 +20,15 @@ export interface PitchLimitVehicle {
   tank_id: number
 }
 
-export async function buildPitchLimits(vehicles: readonly PitchLimitVehicle[] | null | undefined): Promise<Record<string, PitchRange>> {
+function abortReasonOf(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('Aborted', 'AbortError')
+}
+
+export async function buildPitchLimits(
+  vehicles: readonly PitchLimitVehicle[] | null | undefined,
+  signal?: AbortSignal,
+): Promise<Record<string, PitchRange>> {
+  if (signal?.aborted) throw abortReasonOf(signal)
   const limits: Record<string, PitchRange> = {}
   const byTank = new Map<number, string[]>()
   for (const v of vehicles || []) {
@@ -29,10 +40,13 @@ export async function buildPitchLimits(vehicles: readonly PitchLimitVehicle[] | 
   }
   if (!byTank.size) return limits
   const tankRange = new Map<number, PitchRange>()
-  await Promise.all([...byTank.keys()].map(async (tid) => {
+  const stopped = () => Boolean(signal?.aborted)
+  await mapLimit([...byTank.keys()], PITCH_LIMITS_CONCURRENCY, async (tid) => {
+    if (stopped()) return
     try {
-      const data = await assetProvider.json<{ configs?: TankPitchConfig[] | null }>(`/tank/${tid}.json`)
-      const cfgs = data.configs || []
+      const data = await fetchTankJsonCached<{ configs?: TankPitchConfig[] | null }>(tid, signal)
+      if (stopped()) return
+      const cfgs = data?.configs || []
       const pl = cfgs.length ? cfgs[cfgs.length - 1].pitch_limits : null
       if (pl && pl.max != null && pl.min != null) {
         tankRange.set(tid, {
@@ -43,8 +57,9 @@ export async function buildPitchLimits(vehicles: readonly PitchLimitVehicle[] | 
           ...(pl.transition != null ? { transition: pl.transition } : {}),
         })
       }
-    } catch { /* 数据缺失：该玩家保持空锚定 */ }
-  }))
+    } catch { /* 数据缺失保留空锚定；取消由下方统一抛出 */ }
+  }, stopped)
+  if (signal?.aborted) throw abortReasonOf(signal)
   for (const [tid, names] of byTank) {
     const range = tankRange.get(tid)
     if (!range) continue

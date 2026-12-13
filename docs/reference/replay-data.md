@@ -342,7 +342,7 @@ pickle: (arenaUniqueId: int, protobuf_bytes: bytes)
 | 2   | varint    | 1     | `1781873219`  | 战斗开始 Unix 秒              | 否                       |
 | 3   | varint    | 1     | `2`           | **胜方队伍**（1 或 2）          | 是 → `Battle.winnerTeam` |
 | 4   | varint    | 1     | `1`           | 未知 — 小整数                 | 否                       |
-| 5   | varint    | 1     | `295`         | 未知 — 中整数                 | 否                       |
+| 5   | varint    | 1     | `295`         | **结算战斗时长**（秒）               | 是 → `result_duration_secs`（`Battle.settlementDurationSec` / `Battle.durationS` 优先来源） |
 | 8   | sub_msg   | 1     | (24字段)        | **录像者自身战绩**（结构同 #301→#2） | 否                       |
 | 9   | varint    | 1     | `2`           | 未知 — 恒为 2                | 否                       |
 | 11  | bytes     | 1     | (空)           | 空字节字段                    | 否                       |
@@ -407,16 +407,16 @@ pickle: (arenaUniqueId: int, protobuf_bytes: bytes)
 | **#16**  | —                    | varint  | 次数 | `1`-`3`                  | 未知 — HE/溅射命中？               | 否                     |
 | **#17**  | `F_ENEMIES_DMG = 17` | varint  | 人数 | `1`-`5`                  | **击伤敌方数**（不同目标）             | 是                     |
 | **#18**  | `F_KILLS = 18`       | varint  | 人数 | `1`-`3`                  | **击杀数**                     | 是                     |
-| **#23**  | —                    | varint  | 经验 | `418`-`2527`             | **基础经验**（不含加成）              | 否                     |
-| **#24**  | —                    | varint  | —  | `63`-`295`               | 未知 — 小累计值                   | 否                     |
-| **#25**  | —                    | varint  | —  | `280428036`              | 内部 accountId（关联 #301→#1）    | 否                     |
+| **#23**  | —                    | varint  | 经验 | `418`-`2527`             | **基础经验**（不含加成）              | 是 → `PlayerResult.xp`（不进入公共展示列） |
+| **#24**  | —                    | varint  | 秒  | `63`-`295`               | **lifeTime**（结算存活/阵亡秒值）       | 是 → `PlayerResult.settlementLifeTimeSec`（死亡时间唯一权威） |
+| **#25**  | —                    | varint  | —  | `280428036`              | **killer result/entity ID**（关联 #301→#1） | 是 → `PlayerResult.settlementKillerResultEntityId` |
 | **#32**  | —                    | varint  | —  | `32`-`477`               | 点亮/活动分数？                    | 否                     |
 | **#33**  | —                    | varint  | —  | `40`-`120`               | 关联 #32                      | 否                     |
 | **#101** | `F_ACCOUNT = 101`    | varint  | —  | `3100730745`             | **accountId**（Wargaming ID） | 是                     |
 | **#102** | `F_TEAM = 102`       | varint  | —  | `1` / `2`                | **队伍**                      | 是                     |
 | **#103** | `F_TANK = 103`       | varint  | —  | `4481`                   | **车辆 ID**（tankId）           | 是                     |
 | **#105** | `F_DEATH_REASON = 105` | varint | — | `-1`（存活 sentinel）      | **deathReason**：`-1`=存活 sentinel，其它=阵亡原因 | 是 → `deathReasonRaw` |
-| **#106** | —                    | varint  | 银币 | `68600`-`542712`         | **获得银币**                    | 否（已移除）                |
+| **#106** | —                    | varint  | 银币 | `68600`-`542712`         | **获得银币**                    | 是 → `PlayerResult.credits`（不进入公共展示列） |
 | **#107** | —                    | varint  | —  | `1104555167`             | 未知 — 大整数，类似哈希               | 否                     |
 | **#116** | —                    | varint  | —  | `262392`                 | 未知                          | 否                     |
 | **#117** | `F_BLOCKED = 117`    | varint  | HP | `410`-`1620`             | **跳弹/未击穿伤害**（装甲阻挡）          | 是                     |
@@ -431,7 +431,7 @@ pickle: (arenaUniqueId: int, protobuf_bytes: bytes)
 
 ### 字段 #106 说明
 
-`#106` 的值域（`68600`-`542712`）与银币数量级吻合，此前被解析为 `credits`（已移除）。其数值约为基础经验（#23）的 `20-200`
+`#106` 的值域（`68600`-`542712`）与银币数量级吻合，由上游解析并写入 `PlayerResult.credits`（不进入公共展示与导出列）。其数值约为基础经验（#23）的 `20-200`
 倍，取决于加成/高级账号。
 
 ---
@@ -549,7 +549,8 @@ pickle: (arenaUniqueId: int, protobuf_bytes: bytes)
 | `n_hits_received`             | 整数  | `PlayerResult.nHitsReceived`             | 次数    | #12                                                                             |
 | `n_penetrations_received`     | 整数  | `PlayerResult.nPenetrationsReceived`     | 次数    | #15                                                                             |
 | `n_enemies_damaged`           | 整数  | `PlayerResult.nEnemiesDamaged`           | 人数    | #17                                                                             |
-| ~~`platoon_label`~~             | —     | 已删除（PR147：field2 是 prebattle/training-room 分组 ID，非排/小队；A/B/C 排标签为错误业务语义） | — |推导）                                                          |
+| `rank`                        | 整数/空 | `PlayerResult.rank`                      | —     | 军阶（来自上游 `parseResult.players[].rank`，缺省为空）                              |
+| ~~`platoon_label`~~             | —     | 已删除（PR147：field2 是 prebattle/training-room 分组 ID，非排/小队；A/B/C 排标签为错误业务语义） | — | — |
 
 > **B6 列退役**：`alpha_damage`、`contribution`、`kast`、`impact`、`traded_deaths`、
 > `victory_points_seized` 已从公共列移除；`tank_id`/`account_id` 不再是列，改由响应行的
@@ -580,7 +581,9 @@ pickle: (arenaUniqueId: int, protobuf_bytes: bytes)
 | `pens`                | 整数  | Sum                      | 次数   |
 | `enemies_damaged_avg` | 浮点数 | `enemiesDamaged/battles` | 人数/场 |
 | `multi_damage_rate`   | 浮点数 | `PerformanceMetricsCalculator.compute` 按 accountId 合并 | %  | 多伤率（无 HP 已知场次时 null → 前端 `--`）      |
-| `tanks`               | 结构化数组 | `Agg.vehicleUsage()`：`[{tankId, battles}]`（按场次降序 → tankId 升序） | —    | 车辆名称属 Tank Knowledge，由展示层（Excel / 客户端）解析 |
+| `tanks`               | 结构化数组 | `Agg.vehicleUsage()`：`[{tankId, battles}]`（按场次降序 → `tankId` 十进制字符串序） | —    | 车辆名称属 Tank Knowledge，由展示层（Excel / 客户端）解析 |
+| `earned_total`        | 整数  | Sum（`victoryPointsEarned`） | 点数   | 争霸赛获取点数合计                                        |
+| `earned_avg`          | 浮点数 | `earned/battles`         | 点数/场 | 争霸赛场均获取点数                                        |
 
 ---
 
@@ -594,8 +597,8 @@ pickle: (arenaUniqueId: int, protobuf_bytes: bytes)
 | 时间戳   | **Unix 秒** | 自 1970-01-01 起的秒数                                     |
 | 次数/计数 | **次**      | 射击/命中/击杀/人数                                           |
 | 百分比   | **%**      | `0.0-100.0`                                           |
-| 银币    | **银币**     | 字段 #106（未使用）                                          |
-| 经验    | **经验**     | 字段 #23（未使用）                                           |
+| 银币    | **银币**     | 字段 #106（已解析为 `PlayerResult.credits`，不进入公共展示列）  |
+| 经验    | **经验**     | 字段 #23（已解析为 `PlayerResult.xp`，不进入公共展示列）        |
 
 ---
 
@@ -624,7 +627,6 @@ EntityLeave / damage threshold 自行计算。
 
 ### 3. 未解析的潜在有用数据
 
-- `#301→#2→#23` — 基础经验
 - `#301→#2→#1` — 单独统计的点亮协助分量
 - `#150` — 丰富的分车统计/成就事件
 - `#302` — MVP 排行数据

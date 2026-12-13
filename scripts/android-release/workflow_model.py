@@ -1,6 +1,6 @@
 """Resolve the split Android release workflows into the original logical model.
 
-The release protocol lives in one orchestrator plus three workflow_call
+The release protocol lives in one orchestrator plus reusable
 workflows, with every inline shell block in a step script. Tests should keep
 asserting the protocol rather than the file layout, so they load the model.
 """
@@ -15,6 +15,7 @@ JOB_WORKFLOWS = {
     "stage": "android-stage.yml",
     "publish_gate": "android-publish-gate.yml",
     "publish": "android-publish.yml",
+    "backfill": "android-backfill.yml",
 }
 _RUN_PATH = re.compile(r'/scripts/android-release/steps/([^"]+\.sh)"')
 

@@ -43,7 +43,7 @@ function highlightFixture() {
   glb.add(targetMesh); glb.position.z = -50; scene.add(glb); scene.updateMatrixWorld(true)
   const vehicle = { glb, def: { eid: 1, tank_id: 1 }, glbParts: { poseT: new THREE.Matrix4(), poseG: new THREE.Matrix4() } }
   const ready = vi.fn()
-  const frame = { scene, camera, vehicle, tankData: { model_url: 'fixture', model_origins: { track: [0, 0, 0], turret: [0, 0, 0] } }, config: {}, shell: AP, caliber: 100, penMul: 1, thickMul: 1, onReady: ready, occluderRoots: [glb] }
+  const frame = { scene, camera, vehicle, tankData: { model_url: 'fixture', model_origins: { track: [0, 0, 0], turret: [0, 0, 0] } }, config: { turret_node: 1, gun_node: 1 }, shell: AP, caliber: 100, penMul: 1, thickMul: 1, onReady: ready, occluderRoots: [glb] }
   const effect = createArmorHighlight({ renderer, assetProvider: { bytes: async () => new Uint8Array() } })
   return { scene, camera, glb, renderer, effect, frame, ready, scissor, color, viewport }
 }
@@ -59,13 +59,13 @@ describe('armor renderer execution', () => {
     const f = highlightFixture()
     await readyHighlight(f)
     f.effect.render(f.frame)
-    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene)).toHaveLength(0)
+    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene), '[827:no-world-depth]').toHaveLength(0)
     const wall = new THREE.Mesh(new THREE.BoxGeometry(8, 8, 2), new THREE.MeshBasicMaterial())
     wall.position.z = -20; f.scene.add(wall); f.scene.updateMatrixWorld(true)
     f.frame.occluderRoots = [f.glb, wall]
     f.renderer.render.mockClear()
     f.effect.render(f.frame)
-    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene)).toHaveLength(1)
+    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene), '[827:world-depth-with-wall]').toHaveLength(1)
     expect(f.glb.children[0].layers.mask & (1 << 2)).toBe(0)
     expect(wall.layers.mask & (1 << 2)).not.toBe(0)
     const moving = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshBasicMaterial())
@@ -142,10 +142,10 @@ describe('armor renderer execution', () => {
     const newDispose = resized.map(rt => { const fn = vi.fn(); rt.addEventListener('dispose', fn); return fn })
     f.glb.position.z = -50; f.scene.updateMatrixWorld(true)
     for (let i = 0; i < 89; i++) f.effect.render(f.frame)
-    expect(newDispose.map(fn => fn.mock.calls.length)).toEqual([0, 0])
+    expect(newDispose.map(fn => fn.mock.calls.length), '[827:rt-before-shrink-boundary]').toEqual([0, 0])
     f.renderer.setRenderTarget.mockClear()
     f.effect.render(f.frame)
-    expect(newDispose.map(fn => fn.mock.calls.length)).toEqual([1, 1])
+    expect(newDispose.map(fn => fn.mock.calls.length), '[827:rt-at-shrink-boundary]').toEqual([1, 1])
     const shrunk = f.renderer.setRenderTarget.mock.calls.map(([rt]) => rt).filter(Boolean)
     expect(shrunk[0].width).toBeLessThan(resized[0].width)
     expect(stats.rt).toMatchObject({ width: shrunk[0].width, height: shrunk[0].height, creates: 6, resizes: 4, disposes: 4 })
@@ -218,4 +218,52 @@ describe('armor renderer execution', () => {
     expect(f.color.getHex()).toBe(0x123456)
     f.effect.dispose(); oldTarget.dispose()
   })
+})
+
+function renderTargetAt(f, distance, frames = 1) {
+  f.glb.position.z = -distance
+  f.scene.updateMatrixWorld(true)
+  f.renderer.setRenderTarget.mockClear()
+  for (let i = 0; i < frames; i++) f.effect.render(f.frame)
+  return f.renderer.setRenderTarget.mock.calls.findLast(([target]) => target)?.[0]
+}
+
+it('requires 90 uninterrupted frames at a quarter of the allocated bucket area', async () => {
+  const f = highlightFixture()
+  try {
+    await readyHighlight(f)
+    // 从最小目标开始，确认两种需求分别落在 128、192 和 256 的正方形 bucket。
+    const small = renderTargetAt(f, 50)
+    const medium = renderTargetAt(f, 42)
+    const large = renderTargetAt(f, 30)
+    expect([small.width, small.height, medium.width, medium.height, large.width, large.height])
+      .toEqual([128, 128, 192, 192, 256, 256])
+
+    expect(renderTargetAt(f, 42, 90), '[827:rt-over-quarter]').toBe(large)
+    expect(renderTargetAt(f, 50, 60)).toBe(large)
+    expect(renderTargetAt(f, 42)).toBe(large)
+    expect(renderTargetAt(f, 50, 89), '[827:rt-interrupted-streak]').toBe(large)
+    const shrunk = renderTargetAt(f, 50)
+    expect(shrunk, '[827:rt-quarter-shrink]').not.toBe(large)
+    expect([shrunk.width, shrunk.height]).toEqual([128, 128])
+  } finally {
+    f.effect.dispose()
+  }
+})
+
+it('starts the shrink window over after the render targets are released', async () => {
+  const f = highlightFixture()
+  try {
+    await readyHighlight(f)
+    const beforeRelease = renderTargetAt(f, 30)
+    expect(renderTargetAt(f, 50, 89), '[827:rt-before-release]').toBe(beforeRelease)
+    f.effect.releaseRenderTargets()
+
+    const recreated = renderTargetAt(f, 30)
+    expect(recreated).not.toBe(beforeRelease)
+    expect(renderTargetAt(f, 50, 89), '[827:rt-after-release-limits]').toBe(recreated)
+    expect(renderTargetAt(f, 50), '[827:rt-after-release-shrink]').not.toBe(recreated)
+  } finally {
+    f.effect.dispose()
+  }
 })

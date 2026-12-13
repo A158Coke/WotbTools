@@ -1,4 +1,4 @@
-import { computed, nextTick, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, watch } from 'vue'
 import type { Ref } from 'vue'
 import { buildKillTicks, buildShotTicks } from '../utils/playbackShortcuts.ts'
 import { usePlaybackVehicleSelection } from '../composables/usePlaybackVehicleSelection.js'
@@ -304,12 +304,20 @@ export function bpE(S: BpEParts, props: BpEProps): void {
       })
   })
 
+  let observedHud: Element | null = null
   watch([S.uiHidden, () => S.uiPrefs.showTopbar, () => S.uiPrefs.showBaseStatus, () => hudBaseStates.value.length], async () => {
+    const prevHud = observedHud ?? S.pbRoot.value?.querySelector('.pb-hud') ?? null
     await nextTick()
-    const hud = S.pbRoot.value?.querySelector('.pb-hud')
-    if (hud && S.stageResizeObserver) S.stageResizeObserver.observe(hud)
+    const hud = S.pbRoot.value?.querySelector('.pb-hud') ?? null
+    const observer = S.stageResizeObserver
+    if (observer) {
+      if (prevHud && prevHud !== hud) observer.unobserve(prevHud)
+      if (hud && hud !== prevHud) observer.observe(hud)
+    }
+    observedHud = hud
     S.writeSquareAvailHeight()
   })
+  onBeforeUnmount(() => { observedHud = null })
 
   const mapStyle = computed(() => ({
     '--pb-map-aspect': `${S.mapView.value.W} / ${S.mapView.value.H}`,

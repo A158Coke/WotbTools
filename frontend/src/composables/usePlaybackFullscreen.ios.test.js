@@ -1,8 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { usePlaybackFullscreen } from './usePlaybackFullscreen.ts'
-import { effectScope } from 'vue'
-import { flush, stubBrowserApis, stubMatchMedia } from '../test/usePlaybackFullscreenTestHelpers.js'
+import { flush, mountFullscreen, stubBrowserApis, stubMatchMedia } from '../test/usePlaybackFullscreenTestHelpers.js'
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
 const IPAD_DESKTOP = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
@@ -10,13 +8,7 @@ const DESKTOP = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (K
 
 function mountPseudoOnIos({ userAgent = IPHONE, maxTouchPoints = 5 } = {}) {
   vi.stubGlobal('navigator', { userAgent, maxTouchPoints })
-  const root = document.body.lastElementChild
-  const scope = effectScope()
-  let api
-  scope.run(() => {
-    api = usePlaybackFullscreen({ target: () => root, preferPseudo: true })
-  })
-  return { api, root, stop: () => scope.stop() }
+  return mountFullscreen({ preferPseudo: true })
 }
 
 afterEach(() => {
@@ -48,13 +40,11 @@ describe('usePlaybackFullscreen iOS pseudo fullscreen', () => {
     } finally { stop() }
   })
 
-  it('locks page scroll on entry and restores the saved offset on exit', () => {
+  it('locks page scroll on entry and restores the saved offset on exit', async () => {
     stubMatchMedia()
     stubBrowserApis({ fullscreen: false })
-    const scrollTo = vi.fn()
-    const scrollToDesc = Object.getOwnPropertyDescriptor(window, 'scrollTo')
-    Object.defineProperty(window, 'scrollTo', { configurable: true, value: scrollTo })
-    Object.defineProperty(window, 'scrollY', { configurable: true, value: 180 })
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    vi.stubGlobal('scrollY', 180)
     const { api, stop } = mountPseudoOnIos()
     try {
       api.toggleFullscreen()
@@ -66,11 +56,35 @@ describe('usePlaybackFullscreen iOS pseudo fullscreen', () => {
       expect(document.body.style.position).toBe('')
       expect(document.body.style.top).toBe('')
       expect(document.documentElement.style.overflow).toBe('')
+      expect(scrollTo).not.toHaveBeenCalled()
+      await flush()
       expect(scrollTo).toHaveBeenCalledWith(0, 180)
+    } finally { stop() }
+  })
+
+  it('preserves the desktop shell scroll position across a same-tick handoff', async () => {
+    stubBrowserApis({ fullscreen: false })
+    document.documentElement.classList.add('desktop-shell')
+    document.body.innerHTML = '<div id="app"><main class="app-main"></main></div>'
+    const main = document.querySelector('.app-main')
+    main.scrollTop = 240
+    const first = mountPseudoOnIos()
+    const second = mountPseudoOnIos()
+    try {
+      first.api.toggleFullscreen()
+      main.scrollTop = 0
+      first.api.exitOwnedFullscreen()
+      second.api.toggleFullscreen()
+      await flush()
+      expect(main.scrollTop).toBe(0)
+      expect(document.body.style.position).toBe('fixed')
+      second.api.exitOwnedFullscreen()
+      await flush()
+      expect(main.scrollTop).toBe(240)
     } finally {
-      stop()
-      if (scrollToDesc) Object.defineProperty(window, 'scrollTo', scrollToDesc)
-      else delete window.scrollTo
+      first.stop()
+      second.stop()
+      document.documentElement.classList.remove('desktop-shell')
     }
   })
 

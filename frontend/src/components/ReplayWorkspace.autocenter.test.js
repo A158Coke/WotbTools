@@ -179,6 +179,50 @@ describe('ReplayWorkspace 回放视窗自动居中', () => {
     wrapper.unmount()
   })
 
+  it('desktop-shell 下按 .app-main 可视高度判定，且占位符替换后仅 bottom 变大或越底边也不跳过居中', async () => {
+    const shell = document.createElement('div')
+    shell.id = 'app'
+    const main = document.createElement('main')
+    main.className = 'app-main'
+    Object.defineProperty(main, 'clientHeight', { value: 820, configurable: true })
+    main.getBoundingClientRect = () => ({ top: 0, bottom: 820, height: 820, left: 0, right: 1440, width: 1440, x: 0, y: 0, toJSON: () => ({}) })
+    shell.append(main)
+    document.body.append(shell)
+    document.documentElement.classList.add('desktop-shell')
+    try {
+      const wrapper = mountWorkspace('data')
+      await flushPromises()
+      Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true })
+      await switchTo(wrapper, '3d')
+      const before = scrollCalls.length
+      const pane = wrapper.get('[data-testid="ws-3d"]').element
+      const placeholder = document.createElement('div')
+      placeholder.setAttribute('data-pane-placeholder', 'true')
+      pane.append(placeholder)
+
+      // 占位符 720px 高，top=50 -> bottom=770 <= 820，第一次按 center 居中
+      paneTop.set(pane, 50)
+      paneHeights.set(pane, 720)
+      roCallbacks.forEach((ro) => ro.el === pane && ro.cb([]))
+      moCallbacks.forEach((mo) => mo.cb([]))
+      expect(scrollCalls.length).toBe(before + 1)
+      expect(lastBlock()).toBe('center')
+
+      // 替换为真实 3D 视窗：top 保持 50，但高度增至 840（> .app-main 820 且 < window.innerHeight 900）
+      // 必须重新触发居中且按 .app-main 高度判定为 start
+      paneHeights.set(pane, 840)
+      placeholder.remove()
+      roCallbacks.forEach((ro) => ro.el === pane && ro.cb([]))
+      moCallbacks.forEach((mo) => mo.cb([]))
+      expect(scrollCalls.length).toBe(before + 2)
+      expect(lastBlock()).toBe('start')
+      wrapper.unmount()
+    } finally {
+      document.documentElement.classList.remove('desktop-shell')
+      shell.remove()
+    }
+  })
+
   it('切走时撤销未完成的等待（迟到的就绪不再触发滚动）', async () => {
     const wrapper = mountWorkspace('data')
     await flushPromises()
@@ -190,6 +234,19 @@ describe('ReplayWorkspace 回放视窗自动居中', () => {
     paneHeights.set(pane, 400)
     roCallbacks.forEach((ro) => ro.el === pane && ro.cb([]))
     moCallbacks.forEach((mo) => mo.cb([]))
+    expect(scrollCalls.length).toBe(before)
+    wrapper.unmount()
+  })
+
+  it('等待就绪期间用户按下指针或滚轮后取消迟到的自动居中（不劫持点击）', async () => {
+    const wrapper = mountWorkspace('data')
+    await flushPromises()
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true })
+    await switchTo(wrapper, 'playback')
+    const before = scrollCalls.length
+
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    setStage(wrapper, { height: 500, ready: true })
     expect(scrollCalls.length).toBe(before)
     wrapper.unmount()
   })

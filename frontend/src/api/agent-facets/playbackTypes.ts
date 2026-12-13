@@ -123,6 +123,11 @@ export interface AgentPlaybackShot {
   leg_secs?: number[]
   shell_speed: number
   hit: boolean
+  /** 命中结果位图（method38 作者专属；他人缺省/0）。命中特效分型优先用它：
+   *  0x0008 跳弹 / 0x0010|0x0040|0x0100|0x1000 击穿族 / 其余未穿。
+   *  缺位图时 `game_hit_result` 兜底：4 = moduleDamageHit（模块损伤/瘫痪，
+   *  11.22.0 客户端定名）属穿透/伤害族。 */
+  hit_flags?: number
   ricochet: boolean
   game_hit_result: number
   damage: number
@@ -182,6 +187,17 @@ export interface AgentReloadEffectiveEvent {
   duration_s: number
 }
 
+/** 装填状态快照（上游 `reload_states`，arena subtype 15/17 的无 f2 条目）：
+ *  `duration_s` = 该状态下下一发的装填节奏时长（单发=完整装填；弹夹/弹鼓=当前生效的
+ *  装填间隔：满弹为夹内间隔、空夹为整夹/补槽时长）；`count` = 该时刻已装填发数。
+ *  开局列表 = 本方全队满弹清单，所以“整场未开火的本方车”也有可信装填遥测。 */
+export interface AgentReloadStateEvent {
+  clock: number
+  eid: number
+  duration_s: number
+  count: number
+}
+
 export interface AgentArmorStateTrack {
   eid: number
   t: number[]
@@ -219,6 +235,7 @@ export interface AgentPlaybackFacet {
   consumables?: AgentConsumableEvent[]
   module_crew_states?: AgentModuleCrewState[]
   reloads?: AgentReloadEvent[]
+  reload_states?: AgentReloadStateEvent[]
   reload_effective?: AgentReloadEffectiveEvent[]
   author_shell_timeline?: AgentAuthorShellEvent[]
   armor_states?: AgentArmorStateTrack[]
@@ -236,6 +253,17 @@ export interface AgentPlaybackFacet {
   track_repair_progress?: AgentModuleRepairProgress[]
   damage_events?: AgentDamageEvent[]
   markers?: AgentBattleMarkerEvent[]
+  /** 客户端 GAME_MODE_DATA 的模式内部名（如 `regular` / `rating` / `pure_equalizer`）。 */
+  game_mode?: string
+  /** Tier Equalizer（并驾齐驱）逐车原始系数（客户端 TIER_EQUALIZER_DATA）。
+   * `vehicle_id` 是客户端战斗局部编号域，不是实体 eid；缺省 = 非该模式/无广播。 */
+  tier_equalizer?: AgentTierEqualizerEntry[]
+}
+
+export interface AgentTierEqualizerEntry {
+  vehicle_id: number
+  armor_factor: number
+  piercing_power_factor: number
 }
 
 export interface AgentDamageEvent {

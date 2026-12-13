@@ -152,7 +152,7 @@ const total = computed(() => Number(props.duration) - Number(props.startTime))
   position: absolute;
   inset-block-end: calc(100% + var(--space-1));
   inset-inline-end: 0;
-  z-index: var(--pb-z-hud);
+  z-index: var(--pb-z-transient);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);

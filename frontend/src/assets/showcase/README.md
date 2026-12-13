@@ -1,21 +1,14 @@
 # WotBTools Showcase Assets
 
-本目录保存展示用视觉素材，不参与业务事实、地图坐标、车辆型号、战绩或 AI 证据判断。
+本目录保留早期页面现代化阶段的视觉设计参考素材（各子目录下的 `*-v1.webp` 与 `*-bg-v*.svg`），不参与业务事实、地图坐标、车辆型号、战绩或 AI 证据判断。
 
-## 当前使用范围
+## 当前状态
 
-2026-10-08 的页面现代化实验已移除全屏装饰背景层。页面、表格与表单使用语义纯色表面；插图由实际组件拥有，不再通过全局 CSS 给每页强制铺图。
+- 原 Showcase / Classic 双档主题过渡期资源已退出生产运行；本目录下的全部图片与 SVG 当前在 SPA 运行时、CSS 与构建产物中均为 **0 引用**，仅留作设计参考。
+- 现行四季主题（`spring` / `summer` / `autumn` / `winter`）的主视觉、全站环境背景与分区横幅运行时素材统一位于 `frontend/src/assets/theme/`（由 `frontend/art-source/` 经构建脚本产出），首页封面与全站环境背景按 [`docs/frontend/design-language.md`](../../../../docs/frontend/design-language.md) §2 的装饰插槽与语义 token 渲染。
 
-| 资产 | 当前用途 |
-|---|---|
-| 其余各页 `*-v1.webp` / SVG | 保留的历史设计素材，当前 SPA 不通过全局背景样式加载 |
+## 维护约定
 
-首页封面和遮罩由主题样式提供，`HomePage.vue` 的装饰伪元素将其铺满整个首页正文，包括版本入口。
-
-## 替换约定
-
-1. 素材不能替代真实 UI、按钮、数据或交互状态；装饰性 Logo / 徽标须有合法来源。
-2. 只替换目标素材；保持原路径则无需改变引用。变更文件格式或名称时，更新实际组件 import，检查引用及构建。
-3. 优先提供尺寸合适的 WebP / AVIF；确认实际产物与网络加载体积，不使用历史 PNG 体积推测当前页面负载。
-4. 检查 Desktop、Tablet、Mobile 的裁切及图片区域比例，并在 Classic / Showcase 下检查文字、焦点和操作的可读性。
-5. 历史素材仍留作设计参考，不表示当前产品启用这些背景。新增使用遵循 `docs/frontend/design-language.md` 的装饰插槽规则。
+1. 装饰性视觉素材不得替代真实 UI、按钮、数据或交互状态，且须具备合法来源。
+2. 新增或替换生产运行时主题 / 分区视觉素材应更新 `frontend/art-source/` 与 `frontend/src/assets/theme/` 的对应构建管线，并在四季主题（春 / 夏 / 秋 / 冬）及 Desktop / Tablet / Mobile 三档视口下核验裁切、对比度、焦点与操作可读性。
+3. 任何新增装饰插槽须遵循 `docs/frontend/design-language.md` §2 的装饰插槽与对比度规则。

@@ -12,7 +12,7 @@ export interface MapBasePoint {
   baseId?: string
   x: number
   y: number
-  radius?: number
+  radius?: number | null
 }
 
 export interface MapBasesEntry {
@@ -21,14 +21,7 @@ export interface MapBasesEntry {
   variants?: Record<string, { supremacy?: MapBasePoint[]; assault?: MapBasePoint[] }>
 }
 
-export function basesForVariant(
-  entry: MapBasesEntry | null | undefined,
-  variant: string | null | undefined,
-): MapBasesEntry | null {
-  if (!entry) return null
-  const picked = variant ? entry.variants?.[variant] : null
-  return picked || entry
-}
+export { basesForVariant } from '../mapBaseGeometry.js'
 
 export interface BasesData {
   meta: { friendly_team?: number | null }

@@ -29,6 +29,7 @@ export interface GpuTimer {
   readonly epoch: number
   begin(frame: number, pass: string): boolean
   end(): void
+  discardFrame(frame: number): void
   poll(): GpuSample[]
   reset(): void
   contextLost(): void
@@ -158,13 +159,34 @@ export function createGpuTimer(initialGl: WebGL2RenderingContext, maxPending = 6
     epoch++
   }
 
+  function discardFrame(frame: number): void {
+    if (active && active.frame === frame) {
+      if (status === 'available' && extension) {
+        try { gl.endQuery(extension.TIME_ELAPSED_EXT) } catch { status = 'error'; invalid++ }
+      }
+      deleteQuery(active.query)
+      active = null
+    }
+    if (pending.length) {
+      const kept: PendingQuery[] = []
+      for (const item of pending) {
+        if (item.frame === frame) deleteQuery(item.query)
+        else kept.push(item)
+      }
+      pending = kept
+    }
+    if (failed.length) {
+      failed = failed.filter(sample => sample.frame !== frame)
+    }
+  }
+
   return {
     get status() { return status },
     get pending() { return pending.length + failed.length + (active ? 1 : 0) },
     get dropped() { return dropped },
     get invalid() { return invalid },
     get epoch() { return epoch },
-    begin, end, poll, reset,
+    begin, end, discardFrame, poll, reset,
     contextLost() {
       if (status === 'destroyed' || status === 'context-lost') return
       invalid += pending.length + (active ? 1 : 0)
@@ -261,6 +283,7 @@ export function createGpuFrameTracker(sink: GpuFrameSink, maxFrames = 240) {
       renderer.domElement.removeEventListener('webglcontextrestored', restored)
     }
     failFrames('invalid')
+    frames.clear()
     timer?.destroy()
     timer = null
     renderer = null
@@ -317,8 +340,10 @@ export function createGpuFrameTracker(sink: GpuFrameSink, maxFrames = 240) {
   }
   function abortFrame(): void {
     if (!active) return
-    frames.delete(active.id)
+    const abortedId = active.id
+    frames.delete(abortedId)
     active = null
+    timer?.discardFrame(abortedId)
   }
   function reset(): void {
     timer?.reset()

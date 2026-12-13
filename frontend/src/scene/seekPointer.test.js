@@ -40,16 +40,6 @@ describe('firstIndexAfter（seek 游标语义）', () => {
   })
 })
 
-describe('playbackScene.seekTo 的游标接线（防回归）', () => {
-  const src = playbackSceneSource()
-  const seekTo = src.slice(src.indexOf('function seekTo'), src.indexOf('function seekTo') + 900)
-
-  it('façade glue：seekTo 依次接线 resetShotsTo 与 transients.rewind（行为语义见 battleRuntime.seek.test.ts）', () => {
-    expect(seekTo).toMatch(/battle\.resetShotsTo\(firstIndexAfter\(DATA\.shots, T,/)
-    expect(seekTo).toMatch(/transients\.rewind\(T\)/)
-  })
-})
-
 describe('地图边界来源（2026-11-17 用户裁示：删除旧边界带，只用客户端导出边界）', () => {
   const mapWorldSrc = readFileSync(resolve(here, 'playback/mapWorld.ts'), 'utf8')
   const sceneSrc = playbackSceneSource()

@@ -1,11 +1,12 @@
 import * as THREE from 'three'
 import type { GlbParts, GlbStaticData } from './glbParts.js'
+import type { GunRecoil } from './gunRecoil.js'
 import type { DestroyedLifeEvidence, TankDestroyedVisual } from '../tankDestroyedVisual.js'
 import type { LastKnownPose } from './lastKnown.js'
 import type { PoseGrid, PoseDef } from '../../replay-local/pose/vehiclePose.js'
 import type { TankContactShadows } from './tankContactShadows.js'
 import type { TrailState } from '../treadMarks.js'
-import type { AgentConsumableEvent, AgentModuleCrewState, AgentModuleDamageEvent, AgentModuleRepairEvent, AgentModuleRepairProgress } from '../../api/agent-facets/playbackTypes.js'
+import type { AgentConsumableEvent, AgentPlaybackShot, AgentModuleCrewState, AgentModuleDamageEvent, AgentModuleRepairEvent, AgentModuleRepairProgress } from '../../api/agent-facets/playbackTypes.js'
 import type { ObservedModuleCrewTransition } from '../../utils/battlePlaybackLoadoutV2.js'
 import type { VehicleDamageState } from '../../utils/shotComponentDamage.js'
 
@@ -34,6 +35,8 @@ export interface RuntimeVehicleDef extends PoseDef {
   tank_name?: string
   max_hp?: number
   hp?: Array<[number, number]>
+  turret_local?: number | null
+  gun_local?: number | null
   equipment?: unknown
 }
 
@@ -124,6 +127,10 @@ export interface RuntimeVehicle {
   hullGroup: THREE.Group
   glb?: THREE.Object3D | null
   glbParts?: GlbParts | null
+  gunFireTimes?: readonly number[]
+  gunRecoil?: GunRecoil
+  gunEffect?: string
+  muzzlePoint?: [number, number, number]
   suspParts?: SuspensionParts | null
   moduleTimeline?: ObservedModuleCrewTransition[]
   applyTrackDamage?: ReturnType<typeof import('./trackDamageModel.js').attachTrackDamage>
@@ -155,6 +162,7 @@ export interface TreadRuntimeParams {
 
 export interface VehicleRuntimeData {
   vehicles: RuntimeVehicleDef[]
+  shots?: readonly AgentPlaybackShot[]
   module_crew_states?: AgentModuleCrewState[] | null
   module_damage_events?: AgentModuleDamageEvent[] | null
   module_repair_events?: AgentModuleRepairEvent[] | null
@@ -185,6 +193,7 @@ export interface VehicleRuntimeDeps {
   showMarkerStatus(): boolean
   invalidate(): void
   onModelChanged?(eid: number): void
+  onGunEffectResolved?(path: string): void
   visibleAt(v: RuntimeVehicle, t: number): boolean
   replacedAt?(eid: number, t: number): boolean
   sceneLifeAt(v: RuntimeVehicle, t: number): DestroyedLifeEvidence | null
@@ -198,6 +207,8 @@ export interface VehicleRuntimeDeps {
   perfAdd?(key: string, ms: number, count?: number): void
   /** Optional sidecar budget per started load; releases its concurrency slot when exceeded. */
   trackDamageTimeoutMs?: number
+  /** Defer non-first-frame sidecars (treads, track_damage, authored muzzle) until first frame submits. */
+  deferSecondaryAssets?: boolean
 }
 
 export interface VehicleRuntimeHandle {
@@ -224,6 +235,8 @@ export interface VehicleRuntimeHandle {
   markSeekSnap(): void
   clearSnap(): void
   dispose(): void
+  disposeCacheAll?(): void
+  onFirstFrameReady?(): void
   syncContactShadow(v: RuntimeVehicle): void
 }
 

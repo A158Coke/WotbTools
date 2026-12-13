@@ -1,13 +1,22 @@
 // 一次性采集：run.mjs <scenarioId,...|all> <throttle,...> --run-id=x [--profile] [--fixture=x] [--secs=30] [--tag=x]
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { captureSoak, seekReplayTime } from './soak.mjs'
 import { root, ORIGIN, fixturePath, findChrome, launchChromeForCdp, openReplay3d, delay } from './lib.mjs'
 import { startTimelineTrace, observeSubmissionAndLayout, observeAnchorWrites } from './trace.mjs'
 import { captureName, capturePolicy, sampleRenderedStage, verifySceneResources, verifyScoredEntry, verifyScoredFrames, verifyScoredScene } from './capture-policy.mjs'
+import { beginWorkerAudit, fileDigest, openBenchmarkRuntime, pairingViewport, sha256, validatePairingIdentity, validateRegistration, verifyCandidateHost } from './runtime-capture.mjs'
 const args = process.argv.slice(2)
-const flag = (n, d) => (args.find(a => a.startsWith(`--${n}=`)) || '').split('=')[1] ?? d
+const flag = (n, d) => args.find(a => a.startsWith(`--${n}=`))?.slice(n.length + 3) ?? d
+const runtime = flag('runtime', null)
+if (runtime && args.includes('--diagnostic') && args.includes('--no-perf')) throw new Error('Choose one capture mode')
+if (runtime && !args.includes('--diagnostic') && !args.includes('--no-perf')) args.push('--no-perf')
+const repetition = Number(flag('repetition', 1))
+const requestedSpeed = Number(flag('speed', 1))
+if (!Number.isSafeInteger(repetition) || repetition < 1 || !Number.isFinite(requestedSpeed) || requestedSpeed <= 0) throw new Error('Invalid repetition or playback speed')
 const pos = args.filter(a => !a.startsWith('--'))
 if (!pos[0]) throw new Error('Usage: node run.mjs <scenario,...|all> <CPU rate,...> --run-id=x [--fixture=example] [--secs=30]')
 const perf = !args.includes('--no-perf')
@@ -19,19 +28,32 @@ const cpuMetrics = args.includes('--cpu-metrics')
 const fixture = flag('fixture', 'random-battle-example')
 const SECS = Number(flag('secs', 30))
 if (!(SECS > 0 && SECS <= 60)) throw new Error('capture duration must be in (0, 60] seconds')
+const loadSeconds = Number(flag('load-timeout', runtime ? 200 : 90))
+if (!Number.isFinite(loadSeconds) || loadSeconds < 1 || loadSeconds > 600) throw new Error('Load timeout must be in [1, 600] seconds')
 const policy = capturePolicy(args, SECS)
+const soakSeconds = Number(flag('soak-seconds', 0))
+if (!Number.isInteger(soakSeconds) || soakSeconds < 0 || soakSeconds > 1800 ||
+    (soakSeconds && (!runtime || perf || pos[0] !== 'follow-mid' || (pos[1] ?? '1') !== '1' || requestedSpeed !== 1 ||
+    !args.includes('--sample-memory') || !flag('registration') || args.includes('--probe-control')))) {
+  throw new Error('Soak requires registered follow-mid at 1×, timed score, whole-process memory and 1–1800 seconds')
+}
+const probeControl = args.includes('--probe-control')
+if (probeControl) {
+  if (!runtime || perf) throw new Error('--probe-control requires a desktop benchmark with diagnostics disabled')
+  policy.mode = 'probe-control'
+}
 const windowSize = { width: Number(process.env.VW || 1280), height: Number(process.env.VH || 720), dpr: Number(process.env.VDPR || 1) }
-const replayDigest = createHash('sha256').update(readFileSync(fixturePath(fixture))).digest('hex')
 const dataset = process.env.DATASET
 const sourceRoot = process.env.BENCH_SOURCE_ROOT || root
 const sourceSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: sourceRoot, encoding: 'utf8' }).trim()
+const workingTreeDirty = runtime && !!execFileSync('git', ['status', '--porcelain'], { cwd: sourceRoot, encoding: 'utf8' }).trim()
+const collectorSources = ['./run.mjs', './lib.mjs', './runtime-capture.mjs', './capture-policy.mjs', './trace.mjs', './soak.mjs',
+  '../../../../../frontend/scripts/browser-chrome.mjs', '../../../../../frontend/scripts/browser-page.mjs']
+if (args.includes('--sample-memory')) collectorSources.push('./windows-process-samples.ps1')
+const collectorSha256 = runtime && sha256(JSON.stringify(collectorSources.map(path => [path, sha256(readFileSync(new URL(path, import.meta.url)))])))
 const agent = JSON.parse(readFileSync(resolve(sourceRoot, 'deploy/agent/source.json'), 'utf8'))
-const fingerprint = await fetch(new URL('/wasm/' + agent.ref + '/fingerprint.json', ORIGIN))
-if (!fingerprint.ok) throw new Error('Cannot verify the served WASM fingerprint')
-const wasm = await fingerprint.json()
-if (wasm.upstream_commit !== agent.ref || wasm.tag !== agent.artifact.release) throw new Error('WASM fingerprint differs from source')
 const trackedPatch = execFileSync('git', ['diff', '--no-ext-diff', 'HEAD', '--', 'frontend/src', 'frontend/package.json', 'frontend/pnpm-lock.yaml'], { cwd: sourceRoot })
-const localTrackedPatchSha256 = process.env.BENCH_SOURCE_ROOT || !process.env.ORIGIN
+const localTrackedPatchSha256 = runtime || process.env.BENCH_SOURCE_ROOT || !process.env.ORIGIN
   ? createHash('sha256').update(trackedPatch).digest('hex') : null
 mkdirSync('out', { recursive: true })
 const tag = flag('tag', '')
@@ -46,6 +68,7 @@ const SC = {
   'rec-arcade-a1':  { cam: '录像者', t0: 125, q: 'mid', armorhl: 1, dynres: 0 },
   'rec-scoped-a0':  { cam: '录像者', t0: 95,  q: 'mid', armorhl: 0, dynres: 0 },
   'rec-scoped-a1':  { cam: '录像者', t0: 95,  q: 'mid', armorhl: 1, dynres: 0 },
+  'rec-scoped-high-a1': { cam: '录像者', t0: 95, q: 'high', armorhl: 1, dynres: 0 },
   'orbit-mid':      { cam: '固定',   t0: 60,  q: 'mid', armorhl: 0, dynres: 0, drag: 1 },
   'orbit-wheel-mid':{ cam: '自由',   t0: 60,  q: 'mid', armorhl: 0, dynres: 0, drag: 2 },
   'top-ex':         { cam: '固定',   t0: 40,  q: 'mid', armorhl: 0, dynres: 0 },
@@ -55,44 +78,164 @@ const SC = {
 }
 const ids = pos[0] === 'all' ? Object.keys(SC) : pos[0].split(',')
 const throttles = (pos[1] || '1').split(',').map(Number)
+if (throttles.some(rate => !Number.isFinite(rate) || rate < 1)) throw new Error('CPU throttle must be at least 1')
+if (flag('cdp-port-file') && ids.length * throttles.length !== 1) throw new Error('Use a fresh dedicated candidate profile for each capture')
 const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))] : null }
 for (const id of ids) {
-  for (const rate of throttles) await runScenario(id, rate)
+  for (const rate of throttles) {
+    const name = captureName({ tag: runtime ? `${runtime}_${tag}` : tag, fixture, scenario: id, rate, ...policy, viewport: windowSize })
+    const run = { name, fixture, scenario: id, rate, secs: SECS, captureMode: policy.mode, runId: policy.runId, sourceSha,
+      ...(runtime && { schemaVersion: 2, runtime, repetition, startTime: new Date().toISOString(), collectorSha256, workingTreeDirty }) }
+    const output = `out/${name}.json`
+    // 先登记试验；收集器进程中断也留下失败轮，重复 run-id 不会写坏原始数据。
+    if (runtime) writeFileSync(output, JSON.stringify({ ...run, stopReason: 'instrumentation-failure', error: 'Capture did not finish' }), { flag: 'wx' })
+    try {
+      await runScenario(id, rate, run)
+      if (run.memorySamplerError) throw stopped('instrumentation-failure', 'Requested memory sampler failed: ' + run.memorySamplerError)
+      if (runtime) run.stopReason = 'completed'
+    } catch (error) {
+      if (!runtime) throw error
+      run.stopReason = error.stopReason || 'instrumentation-failure'
+      run.error = error.message
+      process.exitCode = 1
+      console.error(name, run.stopReason, run.error)
+    }
+    if (runtime) {
+      const temporary = output + '.' + process.pid + '.tmp'
+      writeFileSync(temporary, JSON.stringify(run), { flag: 'wx' })
+      renameSync(temporary, output)
+    } else writeFileSync(output, JSON.stringify(run), { flag: 'wx' })
+  }
 }
 
-async function runScenario(id, rate) {
-  const chrome = await launchChromeForCdp(findChrome(), { gpu: true })
+function stopped(reason, message) { return Object.assign(new Error(message), { stopReason: reason }) }
+function checkedIdentity(verify, ...values) {
+  try { return verify(...values) }
+  catch (error) { throw stopped('invalid-identity', error.message) }
+}
+
+async function runScenario(id, rate, run) {
+  const name = run.name
+  const sc = SC[id]
+  if (!sc) throw new Error('Unknown scenario: ' + id)
+  const replayDigest = sha256(readFileSync(fixturePath(fixture)))
+  const registrationFile = flag('registration', null)
+  let environment, protocolSha256
+  if (registrationFile) {
+    const bytes = readFileSync(registrationFile)
+    environment = checkedIdentity(validateRegistration, JSON.parse(bytes))
+    protocolSha256 = sha256(bytes)
+  }
+  if (runtime && process.env.BENCH_ARTIFACT) run.actualArtifactSha256 = await fileDigest(process.env.BENCH_ARTIFACT)
+  const chrome = runtime ? await openBenchmarkRuntime(runtime, flag('cdp-port-file'), ORIGIN) : await launchChromeForCdp(findChrome(), { gpu: true })
+  let expired = false
+  // 断开 CDP 也能唤醒卡在 renderer 上的 Runtime.evaluate。
+  const watchdog = runtime && setTimeout(() => { expired = true; chrome.client.dispose() }, (180 + loadSeconds + SECS + soakSeconds) * 1000)
+  let sampler, samplerDone, samplerStop
+  let page
+  const networkFailures = []
+  const pendingAssets = new Map()
   try {
-    const { gpu } = await chrome.client.send('SystemInfo.getInfo')
-    const { product } = await chrome.client.send('Browser.getVersion')
-    const renderer = gpu.auxAttributes.glRenderer
-    if (!renderer || /swiftshader|llvmpipe|software|basic render/i.test(renderer)) throw new Error('Hardware GL required: ' + renderer)
+    if (runtime && args.includes('--sample-memory')) {
+      // Edge 启动器可能在完成初始化前派生真实 browser 并退出；内存采样从活跃实例的 OS PID 开始。
+      const pid = chrome.pid ? (await chrome.client.send('SystemInfo.getProcessInfo')).processInfo.find(process => process.type === 'browser')?.id
+        : Number(flag('root-pid'))
+      if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('--sample-memory requires the dedicated host root PID')
+      run.rootProcessId = pid
+      run.memorySamples = `${name}-memory.csv`
+      samplerStop = resolve('out', name + '-memory.stop')
+      if (existsSync(samplerStop)) throw new Error('Sampler stop marker already exists')
+      sampler = spawn(process.env.BENCH_POWERSHELL || 'powershell.exe', ['-NoProfile', '-File', fileURLToPath(new URL('./windows-process-samples.ps1', import.meta.url)),
+        '-RootProcessId', String(pid), '-OutputPath', resolve('out', run.memorySamples), '-StopPath', samplerStop], { windowsHide: true, stdio: 'inherit' })
+      samplerDone = new Promise(resolve => {
+        sampler.once('error', error => resolve(error.message))
+        sampler.once('exit', (code, signal) => resolve(code === 0 ? null : `exit=${code}, signal=${signal}`))
+      })
+    }
+    let gpu
+    try { ({ gpu } = await chrome.client.send('SystemInfo.getInfo')) }
+    catch (error) {
+      if (!runtime) throw error
+      run.gpuRuntimeUnavailable = error.message
+    }
+    const { product, userAgent } = await chrome.client.send('Browser.getVersion')
+    Object.assign(run, { product, ...(runtime && { userAgent, launchArguments: chrome.launchArgs ?? null }) })
+    if ((runtime === 'edge' && !/Edg(?:e)?\//.test(userAgent)) || (runtime === 'chrome' && (!/Chrome\//.test(userAgent) || /Edg(?:e)?\/|Electron\//.test(userAgent)))) {
+      throw stopped('invalid-identity', 'Browser.getVersion differs from the requested runtime: ' + userAgent)
+    }
+    if (environment && ['electron', 'tauri'].includes(runtime)) {
+      try { run.nativeHost = await verifyCandidateHost(chrome.client, Number(flag('root-pid')), environment.artifacts?.[runtime]?.hostSha256) }
+      catch (error) { throw stopped('invalid-identity', error.message) }
+    }
+    let renderer = gpu?.auxAttributes?.glRenderer
+    const software = /swiftshader|llvmpipe|software|basic render/i
+    if (runtime && gpu) run.gpuRuntime = { devices: gpu.devices, featureStatus: gpu.featureStatus, renderer }
+    if (!runtime && (!renderer || software.test(renderer))) throw new Error('Hardware GL required: ' + renderer)
     const datasetQuery = dataset ? '&data=' + encodeURIComponent(dataset) : ''
-    const sc = SC[id]
-    if (!sc) throw new Error('Unknown scenario: ' + id)
-    const name = captureName({ tag, fixture, scenario: id, rate, ...policy, viewport: windowSize })
     const urls = []
+    const workerTargets = new Set()
+    let discoverWorkers = false
+    if (runtime) {
+      const remember = ({ targetInfo }) => {
+        if (targetInfo?.type === 'worker' && targetInfo.url) workerTargets.add(targetInfo.url)
+      }
+      chrome.client.on('Target.targetCreated', remember)
+      chrome.client.on('Target.targetInfoChanged', remember)
+      try {
+        await chrome.client.send('Target.setDiscoverTargets', { discover: true, filter: [{ type: 'worker' }, { type: 'page' }] })
+        discoverWorkers = true
+      } catch (error) { run.workerDiscoveryUnavailable = error.message }
+    }
     const observeNetwork = async sessionId => {
+      if (runtime) {
+        await chrome.client.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${beginWorkerAudit.toString()})()` }, sessionId)
+        chrome.client.on('Network.requestWillBeSent', ({ requestId, request }, session) => {
+          if (session !== sessionId) return
+          const path = new URL(request.url).pathname
+          if (/\/(wasm|assets|map|glb|__assets)\//.test(path)) pendingAssets.set(requestId, path)
+        })
+        chrome.client.on('Network.loadingFinished', ({ requestId }, session) => {
+          if (session === sessionId) pendingAssets.delete(requestId)
+        })
+        chrome.client.on('Network.loadingFailed', ({ requestId, errorText }, session) => {
+          if (session !== sessionId) return
+          const path = pendingAssets.get(requestId)
+          if (path && networkFailures.length < 40) networkFailures.push({ path, errorText })
+          pendingAssets.delete(requestId)
+        })
+      }
       chrome.client.on('Network.responseReceived', ({ response }, session) => {
         if (session === sessionId && response.status === 200) urls.push(response.url)
+        if (runtime && session === sessionId && response.status >= 400 && networkFailures.length < 40) {
+          const path = new URL(response.url).pathname
+          if (/\/(wasm|assets|map|glb|__assets)\//.test(path)) networkFailures.push({ path, status: response.status })
+        }
       })
       await chrome.client.send('Network.enable', {}, sessionId)
+      if (runtime) await chrome.client.send('Page.addScriptToEvaluateOnNewDocument', { source:
+        "document.addEventListener('webglcontextlost', event => { if (event.target.closest('[data-testid=replay3d-stage]')) window.__pbBenchmarkContextLost = true }, true)" }, sessionId)
     }
-    const page = await openReplay3d(chrome, { fixture, perf, observeNetwork, query: `&q=${sc.q}&armorhl=${sc.armorhl}&dynres=${sc.dynres}${datasetQuery}` })
+    // 自动启动的工作台在切换 3D 面板时即创建 renderer；追踪 hook 在切换前安装。
+    let viewerStart
+    const beforeViewer = async page => { if (TRACE) await page.probe(observeSubmissionAndLayout); viewerStart = Date.now() }
+    page = await openReplay3d(chrome, { fixture, perf, desktopBenchmark: !!runtime, observeNetwork, beforeViewer, allowAutoStart: true, query: `&q=${sc.q}&armorhl=${sc.armorhl}&dynres=${sc.dynres}${datasetQuery}` })
+    const wasm = await page.callWith(async ref => {
+      const response = await fetch('/wasm/' + ref + '/fingerprint.json')
+      if (!response.ok) throw new Error('Cannot verify the served WASM fingerprint')
+      return response.json()
+    }, agent.ref)
+    if (wasm.upstream_commit !== agent.ref || wasm.tag !== agent.artifact.release) throw stopped('invalid-identity', 'Served WASM fingerprint differs from source')
     const sid = page.sessionId
-    // Install the JS timing wrappers before clicking start: that click triggers the lazy
-    // renderer/context creation and the initial terrain/geometry uploads. A late install
-    // would miss those calls (the counter dispatches to the current prototype method, so
-    // order no longer hides the hook, but it cannot replay uploads that already happened).
-    if (TRACE) await page.probe(observeSubmissionAndLayout)
-    await page.evaluate(`document.querySelector('[data-test="replay3d-start"]').click()`)
-    if (perf) await page.waitForValue('!!window.__pbPerf && window.__pbPerf.snapshot().totalFrames > 30', Boolean, { timeout: 90000, label: 'frames' })
-    if (!perf) await page.waitFor(() => !!document.querySelector('.pb-roster-row'), { timeout: 90000, label: 'vehicles' })
+    await page.evaluate(`document.querySelector('[data-test="replay3d-start"]')?.click()`)
+    if (perf) await page.waitForValue('!!window.__pbPerf && window.__pbPerf.snapshot().totalFrames > 30', Boolean, { timeout: loadSeconds * 1000, label: 'frames' })
+    if (!perf) await page.waitFor(() => !!document.querySelector('.pb-roster-3d .pb-roster-row'), { timeout: loadSeconds * 1000, label: 'vehicles' })
+    if (runtime) run.viewerReadyObservedMs = Date.now() - viewerStart
     await delay(5000)
     let followTank = null
-    if (sc.cam === 'follow') followTank = await page.evaluate(`(()=>{const row=document.querySelector('.pb-roster-row');row.click();return row.querySelector('[data-test=pb-roster-tank]').textContent})()`)
+    const expectedCamera = { '固定': 'top', '自由': 'free', '录像者': 'recorder', follow: 'follow' }[sc.cam]
+    if (sc.cam === 'follow') followTank = await page.evaluate(`(()=>{const row=document.querySelector('.pb-roster-3d .pb-roster-row');row.click();return row.querySelector('[data-test=pb-roster-tank]').textContent})()`)
     else {
-      const find = `Array.from(document.querySelectorAll('.segmented-option')).find(b=>!b.dataset.testid && b.textContent.includes(${JSON.stringify(sc.cam)}))`
+      const find = `document.querySelector('[data-testid="replay3d-camera"] [data-value="${expectedCamera}"]')`
       if (!(await page.evaluate(`!!(${find})`))) { await page.evaluate(`document.querySelector('[data-test="pb-secondary-entry"]')?.click()`); await delay(800) }
       await page.evaluate(`(${find}).click()`); await delay(400)
       await page.evaluate(`document.querySelector('[data-testid="display-close"]')?.click()`)
@@ -111,9 +254,10 @@ async function runScenario(id, rate) {
       await delay(300)
     }
     await delay(1500)
-    const seek = (s) => page.evaluate(`(()=>{const r=document.querySelector('input.pb-range'); const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; set.call(r, ${s}); r.dispatchEvent(new Event('input',{bubbles:true})); r.dispatchEvent(new Event('change',{bubbles:true}));})()`)
+    const seek = seconds => seekReplayTime(page, seconds)
     await seek(sc.t0)
     await chrome.client.send('Emulation.setCPUThrottlingRate', { rate }, sid)
+    if (runtime) await chrome.client.send('Page.bringToFront', {}, sid)
     await delay(6000 * Math.max(1, rate / 2))   // 节流下预热：着色器 / 资源稳定
     const pre = perf && await page.probe(() => {
       const { sessionId, identity, resources, latest, events } = window.__pbPerf.snapshot()
@@ -121,21 +265,32 @@ async function runScenario(id, rate) {
       return { identity, resources, vehicles: latest?.veh, loadingEvents }
     })
     if (perf && !(pre.resources.textures > 1 && pre.vehicles > 0)) throw new Error('Empty replay scene')
-    const expectedCamera = { '固定': 'top', '自由': 'free', '录像者': 'recorder', follow: 'follow' }[sc.cam]
-    if (perf && expectedCamera && pre.identity.cameraMode !== expectedCamera) throw new Error('Camera mismatch')
+    if (perf && expectedCamera && pre.identity.cameraMode !== expectedCamera) throw stopped('invalid-identity', 'Camera mismatch')
     if (!process.env.BENCH_ASSET_ROOT) throw new Error('BENCH_ASSET_ROOT is required to verify the served dataset')
     const expectedRoot = new URL(process.env.BENCH_ASSET_ROOT).href.replace(/\/$/, '')
     await chrome.client.send('Network.disable', {}, sid)
-    const versionResponse = await fetch(expectedRoot + '/version.json', { cache: 'no-store' })
+    const versionResponse = await fetch(expectedRoot + '/version.json', { cache: 'no-store', signal: AbortSignal.timeout(15000) })
     if (!versionResponse.ok) throw new Error('Cannot verify expected dataset version')
-    const { dataset_id, release, content_digest } = await versionResponse.json()
+    const assetManifest = await versionResponse.text()
+    const { dataset_id, release, content_digest } = JSON.parse(assetManifest)
     // The selected dataset is the actual asset configuration; when the harness pins one,
     // version.json must agree. Every terrain/scenery/vehicle URL must sit under this root.
-    if (dataset && dataset !== dataset_id) throw new Error('Selected dataset differs from the served asset version')
+    if (dataset && dataset !== dataset_id) throw stopped('invalid-identity', 'Selected dataset differs from the served asset version')
     const assets = { dataset_id, release, content_digest }
-    assets.sources = verifySceneResources(urls, expectedRoot, assets, dataset || dataset_id, ['high', 'ultra'].includes(sc.q))
+    assets.sources = checkedIdentity(verifySceneResources, urls, expectedRoot, assets, dataset || dataset_id, ['high', 'ultra'].includes(sc.q))
     assets.vehicleModelLoaded = assets.sources.vehicles.length > 0
+    if (runtime && requestedSpeed !== 1) {
+      await page.evaluate("document.querySelector('[data-test=pb-speed-current]').click()")
+      run.availablePlaybackSpeeds = await page.waitForValue(
+        "Array.from(document.querySelectorAll('[data-test=pb-speed-menu] [role=menuitemradio]'), el => Number(el.dataset.test.slice('pb-speed-'.length)))",
+        values => values.length > 0, { timeout: 5000, label: 'playback speed options' })
+      if (!run.availablePlaybackSpeeds.includes(requestedSpeed)) {
+        throw stopped('invalid-identity', `Requested ${requestedSpeed}× is unavailable; player offers ${run.availablePlaybackSpeeds.join(', ')}×`)
+      }
+      await page.evaluate(`document.querySelector('[data-test="pb-speed-${requestedSpeed}"]').click()`)
+    }
     const playbackSpeed = await page.evaluate("document.querySelector('[data-test=pb-speed-current]').textContent.trim()")
+    if (runtime && playbackSpeed !== requestedSpeed + '×') throw stopped('invalid-identity', 'Unexpected replay speed: ' + playbackSpeed)
     // A checkout can change after vite build. Also identify the bytes actually served.
     const servedEntry = await page.probe(async () => {
       const script = Array.from(document.scripts).find(s => s.type === 'module' && s.src && new URL(s.src).pathname.startsWith('/assets/'))
@@ -145,14 +300,60 @@ async function runScenario(id, rate) {
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await response.arrayBuffer()))
       return { path: new URL(script.src).pathname, sha256: Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') }
     })
-    if (!perf) verifyScoredEntry(servedEntry, process.env.BENCH_ENTRY_SHA256)
-    if (perf && !sourceSha.startsWith(pre.identity.buildCommit)) throw new Error('Served build does not match BENCH_SOURCE_ROOT')
+    if (!perf) checkedIdentity(verifyScoredEntry, servedEntry, process.env.BENCH_ENTRY_SHA256)
+    if (perf && !sourceSha.startsWith(pre.identity.buildCommit)) throw stopped('invalid-identity', 'Served build does not match BENCH_SOURCE_ROOT')
     if (perf && pre.identity.replayDigest !== replayDigest) throw new Error(`Scene and input file digests differ: ${pre.identity.replayDigest} != ${replayDigest}; events=${JSON.stringify(pre.loadingEvents.map(e => [e.stage, e.digest ?? e.status ?? '']))}`)
     const viewport = await page.probe(() => {
       const canvas = document.querySelector('[data-testid=replay3d-stage] canvas')
       const rect = canvas.getBoundingClientRect()
-      return { window: [innerWidth, innerHeight], stage: [rect.width, rect.height], buffer: [canvas.width, canvas.height], deviceDpr: devicePixelRatio }
+      const gl = canvas.getContext('webgl2')
+      return { window: [innerWidth, innerHeight], stage: [rect.width, rect.height], buffer: [gl.drawingBufferWidth, gl.drawingBufferHeight], deviceDpr: devicePixelRatio, foreground: document.visibilityState === 'visible' && document.hasFocus() }
     })
+    if (runtime) run.mainContext = await page.probe(() => {
+      const gl = document.querySelector('[data-testid=replay3d-stage] canvas').getContext('webgl2')
+      const info = gl?.getExtension('WEBGL_debug_renderer_info')
+      return { contextLost: gl?.isContextLost() ?? null, requestedPowerPreference: gl?.getContextAttributes()?.powerPreference ?? null,
+        observedRenderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null,
+        verificationSource: info ? 'replay canvas / WEBGL_debug_renderer_info' : 'unavailable: debug renderer extension' }
+    })
+    if (runtime) {
+      renderer = run.mainContext.observedRenderer || renderer
+      if (!renderer || software.test(renderer)) throw stopped('invalid-identity', 'Missing hardware renderer evidence: ' + (renderer || 'unavailable'))
+    }
+    let payload, normalizedViewport
+    if (runtime) {
+      run.viewport = viewport
+      run.focusBeforeCapture = await page.probe(() => ({ visibility: document.visibilityState, focused: document.hasFocus() }))
+      normalizedViewport = checkedIdentity(pairingViewport, viewport, windowSize)
+      // Network 停止采样后再读实际 worker / WASM 字节，避免污染场景来源列表与计时窗口。
+      // Dedicated Worker 的入口经常不在 page target 的 Network 事件里。发现从上传前开始，
+      // 短命 worker 被销毁后仍保留它实际加载的 URL；不靠 dist 中“存在”某个文件推定它运行过。
+      if (discoverWorkers) {
+        const { targetInfos } = await chrome.client.send('Target.getTargets')
+        for (const target of targetInfos) if (target.type === 'worker' && target.url) workerTargets.add(target.url)
+        await chrome.client.send('Target.setDiscoverTargets', { discover: false })
+      }
+      const workerAudit = await page.evaluate('window.__pbEndWorkerAudit()')
+      run.workerAudit = workerAudit.map(({ url, replied, failed }) => ({ path: new URL(url).pathname, replied, failed }))
+      for (const worker of workerAudit) if (worker.replied) workerTargets.add(worker.url)
+      const resourcePaths = [...new Set([...workerTargets].map(raw => new URL(raw)).filter(url => {
+        const origin = new URL(ORIGIN)
+        return url.protocol === origin.protocol && url.host === origin.host && /^\/assets\/[^/]+\.js$/.test(url.pathname)
+      }).map(url => url.pathname))].sort()
+      run.observedWorkerPaths = resourcePaths
+      payload = await page.callWith(async (workers, wasmPath) => {
+        const hash = async path => {
+          const response = await fetch(path)
+          if (!response.ok) throw new Error('Cannot identify served bytes: ' + path)
+          const bytes = await response.arrayBuffer()
+          if (path.endsWith('.wasm') && new DataView(bytes).getUint32(0) !== 0x0061736d) throw new Error('Invalid WASM response: ' + path)
+          const value = await crypto.subtle.digest('SHA-256', bytes)
+          return Array.from(new Uint8Array(value), byte => byte.toString(16).padStart(2, '0')).join('')
+        }
+        return { wasmSha256: await hash(wasmPath), workerHashes: (await Promise.all(workers.map(hash))).sort() }
+      }, resourcePaths, '/wasm/' + agent.ref + '/wotb_replay_wasm_bg.wasm')
+      run.payload = payload
+    }
     // Score runs get their scene facts from CDP/DOM/WebGL only: ?perf and the native
     // probe hooks stay disabled, but a missing production entry or a dead scene is fatal.
     let scoredScene = null
@@ -178,9 +379,10 @@ async function runScenario(id, rate) {
           canvas: canvas ? { width: canvas.width, height: canvas.height, webgl: !!gl && !gl.isContextLost() } : null,
         }
       })
-      verifyScoredScene({ ...scoredScene, inputSha256: inputAudit.sha256, expectedInputSha256: replayDigest, expectedCamera, expectedQuality: sc.q })
+      checkedIdentity(verifyScoredScene, { ...scoredScene, inputSha256: inputAudit.sha256, expectedInputSha256: replayDigest, expectedCamera, expectedQuality: sc.q })
       scoredScene.input = inputAudit
     }
+    Object.assign(run, { assets, wasm, viewport, servedEntry, renderer, product, replayDigest, playbackSpeed, scoredScene })
     let navigationStartMs
     const saveTrace = TRACE ? await startTimelineTrace(chrome.client) : null
     if (args.includes('--count-anchors')) await page.probe(observeAnchorWrites)
@@ -204,15 +406,28 @@ async function runScenario(id, rate) {
     const wall0 = Date.now()
     await page.evaluate(`(()=>{
       const duration = ${SECS} * 1000
-      const scoreMode = ${JSON.stringify(!perf)}
+      const scoreMode = ${JSON.stringify(!perf && !probeControl)}
       window.__pbPerf?.reset()
       window.__pbPerf?.startCapture({ scenarioId: ${JSON.stringify(id + '-x' + rate)}, durationMs: duration })
       const start = ${TRACE} ? performance.mark('pb-benchmark-start').startTime : performance.now()
       const timeline = document.querySelector('input.pb-range')
-      window.__raf = { ts: [], start, end: start + duration, timelineStart: Number(timeline.value) }
+      window.__raf = { ts: [], start, timeOrigin: performance.timeOrigin, end: start + duration, timelineStart: Number(timeline.value) }
+      const lostFocus = () => { window.__raf.foregroundInterrupted = true }
+      const changedVisibility = () => { if (document.hidden) lostFocus() }
+      if (${Boolean(runtime)}) {
+        window.__raf.foregroundInterrupted = document.hidden || !document.hasFocus()
+        window.addEventListener('blur', lostFocus)
+        document.addEventListener('visibilitychange', changedVisibility)
+      }
       function sample(t) {
         if (t >= start + duration) {
           window.__raf.timelineEnd = Number(timeline.value)
+          window.__raf.wallDurationMs = t - start
+          if (${Boolean(runtime)}) {
+            window.__raf.ts.push(t)
+            window.removeEventListener('blur', lostFocus)
+            document.removeEventListener('visibilitychange', changedVisibility)
+          }
           return
         }
         if (t >= start) window.__raf.ts.push(t)
@@ -342,15 +557,27 @@ async function runScenario(id, rate) {
       cpuMid = await readCpuMetrics()
       await delay(Math.max(0, wall0 + 60000 - Date.now()))
     } else await delay(SECS * 1000)
+    if (runtime) {
+      await page.waitForValue('window.__raf.wallDurationMs', Number.isFinite, { timeout: 5000, label: 'final timed rAF' })
+        .catch(() => { throw stopped('deadline', 'No final rAF within the wall-clock deadline') })
+      if (await page.evaluate('!!window.__pbBenchmarkContextLost')) throw stopped('context-lost', 'Replay WebGL context was lost')
+      if (!await page.probe(() => document.visibilityState === 'visible' && document.hasFocus() && !window.__raf.foregroundInterrupted)) throw stopped('invalid-identity', 'Benchmark window lost foreground')
+    }
     const cpuAfter = cpuMetrics ? await readCpuMetrics() : null
     let scoredEvidence = null
     let canvasProbe = null
-    if (!perf) {
+    if (!perf && !probeControl) {
       await page.evaluate('window.__canvasProbe.stopped = true')
       await delay(400)
       canvasProbe = await page.evaluate('({ frames: window.__canvasProbe.frames, error: window.__canvasProbe.error, cpuMs: window.__canvasProbe.cpuMs, samples: window.__canvasProbe.samples, maxCpuMs: window.__canvasProbe.maxCpuMs })')
+      run.canvasProbe = canvasProbe
       if (canvasProbe.error) throw new Error('Canvas probe failed: ' + canvasProbe.error)
-      scoredEvidence = verifyScoredFrames(canvasProbe.frames, { durationMs: SECS * 1000, maxGapMs: 2500 })
+      try {
+        scoredEvidence = verifyScoredFrames(canvasProbe.frames, { durationMs: SECS * 1000, maxGapMs: 2500 })
+      } catch (error) {
+        if (/frozen|stopped drawing/.test(error.message)) throw stopped('renderer-frozen', error.message)
+        throw error
+      }
       scoredEvidence.source = 'webgl-strips-async'
       scoredEvidence.probeError = canvasProbe.error
       // 采样成本只算 getBufferSubData/hash 的同步 CPU；GPU 异步回读已在 fence 后，
@@ -365,7 +592,8 @@ async function runScenario(id, rate) {
     const snap = perf && await page.evaluate(`(()=>{const s=window.__pbPerf.snapshot(); return {identity:s.identity, resources:s.resources, armorRt:s.armorRt, gpu:s.gpu, slowest:s.slowest, events:s.events, annotation:s.annotation}})()`)
     let profile = null
     if (PROFILE) { profile = (await chrome.client.send('Profiler.stop', {}, sid)).profile }
-    const raf = await page.evaluate("({ts:window.__raf.ts, lt:window.__lt, ghost:window.__ghost, start:window.__raf.start, timelineStart:window.__raf.timelineStart, timelineEnd:window.__raf.timelineEnd ?? Number(document.querySelector('input.pb-range').value)})")
+    const raf = await page.evaluate("({ts:window.__raf.ts, lt:window.__lt, ghost:window.__ghost, start:window.__raf.start, timeOrigin:window.__raf.timeOrigin, wallDurationMs:window.__raf.wallDurationMs, timelineStart:window.__raf.timelineStart, timelineEnd:window.__raf.timelineEnd ?? Number(document.querySelector('input.pb-range').value)})")
+    run.raf = raf
     await page.evaluate('clearInterval(window.__ghost.timer)')
     if (saveTrace) {
       mkdirSync('out/traces', { recursive: true })
@@ -375,7 +603,7 @@ async function runScenario(id, rate) {
     await page.evaluate('cancelAnimationFrame(window.__raf.id)')
     const iv = raf.ts.slice(1).map((t, i) => t - raf.ts[i])
     const fr = cap?.frames || []
-    if (!(raf.timelineEnd > raf.timelineStart)) throw new Error('Replay timeline did not advance')
+    if (!(raf.timelineEnd > raf.timelineStart)) throw stopped('renderer-frozen', 'Replay timeline did not advance')
     if (!iv.length || (perf && (!fr.length || cap.interrupted))) throw new Error('Empty or interrupted capture')
     const countAbove = threshold => iv.filter(value => value > threshold).length
     const ordered = [...iv].sort((a, b) => a - b)
@@ -397,7 +625,7 @@ async function runScenario(id, rate) {
       dprMin: Math.min(...dpr), dprMax: Math.max(...dpr), tRange: [fr[0].t, fr.at(-1).t],
     } : null
     const stageAfter = !perf && await page.probe(sampleRenderedStage)
-    const out = {
+    const out = Object.assign(run, {
       stageBefore, stageAfter, canvasProbe,
       name, fixture, scenario: id, sc, rate, windowSize, secs: SECS, captureMode: policy.mode, runId: policy.runId, scoredScene, scoredEvidence, stat, frameStat, captureStats: cap?.statistics,
       captureEvents: cap?.events, captureDroppedEvents: cap?.droppedEvents,
@@ -406,6 +634,31 @@ async function runScenario(id, rate) {
       resources: snap?.resources, gpu: snap?.gpu, raf, frames: fr, sourceSha, localTrackedPatchSha256, servedEntry,
       product, renderer, dataset, assets, wasm, viewport, replayDigest, playbackSpeed, perf, followTank, startedAt: cap?.startedAt, stoppedAt: cap?.stoppedAt,
       lastKnown: LAST_KNOWN, ghost: LAST_KNOWN === null ? null : raf.ghost,
+    })
+    if (runtime && environment) {
+      const expectedStart = sc.cam === 'follow' ? 66 : sc.t0
+      const expectedEnd = expectedStart + SECS * requestedSpeed
+      const registration = environment.artifacts?.[runtime]
+      const foreground = await page.probe(() => document.visibilityState === 'visible' && document.hasFocus())
+      if (!foreground || Math.abs(raf.timelineStart - expectedStart) > environment.replayToleranceSeconds ||
+          Math.abs(raf.timelineEnd - expectedEnd) > environment.replayToleranceSeconds) {
+        throw stopped('invalid-identity', 'Timed window differs from the registered foreground replay workload')
+      }
+      if (!registration || !run.actualArtifactSha256 || registration.sha256 !== run.actualArtifactSha256 ||
+          !servedEntry || registration.entrySha256 !== servedEntry.sha256 || environment.sourceSha !== sourceSha) {
+        throw stopped('invalid-identity', 'Actual source/artifact/entry differs from the preregistered identity')
+      }
+      if (sc.drag) throw stopped('invalid-identity', 'Wall-paced orbit gestures cannot be paired as a fixed camera path')
+      const vehicleEid = await page.evaluate("document.querySelector('.pb-roster-3d .pb-roster-row.followed')?.dataset.accountId || null")
+      if (sc.cam === 'follow' && !vehicleEid) throw stopped('invalid-identity', 'Missing followed vehicle entity ID')
+      const { artifacts, ...conditions } = environment
+      run.pairingIdentity = checkedIdentity(validatePairingIdentity, { protocolSha256, collectorSha256, sourceSha, patchSha256: localTrackedPatchSha256,
+          replaySha256: replayDigest, wasmCommit: wasm.upstream_commit, ...payload, dataset: dataset_id,
+          assetManifestSha256: sha256(assetManifest), scenario: id, camera: expectedCamera, vehicleEid,
+          cameraPathSha256: sha256(JSON.stringify([sc.cam, vehicleEid, expectedStart, expectedEnd, requestedSpeed])),
+          quality: sc.q, armorHighlight: sc.armorhl, dynres: sc.dynres, lastKnown: LAST_KNOWN, viewport: normalizedViewport,
+          renderer: run.mainContext.observedRenderer, playbackSpeed, replayStart: expectedStart, replayEnd: expectedEnd, seconds: SECS, rate,
+          captureMode: policy.mode, hooks: policy.hooks, cpuMetrics, environment: conditions }, run.mainContext, servedEntry)
     }
     if (profile) out.profile = { p0: profile.startTime / 1000 - navigationStartMs, startTime: profile.startTime, nodes: profile.nodes, samples: profile.samples, timeDeltas: profile.timeDeltas }
     if (args.includes('--count-anchors')) out.anchorWrites = await page.evaluate('window.__pbBenchAnchorWrites')
@@ -414,9 +667,14 @@ async function runScenario(id, rate) {
       out.chromeMetricDelta = Object.fromEntries(names.map(key => [key, cpuAfter[key] - cpuBefore[key]]))
       if (cpuMid) out.first30MetricDelta = Object.fromEntries(names.map(key => [key, cpuMid[key] - cpuBefore[key]]))
     }
-    writeFileSync(`out/${name}.json`, JSON.stringify(out), { flag: 'wx' })
     console.log(name, JSON.stringify(stat), JSON.stringify(frameStat), 'camMode', snap?.identity?.cameraMode, 'errs', page.consoleErrors.length)
     await chrome.client.send('Emulation.setCPUThrottlingRate', { rate: 1 }, sid)
+    if (soakSeconds) {
+      run.soak = { eventsFile: name + '-soak.jsonl' }
+      const file = resolve('out', run.soak.eventsFile)
+      writeFileSync(file, '', { flag: 'wx' })
+      await captureSoak({ page, seek, seconds: soakSeconds, file, result: run.soak, tolerance: environment.replayToleranceSeconds })
+    }
     if (args.includes('--verify-labels') || args.includes('--verify-resize')) {
       await page.evaluate("document.querySelector('[data-test=pb-play]').click()")
       for (const time of [66, 95]) {
@@ -450,7 +708,48 @@ async function runScenario(id, rate) {
         console.log(time + 's label snapshot', rows.length, contentHash)
       }
     }
+  } catch (error) {
+    if (runtime) {
+      run.networkFailures = networkFailures
+      run.pendingAssets = [...new Set(pendingAssets.values())].slice(0, 40)
+      if (page && !expired && !chrome.client.closed) {
+        const partial = await Promise.race([page.probe(() => ({
+          contextLost: !!window.__pbBenchmarkContextLost,
+          loading: !!document.querySelector('[data-testid="scene3d-loading"]')?.getClientRects().length,
+          degraded: !!document.querySelector('[data-testid="scene3d-asset-degraded"]')?.getClientRects().length,
+          sceneError: document.querySelector('[data-testid="scene3d-error"]')?.innerText?.slice(0, 320) ?? null,
+          raf: window.__raf ?? null, canvas: window.__canvasProbe?.frames ?? null,
+        })).catch(() => null), delay(1500).then(() => null)])
+        if (partial) {
+          const { raf, canvas, ...stage } = partial
+          run.stageAtFailure = stage
+          if (raf && !run.raf) run.raf = raf
+          if (canvas && !run.canvasProbe) run.canvasProbe = { frames: canvas }
+          if (stage.contextLost) throw stopped('context-lost', error.message)
+        }
+      }
+    }
+    if (expired) throw stopped('deadline', 'Benchmark exceeded the wall-clock watchdog')
+    if (runtime && error.message.startsWith('timeout waiting for')) throw stopped('deadline', error.message)
+    throw error
   } finally {
+    clearTimeout(watchdog)
     await chrome.close()
+    if (sampler) {
+      writeFileSync(samplerStop, '', { flag: 'wx' })
+      const end = setTimeout(() => sampler.kill(), 10000)
+      try {
+        const error = await samplerDone
+        if (error) run.memorySamplerError = error
+      } finally {
+        clearTimeout(end)
+        unlinkSync(samplerStop)
+      }
+    }
+    if (runtime && run.captureMode === 'score' && Number.isFinite(run.raf?.timeOrigin) && Number.isFinite(run.raf.start)) {
+      const timedStart = run.raf.timeOrigin + run.raf.start
+      run.scoreStartedAt = new Date(timedStart).toISOString()
+      run.scoreEndedAt = Number.isFinite(run.raf.wallDurationMs) ? new Date(timedStart + run.raf.wallDurationMs).toISOString() : null
+    }
   }
 }

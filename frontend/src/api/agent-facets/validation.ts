@@ -97,6 +97,15 @@ function validateReloadEffectiveEvent(value: unknown, path: string): void {
   if (d <= 0) throw new Error(`agent facets: ${path}.duration_s 必须为正数`)
 }
 
+function validateReloadStateEvent(value: unknown, path: string): void {
+  const e = assertObject(value, path)
+  assertFiniteNumber(e.clock, `${path}.clock`)
+  assertNonNegativeInteger(e.eid, `${path}.eid`, 0xffffffff)
+  const d = assertFiniteNumber(e.duration_s, `${path}.duration_s`)
+  if (d <= 0) throw new Error(`agent facets: ${path}.duration_s 必须为正数`)
+  assertNonNegativeInteger(e.count, `${path}.count`)
+}
+
 function validateConsumableEvent(value: unknown, path: string): void {
   const e = assertObject(value, path)
   assertFiniteNumber(e.clock, `${path}.clock`)
@@ -225,6 +234,10 @@ export function validateAgentPlayback(value: unknown): AgentPlaybackFacet {
   if (pb.reload_effective !== undefined) {
     const events = assertArray(pb.reload_effective, 'playback.reload_effective')
     events.forEach((event, i) => validateReloadEffectiveEvent(event, `playback.reload_effective[${i}]`))
+  }
+  if (pb.reload_states !== undefined) {
+    const events = assertArray(pb.reload_states, 'playback.reload_states')
+    events.forEach((event, i) => validateReloadStateEvent(event, `playback.reload_states[${i}]`))
   }
   if (pb.author_shell_timeline !== undefined) {
     const events = assertArray(pb.author_shell_timeline, 'playback.author_shell_timeline')

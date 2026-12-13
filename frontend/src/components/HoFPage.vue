@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { parseHofQuery, sameHofQuery, serializeHofQuery } from '../utils/hofQuery.js'
 import { useHofAccess } from './hofBoardShared.js'
@@ -48,24 +48,10 @@ if (route) {
 }
 
 const boardTop = ref(null)
-const filterSheet = ref(null)
-let filterSheetOpener = null
-function toggleFilterSheet(tab) {
-  if (filterSheet.value === tab) return closeFilterSheet()
-  filterSheetOpener = document.activeElement
-  filterSheet.value = tab
-  nextTick(() => document.querySelector('.lb-toolbar-host.is-sheet select, .lb-toolbar-host.is-sheet input')?.focus())
-}
-function closeFilterSheet() {
-  filterSheet.value = null
-  const opener = filterSheetOpener
-  filterSheetOpener = null
-  nextTick(() => opener?.focus?.())
-}
+const boardLayout = ref('table')
 
 function switchTab(tab) {
   activeTab.value = tab
-  filterSheet.value = null
   writeHofQuery()
   boards[tab].value.activate()
 }
@@ -98,25 +84,20 @@ const { mode } = useTableFill(boardTop, () => 'hof:' + activeTab.value)
     </div>
 
     <HofSingleBoard v-show="activeTab === 'single'" ref="singleBoard" :active="activeTab === 'single'"
-                    :filter-open="filterSheet === 'single'" :sheet-target="boardTop"
-                    @query-change="writeHofQuery" @toggle-filters="toggleFilterSheet('single')" @close-filters="closeFilterSheet" />
+                    v-model:layout="boardLayout" @query-change="writeHofQuery" />
     <HofHundredBoard v-show="activeTab === 'hundred'" ref="hundredBoard" :active="activeTab === 'hundred'"
-                     :filter-open="filterSheet === 'hundred'" :sheet-target="boardTop"
-                     @query-change="writeHofQuery" @toggle-filters="toggleFilterSheet('hundred')" @close-filters="closeFilterSheet" />
+                     v-model:layout="boardLayout" @query-change="writeHofQuery" />
     <HofMark3Board v-show="activeTab === 'mark3'" ref="mark3Board" :active="activeTab === 'mark3'"
-                   :filter-open="filterSheet === 'mark3'" :sheet-target="boardTop"
-                   @query-change="writeHofQuery" @toggle-filters="toggleFilterSheet('mark3')" @close-filters="closeFilterSheet" />
+                   v-model:layout="boardLayout" @query-change="writeHofQuery" />
   </div>
 </template>
 
 <style>
-:is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-toolbar-host.is-sheet { display: grid; gap: var(--space-3); }
-:is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-toolbar-host.is-sheet .lb-toolbar :is(select, input, button) { min-height: var(--hit-min); }
-:is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-sheet-head { display: flex; align-items: center; justify-content: space-between; color: var(--color-text-primary); font: var(--type-h3); }
+:is(.lb-wrap, .hof-upload-modal, .h100-modal) .hof-scroll-hint { margin: var(--space-2) 0 0; color: var(--color-text-secondary); font: var(--type-caption); }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-cards { display: grid; gap: var(--space-2); margin: var(--space-3) 0 0; padding: 0; list-style: none; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-card {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2) var(--space-3);
   padding: var(--space-2) var(--space-3);
@@ -124,6 +105,9 @@ const { mode } = useTableFill(boardTop, () => 'hof:' + activeTab.value)
   border-radius: var(--radius-md);
   background: var(--color-card);
   color: var(--color-text-primary);
+}
+:is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-card:has(.lb-card-download) {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
 }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-card-main { display: grid; gap: var(--space-0); min-width: 0; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-card-name { overflow: hidden; font: var(--type-body); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -198,7 +182,6 @@ const { mode } = useTableFill(boardTop, () => 'hof:' + activeTab.value)
   font-family: inherit; cursor: pointer;
 }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-download .ic { width: 15px; height: 15px; }
-:is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-download:hover:not(:disabled) { background: var(--bg-card-hover); color: var(--accent); }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-download:disabled { opacity: .55; cursor: not-allowed; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-no-replay { color: var(--text-muted); }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-time { color: var(--text-muted); font-size: .9em; white-space: nowrap; }
@@ -207,7 +190,6 @@ const { mode } = useTableFill(boardTop, () => 'hof:' + activeTab.value)
   background: none; border: none; padding: 0; color: var(--accent); font-family: inherit;
   font-size: inherit; cursor: pointer; text-decoration: none;
 }
-:is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-tank-link:hover { text-decoration: underline; color: var(--accent-hover); background: var(--accent-shadow); border-radius: 3px; transition: all .12s; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-filter-hint { margin: 8px 0 10px; font-size: 13px; color: var(--text-label); }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-filter-hint strong { color: var(--accent-dark); }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .rk { display: inline-block; min-width: 26px; padding: 1px 8px; border-radius: 6px; font-size: 12px;
@@ -258,7 +240,6 @@ const { mode } = useTableFill(boardTop, () => 'hof:' + activeTab.value)
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; padding: 16px 0; font-size: .85rem; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .pagination button { padding: 6px 14px; border: 1px solid var(--border-ghost); border-radius: 7px; background: var(--bg-card2); color: var(--text-label); cursor: pointer; font-family: inherit; font-size: .82rem; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .pagination button:disabled { opacity: .4; cursor: not-allowed; }
-:is(.lb-wrap, .hof-upload-modal, .h100-modal) .pagination button:hover:not(:disabled) { background: var(--bg-card-hover); }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .page-jump { display: inline-flex; align-items: center; gap: 8px; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .page-jump input {
   width: 5.5rem;
@@ -332,15 +313,60 @@ const { mode } = useTableFill(boardTop, () => 'hof:' + activeTab.value)
   border: 1px solid var(--border-ghost); border-radius: 6px;
   background: transparent; color: var(--error); cursor: pointer; font: inherit;
 }
-:is(.lb-wrap, .hof-upload-modal, .h100-modal) .h100-remove-file:hover { background: color-mix(in srgb, var(--error) 10%, transparent); }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .h100-clear-draft { margin-right: auto; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .h100-err { color: var(--error); font-size: 13px; margin: 6px 0 0; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .h100-need-profile { color: var(--error); font-size: 13px; margin: 8px 0 0; line-height: 1.6; }
 :is(.lb-wrap, .hof-upload-modal, .h100-modal) .h100-need-profile a { color: var(--accent); font-weight: 600; }
 
+@media (hover: hover) {
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-download:hover:not(:disabled) { background: var(--bg-card-hover); color: var(--accent); }
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-tank-link:hover { text-decoration: underline; color: var(--accent-hover); background: var(--accent-shadow); border-radius: 3px; transition: all .12s; }
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .pagination button:hover:not(:disabled) { background: var(--bg-card-hover); }
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .h100-remove-file:hover { background: color-mix(in srgb, var(--error) 10%, transparent); }
+}
+
+@media (pointer: coarse) {
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-download,
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .h100-remove-file {
+    width: auto;
+    height: auto;
+    min-width: var(--hit-min);
+    min-height: var(--hit-min);
+  }
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .pagination button,
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .page-jump input {
+    min-height: var(--hit-min);
+  }
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-toolbar button:not(.vp-btn) {
+    min-width: var(--hit-min);
+    min-height: var(--hit-min);
+  }
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-tank-link,
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) button.lb-card-tank {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--hit-min);
+    min-height: var(--hit-min);
+  }
+}
+
 @media (width < 768px) {
   :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-upload-card { min-height: 230px; padding: 28px 16px; }
   :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-upload-card .up-title { max-width: 260px; }
   :is(.lb-wrap, .hof-upload-modal, .h100-modal) .lb-upload-card .up-sub { max-width: 240px; }
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .pagination {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .pagination > span:not(.page-jump) {
+    grid-column: 1 / -1;
+    order: -1;
+    text-align: center;
+  }
+  :is(.lb-wrap, .hof-upload-modal, .h100-modal) .pagination > .page-jump {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
 }
 </style>

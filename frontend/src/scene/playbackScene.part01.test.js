@@ -739,15 +739,15 @@ describe('playbackScene 会话代数契约', () => {
     vi.spyOn(assetProvider, 'bytes').mockImplementation(() => parked.promise)
     vi.spyOn(assetProvider, 'json').mockImplementation((path) => Promise.resolve(
       String(path).startsWith('/tank/')
-        ? { model_origins: { track: { x: 0, y: 0, z: 0 }, turret: { x: 0, y: 0, z: 0 } }, configs: [] }
+        ? { model_origins: { track: [0, 0, 0], turret: [0, 0, 0] }, configs: [{ turret_node: 1, gun_node: 1, model_has_turret: true }] }
         : null))
     const model = new THREE.Group()
     model.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()))
     const turretNode = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial())
-    turretNode.name = 'turret_0'
+    turretNode.name = 'turret_01'
     model.add(turretNode)
     const gunNode = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial())
-    gunNode.name = 'gun_0'
+    gunNode.name = 'gun_01'
     model.add(gunNode)
     vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementation((_bytes, _path, onLoad) => onLoad({ scene: model }))
     const data = minimalData()
@@ -781,15 +781,15 @@ describe('playbackScene 会话代数契约', () => {
     vi.spyOn(assetProvider, 'bytes').mockImplementation(() => parked.promise)
     vi.spyOn(assetProvider, 'json').mockImplementation((path) => Promise.resolve(
       String(path).startsWith('/tank/')
-        ? { model_origins: { track: { x: 0, y: 0, z: 0 }, turret: { x: 0, y: 0, z: 0 } }, configs: [] }
+        ? { model_origins: { track: [0, 0, 0], turret: [0, 0, 0] }, configs: [{ turret_node: 1, gun_node: 1, model_has_turret: true }] }
         : null))
     const model = new THREE.Group()
     model.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()))
     const turretNode = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial())
-    turretNode.name = 'turret_0'
+    turretNode.name = 'turret_01'
     model.add(turretNode)
     const gunNode = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial())
-    gunNode.name = 'gun_0'
+    gunNode.name = 'gun_01'
     model.add(gunNode)
     vi.spyOn(GLTFLoader.prototype, 'parse').mockImplementation((_bytes, _path, onLoad) => onLoad({ scene: model }))
     const data = minimalData()
@@ -970,6 +970,12 @@ describe('playbackScene 会话代数契约', () => {
       vi.spyOn(assetProvider, 'json').mockImplementation((path) =>
         Promise.resolve(String(path) === '/tread/textures.json' ? {} : null))
       vi.spyOn(assetProvider, 'url').mockImplementation((path) => 'http://assets.test' + path)
+      vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1, height: 1, close: vi.fn() })))
+      vi.spyOn(assetProvider, 'fetch').mockImplementation(async (url) => (
+        String(url).includes('/tread/')
+          ? new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'image/png' } })
+          : Promise.reject(new Error('unit tests run without network'))
+      ))
       source.loadPlaybackData.mockResolvedValue(data)
       await api.loadData({ kind: 'local', file: new File(['replay'], 'tread-review.wotbreplay') })
       await new Promise((r) => setTimeout(r, 0))

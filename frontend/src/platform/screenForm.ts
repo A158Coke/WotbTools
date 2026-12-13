@@ -10,8 +10,8 @@ export function isIphoneSafari(userAgent: string): boolean {
 
 /**
  * iPhone / iPad / iPod, including iPadOS desktop-mode UAs
- * (`Macintosh` + touch points > 1). iOS browsers never expose the native
- * Fullscreen API, so callers use this to choose the in-app pseudo overlay.
+ * (`Macintosh` + touch points > 1). Choose the in-app overlay even when
+ * the browser exposes a native fullscreen API.
  */
 export function isIosDevice(userAgent: string, maxTouchPoints = 0): boolean {
   if (/\biPhone\b|\biPad\b|\biPod\b/.test(userAgent)) return true

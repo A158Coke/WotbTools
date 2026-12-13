@@ -1,5 +1,5 @@
 import type { ShellKind } from './armorPlateModel.js'
-import type { EquipmentSpec, ReplayShot, ShellSpec } from './viewerContracts.js'
+import type { EquipmentSpec, ReplayShot, ShellSpec, TankData } from './viewerContracts.js'
 import { recordedTargetMatchesShot, resolvePitchCheckboxChecked, resolvePitchDeviceEffective } from '../../replay-local/compute/tankSetup'
 import { shellTypeOf, calibratedPenMul, ENHANCED_ARMOR_THICK_MUL } from './armorPlateModel.js'
 
@@ -13,6 +13,9 @@ export interface EquipmentStateDeps {
     getCurrentTargetId: () => number | null
     getSelectedShell: () => ShellSpec | null | undefined
     getShooterShells: () => ShellSpec[] | null | undefined
+    getShooterData: () => TankData | null | undefined
+    /** 装甲检视器的「并驾齐驱」开关（URL `equalize=1`），由场景宿主状态维护。 */
+    equalizeOn: () => boolean
     pitchDeviceBonus: PitchDeviceBonus | null
     pitchDeviceAvailable: boolean
     L: { replayEquipmentAutoTitle: string; pitchDevice: string }
@@ -28,6 +31,8 @@ export interface EquipmentStateHandle {
     shellPenMul(s: ShellSpec | null | undefined): number
     shellOptionText(s: ShellSpec): string
     equipmentCoeffs(): { penMul: number; thickMul: number }
+    equalizerPenMul(): number
+    equalizerDamageMul(): number
     refreshShellOptionText(): void
     syncEquipmentCheckboxes(s: ReplayShot): void
     eqBadge(eq: EquipmentSpec | null | undefined): string
@@ -51,7 +56,8 @@ function selectEl(id: string): HTMLSelectElement | null {
 }
 
 export function createEquipmentState(deps: EquipmentStateDeps): EquipmentStateHandle {
-    const { hmRef, getCurrentTargetId, getSelectedShell, getShooterShells,
+    const { hmRef, getCurrentTargetId, getSelectedShell, getShooterShells, getShooterData,
+        equalizeOn,
         pitchDeviceBonus, pitchDeviceAvailable: initialPitchDeviceAvailable, L } = deps
 
         const equipmentOverride: { calibrated: boolean | null; enhanced: boolean | null; pitch: boolean | null } = { calibrated: null, enhanced: null, pitch: null };
@@ -97,11 +103,24 @@ function setPitchDeviceAvailable(value: unknown): void {
             pitchDeviceAvailable = !!value;
         }
 
+function equalizerPenMul(): number {
+            // 并驾齐驱的穿深系数属于射手车；缺该车 CSV 行时不缩放（fail-closed，不拿 1 冒充数据）。
+            if (!equalizeOn()) return 1.0;
+            const value = getShooterData()?.equalizer?.penetration;
+            return (typeof value === 'number' && Number.isFinite(value) && value > 0) ? value : 1.0;
+        }
+
+function equalizerDamageMul(): number {
+            // 伤害系数同属射手车；显示穿深/伤害与判定请求必须共用同一口径。
+            if (!equalizeOn()) return 1.0;
+            const value = getShooterData()?.equalizer?.damage;
+            return (typeof value === 'number' && Number.isFinite(value) && value > 0) ? value : 1.0;
+        }
+
 function shellPenMul(s: ShellSpec | null | undefined): number {
             const shellEq = (s?.shooter_equipment ?? null) as EquipmentSpec | null;
             const calOn = effectiveCalibrated(shellEq);
-            if (!calOn) return 1.0;
-            return calibratedPenMul(shellTypeOf(s));
+            return (calOn ? calibratedPenMul(shellTypeOf(s)) : 1.0) * equalizerPenMul();
         }
 
 function shellOptionText(s: ShellSpec): string {
@@ -167,7 +186,7 @@ function eqBadge(eq: EquipmentSpec | null | undefined): string {
     return {
         shotEquipmentCtx, effectiveCalibrated, effectiveEnhanced, effectivePitchDevice,
         setPitchDeviceBonus, setPitchDeviceAvailable,
-        shellPenMul, shellOptionText, equipmentCoeffs,
+        shellPenMul, shellOptionText, equipmentCoeffs, equalizerPenMul, equalizerDamageMul,
         refreshShellOptionText, syncEquipmentCheckboxes, eqBadge,
         equipmentOverride,
         getPitchDeviceBonusValue: () => pitchDeviceBonusValue,

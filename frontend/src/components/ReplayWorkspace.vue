@@ -1,27 +1,21 @@
 <script setup>
-import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, inject, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleHelp, Play } from 'lucide-vue-next'
 import { NAVIGATE_VIEW_KEY } from '../shared/navigation.js'
-import { ONBOARDING_KEY, REPLACE_DECLINED } from '../shared/onboarding.js'
-import { SHELL_CHROME_KEY } from '../shared/shellChrome.js'
-import { useForcedLandscape } from '../composables/useForcedLandscape.js'
-import { loadOfficialDemo } from '../replay-local/demo.js'
-import { mapLabel } from '../utils/helpers.js'
+import { ONBOARDING_KEY } from '../shared/onboarding.js'
 import { defineLazyModule, reloadForFreshBundle } from '../utils/lazyModule.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { useAuth } from '../composables/useAuth.js'
 import { useConfirm } from '../composables/useConfirm.js'
 import { useReplayWorkspace } from '../composables/useReplayWorkspace.js'
+import { replayLab } from '../testing/bridge.js'
 import { useNativeReplayImport } from '../composables/useNativeReplayImport.js'
 import { useReplayReloadRestore } from '../composables/useReplayReloadRestore.js'
-import { useMountedWhenActive } from '../composables/useMountedWhenActive.js'
-import { usePointer } from '../composables/useBreakpoint.js'
-import { usePlaybackPhoneForm } from '../composables/usePlaybackPhoneForm.js'
-import { usePlaybackPortraitViewport } from '../composables/usePlaybackPortraitViewport.js'
-import { resetViewerClocks, viewerClocks } from '../scene/playback/viewerClockSync.js'
+import { useReplayKeyMoment } from '../composables/useReplayKeyMoment.js'
 import ReplayPage from './ReplayPage.vue'
+import ReplayKeyMomentNotice from './ReplayKeyMomentNotice.vue'
 import FileDrop from './FileDrop.vue'
 import ReplayProcessingPanel from './ReplayProcessingPanel.vue'
 import RemoveConfirmModal from './RemoveConfirmModal.vue'
@@ -30,8 +24,6 @@ import { useReplayViewerState, useReplayAutoCenter, useReplayIngest } from '../c
 import { useReplayImmersive } from '../composables/useReplayImmersive.js'
 import ReplayViewerPanel from './ReplayViewerPanel.vue'
 import RotatePrompt from './RotatePrompt.vue'
-import { showToast } from '../composables/useToast.js'
-import { notify } from '../composables/useNotifications.js'
 import ReplayCollectionManager from './ReplayCollectionManager.vue'
 import ReplayCapabilityAuthGate from './ReplayCapabilityAuthGate.vue'
 import AppButton from './AppButton.vue'
@@ -40,7 +32,6 @@ import Banner from './Banner.vue'
 import ShowcaseHero from './ShowcaseHero.vue'
 import BattlePicker from './BattlePicker.vue'
 import Replay3DLoadingState from './Replay3DLoadingState.vue'
-import { battlePickerOptions, buildSeriesOverview, replayCollectionRows } from '../utils/replaySeries.js'
 
 defineOptions({ name: 'ReplayWorkspace' })
 
@@ -51,7 +42,7 @@ const props = defineProps({
 const navigate = inject(NAVIGATE_VIEW_KEY, null)
 const onboarding = inject(ONBOARDING_KEY, null)
 const { confirm } = useConfirm()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { authenticated, tokenParsed } = useAuth()
 const { availability } = useFeatureGate()
 const autoStartUserId = computed(() => (authenticated.value && tokenParsed.value?.sub ? String(tokenParsed.value.sub) : ''))
@@ -80,7 +71,7 @@ const ReplayShotsPane = shotsModule.component
 const AiReviewWorkspacePane = aiModule.component
 const viewer = useReplayViewerState(workspace, modules, { navigate, onboarding })
 const {
-  capabilityOptions, activeCapability, canUseDemoCapabilities, viewerActive, viewerMode, activeTab,
+  capabilityOptions, activeCapability, canUseDemoCapabilities, canUse3DPlayback, viewerActive, viewerMode, activeTab,
   viewerMounted, playbackMounted, threeMounted, shotsMounted, eventsMounted, aiMounted,
   playbackLoadError, threeLoadError, shotsLoadError, aiLoadError, eventsLoadError, retryPane,
   currentBattleId, battleOptions, onBattleSelect, targetFile,
@@ -91,6 +82,12 @@ const {
   playbackSeek, playbackSeekRequest, viewerShotFacet, viewerKillFacet,
   viewIn2d, onTabSelect, setViewerMode, applyCapabilityFromRoute, onEventSeek, setCapability,
 } = viewer
+const replayPage = ref(null)
+const { batchRevision } = workspace.replay.session
+const { origin: keyMomentOrigin, request: keyMomentRequest, result: keyMomentResult,
+  open: openKeyMoment, accept: acceptKeyMoment, fromStart, returnToBatch } = useReplayKeyMoment(
+  workspace, viewer.openKeyMomentPlayback, () => setCapability('data'), sourceId => replayPage.value?.restoreKeyMomentFocus?.(sourceId),
+)
 const { workspaceContentEl } = useReplayAutoCenter({ activeCapability, initialLoading })
 const { demoLoading, demoError, onDemoClick, importPendingFile, loadDemo, markDisposed, abortDemo } = useReplayIngest(
   workspace, { t, confirm, onboarding, setCapability },
@@ -129,7 +126,7 @@ const show3dSettingsEntry = computed(() => (
   viewerMode.value === '3d'
   && activeCapability.value === '3d'
   && threeAvailability.value.available
-  && canUseDemoCapabilities.value
+  && canUse3DPlayback.value
   && threeMounted.value
   && !threeLoadError.value
 ))
@@ -190,7 +187,13 @@ function onWorkspaceDrop(event) {
   sourcePicker.value?.addDropped(event.dataTransfer?.files)
 }
 
-onMounted(() => nextTick(() => consumePendingWhenReady()))
+onMounted(() => {
+  replayLab?.prepare({
+    workspace, select: onBattleSelect, open: () => setCapability('3d'), clear: onCancelLoading,
+    ingest: batch => sourcePicker.value.addDropped(batch), authenticated: () => authenticated.value,
+  })
+  nextTick(() => consumePendingWhenReady())
+})
 
 const onboardingWorkspace = {
   hasFiles: () => files.value.length > 0,
@@ -206,19 +209,13 @@ const onboardingWorkspace = {
   },
 }
 
-const shellChrome = inject(SHELL_CHROME_KEY, null)
-const shellOwner = Symbol('replay-workspace')
-const { isPhone } = usePlaybackPhoneForm()
-function registerOnboarding() { onboarding?.registerWorkspace(onboardingWorkspace) }
 const SCROLLBAR_RESERVE_CLASS = 'replay-scrollbar-reserve'
-onMounted(() => {
-  registerOnboarding()
+function activateWorkspace() {
+  onboarding?.registerWorkspace(onboardingWorkspace)
   document.documentElement.classList.add(SCROLLBAR_RESERVE_CLASS)
-})
-onActivated(() => {
-  registerOnboarding()
-  document.documentElement.classList.add(SCROLLBAR_RESERVE_CLASS)
-})
+}
+onMounted(activateWorkspace)
+onActivated(activateWorkspace)
 onDeactivated(() => document.documentElement.classList.remove(SCROLLBAR_RESERVE_CLASS))
 onUnmounted(() => {
   releaseShell()
@@ -237,7 +234,7 @@ watch(() => props.initialCapability, (val) => {
 <template>
   <div class="layout-data-workspace replay-workspace" @dragover.prevent @drop.prevent="onWorkspaceDrop">
     <div class="workspace-head">
-      <ShowcaseHero v-if="!wantsImmersive && !forcedLandscape.blocked.value" compact section="replay" :kicker="$t('nav.replay')" :title="$t('workspace.title')" />
+      <ShowcaseHero v-if="!wantsImmersive && !forcedLandscape.blocked.value" compact height-mode="cover" section="replay" :kicker="$t('nav.replay')" :title="$t('workspace.title')" />
       <div class="workspace-toolbar">
         <ReplayCapabilityTabs class="workspace-capabilities" data-tour="workspace-capabilities" :options="capabilityOptions" :active-capability="activeTab" @select="onTabSelect" />
         <AppButton v-if="onboarding" variant="ghost" size="sm" data-tour="workspace-help" @click="onboarding.openDirectory()">
@@ -321,13 +318,13 @@ watch(() => props.initialCapability, (val) => {
     </div>
 
     <div v-show="contentVisible" ref="workspaceContentEl" class="workspace-content">
-      <ReplayPage
+      <ReplayPage ref="replayPage"
         v-show="activeCapability === 'data'"
         :active="activeCapability === 'data'"
         data-testid="ws-data"
         :embedded="true"
         :replay-context="workspace.replay"
-        :workspace-context="workspace"
+        :workspace-context="workspace" :key-moment-batch-id="batchRevision" @open-key-moment="openKeyMoment"
       />
       <div v-show="viewerActive" class="capability-pane" data-testid="ws-replay">
         <ReplayViewerPanel
@@ -341,6 +338,8 @@ watch(() => props.initialCapability, (val) => {
               data-testid="replay3d-settings-entry" data-test="pb-settings-entry" data-tour="playback-settings" />
           </template>
           <template #viewer-2d="{ showEventMarkers }">
+            <ReplayKeyMomentNotice v-if="keyMomentOrigin && activeCapability === 'playback'"
+              :result="keyMomentResult" @back="returnToBatch" @start="fromStart" />
             <Banner v-if="playbackLoadError" tone="danger" data-testid="ws-playback-load-error">
               <p>{{ $t(playbackLoadError) }}</p>
               <template #actions>
@@ -355,6 +354,7 @@ watch(() => props.initialCapability, (val) => {
               :active="viewerActive && viewerMode === '2d'"
               :seek-to="playbackSeek"
               :seek-request="playbackSeekRequest"
+              :key-moment-request="keyMomentRequest" @key-moment-result="acceptKeyMoment"
               :facet-shots="viewerShotFacet"
               :facet-kills="viewerKillFacet"
               :show-event-markers="showEventMarkers"
@@ -368,7 +368,7 @@ watch(() => props.initialCapability, (val) => {
               </Banner>
             </template>
             <ReplayCapabilityAuthGate
-              v-else-if="!canUseDemoCapabilities && viewerMode === '3d'"
+              v-else-if="!canUse3DPlayback && viewerMode === '3d'"
               :title="$t('workspace.tab_3d')"
               :description="$t('workspace.login_required_3d')"
               login-destination="agent-replay"
@@ -381,7 +381,7 @@ watch(() => props.initialCapability, (val) => {
               </template>
             </Banner>
             <Replay3DPane
-              v-if="canUseDemoCapabilities && threeMounted && !threeLoadError"
+              v-if="canUse3DPlayback && threeMounted && !threeLoadError"
               :settings-request="settingsRequest"
               :settings-host="settingsHost"
               :playback-session="workspace.playbackSession"
@@ -400,7 +400,7 @@ watch(() => props.initialCapability, (val) => {
               @settings-open="on3dSettingsOpen"
             />
           </template>
-          <template #events>
+          <template #events="{ visible }">
             <ReplayCapabilityAuthGate
               v-if="!canUseDemoCapabilities && activeCapability === 'events'"
               :title="$t('workspace.tab_events')"
@@ -421,7 +421,7 @@ watch(() => props.initialCapability, (val) => {
               v-else-if="eventsMounted"
               embedded
               :file="targetFile"
-              :active="viewerActive"
+              :active="viewerActive && visible"
               :page-active="pageActive"
               :playback-session="workspace.playbackSession"
               :navigate="navigate"

@@ -31,7 +31,7 @@ export const blocks = [
     [679,'K','clause','[K-shader: 公式逐字 + test:shader-check 编译门 + uniform 行为半句已行为化] 海岸线公式逐字；makeWaterCoast uniform R → uniform → DONE：groundPass.behavior.test.ts','MED'],
     [728,'R','case','collectWaterSurfaces/makeUnderWater 边界','MED'],
     [759,'K','case','细分判据负面守卫','LOW'],
-    [773,'R','case','makeGroundMaterial uHbSoft Vector4 → DONE：groundPass.behavior.test.ts（uHbSoft Vector4）','MED'],
+    [773,'R','case','groundPass.behavior.test.ts 运行 HEIGHT_BLEND 校验 Vector4；test:shader-check 对照双分支离屏像素，捕获 vec4→float 与取层色故障','MED'],
     [788,'R','case','mapLighting 曝光归一 clamp','MED'],
     [804,'R','case','水面材质标志；SSOT 半句 D(sceneryAssemblyRules.test) → DONE：sceneryMaterials.materials.test.ts','MED'],
     [831,'R','case','createSceneCore logdepth → PARTIAL：窄化保留宿主接线子句（F3 Integration Contract，无注入点）；shader-lint PK','LOW'],
@@ -109,18 +109,18 @@ export const blocks = [
     [101,'R','case','mapAssets footprint 注册','MED'],
     [105,'R','case','updateDestructibles 回退','HIGH'],
     [110,'R','case','perfProbe destroy','LOW'],
-    [124,'R','case','cameraRuntime 盔甲 pass 门控','MED'],
+    [124,'R','case','armorHighlight.lifecycle.test.ts + battleMarkerRuntime.wiring.test.ts：开镜门控及主 pass 先于装甲','MED'],
     [132,'R','case','瞄准点来源','MED'],
     [140,'R','case','suspension 只标 stale','MED'],
     [149,'D','case','prefOf 单测在别处','LOW'],
     [153,'R','case','精确挂载配置','MED'],
-    [160,'R','case','RT 释放路径','MED'],
+    [160,'R','case','recorderCameraRuntime.scheduling.test.ts + sceneState.renderSettings.test.ts：退出开镜／关闭设置释放 RT','MED'],
     [167,'R','clause','与 160 同 case 子句','MED'],
     [176,'R','case','遮挡剔除 AABB 优先','MED'],
     [186,'K','clause','[K-shader: 公式逐字 + 编译门] spacedRect GLSL 逐字；RT bucket R-lite','MED'],
     [200,'R','clause','perfFrame 接线（并入 124 harness）','LOW'],
     [208,'R','case','occluderRoots 语义清单','MED'],
-    [224,'R','case','SNIPER 预热','MED'],
+    [224,'R','case','recorderCameraRuntime.scheduling.test.ts：开镜预热与切回街机释放','MED'],
     [230,'R','case','零遮挡快路径','MED'],
     [238,'R','case','RT 收缩迟滞','MED'],
   ]},
@@ -170,10 +170,10 @@ export const blocks = [
     [105,'R','case','弹道调色板注入契约','MED'],
   ]},
   { file: 'rosterState.test', rows: [
-    [{from:22,to:132},'D','case','rosterState.js 行为测试覆盖','MED'],
-    [133,'R','case','hudFeed roster 投影','MED'],
-    [140,'R','case','会话代际清空','MED'],
-    [{from:141,to:251},'D','case','rosterState.js 行为测试覆盖','MED'],
+    [{from:22,to:130},'D','case','rosterState.js 行为测试覆盖','MED'],
+    [133,'R','case','hudFeed.roster.test.ts：场景死亡 resolver 驱动 roster 投影','MED'],
+    [140,'R','case','hudFeed.roster.test.ts：会话 reset 不写旧名册','MED'],
+    [{from:147,to:251},'D','case','rosterState.js 行为测试覆盖','MED'],
   ]},
   { file: 'treadMarks.test', rows: [
     [20,'R','case','tick→updateTrails 接线（#888）','MED'],
@@ -187,7 +187,7 @@ export const blocks = [
     [62,'R','case','dispose spies','MED'],
     [{from:79,to:398},'D','case','treadMarks 纯函数行为主体','LOW'],
   ]},
-  { file: 'tankViewer.distance.test', rows: [[24,'K','case','setDistance 姿态守卫（迁出 façade 再改写）','MED']]},
+  { file: 'tankViewer.distance.test', rows: [[24,'K','case','setDistance 通过生产 bindTankTransport 锁定取景与后续稳定性','MED']]},
   { file: 'tankViewer.cameraPreset.test', rows: [
     [62,'K','case','preserveView（宿主 glue）','MED'],
     [102,'K','case','preset 枪姿','MED'],
@@ -259,9 +259,9 @@ export const blocks = [
     [78,'K','case','所有权守卫+legacy 基线','MED'],
   ]},
   { file: 'glass-accessibility.test', rows: [
-    [24,'R','case','surface token 映射：扩展 home-glass 场景','MED'],
+    [24,'R','case','home-glass-accessibility 三组媒体偏好验证动态表面 token','MED'],
     [32,'D','case','browser-home-reduced-motion.mjs:274 computed 门禁','MED'],
-    [38,'R','case','border-strong 边界：扩展场景','MED'],
+    [38,'R','case','home-glass-accessibility 验证对比偏好动态 border-strong','MED'],
     [48,'D','case','块序→双偏好 computed 门禁 :286-292','MED'],
     [52,'D','case','stylelint 覆盖 app-shell.css','MED'],
     [59,'D','case','browser-home-reduced-motion.mjs:265-266/316','MED'],
@@ -272,11 +272,11 @@ export const blocks = [
   ]},
   { file: 'hof-admin-tabs-css.test', rows: [
     [18,'K','case','CSS 所有权守卫','MED'],
-    [26,'R','case','吸顶 Tab 条：browser gate（文件头声称的覆盖实际不存在）','MED'],
+    [26,'R','case','browser-hof-admin-tabs：桌面实际滚动吸顶，320px 横向可达；sticky→relative 失败','MED'],
   ]},
   { file: 'replay3d-hud-layout.test', rows: [
-    [15,'R','case','flex:none+滚动：browser gate 几何断言','MED'],
-    [21,'R','case','coarse 命中面积：browser gate','MED'],
+    [15,'R','case','browser-replay3d-hud：SegmentedControl 狭宽夹具滚动末项；overflow-x:auto→hidden 失败','MED'],
+    [21,'R','case','browser-replay3d-hud：SegmentedControl coarse 命中区尺寸','MED'],
   ]},
   { file: 'color-contrast.test', rows: [
     [{from:136,to:160},'K','case','WCAG 计算本身即行为测试','MED'],
@@ -306,4 +306,372 @@ export const blocks = [
   { file: 'encode.test', rows: [[39,'K','case','审计范围外：CSV BOM 契约（编码器行为面另有单测）','LOW']] },
   { file: 'extractor.test', rows: [[{from:241,to:640},'K','case','审计范围外：数据契约组（资产产物/_metadata 契约，审计明文保留）','LOW']] },
   { file: 'texture-bake.test', rows: [[165,'K','case','审计范围外：数据契约（bake 库无网络调用负面守卫）','LOW']] },
+  { file: "agent-wasm-loader.test", rows: [
+    ["agent-wasm-loader:54","K","case","WASM 构建版本路径与发布契约","MED"],
+  ]},
+  { file: "BattlePlayback.coordinate.test", rows: [
+    ["BattlePlayback.coordinate:17","R","case","2.5D 生产投影与标记、碰撞、瞬态接线，需执行行为接替","MED"],
+    ["BattlePlayback.coordinate:29","R","case","标注逆投影和文字正投影，需执行行为接替","MED"],
+    ["BattlePlayback.coordinate:35","K","case","MapRenderRect 屏幕空间所有权","MED"],
+  ]},
+  { file: "BattlePlayback.integration.test", rows: [
+    ["BattlePlayback.integration:608","R","case","当前 part01 运行真实挂载，比较双方阵亡标记的 hull/turret SVG 层","MED"],
+    ["BattlePlayback.integration:702","R","case","当前 part01 运行真实挂载，核对 Tier X 专用车体及炮塔 DOM","MED"],
+    ["BattlePlayback.integration:1182","R","case","当前 part02 保留真实坐标与 renderBox 接线文本；需要生产投影故障证据","MED"],
+  ]},
+  { file: "PlaybackTimeline.test", rows: [
+    ["PlaybackTimeline:47","R","case","Browser Interaction 真实 2D/3D 宿主验证宽度、外边距与 touch-action","MED"],
+  ]},
+  { file: "PlaybackVehicleLabel.test", rows: [
+    ["PlaybackVehicleLabel:160","R","case","HP 与 reload 同宽的 token 依赖，需浏览器变量扰动","MED"],
+  ]},
+  { file: "PlayerDetailDrawer.test", rows: [
+    ["PlayerDetailDrawer:448","R","case","桌面顶栏偏移与手机 sheet 层级，需真实宿主覆盖","MED"],
+    ["PlayerDetailDrawer:589","K","case","导出与 Drawer 的数据及按需载入所有权","MED"],
+  ]},
+  { file: "map2dOverlay.test", rows: [
+    ["map2dOverlay:343","K","case","地图清单生成与 bundle 输入契约","MED"],
+  ]},
+  { file: "geckoBridgeOriginGate.test", rows: [
+    ["geckoBridgeOriginGate:79","K","case","Android/Gecko 来源安全配置契约","MED"],
+    ["geckoBridgeOriginGate:92","K","case","Gecko 端口匹配限制下的统一来源配置契约","MED"],
+  ]},
+  { file: "agent-wasm-smoke.test", rows: [
+    ["agent-wasm-smoke:83","K","case","可执行 WASM SHOT 输出契约与能力探测","MED"],
+  ]},
+  { file: "ui-dependency-ownership.test", rows: [
+    ["ui-dependency-ownership:61","K","case","依赖、断点、持久化所有权","MED"],
+  ]},
+  { file: "vite-proxy.test", rows: [
+    ["vite-proxy:113","K","case","Android 构建发布门禁所需的打包契约","MED"],
+  ]},
+];
+
+/** 延续历史 case 身份，按实际接替的子句记录。 */
+export const migrations = [
+  {
+    "behaviorId": "armor-empty-occluders",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/scene/playbackScene.occlusion.test.js",
+      "caseId": "playbackScene.occlusion:228",
+      "clauses": [
+        "empty-world-draw"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playbackScene.occlusion.test.js",
+          "name": "Sniper 穿深着色接线 > 零遮挡快速路径：走廊内无遮挡物时跳过世界深度重绘",
+          "assertions": [
+            "    expect(hl).toMatch(/object\\.layers\\.enable\\(OCCLUDER_LAYER\\)\\s*\\n\\s*count\\+\\+/)",
+            "    expect(hl).toMatch(/const count = markOccluders\\(camera, vehicle, view, roots\\)/)",
+            "    expect(hl).toMatch(/if \\(count === 0\\) return/)"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
+          "name": "armor renderer execution > skips world render for only the target and retains wall/vehicle occluders",
+          "assertions": [
+            "    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene), '[827:no-world-depth]').toHaveLength(0)",
+            "    f.frame.occluderRoots = [f.glb, wall]\n    f.renderer.render.mockClear()\n    f.effect.render(f.frame)\n    expect(f.renderer.render.mock.calls.filter(([scene]) => scene === f.scene), '[827:world-depth-with-wall]').toHaveLength(1)"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "armor-empty-depth-pass",
+      "armor-occluder-count-rename",
+      "armor-occluders-not-counted"
+    ]
+  },
+  {
+    "behaviorId": "armor-rt-shrink",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/scene/playbackScene.occlusion.test.js",
+      "caseId": "playbackScene.occlusion:236",
+      "clauses": [
+        "shrink-after-ninety-frames",
+        "quarter-bucket-area",
+        "restart-after-release"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playbackScene.occlusion.test.js",
+          "name": "Sniper 穿深着色接线 > RT 收缩滞回：需求持续减半才重建，防近距全尺寸 RT 挂满会话",
+          "assertions": [
+            "    expect(hl).toMatch(/rtW \\* rtH \\* 4 <= stateRT\\.width \\* stateRT\\.height/)",
+            "    expect(hl).toMatch(/\\+\\+rtShrinkStreak >= 90/)"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
+          "name": "armor renderer execution > allocates bucketed targets, grows for a closer view, and releases each once",
+          "assertions": [
+            "    expect(newDispose.map(fn => fn.mock.calls.length), '[827:rt-before-shrink-boundary]').toEqual([0, 0])",
+            "    expect(newDispose.map(fn => fn.mock.calls.length), '[827:rt-at-shrink-boundary]').toEqual([1, 1])"
+          ]
+        },
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
+          "name": "requires 90 uninterrupted frames at a quarter of the allocated bucket area",
+          "assertions": [
+            "expect(renderTargetAt(f, 42, 90), '[827:rt-over-quarter]').toBe(large)",
+            "expect(renderTargetAt(f, 50, 89), '[827:rt-interrupted-streak]').toBe(large)",
+            "expect(shrunk, '[827:rt-quarter-shrink]').not.toBe(large)"
+          ]
+        },
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/playback/armorHighlight.renderer.test.js",
+          "name": "starts the shrink window over after the render targets are released",
+          "assertions": [
+            "expect(renderTargetAt(f, 50, 89), '[827:rt-before-release]').toBe(beforeRelease)",
+            "expect(renderTargetAt(f, 50, 89), '[827:rt-after-release-limits]').toBe(recreated)",
+            "expect(renderTargetAt(f, 50), '[827:rt-after-release-shrink]').not.toBe(recreated)"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "armor-rt-shrink-at-89",
+      "armor-rt-shrink-at-91",
+      "armor-rt-exact-quarter-excluded",
+      "armor-rt-over-quarter-admitted",
+      "armor-rt-shrink-not-reset"
+    ]
+  },
+  {
+    "behaviorId": "glass-surface-token",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/styles/glass-accessibility.test.js",
+      "caseId": "glass-accessibility:23",
+      "clauses": [
+        "tier-surface-dependency"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/styles/glass-accessibility.test.js",
+          "name": "app-shell.css 玻璃表面可访问性降级（F-05） > reduce 块把每个玻璃档位映射到对应的不透明语义表面 token",
+          "assertions": [
+            "      expect(reduce).toContain(`.surface-glass-${tier} { background: var(--color-surface-${tier}); }`)"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-home-reduced-motion.mjs",
+          "name": "home-glass-accessibility",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "glass-tier-two-hardcoded",
+      "glass-contrast-tier-three-uses-tier-two"
+    ]
+  },
+  {
+    "behaviorId": "glass-border-token",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/styles/glass-accessibility.test.js",
+      "caseId": "glass-accessibility:36",
+      "clauses": [
+        "high-contrast-border-dependency"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/styles/glass-accessibility.test.js",
+          "name": "app-shell.css 玻璃表面可访问性降级（F-05） > contrast 块给玻璃面 --color-border-strong 边界",
+          "assertions": [
+            "    expect(contrast).toContain('border-color: var(--color-border-strong)')"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-home-reduced-motion.mjs",
+          "name": "home-glass-accessibility",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "glass-contrast-border-uses-surface"
+    ]
+  },
+  {
+    "behaviorId": "ground-height-blend",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/scene/sceneryMaterials.test.js",
+      "caseId": "sceneryMaterials:771",
+      "clauses": [
+        "height-blend-color"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/scene/sceneryMaterials.lighting-terrain.test.js",
+          "name": "照明与地形材质合同 > 地面分层混合 uniform 类型对齐：uHbSoft 必须 vec4（曾误写 float ⇒ 值 NaN ⇒ 地面取错层色）",
+          "assertions": [
+            "    expect(gpSrc).toMatch(/uniform vec4 uHbSoft;/)"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/check-scenery-shaders.mjs",
+          "name": "ground-height-blend",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs",
+            "frontend/scripts/shader-check-page.js",
+            "frontend/scripts/shader-check-height-blend.js"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "ground-softness-scalar",
+      "ground-softness-swapped",
+      "ground-normalization-misses-layer",
+      "ground-height-blend-disabled",
+      "ground-only-first-layer"
+    ]
+  },
+  {
+    "behaviorId": "playback-timeline-range",
+    "legacy": {
+      "commit": "67fdb2be",
+      "testFile": "frontend/src/components/PlaybackTimeline.test.js",
+      "caseId": "PlaybackTimeline:47",
+      "clauses": [
+        "range-bounds",
+        "touch-scrubbing"
+      ]
+    },
+    "disposition": "R",
+    "validationStatus": "PARTIAL",
+    "fixtures": [],
+    "oracles": {
+      "before": [
+        {
+          "runner": "vitest",
+          "file": "frontend/src/components/PlaybackTimeline.test.js",
+          "name": "PlaybackTimeline > keeps the range input free of the UA margin so it cannot overflow its container",
+          "assertions": [
+            "    expect(rule[1]).toMatch(/margin:\\s*0(\\s|;|$)/)",
+            "    expect(rule[1]).toContain('width: 100%')",
+            "    expect(source).toMatch(/\\.battle-playback\\s+\\.pb-range[\\s\\S]*\\.pb-root\\s+\\.pb-range\\s*\\{[^}]*touch-action:\\s*none/)"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-workspace-interaction.mjs",
+          "name": "play-390x844-coarse",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs",
+            "frontend/scripts/browser-workspace-interaction-probes-a.mjs",
+            "frontend/scripts/browser-workspace-interaction-app-auth.mjs"
+          ]
+        },
+        {
+          "runner": "browser",
+          "file": "frontend/scripts/browser-workspace-interaction.mjs",
+          "name": "roster-geometry-390x844-portrait-coarse",
+          "fixtures": [
+            "frontend/scripts/browser-probe-report.mjs",
+            "frontend/scripts/browser-workspace-interaction-probes-a.mjs",
+            "frontend/scripts/browser-workspace-interaction-roster.mjs"
+          ]
+        }
+      ]
+    },
+    "probeIds": [
+      "timeline-ua-margin",
+      "timeline-narrow-range",
+      "timeline-loses-touch-scrubbing"
+    ]
+  }
+];
+
+/** 已有运行/故障注入证据、但未纳入固定探针清单的行为接替（2026-12-08）。 */
+export const completedMigrations = [
+  {
+    caseId: 'BattlePlayback.coordinate:17',
+    clauses: ['terrain-relief-marker-anchors'],
+    successor: 'frontend/src/composables/usePlaybackProjectionWiring.test.ts + frontend/src/components/BattlePlayback.integration.hud.test.js',
+    evidence: '真实宿主浮字锚点跟随浮雕（宿主改平面映射注入 → top 367.57 vs 225.59 变红）；选择点击以回退 ID 8 调用仍选 7，命中框外回退 8；浮雕旁路注入使 3 条用例变红。',
+  },
+  {
+    caseId: 'BattlePlayback.coordinate:29',
+    clauses: ['annotation-inverse-projection', 'projected-text-placement'],
+    successor: 'frontend/src/composables/usePlaybackProjectionWiring.test.ts',
+    evidence: 'semanticPoint 逆投影与 textInputStyle 正向放置运行生产 composable；旁路 reliefUnproject 后两条断言变红。',
+  },
+  {
+    caseId: 'BattlePlayback.integration:1182',
+    clauses: ['marker-real-position', 'renderbox-sizing'],
+    successor: 'frontend/src/composables/usePlaybackProjectionWiring.test.ts',
+    evidence: 'markerStyle 取真实语义位置与 renderBox；把宽度改为 collisionFootprint 注入后宽度断言变红（5.09px vs 10px）。',
+  },
+  {
+    caseId: 'PlaybackVehicleLabel:160',
+    clauses: ['label-bar-width-token'],
+    successor: 'frontend/scripts/browser-playback-layout.mjs',
+    evidence: '真实组件 computed style：HP/reload 同为 64px，token 扰动到 96px 后两轨同步；reload 写死 72px 注入使场景失败。',
+  },
+  {
+    caseId: 'PlayerDetailDrawer:448',
+    clauses: ['desktop-header-offset', 'mobile-sheet-layer'],
+    successor: 'frontend/scripts/browser-drawer-tables.mjs',
+    evidence: '真实宿主 computed style：桌面 top = --header-h + --space-2，手机 backdrop z-index = --z-sheet 且 inset 0；56px 与 z-index 5 注入分别使对应视口失败。',
+  },
 ];

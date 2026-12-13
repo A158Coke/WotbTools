@@ -1,0 +1,46 @@
+{
+  "frozenAt": "2026-12-01T13:13:26.926587+00:00",
+  "runtimes": {
+    "edge": {
+      "validCount": 5,
+      "runs": [
+        "s-aa1-edge-r1",
+        "s-aa2-edge",
+        "s-aa3-edge",
+        "s-aa4-edge",
+        "s-aa5-edge"
+      ],
+      "p95Ms": [
+        4.30000000000291,
+        4.30000000000291,
+        4.30000000000291,
+        4.30000000000291,
+        4.30000000000291
+      ],
+      "noiseMs": 0.0,
+      "p99CeilingMs": 8.400000000001455,
+      "readyObservedCeilingMs": 6857
+    },
+    "chrome": {
+      "validCount": 5,
+      "runs": [
+        "s-aa1-chrome-r2",
+        "s-aa2-chrome",
+        "s-aa3-chrome",
+        "s-aa4-chrome",
+        "s-aa5-chrome"
+      ],
+      "p95Ms": [
+        8.299999999995634,
+        8.30000000000291,
+        8.299999999995634,
+        8.200000000004366,
+        4.30000000000291
+      ],
+      "noiseMs": 4.0,
+      "p99CeilingMs": 8.400000000001455,
+      "readyObservedCeilingMs": 11628
+    }
+  },
+  "budgets": "Worst valid within-control p99 and observed viewer-ready time as descriptive ceilings. Full startup and verified interactive first frame are separate. For a meaningful frame gain require >=8.3ms and above Edge A/A range. Memory gains require 10% and 256MiB and above Edge soak A/A."
+}

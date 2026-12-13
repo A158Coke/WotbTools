@@ -2,16 +2,21 @@
  * 版本变更页的数据层：catalog/summary 加载、release 校验、逐车详情与弹窗状态。
  * 与展示无关的部分集中在这里，组件只保留渲染辅助（AgentVersionDiff.vue ≤500 行）。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
+import { cancelVersionComparison } from '../version-compare/compareClient.js'
 import { useRoute, useRouter } from 'vue-router'
 import { navigateToDataset } from './useDataVersion.js'
 import { useVersionDiffSelection } from './useVersionDiffSelection.js'
 import {
-  datasetAssetUrl, fetchDatasetParamsFormat, fetchDatasetTank, fetchDatasetTankCrops, fetchMapDiff, fetchMatchingTopConfig, fetchPairSummary,
+  fetchDatasetParamsFormat, fetchDatasetTank, fetchDatasetTankCrops, fetchMapDiff, fetchMatchingTopConfig, fetchPairSummary,
   fetchTankDiff,
 } from './useVersionDiff.js'
 import type { DiffPair } from './useVersionDiff.js'
+import { findComparisonReleaseMismatches } from './versionDiffReleaseCheck.js'
+import type { ComparisonReleaseMismatch } from './versionDiffReleaseCheck.js'
 import { needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
+import type { AppearanceChangeRow } from '../components/version-diff/versionDiffAppearance.js'
+import type { DiffEqualizerMeta, DiffEqualizerRow } from '../components/version-diff/equalizerTypes.js'
 import type { DiffChange } from '../components/version-diff/versionDiffFormat.js'
 import type { ArmorDiffDetail } from '../scene/viewer/armorComparisonModel.js'
 
@@ -27,17 +32,16 @@ export interface DiffTankRow {
   collector?: boolean
   chips?: DiffChange[]
   detail?: string
+  parameterContent?: 'parameters' | 'model' | 'none'
   [key: string]: unknown
 }
 
 export interface DiffMapRow {
   mapId: number | string
   key: string
-  display?: string
-  status?: string
+  display?: string; status?: string; detail?: string
   categories?: string[]
   counts?: Record<string, number | null | undefined>
-  detail?: string
   [key: string]: unknown
 }
 
@@ -66,6 +70,8 @@ export interface DiffCatalogItemChange {
   item: { stem?: string; icon?: string; [key: string]: unknown }
   old?: unknown
   new?: unknown
+  affectedVehicles?: string[]
+  vehicleScoped?: boolean
   vehicles?: Record<'added' | 'removed', Array<{ id: string; name: string }>>
 }
 
@@ -81,6 +87,9 @@ export interface DiffResourceTable {
 }
 
 export interface DiffSummary {
+  gunHealth?: Array<DiffTankRow & { gun?: string; turret?: string; old?: unknown; new?: unknown }>
+  equalizer?: DiffEqualizerRow[]
+  equalizerMeta?: DiffEqualizerMeta
   itemChanges?: Record<string, DiffCatalogItemChange[]>
   appearanceAvailability?: Record<string, DiffAppearanceState>
   appearanceResources?: Record<string, Record<string, DiffResourceTable>>
@@ -100,16 +109,12 @@ export interface TankProfileConfig {
   turret_local?: number
   gun_local?: number
   shells?: Array<{ damage?: number; penetration?: number; [key: string]: unknown }>
-  reload?: number
-  dpm?: number
-  view_range?: number
+  reload?: number; dpm?: number; view_range?: number
   [key: string]: unknown
 }
 
 export interface TankProfile {
-  hp?: number
-  speed_forward?: number
-  speed_reverse?: number
+  hp?: number; speed_forward?: number; speed_reverse?: number
   configs?: TankProfileConfig[]
   armor?: { hull?: { front?: number; sides?: number; rear?: number; [key: string]: unknown }; [key: string]: unknown }
   [key: string]: unknown
@@ -117,16 +122,15 @@ export interface TankProfile {
 
 export interface DiffTankDetail extends ArmorDiffDetail {
   changes?: DiffChange[]
+  artifacts?: { glb?: boolean }
   configs?: ArmorDiffDetail['configs'] & {
     added?: Array<{ gun?: string; turret?: string; gunLocal?: number; turretLocal?: number; [key: string]: unknown }>
     removed?: Array<{ gun?: string; turret?: string; gunLocal?: number; turretLocal?: number; [key: string]: unknown }>
-    unpairedOld?: unknown[]
-    unpairedNew?: unknown[]
+    unpairedOld?: unknown[]; unpairedNew?: unknown[]
   }
   research?: {
     changes?: DiffChange[]
-    modulesAdded?: unknown[]
-    modulesRemoved?: unknown[]
+    modulesAdded?: unknown[]; modulesRemoved?: unknown[]
     unpaired?: unknown[]
     changed?: boolean
   }
@@ -143,47 +147,74 @@ export function useVersionDiffPage() {
   const summary = ref<DiffSummary | null>(null)
   const summaryState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const summaryError = ref('')
-  const releaseMismatch = ref<Array<{ side: 'from' | 'to'; expected?: string; actual?: string | null }>>([])
+  const releaseMismatch = ref<ComparisonReleaseMismatch[]>([])
   const armorVerification = ref<'pending' | 'verified' | 'mismatch'>('pending')
   const paramFormat = ref<Record<string, unknown> | null>(null)
   const statDetails = ref<Record<string, DiffTankDetail>>({})
+  const statStates = ref<Record<string, 'loading' | 'ready' | 'error'>>({})
   const topConfigs = ref<Record<string, string>>({})
   const coverCrops = ref<Record<string, Record<string, unknown>>>({})
   const tankProfiles = ref<Record<string, TankProfile | null>>({})
-  const tankRequests = new Map()
+  let tankRequests = new Map<string, Promise<DiffTankDetail>>()
+  let releaseCheck = Promise.resolve()
   const mapQuery = ref('')
 
-  const tankDialog = ref<{ open: boolean; row: DiffTankRow | null; detail: DiffTankDetail | null; loading: boolean; error: string }>(
-    { open: false, row: null, detail: null, loading: false, error: '' })
-  const armorDialog = ref<{ open: boolean; tankName: string; tankId: number | null; armor: unknown; detail: DiffTankDetail | null; pair: DiffPair | null }>(
-    { open: false, tankName: '', tankId: null, armor: null, detail: null, pair: null })
   const armorSelection = ref<{ tankId: number | null; configKey: string; keys: string[] }>({ tankId: null, configKey: '', keys: [] })
   const mapDialog = ref<{ open: boolean; row: DiffMapRow | null; detail: Record<string, unknown> | null; status: string; loading: boolean; error: string }>(
     { open: false, row: null, detail: null, status: 'changed', loading: false, error: '' })
-  let tankRequest = 0
   let mapRequest = 0
 
   const tankRows = computed<DiffTankRow[]>(() => summary.value?.tanks || [])
-  const changedTanks = computed(() => tankRows.value.filter(row => row.status === 'changed'))
-  const armorTanks = computed(() => changedTanks.value.filter(row => row.categories?.includes('armor')))
+  const appearanceKinds = new Set(['attachments', 'camouflageAppearance', 'garages'])
+  const appearanceRows = computed<AppearanceChangeRow[]>(() => Object.entries(summary.value?.itemChanges || {})
+    .filter(([kind]) => appearanceKinds.has(kind))
+    .flatMap(([kind, rows]) => rows.map(row => ({ ...row, kind }))))
+  const visibleAppearance = computed(() => appearanceRows.value
+    .filter(row => !row.vehicleScoped || row.affectedVehicles?.length))
+  const modelIds = computed(() => new Set((summary.value?.modelOnly || []).map(row => row.id)))
+  const gunHealthIds = computed(() => new Set((summary.value?.gunHealth || []).map(row => row.id)))
+  const equalizerRows = computed(() => summary.value?.equalizer || [])
+  // 空行不等于无变化：comparable=false（缺一侧表）或元数据缺失（旧 summary）要分开呈现。
+  const equalizerMeta = computed(() => summary.value?.equalizerMeta ?? null)
+  const changedTanks = computed(() => {
+    const ids = new Map<number, DiffTankRow>()
+    for (const row of summary.value?.modelOnly || []) ids.set(row.id, { ...row, status: 'modelOnly' })
+    for (const row of summary.value?.gunHealth || []) {
+      // 炮管 HP 是显式参数变化；即使同一台车还有模型变化，也应进入参数区，
+      // 不能因为先写入了 modelOnly 就丢掉参数身份。
+      ids.set(row.id, { ...(ids.get(row.id) || {}), ...row, status: 'changed' })
+    }
+    for (const row of tankRows.value) {
+      if (row.status === 'changed') ids.set(row.id, row)
+      else ids.delete(row.id)
+    }
+    return [...ids.values()].sort((a, b) => (b.tier || 0) - (a.tier || 0)
+      || (a.name || String(a.id)).localeCompare(b.name || String(b.id)))
+  })
+  const armorTanks = computed(() => tankRows.value.filter(row => row.status === 'changed' && row.categories?.includes('armor')))
   const lineup = computed(() => [
     { status: 'added', id: 'added', title: 'versionDiff.summary.tanksAdded' },
     { status: 'removed', id: 'removed', title: 'versionDiff.summary.tanksRemoved' },
   ].map(section => ({ ...section, rows: tankRows.value.filter(row => row.status === section.status) }))
     .filter(section => section.rows.length))
 
-  const statCategories = ['firepower', 'mobility', 'survivability', 'identity', 'loadout']
-  const statTanks = computed(() => changedTanks.value
-    .filter(row => row.categories?.some(category => statCategories.includes(category)))
-    .sort((a, b) => b.tier - a.tier || a.name.localeCompare(b.name)))
-  const otherTanks = computed(() => changedTanks.value.filter(row =>
-    row.categories?.some(category => category === 'geometry' || category === 'research')
-    || (!statTanks.value.includes(row) && !armorTanks.value.includes(row))))
+  const parameterTanks = computed(() => {
+    const bySummary = changedTanks.value.filter(row => modelIds.value.has(row.id) || gunHealthIds.value.has(row.id)
+      || (row.parameterContent !== 'none'
+        && (!row.categories?.includes('armor') || row.categories.some(category => category !== 'armor'))))
+    // Keep the summary's tier/name order within each group. Opening a card must
+    // not reorder the list or run every tank's parameter formatter again.
+    const modelOnly = (row: DiffTankRow) => (row.status === 'modelOnly' || row.parameterContent === 'model')
+      && !gunHealthIds.value.has(row.id)
+    return [...bySummary.filter(row => !modelOnly(row)), ...bySummary.filter(modelOnly)]
+  })
   const synopsis = computed(() => [
     ...lineup.value.map(section => ({ key: section.title, count: section.rows.length })),
-    { key: 'versionDiff.log.stats', count: statTanks.value.length },
+    { key: 'versionDiff.log.stats', count: parameterTanks.value.length },
     { key: 'versionDiff.summary.armorChanged', count: armorTanks.value.length },
+    { key: 'versionDiff.summary.equalizerChanged', count: equalizerRows.value.length },
     { key: 'versionDiff.summary.mapsChanged', count: allMaps.value.length },
+    { key: 'versionDiff.vehicleCard.globalAppearance', count: new Set(visibleAppearance.value.map(row => row.kind + ':' + row.id)).size },
   ].filter(item => item.count))
 
   const allMaps = computed<DiffMapRow[]>(() => {
@@ -210,7 +241,10 @@ export function useVersionDiffPage() {
   const artifacts = computed(() => summary.value?.counts?.artifacts || {})
   const unresolved = computed(() => summary.value?.unresolved || [])
 
-  const gameplayItems = computed(() => itemFiles.value.filter(file => file.added || file.removed || file.changed))
+  const changedItemFiles = computed(() => itemFiles.value.filter(file => file.added || file.removed || file.changed))
+  const gameplayItems = computed(() => changedItemFiles.value.filter(file => !appearanceKinds.has(file.name)))
+  const appearanceFileCounts = computed(() => changedItemFiles.value
+    .filter(file => appearanceKinds.has(file.name) && !appearanceRows.value.some(row => row.kind === file.name)))
   const techTreeChanged = computed(() => Object.values(techTree.value).some(Boolean))
   const itemSchemas = computed(() => itemFiles.value.filter(file => ['added', 'removed']
     .some(side => Object.keys(file.schema?.[side as 'added' | 'removed'] || {}).length)))
@@ -228,14 +262,14 @@ export function useVersionDiffPage() {
         delta.added.length || delta.removed.length || delta.changed.length),
     }))
     .filter(row => row.tables.length))
+  const hasAppearance = computed(() => Boolean(visibleAppearance.value.length || appearanceFileCounts.value.length
+    || appearanceMissing.value.length || appearanceResourceChanges.value.length))
   const hasData = computed(() => Boolean(summary.value && (
-    otherTanks.value.length || gameplayItems.value.length || techTreeChanged.value
-    || summary.value.modelOnly?.length || summary.value.mapsPresentationOnly?.length
+    gameplayItems.value.length || techTreeChanged.value
     || summary.value.counts?.tanks?.technicalOnly || summary.value.meta?.pipelineChanged
     || unresolved.value.length || schemaEntries('added').length || schemaEntries('removed').length
     || itemSchemas.value.length || Object.values(presentation.value).some(Boolean)
     || Object.values(artifacts.value).some(value => Array.isArray(value) ? value.length : value)
-    || appearanceMissing.value.length || appearanceResourceChanges.value.length
   )))
 
   function preserveQuery(): Record<string, string> {
@@ -257,6 +291,7 @@ export function useVersionDiffPage() {
     armorVerification.value = 'pending'
     paramFormat.value = null
     statDetails.value = {}
+    statStates.value = {}
     topConfigs.value = {}
     tankProfiles.value = {}
     coverCrops.value = {}
@@ -266,8 +301,9 @@ export function useVersionDiffPage() {
       const data = await fetchPairSummary(next)
       if (request !== loadSummary.seq) return
       summary.value = data
+      releaseCheck = checkReleases(next, request)
       summaryState.value = 'ready'
-      await checkReleases(next, request)
+      await releaseCheck
       if (request !== loadSummary.seq) return
       if (changedTanks.value.length && !releaseMismatch.value.some(identity => identity.side === 'to')) {
         void fetchDatasetParamsFormat(next.to.dataset).then(format => {
@@ -280,26 +316,6 @@ export function useVersionDiffPage() {
           void loadCrops(next[side].dataset, request)
         }
       }
-      for (const row of new Set([...statTanks.value, ...armorTanks.value])) {
-        if (!row.detail) continue
-        void tankDetail(next, row).then(detail => {
-          if (request !== loadSummary.seq) return
-          statDetails.value[row.id] = detail
-          const onlyConfig = onlyPairedConfig(detail.configs)
-          if (onlyConfig) topConfigs.value[row.id] = onlyConfig
-          else if (armorVerification.value === 'verified' && needsTopConfig(detail)) {
-            void fetchMatchingTopConfig(next, row.id).then(identity => {
-              if (request === loadSummary.seq && identity) topConfigs.value[row.id] = identity
-            }).catch(() => {})
-          }
-        }).catch(() => {})
-      }
-      for (const section of lineup.value) {
-        for (const row of section.rows) {
-          const side = row.status === 'removed' ? 'from' : 'to'
-          if (!releaseMismatch.value.some(identity => identity.side === side)) void loadProfile(next, row, request)
-        }
-      }
     } catch (error) {
       if (request !== loadSummary.seq) return
       summaryError.value = error instanceof Error ? error.message : String(error)
@@ -307,38 +323,22 @@ export function useVersionDiffPage() {
     }
   }
   loadSummary.seq = 0
+  onScopeDispose(() => {
+    loadSummary.seq++
+    cancelVersionComparison()
+  })
 
   async function checkReleases(next: DiffPair, request: number) {
-    const mismatches: Array<{ side: 'from' | 'to'; expected?: string; actual?: string | null }> = []
-    const sides: Array<'from' | 'to'> = ['from', 'to']
-    for (const side of sides) {
-      const identity = next[side]
-      try {
-        const response = await fetch(datasetAssetUrl(identity.dataset, '/version.json'), { cache: 'no-cache' })
-        if (!response.ok) {
-          mismatches.push({ side, expected: identity.release, actual: null })
-          continue
-        }
-        const doc = await response.json()
-        if (doc.release !== identity.release || doc.manifest_sha256 !== identity.manifestSha256) {
-          mismatches.push({ side, expected: identity.release, actual: doc.release })
-        }
-      } catch {
-        mismatches.push({ side, expected: identity.release, actual: null })
-      }
-    }
+    const mismatches = await findComparisonReleaseMismatches(next)
     if (request !== loadSummary.seq) return
     releaseMismatch.value = mismatches
     armorVerification.value = mismatches.length ? 'mismatch' : 'verified'
   }
 
   watch(pair, next => {
-    ++tankRequest
     ++mapRequest
-    tankDialog.value.open = false
-    armorDialog.value.open = false
     mapDialog.value.open = false
-    tankRequests.clear()
+    tankRequests = new Map()
     void loadSummary(next)
   })
 
@@ -361,6 +361,40 @@ export function useVersionDiffPage() {
     }
   }
 
+  async function loadLineupProfile(row: DiffTankRow) {
+    const activePair = pair.value
+    if (!activePair || row.id in tankProfiles.value) return
+    const request = loadSummary.seq
+    tankProfiles.value[row.id] = null
+    await releaseCheck.catch(() => {})
+    if (request !== loadSummary.seq) return
+    const side = row.status === 'removed' ? 'from' : 'to'
+    if (!releaseMismatch.value.some(identity => identity.side === side)) await loadProfile(activePair, row, request)
+  }
+
+  async function loadParameterDetail(row: DiffTankRow) {
+    const activePair = pair.value
+    if (!activePair || !row.detail || statStates.value[row.id] === 'loading' || statStates.value[row.id] === 'ready') return
+    const request = loadSummary.seq
+    statStates.value[row.id] = 'loading'
+    try {
+      const detail = await tankDetail(activePair, row)
+      if (request !== loadSummary.seq) return
+      statDetails.value[row.id] = detail
+      const onlyConfig = onlyPairedConfig(detail.configs)
+      if (onlyConfig) topConfigs.value[row.id] = onlyConfig
+      statStates.value[row.id] = 'ready'
+      if (!onlyConfig && needsTopConfig(detail)) {
+        await releaseCheck
+        if (request !== loadSummary.seq || armorVerification.value !== 'verified') return
+        const identity = await fetchMatchingTopConfig(activePair, row.id)
+        if (request === loadSummary.seq && identity) topConfigs.value[row.id] = identity
+      }
+    } catch {
+      if (request === loadSummary.seq && statStates.value[row.id] === 'loading') statStates.value[row.id] = 'error'
+    }
+  }
+
   function tankDataset(row: DiffTankRow, activePair: DiffPair | null = pair.value): string {
     if (!activePair) return ''
     return row.status === 'removed' ? activePair.from.dataset : activePair.to.dataset
@@ -368,47 +402,20 @@ export function useVersionDiffPage() {
 
   function tankDetail(activePair: DiffPair, row: DiffTankRow): Promise<DiffTankDetail> {
     const key = `${activePair.path}/${row.id}`
-    if (!tankRequests.has(key)) {
-      const request = fetchTankDiff(activePair, row.id).then(detail => detail as DiffTankDetail).catch((error) => {
-        tankRequests.delete(key)
-        throw error
-      })
-      tankRequests.set(key, request)
-    }
-    return tankRequests.get(key)
-  }
-
-  function openTank(row: DiffTankRow) {
-    const request = ++tankRequest
-    tankDialog.value = { open: true, row, detail: null, loading: false, error: '' }
-    if (!row.detail || !pair.value) return
-    tankDialog.value.loading = true
-    tankDetail(pair.value, row)
-      .then((detail) => {
-        if (request !== tankRequest) return
-        tankDialog.value = { ...tankDialog.value, detail, loading: false }
-      })
-      .catch((error) => {
-        if (request !== tankRequest) return
-        tankDialog.value = { ...tankDialog.value, loading: false, error: error instanceof Error ? error.message : String(error) }
-      })
+    const cache = tankRequests
+    const existing = cache.get(key)
+    if (existing) return existing
+    const request = fetchTankDiff(activePair, row.id).then(detail => detail as DiffTankDetail).catch((error) => {
+      cache.delete(key)
+      throw error
+    })
+    cache.set(key, request)
+    return request
   }
 
   function armorDetailFor(row: DiffTankRow): Promise<ArmorDiffDetail> {
     if (!pair.value) return Promise.reject(new Error('no active pair'))
     return tankDetail(pair.value, row)
-  }
-
-  function openArmor(row: DiffTankRow | null = tankDialog.value.row, armor: unknown = tankDialog.value.detail?.armor) {
-    if (!row || !armor) return
-    armorDialog.value = {
-      open: true,
-      tankName: row.name,
-      tankId: row.id,
-      armor,
-      detail: tankDialog.value.detail,
-      pair: pair.value,
-    }
   }
 
   function openMap(row: DiffMapRow) {
@@ -449,17 +456,6 @@ export function useVersionDiffPage() {
     navigateToDataset(dataset, href)
   }
 
-  function openVersion(dataset: string, row: DiffTankRow | null = tankDialog.value.row) {
-    if (!row?.id) return
-    goToPage(dataset, { view: 'agent-tankopedia', tank: String(row.id) })
-  }
-
-  function openArmorViewer(dataset: string) {
-    const tankId = armorDialog.value.tankId
-    if (tankId == null) return
-    goToPage(dataset, { view: 'agent-armor', tank: String(tankId) })
-  }
-
   function openMapVersion(dataset: string) {
     const row = mapDialog.value.row
     const detail = mapDialog.value.detail as {
@@ -475,7 +471,10 @@ export function useVersionDiffPage() {
   }
 
   async function retryCatalog() {
-    if (await refreshSelection({ force: true }) === 'unchanged') void loadSummary(pair.value)
+    if (await refreshSelection({ force: true }) === 'unchanged') {
+      cancelVersionComparison()
+      void loadSummary(pair.value)
+    }
   }
 
   function schemaEntries(kind: 'added' | 'removed'): Array<[string, number]> {
@@ -486,14 +485,15 @@ export function useVersionDiffPage() {
 
   return {
     catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
-    paramFormat, statDetails, topConfigs, coverCrops, tankProfiles, mapQuery,
-    tankDialog, armorDialog, armorSelection, mapDialog,
-    pair, tankRows, changedTanks, armorTanks, lineup, statTanks, otherTanks, synopsis,
+    equalizerRows, equalizerMeta,
+    paramFormat, statDetails, statStates, topConfigs, coverCrops, tankProfiles, mapQuery,
+    armorSelection, mapDialog,
+    pair, tankRows, armorTanks, lineup, parameterTanks, synopsis, visibleAppearance, modelIds,
     allMaps, mapRows, itemFiles, techTree, schemaCounts, presentation, artifacts, unresolved,
     gameplayItems, techTreeChanged, itemSchemas, hasData,
-    appearanceAvailability, appearanceMissing, appearanceResourceChanges,
-    selectVersion, swapVersions, tankDataset, loadSummary, tankDetail, armorDetailFor, openTank, openArmor, openMap,
-    setArmorSelection, armorSelectionKeys, armorSelectionConfigKey, openVersion, openArmorViewer, openMapVersion,
+    appearanceAvailability, appearanceMissing, appearanceResourceChanges, appearanceFileCounts, hasAppearance,
+    selectVersion, swapVersions, tankDataset, loadSummary, loadLineupProfile, loadParameterDetail, tankDetail, armorDetailFor, openMap,
+    setArmorSelection, armorSelectionKeys, armorSelectionConfigKey, openMapVersion,
     retryCatalog, schemaEntries,
   }
 }

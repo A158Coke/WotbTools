@@ -2,96 +2,143 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CFG="$ROOT/deploy/nginx/nginx.conf"
-CONTAINER=wotb-nginx-android-test
-
+FIXTURE="$(mktemp -d)"
+HTML_ROOT="$FIXTURE/html"
+CONTAINER=""
 cleanup() {
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  rm -rf "$HTML_ROOT" >/dev/null 2>&1 || true
+  if [[ -n "$CONTAINER" ]]; then docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; fi
+  rm -rf "$FIXTURE"
 }
-
-HTML_ROOT="$(mktemp -d)"
 trap cleanup EXIT
 
-docker run --rm --add-host grafana:127.0.0.1 --add-host keycloak:127.0.0.1 --add-host wotb-backend:127.0.0.1 \
-  -v "$CFG:/etc/nginx/conf.d/default.conf:ro" --entrypoint nginx nginx:alpine -t
-
-grep -q 'location = /download/android {' "$CFG" \
-  || { echo "FAIL: 'location = /download/android' must exist (SPA page route)" >&2; exit 1; }
-grep -q 'location = /download/android/ {' "$CFG" \
-  || { echo "FAIL: 'location = /download/android/' must exist (trailing-slash SPA page route)" >&2; exit 1; }
-grep -q 'location = /download/android/version.json {' "$CFG" \
-  || { echo "FAIL: version.json must have its own exact static location" >&2; exit 1; }
-grep -q 'location /download/android/ {' "$CFG" \
-  || { echo "FAIL: APK static prefix location must exist" >&2; exit 1; }
-grep -q 'location = /.well-known/assetlinks.json' "$CFG" \
-  || { echo "FAIL: assetlinks exact location must exist in the auth server block" >&2; exit 1; }
-
-mkdir -p "$HTML_ROOT/download/android"
+mkdir -p "$HTML_ROOT/download/"{android,windows} "$HTML_ROOT/.well-known" "$HTML_ROOT/assets" "$HTML_ROOT/wasm/0123456789abcdef0123456789abcdef01234567"
 printf '<!doctype html><html><body>SPA-index</body></html>' > "$HTML_ROOT/index.html"
-printf '{"latestVersionName":"1.0.0","apkUrl":"/download/android/wotbtools-android-v1.0.0.apk"}\n' \
-  > "$HTML_ROOT/download/android/version.json"
-head -c 2048 /dev/urandom > "$HTML_ROOT/download/android/wotbtools-android-v1.0.0.apk"
+python3 - "$HTML_ROOT" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+pad = "wotbtools-" * 260
+(root / "static-page.html").write_text(f"<!doctype html><html><body>{pad}</body></html>", encoding="utf-8")
+(root / "assets/app.js").write_text(f"export const payload = {pad!r};\n", encoding="utf-8")
+(root / "assets/app.css").write_text(f"/* {pad} */\nbody {{ margin: 0; }}\n", encoding="utf-8")
+(root / "assets/locale.json").write_text(f'{{"payload":"{pad}"}}\n', encoding="utf-8")
+(root / "wasm/0123456789abcdef0123456789abcdef01234567/engine.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00" + b"WOTB" * 600)
+PY
+printf '{"latestVersionName":"1.0.0","apkUrl":"/download/android/wotbtools-android-v1.0.0.apk"}\n' > "$HTML_ROOT/download/android/version.json"
+printf '{"enabled":false}\n' > "$HTML_ROOT/windows-trust.json"
+printf '[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.wotbtools.app","sha256_cert_fingerprints":["BD:1B:66:9D:79:93:51:A4:E5:96:BC:11:6B:8F:AE:08:43:29:AC:74:7A:F7:8D:EF:61:97:48:FC:B4:28:06:CE"]}}]\n' > "$HTML_ROOT/.well-known/assetlinks.json"
+APK=download/android/wotbtools-android-v1.0.0.apk
+head -c 2048 /dev/urandom > "$HTML_ROOT/$APK"
 chmod -R a+rX "$HTML_ROOT"
 
-docker run -d --name "$CONTAINER" \
-  --add-host grafana:127.0.0.1 --add-host keycloak:127.0.0.1 --add-host wotb-backend:127.0.0.1 \
-  -v "$CFG:/etc/nginx/conf.d/default.conf:ro" \
-  -v "$HTML_ROOT:/usr/share/nginx/html:ro" \
-  -p "127.0.0.1:18081:80" nginx:alpine >/dev/null
+# Render only the two upstream placeholders, leaving nginx's runtime variables intact.
+sed -e 's|${BACKEND_UPSTREAM}|http://wotb-backend:8090|g' -e 's|${AI_UPSTREAM}|http://127.0.0.1:8089|g' \
+  "$ROOT/deploy/tx/nginx/frontend.conf.template" > "$FIXTURE/tx.conf"
 
-for i in $(seq 1 30); do
-  if docker exec "$CONTAINER" nginx -t >/dev/null 2>&1 \
-     && curl -s -o /dev/null -H 'Host: wotbtools.com' "http://127.0.0.1:18081/download/android"; then
-    break
+request() {
+  local expected="$1" path="$2" host="${3:-wotbtools.com}" status
+  status="$(curl -sS -D "$FIXTURE/headers" -o "$FIXTURE/body" -w '%{http_code}' -H "Host: $host" "http://$ADDRESS/$path")"
+  [[ "$status" == "$expected" ]] || { echo "FAIL ($CONFIG): /$path returned $status, expected $expected" >&2; exit 1; }
+}
+
+assert_header() {
+  grep -qi "$1" "$FIXTURE/headers" || { echo "FAIL ($CONFIG): expected header $1" >&2; exit 1; }
+}
+
+for CONFIG in generic tx; do
+  CFG="$ROOT/deploy/nginx/nginx.conf"
+  if [[ "$CONFIG" == tx ]]; then CFG="$FIXTURE/tx.conf"; fi
+  ARGS=(--add-host grafana:127.0.0.1 --add-host keycloak:127.0.0.1
+        --add-host wotb-backend:127.0.0.1 --add-host caddy:127.0.0.1
+        -v "$CFG:/etc/nginx/conf.d/default.conf:ro"
+        -v "$HTML_ROOT:/usr/share/nginx/html:ro")
+  docker run --rm "${ARGS[@]}" --entrypoint nginx nginx:alpine -t
+  CONTAINER="$(docker run -d "${ARGS[@]}" -p 127.0.0.1::80 nginx:alpine)"
+  ADDRESS="$(docker port "$CONTAINER" 80/tcp)"
+  for _ in $(seq 1 30); do
+    if curl -fsS -o /dev/null -H 'Host: wotbtools.com' "http://$ADDRESS/index.html" 2>/dev/null; then break; fi
+    sleep 1
+  done
+
+  for path in download download/ download/android download/android/ download/windows download/windows/; do
+    request 200 "$path"
+    assert_header 'cache-control: no-cache, no-store, must-revalidate'
+    assert_header 'content-type: text/html'
+    cmp "$HTML_ROOT/index.html" "$FIXTURE/body"
+  done
+  for path in download/android/version.json windows-trust.json; do
+    request 200 "$path"
+    assert_header 'cache-control: no-store'
+    assert_header 'content-type: application/json'
+    cmp "$HTML_ROOT/$path" "$FIXTURE/body"
+    mv "$HTML_ROOT/$path" "$FIXTURE/metadata.json"
+    request 404 "$path"
+    ! grep -q SPA-index "$FIXTURE/body" || exit 1
+    mv "$FIXTURE/metadata.json" "$HTML_ROOT/$path"
+  done
+  request 200 "$APK"
+  cmp "$HTML_ROOT/$APK" "$FIXTURE/body"
+  request 404 download/android/nonexistent.apk
+  ! grep -q SPA-index "$FIXTURE/body" || exit 1
+
+  # 核对静态 HTML/JS/CSS/WASM 经过代理（Via: 1.1 Caddy）时的 gzip、Vary 与 MIME 头。
+  for spec in \
+    "static-page.html|text/html" \
+    "assets/app.js|(text|application)/javascript" \
+    "assets/app.css|text/css" \
+    "assets/locale.json|application/json" \
+    "wasm/0123456789abcdef0123456789abcdef01234567/engine.wasm|application/wasm"; do
+    path="${spec%%|*}"
+    mime="${spec#*|}"
+    status="$(curl -sS -D "$FIXTURE/headers" -o "$FIXTURE/body.gz" -w '%{http_code}' \
+      -H "Host: wotbtools.com" -H "Accept-Encoding: gzip" -H "Via: 1.1 Caddy" "http://$ADDRESS/$path")"
+    [[ "$status" == 200 ]] || { echo "FAIL ($CONFIG): gzip GET /$path returned $status" >&2; exit 1; }
+    grep -qi '^content-encoding:.*gzip' "$FIXTURE/headers" || { echo "FAIL ($CONFIG): /$path missing Content-Encoding: gzip" >&2; exit 1; }
+    grep -qi '^vary:.*accept-encoding' "$FIXTURE/headers" || { echo "FAIL ($CONFIG): /$path missing Vary: Accept-Encoding" >&2; exit 1; }
+    grep -qiE "^content-type:.*($mime)" "$FIXTURE/headers" || { echo "FAIL ($CONFIG): /$path unexpected Content-Type (expected $mime)" >&2; exit 1; }
+    gzip -dc "$FIXTURE/body.gz" | cmp - "$HTML_ROOT/$path" || { echo "FAIL ($CONFIG): /$path gunzipped payload mismatch" >&2; exit 1; }
+  done
+
+  # 核对 API / AI 反代块显式关闭 gzip（gzip 仅用于静态资源，不扩大到业务 API 与 SSE）。
+  python3 - "$CFG" "$CONFIG" <<'PY'
+import pathlib, re, sys
+cfg_text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+config_name = sys.argv[2]
+
+def extract_block(text, header_pattern):
+    match = re.search(header_pattern, text)
+    if not match:
+        return None
+    depth = 1
+    idx = match.end()
+    while idx < len(text) and depth > 0:
+        ch = text[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        idx += 1
+    return text[match.end():idx - 1] if depth == 0 else None
+
+required_blocks = [r"location\s+/api/\s*\{"]
+if config_name == "tx":
+    required_blocks.append(r"location\s+\^~\s+/api/ai/\s*\{")
+for pattern in required_blocks:
+    body = extract_block(cfg_text, pattern)
+    if body is None:
+        sys.exit(f"FAIL ({config_name}): missing expected location block {pattern}")
+    if not re.search(r"^\s*gzip\s+off\s*;", body, re.M):
+        sys.exit(f"FAIL ({config_name}): {pattern} must explicitly declare 'gzip off;'")
+    if "/api/ai/" in pattern and not re.search(r"^\s*proxy_buffering\s+off\s*;", body, re.M):
+        sys.exit(f"FAIL ({config_name}): /api/ai/ must explicitly declare 'proxy_buffering off;'")
+PY
+
+  if [[ "$CONFIG" == generic ]]; then
+    request 200 .well-known/assetlinks.json auth.wotbtools.com
+    assert_header 'content-type: application/json'
+    cmp "$HTML_ROOT/.well-known/assetlinks.json" "$FIXTURE/body"
   fi
-  sleep 1
+
+  docker rm -f "$CONTAINER" >/dev/null
+  CONTAINER=""
+  echo "OK ($CONFIG): SPA routes, cache headers, real JSON and APK, static 404s"
 done
-
-code() { curl -s -o /dev/null -w '%{http_code}' -H 'Host: wotbtools.com' -H "X-Forwarded-For: $1" "http://127.0.0.1:18081/$2"; }
-content() { curl -s -H 'Host: wotbtools.com' "http://127.0.0.1:18081/$1"; }
-content_auth() { curl -s -H 'Host: auth.wotbtools.com' "http://127.0.0.1:18081/$1"; }
-
-mkdir -p "$HTML_ROOT/.well-known"
-printf '[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.wotbtools.app","sha256_cert_fingerprints":["BD:1B:66:9D:79:93:51:A4:E5:96:BC:11:6B:8F:AE:08:43:29:AC:74:7A:F7:8D:EF:61:97:48:FC:B4:28:06:CE"]}}]\n' \
-  > "$HTML_ROOT/.well-known/assetlinks.json"
-
-[[ "$(code 9.9.9.1 download/android)" == "200" ]] \
-  || { echo "FAIL: /download/android must return 200 (SPA)" >&2; exit 1; }
-[[ "$(content "download/android")" == *"SPA-index"* ]] \
-  || { echo "FAIL: /download/android must render index.html, not a 404 body" >&2; exit 1; }
-
-[[ "$(code 9.9.9.1 download/android/)" == "200" ]] \
-  || { echo "FAIL: /download/android/ must return 200 (SPA) and not be captured by static location" >&2; exit 1; }
-[[ "$(content "download/android/")" == *"SPA-index"* ]] \
-  || { echo "FAIL: /download/android/ must render index.html" >&2; exit 1; }
-
-[[ "$(code 9.9.9.1 download/android/version.json)" == "200" ]] \
-  || { echo "FAIL: /download/android/version.json must return a real static manifest (200)" >&2; exit 1; }
-[[ "$(content "download/android/version.json")" == *"latestVersionName"* ]] \
-  || { echo "FAIL: version.json must be the real manifest, not the SPA index" >&2; exit 1; }
-curl -s -D - -o /dev/null -H 'Host: wotbtools.com' "http://127.0.0.1:18081/download/android/version.json" \
-  | grep -qi 'cache-control: no-store' \
-  || { echo "FAIL: version.json must be no-store" >&2; exit 1; }
-
-[[ "$(code 9.9.9.1 download/android/wotbtools-android-v1.0.0.apk)" == "200" ]] \
-  || { echo "FAIL: existing APK must return 200" >&2; exit 1; }
-apk_bytes="$(content "download/android/wotbtools-android-v1.0.0.apk" | wc -c)"
-[[ "$apk_bytes" == "2048" ]] \
-  || { echo "FAIL: APK must be served as the real binary ($apk_bytes != 2048)" >&2; exit 1; }
-
-[[ "$(code 9.9.9.1 download/android/nonexistent.apk)" == "404" ]] \
-  || { echo "FAIL: nonexistent APK must return real 404" >&2; exit 1; }
-[[ "$(content "download/android/nonexistent.apk")" != *"SPA-index"* ]] \
-  || { echo "FAIL: nonexistent APK must not fallback to index.html" >&2; exit 1; }
-
-auth_asset_code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: auth.wotbtools.com' "http://127.0.0.1:18081/.well-known/assetlinks.json")"
-[[ "$auth_asset_code" == "200" ]] \
-  || { echo "FAIL: auth.wotbtools.com/.well-known/assetlinks.json must return 200 (static)" >&2; exit 1; }
-[[ "$(content_auth ".well-known/assetlinks.json")" == *"delegate_permission/common.handle_all_urls"* ]] \
-  || { echo "FAIL: assetlinks.json must be served as the real JSON, not proxied to keycloak" >&2; exit 1; }
-curl -s -D - -o /dev/null -H 'Host: auth.wotbtools.com' "http://127.0.0.1:18081/.well-known/assetlinks.json" \
-  | grep -qi 'content-type: application/json' \
-  || { echo "FAIL: assetlinks.json must be served as application/json" >&2; exit 1; }
-
-echo "OK: nginx -t passed; /download/android and /download/android/ -> SPA; version.json -> static manifest; APK -> static; nonexistent APK -> 404; auth assetlinks.json -> static application/json"

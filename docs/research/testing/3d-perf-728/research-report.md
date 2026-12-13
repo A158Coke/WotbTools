@@ -546,6 +546,8 @@ Profile：内容进程 `GeckoMain`，每场景 ~30 s，原始文件 `scratch/out
 
 清理：模拟器已 `adb emu kill`，`adb forward/reverse` 已清除，`am clear-debug-app` 并删除 `/data/local/tmp/<pkg>-geckoview-config.yaml`，桌面 dev server（5190）与临时 `fx-server`（8099）已停止；除 `docs/research/testing/3d-perf-728/` 外未改仓库。
 
+该临时样本服务脚本已在 #1218 移除。后续实验复用现有 fixture 基础设施。
+
 ## 2026-11-23 · PR #1066 复测：地形上传归因与幽灵名牌场景
 
 **地形上传归因（R5，诊断包，非评分）。** 资产版本 `11.21.0_1-20261114-r1`、数据集 `11.21.0_1`，回放 `random-battle-example`，follow 视角从回放时钟 66 s 起 12 s（单一原始窗口），mid、dynres=0、CPU 1×，视口 1280×720、DPR 1。采集 `scratch/out/r5random_follow-mid_x1_diagnostic_12s_r5-attrib-2_1280x720dpr1.json`（12 s 窗口）含 1673 帧、28 次相机 LOD 地形重建。`scratch/terrain-attribution.mjs` 按 `terrain-geometry` 事件的 generation 聚合逐帧上传：

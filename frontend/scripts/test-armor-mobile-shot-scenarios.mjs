@@ -10,6 +10,7 @@ export const SHOT_SCENARIOS = [
 const FIXTURE_SHOT = {
   index: 1, time_s: 12, shooter_eid: 7, target_eid: 8, is_author: true,
   shooter_tank_id: FIXTURE_TANK_ID, target_tank_id: FIXTURE_TANK_ID,
+  shooter_config_idx: 0, target_config_idx: 0,
   shooter_name: 'Shooter', target_name: 'Target', shooter_tank_name: 'Fixture tank', target_tank_name: 'Fixture tank',
   shell_slot: 0, damage: 100, hit_flags: 16, game_hit_result: 3,
   shooter_pos: [0, 0, 60], target_pos: [0, 0, 0], shooter_ang: [0, 0, 0], target_ang: [0, 0, 0],
@@ -31,7 +32,7 @@ export async function runShotActionsScenario(env, scenario, { trackPage, results
     const { storeShotsForViewer } = await import('/src/scene/agentData.js')
     storeShotsForViewer(${JSON.stringify(FIXTURE_SHOTS)})
   })()`)
-  await page.goto(`${env.origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${FIXTURE_TANK_ID}&shot=1&world=1&assets=${encodeURIComponent(env.assets)}`)
+  await page.goto(`${env.origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${FIXTURE_TANK_ID}&shot=1&config=0&scfg=0&world=1&assets=${encodeURIComponent(env.assets)}`)
   await page.waitFor(() => !!document.querySelector('#world-view-toggle'), { timeout: 30000, label: 'real shot scene controls' })
   const state = `(() => ({
     impact: document.querySelector('#rel-view-toggle')?.getAttribute('aria-pressed'),
@@ -82,9 +83,9 @@ export async function runShotActionsScenario(env, scenario, { trackPage, results
   await tapControl('#penetration-btn')
   check(failures, await page.evaluate(`document.querySelector('#view-toggle > button[aria-pressed="true"]')?.id === 'penetration-btn'
     && document.querySelectorAll('#view-toggle > button[aria-pressed="true"]').length === 1`), 'shot viewer must share the three mutually exclusive modes')
-  await tapControl('[data-testid="armor-tools"]')
-  check(failures, await page.evaluate(`document.querySelector('#tank-selectors').getClientRects().length > 0`), 'vehicle and module drawer opens in shot view')
-  await tapControl('[data-testid="armor-tools"]')
+  await tapControl('[data-testid="armor-loadout-target"]')
+  check(failures, await page.evaluate(`document.querySelector('#armor-loadout-panel-target').getClientRects().length > 0`), 'vehicle and module drawer opens in shot view')
+  await tapControl('[data-testid="armor-loadout-target"]')
   check(failures, await page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'shot toolbar must not create horizontal overflow')
   for (const { label, index, damage } of [
     { label: '下一发', index: '2', damage: '200' },
@@ -194,7 +195,7 @@ export async function runShotLandscapeScenario(env, scenario, { trackPage, resul
     const { storeShotsForViewer } = await import('/src/scene/agentData.js')
     storeShotsForViewer(${JSON.stringify(FIXTURE_SHOTS)})
   })()`)
-  await page.goto(`${env.origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${FIXTURE_TANK_ID}&shot=1&world=1&assets=${encodeURIComponent(env.compactAssets)}`)
+  await page.goto(`${env.origin}/?view=agent-armor&ws-auth=1&tank=${FIXTURE_TANK_ID}&shooter=${FIXTURE_TANK_ID}&shot=1&config=0&scfg=0&world=1&assets=${encodeURIComponent(env.compactAssets)}`)
   await page.waitFor(() => !!document.querySelector('#world-view-toggle'),
     { timeout: 30000, label: 'real shot view-switch controls' })
   await page.waitFor(() => !document.querySelector('[data-testid="scene3d-loading"]') && !document.querySelector('[data-testid="scene3d-error"]'),
@@ -294,19 +295,19 @@ export async function runShotLandscapeScenario(env, scenario, { trackPage, resul
   await page.waitForValue(`!!document.querySelector('#traj-info.is-expanded, #click-info.is-expanded')`, value => value === false,
     { label: 'result details collapsed' })
   await page.tap({ ...layout.tools.center, touch: scenario.touch })
-  await page.waitForValue(`document.querySelector('.armor-stage').className`, value => value.includes('is-tools-open'),
+  await page.waitForValue(`document.querySelector('[data-testid=armor-loadout-target]').ariaExpanded`, value => value === 'true',
     { label: 'tools drawer open' })
   assertShotGeometry(await page.probe(shotLandscapeProbe), ' 参数展开')
   await page.evaluate(`(() => {
-    const drawer = document.querySelector('#tank-selectors')
+    const drawer = document.querySelector('#armor-loadout-panel-target')
     if (drawer) drawer.scrollTop = drawer.scrollHeight
   })()`)
   await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   const drawerLayout = await page.probe(armorLayoutProbe)
-  check(failures, drawerLayout.selectors?.visible && drawerLayout.unifiedVehicleCard && drawerLayout.selectors.top >= drawerLayout.heading.bottom
-    && drawerLayout.tools.hitIsTools, `${label}: the drawer must expand inside the reachable vehicle card`)
+  check(failures, drawerLayout.selectors?.visible && drawerLayout.unifiedVehicleCard && drawerLayout.selectors.bottom <= drawerLayout.bottomBar.top
+    && drawerLayout.tools.hitIsTools, `${label}: the configuration card must open above the reachable bottom controls`)
   await page.tap({ ...drawerLayout.tools.center, touch: scenario.touch })
-  await page.waitForValue(`document.querySelector('.armor-stage').className`, value => !value.includes('is-tools-open'),
+  await page.waitForValue(`document.querySelector('[data-testid=armor-loadout-target]').ariaExpanded`, value => value === 'false',
     { label: 'tools drawer closed' })
   await page.waitFor(() => !!document.querySelector('#world-view-toggle')
     && !document.querySelector('[data-testid="scene3d-loading"], [data-testid="scene3d-error"]'),

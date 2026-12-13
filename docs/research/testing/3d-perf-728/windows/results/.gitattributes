@@ -1,0 +1,2 @@
+# 实验清单和原始采样以字节摘要配对；检出时保留采集机输出的换行。
+*.json -text whitespace=trailing-space,space-before-tab,cr-at-eol

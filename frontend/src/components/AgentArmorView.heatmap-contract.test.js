@@ -48,7 +48,7 @@ describe('gap-armor first-layer ricochet surfacing (heatmap)', () => {
     expect(kernel).not.toMatch(/bool threeCal = caliber > thickness \* 3\.0 \|\| underSpaced;/)
     expect(kernel).toMatch(/bool noRicochet = threeCal \|\| underSpaced;/)
     expect(kernel).toMatch(/float norm = twoCal/)
-    expect(kernel).toMatch(/gl_FragColor = vec4\(thickness \/ penetration, 0\.0, thickness \/ penetration, 1\.0\);/)
+    expect(kernel).toMatch(/gl_FragColor = vec4\(thickness \/ penetration, 0\.0, thickness \/ penetration,\s*layerSelectMode > 0\.5 \? layerSelectClass : 1\.0\);/)
     expect(kernel).toMatch(/if \(spacedEff > 0\.0\)/)
     const gapStart = kernel.indexOf('if (gapRicochet) {')
     expect(gapStart).toBeGreaterThan(-1)
@@ -80,6 +80,7 @@ describe('gap-armor first-layer ricochet surfacing (heatmap)', () => {
     expect(rtFn).toMatch(/getRenderer\(\)\.extensions\.has\('EXT_color_buffer_float'\)/)
     expect(rtFn).toMatch(/getRenderer\(\)\.extensions\.has\('EXT_color_buffer_half_float'\)/)
     expect(rtFn).toMatch(/spacedRTFloatCapable\(\) \? THREE\.HalfFloatType : THREE\.UnsignedByteType/)
+    // 颜色/状态两个累计 RT 仍由 heatmap 管理；分层目标的能力与生命周期由 spacedSecondTargets.test.ts 验证。
     expect((rtFn.match(/type: rtType,/g) || []).length).toBe(2)
     expect(kernel).toMatch(/spacedSatGuard: \{ value: 0 \},/)
     expect(heatmapPass).toMatch(/spacedSatGuard\.value = rtIsFloat \? 0 : 1;/)

@@ -1,4 +1,4 @@
-import { computed, nextTick, watch, type Ref } from 'vue'
+import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import { useDesktopFill } from '../composables/useDesktopFill.js'
 import { useBreakpoint } from '../composables/useBreakpoint.js'
 import { Feature } from '../app/featureCapabilities.js'
@@ -15,12 +15,30 @@ export type HofQuery = ReturnType<typeof parseHofQuery>
 export type TierXVehicle = (typeof HUNDRED_VEHICLES)[number]
 export interface FilterChip { key: string, label: string }
 export interface PickerOption { id: number, label: string, hint: string }
+export type HofBoardLayout = 'table' | 'cards'
 
 export function useHofBoardLayout() {
   const fill = useDesktopFill()
   const { isCompact, isExpanded } = useBreakpoint()
-  const useFilterSheet = computed(() => isCompact.value || (fill.value && !isExpanded.value))
-  return { fill, isCompact, useFilterSheet }
+  const useCompactFilters = computed(() => isCompact.value || (fill.value && !isExpanded.value))
+  return { fill, isCompact, useCompactFilters }
+}
+
+export function useHofBoardViewMode(
+  getPropLayout: () => HofBoardLayout | undefined,
+  emitLayout: (value: HofBoardLayout) => void,
+  isCompact: Readonly<Ref<boolean>>,
+) {
+  const localLayout = ref<HofBoardLayout>('table')
+  const activeLayout = computed<HofBoardLayout>({
+    get: () => getPropLayout() ?? localLayout.value,
+    set: (value) => {
+      localLayout.value = value
+      emitLayout(value)
+    },
+  })
+  const showCards = computed(() => isCompact.value && activeLayout.value === 'cards')
+  return { activeLayout, showCards }
 }
 
 export function useHofAccess() {

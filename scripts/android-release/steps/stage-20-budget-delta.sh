@@ -52,30 +52,16 @@ if [[ $STATUS == 200 ]] && jq -e '.patches | length == 0' "$META" >/dev/null; th
 fi
 trap - ERR
 
-# The clock starts after checkout (bounded to 5m). Leave 15m for resolution,
-# evidence, handoff and diagnostics (1m summary + 2m artifact), plus 2m for runner transitions and cancellation.
+# Job clock starts after the checkout. Keep 30 minutes for writer, two
+# mandatory replica transfers, readback, handoff, diagnostics and transitions.
 now=$(date +%s)
 [[ $JOB_START_EPOCH =~ ^[0-9]+$ && $JOB_TIMEOUT_SECONDS =~ ^[0-9]+$ && $now -ge $JOB_START_EPOCH ]]
-remaining=$((JOB_START_EPOCH + JOB_TIMEOUT_SECONDS - now - (5 + 15 + 2) * 60))
-# Two units for preparation, four per cloud upload, one for each of six TX
-# operations and the public readback. All ten step timeouts fit in this sum.
-unit=$((remaining / (17 * 60)))
-if (( unit > 10 )); then unit=10; fi
-delta_diag budget "$((remaining + 17 * 60))" "$((17 * 60))" "$((unit < 1 ? 0 : unit))"
-if (( unit < 1 )); then
-  if [[ $STATUS == 200 ]]; then
-    delta_diag record budget failure --reason time_budget_exhausted
-    echo "::error::Insufficient Stage time for the immutable staged patch" >&2
-    exit 1
-  fi
-  delta_diag record budget success --reason time_budget_exhausted
-  echo "::notice::Insufficient Stage time for an optional patch; keeping full-only metadata."
-  exit 0
+deadline=$((JOB_START_EPOCH + JOB_TIMEOUT_SECONDS - 35 * 60))
+if [[ $STATUS == 200 ]] && (( deadline - now < 7 * 60 )); then
+  delta_diag record budget failure --reason time_budget_exhausted
+  echo "::error::Insufficient Stage time for the immutable staged patches" >&2
+  exit 1
 fi
 delta_diag record budget success
-{
-  echo "tryDelta=true"
-  echo "prepareMinutes=$((2 * unit))"
-  echo "uploadMinutes=$((4 * unit))"
-  echo "replicaMinutes=$unit"
-} >> "$GITHUB_OUTPUT"
+echo "deltaDeadlineEpoch=$deadline" >> "$GITHUB_OUTPUT"
+echo 'tryDelta=true' >> "$GITHUB_OUTPUT"

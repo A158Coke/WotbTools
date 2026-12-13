@@ -1,8 +1,10 @@
 # Android 正式 APK 差分离线回放
 
+> 下文「2026-12-01 的实测」为对应日期的只读核验基线快照，记录指定历史版本对的实测数据与复现依据；当前线上版本与清单状态以 `https://wotbtools.com/download/android/version.json` 为准。
+
 ## 2026-12-01 的实测
 
-两组输入均来自已发布的原始 APK。核验项目包括发布 tag 对应的源码、staging 身份、包名、版本、完整文件长度与 SHA-256，以及 Android 签名验证。5.7.1 与 5.7.2 来自已核验的稳定入口归档，5.11.0 在本轮从稳定入口完整下载。对应记录见 [5.7.1 staging](https://wotbtools.com/download/android/wotbtools-android-v5.7.1.staging.json)、[5.7.2 staging](https://wotbtools.com/download/android/wotbtools-android-v5.7.2.staging.json)、[5.11.0 staging](https://wotbtools.com/download/android/wotbtools-android-v5.11.0.staging.json)。
+两组输入均来自已发布的原始 APK。核验项目包括发布 tag 对应的源码、staging 身份、包名、版本、完整文件长度与 SHA-256，以及 Android 签名验证。5.7.1 与 5.7.2 来自已核验的稳定入口归档，5.11.0 于当日从稳定入口完整下载。对应记录见 [5.7.1 staging](https://wotbtools.com/download/android/wotbtools-android-v5.7.1.staging.json)、[5.7.2 staging](https://wotbtools.com/download/android/wotbtools-android-v5.7.2.staging.json)、[5.11.0 staging](https://wotbtools.com/download/android/wotbtools-android-v5.11.0.staging.json)。
 
 | 已发布输入 | 版本号 | APK 字节 | APK SHA-256 | tag 对应的源码 |
 | --- | ---: | ---: | --- | --- |
@@ -10,7 +12,7 @@
 | 5.7.2 | 5007002 | 210171637 | `ccf34ee63c6cc4cd4f101e07d3e4d1775ee36a9c75bec43a3927733151b48c9f` | `ea4063d3581bf898bbb3239b38bea4224dbd0976` |
 | 5.11.0 | 5011000 | 209461167 | `5f8a60fe4061392febceaa5f8caabdc2f27872561450486509828cabe33471c8` | `01d9d755647f6a22c209e93c34d074472911dd89` |
 
-两组 `pairKind` 均为 `exploratory`，`historicalBaseVerified=false`。第一组跨一个 patch 版本；第二组跨多个前端功能版本，归档中的 bundle 条目数从 751 变为 759。本次未取得历史 run 当时读取的原始生产快照。这些配对测得发布参数能达到的大小和重建结果，实际用户下载量、回退率和安装成功率仍未知。
+两组 `pairKind` 均为 `exploratory`，`historicalBaseVerified=false`。第一组跨一个 patch 版本；第二组跨多个前端功能版本，归档中的 bundle 条目数从 751 变为 759。该次实测未取得历史 run 当时读取的原始生产快照。这些配对测得发布参数能达到的大小和重建结果，实际用户下载量、回退率和安装成功率仍未知。
 
 | 显式基线 → 目标 | 候选字节 / 准入上限 | 占全包 | 编码 / 解码 | 主机 JNI 重建 | patch SHA-256 |
 | --- | ---: | ---: | --- | --- | --- |
@@ -47,5 +49,10 @@ python3 scripts/android-release/replay_delta.py \
 - `historical_verified` 另需 `--stage-run-id`、`--stage-attempt`、`--production-snapshot` 与 `--stage-diagnostics`。提交该次生成 attempt 的原始生产快照和 Stage 诊断附件。工具交叉核对快照原始字节 SHA、实际编码基线、编码步骤及目标源码、tag、APK 身份。只有后续复用记录或缺少当时快照时使用 `exploratory`。
 
 先看 `report.json` 的 `result`。身份、签名或工具失败时命令返回非零。`candidate_ready` 写入已核验 patch 以及本地 metadata。`patch_too_large` 保留测量与空列表，并额外生成 `zip-comparison.json`。其中列出变化条目的名称、类别、内容/压缩流 SHA、顺序及偏移、时间戳、extra 摘要、压缩方式和大小，还记录签名块与 ZIP 记录间隙。条目变化有助于确定要单独实验的打包因素，各条目对 VCDIFF 的精确贡献要另作测量。
+
+同一目标需要验证多条补丁时，可通过 `--base-list bases.json` 提供最多四组本地基线，取代两个
+单基线输入选项。格式是 `{"bases":[{"apk":"base.apk","staging":"base.staging.json"}]}`。
+工具依次写入 `pair-1/` 等独立目录，并在 `summary.json` 汇总身份、耗时和结果。
+新诊断使用冻结候选与逐基线编码记录复核 `historical_verified`，旧诊断仍按单基线记录读取。
 
 只检查工具链时运行 `python3 scripts/android-release/test_replay_delta.py --tool-archive xdelta3-3.2.2-linux-x86_64.tar.gz`。该命令用确定性样本执行真实编码、解码和 SHA 校验，并运行身份与 ZIP 回归测试。正式包输入、patch、大型差异明细留在受控测试目录。

@@ -1,8 +1,10 @@
-import { assetProvider, fetchShotTankData } from './agentData.js'
-import { resolveMountedConfig } from './reloadBar.js'
+import { fetchShotTankData } from './agentData.js'
+import { assetProvider } from './assetProvider.js'
+import { resolveExactMountedConfig } from './reloadBar.js'
 import type { MountedConfigEvidence, TankJsonLike } from './reloadBar.js'
 
 export const PITCH_ANCHOR_WAIT_MS = 1500
+const MOUNTED_CONFIG_TIMEOUT_MS = 20_000
 
 export type HandoffShotRow = Record<string, unknown>
 
@@ -80,7 +82,7 @@ export async function annotateMountedConfigs(
     if (tid == null) return null
     const data = configsByTank.get(tid)
     if (!data || !vehicle) return null
-    const cfg = resolveMountedConfig(vehicle, data)
+    const cfg = resolveExactMountedConfig(vehicle, data)
     const idx = cfg && data.configs ? data.configs.indexOf(cfg) : -1
     return idx >= 0 ? idx : null
   }
@@ -99,11 +101,11 @@ export async function annotateMountedConfigs(
   }
   await Promise.all([...tankIds].map(async (tid) => {
     try {
-      const data = await assetProvider.json(`/tank/${tid}.json`) as TankJsonLike | null
+      const data = await assetProvider.json(`/tank/${tid}.json`, { timeoutMs: MOUNTED_CONFIG_TIMEOUT_MS }) as TankJsonLike | null
       if (Array.isArray(data?.configs) && data.configs.length) {
         configsByTank.set(tid, data)
         injectTank(tid)
       }
-    } catch { /* 数据缺失：该车不注入 */ }
+    } catch (error) { console.error("shot replay tank " + tid + ": cannot load client configurations", error) }
   }))
 }

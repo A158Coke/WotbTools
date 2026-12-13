@@ -131,7 +131,7 @@ export async function loadFromLocalFile(
     const first = JSON.parse(json)
     measured(observer, 'first.json.parse', started)
     started = observer ? performance.now() : 0
-    const limits = await buildPitchLimits(first.vehicles)
+    const limits = await buildPitchLimits(first.vehicles, signal)
     measured(observer, 'pitchLimits.wait', started)
     if (Object.keys(limits).length) {
       const limitsJson = JSON.stringify(limits)

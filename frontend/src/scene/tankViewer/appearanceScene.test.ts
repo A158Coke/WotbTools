@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { createAppearanceScene, garageViewMatrix, particleMotion } from './appearanceScene.js'
+import { createAppearanceScene, garageViewMatrix } from './appearanceScene.js'
+import { particleMotion } from './cosmeticParticles.js'
 import { makeParticleMaterial } from '../playback/ambientParticleShaders.js'
-import { attachmentVariantFiles, camouflageChoices, cosmeticPath } from './appearance.js'
-import type { AppearanceSelection, GarageChoice } from './appearance.js'
+import { attachmentVariants, camouflageChoices, camouflagePreviewStates, cosmeticPath } from './appearance.js'
+import type { AppearanceSelection, AttachmentState, CamoChoice, GarageChoice } from './appearance.js'
 import type { AmbientParticles } from '../playback/ambientParticles.js'
 
 const models = vi.hoisted(() => new Map<string, unknown>())
+const loadModel = vi.hoisted(() => vi.fn())
 const paintUpdate = vi.hoisted(() => vi.fn())
 vi.mock('./projectedPaint.js', () => ({
   createProjectedPaintLoader: () => async () => ({
@@ -16,6 +18,7 @@ vi.mock('./projectedPaint.js', () => ({
 vi.mock('three/addons/loaders/GLTFLoader.js', () => ({
   GLTFLoader: class {
     async loadAsync(url: string) {
+      loadModel(url)
       if (!models.has(url)) throw new Error('Not found')
       const model = models.get(url)
       return model instanceof THREE.Object3D ? { scene: model } : model
@@ -226,23 +229,259 @@ describe('armor appearance scene', () => {
       const renderer = {
         getDrawingBufferSize: (size: THREE.Vector2) => size.set(300, 200),
         getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
-        setRenderTarget: vi.fn(), clear: vi.fn(), render: vi.fn(), autoClear: true,
-        shadowMap: { autoUpdate: true },
+        setRenderTarget: vi.fn(), clear: vi.fn(),
+        render: vi.fn(() => {
+          // Particle roots are excluded from the depth prepass so particles never self-occlude.
+          expect(skinEffect.getObjectByName('AmbientSprites')?.visible).toBe(false)
+          expect(particle.getObjectByName('AmbientSprites')?.visible).toBe(false)
+        }),
+        autoClear: true, shadowMap: { autoUpdate: true },
       }
       host.captureAttachmentDepth(renderer as unknown as THREE.WebGLRenderer, new THREE.PerspectiveCamera())
       expect(renderer.render).toHaveBeenCalledOnce()
       for (const node of [skinEffect, particle]) {
         const sprites = node.getObjectByName('AmbientSprites')
         const sprite = sprites?.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+        expect(sprites?.visible).toBe(true)
         expect(sprite.material.uniforms.uTime.value).toBeCloseTo(0.5)
         expect(sprite.material.uniforms.uSoftDepth.value).toBeInstanceOf(THREE.DepthTexture)
         expect(sprite.material.uniforms.uSoftDepthSize.value.toArray()).toEqual([300, 200])
+      }
+      // After the main scene render completes, scene.onAfterRender unbinds uSoftDepth automatically.
+      scene.onAfterRender(renderer as unknown as THREE.WebGLRenderer, scene, new THREE.PerspectiveCamera(), null as never, null as never, null as never)
+      for (const node of [skinEffect, particle]) {
+        const sprites = node.getObjectByName('AmbientSprites')
+        const sprite = sprites?.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+        expect(sprite.material.uniforms.uSoftDepth.value).toBeNull()
       }
     } finally {
       now.mockRestore()
       host.dispose()
     }
     expect(scene.children).toEqual([tank])
+  })
+
+  it('switches a stateful legendary preset to the selected scene and binds only its clips', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const joint = (name: string) => {
+      const root = new THREE.Group()
+      const node = new THREE.Object3D()
+      node.name = name
+      root.add(node)
+      return { root, node }
+    }
+    const garage = joint('garage_prop')
+    const destroyed = joint('destroyed_prop')
+    const clips = [
+      new THREE.AnimationClip('garage_prop.anim', 2, [
+        new THREE.VectorKeyframeTrack('garage_prop.position', [0, 2], [0, 0, 0, 4, 0, 0]),
+      ]),
+      new THREE.AnimationClip('destroyed_prop.anim', 2, [
+        new THREE.VectorKeyframeTrack('destroyed_prop.position', [0, 2], [0, 0, 0, 4, 0, 0]),
+      ]),
+    ]
+    garage.root.userData.wotbAttachmentMotion = { 'garage_prop.anim': [{ at: 0, repeats: -1 }] }
+    destroyed.root.userData.wotbAttachmentMotion = { 'destroyed_prop.anim': [{ at: 0, repeats: 0 }] }
+    const parser = { getDependency: vi.fn().mockResolvedValue(new THREE.Texture()) }
+    models.set('/camouflage/skins/states.glb', {
+      scene: garage.root, scenes: [garage.root, destroyed.root], animations: clips, parser,
+    })
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    const preview = {
+      file: 'skins/states.glb',
+      states: { garage: { scene: 0 }, destroyed: { scene: 1, partial: true } },
+    }
+    const selection = (state?: AttachmentState): AppearanceSelection => ({
+      tankId: 5, attachment: null, garage: null, paintState: state,
+      paint: { key: 'states', names: {}, kind: [], presets: { '5': { preview } } },
+    })
+    expect(await host.select(selection('destroyed'))).toEqual({ paint: 'unsupported' })
+    host.show()
+    // Only the selected scene root joins the scene graph; inactive roots stay
+    // unparented so aim raycasting never sees their meshes.
+    expect(destroyed.root.parent).toBe(scene)
+    expect(garage.root.parent).toBe(null)
+    expect(destroyed.node.position.x).toBe(0)
+    const stop = vi.spyOn(performance, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1500)
+    try {
+      host.show()
+      host.show()
+      expect(destroyed.node.position.x).toBe(0)
+    } finally {
+      stop.mockRestore()
+    }
+    expect(await host.select(selection('garage'))).toEqual({})
+    const tick = vi.spyOn(performance, 'now').mockReturnValueOnce(1000)
+      .mockReturnValueOnce(1000).mockReturnValueOnce(1500)
+    try {
+      host.show()
+      expect(garage.root.parent).toBe(scene)
+      expect(destroyed.root.parent).toBe(null)
+      host.show()
+      host.show()
+      expect(garage.node.position.x).toBeCloseTo(1)
+      expect(loadModel.mock.calls.filter(([path]) => path === '/camouflage/skins/states.glb')).toHaveLength(1)
+    } finally {
+      tick.mockRestore()
+      host.dispose()
+    }
+  })
+
+  it('restarts a cached skin visibility track when switching states and preserves rig visibility', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    const turret = new THREE.Group()
+    turret.name = 'turret_01'
+    tank.add(turret)
+    scene.add(tank)
+    const battle = new THREE.Group()
+    const basis = new THREE.Group()
+    const effect = new THREE.Object3D()
+    effect.userData.wotb = { poseAnchor: 'turret_01' }
+    effect.userData.wotbAttachmentVisibility = [[0, false], [0.25, true], [0.75, false]]
+    basis.add(effect)
+    battle.add(basis)
+    const destroyed = new THREE.Group()
+    models.set('/camouflage/skins/visibility-states.glb', { scene: battle, scenes: [battle, destroyed] })
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    const selection = (paintState: AttachmentState): AppearanceSelection => ({
+      tankId: 5, attachment: null, garage: null, paintState,
+      paint: { key: 'visibility', names: {}, kind: [], presets: { '5': { preview: {
+        file: 'skins/visibility-states.glb', states: { battle: { scene: 0 }, destroyed: { scene: 1 } },
+      } } } },
+    })
+    const now = vi.spyOn(performance, 'now')
+    const frame = (ms: number) => { now.mockReturnValue(ms); host.show() }
+    try {
+      await host.select(selection('battle'))
+      frame(1000)
+      expect(effect.visible).toBe(false)
+      frame(1250)
+      expect(effect.visible).toBe(true)
+      turret.visible = false
+      frame(1300)
+      expect(effect.visible).toBe(false)
+      turret.visible = true
+      frame(1350)
+      expect(effect.visible).toBe(true)
+      frame(1750)
+      expect(effect.visible).toBe(false)
+      await host.select(selection('destroyed'))
+      frame(1800)
+      expect(host.getVisualModel()).toBe(destroyed)
+      await host.select(selection('battle'))
+      frame(1900)
+      expect(host.getVisualModel()).toBe(battle)
+      expect(effect.visible).toBe(false)
+      frame(2160)
+      expect(effect.visible).toBe(true)
+    } finally {
+      now.mockRestore()
+      host.dispose()
+    }
+  })
+
+  it('attaches only the latest camouflage state when selections overlap a shared load', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    const first = new THREE.Group()
+    const latest = new THREE.Group()
+    scene.add(tank)
+    const add = vi.spyOn(scene, 'add')
+    const url = '/camouflage/skins/pending.glb'
+    const asset = { scene: first, scenes: [first, latest] }
+    let finishLoad!: (value: typeof asset) => void
+    models.set(url, new Promise<typeof asset>(resolve => { finishLoad = resolve }))
+    const disposeDetachedModel = vi.fn()
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel,
+    })
+    const selection: AppearanceSelection = {
+      tankId: 5, attachment: null, garage: null,
+      paint: { key: 'pending', names: {}, kind: [], presets: { 5: { preview: {
+        file: 'skins/pending.glb', states: { battle: { scene: 0 }, shoot: { scene: 1 } },
+      } } } },
+    }
+    try {
+      const idle = host.select({ ...selection, paintState: 'battle' })
+      const shooting = host.select({ ...selection, paintState: 'shoot' })
+      finishLoad(asset)
+      await Promise.all([idle, shooting])
+      host.show()
+      expect(add).toHaveBeenCalledExactlyOnceWith(latest)
+      expect(host.getVisualModel()).toBe(latest)
+      expect(loadModel.mock.calls.filter(([path]) => path === url)).toHaveLength(1)
+    } finally {
+      add.mockRestore()
+      host.dispose()
+    }
+    expect(disposeDetachedModel).toHaveBeenCalledWith(first)
+    expect(disposeDetachedModel).toHaveBeenCalledWith(latest)
+  })
+
+  it('restarts a finished camouflage animation in place and ignores attachment replay', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const skin = new THREE.Group()
+    skin.userData.wotbAttachmentHideAt = 2
+    skin.userData.wotbAttachmentOnce = ['shoot']
+    const joint = new THREE.Object3D()
+    joint.name = 'cannon'
+    skin.add(joint)
+    const clip = new THREE.AnimationClip('shoot', 1, [
+      new THREE.VectorKeyframeTrack('cannon.position', [0, 1], [0, 0, 0, 4, 0, 0]),
+    ])
+    const url = '/camouflage/skins/replay.glb'
+    models.set(url, { scene: skin, animations: [clip] })
+    const disposeDetachedModel = vi.fn()
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel,
+    })
+    const selection: AppearanceSelection = {
+      tankId: 5, attachment: null, garage: null, paintReplay: 0,
+      paint: { key: 'replay', names: {}, kind: [], presets: { '5': { preview: {
+        file: 'skins/replay.glb', states: { shoot: { scene: 0 } },
+      } } } },
+    }
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      await host.select(selection)
+      host.show()
+      now.mockReturnValue(3500)
+      host.show()
+      expect(skin.visible).toBe(false)
+      expect(joint.position.x).toBe(4)
+
+      await host.select({ ...selection, attachmentReplay: 1 })
+      host.show()
+      expect(skin.visible).toBe(false)
+      expect(joint.position.x).toBe(4)
+
+      await host.select({ ...selection, attachmentReplay: 1, paintReplay: 1 })
+      host.show()
+      expect(host.getVisualModel()).toBe(skin)
+      expect(skin.visible).toBe(true)
+      expect(joint.position.x).toBe(0)
+      now.mockReturnValue(4000)
+      host.show()
+      expect(joint.position.x).toBeCloseTo(2)
+      expect(loadModel.mock.calls.filter(([path]) => path === url)).toHaveLength(1)
+      expect(disposeDetachedModel).not.toHaveBeenCalled()
+    } finally {
+      now.mockRestore()
+      host.dispose()
+    }
   })
 
   it('loads the mesh layer for a no-garage preview and honors an explicit garage state', async () => {
@@ -282,17 +521,70 @@ describe('armor appearance scene', () => {
     host.dispose()
   })
 
+  it('uses the authored scene and clips for a consolidated attachment', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const idle = new THREE.Group()
+    const state = new THREE.Group()
+    const prop = new THREE.Object3D()
+    prop.name = 'prop'
+    state.add(prop)
+    state.userData.wotbPreviewAnimations = [1]
+    const clip = (name: string, x: number) => new THREE.AnimationClip(name, 2, [
+      new THREE.VectorKeyframeTrack('prop.position', [0, 2], [0, 0, 0, x, 0, 0]),
+    ])
+    models.set('/attachments/parts/shared.glb', {
+      scene: idle, scenes: [idle, state], animations: [clip('other', 40), clip('active', 4)],
+    })
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: vi.fn(),
+    })
+    const selection: AppearanceSelection = {
+      tankId: 5, garage: null, paint: null, attachmentState: 'destroyed',
+      attachment: { key: 'shared', names: {}, placements: { 5: { parts: [{
+        file: 'parts/shared.glb', anchor: null, matrix: new THREE.Matrix4().toArray(),
+        states: { battle: { scene: 0 }, destroyed: { scene: 1 } },
+      }] } } },
+    }
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      expect(await host.select(selection)).toEqual({})
+      host.show()
+      expect(idle.parent).toBe(null)
+      expect(prop.getWorldPosition(new THREE.Vector3()).x).toBe(0)
+      now.mockReturnValue(1500)
+      host.show()
+      expect(scene.getObjectByName('prop')).toBe(prop)
+      expect(prop.position.x).toBeCloseTo(1)
+    } finally {
+      now.mockRestore()
+      host.dispose()
+    }
+  })
+
+  it('uses the same variant index for file and consolidated scene representations', () => {
+    const parts = [
+      { file: 'parts/shared.glb', variantScenes: [0, 1], anchor: 'turret_01', matrix: [] },
+      { file: 'parts/old0.glb', variants: ['parts/old0.glb', 'parts/old1.glb'], anchor: 'turret_02', matrix: [] },
+    ]
+    expect(attachmentVariants(parts, () => 0.99)).toEqual([
+      { file: 'parts/shared.glb', scene: 1 }, { file: 'parts/old1.glb' },
+    ])
+  })
+
   it('selects one attachment state for every anchor of the same item', () => {
     const parts = [
       { file: 'parts/a0.glb', variants: ['parts/a0.glb', 'parts/a1.glb', 'parts/a2.glb'], anchor: 'turret_01', matrix: [] },
       { file: 'parts/b0.glb', variants: ['parts/b0.glb', 'parts/b1.glb', 'parts/b2.glb'], anchor: 'turret_02', matrix: [] },
     ]
-    expect(attachmentVariantFiles(parts, () => 0)).toEqual(['parts/a0.glb', 'parts/b0.glb'])
-    expect(attachmentVariantFiles(parts, () => 0.99)).toEqual(['parts/a2.glb', 'parts/b2.glb'])
-    expect(attachmentVariantFiles([
+    expect(attachmentVariants(parts, () => 0).map(({ file }) => file)).toEqual(['parts/a0.glb', 'parts/b0.glb'])
+    expect(attachmentVariants(parts, () => 0.99).map(({ file }) => file)).toEqual(['parts/a2.glb', 'parts/b2.glb'])
+    expect(attachmentVariants([
       parts[0],
       { file: 'parts/static.glb', anchor: 'hull', matrix: [] },
-    ], () => 0.99)).toEqual(['parts/a2.glb', 'parts/static.glb'])
+    ], () => 0.99).map(({ file }) => file)).toEqual(['parts/a2.glb', 'parts/static.glb'])
   })
 
   it('never selects a state a longer sibling list does not share', () => {
@@ -300,7 +592,7 @@ describe('armor appearance scene', () => {
       { file: 'parts/a0.glb', variants: ['parts/a0.glb', 'parts/a1.glb', 'parts/a2.glb'], anchor: 'turret_01', matrix: [] },
       { file: 'parts/b0.glb', variants: ['parts/b0.glb', 'parts/b1.glb'], anchor: 'turret_02', matrix: [] },
     ]
-    expect(attachmentVariantFiles(parts, () => 0.99)).toEqual(['parts/a1.glb', 'parts/b1.glb'])
+    expect(attachmentVariants(parts, () => 0.99).map(({ file }) => file)).toEqual(['parts/a1.glb', 'parts/b1.glb'])
   })
 
   it('scopes registered choices to the vehicle and confines relative asset paths', () => {
@@ -312,6 +604,41 @@ describe('armor appearance scene', () => {
     expect(camouflageChoices(items, 5).map(({ key }) => key)).toEqual(['valid'])
     expect(cosmeticPath('garage', 'my garage/scene.glb')).toBe('/garage/my%20garage/scene.glb')
     expect(() => cosmeticPath('garage', '../tank/5.json')).toThrow()
+  })
+
+  it('orders legendary preview states canonically', () => {
+    const preset = { preview: { file: 'skins/states.glb', states: {
+      destroyed: { scene: 2, partial: true }, garage: { scene: 0 }, shoot: { scene: 1 },
+    } } }
+    expect(camouflagePreviewStates(preset as NonNullable<CamoChoice['presets']>[string])).toEqual(['garage', 'destroyed', 'shoot'])
+    expect(camouflagePreviewStates(undefined)).toEqual([])
+    expect(camouflagePreviewStates({ preview: { file: 'plain.glb' } })).toEqual([])
+
+  })
+
+  it('collapses auction lots that repeat one numbered skin visual', () => {
+    const names = { 'zh-Hans': { name: 'Försök %(camo_num)' }, en: { name: 'Trial %(camo_num)' } }
+    const preview = { file: 'models/4481/skin4/model.glb' }
+    const items = [
+      { key: 'skin4', names, kind: ['summer'], tankIds: [4481], presets: { 4481: { preview } } },
+      { key: 'skin4_1stauc_lot2', names, kind: ['summer'], tankIds: [4481], presets: { 4481: { preview } } },
+      { key: 'skin4_1stauc_lot6', names, kind: ['summer'], tankIds: [4481], presets: { 4481: { preview } } },
+    ]
+    expect(camouflageChoices(items, 4481).map(({ key }) => key)).toEqual(['skin4'])
+  })
+
+  it('keeps registrations that differ in names or resolve to different previews', () => {
+    const preview = { file: 'models/25105/bp/model.glb' }
+    const items: CamoChoice[] = [
+      { key: 'bp', names: { en: { name: 'Expedition' } }, kind: ['summer'], tankIds: [25105],
+        presets: { 25105: { preview } } },
+      { key: 'bp_2', names: {}, kind: ['summer'], tankIds: [25105], presets: { 25105: { preview } } },
+      { key: 'renamed', names: { en: { name: 'Renamed' } }, kind: ['summer'], tankIds: [25105],
+        presets: { 25105: { preview: { file: 'models/25105/other.glb' } } } },
+      { key: 'failed', names: { en: { name: 'Trial' } }, kind: ['summer'], tankIds: [25105],
+        presets: { 25105: { preview: { error: 'ValueError' } } } },
+    ]
+    expect(camouflageChoices(items, 25105).map(({ key }) => key)).toEqual(['bp', 'bp_2', 'renamed', 'failed'])
   })
 
   it('advances projected camouflage animation time on every show', async () => {
@@ -352,8 +679,59 @@ describe('armor appearance scene', () => {
     const frameSpies = materials.map(material =>
       vi.spyOn(material.uniforms.uFrameRects.value as THREE.DataTexture, 'dispose'))
     const sharedSpy = vi.spyOn(shared, 'dispose')
-    particleMotion(materials, null).dispose()
+    const frameData = new THREE.DataTexture(new Float32Array(4), 1, 1)
+    const nestedPaths = new THREE.DataTexture(new Float32Array(4), 1, 1)
+    const windNoise = new THREE.DataTexture(new Float32Array(4), 1, 1)
+    const frameDataSpy = vi.spyOn(frameData, 'dispose')
+    const nestedSpy = vi.spyOn(nestedPaths, 'dispose')
+    const windSpy = vi.spyOn(windNoise, 'dispose')
+    const spriteMaterial = new THREE.ShaderMaterial({ uniforms: {
+      uSprite: { value: shared }, uFrameData: { value: frameData },
+      uNestedPaths: { value: nestedPaths }, uWindNoise: { value: windNoise }, uTime: { value: 0 },
+    } })
+    particleMotion([...materials, spriteMaterial], null).dispose()
     for (const spy of frameSpies) expect(spy.mock.calls).toHaveLength(1)
+    expect(frameDataSpy.mock.calls).toHaveLength(1)
+    expect(nestedSpy.mock.calls).toHaveLength(1)
+    expect(windSpy.mock.calls).toHaveLength(1)
     expect(sharedSpy.mock.calls).toHaveLength(1)
+  })
+
+  it('defers adding attachment scenes until particle setup completes and rolls back if superseded', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const addSpy = vi.spyOn(scene, 'add')
+    const disposeDetachedModel = vi.fn()
+    const staleAttachment = new THREE.Group()
+    const entry = {
+      texture: 0, frames: [[0, 0, 1, 1, 0, 0, 1, 1]], position: [0, 0, 0], size: [2, 2],
+      color: [1, 1, 1], duration: 2, life: 2, start: 0, end: 2, fps: 0, offset: 0,
+      axes: 'camera', blend: 'alpha', alpha: 1, loopFrames: false, blendFrames: false,
+    }
+    staleAttachment.userData.ambientSprites = [entry]
+    let resolveTex!: (t: THREE.Texture) => void
+    const parser = { getDependency: vi.fn(() => new Promise<THREE.Texture>(resolve => { resolveTex = resolve })) }
+    models.set('/attachments/parts/slow.glb', { scene: staleAttachment, parser })
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel,
+    })
+    const pending = host.select({
+      tankId: 5, garage: null, paint: null,
+      attachment: { key: 'slow', names: {}, placements: { '5': { parts: [
+        { file: 'parts/slow.glb', anchor: null, matrix: new THREE.Matrix4().toArray() },
+      ] } } },
+    })
+    await vi.waitFor(() => expect(parser.getDependency).toHaveBeenCalledTimes(1))
+    // Scene has NOT been mounted while async particle setup is still pending.
+    expect(addSpy).not.toHaveBeenCalled()
+    // Supersede by clearing attachment before particle setup finishes.
+    await host.select({ tankId: 5, garage: null, paint: null, attachment: null })
+    resolveTex(new THREE.Texture())
+    await pending
+    expect(addSpy).not.toHaveBeenCalled()
+    expect(disposeDetachedModel).toHaveBeenCalled()
+    host.dispose()
   })
 })

@@ -18,6 +18,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -34,9 +35,11 @@ import java.util.List;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -108,19 +111,21 @@ class BroadcastHttpTest {
         mvc.perform(get("/api/tournament-broadcasts/seasons/1/contents/other")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/tournament-broadcasts/seasons/1/contents")).andExpect(status().isUnauthorized());
     }
-    @Test void categoryDeletionRequiresGlobalAdministratorVersionAndExplicitConfirmation() throws Exception {
+    @Test void categoryDeletionRequiresLeagueAdministratorVersionAndExplicitConfirmation() throws Exception {
         final String resource = "/api/admin/tournament-broadcasts/categories/2";
         final String preview = resource+"/deletion-preview";
         final BroadcastService service = context.getBean(BroadcastService.class);
         mvc.perform(get(preview)).andExpect(status().isUnauthorized());
         mvc.perform(delete(resource+"?expectedVersion=2&confirm=true")).andExpect(status().isUnauthorized());
-        for (final String role : List.of("tournament-admin","HoF-admin","wotbtools-user")) {
+        for (final String role : List.of("HoF-admin","wotbtools-user","content-admin")) {
             mvc.perform(get(preview).with(jwt().authorities(new SimpleGrantedAuthority("ROLE_"+role)))).andExpect(status().isForbidden());
             mvc.perform(delete(resource+"?expectedVersion=2&confirm=true")
                     .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_"+role)))).andExpect(status().isForbidden());
         }
         verifyNoInteractions(service);
         when(service.categoryDeletionPreview(2)).thenReturn(new BroadcastDtos.DeletionPreview(1,2,3,4));
+        mvc.perform(get(preview).with(jwt().authorities(new SimpleGrantedAuthority("ROLE_tournament-admin"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.expectedVersion").value(2));
         mvc.perform(get(preview).with(jwt().authorities(new SimpleGrantedAuthority("ROLE_wotbtools-admin"))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.seasonId").value(1))
                 .andExpect(jsonPath("$.expectedVersion").value(2)).andExpect(jsonPath("$.rootCount").value(3))
@@ -145,12 +150,16 @@ class BroadcastHttpTest {
         final String body = new JsonMapper().writeValueAsString(new BroadcastDtos.TimedReplaySave(replay,null));
         final MockMultipartFile payload = new MockMultipartFile("payload","","application/json",body.getBytes(StandardCharsets.UTF_8));
         mvc.perform(multipart("/api/admin/tournament-broadcasts/nodes/3/replays").file(payload)).andExpect(status().isUnauthorized());
-        mvc.perform(multipart("/api/admin/tournament-broadcasts/nodes/3/replays").file(payload)
-                .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_tournament-admin")))).andExpect(status().isForbidden());
+        for (final String role : List.of("HoF-admin","wotbtools-user","content-admin")) {
+            mvc.perform(multipart("/api/admin/tournament-broadcasts/nodes/3/replays").file(payload)
+                    .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_"+role)))).andExpect(status().isForbidden());
+        }
         mvc.perform(multipart("/api/admin/tournament-broadcasts/nodes/3/replays").file(payload)
                 .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_wotbtools-admin")))).andExpect(status().isOk());
+        mvc.perform(multipart("/api/admin/tournament-broadcasts/nodes/3/replays").file(payload)
+                .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_tournament-admin")))).andExpect(status().isOk());
         final ArgumentCaptor<BroadcastDtos.TimedReplaySave> saved = ArgumentCaptor.forClass(BroadcastDtos.TimedReplaySave.class);
-        verify(context.getBean(BroadcastService.class)).createReplay(eq(3L),saved.capture(),eq(null));
+        verify(context.getBean(BroadcastService.class),times(2)).createReplay(eq(3L),saved.capture(),eq(null));
         assertEquals(null,saved.getValue().startsAt()); assertEquals(null,saved.getValue().replay().groupNumber());
         for (final String invalid : List.of(body.replace("\"startsAt\":null","\"startsAt\":123"),body.replace("\"startsAt\":null","\"startsAt\":\"\""),body.replace(",\"startsAt\":null",""),body.replace("\"startsAt\":null","\"startsAt\":\"2026-10-16\""),body.replace("\"startsAt\":null","\"startsAt\":null,\"extra\":true"))) {
             mvc.perform(multipart(HttpMethod.PUT,"/api/admin/tournament-broadcasts/replays/4")
@@ -169,23 +178,59 @@ class BroadcastHttpTest {
                 .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_wotbtools-admin")))).andExpect(status().isOk());
         verify(context.getBean(BroadcastService.class)).createNode(2,new BroadcastDtos.NodeCreate(2,1,null));
     }
-    @Test void anonymousReadsAndRealGlobalAdministratorAreTheOnlyAccessPaths() throws Exception {
+    @Test void anonymousReadsAndLeagueAdministratorsAreTheOnlyAccessPaths() throws Exception {
         final BroadcastService service = context.getBean(BroadcastService.class);
         when(service.index(null)).thenReturn(new BroadcastDtos.Index(List.of("CN","ASIA","NA","EU","LESTA"), List.of(), false));
         mvc.perform(get("/api/tournament-broadcasts")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.servers[4]").value("LESTA"));
         mvc.perform(get("/api/admin/tournament-broadcasts/seasons/1/deletion-preview")).andExpect(status().isUnauthorized());
-        for (final String role : List.of("tournament-admin", "HoF-admin", "wotbtools-user")) {
+        for (final String role : List.of("HoF-admin", "wotbtools-user", "content-admin")) {
             mvc.perform(get("/api/admin/tournament-broadcasts/seasons/1/deletion-preview")
                     .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_" + role)))).andExpect(status().isForbidden());
         }
         when(service.seasonDeletionPreview(1)).thenReturn(new BroadcastDtos.DeletionPreview(1, 2, 3, 4));
+        mvc.perform(get("/api/admin/tournament-broadcasts/seasons/1/deletion-preview")
+                .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_tournament-admin"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.expectedVersion").value(2));
         mvc.perform(get("/api/admin/tournament-broadcasts/seasons/1/deletion-preview")
                 .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_wotbtools-admin"))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.expectedVersion").value(2));
         mvc.perform(post("/api/tournament-broadcasts").with(jwt().authorities(new SimpleGrantedAuthority("ROLE_wotbtools-admin"))))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/tournament-broadcasts/seasons/1/deletion-preview")).andExpect(status().isUnauthorized());
+    }
+    /** 联赛管理员（tournament-admin）必须能建赛事、子赛事分类与子赛事；其它领域角色仍无权。 */
+    @Test void leagueAdministratorCreatesSeasonsCategoriesAndNodes() throws Exception {
+        final BroadcastService service = context.getBean(BroadcastService.class);
+        final String seasonBody = "{\"server\":\"CN\",\"year\":2026,\"nameZh\":\"夏季赛\",\"nameEn\":\"Summer\",\"startDate\":null}";
+        when(service.createSeason(any())).thenReturn(new BroadcastDtos.SeasonView(season(), List.of(), false));
+        when(service.createCategory(eq(1L), any())).thenReturn(new BroadcastDtos.SeasonView(season(),
+                List.of(new BroadcastDtos.Category(2, 1, "POINTS")), false));
+        when(service.createNode(eq(2L), any())).thenReturn(new BroadcastDtos.TimedCategoryView(
+                new BroadcastDtos.CategoryView(season(), new BroadcastDtos.Category(2, 1, "POINTS"), List.of(), false),
+                "Asia/Shanghai", List.of()));
+        for (final var request : List.of(
+                post("/api/admin/tournament-broadcasts/seasons").contentType(MediaType.APPLICATION_JSON).content(seasonBody),
+                post("/api/admin/tournament-broadcasts/seasons/1/categories")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"type\":\"POINTS\"}"),
+                post("/api/admin/tournament-broadcasts/categories/2/nodes")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":2,\"roundNumber\":1,\"format\":null}"))) {
+            mvc.perform(request.with(jwt().authorities(new SimpleGrantedAuthority("ROLE_tournament-admin"))))
+                    .andExpect(status().isOk());
+        }
+        for (final String role : List.of("HoF-admin", "wotbtools-user", "content-admin")) {
+            final var denied = new SimpleGrantedAuthority("ROLE_" + role);
+            mvc.perform(post("/api/admin/tournament-broadcasts/seasons").contentType(MediaType.APPLICATION_JSON)
+                    .content(seasonBody).with(jwt().authorities(denied))).andExpect(status().isForbidden());
+            mvc.perform(post("/api/admin/tournament-broadcasts/seasons/1/categories").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"expectedVersion\":2,\"type\":\"POINTS\"}").with(jwt().authorities(denied))).andExpect(status().isForbidden());
+            mvc.perform(post("/api/admin/tournament-broadcasts/categories/2/nodes").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"expectedVersion\":2,\"roundNumber\":1,\"format\":null}").with(jwt().authorities(denied)))
+                    .andExpect(status().isForbidden());
+        }
+        verify(service).createSeason(any());
+        verify(service).createCategory(eq(1L), any());
+        verify(service).createNode(eq(2L), any());
     }
     @Test void categorySerializationPreservesExplicitNullsDatesAndOrderedTeams() throws Exception {
         final BroadcastDtos.Replay replay = new BroadcastDtos.Replay(4, 3, "Title", "https://example.org/replay",

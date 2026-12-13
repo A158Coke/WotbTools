@@ -26,6 +26,9 @@ function createHost() {
     setShell: vi.fn(),
     setShooterConfig: vi.fn(),
     setEquipmentOverride: vi.fn(),
+    setEqualizer: vi.fn(),
+    equalizerAvailable: vi.fn(() => true),
+    equalizerHasBonus: vi.fn(() => true),
     tc: { markTrajInfoDirty: vi.fn(), updateTrajInfoPos: vi.fn() },
   }
   return { S, dl, eqs }

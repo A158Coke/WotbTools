@@ -1,5 +1,5 @@
 import type { components } from './generated/http-contract.js'
-import { onboardingReceiptValidator, saveOnboardingReceiptValidator } from './generated/contract-validators.js'
+import { onboardingReceiptValidator, saveOnboardingReceiptValidator } from './generated/validators/core.js'
 import { optionalBearer } from './replay-capabilities.js'
 import { useAuth } from '../composables/useAuth.js'
 import { ApiError, apiFetch, requireOk } from '../utils/http.js'

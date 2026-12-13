@@ -8,9 +8,10 @@ type Viewer = {
     setEquipmentOverride?: (kind: string, value: boolean | undefined) => void
     setShooterConfig?: (index: number) => void
     setConfig?: (index: number) => void
+    setEqualizer?: (on: boolean) => void
 }
 type SetupContext = { viewer: () => Viewer | null; targetSetupId: () => number | null; shooterSetupId: () => number | null; onUpgradesChanged: () => void }
-type ShotPatch = { shell?: number; eqcal?: boolean; eqenh?: boolean; eqpitch?: boolean }
+type ShotPatch = { shell?: number; eqcal?: boolean; eqenh?: boolean; eqpitch?: boolean; equalize?: boolean }
 type SidePatch = { configChanged?: boolean; config?: string | number | null; engine?: string | number | null; track?: string | number | null; dev?: string | null; upgrade?: string | null; abilities?: string | string[] | null }
 
 /**
@@ -31,7 +32,7 @@ export function useArmorSetupQuery({ viewer, targetSetupId, shooterSetupId, onUp
         const query = { ...(pendingShotQuery || route.query) }
         mutate(query)
         pendingShotQuery = query
-        router.replace({ query })
+        return router.replace({ query })
     }
 
     function syncNativeTargetConfig(index: number | string) {
@@ -69,12 +70,14 @@ export function useArmorSetupQuery({ viewer, targetSetupId, shooterSetupId, onUp
         if ('eqcal' in patch) put('eqcal', patch.eqcal ? '1' : '0')
         if ('eqenh' in patch) put('eqenh', patch.eqenh ? '1' : '0')
         if ('eqpitch' in patch) put('eqpitch', patch.eqpitch ? '1' : '0')
+        if ('equalize' in patch) put('equalize', patch.equalize ? '1' : '0')
         pendingShotQuery = query
         router.replace({ query })
         if ('shell' in patch) viewer()?.setShell?.(Number(patch.shell))
         if ('eqcal' in patch) viewer()?.setEquipmentOverride?.('calibrated', patch.eqcal)
         if ('eqenh' in patch) viewer()?.setEquipmentOverride?.('enhanced', patch.eqenh)
         if ('eqpitch' in patch) viewer()?.setEquipmentOverride?.('pitch', patch.eqpitch)
+        if ('equalize' in patch) viewer()?.setEqualizer?.(!!patch.equalize)
     }
 
     function applySide(side: 'shooter' | 'target', patch: SidePatch | null) {

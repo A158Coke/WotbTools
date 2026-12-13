@@ -153,6 +153,15 @@ describe('MapPreviewPage', () => {
     }
   })
 
+  it('3D 地图提示文案三语均指向「俯视」模式而非「固定」模式', () => {
+    expect(zhMessages.mapPreview.controlsHint).toContain('俯视')
+    expect(zhMessages.mapPreview.controlsHint).not.toContain('固定')
+    expect(enMessages.mapPreview.controlsHint).toContain('Top mode')
+    expect(enMessages.mapPreview.controlsHint).not.toContain('Fixed mode')
+    expect(ruMessages.mapPreview.controlsHint).toContain('Сверху')
+    expect(ruMessages.mapPreview.controlsHint).not.toContain('Фикс')
+  })
+
   it('按 key 去重后的完整清单（显示全部）都有封面与 2D 徽标', async () => {
     source.loadMapIndex.mockResolvedValue(IDX)
     const wrapper = await openAt()

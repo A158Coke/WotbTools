@@ -15,6 +15,39 @@ it('分块读取 GLB 不改变字节，没有长度时仍报告前进且保留�
   expect(progress.mock.calls).toEqual([[2, 0], [3, 0]])
 })
 
+it('readAssetBuffer 透传 AbortSignal：中止时取消响应流并抛出中止错误', async () => {
+  let cancelled = false
+  let enqueueChunk
+  const response = new Response(new ReadableStream({
+    start(controller) { enqueueChunk = (chunk) => controller.enqueue(chunk) },
+    cancel() { cancelled = true },
+  }), { headers: { 'Content-Length': '100' } })
+  const ctrl = new AbortController()
+  const onBytes = vi.fn()
+  const pending = readAssetBuffer(response, onBytes, ctrl.signal)
+  enqueueChunk(new Uint8Array(10))
+  await new Promise((r) => setTimeout(r, 10))
+  ctrl.abort(new DOMException('Cancelled', 'AbortError'))
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  expect(cancelled).toBe(true)
+})
+
+it('readAssetBuffer 对高频分块节流回调，但首块与完成 100% 必发', async () => {
+  const total = 200
+  const response = new Response(new ReadableStream({
+    start(controller) {
+      for (let i = 0; i < total; i++) controller.enqueue(new Uint8Array([i & 0xff]))
+      controller.close()
+    },
+  }), { headers: { 'Content-Length': String(total) } })
+  const onBytes = vi.fn()
+  const buf = await readAssetBuffer(response, onBytes)
+  expect(buf.byteLength).toBe(total)
+  expect(onBytes.mock.calls.length).toBeLessThan(20)
+  expect(onBytes.mock.calls[0]).toEqual([1, total])
+  expect(onBytes.mock.calls.at(-1)).toEqual([total, total])
+})
+
 describe('createLoadProgress', () => {
   it('没有登记任何项时进度未知', () => {
     expect(createLoadProgress().snapshot()).toEqual({ fraction: null, done: 0, total: 0 })
@@ -62,6 +95,18 @@ describe('createLoadProgress', () => {
     expect(progress.snapshot()).toEqual({ fraction: 0, done: 0, total: 1 })
     progress.complete('scenery')
     expect(progress.snapshot()).toEqual({ fraction: 1, done: 1, total: 1 })
+  })
+
+  it('支持可选权重，scenery 等重资产占更大权重且完成计满 1', () => {
+    const progress = createLoadProgress(undefined, { map: 1, scenery: 3 })
+    progress.expect('map')
+    progress.expect('scenery')
+    progress.complete('map')
+    expect(progress.snapshot().fraction).toBeCloseTo(0.25, 5)
+    progress.update('scenery', 50, 100)
+    expect(progress.snapshot().fraction).toBeCloseTo(0.625, 5)
+    progress.complete('scenery')
+    expect(progress.snapshot().fraction).toBe(1)
   })
 })
 

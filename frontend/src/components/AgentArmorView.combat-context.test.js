@@ -12,6 +12,8 @@ vi.mock('../scene/agentData.js', () => ({
   fetchReplayShots: mocks.fetch,
   shotViewerQuery: mocks.query,
   fetchTankData: mocks.tank,
+  loadTankIconCrops: async () => null,
+  tankImageUrl: id => "/tank_images/" + id + ".webp",
 }))
 vi.mock('../utils/researchCatalog.js', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -25,7 +27,7 @@ import { installHarness } from '../test/AgentArmorViewTestHarness.js'
 const { deferred, restoredMedia, scenes, setup, shots } = installHarness(mocks)
 describe('Shooter/Target 主炮配置解耦（射击方决定炮弹，受击方决定装甲）', () => {
   async function openTools(wrapper) {
-    await wrapper.get('[data-testid="armor-tools"]').trigger('click')
+    await wrapper.get('[data-testid="armor-loadout-target"]').trigger('click')
     await flushPromises()
   }
 
@@ -60,6 +62,64 @@ describe('Shooter/Target 主炮配置解耦（射击方决定炮弹，受击方�
     expect(router.currentRoute.value.query.shell).toBe('2')
   })
 
+  it('并驾齐驱：独立卡片只在系数可用时显示，切换同步 URL 与 viewer', async () => {
+    mocks.init.mockImplementationOnce(options => {
+      const scene = {
+        destroy: vi.fn(), setDistance: vi.fn(), options, setPitchDeviceBonus: vi.fn(), setPitchDeviceAvailable: vi.fn(),
+        setEquipmentOverride: vi.fn(), setEqualizer: vi.fn(), equalizerAvailable: vi.fn(() => true), equalizerHasBonus: vi.fn(() => true),
+      }
+      scenes.push(scene)
+      options.onLoadState({ state: 'ready' })
+      return scene
+    })
+    const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1', equalize: '1' } })
+    const card = wrapper.get('[data-testid="armor-equalize"]')
+    expect(card.classes()).toContain('is-on')
+    expect(card.text()).toContain('Tier Equalizer')
+    expect(wrapper.find('#corner-tr [data-testid="armor-equalize"]').exists()).toBe(false)
+    await card.get('input').setValue(false)
+    await flushPromises()
+    expect(router.currentRoute.value.query.equalize).toBe('0')
+    expect(scenes.at(-1).setEqualizer).toHaveBeenCalledWith(false)
+  })
+
+  it('十级车无系数也参与模式：开关可用并显示无加成', async () => {
+    mocks.init.mockImplementationOnce(options => {
+      const scene = {
+        destroy: vi.fn(), setDistance: vi.fn(), options, setPitchDeviceBonus: vi.fn(), setPitchDeviceAvailable: vi.fn(),
+        setEquipmentOverride: vi.fn(), setEqualizer: vi.fn(), equalizerAvailable: vi.fn(() => true), equalizerHasBonus: vi.fn(() => false),
+      }
+      scenes.push(scene)
+      options.onLoadState({ state: 'ready' })
+      return scene
+    })
+    const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1' } })
+    const card = wrapper.get('[data-testid="armor-equalize"]')
+    expect(card.classes()).not.toContain('is-disabled')
+    expect(card.text()).toContain('armor.equalize_no_bonus')
+    await card.get('input').setValue(true)
+    await flushPromises()
+    expect(router.currentRoute.value.query.equalize).toBe('1')
+  })
+
+  it('无客户端系数时卡片仍常驻但禁用（fail-closed）', async () => {
+    const { wrapper } = await setup({ query: { view: 'agent-armor', tank: '1' } })
+    const card = wrapper.get('[data-testid="armor-equalize"]')
+    expect(card.classes()).toContain('is-disabled')
+    expect(card.get('input').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('#corner-tr [data-testid="armor-equalize"]').exists()).toBe(false)
+    expect(wrapper.get('.armor-left-stack [data-testid="armor-equalize"]').exists()).toBe(true)
+  })
+
+  it('场景内换车立即同步 URL 的 tank/shooter，且不重建场景', async () => {
+    const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1' } })
+    scenes[0].options.onTankSelection({ target: 15153, shooter: 30497 })
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ tank: '15153', shooter: '30497' })
+    expect(scenes).toHaveLength(1)
+    expect(wrapper.find('[data-testid="armor-stage"]').exists()).toBe(true)
+  })
+
   it('射击方换主炮写 scfg 并清除旧 shell 下标；换发动机不清 shell', async () => {
     const { wrapper, router } = await setup({ query: { view: 'agent-armor', tank: '1', shell: '2' } })
     await openTools(wrapper)
@@ -77,7 +137,7 @@ describe('Shooter/Target 主炮配置解耦（射击方决定炮弹，受击方�
 
 describe('XI armor upgrade handoff', () => {
   async function editors(wrapper) {
-    await wrapper.get('[data-testid="armor-tools"]').trigger('click')
+    await wrapper.get('[data-testid="armor-loadout-target"]').trigger('click')
     await flushPromises()
     return wrapper.findAllComponents(ArmorSideConfig)
   }
@@ -88,6 +148,24 @@ describe('XI armor upgrade handoff', () => {
     expect(target.props('upgrade')).toBe('stock')
     expect(shooter.props('upgrade')).toBe('stock')
     expect(wrapper.getComponent(ArmorShotHud).props('upgrade')).toBe('stock')
+  })
+
+  it.each([
+    ['target', { target: 15154, shooter: 30497 }, { tank: '15154', shooter: '30497', config: 'top', upgrade: 'top', scfg: '0', sengine: '2', strack: '3', sdev: '4', supgrade: 'custom', sabilities: '401', shell: '1' }],
+    ['shooter', { target: 15153, shooter: 15153 }, { tank: '15153', shooter: '15153', config: '0', engine: '2', track: '3', dev: '4', upgrade: 'stock', scfg: 'top', supgrade: 'top' }],
+  ])('switches the %s to top modules while preserving the other side', async (changedSide, ids, expected) => {
+    const { wrapper, router } = await setup({ query: {
+      view: 'agent-armor', shot: '6', tank: '15153', shooter: '30497',
+      config: '0', engine: '2', track: '3', dev: '4', upgrade: 'stock',
+      scfg: '0', sengine: '2', strack: '3', sdev: '4', supgrade: 'custom', sabilities: '401', shell: '1',
+    } })
+    scenes[0].options.onTankSelection({ ...ids, changedSide })
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ view: 'agent-armor', shot: '6', ...expected })
+    const [shooter, target] = await editors(wrapper)
+    expect(target.props('upgrade')).toBe(expected.upgrade)
+    expect(shooter.props('upgrade')).toBe(expected.supgrade)
+    expect(scenes).toHaveLength(1)
   })
 
   it('keeps shooter default independent when only the same target has an explicit upgrade', async () => {
@@ -110,7 +188,7 @@ describe('XI armor upgrade handoff', () => {
     expect(scenes).toHaveLength(2)
     expect(scenes[0].destroy).toHaveBeenCalledOnce()
     expect(wrapper.getComponent(ArmorShotHud).props('abilities')).toBe('401')
-    expect(wrapper.get('[data-testid="armor-tools"]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-testid="armor-loadout-target"]').attributes('aria-expanded')).toBe('true')
     await router.replace({ query: { view: 'agent-armor', tank: '15153', shooter: '30497' } })
     await flushPromises()
     expect(scenes).toHaveLength(3)

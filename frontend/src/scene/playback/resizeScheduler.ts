@@ -24,6 +24,7 @@ function normalize(width: number, height: number) {
 }
 
 export interface TrailingRefresh {
+  pending: () => boolean
   schedule: () => void
   cancel: () => void
 }
@@ -31,8 +32,6 @@ export interface TrailingRefresh {
 export interface TrailingRefreshOptions {
   run: () => void
   delayMs?: number
-  setTimer?: (callback: () => void, delay: number) => ReturnType<typeof setTimeout>
-  clearTimer?: (handle: ReturnType<typeof setTimeout>) => void
 }
 
 /**
@@ -43,25 +42,23 @@ export interface TrailingRefreshOptions {
 export function createTrailingRefresh({
   run,
   delayMs = 120,
-  setTimer = setTimeout,
-  clearTimer = clearTimeout,
 }: TrailingRefreshOptions): TrailingRefresh {
   let timer: ReturnType<typeof setTimeout> | null = null
 
   function cancel() {
-    if (timer !== null) clearTimer(timer)
+    if (timer !== null) clearTimeout(timer)
     timer = null
   }
 
   function schedule() {
     cancel()
-    timer = setTimer(() => {
+    timer = setTimeout(() => {
       timer = null
       run()
     }, delayMs)
   }
 
-  return { schedule, cancel }
+  return { schedule, cancel, pending: () => timer !== null }
 }
 
 export function createResizeScheduler({

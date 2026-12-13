@@ -5,6 +5,10 @@
 assets.wotbtools.com {
 	root * /srv/wotb-assets/current
 
+	@compressible path *.json
+	header @compressible +Vary "Accept-Encoding"
+	encode @compressible zstd gzip
+
 	# Every cacheable response varies by Origin, including requests with no Origin or
 	# an untrusted Origin. Otherwise a shared cache can reuse a headerless response
 	# for an allowed browser request and cause a transient CORS failure.
@@ -30,6 +34,85 @@ assets.wotbtools.com {
 	# Current asset filenames are not content-addressed yet; do not use immutable or
 	# a year-long TTL until the package is moved behind a versioned path.
 	header Cache-Control "public, max-age=300, must-revalidate"
+
+	# The binding is deployment data. Missing configuration must never expose a shadowed ID.
+	handle_path /web/g1/* {
+		route {
+			header {
+				Cache-Control "no-store"
+				match status 4xx 5xx
+			}
+			@unconfigured expression `"{$WEB_DATASET}" == ""`
+			respond @unconfigured 503
+			handle /versions.json {
+				root * /srv/wotb-assets/web-views/g1
+				@missing_view not file /versions.json
+				respond @missing_view 503
+				header Cache-Control "public, max-age=60, must-revalidate"
+				file_server
+			}
+			@bound_dataset path /v/{$WEB_DATASET} /v/{$WEB_DATASET}/*
+			handle @bound_dataset {
+				reverse_proxy cloud-assets:8136 {
+					header_up -Cookie
+					header_up -Authorization
+					transport http {
+						response_header_timeout 40s
+					}
+				}
+			}
+			handle_path /v/* {
+				root * /srv/wotb-assets/datasets
+				file_server
+			}
+			handle /compare/v1/* {
+				respond 410
+			}
+			handle_path /diffs/* {
+				root * /srv/wotb-assets/diffs
+				header /index.json Cache-Control "public, max-age=60, must-revalidate"
+				file_server
+			}
+			file_server
+		}
+	}
+	handle_errors {
+		@web_error expression `{http.request.orig_uri.path}.startsWith("/web/g1/")`
+		header @web_error Cache-Control "no-store"
+		respond "" {err.status_code}
+	}
+
+	# Only public Windows objects are addressable. Staging and receipts stay private.
+	@windows path /windows /windows/*
+	handle @windows {
+		root * /srv/wotb-downloads
+		route {
+			header Cache-Control "no-store"
+			@pointer {
+				method GET HEAD
+				path /windows/stable/x64/latest.yml /windows/stable/x64/download.json /windows/preview/x64/download.json
+				file {path}
+			}
+			handle @pointer {
+				file_server
+			}
+			@versioned {
+				method GET HEAD
+				path_regexp windowsArtifact ^/windows/(preview/x64/WoTBTools-preview-[0-9]+\.[0-9]+\.[0-9]+-x64-Setup\.exe|stable/x64/(WoTBTools-[0-9]+\.[0-9]+\.[0-9]+-x64-Setup\.exe|[0-9]+\.[0-9]+\.[0-9]+/release\.json))$
+				file {path}
+			}
+			handle @versioned {
+				header {
+					Cache-Control "public, max-age=31536000, immutable"
+					match status 200 206 304
+				}
+				@installer path *.exe
+				header @installer Content-Type application/octet-stream
+				file_server
+			}
+			respond "not found" 404
+		}
+	}
 
 	# Android releases live outside the replaceable Agent tree.
 	@android path /android /android/*
@@ -66,10 +149,10 @@ assets.wotbtools.com {
 		file_server
 	}
 
-	# Request-time comparison reads the same read-only versions and manifests as /v.
+	# Old bundles called this route before comparisons moved to the device.
 	handle /compare/v1/* {
 		header Cache-Control "no-store"
-		reverse_proxy compare:8135
+		respond "Update WotbTools to run version comparison on this device." 410
 	}
 
 	# Keep static comparisons available for older bundled clients.

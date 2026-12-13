@@ -24,7 +24,7 @@
 1. 从仓库根目录读取 `.agents/references/design-methods/README.md` 的上游版本与脚本禁用说明，再读取 `refactoring-ui/SKILL.md`、`apple-design/SKILL.md`。Refactoring UI 的 `references/13-audit-rubric.md`、`14-antipatterns.md` 用于 Sweep/Audit；其他参考章节按具体问题加载。对设计构建按需读取 `12-component-recipes.md`，不自动执行 Workflow A（已有 Design Tokens）。
 2. 读取 `docs/frontend/design-language.md` 与 `docs/frontend/ui-system.md`，查当前页面代码、组件、样式、语义 Token、动效 owner、浏览器测试。Vue + `motion-v` + Reka 现有实现优先，不擅自添加 Tailwind、shadcn、新动画库或状态系统。
 3. **产品事实、回放语义、数据真实性、可达性与安全底线不能被美学建议覆盖。** 已有审美规范（例如纯色材料、动画参数、固定布局）是允许挑战的设计选择，不能因为现有 `DC-*` 把设计探索直接驳回。设计阶段明确标注 `Contract Conflict` 并提出最小规则修订；通过真实证据/授权后在原文件更新，而不是形成第二套 SSOT。
-4. 设计原则不等于 Apple 外观模板。数值、字号、动画参数只是候选；先确认本项目的 typography、密度、平台和中文/西班牙语/英语内容。
+4. 设计原则不等于 Apple 外观模板。数值、字号、动画参数只是候选；先确认本项目的 typography、密度、平台和中文/英语/俄语（`zh/en/ru`）内容。
 
 ## AUDIT_ONLY — 只审计、可直接运行
 

@@ -1,14 +1,14 @@
 # Web QQ 登录诊断（`cookie_not_found` 取证手册）
 
-2.1.0 Phase 2 的红线：**不允许带着猜测性修复进 stage**。本文档定义 SPA 侧诊断事件的
+Web QQ 登录排障原则：**先取证再修复，不凭猜测修改认证链路**。本文档定义 SPA 侧诊断事件的
 schema、失败分类法，以及需要在 TX 生产环境执行的取证清单。前端只拥有「SPA 能看到的
 少数事实」；决定性证据在 Keycloak / Caddy 侧，按下文清单逐项取证。
 
 ## 1. SPA 侧诊断事件（`[auth-diag]`）
 
-`frontend/src/platform/authDiagnostics.ts` 输出单行 JSON（`console.info('[auth-diag]', …)`，
-可 grep / jq），另有 30 条环形缓冲：控制台 `window.__authDiag === undefined` 时用
-`snapshot()` 由支持人员导出。
+`frontend/src/platform/authDiagnostics.ts` 将诊断事件以单行 JSON 输出至浏览器控制台（`console.info('[auth-diag]', …)`，
+可 grep / jq），并在模块内部维护最近 30 条事件的环形缓冲，通过模块导出函数 `snapshot()` 读取
+（不向 `window` 暴露全局挂载对象）。
 
 | 事件 | 字段（全部布尔 / 枚举） | 含义 |
 |---|---|---|
@@ -58,8 +58,9 @@ curl -sI 'https://auth.wotbtools.com/realms/wotbtools/protocol/openid-connect/au
 ### 3.2 核验运行中的容器参数与仓库一致
 
 ```bash
-docker inspect -f '{{.Config.Cmd}}' $(docker ps -qf name=keycloak)
-docker inspect -f '{{.State.StartedAt}}  restarts={{.RestartCount}}' $(docker ps -qf name=keycloak)
+# TX 生产 Compose project 为 deploy，容器名为 deploy-keycloak-1（或用 docker ps -qf label=com.docker.compose.service=keycloak 定位）
+docker inspect -f '{{.Config.Cmd}}' deploy-keycloak-1
+docker inspect -f '{{.State.StartedAt}}  restarts={{.RestartCount}}' deploy-keycloak-1
 ```
 
 必须包含 `--hostname=https://auth.wotbtools.com --proxy-headers=xforwarded`。
@@ -68,8 +69,8 @@ docker inspect -f '{{.State.StartedAt}}  restarts={{.RestartCount}}' $(docker ps
 ### 3.3 时间线相关性（A 类 vs 部署事故）
 
 ```bash
-docker logs --timestamps keycloak 2>&1 | grep -E 'cookie_not_found|Failed to verify login action' 
-docker inspect -f '{{.State.StartedAt}}' keycloak
+docker logs --timestamps deploy-keycloak-1 2>&1 | grep -E 'cookie_not_found|Failed to verify login action'
+docker inspect -f '{{.State.StartedAt}}' deploy-keycloak-1
 ```
 
 把 `cookie_not_found` 的时间戳与 Keycloak 重启 / `administrator command` /
@@ -133,12 +134,12 @@ realm 的 `login_theme=wotbtools` 覆盖了登录与 first-broker-login 页面�
 
 | 观察 | 数值 | 结论 |
 |---|---|---|
-| `cookie_not_found` 总数 | 234（72h，96 个 IP） | 主 P0 信号 |
+| `cookie_not_found` 总数 | 234（72h，96 个 IP） | 主要失败信号 |
 | 与 Keycloak 启动相距 >10 分钟的占比 | **226 / 232** | **部署 / 重启丢会话假设排除**（且会话本就在 PostgreSQL 里，重启不丢） |
 | `Failed to verify login action` | 25，全部在 ±10s 内伴随 `cookie_not_found` | **B 确认是 A 的下游症状**（分类法成立） |
 | `cookie_not_found` 事件的 `identityProvider` 字段 | **全部缺失** | 回调时读不到会话，本就无从判定 IdP——与"cookie 没送到"一致 |
-| 腾讯云机房段事件 | 83 条 / 42 IP，典型形态"同一秒 8–10 个不同 IP 齐打" | **扫描器噪音**（Phase 12 面板已按此分流） |
-| 住宅 / 移动网段事件 | 151 条 / 54 IP（如 223.104.x 中国移动、182.240.x），同一 IP 反复失败（36 次 / 19 次） | **真实用户**，本轮 P0 的实际受害面 |
+| 腾讯云机房段事件 | 83 条 / 42 IP，典型形态"同一秒 8–10 个不同 IP 齐打" | **扫描器噪音**（Grafana Keycloak 看板已按此分流） |
+| 住宅 / 移动网段事件 | 151 条 / 54 IP（如 223.104.x 中国移动、182.240.x），同一 IP 反复失败（36 次 / 19 次） | **真实用户**，实际受影响面 |
 | 成功事件 | `org.keycloak.events` 72h 内**只有 WARN** | 日志口径下**算不出成功率**；成功率只能靠 SPA 侧 `[auth-diag]` + 会话创建计数补齐 |
 
 由此把根因收窄为：**QQ 回调请求没有携带（或无效）AUTH_SESSION_ID 会话 cookie**（Keycloak 只在

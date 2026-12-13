@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
 const { storeShotsForViewer, shotViewerQuery } = vi.hoisted(() => ({
@@ -10,9 +10,9 @@ vi.mock('../scene/agentData.js', () => ({
   storeShotsForViewer,
   shotViewerQuery,
   fetchTankEncyclopedia: vi.fn(async () => ({})),
-  assetProvider: { json: vi.fn() },
   fetchShotTankData: vi.fn(),
 }))
+vi.mock('../scene/assetProvider.js', () => ({ assetProvider: { json: vi.fn() } }))
 vi.mock('../composables/useConnectivity.js', async () => {
   const { ref } = await import('vue')
   const state = ref('online')
@@ -48,7 +48,8 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: i18n.t }) }))
 
 import ReplayEventStreamPane from './ReplayEventStreamPane.vue'
 import { parseAgentShotsFromBytes, enrichShotsFromRoster } from '../api/agent-replay-facets.js'
-import { assetProvider, fetchTankEncyclopedia } from '../scene/agentData.js'
+import { fetchTankEncyclopedia } from '../scene/agentData.js'
+import { assetProvider } from '../scene/assetProvider.js'
 
 const FACET = {
   shots: [
@@ -82,6 +83,8 @@ beforeEach(() => {
   fetchTankEncyclopedia.mockReset()
   fetchTankEncyclopedia.mockResolvedValue({})
 })
+
+afterEach(() => { vi.useRealTimers() })
 
 describe('ReplayEventStreamPane', () => {
   it('loads facet via playbackSession cache channel and renders merged stream', async () => {
@@ -208,11 +211,10 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     await w.find('[data-kind="shot"]').trigger('click')
     await flushPromises()
-    await new Promise((r) => setTimeout(r, 1600))
-    await flushPromises()
     await w.setProps({ pageActive: false })
     resolveQuery({ shooter: '10005', shot: '0' })
     await flushPromises()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()
   })
 
@@ -225,11 +227,10 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     await w.find('[data-kind="shot"]').trigger('click')
     await flushPromises()
-    await new Promise((r) => setTimeout(r, 1600))
-    await flushPromises()
     w.unmount()
     resolveQuery({ shooter: '10005', shot: '0' })
     await flushPromises()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()
   })
 
@@ -366,7 +367,9 @@ describe('ReplayEventStreamPane', () => {
     expect(handoff.annotateMountedConfigs.mock.calls[0][0]).toHaveLength(2)
   })
 
-  it('有界等待到期时，已返回车型的配置证据保留在交接快照（评审 4597024398 回归）', async () => {
+  it('等到晚到的目标配置后再保存整组射击，保留请求失败前已确认的配置', async () => {
+    const lateTarget = Promise.withResolvers()
+    const missingNeighbor = Promise.withResolvers()
     const navigate = vi.fn()
     parseAgentShotsFromBytes.mockResolvedValue({
       shots: [
@@ -386,20 +389,29 @@ describe('ReplayEventStreamPane', () => {
     }
     assetProvider.json.mockImplementation((url) => {
       if (url === '/tank/100.json') return Promise.resolve({ configs: [{ turret_local: 5, gun_local: 'gun_a' }] })
-      if (url === '/tank/200.json') return Promise.resolve({ configs: [{ turret_local: 6, gun_local: 'gun_b' }] })
-      if (url === '/tank/300.json') return new Promise(() => {})
+      if (url === '/tank/200.json') return lateTarget.promise
+      if (url === '/tank/300.json') return missingNeighbor.promise
       return Promise.resolve(null)
     })
     const w = mountPane({ session: makeSession(facet), navigate })
     await flushPromises()
+    vi.useFakeTimers()
     await w.find('[data-kind="shot"]').trigger('click')
-    await new Promise((r) => setTimeout(r, 1600))
+    await vi.advanceTimersByTimeAsync(1600)
+    vi.useRealTimers()
+    expect(shotViewerQuery).not.toHaveBeenCalled()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+
+    lateTarget.resolve({ configs: [{ turret_local: 6, gun_local: 'stock' }, { turret_local: 6, gun_local: 'gun_b' }] })
+    missingNeighbor.reject(new Error('tank config request timed out'))
     await flushPromises()
+    expect(shotViewerQuery).toHaveBeenCalledWith(expect.objectContaining({ shooter_config_idx: 0, target_config_idx: 1 }))
     expect(storeShotsForViewer).toHaveBeenCalledTimes(1)
     const rows = storeShotsForViewer.mock.calls[0][0]
     expect(rows).toHaveLength(3)
-    expect([rows[0].shooter_config_idx, rows[0].target_config_idx]).toEqual([0, 0])
-    expect([rows[1].shooter_config_idx, rows[1].target_config_idx]).toEqual([0, 0])
+    expect([rows[0].shooter_config_idx, rows[0].target_config_idx]).toEqual([0, 1])
+    expect([rows[1].shooter_config_idx, rows[1].target_config_idx]).toEqual([0, 1])
     expect(rows[2].shooter_config_idx).toBe(0)
     expect(rows[2].target_config_idx).toBeUndefined()
     expect(navigate).toHaveBeenCalledTimes(1)
@@ -434,7 +446,7 @@ describe('ReplayEventStreamPane', () => {
     expect(chats).toHaveLength(2)
   })
 
-  it('无关车型慢请求不阻塞所选射击的导航（评审 4595675888）', async () => {
+  it('生成的查看器查询返回后才导航', async () => {
     const navigate = vi.fn()
     let resolveQuery
     parseAgentShotsFromBytes.mockResolvedValue({ shots: [{ time_s: 30, shooter_eid: 1, target_eid: 2, ball_a: [0, 0, 0] }] })
@@ -442,7 +454,6 @@ describe('ReplayEventStreamPane', () => {
     const w = mountPane({ navigate })
     await flushPromises()
     await w.find('[data-kind="shot"]').trigger('click')
-    await new Promise((r) => setTimeout(r, 1700))
     await flushPromises()
     resolveQuery({ shooter: '10005', shot: '0' })
     await flushPromises()
@@ -502,12 +513,11 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     await w.find('[data-kind="shot"]').trigger('click')
     await flushPromises()
-    await new Promise((r) => setTimeout(r, 1600))
-    await flushPromises()
     expect(shotViewerQuery).toHaveBeenCalledTimes(1)
     await w.setProps({ active: false })
     resolveQuery({ shooter: '10005', shot: '0' })
     await flushPromises()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()
   })
 
@@ -522,13 +532,170 @@ describe('ReplayEventStreamPane', () => {
     await flushPromises()
     await w.find('[data-kind="shot"]').trigger('click')
     await flushPromises()
-    await new Promise((r) => setTimeout(r, 1600))
-    await flushPromises()
     expect(shotViewerQuery).toHaveBeenCalledTimes(1)
     await w.setProps({ file: new File(['y'], 'b.wotbreplay'), playbackSession: makeSession() })
     await flushPromises()
     resolveQuery({ shooter: '10005', shot: '0' })
     await flushPromises()
+    expect(storeShotsForViewer).not.toHaveBeenCalled()
     expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('向 loadScene 透传受控 signal：切 file / active=false / 卸载时立即 abort，重新展开可恢复加载', async () => {
+    const signals = []
+    const resolvers = []
+    const session = {
+      loadScene: vi.fn((_file, opts) => {
+        signals.push(opts?.signal)
+        return new Promise((res, rej) => {
+          resolvers.push({ res, rej })
+          opts?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), { once: true })
+        })
+      }),
+    }
+    const w = mountPane({ session, active: true })
+    await flushPromises()
+    expect(signals).toHaveLength(1)
+    expect(signals[0]).toBeInstanceOf(AbortSignal)
+    expect(signals[0].aborted).toBe(false)
+
+    // 折叠（active -> false）立即 abort，不报错
+    await w.setProps({ active: false })
+    await flushPromises()
+    expect(signals[0].aborted).toBe(true)
+    expect(w.find('.es-err').exists()).toBe(false)
+
+    // 重新展开后重新发起加载并正常渲染
+    await w.setProps({ active: true })
+    await flushPromises()
+    expect(signals).toHaveLength(2)
+    expect(signals[1].aborted).toBe(false)
+    resolvers[1].res(FACET)
+    await flushPromises()
+    expect(w.findAll('.es-row')).toHaveLength(3)
+
+    // 切换 file 时先 abort 在途加载（再切另一场触发新 signal）
+    await w.setProps({ file: new File(['b'], 'b.wotbreplay') })
+    await flushPromises()
+    expect(signals).toHaveLength(3)
+    expect(signals[2].aborted).toBe(false)
+    await w.setProps({ file: new File(['c'], 'c.wotbreplay') })
+    await flushPromises()
+    expect(signals[2].aborted).toBe(true)
+    expect(signals).toHaveLength(4)
+    expect(signals[3].aborted).toBe(false)
+
+    // 卸载时 abort 剩余在途请求
+    w.unmount()
+    expect(signals[3].aborted).toBe(true)
+  })
+
+  it('pageActive=false 中止在途加载，切回 pageActive=true 自动恢复并不重复解析', async () => {
+    const signals = []
+    const resolvers = []
+    const session = {
+      loadScene: vi.fn((_file, opts) => {
+        signals.push(opts?.signal)
+        return new Promise((res, rej) => {
+          resolvers.push({ res, rej })
+          opts?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), { once: true })
+        })
+      }),
+    }
+    const w = mountPane({ session, active: true })
+    await flushPromises()
+    expect(signals).toHaveLength(1)
+    expect(signals[0].aborted).toBe(false)
+
+    // 切离页面（active 仍为 true，仅 pageActive 变为 false）
+    await w.setProps({ pageActive: false })
+    await flushPromises()
+    expect(signals[0].aborted).toBe(true)
+    expect(w.find('.es-err').exists()).toBe(false)
+
+    // 切回页面自动重启加载并渲染事件列表
+    await w.setProps({ pageActive: true })
+    await flushPromises()
+    expect(signals).toHaveLength(2)
+    expect(signals[1].aborted).toBe(false)
+    resolvers[1].res(FACET)
+    await flushPromises()
+    expect(w.findAll('.es-row')).toHaveLength(3)
+
+    // 已加载完成后再离页/回页不重复触发解析
+    await w.setProps({ pageActive: false })
+    await w.setProps({ pageActive: true })
+    await flushPromises()
+    expect(session.loadScene).toHaveBeenCalledTimes(2)
+  })
+
+  it('KeepAlive 失活中止在途加载，重新激活（onActivated）自动重启加载', async () => {
+    const { defineComponent, h, KeepAlive, ref } = await import('vue')
+    const signals = []
+    const resolvers = []
+    const session = {
+      loadScene: vi.fn((_file, opts) => {
+        signals.push(opts?.signal)
+        return new Promise((res, rej) => {
+          resolvers.push({ res, rej })
+          opts?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), { once: true })
+        })
+      }),
+    }
+    const file = new File(['x'], 'keepalive.wotbreplay')
+    const show = ref(true)
+    const pageActive = ref(true)
+    const DummyOther = defineComponent({ setup: () => () => h('div', { 'data-testid': 'other-view' }) })
+    const Host = defineComponent({
+      setup() {
+        return () => h(KeepAlive, null, {
+          default: () => show.value
+            ? h(ReplayEventStreamPane, {
+              file,
+              active: true,
+              pageActive: pageActive.value,
+              playbackSession: session,
+              navigate: vi.fn(),
+            })
+            : h(DummyOther),
+        })
+      },
+    })
+    const w = mount(Host, { global: { mocks: { $t: i18n.t } } })
+    await flushPromises()
+    expect(signals).toHaveLength(1)
+    expect(signals[0].aborted).toBe(false)
+
+    // 模拟 ViewHost KeepAlive 切走到其他页面（active prop 保持 true）
+    show.value = false
+    pageActive.value = false
+    await flushPromises()
+    expect(signals[0].aborted).toBe(true)
+
+    // 模拟返回回放页（onActivated + pageActive=true 同时恢复，只发起一次加载）
+    show.value = true
+    pageActive.value = true
+    await flushPromises()
+    expect(signals).toHaveLength(2)
+    expect(signals[1].aborted).toBe(false)
+
+    resolvers[1].res(FACET)
+    await flushPromises()
+    expect(w.findAll('.es-row')).toHaveLength(3)
+  })
+
+  it('事件图标与跳转时刻按钮使用 SVG 线性图标并补齐无障碍标签（DC-ICN-01 / DC-A11-01）', async () => {
+    const w = mountPane()
+    await flushPromises()
+    const icons = w.findAll('.es-icon')
+    expect(icons.length).toBeGreaterThan(0)
+    for (const icon of icons) {
+      expect(icon.find('svg').exists()).toBe(true)
+      expect(icon.text().trim()).toBe('')
+    }
+    const seekBtn = w.get('[data-testid="es-seek"]')
+    expect(seekBtn.find('svg').exists()).toBe(true)
+    expect(seekBtn.text().trim()).toBe('')
+    expect(seekBtn.attributes('aria-label')).toBe('eventStream.seek_here')
   })
 })

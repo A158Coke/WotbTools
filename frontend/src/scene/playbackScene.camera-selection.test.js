@@ -94,20 +94,24 @@ describe('Free Camera terrain floor', () => {
     expect(terrainCam.position.y).toBe(-10)
   })
 
+  it('free 模式拖动期间切场 resetSessionState 释放捕获指针且保留 free 控制契约', async () => {
+    source.loadPlaybackData.mockResolvedValue(minimalData())
+    const scene = createScene()
+    const el = document.body.lastElementChild
+    await scene.api.loadData({ kind: 'local', file: new File(['a'], 'a.wotbreplay') })
+    scene.api.setCam('free')
+    const captured = new Set()
+    el.setPointerCapture = vi.fn((id) => captured.add(id))
+    el.hasPointerCapture = vi.fn((id) => captured.has(id))
+    el.releasePointerCapture = vi.fn((id) => captured.delete(id))
+    el.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9, button: 0, clientX: 100, clientY: 100, pointerType: 'mouse' }))
+    expect(captured.has(9)).toBe(true)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    scene.api.reset()
+    expect(el.releasePointerCapture).toHaveBeenCalledWith(9)
+    expect(captured.size).toBe(0)
+    expect(window.__controls.enabled).toBe(false)
+    scene.api.destroy()
+  })
 })
 

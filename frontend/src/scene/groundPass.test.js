@@ -128,7 +128,7 @@ describe('地面 pass 烘焙接入面（与 3D 档同源）', () => {
     expect(mapAssetsSrc).toMatch(/terrainRefineMask = built\.mask;/)
     expect(mapWorldSrc).toMatch(/refineMask: st\.terrainRefineMask,/)
     expect(mapWorldSrc.replaceAll('refineMask: st.terrainRefineMask,', '')).not.toMatch(/refineMask: st\.terrainRefineMask,/)
-    expect(mapWorldSrc).toMatch(/st\.terrainRefineMask = null;/)
+    expect(mapWorldSrc).toMatch(/(?:st\.)?terrainRefineMask = null;/)
     expect(bakeSrc).toMatch(/buildCorridorRefineMask\(\{/)
     expect(bakeSrc).toMatch(/meshes: sceneryMeshes, field,/)
     expect(bakeSrc).toMatch(/onMesh: \(o, waterMarked\) => \{ sceneryMeshes\.push\(\{ o, water: waterMarked \}\); \},/)

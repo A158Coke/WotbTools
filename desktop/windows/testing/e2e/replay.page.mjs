@@ -1,0 +1,194 @@
+import { expect } from '@playwright/test'
+import { belongsTo } from './journal.mjs'
+
+const oldTest = name => '[data-test="' + name + '"]'
+
+export function replayPage({ page, receipt, events, files, software }) {
+  const byId = name => page.getByTestId(name)
+  const stage = byId('replay3d-stage')
+  const picker = byId('replay-battle-picker')
+  const toggle = byId('replay3d-root').locator(oldTest('pb-play'))
+  const clock = byId('replay3d-root').locator(oldTest('pb-time'))
+  const inputs = new Map()
+  let actionId = 0
+
+  function before(phase) {
+    const cursor = events.mark()
+    receipt.phase = phase
+    receipt.actionId = ++actionId
+    receipt.cursor = cursor
+    return cursor
+  }
+
+  async function ingest(chooser = false) {
+    const mark = before('import')
+    const paths = files.map(file => file.path)
+    if (chooser) {
+      const [dialog] = await Promise.all([page.waitForEvent('filechooser'), byId('select-replay-files').click()])
+      expect(dialog.isMultiple()).toBe(true)
+      await dialog.setFiles(paths)
+    } else await byId('select-files-input').setInputFiles(paths)
+
+    const batch = await events.wait(mark, 'import.finished')
+    expect(batch.payload.authenticated).toBe(false)
+    expect(batch.payload.inputs).toHaveLength(files.length)
+    for (const file of files) {
+      const matches = batch.payload.inputs.filter(r => r.sha256 === file.sha256 && r.inputId === file.inputId)
+      expect(matches).toHaveLength(1)
+      expect(matches[0].parseStatus).toBe('ready')
+      inputs.set(file.id, matches[0])
+    }
+    await byId('collection-trigger').click()
+    await expect(page.locator('[data-testid=collection-row][data-status=ready]')).toHaveCount(files.length)
+    await byId('collection-panel').locator('.dialog-close').click()
+    await expect(byId('collection-panel')).toBeHidden()
+    await page.locator('[data-testid=ws-tab][data-cap=replay]').click()
+    await expect(picker).toBeVisible()
+  }
+
+  async function pick(id) {
+    const { sourceId } = inputs.get(id)
+    await picker.click()
+    const option = page.locator(`[data-testid=battle-picker-option][data-value="${sourceId}"]`)
+    const cursor = before('select')
+    // On SwiftShader the next load can occupy the renderer before Playwright
+    // receives the click acknowledgement. Never click again to confirm a selection.
+    const deadline = software ? performance.now() + 60_000 : null
+    const budget = () => deadline === null ? {} : { timeout: Math.max(1, Math.ceil(deadline - performance.now())) }
+    await option.click(budget())
+    receipt.phase = 'select-value'
+    await expect(picker).toHaveAttribute('data-selected-value', sourceId, budget())
+    receipt.phase = 'select-confirmed'
+    return cursor
+  }
+
+  async function started(id) {
+    // Clearing the batch preserves the viewer mode. When already in 3D the
+    // picker click itself starts the load, so capture its cursor, not a later click.
+    let cursor = await pick(id)
+    const mode = byId('viewer-mode-3d')
+    if (await mode.getAttribute('aria-checked') !== 'true') {
+      cursor = before('open-3d')
+      await mode.click()
+    }
+    const start = page.locator(oldTest('replay3d-start'))
+    // A clean local profile normally begins loading automatically.
+    await expect.poll(async () => await start.isVisible() ||
+      events.since(cursor).some(r => r.event === 'selection.requested')).toBe(true)
+    if (await start.isVisible()) await start.click()
+    return selection(id, cursor)
+  }
+
+  async function selection(id, cursor) {
+    const target = inputs.get(id)
+    const owner = await events.wait(cursor, 'selection.requested', row => row.inputId === target.inputId)
+    expect(owner.sourceId).toBe(target.sourceId)
+    expect(owner.payload.expectedReplaySha256).toBe(target.sha256)
+    const belongs = belongsTo(owner)
+    const committed = await events.wait(cursor, 'selection.committed', belongs)
+    expect(committed.payload.sourceId).toBe(target.sourceId)
+    const actual = await events.wait(cursor, 'identity.verified', belongs)
+    expect(actual.replaySha256).toBe(target.sha256)
+    expect(actual.payload.observedReplaySha256).toBe(target.sha256)
+    expect(actual.payload.expectedReplaySha256).toBe(target.sha256)
+    await expect(picker).toHaveAttribute('data-selected-value', target.sourceId)
+    return { owner, cursor, belongs, target }
+  }
+
+  async function playing(view) {
+    const { cursor, belongs, target, owner } = view
+    before('first-frame')
+    const first = await events.wait(cursor, 'frame.firstSubmitted', belongs, 160000)
+    expect(first.replaySha256).toBe(target.sha256)
+    // A rebuilt scene can draw correctly even if its load events still point to the previous attempt.
+    receipt.phase = 'load-stages'
+    const stages = events.since(cursor)
+      .filter(r => r.event === 'load.stage' && belongs(r) && r.producerSeq < first.producerSeq)
+      .map(r => r.payload.stage)
+    const assets = stages.indexOf('map-assets')
+    const drawing = stages.indexOf('first-frame')
+    expect(assets).toBeGreaterThanOrEqual(0)
+    expect(drawing).toBeGreaterThan(assets)
+    expect(stages.slice(drawing + 1).some(s => s === 'ready' || s === 'degraded')).toBe(true)
+    receipt.phase = 'first-frame'
+    await events.wait(cursor, 'frame.observed', r => belongs(r) && r.payload.valid && r.payload.renderSequence >= first.payload.renderSequence)
+    await expect(stage).toHaveAttribute('data-first-frame-ready', 'true')
+    await expect(byId('scene3d-loading')).toBeHidden()
+    await expect(byId('scene3d-error')).toBeHidden()
+    await expect(toggle).toBeEnabled()
+    await expect(clock).toBeVisible()
+    const firstText = await clock.innerText()
+    before('clock')
+    await expect.poll(() => {
+      const progress = events.since(cursor).filter(r => r.event === 'playback.progress' && belongs(r) && r.payload.playing)
+      const recent = progress.slice(-3)
+      return recent.length === 3 && recent.slice(1).every(({ payload }, i) =>
+        payload.elapsedReplaySec > recent[i].payload.elapsedReplaySec &&
+        payload.renderSequence > recent[i].payload.renderSequence)
+    }, { timeout: 30000, message: 'No continuous clock and render progress for current replay' }).toBe(true)
+    await expect(clock).not.toHaveText(firstText)
+    await expect(picker).toHaveAttribute('data-selected-value', target.sourceId)
+    const environment = await events.wait(cursor, 'scene.environment', belongs)
+    // An empty fallback grid can still produce a changing canvas. Require a real
+    // scene transfer and decode for the selected public map, except during its deliberate 503.
+    if (receipt.name !== 'degraded-retry' || owner.attempt !== 1) {
+      receipt.phase = 'asset-availability'
+      const asset = await events.wait(0, 'asset.version', row => !!row.payload.digest, 10000)
+      const path = '/map/' + environment.payload.mapKey + '/scenery.glb'
+      const transfer = await events.wait(cursor, 'request.end', row => belongs(row) &&
+        row.payload.safeRelativePath === path && row.payload.outcome === 'completed' && row.payload.loadedBytes > 0, 10000)
+      receipt.dataset = asset.payload.datasetId
+      receipt.phase = 'scene-decode'
+      await events.wait(cursor, 'parse.finished', row => belongs(row) &&
+        row.payload.logicalRequestId === transfer.payload.logicalRequestId && row.payload.status === 'complete', 10000)
+    }
+    if (events.since(cursor).some(row => row.event === 'scene.degraded' && belongs(row))) {
+      await expect(byId('scene3d-asset-degraded')).toBeVisible()
+    }
+    receipt.verified = {
+      inputId: owner.inputId, sourceId: owner.sourceId, selectionId: owner.selectionId, attempt: owner.attempt,
+      sessionEpoch: owner.sessionEpoch, rendererEpoch: owner.rendererEpoch, sha256: first.replaySha256,
+      firstFrameSeq: first.producerSeq, quality: environment.payload.quality, hardware: environment.payload.hardware,
+    }
+    return environment.payload
+  }
+
+  async function pauseAndResume(view) {
+    const beforeLabel = await toggle.getAttribute('aria-label')
+    expect(beforeLabel).toBeTruthy()
+    const mark = before('pause')
+    await toggle.click()
+    await expect(toggle).not.toHaveAttribute('aria-label', beforeLabel)
+    const paused = await events.wait(mark, 'heartbeat', r => view.belongs(r) && r.payload.playing === false)
+    await events.wait(mark, 'heartbeat', r => view.belongs(r) && r.producerSeq > paused.producerSeq &&
+      !r.payload.playing && r.payload.rawTimeSec === paused.payload.rawTimeSec)
+    const resume = before('resume')
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-label', beforeLabel)
+    await events.wait(resume, 'playback.progress', r => view.belongs(r) && r.payload.playing &&
+      r.payload.rawTimeSec > paused.payload.rawTimeSec)
+  }
+
+  async function clear(view) {
+    await byId('collection-trigger').click()
+    await byId('collection-clear').click()
+    const cursor = before('clear')
+    await byId('collection-clear-confirm').click()
+    await events.wait(cursor, 'selection.cancelled', view.belongs)
+    await expect(byId('file-uploader-empty')).toBeVisible()
+    await expect(byId('scene3d-loading')).toBeHidden()
+  }
+
+  async function quality(value) {
+    await byId('replay3d-settings-entry').click()
+    const option = byId('replay3d-settings-quality').locator(`[data-value="${value}"]`)
+    await option.click()
+    await expect(option).toHaveAttribute('aria-checked', 'true')
+    const cursor = before('save-quality')
+    await byId('replay3d-settings-save').click()
+    await expect(stage).toHaveAttribute('data-quality', value, { timeout: 160000 })
+    await expect(byId('settings-status')).toBeHidden()
+    return cursor
+  }
+  return { ingest, pick, started, selection, playing, pauseAndResume, clear, quality, before, byId }
+}

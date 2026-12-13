@@ -15,7 +15,7 @@
 
 目录入口不再依赖旧 WebView 的 `webkitdirectory`／`FileChooserParams.createIntent()`：后者在 Android 16 设备上实际发出普通 `ACTION_GET_CONTENT`，选目录会被文件管理器拒绝。普通 Web 浏览器继续使用 HTML 目录选择；Android 文件多选仍走既有 input。
 
-- Bridge 可选 `replay-folder-picker` capability（v2 引入，v3 不变）；`pickReplayFolder(requestId)` 启动系统 SAF 目录选择，取消不修改既有文件；`cancelReplayFolderPicker(requestId)` 只关闭／取消该调用者尚未完成的选择或扫描，不会影响新请求。`releaseReplayFolderSelection(selectionId)` 只释放匹配的瞬时选择。
+- Bridge 可选 `replay-folder-picker` capability（v2 引入，当前 Native Bridge v4 沿用同一机制）；`pickReplayFolder(requestId)` 启动系统 SAF 目录选择，取消不修改既有文件；`cancelReplayFolderPicker(requestId)` 只关闭／取消该调用者尚未完成的选择或扫描，不会影响新请求。`releaseReplayFolderSelection(selectionId)` 只释放匹配的瞬时选择。
 - 系统只授权所选目录，App 不调用 `takePersistableUriPermission`，不申请 broad storage permission。Android 11+ 的根目录、Download 根及 Android/data 等限制由系统执行，不绕过。
 - 原生在后台逐行递归目录，最多扫描 10,000 个文档条目（含重复／循环），保留不可变的文档引用，累计 metadata／相对路径限 1,000,000 字符；原生不是业务过滤／校验 owner。目录选择总等待 9 分钟、扫描 60 秒，失败／取消／销毁关闭本次请求，迟到 Activity 结果和扫描不得替换新选择。
 - Web 收到 metadata（fileId、name、relativePath、size 可未知、lastModified），不会收到真实 content URI。FileDrop 使用既有回放筛选、去重和 100 文件／20 MiB 单文件／200 MiB 总量规则预检，再读取回放；嵌套目录的相对路径避免同名文件互相覆盖；提供者若返回路径完全相同的多个回放，则明确拒绝整个批次，不静默覆盖。
@@ -43,7 +43,7 @@
 - fetch/blob 失败复用 Replay 错误区和重试按钮，不分析、不 ACK、不删除 metadata。
   分析完成后的 compare-and-clear ACK 与 deferred drain 保持原有顺序。
 - 阶段日志只允许 event/status/已有 short ref；禁止 full ID、文件名、路径、异常原文、OAuth code/state、token/cookie。
-- APK 以 fresh Android bundle 发布；生产 Web deploy 与 APK 是独立产物，旧 remote-WebView APK 需要更新到 2.x。
+- APK 以 fresh Android bundle 发布；生产 Web deploy 与 APK 是独立产物，低于最低支持版本的旧 APK 由版本门禁强制更新至当前版本。
 
 真机发布验收（不能用 JVM/Vitest 代替）：未登录打开 replay → 本机分析 → Data（不发出任何回放相关后端请求）；
 已登录同样直接导入；process death 后重开会恢复并重新分析同一份 pending（本机分析无副作用，

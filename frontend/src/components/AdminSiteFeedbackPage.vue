@@ -388,12 +388,12 @@ onBeforeUnmount(() => {
   detail.value = null
   pendingDetailId.value = null
 })
-const { desktop: fill, mode } = useTableFill(pageRoot, 'admin-site-feedback:list')
+const { mode } = useTableFill(pageRoot, 'admin-site-feedback:list')
 </script>
 
 <template>
   <section ref="pageRoot" class="feedback-admin admin-page" :data-scroll-mode="mode" :class="{ 'page-fill': mode === 'pane' }" tabindex="-1" :aria-label="$t('siteFeedback.adminTitle')">
-    <ShowcaseHero :height-mode="fill ? 'content' : 'showcase'" compact section="admin" :kicker="$t('siteFeedback.adminKicker')" :title="$t('siteFeedback.adminTitle')">
+    <ShowcaseHero height-mode="cover" compact section="admin" :kicker="$t('siteFeedback.adminKicker')" :title="$t('siteFeedback.adminTitle')">
       <template #actions>
         <AppButton size="sm" :disabled="loading" @click="load">{{ $t('siteFeedback.refresh') }}</AppButton>
       </template>

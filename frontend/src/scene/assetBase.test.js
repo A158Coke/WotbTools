@@ -24,6 +24,26 @@ describe('assetBase origin precedence', () => {
     localStorage.clear()
   })
 
+  it('keeps Android versioned assets on the relative proxy outside the web disk cache', async () => {
+    vi.stubEnv('MODE', 'android')
+    const { assetBase } = await loadAssetBase({ url: '/?data=11.22.0', productionDefault: PROD })
+    const { parseCacheableAssetTarget } = await import('./assetDiskCache.js')
+    const url = assetBase() + '/map/holland/scenery.glb'
+    expect(url).toBe('/agent-assets/v/11.22.0/map/holland/scenery.glb')
+    expect(parseCacheableAssetTarget(url)).toBeNull()
+  })
+
+  it('pins the Windows bridge to the local proxy despite query and storage overrides', async () => {
+    const { assetOrigin } = await loadAssetBase({ storage: 'https://stored.invalid' })
+    vi.stubGlobal('location', new URL('wotbtools://app/?assets=https://query.invalid'))
+    vi.stubGlobal('wotbWindowsAuth', {})
+    try {
+      expect(assetOrigin()).toBe('/agent-assets')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('falls back to the production build default when nothing else is configured', async () => {
     const { assetBase } = await loadAssetBase({ productionDefault: `${PROD}/` })
     expect(assetBase()).toBe(PROD)
@@ -59,6 +79,19 @@ describe('assetBase origin precedence', () => {
       productionDefault: PROD,
     })
     expect(assetBase()).toBe(PROD)
+    expect(localStorage.getItem('wotb_asset_base')).toBeNull()
+  })
+
+  it('keeps the same selection across Web, cloud debug and clearing the override', async () => {
+    const productionDefault = 'https://assets.wotbtools.com/web/g1'
+    for (const [query, target] of [['', productionDefault], ['&assets=/cloud', '/cloud'],
+      ['', '/cloud'], ['&assets=', productionDefault], ['', productionDefault]]) {
+      const { assetOrigin, assetBase } = await loadAssetBase({
+        url: '/?data=preview' + query, productionDefault, storage: localStorage.getItem('wotb_asset_base'),
+      })
+      expect(assetOrigin()).toBe(target)
+      expect(assetBase()).toBe(target + '/v/preview')
+    }
     expect(localStorage.getItem('wotb_asset_base')).toBeNull()
   })
 

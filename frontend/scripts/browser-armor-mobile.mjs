@@ -48,9 +48,6 @@ async function runHudBoundary(env) {
       const points = await page.callWith((id, expanded) => {
         const button = document.querySelector('[data-testid="' + id + '"]')
         button.scrollIntoView({ block: 'center' })
-        const card = button.closest('.armor-vehicle-card')
-        card.scrollTop = expanded ? 2 : 0
-        if (expanded && card.scrollTop === 0) throw new Error('expanded card did not scroll')
         const r = button.getBoundingClientRect()
         const x = r.left + r.width / 2
         const center = r.top + r.height / 2
@@ -69,7 +66,7 @@ async function runHudBoundary(env) {
       }
     }
   }
-  await page.goto(url + '&shot=1&clean=1')
+  await page.goto(url + '&shot=1&config=0&scfg=0&clean=1')
   await page.waitFor(() => !!document.querySelector('.armor-standalone-exit'), { label: 'clean exit' })
   const exit = await page.callWith(() => {
     const r = document.querySelector('.armor-standalone-exit').getBoundingClientRect()
@@ -151,9 +148,9 @@ async function runMobileScenario(env, scenario) {
   check(failures, !initial.selectors?.visible,
     `${label}: 参数面板默认应收起（selectors visible=${initial.selectors?.visible}）`)
   check(failures, initial.toolsOpen === false && initial.tools?.ariaExpanded === 'false',
-    `${label}: 默认态 is-tools-open/aria-expanded 不正确（is-tools-open=${initial.toolsOpen} aria=${initial.tools?.ariaExpanded}）`)
+    `${label}: 默认态 aria-expanded 不正确（expanded=${initial.toolsOpen} aria=${initial.tools?.ariaExpanded}）`)
   check(failures, initial.tools?.hitIsTools === true,
-    `${label}: 顶栏参数开关中心被 ${initial.tools?.hitDescription} 覆盖`)
+    `${label}: 底栏受击方封面中心被 ${initial.tools?.hitDescription} 覆盖`)
   check(failures, initial.viewToggleDisplay === 'grid',
     `${label}: 视图开关不是移动端三档网格（display=${initial.viewToggleDisplay}）`)
   if (initial.shellSelectClipped) {
@@ -173,12 +170,13 @@ async function runMobileScenario(env, scenario) {
   await page.installInputTrace()
   await page.tap({ ...initial.tools.center, touch: scenario.touch })
   const tapInput = await page.inputTrace()
-  check(failures, tapInput?.click?.testId === 'armor-tools',
+  check(failures, tapInput?.click?.testId === 'armor-loadout-target',
     `${label}: 真实点击落在 ${JSON.stringify(tapInput?.click)}，不是参数开关`)
 
   const opened = await page.probe(armorLayoutProbe)
+  check(failures, opened.selectors?.bottom <= opened.bottomBar?.top, label + ': expanded configuration overlaps the bottom controls')
   check(failures, opened.toolsOpen === true && opened.tools?.ariaExpanded === 'true',
-    `${label}: 点击后面板未标记展开（is-tools-open=${opened.toolsOpen} aria=${opened.tools?.ariaExpanded}）`)
+    `${label}: 点击后面板未标记展开（expanded=${opened.toolsOpen} aria=${opened.tools?.ariaExpanded}）`)
   check(failures, opened.selectors?.visible === true, `${label}: 点击后参数面板仍不可见`)
   checkInspectorRegions(failures, opened, label)
   check(failures, opened.targetSelect?.visible === true, `${label}: 参数面板里没有可用的目标 / 选车按钮`)
@@ -214,7 +212,7 @@ async function runMobileScenario(env, scenario) {
   await page.tap({ ...opened.tools.center, touch: scenario.touch })
   const collapsed = await page.probe(armorLayoutProbe)
   check(failures, collapsed.toolsOpen === false && collapsed.selectors?.visible === false,
-    `${label}: 再次点击未收起（is-tools-open=${collapsed.toolsOpen} selectors visible=${collapsed.selectors?.visible}）`)
+    `${label}: 再次点击未收起（expanded=${collapsed.toolsOpen} selectors visible=${collapsed.selectors?.visible}）`)
 
   await page.tap({ ...opened.tools.center, touch: scenario.touch })
   const expanded = await page.probe(armorLayoutProbe)
@@ -248,33 +246,30 @@ async function runMobileScenario(env, scenario) {
     check(failures, picker.pickerFilterToggle && Math.min(picker.pickerFilterToggle.width, picker.pickerFilterToggle.height) >= 43.5,
       `${label}: 筛选入口 ${JSON.stringify(picker.pickerFilterToggle)}，低于 44px`)
     if (picker.pickerFilterToggle) {
+      const initialFilters = await page.probe(pickerInlineFiltersProbe)
+      check(failures, !initialFilters.sheet && initialFilters.primaryBoxes.every(box => box?.visible && box.height >= 43.5 && box.width >= 43.5),
+        `${label}: 选车常驻高频筛选缺失、弹出 Sheet 或低于 44px（${JSON.stringify(initialFilters)}）`)
       await page.tap({
         x: picker.pickerFilterToggle.left + Math.round(picker.pickerFilterToggle.width / 2),
         y: picker.pickerFilterToggle.top + Math.round(picker.pickerFilterToggle.height / 2),
         touch: scenario.touch,
       })
-      const sheet = await page.waitForValue(`(${pickerSheetProbe.toString()})()`, value => value?.sheet === true && value.boxes.every(box => box?.visible),
-        { timeout: 5000, label: 'picker filter sheet' }).catch(() => null)
-      check(failures, !!sheet && sheet.boxes.every(box => box && box.height >= 43.5) && sheet.done && sheet.done.height >= 43.5,
-        `${label}: 筛选 sheet 的筛选控件/完成按钮缺失或低于 44px（boxes=${JSON.stringify(sheet?.boxes)} done=${JSON.stringify(sheet?.done)}）`)
-      await page.waitForValue(`document.getAnimations().every(animation => animation.playState !== 'running')`, value => value === true,
-        { timeout: 3000, label: 'sheet enter animation settled' }).catch(() => {})
-      const done = await page.evaluate(`(() => {
-        const el = document.querySelector('[data-testid="filter-sheet-done"]')
-        if (!el) return null
-        const rect = el.getBoundingClientRect()
-        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, visible: rect.width > 0 && rect.height > 0 }
-      })()`)
-      check(failures, !!done?.visible, `${label}: 筛选 sheet 缺少可点击的「完成」按钮`)
-      if (done?.visible) {
-        await page.tap({ x: done.x, y: done.y, touch: scenario.touch })
-      }
-      await page.waitForValue(`!document.querySelector('[role="dialog"] [data-testid="tank-filters"]')`, value => value === true,
-        { timeout: 5000, label: 'picker filter sheet closed' }).catch(() => {})
+      const expandedFilters = await page.waitForValue(`(${pickerInlineFiltersProbe.toString()})()`, value => value?.moreOpen === true && value.moreBoxes.every(box => box?.visible),
+        { timeout: 5000, label: 'picker inline more filters' }).catch(() => null)
+      check(failures, !!expandedFilters && !expandedFilters.sheet && expandedFilters.resultsVisible
+        && expandedFilters.moreBoxes.every(box => box && box.height >= 43.5 && box.width >= 43.5),
+        `${label}: 选车原地展开次要筛选缺失、弹出 Sheet、遮挡列表或低于 44px（${JSON.stringify(expandedFilters)}）`)
+      await page.tap({
+        x: picker.pickerFilterToggle.left + Math.round(picker.pickerFilterToggle.width / 2),
+        y: picker.pickerFilterToggle.top + Math.round(picker.pickerFilterToggle.height / 2),
+        touch: scenario.touch,
+      })
+      const collapsedFilters = await page.waitForValue(`!document.querySelector('[data-testid="tank-filters"]')`, value => value === true,
+        { timeout: 5000, label: 'picker inline more filters collapsed' }).then(() => true).catch(() => false)
+      check(failures, collapsedFilters, `${label}: 再次点击更多筛选未能原地收起`)
       const released = await page.waitForValue(`getComputedStyle(document.body).pointerEvents !== 'none'`, value => value === true,
         { timeout: 3000, label: 'body pointer-events released' }).then(() => true).catch(() => false)
-      const releaseState = released ? null : await page.evaluate(`JSON.stringify({ style: document.body.getAttribute('style'), layers: [...document.querySelectorAll('[data-dismissable-layer],[data-state]')].filter(e => /sheet|dialog|drawer/i.test(e.className + e.getAttribute('role'))).map(e => e.className + '|' + e.getAttribute('data-state')), scrims: document.querySelectorAll('[data-testid=sheet-scrim]').length, sheets: document.querySelectorAll('.sheet').length })`)
-      check(failures, released, `${label}: 筛选 sheet 关闭后 body 仍是 pointer-events: none ${releaseState || ''}`)
+      check(failures, released, `${label}: 筛选操作后 body 仍是 pointer-events: none`)
     }
     await page.tap({ x: picker.pickerClose.left + Math.round(picker.pickerClose.width / 2), y: picker.pickerClose.top + Math.round(picker.pickerClose.height / 2), touch: scenario.touch })
     const closed = await page.waitForValue(`document.querySelector('#tank-picker').classList.contains('open')`, (value) => value === false, { timeout: 5000, label: 'tank picker closed' })
@@ -343,6 +338,19 @@ async function runDesktopScenario(env, scenario) {
   const layout = await page.probe(armorLayoutProbe)
   check(failures, layout.hasStage && !layout.unsupported, `${label}: 场景未渲染（hasStage=${layout.hasStage} unsupported=${layout.unsupported}）`)
   checkCommonGeometry(failures, layout, label)
+  if (scenario.width >= 1200 && scenario.height > 500) {
+    const hint = await page.evaluate(`(() => {
+      const text = document.querySelector('#controls-hint')
+      const bar = document.querySelector('#armor-display-panel')
+      return {
+        visible: text?.getClientRects().length > 0,
+        bottom: text?.getBoundingClientRect().bottom,
+        barBottom: bar?.getBoundingClientRect().bottom,
+      }
+    })()`)
+    check(failures, hint.visible && Math.abs(hint.bottom - hint.barBottom) <= 1,
+      `${label}: the right-side hint must align to the bottom of the controls (${JSON.stringify(hint)})`)
+  }
   if (scenario.phoneLandscape) {
     check(failures, layout.shellChrome === 'immersive',
       `${label}: 手机横屏未申请沉浸态（dataset=${layout.shellChrome}）`)
@@ -362,7 +370,7 @@ async function runDesktopScenario(env, scenario) {
   check(failures, layout.selectors?.visible === false,
     `${label}: 桌面档设置面板默认应收起（visible=${layout.selectors?.visible}）`)
   check(failures, layout.toolsOpen === false && layout.tools?.ariaExpanded === 'false',
-    `${label}: 桌面档默认收起状态不正确（is-tools-open=${layout.toolsOpen} aria=${layout.tools?.ariaExpanded}）`)
+    `${label}: 桌面档默认收起状态不正确（expanded=${layout.toolsOpen} aria=${layout.tools?.ariaExpanded}）`)
   const barRel = { top: layout.topBar.top - layout.root.top, left: layout.topBar.left - layout.root.left }
   const compactScene = isCompactScene(layout)
   const expectedSpace2 = compactScene ? 6 : 8
@@ -400,11 +408,11 @@ async function runDesktopScenario(env, scenario) {
   await page.installInputTrace()
   await page.tap({ ...(await page.probe(armorLayoutProbe)).tools.center, touch: scenario.touch })
   const tapInput = await page.inputTrace()
-  check(failures, tapInput?.click?.testId === 'armor-tools',
+  check(failures, tapInput?.click?.testId === 'armor-loadout-target',
     `${label}: 真实点击落在 ${JSON.stringify(tapInput?.click)}，不是参数开关`)
   const opened = await page.probe(armorLayoutProbe)
   check(failures, opened.toolsOpen === true && opened.tools?.ariaExpanded === 'true',
-    `${label}: 点击后设置面板未展开（is-tools-open=${opened.toolsOpen} aria=${opened.tools?.ariaExpanded}）`)
+    `${label}: 点击后设置面板未展开（expanded=${opened.toolsOpen} aria=${opened.tools?.ariaExpanded}）`)
   check(failures, opened.selectors?.visible === true, `${label}: 点击后设置面板仍不可见`)
   checkInspectorRegions(failures, opened, label)
   check(failures, opened.targetSelect?.visible === true, `${label}: 展开后目标按钮不可见`)
@@ -451,7 +459,7 @@ async function runDesktopScenario(env, scenario) {
   })()`)
   await setConfig(0)
   await page.tap({ ...(await page.probe(armorLayoutProbe)).tools.center, touch: scenario.touch })
-  await page.waitFor(() => !document.querySelector('.armor-stage.is-tools-open'), { label: 'left rail collapsed for unobstructed canvas sampling' })
+  await page.waitFor(() => !document.querySelector('[data-testid=armor-loadout-target][aria-expanded=true]'), { label: 'left rail collapsed for unobstructed canvas sampling' })
   const stock = await scanArmorHit()
   check(failures, !!stock.turret && !!stock.gun,
     `${label}: 夹具未找到炮塔/炮管装甲像素（${JSON.stringify(stock)}）`)
@@ -628,18 +636,18 @@ async function runCompactLandscapeScenario(env, scenario) {
   await page.installInputTrace()
   await page.tap({ ...layout.tools.center, touch: true })
   const tapInput = await page.inputTrace()
-  check(failures, tapInput?.click?.testId === 'armor-tools',
+  check(failures, tapInput?.click?.testId === 'armor-loadout-target',
     `${label}: 真实点击落在 ${JSON.stringify(tapInput?.click)}，不是参数开关`)
   const opened = await page.probe(armorLayoutProbe)
   check(failures, opened.toolsOpen === true && opened.tools?.ariaExpanded === 'true',
-    `${label}: 点击后设置面板未展开（is-tools-open=${opened.toolsOpen} aria=${opened.tools?.ariaExpanded}）`)
+    `${label}: 点击后设置面板未展开（expanded=${opened.toolsOpen} aria=${opened.tools?.ariaExpanded}）`)
   check(failures, opened.selectors?.visible === true, `${label}: 点击后设置面板仍不可见`)
   await page.animationsSettled()
   if (scenario.width >= 768) {
     check(failures, opened.tools?.hitIsTools === true,
       `${label}: 展开后参数开关中心被 ${opened.tools?.hitDescription} 覆盖`)
   }
-  const closeTarget = await compactTarget(page, '[data-testid="armor-tools"]')
+  const closeTarget = await compactTarget(page, '[data-testid="armor-loadout-target"]')
   check(failures, closeTarget?.visible === true && closeTarget?.hit === true && closeTarget?.inside === true,
     `${label}: 设置抽屉关闭按钮不可触达（${JSON.stringify(closeTarget)}）`)
   check(failures, closeTarget && Math.min(closeTarget.width, closeTarget.height) >= compactFloor - 0.5,
@@ -651,21 +659,21 @@ async function runCompactLandscapeScenario(env, scenario) {
   await page.waitFor(() => !!document.querySelector('#tank-picker.open'), { label: 'target picker opened from drawer' })
   await page.tapSelector('#tp-close', true)
   await page.waitFor(() => !document.querySelector('#tank-picker.open'), { label: 'target picker closed' })
-  check(failures, await page.evaluate(`!!document.querySelector('.armor-stage.is-tools-open')`),
+  check(failures, await page.evaluate(`!!document.querySelector('[data-testid=armor-loadout-target][aria-expanded=true]')`),
     `${label}: 关闭目标选择器后设置抽屉丢失打开状态`)
   await page.resetInputTrace()
   await page.tap({ x: closeTarget.center.x, y: closeTarget.center.y, touch: true })
   const closeInput = await page.inputTrace()
-  check(failures, closeInput?.click?.testId === 'armor-tools',
+  check(failures, closeInput?.click?.testId === 'armor-loadout-target',
     `${label}: 关闭按钮真实点击落在 ${JSON.stringify(closeInput?.click)}`)
   const collapsed = await page.probe(armorLayoutProbe)
   check(failures, collapsed.toolsOpen === false && collapsed.selectors?.visible === false,
-    `${label}: 关闭按钮未收起设置面板（is-tools-open=${collapsed.toolsOpen} selectors visible=${collapsed.selectors?.visible}）`)
+    `${label}: 关闭按钮未收起设置面板（expanded=${collapsed.toolsOpen} selectors visible=${collapsed.selectors?.visible}）`)
   await page.tap({ ...layout.tools.center, touch: true })
   const reopened = await page.probe(armorLayoutProbe)
   check(failures, reopened.toolsOpen === true && reopened.selectors?.visible === true,
     `${label}: 收起后无法再次打开设置面板`)
-  const closeAgain = await compactTarget(page, '[data-testid="armor-tools"]')
+  const closeAgain = await compactTarget(page, '[data-testid="armor-loadout-target"]')
   check(failures, closeAgain?.hit === true, `${label}: 第二次打开后关闭按钮不可触达`)
   await page.tap({ x: closeAgain.center.x, y: closeAgain.center.y, touch: true })
   const collapsedAgain = await page.probe(armorLayoutProbe)
@@ -699,9 +707,18 @@ async function runCompactLandscapeScenario(env, scenario) {
     return {
       filterHeight: Math.round(filters.getBoundingClientRect().height),
       count: buttons.length,
-      buttons: buttons.map(button => ({ text: button.textContent.trim(), height: Math.round(button.getBoundingClientRect().height) })),
+      buttons: buttons.map(button => ({
+        label: button.getAttribute('aria-label'),
+        title: button.title,
+        image: button.querySelector('img')?.currentSrc,
+        loaded: button.querySelector('img')?.naturalWidth > 0,
+        height: Math.round(button.getBoundingClientRect().height),
+      })),
     }
   })()`)
+  check(failures, filterMetrics.buttons.every(button => button.loaded && button.label && button.title === button.label)
+    && new Set(filterMetrics.buttons.map(button => button.image)).size === 3,
+    `${label}: armor categories must have distinct loaded illustrations and accessible labels (${JSON.stringify(filterMetrics)})`)
   check(failures, filterMetrics.count === 3, `${label}: 装甲分类过滤按钮不是 3 个（${JSON.stringify(filterMetrics)}）`)
   check(failures, filterMetrics.filterHeight >= compactFloor,
     `${label}: 厚度模式过滤行被压扁（筛选栏高 ${filterMetrics.filterHeight}px，${JSON.stringify(filterMetrics)}）`)
@@ -936,20 +953,23 @@ function pickerCardsProbe() {
     wheel: { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) },
   }
 }
-function pickerSheetProbe() {
-  const sheet = document.querySelector('[role="dialog"] [data-testid="tank-filters"]')
-  const boxes = ['#tp-tier', '#tp-nation', '#tp-type', '#tp-sort'].map(selector => {
+function pickerInlineFiltersProbe() {
+  const measure = selector => {
     const el = document.querySelector(selector)
     if (!el) return null
     const rect = el.getBoundingClientRect()
     return { width: Math.round(rect.width), height: Math.round(rect.height), visible: rect.width > 0 && rect.height > 0 }
-  })
-  const doneEl = document.querySelector('[data-testid="filter-sheet-done"]')
-  const doneRect = doneEl ? doneEl.getBoundingClientRect() : null
-  const done = doneRect
-    ? { width: Math.round(doneRect.width), height: Math.round(doneRect.height), visible: doneRect.width > 0 && doneRect.height > 0 }
-    : null
-  return { sheet: !!sheet, boxes, done }
+  }
+  const results = document.querySelector('#tp-grid')
+  const resultsRect = results ? results.getBoundingClientRect() : null
+  return {
+    sheet: !!document.querySelector('.sheet'),
+    moreOpen: document.querySelector('[data-testid="filter-toggle"]')?.getAttribute('aria-expanded') === 'true'
+      && !!document.querySelector('[data-testid="tank-filters"]'),
+    primaryBoxes: ['#tp-tier', '#tp-nation', '#tp-type'].map(measure),
+    moreBoxes: ['#tp-category', '#tp-sort'].map(measure),
+    resultsVisible: !!resultsRect && resultsRect.width > 0 && resultsRect.height > 0,
+  }
 }
 async function runPickerCardsScenario(env, scenario) {
   const failures = []
@@ -1058,7 +1078,11 @@ async function selectSecondFixtureTarget(page) {
     const button = document.querySelector('#target-select')
     return !!button && !button.disabled
   }, { timeout: 30000, label: 'viewer ready for target selection' })
-  await page.evaluate(`document.querySelector('#target-select').click()`)
+  await page.probe(() => {
+    const cover = document.querySelector('[data-testid=armor-loadout-target]')
+    if (cover.ariaExpanded !== 'true') cover.click()
+    document.querySelector('#target-select').click()
+  })
   await page.waitFor(() => !!document.querySelector('#tank-picker.open')
     && document.querySelectorAll('[data-testid="tank-card"]').length >= 2,
   { timeout: 5000, label: 'target picker with second fixture tank' })
@@ -1187,7 +1211,9 @@ async function runContextLossRouteRebuildScenario(env, scenario) {
     target: document.querySelector('#target-select')?.textContent || '',
     shooter: document.querySelector('#shooter-select')?.textContent || '',
   }))()`)
-  check(failures, labels.target.includes('Fixture Medium') && labels.shooter.includes('Fixture Heavy'),
+  // 目标选择已立即同步到 URL；随后路由把 shooter 改为第二辆，重试应恢复最新的
+  // target/shooter（都是 Fixture Heavy），而不是旧路由里的 Fixture Medium。
+  check(failures, labels.target.includes('Fixture Heavy') && labels.shooter.includes('Fixture Heavy'),
     `${scenario.name}: retry 恢复了上一条路由的选择（${JSON.stringify(labels)}）`)
   check(failures, page.consoleErrors.length === 0, `${scenario.name}: JS errors: ${page.consoleErrors.join(' | ')}`)
   await env.chrome.client.send('Target.closeTarget', { targetId })
@@ -1349,7 +1375,7 @@ async function runDynamicArmorScenario(env, scenario) {
     checked: document.querySelector('#armor-state-toggle').checked,
     inRightBar: !!document.querySelector('#corner-tr #armor-state-opt img'),
     model: document.querySelector('#armor-model-btn').ariaPressed,
-    toolsClosed: document.querySelector('[data-testid="armor-tools"]').ariaExpanded === 'false',
+    toolsClosed: document.querySelector('[data-testid="armor-loadout-target"]').ariaExpanded === 'false',
   }))()`
   const initial = await page.evaluate(state)
   check(failures, !initial.checked && initial.inRightBar && initial.model === 'true' && initial.toolsClosed,

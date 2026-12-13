@@ -53,20 +53,23 @@ python3 scripts/android-release/android_contract.py bundle \
   --version "$REQUESTED_VERSION" --evidence "$STAGING"
 python3 scripts/android-release/delta_artifact.py verify --target "$RUNNER_TEMP/staged.apk" \
   --target-sha "$ACTUAL_APK_SHA" --target-code "$STAGED_VERSION_CODE" --evidence "$STAGING" > "$RUNNER_TEMP/delta-publish.json"
-PATCH_URL="$(jq -r '.patches[0].url // empty' "$RUNNER_TEMP/delta-publish.json")"
-if [ -n "$PATCH_URL" ]; then
-  PATCH_NAME="${PATCH_URL##*/}"
-  mkdir -p "$RUNNER_TEMP/delta-publish"
-  curl -fsSL --retry 3 --connect-timeout 10 --max-time 300 -o "$RUNNER_TEMP/delta-publish/$PATCH_NAME" "$PATCH_URL"
-  python3 scripts/android-release/delta_artifact.py verify --target "$RUNNER_TEMP/staged.apk" \
-    --target-sha "$ACTUAL_APK_SHA" --target-code "$STAGED_VERSION_CODE" --evidence "$STAGING" --patch-dir "$RUNNER_TEMP/delta-publish" >/dev/null
-  BASE_CODE="$(jq -r '.patches[0].fromVersionCode' "$RUNNER_TEMP/delta-publish.json")"
-  BASE_SHA="$(jq -r '.patches[0].fromSha256' "$RUNNER_TEMP/delta-publish.json")"
-  BASE_VERSION="$(python3 -c 'import sys; v=int(sys.argv[1]); print(f"{v//1000000}.{v//1000%1000}.{v%1000}")' "$BASE_CODE")"
-  curl -fsSL --connect-timeout 10 --max-time 30 -o "$RUNNER_TEMP/delta-base-staging.json" "$BASE/wotbtools-android-v$BASE_VERSION.staging.json"
-  jq -e --argjson code "$BASE_CODE" --arg sha "$BASE_SHA" '.versionCode == $code and .sha256 == $sha' "$RUNNER_TEMP/delta-base-staging.json" >/dev/null \
-    || { echo "::error::Delta base staging identity differs from patch" >&2; exit 1; }
+PATCH_DIR="$(mktemp -d "$RUNNER_TEMP/publish-patches.XXXXXXXX")"
+patches=$(jq -r '.patches[] | [.url, .fromVersionCode, .fromSha256] | @tsv' "$RUNNER_TEMP/delta-publish.json")
+if [[ -n $patches ]]; then
+  while IFS=$'\t' read -r patch_url base_code base_sha; do
+    curl -fsSL --proto "=https" --proto-redir "=https" --max-redirs 3 \
+      --retry 3 --retry-max-time 300 --connect-timeout 10 --max-time 120 \
+      -o "$PATCH_DIR/${patch_url##*/}" "$patch_url"
+    base_version="$(python3 -c 'import sys; v=int(sys.argv[1]); print(f"{v//1000000}.{v//1000%1000}.{v%1000}")' "$base_code")"
+    curl -fsSL --connect-timeout 10 --max-time 30 -o "$PATCH_DIR/base-$base_code.json" \
+      "$BASE/wotbtools-android-v$base_version.staging.json"
+    jq -e --argjson code "$base_code" --arg sha "$base_sha" \
+      '.versionCode == $code and .sha256 == $sha' "$PATCH_DIR/base-$base_code.json" >/dev/null \
+      || { echo "::error::Delta base staging identity differs for $base_code" >&2; exit 1; }
+  done <<< "$patches"
 fi
+python3 scripts/android-release/delta_artifact.py verify --target "$RUNNER_TEMP/staged.apk" \
+  --target-sha "$ACTUAL_APK_SHA" --target-code "$STAGED_VERSION_CODE" --evidence "$STAGING" --patch-dir "$PATCH_DIR" >/dev/null
 git merge-base --is-ancestor "$TAG_TARGET" origin/main || {
   echo "::error::The staged Android source is outside current main history" >&2
   exit 1
@@ -82,6 +85,6 @@ echo "assetOrigin=$ASSET_ORIGIN" >> "$GITHUB_OUTPUT"
 echo "apkSha=$ACTUAL_APK_SHA" >> "$GITHUB_OUTPUT"
 delta_diag identity --source "$TAG_TARGET" --tag "$TAG" \
   --target-code "$STAGED_VERSION_CODE" --target-sha "$ACTUAL_APK_SHA" --target-bytes "$(stat -c %s "$RUNNER_TEMP/staged.apk")"
-if [[ -n $PATCH_URL ]]; then
+if [[ -n $patches ]]; then
   delta_diag base immutable_patch_reuse "$STAGING"
 fi

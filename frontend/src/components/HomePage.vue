@@ -1,7 +1,6 @@
 <script setup>
 import { computed, inject, onMounted, ref, watch } from 'vue'
-import * as api from '../api/hall-of-fame.js'
-import { ArrowRight, FileDiff, Heart, MessageSquare, Smartphone } from 'lucide-vue-next'
+import { ArrowRight, FileDiff, Heart, MessageSquare, Download } from 'lucide-vue-next'
 import AppButton from './AppButton.vue'
 import { useI18n } from 'vue-i18n'
 import { mapLabel } from '../utils/helpers.js'
@@ -51,7 +50,8 @@ watch(() => availability(Feature.HALL_OF_FAME).available, (available) => {
 
 async function loadTopDamageRecord() {
   try {
-    const res = await api.hofList({ page: 1, size: 1 })
+    const { hofList } = await import('../api/hall-of-fame.js')
+    const res = await hofList({ page: 1, size: 1 })
     topRecord.value = res?.items?.[0] ?? null
     recordTotal.value = res?.totalItems ?? null
   } catch {
@@ -68,8 +68,8 @@ function formatCount(value) { return countFormatter.value.format(Math.round(valu
       <div class="home-hero-inner">
         <h1 class="home-hero-line">WotbTools <span>{{ $t('home.heroTitle') }}</span></h1>
         <div class="home-hero-actions">
-          <AppButton v-if="!androidApp" class="home-cta" data-testid="home-android" variant="primary" size="lg" href="/download/android">
-            <Smartphone :size="20" aria-hidden="true" />{{ $t('android.nav') }}<ArrowRight class="home-download-arrow" :size="18" aria-hidden="true" />
+          <AppButton v-if="!androidApp" class="home-cta" data-testid="home-android" variant="primary" size="lg" href="/download">
+            <Download :size="20" aria-hidden="true" />{{ $t('downloadsTitle') }}<ArrowRight class="home-download-arrow" :size="18" aria-hidden="true" />
           </AppButton>
           <RouterLink class="home-sponsor" to="/sponsor" data-testid="home-sponsor">
             <Heart :size="18" aria-hidden="true" />{{ $t('home.sponsorTitle') }}
@@ -242,9 +242,9 @@ function formatCount(value) { return countFormatter.value.format(Math.round(valu
       var(--theme-hero-image-portrait) center 72% / cover,
       var(--color-canvas);
   }
-  .home-hero-inner { justify-content: center; padding: calc(var(--header-block) + env(safe-area-inset-top) + var(--space-6)) var(--gutter) var(--space-8); }
+  .home-hero-inner { justify-content: center; padding: calc(var(--header-block) + env(safe-area-inset-top) + var(--space-3)) var(--gutter) var(--space-4); }
   .home-hero h1 { font-size: var(--home-hero-title-size-compact); }
-  .home-hero-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin-top: var(--space-5); }
+  .home-hero-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin-top: var(--space-2); }
   .home-cta { grid-column: 1 / -1; }
   .home-sponsor, .home-feedback { justify-content: center; text-align: center; }
   .home-stats { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-4); margin-block-start: var(--space-6); }
@@ -253,5 +253,13 @@ function formatCount(value) { return countFormatter.value.format(Math.round(valu
   .home-update-link { column-gap: var(--space-3); row-gap: var(--space-2); grid-template-columns: auto minmax(0, 1fr) auto; padding: var(--space-4); }
   .home-update-versions { grid-column: 2; }
   .home-update-link > svg:last-child { grid-column: 3; grid-row: 1; }
+}
+@media (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
+  .home-hero-inner { padding: calc(var(--header-block) + env(safe-area-inset-top) + var(--space-2)) var(--gutter) var(--space-3); }
+  .home-hero h1 { font: var(--type-h1); }
+  .home-hero h1 span { font: var(--type-h3); }
+  .home-hero-actions { display: flex; gap: var(--space-2); margin-block-start: var(--space-2); }
+  .home-cta-ghost { min-block-size: var(--hit-min-comfortable); }
+  .home-section { padding-inline: var(--gutter); }
 }
 </style>

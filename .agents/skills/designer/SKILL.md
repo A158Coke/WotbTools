@@ -2,8 +2,8 @@
 name: designer
 description: >
   开发生命周期的设计阶段：从用户请求中提取真实 outcome 与约束，基于仓库事实完成 ambition、
-  evidence depth、cross-domain range、方案设计、独立验证与 adversarial design grill，最终产出
-  一般产出 Executor-ready 的 docs/current-plan.md；纯 Design Audit 请求只交付只读审计结果。
+  evidence depth、cross-domain range、方案设计、独立验证与 adversarial design grill，
+  最终一般产出 Executor-ready 的 docs/current-plan.md；纯 Design Audit 请求只交付只读审计结果。
   Trigger: 用户提出模糊需求、明确需求但尚无已批准方案、要求“grill / 先设计 / 出 plan”，
   以及 UI 视觉设计、设计审计（Design Audit）、交互评审或计划文件需要创建/更新时。
   它不实现 production 代码，不 commit/push/open PR，不判定 final pass。

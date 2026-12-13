@@ -1,0 +1,22 @@
+{
+  "extractedAt": "2026-12-06 (Asia/Hong_Kong)",
+  "versionCode": 5014000,
+  "versionName": "5.14.0",
+  "sha256": "a04e57ad937356bab94cc3af18d2254bb6626890df27368a8d1a188936094acb",
+  "apkSizeBytes": 209542506,
+  "sourceSha": "60d2c4c817263cb2c17bdd3ecf5c6b1020c1c7f5",
+  "tag": "android-v5.14.0",
+  "certSha256": "bd1b669d799351a4e596bc116b8fae084329ac747af78def619748fcb42806ce",
+  "runId": 47304132408,
+  "jobId": 144942812202,
+  "attempt": 1,
+  "productionReadbackAt": "2026-12-04T09:14:58.6834822Z",
+  "productionReadback": "success",
+  "publishedApkVerifiedAt": [
+    "aliyun",
+    "stable"
+  ],
+  "stageRunId": 47297504035,
+  "sourceNotes": "Publish job summary reports READBACK success. Publish GET logs report the same full APK byte counts at both sources. The Stage attempt report verifies the signer and APK SHA, corroborated by public staging and the release tag.",
+  "githubAutomaticMasking": "APK SHA-256 and public host text"
+}

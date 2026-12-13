@@ -1,95 +1,91 @@
-# Bilibili UP and video recommendations
+# Bilibili UP 与优秀视频推荐
 
-Implementation for [#639](https://github.com/A158Coke/WotbTools/issues/639). Primary maintenance language: English. Production availability follows deployment.
+## 目录与访问权限
 
-## Directory and access
+访客无需登录即可浏览。主导航在「更多」之前依次分组展示联赛积分榜、联赛直播回放与 Bilibili 推荐（`?view=recommendations`），桌面端与移动端共用同一导航源。公开入口采用单页结构：`?view=recommendations` 直接打开列表（优先展示 `UP`，无已发布 `UP` 时展示 `VIDEO`），两类均可见时显示「推荐 UP | 优秀视频」页签。切换页签写入 `?view=creators` 或 `?view=recommended-videos`（清除 `creatorCategory`，保留其他 query 与 hash）；既有 `creators` / `creatorCategory` 链接仍打开 UP 列表。不可用类型展示未发布提示与返回推荐入口的按钮。「更多」中不重复放公开入口。页签支持横向滚动，在触控设备（`pointer: coarse`）上保持 44px 触控热区，并自动滚动定位激活或键盘聚焦页签。
 
-Visitors browse without signing in. The primary navigation groups League standings, broadcasts and Bilibili recommendations (`?view=recommendations`) before More, using one source for desktop and mobile navigation. Since 5.0 the entry is a single page: `?view=recommendations` opens the list directly (UP first, VIDEO when no UP is published) with "Recommended creators | Recommended videos" tabs shown when both types are visible. Switching tabs writes `?view=creators` or `?view=recommended-videos` (dropping `creatorCategory`, keeping other query and hash); existing `creators`/`creatorCategory` links still open UPs. The former type-card entry page was removed. An unavailable type shows a notice with a button back to the recommendations entry. More does not duplicate the public link. Tabs scroll horizontally with distinct 44px touch targets on touch (`pointer: coarse`) devices, and active/keyboard-focused tabs are revealed.
+管理端为受 `content-admin` 保护的单一页面（`?view=creators-config`）。`recommendationType=UP|VIDEO` 选择共用的编辑表单与分类字典，默认 `UP`。`tournament-admin` 绝不隐含内容管理权限；全站角色 `wotbtools-admin` 同时具备两域权限，仅源于 Keycloak 的 composite realm role 继承。存在未保存表单项、字典输入或图片时，切换类型或离开页面须经确认；保存过程中阻止导航。Vue Router 拥有类型/分类历史；切换列表类型会清除先前分类，并保留无关 query 参数与 hash。
 
-Administration remains one page (`?view=creators-config`) protected by `content-admin`. `recommendationType=UP|VIDEO` selects its shared form and category dictionary, defaulting to UP. `tournament-admin` never implies content administration, and the site-wide `wotbtools-admin` gets both domains only because Keycloak expands its composite realm roles. Switching type or leaving with unsaved fields, dictionary input or an image requires confirmation; saving blocks navigation. Vue Router owns type/category history. Changing list type clears the previous category while retaining unrelated query parameters and the hash.
+管理员维护两种推荐类型及其各自独立的分类字典；实力等级（level）仅限 `UP` 使用。目录不含收藏、投票池、公开投稿、激励进度、评分门槛或普通用户写入接口。记录与图片归属站点本身，与操作者账号解耦，不记录上传者主体，也不与账号删除/审计耦合。
 
-Administrators maintain both recommendation types and their separate category dictionaries; skill levels remain UP-only. The directory has no favorites, voting pool, public submissions, reward progress, rating threshold or ordinary-user write API. Records and images belong to the site, independent of operator accounts; no uploader subjects or account-deletion/audit coupling is added.
+## 卡片布局与分类筛选呈现
 
-## Category filter presentation
+`UP` 与 `VIDEO` 卡片在同一网格行内对齐标题、简介/实力评估、分类与底部轨道；简介与全部分类完整展示，不做文字截断或额外展开按钮。底部将手动星级评分、外链按钮与独立管理员操作行分组排列，避免不同语言文案长度导致操作间距失衡。桌面端卡片评分居左、外链居右，长译文自动换行；平板与手机端保留堆叠评分与全宽外链。支持 CSS subgrid 的浏览器按子网格对齐轨道，其他浏览器保留 flex 布局并将底部锚定在卡片底边。
 
-UP and VIDEO cards share aligned heading, description/assessment, category and footer tracks within each grid row. Descriptions and all categories remain fully visible; there is no text truncation or extra expand action. The footer groups the manual score, external link and a separated administrator action row so differing copy lengths do not leave gaps between actions. Desktop cards place the score on the left and the external link on the right, wrapping when needed for long translations; tablet/mobile retain a stacked score and full-width link. Browsers supporting CSS subgrid align these tracks; other browsers retain the flex layout with the footer anchored at the bottom.
+卡片在四季主题（`spring` / `summer` / `autumn` / `winter`）下使用同一结构，配语义 token 强调边、图标徽章、评分面及悬停/键盘聚焦抬升效果；动效时长遵循既有 reduced-motion token。`VIDEO` 标题旁保留固定高度的横向缩略图槽位：有效封面按完整比例居中容纳（不裁剪），无图或加载失败时在同一槽位展示占位图标；`UP` 标题旁保留等高圆形头像槽位，因此加载封面不会撑高相邻无图卡片或文字轨道。
 
-Cards use the same structure in Showcase and Classic, with semantic-token accent edges, icon badges, rating surfaces and hover/keyboard-focus elevation. Motion duration follows the existing reduced-motion tokens. VIDEO headers use a fixed-height horizontal thumbnail slot beside the title: valid covers are contained without cropping, and missing/failed images show an icon in the identical slot. UP headers retain a circular avatar slot of the same height. Loading a cover therefore cannot stretch adjacent coverless headers, copy tracks or cards. This presentation change does not enable uploads or change storage configuration.
+URL 未携带分类参数时，目录默认展示全部推荐并折叠其余分类选项。独立的筛选按钮展开紧凑自动换行的分类按钮组；展开或收起不触发 API 请求，也不写入浏览历史。「全部分类」按钮始终清空筛选。选中分类处于折叠态时仍显示其名称；未知分类展示中性当前筛选标签。
 
-Without a category link, the directory initially shows all creators with other category choices collapsed. An independent filter button reveals compact, wrapping category buttons; opening or closing this area makes no API request or history entry. The All categories button always clears the filter. When a selected category is collapsed, its name remains visible; an unknown category uses a neutral current-filter label.
+带分类的深链以及浏览器的前进/后退进入分类时自动展开选项。数据刷新与 UI Profile 切换保留当前展开态。折叠后的选项移出键盘 Tab 顺序，收起时焦点返回切换按钮。空分类字典不显示筛选开关。
 
-Category deep links and Back/Forward into a category expand the choices. Data refresh and UI profile changes preserve the disclosure state. Collapsed choices leave the keyboard tab order, and closing returns focus to the toggle. An empty category dictionary has no toggle.
+匿名访客与普通登录用户仅看到有已发布条目的类型与分类。仅 `VIDEO` 有数据时主入口与 `VIDEO` 视图仍正常开放；仅当两种类型均为空时才隐藏主入口。直接访问空类型深链展示未发布提示、重试按钮与返回入口操作。认证状态初始化完成后，若成功的公开刷新发现当前选中分类已消失，则将 URL 替换为该类型的「全部分类」（保留其余 query 与 hash）；认证未就绪期间保留管理员的空分类链接；读取失败不视为空目录。
 
-Anonymous and ordinary signed-in visitors see only populated types and categories. Only VIDEO having records still opens the main entry and VIDEO card; both types must be empty to hide the main entry. Direct links to an empty type show a not-yet-published notice, retry and a return-to-types action. After authentication initialization settles, a successful public refresh that removes the selected category replaces the URL with All categories of that type, preserving other query parameters and the hash. Pending authentication preserves administrator empty-category links. Failed reads do not count as empty content.
+已登录的 `content-admin` 保留所有技术支持的类型、管理入口以及完整类型字典（含空分类），可为各类型创建首条记录，且选中的空分类保持选中态。以上均为展示规则，不改变管理员写权限校验。
 
-Authenticated `content-admin` users retain every technically supported type, the management entry and complete type-specific dictionaries, including empty categories. They can create each type's first record, and their selected empty category remains selected. These are presentation rules; administrator write permissions are unchanged.
+## 共享类型与视频字段
 
-## Shared types and video fields
+Flyway `V37` 在既有五张表上为推荐条目与分类扩展了不可变类型 `UP` / `VIDEO`（历史数据默认 `UP`，`VIDEO` 分类初始为空）。唯一约束更新为 `(type, bilibili_uid)`，附类型专属格式校验与带类型前缀的排序索引。物理列 `bilibili_uid` 与 `avatar_id` 保持原名；Java 领域模型与 HTTP wire 使用 `externalId` 与 `imageUrl`。不另建视频专用表、作者关联表或额外锁服务。
 
-V37 extends the existing five tables with immutable `UP`/`VIDEO` types on records and categories. Existing data defaults to UP; VIDEO categories start empty. The identifier constraint becomes `(type, bilibili_uid)`, with type-specific validation and a type-prefixed ordering index. Physical `bilibili_uid` and `avatar_id` columns remain; Java uses `externalId` and the new wire uses `externalId`/`imageUrl`. There are no video-only tables, author relationships or new lock services.
+`VIDEO` 的 `externalId` 要求大写 `BV` 后接 10 位 ASCII 字母或数字；仅剔除首尾 ECMAScript 空白字符，保留大小写且区分大小写。服务端自动生成 `https://www.bilibili.com/video/{BV}`，不抓取 Bilibili 站点，也不校验视频是否存在。AV 号、短链、合集/播放列表、独立分 P 条目、内嵌播放与下载均不在范围内。标题与简介复用相同的 100 / 2000 Unicode 码点上限，默认 3 星。`VIDEO` 无实力等级控件、等级字段或评估免责声明；非空 `levelId` 在服务层与数据库层同时拒绝。
 
-VIDEO requires uppercase `BV` followed by ten ASCII alphanumeric characters. Only surrounding ECMAScript whitespace is stripped; case is preserved and identifiers are case-sensitive. The server generates `https://www.bilibili.com/video/{BV}` without scraping Bilibili or checking video existence. AV IDs, short links, playlists, independent multi-part entries, embedded playback and downloads are out of scope. Titles/descriptions use the same 100/2000 Unicode code-point limits, with three manual stars by default. VIDEO has no skill controls, level or assessment disclaimer; non-null levels are rejected by both service and database.
+所有推荐写操作均在同一目录事务内校验分类类型是否与条目类型一致，并持有相同的事务级 advisory lock。条目与分类的类型创建后不可更改，跨类型 ID 访问一律拒绝。可选封面复用同一套图片引用与回收台账，前端在横向区域使用 `object-fit: contain` 保持原宽高比；`UP` 与 `VIDEO` 均对已引用图片提供回收保护。
 
-All old and new writes validate category type within the same catalog transaction and use the existing advisory mutex. Record/category types cannot be changed. Cross-type ID access is rejected, and the old UP APIs never return or mutate VIDEO entries. Optional covers reuse the same image reference and cleanup ledger; rendering preserves their aspect ratio with `object-fit: contain` in a horizontal area. Both types protect referenced images from reclamation.
+## UP 字段与共享一致性
 
-## UP fields and shared consistency
+Bilibili UID 在 `UP` 推荐内必填且唯一，以 1–20 位十进制数字字符串传输，去除前导零归一化，拒绝全零输入。首尾空白判定遵循 OpenAPI ECMAScript 空白字符集（含不间断空格与 BOM），拒绝中间空白与集合外控制字符；拒绝 JSON 数值类型以规避浏览器整数精度丢失。服务端自动生成 `https://space.bilibili.com/<UID>`，不抓取 Bilibili。名称必填（上限 100 Unicode 码点），简介选填（上限 2000 Unicode 码点）；Emoji 等补充平面字符在 API、浏览器校验与 PostgreSQL 中均按 1 个码点计数。
 
-A Bilibili UID is required and unique within UP recommendations. It is transported as a string of 1–20 decimal digits, normalized without leading zeros; all-zero input is rejected. Leading/trailing whitespace follows the OpenAPI ECMAScript whitespace set, including non-breaking spaces and BOM; interior whitespace and control characters outside that set are rejected. Numeric JSON values are rejected to avoid browser integer precision loss. The server derives `https://space.bilibili.com/<UID>` and does not scrape Bilibili. Names are required (100 Unicode code points); descriptions are optional (2000 Unicode code points). Supplementary characters such as emoji count once in the API, browser validation and PostgreSQL.
+每条推荐至少属于 1 个分类，可归属多个分类并展示全部所属分类。实力评估对 `UP` 选填：`levelId` 为 null 时隐藏等级与免责声明，选定等级时展示站点评估免责声明。初始分类与等级仅由 Flyway 一次性写入，后续由管理员维护。
 
-Each creator has at least one category, may belong to several, and displays every category. Assessment is optional: a null level hides the level and disclaimer, while an assigned level displays the site's evaluation disclaimer. Initial categories and levels are inserted only once by Flyway and remain administrator-maintained data.
+管理员设定 1–5 整星（默认 3 星），唯一分值投影为 `2 * stars`（2/4/6/8/10）。排序规则为星级降序、原始创建时间降序、ID 稳定破平。编辑保留条目 ID 与创建时间。卡片与详情均包含单调递增的 `version`：新建要求 `expectedVersion` 为 `null`，更新与删除必须携带管理员查看时的 `version`，不一致返回 `409 CREATOR_CONFIG_CONFLICT` 而不覆盖更新数据。删除共享分类也会推进受影响条目的版本号。用户浏览行为不影响评分。
 
-Administrators set one through five whole stars, with three selected by default. The sole score projection is `2 * stars` (2/4/6/8/10). Sorting uses stars descending, original creation time descending, then ID for stability. Editing retains record identity and creation time. Cards and details include a monotonically increasing version. Creates require a null expectedVersion; updates and deletes must carry the version the administrator viewed. A mismatch returns 409 CREATOR_CONFIG_CONFLICT without overwriting newer data. Removing a shared category also advances the affected creator versions. User activity does not affect ratings.
+目录由五张表构成：推荐条目表、分类表、条目分类关联表、实力等级表以及站点图片台账表。`V35` 保持不可变迁移；`V36` 移除旧单行 `creator_catalog_lock` 表而不改动目录数据。所有目录写操作均通过既有 creator repository 获取同一个 PostgreSQL 事务级 advisory lock，再按原顺序锁定条目 → 图片。双整数锁键为 `(1464816706, 1)`（命名空间 `WOTB`、creator catalog），与回放文件单 bigint 会话锁命名空间相互隔离。获取锁要求处于活动事务中，事务提交或回滚时在多实例间自动释放。图片解码缩放与对象存储 I/O 均在短目录事务之外执行。UID/BV 唯一性由数据库约束兜底。删除分类会拒绝导致任一条目失去所有分类的操作；删除等级会拒绝仍被引用的等级。上述校验与变更在同一事务内完成，与并发编辑及字典删除互斥。
 
-The directory uses five tables: creators, categories, category links, assessment levels and the site-owned image ledger. V35 remains an immutable historical migration; V36 removes its obsolete single-row `creator_catalog_lock` table without changing directory data. All directory writes acquire the same PostgreSQL transaction-level advisory lock through the existing creator repository, then lock creator → avatar in the original order. The two-integer key is `(1464816706, 1)` (namespace `WOTB`, creator catalog); it is separate from the replay-file single-bigint session-lock namespace. Acquiring it requires an existing transaction, and commit or rollback releases it automatically across backend instances. Image processing and storage I/O remain outside this short catalog transaction. UID uniqueness is enforced by the database. Category deletion rejects any operation leaving a creator without a category; level deletion rejects referenced levels. Those checks and changes share the transaction, including concurrent edits and dictionary deletions.
+**部署与锁协议边界**：`V36` 之前的旧行锁与当前事务级 advisory lock 互不协调，切勿混跑两种锁协议的后端实例。在 TX 单实例部署中，`deploy/tx/deploy.sh` 的 Compose `up -d --no-deps --force-recreate business-api` 会先停旧容器再启新容器；若有多实例共用同一数据库，须全部停止旧实例、完成迁移后再统一启动新版本。
 
-V36 requires replacing the old backend before the new backend migrates and accepts writes: old row locks and new advisory locks do not coordinate, and the old application still requires the removed table. The current TX deployment uses Compose `up -d --no-deps --force-recreate business-api` (`deploy/tx/deploy.sh`): for the configured single backend, normal container replacement already stops the old process before starting the new one. No additional server or database shutdown is required. If additional backend instances share this database, stop those old instances too, then start all instances on the new version after migration; do not mix the two lock protocols in a rolling deployment.
+## 单次提交图片处理
 
-Rolling back to pre-V36 code requires stopping all new instances first and restoring the original empty lock structure (`CREATE TABLE creator_catalog_lock (id BIGINT PRIMARY KEY CHECK (id = 1)); INSERT INTO creator_catalog_lock(id) VALUES (1);`) before starting old instances. Keep Flyway history intact; when returning to V36 code after such a rollback, stop old instances and remove that restored lock table before starting the new version.
+图片（UP 头像 / 视频封面）均为选填。选择本地图片仅生成浏览器本地预览，取消未提交表单不会产生服务端对象。`UP` 与 `VIDEO` 的新建/更新统一使用单次 multipart 请求：包含 `application/json` 类型的 `payload` 部分，以及仅在替换时提供的单个 `image` 文件，动作由 `payload.imageAction`（`KEEP` / `REPLACE` / `REMOVE`）声明。`payload` 绝不接受对象 key、任意图片 URL、上传者字段或临时图片 ID。
 
-## One-save avatar handling
-
-Avatars are optional. Choosing an image creates only a local browser preview; canceling an unsent form creates no server object. UP and VIDEO create/update use one multipart request containing an application/json `payload` and, for replacement only, one `image` file, with `imageAction` KEEP/REPLACE/REMOVE. The payload never accepts an object key, arbitrary image URL, uploader or temporary avatar ID.
-
-| avatarAction | File | Effect |
+| `imageAction` | `image` 文件 | 效果 |
 |---|---|---|
-| KEEP | Absent | Keep the database's current image; new creators have no image |
-| REPLACE | Exactly one | Use a freshly processed image from this request |
-| REMOVE | Absent | Clear the current reference |
+| `KEEP` | 不传 | 保留数据库现有图片；新建条目无图片 |
+| `REPLACE` | 恰好 1 个 | 使用本次请求新处理的图片 |
+| `REMOVE` | 不传 | 清除当前图片引用 |
 
-Invalid action/file combinations are rejected. Only administrators can submit images. Saving failures retain the browser draft and selected file for retry. A server-acknowledged save completes the original form independently of a later catalog refresh; stale identity/editor completions cannot clear a newer draft.
+非法的 `imageAction` 与文件组合直接拒绝。仅 `content-admin` 可提交图片。保存失败保留浏览器草稿与已选文件以供重试。服务端确认成功后的保存独立于后续目录刷新完成；陈旧的身份或编辑完成回调不会清空更新的草稿。
 
-The image processor accepts PNG/JPEG with a 10 MiB input cap, 16–8192 pixels on each side and at most 20 million total pixels. It validates headers before a subsampled decode, applies JPEG EXIF orientation, scales proportionally to a longest edge of 256 pixels without enlarging smaller images, and re-encodes a static thumbnail. Alpha images use PNG; opaque images use JPEG quality 0.85. Only the transformed bytes (at most 512 KiB), their type and SHA-256 are stored; original metadata is stripped. This path does not first decode a full-size image just to validate it. Existing broadcast/evidence image validation remains unchanged.
+图片处理器接受 PNG/JPEG，输入上限 10 MiB、单边 16–8192 像素、总像素不超过 2000 万。先校验文件头再进行降采样解码，应用 JPEG EXIF 方向，按比例缩放到最长边 256 像素（不放大小图）并重编码为静态缩略图：含透明通道使用 PNG，不透明使用质量 0.85 的 JPEG。仅存储重编码后的小图字节（≤ 512 KiB）、MIME 类型与 SHA-256，原始元数据全部剥离。校验阶段不会先全尺寸解码大图。联赛直播封面与赛事证据图片校验保持独立不变。
 
-An internal PENDING reservation commits before the bounded object PUT, then becomes READY. Compression and storage transfer hold no catalog/creator lock. The final catalog transaction rechecks references and attaches the image; failures leave an unreferenced ledger entry for cleanup. A failed/ambiguous commit never triggers an unsafe immediate external delete. Replacing, clearing or removing a creator detaches the old image without deleting objects still referenced elsewhere.
+图片上传先提交一条内部 `PENDING` 预留记录，随后执行有界对象 PUT，再转为 `READY`；压缩与对象传输不持有目录/条目锁。最终目录事务复核引用并绑定图片；若事务失败则留下未引用台账条目交由定期回收，绝不在失败或结果不明的提交后立即执行不安全的外部删除。替换、清除或删除条目仅解除旧图引用，不删除仍被其他条目引用的对象。
 
-The public image API only serves referenced READY images. It reads at most 512 KiB and verifies stored size, hash and trusted content type; it does not fully decode the thumbnail on every GET. It supplies ETag, `nosniff` and a five-minute browser cache. Cards load images lazily.
+公开图片读取接口 `/api/creators/avatars/{id}` 仅返回仍被引用的 `READY` 图片：最多读取 512 KiB 并校验存储大小、哈希与可信内容类型，不在每次 GET 时重新解码缩略图；返回 ETag、`nosniff` 与 5 分钟浏览器缓存。卡片图片采用懒加载。
 
-## Storage and cleanup
+## 对象存储与回收
 
-`BROADCAST_COS_BUCKET/REGION/SECRET_ID/SECRET_KEY` configure the default COS provider. `CREATOR_AVATAR_COS_PREFIX` defaults to `creator-avatars/` and must differ from the broadcast prefix. The bucket remains private and non-versioned; anonymous viewing goes through the read-only API, without a bucket-ACL change or a new CDN. The credentials need Put/Get/Delete permissions for both namespaces. Set `BUSINESS_IMAGE_PROVIDER=oss` to select the OSS adapter. See [private image storage operations](../operations/league-broadcast-covers.md).
+对象存储由 `wotb.images.provider`（环境变量 `BUSINESS_IMAGE_PROVIDER`，默认 `cos`，支持显式切换为 `oss`）选择。默认 COS 复用 `BROADCAST_COS_BUCKET/REGION/SECRET_ID/SECRET_KEY`，`CREATOR_AVATAR_COS_PREFIX` 默认为 `creator-avatars/` 且必须与联赛封面目录前缀不同；切换为 `oss` 时读取 `BUSINESS_OSS_*` 配置。存储桶保持私有且不开启版本控制，匿名浏览统一经由只读 API，不开放公共桶 ACL，也不引入额外 CDN；凭据需具备两个命名空间的 Put/Get/Delete 权限。运维细节见 [私有图片存储运维说明](../operations/league-broadcast-covers.md)。
 
-Missing storage configuration disables image replacement only; text-only creation, KEEP and REMOVE remain available. The management metadata response returns dictionaries and `avatarUploadsAvailable`, with no editable settings/threshold endpoint.
+缺少对象存储配置仅禁用图片替换，无图创建、`KEEP` 与 `REMOVE` 仍可独立使用。管理元数据响应返回类型字典与 `imageUploadsAvailable`，不提供可编辑的配置/阈值端点。
 
-Cleanup runs daily at 04:00 in `Asia/Hong_Kong` (UTC+8), handling at most 100 reservations that have remained unreferenced for at least 24 hours. Normal cleanup therefore takes about 24–48 hours; backlog, downtime or storage failure can extend this. Each deletion locks and rechecks the image and references. Failed attempts retain metadata and rotate behind other eligible candidates. Multiple instances may safely trigger the same cleanup; no new scheduler service or exact-once job registry is required.
+回收任务在 `Asia/Hong_Kong`（UTC+8）每日 04:00 执行，每次最多处理 100 条连续未引用满 24 小时的预留记录（常规回收耗时约 24–48 小时，积压、停机或存储故障可能延长）。每条删除均加锁并复核图片状态与引用计数；失败保留台账并轮转到后续候选之后。多实例可安全并行触发同一回收任务，无需额外调度服务或 exact-once 任务注册表。
 
-Cleanup only touches canonical UUID keys in the creator namespace. A missing COS object is already deleted; failure retains the ledger for a later attempt. Before changing prefixes, migrate or retire old objects and reservations. Production bucket permissions require deployment-time verification; ordinary tests use fake COS.
+回收任务只操作推荐图片命名空间内的规范 UUID key。对象已不存在时视为已删除；存储报错保留台账以待下次重试。变更前缀前须迁移或退役旧对象与预留记录。生产桶权限须在部署时核验；常规自动化测试使用 fake 存储实现。
 
-## API boundary and independent deployment
+## API 边界与独立部署
 
-The sole recommendation API is advertised by `recommendations-v1`. Clients use `/api/recommendations` and `/api/admin/recommendations`: lists and administrative reads/deletes require a type; one public `/categories` snapshot contains both types' populated categories. Category entries include type, cards/details use `externalId` and `imageUrl`, and cards provide `targetUrl`. Management metadata contains `type`, categories, levels and `imageUploadsAvailable`; VIDEO levels are empty. Multipart saves use `payload` plus an optional `image`, with `imageAction` KEEP/REPLACE/REMOVE and the same expected-version rules. UP-only level management uses `/api/admin/recommendations/levels` and `/levels/{id}`. Existing image GET URLs `/api/creators/avatars/{id}` remain valid for UP avatars and video covers.
+唯一推荐 API 由 `/api/health` 的 `recommendations-v1` 能力标记声明。客户端使用 `/api/recommendations` 与 `/api/admin/recommendations`：列表与管理读写/删除均须传入 `type`；公开 `/api/recommendations/categories` 一次返回两种类型当前有数据的分类快照。分类项含 `type`，卡片与详情使用 `externalId` 与 `imageUrl`，卡片另提供 `targetUrl`。管理元数据包含 `type`、`categories`、`levels` 与 `imageUploadsAvailable`（`VIDEO` 的 `levels` 为空数组）。multipart 保存使用 `payload` 与可选 `image`，以 `imageAction`（`KEEP`/`REPLACE`/`REMOVE`）及 `expectedVersion` 控制并发。UP 专属等级管理路径为 `/api/admin/recommendations/levels` 与 `/api/admin/recommendations/levels/{id}`。既有图片读取路径 `/api/creators/avatars/{id}` 同时服务 UP 头像与视频封面。
 
-Old UP-only catalog and management routes, DTO projections and frontend fallback are removed. The persisted data, type isolation, image lifecycle and version locks remain unchanged. VIDEO identifier conflicts return `RECOMMENDATION_ID_ALREADY_EXISTS`; UP conflicts retain `CREATOR_UID_ALREADY_EXISTS`. The shared level/name schemas remain because the current UP feature still uses them.
+旧 UP-only 目录与管理路由、DTO 投影及前端降级路径已移除。`VIDEO` 外部 ID 冲突返回 `409 RECOMMENDATION_ID_ALREADY_EXISTS`，`UP` UID 冲突继续返回 `409 CREATOR_UID_ALREADY_EXISTS`。
 
-There is no fallback when `recommendations-v1` is absent: public and administrator entry points are unavailable and no recommendation directory requests are sent. Deploy and verify the current backend before the frontend; coordinate this release's moved level-management route. After VIDEO data exists, rollback must use a type-aware compatible backend rather than an older version that could misread videos as UPs. Do not reverse existing migrations or remove data. The pre-V36 rollback instructions above only apply before this typed schema/data extension.
+后端缺失 `recommendations-v1` 能力时不作旧协议降级：公开与管理入口均不可用，且不发出推荐目录请求。升级部署时须先部署并验证后端再发布前端；数据库中存在 `VIDEO` 数据后，如需回滚必须回滚至支持类型隔离的兼容后端版本，切勿反转已有 Flyway 迁移或删除数据。
 
-The anonymous `/api/health` response retains `status` and `tanks` and advertises only `recommendations-v1` for recommendations. Health does not query the directory. Public visibility comes from the populated-category snapshot, not from the technical capability marker. Direct links to an unavailable backend show a retryable availability notice without directory requests.
+匿名 `/api/health` 保留 `status` 与 `tanks`，推荐能力仅声明 `recommendations-v1`，健康检查本身不查询推荐表。公开菜单可见性由有数据的分类快照驱动，而非仅看技术能力标记。后端不可用时直接访问深链会展示可重试的可用性提示，不发目录请求。
 
-AppShell owns one shared public category snapshot and bounded, coalesced health/category reads. It refreshes on initial load, network recovery, window focus, explicit refresh/retry and acknowledged administrator mutations; there is no background polling or persistent cache. Mutation acknowledgements invalidate pre-write reads. Transient read failures retain the last successful snapshot and existing drafts; write success remains independent of a subsequent refresh failure. Private management metadata never enters the public snapshot. Changes made by another session become visible on the next successful refresh, not through realtime push.
+`AppShell` 持有唯一共享的公开分类快照以及有界、合并的健康检查与分类读取，在首次加载、网络恢复、窗口重新聚焦、手动刷新/重试及管理员写操作确认后刷新，不做后台轮询或持久缓存。写确认会使写入前的在途读取失效；瞬时读取失败保留上次成功快照与现有草稿，写成功不受后续刷新失败影响。私有管理元数据绝不进入公开快照。其他会话的变更在下一次成功刷新后可见，不做实时推送。
 
-The public category endpoint uses one indexed `EXISTS` query over existing category links, regardless of caller role. Administrator metadata returns the full dictionary of its requested type. No new table, counter, scheduler or external cache is required. The user confirmed that the retired interfaces were only used internally with no user adoption; this release is an explicit patch exception, Android 3.13.1, with Bridge v3 and minimum supported version 3000000 unchanged. Internal test clients must use the new bundle; the old interface is not restored. See [release notes](../android/releases/3.13.1.md).
+公开分类端点使用单条命中现有索引的 `EXISTS` 查询，不区分调用者角色；管理元数据返回所请求类型的完整字典，无需额外表、计数器、定时任务或外部缓存。
 
-## Contract and verification
+## 契约与验证
 
-`contracts/http/openapi.yaml` is the wire authority. UP and VIDEO use `/api/recommendations` and `/api/admin/recommendations`; only persisted image GET URLs keep the creators prefix. Metadata returns categories, levels and upload availability. There are no separate temporary upload/release, favorites or threshold endpoints. Tests for the removed UP-only API are deleted or migrated to the current contract; current business invariants and data protection remain covered.
+`contracts/http/openapi.yaml` 是唯一 HTTP wire 事实源。`UP` 与 `VIDEO` 统一使用 `/api/recommendations` 与 `/api/admin/recommendations`，仅图片读取 URL 保留 `/api/creators/avatars/{id}` 前缀。没有独立的临时上传/释放、收藏或评分阈值端点。
 
-Generated TypeScript/Ajv, fixtures, MockMvc serialization and permission tests cover the contract. Real PostgreSQL tests cover unique UIDs, directory transactions, reference protection and cleanup races. Image tests cover bounds, transparent/opaque inputs, all EXIF orientations and small output. Frontend tests cover one-save image handling, failures, administrator identity changes, filtering and navigation. The creator browser matrix checks both UI profiles and all three layout bands. PR CI provides repository-wide validation.
+生成的 TypeScript/Ajv validator、fixture、MockMvc 序列化与权限测试覆盖契约层；真实 PostgreSQL 集成测试覆盖 UID/BV 唯一性、目录事务锁、引用保护与回收竞态；图片测试覆盖尺寸边界、透明/不透明输入、全部 EXIF 方向与小图产出；前端测试覆盖单次提交图片处理、失败草稿保留、管理员身份切换、分类筛选与导航；浏览器矩阵覆盖多种 UI Profile 与三种视口断点。

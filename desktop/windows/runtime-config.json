@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "siteOrigin": "https://wotbtools.com",
+  "authOrigin": "https://auth.wotbtools.com",
+  "assetOrigin": "https://assets.wotbtools.com",
+  "realm": "wotbtools",
+  "windowsClientId": "wotbtools-windows",
+  "callback": "http://127.0.0.1:49173/windows/"
+}

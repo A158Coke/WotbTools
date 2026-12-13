@@ -1,5 +1,7 @@
 import { copyFileSync, existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
+import { collectMaven, prepareMaven, recordVersion } from './business-api.mjs'
 import { browser } from './checks.mjs'
 import { git, problem } from './identity.mjs'
 import { environment, execute } from './process.mjs'
@@ -30,6 +32,11 @@ function collect(row, root, out, env, report) {
   const save = (name, path) => {
     copyFileSync(path, join(out, name))
     row.artifactPaths.push(name)
+  }
+  if (['test', 'api-runtime'].includes(row.checkId) && row.status === 'passed') {
+    const log = stripVTControlCharacters(readFileSync(join(out, row.logPath), 'utf8'))
+    if (!/^\s*✓ src\/api\/contract-runtime\.test\.ts \([1-9]\d* tests?\)/m.test(log))
+      skip(row, 'selection_unproven', 'Verify Vitest executed the complete contract-runtime.test.ts suite')
   }
   if (row.checkId === 'merge' && row.status === 'passed') {
     const sha = readFileSync(env.GITHUB_OUTPUT, 'utf8').trim().split('=')[1]
@@ -90,22 +97,39 @@ export async function run(report, root, out, signal, persist) {
     GITHUB_OUTPUT: join(out, 'merge-output') }
   const zip = process.env.WOTB_AGENT_ARTIFACT_FILE
   const wasmEnv = zip ? { ...env, WOTB_AGENT_ARTIFACT_FILE: resolve(zip) } : env
+  const verify = report.checks.find(c => c.checkId === 'maven-verify')
+  let mavenEnv
   for (const row of report.checks) {
     if (!row.requiredByLocalProfile) continue
     const remaining = 6 * 3600000 - (Date.now() - started)
     const blocked = row.dependencyIds.filter(id => !report.checks.some(c => c.checkId === id && c.status === 'passed'))
     if (signal.aborted) skip(row, 'interrupted', 'Rerun')
     else if (remaining <= 0) skip(row, 'timeout', 'Total six-hour limit reached')
-    else if (blocked.length) skip(row, 'dependency_failed', 'Resolve ' + blocked.join(', '))
+    else if (blocked.length && row.checkId === 'maven-verify') {
+      const version = report.checks.find(c => c.checkId === 'maven-version')
+      skip(row, version.reasonCode, version.remediation)
+    } else if (blocked.length) skip(row, 'dependency_failed', 'Resolve ' + blocked.join(', '))
     else if (row.reasonCode === 'planned') {
+      if (row.checkId === 'maven-version') {
+        const prepared = prepareMaven(root, env)
+        if (prepared.reason) {
+          skip(row, prepared.reason, prepared.fix)
+          persist()
+          continue
+        }
+        mavenEnv = prepared.env
+        verify.maven.cache = prepared.cache
+      }
       const start = Date.now()
+      row.startedAt = new Date(start).toISOString()
       row.logPath = row.checkId + '.log'
       row.reasonCode = 'running'
       if (row.executable === 'wsl.exe') row.argv = row.argv.map(a => a === '@checkout' ? root : a)
       persist()
-      const result = await execute([row.executable, ...row.argv], join(root, row.cwd), row.checkId === 'wasm' ? wasmEnv : env,
+      const childEnv = row.checkId.startsWith('maven-') ? mavenEnv : row.checkId === 'wasm' ? wasmEnv : env
+      const result = await execute([row.executable, ...row.argv], join(root, row.cwd), childEnv,
         join(out, row.logPath), Math.min(remaining, row.timeoutMs), signal)
-      Object.assign(row, result, { durationMs: Date.now() - start })
+      Object.assign(row, result, { finishedAt: new Date().toISOString(), durationMs: Date.now() - start })
       if (result.rawExitCode === 0) row.status = 'passed'
       else if (result.reasonCode === 'missing_tool' || signal.aborted)
         skip(row, result.reasonCode, 'Check PATH and rerun')
@@ -116,6 +140,10 @@ export async function run(report, root, out, signal, persist) {
         if (browser(row.checkId) && /Chrome spawn failed|before publishing DevToolsActivePort|did not publish DevToolsActivePort/.test(readFileSync(join(out, row.logPath), 'utf8')))
           skip(row, 'dependency_not_ready', 'Check Chrome startup and graphics support')
       }
+      if (row.checkId === 'maven-version' && !signal.aborted && result.rawExitCode !== null)
+        recordVersion(row, verify, out)
+      if (row.checkId === 'maven-verify' && !signal.aborted && result.rawExitCode !== null)
+        await collectMaven(row, root, out, env, signal)
       if (row.checkId === 'install' && row.status === 'passed' && report.mode === 'prepush' &&
           git(root, 'status', '--porcelain'))
         throw problem('snapshot_changed', 'Dependency installation changed tracked inputs. Check the pinned pnpm distribution.')

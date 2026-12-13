@@ -1,0 +1,13 @@
+[package]
+name = "wotb-tauri-probe"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+
+[build-dependencies]
+tauri-build = "=2.8.0"
+
+[dependencies]
+tauri = { version = "=2.13.0", features = ["custom-protocol"] }
+tempfile = "=3.27.0"

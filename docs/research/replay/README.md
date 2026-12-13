@@ -27,7 +27,22 @@
 4. `research-completion-audit-11.19.md` — completion gate / remaining-boundary audit。
 5. `WOTB_REPLAY_PROTOCOL_11_19_COMPLETE_REFERENCE.md` — 较早英文综合参考；若与 1–4 冲突，以 1–4 为准。
 6. `protocol.md` 和早期 broad probe notes — 研究轨迹与历史上下文。
-7. `external-wot-blitz-agent-cross-validation.md` — 外部 WoT-Blitz-Agent 研究的 clean-room 交叉验证与待本地闭合候选；**external evidence 不能单独提升 canonical evidence grade**。2026-10-02 已按对方后续证据修订，且**固定了两个不可混淆的快照**（线上产物 = `v0.3.8` / `f35baa46`；研究引文 = commit `e37e6a7d` + 各文档 blob 号）：§3 记录上游已显式整理 supersede 链并统一为 method8 hash6 两点 AABB 编码的当前结论，但 WotbTools 仍保持 **EXTERNAL_CANDIDATE**，必须本地复现后才能提升；§6 记 method27 args\[21..33) 为**弹道末段速度方向向量**（其受控裁决 0/79 位置、79/79 方向），§5 按载荷长度分族并撤回 24/25B 的"模块损伤百分比"，§7 记搭载选择为**分层证据**（仅 comp blob 为确定性，末档取顶级属启发式），§10 队列逐项加注（标注 ≠ 本地闭合）。
+7. `external-wot-blitz-agent-cross-validation.md` — 外部 WoT-Blitz-Agent 研究的 clean-room 交叉验证与待本地闭合候选；**external evidence 不能单独提升 canonical evidence grade**。2026-10-02 已按对方后续证据修订，且**固定了两个不可混淆的快照**（2026-10-02 交叉验证时的线上产物快照 = `v0.3.8` / `f35baa46`（当前生产 pin 以 `deploy/agent/source.json` 为准）；研究引文 = commit `e37e6a7d` + 各文档 blob 号）：§3 记录上游已显式整理 supersede 链并统一为 method8 hash6 两点 AABB 编码的当前结论，但 WotbTools 仍保持 **EXTERNAL_CANDIDATE**，必须本地复现后才能提升；§6 记 method27 args\[21..33) 为**弹道末段速度方向向量**（其受控裁决 0/79 位置、79/79 方向），§5 按载荷长度分族并撤回 24/25B 的"模块损伤百分比"，§7 记搭载选择为**分层证据**（仅 comp blob 为确定性，末档取顶级属启发式），§10 队列逐项加注（标注 ≠ 本地闭合）。
+
+### 核心 Focused Closure 专题索引
+
+以下专题文档被外部契约、功能文档或顶层索引直接引用（同目录其余专项包型与字段研究文档按文件名检索）：
+
+| 文档 | 覆盖主题 |
+|---|---|
+| [`method07-current-shell.md`](method07-current-shell.md) | Avatar method `0x07`（`a0=0/1`）服务器确认的当前弹种（区分于 Type28 客户端按键） |
+| [`supremacy-base-state.md`](supremacy-base-state.md) | Supremacy 基地实时归属与占领进度状态机（Avatar method48 `wrapper12`） |
+| [`actual-hp-type5-settlement.md`](actual-hp-type5-settlement.md) | 实际对局 HP（Type5 物化快照 + `PlayerResults` 结算还原） |
+| [`field120-gun-marks.md`](field120-gun-marks.md) | `PlayerResults field120` 战车击毁环数（Gun Marks）闭合证据 |
+| [`avatar-method19-vehicle-misc-status.md`](avatar-method19-vehicle-misc-status.md) | Avatar method19 车辆杂项状态（`updateVehicleMiscStatus` 族：修履带进度 / 被点亮等） |
+| [`turret-direction.md`](turret-direction.md) | 炮塔相对方向（Type7 `propId=2`）受控旋转实验定案与车体 `hullYaw` 证据 |
+| [`visibility.md`](visibility.md) | 录像者视角点亮/失察事件流门禁证据（区分 AoI 实体流与真实可见性） |
+| [`capture-probe.md`](capture-probe.md) | Type31/Type7 非占点时间线的负控证据（旧结论已由 `supremacy-base-state.md` 取代） |
 
 ## 生产契约的权威关系
 

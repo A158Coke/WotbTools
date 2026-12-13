@@ -1,5 +1,21 @@
 import type { components } from './generated/http-contract.js'
-import * as validators from './generated/contract-validators.js'
+import {
+  broadcastCategoryCreateValidator,
+  broadcastCategoryValidator,
+  broadcastDeletionPreviewValidator,
+  broadcastIndexValidator,
+  broadcastNodeCreateValidator,
+  broadcastNodeValidator,
+  broadcastReplaySaveValidator,
+  broadcastReplayValidator,
+  broadcastSeasonContentsValidator,
+  broadcastSeasonCreateValidator,
+  broadcastSeasonUpdateValidator,
+  broadcastSeasonValidator,
+  broadcastSeasonViewValidator,
+  broadcastTimedCategoryViewValidator,
+  broadcastTimedReplaySaveValidator,
+} from './generated/validators/league-broadcasts.js'
 import { optionalBearer } from './replay-capabilities.js'
 import { ApiError, apiFetch, requireOk } from '../utils/http.js'
 import { useAuth, leagueBroadcastAdminAllowed } from '../composables/useAuth.js'
@@ -30,9 +46,28 @@ const publicBase = '/api/tournament-broadcasts'
 const adminBase = '/api/admin/tournament-broadcasts'
 const coverBase = '/api/tournament-broadcasts/covers'
 
+type ValidatorFn = (value: unknown) => boolean
+
+const BROADCAST_VALIDATORS: Partial<Record<keyof Schemas, ValidatorFn>> = {
+  BroadcastSeason: broadcastSeasonValidator,
+  BroadcastCategory: broadcastCategoryValidator,
+  BroadcastReplay: broadcastReplayValidator,
+  BroadcastNode: broadcastNodeValidator,
+  BroadcastIndex: broadcastIndexValidator,
+  BroadcastSeasonView: broadcastSeasonViewValidator,
+  BroadcastSeasonContents: broadcastSeasonContentsValidator,
+  BroadcastTimedCategoryView: broadcastTimedCategoryViewValidator,
+  BroadcastTimedReplaySave: broadcastTimedReplaySaveValidator,
+  BroadcastDeletionPreview: broadcastDeletionPreviewValidator,
+  BroadcastSeasonCreate: broadcastSeasonCreateValidator,
+  BroadcastSeasonUpdate: broadcastSeasonUpdateValidator,
+  BroadcastCategoryCreate: broadcastCategoryCreateValidator,
+  BroadcastNodeCreate: broadcastNodeCreateValidator,
+  BroadcastReplaySave: broadcastReplaySaveValidator,
+}
+
 export function validateBroadcast<K extends keyof Schemas>(schema: K, value: unknown): Schemas[K] {
-  const name = `${schema[0].toLowerCase()}${schema.slice(1)}Validator`
-  const validate = (validators as Record<string, unknown>)[name] as ((value: unknown) => boolean) | undefined
+  const validate = BROADCAST_VALIDATORS[schema]
   if (!validate?.(value)) throw new ApiError({ errorCode: 'INVALID_RESPONSE' })
   return value as Schemas[K]
 }

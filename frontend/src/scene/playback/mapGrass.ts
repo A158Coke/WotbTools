@@ -126,6 +126,7 @@ export function makeGrassMaterial(map: THREE.Texture | null, params: GrassDoc['p
         float sway = sin(uTime * uSpring + phase) * uAmp * h * h;
         p.xy += vec2(sway, sway * 0.45);
         gl_Position = projectionMatrix * viewMatrix * im * vec4(p, 1.0);
+        // @mapFogView (viewMatrix * im * vec4(p, 1.0)).xyz
         #include <logdepthbuf_vertex>
       }`,
     fragmentShader: `
@@ -144,6 +145,7 @@ export function makeGrassMaterial(map: THREE.Texture | null, params: GrassDoc['p
         //   color = albedo.rgb × vegetationColor.rgb × grassBaseColorMult
         // albedo 是灰度形状图，颜色全靠逐实例 vegetationColor（同一张 grass map 的 RGB）。
         gl_FragColor = vec4(c.rgb * vVegColor * uColorMul, 1.0);
+        // @mapFogColor
       }`,
     side: THREE.DoubleSide,
     transparent: false,

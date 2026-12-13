@@ -11,6 +11,7 @@ export interface MapLightingData {
   } | null
   ibl?: Record<string, number> | null
   dynamicLights?: DynamicLightRecord[] | null
+  fog?: unknown
 }
 
 export interface DynamicLightRecord {
@@ -147,21 +148,20 @@ export function applyDynamicLights(scene: Scene, records: DynamicLightRecord[] |
   });
   if (!usable.length) return [];
   const inv = Number.isFinite(expo) && expo > 0 ? 1 / expo : 1;
-  const poolSize = Math.min(MAX_DYNAMIC_LIGHTS, usable.length);
   const picked = selectDynamicLights(usable);
   const lights: PointLight[] = [];
-  for (let i = 0; i < poolSize; i++) {
-    const r = picked[i] || usable[i];
+  for (let i = 0; i < MAX_DYNAMIC_LIGHTS; i++) {
     const light = new THREE.PointLight(0xffffff, 0, 1, 1);
     light.name = 'dynLightPool';
-    light.userData.source = r;
     scene.add(light);
     lights.push(light);
+    const r = picked[i];
+    if (r) bindDynamicLight(light, r, inv);
+    else light.userData.source = null;
   }
   scene.userData.__dynamicLights = lights;
   scene.userData.__dynamicLightSource = usable;
   scene.userData.__dynamicLightExpo = inv;
-  for (let i = 0; i < lights.length; i++) bindDynamicLight(lights[i], picked[i] || usable[i], inv);
   return lights;
 }
 
@@ -190,7 +190,7 @@ export function updateDynamicLights(scene: Scene, cameraPosition: { x: number; y
   }).sort((a, b) => (a.d2 - b.d2) || (a.i - b.i));
   for (let i = 0; i < pool.length; i++) {
     const pick = scored[i];
-    if (!pick) { pool[i].intensity = 0; continue; }
+    if (!pick) { pool[i].intensity = 0; pool[i].userData.source = null; continue; }
     if ((pool[i].userData.source as DynamicLightRecord | undefined) === pick.r) continue;
     bindDynamicLight(pool[i], pick.r, inv);
   }
@@ -219,6 +219,8 @@ export function resetMapLighting({ renderer, scene, sunLight, hemiLight, debug =
     sunLight.color.setHex(0xffffff);
     sunLight.intensity = DEFAULT_SUN_INTENSITY;
     sunLight.position.set(120, 260, 80);
+    sunLight.target.position.set(0, 0, 0);
+    sunLight.target.updateMatrixWorld();
   }
   if (renderer) renderer.toneMappingExposure = 1.0;
   if (scene) scene.environmentIntensity = 1.0;

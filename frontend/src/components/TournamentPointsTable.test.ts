@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { messages } from '../locales/messages.js'
 import TournamentPointsTable from './TournamentPointsTable.vue'
@@ -115,6 +116,24 @@ describe('public tournament presentation', () => {
     expect(wrapper.get('.tournament-table-wrap').attributes()).toMatchObject({ tabindex: '0', 'aria-label': 'League standings' })
     expect(wrapper.find('caption').exists()).toBe(false)
     expect(wrapper.get('table').attributes('aria-label')).toBe('2026 · China · Fire Cup')
+    wrapper.unmount()
+  })
+  it('shows the scroll hint only when the standings table overflows horizontally', async () => {
+    const { wrapper } = mountTable(fixture())
+    const wrap = wrapper.get('.tournament-table-wrap')
+    expect(wrapper.find('.tournament-scroll-hint').exists()).toBe(false)
+    expect(wrap.attributes('aria-describedby')).toBeUndefined()
+    Object.defineProperty(wrap.element, 'clientWidth', { value: 360, configurable: true })
+    Object.defineProperty(wrap.element, 'scrollWidth', { value: 920, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    const hint = wrapper.get('.tournament-scroll-hint')
+    expect(wrap.attributes('aria-describedby')).toBe(hint.attributes('id'))
+    Object.defineProperty(wrap.element, 'clientWidth', { value: 1200, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(wrapper.find('.tournament-scroll-hint').exists()).toBe(false)
+    expect(wrap.attributes('aria-describedby')).toBeUndefined()
     wrapper.unmount()
   })
 })

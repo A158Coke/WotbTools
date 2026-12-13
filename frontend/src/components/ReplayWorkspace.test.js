@@ -471,11 +471,35 @@ describe('ReplayWorkspace', () => {
     const wrapper = mountWorkspace('events', { navigate })
     await flushPromises()
     expect(wrapper.find('[data-test="ws-event-stream"]').exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'ReplayEventStreamPaneMock' }).props('active')).toBe(true)
     expect(wrapper.get('[data-testid="ws-events"]').element.style.display).toBe('')
     expect(wrapper.get('[data-testid="viewer-events-toggle"]').attributes('aria-checked')).toBe('true')
     await switchTo(wrapper, 'data')
+    expect(wrapper.findComponent({ name: 'ReplayEventStreamPaneMock' }).props('active')).toBe(false)
     await switchTo(wrapper, 'playback')
     expect(navigate).toHaveBeenLastCalledWith('battle-playback')
+    wrapper.unmount()
+  })
+
+  it('事件流默认折叠态保持挂载但 active=false（绝不抢跑 loadScene），展开后 active=true', async () => {
+    withBattles(1)
+    const wrapper = mountWorkspace('playback')
+    await flushPromises()
+    const eventsPane = () => wrapper.findComponent({ name: 'ReplayEventStreamPaneMock' })
+    const toggle = () => wrapper.get('[data-testid="viewer-events-toggle"]')
+    expect(eventsPane().exists()).toBe(true)
+    expect(eventsPane().props('active')).toBe(false)
+
+    await switchTo(wrapper, '3d')
+    expect(eventsPane().props('active')).toBe(false)
+
+    await toggle().trigger('click')
+    await flushPromises()
+    expect(eventsPane().props('active')).toBe(true)
+
+    await toggle().trigger('click')
+    await flushPromises()
+    expect(eventsPane().props('active')).toBe(false)
     wrapper.unmount()
   })
 

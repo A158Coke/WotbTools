@@ -212,7 +212,7 @@ defineExpose({
       <p class="dropzone-title">{{ $t('upload.drop_hint') }}</p>
       <p class="dropzone-hint">{{ $t(showFolderPicker ? 'upload.sub_hint' : 'upload.files_only_hint') }}</p>
       <div class="dropzone-actions">
-        <AppButton variant="primary" :disabled="disabled || loading || pickingFolder" @click="openPicker(filesInput)"><FileText :size="18" aria-hidden="true" />{{ $t('upload.select_files') }}</AppButton>
+        <AppButton variant="primary" data-testid="select-replay-files" :disabled="disabled || loading || pickingFolder" @click="openPicker(filesInput)"><FileText :size="18" aria-hidden="true" />{{ $t('upload.select_files') }}</AppButton>
         <AppButton v-if="showFolderPicker" :disabled="disabled || loading || pickingFolder" :aria-busy="pickingFolder" @click="openFolderPicker(folderInput)"><FolderOpen :size="18" aria-hidden="true" />{{ $t(pickingFolder ? 'upload.reading_folder' : 'upload.select_folder') }}</AppButton>
       </div>
       <p class="dropzone-meta">{{ $t(showFolderPicker ? 'upload.multi' : 'upload.files_only_multi') }} · {{ $t('upload.excel') }} · {{ $t('upload.privacy') }}</p>

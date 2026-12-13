@@ -1,12 +1,68 @@
 import { plateThickness } from '../viewer/armorPlateModel.js'
+import type { Mesh } from 'three'
 import { thicknessToColor as thicknessColor } from '../viewer/armorThicknessPalette.js'
 import type { TankHost as Host } from './sceneHost.js'
 import { bindHost } from '../hostBind.js'
 import { requireTankResource } from './sceneHost.js'
 import { byId } from './domById.ts'
+import { equalizerEligible } from '../../utils/equalizer.js'
+
+function equalizerArmorMul(S: Host) {
+            if (!S.equalizeMode) return 1;
+            const value = S.tankData?.equalizer?.armor;
+            return (typeof value === 'number' && Number.isFinite(value) && value > 0) ? value : 1;
+        }
 
 function getPlateThickness(S: Host, section: string, plateId: string | number) {
-            return plateThickness(requireTankResource(S.tankData, 'tankData'), S.currentConfig(), section, plateId);
+            const base = plateThickness(requireTankResource(S.tankData, 'tankData'), S.currentConfig(), section, plateId);
+            if (!base) return base;
+            return base * equalizerArmorMul(S);
+        }
+
+function retagArmorThickness(S: Host) {
+            const armorModel = S.ml?.models?.armorModel;
+            if (armorModel) {
+                armorModel.traverse(function(node) {
+                    const mesh = node as Mesh;
+                    if (!mesh.isMesh) return;
+                    const section = mesh.userData.armorSectionOrig as string | undefined;
+                    if (section !== 'hull' && section !== 'turret' && section !== 'gun') return;
+                    const plateId = mesh.userData.armorPlateId as string | number | undefined;
+                    if (plateId == null || plateId === '') return;
+                    mesh.userData.armorThickness = S.getPlateThickness(section, plateId);
+                });
+                S.ml.retagSpacedSections(armorModel);
+            }
+            for (const node of S.ml?.getModuleMeshes?.() ?? []) {
+                const section = node.userData.armorSection as string | undefined;
+                if (section !== 'chassis' && section !== 'gunBarrel') continue;
+                const plateId = node.userData.armorPlateId as string | number | undefined;
+                if (plateId == null || plateId === '') continue;
+                node.userData.armorThickness = S.getPlateThickness(section, plateId);
+            }
+        }
+
+function setEqualizer(S: Host, on: boolean) {
+            const next = !!on;
+            if (S.equalizeMode === next) return;
+            S.equalizeMode = next;
+            if (!S.ml?.models?.armorModel) return;
+            retagArmorThickness(S);
+            if (S.collisionMode) S.cvs.applyArmorViewStyle(true);
+            S.hm.rebuildHeatmapScenes();
+            S.refreshEquipmentEffects();
+        }
+
+function equalizerAvailable(S: Host): boolean | null {
+            // 只要受击方（当前展示坦克）参与模式即可切换。十级车没有 CSV 行但参与，
+            // 系数按 1；射击方数据常因换车短暂为空，不能据此把常驻开关隐藏/清掉。
+            if (!S.tankData) return null;
+            return equalizerEligible(S.tankData);
+        }
+
+function equalizerHasBonus(S: Host): boolean | null {
+            if (!S.tankData) return null;
+            return !!S.tankData.equalizer;
         }
 
 function thicknessToColor(_S: Host, t: number | null | undefined) {
@@ -67,6 +123,9 @@ export function bindTankArmor(host: () => Host) {
   return {
     getPlateThickness: bindHost(host, getPlateThickness),
     thicknessToColor: bindHost(host, thicknessToColor),
+    setEqualizer: bindHost(host, setEqualizer),
+    equalizerAvailable: bindHost(host, equalizerAvailable),
+    equalizerHasBonus: bindHost(host, equalizerHasBonus),
     hookRcClickRecorder: bindHost(host, hookRcClickRecorder),
     setArmorFilterRowVisible: bindHost(host, setArmorFilterRowVisible),
     setResultLegendVisible: bindHost(host, setResultLegendVisible),
@@ -102,5 +161,6 @@ export function initTankArmor(S: Host) {
         if (S.QP.has('eqcal')) S.eqs.equipmentOverride.calibrated = S.QP.get('eqcal') === '1';
         if (S.QP.has('eqenh')) S.eqs.equipmentOverride.enhanced = S.QP.get('eqenh') === '1';
         if (S.QP.has('eqpitch')) S.eqs.equipmentOverride.pitch = S.QP.get('eqpitch') === '1';
+        S.equalizeMode = S.QP.get('equalize') === '1';
         S.ARMOR_DEBUG = import.meta.env.DEV && S.QP.get('armordebug') === '1';
 }

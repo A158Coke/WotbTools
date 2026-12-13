@@ -1,4 +1,5 @@
 import { displayName, fileKey } from './helpers.js'
+import type { BatchRecorderSummary } from '../types/replay.js'
 
 type TeamSummary = { teamKey: string; autoName?: string | null; arenaTeams?: unknown[] | null }
 type TeamNames = Record<string, string>
@@ -10,6 +11,7 @@ type SeriesBattle = {
   durationS?: number | null
   startTime?: number | null
   sourceName?: string | null
+  recorder?: BatchRecorderSummary | null
   draw?: boolean | null
 }
 type SeriesResult = {
@@ -40,12 +42,6 @@ function arenaTeamIndex(teamSummaries: TeamSummary[]) {
  * @param {object|null} resp ReplayResult
  * @param {Record<string,string>} [teamNames] 批次战队名覆盖 {teamKey: name}
  * @param {Record<string,string>} [battleTeamNames] 单场战队名覆盖 {`${arenaId}:${team}`: name}
- * @returns {{
- *   teams: Array<{ key: string, name: string|null, wins: number }>|null,
- *   unresolved: number,
- *   battles: Array<{ sourceId: string, index: number, mapName: string|null, durationS: number|null,
- *     startTime: number|null, sourceName: string|null, winnerTeam: number|null, draw: boolean, winnerKey: string|null, winnerName: string|null }>
- * }}
  */
 export function buildSeriesOverview(
   resp: SeriesResult | null | undefined,
@@ -68,6 +64,7 @@ export function buildSeriesOverview(
       durationS: battle.durationS ?? null,
       startTime: battle.startTime ?? null,
       sourceName: battle.sourceName ?? null,
+      recorder: battle.recorder ?? null,
       winnerTeam: winner,
       draw: !winner && battle.draw === true,
       winnerKey: summary ? summary.teamKey : null,
@@ -89,6 +86,41 @@ export function buildSeriesOverview(
   const unresolved = isSeries ? rows.filter(row => row.winnerTeam && !row.winnerKey).length : 0
 
   return { teams, unresolved, battles: rows }
+}
+
+export type SeriesOverview = ReturnType<typeof buildSeriesOverview>
+export type SeriesRow = SeriesOverview['battles'][number]
+export type SeriesSort = 'import' | 'damage-desc' | 'damage-asc' | 'survival-asc' | 'survival-desc'
+
+export function filterSeriesBattles(
+  rows: readonly SeriesRow[],
+  { tank, map, minDamage, earlyDeath, sort }: {
+    tank: string
+    map: string
+    minDamage: number | null
+    earlyDeath: number | null
+    sort: SeriesSort
+  },
+): SeriesRow[] {
+  const matches = rows.filter(({ recorder, mapName }) => {
+    if (tank && String(recorder?.tankId) !== tank) return false
+    if (map && mapName !== map) return false
+    if (minDamage !== null && (recorder?.damage == null || recorder.damage < minDamage)) return false
+    if (earlyDeath === null) return true
+    return recorder?.singleLife === true && recorder.survived === false
+      && recorder.survivalSeconds !== null && recorder.survivalSeconds <= earlyDeath
+  })
+  if (sort === 'import') return matches
+  const key = sort.startsWith('damage') ? 'damage' : 'survivalSeconds'
+  const direction = sort.endsWith('desc') ? -1 : 1
+  return matches.sort((a, b) => {
+    const left = a.recorder?.[key] ?? null
+    const right = b.recorder?.[key] ?? null
+    if (left === right) return a.index - b.index
+    if (left === null) return 1
+    if (right === null) return -1
+    return (left - right) * direction
+  })
 }
 
 export function battleWinnerText(

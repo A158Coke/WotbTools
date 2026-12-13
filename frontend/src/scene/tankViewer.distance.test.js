@@ -1,41 +1,16 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs'
-import { URL as NodeURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { transformWithEsbuild } from 'vite'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { bindTankTransport } from './tankViewer/tankTransport.js'
 
-const source = readFileSync(new NodeURL('./tankViewer/tankTransport.ts', import.meta.url), 'utf8')
-const setterSource = (await transformWithEsbuild(source.slice(source.indexOf('function setDistance('), source.indexOf('function setCameraPreset(')), 'tankDistance.ts', { loader: 'ts' })).code
-const reportSource = (await transformWithEsbuild(source.slice(source.indexOf('function reportDistance('), source.indexOf('function setDistance(')), 'tankReportDistance.ts', { loader: 'ts' })).code
-function bindSetter(camera, controls) {
-  return new Function('THREE', 'camera', 'controls', 'QP', `
-    const tankModel = {}, armorModel = {};
-    const worldMetersPerUnit = 1;
-    // #820 拆分后：模型引用与场景米制 owner = viewer/modelLifecycle.ts（ml handle）
-    const ml = { getWorldMetersPerUnit: () => worldMetersPerUnit, models: { tankModel, armorModel } };
-    const applyLongRangeCompensation = () => {};
-    const S = {
-      destroyed: false, contextLost: false, QP, ml, camera, controls,
-      worldOverviewMode: false, applyLongRangeCompensation,
-      reportDistance: () => {},
-    };
-    ${setterSource}
-    return (value) => setDistance(S, value);
-  `)(THREE, camera, controls, new URLSearchParams())
-}
-function bindReporter(camera, controls, states) {
-  return new Function('THREE', 'camera', 'controls', 'states', `
-    const tankModel = {}, armorModel = {};
-    const ml = { getWorldMetersPerUnit: () => 1, models: { tankModel, armorModel } };
-    const S = {
-      QP: new URLSearchParams(), contextLost: false, camera, controls, ml,
-      onDistanceChange: state => states.push(state),
-    };
-    ${reportSource}
-    return () => reportDistance(S);
-  `)(THREE, camera, controls, states)
+function makeTransport(camera, controls, onDistanceChange) {
+  const host = {
+    destroyed: false, contextLost: false, QP: new URLSearchParams(), camera, controls,
+    ml: { getWorldMetersPerUnit: () => 1, models: { tankModel: {}, armorModel: {} } },
+    worldOverviewMode: false, applyLongRangeCompensation: () => {}, onDistanceChange,
+  }
+  return Object.assign(host, bindTankTransport(() => host))
 }
 
 describe('装甲距离调节保留惯性中的观察姿态', () => {
@@ -51,7 +26,7 @@ describe('装甲距离调节保留惯性中的观察姿态', () => {
     controls.enableDamping = true
     controls.minDistance = 3
     controls.maxDistance = 500
-    const setter = bindSetter(camera, controls)
+    const { setDistance } = makeTransport(camera, controls)
     const pointer = (target, type, x) => target.dispatchEvent(new PointerEvent(type, {
       pointerId: 1, pointerType: 'mouse', button: 0, clientX: x, clientY: 300,
       shiftKey: mode === 'pan', bubbles: true,
@@ -71,7 +46,7 @@ describe('装甲距离调节保留惯性中的观察姿态', () => {
       }
       const target = controls.target.clone()
       const direction = camera.position.clone().sub(target).normalize()
-      expect(setter(300)).toBe(true)
+      expect(setDistance(300)).toBe(true)
       expect(controls.enableDamping).toBe(true)
       for (let frame = 0; frame < 30; frame++) {
         expect(controls.target.distanceTo(target)).toBeLessThan(1e-9)
@@ -97,7 +72,7 @@ describe('距离上报保留未取整值（HUD 分段与 judgment 同源）', ()
     camera.position.set(0, 0, 50)
     controls.update()
     const states = []
-    const report = bindReporter(camera, controls, states)
+    const { reportDistance: report } = makeTransport(camera, controls, state => states.push(state))
     try {
       report()
       expect(states).toHaveLength(1)

@@ -207,8 +207,8 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         const scene = getScene();
         clearModels();
         const gen = loadGen.bump();
-        const current = () => !isDestroyed() && gen === loadGen.get();
         let failed = false;
+        const current = () => !failed && !isDestroyed() && gen === loadGen.get();
         const tankData = getTankData();
         modelProgress.reset();
         modelProgress.expect('armor');
@@ -255,7 +255,8 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
             });
             scene.add(armorModel);
             syncTransforms();
-            applyConfig(getCurrentConfigIdx());
+            try { applyConfig(getCurrentConfigIdx()); }
+            catch (error) { clearModels(); fail("armor configuration")(error); return; }
             applyArmorStateToModel();
             applyUrlOptionsOnce();
             finish('armor');
@@ -316,7 +317,8 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
                 controls.update();
             }
             syncTransforms();
-            applyConfig(getCurrentConfigIdx());
+            try { applyConfig(getCurrentConfigIdx()); }
+            catch (error) { clearModels(); fail("visual configuration")(error); return; }
             applyUrlOptionsOnce();
             window.__DBG__ = { scene, tankModel, armorModel: models.armorModel, tankData, THREE, controls };
             finish('visual');

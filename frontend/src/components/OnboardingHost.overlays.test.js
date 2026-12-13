@@ -27,23 +27,25 @@ describe('OnboardingHost', () => {
     document.removeEventListener('keydown', background)
   })
 
-  it('lets mobile HoF filters open and operate their real companion sheet', async () => {
-    const trigger = button('hof-filters')
+  it('lets mobile HoF filters expand and operate inline filter options without a sheet', async () => {
+    const bar = document.createElement('section')
+    bar.dataset.tour = 'hof-filters'
+    document.body.append(bar)
+    const trigger = button('hof-filter-toggle', bar)
     const guide = controller('tour')
     guide.topic.value = 'hof'
     guide.index.value = 1
     render(guide)
     await settle()
     trigger.addEventListener('click', () => {
-      const sheet = document.createElement('div')
-      sheet.dataset.tour = 'hof-filter-options'
-      sheet.setAttribute('role', 'dialog')
-      document.body.append(sheet)
+      const existing = bar.querySelector('[data-tour="hof-filter-options"]')
+      if (existing) { existing.remove(); return }
+      const more = document.createElement('div')
+      more.dataset.tour = 'hof-filter-options'
+      bar.append(more)
       const field = document.createElement('select')
       field.dataset.tour = 'hof-filter-field'
-      sheet.append(field)
-      const done = button('filter-done', sheet)
-      done.addEventListener('click', () => sheet.remove())
+      more.append(field)
     })
     trigger.click()
     await settle()
@@ -55,7 +57,7 @@ describe('OnboardingHost', () => {
     trigger.focus()
     trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
     expect(document.activeElement).toBe(field)
-    document.querySelector('[data-tour="filter-done"]').click()
+    trigger.click()
     await settle()
     expect(document.querySelector('[data-tour="hof-filter-options"]')).toBeNull()
     expect(document.querySelector('[data-testid="onboarding-layer"]')).not.toBeNull()
@@ -162,23 +164,25 @@ describe('OnboardingHost', () => {
     expect(document.querySelector('.onboarding-status')).toBeNull()
   })
 
-  it('admits every visible companion sharing the same stable anchor, including an opened filter sheet', async () => {
+  it('admits every visible inline companion sharing the tankopedia-filters anchor, including primary bar and expanded options', async () => {
     button('tankopedia-search')
-    const chips = button('tankopedia-filters')
-    const sheet = document.createElement('div')
-    sheet.dataset.tour = 'tankopedia-filters'
-    sheet.setAttribute('role', 'dialog')
-    document.body.append(sheet)
-    const field = button('filter-value', sheet)
+    const primary = document.createElement('div')
+    primary.dataset.tour = 'tankopedia-filters'
+    document.body.append(primary)
+    const tier = button('filter-tier', primary)
+    const more = document.createElement('div')
+    more.dataset.tour = 'tankopedia-filters'
+    document.body.append(more)
+    const category = button('filter-category', more)
     const changed = vi.fn()
-    chips.addEventListener('click', changed)
-    field.addEventListener('click', changed)
+    tier.addEventListener('click', changed)
+    category.addEventListener('click', changed)
     const guide = controller('tour')
     guide.topic.value = 'tankopedia'
     render(guide)
     await settle()
-    chips.click()
-    field.click()
+    tier.click()
+    category.click()
     expect(changed).toHaveBeenCalledTimes(2)
   })
 

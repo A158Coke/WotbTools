@@ -12,8 +12,7 @@ function ambientBox(value: unknown): Box | null {
     && box.halfSize.every(v => v >= 0) && box.smoothness.every(v => v >= 0) ? box : null
 }
 
-export function setupAttachmentMaterials(root: THREE.Object3D) {
-  const prepared = new Set<THREE.Material>()
+export function setupAttachmentMaterials(root: THREE.Object3D, prepared = new Set<THREE.Material>()) {
   root.traverse(node => {
     if (!(node instanceof THREE.Mesh)) return
     // A skinned prop can leave its initial position. The attachment scene is

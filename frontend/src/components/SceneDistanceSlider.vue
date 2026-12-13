@@ -127,7 +127,7 @@ const percentNow = computed(() => Math.round(v.value * 100))
   box-sizing: border-box;
   top: var(--scene-fs-bottom, calc(var(--space-2) + var(--control-h-sm) + var(--space-2)));
   right: var(--space-2);
-  z-index: var(--z-sticky);
+  z-index: var(--pb-z-controls);
   display: flex;
   flex-direction: column;
   align-items: center;

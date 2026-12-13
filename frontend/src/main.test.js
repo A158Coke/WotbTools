@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const scenario = vi.hoisted(() => ({ init: null, received: null, calls: 0, authOwner: null, pending: [] }))
+const scenario = vi.hoisted(() => ({ init: null, received: null, calls: 0, authOwner: null, pending: [], loadLocale: null, recoverStaleLocale: null }))
 vi.mock('keycloak-js', () => ({
   default: class {
     authenticated = false
@@ -28,7 +28,10 @@ vi.mock('./app/AppShell.vue', async () => {
   }) }
 })
 vi.mock('./app/ViewHost.vue', () => ({ default: { template: '<p>Public tool</p>' } }))
-vi.mock('./locales/messages.js', () => ({ messages: { zh: { nav: { replay: 'Replay', hof: 'HoF', home: 'Home' } } } }))
+vi.mock('./locales/loadLocale.js', () => ({
+  loadLocaleMessages: vi.fn((...args) => scenario.loadLocale(...args)),
+  recoverStaleLocaleAsset: vi.fn((...args) => scenario.recoverStaleLocale(...args)),
+}))
 
 function deferred() {
   let resolve, reject
@@ -50,6 +53,8 @@ beforeEach(async () => {
   scenario.received = null
   scenario.calls = 0
   scenario.init = () => Promise.resolve(false)
+  scenario.loadLocale = async () => ({ nav: { replay: 'Replay', hof: 'HoF', home: 'Home' } })
+  scenario.recoverStaleLocale = () => false
   scenario.pending = []
   scenario.authOwner = (await import('./composables/useAuth.js')).useAuth
 })
@@ -192,5 +197,28 @@ describe('application startup preserves the authentication callback', () => {
     expect(location.hash).toContain('code=fixture-code')
     replies.forEach(reply => reply())
     await vi.waitFor(() => expect(shell()?.dataset.auth).toBe('unauthenticated'))
+  })
+
+  it('delegates startup locale failure recovery to recoverStaleLocaleAsset and still emits bootstrap failed', async () => {
+    const staleError = new Error('Stale locale bundle "zh" (HTTP 404)')
+    const recoverCalls = []
+    const bootstrapEvents = []
+    const onBootstrap = event => bootstrapEvents.push(event.detail)
+    window.addEventListener('wotb:bootstrap', onBootstrap)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    scenario.loadLocale = async () => { throw staleError }
+    scenario.recoverStaleLocale = error => {
+      recoverCalls.push(error)
+      return true
+    }
+    try {
+      await import('./main.js')
+      await vi.waitFor(() => expect(bootstrapEvents).toContain('failed'))
+      expect(recoverCalls).toEqual([staleError])
+      expect(bootstrapEvents).toEqual(['start', 'failed'])
+    } finally {
+      window.removeEventListener('wotb:bootstrap', onBootstrap)
+      consoleError.mockRestore()
+    }
   })
 })

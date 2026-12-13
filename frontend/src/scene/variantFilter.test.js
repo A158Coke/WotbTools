@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { activeVariantOf, pruneForeignVariants, pruneForeignVariantsDetailed } from './variantFilter.js'
+import { activeVariantOf, matchesMapVariant, pruneForeignVariants, pruneForeignVariantsDetailed } from './variantFilter.js'
 
 function node(extras = {}, children = []) {
   const n = {
@@ -67,12 +67,21 @@ describe('pruneForeignVariants', () => {
 
 
 describe('pruneForeignVariantsDetailed：fail-closed 信号（运行时降级 / 烘焙中止）', () => {
-  it('正常裁剪 failClosed=false；映射缺失时 failClosed=true', () => {
-    const activeRoot = node({ variantByMapId: { 7: 'md1' } }, [node({ mdVariant: 'md3' }), node({})])
-    expect(pruneForeignVariantsDetailed(activeRoot, 7)).toEqual({ removed: 1, failClosed: false })
-    const noMapping = node({}, [node({ mdVariant: 'md3' })])
-    expect(pruneForeignVariantsDetailed(noMapping, 7)).toEqual({ removed: 1, failClosed: true })
+  it('正常裁剪 failClosed=false；映射缺失时 failClosed=true，并返回被移除节点数组', () => {
+    const foreign = node({ mdVariant: 'md3' })
+    const activeRoot = node({ variantByMapId: { 7: 'md1' } }, [foreign, node({})])
+    expect(pruneForeignVariantsDetailed(activeRoot, 7)).toEqual({ removed: 1, failClosed: false, removedNodes: [foreign] })
+    const orphaned = node({ mdVariant: 'md3' })
+    const noMapping = node({}, [orphaned])
+    expect(pruneForeignVariantsDetailed(noMapping, 7)).toEqual({ removed: 1, failClosed: true, removedNodes: [orphaned] })
     const noTagged = node({}, [node({})])
-    expect(pruneForeignVariantsDetailed(noTagged, 7)).toEqual({ removed: 0, failClosed: false })
+    expect(pruneForeignVariantsDetailed(noTagged, 7)).toEqual({ removed: 0, failClosed: false, removedNodes: [] })
   })
+})
+
+it('shows untagged ambient layers and only the active tagged layers', () => {
+  expect([{}, { mdVariant: 'A' }, { mdVariant: 'B' }, { mdVariant: 1 }].filter(row =>
+    matchesMapVariant(row, 'A'))).toEqual([{}, { mdVariant: 'A' }])
+  expect([{}, { mdVariant: 'A' }, { mdVariant: null }].filter(row =>
+    matchesMapVariant(row, null))).toEqual([{}])
 })

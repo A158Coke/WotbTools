@@ -1,0 +1,11 @@
+{
+  "repo": "fanypcd/WoT-Blitz-Agent",
+  "ref": "77cfee3cb484c5fb6a49657b1bf592eebd9a9e56",
+  "files": {
+    "tools/version_diff.py": "417705084bf9f2e9da6d664124011d0118e3b3c0e020212f765cc98afab6e26c",
+    "tools/asset_release.py": "e0382df7eca879eb603bed734263d779ab237bbf30879ddc8c174aef5192ab09",
+    "tools/common_io.py": "39a262ada58dded0fcc0d7e2b74237dfb11c8d5b22edbd53f97aceeb6430d9ee",
+    "map_index.json": "233ee64fb178172c1c6008000fdda30384abba27011360abe334c7f6558d3e13"
+  },
+  "archiveSha256": "3d6466dcbb2dbbfd73b3cf3acb1611ab1f66616b6c23cbc1e15cf9d50fc0536e"
+}

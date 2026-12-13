@@ -13,6 +13,7 @@
   - `docs/research/**`：实验、逆向证据、被否证假设与样本来源；证据史本身就是目的，但不得把已退役架构描述成当前生产状态。
   - `docs/current-plan.md`：ephemeral 当前已批准任务状态（gitignore），不是架构/行为权威。
   - `docs/android/releases/**`：**临时版本化发布记录**，豁免当前状态要求；其中 `## 更新内容` 是 `version.json:releaseNotes` 的作者入口，发布链从 immutable tag target 读取。待 GitHub Release / tag / APK / `version.json` 的发布记录迁移落地后删除；在此之前，发布引用的记录不得删除。
+  - `docs/announcements/**`：**已发布用户公告快照**，豁免当前状态要求；保留发版当时的用户可见变更记录，不作为当前功能或主题状态权威。
 - **future-only 内容不持久化为 repository docs**：属于当前 approved task → `docs/current-plan.md`；已经是明确独立 follow-up → GitHub Issue；其它 uncommitted / speculative wishlist → 删除，不保存。不得为 wishlist 新建 future/backlog/ideas 类文档，也不得塞进历史或 current-state owner。
 - **更新文档 = 描述结果状态，不是追加变更日记**：行为从 A 变成 B 再变成 C 时，canonical 文档只写「系统使用 C」；A/B 只在不写就会丢失产品/技术决策理由时分别进入 `HISTORY.md` 或 `TECHNICAL_EVOLUTION.md`，否则删除。禁止在 canonical 文档写「本 PR / 本次 / 审查基线 / Step / review P1 / 当前候选 / 未来 Kx / 以最终实现为准 / 迁移完成」等实现过程叙事。
 - **存量偏差过渡**：本治理规则首次进入仓库之前已经存在、且未被当前变更触及的 current-state / 历史文档偏差，在对应偏差被实际修复或登记为例外前按整改债务保留；新增或修改的持久文档必须满足本规则。
@@ -35,6 +36,7 @@
 |---|---|
 | `development/aoci-code.md` | 在维护者本机接入 AOCI-CODE、构建/验证 AI 认知索引、检查 MCP 配置及索引回滚边界时 |
 | `development/contribution-map.md` | 想加新功能、找后端/前端/契约入口或判断贡献点归属时 |
+| `development/pr-preflight.md` | 运行 PR 本地预检（`plan` / `quick` / `prepush`）入口、本地环境准备与命令清单时 |
 | `development/ai-virtual-thread-benchmark.md` | 运行真实 provider 的 Platform vs Virtual blocking-call A/B 时 |
 
 ## 架构
@@ -47,6 +49,7 @@
 | `frontend/replay-workspace.md` | 改 Replay Workspace capability、selection 或 dataset 边界时 |
 | `frontend/ui-system.md` | 改 UI Profile、token、layout primitive 或响应式规则时 |
 | `frontend/design-language.md` | Design Contract：改界面前定位相关章节，查带稳定 ID、强度与验证方式的颜色 / 字号 / 间距 / 组件 / 选择控件 / 状态 / 文案规则 |
+| `frontend/tank-catalog-assets.md` | 改车辆目录图标、国别旗、封面裁剪、类别派生与 CN 素材契约时 |
 | `architecture/TECHNICAL_EVOLUTION.md` | 查技术架构决策、authority / boundary、分布式 Replay 与双云拓扑的 canonical 技术演进时（历史，不是当前契约） |
 | `architecture/backend-modules.md` | 查 `wotb-web` 的 Spring Modulith 模块边界、模块集成测试与架构文档生成方式时 |
 | `architecture/ai-review.md` | 改 AI 复盘 / 证据链 / prompt / 双 Call / 结构化团队结果（`TeamAiReviewResult`）时 |
@@ -57,16 +60,15 @@
 | `architecture/engineering-metrics.md` | GitHub engineering exporter、classification、freshness 与 Engineering Overview |
 | `architecture/grafana-opentofu.md` | 改 Grafana OpenTofu API 管理方式时 |
 | `architecture/opentofu-postgres-keycloak.md` | 改 TX Keycloak PostgreSQL OpenTofu root、state 或本地执行边界时 |
-| `operations/business-postgres.md` | 改 Business PostgreSQL 运行时、OpenTofu root、state、凭据或恢复边界时 |
+| `architecture/opentofu-postgres-business.md` | 改 TX Business PostgreSQL OpenTofu root、state、ownership 或本地执行边界时 |
 | `architecture/tankopedia-reference-data.md` | 改 Tankopedia reference data 同步 / 单一来源时 |
 | `api/error-contract.md` | 新增/修改 API error code、Security 401/403、前端错误展示或 traceId 时 |
 
 ## 功能契约
 
-- [新手引导与官方示例](features/onboarding.md)：真实页面教学、匿名示例、引导版本与账号完成记录。
-
 | 文档 | 何时读 |
 |---|---|
+| `features/onboarding.md` | 改新手引导、匿名官方示例、引导版本与账号完成记录时 |
 | `features/battle-playback.md` | 改地图鸟瞰 / 战局回放 / 双层坦克标记时 |
 | `features/battle-playback-hp-authority.md` | 改战局回放 HP 权威来源 / settlement 优先级时 |
 | `features/hall-of-fame.md` | 改名人堂时 |
@@ -92,8 +94,14 @@
 | `research/replay/visibility.md` | 查可见性 / 点亮证据时 |
 | `research/replay/capture-probe.md` | 查占点时间线探测结论时 |
 | `research/maps/3d-playback-client-map-research.md` | 查 3D playback 客户端地图研究时 |
-| `research/testing/2026-11-test-effectiveness.md` | 查测试检测力、变异得分与文本断言审计证据时 |
+| `research/tier-xi-mechanics.md` | 查 XI 车辆机制客户端字段核对、副武器弹药与配置面板验证证据时 |
+| `research/testing/2026-11-11-retest-report.md` | 查测试效力复测、源码文本断言分类与探针基线时（替代 `2026-11-test-effectiveness.md` 作为当前参照） |
+| `research/testing/2026-11-test-effectiveness.md` | 查早期测试检测力、变异得分与文本断言审计证据时（当前参照见 `2026-11-11-retest-report.md`） |
+| `research/testing/3d-perf-728/research-report.md` | 查 3D 回放性能研究、跟随视角 CPU 复测与批量切场实验证据时 |
+| `research/testing/admin-contract-808/README.md` | 查管理页设计契约逐条核验记录与对照样本时 |
+| `research/broadcast-seed-2025-2026/README.md` | 查 2025–2026 联赛回放初始化核验快照与暂缓明细时 |
 | `research/armor-heatmap-711.md` | 查 KRV 续飞噪点根因、固定像素 GPU/CPU 对照和回归边界时 |
+| `research/armor-inspector-mixed-color-investigation.md` | 查装甲检视器 KRV 跳弹投影区混色带几何根因与复现证据时 |
 | `research/armor-inspector-he-damage.md` | 查 Armor Inspector HE 伤害公式、首面 3× 规则、R 内采样域与实验归档时 |
 
 ## Android
@@ -104,6 +112,7 @@
 | `android/replay-intent.md` | 改 Android 外部回放交接 / pending replay 消费时 |
 | `android/release-process.md` | 改 Android 发布流程或版本门禁时 |
 | `android/version-manifest.md` | 改 APK version manifest / update contract 时 |
+| `android/delta-replay.md` | 查 Android 正式 APK 差分补丁离线回放实测与 staging 核验时 |
 
 ## 运维
 
@@ -116,6 +125,8 @@
 | `operations/security-log-retention.md` | 安全日志 190 天留存边界、脱敏规则、合规查询与投诉举报渠道（公安自评估事实源）时 |
 | `operations/ai-evaluation.md` | 运行 / 复盘 AI evaluation 运维流程时 |
 | `operations/agent-asset-origin.md` | 部署/更换 Agent 3D 静态资产源（GLB/地图/坦克数据）时 |
+| `operations/android-agent-consumers.md` | 核验 Android APK 对远端 Agent 资产源（Alibaba / 旧 COS）的消费范围与退场边界时 |
+| `operations/ci-supply-chain.md` | 查 CI 供应链加固基线、Action SHA pin、SAST（CodeQL）与例外清单时 |
 | `operations/league-broadcast-covers.md` | 配置联赛直播封面 COS、权限、上传失败和孤立对象回收时 |
 | `operations/sponsor-runtime-content.md` | 更新/轮换赞助收款码、关闭赞助入口，或排查「赞助页显示暂未配置」时 |
 | `operations/ai-service.md` | Yecao 独立 AI 服务的生产运行、私网边界与健康验收时 |
@@ -125,6 +136,7 @@
 | `operations/komodo-server-lifecycle.md` | 新增/迁移/下线服务器、Komodo Stack/Deployment/容器迁移、持久数据 inventory/cutover/rollback 时 |
 | `operations/komodo-resource-sync.md` | 声明式 Komodo 资源层 `infra/komodo/resources/**` ownership、ResourceSync `wotbtools-main` 安全设置、Server 期望状态、手工 bootstrap、可逆 drift 验证与只读 diff → 人工 apply 流程时 |
 | `operations/tx-service-plane.md` | TX1 WireGuard service plane：current placement matrix、K7C TX1+TX2 Frontend pool、loopback 管理、canonical endpoint contract、runtime gate 与 rollback 值时 |
+| `operations/komodo-k7c-frontend-cutover.md` | 当前 TX1 / TX2 Frontend 双实例生产拓扑、发布 ownership、运行时内容归属与回滚边界时 |
 | `operations/tx2-production-worker.md` | TX2 production worker 与 Frontend replica：独立 host 前置条件、Compose/镜像/凭据生命周期、K7C 双实例 ownership 边界、fail-closed 矩阵与从零重建流程时 |
 
 ## 参考
@@ -144,7 +156,7 @@
 | 文档 | 何时读 |
 |---|---|
 | `ai-eval/feedback-checklist.md` | 登记 AI 复盘评估反馈时 |
-| `ai-lessons/*.md` | 查阅 AI 复盘经验教训时 |
+| `ai-lessons/*.md` | 查阅 AI 复盘经验教训时（对应 `java/wotb-ai/src/test/resources/ai-eval/cases/*.json` 与 `ai-eval/feedback-checklist.md`，区别于 `ai-coach/casebook.md` 引用的外部 Coach Lab 目录） |
 
 ## 项目历史
 
@@ -162,6 +174,7 @@
 | `auth/keycloak-mapper-guide.md` | JWT 缺 claim / 改 claims 时 |
 | `auth/keycloak-tx-bootstrap.md` | TX 新 Keycloak realm / IdP 启动与凭据交接时 |
 | `auth/keycloak-admin-user-search.md` | 改 Keycloak Admin 用户检索 / Admin Users 分页与 IdP 过滤时 |
+| `auth/web-qq-diagnostics.md` | 排查 Web QQ 登录故障（`cookie_not_found` 取证清单与 SPA 诊断事件 schema）时 |
 
 ## 测试
 

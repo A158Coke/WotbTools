@@ -1,7 +1,7 @@
 # AI 复盘生产反馈登记清单（人工评估）
 
-> B2/B3 已确认：不提供真实回放、不做本地 live runner；评估在 wotbtools.com 生产环境人工测试 + 收集用户反馈。
-> 每个可复现反馈：① 写一篇 `docs/ai-lessons/<case-id>.md` ② 转成 synthetic case 入 `ai-eval/cases/*.json`（真实回放不入库）③ CI harness 回归。
+> 默认 CI 不调用真实 provider；手动诊断可使用 `@Tag("ai-live")` 的 benchmark / live eval（见 `docs/operations/ai-evaluation.md`），日常回归继续基于 synthetic case，并结合 wotbtools.com 生产环境人工测试与用户反馈。
+> 每个可复现反馈：① 写一篇 `docs/ai-lessons/<case-id>.md` ② 转成 synthetic case 入 `java/wotb-ai/src/test/resources/ai-eval/cases/*.json`（真实回放不入库）③ CI harness 回归。
 
 ## 反馈登记模板
 
@@ -12,7 +12,7 @@
 | 模式 | RANDOM / TRAINING / TOURNAMENT | TOURNAMENT |
 | 现象 | AI 输出哪里不对 | 把守点单走判成「脱节」 |
 | 期望判断 | 你认为正确结论 | 拖延（队友借机占点） |
-| 是否队友获利 | B1 口径必填 | 是（主力转场 + 占点分上涨） |
+| 是否队友获利 | 团队单走评估必填 | 是（主力转场 + 占点分上涨） |
 | 复现方式 | 能否 synthetic 复现 | 可：cw-cap-defense-01 |
 | 关联 lesson | docs/ai-lessons/ | cw-cap-defense-01.md |
 
@@ -20,12 +20,12 @@
 
 1. 判断可复现：现象能否用 `AiEvalFixtures` 的 synthetic 场景复现。
 2. 写 lesson：`docs/ai-lessons/<case-id>.md`（场景 / AI 常见误判 / 正确判定 / 判定依据 / 对应 case / 规则引用）。
-3. 写 case：`ai-eval/cases/<case-id>.json`，`fixtureKey` 指向新增/现有 fixture，`lessonRef` 回指 lesson，`checks` 用 `prompt_contains` / `prompt_omits`。
+3. 写 case：`java/wotb-ai/src/test/resources/ai-eval/cases/<case-id>.json`，`fixtureKey` 指向新增/现有 fixture，`lessonRef` 回指 lesson，`checks` 用 `prompt_contains` / `prompt_omits`。
 4. 跑回归：`cd java && JAVA_HOME=<jdk25> mvn -s settings.xml -pl wotb-ai -am test -Dtest=AiEvalHarnessTest`
    （主工程 JDK 25；`AiEvalHarnessTest` 在 `wotb-ai` 模块，不在 `wotb-web`）。
 5. 修复循环：CI 报告 MISS → 改证据/prompt → 重跑 harness → 生产验证。
 
-## 判定口径速查（B1 + 图控 + 占点）
+## 判定口径速查（单走 + 图控 + 占点）
 
 - 开局散开（≤45s / 首次接敌前、未接火未阵亡）＝图控，不是脱节。
 - 单走「拖延 vs 脱节」取决于队友是否因他获利（转场/占点/另一侧推进/视野）；后端只给时序关联，禁止因果。

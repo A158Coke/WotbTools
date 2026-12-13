@@ -222,9 +222,12 @@ export function createCameraRuntime(deps: CameraRuntimeDeps): CameraRuntimeHandl
   }
 
   function resetSessionState() {
+    flyInput.releaseInput();
     if (CAM === 'recorder') {
       setCam('free');
       topViewOnLoad = true;
+    } else if (CAM === 'free') {
+      flyLookApplyMode('free');
     }
     recorder.reset();
     cameraArmor.dispose();

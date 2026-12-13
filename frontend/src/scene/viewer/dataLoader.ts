@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { fetchTankData, fetchShells, fetchTankEncyclopedia } from '../agentData.js'
 import { normalizeTankCache } from '../../utils/tankopediaQuery.js'
 import { romanLevel } from '../../utils/tierFormat.js'
+import { armorTankSetupQuery, TOP_ARMOR_CONFIG } from '../../shared/armorTankSetupQuery.js'
+import type { ArmorTankSide } from '../../shared/armorTankSetupQuery.js'
 import { shellTypeOf } from './armorPlateModel.js'
 import { applyArmorConfigVisible as applyArmorPrefixVisibility } from './armorPlateModel.js'
 import { disposeHitMarker } from './overlayStroke.js'
@@ -26,6 +28,25 @@ export interface ShooterTankData extends TankData {
 export interface ShooterTankConfig extends TankConfig {
     shells?: ShellSpec[]
     caliber?: number
+}
+
+// 把配置的 shell_global_ids 逐项附到已加载弹表对象上：只有长度与弹表一致
+// （同源、同序）时才可信；否则全部置 null，让消费方回退，而不是把别的炮配置
+// 的 ID/下标套到当前弹表上。
+export function withShellGlobalIds(
+    shells: ShellSpec[],
+    gids: Array<number | null> | null | undefined,
+    caliber: number | null,
+): ShellSpec[] {
+    const ids = (gids && gids.length === shells.length)
+        ? gids.map(v => (typeof v === 'number' ? v : null))
+        : null;
+    return shells.map((s, i) => {
+        const base = (s && s.caliber == null && Number.isFinite(caliber) && caliber! > 0)
+            ? Object.assign({}, s, { caliber })
+            : s;
+        return Object.assign({}, base, { global_id: ids ? ids[i] : null });
+    });
 }
 
 export interface PendingShooterConfig {
@@ -98,7 +119,7 @@ export interface DataLoaderDeps {
     }
     getFxScene: () => THREE.Scene
     onTankList?: (list: TankListEntry[]) => void
-    onTankSelection?: (selection: { shooter: number | null; target: number | null }) => void
+    onTankSelection?: (selection: { shooter: number | null; target: number | null; changedSide?: ArmorTankSide }) => void
     getCollisionMode: () => boolean
     clearShotState?: () => void
 }
@@ -123,6 +144,7 @@ export interface DataLoaderHandle {
     getCurrentTargetId(): number | null
     getCurrentShooterId(): number | null
     getCurrentConfigIdx(): number
+    getShooterConfigIdx(): number | null
     isShooterLoading(): boolean
     getTanksList(): TankListEntry[]
     getPendingShooterConfig(): PendingShooterConfig | null
@@ -157,6 +179,7 @@ export function createDataLoader(deps: DataLoaderDeps): DataLoaderHandle {
         let currentShooterId: number | null = null;
         let currentTargetId: number | null = null;
         let currentConfigIdx = 0;
+        let shooterConfigIdx: number | null = null;
         let shooterShells: ShellSpec[] = [], shooterCaliber: number | null = null;
         let shooterData: ShooterTankData | null = null;
         let configUiHidden = false;
@@ -170,8 +193,14 @@ function updateInfoPanel(): void {
             document.getElementById('info-panel')!.style.display = 'block';
         }
 
-async function loadTarget(tid: number | string): Promise<boolean> {
+async function loadTarget(tid: number | string, useTopConfig = false): Promise<boolean> {
             if (isDestroyed() || isContextLost()) return false;
+            const q = new URLSearchParams(location.search);
+            const pinnedTank = q.get('tank');
+            const differentTank = pinnedTank !== null && Number(pinnedTank) !== Number(tid);
+            const isReplay = !!QP.get('shot');
+            const rawConfig = useTopConfig ? (isReplay ? TOP_ARMOR_CONFIG : null)
+                : !isReplay && differentTank ? null : q.get('config');
             const gen = targetLoadGen.bump();
             loadGen.bump();
             jcRef().bumpPenSeq();
@@ -184,11 +213,17 @@ async function loadTarget(tid: number | string): Promise<boolean> {
             if (isDestroyed() || gen !== targetLoadGen.get()) return false;
             setTankData(nextTankData);
             cvsRef().resolveArmorStateDecl(tid);
-            const q = new URLSearchParams(location.search);
-            const wantCfg = parseInt(q.get('config') ?? '', 10);
             const configs = getTankData().configs || [];
-            const defaultCfg = Math.max(0, configs.length - 1);
-            currentConfigIdx = ((Number.isInteger(wantCfg) && wantCfg >= 0 && wantCfg < configs.length) ? wantCfg : defaultCfg);
+            const defaultCfg = configs.length - 1;
+            const wantCfg = rawConfig === TOP_ARMOR_CONFIG ? defaultCfg
+                : rawConfig == null || rawConfig.trim() === "" ? NaN : Number(rawConfig);
+            if (!configs.length || (rawConfig !== null && !(Number.isSafeInteger(wantCfg) && wantCfg >= 0 && wantCfg < configs.length))) {
+                throw new Error("tank " + tid + ": invalid viewer configuration " + (rawConfig ?? "(missing)") + " (" + configs.length + " available)");
+            }
+            if (isReplay && rawConfig === null && configs.length !== 1) {
+                throw new Error("tank " + tid + ": replay target configuration is unresolved");
+            }
+            currentConfigIdx = rawConfig === null ? defaultCfg : wantCfg;
             setupConfigSelect();
             updateInfoPanel();
             ml.loadModels();
@@ -225,14 +260,15 @@ function setupConfigSelect(): void {
         }
 
 function applyConfig(idx: number): void {
-            currentConfigIdx = idx;
-            const cfg = deps.getCurrentConfig();
-            if (!cfg) return;
-            (document.getElementById('config-select') as HTMLSelectElement).value = String(idx);
+            const cfg = getTankData().configs?.[idx];
+            if (!Number.isSafeInteger(idx) || idx < 0 || !cfg) throw new Error("tank " + getTankData().tank_id + ": invalid configuration " + idx);
+            if (cfg.model_mapping_error) throw new Error(cfg.model_mapping_error);
 
             rig.collectConfigNodes(ml.models.tankModel);
-            rig.applyConfigVisible(ml.models.tankModel, cfg.gun_index!, cfg.turret_index!);
-            if (ml.models.armorModel) applyArmorPrefixVisibility(ml.models.armorModel, cfg, rig.collectArmorPrefixes());
+            rig.applyConfigVisible(ml.models.tankModel, cfg);
+            if (ml.models.armorModel) applyArmorPrefixVisibility(ml.models.armorModel, cfg, rig.collectArmorPrefixes(), getTankData().tank_id);
+            currentConfigIdx = idx;
+            (document.getElementById("config-select") as HTMLSelectElement).value = String(idx);
             ml.retagSpacedSections();
             ml.refreshConfigArmorThickness();
             rig.alignArmorModules();
@@ -277,10 +313,11 @@ function populateShellSelector(shells: ShellSpec[], requestedIndex = 0): void {
             document.getElementById('shell-selector')!.style.display = (!shellUiHidden && shells.length > 0) ? 'block' : 'none';
         }
 
-async function loadShooter(tid: number | string): Promise<void> {
+async function loadShooter(tid: number | string, shellIndex?: number, refreshShot = false): Promise<void> {
             if (isDestroyed() || isContextLost()) return;
             const gen = ++shooterLoadGen;
             shooterLoading = true;
+            shooterConfigIdx = null;
             setSelectedShell(null);
             jcRef().bumpPenSeq();
             if (!QP.get('shot')) {
@@ -304,19 +341,31 @@ async function loadShooter(tid: number | string): Promise<void> {
                     }
                 }
                 const scfgRaw = QP.get('scfg');
-                const scfgWanted = (scfgRaw == null || scfgRaw === '') ? NaN : Number(scfgRaw);
                 const cfgArr = shooterData!.configs || [];
-                const defaultCfg = cfgArr.length ? cfgArr[cfgArr.length - 1] : null;
-                const scfgCfg = (Number.isInteger(scfgWanted) && scfgWanted >= 0 && scfgWanted < cfgArr.length)
-                    ? cfgArr[scfgWanted] : defaultCfg;
+                const defaultIdx = cfgArr.length - 1;
+                const scfgWanted = scfgRaw === TOP_ARMOR_CONFIG ? defaultIdx
+                    : scfgRaw == null || scfgRaw.trim() === '' ? NaN : Number(scfgRaw);
+                if (scfgRaw !== null && (!Number.isSafeInteger(scfgWanted) || scfgWanted < 0 || !cfgArr[scfgWanted])) {
+                    throw new Error("tank " + tid + ": invalid shooter configuration " + scfgRaw);
+                }
+                if (QP.get("shot") && scfgRaw === null && cfgArr.length !== 1) {
+                    throw new Error("tank " + tid + ": replay shooter configuration is unresolved");
+                }
+                const configIdx = scfgRaw === null ? defaultIdx : scfgWanted;
+                const scfgCfg = cfgArr[configIdx];
                 let shells: ShellSpec[] | null = null, caliber: number | null = null;
+                let shellIds: Array<number | null> | null = null;
                 if (scfgCfg && (scfgCfg.shells || []).length) {
                     shells = scfgCfg.shells || [];
+                    const gids = scfgCfg.shell_global_ids || null;
+                    shellIds = (gids && gids.length === shells.length) ? gids : null;
                     caliber = (Number.isFinite(scfgCfg.caliber) && scfgCfg.caliber! > 0)
                         ? scfgCfg.caliber! : null;
                 }
                 if (!shells || shells.length === 0) {
+                    if (scfgCfg) throw new Error("tank " + tid + ": no shells for shooter configuration " + scfgCfg.id);
                     shells = shooterData!.shells || [];
+                    shellIds = null;
                     caliber = (Number.isFinite(shooterData!.caliber) && shooterData!.caliber! > 0)
                         ? shooterData!.caliber! : null;
                 }
@@ -330,12 +379,12 @@ async function loadShooter(tid: number | string): Promise<void> {
                         shells = data.shells || [];
                         caliber = (Number.isFinite(data.caliber) && data.caliber > 0) ? data.caliber : null;
                     }
+                    shellIds = null;
                 }
                 if (!shells) shells = [];
-                shooterShells = shells.map(s => (s && s.caliber == null && Number.isFinite(caliber) && caliber! > 0)
-                    ? Object.assign({}, s, { caliber: caliber }) : s);
+                shooterShells = withShellGlobalIds(shells, shellIds, caliber);
                 shooterCaliber = caliber;
-                populateShellSelector(shooterShells, requestedShellIndex());
+                populateShellSelector(shooterShells, shellIndex ?? requestedShellIndex());
                 const loadedShell = getSelectedShell();
                 const loadedShellType = loadedShell ? shellTypeOf(loadedShell) : null;
                 if (!loadedShell || !loadedShellType
@@ -349,7 +398,13 @@ async function loadShooter(tid: number | string): Promise<void> {
                     if (sh) { hmRef().updatePenetrationUniforms(sh); hmRef().updateSpacedUniforms(sh); }
                 }
                 hmRef().syncHeatOverlay();
+                shooterConfigIdx = scfgCfg ? configIdx : null;
                 shooterLoading = false;
+                if (refreshShot && getUrlApplied()) {
+                    setUrlApplied(false);
+                    ml.loadModels();
+                    return;
+                }
                 const wc = window.__worldTickCtx;
                 if (getUrlApplied() && wc?.launch && wc.lvDir && window.__worldPenMode) {
                     jcRef().setShotRay(wc.launch.clone(), wc.launch.clone().addScaledVector(wc.lvDir, wc.rayFar));
@@ -367,33 +422,40 @@ async function loadShooter(tid: number | string): Promise<void> {
         }
 
 function updateTankLabels(): void {
-            const find = (id: number | null) => tanksList.find(t => String(t.id) === String(id));
-            const s = find(currentShooterId), t = find(currentTargetId);
-            (document.getElementById('shooter-select') as HTMLButtonElement).textContent = s ? s.name! : '—';
-            (document.getElementById('target-select') as HTMLButtonElement).textContent = t ? t.name! : '—';
             (document.getElementById('shooter-select') as HTMLButtonElement).disabled = !initDone;
             (document.getElementById('target-select') as HTMLButtonElement).disabled = !initDone;
             document.getElementById('tank-selection-status')!.hidden = initDone;
         }
 
 function selectTank(mode: 'shooter' | 'target' | string, id: number | string): boolean {
-            if (!initDone) return false;
+            if (!initDone || (mode !== 'shooter' && mode !== 'target')) return false;
             id = parseInt(String(id), 10);
             if (!Number.isFinite(id)) return false;
+            const previousId = mode === 'shooter' ? currentShooterId : currentTargetId;
+            const changedSide = id === previousId ? undefined : mode;
+            const replayOverride = !!(changedSide && QP.get('shot'));
+            if (changedSide) {
+                const { clear, config, upgrade } = armorTankSetupQuery[changedSide];
+                for (const key of clear) QP.delete(key);
+                QP.set(upgrade, 'top');
+                if (replayOverride) QP.set(config, TOP_ARMOR_CONFIG);
+                if (changedSide === 'shooter') {
+                    pendingShooterConfig = null;
+                    if (replayOverride) QP.set('shooter', String(id));
+                }
+            }
             if (mode === 'shooter') {
                 currentShooterId = id;
                 updateTankLabels();
-                loadShooter(id).catch((e) => {
+                loadShooter(id, changedSide ? 0 : undefined, replayOverride).catch((e) => {
                     if (currentShooterId === id) reportLoad({ state: 'error', message: loadFailed('shell data', errorMessage(e)) });
                 });
-            } else if (mode === 'target') {
+            } else {
                 currentTargetId = id;
                 updateTankLabels();
-                loadTarget(id).catch((e) => reportLoad({ state: 'error', message: loadFailed('tank data', errorMessage(e)) }));
-            } else {
-                return false;
+                loadTarget(id, !!changedSide).catch((e) => reportLoad({ state: 'error', message: loadFailed('tank data', errorMessage(e)) }));
             }
-            onTankSelection?.({ shooter: currentShooterId, target: currentTargetId });
+            onTankSelection?.({ shooter: currentShooterId, target: currentTargetId, changedSide });
             return true;
         }
 
@@ -422,6 +484,7 @@ async function populateTankLists(initTargetId: number | null, initShooterId: num
         getCurrentTargetId: () => currentTargetId,
         getCurrentShooterId: () => currentShooterId,
         getCurrentConfigIdx: () => currentConfigIdx,
+        getShooterConfigIdx: () => shooterConfigIdx,
         isShooterLoading: () => shooterLoading,
         getTanksList: () => tanksList,
         getPendingShooterConfig: () => pendingShooterConfig,

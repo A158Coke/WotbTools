@@ -12,10 +12,12 @@ import {
 } from '../mapLighting.js'
 import { buildDecalMeshes } from './deferredDecals.js'
 import { createMapWorldTerrain } from './mapWorldTerrain.js'
+import { createDynamicMapFog } from './dynamicMapFog.js'
 import { createMapWorldLoader, type MapWorldLoaderState } from './mapWorldLoader.js'
 import type { MapLightingData } from '../mapLighting.js'
 import type { GroundLayersField } from '../sceneryAssembly.js'
 import type { HeightMetaSurface, MapMetaSurface, DestructRuntime, DestructState, WorldPlaybackData, MapWorldStore, MapWorldDeps } from './mapWorldLoadState.js'
+import { debugWindow } from './mapWorldLoadState.js'
 export type { HeightMetaSurface, MapMetaSurface, DestructRuntime, DestructState, WorldPlaybackData, MapWorldStore, MapWorldDeps }
 
 
@@ -46,6 +48,7 @@ export function createMapWorld(deps: MapWorldDeps) {
   let waterLevel: number | null = null;
   let WORLD_CENTER: { cx: number; cz: number; ext: number } = { cx: 0, cz: 0, ext: 300 };
   let animLayerMats: ShaderMaterial[] = [];
+  let dynamicFog: ReturnType<typeof createDynamicMapFog> = null;
   let occlGrid: Map<string, unknown[]> | null = null;
   let annotationSurfaceGrid: unknown = null;
 
@@ -133,10 +136,57 @@ export function createMapWorld(deps: MapWorldDeps) {
     get WORLD_CENTER() { return WORLD_CENTER }, set WORLD_CENTER(value) { WORLD_CENTER = value },
   }
   const terrain = createMapWorldTerrain(deps, mapLoadState)
-  const { sampleHeight, sampleRenderedTerrainHeight, annotationSurfaceHeightAt, terrainSpanOf, maybeRebuildTerrainLod, rebuildGround, groundY, terrainCounters, resetTerrainCounters } = terrain
+  const { sampleHeight, sampleRenderedTerrainHeight, annotationSurfaceHeightAt, terrainSpanOf, maybeRebuildTerrainLod, groundY, terrainCounters, resetTerrainCounters } = terrain
+  function bindDynamicFog(root: THREE.Object3D | null) { dynamicFog?.bind(root) }
+  function configureDynamicFog(track: unknown, lighting: unknown) {
+    dynamicFog?.dispose()
+    dynamicFog = createDynamicMapFog(track, lighting)
+    bindDynamicFog(mapScenery)
+    bindDynamicFog(terrainMesh ?? mapPlane)
+    bindDynamicFog(grassLayer?.group ?? null)
+  }
+  function rebuildGround() {
+    terrain.rebuildGround()
+    bindDynamicFog(terrainMesh ?? mapPlane)
+  }
+  function clearMapAssets(released = new Set<object>()) {
+    const scene = deps.getScene()
+    const disposeObject3D = deps.disposeObject3D
+    if (terrainMesh?.geometry?.userData) terrainMesh.geometry.userData.terrainBuild = null
+    for (const o of [mapPlane, terrainMesh, mapScenery]) {
+      if (o) { scene?.remove(o); disposeObject3D(o, released); }
+    }
+    mapPlane = null; terrainMesh = null; mapScenery = null;
+    if (deps.debug) debugWindow.__terrain = null;
+    if (decalGroup) { scene?.remove(decalGroup.group); decalGroup.dispose(); decalGroup = null; }
+    disposeOnce(decalAtlas, released); decalAtlas = null;
+    if (grassLayer) { scene?.remove(grassLayer.group); grassLayer.dispose(); grassLayer = null; }
+    if (grassProtoScene) { disposeObject3D(grassProtoScene, released); grassProtoScene = null; }
+    annotationSurfaceGrid = null;
+    occlGrid = null;
+    disposeOnce(mapTexture, released); mapTexture = null;
+    if (scene) {
+      scene.environment = null;
+      scene.environmentIntensity = 1;
+    }
+    disposeOnce(envTexture, released); envTexture = null;
+    disposeOnce(waterTexDispose, released); waterTexDispose = null;
+    if (groundLayers) for (const texture of Object.values(groundLayers.texs)) disposeOnce(texture, released);
+    groundLayers = null;
+    heightField = null; heightMeta = null; mapMetaInfo = null;
+    terrainRefineMask = null;
+    destruct = null;
+    destructPickList = null;
+    meshOwner = null;
+    animLayerMats = [];
+    waterMeshes = [];
+    waterLevel = null;
+    terrain.invalidateTerrainLod();
+    terrain.resetTerrainLifecycle();
+  }
   const { loadMapImage, cancelLoad, assetCounts } = createMapWorldLoader(deps, mapLoadState, {
     resetTerrainLifecycle: terrain.resetTerrainLifecycle, invalidateTerrainLod: terrain.invalidateTerrainLod,
-    applyMapLighting, rebuildGround, terrainSpanOf, maybeRebuildTerrainLod, sampleHeight,
+    clearMapAssets, applyMapLighting, rebuildGround, terrainSpanOf, maybeRebuildTerrainLod, sampleHeight, configureDynamicFog, bindDynamicFog,
   })
 
 
@@ -212,40 +262,19 @@ export function createMapWorld(deps: MapWorldDeps) {
 
   function dispose() {
     cancelLoad();
+    configureDynamicFog(null, null)
     const scene = deps.getScene()
     const disposeObject3D = deps.disposeObject3D
     const released = new Set<object>()
-    for (const o of [mapPlane, terrainMesh, mapScenery, groundMesh, gridHelper]) {
+    clearMapAssets(released)
+    for (const o of [groundMesh, gridHelper]) {
       if (o) { scene?.remove(o); disposeObject3D(o, released); }
     }
-    mapPlane = null; terrainMesh = null; mapScenery = null; groundMesh = null; gridHelper = null;
-    if (decalGroup) { scene?.remove(decalGroup.group); decalGroup.dispose(); decalGroup = null; }
-    disposeOnce(decalAtlas, released); decalAtlas = null;
-    if (grassLayer) { scene?.remove(grassLayer.group); grassLayer.dispose(); grassLayer = null; }
-    if (grassProtoScene) { disposeObject3D(grassProtoScene, released); grassProtoScene = null; }
-    annotationSurfaceGrid = null;
-    occlGrid = null;
+    groundMesh = null; gridHelper = null;
     terrain.disposeTerrain();
     clearSceneryMatCache();
-    disposeOnce(mapTexture, released); mapTexture = null;
-    if (scene) {
-      scene.environment = null;
-      scene.environmentIntensity = 1;
-    }
-    disposeOnce(envTexture, released); envTexture = null;
-    disposeOnce(waterTexDispose, released); waterTexDispose = null;
-    if (groundLayers) for (const texture of Object.values(groundLayers.texs)) disposeOnce(texture, released);
-    groundLayers = null;
-    heightField = null; heightMeta = null; mapMetaInfo = null;
-    terrainRefineMask = null;
-    destruct = null;
-    destructPickList = null;
-    meshOwner = null;
-    animLayerMats = [];
     currentMapKey = null;
     currentMapBases = null;
-    waterMeshes = [];
-    waterLevel = null;
   }
 
   return {
@@ -289,6 +318,11 @@ export function createMapWorld(deps: MapWorldDeps) {
     gridHelper: () => gridHelper,
     worldCenter: () => WORLD_CENTER,
     animLayerMats: () => animLayerMats,
+    bindDynamicFog,
+    hasDynamicFog: () => dynamicFog !== null,
+    updateDynamicFog(rawTime: number, periods: readonly { period: number; clock: number }[] | null | undefined, previewElapsed?: number) {
+      dynamicFog?.update(rawTime, periods, previewElapsed)
+    },
     tickDynamicLights: (camPos: { x: number; y: number; z: number } | null | undefined) => {
       const scene = deps.getScene();
       if (scene) updateDynamicLightsCore(scene, camPos);

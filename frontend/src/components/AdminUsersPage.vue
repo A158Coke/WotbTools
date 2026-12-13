@@ -157,11 +157,11 @@ onBeforeUnmount(() => {
 })
 
 const fillRoot = ref(null)
-const { desktop: fill, mode } = useTableFill(fillRoot, 'admin-users:list')
+const { mode } = useTableFill(fillRoot, 'admin-users:list')
 </script>
 <template>
   <div class="admin-page admin-users" ref="fillRoot" :data-scroll-mode="mode" :class="{ 'page-fill': mode === 'pane' }">
-    <ShowcaseHero :height-mode="fill ? 'content' : 'showcase'" compact section="admin" :kicker="$t('admin.kicker')" :title="$t('admin.title')">
+    <ShowcaseHero height-mode="cover" compact section="admin" :kicker="$t('admin.kicker')" :title="$t('admin.title')">
       <template #actions>
         <SegmentedControl
           :model-value="segment"

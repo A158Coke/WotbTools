@@ -11,7 +11,7 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ query: { comparison: 'undo-test' } }), useRouter: () => ({ replace: vi.fn() }),
 }))
 vi.mock('../composables/tankMobility', async original => ({
-  ...await original(), useMobilityDataset: () => ref('wg'),
+  ...await original(), useMobilityDataset: () => ({ dataset: ref('wg'), datasetLoading: ref(false) }),
 }))
 
 vi.mock('../utils/researchCatalog', async original => ({

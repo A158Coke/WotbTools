@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import BattleTable from './BattleTable.vue'
@@ -9,14 +9,48 @@ vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: key => key, te: () => false, locale: { value: 'zh' } })
 }))
 
-let roCallback = null
+const roCallbacks = new Set()
 class MockResizeObserver {
-  constructor(cb) { roCallback = cb }
+  constructor(cb) {
+    this.cb = cb
+    roCallbacks.add(cb)
+  }
   observe() {}
-  disconnect() {}
+  disconnect() {
+    roCallbacks.delete(this.cb)
+  }
   unobserve() {}
 }
+function triggerResizeObservers() {
+  for (const cb of [...roCallbacks]) cb()
+}
 globalThis.ResizeObserver = MockResizeObserver
+
+function stubMatchMedia(width) {
+  const listeners = []
+  vi.stubGlobal('matchMedia', (query) => ({
+    get matches() {
+      const min = /min-width:\s*(\d+)px/.exec(query)
+      return min ? width >= Number(min[1]) : false
+    },
+    addEventListener: (_type, cb) => listeners.push(cb),
+    removeEventListener: (_type, cb) => {
+      const idx = listeners.indexOf(cb)
+      if (idx >= 0) listeners.splice(idx, 1)
+    },
+  }))
+  return {
+    resize(next) {
+      width = next
+      for (const cb of [...listeners]) cb()
+    },
+  }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  globalThis.ResizeObserver = MockResizeObserver
+})
 
 function makeBattle(players) {
   return {
@@ -276,7 +310,7 @@ describe('BattleTable League Rating', () => {
     let ratingTh = wrapper.findAll('th').find(t => t.text().includes('league_rating'))
     expect(ratingTh.attributes('style')).toContain('left: 132px')
     stubNickWidth(wrapper, 150)
-    if (roCallback) roCallback()
+    triggerResizeObservers()
     await flushSticky()
     ratingTh = wrapper.findAll('th').find(t => t.text().includes('league_rating'))
     expect(ratingTh.attributes('style')).toContain('left: 150px')
@@ -289,7 +323,7 @@ describe('BattleTable League Rating', () => {
     const ratingTh = wrapper.findAll('th').find(t => t.text().includes('league_rating'))
     expect(ratingTh.attributes('style')).toContain('left: 150px')
     stubNickWidth(wrapper, 0)
-    if (roCallback) roCallback()
+    triggerResizeObservers()
     await flushSticky()
     expect(ratingTh.attributes('style')).toContain('left: 150px')
   })
@@ -379,6 +413,43 @@ describe('BattleTable League Rating', () => {
     await flushSticky()
     ratingTh = wrapper.findAll('th').find(t => t.text().includes('league_rating'))
     expect(ratingTh.attributes('style')).toContain('left: 148px')
+  })
+
+  it('窄屏（<768px）联赛表仅冻结首列 nickname，展开到 >=768px 恢复双列冻结', async () => {
+    const media = stubMatchMedia(360)
+    const wrapper = mountLeague(makeLeagueBattle())
+    await flushSticky()
+    const ths = wrapper.findAll('th')
+    const nickTh = ths.find(t => t.text().includes('nickname'))
+    const ratingTh = ths.find(t => t.text().includes('league_rating'))
+    expect(nickTh.classes()).toContain('sticky-col')
+    expect(nickTh.attributes('style')).toContain('left: 0px')
+    expect(ratingTh.classes()).not.toContain('sticky-col')
+    expect(ratingTh.attributes('style') || '').not.toContain('left')
+
+    stubNickWidth(wrapper, 128)
+    media.resize(1024)
+    await flushSticky()
+    expect(ratingTh.classes()).toContain('sticky-col')
+    expect(ratingTh.attributes('style')).toContain('left: 128px')
+    wrapper.unmount()
+  })
+
+  it('tablewrap 支持键盘横滚（tabindex=0），scroll-hint 仅在实际横向溢出时显示', async () => {
+    const wrapper = mountLeague(makeLeagueBattle())
+    const wrap = wrapper.get('.tablewrap')
+    expect(wrap.attributes('tabindex')).toBe('0')
+    expect(wrap.attributes('role')).toBe('region')
+    expect(wrapper.find('.scroll-hint').exists()).toBe(false)
+    expect(wrap.attributes('aria-describedby')).toBeUndefined()
+
+    Object.defineProperty(wrap.element, 'clientWidth', { value: 360, configurable: true })
+    Object.defineProperty(wrap.element, 'scrollWidth', { value: 780, configurable: true })
+    triggerResizeObservers()
+    await nextTick()
+    const hint = wrapper.get('.scroll-hint')
+    expect(wrap.attributes('aria-describedby')).toBe(hint.attributes('id'))
+    wrapper.unmount()
   })
 })
 

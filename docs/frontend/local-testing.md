@@ -7,12 +7,6 @@
 
 ## 0. TL;DR（最短路径）
 
-### 装甲查看器布局
-
-左上卡片随视口调整宽度，返回、车辆信息和选车入口共用标题区，车型信息排在车名下方。短横屏可滚动卡片内容，标题区操作保持可见。普通装甲页展开设置后，可以按米输入观察距离；点按弹种图标展开参数面板比较穿深，再次点按收起。射击复现使用记录距离。
-
-装甲查看页和射击复现共用三处操作区。左上角卡片集中显示返回、车辆信息、视角和炮塔／炮管角度。选车入口默认收起，展开后在同一卡片内选择射击方、受击方与模块。手机横屏展开选车时，内容在标题下滚动，并给底部筛选和显示模式留出空间。右侧居中竖条按弹种和装备分组排列图标。动态装甲使用客户端消耗品图标，并按目标车辆的装甲状态声明显示。点按弹种图标展开参数面板，显示按当前距离计算的穿深与预估伤害；真实命中距离和结果显示在点选结果卡。底部横条互斥切换模型、击穿视图与装甲厚度，厚度筛选和射击复现的视角切换在横条上方。模型深链仍可通过 `heatmap=0` 打开，未指定时默认开启击穿视图。布局与激活状态参考 [BlitzKit Options](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/index.tsx) 和 [DynamicArmorSwitcher](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/components/DynamicArmorSwitcher.tsx)。
-
 ```bash
 # ① Agent 仓（WoT-Blitz-Agent）【根目录】：伺服资产包（127.0.0.1:8123，带 CORS），测试期间保持运行
 node scripts/serve_asset_pack.mjs 8123
@@ -27,7 +21,7 @@ bash scripts/fetch-agent-wasm.sh
 pnpm run dev
 ```
 
-浏览器打开 `http://localhost:5173/`（可加 `?view=agent-replay` / `agent-shots` / `agent-armor`；**本机验收免登录**按 §4.1 自备登录桩后加 `?localuser=1`）。五种回放能力始终可见；个人回放的 3D / shots 与全部 AI 用普通账号登录。已验证的官方示例可匿名使用 3D / shots，装甲查看器与地图预览也匿名可用。管理页必须使用具有真实 realm role 的测试账号。
+浏览器打开 `http://localhost:5173/`（可加 `?view=agent-replay` / `agent-shots` / `agent-armor`；**本机验收免登录**按 §4.1 自备登录桩后加 `?localuser=1`）。四个回放能力标签（赛后数据 / 回放 / 射击分析 / AI 复盘）始终可见；个人回放的 3D / shots 与全部 AI 用普通账号登录。已验证的官方示例可匿名使用 3D / shots，装甲查看器与地图预览也匿名可用。管理页必须使用具有真实 realm role 的测试账号。
 
 ## 1. 系统构成（先理解数据从哪来）
 
@@ -44,7 +38,7 @@ pnpm run dev
 
 1. **Node 24 + pnpm**（`.nvmrc` 为准）：先执行一次 `corepack enable`，再在 frontend 目录 `pnpm install`（pnpm 版本由 `package.json#packageManager` 钉住）。
 2. **引擎产物**：本仓根目录执行 `bash scripts/fetch-agent-wasm.sh`
-   （2026-10-03 时 pin = v0.3.11 / `73ea422a…`；以 `source.json` 现值准）。
+   （当前 pin 版本与哈希以 `deploy/agent/source.json` 现值为准）。
    - 脚本经 GitHub Releases API 下载 ZIP，sha256 + fingerprint 双重校验后落位 `common/assets/wasm/<ref>/`：
      1. `GET /repos/<owner>/<name>/releases/tags/<release>`，按 `source.json` 的 `artifact.asset` 名称解析 Asset ID（不写死 ID）；tag 或附件名不匹配即失败；
      2. `GET /repos/<owner>/<name>/releases/assets/<id>`，`Accept: application/octet-stream`，由 `curl --location` 跟随 302 到对象存储。
@@ -122,11 +116,17 @@ Agent 深链不再有 admin route gate：匿名个人回放的 3D / shots 保留
 
 ### 装甲查看器布局
 
-装甲查看页和射击复现共用三处操作区。左上角卡片集中显示返回、车辆信息、外观、视角和炮塔／炮管角度。选车入口默认收起，展开后在同一卡片内选择射击方、受击方与模块。右侧居中竖条按弹种和装备分组排列图标。动态装甲使用客户端消耗品图标，并按目标车辆的装甲状态声明显示。弹种提示显示按当前距离计算的穿深和伤害，真实命中距离和结果显示在点选结果卡。底部横条互斥切换模型、击穿视图与装甲厚度，厚度筛选和射击复现的视角切换在横条上方。模型深链仍可通过 `heatmap=0` 打开，未指定时默认开启击穿视图。布局与激活状态参考 [BlitzKit Options](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/index.tsx) 和 [DynamicArmorSwitcher](https://github.com/blitzkit/blitzkit/blob/b9f5d13415fedaa291cb776176d1d4b6c2e12822/packages/website/src/components/Tankopedia/HeroSection/components/Options/components/DynamicArmorSwitcher.tsx)。
+装甲查看页和射击复现共用三处操作区。
+
+- 左上显示返回、车辆信息、外观和姿态。普通装甲页提供正面 / 压坡卖头预设；炮塔与炮管角度位于车辆信息下方。
+- 右侧竖条显示弹种、装备及可用的动态装甲。点按弹种可查看当前距离下的穿深、伤害和距离基准。
+- 底栏中央用示意图按钮切换模型、击穿或厚度模式，射击方和受击方的封面分列在模式开关两侧。三张按钮配图使用装甲查看器的原有模式渲染流程，从超级征服者正面向右偏转 17° 的远距离视角输出透明图片，三种模式按共用的车体边界紧裁。击穿配图使用该车的标准 AP 弹。点按封面会在底栏上方打开相应的配置卡。卡片顶部的车辆封面可点按换车，下方沿用百科的模块分组和预设，宽度足够时并列显示炮塔、火炮、发动机与履带。换车后，本方默认使用新车的顶级模块，XI 级车按升满级初始化，对方保留当前配置。两张配置卡互斥，短横屏可在卡内滚动。手机百科在紧凑卡片中保留 8:5 封面比例，回放工作台的紧凑标题栏仍保留封面图。普通查看的距离跟随镜头缩放，射击复现使用记录距离。厚度模式的主装甲、间隙装甲与外部模块筛选使用同视角的透明分类图，位于底栏上方。图例和复现视角切换也位于底栏上方。宽屏普通查看的操作提示贴底且靠右显示。模型深链仍支持 `heatmap=0`。
+
+手机竖屏与短横屏使用按内容定高的页面横幅。百科列表使用紧凑封面网格，车辆详情收紧封面、统计和配置区。分别检查手机竖屏的列表浏览和短横屏的筛选、选车弹层与底栏点击区域。
 
 ### 装甲查看器的涂装和挂件
 
-将本地资产服务指向包含 `camouflage/index.json`（`profile="runtime"`）和 `attachments/index.json` 的同版本候选包，然后用 `?view=agent-armor&tank=6145&heatmap=0&assets=<origin>&data=<dataset>` 打开装甲查看器。普通装甲查看页会显示当前车辆可选的涂装和挂件。两项可独立切换，并恢复默认涂装或移除挂件。装甲查看器默认选择「无车库」。展台从 `/garage/index.json` 读取主车库的光照和 `environment.webp` 作为环境反射。点选车库才请求该车库的 `scene.glb`。旧包缺少主车库环境图时使用中性探针。
+将本地资产服务指向包含 `camouflage/index.json`（`profile="runtime"`）和 `attachments/index.json` 的同版本候选包，然后用 `?view=agent-armor&tank=6145&heatmap=0&assets=<origin>&data=<dataset>` 打开装甲查看器。普通装甲查看页会显示当前车辆可选的涂装和挂件。两项可独立切换，并恢复默认涂装或移除挂件。动态涂装与挂件分别显示各自的状态和重播按钮；切换当前涂装的状态会复用已加载的 GLB，重播会复位当前场景的动画。验收可用 J29（7265）的动态涂装，在「战斗待机」与「自身被击毁」间切换，再重播涂装并确认挂件状态未改变。Carro 45 t（10113）的「故障」涂装可在「受到伤害」验证炮管、炮盾、炮塔和车体的网格闪烁与车体火花；火花体积较小，验证时把相机距离调到 5–35 米。挂件支持旧包按状态选择独立 GLB，以及新包按 `states[state].scene` 或 `variantScenes` 选择共享 GLB 内的场景。 节日加特林的九个状态可分别重播。验收时对照「车库」「巡视动作」「击毁敌车」与「开火」的动作和发射方向。挂件的有限发射层使用 `socketBirthPoses` 中的逐粒出生位置和四元数，飞行期间沿出生时的方向移动。装甲查看器默认选择「无车库」。展台从 `/garage/index.json` 读取主车库的光照和 `environment.webp` 作为环境反射。点选车库才请求该车库的 `scene.glb`。旧包缺少主车库环境图时使用中性探针。
 
 传奇涂装使用静态模型预览，普通涂装保留可解析的静态颜色与遮罩图案，动态特效及未解析的材质变体提示预览受限。厚度、穿深和战场视图使用原有装甲数据及车辆姿态；外观挂件跟随已选车辆的部件节点。旧资产包缺少相应清单时，原有查看器仍可用。
 
@@ -195,7 +195,9 @@ git checkout -- frontend/src/composables/useAuth.ts frontend/src/composables/use
 
 装甲查看器的涂装和挂件使用可搜索的图卡窗口。11.22.0 候选按客户端稀有度分组排序，显示名称取客户端原文键在简中、英文和俄文中的对应文案。打开 IS-4，检查传奇涂装排在通用涂装前，选择 Skilled 后拖动炮塔。打开挂件窗口检查名称、排序及适用范围。关闭车库展示期间，可以在展台拉远并旋转视角检查车辆。
 
-**普通登录用户即可使用**（数据链全在本机，无需 admin role）：3D 回放、射击分析 / 复现。**装甲查看器匿名可用**（Tankopedia 详情入口卡对全员开放，深链不设登录门）；**地图预览页自 2026-11-30 起匿名可用**（页面与地图清单不设登录门，2026-11-30 前需登录）。匿名可用数据、2D、地图预览与装甲查看器，并可看到全部五个 tab；已验证的官方示例额外匿名放行 3D / 射击，仍受各自连通性门禁约束，普通重选、追加、清空与 Android 导入撤销示例资格。匿名个人回放进入受限能力不会加载实际 pane、对应解析或资产；全部 AI（包括官方示例）仍要求真实登录，示例资格不放行服务端写操作。**本机验收免登录**见 §4.1（本机自备登录桩 + `?localuser=1`，仅 3D / shots 等纯本机能力；该改动不入库）。
+射击复现读取同一发的服务器弹种。具有地形终点与爆炸反馈但缺少装甲命中令牌的发次，在地形轨迹视图显示落点和实际伤害，列表仍保留受影响车辆。
+
+**普通登录用户即可使用**（数据链全在本机，无需 admin role）：3D 回放、射击分析 / 复现。**装甲查看器匿名可用**（Tankopedia 详情入口卡对全员开放，深链不设登录门）；**地图预览页自 2026-11-30 起匿名可用**（页面与地图清单不设登录门，2026-11-30 前需登录）。匿名可用数据、2D、地图预览与装甲查看器，并可看到全部四个能力标签（赛后数据 / 回放 / 射击分析 / AI 复盘）；已验证的官方示例额外匿名放行 3D / 射击，仍受各自连通性门禁约束，普通重选、追加、清空与 Android 导入撤销示例资格。匿名个人回放进入受限能力不会加载实际 pane、对应解析或资产；全部 AI（包括官方示例）仍要求真实登录，示例资格不放行服务端写操作。**本机验收免登录**见 §4.1（本机自备登录桩 + `?localuser=1`，仅 3D / shots 等纯本机能力；该改动不入库）。
 
 **需要真实 realm 角色**（前端与后端都按真实 token claims 鉴权）：
 
@@ -212,6 +214,9 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
 见 `src/platform/browserAuthProvider.ts`），本机没有"本地 realm"开关。
 
 ## 6. 自检探针（不看画面）
+
+- **版本比较**。用 Agent 静态资产服务提供两份已登记且有逐车、逐图变化的 dataset。从 WotbTools 的 `frontend/` 运行 `node scripts/browser-version-compare-compute.mjs`。可用 `WOTB_VERSION_DIFF_URL` 和 `WOTB_VERSION_DIFF_ASSETS` 指向实际端口。门禁确认旧比较接口不可用，再在浏览器 Worker 内算出摘要、逐车和逐图结果。
+- **更新版本比较器**。`frontend/src/version-compare/engine/sources.zip` 保留上游 Agent 的原始文件和相对路径。更新时从目标提交提取 `source.json` 列出的文件，在临时目录按原相对路径打包为 ZIP，并更新 `source.json` 的 `ref`、`archiveSha256` 与 `files` 逐文件 SHA-256。Vite 在构建时验证 ZIP 与逐文件哈希（失败即拒绝构建），浏览器门禁检查比较行为。Pyodide 运行时由锁定的 pnpm 依赖随 Web、Android 和桌面分发。
 
 - **资产面**：`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8123/index.json` → `200`。
 - **引擎**（dev server 在跑）：
@@ -271,10 +276,11 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
 - 浏览器门禁（真实 Chrome；**完整清单以 [`../../frontend/package.json`](../../frontend/package.json)
   的 `test:browser-*` scripts 与 `../../frontend/scripts/` 下的 gate 脚本为权威**，新增 gate 随其特性一起落地；改对应代码时保持通过）：
   - `pnpm run test:browser-layout` —— Playback 布局（PC / tablet / mobile 实际 CSS geometry 与 form isolation）。Chrome 若在用例开始前未发布调试端口，脚本清理首个进程和临时配置后重试一次。第二次启动失败或任一布局断言失败时，门禁返回失败；
+  - `pnpm run test:browser-hof-admin-tabs` —— HoF 管理页吸顶标签栏与审核交互。Chrome 调试端口启动超时后以干净配置重试一次。第二次启动超时或用例失败时，门禁返回失败。
   - `pnpm run test:browser-mobility-readings` —— 机动读数的滑轨几何、快慢正反拖动、Alt 浮层滚动、触屏和大屏；可用 `CHROME_BIN` 指定浏览器，`MOBILITY_EVIDENCE_DIR` 保存截图、输入记录和带时间戳的录屏帧。CI 接入 `Browser fast gates`；原生 Windows Edge 菜单行为需在对应浏览器另验。
   - `pnpm run test:browser-mobility-picker` —— 使用 747 辆确定性夹具，真实应用与 portal 覆盖 440×956、360×640、390×844 的原生触摸和桌面；检查筛选可见可滚、完成后结果列表实际 `scrollTop` 变化、搜索/隐藏草稿/位置保留、Escape 焦点和确认添加。筛选滚动用例固定子面板测试视窗为 320px，先断言内容实际溢出，再以原生触摸验证；设备 CSS 视口保持不变，440×956 另有禁用滚动的负向对照，避免字体差异使不溢出的内容被误判为滚动失败。`PICKER_EVIDENCE_DIR` 保存截图、事件和几何 JSON；`PICKER_WIDTH` 可只选一个已定义宽度。修前对照在原始 main 的独立 worktree 中运行同一脚本并设置 `PICKER_BASELINE=1`。桌面触摸模拟不证明 Android / iOS 真机、系统输入法或系统返回键行为。
-  - `pnpm run test:browser-interaction` —— 交互（hit target、pointer-events、capability 切换、认证门禁、播放控件）。
-  - `pnpm run test:browser-armor-mobile` —— 装甲页三档布局与触控；选车弹窗与坦克百科共用 `TankCatalogMenu`，门禁通过真实名册响应覆盖共 121 张卡片（共享增量列表首屏 48，滚轮/哨兵/加载更多续页），在 Showcase / Classic 检查图片框、车型名和元数据不裁切、首末车型名实际可命中、内部滚动不带动外层页面、真实关闭按钮点击与弹窗关闭状态；手机上检查搜索框与筛选入口 44px；横屏短视口场景从场景根读取 `--hit-min-comfortable`（常规 44 / 紧凑 40）作为触控下限，筛选 chips 打开 sheet 后四个筛选控件可用，并覆盖 4K、筛选和视口扩大时的名册补齐。夹具只验证图片框几何，不证明真实缩略图加载或 3D 视觉效果。不带参数时跑完整 39 个场景；CI 用 `--shard 1/3`、`--shard 2/3`、`--shard 3/3` 分三片并行，本地可写 `pnpm run test:browser-armor-mobile -- --shard 1/3 [场景名]`，先按名过滤再分片，分片参数非法时直接失败。
+  - `pnpm run test:browser-interaction` —— 交互（hit target、pointer-events、capability 切换、认证门禁、播放控件）。CI 按同一场景清单的下标取模分四片并行。Chrome 关闭分页后，待处理和后续的分页命令会立即报错，Chrome 未回复的单条命令最迟 90 秒退出。
+  - `pnpm run test:browser-armor-mobile` —— 装甲页三档布局与触控；选车弹窗与坦克百科共用 `TankCatalogMenu`，门禁通过真实名册响应覆盖共 121 张卡片（共享增量列表首屏 48，滚轮/哨兵/加载更多续页），在四季主题下（picker 全视口矩阵由 `summer` 代表，主题值断言由专用冬季场景承担）检查图片框、车型名和元数据不裁切、首末车型名实际可命中、内部滚动不带动外层页面、真实关闭按钮点击与弹窗关闭状态；手机上检查搜索框与筛选入口 44px；横屏短视口场景从场景根读取 `--hit-min-comfortable`（常规 44 / 紧凑 40）作为触控下限，筛选 chips 打开 sheet 后四个筛选控件可用，并覆盖 4K、筛选和视口扩大时的名册补齐。夹具只验证图片框几何，不证明真实缩略图加载或 3D 视觉效果。不带参数时跑完整 35 个场景；CI 用 `--shard 1/4` 至 `--shard 4/4` 分四片并行，本地可写 `pnpm run test:browser-armor-mobile -- --shard 1/4 [场景名]`，先按名过滤再分片，分片参数非法时直接失败。
   - `pnpm run test:browser-armor-aiming` —— 瞄准 / 指针交互；部位取样同时检查几何分类与
     `elementFromPoint` 实际命中 canvas，避免选车按钮等面板遮挡导致手势误入弹窗。
     既有像素扫描单测覆盖按钮 / 弹窗遮挡及空命中，浏览器门禁用临时覆盖控件验证重新取样。
@@ -289,6 +295,8 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
 
 ### 版本变更页的视口与主题回归
 
+首页和比较页默认从目录指定的正式版对比最新超测版。没有超测版时沿用相邻正式版。URL 明确指定的有效版本对优先，交换版本后保留用户选择的方向。
+
 从包含在线比较工具的 Agent 仓根目录运行两个服务。Python 服务从已登记数据版本的清单即时计算差异，Node 资产服务在 8129 端口提供目录、资产并代理比较请求。
 
 ```sh
@@ -298,7 +306,23 @@ node scripts/serve_asset_pack.mjs 8129 release/asset_pack release/datasets
 
 按 §4.1 启用免登录测试页并在 5199 端口运行 WotbTools，然后执行 `node scripts/browser-version-diff-mobile.mjs`。可通过 `WOTB_VERSION_DIFF_URL` 和 `WOTB_VERSION_DIFF_ASSETS` 指定这两个服务地址。
 
-检查使用 `11.21.0_1 → 11.22.0` 的真实本地资源，覆盖 320 × 667、390 × 844、844 × 390 和 1280 × 800，以及冬、春、秋、夏四个主题。检查数据版本下的首条导航及文件差异图标、卡片底色、版本控件同排及交换后即时更新、装甲卡片跳转、分界线手柄位置与触摸范围、点选板件和点击空白处恢复、标注和引线的全亮绘制与未选标注整层 30% 不透明度，以及 Lorraine、M47 和 TVP VTU 实际参数行（含俯角改善的绿色和装填变慢／穿深下降的红色）。门禁同时检查 Donnola 的金币车 → 收藏车。科技树单行标题栏、首屏树图空间、独立滚动区、鼠标双向拖曳、单车居中和等级标尺贴底由 `node scripts/browser-techtree-layout.mjs` 检查。
+检查使用 `11.21.0_1 → 11.22.0` 的真实本地资源，覆盖 320 × 667、390 × 844、844 × 390 和 1280 × 800，以及冬、春、秋、夏四个主题。检查首条导航及文件差异图标、卡片底色、版本控件同排、交换后即时更新，以及首屏仅显示摘要和分组。展开指定卡片后检查分界线手柄、触摸范围、装甲预览标注，以及 Lorraine、M47 和 TVP VTU 的实际参数行。门禁同时检查 Donnola 的金币车 → 收藏车和移动隐蔽变化。科技树布局由 `node scripts/browser-techtree-layout.mjs` 检查。
+
+版本对比的逐车卡片按车辆 ID 汇总百科参数、装甲、研发配置和装配可用性。涂装、挂件、车库和语音按物品分组，
+适用车数只用于外观条目的范围摘要。使用 `11.22.0 → 11.22.0_1` 检查 Vickers Light 的新增涂装和预览更新
+只出现在外观区，车模变更留在坦克区。TBT、Cutter、Jezevec 的炮管耐久显示“未导出 → 数值”。
+使用 `11.21.0_1 → 11.22.0` 检查 Lorraine 120 Alby 的新增可用消耗品与参数同卡，以及北极漂移只出现一次，
+标记涉及 593 辆坦克。精确选择 `11.21.0 → 11.22.0` 时，外观区提示旧版缺少比较目录。
+
+每次进入比较结果先呈现摘要和分组计数。展开分组呈现紧凑的车辆列表，展开单车后才加载该车的参数、装甲预览或新增／移除车型资料。Worker 在生成摘要时复用参数展示规则，标记哪些车辆有可展示的内容。当前组的单车结果可重复使用，切换版本对后只接受新组结果。读入资产时，短暂的连接失败、429 和部分 5xx 可从同一地址重试，每份输入仍按版本清单校验 SHA-256。装甲卡显示对比预览窗口，参数卡展示全部参数行。
+研发模块与炮塔/炮管组合的新增/移除也直接出现在车卡上，不依赖详情弹窗；
+只有这类增删、没有数值行变化的车辆不会从列表里消失。
+未映射到百科参数的研究玩法字段（散布系数、地形阻力等）同样保留在车卡上；
+只有标签、价格、解锁这类研究元数据被排除。
+Donnola 的移动隐蔽 14.6% → 28% 与装填时间、炮塔生命值直接可见。
+没有可见参数行的车辆（纯模型、纯几何/研发）统一排在参数列表末尾。
+原始研究标签不参与百科参数展示。页面只在车库条目提供缩略图路径时取图，
+本地预览使用节日车库 480 × 270 的 WebP 检查该路径。
 
 ### 单发击穿判定的加载回归
 
@@ -341,9 +365,12 @@ macOS 可指定 `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Goog
 - **不提交**：`common/assets/wasm/`、Agent 仓 `release/asset_pack/`。
 - **生产远端模式**（`dev:production-remote`）只使用明确获准的账号与数据，不上传测试或敏感数据。
 
-## Engagement distance in shot replay
+## 射击复现的交战距离
 
-Shot-replay engagement distance = server-decoded ballistic path length (`ball_a → via… → ball_b` polyline; ricochet legs counted), not camera distance. Static armor inspection keeps camera → hit-point. Injecting a fixture shot via `storeShotsForViewer()` is the quickest way to test it (see `scripts/browser-armor-shot-readiness.mjs`).
+Agent 标记 `quality.hit_attribution_ambiguous` 时，能由 method38 确认的原生判定继续显示。
+无独立受击证据的连发在列表和 3D 世界视图均显示「命中归属未知」，不计入命中率分母。可用 Pz. II J 原回放在 71.252 秒核对该质量提示。
+
+射击复现的交战距离取服务端解码的弹道折线长度（`ball_a → via… → ball_b` 折线总长，包含跳弹续飞段），而非相机距离；静态装甲检视则保持相机到命中点的距离。本地验证最快方式是通过 `storeShotsForViewer()` 注入夹具射击数据（参见 `frontend/scripts/browser-armor-shot-readiness.mjs`）。
 
 
 ## 3D 性能诊断
@@ -412,4 +439,4 @@ Pop-Location
 
 生产包归因使用诊断模式 `--profile --trace --run-id=...`（会加载 `?perf`，因此**不能**与 `--no-perf` 混用），本机 `out/traces/` 保存 Chrome 时间线，`prof.mjs` 以同一时钟对齐 rAF 最慢 1% 的采样栈。该模式在隔离测试页临时测量 DOM 布局读取及 GL 缓冲提交。评分另跑 `--no-perf --cpu-metrics --run-id=...`，以 Chrome 主线程 TaskDuration 和样式重算次数除以同窗 rAF 帧数；评分路径还会独立校验生产包入口摘要、输入文件、相机、画质和 3D 画布像素，缺少 `BENCH_ASSET_ROOT` 或 `BENCH_ENTRY_SHA256` 会直接失败。评分会在整个计时窗口检查画布哈希变化；变化间隔超过两个允许的采样间隔即拒收，并报告同哈希样本跨度与变化最大间隔。固定回放片段执行 `--verify-resize` 可在计时结束后对比两档视口和 DPR 的名牌状态、逻辑位置与截图。
 
-`?perf` 记录实际场景的三角数、DPR、动态分辨率开关、回放速度以及 >200 ms 帧数。可读的资产版本印记提供数据集 ID 和内容摘要；本地包缺印记时两项为空。地图预览用 mapId，回放用内容摘要。中途改速或切换 dynres 会中断 capture。旧 `renderMs` 保留原区间，`reflectionUpdateMs` 是水面更新的 CPU 区间，`mainSubmitMs` 是主绘制提交区间；有有效 GPU 查询的水面帧记录 `gpu_reflection_ms`。极致档启用折射时，该字段包含镜像反射和主相机折射两次绘制。
+`?perf` 记录实际场景的三角数、DPR、动态分辨率开关、回放速度以及 >200 ms 帧数。可读的资产版本印记提供数据集 ID 和内容摘要；本地包缺印记时两项为空。地图预览用 mapId，回放用内容摘要。中途改速或切换 dynres 会中断 capture。旧 `renderMs` 保留原区间，`reflectionUpdateMs` 是水面更新的 CPU 区间，`mainSubmitMs` 是主绘制提交区间；有有效 GPU 查询的水面帧记录 `gpu_reflection_ms`。水面折射当前尚未实现（各画质档 `water.refraction` 均为 `false`），因此当前 `gpu_reflection_ms` 仅计镜像反射 pass。

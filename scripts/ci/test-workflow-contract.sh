@@ -217,10 +217,11 @@ for production_path in komodo_controller_events["on"]["push"]["paths"]:
 # Frontend production builds now publish from TX through the Gitee exact-SHA builder.
 # The GitHub-runner registry-list/retry helpers are no longer frontend-owned inputs;
 # the Agent WASM pin/fetch contract and freshness gate remain production inputs.
-# The pin is also an Android runtime input (the android owner's bundle→APK chain
-# consumes it; issue #828), while frontend/src/** stays frontend-only on purpose:
-# the frontend owner builds the same bundle, and the release workflow re-packs on main.
-assert affected("deploy/agent/source.json") == {"frontend", "android"}
+# Android and Windows both package the pinned WASM in their application bundles.
+assert affected("deploy/agent/source.json") == {"frontend", "android", "windows"}
+for path in ("desktop/windows/hosted.cjs", "desktop/windows/release/build.cjs",
+             "frontend/src/platform/windowsAuthProvider.ts", ".github/workflows/windows-release.yml"):
+    assert "windows" in affected(path), path
 assert affected("scripts/fetch-agent-wasm.sh") == {"frontend"}
 assert affected("scripts/ci/run-with-network-retry.sh") == {"deployment"}
 assert affected("deploy/check-production-freshness.sh") == {
@@ -231,11 +232,19 @@ assert affected("deploy/check-production-freshness.sh") == {
 # unit tests; replay-facts feed wotb-core/wotb-web (already ai_service); settings-ci.xml
 # is the maven settings of three owner workflows; name/crew data feed wotb-core and
 # common/python. frontend/src/** stays out of android (see the pin note above).
-assert affected("common/fixtures/replays/random-battle-example.wotbreplay") == {"frontend", "business_api"}
+assert affected("common/fixtures/replays/random-battle-example.wotbreplay") == {"frontend", "business_api", "windows"}
+for path in ("common/assets/onboarding/replay-2.wotbreplay", "frontend/src/components/ReplayWorkspace.vue",
+             "frontend/src/scene/playback/renderLoop.ts", "frontend/src/testing/replayAutomation.ts",
+             "desktop/windows/testing/e2e/replay-interaction.spec.mjs"):
+    assert "windows" in affected(path), path
 assert affected("common/fixtures/hall-of-fame/training-room-example.wotbreplay") == {"frontend"}
 assert affected("common/fixtures/tabular/csv/x.csv") == {"frontend", "business_api"}
 assert affected("common/fixtures/tournament/csv/x.csv") == {"frontend", "business_api"}
 assert affected("common/fixtures/replay-facts/random-battle-example.json.gz") == {"ai_service", "business_api"}
+assert affected("scripts/ci/business-api.json") == {"business_api", "deployment"}
+assert affected("scripts/ci/preflight/leaf.py") == {"business_api", "frontend", "deployment"}
+for file in ("verify.groovy", "invoker.properties"):
+    assert affected("java/src/it/lombok-ban/" + file) == {"business_api", "ai_service"}
 assert affected("java/settings-ci.xml") == {"business_api", "ai_service", "keycloak"}
 assert affected("common/tank-name-aliases.json") == {"business_api", "ai_service"}
 # review R1 P3：crew-skills 无任何 Java 消费方（pom classpath 无此资源），只归 python
@@ -267,6 +276,15 @@ for owner in jobs["changes"]["outputs"]:
 # 全部从真实 YAML 断言 input 类型/default、with 连接与 job 条件，不维护第二份路由实现。
 ba_ci = load(workflow_dir / "ci-business-api.yml")
 fe_ci = load(workflow_dir / "ci-frontend.yml")
+backend = ba_ci["jobs"]["backend"]
+assert backend["name"] == "Business API modules" and backend["timeout-minutes"] == "30"
+assert "if" not in backend and all("if" not in s for s in backend["steps"])
+checkout, setup, cache, verify = backend["steps"]
+assert checkout["with"]["ref"] == "${{ inputs.head_sha }}"
+assert setup["with"] == {"distribution": "temurin", "java-version": "25"}
+assert cache["with"]["path"] == "java/.m2repo"
+assert verify["working-directory"] == "java" and verify["run"] == "python3 ../scripts/ci/preflight/leaf.py maven-verify"
+assert ba_ci["jobs"]["http_contract"]["steps"][-1]["run"] == "python3 ../scripts/ci/preflight/leaf.py api-runtime"
 ba_inputs = ba_ci["on"]["workflow_call"]["inputs"]
 assert ba_inputs["frontend_affected"]["type"] == "boolean", ba_inputs["frontend_affected"]
 assert ba_inputs["frontend_affected"]["required"] == "false", ba_inputs["frontend_affected"]
@@ -301,7 +319,7 @@ assert fe_ci["jobs"]["frontend"]["steps"][0]["with"]["ref"] == "${{ inputs.head_
 for dedupe_workflow in (ba_ci, fe_ci, ci):
     assert "continue-on-error" not in json.dumps(dedupe_workflow), "HTTP contract dedupe must not weaken the gate"
 
-# 浏览器门禁分片矩阵：两条最慢的真浏览器门禁各三片，标签、script 与 args 必须一致；
+# 浏览器门禁分片矩阵：两条真浏览器门禁各四片，标签、script 与 args 必须一致；
 # 其它门禁保持独立且顺序不变。分片选择逻辑本身由
 # frontend/scripts/browser-scenario-args.test.mjs 对 n=1..4 验证；这里只锁定真实 workflow。
 browser_gates = fe_ci["jobs"]["browser-gates"]
@@ -320,12 +338,12 @@ sharded_gates = {
 }
 for script, label_prefix in sharded_gates.items():
     entries = [gate for gate in browser_matrix if gate["script"] == script]
-    assert len(entries) == 3, (script, entries)
+    assert len(entries) == 4, (script, entries)
     assert [gate["label"] for gate in entries] == [
-        f"{label_prefix} ({index}/3)" for index in (1, 2, 3)
+        f"{label_prefix} ({index}/4)" for index in range(1, 5)
     ], entries
     assert [gate["args"] for gate in entries] == [
-        f"--shard {index}/3" for index in (1, 2, 3)
+        f"--shard {index}/4" for index in range(1, 5)
     ], entries
 unsharded_gates = [gate for gate in browser_matrix if gate["script"] not in sharded_gates]
 assert [gate["label"] for gate in unsharded_gates] == [
@@ -351,7 +369,7 @@ assert [gate["script"] for gate in unsharded_gates] == [
     "test:browser-replay3d-hud",
 ], unsharded_gates
 assert all("args" not in gate for gate in unsharded_gates), unsharded_gates
-assert len(browser_matrix) == 15, browser_matrix
+assert len(browser_matrix) == 17, browser_matrix
 
 # R2：对真实 Required Gate 聚合逻辑（ci-gate.yml 内嵌 Python）做失败传播测试，
 # 断言具体失败原因，而不是只断言任意非零退出。
@@ -628,7 +646,17 @@ for owner in ("business-api", "frontend"):
     assert 'GITEE_WAIT_INTERVAL_SECONDS:-15' in builder_text
 
 frontend_workflow = load(workflow_dir / "frontend.yml")
-assert frontend_workflow["env"]["ASSET_BASE_URL"] == "https://assets.wotbtools.com"
+assert frontend_workflow["env"]["ASSET_BASE_URL"] == "https://assets.wotbtools.com/web/g1"
+for workflow, job, replacement in (
+    (frontend_workflow, "deploy", "Reconcile only Frontend under the TX host lock"),
+    (load(workflow_dir / "frontend-replica.yml"), "replicate", "Pull TCR artifact and reconcile TX2"),
+):
+    assert workflow["env"]["ASSET_BASE_URL"] == frontend_workflow["env"]["ASSET_BASE_URL"]
+    steps = workflow["jobs"][job]["steps"]
+    gate = next(i for i, s in enumerate(steps) if "web_view.py check" in s.get("run", ""))
+    assert gate < next(i for i, s in enumerate(steps) if s.get("name") == replacement)
+    assert not steps[gate].get("continue-on-error") and "if" not in steps[gate]
+    assert 'timeout 90s python3 deploy/assets/cloud/web_view.py check --base "$ASSET_BASE_URL"' == steps[gate]["run"]
 frontend_deploy = next(
     step for step in frontend_workflow["jobs"]["deploy"]["steps"]
     if step.get("name") == "Reconcile only Frontend under the TX host lock"

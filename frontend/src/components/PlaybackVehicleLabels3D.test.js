@@ -569,6 +569,51 @@ describe('PlaybackVehicleLabels3D 伤害数字落点', () => {
     expect(damage(wrapper).element.style.transform).toBe('translate3d(140px, 72px, 0)')
     wrapper.unmount()
   })
+
+  it('clearDamages / removeDamage / 卸载均清理 spawnDamage 的计时器，不留挂起 timer', async () => {
+    vi.useFakeTimers()
+    const { wrapper } = await mountedLabel()
+    const id1 = wrapper.vm.spawnDamage(7, 100, 2000)
+    wrapper.vm.spawnDamage(7, 200, 2000)
+    expect(vi.getTimerCount()).toBe(2)
+
+    wrapper.vm.removeDamage(id1)
+    expect(vi.getTimerCount()).toBe(1)
+
+    wrapper.vm.clearDamages()
+    expect(vi.getTimerCount()).toBe(0)
+
+    wrapper.vm.spawnDamage(7, 300, 2000)
+    wrapper.vm.spawnDamage(7, 400, 2000)
+    expect(vi.getTimerCount()).toBe(2)
+
+    wrapper.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('屏内高频 setLabels（每 33ms）不重复触发 getBoundingClientRect 强制重排', async () => {
+    vi.useFakeTimers()
+    const { wrapper, anchorEl } = await mountedLabel()
+    stubRect(wrapper.get('.pb-hp-bar').element, rect(108, 64, 24, 16))
+    let rectReads = 0
+    anchorEl.getBoundingClientRect = () => {
+      rectReads++
+      return rect(100, 40, 40, 60)
+    }
+    wrapper.vm.spawnDamage(7, 342, 2000)
+    await nextTick()
+    wrapper.vm.setAnchor(7, shownAnchor)
+    expect(rectReads).toBe(1)
+
+    // 模拟 10 帧高频 33ms 标签刷新
+    for (let i = 0; i < 10; i++) {
+      wrapper.vm.setLabels([{ ...hpRow(7), hp: { current: 800 - i * 10, pct: 80 - i, state: 'CURRENT' } }])
+      await nextTick()
+      wrapper.vm.setAnchor(7, { ...shownAnchor, x: 120 + i })
+    }
+    expect(rectReads).toBe(1)
+    wrapper.unmount()
+  })
 })
 
 it('late marks use accountId rather than scene eid and disappear with hidden tank labels', async () => {

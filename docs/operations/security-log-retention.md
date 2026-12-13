@@ -6,8 +6,8 @@
 两条硬线：
 
 - **普通日志 7 天**（`retention_period: 168h`）——product telemetry、backend debug、
-  AI 用量、APK 下载、Grafana 查询用的全部运行日志。这次整改**没有**把整个 observability
-  栈改成半年。
+  AI 用量、APK 下载、Grafana 查询用的全部运行日志；其余 observability 栈日志保持 7 天保留窗口，
+  不延长为半年。
 - **安全日志 190 天**（`4560h`）——只有带 `compliance="security"` 标签的流。
 
 ## 1. 什么算安全日志
@@ -73,7 +73,7 @@ code / state。删整个 `uri` 与整个响应头，才能让「不记录授权�
 | Alloy | [`deploy/tx/alloy/config.alloy`](../../deploy/tx/alloy/config.alloy) | `loki.process "compliance"`：给安全日志行打 `compliance` / `security_kind` 标签，其余照旧透传 |
 | Loki | [`deploy/observability/loki/loki-config.yml`](../../deploy/observability/loki/loki-config.yml) | 默认 `168h`，`retention_stream` 对 `{compliance="security"}` 用 `4560h` |
 
-本次整改**没有**新增任何公网端口：Caddy 仍是唯一公网入口，Keycloak 与 backend 仍走既有
+安全日志留存链路不新增任何公网端口：Caddy 仍是唯一公网入口，Keycloak 与 backend 仍走既有
 TX / WireGuard 拓扑。
 
 ## 5. 部署顺序（固定）

@@ -29,6 +29,7 @@ case "$CODE" in
 esac
 guard_min_supported "$ANDROID_MIN_SUPPORTED_VERSION_CODE" "$VERSION_CODE"
 guard_local_first_cutover "$ANDROID_MIN_SUPPORTED_VERSION_CODE" "$VERSION_CODE"
+guard_client_compare_cutover "$ANDROID_MIN_SUPPORTED_VERSION_CODE" "$VERSION_CODE"
 
 PROD_BRIDGE=""
 if [ -s "$PROD_JSON" ]; then

@@ -1,6 +1,6 @@
 # Observability 与产品用量
 
-dashboard 回答维护者的问题：谁使用了产品、打开了哪些功能、解析了多少份回放、用户点击了多少次最终 APK 下载按钮、消耗了多少 AI token，以及出现了哪些错误。没有新增告警或通知系统。
+dashboard 回答维护者的问题：谁使用了产品、打开了哪些功能、解析了多少份回放、用户点击了多少次最终 APK 下载按钮、消耗了多少 AI token，以及出现了哪些错误。不配置外部告警通知网关（如 Alertmanager / Webhook）；异常检测由 Prometheus `wotb-production-anomalies` 规则组与私有 DSH 只读巡检承担。
 
 ## 归属与拓扑
 

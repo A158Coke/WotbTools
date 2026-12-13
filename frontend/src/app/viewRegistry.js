@@ -24,7 +24,7 @@ const AdminSiteFeedbackPage = defineLazyView(() => import('../components/AdminSi
 const HistoryPage = defineLazyView(() => import('../components/HistoryPage.vue'))
 const TechnicalEvolutionPage = defineLazyView(() => import('../components/TechnicalEvolutionPage.vue'))
 const ContactPage = defineLazyView(() => import('../components/ContactPage.vue'))
-const AndroidDownloadPage = defineLazyView(() => import('../components/AndroidDownloadPage.vue'))
+const DownloadPage = defineLazyView(() => import('../components/DownloadPage.vue'))
 const SponsorPage = defineLazyView(() => import('../components/SponsorPage.vue'))
 const MorePage = defineLazyView(() => import('../components/MorePage.vue'))
 const AgentTankopediaPage = defineLazyView(() => import('../components/AgentTankopedia.vue'))
@@ -65,7 +65,7 @@ export const VIEW_COMPONENTS = Object.freeze({
   history: HistoryPage,
   'technical-evolution': TechnicalEvolutionPage,
   contact: ContactPage,
-  android: AndroidDownloadPage,
+  android: DownloadPage,
   sponsor: SponsorPage,
   'rating-docs': RatingDocsPage,
   'tournament-points': TournamentPointsPage,

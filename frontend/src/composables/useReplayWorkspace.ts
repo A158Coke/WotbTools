@@ -142,8 +142,6 @@ export function useReplayWorkspace(initialCapability: ReplayCapability = 'data')
           if (entry.state.sceneState === 'ready') {
             for (const stage of missedParseStages) emitPlaybackDiagnostic(observer, { stage, status: 'skipped' })
             if (entry.state.replayDigest) emitPlaybackDiagnostic(observer, { stage: 'replay.identity', digest: entry.state.replayDigest })
-          } else if (entry.state.sceneState === 'loading' && !entry.observers) {
-            emitPlaybackDiagnostic(observer, { stage: 'workspace.inflightTiming', status: 'unavailable' })
           }
         }
         if (entry.state.sceneState === 'ready' && entry.state.canonicalState === 'idle') {
@@ -151,21 +149,19 @@ export function useReplayWorkspace(initialCapability: ReplayCapability = 'data')
         }
         if (entry.state.sceneState !== 'loading') return entry.scenePromise
       } else {
-        if (observer) {
-          emitPlaybackDiagnostic(observer, { stage: 'workspace.cache', status: 'miss' })
-          entry.observers = new Set()
-        }
+        entry.observers = new Set()
+        if (observer) emitPlaybackDiagnostic(observer, { stage: 'workspace.cache', status: 'miss' })
         const controller = new AbortController()
         entry.sceneController = controller
         entry.state.sceneState = 'loading'
         const parse = async () => {
           replaySource = await import('../scene/replaySource.js')
           controller.signal.throwIfAborted()
-          const playback = await replaySource.loadFromLocalFile(file, controller.signal, observer ? event => {
-            if (!controller.signal.aborted) {
-              for (const current of entry.observers ?? []) emitPlaybackDiagnostic(current, event)
+          const playback = await replaySource.loadFromLocalFile(file, controller.signal, event => {
+            if (!controller.signal.aborted && entry.observers?.size) {
+              for (const current of entry.observers) emitPlaybackDiagnostic(current, event)
             }
-          } : undefined, digest => {
+          }, digest => {
             if (!controller.signal.aborted) entry.state.replayDigest = digest
           }, () => {
             if (!controller.signal.aborted) entry.state.sceneBytesRead = true
@@ -209,7 +205,12 @@ export function useReplayWorkspace(initialCapability: ReplayCapability = 'data')
       const parse = async () => {
         const bytes = await file.arrayBuffer()
         signal.throwIfAborted()
-        const canonical = await canonicalRuntime.parse(bytes, entry.state.scenePlayback ?? undefined, signal)
+        const canonical = await canonicalRuntime.parse(
+          bytes,
+          entry.state.scenePlayback ?? undefined,
+          signal,
+          { transfer: true, reloadBytes: () => file.arrayBuffer() },
+        )
         signal.throwIfAborted()
         Object.assign(entry.state, { canonical, canonicalError: null, canonicalState: 'ready' })
         return canonical

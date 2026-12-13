@@ -15,6 +15,7 @@ export interface R3dBParts {
   jumpBase: number | null
   sceneApi: SceneApiLike | null
   displayOpen: Ref<boolean>
+  closePortraitRoster?: () => void
   followFromRoster: (eid: number) => void
   hpPrefs: { showHp: boolean }
   labelPrefs: { showPlayerName: boolean; showTankName: boolean; showReload: boolean }
@@ -38,6 +39,7 @@ import { useSceneAnnotations } from '../composables/useSceneAnnotations.js'
 import { buildKillTicks, buildShotTicks, findNextShotTime, findPrevShotTime, rosterRideTarget } from '../utils/playbackShortcuts.ts'
 import { usePlaybackTransport } from '../composables/usePlaybackTransport.js'
 import { useSceneActivity } from '../composables/useSceneActivity'
+import { replayLab } from '../testing/bridge.js'
 import { useSceneFlyControls } from '../composables/useSceneFlyControls.js'
 import { detectWebGL } from '../scene/webglSupport.js'
 import { mapLabel } from '../utils/helpers.js'
@@ -67,7 +69,7 @@ const {
   getSceneApi: () => S.sceneApi,
   interactionReady: () => store.hasData && !settingsLocked.value,
   canOpen: () => store.cam !== 'recorder',
-  onOpen: () => { S.displayOpen.value = false },
+  onOpen: () => { S.displayOpen.value = false; S.closePortraitRoster?.() },
 })
 const playbackFacet = computed(() => store.playbackSession?.scenePlayback ?? null)
 const markerKindLabels = computed(() => ({
@@ -123,7 +125,7 @@ const transport = usePlaybackTransport({
   rideVehicle,
   isFlyMode: () => store.cam === 'free',
 })
-const renderActive = useSceneActivity(() => props.active)
+const renderActive = replayLab?.continuous ? computed(() => props.active) : useSceneActivity(() => props.active)
 const fly = useSceneFlyControls({
   setFlySpeed: (n) => S.sceneApi?.setFlySpeed(n),
   isActive: () => renderActive.value,

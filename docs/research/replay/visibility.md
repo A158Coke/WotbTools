@@ -1,6 +1,6 @@
 # 可见性证据笔记（真理性门禁 A）：录像者客户端视角的「点亮/失察」是否有可靠事件流证据
 
-> 日期：2026-08-13。探针：`java/wotb-core/src/test/java/com/wotb/core/VisibilitySignalProbeTest.java`（@Tag("probe")，不进 CI，无样本自动跳过）。
+> 日期：2026-08-13。探针：`java/wotb-core/src/test/java/com/wotb/core/VisibilitySignalProbeTest.java`（原 2026-08 服务端 Java parser 时期 `@Tag("probe")` 探针，已于 2026-10-02 随服务端解析器退役删除，不再适用于当前 `main`）。
 > 运行记录：`java/visibility-probe-run.log`（5 样本完整输出）。
 > 状态：**VERDICT = PARTIAL** —— 事件流中**不存在**可直接证明「录像者客户端当前点亮该敌人」的标志位；
 > 但存在两类**可靠交火锚点**（录像者命中某敌 / 某敌命中录像者 + 相机朝向），可作部分可信的点亮时刻证据。
@@ -126,7 +126,7 @@ LOST 事件对"敌人静止/死车/断包"全部误报，对"录像者实际失�
 | ③两模式一致 | 5 样本（随机/训练/supremacy）类型集与结论一致 | 满足（一致性无助于可见性） |
 | ④不因静止/断包误报 | gap 聚类必然误报（见 3.5 反例） | 不满足 |
 | ⑤解释 recreate/离场/阵亡/战斗结束 | type 4/5/33 可解释实体进出世界；leave≠阵亡；type 31 止于录像者阵亡；type 13/14 定战斗结束 | 满足（生命周期，非可见性） |
-| ⑥自动化测试 | VisibilitySignalProbeTest 可重复运行输出全部证据 | 满足 |
+| ⑥自动化测试 | VisibilitySignalProbeTest 可重复运行输出全部证据（原 2026-08 服务端 Java parser 时期探针，已于 2026-10-02 随服务端解析器退役删除，不再适用于当前 `main`） | 满足 |
 
 ## 5. 结论
 
@@ -149,6 +149,8 @@ LOST 事件对"敌人静止/死车/断包"全部误报，对"录像者实际失�
 
 ## 7. 运行方式
 
+> 注：`VisibilitySignalProbeTest` 属于 2026-08 服务端 Java parser 时期探针，已于 2026-10-02 随服务端解析器退役删除，以下 Maven 复跑命令不再适用于当前 `main`，仅保留作当时实验记录。
+
 ```powershell
 cd java
 $env:JAVA_HOME="$env:USERPROFILE.jdksjdk-21.0.1"
@@ -166,6 +168,6 @@ mvn -s settings.xml -pl wotb-core test -Dtest=VisibilitySignalProbeTest -Dsurefi
   子类型 47 的负载布局（`49 000000 ffffffff… 0000 <double> …`）与解析假设不符，解析在 quirky-length 阶段失败。
   这不影响本门禁结论（存活名册与点亮无关），但若团队后续要权威死亡时间线，需在上游 Rust Core
   （pin `deploy/agent/source.json`）侧确认该布局（原 Java 解析器已退役，不再修复）。
-- `java/wotb-core/src/test/java/com/wotb/core/TurretDirectionProbeTest.java`（并行门禁 B 产物）当时有两处编译错误
+- `java/wotb-core/src/test/java/com/wotb/core/TurretDirectionProbeTest.java`（并行门禁 B 产物；原 2026-08 服务端 Java parser 时期探针，已于 2026-10-02 随服务端解析器退役删除，不再适用于当前 `main`）当时有两处编译错误
   （缺 `import java.util.Set`；`.orElse(0).floatValue()` 对 double 解引用），已做最小修复（只补 import 与类型转换，
   未动其逻辑），以恢复 testCompile。

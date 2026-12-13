@@ -131,6 +131,17 @@ def to_webp(png: Path, out: Path) -> None:
     Image.open(png).save(out, "WEBP", lossless=True)
 
 
+def write_windows_icons(master: Path, assets: Path) -> None:
+    # 小视口截图可能受到浏览器最小窗口尺寸影响。整幅方形母图可稳定生成各档 DPI 图标。
+    with Image.open(master) as source:
+        if source.size != (1024, 1024):
+            raise ValueError("Expected the complete 1024px app icon")
+        icon = source.convert("RGBA").resize((256, 256), Image.Resampling.LANCZOS)
+    icon.save(assets / "icon.png")
+    sizes = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
+    icon.save(assets / "icon.ico", sizes=[(size, size) for size in sizes])
+
+
 def main() -> None:
     chrome = find_chrome()
     BRAND.mkdir(parents=True, exist_ok=True)
@@ -141,12 +152,11 @@ def main() -> None:
     (BRAND / "wotbtools-app-icon.svg").write_text(icon_svg, encoding="utf-8")
     (KEYCLOAK_IMG / "login-favicon.svg").write_text(icon_svg, encoding="utf-8")
 
-    rasterize(icon_svg, 256, 256, ASSETS / "icon.png", chrome)
     rasterize(icon_svg, 1024, 1024, ASSETS / "wotbtoolslogo.png", chrome)
+    write_windows_icons(ASSETS / "wotbtoolslogo.png", ASSETS)
     rasterize(icon_svg, 128, 128, BRAND / "_tmp-128.png", chrome)
     to_webp(BRAND / "_tmp-128.png", ASSETS / "wotbtoolslogo-128.webp")
     (BRAND / "_tmp-128.png").unlink()
-    Image.open(ASSETS / "icon.png").save(ASSETS / "icon.ico", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     shutil.copyfile(ASSETS / "wotbtoolslogo.png", KEYCLOAK_IMG / "wotbtoolslogo.png")
 
     densities = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}

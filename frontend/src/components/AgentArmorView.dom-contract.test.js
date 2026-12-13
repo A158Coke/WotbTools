@@ -7,7 +7,7 @@ const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)),
 const plateModel = read('../scene/viewer/armorPlateModel.ts') + '\n' + read('../scene/viewer/armorPenetrationScenes.ts')
 
 describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
-  const template = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
+  const template = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/ArmorCategoryFilters.vue'), read('./agent-armor/ArmorViewModes.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
   const kernel = [tankViewerSource(), read('../scene/viewer/turretRig.ts'), read('../scene/viewer/modelLifecycle.ts'), read('../scene/viewer/heatmap.ts'), read('../scene/viewer/judgment.ts'), read('../scene/viewer/judgmentClick.ts'), read('../scene/viewer/trajectoryCard.ts'), read('../scene/viewer/resultCardPosition.ts'), read('../scene/viewer/resultCardAnchor.ts'), read('../scene/viewer/diagnosticProbe.ts'), read('../scene/viewer/shotReplay.ts'), read('../scene/viewer/shotReplayMiss.ts'), read('../scene/viewer/debugUi.ts'), read('../scene/viewer/equipmentState.ts'), read('../scene/viewer/collisionView.ts'), read('../scene/viewer/viewerMath.ts'), read('../scene/viewer/dataLoader.ts'), read('../scene/viewer/aimInput.ts')].join('\n')
 
   it('内核 getElementById 的静态 ID 全部由模板提供', () => {
@@ -65,7 +65,7 @@ describe('AgentArmorView ↔ tankViewer DOM 契约', () => {
     expect(viewer).toMatch(/for \(const selector of \['#corner-tl', '#corner-tr', '#armor-display-panel']\)/)
     expect(template).toMatch(/const resultExpanded = ref\(!isShotPage\.value\)/)
     expect(template).toMatch(/watch\(isShotPage, shot => \{ resultExpanded\.value = !shot \}\)/)
-    expect(template).toMatch(/watch\(resultExpanded, \(\) => nextTick\(\(\) => viewer\?\.repositionResultCard\?\.\(\)\)\)/)
+    expect(template).toMatch(/watch\(\[resultExpanded, openSide\], \(\) => nextTick\(\(\) => viewer\?\.repositionResultCard\?\.\(\)\)\)/)
     expect(kernel).toMatch(/shotResultCardMetrics\(compactCard, shotResultCardScale\(/)
     const metrics = read('../utils/shotResultCardMetrics.js')
     expect(metrics).toMatch(/export function shotResultCardScale\(/)
@@ -120,7 +120,8 @@ describe('armor adjacent-shot teardown ownership', () => {
   it('guards shot handoff, shooter models and delayed callbacks after scene disposal', () => {
     expect(kernel).toMatch(/const shotGen = deps\.loadGen\.get\(\);\s*const currentShot = \(\) => !deps\.isDestroyed\(\) && shotGen === deps\.loadGen\.get\(\);/)
     expect(kernel).toMatch(/fetchReplayShots\(\)\.then\(d => \{\s*if \(!currentShot\(\)\) return;/)
-    expect(kernel).toMatch(/const sd = arr\[0\], (?:gltf|sModel) = arr\[1\];\s*if \(!currentShot\(\)\) \{ ml\.disposeDetachedModel\((?:gltf\?\.scene|sModel)\); return null;/)
+    expect(kernel).toMatch(/const sd = cached \?\? await fetchTankData\(tid\) as TankData;\s*if \(!currentShot\(\)\) return null;/)
+    expect(kernel).toMatch(/const sModel = await new Promise<THREE\.Group>\([\s\S]*?\n\s*}\);\s*if \(!currentShot\(\)\) \{ ml\.disposeDetachedModel\(sModel\); return null;/)
     expect(kernel).toContain('if (!status.destroyed) callback();')
     expect(kernel).toContain('pendingTimers.forEach(window.clearTimeout)')
     expect(kernel).toMatch(/function showShotError\(msg(?:: string)?\)(?:: void)? \{\s*if \(isDestroyed\(\)\) return;/)
@@ -169,10 +170,8 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(frame.indexOf('captureAttachmentDepth')).toBeLessThan(frame.indexOf('S.renderer.render('))
     expect(loop).toMatch(/far = S\.appearance\.garageFarPlane\(S\.camera, 30\);/)
   })
-  it('worldOverviewMode 命中/脱靶分支同置、每发重置（MISS 早返回回归）', () => {
-    const missStart = kernel.indexOf('const isMiss = !s.target_name;')
-    expect(missStart).toBeGreaterThan(-1)
-    expect(kernel).toMatch(/const isMiss = !s\.target_name;\s*if \(isMiss\) \{[\s\S]*?renderMissShotAnnotation\((?:deps|missDeps)/)
+  it('worldOverviewMode 在每发重置，脱靶和地形爆炸进入轨迹视图', () => {
+    expect(kernel).toMatch(/const trajectoryOnly = [^;]+\|\| isTerrainBlast\(s\);\s*if \(trajectoryOnly\) \{[\s\S]*?renderMissShotAnnotation\((?:deps|missDeps)/)
     expect(kernel).toMatch(/window\.__worldPenMode = true;\s*deps\.setWorldOverviewMode\(true\);/)
     expect(kernel).toMatch(/window\.__worldPenMode = false;[\s\S]{0,160}deps\.setWorldOverviewMode\(false\);/)
   })
@@ -189,7 +188,7 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(shot.via[0][0]).toBeCloseTo(-180, 9)
     expect(shot.via[1][0]).toBeCloseTo(3.5, 9)
     expect(shotBallisticLength(shot)).toBeCloseTo(before, 9)
-  })
+  }, 30000) // 首次动态 import 整个 tankViewer 图；全量并行 transform 饱和时 10s 默认值会抖动超时。
   it('dollyZoomFov 纯函数与视锥锚点回归', async () => {
     const { dollyZoomFov } = await import('../scene/tankViewer.ts')
     expect(dollyZoomFov(30, true)).toBeCloseTo(50, 6)
@@ -266,7 +265,8 @@ describe('dolly-zoom world-overview scope guard', () => {
     expect(read('./AgentArmorView.vue')).toMatch(/id="armor-result-legend"/)
     expect(kernel).toMatch(/setResultLegendVisible\(!collisionMode\)/)
     expect(kernel).toMatch(/if \(!collisionMode\) cvs\.resetArmorFilters\(\);/)
-    expect(read('./AgentArmorView.vue')).toMatch(/id="armor-filters"/)
+    expect(read('./AgentArmorView.vue')).toContain('<ArmorCategoryFilters />')
+    expect(read('./agent-armor/ArmorCategoryFilters.vue')).toMatch(/id="armor-filters"/)
     expect(kernel).toMatch(/const hiddenCategories(?:: Record<ArmorCategory, boolean>)? = \{ primary: false, spaced: false, external: false \}/)
     expect(kernel).toMatch(/function applyCategoryFilters\(/)
     expect(kernel).toMatch(/if \(QP\.get\('heatmap'\) !== '0' && !penetrationMode && !collisionMode\)/)

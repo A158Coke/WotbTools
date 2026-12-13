@@ -2,7 +2,7 @@ import Ajv2020 from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
 import standaloneCode from 'ajv/dist/standalone/index.js'
 import { _ } from 'ajv/dist/compile/codegen/index.js'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import SwaggerParser from '@apidevtools/swagger-parser'
 import { fileURLToPath } from 'node:url'
 
@@ -36,12 +36,6 @@ await writeFile(errorCodesOutput,
   `// GENERATED FILE - DO NOT EDIT MANUALLY. Source: contracts/http/openapi.yaml\nexport const API_ERROR_CODES = ${JSON.stringify(errorCodes)} as const\n`,
   'utf8')
 
-// Compile once at generation time: WebView CSP never needs runtime eval/new Function.
-const ajv = new Ajv2020({ allErrors: true, strict: false, code: { source: true, esm: true, formats: _`formats` } })
-addFormats(ajv)
-ajv.addSchema({ ...schema, $id: 'wotb-playback' }, 'playback')
-ajv.addSchema({ ...schema, $id: 'wotb-api-error', $ref: '#/$defs/ApiError' }, 'api-error')
-const exports = { validator: 'playback', apiErrorValidator: 'api-error' }
 function responseDefinitions(root) {
   const definitions = {}
   function add(name) {
@@ -60,46 +54,122 @@ function responseDefinitions(root) {
   add(root)
   return definitions
 }
-for (const name of ['BattleDataRequest', 'BattleDataAdminSummary', 'BattleDataAdminPage', 'BattleDataAdminDetail', 'TournamentEvent', 'TournamentConfig', 'TournamentStandings', 'TournamentDayView',
-  'TournamentDefaultRules', 'TournamentRuleSource',
-  'TournamentAudit', 'TournamentRecognitionPermit', 'TournamentRecognitionResult',
-  'TournamentHistoricalPreview', 'TournamentHistoricalPreviewRequest', 'TournamentHistoricalState',
-  'TournamentCsvImportPreview', 'TournamentDataSource',
-  'OnboardingReceipt', 'SaveOnboardingReceipt',
-  'HallOfFamePage', 'HallOfFameRecord', 'PersonalHallOfFameRecord',
-  'HofVehicleOption', 'HofAdminPage', 'HofAdminAuditPage', 'Mark3CreateResult', 'Mark3SubmissionSummary', 'Mark3UserStatus', 'Mark3LeaderboardPage', 'Mark3AdminPage', 'Mark3AdminDetail', 'Mark3ReplayEvidence', 'HofUploadResponse',
-  'UserProfile', 'AdminUserPage', 'AdminUserDetail', 'DeleteUsersResponse',
-  'CreateAiReviewFeedbackResponse', 'AdminAiReviewFeedbackPage', 'AdminAiReviewFeedbackDetail',
-  'CreateSiteFeedbackResponse', 'AdminSiteFeedbackPage', 'AdminSiteFeedbackDetail',
-  'MySiteFeedbackPage', 'MySiteFeedbackThread', 'SiteFeedbackReply', 'SiteFeedbackUnreadCount',
-  'HundredLeaderboardPage', 'HundredCreateResult', 'HundredSubmissionSummary', 'HundredUserStatus',
-  'HundredAdminPage', 'HundredAdminDetail', 'HundredReplayEvidence', 'BulkDeleteResult',
-  'CreatorLevel', 'CreatorNameRequest', 'BackendHealth',
-  'RecommendationType', 'RecommendationCategory', 'RecommendationCard', 'RecommendationDetail',
-  'RecommendationSaveRequest', 'RecommendationCategoryRequest', 'RecommendationMetadata',
-  'BroadcastSeason', 'BroadcastCategory', 'BroadcastReplay', 'BroadcastNode', 'BroadcastIndex', 'BroadcastSeasonView', 'BroadcastSeasonContents', 'BroadcastTimedCategoryView', 'BroadcastTimedReplaySave', 'BroadcastDeletionPreview', 'BroadcastSeasonCreate', 'BroadcastSeasonUpdate', 'BroadcastCategoryCreate', 'BroadcastNodeCreate', 'BroadcastReplaySave']) {
-  if (!components[name]) continue
-  const id = `tournament-${name}`
-  ajv.addSchema({ $schema: schema.$schema, $id: id, $ref: `#/$defs/${name}`, $defs: responseDefinitions(name) }, id)
-  exports[`${name[0].toLowerCase()}${name.slice(1)}Validator`] = id
+
+// Split compiled standalone validators by feature domain so Rollup can co-locate
+// each domain's Ajv code with its lazy-loaded route instead of hoisting all ~1 MB
+// into the startup router chunk, while contract-validators.js stays a pure barrel.
+const VALIDATOR_GROUPS = {
+  core: [
+    { exportName: 'apiErrorValidator', id: 'api-error', schemaId: 'wotb-api-error', schemaName: 'ApiError' },
+    'BackendHealth', 'BattleDataRequest', 'CreateSiteFeedbackResponse',
+    'OnboardingReceipt', 'SaveOnboardingReceipt',
+    'RecommendationCategory', 'SiteFeedbackUnreadCount', 'UserProfile',
+  ],
+  playback: [
+    { exportName: 'validator', id: 'playback', schemaId: 'wotb-playback', schemaName: 'BattlePlaybackDataset' },
+  ],
+  creators: [
+    'CreatorLevel', 'CreatorNameRequest',
+    'RecommendationType', 'RecommendationCard', 'RecommendationDetail',
+    'RecommendationSaveRequest', 'RecommendationCategoryRequest', 'RecommendationMetadata',
+  ],
+  'site-feedback': [
+    'AdminSiteFeedbackPage', 'AdminSiteFeedbackDetail',
+    'MySiteFeedbackPage', 'MySiteFeedbackThread', 'SiteFeedbackReply',
+  ],
+  admin: [
+    'BattleDataAdminSummary', 'BattleDataAdminPage', 'BattleDataAdminDetail',
+    'AdminUserPage', 'AdminUserDetail', 'DeleteUsersResponse',
+    'CreateAiReviewFeedbackResponse', 'AdminAiReviewFeedbackPage', 'AdminAiReviewFeedbackDetail',
+  ],
+  'hall-of-fame': [
+    'HallOfFamePage', 'HallOfFameRecord', 'PersonalHallOfFameRecord',
+    'HofVehicleOption', 'HofAdminPage', 'HofAdminAuditPage',
+    'Mark3CreateResult', 'Mark3SubmissionSummary', 'Mark3UserStatus', 'Mark3LeaderboardPage',
+    'Mark3AdminPage', 'Mark3AdminDetail', 'Mark3ReplayEvidence', 'HofUploadResponse',
+    'HundredLeaderboardPage', 'HundredCreateResult', 'HundredSubmissionSummary', 'HundredUserStatus',
+    'HundredAdminPage', 'HundredAdminDetail', 'HundredReplayEvidence', 'BulkDeleteResult',
+  ],
+  'tournament-points': [
+    'TournamentEvent', 'TournamentConfig', 'TournamentStandings', 'TournamentDayView',
+    'TournamentDefaultRules', 'TournamentRuleSource',
+    'TournamentAudit', 'TournamentRecognitionPermit', 'TournamentRecognitionResult',
+    'TournamentHistoricalPreview', 'TournamentHistoricalPreviewRequest', 'TournamentHistoricalState',
+    'TournamentCsvImportPreview', 'TournamentDataSource',
+  ],
+  'league-broadcasts': [
+    'BroadcastSeason', 'BroadcastCategory', 'BroadcastReplay', 'BroadcastNode', 'BroadcastIndex',
+    'BroadcastSeasonView', 'BroadcastSeasonContents', 'BroadcastTimedCategoryView',
+    'BroadcastTimedReplaySave', 'BroadcastDeletionPreview', 'BroadcastSeasonCreate',
+    'BroadcastSeasonUpdate', 'BroadcastCategoryCreate', 'BroadcastNodeCreate', 'BroadcastReplaySave',
+  ],
 }
-// Ajv's ESM mode still emits a CommonJS reference for its Unicode length helper.
-// Keep the generated module loadable directly in browsers and Android's strict CSP.
-const validators = standaloneCode(ajv, exports)
-  .replaceAll('require("ajv/dist/runtime/ucs2length").default', 'ucs2length')
-  .replaceAll('require("ajv/dist/runtime/equal").default', 'equal')
-if (/\brequire\s*\(/.test(validators)) {
-  throw new Error('Generated validator contains an unmapped CommonJS runtime helper')
+
+function compileValidatorGroup(entries) {
+  // Compile once at generation time: WebView CSP never needs runtime eval/new Function.
+  const ajv = new Ajv2020({ allErrors: true, strict: false, code: { source: true, esm: true, formats: _`formats` } })
+  addFormats(ajv)
+  const groupExports = {}
+  for (const entry of entries) {
+    const spec = typeof entry === 'string'
+      ? {
+          exportName: `${entry[0].toLowerCase()}${entry.slice(1)}Validator`,
+          id: `tournament-${entry}`,
+          schemaId: `tournament-${entry}`,
+          schemaName: entry,
+        }
+      : entry
+    if (!components[spec.schemaName]) continue
+    ajv.addSchema({
+      $schema: schema.$schema,
+      $id: spec.schemaId,
+      $ref: `#/$defs/${spec.schemaName}`,
+      $defs: responseDefinitions(spec.schemaName),
+    }, spec.id)
+    groupExports[spec.exportName] = spec.id
+  }
+  // Ajv's ESM mode still emits a CommonJS reference for its Unicode length helper.
+  // Keep the generated module loadable directly in browsers and Android's strict CSP.
+  const code = standaloneCode(ajv, groupExports)
+    .replaceAll('require("ajv/dist/runtime/ucs2length").default', 'ucs2length')
+    .replaceAll('require("ajv/dist/runtime/equal").default', 'equal')
+  if (/\brequire\s*\(/.test(code)) {
+    throw new Error('Generated validator contains an unmapped CommonJS runtime helper')
+  }
+  const imports = ['// GENERATED FILE - DO NOT EDIT MANUALLY. Source: contracts/http/openapi.yaml']
+  if (/\bformats\b/.test(code)) imports.push("import { fullFormats as formats } from 'ajv-formats/dist/formats.js';")
+  // Node native ESM and Vite interoperate differently with these CJS default exports.
+  if (/\bucs2length\b/.test(code)) {
+    imports.push("import unicodeLengthModule from 'ajv/dist/runtime/ucs2length.js';")
+    imports.push('const ucs2length = unicodeLengthModule.default ?? unicodeLengthModule;')
+  }
+  if (/\bequal\b/.test(code)) {
+    imports.push("import equalModule from 'ajv/dist/runtime/equal.js';")
+    imports.push('const equal = equalModule.default ?? equalModule;')
+  }
+  return {
+    exportNames: Object.keys(groupExports),
+    source: `${imports.join('\n')}\n${code}\n`,
+  }
 }
-await writeFile(new URL('../src/api/generated/contract-validators.js', import.meta.url),
-  '// GENERATED FILE - DO NOT EDIT MANUALLY. Source: contracts/http/openapi.yaml\n'
-  + "import { fullFormats as formats } from 'ajv-formats/dist/formats.js';\n"
-  + "import unicodeLengthModule from 'ajv/dist/runtime/ucs2length.js';\n"
-  + "import equalModule from 'ajv/dist/runtime/equal.js';\n"
-  // Node native ESM and Vite interoperate differently with this CJS default export.
-  + 'const ucs2length = unicodeLengthModule.default ?? unicodeLengthModule;\n'
-  + 'const equal = equalModule.default ?? equalModule;\n'
-  + validators + '\n', 'utf8')
+
+const validatorsDir = new URL('../src/api/generated/validators/', import.meta.url)
+await mkdir(validatorsDir, { recursive: true })
+const expectedFiles = new Set(Object.keys(VALIDATOR_GROUPS).map(name => `${name}.js`))
+for (const existing of await readdir(validatorsDir)) {
+  if (existing.endsWith('.js') && !expectedFiles.has(existing)) {
+    await unlink(new URL(existing, validatorsDir))
+  }
+}
+const barrelLines = ['// GENERATED FILE - DO NOT EDIT MANUALLY. Source: contracts/http/openapi.yaml']
+for (const [groupName, entries] of Object.entries(VALIDATOR_GROUPS)) {
+  const { exportNames, source: groupSource } = compileValidatorGroup(entries)
+  await writeFile(new URL(`${groupName}.js`, validatorsDir), groupSource, 'utf8')
+  if (exportNames.length > 0) {
+    barrelLines.push(`export { ${exportNames.join(', ')} } from './validators/${groupName}.js';`)
+  }
+}
+await writeFile(new URL('../src/api/generated/contract-validators.js', import.meta.url), `${barrelLines.join('\n')}\n`, 'utf8')
 
 // contracts/android-native-bridge.json → TS。响应类型只作消费方 guard 的收窄目标，不能当 transport 的断言。
 const bridgeContract = JSON.parse(await readFile(new URL('../../contracts/android-native-bridge.json', import.meta.url), 'utf8'))

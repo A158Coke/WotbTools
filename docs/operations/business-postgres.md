@@ -10,7 +10,7 @@ state          /opt/wotb-tx/postgres-business-tofu-state  /opt/wotb-tx/postgres-
 port           127.0.0.1:25432                          127.0.0.1:15432
 volume         business_postgres_data                   keycloak_postgres_data
 Docker volume  deploy_business_postgres_data             deploy_keycloak_postgres_data
-marker         business-postgres.tofu-provisioned       keycloak.tofu-provisioned
+marker         business-postgres.tofu-provisioned       —（keycloak.tofu-provisioned 由 infra/tofu/keycloak 的 deploy/tx/keycloak-tofu.sh 写入）
 ```
 
 业务表永不位于 `keycloak-postgres`，且任何业务表都不在 Flyway 之外创建。
@@ -70,23 +70,23 @@ Business PostgreSQL 只通过 loopback 管理端口与 WireGuard 私网 endpoint
 
 ## TX 开通顺序
 
-单 service 的 Deploy（`service=business-postgres`）与单 root 的 Tofu Apply
-（`root=business-postgres`）把这套顺序拆开；没有 `all` 选择器：
+`.github/workflows/business-postgres.yml` 不提供 `workflow_dispatch.inputs` 拆分选择器；其单 job（`business_postgres`）在同一把 TX 宿主锁会话中顺序执行 runtime 阶段（调用 `deploy/tx/deploy.sh` 并设置 `WOTB_DEPLOY_SERVICE=business-postgres`）与 OpenTofu 阶段：
 
 ```text
-Deploy 路径（deploy/tx/deploy.sh）
+Runtime 阶段（deploy/tx/deploy.sh，WOTB_DEPLOY_SERVICE=business-postgres）
 1. 校验输入，并用 owner fragments 渲染 Compose 文档
 2. 启动 business-postgres runtime，等待 pg_isready
 
-`.github/workflows/business-postgres.yml` 中的 OpenTofu 阶段（同一 TX host-lock 会话）
-3. TX 本地 OpenTofu init -lockfile=readonly / validate / saved plan
-4. plan safety 校验
-5. apply 精确保存的 plan
-6. second plan
-7. 要求完全干净（no-op）的 second plan
-8. 写 root-only 的 /opt/wotb-tx/business-postgres.tofu-provisioned marker
+OpenTofu 阶段（.github/workflows/business-postgres.yml 同一 TX host-lock 会话）
+3. 校验 /opt/wotb-tx/postgres-business-tofu-state 与非空 terraform.tfstate 预先存在
+4. TX 本地 OpenTofu fmt -check / init -lockfile=readonly / validate / saved plan
+5. plan safety 校验
+6. apply 精确保存的 plan
+7. second plan
+8. 要求完全干净（no-op）的 second plan
+9. 写 root-only 的 /opt/wotb-tx/business-postgres.tofu-provisioned marker
 
-该 marker 是 OpenTofu 完成后的状态凭证，不是 Deploy 路径的前置条件；首次 bootstrap 或 marker 缺失时，Deploy 仍先启动并健康检查 PostgreSQL，再由 OpenTofu 阶段写入 marker。
+该 marker 是 OpenTofu 完成后的状态凭证，不是 Runtime 阶段的前置条件；首次 bootstrap 或 marker 缺失时，先由 deploy.sh 启动并健康检查 PostgreSQL，再由 OpenTofu 阶段写入 marker。
 ```
 
 独立 workflow 在同一把宿主锁会话中排序运行时阶段与 OpenTofu 阶段。第二次 plan 不干净即
@@ -94,8 +94,8 @@ workflow 失败。未知 resource address、破坏性动作与预期之外的更
 GitHub Actions 从不连接数据库：它只通过 SSH 传输 root，由 TX 宿主调用
 `127.0.0.1:25432` 上的 provider。
 
-Tofu Apply lane 显式串接每个 provisioning 步骤，绝不从 `||` 列表中调用 provisioning helper，
-因为以那种方式调用的函数内 bash 会禁用 `errexit`，否则脏 plan 会被忽略。
+workflow 远程 SSH 脚本以顶层 `set -Eeuo pipefail` 顺序执行全部 runtime、OpenTofu
+provisioning 与 marker 写入步骤，任何一步非零退出都会立即中止，不会跳过脏 plan 或校验失败。
 
 ## 运行时检查
 
@@ -124,7 +124,7 @@ Tofu Apply lane 显式串接每个 provisioning 步骤，绝不从 `||` 列表�
 
 1. 生成新密码并设置 `TX_BUSINESS_DB_PASSWORD` secret。
 2. 递增 `TX_BUSINESS_DB_PASSWORD_VERSION`。
-3. 运行 `business-postgres` target。
+3. 运行 `.github/workflows/business-postgres.yml` workflow。
 
 plan 必须只包含一次对 `postgresql_role.control_api` 的原地 `update`，这是唯一被接受的
 create 之外变更。第二次 plan 随后必须完全 no-op。`delete`+`create` 替换会被拒绝，因为它
@@ -204,7 +204,7 @@ bash infra/tofu/postgres-business/test-validate-plan.sh          # plan-policy f
 bash scripts/ci/test-postgres-business-tofu-contract.sh          # root/workflow/deploy contract
 bash deploy/test-business-postgres-runtime.sh                    # disposable PostgreSQL 18 + real provider + backup/restore
 bash deploy/test-tx-runtime-config.sh                            # Compose + isolation + provisioning order
-mvn -pl wotb-web -Dtest=HofOwnershipMigrationTest test           # empty-database Flyway build and HoF properties
+cd java && mvn -s settings.xml -pl wotb-web -Dtest=HofOwnershipMigrationTest test  # empty-database Flyway build and HoF properties
 ```
 
 `deploy/test-business-postgres-runtime.sh` 把 provider mirror 到临时目录，对一次性

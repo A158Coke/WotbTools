@@ -1,4 +1,6 @@
 import { assetProvider } from './assetProvider.js'
+import { isEqualizerMode } from './playback/equalizerMode.js'
+import { isTerrainBlast } from '../utils/shotResultClass.js'
 
 export { assetProvider }
 
@@ -9,15 +11,165 @@ export type ShotViewerInput = {
   index?: unknown
   shooter_tank_id?: number | null
   target_tank_id?: number | null
+  target_eid?: number | null
+  target_name?: string | null
+  hit_flags?: number | null
+  hit_token?: string | null
+  terrain_impact?: object | null
   shell_id?: number | null
   shooter_config_idx?: number | null
   target_config_idx?: number | null
   shell_slot?: number | null
   is_author?: boolean | null
+  /** 调用方在当前回放里捕获的战斗模式；不从跨标签页共享存储反读。 */
+  gameMode?: string | null
 }
 
 
 const tankDataInflight = new Map()
+export const READONLY_JSON_CACHE_MAX = 96
+
+interface ReadonlyJsonInflight {
+  controller: AbortController
+  waiters: number
+  promise: Promise<unknown>
+}
+
+const readonlyJsonCache = new Map<string, unknown>()
+const readonlyJsonInflight = new Map<string, ReadonlyJsonInflight>()
+
+function abortReasonOf(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('Aborted', 'AbortError')
+}
+
+function readonlyJsonCacheKey(suffix: string): string {
+  try {
+    const base = typeof assetProvider.url === 'function' ? assetProvider.url('') : ''
+    if (base) return `${base}::${suffix}`
+  } catch { /* assetBase 未配置时退回逻辑键 */ }
+  return suffix
+}
+
+function putReadonlyJsonCache(key: string, value: unknown): void {
+  if (value == null) return
+  readonlyJsonCache.delete(key)
+  readonlyJsonCache.set(key, value)
+  while (readonlyJsonCache.size > READONLY_JSON_CACHE_MAX) {
+    const oldest = readonlyJsonCache.keys().next().value
+    if (oldest === undefined) break
+    readonlyJsonCache.delete(oldest)
+  }
+}
+
+function fetchReadonlyJsonCached<T>(
+  cacheSuffix: string,
+  load: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) return Promise.reject(abortReasonOf(signal))
+  const key = readonlyJsonCacheKey(cacheSuffix)
+  if (readonlyJsonCache.has(key)) {
+    const hit = readonlyJsonCache.get(key)
+    readonlyJsonCache.delete(key)
+    readonlyJsonCache.set(key, hit)
+    return Promise.resolve(hit as T)
+  }
+  let inflight = readonlyJsonInflight.get(key)
+  if (!inflight) {
+    const controller = new AbortController()
+    const entry: ReadonlyJsonInflight = {
+      controller,
+      waiters: 0,
+      promise: Promise.resolve(null),
+    }
+    entry.promise = load(controller.signal).then(
+      (value) => {
+        if (readonlyJsonInflight.get(key) === entry) {
+          readonlyJsonInflight.delete(key)
+          putReadonlyJsonCache(key, value)
+        }
+        return value
+      },
+      (error) => {
+        if (readonlyJsonInflight.get(key) === entry) readonlyJsonInflight.delete(key)
+        throw error
+      },
+    )
+    // 防止所有等待方中途取消后底层 abort 变成未处理 rejection。
+    void entry.promise.catch(() => {})
+    readonlyJsonInflight.set(key, entry)
+    inflight = entry
+  }
+  const active = inflight
+  active.waiters++
+  if (!signal) {
+    return (active.promise as Promise<T>).finally(() => {
+      active.waiters = Math.max(0, active.waiters - 1)
+    })
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const release = () => {
+      active.waiters = Math.max(0, active.waiters - 1)
+      signal.removeEventListener('abort', onAbort)
+    }
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      release()
+      if (active.waiters === 0 && readonlyJsonInflight.get(key) === active) {
+        readonlyJsonInflight.delete(key)
+        active.controller.abort(abortReasonOf(signal))
+      }
+      reject(abortReasonOf(signal))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    ;(active.promise as Promise<T>).then(
+      (value) => {
+        if (settled) return
+        settled = true
+        release()
+        resolve(value)
+      },
+      (error) => {
+        if (settled) return
+        settled = true
+        release()
+        reject(error)
+      },
+    )
+  })
+}
+
+export function fetchTankJsonCached<T = Record<string, unknown>>(
+  tid: TankId,
+  signal?: AbortSignal,
+): Promise<T> {
+  return fetchReadonlyJsonCached<T>(
+    `tank:${String(tid)}`,
+    (sig) => assetProvider.json<T>(`/tank/${String(tid)}.json`, { signal: sig }),
+    signal,
+  )
+}
+
+export function fetchSuspensionJsonCached<T = Record<string, unknown>>(
+  tid: TankId,
+  signal?: AbortSignal,
+): Promise<T> {
+  return fetchReadonlyJsonCached<T>(
+    `suspension:${String(tid)}`,
+    (sig) => assetProvider.json<T>(`/suspension/${String(tid)}.json`, { signal: sig }),
+    signal,
+  )
+}
+
+export function clearReadonlyJsonCache(): void {
+  for (const entry of readonlyJsonInflight.values()) {
+    entry.controller.abort(new DOMException('Cache cleared', 'AbortError'))
+  }
+  readonlyJsonInflight.clear()
+  readonlyJsonCache.clear()
+}
 
 function isMissingTankModules(error: unknown, nation: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
@@ -258,30 +410,34 @@ const SHOTS_TTL_MS = 30 * 60 * 1000
 
 export async function shotViewerQuery(shot: ShotViewerInput) {
   const shooterTank = shot.shooter_tank_id || 0
-  const tank = shot.target_tank_id || shooterTank
+  const targetTank = isTerrainBlast(shot) && shooterTank ? 0 : (shot.target_tank_id || 0)
+  const tank = targetTank || shooterTank
   if (!tank) return null
-  let hit: { cfg: number; idx: number } | null = null
+  const reportedConfig = shot.shooter_config_idx
+  let shooterConfig = reportedConfig != null && Number.isSafeInteger(reportedConfig) && reportedConfig >= 0
+    ? reportedConfig : null
+  let matchedShellIndex: number | null = null
   if (shot.shell_id && shooterTank) {
     try {
       const data = await fetchShotTankData(shooterTank)
       const configs = data.configs || []
-      const pinned = Number.isInteger(shot.shooter_config_idx) ? configs[shot.shooter_config_idx as number] : null
-      const pinnedShell = (pinned?.shell_global_ids || []).indexOf(shot.shell_id)
-      if (pinnedShell >= 0) hit = { cfg: shot.shooter_config_idx as number, idx: pinnedShell }
-      for (let ci = configs.length - 1; !hit && ci >= 0; ci--) {
-        const idx = (configs[ci].shell_global_ids || []).indexOf(shot.shell_id)
-        if (idx >= 0) hit = { cfg: ci, idx }
-      }
+      if (shooterConfig == null && configs.length === 1) shooterConfig = 0
+      const config = shooterConfig == null ? null : configs[shooterConfig]
+      const index = config?.shell_global_ids?.indexOf(shot.shell_id) ?? -1
+      if (index >= 0) matchedShellIndex = index
     } catch { /* Keep the existing slot fallback when local inputs are unavailable. */ }
   }
-  const shellIdx = hit ? hit.idx : (shot.is_author && shot.shell_slot != null) ? shot.shell_slot : null
+  const shellIdx = matchedShellIndex ?? (shot.is_author ? shot.shell_slot : null)
+  const targetConfig = targetTank ? shot.target_config_idx : shooterConfig
   return {
     view: 'agent-armor', tank: String(tank),
     ...(shooterTank ? { shooter: String(shooterTank) } : {}),
     shot: String(shot.index),
     ...(shellIdx != null ? { shell: String(shellIdx) } : {}),
-    ...(hit ? { scfg: String(hit.cfg) } : {}),
-    ...(shot.target_config_idx != null ? { config: String(shot.target_config_idx) } : {}),
+    ...(shooterConfig != null ? { scfg: String(shooterConfig) } : {}),
+    ...(targetConfig != null ? { config: String(targetConfig) } : {}),
+    // 射击复现自动识别并驾齐驱：模式由调用方从当前回放显式传入，命中时装甲查看器按客户端静态系数缩放。
+    ...(isEqualizerMode(shot.gameMode) ? { equalize: '1' } : {}),
     world: '1', heatmap: '1',
   }
 }
@@ -299,8 +455,8 @@ export function shotBallisticLength(shot: { ball_a?: unknown; via?: unknown; bal
   return len
 }
 
-export function storeShotsForViewer(shots: unknown, meta: { battleStartRaw?: number } = {}) {
-  const payload = JSON.stringify({ at: Date.now(), shots, battleStartRaw: meta.battleStartRaw ?? 0 })
+export function storeShotsForViewer(shots: unknown, meta: { battleStartRaw?: number; gameMode?: string } = {}) {
+  const payload = JSON.stringify({ at: Date.now(), shots, battleStartRaw: meta.battleStartRaw ?? 0, gameMode: meta.gameMode ?? '' })
   try {
     localStorage.setItem(SHOTS_KEY, payload)
   } catch { /* 配额/隐私模式：剩余通道兜底 */ }
@@ -319,7 +475,8 @@ export async function fetchReplayShots() {
       const at = Array.isArray(parsed) ? 0 : parsed.at || 0
       if (Array.isArray(shots) && shots.length && Date.now() - at < SHOTS_TTL_MS) {
         const start = Array.isArray(parsed) ? 0 : Number(parsed.battleStartRaw)
-        return { shots, battleStartRaw: Number.isFinite(start) ? start : 0 }
+        const gameMode = Array.isArray(parsed) || typeof parsed.gameMode !== 'string' ? '' : parsed.gameMode
+        return { shots, battleStartRaw: Number.isFinite(start) ? start : 0, gameMode }
       }
     } catch { /* 损坏条目按下个通道处理 */ }
   }

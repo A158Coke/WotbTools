@@ -5,6 +5,8 @@ import {
   authorShellAt, bucketedRtSize, createLoadRetry,
   markPickBoundsStale, mountedShell, reticleAimDirection, spacedBufferUv, spacedRectOf,
 } from './armorHighlight.js'
+import { equalizerHighlightFactors } from './armorHighlightPolicy.js'
+import { isEqualizerMode } from './equalizerMode.js'
 
 const AP = { type: 'ap', penetration: 200, caliber: 100 }
 const CONFIG = { shell_global_ids: [32362, 32618], shells: [AP, { type: 'ap_cr', penetration: 300 }], caliber: 105 }
@@ -63,6 +65,68 @@ describe('armorEquipmentCoeffs', () => {
     expect(armorEquipmentCoeffs(AP, [103], [])).toEqual({ penMul: 1.06, thickMul: 1 })
     expect(armorEquipmentCoeffs({ type: 'he' }, [103], [110])).toEqual({ penMul: 1.07, thickMul: 1.04 })
     expect(armorEquipmentCoeffs(AP, [110], [103])).toEqual({ penMul: 1, thickMul: 1 })
+  })
+
+  it('并驾齐驱系数与校准弹/强化装甲叠乘', () => {
+    expect(armorEquipmentCoeffs(AP, [103], [110], { penMul: 2.83, thickMul: 3.1 }))
+      .toEqual({ penMul: 1.06 * 2.83, thickMul: 1.04 * 3.1 })
+    expect(armorEquipmentCoeffs(AP, [], [], { penMul: 1, thickMul: 1 })).toEqual({ penMul: 1, thickMul: 1 })
+  })
+})
+
+describe('equalizerHighlightFactors（并驾齐驱自动识别）', () => {
+  const tierEqualizer = [{ vehicle_id: 849, armor_factor: 3.1, piercing_power_factor: 2.83 }]
+
+  it('只认 game_mode 的完整 equalizer token；大小写不敏感', () => {
+    expect(isEqualizerMode('pure_equalizer')).toBe(true)
+    expect(isEqualizerMode('PURE_EQUALIZER')).toBe(true)
+    expect(isEqualizerMode('pure-equalizer')).toBe(true)
+    expect(isEqualizerMode('equalizer_tournament')).toBe(true)
+    expect(isEqualizerMode('pure_equalizer_x')).toBe(true)
+    expect(isEqualizerMode('not_equalizerish')).toBe(false)
+    expect(isEqualizerMode('regular')).toBe(false)
+    expect(isEqualizerMode('')).toBe(false)
+    expect(isEqualizerMode(null)).toBe(false)
+  })
+
+  it('逐场 TIER_EQUALIZER_DATA 不按 tank_id/eid 关联：无 VEHICLE_LIST 映射时回落静态 CSV', () => {
+    // 三个编号域互不相同：车型 111/112，逐场条目 222/333，实体 eid 444/555。
+    const perBattle = [
+      { vehicle_id: 222, armor_factor: 3.1, piercing_power_factor: 2.83 },
+      { vehicle_id: 333, armor_factor: 4.2, piercing_power_factor: 3.5 },
+    ]
+    expect(equalizerHighlightFactors({
+      gameMode: 'pure_equalizer', tierEqualizer: perBattle,
+      authorTankId: 111, targetTankId: 112,
+      authorStatic: { penetration: 1.15 }, targetStatic: { armor: 1.2 },
+    })).toEqual({ penMul: 1.15, thickMul: 1.2 })
+  })
+
+  it('逐场 id 数值碰巧等于车型 id 时也不取用（防止取错车）', () => {
+    expect(equalizerHighlightFactors({
+      gameMode: 'pure_equalizer',
+      tierEqualizer: [{ vehicle_id: 849, armor_factor: 3.1, piercing_power_factor: 2.83 }],
+      authorTankId: 849, targetTankId: 849,
+      authorStatic: { penetration: 1.15 }, targetStatic: { armor: 1.15 },
+    })).toEqual({ penMul: 1.15, thickMul: 1.15 })
+  })
+
+  it('非 Equalizer 模式或无任何系数时不缩放（fail-closed）', () => {
+    expect(equalizerHighlightFactors({
+      gameMode: 'regular', tierEqualizer,
+      authorTankId: 849, targetTankId: 849,
+      authorStatic: { penetration: 2.83 }, targetStatic: { armor: 3.1 },
+    })).toEqual({ penMul: 1, thickMul: 1 })
+    expect(equalizerHighlightFactors({
+      gameMode: 'pure_equalizer', tierEqualizer: [],
+      authorTankId: 1001, targetTankId: 1001,
+      authorStatic: null, targetStatic: null,
+    })).toEqual({ penMul: 1, thickMul: 1 })
+    expect(equalizerHighlightFactors({
+      gameMode: 'pure_equalizer', tierEqualizer: [],
+      authorTankId: 1001, targetTankId: 1001,
+      authorStatic: { penetration: 0 }, targetStatic: { armor: -1 },
+    })).toEqual({ penMul: 1, thickMul: 1 })
   })
 })
 

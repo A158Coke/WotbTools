@@ -531,24 +531,26 @@ it('诊断订阅共享相同 Promise，失效后忽略迟到事件', async () =>
 })
 
 
-it('先前诊断订阅结束后，无诊断的新共享请求明确报告 timing 不可用', async () => {
+it('无诊断请求在途时，后续带诊断的共享订阅者仍可实时收到后续诊断事件（不报 timing 不可用）', async () => {
   holder.state = newReplay()
   const ws = useReplayWorkspace()
   const file = makeFiles(1)[0]
   parser.raw.mockReset().mockResolvedValueOnce({ vehicles: [] })
   await ws.playbackSession.loadScene(file, () => {})
   ws.playbackSession.invalidate(file)
-  let finish
+  let finish, report
   parser.raw.mockImplementationOnce((_file, _signal, observer) => {
-    expect(observer).toBeUndefined()
+    report = observer
     return new Promise(resolve => { finish = resolve })
   })
   const task = ws.playbackSession.loadScene(file)
   const events = []
   expect(ws.playbackSession.loadScene(file, event => events.push(event))).toBe(task)
   expect(events).toContainEqual({ stage: 'workspace.cache', status: 'shared-inflight' })
-  expect(events).toContainEqual({ stage: 'workspace.inflightTiming', status: 'unavailable' })
+  expect(events.some(e => e.stage === 'workspace.inflightTiming')).toBe(false)
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+  report({ stage: 'first.parse', durationMs: 12 })
+  expect(events).toContainEqual({ stage: 'first.parse', durationMs: 12 })
   finish({ vehicles: [] })
   await task
 })

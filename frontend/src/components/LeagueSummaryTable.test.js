@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import LeagueSummaryTable from './LeagueSummaryTable.vue'
 import { CW_DIM_KEYS } from '../utils/playerSummaryMerge.js'
 
@@ -161,5 +162,22 @@ describe('LeagueSummaryTable', () => {
     const rowsOut = wrapper.findAll('tbody tr')
     expect(rowsOut.at(0).find('input').element.value).toBe('Alpha')
     expect(rowsOut.at(1).find('input').element.value).toBe('TeamA')
+  })
+
+  it('tablewrap supports keyboard scrolling and toggles scroll-hint on overflow', async () => {
+    const wrapper = mount(LeagueSummaryTable, {
+      props: { title: 'T', rows: [teamRow()], columns: SUMMARY_COLS, teamNames: {} },
+      global: { mocks: { $t: key => key } }
+    })
+    const wrap = wrapper.get('.tablewrap')
+    expect(wrap.attributes('tabindex')).toBe('0')
+    expect(wrapper.find('.scroll-hint').exists()).toBe(false)
+    Object.defineProperty(wrap.element, 'clientWidth', { value: 360, configurable: true })
+    Object.defineProperty(wrap.element, 'scrollWidth', { value: 620, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    const hint = wrapper.get('.scroll-hint')
+    expect(wrap.attributes('aria-describedby')).toBe(hint.attributes('id'))
+    wrapper.unmount()
   })
 })

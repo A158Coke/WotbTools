@@ -25,21 +25,44 @@
 } >> "$GITHUB_STEP_SUMMARY"
 
 source scripts/android-release/delta-observe.sh
-if [[ -n ${DELTA_RESULTS:-} ]]; then delta_diag replicas "$DELTA_RESULTS"; fi
-if [[ ${STEP_PREFLIGHT_RELEASEACTION_OR_NA:-} == already-published ]]; then
+staging_failure() {
+  local step=$1 outcome=$2 reason=$3
+  case "$outcome" in
+    failure)
+      delta_diag record "$step" failure --reason "$reason"
+      delta_diag job-failure "$step" "$reason"
+      return 0 ;;
+    cancelled)
+      delta_diag record "$step" cancelled --reason interrupted_unknown
+      delta_diag job-failure "$step" interrupted_unknown
+      return 0 ;;
+    *) return 1 ;;
+  esac
+}
+if staging_failure tx_config "${CONFIG_OUTCOME:-}" tx_host_key_missing ||
+   staging_failure budget "${BUDGET_OUTCOME:-}" staging_identity_failed ||
+   staging_failure prepare "${DELTA_OUTCOME:-}" prepare_failed ||
+   staging_failure distribution "${RESOLVE_OUTCOME:-}" immutable_unavailable ||
+   staging_failure staging_write "${STAGING_WRITE_OUTCOME:-}" staging_write_failed ||
+   staging_failure staging_tx1 "${TX1_OUTCOME:-}" staging_transfer_failed ||
+   staging_failure staging_tx2 "${TX2_OUTCOME:-}" staging_transfer_failed ||
+   staging_failure staging_readback "${READBACK_OUTCOME:-}" staging_readback_failed ||
+   staging_failure staging_handoff "${HANDOFF_OUTCOME:-}" handoff_failed; then
+  if [[ $JOB_STATUS == cancelled ]]; then
+    delta_diag finish incomplete interrupted_unknown --incomplete
+  else
+    delta_diag finish failed
+  fi
+elif [[ ${STEP_PREFLIGHT_RELEASEACTION_OR_NA:-} == already-published && $JOB_STATUS == success ]]; then
   delta_diag finish already_published already_published --evidence "$RUNNER_TEMP/prod-version.json"
-elif [[ ${READBACK_OUTCOME:-} == success ]]; then
+elif [[ ${READBACK_OUTCOME:-} == success && $JOB_STATUS == success ]]; then
   evidence="$RUNNER_TEMP/prod-staging-verify.json"
   if jq -e '(.patches // []) | length > 0' "$evidence" >/dev/null; then state=staged_delta; else state=staged_full_only; fi
-  delta_diag finish "$state" --evidence "$evidence"
+  delta_diag finish "$state" "$state" --evidence "$evidence"
 elif [[ ${JOB_STATUS:-} == cancelled ]]; then
   delta_diag finish incomplete interrupted_unknown --incomplete
-elif [[ ${BUDGET_OUTCOME:-} == failure || ${READBACK_OUTCOME:-} == failure || ${RESOLVE_OUTCOME:-} == failure ]]; then
-  delta_diag finish failed
-elif [[ ${STAGING_WRITE_OUTCOME:-} == failure ]]; then
-  delta_diag record staging_write failure --reason staging_write_failed
-  delta_diag finish failed
 else
+  delta_diag job-failure stage mandatory_gate_failed
   delta_diag finish failed mandatory_gate_failed
 fi
 delta_diag summary >> "$GITHUB_STEP_SUMMARY"

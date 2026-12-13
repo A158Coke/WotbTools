@@ -85,7 +85,7 @@ reject bash "$publish"
 DOWNLOAD_NAME=$apk DOWNLOAD_SHA=$sha bash "$install"
 bash "$publish"
 jq -n --arg url "https://wotbtools.com/download/android/$patch" --arg sha "$patch_sha" \
-  '{patches:[{url:$url,sha256:$sha,size:5}]}' > delta-publish.json
+  '{patches:[{fromVersionCode:1002002,fromSha256:$sha,url:$url,sha256:$sha,size:5}]}' > delta-publish.json
 reject bash "$publish"
 DOWNLOAD_NAME=$patch DOWNLOAD_SHA=$patch_sha bash "$install"
 bash "$publish"
@@ -98,9 +98,29 @@ reject bash "$verify" --replica stable-aliyun "$patch" 5 "$patch_sha"
 FIXTURE_ROUTE=aliyun reject bash "$verify" --replica stable "$patch" 5 "$patch_sha"
 export DELTA_DIAGNOSTICS="$tmp/distribution-diagnostics.json" DELTA_PHASE=publish
 BAD_ROUTE=$patch reject bash "$publish"
-jq -e '.steps.publish_aliyun_patch.outcome == "success" and
-       .steps.publish_stable_patch.reason == "public_verify_failed" and
-       .steps.publish_stable_patch.exitCode > 0' "$DELTA_DIAGNOSTICS" >/dev/null
+jq -e '.publishPatches | to_entries | length == 1' "$DELTA_DIAGNOSTICS" >/dev/null
+jq -e '.publishPatches[] | .aliyun.outcome == "success" and
+       .stable.outcome == "failure" and .stable.exitCode > 0' "$DELTA_DIAGNOSTICS" >/dev/null
+# Check all eight per-patch results survive one attempt and later patches
+# are just as mandatory as the first.
+for code in 1001999 1002000 1002001; do
+  extra="wotbtools-android-delta-$code-1002003-$patch_sha.vcdiff"
+  cp patch "release-staging/$extra"
+  DOWNLOAD_NAME=$extra DOWNLOAD_SHA=$patch_sha bash "$install"
+  jq --arg url "https://wotbtools.com/download/android/$extra" --arg sha "$patch_sha" --argjson code "$code" \
+    '.patches += [{fromVersionCode:$code,fromSha256:$sha,url:$url,sha256:$sha,size:5}] | .patches |= sort_by(.fromVersionCode)' \
+    delta-publish.json > delta-publish.tmp
+  mv delta-publish.tmp delta-publish.json
+done
+bash "$publish"
+jq -e '.publishPatches | length == 4 and all(.[]; .aliyun.outcome == "success" and .stable.outcome == "success")' \
+  "$DELTA_DIAGNOSTICS" >/dev/null
+for code in 1002000 1002002; do
+  name="wotbtools-android-delta-$code-1002003-$patch_sha.vcdiff"
+  printf 'wrong' > "release-staging/$name"
+  reject bash "$publish"
+  cp patch "release-staging/$name"
+done
 printf 'wrong' > "release-staging/$patch"
 reject bash "$publish"
 reject env DOWNLOAD_NAME=$patch DOWNLOAD_SHA=$patch_sha bash "$install"

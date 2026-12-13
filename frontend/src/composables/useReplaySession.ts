@@ -13,6 +13,7 @@ export interface PendingRemove {
 export function useReplaySession(initialCapability: ReplayCapability = 'data') {
   const files = ref<File[]>([])
   const selectionRevision = ref(0)
+  const batchRevision = ref(0)
   const demoFile = shallowRef<File | null>(null)
   const isDemoSelection = computed(() => demoFile.value != null
     && files.value.length === 1 && toRaw(files.value[0]) === demoFile.value && isOfficialDemo(demoFile.value))
@@ -74,10 +75,12 @@ export function useReplaySession(initialCapability: ReplayCapability = 'data') {
     if (!id) return null
     const match = /^r(\d+)$/.exec(id)
     if (!match) return null
-    return files.value[Number.parseInt(match[1], 10)] ?? null
+    const file = files.value[Number.parseInt(match[1], 10)]
+    return file ? toRaw(file) : null
   })
 
   function replaceSelection(next: File[]) {
+    batchRevision.value++
     demoFile.value = null
     files.value = next
     selectionRevision.value++
@@ -169,7 +172,7 @@ export function useReplaySession(initialCapability: ReplayCapability = 'data') {
   }, { immediate: true })
 
   return {
-    files, selectionRevision, isDemoSelection, loading, error, resp, activeTab, pendingRemove,
+    files, selectionRevision, batchRevision, isDemoSelection, loading, error, resp, activeTab, pendingRemove,
     analysis, analysisActive,
     playerCols, aggCols, aggStats,
     replayBatch, parsedBattles, singleReplay, currentBattleId, dataViewMode,

@@ -1,0 +1,66 @@
+name: Release / Android Delta Backfill
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      baseline:
+        required: true
+        type: string
+      apply:
+        required: true
+        type: boolean
+
+jobs:
+  backfill:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Check out the approved release policy and immutable tags
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+      - name: Reconstruct, distribute and optionally publish the delta
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          BASELINE_VERSION: ${{ inputs.baseline }}
+          APPLY_BACKFILL: ${{ inputs.apply }}
+          PRODUCTION_INPUT_PATHS: |
+            .github/workflows/android-release.yml
+            .github/workflows/android-backfill.yml
+            scripts/android-release/**
+            contracts/android-delta-baselines.json
+            contracts/android-delta-evidence/**
+            deploy/tx/install-staging-evidence.sh
+            deploy/assets/verify-android-download.sh
+            deploy/assets/install-android-download.sh
+            deploy/check-production-freshness.sh
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          ALI_HOST: ${{ secrets.ANDROID_DOWNLOAD_SSH_HOST }}
+          ALI_USER: ${{ secrets.ANDROID_DOWNLOAD_SSH_USER }}
+          ALI_PORT: ${{ vars.ANDROID_DOWNLOAD_SSH_PORT || '22' }}
+          ALI_KEY: ${{ secrets.ANDROID_DOWNLOAD_SSH_KEY }}
+          ALI_HOST_KEY: ${{ vars.ANDROID_DOWNLOAD_SSH_HOST_PUBLIC_KEY }}
+          TSINGHUA_CLOUD_TOKEN: ${{ secrets.TSINGHUA_CLOUD_TOKEN }}
+          TX1_SSH_HOST: ${{ secrets.TX_VPS_HOST }}
+          TX1_SSH_USER: ${{ secrets.TX_VPS_USER }}
+          TX1_SSH_PORT: ${{ secrets.TX_VPS_PORT }}
+          TX1_SSH_KEY: ${{ secrets.TX_VPS_SSH_KEY }}
+          TX1_SSH_HOST_KEY: ${{ vars.TX1_SSH_HOST_PUBLIC_KEY }}
+          TX2_SSH_HOST: ${{ secrets.TX2_VPS_HOST }}
+          TX2_SSH_USER: ${{ secrets.TX2_VPS_USER }}
+          TX2_SSH_PORT: ${{ secrets.TX2_VPS_PORT }}
+          TX2_SSH_KEY: ${{ secrets.TX2_VPS_SSH_KEY }}
+          TX2_SSH_HOST_KEY: ${{ vars.TX2_SSH_HOST_PUBLIC_KEY }}
+        shell: bash
+        run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/backfill-delta.sh"
+      - name: Retain delta backfill distribution results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-delta-backfill-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backfill-distribution.json
+          if-no-files-found: ignore
+          retention-days: 7

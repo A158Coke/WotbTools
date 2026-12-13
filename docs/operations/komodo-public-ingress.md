@@ -74,13 +74,13 @@ Yecao 上不以公网方式发布任何 Komodo 相关内容；Core 只在 WireGu
 `CMD ["caddy","run",…]` 而没有 ENTRYPOINT，直接传 `validate …` 会被 runc 当成可执行文件名
 （`exec: "validate": executable file not found in $PATH`）：
 
-- `wotbtools.com` → `wotb-frontend:80`
-- `auth.wotbtools.com` → `keycloak:8080`
+- `wotbtools.com` → 主站默认 `handle` 代理至双节点加权池 `{$CADDY_FRONTEND_UPSTREAM} {$CADDY_FRONTEND_PEER}`（`lb_policy weighted_round_robin 2 8`，`/version.json` 主动健康检查；生产注入 TX1 `10.20.0.1:8081` weight 2 + TX2 `10.20.0.3:8081` weight 8，`wotb-frontend:80` 仅为默认回滚值）；`/agent-assets/*` 代理至固定 COS 上游 `https://wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com`；`/download/android/*.apk` 与 `*.vcdiff` 302 重定向至清华云分享下载链接
+- `auth.wotbtools.com` → 默认 `handle` 代理至 `{$CADDY_KEYCLOAK_UPSTREAM}`（生产注入 `10.20.0.1:8080`，`keycloak:8080` 仅为默认回滚值）；另保留 Caddy 自响应的 `/android/oauth/callback` 与 `/.well-known/assetlinks.json`
 - `monitor.wotbtools.com` → `10.20.0.2:3000`
 - `komodo.wotbtools.com` → `10.20.0.2:9120`
-- `www.wotbtools.com` → 永久重定向到 `https://wotbtools.com`
+- `www.wotbtools.com` → 永久重定向到 `https://wotbtools.com{uri}`
 - TX 本地的 `/_wotb/ready` readiness 面仍然存在
-- 任何位置都**没有 Yecao 公网地址**，且没有已评审集合之外的上游
+- 任何位置都**没有 Yecao 公网地址**（`45.136.14.101`），且没有已评审集合之外的上游
 
 只有在此之后，它才通过 compose service 定义运行真正的 `caddy validate`。PR CI（`ci-caddy.yml`）
 调用完全相同的入口，因此 pull request 验证的内容就是生产 stage 的内容。本地 fixture 位于

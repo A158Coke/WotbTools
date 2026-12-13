@@ -1,8 +1,9 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fmtDuration } from '../utils/helpers.js'
 import { stableSortRows } from '../utils/tableSort.js'
+import { useHorizontalOverflow } from '../composables/useHorizontalOverflow.ts'
 import PlayerCardList from './PlayerCardList.vue'
 import StatStrip from './StatStrip.vue'
 
@@ -82,6 +83,15 @@ function onCardSort({ key, desc }) {
   sortKey.value = key
   sortReverse.value = desc
 }
+
+const tableWrap = ref(null)
+const tableEl = ref(null)
+const scrollHintId = useId()
+const { hasHorizontalOverflow } = useHorizontalOverflow(tableWrap, tableEl, [
+  () => props.layout,
+  () => props.shownCols,
+  () => props.aggregate,
+])
 </script>
 
 <template>
@@ -95,14 +105,16 @@ function onCardSort({ key, desc }) {
       :sort-desc="sortReverse"
       @sort="onCardSort"
     />
-    <div v-show="layout !== 'cards'" class="tablewrap">
-      <table>
+    <div v-show="layout !== 'cards'" ref="tableWrap" class="tablewrap" tabindex="0" role="region"
+         :aria-label="$t('result.base_summary_title')"
+         :aria-describedby="hasHorizontalOverflow ? scrollHintId : undefined">
+      <table ref="tableEl">
         <thead><tr>
           <th v-for="c in shownCols" :key="c.key" @click="sortBy(c)" :title="c.key === 'survival_time_avg' ? $t('agg_labels.survival_time_avg_tip') : undefined">{{ $t('agg_labels.' + c.key) }}{{ arrow(c.key) }}</th>
         </tr></thead>
         <tbody>
           <tr v-for="(row, i) in sorted" :key="i" :class="row.team === 1 ? 't1' : 't2'">
-            <td v-for="c in shownCols" :key="c.key">
+            <td v-for="c in shownCols" :key="c.key" :title="c.key === 'nickname' ? String(row.cells[c.key] ?? '') : undefined">
               <span v-if="c.key === 'survival_time_avg'">{{ fmtDuration(row.cells[c.key], t) }}</span>
               <span v-else-if="PERCENT_KEYS.has(c.key)">{{ percentCell(row.cells[c.key]) }}</span>
               <span v-else-if="RATE_KEYS.has(c.key)">{{ rateCell(row.cells[c.key]) }}</span>
@@ -112,6 +124,6 @@ function onCardSort({ key, desc }) {
         </tbody>
       </table>
     </div>
-    <p v-show="layout !== 'cards'" class="scroll-hint">{{ $t('result.scroll_hint') }}</p>
+    <p v-if="layout !== 'cards' && hasHorizontalOverflow" :id="scrollHintId" class="scroll-hint">{{ $t('result.scroll_hint') }}</p>
   </div>
 </template>

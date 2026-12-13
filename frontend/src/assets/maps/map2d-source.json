@@ -2,7 +2,7 @@
  "schemaVersion": 2,
  "contentGeneratedAt": "2026-10-16T10:49:34Z",
  "indexSha256": "ab06115bd1893ed0c3fb3b59429cba877e5fb026afeb1689522d70837c05a807",
- "mapsDigest": "84ccf1ddb13dc89ba539a609707ca135ba27b12917a9b0a38cc2360c018061d5",
+ "mapsDigest": "b331eddfd1a5269bae4b9c7b2a45054e66018bb2c1f336ed2a6a144c44f4364f",
  "recipe": {
   "canonDim": 1254,
   "quality": 90,
@@ -104,6 +104,12 @@
   "neptune": {
    "file": "normandy.webp",
    "sha256": "056f4cf117178779ab4d77ea684b0ab7c86856c6f39fbe92613dd7c780806465"
+  },
+  "picada": {
+   "file": "picada.webp",
+   "sha256": "9960e92bf0d01e6f2e520bb4a3b0ada21943caa5cf0dae451501b887e2404be1",
+   "contentGeneratedAt": "2026-12-12T15:08:44Z",
+   "indexSha256": "b62cc385aa50b01312c4d9009c7a91ed6f4a0b778cfaacb7cde4f331aaace08e"
   },
   "pliego": {
    "file": "castilla.webp",

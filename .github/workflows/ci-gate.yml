@@ -146,6 +146,7 @@ jobs:
       ai_service: ${{ steps.filter.outputs.ai_service }}
       frontend: ${{ steps.filter.outputs.frontend }}
       keycloak: ${{ steps.filter.outputs.keycloak }}
+      windows: ${{ steps.filter.outputs.windows }}
       android: ${{ steps.filter.outputs.android }}
       observability: ${{ steps.filter.outputs.observability }}
       deployment: ${{ steps.filter.outputs.deployment }}
@@ -265,6 +266,12 @@ jobs:
     with:
       base_sha: ${{ needs.pr_identity.outputs.base_sha }}
       head_sha: ${{ needs.pr_identity.outputs.head_sha }}
+  windows:
+    needs: [pr_identity, changes]
+    if: needs.changes.outputs.windows == 'true'
+    uses: ./.github/workflows/ci-windows.yml
+    with:
+      head_sha: ${{ needs.pr_identity.outputs.head_sha }}
   android:
     needs: [pr_identity, changes]
     if: needs.changes.outputs.android == 'true'
@@ -359,6 +366,7 @@ jobs:
       - ai_service
       - frontend
       - keycloak
+      - windows
       - android
       - observability
       - deployment

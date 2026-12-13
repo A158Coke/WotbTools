@@ -92,9 +92,7 @@ jobs:
       - name: Maven verify for Business API and dependencies
         working-directory: java
         shell: bash
-        run: |
-          set -euo pipefail
-          mvn --batch-mode --no-transfer-progress -s settings-ci.xml -Dmaven.repo.local=.m2repo -pl wotb-web -am verify
+        run: python3 ../scripts/ci/preflight/leaf.py maven-verify
   http_contract:
     name: HTTP contract
     # Frontend 与 Business API 同时受影响时，完整 HTTP 契约检查由 Frontend owner
@@ -128,4 +126,4 @@ jobs:
         run: pnpm run api:fixture
       - name: Runtime contract tests
         working-directory: frontend
-        run: pnpm exec vitest run src/api/contract-runtime.test.ts
+        run: python3 ../scripts/ci/preflight/leaf.py api-runtime

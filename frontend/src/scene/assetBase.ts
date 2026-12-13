@@ -56,7 +56,8 @@ function withDataset(origin: string): string {
 }
 
 export function assetOrigin(): string {
-  if (isAndroidRuntime()) return ANDROID_ASSET_BASE
+  if (isAndroidRuntime() || (typeof location !== 'undefined' && location.protocol === 'wotbtools:'
+    && typeof window !== 'undefined' && window.wotbWindowsAuth)) return ANDROID_ASSET_BASE
   if (cachedOrigin !== null) return cachedOrigin
   const q = searchParams().get('assets')
   const store = browserStorage()

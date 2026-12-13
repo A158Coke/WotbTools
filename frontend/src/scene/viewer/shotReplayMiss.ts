@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { SHOT_RESULT, isTerrainBlast, shotResultClass } from '../../utils/shotResultClass.js'
 import { createScreenSpacePolyline, disposeOverlayObject } from './overlayStroke.js'
 import { ANNOTATION_COLORS, cssHex } from './shotResultPalette.js'
 import { poseFromYPR } from '../glbRig.js'
@@ -23,6 +24,7 @@ interface MissShotDeps {
 interface LoadedShooter {
   sd: TankData | null
   sModel: THREE.Object3D
+  gunNode: THREE.Object3D
   breechGunLocal: THREE.Vector3 | null
 }
 
@@ -30,12 +32,17 @@ interface MissShotCtx {
   s: ReplayShot
   QP: { get(name: string): string | null }
   currentShot(): boolean
-  loadShooterModel(tid: number, opts: { logTag: string; applyPose(sModel: THREE.Object3D): void }): Promise<LoadedShooter | null>
+  loadShooterModel(tid: number, opts: { configIndex?: number | null; applyPose(sModel: THREE.Object3D): void }): Promise<LoadedShooter | null>
   poseShooterTurretGun(sModel: THREE.Object3D | null, sd: TankData | null, turretYaw: number | null | undefined, launchVelocity: Vec3 | null | undefined, yaw: number, pitch: number, roll: number, gunPitch: number | null, gunYawRel: number, configIdx: number | null | undefined): void
 }
 
 export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): void {
     const { s, currentShot, loadShooterModel, poseShooterTurretGun } = ctx
+    const unattributed = shotResultClass(s) === SHOT_RESULT.UNATTRIBUTED
+    const terrainBlast = isTerrainBlast(s)
+    const resultLabel = terrainBlast ? '地形爆炸' : unattributed ? '命中归属未知' : '脱靶'
+    const damageLabel = terrainBlast ? `DMG ${s.damage ?? '—'} · HE BLAST`
+      : unattributed ? 'DMG — · 命中归属未知' : 'DMG 0 · MISS'
 
                         deps.setWorldOverviewMode(true);
                         const sTS2 = s.shooter_tick_samples || [];
@@ -44,9 +51,9 @@ export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): 
                             if (!sHit2 || Math.abs(cand.dt ?? NaN) < Math.abs(sHit2.dt ?? NaN)) sHit2 = cand;
                         }
                         const shooterPos2 = sHit2 ? sHit2.pos : s.shooter_pos;
-                        if (!shooterPos2) { deps.showShotError('脱靶弹缺少射手位置（shooter_pos）'); return; }
-                        const ba = s.ball_a || null, bb = s.ball_b || null;
-                        if (!ba || !bb || !(ba[0] || ba[1] || ba[2])) { deps.showShotError('脱靶弹缺少弹道数据（ball_a/ball_b）'); return; }
+                        if (!shooterPos2) { deps.showShotError('射击缺少射手位置（shooter_pos）'); return; }
+                        const ba = s.ball_a || null, bb = s.terrain_impact?.impact_point ?? s.ball_b ?? null;
+                        if (!ba || !bb || !(ba[0] || ba[1] || ba[2])) { deps.showShotError('射击缺少弹道数据（ball_a/ball_b）'); return; }
                         deps.dbgReset();
                         const mcx = (ba[0] + bb[0]) / 2, mcy = (ba[1] + bb[1]) / 2, mcz = (ba[2] + bb[2]) / 2;
                         deps.ml.models.tankModel.visible = false;
@@ -54,7 +61,7 @@ export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): 
                         const shooterTid2 = parseInt(deps.QP.get('shooter') ?? '', 10);
                         if (shooterTid2 > 0) {
                             loadShooterModel(shooterTid2, {
-                                logTag: '[world-miss]',
+                                configIndex: s.shooter_config_idx,
                                 applyPose: function(sModel: THREE.Object3D) {
                                     const sYaw2 = sHit2 ? sHit2.yaw : 0;
                                     sModel.quaternion.copy(poseFromYPR(sYaw2, sHit2?.pitch ?? 0, sHit2 ? sHit2.roll : 0));
@@ -82,11 +89,7 @@ export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): 
                                 }
                                 try {
                                     if (breechGunLocal2 && window.__worldAnno) {
-                                        const gunNodes2: THREE.Object3D[] = [];
-                                        sModel.traverse(function(n: THREE.Object3D) {
-                                            if (!gunNodes2.length && /^gun_\d+$/.test(n.name || '')) gunNodes2.push(n);
-                                        });
-                                        const gunNode2 = gunNodes2[0];
+                                        const gunNode2 = res.gunNode;
                                         if (gunNode2) {
                                             gunNode2.updateMatrixWorld(true);
                                             const bpos = breechGunLocal2.clone().applyMatrix4(gunNode2.matrixWorld);
@@ -109,6 +112,8 @@ export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): 
                                         }
                                     }
                                 } catch (e) { console.warn('[world-miss] muzzle marker failed:', e); }
+                            }).catch(error => {
+                                if (currentShot()) deps.showShotError(String(error));
                             });
                         }
                         if (window.__worldAnno) {
@@ -203,14 +208,14 @@ export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): 
                         deps.getControls().update();
                         const st2 = document.getElementById('turret-controls');
                         const flgM = s.hit_flags || 0;
-                        if (st2) { st2.innerHTML = deps.shotErrorHtml() + '<div class="ctrl-row"><b>World View — Shot #' + s.index + ' (脱靶)</b></div>' +
+                        if (st2) { st2.innerHTML = deps.shotErrorHtml() + '<div class="ctrl-row"><b>World View — Shot #' + s.index + ' (' + resultLabel + ')</b></div>' +
                             (function() {
                                 const t4 = s.is_author ? '作者' : (s.shooter_team === 'enemy' ? '敌方' : (s.shooter_team === 'ally' ? '我方' : ''));
                                 return '<div class="ctrl-row">Shooter: <b style="color:var(--yellow);">' + (s.shooter_name || '—') + '</b>' + (t4 ? ' · ' + t4 : '') + '</div>' +
                                 '<div class="ctrl-row" style="font-size:10px;">搭载: 射手 ' + deps.eqBadge(s.shooter_equipment) +
                                 (s.target_equipment || s.game_hit_result !== undefined ? ' · 目标 ' + deps.eqBadge(s.target_equipment) : '') + '</div>';
                             })() +
-                            '<div class="ctrl-row">DMG 0 · MISS · 弦长 ' + chordM.toFixed(0) + 'm</div>' +
+                            '<div class="ctrl-row">' + damageLabel + ' · 弦长 ' + chordM.toFixed(0) + 'm</div>' +
                             (s.terrain_impact ? '<div class="ctrl-row" style="font-size:10px;color:var(--blue);">落点材质类: ' +
                                 s.terrain_impact.material + (function() {
                                     const td = s.terrain_impact.terminal_dir;

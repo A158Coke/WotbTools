@@ -1,7 +1,7 @@
 # Grafana OpenTofu root
 
-This root owns six dashboard API resources: five product dashboards and WotbTools Engineering Overview. Canonical JSON is under `deploy/observability/grafana/dashboards`; Prometheus/Loki datasources remain file-provisioned. The default home is Active users.
+本 OpenTofu root 管理 Grafana organization 1 下的 6 个 dashboard API 资源：5 个产品可观测性面板与 WotbTools Engineering Overview。权威 JSON 位于 `deploy/observability/grafana/dashboards`；Prometheus 与 Loki datasource 保持只读文件 provisioning；默认首页由 `deploy/docker-compose.prod.yml` 的 `GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH` 环境变量指定为 `wotbtools-active-users`。
 
-Dashboard deletion and replacement are unrestricted desired-state changes, with no allowlist. Datasource deletes remain prohibited. PR validation has no production credentials or state; the owner workflow applies an exact saved plan against `/opt/wotb/grafana-tofu-state/terraform.tfstate` and requires a clean second plan.
+受管 dashboard 的删除与替换属于允许的期望状态变更，不设白名单；任何 datasource 删除或替换仍然禁止。PR 校验不接触生产凭据与生产 state；生产 observability workflow 基于 Yecao 持久化本地 state `/opt/wotb/grafana-tofu-state/terraform.tfstate` 应用精确保存的 plan，并要求第二次 plan 完全无变更（no-op）。
 
-See [ownership and recovery](../../../docs/architecture/grafana-opentofu.md) and [telemetry semantics](../../../docs/operations/observability.md). Never delete the state or Grafana volume to rebuild dashboards.
+归属边界与恢复流程见[Grafana OpenTofu 边界](../../../docs/architecture/grafana-opentofu.md)，指标与日志语义见[可观测性运维文档](../../../docs/operations/observability.md)。严禁为重建面板而删除本地 state 或 Grafana 数据卷。

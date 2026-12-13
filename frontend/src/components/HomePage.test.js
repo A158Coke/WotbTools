@@ -84,7 +84,7 @@ beforeEach(() => {
 })
 
 describe('home version changes', () => {
-  it('links to the mainline endpoint regardless of the catalog array order', async () => {
+  it('links from mainline to preview regardless of the catalog array order', async () => {
     const wrapper = mountPage()
     expect(loadVersionDiffCatalog).toHaveBeenCalledTimes(1)
     versionDiffCatalogState.value = {
@@ -95,10 +95,10 @@ describe('home version changes', () => {
     await flushPromises()
     const update = wrapper.get('.home-update')
     expect(wrapper.get('[data-testid="home-hero"]').element.nextElementSibling).toBe(update.element)
-    expect(update.get('[data-testid="home-update-versions"]').text()).toBe('11.21.0_1 → 11.22.0')
+    expect(update.get('[data-testid="home-update-versions"]').text()).toBe('11.22.0 → 11.23.0')
     const link = update.get('[data-testid="home-version-diff"]')
     expect(Object.fromEntries(queryOf(link))).toEqual({
-      view: 'agent-version-diff', data: '11.22.0', from: '11.21.0_1', to: '11.22.0',
+      view: 'agent-version-diff', data: '11.22.0', from: '11.22.0', to: '11.23.0',
     })
     expect(wrapper.findAll('a[href*="view=agent-version-diff"]')).toHaveLength(1)
     wrapper.unmount()
@@ -145,7 +145,7 @@ describe('home layout and support', () => {
     const support = hero.get('.home-hero-actions')
     expect(hero.find('a[href*="view=replay"]').exists()).toBe(false)
     expect(support.get('[data-testid="home-android"]').classes()).toContain('is-primary')
-    expect(support.get('[data-testid="home-android"]').attributes('href')).toBe('/download/android')
+    expect(support.get('[data-testid="home-android"]').attributes('href')).toBe('/download')
     expect(support.get('[data-testid="home-sponsor"]').attributes('href')).toBe('/sponsor')
     await support.get('[data-testid="home-feedback"]').trigger('click')
     expect(openFeedback).toHaveBeenCalledTimes(1)

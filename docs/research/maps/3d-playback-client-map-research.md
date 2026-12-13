@@ -1,5 +1,7 @@
 # 3D Battle Playback — Client Map Research
 
+> **阶段边界说明**：本文记录的是 2026-09 阶段的客户端地图几何提取研究以及当时的 2.5D 阶段性产品边界，保留为 SC2/SCG 逆向与提取实验证据。当前生产系统已上线完整 3D 战局回放、自由/跟随/录像者相机与 3D 车辆模型，现行功能契约见 [`docs/features/battle-playback.md`](../../features/battle-playback.md)。
+
 ## Status
 
 PR1 / Phase 0: **COMPLETE — EXTRACTION, VISIBILITY, AND REVIEW HARDENING PASS**.
@@ -10,9 +12,9 @@ This research establishes the renderer-neutral client-map contract needed before
 
 # Product boundary after the research prototype
 
-The SC2/SCG work below remains useful research evidence, but **Battle Playback no longer consumes exported static client geometry**.
+At the 2026-09 prototype milestone, the SC2/SCG work below was retained as research evidence while **that 2.5D Battle Playback phase did not consume exported static client geometry**.
 
-After visual validation of the first browser prototype, the product direction was deliberately narrowed to a fixed top-down **2.5D tactical relief view**:
+After visual validation of the first browser prototype in 2026-09, the product direction was temporarily narrowed to a fixed top-down **2.5D tactical relief view**:
 
 ```text
 existing 2D tactical map
@@ -22,7 +24,7 @@ existing 2D tactical map
 + existing BattlePlayback SVG/DOM overlays
 ```
 
-The following are explicitly outside the current Playback renderer:
+The following were explicitly outside that 2026-09 2.5D Playback renderer phase (before full 3D playback was later shipped; see [`docs/features/battle-playback.md`](../../features/battle-playback.md)):
 
 - SCG building / bridge / ship / obstacle meshes;
 - reconstructed client static-scene geometry;
@@ -30,7 +32,7 @@ The following are explicitly outside the current Playback renderer:
 - free perspective/orbit camera;
 - 3D tank models.
 
-Existing `VehicleMarker` hull/turret top-view layers remain the vehicle presentation authority. The 2.5D renderer is only a background relief layer, so replay time, markers, HP, bases, tracers and annotations continue to use the existing Battle Playback state.
+In that 2026-09 2.5D design, `VehicleMarker` hull/turret top-view layers served as the vehicle presentation authority, and the 2.5D renderer acted only as a background relief layer so replay time, markers, HP, bases, tracers and annotations continued to use the existing Battle Playback state.
 
 ## Distribution / copyright-risk boundary
 
@@ -176,7 +178,7 @@ RenderComponent
 
 The research exporter emits renderer-neutral local geometry plus preserved SC2 world transforms. It intentionally excludes raw client textures/material presentation, vegetation, and unproven gameplay collision/nav semantics.
 
-**Current product note:** this geometry exporter is not used by the 2.5D Battle Playback renderer.
+**2026-09 phase note:** this research geometry exporter was not consumed by the 2026-09 2.5D Battle Playback renderer (for current 3D playback assets and contracts, see [`docs/features/battle-playback.md`](../../features/battle-playback.md)).
 
 ---
 
@@ -214,7 +216,7 @@ Confirmed:
 - `.mkm/.lka` are associated with TerrainData;
 - navmesh/passability semantics are not proven.
 
-These facts are not consumed by the 2.5D visual renderer. Spatial Analysis must continue this research separately before AI LOS/pathing consumes such data.
+In the 2026-09 2.5D visual renderer phase, these facts were not consumed. Spatial Analysis must continue this research separately before AI LOS/pathing consumes such data.
 
 ---
 

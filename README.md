@@ -17,7 +17,7 @@ Android 从文件管理器打开回放后即可自动在本机解析（无需登
 - **bilibili 推荐**：通过类型卡片浏览推荐UP与优秀作品，查看手动星级；UP可选实力评估，作品通过BV号跳转视频。大众只见有内容的类型和分类，管理员通过同一页面维护目录、分类与可选的256px头像/封面。详见 [功能契约](docs/features/bilibili-creators.md)。
 - **积分赛榜单**：按年份、区服和季赛配置每轮积分规则；联赛管理员上传小组排名截图、核对 AI 识别并发布累计积分，支持共享草稿、赛后修正、历史积分表导入和公开榜单 Excel / PDF 导出。详见 [功能契约](docs/features/tournament-points.md)。
 - **战斗表现**：基于统一回放事实展示伤害、协助、击杀、命中 / 击穿、存活等统计；跨场表现派生列为多伤率，训练赛 / 联赛提供 League Rating 与七维评分。贡献度、KAST、Impact 等旧公共列已退役。
-- **AI 战术复盘**：赛前预测 + 证据链复盘；团队复盘以结构化结果展示关键战术 episode、训练建议、重点复查与高贡献者，SSE 逐段/分阶段展示；复盘期间切换页面或后台化浏览器标签不中断（含团队长复盘约 1100 秒预算，返回后直接看到结果或进度）；点数胜负写明结束方式（时间耗尽 / 达到 1000 分提前结束），点数局势分析基于可证明信号（击杀换分项时间线 / 占领点存在 / 推进窗口——击杀换分项不等于整体比分，不编造中间比分），掉血描述带时间范围与攻击者数（单一攻击者不称集火；总跨度 ≤15 秒且有 ≥2 个不同攻击者才可作多车集火证据）；结果页含独立「地图鸟瞰」区块（双阵营热力 + 路线筛选（含仅玩家）+ 战局回放（进度条回放 / 事件跳转 / AI 报告时间点击跳转 / 双层车体炮塔标记按车头与炮口方向独立旋转，图标上方常显坦克型号名、无行驶路线线、激光样式炮线约 1 秒（亮白内芯 + 阵营色光晕 + 命中闪光））+ 随地图明暗自适应配色，28 张地图素材）——进入「战局回放」capability 时自动准备 / 复用同一解析 Dataset（不重新上传 / 不重新满解析）、不依赖 AI 复盘，另有一键「复制」复盘正文按钮。
+- **AI 战术复盘**：赛前预测 + 证据链复盘；团队复盘以结构化结果展示关键战术 episode、训练建议、重点复查与高贡献者，SSE 逐段/分阶段展示；复盘期间切换页面或后台化浏览器标签不中断（含团队长复盘约 1100 秒预算，返回后直接看到结果或进度）；点数胜负写明结束方式（时间耗尽 / 达到 1000 分提前结束），点数局势分析基于可证明信号（击杀换分项时间线 / 占领点存在 / 推进窗口——击杀换分项不等于整体比分，不编造中间比分），掉血描述带时间范围与攻击者数（单一攻击者不称集火；总跨度 ≤15 秒且有 ≥2 个不同攻击者才可作多车集火证据）；结果页含独立「地图鸟瞰」区块（双阵营热力 + 路线筛选（含仅玩家）+ 战局回放（进度条回放 / 事件跳转 / AI 报告时间点击跳转 / 双层车体炮塔标记按车头与炮口方向独立旋转，图标上方常显坦克型号名、无行驶路线线、激光样式炮线约 1 秒（亮白内芯 + 阵营色光晕 + 命中闪光））+ 随地图明暗自适应配色，内置战局地图底图与语义映射（完整映射见 `docs/reference/maps.md`））——进入「战局回放」capability 时自动准备 / 复用同一解析 Dataset（不重新上传 / 不重新满解析）、不依赖 AI 复盘，另有一键「复制」复盘正文按钮。
 - **认证与业务**：Keycloak（QQ + Wargaming.net ASIA / EU / NA）。
 
 ## 架构
@@ -47,7 +47,8 @@ flowchart LR
 
 ## 文档入口
 
-- [HISTORY.md](HISTORY.md) — 项目历史（关键产品、架构与工程演进）
+- [HISTORY.md](HISTORY.md) — 产品历史（仅产品/业务演进）
+- [docs/architecture/TECHNICAL_EVOLUTION.md](docs/architecture/TECHNICAL_EVOLUTION.md) — 技术与架构演进
 - [docs/README.md](docs/README.md) — 文档索引（架构 / 功能 / 研究 / 运维 / 参考字典，每项「何时读」）
 - [DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) — 开发入口（环境 / 构建 / 仓库结构 / 约定）
 - [java/README.md](java/README.md) — Java / Web 版运行、接口与部署
@@ -56,7 +57,7 @@ flowchart LR
 
 - 本地运行 / 构建：见 [java/README.md](java/README.md)；Keycloak realm 配置验证使用独立 disposable smoke
 - 测试与质量门禁：见 [DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md)
-- 更新车辆库：手动触发 GitHub Actions `Update Tankopedia`；本地跑 `cd common/python && python update_tankopedia.py`（详见 DEVELOPER_GUIDE）
+- 更新车辆库：手动触发 GitHub Actions `Data / Tankopedia Update`；本地跑 `cd common/python && python update_tankopedia.py`（详见 DEVELOPER_GUIDE）
 
 ## 当前工具
 

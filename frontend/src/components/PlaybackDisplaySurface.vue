@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
+import { getScrollRoot } from '../shared/scrollRoot.js'
 
 const props = defineProps({
   open: Boolean,
@@ -101,35 +102,58 @@ function measure() {
   const paddingTop = parseFloat(style.paddingTop) || 0
   const paddingRight = parseFloat(style.paddingRight) || 0
   const clip = clipBounds(props.host)
-  const viewportTop = Math.max(host.top, clip.top, 0)
-  const viewportBottom = Math.min(host.bottom, clip.bottom, window.innerHeight)
+  const vv = window.visualViewport
+  const vvLeft = vv?.offsetLeft || 0
+  const vvTop = vv?.offsetTop || 0
+  const vvRight = vvLeft + (vv?.width || window.innerWidth)
+  const vvBottom = vvTop + (vv?.height || window.innerHeight)
+  const fullscreen = !!document.fullscreenElement
+  const headerH = fullscreen
+    ? 0
+    : (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 0)
+  const scrollRoot = !fullscreen ? getScrollRoot() : null
+  const scrollRect = scrollRoot && scrollRoot.clientHeight > 0 ? scrollRoot.getBoundingClientRect() : null
+  const visibleTop = scrollRect ? Math.max(scrollRect.top, vvTop) : vvTop + headerH
+  const visibleBottom = scrollRect ? Math.min(scrollRect.top + scrollRoot.clientHeight, vvBottom) : vvBottom
+  const viewportTop = Math.max(host.top, clip.top, visibleTop)
+  const viewportBottom = Math.min(host.bottom, clip.bottom, visibleBottom)
   const anchorTop = Math.min(Math.max(anchor.top, viewportTop), Math.max(viewportTop, viewportBottom))
   const anchorBottom = Math.min(Math.max(anchor.bottom, anchorTop), Math.max(viewportTop, viewportBottom))
   const compactLandscape = typeof window.matchMedia === 'function'
     && window.matchMedia('(pointer: coarse) and (orientation: landscape) and (height <= 520px)').matches
-  const transport = compactLandscape ? props.anchor.closest?.('.pb-transport-slot') : null
+  const transport = compactLandscape ? props.anchor.closest?.('.pb-transport-slot, .controls') : null
   const aboveAnchorTop = transport
     ? Math.max(viewportTop, transport.getBoundingClientRect().top)
     : anchorTop
   const above = Math.max(0, aboveAnchorTop - viewportTop - edge - gap)
   const below = Math.max(0, viewportBottom - anchorBottom - edge - gap)
+  const visibleHeight = Math.max(0, viewportBottom - viewportTop)
+  const visibleBudget = Math.max(0, visibleHeight - edge * 2)
   const minimumPane = 96
-  const abovePane = Math.max(above, Math.min(minimumPane, viewportBottom - viewportTop))
-  const belowPane = Math.max(below, Math.min(minimumPane, viewportBottom - viewportTop))
+  const abovePane = Math.max(above, Math.min(minimumPane, visibleBudget))
+  const belowPane = Math.max(below, Math.min(minimumPane, visibleBudget))
   const abovePreferred = panel.value.scrollHeight <= abovePane || abovePane >= belowPane
   const available = abovePreferred ? abovePane : belowPane
-  const width = Math.min(panel.value.offsetWidth, hostWidth - paddingLeft - paddingRight - edge * 2)
+  const visibleLeft = Math.max(originLeft + paddingLeft, vvLeft) + edge
+  const visibleRight = Math.min(originLeft + hostWidth - paddingRight, vvRight) - edge
+  const maxWidth = Math.max(0, visibleRight - visibleLeft)
+  const width = Math.min(panel.value.offsetWidth, maxWidth)
   const borderY = Math.max(0, panel.value.offsetHeight - panel.value.clientHeight)
-  const outerAvailable = available + borderY
-  const height = Math.min(panel.value.scrollHeight + borderY, outerAvailable, Math.max(0, viewportBottom - viewportTop))
-  const topMin = Math.max(0, paddingTop + edge)
-  const topMax = Math.max(topMin, viewportBottom - host.top - height)
+  const outerAvailable = Math.min(available + borderY, visibleBudget)
+  const height = Math.min(panel.value.scrollHeight + borderY, outerAvailable, visibleHeight)
+  const topMin = Math.max(0, paddingTop + edge, viewportTop - originTop + edge)
+  const topMax = Math.max(topMin, viewportBottom - originTop - edge - height)
   const aboveTop = aboveAnchorTop - originTop - gap - height
   const rawTop = abovePreferred ? aboveTop : anchorBottom - originTop + gap
+  const finalTop = Math.min(Math.max(rawTop, topMin), topMax)
+  const maxHeight = abovePreferred && finalTop + height > aboveAnchorTop - originTop - gap && above >= minimumPane
+    ? Math.min(outerAvailable, Math.max(0, aboveAnchorTop - originTop - gap - finalTop))
+    : Math.min(outerAvailable, Math.max(0, viewportBottom - originTop - edge - (abovePreferred ? topMin : finalTop)))
   placement.value = {
-    left: `${Math.max(paddingLeft + edge, Math.min(anchor.right - originLeft - width, hostWidth - paddingRight - width - edge))}px`,
-    top: `${Math.min(Math.max(rawTop, topMin), topMax)}px`,
-    maxHeight: `${outerAvailable}px`,
+    left: `${Math.max(visibleLeft, Math.min(anchor.right - width, visibleRight - width)) - originLeft}px`,
+    top: `${finalTop}px`,
+    maxWidth: `${maxWidth}px`,
+    maxHeight: `${maxHeight}px`,
   }
 }
 function dismiss(event) {
@@ -206,6 +230,7 @@ useEventListener(() => document, 'keydown', dismiss)
 
 <style scoped>
 .pb-display-surface {
+  box-sizing: border-box;
   position: absolute;
   z-index: var(--pb-z-modal);
   display: flex;
@@ -220,13 +245,19 @@ useEventListener(() => document, 'keydown', dismiss)
   background: var(--color-surface-2);
   box-shadow: var(--elevation-3);
 }
+.pb-display-surface > * { flex-shrink: 0; }
 .pb-display-dropdown {
   box-sizing: border-box;
   z-index: var(--z-menu);
   max-block-size: calc(100dvh - var(--space-4));
   overscroll-behavior: contain;
 }
-.pb-display-portrait { position: static; inline-size: 100%; max-block-size: 60dvh; }
+.pb-display-portrait {
+  position: static;
+  inline-size: 100%;
+  max-block-size: 60dvh;
+  overscroll-behavior: contain;
+}
 .pb-display-surface:focus { outline: none; }
 @media (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
   .pb-display-surface { padding: var(--space-2); }

@@ -11,6 +11,24 @@ PYTHON="${PYTHON:-python3}"
 DATASET_ID_RE='^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$'
 
 CATALOG_SNAPSHOT=""
+WEB_EXPECT=""
+
+verify_and_project() {
+  "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG" || return 1
+  [[ -n "$WEB_EXPECT" || -d "$ROOT/web-views/g1" ]] || return 0
+  local previous=absent
+  local projection_args=()
+  if [[ -n "${1:-}" ]]; then
+    projection_args+=(--rollback-default "$1")
+  fi
+  if [[ -n "$CATALOG_SNAPSHOT" ]]; then
+    previous="$(sha256sum "$CATALOG_SNAPSHOT")" || return 1
+  fi
+  "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/cloud/web_view.py" publish --root "$ROOT" \
+    --index "${WOTB_WEB_INDEX:-/srv/wotb-cloud-assets/g1/index.json}" \
+    --pin "${WOTB_WEB_PIN:-$(dirname "${BASH_SOURCE[0]}")/cloud/g1.env}" \
+    --expect "$WEB_EXPECT" --previous-local "${previous%% *}" "${projection_args[@]}"
+}
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 note() { echo "[dataset] $*"; }
@@ -21,11 +39,24 @@ cleanup_snapshot() {
 }
 trap cleanup_snapshot EXIT
 
+canonical_dataset() {
+  local name="$1" target
+  require_dataset "$name"
+  target="$(readlink "$DATASETS/$name")" || die "dataset 链接不存在: $name"
+  if [[ "$target" != ../releases/* ]]; then
+    require_dataset "$target"
+    name="$target"
+    target="$(readlink "$DATASETS/$name")" || die "别名目标不存在: $name"
+  fi
+  [[ "$target" == ../releases/* ]] || die "别名须指向直接发布的 dataset: $1"
+  printf "%s" "$name"
+}
+
 current_default() {
   local t
   t="$(readlink "$ROOT/current" 2>/dev/null || true)"
   if [[ -n "$t" && "$t" == datasets/* ]]; then
-    printf "%s" "${t#datasets/}"
+    canonical_dataset "${t#datasets/}"
   fi
 }
 
@@ -34,7 +65,7 @@ usage() {
 Usage:
   dataset.sh link --dataset 11.21.0 --release 20261105-3f9a2c1b [--default] [--dry-run]
   dataset.sh default --dataset 11.21.0 [--dry-run]
-  dataset.sh catalog [--default <id>] [--dry-run]   # default 从 current 推导，仅作校验
+  dataset.sh catalog [--default <id>] [--expect-web <legacy>,<web|absent>,<binding>,<index>] [--dry-run]   # default 从 current 推导，仅作校验
   dataset.sh rollback --dataset 11.21.0 --release 20261015-aaaaaaaa [--dry-run]
   dataset.sh unlink --dataset 11.21.0 [--redirect-to <active-id>] [--dry-run]
   dataset.sh list
@@ -54,8 +85,15 @@ require_dataset() {
 
 with_lock() {
   command -v flock >/dev/null || die "缺少 flock（util-linux），并发发布会损坏 current/versions.json"
-  exec 9>"$ROOT/.publish.lock"
+  if [[ -n "${WG_LOCK_FD:-}" ]]; then
+    [[ "$WG_LOCK_FD" =~ ^[0-9]+$ && "/proc/$$/fd/$WG_LOCK_FD" -ef "$ROOT/.publish.lock" ]] || die "继承的发布锁不符"
+    [[ -f "$ROOT/.wg-operation.json" ]] || die "继承锁缺少正在执行的候选操作记录"
+    exec 9>&"$WG_LOCK_FD"
+  else
+    exec 9>"$ROOT/.publish.lock"
+  fi
   flock 9
+  [[ -n "${WG_LOCK_FD:-}" || ! -e "$ROOT/.wg-operation.json" ]] || die "存在未完成的发布，请先执行 recover-candidate"
 }
 
 audit() {
@@ -68,11 +106,12 @@ audit() {
 verify_release() {
   local dataset="$1" release="$2"
   local release_dir="$RELEASES/$release"
+  [[ "$release" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$ && ! -L "$RELEASES" && ! -L "$release_dir" ]] || die "release 身份或路径非法"
   [[ -d "$release_dir" ]] || die "release 不存在: $release_dir"
   [[ -f "$release_dir/version.json" ]] || die "release 缺 version.json: $release_dir"
   [[ -f "$release_dir/manifest.json" ]] || die "release 缺 manifest.json: $release_dir"
   local declared
-  declared="$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["dataset_id"])' "$release_dir/version.json")"
+  declared="$("$PYTHON" -c 'import json,sys; v=json.load(open(sys.argv[1], encoding="utf-8")); print(v["dataset_id"] if v["release"] == sys.argv[2] else "")' "$release_dir/version.json" "$release")"
   [[ "$declared" == "$dataset" ]] || die "release 的 dataset_id ($declared) 与目标 ($dataset) 不一致"
 }
 
@@ -130,6 +169,8 @@ rollback_online() {
 }
 
 cmd_link() {
+  local action="$1" rollback_default=""
+  shift
   local dataset="" release="" make_default=0 dry_run=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -144,6 +185,13 @@ cmd_link() {
   [[ -n "$release" ]] || die "缺 --release"
   require_tool
   with_lock
+  if [[ -z "${WG_LOCK_FD:-}" && ( "$dataset" == wg-* || ( "$make_default" == 1 && "$(current_default)" == wg-* ) ) ]]; then
+    die "WG 候选须经 install-candidate 或带身份校验的 default 安装和切换"
+  fi
+  if [[ "$dataset" == wg-* ]]; then
+    [[ "$release" =~ ^wg-[0-9a-f]{64}$ && "$dataset" == "${release:0:35}" && "$make_default" == 0 ]] || die "WG 候选身份或安装意图不符"
+    [[ ! -L "$DATASETS/$dataset" || "$(readlink "$DATASETS/$dataset")" == "../releases/$release" ]] || die "不可改绑 WG 候选"
+  fi
   verify_release "$dataset" "$release"
   "$PYTHON" "$TOOL" verify --pack "$RELEASES/$release" --full \
     || die "候选 release 内容校验失败：$RELEASES/$release（未切换在线 dataset）"
@@ -190,7 +238,10 @@ cmd_link() {
     fi
     die "versions.json 生成失败（在线状态已回滚）"
   fi
-  if ! "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG"; then
+  if [[ "$action" == rollback && "$dataset" == "$catalog_default" ]]; then
+    rollback_default="$dataset"
+  fi
+  if ! verify_and_project "$rollback_default"; then
     if [[ "$make_default" == "1" ]]; then
       rollback_online "$link" "$previous" "$ROOT/current" "$previous_current"
     else
@@ -198,7 +249,7 @@ cmd_link() {
     fi
     die "发布后 verify 失败（在线状态已回滚）"
   fi
-  audit "link" "$dataset" "$release" "$previous"
+  audit "$action" "$dataset" "$release" "$previous"
   note "dataset=$dataset release=$release default=$make_default"
 }
 
@@ -216,6 +267,15 @@ cmd_default() {
   with_lock
   [[ -e "$DATASETS/$dataset" ]] || die "dataset 不存在: $DATASETS/$dataset"
   require_link_target "$ROOT/current"
+  if [[ -z "${WG_LOCK_FD:-}" && ( "$dataset" == wg-* || "$(current_default)" == wg-* ) ]]; then
+    die "WG 默认切换需要 --origin 及预期身份"
+  fi
+  local canonical release_target
+  canonical="$(canonical_dataset "$dataset")"
+  [[ "$canonical" == "$dataset" || -n "${WG_LOCK_FD:-}" ]] || die "默认必须指向直接发布的 dataset"
+  release_target="$(readlink "$DATASETS/$canonical")"
+  verify_release "$canonical" "${release_target#../releases/}"
+  "$PYTHON" "$TOOL" verify --pack "$DATASETS/$dataset" --full || die "默认目标逐文件校验失败"
 
   local previous
   previous="$(readlink "$ROOT/current" 2>/dev/null || true)"
@@ -230,11 +290,11 @@ cmd_default() {
     rollback_online "$ROOT/current" "$previous"
     die "切换 current 失败（在线状态已回滚）"
   fi
-  if ! "$PYTHON" "$TOOL" catalog --root "$DATASETS" --out "$CATALOG" --default "$dataset"; then
+  if ! "$PYTHON" "$TOOL" catalog --root "$DATASETS" --out "$CATALOG" --default "$canonical"; then
     rollback_online "$ROOT/current" "$previous"
     die "versions.json 生成失败（current 已回滚）"
   fi
-  if ! "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG"; then
+  if ! verify_and_project; then
     rollback_online "$ROOT/current" "$previous"
     die "发布后 verify 失败（current 已回滚）"
   fi
@@ -246,6 +306,7 @@ cmd_catalog() {
   local default_arg="" dry_run=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --expect-web) WEB_EXPECT="$2"; shift 2 ;;
       --default) default_arg="$2"; shift 2 ;;
       --dry-run) dry_run=1; shift ;;
       *) die "未知参数: $1" ;;
@@ -253,26 +314,19 @@ cmd_catalog() {
   done
   require_tool
   with_lock
-  local current_target derived=""
-  current_target="$(readlink "$ROOT/current" 2>/dev/null || true)"
-  if [[ -n "$current_target" && "$current_target" == datasets/* ]]; then
-    derived="${current_target#datasets/}"
-  fi
-  [[ -n "$derived" ]] || die "无法从 current 推导默认 dataset（current -> ${current_target:-missing}）"
+  local derived
+  derived="$(current_default)"
+  [[ -n "$derived" ]] || die "无法从 current 推导默认 dataset"
   if [[ -n "$default_arg" && "$default_arg" != "$derived" ]]; then
     die "catalog --default $default_arg 与 current（$derived）不一致；默认切换请走 dataset.sh default --dataset <id>"
   fi
   local args=(catalog --root "$DATASETS" --out "$CATALOG" --default "$derived")
   [[ "$dry_run" == "1" ]] && args+=(--dry-run)
   snapshot_catalog
-  if ! "$PYTHON" "$TOOL" "${args[@]}"; then
+  if ! "$PYTHON" "$TOOL" "${args[@]}" || { [[ "$dry_run" == 0 ]] && ! verify_and_project; }; then
     restore_catalog || note "WARNING: 无法恢复 $CATALOG，请人工核对"
     die "versions.json 生成失败（catalog 已回滚）"
   fi
-}
-
-cmd_rollback() {
-  cmd_link "$@"
 }
 
 cmd_unlink() {
@@ -290,7 +344,8 @@ cmd_unlink() {
   require_tool
   with_lock
   [[ -L "$link" ]] || die "dataset 不存在或不是符号链接: $link"
-  if [[ "$(readlink "$ROOT/current")" == "datasets/$dataset" ]]; then
+  [[ "$dataset" != wg-* ]] || die "不可重新绑定或删除已安装的 WG 候选"
+  if [[ "$(readlink "$ROOT/current")" == "datasets/$dataset" || "$(current_default)" == "$dataset" ]]; then
     die "dataset $dataset 是当前默认（current 指向它）；先 dataset.sh default --dataset <其他> 再 unlink"
   fi
   local catalog_default
@@ -319,7 +374,7 @@ cmd_unlink() {
     rollback_online "$link" "$previous"
     die "versions.json 生成失败（dataset 已恢复）"
   fi
-  if ! "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG"; then
+  if ! verify_and_project; then
     rollback_online "$link" "$previous"
     die "发布后 verify 失败（dataset 已恢复）"
   fi
@@ -362,10 +417,14 @@ cmd_verify() {
 }
 
 case "${1:-}" in
-  link) shift; cmd_link "$@" ;;
-  default) shift; cmd_default "$@" ;;
+  install-candidate|recover-candidate) exec "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/wg-candidate-release.py" "$@" ;;
+  link|rollback) cmd_link "$@" ;;
+  default)
+    for arg in "$@"; do
+      if [[ "$arg" == --origin ]]; then exec "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/wg-candidate-release.py" "$@"; fi
+    done
+    shift; cmd_default "$@" ;;
   catalog) shift; cmd_catalog "$@" ;;
-  rollback) shift; cmd_rollback "$@" ;;
   unlink) shift; cmd_unlink "$@" ;;
   list) shift; cmd_list "$@" ;;
   verify) shift; cmd_verify "$@" ;;

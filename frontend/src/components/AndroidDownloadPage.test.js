@@ -123,4 +123,12 @@ describe('AndroidDownloadPage', () => {
     expect(wrapper.text()).toContain('Android 版本信息暂未配置')
     expect(telemetry.post).not.toHaveBeenCalled()
   })
+
+  it('does not render a nested <main> landmark inside ViewHost', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(manifestResponse()))
+    const wrapper = mount(AndroidDownloadPage, { global: { plugins: [i18n] } })
+    await flushPromises()
+    expect(wrapper.element.tagName).not.toBe('MAIN')
+    expect(wrapper.find('main').exists()).toBe(false)
+  })
 })

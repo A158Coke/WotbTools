@@ -9,7 +9,7 @@ V6 只改变批次选手/战队汇总。它不改 V4.1 单场公式、回放解�
 选手汇总使用有效单场选手 `finalRating` 的 raw sum 与 count；战队汇总使用每场
 `TeamBattleRating` 的 raw sum 与 count。不得先按 battle 做 median，也不得按 battle median 再平均。
 
-## Research Data Status
+## 研究数据状态
 
 本季 2026 锦标赛的 34 个 arena 仅是研究、校准与 sanity 检查语料，不是永久 Golden Dataset，
 也不是永久 regression 或 compatibility fixture。长期回归只保留 V6 公式、property 与 invariant 测试。

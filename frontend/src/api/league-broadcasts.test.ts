@@ -137,9 +137,21 @@ describe('broadcast HTTP boundary', () => {
     expect(state.fetch).toHaveBeenCalledTimes(1)
     expect(state.fetch.mock.calls[0][0]).toBe('/api/admin/tournament-broadcasts/categories/2/nodes')
   })
-  it('does not send a mutation for points-only roles or a failed token refresh', async () => {
-    state.auth.tokenParsed.value = { realm_access: { roles: ['tournament-admin'] } }
-    await expect(createBroadcastNode(2, { expectedVersion: 0, roundNumber: 1, format: null })).rejects.toMatchObject({ status: 403 })
+  it('sends mutations for league and site administrators with the bearer token', async () => {
+    for (const role of ['tournament-admin', 'wotbtools-admin']) {
+      state.fetch.mockClear()
+      state.fetch.mockResolvedValueOnce(response(timedDetail))
+      state.auth.tokenParsed.value = { realm_access: { roles: [role] } }
+      await createBroadcastNode(2, { expectedVersion: 0, roundNumber: 1, format: null })
+      expect(state.fetch).toHaveBeenCalledTimes(1)
+      expect(state.fetch.mock.calls[0][1].headers).toEqual({ Authorization: 'Bearer access-token', 'Content-Type': 'application/json' })
+    }
+  })
+  it('does not send a mutation for roles outside the league domain or a failed token refresh', async () => {
+    for (const role of ['HoF-admin', 'content-admin', 'wotbtools-user']) {
+      state.auth.tokenParsed.value = { realm_access: { roles: [role] } }
+      await expect(createBroadcastNode(2, { expectedVersion: 0, roundNumber: 1, format: null })).rejects.toMatchObject({ status: 403 })
+    }
     state.auth.tokenParsed.value = { realm_access: { roles: ['wotbtools-admin'] } }
     state.auth.ensureToken.mockResolvedValue(false)
     await expect(createBroadcastNode(2, { expectedVersion: 0, roundNumber: 1, format: null })).rejects.toMatchObject({ status: 401 })

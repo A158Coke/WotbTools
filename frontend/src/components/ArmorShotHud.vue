@@ -20,6 +20,7 @@ const props = defineProps({
   eqcal: { type: [Number, String], default: null },
   eqenh: { type: [Number, String], default: null },
   eqpitch: { type: [Number, String], default: null },
+  equalize: { type: Boolean, default: false },
   calibratedDefault: { type: Boolean, default: false },
   enhancedDefault: { type: Boolean, default: false },
   pitchDefault: { type: Boolean, default: false },
@@ -84,6 +85,15 @@ const shellIndex = computed(() => {
 const calibrated = computed(() => (props.eqcal == null ? props.calibratedDefault : String(props.eqcal) === '1'))
 const enhanced = computed(() => (props.eqenh == null ? props.enhancedDefault : String(props.eqenh) === '1'))
 const pitchDevice = computed(() => (props.eqpitch == null ? props.pitchDefault : String(props.eqpitch) === '1'))
+// 并驾齐驱：系数取自射手车 tank JSON；缺该车 CSV 行时保持 1（fail-closed）。
+const equalizerPenMul = computed(() => {
+  const value = Number(details.value?.equalizer?.penetration)
+  return props.equalize && Number.isFinite(value) && value > 0 ? value : 1
+})
+const equalizerDamageMul = computed(() => {
+  const value = Number(details.value?.equalizer?.damage)
+  return props.equalize && Number.isFinite(value) && value > 0 ? value : 1
+})
 const distance = computed(() => props.distanceState?.distance ?? null)
 const exactDistance = computed(() => {
   const exact = props.distanceState?.exactDistance
@@ -91,11 +101,12 @@ const exactDistance = computed(() => {
 })
 const shellOptions = computed(() => shells.value.map(shell => {
   const penetration = exactDistance.value != null && typeof shell.penetration === 'number' && Number.isFinite(shell.penetration) && shell.penetration >= 0
-    ? Math.round(rolledPenetration(shell.penetration, shell.penetration_far, exactDistance.value, shellTypeOf(shell) === 'he') * (calibrated.value ? calibratedPenMul(shellTypeOf(shell)) : 1))
+    ? Math.round(rolledPenetration(shell.penetration, shell.penetration_far, exactDistance.value, shellTypeOf(shell) === 'he') * (calibrated.value ? calibratedPenMul(shellTypeOf(shell)) : 1) * equalizerPenMul.value)
     : null
   const name = (typeof shell.name === 'string' && shell.name.trim()) || shellLabel(shell) || shell.type || ''
   const tray = trayShellFor(details.value?.mechanics, shell)
-  const baseDamage = typeof shell.damage === 'number' && Number.isFinite(shell.damage) ? shell.damage : null
+  const rawDamage = typeof shell.damage === 'number' && Number.isFinite(shell.damage) ? shell.damage : null
+  const baseDamage = rawDamage == null ? null : rawDamage * equalizerDamageMul.value
   const damage = tray && (exactDistance.value == null || !Number.isFinite(exactDistance.value))
     ? null
     : trayShellDamage(baseDamage, tray?.sectors, exactDistance.value)

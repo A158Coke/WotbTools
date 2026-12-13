@@ -10,6 +10,7 @@ WORKFLOW_FILES = {
     "stage": "android-stage.yml",
     "publish_gate": "android-publish-gate.yml",
     "publish": "android-publish.yml",
+    "backfill": "android-backfill.yml",
 }
 CALLER = "android-release.yml"
 
@@ -76,7 +77,8 @@ def main(root: Path) -> None:
     assert "android_contract.py cors" in publish_text
 
     inputs = model["on"]["workflow_dispatch"]["inputs"]
-    assert {"mode", "version", "auto_publish"} <= set(inputs), inputs
+    assert {"mode", "version", "auto_publish", "baseline", "apply_backfill"} <= set(inputs), inputs
+    assert inputs["apply_backfill"].get("type") == "boolean" and inputs["apply_backfill"].get("default") is False
     version_input = inputs["version"]
     assert version_input.get("type") == "string" and version_input.get("required") is False, version_input
     assert "inputs.version" in json.dumps(publish, ensure_ascii=False), \
@@ -122,12 +124,16 @@ def main(root: Path) -> None:
         assert caller_job.get("uses") == f"./.github/workflows/{filename}", caller_job.get("uses")
         assert caller_job.get("secrets") == "inherit", caller_job.get("secrets")
     assert caller["jobs"]["stage"].get("if") == \
-        "github.event_name != 'workflow_dispatch' || inputs.mode != 'publish'"
+        "github.event_name != 'workflow_dispatch' || inputs.mode == 'stage'"
     assert caller["jobs"]["stage"].get("permissions") == \
         {"contents": "write", "id-token": "write", "attestations": "write"}
     assert caller["jobs"]["publish_gate"].get("permissions") == {"contents": "read"}
     assert caller["jobs"]["publish"].get("permissions") == {"contents": "read"}
     assert caller["jobs"]["publish"].get("needs") == "publish_gate"
+    assert caller["jobs"]["backfill"].get("if") == \
+        "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'backfill'"
+    assert caller["jobs"]["backfill"].get("permissions") == {"contents": "read"}
+    assert caller["concurrency"]["group"] == "android-release"
 
     owner_paths = _load(root / ".github" / "ci-owner-paths.yml")
     android_owned = set(owner_paths["android"])
@@ -164,8 +170,11 @@ def main(root: Path) -> None:
         document = _load(workflow_dir / filename)
         called[job_id] = document
         assert job_id in document["jobs"], f"{filename} must define job {job_id}"
-        assert document.get("env") == top_env, \
-            f"{filename} must duplicate the caller env: workflow_call does not inherit it"
+        if job_id != "backfill":
+            assert document.get("env") == top_env, \
+                f"{filename} must duplicate the caller env: workflow_call does not inherit it"
+        else:
+            assert "ANDROID_KEYSTORE_" not in json.dumps(document), "backfill must only use public signing identity"
         assert "workflow_call" in _on(document), f"{filename} must be a reusable workflow"
     assert called["publish_gate"]["jobs"]["publish_gate"]["outputs"]["superseded"] == \
         "${{ steps.freshness.outputs.superseded }}"

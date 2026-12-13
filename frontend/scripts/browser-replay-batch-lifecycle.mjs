@@ -9,13 +9,14 @@ import { sampleRenderedStage } from '../../docs/research/testing/3d-perf-728/scr
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: { origin: { type: 'string' }, out: { type: 'string' }, rounds: { type: 'string', default: '2' },
-    deadline: { type: 'string', default: '150000' } },
+    deadline: { type: 'string', default: '150000' }, 'keep-network': { type: 'boolean', default: false } },
 })
 const rounds = Number(values.rounds)
 const deadline = Number(values.deadline)
+const keepNetwork = values['keep-network']
 if (!values.origin || !values.out || !positionals.length || !Number.isSafeInteger(rounds) || rounds < 1 ||
     !Number.isSafeInteger(deadline) || deadline < 1) {
-  throw new Error('Usage: node scripts/browser-replay-batch-lifecycle.mjs --origin URL --out NEW_DIR [--rounds 2] [--deadline 150000] file.wotbreplay ...')
+  throw new Error('Usage: node scripts/browser-replay-batch-lifecycle.mjs --origin URL --out NEW_DIR [--rounds 2] [--deadline 150000] [--keep-network] file.wotbreplay ...')
 }
 const files = positionals.map(f => resolve(f))
 const names = files.map(f => basename(f))
@@ -64,7 +65,7 @@ try {
   const browser = await chrome.client.send('Browser.getVersion')
   const gpu = (await chrome.client.send('SystemInfo.getInfo')).gpu.devices
   await json('manifest.json', { browser: browser.product, gpu, cache: 'new browser profile, default HTTP cache',
-    viewport: [1280, 720], dpr: 1, quality: 'ultra', rounds, deadline, inputs, headless: true,
+    viewport: [1280, 720], dpr: 1, quality: 'ultra', rounds, deadline, keepNetwork, inputs, headless: true,
     origin: new URL(values.origin).origin })
   await page.enable()
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('click', event => {
@@ -75,29 +76,52 @@ try {
   const chunks = new Map()
   const chunkHashes = {}
   const digestTasks = new Set()
+  let networkTracking = true
   const note = item => {
     networkErrors.push(item)
     if (networkErrors.length > 100) networkErrors.shift()
   }
-  chrome.client.on('Network.loadingFailed', (e, id) => {
-    if (id === sessionId) note({ type: e.type, error: e.errorText, cancelled: !!e.canceled })
-  })
-  chrome.client.on('Network.responseReceived', (e, id) => {
-    if (id !== sessionId) return
+  const onLoadingFailed = (e, id) => {
+    if (!networkTracking || id !== sessionId) return
+    note({ type: e.type, error: e.errorText, cancelled: !!e.canceled })
+  }
+  const onResponseReceived = (e, id) => {
+    if (!networkTracking || id !== sessionId) return
     const path = new URL(e.response.url).pathname
     if (e.response.status >= 400) note({ path, status: e.response.status })
     if (e.type === 'Script' && (/\/assets\/[^/]+\.js$/.test(path) ||
         /\/(useReplayWorkspace|sessionLifecycle|vehicleModelAssets|mapWorldLoader)\.ts$/.test(path))) chunks.set(e.requestId, path)
-  })
-  chrome.client.on('Network.loadingFinished', (e, id) => {
+  }
+  const onLoadingFinished = (e, id) => {
+    if (!networkTracking || id !== sessionId) return
     const path = chunks.get(e.requestId)
-    if (id !== sessionId || !path) return
+    if (!path) return
     chunks.delete(e.requestId)
     const task = send('Network.getResponseBody', { requestId: e.requestId }).then(({ body, base64Encoded }) => {
       chunkHashes[path] = createHash('sha256').update(body, base64Encoded ? 'base64' : 'utf8').digest('hex')
     }).catch(() => { chunkHashes[path] ??= null }).finally(() => digestTasks.delete(task))
     digestTasks.add(task)
-  })
+  }
+  chrome.client.on('Network.loadingFailed', onLoadingFailed)
+  chrome.client.on('Network.responseReceived', onResponseReceived)
+  chrome.client.on('Network.loadingFinished', onLoadingFinished)
+  const detachListener = (method, handler) => {
+    const list = chrome.client.listeners?.get(method)
+    if (!list) return
+    const idx = list.indexOf(handler)
+    if (idx >= 0) list.splice(idx, 1)
+  }
+  async function stopNetworkTracking() {
+    if (!networkTracking || keepNetwork) return
+    networkTracking = false
+    detachListener('Network.loadingFailed', onLoadingFailed)
+    detachListener('Network.responseReceived', onResponseReceived)
+    detachListener('Network.loadingFinished', onLoadingFinished)
+    await bounded(Promise.all([...digestTasks]))
+    chunks.clear()
+    digestTasks.clear()
+    await send('Network.disable').catch(() => {})
+  }
   await page.emulate({ width: 1280, height: 720, deviceScaleFactor: 1, touch: false })
   const url = new URL(values.origin)
   for (const [k, v] of Object.entries({ view: 'replay', 'ws-auth': '1', perf: '1', q: 'ultra' })) url.searchParams.set(k, v)
@@ -167,6 +191,7 @@ try {
           outcome, ...snapshot })
         previousSession = snapshot.sessionId ?? previousSession
         previousIndex = index
+        if (rows.length === 1) await stopNetworkTracking()
         await json('per-load.json', rows)
         await json('scripts.json', chunkHashes)
         const fields = ['selectionId', 'round', 'direction', 'sourceId', 'expectedDigest', 'sessionId',

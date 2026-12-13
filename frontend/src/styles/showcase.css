@@ -42,7 +42,7 @@
   margin-inline: auto !important;
   padding: var(--space-6) 0 var(--space-12);
 }
-.profile-page .profile-main { display: grid; gap: 14px; }
+.profile-page .profile-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .profile-page .profile-body { gap: 14px !important; }
 .profile-page .profile-card {
   border-color: var(--showcase-tactical-border) !important;

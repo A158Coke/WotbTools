@@ -6,7 +6,7 @@
 
 - AOCI-CODE 官方仓库：https://github.com/aoci-spec/aoci-code
 - 官方中文操作与格式规范：https://github.com/aoci-spec/aoci-code/blob/main/README.zh-CN.md
-- WotBTools 现有开发入口：`docs/DEVELOPER_GUIDE.md`、`.agents/AGENTS.md`、相关目录 `AGENTS.md`、`docs/README.md`。
+- WotBTools 现有开发入口：`docs/DEVELOPER_GUIDE.md`、`.agents/skills/`、`.agents/playbooks/README.md`、`docs/README.md`。
 - 不另建项目架构或协议的第二事实源；AOCI 条目必须由源码、测试、配置和必要的现有文档佐证。与源码冲突时以实际代码和测试为准，并在同一次变更中修正漂移。
 - 本文仅说明工具操作和验证边界。AOCI 的协议、文件格式、FRAS 约束及恢复语义以所安装版本的可执行契约和官方文档为准，不在本仓库复制一份可漂移规范。
 
@@ -15,7 +15,7 @@
 在受信任的维护机器上完成安装，不把本机二进制或绝对路径提交到 Git：
 
 1. 从官方 GitHub Releases 取得适合当前操作系统的发布包，按发布页的安装指南验证；或者从官方源码构建。使用稳定的二进制绝对路径，并记录实际 `--version`。不要假设 README 中的版本就是本机安装版本。
-2. 在 WotBTools 仓库根目录，先确认工作树状态、当前分支和现有 `AGENTS.md` / MCP 配置。初始化会修改宿主规则或配置，必须查看 diff，不能覆盖既有 Designer / Executor / Review 合同。
+2. 在 WotBTools 仓库根目录，先确认工作树状态、当前分支、现有宿主规则文件及 `.agents/` 契约与 MCP 配置。初始化会修改宿主规则或配置，必须查看 diff，不能覆盖既有宿主规则以及 `.agents/skills/`、`.agents/playbooks/README.md` 中的 Designer / Executor / Review 合同。
 3. 按当前宿主选择 `--agent`。例如 Codex： 
 
    ```bash
@@ -54,4 +54,4 @@
 
 ## 回滚
 
-接入前记录 Git 工作树与宿主 MCP 配置的原状。若仅本地初始化尚未提交，按实际 diff 分别恢复 AOCI 生成文件和宿主配置，避免删除原有 `AGENTS.md` 内容或第三方 MCP 设置。若索引已由 Git 提交，通过正常 revert 恢复版本化资产；宿主级二进制/绝对路径配置需在各维护机器上单独撤销。存在 AOCI 未完成的事务或 Recovery 状态时，必须先按该版本实时 Guide 恢复，不能直接删除状态目录来掩盖未完成写入。
+接入前记录 Git 工作树与宿主 MCP 配置的原状。若仅本地初始化尚未提交，按实际 diff 分别恢复 AOCI 生成文件和宿主配置，避免删除原有宿主规则内容、`.agents/` 契约文件或第三方 MCP 设置。若索引已由 Git 提交，通过正常 revert 恢复版本化资产；宿主级二进制/绝对路径配置需在各维护机器上单独撤销。存在 AOCI 未完成的事务或 Recovery 状态时，必须先按该版本实时 Guide 恢复，不能直接删除状态目录来掩盖未完成写入。

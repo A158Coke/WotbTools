@@ -1,0 +1,4 @@
+{
+  "maven-verify": ["java", "mvn", "--batch-mode", "--no-transfer-progress", "-s", "settings-ci.xml", "-Dmaven.repo.local=.m2repo", "-pl", "wotb-web", "-am", "verify"],
+  "api-runtime": ["frontend", "pnpm", "exec", "vitest", "run", "src/api/contract-runtime.test.ts"]
+}

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import CwPlayerSummaryTable from './CwPlayerSummaryTable.vue'
@@ -249,5 +249,36 @@ describe('CwPlayerSummaryTable sticky core pair', () => {
     await flushSticky()
     ratingTh = wrapper.findAll('th').find(t => t.text().includes('league_rating'))
     expect(ratingTh.attributes('style')).toContain('left: 148px')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('窄屏（<768px）仅冻结首列 nickname，且 tablewrap 支持键盘横滚与动态 scroll-hint', async () => {
+    vi.stubGlobal('matchMedia', (query) => ({
+      matches: !/min-width:\s*768px/.test(query),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const wrapper = mountTable({ columns: STICKY_COLS })
+    await flushSticky()
+    const nickTh = wrapper.findAll('th').find(t => t.text().includes('nickname'))
+    const ratingTh = wrapper.findAll('th').find(t => t.text().includes('league_rating'))
+    expect(nickTh.classes()).toContain('sticky-col')
+    expect(nickTh.attributes('style')).toContain('left: 0px')
+    expect(ratingTh.classes()).not.toContain('sticky-col')
+    expect(ratingTh.attributes('style') || '').not.toContain('left')
+
+    const wrap = wrapper.get('.tablewrap')
+    expect(wrap.attributes('tabindex')).toBe('0')
+    expect(wrapper.find('.scroll-hint').exists()).toBe(false)
+    Object.defineProperty(wrap.element, 'clientWidth', { value: 360, configurable: true })
+    Object.defineProperty(wrap.element, 'scrollWidth', { value: 700, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    const hint = wrapper.get('.scroll-hint')
+    expect(wrap.attributes('aria-describedby')).toBe(hint.attributes('id'))
+    wrapper.unmount()
   })
 })

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import SceneDistanceSlider from './SceneDistanceSlider.vue'
@@ -128,5 +130,13 @@ describe('SceneDistanceSlider', () => {
     await root.trigger('keydown', { key: 'Home' })
     expect(setCameraDistance).toHaveBeenLastCalledWith(1)
     wrapper.unmount()
+  })
+
+  it('层叠顺序遵守局部 pb-z-controls，不再使用全局 z-sticky 压过 Display / 详情窗', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/components/SceneDistanceSlider.vue'), 'utf8')
+    const rule = source.match(/\.scene-dist\s*\{([^}]*)\}/)
+    expect(rule).not.toBeNull()
+    expect(rule[1]).toContain('z-index: var(--pb-z-controls)')
+    expect(rule[1]).not.toContain('z-index: var(--z-sticky)')
   })
 })

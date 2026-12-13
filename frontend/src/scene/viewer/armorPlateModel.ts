@@ -1,8 +1,19 @@
 import * as THREE from 'three'
 import type { Mesh, Object3D, Vector3 } from 'three'
+import { isSharedResource } from '../materialDispose.js'
 import { SHELL_TOKEN_KIND } from '../penetration.js'
+import { modelPartNumber, selectModelPart, type ModelPartConfig } from '../modelPartConfig.js'
+
+export interface TankEqualizer {
+  health: number
+  penetration: number
+  module_health: number
+  damage: number
+  armor: number
+}
 
 export interface TankArmorData {
+  tank_id?: number
   armor_model?: {
     hull?: { plates?: Record<string, number | null>; spaced?: readonly (string | number)[] | null }
     chassis?: { left_track?: number; right_track?: number }
@@ -10,10 +21,13 @@ export interface TankArmorData {
   } | null
   hull_spaced?: readonly (string | number)[] | null
   model_origins?: { track?: number[]; turret?: number[] } | null
+  tier?: number | null
+  /** 客户端 Tier Equalizer（并驾齐驱）五系数；缺省且非十级 = 不参与，十级 = 参与但无加成。 */
+  equalizer?: TankEqualizer | null
   [key: string]: unknown
 }
 
-export interface TankArmorConfig {
+export interface TankArmorConfig extends ModelPartConfig {
   turret_plates?: Record<string, number | null>
   gun_plates?: Record<string, number | null>
   gun_thickness?: number | null
@@ -21,8 +35,6 @@ export interface TankArmorConfig {
   gun_spaced?: readonly (string | number)[] | null
   gun_origin?: number[]
   gun_mask?: number | null
-  gun_index?: number
-  turret_index?: number
   [key: string]: unknown
 }
 
@@ -99,13 +111,31 @@ export function tagArmorPlates(model: Object3D, thicknessOf: (section: string, p
 }
 
 export function useFaceNormals(model: Object3D): void {
+  const oldIndexed = new Set<THREE.BufferGeometry>()
+  const remaining = new Set<THREE.BufferGeometry>()
+  const converted = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
   model.traverse(function(node) {
     const n = node as Mesh
-    if (n.isMesh && n.geometry) {
-      if (n.geometry.index) n.geometry = n.geometry.toNonIndexed()
-      n.geometry.computeVertexNormals()
+    if (!n.isMesh || !n.geometry) return
+    const prev = n.geometry
+    if (prev.index) {
+      let next = converted.get(prev)
+      if (!next) {
+        next = prev.toNonIndexed()
+        next.computeVertexNormals()
+        converted.set(prev, next)
+        oldIndexed.add(prev)
+      }
+      n.geometry = next
+      remaining.add(next)
+    } else {
+      prev.computeVertexNormals()
+      remaining.add(prev)
     }
   })
+  for (const geo of oldIndexed) {
+    if (!remaining.has(geo) && !isSharedResource(geo)) geo.dispose()
+  }
 }
 
 function moduleDoubleSided(node: Mesh): boolean {
@@ -177,10 +207,9 @@ export function collectArmorPrefixes(model: Object3D): { gun: string[]; turret: 
   return { gun: sortPk(gunSet), turret: sortPk(turSet) }
 }
 
-export function applyArmorConfigVisible(model: Object3D, cfg: TankArmorConfig, prefixes: { gun: string[]; turret: string[] }): void {
-  const gunPk = prefixes.gun, turPk = prefixes.turret
-  const activeGun = gunPk.length ? gunPk[(cfg.gun_index as number) % gunPk.length] : null
-  const activeTur = turPk.length ? turPk[(cfg.turret_index as number) % turPk.length] : null
+export function applyArmorConfigVisible(model: Object3D, cfg: TankArmorConfig, prefixes: { gun: string[]; turret: string[] }, tankId?: number | null): void {
+  const activeGun = selectModelPart(prefixes.gun, cfg, "gun", "collision", tankId, modelPartNumber)
+  const activeTur = selectModelPart(prefixes.turret, cfg, "turret", "collision", tankId, modelPartNumber)
   model.traverse(function(node) {
     const n = node as Mesh
     if (!n.isMesh) return
@@ -188,12 +217,12 @@ export function applyArmorConfigVisible(model: Object3D, cfg: TankArmorConfig, p
     const gm = name.match(GUN_ARMOR_NAME)
     const tm = name.match(TURRET_ARMOR_NAME)
     if (gm) {
-      const visible = activeGun ? gm[1] === activeGun : true
+      const visible = gm[1] === activeGun
       n.visible = visible
       n.userData.configHidden = !visible
       if (visible) n.userData.armorSection = n.userData.armorSection || 'gun'
     } else if (tm) {
-      const visible = activeTur ? tm[1] === activeTur : true
+      const visible = tm[1] === activeTur
       n.visible = visible
       n.userData.configHidden = !visible
       if (visible) n.userData.armorSection = n.userData.armorSection || 'turret'

@@ -302,6 +302,7 @@ let chromeCdp = null
 const results = []
 try {
   chromeCdp = await launchChromeForCdp(chromeBinary, {
+    retryStartupTimeout: true,
     extraArgs: [
       '--window-size=1440,900',
       '--disable-background-timer-throttling',

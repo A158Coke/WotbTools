@@ -8,6 +8,7 @@ import {
   dataVersionId,
   stripDatasetSuffix,
 } from '../scene/assetBase.js'
+import { setAssetCacheNamespace } from '../scene/assetDiskCache.js'
 
 
 const CATALOG_SCHEMA = 1
@@ -95,6 +96,21 @@ function requestedDatasetId(): string {
   return origin === base ? dataVersionId() ?? '' : base.slice(origin.length + '/v/'.length)
 }
 
+function peekRequestedDatasetId(): string {
+  const base = assetOrigin()
+  const origin = stripDatasetSuffix(base)
+  if (origin !== base) return base.slice(origin.length + '/v/'.length)
+  if (typeof location !== 'undefined') {
+    const q = new URLSearchParams(location.search).get(DATA_VERSION_QUERY)
+    if (q !== null) return DATASET_ID_RE.test(q) ? q : ''
+  }
+  if (typeof localStorage !== 'undefined') {
+    const stored = localStorage.getItem(DATA_VERSION_STORAGE)
+    if (stored && DATASET_ID_RE.test(stored)) return stored
+  }
+  return ''
+}
+
 /**
  * 目标 URL + dataset 选择。`href` 允许是 router 产出的根相对路径（createWebHistory 的
  * `router.resolve().href` 就是这种形式），按 base（默认当前页面）解析成绝对 URL。
@@ -151,6 +167,11 @@ export function loadDataVersionCatalog({ force = false }: { force?: boolean } = 
       if (!doc.datasets.every(validDataset)) throw new Error('versions.json 含非法 dataset')
       const defaultId = typeof doc.default === 'string' ? doc.default : null
       const datasets = doc.datasets.filter(validDataset)
+      const activeId = peekRequestedDatasetId() || defaultId
+      const activeEntry = activeId ? datasets.find((entry) => entry.id === activeId) : null
+      if (activeEntry?.content_digest) {
+        setAssetCacheNamespace(activeEntry.content_digest)
+      }
       state.value = {
         status: 'ready',
         datasets,
@@ -179,6 +200,11 @@ export function useDataVersion() {
 
   const selected = ref(requestedDatasetId())
   watch(state, async (snapshot) => {
+    if (snapshot.status === 'ready') {
+      const activeId = selected.value || snapshot.defaultId
+      const activeEntry = activeId ? snapshot.datasets.find((entry) => entry.id === activeId) : null
+      if (activeEntry?.content_digest) setAssetCacheNamespace(activeEntry.content_digest)
+    }
     const requested = selected.value
     if (resolvingStaleSelection || snapshot.status !== 'ready' || !requested) return
     if (snapshot.datasets.some(entry => entry.id === requested)) return

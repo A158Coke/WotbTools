@@ -11,6 +11,7 @@ import { shellLabel, normType, isPremiumShell, fmtNum } from '../../scene/tankMe
 import { shellIconUrl } from '../../utils/researchCatalog.js'
 import { pitchDeviceBonus } from '../../replay-local/compute/tankSetup'
 import { mechanicTextFor, trayShellFor } from '../../scene/tankMechanics'
+import { equalizerEligible } from '../../utils/equalizer.js'
 
 import {
   buildComputeInput, decodeDevices, defaultShellIndex, encodeDevices, paramGroups, pickGun, pickTurret,
@@ -34,7 +35,11 @@ type SetupContext = {
   t: (key: string, params?: unknown) => string
 }
 export function useTankopediaSetupModel({ detailId, writeState, data, cache, route, VIEW, locale, t }: SetupContext) {
-  const { detail, modules, catalog, techTree, mechanicsCatalog, upgradeSelection, cfgs, setup } = data
+  const { detail, modules, catalog, techTree, mechanicsCatalog, upgradeSelection, cfgs, setup, urlState } = data
+
+  /** 「并驾齐驱」开关：URL `equalize=1` 且该车参与模式。十级车无 CSV 行但参与，系数按 1。 */
+  const equalizerAvailable = computed(() => equalizerEligible(detail.value))
+  const equalize = computed(() => !!(urlState.value?.equalize && equalizerAvailable.value))
 
   const researchOpen = ref(false)
   const isXiResearch = computed(() => !!modules.value?.upgradeProgression)
@@ -127,14 +132,20 @@ export function useTankopediaSetupModel({ detailId, writeState, data, cache, rou
     writeState({ tank: Number(tankId), config: null, engine: null, track: null, upgrade: null, abilities: [] })
   }
 
-  const computeInput = computed(() => (setup.value.canConfigure && detail.value && modules.value && catalog.value
-    && !(upgradeSelection.value.available
-      && (upgradeSelection.value.mode === 'top' || upgradeSelection.value.mode === 'custom')
-      && !upgradeSelection.value.supported)
-    ? buildComputeInput({
+  const computeInput = computed(() => {
+    const ready = setup.value.canConfigure && detail.value && modules.value && catalog.value
+      && !(upgradeSelection.value.available
+        && (upgradeSelection.value.mode === 'top' || upgradeSelection.value.mode === 'custom')
+        && !upgradeSelection.value.supported)
+    if (!ready) return null
+    const input = buildComputeInput({
       detail: detail.value, modules: modules.value, selection: setup.value, catalog: catalog.value,
     })
-    : null))
+    // 五系数只在开关开启且该车有客户端 CSV 行时注入；十级车没有行，保持 null（系数 1）。
+    return equalize.value
+      ? { ...input, equalizer: detail.value?.equalizer ?? null }
+      : input
+  })
 
   const characteristics = computed(() => (computeInput.value ? computeCharacteristics(computeInput.value) : null))
   const previousCharacteristics = ref<TankCharacteristics | null>(null)
@@ -148,6 +159,7 @@ export function useTankopediaSetupModel({ detailId, writeState, data, cache, rou
     selection.devices, selection.consumables, selection.provisions,
     selection.skills, selection.conditionalSkills, selection.camouflage,
     selection.upgrade, selection.abilities,
+    equalize.value,
   ])
   let lastSelectionKey: string | null = null
   let lastTankId: number | null = null
@@ -186,10 +198,14 @@ export function useTankopediaSetupModel({ detailId, writeState, data, cache, rou
   const shellRows = computed(() => data.shells.value.map((shell, index) => {
     const calibrated = deviceIds.value.has(103)
     const penetrationCoefficientValue = penetrationCoefficient(shell.type, calibrated)
-    const near = shell.penetration == null ? null : shell.penetration * penetrationCoefficientValue
-    const farRaw = shell.penetration_far == null ? null : shell.penetration_far * penetrationCoefficientValue
+    // 不可配置坦克没有 characteristics，此时按已开启的开关直接取客户端系数。
+    const eq = equalize.value ? (detail.value?.equalizer ?? null) : null
+    const equalizerPenetration = characteristics.value?._equalizerPenetration ?? (eq?.penetration ?? 1)
+    const near = shell.penetration == null ? null : shell.penetration * penetrationCoefficientValue * equalizerPenetration
+    const farRaw = shell.penetration_far == null ? null : shell.penetration_far * penetrationCoefficientValue * equalizerPenetration
     const falloff = characteristics.value?._farPenetrationFalloffFactor ?? 1
-    const tunedDamage = (shell.damage ?? 0) * (characteristics.value?._damageCoeff ?? 1)
+    const damageCoeff = characteristics.value?._damageCoeff ?? (eq?.damage ?? 1)
+    const tunedDamage = (shell.damage ?? 0) * damageCoeff
     const tray = trayShellFor(detail.value?.mechanics, shell)
     const traySectors = tray?.sectors ?? null
     const damageByDistance = traySectors
@@ -226,7 +242,7 @@ export function useTankopediaSetupModel({ detailId, writeState, data, cache, rou
       tunedPenetrationFar: near == null || farRaw == null ? farRaw : near - (near - farRaw) * falloff,
       tunedDamage,
       tunedVelocity: shell.velocity == null ? null : shell.velocity * (characteristics.value?._shellVelocityFactor ?? 1),
-      tunedModuleDamage: (shell.module_damage ?? 0) * (characteristics.value?._damageCoeff ?? 1),
+      tunedModuleDamage: (shell.module_damage ?? 0) * damageCoeff,
       damageByDistance,
     }
   }))
@@ -345,6 +361,7 @@ export function useTankopediaSetupModel({ detailId, writeState, data, cache, rou
     researchPrevVehicles, researchNextVehicles,
     installFromGraph, openVehicleFromGraph,
     computeInput, characteristics, previousCharacteristics,
+    equalize, equalizerAvailable,
     effectiveShell, selectionKey, paramTable, deviceIds,
     mechanicRows, shellRows, moduleLang, moduleName,
     currentTurret, currentGun, currentEngine, currentTrack,

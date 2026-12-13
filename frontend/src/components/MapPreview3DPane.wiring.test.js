@@ -71,7 +71,7 @@ vi.mock('../composables/useSceneFlyControls.ts', () => ({
   useSceneFlyControls: () => ({ stopLoop: vi.fn(), flySpeedIndex: () => 1 }),
 }))
 vi.mock('../composables/usePlaybackFullscreen.ts', () => ({
-  usePlaybackFullscreen: () => ({ isFullscreen: ref(false), fullscreenSupported: false, toggleFullscreen: vi.fn() }),
+  usePlaybackFullscreen: () => ({ isFullscreen: ref(false), fullscreenSupported: false, toggleFullscreen: vi.fn(), exitOwnedFullscreen: vi.fn() }),
 }))
 vi.mock('../composables/usePlaybackPhoneForm.ts', () => ({
   usePlaybackPhoneForm: () => ({ isPhone: ref(false) }),

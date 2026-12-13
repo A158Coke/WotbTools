@@ -4,9 +4,9 @@
 The check runs at Android stage preflight and again in publish readiness. Version
 5.9.0 and later load /versions.json (validating every entry against the same
 contract as the bundled page), resolve the page's first-open default pair with
-the same ordering rule as useVersionDiffSelection, verify the request-time
-/compare/v1 summary for that pair, and re-check both selected datasets'
-public /v/<dataset>/version.json stamps.
+the same ordering rule as useVersionDiffSelection, and re-check both selected
+datasets' public stamps. Version 6.0.0+ verifies the static manifests used by the
+on-device worker. The older 5.9+ frontend still expects the live summary.
 Versions 5.8.x read the static /diffs tree and validate it as follows:
 
   - /diffs/index.json must be HTTP 200, schema 1 and contain at least one pair;
@@ -20,6 +20,7 @@ Usage: check_agent_diffs_ready.py <assetOrigin> <wotbVersion>
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -29,6 +30,7 @@ from functools import cmp_to_key
 
 VERSION_DIFF_MIN = (5, 8, 0)
 LIVE_COMPARE_MIN = (5, 9, 0)
+CLIENT_COMPARE_MIN = (6, 0, 0)
 TIMEOUT_SECONDS = 20
 
 
@@ -40,17 +42,20 @@ def version_tuple(raw: str) -> tuple[int, int, int]:
     return nums[0], nums[1], nums[2]
 
 
-def fetch_json(url: str, label: str) -> dict:
+def fetch_bytes(url: str, label: str) -> bytes:
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             if response.status != 200:
                 raise SystemExit(f"::error::{label} returned HTTP {response.status} ({url}).")
-            payload = response.read()
+            return response.read()
     except urllib.error.HTTPError as error:
         raise SystemExit(f"::error::{label} returned HTTP {error.code} ({url}).") from error
     except (urllib.error.URLError, TimeoutError) as error:
         raise SystemExit(f"::error::{label} is unreachable ({url}): {error}.") from error
+
+
+def decode_json(payload: bytes, url: str, label: str) -> dict:
     try:
         doc = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -58,6 +63,10 @@ def fetch_json(url: str, label: str) -> dict:
     if not isinstance(doc, dict):
         raise SystemExit(f"::error::{label} is not a JSON object ({url}).")
     return doc
+
+
+def fetch_json(url: str, label: str) -> dict:
+    return decode_json(fetch_bytes(url, label), url, label)
 
 
 def dataset_version_key(dataset: str) -> tuple[int, ...]:
@@ -118,7 +127,7 @@ def resolve_default_pair(versions: dict[str, dict], default_id: object) -> tuple
     return baseline, target
 
 
-def check_live_compare(origin: str) -> int:
+def check_catalog_compare(origin: str, *, client: bool) -> int:
     catalog = fetch_json(f"{origin}/versions.json", "version catalog")
     datasets = catalog.get("datasets")
     if catalog.get("schema") != 1 or not isinstance(datasets, list):
@@ -146,7 +155,7 @@ def check_live_compare(origin: str) -> int:
         if (not isinstance(release, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", release)
                 or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha)):
             raise SystemExit("::error::Invalid dataset identity for live comparison.")
-        versions[dataset] = {"dataset": dataset, "release": release, "manifestSha256": sha,
+        versions[dataset] = {"dataset": dataset, "release": release, "manifestSha256": sha, "contentDigest": digest,
                              "variant": entry.get("variant")}
     # 门禁必须校验页面首开实际请求的默认配对，而不是目录里的任意一对；
     # 两者选择规则不一致时，门禁通过的源仍可能让首页 404。
@@ -154,6 +163,12 @@ def check_live_compare(origin: str) -> int:
     if selection is None:
         raise SystemExit("::error::Live comparison needs two different dataset releases.")
     baseline, target = selection
+    if client:
+        for expected in selection:
+            check_client_inputs(origin, expected)
+        print(f"agent client comparison readiness: OK ({origin})")
+        return 0
+
     route = "/".join([baseline["dataset"], baseline["release"], target["dataset"], target["release"]])
     summary = fetch_json(f"{origin}/compare/v1/{route}/summary.json", "live comparison summary")
     pair = summary.get("pair")
@@ -184,6 +199,35 @@ def check_live_compare(origin: str) -> int:
     return 0
 
 
+def check_client_inputs(origin: str, expected: dict) -> None:
+    dataset = expected["dataset"]
+    root = f"{origin}/v/{dataset}"
+    stamp = fetch_json(f"{root}/version.json", f"dataset {dataset} version.json")
+    if (stamp.get("schema") != 1 or stamp.get("dataset_id") != dataset
+            or stamp.get("status") not in ("active", "deprecated")
+            or stamp.get("release") != expected["release"]
+            or stamp.get("manifest_sha256") != expected["manifestSha256"]
+            or stamp.get("content_digest") != expected["contentDigest"]):
+        raise SystemExit(f"::error::Dataset {dataset} public version stamp does not match the catalog.")
+    url = f"{root}/manifest.json"
+    raw = fetch_bytes(url, f"dataset {dataset} manifest.json")
+    if hashlib.sha256(raw).hexdigest() != expected["manifestSha256"]:
+        raise SystemExit(f"::error::Dataset {dataset} manifest sha256 does not match the catalog.")
+    manifest = decode_json(raw, url, f"dataset {dataset} manifest.json")
+    files = manifest.get("files")
+    if manifest.get("version") != 1 or not isinstance(files, list):
+        raise SystemExit(f"::error::Dataset {dataset} manifest schema is invalid.")
+    by_path = {entry.get("path"): entry for entry in files
+               if isinstance(entry, dict) and isinstance(entry.get("path"), str)}
+    for path in ("index.json", "data/tank_cache.json"):
+        entry = by_path.get(path)
+        if not entry:
+            raise SystemExit(f"::error::Dataset {dataset} manifest lacks comparison input {path}.")
+        payload = fetch_bytes(f"{root}/{path}", f"dataset {dataset} comparison input {path}")
+        if len(payload) != entry.get("bytes") or hashlib.sha256(payload).hexdigest() != entry.get("sha256"):
+            raise SystemExit(f"::error::Dataset {dataset} comparison input {path} does not match its manifest.")
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         raise SystemExit("usage: check_agent_diffs_ready.py <assetOrigin> <wotbVersion>")
@@ -193,8 +237,9 @@ def main(argv: list[str]) -> int:
         print(f"agent /diffs gate: wotbVersion {version} predates the version-diff page; skip")
         return 0
 
-    if version_tuple(version) >= LIVE_COMPARE_MIN:
-        return check_live_compare(origin)
+    current = version_tuple(version)
+    if current >= LIVE_COMPARE_MIN:
+        return check_catalog_compare(origin, client=current >= CLIENT_COMPARE_MIN)
     index = fetch_json(f"{origin}/diffs/index.json", "agent /diffs/index.json")
     pairs = index.get("pairs")
     if index.get("schema") != 1 or not isinstance(pairs, list) or not pairs:

@@ -20,7 +20,7 @@
 
 - **数据库配置**：`application.yml` 始终启用 DataSource/JPA/Flyway，`ddl-auto: validate`；本地开发需提供 PostgreSQL 与 `POSTGRES_PASSWORD`。
 - **Schema 来源**：Flyway 迁移 `V1__init_leaderboard.sql` → `V15__add_leaderboard_replay_file.sql`（历史 immutable），`V16__rename_leaderboard_to_hall_of_fame.sql`（表/约束/索引 rename-in-place + battle_type/arena_bonus_type + backfill），`V17__create_hall_of_fame_admin_log.sql`（admin 审计表），`V18`–`V20`（百场申请、回放证据、WG 审核快照）、`V50__create_hundred_admin_log.sql`（百场删除审计快照表，无 FK 指向 submission）、`V21__create_mark3_submission.sql`（三环申请与回放证据）以及 `V22__hof_ownership_by_wotb_account.sql`（百场/三环 ownership 由 Keycloak 身份切换为 **WotB 游戏账号 + 区服**：`game_account_id_snapshot` → `wotb_account_id`、新增 `wotb_server` 快照列、删除 `user_keycloak_id`、唯一索引与查询索引改按 `(wotb_server, wotb_account_id)`；迁移内含 fail-fast preflight，不做任何自动消解，详见下文「V22 迁移契约」）。**改表结构必须新增迁移**，不要改已应用的版本；实体列与迁移列**逐列对齐**，否则 `validate` 启动即失败。
-- **战斗模式数据模型**：`hall_of_fame_record` 同时保存 `battle_type varchar(16) NOT NULL`（业务归一值 `RANDOM`/`RATING`，CHECK 约束，非 PG ENUM）与 `arena_bonus_type integer NOT NULL`（replay 解析出的 authoritative raw integer，protocol provenance / 调试 / 未来扩展）。历史数据 backfill 为 `RANDOM/1`（旧系统 PR #97 前只允许 Random；PR #97 起允许 Rating，历史行无法逐行推导，统一按 `RANDOM/1`，带 replay_hash 的附件可供客户端重新解析核验，但当前无修改 replay-derived facts 的接口；需要纠正时走审核治理/删除重提流程）。
+- **战斗模式数据模型**：`hall_of_fame_record` 同时保存 `battle_type varchar(16) NOT NULL`（业务归一值 `RANDOM`/`RATING`，CHECK 约束，非 PG ENUM）与 `arena_bonus_type integer NOT NULL`（replay 解析出的 authoritative raw integer，用于 protocol provenance 与调试）。早期未区分模式的历史行统一 backfill 为 `RANDOM/1`（无法逐行推导，带 `replay_hash` 的附件可供客户端重新解析核验，系统不提供修改 replay-derived facts 的接口；需要纠正时走审核治理/删除重提流程）。
 - **支持的战斗模式**：判断集中在 `HallOfFameBattleTypePolicy`（`HallOfFameBattleType` 单一事实源，禁止散落两处漂移）。证据等级明确区分「本项目真实回放证据」与「外部 replay tooling 证据」：
 
   | 模式 | raw arenaBonusType | 归一值 | 证据 | 名人堂 |
@@ -28,11 +28,11 @@
   | 随机战（Random） | 1 | RANDOM | WotBTools 真实回放（`common/fixtures/replays/random-battle-example.wotbreplay`，meta.json arenaBonusType=1 实解）+ 外部映射 | ✅ |
   | 评级战（Rating） | 7 | RATING | Jylpah/blitz-tools `analyze_wotb_replays.py` `BattleCategorizationList._battle_modes`（established external tooling evidence，`"Rating": 7` 无不确定性注释，与 1/2/4/8 真实样本映射一致） | ✅ |
   | 训练房 | 2 | UNSUPPORTED | WotBTools 真实夹具（`common/fixtures/hall-of-fame/training-room-example.wotbreplay` 等） | ❌ |
-  | 联赛/锦标赛 supremacy | 4 | UNSUPPORTED | WotBTools 真实样本（`common/data` 20260808 Maus 等） | ❌ |
+  | 联赛/锦标赛 supremacy | 4 | UNSUPPORTED | WotBTools 真实样本（开发者本地未追踪样本目录 `common/data` 中的 20260808 Maus 等） | ❌ |
   | Mad Games | 8 | UNSUPPORTED | 外部映射 | ❌ |
   | 未知/其他 | — | UNSUPPORTED | policy 测试 | ❌ |
 
-  **fixture gap**：仓内暂无真实 Rating 回放 —— Rating=7 目前由已入库文档 + 外部 tooling 证据支撑（生产已随 PR #97 生效）；未来拿到真实当前版本 Rating replay 后补 parser → RATING → upload success 的真实 fixture integration 验证（follow-up，不阻塞）。
+  **夹具覆盖边界**：仓内暂无真实 Rating 回放夹具；Rating=7 当前由已入库文档与外部 tooling 证据支撑。
 - **录像者识别**：结算事实里录像者以 `Battle.recorder`（昵称）给出。`HallOfFameService` 按 `nickname.equals(battle.recorder)` 在 `players` 中匹配；匹配不到则跳过（不猜）。成绩归**录像者（Player B）**；`uploadedBy` 只表示谁上传了回放，不覆盖成绩所有权。
 - **去重与 replay 状态机（DB 原子）**：唯一键 `(arena_id, account_id)`（不含 battle_type —— 同一场+同一玩家即一条真实 battle result；mode conflict 视为数据不一致，不允许双记录）。`recordRecorder` 返回 `RecordOutcome`：新建 → `SAVED`；已存在且 `replay_hash` NULL → 原子 conditional UPDATE → `ATTACHED`，败者 re-read winner 后分类；已存在且同 hash → `IDEMPOTENT`（仍落盘以自愈缺失文件；上传接口返回 `status: "already_recorded"`，前端提示「已在名人堂中」，不冒充新上榜）；已存在且异 hash → `SKIPPED_HASH_CONFLICT`（保留已有 hash，绝不覆盖）；insert unique 竞态 → re-read winner 重新分类。并发由 DB 行锁保证（多实例安全）。
 - **归属维度（业务决策）**：单场 `hall_of_fame_record` 的身份键仅为 `account_id`，归属、个人查询与去重语义不包含区服。CN / EU / NA 等不同区服相同 `accountId` 视为同一身份；记录唯一键仍为 `(arena_id, account_id)`。这是已确认的产品规则，不是 correctness gap、架构缺陷或技术债。详见下文「单场 HoF 的身份契约」。
@@ -78,7 +78,7 @@
 
 - **单表生命周期**：`hundred_battle_submission` 承载完整生命周期（PENDING / CURRENT / SUPERSEDED / REJECTED / CANCELLED / DELETED，VARCHAR+CHECK）。一条 submission 审核通过即成为 CURRENT；被更高纪录替代 → SUPERSEDED；管理员删除（V50 起）为**状态无关的物理删除**：任意状态（含历史 DELETED 软删墓碑）的行连同回放证据元数据一起从数据库消失，不再产生新的 DELETED 行；V50 之前产生的 DELETED 墓碑行在被管理员选中删除前仍真实存在，此后该状态筛选只会命中存量墓碑。
 - **数据库不变量**（Flyway `V18__create_hundred_battle_submission.sql` 建立、`V22` 改界，partial unique index）：**区服 + WotB 账号 + vehicle** 最多一个 active PENDING（`uk_hundred_battle_pending_account_vehicle`，`(wotb_server, wotb_account_id, vehicle_id) where status='PENDING'`）、最多一个 CURRENT（`uk_hundred_battle_current_account_vehicle`，`(wotb_server, wotb_account_id, vehicle_id) where status='CURRENT'`）；查询索引 `idx_hundred_battle_submission_account (wotb_server, wotb_account_id, status, submitted_at desc)`；rank 永不落库。两个唯一索引是**独立的 partial index**，因此同账号同车允许同时存在一条 PENDING 与一条 CURRENT。
-- **ownership（V22 起）**：百场 submission 的 canonical owner 是创建瞬间绑定的 **`(wotb_server, wotb_account_id)`**，不是 Keycloak 用户身份，也不是单独的账号 ID。区服是业务身份的一部分而非可省略的展示字段：`(CN, 123456)` 与 `(EU, 123456)` 是两个不同账号，只按账号 ID 归属会造成跨服 ownership / authorization 串号；该组合与 `user_profile` 的 `UNIQUE (wotb_server, wotb_account_id)` 完全一致。归属解析的唯一入口是 `UserProfileService.currentWotbIdentity(keycloakUserId)` → `Optional<WotbAccountIdentity(server, accountId)>`；`cancelSubmission` 同时比较**区服与账号**，任一不符或未绑定账号 → 403 `HUNDRED_FORBIDDEN`。`GET /api/users/hundred/status` 同样按 `(区服, 账号)` 查询，未绑定账号时三个列表均为空。记录创建后用户改绑到别的区服或账号时，记录仍属于原 `(区服, 账号)`，因此不可再取消。
+- **ownership（V22 起）**：百场 submission 的 canonical owner 是创建瞬间绑定的 **`(wotb_server, wotb_account_id)`**，不是 Keycloak 用户身份，也不是单独的账号 ID。区服是业务身份的一部分而非可省略的展示字段：`(CN, 123456)` 与 `(EU, 123456)` 是两个不同账号，只按账号 ID 归属会造成跨服 ownership / authorization 串号；该组合与 `user_profile` 的 `UNIQUE (wotb_server, wotb_account_id)` 完全一致。归属解析的唯一公开入口是 `UserProfiles.currentWotbIdentity(keycloakUserId)`（实现类为 `UserProfileService`）→ `Optional<WotbAccountIdentity(server, accountId)>`；`cancelSubmission` 同时比较**区服与账号**，任一不符或未绑定账号 → 403 `HUNDRED_FORBIDDEN`。`GET /api/users/hundred/status` 同样按 `(区服, 账号)` 查询，未绑定账号时三个列表均为空。记录创建后用户改绑到别的区服或账号时，记录仍属于原 `(区服, 账号)`，因此不可再取消。
 - **快照冻结**：创建瞬间冻结 canonical owner `(wotb_server, wotb_account_id)` 与 `nickname_snapshot`（`wotb_server` 为 V22 新增的 `varchar(16) NOT NULL` 快照列，取值 `CN|ASIA|EU|NA`，CHECK 约束 `ck_hundred_wotb_server`；`wotb_account_id` 在 V22 前列名为 `game_account_id_snapshot`；Profile 后续修改 gameId/nickname/区服不影响历史 submission）；排行榜只读取审核通过的 `approvedAverageDamage` / `approvedBattleCount`。APPROVE 不接收成绩，只使用创建时冻结的 MANUAL `claimed*`，管理员不能改写成绩。
 - **gameId 唯一**：复用 `user_profile` 已有 `uk_user_profile_wotb_account (wotb_server, wotb_account_id)`，不新建约束。HoF 归属同样以 `(区服, 账号)` 为界，与 `user_profile` 的唯一槽位口径一致。
 
@@ -146,7 +146,7 @@ V20 中用于识别历史 WG 申请的 source/snapshot 列保持 immutable schem
 
 - **状态机**：`mark3_submission` 只使用 PENDING / CURRENT / REJECTED / CANCELLED / DELETED（VARCHAR + CHECK）；**没有 SUPERSEDED**。通过申请成为 CURRENT 后，即为同一 `(区服, WotB 账号)` 同一车辆唯一且不可替换的三环记录。
 - **数据库不变量**：Flyway `V21__create_mark3_submission.sql` 的 partial unique index 保证同 **`(区服, WotB 账号)`** 同车最多一条 active PENDING/CURRENT（`uk_mark3_submission_active_account_vehicle`，`(wotb_server, wotb_account_id, vehicle_id) where status in ('PENDING','CURRENT')`——**单个组合索引跨两个状态**；V21 建立、`V22` 由 Keycloak 身份改界为 `(区服, 账号)`，查询索引 `idx_mark3_submission_account (wotb_server, wotb_account_id, status, submitted_at desc)`）；服务层在已有 CURRENT 时拒绝新提交，并在 APPROVE 时再次检查，绝不替代 CURRENT。REJECTED / CANCELLED / DELETED 后允许重新提交。
-- **ownership（V22 起）**：与百场同构——canonical owner 是创建瞬间绑定的 **`(wotb_server, wotb_account_id)`**，不是 Keycloak 用户身份，也不是单独的账号 ID。`cancelSubmission` 通过 `UserProfileService.currentWotbIdentity(keycloakUserId)` 解析当前绑定身份，同时比较**区服与账号**，任一不符或未绑定账号 → 403 `MARK3_FORBIDDEN`。`GET /api/users/mark3/status` 同样按 `(区服, 账号)` 查询，未绑定账号时三个列表均为空。记录创建后用户改绑到别的区服或账号时，记录仍属于原 `(区服, 账号)`，因此不可再取消。
+- **ownership（V22 起）**：与百场同构——canonical owner 是创建瞬间绑定的 **`(wotb_server, wotb_account_id)`**，不是 Keycloak 用户身份，也不是单独的账号 ID。`cancelSubmission` 通过 `UserProfiles.currentWotbIdentity(keycloakUserId)`（实现类为 `UserProfileService`）解析当前绑定身份，同时比较**区服与账号**，任一不符或未绑定账号 → 403 `MARK3_FORBIDDEN`。`GET /api/users/mark3/status` 同样按 `(区服, 账号)` 查询，未绑定账号时三个列表均为空。记录创建后用户改绑到别的区服或账号时，记录仍属于原 `(区服, 账号)`，因此不可再取消。
 - **冻结值**：提交时冻结 Profile 的 **WotB 账号 ID**（`wotb_account_id`，V22 前列名为 `game_account_id_snapshot`）与其 **区服快照** `wotb_server`（`varchar(16) NOT NULL`，CHECK `ck_mark3_wotb_server`，取值 `CN|ASIA|EU|NA`），二者共同构成 canonical owner；同时冻结昵称快照。审核通过后冻结申报的 `battleCount`、`averageDamage`、`winRate` 为 approved 值。管理员审批不接收也不能改写任何成绩数据。
 - **排名**：只读取 CURRENT，按 `approvedBattleCount ASC` 排序；相同三环场数为 competition ranking（名次跳号），`approvedAt ASC, id ASC` 只用于稳定展示，不以场均或胜率打破并列。
 - **筛选**：公开榜和管理列表都使用与百场相同的国家/系别、车种、车辆交集筛选；全空或仅分类时显示 CURRENT Top 10，选择具体车辆后为该车独立分页。当前只允许 Tier X，不另设等级筛选。
@@ -282,17 +282,10 @@ V22 的执行顺序（`V22__hof_ownership_by_wotb_account.sql`，百场与三环
 4) 有意清理其余记录，然后重跑迁移（Flyway 会重新执行 V22）
 ```
 
-**处置工具在失败时刻的可用性**（不要照抄「用 bulk-delete 清理」）：
+**处置工具的可用性边界**（区分 V21 迁移停摆态与当前运行版本）：
 
-- 迁移失败意味着新版本起不来，**本次变更新增的 bulk-delete 端点不可用**。
-- 仍可用的只有「当前已部署 / 已回滚到的旧版本」提供的端点：
-  `POST /api/admin/hof/hundred/submissions/{id}/delete` 与 `POST /api/admin/hof/mark3/submissions/{id}/delete`，
-  且它们**只接受 `CURRENT`**。
-- 非 `CURRENT` 的行（例如被 diagnostic 点名的 `PENDING`）在两个版本里都没有受支持的 admin 删除路径，
-  需要运维显式动作（DB 级）；`hundred_battle_replay_evidence` / `mark3_replay_evidence` 对 submission
-  的外键是 `RESTRICT`，删 submission 前必须先删对应证据行。
-
-> **已知缺口（待产品决策，非本 PR 范围）**：preflight 点名的行若是 `PENDING`，现有 admin API 无受支持处置路径。
+- **V21 迁移停摆态（V22 失败回滚、旧版本运行期间）**：新版本无法启动，bulk-delete 端点不可用；当时旧后端仅提供单条 `POST /api/admin/hof/hundred/submissions/{id}/delete` 与 `POST /api/admin/hof/mark3/submissions/{id}/delete`，且两者均仅接受 `CURRENT`。被诊断点名的非 `CURRENT` 行（如 `PENDING`）在 V21 停摆态下无旧版 admin API 处置路径，须由运维在 DB 级显式删除——由于 `hundred_battle_replay_evidence` / `mark3_replay_evidence` 对 submission 的外键为 `RESTRICT`，删除 submission 前须先删除对应证据行。
+- **当前运行版本（V50 起）**：百场单条删除与批量删除已支持**任意状态（含 `PENDING` 与存量 `DELETED` 墓碑）的物理删除**；三环单条删除与批量删除仍**仅限 `CURRENT`**（`PENDING` 三环记录须走拒绝/撤销或 DB 级运维处置）。
 
 ## 单场 HoF 的身份契约
 

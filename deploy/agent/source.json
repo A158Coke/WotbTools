@@ -1,9 +1,9 @@
 {
   "repo": "https://github.com/fanypcd/WoT-Blitz-Agent",
-  "ref": "ac1715a55797e2bc6809c23194e98ccf7755950c",
+  "ref": "18d45198bd175681cc71938a59b0127bcdad7ef1",
   "artifact": {
-    "release": "v0.5.4",
-    "asset": "wotb-replay-wasm-v0.5.4.zip",
-    "sha256": "3bbef66d8a6906d53c0b6a0a9f114e1113c4173a0cd6c35d58937af440bf77aa"
+    "release": "v0.5.8",
+    "asset": "wotb-replay-wasm-v0.5.8.zip",
+    "sha256": "e094690176a3260c77f618deb537ceb7d27e1c472aac44b3728dbf86fb90062a"
   }
 }

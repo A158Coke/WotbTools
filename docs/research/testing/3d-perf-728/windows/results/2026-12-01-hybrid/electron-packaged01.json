@@ -1,0 +1,32 @@
+{
+  "runtime": "electron",
+  "origin": "wotbtools://app",
+  "replaySha256": "917d99b36273805a13dbd9e7199f2e9388a39b398390c16e654b33859a661477",
+  "tests": {
+    "replayReady": true,
+    "resources": {
+      "secureContext": true,
+      "webGL2": true,
+      "rendererNode": "undefined",
+      "androidBridge": "undefined",
+      "missingStatus": 404,
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-P8Bt2tS64YuHArSb0nfw/RPG5JffTkX9ISZp4rt1Q3Q='; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: https://wotbtools.com https://assets.wotbtools.com; img-src 'self' data: blob: https://assets.wotbtools.com https://wotbtools.com; font-src 'self' data:; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'"
+    },
+    "wasmCommit": "ac1715a55797e2bc6809c23194e98ccf7755950c",
+    "spaRoute": true
+  },
+  "startedAt": "2026-12-01T11:52:11.872Z",
+  "host": {
+    "browserPid": 32452,
+    "rootPid": 32452,
+    "hostSha256": "231ab12bb3b6dbe647855f969d282920a8544968510f6274311ba06da406a63d"
+  },
+  "versions": {
+    "protocolVersion": "1.3",
+    "product": "Chrome/156.0.8078.109",
+    "revision": "@0976d392e3fbfa88989d815397b71c291577d23f",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) wotb-desktop-benchmark/0.0.1 Chrome/156.0.8078.109 Electron/45.5.0 Safari/537.36",
+    "jsVersion": "15.6.75.63"
+  },
+  "status": "passed"
+}

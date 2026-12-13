@@ -65,6 +65,28 @@ export async function runDrawerTableScenario(env, scenario) {
       `drawer must stay in viewport: ${JSON.stringify(layout)}`)
     if (scenario.width < 768) check(layout.modal === 'true' && layout.coversTable, 'mobile modal must paint above the table')
     else check(layout.tableRight <= layout.left + 1, `non-modal drawer must leave table space: ${JSON.stringify(layout)}`)
+    // 历史 case PlayerDetailDrawer:448：桌面/平板从顶栏下方开始，手机 backdrop 落在 sheet 层。
+    const stacking = await page.evaluate(`(() => {
+      const panel=document.querySelector('[data-testid=player-drawer]')
+      const backdrop=document.querySelector('.drawer-backdrop')
+      const root=getComputedStyle(document.documentElement)
+      const panelStyle=getComputedStyle(panel)
+      const backdropStyle=backdrop?getComputedStyle(backdrop):null
+      return { top:parseFloat(panelStyle.top), header:parseFloat(root.getPropertyValue('--header-h'))||0,
+        space2:parseFloat(root.getPropertyValue('--space-2'))||0,
+        backdropZ:backdropStyle?backdropStyle.zIndex:null, sheetZ:root.getPropertyValue('--z-sheet').trim(),
+        insetTop:backdropStyle?backdropStyle.top:null, insetLeft:backdropStyle?backdropStyle.left:null,
+        insetRight:backdropStyle?backdropStyle.right:null, insetBottom:backdropStyle?backdropStyle.bottom:null }
+    })()`)
+    if (scenario.width < 768) {
+      check(Number(stacking.backdropZ) === Number(stacking.sheetZ),
+        `mobile backdrop must sit on the sheet layer (${stacking.backdropZ} vs ${stacking.sheetZ})`)
+      check(['top', 'left', 'right', 'bottom'].every((side) => stacking['inset' + side[0].toUpperCase() + side.slice(1)] === '0px'),
+        `mobile sheet backdrop must cover the viewport (${JSON.stringify(stacking)})`)
+    } else {
+      check(Math.abs(stacking.top - (stacking.header + stacking.space2)) <= 1,
+        `desktop/tablet drawer must start below the header (top=${stacking.top} header=${stacking.header}+${stacking.space2})`)
+    }
     if (scenario.width >= 1200) {
       const before = await page.evaluate(`(() => {
         const r=document.querySelector('[data-testid=drawer-resizer]').getBoundingClientRect()

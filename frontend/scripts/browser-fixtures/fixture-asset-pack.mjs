@@ -204,9 +204,14 @@ export const FIXTURE_TANK_DATA = {
   turret_traverse_right: 180,
   configs: [{
     label: 'Fixture 105mm',
+    turret_local: 1,
+    gun_local: 1,
     turret_name: 'Fixture Turret',
     turret_index: 0,
     gun_index: 0,
+    turret_node: 1,
+    gun_node: 1,
+    model_has_turret: true,
     gun_thickness: 60,
     gun_origin: GUN_ORIGIN,
     turret_plates: { 1: 150, 2: 12 },
@@ -229,9 +234,14 @@ export const FIXTURE_TANK_DATA = {
     shell_global_ids: [1],
   }, {
     label: 'Fixture 122mm',
+    turret_local: 1,
+    gun_local: 2,
     turret_name: 'Fixture Top Turret',
     turret_index: 0,
     gun_index: 0,
+    turret_node: 1,
+    gun_node: 1,
+    model_has_turret: true,
     gun_thickness: 80,
     gun_origin: GUN_ORIGIN,
     turret_plates: { 1: 250, 2: 30 },
@@ -274,8 +284,13 @@ export const FIXTURE_TURRETLESS_TANK_DATA = {
   configs: [{
     label: 'Fixture 105mm Casemate',
     turret_name: '',
-    turret_index: 0,
+    turret_index: null,
     gun_index: 0,
+    turret_local: 1,
+    gun_local: 1,
+    turret_node: 1,
+    gun_node: 1,
+    model_has_turret: false,
     gun_thickness: 60,
     gun_origin: GUN_ORIGIN,
     turret_plates: {},
@@ -371,8 +386,10 @@ export async function startFixtureAssetPack({ tankCache = FIXTURE_TANK_CACHE, de
     const delay = path === '/data/tank_cache.json' ? (delays.tankCache || 0)
       : path.endsWith('/armor.glb') ? (delays.armor || 0)
       : path.endsWith('/visual.glb') ? (delays.visual || 0) : 0
-    if (delay > 0) setTimeout(send, delay)
-    else send()
+    if (delay > 0) {
+      const timer = setTimeout(send, delay)
+      res.once('close', () => clearTimeout(timer))
+    } else send()
   })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -383,6 +400,9 @@ export async function startFixtureAssetPack({ tankCache = FIXTURE_TANK_CACHE, de
     server,
     origin: `http://127.0.0.1:${port}`,
     requests,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: () => new Promise((resolve) => {
+      server.close(resolve)
+      server.closeAllConnections()
+    }),
   }
 }

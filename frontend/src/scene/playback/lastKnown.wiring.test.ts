@@ -31,7 +31,7 @@ describe('lastKnown 接线 guard（源码级）', () => {
     expect(src).toMatch(/opacity:\s*0\.35/)
     expect(src).toMatch(/v\.lastKnownPose = null;/)
     expect(src).toMatch(/v\.lastKnownProxy\.visible = false;/)
-    expect(src).toMatch(/disposeObject3D\(v\.lastKnownProxy\)/)
+    expect(src).toMatch(/disposeObject3D\(v\.lastKnownProxy(?:,\s*released)?\)/)
   })
 
   it('开关经 setLabelPrefs 推入场景并在暂停态立即重摆', () => {
@@ -46,8 +46,11 @@ describe('lastKnown 接线 guard（源码级）', () => {
     expect(prefs).toMatch(/wotb\.pb\.last-known-prefs/)
     expect(prefs).toMatch(/showLastKnown: record\.showLastKnown !== false/)
     const pane = read('../../components/Replay3DPane.vue')
-    expect(pane).toMatch(/disp-last-known/)
-    expect(pane).toMatch(/replay3d-visibility-note/)
+    const displayOptions = read('../../components/Replay3DDisplayOptions.vue')
+    expect(pane).toContain("import Replay3DDisplayOptions from './Replay3DDisplayOptions.vue'")
+    expect(pane).toMatch(/:last-known-prefs="lastKnownPrefs"/)
+    expect(displayOptions).toMatch(/disp-last-known/)
+    expect(displayOptions).toMatch(/replay3d-visibility-note/)
     expect(pane).toContain("import { r3dB } from './replay3dPaneB.js'")
     expect(pane).toMatch(/r3dB\(S, props\)/)
     expect(read('../../components/replay3dPaneB.ts')).toMatch(/lastKnown: S\.lastKnownPrefs\.showLastKnown/)

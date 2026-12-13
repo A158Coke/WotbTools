@@ -15,7 +15,7 @@ import { useSiteFeedbackUnread } from '../composables/useSiteFeedbackUnread.js'
 
 const { unreadCount } = useSiteFeedbackUnread()
 const navigate = inject(NAVIGATE_VIEW_KEY)
-const { setLocale, aboutLinks, openGuide, openFeedback, openAndroidUpdate } = useMoreMenu()
+const { setLocale, retryLocale, failedLocale, aboutLinks, openGuide, openFeedback, openAndroidUpdate } = useMoreMenu()
 const { state: dataVersionState } = useDataVersion()
 const helpLinks = computed(() => aboutLinks.value.filter(link => link.view !== 'sponsor'))
 </script>
@@ -54,6 +54,12 @@ const helpLinks = computed(() => aboutLinks.value.filter(link => link.view !== '
             data-testid="more-language"
             @update:model-value="setLocale"
           />
+          <div v-if="failedLocale" class="more-language-error" role="alert" data-testid="more-language-error">
+            <span>{{ $t('more.languageLoadFailed') }}</span>
+            <button type="button" class="more-language-retry" data-testid="more-language-retry" @click="retryLocale">
+              {{ $t('more.retry') }}
+            </button>
+          </div>
         </div>
         <div
           v-if="dataVersionState.status !== 'unavailable'"
@@ -200,6 +206,30 @@ const helpLinks = computed(() => aboutLinks.value.filter(link => link.view !== '
 
 .more-setting + .more-setting { border-top: 1px solid var(--color-border-subtle); }
 .more-setting-label { color: var(--color-text-primary); font: var(--type-body); font-weight: 600; }
+
+.more-language-error {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--color-danger);
+  font: var(--type-caption);
+}
+
+.more-language-retry {
+  flex: none;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-primary);
+  font: var(--type-caption);
+  cursor: pointer;
+}
+
+.more-language-retry:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 
 .more-setting-stack { flex-direction: column; align-items: stretch; gap: var(--space-1); }
 

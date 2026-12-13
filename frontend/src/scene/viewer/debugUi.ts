@@ -84,7 +84,11 @@ function setupShotDebug(extraRefresh: ((on: boolean) => void) | null): void {
             window.__debugSetVisible = function(on: boolean) {
                 window.__debugOn = on;
                 if (window.__worldAnno) window.__worldAnno.visible = on;
-                if (window.__worldSegGroup) window.__worldSegGroup.visible = on;
+                // 段组的子对象（P1/P2/长射线）在 updSeg 中按 debug 状态单独设置；
+                // 只改父组 visible 不会显示它们。这里按当前覆盖状态刷新一次，
+                // 同时保留求交失败时单独揭示的 P1→P2 短段。
+                if (window.__worldSegMk) window.__worldSegMk.update(window.__segCovered !== false);
+                else if (window.__worldSegGroup) window.__worldSegGroup.visible = on;
                 // 红色弹着点是 __worldAnno 的子对象：父组可见不会显示自身 visible=false 的子对象，需单独同步
                 if (window.__worldImpactMk) window.__worldImpactMk.visible = on;
                 if (window.__shooterMuzzleMk) window.__shooterMuzzleMk.visible = on;

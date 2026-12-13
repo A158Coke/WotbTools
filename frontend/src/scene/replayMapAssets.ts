@@ -1,24 +1,91 @@
 import { assetProvider } from './assetProvider.js'
+import { createTimeoutSignal } from './playback/abortSignal.js'
 import type { Map2dIndex, Map2dBounds } from '../data/map2dOverlay.js'
+
+const INDEX_FETCH_TIMEOUT_MS = 20_000
+const OPTIONAL_MISSING_CACHE_MAX = 512
 
 let mapIndexPromise: Promise<{ maps?: Record<string, { key: string }> } | null> | null = null
 const mapIndexMissWarned = new Set<string>()
+const optionalMissingAssets = new Set<string>()
 
-export function loadMapIndex() {
-  if (!assetProvider.configured()) return Promise.resolve(null)
-  if (!mapIndexPromise) {
-    mapIndexPromise = assetProvider.json('/index.json').catch((e: unknown) => {
-      mapIndexPromise = null
-      console.warn('地图资产索引加载失败（本场地图回退占位网格；下次加载重试）:', e)
-      return null
-    })
-  }
-  return mapIndexPromise
+function optionalAssetScopedKey(key: string): string {
+  let scope = '__default__'
+  try {
+    if (assetProvider.configured()) scope = assetProvider.url('') || '__default__'
+  } catch { /* assetBase 不可用或特性受限时退回默认域 */ }
+  return `${scope}::${key}`
 }
 
-export async function resolveMapKey(mapq: string) {
+export function isKnownMissingOptionalAsset(key: string): boolean {
+  return optionalMissingAssets.has(optionalAssetScopedKey(key))
+}
+
+export function markOptionalAssetMissing(key: string): void {
+  const scoped = optionalAssetScopedKey(key)
+  if (optionalMissingAssets.has(scoped)) return
+  if (optionalMissingAssets.size >= OPTIONAL_MISSING_CACHE_MAX) {
+    const oldest = optionalMissingAssets.values().next().value
+    if (oldest !== undefined) optionalMissingAssets.delete(oldest)
+  }
+  optionalMissingAssets.add(scoped)
+}
+
+export function clearOptionalAssetMissingCache(): void {
+  optionalMissingAssets.clear()
+}
+
+function waitWithSignal<T>(task: Promise<T>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return task
+  if (signal.aborted) return Promise.resolve(null)
+  return new Promise<T | null>((resolve) => {
+    const onAbort = () => resolve(null)
+    signal.addEventListener('abort', onAbort, { once: true })
+    task.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value) },
+      () => { signal.removeEventListener('abort', onAbort); resolve(null) },
+    )
+  })
+}
+
+function fetchIndexWithTimeout<T>(
+  label: string,
+  load: (init: { signal: AbortSignal; timeoutMs: number }) => Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const timeout = createTimeoutSignal(timeoutMs, new DOMException(`Index timeout: ${label}`, 'TimeoutError'))
+  let onTimeout!: () => void
+  const raced = new Promise<never>((_, reject) => {
+    onTimeout = () => reject(timeout.signal.reason)
+    timeout.signal.addEventListener('abort', onTimeout, { once: true })
+  })
+  return Promise.race([
+    load({ signal: timeout.signal, timeoutMs }),
+    raced,
+  ]).finally(() => {
+    timeout.signal.removeEventListener('abort', onTimeout)
+    timeout.dispose()
+  })
+}
+
+export function loadMapIndex(signal?: AbortSignal, timeoutMs = INDEX_FETCH_TIMEOUT_MS) {
+  if (!assetProvider.configured() || signal?.aborted) return Promise.resolve(null)
+  if (!mapIndexPromise) {
+    const pending = fetchIndexWithTimeout('map-index', (init) => assetProvider.json<{ maps?: Record<string, { key: string }> }>('/index.json', init), timeoutMs)
+      .catch((e: unknown) => {
+        if (mapIndexPromise === pending) mapIndexPromise = null
+        console.warn('地图资产索引加载失败（本场地图回退占位网格；下次加载重试）:', e)
+        return null
+      })
+    mapIndexPromise = pending
+  }
+  return waitWithSignal(mapIndexPromise, signal)
+}
+
+export async function resolveMapKey(mapq: string, signal?: AbortSignal) {
   const id = new URLSearchParams(mapq).get('id')
-  const idx = assetProvider.configured() ? await loadMapIndex() : null
+  const idx = assetProvider.configured() ? await loadMapIndex(signal) : null
+  if (signal?.aborted) return null
   const hit = idx && idx.maps && idx.maps[String(id)]
   if (idx && !hit && id && !mapIndexMissWarned.has(String(id))) {
     mapIndexMissWarned.add(String(id))
@@ -30,6 +97,7 @@ export async function resolveMapKey(mapq: string) {
 export function __resetMapIndexForTest() {
   mapIndexPromise = null
   mapIndexMissWarned.clear()
+  optionalMissingAssets.clear()
 }
 
 export function mapCoverUrl(mapKey: string | null | undefined) {
@@ -44,16 +112,18 @@ export function map2dCanonicalUrl(mapKey: string | null | undefined) {
 
 let map2dIndexPromise: Promise<Map2dIndex | null> | null = null
 
-export function loadMap2dIndex() {
-  if (!assetProvider.configured()) return Promise.resolve(null)
+export function loadMap2dIndex(signal?: AbortSignal, timeoutMs = INDEX_FETCH_TIMEOUT_MS) {
+  if (!assetProvider.configured() || signal?.aborted) return Promise.resolve(null)
   if (!map2dIndexPromise) {
-    map2dIndexPromise = assetProvider.json<Map2dIndex>('/map2d/index.json').catch((e) => {
-      map2dIndexPromise = null
-      console.warn('map2d 索引加载失败（预览 2D 底图 fail-closed）:', e)
-      return null
-    })
+    const pending = fetchIndexWithTimeout('map2d-index', (init) => assetProvider.json<Map2dIndex>('/map2d/index.json', init), timeoutMs)
+      .catch((e: unknown) => {
+        if (map2dIndexPromise === pending) map2dIndexPromise = null
+        console.warn('map2d 索引加载失败（预览 2D 底图 fail-closed）:', e)
+        return null
+      })
+    map2dIndexPromise = pending
   }
-  return map2dIndexPromise
+  return waitWithSignal(map2dIndexPromise, signal)
 }
 
 export function __resetMap2dIndexForTest() {
@@ -87,7 +157,10 @@ export async function resolveMap2dBasemap(
   let buffer: ArrayBuffer
   try {
     const resp = await doFetch(url)
-    if (!resp || !resp.ok) return { error: 'integrity', detail: `http ${resp && resp.status}` }
+    if (!resp || !resp.ok) {
+      void resp?.body?.cancel?.().catch(() => {})
+      return { error: 'integrity', detail: `http ${resp && resp.status}` }
+    }
     buffer = await resp.arrayBuffer()
   } catch (e) {
     return { error: 'integrity', detail: String(e && (e as Error).message || e) }

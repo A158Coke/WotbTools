@@ -360,10 +360,12 @@ const selectedGroup = computed(() => (selected.value && selected.value.kind !== 
 
 <style scoped>
 .at-root { color: var(--color-text-primary); font: var(--type-body); }
-.at-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 4px 2px 10px; }
+.at-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between; padding: var(--space-1) 0 var(--space-3); }
 .at-hint { margin: 4px 0 0; color: var(--color-text-tertiary); font: var(--type-caption); max-width: 640px; }
-.at-actions { display: flex; gap: 8px; }
+.at-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .at-pillbtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-block-size: var(--hit-min);
   background: var(--color-surface-1); border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-full); corner-shape: round; padding: 4px 14px;
   color: var(--color-text-primary); font: var(--type-caption); cursor: pointer;
@@ -427,7 +429,7 @@ const selectedGroup = computed(() => (selected.value && selected.value.kind !== 
 .at-beff { margin-top: 6px; color: var(--color-text-tertiary); font: var(--type-caption); }
 .at-effline { display: inline-block; margin-right: 14px; }
 .at-braw { font-family: ui-monospace, Consolas, monospace; font-size: var(--font-size-caption-xs); color: var(--color-text-tertiary); word-break: break-all; }
-.at-bcost { text-align: right; font: var(--type-h3); }
+.at-bcost { flex: none; text-align: right; font: var(--type-h3); }
 .at-mutedhint { color: var(--color-text-tertiary); font: var(--type-caption); font-weight: 400; }
 .at-fullcost { display: flex; align-items: center; gap: 6px; }
 .at-fullcost .at-star { width: 14px; height: 14px; }
@@ -436,4 +438,7 @@ const selectedGroup = computed(() => (selected.value && selected.value.kind !== 
 .at-or { color: var(--color-text-tertiary); font: var(--type-caption); margin: 4px 0 2px; }
 .at-tag { background: var(--color-surface-3); color: var(--color-success); border-radius: var(--radius-md); padding: 0 8px; font: var(--type-caption); }
 .at-note { color: var(--color-text-tertiary); font: var(--type-caption); }
+@media (pointer: coarse) {
+  .at-pillbtn { min-block-size: var(--hit-min); min-inline-size: var(--hit-min); }
+}
 </style>

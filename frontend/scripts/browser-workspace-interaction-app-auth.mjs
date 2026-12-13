@@ -1,7 +1,8 @@
+import { startOnboardingReplayAssets } from './browser-fixtures/fixture-onboarding-assets.mjs'
 import { measureReachability } from './browser-occlusion.mjs'
 import { join, resolve } from 'node:path'
 import { closePageTarget, captureMobileReview, PARSE_LIFECYCLE_BRIDGE, Page, check, clickCenterExpression, clickElement, clicked, delay, fakeAnalysisOrigin, playbackControlProbe, results, sceneHitTarget, setLastPage, startFixtureServer, tapElement } from './browser-workspace-interaction-core.mjs'
-import { capabilityHitProbe, capabilityLayoutProbe, capabilityStateProbe } from './browser-workspace-interaction-probes-a.mjs'
+import { capabilityHitProbe, capabilityLayoutProbe, capabilityStateProbe, playbackTimelineViolations } from './browser-workspace-interaction-probes-a.mjs'
 
 export const APP_SCENARIOS = [
   // capability 基础流只保留代表形态：竖屏 coarse（390）、短横屏 coarse（740）与桌面 fine（1600）。
@@ -155,14 +156,16 @@ export async function runAuthCapabilityScenario(env, scenario) {
       }
     }
     if (scenario.reconstruct) {
+      check(failures, await page.evaluate(`!document.querySelector('.shots-scope-switch')`),
+        'shots pane must not render duplicate compact scope switch')
       const row = await page.evaluate(clickCenterExpression('[data-testid="shot-row-1"]'))
       if (!row) throw new Error('shot row must be hit-testable')
       await page.tap({ ...row, touch: scenario.touch })
       check(failures, await page.evaluate('window.__wsInput.click?.testId') === 'shot-row-1',
         'real selection click must land on the selected shot row')
-      const directOpen = scenario.width < 600
-      if (directOpen) check(failures, await page.evaluate('!document.querySelector("[data-testid=shot-inspector]")'), 'compact shot tap must not open the inspector overlay')
-      if (!directOpen) for (const selector of ['[data-testid=shot-next]', '[data-testid=shot-prev]', '[data-testid=shot-detail-close]']) {
+      await page.waitFor(() => !!document.querySelector('[data-testid="shot-inspector"]'),
+        { label: 'shot inspector opens on row click across all viewports' })
+      for (const selector of ['[data-testid=shot-next]', '[data-testid=shot-prev]', '[data-testid=shot-detail-close]']) {
         await page.callWith((sel) => document.querySelector(sel).scrollIntoView({ block: 'center' }), selector)
         const reach = await measureReachability(page, { options: [selector], touch: scenario.touch })
         check(failures, reach.sampled > 0, `${selector}: no hit-test samples`)
@@ -171,27 +174,27 @@ export async function runAuthCapabilityScenario(env, scenario) {
         if (!point) throw new Error(`${selector} must be hit-testable`)
         await page.tap({ ...point, touch: scenario.touch })
       }
-      if (!directOpen) {
-        await page.waitForValue('!document.querySelector("[data-testid=shot-inspector]")', Boolean)
-        await page.evaluate('document.querySelector("[data-testid=shot-row-1]").scrollIntoView({block:"center"})')
-        const reopened = await page.evaluate(clickCenterExpression('[data-testid=shot-row-1]'))
-        if (!reopened) throw new Error('shot row cannot be reopened')
-        await page.tap({ ...reopened, touch: scenario.touch })
-        await page.evaluate('document.querySelector("[data-testid=shot-open-viewer]").scrollIntoView({block:"center"})')
-        const viewerReach = await measureReachability(page, { options: ['[data-testid=shot-open-viewer]'], touch: scenario.touch })
-        check(failures, viewerReach.sampled > 0, 'armor handoff reachability is empty')
-        failures.push(...viewerReach.failures)
-        const open = await page.evaluate(clickCenterExpression('[data-testid="shot-open-viewer"]'))
-        if (!open) throw new Error('armor handoff button must be hit-testable')
-        await page.tap({ ...open, touch: scenario.touch })
-        check(failures, await page.evaluate('window.__wsInput.click?.testId') === 'shot-open-viewer',
-          'real armor handoff click must land on its button')
-      }
+      await page.waitForValue('!document.querySelector("[data-testid=shot-inspector]")', Boolean)
+      await page.evaluate('document.querySelector("[data-testid=shot-row-1]").scrollIntoView({block:"center"})')
+      const reopened = await page.evaluate(clickCenterExpression('[data-testid=shot-row-1]'))
+      if (!reopened) throw new Error('shot row cannot be reopened')
+      await page.tap({ ...reopened, touch: scenario.touch })
+      await page.waitFor(() => !!document.querySelector('[data-testid="shot-open-viewer"]'),
+        { label: 'shot-open-viewer button in inspector' })
+      await page.evaluate('document.querySelector("[data-testid=shot-open-viewer]").scrollIntoView({block:"center"})')
+      const viewerReach = await measureReachability(page, { options: ['[data-testid=shot-open-viewer]'], touch: scenario.touch })
+      check(failures, viewerReach.sampled > 0, 'armor handoff reachability is empty')
+      failures.push(...viewerReach.failures)
+      const open = await page.evaluate(clickCenterExpression('[data-testid="shot-open-viewer"]'))
+      if (!open) throw new Error('armor handoff button must be hit-testable')
+      await page.tap({ ...open, touch: scenario.touch })
+      check(failures, await page.evaluate('window.__wsInput.click?.testId') === 'shot-open-viewer',
+        'real armor handoff click must land on its button')
       await page.waitForValue('window.__wsArmorScene?.shot || null', (shot) => shot?.index === 1,
         { label: 'armor scene received the selected shot' })
       const scene = await page.evaluate('window.__wsArmorScene')
       check(failures, scene.tank === 2 && scene.shooter === 1, `armor scene tank context lost: ${JSON.stringify(scene)}`)
-      const expected = { view: 'agent-armor', tank: '2', shooter: '1', config: '1', shell: '2', shot: '1', world: '1', heatmap: '1' }
+      const expected = { view: 'agent-armor', tank: '2', shooter: '1', config: '1', scfg: '0', shell: '2', shot: '1', world: '1', heatmap: '1' }
       check(failures, Object.entries(expected).every(([key, value]) => scene.query[key] === value),
         `armor scene query lost: ${JSON.stringify(scene.query)}`)
       check(failures, scene.shot.target_eid === 8 && scene.shot.shooter_eid === 7,
@@ -224,6 +227,34 @@ export async function runAuthCapabilityScenario(env, scenario) {
         { label: 'return preserves the selected replay and its shot list' })
       check(failures, await page.evaluate(`document.querySelector('[data-testid="shots-shooter-select"]')?.value === 'own'`),
         'return must preserve recorder scope')
+
+      // 验证行尾独立 3D 按钮（shot-row-viewer-*）无需先打开详情即可直达 3D 装甲页
+      if (await page.evaluate('!!document.querySelector("[data-testid=shot-detail-close]")')) {
+        const closeBtn = await page.evaluate(clickCenterExpression('[data-testid="shot-detail-close"]'))
+        if (closeBtn) {
+          await page.tap({ ...closeBtn, touch: scenario.touch })
+          await page.waitForValue('!document.querySelector("[data-testid=shot-inspector]")', Boolean)
+        }
+      }
+      await page.evaluate('document.querySelector("[data-testid=shot-row-viewer-1]").scrollIntoView({block:"center"})')
+      const rowViewerReach = await measureReachability(page, { options: ['[data-testid=shot-row-viewer-1]'], touch: scenario.touch })
+      check(failures, rowViewerReach.sampled > 0, 'row-end 3D button reachability is empty')
+      failures.push(...rowViewerReach.failures)
+      const rowViewer = await page.evaluate(clickCenterExpression('[data-testid="shot-row-viewer-1"]'))
+      if (!rowViewer) throw new Error('row-end 3D button must be hit-testable')
+      await page.evaluate('window.__wsArmorScene = null')
+      await page.tap({ ...rowViewer, touch: scenario.touch })
+      check(failures, await page.evaluate('window.__wsInput.click?.testId') === 'shot-row-viewer-1',
+        'real row-end 3D click must land on shot-row-viewer-1')
+      await page.waitForValue('window.__wsArmorScene?.shot || null', (shot) => shot?.index === 1,
+        { label: 'row-end 3D button opens armor scene with shot context' })
+      const backAgain = await page.evaluate(clickCenterExpression('.armor-shot-back'))
+      if (!backAgain) throw new Error('return to shots after row-end 3D handoff must be hit-testable')
+      await page.tap({ ...backAgain, touch: scenario.touch })
+      await page.waitFor(() => !!document.querySelector('[data-testid="shot-row-1"]'),
+        { label: 'return after row-end 3D handoff preserves shot list' })
+      check(failures, await page.evaluate(`document.querySelector('[data-testid="shots-shooter-select"]')?.value === 'own'`),
+        'return after row-end 3D handoff must preserve recorder scope')
     }
   }
   check(failures, page.consoleErrors.length === 0, `JS errors: ${page.consoleErrors.join(' | ')}`)
@@ -481,6 +512,7 @@ export async function runPlaybackControlScenario(env, scenario) {
 
   await page.goto(`${env.origin}/scripts/browser-fixtures/playback-controls.html?duration=${scenario.duration}${scenario.query ? `&${scenario.query}` : ''}`)
   await page.waitFor(() => !!document.querySelector('[data-test="pb-play"]'), { label: 'playback controls' })
+  failures.push(...await page.probe(playbackTimelineViolations))
   const sceneHit = await sceneHitTarget(page)
 
   if (scenario.markers) {
@@ -614,8 +646,12 @@ export const ONBOARDING_SCENARIOS = [...['zh', 'en', 'ru'].flatMap(language => [
   { name: 'onboarding-narrow-desktop-840', width: 840, height: 900, touch: false, language: 'zh', profile: 'summer' },
   { name: 'onboarding-fullscreen-transition-844', width: 844, height: 390, touch: true, language: 'zh', profile: 'summer', fullscreen: true, fullscreenTransition: true }]
 export let onboardingServer = null
+let onboardingAssets = null
 export async function runOnboardingScenario(env, scenario) {
-  if (!onboardingServer) onboardingServer = await startFixtureServer({ realReplay: true })
+  if (!onboardingServer) {
+    onboardingServer = await startFixtureServer({ realReplay: true })
+    onboardingAssets = await startOnboardingReplayAssets()
+  }
   const { targetId, sessionId } = await env.chrome.openPage()
   const page = new Page(env.chrome.client, sessionId)
   const failures = []
@@ -624,7 +660,7 @@ export async function runOnboardingScenario(env, scenario) {
     await page.emulate(scenario)
     await env.chrome.client.send('Page.addScriptToEvaluateOnNewDocument', { source:
       `localStorage.setItem('wotb-lang', ${JSON.stringify(scenario.language)}); localStorage.setItem('wotb-ui-profile', ${JSON.stringify(scenario.profile)});` }, sessionId)
-    const url = `${onboardingServer.origin}/?view=home&ws-auth=0&ws-onboarding=${scenario.name}`
+    const url = `${onboardingServer.origin}/?view=home&ws-auth=0&ws-onboarding=${scenario.name}&assets=${encodeURIComponent(onboardingAssets.origin)}`
     await page.goto(url)
     await page.installInputTrace()
     const hit = async selector => {
@@ -905,4 +941,5 @@ export async function runMenuViewportScenario(env, scenario) {
 
 export async function closeOnboardingServer() {
   if (onboardingServer) await onboardingServer.server.close()
+  if (onboardingAssets) await onboardingAssets.close()
 }

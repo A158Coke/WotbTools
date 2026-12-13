@@ -56,4 +56,29 @@ describe('parseReplayFiles', () => {
     await expect(parseReplayFiles([file('a.wotbreplay')], { signal: ac.signal })).rejects.toBeTruthy()
     expect(factory).not.toHaveBeenCalled()
   })
+
+  it('fatal 与 onerror 分支都会清理 AbortSignal 监听器，不泄漏 listener', async () => {
+    for (const mode of ['fatal', 'error'] as const) {
+      const worker = {
+        onmessage: null as ((e: MessageEvent<ParseMessage>) => void) | null,
+        onerror: null as ((e: ErrorEvent) => void) | null,
+        terminate: vi.fn(),
+        postMessage() {
+          queueMicrotask(() => {
+            if (mode === 'fatal') worker.onmessage?.({ data: { type: 'fatal', error: 'boom' } } as MessageEvent<ParseMessage>)
+            else worker.onerror?.({ message: 'crash' } as ErrorEvent)
+          })
+        },
+      }
+      __setParseWorkerFactoryForTest(() => worker as unknown as Worker)
+      const ac = new AbortController()
+      const addSpy = vi.spyOn(ac.signal, 'addEventListener')
+      const removeSpy = vi.spyOn(ac.signal, 'removeEventListener')
+      await expect(parseReplayFiles([file('a.wotbreplay')], { signal: ac.signal })).rejects.toBeInstanceOf(ReplayEngineUnavailableError)
+      expect(addSpy).toHaveBeenCalledWith('abort', expect.any(Function), { once: true })
+      const listener = addSpy.mock.calls[0][1]
+      expect(removeSpy).toHaveBeenCalledWith('abort', listener)
+      expect(worker.terminate).toHaveBeenCalledOnce()
+    }
+  })
 })

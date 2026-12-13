@@ -44,7 +44,6 @@ object AgentAssetProxy {
 
     /** 在 LocalRuntimeServer worker 线程调用（允许网络 I/O）。 */
     internal fun intercept(context: Context, path: String, upstream: URL = URL(upstreamUrl(path))): ReplayIntentHandler.StreamResponse {
-        if (path.startsWith("${LOCAL_PATH_PREFIX}compare/v1/")) return fetchLiveComparison(upstream)
         return try {
             fetchAndServe(context, path, upstream, conditional = true)
         } catch (_: IOException) {
@@ -56,26 +55,6 @@ object AgentAssetProxy {
                 Log.w(TAG, "upstream failed and no cache for $path")
                 ReplayIntentHandler.StreamResponse(502, "Bad Gateway", headers = NO_STORE)
             }
-        }
-    }
-
-    private fun fetchLiveComparison(upstream: URL): ReplayIntentHandler.StreamResponse {
-        val conn = try {
-            open(upstream, etag = null)
-        } catch (_: IOException) {
-            return ReplayIntentHandler.StreamResponse(502, "Bad Gateway", headers = NO_STORE)
-        }
-        try {
-            val status = conn.responseCode
-            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.use { it.readBytes().inputStream() }
-            return ReplayIntentHandler.StreamResponse(
-                status, conn.responseMessage ?: "Comparison response", body, normalizeContentType(conn.contentType), NO_STORE,
-            )
-        } catch (_: IOException) {
-            return ReplayIntentHandler.StreamResponse(502, "Bad Gateway", headers = NO_STORE)
-        } finally {
-            conn.disconnect()
         }
     }
 

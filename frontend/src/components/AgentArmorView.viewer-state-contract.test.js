@@ -65,8 +65,8 @@ describe('spaced armor double-sided judgment', () => {
     expect(hits).toMatch(/const keep = resolveSpacedHitMask\(candidates, spanEnd\);/)
   })
   it('点击主链与跳弹续飞共用同一双面求交/收集', () => {
-    expect(kernel).toMatch(/const intersects = intersectArmorDoubleSidedSpaced\(objects, getRaycaster\(\)\);/)
-    expect(kernel).toMatch(/const \{ hits: armorHits, firstContact \} = collectJudgmentHits\(intersects, getRaycaster\(\)\.ray\.direction\);/)
+    expect(kernel).toMatch(/(?:const|let) intersects = intersectArmorDoubleSidedSpaced\(objects, getRaycaster\(\)\);/)
+    expect(kernel).toMatch(/(?:const|let) \{ hits: armorHits, firstContact \} = collectJudgmentHits\(intersects, getRaycaster\(\)\.ray\.direction\);/)
     expect(result).toMatch(/const ricIntersects = intersectArmorDoubleSidedSpaced\(objects, rc\);/)
     const collect = /const ricCollect = collectJudgmentHits\(ricIntersects, rc\.ray\.direction, RC\.MIN_CONTINUATION_T\);/
     expect(result).toMatch(collect)
@@ -77,16 +77,16 @@ describe('spaced armor double-sided judgment', () => {
 describe('armor shell and readiness ownership', () => {
   const kernel = [tankViewerSource(), read('../scene/viewer/turretRig.ts'), read('../scene/viewer/modelLifecycle.ts'), read('../scene/viewer/heatmap.ts'), read('../scene/viewer/judgment.ts'), read('../scene/viewer/trajectoryCard.ts'), read('../scene/viewer/diagnosticProbe.ts'), read('../scene/viewer/shotReplay.ts'), read('../scene/viewer/shotReplayMiss.ts'), read('../scene/viewer/debugUi.ts'), read('../scene/viewer/equipmentState.ts'), read('../scene/viewer/collisionView.ts'), read('../scene/viewer/viewerMath.ts'), read('../scene/viewer/dataLoader.ts'), read('../scene/viewer/aimInput.ts')].join('\n')
   const view = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/useArmorShotPage.ts'), read('./agent-armor/useArmorPitchAvailability.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
-  it('换目标后从当前 URL 恢复 shell，setShell 不再保留旧 QP 快照', () => {
+  it('保留当前射手时从实时 URL 读取弹种，切换射手时重置弹种下标', () => {
     expect(kernel).toMatch(/function requestedShellIndex\(\)/)
-    expect(kernel).toMatch(/populateShellSelector\(shooterShells, requestedShellIndex\(\)\)/)
+    expect(kernel).toMatch(/populateShellSelector\(shooterShells, shellIndex \?\? requestedShellIndex\(\)\)/)
     expect(kernel).toMatch(/QP\.set\('shell', String\(i\)\);/)
   })
   it('选车器换车时重置编辑器/HUD 就绪标志，HUD 不再套用受击方 config', () => {
     expect(view).toMatch(/watch\(shooterSetupId, \(\) => \{ shooterReady\.value = false; hudReady\.value = false \}\)/)
     expect(view).toMatch(/watch\(targetSetupId, \(\) => \{ targetReady\.value = false \}\)/)
-    expect(view).toMatch(/@shooter-ready="value => shooterReady = value"/)
-    expect(view).toMatch(/@target-ready="value => targetReady = value"/)
+    expect(view).toMatch(/@ready="value => shooterReady = value"/)
+    expect(view).toMatch(/@ready="value => targetReady = value"/)
     expect(read('./ArmorSideConfig.vue')).toMatch(/const canConfigure = computed\(\(\) => selection\.value\?\.canConfigure === true\)/)
     expect(read('./ArmorSideConfig.vue')).toMatch(/watch\(canConfigure, value => \{ emit\('ready', value\) \}, \{ immediate: true \}\)/)
     const hud = view.match(/<ArmorShotHud[\s\S]*?\/>/)[0]
@@ -182,9 +182,9 @@ describe('spaced armor surface selection', () => {
 })
 
 describe('tank picker keyboard isolation from nested modal layers', () => {
-  const template = [read('./AgentArmorView.vue'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/useArmorShotPage.ts'), read('./agent-armor/useArmorPitchAvailability.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
+  const template = [read('./AgentArmorView.vue'), read('./agent-armor/useArmorTankPicker.ts'), read('./agent-armor/ArmorToolsPanel.vue'), read('./agent-armor/ArmorSideCard.vue'), read('./agent-armor/useArmorSetupQuery.ts'), read('./agent-armor/useArmorShotPage.ts'), read('./agent-armor/useArmorPitchAvailability.ts'), read('./agent-armor/armorViewerLabels.ts'), read('./agent-armor-view.css'), read('./agent-armor-view-responsive.css'), read('./agent-armor-view-hud-responsive.css')].join('\n')
   it('onPickerKeydown 在 #tank-picker 之外的 dialog 内直接放行', () => {
-    const start = template.indexOf('function onPickerKeydown(event)')
+    const start = template.indexOf('onPickerKeydown(event')
     expect(start).toBeGreaterThan(-1)
     const body = template.slice(start, template.indexOf('onMounted(', start))
     const guard = body.indexOf("closest('[role=\"dialog\"]')")

@@ -22,8 +22,6 @@ import type { PlaybackHost as Host } from './sceneHost.js'
 import { requireSceneValue } from './sceneHost.js'
 import { createTrailingRefresh } from './resizeScheduler.ts'
 
-const WATER_REFLECTION_RESIZE_DELAY_MS = 120
-
 export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>, ready: () => Host) {
   const bindings = {
     initScene,
@@ -44,7 +42,6 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     clampCameraTarget,
   }
   const waterReflectionRefresh = createTrailingRefresh({
-    delayMs: WATER_REFLECTION_RESIZE_DELAY_MS,
     run: () => {
       const host = ready()
       if (!host.renderer) return
@@ -152,9 +149,16 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
   });
 
   const waterReflection = createWaterReflectionRuntime({
+    deferTargetResize: waterReflectionRefresh.pending,
     getWaterMeshes: () => mapWorld.waterMeshes(),
     getWaterLevel: () => mapWorld.waterLevel(),
-    getExcludedRoots: () => [mapWorld.grassRoot(), battle.fxRoot(), annotationScene.annotationRoot()],
+    getExcludedRoots: () => [
+      mapWorld.grassRoot(),
+      battle.fxRoot(),
+      annotationScene.annotationRoot(),
+      S.contactShadowCtl.handle()?.shadowRoot,
+    ],
+    getRefractionExcludedRoots: () => mapWorld.mapScenery()?.children.filter(root => root.userData.mapAmbientEffect === true),
     qualityKey: () => S.QKEY,
     debug: S.DEBUG,
   });
@@ -178,6 +182,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     showMarkerStatus: () => labels.showMarkerStatus(),
     invalidate: S.invalidate,
     onModelChanged: (eid) => cameraRuntime.refreshFollowMinDistance(eid),
+    onGunEffectResolved: (path) => ready().battle.prepareMuzzle(path),
     visibleAt: (v, t) => S.visibleAt(v, t),
     sceneLifeAt: (v, t) => S.sceneLifeAt(v, t),
     replacedAt: (eid, t) => S.replacedAt(eid, t),
@@ -188,6 +193,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     visByEid: () => S.VIS_BY_EID,
     contactShadows: () => S.contactShadowCtl.handle(),
     scopedHiddenEid: () => cameraRuntime.scopedHiddenEid(),
+    deferSecondaryAssets: true,
     get perfAdd() { return S.perfAddStage },
   });
   const battleMarkers = createBattleMarkerHost({
@@ -202,6 +208,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
   });
   const tread = createTreadRuntime({
     store: S.store,
+    assetSignal: () => ready().session.assetSignal(),
     quality: () => S.Q,
     getScene: () => S.scene ?? null,
     destroyed: () => S.destroyed,
@@ -217,6 +224,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
   });
 
   const battle = createBattleRuntime({
+    bindMuzzleFog: mapWorld.bindDynamicFog,
     getData: () => S.DATA,
     getT: () => S.T,
     getScene: () => S.scene ?? null,
@@ -234,6 +242,8 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     qualityFx: () => S.Q.fx,
     getLabelOverlay: () => S.labelOverlay ?? null,
     invalidateLabels: () => labels.invalidateLabels(),
+    assetSignal: () => ready().session.assetSignal(),
+    deferGunfire: true,
   });
 
   const annotationScene = createAnnotationScene({
@@ -253,6 +263,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
 
   const labels = createLabelsRuntime({
     store: S.store,
+    assetSignal: () => ready().session.assetSignal(),
     getViewportSize,
     getCamera: () => requireSceneValue(S.camera, 'camera'),
     getRaycaster: () => requireSceneValue(S.raycaster, 'raycaster'),
@@ -373,7 +384,6 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
   return Object.assign(S, bindings, {
     getViewportSize, pickReporter, pickCtx, mapWorld, waterReflection,
     applyQualityFeatures, requestWaterReflectionRefresh,
-    scheduleWaterReflectionRefresh: waterReflectionRefresh.schedule,
     cancelWaterReflectionRefresh: waterReflectionRefresh.cancel,
     vehicles, battleMarkers, tread,
     battle, annotationScene, labels, bases, spawnMarkers,

@@ -1,0 +1,44 @@
+{
+  "frozenAt": "2026-12-01T12:01:01.952573+00:00",
+  "control": "Chrome, descriptive secondary only",
+  "runs": [
+    "aaC1",
+    "aaC2",
+    "aaC3",
+    "aaC4-retry1",
+    "aaC5-retry2"
+  ],
+  "p95Ms": [
+    8.400000000008731,
+    8.400000000001455,
+    8.400000000001455,
+    8.400000000001455,
+    8.5
+  ],
+  "p95RangeMs": 0.09999999999854481,
+  "viewerReadyObservedMs": [
+    4996,
+    4886,
+    4959,
+    5259,
+    5815
+  ],
+  "condition": "240 Hz. Edge is preregistered primary. Keep its slot missing until an isolated Edge profile is available. No replacement of the primary. All regular runs below use the same solver, warmed assets and fixed duration.",
+  "order": [
+    [
+      "tauri",
+      "chrome",
+      "electron"
+    ],
+    [
+      "tauri",
+      "chrome",
+      "electron"
+    ],
+    [
+      "chrome",
+      "electron",
+      "tauri"
+    ]
+  ]
+}

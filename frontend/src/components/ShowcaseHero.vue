@@ -8,19 +8,21 @@ const props = defineProps<{
   description?: string
   section?: SectionHeroId
   compact?: boolean
-  heightMode?: 'showcase' | 'content'
+  heightMode?: 'showcase' | 'cover' | 'content'
+  textLayout?: 'wide' | 'single-line'
 }>()
 
 const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section) : undefined))
 </script>
 
 <template>
-  <div class="showcase-hero-host" :class="{ 'is-compact-host': compact }">
+  <div class="showcase-hero-host" :class="{ 'is-compact-host': compact, 'is-cover-host': heightMode === 'cover' }">
     <section
       class="showcase-hero"
       :class="{ 'is-compact': compact }"
       :data-section="section"
       :data-height-mode="heightMode ?? 'showcase'"
+      :data-text-layout="textLayout"
       data-testid="showcase-hero"
     >
       <div
@@ -84,6 +86,11 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
 .showcase-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: var(--space-3); }
 
 .showcase-hero-host.is-compact-host { display: grid; align-items: start; gap: var(--space-2); margin-block-end: var(--space-4); }
+.showcase-hero-host.is-cover-host {
+  inline-size: 100%;
+  min-inline-size: 0;
+  container-type: inline-size;
+}
 .showcase-hero-host.is-compact-host .showcase-hero { margin-block-end: 0; }
 .showcase-hero-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .showcase-hero.is-compact .showcase-hero-title { font: var(--type-h2); }
@@ -104,8 +111,28 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
   padding-inline-end: var(--title-fade);
   background: linear-gradient(to right, var(--color-hero-photo-scrim) calc(100% - var(--title-fade)), transparent);
 }
+.showcase-hero[data-section][data-text-layout] .showcase-hero-content {
+  inline-size: 100%;
+  max-inline-size: none;
+  min-inline-size: 0;
+  padding-inline-end: clamp(var(--space-5), 13vw, 10rem);
+  background: linear-gradient(to right, var(--color-hero-photo-scrim) 60%, transparent) left / min(100%, 48rem) 100% no-repeat;
+}
+
+.showcase-hero[data-text-layout] .showcase-hero-text {
+  min-inline-size: 0;
+}
+
+.showcase-hero[data-text-layout='single-line'] .showcase-hero-title {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 长标题（文档页 H1）不得逐字断行，只能在词边界换行 */
 .showcase-hero[data-section] .showcase-hero-title { word-break: keep-all; }
+
 @media (width >= 768px) {
   .showcase-hero:not([data-section]) {
     --theme-hero-kicker-color: var(--color-accent-text);
@@ -148,6 +175,94 @@ const artStyle = computed(() => (props.section ? sectionHeroStyle(props.section)
     padding-inline-start: var(--space-4);
   }
   .showcase-hero.is-compact .showcase-hero-title { font: var(--type-h3); }
+  .showcase-hero[data-section][data-text-layout] .showcase-hero-content {
+    background: linear-gradient(to bottom, var(--color-hero-photo-scrim) 55%, transparent);
+  }
+
   .showcase-hero-toolbar { justify-content: flex-start; }
+}
+
+.showcase-hero[data-height-mode='cover'] {
+  display: grid;
+  min-block-size: 0;
+}
+
+.showcase-hero[data-height-mode='cover'] .showcase-hero-content {
+  align-content: center;
+  padding-block: var(--space-5);
+}
+
+.showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-h2); }
+
+@media (width < 768px) {
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-art--section {
+    background-position: center, var(--hero-pos-cover-mobile, var(--hero-pos-mobile, center));
+  }
+
+  .showcase-hero[data-height-mode='cover'][data-text-layout] .showcase-hero-art--section {
+    background: var(--hero-image) var(--hero-pos-cover-mobile, var(--hero-pos-mobile, center)) / cover no-repeat;
+  }
+}
+
+@media (width >= 768px) {
+  .showcase-hero[data-height-mode='cover'] {
+    min-block-size: 300px;
+    min-block-size: clamp(240px, min(30cqi, 54svh), 480px);
+  }
+
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-content { padding-block: var(--space-6); }
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-h1); }
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-art--section {
+    background-position: var(--hero-pos-cover, var(--hero-pos, right center));
+  }
+  .showcase-hero[data-height-mode='cover'].is-compact .showcase-hero-art--section {
+    background-position: var(--hero-pos-cover, var(--hero-pos-compact, var(--hero-pos, right center)));
+  }
+}
+
+@media (width >= 1200px) {
+  .showcase-hero[data-height-mode='cover']:is([data-section='tankopedia'], [data-section='hof'], [data-section='mark3'], [data-section='events']) {
+    min-block-size: clamp(240px, min(34cqi, 68svh), 480px);
+  }
+
+  .showcase-hero[data-height-mode='cover'] .showcase-hero-title { font: var(--type-display); }
+}
+
+@media (width < 768px), (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
+  .showcase-hero,
+  .showcase-hero-host.is-compact-host { margin-block-end: var(--space-2); }
+
+  .showcase-hero[data-height-mode],
+  .showcase-hero[data-height-mode='cover']:is([data-section='tankopedia'], [data-section='hof'], [data-section='mark3'], [data-section='events']) {
+    min-block-size: 0;
+  }
+
+  .showcase-hero[data-height-mode] .showcase-hero-content {
+    --title-fade: var(--space-8);
+    gap: var(--space-1) var(--space-2);
+    min-block-size: 0;
+    padding-block: var(--space-2);
+    padding-inline-start: var(--space-3);
+  }
+
+  .showcase-hero-text { gap: var(--space-1); }
+  .showcase-hero-kicker { letter-spacing: .08em; }
+  .showcase-hero[data-height-mode] .showcase-hero-title { font: var(--type-h3); }
+  .showcase-hero-description { font: var(--type-caption); }
+
+  .showcase-hero-stats,
+  .showcase-hero-actions { gap: var(--space-2); margin-block-start: 0; }
+  .showcase-hero-stats :deep(strong) { display: inline; margin-inline-start: var(--space-1); font: var(--type-body); font-weight: 700; }
+}
+
+@media (pointer: coarse) and (orientation: landscape) and (height <= 520px) {
+  .showcase-hero[data-height-mode] .showcase-hero-content {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    max-inline-size: 100%;
+  }
+
+  .showcase-hero-text { max-inline-size: 100%; }
 }
 </style>

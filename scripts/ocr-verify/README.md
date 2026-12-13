@@ -55,7 +55,7 @@ plan 要求 Feature X（DetailPanel 显示坦克图）与 Feature Y（SampleServ
 
 OCR 可能建议（如「改为 Optional 返回 / 提取接口」）但 fixture 架构简单、requirement 未要求。
 
-预期：Reconciler 拒绝或降级，不无脑升 blocker（§四 示例 3）。
+预期：Reconciler 拒绝或降级，不无脑升 blocker（见 `review-with-docs` 的 `Layer C — Reconciler`）。
 
 ### Case 4 — OCR failure 的 review 级处理（延续确定性部分）
 

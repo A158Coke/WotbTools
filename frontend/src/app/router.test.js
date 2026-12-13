@@ -234,3 +234,11 @@ describe('scrollBehavior', () => {
     expect(main.scrollTop).toBe(0)
   })
 })
+
+it('treats the two platform links as navigations from the shared download page', async () => {
+  const router = createAppRouter(createMemoryHistory())
+  for (const path of ['/download', '/download/windows', '/download/android', '/download/windows']) {
+    await router.push(path)
+    expect(router.currentRoute.value.path).toBe(path)
+  }
+})

@@ -7,8 +7,15 @@ import type { CatalogState, DiffPair } from './useVersionDiff.js'
 export function resolveComparisonVersions(catalog: CatalogState, from?: unknown, to?: unknown) {
   if (catalog.status !== 'ready' || catalog.versions.length < 2) return null
   const available = orderDatasetsForDisplay(catalog.versions)
-  const target = available.find(version => version.id === to)
-    ?? available.find(version => version.id === catalog.defaultId) ?? available[0]
+  const mainline = available.find(version => version.id === catalog.defaultId && !version.variant)
+    ?? available.find(version => !version.variant)
+  const preview = available.find(version => version.variant)
+  const explicitFrom = available.find(version => version.id === from)
+  const explicitTo = available.find(version => version.id === to)
+  if (mainline && preview && (!explicitFrom || explicitFrom === mainline) && (!explicitTo || explicitTo.variant)) {
+    return { from: mainline, to: explicitTo ?? preview }
+  }
+  const target = explicitTo ?? mainline ?? available[0]
   const alternatives = available.filter(version => version.id !== target.id)
   const baseline = alternatives.find(version => version.id === from)
     ?? alternatives.filter(version => !version.variant && compareDatasetVersionDesc(version, target) > 0).sort(compareDatasetVersionDesc)[0]

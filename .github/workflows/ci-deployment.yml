@@ -42,7 +42,7 @@ jobs:
           deploy/tx/runtime-check.sh deploy/tx/runtime-check-lib.sh
           deploy/tx/publish-loaded-image-to-tcr.sh deploy/tx/k7c-preflight.sh
           deploy/tx/k7c-sync-runtime-content.sh
-          deploy/assets/verify.sh
+          deploy/assets/verify.sh deploy/assets/test-json-compression.sh
           deploy/test-tx-runtime-config.sh deploy/test-user-profile-reset-audit.sh
           deploy/test-yecao-wireguard-boundary.sh deploy/test-tx-runtime-check.sh
           deploy/test-deploy-contract.sh deploy/test-nginx-grafana-recreate.sh
@@ -97,11 +97,8 @@ jobs:
           set -Eeuo pipefail
           work="$(mktemp -d)"
           container="wotb-asset-origin-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          network="$container-net"
-          upstream="$container-compare"
           cleanup() {
-            docker rm -f "$container" "$upstream" >/dev/null 2>&1 || true
-            docker network rm "$network" >/dev/null 2>&1 || true
+            docker rm -f "$container" >/dev/null 2>&1 || true
             rm -rf "$work"
           }
           trap cleanup EXIT
@@ -115,14 +112,11 @@ jobs:
           compose = json.load(open(sys.argv[1], encoding="utf-8"))
           assert compose["name"] == "wotbtools-asset-origin", compose.get("name")
           services = compose.get("services", {})
-          assert set(services) == {"caddy", "compare"}, sorted(services)
-          compare = services["compare"]
-          assert compare["image"] == "python:3.13-slim", compare
-          assert compare["user"] == "65534:65534" and compare["read_only"], compare
-          assert not compare.get("ports"), compare
-          mounts = {v["target"]: v for v in compare["volumes"]}
-          assert mounts["/srv/wotb-assets"]["read_only"], mounts
-          assert mounts["/opt/compare"]["read_only"], mounts
+          assert set(services) == {"caddy", "cloud-assets"}, sorted(services)
+          gateway = services["cloud-assets"]
+          assert gateway["read_only"] and not gateway.get("ports")
+          assert all(v["read_only"] for v in gateway["volumes"])
+          assert services["caddy"]["environment"]["WEB_DATASET"]
           caddy = services["caddy"]
           assert caddy["image"] == "caddy:2.10.2-alpine", caddy.get("image")
           assert caddy.get("restart") == "unless-stopped", caddy.get("restart")
@@ -135,11 +129,14 @@ jobs:
           downloads = by_target["/srv/wotb-downloads/android"]
           assert downloads["type"] == "bind" and downloads["read_only"] is True, downloads
           assert downloads["source"] == "/srv/wotb-downloads/android", downloads
+          windows = by_target["/srv/wotb-downloads/windows"]
+          assert windows["source"] == "/srv/wotb-downloads/windows" and windows["read_only"], windows
           assert "/data" in by_target and "/config" in by_target, by_target
           PY
 
+          python3 deploy/assets/test-windows-release-receive.py
           bash deploy/assets/test-install-android-download.sh
-          mkdir -p "$work/downloads/android" "$work/assets/current" "$work/assets/datasets/11.21.0"
+          mkdir -p "$work/downloads/windows" "$work/downloads/android" "$work/assets/current" "$work/assets/datasets/11.21.0"
           printf '%s\n' '{"asset-origin":"fixture"}' > "$work/assets/current/index.json"
           cp "$work/assets/current/index.json" "$work/assets/datasets/11.21.0/index.json"
           printf '%s\n' '{"version":1,"generated":"2026-01-01T00:00:00+00:00","data_version":{"game_version":"release/11.21.0","tank_count":0,"game_data_files":0},"files":[]}' \
@@ -166,6 +163,12 @@ jobs:
           catalog["datasets"][0].pop("dataset_id")
           (root / "versions.json").write_text(json.dumps(catalog, indent=1) + "\n", encoding="utf-8")
           PY
+          python3 - "$work/assets/current/compression-fixture.json" <<'PY'
+          import json, sys
+          rows = [{"id": i, "name": f"fixture-{i}", "payload": "x" * 32} for i in range(200)]
+          with open(sys.argv[1], "w", encoding="utf-8") as handle:
+              json.dump({"schema": 1, "rows": rows}, handle, separators=(",", ":"))
+          PY
           diff_path='11.20.0__11.21.0/fixture-before__fixture-after'
           mkdir -p "$work/assets/diffs/$diff_path" "$work/assets/current/diffs"
           printf '%s\n' '{"schema":1,"pairs":[]}' > "$work/assets/diffs/index.json"
@@ -178,18 +181,11 @@ jobs:
             caddy:2.10.2-alpine \
             validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 
-          compare_path='compare/v1/11.20.0/fixture-before/11.21.0/fixture-after/summary.json'
-          mkdir -p "$work/compare/$(dirname "$compare_path")"
-          printf '%s\n' '{"schema":1,"pair":"online-fixture"}' > "$work/compare/$compare_path"
-          docker network create "$network" >/dev/null
-          docker run -d --name "$upstream" --network "$network" --network-alias compare \
-            -v "$work/compare:/fixture:ro" python:3.13-slim \
-            python -B -m http.server 8135 --directory /fixture >/dev/null
-
-          docker run -d --name "$container" --network "$network" --entrypoint caddy \
+          docker run -d --name "$container" --entrypoint caddy \
             -p 127.0.0.1::8080 \
             -v "$work/Caddyfile:/etc/caddy/Caddyfile:ro" \
             -v "$work/assets:/srv/wotb-assets:ro" \
+            -v "$work/downloads/windows:/srv/wotb-downloads/windows:ro" \
             -v "$work/downloads/android:/srv/wotb-downloads/android:ro" \
             caddy:2.10.2-alpine \
             run --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
@@ -214,18 +210,41 @@ jobs:
           cmp "$work/assets/diffs/$diff_path/summary.json" "$work/diffs.summary.json"
           missing_status="$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' "$base/diffs/$diff_path/tanks/999.json")"
           [[ "$missing_status" == 404 ]]
-          curl --fail --silent --show-error --retry 3 --retry-connrefused --max-time 10 \
-            -D "$work/compare.headers" -H 'Origin: https://wotbtools.com' \
-            "$base/$compare_path" > "$work/compare.summary.json"
-          cmp "$work/compare/$compare_path" "$work/compare.summary.json"
+          compare_path='compare/v1/11.20.0/fixture-before/11.21.0/fixture-after/summary.json'
+          compare_status="$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' \
+            -D "$work/compare.headers" -H 'Origin: https://wotbtools.com' "$base/$compare_path")"
+          [[ "$compare_status" == 410 ]]
           grep -Eqi '^cache-control: no-store\s*$' "$work/compare.headers"
           grep -Eqi '^access-control-allow-origin: https://wotbtools\.com\s*$' "$work/compare.headers"
+          bash deploy/assets/test-windows-download-http.sh "$base" "$work/downloads/windows"
           bash deploy/assets/test-android-download-http.sh "$base" "$work/downloads"
+          bash deploy/assets/test-json-compression.sh "$base" /compression-fixture.json \
+            "$work/assets/current/compression-fixture.json"
           echo 'asset-origin Compose and Caddy request-level smoke: PASS'
+      - name: WG candidate staging and recovery with the pinned release helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          agent="$work/agent"
+          pin="$(python3 -c 'import json;print(json.load(open("tools/wg_assets.lock.json"))["upstream"]["commit"])')"
+          git init -q "$agent"
+          bash scripts/ci/run-with-network-retry.sh "Fetch pinned WG release helper" \
+            git -C "$agent" fetch --depth=1 https://github.com/fanypcd/WoT-Blitz-Agent.git "$pin"
+          container="$(docker create caddy:2.10.2-alpine)"
+          docker cp "$container:/usr/bin/caddy" "$work/caddy"
+          docker rm "$container" >/dev/null
+          python3 deploy/assets/cloud/test-cloud-assets.py
+          CADDY="$work/caddy" python3 deploy/assets/cloud/test-web-view.py
+          CADDY="$work/caddy" python3 deploy/test-wg-candidate.py "$agent"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
       - name: Workflow and ToFu safety fixtures
         run: |
           set -euo pipefail
           bash scripts/ci/test-workflow-contract.sh
+          node --test scripts/ci/preflight/tests/business-api.test.mjs
           bash scripts/ci/test-tofu-workflow-contract.sh
           bash deploy/test-asset-dataset.sh
           bash scripts/ci/test-postgres-keycloak-tofu-contract.sh

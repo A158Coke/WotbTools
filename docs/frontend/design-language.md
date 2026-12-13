@@ -41,7 +41,7 @@ Semantic（语义）        --color-accent: var(--orange-500)     组件只能�
 Component（可选）       --button-primary-bg: var(--color-accent)     仅复杂组件需要
 ```
 
-- **文件：** `src/styles/tokens/scale.css`（间距、字号、圆角、层级、控件尺寸、动效等与主题无关的量，并在文件顶部声明 `@layer` 顺序）· `src/styles/tokens/color.css`（原始色层、四季主题的语义映射与氛围插槽、层级阴影）。**原始层只收录被两个及以上语义 token 共用的颜色**（目前是 `--green-400/700`、`--red-400/700`，被 success / danger 与阵营色共用）；只被一个语义 token 使用的颜色直接写在语义映射里，等出现第二个引用方时再抽出。
+- **文件：** `src/styles/tokens/scale.css`（间距、字号、圆角、层级、控件尺寸、动效等与主题无关的量，并在文件顶部声明 `@layer` 顺序）· `src/styles/tokens/color.css`（原始色层、四季主题的语义映射与氛围插槽、层级阴影）。`color.css` 顶层声明了原始色 `--green-400/700`、`--red-400/700`（供跨语义复用时抽离）；当前四季主题各自的语义色映射（`--color-success` / `--color-danger` / `--color-team-1` / `--color-team-2` 等）直接写入逐季校准后的色值，单语义独占色直接保留在语义映射块中。
 - **主题切换：** `<html data-ui-profile="spring|summer|autumn|winter">`，`data-theme`（dark / light）由 profile 派生。主题文件只重新映射**语义层**与氛围插槽；原始层和 scale 层四套主题共用。
 - **CSS 分层：** 目前 `scale.css` 顶部只有 `@layer tokens;`（全站只有这一处声明），只声明已经在用的层。
 - **命名：** `--{类别}-{角色}-{变体}-{状态}`，例如 `--color-text-secondary`、`--color-surface-2`、`--color-border-focus`。
@@ -56,7 +56,7 @@ Component（可选）       --button-primary-bg: var(--color-accent)     仅复�
 | DC-THM-01 | MUST | 四季主题 | 布局、组件结构、字号、交互完全一致，只替换语义 token 与氛围插槽；不按主题 fork 业务实现，组件不出现主题判断 | 无 | `src/ui-profile-fork-guard.test.js` |
 | DC-THM-02 | MUST | 全站材质验收 | 背景图、装饰渐变与玻璃材质的生产使用必须通过真实叠合背景可读性、触摸可达、设备性能与降级验收；§2 的插槽与 §2.1 页面级玻璃只是当前实现基线，允许经证据验证的设计探索扩展材质到其他区域（包括数据区），不能因旧白名单而拒绝原型 | 不得弱化对比度与业务数据可读性 | 四主题真实背景取样 + 交互/设备验证 |
 | DC-THM-03 | MAY | 工作区页面 | 在数据区之上放一个 Showcase Hero | 无 | 人工 |
-| DC-THM-04 | MUST | Showcase Hero | 只放在数据区之上，不进入表格、筛选、表单、抽屉；expanded 档首屏必须能看到数据区 | 无 | 每页 PR 大屏截图，人工 |
+| DC-THM-04 | MUST | Showcase Hero | 只放在数据区之上，不进入表格、筛选、表单、抽屉；`showcase` 的完整档首屏必须能看到数据区。`cover` 优先保留封面主体和入口，短屏或数据区空间不足时，操作、结果及页尾须可滚动触达 | 无 | 每页 PR 截图，`cover` 验证实际滚动 |
 | DC-THM-05 | MUST | Showcase Hero | 文字落在主题遮罩（`--theme-hero-scrim*`）压出的纯色区上，最差取样点满足 §3 对比度，四套主题都测 | 无 | 人工取样 |
 | DC-THM-06 | MUST | Showcase Hero | `prefers-reduced-motion: reduce` 下无动效 | 无 | 人工；首页由 `pnpm run test:browser-home` 覆盖动效 |
 | DC-THM-07 | MUST | 主题 token | 四套主题的文字 / UI 色在各自四层表面上的最差对比度达到 AA（正文 ≥ 4.5，UI ≥ 3，强调色上的文字 ≥ 4.5）；实际应用的玻璃表面还要按真实 wide / portrait 背景图与 `--theme-backdrop-scrim` 逐像素合成后取样 | 无 | `src/styles/tokens/color-contrast.test.ts` |
@@ -115,7 +115,7 @@ Component（可选）       --button-primary-bg: var(--color-accent)     仅复�
 
 **素材与产物：** 原图在 `frontend/art-source/heroes/hero-<分区>.webp`（1672×941，16:9，不得修改），由 `frontend/scripts/build-section-heroes.mjs`（`pnpm run assets:heroes`）输出到 `frontend/src/assets/theme/hero-<分区>.webp`：Lanczos 放大到 2400 宽、轻度锐化、WebP q≈80 且单张 ≤ 250KB。运行时通过 `src/shared/sectionHeroes.ts` 的 `import` 拿到 Vite hash URL，不复制到每套主题，也不在 CSS 里写死路径。
 
-**唯一映射表：** 代码里的 `SECTION_HEROES` 是唯一事实源，本表是它的文档镜像。`--hero-pos` / `--hero-pos-mobile` 是 `background-position` 的焦点，用来保证坦克主体不被左侧标题压住：桌面横幅很宽，横向焦点恒为 `center`，只调纵向；手机竖版把主体推到右侧。
+**唯一映射表：** 代码里的 `SECTION_HEROES` 是唯一事实源，本表是它的文档镜像。`--hero-pos` / `--hero-pos-mobile` 是 `background-position` 的焦点，用来保证坦克主体不被左侧标题压住：常用焦点列于下表；`cover` 档可以为易裁切的图片采用单独的桌面或手机焦点，具体值以映射表为准。
 
 | 分区 `section` | 使用页面 | 原图 | 桌面焦点 | 手机焦点 |
 |---|---|---|---|---|
@@ -132,11 +132,11 @@ Component（可选）       --button-primary-bg: var(--color-accent)     仅复�
 
 科技树使用单行标题栏，百科详情将标题放在车辆信息卡，两者直接展示工作区。首页内容卡使用统一的季节卡片底色与磨砂表面，减少透明度时切换为实色，高对比模式使用强边框。
 
-**配图与文字：** 分区配图等比铺满整个横幅。标题、说明、统计和操作所在区域使用随内容宽度渐隐的深色遮罩（`--color-hero-photo-scrim`）。寒冬使用浅色标题和正文，右侧保留原图色彩。手机沿用各分区的竖屏焦点和季节遮罩。
+**配图与文字：** 分区配图等比铺满整个横幅。标题、说明、统计和操作所在区域使用随内容宽度渐隐的深色遮罩（`--color-hero-photo-scrim`）。寒冬使用浅色标题和正文，右侧保留原图色彩。手机延续单张满幅照片及叠字，沿用各分区的竖屏焦点和主题遮罩。宽文字布局继续提供可用宽度，渐变遮罩按独立尺寸控制。封面随比例适当裁边，保留可辨的主要画面。
 
-**分区页头尺寸：** 默认高度模式（`showcase`）下，完整档和紧凑档共用桌面最小高度 `clamp(132px, min(36vw, 54svh), 480px)`。紧凑档将操作放在横幅下方，完整档在横幅内显示说明、统计和操作。低于 700px 的桌面视口按内容调整高度，紧凑档保留 132px；手机紧凑档保留 96px。桌面固定外壳内的榜单、科技树和管理列表使用 `compact` 搭配 `heightMode="content"`。横幅由标题、kicker 和内边距撑高，长标题可换行，页脚或筛选栏变高时也保留相同的横幅规格。地图选择页的页头、搜索与地图列表使用同一组工作区边距，进入单张地图后使用全宽工作区。
+**分区页头尺寸：** 默认高度模式（`showcase`）下，完整档和紧凑档共用桌面最小高度 `clamp(132px, min(36vw, 54svh), 480px)`。紧凑档将操作放在横幅下方，完整档在横幅内显示说明、统计和操作。默认展示档在短视口及手机上按内容和紧凑内边距调整。`cover` 档给已出现压缩问题的带图封面提供响应式最低高度。百科、名人堂和赛事封面在宽桌面保留更充分的纵向取景。后台封面高度与分页、标签和表格滚动模式独立。长标题可继续撑高。地图选择页的页头、搜索与地图列表使用同一组工作区边距，进入单张地图后使用全宽工作区。
 
-**验收：** 每个分区至少一个页面，四套主题 × 1440×900 / 390×844 截图人工确认：坦克主体可见、未被标题压住、标题可读、无横向滚动；`ShowcaseHero.test.ts` 覆盖 `section` 映射与紧凑档结构。
+**验收：** 代表页面检查桌面、短窗口和窄屏的实际截图，核对照片铺满、主要画面可辨、文字可读及操作可达。浏览器脚本按清单验证各分区和入口；`ShowcaseHero.test.ts` 覆盖 `section` 映射与紧凑档结构。
 
 ---
 
@@ -156,7 +156,7 @@ Component（可选）       --button-primary-bg: var(--color-accent)     仅复�
 
 | ID | 范围 | 规则偏离 | 授权 | 复核 |
 |---|---|---|---|---|
-| E1 | 坦克目录卡片（`TankCatalogMenu`）在高级/收藏染色底上的**车名**（`.tp-card.is-premium/.is-collector .tp-card-name`） | 最低对比度 **3.0:1**（正文要求 4.5:1）。车名是 14–15px/600 字号，按 DC-CLR-01 属正文，**不适用**大字或 UI 图形口径 | 2026-11-14 用户要求车名保留语义色；2026-11-15 用户就「接受低于 AA 正文的对比度」明确确认（经会话转达，记录于 PR #983 讨论） | `color-contrast.test.ts` 按四季主题复算语义底色在透明及纯色模式下的车名对比度，当前实现门槛 4.5；规则形态与混色比例进映射契约，比例漂移即失败 |
+| E1 | 坦克目录卡片（`TankCatalogMenu`）在高级/收藏染色底上的**车名**（`.tp-card.is-premium/.is-collector .tp-card-name`） | 最低对比度 **3.0:1**（正文要求 4.5:1）。车名是 14–15px/600 字号，按 DC-CLR-01 属正文，**不适用**大字或 UI 图形口径 | 2026-11-14 用户要求车名保留语义色；2026-11-15 用户明确确认接受该组合低于 AA 正文对比度的例外 | `color-contrast.test.ts` 按四季主题复算语义底色在透明及纯色模式下的车名对比度，当前实现门槛 4.5；规则形态与混色比例进映射契约，比例漂移即失败 |
 
 > 例外必须是**显式登记的产品决定**，不是把正文误称为"非正文/大文本"。新增语义色文字组合若达不到 4.5:1，先调配色；确需保留的按本表登记。
 
@@ -296,7 +296,7 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 
 | ID | 强度 | 范围 | 规则 | 例外 | 验证 |
 |---|---|---|---|---|---|
-| DC-SIZ-01 | MUST | 触控档 | 可交互元素命中区 ≥ 44×44；场景短视口横屏紧凑档 ≥ 40×40（见 §5「场景短视口横屏紧凑档」）；装甲短横屏 38px 胶囊的 36px 分段开关为 PR #932 的显式例外 | 页脚备案链接等法定文字 | `pnpm run test:browser-interaction`、`pnpm run test:browser-armor-mobile` |
+| DC-SIZ-01 | MUST | 触控档 | 可交互元素命中区 ≥ 44×44；场景短视口横屏紧凑档 ≥ 40×40（见 §5「场景短视口横屏紧凑档」）；装甲短横屏 38px 胶囊的 36px 分段开关为显式例外 | 页脚备案链接等法定文字 | `pnpm run test:browser-interaction`、`pnpm run test:browser-armor-mobile` |
 | DC-SIZ-02 | MUST | 层级 | z-index 只用 token，不靠大数值收尾 | 场景型工作台内部用局部 1–9 | `pnpm run lint:css` |
 | DC-MOT-01 | MUST | 动效参数的 ownership | 动效参数仍有唯一权威入口：现有 duration/ease 从 CSS token 经 `motionPolicy.ts` 读取；允许在同一 ownership 下扩展 spring、velocity、interruptibility 等参数，不得每个组件自建互不兼容的第二套 motion policy | 新模型在实现前明确其 token/owner | `motionPolicy.test.ts` + 相关交互测试 |
 | DC-MOT-02 | MUST | 降低动效 | 遵守 `prefers-reduced-motion: reduce`，移除可能引起不适的空间位移、弹性/视差效果，允许保留必要的静态/淡入反馈；当前实现的 duration 归零是合规降级之一而非所有未来动效的唯一方案 | 无 | `motionPolicy.test.ts`、`pnpm run test:browser-home` + 实际渲染审查 |
@@ -338,7 +338,7 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 - 间距取常规刻度的 0.75×：`3 / 6 / 9 / 12 / 15 / 18 / 24 / 30 / 36px`。这是本档唯一的 4pt 网格例外，且只作用于场景根，不改变全站间距。
 - 回放 Display 面在本档把内边距从 `--space-3`（9px）收到 `--space-2`（6px）：9px 时 375px 高的横屏会让最后一排 40px 选项行被滚动口裁掉 2px；收到 6px 后 667×375、740×360、844×390 均可完整可达。
 - 字号：`--type-body` 14/18、`--type-caption` 12/14；必须在同一作用域重定义组合 token `--type-body` / `--type-caption`，否则子元素只改原子 token 不会重算 `font` 简写。
-- **命中区**：`--hit-min-comfortable` 不得低于 40px。视觉高度需要更小时（例如传输条 36px），用透明伪元素或 padding 把可点范围补到 40×40；唯一的视觉尺寸例外是装甲 `height <= 500px` 的 38px 胶囊 / 36px 分段开关（PR #932），由 `browser-armor-mobile` 单独锁定；扩展区不得压住相邻控件的命中区（传输条把 gap 固定为 6px，按钮外框 36px、含 1px 边框的 padding box 为 34px，伪元素 `inset: -3px` 补到 40×40；相对视觉外框向 gap 各伸 2px，命中区之间仍留 2px，不重叠）。
+- **命中区**：`--hit-min-comfortable` 不得低于 40px。视觉高度需要更小时（例如传输条 36px），用透明伪元素或 padding 把可点范围补到 40×40；唯一的视觉尺寸例外是装甲 `height <= 500px` 的 38px 胶囊 / 36px 分段开关，由 `browser-armor-mobile` 单独锁定；扩展区不得压住相邻控件的命中区（传输条把 gap 固定为 6px，按钮外框 36px、含 1px 边框的 padding box 为 34px，伪元素 `inset: -3px` 补到 40×40；相对视觉外框向 gap 各伸 2px，命中区之间仍留 2px，不重叠）。
 - 3D 回放的「恢复 UI」按钮在本档把顶偏移改为 `--space-2 + --hit-min-comfortable + --space-2`（6 + 40 + 6 = 52px），让出右上角 40px 全屏按钮（top 6、bottom 46）；常规档仍用 `--control-h-sm`。
 - 倍速菜单的档位按钮在本档保持 `--hit-min + --space-4` = 52px 宽、40px 高；回归测试按 40×40 有效命中区校验，不把视觉外框直接当成命中区。
 - 竖屏手机、桌面与普通内容页沿用上面的常规触控档；场景紧凑档的值不能写到 `:root` 或普通页面的作用域。
@@ -355,9 +355,9 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 
 | token | 用途 | 暗色 | 亮色 |
 |---|---|---|---|
-| `--elevation-1` | 卡片 | 无阴影，用 `surface-1` + `border-subtle` | 轻阴影 `0 1px 2px rgb(0 0 0 / .06)` |
-| `--elevation-2` | 下拉菜单、吸顶栏 | `surface-2` + `0 4px 12px rgb(0 0 0 / .4)` | `0 4px 12px rgb(0 0 0 / .10)` |
-| `--elevation-3` | 弹窗、sheet | `surface-2` + `0 12px 32px rgb(0 0 0 / .5)` | `0 12px 32px rgb(0 0 0 / .16)` |
+| `--elevation-1` | 卡片 | 无阴影，用 `surface-1` + `border-subtle` | 轻阴影 `0 1px 2px rgb(15 34 54 / .06)` |
+| `--elevation-2` | 下拉菜单、吸顶栏 | `surface-2` + `0 4px 12px rgb(0 0 0 / .4)` | `0 4px 12px rgb(15 34 54 / .10)` |
+| `--elevation-3` | 弹窗、sheet | `surface-2` + `0 12px 32px rgb(0 0 0 / .5)` | `0 12px 32px rgb(15 34 54 / .16)` |
 
 **Z-index**（**只能用 token**）：
 
@@ -480,7 +480,7 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 | ID | 强度 | 范围 | 规则 | 例外 | 验证 |
 |---|---|---|---|---|---|
 | DC-CMP-01 | MUST | 组件 | 具备适用的 `default / hover / focus-visible / active / disabled / loading` 状态 | 无 | 人工 |
-| DC-CMP-02 | MUST | 第三方 primitive | 页面只用 `AppDialog` / `AppSheet` / `AppTooltip` / `MenuButton` / `SegmentedControl`，不直接引入 Reka 或 motion | 无 | `src/shared/ui-dependency-ownership.test.ts` |
+| DC-CMP-02 | MUST | 第三方 primitive | 页面只用内部封装组件（`reka-ui` 白名单：`AppDialog` / `AppSelectMenu` / `AppSheet` / `AppTooltip` / `ArmorShotHud` / `BattlePicker` / `DataVersionMenu` / `MenuButton` / `SegmentedControl` / `TankCatalogChoice`；`motion-v` 白名单：`App` / `AgentTankopedia` / `FilterChips` / `SegmentedControl`），不直接引入 Reka 或 motion | 无 | `src/shared/ui-dependency-ownership.test.ts` |
 | DC-FOC-01 | MUST | 可聚焦元素 | `:focus-visible` 显示统一焦点环；移除 outline 必须有替代 | 无 | 人工 |
 | DC-FOC-02 | MUST | 键盘 | 主流程键盘能走完；Dialog 关闭后焦点回到触发元素 | 无 | `pnpm run test:browser-interaction` + 人工 |
 | DC-FOC-03 | MUST | sticky / overlay | 不遮住当前焦点元素 | 无 | 人工 |
@@ -507,7 +507,7 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 | **Input / Select / Textarea** | — | 标签放在控件上方（不能只靠 placeholder）；下方放说明文字和错误文字；错误态 = 边框用 `danger` + 图标 + 文字 |
 | **SearchSelect** | 单选 / 多选 | 选型见 §7.1；选项超过 10 项时必须可搜索，例如名人堂的选车器 |
 | **FileDrop** | 单文件 / 多文件 | 上传交互遵守以下键盘规则。原生 `<input type=file>` 视觉隐藏、**不进 Tab 顺序**（`tabindex="-1"` + `aria-hidden`），由可见的真实按钮 `click()` 触发它——**禁止只有鼠标可点的容器**：键盘用户必须能 Tab 到那个按钮，且按钮是唯一的 picker 触发点（hidden input 不得再进 Tab 顺序，避免同一动作出现两个焦点目标） |
-| **SegmentedControl** | — | 页面内的视图切换，例如 汇总 / 单场、数据 / 2D / 3D / 射击 / AI。键盘：方向键循环、Home / End 跳首尾（radiogroup 模型）；`scrollable` 保持单行横向滚动；回放能力栏使用 `wrap`，空间不足时自然换行，手机上每行填满可用宽度、长标签完整显示。`presentation` 由调用方显式选择：`segmented`（默认）、`chips`（始终换行）、`tiles`（等宽平铺），只改呈现，不改语义与键盘 |
+| **SegmentedControl** | — | 页面内的视图切换，例如 汇总 / 单场、赛后数据 / 回放 / 射击分析 / AI 复盘。键盘：方向键循环、Home / End 跳首尾（radiogroup 模型）；`scrollable` 保持单行横向滚动；回放能力栏使用 `wrap`，空间不足时自然换行，手机上每行填满可用宽度、长标签完整显示。`presentation` 由调用方显式选择：`segmented`（默认）、`chips`（始终换行）、`tiles`（等宽平铺），只改呈现，不改语义与键盘 |
 | **Tabs** | — | 页面级分区。和 SegmentedControl 的区别：Tabs 切换的是内容区域，SegmentedControl 切换的是同一内容的呈现方式 |
 | **Chip** | 筛选 chip · 状态 chip | 已生效的筛选条件显示为可移除的 chip |
 | **Badge** | 中性 / 状态 / 阵营 | 只放短文本（≤ 6 个字） |
@@ -577,13 +577,13 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 | ID | 强度 | 范围 | 规则 | 例外 | 验证 |
 |---|---|---|---|---|---|
 | DC-ARC-01 | MUST | 页面 | 自上而下是 Showcase Hero（可选）+ 控制条 + 数据区；同一页不并存两套标题区 | 场景型工作台（2D / 3D、装甲查看器）、长文档页 | 人工 |
-| DC-ARC-02 | MUST | 工作区 / 工具页 | 页头用 `ShowcaseHero` 的 `compact` 档：横幅只保留 kicker + h1（按 §2.2，桌面固定列表按内容计高，其余页面用展示高度，矮桌面 132px / 手机 96px），操作放横幅下方工具条；kicker + h1 + 说明 + 标签块不得占掉首屏 | 内容型页面用完整档 Showcase Hero | 人工；`ShowcaseHero.test.ts` |
-| DC-ARC-03 | MUST | 筛选 | expanded / medium 行内工具栏；compact 用「筛选」按钮 + sheet，已生效条件显示为 chip | 名人堂三榜在 medium 固定外壳使用筛选按钮与 sheet，保留桌面表格、领奖台和常驻分页；机动选车在原 Dialog 内切换筛选子面板，保持同一模态与列表草稿；装甲选车与百科保持独立 Sheet | `pnpm run test:browser-interaction`（`overlay-catalog-` / `overlay-hof-`）；`pnpm run test:browser-mobility-picker` |
+| DC-ARC-02 | MUST | 工作区 / 工具页 | 页头用 `ShowcaseHero` 的 `compact` 档：文字保留 kicker + h1，操作放横幅下方工具条；带图封面尺寸按 §2.2 和页面用途选择；kicker + h1 + 说明 + 标签块不得占掉首屏 | 内容型页面用完整档 Showcase Hero | 人工；`ShowcaseHero.test.ts` |
+| DC-ARC-03 | MUST | 筛选 | expanded / medium 行内工具栏；面向玩家的 compact 页面使用顶部紧凑行内筛选条（搜索 + 高频维直达 + 原地展开「更多筛选」），不弹遮屏 Sheet，已生效条件显示为 chip | 后台管理页（`AdminFilterBar`）保持手机 Sheet | `pnpm run test:browser-interaction`（`overlay-catalog-` / `overlay-hof-`）；`pnpm run test:browser-techtree-layout`；`pnpm run test:browser-mobility-picker`；`pnpm run test:browser-armor-mobile` |
 | DC-ARC-04 | MUST | 主导航 | 成员、分组与栏目归属只由 `app/navigation.js` 定义；侧边栏与手机抽屉渲染同一份分组，「更多」页不复制导航列表 | 无 | `src/app/navigation.test.js` |
 | DC-ARC-07 | MUST | 主导航 | `PRIMARY_NAV` 的每个入口在大屏（侧边栏）与小屏（菜单 → 左侧抽屉）都能经真实点击到达；没有底部常驻导航 | 无 | `pnpm run test:browser-interaction shell-overlay`；主站 Logo 回首页由 `test:browser-creators`（`production-`，小屏）与 `test:browser-broadcasts`（`-desktop`，大屏）验证 |
 | DC-ARC-08 | MUST | 小屏外壳 | 满足下方「小屏布局契约」L1–L6 | 无 | `pnpm run test:browser-interaction mobile-pages`（L4 / L6）、`shell-overlay`（L1 / L3）、`src/app/navigation.test.js`（L5 例外清单） |
 | DC-ARC-05 | SHOULD | 页面状态 | 筛选、Tab、分页写进 URL，可深链和前进后退 | 无 | `src/app/router.test.js` + 人工 |
-| DC-ARC-06 | MUST | 表格 | 手机上复杂表格转卡片或关键列 + 容器内横向滚动，不撑破页面 | 无 | 人工 |
+| DC-ARC-06 | MUST | 表格 | 手机端宽表与榜单默认采用紧凑表格优先（冻结窄首列/核心身份列 + 容器内横向滚动 + 紧凑数据单元密度），不撑破页面；保留卡片作为可选视图且不丢失字段 | 后台运营列表（`admin-list.css`）保留窄屏块级卡片化 | `pnpm run test:browser-drawer-tables`；`pnpm run test:browser-showcase-hero`；`pnpm run test:browser-public-list-scroll` |
 
 | 模式 | 规则 |
 |---|---|
@@ -593,7 +593,7 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 | **紧凑页头** | 工作区、工具页与后台用 `ShowcaseHero` 的 `compact` 档：横幅只显示 kicker + h1，操作 / 搜索 / 刷新放在下方工具条。原 `PageHeader.vue` 已由本档取代并删除；首页 hero 是 `HomePage.vue` 自己的整段落地页板块。**工作区禁止用 kicker + h1 + 说明 + 标签块占掉首屏** |
 | **容器宽度** | `content` → `--layout-content-max`；`wide` → `--layout-wide-max`；`workspace` → `--layout-workspace-max`；长文阅读宽度 → `--reading-measure`。具体数值由 `frontend/src/styles/tokens/scale.css` 定义，布局原语见 [UI 系统](ui-system.md) |
 | **Master–Detail** | expanded：列表 + 常驻详情。medium：列表 + 推开式详情。compact：列表 → 全屏详情（支持左右滑动切换）。回放工作台、射击分析、坦克百科都用这个模式 |
-| **筛选** | expanded / medium：行内工具栏。compact：一个"筛选"按钮 → sheet，已生效的条件以 chip 显示在列表上方；机动选车显式启用同一 Dialog 内的筛选子面板，完成 / Esc 回到原列表并恢复筛选按钮焦点，搜索、滚动位置和未确认选择保留，只有「添加 N 辆」提交 |
+| **筛选** | expanded / medium：行内工具栏。面向玩家的 compact 页面（坦克百科、装甲选车、机动选车、名人堂三榜）：顶部紧凑行内筛选条（搜索 + 高频维直达 + 原地展开「更多筛选」，不弹遮屏 Sheet，选完实时反馈下方结果），已生效条件以 chip 显示在列表上方；机动选车保留原 Dialog 列表草稿与滚动位置，只有「添加 N 辆」提交；后台管理页保留 `AdminFilterBar` 手机 Sheet |
 | **主操作位置** | expanded：页面头部右侧。compact：底部固定操作栏（带安全区） |
 
 ### 小屏布局契约（L1–L6）
@@ -616,17 +616,14 @@ Playback 车辆标签由同一个 `PlaybackVehicleLabel.vue` 渲染；2D 地图�
 - **行为**（`useForcedLandscape`）：Android 手机 App 进入场景页（装甲查看器、地图 3D）时原生锁横屏，离开 / KeepAlive 停用即释放；**回放工作台的 2D / 3D / 射击复现例外**：非全屏锁竖屏，成功就绪后自动进入横屏全屏、退出回竖屏（见 `replay-workspace.md`「Android 手机 App：自动横屏全屏」）；iPhone Safari 竖屏时整块显示 `RotatePrompt`（场景保持挂载，横过来即继续），提示里给出退出动作：2D / 3D 回到「看赛后数据」，装甲查看器回到坦克百科 / 射击分析，地图 3D 切到 2D。HTML 全屏在 Android App 里也只在手机上锁横屏。
 - **横屏沉浸**：隐藏顶栏。2D / 3D 回放展开时由传输条第一项承载（`PlaybackTransport` 经 `shellChrome.hostNav` 声明，7 人名册车道保持不滚动）；控制条收起时只保留抽屉手柄，全屏沉浸期间由回放会话继续托管导航，外壳不画悬浮菜单（2026-11-28 用户裁示：全屏不出现左上角浮动按钮），展开抽屉后恢复传输条菜单入口；能力切走或 KeepAlive 停用才经生命周期释放，外壳恢复悬浮菜单。装甲查看器和射击复现进入手机横屏沉浸态后自行托管导航，隐藏悬浮菜单并清零菜单占位。离开沉浸态或卸载时释放本页的申请。普通页保留返回入口，射击页从顶栏返回，精简模式（`clean=1`）单独保留返回按钮。高度不超过 500px 的触屏横屏另用紧凑车辆卡片，视角按钮在视觉边框上下各预留 7px 点击空间。
 - **验收**：`pnpm run test:browser-interaction forced-landscape`（iPhone 竖屏出提示并能回到赛后数据；iPad 竖屏与缩窄的桌面浏览器不出提示；iPhone 横屏 844×340 沉浸且菜单可打开抽屉；装甲查看器 `armor-forced-landscape-*`：iPhone 竖屏出提示并带返回动作，iPhone 横屏、iPad 竖屏与缩窄的桌面浏览器不出）。
-- **短视口紧凑档**：手机横屏高度 ≤ 520px 时，上述场景改用 §5 的场景紧凑档 token（控件 32/36/40、命中区 40、间距 0.75×、正文 14/18），让传输条、底栏和 HUD 不再按 44/48px 撑高；竖屏与桌面完全沿用常规触控档。装甲查看器在 `height <= 500px` 的短横屏的弹种、装备、底部模式和左侧竖条使用紧凑档 40px 命中区。尺寸与触控由 `browser-armor-mobile` 检查。
-- **装甲查看与射击复现**共用三处操作区。左上卡片包含返回、车辆信息、外观、视角与炮塔／炮管角度。选车入口默认收起，展开后在卡片内显示双方坦克与模块。右侧居中竖条按弹种和装备分组排列图标，启用项高亮，动态装甲使用游戏内消耗品图标。弹种提示显示按当前距离计算的穿深和伤害。命中距离和伤害由点选结果卡显示。底部横条互斥切换模型、击穿视图和装甲厚度。厚度档的板件筛选在横条上方，射击复现的命中视角和战场视角也放在横条上方。手机横屏保留安全区，左右面板内容过高时在各自区域内滚动。自动门禁通过 `elementFromPoint` 检查触控是否被其他面板盖住。
-- **结果卡（单窗口，2026-11-15 用户裁示；定位契约 2026-11-16 更新）**：判定模式只保留逐层结果卡 `#traj-info`（交战距离 / 有效穿深 / 击穿概率 / 伤害 + 逐层明细），厚度模式保留五行点选卡 `#click-info`（基础装甲 / 入射角 / 等效装甲；该模式不判定，穿深与结果保持 `—`）。判定结果卡跟随**世界命中点的屏幕投影**：`trajectoryCard.ts` 每帧用当前相机把命中点投到画布容器坐标再写 `left/top`，旋转视角时卡片随命中点移动，命中点转到相机后方时隐藏；厚度点选卡仍跟随点击屏幕坐标。两卡都用共享 `resultCardPosition` 纯函数避让固定操作区（含展开后的选车栏与底部显示模式）并在容器内钳制；脚本定位失效时保留 CSS 顶部停靠作为防御回退。装甲查看器小屏默认展开逐层明细（2026-11-16 用户反馈：手机端不能只给极简一行），点卡片可收起为最终判定一行胶囊；射击复现的结果卡保持默认收起（空间受限）、点开看明细（展开高度上限 48px）；桌面 / 平板卡片同样展开全部明细，`pointer-events: none` 不拦截场景点击，明细被高度上限裁剪时自动恢复指针事件以支持滚轮 / 触控滚动；手机档字号 / 间距按视口短边比例缩小，卡片宽度不超过画布 82%、紧凑横屏高度上限 72px，不铺满视口。底部击穿视图的**结果色图例**（击穿/可能/跳弹/未穿）与射线/层点/卡片标题共用 `--green/--yellow/--purple/--red` 别名（跳弹紫对齐热力图跳弹高亮，HE 溅射仍用 `--orange`）；“装甲厚度”按钮的提示说明厚度色阶。厚度视图的 5 档色阶与结果色同一标定语言：<30 绿 / 30–60 黄 / 60–100 橙 / 100–200 红 / ≥200 深红，未知灰（`viewer/armorThicknessPalette.ts`；阈值不变，不再使用森林绿/金色的网页色）。厚度表面为平涂 `MeshBasicMaterial`（`toneMapped:false`）：primary 不透明、spaced 按厚度半透明（`clamp(t/200+0.5,0.5,1)`）、external 1/8 且不写深度；每块板/模块有 45° 硬边勾线，点单侧履带/负重轮时整侧 `chassis` 模块作为一组高亮，厚度点击会先失效在途判定，再清轨迹与上一发命中点。判定射线为屏幕空间 2px 核心 + 4px 深色描边（线宽不随距离变化），命中靶环已删除，片元校验差异改由结果卡 `frag-mismatch` 徽标表达（2026-11-24 用户裁示）。每个 3D 接触点表示**当前层自身**的击穿状态：跳弹层优先显示跳弹紫，概率模式用该层局部概率（`layerChance`）而不是累计概率；挡下层之后**未到达**的层用中性灰（`UNREACHED`），不再和挡下层一样红。卡片层行圆点与 3D 接触点**共用同一份 `layerRoles`**（`trajectoryCard.ts` 一次计算，renderer/几何都直接消费，不再各自维护颜色分支）；卡片的总体标题/概率行仍按总体累计概率（2026-11-24 用户裁示）。射线与 HE 命中点按卡片**最终展示结果**取角色（HE 溅射 = `SPLASH` 橙、续飞 1–99% = 可能黄、HE 采样不可用 = 红），与卡片标题/边框同源；普通弹命中点取**首层角色**，与卡片第一层行同色（双层装甲首层可穿、次层挡下时命中点为绿）。结果卡与命中点额外错开水平 24px / 垂直 40px，避免贴住命中点遮挡附近装甲读数（2026-11-24 用户裁示）。
-- **短视口紧凑档**：手机横屏高度 ≤ 520px 时，上述场景改用 §5 的场景紧凑档 token（控件 32/36/40、命中区 40、间距 0.75×、正文 14/18），让传输条、底栏和 HUD 不再按 44/48px 撑高；竖屏与桌面完全沿用常规触控档。装甲查看器在 `height <= 500px` 的短横屏胶囊（下方一条）另有 36/38px 视觉尺寸，是本档 40px 命中区的唯一显式例外，由 `browser-armor-mobile` 单独锁定。
-- **装甲查看与射击复现**共用三处操作区。左上卡片包含返回、车辆信息、视角与炮塔／炮管角度。选车入口默认收起，展开后在卡片内显示双方坦克与模块。右侧居中竖条按弹种和装备分组排列图标，启用项高亮，动态装甲使用游戏内消耗品图标。弹种图标点按后展开参数面板（弹名、按当前距离计算的穿深、预估伤害与距离口径），再次点按收起；桌面悬停仍显示原生提示。命中距离和伤害由点选结果卡显示。底部横条互斥切换模型、击穿视图和装甲厚度。厚度档的板件筛选在横条上方，射击复现的命中视角和战场视角也放在横条上方。手机横屏保留安全区，左右面板内容过高时在各自区域内滚动。自动门禁通过 `elementFromPoint` 检查触控是否被其他面板盖住。
-- **结果卡（单窗口，2026-11-15 用户裁示；定位契约 2026-11-16 更新）**：判定模式只保留逐层结果卡 `#traj-info`（交战距离 / 有效穿深 / 击穿概率 / 伤害 + 逐层明细），厚度模式保留五行点选卡 `#click-info`（基础装甲 / 入射角 / 等效装甲；该模式不判定，穿深与结果保持 `—`）。判定结果卡跟随**世界命中点的屏幕投影**：`trajectoryCard.ts` 每帧用当前相机把命中点投到画布容器坐标再写 `left/top`，旋转视角时卡片随命中点移动，命中点转到相机后方时隐藏；厚度点选卡仍跟随点击屏幕坐标。两卡都用共享 `resultCardPosition` 纯函数避让四角固定 HUD 面板（含单发分析页的底部视角切换）并在容器内钳制；脚本定位失效时保留 CSS 顶部停靠作为防御回退。装甲查看器小屏默认展开逐层明细（2026-11-16 用户反馈：手机端不能只给极简一行），点卡片可收起为最终判定一行胶囊；射击复现的结果卡保持默认收起（空间受限）、点开看明细（展开高度上限 48px）；桌面 / 平板卡片同样展开全部明细，`pointer-events: none` 不拦截场景点击，明细被高度上限裁剪时自动恢复指针事件以支持滚轮 / 触控滚动；手机档字号 / 间距按视口短边比例缩小，卡片宽度不超过画布 82%、紧凑横屏高度上限 72px，不铺满视口。底部击穿视图的**结果色图例**（击穿/可能/跳弹/未穿）与射线/层点/卡片标题共用 `--green/--yellow/--purple/--red` 别名（跳弹紫对齐热力图跳弹高亮，HE 溅射仍用 `--orange`）；厚度视图隐藏该图例，并用“装甲厚度”按钮的 tooltip 说明厚度色阶。厚度视图的 5 档色阶与结果色同一标定语言：<30 绿 / 30–60 黄 / 60–100 橙 / 100–200 红 / ≥200 深红，未知灰（`viewer/armorThicknessPalette.ts`；阈值不变，不再使用森林绿/金色的网页色）。厚度表面为平涂 `MeshBasicMaterial`（`toneMapped:false`）：primary 不透明、spaced 按厚度半透明（`clamp(t/200+0.5,0.5,1)`）、external 1/8 且不写深度；每块板/模块有 45° 硬边勾线，点单侧履带/负重轮时整侧 `chassis` 模块作为一组高亮，厚度点击会先失效在途判定，再清轨迹与上一发命中点。判定射线为屏幕空间 2px 核心 + 4px 深色描边（线宽不随距离变化），命中靶环已删除，片元校验差异改由结果卡 `frag-mismatch` 徽标表达（2026-11-24 用户裁示）。每个 3D 接触点表示**当前层自身**的击穿状态：跳弹层优先显示跳弹紫，概率模式用该层局部概率（`layerChance`）而不是累计概率；挡下层之后**未到达**的层用中性灰（`UNREACHED`），不再和挡下层一样红。卡片层行圆点与 3D 接触点**共用同一份 `layerRoles`**（`trajectoryCard.ts` 一次计算，renderer/几何都直接消费，不再各自维护颜色分支）；卡片的总体标题/概率行仍按总体累计概率（2026-11-24 用户裁示）。射线与 HE 命中点按卡片**最终展示结果**取角色（HE 溅射 = `SPLASH` 橙、续飞 1–99% = 可能黄、HE 采样不可用 = 红），与卡片标题/边框同源；普通弹命中点取**首层角色**，与卡片第一层行同色（双层装甲首层可穿、次层挡下时命中点为绿）。结果卡与命中点额外错开水平 24px / 垂直 40px，避免贴住命中点遮挡附近装甲读数（2026-11-24 用户裁示）。
+- **短视口紧凑档**：手机横屏高度 ≤ 520px 时，上述场景改用 §5 的场景紧凑档 token（控件 32/36/40、命中区 40、间距 0.75×、正文 14/18），让传输条、底栏和 HUD 不再按 44/48px 撑高；竖屏与桌面完全沿用常规触控档。装甲查看器在 `height <= 500px` 的短横屏弹种、装备、底部模式与左侧卡片使用紧凑档 40px 命中区；38px 胶囊 / 36px 分段开关为本档 40px 命中区的唯一显式例外，由 `browser-armor-mobile` 单独锁定。
+- **装甲查看与射击复现**共用**三区布局**：① **左上角卡片**（`ArmorToolsPanel` / `#corner-tl`）包含返回、车名与车型信息、外观（`ArmorAppearanceControls`）、正面 / 压坡卖头视角与炮塔 / 炮管角度（`#turret-controls`）；选车入口默认收起，展开后在同一卡片内显示双方坦克与模块，静态查看器另内嵌按米输入的数字观察距离（`#armor-view-distance`，射击复现使用只读记录距离）；② **右侧居中竖条**（`#corner-tr`）由 `ArmorShotHud.vue` 按弹种和装备分组排列图标（启用项高亮），动态装甲使用客户端消耗品图标（`#armor-state-opt`）；点按弹种图标弹出 Reka Popover（`.hud-shell-detail`）显示弹名、按当前距离计算的穿深、预估伤害与距离基准，再次点按收起（桌面悬停保留原生提示），真实命中距离与判定结果显示在点选结果卡；③ **底部横条**（`#armor-display-panel`）经 `#view-toggle` 互斥切换模型、击穿视图与装甲厚度，横条上方按模式排列 `#armor-filters` 厚度板件筛选、`#armor-result-legend` 结果色图例以及射击复现的视角切换（`#corner-br`）。手机横屏保留安全区，左右面板内容过高时在各自区域内滚动；自动门禁通过 `elementFromPoint` 检查触控是否被其他面板盖住。
+- **结果卡（单窗口）**：判定模式只保留逐层结果卡 `#traj-info`（交战距离 / 有效穿深 / 击穿概率 / 伤害 + 逐层明细），厚度模式保留五行点选卡 `#click-info`（基础装甲 / 入射角 / 等效装甲；该模式不判定，穿深与结果保持 `—`）。判定结果卡跟随**世界命中点的屏幕投影**：`trajectoryCard.ts` 每帧用当前相机把命中点投到画布容器坐标再写 `left/top`，旋转视角时卡片随命中点移动，命中点转到相机后方时隐藏；厚度点选卡仍跟随点击屏幕坐标。两卡都用共享 `resultCardPosition` 纯函数避让固定操作区（含展开后的选车栏、右侧竖条与底部显示横条 / 射击复现视角切换）并在容器内钳制；脚本定位失效时保留 CSS 顶部停靠作为防御回退。装甲查看器小屏默认展开逐层明细，点卡片可收起为最终判定一行胶囊；射击复现的结果卡保持默认收起（空间受限，紧凑横屏收起上限 40px）、点开看明细（展开高度上限 72px）；桌面 / 平板卡片为只读展开区域（`role="region"`），`pointer-events: none` 不拦截场景点击，明细被高度上限裁剪时自动恢复指针事件以支持滚轮 / 触控滚动；手机档字号 / 间距按视口短边比例缩小，卡片宽度不超过画布 82%、紧凑横屏展开高度上限 72px，不铺满视口。手机竖屏底部保留紧凑版击穿结果色图例，紧凑短横屏隐藏。底部击穿视图的**结果色图例**（`#armor-result-legend`：击穿/可能/跳弹/未穿）与射线/层点/卡片标题共用 `--green/--yellow/--purple/--red` 别名（跳弹紫对齐热力图跳弹高亮，HE 溅射仍用 `--orange`）；厚度视图隐藏该图例，并用「装甲厚度」按钮的 tooltip 说明厚度色阶。厚度视图的 5 档色阶与结果色同一标定语言：<30 绿 / 30–60 黄 / 60–100 橙 / 100–200 红 / ≥200 深红，未知灰（`viewer/armorThicknessPalette.ts`；阈值不变，不再使用森林绿/金色的网页色）。厚度表面为平涂 `MeshBasicMaterial`（`toneMapped:false`）：primary 不透明、spaced 按厚度半透明（`clamp(t/200+0.5,0.5,1)`）、external 1/8 且不写深度；每块板/模块有 45° 硬边勾线，点单侧履带/负重轮时整侧 `chassis` 模块作为一组高亮，厚度点击会先失效在途判定，再清轨迹与上一发命中点。判定射线为屏幕空间 2px 核心 + 4px 深色描边（线宽不随距离变化），命中靶环已删除，片元校验差异改由结果卡 `frag-mismatch` 徽标表达。每个 3D 接触点表示**当前层自身**的击穿状态：跳弹层优先显示跳弹紫，概率模式用该层局部概率（`layerChance`）而不是累计概率；挡下层之后**未到达**的层用中性灰（`UNREACHED`），不再和挡下层一样红。卡片层行圆点与 3D 接触点**共用同一份 `layerRoles`**（`trajectoryCard.ts` 一次计算，renderer/几何都直接消费，不再各自维护颜色分支）；卡片的总体标题/概率行仍按总体累计概率。射线与 HE 命中点按卡片**最终展示结果**取角色（HE 溅射 = `SPLASH` 橙、续飞 1–99% = 可能黄、HE 采样不可用 = 红），与卡片标题/边框同源；普通弹命中点取**首层角色**，与卡片第一层行同色（双层装甲首层可穿、次层挡下时命中点为绿）。结果卡与命中点额外错开水平 24px / 垂直 40px，避免贴住命中点遮挡附近装甲读数。
 
-### 射击分析与科技树（小屏）
+### 射击分析与科技树（跨端统一）
 
-- **射击分析**（窗格 < 600px）：射击者先给「我的射击 / 全部玩家」两项分段，按玩家筛选保留在下拉里；四项统计固定一行；时间线每行一发，点一发直接进入射击复现（新手教程引导中保留检视面板，教程步骤仍有目标）。
-- **科技树**（竖屏手机）：国家页签单行横滑 + 车种分段在列表之上；按等级从高到低、每级一行横向卡片（卡片压缩到 92×48、图标盒等比缩小、行距收紧，一行可容 3 张、整树近一屏可见）；不渲染等级标尺与连线。手机横屏、平板、桌面保持客户端网格。
+- **射击分析**：全端（含窗格 < 600px）复用同一套筛选下拉（含「我的射击 / 全部玩家 / 各玩家」，不再叠加重复分段开关）；窄屏四项统计以 2×2 网格排布；全端点击射击行先打开详情面板（expanded 右栏 / medium 推开栏 / compact 全屏覆盖层并支持左右滑动切发），同时在可复现行的行尾与详情面板内均提供明确的 3D 装甲查看器入口。
+- **科技树**：全端（含竖屏手机）统一渲染带 SVG 研发连线与底部粘性等级标尺的客户端拓扑画布，并提供统一缩放工具条（`− / 百分比 / + / 适应全树或缩到最小`，支持双指捏合锚点缩放与单指原生平移，缩放档位随会话记忆）。桌面、平板与手机横屏默认 `100%`，竖屏手机初始采用适度缩放（`0.72×`）以一屏呈现上下游研发连线；可交互缩放下限由单格 44×44px 触控底线锁定（`0.46×`，单格最小边 ≥44px），视口受触控底线限制无法一屏容纳整树时该按钮明确呈现为「缩到最小」并保留容器内平移；缩放占位容器在缩放边界内裁切未缩放画布的布局溢出，确保滚动范围严格跟随当前缩放后的树尺寸。
 - **科技树卡片名字带**：名字横贯卡片下缘、正压在坦克贴图下半上（客户端 TankNode 布局），名字自带一层卡片表面色 → 透明的雾化 scrim（`.tt-card-name` 的 background）——文字永远落在自家表面色上，浅色主题（冬）的近黑文字不与深色车体贴图混色。
 
 ---

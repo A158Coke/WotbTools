@@ -120,6 +120,7 @@ const probe = {
                     poseMatchesGrid: !!pack && !packPoseChanged(pack, hm.getRicochetPoseSnapshot()),
                     reason: hm.getRicochetPackReason(),
                     judgments: jc.getJudgmentCount(),
+                    spacedLayerTargets: hm.hasSpacedLayerTargets(),
                     view: {
                         fov: getCamera().fov,
                         near: getCamera().near,

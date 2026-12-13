@@ -3,30 +3,23 @@ import type { Ref, ComputedRef } from 'vue'
 
 type Shot = { index: number }
 type DetailContext = {
-  shots: Ref<Shot[]>; filteredShots: ComputedRef<Shot[]>; selectedIndex: Ref<number | null>
-  paneRoot: Ref<HTMLElement | null>; onboarding: { guideActive?: Ref<boolean> } | null
-  availability3d: () => { available: boolean }; openInViewer: (shot: Shot) => Promise<boolean>
-  rowHas3d: (shot: Shot) => boolean
+  filteredShots: ComputedRef<Shot[]>
+  selectedIndex: Ref<number | null>
+  paneRoot: Ref<HTMLElement | null>
 }
 
 const SWIPE_MIN_DX = 48
 const SWIPE_DX_RATIO = 1.25
 
 /** @param {{
- *  shots: import('vue').Ref<Array<object>>,
  *  filteredShots: import('vue').ComputedRef<Array<object>>,
  *  selectedIndex: import('vue').Ref<number|null>,
  *  paneRoot: import('vue').Ref<HTMLElement|null>,
- *  onboarding: object|null,
- *  availability3d: () => { available: boolean },
- *  openInViewer: (shot: object) => Promise<boolean>,
- *  rowHas3d: (shot: object) => boolean,
  * }} ctx */
-export function useShotsDetail({ shots, filteredShots, selectedIndex, paneRoot, onboarding, availability3d, openInViewer, rowHas3d }: DetailContext) {
+export function useShotsDetail({ filteredShots, selectedIndex, paneRoot }: DetailContext) {
   const layout = ref('expanded')
   const guideLayout = computed(() => guideInset.value > 0 ? 'compact' : layout.value)
-  const directOpening = ref(false)
-  const detailOpen = computed(() => selectedIndex.value != null && !directOpening.value)
+  const detailOpen = computed(() => selectedIndex.value != null)
   const isOverlay = computed(() => guideLayout.value === 'compact')
 
   let observer: ResizeObserver | null = null
@@ -39,20 +32,6 @@ export function useShotsDetail({ shots, filteredShots, selectedIndex, paneRoot, 
   }
 
   function selectShot(index: number, event?: Event) {
-    const shot = shots.value.find(s => s.index === index)
-    if (layout.value === 'compact' && !onboarding?.guideActive?.value && shot && rowHas3d(shot)
-      && availability3d().available) {
-      selectedIndex.value = index
-      directOpening.value = true
-      const trigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
-      void openInViewer(shot).catch(() => false).then((navigated) => {
-        directOpening.value = false
-        if (selectedIndex.value !== index) return
-        if (navigated) selectedIndex.value = null
-        else showDetail(trigger)
-      })
-      return
-    }
     selectedIndex.value = index
     showDetail(event?.currentTarget instanceof HTMLElement ? event.currentTarget : null)
   }
@@ -155,7 +134,7 @@ export function useShotsDetail({ shots, filteredShots, selectedIndex, paneRoot, 
   function setGuideInset(px: number) { guideInset.value = px }
 
   return {
-    layout, guideLayout, directOpening, detailOpen, isOverlay,
+    layout, guideLayout, detailOpen, isOverlay,
     detailPane, guideInset, setGuideInset,
     applyLayout, selectShot, showDetail, closeDetail,
     selectedPosition, hasPreviousShot, hasNextShot, goToAdjacentShot,

@@ -1,8 +1,10 @@
 import type { AgentPlaybackShot } from '../api/agent-replay-facets.js'
-import { shellStatesAt } from './reloadShellState.js'
+import type { ModelPartConfig } from './modelPartConfig.js'
+import { PHASE_STATE_SNAPSHOT, shellStatesAt } from './reloadShellState.js'
 import type {
   ReloadEffectiveEntry,
   ReloadPhaseEvent,
+  ReloadStateEvent,
   ShellState,
 } from './reloadShellState.js'
 
@@ -13,6 +15,7 @@ export {
   PHASE_READY,
   PHASE_DRUM_SHELL,
   PHASE_MAG_INTERVAL,
+  PHASE_STATE_SNAPSHOT,
   fillOf,
   hasPerShellReloads,
   hasReloadTelemetry,
@@ -22,11 +25,12 @@ export {
   shellStatesAt,
   usablePhases,
 } from './reloadShellState.js'
-export type { ReloadEffectiveEntry, ReloadPhaseEvent, ShellState } from './reloadShellState.js'
+export type { ReloadEffectiveEntry, ReloadPhaseEvent, ReloadStateEvent, ShellState } from './reloadShellState.js'
 
 const MAX_PLAUSIBLE_MAG = 10;
 
-export interface MountedTankConfig extends MountedConfigEvidence {
+export interface MountedTankConfig extends MountedConfigEvidence, ModelPartConfig {
+  gun_origin?: number[]
   shell_global_ids?: number[]
   hull_hp?: number | null
   turret_health?: number | null
@@ -54,6 +58,8 @@ export type ReloadShotTelemetry = AgentPlaybackShot & { shooter?: number | null 
 
 export interface ReloadTelemetry {
   reloads?: readonly (ReloadPhaseEvent | null | undefined)[] | null
+  /** 上游 `reload_states`：无 f2 的权威状态快照（下一发装填节奏时长 + 已装填发数）。 */
+  reload_states?: readonly (ReloadStateEvent | null | undefined)[] | null
   reload_effective?: readonly (ReloadEffectiveEntry | null | undefined)[] | null
   vehicles?: readonly ReloadVehicleEvidence[] | null
   mountedConfigs?: Map<number, TankJsonLike> | null
@@ -118,11 +124,11 @@ export function resolveExactMountedConfig(
   tankJson: TankJsonLike | null | undefined,
 ): MountedTankConfig | null {
   const cfgs = (tankJson && tankJson.configs) || [];
-  if (cfgs.length === 1) return cfgs[0] ?? null;
   const tl = vehicle?.turret_local, gl = vehicle?.gun_local;
+  if (tl == null && gl == null && cfgs.length === 1) return cfgs[0] ?? null;
   if (tl == null || gl == null) return null;
   const exact = cfgs.filter((c) => c && c.turret_local === tl && c.gun_local === gl);
-  return exact.length ? (exact[exact.length - 1] ?? null) : null;
+  return exact.length === 1 ? exact[0] ?? null : null;
 }
 
 export function magazineSizeForVehicle(
@@ -147,6 +153,21 @@ export function groupByVehicle<E extends { eid?: number | null }>(reloads: reado
 
 export function createReloadStateResolver(telemetry: ReloadTelemetry | null | undefined): (vehicleId: number, time: number, size?: number) => ShellState[] | null {
   const eventsByEid = groupByVehicle(telemetry?.reloads);
+  // 无 f2 的状态快照（开局满弹清单 / 装填完成 / 消耗品改时长）合成为 phase=0 的 count 快照：
+  // 它只更新“已装填发数”，不生成装填相位；同时让从未开火的本方车通过 hasReloadTelemetry。
+  for (const s of telemetry?.reload_states || []) {
+    if (!s || s.eid == null) continue;
+    const synthetic: ReloadPhaseEvent = {
+      clock: s.clock,
+      eid: s.eid,
+      phase: PHASE_STATE_SNAPSHOT,
+      duration_s: s.duration_s,
+      count: s.count,
+    };
+    const list = eventsByEid.get(s.eid);
+    if (list) list.push(synthetic);
+    else eventsByEid.set(s.eid, [synthetic]);
+  }
   const durationsByEid = groupByVehicle(telemetry?.reload_effective);
   const vehiclesByEid = new Map<number, ReloadVehicleEvidence>(
     (telemetry?.vehicles || []).map((v) => [v.eid, v]),

@@ -69,9 +69,9 @@ Wargaming.net 按游戏注册 application_id，本项目使用 **WoT Blitz** 的
 | Display name | `Wargaming.net Asia` | `Wargaming.net Europe` | `Wargaming.net North America` |
 | Region | `ASIA` | `EU` | `NA` |
 | Enabled | On | On | On |
-| Sync mode | FORCE | FORCE | FORCE |
+| Sync mode | 未在 OpenTofu 中显式声明（沿用 Keycloak 默认） | 未在 OpenTofu 中显式声明（沿用 Keycloak 默认） | 未在 OpenTofu 中显式声明（沿用 Keycloak 默认） |
 | First Login Flow | first broker login | first broker login | first broker login |
-| Post Login Flow | 留空 | 留空 | 留空 |
+| Post Login Flow | `wotbtools-post-broker-session` | `wotbtools-post-broker-session` | `wotbtools-post-broker-session` |
 | Store Tokens | Off | Off | Off |
 | Link Only | Off | Off | Off |
 | Trust Email | Off | Off | Off |
@@ -82,8 +82,8 @@ Wargaming.net 按游戏注册 application_id，本项目使用 **WoT Blitz** 的
 - API host 由服务端 Region 白名单决定，无需在 Admin Console 填 URL：认证 ASIA→`api.worldoftanks.asia/wot/auth/`（EU/NA 同理）；账号 ASIA→`api.wotblitz.asia/wotb/account/`（EU/NA 同理）。
 - **不需要删除/重建 IdP**：三个 IdP 实例的 Alias 与 Region 配置由 OpenTofu 声明；部署时由 TX-local OpenTofu apply reconciliation，不能只重新构建 Keycloak 镜像来替代配置 apply。
 - 三个 alias 决定各自的回调路径；前端未登录时直接跳转 Keycloak 登录页，由 Keycloak 按 IdP Display name 显示按钮（`Wargaming.net Asia` / `Europe` / `North America` + QQ），前端不再硬编码 alias。
-- 重复登录刷新由 Provider 的 `updateBrokeredUser` 直接实现，与 Sync Mode 无关；Sync mode 仍按表格设 FORCE。
-- **只使用一个 Keycloak Client：`wotbtools-web`**。不要创建 `wotbtools-asia` / `wotbtools-eu` / `wotbtools-na`。
+- 重复登录后的资料刷新由 Provider 的 `updateBrokeredUser` 与相关同步配置共同决定；`infra/tofu/keycloak/identity-providers.tf` 当前未显式声明 `sync_mode`。
+- **不按区服拆分 client**：浏览器端共用 `wotbtools-web`，Android 原生端共用 `wotbtools-android`（两者共享同一组 5 个 protocol mapper）。不要创建 `wotbtools-asia` / `wotbtools-eu` / `wotbtools-na`。
 - 自定义 Provider 的真实运行类型是 `provider_id=wargaming` custom SPI adapter。**Client ID 是真实凭据引用**
   （`var.wargaming_application_id` ← `secrets.WG_APPLICATION_ID`，三个区服共用同一个值，经敏感 TF_VAR 注入且
   不打印）；Client Secret / Authorization URL / Token URL 仍是 OIDC adapter 为满足 Terraform resource schema
@@ -101,7 +101,7 @@ Wargaming.net 按游戏注册 application_id，本项目使用 **WoT Blitz** 的
 
 ## 4. 核对 JWT Protocol Mapper
 
-OpenTofu 为 `wotbtools-web` 声明 5 个 mapper（ID/Access/UserInfo 三个 token 均启用）。**该步骤可重复执行**：apply 后可在 Admin Console 只读核对，实际变更必须回到 `infra/tofu/keycloak/protocol-mappers.tf`：
+OpenTofu 通过共享的 `local.protocol_mappers` 为浏览器客户端 `wotbtools-web` 与 Android 原生客户端 `wotbtools-android` 各声明同一组 5 个 mapper（ID/Access/UserInfo 三个 token 均启用）。**该步骤可重复执行**：apply 后可在 Admin Console 只读核对，实际变更必须回到 `infra/tofu/keycloak/protocol-mappers.tf`：
 
 | Mapper 名 | User Attribute | Claim | JSON 类型 |
 |---|---|---|---|

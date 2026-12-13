@@ -10,11 +10,39 @@ import { writeTreadBuffer, ageTreadBuffer } from './treadBufferWriter.js'
 import type { TreadBufferInput } from './treadBufferWriter.js'
 import { GRID_DT } from './util.js'
 import { assetProvider } from '../assetProvider.js'
+import { anyAbortSignal } from './abortSignal.js'
+import { closeDecodedImage, decodeTextureFromResponse } from '../textureDecode.js'
 import { defLifeAt } from '../../utils/battlePlaybackV2.ts'
 import type { RuntimeVehicle, TreadRuntimeParams } from './vehicleRuntime.js'
 
+const TREAD_PARAM_CACHE_LIMIT = 256
+const sharedTreadParamCache = new Map<string, Readonly<TreadParams>>()
+
+function getCachedTreadParam(key: string): Readonly<TreadParams> | undefined {
+  const hit = sharedTreadParamCache.get(key)
+  if (!hit) return undefined
+  sharedTreadParamCache.delete(key)
+  sharedTreadParamCache.set(key, hit)
+  return hit
+}
+
+function setCachedTreadParam(key: string, value: Readonly<TreadParams>): void {
+  if (sharedTreadParamCache.has(key)) sharedTreadParamCache.delete(key)
+  sharedTreadParamCache.set(key, value)
+  while (sharedTreadParamCache.size > TREAD_PARAM_CACHE_LIMIT) {
+    const oldest = sharedTreadParamCache.keys().next().value
+    if (oldest === undefined) break
+    sharedTreadParamCache.delete(oldest)
+  }
+}
+
+export function __resetTreadParamCacheForTest(): void {
+  sharedTreadParamCache.clear()
+}
+
 export interface TreadRuntimeDeps {
   store: { treadOn: boolean }
+  assetSignal?(): AbortSignal | undefined
   quality(): { treadMarks?: boolean; anisotropy: number }
   getScene(): Scene | null
   destroyed(): boolean
@@ -33,39 +61,110 @@ export interface TreadRuntimeDeps {
 }
 
 export interface TreadRuntimeHandle {
-  attachVehicle(v: RuntimeVehicle): void
+  attachVehicle(v: RuntimeVehicle, signal?: AbortSignal): void
   updateTrails(): void
   dispose(): void
 }
 
 export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
-  const treadParamCache = new Map<number, Promise<TreadParams>>();
+  const inflightParams = new Map<string, Promise<TreadParams>>();
   const treadTexCache = new Map<string, THREE.Texture>();
+  const treadTexPending = new Map<string, Promise<THREE.Texture | null>>();
   let treadMetaPromise: Promise<{ textures?: Record<string, TreadTextureMeta> | null }> | null = null;
+  let treadMetaLoaded = false;
+  let controller = new AbortController();
 
   const TRAIL_CAP_PER_SIDE = TREAD_RING;
   const TRAIL_SLOTS = TRAIL_CAP_PER_SIDE * 2;
   const TREAD_HALF_GAUGE = 0.9;
 
-  function treadParamsFor(tankId: number): Promise<TreadParams> {
+  function treadParamsFor(tankId: number, signal?: AbortSignal): Promise<TreadParams> {
     const key = Number.isFinite(tankId) && tankId > 0 ? tankId : 0;
-    let p = treadParamCache.get(key);
-    if (!p) {
-      p = key > 0
-        ? assetProvider.json<Record<string, unknown> | null>(`/tread/${key}.json`)
-          .then((j) => resolveTreadParams(j))
-          .catch(() => resolveTreadParams(null))
-        : Promise.resolve(resolveTreadParams(null));
-      treadParamCache.set(key, p);
+    if (key <= 0) return Promise.resolve(resolveTreadParams(null));
+    let cacheKey: string;
+    try {
+      cacheKey = assetProvider.url(`/tread/${key}.json`);
+    } catch {
+      return Promise.resolve(resolveTreadParams(null));
     }
-    return p;
+    const cached = getCachedTreadParam(cacheKey);
+    if (cached) return Promise.resolve(cached);
+    const inflight = inflightParams.get(cacheKey);
+    if (inflight) return inflight;
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    const req = assetProvider.json<Record<string, unknown> | null>(`/tread/${key}.json`, signal ? { signal } : undefined)
+      .then((j) => {
+        const resolved = Object.freeze(resolveTreadParams(j));
+        if (j && typeof j === 'object' && !signal?.aborted) setCachedTreadParam(cacheKey, resolved);
+        return resolved;
+      })
+      .catch((err) => {
+        if (signal?.aborted) throw err;
+        return resolveTreadParams(null);
+      })
+      .finally(() => {
+        if (inflightParams.get(cacheKey) === req) inflightParams.delete(cacheKey);
+      });
+    inflightParams.set(cacheKey, req);
+    return req;
   }
 
-  function treadMetaFor() {
+  function treadMetaFor(signal?: AbortSignal) {
     if (!treadMetaPromise) {
-      treadMetaPromise = assetProvider.json<{ textures?: Record<string, TreadTextureMeta> | null }>('/tread/textures.json').catch(() => ({}));
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      const req = assetProvider
+        .json<{ textures?: Record<string, TreadTextureMeta> | null }>('/tread/textures.json', signal ? { signal } : undefined)
+        .then((meta) => {
+          treadMetaLoaded = true;
+          return meta ?? {};
+        })
+        .catch((err) => {
+          if (treadMetaPromise === req) treadMetaPromise = null;
+          if (signal?.aborted) throw err;
+          return {};
+        });
+      treadMetaPromise = req;
     }
     return treadMetaPromise;
+  }
+
+  function loadTreadTexture(texturePath: string, signal?: AbortSignal): Promise<THREE.Texture | null> {
+    const cached = treadTexCache.get(texturePath);
+    if (cached) return Promise.resolve(cached);
+    const pending = treadTexPending.get(texturePath);
+    if (pending) return pending;
+    if (signal?.aborted) return Promise.resolve(null);
+    const req = (async (): Promise<THREE.Texture | null> => {
+      const url = assetProvider.url(texturePath);
+      const resp = await assetProvider.fetch(url, signal ? { signal } : undefined);
+      if (!resp.ok) {
+        await resp.body?.cancel?.().catch(() => {});
+        throw new Error(`asset ${texturePath}: HTTP ${resp.status}`);
+      }
+      const tex = await decodeTextureFromResponse(resp, url, { flipY: true, signal });
+      if (signal?.aborted || deps.destroyed()) {
+        closeDecodedImage(tex.source?.data ?? tex.image);
+        tex.dispose();
+        return null;
+      }
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = deps.quality().anisotropy;
+      treadTexCache.set(texturePath, tex);
+      return tex;
+    })()
+      .catch((err) => {
+        if (!signal?.aborted) {
+          console.warn('[playback] 履带贴图加载失败 ' + texturePath + ':', err);
+        }
+        return null;
+      })
+      .finally(() => {
+        if (treadTexPending.get(texturePath) === req) treadTexPending.delete(texturePath);
+      });
+    treadTexPending.set(texturePath, req);
+    return req;
   }
 
   function beltWidthOf(v: RuntimeVehicle) {
@@ -84,9 +183,9 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
     return beltW > 1e-3 ? beltW : TREAD_FALLBACK.width;
   }
 
-  function ensureTreadMesh(v: RuntimeVehicle, tp: TreadRuntimeParams) {
+  function ensureTreadMesh(v: RuntimeVehicle, tp: TreadRuntimeParams, signal?: AbortSignal): Promise<void> {
     const scene = deps.getScene();
-    if (v.treadMesh || !scene) return;
+    if (v.treadMesh || !scene) return Promise.resolve();
     const SLOTS = TRAIL_SLOTS;
     const geo = new THREE.BufferGeometry();
     const pos = new THREE.BufferAttribute(new Float32Array(SLOTS * 4 * 3), 3);
@@ -108,22 +207,28 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
     geo.setDrawRange(0, 0);
     const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, vertexColors: true,
                                               side: THREE.DoubleSide });
-    let tex = treadTexCache.get(tp.texture);
-    if (!tex) {
-      tex = new THREE.TextureLoader().load(assetProvider.url(tp.texture));
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = deps.quality().anisotropy;
-      treadTexCache.set(tp.texture, tex);
+    const cachedTex = treadTexCache.get(tp.texture);
+    if (cachedTex) {
+      mat.map = cachedTex;
+      mat.needsUpdate = true;
     }
-    mat.map = tex;
-    mat.needsUpdate = true;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.renderOrder = 2;
     mesh.matrixAutoUpdate = false;
-    mesh.visible = deps.store.treadOn;
+    mesh.visible = deps.store.treadOn && !!mat.map;
     scene.add(mesh);
     v.treadMesh = mesh;
+    if (!cachedTex) {
+      return loadTreadTexture(tp.texture, signal).then((tex) => {
+        if (!tex || signal?.aborted || deps.destroyed() || v.treadMesh !== mesh) return;
+        mat.map = tex;
+        mat.needsUpdate = true;
+        mesh.visible = deps.store.treadOn && !!deps.quality().treadMarks;
+        deps.invalidate();
+      });
+    }
+    return Promise.resolve();
   }
 
   function trailHalfGauge(v: RuntimeVehicle, side: 'L' | 'R') {
@@ -245,7 +350,10 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
     for (const v of deps.getVehicles()) {
       const tr = v.trail;
       if (!tr) continue;
-      if (v.treadMesh) v.treadMesh.visible = on;
+      if (v.treadMesh) {
+        const mat = v.treadMesh.material as THREE.MeshBasicMaterial;
+        v.treadMesh.visible = on && !!mat.map;
+      }
       if (!on) {
         if (tr.builtT !== -Infinity || tr.L.total || tr.R.total) {
           resetTrailState(tr.L); resetTrailState(tr.R);
@@ -273,25 +381,40 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
     }
   }
 
-  function attachVehicle(v: RuntimeVehicle) {
+  function attachVehicle(v: RuntimeVehicle, signal?: AbortSignal) {
     if (!deps.quality().treadMarks) return;
     const def = v.def;
-    Promise.all([treadParamsFor(def.tank_id), treadMetaFor()]).then(([tp, meta]) => {
-      if (deps.destroyed() || !v.trail) return;
+    const linked = anyAbortSignal([controller.signal, deps.assetSignal?.(), signal]);
+    const activeSignal = linked.signal;
+    if (activeSignal.aborted) {
+      linked.dispose();
+      return;
+    }
+    Promise.all([treadParamsFor(def.tank_id, activeSignal), treadMetaFor(activeSignal)]).then(([tp, meta]) => {
+      if (activeSignal.aborted || deps.destroyed() || !v.trail) return;
       v.tread = {
         ...tp,
         authoredWidth: tp.width != null,
         width: tp.width != null ? tp.width : resolvedTreadWidth(v),
         texScale: treadScaleFor(meta, tp.texture),
       };
-      ensureTreadMesh(v, v.tread);
+      const texDone = ensureTreadMesh(v, v.tread, activeSignal);
       deps.invalidate();
+      return texDone;
     }).catch((e: unknown) => {
+      if (activeSignal.aborted) return;
       console.warn('[playback] 履带印装配失败（该车无印记）tank=' + def.tank_id + ':', e);
+    }).finally(() => {
+      linked.dispose();
     });
   }
 
   function dispose() {
+    controller.abort();
+    controller = new AbortController();
+    inflightParams.clear();
+    treadTexPending.clear();
+    if (!treadMetaLoaded) treadMetaPromise = null;
     const scene = deps.getScene();
     for (const v of deps.getVehicles()) {
       if (v.treadMesh) {
@@ -304,8 +427,10 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
       v.tread = null;
       v.trail = null;
     }
-    treadParamCache.clear();
-    for (const tex of treadTexCache.values()) tex.dispose();
+    for (const tex of treadTexCache.values()) {
+      closeDecodedImage(tex.source?.data ?? tex.image);
+      tex.dispose();
+    }
     treadTexCache.clear();
   }
 

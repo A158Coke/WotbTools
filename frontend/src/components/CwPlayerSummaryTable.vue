@@ -1,8 +1,9 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { CW_DIM_KEYS } from '../utils/playerSummaryMerge.js'
 import { stableSortRows } from '../utils/tableSort.js'
 import { useStickyColumns } from '../utils/stickyColumns.js'
+import { useHorizontalOverflow } from '../composables/useHorizontalOverflow.ts'
 import { leagueMaxByKey, ratingCellText } from '../utils/helpers.js'
 import { useI18n } from 'vue-i18n'
 import PlayerCardList from './PlayerCardList.vue'
@@ -82,6 +83,16 @@ const { headerRefs, isStickyCol, colStyle, schedule } = useStickyColumns({
   watchCols: computed(() => props.columns),
 })
 
+const tableWrap = ref(null)
+const tableEl = ref(null)
+const scrollHintId = useId()
+const { hasHorizontalOverflow } = useHorizontalOverflow(tableWrap, tableEl, [
+  () => props.layout,
+  () => props.active,
+  () => props.columns,
+  () => props.rows,
+])
+
 watch([sortKey, sortReverse], schedule)
 
 const CARD_IDENTITY_KEYS = new Set(['nickname', 'clan', 'league_rating'])
@@ -132,8 +143,10 @@ function onCardSelect(accountId) {
       @sort="onCardSort"
       @select="onCardSelect"
     />
-    <div v-show="layout !== 'cards'" class="tablewrap">
-      <table :class="'cw-table'">
+    <div v-show="layout !== 'cards'" ref="tableWrap" class="tablewrap" tabindex="0" role="region"
+         :aria-label="title || $t('league.summary.title_player')"
+         :aria-describedby="hasHorizontalOverflow ? scrollHintId : undefined">
+      <table ref="tableEl" :class="'cw-table'">
         <thead><tr>
           <th v-for="c in columns" :key="c.key"
               :ref="(el) => { if (c.key === 'nickname' || c.key === 'league_rating') headerRefs[c.key] = el }"
@@ -146,12 +159,14 @@ function onCardSelect(accountId) {
               @click="onRowClick(row)">
             <td v-for="c in columns" :key="c.key"
                 :class="{ 'sticky-col': isStickyCol(c.key), 'sticky-t1': isStickyCol(c.key) && row.team === 1, 'sticky-t2': isStickyCol(c.key) && row.team === 2 }"
-                :style="colStyle(c.key)">{{ cellDisplay(row, c) }}</td>
+                :style="colStyle(c.key)"
+                :title="c.key === 'nickname' ? cellDisplay(row, c) : undefined">{{ cellDisplay(row, c) }}</td>
           </tr>
           <tr v-if="!rows.length"><td :colspan="Math.max(columns.length, 1)" class="league-summary-empty">{{ $t('league.summary.no_rateable') }}</td></tr>
         </tbody>
       </table>
     </div>
+    <p v-if="layout !== 'cards' && hasHorizontalOverflow" :id="scrollHintId" class="scroll-hint">{{ $t('result.scroll_hint') }}</p>
   </div>
 </template>
 

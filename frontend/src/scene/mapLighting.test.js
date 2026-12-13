@@ -78,7 +78,11 @@ describe('mapLighting：应用与归一（faust 真值回归）', () => {
   it('复位：灯回兜底常量、曝光 1.0、共享 uniform 回基线', () => {
     const r = rig()
     applyMapLighting({ ...r, lighting: FAUST })
+    r.sunLight.target.position.set(47, 12, -31)
+    r.sunLight.target.updateMatrixWorld()
     resetMapLighting({ ...r })
+    expect(r.sunLight.target.position.toArray()).toEqual([0, 0, 0])
+    expect(r.sunLight.target.getWorldPosition(new THREE.Vector3()).toArray()).toEqual([0, 0, 0])
     expect(r.renderer.toneMappingExposure).toBeCloseTo(1.0, 6)
     expect(r.sunLight.intensity).toBeCloseTo(DEFAULT_SUN_INTENSITY, 6)
     expect(r.hemiLight.intensity).toBeCloseTo(DEFAULT_HEMI_INTENSITY, 6)
@@ -135,10 +139,11 @@ describe('lightPositionScene（客户端世界系 → 回放场景系，qFrame �
 })
 
 describe('applyDynamicLights / resetDynamicLights（真 THREE.Scene）', () => {
-  it('建 PointLight：色/半径/位置按映射；亮度 = intensity×radius×0.35÷expo', () => {
+  it('建固定 MAX_DYNAMIC_LIGHTS 池（压缩 NUM_POINT_LIGHTS 变体为 0/16）；色/半径/位置按映射', () => {
     const scene = new THREE.Scene()
     const lights = applyDynamicLights(scene, [LIGHT()], 2.0)
-    expect(lights.length).toBe(1)
+    expect(lights.length).toBe(MAX_DYNAMIC_LIGHTS)
+    expect(lights.filter((l) => l.intensity > 0).length).toBe(1)
     const l = lights[0]
     expect(l).toBeInstanceOf(THREE.PointLight)
     expect(l.distance).toBe(18.0)
@@ -147,20 +152,22 @@ describe('applyDynamicLights / resetDynamicLights（真 THREE.Scene）', () => {
     expect(l.position.x).toBeCloseTo(-112.19, 3)
     expect(l.position.y).toBeCloseTo(38.49, 3)
     expect(l.position.z).toBeCloseTo(-179.49, 3)
+    expect(lights.slice(1).every((unused) => unused.intensity === 0)).toBe(true)
     expect(scene.children).toContain(l)
     resetDynamicLights(scene)
     expect(scene.children.length).toBe(0)
   })
 
-  it('超预算图（iceworld 71 盏）截到 MAX_DYNAMIC_LIGHTS；重入先摘旧灯', () => {
+  it('超预算图（iceworld 71 盏）截到 MAX_DYNAMIC_LIGHTS；重入先摘旧灯且维持固定 16 槽', () => {
     const scene = new THREE.Scene()
     const many = Array.from({ length: 71 }, (_, i) => LIGHT({ position: [i, 0, 0] }))
     const first = applyDynamicLights(scene, many, 1)
     expect(first.length).toBe(MAX_DYNAMIC_LIGHTS)
     expect(scene.children.length).toBe(MAX_DYNAMIC_LIGHTS)
     const second = applyDynamicLights(scene, [LIGHT()], 1)
-    expect(second.length).toBe(1)
-    expect(scene.children.length).toBe(1)
+    expect(second.length).toBe(MAX_DYNAMIC_LIGHTS)
+    expect(scene.children.length).toBe(MAX_DYNAMIC_LIGHTS)
+    expect(second.filter((l) => l.intensity > 0).length).toBe(1)
     resetDynamicLights(scene)
   })
 
@@ -171,9 +178,10 @@ describe('applyDynamicLights / resetDynamicLights（真 THREE.Scene）', () => {
     const r = rig()
     const realScene = new THREE.Scene()
     applyMapLighting({ ...r, scene: realScene, lighting: { ...FAUST, dynamicLights: [LIGHT()] } })
-    expect(realScene.children.length).toBe(1)
+    expect(realScene.children.length).toBe(MAX_DYNAMIC_LIGHTS)
     const lamp = realScene.children[0]
     expect(lamp.intensity).toBeCloseTo(1.0 * 18.0 * 0.35 / 0.375, 6)
+    expect(realScene.children.slice(1).every((unused) => unused.intensity === 0)).toBe(true)
     resetMapLighting({ ...r, scene: realScene })
     expect(realScene.children.length).toBe(0)
   })
@@ -181,14 +189,17 @@ describe('applyDynamicLights / resetDynamicLights（真 THREE.Scene）', () => {
 
 
 describe('updateDynamicLights（固定池逐帧近邻换绑）', () => {
-  it('池大小恒定；相机移到哪，最近的灯就绑到池里', () => {
+  it('池大小恒定 MAX_DYNAMIC_LIGHTS；相机移到哪，最近的灯就绑到池里且多余槽位熄灭', () => {
     const scene = new THREE.Scene()
     const east = LIGHT({ position: [200, 0, 0], radius: 10 })
     const west = LIGHT({ position: [-200, 0, 0], radius: 10 })
     const lights = applyDynamicLights(scene, [east, west], 1)
-    expect(lights.length).toBe(2)
+    expect(lights.length).toBe(MAX_DYNAMIC_LIGHTS)
     updateDynamicLights(scene, { x: 200, y: 0, z: 0 })
-    const xs = lights.map((l) => l.position.x).sort((a, b) => a - b)
+    const active = lights.filter((l) => l.intensity > 0)
+    expect(active.length).toBe(2)
+    expect(lights.slice(2).every((l) => l.intensity === 0)).toBe(true)
+    const xs = active.map((l) => l.position.x).sort((a, b) => a - b)
     expect(xs[0]).toBeCloseTo(-200, 6)
     expect(xs[1]).toBeCloseTo(200, 6)
     resetDynamicLights(scene)

@@ -17,8 +17,9 @@ STEPS = set(REPLICAS) | set("""
     base_staging_identity base_fetch base_sha base_package base_version base_cert target_cert
     tool_fetch tool_sha tool_unpack encode header decode reconstruct candidate distribution
     staging_write staging_readback publish_resolve publish_preflight publish_aliyun publish_stable
-    publish_write publish_readback publish publish_aliyun_patch publish_stable_patch
-    publish_prepare_manifest publish_tx1 publish_tx2 publish_distribution publish_guard
+    publish_write publish_readback publish
+    publish_prepare_manifest publish_tx1 publish_tx2 publish_distribution publish_guard publish_keycloak publish_readiness
+    staging_tx1 staging_tx2 staging_handoff tx_config
 """.split())
 REASONS = set("""
     already_published not_reached mandatory_gate_failed interrupted_unknown no_base base_too_old
@@ -31,7 +32,7 @@ REASONS = set("""
     staging_absent staging_unreadable staging_identity_failed staging_write_failed staging_readback_failed
     offload_unavailable public_verify_failed staged_delta staged_full_only staged_identity_failed
     publish_preflight_failed manifest_write_failed manifest_readback_failed published_delta
-    published_full_only prepare_failed
+    published_full_only prepare_failed staging_transfer_failed handoff_failed tx_host_key_missing
 """.split())
 STATES = set("failed incomplete staged_delta staged_full_only published_delta published_full_only already_published".split())
 OUTCOMES = {"started", "success", "failure", "skipped", "cancelled"}
@@ -66,7 +67,7 @@ def new_report():
         value = os.getenv(key, "")
         return int(value) if re.fullmatch(r"[0-9]{1,18}", value) else None
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "run": {"runId": run_id("GITHUB_RUN_ID"), "attempt": run_id("GITHUB_RUN_ATTEMPT"),
                 "phase": os.getenv("DELTA_PHASE") if os.getenv("DELTA_PHASE") in {"stage", "publish"} else None,
                 "workflowSha": matches(os.getenv("GITHUB_WORKFLOW_SHA") or os.getenv("DELTA_WORKFLOW_SHA"), COMMIT),
@@ -75,6 +76,7 @@ def new_report():
         "target": {}, "preflightSnapshot": None, "effectivePatchBase": None, "budget": None,
         "candidate": None, "steps": {},
         "result": {"state": "incomplete", "reason": "not_reached", "failedStep": None,
+                   "jobFailureStep": None, "jobFailureReason": None,
                    "patches": None, "completeness": "incomplete", "productionReadbackVerified": False},
     }
 
@@ -149,7 +151,7 @@ def observe_snapshot(report, path):
 def patch_identities(path):
     data = json.loads(read_bytes(path))
     patches = data.get("patches", [])
-    if not isinstance(patches, list) or len(patches) > 1:
+    if not isinstance(patches, list):
         raise ValueError("invalid patch list")
     identities = []
     for p in patches:
@@ -166,7 +168,15 @@ def set_base(report, args):
         patches = patch_identities(args.evidence)
         if not patches:
             return
-        code, sha, size = patches[0]["fromVersionCode"], patches[0]["fromSha256"], None
+        report["effectivePatchBases"] = [
+            {"versionCode": patch["fromVersionCode"], "sha256": patch["fromSha256"],
+             "baseSource": args.source, "stagingVerified": True, "generationSnapshotKnown": False}
+            for patch in patches
+        ]
+        if len(patches) != 1:
+            return
+        [patch] = patches
+        code, sha, size = patch["fromVersionCode"], patch["fromSha256"], None
     else:
         manifest = json.loads(read_bytes(args.evidence))
         code, sha = number(manifest.get("latestVersionCode")), matches(manifest.get("sha256"), SHA)
@@ -218,6 +228,13 @@ def summarize():
     reason = result["reason"] if result["reason"] in REASONS else "interrupted_unknown"
     completeness = "complete" if result.get("completeness") == "complete" else "incomplete"
     print(f"Android delta: **{state}** ({reason}, {completeness}).")
+    if result.get("jobFailureStep"):
+        print(f"- Job failure: {result['jobFailureStep']} ({result['jobFailureReason']})")
+    for code, candidate in report.get("candidates", {}).items():
+        if re.fullmatch(r"[0-9]{1,10}", code):
+            print(f"- Baseline {code}: {candidate['outcome']} ({candidate.get('reason', 'distributed')})")
+    if (report.get("selectedBases") or {}).get("historyReviewRequired"):
+        print("- Historical catalog requires review or fewer than four slots are available.")
     c = report.get("candidate") or {}
     for key in ("targetBytes", "patchBytes", "encodeMs", "decodeMs"):
         if type(c.get(key)) is int:
@@ -254,6 +271,16 @@ def main():
     end.add_argument("--evidence")
     end.add_argument("--production-verified", action="store_true")
     end.add_argument("--incomplete", action="store_true")
+    job_failure = sub.add_parser("job-failure")
+    job_failure.add_argument("step", choices=sorted(STEPS))
+    job_failure.add_argument("reason", choices=sorted(REASONS))
+    checkpoint = sub.add_parser("publish-patch")
+    checkpoint.add_argument("replica", choices=("aliyun", "stable"))
+    checkpoint.add_argument("code", type=int)
+    checkpoint.add_argument("base_sha")
+    checkpoint.add_argument("patch_sha")
+    checkpoint.add_argument("outcome", choices=sorted(OUTCOMES))
+    checkpoint.add_argument("--exit-code", type=int)
     sub.add_parser("summary")
     args = parser.parse_args()
     if not os.getenv("DELTA_DIAGNOSTICS"):
@@ -301,6 +328,21 @@ def main():
                 step.update(rawOutcome=outcome, outcome=outcome)
                 if outcome in {"failure", "cancelled"} and report["result"]["failedStep"] is None:
                     report["result"]["failedStep"] = name
+        elif args.command == "job-failure":
+            if not report["result"].get("jobFailureStep"):
+                report["result"].update(jobFailureStep=args.step, jobFailureReason=args.reason)
+        elif args.command == "publish-patch":
+            if not number(args.code) or not matches(args.base_sha, SHA) or not matches(args.patch_sha, SHA):
+                raise ValueError("invalid Publish patch checkpoint")
+            key = f"{args.code}-{args.base_sha}-{args.patch_sha}"
+            item = report.setdefault("publishPatches", {}).setdefault(key, {})
+            checkpoint = item.setdefault(args.replica, {})
+            checkpoint["outcome"] = args.outcome
+            if args.outcome == "started":
+                checkpoint["startedAt"] = utc()
+            else:
+                checkpoint["endedAt"] = utc()
+                checkpoint["exitCode"] = args.exit_code
         elif args.command == "finish":
             finish(report, args.state, args.reason, args.evidence, args.production_verified, args.incomplete)
     update(apply)

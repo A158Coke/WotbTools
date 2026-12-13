@@ -83,10 +83,20 @@ vi.mock('../scene/playbackScene.js', () => {
   return { initPlayback: playback.init, QUALITY_PRESETS: { low: { label: 'Low' }, mid: { label: 'Mid' }, high: { label: 'High' }, ultra: { label: 'Ultra' } } }
 })
 vi.mock('../scene/assetProvider.js', () => ({ assetProvider: { configured: () => true } }))
-const layout = vi.hoisted(() => ({ compact: false, portrait: false }))
+const layout = vi.hoisted(() => ({ compact: false, portrait: false, _compact: null, _portrait: null }))
 export const fullscreenCalls = { request: 0 }
 vi.mock('../composables/useBreakpoint.js', async () => {
-  const { computed } = await import('vue')
+  const { computed, ref } = await import('vue')
+  if (!layout._compact) {
+    const compactRef = ref(layout.compact)
+    layout._compact = compactRef
+    Object.defineProperty(layout, 'compact', {
+      configurable: true,
+      enumerable: true,
+      get: () => compactRef.value,
+      set: (v) => { compactRef.value = !!v },
+    })
+  }
   return {
     usePointer: () => ({ coarse: computed(() => false) }),
     useBreakpoint: () => ({
@@ -97,11 +107,31 @@ vi.mock('../composables/useBreakpoint.js', async () => {
   }
 })
 vi.mock('../composables/usePlaybackPhoneForm.ts', async () => {
-  const { computed } = await import('vue')
+  const { computed, ref } = await import('vue')
+  if (!layout._compact) {
+    const compactRef = ref(layout.compact)
+    layout._compact = compactRef
+    Object.defineProperty(layout, 'compact', {
+      configurable: true,
+      enumerable: true,
+      get: () => compactRef.value,
+      set: (v) => { compactRef.value = !!v },
+    })
+  }
   return { usePlaybackPhoneForm: () => ({ isPhone: computed(() => layout.compact) }) }
 })
 vi.mock('../composables/usePlaybackPortraitViewport.ts', async () => {
-  const { computed } = await import('vue')
+  const { computed, ref } = await import('vue')
+  if (!layout._portrait) {
+    const portraitRef = ref(layout.portrait)
+    layout._portrait = portraitRef
+    Object.defineProperty(layout, 'portrait', {
+      configurable: true,
+      enumerable: true,
+      get: () => portraitRef.value,
+      set: (v) => { portraitRef.value = !!v },
+    })
+  }
   return { usePlaybackPortraitViewport: () => ({ isPortrait: computed(() => layout.portrait) }) }
 })
 vi.mock('../composables/useUiProfile.js', async () => {

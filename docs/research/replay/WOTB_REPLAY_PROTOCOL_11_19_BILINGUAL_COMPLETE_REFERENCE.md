@@ -5,8 +5,8 @@
 > WoT Blitz `11.19.0_china` / `11.19.0_china_apple`, WotBTools PR147 replay research.
 >
 > **Authority / 权威性**  
-> This is the top-level current protocol reference. It contains only `AFFIRMED`, `GUESS`, and `UNKNOWN` states.  
-> 本文档是当前顶层协议权威参考，仅保留 `AFFIRMED`、`GUESS`、`UNKNOWN` 三种状态。
+> This is the top-level current protocol reference. It contains only `AFFIRMED`, `GUESS`, and `UNKNOWN` states. When a newer focused closure document in this directory falsifies or refines a packet type, the latest focused closure takes precedence.
+> 本文档是当前顶层协议权威参考，仅保留 `AFFIRMED`、`GUESS`、`UNKNOWN` 三种状态。若同目录存在更新的专项 focused closure 证伪或细化某包型，以最新专项 closure 为准。
 
 ```text
 P0 replay-protocol blockers = 0
@@ -126,10 +126,10 @@ Observed current types / 当前观察到：
 | 13 | settlement/result family | AFFIRMED |
 | 14 | stream close marker | AFFIRMED |
 | 17 | recorder aim/control init boundary | AFFIRMED |
-| 23 | recorder projectile/shot lifecycle toggle | AFFIRMED |
+| 23 | recorder ARCADE/SNIPER scope-control state (`low31`: `1`=ARCADE, `0`=SNIPER; high bit `0x80000000` `UNKNOWN`; 原 "recorder projectile/shot lifecycle toggle" 解释已由 `recorder-camera-state.md` 推翻) | AFFIRMED (mode family) / UNKNOWN (high bit) |
 | 26 | incoming hostile-shell warning family | AFFIRMED |
 | 28 | recorder ammunition selection | AFFIRMED |
-| 31 | aiming-circle/gun-marker size | AFFIRMED |
+| 31 | scoped-camera automatic zoom/FOV-like raw trajectory (原 "aiming-circle/gun-marker size" 解释已由 `recorder-camera-state.md` 推翻) | AFFIRMED (gating/trajectory) / GUESS (exact unit) |
 | 32 | auxiliary effect/state envelope | AFFIRMED |
 | 33 | pre-materialization companion | AFFIRMED |
 | 35 | monotonic decisecond low byte | AFFIRMED |
@@ -599,10 +599,13 @@ Repeatable modifier list and same-hit coexistence are `AFFIRMED`.
 # 20. Type31 / Type39 / method36 targeting / 瞄准状态
 
 ```text
-Type31 = aiming-circle/gun-marker size                    AFFIRMED
+Type23 = recorder ARCADE/SNIPER scope-control state       AFFIRMED (low31: 1=ARCADE, 0=SNIPER; 0x80000000 high bit UNKNOWN)
+Type31 = scoped-camera automatic zoom/FOV-like raw trajectory  AFFIRMED (gating/behavior; exact physical unit/optical multiplier GUESS/UNKNOWN)
 Type39 f5 = turret/gun-relative yaw family                AFFIRMED relationship
 Type39 f6 = local gun pitch                               AFFIRMED relationship
 ```
+
+> 注：早期将 `Type23` 解释为 "recorder projectile/shot lifecycle toggle"、将 `Type31` 解释为 "aiming-circle/gun-marker size" 的结论均已由 [`recorder-camera-state.md`](recorder-camera-state.md) 推翻。动态炮管散布/缩圈标量由下述 `method36.field6.field1` 承载。
 
 method36 current high-value fields / 当前高价值字段：
 

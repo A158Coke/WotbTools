@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
+import { assetProvider } from '../assetProvider.js'
 import { createLabelsRuntime } from './labelsRuntime.js'
 import type { LabelsRuntimeDeps, LabelsOverlay } from './labelsRuntime.js'
 import type { MarkerLabelSource } from './markerRuntime.js'
@@ -86,5 +87,50 @@ describe('标记来源卡锚点（labelsRuntime）', () => {
     expect(anchors.get('c')?.y).toBeCloseTo(-MARKER_TARGET_CARD_LIFT_PX - 2 * MARKER_TARGET_STACK_STEP_PX, 5)
     expect(anchors.get('p')?.y).toBeCloseTo(0, 5)
     for (const key of ['a', 'b', 'c', 'p']) expect(anchors.get(key)?.visible).toBe(true)
+  })
+
+  it('resetSessionState 重置 lastMarkerSignature，换场后相同签名仍重新发布给 overlay', () => {
+    const sources: MarkerLabelSource[] = [
+      { key: 't', kind: 'target', intent: 'attack', fade: 1, player: 'A', tank: 'T1', target: 'KRV', x: 0, y: 3, z: -10 },
+    ]
+    const { deps, overlay } = makeDeps(sources)
+    const rt = createLabelsRuntime(deps)
+    rt.updateLabels()
+    expect(overlay.setMarkerLabels).toHaveBeenCalledTimes(1)
+
+    rt.resetSessionState()
+    expect(overlay.clear).toHaveBeenCalledTimes(1)
+
+    rt.updateLabels()
+    expect(overlay.setMarkerLabels).toHaveBeenCalledTimes(2)
+  })
+
+  it('prepareResolvers 将 assetSignal 透传给 /tank/{id}.json 请求并在中止后丢弃迟到响应', async () => {
+    const ac = new AbortController()
+    let resolveTank!: (v: Record<string, unknown>) => void
+    const jsonSpy = vi.spyOn(assetProvider, 'json').mockImplementation(() => new Promise(r => { resolveTank = r }))
+    try {
+      const { deps } = makeDeps([])
+      deps.assetSignal = () => ac.signal
+      deps.getData = () => ({
+        meta: { friendly_team: 1 },
+        kills: [],
+        vehicles: [{ team: 1, tank_id: 14129 }, { team: 2, tank_id: 99999 }],
+      })
+      const rt = createLabelsRuntime(deps)
+      rt.prepareResolvers()
+      expect(jsonSpy).toHaveBeenCalledWith('/tank/14129.json', { signal: expect.any(AbortSignal) })
+      expect(jsonSpy).toHaveBeenCalledTimes(1)
+      const forwardedSignal = jsonSpy.mock.calls[0]?.[1]?.signal as AbortSignal | undefined
+      expect(forwardedSignal?.aborted).toBe(false)
+
+      ac.abort()
+      expect(forwardedSignal?.aborted).toBe(true)
+      resolveTank({ configs: [] })
+      await new Promise(r => setTimeout(r, 10))
+      expect(deps.invalidate).not.toHaveBeenCalled()
+    } finally {
+      jsonSpy.mockRestore()
+    }
   })
 })

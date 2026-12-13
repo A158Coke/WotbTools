@@ -1,137 +1,90 @@
-# Komodo Periphery on Yecao, TX1 and TX2 (K3.1 + K3.2 + K3.3)
+# Komodo Periphery（Yecao、TX1、TX2）
 
-Komodo **Periphery** runs on each production host as a repository-owned,
-systemd-managed agent, so Komodo Core can present those hosts as Servers. One
-lifecycle implementation serves every host; the per-host differences are reviewed
-data under `deploy/periphery/targets/<target>`. Workload adoption (stacks,
-deployments, repos, builds, procedures) is a later phase and is deliberately
-**not** part of this change.
+Komodo **Periphery** 作为仓库声明、由 systemd 管理的代理运行在生产宿主上，使 Komodo Core 将各宿主呈现为在线 Servers。一套 target 无关的生命周期实现统一服务三台自动纳管宿主，宿主差异收敛为 `deploy/periphery/targets/<target>` 下的已评审配置数据。
 
 ```text
 Yecao  periphery v2.3.3 ──┐
-TX1    periphery v2.3.3 ──┼──>  Komodo Core  http://10.20.0.2:9120  (WireGuard only)
+TX1    periphery v2.3.3 ──┼──>  Komodo Core  http://10.20.0.2:9120  （仅 WireGuard）
 TX2    periphery v2.3.3 ──┘                 │
                                             v
                           Komodo UI → Servers → yecao OK / tx1 OK / tx2 OK
+                                              （另含手工管理的 ali-sh-asset-01）
 ```
 
-Every agent uses **Periphery v2.3.3**, connects **outbound only** to
-`http://10.20.0.2:9120`, and never opens an inbound port.
+三台自动纳管宿主上的代理均固定使用 **Periphery v2.3.3**，**仅出站连接** `http://10.20.0.2:9120`，从不监听入站端口。三台宿主均已完成首次 onboarding，onboarding 凭据已删除，日常均基于本地持久化身份文件与提交 marker 无凭据幂等 reconcile。
 
-| Phase | Host | State |
-| --- | --- | --- |
-| K3.1 | Yecao | **COMPLETE**, production-proven; onboarding credential deleted after success |
-| K3.2 | TX1 | **COMPLETE**, production-proven; onboarding credential deleted, reconciles credential-free |
-| K3.3 | TX2 | **COMPLETE**, production-proven; first onboarding committed the marker, the credential was then deleted, and the follow-up credential-free run reconciled to the desired state with the running service untouched |
+三台自动纳管宿主与手工管理节点 `ali-sh-asset-01` 的声明式期望状态托管于 `infra/komodo/resources/servers.toml`，由人工审查并应用 Resource Sync 差异（见 [`komodo-resource-sync.md`](komodo-resource-sync.md)）。
 
-All three Servers are online in Komodo and reconcile credential-free. The declarative
-desired state for them now lives in `infra/komodo/resources/servers.toml` (K4.1),
-under the review-before-apply Resource Sync — see
-[`komodo-resource-sync.md`](komodo-resource-sync.md).
+## TX2 WireGuard MTU 前置条件
 
-## TX2 WireGuard MTU precondition
+TX2 到 Core（`10.20.0.2`）的 WireGuard 链路（`10.20.0.3/24`）不属于 Periphery owner 管理，本链路任何脚本均不触碰 `/etc/wireguard`。但该隧道承载 Periphery → Core 的 RPC 流量，其 MTU 是 TX2 稳定接入的生产前置条件：
 
-TX2's WireGuard link (`10.20.0.3/24` → Core at `10.20.0.2`) was established **before**
-this phase and is **not** owned or managed by the Periphery change; nothing here
-touches `/etc/wireguard`. It does, however, carry the Periphery→Core RPC traffic, so
-its MTU is a production precondition for TX2:
-
-| WireGuard MTU | Observed behaviour |
+| WireGuard MTU | 观测行为 |
 | --- | --- |
-| `1420` | **PMTU black hole** to Core: TCP retransmissions, `Send-Q` accumulating on the Periphery→Core socket, and a ~10 s Core/Periphery reconnect loop |
-| `1380` | stable RPC connectivity restored; TX2 reconciles and stays connected |
+| `1420` | 到 Core 出现 **PMTU 黑洞**：TCP 持续重传、Periphery → Core socket 的 `Send-Q` 堆积，并反复触发约 10 秒周期的 Core/Periphery 重连循环 |
+| `1380` | RPC 连通恢复稳定；TX2 正常 reconcile 并保持在线 |
 
-Treat `MTU = 1380` on TX2's WireGuard interface as a documented production
-requirement. It is a **network** property, not a Periphery setting: `install.sh`,
-the unit, and the config never set or inspect an MTU, and a Periphery reconcile can
-neither fix nor break it. Diagnosing it is `ss -tin` (retransmits, `Send-Q`) plus
-`wg show` on the host — see also the verification limitation below.
+TX2 WireGuard 接口的 `MTU = 1380` 是明确的网络层生产前置条件，而非 Periphery 配置项：`install.sh`、systemd unit 与配置文件均不读取或修改 MTU，Periphery reconcile 既不能修复也不会改坏它。排障时需在宿主通过 `ss -tin`（观察重传与 `Send-Q`）和 `wg show` 确认（另见下文验证局限说明）。
 
-## Ownership
+## 职责归属
 
-| Concern | Owner |
+| 关注点 | 负责方 |
 | --- | --- |
-| Periphery binary, config, keys, systemd unit, per-host profile | `.github/workflows/komodo-periphery.yml` + `deploy/periphery/**` |
-| Komodo Core / MongoDB runtime and the deployed Core release | `.github/workflows/komodo-controller.yml` + `deploy/komodo/**` |
-| Public HTTP ingress (`https://komodo.wotbtools.com`) | `.github/workflows/caddy.yml` (`deploy/tx/Caddyfile`) |
-| DNS for the control plane | `infra/tofu/komodo` (Komodo controller owner) |
-| Server communication and future workload orchestration | Komodo Core |
+| Periphery 二进制、配置、密钥目录、systemd unit、宿主 profile | `.github/workflows/komodo-periphery.yml` + `deploy/periphery/**` |
+| Komodo Core / MongoDB 运行时与已部署 Core 版本 | `.github/workflows/komodo-controller.yml` + `deploy/komodo/**` |
+| 公网 HTTP 入口（`https://komodo.wotbtools.com`） | `.github/workflows/caddy.yml`（`deploy/tx/Caddyfile`） |
+| 控制平面 DNS | `infra/tofu/komodo`（Komodo controller owner） |
+| Server 通信与声明式资源同步 | Komodo Core + `infra/komodo/resources/**` |
+| `ali-sh-asset-01` Periphery 生命周期 | 手工维护（见 `deploy/assets/README.md`） |
 
-The boundaries are enforced by contract tests: `deploy/periphery/**` is the only
-input of the Periphery owner, so a Periphery change triggers neither the Komodo
-Core/Mongo/DNS reconcile nor the Caddy gateway, and a Core or gateway change never
-re-runs the agent install. GitHub Actions owns each agent's systemd lifecycle;
-Komodo Core never installs, restarts, or manages the agent that talks to it.
+上述归属边界由契约测试强制：`.github/workflows/komodo-periphery.yml` 仅以 `deploy/periphery/**`（及公共 freshness 检查脚本）作为生产输入，因此修改 Periphery 不会触发 Komodo Core/Mongo/DNS reconcile 或 Caddy 网关部署，而 Core 或网关变更也不会重跑 Periphery 安装。在 PR 门禁侧，`app_worker` PR CI（`.github/workflows/ci-app-worker.yml`，定义于 `.github/ci-owner-paths.yml`）只读复用 `deploy/periphery/` 下的 5 个文件（`lib.sh`、`periphery.release`、`periphery.service`、`install.sh`、`verify.sh`）。GitHub Actions 负责各自动纳管宿主代理的 systemd 生命周期；Komodo Core 从不安装、重启或管理与其通信的 Periphery 代理。
 
-## One lifecycle, per-host profiles
+## 一套生命周期与多宿主 profile
 
-`deploy/periphery/{lib,install,verify,reconcile,staging-root}.sh` are
-target-agnostic. Everything host-specific lives in
-`deploy/periphery/targets/<target>/`:
+`deploy/periphery/{lib,install,verify,reconcile,staging-root}.sh` 保持 target 无关，宿主特定参数统一放在 `deploy/periphery/targets/<target>/`：
 
-| Target | `connect_as` | Host mutation lock | Staging root | Privilege |
+| Target | `connect_as` | 宿主变更锁 | 暂存根（`PERIPHERY_STAGING_ROOT`） | 提权方式 |
 | --- | --- | --- | --- | --- |
-| `yecao` | `yecao` | `/opt/wotb/.deploy.lock` | `/opt/periphery` | `root` (the SSH account is root) |
-| `tx1` | `tx1` | `/opt/wotb-tx/.deploy.lock` | `/opt/wotb-tx/periphery` | `sudo` (non-interactive) |
-| `tx2` | `tx2` | `/opt/wotb-tx2/.deploy.lock` | `/opt/wotb-tx2/periphery` | `sudo` (non-interactive) |
+| `yecao` | `yecao` | `/opt/wotb/.deploy.lock` | `/opt/periphery` | `root`（SSH 账号本身为 root） |
+| `tx1` | `tx1` | `/opt/wotb-tx/.deploy.lock` | `/opt/wotb-tx/periphery` | `sudo`（非交互 `sudo -n`） |
+| `tx2` | `tx2` | `/opt/wotb-tx2/.deploy.lock` | `/opt/wotb-tx2/periphery` | `sudo`（非交互 `sudo -n`） |
 
-`target.env` is validated by the same `load_target_profile` code on the host and in
-the workflow: the target name must match its directory, `connect_as` must equal the
-target name, the roots must be absolute, and a profile that assigns a credential is
-refused. `install.sh` additionally refuses, **before touching the host**, a staged
-config whose `connect_as` is not this target's, so one host can never install
-another host's Server identity.
+宿主端与 workflow 端共用同一份 `load_target_profile` 校验 `target.env`：target 名称必须与目录名一致，`connect_as` 必须等于 target 名称，各根路径必须为绝对路径，且拒绝在 profile 中写入凭据。`install.sh` 在触碰宿主任何文件之前还会校验暂存配置中的 `connect_as` 等于当前 target，防止一台宿主误装另一台宿主的 Server 身份。
 
-Adding a host means adding one reviewed target directory and one workflow job
-mirroring the existing ones — never a second lifecycle implementation; the contract
-tests enumerate every reviewed target, so a new host cannot be added silently.
-Filesystem paths are identical on all hosts on purpose: they are separate machines,
-so `/etc/komodo` and `/usr/local/bin/periphery` are host-local.
+扩展新的自动纳管宿主只需新增一个已评审的 target 目录并在 workflow 中增加对应 job，不复制第二套生命周期脚本；契约测试会枚举全部已评审 target，防止宿主被静默加入。各宿主上的安装路径刻意保持一致（`/etc/komodo`、`/usr/local/bin/periphery`），因为它们位于相互独立的机器上。
 
-## Host locks
+## 宿主锁
 
-Periphery mutates a host, so it serializes on **that host's existing** mutation lock
-and never creates its own:
+Periphery 会修改宿主状态，因此必须复用**该宿主既有的变更锁**，绝不另建独立锁文件：
 
-- **Yecao:** `/opt/wotb/.deploy.lock`, shared with `deploy/deploy.sh`,
-  `observability.yml`, and `ai-service.yml`.
-- **TX1:** `/opt/wotb-tx/.deploy.lock`, shared with Business API, Frontend, Caddy,
-  and Alloy, so no two TX mutations can overlap.
-- **TX2:** `/opt/wotb-tx2/.deploy.lock`, the host's own deploy-owned lock, so no two
-  TX2 mutations can overlap.
+- **Yecao**：`/opt/wotb/.deploy.lock`，与 `deploy/deploy.sh`、`observability.yml`、`ai-service.yml` 共享。
+- **TX1**：`/opt/wotb-tx/.deploy.lock`，与 Business API、Frontend、Caddy、Keycloak、PostgreSQL 及 Alloy 共享，确保同一时刻最多只有一个 TX 变更运行。
+- **TX2**：`/opt/wotb-tx2/.deploy.lock`，由 TX2 自身部署 owner 持有，确保同一时刻最多只有一个 TX2 变更运行。
 
-The lock root and its lock file belong to the host's deploy owner, so the reconcile
-**requires them to already exist** and fails closed if they do not. Creating the
-file as root would leave a root-only lock that the host's own non-root deploy user
-could no longer take. Each target's lock root is distinct, and the contract tests
-assert that no two targets share one. When the lock is already held by another
-legitimate mutation (a concurrent workflow, Komodo, or manual operation), the
-reconcile waits a bounded time (`PERIPHERY_LOCK_WAIT_SEC`, default 900s) before
-failing with current-holder diagnostics; it never creates or replaces the lock
-file.
+锁目录与锁文件归宿主部署 owner 所有，reconcile **要求它们预先存在**，缺失即 fail-closed（以 root 自动创建会导致非 root 部署用户无法再获取该锁）。各 target 的锁目录互不重叠，并由契约测试断言。若锁正被其他合法变更（并发 workflow、Komodo 或人工操作）占用，reconcile 在有界等待时间（`PERIPHERY_LOCK_WAIT_SEC`，默认 900 秒）后输出持锁进程诊断并失败退出，绝不重建或替换锁文件。
 
-## Staging root（Yecao 暂存根）
+## 暂存根（Staging root）
 
-Yecao 暂存根 `/opt/komodo/incoming/<SHA>` 及其两级父目录必须先经
-`deploy/komodo/staging-root.sh prepare` 证明是真实目录（mode 700、非 symlink）
-才允许 SCP 写入；移除同样只经该脚本的 `cleanup`。workflow 内禁止内联
-`mkdir -p /opt/...` 或未加保护的 `rm -rf`。
+三台自动纳管宿主共用通用暂存根守卫脚本 `deploy/periphery/staging-root.sh`（支持 `prepare`、`verify`、`cleanup` 三个动作），统一作用于各 target 自己的 `PERIPHERY_STAGING_ROOT/incoming/<SHA>`：
 
-## Privilege model
+- **Yecao**：`/opt/periphery/incoming/<SHA>`
+- **TX1**：`/opt/wotb-tx/periphery/incoming/<SHA>`
+- **TX2**：`/opt/wotb-tx2/periphery/incoming/<SHA>`
 
-- **Yecao** runs the reconcile directly as its (root) SSH account; the script
-  asserts it is root.
-- **TX1** and **TX2** do not assume root. The same generic `PERIPHERY_PRIVILEGE=sudo`
-  path applies to both: `reconcile.sh` re-executes itself through
-  **non-interactive sudo** (`sudo -n`) and requires that to be available, failing
-  closed otherwise. Only the generic onboarding variable and the lock wait budget
-  are preserved (`sudo --preserve-env=KOMODO_PERIPHERY_ONBOARDING_KEY,PERIPHERY_LOCK_WAIT_SEC`),
-  so they travel in the environment — never in argv, on disk, or in a log. A deterministic `PATH`
-  is set for the privileged half. There is no per-host sudo implementation.
+执行约定如下：
 
-## Binary pin
+1. **SCP 前置 `prepare`**：workflow 直接经 `script_path: deploy/periphery/staging-root.sh` 在目标宿主运行 `prepare`，要求 `PERIPHERY_STAGING_ROOT`、`incoming` 与 `<SHA>` 三级路径均为 mode 700 的真实目录（非 symlink、不含 `..`、SHA 为 40 位小写十六进制），验证通过后才允许 SCP 写入。
+2. **变更前 `verify`**：`reconcile.sh` 在读取暂存目录前调用 `verify` 再次确认该 `<SHA>` 目录真实且安全。
+3. **退出后 `cleanup`**：workflow 在 `if: always()` 阶段调用 `cleanup`，再次校验两级父目录为真实目录后仅删除该 `<SHA>` 暂存目录，绝不跟随 symlink。workflow 内禁止内联 `mkdir -p` 或无保护的 `rm -rf`。
 
-`deploy/periphery/periphery.release` is the single source of truth:
+## 提权模型
+
+- **Yecao**：直接使用其 root SSH 账号执行 reconcile，脚本会断言当前 UID 为 root。
+- **TX1 与 TX2**：不假定 SSH 登录账号为 root，两者共用同一条 `PERIPHERY_PRIVILEGE=sudo` 逻辑：`reconcile.sh` 通过非交互 `sudo -n` 重新执行自身，不可用时 fail-closed。仅向提权后的子进程透传通用 onboarding 变量与锁等待预算（`sudo --preserve-env=KOMODO_PERIPHERY_ONBOARDING_KEY,PERIPHERY_LOCK_WAIT_SEC`），确保凭据仅存于环境变量，不进入命令行参数、磁盘文件或日志，同时为提权环境设置确定性 `PATH`。
+
+## 二进制版本锁定
+
+`deploy/periphery/periphery.release` 是唯一版本权威源：
 
 ```text
 PERIPHERY_VERSION=2.3.3
@@ -141,47 +94,36 @@ PERIPHERY_SHA256=40b78f377626799afad8331246a501f077d4ebcfb6d9096894cf55b64f6dcf1
 PERIPHERY_URL=https://github.com/moghtech/komodo/releases/download/v2.3.3/periphery-x86_64
 ```
 
-Each workflow job downloads that exact asset, verifies its SHA256, and stages only
-the verified bytes. **No target host downloads a binary**: `install.sh` re-verifies
-the staged artifact against the same manifest, and a host fails closed if
-`uname -m` is not an x86_64 equivalent. Nothing uses `latest`, a floating tag, or an
-image.
+workflow 中的每个 job 都在 GitHub-hosted runner 上下载该精确资产、校验 SHA-256，并仅将已校验字节暂存到目标宿主。**任何目标宿主都不直接下载二进制**：`install.sh` 会在宿主侧依据同一份清单二次校验 SHA-256，若 `uname -m` 不是 x86_64 等价架构则 fail-closed。全链路不使用 `latest`、浮动 tag 或容器镜像。
 
-## Installation layout (host-local, identical on every host)
+## 宿主安装布局（各宿主一致）
 
-| Path | Content |
+| 路径 | 内容 |
 | --- | --- |
-| `/usr/local/bin/periphery` | The pinned binary (root-owned, mode 0755, replaced atomically) |
-| `/etc/komodo/periphery.config.toml` | Persistent config, copied verbatim from the target directory (mode 0600) |
-| `/etc/komodo/keys/periphery.key` | Persistent Periphery Noise identity (generated by Periphery during startup) |
-| `/etc/komodo/keys/core.pub` | Pinned Core public key (written by Periphery on the first successful handshake) |
-| `/etc/komodo/keys/onboarding-complete` | Durable onboarding commit marker: `komodo-periphery-onboarding-v1`, root-owned, mode 0600 |
-| `/etc/systemd/system/periphery.service` | Repository-owned systemd unit (mode 0644) |
-| `<staging root>/incoming/<SHA>` | SHA-scoped staging root, removed by the workflow |
+| `/usr/local/bin/periphery` | 固定版本的二进制文件（root 拥有，mode 0755，原子替换） |
+| `/etc/komodo/periphery.config.toml` | 持久化配置，原样复制自对应 target 目录（mode 0600） |
+| `/etc/komodo/keys/periphery.key` | 持久化 Periphery Noise 身份私钥（Periphery 启动时生成） |
+| `/etc/komodo/keys/core.pub` | 固定的 Core 公钥（首次握手成功后由 Periphery 写入） |
+| `/etc/komodo/keys/onboarding-complete` | 持久化 onboarding 提交 marker：内容固定为 `komodo-periphery-onboarding-v1`（root 拥有，mode 0600） |
+| `/etc/systemd/system/periphery.service` | 仓库管理的 systemd unit（mode 0644） |
+| `<PERIPHERY_STAGING_ROOT>/incoming/<SHA>` | 按 SHA 隔离的暂存目录，workflow 结束时自动清理 |
 
-**The identity file is not proof of onboarding.** Periphery v2.3.3 initialises
-`periphery_keys().load()` during startup, so `keys/periphery.key` is generated
-**before** Server onboarding can have succeeded — a first attempt that fails still
-leaves an identity behind. Only the marker, together with a valid identity and a
-valid `core.pub`, means the bootstrap credential is no longer needed.
+**身份文件本身不构成 onboarding 完成证据。** Periphery v2.3.3 在启动阶段即执行 `periphery_keys().load()`，因此即便首次 onboarding 失败，`keys/periphery.key` 也已经落盘。只有 `onboarding-complete` marker、有效 `periphery.key` 与有效 `core.pub` 三者同时成立，才表示不再需要 bootstrap 凭据。
 
-The shared unit starts after `network-online.target` and `docker.service`, restarts
-on failure, is enabled on boot, runs in the root systemd context, and reads the
-transient credential through `EnvironmentFile=-/run/komodo/periphery-bootstrap.env`:
+共享 systemd unit 在 `network-online.target` 与 `docker.service` 之后启动，配置失败重启与开机自启，以 root 上下文运行，并通过 `EnvironmentFile=-/run/komodo/periphery-bootstrap.env` 读取临时引导凭据：
 
 ```ini
 ExecStart=/usr/local/bin/periphery --config-path /etc/komodo/periphery.config.toml
 ```
 
-## Outbound only
+## 仅出站连接约束
 
-All three target configs express exactly one connection mode and differ only in
-`connect_as`:
+三台自动纳管宿主的配置采用完全相同的出站模式，仅 `connect_as` 不同：
 
 ```toml
 root_directory = "/etc/komodo"
 core_addresses = ["http://10.20.0.2:9120"]
-connect_as = "yecao"        # "yecao" / "tx1" / "tx2", one per target
+connect_as = "yecao"        # 按 target 分别为 "yecao" / "tx1" / "tx2"
 server_enabled = false
 private_key = "file:/etc/komodo/keys/periphery.key"
 core_public_keys = ["file:/etc/komodo/keys/core.pub"]
@@ -189,168 +131,109 @@ disable_terminals = false
 disable_container_terminals = false
 ```
 
-- Core is reached on the **private WireGuard address**. The public name
-  (`https://komodo.wotbtools.com`), any host public address, and any wildcard bind
-  are forbidden and asserted absent.
-- `server_enabled = false` means Periphery never opens its inbound port, so **no
-  listener exists on `:8120`** on any host. Production verification proves the
-  absence at runtime, and the fixture proves the probe detects a deliberately bound
-  port.
-- No git provider, image registry, Komodo `[secrets]`, stack path override, build
-  infrastructure, provider credential, or registry credential is configured.
+- 仅通过 **WireGuard 私网地址** 连接 Core。严禁使用公网域名（`https://komodo.wotbtools.com`）、宿主公网 IP 或通配符绑定，并由契约测试断言不存在。
+- `server_enabled = false` 保证 Periphery 不监听入站端口，宿主上**不存在 `:8120` 监听**。生产验证在运行时检查其不存在，测试 fixture 也验证探针能捕获故意绑定的端口。
+- 配置中不声明 Git provider、镜像仓库、Komodo `[secrets]`、stack 路径覆写、构建设施或任何仓库/镜像凭据。
 
-The config file is the Komodo v2.3.3 schema: the field is `core_addresses` (a list),
-with `core_address` kept only as a legacy alias.
+配置遵循 Komodo v2.3.3 schema：使用列表字段 `core_addresses`（`core_address` 仅为旧版兼容别名）。
 
-## Onboarding credential lifecycle
+## Onboarding 凭据生命周期
 
-The runtime variable is generic: **`KOMODO_PERIPHERY_ONBOARDING_KEY`**. The workflow
-maps each host's own GitHub secret into it (TX1: `KOMODO_TX1_ONBOARDING_KEY`, TX2:
-`KOMODO_TX2_ONBOARDING_KEY`), and the scripts never know a host-specific secret name.
+运行时环境变量统一命名为通用的 **`KOMODO_PERIPHERY_ONBOARDING_KEY`**。workflow 将宿主各自的 GitHub secret 映射到该变量（TX1 为 `KOMODO_TX1_ONBOARDING_KEY`，TX2 为 `KOMODO_TX2_ONBOARDING_KEY`），宿主脚本不感知宿主专属 secret 名称。
 
-**All three hosts' onboarding credentials have been deleted** (the GitHub secrets and
-the UI onboarding keys, including `KOMODO_TX2_ONBOARDING_KEY` and
-`tx2-periphery-bootstrap` after TX2's first onboarding succeeded), so no job forwards a
-secret and every host reconciles from `onboarding-complete` + `periphery.key` +
-`core.pub`. That is the steady state: a reconcile on a completed host never needs a
-credential, and the workflow deliberately has no check that would require one to exist
-again.
+**三台自动纳管宿主的 onboarding 凭据均已删除**（包括 GitHub secrets 与 Komodo UI 中的一次性 onboarding key），常规运行不再传递任何密钥，而是完全依赖 `onboarding-complete` + `periphery.key` + `core.pub` 幂等 reconcile。workflow 也不要求这些 secret 持续存在。
 
-1. `install.sh` decides from the host state, never from the identity file:
-   - **marker valid + identity valid + `core.pub` valid** → onboarding is complete
-     and the credential is neither read nor required;
-   - **marker absent + credential available** → bootstrap, *or retry a previous
-     failed bootstrap reusing the identity it already generated* (the identity is
-     never deleted or regenerated because a previous attempt failed);
-   - **marker absent + no credential** → fail closed before any host mutation;
-   - **marker present but identity or `core.pub` missing/unsafe** → corrupted
-     completed state; fail closed instead of regenerating anything;
-   - **marker is a symlink, dangling, wrongly owned, wrongly permissioned, or holds
-     unexpected content** → fail closed.
-2. On a bootstrap it writes the credential to `/run/komodo/periphery-bootstrap.env`
-   (tmpfs, mode 0600, root-owned) and waits (bounded) until Periphery has generated
-   its identity, pinned the Core public key, and holds a live outbound connection.
-3. It deletes the transient file and restarts Periphery **without** the credential,
-   then proves the connection came back, the process environment is **provably**
-   credential-free, and the service is still active.
-4. Only then, and **last**, it atomically writes `keys/onboarding-complete` and
-   enables the unit — so the unit is never enabled before onboarding has committed.
-5. The process-environment probe has three outcomes: `0` readable and credential
-   absent, `1` the credential is still there, `2` the environment cannot be
-   inspected. **`1` and `2` both block the commit**; production verification fails
-   hard on `2` with a diagnostic.
-6. Any unsuccessful bootstrap exit *after the service was started* removes the
-   transient file and then terminates the service: `stop` → bounded wait →
-   `kill --kill-who=all --signal=KILL` → bounded wait; if the unit still will not
-   die, the run ends with a loud `CRITICAL` diagnostic naming the possibly-live
-   credential-bearing process.
+1. `install.sh` 依据宿主当前状态而非身份文件存在性决策：
+   - **marker 有效 + 身份私钥有效 + `core.pub` 有效**：已完成 onboarding，既不读取也不要求凭据；
+   - **marker 缺失 + 提供凭据**：执行首次 bootstrap，或*复用上次失败已生成的身份私钥重试 bootstrap*（绝不因上次失败删除或重生成私钥）；
+   - **marker 缺失 + 无凭据**：在修改宿主前直接 fail-closed；
+   - **marker 存在但身份私钥或 `core.pub` 缺失/不安全**：视作已提交状态损坏，直接 fail-closed，绝不静默重生成；
+   - **marker 为 symlink、悬空链接、属主/权限错误或内容不匹配**：直接 fail-closed。
+2. 首次 bootstrap 时，脚本将凭据写入 `/run/komodo/periphery-bootstrap.env`（tmpfs、mode 0600、root 拥有），并在有界时间内等待 Periphery 生成身份、固定 Core 公钥并建立活跃出站连接。
+3. 随后删除该临时文件并在**无凭据**状态下重启 Periphery，验证出站连接恢复、进程环境**可证明无凭据**且服务仍处于 active 状态。
+4. 上述全部通过后，最后一步才原子写入 `keys/onboarding-complete` 并 enable unit，确保未完成提交前不会启用开机自启。
+5. 进程环境探针有三种返回码：`0` 表示可读且无凭据、`1` 表示凭据仍在进程环境中、`2` 表示无法读取进程环境。**`1` 与 `2` 都会阻断提交**；生产验证遇 `2` 直接带诊断失败。
+6. 若服务启动后 bootstrap 任一步失败，脚本先删除临时凭据文件再终止服务：`stop` → 有界等待 → `kill --kill-who=all --signal=KILL` → 有界等待；若仍无法停止，输出高优先级 `CRITICAL` 诊断并指出可能仍持有凭据的进程。
 
-The credential is never written to the config, the unit, a persistent
-`EnvironmentFile`, the repository, or a log. Periphery itself redacts it in the
-startup config it logs (v2.3.3 `PeripheryConfig::sanitized`), and the workflow never
-echoes it.
+onboarding 凭据绝不写入配置文件、systemd unit、持久化 `EnvironmentFile`、代码仓库或日志。Periphery 启动日志自身会脱敏凭据（v2.3.3 `PeripheryConfig::sanitized`），workflow 也绝不打印该值。
 
-## Recovery behaviour
+## 故障恢复行为
 
-| Situation | Behaviour |
+| 场景 | 行为 |
 | --- | --- |
-| Onboarding marker valid | Binary/config/unit are reconciled from the staged source; the identity, the Core trust anchor, and the marker are **never** regenerated or overwritten. No credential is required |
-| Marker absent, identity left over from a failed attempt, credential available | Bootstrap is retried with the existing identity |
-| Marker absent + no credential | **Fail closed** before any host mutation |
-| Marker valid but identity or `core.pub` missing/unsafe, or the marker itself unsafe | **Fail closed**; corrupted state is never silently repaired |
-| Onboarding never completes, or the credential-free restart never reconnects | Bounded wait, then fail closed: credential removed, service **stopped**, marker stays absent |
-| The process environment cannot be inspected | **Fail closed** (never treated as evidence of absence) |
-| `stop` does not take effect after a failed bootstrap | Escalated to a forced kill; a `CRITICAL` diagnostic if the unit still will not die |
-| Symlinked/irregular `/etc/komodo`, keys, binary, unit, or staged path | Refused; the install never follows a link |
-| Staged artifact SHA mismatch, or a staged config for another target | Refused before installation |
-| Another mutation holds the target's host lock | The reconcile aborts instead of racing it |
-| A host's lock root or lock file is missing | **Fail closed**: that host's deploy owner must own them |
+| onboarding marker 有效 | 依据暂存源 reconcile 二进制/配置/unit；身份私钥、Core 信任锚与 marker **绝不**被重生成或覆盖，也不需要凭据 |
+| marker 缺失、残留上次失败的身份私钥、提供凭据 | 复用已有身份重试 bootstrap |
+| marker 缺失且无凭据 | 在任何宿主变更前 **fail-closed** |
+| marker 有效但身份或 `core.pub` 缺失/不安全，或 marker 本身不安全 | **fail-closed**，绝不静默修复损坏状态 |
+| onboarding 超时或无凭据重启后无法重连 | 有界等待后 fail-closed：删除临时凭据、**停止**服务、保持 marker 缺失 |
+| 无法检查进程环境变量 | **fail-closed**（绝不视作无凭据证据） |
+| 失败 bootstrap 后 `stop` 未生效 | 升级为强制 kill；若仍无法终止则输出 `CRITICAL` 诊断 |
+| `/etc/komodo`、keys、二进制、unit 或暂存路径为 symlink/非正规文件 | 拒绝执行，安装过程绝不跟随符号链接 |
+| 暂存二进制 SHA 不匹配或暂存配置属于其他 target | 安装前拒绝 |
+| 目标宿主锁已被其他变更持有 | 等待超时后带持锁诊断中止，不发生竞态 |
+| 宿主锁目录或锁文件不存在 | **fail-closed**（必须由该宿主部署 owner 拥有） |
 
-Re-running the workflow is always safe and idempotent. A failed bootstrap is
-recoverable by re-running while that host's credential is still available; a host
-whose marker committed needs no credential ever again.
+重复触发 workflow 始终安全且幂等。失败的首次 bootstrap 在凭据仍有效时可直接重跑恢复；一旦提交 marker 落盘，该宿主后续 reconcile 永远不再需要凭据。
 
-### Idempotency and availability
+### 幂等性与可用性
 
-An already-completed host whose binary, config, and unit already match the staged
-desired state, and whose service is already active, is **left running untouched**:
-the reconcile never stops a healthy service, and it restarts only when something the
-running agent consumes actually changed or when the service is not running. Replacing
-the binary is safe while Periphery runs — the process keeps the inode it started
-from — so no preemptive stop is needed. The two directions are both required and
-covered by the fixture:
+当已完成 onboarding 的宿主上二进制、配置与 unit 均与暂存期望完全一致且服务处于 active 时，reconcile **保持运行中服务完全不动**（不停止、不重启）。仅当实际配置/二进制/unit 发生变化，或服务未处于运行状态时才会重启。运行中原子替换二进制文件是安全的（进程继续持有原 inode），无需预先停服。测试 fixture 双向覆盖以下情形：
 
-| State observed | Reconcile behaviour |
+| 观测状态 | Reconcile 行为 |
 | --- | --- |
-| marker valid, service active, binary/config/unit already exact | no stop, no restart; the service stays active |
-| marker valid, binary/config/unit changed | restart, so the new binary/config/unit takes effect |
-| marker valid, any of binary/config/unit already exact but the service is **not** active | restart, so a stopped agent is brought back up |
+| marker 有效、服务 active、二进制/配置/unit 完全一致 | 不停服、不重启，服务保持运行 |
+| marker 有效、二进制/配置/unit 任意一项变化 | 重启服务以加载新二进制/配置/unit |
+| marker 有效、文件一致但服务**未**运行 | 启动/重启以拉起已停止代理 |
 
-## Production verification
+## 生产验证
 
-`deploy/periphery/verify.sh <target>` runs after every reconcile, per host and
-without any Komodo credential:
+每次 reconcile 后都会在各宿主上无凭据执行 `deploy/periphery/verify.sh <target>`：
 
-1. `/usr/local/bin/periphery` SHA256 equals the pinned digest.
-2. The binary reports the pinned version.
-3. `systemctl is-enabled periphery` and `is-active periphery` both succeed.
-4. `keys/periphery.key` and `keys/core.pub` exist, are non-empty, real, non-symlink.
-5. `keys/onboarding-complete` is a valid root-owned mode 0600 marker (never inferred
-   from the identity file).
-6. An established outbound connection exists from the Periphery main PID to
-   `10.20.0.2:9120` (bounded retries).
-7. No listener exists on `:8120`.
-8. The effective config is **byte-identical** to this target's reviewed config, and
-   still declares `connect_as = "<target>"`, the private Core address,
-   `server_enabled = false`, and `root_directory = "/etc/komodo"`.
-9. No onboarding credential is persisted in the config or the unit, the transient
-   `/run` file is gone, and the process environment is provably credential-free.
-10. Docker is reachable for the container discovery Periphery performs
-    (`/var/run/docker.sock` readable and writable, daemon answering, root context).
+1. `/usr/local/bin/periphery` 的 SHA-256 等于锁定摘要。
+2. 二进制输出的 `--version` 等于锁定版本。
+3. `systemctl is-enabled periphery` 与 `systemctl is-active periphery` 均成功。
+4. `keys/periphery.key` 与 `keys/core.pub` 存在、非空且为非 symlink 的正规文件。
+5. `keys/onboarding-complete` 为 root 拥有、mode 0600 的有效 marker（绝不从身份文件反推）。
+6. Periphery 主 PID 存在连向 `10.20.0.2:9120` 的 `ESTABLISHED` 出站连接（有界重试）。
+7. 宿主上无 `:8120` 监听。
+8. 生效配置文件与该 target 的已评审配置**逐字节一致**，且仍声明 `connect_as = "<target>"`、私网 Core 地址、`server_enabled = false` 与 `root_directory = "/etc/komodo"`。
+9. 配置与 unit 中无持久化凭据，`/run` 临时文件已删除，进程环境可证明无凭据。
+10. Docker 可访问以支持容器发现（`/var/run/docker.sock` 可读写、daemon 响应正常、root 上下文）。
 
-Each Server's own `Online` status is confirmed manually after the merge, because it
-is Core-side state and intentionally not probed with the admin API.
+各 Server 在 Core 侧的 `Online` 状态由维护者在 Komodo UI 人工确认，脚本刻意不使用管理员 API 探测 Core。
 
-### Known verification limitation (tracked debt, not fixed here)
+### 已知验证局限
 
-Check 6 proves that an **ESTABLISHED TCP connection** exists from the Periphery main
-PID to `10.20.0.2:9120`. That is necessary but **not sufficient** proof of a healthy
-Komodo RPC session: a connection can remain ESTABLISHED while the session is
-black-holed (the TX2 MTU `1420` incident looked exactly like that — retransmissions
-and growing `Send-Q` on an established socket, with a ~10 s reconnect loop).
+第 6 项仅证明 Periphery 主 PID 到 `10.20.0.2:9120` 存在一条 **ESTABLISHED TCP 连接**，这是必要条件但**不是** Komodo RPC 会话健康的充分条件：当链路出现 PMTU 黑洞（如 TX2 WireGuard MTU 为 `1420` 时）socket 仍可表现为 ESTABLISHED，但实际持续重传、`Send-Q` 堆积并按约 10 秒周期断线重连。
 
-So a green `verify.sh` means "the agent is running, configured as reviewed, and holds
-a socket to Core", not "Core and Periphery are exchanging healthy RPC". Hardening
-this probe (for example by observing RPC-level liveness or retransmit/`Send-Q`
-counters) is **deliberately out of scope for K4.1** and remains separate technical
-debt. Until it lands, an MTU-class incident must be diagnosed on the host with
-`ss -tin` (retransmits, `Send-Q`) and `wg show`, and confirmed by a real reconcile.
+因此 `verify.sh` 通过代表「代理按已评审配置运行并持有到 Core 的 TCP socket」，并不直接证明 RPC 帧健康。遇到 MTU 类故障需在宿主结合 `ss -tin`（重传与 `Send-Q`）、`wg show` 与 Komodo UI 实际状态诊断。
 
-## Manual acceptance
+## 人工验收
 
-Per host:
+在每台自动纳管宿主上执行：
 
 ```sh
 systemctl is-enabled periphery && systemctl is-active periphery
 /usr/local/bin/periphery --version           # 2.3.3
 sha256sum /usr/local/bin/periphery           # 40b78f377626799afad8331246a501f077d4ebcfb6d9096894cf55b64f6dcf13
 cat /etc/komodo/keys/onboarding-complete     # komodo-periphery-onboarding-v1
-grep '^connect_as' /etc/komodo/periphery.config.toml   # "yecao" on Yecao, "tx1" on TX1, "tx2" on TX2
-ss -ltn | grep ':8120' || true               # must print nothing
+grep '^connect_as' /etc/komodo/periphery.config.toml   # Yecao 为 "yecao"，TX1 为 "tx1"，TX2 为 "tx2"
+ss -ltn | grep ':8120' || true               # 必须无任何输出
 ```
 
-Then open `https://komodo.wotbtools.com` and confirm:
+随后打开 `https://komodo.wotbtools.com` 确认 Servers 清单（除以下三台由本 owner 自动维护的宿主外，UI 中另含手工管理 Periphery 生命周期的 `ali-sh-asset-01`）：
 
 ```text
 Servers
-├── yecao   OK   v2.3.3
-├── tx1     OK   v2.3.3
-└── tx2     OK   v2.3.3
+├── yecao            OK   v2.3.3   # 自动维护（WireGuard 出站）
+├── tx1              OK   v2.3.3   # 自动维护（WireGuard 出站）
+├── tx2              OK   v2.3.3   # 自动维护（WireGuard 出站）
+└── ali-sh-asset-01  OK   v2.3.3   # 手工维护（公网 HTTPS 出站，见 deploy/assets/README.md）
 ```
 
-## Rollback
+## 回滚
 
-Per host, stop and remove the agent:
+按需在单台宿主停用并移除代理服务：
 
 ```sh
 systemctl disable --now periphery
@@ -358,17 +241,15 @@ rm -f /etc/systemd/system/periphery.service
 systemctl daemon-reload
 ```
 
-Removing `/usr/local/bin/periphery` and `/etc/komodo` is optional and deletes the
-Server identity *and* the onboarding marker: a later reconcile would then need that
-host's bootstrap credential again. Keeping `/etc/komodo` lets a later reconcile
-reattach the same Server without any credential. Komodo Core/Mongo, the public
-ingress, and DNS are untouched by either choice, and a Server entry can be deleted
-from the UI independently.
+删除 `/usr/local/bin/periphery` 与 `/etc/komodo` 属于可选操作：删除 `/etc/komodo` 会同时移除 Server 身份与 onboarding marker，之后再次纳管需要新的 bootstrap 凭据；保留 `/etc/komodo` 则后续 reconcile 可直接无凭据重连同一 Server。上述操作不影响 Komodo Core/Mongo、公网入口或 DNS，UI 中的 Server 条目也可独立处理。
 
-## Out of scope
+## 职责边界
 
-Any further host (TX3+), TX2 workload deployments, Business API / Frontend /
-Keycloak / AI service migration, stacks, deployments, repos, builds, procedures,
-actions, resource sync, automatic updates, OIDC/SSO, registry or git credentials,
-WireGuard management (TX2's tunnel predates this phase), Mongo backup changes,
-Komodo Core changes, Caddy changes, and DNS changes.
+本 owner（`.github/workflows/komodo-periphery.yml` + `deploy/periphery/**`）仅负责 Yecao、TX1、TX2 三台宿主的 Periphery 二进制、配置与 systemd 代理生命周期，不涵盖以下由独立 owner 管理的范畴：
+
+- Komodo Core / MongoDB 运行时与 DNS（`deploy/komodo/**`、`infra/tofu/komodo/**`）；
+- Komodo 公网入口与 Caddy 网关（`deploy/tx/Caddyfile`、`.github/workflows/caddy.yml`）；
+- 声明式 Komodo 资源同步与受控 Stacks（`infra/komodo/resources/**`、`komodo-resource-sync.md`）；
+- 各业务服务部署（Frontend、Frontend Replica、Business API、Keycloak、AI Service、PostgreSQL 等各自 workflow）；
+- `ali-sh-asset-01` 的手工 Periphery 生命周期（`deploy/assets/README.md`）；
+- 空机纳管 Ansible/WireGuard 流程（`ops/add-node`、`docs/operations/app-worker-bootstrap.md`）与各宿主既有 WireGuard 配置。

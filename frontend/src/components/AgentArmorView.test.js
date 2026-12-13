@@ -12,6 +12,8 @@ vi.mock('../scene/agentData.js', () => ({
   fetchReplayShots: mocks.fetch,
   shotViewerQuery: mocks.query,
   fetchTankData: mocks.tank,
+  loadTankIconCrops: async () => null,
+  tankImageUrl: id => "/tank_images/" + id + ".webp",
 }))
 vi.mock('../utils/researchCatalog.js', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -46,7 +48,7 @@ describe('Armor recorded-shot navigation', () => {
   it('groups the vehicle controls in one card and omits the separate readouts', async () => {
     const { wrapper } = await setup({ query: { view: 'agent-armor', tank: '1' } })
     const card = wrapper.get('#corner-tl')
-    for (const selector of ['.armor-back', '#info-panel', '.armor-tools', '#turret-controls', '#tank-selectors', '[data-testid="armor-camera-front"]']) {
+    for (const selector of ['.armor-back', '#info-panel', '#turret-controls', '[data-testid="armor-camera-front"]']) {
       expect(card.find(selector).exists()).toBe(true)
     }
     expect(wrapper.find('#armor-readouts, #armor-distance, .hud-summary').exists()).toBe(false)
@@ -126,10 +128,34 @@ describe('Armor recorded-shot navigation', () => {
     query.resolve({ view: 'agent-armor', shot: '9' }); await flushPromises()
     expect(replace).not.toHaveBeenCalled(); expect(scenes[0].destroy).toHaveBeenCalledOnce()
   })
-  it('opens and closes the initially hidden setup panel', async () => {
-    const { wrapper } = await setup(); const tools = wrapper.get('[data-testid="armor-tools"]')
-    expect(tools.attributes('aria-expanded')).toBe('false'); await tools.trigger('click'); expect(tools.attributes('aria-expanded')).toBe('true')
-    await tools.trigger('click'); expect(tools.attributes('aria-expanded')).toBe('false')
+  it('shows both tank covers in the bottom bar and opens one configuration at a time', async () => {
+    const { wrapper } = await setup()
+    scenes[0].options.onTankList([{ id: 1, name: 'Shooter' }, { id: 2, name: 'Target' }])
+    scenes[0].options.onTankSelection({ shooter: 1, target: 2 })
+    await flushPromises()
+    const bar = wrapper.get('#armor-display-panel')
+    const modeButtons = bar.findAll('#view-toggle > button')
+    expect(modeButtons.map(button => button.attributes('aria-label'))).toEqual([
+      'armor.model_view', 'armor.penetration_view', 'armor.show_collision',
+    ])
+    const modeImages = modeButtons.map(button => button.get('img').attributes('src'))
+    expect(new Set(modeImages).size).toBe(3)
+    const shooter = bar.get('[data-testid="armor-loadout-shooter"]')
+    const target = bar.get('[data-testid="armor-loadout-target"]')
+    expect(shooter.get('img').attributes('src')).toContain('/1.')
+    expect(target.get('img').attributes('src')).toContain('/2.')
+    expect(shooter.attributes('aria-expanded')).toBe('false')
+    expect(target.attributes('aria-expanded')).toBe('false')
+    await shooter.trigger('click')
+    expect(shooter.attributes('aria-expanded')).toBe('true')
+    expect(bar.get('#shooter-select .armor-side-tank-art > img').attributes('src')).toBe(shooter.get('img').attributes('src'))
+    await target.trigger('click')
+    expect(shooter.attributes('aria-expanded')).toBe('false')
+    expect(target.attributes('aria-expanded')).toBe('true')
+    expect(bar.get('#target-select .armor-side-tank-art > img').attributes('src')).toBe(target.get('img').attributes('src'))
+    expect(bar.find('#armor-view-distance').exists()).toBe(false)
+    await target.trigger('keydown', { key: 'Escape' })
+    expect(target.attributes('aria-expanded')).toBe('false')
   })
 })
 describe('Armor exit entry (deep link without history)', () => {
@@ -322,5 +348,32 @@ describe('122 回放真值的目标身份', () => {
     await flushPromises()
     const button = wrapper.get('[data-testid="hud-pitch-device"]')
     expect(button.attributes('aria-pressed')).toBe('false')
+  })
+})
+
+describe('#traj-info 桌面只读态与小屏折叠态语义边界', () => {
+  it('桌面端使用 region 只读语义，不挂 button/tabindex 与误导文案', async () => {
+    const { wrapper } = await setup({ query: { view: 'agent-armor', tank: '1' }, phone: false })
+    const card = wrapper.get('[data-testid="armor-result-pill"]')
+    expect(card.attributes('role')).toBe('region')
+    expect(card.attributes('tabindex')).toBeUndefined()
+    expect(card.attributes('aria-expanded')).toBeUndefined()
+    expect(card.attributes('aria-label')).toBe('armor.result')
+    expect(card.classes()).toContain('is-expanded')
+    await card.trigger('click')
+    expect(card.classes()).toContain('is-expanded')
+  })
+
+  it('手机/窄屏可折叠态启用 button 语义、tabindex 与展开切换', async () => {
+    const { wrapper } = await setup({ query: { view: 'agent-armor', shot: '6' }, phone: true })
+    const card = wrapper.get('[data-testid="armor-result-pill"]')
+    expect(card.attributes('role')).toBe('button')
+    expect(card.attributes('tabindex')).toBe('0')
+    expect(card.attributes('aria-expanded')).toBe('false')
+    expect(card.attributes('aria-label')).toBe('armor.result_details')
+    await card.trigger('click')
+    expect(card.attributes('aria-expanded')).toBe('true')
+    await card.trigger('keydown', { key: 'Enter' })
+    expect(card.attributes('aria-expanded')).toBe('false')
   })
 })

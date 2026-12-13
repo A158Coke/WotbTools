@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import { createReloadStateResolver, magazineSizeForVehicle } from '../scene/reloadBar.js'
 import { assetProvider } from '../scene/assetProvider.js'
@@ -39,20 +39,33 @@ export function usePlaybackReplayData(
 
   const tankConfigs = ref(new Map())
   let tankConfigsToken = 0
+  let tankConfigsController: AbortController | null = null
   watch(() => deps.reloadTelemetry(), async (telemetry) => {
     const token = ++tankConfigsToken
+    tankConfigsController?.abort()
+    tankConfigsController = null
     tankConfigs.value = new Map()
     if (!telemetry || !assetProvider.configured()) return
+    const controller = new AbortController()
+    tankConfigsController = controller
     const ids = new Set<number>(telemetry.vehicles
       .filter(v => v.team === telemetry.friendlyTeam && v.tank_id > 0)
       .map(v => v.tank_id))
     const entries = await Promise.all([...ids].map(async (tid): Promise<[number, unknown]> => {
-      try { return [tid, await assetProvider.json(`/tank/${tid}.json`)] }
+      try { return [tid, await assetProvider.json(`/tank/${tid}.json`, { signal: controller.signal })] }
       catch { return [tid, null] }
     }))
-    if (token !== tankConfigsToken) return
+    if (tankConfigsController === controller) tankConfigsController = null
+    if (token !== tankConfigsToken || controller.signal.aborted) return
     tankConfigs.value = new Map(entries)
   }, { immediate: true })
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      tankConfigsToken++
+      tankConfigsController?.abort()
+      tankConfigsController = null
+    })
+  }
 
   function vehicleReloadAt(accountId: number, time: number) {
     const telemetry = deps.reloadTelemetry()

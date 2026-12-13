@@ -4,6 +4,10 @@ import { resolve } from 'node:path'
 import { FIXTURE_TANK_CACHE, FIXTURE_TANK_DATA, FIXTURE_TANK_ID } from './browser-fixtures/fixture-asset-pack.mjs'
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { Page } from './browser-page.mjs'
+import { assertHeroCoverage, heroPages, homeView } from './browser-fixtures/showcase-hero-coverage.mjs'
+import { createBattleDataFixture } from './browser-fixtures/battle-data.mjs'
+import { createHofAdminFixture } from './browser-fixtures/hof-admin-fixture.mjs'
+import { createTournamentFixture } from './browser-fixtures/tournament-admin.mjs'
 import { createAdminDirectory } from './browser-fixtures/admin-directory.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
 
@@ -14,111 +18,112 @@ const PROFILE_INIT_SCRIPTS = {
   winter: "localStorage.setItem('wotb-ui-profile', 'winter'); localStorage.setItem('wotb-lang', 'zh');",
 }
 
-const WINTER_PORTRAIT_STOPS = ['rgba(238, 243, 248, 0.15)', 'rgba(238, 243, 248, 0)']
-const WINTER_TITLE_COLOR = 'rgb(242, 247, 251)'
 
 function relativeLuminance([r, g, b]) {
-  const rel = c => (c /= 255) <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
-  return 0.2126 * rel(r) + 0.7152 * rel(g) + 0.0722 * rel(b)
-}
-
-function backgroundContrastFraction(raw, channels, textLum) {
-  let pass = 0
-  let total = 0
-  for (let i = 0; i < raw.length; i += channels) {
-    const bgLum = relativeLuminance([raw[i], raw[i + 1], raw[i + 2]])
-    if ((Math.max(bgLum, textLum) + 0.05) / (Math.min(bgLum, textLum) + 0.05) >= 4.5) pass += 1
-    total += 1
-  }
-  return total ? pass / total : 0
-}
-
-{
-  const white = [255, 255, 255]
-  const black = [0, 0, 0]
-  const mixed = []
-  for (let i = 0; i < 1000; i++) mixed.push(...(i % 9 === 0 ? black : white))
-  const fraction = backgroundContrastFraction(mixed, 3, relativeLuminance([216, 230, 244]))
-  assert.ok(fraction < 0.9, `contrast self-test must reject a mostly-white background: ${(fraction * 100).toFixed(1)}%`)
-  const dark = []
-  for (let i = 0; i < 3000; i++) dark.push(...[10, 14, 20])
-  assert.equal(backgroundContrastFraction(dark, 3, relativeLuminance([216, 230, 244])), 1, 'contrast self-test must accept a uniformly dark background')
+  const linearize = value => value / 255 <= 0.04045 ? value / (255 * 12.92) : ((value / 255 + 0.055) / 1.055) ** 2.4
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
 }
 
 function heroProbe() {
-  const host = document.querySelector('.showcase-hero-host.is-compact-host') ?? document.querySelector('.showcase-hero-host')
-  const section = host?.querySelector('.showcase-hero')
-  const art = section?.querySelector('.showcase-hero-art')
-  if (!section || !art) return null
-  const cs = getComputedStyle(art)
-  const imageLayer = cs.backgroundImage.startsWith('url(') ? 0 : 1
-  const positions = cs.backgroundPosition.split(',').map(s => s.trim())
-  const rect = section.getBoundingClientRect()
-  const content = section.querySelector('.showcase-hero-content')
-  const contentStyle = getComputedStyle(content), sectionStyle = getComputedStyle(section)
-  const textHeight = section.querySelector('.showcase-hero-text').getBoundingClientRect().height
-  const contentHeight = textHeight + parseFloat(contentStyle.paddingTop) + parseFloat(contentStyle.paddingBottom)
-    + parseFloat(sectionStyle.borderTopWidth) + parseFloat(sectionStyle.borderBottomWidth)
+  const hero = [...document.querySelectorAll('.showcase-hero')].find(node => node.getClientRects().length)
+  const background = hero?.querySelector('.showcase-hero-art--section')
+  if (!background) return null
+
+  const box = hero.getBoundingClientRect()
+  const art = background.getBoundingClientRect()
+  const heading = hero.querySelector('h1')
+  const title = heading.getBoundingClientRect()
+  const style = getComputedStyle(background)
+  const main = document.querySelector('main').getBoundingClientRect()
   return {
-    section: section.dataset.section ?? null,
-    compact: section.classList.contains('is-compact'),
-    height: Math.round(rect.height),
-    heightMode: section.dataset.heightMode, contentHeight,
-    width: rect.width,
-    artWidth: art.getBoundingClientRect().width,
-    gutter: rect.left - document.querySelector('main').getBoundingClientRect().left,
-    topInset: rect.top - document.querySelector('main').getBoundingClientRect().top,
-    contentScrim: getComputedStyle(section.querySelector('.showcase-hero-content')).backgroundImage,
-    backgroundImage: cs.backgroundImage,
-    imagePosition: positions[imageLayer] ?? null,
-    backgroundSize: cs.backgroundSize.split(',').map(s => s.trim())[imageLayer] ?? null,
-    titleColor: getComputedStyle(section.querySelector('h1')).color,
-    titleBottom: Math.round(section.querySelector('h1').getBoundingClientRect().bottom),
-    heroBottom: Math.round(rect.bottom),
+    phone: matchMedia('(width < 768px), (pointer: coarse) and (orientation: landscape) and (height <= 520px)').matches,
+    section: hero.dataset.section, compact: hero.classList.contains('is-compact'),
+    heightMode: hero.dataset.heightMode, height: box.height, width: box.width,
+    minHeight: parseFloat(getComputedStyle(hero).minBlockSize),
+    titleFits: title.left >= box.left && title.right <= box.right + 1 && title.top >= box.top && title.bottom <= box.bottom + 1,
+    titleOnPhoto: title.left >= art.left - 2 && title.right <= art.right + 2 && title.top >= art.top - 2 && title.bottom <= art.bottom + 2,
+    textOverflows: hero.dataset.textLayout !== 'single-line' && heading.scrollWidth > heading.clientWidth + 1,
+    horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1 || box.left < 0 || box.right > innerWidth + 1,
+    fullWidth: Math.abs(box.left - art.left) <= 2 && Math.abs(box.right - art.right) <= 2,
+    fullHeight: Math.abs(box.top - art.top) <= 2 && Math.abs(box.bottom - art.bottom) <= 2,
+    photoIsCover: style.backgroundImage.includes('url(') && style.backgroundSize.split(',').some(size => size.trim() === 'cover'),
+    hasDescription: !!hero.querySelector('.showcase-hero-description'),
+    hasStats: !!hero.querySelector('.showcase-hero-stats'),
+    hasActions: !!hero.querySelector('.showcase-hero-actions'),
+    topInset: box.top - main.top,
+    gutter: box.left - main.left,
   }
 }
 
-function fullHeroProbe() {
-  const section = document.querySelector('.showcase-hero')
-  const h1 = section?.querySelector('h1')
-  const description = section?.querySelector('.showcase-hero-description')
-  const statsLabel = section?.querySelector('.showcase-hero-stats span')
-  if (!section || !h1) return null
-  return {
-    section: section.dataset.section ?? null,
-    compact: section.classList.contains('is-compact'),
-    titleColor: getComputedStyle(h1).color,
-    descriptionColor: description ? getComputedStyle(description).color : null,
-    descriptionShadow: description ? getComputedStyle(description).textShadow : null,
-    statsLabelColor: statsLabel ? getComputedStyle(statsLabel).color : null,
-  }
+function assertPhotoHero(hero, label, expectedSection) {
+  const diagnostic = label + ': ' + JSON.stringify(hero)
+  assert.ok(hero, diagnostic)
+  assert.equal(hero.section, expectedSection, diagnostic)
+  assert.ok(hero.fullWidth && hero.fullHeight && hero.photoIsCover && hero.titleOnPhoto, diagnostic)
+  assert.ok(hero.height > 0 && hero.height >= hero.minHeight - 1, diagnostic)
+  assert.ok(hero.titleFits && !hero.horizontalOverflow && !hero.textOverflows, diagnostic)
+  if (hero.heightMode === 'cover' && !hero.phone) assert.ok(hero.height >= 159, diagnostic)
+  if (hero.compact) assert.ok(!hero.hasDescription && !hero.hasStats && !hero.hasActions, diagnostic)
 }
 
-function assertDesktopCompact(hero, { section, position }) {
-  assert.equal(hero.section, section, `desktop ${section} must use its section hero`)
-  assert.ok(hero.compact, `desktop ${section} must render compact`)
-  assert.equal(hero.imagePosition, position, `desktop ${section} compact focus must be ${position}`)
-  assert.equal(hero.backgroundSize, 'cover', 'desktop image sizing for ' + section)
-  assert.ok(hero.titleBottom <= hero.heroBottom, `desktop ${section} title must stay inside the banner`)
+async function assertDecodes(page) {
+  const sizes = await page.probe(async () => {
+    const background = document.querySelector('.showcase-hero-art--section')
+    const imageUrl = getComputedStyle(background).getPropertyValue('--hero-image').trim().match(/^url\("(.+)"\)$/)?.[1]
+    const img = new Image()
+    img.src = imageUrl
+    await img.decode()
+    return [img.naturalWidth, img.naturalHeight]
+  })
+  assert.ok(sizes.every(size => size > 0))
 }
 
-function assertContentHeight(hero, view) {
-  assert.equal(hero.heightMode, 'content', view + ' requires a content-height Hero')
-  assert.ok(hero.height > 0 && Math.abs(hero.height - hero.contentHeight) <= 2,
-    view + ' banner height must follow its text, padding and borders: ' + JSON.stringify(hero))
-  assert.ok(hero.titleBottom <= hero.heroBottom, view + ' title clipped')
+function initialButtonVisible(selector) {
+  const button = document.querySelector(selector)
+  const rect = button.getBoundingClientRect()
+  const main = document.querySelector('.app-main')
+  const port = main.getBoundingClientRect()
+  if (rect.top < Math.max(0, port.top) || rect.bottom > Math.min(innerHeight, port.bottom)) return false
+  const points = [
+    [rect.left + rect.width / 2, rect.top + rect.height / 2],
+    [rect.left + rect.width / 2, rect.top + 2],
+    [rect.left + rect.width / 2, rect.bottom - 2],
+  ]
+  return points.every(([x, y]) => button.contains(document.elementFromPoint(x, y)))
 }
 
-function assertMobileCompact(hero, { section, position }) {
-  assert.equal(hero.section, section, `mobile ${section} must use its section hero`)
-  assert.ok(hero.compact, `mobile ${section} must render compact`)
-  assert.equal(hero.imagePosition, position, `mobile ${section} must fall back to mobilePosition ${position}`)
-  assert.equal(hero.backgroundSize, 'cover', `mobile ${section} must keep cover`)
-}
+await assertHeroCoverage()
 
-const screenshotDirectory = resolve('../tmp/section-heroes')
+const screenshotDirectory = resolve(process.env.WOTB_LAYOUT_SCREENSHOTS || '../tmp/hero-full-bleed')
 await mkdir(screenshotDirectory, { recursive: true })
-const directory = createAdminDirectory()
+const directory = createAdminDirectory(36)
+const battleFixture = createBattleDataFixture()
+const hofFixture = createHofAdminFixture()
+const tournamentFixture = createTournamentFixture()
+const profileNicknames = ['Atlas', 'North_America_Training_Atlas', 'Atlas'.repeat(24)]
+let profileNickname = profileNicknames[0]
+const toolActions = {
+  'agent-tankopedia': '[data-testid=tank-search]',
+  'map-preview': '[data-testid=map-search]',
+  replay: '[data-testid=file-uploader-empty] .dropzone-actions',
+  'league-broadcasts': '[data-testid=broadcast-toolbar]',
+  recommendations: '[data-testid=recommendation-tabs]',
+  creators: '[data-testid=creator-category-all]',
+  'recommended-videos': '[data-testid=creator-category-all]',
+}
+let populateTables = false
+const hofRows = Array.from({ length: 12 }, (_, index) => ({
+  id: index + 1, rank: index + 1, tankId: FIXTURE_TANK_ID, tankName: 'E 100', nickname: 'Fixture_' + (index + 1),
+  damageDealt: 7640 - index * 230, battleType: 'RANDOM', mapName: 'faust', version: '11.15',
+  battleTime: '2026-01-01T00:00:00Z', createdAt: '2026-01-02T00:00:00Z', replayAvailable: false,
+}))
+const leagueEvent = { id: 1, version: 1, year: 2026, region: 'CN', season: 'SUMMER', roundCount: 4,
+  daysPerRound: 2, dayLabels: ['Day 1', 'Day 2'], configLocked: false }
+const leagueStandings = {
+  event: leagueEvent,
+  days: [{ roundNumber: 1, dayNumber: 1, label: 'Day 1', published: true }],
+  rows: Array.from({ length: 12 }, (_, i) => ({ rank: i + 1, clanTag: 'CLAN-' + (i + 1), totalPoints: 24 - i, rounds: [] })),
+}
 const fixtureData = new Map([
   ['/api/users/profile', { id: 7, keycloakUserId: 'fixture-user', username: 'fixture', displayName: 'Fixture', wotbServer: 'CN', wotbAccountSource: 'MANUAL' }],
   ['/fixture-assets/data/tank_cache.json', FIXTURE_TANK_CACHE],
@@ -126,18 +131,50 @@ const fixtureData = new Map([
   ['/fixture-assets/index.json', { schema: 1, maps: { 26: { key: 'faust', display: 'Faust' } } }],
 ])
 const { server, origin } = await startFixtureServer({ middleware(req, res, next) {
+  const path = req.url.split('?')[0]
+  const list = { page: 1, size: 50, totalPages: 1 }
+  const data = path === '/api/hof/vehicle-options' ? []
+    : path === '/api/hof' ? { ...list, items: hofRows, totalItems: hofRows.length }
+    : ['/api/hof/hundred', '/api/hof/mark3'].includes(path)
+      ? { ...list, items: [], totalItems: 0, vehicleId: null, vehicleName: '' }
+      : path === '/api/tournaments' ? [leagueEvent] : path === '/api/tournaments/1/standings' ? leagueStandings : undefined
+  if (populateTables && data) {
+    res.setHeader('Content-Type', 'application/json')
+    return res.end(JSON.stringify(data))
+  }
+  if (req.url === '/download/android/version.json') {
+    res.setHeader('Content-Type', 'application/json')
+    return res.end(JSON.stringify({ latestVersionName: '1.2.3', apkUrl: '/download/android/fixture.apk', apkSizeBytes: 80 * 1024 ** 2 }))
+  }
+  if (req.url === '/api/users/profile') {
+    res.setHeader('Content-Type', 'application/json')
+    return res.end(JSON.stringify({ ...fixtureData.get(req.url), displayName: profileNickname }))
+  }
   if (fixtureData.has(req.url)) {
     res.setHeader('Content-Type', 'application/json')
     return res.end(JSON.stringify(fixtureData.get(req.url)))
   }
-  if (req.url.startsWith('/api/admin/')) return directory.middleware(req, res, next)
+  if (path.startsWith('/api/admin/battle-data/')) return battleFixture.middleware(req, res, next)
+  if (path.startsWith('/api/admin/hof/')) return hofFixture.middleware(req, res, next)
+  if (/^\/api\/(?:admin\/)?tournaments(?:\/|$)/.test(path)) return tournamentFixture.middleware(req, res, next)
+  if (path === '/api/admin/recommendations/metadata') {
+    res.setHeader('Content-Type', 'application/json')
+    return res.end(JSON.stringify({ type: new URL(req.url, 'http://fixture').searchParams.get('type'), categories: [], levels: [], imageUploadsAvailable: false }))
+  }
+  if (path === '/api/recommendations/categories') {
+    return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify([
+      { id: 1, name: 'Fixture creators', type: 'UP' }, { id: 2, name: 'Fixture videos', type: 'VIDEO' },
+    ]))
+  }
+  if (path === '/api/recommendations') return res.writeHead(200, { 'Content-Type': 'application/json' }).end('[]')
+  if (path.startsWith('/api/admin/')) return directory.middleware(req, res, next)
   return next()
 } })
 let chrome
 try {
   chrome = await launchChromeForCdp(findChrome())
 
-  async function openAppPage({ width, height = 900, profile = 'summer', view, extraAuth = '', locale = 'zh', readySelector = '[data-testid="showcase-hero"]' }) {
+  async function openAppPage({ width, height = 900, profile = 'summer', view, path = '/', extraAuth = '', locale = 'zh', readySelector = '[data-testid="showcase-hero"]' }) {
     const { targetId, sessionId } = await chrome.openPage()
     const page = new Page(chrome.client, sessionId)
     await page.enable()
@@ -147,59 +184,291 @@ try {
     await chrome.client.send('Page.addScriptToEvaluateOnNewDocument', {
       source: initScript + `localStorage.setItem('wotb-lang',${JSON.stringify(locale)})`,
     }, sessionId)
-    await chrome.client.send('Page.navigate', { url: `${origin}/?view=${view}${extraAuth}` }, sessionId)
+    const query = view ? 'view=' + view + extraAuth : extraAuth.slice(1)
+    await chrome.client.send('Page.navigate', { url: origin + path + (query ? '?' + query : '') }, sessionId)
     await page.waitForValue('document.readyState', value => value === 'complete', { timeout: 90_000, label: 'application modules loaded' })
     await page.waitForValue(`!!document.querySelector(${JSON.stringify(readySelector)})`, Boolean, { timeout: 90_000, label: `${readySelector} on ${view}` })
     return { targetId, page }
   }
 
-  // Exercise the real routes so a page-specific thumbnail or missing gutter fails here.
-  for (const [section, views] of Object.entries({
-    tankopedia: ['agent-tankopedia'],
-    maps: ['map-preview'],
-    community: ['recommendations', 'creators', 'recommended-videos', 'contact', 'more', 'android', 'sponsor'],
-    admin: ['admin-battle-data', 'admin-ai-review-feedback', 'admin-site-feedback', 'admin-users', 'creators-config', 'hof-admin', 'tournament-points-admin', 'tournament-points-config'],
-    replay: ['replay'],
-    hof: ['hof', 'hof&tab=hundred'],
-    mark3: ['hof&tab=mark3'],
-    docs: ['history', 'technical-evolution', 'rating-docs'],
-    events: ['league-broadcasts', 'tournament-points'],
-    profile: ['profile'],
-  })) {
-    for (const view of views) {
-      const { targetId, page } = await openAppPage({ width: 1440, profile: 'winter', view, extraAuth: '&ws-auth=1&ws-roles=wotbtools-admin,content-admin,tournament-admin&assets=' + encodeURIComponent(origin + '/fixture-assets') })
+
+  for (const [index, nickname] of profileNicknames.entries()) {
+    profileNickname = nickname
+    for (const width of [1366, 390]) {
+      const view = 'profile'
+      const { targetId, page } = await openAppPage({ width, height: width === 390 ? 844 : 900, view, extraAuth: '&ws-auth=1', locale: 'en', readySelector: '.profile-left .info-value' })
       try {
-        await page.waitForValue("document.querySelector('.showcase-hero')?.dataset.section", value => value === section)
-        const hero = await page.probe(heroProbe)
-        if (['admin-ai-review-feedback', 'admin-site-feedback', 'admin-users', 'hof-admin', 'tournament-points', 'hof', 'hof&tab=hundred', 'hof&tab=mark3'].includes(view)) assertContentHeight(hero, view)
-        else assert.equal(hero.height, 480, view + ' expanded height')
-        assert.ok(Math.abs(hero.artWidth - hero.width) <= 2, `${view} art width ${hero.artWidth} of ${hero.width}`)
-        assert.equal(hero.backgroundSize, 'cover', view)
-        assert.match(hero.backgroundImage, /^url\(/, view + ' clear artwork')
-        assert.match(hero.contentScrim, /linear-gradient/, view + ' text contrast')
-        assert.equal(hero.titleColor, WINTER_TITLE_COLOR, view)
-        if (view === 'map-preview') {
-          assert.ok(hero.topInset >= 16 && hero.gutter >= 16, 'map picker must have page gutters')
-          await page.waitForValue("!!document.querySelector('[data-testid=map-search]')", Boolean)
-        }
-        if (view === 'agent-tankopedia') await page.waitForValue("!!document.querySelector('[data-testid=tankopedia-count]')", Boolean)
-        await page.evaluate('document.fonts.ready')
-        await page.probe(async () => {
-          const img = new Image()
-          img.src = getComputedStyle(document.querySelector('.showcase-hero-art')).getPropertyValue('--hero-image').trim().replace(/^url\(["']?|["']?\)$/g, '')
-          await img.decode()
-        })
-        const shot = await chrome.client.send('Page.captureScreenshot', { format: 'webp', quality: 80 }, page.sessionId)
-        await writeFile(resolve(screenshotDirectory, view.replaceAll('&', '-') + '.webp'), Buffer.from(shot.data, 'base64'))
-        await page.emulate({ width: 390, height: 844, touch: true, deviceScaleFactor: 1 })
-        // 跨断点时 --sidebar-w 会过渡；先等 shell 布局稳定再量 hero，避免量到过渡中的半宽内容区。
         await page.animationsSettled()
-        const mobile = await page.probe(heroProbe)
-        assert.ok(mobile.width > 0 && mobile.width <= 390 && mobile.height > 0, view + ' mobile banner bounds')
-        assert.ok(mobile.titleBottom <= mobile.heroBottom, view + ' mobile title bounds')
-        console.log('[browser-showcase-hero] ' + view + ' desktop and mobile passed')
+        const { title, identity, lines, clipped, overflow, action } = await page.probe(() => {
+          const title = document.querySelector('.profile-hero h1')
+          const identity = document.querySelector('.profile-left .info-value')
+          const box = title.getBoundingClientRect()
+          const profile = document.querySelector('.profile-page').getBoundingClientRect()
+          const panels = [...document.querySelectorAll('.profile-card, .profile-hero')]
+          const buttons = [...document.querySelectorAll('.profile-hero button, .profile-hero a')]
+          return {
+            title: title.textContent, identity: identity.textContent,
+            lines: Math.round(box.height / parseFloat(getComputedStyle(title).lineHeight)),
+            clipped: title.scrollWidth > title.clientWidth,
+            overflow: document.documentElement.scrollWidth > innerWidth || identity.scrollWidth > identity.clientWidth + 1
+              || panels.some(panel => panel.getBoundingClientRect().right > profile.right + 1),
+            action: buttons.length && buttons.every(button => button.getBoundingClientRect().right <= innerWidth),
+          }
+        })
+        assert.equal(title, nickname)
+        assert.equal(identity, nickname)
+        assert.equal(lines, 1)
+        if (width === 1366 && index < 2) assert.equal(clipped, false)
+        assert.ok(!overflow && action, 'nickname and actions must stay within the viewport')
+        const shot = await chrome.client.send('Page.captureScreenshot', { format: 'webp', quality: 80 }, page.sessionId)
+        await writeFile(resolve(screenshotDirectory, `profile-nickname-${index}-${width}.webp`), Buffer.from(shot.data, 'base64'))
       } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
     }
+  }
+  profileNickname = profileNicknames[0]
+
+
+  populateTables = true
+  for (const [view, selector] of [['hof', '.hof-board-body tbody tr'], ['tournament-points', '.tournament-table tbody tr']]) {
+    for (const width of [1366, 390]) {
+      const { targetId, page } = await openAppPage({ width, height: width === 390 ? 844 : 900, view, locale: 'en' })
+      try {
+        const isHof = view === 'hof'
+        const visibleResult = selector
+        await page.waitForValue(`!!document.querySelector(${JSON.stringify(visibleResult)})`, Boolean)
+        await page.animationsSettled()
+        const observation = await page.callWith(({ isHof, visibleResult }) => {
+          const boardBody = isHof ? document.querySelector('.hof-board-body') : null
+          const mode = (boardBody ?? document.querySelector('.tournament-table-wrap')).closest('[data-scroll-mode]').dataset.scrollMode
+          const wrap = isHof
+            ? (mode === 'document' ? document.querySelector('.hof-board-body .tablewrap') : boardBody)
+            : document.querySelector('.tournament-table-wrap')
+          const podium = isHof ? document.querySelector('[data-testid=hof-podium]') : null
+          const podiumCards = isHof ? document.querySelectorAll('[data-testid=hof-podium] .hof-podium-card').length : 0
+          const target = isHof
+            ? (mode === 'document' ? document.querySelector('.hof-board-body tbody .hof-col-identity') : podium)
+            : document.querySelector('.tournament-table tbody .clan')
+          const rankCell = isHof
+            ? (mode === 'document' ? document.querySelector('.hof-board-body tbody .hof-col-rank') : null)
+            : document.querySelector('.tournament-table tbody .rank')
+          const firstResult = document.querySelector(visibleResult)
+          if (mode !== 'pane') firstResult.scrollIntoView({ block: 'center', inline: 'nearest' })
+          const result = firstResult.getBoundingClientRect()
+          const main = document.querySelector('.app-main').getBoundingClientRect()
+          const scrollport = mode === 'pane' ? wrap.getBoundingClientRect() : main
+          const podiumLeftBefore = podium ? podium.getBoundingClientRect().left : 0
+          const scrollsHorizontally = wrap.scrollWidth > wrap.clientWidth
+          const outerRight = wrap.getBoundingClientRect().right
+          if (scrollsHorizontally) wrap.scrollLeft = wrap.scrollWidth
+          const targetRect = target.getBoundingClientRect()
+          const rankRect = rankCell ? rankCell.getBoundingClientRect() : null
+          const wrapStart = wrap.getBoundingClientRect().left + wrap.clientLeft
+          const moved = podium ? podium.getBoundingClientRect().left - podiumLeftBefore : 0
+          return {
+            mode,
+            firstResultVisible: result.top >= Math.max(0, scrollport.top) - 1 && result.bottom <= Math.min(innerHeight, scrollport.bottom) + 1,
+            podiumSeparated: isHof && !!podium && !boardBody.contains(podium),
+            podiumCards,
+            horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1,
+            scrollsHorizontally,
+            hint: !!document.querySelector(isHof ? '.hof-scroll-hint' : '.tournament-scroll-hint'),
+            targetVisibleAfterScroll: targetRect.left >= wrap.getBoundingClientRect().left - 1
+              && targetRect.right <= outerRight + 1,
+            stickyAtStart: rankRect
+              ? Math.abs(rankRect.left - wrapStart) <= 1 && Math.abs(targetRect.left - rankRect.right) <= 1
+              : Math.abs(targetRect.left - wrapStart) <= 1,
+            moved, scrollLeft: wrap.scrollLeft, tabindex: wrap.getAttribute('tabindex'),
+          }
+        }, { isHof, visibleResult })
+        assert.ok(observation.firstResultVisible, JSON.stringify(observation))
+        if (isHof) {
+          assert.ok(observation.podiumSeparated && observation.podiumCards === 3 && Math.abs(observation.moved) <= 1 && !observation.horizontalOverflow, JSON.stringify(observation))
+          if (width === 390) {
+            assert.equal(observation.tabindex, '0', JSON.stringify(observation))
+            assert.equal(observation.hint, observation.scrollsHorizontally, JSON.stringify(observation))
+            assert.ok(observation.scrollsHorizontally && observation.scrollLeft > 0 && observation.stickyAtStart && observation.targetVisibleAfterScroll, JSON.stringify(observation))
+          }
+        } else {
+          assert.equal(observation.hint, observation.scrollsHorizontally, JSON.stringify(observation))
+          assert.equal(observation.tabindex, '0')
+          if (width === 390) assert.ok(observation.scrollLeft > 0 && observation.stickyAtStart && observation.targetVisibleAfterScroll, JSON.stringify(observation))
+        }
+        if (!isHof && width === 390) {
+          await page.evaluate("document.querySelector('.tournament-table tbody').rows[2].scrollIntoView({ block: 'center', inline: 'nearest' })")
+          await page.evaluate("document.querySelector('.tournament-table-wrap').scrollLeft = document.querySelector('.tournament-table-wrap').scrollWidth")
+        }
+        const shot = await chrome.client.send('Page.captureScreenshot', { format: 'webp', quality: 80 }, page.sessionId)
+        await writeFile(resolve(screenshotDirectory, `standings-${view}-${width}.webp`), Buffer.from(shot.data, 'base64'))
+        console.log('[browser-showcase-hero] populated table', view, width, observation)
+      } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
+    }
+  }
+
+  populateTables = false
+
+
+  async function screenshot(page, name) {
+    const shot = await chrome.client.send('Page.captureScreenshot', { format: 'webp', quality: 80 }, page.sessionId)
+    await writeFile(resolve(screenshotDirectory, name + '.webp'), Buffer.from(shot.data, 'base64'))
+  }
+
+  async function checkLayoutStates(page, label, desktop) {
+    const switchers = {
+      'hof-admin': Array.from({ length: 4 }, (_, index) => '.hof-admin-tabs [role=tab]:nth-child(' + (index + 1) + ')'),
+      'admin-users': ['.admin-segment button:nth-child(2)', '.admin-segment button:nth-child(1)'],
+      'creators-config': ['[data-testid=recommendation-type-VIDEO]', '[data-testid=recommendation-type-UP]'],
+    }
+    async function checkHeight(state) {
+      await page.animationsSettled()
+      const hero = await page.probe(heroProbe)
+      assertPhotoHero(hero, label + ' ' + state, 'admin')
+      // A main scrollbar can change the cover's available width across tabs.
+      assert.ok(Math.abs(hero.height - desktop.height) <= 2 + Math.abs(hero.minHeight - desktop.minHeight),
+        label + ' cover height must only change with available width: ' + JSON.stringify({ desktop, hero }))
+    }
+    for (const selector of switchers[label] ?? []) {
+      await page.tapSelector(selector, false)
+      const active = await page.callWith(sel => {
+        const button = document.querySelector(sel)
+        return button.matches('[aria-selected=true], [aria-pressed=true], .is-active')
+      }, selector)
+      assert.ok(active, selector + ' must be active')
+      await checkHeight(selector)
+    }
+    if (label === 'tournament-points-config') {
+      const chooser = '[data-testid=event-compact] input'
+      for (const key of ['1', 'GLOBAL']) {
+        await page.waitForValue('document.querySelector(' + JSON.stringify(chooser) + ')?.disabled', value => value === false)
+        await page.tapSelector(chooser, false)
+        await page.tapSelector('[role=option][data-value="' + key + '"]', false)
+        const season = 'document.querySelector("[data-testid=config-season]")?.tagName'
+        await page.waitForValue(season, value => value === (key === 'GLOBAL' ? 'STRONG' : 'SELECT'))
+        await checkHeight(key)
+      }
+    }
+  }
+
+  const fixtureAuth = {
+    member: '&ws-auth=1',
+    admin: '&ws-auth=1&ws-roles=wotbtools-admin,content-admin,tournament-admin',
+  }
+  for (const entry of heroPages) {
+    const cases = [...entry.views.map(view => ({ view })), ...(entry.paths ?? []).map(path => ({ path }))]
+    for (const [index, target] of cases.entries()) {
+      const label = target.view ?? target.path
+      const { targetId, page } = await openAppPage({
+        width: 1440, profile: 'winter', ...target, readySelector: entry.ready,
+        extraAuth: (fixtureAuth[entry.auth] ?? '') + '&assets=' + encodeURIComponent(origin + '/fixture-assets'),
+      })
+      try {
+        await page.waitForValue("document.querySelector('.showcase-hero')?.dataset.section", value => value === entry.section)
+        await page.evaluate('document.fonts.ready')
+        await page.animationsSettled()
+        const desktop = await page.probe(heroProbe)
+        assertPhotoHero(desktop, label, entry.section)
+        if (entry.repairedHeight) assert.equal(desktop.heightMode, 'cover', label + ' must keep a photo banner minimum')
+        await assertDecodes(page)
+        if (label === 'map-preview') assert.ok(desktop.topInset >= 16 && desktop.gutter >= 16, 'map maintains work area gutters')
+        if (label === 'agent-tankopedia') await page.waitForValue("!!document.querySelector('[data-testid=tankopedia-count]')", Boolean)
+        if (label in toolActions) {
+          const selector = toolActions[label]
+          await page.waitForValue('!!document.querySelector(' + JSON.stringify(selector) + ')', Boolean)
+          const inside = await page.callWith(sel => {
+            const action = document.querySelector(sel).getBoundingClientRect()
+            const main = document.querySelector('.app-main').getBoundingClientRect()
+            return action.top >= Math.max(0, main.top) && action.bottom <= Math.min(innerHeight, main.bottom)
+          }, selector)
+          assert.ok(inside, label + ' primary action is outside the initial scrollport')
+        }
+        const name = target.path ? 'path-' + target.path.split('/').filter(Boolean).join('-') + (target.path.endsWith('/') ? '-slash' : '') : label.replaceAll('&', '-')
+        await screenshot(page, name + '-1440x900')
+        if (entry.ultrawide || label === 'replay') {
+          await page.emulate({ width: 1920, height: 540, touch: false, deviceScaleFactor: 1 })
+          await page.animationsSettled()
+          const short = await page.probe(heroProbe)
+          assertPhotoHero(short, label + ' short-window', entry.section)
+          await screenshot(page, name + '-short')
+        }
+        if (entry.ultrawide) {
+          await page.emulate({ width: 1280, height: 500, touch: false, deviceScaleFactor: 1 })
+          await page.animationsSettled()
+          const shortDesktop = await page.probe(heroProbe)
+          assertPhotoHero(shortDesktop, label + ' short-desktop-1280x500', entry.section)
+          assert.ok(shortDesktop.minHeight >= 240 && shortDesktop.height >= 240,
+            label + ' short desktop window must preserve >=240px cover framing: ' + JSON.stringify(shortDesktop))
+          await screenshot(page, name + '-short-desktop-1280x500')
+
+        }
+        for (const [width, height, touch] of [[390, 844, true], [844, 390, true], [740, 360, true], [320, 568, true], [1024, 768, true]]) {
+          await page.emulate({ width, height, touch, deviceScaleFactor: 1 })
+          await page.animationsSettled()
+          const mobile = await page.probe(heroProbe)
+          const viewport = width + 'x' + height
+          assertPhotoHero(mobile, label + ' ' + viewport, entry.section)
+          if (mobile.phone) {
+            assert.ok(mobile.minHeight === 0 && mobile.height < desktop.height,
+              label + ' ' + viewport + ' should size to its content: ' + JSON.stringify(mobile))
+          }
+          await screenshot(page, name + '-' + viewport)
+        }
+        await page.emulate({ width: 390, height: 844, touch: true, deviceScaleFactor: 1 })
+        await page.animationsSettled()
+        const mobile = await page.probe(heroProbe)
+        if (label === 'league-broadcasts') {
+          await page.probe(() => {
+            const title = document.querySelector('.showcase-hero-title')
+            title.textContent = (title.textContent + ' ').repeat(24)
+          })
+          const expanded = await page.probe(heroProbe)
+          assertPhotoHero(expanded, label + ' multilingual title', entry.section)
+          assert.ok(expanded.height > mobile.height + 48, 'long titles must grow the banner')
+        }
+        if (['hof-admin', 'admin-users', 'creators-config', 'tournament-points-config'].includes(label)) {
+          await page.emulate({ width: 1440, height: 900, touch: false, deviceScaleFactor: 1 })
+          await page.animationsSettled()
+          await checkLayoutStates(page, label, desktop)
+        }
+        console.log('[browser-showcase-hero] ' + label + ' desktop and mobile passed')
+      } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
+    }
+  }
+
+  for (const locale of ['en', 'zh']) {
+    for (const [width, height] of [[1366, 900], [390, 844]]) {
+      const download = '[data-testid=android-download-link]'
+      const { targetId, page } = await openAppPage({ width, height, path: '/download/android', locale, readySelector: download })
+      try {
+        await page.evaluate('document.fonts.ready')
+        await page.animationsSettled()
+        assertPhotoHero(await page.probe(heroProbe), 'Android ' + locale + ' ' + width, 'community')
+        const title = await page.probe(() => {
+          const h1 = document.querySelector('.android-page h1')
+          return { text: h1.textContent, lines: h1.offsetHeight / parseFloat(getComputedStyle(h1).lineHeight) }
+        })
+        if (locale === 'en') {
+          assert.equal(title.text, 'WoTBTools for Android')
+          assert.ok(title.lines < 2.1, JSON.stringify(title))
+        }
+        assert.ok(await page.callWith(initialButtonVisible, download), locale + ' APK button must be unobstructed in the initial scrollport at ' + width)
+        await screenshot(page, 'android-' + locale + '-' + width)
+      } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
+    }
+  }
+
+  {
+    const { targetId, page } = await openAppPage({ width: 1440, view: homeView, readySelector: '.home-stage' })
+    try {
+      for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [844, 390], [740, 360], [320, 568]]) {
+        await page.emulate({ width, height, touch: width < 1200, deviceScaleFactor: 1 })
+        await page.animationsSettled()
+        assert.ok(await page.probe(() => {
+          const stage = document.querySelector('.home-stage')
+          return stage.getBoundingClientRect().height > 0 && getComputedStyle(stage, '::before').backgroundImage.includes('url(')
+            && !document.querySelector('.showcase-hero') && document.documentElement.scrollWidth <= innerWidth + 1
+        }), 'home maintains its independent artwork at ' + width)
+        await screenshot(page, 'home-' + width + 'x' + height)
+      }
+    } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
   }
 
   {
@@ -231,6 +500,7 @@ try {
       await page.emulate({ width: 390, height: 844, touch: true })
       await page.animationsSettled()
       await assertTankDetailHeader()
+      await screenshot(page, "tankopedia-detail-390x844")
       await page.tapSelector('[data-testid="tank-back"]', true)
       await page.waitFor(() => !!document.querySelector('.showcase-hero')?.getClientRects().length)
       await page.tapSelector('[data-testid="tank-card"][data-tank-id="' + FIXTURE_TANK_ID + '"]', true)
@@ -240,167 +510,6 @@ try {
       console.log('[browser-showcase-hero] tank detail header on deep link and list navigation passed')
     } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
   }
-
-  for (const [view, extraAuth, section, mobilePosition, heightLo, heightHi] of [
-    ['replay', '', 'replay', '45% 50%', 88, 112],
-    ['admin-users', '&ws-auth=1&ws-roles=wotbtools-admin', 'admin', '40% 50%', 88, 112],
-  ]) {
-    const { targetId, page } = await openAppPage({ width: 1440, view, extraAuth })
-    try {
-      const desktop = await page.probe(heroProbe)
-      assertDesktopCompact(desktop, { section, position: section === 'replay' ? '50% 50%' : '50% 45%' })
-      if (section === 'admin') {
-        for (const width of [900, 1280, 1890]) {
-          await page.emulate({ width, height: 900, touch: false, deviceScaleFactor: 1 })
-          await page.animationsSettled()
-          const hero = await page.probe(heroProbe)
-          assertDesktopCompact(hero, { section, position: '50% 45%' })
-          assertContentHeight(hero, 'users at ' + width)
-          assert.ok(Math.abs(hero.artWidth - hero.width) <= 2, 'the background image must span the whole users section')
-          const firstRow = await page.waitForValue('document.querySelector("[data-testid=admin-row-open]")?.getBoundingClientRect().top', Number.isFinite)
-          assert.ok(firstRow < 900, 'first user row must remain in the initial viewport')
-          const edges = await page.probe(() => ['.showcase-hero', '.admin-filter-bar', '.admin-list-table-wrap'].map(
-            selector => document.querySelector(selector).getBoundingClientRect().right))
-          assert.ok(Math.max(...edges) - Math.min(...edges) <= 1, 'users hero, filters and table must share their right edge at ' + width)
-        }
-      }
-      await page.emulate({ width: 390, height: 844, touch: true })
-      await page.waitForValue(`window.innerWidth`, value => value === 390, { timeout: 20_000, label: 'mobile viewport applied' })
-      await page.animationsSettled()
-      const mobile = await page.probe(heroProbe)
-      assertMobileCompact(mobile, { section, position: mobilePosition })
-      assert.ok(mobile.height >= heightLo && mobile.height <= heightHi, `mobile ${section} hero height must stay ${heightLo}-${heightHi}px: ${mobile.height}`)
-      await page.evaluate(`localStorage.setItem('wotb-ui-profile', 'winter'); document.documentElement.setAttribute('data-ui-profile', 'winter'); document.documentElement.setAttribute('data-theme', 'light')`)
-      await page.waitForValue(`getComputedStyle(document.querySelector('.showcase-hero-art')).backgroundImage`, value => value.includes(WINTER_PORTRAIT_STOPS[0]), { timeout: 20_000, label: 'winter portrait scrim' })
-      const winter = await page.probe(heroProbe)
-      for (const stop of WINTER_PORTRAIT_STOPS) {
-        assert.ok(winter.backgroundImage.includes(stop), `mobile ${section} winter portrait scrim must contain ${stop}: ${winter.backgroundImage}`)
-      }
-      assert.equal(winter.titleColor, WINTER_TITLE_COLOR, `mobile ${section} winter title must switch to white: ${winter.titleColor}`)
-      console.log(`[browser-showcase-hero] breakpoint ${section}: desktop pos=${desktop.imagePosition} → mobile pos=${mobile.imagePosition} height=${mobile.height}, winter scrim stops ok passed`)
-    } catch (error) {
-      console.error(await page.diagnose(heroProbe))
-      throw error
-    } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
-  }
-
-  {
-    const { targetId, page } = await openAppPage({ width: 1920, height: 540, view: 'replay' })
-    try {
-      const hero = await page.probe(heroProbe)
-      assert.ok(hero.height >= 120 && hero.height <= 140, `replay hero must fall back to compact density in short windows: ${hero.height}`)
-      assert.ok(hero.titleBottom <= hero.heroBottom, 'replay title must stay inside the degraded banner')
-      console.log(`[browser-showcase-hero] short-window replay: height=${hero.height} at 1920x540 passed`)
-    } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
-  }
-
-  const fullTextProbe = () => {
-    const section = document.querySelector('.showcase-hero')
-    if (!section) return null
-    const pick = sel => {
-      const el = section.querySelector(sel)
-      return el ? Math.round(el.getBoundingClientRect().height) : null
-    }
-    return {
-      kickerH: pick('.showcase-hero-kicker'),
-      titleH: pick('h1'),
-      descriptionH: pick('.showcase-hero-description'),
-      textH: Math.round(section.querySelector('.showcase-hero-text')?.getBoundingClientRect().height ?? 0),
-      contentH: Math.round(section.querySelector('.showcase-hero-content')?.getBoundingClientRect().height ?? 0),
-    }
-  }
-  for (const [view, extraAuth] of [['league-broadcasts', ''], ['hof', ''], ['tournament-points', '']]) {
-    const { targetId, page } = await openAppPage({ width: 1440, view, extraAuth })
-    try {
-      const probe = heroProbe
-      const desktop = await page.probe(probe)
-      // 桌面固定外壳下，带 page-fill 的榜单页（HoF / 积分榜）使用紧凑主视觉，
-      // league-broadcasts 仍保持完整主视觉。
-      const compact = view !== 'league-broadcasts'
-      assert.equal(desktop.compact, compact, `desktop hero on ${view} must ${compact ? '' : 'not '}be compact`)
-      if (compact) assertContentHeight(desktop, view)
-      else assert.equal(desktop.height, 480, view + ' shared section height')
-      assert.ok(desktop.titleBottom <= desktop.heroBottom, `desktop ${view} title must stay inside the banner`)
-      const text = await page.probe(fullTextProbe)
-      assert.ok(text.kickerH === null || text.kickerH <= 30, `full hero kicker on ${view} must keep its natural row height (grid rows must not stretch): ${text.kickerH}`)
-      assert.ok(text.titleH <= 90, `full hero title on ${view} must keep its natural row height (grid rows must not stretch): ${text.titleH}`)
-      assert.ok(text.descriptionH === null || text.descriptionH <= 60, `full hero description on ${view} must keep its natural row height: ${text.descriptionH}`)
-      assert.ok(text.textH <= text.contentH, `full hero text block on ${view} must fit inside the content grid`)
-      await page.emulate({ width: 1920, height: 540, touch: false })
-      await page.waitForValue(`window.innerHeight`, v => v === 540, { timeout: 20_000, label: 'short window applied' })
-      await page.animationsSettled()
-      const short = await page.probe(probe)
-      assert.ok(short.height <= 260, `full hero on ${view} must fall back to content height in short windows: ${short.height}`)
-      assert.ok(short.titleBottom <= short.heroBottom, `short-window ${view} title must stay inside the banner`)
-      await page.emulate({ width: 390, height: 844, touch: true })
-      await page.waitForValue(`window.innerWidth`, v => v === 390, { timeout: 20_000, label: 'mobile viewport applied' })
-      await page.animationsSettled()
-      const mobile = await page.probe(probe)
-      assert.ok(mobile.height <= 280, `mobile full hero on ${view} must keep the portrait density: ${mobile.height}`)
-      console.log(`[browser-showcase-hero] full-hero height ${view}: desktop=${desktop.height} short=${short.height} mobile=${mobile.height} kicker=${text.kickerH} title=${text.titleH} desc=${text.descriptionH} passed`)
-    } catch (error) {
-      console.error(await page.diagnose(heroProbe))
-      throw error
-    } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
-  }
-
-  {
-    const { targetId, page } = await openAppPage({ width: 390, height: 844, profile: 'winter', view: 'contact' })
-    try {
-      const hero = await page.probe(fullHeroProbe)
-      assert.equal(hero.descriptionColor, 'rgb(216, 230, 244)', `winter full hero description must switch to light: ${hero.descriptionColor}`)
-      assert.ok(hero.descriptionShadow.includes('rgba(4, 10, 18'), `winter full hero description must keep its dark text-shadow: ${hero.descriptionShadow}`)
-      assert.equal(hero.titleColor, WINTER_TITLE_COLOR, `winter full hero title must switch to white: ${hero.titleColor}`)
-      const rect = await page.evaluate(`(() => { const el = document.querySelector('.showcase-hero-description'); el.style.visibility = 'hidden'; const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })()`)
-      const { data } = await chrome.client.send('Page.captureScreenshot', { format: 'png', clip: { ...rect, scale: 2 } }, page.sessionId)
-      await page.evaluate(`(() => { document.querySelector('.showcase-hero-description').style.visibility = '' })()`)
-      const { default: sharp } = await import('sharp')
-      const { info, data: raw } = await sharp(Buffer.from(data, 'base64')).raw().toBuffer({ resolveWithObject: true })
-      const textLum = relativeLuminance([216, 230, 244])
-      const lums = []
-      for (let i = 0; i < raw.length; i += info.channels) lums.push(relativeLuminance([raw[i], raw[i + 1], raw[i + 2]]))
-      lums.sort((a, b) => a - b)
-      const medianLum = lums[Math.floor(lums.length / 2)]
-      const medianRatio = (Math.max(medianLum, textLum) + 0.05) / (Math.min(medianLum, textLum) + 0.05)
-      const passFraction = backgroundContrastFraction(raw, info.channels, textLum)
-      assert.ok(medianRatio >= 4.5, `winter full hero description median background contrast must be >= 4.5:1: ${medianRatio.toFixed(2)}:1`)
-      assert.ok(passFraction >= 0.8, `winter full hero description contrast must hold over >=80% of its area (unfavorable bright area <=20%): ${(passFraction * 100).toFixed(1)}%`)
-      console.log(`[browser-showcase-hero] winter full hero (contact 390x844): description light + median ${medianRatio.toFixed(2)}:1 + ${(passFraction * 100).toFixed(1)}% area passed`)
-    } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
-  }
-
-  {
-    const { targetId, page } = await openAppPage({ width: 390, height: 844, profile: 'winter', view: 'hof' })
-    try {
-      const hero = await page.probe(fullHeroProbe)
-      let statsLabelColor = hero.statsLabelColor
-      if (!statsLabelColor) {
-        statsLabelColor = await page.evaluate(`(() => {
-          const section = document.querySelector('.showcase-hero')
-          const content = section?.querySelector('.showcase-hero-content')
-          if (!content) return null
-          const scopeName = root => [...root.querySelectorAll('*')].find(el => el.getAttributeNames().some(n => n.startsWith('data-v-')))?.getAttributeNames().find(n => n.startsWith('data-v-'))
-          const pageScope = scopeName(document.querySelector('.app-main') ?? document.body)
-          const heroScope = [...section.attributes].find(a => a.name.startsWith('data-v-'))?.name
-          const stats = document.createElement('div')
-          stats.className = 'showcase-hero-stats'
-          if (heroScope) stats.setAttribute(heroScope, '')
-          const span = document.createElement('span')
-          span.className = 'lb-hero-stat-label'
-          if (pageScope) span.setAttribute(pageScope, '')
-          span.textContent = 'stats'
-          stats.appendChild(span)
-          content.appendChild(stats)
-          return getComputedStyle(span).color
-        })()`)
-      }
-      assert.notEqual(statsLabelColor, 'rgb(59, 84, 112)', `winter full hero stat label must not stay dark: ${statsLabelColor}`)
-      assert.equal(statsLabelColor, 'rgb(216, 230, 244)', `winter full hero stat label must follow the light container color: ${statsLabelColor}`)
-      console.log(`[browser-showcase-hero] winter full hero (hof 390x844): stat label color=${statsLabelColor} passed`)
-    } finally { await chrome.client.send('Target.closeTarget', { targetId }) }
-  }
-
-
 
   // 管理页文字区随标题长度扩展，长标签也要测实际底图上的最差像素。
   for (const profile of Object.keys(PROFILE_INIT_SCRIPTS)) {

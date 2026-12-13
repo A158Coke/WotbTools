@@ -34,6 +34,8 @@ beforeEach(() => {
     delete window.__debugSetVisible
     delete window.__worldAnno
     delete window.__worldSegGroup
+    delete window.__worldSegMk
+    delete window.__segCovered
     delete window.__worldImpactMk
     delete window.__shooterMuzzleMk
     delete window.__shooterMuzzleLine
@@ -45,6 +47,8 @@ afterEach(() => {
     delete window.__debugSetVisible
     delete window.__worldAnno
     delete window.__worldSegGroup
+    delete window.__worldSegMk
+    delete window.__segCovered
     delete window.__worldImpactMk
     delete window.__shooterMuzzleMk
     delete window.__shooterMuzzleLine
@@ -70,6 +74,24 @@ describe('setupShotDebug — debug toggle syncs impact marker and segment group'
         window.__debugSetVisible(false)
         expect(window.__debugOn).toBe(false)
         expect(window.__worldImpactMk.visible).toBe(false)
+        expect(window.__worldSegGroup.visible).toBe(false)
+    })
+
+    it('打开技术证据时按覆盖状态刷新段子对象', () => {
+        makeSceneState()
+        const update = vi.fn((covered) => {
+            window.__worldSegGroup.visible = covered && !!window.__debugOn
+        })
+        window.__worldSegMk = { update, p1: new THREE.Object3D(), p2: new THREE.Object3D() }
+        window.__segCovered = true
+        const debugUi = makeDebugUi()
+        debugUi.setupShotDebug(null)
+
+        window.__debugSetVisible(true)
+        expect(update).toHaveBeenCalledWith(true)
+        expect(window.__worldSegGroup.visible).toBe(true)
+        window.__debugSetVisible(false)
+        expect(update).toHaveBeenCalledWith(true) // 覆盖状态仍为 true
         expect(window.__worldSegGroup.visible).toBe(false)
     })
 

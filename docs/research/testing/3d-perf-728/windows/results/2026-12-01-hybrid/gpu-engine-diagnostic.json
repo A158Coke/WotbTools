@@ -1,0 +1,29 @@
+[
+  {
+    "runtime": "chrome",
+    "gpuPid": 49876,
+    "luid": "00000000_000122b0",
+    "engine": "0",
+    "samplesWithinWindow": 25,
+    "increaseInRunningTimeCounter": 222948617,
+    "canvas": "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A788) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  },
+  {
+    "runtime": "electron",
+    "gpuPid": 50460,
+    "luid": "00000000_000122b0",
+    "engine": "0",
+    "samplesWithinWindow": 26,
+    "increaseInRunningTimeCounter": 265118988,
+    "canvas": "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A788) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  },
+  {
+    "runtime": "tauri",
+    "gpuPid": 58840,
+    "luid": "00000000_000122b0",
+    "engine": "0",
+    "samplesWithinWindow": 26,
+    "increaseInRunningTimeCounter": 241156119,
+    "canvas": "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A788) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  }
+]

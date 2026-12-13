@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { blocks } from './ledger-data.mjs';
+import { blocks, completedMigrations, migrations } from './ledger-data.mjs';
+import { validateManifest } from './probe-manifest.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BASELINE_INVENTORY = 'scripts/testing/source-text-inventory-wave0.json';
@@ -49,7 +50,13 @@ for (const b of blocks) {
     const from = typeof key === 'object' ? key.from : key;
     const to = typeof key === 'object' ? key.to : key;
     if (u === 'clause') { clauseRows++; continue; }
-    const aligned = typeof key === 'object' ? mapRangeCases(allCases, from, to) : mapSingleCase(allCases, from);
+    let aligned;
+    if (typeof key === 'string') {
+      if (!byId.has(key)) throw new Error('台账中的明确 case ID 不在历史清单：' + key);
+      aligned = [key];
+    } else {
+      aligned = typeof key === 'object' ? mapRangeCases(allCases, from, to) : mapSingleCase(allCases, from);
+    }
     const unique = [...new Set(aligned ?? [])];
     if (!unique.length) {
       anomalies.push(`${b.file}:${from}-${to} [${d}] 未对齐任何 case`);
@@ -152,5 +159,39 @@ md += globalConflicts.length
 md += '\n## 对齐异常（人工复核清单）\n\n';
 md += anomalies.length ? anomalies.map((a) => `- ${a}`).join('\n') + '\n' : '（无）\n';
 
-fs.writeFileSync(path.join(REPO, 'docs/research/testing/2026-11-11-ledger-stats.md'), md);
+
+const manifest = JSON.parse(fs.readFileSync(path.join(REPO, 'scripts/testing/probe-manifest.json'), 'utf8'));
+validateManifest(manifest, migrations);
+for (const { legacy } of migrations) {
+  const file = inv.files.find(({ testFile }) => testFile === legacy.testFile);
+  if (!file?.cases.some(({ id }) => id === legacy.caseId)) {
+    throw new Error('原用例未收录于历史清单：' + legacy.caseId);
+  }
+}
+
+md += '\n## 已登记的行为接替子句\n\n';
+md += '| 历史 case ID | 子句 | 处置 | validation_status | 探针 ID |\n|---|---|---|---|---|\n';
+for (const { legacy, disposition, validationStatus, probeIds } of migrations) {
+  md += '| ' + [legacy.caseId, legacy.clauses.join('、'), disposition, validationStatus, probeIds.join('、')].join(' | ') + ' |\n';
+}
+md += '\n固定探针的逐项运行结果见[复测报告](2026-11-11-retest-report.md)。上表记录台账校验器接受的映射状态，人工核对的结果随复测报告留存。\n';
+
+md += '\n## 已完成的行为接替（未纳入固定探针清单）\n\n';
+md += '| 历史 case ID | 子句 | 接替者 | 运行/故障注入证据 |\n|---|---|---|---|\n';
+for (const { caseId, clauses, successor, evidence } of completedMigrations) {
+  const known = inv.files.some(({ cases }) => cases.some(({ id }) => id === caseId));
+  if (!known) throw new Error('已完成接替引用了未知历史 case：' + caseId);
+  md += '| ' + [caseId, clauses.join('、'), '`' + successor + '`', evidence].join(' | ') + ' |\n';
+}
+
+const reportPath = path.join(REPO, 'docs/research/testing/2026-11-11-ledger-stats.md');
+const mode = process.argv[2] ?? '--write';
+if (process.argv.length > 3 || !['--write', '--check'].includes(mode)) {
+  throw new Error('用法：ledger-stats.mjs [--check|--write]');
+}
+if (mode === '--write') fs.writeFileSync(reportPath, md);
+else if (fs.readFileSync(reportPath, 'utf8').replaceAll('\r\n', '\n') !== md) {
+  throw new Error('台账统计已过期，请运行 node scripts/testing/ledger-stats.mjs --write');
+}
+
 console.error(`# files=${perFile.length} R=${tot.R} K=${tot.K} D=${tot.D} PK=${tot.PK} clauseRows=${perFile.reduce((a, p) => a + p.clauseRows, 0)} unmappedRows=${perFile.reduce((a, p) => a + p.unmappedRows, 0)} unmappedCases=${perFile.reduce((a, p) => a + p.unmappedCases, 0)} uniqueCases=${globalCases.size} conflicts=${globalConflicts.length} nonTextMappings=${nonTextMappings.length} scopeGaps=${scopeGaps.reduce((a, g) => a + g.n, 0)} anomalies=${anomalies.length}`);

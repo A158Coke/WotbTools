@@ -211,7 +211,23 @@ export function renderTournamentPointsPrintDocument(doc: Document, table: Tourna
   doc.body.append(element)
 }
 
+// Transfer the same printable DOM as data. The host only accepts table/document nodes.
+function printNode(node: Node): unknown {
+  if (node.nodeType !== Node.ELEMENT_NODE) return node.textContent ?? ''
+  const element = node as Element
+  return [element.localName, Array.from(element.attributes, a => [a.name, a.value]), Array.from(element.childNodes, printNode)]
+}
+
+declare global {
+  interface Window { readonly wotbPrintPoints?: (tree: unknown) => Promise<void> }
+}
+
 export async function printTournamentPoints(table: TournamentTableProjection): Promise<void> {
+  if (window.wotbPrintPoints) {
+    const doc = document.implementation.createHTMLDocument()
+    renderTournamentPointsPrintDocument(doc, table)
+    return window.wotbPrintPoints(printNode(doc.documentElement))
+  }
   const target = window.open('', '_blank')
   if (!target) throw new Error('PRINT_WINDOW_BLOCKED')
   try {

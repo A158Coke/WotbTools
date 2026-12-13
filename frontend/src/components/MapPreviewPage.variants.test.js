@@ -43,6 +43,27 @@ beforeEach(() => {
 })
 
 describe('MapPreviewPage', () => {
+  it('uses dataset-only bases for both panes and ignores the previous map completing late', async () => {
+    source.loadMapIndex.mockResolvedValue(IDX)
+    let finish
+    const late = new Promise(resolve => { finish = resolve })
+    const next = { supremacy: [], assault: [{ x: 3, y: 9, radius: null }] }
+    const json = vi.spyOn(assetProvider, 'json').mockImplementation(path =>
+      path === '/map/canyon/bases.json' ? late : Promise.resolve(next))
+    const wrapper = await openAt({ map: 'canyon', mode: '2d' })
+    await ROUTER.replace({ query: { view: 'map-preview', map: 'moon', mode: '2d' } })
+    await flushPromises()
+    const pane = wrapper.findComponent({ name: 'MapPreview2DPane' })
+    expect(pane.props('bases')).toEqual(next)
+    expect(wrapper.findComponent({ name: 'MapPreview3DPane' }).props('basesKind')).toBe('assault')
+    finish({ supremacy: [{ baseId: 'A', x: 4, y: 1 }], assault: [] })
+    await flushPromises()
+    expect(pane.props('bases')).toEqual(next)
+    expect(pane.props('basesKind')).toBe('assault')
+    wrapper.unmount()
+    json.mockRestore()
+  })
+
   it('遭遇选项在 assault 恰 1 candidate 时提供：erlenberg/canyon 可选，moon 无几何不显示切换', async () => {
     source.loadMapIndex.mockResolvedValue(IDX)
     const wrapper = await openAt({ map: 'erlenberg' })

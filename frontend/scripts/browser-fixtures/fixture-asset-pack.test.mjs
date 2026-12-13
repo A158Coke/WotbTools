@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as THREE from 'three'
@@ -112,6 +113,7 @@ describe('夹具 tank JSON / 名册契约', () => {
             for (const id of ids.turret) expect(cfg.turret_plates[id]).toBeGreaterThan(0)
             for (const id of ids.gun) expect(cfg.gun_plates[id]).toBeGreaterThan(0)
             expect(cfg.gun_thickness).toBeGreaterThan(0)
+            expect(cfg).toMatchObject({ turret_node: 1, gun_node: 1, model_has_turret: true })
         }
     })
     it('stock/top 的逐配置厚度必须不同（门禁切换配置后才能区分缓存/新值）', () => {
@@ -127,7 +129,7 @@ describe('夹具 tank JSON / 名册契约', () => {
         for (const cfg of FIXTURE_TANK_DATA.configs) expect(cfg.turret_spaced).toContain(2)
         expect(am.turret.plates[2]).toBeGreaterThan(0)
     })
-    it('模型 URL 与资产路由同形（/glb/<数字 id>/…；射击复现路径替换依赖数字 id）', () => {
+    it('模型 URL 与资产路由同形（/glb/<数字 id>/…）', () => {
         expect(FIXTURE_TANK_DATA.model_url).toBe(`/glb/${FIXTURE_TANK_ID}/armor.glb`)
         expect(FIXTURE_TANK_DATA.visual_model_url).toBe(`/glb/${FIXTURE_TANK_ID}/visual.glb`)
         expect(FIXTURE_TANK_DATA.visual_model_url).toMatch(/\/glb\/\d+\//)
@@ -140,6 +142,7 @@ describe('固定战斗室夹具（无 turret_NN）', () => {
         const gltf = await load(FIXTURE_TURRETLESS_VISUAL_GLB)
         const nodes = []
         gltf.scene.traverse((n) => nodes.push(n))
+        expect(FIXTURE_TURRETLESS_TANK_DATA.configs[0]).toMatchObject({ gun_node: 1, model_has_turret: false })
         expect(nodes.some((n) => /^turret_\d+$/.test(n.name || ''))).toBe(false)
         expect(nodes.filter((n) => /^gun_\d+$/.test(n.name || '')).length).toBe(1)
         const barrel = nodes.find((n) => n.isMesh && /^gun_\d+$/.test(n.parent?.name || ''))
@@ -206,6 +209,16 @@ describe('固定战斗室夹具（无 turret_NN）', () => {
 })
 
 describe('夹具资产服务器', () => {
+    it('关闭资产服务器时断开仍在等待响应的连接', async () => {
+        const pack = await startFixtureAssetPack({ delays: { tankCache: 3000 } })
+        const incoming = once(pack.server, 'request')
+        const response = fetch(`${pack.origin}/data/tank_cache.json`, { signal: AbortSignal.timeout(1000) })
+            .catch(error => error)
+        await incoming
+        await pack.close()
+        expect(await response).toMatchObject({ name: 'TypeError' })
+    })
+
     it('名册覆盖按实例隔离，不改变默认名册或车辆数据', async () => {
         const tankCache = { ...FIXTURE_TANK_CACHE, 9002: { ...FIXTURE_TANK_CACHE[FIXTURE_TANK_ID], id: 9002, name: 'Second Medium' } }
         const custom = await startFixtureAssetPack({ tankCache })

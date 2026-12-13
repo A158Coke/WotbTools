@@ -50,7 +50,7 @@ export function stubBrowserApis({ fullscreen = true, lock = 'resolve', unlock = 
   return { root, calls }
 }
 
-export function mountFullscreen({ target, isActive = () => true, preferPseudo = false, pseudoFallback = false } = {}) {
+export function mountFullscreen({ target, isActive = () => true, preferPseudo = false } = {}) {
   const root = document.body.lastElementChild
   const scope = effectScope()
   let api
@@ -61,7 +61,6 @@ export function mountFullscreen({ target, isActive = () => true, preferPseudo = 
       isPhone: phone.isPhone,
       isActive,
       preferPseudo,
-      pseudoFallback,
     })
   })
   return { api, stop: () => scope.stop() }

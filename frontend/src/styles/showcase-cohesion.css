@@ -58,7 +58,8 @@
   width: 100% !important;
   min-width: 0 !important;
   max-width: none !important;
-  height: 38px !important;
+  min-height: max(38px, var(--hit-min));
+  height: auto;
   border: 1px solid var(--color-border-strong) !important;
   border-radius: 6px !important;
   background: var(--color-surface-1) !important;
@@ -81,16 +82,12 @@
 }
 .lb-wrap .lb-toolbar input::placeholder { color: var(--color-text-tertiary) !important; }
 .lb-wrap .lb-toolbar button:not(.vp-btn) {
-  min-height: 38px;
+  min-height: max(38px, var(--hit-min));
   justify-self: start;
   border: 1px solid var(--color-border-strong) !important;
   border-radius: 6px !important;
   background: var(--color-surface-2) !important;
   color: var(--color-text-primary) !important;
-}
-.lb-wrap .lb-toolbar button:not(.vp-btn):hover {
-  border-color: var(--color-accent) !important;
-  color: var(--color-accent-text) !important;
 }
 
 .lb-wrap .lb-submit-row {
@@ -124,13 +121,11 @@
   background: color-mix(in srgb, var(--color-surface-1) 90%, transparent) !important;
   color: var(--color-text-secondary) !important;
 }
-.lb-wrap .lb-download:hover:not(:disabled) { background: var(--color-surface-3) !important; color: var(--color-accent-text) !important; }
 .lb-wrap .pagination button {
   border-color: var(--color-border-subtle) !important;
   background: var(--color-surface-2) !important;
   color: var(--color-text-primary) !important;
 }
-.lb-wrap .pagination button:hover:not(:disabled) { background: var(--color-surface-3) !important; }
 .lb-wrap .lb-submit-row button,
 .lb-wrap .submit-btn {
   border-color: var(--color-accent) !important;
@@ -149,8 +144,18 @@
   color: var(--color-text-secondary) !important;
 }
 .lb-wrap table tbody tr { background: color-mix(in srgb, var(--color-surface-1) 86%, transparent); }
-.lb-wrap table tbody tr:hover { background: color-mix(in srgb, var(--color-surface-3) 96%, transparent) !important; }
 .lb-wrap table tbody td { color: var(--color-text-primary); }
+
+@media (hover: hover) {
+  .lb-wrap .lb-toolbar button:not(.vp-btn):hover {
+    border-color: var(--color-accent) !important;
+    color: var(--color-accent-text) !important;
+  }
+  .lb-wrap .lb-download:hover:not(:disabled) { background: var(--color-surface-3) !important; color: var(--color-accent-text) !important; }
+  .lb-wrap .pagination button:hover:not(:disabled) { background: var(--color-surface-3) !important; }
+  .lb-wrap table tbody tr:hover { background: color-mix(in srgb, var(--color-surface-3) 96%, transparent) !important; }
+  .lb-wrap table tbody tr:hover :is(.hof-col-rank, .hof-col-identity) { background: var(--color-surface-3); }
+}
 
 .lb-wrap .lb-upload-msg.err {
   color: var(--color-danger) !important;
@@ -170,15 +175,19 @@
   color: var(--color-warning) !important;
 }
 
-@media (min-width: 1200px) {
+@media (width >= 1200px) {
   .lb-wrap .lb-toolbar.h100-toolbar {
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   }
 }
 
-@media (max-width: 1199px) {
+@media (width < 1200px) {
   .lb-wrap .lb-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .lb-wrap .lb-toolbar.hof-toolbar-primary .lb-limit:has(.hof-vehicle-select),
+  .lb-wrap .lb-toolbar.hof-toolbar-primary .lb-limit:has(.lb-nick-input) {
+    grid-column: span 1;
   }
 }
 
@@ -188,7 +197,9 @@
     gap: 8px 10px !important;
     overflow: visible !important;
   }
-  .lb-wrap .lb-toolbar .lb-limit:has(.h100-vehicle-select) {
-    grid-column: 1 / -1 !important;
+  .lb-wrap .lb-toolbar.hof-toolbar-primary .lb-limit:has(.hof-vehicle-select),
+  .lb-wrap .lb-toolbar.hof-toolbar-primary .lb-limit:has(.lb-nick-input),
+  .lb-wrap .lb-toolbar .lb-limit:has(.hof-vehicle-select, .h100-vehicle-select, .mark3-vehicle-select, .lb-nick-input) {
+    grid-column: 1 / -1;
   }
 }

@@ -120,12 +120,12 @@ const SHELL_PARAM_KEYS: Readonly<Record<string, string>> = {
 }
 
 const RESEARCH_PARAM_KEYS: Readonly<Record<string, string>> = {
-  reloadTime: 'gunShellReloadTime', aimingTime: 'gunAimingTime', power: 'enginePower',
+  reloadTime: 'gunShellReloadTime', aimingTime: 'gunAimingTime', shotDispersionRadius: 'gunShotDispersionRadius', power: 'enginePower',
   maxHealth: 'maxHealth', rotationSpeed: 'turretRotationSpeed', weight: 'weight',
   fireStartingChance: 'engineFireStartingChance', circularVisionRadius: 'circularVisionRadius',
 }
 
-function encyclopediaParamKey(path: string) {
+export function encyclopediaParamKey(path: string) {
   if (Object.hasOwn(TANK_PARAM_KEYS, path)) return TANK_PARAM_KEYS[path]
   const pitch = pitchPathField(path)
   if (pitchField(pitch ?? '') === 'min') return 'gunPitchUpLimit'
@@ -135,6 +135,8 @@ function encyclopediaParamKey(path: string) {
   if (/^engines\..+\.power$/.test(path)) return 'enginePower'
   if (/^engines\..+\.fire_chance$/.test(path)) return 'engineFireStartingChance'
   const research = /^research\.(?:module|gun|turret):.+\.stats\.([^.]+)$/.exec(path)
+  if (research?.[1] === 'rotationSpeed' && path.startsWith('research.gun:')) return 'gunTraverseSpeed'
+  if (research?.[1] === 'rotationSpeed' && path.startsWith('research.module:chassis/')) return 'chassiRotationSpeed'
   if (research && Object.hasOwn(RESEARCH_PARAM_KEYS, research[1])) return RESEARCH_PARAM_KEYS[research[1]]
   return undefined
 }

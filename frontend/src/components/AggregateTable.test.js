@@ -2,6 +2,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import AggregateTable from './AggregateTable.vue'
 
 vi.mock('vue-i18n', () => ({
@@ -100,5 +101,19 @@ describe('AggregateTable sorting', () => {
     expect(rows.at(0).text()).toContain('Player1')
     expect(rows.at(1).text()).toContain('Player2')
     expect(rows.at(2).text()).toContain('Player10')
+  })
+
+  it('tablewrap 支持键盘横滚，scroll-hint 仅在实际横向溢出时显示', async () => {
+    const wrapper = mountTable()
+    const wrap = wrapper.get('.tablewrap')
+    expect(wrap.attributes('tabindex')).toBe('0')
+    expect(wrapper.find('.scroll-hint').exists()).toBe(false)
+    Object.defineProperty(wrap.element, 'clientWidth', { value: 360, configurable: true })
+    Object.defineProperty(wrap.element, 'scrollWidth', { value: 640, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    const hint = wrapper.get('.scroll-hint')
+    expect(wrap.attributes('aria-describedby')).toBe(hint.attributes('id'))
+    wrapper.unmount()
   })
 })

@@ -1,0 +1,29 @@
+{
+  "schema": "wg-sample-lock-v1",
+  "sample_id": "wg-steam-win-11220-7030987145872185581",
+  "selection": {
+    "profile": "wg-win-dvpl-v1",
+    "channel": "steam-international-windows",
+    "app_id": "444200",
+    "depot_id": "444202",
+    "depot_manifest_id": "7030987145872185581",
+    "steam_build_id": "26588673",
+    "documented_client_version": "11.22.0.1379_7407169 release/11.22.0",
+    "overlays": []
+  },
+  "lock_state": "unverified",
+  "identity": null,
+  "identity_sha256": null,
+  "source_proof": null,
+  "validation": {
+    "state": "not_run",
+    "tool_identity_sha256": null,
+    "report_sha256": null
+  },
+  "blockers": [
+    "SAMPLE_UNAVAILABLE",
+    "REAL_SAMPLE_BYTES_NOT_CAPTURED",
+    "INPUT_IDENTITY_NOT_MEASURED",
+    "END_TO_END_NOT_RUN"
+  ]
+}

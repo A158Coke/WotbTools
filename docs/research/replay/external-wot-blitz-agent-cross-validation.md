@@ -6,8 +6,8 @@
 >
 > **Two immutable snapshots are used below and must not be conflated:**
 >
-> - **Released artifact snapshot** (what this repo actually consumes): tag **`v0.3.8`** = commit
->   `f35baa46ec4d069c8d68cfad66cafcd166e0a492`, pinned in `deploy/agent/source.json`.
+> - **Released artifact snapshot (at the 2026-10-02 cross-validation point)**: tag **`v0.3.8`** = commit
+>   `f35baa46ec4d069c8d68cfad66cafcd166e0a492` (the production artifact pinned at that time; for the current production pin, see `deploy/agent/source.json`).
 > - **Research source snapshot** (documents quoted below): commit
 >   `e37e6a7d9ce93adb289ba13d6b25aa5aa47fe7ed`
 >   - `回放射击事件逆向分析.md` blob `eb838731730d09d8db3ae5a2b3e45a6925dc7613`
@@ -410,7 +410,7 @@ Snapshots (immutable, as declared at the top of this document):
 
 | Role | Identifier |
 |---|---|
-| released artifact consumed by this repo | tag `v0.3.8` = `f35baa46ec4d069c8d68cfad66cafcd166e0a492` (older: this repo previously pinned `v0.3.1` = `b64bfd13…`), pinned in `deploy/agent/source.json` |
+| released artifact snapshot at the 2026-10-02 cross-validation point | tag `v0.3.8` = `f35baa46ec4d069c8d68cfad66cafcd166e0a492` (older: previously pinned `v0.3.1` = `b64bfd13…`; for the current production pin, see `deploy/agent/source.json`) |
 | research source quoted below | commit `e37e6a7d9ce93adb289ba13d6b25aa5aa47fe7ed`; doc blobs listed at the top |
 | original 2026-09-26 review | `回放射击事件逆向分析.md` blob `2dca7b66…`; `WI射击参数与命中位置分析.md` blob `b0cd657e…` (this one is still current) |
 
@@ -433,9 +433,9 @@ configuration-selection tiering in §7 lives in the same crate's server-side glu
 - `crates/replay-core/src/replay/filter.rs`
 - `src/wargaming/tank_configs.rs`, `src/wargaming/playback_viewer.rs` (loadout selection tiers, §7)
 
-Note on the pinned artifact: the facet additions cited in §10 (`HitNotice` / `Health` events, raw poses
-and turret observations, unclamped HP, `roster_complete`) landed in `v0.3.5`–`v0.3.8`, so they **are**
-part of the currently pinned `v0.3.8` artifact — but this document's candidates still require *local*
-reproduction, and nothing here is promoted by that release.
+Note on the 2026-10-02 pinned artifact snapshot: the facet additions cited in §10 (`HitNotice` / `Health` events, raw poses
+and turret observations, unclamped HP, `roster_complete`) landed in `v0.3.5`–`v0.3.8`, so they **were**
+part of the `v0.3.8` artifact pinned at that cross-validation point (current production pin is tracked in `deploy/agent/source.json`) — and this document's candidates still require *local*
+reproduction, with nothing here promoted by that release.
 
 The external repository is evidence/provenance only. WotbTools evidence grades remain governed by this archive's controlled-replay rules.

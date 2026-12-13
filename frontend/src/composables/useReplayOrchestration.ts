@@ -1,11 +1,13 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { REPLACE_DECLINED } from '../shared/onboarding.js'
+import { getScrollRoot } from '../shared/scrollRoot.js'
 import { loadOfficialDemo } from '../replay-local/demo.js'
 import { mapLabel } from '../utils/helpers.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from './useFeatureGate.js'
 import { useAuth } from './useAuth.js'
+import { replayLab } from '../testing/bridge.js'
 import { useMountedWhenActive } from './useMountedWhenActive.js'
 import { useReplayViewerClockBridge } from './useReplayViewerClockBridge.js'
 import { showToast } from './useToast.js'
@@ -56,6 +58,7 @@ export function useReplayViewerState(
 
 const activeCapability = workspace.activeWorkspaceTab
 const canUseDemoCapabilities = computed(() => authenticated.value || isDemoSelection.value)
+const canUse3DPlayback = computed(() => canUseDemoCapabilities.value || !!replayLab?.allows(workspace.currentTargetFile.value))
 const VIEWER_CAPS = new Set(['playback', '3d', 'events'])
 const viewerActive = computed(() => VIEWER_CAPS.has(activeCapability.value))
 const viewerMode = computed(() => (activeCapability.value === '3d' ? '3d' : '2d'))
@@ -63,7 +66,7 @@ const activeTab = computed(() => (viewerActive.value ? 'replay' : activeCapabili
 const viewerMounted = useMountedWhenActive(() => viewerActive.value)
 const playbackMounted = useMountedWhenActive(() => activeCapability.value === 'playback' || activeCapability.value === 'events')
 const threeMounted = useMountedWhenActive(() =>
-  canUseDemoCapabilities.value && activeCapability.value === '3d' && threeAvailability.value.available)
+  canUse3DPlayback.value && activeCapability.value === '3d' && threeAvailability.value.available)
 const shotsMounted = useMountedWhenActive(() => canUseDemoCapabilities.value && activeCapability.value === 'shots')
 const eventsMounted = useMountedWhenActive(() => canUseDemoCapabilities.value && viewerActive.value)
 const aiMounted = useMountedWhenActive(() =>
@@ -120,7 +123,7 @@ const showBattlePicker = computed(() => {
   const cap = activeCapability.value
   if (cap === 'data' || !battleOptions.value.length) return false
   if (viewerActive.value) {
-    if (viewerMode.value === '3d') return canUseDemoCapabilities.value && threeAvailability.value.available && !threeLoadError.value
+    if (viewerMode.value === '3d') return canUse3DPlayback.value && threeAvailability.value.available && !threeLoadError.value
     if (cap === 'events') return canUseDemoCapabilities.value && !eventsLoadError.value
     return !playbackLoadError.value
   }
@@ -151,7 +154,7 @@ function switchCapability(key: string, pushHistory: boolean): void {
 
 const {
   playbackSeek, playbackSeekRequest, pending3dSeek,
-  setViewerMode, applyCapabilityFromRoute, onEventSeek, resetViewerClockBridge,
+  setViewerMode, applyCapabilityFromRoute, onEventSeek, resetViewerClockBridge, clearPlaybackSeek,
 } = useReplayViewerClockBridge({ viewerMode, activeCapability, switchCapability })
 
 const sceneFacet = computed(() => {
@@ -166,6 +169,11 @@ async function viewIn2d(sec: number): Promise<void> {
   playbackSeek.value = null
   await nextTick()
   playbackSeek.value = sec
+}
+
+function openKeyMomentPlayback(): void {
+  clearPlaybackSeek()
+  void setCapability('playback')
 }
 
 watch(targetFile, () => resetViewerClockBridge())
@@ -185,7 +193,7 @@ async function setCapability(key: string): Promise<void> {
 
 return {
   capabilityOptions: REPLAY_WORKSPACE_CAPABILITY_OPTIONS,
-  activeCapability, canUseDemoCapabilities, viewerActive, viewerMode, activeTab,
+  activeCapability, canUseDemoCapabilities, canUse3DPlayback, viewerActive, viewerMode, activeTab,
   viewerMounted, playbackMounted, threeMounted, shotsMounted, eventsMounted, aiMounted,
   playbackLoadError, threeLoadError, shotsLoadError, aiLoadError, eventsLoadError, retryPane,
   currentBattleId, battleOptions, onBattleSelect, targetFile,
@@ -194,7 +202,7 @@ return {
   failedReplayCount, acknowledgedResult, partialFailureVisible,
   showBattlePicker, battlePickerTestId, viewFor,
   playbackSeek, playbackSeekRequest, viewerShotFacet, viewerKillFacet,
-  viewIn2d, pending3dSeek, onTabSelect, setViewerMode, applyCapabilityFromRoute, onEventSeek, setCapability,
+  viewIn2d, openKeyMomentPlayback, pending3dSeek, onTabSelect, setViewerMode, applyCapabilityFromRoute, onEventSeek, setCapability,
   threeAvailability, aiAvailability,
 }
 }
@@ -211,12 +219,22 @@ function activePaneEl(): Element | null {
   return root?.querySelector?.(`[data-testid="${id}"]`) ?? null
 }
 
+function containerBounds(): { top: number; bottom: number; height: number } {
+  const scrollRoot = getScrollRoot()
+  if (scrollRoot && scrollRoot.clientHeight > 0) {
+    const rect = scrollRoot.getBoundingClientRect()
+    return { top: rect.top, bottom: rect.top + scrollRoot.clientHeight, height: scrollRoot.clientHeight }
+  }
+  const height = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 0
+  return { top: 0, bottom: height, height }
+}
+
 function centerReplayPane(): void {
   const pane = activePaneEl()
   if (!pane || typeof pane.scrollIntoView !== 'function') return
   const rect = pane.getBoundingClientRect()
-  const viewportH = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 0
-  const tallerThanViewport = viewportH > 0 && rect.height > viewportH
+  const bounds = containerBounds()
+  const tallerThanViewport = bounds.height > 0 && rect.height > bounds.height
   pane.scrollIntoView({ block: tallerThanViewport ? 'start' : 'center' })
 }
 
@@ -226,10 +244,27 @@ const PANE_PLACEHOLDER_SELECTOR = '[data-pane-placeholder="true"]'
 let centerToken = 0
 let centerObserver: ResizeObserver | null = null
 let centerMutationObserver: MutationObserver | null = null
+let detachCenterCancel: (() => void) | null = null
 function cancelPendingCenter() {
   centerToken += 1
   centerObserver?.disconnect?.()
   centerObserver = null
+  centerMutationObserver?.disconnect?.()
+  centerMutationObserver = null
+  detachCenterCancel?.()
+  detachCenterCancel = null
+}
+function armUserCancelForCenter() {
+  if (detachCenterCancel || typeof document === 'undefined') return
+  const onUserInput = () => cancelPendingCenter()
+  document.addEventListener('pointerdown', onUserInput, { capture: true, passive: true })
+  document.addEventListener('mousedown', onUserInput, { capture: true, passive: true })
+  document.addEventListener('wheel', onUserInput, { capture: true, passive: true })
+  detachCenterCancel = () => {
+    document.removeEventListener('pointerdown', onUserInput, true)
+    document.removeEventListener('mousedown', onUserInput, true)
+    document.removeEventListener('wheel', onUserInput, true)
+  }
 }
 function paneIsReady(pane: Element | null): boolean {
   if (initialLoading.value) return false
@@ -239,7 +274,7 @@ function paneIsReady(pane: Element | null): boolean {
 function scheduleCenterWhenLaidOut(): void {
   const token = centerToken
   let centeredPlaceholder = false
-  let placeholderTop: number | null = null
+  let placeholderRect: { top: number; bottom: number } | null = null
   const tryOnce = () => {
     if (token !== centerToken) return true
     const pane = activePaneEl()
@@ -248,11 +283,20 @@ function scheduleCenterWhenLaidOut(): void {
       if (!centeredPlaceholder) {
         centerReplayPane()
         centeredPlaceholder = true
-        placeholderTop = pane.getBoundingClientRect().top
+        const rect = pane.getBoundingClientRect()
+        placeholderRect = { top: rect.top, bottom: rect.bottom }
       }
       return false
     }
-    if (placeholderTop !== null && Math.abs(pane.getBoundingClientRect().top - placeholderTop) < 2) {
+    const rect = pane.getBoundingClientRect()
+    const bounds = containerBounds()
+    const overflowsContainer = bounds.height > 0 && (rect.bottom > bounds.bottom + 1 || rect.top < bounds.top - 1)
+    if (
+      placeholderRect !== null
+      && Math.abs(rect.top - placeholderRect.top) < 2
+      && Math.abs(rect.bottom - placeholderRect.bottom) < 2
+      && !overflowsContainer
+    ) {
       cancelPendingCenter()
       return true
     }
@@ -263,30 +307,28 @@ function scheduleCenterWhenLaidOut(): void {
   if (tryOnce()) return
   const pane = activePaneEl()
   if (!pane || typeof ResizeObserver === 'undefined') return
-  centerObserver = new ResizeObserver(() => {
-    if (tryOnce()) { centerObserver?.disconnect?.(); centerObserver = null }
+  armUserCancelForCenter()
+  const ro = new ResizeObserver(() => {
+    if (tryOnce()) ro.disconnect()
   })
-  centerObserver.observe(pane)
+  centerObserver = ro
+  ro.observe(pane)
   if (typeof MutationObserver !== 'undefined') {
-    centerMutationObserver?.disconnect?.()
-    centerMutationObserver = new MutationObserver(() => {
-      if (tryOnce()) { centerMutationObserver?.disconnect?.(); centerMutationObserver = null }
+    const mo = new MutationObserver(() => {
+      if (tryOnce()) mo.disconnect()
     })
-    centerMutationObserver.observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-pane-ready'] })
+    centerMutationObserver = mo
+    mo.observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-pane-ready'] })
   }
 }
 
 watch(activeCapability, (cap) => {
   cancelPendingCenter()
-  centerMutationObserver?.disconnect?.()
-  centerMutationObserver = null
   if (!REPLAY_CAPABILITIES.has(cap)) return
   nextTick(scheduleCenterWhenLaidOut)
 }, { immediate: true })
 onBeforeUnmount(() => {
   cancelPendingCenter()
-  centerMutationObserver?.disconnect?.()
-  centerMutationObserver = null
 })
 
   return { workspaceContentEl }

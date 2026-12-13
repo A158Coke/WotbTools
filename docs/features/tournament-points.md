@@ -1,6 +1,6 @@
 # 联赛积分榜与截图统计
 
-主维护语言：中文；英文翻译待补。HTTP 形状以 `contracts/http/openapi.yaml` 为唯一来源。
+HTTP 形状以 `contracts/http/openapi.yaml` 为唯一来源。
 
 ## 页面与权限
 
@@ -22,7 +22,7 @@
 [浅色](../assets/tournament-admin/classic-tournament-points-config-locked.png)。
 截图来自本地浏览器测试夹具，展示锁定态；账号、赛事与分值均为测试数据。
 
-公开入口为主导航「联赛积分榜」，位于「坦克百科」下方；手机端经顶栏菜单打开侧滑抽屉进入（无底部导航栏）。页面、浏览器标题及 Excel/PDF 导出名称共用三语标题，原有 `?view=tournament-points` 深链保持有效。管理页面及业务/图片识别接口要求独立的 `tournament-admin` realm role；`wotbtools-admin` 在 Keycloak 中通过复合角色继承它，应用不把全站角色作为联赛权限旁路。联赛管理员不具有用户管理、名人堂审核或其它管理权限。所有有联赛权限的管理员共享同一份当天草稿；公开接口不返回草稿、未发布军团、小组截图或识别材料。
+公开入口为主导航「联赛积分榜」，位于「坦克百科」下方；手机端经顶栏菜单打开侧滑抽屉进入（无底部导航栏）。页面、浏览器标题及 Excel/PDF 导出名称共用三语标题，原有 `?view=tournament-points` 深链保持有效。管理页面及业务/图片识别接口要求独立的 `tournament-admin` realm role；`wotbtools-admin` 在 Keycloak 中通过复合角色继承它，积分赛接口不把全站角色单独作为权限旁路。联赛管理员不具有用户管理、名人堂审核或内容管理权限；同属联赛域的联赛直播回放目录（`/api/admin/tournament-broadcasts/**`）由联赛管理员与全站管理员共同维护（与名人堂域相同的 `hasAnyRole` 写法）。所有有联赛权限的管理员共享同一份当天草稿；公开接口不返回草稿、未发布军团、小组截图或识别材料。
 
 角色由 `infra/tofu/keycloak/roles.tf` 管理，随 Keycloak owner 发布创建，不是默认角色。为具体用户分配角色需在 Keycloak 的用户角色映射中操作；重新登录后新 token 才携带新权限。前端侧栏、手机「更多」、业务 `/api/admin/tournaments/**` 和独立 AI 截图识别入口使用相同的角色边界。
 
@@ -54,7 +54,7 @@
 
 管理员接口为 `GET/PUT/DELETE /api/admin/tournaments/rules/default`、直接编辑全套默认的 `PUT /api/admin/tournaments/rules/default/configuration` 和 `GET /api/admin/tournaments/{eventId}/rule-source`，沿用 `tournament-admin` 权限。新增状态独立返回，原有赛事和日期响应格式保持兼容。现有赛事列表增加 `X-Tournament-Default-Rules: 1` 响应头；新前端通过 HEAD 该已知路径检测能力，旧后端没有响应头时隐藏新增功能，权限和服务错误正常显示，不把未知接口的服务器错误伪装为正常降级。
 
-Android 的两个受信任 origin 由现有 Caddy CORS 配置允许 HEAD 并暴露上述响应头；须部署业务后端及网关后再验证新客户端。此改动不放宽 origin 或身份权限，包内前端随 3.1.0 候选版本提供，不改变 Native Bridge 或既有强制更新门槛。
+Android 的两个受信任 origin 由现有 Caddy CORS 配置允许 HEAD 并暴露上述响应头；须部署业务后端及网关后再验证客户端。该配置不放宽 origin 或身份权限，不改变 Native Bridge 或既有强制更新门槛。
 
 ### 首次部署初始化
 
@@ -95,7 +95,7 @@ AI 负责识别原始排名；唯一算分实现位于业务后端，按规则�
 
 公开榜单以赛事标题框展示年份、区服与季赛，右侧仅有参赛军团数及已发布比赛日。军团数为当前公开榜单的 `rows.length`，已发布比赛日为已返回 `days` 中 `published` 为 true 的数量；两项在前端随榜单派生，不新增接口请求、数据库读取或整表排名计算。未添加最高积分、并列名次提示或前三名模块。
 
-公开榜单、管理员预览及导入预览共用按轮分组的两级表头及强调色下划线，总分与轮总分保持各自原列位置，保留所有日分、轮总分、官方排名和行顺序。宽表在自身区域滚动，表头与军团列固定；Showcase 与 Classic 共用结构并使用语义配色。赛事标题框及参赛军团数、已发布比赛日摘要仍仅在公开页展示；管理员预览仍包含共享草稿，Excel/PDF 的数据投影、导出入口与导出契约保持原样。
+公开榜单、管理员预览及导入预览共用按轮分组的两级表头及强调色下划线，总分与轮总分保持各自原列位置，保留所有日分、轮总分、官方排名和行顺序。宽表在自身区域滚动，表头与军团列固定；四季主题共用结构并使用语义配色。赛事标题框及参赛军团数、已发布比赛日摘要仍仅在公开页展示；管理员预览仍包含共享草稿，Excel/PDF 的数据投影、导出入口与导出契约保持原样。
 
 ## CSV 积分导入与持续更新
 

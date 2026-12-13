@@ -1,0 +1,69 @@
+# Move into .github/workflows only after maintainers approve the artifact channel.
+name: Windows preview package (artifact only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996 # v6
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Fetch pinned Agent WASM
+        shell: bash
+        run: bash scripts/fetch-agent-wasm.sh
+      - name: Build shared frontend and verify the host policy
+        shell: pwsh
+        working-directory: frontend
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+          VITE_ASSET_BASE_URL: https://assets.wotbtools.com
+          VITE_BATTLE_DATA_COLLECTOR_ENABLED: 'true'
+        run: |
+          $env:SOURCE_DATE_EPOCH = (git log -1 --format=%ct).Trim()
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $hostDir = '../docs/research/testing/3d-perf-728/windows/electron'
+          node --test "$hostDir/hosted-policy.test.cjs" "$hostDir/protocol.test.cjs"
+      - name: Package and verify ZIP checksum
+        shell: pwsh
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $electronZip = Join-Path $env:RUNNER_TEMP 'electron-v45.6.1-win32-x64.zip'
+          $rcEdit = Join-Path $env:RUNNER_TEMP 'rcedit-x64.exe'
+          curl.exe --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --output $electronZip 'https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-win32-x64.zip'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          curl.exe --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --output $rcEdit 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./docs/research/testing/3d-perf-728/windows/electron/package-preview.ps1 -Hosted -ElectronArchive $electronZip -RcEditPath $rcEdit -FrontendDist ./frontend/dist -FrontendSource $env:BUILD_COMMIT -Destination ./preview-out
+          $expected = (Get-Content -Raw ./preview-out/SHA256SUMS.txt).Split(' ')[0]
+          $archive = Get-Item ./preview-out/WoTBTools-Windows-x64-Online-Preview.zip
+          if ((Get-FileHash -LiteralPath $archive.FullName).Hash -ne $expected) { throw 'Preview checksum mismatch' }
+      - name: Store unsigned preview artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-x64-online-preview-${{ github.sha }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          path: |
+            preview-out/WoTBTools-Windows-x64-Online-Preview.zip
+            preview-out/SHA256SUMS.txt

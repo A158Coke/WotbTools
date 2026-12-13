@@ -261,7 +261,7 @@ async function runAuthCapabilityScenario(env, scenario) {
         { label: 'armor scene received the selected shot' })
       const scene = await page.evaluate('window.__wsArmorScene')
       check(failures, scene.tank === 2 && scene.shooter === 1, `armor scene tank context lost: ${JSON.stringify(scene)}`)
-      const expected = { view: 'agent-armor', tank: '2', shooter: '1', config: '1', shell: '2', shot: '1', world: '1', heatmap: '1' }
+      const expected = { view: 'agent-armor', tank: '2', shooter: '1', config: '1', scfg: '0', shell: '2', shot: '1', world: '1', heatmap: '1' }
       check(failures, Object.entries(expected).every(([key, value]) => scene.query[key] === value),
         `armor scene query lost: ${JSON.stringify(scene.query)}`)
       check(failures, scene.shot.target_eid === 8 && scene.shot.shooter_eid === 7,

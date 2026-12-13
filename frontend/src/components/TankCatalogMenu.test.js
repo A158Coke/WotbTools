@@ -122,17 +122,27 @@ describe('TankCatalogMenu（坦克百科 / 装甲查看器选车共用）', () =
     wrapper.unmount()
   })
 
-  it('compact：筛选 chips + sheet，四个筛选控件在 dialog 内', async () => {
+  it('compact：高频筛选常驻行内 + 已生效 chip + 原地展开次要筛选（无遮屏 Sheet）', async () => {
     layout.compact = true
     const wrapper = mountMenu({ filters: { q: '', tier: '10', nation: '', type: '', sort: 'name' } })
-    expect(wrapper.find('[data-testid="filter-chip"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="tank-filters"]').exists()).toBe(false)
-    await wrapper.find('[data-testid="filter-toggle"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[role="dialog"] [data-testid="tank-filters"]').exists()).toBe(true)
-    for (const id of ['tp-tier', 'tp-nation', 'tp-type', 'tp-sort']) {
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tank-filters-primary"]').exists()).toBe(true)
+    for (const id of ['tp-tier', 'tp-nation', 'tp-type']) {
       expect(wrapper.find(`#${id}`).exists()).toBe(true)
     }
+    expect(wrapper.find('[data-testid="filter-chip"][data-key="tier"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="tank-filters"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="filter-toggle"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tank-filters"]').exists()).toBe(true)
+    for (const id of ['tp-category', 'tp-sort']) {
+      expect(wrapper.find(`#${id}`).exists()).toBe(true)
+    }
+    expect(wrapper.find('details.catalog-details').exists()).toBe(false)
+    await wrapper.find('#tp-sort').setValue('hp')
+    expect(wrapper.emitted('update:filters')?.at(-1)?.[0].sort).toBe('hp')
     wrapper.unmount()
   })
 
@@ -145,9 +155,9 @@ describe('TankCatalogMenu（坦克百科 / 装甲查看器选车共用）', () =
     wrapper.unmount()
   })
 
-  it('机动 opt-in：同一模态内切换筛选，保留搜索、结果节点和隐藏草稿，完成后才允许确认', async () => {
+  it('机动多选 dialog：原地展开更多筛选保持结果列表与批量栏可见，保留搜索与隐藏草稿，确认才提交', async () => {
     layout.compact = true
-    const wrapper = mountMenu({ layout: 'dialog', inlineFilters: true, multiple: true })
+    const wrapper = mountMenu({ layout: 'dialog', multiple: true })
     await wrapper.get('#tp-search').setValue('e100')
     await wrapper.get('[data-tank-id="3"]').trigger('click')
     const results = wrapper.get('.tp-results').element
@@ -156,78 +166,53 @@ describe('TankCatalogMenu（坦克百科 / 装甲查看器选车共用）', () =
     await wrapper.get('[data-testid="filter-toggle"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="catalog-filter-panel"]').isVisible()).toBe(true)
-    expect(wrapper.get('.tp-results').isVisible()).toBe(false)
-    expect(wrapper.get('.tc-bulk-bar').isVisible()).toBe(false)
-    expect(document.activeElement?.getAttribute('data-testid')).toBe('filter-sheet-done')
-    await wrapper.get('#tp-nation [data-value="ussr"]').trigger('click')
-    await wrapper.get('[data-testid="filter-sheet-done"]').trigger('click')
+    expect(wrapper.find('[data-testid="catalog-filter-panel"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="tank-filters"]').isVisible()).toBe(true)
+    expect(wrapper.get('.tp-results').isVisible()).toBe(true)
+    expect(wrapper.get('.tc-bulk-bar').isVisible()).toBe(true)
+    await wrapper.get('#tp-tier').setValue('5')
     await flushPromises()
     expect(wrapper.get('.tp-results').element).toBe(results)
     expect(wrapper.get('#tp-search').element.value).toBe('e100')
     expect(wrapper.get('.tc-bulk-bar').text()).toContain('"hidden":1')
-    expect(document.activeElement).toBe(toggle)
     expect(wrapper.emitted('confirm')).toBeUndefined()
+    await wrapper.get('[data-testid="filter-toggle"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="tank-filters"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(toggle)
     await wrapper.get('.tc-bulk-bar button:last-of-type').trigger('click')
     expect(wrapper.emitted('confirm')[0][0].map(tank => tank.id)).toEqual([3])
     wrapper.unmount()
   })
 
-  it.each(['done', 'escape'])('筛选按钮未获得焦点时直接激活，%s 仍把焦点还给实际按钮', async exit => {
+  it('compact 次要筛选区按 Escape 原地收起、把焦点还给切换按钮且不冒泡给外层弹窗（装甲与机动一致无 Sheet）', async () => {
     layout.compact = true
-    const wrapper = mountMenu({ layout: 'dialog', inlineFilters: true })
-    try {
-      const search = wrapper.get('#tp-search')
-      const toggle = wrapper.get('[data-testid="filter-toggle"]')
-      search.element.focus()
-      expect(document.activeElement).toBe(search.element)
-      await toggle.trigger('click')
-      await flushPromises()
-      const done = wrapper.get('[data-testid="filter-sheet-done"]')
-      expect(document.activeElement).toBe(done.element)
-      if (exit === 'done') await done.trigger('click')
-      else done.element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-      await flushPromises()
-      expect(wrapper.get('[data-testid="catalog-filter-panel"]').isVisible()).toBe(false)
-      expect(document.activeElement).toBe(toggle.element)
-    } finally { wrapper.unmount() }
-  })
-
-  it('机动子面板 Escape 不传给外层；未显式启用的 dialog 仍使用 Sheet', async () => {
-    layout.compact = true
-    const wrapper = mountMenu({ layout: 'dialog', inlineFilters: true })
-    await wrapper.get('[data-testid="filter-toggle"]').trigger('click')
+    const wrapper = mountMenu({ layout: 'dialog' })
     const outer = vi.fn()
     window.addEventListener('keydown', outer)
-    wrapper.get('[data-testid="filter-sheet-done"]').element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    await flushPromises()
-    expect(outer).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-testid="catalog-filter-panel"]').isVisible()).toBe(false)
-    window.removeEventListener('keydown', outer)
-    wrapper.unmount()
+    try {
+      const toggle = wrapper.get('[data-testid="filter-toggle"]')
+      await toggle.trigger('click')
+      await flushPromises()
+      const sort = wrapper.get('#tp-sort')
+      sort.element.focus()
+      sort.element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await flushPromises()
+      expect(outer).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="tank-filters"]').exists()).toBe(false)
+      expect(document.activeElement).toBe(toggle.element)
+    } finally {
+      window.removeEventListener('keydown', outer)
+      wrapper.unmount()
+    }
+
     const armor = mountMenu({ layout: 'dialog' })
     await armor.get('[data-testid="filter-toggle"]').trigger('click')
     await flushPromises()
-    expect(armor.find('[role="dialog"] [data-testid="tank-filters"]').exists()).toBe(true)
+    expect(armor.find('[role="dialog"]').exists()).toBe(false)
+    expect(armor.find('[data-testid="tank-filters"]').exists()).toBe(true)
     expect(armor.find('[data-testid="catalog-filter-panel"]').exists()).toBe(false)
     armor.unmount()
-  })
-
-  it('compact 筛选 sheet：焦点进入 sheet，Escape 关闭 sheet 并把焦点还给筛选按钮', async () => {
-    layout.compact = true
-    const wrapper = mountMenu({ filters: { q: '', tier: '10', nation: '', type: '', sort: 'name' } })
-    const toggle = wrapper.find('[data-testid="filter-toggle"]').element
-    toggle.focus()
-    toggle.click()
-    await flushPromises()
-    const sheet = wrapper.find('[role="dialog"]')
-    expect(sheet.exists()).toBe(true)
-    expect(sheet.element.contains(document.activeElement)).toBe(true)
-    document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    await flushPromises()
-    expect(wrapper.find('[data-testid="tank-filters"]').exists()).toBe(false)
-    expect(document.activeElement).toBe(toggle)
-    wrapper.unmount()
   })
 
   it('non-compact 筛选区：Escape 不拦截，继续冒泡给外层弹窗', async () => {
@@ -261,13 +246,18 @@ describe('TankCatalogMenu（坦克百科 / 装甲查看器选车共用）', () =
     expect(wrapper.emitted('update:filters')?.at(-1)?.[0].type).toBe('')
     wrapper.unmount()
   })
-  it('类别参与组合和重置，筛选不触发选车', async () => {
+
+  it('compact 类别参与组合和重置，筛选不触发选车', async () => {
     layout.compact = true
     const tanks = TANKS.map((tank, index) => ({ ...tank, category: index === 2 ? 'collector' : 'regular' }))
     const wrapper = mountMenu({ tanks })
     await wrapper.find('[data-testid="filter-toggle"]').trigger('click')
     await flushPromises()
-    await wrapper.find('#tp-category [data-value="collector"]').trigger('click')
+    const categoryChoice = wrapper.findComponent({ name: 'TankCatalogChoice', props: {} })
+    const choices = wrapper.findAllComponents({ name: 'TankCatalogChoice' })
+    const cat = choices.find(component => component.props('kind') === 'category') ?? categoryChoice
+    cat.vm.$emit('update:modelValue', 'collector')
+    await flushPromises()
     expect(wrapper.findAll('[data-testid="tank-card"]').map(card => card.find('.tp-card-name').text())).toEqual(['E 100'])
     expect(wrapper.emitted('select')).toBeUndefined()
     expect(wrapper.emitted('update:filters').at(-1)[0].category).toBe('collector')

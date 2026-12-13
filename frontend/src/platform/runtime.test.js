@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ANDROID_APP_ORIGIN, ANDROID_ASSET_BASE, PRODUCTION_API_ORIGIN, resolveApiUrl } from './runtime.js'
+import { ANDROID_APP_ORIGIN, ANDROID_ASSET_BASE, PRODUCTION_API_ORIGIN, resolveApiUrl, viewerPowerPreference } from './runtime.js'
 import { isAndroidApp } from '../composables/usePlatformBridge.js'
 import { assetProvider } from '../scene/assetProvider.js'
 import { apiFetch } from '../utils/http.js'
@@ -11,6 +11,15 @@ vi.mock('../composables/useFeatureGate.js', () => ({ useFeatureGate: () => ({
   availability: () => gate,
 }) }))
 afterEach(() => { gate.available = true; gate.pending = false; gate.interactive.mockClear(); vi.unstubAllEnvs(); vi.unstubAllGlobals() })
+it.each([
+  ['wotbtools://app/', 'high-performance'],
+  ['https://wotbtools.com/', 'default'],
+  [ANDROID_APP_ORIGIN, 'default'],
+  ['wotbtools://other/', 'default'],
+])('selects the viewer GPU preference for %s', (url, expected) => {
+  expect(viewerPowerPreference(new URL(url))).toBe(expected)
+})
+
 describe('Android local resource / remote service boundary', () => {
   it('preserves Web same-origin requests', () => {
     vi.stubEnv('MODE', 'production')

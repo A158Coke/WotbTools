@@ -38,8 +38,14 @@ export const PBR_FRAG = `
     uniform bool opaque;
     uniform vec2 resolution;
     uniform float metersPerUnit;   // 视空间单位 → 米（场景原生米制，恒为 1，保留 uniform 兼容热力图管线）
-    uniform sampler2D spacedArmorBuffer;   // R=外部/间隙甲 thickness/penetration, alpha!=0 表示有覆盖
-    uniform highp sampler2D spacedArmorDepth; // 深度（HE 溅射用）
+    uniform sampler2D spacedArmorBuffer;   // R=外部/间隙甲 thickness/penetration, B=模块 flat, alpha!=0 表示有覆盖
+    uniform highp sampler2D spacedArmorDepth; // 最近一层间隙甲/模块的深度（HE 溅射用）
+    uniform highp sampler2D spacedSecondDepth; // 第二近层的深度（HEAT 逐 gap 衰减用）
+    uniform float spacedSecondValid;           // 0 = 未渲染第二层（回放/旧路径），退回单 gap 衰减
+    // 最近层/第二近层各自的消耗（层选择 pass 写入）：R=该层总消耗/P（模块 flat 也计入 R）。
+    uniform sampler2D spacedLayerNear;
+    uniform sampler2D spacedLayerSecond;
+    uniform float spacedLayersValid;           // 0 = 无层消耗通道（回放/8 位回退），按聚合厚度回退
     uniform sampler2D spacedStateBuffer;      // RT1 状态通道：R=首层跳弹标志, G=续飞结果编码
     uniform float spacedSatGuard;
     // 辅助 RT 在整幅画面里的归一化矩形（x0,y0,w,h，原点左下）：3D 回放按目标屏幕矩形分配
@@ -240,14 +246,62 @@ export const PBR_FRAG = `
               }
               penChance = 0.0;
             } else {
-              // HEAT gap decay：与 penetration.js 同一 0.5/m；概率区间同样衰减。
-              // RT0 深度只保留最近覆盖层→主甲的总距离，多层前置时这里是
-              // 1−0.5·Σd（卡片是逐 gap 乘积，严格更小）；精确需要逐层有序
-              // 深度/depth peeling，与多间隙层 CDF 同一 RT0 限制（已知近似）。
-              float gapLoss = max(0.0, 1.0 - 0.5 * distArmor);
-              pMin *= gapLoss;
-              pMax *= gapLoss;
-              rem -= 0.5 * rem * distArmor;
+              // HEAT gap decay：与 penetration.js 同一 0.5/m，并按同一顺序重放：
+              //   剩余 = P − c1; ×f(gap1); − c2; ×f(gap2); − 其余聚合厚度
+              // c1/c2 = 最近层/第二近层各自的总消耗（层选择 pass 的 R 通道；模块 flat 已含在 R）；
+              // 其余层（第二层之后 / 未被选择通道覆盖）合并到最后扣除。
+              // 单层（无第二层）即 (P−c1)·f，与点击链的「先扣板再衰减」一致；
+              // 层消耗通道缺失（3D 回放/8 位回退）才退回聚合厚度的一次扣除。
+              float gapLoss;
+              highp float f1 = 1.0;
+              highp float f2 = 1.0;
+              bool hasSecond = false;
+              if (spacedSecondValid > 0.5) {
+                highp float secondLayerDist = getDist(sc, texture2D(spacedSecondDepth, scBuf).r);
+                if (secondLayerDist > spacedDist + 1e-3 && secondLayerDist < primaryDist - 1e-3) {
+                  f1 = max(0.0, 1.0 - 0.5 * (secondLayerDist - spacedDist));
+                  f2 = max(0.0, 1.0 - 0.5 * (primaryDist - secondLayerDist));
+                  hasSecond = true;
+                } else {
+                  f1 = max(0.0, 1.0 - 0.5 * distArmor);
+                }
+              } else {
+                f1 = max(0.0, 1.0 - 0.5 * distArmor);
+              }
+              gapLoss = hasSecond ? f1 * f2 : f1;
+              highp float consumed = totalConsume * penetration;
+              if (spacedLayersValid > 0.5) {
+                highp vec4 nearLayer = texture2D(spacedLayerNear, scBuf);
+                highp float c1 = nearLayer.r * penetration; // R = 该层总消耗（已含模块 flat；B 是其子集，不能再加）
+                highp float c2 = 0.0;
+                if (hasSecond) {
+                  highp vec4 secondLayer = texture2D(spacedLayerSecond, scBuf);
+                  c2 = secondLayer.r * penetration;
+                }
+                highp float cRest = max(0.0, consumed - c1 - c2);
+                highp float pMinPre = pMin + consumed;
+                highp float pMaxPre = pMax + consumed;
+                if (hasSecond) {
+                  pMin = ((pMinPre - c1) * f1 - c2) * f2 - cRest;
+                  pMax = ((pMaxPre - c1) * f1 - c2) * f2 - cRest;
+                } else {
+                  pMin = (pMinPre - c1) * f1 - cRest;
+                  pMax = (pMaxPre - c1) * f1 - cRest;
+                }
+              } else if (hasSecond) {
+                // 8 位回退且确有第二层：拿不到各层厚度，旧式 (P−Σt)·f1·f2 会把
+                // 第二层厚度多衰减一次、系统性高估（例如 200/10+100/0.5+0.5/50
+                // 桌上 50.6mm vs 逐层 31.9mm）。改用对任意层厚拆分都不大于逐层
+                // 剩余的顺序：全部间隙衰减作用在未扣厚度上，再一次性扣总消耗。
+                highp float pMinPre = pMin + consumed;
+                highp float pMaxPre = pMax + consumed;
+                pMin = pMinPre * gapLoss - consumed;
+                pMax = pMaxPre * gapLoss - consumed;
+              } else {
+                // 单层与旧回放：无第二层时 (P−c1)·f 与逐层顺序一致，保持现状。
+                pMin *= gapLoss;
+                pMax *= gapLoss;
+              }
             }
           }
         }

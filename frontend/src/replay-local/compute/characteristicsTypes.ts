@@ -18,6 +18,8 @@ export interface ComputeInput {
   isBurstGun: boolean
   armor?: { hull?: { front?: number; sides?: number; rear?: number }; turret?: { front?: number; sides?: number; rear?: number } } | null
   armorFactor?: number
+  /** 客户端 Tier Equalizer（并驾齐驱）五系数；仅当用户开启模式开关时注入。 */
+  equalizer?: { health: number; penetration: number; module_health: number; damage: number; armor: number } | null
   deviceIds: number[]
   skillLevels?: Record<string, number>
   conditionalSkills?: boolean

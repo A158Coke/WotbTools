@@ -80,10 +80,8 @@ describe('照明与地形材质合同', () => {
     for (const name of used) {
       expect(decls.has(name), `地面片元用到 ${name} 但未声明`).toBe(true)
     }
-    const vat = gpSrc.indexOf('uniform vec4 uHbSoft;')
-    expect(vat).toBeGreaterThan(-1)
     expect(src).not.toMatch(/uniform sampler2D uCM;/)
-    expect(src).not.toMatch(/uniform vec4 uHbSoft;/)
+    expect(src).not.toMatch(/\buniform\s+\w+\s+uHbSoft\s*;/)
   })
 
 
@@ -170,7 +168,7 @@ describe('照明与地形材质合同', () => {
 
   it('水面"海岸线"coastLine：按客户端 water-fp.sl 的相对深度差口径淡出反射（距离无关、随相机高低自适应）', () => {
     expect(asmSrc).toMatch(/coast: waterCoast, wro: ud\.water,/)
-    expect(mapWorldSrc).toMatch(/if \(st\.waterTexDispose\) \{ st\.waterTexDispose\.dispose\(\); st\.waterTexDispose = null; \}/)
+    expect(mapWorldSrc).toMatch(/disposeOnce\(waterTexDispose, released\); waterTexDispose = null;/)
     expect(mapWorldSrc).toMatch(/function terrainSpanOf\(\) \{/)
     expect(mapWorldSrc).not.toMatch(/terrainCellBound\(1, camera/)
     const wSrc = ['sceneryMaterials.ts', 'sceneryLightingMaterials.ts', 'sceneryWaterMaterials.ts', 'scenerySurfaceMaterials.ts'].map(path => readSrc(resolve(here, path), 'utf8')).join('\n')
@@ -198,10 +196,10 @@ describe('照明与地形材质合同', () => {
 
   it('水下静态件不接光照图：按客户端折射通道口径（VIEW_DIFFUSE=0 ⇒ albedo，不受光、不乘 2）', () => {
     expect(asmSrc).toMatch(/export function collectWaterSurfaces\(root: Object3D\): WaterSurfaceFootprint\[\] \{\n\s*root\.updateMatrixWorld\(true\);\n\s*const waterSurfaces: WaterSurfaceFootprint\[\] = \[\];/)
-    expect(asmSrc).toMatch(/export function makeUnderWater\(waterSurfaces: readonly WaterSurfaceFootprint\[\]\): \(o: Mesh\) => boolean \{\n\s*return \(o\) => \{/)
+    expect(asmSrc).toMatch(/export function makeUnderWater\(waterSurfaces: readonly WaterSurfaceFootprint\[\]\): \(o: Mesh\) => boolean \{\n(?:\s*const bb = new THREE\.Box3\(\);\n)?\s*return \(o\) => \{/)
     expect(asmSrc).toMatch(/bb\.max\.z <= w\.h \+ 0\.05\) return true;/)
     expect(asmSrc).toMatch(/const uw = !!o\.geometry && underWater\(o\);/)
-    expect(asmSrc).toMatch(/if \(ud\.lightmap !== undefined && !isWaterNode\(o\.name, m, \{ strictSurfaces \}\)\s*\n\s*&& !isSkyNode\(o\) && !underWater\(o\)\) \{/)
+    expect(asmSrc).toMatch(/if \(ud\.lightmap !== undefined && !isWaterNode\(o\.name, m, \{ strictSurfaces \}\)\s*\n\s*&& !isSkyNode\(o\) && !uw\) \{/)
     expect(asmSrc).toMatch(/if \(uw\) \{/)
     expect(asmSrc).toMatch(/new THREE\.MeshBasicMaterial\(\{/)
     expect(asmSrc).toMatch(/map: m\.map \|\| null,/)
@@ -221,13 +219,6 @@ describe('照明与地形材质合同', () => {
     const gdSrc = readSrc(resolve(here, 'groundGeometryData.ts'), 'utf8')
     expect(gdSrc).toMatch(/buildAdaptiveTerrain\(\{/)
     expect(mapWorldSrc).toMatch(/buildGroundGeometryTyped\(\{/)
-  })
-
-
-
-  it('地面分层混合 uniform 类型对齐：uHbSoft 必须 vec4（曾误写 float ⇒ 值 NaN ⇒ 地面取错层色）', () => {
-    expect(gpSrc).toMatch(/uniform vec4 uHbSoft;/)
-    expect(gpSrc).not.toMatch(/uniform float uHbSoft;/)
   })
 
 

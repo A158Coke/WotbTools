@@ -15,6 +15,7 @@ export function useArmorShotPage() {
     const armorUpgrade = (value: string | null | undefined) => (isShotPage.value ? (value ?? 'stock') : value)
     const shotSnapshot = ref<ReplayShot[]>([])
     const battleStartRaw = ref(0)
+    const gameMode = ref('')
     const activeShot = computed(() => shotSnapshot.value.find(shot => String(shot.index) === String(route.query.shot)))
     const shotPosition = computed(() => shotSnapshot.value.indexOf(activeShot.value))
     const recordedResult = computed(() => activeShot.value ? shotResultBadge(activeShot.value, t) : null)
@@ -30,6 +31,7 @@ export function useArmorShotPage() {
             if (alive && seq === navigationSeq) {
                 shotSnapshot.value = data.shots
                 battleStartRaw.value = data.battleStartRaw ?? 0
+                gameMode.value = data.gameMode ?? ''
             }
         } catch { if (alive && seq === navigationSeq) shotSnapshot.value = [] }
     }
@@ -51,7 +53,7 @@ export function useArmorShotPage() {
         navigating.value = true
         navigationError.value = ''
         try {
-            const query = await shotViewerQuery(shot)
+            const query = await shotViewerQuery({ ...shot, gameMode: gameMode.value })
             if (alive && seq === requestSeq) {
                 if (query) await router.replace({ query })
                 else navigationError.value = t('armor.navigation_failed')

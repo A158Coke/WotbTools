@@ -1,4 +1,4 @@
-import { readonly, ref } from 'vue'
+import { getCurrentScope, onScopeDispose, readonly, ref } from 'vue'
 import {
   consumePendingReplay,
   getNativeBridgeVersion,
@@ -132,12 +132,21 @@ export function useNativeReplayImport({ isReady = () => false, onPendingFile, on
     }
   }
 
+  const globalHandler = () => consumePendingWhenReady()
+
   function registerGlobalHandler() {
     if (typeof window !== 'undefined') {
-      window[NATIVE_REPLAY_GLOBAL] = () => consumePendingWhenReady()
+      window[NATIVE_REPLAY_GLOBAL] = globalHandler
     }
   }
 
   registerGlobalHandler()
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      if (typeof window !== 'undefined' && window[NATIVE_REPLAY_GLOBAL] === globalHandler) {
+        delete window[NATIVE_REPLAY_GLOBAL]
+      }
+    })
+  }
   return { consumePendingWhenReady, registerGlobalHandler, importing: readonly(inflight) }
 }

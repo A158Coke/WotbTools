@@ -7,9 +7,21 @@ import { visibilitySpansByEid } from '../../replay-local/pose/vehiclePose.js'
 import { resolveReplayClock } from '../../replay-local/canonical/facts'
 import { createSessionLifecycle } from './sessionLifecycle.ts'
 import { installDebugProbes } from './debugProbes.ts'
+import { disposeSunShadow } from './sunShadow.js'
 import type { PlaybackHost as Host } from './sceneHost.js'
 import { requireSceneValue } from './sceneHost.js'
 import type { SessionLifecycleDeps } from './sessionLifecycle.ts'
+
+function clearSessionDebugGlobals(debug: boolean) {
+  if (!debug || typeof window === 'undefined') return
+  const dbg = window as Window & { __terrain?: unknown }
+  delete dbg.__waterMats
+  delete dbg.__destructDebug
+  delete dbg.__terrain
+  delete dbg.__grass
+  delete dbg.__pbV
+  delete dbg.__ambient
+}
 
 export function installSessionRuntime(S: ReturnType<typeof installTransport>, ready: () => Host) {
   const bindings = {
@@ -43,15 +55,21 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
     S.pickReporter.dispose({ scene: S.scene, disposeObject3D });
     S.cancelWaterReflectionRefresh?.();
     S.waterReflection.dispose();
+    S.mapParticleDepth.dispose();
+    disposeSunShadow(S.sunLight);
     S.mapWorld.dispose();
     if (!keepPresentation) S.annotationScene.clearSessionProjection();
     S.clearBases();
+    S.store.baseViews = [];
     S.clearSpawns();
     S.tread.dispose();
     S.vehicles.dispose();
     S.vehicleLife.reset();
     S.battleMarkers?.clear();
     S.markersIdentitySnapshot = null;
+    S.gpu?.poll?.();
+    S.renderer?.renderLists?.dispose?.();
+    clearSessionDebugGlobals(S.DEBUG);
     if (keepPresentation) return
     S.labels.resetSessionState();
     S.DATA = null;
@@ -89,6 +107,7 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
     S.detachContextEvents = undefined
     S.gpu?.detach()
     S.cancelWaterReflectionRefresh?.()
+    ;(S.vehicles as { disposeCacheAll?: () => void }).disposeCacheAll?.()
     S.sizeObserver?.disconnect()
     if (S.resizeScheduler) removeEventListener('resize', S.resizeScheduler.schedule)
     S.resizeScheduler?.dispose()
@@ -97,6 +116,8 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
       renderer.domElement.removeEventListener('pointerdown', S.cameraRuntime.onScenePointerDown)
       renderer.domElement.removeEventListener('pointerup', S.cameraRuntime.onScenePointerUp)
       S.controls?.dispose()
+      disposeSunShadow(S.sunLight)
+      S.sunLight?.shadow?.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
       renderer.domElement.remove()
@@ -104,6 +125,10 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
     Object.assign(S, { renderer: null, rendererCaps: null, scene: undefined, camera: undefined,
       controls: undefined, clock: undefined, raycaster: undefined, hemiLight: null, sunLight: null,
       sizeObserver: null, resizeScheduler: null, dynResCtl: null })
+    clearSessionDebugGlobals(S.DEBUG)
+    if (S.DEBUG && S.destroyed) {
+      delete (window as Window & { __waterReflection?: unknown }).__waterReflection
+    }
     if (S.DEBUG && window.__renderer === renderer) {
       delete window.__renderer; delete window.__scene; delete window.__camera; delete window.__controls
       delete window.__pbV; delete window.__threeCamera; delete window.__renderInfo; delete window.__cameraInfo
@@ -128,6 +153,7 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
       } catch (error) { S.disposeCore(); throw error }
     }
     if (!S.renderer || !S.rendererCaps || !S.scene || !S.camera || !S.controls) throw new Error("Playback renderer initialization failed")
+    S.syncSunShadow();
     if (S.DEBUG) installDebugProbes({ renderer: S.renderer, scene: S.scene, camera: S.camera, controls: S.controls, cameraRuntime: S.cameraRuntime })
     if (S.rendererCaps.dynres !== S.DYNRES) {
       const cap = Math.min(devicePixelRatio, S.Q.maxDpr)
@@ -250,6 +276,10 @@ export function createPlaybackSession(S: ReturnType<typeof installPerfProbe>) {
     cam: () => S.cameraRuntime.cam(),
     forceGlb: () => !!S.Q.forceGlb,
     resetSessionCursors: S.resetSessionCursors,
+    onFirstFrameReady: () => {
+      (S.vehicles as { onFirstFrameReady?: () => void }).onFirstFrameReady?.();
+      (S.battle as { onFirstFrameReady?: () => void }).onFirstFrameReady?.();
+    },
   });
 
   return Object.assign(S, {

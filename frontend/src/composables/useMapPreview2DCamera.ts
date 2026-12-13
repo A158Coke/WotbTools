@@ -24,14 +24,14 @@ export function useMapPreview2DCamera({ props, rootEl, stageEl, squareEl, contro
   const mapEl = computed(() => mapComponent.value?.mapEl || null)
   const { height: stageHeight, measure: measureStageHeight } = usePaneFillHeight(rootEl)
   const { isPhone } = usePlaybackPhoneForm()
-  const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen } = usePlaybackFullscreen({
+  const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen, exitOwnedFullscreen } = usePlaybackFullscreen({
     target: () => rootEl.value,
     preferPseudo: true,
     isPhone,
     isActive: () => props.active,
   })
   watch(() => props.active, (active) => {
-    if (!active && isFullscreen.value) toggleFullscreen()
+    if (!active) exitOwnedFullscreen()
   })
   const view = reactive({ scale: 1, tx: 0, ty: 0 })
   const ZOOM_STEP = 1.2

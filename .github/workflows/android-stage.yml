@@ -65,6 +65,13 @@ jobs:
         STEP_VERSION_TAGNAME: ${{ steps.version.outputs.tagName }}
         STEP_VERSION_VERSIONCODE: ${{ steps.version.outputs.versionCode }}
         STEP_VERSION_VERSIONNAME: ${{ steps.version.outputs.versionName }}
+    - name: Validate pinned staging SSH configuration before creating artifacts
+      id: tx_config
+      if: steps.preflight.outputs.releaseAction == 'publish'
+      env:
+        TX1_SSH_HOST_KEY: ${{ vars.TX1_SSH_HOST_PUBLIC_KEY }}
+        TX2_SSH_HOST_KEY: ${{ vars.TX2_SSH_HOST_PUBLIC_KEY }}
+      run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-check-tx-pins.sh"
     - uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996
       if: steps.preflight.outputs.releaseAction == 'publish'
       with:
@@ -144,10 +151,12 @@ jobs:
         TX1_SSH_USER: ${{ secrets.TX_VPS_USER }}
         TX1_SSH_PORT: ${{ secrets.TX_VPS_PORT }}
         TX1_SSH_KEY: ${{ secrets.TX_VPS_SSH_KEY }}
+        TX1_SSH_HOST_KEY: ${{ vars.TX1_SSH_HOST_PUBLIC_KEY }}
         TX2_SSH_HOST: ${{ secrets.TX2_VPS_HOST }}
         TX2_SSH_USER: ${{ secrets.TX2_VPS_USER }}
         TX2_SSH_PORT: ${{ secrets.TX2_VPS_PORT }}
         TX2_SSH_KEY: ${{ secrets.TX2_VPS_SSH_KEY }}
+        TX2_SSH_HOST_KEY: ${{ vars.TX2_SSH_HOST_PUBLIC_KEY }}
         STEP_ARTIFACT_APKNAME: ${{ steps.artifact.outputs.apkName }}
         STEP_ARTIFACT_SHA256: ${{ steps.artifact.outputs.sha256 }}
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-16-classify-origins.sh"
@@ -221,152 +230,52 @@ jobs:
         TX1_SSH_USER: ${{ secrets.TX_VPS_USER }}
         TX1_SSH_PORT: ${{ secrets.TX_VPS_PORT }}
         TX1_SSH_KEY: ${{ secrets.TX_VPS_SSH_KEY }}
+        TX1_SSH_HOST_KEY: ${{ vars.TX1_SSH_HOST_PUBLIC_KEY }}
         TX2_SSH_HOST: ${{ secrets.TX2_VPS_HOST }}
         TX2_SSH_USER: ${{ secrets.TX2_VPS_USER }}
         TX2_SSH_PORT: ${{ secrets.TX2_VPS_PORT }}
         TX2_SSH_KEY: ${{ secrets.TX2_VPS_SSH_KEY }}
+        TX2_SSH_HOST_KEY: ${{ vars.TX2_SSH_HOST_PUBLIC_KEY }}
         STEP_ARTIFACT_APKNAME: ${{ steps.artifact.outputs.apkName }}
         STEP_ARTIFACT_SHA256: ${{ steps.artifact.outputs.sha256 }}
         STEP_VERSION_COMMIT: ${{ steps.version.outputs.commit }}
         STEP_VERSION_VERSIONCODE: ${{ steps.version.outputs.versionCode }}
         STEP_VERSION_VERSIONNAME: ${{ steps.version.outputs.versionName }}
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-20-budget-delta.sh"
-    - name: Prepare verified direct Android delta
+    - name: Prepare and distribute bounded Android deltas
       if: steps.delta_budget.outputs.tryDelta == 'true'
       id: delta
-      continue-on-error: true
-      timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.prepareMinutes || '1') }}
       env:
         STEP_VERSION_VERSIONCODE: ${{ steps.version.outputs.versionCode }}
-        PREPARE_MINUTES: ${{ steps.delta_budget.outputs.prepareMinutes }}
+        STEP_VERSION_COMMIT: ${{ steps.version.outputs.commit }}
+        DELTA_DEADLINE_EPOCH: ${{ steps.delta_budget.outputs.deltaDeadlineEpoch }}
         BASE_STATUS: ${{ steps.preflight.outputs.productionSnapshotStatus }}
         EXISTING_EVIDENCE: ${{ steps.delta_budget.outputs.existingEvidence }}
         STEP_ARTIFACT_SHA256: ${{ steps.artifact.outputs.sha256 }}
-      run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-20-prepare-delta.sh"
-    - name: Install and verify Aliyun delta
-      id: delta_aliyun
-      timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.uploadMinutes || '1') }}
-      continue-on-error: true
-      if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      env:
         ALI_HOST: ${{ secrets.ANDROID_DOWNLOAD_SSH_HOST }}
         ALI_USER: ${{ secrets.ANDROID_DOWNLOAD_SSH_USER }}
         ALI_PORT: ${{ vars.ANDROID_DOWNLOAD_SSH_PORT || '22' }}
         ALI_KEY: ${{ secrets.ANDROID_DOWNLOAD_SSH_KEY }}
         ALI_HOST_KEY: ${{ vars.ANDROID_DOWNLOAD_SSH_HOST_PUBLIC_KEY }}
-        DOWNLOAD_NAME: ${{ steps.delta.outputs.patchName }}
-        DOWNLOAD_SHA: ${{ steps.delta.outputs.patchSha }}
-      run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/install-aliyun-download.sh"
-    - name: Upload Android delta to Tsinghua Cloud
-      id: delta_cloud
-      timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.uploadMinutes || '1') }}
-      continue-on-error: true
-      if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      env:
         TSINGHUA_CLOUD_TOKEN: ${{ secrets.TSINGHUA_CLOUD_TOKEN }}
-        STEP_DELTA_PATCHNAME: ${{ steps.delta.outputs.patchName }}
-      run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-21-upload-delta.sh"
-    - name: Prepare TX incoming dir for Android delta
-      id: delta_tx_prepare
-      timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.replicaMinutes || '1') }}
-      continue-on-error: true
-      if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
-      with:
-        host: ${{ secrets.TX_VPS_HOST }}
-        username: ${{ secrets.TX_VPS_USER }}
-        port: ${{ secrets.TX_VPS_PORT }}
-        key: ${{ secrets.TX_VPS_SSH_KEY }}
-        script_path: scripts/android-release/steps/delta-tx-prepare.sh
-    - name: Upload Android delta to TX incoming dir
-      id: delta_tx_upload
-      timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.replicaMinutes || '1') }}
-      continue-on-error: true
-      if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345
-      with:
-        host: ${{ secrets.TX_VPS_HOST }}
-        username: ${{ secrets.TX_VPS_USER }}
-        port: ${{ secrets.TX_VPS_PORT }}
-        key: ${{ secrets.TX_VPS_SSH_KEY }}
-        source: release-staging/${{ steps.delta.outputs.patchName }},deploy/tx/install-staging-evidence.sh
-        target: /opt/wotb-tx/android-evidence.incoming
-        strip_components: 0
-        overwrite: true
-    - name: Install immutable Android delta on TX
-      id: delta_tx_install
-      timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.replicaMinutes || '1') }}
-      continue-on-error: true
-      if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
-      with:
-        host: ${{ secrets.TX_VPS_HOST }}
-        username: ${{ secrets.TX_VPS_USER }}
-        port: ${{ secrets.TX_VPS_PORT }}
-        key: ${{ secrets.TX_VPS_SSH_KEY }}
-        command_timeout: 20m
-        script_path: scripts/android-release/steps/delta-tx-install.sh
-        envs: PATCH_NAME
-      env:
-        PATCH_NAME: ${{ steps.delta.outputs.patchName }}
-    - name: Prepare TX2 incoming dir for Android delta
-      id: delta_tx2_prepare
-      timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.replicaMinutes || '1') }}
-      continue-on-error: true
-      if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
-      with:
-        host: ${{ secrets.TX2_VPS_HOST }}
-        username: ${{ secrets.TX2_VPS_USER }}
-        port: ${{ secrets.TX2_VPS_PORT }}
-        key: ${{ secrets.TX2_VPS_SSH_KEY }}
-        script_path: scripts/android-release/steps/delta-tx2-prepare.sh
-    - name: Upload Android delta to TX2 incoming dir
-      id: delta_tx2_upload
-      timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.replicaMinutes || '1') }}
-      continue-on-error: true
-      if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345
-      with:
-        host: ${{ secrets.TX2_VPS_HOST }}
-        username: ${{ secrets.TX2_VPS_USER }}
-        port: ${{ secrets.TX2_VPS_PORT }}
-        key: ${{ secrets.TX2_VPS_SSH_KEY }}
-        source: release-staging/${{ steps.delta.outputs.patchName }},deploy/tx/install-staging-evidence.sh
-        target: /opt/wotb-tx2/android-evidence.incoming
-        strip_components: 0
-        overwrite: true
-    - name: Install immutable Android delta on TX2
-      id: delta_tx2_install
-      timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.replicaMinutes || '1') }}
-      continue-on-error: true
-      if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
-      with:
-        host: ${{ secrets.TX2_VPS_HOST }}
-        username: ${{ secrets.TX2_VPS_USER }}
-        port: ${{ secrets.TX2_VPS_PORT }}
-        key: ${{ secrets.TX2_VPS_SSH_KEY }}
-        command_timeout: 20m
-        script_path: scripts/android-release/steps/delta-tx2-install.sh
-        envs: PATCH_NAME
-      env:
-        PATCH_NAME: ${{ steps.delta.outputs.patchName }}
-    - name: Verify public Android delta
-      id: delta_public
-      timeout-minutes: ${{ fromJSON(steps.delta_budget.outputs.replicaMinutes || '1') }}
-      continue-on-error: true
-      if: steps.delta.outcome == 'success' && steps.delta.outputs.patchName != ''
-      run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-22-verify-delta.sh"
-      env:
-        STEP_DELTA_PATCHNAME: ${{ steps.delta.outputs.patchName }}
+        TX1_SSH_HOST: ${{ secrets.TX_VPS_HOST }}
+        TX1_SSH_USER: ${{ secrets.TX_VPS_USER }}
+        TX1_SSH_PORT: ${{ secrets.TX_VPS_PORT }}
+        TX1_SSH_KEY: ${{ secrets.TX_VPS_SSH_KEY }}
+        TX1_SSH_HOST_KEY: ${{ vars.TX1_SSH_HOST_PUBLIC_KEY }}
+        TX2_SSH_HOST: ${{ secrets.TX2_VPS_HOST }}
+        TX2_SSH_USER: ${{ secrets.TX2_VPS_USER }}
+        TX2_SSH_PORT: ${{ secrets.TX2_VPS_PORT }}
+        TX2_SSH_KEY: ${{ secrets.TX2_VPS_SSH_KEY }}
+        TX2_SSH_HOST_KEY: ${{ vars.TX2_SSH_HOST_PUBLIC_KEY }}
+      run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-20-prepare-delta.sh"
     - name: Resolve optional Android delta availability
       id: delta_resolution
-      if: steps.delta_budget.outputs.tryDelta == 'true' && (steps.delta.outcome != 'success' || steps.delta.outputs.patchName != '')
+      if: steps.delta_budget.outputs.tryDelta == 'true'
       env:
-        PREPARE_OUTCOME: ${{ steps.delta.outcome }}
-        DELTA_RESULTS: ${{ steps.delta_aliyun.outcome }},${{ steps.delta_cloud.outcome }},${{ steps.delta_tx_prepare.outcome }},${{ steps.delta_tx_upload.outcome }},${{ steps.delta_tx_install.outcome }},${{ steps.delta_tx2_prepare.outcome }},${{ steps.delta_tx2_upload.outcome }},${{ steps.delta_tx2_install.outcome }},${{ steps.delta_public.outcome }}
         EXISTING_EVIDENCE: ${{ steps.delta_budget.outputs.existingEvidence }}
+        STEP_VERSION_VERSIONCODE: ${{ steps.version.outputs.versionCode }}
+        STEP_ARTIFACT_SHA256: ${{ steps.artifact.outputs.sha256 }}
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-23-resolve-delta-availability.sh"
     - name: Write immutable staging evidence (production version.json 保持不变)
       if: steps.preflight.outputs.releaseAction == 'publish'
@@ -377,74 +286,32 @@ jobs:
         STEP_DELTA_EXISTINGEVIDENCE: ${{ steps.delta_budget.outputs.existingEvidence }}
         STEP_VERSION_COMMIT: ${{ steps.version.outputs.commit }}
         STEP_VERSION_VERSIONNAME: ${{ steps.version.outputs.versionName }}
-    - name: Prepare TX incoming dir for staging evidence
-      if: steps.preflight.outputs.releaseAction == 'publish'
-      uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
-      with:
-        host: ${{ secrets.TX_VPS_HOST }}
-        username: ${{ secrets.TX_VPS_USER }}
-        port: ${{ secrets.TX_VPS_PORT }}
-        key: ${{ secrets.TX_VPS_SSH_KEY }}
-        script_path: scripts/android-release/steps/staging-tx-prepare.sh
-    - name: Upload staging evidence to TX incoming dir
-      if: steps.preflight.outputs.releaseAction == 'publish'
-      uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345
-      with:
-        host: ${{ secrets.TX_VPS_HOST }}
-        username: ${{ secrets.TX_VPS_USER }}
-        port: ${{ secrets.TX_VPS_PORT }}
-        key: ${{ secrets.TX_VPS_SSH_KEY }}
-        source: release-staging/${{ steps.staging.outputs.stagingName }},deploy/tx/install-staging-evidence.sh
-        target: /opt/wotb-tx/android-evidence.incoming
-        strip_components: 0
-        overwrite: true
-    - name: Install staging evidence on TX under the host deploy lock
-      if: steps.preflight.outputs.releaseAction == 'publish'
-      uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
-      with:
-        host: ${{ secrets.TX_VPS_HOST }}
-        username: ${{ secrets.TX_VPS_USER }}
-        port: ${{ secrets.TX_VPS_PORT }}
-        key: ${{ secrets.TX_VPS_SSH_KEY }}
-        command_timeout: 20m
-        script_path: scripts/android-release/steps/staging-tx-install.sh
-        envs: STAGING_NAME
+    - name: Transfer and install immutable staging evidence on TX1
+      if: ${{ steps.staging.outcome == 'success' }}
+      id: staging_tx1
+      timeout-minutes: 7
       env:
-        STAGING_NAME: ${{ steps.staging.outputs.stagingName }}
-    - name: Prepare TX2 incoming dir for staging evidence
-      if: steps.preflight.outputs.releaseAction == 'publish'
-      uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
-      with:
-        host: ${{ secrets.TX2_VPS_HOST }}
-        username: ${{ secrets.TX2_VPS_USER }}
-        port: ${{ secrets.TX2_VPS_PORT }}
-        key: ${{ secrets.TX2_VPS_SSH_KEY }}
-        script_path: scripts/android-release/steps/staging-tx2-prepare.sh
-    - name: Upload staging evidence to TX2 public frontend runtime incoming dir
-      if: steps.preflight.outputs.releaseAction == 'publish'
-      uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345
-      with:
-        host: ${{ secrets.TX2_VPS_HOST }}
-        username: ${{ secrets.TX2_VPS_USER }}
-        port: ${{ secrets.TX2_VPS_PORT }}
-        key: ${{ secrets.TX2_VPS_SSH_KEY }}
-        source: release-staging/${{ steps.staging.outputs.stagingName }},deploy/tx/install-staging-evidence.sh
-        target: /opt/wotb-tx2/android-evidence.incoming
-        strip_components: 0
-        overwrite: true
-    - name: Install staging evidence on TX2 under the host deploy lock
-      if: steps.preflight.outputs.releaseAction == 'publish'
-      uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
-      with:
-        host: ${{ secrets.TX2_VPS_HOST }}
-        username: ${{ secrets.TX2_VPS_USER }}
-        port: ${{ secrets.TX2_VPS_PORT }}
-        key: ${{ secrets.TX2_VPS_SSH_KEY }}
-        command_timeout: 20m
-        script_path: scripts/android-release/steps/staging-tx2-install.sh
-        envs: STAGING_NAME
+        STAGING_REPLICA: tx1
+        STEP_STAGING_STAGINGNAME: ${{ steps.staging.outputs.stagingName }}
+        TX1_SSH_HOST: ${{ secrets.TX_VPS_HOST }}
+        TX1_SSH_USER: ${{ secrets.TX_VPS_USER }}
+        TX1_SSH_PORT: ${{ secrets.TX_VPS_PORT }}
+        TX1_SSH_KEY: ${{ secrets.TX_VPS_SSH_KEY }}
+        TX1_SSH_HOST_KEY: ${{ vars.TX1_SSH_HOST_PUBLIC_KEY }}
+      run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-transfer-evidence.sh"
+    - name: Transfer and install immutable staging evidence on TX2
+      if: ${{ always() && !cancelled() && steps.staging.outcome == 'success' }}
+      id: staging_tx2
+      timeout-minutes: 7
       env:
-        STAGING_NAME: ${{ steps.staging.outputs.stagingName }}
+        STAGING_REPLICA: tx2
+        STEP_STAGING_STAGINGNAME: ${{ steps.staging.outputs.stagingName }}
+        TX2_SSH_HOST: ${{ secrets.TX2_VPS_HOST }}
+        TX2_SSH_USER: ${{ secrets.TX2_VPS_USER }}
+        TX2_SSH_PORT: ${{ secrets.TX2_VPS_PORT }}
+        TX2_SSH_KEY: ${{ secrets.TX2_VPS_SSH_KEY }}
+        TX2_SSH_HOST_KEY: ${{ vars.TX2_SSH_HOST_PUBLIC_KEY }}
+      run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-transfer-evidence.sh"
     - name: Verify production staging evidence (HTTP 200 + content)
       id: staging_readback
       if: steps.preflight.outputs.releaseAction == 'publish'
@@ -453,13 +320,16 @@ jobs:
         TX1_SSH_USER: ${{ secrets.TX_VPS_USER }}
         TX1_SSH_PORT: ${{ secrets.TX_VPS_PORT }}
         TX1_SSH_KEY: ${{ secrets.TX_VPS_SSH_KEY }}
+        TX1_SSH_HOST_KEY: ${{ vars.TX1_SSH_HOST_PUBLIC_KEY }}
         TX2_SSH_HOST: ${{ secrets.TX2_VPS_HOST }}
         TX2_SSH_USER: ${{ secrets.TX2_VPS_USER }}
         TX2_SSH_PORT: ${{ secrets.TX2_VPS_PORT }}
         TX2_SSH_KEY: ${{ secrets.TX2_VPS_SSH_KEY }}
+        TX2_SSH_HOST_KEY: ${{ vars.TX2_SSH_HOST_PUBLIC_KEY }}
         STEP_STAGING_STAGINGNAME: ${{ steps.staging.outputs.stagingName }}
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-25-verify-staging-evidence.sh"
     - name: Hand off to the guarded publish phase
+      id: staging_handoff
       if: steps.preflight.outputs.releaseAction == 'publish'
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-26-handoff-publish.sh"
       env:
@@ -469,7 +339,11 @@ jobs:
       if: always()
       run: bash -eo pipefail "$GITHUB_WORKSPACE/scripts/android-release/steps/stage-27-release-summary.sh"
       env:
-        DELTA_RESULTS: ${{ steps.delta_aliyun.outcome }},${{ steps.delta_cloud.outcome }},${{ steps.delta_tx_prepare.outcome }},${{ steps.delta_tx_upload.outcome }},${{ steps.delta_tx_install.outcome }},${{ steps.delta_tx2_prepare.outcome }},${{ steps.delta_tx2_upload.outcome }},${{ steps.delta_tx2_install.outcome }},${{ steps.delta_public.outcome }}
+        DELTA_OUTCOME: ${{ steps.delta.outcome }}
+        TX1_OUTCOME: ${{ steps.staging_tx1.outcome }}
+        TX2_OUTCOME: ${{ steps.staging_tx2.outcome }}
+        HANDOFF_OUTCOME: ${{ steps.staging_handoff.outcome }}
+        CONFIG_OUTCOME: ${{ steps.tx_config.outcome }}
         READBACK_OUTCOME: ${{ steps.staging_readback.outcome }}
         RESOLVE_OUTCOME: ${{ steps.delta_resolution.outcome }}
         BUDGET_OUTCOME: ${{ steps.delta_budget.outcome }}

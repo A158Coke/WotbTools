@@ -84,7 +84,7 @@ const tabRows = computed(() => {
     row.category === tab.value && (row.scope !== 'config' || row.config === selectedConfig.value?.key))
 })
 
-const researchChanges = computed(() => allRows.value.filter(row => row.scope === 'research'))
+const researchChanges = computed(() => parameterRows(allRows.value, props.topConfig).filter(row => row.scope === 'research'))
 const researchAdded = computed(() => props.detail?.research?.modulesAdded || [])
 const researchRemoved = computed(() => props.detail?.research?.modulesRemoved || [])
 const researchUnpaired = computed(() => props.detail?.research?.unpaired || [])

@@ -222,6 +222,25 @@ describe('standalone printable text document', () => {
     expect(doc.querySelector('nav, button, a')).toBeNull()
   })
 
+  it('sends the same escaped table to the desktop print dialog without opening a popup', async () => {
+    const print = vi.fn().mockResolvedValue(undefined)
+    const open = vi.spyOn(window, 'open')
+    Object.defineProperty(window, 'wotbPrintPoints', { value: print, configurable: true })
+    try {
+      const input = standings(5, 3)
+      input.rows[0].clanTag = '<script>bad</script>'
+      await printTournamentPoints(projection(input))
+      expect(open).not.toHaveBeenCalled()
+      const html = JSON.stringify(print.mock.calls[0][0])
+      expect(html).toContain('tournament-print-table')
+      expect(html).toContain('<script>bad</script>')
+      expect(html).toContain('thead')
+    } finally {
+      Reflect.deleteProperty(window, 'wotbPrintPoints')
+      open.mockRestore()
+    }
+  })
+
   it('reports a blocked popup, then lets a subsequent click print and close after the dialog', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValueOnce(null)
     await expect(printTournamentPoints(projection())).rejects.toThrow('PRINT_WINDOW_BLOCKED')

@@ -60,6 +60,8 @@ function makeHarness() {
     effectiveCalibrated: () => true,
     effectiveEnhanced: () => true,
     shellPenMul: () => 1,
+    equalizerPenMul: () => 1,
+    equalizerDamageMul: () => 1,
     L: { partName: (name: string) => name, shellUnavailable: 'shell unavailable' },
     showShotError: vi.fn(),
   }

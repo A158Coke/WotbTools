@@ -172,14 +172,8 @@ describe('PlaybackVehicleLabel 垂直层级', () => {
 })
 
 describe('PlaybackVehicleLabel indicator 尺寸 ownership', () => {
-  it('HP 与 reload 消费同一宽度 token', () => {
-    const hpBar = ruleBody('.pb-hp-bar')
-    const reloadBar = ruleBody('.reload-bar')
-    expect(hpBar).toContain('width: var(--pb-label-hp-bar-width)')
-    expect(reloadBar).toContain('width: var(--pb-label-hp-bar-width)')
-    expect(labelSource).not.toContain('--pb-label-bar-width')
-    expect(scaleTokens).not.toContain('--pb-label-bar-width')
-  })
+  // [827:label-bar-width] HP/reload 同宽 token 由 browser-playback-layout 的真实组件
+  // computed style + token 扰动接替（历史 case PlaybackVehicleLabel:160）。
 
   it('血量数值位于轨道内且不重复显示百分比', () => {
     const wrapper = mountLabel()

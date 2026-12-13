@@ -1,11 +1,12 @@
 <script setup>
 import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { ONBOARDING_KEY } from '../shared/onboarding.js'
+import { DIALOG_INLINE_KEY } from '../shared/dialog.js'
 import { isOfficialDemo, OFFICIAL_DEMO } from '../replay-local/demo.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { useI18n } from 'vue-i18n'
-import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Crosshair } from 'lucide-vue-next'
 import {
   parseAgentShotsFromBytes, parseAgentPlaybackFromBytes, enrichShotsFromRoster, isShotHit,
 } from '../api/agent-replay-facets.js'
@@ -24,7 +25,6 @@ import TankClassIcon from './TankClassIcon.vue'
 import AppButton from './AppButton.vue'
 import Banner from './Banner.vue'
 import EquipmentBadges from './EquipmentBadges.vue'
-import SegmentedControl from './SegmentedControl.vue'
 import VehicleDamageBadges from './VehicleDamageBadges.vue'
 import { shotComponentDamage } from '../utils/shotComponentDamage.js'
 
@@ -39,16 +39,21 @@ const props = defineProps({
 })
 const { t } = useI18n()
 const onboarding = inject(ONBOARDING_KEY, null)
+const inlineOverlay = inject(DIALOG_INLINE_KEY, false)
 const selectedIndex = ref(null)
 const shooter = ref('own')
+const openingShot = ref(null)
 const decodeApi = useShotsDecode({
   t,
-  resetSelection: () => { selectedIndex.value = null },
+  resetSelection: () => {
+    selectedIndex.value = null
+    openingShot.value = null
+  },
   resetScope: () => { shooter.value = 'own' },
 })
 const {
-  shots, parsing, err, authorError, othersError, authorEid, recorderTankName, battleStartRaw,
-  beginDecode, dispose: disposeDecode, parseSeqNow, parsedFileNow, decodingNow,
+  shots, parsing, err, authorError, othersError, authorEid, recorderTankName, battleStartRaw, gameMode,
+  beginDecode, dispose: disposeDecode, parseSeqNow, parsedFileNow, decodingNow, mountedConfigsNow,
 } = decodeApi
 
 onMounted(() => onboarding?.registerSurface('shots', {
@@ -59,10 +64,12 @@ onMounted(() => onboarding?.registerSurface('shots', {
   failed: () => !!err.value || !!props.blockedReason || (!parsing.value && parsedFileNow() === props.file && !filteredShots.value.some(rowHas3d)),
 }))
 onBeforeUnmount(() => onboarding?.registerSurface('shots', null))
+let viewerRequestSeq = 0
 onBeforeUnmount(() => {
+  viewerRequestSeq += 1
   disposeDecode()
 })
-const { requireFeature, availability } = useFeatureGate()
+const { requireFeature } = useFeatureGate()
 
 const {
   shotClock, shellBadge, resultBadge, qualityIssues, playerName,
@@ -93,8 +100,21 @@ const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen, u
   auto: () => ({ token: props.autoFullscreenToken, key: props.file, active: viewerActive(), ready: !!props.file && !props.blockedReason && !parsing.value && !err.value && parsedFileNow() === props.file && shots.value.length > 0 }),
 })
 const releaseFullscreen = () => { unlockOrientation(); exitOwnedFullscreen() }
-watch(() => props.active, (active) => { if (!active) releaseFullscreen() })
-onDeactivated(() => { lifecycleVisible.value = false; releaseFullscreen() })
+watch(() => props.active, (active) => {
+  if (!active) {
+    viewerRequestSeq += 1
+    openingShot.value = null
+    releaseFullscreen()
+    if (isOverlay.value) selectedIndex.value = null
+  }
+})
+onDeactivated(() => {
+  lifecycleVisible.value = false
+  viewerRequestSeq += 1
+  openingShot.value = null
+  releaseFullscreen()
+  if (isOverlay.value) selectedIndex.value = null
+})
 onActivated(() => { lifecycleVisible.value = true })
 
 
@@ -105,15 +125,16 @@ watch([() => props.active, () => props.file, () => props.blockedReason], ([activ
 
 
 const {
-  layout, guideLayout, directOpening, detailOpen, isOverlay,
+  layout, guideLayout, detailOpen, isOverlay,
   detailPane, guideInset, setGuideInset,
   applyLayout, selectShot, showDetail, closeDetail,
   selectedPosition, hasPreviousShot, hasNextShot, goToAdjacentShot,
   onDetailKeydown, onDetailPointerDown, onDetailPointerUp, onDetailPointerCancel,
 } = useShotsDetail({
-  shots, filteredShots, selectedIndex, paneRoot, onboarding,
-  availability3d: () => availability(Feature.PLAYBACK_3D), openInViewer, rowHas3d,
+  filteredShots, selectedIndex, paneRoot,
 })
+const detailVisible = computed(() => detailOpen.value && (!isOverlay.value || (props.active && lifecycleVisible.value)))
+const teleportOverlay = computed(() => isOverlay.value && !inlineOverlay && !isFullscreen.value)
 
 async function openInViewer(s) {
   if (!requireFeature(Feature.PLAYBACK_3D)) return false
@@ -121,19 +142,32 @@ async function openInViewer(s) {
   const shooterTank = s.shooter_tank_id || 0
   const tank = s.target_tank_id || shooterTank || 0
   if (!tank) return false
-  s = JSON.parse(JSON.stringify(s))
+  const file = props.file
   const sequence = parseSeqNow()
-  storeShotsForViewer(JSON.parse(JSON.stringify(filteredShots.value.filter(rowHas3d))), { battleStartRaw: battleStartRaw.value })
-  const query = await shotViewerQuery(s)
-  if (sequence !== parseSeqNow() || selectedIndex.value !== s.index || !props.active || !query || !requireFeature(Feature.PLAYBACK_3D)) return false
-  if (!props.navigate) return false
-  props.navigate({ query })
-  return true
+  const requestSeq = ++viewerRequestSeq
+  const rows = filteredShots.value.filter(rowHas3d)
+  const isCurrent = () => file === props.file && sequence === parseSeqNow()
+    && requestSeq === viewerRequestSeq && viewerActive()
+  openingShot.value = s.index
+  try {
+    await mountedConfigsNow()
+    if (!isCurrent() || !requireFeature(Feature.PLAYBACK_3D)) return false
+    const shot = JSON.parse(JSON.stringify(s))
+    const snapshot = JSON.parse(JSON.stringify(rows))
+    const meta = { battleStartRaw: battleStartRaw.value, gameMode: gameMode.value }
+    const query = await shotViewerQuery({ ...shot, gameMode: meta.gameMode })
+    if (!isCurrent() || !query || !requireFeature(Feature.PLAYBACK_3D) || !props.navigate) return false
+    storeShotsForViewer(snapshot, meta)
+    props.navigate({ query })
+    return true
+  } finally {
+    if (requestSeq === viewerRequestSeq) openingShot.value = null
+  }
 }
 </script>
 
 <template>
-  <div ref="paneRoot" class="shots-pane" :class="{ 'pb-pseudo-fullscreen': pseudoFullscreen }" data-testid="replay-shots-pane" :data-pane-ready="parsing ? undefined : 'true'" @keydown="onDetailKeydown">
+  <div ref="paneRoot" class="shots-pane" :class="{ 'is-compact': layout === 'compact', 'pb-pseudo-fullscreen': pseudoFullscreen }" data-testid="replay-shots-pane" :data-pane-ready="parsing ? undefined : 'true'" @keydown="onDetailKeydown">
     <Scene3DStatus v-if="parsing" mode="loading" :message="$t('agentShots.parsing')" />
     <p v-else-if="blockedReason" class="shots-note" data-testid="shots-blocked">{{ blockedReason }}</p>
     <p v-else-if="!file" class="shots-note" data-testid="shots-empty">{{ $t('workspace.capability_upload_hint') }}</p>
@@ -163,18 +197,6 @@ async function openInViewer(s) {
           data-testid="shots-fullscreen"
           @toggle="toggleFullscreen()"
         />
-        <SegmentedControl
-          v-if="layout === 'compact'"
-          class="shots-scope-switch"
-          presentation="tiles"
-          :model-value="shooter === 'own' || shooter === 'all' ? shooter : ''"
-          :options="[
-            { value: 'own', label: `${$t('agentShots.my_shots')} · ${ownShots.length}`, testid: 'shots-scope-own' },
-            { value: 'all', label: `${$t('agentShots.all_shooters')} · ${shots.length}`, testid: 'shots-scope-all' },
-          ]"
-          :ariaLabel="$t('agentShots.shooter')"
-          @update:model-value="value => shooter = value"
-        />
         <div class="shots-filter">
           <label class="shots-filter-label" for="shots-shooter-select">{{ $t('agentShots.shooter') }}</label>
           <select id="shots-shooter-select" v-model="shooter" class="shots-select" data-testid="shots-shooter-select">
@@ -199,7 +221,7 @@ async function openInViewer(s) {
         <div class="shot-master">
           <div class="shot-list-heading"><h3>{{ $t('agentShots.shot_sequence') }}</h3><span>{{ $t('agentShots.shot_count', { count: filteredShots.length }) }}</span></div>
         <ul class="shot-list" :aria-label="$t('agentShots.title')">
-          <li v-for="(s, position) in filteredShots" :key="s.index">
+          <li v-for="(s, position) in filteredShots" :key="s.index" class="shot-item" :class="{ 'is-selected': selectedIndex === s.index }">
             <button
               type="button"
               class="shot-row"
@@ -226,25 +248,48 @@ async function openInViewer(s) {
                 </span>
               </span>
             </button>
+            <button
+              v-if="rowHas3d(s)"
+              type="button"
+              class="shot-row-viewer"
+              :data-testid="`shot-row-viewer-${s.index}`"
+              :disabled="openingShot === s.index"
+              :aria-busy="openingShot === s.index ? 'true' : undefined"
+              :aria-label="$t('agentShots.open_viewer')"
+              :title="$t('agentShots.open_viewer')"
+              @click="openInViewer(s)"
+            >
+              <Crosshair :size="16" aria-hidden="true" />
+              <span>{{ $t('agentShots.viewer_short') }}</span>
+            </button>
           </li>
         </ul>
         </div>
 
-        <aside
-          v-if="detailOpen"
-          ref="detailPane"
-          class="shot-detail"
-          tabindex="-1"
-          data-testid="shot-inspector"
-          data-tour="shots-inspector"
-          :style="guideInset > 0 ? { insetBlockEnd: `${guideInset}px` } : undefined"
-          :role="isOverlay ? 'dialog' : undefined"
-          :aria-modal="isOverlay ? 'true' : undefined"
-          :aria-label="$t('agentShots.inspector_title')"
-          @pointerdown="onDetailPointerDown"
-          @pointerup="onDetailPointerUp"
-          @pointercancel="onDetailPointerCancel"
-        >
+        <Teleport to="body" :disabled="!teleportOverlay">
+          <div
+            v-if="detailVisible && isOverlay"
+            class="shot-detail-scrim"
+            aria-hidden="true"
+            @click="closeDetail"
+          />
+          <aside
+            v-if="detailVisible"
+            ref="detailPane"
+            class="shot-detail"
+            :class="{ 'is-overlay': isOverlay }"
+            tabindex="-1"
+            data-testid="shot-inspector"
+            data-tour="shots-inspector"
+            :style="guideInset > 0 ? { insetBlockEnd: `${guideInset}px` } : undefined"
+            :role="isOverlay ? 'dialog' : undefined"
+            :aria-modal="isOverlay ? 'true' : undefined"
+            :aria-label="$t('agentShots.inspector_title')"
+            @keydown="teleportOverlay && onDetailKeydown($event)"
+            @pointerdown="onDetailPointerDown"
+            @pointerup="onDetailPointerUp"
+            @pointercancel="onDetailPointerCancel"
+          >
           <header class="shot-detail-head">
             <div><h3 class="shot-detail-title">{{ $t('agentShots.inspector_title') }}</h3><p class="shot-detail-position">{{ $t('agentShots.shot_position', { current: selectedPosition + 1, total: filteredShots.length }) }} · {{ shotClock(selectedShot) }}</p></div>
             <div class="shot-detail-nav">
@@ -279,6 +324,8 @@ async function openInViewer(s) {
             variant="primary"
             data-testid="shot-open-viewer"
             data-tour="shot-open-viewer"
+            :loading="openingShot === selectedShot.index"
+            :disabled="openingShot === selectedShot.index"
             @click="openInViewer(selectedShot)"
           >{{ $t('agentShots.open_viewer') }}</AppButton>
           <dl class="shot-detail-grid">
@@ -318,8 +365,9 @@ async function openInViewer(s) {
           </details>
 
           <p class="shot-detail-hint">{{ $t('agentShots.inspector_hint') }}</p>
-        </aside>
-        <div v-else-if="layout === 'expanded'" class="shot-detail-placeholder"><h3>{{ $t('agentShots.select_shot') }}</h3><p>{{ $t('agentShots.select_shot_hint') }}</p></div>
+          </aside>
+        </Teleport>
+        <div v-if="!detailOpen && layout === 'expanded'" class="shot-detail-placeholder"><h3>{{ $t('agentShots.select_shot') }}</h3><p>{{ $t('agentShots.select_shot_hint') }}</p></div>
       </div>
     </template>
   </div>

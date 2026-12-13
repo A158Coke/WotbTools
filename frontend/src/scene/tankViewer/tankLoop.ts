@@ -89,8 +89,13 @@ function setupEventHandlers(S: Host) {
 
             byId<HTMLSelectElement>('config-select').addEventListener('change', function(this: HTMLSelectElement) {
                 const idx = parseInt(this.value);
-                S.dl.applyConfig(idx);
-                S.onConfigSelection?.(idx);
+                try {
+                    S.dl.applyConfig(idx);
+                    S.onConfigSelection?.(idx);
+                } catch (error) {
+                    this.value = String(S.dl.getCurrentConfigIdx());
+                    S.reportLoad({ state: "error", message: S.loadFailed("model configuration", S.errorMessage(error)) });
+                }
             });
 
             const collisionButton = byId<HTMLButtonElement>('collision-btn');

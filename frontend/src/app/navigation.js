@@ -36,7 +36,7 @@ export const PRIMARY_NAV = Object.freeze([
   Object.freeze({ id: 'techtree', view: 'agent-techtree', labelKey: 'research.title', group: 'reference' }),
   Object.freeze({ id: 'maps', view: 'map-preview', labelKey: 'nav.maps', group: 'reference' }),
   Object.freeze({ id: 'tournament-points', view: 'tournament-points', labelKey: 'tournament.title', group: 'events' }),
-  Object.freeze({ id: 'league-broadcasts', view: 'league-broadcasts', labelKey: 'leagueBroadcasts.title', shortLabelKey: 'leagueBroadcasts.navTitle', group: 'events' }),
+  Object.freeze({ id: 'league-broadcasts', view: 'league-broadcasts', labelKey: 'leagueBroadcasts.menuTitle', titleKey: 'leagueBroadcasts.title', shortLabelKey: 'leagueBroadcasts.navTitle', group: 'events' }),
   Object.freeze({ id: 'creators', view: 'recommendations', labelKey: 'creators.nav', group: 'community' }),
   Object.freeze({ id: 'more', view: 'more', labelKey: 'nav.more' }),
 ])
@@ -118,6 +118,7 @@ export function canonicalView(view) {
 }
 
 export function viewFromRoute(route) {
+  if (/^\/download(?:\/windows)?\/?$/.test(route.path)) return 'android'
   const rawView = isSponsorPath(route.path)
     ? 'sponsor'
     : route.query.view ?? (isAndroidPath(route.path) ? 'android' : null)
@@ -130,7 +131,7 @@ export function viewFromRoute(route) {
 const HOF_QUERY_KEYS = ['tab', 'page', 'tank', 'nation', 'type', 'tier', 'bt', 'nick', 'limit']
 const ARMOR_SCENE_QUERY_KEYS = [
   'tank', 'shooter', 'config', 'scfg', 'sengine', 'strack', 'sdev', 'shell', 'shot', 'world', 'heatmap',
-  'az', 'h', 'd', 'eqcal', 'eqenh', 'eqpitch', 'quality', 'move', 'rel', 'clean', 'debug',
+  'az', 'h', 'd', 'eqcal', 'eqenh', 'eqpitch', 'equalize', 'quality', 'move', 'rel', 'clean', 'debug',
   'upgrade', 'abilities', 'supgrade', 'sabilities',
 ]
 const BROADCAST_QUERY_KEYS = ['lbServer', 'lbSeason', 'lbCategory']
@@ -174,7 +175,8 @@ export function locationForView(view, route) {
 }
 
 export function sectionTitleKey(view) {
+  if (view === 'android' && !isAndroidRuntime()) return 'downloadsTitle'
   const section = primarySection(view)
   const item = [...primaryNavItems(), ...ADMIN_NAV].find(entry => entry.id === section)
-  return item?.labelKey ?? (section === 'account' ? 'nav.account' : null)
+  return item?.titleKey ?? item?.labelKey ?? (section === 'account' ? 'nav.account' : null)
 }

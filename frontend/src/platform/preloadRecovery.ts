@@ -63,7 +63,7 @@ function ensureResourceTimingCapacity(target: RecoveryTarget, state: RecoverySta
   }
 }
 
-function sameOriginAssetUrl(rawUrl: string | null | undefined, target: RecoveryTarget) {
+export function sameOriginAssetUrl(rawUrl: string | null | undefined, target: RecoveryTarget = window) {
   if (!rawUrl) return null
   try {
     const url = new URL(rawUrl, target.location.href)

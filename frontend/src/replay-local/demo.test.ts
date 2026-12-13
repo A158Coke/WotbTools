@@ -83,9 +83,11 @@ describe('bundled sample teaching cues', () => {
     expect(shot).toMatchObject({
       shooter_eid: OFFICIAL_DEMO.cue.shooterEid,
       target_eid: OFFICIAL_DEMO.cue.targetEid,
-      time_s: OFFICIAL_DEMO.cue.shotRawSeconds,
     })
-    expect(shot!.time_s - clock!.startRaw).toBeCloseTo(OFFICIAL_DEMO.cue.playbackSeconds, 6)
+    // WASM 以 f32 输出 time_s（JSON 最短表示）；与录播期望值的差异只在
+    // f32 序列化精度内（<0.1 ms），不要求 JSON 文本逐位相同。
+    expect(shot!.time_s).toBeCloseTo(OFFICIAL_DEMO.cue.shotRawSeconds, 4)
+    expect(shot!.time_s - clock!.startRaw).toBeCloseTo(OFFICIAL_DEMO.cue.playbackSeconds, 4)
     expect(OFFICIAL_DEMO.cue.playbackSeconds).toBeGreaterThan(0)
     expect(OFFICIAL_DEMO.cue.playbackSeconds).toBeLessThan(clock!.durationSec)
     expect(parsed.playback.vehicles.some(v => v.eid === OFFICIAL_DEMO.cue.vehicleEid)).toBe(true)

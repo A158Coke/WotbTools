@@ -6,6 +6,23 @@ server {
     client_max_body_size 200m;
     charset utf-8;
 
+    # 静态文本/脚本/样式/图标/WASM 资源启用 gzip，压减 TX2→WireGuard→TX1 与 TX1→公网两跳传输。
+    # text/html 默认包含在 gzip 中不重复列出；下方 /api/ 与 /api/ai/ 均显式 gzip off，不扩大到 API 与 SSE。
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types
+        text/plain
+        text/css
+        application/javascript
+        text/javascript
+        application/json
+        application/xml
+        image/svg+xml
+        application/wasm;
+
     # Caddy is the only public ingress. Docker resolves this trusted peer at
     # nginx startup, so the address can be dynamically assigned.
     set_real_ip_from caddy;
@@ -25,6 +42,11 @@ server {
     # native-auth」这条发布门禁的机器可读来源，因此绝不允许被缓存层返回旧副本。
     location = /version.json {
         default_type application/json;
+        add_header Cache-Control "no-store, max-age=0" always;
+        try_files $uri =404;
+    }
+
+    location = /windows-trust.json {
         add_header Cache-Control "no-store, max-age=0" always;
         try_files $uri =404;
     }
@@ -52,11 +74,33 @@ server {
         try_files $uri =404;
     }
 
+    location = /download {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+        try_files /index.html =404;
+    }
+
+    location = /download/ {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+        try_files /index.html =404;
+    }
+
     location = /download/android {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
         try_files /index.html =404;
     }
 
     location = /download/android/ {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+        try_files /index.html =404;
+    }
+
+    location = /download/windows {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+        try_files /index.html =404;
+    }
+
+    location = /download/windows/ {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
         try_files /index.html =404;
     }
 
@@ -92,6 +136,7 @@ server {
         proxy_set_header Authorization $http_authorization;
         proxy_set_header Connection "";
         proxy_buffering off;
+        gzip off;
         add_header X-Accel-Buffering no always;
         proxy_read_timeout 1120s;
         proxy_send_timeout 1120s;
@@ -103,6 +148,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        gzip off;
         proxy_read_timeout 120s;
     }
 }

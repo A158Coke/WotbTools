@@ -438,15 +438,8 @@ describe('PlayerDetailDrawer export', () => {
 })
 
 describe('Drawer stacking / layout contract', () => {
-  it('桌面 / 平板侧栏从顶栏下方开始（--header-h）；手机全屏 sheet 提升到 sheet 层', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/components/PlayerDetailDrawer.vue'), 'utf8')
-      + readFileSync(resolve(process.cwd(), 'src/components/player-detail.css'), 'utf8')
-    expect(source).toContain('top: calc(var(--header-h) + var(--space-2))')
-    expect(source).not.toContain('top: 56px')
-    const mobileBlock = source.match(/@media \(width < 768px\) \{\r?\n  \.drawer-backdrop[\s\S]*?\r?\n\}/)?.[0] || ''
-    expect(mobileBlock).toContain('.drawer-backdrop { z-index: var(--z-sheet); }')
-    expect(mobileBlock).toContain('inset: 0;')
-  })
+  // [827:drawer-stacking] 桌面顶栏偏移与手机 sheet 层级由 browser-drawer-tables
+  // 真实宿主 computed style 接替（历史 case PlayerDetailDrawer:448）。
 
   it('aria-modal 只在移动端 modal 生效（桌面非模态，不误导辅助技术）', async () => {
     window.innerWidth = 1024
