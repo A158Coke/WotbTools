@@ -26,7 +26,9 @@ async function main() {
     process.env.SIGNTOOL_PATH = join(process.env['ProgramFiles(x86)'], 'Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe')
     requireValue(fs.existsSync(process.env.SIGNTOOL_PATH), 'Pinned Windows SDK SignTool missing')
   }
-  const version = !signed && process.argv[5] === '--test-baseline' ? '0.0.1' : require('../package.json').version
+  // Recreate the old one-click folder name for the candidate upgrade test.
+  const legacyBaseline = !signed && process.argv[5] === '--test-baseline'
+  const version = legacyBaseline ? '0.0.1' : require('../package.json').version
   requireValue(!signed || (stable ? compare(version, '1.0.0') >= 0 : compare(version, '1.0.0') < 0), 'Preview must precede stable 1.0.0')
   const file = stable ? filename(version) : 'WoTBTools-' + track + '-' + version + '-x64-Setup.exe'
   const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
@@ -74,9 +76,10 @@ async function main() {
         ...(signed ? { signtoolOptions: { certificateSha1: thumbprint, publisherName: [stable ? trusted.publisher : previewPublisher],
           signingHashAlgorithms: ['sha256'], rfc3161TimeStampServer: 'http://timestamp.digicert.com' } } : {}),
       },
-      nsis: { artifactName: file, oneClick: true, perMachine: false, allowElevation: false,
+      nsis: { artifactName: file, oneClick: legacyBaseline, allowToChangeInstallationDirectory: !legacyBaseline,
+        perMachine: false, allowElevation: false,
         deleteAppDataOnUninstall: false, runAfterFinish: false, differentialPackage: false,
-        include: join(__dirname, stable ? 'installer.nsh' : 'preview.nsh'), installerLanguages: ['en_US'], multiLanguageInstaller: false },
+        include: join(__dirname, stable ? 'installer.nsh' : 'preview.nsh'), installerLanguages: ['en_US', 'zh_CN'] },
     },
   })
   console.log(`Windows NSIS ${track} ${version} (${compression}) built in ${((performance.now() - startedAt) / 1_000).toFixed(1)}s`)
