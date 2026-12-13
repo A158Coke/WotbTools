@@ -48,7 +48,7 @@ export function replayPage({ page, receipt, events, files, software }) {
 
   // SwiftShader may be busy loading the scene before Playwright receives
   // the click acknowledgement. Share one deadline per action, never click twice.
-  function loadBudget() {
+  function actionBudget() {
     const deadline = software ? performance.now() + 60_000 : null
     return () => deadline === null ? {} : { timeout: Math.max(1, Math.ceil(deadline - performance.now())) }
   }
@@ -58,7 +58,7 @@ export function replayPage({ page, receipt, events, files, software }) {
     await picker.click()
     const option = page.locator(`[data-testid=battle-picker-option][data-value="${sourceId}"]`)
     const cursor = before('select')
-    const budget = loadBudget()
+    const budget = actionBudget()
     await option.click(budget())
     receipt.phase = 'select-value'
     await expect(picker).toHaveAttribute('data-selected-value', sourceId, budget())
@@ -71,7 +71,7 @@ export function replayPage({ page, receipt, events, files, software }) {
     // picker click itself starts the load, so capture its cursor, not a later click.
     let cursor = await pick(id)
     const mode = byId('viewer-mode-3d')
-    const budget = loadBudget()
+    const budget = actionBudget()
     if (await mode.getAttribute('aria-checked') !== 'true') {
       cursor = before('open-3d')
       await mode.click(budget())
@@ -167,14 +167,20 @@ export function replayPage({ page, receipt, events, files, software }) {
     const beforeLabel = await toggle.getAttribute('aria-label')
     expect(beforeLabel).toBeTruthy()
     const mark = before('pause')
-    await toggle.click()
-    await expect(toggle).not.toHaveAttribute('aria-label', beforeLabel)
+    const pauseBudget = actionBudget()
+    await toggle.click(pauseBudget())
+    receipt.phase = 'pause-label'
+    await expect(toggle).not.toHaveAttribute('aria-label', beforeLabel, pauseBudget())
+    receipt.phase = 'pause-clock'
     const paused = await events.wait(mark, 'heartbeat', r => view.belongs(r) && r.payload.playing === false)
     await events.wait(mark, 'heartbeat', r => view.belongs(r) && r.producerSeq > paused.producerSeq &&
       !r.payload.playing && r.payload.rawTimeSec === paused.payload.rawTimeSec)
     const resume = before('resume')
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-label', beforeLabel)
+    const resumeBudget = actionBudget()
+    await toggle.click(resumeBudget())
+    receipt.phase = 'resume-label'
+    await expect(toggle).toHaveAttribute('aria-label', beforeLabel, resumeBudget())
+    receipt.phase = 'resume-clock'
     await events.wait(resume, 'playback.progress', r => view.belongs(r) && r.payload.playing &&
       r.payload.rawTimeSec > paused.payload.rawTimeSec)
   }
