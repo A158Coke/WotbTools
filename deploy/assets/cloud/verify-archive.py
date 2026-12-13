@@ -131,8 +131,8 @@ def check(token, item, interval):
     return digest, failure
 
 
-def verify(token, objects, jobs, interval):
-    """Audit the archive tree against the manifest, then read back every present object."""
+def inspect_archive(token, objects, interval):
+    """Check that all canonical archive paths and lengths match the manifest."""
     # The object audit compares one tree with an index; every archived object is one.
     index = {"files": {digest: {"sha256": digest, "bytes": size} for digest, size in objects.items()}}
     report = audit.survey(index, set(objects), lambda path: entries(token, path, interval), CONTAINER, ROOT)
@@ -141,6 +141,12 @@ def verify(token, objects, jobs, interval):
           f"container={report['root']}", flush=True)
     stray = [f"{item['path']}: " + (" ".join(item["entries"]) if "entries" in item else item["entry"])
              for item in report["unexpected"]]
+    return report, stray
+
+
+def verify(token, objects, jobs, interval):
+    """Audit the archive tree against the manifest, then read back every present object."""
+    report, stray = inspect_archive(token, objects, interval)
     rejected = [(digest, "missing") for digest in report["missing"]]
     present = sorted(set(objects) - set(report["missing"]))
     work = [(digest, objects[digest]) for digest in present]
@@ -153,12 +159,25 @@ def verify(token, objects, jobs, interval):
     return len(work) - (len(rejected) - len(report["missing"])), rejected, stray
 
 
+def verify_repaired(token, objects, digest, interval):
+    """Repeat the full directory audit and read a specific repaired manifest object."""
+    report, stray = inspect_archive(token, objects, interval)
+    if report["missing"] or report["size_mismatch"] or stray:
+        return f"Archive tree does not match all {len(objects)} manifest objects"
+    _, outcome = check(token, (digest, objects[digest]), interval)
+    if outcome:
+        return f"ARCHIVE_REJECTED {digest} {outcome}"
+    print(f"ARCHIVE_TARGET_VERIFIED={digest} ARCHIVE_TREE_PRESENT={len(objects)}", flush=True)
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path, help="JSON object of digest -> bytes")
     parser.add_argument("--sha256", required=True, help="pinned digest of the manifest")
     parser.add_argument("--jobs", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--interval", type=float, default=0.25, help="seconds between cloud requests")
+    parser.add_argument("--repaired-digest", help="read back only this repaired object after checking the entire tree")
     args = parser.parse_args()
     raw = args.manifest.read_bytes()
     if sha256(raw).hexdigest() != args.sha256 or not cloud.DIGEST.fullmatch(args.sha256):
@@ -171,7 +190,11 @@ def main():
     token = os.environ.get("TSINGHUA_CLOUD_TOKEN")
     if not token:
         raise SystemExit("The library publishing credential is unavailable")
+    if args.repaired_digest and args.repaired_digest not in objects:
+        raise SystemExit("The repaired digest is absent from the pinned manifest")
     try:
+        if args.repaired_digest:
+            return verify_repaired(token, objects, args.repaired_digest, args.interval)
         verified, rejected, stray = verify(token, objects, args.jobs, args.interval)
     except (PermissionError, Refused, ValueError) as exc:
         return str(exc)
