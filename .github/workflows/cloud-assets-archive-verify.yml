@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@fbc6f3992d247b96d5a048ff277fcc4a7b6c09
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
       - name: Audit the archive tree and read back every archived object
         # Read only. The library credential stays on the runner and is never
         # sent to the file server. Rejected objects are printed as
