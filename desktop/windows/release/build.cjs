@@ -74,9 +74,10 @@ async function main() {
         ...(signed ? { signtoolOptions: { certificateSha1: thumbprint, publisherName: [stable ? trusted.publisher : previewPublisher],
           signingHashAlgorithms: ['sha256'], rfc3161TimeStampServer: 'http://timestamp.digicert.com' } } : {}),
       },
-      nsis: { artifactName: file, oneClick: true, perMachine: false, allowElevation: false,
+      nsis: { artifactName: file, oneClick: false, allowToChangeInstallationDirectory: true,
+        perMachine: false, allowElevation: false,
         deleteAppDataOnUninstall: false, runAfterFinish: false, differentialPackage: false,
-        include: join(__dirname, stable ? 'installer.nsh' : 'preview.nsh'), installerLanguages: ['en_US'], multiLanguageInstaller: false },
+        include: join(__dirname, stable ? 'installer.nsh' : 'preview.nsh'), installerLanguages: ['en_US', 'zh_CN'] },
     },
   })
   console.log(`Windows NSIS ${track} ${version} (${compression}) built in ${((performance.now() - startedAt) / 1_000).toFixed(1)}s`)
