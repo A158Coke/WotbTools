@@ -9,7 +9,7 @@ import { hash, loadConfig, schedule } from './testing/config.mjs'
 import { validCommand } from './testing/contracts.mjs'
 import guards from './testing/observations.cjs'
 import runtime from './release/runtime.cjs'
-import { atomicJson } from './testing/isolation.mjs'
+import { atomicJson, sharingConflict } from './testing/isolation.mjs'
 
 test('按清单调度重复播放，公开任务只保留别名和摘要，启动前拒绝不完整输入', t => {
   const root = mkdtempSync(join(tmpdir(), 'automation-'))
@@ -96,7 +96,9 @@ test('Windows 读取状态时短暂占用目标文件，写入重试且不留下
     const script = [
       "$ErrorActionPreference='Stop'",
       "$file=[IO.File]::Open($env:PROBE_FILE,'Open','Read','ReadWrite')",
-      "try { [Console]::WriteLine('locked'); Start-Sleep -Milliseconds 180 } finally { $file.Dispose() }",
+      // Only time the short hold after the writer signals. Loading a PowerShell
+      // cmdlet while holding the file can exceed the entire retry budget on CI.
+      "try { [Console]::WriteLine('locked'); [void][Console]::ReadLine(); [Threading.Thread]::Sleep(100) } finally { $file.Dispose() }",
     ].join('; ')
     const reader = spawn(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
       ['-NonInteractive', '-NoProfile', '-Command', script], {
@@ -110,7 +112,10 @@ test('Windows 读取状态时短暂占用目标文件，写入重试且不留下
     })
     const signal = await Promise.race([once(reader.stdout, 'data').then(([b]) => String(b).trim()), exited.then(() => 'failed')])
     assert.equal(signal, 'locked')
+    assert.throws(() => atomicJson(file, { tick: 2 }), sharingConflict)
     assert.equal(JSON.parse(readFileSync(file)).tick, 1)
+    assert.deepEqual(readdirSync(dir), ['status.json'])
+    reader.stdin.end('release\n')
     atomicJson(file, { tick: 2 })
     assert.equal(JSON.parse(readFileSync(file)).tick, 2)
     assert.deepEqual(readdirSync(dir), ['status.json'])
