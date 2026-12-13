@@ -1,0 +1,26 @@
+{$WOTB_CLOUD_HOST} {
+	@allowed_origin header_regexp Origin ^https://(www\.)?wotbtools\.com$
+	@preflight {
+		method OPTIONS
+		header_regexp Origin ^https://(www\.)?wotbtools\.com$
+	}
+
+	handle_path /cloud/* {
+		header +Vary "Origin"
+		header @allowed_origin {
+			Access-Control-Allow-Origin "{http.request.header.Origin}"
+			Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+			Access-Control-Allow-Headers "Range, If-None-Match, If-Range"
+			Access-Control-Expose-Headers "Accept-Ranges, Content-Length, Content-Range, ETag"
+		}
+		header @preflight Access-Control-Max-Age "600"
+		@unsupported not method GET HEAD
+		route {
+			respond @preflight 204
+			respond @unsupported 405
+			reverse_proxy cloud-assets:8136
+		}
+	}
+
+	respond 404
+}

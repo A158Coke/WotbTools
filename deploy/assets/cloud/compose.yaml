@@ -1,0 +1,29 @@
+name: wotbtools-cloud-assets
+
+services:
+  cloud-assets:
+    extends:
+      file: gateway.compose.yaml
+      service: cloud-assets
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    environment:
+      WOTB_CLOUD_HOST: ${WOTB_CLOUD_HOST:?set the proxy domain}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

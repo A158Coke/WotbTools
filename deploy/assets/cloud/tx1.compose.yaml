@@ -1,0 +1,23 @@
+name: wotbtools-cloud-assets-tx1
+
+services:
+  cloud-assets:
+    extends:
+      file: gateway.compose.yaml
+      service: cloud-assets
+    command:
+      - python
+      - -B
+      - /opt/cloud-assets.py
+      - serve
+      - --bind
+      - 0.0.0.0
+      - --index
+      - /etc/cloud-assets/index.json
+      - --transfer-mode
+      - ${WOTB_CLOUD_TRANSFER_MODE:-redirect}
+
+networks:
+  default:
+    name: wotb_tx_internal
+    external: true

@@ -1,0 +1,15 @@
+services:
+  cloud-assets:
+    image: python:3.13-slim
+    command: ["python", "-B", "/opt/cloud-assets.py", "serve", "--bind", "0.0.0.0", "--index", "/etc/cloud-assets/index.json", "--transfer-mode", "${WOTB_CLOUD_TRANSFER_MODE:-proxy}"]
+    user: "65534:65534"
+    read_only: true
+    volumes:
+      - ./cloud-assets.py:/opt/cloud-assets.py:ro
+      - ${WOTB_CLOUD_CONFIG_DIR:-/srv/wotb-cloud-assets}:/etc/cloud-assets:ro
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

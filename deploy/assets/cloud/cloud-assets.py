@@ -3,21 +3,28 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+import gzip
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import logging
 import mimetypes
 from pathlib import Path
+from queue import Empty, Full, LifoQueue
 import re
 import shutil
 import tempfile
+import time
 from threading import BoundedSemaphore, Lock
 from urllib.parse import quote, unquote, urlencode, urlsplit
 from urllib.request import Request, urlopen
+import zlib
 
 HOST = "cloud.tsinghua.edu.cn"
+SMALL_ASSET_HOST = "assets.wotbtools.com"
+SMALL_ASSET_PREFIX = "/diffs/input-objects/v1"
 DATASET = re.compile(r"[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?")
 SHARE = re.compile(r"[A-Za-z0-9]{16,64}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -79,6 +86,68 @@ def cloud_path(snapshot, path, entry):
     return f"objects/{digest[:2]}/{digest}"
 
 
+def accepts_gzip(value):
+    preferences = {}
+    for item in value.lower().split(","):
+        name, _, parameters = item.strip().partition(";")
+        try:
+            quality = float(parameters.strip().removeprefix("q=")) if parameters else 1.0
+        except ValueError:
+            quality = 0.0
+        preferences[name] = quality
+    return preferences.get("gzip", preferences.get("*", 0.0)) > 0
+
+
+class SmallAssetOrigin:
+    """Read content-addressed JSON/Protobuf from the existing asset server."""
+
+    def __init__(self, capacity):
+        self.idle = LifoQueue(maxsize=capacity)
+
+    def packed_object(self, entry):
+        digest = entry["sha256"]
+        path = f"{SMALL_ASSET_PREFIX}/{digest[:2]}/{digest}.gz"
+        limit = entry["bytes"] * 2 + 128
+        for attempt in range(2):
+            try:
+                connection = self.idle.get_nowait()
+            except Empty:
+                connection = HTTPSConnection(SMALL_ASSET_HOST, timeout=20)
+            reusable = False
+            try:
+                connection.request("GET", path, headers=CLOUD_HEADERS)
+                with connection.getresponse() as response:
+                    if response.status != 200 or response.getheader("Content-Encoding", "identity") != "identity":
+                        raise ValueError(f"Small asset server returned an unexpected response: HTTP {response.status}")
+                    packed = response.read(limit + 1)
+                    if len(packed) > limit:
+                        raise ValueError("Compressed small asset exceeds its transfer budget")
+                    reusable = not response.will_close
+                return packed
+            except (OSError, HTTPException):
+                if attempt == 1:
+                    raise
+            finally:
+                if reusable:
+                    try:
+                        self.idle.put_nowait(connection)
+                    except Full:
+                        connection.close()
+                else:
+                    connection.close()
+
+    def read(self, entry):
+        packed = self.packed_object(entry)
+        try:
+            with gzip.GzipFile(fileobj=BytesIO(packed)) as stream:
+                data = stream.read(entry["bytes"] + 1)
+        except (OSError, EOFError, zlib.error):
+            raise ValueError("Invalid compressed small asset") from None
+        if len(data) != entry["bytes"] or sha256(data).hexdigest() != entry["sha256"]:
+            raise ValueError("Small asset does not match its active manifest")
+        return packed, data
+
+
 class Snapshot:
     def __init__(self, index):
         self.index = index
@@ -96,12 +165,18 @@ class Snapshot:
             return self.data
 
 
+class UpstreamStatusError(ValueError):
+    def __init__(self, action, status):
+        self.status = status
+        super().__init__(f"{action} returned HTTP {status}")
+
+
 def resolve_cloud(connection, share, path):
     query = urlencode({"p": "/" + path, "dl": "1"})
     connection.request("GET", f"/d/{share}/files/?{query}", headers=CLOUD_HEADERS)
     with connection.getresponse() as redirect:
         if redirect.status != 302:
-            raise ValueError(f"share lookup returned HTTP {redirect.status}")
+            raise UpstreamStatusError("share lookup", redirect.status)
         target = urlsplit(redirect.getheader("Location", ""))
         if (
             target.scheme != "https"
@@ -136,7 +211,7 @@ def open_cloud(share, path, *, method="GET", byte_range=None):
 def response_size(response, size, byte_range=None):
     expected_status = 206 if byte_range else 200
     if response.status != expected_status:
-        raise ValueError(f"download returned HTTP {response.status}; expected {expected_status}")
+        raise UpstreamStatusError("download", response.status)
     if response.getheader("Content-Encoding", "identity").lower() != "identity":
         raise ValueError("cloud returned an encoded representation")
     if byte_range:
@@ -230,6 +305,8 @@ class AssetHandler(BaseHTTPRequestHandler):
             byte_range = parse_range(requested_range, size)
         except ValueError:
             return self.empty(416, content_range=f"bytes */{size}")
+        if self.server.small_origin is not None and path.endswith((".json", ".pb")):
+            return self.serve_small(path, entry, byte_range, etag, cache)
         if not self.server.slots.acquire(blocking=False):
             return self.empty(503)
         sent = False
@@ -277,36 +354,90 @@ class AssetHandler(BaseHTTPRequestHandler):
         finally:
             self.server.slots.release()
 
+    def serve_small(self, path, entry, byte_range, etag, cache):
+        size = entry["bytes"]
+        content_type = "application/json; charset=utf-8" if path.endswith(".json") else "application/x-protobuf"
+        compressed = self.command == "GET" and byte_range is None and accepts_gzip(self.headers.get("Accept-Encoding", ""))
+        body = b""
+        length = size
+        if self.command == "GET":
+            try:
+                packed, data = self.server.small_origin.read(entry)
+            except (OSError, HTTPException, ValueError) as exc:
+                logging.warning("Small asset server failure: %s", exc)
+                return self.empty(502)
+            if byte_range:
+                start, end = byte_range
+                body = data[start:end + 1]
+            else:
+                body = packed if compressed else data
+            length = len(body)
+        self.send_response(206 if byte_range else 200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("X-Wotb-Asset-Source", "ali-small")
+        self.send_header("ETag", "W/" + etag if compressed else etag)
+        self.send_header("Cache-Control", cache)
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
+        if byte_range:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        if body:
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+
 
 class AssetServer(ThreadingHTTPServer):
     def __init__(self, address, index, parallel, transfer_mode="proxy"):
         super().__init__(address, AssetHandler)
         self.snapshot = Snapshot(index)
+        self.small_origin = SmallAssetOrigin(parallel) if (index.parent / "ali-small-v1.enabled").is_file() else None
         self.slots = BoundedSemaphore(parallel)
         self.transfer_mode = transfer_mode
+
+
+TRANSIENT_STATUS = {429, 500, 502, 503, 504}
+
+
+class TruncatedRead(Exception):
+    """The download closed before delivering the length its header promised."""
 
 
 def verify(snapshot, jobs, base=None):
     def check(item):
         path, entry = item
-        try:
-            if base:
-                request = Request(base + "/" + quote(path), headers=CLOUD_HEADERS)
-                response_context = urlopen(request, timeout=30)
-            else:
-                response_context = open_cloud(snapshot["share"], cloud_path(snapshot, path, entry))
-            with response_context as response:
-                response_size(response, entry["bytes"])
-                digest = sha256()
-                size = 0
-                while chunk := response.read(CHUNK):
-                    digest.update(chunk)
-                    size += len(chunk)
-                if size != entry["bytes"] or digest.hexdigest() != entry["sha256"]:
-                    raise ValueError("SHA-256 or length mismatch")
-        except (OSError, HTTPException, ValueError) as exc:
-            # Exception text from networking libraries can contain a temporary URL.
-            raise ValueError(f"cannot verify {path}: {type(exc).__name__}") from None
+        # A rate limit, server error, dropped connection, unexpected lookup page or truncated read
+        # is expected on a long verification and is retried with backoff. A digest mismatch at the
+        # promised length is a verdict and is never retried.
+        for attempt in range(6):
+            try:
+                if base:
+                    request = Request(base + "/" + quote(path), headers=CLOUD_HEADERS)
+                    response_context = urlopen(request, timeout=30)
+                else:
+                    response_context = open_cloud(snapshot["share"], cloud_path(snapshot, path, entry))
+                with response_context as response:
+                    response_size(response, entry["bytes"])
+                    digest = sha256()
+                    size = 0
+                    while chunk := response.read(CHUNK):
+                        digest.update(chunk)
+                        size += len(chunk)
+                    if size != entry["bytes"]:
+                        raise TruncatedRead(path)
+                    if digest.hexdigest() != entry["sha256"]:
+                        raise ValueError(f"{path}: SHA-256 mismatch")
+                break
+            except (UpstreamStatusError, TruncatedRead, OSError, HTTPException) as exc:
+                # Exception text from networking libraries can contain a temporary URL.
+                if attempt == 5:
+                    raise ValueError(f"cannot verify {path}: {type(exc).__name__}") from None
+            time.sleep(min(10 * 2 ** attempt, 90))
 
     items = snapshot["files"].items()
     if base is None and snapshot["schema"] == 2:
@@ -323,6 +454,14 @@ def verify(snapshot, jobs, base=None):
 def activate(index, share, out, jobs):
     snapshot = load_index(index, share)
     verify(snapshot, jobs)
+    if (out.parent / "ali-small-v1.enabled").is_file():
+        origin = SmallAssetOrigin(jobs)
+        entries = {entry["sha256"]: entry for path, entry in snapshot["files"].items()
+                   if path.endswith((".json", ".pb"))}
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            for _ in pool.map(origin.read, entries.values()):
+                pass
+        print(f"Verified {len(entries)} small objects on Ali before activation", flush=True)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=out.parent, delete=False) as handle:
         temp = Path(handle.name)
         try:
