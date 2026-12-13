@@ -40,23 +40,40 @@ export function prepareDirectory(runRoot, runId, task) {
   if (disk.bavail * disk.bsize < (task.telemetryMiB + task.cacheMiB + 64) * 1048576) throw new Error('insufficient-space')
   const dir = join(runRoot, runId)
   // Apply the ACL at creation, before even the private manifest is written.
-  execFileSync(winps, [...flags, '-Command', [
+  const script = [
     "$ErrorActionPreference='Stop'",
+    "[Console]::WriteLine('identity')",
     '$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User',
     '$acl=[Security.AccessControl.DirectorySecurity]::new()',
     '$acl.SetAccessRuleProtection($true,$false)',
     "$acl.SetAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))",
-    'if (Test-Path -LiteralPath $env:LAB_DIRECTORY) {throw "run-already-exists"}',
+    "[Console]::WriteLine('create')",
+    'if ([IO.Directory]::Exists($env:LAB_DIRECTORY)) {throw "run-already-exists"}',
     '$null=[IO.Directory]::CreateDirectory($env:LAB_DIRECTORY,$acl)',
+    "[Console]::WriteLine('verify')",
     '$actual=[IO.Directory]::GetAccessControl($env:LAB_DIRECTORY)',
-    "if(-not $actual.AreAccessRulesProtected -or $actual.Access.Count -ne 1 -or $actual.Access[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]) -ne $sid){throw 'run-acl'}",
-  ].join('; ')], { env: { ...isolatedEnv(runRoot), LAB_DIRECTORY: dir }, windowsHide: true, timeout: 15000 })
+    // Read SIDs directly. The PowerShell Access property resolves account names first.
+    '$rules=$actual.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])',
+    "if(!$actual.AreAccessRulesProtected -or $rules.Count -ne 1 -or !$rules[0].IdentityReference.Equals($sid) -or $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl'){throw 'run-acl'}",
+  ].join('; ')
+  try {
+    execFileSync(winps, [...flags, '-Command', script], {
+      env: { ...isolatedEnv(runRoot), TEMP: runRoot, TMP: runRoot, LAB_DIRECTORY: dir },
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 60000,
+    })
+  } catch (error) {
+    const marker = String(error.stdout ?? '').trim().split(/\s+/).at(-1)
+    const stage = ['identity', 'create', 'verify'].includes(marker) ? marker : 'startup'
+    const code = 'run-acl-' + stage + (error.code === 'ETIMEDOUT' ? '-timeout' : '-failed')
+    throw Object.assign(new Error(code), { code })
+  }
   for (const sub of ['control', 'profile', 'tmp', 'logs', 'crashes', 'failures']) mkdirSync(join(dir, sub))
   return dir
 }
 
 export function isolatedEnv(dir) {
-  const env = { TEMP: join(dir, 'tmp'), TMP: join(dir, 'tmp') }
+  const env = { TEMP: join(dir, 'tmp'), TMP: join(dir, 'tmp'),
+    PSModulePath: join(process.env.SystemRoot ?? '', 'System32/WindowsPowerShell/v1.0/Modules') }
   for (const key of ['SystemRoot', 'WINDIR', 'PATH', 'PATHEXT', 'ComSpec', 'USERPROFILE', 'LOCALAPPDATA',
     'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'SystemDrive', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE']) {
     if (process.env[key]) env[key] = process.env[key]
@@ -64,9 +81,10 @@ export function isolatedEnv(dir) {
   return env
 }
 
-export function launchJob(dir, executable, entry, onMessage, onExit) {
+export function launchJob(dir, executable, entry, onMessage, onExit, playwright = false) {
   const helper = spawn(winps, [...flags, '-File', join(import.meta.dirname, 'windows-job.ps1'),
-    '-Supervisor', String(process.pid), '-Executable', executable, '-Entry', entry, '-TaskFile', join(dir, 'task.private.json')],
+    '-Supervisor', String(process.pid), '-Executable', executable, '-Entry', entry, '-TaskFile', join(dir, 'task.private.json'),
+    ...(playwright ? ['-Playwright'] : [])],
   { stdio: 'pipe', cwd: dir, windowsHide: true, env: isolatedEnv(dir) })
   const lines = createInterface({ input: helper.stdout })
   helper.stdin.on('error', () => {}) // A closed pipe is independently handled by 'close'.

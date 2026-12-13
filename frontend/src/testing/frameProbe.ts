@@ -18,7 +18,7 @@ export function frameProbe(owner: Owner, send: Emit) {
   let renderSequence = 0, lastRenderAt = 0, lastSample = -Infinity, lastInterval: number | null = null
   let valid = 0, changed = false, fingerprint: string | undefined, reading = false
   let samples: Array<Array<number | null>> = []
-  let issueCount = 0, profiling = false, captured = false
+  let issueCount = 0, reportedDegradation = false, profiling = false, captured = false
 
   function profile(s: PlaybackHost, stop = false) {
     if (!s.perf || captured) return
@@ -99,13 +99,19 @@ export function frameProbe(owner: Owner, send: Emit) {
         renderer, vendor, hardware: hardwareAdapter(renderer),
         width: innerWidth, height: innerHeight, dpr: devicePixelRatio, pixelRatio: s.renderer.getPixelRatio(),
         bufferWidth: gl.drawingBufferWidth, bufferHeight: gl.drawingBufferHeight,
-        quality: s.store.qualityKey, camera: s.store.cam, position: s.camera?.position.toArray(),
+        quality: s.store.qualityKey, effectiveQuality: s.QKEY, maxDpr: s.Q.maxDpr,
+        camera: s.store.cam, position: s.camera?.position.toArray(),
         mapKey: s.store.mapKey, sceneEpoch: s.session.sessionEpoch(),
       })
     }
-    if (s.store.assetIssues.length > issueCount || (s.store.assetDegraded && !issueCount)) {
-      issueCount = s.store.assetIssues.length || 1
-      emit('scene.degraded', { count: issueCount, issues: s.store.assetIssues.slice(0, 40).map(({ key, status }) => ({ key, status })) })
+    // Optional assets can fail without activating the product's degraded state.
+    const { assetIssues, assetDegraded } = s.store
+    if (assetIssues.length > issueCount || (assetDegraded && !reportedDegradation)) {
+      issueCount = assetIssues.length
+      reportedDegradation ||= assetDegraded
+      emit(assetDegraded ? 'scene.degraded' : 'scene.assetWarning', {
+        count: issueCount || 1, issues: assetIssues.slice(0, 40).map(({ key, status }) => ({ key, status })),
+      })
     }
     if (playing && (s.PLAYING || natural)) {
       samples.push([renderSequence, now, s.T - s.START, lastInterval === null ? null : now - lastInterval])

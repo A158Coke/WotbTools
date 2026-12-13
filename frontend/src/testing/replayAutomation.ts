@@ -330,6 +330,13 @@ export function createReplayAutomation(bridge: Bridge, task: Task, targets: Targ
     allows(file: File | null) { return !!file && approved.value.some(item => item.file === file) },
     continuous: task.activityPolicy === 'continuous-test', detailed: task.instrumentationProfile === 'detailed',
     beginLoad, reportParse, submitted, setReload(action?: () => Promise<void>) { reload = action },
+    beginSettingsBuild(file: File, signal: AbortSignal, sceneEpoch: number) {
+      if (!manual || current?.file !== file || !workspace) return
+      // A settings rebuild reuses the parsed scene. Take its digest from that actual workspace entry.
+      const digest = workspace.workspace.playbackSession.getState(file).replayDigest
+      beginLoad(file, signal, sceneEpoch)
+      reportParse(signal, 'replay.identity', undefined, 'reused', digest)
+    },
     stage(signal: AbortSignal | undefined, stage: string, detail?: object) {
       const owner = signal && bySignal.get(signal)
       if (owner) emit('load.stage', { stage, ...detail }, owner)

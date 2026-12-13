@@ -35,7 +35,7 @@ const socket = connect('\\\\.\\pipe\\' + pipe)
 socket.on('error', fail)
 socket.on('close', fail)
 socket.write(JSON.stringify({ producer: 'host', key, pid: process.pid }) + '\n')
-let sequence = 0, lost = 0, stopping = false, connected = false
+let sequence = 0, lost = 0, stopping = false, connected = false, waitForSampler = false
 let window, heartbeat, pendingCommand
 const observations = require('./observations.cjs').observations(task)
 const send = record => {
@@ -58,9 +58,14 @@ function close() {
   socket.end(() => app.exit(0))
 }
 function command(message) {
+  if (message.action === 'sampler-finished') {
+    if (stopping && waitForSampler) close()
+    return
+  }
   if (!['pause', 'resume', 'shutdown'].includes(message.action)) return
   if (message.action === 'shutdown') {
     stopping = true
+    waitForSampler = message.waitForSampler === true
     transport.abort('shutdown')
     if (!connected || window?.isDestroyed() || window.webContents.isCrashed()) return close()
   }
@@ -121,7 +126,7 @@ function attach(siteWindow) {
       if (fault.kind === 'process-exit') contents.forcefullyCrashRenderer()
       else window.minimize()
     }
-    if (record.event === 'cleanup.finished' && stopping) close()
+    if (record.event === 'cleanup.finished' && stopping && !waitForSampler) close()
   })
 
   contents.on('did-start-navigation', (_, url, inPlace, mainFrame) => {

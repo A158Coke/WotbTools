@@ -4,6 +4,7 @@ param(
   [Parameter(Mandatory)][string]$RootCreated
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\process-topology.ps1"
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $dir = Split-Path -Parent $TaskFile
 $task = Get-Content -LiteralPath $TaskFile -Encoding UTF8 -Raw | ConvertFrom-Json
@@ -22,20 +23,22 @@ function Send-Observation($Name, $Data, $Time, $Owner) {
 }
 
 function Get-RunMembers {
-  $ids = [ReplayJob]::Members()
-  if ($PID -notin $ids -or $RootId -notin $ids) { throw 'topology' }
-  $ids | Where-Object { $_ -ne $PID }
+  Get-SampledMembers ([ReplayJob]::Members()) $RootId $active.clientPid ($task.interaction -and $sample -gt 0)
 }
 
 function Measure-RunTree {
   $then = $clock.Elapsed.TotalMilliseconds
   $members = @(Get-RunMembers)
-  $where = ($members | ForEach-Object { "ProcessId=$_" }) -join ' OR '
-  $topology = @(Get-CimInstance Win32_Process -Filter $where -Property ProcessId,ParentProcessId,CreationDate,Name,CommandLine -OperationTimeoutSec 3)
+  $layout = Get-RunTopology $members ([bool]$task.interaction)
+  $topology = $layout.Rows
   $clientId = if ($active.clientPid) { [int]$active.clientPid } else { $RootId }
   $tree = @{}
   $tree[$clientId] = $topology | Where-Object ProcessId -eq $clientId
-  if (-not $tree[$clientId] -or $clientId -notin $members) { throw 'unknown-client' }
+  if (-not $tree[$clientId] -or $clientId -notin $members) {
+    # The client can exit between the Job and CIM snapshots.
+    $null = Get-RunMembers
+    throw 'unknown-client'
+  }
   do {
     $size = $tree.Count
     foreach ($p in $topology) {
@@ -53,7 +56,7 @@ function Measure-RunTree {
       $process = [Diagnostics.Process]::GetProcessById($id)
       $creation = $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
       if ($id -eq $RootId -and $creation -ne $RootCreated) { throw 'identity' }
-      $role = if ($id -eq $clientId) { 'browser' } elseif ($tree[$id].CommandLine -match '--type=([a-z-]+)') { $Matches[1] } else { 'other' }
+      $role = if ($id -eq $clientId) { 'browser' } else { $tree[$id].Role }
       $item = [ordered]@{
         pid=$id; role=$role; creationTime=$creation; privateCommitBytes=$process.PrivateMemorySize64
         workingSetBytes=$process.WorkingSet64; gpu=$null; gpuReason=$null
@@ -73,6 +76,9 @@ function Measure-RunTree {
   if ($task.task.fault.kind -eq 'missing-metric' -and
       $active.owner.selectionId -eq $task.task.fault.selectionId -and $active.owner.attempt -eq $task.task.fault.attempt) {
     $missing = 'injected'
+  } elseif ($task.interaction.software -and 'gpuMemory' -notin $task.task.requiredCapabilities) {
+    # SwiftShader UI checks use the actual canvas renderer identity, not physical GPU counters.
+    $missing = 'software-requested'
   } else {
     try {
       $rows = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -OperationTimeoutSec 3
@@ -90,7 +96,12 @@ function Measure-RunTree {
       $missing = if ($_.Exception.HResult -eq -2147024891) { 'access-denied' } else { 'counter-unavailable' }
     }
   }
-  if ((@(Get-RunMembers) -join ',') -ne ($members -join ',')) { $complete = $false }
+  $after = @(Get-RunMembers)
+  if (($after -join ',') -ne ($members -join ',') -or
+      ($task.interaction -and (!$layout.Stamp -or $layout.Stamp -cne (Get-MemberStamp $after)))) {
+    $complete = $false
+    $script:previousTopology = $null
+  }
   foreach ($item in $processes) {
     $check = $null
     try {
@@ -108,8 +119,8 @@ function Measure-RunTree {
   $self = [Diagnostics.Process]::GetCurrentProcess()
   try {
     return [ordered]@{
-      topologyObservedAt=$then; durationMs=($clock.Elapsed.TotalMilliseconds - $then); processes=@($processes)
-      treeTotal=$(if ($complete) { $known }); knownSubtotal=$known; complete=$complete
+      topologyObservedAt=$then; topologySource=$layout.Source; durationMs=($clock.Elapsed.TotalMilliseconds - $then); processes=@($processes)
+      treeTotal=$(if ($complete) { $known } else { $null }); knownSubtotal=$known; complete=$complete
       samplerPrivateBytes=$self.PrivateMemorySize64; samplerCpuMs=$self.TotalProcessorTime.TotalMilliseconds
     }
   } finally { $self.Dispose() }
@@ -134,6 +145,7 @@ try {
     $pulse = $snapshot
     $active = $snapshot | ConvertFrom-Json
     if ($active.stop) { break }
+    if ($task.interaction -and !$active.clientPid) { Start-Sleep -Milliseconds 150; continue }
     $started = $clock.Elapsed.TotalMilliseconds
     $next = $started + $task.task.sampleMs
     try {
@@ -144,7 +156,13 @@ try {
       $data.boundary = $active.boundary
       Send-Observation 'process.sample' $data $started $active.owner
     } catch {
-      Send-Observation 'diagnostic.gap' @{reason='sampler-failed'} $started $active.owner
+      $failure = $_.Exception.Message
+      if ($failure -eq 'target-exited') {
+        Send-Observation 'sampler.targetExited' @{} $started $active.owner
+        break
+      }
+      if ($failure -notin @('topology', 'unknown-client', 'process-query')) { $failure = 'failed' }
+      Send-Observation 'diagnostic.gap' @{reason=('sampler-' + $failure)} $started $active.owner
     }
   }
   Send-Observation 'sampler.finished' @{} $clock.Elapsed.TotalMilliseconds $null

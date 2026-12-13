@@ -56,10 +56,11 @@ test('稳定窗口按有效采样桶计数，零、缺口、短窗、长帧与�
   assert.equal(systemValues({ processes: [] }).gpuSharedBytes, null)
 })
 
-function fixture(t) {
+function fixture(t, manual = false, assetEvent) {
   const dir = mkdtempSync(join(tmpdir(), 'replay-lab-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const manifest = { runId: crypto.randomUUID(), caseId: task.scenario, schemaVersion: 1, task,
+  const manifest = { runId: crypto.randomUUID(), caseId: manual ? 'import-and-play' : task.scenario, schemaVersion: 1,
+    task: manual ? { ...task, scenario: 'manual', quickObserveReplaySeconds: 15 } : task,
     environment: {}, build: { source: 'b'.repeat(40), wasmCommit: 'c'.repeat(40),
       packageSha256: 'f'.repeat(64), electronVersion: '45.6.1' } }
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
@@ -78,10 +79,12 @@ function fixture(t) {
   emit('identity.verified', identity, 20)
   emit('load.span', { stage: '<script>untrusted</script>', status: 'ok', token: 'PRIVATE_TOKEN' })
   emit('frame.firstSubmitted', { renderSequence: 1, lastRenderAt: 100 }, 102)
+  if (assetEvent) emit(assetEvent, { count: 1, issues: [{ key: 'decals', status: 'failed' }] }, 103)
   emit('scene.environment', { renderer: 'Test GPU', hardware: true, quality: 'ultra', camera: 'top' })
   emit('frame.observed', { renderSequence: 1, valid: true, capturedAt: 100, probeMs: 3 }, 110)
-  emit('playback.started', state(0), 1000)
-  for (let t = 1; t <= 16; t++) {
+  const position = manual ? 3 : 0
+  emit('playback.started', state(position), 1000)
+  for (let t = position + 1; t <= (manual ? 6 : 16); t++) {
     const at = 1000 + t * 1000
     emit('render.samples', { samples: [[t + 1, at, t, 1000]] }, at)
     emit('frame.observed', { renderSequence: t + 1, valid: true, capturedAt: at, probeMs: 2 }, at)
@@ -91,13 +94,58 @@ function fixture(t) {
       complete: true, treeTotal: { privateCommitBytes: 100 * t, workingSetBytes: 50 },
     }, at)
   }
-  emit('playback.ended', { ...state(16), reason: 'natural', tailSubmitted: true }, 17000)
-  emit('selection.finished', { ...state(16), durationSec: 16 }, 17001)
+  if (manual) stream.local('interaction.finished', { outcome: 'passed' })
+  else {
+    emit('playback.ended', { ...state(16), reason: 'natural', tailSubmitted: true }, 17000)
+    emit('selection.finished', { ...state(16), durationSec: 16 }, 17001)
+  }
   stream.local('run.stopping')
+  if (manual) stream.local('worker.gone', { exitCode: 0 })
   stream.local('run.finished', { outcome: 'completed', cleanup: true, code: 0 })
   stream.close()
   return dir
 }
+
+test('可选资源警告在离线报告中保留，只有实际降级才标记场次降级', async t => {
+  for (const [event, outcome, label] of [
+    ['scene.assetWarning', 'completed', '可选资源警告'],
+    ['scene.degraded', 'completed-degraded', '降级'],
+  ]) {
+    const dir = fixture(t, true, event)
+    assert.equal(await reportCommand(['--input', dir]), 0)
+    const scene = readJson(join(dir, 'summary.json')).scenes[0]
+    assert.equal(scene.outcome, outcome)
+    assert.deepEqual(scene.issues, [{ key: 'decals', status: 'failed' }])
+    assert.ok(readFileSync(join(dir, 'report.html'), 'utf8').includes(label + '　decals failed'))
+  }
+})
+
+test('手动操作允许从当前时刻短播，同场迟到的错误摘要、时钟倒退和证据缺失均不能通过', async t => {
+  const dir = fixture(t, true)
+  const file = join(dir, 'events.ndjson')
+  const raw = readFileSync(file, 'utf8')
+  const baseline = await analyze(dir)
+  assert.equal(baseline.outcome, 'completed')
+  assert.equal(baseline.scenes[0].invalid, 'manual-interaction')
+  assert.equal(baseline.scenes[0].comparable, false)
+  for (const [reason, corrupt] of [
+    ['wrong-replay', row => { row.replaySha256 = 'b'.repeat(64) }],
+    ['clock-discontinuity', row => { row.payload.rawTimeSec = 1 }],
+    ['progress-unproven', (_, rows) => {
+      for (const item of rows.filter(r => r.event === 'playback.progress')) item.payload.renderSequence = 4
+    }],
+  ]) {
+    const rows = raw.trim().split('\n').map(line => JSON.parse(line))
+    corrupt(rows.findLast(row => row.event === 'playback.progress'), rows)
+    writeFileSync(file, rows.map(row => JSON.stringify(row) + '\n').join(''))
+    const result = await analyze(dir)
+    assert.equal(result.scenes[0].invalid, reason)
+    assert.equal(result.scenes[0].outcome, 'incomplete-evidence')
+    assert.equal(result.outcome, 'incomplete-evidence')
+    assert.equal(result.completed, 0)
+    assert.equal(result.gaps[0].reason, 'unproven-interaction')
+  }
+})
 
 test('重放原始记录发现摘要漂移、截断与序号断口，分享材料排除未知字段', async t => {
   const dir = fixture(t)

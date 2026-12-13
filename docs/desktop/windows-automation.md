@@ -85,6 +85,7 @@ node $cli stop --run $run
 - `status` 读取原子快照，`ageMs` 与 `stale` 用于识别过期记录。控制命令可附 `--command-id <UUID>` 重放查询同一确认。`accepted` 表示收到，`applied` 表示动作已应用，终止后的资源回收仍要看任务终态。
 - 暂停会停止播放时钟和新场调度，网络、加载保护、系统采样及独立心跳继续。启动、加载、无进展、心跳和退出分别受 `timeouts` 控制。默认加载总限时 180 秒，应用自身还有 120 秒无进展保护。播放上限默认按实际时长除以倍速后取两倍再加 60 秒，可用 `playbackHardMs` 覆盖。
 - `0` 表示达到目标，`1` 表示失败、停滞、崩溃或证据不完整，`2` 表示配置、环境或必要能力不足，`3` 表示主动停止。`completed-degraded` 表示已播到目标且有降级，`failOnDegraded: true` 可要求无降级。`requiredCapabilities` 可要求 `gpuMemory`、`hardwareRenderer`、`jsHeap` 或 `privateCommit`。
+- 降级与工作台的 `assetDegraded` 状态一致。只有可选资源问题时，`scene.assetWarning` 将问题保留在报告中，不触发降级判定。实际降级仍会产生 `scene.degraded`，交互测试核对页面提示。
 - `foreground` 为普通可见窗口，`background` 用 `showInactive` 且不可聚焦，`offscreen` 无系统窗口，帧率上限 60。`continuous-test` 在内部实例关闭后台节流并保持当前 3D 面板活动，有窗口时另启用 [Chromium 的遮挡调度测试开关](https://chromium.googlesource.com/chromium/src/%2B/refs/heads/main/ui/base/ui_base_switches.h) `disable-backgrounding-occluded-windows`。`product-default` 保留原有策略。原生可见、最小化、焦点、DOM 可见性、渲染循环回调和真实帧提交分别记录，遮挡未知。测试不发系统鼠标或键盘事件。
 - 长测时可以在其他应用中工作，建议让后台测试窗口保持打开，避免主动最小化。实测最小化后即使页面仍报告可见，时钟也可能明显放慢。
 - 外部监督器使用仅当前用户可访问的运行目录和随机认证管道。辅助程序先挂起新进程，加入本次匿名 Windows Job 后再恢复。持有者监视监督器句柄及控制通道，异常退出时关闭唯一 Job 句柄。常规收尾先停止调度并释放业务资源。不会按进程名批量结束程序。
@@ -138,3 +139,41 @@ node $cli report --compare $singleRun $quickRun $fullRun --out "$root\comparison
 `headers-pending` 在响应头前停住，原生请求与系统回退分别记录。`body-stalled` 返回响应头和少量字节后挂起。`fail-once` 只让一次请求返回 503。`process-exit`、`missing-metric` 和 `minimize` 不填 `assetPath`，依次用于退出当前 renderer、缺失显存读数以及复测最小化行为。检查应用默认隐藏策略时设置 `activityPolicy: "product-default"`。故障组不并入正常性能统计。
 
 **分享前只使用新的 `--out` 目录并复核内容。** 禁止把整个运行目录打包。`input-map.private.json` 含原始路径，`task.private.json` 含本次控制凭据，profile、截图、崩溃文件和原始日志均留在本机。公开样本的实测结果和限制见[验收记录](../research/testing/windows-automation/verification.md)。
+
+## Playwright 界面交互验证
+
+按上方准备步骤构建内部客户端。短测试直接使用仓库中的公开清单第 3 份和第 5 份，无需下载其余八份。首次运行建议选择新的输出目录。
+
+```powershell
+npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$root\ui"
+```
+
+默认顺序执行下表全部用例，每例重新创建工作进程、客户端和用户目录。追加 `--case startup` 可单跑启动预检，其他用例使用同名参数。追加 `--software` 请求 SwiftShader，与普通 Windows CI 的配置一致。报告保存 WebGL 实际渲染器，软件渲染只验证功能。
+
+显式请求软件渲染的交互任务仍采集进程树、内存和实际画面，不轮询物理显存，原始读数记为 `null`，原因是 `software-requested`。硬件交互和独立连播仍逐次读取可用的 GPU 计数器。
+
+软件渲染下，点击场次选项和确认选中值共用 60 秒上限。失败材料中的 `select` 表示点击尚未返回，`select-value` 表示已经返回并开始核对选中值。只点击一次，不会通过重选来掩盖超时。播放身份、首帧、时钟和退出检查仍按各自的证据判定。
+
+| 用例 | 必须观察到的结果 |
+| --- | --- |
+| `startup` | 包内主窗口、入口文件、独立 profile、文件控件、未登录状态、窄桥接、截图、回环监听及关闭 |
+| `worker-exit` | 启动契约已核对后主动退出 Playwright worker，Job 回收进程，保留部分报告并确认监听消失 |
+| `import-and-play` | 点击选择文件按钮，经 HTML filechooser 导入两份回放，选择场次，切换 3D，核对画面和时钟，再点击暂停、恢复 |
+| `select-while-loading` | 第一场场景请求停在响应头前时点击另一场。旧会话取消，第二场身份、时钟、画面持续正确 |
+| `cancel-and-reopen` | 加载时打开文件管理并确认清空，然后重新导入和选场，等待新会话播放 |
+| `failure-and-retry` | 故障只命中一次。场景正文停止推进，等待产品自身的 120 秒保护触发阻断错误，通过界面重试并核对恢复 |
+| `degraded-retry` | 一次 HTTP 503 使可降级资源失败。先验证仍能播放，再展开降级详情、重试资源并确认请求恢复 |
+| `quality-apply` | 在真实设置中由 low 改到 mid 并保存，核对 UI、渲染器配置、分辨率策略、新场景代次和画面 |
+| `timeout-evidence` | 原生请求超时后系统回退仍在等响应头，保存对应请求编号、阶段、局部截图和诊断材料 |
+
+测试仅以 `manual` 模式运行。真实控件产生动作，断言从点击前记录的事件位置向后查找，核对输入、来源、实际解析摘要、尝试、场景代次、真实地图下载与解码、时钟和提交序号。清空后界面可能保留 3D 模式，此时直接以重新选场的点击为准。无账户的本地实例通常会自动起播；如果显示开始按钮，则通过按钮启动。
+
+使用 `@playwright/test` 的 [Electron 接口](https://playwright.dev/docs/api/class-electron) 和已校验的发行 Electron。启动入口必须为 `npm run test:e2e`，由监督器先将测试进程纳入 Windows Job。Playwright 的启动器进程和 Electron 主进程可能不同，结合宿主握手、PID 与创建时间核实采样归属。仅内部交互测试允许临时回环调试连接。普通包不依赖 Playwright，不对安装向导或原生文件对话框作本套测试的覆盖声明。
+
+`runs/<runId>` 保存私有原始材料。`evidence/<case>/<runId>` 是按清单导出的验收材料，包含 `result.json`、启动契约、脱敏汇总、离线报告和安全区域的截图。失败时 `failure.json` 提供事件时刻、场次、尝试、错误分类、有限日志类别及截图或不可用原因。默认禁用 trace、视频和全窗口截图。CI 只上传 `evidence`，保留七天。
+
+交互测试需要用当前版本重新构建内部包。每次采样都检查 Job 成员和创建时间。只有全部进程身份保持一致，交互任务才复用已核对的父子关系和进程角色。内存与 GPU 读数仍逐次采集。`process-samples.ndjson` 中的 `topologySource` 区分现场查询 `cim` 与复用 `verified-members`。成员变化时重新查询，身份不可确认时不提供完整合计。`result.json` 的 `topology` 汇总了现场查询、复用和其中无法提供完整合计的样本数。
+
+正常交互和受控超时完成后，监督器依次核实页面清理、Windows 最后一次采样完成和宿主退出。可在 `events.ndjson` 中查找 `cleanup.finished`、`sampler.finished` 和 `host.closing`。确认缺失或顺序错误会留下诊断缺口。Job 关闭后，监督器再检查 Electron 的回环监听已经消失。查询失败同样会使测试失败。
+
+故障用例按预期证据判定。`worker-exit` 的受测任务记录为 `crashed`，`timeout-evidence` 记录为 `stalled`，外层用例必须另行核实预定故障和清理结果。遇到环境不可用、断言失败、页面不支持或缺少必要证据时，命令以非零退出，保留首轮失败。常规 CI 不执行十场或五十场长测。

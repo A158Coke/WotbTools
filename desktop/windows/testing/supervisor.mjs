@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { readdirSync, existsSync } from 'node:fs'
 import { platform, release, cpus, totalmem } from 'node:os'
@@ -12,16 +13,19 @@ import { playbackBudget, sameOwner, Selection } from './evidence.mjs'
 const now = () => performance.now()
 const utc = () => new Date().toISOString()
 
-export async function supervise(filename, ready = () => {}) {
+export async function supervise(filename, ready = () => {}, interaction = null) {
   const { runRoot, internalBuild, inputs, task } = loadConfig(filename)
   const build = checkBuild(internalBuild)
-  const { timeouts, scenario: caseId } = task
-  const manual = caseId === 'manual'
+  const { timeouts } = task
+  const caseId = interaction?.name ?? task.scenario
+  const manual = task.scenario === 'manual'
+  if (interaction && !manual) throw new Error('expected-manual-ui')
   const targets = schedule(task)
   const runId = randomUUID()
   const dir = prepareDirectory(runRoot, runId, task)
   const path = file => join(dir, file)
   const setup = { runId, task, targets, pipe: 'wotb-' + randomUUID(), key: randomUUID() }
+  if (interaction) setup.interaction = { ...interaction, internalBuild }
   atomicJson(path('input-map.private.json'), inputs)
   atomicJson(path('task.private.json'), setup)
   atomicJson(path('manifest.json'), {
@@ -34,13 +38,14 @@ export async function supervise(filename, ready = () => {}) {
   const writer = collector(dir, { runId, caseId, telemetryMiB: task.telemetryMiB })
   const status = {
     schemaVersion: 1, runId, state: 'preparing', updated: utc(), lastEvent: 'run.started', lastProgress: null,
-    selectionId: null, completed: 0, total: targets.length, reason: null, runExitCode: null, heartbeatMs: timeouts.hostHeartbeatMs,
+    selectionId: null, completed: 0, total: interaction ? 1 : targets.length, reason: null, runExitCode: null, heartbeatMs: timeouts.hostHeartbeatMs,
   }
   let selected, job, channel, closeJob, interval, terminal, shutdownDeadline, finalizing = false
   let lastStatus = 0, lastHost, lastRenderer, lastChange, lastSample, clientPid, snapshotBlocked = false
   let stageDeadline = now() + timeouts.startupMs
   let playing = false, pausedAt = null, degraded = false, hit = false
   let cleanup = false, disposedAt, exited, boundary = 0, imported = false
+  let drainPhase = null
   const commands = new Map()
   const capabilities = new Set()
   const seenCapabilities = new Set()
@@ -81,8 +86,8 @@ export async function supervise(filename, ready = () => {}) {
     status.reason = reason
     writer.local('run.stopping', { ...terminal, lastProgress: status.lastProgress }, selected?.owner)
     snapshot()
-    pulse()
-    channel?.send({ action: 'shutdown', reason: reason ?? outcome })
+    pulse(reason === 'host-disconnected' || reason === 'sample-target-exited')
+    channel?.send({ action: 'shutdown', reason: reason ?? outcome, waitForSampler: !!drainPhase })
   }
   function fatal(error) {
     if (finalizing) return
@@ -159,7 +164,7 @@ export async function supervise(filename, ready = () => {}) {
     if (row.replaySha256) selected.owner.replaySha256 = row.replaySha256
     selected.accept(row)
     if (event === 'identity.verified') pulse()
-    if (selected.invalid && !manual) return stop('incomplete-evidence', selected.invalid)
+    if (selected.invalid && (!manual || interaction)) return stop('incomplete-evidence', selected.invalid)
     if (event === 'load.stage' && p.stage === 'failed') {
       if (!manual) return stop(p.code === 'LOAD_TIMEOUT' ? 'stalled' : 'failed',
         p.code === 'LOAD_TIMEOUT' ? 'application-watchdog' : 'scene-load-failed')
@@ -229,15 +234,23 @@ export async function supervise(filename, ready = () => {}) {
       }
       if (event === 'fault.hit') hit = true
       if (producer === 'renderer') acceptRenderer(row)
+      if (producer === 'windows' && event === 'sampler.targetExited') stop('crashed', 'sample-target-exited')
+      // The UI worker outlives Electron. Keep the actual sampled root alive until
+      // Windows finishes its last in-flight query and acknowledges the stop pulse.
+      if (producer === 'windows' && event === 'sampler.finished' && cleanup && drainPhase === 'sampler') {
+        drainPhase = 'host'
+        channel.send({ action: 'sampler-finished' })
+      }
       if (producer === 'host') {
         lastHost = now()
+        if (event === 'host.closing' && drainPhase === 'host') drainPhase = null
         if (['renderer.gone', 'gpu.gone', 'document.reloaded'].includes(event)) stop('crashed', event.replace('.', '-'))
         if (event === 'host.failed') stop('failed', p.reason)
       }
       if (event === 'process.sample') {
         lastSample = now()
         if (!sameOwner(row, selected?.owner)) return
-        if (p.treeTotal) available('privateCommit')
+        if (p.complete && Number.isSafeInteger(p.treeTotal?.privateCommitBytes)) available('privateCommit')
         if (p.processes.some(item => item.role === 'gpu-process' && item.gpu?.length)) available('gpuMemory')
         if (task.fault?.kind === 'missing-metric' && !hit && p.processes.some(item => item.gpuReason === 'injected')) {
           hit = true
@@ -275,6 +288,18 @@ export async function supervise(filename, ready = () => {}) {
         return
       }
       readCommands()
+      if (interaction && existsSync(path('control/ui-result.json'))) {
+        const result = readJson(path('control/ui-result.json'), 16384)
+        if (result.runId !== runId || result.name !== caseId || result.schemaVersion !== 1) return stop('failed', 'invalid-ui-receipt')
+        writer.local('interaction.finished', { outcome: result.outcome, phase: result.phase, category: result.category })
+        if (result.outcome !== 'passed') return stop('failed', result.category ?? 'ui-failure')
+        if (!lastSample) return stop('incomplete-evidence', 'missing-job-sample')
+        if (task.fault && !hit) return stop('failed', 'fault-not-hit', 2)
+        drainPhase = 'sampler'
+        if (result.expectedStall) return stop('stalled', 'ui-timeout')
+        status.completed = 1
+        return stop(degraded ? 'completed-degraded' : 'completed', null, 0)
+      }
       if (now() - lastStatus > 1000) snapshot()
       if (lastHost && now() - lastHost > timeouts.hostHeartbeatMs) return stop('stalled', 'host-unresponsive')
       if (lastRenderer && now() - lastRenderer > timeouts.hostHeartbeatMs) return stop('stalled', 'renderer-unresponsive')
@@ -298,11 +323,12 @@ export async function supervise(filename, ready = () => {}) {
       if (job && task.fault && !hit && terminal.code !== 3) {
         terminal = { outcome: 'failed', reason: 'fault-not-hit', code: 2 }
       }
+      if (drainPhase) writer.local('diagnostic.gap', { reason: drainPhase + '-stop-unconfirmed' })
       if (!terminal.code && (!cleanup || exited !== 0 || reason !== 'job-closed' || writer.hasGap())) {
         terminal = { outcome: 'incomplete-evidence', reason: 'unclean-exit', code: 1 }
       }
       for (const command of commands.values()) ack(command, 'rejected')
-      writer.local('host.gone', { exitCode: exited ?? null, reason, cleanup })
+      writer.local(interaction ? 'worker.gone' : 'host.gone', { exitCode: exited ?? null, reason, cleanup })
       Object.assign(status, { runExitCode: terminal.code, reason: terminal.reason })
       transition(terminal.outcome, 'run.finished')
       writer.local('run.finished', { ...terminal, completed: status.completed, cleanup, hit, capabilities: [...seenCapabilities] })
@@ -311,19 +337,21 @@ export async function supervise(filename, ready = () => {}) {
     } catch (error) { done.reject(error) } finally { writer.close() }
   }
 
-  writer.local('run.started', { total: targets.length })
+  writer.local('run.started', { total: status.total })
   snapshot()
   pulse()
   channel = await openChannel(setup, observe, fatal)
   process.on('SIGINT', interrupt)
   process.on('SIGTERM', interrupt)
   interval = setInterval(tick, 200)
-  closeJob = launchJob(dir, join(internalBuild, 'runtime/electron.exe'), join(internalBuild, 'client'), message => {
+  const exe = interaction ? process.execPath : join(internalBuild, 'runtime/electron.exe')
+  const entry = interaction ? createRequire(import.meta.url).resolve('@playwright/test/cli') : join(internalBuild, 'client')
+  closeJob = launchJob(dir, exe, entry, message => {
     if (message.kind === 'started') {
       job = message
       writer.local('job.started', message)
       ready({ runId, dir, status: path('status.json') })
     } else if (message.kind === 'exited') exited = message.exitCode
-  }, finish)
+  }, finish, !!interaction)
   return done.promise
 }

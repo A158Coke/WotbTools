@@ -4,9 +4,33 @@ import { nextTick, ref, shallowRef } from 'vue'
 import { webcrypto } from 'node:crypto'
 import { createReplayAutomation } from './replayAutomation.js'
 import type { Bridge, Command, Task } from './bridge.js'
-import { hex } from './frameProbe.js'
+import { frameProbe, hex } from './frameProbe.js'
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
+
+it('可选资源警告单独记录，降级标志随后变为真时即使条数没变也要上报', () => {
+  vi.stubGlobal('OffscreenCanvas', class { getContext() { return null } })
+  const events: Array<[string, object]> = []
+  const probe = frameProbe({
+    inputId: 'replay-001', selectionId: 1, attempt: 1, sourceId: 'r0',
+    sessionEpoch: 1, rendererEpoch: 1, replaySha256: null,
+  }, (event, payload = {}) => {
+    if (event === 'scene.assetWarning' || event === 'scene.degraded') events.push([event, payload])
+  })
+  const store = { assetDegraded: false, assetIssues: [{ key: 'decals', status: 'failed', detail: 'private' }] }
+  const host = {
+    store, Q: {}, session: { sessionEpoch: () => 1 },
+    renderer: { getContext: () => ({ getExtension: () => null }), getPixelRatio: () => 1 },
+  } as unknown as Parameters<typeof probe.record>[0]
+  probe.record(host, false, false)
+  probe.record(host, false, false)
+  expect(events).toEqual([['scene.assetWarning', { count: 1, issues: [{ key: 'decals', status: 'failed' }] }]])
+  store.assetDegraded = true
+  store.assetIssues = [{ key: 'scenery', status: 'failed', detail: 'private' }]
+  probe.record(host, false, false)
+  probe.record(host, false, false)
+  expect(events.slice(1)).toEqual([['scene.degraded', { count: 1, issues: [{ key: 'scenery', status: 'failed' }] }]])
+})
 
 it('仅允许清单摘要匹配的已解析 File 使用本地 3D，手动模式不代替 UI 操作', async () => {
   vi.stubGlobal('crypto', webcrypto)

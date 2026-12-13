@@ -3,7 +3,7 @@ const events = new Set([
   'clock.sync', 'workspace.ready', 'import.started', 'import.finished', 'import.denied',
   'selection.requested', 'selection.committed', 'selection.finished', 'selection.cancelled',
   'session.started', 'session.released', 'load.stage', 'load.span', 'identity.verified',
-  'asset.version', 'request.queued', 'parse.started', 'parse.finished', 'scene.environment', 'scene.degraded',
+  'asset.version', 'request.queued', 'parse.started', 'parse.finished', 'scene.environment', 'scene.degraded', 'scene.assetWarning',
   'frame.firstSubmitted', 'frame.observed', 'render.samples', 'profile.started', 'profile.samples', 'profile.finished',
   'playback.started', 'playback.progress', 'playback.ended', 'playback.reset', 'playback.seek', 'timeline.changed',
   'playback.paused', 'playback.resumed', 'context.lost', 'heartbeat', 'driver.failed', 'task.finished',
@@ -15,7 +15,7 @@ const safeFields = new Set((
   'pending durationMs status visibility hidden sceneActive workspace hasClock map vehicles canonicalState loop ticks lastTickMs errors ' +
   'canonicalWorkerRequests sharedParser workerRequests cachedJsonEntries heavyEntries scenePending canonicalPending ' +
   'active waiting draining templates startRawSec endRawSec rawTimeSec playing renderSequence lastRenderAt ' +
-  'renderer vendor hardware width height dpr pixelRatio bufferWidth bufferHeight quality camera position mapKey ' +
+  'renderer vendor hardware width height dpr pixelRatio bufferWidth bufferHeight quality effectiveQuality maxDpr camera position mapKey ' +
   'issues key clock elapsedReplaySec speed pauseReason jsHeapUsedBytes textures geometries visualSamples ' +
   'visualChanged rangeRevision valid colors fingerprint changed capturedAt probeMs wallMs pausedMs durationSec ' +
   'samples progress commandId tailSubmitted elapsed renderBehaviorModified frames interrupted truncated'

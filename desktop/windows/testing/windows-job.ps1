@@ -2,7 +2,8 @@ param(
   [Parameter(Mandatory)][int]$Supervisor,
   [Parameter(Mandatory)][string]$Executable,
   [Parameter(Mandatory)][string]$Entry,
-  [Parameter(Mandatory)][string]$TaskFile
+  [Parameter(Mandatory)][string]$TaskFile,
+  [switch]$Playwright
 )
 $ErrorActionPreference = 'Stop'
 $owner = [Diagnostics.Process]::GetProcessById($Supervisor)
@@ -12,7 +13,12 @@ $watch = [ReplayJob]::WatchPipe()
 $job = [ReplayJob]::Create()
 try {
   if ($owner.HasExited -or $watch.IsCompleted) { throw 'Supervisor ended before launch' }
-  $child = [ReplayJob]::Start($job, $Executable, @($Entry, '--task', $TaskFile))
+  $arguments = @($Entry, '--task', $TaskFile)
+  if ($Playwright) {
+    $env:WOTB_E2E_TASK = $TaskFile
+    $arguments = @($Entry, 'test', '--config', "$PSScriptRoot\playwright.config.mjs")
+  }
+  $child = [ReplayJob]::Start($job, $Executable, $arguments)
   $client = [Diagnostics.Process]::GetProcessById($child)
   $null = $client.Handle
   $created = $client.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
