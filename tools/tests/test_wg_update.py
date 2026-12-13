@@ -1,6 +1,9 @@
 """No credentials, network, launcher or production asset bytes."""
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
+import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -14,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from wg_asset_candidate import LOCK, digest
 from wg_asset_contract import check
 from wg_asset_source import ContractError, exclusions_for
-from wg_policy import apply_rules, authorize, fingerprint, policy
+from wg_policy import apply_rules, authorize, fingerprint, policy, verify_policy
 import wg_official as official
 import wg_update as update
 from wg_update_state import decide, historical, load, reserve, store, target_key
@@ -75,6 +78,83 @@ class WGUpdate(unittest.TestCase):
         store(self.root / "candidate.json", {})
         with patch("subprocess.check_output", side_effect=[revision.encode(), b""]), self.assertRaises(ContractError):
             historical(index, self.root)
+
+    def test_audit_dispatch_binds_archived_grant_and_rejects_live_result(self):
+        revision = "a" * 40
+        store(self.root / "tools/wg_assets.lock.json", {"old": True})
+        grant = self.root / "original.json"
+        store(grant, {"id": "original"})
+        approval = {"grant": {"sha256": update.sha_file(grant)}}
+        store(self.root / "candidate.json", {"recipe": {"distribution": "approved", "approval": approval}})
+        index = {"repository": "A158Coke/WotbTools", "revision": revision, "checkout": str(self.root),
+                 "lock": update.sha_file(self.root / "tools/wg_assets.lock.json"),
+                 "receipt": update.sha_file(self.root / "candidate.json"), "python": "python", "tool_root": "agent",
+                 "archived_grant": str(grant), "validated_at": "2021-03-01T00:00:00Z"}
+        result = (b'{"state":"audited","audit_mode":"historical",'
+                  b'"current_promotion_eligible":false,"publishable":false}')
+        with patch("subprocess.check_output", side_effect=[revision.encode(), b"", result]) as child:
+            self.assertFalse(historical(index, self.root)["current_promotion_eligible"])
+            self.assertEqual(child.call_args.args[0][3:8],
+                             ["audit-archive", "--archived-grant", grant, "--validated-at", index["validated_at"]])
+        with patch("subprocess.check_output", side_effect=[revision.encode(), b"", b'{"state":"verified"}']):
+            with self.assertRaises(ContractError):
+                historical(index, self.root)
+        store(grant, {"id": "replacement"})
+        with patch("subprocess.check_output", side_effect=[revision.encode(), b""]), self.assertRaises(ContractError):
+            historical(index, self.root)
+
+    def test_archive_cli_never_emits_publishable_candidate(self):
+        from wg_asset_cli import main
+        out = io.StringIO()
+        grant = self.root / "archived.json"
+        instant = "2021-03-01T00:00:00+00:00"
+        argv = ["audit-archive", "--archived-grant", str(grant), "--validated-at", instant,
+                "--candidate", str(self.root / "candidate"), "--tool-root", str(self.root / "tools"),
+                "--tool-lock", str(ROOT / "tools/wg_assets.lock.json"), "--out", str(self.root / "results")]
+        receipt = {"candidate_id": "wg-archive", "distribution": "approved",
+                   "recipe": {"approval": {}, "generator": {"dirty": False}}}
+        with patch("wg_asset_cli.validate_saved", return_value=receipt) as validate, patch("sys.stdout", out):
+            self.assertEqual(main(argv), 0)
+        self.assertEqual(validate.call_args.kwargs["archive"], (grant, datetime.fromisoformat(instant)))
+        result = json.loads(out.getvalue())
+        self.assertIsNone(result["candidate"])
+        self.assertFalse(result["publishable"])
+        self.assertFalse(result["current_promotion_eligible"])
+        self.assertEqual(result["audit_mode"], "historical")
+
+    def test_archived_approval_checks_historical_scope_without_live_access(self):
+        p = policy()
+        build = "11.22.0.6639"
+        instant = datetime(2021, 3, 1, tzinfo=timezone.utc)
+        grant = self.root / "archive.json"
+        store(grant, {"schema": "wg-distribution-v1", "status": "approved", "issuer": "fixture", "reference": "test",
+                      "id": "expired", "platform": "windows", "channel": official.CHANNEL,
+                      "scope": "public-wgc-vehicle-pack-including-baseline", "localizations": ["en", "ru", "zh-Hans"],
+                      "valid_from": "2020-01-01T00:00:00Z", "valid_until": "2022-01-01T00:00:00Z",
+                      "first": build, "last": build, "policy": fingerprint(p)})
+        identity = {k: p[k] for k in ("roster", "platform", "profile", "channel")}
+        identity.update(source_locator={"wgc_build": build}, input_manifest_sha256="input")
+        supplements = dict.fromkeys(("en", "ru", "zh-Hans"), "sha")
+        acquisition = {"schema": "wgc-acquisition-v1", "method": "official-7z", "manifest": "manifest",
+                       "input": "input", "channel": official.CHANNEL, "build": build, "supplements": supplements}
+        hashes = {"wgc-acquisition": fingerprint(acquisition), "distribution-authorization": update.sha_file(grant)}
+        records = [{"kind": k, "sha256": v} for k, v in hashes.items()]
+        approval = {"kind": "policy", "identity": fingerprint(identity), "policy": fingerprint(p),
+                    "supplements": supplements, "distribution": "approved", "records": hashes, "manifest": "manifest",
+                    "grant": {"id": "expired", "sha256": update.sha_file(grant)}}
+        recipe = {"approval": approval, "source_identity": identity, "supplements": supplements,
+                  "source": {"wgcBuild": build, "channel": official.CHANNEL}, "distribution": "approved",
+                  "visualRefresh": p["visualRefresh"], "approvedRemovals": p["approvedRemovals"],
+                  "exclusions": {str(v["tankId"]): v for v in p["exclusions"]}}
+        with patch("wg_policy.authorize", side_effect=AssertionError("live grant accessed")):
+            verify_policy(recipe, records, archive=(grant, instant))
+        with self.assertRaises(ContractError):
+            verify_policy(recipe, records, grant)
+        with self.assertRaises(ContractError):
+            verify_policy(recipe, records, archive=(grant, instant.replace(year=2022)))
+        store(grant, {**load(grant), "issuer": "different"})
+        with self.assertRaises(ContractError):
+            verify_policy(recipe, records, archive=(grant, instant))
 
     def test_grant_scope_and_revocation(self):
         grant = {"schema": "wg-distribution-v1", "status": "approved", "issuer": "fixture", "reference": "test",
@@ -179,7 +259,7 @@ class WGUpdate(unittest.TestCase):
                                "supplements": {lang: digest(b"{}") for lang in update.LANGUAGES}}}
         store(self.root / "sample", sample)
         store(self.root / "diff.json", {"added": [], "removed": [], "protectedBaseline": [], "changesByTank": {}})
-        receipt = {"candidate_id": name, "recipe": {"sampleSha256": fingerprint(sample), "source_identity": {"input_manifest_sha256": "x"}},
+        receipt = {"candidate_id": name, "release_id": "wg-release", "recipe": {"sampleSha256": fingerprint(sample), "source_identity": {"input_manifest_sha256": "x"}},
                    "recipe_digest": "recipe", "outputs_manifest_sha256": "out", "field_coverage": {"sha256": "fields"},
                    "pack": {"manifest_sha256": "m", "content_digest": "c"}}
         counters = {"install": 0, "switch": 0, "build": 0}
@@ -192,6 +272,7 @@ class WGUpdate(unittest.TestCase):
         def remote(action, req, archive=None):
             if action == "status":
                 return status.copy()
+            self.assertEqual(req["isolation"], proof)
             counters["install"] += 1
             counters["switch"] += 1
             status["current"] = {"dataset": name}
@@ -211,12 +292,28 @@ class WGUpdate(unittest.TestCase):
             def run(mode):
                 return update.run(Mock(mode=mode, official_build=""), {}, self.root, self.root,
                                   {"distribution": "approved", "plan": 1, "quota_gib": 300})
+            proof = {"operation": "b" * 32, "command": "install-candidate", "status": "verified", "default": old,
+                     "target": {"dataset": name, "release": "wg-release", "manifest": "m", "content": "c"}}
+            isolated = stack.enter_context(patch.object(update, "isolated_install", return_value=proof))
             self.assertEqual(run("dry-run"), "VALIDATED")
+            isolated.side_effect = TimeoutError("isolated HTTP")
+            with self.assertRaises(TimeoutError):
+                run("publish")
+            isolated.side_effect = None
+            for change in ({"status": "pending"}, {"default": {}},
+                           {"target": {**proof["target"], "manifest": "wrong"}},
+                           {"target": {**proof["target"], "dataset": "other"}}):
+                isolated.return_value = {**proof, **change}
+                with self.assertRaisesRegex(ContractError, "isolated HTTP receipt"):
+                    run("publish")
+            self.assertEqual(counters, {"install": 0, "switch": 0, "build": 1})
+            isolated.return_value = proof
             with self.assertRaises(ConnectionError):
                 run("publish")
             self.assertEqual(run("publish"), "ALREADY_CURRENT")
             self.assertEqual(run("publish"), "ALREADY_CURRENT")
             self.assertEqual(snapshot.call_count, 1)
+            self.assertEqual(isolated.call_count, 7)
             self.assertEqual(counters, {"install": 1, "switch": 1, "build": 1})
 
     def test_status_is_read_only_and_recovery_is_scoped(self):

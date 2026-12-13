@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from wg_asset_candidate import LOCK, digest, json_bytes, sha_file
+from wg_asset_candidate import LOCK, digest, json_bytes
 from wg_asset_source import CHANNEL, COMPONENTS, ContractError, source_records
 
 POLICY = Path(__file__).with_name("wg-assets") / "automation-policy.json"
@@ -30,21 +30,25 @@ def policy():
 
 def authorize(path, build):
     """Resolve a trusted, independently provisioned grant. Do not read it from the upload."""
-    record = json.loads(path.read_bytes())
-    now = datetime.now(timezone.utc)
+    return _grant_at(path, build, datetime.now(timezone.utc))
+
+
+def _grant_at(path, build, instant):
+    raw = path.read_bytes()
+    record = json.loads(raw)
     gate(record["schema"] == "wg-distribution-v1" and record["status"] == "approved"
          and record["channel"] == CHANNEL and record["platform"] == "windows"
          and record["issuer"].strip() and record["reference"].strip()
          and re.fullmatch(r"[a-zA-Z0-9._-]{1,80}", record["id"])
          and record["scope"] == "public-wgc-vehicle-pack-including-baseline"
          and set(record["localizations"]) == LANGUAGES and record["policy"] == fingerprint(policy())
-         and datetime.fromisoformat(record["valid_from"]) <= now < datetime.fromisoformat(record["valid_until"]),
+         and datetime.fromisoformat(record["valid_from"]) <= instant < datetime.fromisoformat(record["valid_until"]),
          "distribution authorization")
     def version(value):
         gate(re.fullmatch(r"\d+\.\d+\.\d+\.\d+", value), "build")
         return tuple(map(int, value.split(".")))
     gate(version(record["first"]) <= version(build) <= version(record["last"]), "authorization range")
-    return {"id": record["id"], "sha256": sha_file(path)}
+    return {"id": record["id"], "sha256": digest(raw)}
 
 
 def apply_rules(cfg):
@@ -85,7 +89,7 @@ def approval(cfg, source_root, identity):
             "distribution": cfg["distribution"], "grant": grant}
 
 
-def verify_policy(recipe, records, trusted_grant=None):
+def verify_policy(recipe, records, trusted_grant=None, *, archive=None):
     p = policy()
     a = recipe["approval"]
     identity = recipe["source_identity"]
@@ -105,10 +109,17 @@ def verify_policy(recipe, records, trusted_grant=None):
                        "build": recipe["source"]["wgcBuild"], "supplements": recipe["supplements"]}
         gate(fingerprint(acquisition) == a["records"]["wgc-acquisition"], "acquisition digest")
         gate(a["grant"] and a["grant"]["sha256"] == a["records"]["distribution-authorization"], "grant identity")
-        trusted_grant = trusted_grant or Path("/etc/wotb-wg/distribution.json")
-        gate(authorize(trusted_grant, recipe["source"]["wgcBuild"]) == a["grant"], "grant revoked")
+        build = recipe["source"]["wgcBuild"]
+        if archive is None:
+            actual = authorize(trusted_grant or Path("/etc/wotb-wg/distribution.json"), build)
+        else:
+            gate(trusted_grant is None, "audit cannot authorize promotion")
+            path, instant = archive
+            gate(instant.tzinfo is not None and instant <= datetime.now(timezone.utc), "invalid archive timestamp")
+            actual = _grant_at(path, build, instant)
+        gate(actual == a["grant"], "distribution grant mismatch")
     else:
-        gate(a["grant"] is None and trusted_grant is None, "private candidate")
+        gate(a["grant"] is None and trusted_grant is None and archive is None, "private candidate")
 
 
 def validate_diff(report):
@@ -117,3 +128,11 @@ def validate_diff(report):
          "unapproved roster change")
     for row in report["protectedBaseline"]:
         gate(row["inOfficialInput"] and str(row["tankId"]) not in report["changesByTank"], "protected vehicle")
+
+
+def verify_isolation(op, receipt, old):
+    expected = {"dataset": receipt["candidate_id"], "release": receipt["release_id"],
+                "manifest": receipt["pack"]["manifest_sha256"], "content": receipt["pack"]["content_digest"]}
+    gate(op["command"] == "install-candidate" and op["status"] == "verified"
+         and re.fullmatch("[0-9a-f]{32}", op["operation"]) and op["default"] == old
+         and op["target"] == expected, "isolated HTTP receipt mismatch")

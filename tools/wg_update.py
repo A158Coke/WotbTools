@@ -9,13 +9,14 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import uuid
 
 from wg_asset_candidate import digest, generator_identity, json_bytes, pin_tools, sha_file, verify_candidate
 from wg_asset_source import CHANNEL, ContractError, measure_tree
 from wg_official import GIB, LANG, acquire, fetch, probe, unpack
-from wg_policy import LANGUAGES, authorize, fingerprint, gate, policy, validate_diff
+from wg_policy import LANGUAGES, authorize, fingerprint, gate, policy, validate_diff, verify_isolation
 from wg_update_state import (REPO, baseline, decide, historical, implementation, load, reserve, store,
                              target_key, validate_reuse)
 
@@ -98,6 +99,21 @@ def cli(work, tools, command, *args):
     if proc.returncode:
         raise ContractError(13, result["errors"][0]["code"], result["stage"])
     return result
+
+
+def isolated_install(work, candidate, tools, base):
+    """Use the real install transaction and versioned HTTP verifier on loopback only."""
+    with tempfile.TemporaryDirectory(dir=work) as folder:
+        op = Path(folder) / "installed.json"
+        env = {k: os.environ[k] for k in ("PATH", "LANG", "CADDY") if k in os.environ}
+        env.update(TMPDIR=folder, HOME=folder)
+        with (work / "isolation.log").open("ab") as log:
+            subprocess.run(["timeout", "-k", "30s", "1800s", "bash", REPO / "deploy/assets/rehearse-wg-candidate.sh",
+                            "--http-only", candidate, tools, base, op], stdout=log, stderr=subprocess.STDOUT,
+                           env=env, check=True)
+        result = load(op)
+        gate(re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]+", result["origin"]), "isolated origin")
+        return {k: result[k] for k in ("operation", "command", "status", "target", "default")}
 
 
 def run(args, report, root, work, config):
@@ -226,6 +242,9 @@ def run(args, report, root, work, config):
                   recipe=receipt["recipe_digest"], outputs=receipt["outputs_manifest_sha256"],
                   pack=receipt["pack"]["manifest_sha256"], content=receipt["pack"]["content_digest"],
                   diff=fingerprint(facts), coverage=receipt["field_coverage"]["sha256"])
+    isolation = isolated_install(work, path, tools, base)
+    verify_isolation(isolation, receipt, old)
+    report["isolation"] = isolation
     gate(implementation() == impl, "implementation changed")
     if args.mode == "dry-run":
         gate(implementation(latest=True) == impl, "main changed")
@@ -238,7 +257,7 @@ def run(args, report, root, work, config):
     gate(implementation(latest=True) == impl and fingerprint(probe()[0]) == manifest_id
          and authorize(CONFIG / "distribution.json", build) == grant, "promotion eligibility")
     request = {"key": key, "old": old, "link": saved["link"], "generation": status["generation"],
-               "size": archive.stat().st_size, "sha256": sha_file(archive)}
+               "isolation": isolation, "size": archive.stat().st_size, "sha256": sha_file(archive)}
     report["production_requested"] = True
     published = remote("publish", request, archive)
     gate(published["key"] == key and published["target"]["dataset"] == path.name, "publication receipt")

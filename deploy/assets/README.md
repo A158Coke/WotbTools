@@ -189,7 +189,9 @@ bash deploy/assets/rehearse-wg-candidate.sh "$candidate_dir" \
   /inputs/agent /inputs/previous-pack /inputs/supertest-pack
 ```
 
-发布环境从受控的本仓 checkout 调用工具。先将已获分发授权的候选放在静态伺服树以外的私有目录，配置固定的 `ASSET_RELEASE_TOOL`，然后执行独立安装。安装在已有发布锁下核对全部文件，同盘暂存并原子落位。相同身份重试保留原 release 和其首次打戳时间，冲突会返回非零。当前默认与既有超测/别名逐项核验。
+自动任务会在每次申请推广前执行同一脚本的 `--http-only` 分支。它只在隔离源站安装和读取本次候选，不切换默认或注入故障。调用格式为 `bash deploy/assets/rehearse-wg-candidate.sh --http-only "$candidate_dir" /inputs/agent /inputs/previous-pack /work/private-install.json`，最后一个参数是本次私有回执的输出路径。脚本使用受限临时目录并只监听 127.0.0.1。
+
+以下为手工候选命令，自动候选的生产安装须走[受限接收入口](../../docs/operations/wg-assets-automation.md)。发布环境从受控的本仓 checkout 调用工具。先将已获分发授权的候选放在静态伺服树以外的私有目录，配置固定的 `ASSET_RELEASE_TOOL`，然后执行独立安装。安装在已有发布锁下核对全部文件，同盘暂存并在最终资格检查和事务日志落盘后原子落位。相同身份重试保留原 release 和其首次打戳时间，冲突会返回非零。当前默认与既有超测/别名逐项核验。
 
 ```bash
 export WOTB_ASSET_ROOT=/srv/wotb-assets ASSET_RELEASE_TOOL=/srv/wotb-assets/bin/asset_release.py

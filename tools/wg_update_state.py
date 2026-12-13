@@ -52,6 +52,7 @@ def implementation(latest=False):
     for rel in ("tools/wg-assets/automation-policy.json", "tools/wg-assets/linux-requirements.txt",
                 "tools/wg-assets/acquisition-requirements.txt",
                 "deploy/assets/wg-candidate-release.py", "deploy/assets/wg-receive.py",
+                "deploy/assets/rehearse-wg-candidate.sh", "deploy/assets/Caddyfile", "deploy/assets/verify-wg-dataset.py",
                 "deploy/assets/dataset.sh", "deploy/assets/verify.sh", ".github/workflows/wg-assets-update.yml"):
         files[rel] = digest((REPO / rel).read_bytes().replace(b"\r\n", b"\n"))
     if latest:
@@ -152,10 +153,24 @@ def historical(index, candidate):
         if (trusted("rev-parse", "HEAD").decode() != revision or trusted("status", "--porcelain", "--ignored", "tools")
                 or sha_file(lock) != index["lock"] or sha_file(candidate / "candidate.json") != index["receipt"]):
             raise ContractError(13, "HISTORICAL_VERIFICATION_UNAVAILABLE", revision)
-        result = subprocess.check_output([index["python"], "-B", checkout / "tools/wg-assets.py", "verify",
-                                          "--candidate", candidate, "--tool-root", index["tool_root"],
+        # Only the trusted index supplies the private evidence and observation time.
+        recipe = load(candidate / "candidate.json").get("recipe", {})
+        automatic = recipe.get("distribution") == "approved" and "approval" in recipe
+        command = ["verify"]
+        if automatic:
+            grant = Path(index["archived_grant"]).resolve(strict=True)
+            gate(sha_file(grant) == recipe["approval"]["grant"]["sha256"], "archived grant changed")
+            command = ["audit-archive", "--archived-grant", grant, "--validated-at", index["validated_at"]]
+        result = subprocess.check_output([index["python"], "-B", checkout / "tools/wg-assets.py", *command,
+                                          "--candidate", candidate.resolve(), "--tool-root", index["tool_root"],
                                           "--tool-lock", lock, "--out", out / "audit"],
                                          env=env, cwd=checkout, timeout=1800)
-        gate(json.loads(result.splitlines()[-1])["state"] == "verified", "historical verification")
+        verified = json.loads(result.splitlines()[-1])
+        if automatic:
+            gate(verified["state"] == "audited" and verified["audit_mode"] == "historical"
+                 and verified["current_promotion_eligible"] is False and verified["publishable"] is False,
+                 "historical authorization verification")
+        else:
+            gate(verified["state"] == "verified", "historical verification")
         return {"audit_mode": "historical", "current_promotion_eligible": False,
                 "original_wg_bytes": "not_run", "revision": revision, "receipt": index["receipt"]}

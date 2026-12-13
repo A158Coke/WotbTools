@@ -2,7 +2,12 @@
 # Linux rehearsal. All mutations are confined to a fresh private origin.
 set -Eeuo pipefail
 umask 077
-[[ $# == 4 ]] || { echo "usage: $0 <candidate> <agent-git-repo> <previous-pack> <supertest-pack>" >&2; exit 2; }
+http_only=0
+if [[ "${1:-}" == --http-only ]]; then
+  http_only=1
+  shift
+fi
+[[ $# == 4 ]] || { echo "usage: $0 [--http-only] <candidate> <agent-git-repo> <previous-pack> <supertest-pack|receipt>" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 candidate="$(realpath "$1")"
 agent="$(realpath "$2")"
@@ -27,15 +32,27 @@ seed() {
   mkdir "$root/releases/$release"
   # These fixtures are read-only. Use physical copies when a filesystem cannot hardlink them.
   cp -al "$pack"/. "$root/releases/$release/" 2>/dev/null || cp -a "$pack"/. "$root/releases/$release/"
-  ds link --dataset "$id" --release "$release" "$@"
+  if [[ "$id" == wg-* && "${1:-}" == --default ]]; then
+    # An already-installed WG baseline cannot be introduced by dataset.sh link.
+    # Recreate its verified pointers only inside this fresh private fixture.
+    [[ "$release" =~ ^wg-[0-9a-f]{64}$ && "$id" == "${release:0:35}" ]]
+    mkdir "$root/datasets"
+    ln -s "../releases/$release" "$root/datasets/$id"
+    ln -s "datasets/$id" "$root/current"
+    ds catalog --default "$id"
+  else
+    ds link --dataset "$id" --release "$release" "$@"
+  fi
 }
 old="$(field "$3/version.json" dataset_id)"
 old_release="$(field "$3/version.json" release)"
 old_sha="$(field "$3/version.json" manifest_sha256)"
-xi="$(field "$4/version.json" dataset_id)"
-xi_release="$(field "$4/version.json" release)"
 seed "$(realpath "$3")" "$old" "$old_release" --default
-seed "$(realpath "$4")" "$xi" "$xi_release"
+if (( ! http_only )); then
+  xi="$(field "$4/version.json" dataset_id)"
+  xi_release="$(field "$4/version.json" release)"
+  seed "$(realpath "$4")" "$xi" "$xi_release"
+fi
 # An existing origin can serve its canonical default through a retired URL alias.
 alias_id="rehearsal-previous-alias"
 while [[ -L "$root/datasets/$alias_id" ]]; do alias_id+="-x"; done
@@ -52,10 +69,12 @@ python3 - "$here/Caddyfile" "$work" "$base" <<'PY'
 import sys
 from pathlib import Path
 src, work, base = sys.argv[1:]
-config = Path(src).read_text().replace("assets.wotbtools.com {", base + " {")
-for route in ("current", "datasets", ""):
+config = Path(src).read_text().replace("assets.wotbtools.com {", base + " {\n\tbind 127.0.0.1")
+for route in ("current", "datasets", "diffs", ""):
     root = "/srv/wotb-assets" + ("/" + route if route else "")
     config = config.replace("root * " + root + "\n", f'root * "{Path(work) / "origin" / route}"\n')
+config = config.replace("/srv/wotb-downloads", str(Path(work) / "downloads"))
+assert not any(line.strip().startswith("root * /srv/wotb-") for line in config.splitlines())
 (Path(work) / "Caddyfile").write_text(config)
 PY
 export XDG_DATA_HOME="$work/caddy-data" XDG_CONFIG_HOME="$work/caddy-config"
@@ -64,6 +83,14 @@ server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
 curl -fsS --retry 20 --retry-connrefused --retry-delay 1 "$base/versions.json" -o /dev/null
 install=(install-candidate --candidate "$candidate" --origin "$base" --private-rehearsal)
+if (( http_only )); then
+  ds "${install[@]}"
+  [[ "$(readlink "$root/current")" == "datasets/$alias_id" && ! -e "$root/.wg-operation.json" ]]
+  op="$(field "$root/.wg-receipts/$id.verified.json" operation)"
+  [[ "$op" =~ ^[0-9a-f]{32}$ ]]
+  cp "$root/.wg-receipts/$op.json" "$4"
+  exit 0
+fi
 link_tmp="$root/datasets/$id.new"
 printf '%s\n' 'existing' > "$link_tmp"
 if ds "${install[@]}" >"$work/existing-link-path.log" 2>&1; then

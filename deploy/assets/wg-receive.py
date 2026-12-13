@@ -18,7 +18,7 @@ from wg_asset_candidate import LOCK, digest, generator_identity, sha_file
 from wg_asset_cli import validate_saved
 from wg_asset_source import safe_path
 from wg_official import GIB, LANG, fetch, probe
-from wg_policy import authorize, fingerprint, gate, policy, validate_diff, verify_policy
+from wg_policy import authorize, fingerprint, gate, policy, validate_diff, verify_isolation, verify_policy
 from wg_update_state import REPO, implementation, load, store, target_key, validate_reuse
 
 spec = importlib.util.spec_from_file_location("release", HERE / "wg-candidate-release.py")
@@ -77,6 +77,7 @@ def receive(req, stream, temp):
     receipt = validate_saved(stage, temp / "verify", PRIVATE / "agent")
     gate(receipt["distribution"] == "approved" and "approval" in receipt["recipe"], "automatic approval required")
     validate_diff(load(stage / "evidence/diff.json"))
+    verify_isolation(req["isolation"], receipt, req["old"])
     candidate = temp / receipt["candidate_id"]
     # The enclosing temporary directory and evidence remain private. Only pack/
     # is copied into the Caddy tree, and copytree preserves the source modes.
@@ -160,7 +161,8 @@ def publish(req, candidate, receipt, lock):
         for lang, sha in approval["supplements"].items():
             gate(digest(fetch(LANG + lang + ".yaml", 8 * 1024 ** 2)) == sha, "supplement")
         return {"key": key, "generation": control["generation"], "approval": fingerprint(approval),
-                "recipe": receipt["recipe_digest"], "outputs": receipt["outputs_manifest_sha256"]}
+                "isolation": req["isolation"]["operation"], "recipe": receipt["recipe_digest"],
+                "outputs": receipt["outputs_manifest_sha256"]}
 
     base = dict(origin=ORIGIN, guard=guard)
     installed = RECEIPTS / (name + ".verified.json")

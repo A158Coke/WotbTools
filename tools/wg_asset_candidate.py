@@ -135,7 +135,7 @@ def seal_candidate(stage, recipe, version, validation):
     return receipt
 
 
-def verify_candidate(root):
+def verify_candidate(root, *, archive=None):
     from wg_asset_source import ContractError
     def check(ok, message):
         if not ok:
@@ -193,7 +193,7 @@ def verify_candidate(root):
     proof = json.loads((root / "evidence/input-source-proof.json").read_bytes())
     if "approval" in recipe or any(row["kind"] == "wgc-acquisition" for row in proof.get("records", [])):
         from wg_policy import verify_policy
-        verify_policy(recipe, proof["records"])
+        verify_policy(recipe, proof["records"], archive=archive)
         sample = json.loads((root / "evidence/policy-lock.json").read_bytes())
         check(recipe["sampleSha256"] == digest(json_bytes(sample)) and sample["approval"] == recipe["approval"]
               and sample["identity"] == identity and sample["identity_sha256"] == r["source_identity_sha256"]

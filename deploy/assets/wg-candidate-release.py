@@ -1,6 +1,7 @@
 """Install and promote a verified candidate under the asset origin's existing publish lock (Linux)."""
 
 import argparse
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
@@ -115,9 +116,14 @@ def check_public(origin, root, expected_default, protected):
 
 
 def execute(args, root, helper, lock):
+    with ExitStack() as cleanup:
+        return _execute(args, root, helper, lock, cleanup)
+
+
+def _execute(args, root, helper, lock, cleanup):
     journal = root / ".wg-operation.json"
     receipts = root / ".wg-receipts"
-    receipts.mkdir(mode=0o700, exist_ok=True)
+    stage = None
     env = {**os.environ, "WOTB_ASSET_ROOT": str(root), "ASSET_RELEASE_TOOL": str(helper), "WG_LOCK_FD": str(lock)}
     def ds(*params):
         subprocess.run(["bash", str(HERE / "dataset.sh"), *params], env=env, pass_fds=(lock,), check=True)
@@ -159,6 +165,7 @@ def execute(args, root, helper, lock):
         sync_directory(root)
     if args.command == "recover-candidate":
         ensure(journal.is_file(), "没有待恢复的操作")
+        receipts.mkdir(mode=0o700, exist_ok=True)
         op = json.loads(journal.read_bytes())
         ensure(args.operation == op["operation"], "恢复 operation ID 不匹配")
         completed = receipts / (op["operation"] + ".json")
@@ -210,14 +217,13 @@ def execute(args, root, helper, lock):
             v = json.loads((installed / "version.json").read_bytes())
             ensure({k: val for k, val in v.items() if k != "stamped_at"} == c["pack"]["stable_version"], "同 ID release 内容冲突")
         else:
-            with tempfile.TemporaryDirectory(dir=root, prefix=".wg-stage-") as staging:
-                stage = Path(staging) / name
-                shutil.copytree(candidate / "pack", stage)
-                release("verify", "--pack", stage, "--full")
-                ensure(sha_file(stage / "manifest.json") == target["manifest"], "暂存副本哈希不符")
-                stamped = json.loads((stage / "version.json").read_bytes())
-                ensure({k: v for k, v in stamped.items() if k != "stamped_at"} == c["pack"]["stable_version"], "暂存版本身份不符")
-                stage.rename(installed)
+            staging = cleanup.enter_context(tempfile.TemporaryDirectory(dir=root, prefix=".wg-stage-"))
+            stage = Path(staging) / name
+            shutil.copytree(candidate / "pack", stage)
+            release("verify", "--pack", stage, "--full")
+            ensure(sha_file(stage / "manifest.json") == target["manifest"], "暂存副本哈希不符")
+            stamped = json.loads((stage / "version.json").read_bytes())
+            ensure({k: v for k, v in stamped.items() if k != "stamped_at"} == c["pack"]["stable_version"], "暂存版本身份不符")
         ensure(name not in before or identity(root, name) == target, "同 ID dataset 已绑定其他内容")
     else:
         name = dataset_id(args.dataset)
@@ -236,9 +242,18 @@ def execute(args, root, helper, lock):
     guard = getattr(args, "guard", None)
     if guard:
         op["automation"] = guard(old, target)
+    # No release, link or receipt exists for a rejected installation. A crash
+    # after the rename is covered by the same journal as the subsequent link.
+    if stage is not None:
+        op["newRelease"] = target["release"]
+    receipts.mkdir(mode=0o700, exist_ok=True)
     write_state(journal, op)
     try:
         if args.command == "install-candidate":
+            if stage is not None:
+                ensure(not os.path.lexists(installed), "暂存后目标 release 已出现")
+                stage.rename(installed)
+                sync_directory(installed.parent)
             ds("link", "--dataset", name, "--release", target["release"])
         else:
             ds("default", "--dataset", name)
