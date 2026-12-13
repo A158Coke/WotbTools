@@ -11,6 +11,7 @@ export function resolveComparisonVersions(catalog: CatalogState, from?: unknown,
     ?? available.find(version => version.id === catalog.defaultId) ?? available[0]
   const alternatives = available.filter(version => version.id !== target.id)
   const baseline = alternatives.find(version => version.id === from)
+    ?? alternatives.find(version => Boolean(version.variant))
     ?? alternatives.filter(version => !version.variant && compareDatasetVersionDesc(version, target) > 0).sort(compareDatasetVersionDesc)[0]
     ?? alternatives.find(version => !version.variant) ?? alternatives[0]
   return { from: baseline, to: target }
