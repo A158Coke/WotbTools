@@ -4,6 +4,7 @@ import { firstIndexAfter } from '../seekPointer.js'
 import { teamHpTotals } from '../teamHpTotals.js'
 import { isPlaybackSpeed } from '../../composables/usePlaybackTransport.js'
 import type { PlaybackHost as Host } from './sceneHost.js'
+import { replayLab } from '../../testing/bridge.js'
 
 export function installTransport(S: ReturnType<typeof installRenderLoop>, ready: () => Host) {
   const bindings = {
@@ -91,7 +92,10 @@ export function installTransport(S: ReturnType<typeof installRenderLoop>, ready:
     const S = ready();
     S.canonicalClock = clock && Number.isFinite(clock.startRaw) ? { startRaw: clock.startRaw, durationSec: clock.durationSec } : null;
     if (!S.DATA) return;
-    [S.START, S.END] = S.battleRange();
+    const [start, end] = S.battleRange();
+    const changed = start !== S.START || end !== S.END;
+    S.START = start; S.END = end;
+    if (changed) replayLab?.timeline(S);
     S.battle.transients.resyncBursts(S.T);
     S.store.startTime = S.START;
     S.store.duration = S.END;
@@ -112,6 +116,7 @@ export function installTransport(S: ReturnType<typeof installRenderLoop>, ready:
     const S = ready();
     if (!S.DATA) return;
     S.T = Math.max(S.START, Math.min(S.END, t));
+    replayLab?.seek(S);
     S.battle.clearEffects();
     S.battle.resetShotsTo(firstIndexAfter(S.DATA.shots, S.T, (x: { t_fire: number }) => x.t_fire));
     S.battle.transients.rewind(S.T);

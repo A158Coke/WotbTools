@@ -61,6 +61,11 @@ function Test-InstallCycle([string[]]$Packages, [string]$CustomDirectory, [switc
             $actual = Get-Content $receipt -Raw | ConvertFrom-Json
             if ($actual.source -ne $record.source -or (!$preview -and $actual.source -ne $env:BUILD_COMMIT) -or $actual.version -ne $record.version -or
                 $actual.arch -ne 'x64' -or $actual.electron -ne $record.electronVersion) { throw 'Incorrect installed runtime' }
+            # Check the installed client after ordinary startup, before any explicit OAuth callback.
+            $instances = @(Get-Process -Name $exe.BaseName | Where-Object { $_.Path -eq $exe.FullName })
+            if ($process.Id -notin $instances.Id) { throw 'Installed process ended before isolation check' }
+            $listeners = @(Get-NetTCPConnection -State Listen | Where-Object OwningProcess -in $instances.Id)
+            if ($listeners.Count) { throw 'Unexpected listening socket in the installed Windows client' }
             $actual | ConvertTo-Json
         } finally {
             if (!$process.HasExited) {

@@ -7,8 +7,7 @@ const { base, installation, product, compare, previewPublisher, verifyPreview, i
 
 const host = resolve(__dirname, '..')
 const root = resolve(host, '../..')
-const electronVersion = '45.6.1'
-const runtimeHash = 'e7677a96d51a3c6f4eb6b3d9fc68600f50720e31b9d9ce2f5afab1bbe091348d'
+const { electronVersion, runtimeHash, checkPublicApp } = require('./runtime.cjs')
 const write = (path, value) => fs.writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' })
 
 async function main() {
@@ -93,6 +92,7 @@ async function main() {
   verifySecurity(join(resources, 'app'), 'windows-login', source, security)
   console.log('Verified Windows security manifest', source, require('node:crypto').createHash('sha256').update(security).digest('hex'))
   verifyPackagedCompareDist(join(resources, 'app/ui'), compareAssets)
+  checkPublicApp(join(resources, 'app'))
   const app = require(join(resources, 'app/package.json'))
   requireValue(app.windowsLogin && app.windowsRelease.source === source && app.version === version, 'Wrong packaged host')
   const installer = join(destination, file)

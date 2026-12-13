@@ -10,6 +10,7 @@ import type { PlaybackHost as Host } from './sceneHost.js'
 import { bind } from '../hostBind.js'
 import { updateSunShadowFocus } from './sunShadow.js'
 import { activeMapSoftDepthMaterials, createParticleDepth } from '../particleDepth.js'
+import { replayLab } from '../../testing/bridge.js'
 import { battleEffectTime, mapBattleStart } from './mapEffectClock.js'
 import { mapMotionFor } from './mapMotion.js'
 
@@ -37,16 +38,18 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     if (S.destroyed) return;
     if (S.paused) { S.rafId = 0; return; }
     S.rafId = requestAnimationFrame(S.animate);
+    replayLab?.animationTick(S);
     if (!S.renderer || !S.clock || !S.camera || !S.scene || !S.controls || S.store.loadStage === 'failed') return;
     if ((S.store.loading && S.store.loadStage !== 'first-frame') || S.renderer.getContext?.()?.isContextLost?.()) return;
     const cpuStarted = S.PERF ? performance.now() : 0;
     if (S.PERF) S.perfStages = Object.create(null);
     const dt = Math.min(S.clock.getDelta(), 0.1);
+    let naturalEnd = false;
     if (S.DATA && S.PLAYING) {
       S.T = advancePlaybackTime(S.T, S.END, dt * 1000, S.SPEED);
       S.vehicles.frameTiming(dt, false);
       S.tick();
-      if (S.T >= S.END) S.setPlaying(false);
+      if (S.T >= S.END) { naturalEnd = true; S.setPlaying(false); }
     }
     const tickFinished = S.PERF ? performance.now() : 0;
     const animLayerMats = S.mapWorld.animLayerMats();
@@ -192,6 +195,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       const perfR1 = S.PERF ? performance.now() : 0;
       if (S.PERF && S.session.isReadySession()) S.perfProbe.perfFrame(perfT1 - perfT0, perfR0 - terrainFinished, perfR1 - perfR0, S.cameraRuntime.armorStats(), { ...(S.perfStages || {}), cpuFrameMs: perfR1 - cpuStarted, tickMs: tickFinished - cpuStarted, cameraMs: cameraFinished - tickFinished, terrainCheckInclusiveMs: terrainFinished - perfT1, reflectionUpdateMs: mainStarted - reflectionStarted, mainSubmitMs: perfR0 - mainStarted, gpuFrameId, gpu_total_ms: null });
       S.gpu?.recorded(gpuFrameId);
+      replayLab?.submitted(S, naturalEnd);
     } catch (error) {
       if (!S.session.handleFirstRenderError(error)) throw error;
     } finally {

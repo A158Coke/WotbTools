@@ -25,8 +25,8 @@ export interface LoadDiagnosticsTracker {
   setSubstage(name: string): void
   touch(): void
   track(kind: string, url: string): string
-  updateBytes(url: string, loaded: number, total: number): void
-  finish(url: string): void
+  updateBytes(key: string, loaded: number, total: number): void
+  finish(key: string): void
   snapshot(): LoadDiagnosticsSnapshot
   formatTimeoutDetail(stage: string, idleMs?: number): string
 }
@@ -58,6 +58,7 @@ function formatTransfer(loaded: number, total: number): string {
 export function createLoadDiagnosticsTracker(now: () => number = () => performance.now()): LoadDiagnosticsTracker {
   let substage = ''
   const inFlight = new Map<string, InFlightAsset>()
+  let sequence = 0
   let lastCompleted: CompletedAsset | null = null
   let lastHeartbeatAt = now()
 
@@ -66,19 +67,18 @@ export function createLoadDiagnosticsTracker(now: () => number = () => performan
     setSubstage(name: string) { substage = name; lastHeartbeatAt = now() },
     touch() { lastHeartbeatAt = now() },
     track(kind: string, url: string) {
-      const key = compactUrl(url) || kind
+      const key = String(++sequence)
       const ts = now()
-      inFlight.set(key, { kind, url: key, startedAt: ts, loaded: 0, total: 0 })
+      inFlight.set(key, { kind, url: compactUrl(url) || kind, startedAt: ts, loaded: 0, total: 0 })
       lastHeartbeatAt = ts
       return key
     },
-    updateBytes(url: string, loaded: number, total: number) {
-      const entry = inFlight.get(inFlight.has(url) ? url : compactUrl(url))
+    updateBytes(key: string, loaded: number, total: number) {
+      const entry = inFlight.get(key)
       if (entry) { entry.loaded = Number(loaded) || 0; entry.total = Number(total) || 0 }
       lastHeartbeatAt = now()
     },
-    finish(url: string) {
-      const key = inFlight.has(url) ? url : compactUrl(url)
+    finish(key: string) {
       const entry = inFlight.get(key)
       const ts = now()
       if (entry) {

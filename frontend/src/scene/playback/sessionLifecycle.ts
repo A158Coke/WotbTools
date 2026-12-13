@@ -1,6 +1,7 @@
 import type { AgentPlaybackFacet } from '../../api/agent-replay-facets.js'
 import type { WorkspacePlayback } from '../../composables/useReplayWorkspace.js'
 import { watch } from 'vue'
+import { replayLab } from '../../testing/bridge.js'
 import { createRenderBuildRunner, changedRenderSettings, requiresRenderBuild, type SettingsPhase, type SessionRenderSettings, type RenderTarget, type RenderSettingsPatch, type ApplyResult } from './renderSettings'
 import type { useReplayWorkspace } from '../../composables/useReplayWorkspace'
 import { loadPlaybackData } from '../replaySource.js'
@@ -97,6 +98,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     store.loadStage = stage; store.assetProgress = null;
     store.assetStage = stage === 'map-assets' || stage === 'texture-decode' || stage === 'scenery-build' || stage === 'vehicle-models';
     diagnostics.setSubstage(stage);
+    replayLab?.stage(owner?.signal, stage);
     deps.perf()?.event({ stage: 'load.' + stage, status: 'entered' }, perfLoadingEpoch);
     // A render-settings rebuild has its own deadline and retry path.
     if (snapshot) return;
@@ -107,6 +109,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
   function updateRenderActivity(active: boolean, context: boolean) {
     if (hostActive === active && contextAvailable === context) return;
+    if (!context && contextAvailable && SESSION_MODE === 'replay') replayLab?.contextLost()
     hostActive = active; contextAvailable = context;
     if (!context && store.loading && store.playing) deps.setPlaying(false);
     if (snapshot || store.loadStage !== 'first-frame') return;
@@ -126,6 +129,8 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const e = error as { name?: string; message?: string } | null;
     const stage = store.loadStage, epoch = sessionEpoch;
     const wasReplay = SESSION_MODE === 'replay';
+    replayLab?.stage(owner?.signal, e?.name === 'AbortError' ? 'cancelled' : 'failed',
+      { stageAtFailure: stage, code: codeOverride ?? e?.name, pending: diagnostics.snapshot().inFlightCount });
     releaseOwner();
     cancelSettings();
     replaySource = undefined;
@@ -364,6 +369,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const ctrl = new AbortController();
     owner = ctrl;
     const signal = ctrl.signal;
+    if (source?.file) replayLab?.beginLoad(source.file as File, signal, epoch);
     bindLoadDiagnostics(signal, diagnostics);
     workspaceDiagnostics = source?.session?.diagnostics;
     if (source?.signal) {
@@ -384,8 +390,10 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
       if (source) {
         setStage('replay-read');
         const diagnosticEpoch = perf?.epoch;
-        const observer: SessionPerfObserver | undefined = perf ? event => {
-          if (!current() || diagnosticEpoch !== perf.epoch) return;
+        const observer: SessionPerfObserver | undefined = perf || replayLab ? event => {
+          if (!current()) return;
+          replayLab?.reportParse(signal, event.stage, event.durationMs, event.status, event.digest);
+          if (!perf || diagnosticEpoch !== perf.epoch) return;
           if (event.stage === 'replay.identity' && event.digest) perf.setIdentity({ replayDigest: event.digest });
           perf.event({ stage: event.stage, durationMs: event.durationMs ?? null,
             status: event.status ?? null, digest: event.digest ?? null }, diagnosticEpoch);

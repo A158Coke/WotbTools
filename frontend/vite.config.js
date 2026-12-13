@@ -224,7 +224,8 @@ export default defineConfig(({ command, mode }) => {
   verifyCompareEngine()
   assertLocal3dDistributionBoundary(command, existsSync(LOCAL_3D_ASSET_DIR))
   const agent = agentWasmIdentity()
-  const outDir = resolve(configDirectory, mode === 'android' ? 'dist-android' : 'dist')
+  const outDir = resolve(configDirectory, mode === 'android' ? 'dist-android'
+    : mode === 'windows-testing' ? 'dist-desktop' : 'dist')
   return {
     test: { testTimeout: 10000, hookTimeout: 20000 },
     plugins: [

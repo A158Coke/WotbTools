@@ -1,4 +1,5 @@
 import { isAndroidRuntime } from '../platform/runtime.js'
+import { replayLab } from '../testing/bridge.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { assetBase } from './assetBase.js'
@@ -63,6 +64,11 @@ function prepareRequestInit(init?: AssetFetchInit): {
 }
 
 function doFetch(url: string, cleanInit: RequestInit | undefined, skipDiskCache: boolean): Promise<Response> {
+  if (replayLab) return replayLab.asset(url, cleanInit, options => fetchAsset(url, options, skipDiskCache))
+  return fetchAsset(url, cleanInit, skipDiskCache)
+}
+
+function fetchAsset(url: string, cleanInit: RequestInit | undefined, skipDiskCache: boolean): Promise<Response> {
   if (skipDiskCache) return fetch(url, cleanInit)
   return fetchWithAssetDiskCache(url, cleanInit, (u, i) => fetch(u, i))
 }
