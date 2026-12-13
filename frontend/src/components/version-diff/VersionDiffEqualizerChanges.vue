@@ -39,3 +39,29 @@ function factors(row: DiffEqualizerRow) {
     </article>
   </div>
 </template>
+
+<style scoped>
+.vd-equalizer-list { display: grid; gap: var(--space-2); }
+.vd-equalizer-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 0.9fr) minmax(0, 3fr);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+.vd-equalizer-identity { display: grid; gap: 1px; min-inline-size: 0; }
+.vd-equalizer-identity strong { overflow-wrap: anywhere; }
+.vd-equalizer-factors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+}
+.vd-equalizer-factors > div { display: grid; gap: 1px; min-inline-size: 0; }
+.vd-equalizer-factors dt { color: var(--color-text-secondary); font: var(--type-caption); }
+.vd-equalizer-factors dd { margin: 0; }
+
+@media (width < 768px) {
+  .vd-equalizer-row { grid-template-columns: minmax(0, 1fr); }
+}
+</style>

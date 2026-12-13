@@ -25,7 +25,7 @@ const { t, te } = useI18n()
 const {
   catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
   paramFormat, statDetails, statStates, topConfigs, coverCrops, tankProfiles, mapQuery, mapDialog,
-  pair, lineup, tankSections, armorTanks, equalizerRows, equalizerMeta, synopsis, allMaps, mapRows, visibleAppearance, modelIds,
+  pair, lineup, parameterTanks, armorTanks, equalizerRows, equalizerMeta, synopsis, allMaps, mapRows, visibleAppearance, modelIds,
   techTree, presentation, artifacts, unresolved, gameplayItems, techTreeChanged, itemSchemas, hasData,
   appearanceMissing, appearanceResourceChanges, appearanceFileCounts, hasAppearance,
   selectVersion, swapVersions, tankDataset, loadLineupProfile, loadParameterDetail, armorDetailFor, openMap,
@@ -277,14 +277,14 @@ function itemFileLabel(name: string): string {
         <p v-else-if="equalizerMeta?.comparable === true" class="vd-synopsis ui-card" data-testid="vd-equalizer-unchanged">{{ t('versionDiff.equalizer.unchanged') }}</p>
         <p v-else-if="equalizerMeta" class="vd-synopsis ui-card" data-testid="vd-equalizer-incomparable">{{ t('versionDiff.equalizer.incomparable') }}</p>
 
-        <VersionDiffDisclosure v-if="tankSections.length" id="vd-section-tanks" class="vd-disclosure ui-section">
+        <VersionDiffDisclosure v-if="parameterTanks.length" id="vd-section-tanks" class="vd-disclosure ui-section">
           <template #summary>
-            <span>{{ t('versionDiff.log.stats') }} <small>{{ tankSections.reduce((count, group) => count + group.rows.length, 0) }}</small></span>
+            <span>{{ t('versionDiff.log.stats') }} <small>{{ parameterTanks.length }}</small></span>
             <ChevronRight :size="16" aria-hidden="true" />
           </template>
-          <div v-for="group in tankSections" :id="group.id" :key="group.id" class="vd-tank-section vd-section-content">
+          <div id="vd-section-parameters" class="vd-section-content">
             <div class="vd-stat-grid">
-              <article v-for="row in group.rows" :key="row.id" class="vd-vehicle ui-card"
+              <article v-for="row in parameterTanks" :key="row.id" class="vd-vehicle ui-card"
                 :data-tank-id="row.id" :data-has-detail="row.detail ? true : undefined">
                 <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary" @open="loadParameterDetail(row)">
                   <template #summary>

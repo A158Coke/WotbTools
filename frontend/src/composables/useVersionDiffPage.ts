@@ -208,9 +208,6 @@ export function useVersionDiffPage() {
       && !gunHealthIds.value.has(row.id)
     return [...bySummary.filter(row => !modelOnly(row)), ...bySummary.filter(modelOnly)]
   })
-  const tankSections = computed(() => parameterTanks.value.length
-    ? [{ id: 'vd-section-parameters', title: '', armor: false, rows: parameterTanks.value }]
-    : [])
   const synopsis = computed(() => [
     ...lineup.value.map(section => ({ key: section.title, count: section.rows.length })),
     { key: 'versionDiff.log.stats', count: parameterTanks.value.length },
@@ -491,7 +488,7 @@ export function useVersionDiffPage() {
     equalizerRows, equalizerMeta,
     paramFormat, statDetails, statStates, topConfigs, coverCrops, tankProfiles, mapQuery,
     armorSelection, mapDialog,
-    pair, tankRows, changedTanks, armorTanks, lineup, tankSections, synopsis, visibleAppearance, modelIds,
+    pair, tankRows, armorTanks, lineup, parameterTanks, synopsis, visibleAppearance, modelIds,
     allMaps, mapRows, itemFiles, techTree, schemaCounts, presentation, artifacts, unresolved,
     gameplayItems, techTreeChanged, itemSchemas, hasData,
     appearanceAvailability, appearanceMissing, appearanceResourceChanges, appearanceFileCounts, hasAppearance,
