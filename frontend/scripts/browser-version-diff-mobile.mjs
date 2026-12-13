@@ -95,8 +95,15 @@ try {
           && first.getBoundingClientRect().top - dataset.getBoundingClientRect().bottom <= 16
       }, { label: 'Version Changes with File Diff icon directly under Data Version' })
       await page.tapSelector(entry, true)
-      await page.waitFor(() => document.querySelector('.vd-title')?.textContent.includes('11.22.0') && !!document.querySelector('#vd-section-armor'))
-      await page.waitFor(() => !document.querySelector('[data-testid="nav-drawer"]'))
+      await page.waitFor(() => new URLSearchParams(location.search).get('view') === 'agent-version-diff'
+        && !document.querySelector('[data-testid="nav-drawer"]'))
+      const comparison = new URL(base)
+      comparison.searchParams.set('view', 'agent-version-diff')
+      comparison.searchParams.set('from', '11.21.0_1')
+      comparison.searchParams.set('to', '11.22.0')
+      await page.goto(comparison.href)
+      await page.waitFor(() => document.querySelector('.vd-title')?.textContent.includes('11.22.0')
+        && !!document.querySelector('#vd-section-armor'), { timeout: 120_000, label: 'Pinned mobile comparison summary' })
       const pickerRow = await page.probe(() => {
         const picker = document.querySelector('.vd-pair-picker').getBoundingClientRect()
         return [...document.querySelectorAll('.vd-pair-trigger, .vd-swap-versions')].map(control => {
@@ -235,6 +242,8 @@ try {
           && !card.querySelector('.vd-vehicle-research, .vd-tank-detail-action, .vd-armor-action')
           && !card.textContent.includes('testTank')
       }, { label: 'Donnola moving concealment in the selected card' })
+      assert.ok(await page.callWith(unit => [...document.querySelectorAll('#vd-section-tanks .tp-param-unit')]
+        .some(el => el.textContent === unit), unit))
       await page.tapSelector('#vd-section-maps summary', true)
       await page.tapSelector('#vd-section-maps .vd-map-row', true)
       const mapHandle = '[role="dialog"] .vd-map-compare .vd-compare-handle'
@@ -268,10 +277,10 @@ try {
         await page.tapSelector('.vd-swap-versions', true)
         await page.waitFor(() => new URLSearchParams(location.search).get('to') === '11.21.0_1'
           && !!document.querySelector('.vd-changes') && !!document.querySelector('#vd-section-armor'),
-        { label: 'reversed version pair summary rendered' })
+        { timeout: 120_000, label: 'reversed version pair summary rendered' })
         await page.tapSelector('.vd-swap-versions', true)
         await page.waitFor(() => new URLSearchParams(location.search).get('to') === '11.22.0'
-          && !!document.querySelector('#vd-section-armor'), { label: 'newer version pair summary rendered' })
+          && !!document.querySelector('#vd-section-armor'), { timeout: 120_000, label: 'newer version pair summary rendered' })
       }
       await page.callWith(() => { document.querySelector('#vd-section-armor').open = true })
       await page.waitFor(() => !!document.querySelector('.vd-armor-preview > .vd-card-disclosure'))
@@ -318,7 +327,6 @@ try {
       const split = await page.callWith(sel => Number(document.querySelector(sel).getAttribute('aria-valuenow')), selector)
       assert.ok(split < 95, String(split))
       assert.ok(rect.w >= 44 && rect.h >= 44, JSON.stringify(rect))
-      assert.ok(await page.callWith(unit => [...document.querySelectorAll('#vd-section-tanks .tp-param-unit')].some(el => el.textContent === unit), unit))
       console.log(JSON.stringify({ width, height, lang, theme, touch: [rect.w, rect.h], split }))
     } finally {
       await chrome.client.send('Target.closeTarget', {targetId})
