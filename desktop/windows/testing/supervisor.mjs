@@ -249,7 +249,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       if (event === 'process.sample') {
         lastSample = now()
         if (!sameOwner(row, selected?.owner)) return
-        if (p.treeTotal) available('privateCommit')
+        if (p.complete && Number.isSafeInteger(p.treeTotal?.privateCommitBytes)) available('privateCommit')
         if (p.processes.some(item => item.role === 'gpu-process' && item.gpu?.length)) available('gpuMemory')
         if (task.fault?.kind === 'missing-metric' && !hit && p.processes.some(item => item.gpuReason === 'injected')) {
           hit = true

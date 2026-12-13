@@ -69,6 +69,11 @@ async function runCase(name, build, root, software) {
       reason: contract?.listenerError ?? status.reason,
       category: ui?.category ?? (ok ? null : 'incomplete-evidence'),
       phase: contract?.listenerError ? 'listener-exit' : ui?.phase, verified: ui?.verified,
+      topology: {
+        queried: samples.filter(s => s.payload.topologySource === 'cim').length,
+        reused: samples.filter(s => s.payload.topologySource === 'verified-members').length,
+        incomplete: samples.filter(s => !s.payload.complete).length,
+      },
       renderer: report.scenes.at(-1)?.scene?.renderer ?? null, dataset: ui?.dataset, softwareRequested: software }
     // Only these projections and tightly cropped public-fixture controls can leave the private run.
     const share = join(root, 'evidence', name, status.runId)

@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -22,6 +23,42 @@ test('Windows 首次启动在空目录创建独立 profile，拒绝复用原任�
   assert.equal(prepareDirectory(root, 'probe', task), join(root, 'probe'))
   assert.throws(() => prepareDirectory(root, 'probe', task), /run-acl-create-failed/)
 })
+
+test('交互采样只复用相同进程实例的关系，成员变化或 PID 复用后必须重新查询',
+  { skip: process.platform !== 'win32', timeout: 90000 }, () => {
+    const script = `
+      $ErrorActionPreference = 'Stop'
+      . "$env:TOPOLOGY_SCRIPT"
+      $first = Get-RunTopology @($PID) $true
+      $stable = Get-RunTopology @($PID) $true
+      $members = @($PID, [int]$env:TEST_PARENT_PID)
+      $changed = Get-RunTopology $members $true
+      function Get-CimInstance { throw 'injected failure' }
+      $hit = Get-RunTopology $members $true
+      # Same PIDs with a different creation time must not fall back to stale roles.
+      $script:previousTopology.Stamp = "$PID/0,$env:TEST_PARENT_PID/0"
+      $reused = try { Get-RunTopology $members $true } catch { $_.Exception.Message }
+      [pscustomobject]@{
+        sources=@($first.Source, $stable.Source, $changed.Source, $hit.Source)
+        count=$changed.Rows.Count
+        fields=@($first.Rows[0].PSObject.Properties.Name)
+        reused=$reused
+        invalidated=($null -eq $script:previousTopology)
+        incomplete=($null -eq (Get-MemberStamp @($PID, [int]::MaxValue)))
+      } | ConvertTo-Json -Compress
+    `
+    const ps = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
+    const output = execFileSync(ps, ['-NoProfile', '-NonInteractive', '-Command', script], {
+      env: { ...process.env, TEST_PARENT_PID: String(process.pid),
+        TOPOLOGY_SCRIPT: join(import.meta.dirname, 'testing/diagnostics/process-topology.ps1') },
+      windowsHide: true, encoding: 'utf8', timeout: 75000,
+    })
+    assert.deepEqual(JSON.parse(output), {
+      sources: ['cim', 'verified-members', 'cim', 'verified-members'], count: 2,
+      fields: ['ProcessId', 'ParentProcessId', 'CreationDate', 'Role'],
+      reused: 'process-query', invalidated: true, incomplete: true,
+    })
+  })
 
 test('Windows 在进程存活时查实回环监听，关闭后重新查证', { skip: process.platform !== 'win32', timeout: 130000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'ui-listener-'))
