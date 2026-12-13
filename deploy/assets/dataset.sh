@@ -11,6 +11,20 @@ PYTHON="${PYTHON:-python3}"
 DATASET_ID_RE='^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$'
 
 CATALOG_SNAPSHOT=""
+WEB_EXPECT=""
+
+verify_and_project() {
+  "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG" || return 1
+  [[ -n "$WEB_EXPECT" || -d "$ROOT/web-views/g1" ]] || return 0
+  local previous=absent
+  if [[ -n "$CATALOG_SNAPSHOT" ]]; then
+    previous="$(sha256sum "$CATALOG_SNAPSHOT")" || return 1
+  fi
+  "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/cloud/web_view.py" publish --root "$ROOT" \
+    --index "${WOTB_WEB_INDEX:-/srv/wotb-cloud-assets/g1/index.json}" \
+    --pin "${WOTB_WEB_PIN:-$(dirname "${BASH_SOURCE[0]}")/cloud/g1.env}" \
+    --expect "$WEB_EXPECT" --previous-local "${previous%% *}"
+}
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 note() { echo "[dataset] $*"; }
@@ -47,7 +61,7 @@ usage() {
 Usage:
   dataset.sh link --dataset 11.21.0 --release 20261105-3f9a2c1b [--default] [--dry-run]
   dataset.sh default --dataset 11.21.0 [--dry-run]
-  dataset.sh catalog [--default <id>] [--dry-run]   # default 从 current 推导，仅作校验
+  dataset.sh catalog [--default <id>] [--expect-web <legacy>,<web|absent>,<binding>,<index>] [--dry-run]   # default 从 current 推导，仅作校验
   dataset.sh rollback --dataset 11.21.0 --release 20261015-aaaaaaaa [--dry-run]
   dataset.sh unlink --dataset 11.21.0 [--redirect-to <active-id>] [--dry-run]
   dataset.sh list
@@ -218,7 +232,7 @@ cmd_link() {
     fi
     die "versions.json 生成失败（在线状态已回滚）"
   fi
-  if ! "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG"; then
+  if ! verify_and_project; then
     if [[ "$make_default" == "1" ]]; then
       rollback_online "$link" "$previous" "$ROOT/current" "$previous_current"
     else
@@ -271,7 +285,7 @@ cmd_default() {
     rollback_online "$ROOT/current" "$previous"
     die "versions.json 生成失败（current 已回滚）"
   fi
-  if ! "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG"; then
+  if ! verify_and_project; then
     rollback_online "$ROOT/current" "$previous"
     die "发布后 verify 失败（current 已回滚）"
   fi
@@ -283,6 +297,7 @@ cmd_catalog() {
   local default_arg="" dry_run=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --expect-web) WEB_EXPECT="$2"; shift 2 ;;
       --default) default_arg="$2"; shift 2 ;;
       --dry-run) dry_run=1; shift ;;
       *) die "未知参数: $1" ;;
@@ -299,7 +314,7 @@ cmd_catalog() {
   local args=(catalog --root "$DATASETS" --out "$CATALOG" --default "$derived")
   [[ "$dry_run" == "1" ]] && args+=(--dry-run)
   snapshot_catalog
-  if ! "$PYTHON" "$TOOL" "${args[@]}"; then
+  if ! "$PYTHON" "$TOOL" "${args[@]}" || { [[ "$dry_run" == 0 ]] && ! verify_and_project; }; then
     restore_catalog || note "WARNING: 无法恢复 $CATALOG，请人工核对"
     die "versions.json 生成失败（catalog 已回滚）"
   fi
@@ -354,7 +369,7 @@ cmd_unlink() {
     rollback_online "$link" "$previous"
     die "versions.json 生成失败（dataset 已恢复）"
   fi
-  if ! "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG"; then
+  if ! verify_and_project; then
     rollback_online "$link" "$previous"
     die "发布后 verify 失败（dataset 已恢复）"
   fi

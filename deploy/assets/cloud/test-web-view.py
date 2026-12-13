@@ -1,0 +1,211 @@
+"""Exercise the real publisher, gateway and Caddy with two releases under the same ID."""
+
+from contextlib import contextmanager
+import gzip
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+from threading import Thread
+import time
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import cloud_assets as cloud
+import web_view as web
+
+HERE = Path(__file__).resolve().parent
+MODEL = b"glTF0123456789"
+
+
+def raw(data):
+    return json.dumps(data).encode()
+
+
+def entry(body):
+    return {"bytes": len(body), "sha256": web.digest(body)}
+
+
+def fixture(root, private):
+    private.mkdir()
+    key = "supertest"
+    files = {"index.json": b"{}", "bases.json": b"[1]", "model.glb": MODEL}
+    manifest = raw({"version": 1, "data_version": {"game_version": "test"},
+                    "files": [dict(path=k, **entry(v)) for k, v in files.items()]})
+    row = dict(status="active", release="frozen", game_version="test", variant="preview", tank_count=1,
+               generated="now", label="Test", content_digest="sha256:" + "a"*64, manifest_sha256=web.digest(manifest))
+    stamp = raw(dict(row, dataset_id=key, schema=1))
+    files.update({"version.json": stamp, "manifest.json": manifest})
+    bodies = {f"v/{key}/{path}": body for path, body in files.items()}
+    bodies["versions.json"] = raw(dict(schema=1, default=key, datasets=[dict(row, id=key)]))
+    for path, body in bodies.items():
+        if path.endswith(".json"):
+            sha = web.digest(body)
+            directory = root / "diffs/input-objects/v1" / sha[:2]
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / (sha + ".gz")).write_bytes(gzip.compress(body))
+    index = private / "index.json"
+    index.write_bytes(raw(dict(schema=2, default=key, share="a"*20,
+                               files={k: entry(v) for k, v in bodies.items()})))
+    index.with_suffix(".sha256").write_text(web.checksum(index))
+    pin = private / "g1.env"
+    pin.write_text(f"""WEB_DATASET={key}
+WEB_RELEASE=frozen
+WEB_LABEL=Preview
+WEB_MANIFEST_SHA256={web.digest(manifest)}
+WEB_VERSION_SHA256={web.digest(stamp)}
+WEB_CONTENT_DIGEST={row['content_digest']}
+WEB_SMALL_PROBE=bases.json
+WEB_BINARY_PROBE=model.glb
+""")
+    return index, pin
+
+
+class WebTest(unittest.TestCase):
+    def setUp(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = tmp / "assets"
+        self.index, self.pin = fixture(self.root, tmp / "private")
+        self.conf = web.binding(self.pin.read_bytes())
+        self.out = self.root / "web-views/g1/versions.json"
+        self.local = self.root / "versions.json"
+        stable = dict(id="stable", release="stable", label="Stable", status="active",
+                      manifest_sha256="b"*64, content_digest="sha256:" + "c"*64)
+        self.catalog = dict(schema=1, default="stable", datasets=[stable, dict(stable, id="supertest", release="old")])
+        self.local.write_bytes(raw(self.catalog))
+        self.expected = f"absent,absent,{web.checksum(self.pin)},{web.checksum(self.index)}"
+        web.publish(self.root, self.index, self.pin, self.expected, "absent")
+
+    def test_reject_conflicts_and_stale_activation(self):
+        original = self.out.read_bytes()
+        for change in (dict(default="supertest"), dict(datasets=self.catalog["datasets"] * 2)):
+            self.local.write_bytes(raw(self.catalog | change))
+            with self.assertRaises(ValueError):
+                web.publish(self.root, self.index, self.pin, "", "")
+        self.local.write_bytes(raw(self.catalog))
+        with self.assertRaisesRegex(ValueError, "stale"):
+            web.publish(self.root, self.index, self.pin, self.expected, "")
+        snapshot = json.loads(self.index.read_bytes())
+        snapshot["files"]["v/supertest/model.glb"]["sha256"] = "d"*64
+        self.index.write_bytes(raw(snapshot))
+        self.index.with_suffix(".sha256").write_text(web.checksum(self.index))
+        with self.assertRaisesRegex(ValueError, "differs"):
+            web.publish(self.root, self.index, self.pin, "", "")
+        self.assertEqual(original, self.out.read_bytes())
+
+    def test_routes(self):
+        self.enterContext(patch.dict(os.environ, {"no_proxy": "127.0.0.1"}))
+        for path, data in {
+            "current/version.json": raw(dict(self.catalog["datasets"][0], dataset_id="stable")),
+            "current/index.json": b"stable", "datasets/stable/index.json": b"stable",
+            "datasets/supertest/model.glb": b"old", "diffs/index.json": b"diff", "diffs/a.gz": b"gz",
+        }.items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        (self.root / "datasets/alias").symlink_to("stable")
+        gateway = self.enterContext(cloud.AssetServer(("127.0.0.1", 0), self.index, 2))
+        gateway.small_origin = web.SmallAssetOrigin(self.root)
+        gateway.snapshot = web.FrozenSnapshot(self.index, gateway.small_origin, self.conf)
+        Thread(target=gateway.serve_forever, daemon=True).start()
+        self.addCleanup(gateway.shutdown)
+
+        @contextmanager
+        def upstream(share, path, *, method, byte_range):
+            sha = web.digest(MODEL)
+            self.assertEqual(path, f"objects/{sha[:2]}/{sha}")
+            data = MODEL
+            headers = {}
+            if byte_range:
+                start, end = byte_range
+                data = MODEL[start:end+1]
+                headers["Content-Range"] = f"bytes {start}-{end}/{len(MODEL)}"
+            response = io.BytesIO(data)
+            response.status = 206 if byte_range else 200
+            headers["Content-Length"] = str(len(data))
+            response.getheader = headers.get
+            yield response
+
+        self.enterContext(patch.object(cloud, "open_cloud", upstream))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        base = origin + "/web/g1"
+        config = self.root / "Caddyfile"
+        config.write_text((HERE.parent / "Caddyfile").read_text().replace("assets.wotbtools.com {", origin + " {")
+                          .replace("/srv/wotb-assets", str(self.root))
+                          .replace("cloud-assets:8136", "127.0.0.1:" + str(gateway.server_port)))
+        proc = subprocess.Popen([os.environ["CADDY"], "run", "--config", str(config)],
+                                env={**os.environ, **self.conf, "HOME": str(self.root.parent)})
+        self.addCleanup(proc.wait, 5)
+        self.addCleanup(proc.terminate)
+
+        def get(path, status=200, method="GET", **headers):
+            try:
+                res = urlopen(Request(origin + path, headers=headers, method=method), timeout=4)
+            except HTTPError as error:
+                res = error
+            with res:
+                self.assertEqual(res.status, status, path)
+                self.assertEqual(res.url, origin + path)
+                if status >= 400:
+                    self.assertEqual(res.headers["Cache-Control"], "no-store")
+                return res.read(), res.headers
+
+        for _ in range(100):
+            if proc.poll() is not None:
+                self.fail("Caddy exited")
+            try:
+                get("/index.json")
+                break
+            except OSError:
+                time.sleep(.05)
+        model = "/v/supertest/model.glb"
+        self.assertEqual(get(model)[0], b"old")
+        self.assertTrue(web.readiness(base, self.conf)["ready"])
+        self.assertEqual(get("/web/g1/index.json")[0], b"stable")
+        for name in ("stable", "alias"):
+            self.assertEqual(get(f"/web/g1/v/{name}/index.json")[0], b"stable")
+        self.assertEqual(get("/web/g1/diffs/index.json")[0], b"diff")
+        self.assertEqual(get("/web/g1/diffs/a.gz")[0], b"gz")
+        get("/web/g1/compare/v1/x", 410)
+        get("/web/g1/v/supertest/missing.json", 404)
+        path = "/web/g1" + model
+        body, headers = get(path)
+        self.assertEqual(body, MODEL)
+        self.assertEqual(get(path, method="HEAD")[1]["Content-Length"], str(len(body)))
+        self.assertEqual(get(path, 206, Range="bytes=0-3")[0], b"glTF")
+        get(path, 304, **{"If-None-Match": headers["ETag"]})
+        self.assertEqual(get(model)[0], b"old")
+        key = web.digest(b"[1]")
+        (gateway.small_origin.root / key[:2] / (key + ".gz")).unlink()
+        get("/web/g1/v/supertest/bases.json", 502)
+        get("/web/g1/v/supertest/bases.json", 502, method="HEAD")
+        self.out.unlink()
+        get("/web/g1/versions.json", 503)
+        self.out.write_bytes(raw(web.project(self.catalog, gateway.snapshot.read()["row"])))
+        self.index.with_suffix(".sha256").write_text("0"*64)
+        get(path, 503)
+        self.index.with_suffix(".sha256").write_text(web.checksum(self.index))
+        self.assertEqual(get(path)[0], MODEL)
+        self.index.unlink()
+        get(path, 503)
+        with self.assertRaises(HTTPError):
+            web.readiness(base, self.conf)
+        self.assertEqual(get("/web/g1/index.json")[0], b"stable")
+        gateway.shutdown()
+        gateway.server_close()
+        get(path, 502)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3:
+        fixture(*map(Path, sys.argv[1:]))
+    else:
+        unittest.main()

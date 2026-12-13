@@ -35,7 +35,7 @@ if cmd == "catalog":
         if not (child / "version.json").is_file():
             continue
         version = json.loads((child / "version.json").read_text(encoding="utf-8"))
-        items.append({"id": version["dataset_id"], "release": version["release"], "status": "active"})
+        items.append(dict(version, id=version["dataset_id"]))
     if default not in {item["id"] for item in items}:
         raise SystemExit(f"default 不在列表: {default}")
     out.write_text(json.dumps({"schema": 1, "default": default, "datasets": items}) + "\n", encoding="utf-8")
@@ -235,5 +235,43 @@ if unknown_out="$(run no-such-command 2>&1)"; then
 fi
 [[ -n "$unknown_out" ]] || { echo "unknown subcommand must print usage" >&2; exit 1; }
 [[ "$unknown_out" == *"dataset.sh link"* ]] || { echo "unknown subcommand usage must contain usage text" >&2; exit 1; }
+
+# Rebuild the public view on every locked mutation without replacing the legacy preview.
+python3 "$ROOT_DIR/deploy/assets/cloud/test-web-view.py" "$root" "$tmp/private"
+export WOTB_WEB_INDEX="$tmp/private/index.json" WOTB_WEB_PIN="$tmp/private/g1.env"
+sha_file() { sha256sum "$1" | awk '{print $1}'; }
+view="$root/web-views/g1/versions.json"
+expect="$(sha_file "$root/versions.json"),absent,$(sha_file "$WOTB_WEB_PIN"),$(sha_file "$WOTB_WEB_INDEX")"
+run catalog --expect-web "$expect"
+assert_web() {
+  python3 - "$view" "$1" "$2" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+rows = {entry["id"]: entry["release"] for entry in doc["datasets"]}
+assert doc["default"] == sys.argv[2]
+assert rows["supertest"] == "frozen" and rows["11.21.0"] == sys.argv[3]
+PY
+}
+assert_web 11.21.0 r1
+run link --dataset supertest --release r3
+assert_web 11.21.0 r1
+run link --dataset 11.21.0 --release r2
+assert_web 11.21.0 r2
+run rollback --dataset 11.21.0 --release r1
+run link --dataset 11.21.0_1 --release r_slot
+run default --dataset 11.21.0_1
+assert_web 11.21.0_1 r1
+run default --dataset 11.21.0
+run unlink --dataset 11.21.0_1
+run catalog
+assert_web 11.21.0 r1
+before="$(sha_file "$view") $(sha_file "$root/versions.json")"
+if run catalog --expect-web "$expect" 2>/dev/null; then exit 1; fi
+if run default --dataset supertest 2>/dev/null; then exit 1; fi
+assert_link "$root/current" "datasets/11.21.0"
+mv "$WOTB_WEB_PIN" "$tmp/missing"
+if run link --dataset 11.21.0 --release r2 2>/dev/null; then exit 1; fi
+assert_link "$root/datasets/11.21.0" "../releases/r1"
+[[ "$(sha_file "$view") $(sha_file "$root/versions.json")" == "$before" ]]
 
 echo "asset dataset host contract: PASS"

@@ -82,6 +82,19 @@ describe('assetBase origin precedence', () => {
     expect(localStorage.getItem('wotb_asset_base')).toBeNull()
   })
 
+  it('keeps the same selection across Web, cloud debug and clearing the override', async () => {
+    const productionDefault = 'https://assets.wotbtools.com/web/g1'
+    for (const [query, target] of [['', productionDefault], ['&assets=/cloud', '/cloud'],
+      ['', '/cloud'], ['&assets=', productionDefault], ['', productionDefault]]) {
+      const { assetOrigin, assetBase } = await loadAssetBase({
+        url: '/?data=preview' + query, productionDefault, storage: localStorage.getItem('wotb_asset_base'),
+      })
+      expect(assetOrigin()).toBe(target)
+      expect(assetBase()).toBe(target + '/v/preview')
+    }
+    expect(localStorage.getItem('wotb_asset_base')).toBeNull()
+  })
+
   it('treats an empty production default as unconfigured', async () => {
     const nothing = await loadAssetBase()
     expect(nothing.assetBase()).toBe('')

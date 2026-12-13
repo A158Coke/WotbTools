@@ -118,6 +118,10 @@ cmp -s "$work/root.manifest.json" "$work/default.manifest.json" || \
   fail "legacy /manifest.json differs from /v/$default_id/manifest.json"
 
 echo "asset-origin verification: PASS ($base)"
+if [[ "${1:-}" == "--web" ]]; then
+  python3 "$(dirname "${BASH_SOURCE[0]}")/cloud/web_view.py" check --base "$base/web/g1"
+  shift
+fi
 if [[ $# -gt 0 ]]; then
   python3 "$(dirname "${BASH_SOURCE[0]}")/verify-wg-dataset.py" "$base" "$@"
 fi
