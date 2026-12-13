@@ -107,8 +107,13 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
       && p.birthWindow[1] > p.birthWindow[0] && p.birthWindow[1] <= p.duration))
     && (p.spawnWindow === undefined || (pair(p.spawnWindow) && p.spawnWindow[0] >= 0
       && p.spawnWindow[1] > p.spawnWindow[0] && p.spawnWindow[1] <= p.duration
-      && p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation))
-    && (p.velocityOverLife === undefined || curve(p.velocityOverLife, 1e6))
+      && (p.socketBirthPoses !== undefined || p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation)))
+    && (p.socketBirthPoses === undefined || (Array.isArray(p.socketBirthPoses) && p.spawnWindow !== undefined
+      && p.birthWindow === undefined && p.repeatCount === 1
+      && p.socketBirthPoses.length === Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
+      && p.socketBirthPoses.every(pose => Array.isArray(pose) && pose.length === 7 && pose.every(Number.isFinite)
+        && pose.slice(3).some(value => value !== 0))))
+    && (p.velocityOverLife === undefined || curve(p.velocityOverLife, 1e6, -1e6))
     && (p.animSpeedOverLife === undefined || curve(p.animSpeedOverLife, 1e6))
     && (p.colorOverLife === undefined
       || (Array.isArray(p.colorOverLife) && p.colorOverLife.length === 3
