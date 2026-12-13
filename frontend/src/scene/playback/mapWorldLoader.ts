@@ -3,8 +3,7 @@ import type { Texture } from 'three'
 import { parsePlaybackGltf } from './playbackGltf.js'
 import { mapStaticUrl, resolveMapKey } from '../replaySource.js'
 import { isKnownMissingOptionalAsset, markOptionalAssetMissing } from '../replayMapAssets.js'
-import { mapBases } from '../../data/mapBases.js'
-import { basesForVariant, type MapBasesEntry } from './bases.js'
+import { loadMapBases, basesForVariant } from '../mapBaseGeometry.js'
 import { loadTerrain, groundLayerKeys, setupGroundTextures } from '../groundPass.js'
 import { buildDecalMeshes, type DecalDoc } from './deferredDecals.js'
 import { loadMapGrass } from './mapWorldGrass.js'
@@ -120,8 +119,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
       const resolvedKey = await resolveMapKey(mapq, signal).catch(() => null)
       if (stale()) return
       st.currentMapKey = resolvedKey; store.mapKey = resolvedKey
-      const mapBasesTable = mapBases as Record<string, unknown>
-      st.currentMapBases = resolvedKey ? (mapBasesTable[resolvedKey] || null) : null
+      const basesPromise = loadMapBases(resolvedKey, signal)
       const progress = createLoadProgress((snap) => { if (!stale()) store.assetProgress = snap.fraction }, PROGRESS_WEIGHTS)
       const assetIssues: unknown[] = []
       store.assetIssues = assetIssues
@@ -364,8 +362,9 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
         try { rebuildGround() } catch (e2) { console.warn('地面重建回退失败（保留 2D 底图）:', e2) }
       }
 
-      const fogLighting = await lightingPromise
+      const [fogLighting, geometry] = await Promise.all([lightingPromise, basesPromise])
       if (stale()) return
+      st.currentMapBases = geometry
       if (Q.scenery) try {
         if (!sceneryUrl || !sceneryGltfPromise) noteAsset('scenery', 'missing-url', '未配置资产面/未命中索引（无场景 GLB）')
         else {
@@ -394,7 +393,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
           const w = asm.writes
           if ('waterTexDispose' in w) st.waterTexDispose = w.waterTexDispose!
           if ('animLayerMats' in w) st.animLayerMats = w.animLayerMats!
-          if ('variantLabel' in w) st.currentMapBases = basesForVariant(resolvedKey ? (mapBasesTable[resolvedKey] as MapBasesEntry | null) : null, w.variantLabel)
+          if ('variantLabel' in w) st.currentMapBases = basesForVariant(geometry, w.variantLabel)
           if ('mapScenery' in w) st.mapScenery = w.mapScenery!
           configureDynamicFog(gltf.scene.userData.dynamicFog, fogLighting)
           if ('waterMeshes' in w) st.waterMeshes = w.waterMeshes || []

@@ -307,6 +307,22 @@ describe('playbackScene loadMapOnly：地图预览会话', () => {
     expect(store.err).toBe('')
   })
 
+  it('builds 3D markers from the selected dataset in place of bundled geometry', async () => {
+    stubTerrainAssets()
+    stubCanvas2d()
+    const frame = stubFrames()
+    vi.spyOn(assetProvider, 'url').mockImplementation(path => '/v/ot' + path)
+    const json = vi.spyOn(assetProvider, 'json').mockResolvedValue({
+      supremacy: [{ baseId: 'D', x: 10, y: 5, radius: 15 }], assault: [],
+    })
+    const { store, api } = createScene()
+    await api.loadMapOnly({ mapId: 17, mapName: 'Yukon' })
+    api.setMapBasesKind('supremacy')
+    frame()
+    expect(json).toHaveBeenCalledWith('/map/probe_map/bases.json', expect.anything())
+    expect(store.baseViews.map(v => v.baseId)).toEqual(['D'])
+  })
+
   it('setMapBasesKind 显式选组：中立视图进 store.baseViews；非法值归一 null 清空', async () => {
     stubTerrainAssets()
     stubCanvas2d()

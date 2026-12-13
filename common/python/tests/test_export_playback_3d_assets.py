@@ -69,7 +69,8 @@ class Playback25dAssetExportTest(unittest.TestCase):
     def test_all_registered_playback_maps_have_height_semantics(self):
         codes = playback_map_codes()
         targets = semantic_targets()
-        self.assertEqual(29, len(codes))
+        self.assertEqual(30, len(codes))
+        self.assertIn("picada", codes)
         self.assertEqual(len(codes), len(set(codes)))
         self.assertEqual([], [code for code in codes if code not in targets])
         self.assertTrue(all((targets[code].get("sourceFiles") or {}).get("heightmap") for code in codes))

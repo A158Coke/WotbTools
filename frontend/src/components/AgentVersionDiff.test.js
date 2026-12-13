@@ -182,7 +182,8 @@ import AgentVersionDiff from './AgentVersionDiff.vue'
 import AppSelectMenu from './AppSelectMenu.vue'
 import ArmorComparisonViewport from './version-diff/ArmorComparisonViewport.vue'
 
-async function openAt(query = {}) {
+// Summary and detail fixtures describe the explicit stable pair.
+async function openAt(query = { from: PAIR.from.dataset, to: PAIR.to.dataset }) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', component: AgentVersionDiff }],
@@ -231,6 +232,14 @@ afterEach(() => {
 })
 
 describe('AgentVersionDiff', () => {
+  it('defaults to mainline → supertest and writes the same direction to the URL', async () => {
+    const { wrapper, router } = await openAt({})
+    expect(wrapper.get('#vd-from-value').text()).toBe('11.22.0')
+    expect(wrapper.get('#vd-to-value').text()).toBe('Preview')
+    expect(router.currentRoute.value.query).toMatchObject({ from: '11.22.0', to: '11.4.0.138-r5' })
+    expect(mocks.fetchPairSummary.mock.calls[0][0].path).toBe('11.22.0/20261126-mechanics1/11.4.0.138-r5/t11r3')
+  })
+
   it('shows stat changes and uses the encyclopedia identity on new vehicles', async () => {
     const { wrapper } = await openAt()
     await expand(wrapper.get('#vd-section-added'))
