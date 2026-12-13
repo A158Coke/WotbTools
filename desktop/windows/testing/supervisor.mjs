@@ -42,6 +42,10 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   }
   let selected, job, channel, closeJob, interval, terminal, shutdownDeadline, finalizing = false
   let lastStatus = 0, lastHost, lastRenderer, lastChange, lastSample, clientPid, snapshotBlocked = false
+  // A fast native sample can arrive before the renderer clock mapping. The
+  // sampler already waits for clientPid, so publish it only once we can align.
+  let samplerReady = !interaction?.software
+  let processes
   let stageDeadline = now() + timeouts.startupMs
   let playing = false, pausedAt = null, degraded = false, hit = false
   let cleanup = false, disposedAt, exited, boundary = 0, imported = false
@@ -70,7 +74,10 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
     lastStatus = now()
   }
   function pulse(stop = false) {
-    atomicJson(path('sampling.json'), { boundary: ++boundary, owner: identity(selected?.owner), clientPid, stop })
+    atomicJson(path('sampling.json'), {
+      boundary: ++boundary, owner: identity(selected?.owner),
+      clientPid: samplerReady ? clientPid : undefined, processes, stop,
+    })
   }
   function ack(command, result) {
     const value = { ...command, result, utc: utc() }
@@ -110,6 +117,10 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   function acceptRenderer(row) {
     const { event, payload: p } = row
     lastRenderer = now()
+    if (event === 'clock.sync' && !samplerReady && !terminal && !cleanup) {
+      samplerReady = true
+      pulse()
+    }
     if (event === 'cleanup.disposed') { disposedAt = now(); pulse(); return }
     if (event === 'cleanup.finished') { cleanup = true; pulse(true); return }
     if (event === 'command.applied') {
@@ -243,6 +254,11 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       }
       if (producer === 'host') {
         lastHost = now()
+        if (interaction?.software && event === 'heartbeat' && !terminal && !cleanup &&
+            JSON.stringify(p.processes) !== JSON.stringify(processes)) {
+          processes = p.processes
+          pulse()
+        }
         if (event === 'host.closing' && drainPhase === 'host') drainPhase = null
         if (['renderer.gone', 'gpu.gone', 'document.reloaded'].includes(event)) stop('crashed', event.replace('.', '-'))
         if (event === 'host.failed') stop('failed', p.reason)

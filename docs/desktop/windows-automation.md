@@ -172,7 +172,11 @@ npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$ro
 
 `runs/<runId>` 保存私有原始材料。`evidence/<case>/<runId>` 是按清单导出的验收材料，包含 `result.json`、启动契约、脱敏汇总、离线报告和安全区域的截图。失败时 `failure.json` 提供事件时刻、场次、尝试、错误分类、有限日志类别及截图或不可用原因。默认禁用 trace、视频和全窗口截图。CI 只上传 `evidence`，保留七天。
 
-交互测试需要用当前版本重新构建内部包。每次采样都检查 Job 成员和创建时间。只有全部进程身份保持一致，交互任务才复用已核对的父子关系和进程角色。内存与 GPU 读数仍逐次采集。`process-samples.ndjson` 中的 `topologySource` 区分现场查询 `cim` 与复用 `verified-members`。成员变化时重新查询，身份不可确认时不提供完整合计。`result.json` 的 `topology` 汇总了现场查询、复用和其中无法提供完整合计的样本数。
+交互测试需要用当前版本重新构建内部包。每次采样都检查 Job 成员和创建时间。只有全部进程身份保持一致，交互任务才复用已核对的父子关系。成员变化时重新查询，身份不可确认时不提供完整合计。内存和启用的 GPU 读数仍逐次采集。
+
+软件渲染交互在渲染器时钟映射就绪后开始进程采样，避免首个样本早于时钟基准。采样使用 Windows 进程快照，仅提取本次 Job 内的父子关系，再从已握手的 Electron 主进程向下确定统计范围。子进程角色来自宿主心跳，PID 与创建时间同时匹配才采用。尚未收到对应心跳时角色记为 `unknown`，仍按实际进程树计入内存。硬件交互和常规连播保留 CIM 查询。
+
+`process-samples.ndjson` 中的 `topologySource` 区分软件交互快照 `job-snapshot`、现场查询 `cim` 与复用 `verified-members`。`result.json` 的 `topology` 分别汇总为 `jobSnapshots`、`queried`、`reused`，另用 `incomplete` 统计无法提供完整合计的样本数。
 
 正常交互和受控超时完成后，监督器依次核实页面清理、Windows 最后一次采样完成和宿主退出。可在 `events.ndjson` 中查找 `cleanup.finished`、`sampler.finished` 和 `host.closing`。确认缺失或顺序错误会留下诊断缺口。Job 关闭后，监督器再检查 Electron 的回环监听已经消失。查询失败同样会使测试失败。
 

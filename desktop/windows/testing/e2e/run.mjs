@@ -70,6 +70,7 @@ async function runCase(name, build, root, software) {
       category: status.state === 'incomplete-evidence' ? status.state : ui?.category ?? (ok ? null : 'incomplete-evidence'),
       phase: contract?.listenerError ? 'listener-exit' : ui?.phase, verified: ui?.verified,
       topology: {
+        jobSnapshots: samples.filter(s => s.payload.topologySource === 'job-snapshot').length,
         queried: samples.filter(s => s.payload.topologySource === 'cim').length,
         reused: samples.filter(s => s.payload.topologySource === 'verified-members').length,
         incomplete: samples.filter(s => !s.payload.complete).length,

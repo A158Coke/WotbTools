@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
@@ -86,6 +87,44 @@ public static class ReplayJob {
             Array.Sort(ids);
             return ids;
         } finally { Marshal.FreeHGlobal(data); }
+    }
+
+    // PROCESSENTRY32W. Keep only parent edges within the supplied Job membership.
+    // No process names, paths or command lines leave the snapshot.
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    struct ProcessEntry {
+        public uint Size, Usage;
+        public int Id;
+        public UIntPtr DefaultHeap;
+        public uint Module, Threads;
+        public int ParentId, Priority;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string File;
+    }
+    [DllImport("kernel32", SetLastError=true)]
+    static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+    [DllImport("kernel32", SetLastError=true, ExactSpelling=true)]
+    static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
+    [DllImport("kernel32", SetLastError=true, ExactSpelling=true)]
+    static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
+
+    public static Dictionary<int, int> ParentIds(int[] members) {
+        const uint SnapshotProcesses = 2;
+        const int NoMoreFiles = 18;
+        var parents = new Dictionary<int, int>();
+        var snapshot = CreateToolhelp32Snapshot(SnapshotProcesses, 0);
+        if (snapshot == new IntPtr(-1)) throw new Win32Exception();
+        try {
+            var entry = new ProcessEntry { Size = (uint)Marshal.SizeOf(typeof(ProcessEntry)) };
+            if (!Process32FirstW(snapshot, ref entry)) throw new Win32Exception();
+            do {
+                if (Array.IndexOf(members, entry.Id) < 0) continue;
+                parents.Add(entry.Id, Array.IndexOf(members, entry.ParentId) < 0 ? 0 : entry.ParentId);
+            } while (Process32NextW(snapshot, ref entry));
+            int error = Marshal.GetLastWin32Error();
+            if (error != NoMoreFiles) throw new Win32Exception(error);
+            return parents;
+        } finally { CloseHandle(snapshot); }
     }
 
     public static Task<string> WatchPipe() {
