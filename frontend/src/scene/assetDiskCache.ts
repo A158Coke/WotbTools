@@ -4,6 +4,8 @@ const META_KEY = 'https://__wotb_asset_cache_meta__.invalid/index.json'
 const MAX_CACHE_BYTES = 512 * 1024 * 1024
 const MAX_CACHE_ENTRIES = 160
 const MAX_UNKNOWN_MEASURE_BYTES = 16 * 1024 * 1024
+const MAX_PENDING_CACHE_BODIES = 4
+const MAX_PENDING_CACHE_BYTES = 64 * 1024 * 1024
 const VERSIONED_ASSET_RE = /\/v\/([a-z0-9._-]+)\/.+\.(?:glb|webp|bin|png)$/i
 const SAFE_NS_RE = /^(?:[a-z0-9._-]{1,16}:)?[a-z0-9._-]{1,128}$/i
 
@@ -25,6 +27,7 @@ let cacheStorageDisabled = false
 let lastTouchMs = 0
 const writeQueueByCache = new Map<string, Promise<void>>()
 const inflightPersists = new Set<Promise<void>>()
+const pendingCacheBodies = new Map<Response, number>()
 
 function nextTouchMs(index?: Map<string, CacheIndexEntry>): number {
   let floor = Math.max(Date.now(), lastTouchMs + 1)
@@ -126,9 +129,20 @@ export function parseCacheableAssetTarget(url: string): CacheTarget | null {
 }
 
 function estimateResponseBytes(response: Response): number {
-  const raw = response.headers?.get('X-File-Size') || response.headers?.get('Content-Length')
+  // Content-Length can describe the encoded transfer. CORS can also hide
+  // Content-Encoding, so even a plausible declaration needs a bounded read.
+  const raw = response.headers?.get('X-File-Size')
+    || (response.headers?.has('Content-Encoding') ? null : response.headers?.get('Content-Length'))
   const parsed = raw ? Number(raw) : 0
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0
+}
+
+function cacheWriteBudget(response: Response, maxBytes: number, maxUnknownBytes: number): number {
+  if (pendingCacheBodies.size >= MAX_PENDING_CACHE_BODIES || typeof response.body?.getReader !== 'function') return 0
+  let available = MAX_PENDING_CACHE_BYTES
+  for (const size of pendingCacheBodies.values()) available -= size
+  const bytes = estimateResponseBytes(response) || Math.min(maxBytes, maxUnknownBytes)
+  return bytes > 0 && bytes <= maxBytes && bytes <= available ? bytes : 0
 }
 
 function shouldSkipCacheByInit(init?: RequestInit): boolean {
@@ -217,47 +231,39 @@ function cancelResponseQuietly(response: Response): void {
   try { void response.body?.cancel?.().catch(() => {}) } catch { /* ignore */ }
 }
 
-async function readBoundedBody(response: Response, limit: number): Promise<{ body: ArrayBuffer; bytes: number } | null> {
-  if (limit <= 0) {
-    cancelResponseQuietly(response)
-    return null
-  }
-  if (response.body && typeof response.body.getReader === 'function') {
-    const reader = response.body.getReader()
-    const chunks: Uint8Array[] = []
-    let total = 0
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (!value || value.byteLength === 0) continue
-        total += value.byteLength
-        if (total > limit) {
-          await reader.cancel().catch(() => {})
-          return null
-        }
-        chunks.push(value)
-      }
-    } catch {
-      await reader.cancel().catch(() => {})
-      return null
-    }
-    if (total === 0) return null
-    const merged = new Uint8Array(total)
-    let offset = 0
-    for (const chunk of chunks) {
-      merged.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return { body: merged.buffer, bytes: total }
-  }
+async function readBoundedBody(response: Response, limit: number): Promise<{ body: ReadableStream<Uint8Array>; bytes: number } | null> {
+  const reader = response.body?.getReader()
+  if (!reader) return null
+  const chunks: Uint8Array[] = []
+  let bytes = 0
   try {
-    const buf = await response.arrayBuffer()
-    if (buf.byteLength === 0 || buf.byteLength > limit) return null
-    return { body: buf, bytes: buf.byteLength }
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value.byteLength) continue
+      bytes += value.byteLength
+      if (bytes > limit) {
+        // A tee's cancellation may wait for playback to finish reading.
+        void reader.cancel().catch(() => {})
+        return null
+      }
+      chunks.push(value)
+    }
   } catch {
+    void reader.cancel().catch(() => {})
     return null
+  } finally {
+    reader.releaseLock()
   }
+  if (!bytes) return null
+  // Reuse the measured chunks instead of allocating a second asset-sized buffer.
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk)
+      controller.close()
+    },
+  })
+  return { body, bytes }
 }
 
 function totalIndexBytes(index: Map<string, CacheIndexEntry>): number {
@@ -339,25 +345,17 @@ function trackPersist(promise: Promise<void>): void {
   void promise.finally(() => { inflightPersists.delete(promise) })
 }
 
-function storeInCache(
+async function storeInCache(
   cacheName: string, cache: Cache, key: string, copy: Response,
-  rawBytes: number, maxBytes: number, maxEntries: number, maxUnknownBytes: number,
-): void {
-  if (!getLockManager()) {
-    cancelResponseQuietly(copy)
-    return
-  }
-  if (rawBytes > 0) {
-    trackPersist(withBucketExclusiveLock(cacheName, () => commitInBucket(
-      cacheName, cache, key, copy, rawBytes, maxBytes, maxEntries,
-    )))
-    return
-  }
-  const measureLimit = Math.min(maxBytes, maxUnknownBytes)
-  trackPersist((async () => {
-    const measured = await readBoundedBody(copy, measureLimit)
+  reservedBytes: number, maxBytes: number, maxEntries: number,
+): Promise<void> {
+  try {
+    // Drain the cache branch before waiting for a write or another tab's lock.
+    const measured = await readBoundedBody(copy, reservedBytes)
     if (!measured) return
     const headers = new Headers(copy.headers)
+    headers.delete('Content-Encoding')
+    headers.set('Content-Length', String(measured.bytes))
     headers.set('X-File-Size', String(measured.bytes))
     const boundedResp = new Response(measured.body, {
       status: copy.status,
@@ -367,7 +365,11 @@ function storeInCache(
     await withBucketExclusiveLock(cacheName, () => commitInBucket(
       cacheName, cache, key, boundedResp, measured.bytes, maxBytes, maxEntries,
     ))
-  })().catch(() => {}))
+  } catch { /* use the original network response when persistence fails */ }
+  finally {
+    if (!copy.bodyUsed) cancelResponseQuietly(copy)
+    pendingCacheBodies.delete(copy)
+  }
 }
 
 export async function fetchWithAssetDiskCache(
@@ -406,15 +408,16 @@ export async function fetchWithAssetDiskCache(
 
   const response = await fetchImpl(url, init)
   const cc = response.headers?.get('Cache-Control') || ''
-  if (!cache || !getLockManager() || !response.ok || response.status !== 200 || response.type === 'opaque'
+  if (!cache || !getLockManager() || maxEntries <= 0 || !response.ok || response.status !== 200 || response.type === 'opaque'
     || typeof response.clone !== 'function' || /\bno-store\b/i.test(cc)) {
     return response
   }
-  const rawBytes = estimateResponseBytes(response)
-  if (rawBytes > maxBytes || maxBytes <= 0 || maxEntries <= 0) return response
+  const reservedBytes = cacheWriteBudget(response, maxBytes, maxUnknownBytes)
+  if (!reservedBytes) return response
   let copy: Response
   try { copy = response.clone() } catch { return response }
-  storeInCache(target.cacheName, cache, target.key, copy, rawBytes, maxBytes, maxEntries, maxUnknownBytes)
+  pendingCacheBodies.set(copy, reservedBytes)
+  trackPersist(storeInCache(target.cacheName, cache, target.key, copy, reservedBytes, maxBytes, maxEntries))
   return response
 }
 
@@ -431,4 +434,5 @@ export function __resetAssetDiskCacheForTest(): void {
   lastTouchMs = 0
   writeQueueByCache.clear()
   inflightPersists.clear()
+  pendingCacheBodies.clear()
 }

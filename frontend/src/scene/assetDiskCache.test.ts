@@ -98,6 +98,12 @@ class MemoryLockManager {
   }
 }
 
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 const flush = () => new Promise((r) => setTimeout(r, 15))
 
 describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
@@ -255,6 +261,127 @@ describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
     })
     const r3 = await fetchWithAssetDiskCache(url, undefined, fetchImpl)
     expect(new Uint8Array(await r3.arrayBuffer())).toEqual(new Uint8Array([5]))
+  })
+
+  it.each([true, false])('写盘阻塞时限制缓存响应副本并在写完后恢复（声明长度=%s）', async (knownLength) => {
+    const bucket = await storage.open('wotb-assets-v1:11_9') as MemoryCache
+    const entered = deferred()
+    const barrier = deferred()
+    bucket.onPut = () => { entered.resolve(); return barrier.promise }
+    const cloneForCache = vi.fn(() => new Response(new Uint8Array([7])))
+    const fetchImpl = vi.fn(async () => {
+      const response = new Response(new Uint8Array([7]), {
+        headers: knownLength ? { 'Content-Length': '1' } : undefined,
+      })
+      response.clone = cloneForCache
+      return response
+    })
+    const url = (i: number) => 'https://assets.wotbtools.com/v/11_9/map/' + i + '/scenery.glb'
+    const load = async (i: number) => {
+      const result = await fetchWithAssetDiskCache(url(i), undefined, fetchImpl)
+      expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([7]))
+    }
+
+    await load(0)
+    await entered.promise
+    try {
+      for (let i = 1; i < 10; i++) await load(i)
+      expect(cloneForCache).toHaveBeenCalledTimes(4)
+    } finally {
+      barrier.resolve()
+      await __flushAssetDiskCacheForTest()
+    }
+    expect(bucket.store.has(url(3))).toBe(true)
+    expect(bucket.store.has(url(9))).toBe(false)
+    await load(9)
+    await __flushAssetDiskCacheForTest()
+    expect(bucket.store.has(url(9))).toBe(true)
+  })
+
+  it.each<[string, Record<string, string>]>([
+    ['仅有 Content-Length', { 'Content-Length': '1' }],
+    ['压缩响应', { 'Content-Length': '1', 'Content-Encoding': 'gzip' }],
+    ['文件大小偏小', { 'X-File-Size': '1', 'Content-Length': '4' }],
+  ])('写盘阻塞且声明小于正文时，在等锁前放弃超额副本并归还额度（%s）', async (_, headers) => {
+    const bucket = await storage.open('wotb-assets-v1:11_9') as MemoryCache
+    const entered = deferred()
+    const barrier = deferred()
+    bucket.onPut = () => { entered.resolve(); return barrier.promise }
+    const base = 'https://assets.wotbtools.com/v/11_9/map/'
+    const loadSmall = (i: number) => fetchWithAssetDiskCache(base + i + '.bin', undefined,
+      async () => new Response(new Uint8Array([i]), { headers: { 'Content-Length': '1' } }))
+    const oversized = base + 'oversized.glb'
+    await loadSmall(0)
+    await entered.promise
+    try {
+      const original = new Response(new Uint8Array([1, 2, 3, 4]), { headers })
+      const result = await fetchWithAssetDiskCache(oversized, undefined, async () => original, { maxUnknownBytes: 2 })
+      expect(result).toBe(original)
+      expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]))
+      // The blocked write owns one slot. All three remaining slots must be available now.
+      for (let i = 1; i <= 3; i++) await loadSmall(i)
+    } finally {
+      barrier.resolve()
+      await __flushAssetDiskCacheForTest()
+    }
+    expect(bucket.store.has(oversized)).toBe(false)
+    expect(bucket.store.has(base + '3.bin')).toBe(true)
+  })
+
+  it('缓存压缩响应时按实际解码长度记录并回读，保留网络响应头', async () => {
+    const url = 'https://assets.wotbtools.com/v/11_9/map/compressed.glb'
+    const fetchImpl = vi.fn(async () => new Response(new Uint8Array([1, 2, 3, 4]), {
+      headers: { 'Content-Encoding': 'gzip', 'Content-Length': '2', ETag: '"asset"' },
+    }))
+    const first = await fetchWithAssetDiskCache(url, undefined, fetchImpl, { maxUnknownBytes: 4 })
+    expect(first.headers.get('Content-Encoding')).toBe('gzip')
+    expect(first.headers.get('Content-Length')).toBe('2')
+    await __flushAssetDiskCacheForTest()
+    const hit = await fetchWithAssetDiskCache(url, undefined, fetchImpl)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(new Uint8Array(await hit.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]))
+    expect(hit.headers.get('Content-Encoding')).toBeNull()
+    expect(hit.headers.get('Content-Length')).toBe('4')
+    expect(hit.headers.get('X-File-Size')).toBe('4')
+    expect(hit.headers.get('ETag')).toBe('"asset"')
+    await __flushAssetDiskCacheForTest()
+  })
+
+  it('待写声明字节耗尽时跳过响应克隆，归还额度后可以缓存', async () => {
+    const bucket = await storage.open('wotb-assets-v1:11_9') as MemoryCache
+    const entered = deferred()
+    const barrier = deferred()
+    bucket.onPut = () => { entered.resolve(); return barrier.promise }
+    const size = 40 * 1024 * 1024
+    const makeResponse = () => new Response(new Uint8Array([1]), {
+      headers: { 'Content-Length': String(size) },
+    })
+    const cloneForCache = vi.fn(makeResponse)
+    const fetchImpl = vi.fn(async () => {
+      const response = makeResponse()
+      response.clone = cloneForCache
+      return response
+    })
+    const first = 'https://assets.wotbtools.com/v/11_9/map/a/scenery.glb'
+    const second = 'https://assets.wotbtools.com/v/11_9/map/b/scenery.glb'
+    const load = async (url: string) => {
+      const result = await fetchWithAssetDiskCache(url, undefined, fetchImpl)
+      expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1]))
+    }
+
+    await load(first)
+    await entered.promise
+    try {
+      await load(second)
+      expect(cloneForCache).toHaveBeenCalledTimes(1)
+    } finally {
+      barrier.resolve()
+      await __flushAssetDiskCacheForTest()
+    }
+    expect(bucket.store.has(second)).toBe(false)
+    await load(second)
+    await __flushAssetDiskCacheForTest()
+    expect(bucket.store.has(second)).toBe(true)
   })
 
   it('barrier 控制的双并发 60% 预算写入串行结算，落盘后不突破字节与条目上限', async () => {
