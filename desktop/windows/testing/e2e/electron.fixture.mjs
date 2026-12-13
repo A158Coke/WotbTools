@@ -11,10 +11,12 @@ import { capture, diagnostics, failureContext, listening } from './artifacts.mjs
 const require = createRequire(import.meta.url)
 const sameDirectory = (actual, expected) => realpathSync.native(actual) === realpathSync.native(expected)
 
-async function startup(app, page, dir, events, setup) {
+async function startup(app, page, dir, events, setup, receipt) {
   const { build } = readJson(join(dir, 'manifest.json'))
   const { internalBuild } = setup.interaction
+  receipt.phase = 'workspace-url'
   await expect(page).toHaveURL(/^wotbtools:\/\/app\/\?view=replay/)
+  receipt.phase = 'runtime-identity'
   const runtime = await app.evaluate(({ app, BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().startsWith('wotbtools://app/'))
     const preferences = window?.webContents.getLastWebPreferences()
@@ -36,13 +38,18 @@ async function startup(app, page, dir, events, setup) {
   expect(sameDirectory(runtime.session, runtime.profile)).toBe(true)
   expect(runtime).toMatchObject({ sandbox: true, contextIsolation: true, webSecurity: true, nodeIntegration: false })
   expect(runtime.noSandbox).toBe(false)
-  const listeners = listening(runtime.pid, dir)
+  receipt.phase = 'listener-startup'
+  const listeners = await listening(runtime.pid, dir)
   expect(listeners.length).toBeGreaterThan(0)
   expect(listeners.every(item => ['127.0.0.1', '::1'].includes(item.LocalAddress))).toBe(true)
+  receipt.phase = 'frontend-entry'
   await expect(page.locator('script[type=module][src]')).toHaveAttribute('src', '/' + build.frontendEntryFile)
+  receipt.phase = 'file-input'
   await expect(page.getByTestId('select-files-input')).toHaveAttribute('type', 'file')
+  receipt.phase = 'workspace-ready'
   const ready = await events.wait(0, 'workspace.ready', row => row.payload.manual)
   expect(ready.payload.authenticated).toBe(false)
+  receipt.phase = 'startup-image'
   const image = await capture(page, dir, 'startup')
   expect(image.sha256).toBeTruthy()
   const contract = {
@@ -56,20 +63,17 @@ async function startup(app, page, dir, events, setup) {
     mainInspectorConnected: true, loopbackOnly: true, listenerCount: listeners.length, image,
   }
   // A fast startup must not finish the test before the cold CIM sampler has identified the client.
+  receipt.phase = 'job-sample'
   const os = journal(dir, setup.runId, 'process-samples.ndjson')
-  await os.wait(0, 'process.sample', row => ownsElectron(row.payload, contract), 30000)
+  await os.wait(0, 'process.sample', row => ownsElectron(row.payload, contract), 60000)
   atomicJson(join(dir, 'startup-contract.json'), contract)
   return contract
 }
 
-async function confirmExit(app, dir, contract) {
+async function confirmExit(app) {
   const child = app.process()
   if (child.exitCode === null && child.signalCode === null) {
     await once(child, 'exit', { signal: AbortSignal.timeout(20000) })
-  }
-  if (contract) {
-    expect(listening(contract.electronPid, dir)).toHaveLength(0)
-    atomicJson(join(dir, 'startup-contract.json'), { ...contract, listenersClosed: true })
   }
 }
 
@@ -88,10 +92,11 @@ export async function withElectron(perform) {
       cwd: internalBuild, env: isolatedEnv(dir), chromiumSandbox: true,
       artifactsDir: join(dir, 'pw-artifacts'), timeout: 60000,
     })
+    receipt.phase = 'first-window'
     page = await app.firstWindow({ timeout: 30000 })
     logs = diagnostics(page)
     page.setDefaultTimeout(15000)
-    contract = await startup(app, page, dir, events, setup)
+    contract = await startup(app, page, dir, events, setup, receipt)
     receipt.phase = 'interaction'
     if (name === 'worker-exit') {
       atomicJson(join(dir, 'worker-exit.json'), { intentional: true, workerPid: process.pid })
@@ -107,6 +112,7 @@ export async function withElectron(perform) {
     else if (page && await page.getByTestId('scene3d-unsupported').isVisible().catch(() => false)) receipt.category = 'unsupported'
     else if (setup.task.fault && !records.some(r => r.event === 'fault.hit')) receipt.category = 'environment-failure'
     receipt.failureType = error.name === 'TimeoutError' ? 'timeout' : 'assertion'
+    if (['listener-timeout', 'listener-query-failed'].includes(error.code)) receipt.failureType = error.code
     throw error
   } finally {
     if (receipt.outcome !== 'passed' || receipt.expectedStall) {
@@ -115,6 +121,6 @@ export async function withElectron(perform) {
       atomicJson(join(dir, 'failure.json'), detail)
     }
     atomicJson(join(dir, 'control/ui-result.json'), receipt)
-    if (app) await confirmExit(app, dir, contract)
+    if (app) await confirmExit(app)
   }
 }

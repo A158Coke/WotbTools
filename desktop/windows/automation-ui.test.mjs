@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { belongsTo, journal, ownsElectron } from './testing/e2e/journal.mjs'
-import { diagnostics, failureContext } from './testing/e2e/artifacts.mjs'
+import { diagnostics, failureContext, listening } from './testing/e2e/artifacts.mjs'
 import { prepareDirectory } from './testing/isolation.mjs'
 
 const current = {
@@ -20,6 +21,24 @@ test('Windows 首次启动在空目录创建独立 profile，拒绝复用原任�
   const task = { telemetryMiB: 1, cacheMiB: 64 }
   assert.equal(prepareDirectory(root, 'probe', task), join(root, 'probe'))
   assert.throws(() => prepareDirectory(root, 'probe', task), /run-acl-create-failed/)
+})
+
+test('Windows 在进程存活时查实回环监听，关闭后重新查证', { skip: process.platform !== 'win32', timeout: 130000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ui-listener-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'tmp'))
+  await assert.rejects(listening(0, dir), /Missing Electron PID/)
+  const server = createServer()
+  try {
+    await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+    const port = server.address().port
+    const matches = item => item.LocalAddress === '127.0.0.1' && item.LocalPort === port
+    assert.ok((await listening(process.pid, dir)).some(matches))
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    assert.ok(!(await listening(process.pid, dir)).some(matches))
+  } finally {
+    if (server.listening) server.close()
+  }
 })
 
 test('动作游标忽略历史记录，跨写入的半行只能被消费一次', async t => {

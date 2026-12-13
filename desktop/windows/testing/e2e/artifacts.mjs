@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { isolatedEnv } from '../isolation.mjs'
 import { belongsTo } from './journal.mjs'
 
@@ -63,13 +64,27 @@ export function failureContext(events) {
   }
 }
 
-export function listening(pid, dir) {
+const execute = promisify(execFile)
+
+export async function listening(pid, dir) {
   if (!Number.isSafeInteger(pid) || pid < 1) throw new Error('Missing Electron PID')
   const ps = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
-  const output = execFileSync(ps, ['-NoProfile', '-NonInteractive', '-Command', [
+  const script = [
     "$ErrorActionPreference='Stop'",
     '$sockets=@(Get-NetTCPConnection -State Listen | Where-Object OwningProcess -eq ([int]$env:CLIENT_PID))',
     'ConvertTo-Json -InputObject @($sockets | Select-Object LocalAddress,LocalPort) -Compress',
-  ].join('; ')], { env: { ...isolatedEnv(dir), CLIENT_PID: String(pid) }, windowsHide: true, encoding: 'utf8', timeout: 15000 })
-  return JSON.parse(output)
+  ].join('; ')
+  // A cold PowerShell/CIM startup can outlast a UI assertion. Keep the Playwright
+  // transport responsive and never treat a failed query as an empty socket list.
+  try {
+    const { stdout } = await execute(ps, ['-NoProfile', '-NonInteractive', '-Command', script], {
+      env: { ...isolatedEnv(dir), CLIENT_PID: String(pid) }, windowsHide: true, encoding: 'utf8', timeout: 60000,
+    })
+    const sockets = JSON.parse(stdout)
+    if (!Array.isArray(sockets)) throw new Error('Invalid listener result')
+    return sockets
+  } catch (error) {
+    const code = error.killed || error.code === 'ETIMEDOUT' ? 'listener-timeout' : 'listener-query-failed'
+    throw Object.assign(new Error(code), { code })
+  }
 }

@@ -46,8 +46,16 @@ async function runCase(name, build, root, software) {
     const crash = existsSync(file('worker-exit.json')) ? readJson(file('worker-exit.json')) : null
     const expectedCrash = name === 'worker-exit' && status.state === 'crashed' && crash?.intentional &&
       crash.workerPid === contract?.workerPid && Number.isInteger(report.workerExitCode) && report.workerExitCode !== 0
-    if (expectedCrash && contract) {
-      contract.listenersClosed = listening(contract.electronPid, status.dir).length === 0
+    // Check from the supervisor after the Job is closed, including worker crashes.
+    // A slow CIM query cannot consume the client's shutdown deadline.
+    if (contract) {
+      try {
+        contract.listenersClosed = (await listening(contract.electronPid, status.dir)).length === 0
+        if (!contract.listenersClosed) contract.listenerError = 'listener-still-open'
+      } catch (error) {
+        contract.listenersClosed = false
+        contract.listenerError = error.code ?? 'listener-query-failed'
+      }
       atomicJson(file('startup-contract.json'), contract)
     }
     const ui = existsSync(file('control/ui-result.json')) ? readJson(file('control/ui-result.json')) : null
@@ -57,8 +65,10 @@ async function runCase(name, build, root, software) {
     const completed = ui?.outcome === 'passed' && (status.runExitCode === 0 || expectedStall) &&
       (name === 'startup' || expectedStall || (ui?.verified && ui.dataset && ui.dataset === report.assets?.datasetId))
     const ok = !!(contained && contract.listenersClosed && !reportCode && (expectedCrash || completed))
-    const result = { name, runId: status.runId, ok, contained: !!contained, state: status.state, reason: status.reason,
-      category: ui?.category ?? (ok ? null : 'incomplete-evidence'), phase: ui?.phase, verified: ui?.verified,
+    const result = { name, runId: status.runId, ok, contained: !!contained, state: status.state,
+      reason: contract?.listenerError ?? status.reason,
+      category: ui?.category ?? (ok ? null : 'incomplete-evidence'),
+      phase: contract?.listenerError ? 'listener-exit' : ui?.phase, verified: ui?.verified,
       renderer: report.scenes.at(-1)?.scene?.renderer ?? null, dataset: ui?.dataset, softwareRequested: software }
     // Only these projections and tightly cropped public-fixture controls can leave the private run.
     const share = join(root, 'evidence', name, status.runId)
