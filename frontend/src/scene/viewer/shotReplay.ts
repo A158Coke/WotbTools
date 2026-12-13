@@ -11,6 +11,7 @@ import { disposeOverlayObject } from './overlayStroke.js'
 import { autoSelectReplayShell, buildWorldPanelHtml, installViewSwitch } from './shotReplayPanel.js'
 import { installTimeScrubHandler } from './shotReplayScrub.js'
 import { installSegmentJudgment } from './segmentJudgment.js'
+import { isTerrainBlast } from '../../utils/shotResultClass.js'
 export { decodeB255 } from './segmentJudgment.js'
 export interface LoadedShooterModel {
     sd: TankData | null
@@ -197,7 +198,6 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         .find((x: ReplayShot) => x.index === parseInt(shotQuery, 10));
                     if (!recordedShot) { showShotError('shot #' + parseInt(shotQuery, 10) + ' 不存在（接口返回 ' + (Array.isArray(shots) ? shots.length : 0) + ' 发）'); return; }
                     const s = { ...recordedShot, shooter_config_idx: deps.getShooterConfigIdx() };
-                    if (!rig.getArmorPivotGun()) { showShotError('炮管枢轴未安装（模型装配异常）'); return; }
                     const ta = s.target_ang || [0, 0, 0];
                     const isWorld = true;
                     if (isWorld) mirrorShotData(s);
@@ -253,14 +253,15 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         getControls().mouseButtons.RIGHT = THREE.MOUSE.PAN;
                         getControls().screenSpacePanning = false;
                         window.__worldPan = true;
-                        const isMiss = !s.target_name;
-                        if (isMiss) {
+                        const trajectoryOnly = (s.target_eid == null && !s.target_name) || isTerrainBlast(s);
+                        if (trajectoryOnly) {
                             const missDeps = deps as ShotReplayDeps & {
                                 ml: { models: { tankModel: THREE.Object3D; armorModel: THREE.Object3D } };
                             };
                             renderMissShotAnnotation(missDeps, { s, currentShot, QP, loadShooterModel, poseShooterTurretGun });
                         }
-                        if (!isMiss) {
+                        if (!trajectoryOnly) {
+                        if (!rig.getArmorPivotGun()) { showShotError('炮管枢轴未安装（模型装配异常）'); return; }
                         dbgReset();
                         const tPos = s.target_pos;
                         if (!tPos) { showShotError('受击弹缺少目标位置（target_pos），射击复现已阻断'); return; }

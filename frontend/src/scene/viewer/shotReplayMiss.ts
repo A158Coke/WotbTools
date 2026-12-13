@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { SHOT_RESULT, shotResultClass } from '../../utils/shotResultClass.js'
+import { SHOT_RESULT, isTerrainBlast, shotResultClass } from '../../utils/shotResultClass.js'
 import { createScreenSpacePolyline, disposeOverlayObject } from './overlayStroke.js'
 import { ANNOTATION_COLORS, cssHex } from './shotResultPalette.js'
 import { poseFromYPR } from '../glbRig.js'
@@ -39,8 +39,10 @@ interface MissShotCtx {
 export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): void {
     const { s, currentShot, loadShooterModel, poseShooterTurretGun } = ctx
     const unattributed = shotResultClass(s) === SHOT_RESULT.UNATTRIBUTED
-    const resultLabel = unattributed ? '命中归属未知' : '脱靶'
-    const damageLabel = unattributed ? 'DMG — · 命中归属未知' : 'DMG 0 · MISS'
+    const terrainBlast = isTerrainBlast(s)
+    const resultLabel = terrainBlast ? '地形爆炸' : unattributed ? '命中归属未知' : '脱靶'
+    const damageLabel = terrainBlast ? `DMG ${s.damage ?? '—'} · HE BLAST`
+      : unattributed ? 'DMG — · 命中归属未知' : 'DMG 0 · MISS'
 
                         deps.setWorldOverviewMode(true);
                         const sTS2 = s.shooter_tick_samples || [];
@@ -50,7 +52,7 @@ export function renderMissShotAnnotation(deps: MissShotDeps, ctx: MissShotCtx): 
                         }
                         const shooterPos2 = sHit2 ? sHit2.pos : s.shooter_pos;
                         if (!shooterPos2) { deps.showShotError('射击缺少射手位置（shooter_pos）'); return; }
-                        const ba = s.ball_a || null, bb = s.ball_b || null;
+                        const ba = s.ball_a || null, bb = s.terrain_impact?.impact_point ?? s.ball_b ?? null;
                         if (!ba || !bb || !(ba[0] || ba[1] || ba[2])) { deps.showShotError('射击缺少弹道数据（ball_a/ball_b）'); return; }
                         deps.dbgReset();
                         const mcx = (ba[0] + bb[0]) / 2, mcy = (ba[1] + bb[1]) / 2, mcz = (ba[2] + bb[2]) / 2;

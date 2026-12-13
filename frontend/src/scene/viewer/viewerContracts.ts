@@ -47,6 +47,7 @@ export type EquipmentSpec = Record<string, number | boolean | null>
 
 export interface ReplayShot {
   index: number
+  target_eid?: number | null
   target_tank_id?: number | null
   target_name?: string | null
   target_pos?: Vec3 | null

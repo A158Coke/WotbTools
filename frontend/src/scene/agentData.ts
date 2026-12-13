@@ -1,5 +1,6 @@
 import { assetProvider } from './assetProvider.js'
 import { isEqualizerMode } from './playback/equalizerMode.js'
+import { isTerrainBlast } from '../utils/shotResultClass.js'
 
 export { assetProvider }
 
@@ -10,6 +11,11 @@ export type ShotViewerInput = {
   index?: unknown
   shooter_tank_id?: number | null
   target_tank_id?: number | null
+  target_eid?: number | null
+  target_name?: string | null
+  hit_flags?: number | null
+  hit_token?: string | null
+  terrain_impact?: object | null
   shell_id?: number | null
   shooter_config_idx?: number | null
   target_config_idx?: number | null
@@ -404,7 +410,7 @@ const SHOTS_TTL_MS = 30 * 60 * 1000
 
 export async function shotViewerQuery(shot: ShotViewerInput) {
   const shooterTank = shot.shooter_tank_id || 0
-  const targetTank = shot.target_tank_id || 0
+  const targetTank = isTerrainBlast(shot) && shooterTank ? 0 : (shot.target_tank_id || 0)
   const tank = targetTank || shooterTank
   if (!tank) return null
   const reportedConfig = shot.shooter_config_idx

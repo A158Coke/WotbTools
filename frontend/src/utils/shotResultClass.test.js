@@ -45,6 +45,14 @@ describe('shotResultClass · 同刻命中归属', () => {
   })
 })
 
+describe('shotResultClass · 地形爆炸模块反馈', () => {
+  const feedback = { hit_flags: 0x4c000, terrain_impact: { impact_point: [0, 0, 0] } }
+  it('识别有明确地形终点与爆炸标志的模块反馈', () => {
+    expect(shotResultClass(shot(feedback))).toBe('HE BLAST')
+    expect(shotResultClass(shot({ ...feedback, terrain_impact: null }))).toBe('NO PENETRATION')
+  })
+})
+
 describe('shotResultClass · 作者位图优先', () => {
   it('HE / 材料击穿 / 跳弹 / 其余未穿', () => {
     expect(shotResultClass(shot({ hit_flags: 0x1000, game_hit_result: 4, damage: 500 }))).toBe('HE BLAST')
