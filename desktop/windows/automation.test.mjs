@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import fs, { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -88,19 +89,30 @@ test('普通产物检查拒绝测试入口、桥接与 Playwright 目录', t => 
   assert.throws(() => runtime.checkPublicApp(app))
 })
 
-test('Windows 读取状态时短暂占用目标文件，写入重试且不留下半份快照',
+test('Windows 读者持锁时写入有界失败，放锁后重试发布完整快照',
   { skip: process.platform !== 'win32', timeout: 15000 }, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'replay-status-'))
     const file = join(dir, 'status.json')
-    atomicJson(file, { tick: 1 })
-    const script = [
-      "$ErrorActionPreference='Stop'",
-      "$file=[IO.File]::Open($env:PROBE_FILE,'Open','Read','ReadWrite')",
-      "try { [Console]::WriteLine('locked'); Start-Sleep -Milliseconds 180 } finally { $file.Dispose() }",
-    ].join('; ')
+    const release = join(dir, 'release')
+    const original = { tick: 1 }
+    const next = { tick: 2 }
+    atomicJson(file, original)
+    const script = `
+      $ErrorActionPreference = 'Stop'
+      $file = [IO.File]::Open($env:PROBE_FILE, 'Open', 'Read', 'ReadWrite')
+      try {
+        [Console]::WriteLine('locked')
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (![IO.File]::Exists($env:RELEASE_FILE)) {
+          if ($timer.ElapsedMilliseconds -gt 15000) { throw 'release not requested' }
+          [Threading.Thread]::Sleep(5)
+        }
+      } finally { $file.Dispose() }
+      [IO.File]::Delete($env:RELEASE_FILE)
+    `
     const reader = spawn(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
       ['-NonInteractive', '-NoProfile', '-Command', script], {
-        windowsHide: true, env: { ...process.env, PROBE_FILE: file },
+        windowsHide: true, env: { ...process.env, PROBE_FILE: file, RELEASE_FILE: release },
       })
     const exited = once(reader, 'close')
     t.after(async () => {
@@ -110,9 +122,49 @@ test('Windows 读取状态时短暂占用目标文件，写入重试且不留下
     })
     const signal = await Promise.race([once(reader.stdout, 'data').then(([b]) => String(b).trim()), exited.then(() => 'failed')])
     assert.equal(signal, 'locked')
-    assert.equal(JSON.parse(readFileSync(file)).tick, 1)
-    atomicJson(file, { tick: 2 })
-    assert.equal(JSON.parse(readFileSync(file)).tick, 2)
+
+    const snapshot = () => JSON.parse(readFileSync(file))
+    const conflict = { syscall: 'rename', code: /^(EPERM|EBUSY|EACCES)$/ }
+    assert.throws(() => atomicJson(file, next), conflict)
+    assert.deepEqual(snapshot(), original)
+    assert.deepEqual(readdirSync(dir), ['status.json'])
+
+    // atomicJson blocks the event loop. Signal only after a real conflict and wait
+    // for Dispose before returning the error to the unmodified retry loop.
+    function releaseReader() {
+      writeFileSync(release, '')
+      const deadline = performance.now() + 5000
+      const wait = new Int32Array(new SharedArrayBuffer(4))
+      while (fs.existsSync(release)) {
+        assert.ok(performance.now() < deadline, 'reader did not acknowledge release')
+        Atomics.wait(wait, 0, 0, 5)
+      }
+    }
+
+    const rename = fs.renameSync
+    let released = false
+    const probe = t.mock.method(fs, 'renameSync', (temp, dest) => {
+      assert.equal(dest, file)
+      assert.deepEqual(snapshot(), original)
+      assert.deepEqual(JSON.parse(readFileSync(temp)), next)
+      try { return rename(temp, dest) } catch (error) {
+        if (!released) {
+          releaseReader()
+          released = true
+        }
+        throw error
+      }
+    })
+    syncBuiltinESMExports()
+    try {
+      atomicJson(file, next)
+    } finally {
+      probe.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.match(probe.mock.calls[0].error?.code, conflict.code)
+    assert.ok(probe.mock.callCount() >= 2)
+    assert.deepEqual(snapshot(), next)
     assert.deepEqual(readdirSync(dir), ['status.json'])
     assert.equal((await exited)[0], 0)
   })
