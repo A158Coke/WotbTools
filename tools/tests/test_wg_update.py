@@ -345,6 +345,41 @@ class WGUpdate(unittest.TestCase):
             self.assertEqual(load(self.root / "audit" / ("a" * 32 + ".json"))["reason"], "test")
             self.assertFalse(load(control)["enabled"])
 
+    def test_reclaim_requires_exclusive_directory_and_verified_bytes(self):
+        name = "wg-" + "b" * 64
+        (self.root / "datasets").mkdir()
+        installed = self.root / "releases" / name
+        installed.mkdir(parents=True)
+        store(installed / "manifest.json", {"files": []})
+        sha = update.sha_file(installed / "manifest.json")
+        store(installed / "version.json", {"dataset_id": name[:35], "release": name,
+                                           "manifest_sha256": sha, "content_digest": "content"})
+        op = {"operation": "a" * 32, "command": "install-candidate", "newRelease": name, "protected": {},
+              "default": {"release": "old"}, "stagedDirectory": release.directory_id(installed),
+              "target": {"dataset": name[:35], "release": name, "manifest": sha, "content": "content"}}
+        verify = Mock()
+        release.reclaim_install(self.root, {k: v for k, v in op.items() if k != "stagedDirectory"}, verify)
+        self.assertTrue(installed.exists())
+        pointer = self.root / "datasets" / "external"
+        pointer.symlink_to(installed)
+        with self.assertRaisesRegex(ValueError, "referenced"):
+            release.reclaim_install(self.root, op, verify)
+        pointer.unlink()
+        with self.assertRaisesRegex(ValueError, "replaced"):
+            release.reclaim_install(self.root, {**op, "stagedDirectory": [0, 0]}, verify)
+        verify.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "corrupt"):
+            release.reclaim_install(self.root, op, Mock(side_effect=ValueError("corrupt")))
+        self.assertTrue(installed.exists())
+        with patch.object(release.shutil, "rmtree", side_effect=OSError), self.assertRaises(OSError):
+            release.reclaim_install(self.root, op, verify)
+        discard = self.root / (".wg-discard-" + op["operation"])
+        self.assertTrue(discard.is_dir())
+        self.assertFalse(installed.exists())
+        release.reclaim_install(self.root, op, verify)
+        self.assertFalse(discard.exists())
+        verify.assert_called_once_with(op["target"])
+
     def test_commit_uncertainty_and_cleanup_failure(self):
         receipts = self.root / ".wg-receipts"
         receipts.mkdir()

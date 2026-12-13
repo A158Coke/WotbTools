@@ -154,10 +154,35 @@ ds recover-candidate --operation "$install_op"
 [[ ! -L "$link_tmp" && ! -e "$link_tmp" && ! -L "$root/datasets/$id" && ! -f "$root/.wg-operation.json" ]]
 [[ "$(readlink "$root/current")" == "datasets/$alias_id" ]]
 [[ "$(field "$root/.wg-receipts/$install_op.json" status)" == recovered ]]
+[[ ! -e "$root/releases/$release" ]]
+# Stop the real HTTP verification only after the new release and link exist.
+mkdir "$work/reject-http"
+cat > "$work/reject-http/curl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ -f "$WG_TEST_RELEASE/manifest.json" && -L "$WG_TEST_LINK" ]]
+echo "injected HTTP failure after link" >&2
+exit 22
+SH
+chmod +x "$work/reject-http/curl"
+reject_http() {
+  if PATH="$work/reject-http:$PATH" WG_TEST_RELEASE="$root/releases/$release" WG_TEST_LINK="$root/datasets/$id" \
+      ds "${install[@]}" >"$work/reject-http.log" 2>&1; then
+    echo "accepted failed HTTP verification" >&2; exit 1
+  fi
+  grep -q "injected HTTP failure after link" "$work/reject-http.log"
+  [[ "$(readlink "$root/current")" == "datasets/$alias_id" && ! -e "$root/.wg-operation.json" ]]
+  ! compgen -G "$root/.wg-discard-*" >/dev/null || exit 1
+}
+reject_http
+[[ ! -e "$root/releases/$release" && ! -L "$root/datasets/$id" && ! -f "$root/.wg-receipts/$id.verified.json" ]]
 ds "${install[@]}"
 cmp "$root/current/manifest.json" "$3/manifest.json"
 [[ "$(readlink "$root/current")" == "datasets/$alias_id" && "$(field "$root/versions.json" default)" == "$old" ]]
 cp "$root/releases/$release/version.json" "$work/first-version.json"
+reject_http
+cmp "$work/first-version.json" "$root/releases/$release/version.json"
+[[ -L "$root/datasets/$id" && -f "$root/.wg-receipts/$id.verified.json" ]]
 ds install-candidate --candidate "$candidate" --origin "$base" --private-rehearsal
 cmp "$work/first-version.json" "$root/releases/$release/version.json"
 # Change one byte in the disposable origin's private copy to exercise the non-default HTTP and full-pack checks.

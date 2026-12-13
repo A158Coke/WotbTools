@@ -115,6 +115,47 @@ def check_public(origin, root, expected_default, protected):
                (prior["release"], prior["manifest"], prior["content"]), f"公开路径 {name} 内容身份变化")
 
 
+def directory_id(path):
+    s = path.lstat()
+    return [s.st_dev, s.st_ino]
+
+
+def reclaim_install(root, op, validate_release):
+    """Under .publish.lock after rollback. Never collect a reused or legacy release."""
+    if op["command"] != "install-candidate" or "stagedDirectory" not in op:
+        return
+    target = op["target"]
+    name = op["newRelease"]
+    ensure(re.fullmatch(r"wg-[0-9a-f]{64}", name) and name == target["release"]
+           and re.fullmatch(r"[0-9a-f]{32}", op["operation"]), "rollback_conflict: release identity")
+    installed = root / "releases" / name
+    discard = root / (".wg-discard-" + op["operation"])
+    # The directory inode survives rename. A private discard can be partially
+    # removed after an interrupted cleanup, so never re-enter it by name alone.
+    if not os.path.lexists(discard) and not os.path.lexists(installed):
+        return
+    path = discard if os.path.lexists(discard) else installed
+    ensure(path.is_dir() and not path.is_symlink() and directory_id(path) == op["stagedDirectory"],
+           "rollback_conflict: release replaced")
+    ensure(name != op["default"]["release"] and all(v["release"] != name for v in op["protected"].values()),
+           "rollback_conflict: protected release")
+    pointers = [*root.iterdir(), *(root / "datasets").iterdir()]
+    ensure(not any(p.is_symlink() and p.resolve().is_relative_to(path) for p in pointers),
+           "rollback_conflict: release referenced")
+    if path == installed:
+        validate_release(target)
+        version = json.loads((installed / "version.json").read_bytes())
+        ensure(version["dataset_id"] == target["dataset"] and version["release"] == name
+               and version["manifest_sha256"] == sha_file(installed / "manifest.json") == target["manifest"]
+               and version["content_digest"] == target["content"], "rollback_conflict: release changed")
+        installed.rename(discard)
+        sync_directory(installed.parent)
+        sync_directory(root)
+    ensure(directory_id(discard) == op["stagedDirectory"], "rollback_conflict: discard replaced")
+    shutil.rmtree(discard)
+    sync_directory(root)
+
+
 def execute(args, root, helper, lock):
     with ExitStack() as cleanup:
         return _execute(args, root, helper, lock, cleanup)
@@ -160,6 +201,7 @@ def _execute(args, root, helper, lock, cleanup):
         ds("verify")
         check_public(op["origin"], root, prior, op["protected"])
         ensure(links(root) == before, "指针恢复不完整")
+        reclaim_install(root, op, validate_release)
         write_state(receipts / (op["operation"] + ".json"), {**op, "status": "recovered"})
         journal.unlink()
         sync_directory(root)
@@ -246,6 +288,7 @@ def _execute(args, root, helper, lock, cleanup):
     # after the rename is covered by the same journal as the subsequent link.
     if stage is not None:
         op["newRelease"] = target["release"]
+        op["stagedDirectory"] = directory_id(stage)
     receipts.mkdir(mode=0o700, exist_ok=True)
     write_state(journal, op)
     try:
