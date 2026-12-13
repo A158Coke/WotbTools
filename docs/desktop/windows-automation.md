@@ -167,4 +167,6 @@ npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$ro
 
 `runs/<runId>` 保存私有原始材料。`evidence/<case>/<runId>` 是按清单导出的验收材料，包含 `result.json`、启动契约、脱敏汇总、离线报告和安全区域的截图。失败时 `failure.json` 提供事件时刻、场次、尝试、错误分类、有限日志类别及截图或不可用原因。默认禁用 trace、视频和全窗口截图。CI 只上传 `evidence`，保留七天。
 
+交互测试需要用当前版本重新构建内部包。正常交互和受控超时完成后，监督器依次核实页面清理、Windows 最后一次采样完成和宿主退出。可在 `events.ndjson` 中查找 `cleanup.finished`、`sampler.finished` 和 `host.closing`。确认缺失或顺序错误会留下诊断缺口。Job 关闭后，监督器再检查 Electron 的回环监听已经消失。查询失败同样会使测试失败。
+
 故障用例按预期证据判定。`worker-exit` 的受测任务记录为 `crashed`，`timeout-evidence` 记录为 `stalled`，外层用例必须另行核实预定故障和清理结果。遇到环境不可用、断言失败、页面不支持或缺少必要证据时，命令以非零退出，保留首轮失败。常规 CI 不执行十场或五十场长测。

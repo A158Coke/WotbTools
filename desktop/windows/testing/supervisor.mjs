@@ -45,6 +45,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   let stageDeadline = now() + timeouts.startupMs
   let playing = false, pausedAt = null, degraded = false, hit = false
   let cleanup = false, disposedAt, exited, boundary = 0, imported = false
+  let drainPhase = null
   const commands = new Map()
   const capabilities = new Set()
   const seenCapabilities = new Set()
@@ -86,7 +87,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
     writer.local('run.stopping', { ...terminal, lastProgress: status.lastProgress }, selected?.owner)
     snapshot()
     pulse()
-    channel?.send({ action: 'shutdown', reason: reason ?? outcome })
+    channel?.send({ action: 'shutdown', reason: reason ?? outcome, waitForSampler: !!drainPhase })
   }
   function fatal(error) {
     if (finalizing) return
@@ -233,8 +234,15 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       }
       if (event === 'fault.hit') hit = true
       if (producer === 'renderer') acceptRenderer(row)
+      // The UI worker outlives Electron. Keep the actual sampled root alive until
+      // Windows finishes its last in-flight query and acknowledges the stop pulse.
+      if (producer === 'windows' && event === 'sampler.finished' && cleanup && drainPhase === 'sampler') {
+        drainPhase = 'host'
+        channel.send({ action: 'sampler-finished' })
+      }
       if (producer === 'host') {
         lastHost = now()
+        if (event === 'host.closing' && drainPhase === 'host') drainPhase = null
         if (['renderer.gone', 'gpu.gone', 'document.reloaded'].includes(event)) stop('crashed', event.replace('.', '-'))
         if (event === 'host.failed') stop('failed', p.reason)
       }
@@ -286,6 +294,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
         if (result.outcome !== 'passed') return stop('failed', result.category ?? 'ui-failure')
         if (!lastSample) return stop('incomplete-evidence', 'missing-job-sample')
         if (task.fault && !hit) return stop('failed', 'fault-not-hit', 2)
+        drainPhase = 'sampler'
         if (result.expectedStall) return stop('stalled', 'ui-timeout')
         status.completed = 1
         return stop(degraded ? 'completed-degraded' : 'completed', null, 0)
@@ -313,6 +322,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       if (job && task.fault && !hit && terminal.code !== 3) {
         terminal = { outcome: 'failed', reason: 'fault-not-hit', code: 2 }
       }
+      if (drainPhase) writer.local('diagnostic.gap', { reason: drainPhase + '-stop-unconfirmed' })
       if (!terminal.code && (!cleanup || exited !== 0 || reason !== 'job-closed' || writer.hasGap())) {
         terminal = { outcome: 'incomplete-evidence', reason: 'unclean-exit', code: 1 }
       }

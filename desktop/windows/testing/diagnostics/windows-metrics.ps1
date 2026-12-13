@@ -31,7 +31,9 @@ function Measure-RunTree {
   $then = $clock.Elapsed.TotalMilliseconds
   $members = @(Get-RunMembers)
   $where = ($members | ForEach-Object { "ProcessId=$_" }) -join ' OR '
-  $topology = @(Get-CimInstance Win32_Process -Filter $where -Property ProcessId,ParentProcessId,CreationDate,Name,CommandLine -OperationTimeoutSec 3)
+  try {
+    $topology = @(Get-CimInstance Win32_Process -Filter $where -Property ProcessId,ParentProcessId,CreationDate,Name,CommandLine -OperationTimeoutSec 3)
+  } catch { throw 'process-query' }
   $clientId = if ($active.clientPid) { [int]$active.clientPid } else { $RootId }
   $tree = @{}
   $tree[$clientId] = $topology | Where-Object ProcessId -eq $clientId
@@ -145,7 +147,9 @@ try {
       $data.boundary = $active.boundary
       Send-Observation 'process.sample' $data $started $active.owner
     } catch {
-      Send-Observation 'diagnostic.gap' @{reason='sampler-failed'} $started $active.owner
+      $failure = $_.Exception.Message
+      if ($failure -notin @('topology', 'unknown-client', 'process-query')) { $failure = 'failed' }
+      Send-Observation 'diagnostic.gap' @{reason=('sampler-' + $failure)} $started $active.owner
     }
   }
   Send-Observation 'sampler.finished' @{} $clock.Elapsed.TotalMilliseconds $null
