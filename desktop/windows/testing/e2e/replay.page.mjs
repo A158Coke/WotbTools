@@ -46,15 +46,19 @@ export function replayPage({ page, receipt, events, files, software }) {
     await expect(picker).toBeVisible()
   }
 
+  // SwiftShader may be busy loading the scene before Playwright receives
+  // the click acknowledgement. Share one deadline per action, never click twice.
+  function loadBudget() {
+    const deadline = software ? performance.now() + 60_000 : null
+    return () => deadline === null ? {} : { timeout: Math.max(1, Math.ceil(deadline - performance.now())) }
+  }
+
   async function pick(id) {
     const { sourceId } = inputs.get(id)
     await picker.click()
     const option = page.locator(`[data-testid=battle-picker-option][data-value="${sourceId}"]`)
     const cursor = before('select')
-    // On SwiftShader the next load can occupy the renderer before Playwright
-    // receives the click acknowledgement. Never click again to confirm a selection.
-    const deadline = software ? performance.now() + 60_000 : null
-    const budget = () => deadline === null ? {} : { timeout: Math.max(1, Math.ceil(deadline - performance.now())) }
+    const budget = loadBudget()
     await option.click(budget())
     receipt.phase = 'select-value'
     await expect(picker).toHaveAttribute('data-selected-value', sourceId, budget())
@@ -67,15 +71,21 @@ export function replayPage({ page, receipt, events, files, software }) {
     // picker click itself starts the load, so capture its cursor, not a later click.
     let cursor = await pick(id)
     const mode = byId('viewer-mode-3d')
+    const budget = loadBudget()
     if (await mode.getAttribute('aria-checked') !== 'true') {
       cursor = before('open-3d')
-      await mode.click()
+      await mode.click(budget())
     }
+    receipt.phase = 'wait-3d-start'
     const start = page.locator(oldTest('replay3d-start'))
-    // A clean local profile normally begins loading automatically.
-    await expect.poll(async () => await start.isVisible() ||
-      events.since(cursor).some(r => r.event === 'selection.requested')).toBe(true)
-    if (await start.isVisible()) await start.click()
+    const requested = () => events.since(cursor).some(r =>
+      r.event === 'selection.requested' && r.inputId === inputs.get(id).inputId)
+    await expect.poll(async () => requested() || await start.isVisible(), budget()).toBe(true)
+    if (!requested()) {
+      receipt.phase = 'click-3d-start'
+      await start.click(budget())
+    }
+    receipt.phase = 'selection-identity'
     return selection(id, cursor)
   }
 
