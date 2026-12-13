@@ -77,7 +77,7 @@ function fixture(t) {
   emit('selection.committed', {}, 10)
   emit('identity.verified', identity, 20)
   emit('load.span', { stage: '<script>untrusted</script>', status: 'ok', token: 'PRIVATE_TOKEN' })
-  emit('frame.firstSubmitted', { renderSequence: 1 }, 100)
+  emit('frame.firstSubmitted', { renderSequence: 1, lastRenderAt: 100 }, 102)
   emit('scene.environment', { renderer: 'Test GPU', hardware: true, quality: 'ultra', camera: 'top' })
   emit('frame.observed', { renderSequence: 1, valid: true, capturedAt: 100, probeMs: 3 }, 110)
   emit('playback.started', state(0), 1000)
@@ -107,7 +107,9 @@ test('重放原始记录发现摘要漂移、截断与序号断口，分享材�
   assert.equal(summary.build.source, 'b'.repeat(40))
   assert.equal(summary.build.wasmCommit, 'c'.repeat(40))
   assert.equal(summary.scenes[0].metrics.privateCommitBytes.stable.p50, 900)
-  assert.equal(summary.scenes[0].firstVisualMs, 110)
+  assert.equal(summary.scenes[0].firstSubmittedMs, 100)
+  assert.equal(summary.scenes[0].firstVisualMs, 100)
+  assert.equal(summary.scenes[0].visual.firstProbeMs, 3)
   assert.equal(summary.scenes[0].natural, true)
   assert.equal(await reportCommand([...args, '--verify']), 0)
   assert.doesNotMatch(readFileSync(join(dir, 'report.html'), 'utf8'), /<script|PRIVATE_TOKEN|untrusted/)
@@ -134,6 +136,22 @@ test('仅对齐相同实测摘要，不合并 offscreen 和普通窗口', async 
   assert.equal(compare([a, b])[0].comparable, false)
   b.scenes[0].observedReplaySha256 = 'e'.repeat(64)
   assert.deepEqual(compare([a, b]), [])
+})
+
+test('首个有效画面没有合法同源采集时刻时，不以哈希事件或后续探针时间回填', async t => {
+  const dir = fixture(t)
+  const file = join(dir, 'events.ndjson')
+  const rows = readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  const visual = rows.find(r => r.event === 'frame.observed')
+  for (const invalid of [undefined, null, '100', -5, 99, 111]) {
+    visual.payload.capturedAt = invalid
+    writeFileSync(file, rows.map(row => JSON.stringify(row) + '\n').join(''))
+    const report = await analyze(dir)
+    assert.equal(report.scenes[0].firstVisualMs, null)
+    assert.equal(report.scenes[0].visual.missingCaptureTimes, 1)
+    assert.equal(report.outcome, 'incomplete-evidence')
+    assert.equal(report.scenes[0].comparable, false)
+  }
 })
 
 test('结束后可继续提交静态帧，但最后一帧播放记录必须与自然结束事件吻合', async t => {

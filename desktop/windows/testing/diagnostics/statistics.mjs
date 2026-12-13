@@ -1,7 +1,7 @@
 import { summarize } from '../../../../frontend/src/scene/playback/perf.ts'
 
 export const algorithm = {
-  version: 1, quantile: 'nearest-rank', windowSec: [5, 15], minCoverage: 0.8, minOsSamples: 3,
+  version: 2, quantile: 'nearest-rank', windowSec: [5, 15], minCoverage: 0.8, minOsSamples: 3,
   longFrameMs: [50, 100], interval: 'successful render submissions only',
 }
 const [start, end] = algorithm.windowSec

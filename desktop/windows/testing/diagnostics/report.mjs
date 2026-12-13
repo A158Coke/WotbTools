@@ -24,6 +24,7 @@ function sceneRow(run, s) {
     selectionId: s.selectionId, attempt: s.attempt, sourceId: s.sourceId, sessionEpoch: s.sessionEpoch,
     expectedSha256: s.expectedReplaySha256, observedSha256: s.observedReplaySha256, outcome: s.outcome, invalid: s.invalid,
     selectedToCommitMs: s.committedMs, firstSubmittedMs: s.firstSubmittedMs, firstVisualMs: s.firstVisualMs,
+    firstProbeMs: s.visual.firstProbeMs, missingCaptureTimes: s.visual.missingCaptureTimes,
     visualSamples: s.visualSamples, changed: s.visualChanged, naturalEnd: s.natural,
     startSec: s.lastProgress?.startRawSec, endSec: s.lastProgress?.endRawSec,
     finalSec: s.lastProgress?.rawTimeSec, durationSec: s.durationSec, elapsedSec: s.lastProgress?.elapsedReplaySec,

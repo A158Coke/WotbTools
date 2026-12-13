@@ -40,6 +40,7 @@ function buildScene(row, task, target) {
   }
   const frames = [], progress = [], profile = [], visuals = []
   let endMs, releasedAt, lastMs = state.selectedAt, visualMisses = 0
+  let firstSubmissionAt = null, firstProbeMs = null, missingCaptureTimes = 0
   function accept(record) {
     if (!sameOwner(record, row)) return
     const { event, payload: p, producerMonoMs: at } = record
@@ -62,7 +63,12 @@ function buildScene(row, task, target) {
       case 'load.span':
         state.spans.push({ stage: code(p.stage), status: code(p.status), durationMs: numeric(p.durationMs), atMs: ms })
         break
-      case 'frame.firstSubmitted': state.firstSubmittedMs ??= ms; break
+      case 'frame.firstSubmitted':
+        if (Number.isFinite(p.lastRenderAt) && p.lastRenderAt >= state.selectedAt && p.lastRenderAt <= at) {
+          firstSubmissionAt ??= p.lastRenderAt
+          state.firstSubmittedMs ??= p.lastRenderAt - state.selectedAt
+        }
+        break
       case 'scene.environment':
         state.scene = {
           ...fields(p, 'width height dpr pixelRatio bufferWidth bufferHeight sceneEpoch'),
@@ -74,13 +80,24 @@ function buildScene(row, task, target) {
         state.issues = p.issues.map(item => fields(item, 'key status', code))
         state.degradedCount = numeric(p.count)
         break
-      case 'frame.observed':
+      case 'frame.observed': {
         if (!p.valid) { visualMisses++; break }
-        state.firstVisualMs ??= ms
+        // The digest completes asynchronously. Never substitute its delivery time
+        // (or a later sample) for the first valid canvas capture.
+        const captured = Number.isFinite(p.capturedAt) && firstSubmissionAt !== null &&
+          p.capturedAt >= firstSubmissionAt && p.capturedAt <= at
+        const probe = Number.isFinite(p.probeMs) && p.probeMs >= 0 ? p.probeMs : null
+        if (state.visualSamples === 0) {
+          firstProbeMs = probe
+          if (captured) state.firstVisualMs = p.capturedAt - state.selectedAt
+          else state.invalid = 'missing-capture-time'
+        }
         state.visualSamples++
         state.visualChanged ||= p.changed === true
-        visuals.push({ at: p.capturedAt, ms: p.probeMs })
+        if (captured) visuals.push({ at: p.capturedAt, ms: probe })
+        else missingCaptureTimes++
         break
+      }
       case 'render.samples': for (const sample of p.samples) frames.push(sample); break
       case 'profile.samples': for (const sample of p.samples) profile.push(sample); break
       case 'profile.finished':
@@ -135,7 +152,7 @@ function buildScene(row, task, target) {
     const invalid = state.invalid
     state.frames = frameStats(frames, invalid)
     state.metrics = resources({ samples, progress, frames, startMs: state.selectedAt, endMs: endMs ?? lastMs, task, invalid })
-    state.visual = { status: state.visualSamples ? 'observed' : 'unavailable', misses: visualMisses,
+    state.visual = { status: state.visualSamples ? 'observed' : 'unavailable', misses: visualMisses, firstProbeMs, missingCaptureTimes,
       probes: windowStats(visuals.map(v => ({ value: v.ms, elapsed: alignClock(frames, v.at, task.speed) })), task.speed, 2, invalid) }
     if (state.profile) {
       const metric = index => windowStats(profile.map(r => ({ elapsed: r[2], value: r[index] })), 1, 3,

@@ -112,6 +112,8 @@ node $cli report --compare $singleRun $quickRun $fullRun --out "$root\comparison
 
 时间线按各来源自己的单调时钟计算；`queuedAt` 和 `parseStartAt/parseEndAt` 属于 renderer，`startedAt/headersAt/firstByteAt/lastByteAt/bodyCompleteAt` 属于 host。跨时钟对齐使用 `clock.mapping`。同一请求的原生与系统回退有不同编号，路径只保留公开资产相对部分。并行阶段耗时不能累加成加载总耗时。
 
+汇总算法 v2 使用同一 renderer 的单调时间。首帧取提交记录的 `lastRenderAt`，首个有效画面取首份有效摘要对应的 `capturedAt`，各自减去选场请求时刻。一次提交就取得有效画面时，两者可以相同。首份有效画面的采集时间缺失、早于本场提交或晚于事件发出时，首画面耗时留空并标记证据不足。哈希计算与读回耗时单列为 `firstProbeMs`，不会把异步完成通知时间计入加载。
+
 回放实际时长是 `END − START`。等待解析定案后以工作台实际采用的 canonical、scene 或 stream 范围起播，时间跳变、重载和中途跳转不能计作完整播放。只在真实 WebGL 提交之后低频缩小 3D 画布到 32×24 并计算摘要，HUD 不参与。相同画面本身不足以判定死锁。`passive` 不开启 PERF 或额外渲染。`detailed` 启用现有详细分析并保留 [5,15) 秒的 CPU、上传和 GPU 计时，可能改变空闲绘制。GPU 分项和仅代表被计时的渲染阶段。
 
 稳定窗口按相对回放时钟 [5,15) 秒分桶。每项覆盖率至少 80%，系统指标至少三个有效样本，按最近秩法取分位数。短窗、暂停、跳转和采样缺口会限制可比性。用有效提交间隔总时长计算 FPS，≥50 与 ≥100 毫秒的长帧另列分母。记录全场采样峰值和结束前最近有效值。切场后约两秒的读数可能已覆盖下一场加载，报告会标明。

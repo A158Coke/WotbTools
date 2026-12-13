@@ -74,6 +74,7 @@ function sceneDetails(s, index) {
     ${s.invalid ? `<p class="notice">稳定窗口不可比　${esc(s.invalid)}</p>` : ''}
     ${s.issues.length ? `<p class="notice">降级　${s.issues.map(i => esc(i.key) + ' ' + esc(i.status)).join(' · ')}</p>` : ''}
     <h4>加载时间线</h4>${table(['进入阶段', '距选择 ms', '相对位置'], s.stages.map(item => [esc(item.stage), num(item.atMs), track(item.atMs, max)]))}
+    <p>首个有效画面的探针耗时 ${num(s.visual.firstProbeMs)} ms，单独记录。缺少有效采集时间的画面 ${s.visual.missingCaptureTimes} 次。</p>
     ${table(['计时项', '状态', '耗时 ms'], s.spans.map(item => [esc(item.stage), esc(item.status), num(item.durationMs)]))}
     <h4>稳定窗口与全场采样</h4>
     <p>内存以 MiB 显示，纹理和几何体按数量统计。峰值取自同一时刻的采样合计。</p>
