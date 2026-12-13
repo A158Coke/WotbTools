@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { __resetAssetBaseForTests } from './assetBase.js'
 import { assetProvider } from './assetProvider.js'
 import { mapBases } from '../data/mapBases.js'
 import { basesForVariant, loadMapBases } from './mapBaseGeometry.js'
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  __resetAssetBaseForTests()
+})
 
 const assault = [{ x: 2, y: 3, radius: null }]
 const dataset = {
@@ -12,6 +17,19 @@ const dataset = {
 }
 
 describe('dataset map geometry', () => {
+  it('requests the selected origin and dataset through the real asset provider', async () => {
+    vi.stubGlobal('location', new URL('https://app.test/?assets=https://assets.test/cloud&data=11.4.0.138-r5'))
+    const fetch = vi.fn(async () => Response.json(dataset))
+    vi.stubGlobal('fetch', fetch)
+    const preview = new AbortController()
+    const result = await loadMapBases('picada', preview.signal, true)
+    expect(result).toEqual(dataset)
+    expect(fetch).toHaveBeenCalledWith('https://assets.test/cloud/v/11.4.0.138-r5/map/picada/bases.json', expect.anything())
+    expect(await loadMapBases('picada', new AbortController().signal)).toBe(result)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    preview.abort()
+  })
+
   it('shares the full dataset result across preview and 3D until navigation, scoped by dataset URL', async () => {
     const preview = new AbortController()
     const scene = new AbortController()

@@ -45,20 +45,19 @@ const previews = new Map<string, Promise<MapBasesEntry | null>>()
 export async function loadMapBases(key: string | null, signal: AbortSignal, preview = false): Promise<MapBasesEntry | null> {
   const fallback = bundledMapBases(key)
   if (!key || !/^[a-zA-Z0-9_-]+$/.test(key) || signal.aborted) return fallback
-  const path = '/map/' + key + '/bases.json'
   try {
-    const url = assetProvider.url(path)
+    const scope = assetProvider.url(`/map/${key}`)
     if (!preview) {
-      const shared = previews.get(url)
+      const shared = previews.get(scope)
       if (shared) return shared
     }
-    const result = assetProvider.json<unknown>(path, { signal, timeoutMs: 5000 })
+    const result = assetProvider.json<unknown>(`/map/${key}/bases.json`, { signal, timeoutMs: 5000 })
       .then(doc => validGeometry(doc) ? doc : fallback)
       .catch(() => fallback)
     if (preview) {
-      previews.set(url, result)
+      previews.set(scope, result)
       signal.addEventListener('abort', () => {
-        if (previews.get(url) === result) previews.delete(url)
+        if (previews.get(scope) === result) previews.delete(scope)
       }, { once: true })
     }
     return result
