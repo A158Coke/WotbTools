@@ -40,8 +40,8 @@ const imageStyle = computed(() => {
   return {
     inlineSize: `${(v.canvasW / v.width) * 100}%`,
     blockSize: `${(v.canvasH / v.height) * 100}%`,
-    insetInlineStart: `${(-v.x / v.width) * 100}%`,
-    insetBlockStart: `${(-v.y / v.height) * 100}%`,
+    left: `${(-v.x / v.width) * 100}%`,
+    top: `${(-v.y / v.height) * 100}%`,
   }
 })
 </script>
@@ -70,21 +70,27 @@ const imageStyle = computed(() => {
 .tank-cover-flag {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
   overflow: hidden;
   pointer-events: none;
 }
 
 .tank-cover-flag-crop {
-  position: relative;
-  flex: none;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  inline-size: 100%;
+  block-size: 100%;
   overflow: hidden;
 }
 
 .tank-cover-flag-crop img {
   position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
   max-inline-size: none;
   max-block-size: none;
+  object-fit: cover;
 }
 </style>

@@ -2494,6 +2494,8 @@
     "appearance_preview_state": "Состояние навесного оборудования",
     "appearance_state_garage": "Ангар",
     "appearance_state_battle": "Ожидание в бою",
+    "appearance_state_idle": "Ожидание",
+    "appearance_state_alarm-clock": "Фоновое действие",
     "appearance_state_kill": "Уничтожение противника",
     "appearance_state_ammo-bay": "Подрыв боеукладки",
     "appearance_state_ram": "Уничтожение тараном",

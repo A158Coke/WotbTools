@@ -58,6 +58,8 @@ export interface AmbientParticles {
   simpleForce?: { axes: [Pair[], Pair[], Pair[]]; world: boolean; overLife?: Pair[] }
   constantForces?: { mode: number; power: Vec3; window: Pair }[]
   spawnWindow?: Pair
+  // One mount-space translation and quaternion per birth in a finite window.
+  socketBirthPoses?: number[][]
   birthWindow?: Pair
   mapSingleCycle?: true
   layerLoop?: MapParticleLoop
@@ -242,6 +244,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
   const quaternion = p.basis && p.basis.every(Number.isFinite)
     ? new THREE.Quaternion().fromArray(p.basis).normalize() : new THREE.Quaternion()
   if (p.emissionBasis) quaternion.multiply(new THREE.Quaternion().fromArray(p.emissionBasis).normalize())
+  const birthRotation = new THREE.Quaternion()
   const radial = new THREE.Vector3()
   const vector = new THREE.Vector3()
   for (let i = 0; i < instances; i++) {
@@ -271,6 +274,14 @@ export function buildParticleGeometry(p: AmbientParticles) {
     }
     radial.copy(vector).normalize()
     vector.applyQuaternion(quaternion)
+    const pose = p.socketBirthPoses?.[i]
+    if (pose) {
+      birthRotation.fromArray(pose, 3).normalize()
+      vector.applyQuaternion(birthRotation)
+      vector.x += pose[0]
+      vector.y += pose[1]
+      vector.z += pose[2]
+    }
     spawn.set([vector.x, vector.y, vector.z], i * 3)
     if (p.velocityDirection === 'radial') {
       vector.copy(radial)
@@ -286,6 +297,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
       vector.set(0, 0, 1)
     }
     vector.applyQuaternion(quaternion)
+    if (pose) vector.applyQuaternion(birthRotation)
     motion.set([vector.x, vector.y, vector.z, p.speed + p.speedVariation * hash(i)], i * 4)
     state.set([
       birthPhase(i),

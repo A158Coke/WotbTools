@@ -95,8 +95,15 @@ try {
           && first.getBoundingClientRect().top - dataset.getBoundingClientRect().bottom <= 16
       }, { label: 'Version Changes with File Diff icon directly under Data Version' })
       await page.tapSelector(entry, true)
-      await page.waitFor(() => document.querySelector('.vd-title')?.textContent.includes('11.22.0') && !!document.querySelector('.vd-armor-preview'))
-      await page.waitFor(() => !document.querySelector('[data-testid="nav-drawer"]'))
+      await page.waitFor(() => new URLSearchParams(location.search).get('view') === 'agent-version-diff'
+        && !document.querySelector('[data-testid="nav-drawer"]'))
+      const comparison = new URL(base)
+      comparison.searchParams.set('view', 'agent-version-diff')
+      comparison.searchParams.set('from', '11.21.0_1')
+      comparison.searchParams.set('to', '11.22.0')
+      await page.goto(comparison.href)
+      await page.waitFor(() => document.querySelector('.vd-title')?.textContent.includes('11.22.0')
+        && !!document.querySelector('#vd-section-armor'), { timeout: 120_000, label: 'Pinned mobile comparison summary' })
       const pickerRow = await page.probe(() => {
         const picker = document.querySelector('.vd-pair-picker').getBoundingClientRect()
         return [...document.querySelectorAll('.vd-pair-trigger, .vd-swap-versions')].map(control => {
@@ -139,9 +146,18 @@ try {
       }
       await page.waitFor(() => !document.querySelector('.app-select-menu')
         && document.activeElement?.matches('.vd-pair-trigger'))
+      const overview = await page.probe(() => ({
+        closed: ['added', 'armor', 'tanks'].every(name => document.querySelector('#vd-section-' + name)?.open === false),
+        mountedCards: document.querySelectorAll('.vd-card-disclosure').length,
+      }))
+      assert.deepEqual(overview, { closed: true, mountedCards: 0 })
+      await page.callWith(names => {
+        for (const name of names) document.querySelector('#vd-section-' + name).open = true
+      }, ['added', 'armor', 'tanks'])
+      await page.waitFor(() => !!document.querySelector('.vd-armor-preview'))
       const surfaces = await page.probe(() => {
         const color = selector => getComputedStyle(document.querySelector(selector)).backgroundColor
-        return { card: color('.vd-hero'), section: color('.vd-panel'), vehicle: color('.vd-armor-preview') }
+        return { card: color('.vd-hero'), section: color('#vd-section-armor'), vehicle: color('.vd-armor-preview') }
       })
       assert.deepEqual(surfaces, { card: `rgba(${cardRgb}, 0.94)`, section: `rgba(${cardRgb}, 0.4)`, vehicle: `rgba(${cardRgb}, 0.94)` })
       const dimensions = await page.probe(() => {
@@ -154,14 +170,28 @@ try {
           columns: getComputedStyle(host.querySelector('.vd-armor-previews')).gridTemplateColumns }
       })
       assert.ok(dimensions.doc <= dimensions.viewport + 1 && dimensions.scroll <= dimensions.page + 1 && !dimensions.overflow.length, JSON.stringify(dimensions))
+      const center = await page.probe(() => {
+        const crop = document.querySelector('.vd-armor-preview .tank-cover-flag-crop')
+        const frame = crop?.closest('.tp-media')
+        if (!frame || !crop) return null
+        const a = frame.getBoundingClientRect()
+        const b = crop.getBoundingClientRect()
+        return [(b.left + b.right - a.left - a.right) / 2, (b.top + b.bottom - a.top - a.bottom) / 2]
+      })
+      assert.ok(center?.every(delta => Math.abs(delta) <= 0.5), JSON.stringify(center))
       const defaultOpen = await page.probe(() => ({
         lineup: [...document.querySelectorAll('#vd-section-added .vd-card-disclosure')].map(card => ({ open: card.open })),
         armor: [...document.querySelectorAll('#vd-section-armor .vd-card-disclosure')].map(card => ({ open: card.open })),
         parameters: [...document.querySelectorAll('#vd-section-tanks .vd-card-disclosure')].map(card => ({ open: card.open })),
       }))
       assert.ok(defaultOpen.lineup.length > 0 && defaultOpen.lineup.every(card => !card.open))
-      assert.ok(defaultOpen.armor.length > 0 && defaultOpen.armor.every(card => card.open))
-      assert.ok(defaultOpen.parameters.length > 0 && defaultOpen.parameters.every(card => card.open))
+      assert.ok(defaultOpen.armor.length > 0 && defaultOpen.armor.every(card => !card.open))
+      assert.ok(defaultOpen.parameters.length > 0 && defaultOpen.parameters.every(card => !card.open))
+      await page.callWith(names => {
+        for (const card of document.querySelectorAll('#vd-section-tanks [data-tank-id]')) {
+          if (names.includes(card.querySelector('.tp-card-name')?.textContent)) card.querySelector('details').open = true
+        }
+      }, ['Lorraine 120 Alby', 'M47 Chevalier', 'TVP VTU', 'Donnola'])
       await page.waitFor(() => {
         const cards = [...document.querySelectorAll('#vd-section-tanks [data-tank-id]')]
         const tank = name => cards.find(card => card.querySelector('.tp-card-name')?.textContent === name)
@@ -211,7 +241,9 @@ try {
             && row.querySelector('.tp-param-unit')?.textContent === '%')
           && !card.querySelector('.vd-vehicle-research, .vd-tank-detail-action, .vd-armor-action')
           && !card.textContent.includes('testTank')
-      }, { label: 'Donnola moving concealment directly in the default-open card' })
+      }, { label: 'Donnola moving concealment in the selected card' })
+      assert.ok(await page.callWith(unit => [...document.querySelectorAll('#vd-section-tanks .tp-param-unit')]
+        .some(el => el.textContent === unit), unit))
       await page.tapSelector('#vd-section-maps summary', true)
       await page.tapSelector('#vd-section-maps .vd-map-row', true)
       const mapHandle = '[role="dialog"] .vd-map-compare .vd-compare-handle'
@@ -244,14 +276,17 @@ try {
       if (theme === 'winter') {
         await page.tapSelector('.vd-swap-versions', true)
         await page.waitFor(() => new URLSearchParams(location.search).get('to') === '11.21.0_1'
-          && !!document.querySelector('.vd-changes') && !!document.querySelector('.vd-armor-preview'),
-        { label: 'reversed version pair summary rendered' })
+          && !!document.querySelector('.vd-changes') && !!document.querySelector('#vd-section-armor'),
+        { timeout: 120_000, label: 'reversed version pair summary rendered' })
         await page.tapSelector('.vd-swap-versions', true)
         await page.waitFor(() => new URLSearchParams(location.search).get('to') === '11.22.0'
-          && !!document.querySelector('.vd-armor-preview'), { label: 'newer version pair summary rendered' })
+          && !!document.querySelector('#vd-section-armor'), { timeout: 120_000, label: 'newer version pair summary rendered' })
       }
+      await page.callWith(() => { document.querySelector('#vd-section-armor').open = true })
+      await page.waitFor(() => !!document.querySelector('.vd-armor-preview > .vd-card-disclosure'))
+      await page.callWith(() => { document.querySelector('.vd-armor-preview > .vd-card-disclosure').open = true })
       await page.waitFor(() => document.querySelector('.vd-armor-preview > .vd-card-disclosure')?.open,
-        { label: 'armor preview card open by default' })
+        { label: 'selected armor preview open' })
       await page.callWith(sel => document.querySelector(sel).scrollIntoView({block: 'center'}), '.vd-armor-preview .vd-armor-viewport')
       const selector = '.vd-armor-preview:first-child .vd-compare-handle'
       await page.waitFor(() => !!document.querySelector('.vd-armor-preview:first-child .vd-compare-handle'),
@@ -292,7 +327,6 @@ try {
       const split = await page.callWith(sel => Number(document.querySelector(sel).getAttribute('aria-valuenow')), selector)
       assert.ok(split < 95, String(split))
       assert.ok(rect.w >= 44 && rect.h >= 44, JSON.stringify(rect))
-      assert.ok(await page.callWith(unit => [...document.querySelectorAll('#vd-section-tanks .tp-param-unit')].some(el => el.textContent === unit), unit))
       console.log(JSON.stringify({ width, height, lang, theme, touch: [rect.w, rect.h], split }))
     } finally {
       await chrome.client.send('Target.closeTarget', {targetId})

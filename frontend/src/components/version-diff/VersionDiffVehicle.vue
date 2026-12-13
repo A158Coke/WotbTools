@@ -54,6 +54,6 @@ const identityClass = computed(() => ({
 <style scoped>
 .vd-identity { display: grid; gap: var(--space-2); min-inline-size: 0; }
 .vd-identity-copy { display: grid; gap: var(--space-1); min-inline-size: 0; }
-.vd-identity.is-compact { grid-template-columns: 80px minmax(0, 1fr); align-items: center; }
+.vd-identity.is-compact { grid-template-columns: 4rem minmax(0, 1fr); align-items: center; }
 .vd-identity.is-compact .tp-card-name { min-block-size: 0; }
 </style>

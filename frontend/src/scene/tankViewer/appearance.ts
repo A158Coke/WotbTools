@@ -12,7 +12,7 @@ export type CamoChoice = CosmeticChoice & {
   } }>
 }
 export const ATTACHMENT_STATES = [
-  'garage', 'battle', 'kill', 'ammo-bay', 'ram', 'destroyed',
+  'garage', 'battle', 'idle', 'alarm-clock', 'kill', 'ammo-bay', 'ram', 'destroyed',
   'hit', 'no-penetration', 'ricochet', 'damaged', 'shoot', 'reload',
   'left-track', 'right-track', 'consumable',
   'no-league', 'bronze', 'silver', 'gold', 'platinum', 'diamond',

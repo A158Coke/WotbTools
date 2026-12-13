@@ -53,7 +53,7 @@ function buildMap2dEmbedded(files) {
   }
   const sourcePath = join(FRONTEND, 'src/assets/maps', MAP2D_SOURCE_NAME)
   if (!existsSync(sourcePath)) {
-    fail(`map2d-embedded: 缺 ${MAP2D_SOURCE_NAME}——底图交接集不完整（应与 29 张 webp 同批，见 docs/reference/maps.md §2026-10-16）`)
+    fail(`map2d-embedded: 缺 ${MAP2D_SOURCE_NAME}——底图交接集不完整（应覆盖全部随包 webp，见 docs/reference/maps.md §2026-10-16）`)
   }
   const source = JSON.parse(readFileSync(sourcePath, 'utf8'))
   const contentGeneratedAt = String(source?.contentGeneratedAt ?? '')
@@ -70,6 +70,13 @@ function buildMap2dEmbedded(files) {
     const entry = bound[code]
     if (!entry || entry.file !== maps[code].file) {
       fail(`map2d-embedded: ${code} 交接件文件名 ${entry?.file ?? '(缺失)'} ≠ 注册表 ${maps[code].file}`)
+    }
+    if (entry.contentGeneratedAt !== undefined) {
+      const stamp = Date.parse(entry.contentGeneratedAt)
+      if (!Number.isFinite(stamp) || stamp < Date.parse(contentGeneratedAt)) {
+        fail('map2d-embedded: invalid content date for ' + code)
+      }
+      maps[code].contentGeneratedAt = entry.contentGeneratedAt
     }
     if (entry.sha256 !== maps[code].sha256) {
       fail(`map2d-embedded: ${code} 交接件 sha256 与随包字节不符——换图后必须重跑 Agent 仓 tools/export_2d_basemaps.py 并同步 ${MAP2D_SOURCE_NAME}`)

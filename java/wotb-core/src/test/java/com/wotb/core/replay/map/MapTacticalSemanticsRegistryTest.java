@@ -32,17 +32,20 @@ class MapTacticalSemanticsRegistryTest {
     }
 
     @Test
-    void everySemanticDeclaresComplementaryPhysicalSides() throws Exception {
+    void reviewedMapsDeclareComplementaryPhysicalSides() throws Exception {
         final Resource[] resources = new PathMatchingResourcePatternResolver()
                 .getResources("classpath:/map-semantics/*.semantic.json");
-        assertEquals(33, resources.length);
+        assertEquals(34, resources.length);
         for (final Resource resource : resources) {
             try (InputStream in = resource.getInputStream()) {
                 final JsonNode root = JsonMapper.builder().build().readTree(in);
                 final String team1 = root.path("spawnSemantics").path("TEAM_1").path("physicalSide").asString();
                 final String team2 = root.path("spawnSemantics").path("TEAM_2").path("physicalSide").asString();
                 final String pair = team1 + "/" + team2;
-                if ("23_karieri_kr".equals(root.path("mapId").asString())) {
+                if ("27_picada".equals(root.path("mapId").asString())) {
+                    assertFalse(root.path("spawnSemantics").path("TEAM_1").has("physicalSide"));
+                    assertFalse(root.path("spawnSemantics").path("TEAM_2").has("physicalSide"));
+                } else if ("23_karieri_kr".equals(root.path("mapId").asString())) {
                     assertEquals("WEST/EAST", pair);
                 } else {
                     assertTrue("NORTH/SOUTH".equals(pair) || "SOUTH/NORTH".equals(pair), resource.getFilename() + " " + pair);
@@ -79,7 +82,7 @@ class MapTacticalSemanticsRegistryTest {
     }
 
     @Test
-    void allRepositoryMapsAreHumanVerified() throws Exception {
+    void onlyPicadaAwaitsHumanVerification() throws Exception {
         final Resource[] resources = new PathMatchingResourcePatternResolver()
                 .getResources("classpath:/map-semantics/*.semantic.json");
         int verifiedCount = 0;
@@ -90,13 +93,17 @@ class MapTacticalSemanticsRegistryTest {
                 if (root.path("verified").asBoolean(false)) {
                     verifiedCount++;
                 } else {
+                    assertEquals("27_picada", root.path("mapId").asString());
+                    assertTrue(root.path("verified").isBoolean());
                     unverifiedCount++;
                 }
             }
         }
-        assertEquals(33, resources.length, "语义数据文件数");
+        assertEquals(34, resources.length, "语义数据文件数");
         assertEquals(33, verifiedCount, "33 张地图均应由用户人工核验 verified=true");
-        assertEquals(0, unverifiedCount, "不得存在 verified=false 的地图");
+        assertEquals(1, unverifiedCount);
+        assertTrue(registry.semanticsFor("picada").hasSemantics());
+        assertFalse(registry.semanticsFor("picada").verified());
     }
 
     @Test

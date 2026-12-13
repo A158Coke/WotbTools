@@ -247,6 +247,16 @@ export const mapBases = {
     ],
     variants: {"nt0": {"supremacy": [{"baseId": "A", "x": -174.7086, "y": 8.7847, "radius": 15.0}, {"baseId": "B", "x": 3.6204, "y": 8.6991, "radius": 15.0}, {"baseId": "C", "x": 135.0464, "y": -49.2444, "radius": 15.0}, {"baseId": "D", "x": 139.5419, "y": 63.0127, "radius": 15.0}], "assault": [{"x": 49.5339, "y": 8.5291, "radius": null, "team": 1}]}, "nt1": {"supremacy": [], "assault": [{"x": 56.7256, "y": 8.1217, "radius": null, "team": 1}]}, "nt2": {"supremacy": [], "assault": [{"x": -174.7717, "y": 8.811, "radius": 15.0, "team": 1}]}},
   },
+  picada: {
+    supremacy: [
+      { baseId: "A", x: -111.3893, y: 116.0838, radius: 15.0 },
+      { baseId: "B", x: -27.6643, y: 31.7372, radius: 15.0 },
+      { baseId: "C", x: 148.207, y: -113.687, radius: 15.0 },
+    ],
+    assault: [
+      { x: -47.5958, y: 51.2277, radius: null, team: null },
+    ],
+  },
   plant: {
     supremacy: [
       { baseId: "A", x: -174.0079, y: 112.6794, radius: 15.0 },
