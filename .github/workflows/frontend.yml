@@ -13,6 +13,9 @@ on:
       - common/tank_aliases.json
       - common/assets/**
       - deploy/agent/source.json
+      - deploy/assets/cloud/g1.env
+      - deploy/assets/cloud/web_view.py
+      - deploy/assets/cloud/cloud_assets.py
       - scripts/fetch-agent-wasm.sh
       - HISTORY.md
       - docs/architecture/TECHNICAL_EVOLUTION.md
@@ -40,7 +43,7 @@ permissions:
 
 
 env:
-  ASSET_BASE_URL: https://assets.wotbtools.com
+  ASSET_BASE_URL: https://assets.wotbtools.com/web/g1
   PRODUCTION_INPUT_PATHS: |
     .github/workflows/frontend.yml
     .dockerignore
@@ -51,6 +54,9 @@ env:
     common/tank_aliases.json
     common/assets/**
     deploy/agent/source.json
+    deploy/assets/cloud/g1.env
+    deploy/assets/cloud/web_view.py
+    deploy/assets/cloud/cloud_assets.py
     scripts/fetch-agent-wasm.sh
     HISTORY.md
     docs/architecture/TECHNICAL_EVOLUTION.md
@@ -427,6 +433,10 @@ jobs:
           source: deploy/sponsor
           target: /opt/wotb-tx/deploy.incoming
           overwrite: true
+
+      - name: Verify Web asset release before replacement
+        timeout-minutes: 2
+        run: timeout 90s python3 deploy/assets/cloud/web_view.py check --base "$ASSET_BASE_URL"
 
       - name: Reject stale main before TX mutation
         env:

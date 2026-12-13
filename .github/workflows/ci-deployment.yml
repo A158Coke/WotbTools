@@ -112,7 +112,11 @@ jobs:
           compose = json.load(open(sys.argv[1], encoding="utf-8"))
           assert compose["name"] == "wotbtools-asset-origin", compose.get("name")
           services = compose.get("services", {})
-          assert set(services) == {"caddy"}, sorted(services)
+          assert set(services) == {"caddy", "cloud-assets"}, sorted(services)
+          gateway = services["cloud-assets"]
+          assert gateway["read_only"] and not gateway.get("ports")
+          assert all(v["read_only"] for v in gateway["volumes"])
+          assert services["caddy"]["environment"]["WEB_DATASET"]
           caddy = services["caddy"]
           assert caddy["image"] == "caddy:2.10.2-alpine", caddy.get("image")
           assert caddy.get("restart") == "unless-stopped", caddy.get("restart")
@@ -230,6 +234,8 @@ jobs:
           container="$(docker create caddy:2.10.2-alpine)"
           docker cp "$container:/usr/bin/caddy" "$work/caddy"
           docker rm "$container" >/dev/null
+          python3 deploy/assets/cloud/test-cloud-assets.py
+          CADDY="$work/caddy" python3 deploy/assets/cloud/test-web-view.py
           CADDY="$work/caddy" python3 deploy/test-wg-candidate.py "$agent"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:

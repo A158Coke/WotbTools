@@ -160,7 +160,12 @@ ASSET_STACK_CONFIG = {
     "files_on_host": False,
     "run_directory": "deploy/assets",
     "file_paths": ["compose.yaml"],
-    "config_files": [{"path": "Caddyfile", "services": ["caddy"], "requires": "redeploy"}],
+    "config_files": [
+        {"path": "Caddyfile", "services": ["caddy"], "requires": "redeploy"},
+        {"path": "cloud/g1.env", "services": ["caddy", "cloud-assets"], "requires": "redeploy"},
+        {"path": "cloud/cloud_assets.py", "services": ["cloud-assets"], "requires": "redeploy"},
+        {"path": "cloud/web_view.py", "services": ["cloud-assets"], "requires": "redeploy"},
+    ],
     "env_file_path": ".env",
     "send_alerts": True,
     "registry_provider": "",

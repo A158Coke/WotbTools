@@ -40,7 +40,7 @@ REPLICA_WF = ROOT / ".github/workflows/frontend-replica.yml"
 FINGERPRINT_SCRIPT = ROOT / "deploy/tx/sponsor-fingerprint.sh"
 
 HISTORICAL_ASSET_BASE_URL = "https://wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com"
-PRODUCTION_ASSET_BASE_URL = "https://assets.wotbtools.com"
+PRODUCTION_ASSET_BASE_URL = "https://assets.wotbtools.com/web/g1"
 SPONSOR_FINGERPRINT = "75cdd72f1e1714cacd81cc6ce97e7918a58eb9657a2a224d965ca28d7578b2bf"
 DATA_POINTS = [
     ("76cf8acbdfbcf9c53970d6e680cf039fb2fd34a7", "sha-f52430fb1b7f"),
