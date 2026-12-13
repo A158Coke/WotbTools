@@ -29,6 +29,7 @@ export const playableBounds = {
   milbase: { xMin: -263.7, yMin: -263.7, xMax: 264.2, yMax: 263.7 },
   mountain: { xMin: -256.2, yMin: -277.8, xMax: 272.2, yMax: 254.4 },
   neptune: { xMin: -287.0, yMin: -275.4, xMax: 274.0, yMax: 276.6 },
+  picada: { xMin: -269.5, yMin: -272.0, xMax: 272.0, yMax: 275.0 },
   plant: { xMin: -259.0, yMin: -263.1, xMax: 266.7, yMax: 264.6 },
   pliego: { xMin: -260.1, yMin: -257.2, xMax: 256.6, yMax: 246.9 },
   port: { xMin: -268.3, yMin: -270.1, xMax: 267.4, yMax: 270.4 },

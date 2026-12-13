@@ -1,9 +1,9 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Map as MapIcon } from 'lucide-vue-next'
-import { mapBases } from '../data/mapBases.js'
+import { basesForVariant, bundledMapBases, loadMapBases } from '../scene/mapBaseGeometry.js'
 import { mapGridProfile, profileMatchesVariant } from '../data/mapSemantics.js'
 import { mapLabel } from '../utils/helpers.js'
 import { Feature } from '../app/featureCapabilities.js'
@@ -40,11 +40,17 @@ const selectedName = computed(() => {
   const localized = key ? mapLabel(key, locale.value) : key
   return localized && localized !== key ? localized : (variant.display || base.name)
 })
-const selectedBases = computed(() => {
-  const entry = selected.value ? mapBases[selected.value.key] : null
-  const label = selectedVariant.value?.variant
-  return (label && entry?.variants?.[label]) || entry || null
-})
+const geometry = shallowRef(null)
+watch(() => selected.value?.key, (key, _, onCleanup) => {
+  geometry.value = bundledMapBases(key)
+  if (!key) return
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  void loadMapBases(key, request.signal, true).then(entry => {
+    if (!request.signal.aborted) geometry.value = entry
+  })
+}, { immediate: true })
+const selectedBases = computed(() => basesForVariant(geometry.value, selectedVariant.value?.variant))
 const mode = computed(() => (route.query.mode === '3d' ? '3d' : '2d'))
 
 const basesKind = computed(() => resolveBasesKind(selectedBases.value, route.query.bases))

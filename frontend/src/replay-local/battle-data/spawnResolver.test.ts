@@ -80,8 +80,15 @@ describe('physical spawn: reviewed canonical data and bounded evidence', () => {
       y: points.reduce((total, p) => total + p.y, 0) / points.length,
     })
 
-    it('covers every semantic file', () => expect(documents).toHaveLength(33))
-    it.each(documents.map(document => [document.mapId, document] as const))('%s binds each side to its own exact spawn group', (mapId, document) => {
+    const reviewed = documents.filter(document => document.mapId !== '27_picada')
+    it('keeps Picada unassigned until its physical sides are reviewed', () => {
+      expect(documents).toHaveLength(34)
+      expect(reviewed).toHaveLength(33)
+      expect(profiles.get('picada')?.spawnPoints?.length).toBeGreaterThan(0)
+      expect(profiles.get('picada')?.physicalSpawns).toBeUndefined()
+      expect(resolvePhysicalSpawns('picada', 1, probe(), profiles)).toBeNull()
+    })
+    it.each(reviewed.map(document => [document.mapId, document] as const))('%s binds each side to its own exact spawn group', (mapId, document) => {
       const groups = profiles.get(mapId)?.physicalSpawns
       expect(groups).toHaveLength(2)
       for (const [index, team] of ['TEAM_1', 'TEAM_2'].entries()) {
@@ -103,8 +110,8 @@ describe('physical spawn: reviewed canonical data and bounded evidence', () => {
         }
       }
     })
-    it('keeps Copperfield west/east and every other map north/south', () => {
-      for (const document of documents) {
+    it('keeps Copperfield west/east and every other reviewed map north/south', () => {
+      for (const document of reviewed) {
         const sides = profiles.get(document.mapId)!.physicalSpawns!.map(group => group.side)
         expect(sides).toEqual(document.mapId === '23_karieri_kr' ? ['WEST', 'EAST'] : expect.arrayContaining(['NORTH', 'SOUTH']))
       }

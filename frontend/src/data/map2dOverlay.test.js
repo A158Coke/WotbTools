@@ -312,6 +312,14 @@ describe('ensureMap2dImage（取字节 + 校验 + 启用）', () => {
   })
 })
 
+it('protects later additions from stale indexes and accepts newer replacements', () => {
+  const embedded = { ...embeddedManifest, maps: {
+    canal: { ...embeddedManifest.maps.canal, contentGeneratedAt: OLDER_INDEX_TIME },
+  } }
+  expect(select({ embedded, remoteIndex: indexAt(OLDER_INDEX_TIME) }).use).toEqual({})
+  expect(select({ embedded, remoteIndex: indexAt(NEWER_INDEX_TIME) }).use.canal.sha256).toBe(IMAGE_HASH)
+})
+
 describe('构建产物契约', () => {
   const script = readFileSync(resolve(here, '../../scripts/build-android-bundle.mjs'), 'utf8')
   const body = script.match(/function buildMap2dEmbedded[\s\S]*?\n}/)?.[0] ?? ''

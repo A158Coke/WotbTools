@@ -50,7 +50,7 @@ class MapCoordinateProfileRegistryTest {
                                 + " (" + corner[0] + "," + corner[1] + ")");
             }
         }
-        assertEquals(33, withBounds, "all semantic maps must carry playableBoundsMeters");
+        assertEquals(34, withBounds, "all semantic maps must carry playableBoundsMeters");
     }
 
     @Test
