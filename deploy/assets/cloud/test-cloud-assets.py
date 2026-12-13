@@ -2,7 +2,7 @@ import gzip
 import importlib.util
 from contextlib import contextmanager
 from hashlib import sha256
-from http.client import HTTPConnection
+from http.client import HTTPConnection, RemoteDisconnected
 import io
 import json
 from pathlib import Path
@@ -126,6 +126,20 @@ class GatewayTest(unittest.TestCase):
         with patch.object(self.server.small_origin, "packed_object", return_value=gzip.compress(b"X" * len(BODY))):
             self.assertEqual(self.request("/versions.json")[0], 502)
         self.assertEqual(self.calls, [])
+
+    def test_retry_opens_fresh_tls_connection_after_origin_closes_pooled_sockets(self):
+        origin = cloud.SmallAssetOrigin(2)
+        entry = self.config["files"]["versions.json"]
+        with patch.object(cloud, "HTTPSConnection") as connect:
+            for _ in range(2):
+                stale = unittest.mock.Mock()
+                stale.getresponse.side_effect = RemoteDisconnected()
+                origin.idle.put(stale)
+            response = Response(gzip.compress(BODY), 200, {})
+            response.will_close = True
+            connect.return_value.getresponse.return_value = response
+            self.assertEqual(origin.read(entry)[1], BODY)
+            connect.assert_called_once_with(cloud.SMALL_ASSET_HOST, timeout=20)
 
     def test_range_and_conditions(self):
         self.install()

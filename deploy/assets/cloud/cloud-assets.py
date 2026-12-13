@@ -109,9 +109,14 @@ class SmallAssetOrigin:
         path = f"{SMALL_ASSET_PREFIX}/{digest[:2]}/{digest}.gz"
         limit = entry["bytes"] * 2 + 128
         for attempt in range(2):
-            try:
-                connection = self.idle.get_nowait()
-            except Empty:
+            connection = None
+            if attempt == 0:
+                try:
+                    connection = self.idle.get_nowait()
+                except Empty:
+                    pass
+            # The origin can close several idle sockets at once.
+            if connection is None:
                 connection = HTTPSConnection(SMALL_ASSET_HOST, timeout=20)
             reusable = False
             try:
