@@ -13,13 +13,25 @@ if ($preview) {
     if ($env:BASE_SOURCE) { $inputsToTest = @("$root/$env:BASE_SOURCE") + $inputsToTest }
 }
 
-function Test-InstallCycle([string]$CustomDirectory) {
-    foreach ($output in $inputsToTest) {
+function Test-InstallCycle([string[]]$Packages, [string]$CustomDirectory, [switch]$Wizard) {
+    foreach ($output in $Packages) {
         $record = Get-Content "$output/release.json" -Raw | ConvertFrom-Json
         $setup = Join-Path $output $record.file
         if ((Get-FileHash $setup).Hash -ne $record.sha256 -or $record.channel -ne $channel) { throw 'Unexpected candidate or profile' }
-        $arguments = '/S'
-        if ($CustomDirectory -and $output -eq $inputsToTest[0]) {
+        if ($Wizard -and $output -eq $Packages[-1]) {
+            $wizardArgs = @("$PSScriptRoot/test-install-wizard.py", $setup)
+            if ($CustomDirectory) { $wizardArgs += $CustomDirectory }
+            python -X utf8 @wizardArgs
+            if ($LASTEXITCODE) { throw 'Interactive installation failed' }
+        } else {
+            $arguments = '/S'
+            if ($CustomDirectory -and $output -eq $Packages[0]) {
+                $arguments += " /D=$CustomDirectory"
+            }
+            $install = Start-Process -FilePath $setup -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
+            if ($install.ExitCode) { throw 'Installation failed' }
+        }
+        if ($Wizard -and $CustomDirectory) {
             $occupied = Join-Path $env:RUNNER_TEMP 'occupied-install-folder'
             $sentinel = Join-Path (New-Item -ItemType Directory -Path $occupied).FullName 'keep.txt'
             Set-Content -LiteralPath $sentinel -Value 'unrelated'
@@ -27,11 +39,7 @@ function Test-InstallCycle([string]$CustomDirectory) {
             if ($blocked.ExitCode -ne 2 -or (Get-Content -LiteralPath $sentinel) -ne 'unrelated') {
                 throw 'Expected the installer to refuse an unrelated non-empty folder'
             }
-            # Only the first install specifies a path. NSIS takes the unquoted remainder after /D=.
-            $arguments += " /D=$CustomDirectory"
         }
-        $install = Start-Process -FilePath $setup -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
-        if ($install.ExitCode) { throw 'Installation failed' }
         $defaults = @(Get-ChildItem "$env:LOCALAPPDATA/Programs/*/$product.exe" -File)
         if ($CustomDirectory) {
             if ($defaults.Count) { throw 'Unexpected duplicate installation in Programs' }
@@ -42,10 +50,14 @@ function Test-InstallCycle([string]$CustomDirectory) {
         }
         Write-Host "Checking $($record.version) at $($exe.FullName)"
         $uninstaller = Join-Path $exe.DirectoryName "Uninstall $product.exe"
+        $receipt = Join-Path $data 'started.json'
+        $previousWrite = [IO.File]::GetLastWriteTimeUtc($receipt)
         $process = Start-Process -FilePath $exe.FullName -WindowStyle Hidden -PassThru
         try {
-            $receipt = Join-Path $data 'started.json'
-            for ($n = 0; $n -lt 90 -and (!(Test-Path $receipt) -or (Get-Content $receipt -Raw | ConvertFrom-Json).version -ne $record.version) -and !$process.HasExited; $n++) { Start-Sleep 1 }
+            for ($n = 0; $n -lt 90 -and [IO.File]::GetLastWriteTimeUtc($receipt) -le $previousWrite -and !$process.HasExited; $n++) { Start-Sleep 1 }
+            if ([IO.File]::GetLastWriteTimeUtc($receipt) -le $previousWrite -or $process.Path -ne $exe.FullName) {
+                throw 'No fresh startup receipt from the expected location'
+            }
             $actual = Get-Content $receipt -Raw | ConvertFrom-Json
             if ($actual.source -ne $record.source -or (!$preview -and $actual.source -ne $env:BUILD_COMMIT) -or $actual.version -ne $record.version -or
                 $actual.arch -ne 'x64' -or $actual.electron -ne $record.electronVersion) { throw 'Incorrect installed runtime' }
@@ -56,12 +68,12 @@ function Test-InstallCycle([string]$CustomDirectory) {
                 if (!$process.WaitForExit(10000)) { $process.Kill($true); $process.WaitForExit() }
             }
         }
-        if ($output -ne $inputsToTest[-1]) {
+        if ($output -ne $Packages[-1]) {
             $oldPath = $exe.FullName
             $oldVersion = [version]$record.version
             $marker = Join-Path $data 'upgrade-marker.txt'
             Set-Content -LiteralPath $marker -Value 'retained'
-        } elseif ($inputsToTest.Count -gt 1 -and ($exe.FullName -ne $oldPath -or [version]$record.version -le $oldVersion -or
+        } elseif ($Packages.Count -gt 1 -and ($exe.FullName -ne $oldPath -or [version]$record.version -le $oldVersion -or
                   (Get-Content -LiteralPath $marker) -ne 'retained')) {
             throw 'Upgrade did not preserve the installation and user profile'
         }
@@ -75,10 +87,12 @@ function Test-InstallCycle([string]$CustomDirectory) {
     }
 }
 
-Test-InstallCycle
-if (!$preview) {
-    # Reinstall into a different path. The upgrade must remember it without /D=.
+if ($preview) {
+    Test-InstallCycle -Packages $inputsToTest
+} else {
+    Test-InstallCycle -Packages $inputsToTest -Wizard
     $custom = Join-Path $env:RUNNER_TEMP '自定义 安装目录'
     if (Test-Path -LiteralPath $custom) { throw 'Expected unused custom path' }
-    Test-InstallCycle -CustomDirectory $custom
+    Test-InstallCycle -Packages $inputsToTest[-1] -CustomDirectory $custom -Wizard
+    Test-InstallCycle -Packages $inputsToTest -CustomDirectory (Join-Path $env:RUNNER_TEMP '静默 安装目录')
 }

@@ -36,7 +36,7 @@ QQ 实号按约定跳过。独显选卡待正式包上线后验证。旧登录�
 
 | 制品 | 安装身份与数据 | 信任与分发 |
 | --- | --- | --- |
-| candidate | com.wotbtools.desktop.candidate，WoTBTools Desktop Candidate | 普通 PR 的未签名测试包。一次性 runner 分别验证默认目录和含中文及空格的自定义目录，安装低版本后覆盖升级，核对原路径、用户目录标记、首启和卸载。不能替代真实换签测试。 |
+| candidate | com.wotbtools.desktop.candidate，WoTBTools Desktop Candidate | 普通 PR 的未签名测试包。一次性 runner 用真实向导覆盖一键安装的旧版本，并另测全新自定义目录安装和静默升级。核对运行路径、用户目录标记、首启和卸载。不能替代真实换签测试。 |
 | preview，0.x | com.wotbtools.desktop，WoTBTools | 项目自签，应用菜单只检查版本并打开固定官网，用户手动安装。没有自动下载安装。 |
 | stable，1.0.0 起 | com.wotbtools.desktop，WoTBTools | Windows 信任链、非自签、时间戳、完整发布者和指纹全部验证通过。正式版才启用受控更新。 |
 
