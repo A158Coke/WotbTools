@@ -151,6 +151,24 @@ describe('assetDiskCache (CacheStorage 大文件缓存)', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
+  it('旧 URL 预热后同 ID 的 Web 发布仍需独立下载，故障不能复用旧字节', async () => {
+    const old = 'https://assets.wotbtools.com/v/preview/map/a/scenery.glb'
+    const web = old.replace('/v/', '/web/g1/v/')
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(new Response('old', { headers: { 'Content-Length': '3' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response('new', { headers: { 'Content-Length': '3' } }))
+    const read = (url: string) => fetchWithAssetDiskCache(url, undefined, fetchImpl)
+    expect(await (await read(old)).text()).toBe('old')
+    await flush()
+    expect((await read(web)).status).toBe(503)
+    expect(await (await read(web)).text()).toBe('new')
+    await flush()
+    expect(await (await read(old)).text()).toBe('old')
+    expect(await (await read(web)).text()).toBe('new')
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+
   it('按 LRU 总字节预算自动淘汰最旧条目', async () => {
     const u1 = 'https://assets.wotbtools.com/v/11_9/map/a/scenery.glb'
     const u2 = 'https://assets.wotbtools.com/v/11_9/map/b/scenery.glb'

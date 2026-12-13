@@ -31,9 +31,9 @@ assetBase()  ← 解析出的 asset origin
 
 | 项 | 值 |
 |---|---|
-| Web origin | `https://assets.wotbtools.com` |
-| 版本目录 | `https://assets.wotbtools.com/versions.json`（dataset 列表 + default）；每个游戏版本在 `/v/<dataset-id>/` 下 |
-| Dataset 通道与别名 | 当前 dataset 列表与默认版本以 `https://assets.wotbtools.com/versions.json` 为准；`current` 指向默认 dataset（根路径与未选择 dataset 的客户端继续读取它），超测等预览通道仅在显式选择时使用。旧 dataset ID 可通过 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 指向最新规范 ID 以保持旧书签兼容，并避免多层别名链 |
+| Web 资源基址 | `https://assets.wotbtools.com/web/g1`，见[发布、验证、缓存与回滚](../../deploy/assets/cloud/README.md) |
+| 版本目录 | Web 使用 `/web/g1/versions.json`，旧入口使用 `https://assets.wotbtools.com/versions.json`（dataset 列表 + default）；每个游戏版本在 `/v/<dataset-id>/` 下 |
+| Dataset 通道与别名 | 本机 dataset 列表与正式默认以 `https://assets.wotbtools.com/versions.json` 为准；`current` 指向默认 dataset（根路径与未选择 dataset 的客户端继续读取它），超测等预览通道仅在显式选择时使用。旧 dataset ID 可通过 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 指向最新规范 ID 以保持旧书签兼容，并避免多层别名链 |
 | Dataset 路由 | `deploy/assets/Caddyfile` 提供 `/versions.json`（`max-age=60`）与 `/v/<dataset-id>/...`（`max-age=300`），根路径继续服务 `current`。该配置是 Stack 的 tracked 依赖：合并后经 `asset-origin` 指针分支 → Komodo Stack redeploy 生效；验证用 `deploy/assets/verify.sh https://assets.wotbtools.com` |
 | Web 资产包位置 | Alibaba asset host 的 `/srv/wotb-assets/current`（默认 dataset 的兼容入口）与 `/srv/wotb-assets/datasets/<id>`，由 `deploy/assets/` 的 Komodo Stack 提供 |
 | Android 新版本 origin | Native `AgentAssetProxy` 直连 `https://assets.wotbtools.com`；`/agent-assets` 本机路径保持不变，`/agent-assets/v/<id>/...` 原样透传 |
@@ -44,7 +44,7 @@ assetBase()  ← 解析出的 asset origin
 | Android | 资产基址 = 本机路径 `/agent-assets`（`ANDROID_ASSET_BASE`），新版本由 Native `LocalRuntimeServer` 路由到 `AgentAssetProxy`，使用原生 `HttpURLConnection` 直连 Alibaba 并做 ETag 磁盘缓存；不依赖 CORS，也不经过生产网关。旧 APK 可继续访问其编译时 COS origin；旧 gateway identity 的 `/agent-assets` 兼容反代保持指向 COS |
 | COS 桶列举 | `/` 返回 `403`（仅列举被拒，属预期）；匿名对象读为旧 APK 与回滚保留 |
 | 本地开发 | **未覆盖** `http://localhost:*`——本地 dev 直连 Alibaba origin 时 GLB/JSON 的 `fetch` 会被 CORS 拦截（见下"本地开发"） |
-| Web 配置 | `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 将 `ASSET_BASE_URL` 固定为 `https://assets.wotbtools.com`；Frontend 校验步骤验证 HTTPS origin 格式 |
+| Web 配置 | `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 将 `ASSET_BASE_URL` 固定为 `https://assets.wotbtools.com/web/g1`，主副实例替换前均验证目录、正式默认、冻结身份与两类对象 |
 
 ## 配置来源与优先级
 
@@ -130,12 +130,12 @@ OTA）解析**；禁止直接读 `ANDROID_ASSET_BASE` / `VITE_ASSET_BASE_URL`，
 
 ## 部署：接线
 
-Web 与新 Android 版本当前统一使用 Alibaba origin。Web 由 tracked workflow 配置；Android publish readiness 从已验证 immutable release tag 的 `AgentAssetProxy.kt` 解析候选 origin，并由 `android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS` 做 allowlist 校验。下列步骤用于**更换生产 origin**：
+官网经阿里资产机按发布分流。新 Android 版本使用同域根路径。仅变更 Web 视图时不改原生配置。Web 由 tracked workflow 配置；Android publish readiness 从已验证 immutable release tag 的 `AgentAssetProxy.kt` 解析候选 origin，并由 `android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS` 做 allowlist 校验。下列步骤用于**更换生产 origin**：
 
 1. 在 `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 中将 `ASSET_BASE_URL` 更新为同一公开 origin：
 
    ```
-   ASSET_BASE_URL = https://assets.wotbtools.com
+   ASSET_BASE_URL = https://assets.wotbtools.com/web/g1
    ```
 
    必须 `https://` 开头且**不带结尾 `/`**；`frontend.yml` 的 "Validate production
@@ -147,7 +147,7 @@ Web 与新 Android 版本当前统一使用 Alibaba origin。Web 由 tracked wor
    得到新 tag、必然重建**——不会被"镜像已存在"复用而停留在旧 origin。复用检查与该镜像的
    发布校验都会按 bundle 内容自证 source SHA、origin 与 Sponsor 内容一致（见下"发布边界"）。
 
-3. Android 同步更新 `AgentAssetProxy.kt` 中实际使用的远端 origin 常量、`scripts/android-release/android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS`，以及对应的 origin 解析测试；增加 Android 版本号。release readiness 必须继续从已验证 staged tag 源码解析 origin，不要在 workflow 中写死当前生产 origin。`ASSET_BASE_URL` 只包含公开 origin，**不放任何密钥**。
+3. 若同时更换原生资产域名，Android 同步更新 `AgentAssetProxy.kt` 中实际使用的远端 origin 常量、`scripts/android-release/android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS`，以及对应的 origin 解析测试；增加 Android 版本号。release readiness 必须继续从已验证 staged tag 源码解析 origin，不要在 workflow 中写死当前生产 origin。`ASSET_BASE_URL` 只包含公开 origin，**不放任何密钥**。
 
 ### 发布边界（frontend image，TX2 本机构建 → Tencent TCR）
 

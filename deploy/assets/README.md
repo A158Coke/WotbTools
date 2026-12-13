@@ -2,6 +2,8 @@
 
 本目录声明由 Komodo 托管的静态资产源，承载 Agent 版本数据、3D 资产及 Android 和桌面下载文件。
 
+官网使用 [g1 版本目录与冻结网关](cloud/README.md)。原 /versions.json 和 datasets 保留给旧入口和原生客户端。启用 g1 后必须用此版本的 dataset.sh 连同 cloud 目录发布，保留原验证和发布锁。资产 Stack 额外需要 Python 镜像、独立索引和小文件只读挂载。
+
 ## 运行时归属
 
 - Komodo Server：`ali-sh-asset-01`（由 ResourceSync 按名称收编）

@@ -646,7 +646,17 @@ for owner in ("business-api", "frontend"):
     assert 'GITEE_WAIT_INTERVAL_SECONDS:-15' in builder_text
 
 frontend_workflow = load(workflow_dir / "frontend.yml")
-assert frontend_workflow["env"]["ASSET_BASE_URL"] == "https://assets.wotbtools.com"
+assert frontend_workflow["env"]["ASSET_BASE_URL"] == "https://assets.wotbtools.com/web/g1"
+for workflow, job, replacement in (
+    (frontend_workflow, "deploy", "Reconcile only Frontend under the TX host lock"),
+    (load(workflow_dir / "frontend-replica.yml"), "replicate", "Pull TCR artifact and reconcile TX2"),
+):
+    assert workflow["env"]["ASSET_BASE_URL"] == frontend_workflow["env"]["ASSET_BASE_URL"]
+    steps = workflow["jobs"][job]["steps"]
+    gate = next(i for i, s in enumerate(steps) if "web_view.py check" in s.get("run", ""))
+    assert gate < next(i for i, s in enumerate(steps) if s.get("name") == replacement)
+    assert not steps[gate].get("continue-on-error") and "if" not in steps[gate]
+    assert 'timeout 90s python3 deploy/assets/cloud/web_view.py check --base "$ASSET_BASE_URL"' == steps[gate]["run"]
 frontend_deploy = next(
     step for step in frontend_workflow["jobs"]["deploy"]["steps"]
     if step.get("name") == "Reconcile only Frontend under the TX host lock"
