@@ -108,7 +108,7 @@ export async function withElectron(perform) {
   } catch (error) {
     const records = events.since(0)
     receipt.category = !contract || receipt.phase === 'asset-availability' ? 'environment-failure' : 'product-failure'
-    if (records.some(r => r.event === 'diagnostic.gap')) receipt.category = 'incomplete-evidence'
+    if (receipt.phase === 'load-stages' || records.some(r => r.event === 'diagnostic.gap')) receipt.category = 'incomplete-evidence'
     else if (page && await page.getByTestId('scene3d-unsupported').isVisible().catch(() => false)) receipt.category = 'unsupported'
     else if (setup.task.fault && !records.some(r => r.event === 'fault.hit')) receipt.category = 'environment-failure'
     receipt.failureType = error.name === 'TimeoutError' ? 'timeout' : 'assertion'

@@ -94,6 +94,17 @@ export function replayPage({ page, receipt, events, files }) {
     before('first-frame')
     const first = await events.wait(cursor, 'frame.firstSubmitted', belongs, 160000)
     expect(first.replaySha256).toBe(target.sha256)
+    // A rebuilt scene can draw correctly even if its load events still point to the previous attempt.
+    receipt.phase = 'load-stages'
+    const stages = events.since(cursor)
+      .filter(r => r.event === 'load.stage' && belongs(r) && r.producerSeq < first.producerSeq)
+      .map(r => r.payload.stage)
+    const assets = stages.indexOf('map-assets')
+    const drawing = stages.indexOf('first-frame')
+    expect(assets).toBeGreaterThanOrEqual(0)
+    expect(drawing).toBeGreaterThan(assets)
+    expect(stages.slice(drawing + 1).some(s => s === 'ready' || s === 'degraded')).toBe(true)
+    receipt.phase = 'first-frame'
     await events.wait(cursor, 'frame.observed', r => belongs(r) && r.payload.valid && r.payload.renderSequence >= first.payload.renderSequence)
     await expect(stage).toHaveAttribute('data-first-frame-ready', 'true')
     await expect(byId('scene3d-loading')).toBeHidden()

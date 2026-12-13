@@ -98,7 +98,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     store.loadStage = stage; store.assetProgress = null;
     store.assetStage = stage === 'map-assets' || stage === 'texture-decode' || stage === 'scenery-build' || stage === 'vehicle-models';
     diagnostics.setSubstage(stage);
-    replayLab?.stage(owner?.signal, stage);
+    replayLab?.stage(assetSignal(), stage);
     deps.perf()?.event({ stage: 'load.' + stage, status: 'entered' }, perfLoadingEpoch);
     // A render-settings rebuild has its own deadline and retry path.
     if (snapshot) return;
@@ -129,7 +129,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const e = error as { name?: string; message?: string } | null;
     const stage = store.loadStage, epoch = sessionEpoch;
     const wasReplay = SESSION_MODE === 'replay';
-    replayLab?.stage(owner?.signal, e?.name === 'AbortError' ? 'cancelled' : 'failed',
+    replayLab?.stage(assetSignal(), e?.name === 'AbortError' ? 'cancelled' : 'failed',
       { stageAtFailure: stage, code: codeOverride ?? e?.name, pending: diagnostics.snapshot().inFlightCount });
     releaseOwner();
     cancelSettings();
