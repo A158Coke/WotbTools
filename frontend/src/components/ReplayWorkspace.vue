@@ -10,6 +10,7 @@ import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { useAuth } from '../composables/useAuth.js'
 import { useConfirm } from '../composables/useConfirm.js'
 import { useReplayWorkspace } from '../composables/useReplayWorkspace.js'
+import { replayLab } from '../testing/bridge.js'
 import { useNativeReplayImport } from '../composables/useNativeReplayImport.js'
 import { useReplayReloadRestore } from '../composables/useReplayReloadRestore.js'
 import { useReplayKeyMoment } from '../composables/useReplayKeyMoment.js'
@@ -70,7 +71,7 @@ const ReplayShotsPane = shotsModule.component
 const AiReviewWorkspacePane = aiModule.component
 const viewer = useReplayViewerState(workspace, modules, { navigate, onboarding })
 const {
-  capabilityOptions, activeCapability, canUseDemoCapabilities, viewerActive, viewerMode, activeTab,
+  capabilityOptions, activeCapability, canUseDemoCapabilities, canUse3DPlayback, viewerActive, viewerMode, activeTab,
   viewerMounted, playbackMounted, threeMounted, shotsMounted, eventsMounted, aiMounted,
   playbackLoadError, threeLoadError, shotsLoadError, aiLoadError, eventsLoadError, retryPane,
   currentBattleId, battleOptions, onBattleSelect, targetFile,
@@ -125,7 +126,7 @@ const show3dSettingsEntry = computed(() => (
   viewerMode.value === '3d'
   && activeCapability.value === '3d'
   && threeAvailability.value.available
-  && canUseDemoCapabilities.value
+  && canUse3DPlayback.value
   && threeMounted.value
   && !threeLoadError.value
 ))
@@ -186,7 +187,13 @@ function onWorkspaceDrop(event) {
   sourcePicker.value?.addDropped(event.dataTransfer?.files)
 }
 
-onMounted(() => nextTick(() => consumePendingWhenReady()))
+onMounted(() => {
+  replayLab?.prepare({
+    workspace, select: onBattleSelect, open: () => setCapability('3d'), clear: onCancelLoading,
+    ingest: batch => sourcePicker.value.addDropped(batch), authenticated: () => authenticated.value,
+  })
+  nextTick(() => consumePendingWhenReady())
+})
 
 const onboardingWorkspace = {
   hasFiles: () => files.value.length > 0,
@@ -202,16 +209,13 @@ const onboardingWorkspace = {
   },
 }
 
-function registerOnboarding() { onboarding?.registerWorkspace(onboardingWorkspace) }
 const SCROLLBAR_RESERVE_CLASS = 'replay-scrollbar-reserve'
-onMounted(() => {
-  registerOnboarding()
+function activateWorkspace() {
+  onboarding?.registerWorkspace(onboardingWorkspace)
   document.documentElement.classList.add(SCROLLBAR_RESERVE_CLASS)
-})
-onActivated(() => {
-  registerOnboarding()
-  document.documentElement.classList.add(SCROLLBAR_RESERVE_CLASS)
-})
+}
+onMounted(activateWorkspace)
+onActivated(activateWorkspace)
 onDeactivated(() => document.documentElement.classList.remove(SCROLLBAR_RESERVE_CLASS))
 onUnmounted(() => {
   releaseShell()
@@ -364,7 +368,7 @@ watch(() => props.initialCapability, (val) => {
               </Banner>
             </template>
             <ReplayCapabilityAuthGate
-              v-else-if="!canUseDemoCapabilities && viewerMode === '3d'"
+              v-else-if="!canUse3DPlayback && viewerMode === '3d'"
               :title="$t('workspace.tab_3d')"
               :description="$t('workspace.login_required_3d')"
               login-destination="agent-replay"
@@ -377,7 +381,7 @@ watch(() => props.initialCapability, (val) => {
               </template>
             </Banner>
             <Replay3DPane
-              v-if="canUseDemoCapabilities && threeMounted && !threeLoadError"
+              v-if="canUse3DPlayback && threeMounted && !threeLoadError"
               :settings-request="settingsRequest"
               :settings-host="settingsHost"
               :playback-session="workspace.playbackSession"

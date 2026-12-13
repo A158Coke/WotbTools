@@ -6,6 +6,7 @@ import type {
 import type { SceneLoadStage } from '../playbackStore'
 import { resolveMapKey } from '../replaySource.js'
 import { getLoadDiagnostics } from './loadDiagnostics.js'
+import { replayLab } from '../../testing/bridge.js'
 import type { createPerf } from './perf'
 
 export interface SessionPlaybackData {
@@ -95,8 +96,8 @@ export async function buildSessionWorld(deps: SessionWorldDeps, build: WorldBuil
   deps.ensureRenderer(build.replaceLostContext);
   const dataAtStart = deps.data();
   store.mapName = dataAtStart.meta.map_name || ('map_' + dataAtStart.meta.map_id);
+  const perf = replayLab?.loadTimings(build.signal, deps.perf()) ?? deps.perf();
   {
-    const perf = deps.perf();
     const mid0 = dataAtStart.meta.map_id || 0;
     const mq0 = mid0 ? ('id=' + mid0) : ('name=' + encodeURIComponent(dataAtStart.meta.map_name || ''));
     const perfMapResolveAt = perf ? performance.now() : 0;
@@ -111,7 +112,6 @@ export async function buildSessionWorld(deps: SessionWorldDeps, build: WorldBuil
   else if (!restoring && deps.cam() === 'free') { deps.clampCameraTarget(); deps.constrainFreeCameraAltitude(); }
   setStage('map-assets');
   diag?.setSubstage('map-assets');
-  const perf = deps.perf();
   const perfMapAt = perf ? performance.now() : 0;
   try {
     await deps.loadMapImage(build.signal, (stage) => {

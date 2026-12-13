@@ -30,6 +30,11 @@ installPreloadErrorRecovery()
 const previewHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
 
 async function bootstrap() {
+  if (import.meta.env.MODE === 'windows-testing') {
+    const { connectReplayLab } = await import('./testing/bridge.js')
+    const { createReplayAutomation } = await import('./testing/replayAutomation.js')
+    await connectReplayLab(createReplayAutomation)
+  }
   if (!isAndroidApp() && hasAuthReturn()) await useAuth().initPromise
 
   const previewParams = new URLSearchParams(window.location.search)

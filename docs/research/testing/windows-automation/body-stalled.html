@@ -1,0 +1,69 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>3D 回放诊断报告 · WoTBTools</title><style>
+:root{--ink:#182e33;--muted:#52686c;--paper:#fff;--border:#dce3df;--accent:#00675c;--wash:#e6f4ef;--warn:#844509;--fail:#a82e26}
+*{box-sizing:border-box}body{margin:0;background:#f1f4f1;color:var(--ink);font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,.head{max-width:1240px;margin:auto;padding:24px clamp(14px,3.5vw,44px)}header{background:#143136;color:white;border-top:5px solid #4ad6ad}
+header p{color:#c7dad9;margin:5px 0 0}.kicker{letter-spacing:.14em;color:#84e2c6;font-size:12px;font-weight:700}h1{font-size:clamp(24px,3vw,34px);margin:8px 0;line-height:1.3}
+h2,h3,h4{line-height:1.4;margin:0 0 10px}h2{font-size:23px}h3{margin-top:24px;font-size:18px}h4{margin-top:18px}
+p{margin:8px 0;color:var(--muted)}code{font:13px/1.4 Consolas,monospace;overflow-wrap:anywhere}
+article{background:var(--paper);border:1px solid var(--border);border-radius:12px;padding:clamp(14px,2.4vw,28px);margin-bottom:22px}
+.flex,nav{display:flex;flex-wrap:wrap;align-items:center;gap:10px}nav{margin:0 0 18px}a{color:var(--accent);text-underline-offset:3px}
+nav a{background:white;padding:5px 11px;border:1px solid var(--border);border-radius:6px;text-decoration:none}
+.tag{display:inline-block;border-radius:5px;padding:3px 9px;font-size:13px;font-weight:600;vertical-align:middle}.ok{background:var(--wash);color:var(--accent)}.warn{background:#fff1d9;color:var(--warn)}.fail{background:#ffebe9;color:var(--fail)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:18px 0}.grid div{padding:12px 16px;background:#f2f6f5;border-left:3px solid #288a78}
+.grid small{color:var(--muted)}.grid b{display:block;overflow-wrap:anywhere;font-size:clamp(17px,1.65vw,21px)}
+.scroll{overflow:auto;max-height:420px;margin:12px 0}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap;text-align:right}
+th,td{padding:10px 12px;border-bottom:1px solid var(--border)}th{background:#edf3f1;color:#354e51;position:sticky;top:0;z-index:1}td:first-child,th:first-child{text-align:left}tr:hover{background:#f5faf7}
+details{border-top:1px solid var(--border);padding:12px 0}summary{cursor:pointer;color:var(--accent);font-weight:600}
+summary:focus-visible,a:focus-visible{outline:3px solid #16887b;outline-offset:4px}.notice{background:#fff6e7;color:#744308;padding:12px 15px;margin:12px 0}
+.track{height:9px;background:#e7efec;min-width:150px;border-radius:3px;overflow:hidden}.track i{display:block;height:100%;background:#14786d}
+dl{display:grid;grid-template-columns:minmax(90px,1fr) 5fr;gap:8px 18px}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}footer{color:var(--muted);font-size:13px;padding:4px 0 30px}
+@media(max-width:600px){.grid{grid-template-columns:1fr 1fr;gap:8px}.grid div{padding:9px}main{padding:14px 9px}dl{grid-template-columns:1fr;gap:4px}dd{margin-bottom:8px}}
+@media print{body{background:white}header{background:white;color:var(--ink)}nav{display:none}.scroll{max-height:none;overflow:visible}table{font-size:10px;white-space:normal}th,td{padding:4px}}
+</style></head><body>
+<header><div class="head"><div class="kicker">WOTBTOOLS　/　WINDOWS　·　REPLAY LAB</div><h1>3D 回放诊断报告</h1>
+<p>内部测试构建　·　1 个任务　·　离线报告</p></div></header><main>
+
+<article id="r0">
+  <h2 class="flex">单场对照 · 后台 <span class="tag fail">停滞</span> <span class="tag warn">受控故障</span></h2>
+  <p><code>7b3b01d7-4565-44f4-886a-c532e0b98571</code>　ultra · 1× · 1280 × 720 · DPR 1 · continuous-test · passive</p>
+  <div class="grid"><div><small>完成场次</small><b>0 / 1</b></div><div><small>最后阶段</small><b>加载地图</b></div><div><small>末场已播秒数</small><b>—</b></div><div><small>停止时在途请求</small><b>1</b></div><div><small>降级资源</small><b>0</b></div><div><small>事件记录缺口</small><b>0</b></div></div>
+  <div class="notice">第 1 场 · 加载超时　正文停滞
+    </div>
+  <div class="scroll"><table><thead><tr><th>资源</th><th>场次</th><th>路径</th><th>尝试</th><th>阶段</th><th>已收 / 总字节</th><th>最后进度 ms</th><th>结果</th></tr></thead>
+<tbody><tr><td><code>/map/amigosville/scenery.glb</code></td><td>1</td><td>native</td><td>1</td><td>正文传输</td><td>4 / 64</td><td>0.8</td><td>pending</td></tr></tbody></table></div>
+  <h3>逐场播放与资源趋势</h3>
+  <p>稳定窗口取相对回放时钟 [5, 15) 秒。柱长表示进程树私有提交中位数，横向滚动可查看全部指标。</p>
+  <div class="scroll"><table><thead><tr><th>场次 / 来源</th><th>结果</th><th>首帧 ms</th><th>首画面 ms</th><th>已播 s</th><th>画面</th><th>P95 ms</th><th>私有 MiB</th><th>相对趋势</th><th>GPU 专用 MiB</th></tr></thead>
+<tbody><tr><td>1 · r0</td><td><span class="tag fail">停滞</span></td><td>—</td><td>—</td><td>—</td><td>未确认</td><td>—</td><td>—</td><td>—</td><td>—</td></tr></tbody></table></div>
+  <h3>场次详情</h3><details id="s-0-1-1">
+    <summary>第 1 场 · replay-001　尝试 1　<span class="tag fail">停滞</span></summary>
+    <p>清单 SHA-256　<code>09bd036264e04ef72237c84e23077885cab18783c92cba20f81bd45b2eb622f4</code><br>解析 SHA-256　<code>09bd036264e04ef72237c84e23077885cab18783c92cba20f81bd45b2eb622f4</code></p>
+    <p>来源 r0 · 会话 1 · 时钟 — · 起止 — – — s · 最后位置 — s · 暂停 0 次 · 跳转 0 次</p>
+    <p>短观察 · 0 次画面采样 · 变化未确认 · 0 个播放帧样本</p>
+    <p class="notice">稳定窗口不可比　visual-unavailable</p>
+
+    <h4>加载时间线</h4><div class="scroll"><table><thead><tr><th>进入阶段</th><th>距选择 ms</th><th>相对位置</th></tr></thead>
+<tbody><tr><td>replay-read</td><td>281.2</td><td><div class="track"><i style="width:26.4%"></i></div></td></tr><tr><td>replay-parse</td><td>301.9</td><td><div class="track"><i style="width:28.3%"></i></div></td></tr><tr><td>map-resolve</td><td>1025.1</td><td><div class="track"><i style="width:96.2%"></i></div></td></tr><tr><td>map-assets</td><td>1065.5</td><td><div class="track"><i style="width:100.0%"></i></div></td></tr></tbody></table></div>
+    <div class="scroll"><table><thead><tr><th>计时项</th><th>状态</th><th>耗时 ms</th></tr></thead>
+<tbody><tr><td>workspace.cache</td><td>miss</td><td>—</td></tr><tr><td>file.arrayBuffer</td><td>complete</td><td>1.6</td></tr><tr><td>replay.digest</td><td>complete</td><td>1.9</td></tr><tr><td>json.cache</td><td>miss</td><td>—</td></tr><tr><td>first.worker.roundtrip</td><td>complete</td><td>378.2</td></tr><tr><td>first.wasm.ready</td><td>complete</td><td>17.6</td></tr><tr><td>first.parse</td><td>complete</td><td>343.2</td></tr><tr><td>first.worker.unattributed</td><td>complete</td><td>17.4</td></tr><tr><td>first.json.parse</td><td>complete</td><td>5.8</td></tr><tr><td>pitchLimits.wait</td><td>complete</td><td>66.6</td></tr><tr><td>second.worker.roundtrip</td><td>complete</td><td>262.9</td></tr><tr><td>second.wasm.ready</td><td>complete</td><td>0.0</td></tr><tr><td>second.parse</td><td>complete</td><td>261.3</td></tr><tr><td>second.worker.unattributed</td><td>complete</td><td>1.6</td></tr><tr><td>json.parse</td><td>complete</td><td>5.3</td></tr><tr><td>validation</td><td>complete</td><td>0.6</td></tr><tr><td>enrichment</td><td>complete</td><td>0.0</td></tr><tr><td>map-resolution</td><td>complete</td><td>17.0</td></tr><tr><td>terrain.meta.fetch</td><td>complete</td><td>28.2</td></tr><tr><td>terrain.meta.body-json-aggregate</td><td>complete</td><td>2.4</td></tr><tr><td>terrain.bin.fetch</td><td>complete</td><td>52.4</td></tr><tr><td>terrain.bin.body</td><td>complete</td><td>100.4</td></tr><tr><td>terrain.pair-check-aggregate</td><td>complete</td><td>0.6</td></tr><tr><td>terrain.decode</td><td>complete</td><td>1.9</td></tr><tr><td>map.fetch</td><td>skipped</td><td>—</td></tr><tr><td>map.body</td><td>skipped</td><td>—</td></tr><tr><td>map.texture-decode-aggregate</td><td>skipped</td><td>—</td></tr></tbody></table></div>
+    <h4>稳定窗口与全场采样</h4>
+    <p>内存以 MiB 显示，纹理和几何体按数量统计。峰值取自同一时刻的采样合计。</p>
+    <p>系统采样 10 次 · 进程树不完整 0 次 · 逾期 0 次 · 画面探测失败 0 次</p>
+    <div class="scroll"><table><thead><tr><th>指标</th><th>P50</th><th>P95</th><th>采样峰值</th><th>峰时 s</th><th>结束前</th><th>距结束 s</th><th>有效样本</th><th>覆盖率</th><th>缺失原因</th></tr></thead>
+<tbody><tr><td>进程树私有提交</td><td>—</td><td>—</td><td>825.8</td><td>2.8</td><td>765.7</td><td>1.4</td><td>0</td><td>0%</td><td>visual-unavailable</td></tr><tr><td>进程树工作集</td><td>—</td><td>—</td><td>936.0</td><td>2.8</td><td>873.4</td><td>1.4</td><td>0</td><td>0%</td><td>visual-unavailable</td></tr><tr><td>GPU 专用归属</td><td>—</td><td>—</td><td>151.8</td><td>2.8</td><td>147.0</td><td>1.4</td><td>0</td><td>0%</td><td>visual-unavailable</td></tr><tr><td>GPU 共享归属</td><td>—</td><td>—</td><td>31.8</td><td>0.3</td><td>30.9</td><td>1.4</td><td>0</td><td>0%</td><td>visual-unavailable</td></tr><tr><td>JS 堆</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0%</td><td>visual-unavailable</td></tr><tr><td>纹理数</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0%</td><td>visual-unavailable</td></tr><tr><td>几何体数</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0%</td><td>visual-unavailable</td></tr></tbody></table></div>
+    <p>实际提交间隔 P50 / P95 / P99 为 — / — / — ms。
+    ≥50 ms 有 0/0 帧，≥100 ms 有 0/0 帧。</p>
+    <p>最后一次任务采样　地图 — · 车模 — · 场景 0 · 解析 worker 0</p>
+    <p>渲染循环　回调 4344 次 · 最后回调阶段 加载地图 · 页面 visible · 页面错误 0 次</p>
+
+
+
+  </details>
+  <details><summary>异常与未完成请求　2 / 30</summary><div class="scroll"><table><thead><tr><th>资源</th><th>场次</th><th>路径</th><th>尝试</th><th>阶段</th><th>已收 / 总字节</th><th>最后进度 ms</th><th>结果</th></tr></thead>
+<tbody><tr><td><code>/map/amigosville/scenery.glb</code></td><td>1</td><td>native</td><td>1</td><td>正文传输</td><td>4 / 64</td><td>0.8</td><td>shutdown</td></tr><tr><td><code>/map/amigosville/decals.json</code></td><td>1</td><td>native</td><td>1</td><td>已接收</td><td>0 / 0</td><td>11.2</td><td>http-404</td></tr></tbody></table></div></details>
+  <details><summary>运行环境与证据范围</summary><dl><dt>渲染器</dt><dd>—</dd><dt>设备</dt><dd>Intel(R) Core(TM) i9-14900HX</dd><dt>系统</dt><dd>10.0.26300</dd><dt>Electron</dt><dd>45.6.1</dd><dt>构建</dt><dd>04e5cff98bd117fa79659aabd2fbb66ed79f44d6 · 工作树有改动</dd><dt>内部包</dt><dd>09f777de279ed57135e2814b1e389cc5aa113dbe986201895dfa5c09c96a6a05</dd><dt>WASM</dt><dd>v0.5.8</dd><dt>资产</dt><dd>11.22.0</dd><dt>资产摘要</dt><dd>sha256:04273b7c7541491232de60a74b4c31c7c73e746f87aa6e1e72b57b0b58947564</dd><dt>可见 / 聚焦 / 最小化</dt><dd>19 / 0 / 0 次，共 19 次采样</dd><dt>遮挡调度</dt><dd>启用 Chromium 遮挡窗口持续调度</dd><dt>缓存</dt><dd>fresh-profile</dd><dt>系统采样</dt><dd>2000 ms</dd><dt>已确认清理</dt><dd>是</dd></dl></details>
+  </article>
+<footer>“—” 表示未取得有效读数。工作集与显存归属可能重复计数。分位数采用最近秩法，按实际提交间隔统计长帧。前台、后台和无窗口结果分别解释，单次增长不能证明泄漏。</footer>
+</main></body></html>

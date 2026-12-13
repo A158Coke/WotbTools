@@ -39,6 +39,7 @@ import { useSceneAnnotations } from '../composables/useSceneAnnotations.js'
 import { buildKillTicks, buildShotTicks, findNextShotTime, findPrevShotTime, rosterRideTarget } from '../utils/playbackShortcuts.ts'
 import { usePlaybackTransport } from '../composables/usePlaybackTransport.js'
 import { useSceneActivity } from '../composables/useSceneActivity'
+import { replayLab } from '../testing/bridge.js'
 import { useSceneFlyControls } from '../composables/useSceneFlyControls.js'
 import { detectWebGL } from '../scene/webglSupport.js'
 import { mapLabel } from '../utils/helpers.js'
@@ -124,7 +125,7 @@ const transport = usePlaybackTransport({
   rideVehicle,
   isFlyMode: () => store.cam === 'free',
 })
-const renderActive = useSceneActivity(() => props.active)
+const renderActive = replayLab?.continuous ? computed(() => props.active) : useSceneActivity(() => props.active)
 const fly = useSceneFlyControls({
   setFlySpeed: (n) => S.sceneApi?.setFlySpeed(n),
   isActive: () => renderActive.value,
