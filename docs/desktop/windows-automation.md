@@ -138,3 +138,33 @@ node $cli report --compare $singleRun $quickRun $fullRun --out "$root\comparison
 `headers-pending` 在响应头前停住，原生请求与系统回退分别记录。`body-stalled` 返回响应头和少量字节后挂起。`fail-once` 只让一次请求返回 503。`process-exit`、`missing-metric` 和 `minimize` 不填 `assetPath`，依次用于退出当前 renderer、缺失显存读数以及复测最小化行为。检查应用默认隐藏策略时设置 `activityPolicy: "product-default"`。故障组不并入正常性能统计。
 
 **分享前只使用新的 `--out` 目录并复核内容。** 禁止把整个运行目录打包。`input-map.private.json` 含原始路径，`task.private.json` 含本次控制凭据，profile、截图、崩溃文件和原始日志均留在本机。公开样本的实测结果和限制见[验收记录](../research/testing/windows-automation/verification.md)。
+
+## Playwright 界面交互验证
+
+按上方准备步骤构建内部客户端。短测试直接使用仓库中的公开清单第 3 份和第 5 份，无需下载其余八份。首次运行建议选择新的输出目录。
+
+```powershell
+npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$root\ui"
+```
+
+默认顺序执行下表全部用例，每例重新创建工作进程、客户端和用户目录。追加 `--case startup` 可单跑启动预检，其他用例使用同名参数。追加 `--software` 请求 SwiftShader，与普通 Windows CI 的配置一致。报告保存 WebGL 实际渲染器，软件渲染只验证功能。
+
+| 用例 | 必须观察到的结果 |
+| --- | --- |
+| `startup` | 包内主窗口、入口文件、独立 profile、文件控件、未登录状态、窄桥接、截图、回环监听及关闭 |
+| `worker-exit` | 启动契约已核对后主动退出 Playwright worker，Job 回收进程，保留部分报告并确认监听消失 |
+| `import-and-play` | 点击选择文件按钮，经 HTML filechooser 导入两份回放，选择场次，切换 3D，核对画面和时钟，再点击暂停、恢复 |
+| `select-while-loading` | 第一场场景请求停在响应头前时点击另一场。旧会话取消，第二场身份、时钟、画面持续正确 |
+| `cancel-and-reopen` | 加载时打开文件管理并确认清空，然后重新导入和选场，等待新会话播放 |
+| `failure-and-retry` | 故障只命中一次。场景正文停止推进，等待产品自身的 120 秒保护触发阻断错误，通过界面重试并核对恢复 |
+| `degraded-retry` | 一次 HTTP 503 使可降级资源失败。先验证仍能播放，再展开降级详情、重试资源并确认请求恢复 |
+| `quality-apply` | 在真实设置中由 low 改到 mid 并保存，核对 UI、渲染器配置、分辨率策略、新场景代次和画面 |
+| `timeout-evidence` | 原生请求超时后系统回退仍在等响应头，保存对应请求编号、阶段、局部截图和诊断材料 |
+
+测试仅以 `manual` 模式运行。真实控件产生动作，断言从点击前记录的事件位置向后查找，核对输入、来源、实际解析摘要、尝试、场景代次、真实地图下载与解码、时钟和提交序号。清空后界面可能保留 3D 模式，此时直接以重新选场的点击为准。无账户的本地实例通常会自动起播；如果显示开始按钮，则通过按钮启动。
+
+使用 `@playwright/test` 的 [Electron 接口](https://playwright.dev/docs/api/class-electron) 和已校验的发行 Electron。启动入口必须为 `npm run test:e2e`，由监督器先将测试进程纳入 Windows Job。Playwright 的启动器进程和 Electron 主进程可能不同，结合宿主握手、PID 与创建时间核实采样归属。仅内部交互测试允许临时回环调试连接。普通包不依赖 Playwright，不对安装向导或原生文件对话框作本套测试的覆盖声明。
+
+`runs/<runId>` 保存私有原始材料。`evidence/<case>/<runId>` 是按清单导出的验收材料，包含 `result.json`、启动契约、脱敏汇总、离线报告和安全区域的截图。失败时 `failure.json` 提供事件时刻、场次、尝试、错误分类、有限日志类别及截图或不可用原因。默认禁用 trace、视频和全窗口截图。CI 只上传 `evidence`，保留七天。
+
+故障用例按预期证据判定。`worker-exit` 的受测任务记录为 `crashed`，`timeout-evidence` 记录为 `stalled`，外层用例必须另行核实预定故障和清理结果。遇到环境不可用、断言失败、页面不支持或缺少必要证据时，命令以非零退出，保留首轮失败。常规 CI 不执行十场或五十场长测。

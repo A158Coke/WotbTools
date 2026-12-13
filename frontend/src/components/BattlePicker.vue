@@ -107,6 +107,7 @@ onDeactivated(() => setOpen(false))
         <button
           type="button"
           class="picker-trigger"
+          :data-selected-value="modelValue"
           aria-haspopup="listbox"
           :aria-expanded="open"
           :aria-label="`${ariaLabel}: ${selected ? selected.label : ''}`"

@@ -280,6 +280,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const epoch = ++sessionEpoch
     stopTimer()
     const signal = renewAssetRequests()
+    if (replaySource?.file) replayLab?.beginSettingsBuild(replaySource.file as File, signal, epoch)
     store.settingsPhase = 'building'
     store.settingsError = ''
     const current = () => epoch === sessionEpoch && !deps.destroyed()

@@ -232,7 +232,11 @@ assert affected("deploy/check-production-freshness.sh") == {
 # unit tests; replay-facts feed wotb-core/wotb-web (already ai_service); settings-ci.xml
 # is the maven settings of three owner workflows; name/crew data feed wotb-core and
 # common/python. frontend/src/** stays out of android (see the pin note above).
-assert affected("common/fixtures/replays/random-battle-example.wotbreplay") == {"frontend", "business_api"}
+assert affected("common/fixtures/replays/random-battle-example.wotbreplay") == {"frontend", "business_api", "windows"}
+for path in ("common/assets/onboarding/replay-2.wotbreplay", "frontend/src/components/ReplayWorkspace.vue",
+             "frontend/src/scene/playback/renderLoop.ts", "frontend/src/testing/replayAutomation.ts",
+             "desktop/windows/testing/e2e/replay-interaction.spec.mjs"):
+    assert "windows" in affected(path), path
 assert affected("common/fixtures/hall-of-fame/training-room-example.wotbreplay") == {"frontend"}
 assert affected("common/fixtures/tabular/csv/x.csv") == {"frontend", "business_api"}
 assert affected("common/fixtures/tournament/csv/x.csv") == {"frontend", "business_api"}

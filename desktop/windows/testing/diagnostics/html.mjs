@@ -96,7 +96,7 @@ function renderRun(run, index) {
   const max = Math.max(1, ...run.scenes.map(s => s.metrics.privateCommitBytes.stable.p50 ?? 0))
   const issues = run.scenes.reduce((n, s) => n + (s.degradedCount ?? 0), 0)
   return `<article id="r${index}">
-  <h2 class="flex">${label(run.scenario)} · ${label(cfg.mode)} ${badge(run.outcome)} ${run.synthetic ? '<span class="tag warn">受控故障</span>' : ''}</h2>
+  <h2 class="flex">${label(run.interaction?.name ?? run.scenario)} · ${label(cfg.mode)} ${badge(run.outcome)} ${run.synthetic ? '<span class="tag warn">受控故障</span>' : ''}</h2>
   <p><code>${esc(run.runId)}</code>　${esc(cfg.quality)} · ${cfg.speed}× · ${cfg.width} × ${cfg.height} · DPR ${cfg.dpr} · ${esc(cfg.activityPolicy)} · ${esc(cfg.instrumentationProfile)}</p>
   <div class="grid">${[['完成场次', run.completed + ' / ' + run.total], ['最后阶段', last?.lastStage], ['末场已播秒数', num(last?.lastProgress?.elapsedReplaySec)],
     ['停止时在途请求', run.pending.length], ['降级资源', issues], ['事件记录缺口', run.gapCount]].map(([k, v]) => `<div><small>${k}</small><b>${label(v)}</b></div>`).join('')}</div>

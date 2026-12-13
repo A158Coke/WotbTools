@@ -55,6 +55,7 @@ function buildScene(row, task, target) {
       case 'identity.verified': state.observedReplaySha256 = sha(p.observedReplaySha256); break
       case 'load.stage':
         if (p.stage === 'cancelled' || p.stage === 'failed') {
+          if (task.scenario === 'manual' && p.stage === 'failed') state.outcome = 'failed'
           state.failureStage = code(p.stageAtFailure)
           state.failureCode = code(p.code)
         } else state.lastStage = code(p.stage)
@@ -122,6 +123,9 @@ function buildScene(row, task, target) {
           p.camera !== state.scene.camera)) state.invalid = 'settings-changed'
         progress.push({ at, elapsed: p.elapsedReplaySec, ...fields(p, 'jsHeapUsedBytes textures geometries') })
         break
+      case 'selection.cancelled':
+        if (task.scenario === 'manual') state.outcome ??= 'cancelled'
+        break
       case 'selection.finished':
         if (!state.natural) state.lastStage = event
         if (proof.problem() || (target.natural && !state.natural)) state.outcome = 'incomplete-evidence'
@@ -144,6 +148,13 @@ function buildScene(row, task, target) {
 
   function finish(samples, terminal, gap, nextSamples) {
     const problem = proof.problem()
+    if (task.scenario === 'manual') {
+      // Interactive tests can pause, retry or rebuild settings. They have no uninterrupted timing window.
+      state.invalid = 'manual-interaction'
+      if (!state.outcome && proof.identified && proof.submitted && proof.observations && proof.progressions >= 2) {
+        state.outcome = state.degradedCount ? 'completed-degraded' : 'completed'
+      }
+    }
     state.outcome ??= success(terminal) ? 'incomplete-evidence' : terminal
     if (state.committedMs == null || problem || !state.scene) state.invalid ??= problem ?? 'missing-stage'
     if (state.pauseCount || state.seekCount) state.invalid ??= 'interrupted'
@@ -203,6 +214,9 @@ export async function analyze(dir) {
   for await (const row of observations(dir, manifest, gap)) {
     const { event, payload: p, producer } = row
     const key = ownerKey(row)
+    if (task.scenario === 'manual' && event === 'interaction.finished' && producer === 'supervisor') {
+      result.interaction = { name: code(manifest.caseId), ...fields(p, 'phase outcome category', code) }
+    }
     if (event === 'clock.mapping') result.clocks[p.producer] = fields(p, 'offsetMs uncertaintyMs')
     if (event === 'diagnostic.gap') gap({ reason: code(p.reason), producer })
     if (event === 'asset.version') {
@@ -273,6 +287,7 @@ export async function analyze(dir) {
     }
     if (event === 'cleanup.disposed') result.disposed = fields(p.pending, 'canonicalWorkerRequests heavyEntries scenePending canonicalPending')
     if (event === 'host.gone') result.hostExitCode = numeric(p.exitCode)
+    if (event === 'worker.gone') result.workerExitCode = numeric(p.exitCode)
     if (event === 'run.finished') terminal = p
   }
   if (!stopping) { result.pending = pending(); result.parsePending = [...parsing.values()] }
@@ -290,7 +305,14 @@ export async function analyze(dir) {
     samples.get(key) ?? [], result.execution, dataGap, samples.get(all[i + 1]?.[0]),
   ))
   result.completed = result.scenes.filter(s => success(s.outcome)).length
-  if (success(result.execution) && (result.completed !== result.total || !result.cleanup ||
+  if (result.interaction) {
+    result.total = 1
+    result.completed = Number(result.interaction.outcome === 'passed' && success(result.execution))
+    if (success(result.execution) && (!result.completed || !result.cleanup || result.workerExitCode !== 0 ||
+       (result.interaction.name !== 'startup' && !result.scenes.some(s => success(s.outcome))))) {
+      gap({ reason: 'unproven-interaction' })
+    }
+  } else if (success(result.execution) && (result.completed !== result.total || !result.cleanup ||
       !result.scenes.every((s, i) => s.selectionId === i + 1 && s.expectedReplaySha256 === s.observedReplaySha256 &&
       s.firstSubmittedMs != null && s.firstVisualMs != null))) gap({ reason: 'unproven-completion' })
   if (result.synthetic && !result.faultHit) gap({ reason: 'fault-not-hit' })

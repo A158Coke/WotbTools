@@ -99,7 +99,8 @@ export function frameProbe(owner: Owner, send: Emit) {
         renderer, vendor, hardware: hardwareAdapter(renderer),
         width: innerWidth, height: innerHeight, dpr: devicePixelRatio, pixelRatio: s.renderer.getPixelRatio(),
         bufferWidth: gl.drawingBufferWidth, bufferHeight: gl.drawingBufferHeight,
-        quality: s.store.qualityKey, camera: s.store.cam, position: s.camera?.position.toArray(),
+        quality: s.store.qualityKey, effectiveQuality: s.QKEY, maxDpr: s.Q.maxDpr,
+        camera: s.store.cam, position: s.camera?.position.toArray(),
         mapKey: s.store.mapKey, sceneEpoch: s.session.sessionEpoch(),
       })
     }

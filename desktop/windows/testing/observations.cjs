@@ -15,7 +15,7 @@ const safeFields = new Set((
   'pending durationMs status visibility hidden sceneActive workspace hasClock map vehicles canonicalState loop ticks lastTickMs errors ' +
   'canonicalWorkerRequests sharedParser workerRequests cachedJsonEntries heavyEntries scenePending canonicalPending ' +
   'active waiting draining templates startRawSec endRawSec rawTimeSec playing renderSequence lastRenderAt ' +
-  'renderer vendor hardware width height dpr pixelRatio bufferWidth bufferHeight quality camera position mapKey ' +
+  'renderer vendor hardware width height dpr pixelRatio bufferWidth bufferHeight quality effectiveQuality maxDpr camera position mapKey ' +
   'issues key clock elapsedReplaySec speed pauseReason jsHeapUsedBytes textures geometries visualSamples ' +
   'visualChanged rangeRevision valid colors fingerprint changed capturedAt probeMs wallMs pausedMs durationSec ' +
   'samples progress commandId tailSubmitted elapsed renderBehaviorModified frames interrupted truncated'

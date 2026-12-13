@@ -14,6 +14,7 @@ jobs:
     env:
       BUILD_COMMIT: ${{ inputs.head_sha }}
       WINDOWS_OUTPUT: ${{ github.workspace }}/windows-out
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -55,3 +56,20 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+      - name: Build isolated replay client with the verified release runtime
+        shell: pwsh
+        run: |
+          $version = node -p "require('./desktop/windows/release/runtime.cjs').electronVersion"
+          node desktop/windows/testing/build.mjs "$env:RUNNER_TEMP/electron-v$version-win32-x64.zip" "$env:RUNNER_TEMP/replay-client"
+      - name: Test real Windows replay interactions with a supervised worker
+        id: replay_ui
+        shell: pwsh
+        run: npm --prefix desktop/windows run test:e2e -- --build "$env:RUNNER_TEMP/replay-client" --out "$env:RUNNER_TEMP/replay-e2e" --software
+      - name: Upload sanitized Windows interaction receipts
+        if: ${{ !cancelled() && steps.replay_ui.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-replay-evidence-${{ inputs.head_sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/replay-e2e/evidence/
+          if-no-files-found: error
+          retention-days: 7

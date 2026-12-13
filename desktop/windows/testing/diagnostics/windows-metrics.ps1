@@ -134,6 +134,7 @@ try {
     $pulse = $snapshot
     $active = $snapshot | ConvertFrom-Json
     if ($active.stop) { break }
+    if ($task.interaction -and !$active.clientPid) { Start-Sleep -Milliseconds 150; continue }
     $started = $clock.Elapsed.TotalMilliseconds
     $next = $started + $task.task.sampleMs
     try {
