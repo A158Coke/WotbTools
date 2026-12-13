@@ -2,6 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { bindLoadDiagnostics, createLoadDiagnosticsTracker, getLoadDiagnostics } from './loadDiagnostics.ts'
 
 describe('loadDiagnostics (单次加载精准诊断)', () => {
+  it('同路径并发与重试互不覆盖，旧任务迟到的结束不会释放新任务', () => {
+    const diag = createLoadDiagnosticsTracker()
+    const a = diag.track('terrain', '/same')
+    const b = diag.track('terrain', '/same')
+    diag.updateBytes(b, 8, 10)
+    expect(diag.snapshot().inFlight.map(row => row.loaded)).toEqual([0, 8])
+    diag.finish(a)
+    expect(diag.snapshot().inFlight[0].loaded).toBe(8)
+    diag.reset()
+    diag.track('terrain', '/same')
+    diag.finish(b)
+    expect(diag.snapshot().inFlightCount).toBe(1)
+  })
+
   it('记录在途资产字节进度并在超时时输出精准位置和进度明细', () => {
     let t = 1000
     const diag = createLoadDiagnosticsTracker(() => t)

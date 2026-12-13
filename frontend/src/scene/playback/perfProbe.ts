@@ -1,5 +1,6 @@
 import type { WebGLRenderer } from 'three'
 import { createPerf } from './perf.ts'
+import { replayLab } from '../../testing/bridge.js'
 import { createGpuFrameTracker } from './gpuTimer.ts'
 import { AGENT_WASM_COMMIT, AGENT_WASM_RELEASE } from '../../api/agent-replay-facets.js'
 import { isAndroidRuntime } from '../../platform/runtime.js'
@@ -143,8 +144,8 @@ export function installUploadTracking(
 }
 
 export function createPerfProbe(deps: PerfProbeDeps): PerfProbeHandle {
-  const PERF = typeof window !== 'undefined'
-    && new URLSearchParams(window.location.search).has('perf');
+  const PERF = replayLab?.detailed ?? (typeof window !== 'undefined'
+    && new URLSearchParams(window.location.search).has('perf'));
   const perf = PERF ? createPerf() : null;
   let uploadContext: WebGLRenderingContext | WebGL2RenderingContext | null = null
   let uploadStats = { bufferDataCalls: 0, bufferDataBytes: 0, bufferSubDataCalls: 0, bufferSubDataBytes: 0 }

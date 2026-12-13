@@ -95,6 +95,8 @@ Wargaming ASIA/EU/NA 登录使用 Keycloak 的 `WG_APPLICATION_ID`；backend 不
 
 真实回放 CI fixture 位于 `common/fixtures/replays/*.wotbreplay`；本地可用 gitignored `common/data/*.wotbreplay` 扩展样本。
 
+Windows 内部 3D 连播、请求停滞复现、进程树采样及脱敏报告见 [Windows 回放自动化](desktop/windows-automation.md)。在独立目录构建并启动测试宿主。普通发行包只包含产品入口。
+
 ---
 
 ## 硬性约定

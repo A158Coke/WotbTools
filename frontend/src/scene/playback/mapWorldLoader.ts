@@ -10,6 +10,7 @@ import { loadMapGrass } from './mapWorldGrass.js'
 import { assembleMapScenery } from './mapAssets.js'
 import { ASSET_CONCURRENCY, createAssetSlots, mapLimit } from './util.js'
 import { assetProvider } from '../assetProvider.js'
+import { replayLab } from '../../testing/bridge.js'
 import { createLoadProgress, readAssetBuffer, withAssetProgress } from '../loadProgress.js'
 import { disposeTexture } from '../materialDispose.js'
 import { decodeTextureFromResponse } from '../textureDecode.js'
@@ -59,7 +60,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
     try {
       if (signal.aborted) return
       const DEBUG = deps.debug
-      const perf = deps.perf()
+      const perf = replayLab?.loadTimings(parentSignal, deps.perf()) ?? deps.perf()
       if (DEBUG) debugWindow.__destructStage = 'map-load'
       const epoch = deps.sessionEpoch()
       const diagnosticEpoch = perf?.epoch
@@ -103,9 +104,14 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
             if (!stale()) { onBytes?.(loaded, total); touchProgress(); if (trackKey) diag?.updateBytes(trackKey, loaded, total) }
           }, signal)
           signal.throwIfAborted()
-          const gltf = await parsePlaybackGltf(bytes, THREE.LoaderUtils.extractUrlBase(response.url || url), signal, touchProgress)
-          if (!gltf.scene) throw new Error('GLTF scene missing')
-          return gltf
+          const parsed = replayLab?.parse(response, 'scenery.gltf')
+          let success = false
+          try {
+            const gltf = await parsePlaybackGltf(bytes, THREE.LoaderUtils.extractUrlBase(response.url || url), signal, touchProgress)
+            if (!gltf.scene) throw new Error('GLTF scene missing')
+            success = true
+            return gltf
+          } finally { parsed?.(success) }
         } finally { if (trackKey) diag?.finish(trackKey) }
       }
 
@@ -167,7 +173,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
                 const mapDecodeAt = perf ? performance.now() : 0
                 const texture = await decodeTexture(resp, mapUrl, { flipY: true, trackKey, onBytes: (loaded, total) => progress.update('map', loaded, total) })
                 if (perf && !stale()) {
-                  perf.event({ stage: 'map.body', durationMs: 0, status: 'complete' }, diagnosticEpoch)
+                  perf.event({ stage: 'map.body', durationMs: null, status: 'not-separately-measured' }, diagnosticEpoch)
                   perf.event({ stage: 'map.texture-decode-aggregate', durationMs: performance.now() - mapDecodeAt }, diagnosticEpoch)
                 }
                 if (stale()) { disposeTexture(texture); return }

@@ -4,7 +4,7 @@ const { join } = require('node:path')
 const { serveBundle } = require('./protocol.cjs')
 const { site, offline, allowsNavigation, externalLink, protectSiteDocument, preferWindowsGpu } = require('./hosted-policy.cjs')
 
-function start({ visible = true, desktop = null, dataPath, configureTestSession } = {}) {
+function start({ visible = true, desktop = null, dataPath, configureTestSession, instance } = {}) {
   preferWindowsGpu(process.platform, app.commandLine)
   const release = require('./package.json').windowsRelease
   const preview = release && release.track !== 'stable'
@@ -20,7 +20,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
     app.quit()
     return Promise.resolve({ onlineReady: Promise.resolve() })
   }
-  app.setAppUserModelId(release?.appId ?? 'com.wotbtools.windows.preview')
+  app.setAppUserModelId(instance?.appId ?? release?.appId ?? 'com.wotbtools.windows.preview')
   app.enableSandbox()
   protocol.registerSchemesAsPrivileged([{
     scheme: 'wotbtools',
@@ -41,7 +41,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
     const send = (url, options) => transport.fetch(String(url), { ...options, credentials: 'omit', redirect: 'error' })
     if (desktop) {
       const { serveOnline } = require('./desktop-transport.cjs')
-      web.protocol.handle('wotbtools', request => serveOnline(bundle, request, url => net.fetch(url), desktop, send))
+      web.protocol.handle('wotbtools', request => serveOnline(bundle, request, url => net.fetch(url), desktop, send, instance?.transport))
       web.webRequest.onBeforeRequest((details, respond) => {
         const url = URL.parse(details.url)
         const data = url?.protocol === 'wotbtools:' && /^\/(api|agent-assets)\//.test(url.pathname)
@@ -67,15 +67,16 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
       const window = new BrowserWindow({
         title: hosted ? (release ? 'WoTBTools' : 'WoTBTools Windows Preview') : 'WoTBTools 本地回放',
         icon: join(__dirname, 'icon.ico'),
-        show: visible, focusable: visible, skipTaskbar: !visible,
-        width: 1280, height: 720, useContentSize: true,
+        show: visible && !instance, focusable: visible, skipTaskbar: !visible,
+        width: instance?.width ?? 1280, height: instance?.height ?? 720, useContentSize: true,
         webPreferences: {
           session: hosted ? web : local,
           ...(hosted && desktop ? {
-            preload: join(__dirname, 'desktop-preload.cjs'),
+            preload: instance?.preload ?? join(__dirname, 'desktop-preload.cjs'),
           } : {}),
           nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
-          webviewTag: false, devTools: false, offscreen: !visible,
+          webviewTag: false, devTools: false, offscreen: instance?.offscreen ?? !visible,
+          backgroundThrottling: instance?.backgroundThrottling ?? true,
         },
       })
       const contents = window.webContents
@@ -89,7 +90,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
         })
       }
       // Native menu selection establishes user intent. Script-driven popups never launch another app.
-      if (hosted && visible) {
+      if (hosted && visible && !instance) {
         contents.on('context-menu', (_event, details) => {
           const url = externalLink(details.linkURL)
           if (url) Menu.buildFromTemplate([{
@@ -107,7 +108,7 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
     const updates = release?.trusted
       ? require('./release/updates.cjs').updateMenu(require('electron'), release.trusted, dataPath)
       : null
-    if (visible) {
+    if (visible && !instance) {
       Menu.setApplicationMenu(Menu.buildFromTemplate([{
         label: preview ? 'WoTBTools ' + edition + ' · 非正式版' : 'WoTBTools',
         submenu: [
@@ -123,9 +124,10 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession 
       }]))
     }
     const siteWindow = createWindow(true)
-    if (desktop) require('./desktop-ipc.cjs').attachDesktop(siteWindow, desktop, dataPath, send)
+    if (instance) instance.attach(siteWindow)
+    else if (desktop) require('./desktop-ipc.cjs').attachDesktop(siteWindow, desktop, dataPath, send)
     const onlineReady = siteWindow.loadURL(origin + '/?view=replay').catch(async error => {
-      if (!visible) throw error
+      if (!visible || instance) throw error
       console.error('Website unavailable. Opening local replay.')
       await openOffline()
       if (!siteWindow.isDestroyed()) siteWindow.close()

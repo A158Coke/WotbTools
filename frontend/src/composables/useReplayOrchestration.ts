@@ -7,6 +7,7 @@ import { mapLabel } from '../utils/helpers.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from './useFeatureGate.js'
 import { useAuth } from './useAuth.js'
+import { replayLab } from '../testing/bridge.js'
 import { useMountedWhenActive } from './useMountedWhenActive.js'
 import { useReplayViewerClockBridge } from './useReplayViewerClockBridge.js'
 import { showToast } from './useToast.js'
@@ -57,6 +58,7 @@ export function useReplayViewerState(
 
 const activeCapability = workspace.activeWorkspaceTab
 const canUseDemoCapabilities = computed(() => authenticated.value || isDemoSelection.value)
+const canUse3DPlayback = computed(() => canUseDemoCapabilities.value || !!replayLab?.allows(workspace.currentTargetFile.value))
 const VIEWER_CAPS = new Set(['playback', '3d', 'events'])
 const viewerActive = computed(() => VIEWER_CAPS.has(activeCapability.value))
 const viewerMode = computed(() => (activeCapability.value === '3d' ? '3d' : '2d'))
@@ -64,7 +66,7 @@ const activeTab = computed(() => (viewerActive.value ? 'replay' : activeCapabili
 const viewerMounted = useMountedWhenActive(() => viewerActive.value)
 const playbackMounted = useMountedWhenActive(() => activeCapability.value === 'playback' || activeCapability.value === 'events')
 const threeMounted = useMountedWhenActive(() =>
-  canUseDemoCapabilities.value && activeCapability.value === '3d' && threeAvailability.value.available)
+  canUse3DPlayback.value && activeCapability.value === '3d' && threeAvailability.value.available)
 const shotsMounted = useMountedWhenActive(() => canUseDemoCapabilities.value && activeCapability.value === 'shots')
 const eventsMounted = useMountedWhenActive(() => canUseDemoCapabilities.value && viewerActive.value)
 const aiMounted = useMountedWhenActive(() =>
@@ -121,7 +123,7 @@ const showBattlePicker = computed(() => {
   const cap = activeCapability.value
   if (cap === 'data' || !battleOptions.value.length) return false
   if (viewerActive.value) {
-    if (viewerMode.value === '3d') return canUseDemoCapabilities.value && threeAvailability.value.available && !threeLoadError.value
+    if (viewerMode.value === '3d') return canUse3DPlayback.value && threeAvailability.value.available && !threeLoadError.value
     if (cap === 'events') return canUseDemoCapabilities.value && !eventsLoadError.value
     return !playbackLoadError.value
   }
@@ -191,7 +193,7 @@ async function setCapability(key: string): Promise<void> {
 
 return {
   capabilityOptions: REPLAY_WORKSPACE_CAPABILITY_OPTIONS,
-  activeCapability, canUseDemoCapabilities, viewerActive, viewerMode, activeTab,
+  activeCapability, canUseDemoCapabilities, canUse3DPlayback, viewerActive, viewerMode, activeTab,
   viewerMounted, playbackMounted, threeMounted, shotsMounted, eventsMounted, aiMounted,
   playbackLoadError, threeLoadError, shotsLoadError, aiLoadError, eventsLoadError, retryPane,
   currentBattleId, battleOptions, onBattleSelect, targetFile,

@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "scenario": "full-playback",
+  "runRoot": "./runs",
+  "internalBuild": "./internal",
+  "mode": "background",
+  "activityPolicy": "continuous-test",
+  "instrumentationProfile": "passive",
+  "authMode": "local-replay-test-capability",
+  "quality": "ultra",
+  "speed": 1,
+  "rounds": 1,
+  "viewport": {
+    "width": 1280,
+    "height": 720,
+    "dpr": 1
+  },
+  "cameraPreset": "fixed-default",
+  "cachePolicy": "fresh-profile",
+  "replays": [
+    {
+      "id": "case1",
+      "path": "./inputs/01.wotbreplay",
+      "sha256": "6cace913e9b9bf8cd9d41f77a347184c2249e9c78f8d44eca547db00558bf022"
+    },
+    {
+      "id": "case2",
+      "path": "./inputs/02.wotbreplay",
+      "sha256": "954ecca83c934b7afef00ff0ea717bc395da6be8984c4af221de4e478e81f4b5"
+    },
+    {
+      "id": "case3",
+      "path": "./inputs/03.wotbreplay",
+      "sha256": "917d99b36273805a13dbd9e7199f2e9388a39b398390c16e654b33859a661477"
+    },
+    {
+      "id": "case4",
+      "path": "./inputs/04.wotbreplay",
+      "sha256": "81ee763281056358f6e594f1f77d10c1e482324173ff315ec30ddfa0a715607c"
+    },
+    {
+      "id": "case5",
+      "path": "./inputs/05.wotbreplay",
+      "sha256": "35dceae9278e9e9ffae41525b8ee66ecfec484cefd54a52f3b61ee7d73d58b14"
+    },
+    {
+      "id": "case6",
+      "path": "./inputs/06.wotbreplay",
+      "sha256": "0ec41a22eb949d1c160ac4261f7c69da4a564ebe49280eb1fc641f3146bcba39"
+    },
+    {
+      "id": "case7",
+      "path": "./inputs/07.wotbreplay",
+      "sha256": "6e2e4f9fae57886d5e378ef69d7cc9d6d079a211687e1b68f3a6d50ff72f6000"
+    },
+    {
+      "id": "case8",
+      "path": "./inputs/08.wotbreplay",
+      "sha256": "9830451b343302ac250d9aac34e758d0e60cbdb0b02e785dce14f203ab10e17a"
+    },
+    {
+      "id": "case9",
+      "path": "./inputs/09.wotbreplay",
+      "sha256": "09bd036264e04ef72237c84e23077885cab18783c92cba20f81bd45b2eb622f4"
+    },
+    {
+      "id": "case10",
+      "path": "./inputs/10.wotbreplay",
+      "sha256": "371bf9622582d961f988291d87bbfef506483815eb229b645e48d9ed86083316"
+    }
+  ],
+  "order": [
+    "case1",
+    "case2",
+    "case3",
+    "case4",
+    "case5",
+    "case6",
+    "case7",
+    "case8",
+    "case9",
+    "case10"
+  ],
+  "naturalCount": 8,
+  "quickObserveReplaySeconds": 15,
+  "timeouts": {
+    "startupMs": 120000,
+    "loadHardMs": 180000,
+    "progressIdleMs": 30000,
+    "hostHeartbeatMs": 30000,
+    "shutdownMs": 15000
+  },
+  "onFailure": "stop"
+}

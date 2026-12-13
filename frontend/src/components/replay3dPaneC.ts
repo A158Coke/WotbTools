@@ -18,6 +18,7 @@ import type { useI18n } from 'vue-i18n'
 import type { MapAnnotation } from '../composables/useAnnotationState.js'
 import type { SceneErasePath } from '../composables/useSceneAnnotations.js'
 import { useReplay3DAutoStart } from '../composables/useReplay3DAutoStart.js'
+import { replayLab } from '../testing/bridge.js'
 
 type Store = ReturnType<typeof createPlaybackStore>
 type FlyControls = ReturnType<typeof useSceneFlyControls>
@@ -398,11 +399,13 @@ if (typeof window !== 'undefined' && new URLSearchParams(window.location.search)
 }
 
 onMounted(() => {
+  replayLab?.setReload(retryLoad)
   reconcileScene()
   observeLaneBounds()
   window.addEventListener('keydown', S.onUiToggleKeydown)
 })
 onBeforeUnmount(() => {
+  replayLab?.setReload()
   S.portraitGeneration++
   destroyScene()
   S.laneBoundsObserver?.disconnect()

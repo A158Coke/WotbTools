@@ -4,6 +4,8 @@
 
 ## 包内配置与脚本授权
 
+自动连播使用[独立内部构建](windows-automation.md)，与发行流程共享 `release/runtime.cjs` 锁定的 Electron。发行构建在打包后核对入口、测试模块、测试依赖和前端桥接标记。一次性 Windows 安装测试在普通启动后检查该应用进程是否有意外监听端口。
+
 在 `desktop/windows` 运行 `npm ci --ignore-scripts` 安装锁定的构建依赖。主进程与打包检查共用 `runtime-config.json`。变更服务地址、realm、Windows client ID 或本机回调时同步审查 `runtime-policy.cjs` 的独立约束。服务来源只接受指定 HTTPS 地址及可选的单个尾斜杠。回调保留固定的本机 HTTP 地址。
 
 candidate、preview、stable 均使用 `windows-login`。构建脚本用 parse5 读取最终 UI，按文档生成 `windows-security-manifest.json`。新增 HTML 或特殊脚本类型需先审查并更新登记及测试。清单和配置位于 `resources/app`，协议只服务其下的 `ui`。包后校验将实际文件与打包前记录对照，日志输出提交和清单 SHA-256。运行时核对构建身份、配置摘要与每次 HTML 响应的原始字节，在线和离线会话仅使用对应文档的固定许可。远程官网独立维护 CSP。
