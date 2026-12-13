@@ -1,0 +1,84 @@
+name: Issue scoped archive upload grant
+on:
+  push:
+    branches: [codex/cloud-assets-bootstrap-20261213]
+    paths: ['.github/workflows/cloud-assets-archive-grant.yml']
+permissions: {}
+jobs:
+  grant:
+    if: github.repository == 'A158Coke/WotbTools'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      TSINGHUA_CLOUD_TOKEN: ${{ secrets.TSINGHUA_CLOUD_TOKEN }}
+    steps:
+      - name: Encrypt an upload grant for the private archive object directory
+        # A grant names one existing folder: the upload API answers 400 when the
+        # folder is absent, and the grant view does not issue links for it.
+        run: |
+          umask 077
+          cat > "$RUNNER_TEMP/recipient.pem" <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx/1GyUFUtwkmAJpIl98R
+          2khXG6Tywy5cjO8uRrfqjp3CCWnPdOwWt3OQ/Nofj2RQPzYBWqqget+l7QOTmVBX
+          YZEgkqYCq8ZmRAXYEp4xgVEXBQwexscg/gNbqL+oAjsSpgN32XOxuL/ozY+9cGgg
+          828J29l4UM55AbnXrxkEOAbLIgYHneQ7R6NQ5KC3mrgpU4YIuls+gEZZKVMiAlZ4
+          H1iB6HQXHaBCOYu6KvM1QuVGHsRIXKKEMBBcOjcjvFKQxsrNO7GRdhzeyJJpmQGU
+          EqAAVCt9RROAfpRWU7K4nzcZppWGG7RaXuKxyglGUa+b7m8Tur7zWD5oN2fYd1EB
+          JQIDAQAB
+          -----END PUBLIC KEY-----
+          KEY
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from http.client import HTTPSConnection
+          from pathlib import Path
+          from urllib.parse import urlencode, urlsplit
+
+          host = "cloud.tsinghua.edu.cn"
+          library = "a757b2fa-9bc9-42f9-bc90-d6a2c0a94ed0"
+          path = "/wotbtools-assets/archive/objects"
+          token = os.environ["TSINGHUA_CLOUD_TOKEN"]
+          if not token:
+              raise SystemExit("Missing publishing credential")
+          headers = {"User-Agent": "WotbTools-cloud-assets/1.0", "Authorization": "Token " + token}
+
+
+          def call(conn, method, route, extra=None, body=None):
+              conn.request(method, route, body=body, headers=headers | (extra or {}))
+              with conn.getresponse() as res:
+                  status = res.status
+                  payload = res.read(4096)
+              return status, payload
+
+
+          conn = HTTPSConnection(host, timeout=20)
+          try:
+              folder = f"/api2/repos/{library}/dir/?" + urlencode({"p": path})
+              status, _ = call(conn, "GET", folder)
+              if status == 404:
+                  status, _ = call(conn, "POST", folder, {"Content-Type": "application/x-www-form-urlencoded"},
+                                   "operation=mkdir")
+                  if status != 201:
+                      raise SystemExit(f"Archive object directory creation returned HTTP {status}")
+                  status, _ = call(conn, "GET", folder)
+              if status != 200:
+                  raise SystemExit(f"Archive object directory check returned HTTP {status}")
+              status, body = call(conn, "GET", f"/api2/repos/{library}/upload-link/?" + urlencode({"p": path, "reuse": 1}))
+              if status != 200:
+                  raise SystemExit(f"Upload grant request returned HTTP {status}")
+          finally:
+              conn.close()
+          endpoint = json.loads(body)
+          target = urlsplit(endpoint)
+          if (target.scheme, target.netloc) != ("https", host) or target.query or target.fragment or not re.fullmatch(r"/seafhttp/upload-api/[A-Za-z0-9-]+", target.path):
+              raise SystemExit("Unexpected upload grant destination")
+          (Path(os.environ["RUNNER_TEMP"]) / "grant").write_text(endpoint, encoding="ascii")
+          PY
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/recipient.pem" \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 \
+            -in "$RUNNER_TEMP/grant" -out "$RUNNER_TEMP/grant.sealed"
+          printf 'SEALED_CLOUD_GRANT='
+          base64 -w0 "$RUNNER_TEMP/grant.sealed"
+          printf '\n'
