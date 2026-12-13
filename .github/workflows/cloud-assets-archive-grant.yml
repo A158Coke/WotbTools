@@ -49,7 +49,11 @@ jobs:
               conn.request(method, route, body=body, headers=headers | (extra or {}))
               with conn.getresponse() as res:
                   status = res.status
-                  payload = res.read(4096)
+                  # The existing archive folder lists all 256 shard directories.
+                  # Drain the response before reusing the connection for the upload grant.
+                  payload = res.read(4_194_305)
+                  if len(payload) > 4_194_304:
+                      raise SystemExit("Archive API response exceeds its byte budget")
               return status, payload
 
 
