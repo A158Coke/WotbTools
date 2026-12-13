@@ -23,6 +23,27 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('uses the socket position and rotation at each finite birth', async () => {
+    const scene = new THREE.Group()
+    const half = Math.SQRT1_2
+    const moving = { ...base, shape: 'point', count: 2, range: 0, duration: 2, repeatCount: 1,
+      life: 0.1, lifeVariation: 0, spawnWindow: [0, 1],
+      socketBirthPoses: [[1, 2, 3, 0, 0, 0, 1], [4, 5, 6, 0, half, 0, half]],
+      velocityOverLife: [[0, 1], [1, -0.2]],
+    }
+    scene.userData.ambientParticles = [moving, { ...moving, socketBirthPoses: moving.socketBirthPoses.slice(0, 1) }]
+    const { group, materials } = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(group.children).toHaveLength(1)
+    const geometry = (group.children[0] as THREE.Mesh).geometry
+    const spawn = geometry.getAttribute('aSpawn')
+    const direction = geometry.getAttribute('aMotion')
+    expect(Array.from(spawn.array)).toEqual([1, 2, 3, 4, 5, 6])
+    expect([direction.getX(0), direction.getY(0), direction.getZ(0)]).toEqual([0, 0, 1])
+    expect(direction.getX(1)).toBeCloseTo(1)
+    expect(direction.getZ(1)).toBeCloseTo(0)
+    expect(materials[0].uniforms.uVelocityCurve.value[1].y).toBe(-0.2)
+  })
+
   it('repeats steady map force windows on the effect cycle', async () => {
     const steady = entry({ ...base, wind: undefined, countVariation: 0, lifeVariation: 0,
       constantForces: [{ mode: 2, power: [2, 0, 0], window: [0, 5] }] })

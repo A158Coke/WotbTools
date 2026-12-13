@@ -51,11 +51,11 @@ describe('canonical 2D 地图资产', () => {
 
   it('canonical 体积与文档记载一致（随包体积 = 站点体积）', () => {
     const total = files.reduce((sum, name) => sum + statSync(join(MAPS_DIR, name)).size, 0)
-    expect(files.length).toBe(29)
+    expect(files.length).toBe(30)
     expect(total).toBeLessThan(40 * 1024 * 1024)
   })
 
-  it('map2d-source.json 与 29 张 canonical 字节**逐条绑定**（换图必须同步交接件）', () => {
+  it('map2d-source.json 与 30 张 canonical 字节**逐条绑定**（换图必须同步交接件）', () => {
     const text = readFileSync(MAP_IMAGES, 'utf8')
     const imports = new Map([...text.matchAll(/import\s+(\w+)\s+from\s+'\.\.\/assets\/maps\/([^']+)'/g)]
       .map((match) => [match[1], match[2]]))

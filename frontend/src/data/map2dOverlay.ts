@@ -25,7 +25,7 @@ export interface Map2dIndex {
 
 export interface Map2dEmbeddedManifest {
   contentGeneratedAt?: unknown
-  maps?: Record<string, { sha256?: unknown } | null> | null
+  maps?: Record<string, { sha256?: unknown; contentGeneratedAt?: unknown } | null> | null
   [key: string]: unknown
 }
 
@@ -186,6 +186,11 @@ export function selectMap2dSources({ remoteIndex = null, storedIndex = null, emb
   for (const [code, entry] of Object.entries(indexMaps)) {
     const local = embeddedMaps[code]
     if (!local || !entry) continue
+    // A later addition to the bundle may postdate the original batch.
+    if (local.contentGeneratedAt !== undefined) {
+      const stamp = Date.parse(String(local.contentGeneratedAt))
+      if (!Number.isFinite(stamp) || newest.time <= stamp) continue
+    }
     if (typeof entry.sha256 !== 'string' || typeof entry.path !== 'string') continue
     if (!geometryMatches(entry, boundsByCode[code])) { rejected[code] = 'geometry'; continue }
     if (entry.sha256 === local.sha256) continue

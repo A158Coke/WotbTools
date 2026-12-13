@@ -343,7 +343,8 @@ export function createAppearanceScene(deps: {
       const placement = attachmentChoice.placements[tankId]
       const states = attachmentPreviewStates(placement?.parts ?? [])
       const state = selectAppearancePreviewState(states, !!garageChoice, selection.attachmentState)
-      const inGarage = state ? state === 'garage' : !!garageChoice
+      const keepsSelectedGarage = state === undefined || state === 'idle' || state === 'alarm-clock'
+      const inGarage = state === 'garage' || (keepsSelectedGarage && !!garageChoice)
       work.push(['attachment', attachment.select(JSON.stringify([attachmentChoice.key, state, inGarage, selection.attachmentReplay ?? 0]), async (isCurrent) => {
         if (!placement || placement.error || !placement.parts?.length) return null
         const parts = inGarage ? placement.parts : placement.parts.filter(part => !part.hangarOnly)

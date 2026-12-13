@@ -20,6 +20,7 @@ import navalFrontierImg from '../assets/maps/naval-frontier.webp'
 import newBayImg from '../assets/maps/new-bay.webp'
 import normandyImg from '../assets/maps/normandy.webp'
 import oasisPalmsImg from '../assets/maps/oasis-palms.webp'
+import picadaImg from '../assets/maps/picada.webp'
 import portBayImg from '../assets/maps/port-bay.webp'
 import rockfieldImg from '../assets/maps/rockfield.webp'
 import vineyardsImg from '../assets/maps/vineyards.webp'
@@ -53,6 +54,7 @@ export const mapImages = {
   milbase: { src: yamatoHarborImg, width: 769, height: 765, coordinateBounds: WORLD_BOUNDS_300 },
   mountain: { src: blackGoldvilleImg, width: 771, height: 772, coordinateBounds: WORLD_BOUNDS_300 },
   neptune: { src: normandyImg, width: 778, height: 769, coordinateBounds: WORLD_BOUNDS_300 },
+  picada: { src: picadaImg, width: 1254, height: 1254, coordinateBounds: WORLD_BOUNDS_300 },
   pliego: { src: castillaImg, width: 783, height: 777, coordinateBounds: WORLD_BOUNDS_300 },
   plant: { src: ghostFactoryImg, width: 766, height: 771, coordinateBounds: WORLD_BOUNDS_300 },
   port: { src: portBayImg, width: 769, height: 769, coordinateBounds: WORLD_BOUNDS_300 },

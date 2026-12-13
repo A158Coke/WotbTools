@@ -2494,6 +2494,8 @@
     "appearance_preview_state": "挂件状态",
     "appearance_state_garage": "车库",
     "appearance_state_battle": "战斗待机",
+    "appearance_state_idle": "待机",
+    "appearance_state_alarm-clock": "巡视动作",
     "appearance_state_kill": "击毁敌车",
     "appearance_state_ammo-bay": "击毁弹药架",
     "appearance_state_ram": "撞毁敌车",
