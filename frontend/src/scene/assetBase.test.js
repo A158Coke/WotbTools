@@ -24,6 +24,15 @@ describe('assetBase origin precedence', () => {
     localStorage.clear()
   })
 
+  it('keeps Android versioned assets on the relative proxy outside the web disk cache', async () => {
+    vi.stubEnv('MODE', 'android')
+    const { assetBase } = await loadAssetBase({ url: '/?data=11.22.0', productionDefault: PROD })
+    const { parseCacheableAssetTarget } = await import('./assetDiskCache.js')
+    const url = assetBase() + '/map/holland/scenery.glb'
+    expect(url).toBe('/agent-assets/v/11.22.0/map/holland/scenery.glb')
+    expect(parseCacheableAssetTarget(url)).toBeNull()
+  })
+
   it('pins the Windows bridge to the local proxy despite query and storage overrides', async () => {
     const { assetOrigin } = await loadAssetBase({ storage: 'https://stored.invalid' })
     vi.stubGlobal('location', new URL('wotbtools://app/?assets=https://query.invalid'))
