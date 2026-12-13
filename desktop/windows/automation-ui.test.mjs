@@ -6,12 +6,21 @@ import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { belongsTo, journal, ownsElectron } from './testing/e2e/journal.mjs'
 import { diagnostics, failureContext } from './testing/e2e/artifacts.mjs'
+import { prepareDirectory } from './testing/isolation.mjs'
 
 const current = {
   schemaVersion: 1, runId: 'run', rendererEpoch: 1, sessionEpoch: 4,
   selectionId: 3, attempt: 2, inputId: 'fixture', sourceId: 'r0',
 }
 const old = { ...current, sessionEpoch: 3, attempt: 1 }
+
+test('Windows 首次启动在空目录创建独立 profile，拒绝复用原任务', { skip: process.platform !== 'win32', timeout: 130000 }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'ui-acl-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const task = { telemetryMiB: 1, cacheMiB: 64 }
+  assert.equal(prepareDirectory(root, 'probe', task), join(root, 'probe'))
+  assert.throws(() => prepareDirectory(root, 'probe', task), /run-acl-create-failed/)
+})
 
 test('动作游标忽略历史记录，跨写入的半行只能被消费一次', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'ui-events-'))

@@ -163,7 +163,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
     if (row.replaySha256) selected.owner.replaySha256 = row.replaySha256
     selected.accept(row)
     if (event === 'identity.verified') pulse()
-    if (selected.invalid && !manual) return stop('incomplete-evidence', selected.invalid)
+    if (selected.invalid && (!manual || interaction)) return stop('incomplete-evidence', selected.invalid)
     if (event === 'load.stage' && p.stage === 'failed') {
       if (!manual) return stop(p.code === 'LOAD_TIMEOUT' ? 'stalled' : 'failed',
         p.code === 'LOAD_TIMEOUT' ? 'application-watchdog' : 'scene-load-failed')

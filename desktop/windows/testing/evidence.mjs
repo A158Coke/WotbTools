@@ -27,6 +27,7 @@ export class Selection {
       case 'identity.verified':
         this.identified = record.replaySha256 === expected && p.observedReplaySha256 === expected &&
           p.expectedReplaySha256 === expected && !!record.sourceId && record.inputId === this.target.inputId
+        if (!this.identified) this.invalid = 'wrong-replay'
         break
       case 'frame.firstSubmitted':
         this.submitted = p.renderSequence > 0 && record.replaySha256 === expected
@@ -36,19 +37,25 @@ export class Selection {
           this.observations++
         }
         break
-      case 'playback.started':
-        if (this.previous || p.rawTimeSec !== p.startRawSec || !(p.endRawSec > p.startRawSec) ||
-            p.speed !== this.task.speed || !this.submitted || !this.identified) this.invalid = 'invalid-start'
+      case 'playback.started': {
+        // The UI can already be moving on its first frame, or resume at a settings handoff.
+        // Only the automatic runner rewinds to START before making its observation.
+        const inRange = [p.startRawSec, p.endRawSec, p.rawTimeSec, p.elapsedReplaySec, p.renderSequence].every(Number.isFinite) &&
+          p.endRawSec > p.startRawSec && p.rawTimeSec >= p.startRawSec && p.rawTimeSec <= p.endRawSec &&
+          Math.abs(p.elapsedReplaySec - (p.rawTimeSec - p.startRawSec)) <= 0.001
+        if (this.previous || !inRange || (this.task.scenario !== 'manual' && p.rawTimeSec !== p.startRawSec) ||
+            p.speed !== this.task.speed || !this.submitted || !this.identified) this.invalid ??= 'invalid-start'
         this.previous = p
         this.last = p
         break
+      }
       case 'playback.progress':
       case 'playback.ended':
         if (!this.previous) break
         if (![p.rawTimeSec, p.elapsedReplaySec, p.renderSequence].every(Number.isFinite) ||
             p.speed !== this.task.speed || p.startRawSec !== this.previous.startRawSec || p.endRawSec !== this.previous.endRawSec ||
             p.rawTimeSec < this.previous.rawTimeSec || p.rawTimeSec > p.endRawSec + 0.001 ||
-            Math.abs(p.elapsedReplaySec - (p.rawTimeSec - p.startRawSec)) > 0.001) this.invalid = 'clock-discontinuity'
+            Math.abs(p.elapsedReplaySec - (p.rawTimeSec - p.startRawSec)) > 0.001) this.invalid ??= 'clock-discontinuity'
         if (p.rawTimeSec > this.previous.rawTimeSec && p.renderSequence > this.previous.renderSequence) this.progressions++
         this.previous = this.last = p
         if (event === 'playback.ended') {
@@ -58,7 +65,7 @@ export class Selection {
       case 'playback.seek':
       case 'timeline.changed':
       case 'context.lost':
-        if (this.previous) this.invalid = 'interrupted-timeline'
+        if (this.previous) this.invalid ??= 'interrupted-timeline'
         break
     }
   }
@@ -68,6 +75,7 @@ export class Selection {
     if (!this.identified) return 'identity-missing'
     if (!this.submitted || !this.observations) return 'visual-unavailable'
     if (this.progressions < 2) return 'progress-unproven'
+    if (this.task.scenario === 'manual') return null
     if (this.target.natural) return this.ended ? null : 'natural-end-missing'
     return this.ended || this.last.elapsedReplaySec >= this.task.quickObserveReplaySeconds ? null : 'short-observation'
   }

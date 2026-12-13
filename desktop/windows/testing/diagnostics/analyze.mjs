@@ -148,15 +148,18 @@ function buildScene(row, task, target) {
 
   function finish(samples, terminal, gap, nextSamples) {
     const problem = proof.problem()
+    if (state.committedMs == null || problem || !state.scene) state.invalid ??= problem ?? 'missing-stage'
     if (task.scenario === 'manual') {
-      // Interactive tests can pause, retry or rebuild settings. They have no uninterrupted timing window.
-      state.invalid = 'manual-interaction'
-      if (!state.outcome && proof.identified && proof.submitted && proof.observations && proof.progressions >= 2) {
+      // Manual timing is not comparable. Never let that label hide a broken identity or clock.
+      if (proof.invalid) {
+        state.invalid = proof.invalid
+        state.outcome = 'incomplete-evidence'
+      } else if (!state.outcome && !state.invalid && !gap && !problem) {
         state.outcome = state.degradedCount ? 'completed-degraded' : 'completed'
       }
+      state.invalid ??= 'manual-interaction'
     }
     state.outcome ??= success(terminal) ? 'incomplete-evidence' : terminal
-    if (state.committedMs == null || problem || !state.scene) state.invalid ??= problem ?? 'missing-stage'
     if (state.pauseCount || state.seekCount) state.invalid ??= 'interrupted'
     if ((state.lastProgress?.elapsedReplaySec ?? 0) < 15) state.invalid ??= 'short-window'
     if (gap) state.invalid ??= 'diagnostic-gap'
@@ -309,7 +312,9 @@ export async function analyze(dir) {
     result.total = 1
     result.completed = Number(result.interaction.outcome === 'passed' && success(result.execution))
     if (success(result.execution) && (!result.completed || !result.cleanup || result.workerExitCode !== 0 ||
+       result.scenes.some(s => s.outcome === 'incomplete-evidence') ||
        (result.interaction.name !== 'startup' && !result.scenes.some(s => success(s.outcome))))) {
+      result.completed = 0
       gap({ reason: 'unproven-interaction' })
     }
   } else if (success(result.execution) && (result.completed !== result.total || !result.cleanup ||
