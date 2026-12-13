@@ -103,7 +103,7 @@ export async function withElectron(perform) {
       process.exit(86)
     }
     const files = readJson(join(dir, 'input-map.private.json'))
-    await perform({ page, events, receipt, files, dir })
+    await perform({ page, events, receipt, files, dir, software })
     receipt.outcome = 'passed'
   } catch (error) {
     const records = events.since(0)

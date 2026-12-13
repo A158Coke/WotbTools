@@ -3,7 +3,7 @@ import { belongsTo } from './journal.mjs'
 
 const oldTest = name => '[data-test="' + name + '"]'
 
-export function replayPage({ page, receipt, events, files }) {
+export function replayPage({ page, receipt, events, files, software }) {
   const byId = name => page.getByTestId(name)
   const stage = byId('replay3d-stage')
   const picker = byId('replay-battle-picker')
@@ -51,8 +51,14 @@ export function replayPage({ page, receipt, events, files }) {
     await picker.click()
     const option = page.locator(`[data-testid=battle-picker-option][data-value="${sourceId}"]`)
     const cursor = before('select')
-    await option.click()
-    await expect(picker).toHaveAttribute('data-selected-value', sourceId)
+    // On SwiftShader the next load can occupy the renderer before Playwright
+    // receives the click acknowledgement. Never click again to confirm a selection.
+    const deadline = software ? performance.now() + 60_000 : null
+    const budget = () => deadline === null ? {} : { timeout: Math.max(1, Math.ceil(deadline - performance.now())) }
+    await option.click(budget())
+    receipt.phase = 'select-value'
+    await expect(picker).toHaveAttribute('data-selected-value', sourceId, budget())
+    receipt.phase = 'select-confirmed'
     return cursor
   }
 
