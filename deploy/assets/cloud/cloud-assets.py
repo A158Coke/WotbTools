@@ -108,7 +108,7 @@ class SmallAssetOrigin:
         digest = entry["sha256"]
         path = f"{SMALL_ASSET_PREFIX}/{digest[:2]}/{digest}.gz"
         limit = entry["bytes"] * 2 + 128
-        for attempt in range(2):
+        for attempt in range(3):
             connection = None
             if attempt == 0:
                 try:
@@ -130,7 +130,7 @@ class SmallAssetOrigin:
                     reusable = not response.will_close
                 return packed
             except (OSError, HTTPException):
-                if attempt == 1:
+                if attempt == 2:
                     raise
             finally:
                 if reusable:
