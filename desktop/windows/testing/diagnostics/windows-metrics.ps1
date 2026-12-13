@@ -23,9 +23,7 @@ function Send-Observation($Name, $Data, $Time, $Owner) {
 }
 
 function Get-RunMembers {
-  $ids = [ReplayJob]::Members()
-  if ($PID -notin $ids -or $RootId -notin $ids) { throw 'topology' }
-  $ids | Where-Object { $_ -ne $PID }
+  Get-SampledMembers ([ReplayJob]::Members()) $RootId $active.clientPid ($task.interaction -and $sample -gt 0)
 }
 
 function Measure-RunTree {
@@ -36,7 +34,11 @@ function Measure-RunTree {
   $clientId = if ($active.clientPid) { [int]$active.clientPid } else { $RootId }
   $tree = @{}
   $tree[$clientId] = $topology | Where-Object ProcessId -eq $clientId
-  if (-not $tree[$clientId] -or $clientId -notin $members) { throw 'unknown-client' }
+  if (-not $tree[$clientId] -or $clientId -notin $members) {
+    # The client can exit between the Job and CIM snapshots.
+    $null = Get-RunMembers
+    throw 'unknown-client'
+  }
   do {
     $size = $tree.Count
     foreach ($p in $topology) {
@@ -155,6 +157,10 @@ try {
       Send-Observation 'process.sample' $data $started $active.owner
     } catch {
       $failure = $_.Exception.Message
+      if ($failure -eq 'target-exited') {
+        Send-Observation 'sampler.targetExited' @{} $started $active.owner
+        break
+      }
       if ($failure -notin @('topology', 'unknown-client', 'process-query')) { $failure = 'failed' }
       Send-Observation 'diagnostic.gap' @{reason=('sampler-' + $failure)} $started $active.owner
     }

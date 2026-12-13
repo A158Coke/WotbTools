@@ -38,12 +38,18 @@ test('交互采样只复用相同进程实例的关系，成员变化或 PID 复
       # Same PIDs with a different creation time must not fall back to stale roles.
       $script:previousTopology.Stamp = "$PID/0,$env:TEST_PARENT_PID/0"
       $reused = try { Get-RunTopology $members $true } catch { $_.Exception.Message }
+      $rootId = [int]$env:TEST_PARENT_PID
+      $clientId = [int]::MaxValue
+      $noSampler = try { Get-SampledMembers @($rootId) $rootId $clientId $true } catch { $_.Exception.Message }
+      $unseen = try { Get-SampledMembers @($PID) $rootId $clientId $false } catch { $_.Exception.Message }
+      $exited = try { Get-SampledMembers $members $rootId $clientId $true } catch { $_.Exception.Message }
       [pscustomobject]@{
         sources=@($first.Source, $stable.Source, $changed.Source, $hit.Source)
         count=$changed.Rows.Count
         fields=@($first.Rows[0].PSObject.Properties.Name)
         reused=$reused
         invalidated=($null -eq $script:previousTopology)
+        missing=@($noSampler, $unseen, $exited)
         incomplete=($null -eq (Get-MemberStamp @($PID, [int]::MaxValue)))
       } | ConvertTo-Json -Compress
     `
@@ -56,6 +62,7 @@ test('交互采样只复用相同进程实例的关系，成员变化或 PID 复
     assert.deepEqual(JSON.parse(output), {
       sources: ['cim', 'verified-members', 'cim', 'verified-members'], count: 2,
       fields: ['ProcessId', 'ParentProcessId', 'CreationDate', 'Role'],
+      missing: ['topology', 'topology', 'target-exited'],
       reused: 'process-query', invalidated: true, incomplete: true,
     })
   })

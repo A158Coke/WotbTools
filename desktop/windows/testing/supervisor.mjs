@@ -86,7 +86,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
     status.reason = reason
     writer.local('run.stopping', { ...terminal, lastProgress: status.lastProgress }, selected?.owner)
     snapshot()
-    pulse()
+    pulse(reason === 'host-disconnected' || reason === 'sample-target-exited')
     channel?.send({ action: 'shutdown', reason: reason ?? outcome, waitForSampler: !!drainPhase })
   }
   function fatal(error) {
@@ -234,6 +234,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       }
       if (event === 'fault.hit') hit = true
       if (producer === 'renderer') acceptRenderer(row)
+      if (producer === 'windows' && event === 'sampler.targetExited') stop('crashed', 'sample-target-exited')
       // The UI worker outlives Electron. Keep the actual sampled root alive until
       // Windows finishes its last in-flight query and acknowledges the stop pulse.
       if (producer === 'windows' && event === 'sampler.finished' && cleanup && drainPhase === 'sampler') {

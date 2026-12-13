@@ -1,3 +1,12 @@
+# Only a complete Job list that includes this sampler can prove exit. The first
+# measurement must establish ownership before absence becomes a terminal fact.
+function Get-SampledMembers([int[]]$Ids, [int]$RootId, [int]$ClientId, [bool]$Observed) {
+  if ($PID -notin $Ids) { throw 'topology' }
+  if ($Observed -and ($RootId -notin $Ids -or $ClientId -notin $Ids)) { throw 'target-exited' }
+  if ($RootId -notin $Ids) { throw 'topology' }
+  $Ids | Where-Object { $_ -ne $PID }
+}
+
 # The job helper supplies sorted PIDs. A PID alone cannot identify a process instance.
 function Get-MemberStamp([int[]]$Members) {
   # Buffer the whole key. A pipeline would emit earlier entries on an early return.
