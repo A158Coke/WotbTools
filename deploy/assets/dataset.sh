@@ -17,13 +17,17 @@ verify_and_project() {
   "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG" || return 1
   [[ -n "$WEB_EXPECT" || -d "$ROOT/web-views/g1" ]] || return 0
   local previous=absent
+  local projection_args=()
+  if [[ -n "${1:-}" ]]; then
+    projection_args+=(--rollback-default "$1")
+  fi
   if [[ -n "$CATALOG_SNAPSHOT" ]]; then
     previous="$(sha256sum "$CATALOG_SNAPSHOT")" || return 1
   fi
   "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/cloud/web_view.py" publish --root "$ROOT" \
     --index "${WOTB_WEB_INDEX:-/srv/wotb-cloud-assets/g1/index.json}" \
     --pin "${WOTB_WEB_PIN:-$(dirname "${BASH_SOURCE[0]}")/cloud/g1.env}" \
-    --expect "$WEB_EXPECT" --previous-local "${previous%% *}"
+    --expect "$WEB_EXPECT" --previous-local "${previous%% *}" "${projection_args[@]}"
 }
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -165,6 +169,8 @@ rollback_online() {
 }
 
 cmd_link() {
+  local action="$1" rollback_default=""
+  shift
   local dataset="" release="" make_default=0 dry_run=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -232,7 +238,10 @@ cmd_link() {
     fi
     die "versions.json 生成失败（在线状态已回滚）"
   fi
-  if ! verify_and_project; then
+  if [[ "$action" == rollback && "$dataset" == "$catalog_default" ]]; then
+    rollback_default="$dataset"
+  fi
+  if ! verify_and_project "$rollback_default"; then
     if [[ "$make_default" == "1" ]]; then
       rollback_online "$link" "$previous" "$ROOT/current" "$previous_current"
     else
@@ -240,7 +249,7 @@ cmd_link() {
     fi
     die "发布后 verify 失败（在线状态已回滚）"
   fi
-  audit "link" "$dataset" "$release" "$previous"
+  audit "$action" "$dataset" "$release" "$previous"
   note "dataset=$dataset release=$release default=$make_default"
 }
 
@@ -318,10 +327,6 @@ cmd_catalog() {
     restore_catalog || note "WARNING: 无法恢复 $CATALOG，请人工核对"
     die "versions.json 生成失败（catalog 已回滚）"
   fi
-}
-
-cmd_rollback() {
-  cmd_link "$@"
 }
 
 cmd_unlink() {
@@ -413,14 +418,13 @@ cmd_verify() {
 
 case "${1:-}" in
   install-candidate|recover-candidate) exec "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/wg-candidate-release.py" "$@" ;;
-  link) shift; cmd_link "$@" ;;
+  link|rollback) cmd_link "$@" ;;
   default)
     for arg in "$@"; do
       if [[ "$arg" == --origin ]]; then exec "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/wg-candidate-release.py" "$@"; fi
     done
     shift; cmd_default "$@" ;;
   catalog) shift; cmd_catalog "$@" ;;
-  rollback) shift; cmd_rollback "$@" ;;
   unlink) shift; cmd_unlink "$@" ;;
   list) shift; cmd_list "$@" ;;
   verify) shift; cmd_verify "$@" ;;

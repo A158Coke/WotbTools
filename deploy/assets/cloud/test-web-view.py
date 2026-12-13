@@ -99,6 +99,16 @@ class WebTest(unittest.TestCase):
             web.publish(self.root, self.index, self.pin, "", "")
         self.assertEqual(original, self.out.read_bytes())
 
+    def test_rollback_cannot_retain_a_different_or_revoked_binding(self):
+        self.index.unlink()
+        published = json.loads(self.out.read_bytes())
+        for change in (dict(release="old"), dict(status="revoked"), dict(manifest_sha256="d"*64)):
+            candidate = web.project(published, web.entries(published)["supertest"] | change)
+            self.out.write_bytes(raw(candidate))
+            with self.assertRaises(ValueError):
+                web.publish(self.root, self.index, self.pin, "", "", rollback_default="stable")
+            self.assertEqual(self.out.read_bytes(), raw(candidate))
+
     def test_routes(self):
         self.enterContext(patch.dict(os.environ, {"no_proxy": "127.0.0.1"}))
         for path, data in {
@@ -195,6 +205,13 @@ class WebTest(unittest.TestCase):
         self.index.with_suffix(".sha256").write_text(web.checksum(self.index))
         self.assertEqual(get(path)[0], MODEL)
         self.index.unlink()
+        self.catalog["datasets"][0]["release"] = "restored"
+        self.local.write_bytes(raw(self.catalog))
+        (self.root / "current/version.json").write_bytes(raw(dict(self.catalog["datasets"][0], dataset_id="stable")))
+        web.publish(self.root, self.index, self.pin, "", "", rollback_default="stable")
+        rows = web.entries(json.loads(get("/web/g1/versions.json")[0]))
+        self.assertEqual((rows["stable"]["release"], rows["supertest"]["release"]), ("restored", "frozen"))
+        self.assertEqual(get(model)[0], b"old")
         get(path, 503)
         with self.assertRaises(HTTPError):
             web.readiness(base, self.conf)

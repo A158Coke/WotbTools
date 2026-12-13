@@ -120,23 +120,34 @@ def checksum(path):
     return digest(path.read_bytes()) if path.exists() else "absent"
 
 
-def publish(root, index, pin_path, expected, previous_local):
+def publish(root, index, pin_path, expected, previous_local, rollback_default=None):
     local = root / "versions.json"
     out = root / "web-views/g1/versions.json"
     pin_bytes = pin_path.read_bytes()
-    snapshot = FrozenSnapshot(index, SmallAssetOrigin(root), binding(pin_bytes)).read()
-    before = checksum(out)
+    pin = binding(pin_bytes)
+    previous = out.read_bytes() if out.exists() else None
+    before = digest(previous) if previous is not None else "absent"
     source = local.read_bytes()
-    fingerprints = [before, digest(pin_bytes), snapshot["fingerprint"]]
-    if expected:
-        require(expected.split(",") == [previous_local, *fingerprints], "stale Web activation")
+    catalog = json.loads(source)
+    fingerprints = [before, digest(pin_bytes)]
+    if not expected:
+        require(previous is not None, "initial activation needs explicit digests")
+    bound = None
+    if previous is not None:
+        bound = entries(json.loads(previous))[pin["WEB_DATASET"]]
+        require(all(bound[k] == pin["WEB_" + k.upper()] for k in IDENTITY), "generation already bound")
+    if rollback_default is not None:
+        # Reproject the published binding only. The gateway still verifies its own snapshot.
+        require(not expected and bound is not None and rollback_default == catalog["default"]
+                and bound["status"] == "active" and bound["label"] == pin["WEB_LABEL"],
+                "cannot retain Web binding on rollback")
+        row, index_sha = bound, None
     else:
-        require(before != "absent", "initial activation needs explicit digests")
-    row = snapshot["row"]
-    if before != "absent":
-        previous = entries(json.loads(out.read_bytes()))[row["id"]]
-        require(all(row[k] == previous[k] for k in IDENTITY), "generation already bound")
-    candidate = project(json.loads(source), row)
+        snapshot = FrozenSnapshot(index, SmallAssetOrigin(root), pin).read()
+        row, index_sha = snapshot["row"], snapshot["fingerprint"]
+        if expected:
+            require(expected.split(",") == [previous_local, *fingerprints, index_sha], "stale Web activation")
+    candidate = project(catalog, row)
     payload = (json.dumps(candidate, ensure_ascii=False, indent=1) + "\n").encode()
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=out.parent, delete=False) as tmp:
@@ -145,11 +156,13 @@ def publish(root, index, pin_path, expected, previous_local):
             tmp.write(payload)
             tmp.close()
             path.chmod(0o644)
-            require([checksum(out), checksum(pin_path), checksum(index)] == fingerprints and
-                    index.with_suffix(".sha256").read_text().strip() == snapshot["fingerprint"] and
+            if index_sha is not None:
+                require(checksum(index) == index_sha == index.with_suffix(".sha256").read_text().strip(),
+                        "snapshot conflict")
+            require([checksum(out), checksum(pin_path)] == fingerprints and
                     checksum(local) == digest(source), "publication conflict")
             record = {"action": "web-g1", "local": [previous_local, digest(source)], "web": [before, digest(payload)],
-                      "binding": fingerprints[1], "index": fingerprints[2]}
+                      "binding": fingerprints[1], "index": index_sha, "rollback_default": rollback_default}
             with (root / "release-log.jsonl").open("a", encoding="utf-8") as log:
                 log.write(json.dumps({**record, "phase": "prepared"}) + "\n")
             path.replace(out)  # Caller restores local state on any earlier failure.
@@ -206,6 +219,7 @@ def main():
     parser.add_argument("--base", default="https://assets.wotbtools.com/web/g1")
     parser.add_argument("--expect")
     parser.add_argument("--previous-local")
+    parser.add_argument("--rollback-default")
     args = parser.parse_args()
     if args.command == "check":
         try:
@@ -218,7 +232,7 @@ def main():
         import fcntl
         require(os.path.samestat(os.fstat(9), (args.root / ".publish.lock").stat()), "missing publication lock")
         fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        publish(args.root, args.index, args.pin, args.expect, args.previous_local)
+        publish(args.root, args.index, args.pin, args.expect, args.previous_local, args.rollback_default)
     else:
         with AssetServer(("0.0.0.0", 8136), args.index, 16) as server:
             server.small_origin = SmallAssetOrigin(args.root)

@@ -34,9 +34,9 @@ bash "$B/dataset.sh" catalog --expect-web "$LEGACY_SHA,$WEB_SHA,$PIN_SHA,$INDEX_
 bash "$B/verify.sh" https://assets.wotbtools.com --web
 ```
 
-5. `dataset.sh` 用已有 flock 和 WG 操作保护。启用后 link、default、catalog、unlink 和 rollback 都先校验本地目录，再核对私有索引、目录条目、版本文件、manifest 全表的路径、长度和摘要。只投影一个声明的覆盖。冲突或缺件保留上次 Web 目录并恢复本地指针和目录。release-log.jsonl 的 prepared 记录包含本地与 Web 前后摘要、配置和索引摘要。单文件原子替换之间仍有窗口，异常中断须按摘要核对实际状态，WG 操作使用原 recover-candidate 流程。禁止手改公共目录或另起无锁写入者。
+5. `dataset.sh` 用已有 flock 和 WG 操作保护。启用后 link、default、catalog、unlink 和 rollback 都先校验本地目录。除下述正式默认回滚外，再核对私有索引、目录条目、版本文件、manifest 全表的路径、长度和摘要。只投影一个声明的覆盖。冲突或缺件保留上次 Web 目录并恢复本地指针和目录。release-log.jsonl 的 prepared 记录包含本地与 Web 前后摘要、配置和索引摘要。单文件原子替换之间仍有窗口，异常中断须按摘要核对实际状态，WG 操作使用原 recover-candidate 流程。禁止手改公共目录或另起无锁写入者。
 6. 公网检查无重定向、正式 current 与旧源一致、目标身份正确、两类样本均通过 SHA-256 后，运行或重跑相同审核 SHA 的 Frontend 与 Replica。两边在替换前都执行限时检查，未通过保留旧实例。核对 TX1/TX2 的发布 SHA 和基址。用无痕普通入口选超测、看车和 Picada、刷新、切回正式，记录关键请求后再处理 Issue。
 
 ## 回滚
 
-先按既有部署流程恢复主副旧镜像与旧基址，核对默认版本。保留 g1 路由、已验证绑定、分享和对象服务已打开页面。确需恢复快照时只恢复同一发布的已验证副本，核对当前摘要后走以上受控流程。正式版本回滚走原 dataset 命令。临时停用保留专用路由并明确失败，永久撤销须在专用路径保留 410 和目录撤销记录。不得删除匹配规则让本地同 ID 旧包接管。
+先按既有部署流程恢复主副旧镜像与旧基址，核对默认版本。保留 g1 路由、已验证绑定、分享和对象服务已打开页面。确需恢复快照时只恢复同一发布的已验证副本，核对当前摘要后走以上受控流程。正式默认回滚使用 `dataset.sh rollback --dataset <正式 ID> --release <旧发布>`。仅当回滚目标是生成后目录的默认版本时，脚本在原发布锁内复用现有 Web 目录的超测条目，要求 ID、release、manifest_sha256、content_digest、标签与配置一致且条目有效。仍执行正式包全量校验、本地目录校验和替换前摘要检查。此时审计记录中 rollback_default 为目标 ID，index 为 null，表示未读取私有快照。超测路由不变，私有索引离线时返回 503。普通 link、catalog、切换默认与非默认版本回滚仍须核验快照。临时停用保留专用路由并明确失败，永久撤销须在专用路径保留 410 和目录撤销记录。不得删除匹配规则让本地同 ID 旧包接管。

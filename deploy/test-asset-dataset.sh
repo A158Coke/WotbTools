@@ -257,7 +257,27 @@ run link --dataset supertest --release r3
 assert_web 11.21.0 r1
 run link --dataset 11.21.0 --release r2
 assert_web 11.21.0 r2
+# The private snapshot can be unavailable during an emergency rollback of current.
+mv "$WOTB_WEB_INDEX" "$tmp/offline"
+before="$(sha_file "$view") $(sha_file "$root/versions.json")"
+if run link --dataset 11.21.0 --release r1 2>/dev/null; then exit 1; fi
+if run rollback --dataset supertest --release r6 2>/dev/null; then exit 1; fi
+if FAIL_VERIFY_ROOT=1 run rollback --dataset 11.21.0 --release r1 2>/dev/null; then exit 1; fi
+assert_link "$root/datasets/11.21.0" "../releases/r2"
+assert_link "$root/datasets/supertest" "../releases/r3"
+[[ "$(sha_file "$view") $(sha_file "$root/versions.json")" == "$before" ]]
 run rollback --dataset 11.21.0 --release r1
+assert_link "$root/current" "datasets/11.21.0"
+assert_link "$root/datasets/11.21.0" "../releases/r1"
+assert_web 11.21.0 r1
+python3 - "$root/versions.json" <<'PY'
+import json, sys
+rows = {row["id"]: row["release"] for row in json.load(open(sys.argv[1]))["datasets"]}
+assert rows["11.21.0"] == "r1" and rows["supertest"] == "r3"
+PY
+mv "$tmp/offline" "$WOTB_WEB_INDEX"
+run catalog
+assert_web 11.21.0 r1
 run link --dataset 11.21.0_1 --release r_slot
 run default --dataset 11.21.0_1
 assert_web 11.21.0_1 r1
