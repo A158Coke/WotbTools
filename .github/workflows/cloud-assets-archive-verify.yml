@@ -29,4 +29,4 @@ jobs:
         run: |
           python3 -B deploy/assets/cloud/verify-archive.py \
             --manifest deploy/assets/cloud/archive-manifest.json \
-            --sha256 "$(cat deploy/assets/cloud/archive.sha256)" --jobs 4 --repaired-digest 951f13cf8153b7cb7aa3d0f73fe23f0cc660d78c36430f895880d4407318713c
+            --sha256 "$(cat deploy/assets/cloud/archive.sha256)" --jobs 4 --repaired-digest 67c6b6d9f759ad67e9d866fb4cb4af64f1b7b6bfc12a000bdc9b2d789e90071a
