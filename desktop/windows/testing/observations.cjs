@@ -3,7 +3,7 @@ const events = new Set([
   'clock.sync', 'workspace.ready', 'import.started', 'import.finished', 'import.denied',
   'selection.requested', 'selection.committed', 'selection.finished', 'selection.cancelled',
   'session.started', 'session.released', 'load.stage', 'load.span', 'identity.verified',
-  'asset.version', 'request.queued', 'parse.started', 'parse.finished', 'scene.environment', 'scene.degraded',
+  'asset.version', 'request.queued', 'parse.started', 'parse.finished', 'scene.environment', 'scene.degraded', 'scene.assetWarning',
   'frame.firstSubmitted', 'frame.observed', 'render.samples', 'profile.started', 'profile.samples', 'profile.finished',
   'playback.started', 'playback.progress', 'playback.ended', 'playback.reset', 'playback.seek', 'timeline.changed',
   'playback.paused', 'playback.resumed', 'context.lost', 'heartbeat', 'driver.failed', 'task.finished',

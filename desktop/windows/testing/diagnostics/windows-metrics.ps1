@@ -74,6 +74,9 @@ function Measure-RunTree {
   if ($task.task.fault.kind -eq 'missing-metric' -and
       $active.owner.selectionId -eq $task.task.fault.selectionId -and $active.owner.attempt -eq $task.task.fault.attempt) {
     $missing = 'injected'
+  } elseif ($task.interaction.software -and 'gpuMemory' -notin $task.task.requiredCapabilities) {
+    # SwiftShader UI checks use the actual canvas renderer identity, not physical GPU counters.
+    $missing = 'software-requested'
   } else {
     try {
       $rows = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -OperationTimeoutSec 3

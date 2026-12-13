@@ -77,9 +77,10 @@ function buildScene(row, task, target) {
           hardware: typeof p.hardware === 'boolean' ? p.hardware : null, position: p.position?.slice(0, 3).map(numeric) ?? null,
         }
         break
+      case 'scene.assetWarning':
       case 'scene.degraded':
         state.issues = p.issues.map(item => fields(item, 'key status', code))
-        state.degradedCount = numeric(p.count)
+        if (event === 'scene.degraded') state.degradedCount = numeric(p.count)
         break
       case 'frame.observed': {
         if (!p.valid) { visualMisses++; break }

@@ -67,7 +67,7 @@ async function runCase(name, build, root, software) {
     const ok = !!(contained && contract.listenersClosed && !reportCode && (expectedCrash || completed))
     const result = { name, runId: status.runId, ok, contained: !!contained, state: status.state,
       reason: contract?.listenerError ?? status.reason,
-      category: ui?.category ?? (ok ? null : 'incomplete-evidence'),
+      category: status.state === 'incomplete-evidence' ? status.state : ui?.category ?? (ok ? null : 'incomplete-evidence'),
       phase: contract?.listenerError ? 'listener-exit' : ui?.phase, verified: ui?.verified,
       topology: {
         queried: samples.filter(s => s.payload.topologySource === 'cim').length,

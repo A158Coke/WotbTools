@@ -56,7 +56,7 @@ test('稳定窗口按有效采样桶计数，零、缺口、短窗、长帧与�
   assert.equal(systemValues({ processes: [] }).gpuSharedBytes, null)
 })
 
-function fixture(t, manual = false) {
+function fixture(t, manual = false, assetEvent) {
   const dir = mkdtempSync(join(tmpdir(), 'replay-lab-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const manifest = { runId: crypto.randomUUID(), caseId: manual ? 'import-and-play' : task.scenario, schemaVersion: 1,
@@ -79,6 +79,7 @@ function fixture(t, manual = false) {
   emit('identity.verified', identity, 20)
   emit('load.span', { stage: '<script>untrusted</script>', status: 'ok', token: 'PRIVATE_TOKEN' })
   emit('frame.firstSubmitted', { renderSequence: 1, lastRenderAt: 100 }, 102)
+  if (assetEvent) emit(assetEvent, { count: 1, issues: [{ key: 'decals', status: 'failed' }] }, 103)
   emit('scene.environment', { renderer: 'Test GPU', hardware: true, quality: 'ultra', camera: 'top' })
   emit('frame.observed', { renderSequence: 1, valid: true, capturedAt: 100, probeMs: 3 }, 110)
   const position = manual ? 3 : 0
@@ -104,6 +105,20 @@ function fixture(t, manual = false) {
   stream.close()
   return dir
 }
+
+test('可选资源警告在离线报告中保留，只有实际降级才标记场次降级', async t => {
+  for (const [event, outcome, label] of [
+    ['scene.assetWarning', 'completed', '可选资源警告'],
+    ['scene.degraded', 'completed-degraded', '降级'],
+  ]) {
+    const dir = fixture(t, true, event)
+    assert.equal(await reportCommand(['--input', dir]), 0)
+    const scene = readJson(join(dir, 'summary.json')).scenes[0]
+    assert.equal(scene.outcome, outcome)
+    assert.deepEqual(scene.issues, [{ key: 'decals', status: 'failed' }])
+    assert.ok(readFileSync(join(dir, 'report.html'), 'utf8').includes(label + '　decals failed'))
+  }
+})
 
 test('手动操作允许从当前时刻短播，同场迟到的错误摘要、时钟倒退和证据缺失均不能通过', async t => {
   const dir = fixture(t, true)

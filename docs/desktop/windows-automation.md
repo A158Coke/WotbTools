@@ -85,6 +85,7 @@ node $cli stop --run $run
 - `status` 读取原子快照，`ageMs` 与 `stale` 用于识别过期记录。控制命令可附 `--command-id <UUID>` 重放查询同一确认。`accepted` 表示收到，`applied` 表示动作已应用，终止后的资源回收仍要看任务终态。
 - 暂停会停止播放时钟和新场调度，网络、加载保护、系统采样及独立心跳继续。启动、加载、无进展、心跳和退出分别受 `timeouts` 控制。默认加载总限时 180 秒，应用自身还有 120 秒无进展保护。播放上限默认按实际时长除以倍速后取两倍再加 60 秒，可用 `playbackHardMs` 覆盖。
 - `0` 表示达到目标，`1` 表示失败、停滞、崩溃或证据不完整，`2` 表示配置、环境或必要能力不足，`3` 表示主动停止。`completed-degraded` 表示已播到目标且有降级，`failOnDegraded: true` 可要求无降级。`requiredCapabilities` 可要求 `gpuMemory`、`hardwareRenderer`、`jsHeap` 或 `privateCommit`。
+- 降级与工作台的 `assetDegraded` 状态一致。只有可选资源问题时，`scene.assetWarning` 将问题保留在报告中，不触发降级判定。实际降级仍会产生 `scene.degraded`，交互测试核对页面提示。
 - `foreground` 为普通可见窗口，`background` 用 `showInactive` 且不可聚焦，`offscreen` 无系统窗口，帧率上限 60。`continuous-test` 在内部实例关闭后台节流并保持当前 3D 面板活动，有窗口时另启用 [Chromium 的遮挡调度测试开关](https://chromium.googlesource.com/chromium/src/%2B/refs/heads/main/ui/base/ui_base_switches.h) `disable-backgrounding-occluded-windows`。`product-default` 保留原有策略。原生可见、最小化、焦点、DOM 可见性、渲染循环回调和真实帧提交分别记录，遮挡未知。测试不发系统鼠标或键盘事件。
 - 长测时可以在其他应用中工作，建议让后台测试窗口保持打开，避免主动最小化。实测最小化后即使页面仍报告可见，时钟也可能明显放慢。
 - 外部监督器使用仅当前用户可访问的运行目录和随机认证管道。辅助程序先挂起新进程，加入本次匿名 Windows Job 后再恢复。持有者监视监督器句柄及控制通道，异常退出时关闭唯一 Job 句柄。常规收尾先停止调度并释放业务资源。不会按进程名批量结束程序。
@@ -148,6 +149,8 @@ npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$ro
 ```
 
 默认顺序执行下表全部用例，每例重新创建工作进程、客户端和用户目录。追加 `--case startup` 可单跑启动预检，其他用例使用同名参数。追加 `--software` 请求 SwiftShader，与普通 Windows CI 的配置一致。报告保存 WebGL 实际渲染器，软件渲染只验证功能。
+
+显式请求软件渲染的交互任务仍采集进程树、内存和实际画面，不轮询物理显存，原始读数记为 `null`，原因是 `software-requested`。硬件交互和独立连播仍逐次读取可用的 GPU 计数器。
 
 | 用例 | 必须观察到的结果 |
 | --- | --- |

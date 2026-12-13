@@ -72,7 +72,7 @@ function sceneDetails(s, index) {
     <p>来源 ${esc(s.sourceId)} · 会话 ${s.sessionEpoch} · 时钟 ${esc(s.clockSource)} · 起止 ${num(p?.startRawSec, 1, 3)} – ${num(p?.endRawSec, 1, 3)} s · 最后位置 ${num(p?.rawTimeSec, 1, 3)} s · 暂停 ${s.pauseCount} 次 · 跳转 ${s.seekCount} 次</p>
     <p>${s.natural ? '已自然到尾并提交尾帧' : s.naturalRequired ? '缺少自然结束证据' : '短观察'} · ${s.visualSamples} 次画面采样 · ${s.visualChanged ? '画面有变化' : '变化未确认'} · ${s.frames.total} 个播放帧样本</p>
     ${s.invalid ? `<p class="notice">稳定窗口不可比　${esc(s.invalid)}</p>` : ''}
-    ${s.issues.length ? `<p class="notice">降级　${s.issues.map(i => esc(i.key) + ' ' + esc(i.status)).join(' · ')}</p>` : ''}
+    ${s.issues.length ? `<p class="notice">${s.degradedCount ? '降级' : '可选资源警告'}　${s.issues.map(i => esc(i.key) + ' ' + esc(i.status)).join(' · ')}</p>` : ''}
     <h4>加载时间线</h4>${table(['进入阶段', '距选择 ms', '相对位置'], s.stages.map(item => [esc(item.stage), num(item.atMs), track(item.atMs, max)]))}
     <p>首个有效画面的探针耗时 ${num(s.visual.firstProbeMs)} ms，单独记录。缺少有效采集时间的画面 ${s.visual.missingCaptureTimes} 次。</p>
     ${table(['计时项', '状态', '耗时 ms'], s.spans.map(item => [esc(item.stage), esc(item.status), num(item.durationMs)]))}
