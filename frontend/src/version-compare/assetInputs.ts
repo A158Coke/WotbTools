@@ -13,7 +13,11 @@ export interface InputPack {
 }
 
 const SHA256 = /^[0-9a-f]{64}$/
-const lanes = 12
+// Keep bulk indexes and scene inputs out of the lightweight JSON queue.
+// The Web gateway admits two concurrent JSON/PB objects above 4 MiB.
+const normalLanes = 8
+const bulkLanes = 2
+const normalBytes = 4 * 1024 * 1024
 const retryableHttp = new Set([429, 500, 502, 503, 504])
 
 function assetUrl(origin: string, dataset: string, path: string) {
@@ -66,7 +70,8 @@ export async function loadPackIdentity(origin: string, identity: CompareIdentity
 export async function stageInputs(
   origin: string, packs: InputPack[], write: (path: string, bytes: Uint8Array) => void,
 ) {
-  const groups = new Map<string, Array<{ entry: AssetEntry; url: string; destination: string }>>()
+  type Group = Array<{ entry: AssetEntry; url: string; destination: string }>
+  const groups = new Map<string, Group>()
   for (const pack of packs) {
     for (const entry of pack.entries) {
       if (!SHA256.test(entry.sha256) || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0) {
@@ -81,10 +86,16 @@ export async function stageInputs(
       groups.set(entry.sha256, group)
     }
   }
-  const pending = groups.values()
+  const normal: Group[] = []
+  const bulk: Group[] = []
+  for (const group of groups.values()) {
+    const { path, bytes } = group[0].entry
+    const queue = bytes <= normalBytes && /\.(json|pb)$/.test(path) ? normal : bulk
+    queue.push(group)
+  }
   const abort = new AbortController()
   let failure: unknown
-  await Promise.all(Array.from({ length: Math.min(lanes, groups.size) }, async () => {
+  async function drain(pending: Iterable<Group>) {
     try {
       for (const group of pending) {
         if (abort.signal.aborted) return
@@ -106,6 +117,12 @@ export async function stageInputs(
       failure = error
       abort.abort()
     }
-  }))
+  }
+  const light = normal.values()
+  const heavy = bulk.values()
+  await Promise.all([
+    ...Array.from({ length: Math.min(normalLanes, normal.length) }, () => drain(light)),
+    ...Array.from({ length: Math.min(bulkLanes, bulk.length) }, () => drain(heavy)),
+  ])
   if (failure) throw failure
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { createAssetSlots } from '../playback/util.js'
 import { selectModelPart } from '../modelPartConfig.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { disposeObject3D } from '../materialDispose.js'
@@ -35,7 +36,15 @@ function convertFaceNormals(node: THREE.Object3D, owned: THREE.BufferGeometry[])
 }
 export type ComparisonLayer = ReturnType<typeof createArmorThicknessScene>
 
-async function readModel(url: string, signal: AbortSignal) {
+// Share slots across cards and version switches. Aborted parses retain their
+// slot until GLTFLoader actually finishes, then discard the unmounted scene.
+const modelSlots = createAssetSlots(2)
+
+function readModel(url: string, signal: AbortSignal) {
+  return modelSlots.run(signal, () => fetchAndParse(url, signal), disposeObject3D)
+}
+
+async function fetchAndParse(url: string, signal: AbortSignal) {
   const response = await fetch(url, { signal })
   if (!response.ok) throw new Error('Armor mesh HTTP ' + response.status)
   const bytes = await response.arrayBuffer()
