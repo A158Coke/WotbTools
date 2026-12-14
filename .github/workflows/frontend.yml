@@ -43,7 +43,7 @@ permissions:
 
 
 env:
-  ASSET_BASE_URL: https://assets.wotbtools.com/web/g2
+  ASSET_BASE_URL: https://wotbtools.com/cloud
   PRODUCTION_INPUT_PATHS: |
     .github/workflows/frontend.yml
     .dockerignore

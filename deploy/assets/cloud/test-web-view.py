@@ -13,7 +13,7 @@ import tempfile
 from threading import Thread
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -83,6 +83,61 @@ class WebTest(unittest.TestCase):
         self.local.write_bytes(raw(self.catalog))
         self.expected = f"absent,absent,{web.checksum(self.pin)},{web.checksum(self.index)}"
         web.publish(self.root, self.index, self.pin, self.expected, "absent")
+
+    def test_direct_catalog_checks_all_bindings_but_allows_display_labels(self):
+        ref = json.loads(self.out.read_bytes())
+        candidate = json.loads(self.out.read_bytes())
+        candidate["datasets"].reverse()
+        candidate["datasets"][0]["label"] = "Cloud"
+        web.check_direct_catalog(candidate, ref)
+        for change in (dict(default="supertest"), dict(datasets=candidate["datasets"][1:])):
+            with self.assertRaises(ValueError):
+                web.check_direct_catalog(candidate | change, ref)
+        for name in (*web.IDENTITY, "status"):
+            bad = json.loads(self.out.read_bytes())
+            bad["datasets"][1][name] = "deprecated"
+            with self.assertRaises(ValueError):
+                web.check_direct_catalog(bad, ref)
+
+    def test_direct_download_and_gateway_range(self):
+        url = web.DIRECT + "/v/supertest/model.glb"
+        body = b"glTF" + bytes(range(32))
+        item = entry(body)
+        target = "https://" + cloud.HOST + "/seafhttp/files/test-id/" + item["sha256"]
+        cors = {"Access-Control-Allow-Origin": web.SITE}
+
+        def reply(status, data, headers):
+            result = io.BytesIO(data)
+            result.status = status
+            result.headers = headers
+            return result
+
+        def run(location=target, model=body, origin="*", prefix=body[:16], code=302):
+            first = HTTPError(url, code, "redirect", {
+                **cors, "Location": location, "Content-Length": "0",
+                "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+            }, io.BytesIO())
+            client = Mock()
+            client.open.side_effect = [
+                first, reply(200, model, {"Access-Control-Allow-Origin": origin}),
+                reply(206, prefix, {**cors, "Content-Range": f"bytes 0-15/{len(body)}"}),
+            ]
+            web.direct_model(client, url, item)
+            requests = [c.args[0] for c in client.open.call_args_list]
+            self.assertEqual([r.full_url for r in requests], [url, target, url])
+            self.assertEqual([r.get_header("Range") for r in requests], [None, None, "bytes=0-15"])
+
+        run()
+        for bad in (dict(location=target.replace("https:", "http:")),
+                    dict(location=target.replace(cloud.HOST, cloud.HOST + ".invalid")),
+                    dict(location=target[:-1]), dict(code=307), dict(origin="null"),
+                    dict(model=body[::-1]), dict(prefix=b"")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                run(**bad)
+        client = Mock()
+        client.open.return_value = reply(200, body, cors)
+        with self.assertRaisesRegex(ValueError, "expected direct"):
+            web.direct_model(client, url, item)
 
     def test_generations_do_not_replace_each_other(self):
         original = self.out.read_bytes()

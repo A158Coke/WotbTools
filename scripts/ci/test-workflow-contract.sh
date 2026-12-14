@@ -646,7 +646,7 @@ for owner in ("business-api", "frontend"):
     assert 'GITEE_WAIT_INTERVAL_SECONDS:-15' in builder_text
 
 frontend_workflow = load(workflow_dir / "frontend.yml")
-assert frontend_workflow["env"]["ASSET_BASE_URL"] == "https://assets.wotbtools.com/web/g2"
+assert frontend_workflow["env"]["ASSET_BASE_URL"] == "https://wotbtools.com/cloud"
 for workflow, job, replacement in (
     (frontend_workflow, "deploy", "Reconcile only Frontend under the TX host lock"),
     (load(workflow_dir / "frontend-replica.yml"), "replicate", "Pull TCR artifact and reconcile TX2"),
