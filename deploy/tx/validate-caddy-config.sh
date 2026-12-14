@@ -162,7 +162,7 @@ grep -qE '^[[:space:]]*log_append[[:space:]]+security_kind[[:space:]]+auth_acces
 
 unexpected="$(sed -n 's/^[[:space:]]*reverse_proxy[[:space:]]\{1,\}\([^[:space:]]*\).*$/\1/p' "$CADDYFILE" \
   | grep -vxF -e '{$CADDY_FRONTEND_UPSTREAM}' -e '{$CADDY_KEYCLOAK_UPSTREAM}' \
-      -e '10.20.0.2:3000' -e '10.20.0.2:9120' \
+      -e '10.20.0.2:3000' -e '10.20.0.2:9120' -e 'cloud-assets:8136' \
       -e 'https://wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com' || true)"
 [ -z "$unexpected" ] || {
   echo "ERROR: unreviewed Caddy upstream(s): $(tr '\n' ' ' <<<"$unexpected")" >&2
@@ -297,6 +297,13 @@ try:
     )
     assert gateway.get("group") and gateway["group"] == catchall.get("group")
     assert siblings.index(gateway) < siblings.index(catchall)
+    cloud = next(route for route in siblings if route.get("match") == [{"path": ["/cloud/*"]}])
+    assert cloud.get("group") == gateway["group"] and siblings.index(cloud) < siblings.index(catchall)
+    assert any(node.get("strip_path_prefix") == "/cloud" for node in walk(cloud))
+    cloud_proxy, = [n for n in walk(cloud) if n.get("handler") == "reverse_proxy"]
+    assert cloud_proxy["upstreams"] == [{"dial": "cloud-assets:8136"}]
+    assert {"Authorization", "Cookie"} <= set(cloud_proxy["headers"]["request"]["delete"])
+    assert sum(1 for n in walk(doc) for up in n.get("upstreams", []) if up.get("dial") == "cloud-assets:8136") == 1
     assert any(node.get("strip_path_prefix") == "/agent-assets" for node in walk(gateway))
     proxy = next(node for node in walk(gateway) if node.get("handler") == "reverse_proxy")
     assert proxy["upstreams"] == [{"dial": "wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com:443"}]

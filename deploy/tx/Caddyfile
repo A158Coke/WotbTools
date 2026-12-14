@@ -146,6 +146,34 @@ wotbtools.com {
 		path_regexp apkFile ^/download/android/[^/]+\.(apk|vcdiff)$
 	}
 	redir @apkDownload https://cloud.tsinghua.edu.cn/d/909496de42424204ae11/files/?p=/{http.request.uri.path.file}&dl=1 302
+	# Cloud asset entry (reviewed): bodyless 302 on full GET, browser fetches from the
+	# Tsinghua cloud directly. Range and HEAD stay on the private TX1 gateway.
+	handle_path /cloud/* {
+		@cloudOrigin header_regexp Origin ^https://(www\.)?wotbtools\.com$
+		@cloudPreflight {
+			method OPTIONS
+			header_regexp Origin ^https://(www\.)?wotbtools\.com$
+		}
+		@cloudUnsupported not method GET HEAD
+
+		header +Vary Origin
+		header Referrer-Policy no-referrer
+		header @cloudOrigin {
+			Access-Control-Allow-Origin "{http.request.header.Origin}"
+			Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+			Access-Control-Allow-Headers "Range, If-None-Match, If-Range"
+			Access-Control-Expose-Headers "Accept-Ranges, Content-Length, Content-Range, ETag"
+		}
+		header @cloudPreflight Access-Control-Max-Age 600
+		route {
+			respond @cloudPreflight 204
+			respond @cloudUnsupported 405
+			reverse_proxy cloud-assets:8136 {
+				header_up -Authorization
+				header_up -Cookie
+			}
+		}
+	}
 	# Existing reviewed COS plane; fixed upstream cannot proxy arbitrary URLs.
 	handle_path /agent-assets/* {
 		reverse_proxy https://wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com {
