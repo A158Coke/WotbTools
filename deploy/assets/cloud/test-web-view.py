@@ -22,6 +22,7 @@ import web_view as web
 
 HERE = Path(__file__).resolve().parent
 MODEL = b"glTF0123456789"
+LARGE = b"[" + b" " * cloud.PROBE_LIMIT + b"]"
 
 
 def raw(data):
@@ -35,7 +36,7 @@ def entry(body):
 def fixture(root, private):
     private.mkdir()
     key = "supertest"
-    files = {"index.json": b"{}", "bases.json": b"[1]", "model.glb": MODEL}
+    files = {"index.json": b"{}", "bases.json": b"[1]", "model.glb": MODEL, "attachments/index.json": LARGE}
     manifest = raw({"version": 1, "data_version": {"game_version": "test"},
                     "files": [dict(path=k, **entry(v)) for k, v in files.items()]})
     row = dict(status="active", release="frozen", game_version="test", variant="preview", tank_count=1,
@@ -62,6 +63,7 @@ WEB_MANIFEST_SHA256={web.digest(manifest)}
 WEB_VERSION_SHA256={web.digest(stamp)}
 WEB_CONTENT_DIGEST={row['content_digest']}
 WEB_SMALL_PROBE=bases.json
+WEB_INDEX_PROBE=attachments/index.json
 WEB_BINARY_PROBE=model.glb
 """)
     return index, pin
@@ -121,6 +123,15 @@ class WebTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 web.publish(self.root, self.index, self.pin, "", "", rollback_default="stable")
             self.assertEqual(self.out.read_bytes(), raw(candidate))
+
+    def test_index_probe_rejects_corrupt_or_incomplete_responses(self):
+        expected = entry(LARGE)
+        for invalid in (LARGE[1:], LARGE + b" ", b"X" + LARGE[1:]):
+            with self.assertRaises(ValueError):
+                web.verify_index_stream(io.BytesIO(invalid), expected)
+        for size in (cloud.PROBE_LIMIT, cloud.SMALL_LIMIT + 1):
+            with self.assertRaisesRegex(ValueError, "size"):
+                web.verify_index_stream(io.BytesIO(LARGE), dict(expected, bytes=size))
 
     def test_routes(self):
         self.enterContext(patch.dict(os.environ, {"no_proxy": "127.0.0.1"}))
@@ -207,6 +218,12 @@ class WebTest(unittest.TestCase):
         self.assertEqual(get("/web/g2/versions.json")[0], self.out.read_bytes())
         self.assertEqual(get("/web/g2/index.json")[0], b"stable")
         self.assertTrue(web.readiness(origin + "/web/g2", self.conf)["ready"])
+        key = web.digest(LARGE)
+        (second.small_origin.root / key[:2] / (key + ".gz")).unlink()
+        with self.assertRaises(HTTPError) as missing:
+            web.readiness(origin + "/web/g2", self.conf)
+        self.assertEqual(missing.exception.code, 502)
+        self.assertTrue(web.readiness(base, self.conf)["ready"])
         second.shutdown()
         second.server_close()
         get("/web/g2" + model, 502)

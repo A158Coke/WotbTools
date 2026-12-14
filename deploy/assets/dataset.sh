@@ -18,8 +18,8 @@ verify_and_project() {
   # Prior to first g2 activation keep the old installation functional. Once g2
   # exists, g1 is retained for already-open pages and rollback only.
   local generation=g2
-  if [[ -z "$WEB_EXPECT" && ! -d "$ROOT/web-views/g2" ]]; then
-    [[ -d "$ROOT/web-views/g1" ]] || return 0
+  if [[ -z "$WEB_EXPECT" && ! -f "$ROOT/web-views/g2/versions.json" ]]; then
+    [[ -f "$ROOT/web-views/g1/versions.json" ]] || return 0
     generation=g1
   fi
   local previous=absent

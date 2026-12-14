@@ -178,15 +178,29 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def verify_index_stream(stream, item):
+    remaining = item["bytes"]
+    require(PROBE_LIMIT < remaining <= SMALL_LIMIT, "unexpected index probe size")
+    h = sha256()
+    while remaining:
+        chunk = stream.read(min(256 * 1024, remaining))
+        require(chunk, "truncated index probe")
+        h.update(chunk)
+        remaining -= len(chunk)
+    require(not stream.read(1) and h.hexdigest() == item["sha256"], "wrong index probe")
+
+
 def readiness(base, pin):
     require(base.endswith(("/web/g1", "/web/g2")), "unexpected Web base")
     client = build_opener(NoRedirect)
 
-    def get(url):
+    def get(url, *, index=None):
         req = Request(url, headers={"Cache-Control": "no-cache", "Origin": "https://wotbtools.com"})
         with client.open(req, timeout=10) as res:
             require(res.status == 200 and not res.headers.get("Location")
                     and res.headers.get("Access-Control-Allow-Origin") == "https://wotbtools.com", "HTTP or CORS")
+            if index is not None:
+                return verify_index_stream(res, index)
             body = res.read(PROBE_LIMIT + 1)
             require(len(body) <= PROBE_LIMIT, "probe too large")
             return body
@@ -209,6 +223,10 @@ def readiness(base, pin):
         item = objects[path]
         body = get(url + path)
         require(len(body) == item["bytes"] and digest(body) == item["sha256"], f"wrong object: {path}")
+    if base.endswith("/web/g2"):
+        path = pin["WEB_INDEX_PROBE"]
+        require(path == "attachments/index.json", "unexpected g2 index probe")
+        get(url + path, index=objects[path])
     return {"ready": True, "default": default, "release": rows[key]["release"]}
 
 
