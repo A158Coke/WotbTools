@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import sources from '../assets/tank-catalog/sources.json'
 import { assetProvider } from '../scene/assetProvider.js'
-import { measureCatalogIconBounds } from '../utils/catalogIconBounds.js'
+import { measureCatalogIconBounds, resolveCatalogGeometry } from '../utils/catalogIconBounds.js'
 import { tankClassIcon } from '../utils/tankClassIcon.js'
 
 const props = withDefaults(defineProps<{
@@ -24,7 +24,11 @@ const url = computed<string | null>(() => {
   try { return assetProvider.imageUrl(meta.remote) } catch { return null }
 })
 const failed = ref(false)
-watch(url, () => { failed.value = false })
+const imageSize = ref<[number, number] | null>(null)
+watch(url, () => {
+  failed.value = false
+  imageSize.value = null
+})
 type CatalogGeometry = { canvas: number[]; bounds: number[] }
 const measured = ref<CatalogGeometry | null>(null)
 watch(url, async value => {
@@ -33,11 +37,14 @@ watch(url, async value => {
   const result = await measureCatalogIconBounds(value)
   if (url.value === value) measured.value = result
 }, { immediate: true })
-const geometry = computed<CatalogGeometry | null>(() => {
-  const meta = asset.value
-  if (!meta) return null
-  return measured.value ?? { canvas: meta.canvas, bounds: meta.bounds }
-})
+const geometry = computed<CatalogGeometry | null>(() =>
+  resolveCatalogGeometry(asset.value, measured.value, imageSize.value))
+function onImageLoad(event: Event) {
+  const image = event.target as HTMLImageElement
+  if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+    imageSize.value = [image.naturalWidth, image.naturalHeight]
+  }
+}
 const cropStyle = computed(() => {
   const geo = geometry.value
   if (!geo) return {}
@@ -57,7 +64,7 @@ const cropStyle = computed(() => {
 <template>
   <span v-if="asset && url && !failed" class="catalog-icon" :class="`is-${kind}`" aria-hidden="true">
     <span class="catalog-icon-crop" :style="cropStyle">
-      <img :src="url" alt="" @error="failed = true">
+      <img :src="url" alt="" @load="onImageLoad" @error="failed = true">
     </span>
   </span>
 </template>

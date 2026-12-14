@@ -12,7 +12,10 @@ const visibleBounds = vi.hoisted(() => ({
   measureCatalogIconBounds: vi.fn(async () => null),
 }))
 vi.mock('../scene/assetProvider.js', () => ({ assetProvider: provider }))
-vi.mock('../utils/catalogIconBounds.js', () => visibleBounds)
+vi.mock('../utils/catalogIconBounds.js', async importOriginal => {
+  const actual = await importOriginal()
+  return { ...actual, measureCatalogIconBounds: visibleBounds.measureCatalogIconBounds }
+})
 
 describe('TankCatalogIcon（客户端图标走资产 origin）', () => {
   beforeEach(() => {
@@ -20,6 +23,14 @@ describe('TankCatalogIcon（客户端图标走资产 origin）', () => {
     provider.url.mockClear()
     visibleBounds.measureCatalogIconBounds.mockReset().mockResolvedValue(null)
   })
+
+  async function loadImage(wrapper, width, height) {
+    const image = wrapper.get('img')
+    Object.defineProperty(image.element, 'naturalWidth', { value: width, configurable: true })
+    Object.defineProperty(image.element, 'naturalHeight', { value: height, configurable: true })
+    await image.trigger('load')
+    await flushPromises()
+  }
 
   it('25 张目录素材全部有 /ui/** 远端路径（9 封面背景 + 9 国籍筛选 + 3 类别 + 4 车种）', () => {
     const entries = Object.entries(sources.assets)
@@ -76,12 +87,24 @@ describe('TankCatalogIcon（客户端图标走资产 origin）', () => {
     wrapper.unmount()
   })
 
-  it('实测不可用时回退 sources.json 的静态边界', async () => {
+it('实测不可用且展示画布仍匹配静态快照时回退 sources.json 的静态边界', async () => {
     const wrapper = mount(TankCatalogIcon, { props: { kind: 'type', value: 'mediumTank' } })
-    await flushPromises()
+    await loadImage(wrapper, 64, 64)
     const style = wrapper.get('.catalog-icon-crop').attributes('style')
     expect(style).toContain('aspect-ratio: 37 / 49')
     expect(style).toContain('--catalog-image-width: 172.97297297297297%')
+    wrapper.unmount()
+  })
+
+  it('实测不可用且展示画布已变化时回退整幅原图，不再套旧裁剪', async () => {
+    const wrapper = mount(TankCatalogIcon, { props: { kind: 'type', value: 'mediumTank' } })
+    await loadImage(wrapper, 32, 64)
+    const style = wrapper.get('.catalog-icon-crop').attributes('style')
+    expect(style).toContain('aspect-ratio: 32 / 64')
+    expect(style).toContain('--catalog-image-width: 100%')
+    expect(style).toContain('--catalog-image-height: 100%')
+    expect(style).toContain('--catalog-image-left: 0%')
+    expect(style).toContain('--catalog-image-top: 0%')
     wrapper.unmount()
   })
 })
