@@ -1,3 +1,4 @@
+import { routeAssetUrl } from './assetRoute.js'
 import { isAndroidRuntime } from '../platform/runtime.js'
 import { replayLab } from '../testing/bridge.js'
 import { Feature } from '../app/featureCapabilities.js'
@@ -77,17 +78,17 @@ export const assetProvider = {
   fetch(url: string, init?: AssetFetchInit): Promise<Response> {
     requireBase()
     const { cleanInit, skipDiskCache, dispose } = prepareRequestInit(init)
-    return doFetch(url, cleanInit, skipDiskCache).finally(dispose)
+    return doFetch(routeAssetUrl(url), cleanInit, skipDiskCache).finally(dispose)
   },
   url(path: AssetPath): string {
-    return requireBase() + path
+    return routeAssetUrl(requireBase() + path)
   },
 
   imageUrl(path: AssetPath): string | null {
     const base = assetBase()
     if (!base) return null
     if (isAndroidRuntime() && !useFeatureGate().isAvailable(Feature.PLAYBACK_3D)) return null
-    return base + path
+    return routeAssetUrl(base + path)
   },
 
   async bytes(

@@ -1,8 +1,14 @@
 # 官网资产分流
 
-官网使用 `https://wotbtools.com/cloud`。`data=` 选择版本，`assets=` 可清除本地覆盖。Android 和 Windows 原生代理保持原地址。云盘保留所有文件，旧版资产目录与 g2 继续用于兼容和回滚。
+官网构建基址为 `https://wotbtools.com/cloud`。浏览器与比较 Worker 共用 `frontend/src/scene/assetRoute.ts`，按包内路径选择地址，无需手动设置资产源。
 
-## TX1 发布与核验
+- 目录、JSON、PB，以及 `tank_images/`、`cover/`、`ui/` 下的 WebP 直连 `https://assets.wotbtools.com/web/g2`。正式版读本机文件，OT12 读本机内容寻址库。旧别名 `11.4.0.130`、`11.4.0.138` 的小文件使用规范 ID `11.4.0.138-r5`，避免读到原生旧包。
+- 模型、场景、地图底图、纹理、音频等保留 `/cloud`，普通 GET 由 TX1 指向云盘。分流只对该生产基址生效。其他自定义基址不变。
+- 发布时先根据冻结清单把 OT12 上述 WebP 按原始字节摘要写入与 JSON 相同的 gzip 对象库，逐文件校验解压后的长度与 SHA-256。先更新阿里 g2 服务，再发布前端。主副站门禁核对正式版根路径与版本路径的封面和索引，并检查超测封面的摘要、类型与 `X-Wotb-Asset-Source: ali-small`。回退时先恢复上一版前端，保留本机对象。
+
+`data=` 选择版本，`assets=` 可清除本地覆盖。Android 和 Windows 原生代理保持原地址。云盘保留所有文件，旧版资产目录与 g2 继续用于兼容和回滚。
+
+## TX1 发布与核验（含旧页面兼容路径）
 
 TX1 的 Caddy 去掉 `/cloud` 前缀并移除 Cookie 和 Authorization，再转给内网 `cloud-assets:8136`。保留独立服务 `wotbtools-cloud-assets-tx1` 和 `wotb_tx_internal` 网络。现役服务来自 WotbTools [固定提交](https://github.com/A158Coke/WotbTools/tree/1d3df562ba5e67435fdc97a260843fe85e0d2033/deploy/assets/cloud) 下的 `deploy/assets/cloud/tx1.compose.yaml`，在主机 `/opt/wotb-tx/deploy/assets/cloud` 管理。部署 Caddy 不会创建此服务。恢复时核对 Git 中 `cloud-assets.py` 的 SHA-256 为 `b587cfb4c1be3f66bc8a5b227480a5c66661a6b2157c3b985a5bdc417f39ddd7`（LF 换行），确认传输模式为 `redirect`，并在启动前检查 `/srv/wotb-cloud-assets/ali-small-v1.enabled` 存在。
 
@@ -22,7 +28,7 @@ TX1 的 Caddy 去掉 `/cloud` 前缀并移除 Cookie 和 Authorization，再转�
 
 - 公开配置 `g2.env` 固定一个规范 dataset 的 release、manifest 原始字节摘要、content_digest 和版本文件摘要。展示名仅用于目录。Caddy 与投影工具使用同一文件。已公开的覆盖不得原地改绑，换包请用新一代路径或新规范 ID。
 - Caddy 去掉 `/web/g2` 后，`/versions.json` 只读 Web 目录，匹配覆盖的 `/v/<id>/*` 连同版本前缀交给资产机私网代理。其他版本和历史别名仍走 datasets，未选版本走 current，diffs 走本机，旧 compare/v1 返回 410。下载和原生服务继续走各自原路径。
-- 网关择取自 WotbTools `1d3df562ba5e67435fdc97a260843fe85e0d2033`。只代理冻结索引中的目标前缀。JSON 和 PB 直接读阿里宿主 `diffs/input-objects/v1/<前两位>/<sha>.gz`，解压后校验长度和 SHA-256。其余读清华云盘 `objects/<前两位>/<sha>`。两类各限 16 个并发，JSON/PB 解压限 20 MiB，超过 4 MiB 的索引另限 2 并发。目录、版本、清单与普通样本的探针仍限 4 MiB。g2 独立探针还必须 以 256 KiB 分块读取 `attachments/index.json`，按清单长度和 SHA-256 校验并拒绝截断、超长或错件。大文件激活时做全量哈希，传输前检查状态、编码、长度、Range 和 HTML 错页，流中出错断开连接。不会在发出 200 前重算整包哈希。
+- 网关择取自 WotbTools `1d3df562ba5e67435fdc97a260843fe85e0d2033`。只代理冻结索引中的目标前缀。JSON 和 PB 直接读阿里宿主 `diffs/input-objects/v1/<前两位>/<sha>.gz`，解压后校验长度和 SHA-256。g2 配置 `WEB_IMAGE_PROBE` 后也从该库读上述三类 WebP，按 image/webp 返回原始字节，缺件报错。g1 不启用。其余读清华云盘 `objects/<前两位>/<sha>`。两类各限 16 个并发；可选封面与 UI WebP 使用独立的并发预算，不与必需 JSON/PB 抢占槽位；JSON/PB 解压限 20 MiB，超过 4 MiB 的索引另限 2 并发。目录、版本、清单与普通样本的探针仍限 4 MiB。g2 独立探针还必须 以 256 KiB 分块读取 `attachments/index.json`，按清单长度和 SHA-256 校验并拒绝截断、超长或错件。大文件激活时做全量哈希，传输前检查状态、编码、长度、Range 和 HTML 错页，流中出错断开连接。不会在发出 200 前重算整包哈希。
 - 目录缓存 60 秒，版本和默认资源 300 秒，保留 Origin 与压缩协商。磁盘缓存按 dataset 和内容摘要分桶，完整 URL 区分旧同 ID 请求。对象缺失或损坏、上游错误返回 502，未就绪、索引无效或限流返回 503，未登记路径 404，错误禁止缓存。无跨发布回退，不返回临时下载地址。不要将分享令牌、私有索引或重定向 URL 写入仓库、公共路径或日志。
 
 ## 阿里 g2 发布顺序

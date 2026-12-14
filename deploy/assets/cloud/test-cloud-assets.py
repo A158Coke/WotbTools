@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 from threading import Thread
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 BODY = b"0123456789"
 GLB = "v/11.21.0/glb/asset name.glb"
@@ -136,6 +136,49 @@ class GatewayTest(unittest.TestCase):
             status, headers, body = self.request("/attachments/index.json", Range="bytes=0-2")
             self.assertEqual((status, headers["X-Wotb-Asset-Source"], body), (206, "ali-small", b"XXX"))
             self.assertEqual(self.calls, [])
+
+    def test_images_have_an_independent_budget_from_required_metadata(self):
+        image = b"tank"
+        large = b"[" + b" " * cloud.PROBE_LIMIT + b"]"
+        prefix = "v/11.21.0/"
+        files = {
+            prefix + "tank_images/1.webp": {"bytes": len(image), "sha256": sha256(image).hexdigest()},
+            prefix + "index.json": {"bytes": len(BODY), "sha256": sha256(BODY).hexdigest()},
+            prefix + "attachments/index.json": {"bytes": len(large), "sha256": sha256(large).hexdigest()},
+        }
+        snapshot = Mock()
+        snapshot.read.return_value = {
+            "default": "11.21.0", "web_prefix": prefix, "local_images": True, "aliases": {}, "files": files,
+        }
+        self.server.snapshot = snapshot
+        self.server.small_origin = Mock()
+
+        def read(entry):
+            if entry is files[prefix + "tank_images/1.webp"]:
+                body = image
+            elif entry is files[prefix + "index.json"]:
+                body = BODY
+            else:
+                body = large
+            return gzip.compress(body), body
+
+        self.server.small_origin.read.side_effect = read
+        image_path = "/v/11.21.0/tank_images/1.webp"
+        metadata_path = "/v/11.21.0/index.json"
+        large_path = "/v/11.21.0/attachments/index.json"
+        # Saturated optional images must not take the budget required metadata uses.
+        with self.server.image_slots, self.server.image_slots:
+            self.assertEqual(self.request(image_path)[0], 503)
+            status, headers, body = self.request(metadata_path)
+            self.assertEqual((status, headers["X-Wotb-Asset-Source"], body), (200, "ali-small", BODY))
+            status, headers, body = self.request(large_path)
+            self.assertEqual((status, headers["X-Wotb-Asset-Source"], body), (200, "ali-small", large))
+        # Saturated metadata budgets must not take the optional image budget.
+        with self.server.small_slots, self.server.small_slots, self.server.index_slots, self.server.index_slots:
+            self.assertEqual(self.request(metadata_path)[0], 503)
+            self.assertEqual(self.request(large_path)[0], 503)
+            status, headers, body = self.request(image_path)
+            self.assertEqual((status, headers["Content-Type"], body), (200, "image/webp", image))
 
     def test_small_budget_and_bad_gzip(self):
         origin = cloud.SmallAssetOrigin(self.index.parent)

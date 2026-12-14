@@ -1,3 +1,4 @@
+import { routeAssetUrl } from '../scene/assetRoute.js'
 import type { CompareIdentity } from './protocol'
 
 export interface AssetEntry {
@@ -25,7 +26,7 @@ function assetUrl(origin: string, dataset: string, path: string) {
   if (parts.some(part => !part || part === '.' || part === '..' || /[\\\u0000-\u001f]/.test(part))) {
     throw new Error(`Invalid manifest path: ${path}`)
   }
-  return `${origin}/v/${encodeURIComponent(dataset)}/${parts.map(encodeURIComponent).join('/')}`
+  return routeAssetUrl(`${origin}/v/${encodeURIComponent(dataset)}/${parts.map(encodeURIComponent).join('/')}`)
 }
 
 async function sha256(bytes: ArrayBuffer) {
