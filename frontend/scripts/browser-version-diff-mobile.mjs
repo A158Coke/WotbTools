@@ -187,12 +187,8 @@ try {
       assert.ok(defaultOpen.lineup.length > 0 && defaultOpen.lineup.every(card => !card.open))
       assert.ok(defaultOpen.armor.length > 0 && defaultOpen.armor.every(card => !card.open))
       assert.ok(defaultOpen.parameters.length > 0 && defaultOpen.parameters.every(card => !card.open))
-      await page.callWith(names => {
-        for (const card of document.querySelectorAll('#vd-section-tanks [data-tank-id]')) {
-          if (names.includes(card.querySelector('.tp-card-name')?.textContent)) card.querySelector('details').open = true
-        }
-      }, ['Lorraine 120 Alby', 'M47 Chevalier', 'TVP VTU', 'Donnola'])
-      await page.waitFor(() => {
+      assert.ok(Object.values(defaultOpen).every(cards => cards.length <= 12))
+      const parameterCheck = name => {
         const cards = [...document.querySelectorAll('#vd-section-tanks [data-tank-id]')]
         const tank = name => cards.find(card => card.querySelector('.tp-card-name')?.textContent === name)
         const pairs = name => [...(tank(name)?.querySelectorAll('.vd-comparison > div') ?? [])].map(row => [
@@ -213,15 +209,33 @@ try {
           reference.remove()
           return matches
         }
-        return tone('Lorraine 120 Alby', '7', '10', 'good')
-          && tone('Lorraine 120 Alby', '21.3', '22.2', 'bad')
-          && tone('TVP VTU', '225', '205', 'bad')
-          && count('Lorraine 120 Alby', '7', '10', '°') === 1
-          && count('M47 Chevalier', '3', '2', '°') === 1
-          && count('M47 Chevalier', '35', '30', '°') === 1
-          && count('TVP VTU', '225', '205') === 1
-          && count('TVP VTU', '195', '185') === 1
-      }, { label: 'distinct parameter rows and encyclopedia colors from local datasets' })
+        if (name === 'Lorraine 120 Alby') return tone(name, '7', '10', 'good')
+          && tone(name, '21.3', '22.2', 'bad') && count(name, '7', '10', '°') === 1
+        if (name === 'TVP VTU') return tone(name, '225', '205', 'bad')
+          && count(name, '225', '205') === 1 && count(name, '195', '185') === 1
+        if (name === 'M47 Chevalier') return count(name, '3', '2', '°') === 1 && count(name, '35', '30', '°') === 1
+        return pairs(name).length > 0
+      }
+      let foundUnit = false
+      for (const name of ['Lorraine 120 Alby', 'M47 Chevalier', 'TVP VTU', 'Donnola']) {
+        await page.callWith(name => {
+          const input = document.querySelector('#vd-section-tanks .vd-search input')
+          if (input) {
+            input.value = name
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+          }
+        }, name)
+        await page.callWith(name => {
+          const card = [...document.querySelectorAll('#vd-section-tanks [data-tank-id]')]
+            .find(el => el.querySelector('.tp-card-name')?.textContent === name)
+          card.querySelector('details').open = true
+        }, name)
+        await page.waitForValue('(' + parameterCheck.toString() + ')(' + JSON.stringify(name) + ')', Boolean,
+          { label: 'distinct parameter rows and encyclopedia colors for ' + name })
+        foundUnit ||= await page.callWith(unit => [...document.querySelectorAll('#vd-section-tanks .tp-param-unit')]
+          .some(el => el.textContent === unit), unit)
+      }
+      assert.ok(foundUnit)
       if (lang === 'zh') await page.waitFor(() => {
         const card = [...document.querySelectorAll('#vd-section-tanks [data-tank-id]')].find(
           item => item.querySelector('.tp-card-name')?.textContent === 'Donnola',
@@ -233,7 +247,7 @@ try {
           && !rows.some(row => ['金币车', '收藏车'].includes(row.querySelector('dt')?.textContent.trim()))
       }, { label: 'Donnola shows one premium to collector change' })
       await page.waitFor(() => {
-        const card = document.querySelector('[data-tank-id="22913"]')
+        const card = document.querySelector('#vd-section-tanks [data-tank-id="22913"]')
         const rows = [...card.querySelectorAll('.vd-card-content > .vd-stat-group .vd-comparison > div')]
         return card.querySelector('.vd-card-disclosure').open
           && rows.some(row => row.querySelector('.vd-reading-before')?.textContent === '14.6'
@@ -242,8 +256,6 @@ try {
           && !card.querySelector('.vd-vehicle-research, .vd-tank-detail-action, .vd-armor-action')
           && !card.textContent.includes('testTank')
       }, { label: 'Donnola moving concealment in the selected card' })
-      assert.ok(await page.callWith(unit => [...document.querySelectorAll('#vd-section-tanks .tp-param-unit')]
-        .some(el => el.textContent === unit), unit))
       await page.tapSelector('#vd-section-maps summary', true)
       await page.tapSelector('#vd-section-maps .vd-map-row', true)
       const mapHandle = '[role="dialog"] .vd-map-compare .vd-compare-handle'

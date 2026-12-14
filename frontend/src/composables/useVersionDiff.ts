@@ -1,3 +1,4 @@
+import { routeAssetUrl } from '../scene/assetRoute.js'
 import { ref } from 'vue'
 import { assetOrigin, stripDatasetSuffix } from '../scene/assetBase.js'
 import { matchingTopConfig } from '../components/version-diff/versionDiffParameterRows.js'
@@ -37,20 +38,20 @@ export function diffOrigin() {
 
 export function datasetAssetUrl(datasetId: string, path: string) {
   const suffix = path.startsWith('/') ? path : `/${path}`
-  return `${diffOrigin()}/v/${encodeURIComponent(datasetId)}${suffix}`
+  return routeAssetUrl(`${diffOrigin()}/v/${encodeURIComponent(datasetId)}${suffix}`)
 }
 
 // 版本对比必须按「对比目标 dataset」取图，不能走当前选中 dataset 的 assetProvider。
 export function datasetTankImageUrl(datasetId: string, tankId: string | number) {
-  return `${diffOrigin()}/v/${encodeURIComponent(datasetId)}/tank_images/${encodeURIComponent(tankId)}.webp`
+  return datasetAssetUrl(datasetId, `/tank_images/${encodeURIComponent(tankId)}.webp`)
 }
 
 export function datasetMap2dUrl(datasetId: string, key: string) {
-  return `${diffOrigin()}/v/${encodeURIComponent(datasetId)}/map2d/${encodeURIComponent(key)}.webp`
+  return datasetAssetUrl(datasetId, `/map2d/${encodeURIComponent(key)}.webp`)
 }
 
 export function datasetCoverUrl(datasetId: string, key: string) {
-  return `${diffOrigin()}/v/${encodeURIComponent(datasetId)}/cover/${encodeURIComponent(key)}.webp`
+  return datasetAssetUrl(datasetId, `/cover/${encodeURIComponent(key)}.webp`)
 }
 
 function comparisonSides(pair: DiffPair): [CompareIdentity, CompareIdentity] {

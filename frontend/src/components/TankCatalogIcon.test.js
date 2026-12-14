@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import sources from '../assets/tank-catalog/sources.json'
 import TankCatalogIcon from './TankCatalogIcon.vue'
 
@@ -8,13 +8,29 @@ const provider = vi.hoisted(() => ({
   imageUrl: vi.fn(path => `https://assets.test${path}`),
   url: vi.fn(),
 }))
+const visibleBounds = vi.hoisted(() => ({
+  measureCatalogIconBounds: vi.fn(async () => null),
+}))
 vi.mock('../scene/assetProvider.js', () => ({ assetProvider: provider }))
+vi.mock('../utils/catalogIconBounds.js', async importOriginal => {
+  const actual = await importOriginal()
+  return { ...actual, measureCatalogIconBounds: visibleBounds.measureCatalogIconBounds }
+})
 
 describe('TankCatalogIcon（客户端图标走资产 origin）', () => {
   beforeEach(() => {
     provider.imageUrl.mockClear()
     provider.url.mockClear()
+    visibleBounds.measureCatalogIconBounds.mockReset().mockResolvedValue(null)
   })
+
+  async function loadImage(wrapper, width, height) {
+    const image = wrapper.get('img')
+    Object.defineProperty(image.element, 'naturalWidth', { value: width, configurable: true })
+    Object.defineProperty(image.element, 'naturalHeight', { value: height, configurable: true })
+    await image.trigger('load')
+    await flushPromises()
+  }
 
   it('25 张目录素材全部有 /ui/** 远端路径（9 封面背景 + 9 国籍筛选 + 3 类别 + 4 车种）', () => {
     const entries = Object.entries(sources.assets)
@@ -54,6 +70,41 @@ describe('TankCatalogIcon（客户端图标走资产 origin）', () => {
     provider.imageUrl.mockImplementationOnce(() => null)
     const wrapper = mount(TankCatalogIcon, { props: { kind: 'nation', value: 'ussr' } })
     expect(wrapper.find('.catalog-icon').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('按当前数据集实测可见边界，覆盖 11.22 静态快照', async () => {
+    visibleBounds.measureCatalogIconBounds.mockResolvedValueOnce({
+      canvas: [32, 64],
+      bounds: [0, 0, 31, 43],
+    })
+    const wrapper = mount(TankCatalogIcon, { props: { kind: 'type', value: 'mediumTank' } })
+    await flushPromises()
+    const style = wrapper.get('.catalog-icon-crop').attributes('style')
+    expect(style).toContain('aspect-ratio: 31 / 43')
+    expect(style).toContain('--catalog-image-width: 103.2258064516129%')
+    expect(style).toContain('--catalog-image-height: 148.8372093023256%')
+    wrapper.unmount()
+  })
+
+it('实测不可用且展示画布仍匹配静态快照时回退 sources.json 的静态边界', async () => {
+    const wrapper = mount(TankCatalogIcon, { props: { kind: 'type', value: 'mediumTank' } })
+    await loadImage(wrapper, 64, 64)
+    const style = wrapper.get('.catalog-icon-crop').attributes('style')
+    expect(style).toContain('aspect-ratio: 37 / 49')
+    expect(style).toContain('--catalog-image-width: 172.97297297297297%')
+    wrapper.unmount()
+  })
+
+  it('实测不可用且展示画布已变化时回退整幅原图，不再套旧裁剪', async () => {
+    const wrapper = mount(TankCatalogIcon, { props: { kind: 'type', value: 'mediumTank' } })
+    await loadImage(wrapper, 32, 64)
+    const style = wrapper.get('.catalog-icon-crop').attributes('style')
+    expect(style).toContain('aspect-ratio: 32 / 64')
+    expect(style).toContain('--catalog-image-width: 100%')
+    expect(style).toContain('--catalog-image-height: 100%')
+    expect(style).toContain('--catalog-image-left: 0%')
+    expect(style).toContain('--catalog-image-top: 0%')
     wrapper.unmount()
   })
 })

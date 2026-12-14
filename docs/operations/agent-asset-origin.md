@@ -31,11 +31,11 @@ assetBase()  ← 解析出的 asset origin
 
 | 项 | 值 |
 |---|---|
-| Web 资源基址 | `https://assets.wotbtools.com/web/g1`，见[发布、验证、缓存与回滚](../../deploy/assets/cloud/README.md) |
-| 版本目录 | Web 使用 `/web/g1/versions.json`，旧入口使用 `https://assets.wotbtools.com/versions.json`（dataset 列表 + default）；每个游戏版本在 `/v/<dataset-id>/` 下 |
+| Web 资源基址 | `https://wotbtools.com/cloud`，见[发布、验证、缓存与回滚](../../deploy/assets/cloud/README.md) |
+| 版本目录 | Web 使用 `https://assets.wotbtools.com/web/g2/versions.json`，旧入口使用 `https://assets.wotbtools.com/versions.json`（dataset 列表 + default）；每个游戏版本在 `/v/<dataset-id>/` 下 |
 | Dataset 通道与别名 | 本机 dataset 列表与正式默认以 `https://assets.wotbtools.com/versions.json` 为准；`current` 指向默认 dataset（根路径与未选择 dataset 的客户端继续读取它），超测等预览通道仅在显式选择时使用。旧 dataset ID 可通过 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 指向最新规范 ID 以保持旧书签兼容，并避免多层别名链 |
 | Dataset 路由 | `deploy/assets/Caddyfile` 提供 `/versions.json`（`max-age=60`）与 `/v/<dataset-id>/...`（`max-age=300`），根路径继续服务 `current`。该配置是 Stack 的 tracked 依赖：合并后经 `asset-origin` 指针分支 → Komodo Stack redeploy 生效；验证用 `deploy/assets/verify.sh https://assets.wotbtools.com` |
-| Web 资产包位置 | Alibaba asset host 的 `/srv/wotb-assets/current`（默认 dataset 的兼容入口）与 `/srv/wotb-assets/datasets/<id>`，由 `deploy/assets/` 的 Komodo Stack 提供 |
+| Web 资产包位置 | 浏览器直连阿里 g2 读取 JSON、PB、车辆和地图封面、UI 图标。TX1 按私有快照将其他普通 GET 跳转到清华云盘，Range 由 TX1 转发。云盘保留完整备份 |
 | Android 新版本 origin | Native `AgentAssetProxy` 直连 `https://assets.wotbtools.com`；`/agent-assets` 本机路径保持不变，`/agent-assets/v/<id>/...` 原样透传 |
 | COS legacy origin | `https://wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com`；旧 APK 与临时回滚使用，桶和对象暂不删除 |
 | 包完整性 | 抽查 14 条关键路径全部 `200`（GLB / 碰撞 / tank JSON / 封面 / tanks.pb / models.pb / 底图 / 小地图 / 地形 bin / terrain.json / 场景 GLB / 地表分层 / 卷积贴图） |
@@ -44,7 +44,7 @@ assetBase()  ← 解析出的 asset origin
 | Android | 资产基址 = 本机路径 `/agent-assets`（`ANDROID_ASSET_BASE`），新版本由 Native `LocalRuntimeServer` 路由到 `AgentAssetProxy`，使用原生 `HttpURLConnection` 直连 Alibaba 并做 ETag 磁盘缓存；不依赖 CORS，也不经过生产网关。旧 APK 可继续访问其编译时 COS origin；旧 gateway identity 的 `/agent-assets` 兼容反代保持指向 COS |
 | COS 桶列举 | `/` 返回 `403`（仅列举被拒，属预期）；匿名对象读为旧 APK 与回滚保留 |
 | 本地开发 | **未覆盖** `http://localhost:*`——本地 dev 直连 Alibaba origin 时 GLB/JSON 的 `fetch` 会被 CORS 拦截（见下"本地开发"） |
-| Web 配置 | `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 将 `ASSET_BASE_URL` 固定为 `https://assets.wotbtools.com/web/g1`，主副实例替换前均验证目录、正式默认、冻结身份与两类对象 |
+| Web 配置 | `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 将 `ASSET_BASE_URL` 固定为 `https://wotbtools.com/cloud`，主副实例替换前均验证目录、正式默认、冻结身份与两类对象 |
 
 ## 配置来源与优先级
 
@@ -130,12 +130,12 @@ OTA）解析**；禁止直接读 `ANDROID_ASSET_BASE` / `VITE_ASSET_BASE_URL`，
 
 ## 部署：接线
 
-官网经阿里资产机按发布分流。新 Android 版本使用同域根路径。仅变更 Web 视图时不改原生配置。Web 由 tracked workflow 配置；Android publish readiness 从已验证 immutable release tag 的 `AgentAssetProxy.kt` 解析候选 origin，并由 `android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS` 做 allowlist 校验。下列步骤用于**更换生产 origin**：
+官网按包内路径分流。Android 使用阿里资产域名根路径。仅变更 Web 视图时不改原生配置。Web 由 tracked workflow 配置；Android publish readiness 从已验证 immutable release tag 的 `AgentAssetProxy.kt` 解析候选 origin，并由 `android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS` 做 allowlist 校验。下列步骤用于**更换生产 origin**：
 
 1. 在 `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 中将 `ASSET_BASE_URL` 更新为同一公开 origin：
 
    ```
-   ASSET_BASE_URL = https://assets.wotbtools.com/web/g1
+   ASSET_BASE_URL = https://wotbtools.com/cloud
    ```
 
    必须 `https://` 开头且**不带结尾 `/`**；`frontend.yml` 的 "Validate production
@@ -263,18 +263,9 @@ map/{key}/{ground,mini}.webp  terrain.u16.bin  terrain.json
 map/{key}/{scenery.glb,ground.layers.json}  map/{key}/ground/*.webp
 ```
 
-为维持旧 Android 客户端与回滚能力，资产包仍同步上传到 COS **桶根目录**（旧 APK 的 `AgentAssetProxy` 继续从此读取；新版本使用 Alibaba）：
+旧 APK 保留已有 COS 对象。禁止把新资产发布到 COS 桶根目录。清华云盘保留完整备份，阿里小文件对象库与 TX1 快照按同一清单发布。
 
-```bash
-pip install coscmd
-coscmd config -a "$COS_SECRET_ID" -s "$COS_SECRET_KEY" \
-              -b wotbtools-assets-1478073677 -r ap-shanghai
-coscmd upload -r release/asset_pack/ /
-```
-
-要求：
-
-- **COS 读权限**：为旧 Android 客户端与临时回滚保留匿名读。新 Android `AgentAssetProxy` 和 Web 生产构建均从 Alibaba origin 匿名读取。
+- **COS 读权限**：为旧 Android 客户端与临时回滚保留匿名读。Android `AgentAssetProxy` 从阿里匿名读取，Web 使用 `/cloud`。
 - **CORS（Web 端必需）**：`assetProvider.bytes()` / `.json()` 走 `fetch()`，跨域需要 CORS
   响应头。Alibaba Web origin 允许 `wotbtools.com` 与 `www.wotbtools.com` + `GET`/`HEAD`。
   封面图经 `<img>` 加载不需要 CORS，但 GLB / tank JSON / terrain 都走 `fetch`——
@@ -315,7 +306,7 @@ CORS 未覆盖 `http://localhost:*`，本地 dev 直连该 origin 时 GLB/JSON �
 
 ## 未来更换 origin
 
-> Web 与新 Android release 当前均使用 Alibaba asset origin；COS 仅保留给旧 APK 与临时回滚。更换 origin 时同步更新两份 Frontend workflow、Android Native 远端 origin 常量、`android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS` allowlist、对应解析测试及本文件。Android readiness 会从 immutable staged candidate 源码取值，workflow probe 保持动态，不复制当前 origin；保留旧客户端兼容，直至明确结束退役窗口。
+> Web 使用 TX1 分流，Android 使用 Alibaba asset origin；COS 仅保留给旧 APK 与临时回滚。更换 origin 时同步更新两份 Frontend workflow、Android Native 远端 origin 常量、`android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS` allowlist、对应解析测试及本文件。Android readiness 会从 immutable staged candidate 源码取值，workflow probe 保持动态，不复制当前 origin；保留旧客户端兼容，直至明确结束退役窗口。
 
 ## 相关
 

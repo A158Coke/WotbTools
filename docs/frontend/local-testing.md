@@ -216,6 +216,7 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
 ## 6. 自检探针（不看画面）
 
 - **版本比较**。用 Agent 静态资产服务提供两份已登记且有逐车、逐图变化的 dataset。从 WotbTools 的 `frontend/` 运行 `node scripts/browser-version-compare-compute.mjs`。可用 `WOTB_VERSION_DIFF_URL` 和 `WOTB_VERSION_DIFF_ASSETS` 指向实际端口。门禁确认旧比较接口不可用，再在浏览器 Worker 内算出摘要、逐车和逐图结果。
+- **车辆列表与模型负载**。用超过 12 辆车的差异展开新增、移除、参数和装甲分组，各组每页最多 12 辆，分组标题保留总数，超出一页可按名称或车辆 ID 搜索。翻页应卸载旧卡，装甲只保留当前展开的一辆，换车或切换版本应释放场景。快速换车时检查 GLB 下载和解析合计最多 2 个进行中，取消的解析完成后释放。摘要只取 JSON，按哈希去重后普通输入最多并发 8 个，大于 4 MiB 的索引与场景输入共用另外 2 个名额。前端保持同一资产基址，来源由网关按发布索引确定。
 - **更新版本比较器**。`frontend/src/version-compare/engine/sources.zip` 保留上游 Agent 的原始文件和相对路径。更新时从目标提交提取 `source.json` 列出的文件，在临时目录按原相对路径打包为 ZIP，并更新 `source.json` 的 `ref`、`archiveSha256` 与 `files` 逐文件 SHA-256。Vite 在构建时验证 ZIP 与逐文件哈希（失败即拒绝构建），浏览器门禁检查比较行为。Pyodide 运行时由锁定的 pnpm 依赖随 Web、Android 和桌面分发。
 
 - **资产面**：`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8123/index.json` → `200`。

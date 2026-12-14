@@ -4,6 +4,7 @@ import { ArrowLeftRight, ChevronDown, ChevronRight, RefreshCw, Search } from 'lu
 import AppButton from './AppButton.vue'
 import AppSelectMenu from './AppSelectMenu.vue'
 import VersionDiffReading from './version-diff/VersionDiffReading.vue'
+import VersionDiffTankPage from './version-diff/VersionDiffTankPage.vue'
 import VersionDiffVehicle from './version-diff/VersionDiffVehicle.vue'
 import VersionDiffDisclosure from './version-diff/VersionDiffDisclosure.vue'
 import VersionDiffTankParameters from './version-diff/VersionDiffTankParameters.vue'
@@ -189,8 +190,8 @@ function itemFileLabel(name: string): string {
             <span>{{ t(section.title) }} <small>{{ section.rows.length }}</small></span>
             <ChevronRight :size="16" aria-hidden="true" />
           </template>
-          <div class="vd-lineup vd-section-content">
-            <article v-for="row in section.rows" :key="row.id" class="vd-lineup-card ui-card">
+          <VersionDiffTankPage :items="section.rows" grid-class="vd-lineup vd-section-content" v-slot="{ rows }">
+            <article v-for="row in rows" :key="row.id" class="vd-lineup-card ui-card">
               <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary" @open="loadLineupProfile(row)">
                 <template #summary>
                   <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
@@ -206,7 +207,7 @@ function itemFileLabel(name: string): string {
                 </div>
               </VersionDiffDisclosure>
             </article>
-          </div>
+          </VersionDiffTankPage>
         </VersionDiffDisclosure>
 
         <details v-if="allMaps.length" id="vd-section-maps" class="vd-disclosure ui-card">
@@ -241,10 +242,11 @@ function itemFileLabel(name: string): string {
             <span>{{ t('versionDiff.summary.armorChanged') }} <small>{{ armorTanks.length }}</small></span>
             <ChevronRight :size="16" aria-hidden="true" />
           </template>
-          <div class="vd-armor-previews vd-section-content">
-            <article v-for="row in armorTanks" :key="row.id" class="vd-armor-preview ui-card"
+          <VersionDiffTankPage :items="armorTanks" grid-class="vd-armor-previews vd-section-content" v-slot="{ rows, selected, toggle }">
+            <article v-for="row in rows" :key="row.id" class="vd-armor-preview ui-card"
               :data-tank-id="row.id" :data-has-detail="row.detail ? true : undefined">
-              <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary">
+              <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary"
+                :expanded="selected === row.id" @update:expanded="value => toggle(row.id, value)">
                 <template #summary>
                   <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
                   <ChevronRight :size="16" class="vd-card-chevron" aria-hidden="true" />
@@ -264,7 +266,7 @@ function itemFileLabel(name: string): string {
                 </div>
               </VersionDiffDisclosure>
             </article>
-          </div>
+          </VersionDiffTankPage>
         </VersionDiffDisclosure>
 
         <VersionDiffDisclosure v-if="equalizerRows.length" id="vd-section-equalizer" class="vd-disclosure ui-section">
@@ -283,8 +285,8 @@ function itemFileLabel(name: string): string {
             <ChevronRight :size="16" aria-hidden="true" />
           </template>
           <div id="vd-section-parameters" class="vd-section-content">
-            <div class="vd-stat-grid">
-              <article v-for="row in parameterTanks" :key="row.id" class="vd-vehicle ui-card"
+            <VersionDiffTankPage :items="parameterTanks" grid-class="vd-stat-grid" v-slot="{ rows }">
+              <article v-for="row in rows" :key="row.id" class="vd-vehicle ui-card"
                 :data-tank-id="row.id" :data-has-detail="row.detail ? true : undefined">
                 <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary" @open="loadParameterDetail(row)">
                   <template #summary>
@@ -304,7 +306,7 @@ function itemFileLabel(name: string): string {
                   </div>
                 </VersionDiffDisclosure>
               </article>
-            </div>
+            </VersionDiffTankPage>
           </div>
         </VersionDiffDisclosure>
 

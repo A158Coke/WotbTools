@@ -188,10 +188,12 @@ printf '\n%sunreviewed.example.com {\n%sreverse_proxy example.invalid:1234\n%s}\
   '' "$(printf '\t')" '' >> "$unreviewed/Caddyfile"
 rejects 'unreviewed upstream added' "$unreviewed" 'unreviewed Caddy upstream'
 
-for mutation in wildcard missing-preflight missing-exposed-header reversed-gateway; do
+for mutation in wildcard missing-preflight missing-exposed-header missing-cloud-cookie-strip reversed-gateway; do
   cors_dir="$(caddyfile "android-cors-$mutation")"
   if [ "$mutation" = wildcard ]; then
     sed -i 's|Access-Control-Allow-Origin https://appassets.androidplatform.net|Access-Control-Allow-Origin *|' "$cors_dir/Caddyfile"
+  elif [ "$mutation" = missing-cloud-cookie-strip ]; then
+    sed -i '/header_up -Cookie/d' "$cors_dir/Caddyfile"
   elif [ "$mutation" = missing-preflight ]; then
     sed -i '/respond @androidPreflight/d' "$cors_dir/Caddyfile"
   elif [ "$mutation" = missing-exposed-header ]; then
@@ -234,7 +236,8 @@ def isolate(node):
     if isinstance(node, dict):
         if node.get("handler") == "reverse_proxy":
             asset = node["upstreams"] == [{"dial": "wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com:443"}]
-            node["upstreams"] = [{"dial": "127.0.0.1:8081" if asset else "127.0.0.1:8082"}]
+            cloud = node["upstreams"] == [{"dial": "cloud-assets:8136"}]
+            node["upstreams"] = [{"dial": "127.0.0.1:8083" if cloud else "127.0.0.1:8081" if asset else "127.0.0.1:8082"}]
             node.pop("transport", None)
             node.pop("selection_policy", None)
             # This fixture validates HTTP/CORS routing, not production active-health
@@ -248,6 +251,8 @@ def isolate(node):
         for value in node: isolate(value)
 isolate(server)
 asset = {"listen": [":8081"], "routes": [{"handle": [{"handler": "static_response", "status_code": 200, "body": "asset:{http.request.uri}", "headers": {"X-Map-Meta": ["fixture-map-metadata"]}}]}]}
+cloud = {"listen": [":8083"], "routes": [{"handle": [{"handler": "static_response", "status_code": 200,
+    "body": "cloud:{http.request.uri}:{http.request.header.Authorization}:{http.request.header.Cookie}"}]}]}
 web = {"listen": [":8082"], "routes": [
     {"match": [{"path": ["/version.json"]}], "handle": [{"handler": "static_response", "status_code": 200, "body": "{\"fixture\":true}"}]},
     {"match": [{"path": ["/index.json"]}], "handle": [{"handler": "static_response", "status_code": 200, "body": "web:{http.request.uri}"}]},
@@ -257,7 +262,7 @@ web = {"listen": [":8082"], "routes": [
 # logger is what this fixture proves, and without it Caddy would fall back to
 # the default logger and log every request unfiltered.
 config = {"admin": {"disabled": True}, "logging": logging_config,
-          "apps": {"http": {"servers": {"cors": server, "asset-fixture": asset, "web-fixture": web}}}}
+          "apps": {"http": {"servers": {"cors": server, "asset-fixture": asset, "web-fixture": web, "cloud-fixture": cloud}}}}
 path = work / "cors-runtime.json"; path.write_text(json.dumps(config))
 container = subprocess.check_output(["docker", "run", "-d", "--rm", "-p", "127.0.0.1::8080", "-v", f"{path}:/config.json:ro", image, "caddy", "run", "--config", "/config.json"], text=True).strip()
 try:
@@ -269,11 +274,11 @@ try:
         time.sleep(.1)
     assert mapping, "Caddy container did not publish 8080/tcp"
     port = int(mapping.splitlines()[0].rsplit(":", 1)[-1])
-    def request(origin, method="OPTIONS", path="/api/users/profile"):
+    def request(origin, method="OPTIONS", path="/api/users/profile", **extra):
         for attempt in range(30):
             try:
                 connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
-                connection.request(method, path, headers={"Host": "wotbtools.com", "Origin": origin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization,content-encoding"})
+                connection.request(method, path, headers={"Host": "wotbtools.com", "Origin": origin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization,content-encoding", **extra})
                 response = connection.getresponse(); body = response.read().decode()
                 return response.status, dict((key.lower(), value) for key, value in response.getheaders()), body
             except (OSError, http.client.HTTPException):
@@ -298,6 +303,13 @@ try:
         assert head_headers["access-control-allow-origin"] == allowed_origin, head_headers
         assert "x-tournament-default-rules" in head_headers["access-control-expose-headers"].lower(), head_headers
         assert "x-tournament-csv-import" in head_headers["access-control-expose-headers"].lower(), head_headers
+    site = "https://wotbtools.com"
+    status, headers, body = request(site, "GET", "/cloud/v/test/index.json", Authorization="private", Cookie="test=1")
+    assert status == 200 and body == "cloud:/v/test/index.json::", (status, body)
+    assert headers["referrer-policy"] == "no-referrer" and headers["access-control-allow-origin"] == site
+    assert request(site, "OPTIONS", "/cloud/index.json")[0] == 204
+    assert request(site, "POST", "/cloud/index.json")[0] == 405
+    assert "access-control-allow-origin" not in request("https://untrusted.example", "GET", "/cloud/index.json")[1]
     status, asset_headers, body = request(origin, "GET", "/agent-assets/index.json")
     assert status == 200 and body == "asset:/index.json", (status, body)
     assert asset_headers["x-map-meta"] == "fixture-map-metadata", asset_headers
@@ -334,7 +346,7 @@ try:
     # Everything else the public site serves: the SPA shell, a hashed asset, the
     # APK redirect (which answers from Caddy, so it would be logged if log_skip
     # ran after it) and the asset gateway.
-    for skipped_path in ("/", "/assets/index-fixture.js", "/download/android/fixture.apk", "/agent-assets/index.json"):
+    for skipped_path in ("/", "/assets/index-fixture.js", "/download/android/fixture.apk", "/agent-assets/index.json", "/cloud/index.json"):
         logged_request(skipped_path)
     for attempt in range(50):
         added = access_lines()[baseline:]

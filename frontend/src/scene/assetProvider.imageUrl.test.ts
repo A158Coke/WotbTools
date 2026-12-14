@@ -39,6 +39,30 @@ describe('assetProvider.imageUrl（装饰图无副作用 URL）', () => {
     notices.show.mockClear()
   })
 
+  it('routes only production metadata and small artwork to Ali, including pinned datasets', () => {
+    state.android = false
+    const cloud = 'https://wotbtools.com/cloud'
+    const small = 'https://assets.wotbtools.com/web/g2'
+    for (const suffix of ['', '/v/11.22.0_2', '/v/11.4.0.138-r5']) {
+      state.base = cloud + suffix
+      for (const path of ['/tank/1.json?rev=42', '/data/item.pb', '/cover/a.webp', '/tank_images/1.webp', '/ui/sub/i.webp']) {
+        expect(assetProvider.url(path)).toBe(small + suffix + path)
+        expect(assetProvider.imageUrl(path)).toBe(small + suffix + path)
+      }
+      for (const path of ['/map2d/a.webp', '/map/a/scenery.glb', '/glb/1/texture.webp', '/sound/a.ogg', '/map/a?x=.json']) {
+        expect(assetProvider.url(path)).toBe(state.base + path)
+      }
+    }
+    for (const alias of ['11.4.0.130', '11.4.0.138']) {
+      state.base = cloud + '/v/' + alias
+      expect(assetProvider.url('/version.json')).toBe(small + '/v/11.4.0.138-r5/version.json')
+    }
+    for (const base of ['/agent-assets', cloud + '-other', 'https://custom.test/cloud']) {
+      state.base = base
+      expect(assetProvider.url('/index.json')).toBe(base + '/index.json')
+    }
+  })
+
   it('Android 离线时返回 null，且不触发 3D 门禁提示', () => {
     expect(assetProvider.imageUrl('/ui/flags/flag_tutor-tank_usa@2x.webp')).toBeNull()
     expect(notices.show).not.toHaveBeenCalled()

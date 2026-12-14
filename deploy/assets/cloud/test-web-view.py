@@ -13,7 +13,7 @@ import tempfile
 from threading import Thread
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -22,6 +22,7 @@ import web_view as web
 
 HERE = Path(__file__).resolve().parent
 MODEL = b"glTF0123456789"
+LARGE = b"[" + b" " * cloud.PROBE_LIMIT + b"]"
 
 
 def raw(data):
@@ -35,7 +36,8 @@ def entry(body):
 def fixture(root, private):
     private.mkdir()
     key = "supertest"
-    files = {"index.json": b"{}", "bases.json": b"[1]", "model.glb": MODEL}
+    files = {"index.json": b"{}", "bases.json": b"[1]", "model.glb": MODEL, "attachments/index.json": LARGE}
+    files.update({"tank_images/1.webp": b"tank", "cover/a.webp": b"map", "ui/sub/a.webp": b"icon"})
     manifest = raw({"version": 1, "data_version": {"game_version": "test"},
                     "files": [dict(path=k, **entry(v)) for k, v in files.items()]})
     row = dict(status="active", release="frozen", game_version="test", variant="preview", tank_count=1,
@@ -45,7 +47,7 @@ def fixture(root, private):
     bodies = {f"v/{key}/{path}": body for path, body in files.items()}
     bodies["versions.json"] = raw(dict(schema=1, default=key, datasets=[dict(row, id=key)]))
     for path, body in bodies.items():
-        if path.endswith(".json"):
+        if path.endswith((".json", ".webp")):
             sha = web.digest(body)
             directory = root / "diffs/input-objects/v1" / sha[:2]
             directory.mkdir(parents=True, exist_ok=True)
@@ -62,6 +64,7 @@ WEB_MANIFEST_SHA256={web.digest(manifest)}
 WEB_VERSION_SHA256={web.digest(stamp)}
 WEB_CONTENT_DIGEST={row['content_digest']}
 WEB_SMALL_PROBE=bases.json
+WEB_INDEX_PROBE=attachments/index.json
 WEB_BINARY_PROBE=model.glb
 """)
     return index, pin
@@ -81,6 +84,98 @@ class WebTest(unittest.TestCase):
         self.local.write_bytes(raw(self.catalog))
         self.expected = f"absent,absent,{web.checksum(self.pin)},{web.checksum(self.index)}"
         web.publish(self.root, self.index, self.pin, self.expected, "absent")
+
+    def test_direct_catalog_checks_all_bindings_but_allows_display_labels(self):
+        ref = json.loads(self.out.read_bytes())
+        candidate = json.loads(self.out.read_bytes())
+        candidate["datasets"].reverse()
+        candidate["datasets"][0]["label"] = "Cloud"
+        web.check_direct_catalog(candidate, ref)
+        for change in (dict(default="supertest"), dict(datasets=candidate["datasets"][1:])):
+            with self.assertRaises(ValueError):
+                web.check_direct_catalog(candidate | change, ref)
+        for name in (*web.IDENTITY, "status"):
+            bad = json.loads(self.out.read_bytes())
+            bad["datasets"][1][name] = "deprecated"
+            with self.assertRaises(ValueError):
+                web.check_direct_catalog(bad, ref)
+
+    def test_direct_default_requires_real_root_and_versioned_objects(self):
+        url = web.DIRECT + "/v/stable/"
+        model = "glb/1/collision.glb"
+        manifest = raw({"version": 1, "data_version": {"game_version": "stable"}, "files": [
+            dict(path="index.json", **entry(b"{}")), dict(path=model, **entry(MODEL)),
+            dict(path="tank_images/1.webp", **entry(b"tank"))]})
+        row = dict(self.catalog["datasets"][0], manifest_sha256=web.digest(manifest))
+        stamp = raw(dict(row, dataset_id="stable", game_version="stable"))
+        files = {web.DIRECT + "/version.json": stamp, url + "version.json": stamp,
+                 url + "manifest.json": manifest, url + "index.json": b"{}", web.DIRECT + "/index.json": b"{}"}
+        for prefix in (web.FALLBACK + "/", web.FALLBACK + "/v/stable/"):
+            files.update({prefix + "version.json": stamp, prefix + "index.json": b"{}",
+                          prefix + "tank_images/1.webp": b"tank"})
+        with patch.object(web, "direct_model") as download:
+            web.check_default(files.__getitem__, None, web.DIRECT, row)
+            download.assert_called_once_with(None, url + model, entry(MODEL))
+            for path in files:
+                with self.subTest(missing=path), self.assertRaises(KeyError):
+                    web.check_default({k: v for k, v in files.items() if k != path}.__getitem__, None, web.DIRECT, row)
+            for path in (web.DIRECT + "/version.json", url + "version.json", url + "index.json"):
+                bad = files | {path: raw(dict(row, dataset_id="supertest"))}
+                with self.subTest(wrong=path), self.assertRaises(ValueError):
+                    web.check_default(bad.__getitem__, None, web.DIRECT, row)
+
+    def test_direct_download_and_gateway_range(self):
+        url = web.DIRECT + "/v/supertest/model.glb"
+        body = b"glTF" + bytes(range(32))
+        item = entry(body)
+        target = "https://" + cloud.HOST + "/seafhttp/files/test-id/" + item["sha256"]
+        cors = {"Access-Control-Allow-Origin": web.SITE}
+
+        def reply(status, data, headers):
+            result = io.BytesIO(data)
+            result.status = status
+            result.headers = headers
+            return result
+
+        def run(location=target, model=body, origin="*", prefix=body[:16], code=302):
+            first = HTTPError(url, code, "redirect", {
+                **cors, "Location": location, "Content-Length": "0",
+                "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+            }, io.BytesIO())
+            client = Mock()
+            client.open.side_effect = [
+                first, reply(200, model, {"Access-Control-Allow-Origin": origin}),
+                reply(206, prefix, {**cors, "Content-Range": f"bytes 0-15/{len(body)}"}),
+            ]
+            web.direct_model(client, url, item)
+            requests = [c.args[0] for c in client.open.call_args_list]
+            self.assertEqual([r.full_url for r in requests], [url, target, url])
+            self.assertEqual([r.get_header("Range") for r in requests], [None, None, "bytes=0-15"])
+
+        run()
+        for bad in (dict(location=target.replace("https:", "http:")),
+                    dict(location=target.replace(cloud.HOST, cloud.HOST + ".invalid")),
+                    dict(location=target[:-1]), dict(code=307), dict(origin="null"),
+                    dict(model=body[::-1]), dict(prefix=b"")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                run(**bad)
+        client = Mock()
+        client.open.return_value = reply(200, body, cors)
+        with self.assertRaisesRegex(ValueError, "expected direct"):
+            web.direct_model(client, url, item)
+
+    def test_generations_do_not_replace_each_other(self):
+        original = self.out.read_bytes()
+        next_pin = self.pin.with_name("g2.env")
+        next_pin.write_bytes(self.pin.read_bytes())
+        web.publish(self.root, self.index, next_pin, self.expected, "absent")
+        target = self.root / "web-views/g2/versions.json"
+        self.assertEqual(target.read_bytes(), original)
+        next_pin.write_bytes(next_pin.read_bytes().replace(b"WEB_RELEASE=frozen", b"WEB_RELEASE=other"))
+        with self.assertRaisesRegex(ValueError, "generation already bound"):
+            web.publish(self.root, self.index, next_pin, "", "")
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(self.out.read_bytes(), original)
 
     def test_reject_conflicts_and_stale_activation(self):
         original = self.out.read_bytes()
@@ -109,6 +204,15 @@ class WebTest(unittest.TestCase):
                 web.publish(self.root, self.index, self.pin, "", "", rollback_default="stable")
             self.assertEqual(self.out.read_bytes(), raw(candidate))
 
+    def test_index_probe_rejects_corrupt_or_incomplete_responses(self):
+        expected = entry(LARGE)
+        for invalid in (LARGE[1:], LARGE + b" ", b"X" + LARGE[1:]):
+            with self.assertRaises(ValueError):
+                web.verify_index_stream(io.BytesIO(invalid), expected)
+        for size in (cloud.PROBE_LIMIT, cloud.SMALL_LIMIT + 1):
+            with self.assertRaisesRegex(ValueError, "size"):
+                web.verify_index_stream(io.BytesIO(LARGE), dict(expected, bytes=size))
+
     def test_routes(self):
         self.enterContext(patch.dict(os.environ, {"no_proxy": "127.0.0.1"}))
         for path, data in {
@@ -125,6 +229,13 @@ class WebTest(unittest.TestCase):
         gateway.snapshot = web.FrozenSnapshot(self.index, gateway.small_origin, self.conf)
         Thread(target=gateway.serve_forever, daemon=True).start()
         self.addCleanup(gateway.shutdown)
+
+        second = self.enterContext(cloud.AssetServer(("127.0.0.1", 0), self.index, 2))
+        second.small_origin = web.SmallAssetOrigin(self.root)
+        g2 = dict(self.conf, WEB_IMAGE_PROBE="tank_images/1.webp")
+        second.snapshot = web.FrozenSnapshot(self.index, second.small_origin, g2)
+        Thread(target=second.serve_forever, daemon=True).start()
+        self.addCleanup(second.shutdown)
 
         @contextmanager
         def upstream(share, path, *, method, byte_range):
@@ -150,7 +261,9 @@ class WebTest(unittest.TestCase):
         config = self.root / "Caddyfile"
         config.write_text((HERE.parent / "Caddyfile").read_text().replace("assets.wotbtools.com {", origin + " {")
                           .replace("/srv/wotb-assets", str(self.root))
-                          .replace("cloud-assets:8136", "127.0.0.1:" + str(gateway.server_port)))
+                          .replace("{args[1]}:8136", "{args[1]}")
+                          .replace("import web_view g1 cloud-assets", "import web_view g1 127.0.0.1:" + str(gateway.server_port))
+                          .replace("import web_view g2 cloud-assets-g2", "import web_view g2 127.0.0.1:" + str(second.server_port)))
         proc = subprocess.Popen([os.environ["CADDY"], "run", "--config", str(config)],
                                 env={**os.environ, **self.conf, "HOME": str(self.root.parent)})
         self.addCleanup(proc.wait, 5)
@@ -179,6 +292,38 @@ class WebTest(unittest.TestCase):
         model = "/v/supertest/model.glb"
         self.assertEqual(get(model)[0], b"old")
         self.assertTrue(web.readiness(base, self.conf)["ready"])
+        get("/web/g2/versions.json", 503)
+        next_pin = self.pin.with_name("g2.env")
+        next_pin.write_bytes(self.pin.read_bytes())
+        web.publish(self.root, self.index, next_pin, self.expected, "absent")
+        self.assertEqual(get("/web/g2/versions.json")[0], self.out.read_bytes())
+        self.assertEqual(get("/web/g2/index.json")[0], b"stable")
+        self.assertTrue(web.readiness(origin + "/web/g2", g2)["ready"])
+        for name, expected in [("tank_images/1.webp", b"tank"), ("cover/a.webp", b"map"), ("ui/sub/a.webp", b"icon")]:
+            url = "/web/g2/v/supertest/" + name
+            image, headers = get(url, **{"Accept-Encoding": "gzip"})
+            self.assertEqual(image, expected)
+            self.assertEqual(headers["Content-Type"], "image/webp")
+            self.assertEqual(headers["X-Wotb-Asset-Source"], "ali-small")
+            self.assertEqual(get(url, 206, Range="bytes=0-1")[0], expected[:2])
+        self.assertFalse(gateway.snapshot.read()["local_images"])
+        self.assertFalse(cloud.small_image("map2d/a.webp"))
+        self.assertFalse(cloud.small_image("glb/1/a.webp"))
+        key = web.digest(b"tank")
+        (second.small_origin.root / key[:2] / (key + ".gz")).unlink()
+        with self.assertRaises(HTTPError) as missing_image:
+            web.readiness(origin + "/web/g2", g2)
+        self.assertEqual(missing_image.exception.code, 502)
+        key = web.digest(LARGE)
+        (second.small_origin.root / key[:2] / (key + ".gz")).unlink()
+        with self.assertRaises(HTTPError) as missing:
+            web.readiness(origin + "/web/g2", self.conf)
+        self.assertEqual(missing.exception.code, 502)
+        self.assertTrue(web.readiness(base, self.conf)["ready"])
+        second.shutdown()
+        second.server_close()
+        get("/web/g2" + model, 502)
+        self.assertEqual(get("/web/g1" + model)[0], MODEL)
         self.assertEqual(get("/web/g1/index.json")[0], b"stable")
         for name in ("stable", "alias"):
             self.assertEqual(get(f"/web/g1/v/{name}/index.json")[0], b"stable")

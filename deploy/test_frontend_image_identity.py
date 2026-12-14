@@ -40,7 +40,7 @@ REPLICA_WF = ROOT / ".github/workflows/frontend-replica.yml"
 FINGERPRINT_SCRIPT = ROOT / "deploy/tx/sponsor-fingerprint.sh"
 
 HISTORICAL_ASSET_BASE_URL = "https://wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com"
-PRODUCTION_ASSET_BASE_URL = "https://assets.wotbtools.com/web/g1"
+PRODUCTION_ASSET_BASE_URL = "https://wotbtools.com/cloud"
 SPONSOR_FINGERPRINT = "75cdd72f1e1714cacd81cc6ce97e7918a58eb9657a2a224d965ca28d7578b2bf"
 DATA_POINTS = [
     ("76cf8acbdfbcf9c53970d6e680cf039fb2fd34a7", "sha-f52430fb1b7f"),
@@ -124,7 +124,7 @@ class IdentityFormula(unittest.TestCase):
 
 
 class ProductionAssetOrigin(unittest.TestCase):
-    def test_primary_build_and_deploy_use_alibaba_origin(self) -> None:
+    def test_primary_build_and_deploy_use_cloud_gateway(self) -> None:
         workflow = yaml.safe_load(FRONTEND_WF.read_text(encoding="utf-8"))
         self.assertEqual(workflow["env"]["ASSET_BASE_URL"], PRODUCTION_ASSET_BASE_URL)
         build_steps = workflow["jobs"]["build"]["steps"]
@@ -140,7 +140,7 @@ class ProductionAssetOrigin(unittest.TestCase):
         step = next(step for step in deploy_steps if step.get("name") == name)
         self.assertNotIn("ASSET_BASE_URL", step.get("env", {}), name)
 
-    def test_replica_artifact_identity_uses_alibaba_origin(self) -> None:
+    def test_replica_artifact_identity_uses_cloud_gateway(self) -> None:
         workflow = yaml.safe_load(REPLICA_WF.read_text(encoding="utf-8"))
         self.assertEqual(workflow["env"]["ASSET_BASE_URL"], PRODUCTION_ASSET_BASE_URL)
         steps = [step for job in workflow["jobs"].values() for step in job.get("steps", [])]

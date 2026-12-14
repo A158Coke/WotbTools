@@ -112,11 +112,18 @@ jobs:
           compose = json.load(open(sys.argv[1], encoding="utf-8"))
           assert compose["name"] == "wotbtools-asset-origin", compose.get("name")
           services = compose.get("services", {})
-          assert set(services) == {"caddy", "cloud-assets"}, sorted(services)
-          gateway = services["cloud-assets"]
-          assert gateway["read_only"] and not gateway.get("ports")
-          assert all(v["read_only"] for v in gateway["volumes"])
-          assert services["caddy"]["environment"]["WEB_DATASET"]
+          assert set(services) == {"caddy", "cloud-assets", "cloud-assets-g2"}, sorted(services)
+          for name, generation in (("cloud-assets", "g1"), ("cloud-assets-g2", "g2")):
+              gateway = services[name]
+              assert gateway["read_only"] and not gateway.get("ports")
+              assert all(v["read_only"] for v in gateway["volumes"])
+              private = [v for v in gateway["volumes"] if v["target"].startswith("/srv/wotb-cloud-assets/")]
+              assert len(private) == 1 and private[0]["source"] == private[0]["target"] == "/srv/wotb-cloud-assets/" + generation
+              with open("deploy/assets/cloud/" + generation + ".env", encoding="utf-8") as f:
+                  pin = dict(line.strip().split("=", 1) for line in f if line.strip())
+              assert pin["WEB_DATASET"] == services["caddy"]["environment"]["WEB_DATASET"]
+              if generation == "g2":
+                  assert pin["WEB_RELEASE"] == services["caddy"]["environment"]["WEB_RELEASE"]
           caddy = services["caddy"]
           assert caddy["image"] == "caddy:2.10.2-alpine", caddy.get("image")
           assert caddy.get("restart") == "unless-stopped", caddy.get("restart")

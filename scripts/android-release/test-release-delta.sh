@@ -133,7 +133,7 @@ assert '"$ASSET_ORIGIN/index.json"' in readiness["run"]
 assert "REMOTE_ASSET_BASE=\"https://assets.wotbtools.com\"" not in readiness["run"]
 for name in ("frontend.yml", "frontend-replica.yml"):
     web_workflow = yaml.safe_load((root / ".github/workflows" / name).read_text(encoding="utf-8"))
-    assert web_workflow["env"]["ASSET_BASE_URL"] == "https://assets.wotbtools.com/web/g1", name
+    assert web_workflow["env"]["ASSET_BASE_URL"] == "https://wotbtools.com/cloud", name
 PY
 
 if command -v jq >/dev/null; then
