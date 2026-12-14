@@ -29,13 +29,14 @@ function Get-RunMembers {
 function Measure-RunTree {
   $then = $clock.Elapsed.TotalMilliseconds
   $members = @(Get-RunMembers)
-  $layout = Get-RunTopology $members ([bool]$task.interaction)
+  $software = [bool]$task.interaction.software
+  $layout = Get-RunTopology $members ([bool]$task.interaction) $software
   $topology = $layout.Rows
   $clientId = if ($active.clientPid) { [int]$active.clientPid } else { $RootId }
   $tree = @{}
   $tree[$clientId] = $topology | Where-Object ProcessId -eq $clientId
   if (-not $tree[$clientId] -or $clientId -notin $members) {
-    # The client can exit between the Job and CIM snapshots.
+    # The client can exit between the Job and process snapshots.
     $null = Get-RunMembers
     throw 'unknown-client'
   }
@@ -56,7 +57,9 @@ function Measure-RunTree {
       $process = [Diagnostics.Process]::GetProcessById($id)
       $creation = $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
       if ($id -eq $RootId -and $creation -ne $RootCreated) { throw 'identity' }
-      $role = if ($id -eq $clientId) { 'browser' } else { $tree[$id].Role }
+      $role = if ($id -eq $clientId) { 'browser' }
+        elseif ($software) { Get-ElectronRole $active.processes $id $creation }
+        else { $tree[$id].Role }
       $item = [ordered]@{
         pid=$id; role=$role; creationTime=$creation; privateCommitBytes=$process.PrivateMemorySize64
         workingSetBytes=$process.WorkingSet64; gpu=$null; gpuReason=$null
