@@ -38,6 +38,7 @@ async function actions(context) {
     return
   }
 
+  receipt.phase = 'wait-fault'
   const hit = await events.wait(first.cursor, 'fault.hit', first.belongs)
   expect(hit.payload.safeRelativePath).toBe('/map/rift/scenery.glb')
   const matchesRequest = row => first.belongs(row) && row.payload.logicalRequestId === hit.payload.logicalRequestId

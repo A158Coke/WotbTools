@@ -67,6 +67,52 @@ test('交互采样只复用相同进程实例的关系，成员变化或 PID 复
     })
   })
 
+test('软件交互按 Job 成员核验父子关系，CIM 不可用时仍可采样，旧实例心跳不标记新进程',
+  { skip: process.platform !== 'win32', timeout: 30000 }, () => {
+    const script = `
+      $ErrorActionPreference = 'Stop'
+      Add-Type -Path "$env:TESTING_ROOT/ReplayJob.cs"
+      . "$env:TESTING_ROOT/diagnostics/process-topology.ps1"
+      function Get-CimInstance { throw 'unexpected CIM' }
+      $parent = [int]$env:TEST_PARENT_PID
+      $solo = Get-RunTopology @($PID) $true $true
+      $members = @($PID, $parent)
+      $live = Get-RunTopology $members $true $true
+      $cached = Get-RunTopology $members $true $true
+      $hardware = try { Get-RunTopology $members $true } catch { $_.Exception.Message }
+      $null = Get-RunTopology $members $true $true
+      $script:previousTopology.Stamp = 'previous-instance'
+      $fresh = Get-RunTopology $members $true $true
+      $partial = Get-RunTopology @($PID, [int]::MaxValue) $true $true
+      $child = $live.Rows | Where-Object ProcessId -eq $PID
+      $birth = $child.CreationDate.ToFileTimeUtc()
+      $metric = @{ pid=$PID; creationTime=($birth - 116444736000000000L) / 10000.0; type='Tab' }
+      [pscustomobject]@{
+        sources=@($solo.Source, $live.Source, $cached.Source, $fresh.Source)
+        hardware=$hardware
+        external=$solo.Rows[0].ParentProcessId
+        ownParent=$child.ParentProcessId
+        count=$live.Rows.Count
+        missing=(!$partial.Stamp -and !$script:previousTopology -and $partial.Rows.Count -eq 1)
+        role=Get-ElectronRole @($metric) $PID $birth
+        stale=Get-ElectronRole @($metric) $PID ($birth+10000)
+        unrelated=Get-ElectronRole @($metric) $parent $birth
+        fields=@($child.PSObject.Properties.Name)
+      } | ConvertTo-Json -Compress
+    `
+    const ps = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
+    const output = execFileSync(ps, ['-NoProfile', '-NonInteractive', '-Command', script], {
+      env: { ...process.env, TEST_PARENT_PID: String(process.pid), TESTING_ROOT: join(import.meta.dirname, 'testing') },
+      windowsHide: true, encoding: 'utf8', timeout: 25000,
+    })
+    assert.deepEqual(JSON.parse(output), {
+      sources: ['job-snapshot', 'job-snapshot', 'verified-members', 'job-snapshot'],
+      hardware: 'process-query', external: 0, ownParent: process.pid, count: 2, missing: true,
+      role: 'renderer', stale: 'unknown', unrelated: 'unknown',
+      fields: ['ProcessId', 'ParentProcessId', 'CreationDate'],
+    })
+  })
+
 test('Windows 在进程存活时查实回环监听，关闭后重新查证', { skip: process.platform !== 'win32', timeout: 130000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'ui-listener-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
