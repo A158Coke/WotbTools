@@ -86,6 +86,7 @@ frontend:
   - 'common/assets/**'
   - 'deploy/agent/source.json'
   - 'deploy/assets/cloud/g1.env'
+  - 'deploy/assets/cloud/g2.env'
   - 'deploy/assets/cloud/web_view.py'
   - 'deploy/assets/cloud/cloud_assets.py'
   - 'scripts/fetch-agent-wasm.sh'
