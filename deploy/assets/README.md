@@ -2,7 +2,7 @@
 
 本目录声明由 Komodo 托管的静态资产源，承载 Agent 版本数据、3D 资产及 Android 和桌面下载文件。
 
-官网使用 [TX1 分流入口](cloud/README.md)，以阿里 g2 目录为发布基准和回滚入口。原 /versions.json 和 datasets 保留给旧入口和原生客户端。启用 g2 后必须用此版本的 dataset.sh 连同 cloud 目录发布，保留原验证和发布锁。资产 Stack 额外需要 Python 镜像、独立索引和小文件只读挂载。
+官网使用 [TX1 分流入口](cloud/README.md)，以阿里 g2 目录为发布基准和回滚入口。磁盘上的 `/versions.json` 和 datasets 继续作为发布与回滚基准保留；对外根 `/versions.json` 优先返回已发布的 g2 合并目录，根 `/v/<g2 ID>/*` 交给 g2 网关，旧原生客户端无需更新即可读取当前超测包。启用 g2 后必须用此版本的 dataset.sh 连同 cloud 目录发布，保留原验证和发布锁。资产 Stack 额外需要 Python 镜像、独立索引和小文件只读挂载。
 
 ## 运行时归属
 
@@ -267,8 +267,8 @@ bash deploy/assets/verify.sh https://assets.wotbtools.com
 
 | 路径 | 含义 |
 |---|---|
-| `/v/<dataset-id>/...` | 指定游戏版本的 dataset |
-| `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`） |
+| `/v/<dataset-id>/...` | 指定游戏版本的 dataset；g2 绑定的 ID 由 g2 网关提供冻结快照 |
+| `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`）；优先返回已发布 g2 合并目录，否则回退本机目录 |
 | `/v/<dataset-id>/version.json` | 不可变的 release 身份 |
 | `/compare/v1/...` | 退役后返回 410 和客户端更新提示，`Cache-Control: no-store` |
 | `/diffs/...` | 旧版客户端兼容的静态差异目录 |
@@ -309,7 +309,7 @@ bash deploy/assets/dataset.sh unlink --dataset 11.21.0-t11-preview
 scp tools/asset_release.py admin@47.101.141.111:/srv/wotb-assets/bin/
 ```
 
-`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。
+`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。`g2.env` 绑定的数据集在根 `/v/<id>/*` 与 `/web/g2/v/<id>/*` 使用同一网关；该代缺失时返回 502 或 503，不能由同名本地数据集接管。
 
 ## 内容寻址对象库（空间去重）
 

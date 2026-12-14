@@ -262,6 +262,7 @@ class WebTest(unittest.TestCase):
         config.write_text((HERE.parent / "Caddyfile").read_text().replace("assets.wotbtools.com {", origin + " {")
                           .replace("/srv/wotb-assets", str(self.root))
                           .replace("{args[1]}:8136", "{args[1]}")
+                          .replace("cloud-assets-g2:8136", "127.0.0.1:" + str(second.server_port))
                           .replace("import web_view g1 cloud-assets", "import web_view g1 127.0.0.1:" + str(gateway.server_port))
                           .replace("import web_view g2 cloud-assets-g2", "import web_view g2 127.0.0.1:" + str(second.server_port)))
         proc = subprocess.Popen([os.environ["CADDY"], "run", "--config", str(config)],
@@ -290,22 +291,35 @@ class WebTest(unittest.TestCase):
             except OSError:
                 time.sleep(.05)
         model = "/v/supertest/model.glb"
-        self.assertEqual(get(model)[0], b"old")
+        # The bound g2 dataset serves the origin root too, never the legacy local copy.
+        self.assertEqual(get(model)[0], MODEL)
+        self.assertEqual(get(model, 206, Range="bytes=0-3")[0], b"glTF")
+        self.assertEqual(get("/v/stable/index.json")[0], b"stable")
+        self.assertEqual(get("/v/alias/index.json")[0], b"stable")
+        # Before g2 is published, root /versions.json falls back to the legacy catalog.
+        self.assertEqual(get("/versions.json")[0], raw(self.catalog))
         self.assertTrue(web.readiness(base, self.conf)["ready"])
         get("/web/g2/versions.json", 503)
         next_pin = self.pin.with_name("g2.env")
         next_pin.write_bytes(self.pin.read_bytes())
         web.publish(self.root, self.index, next_pin, self.expected, "absent")
+        g2_view = (self.root / "web-views/g2/versions.json").read_bytes()
         self.assertEqual(get("/web/g2/versions.json")[0], self.out.read_bytes())
+        root_catalog, root_headers = get("/versions.json")
+        self.assertEqual(root_catalog, g2_view)
+        self.assertEqual(root_headers["Cache-Control"], "public, max-age=60, must-revalidate")
+        self.assertEqual(web.entries(json.loads(root_catalog))["supertest"]["release"], "frozen")
+        self.assertIn(b'"release":"frozen"', get("/v/supertest/version.json")[0].replace(b" ", b""))
         self.assertEqual(get("/web/g2/index.json")[0], b"stable")
         self.assertTrue(web.readiness(origin + "/web/g2", g2)["ready"])
         for name, expected in [("tank_images/1.webp", b"tank"), ("cover/a.webp", b"map"), ("ui/sub/a.webp", b"icon")]:
-            url = "/web/g2/v/supertest/" + name
-            image, headers = get(url, **{"Accept-Encoding": "gzip"})
-            self.assertEqual(image, expected)
-            self.assertEqual(headers["Content-Type"], "image/webp")
-            self.assertEqual(headers["X-Wotb-Asset-Source"], "ali-small")
-            self.assertEqual(get(url, 206, Range="bytes=0-1")[0], expected[:2])
+            for prefix in ("/web/g2", ""):
+                url = prefix + "/v/supertest/" + name
+                image, headers = get(url, **{"Accept-Encoding": "gzip"})
+                self.assertEqual(image, expected)
+                self.assertEqual(headers["Content-Type"], "image/webp")
+                self.assertEqual(headers["X-Wotb-Asset-Source"], "ali-small")
+                self.assertEqual(get(url, 206, Range="bytes=0-1")[0], expected[:2])
         self.assertFalse(gateway.snapshot.read()["local_images"])
         self.assertFalse(cloud.small_image("map2d/a.webp"))
         self.assertFalse(cloud.small_image("glb/1/a.webp"))
@@ -323,6 +337,8 @@ class WebTest(unittest.TestCase):
         second.shutdown()
         second.server_close()
         get("/web/g2" + model, 502)
+        get(model, 502)
+        self.assertEqual(get("/versions.json")[0], g2_view)
         self.assertEqual(get("/web/g1" + model)[0], MODEL)
         self.assertEqual(get("/web/g1/index.json")[0], b"stable")
         for name in ("stable", "alias"):
@@ -337,7 +353,6 @@ class WebTest(unittest.TestCase):
         self.assertEqual(get(path, method="HEAD")[1]["Content-Length"], str(len(body)))
         self.assertEqual(get(path, 206, Range="bytes=0-3")[0], b"glTF")
         get(path, 304, **{"If-None-Match": headers["ETag"]})
-        self.assertEqual(get(model)[0], b"old")
         key = web.digest(b"[1]")
         (gateway.small_origin.root / key[:2] / (key + ".gz")).unlink()
         get("/web/g1/v/supertest/bases.json", 502)
@@ -354,9 +369,9 @@ class WebTest(unittest.TestCase):
         self.local.write_bytes(raw(self.catalog))
         (self.root / "current/version.json").write_bytes(raw(dict(self.catalog["datasets"][0], dataset_id="stable")))
         web.publish(self.root, self.index, self.pin, "", "", rollback_default="stable")
+        web.publish(self.root, self.index, next_pin, "", "", rollback_default="stable")
         rows = web.entries(json.loads(get("/web/g1/versions.json")[0]))
         self.assertEqual((rows["stable"]["release"], rows["supertest"]["release"]), ("restored", "frozen"))
-        self.assertEqual(get(model)[0], b"old")
         get(path, 503)
         with self.assertRaises(HTTPError):
             web.readiness(base, self.conf)
