@@ -32,10 +32,10 @@ assetBase()  ← 解析出的 asset origin
 | 项 | 值 |
 |---|---|
 | Web 资源基址 | `https://wotbtools.com/cloud`，见[发布、验证、缓存与回滚](../../deploy/assets/cloud/README.md) |
-| 版本目录 | Web 使用 `/cloud/versions.json`，旧入口使用 `https://assets.wotbtools.com/versions.json`（dataset 列表 + default）；每个游戏版本在 `/v/<dataset-id>/` 下 |
+| 版本目录 | Web 使用 `https://assets.wotbtools.com/web/g2/versions.json`，旧入口使用 `https://assets.wotbtools.com/versions.json`（dataset 列表 + default）；每个游戏版本在 `/v/<dataset-id>/` 下 |
 | Dataset 通道与别名 | 本机 dataset 列表与正式默认以 `https://assets.wotbtools.com/versions.json` 为准；`current` 指向默认 dataset（根路径与未选择 dataset 的客户端继续读取它），超测等预览通道仅在显式选择时使用。旧 dataset ID 可通过 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 指向最新规范 ID 以保持旧书签兼容，并避免多层别名链 |
 | Dataset 路由 | `deploy/assets/Caddyfile` 提供 `/versions.json`（`max-age=60`）与 `/v/<dataset-id>/...`（`max-age=300`），根路径继续服务 `current`。该配置是 Stack 的 tracked 依赖：合并后经 `asset-origin` 指针分支 → Komodo Stack redeploy 生效；验证用 `deploy/assets/verify.sh https://assets.wotbtools.com` |
-| Web 资产包位置 | TX1 读取私有快照。JSON 与 PB 从阿里按内容摘要读取，普通二进制 GET 跳转到清华云盘，Range 由 TX1 转发。云盘保留完整备份 |
+| Web 资产包位置 | 浏览器直连阿里 g2 读取 JSON、PB、车辆和地图封面、UI 图标。TX1 按私有快照将其他普通 GET 跳转到清华云盘，Range 由 TX1 转发。云盘保留完整备份 |
 | Android 新版本 origin | Native `AgentAssetProxy` 直连 `https://assets.wotbtools.com`；`/agent-assets` 本机路径保持不变，`/agent-assets/v/<id>/...` 原样透传 |
 | COS legacy origin | `https://wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com`；旧 APK 与临时回滚使用，桶和对象暂不删除 |
 | 包完整性 | 抽查 14 条关键路径全部 `200`（GLB / 碰撞 / tank JSON / 封面 / tanks.pb / models.pb / 底图 / 小地图 / 地形 bin / terrain.json / 场景 GLB / 地表分层 / 卷积贴图） |
@@ -130,7 +130,7 @@ OTA）解析**；禁止直接读 `ANDROID_ASSET_BASE` / `VITE_ASSET_BASE_URL`，
 
 ## 部署：接线
 
-官网经 TX1 分流。Android 使用阿里资产域名根路径。仅变更 Web 视图时不改原生配置。Web 由 tracked workflow 配置；Android publish readiness 从已验证 immutable release tag 的 `AgentAssetProxy.kt` 解析候选 origin，并由 `android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS` 做 allowlist 校验。下列步骤用于**更换生产 origin**：
+官网按包内路径分流。Android 使用阿里资产域名根路径。仅变更 Web 视图时不改原生配置。Web 由 tracked workflow 配置；Android publish readiness 从已验证 immutable release tag 的 `AgentAssetProxy.kt` 解析候选 origin，并由 `android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS` 做 allowlist 校验。下列步骤用于**更换生产 origin**：
 
 1. 在 `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 中将 `ASSET_BASE_URL` 更新为同一公开 origin：
 

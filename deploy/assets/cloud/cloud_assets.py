@@ -31,6 +31,10 @@ CHUNK = 256 * 1024
 CLOUD_HEADERS = {"User-Agent": "WotbTools-asset-origin/1.0", "Accept-Encoding": "identity"}
 
 
+def small_image(path):
+    return path.startswith(("tank_images/", "cover/", "ui/")) and path.endswith(".webp")
+
+
 def valid_path(path):
     return "\\" not in path and all(
         part not in {"", ".", ".."} and part.isprintable() for part in path.split("/")
@@ -296,7 +300,8 @@ class AssetHandler(BaseHTTPRequestHandler):
             byte_range = parse_range(requested_range, size)
         except ValueError:
             return self.empty(416, content_range=f"bytes */{size}")
-        if self.server.small_origin is not None and path.endswith((".json", ".pb")):
+        image = snapshot.get("local_images") and small_image(path.removeprefix(snapshot["web_prefix"]))
+        if self.server.small_origin is not None and (image or path.endswith((".json", ".pb"))):
             slots = self.server.index_slots if size > PROBE_LIMIT else self.server.small_slots
             if not slots.acquire(blocking=False):
                 return self.empty(503)
@@ -343,7 +348,9 @@ class AssetHandler(BaseHTTPRequestHandler):
     def serve_small(self, path, entry, byte_range, etag, cache):
         size = entry["bytes"]
         content_type = "application/json; charset=utf-8" if path.endswith(".json") else "application/x-protobuf"
-        compressed = byte_range is None and accepts_gzip(self.headers.get("Accept-Encoding", ""))
+        if path.endswith(".webp"):
+            content_type = "image/webp"
+        compressed = content_type != "image/webp" and byte_range is None and accepts_gzip(self.headers.get("Accept-Encoding", ""))
         try:
             packed, data = self.server.small_origin.read(entry)
         except (OSError, HTTPException, ValueError) as exc:

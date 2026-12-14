@@ -46,6 +46,18 @@ describe('useVersionDiff', () => {
     localStorage.clear()
   })
 
+  it('loads the production catalog and comparison artwork from Ali while retaining cloud maps', async () => {
+    const origin = 'https://wotbtools.com/cloud'
+    const small = 'https://assets.wotbtools.com/web/g2'
+    const fetchImpl = catalogFetch()
+    const diff = await load({ origin, fetchImpl })
+    await diff.loadVersionDiffCatalog()
+    expect(fetchImpl.mock.calls[0][0]).toBe(small + '/versions.json')
+    expect(diff.datasetTankImageUrl('11.22.0', 42)).toBe(small + '/v/11.22.0/tank_images/42.webp')
+    expect(diff.datasetCoverUrl('11.21.0', 'a')).toBe(small + '/v/11.21.0/cover/a.webp')
+    expect(diff.datasetMap2dUrl('11.21.0', 'a')).toBe(origin + '/v/11.21.0/map2d/a.webp')
+  })
+
   it('builds dataset asset urls from the asset origin', async () => {
     const {
       datasetAssetUrl, datasetCoverUrl, datasetMap2dUrl, datasetTankImageUrl,

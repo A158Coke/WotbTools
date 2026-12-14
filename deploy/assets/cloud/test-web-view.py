@@ -37,6 +37,7 @@ def fixture(root, private):
     private.mkdir()
     key = "supertest"
     files = {"index.json": b"{}", "bases.json": b"[1]", "model.glb": MODEL, "attachments/index.json": LARGE}
+    files.update({"tank_images/1.webp": b"tank", "cover/a.webp": b"map", "ui/sub/a.webp": b"icon"})
     manifest = raw({"version": 1, "data_version": {"game_version": "test"},
                     "files": [dict(path=k, **entry(v)) for k, v in files.items()]})
     row = dict(status="active", release="frozen", game_version="test", variant="preview", tank_count=1,
@@ -46,7 +47,7 @@ def fixture(root, private):
     bodies = {f"v/{key}/{path}": body for path, body in files.items()}
     bodies["versions.json"] = raw(dict(schema=1, default=key, datasets=[dict(row, id=key)]))
     for path, body in bodies.items():
-        if path.endswith(".json"):
+        if path.endswith((".json", ".webp")):
             sha = web.digest(body)
             directory = root / "diffs/input-objects/v1" / sha[:2]
             directory.mkdir(parents=True, exist_ok=True)
@@ -103,11 +104,15 @@ class WebTest(unittest.TestCase):
         url = web.DIRECT + "/v/stable/"
         model = "glb/1/collision.glb"
         manifest = raw({"version": 1, "data_version": {"game_version": "stable"}, "files": [
-            dict(path="index.json", **entry(b"{}")), dict(path=model, **entry(MODEL))]})
+            dict(path="index.json", **entry(b"{}")), dict(path=model, **entry(MODEL)),
+            dict(path="tank_images/1.webp", **entry(b"tank"))]})
         row = dict(self.catalog["datasets"][0], manifest_sha256=web.digest(manifest))
         stamp = raw(dict(row, dataset_id="stable", game_version="stable"))
         files = {web.DIRECT + "/version.json": stamp, url + "version.json": stamp,
                  url + "manifest.json": manifest, url + "index.json": b"{}", web.DIRECT + "/index.json": b"{}"}
+        for prefix in (web.FALLBACK + "/", web.FALLBACK + "/v/stable/"):
+            files.update({prefix + "version.json": stamp, prefix + "index.json": b"{}",
+                          prefix + "tank_images/1.webp": b"tank"})
         with patch.object(web, "direct_model") as download:
             web.check_default(files.__getitem__, None, web.DIRECT, row)
             download.assert_called_once_with(None, url + model, entry(MODEL))
@@ -227,7 +232,8 @@ class WebTest(unittest.TestCase):
 
         second = self.enterContext(cloud.AssetServer(("127.0.0.1", 0), self.index, 2))
         second.small_origin = web.SmallAssetOrigin(self.root)
-        second.snapshot = web.FrozenSnapshot(self.index, second.small_origin, self.conf)
+        g2 = dict(self.conf, WEB_IMAGE_PROBE="tank_images/1.webp")
+        second.snapshot = web.FrozenSnapshot(self.index, second.small_origin, g2)
         Thread(target=second.serve_forever, daemon=True).start()
         self.addCleanup(second.shutdown)
 
@@ -292,7 +298,22 @@ class WebTest(unittest.TestCase):
         web.publish(self.root, self.index, next_pin, self.expected, "absent")
         self.assertEqual(get("/web/g2/versions.json")[0], self.out.read_bytes())
         self.assertEqual(get("/web/g2/index.json")[0], b"stable")
-        self.assertTrue(web.readiness(origin + "/web/g2", self.conf)["ready"])
+        self.assertTrue(web.readiness(origin + "/web/g2", g2)["ready"])
+        for name, expected in [("tank_images/1.webp", b"tank"), ("cover/a.webp", b"map"), ("ui/sub/a.webp", b"icon")]:
+            url = "/web/g2/v/supertest/" + name
+            image, headers = get(url, **{"Accept-Encoding": "gzip"})
+            self.assertEqual(image, expected)
+            self.assertEqual(headers["Content-Type"], "image/webp")
+            self.assertEqual(headers["X-Wotb-Asset-Source"], "ali-small")
+            self.assertEqual(get(url, 206, Range="bytes=0-1")[0], expected[:2])
+        self.assertFalse(gateway.snapshot.read()["local_images"])
+        self.assertFalse(cloud.small_image("map2d/a.webp"))
+        self.assertFalse(cloud.small_image("glb/1/a.webp"))
+        key = web.digest(b"tank")
+        (second.small_origin.root / key[:2] / (key + ".gz")).unlink()
+        with self.assertRaises(HTTPError) as missing_image:
+            web.readiness(origin + "/web/g2", g2)
+        self.assertEqual(missing_image.exception.code, 502)
         key = web.digest(LARGE)
         (second.small_origin.root / key[:2] / (key + ".gz")).unlink()
         with self.assertRaises(HTTPError) as missing:

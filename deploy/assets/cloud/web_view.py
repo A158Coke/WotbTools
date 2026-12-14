@@ -14,7 +14,7 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 from cloud_assets import (
     AssetServer, CLOUD_HEADERS, DATASET, DIGEST, HOST, parse_index, SmallAssetOrigin,
-    PROBE_LIMIT, SMALL_LIMIT, Snapshot, valid_path,
+    PROBE_LIMIT, SMALL_LIMIT, Snapshot, small_image, valid_path,
 )
 
 SITE = "https://wotbtools.com"
@@ -115,11 +115,15 @@ class FrozenSnapshot(Snapshot):
         require(actual == objects, "snapshot differs from manifest")
         for name in ("WEB_SMALL_PROBE", "WEB_BINARY_PROBE"):
             require(self.pin[name] in objects, f"missing probe: {name}")
+        image = self.pin.get("WEB_IMAGE_PROBE")
+        if image is not None:
+            require(image in objects and small_image(image), "invalid Web image probe")
         # Expose only the bound dataset. Private aliases, defaults and notes cannot affect routing.
         version = json.loads(stamp)
         public = {k: version[k] for k in (*IDENTITY, "game_version", "variant", "tank_count", "generated", "status")}
         public.update(id=key, label=self.pin["WEB_LABEL"], min_client=version.get("min_client"))
         return {"schema": 2, "share": data["share"], "web_prefix": prefix, "row": public,
+                "local_images": image is not None,
                 "fingerprint": fingerprint, "files": {prefix + k: v for k, v in objects.items()}}
 
 
@@ -255,6 +259,11 @@ def check_default(get, client, base, row):
     for prefix in (base + "/", url):
         body = get(prefix + "index.json")
         require(len(body) == index["bytes"] and digest(body) == index["sha256"], "wrong default index")
+    cover = min((name for name in objects if name.startswith("tank_images/") and small_image(name)), default=None)
+    require(cover is not None, "missing default image probe")
+    for prefix in (FALLBACK + "/", f"{FALLBACK}/v/{default}/"):
+        require(get(prefix + "version.json") == current and digest(get(prefix + "index.json")) == index["sha256"]
+                and digest(get(prefix + cover)) == objects[cover]["sha256"], "wrong Ali default assets")
     probe = min((name for name in objects if re.fullmatch(r"glb/[0-9]+/collision\.glb", name)), default=None)
     require(probe is not None, "missing default binary probe")
     direct_model(client, url + probe, objects[probe])
@@ -265,7 +274,7 @@ def readiness(base, pin):
     require(direct or base.endswith(("/web/g1", "/web/g2")), "unexpected Web base")
     client = build_opener(NoRedirect)
 
-    def get(url, *, index=None):
+    def get(url, *, index=None, image=False):
         headers = {"Cache-Control": "no-cache", "Origin": SITE}
         if direct:
             headers["Accept-Encoding"] = "gzip"
@@ -273,6 +282,9 @@ def readiness(base, pin):
         with client.open(req, timeout=10) as res:
             require(res.status == 200 and not res.headers.get("Location")
                     and res.headers.get("Access-Control-Allow-Origin") == SITE, "HTTP or CORS")
+            if image:
+                require(res.headers.get("X-Wotb-Asset-Source") == "ali-small"
+                        and res.headers.get_content_type() == "image/webp", "expected local WebP")
             stream = res
             if direct and res.headers.get("Content-Encoding") == "gzip":
                 stream = gzip.GzipFile(fileobj=res)
@@ -294,16 +306,21 @@ def readiness(base, pin):
     require({k: v for k, v in rows.items() if k != key} == {k: v for k, v in local.items() if k != key},
             "unbound dataset mismatch")
     check_default(get, client, base, rows[default])
-    url = base + "/v/" + key + "/"
+    url = asset_base + "/v/" + key + "/"
     objects = validate_release(pin, rows[key], get(url + "version.json"), get(url + "manifest.json"))
     for name in ("WEB_SMALL_PROBE", "WEB_BINARY_PROBE"):
         path = pin[name]
         item = objects[path]
         if direct and name == "WEB_BINARY_PROBE":
-            direct_model(client, url + path, item)
+            direct_model(client, base + "/v/" + key + "/" + path, item)
             continue
         body = get(url + path)
         require(len(body) == item["bytes"] and digest(body) == item["sha256"], f"wrong object: {path}")
+    if "WEB_IMAGE_PROBE" in pin:
+        path = pin["WEB_IMAGE_PROBE"]
+        image = get(url + path, image=True)
+        require(len(image) == objects[path]["bytes"] and digest(image) == objects[path]["sha256"],
+                "wrong Web image")
     if direct or base.endswith("/web/g2"):
         path = pin["WEB_INDEX_PROBE"]
         require(path == "attachments/index.json", "unexpected g2 index probe")

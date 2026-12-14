@@ -1,3 +1,4 @@
+import { routeAssetUrl } from '../scene/assetRoute.js'
 import { computed, ref, watch } from 'vue'
 import { orderDatasetsForDisplay } from '../utils/datasetOrder.js'
 import {
@@ -140,7 +141,7 @@ function persistDataset(value: string): void {
 
 async function resolveUnlistedDataset(origin: string, requested: string, datasets: DatasetEntry[]): Promise<string | null> {
   try {
-    const response = await fetch(`${origin}/v/${requested}/version.json`, { cache: 'no-cache' })
+    const response = await fetch(routeAssetUrl(`${origin}/v/${requested}/version.json`), { cache: 'no-cache' })
     if (!response.ok) return response.status === 404 || response.status === 410 ? '' : null
     const stamp = await response.json()
     return datasets.find(entry => entry.id === stamp?.dataset_id && entry.status !== 'revoked')?.id ?? ''
@@ -157,7 +158,7 @@ export function loadDataVersionCatalog({ force = false }: { force?: boolean } = 
     return Promise.resolve(state.value)
   }
   state.value = { ...state.value, status: 'loading', error: null }
-  inflight = fetch(`${origin}/versions.json`, { cache: 'no-cache' })
+  inflight = fetch(routeAssetUrl(`${origin}/versions.json`), { cache: 'no-cache' })
     .then((response) => {
       if (!response.ok) throw new Error(`versions.json: HTTP ${response.status}`)
       return response.json() as Promise<unknown>

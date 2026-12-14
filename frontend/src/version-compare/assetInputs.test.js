@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
-import { stageInputs } from './assetInputs'
+import { loadPackIdentity, stageInputs } from './assetInputs'
 
 const origin = 'https://assets.test'
 const asset = '{"tankId":42}'
@@ -79,4 +79,15 @@ it('bounds large indexes and scene downloads separately without dropping the rem
   await stageInputs(origin, [{ ...packs[0], entries }], write)
   expect(peak).toEqual([8, 2])
   expect(write).toHaveBeenCalledTimes(entries.length)
+})
+
+it('reads the production version, manifest and comparison JSON from the same Web catalog', async () => {
+  const fetch = vi.fn(async () => new Response(asset))
+  vi.stubGlobal('fetch', fetch)
+  const cloud = 'https://wotbtools.com/cloud'
+  await loadPackIdentity(cloud, { dataset: 'before', manifestSha256: entry.sha256 })
+  await stageInputs(cloud, packs, vi.fn())
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(
+    ['version.json', 'manifest.json', path].map(name => 'https://assets.wotbtools.com/web/g2/v/before/' + name),
+  )
 })
