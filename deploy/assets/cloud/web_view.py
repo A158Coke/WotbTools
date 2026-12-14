@@ -61,6 +61,10 @@ def validate_release(pin, row, stamp_bytes, manifest_bytes):
             and row["status"] == stamp["status"] == "active", "version identity mismatch")
     for key in IDENTITY:
         require(row[key] == stamp[key] == pin["WEB_" + key.upper()], f"unexpected {key}")
+    return validate_manifest(stamp, manifest_bytes)
+
+
+def validate_manifest(stamp, manifest_bytes):
     require(digest(manifest_bytes) == stamp["manifest_sha256"], "manifest digest mismatch")
     manifest = json.loads(manifest_bytes)
     require(manifest["version"] == 1 and manifest["data_version"]["game_version"] == stamp["game_version"],
@@ -236,6 +240,26 @@ def check_direct_catalog(catalog, reference):
             "cloud snapshot differs from the published Web catalog")
 
 
+def check_default(get, client, base, row):
+    default = row["id"]
+    current = get(base + "/version.json")
+    stamp = json.loads(current)
+    require(stamp["dataset_id"] == default and all(stamp[k] == row[k] for k in IDENTITY),
+            "current mismatch")
+    if base != DIRECT:
+        return
+    url = f"{base}/v/{default}/"
+    require(get(url + "version.json") == current, "versioned default mismatch")
+    objects = validate_manifest(stamp, get(url + "manifest.json"))
+    index = objects["index.json"]
+    for prefix in (base + "/", url):
+        body = get(prefix + "index.json")
+        require(len(body) == index["bytes"] and digest(body) == index["sha256"], "wrong default index")
+    probe = min((name for name in objects if re.fullmatch(r"glb/[0-9]+/collision\.glb", name)), default=None)
+    require(probe is not None, "missing default binary probe")
+    direct_model(client, url + probe, objects[probe])
+
+
 def readiness(base, pin):
     direct = base == DIRECT
     require(direct or base.endswith(("/web/g1", "/web/g2")), "unexpected Web base")
@@ -269,9 +293,7 @@ def readiness(base, pin):
     require(default == web["default"] != key and rows[default] == local[default], "default mismatch")
     require({k: v for k, v in rows.items() if k != key} == {k: v for k, v in local.items() if k != key},
             "unbound dataset mismatch")
-    current = json.loads(get(base + "/version.json"))
-    require(current["dataset_id"] == default and all(current[k] == rows[default][k] for k in IDENTITY),
-            "current mismatch")
+    check_default(get, client, base, rows[default])
     url = base + "/v/" + key + "/"
     objects = validate_release(pin, rows[key], get(url + "version.json"), get(url + "manifest.json"))
     for name in ("WEB_SMALL_PROBE", "WEB_BINARY_PROBE"):

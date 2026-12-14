@@ -99,6 +99,26 @@ class WebTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 web.check_direct_catalog(bad, ref)
 
+    def test_direct_default_requires_real_root_and_versioned_objects(self):
+        url = web.DIRECT + "/v/stable/"
+        model = "glb/1/collision.glb"
+        manifest = raw({"version": 1, "data_version": {"game_version": "stable"}, "files": [
+            dict(path="index.json", **entry(b"{}")), dict(path=model, **entry(MODEL))]})
+        row = dict(self.catalog["datasets"][0], manifest_sha256=web.digest(manifest))
+        stamp = raw(dict(row, dataset_id="stable", game_version="stable"))
+        files = {web.DIRECT + "/version.json": stamp, url + "version.json": stamp,
+                 url + "manifest.json": manifest, url + "index.json": b"{}", web.DIRECT + "/index.json": b"{}"}
+        with patch.object(web, "direct_model") as download:
+            web.check_default(files.__getitem__, None, web.DIRECT, row)
+            download.assert_called_once_with(None, url + model, entry(MODEL))
+            for path in files:
+                with self.subTest(missing=path), self.assertRaises(KeyError):
+                    web.check_default({k: v for k, v in files.items() if k != path}.__getitem__, None, web.DIRECT, row)
+            for path in (web.DIRECT + "/version.json", url + "version.json", url + "index.json"):
+                bad = files | {path: raw(dict(row, dataset_id="supertest"))}
+                with self.subTest(wrong=path), self.assertRaises(ValueError):
+                    web.check_default(bad.__getitem__, None, web.DIRECT, row)
+
     def test_direct_download_and_gateway_range(self):
         url = web.DIRECT + "/v/supertest/model.glb"
         body = b"glTF" + bytes(range(32))

@@ -9,7 +9,7 @@ TX1 的 Caddy 去掉 `/cloud` 前缀并移除 Cookie 和 Authorization，再转�
 - `.json` 与 `.pb` 由 TX1 按快照从阿里 `diffs/input-objects/v1` 取 gzip，核对解压后的长度和 SHA-256。大挂件索引沿用此路径。
 - 其余文件的普通 GET 返回无正文、不可缓存的 302，浏览器使用临时地址从清华云盘读取。Range、HEAD 或带条件头的请求由 TX1 处理。临时 URL 不得写进仓库或日志。
 - 发布新数据时先备齐云盘完整对象和阿里小文件，再在发布锁内更新正式目录与冻结视图。确认 TX1 候选快照的默认值、各版本身份和状态后，备份旧索引并原子替换 `/srv/wotb-cloud-assets/index.json`。保持同一版本的目录、清单与对象一致，不得把已发布的 g2 绑定改指其他发布。
-- 主副站在替换前运行 `python3 deploy/assets/cloud/web_view.py check --base https://wotbtools.com/cloud`。门禁比较阿里正式目录、g2 与 TX1 的版本和默认值，核对超测版本、清单、地图 JSON 和流式挂件索引。仅模型允许跳转一次，必须指向清华云盘该摘要的对象，验证 CORS、长度、SHA-256 和 TX1 的 206 前缀。失败时保留旧实例。
+- 主副站在替换前运行 `python3 deploy/assets/cloud/web_view.py check --base https://wotbtools.com/cloud`。门禁比较阿里正式目录、g2 与 TX1 的版本和默认值，核对正式默认根路径和版本路径的版本文件与索引，用正式清单验证模型。另查超测版本、清单、地图 JSON、模型和流式挂件索引。仅模型允许跳转一次，必须指向清华云盘该摘要的对象，验证 CORS、长度、SHA-256 和 TX1 的 206 前缀。失败时保留旧实例。
 - 分流回滚时先确认 `https://assets.wotbtools.com/web/g2` 健康，恢复使用该基址的主副镜像。若新快照本身有误，先核对现役与备份的发布身份，再原子恢复上一份 TX1 索引。保留新旧对象和兼容入口。
 
 ## g1 与 g2 并存
