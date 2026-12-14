@@ -57,3 +57,26 @@ it('does not retry a missing asset', async () => {
   expect(fetch).toHaveBeenCalledOnce()
   expect(write).not.toHaveBeenCalled()
 })
+
+it('bounds large indexes and scene downloads separately without dropping the remaining inputs', async () => {
+  const data = new Map()
+  const entries = Array.from({ length: 24 }, (_, i) => {
+    const path = i < 3 ? 'index' + i + '.json' : i < 7 ? i + '.glb' : 'tank/' + i + '.json'
+    const body = i < 3 ? String(i).repeat(4 * 1024 * 1024 + 1) : String(i)
+    data.set(origin + '/v/before/' + path, body)
+    return { path, bytes: body.length, sha256: createHash('sha256').update(body).digest('hex') }
+  })
+  const active = [0, 0]
+  const peak = [0, 0]
+  vi.stubGlobal('fetch', vi.fn(async url => {
+    const kind = url.includes('/tank/') ? 0 : 1
+    peak[kind] = Math.max(peak[kind], ++active[kind])
+    await Promise.resolve()
+    active[kind]--
+    return new Response(data.get(url))
+  }))
+  const write = vi.fn()
+  await stageInputs(origin, [{ ...packs[0], entries }], write)
+  expect(peak).toEqual([8, 2])
+  expect(write).toHaveBeenCalledTimes(entries.length)
+})
