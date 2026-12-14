@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import sources from '../assets/tank-catalog/sources.json'
 import { assetProvider } from '../scene/assetProvider.js'
+import { measureCatalogIconBounds } from '../utils/catalogIconBounds.js'
 import { tankClassIcon } from '../utils/tankClassIcon.js'
 
 const props = withDefaults(defineProps<{
@@ -24,10 +25,24 @@ const url = computed<string | null>(() => {
 })
 const failed = ref(false)
 watch(url, () => { failed.value = false })
+type CatalogGeometry = { canvas: number[]; bounds: number[] }
+const measured = ref<CatalogGeometry | null>(null)
+watch(url, async value => {
+  measured.value = null
+  if (!value || !asset.value) return
+  const result = await measureCatalogIconBounds(value)
+  if (url.value === value) measured.value = result
+}, { immediate: true })
+const geometry = computed<CatalogGeometry | null>(() => {
+  const meta = asset.value
+  if (!meta) return null
+  return measured.value ?? { canvas: meta.canvas, bounds: meta.bounds }
+})
 const cropStyle = computed(() => {
-  if (!asset.value) return {}
-  const [x, y, right, bottom] = asset.value.bounds
-  const [width, height] = asset.value.canvas
+  const geo = geometry.value
+  if (!geo) return {}
+  const [x, y, right, bottom] = geo.bounds
+  const [width, height] = geo.canvas
   return {
     aspectRatio: `${right - x} / ${bottom - y}`,
     '--catalog-image-aspect': (right - x) / (bottom - y),
