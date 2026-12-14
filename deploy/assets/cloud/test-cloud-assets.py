@@ -124,6 +124,19 @@ class GatewayTest(unittest.TestCase):
             self.assertEqual(self.request("/versions.json")[0], 502)
         self.assertEqual(self.calls, [])
 
+    def test_large_indexes_have_a_separate_bounded_pool(self):
+        data = b"X" * (18 * 1024 * 1024)
+        self.config["files"]["v/11.21.0/attachments/index.json"] = {
+            "bytes": len(data), "sha256": sha256(data).hexdigest()}
+        self.install()
+        self.server.small_origin = cloud.SmallAssetOrigin(self.index.parent)
+        with patch.object(self.server.small_origin, "packed_object", return_value=gzip.compress(data)):
+            with self.server.index_slots, self.server.index_slots:
+                self.assertEqual(self.request("/attachments/index.json")[0], 503)
+            status, headers, body = self.request("/attachments/index.json", Range="bytes=0-2")
+            self.assertEqual((status, headers["X-Wotb-Asset-Source"], body), (206, "ali-small", b"XXX"))
+            self.assertEqual(self.calls, [])
+
     def test_small_budget_and_bad_gzip(self):
         origin = cloud.SmallAssetOrigin(self.index.parent)
         with self.assertRaises(ValueError):

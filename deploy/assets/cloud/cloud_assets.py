@@ -21,7 +21,9 @@ from urllib.request import Request, urlopen
 import zlib
 
 HOST = "cloud.tsinghua.edu.cn"
-SMALL_LIMIT = 4 * 1024 * 1024
+# Keep control-plane reads bounded independently of the attachment and camo indexes.
+PROBE_LIMIT = 4 * 1024 * 1024
+SMALL_LIMIT = 20 * 1024 * 1024
 DATASET = re.compile(r"[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?")
 SHARE = re.compile(r"[A-Za-z0-9]{16,64}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -295,12 +297,13 @@ class AssetHandler(BaseHTTPRequestHandler):
         except ValueError:
             return self.empty(416, content_range=f"bytes */{size}")
         if self.server.small_origin is not None and path.endswith((".json", ".pb")):
-            if not self.server.small_slots.acquire(blocking=False):
+            slots = self.server.index_slots if size > PROBE_LIMIT else self.server.small_slots
+            if not slots.acquire(blocking=False):
                 return self.empty(503)
             try:
                 return self.serve_small(path, entry, byte_range, etag, cache)
             finally:
-                self.server.small_slots.release()
+                slots.release()
         if not self.server.slots.acquire(blocking=False):
             return self.empty(503)
         sent = False
@@ -379,6 +382,7 @@ class AssetServer(ThreadingHTTPServer):
         self.small_origin = None
         self.slots = BoundedSemaphore(parallel)
         self.small_slots = BoundedSemaphore(parallel)
+        self.index_slots = BoundedSemaphore(min(2, parallel))
 
 
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}

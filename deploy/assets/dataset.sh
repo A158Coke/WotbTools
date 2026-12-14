@@ -15,7 +15,13 @@ WEB_EXPECT=""
 
 verify_and_project() {
   "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG" || return 1
-  [[ -n "$WEB_EXPECT" || -d "$ROOT/web-views/g1" ]] || return 0
+  # Prior to first g2 activation keep the old installation functional. Once g2
+  # exists, g1 is retained for already-open pages and rollback only.
+  local generation=g2
+  if [[ -z "$WEB_EXPECT" && ! -d "$ROOT/web-views/g2" ]]; then
+    [[ -d "$ROOT/web-views/g1" ]] || return 0
+    generation=g1
+  fi
   local previous=absent
   local projection_args=()
   if [[ -n "${1:-}" ]]; then
@@ -25,8 +31,8 @@ verify_and_project() {
     previous="$(sha256sum "$CATALOG_SNAPSHOT")" || return 1
   fi
   "$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/cloud/web_view.py" publish --root "$ROOT" \
-    --index "${WOTB_WEB_INDEX:-/srv/wotb-cloud-assets/g1/index.json}" \
-    --pin "${WOTB_WEB_PIN:-$(dirname "${BASH_SOURCE[0]}")/cloud/g1.env}" \
+    --index "${WOTB_WEB_INDEX:-/srv/wotb-cloud-assets/$generation/index.json}" \
+    --pin "${WOTB_WEB_PIN:-$(dirname "${BASH_SOURCE[0]}")/cloud/$generation.env}" \
     --expect "$WEB_EXPECT" --previous-local "${previous%% *}" "${projection_args[@]}"
 }
 

@@ -1,12 +1,18 @@
-# 官网资产视图 g1
+# 官网资产视图 g2
 
-官网使用 `https://assets.wotbtools.com/web/g1`。用户仍从官网「数据版本」菜单选择，URL 只需 `data=`。显式 `assets=` 优先于本地 `wotb_asset_base`，空值清除覆盖。原 `/cloud`、旧 Web 和原生根路径保持不变。
+官网使用 `https://assets.wotbtools.com/web/g2`。用户仍从官网「数据版本」菜单选择，URL 只需 `data=`。显式 `assets=` 优先于本地 `wotb_asset_base`，空值清除覆盖。原 `/cloud`、旧 Web 和原生根路径保持不变。
+
+## g1 与 g2 并存
+
+`g2.env` 绑定 `11.4.0.138-r5-20261214-ot12-complete1`，包含 19,065 个文件。manifest 为 3,214,618 字节，最大 JSON 为 18,761,497 字节的挂件索引。正式默认仍取自 current。两代共用同一规范 dataset ID，CI 核对两份配置与 Caddy 的 ID 一致。每代网关仅挂载自身私有目录，各自校验版本和清单。缺少其中一代时，该代请求失败，不能转到另一代或原生同 ID 路由。
+
+`/web/g1` 保留原有 lightfix3 索引、网关和目录。首次部署 g2 前，常规发布仍更新 g1。显式激活 g2 后仅更新 g2 目录，g1 目录作为旧页面的兼容快照保留。需要回退前端时使用原 g1 镜像及基址，核对正式默认仍与 g1 目录一致；若正式目录已变更，先用原 g1 发布工具按锁重投影，再回退。不得把旧索引写入 g2。
 
 ## 发布边界
 
-- 公开配置 `g1.env` 固定一个规范 dataset 的 release、manifest 原始字节摘要、content_digest 和版本文件摘要。展示名仅用于目录。Caddy 与投影工具使用同一文件。已公开的覆盖不得原地改绑，换包请用新一代路径或新规范 ID。
-- Caddy 去掉 `/web/g1` 后，`/versions.json` 只读 Web 目录，匹配覆盖的 `/v/<id>/*` 连同版本前缀交给资产机私网代理。其他版本和历史别名仍走 datasets，未选版本走 current，diffs 走本机，旧 compare/v1 返回 410。下载和原生服务继续走各自原路径。
-- 网关择取自 WotbTools `1d3df562ba5e67435fdc97a260843fe85e0d2033`。只代理冻结索引中的目标前缀。JSON 和 PB 直接读阿里宿主 `diffs/input-objects/v1/<前两位>/<sha>.gz`，解压后校验长度和 SHA-256。其余读清华云盘 `objects/<前两位>/<sha>`。两类各限 16 个并发，小文件解压限 4 MiB（本次 manifest 约 1.4 MiB）。大文件激活时做全量哈希，传输前检查状态、编码、长度、Range 和 HTML 错页，流中出错断开连接。不会在发出 200 前重算整包哈希。
+- 公开配置 `g2.env` 固定一个规范 dataset 的 release、manifest 原始字节摘要、content_digest 和版本文件摘要。展示名仅用于目录。Caddy 与投影工具使用同一文件。已公开的覆盖不得原地改绑，换包请用新一代路径或新规范 ID。
+- Caddy 去掉 `/web/g2` 后，`/versions.json` 只读 Web 目录，匹配覆盖的 `/v/<id>/*` 连同版本前缀交给资产机私网代理。其他版本和历史别名仍走 datasets，未选版本走 current，diffs 走本机，旧 compare/v1 返回 410。下载和原生服务继续走各自原路径。
+- 网关择取自 WotbTools `1d3df562ba5e67435fdc97a260843fe85e0d2033`。只代理冻结索引中的目标前缀。JSON 和 PB 直接读阿里宿主 `diffs/input-objects/v1/<前两位>/<sha>.gz`，解压后校验长度和 SHA-256。其余读清华云盘 `objects/<前两位>/<sha>`。两类各限 16 个并发，JSON/PB 解压限 20 MiB，超过 4 MiB 的索引另限 2 并发。上线探针仍限 4 MiB。大文件激活时做全量哈希，传输前检查状态、编码、长度、Range 和 HTML 错页，流中出错断开连接。不会在发出 200 前重算整包哈希。
 - 目录缓存 60 秒，版本和默认资源 300 秒，保留 Origin 与压缩协商。磁盘缓存按 dataset 和内容摘要分桶，完整 URL 区分旧同 ID 请求。对象缺失或损坏、上游错误返回 502，未就绪、索引无效或限流返回 503，未登记路径 404，错误禁止缓存。无跨发布回退，不返回临时下载地址。不要将分享令牌、私有索引或重定向 URL 写入仓库、公共路径或日志。
 
 ## Owner 上线顺序
@@ -18,7 +24,7 @@
 set -euo pipefail
 B=deploy/assets
 R=/srv/wotb-assets
-P=/srv/wotb-cloud-assets/g1
+P=/srv/wotb-cloud-assets/g2
 python3 "$B/cloud/cloud_assets.py" activate --index "$CANDIDATE" \
   --share-file "$SHARE_FILE" --out "$STAGE/index.json"
 sha256sum "$STAGE/index.json" | cut -d' ' -f1 > "$STAGE/index.sha256"
@@ -28,8 +34,8 @@ sha256sum "$STAGE/index.json" | cut -d' ' -f1 > "$STAGE/index.sha256"
 4. 将下列四项**审阅时**的 SHA-256 固定下来。首次 Web 目录尚不存在时 WEB_SHA 取 `absent`。目录和资源配置必须来自同一审核版本。出现冲突先重新核对现场，不自动更新预期值重试。
 
 ```bash
-sha256sum "$R/versions.json" "$B/cloud/g1.env" "$P/index.json"
-if test -f "$R/web-views/g1/versions.json"; then sha256sum "$R/web-views/g1/versions.json"; fi
+sha256sum "$R/versions.json" "$B/cloud/g2.env" "$P/index.json"
+if test -f "$R/web-views/g2/versions.json"; then sha256sum "$R/web-views/g2/versions.json"; fi
 bash "$B/dataset.sh" catalog --expect-web "$LEGACY_SHA,$WEB_SHA,$PIN_SHA,$INDEX_SHA"
 bash "$B/verify.sh" https://assets.wotbtools.com --web
 ```
@@ -39,4 +45,4 @@ bash "$B/verify.sh" https://assets.wotbtools.com --web
 
 ## 回滚
 
-先按既有部署流程恢复主副旧镜像与旧基址，核对默认版本。保留 g1 路由、已验证绑定、分享和对象服务已打开页面。确需恢复快照时只恢复同一发布的已验证副本，核对当前摘要后走以上受控流程。正式默认回滚使用 `dataset.sh rollback --dataset <正式 ID> --release <旧发布>`。仅当回滚目标是生成后目录的默认版本时，脚本在原发布锁内复用现有 Web 目录的超测条目，要求 ID、release、manifest_sha256、content_digest、标签与配置一致且条目有效。仍执行正式包全量校验、本地目录校验和替换前摘要检查。此时审计记录中 rollback_default 为目标 ID，index 为 null，表示未读取私有快照。超测路由不变，私有索引离线时返回 503。普通 link、catalog、切换默认与非默认版本回滚仍须核验快照。临时停用保留专用路由并明确失败，永久撤销须在专用路径保留 410 和目录撤销记录。不得删除匹配规则让本地同 ID 旧包接管。
+先按既有部署流程恢复主副旧镜像与旧基址，核对默认版本。保留 g1 和 g2 路由、已验证绑定、分享和对象服务已打开页面。确需恢复快照时只恢复同一发布的已验证副本，核对当前摘要后走以上受控流程。正式默认回滚使用 `dataset.sh rollback --dataset <正式 ID> --release <旧发布>`。仅当回滚目标是生成后目录的默认版本时，脚本在原发布锁内复用现有 Web 目录的超测条目，要求 ID、release、manifest_sha256、content_digest、标签与配置一致且条目有效。仍执行正式包全量校验、本地目录校验和替换前摘要检查。此时审计记录中 rollback_default 为目标 ID，index 为 null，表示未读取私有快照。超测路由不变，私有索引离线时返回 503。普通 link、catalog、切换默认与非默认版本回滚仍须核验快照。临时停用保留专用路由并明确失败，永久撤销须在专用路径保留 410 和目录撤销记录。不得删除匹配规则让本地同 ID 旧包接管。

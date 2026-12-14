@@ -82,6 +82,19 @@ class WebTest(unittest.TestCase):
         self.expected = f"absent,absent,{web.checksum(self.pin)},{web.checksum(self.index)}"
         web.publish(self.root, self.index, self.pin, self.expected, "absent")
 
+    def test_generations_do_not_replace_each_other(self):
+        original = self.out.read_bytes()
+        next_pin = self.pin.with_name("g2.env")
+        next_pin.write_bytes(self.pin.read_bytes())
+        web.publish(self.root, self.index, next_pin, self.expected, "absent")
+        target = self.root / "web-views/g2/versions.json"
+        self.assertEqual(target.read_bytes(), original)
+        next_pin.write_bytes(next_pin.read_bytes().replace(b"WEB_RELEASE=frozen", b"WEB_RELEASE=other"))
+        with self.assertRaisesRegex(ValueError, "generation already bound"):
+            web.publish(self.root, self.index, next_pin, "", "")
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(self.out.read_bytes(), original)
+
     def test_reject_conflicts_and_stale_activation(self):
         original = self.out.read_bytes()
         for change in (dict(default="supertest"), dict(datasets=self.catalog["datasets"] * 2)):
@@ -126,6 +139,12 @@ class WebTest(unittest.TestCase):
         Thread(target=gateway.serve_forever, daemon=True).start()
         self.addCleanup(gateway.shutdown)
 
+        second = self.enterContext(cloud.AssetServer(("127.0.0.1", 0), self.index, 2))
+        second.small_origin = web.SmallAssetOrigin(self.root)
+        second.snapshot = web.FrozenSnapshot(self.index, second.small_origin, self.conf)
+        Thread(target=second.serve_forever, daemon=True).start()
+        self.addCleanup(second.shutdown)
+
         @contextmanager
         def upstream(share, path, *, method, byte_range):
             sha = web.digest(MODEL)
@@ -150,7 +169,9 @@ class WebTest(unittest.TestCase):
         config = self.root / "Caddyfile"
         config.write_text((HERE.parent / "Caddyfile").read_text().replace("assets.wotbtools.com {", origin + " {")
                           .replace("/srv/wotb-assets", str(self.root))
-                          .replace("cloud-assets:8136", "127.0.0.1:" + str(gateway.server_port)))
+                          .replace("{args[1]}:8136", "{args[1]}")
+                          .replace("import web_view g1 cloud-assets", "import web_view g1 127.0.0.1:" + str(gateway.server_port))
+                          .replace("import web_view g2 cloud-assets-g2", "import web_view g2 127.0.0.1:" + str(second.server_port)))
         proc = subprocess.Popen([os.environ["CADDY"], "run", "--config", str(config)],
                                 env={**os.environ, **self.conf, "HOME": str(self.root.parent)})
         self.addCleanup(proc.wait, 5)
@@ -179,6 +200,17 @@ class WebTest(unittest.TestCase):
         model = "/v/supertest/model.glb"
         self.assertEqual(get(model)[0], b"old")
         self.assertTrue(web.readiness(base, self.conf)["ready"])
+        get("/web/g2/versions.json", 503)
+        next_pin = self.pin.with_name("g2.env")
+        next_pin.write_bytes(self.pin.read_bytes())
+        web.publish(self.root, self.index, next_pin, self.expected, "absent")
+        self.assertEqual(get("/web/g2/versions.json")[0], self.out.read_bytes())
+        self.assertEqual(get("/web/g2/index.json")[0], b"stable")
+        self.assertTrue(web.readiness(origin + "/web/g2", self.conf)["ready"])
+        second.shutdown()
+        second.server_close()
+        get("/web/g2" + model, 502)
+        self.assertEqual(get("/web/g1" + model)[0], MODEL)
         self.assertEqual(get("/web/g1/index.json")[0], b"stable")
         for name in ("stable", "alias"):
             self.assertEqual(get(f"/web/g1/v/{name}/index.json")[0], b"stable")

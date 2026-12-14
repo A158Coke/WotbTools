@@ -31,8 +31,8 @@ assetBase()  ← 解析出的 asset origin
 
 | 项 | 值 |
 |---|---|
-| Web 资源基址 | `https://assets.wotbtools.com/web/g1`，见[发布、验证、缓存与回滚](../../deploy/assets/cloud/README.md) |
-| 版本目录 | Web 使用 `/web/g1/versions.json`，旧入口使用 `https://assets.wotbtools.com/versions.json`（dataset 列表 + default）；每个游戏版本在 `/v/<dataset-id>/` 下 |
+| Web 资源基址 | `https://assets.wotbtools.com/web/g2`，见[发布、验证、缓存与回滚](../../deploy/assets/cloud/README.md) |
+| 版本目录 | Web 使用 `/web/g2/versions.json`，旧入口使用 `https://assets.wotbtools.com/versions.json`（dataset 列表 + default）；每个游戏版本在 `/v/<dataset-id>/` 下 |
 | Dataset 通道与别名 | 本机 dataset 列表与正式默认以 `https://assets.wotbtools.com/versions.json` 为准；`current` 指向默认 dataset（根路径与未选择 dataset 的客户端继续读取它），超测等预览通道仅在显式选择时使用。旧 dataset ID 可通过 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 指向最新规范 ID 以保持旧书签兼容，并避免多层别名链 |
 | Dataset 路由 | `deploy/assets/Caddyfile` 提供 `/versions.json`（`max-age=60`）与 `/v/<dataset-id>/...`（`max-age=300`），根路径继续服务 `current`。该配置是 Stack 的 tracked 依赖：合并后经 `asset-origin` 指针分支 → Komodo Stack redeploy 生效；验证用 `deploy/assets/verify.sh https://assets.wotbtools.com` |
 | Web 资产包位置 | Alibaba asset host 的 `/srv/wotb-assets/current`（默认 dataset 的兼容入口）与 `/srv/wotb-assets/datasets/<id>`，由 `deploy/assets/` 的 Komodo Stack 提供 |
@@ -44,7 +44,7 @@ assetBase()  ← 解析出的 asset origin
 | Android | 资产基址 = 本机路径 `/agent-assets`（`ANDROID_ASSET_BASE`），新版本由 Native `LocalRuntimeServer` 路由到 `AgentAssetProxy`，使用原生 `HttpURLConnection` 直连 Alibaba 并做 ETag 磁盘缓存；不依赖 CORS，也不经过生产网关。旧 APK 可继续访问其编译时 COS origin；旧 gateway identity 的 `/agent-assets` 兼容反代保持指向 COS |
 | COS 桶列举 | `/` 返回 `403`（仅列举被拒，属预期）；匿名对象读为旧 APK 与回滚保留 |
 | 本地开发 | **未覆盖** `http://localhost:*`——本地 dev 直连 Alibaba origin 时 GLB/JSON 的 `fetch` 会被 CORS 拦截（见下"本地开发"） |
-| Web 配置 | `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 将 `ASSET_BASE_URL` 固定为 `https://assets.wotbtools.com/web/g1`，主副实例替换前均验证目录、正式默认、冻结身份与两类对象 |
+| Web 配置 | `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 将 `ASSET_BASE_URL` 固定为 `https://assets.wotbtools.com/web/g2`，主副实例替换前均验证目录、正式默认、冻结身份与两类对象 |
 
 ## 配置来源与优先级
 
@@ -135,7 +135,7 @@ OTA）解析**；禁止直接读 `ANDROID_ASSET_BASE` / `VITE_ASSET_BASE_URL`，
 1. 在 `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 中将 `ASSET_BASE_URL` 更新为同一公开 origin：
 
    ```
-   ASSET_BASE_URL = https://assets.wotbtools.com/web/g1
+   ASSET_BASE_URL = https://assets.wotbtools.com/web/g2
    ```
 
    必须 `https://` 开头且**不带结尾 `/`**；`frontend.yml` 的 "Validate production

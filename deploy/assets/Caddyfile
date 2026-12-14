@@ -2,6 +2,50 @@
 	admin off
 }
 
+(web_view) {
+	# The binding is deployment data. Missing configuration must never expose a shadowed ID.
+	handle_path /web/{args[0]}/* {
+		route {
+			header {
+				Cache-Control "no-store"
+				match status 4xx 5xx
+			}
+			@unconfigured expression `"{$WEB_DATASET}" == ""`
+			respond @unconfigured 503
+			handle /versions.json {
+				root * /srv/wotb-assets/web-views/{args[0]}
+				@missing_view not file /versions.json
+				respond @missing_view 503
+				header Cache-Control "public, max-age=60, must-revalidate"
+				file_server
+			}
+			@bound_dataset path /v/{$WEB_DATASET} /v/{$WEB_DATASET}/*
+			handle @bound_dataset {
+				reverse_proxy {args[1]}:8136 {
+					header_up -Cookie
+					header_up -Authorization
+					transport http {
+						response_header_timeout 40s
+					}
+				}
+			}
+			handle_path /v/* {
+				root * /srv/wotb-assets/datasets
+				file_server
+			}
+			handle /compare/v1/* {
+				respond 410
+			}
+			handle_path /diffs/* {
+				root * /srv/wotb-assets/diffs
+				header /index.json Cache-Control "public, max-age=60, must-revalidate"
+				file_server
+			}
+			file_server
+		}
+	}
+}
+
 assets.wotbtools.com {
 	root * /srv/wotb-assets/current
 
@@ -35,49 +79,10 @@ assets.wotbtools.com {
 	# a year-long TTL until the package is moved behind a versioned path.
 	header Cache-Control "public, max-age=300, must-revalidate"
 
-	# The binding is deployment data. Missing configuration must never expose a shadowed ID.
-	handle_path /web/g1/* {
-		route {
-			header {
-				Cache-Control "no-store"
-				match status 4xx 5xx
-			}
-			@unconfigured expression `"{$WEB_DATASET}" == ""`
-			respond @unconfigured 503
-			handle /versions.json {
-				root * /srv/wotb-assets/web-views/g1
-				@missing_view not file /versions.json
-				respond @missing_view 503
-				header Cache-Control "public, max-age=60, must-revalidate"
-				file_server
-			}
-			@bound_dataset path /v/{$WEB_DATASET} /v/{$WEB_DATASET}/*
-			handle @bound_dataset {
-				reverse_proxy cloud-assets:8136 {
-					header_up -Cookie
-					header_up -Authorization
-					transport http {
-						response_header_timeout 40s
-					}
-				}
-			}
-			handle_path /v/* {
-				root * /srv/wotb-assets/datasets
-				file_server
-			}
-			handle /compare/v1/* {
-				respond 410
-			}
-			handle_path /diffs/* {
-				root * /srv/wotb-assets/diffs
-				header /index.json Cache-Control "public, max-age=60, must-revalidate"
-				file_server
-			}
-			file_server
-		}
-	}
+	import web_view g1 cloud-assets
+	import web_view g2 cloud-assets-g2
 	handle_errors {
-		@web_error expression `{http.request.orig_uri.path}.startsWith("/web/g1/")`
+		@web_error expression `{http.request.orig_uri.path}.startsWith("/web/")`
 		header @web_error Cache-Control "no-store"
 		respond "" {err.status_code}
 	}

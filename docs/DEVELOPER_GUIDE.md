@@ -527,7 +527,7 @@ Frontend 的 TX1/TX2 发布在切换线上文件或容器前，校验实际 Busi
   （与 TX1 的 Business API builder 分离），创建 exact-SHA worktree。镜像 identity 包含 source SHA、
   `ASSET_BASE_URL` 与 Sponsor bundle SHA256
   （无 pin 为留空）；existing immutable tag 先 pull digest 并核验，缺失才执行本机 `docker build`。
-  Web 生产 3D 资产基址固定为 `https://assets.wotbtools.com/web/g1`，由 `frontend.yml` 与
+  Web 生产 3D 资产基址固定为 `https://assets.wotbtools.com/web/g2`，由 `frontend.yml` 与
   `frontend-replica.yml` 共同传入构建与镜像 identity。主副替换前均校验正式默认和冻结超测发布，详见[部署与回滚](../deploy/assets/cloud/README.md)。Android 仍通过 Native `AgentAssetProxy`
   使用与 Web 相同的 Alibaba origin `https://assets.wotbtools.com`。旧 APK 可继续使用编译时的 COS origin；COS 仅供 legacy/rollback。Web 的 URL/localStorage override 优先级不变。
   内容/BUILD_COMMIT/Agent/Sponsor 校验全部在 registry 写入前完成；push 使用 per-attempt timeout

@@ -13,7 +13,7 @@ on:
       - common/tank_aliases.json
       - common/assets/**
       - deploy/agent/source.json
-      - deploy/assets/cloud/g1.env
+      - deploy/assets/cloud/g2.env
       - deploy/assets/cloud/web_view.py
       - deploy/assets/cloud/cloud_assets.py
       - scripts/fetch-agent-wasm.sh
@@ -43,7 +43,7 @@ permissions:
 
 
 env:
-  ASSET_BASE_URL: https://assets.wotbtools.com/web/g1
+  ASSET_BASE_URL: https://assets.wotbtools.com/web/g2
   PRODUCTION_INPUT_PATHS: |
     .github/workflows/frontend.yml
     .dockerignore
@@ -54,7 +54,7 @@ env:
     common/tank_aliases.json
     common/assets/**
     deploy/agent/source.json
-    deploy/assets/cloud/g1.env
+    deploy/assets/cloud/g2.env
     deploy/assets/cloud/web_view.py
     deploy/assets/cloud/cloud_assets.py
     scripts/fetch-agent-wasm.sh

@@ -8,9 +8,9 @@ from pathlib import Path
 import tempfile
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
-from cloud_assets import AssetServer, DATASET, DIGEST, parse_index, SmallAssetOrigin, SMALL_LIMIT, Snapshot, valid_path
+from cloud_assets import AssetServer, DATASET, DIGEST, parse_index, SmallAssetOrigin, PROBE_LIMIT, SMALL_LIMIT, Snapshot, valid_path
 
-PIN = Path(__file__).with_name("g1.env")
+PIN = Path(__file__).with_name("g2.env")
 IDENTITY = ("release", "manifest_sha256", "content_digest")
 
 
@@ -122,7 +122,9 @@ def checksum(path):
 
 def publish(root, index, pin_path, expected, previous_local, rollback_default=None):
     local = root / "versions.json"
-    out = root / "web-views/g1/versions.json"
+    require(pin_path.name in ("g1.env", "g2.env"), "unknown Web generation")
+    generation = pin_path.stem
+    out = root / "web-views" / generation / "versions.json"
     pin_bytes = pin_path.read_bytes()
     pin = binding(pin_bytes)
     previous = out.read_bytes() if out.exists() else None
@@ -161,7 +163,7 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
                         "snapshot conflict")
             require([checksum(out), checksum(pin_path)] == fingerprints and
                     checksum(local) == digest(source), "publication conflict")
-            record = {"action": "web-g1", "local": [previous_local, digest(source)], "web": [before, digest(payload)],
+            record = {"action": "web-" + generation, "local": [previous_local, digest(source)], "web": [before, digest(payload)],
                       "binding": fingerprints[1], "index": index_sha, "rollback_default": rollback_default}
             with (root / "release-log.jsonl").open("a", encoding="utf-8") as log:
                 log.write(json.dumps({**record, "phase": "prepared"}) + "\n")
@@ -177,7 +179,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def readiness(base, pin):
-    require(base.endswith("/web/g1"), "unexpected Web base")
+    require(base.endswith(("/web/g1", "/web/g2")), "unexpected Web base")
     client = build_opener(NoRedirect)
 
     def get(url):
@@ -185,11 +187,11 @@ def readiness(base, pin):
         with client.open(req, timeout=10) as res:
             require(res.status == 200 and not res.headers.get("Location")
                     and res.headers.get("Access-Control-Allow-Origin") == "https://wotbtools.com", "HTTP or CORS")
-            body = res.read(SMALL_LIMIT + 1)
-            require(len(body) <= SMALL_LIMIT, "probe too large")
+            body = res.read(PROBE_LIMIT + 1)
+            require(len(body) <= PROBE_LIMIT, "probe too large")
             return body
 
-    legacy = json.loads(get(base.removesuffix("/web/g1") + "/versions.json"))
+    legacy = json.loads(get(base.rsplit("/web/", 1)[0] + "/versions.json"))
     web = json.loads(get(base + "/versions.json"))
     key = pin["WEB_DATASET"]
     default = legacy["default"]
@@ -214,9 +216,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("serve", "publish", "check"))
     parser.add_argument("--root", type=Path, default=Path("/srv/wotb-assets"))
-    parser.add_argument("--index", type=Path, default=Path("/srv/wotb-cloud-assets/g1/index.json"))
+    parser.add_argument("--index", type=Path, default=Path("/srv/wotb-cloud-assets/g2/index.json"))
     parser.add_argument("--pin", type=Path, default=PIN)
-    parser.add_argument("--base", default="https://assets.wotbtools.com/web/g1")
+    parser.add_argument("--base", default="https://assets.wotbtools.com/web/g2")
     parser.add_argument("--expect")
     parser.add_argument("--previous-local")
     parser.add_argument("--rollback-default")
