@@ -302,7 +302,13 @@ class AssetHandler(BaseHTTPRequestHandler):
             return self.empty(416, content_range=f"bytes */{size}")
         image = snapshot.get("local_images") and small_image(path.removeprefix(snapshot["web_prefix"]))
         if self.server.small_origin is not None and (image or path.endswith((".json", ".pb"))):
-            slots = self.server.index_slots if size > PROBE_LIMIT else self.server.small_slots
+            # Optional Web images must not consume the budget that serves required JSON/PB.
+            if image:
+                slots = self.server.image_slots
+            elif size > PROBE_LIMIT:
+                slots = self.server.index_slots
+            else:
+                slots = self.server.small_slots
             if not slots.acquire(blocking=False):
                 return self.empty(503)
             try:
@@ -390,6 +396,7 @@ class AssetServer(ThreadingHTTPServer):
         self.slots = BoundedSemaphore(parallel)
         self.small_slots = BoundedSemaphore(parallel)
         self.index_slots = BoundedSemaphore(min(2, parallel))
+        self.image_slots = BoundedSemaphore(parallel)
 
 
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}

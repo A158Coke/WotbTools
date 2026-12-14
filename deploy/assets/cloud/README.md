@@ -28,7 +28,7 @@ TX1 的 Caddy 去掉 `/cloud` 前缀并移除 Cookie 和 Authorization，再转�
 
 - 公开配置 `g2.env` 固定一个规范 dataset 的 release、manifest 原始字节摘要、content_digest 和版本文件摘要。展示名仅用于目录。Caddy 与投影工具使用同一文件。已公开的覆盖不得原地改绑，换包请用新一代路径或新规范 ID。
 - Caddy 去掉 `/web/g2` 后，`/versions.json` 只读 Web 目录，匹配覆盖的 `/v/<id>/*` 连同版本前缀交给资产机私网代理。其他版本和历史别名仍走 datasets，未选版本走 current，diffs 走本机，旧 compare/v1 返回 410。下载和原生服务继续走各自原路径。
-- 网关择取自 WotbTools `1d3df562ba5e67435fdc97a260843fe85e0d2033`。只代理冻结索引中的目标前缀。JSON 和 PB 直接读阿里宿主 `diffs/input-objects/v1/<前两位>/<sha>.gz`，解压后校验长度和 SHA-256。g2 配置 `WEB_IMAGE_PROBE` 后也从该库读上述三类 WebP，按 image/webp 返回原始字节，缺件报错。g1 不启用。其余读清华云盘 `objects/<前两位>/<sha>`。两类各限 16 个并发，JSON/PB 解压限 20 MiB，超过 4 MiB 的索引另限 2 并发。目录、版本、清单与普通样本的探针仍限 4 MiB。g2 独立探针还必须 以 256 KiB 分块读取 `attachments/index.json`，按清单长度和 SHA-256 校验并拒绝截断、超长或错件。大文件激活时做全量哈希，传输前检查状态、编码、长度、Range 和 HTML 错页，流中出错断开连接。不会在发出 200 前重算整包哈希。
+- 网关择取自 WotbTools `1d3df562ba5e67435fdc97a260843fe85e0d2033`。只代理冻结索引中的目标前缀。JSON 和 PB 直接读阿里宿主 `diffs/input-objects/v1/<前两位>/<sha>.gz`，解压后校验长度和 SHA-256。g2 配置 `WEB_IMAGE_PROBE` 后也从该库读上述三类 WebP，按 image/webp 返回原始字节，缺件报错。g1 不启用。其余读清华云盘 `objects/<前两位>/<sha>`。两类各限 16 个并发；可选封面与 UI WebP 使用独立的并发预算，不与必需 JSON/PB 抢占槽位；JSON/PB 解压限 20 MiB，超过 4 MiB 的索引另限 2 并发。目录、版本、清单与普通样本的探针仍限 4 MiB。g2 独立探针还必须 以 256 KiB 分块读取 `attachments/index.json`，按清单长度和 SHA-256 校验并拒绝截断、超长或错件。大文件激活时做全量哈希，传输前检查状态、编码、长度、Range 和 HTML 错页，流中出错断开连接。不会在发出 200 前重算整包哈希。
 - 目录缓存 60 秒，版本和默认资源 300 秒，保留 Origin 与压缩协商。磁盘缓存按 dataset 和内容摘要分桶，完整 URL 区分旧同 ID 请求。对象缺失或损坏、上游错误返回 502，未就绪、索引无效或限流返回 503，未登记路径 404，错误禁止缓存。无跨发布回退，不返回临时下载地址。不要将分享令牌、私有索引或重定向 URL 写入仓库、公共路径或日志。
 
 ## 阿里 g2 发布顺序
