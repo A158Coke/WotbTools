@@ -119,7 +119,7 @@ cmp -s "$work/root.manifest.json" "$work/default.manifest.json" || \
 
 echo "asset-origin verification: PASS ($base)"
 if [[ "${1:-}" == "--web" ]]; then
-  python3 "$(dirname "${BASH_SOURCE[0]}")/cloud/web_view.py" check --base "$base/web/g1"
+  python3 "$(dirname "${BASH_SOURCE[0]}")/cloud/web_view.py" check --base "$base/web/g2"
   shift
 fi
 if [[ $# -gt 0 ]]; then

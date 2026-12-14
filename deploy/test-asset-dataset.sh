@@ -294,4 +294,28 @@ if run link --dataset 11.21.0 --release r2 2>/dev/null; then exit 1; fi
 assert_link "$root/datasets/11.21.0" "../releases/r1"
 [[ "$(sha_file "$view") $(sha_file "$root/versions.json")" == "$before" ]]
 
+# An interrupted first g2 activation can leave an empty output directory.
+# Exercise production pin selection, without the fixture's WOTB_WEB_PIN override.
+(
+  mkdir -p "$root/web-views/g2" "$tmp/host/deploy/assets/cloud"
+  cp "$ROOT_DIR/deploy/assets/dataset.sh" "$tmp/host/deploy/assets/"
+  cp "$ROOT_DIR/deploy/assets/cloud/"{cloud_assets,web_view}.py "$tmp/host/deploy/assets/cloud/"
+  ROOT_DIR="$tmp/host"
+  unset WOTB_WEB_PIN
+  for generation in g1 g2; do
+    cp "$tmp/missing" "$ROOT_DIR/deploy/assets/cloud/$generation.env"
+  done
+  run link --dataset 11.21.0 --release r2
+  assert_web 11.21.0 r2
+  [[ ! -e "$root/web-views/g2/versions.json" ]]
+  old="$(sha_file "$view")"
+  expect="$(sha_file "$root/versions.json"),absent,$(sha_file "$tmp/missing"),$(sha_file "$WOTB_WEB_INDEX")"
+  run catalog --expect-web "$expect"
+  view="$root/web-views/g2/versions.json"
+  assert_web 11.21.0 r2
+  run link --dataset 11.21.0 --release r1
+  assert_web 11.21.0 r1
+  [[ "$(sha_file "$root/web-views/g1/versions.json")" == "$old" ]]
+)
+
 echo "asset dataset host contract: PASS"

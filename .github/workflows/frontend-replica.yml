@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  ASSET_BASE_URL: https://assets.wotbtools.com/web/g1
+  ASSET_BASE_URL: https://assets.wotbtools.com/web/g2
 
 concurrency:
   group: production-maintenance
