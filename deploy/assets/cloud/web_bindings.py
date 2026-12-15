@@ -24,11 +24,8 @@ def binding(raw):
     require(("WEB_PREVIOUS_DATASET" in pin) == ("WEB_PREVIOUS_ACTIVATION" in pin), "invalid Web binding")
     if "WEB_PREVIOUS_DATASET" in pin:
         require(DATASET.fullmatch(pin["WEB_PREVIOUS_DATASET"])
-                and re.fullmatch(r"/web-views/(?:g1|g2)/current/bindings/[a-z0-9][a-z0-9._-]*",
+                and re.fullmatch(r"/web-views/(?:g1|g2)/bindings/[a-z0-9][a-z0-9._-]*",
                                  pin["WEB_PREVIOUS_ACTIVATION"]), "invalid Web binding")
-        if "WEB_PREVIOUS_LEGACY_ACTIVATION" in pin:
-            require(re.fullmatch(r"/web-views/(?:g1|g2)/bindings/[a-z0-9][a-z0-9._-]*",
-                                 pin["WEB_PREVIOUS_LEGACY_ACTIVATION"]), "invalid Web binding")
     return pin
 
 
@@ -58,10 +55,7 @@ def web_bindings(pin_path):
         require(primary["WEB_PREVIOUS_DATASET"] in extras, "missing Web binding file")
         extra_path = extras[primary["WEB_PREVIOUS_DATASET"]]
         require(primary["WEB_PREVIOUS_ACTIVATION"]
-                == f"/web-views/{pin_path.stem}/current/bindings/{extra_path.stem}", "invalid Web activation")
-        if "WEB_PREVIOUS_LEGACY_ACTIVATION" in primary:
-            require(primary["WEB_PREVIOUS_LEGACY_ACTIVATION"]
-                    == f"/web-views/{pin_path.stem}/bindings/{extra_path.stem}", "invalid Web activation")
+                == f"/web-views/{pin_path.stem}/bindings/{extra_path.stem}", "invalid Web activation")
     return result
 
 
@@ -124,17 +118,18 @@ def activate_state(out, state_id):
         tmp.unlink(missing_ok=True)
 
 
-def ensure_layout(out):
+def ensure_layout(out, names=()):
     out.parent.mkdir(parents=True, exist_ok=True)
+    bindings = out.parent / "bindings"
+    legacy_markers = {}
+    if bindings.is_dir() and not bindings.is_symlink():
+        for path in sorted(bindings.iterdir()):
+            if (path.is_file() and not path.is_symlink()
+                    and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", path.name)):
+                legacy_markers[path.name] = path.read_bytes()
     active = out.parent / "current" / "versions.json"
     if not active.is_file() and out.is_file() and not out.is_symlink():
-        markers = {}
-        legacy = out.parent / "bindings"
-        if legacy.is_dir() and not legacy.is_symlink():
-            for path in sorted(legacy.iterdir()):
-                if path.is_file() and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", path.name):
-                    markers[path.name] = path.read_bytes()
-        activate_state(out, write_state(out, out.read_bytes(), markers))
+        activate_state(out, write_state(out, out.read_bytes(), legacy_markers))
     if not (out.is_symlink() and os.readlink(out) == "current/versions.json"):
         if out.is_dir() and not out.is_symlink():
             raise ValueError("Web projection directory blocks state link")
@@ -143,5 +138,21 @@ def ensure_layout(out):
             tmp.unlink(missing_ok=True)
             os.symlink("current/versions.json", tmp)
             os.replace(tmp, out)
+        finally:
+            tmp.unlink(missing_ok=True)
+    bindings.mkdir(exist_ok=True)
+    for name in sorted(set(names) | set(legacy_markers)):
+        require(re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name), "invalid Web binding name")
+        link = bindings / name
+        target = f"../current/bindings/{name}"
+        if link.is_symlink() and os.readlink(link) == target:
+            continue
+        if link.is_dir() and not link.is_symlink():
+            raise ValueError("Web binding marker directory conflicts")
+        tmp = bindings / f".{name}-{os.getpid()}"
+        try:
+            tmp.unlink(missing_ok=True)
+            os.symlink(target, tmp)
+            os.replace(tmp, link)
         finally:
             tmp.unlink(missing_ok=True)

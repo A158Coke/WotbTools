@@ -193,7 +193,8 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
     out = root / "web-views" / generation / "versions.json"
     bindings = [(path, raw, pin, index if path == pin_path else index.parent / path.stem / "index.json")
                 for path, raw, pin in web_bindings(pin_path)]
-    ensure_layout(out)
+    names = [path.stem for path, _, _, _ in bindings[1:]]
+    ensure_layout(out, names)
     active = out.parent / "current" / "versions.json"
     previous = active.read_bytes() if active.is_file() else None
     before = digest(previous) if previous is not None else "absent"
