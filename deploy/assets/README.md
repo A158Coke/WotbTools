@@ -2,7 +2,7 @@
 
 本目录声明由 Komodo 托管的静态资产源，承载 Agent 版本数据、3D 资产及 Android 和桌面下载文件。
 
-官网使用 [TX1 分流入口](cloud/README.md)，以阿里 g2 目录为发布基准和回滚入口。原 /versions.json 和 datasets 保留给旧入口和原生客户端。启用 g2 后必须用此版本的 dataset.sh 连同 cloud 目录发布，保留原验证和发布锁。资产 Stack 额外需要 Python 镜像、独立索引和小文件只读挂载。
+官网使用 [TX1 分流入口](cloud/README.md)，以阿里 g2 目录为发布基准和回滚入口。磁盘上的 `/versions.json` 和 datasets 继续作为发布与回滚基准保留；对外根 `/versions.json` 优先返回已发布的 g2 合并目录，根 `/v/<g2 ID>/*` 交给 g2 网关，旧原生客户端无需更新即可读取当前超测包。启用 g2 后必须用此版本的 dataset.sh 连同 cloud 目录发布，保留原验证和发布锁。资产 Stack 额外需要 Python 镜像、独立索引和小文件只读挂载。
 
 ## 运行时归属
 
@@ -249,7 +249,9 @@ python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbto
 
 ### 命名与别名重定向规则
 
-超测目录仅列出最新的规范超测频道，其公开 ID 与 release 身份均以 `https://assets.wotbtools.com/versions.json` 实时目录为准；历史 release 目录保留在源站供回退。
+超测目录可同时保留当前规范超测频道和上一版快照（当前为 `11.4.0.138-r5` 与 `11.4.0.138-r5-previous`），各行的公开 ID 与 release 身份均以 `https://assets.wotbtools.com/versions.json` 实时目录为准；更早的 release 目录保留在源站供回退。
+
+为旧超测 release 提供独立可选项时，用硬链接克隆旧 release；克隆中的 `version.json` 必须先解除硬链接再以独立临时文件原子替换（临时文件 + rename/`os.replace`），严禁原地覆盖或截断，以免破坏源 release 的身份文件。新的 `version.json` 的 `dataset_id`/`release` 须与目录一致，注册新 ID 前核对原 release 的 `version.json` 摘要未变，再用 `dataset.sh link` 注册为新的稳定 dataset ID；不得把当前规范 ID 改绑到旧 release。
 
 预览或超测换代时，先使用 `dataset.sh link` 发布并校验新规范 ID，再用 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 将旧路径转为指向最新规范 ID 的同级相对符号链接，使旧书签无缝访问最新数据。既有旧别名也应直接指向最新规范 ID，避免形成多跳别名链；`asset_release.py` 在重建 `versions.json` 时会核查这些路径及对应 release 身份。
 
@@ -267,8 +269,8 @@ bash deploy/assets/verify.sh https://assets.wotbtools.com
 
 | 路径 | 含义 |
 |---|---|
-| `/v/<dataset-id>/...` | 指定游戏版本的 dataset |
-| `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`） |
+| `/v/<dataset-id>/...` | 指定游戏版本的 dataset；`web-views/g2/versions.json` 存在时 g2 绑定的 ID 由 g2 网关提供冻结快照，否则回退本机数据集 |
+| `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`）；优先返回已发布 g2 合并目录，否则回退本机目录（与根 `/v/<g2 ID>/*` 使用同一启用条件） |
 | `/v/<dataset-id>/version.json` | 不可变的 release 身份 |
 | `/compare/v1/...` | 退役后返回 410 和客户端更新提示，`Cache-Control: no-store` |
 | `/diffs/...` | 旧版客户端兼容的静态差异目录 |
@@ -309,7 +311,7 @@ bash deploy/assets/dataset.sh unlink --dataset 11.21.0-t11-preview
 scp tools/asset_release.py admin@47.101.141.111:/srv/wotb-assets/bin/
 ```
 
-`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。
+`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。`g2.env` 绑定的数据集在根 `/v/<id>/*` 与 `/web/g2/v/<id>/*` 使用同一网关；该代缺失时返回 502 或 503，不能由同名本地数据集接管。
 
 ## 内容寻址对象库（空间去重）
 
