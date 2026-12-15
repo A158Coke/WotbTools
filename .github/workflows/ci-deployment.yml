@@ -130,6 +130,8 @@ jobs:
                   assert previous["WEB_DATASET"] == services["caddy"]["environment"]["WEB_PREVIOUS_DATASET"]
                   assert pin["WEB_PREVIOUS_ACTIVATION"] == "/web-views/g2/current/bindings/previous"
                   assert pin["WEB_PREVIOUS_ACTIVATION"] == services["caddy"]["environment"]["WEB_PREVIOUS_ACTIVATION"]
+                  assert pin["WEB_PREVIOUS_LEGACY_ACTIVATION"] == "/web-views/g2/bindings/previous"
+                  assert pin["WEB_PREVIOUS_LEGACY_ACTIVATION"] == services["caddy"]["environment"]["WEB_PREVIOUS_LEGACY_ACTIVATION"]
           caddy = services["caddy"]
           assert caddy["image"] == "caddy:2.10.2-alpine", caddy.get("image")
           assert caddy.get("restart") == "unless-stopped", caddy.get("restart")

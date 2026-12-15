@@ -26,6 +26,9 @@ def binding(raw):
         require(DATASET.fullmatch(pin["WEB_PREVIOUS_DATASET"])
                 and re.fullmatch(r"/web-views/(?:g1|g2)/current/bindings/[a-z0-9][a-z0-9._-]*",
                                  pin["WEB_PREVIOUS_ACTIVATION"]), "invalid Web binding")
+        if "WEB_PREVIOUS_LEGACY_ACTIVATION" in pin:
+            require(re.fullmatch(r"/web-views/(?:g1|g2)/bindings/[a-z0-9][a-z0-9._-]*",
+                                 pin["WEB_PREVIOUS_LEGACY_ACTIVATION"]), "invalid Web binding")
     return pin
 
 
@@ -56,6 +59,9 @@ def web_bindings(pin_path):
         extra_path = extras[primary["WEB_PREVIOUS_DATASET"]]
         require(primary["WEB_PREVIOUS_ACTIVATION"]
                 == f"/web-views/{pin_path.stem}/current/bindings/{extra_path.stem}", "invalid Web activation")
+        if "WEB_PREVIOUS_LEGACY_ACTIVATION" in primary:
+            require(primary["WEB_PREVIOUS_LEGACY_ACTIVATION"]
+                    == f"/web-views/{pin_path.stem}/bindings/{extra_path.stem}", "invalid Web activation")
     return result
 
 

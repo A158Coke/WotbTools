@@ -439,7 +439,7 @@ def readiness(base, pin):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("serve", "publish", "check"))
+    parser.add_argument("command", choices=("serve", "publish", "check", "migrate"))
     parser.add_argument("--root", type=Path, default=Path("/srv/wotb-assets"))
     parser.add_argument("--index", type=Path, default=Path("/srv/wotb-cloud-assets/g2/index.json"))
     parser.add_argument("--pin", type=Path, default=PIN)
@@ -448,7 +448,14 @@ def main():
     parser.add_argument("--previous-local")
     parser.add_argument("--rollback-default")
     args = parser.parse_args()
-    if args.command == "check":
+    if args.command == "migrate":
+        require(args.pin.name in ("g1.env", "g2.env"), "unknown Web generation")
+        out = args.root / "web-views" / args.pin.stem / "versions.json"
+        ensure_layout(out)
+        projection = out.parent / "current" / "versions.json"
+        require(out.is_symlink() and projection.is_file(), "Web state migration failed")
+        print(json.dumps({"generation": args.pin.stem, "state": os.readlink(out.parent / "current")}))
+    elif args.command == "check":
         try:
             pins = [pin for _, _, pin in web_bindings(args.pin)]
             print(json.dumps(readiness(args.base, pins)))

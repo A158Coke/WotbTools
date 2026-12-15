@@ -1,11 +1,13 @@
 """Exercise the real publisher, gateway and Caddy with two releases under the same ID."""
 
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import gzip
 import io
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -505,6 +507,107 @@ class WebTest(unittest.TestCase):
         self.assertEqual((generation / "current/bindings/previous").read_bytes(), b"legacy-marker")
         self.assertTrue(old_bindings.is_dir())
         self.assertEqual(len(list((generation / "states").iterdir())), 1)
+
+    def test_legacy_layout_before_migration_uses_legacy_marker_compatibility(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root, private = tmp / "assets", tmp / "private"
+        index, pin = fixture(root, private)
+        stable = dict(id="stable", release="stable", label="Stable", status="active",
+                      manifest_sha256="b"*64, content_digest="sha256:" + "c"*64)
+        catalog = dict(schema=1, default="stable", datasets=[
+            stable, dict(stable, id="supertest", release="old"),
+            dict(stable, id="previous", release="old-previous", label="Previous")])
+        local = root / "versions.json"
+        local.write_bytes(raw(catalog))
+        extra_index, extra_pin, _ = extra_fixture(root, private, generation="g2")
+        g2pin = private / "g2.env"
+        g2pin.write_text(pin.read_text() + "WEB_PREVIOUS_DATASET=previous\n"
+                         "WEB_PREVIOUS_ACTIVATION=/web-views/g2/current/bindings/previous\n")
+        web.publish(root, index, g2pin, f"absent,absent,{web.checksum(g2pin)},{web.checksum(index)},"
+                    f"{web.checksum(extra_pin)},{web.checksum(extra_index)}", "absent")
+        gen = root / "web-views/g2"
+        g2out = gen / "versions.json"
+        projection = g2out.read_bytes()
+        marker_data = (gen / "current/bindings/previous").read_bytes()
+        current_target = os.readlink(gen / "current")
+        (gen / "current").unlink()
+        g2out.unlink()
+        shutil.rmtree(gen / "states")
+        g2out.write_bytes(projection)
+        (gen / "bindings").mkdir()
+        (gen / "bindings/previous").write_bytes(marker_data)
+        local_old = root / "datasets/previous/model.glb"
+        local_old.parent.mkdir(parents=True)
+        local_old.write_bytes(b"local-old")
+
+        class Stub(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b"gateway"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        upstream = HTTPServer(("127.0.0.1", 0), Stub)
+        Thread(target=upstream.serve_forever, daemon=True).start()
+        self.addCleanup(upstream.server_close)
+        self.addCleanup(upstream.shutdown)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        config = root / "Caddyfile"
+        config.write_text((HERE.parent / "Caddyfile").read_text()
+                          .replace("assets.wotbtools.com {", origin + " {")
+                          .replace("/srv/wotb-assets", root.as_posix())
+                          .replace("{args[1]}:8136", "{args[1]}")
+                          .replace("cloud-assets-g2:8136", f"127.0.0.1:{upstream.server_port}")
+                          .replace("import web_view g1 cloud-assets", f"import web_view g1 127.0.0.1:{upstream.server_port}")
+                          .replace("import web_view g2 cloud-assets-g2", f"import web_view g2 127.0.0.1:{upstream.server_port}"))
+        proc = subprocess.Popen(
+            [os.environ["CADDY"], "run", "--config", str(config)],
+            env={**os.environ, "WEB_DATASET": "supertest", "WEB_RELEASE": "frozen",
+                 "WEB_LABEL": "Preview", "WEB_PREVIOUS_DATASET": "previous",
+                 "WEB_PREVIOUS_ACTIVATION": "/web-views/g2/current/bindings/previous",
+                 "WEB_PREVIOUS_LEGACY_ACTIVATION": "/web-views/g2/bindings/previous",
+                 "HOME": str(root.parent)},
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(proc.wait, 5)
+        self.addCleanup(proc.terminate)
+
+        def caddy_get(path):
+            try:
+                with urlopen(origin + path, timeout=4) as res:
+                    return res.status, res.read()
+            except HTTPError as error:
+                with error:
+                    return error.code, error.read()
+
+        for _ in range(100):
+            if proc.poll() is not None:
+                self.fail("Caddy exited")
+            try:
+                if caddy_get("/web/g2/versions.json") == (200, projection):
+                    break
+                time.sleep(.05)
+            except OSError:
+                time.sleep(.05)
+        else:
+            self.fail("Caddy did not start")
+        # Legacy projection + legacy marker stay paired even before migration writes current.
+        self.assertEqual(caddy_get("/versions.json"), (200, projection))
+        self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"gateway"))
+        self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, b"gateway"))
+        web.ensure_layout(g2out)
+        self.assertTrue((gen / "current").is_symlink())
+        self.assertTrue(g2out.is_symlink())
+        self.assertEqual(os.readlink(gen / "current"), current_target)
+        self.assertEqual((gen / "current/bindings/previous").read_bytes(), marker_data)
+        self.assertEqual(caddy_get("/versions.json"), (200, projection))
+        self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"gateway"))
+        self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, b"gateway"))
 
     def test_index_probe_rejects_corrupt_or_incomplete_responses(self):
         expected = entry(LARGE)

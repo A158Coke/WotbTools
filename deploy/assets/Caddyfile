@@ -30,7 +30,7 @@
 				}
 			}
 			@bound_extra {
-				expression `"{args[2]}" != "__none__" && "{args[3]}" != "__none__" && file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/{args[0]}/versions.json']}) && file({'root': '/srv/wotb-assets', 'try_files': ['{args[3]}']})`
+				expression `"{args[2]}" != "__none__" && "{args[3]}" != "__none__" && file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/{args[0]}/versions.json']}) && (file({'root': '/srv/wotb-assets', 'try_files': ['{args[3]}']}) || ("{args[4]}" != "__none__" && !file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/{args[0]}/current/versions.json']}) && file({'root': '/srv/wotb-assets', 'try_files': ['{args[4]}']})))`
 				path /v/{args[2]} /v/{args[2]}/*
 			}
 			handle @bound_extra {
@@ -92,8 +92,8 @@ assets.wotbtools.com {
 	# a year-long TTL until the package is moved behind a versioned path.
 	header Cache-Control "public, max-age=300, must-revalidate"
 
-	import web_view g1 cloud-assets __none__ __none__
-	import web_view g2 cloud-assets-g2 {$WEB_PREVIOUS_DATASET:__none__} {$WEB_PREVIOUS_ACTIVATION:__none__}
+	import web_view g1 cloud-assets __none__ __none__ __none__
+	import web_view g2 cloud-assets-g2 {$WEB_PREVIOUS_DATASET:__none__} {$WEB_PREVIOUS_ACTIVATION:__none__} {$WEB_PREVIOUS_LEGACY_ACTIVATION:__none__}
 	handle_errors {
 		header Cache-Control "no-store"
 		respond "" {err.status_code}
@@ -186,7 +186,7 @@ assets.wotbtools.com {
 	# An additional binding only takes over after publish wrote both its projection
 	# row and its per-binding activation marker.
 	@web_bound_root_previous {
-		expression `"{$WEB_PREVIOUS_DATASET}" != "" && "{$WEB_PREVIOUS_ACTIVATION}" != "" && file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g2/versions.json']}) && file({'root': '/srv/wotb-assets', 'try_files': ['{$WEB_PREVIOUS_ACTIVATION}']})`
+		expression `"{$WEB_PREVIOUS_DATASET}" != "" && "{$WEB_PREVIOUS_ACTIVATION}" != "" && file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g2/versions.json']}) && (file({'root': '/srv/wotb-assets', 'try_files': ['{$WEB_PREVIOUS_ACTIVATION}']}) || ("{$WEB_PREVIOUS_LEGACY_ACTIVATION}" != "" && !file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g2/current/versions.json']}) && file({'root': '/srv/wotb-assets', 'try_files': ['{$WEB_PREVIOUS_LEGACY_ACTIVATION}']})))`
 		path /v/{$WEB_PREVIOUS_DATASET} /v/{$WEB_PREVIOUS_DATASET}/*
 	}
 	handle @web_bound_root_previous {

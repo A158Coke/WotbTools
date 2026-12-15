@@ -311,7 +311,7 @@ bash deploy/assets/dataset.sh unlink --dataset 11.21.0-t11-preview
 scp tools/asset_release.py admin@47.101.141.111:/srv/wotb-assets/bin/
 ```
 
-`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。`g2.env` 主绑定与已激活的 `g2.d/*.env` 附加绑定的数据集在根 `/v/<id>/*` 与 `/web/g2/v/<id>/*` 使用同一网关；附加绑定只在投影与其 `current/bindings/<name>` 激活标记同时存在时接管，切换前继续读取旧本机数据集；激活后该代缺失时返回 502 或 503，不能由同名本地数据集接管。
+`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。`g2.env` 主绑定与已激活的 `g2.d/*.env` 附加绑定的数据集在根 `/v/<id>/*` 与 `/web/g2/v/<id>/*` 使用同一网关；投影与 `bindings/<name>` 标记同处不可变状态目录并由 `current` 单次原子切换，附加绑定只在 `current/bindings/<name>` 存在时接管（`current` 未建立的旧布局过渡期兼容旧 `bindings/<name>`），切换前继续读取旧本机数据集；激活后该代缺失时返回 502 或 503，不能由同名本地数据集接管。
 
 ## 内容寻址对象库（空间去重）
 
