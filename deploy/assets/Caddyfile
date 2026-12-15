@@ -82,8 +82,7 @@ assets.wotbtools.com {
 	import web_view g1 cloud-assets
 	import web_view g2 cloud-assets-g2
 	handle_errors {
-		@web_error expression `{http.request.orig_uri.path}.startsWith("/web/")`
-		header @web_error Cache-Control "no-store"
+		header Cache-Control "no-store"
 		respond "" {err.status_code}
 	}
 
@@ -145,6 +144,32 @@ assets.wotbtools.com {
 		}
 	}
 
+	# The g2-bound Web dataset serves the same frozen snapshot at the origin root too.
+	# Native Android/Windows clients use the root paths, so once the g2 projection is
+	# published a same-ID local dataset must not shadow it. The projection file is the
+	# activation signal shared with root /versions.json; after activation a missing or
+	# broken gateway fails closed instead of falling back to the legacy dataset.
+	@web_bound_root {
+		# Only take over the bound ID after the g2 Web projection exists, the
+		# same activation condition root /versions.json uses. Otherwise the
+		# legacy catalog and legacy local dataset stay paired.
+		expression `"{$WEB_DATASET}" != "" && file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g2/versions.json']})`
+		path /v/{$WEB_DATASET} /v/{$WEB_DATASET}/*
+	}
+	handle @web_bound_root {
+		header {
+			Cache-Control "no-store"
+			match status 4xx 5xx
+		}
+		reverse_proxy cloud-assets-g2:8136 {
+			header_up -Cookie
+			header_up -Authorization
+			transport http {
+				response_header_timeout 40s
+			}
+		}
+	}
+
 	# Versioned datasets: /v/<dataset_id>/... -> /srv/wotb-assets/datasets/<id>/...
 	# `handle_path` strips the /v prefix; the dataset tree is immutable per release
 	# (datasets/<id> is a symlink, flipped atomically by deploy/assets/dataset.sh).
@@ -176,7 +201,9 @@ assets.wotbtools.com {
 	# publish/rollback is visible without waiting for the content TTL.
 	handle /versions.json {
 		root * /srv/wotb-assets
-		rewrite * /versions.json
+		# Prefer the published g2 view so native root clients see the same pinned
+		# dataset row as /web/g2; fall back to the legacy catalog before g2 activation.
+		try_files /web-views/g2/versions.json /versions.json =404
 		header Cache-Control "public, max-age=60, must-revalidate"
 		file_server
 	}
