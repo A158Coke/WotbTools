@@ -124,6 +124,10 @@ jobs:
               assert pin["WEB_DATASET"] == services["caddy"]["environment"]["WEB_DATASET"]
               if generation == "g2":
                   assert pin["WEB_RELEASE"] == services["caddy"]["environment"]["WEB_RELEASE"]
+                  with open("deploy/assets/cloud/g2.d/previous.env", encoding="utf-8") as f:
+                      previous = dict(line.strip().split("=", 1) for line in f if line.strip())
+                  assert previous["WEB_DATASET"] == pin["WEB_PREVIOUS_DATASET"]
+                  assert previous["WEB_DATASET"] == services["caddy"]["environment"]["WEB_PREVIOUS_DATASET"]
           caddy = services["caddy"]
           assert caddy["image"] == "caddy:2.10.2-alpine", caddy.get("image")
           assert caddy.get("restart") == "unless-stopped", caddy.get("restart")

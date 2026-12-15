@@ -269,8 +269,8 @@ bash deploy/assets/verify.sh https://assets.wotbtools.com
 
 | 路径 | 含义 |
 |---|---|
-| `/v/<dataset-id>/...` | 指定游戏版本的 dataset；`web-views/g2/versions.json` 存在时 g2 绑定的 ID 由 g2 网关提供冻结快照，否则回退本机数据集 |
-| `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`）；优先返回已发布 g2 合并目录，否则回退本机目录（与根 `/v/<g2 ID>/*` 使用同一启用条件） |
+| `/v/<dataset-id>/...` | 指定游戏版本的 dataset；`web-views/g2/versions.json` 存在时 g2 主绑定与 `g2.d/*.env` 附加绑定的 ID 由 g2 网关提供冻结快照，否则回退本机数据集 |
+| `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`）；优先返回已发布 g2 合并目录，否则回退本机目录（与根 `/v/<g2 ID>/*` 及附加绑定使用同一启用条件） |
 | `/v/<dataset-id>/version.json` | 不可变的 release 身份 |
 | `/compare/v1/...` | 退役后返回 410 和客户端更新提示，`Cache-Control: no-store` |
 | `/diffs/...` | 旧版客户端兼容的静态差异目录 |
@@ -311,7 +311,7 @@ bash deploy/assets/dataset.sh unlink --dataset 11.21.0-t11-preview
 scp tools/asset_release.py admin@47.101.141.111:/srv/wotb-assets/bin/
 ```
 
-`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。`g2.env` 绑定的数据集在根 `/v/<id>/*` 与 `/web/g2/v/<id>/*` 使用同一网关；该代缺失时返回 502 或 503，不能由同名本地数据集接管。
+`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。`g2.env` 主绑定与 `g2.d/*.env` 附加绑定的数据集在根 `/v/<id>/*` 与 `/web/g2/v/<id>/*` 使用同一网关；该代缺失时返回 502 或 503，不能由同名本地数据集接管。
 
 ## 内容寻址对象库（空间去重）
 

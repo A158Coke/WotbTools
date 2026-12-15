@@ -19,7 +19,7 @@
 				header Cache-Control "public, max-age=60, must-revalidate"
 				file_server
 			}
-			@bound_dataset path /v/{$WEB_DATASET} /v/{$WEB_DATASET}/*
+			@bound_dataset path /v/{$WEB_DATASET} /v/{$WEB_DATASET}/* /v/{args[2]} /v/{args[2]}/*
 			handle @bound_dataset {
 				reverse_proxy {args[1]}:8136 {
 					header_up -Cookie
@@ -79,8 +79,8 @@ assets.wotbtools.com {
 	# a year-long TTL until the package is moved behind a versioned path.
 	header Cache-Control "public, max-age=300, must-revalidate"
 
-	import web_view g1 cloud-assets
-	import web_view g2 cloud-assets-g2
+	import web_view g1 cloud-assets __none__
+	import web_view g2 cloud-assets-g2 {$WEB_PREVIOUS_DATASET:__none__}
 	handle_errors {
 		header Cache-Control "no-store"
 		respond "" {err.status_code}
@@ -157,6 +157,26 @@ assets.wotbtools.com {
 		path /v/{$WEB_DATASET} /v/{$WEB_DATASET}/*
 	}
 	handle @web_bound_root {
+		header {
+			Cache-Control "no-store"
+			match status 4xx 5xx
+		}
+		reverse_proxy cloud-assets-g2:8136 {
+			header_up -Cookie
+			header_up -Authorization
+			transport http {
+				response_header_timeout 40s
+			}
+		}
+	}
+
+	# Additional g2-generation bindings use the same frozen gateway and projection
+	# activation signal as the primary binding.
+	@web_bound_root_previous {
+		expression `"{$WEB_PREVIOUS_DATASET}" != "" && file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g2/versions.json']})`
+		path /v/{$WEB_PREVIOUS_DATASET} /v/{$WEB_PREVIOUS_DATASET}/*
+	}
+	handle @web_bound_root_previous {
 		header {
 			Cache-Control "no-store"
 			match status 4xx 5xx

@@ -39,7 +39,32 @@ def binding(raw):
             and DIGEST.fullmatch(pin["WEB_MANIFEST_SHA256"]) and DIGEST.fullmatch(pin["WEB_VERSION_SHA256"])
             and pin["WEB_CONTENT_DIGEST"].startswith("sha256:")
             and DIGEST.fullmatch(pin["WEB_CONTENT_DIGEST"][7:]), "invalid Web binding")
+    if "WEB_PREVIOUS_DATASET" in pin: require(DATASET.fullmatch(pin["WEB_PREVIOUS_DATASET"]), "invalid Web binding")
     return pin
+
+
+def web_bindings(pin_path):
+    """Load the primary generation binding and optional sibling generation.d/*.env bindings."""
+    pin_path = Path(pin_path)
+    require(pin_path.name in ("g1.env", "g2.env"), "unknown Web generation")
+    paths = [pin_path]
+    extra_dir = pin_path.parent / (pin_path.stem + ".d")
+    if extra_dir.exists():
+        require(extra_dir.is_dir(), "invalid Web binding directory")
+        for path in sorted(extra_dir.iterdir(), key=lambda item: item.name):
+            require(path.is_file() and path.suffix == ".env"
+                    and re.fullmatch(r"[a-z0-9][a-z0-9._-]*\.env", path.name),
+                    "invalid Web binding file")
+            paths.append(path)
+    result, datasets = [], set()
+    for path in paths:
+        raw = path.read_bytes()
+        pin = binding(raw)
+        key = pin["WEB_DATASET"]
+        require(key not in datasets, "duplicate Web binding dataset")
+        datasets.add(key)
+        result.append((path, raw, pin))
+    return result
 
 
 def entries(catalog):
@@ -127,10 +152,59 @@ class FrozenSnapshot(Snapshot):
                 "fingerprint": fingerprint, "files": {prefix + k: v for k, v in objects.items()}}
 
 
-def project(local, row):
+class MultiFrozenSnapshot(Snapshot):
+    """Serve several independently pinned frozen releases through one generation gateway."""
+
+    def __init__(self, bindings, objects):
+        super().__init__(bindings[0][1])
+        self.children = [(f"v/{pin['WEB_DATASET']}/", FrozenSnapshot(index, objects, pin))
+                         for pin, index in bindings]
+
+    def signature_for_files(self):
+        signatures = []
+        for prefix, child in self.children:
+            try: signature = child.signature_for_files()
+            except (OSError, ValueError): signature = None
+            signatures.append((prefix, signature))
+        return tuple(signatures)
+
+    def load(self):
+        files, prefixes, image_prefixes, failed_prefixes, rows, fingerprints = {}, [], [], [], {}, []
+        share = None
+        for expected_prefix, child in self.children:
+            try:
+                part = child.read()
+                require(part["web_prefix"] == expected_prefix and (share is None or part["share"] == share),
+                        "binding identity mismatch")
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                failed_prefixes.append(expected_prefix)
+                continue
+            share = part["share"]
+            prefix = part["web_prefix"]
+            require(prefix not in prefixes, "duplicate Web prefix")
+            for path, item in part["files"].items():
+                require(path not in files, "overlapping Web snapshot files")
+                files[path] = item
+            prefixes.append(prefix)
+            if part["local_images"]: image_prefixes.append(prefix)
+            row = part["row"]
+            require(row["id"] not in rows, "duplicate Web binding")
+            rows[row["id"]] = row
+            fingerprints.append(part["fingerprint"])
+        return {"schema": 2, "share": share, "files": files,
+                "web_prefixes": prefixes, "image_prefixes": image_prefixes,
+                "failed_prefixes": failed_prefixes,
+                "local_images": bool(image_prefixes), "rows": rows,
+                "fingerprint": tuple(fingerprints)}
+
+
+def project(local, rows):
+    if isinstance(rows, dict):
+        rows = [rows]
     datasets = entries(local)
-    require(local["default"] != row["id"], "cannot shadow current")
-    datasets[row["id"]] = row
+    for row in rows:
+        require(local["default"] != row["id"], "cannot shadow current")
+        datasets[row["id"]] = row
     return {**local, "datasets": list(datasets.values())}
 
 
@@ -143,31 +217,53 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
     require(pin_path.name in ("g1.env", "g2.env"), "unknown Web generation")
     generation = pin_path.stem
     out = root / "web-views" / generation / "versions.json"
-    pin_bytes = pin_path.read_bytes()
-    pin = binding(pin_bytes)
+    bindings = [(path, raw, pin, index if path == pin_path else index.parent / path.stem / "index.json")
+                for path, raw, pin in web_bindings(pin_path)]
     previous = out.read_bytes() if out.exists() else None
     before = digest(previous) if previous is not None else "absent"
     source = local.read_bytes()
     catalog = json.loads(source)
-    fingerprints = [before, digest(pin_bytes)]
     if not expected:
         require(previous is not None, "initial activation needs explicit digests")
-    bound = None
+    prev_rows = entries(json.loads(previous)) if previous is not None else {}
+    local_rows = entries(catalog)
+    bound_rows = {}
     if previous is not None:
-        bound = entries(json.loads(previous))[pin["WEB_DATASET"]]
-        require(all(bound[k] == pin["WEB_" + k.upper()] for k in IDENTITY), "generation already bound")
+        for path, raw, pin, index_path in bindings:
+            key = pin["WEB_DATASET"]
+            if key not in prev_rows:
+                require(path != pin_path, "generation already bound")
+                continue
+            bound = prev_rows[key]
+            matches = all(bound[k] == pin["WEB_" + k.upper()] for k in IDENTITY)
+            if path == pin_path or matches:
+                require(matches, "generation already bound")
+                bound_rows[key] = bound
+            else:
+                require(key in local_rows and bound == local_rows[key], "generation already bound")
     if rollback_default is not None:
-        # Reproject the published binding only. The gateway still verifies its own snapshot.
-        require(not expected and bound is not None and rollback_default == catalog["default"]
-                and bound["status"] == "active" and bound["label"] == pin["WEB_LABEL"],
+        # Reproject the published bindings only. The gateway still verifies its own snapshots.
+        require(not expected and rollback_default == catalog["default"]
+                and len(bound_rows) == len(bindings)
+                and all(bound_rows[pin["WEB_DATASET"]]["status"] == "active"
+                        and bound_rows[pin["WEB_DATASET"]]["label"] == pin["WEB_LABEL"]
+                        for _, _, pin, _ in bindings),
                 "cannot retain Web binding on rollback")
-        row, index_sha = bound, None
+        rows = [bound_rows[pin["WEB_DATASET"]] for _, _, pin, _ in bindings]
+        index_shas = [None] * len(bindings)
     else:
-        snapshot = FrozenSnapshot(index, SmallAssetOrigin(root), pin).read()
-        row, index_sha = snapshot["row"], snapshot["fingerprint"]
+        rows = []
+        index_shas = []
+        for path, raw, pin, index_path in bindings:
+            snapshot = FrozenSnapshot(index_path, SmallAssetOrigin(root), pin).read()
+            rows.append(snapshot["row"])
+            index_shas.append(snapshot["fingerprint"])
         if expected:
-            require(expected.split(",") == [previous_local, *fingerprints, index_sha], "stale Web activation")
-    candidate = project(catalog, row)
+            guards = [before]
+            for (_, raw, _, _), index_sha in zip(bindings, index_shas):
+                guards.extend([digest(raw), index_sha])
+            require(expected.split(",") == [previous_local, *guards], "stale Web activation")
+    candidate = project(catalog, rows)
     payload = (json.dumps(candidate, ensure_ascii=False, indent=1) + "\n").encode()
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=out.parent, delete=False) as tmp:
@@ -176,13 +272,23 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
             tmp.write(payload)
             tmp.close()
             path.chmod(0o644)
-            if index_sha is not None:
-                require(checksum(index) == index_sha == index.with_suffix(".sha256").read_text().strip(),
-                        "snapshot conflict")
-            require([checksum(out), checksum(pin_path)] == fingerprints and
-                    checksum(local) == digest(source), "publication conflict")
-            record = {"action": "web-" + generation, "local": [previous_local, digest(source)], "web": [before, digest(payload)],
-                      "binding": fingerprints[1], "index": index_sha, "rollback_default": rollback_default}
+            if rollback_default is None:
+                for (_, _, _, index_path), index_sha in zip(bindings, index_shas):
+                    require(checksum(index_path) == index_sha
+                            == index_path.with_suffix(".sha256").read_text().strip(),
+                            "snapshot conflict")
+            require(checksum(out) == before and checksum(local) == digest(source)
+                    and all(checksum(binding_path) == digest(raw)
+                            for binding_path, raw, _, _ in bindings),
+                    "publication conflict")
+            record = {"action": "web-" + generation, "local": [previous_local, digest(source)],
+                      "web": [before, digest(payload)], "binding": digest(bindings[0][1]),
+                      "index": index_shas[0], "rollback_default": rollback_default}
+            if len(bindings) > 1:
+                record["bindings"] = [
+                    {"dataset": pin["WEB_DATASET"], "binding": digest(raw), "index": index_sha}
+                    for (_, raw, pin, _), index_sha in zip(bindings, index_shas)
+                ]
             with (root / "release-log.jsonl").open("a", encoding="utf-8") as log:
                 log.write(json.dumps({**record, "phase": "prepared"}) + "\n")
             path.replace(out)  # Caller restores local state on any earlier failure.
@@ -270,6 +376,8 @@ def check_default(get, client, base, row):
 
 
 def readiness(base, pin):
+    pins = [pin] if isinstance(pin, dict) else list(pin)
+    require(pins, "missing Web bindings")
     direct = base == DIRECT
     require(direct or base.endswith(("/web/g1", "/web/g2")), "unexpected Web base")
     client = build_opener(NoRedirect)
@@ -300,50 +408,56 @@ def readiness(base, pin):
     web = json.loads(get(asset_base + "/versions.json"))
     if direct:
         check_direct_catalog(json.loads(get(base + "/versions.json")), web)
-    key = pin["WEB_DATASET"]
+    keys = [entry["WEB_DATASET"] for entry in pins]
+    require(len(keys) == len(set(keys)), "duplicate Web binding")
     default = legacy["default"]
     local, rows = entries(legacy), entries(web)
-    require(default == web["default"] != key and rows[default] == local[default], "default mismatch")
-    require({k: v for k, v in rows.items() if k != key} == {k: v for k, v in local.items() if k != key},
-            "unbound dataset mismatch")
+    require(default == web["default"] and default not in keys and rows[default] == local[default],
+            "default mismatch")
+    bound = set(keys)
+    require({k: v for k, v in rows.items() if k not in bound}
+            == {k: v for k, v in local.items() if k not in bound}, "unbound dataset mismatch")
     check_default(get, client, base, rows[default])
-    url = asset_base + "/v/" + key + "/"
-    objects = validate_release(pin, rows[key], get(url + "version.json"), get(url + "manifest.json"))
-    for name in ("WEB_SMALL_PROBE", "WEB_BINARY_PROBE"):
-        path = pin[name]
-        item = objects[path]
-        if direct and name == "WEB_BINARY_PROBE":
-            direct_model(client, base + "/v/" + key + "/" + path, item)
-            continue
-        body = get(url + path)
-        require(len(body) == item["bytes"] and digest(body) == item["sha256"], f"wrong object: {path}")
-    if "WEB_IMAGE_PROBE" in pin:
-        path = pin["WEB_IMAGE_PROBE"]
-        image = get(url + path, image=True)
-        require(len(image) == objects[path]["bytes"] and digest(image) == objects[path]["sha256"],
-                "wrong Web image")
-    if direct or base.endswith("/web/g2"):
-        path = pin["WEB_INDEX_PROBE"]
-        require(path == "attachments/index.json", "unexpected g2 index probe")
-        get(url + path, index=objects[path])
-        # Native clients read the origin root, not /web/g2. Its catalog and files must
-        # serve this same binding instead of a legacy local dataset with the same ID.
-        native_url = native + "/v/" + key + "/"
-        native_objects = validate_release(pin, local[key], get(native_url + "version.json"),
-                                          get(native_url + "manifest.json"))
-        require(native_objects == objects, "native manifest differs from Web binding")
+    for pin in pins:
+        key = pin["WEB_DATASET"]
+        url = asset_base + "/v/" + key + "/"
+        objects = validate_release(pin, rows[key], get(url + "version.json"), get(url + "manifest.json"))
         for name in ("WEB_SMALL_PROBE", "WEB_BINARY_PROBE"):
             path = pin[name]
             item = objects[path]
-            body = get(native_url + path)
-            require(len(body) == item["bytes"] and digest(body) == item["sha256"],
-                    f"wrong native object: {path}")
+            if direct and name == "WEB_BINARY_PROBE":
+                direct_model(client, base + "/v/" + key + "/" + path, item)
+                continue
+            body = get(url + path)
+            require(len(body) == item["bytes"] and digest(body) == item["sha256"], f"wrong object: {path}")
         if "WEB_IMAGE_PROBE" in pin:
             path = pin["WEB_IMAGE_PROBE"]
-            image = get(native_url + path, image=True)
+            image = get(url + path, image=True)
             require(len(image) == objects[path]["bytes"] and digest(image) == objects[path]["sha256"],
-                    "wrong native Web image")
-    return {"ready": True, "default": default, "release": rows[key]["release"]}
+                    "wrong Web image")
+        if direct or base.endswith("/web/g2"):
+            path = pin["WEB_INDEX_PROBE"]
+            require(path == "attachments/index.json", "unexpected g2 index probe")
+            get(url + path, index=objects[path])
+            # Native clients read the origin root, not /web/g2. Its catalog and files must
+            # serve this same binding instead of a legacy local dataset with the same ID.
+            native_url = native + "/v/" + key + "/"
+            native_objects = validate_release(pin, local[key], get(native_url + "version.json"),
+                                              get(native_url + "manifest.json"))
+            require(native_objects == objects, "native manifest differs from Web binding")
+            for name in ("WEB_SMALL_PROBE", "WEB_BINARY_PROBE"):
+                path = pin[name]
+                item = objects[path]
+                body = get(native_url + path)
+                require(len(body) == item["bytes"] and digest(body) == item["sha256"],
+                        f"wrong native object: {path}")
+            if "WEB_IMAGE_PROBE" in pin:
+                path = pin["WEB_IMAGE_PROBE"]
+                image = get(native_url + path, image=True)
+                require(len(image) == objects[path]["bytes"] and digest(image) == objects[path]["sha256"],
+                        "wrong native Web image")
+    return {"ready": True, "default": default, "release": rows[keys[0]]["release"],
+            "bindings": {key: rows[key]["release"] for key in keys}}
 
 
 def main():
@@ -359,7 +473,8 @@ def main():
     args = parser.parse_args()
     if args.command == "check":
         try:
-            print(json.dumps(readiness(args.base, binding(args.pin.read_bytes()))))
+            pins = [pin for _, _, pin in web_bindings(args.pin)]
+            print(json.dumps(readiness(args.base, pins)))
         except Exception as error:
             reason = type(error).__name__ if args.base == DIRECT else str(error)
             print(json.dumps({"ready": False, "reason": reason}))
@@ -371,9 +486,13 @@ def main():
         fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
         publish(args.root, args.index, args.pin, args.expect, args.previous_local, args.rollback_default)
     else:
+        bindings = [(pin, args.index if path == args.pin else args.index.parent / path.stem / "index.json")
+                    for path, raw, pin in web_bindings(args.pin)]
         with AssetServer(("0.0.0.0", 8136), args.index, 16) as server:
             server.small_origin = SmallAssetOrigin(args.root)
-            server.snapshot = FrozenSnapshot(args.index, server.small_origin, binding(args.pin.read_bytes()))
+            server.snapshot = (FrozenSnapshot(bindings[0][1], server.small_origin, bindings[0][0])
+                               if len(bindings) == 1 else
+                               MultiFrozenSnapshot(bindings, server.small_origin))
             server.serve_forever()
 
 

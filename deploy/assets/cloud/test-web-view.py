@@ -22,6 +22,7 @@ import web_view as web
 
 HERE = Path(__file__).resolve().parent
 MODEL = b"glTF0123456789"
+PREV_MODEL = b"glTFprevious9876"
 LARGE = b"[" + b" " * cloud.PROBE_LIMIT + b"]"
 
 
@@ -68,6 +69,45 @@ WEB_INDEX_PROBE=attachments/index.json
 WEB_BINARY_PROBE=model.glb
 """)
     return index, pin
+
+
+def extra_fixture(root, private, key="previous", release="frozen-previous"):
+    files = {"index.json": b"{}", "bases.json": b"[2]", "model.glb": PREV_MODEL,
+             "attachments/index.json": LARGE, "tank_images/1.webp": b"tank2"}
+    manifest = raw({"version": 1, "data_version": {"game_version": "test"},
+                    "files": [dict(path=k, **entry(v)) for k, v in files.items()]})
+    row = dict(status="active", release=release, game_version="test", variant="preview", tank_count=1,
+               generated="now", label="Previous", content_digest="sha256:" + "e"*64,
+               manifest_sha256=web.digest(manifest))
+    stamp = raw(dict(row, dataset_id=key, schema=1))
+    files.update({"version.json": stamp, "manifest.json": manifest})
+    bodies = {f"v/{key}/{path}": body for path, body in files.items()}
+    bodies["versions.json"] = raw(dict(schema=1, default=key, datasets=[dict(row, id=key)]))
+    for path, body in bodies.items():
+        if path.endswith((".json", ".webp")):
+            sha = web.digest(body)
+            directory = root / "diffs/input-objects/v1" / sha[:2]
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / (sha + ".gz")).write_bytes(gzip.compress(body))
+    index = private / "previous/index.json"
+    index.parent.mkdir(parents=True)
+    index.write_bytes(raw(dict(schema=2, default=key, share="a"*20,
+                               files={k: entry(v) for k, v in bodies.items()})))
+    index.with_suffix(".sha256").write_text(web.checksum(index))
+    pin = private / "g1.d/previous.env"
+    pin.parent.mkdir(parents=True)
+    pin.write_text(f"""WEB_DATASET={key}
+WEB_RELEASE={release}
+WEB_LABEL=Previous
+WEB_MANIFEST_SHA256={web.digest(manifest)}
+WEB_VERSION_SHA256={web.digest(stamp)}
+WEB_CONTENT_DIGEST={row['content_digest']}
+WEB_IMAGE_PROBE=tank_images/1.webp
+WEB_SMALL_PROBE=bases.json
+WEB_INDEX_PROBE=attachments/index.json
+WEB_BINARY_PROBE=model.glb
+""")
+    return index, pin, row
 
 
 class WebTest(unittest.TestCase):
@@ -203,6 +243,160 @@ class WebTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 web.publish(self.root, self.index, self.pin, "", "", rollback_default="stable")
             self.assertEqual(self.out.read_bytes(), raw(candidate))
+
+    def test_extra_binding_publish_snapshot_and_routes(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root, private = tmp / "assets", tmp / "private"
+        index, pin = fixture(root, private)
+        stable = dict(id="stable", release="stable", label="Stable", status="active",
+                      manifest_sha256="b"*64, content_digest="sha256:" + "c"*64)
+        catalog = dict(schema=1, default="stable", datasets=[
+            stable, dict(stable, id="supertest", release="old"),
+            dict(stable, id="previous", release="old-previous", label="Previous")])
+        local = root / "versions.json"
+        local.write_bytes(raw(catalog))
+        web.publish(root, index, pin, f"absent,absent,{web.checksum(pin)},{web.checksum(index)}", "absent")
+        out = root / "web-views/g1/versions.json"
+        extra_index, extra_pin, _ = extra_fixture(root, private)
+        before = web.checksum(out)
+        expected = (f"local,{before},{web.checksum(pin)},{web.checksum(index)},"
+                    f"{web.checksum(extra_pin)},{web.checksum(extra_index)}")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            web.publish(root, index, pin,
+                        f"local,{before},{web.checksum(pin)},{web.checksum(index)}", "local")
+        self.assertEqual(web.checksum(out), before)
+        web.publish(root, index, pin, expected, "local")
+        rows = web.entries(json.loads(out.read_bytes()))
+        self.assertEqual((rows["supertest"]["release"], rows["previous"]["release"]),
+                         ("frozen", "frozen-previous"))
+        self.assertEqual(rows["previous"]["label"], "Previous")
+        self.assertEqual(json.loads(local.read_bytes()), catalog)
+
+        definitions = [(web.binding(pin.read_bytes()), index),
+                       (web.binding(extra_pin.read_bytes()), extra_index)]
+        gateway = self.enterContext(cloud.AssetServer(("127.0.0.1", 0), index, 2))
+        gateway.small_origin = web.SmallAssetOrigin(root)
+        gateway.snapshot = web.MultiFrozenSnapshot(definitions, gateway.small_origin)
+        Thread(target=gateway.serve_forever, daemon=True).start()
+        self.addCleanup(gateway.shutdown)
+
+        @contextmanager
+        def upstream(share, path, *, method, byte_range):
+            sha = path.rsplit("/", 1)[-1]
+            data = {web.digest(MODEL): MODEL, web.digest(PREV_MODEL): PREV_MODEL}[sha]
+            headers = {}
+            size = len(data)
+            body = data
+            if byte_range:
+                start, end = byte_range
+                body = data[start:end + 1]
+                headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+            response = io.BytesIO(body)
+            response.status = 206 if byte_range else 200
+            headers["Content-Length"] = str(len(body))
+            response.getheader = headers.get
+            yield response
+
+        def get(path):
+            connection = socket.create_connection(("127.0.0.1", gateway.server_port), timeout=4)
+            try:
+                connection.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".encode())
+                chunks = []
+                while block := connection.recv(65536):
+                    chunks.append(block)
+            finally:
+                connection.close()
+            head, _, body = b"".join(chunks).partition(b"\r\n\r\n")
+            lines = head.decode().split("\r\n")
+            status = int(lines[0].split()[1])
+            headers = {line.split(":", 1)[0].lower(): line.split(":", 1)[1].strip()
+                       for line in lines[1:] if ":" in line}
+            return status, headers, body
+
+        with patch.object(cloud, "open_cloud", upstream):
+            self.assertEqual(get("/v/supertest/model.glb")[2], MODEL)
+            self.assertEqual(get("/v/previous/model.glb")[2], PREV_MODEL)
+            status, headers, body = get("/v/previous/tank_images/1.webp")
+            self.assertEqual((status, headers.get("x-wotb-asset-source"), body),
+                             (200, "ali-small", b"tank2"))
+            status, _, body = get("/v/previous/attachments/index.json")
+            self.assertEqual((status, body), (200, LARGE))
+            self.assertEqual(get("/v/unknown/model.glb")[0], 404)
+            snapshot = gateway.snapshot.read()
+            self.assertTrue(snapshot["local_images"])
+            self.assertEqual(snapshot["image_prefixes"], ["v/previous/"])
+            self.assertEqual(snapshot["rows"]["previous"]["release"], "frozen-previous")
+            extra_index.with_suffix(".sha256").write_text("0" * 64)
+            self.assertEqual(get("/v/supertest/model.glb")[::2], (200, MODEL))
+            self.assertEqual(get("/v/previous/model.glb")[0], 503)
+            extra_index.with_suffix(".sha256").write_text(web.checksum(extra_index))
+            self.assertEqual(get("/v/previous/model.glb")[2], PREV_MODEL)
+
+            # The real Caddy config routes both paths of the extra binding to the gateway
+            # while the projection exists, and falls back only with the projection absent.
+            view = root / "web-views/g2/versions.json"
+            view.parent.mkdir(parents=True, exist_ok=True)
+            view.write_bytes(out.read_bytes())
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            config = root / "Caddyfile"
+            config.write_text((HERE.parent / "Caddyfile").read_text()
+                              .replace("assets.wotbtools.com {", origin + " {")
+                              .replace("/srv/wotb-assets", root.as_posix())
+                              .replace("{args[1]}:8136", "{args[1]}")
+                              .replace("cloud-assets-g2:8136", "127.0.0.1:" + str(gateway.server_port))
+                              .replace("import web_view g1 cloud-assets", "import web_view g1 127.0.0.1:" + str(gateway.server_port))
+                              .replace("import web_view g2 cloud-assets-g2", "import web_view g2 127.0.0.1:" + str(gateway.server_port)))
+            proc = subprocess.Popen(
+                [os.environ["CADDY"], "run", "--config", str(config)],
+                env={**os.environ, "WEB_DATASET": "supertest", "WEB_RELEASE": "frozen",
+                     "WEB_LABEL": "Preview", "WEB_PREVIOUS_DATASET": "previous",
+                     "HOME": str(root.parent)},
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(proc.wait, 5)
+            self.addCleanup(proc.terminate)
+
+            def caddy_get(path):
+                try:
+                    with urlopen(origin + path, timeout=4) as res:
+                        return res.status, res.read()
+                except HTTPError as error:
+                    with error:
+                        return error.code, error.read()
+
+            for _ in range(100):
+                if proc.poll() is not None:
+                    self.fail("Caddy exited")
+                try:
+                    if caddy_get("/v/previous/model.glb") != (200, PREV_MODEL):
+                        time.sleep(.05)
+                        continue
+                    break
+                except OSError:
+                    time.sleep(.05)
+            else:
+                self.fail("Caddy did not serve the extra binding")
+            self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, PREV_MODEL))
+            local_old = root / "datasets/previous/model.glb"
+            local_old.parent.mkdir(parents=True, exist_ok=True)
+            local_old.write_bytes(b"local-old")
+            view.unlink()
+            self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"local-old"))
+            view.write_bytes(out.read_bytes())
+            self.assertEqual(caddy_get("/v/previous/model.glb"), (200, PREV_MODEL))
+
+        restored = json.loads(raw(catalog))
+        for row in restored["datasets"]:
+            if row["id"] == "stable":
+                row["release"] = "restored"
+        local.write_bytes(raw(restored))
+        index.unlink()
+        web.publish(root, index, pin, "", "", rollback_default="stable")
+        rows = web.entries(json.loads(out.read_bytes()))
+        self.assertEqual((rows["stable"]["release"], rows["supertest"]["release"],
+                          rows["previous"]["release"]),
+                         ("restored", "frozen", "frozen-previous"))
 
     def test_index_probe_rejects_corrupt_or_incomplete_responses(self):
         expected = entry(LARGE)
