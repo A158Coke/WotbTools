@@ -89,6 +89,43 @@ public static class ReplayJob {
         } finally { Marshal.FreeHGlobal(data); }
     }
 
+    // Query creation time and PROCESS_MEMORY_COUNTERS_EX on one handle
+    // for the selected Job member.
+    [StructLayout(LayoutKind.Sequential)]
+    struct MemoryCounters {
+        public uint Size, PageFaultCount;
+        public UIntPtr PeakWorkingSet, WorkingSet, PeakPagedPool, PagedPool;
+        public UIntPtr PeakNonPagedPool, NonPagedPool, Pagefile, PeakPagefile, PrivateUsage;
+    }
+
+    [DllImport("kernel32", SetLastError=true)]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+    [DllImport("kernel32", SetLastError=true)]
+    static extern bool GetProcessTimes(IntPtr process, out long created, out long exit, out long kernel, out long user);
+    [DllImport("psapi", SetLastError=true)]
+    static extern bool GetProcessMemoryInfo(IntPtr process, ref MemoryCounters counters, uint size);
+
+    public struct Usage {
+        public long CreationTime, PrivateBytes, WorkingSetBytes;
+    }
+
+    public static Usage MeasureMember(int processId) {
+        const uint QueryLimitedInformation = 0x1000;
+        var handle = OpenProcess(QueryLimitedInformation, false, processId);
+        if (handle == IntPtr.Zero) throw new Win32Exception();
+        try {
+            long created, exit, kernel, user;
+            if (!GetProcessTimes(handle, out created, out exit, out kernel, out user)) throw new Win32Exception();
+            var counters = new MemoryCounters { Size = (uint)Marshal.SizeOf(typeof(MemoryCounters)) };
+            if (!GetProcessMemoryInfo(handle, ref counters, counters.Size)) throw new Win32Exception();
+            return new Usage {
+                CreationTime = created,
+                PrivateBytes = checked((long)counters.PrivateUsage.ToUInt64()),
+                WorkingSetBytes = checked((long)counters.WorkingSet.ToUInt64())
+            };
+        } finally { CloseHandle(handle); }
+    }
+
     // PROCESSENTRY32W. Keep only parent edges within the supplied Job membership.
     // No process names, paths or command lines leave the snapshot.
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
