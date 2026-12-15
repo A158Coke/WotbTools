@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import tempfile
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
@@ -16,7 +15,9 @@ from cloud_assets import (
     AssetServer, CLOUD_HEADERS, DATASET, DIGEST, HOST, parse_index, SmallAssetOrigin,
     PROBE_LIMIT, SMALL_LIMIT, Snapshot, small_image, valid_path,
 )
-from web_bindings import binding, commit_markers, marker_path, marker_payload, web_bindings
+from web_bindings import (
+    activate_state, binding, ensure_layout, existing_markers, marker_payload, web_bindings, write_state,
+)
 
 SITE = "https://wotbtools.com"
 DIRECT = SITE + "/cloud"
@@ -192,7 +193,9 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
     out = root / "web-views" / generation / "versions.json"
     bindings = [(path, raw, pin, index if path == pin_path else index.parent / path.stem / "index.json")
                 for path, raw, pin in web_bindings(pin_path)]
-    previous = out.read_bytes() if out.exists() else None
+    ensure_layout(out)
+    active = out.parent / "current" / "versions.json"
+    previous = active.read_bytes() if active.is_file() else None
     before = digest(previous) if previous is not None else "absent"
     source = local.read_bytes()
     catalog = json.loads(source)
@@ -226,11 +229,12 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
                     for pin, row in kept), "cannot retain Web binding on rollback")
         rows = [row for _, row in kept]
         index_shas = [None] * len(bindings)
+        names = [path.stem for path, _, _, _ in bindings[1:]]
+        old_markers = existing_markers(out, names)
         for path, _, pin, _ in bindings[1:]:
-            active = pin["WEB_DATASET"] in bound_rows
-            marker = marker_path(out, path)
-            markers[marker] = (marker.read_bytes() if marker.exists() else
-                               marker_payload(bound_rows[pin["WEB_DATASET"]])) if active else None
+            key = pin["WEB_DATASET"]
+            if key in bound_rows:
+                markers[path.stem] = old_markers.get(path.stem) or marker_payload(bound_rows[key])
     else:
         rows = []
         index_shas = []
@@ -239,7 +243,7 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
             rows.append(snapshot["row"])
             index_shas.append(snapshot["fingerprint"])
         for (path, _, _, _), index_sha, row in zip(bindings[1:], index_shas[1:], rows[1:]):
-            markers[marker_path(out, path)] = marker_payload(row, index_sha)
+            markers[path.stem] = marker_payload(row, index_sha)
         if expected:
             guards = [before]
             for (_, raw, _, _), index_sha in zip(bindings, index_shas):
@@ -247,37 +251,27 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
             require(expected.split(",") == [previous_local, *guards], "stale Web activation")
     candidate = project(catalog, rows)
     payload = (json.dumps(candidate, ensure_ascii=False, indent=1) + "\n").encode()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=out.parent, delete=False) as tmp:
-        path = Path(tmp.name)
-        try:
-            tmp.write(payload)
-            tmp.close()
-            path.chmod(0o644)
-            if rollback_default is None:
-                for (_, _, _, index_path), index_sha in zip(bindings, index_shas):
-                    require(checksum(index_path) == index_sha
-                            == index_path.with_suffix(".sha256").read_text().strip(),
-                            "snapshot conflict")
-            require(checksum(out) == before and checksum(local) == digest(source)
-                    and all(checksum(binding_path) == digest(raw)
-                            for binding_path, raw, _, _ in bindings),
-                    "publication conflict")
-            record = {"action": "web-" + generation, "local": [previous_local, digest(source)],
-                      "web": [before, digest(payload)], "binding": digest(bindings[0][1]),
-                      "index": index_shas[0], "rollback_default": rollback_default}
-            if len(bindings) > 1:
-                record["bindings"] = [
-                    {"dataset": pin["WEB_DATASET"], "binding": digest(raw), "index": index_sha}
-                    for (_, raw, pin, _), index_sha in zip(bindings, index_shas)
-                ]
-            with (root / "release-log.jsonl").open("a", encoding="utf-8") as log:
-                log.write(json.dumps({**record, "phase": "prepared"}) + "\n")
-            path.replace(out)  # Caller restores local state on any earlier failure.
-            commit_markers(out, previous, markers)
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
+    if rollback_default is None:
+        for (_, _, _, index_path), index_sha in zip(bindings, index_shas):
+            require(checksum(index_path) == index_sha
+                    == index_path.with_suffix(".sha256").read_text().strip(),
+                    "snapshot conflict")
+    require(checksum(out) == before and checksum(local) == digest(source)
+            and all(checksum(binding_path) == digest(raw)
+                    for binding_path, raw, _, _ in bindings),
+            "publication conflict")
+    state_id = write_state(out, payload, markers)
+    record = {"action": "web-" + generation, "local": [previous_local, digest(source)],
+              "web": [before, digest(payload)], "binding": digest(bindings[0][1]),
+              "index": index_shas[0], "rollback_default": rollback_default, "state": state_id}
+    if len(bindings) > 1:
+        record["bindings"] = [
+            {"dataset": pin["WEB_DATASET"], "binding": digest(raw), "index": index_sha}
+            for (_, raw, pin, _), index_sha in zip(bindings, index_shas)
+        ]
+    with (root / "release-log.jsonl").open("a", encoding="utf-8") as log:
+        log.write(json.dumps({**record, "phase": "prepared"}) + "\n")
+    activate_state(out, state_id)
 
 
 class NoRedirect(HTTPRedirectHandler):

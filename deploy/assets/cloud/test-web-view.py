@@ -263,11 +263,11 @@ class WebTest(unittest.TestCase):
         old_rows = web.entries(json.loads(old_view))
         self.assertEqual((old_rows["supertest"]["release"], old_rows["previous"]["release"]),
                          ("frozen", "old-previous"))
-        marker = root / "web-views/g2/bindings/previous"
+        marker = root / "web-views/g2/current/bindings/previous"
         self.assertFalse(marker.exists())
         extra_index, extra_pin, _ = extra_fixture(root, private, generation="g2")
         g2pin.write_text(g2pin.read_text() + "WEB_PREVIOUS_DATASET=previous\n"
-                         "WEB_PREVIOUS_ACTIVATION=/web-views/g2/bindings/previous\n")
+                         "WEB_PREVIOUS_ACTIVATION=/web-views/g2/current/bindings/previous\n")
         definitions = [(web.binding(g2pin.read_bytes()), index),
                        (web.binding(extra_pin.read_bytes()), extra_index)]
         local_old = root / "datasets/previous/model.glb"
@@ -329,7 +329,7 @@ class WebTest(unittest.TestCase):
                 [os.environ["CADDY"], "run", "--config", str(config)],
                 env={**os.environ, "WEB_DATASET": "supertest", "WEB_RELEASE": "frozen",
                      "WEB_LABEL": "Preview", "WEB_PREVIOUS_DATASET": "previous",
-                     "WEB_PREVIOUS_ACTIVATION": "/web-views/g2/bindings/previous",
+                     "WEB_PREVIOUS_ACTIVATION": "/web-views/g2/current/bindings/previous",
                      "HOME": str(root.parent)},
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.addCleanup(proc.wait, 5)
@@ -370,7 +370,21 @@ class WebTest(unittest.TestCase):
             self.assertEqual(web.checksum(g2out), before)
             self.assertFalse(marker.exists())
             self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"local-old"))
-            web.publish(root, index, g2pin, expected, "local")
+            # A crash before the single current-symlink switch keeps the old catalog and routes.
+            real_activate = web.activate_state
+            with patch.object(web, "activate_state", side_effect=RuntimeError("crash before switch")):
+                with self.assertRaisesRegex(RuntimeError, "before switch"):
+                    web.publish(root, index, g2pin, expected, "local")
+            self.assertEqual(caddy_get("/versions.json"), (200, old_view))
+            self.assertFalse(marker.exists())
+            self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"local-old"))
+            # A crash after the atomic switch already exposes the matching catalog and marker.
+            def switch_then_crash(out, state_id):
+                real_activate(out, state_id)
+                raise RuntimeError("crash after switch")
+            with patch.object(web, "activate_state", side_effect=switch_then_crash):
+                with self.assertRaisesRegex(RuntimeError, "after switch"):
+                    web.publish(root, index, g2pin, expected, "local")
             rows = web.entries(json.loads(g2out.read_bytes()))
             self.assertEqual((rows["supertest"]["release"], rows["previous"]["release"]),
                              ("frozen", "frozen-previous"))
@@ -384,15 +398,17 @@ class WebTest(unittest.TestCase):
             self.assertEqual(caddy_get("/web/g2/versions.json"), (200, new_view))
             self.assertEqual(caddy_get("/v/previous/model.glb"), (200, PREV_MODEL))
             self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, PREV_MODEL))
-            marker.unlink()
+            # Projection and marker readers both resolve through the one atomic current symlink.
+            g2_current = root / "web-views/g2/current"
+            state_target = os.readlink(g2_current)
+            g2_current.unlink()
             self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"local-old"))
             self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, b"local-old"))
-            marker.write_bytes(marker_bytes)
-            self.assertEqual(caddy_get("/v/previous/model.glb"), (200, PREV_MODEL))
-            g2out.unlink()
-            self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"local-old"))
-            self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, b"local-old"))
-            g2out.write_bytes(new_view)
+            self.assertEqual(caddy_get("/web/g2/versions.json")[0], 503)
+            fallback = json.loads(caddy_get("/versions.json")[1])
+            self.assertEqual(web.entries(fallback)["previous"]["release"], "old-previous")
+            g2_current.symlink_to(state_target)
+            self.assertEqual(caddy_get("/versions.json"), (200, new_view))
             self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, PREV_MODEL))
 
             self.assertEqual(get("/v/supertest/model.glb")[2], MODEL)
@@ -454,11 +470,11 @@ class WebTest(unittest.TestCase):
         g2pin.write_bytes(pin.read_bytes())
         web.publish(root, index, g2pin, f"absent,absent,{web.checksum(g2pin)},{web.checksum(index)}", "absent")
         g2out = root / "web-views/g2/versions.json"
-        marker = root / "web-views/g2/bindings/previous"
+        marker = root / "web-views/g2/current/bindings/previous"
         extra_index, extra_pin, _ = extra_fixture(root, private, generation="g2")
         extra_index.unlink()
         g2pin.write_text(g2pin.read_text() + "WEB_PREVIOUS_DATASET=previous\n"
-                         "WEB_PREVIOUS_ACTIVATION=/web-views/g2/bindings/previous\n")
+                         "WEB_PREVIOUS_ACTIVATION=/web-views/g2/current/bindings/previous\n")
         restored = json.loads(raw(catalog))
         for row in restored["datasets"]:
             if row["id"] == "stable":
@@ -471,6 +487,24 @@ class WebTest(unittest.TestCase):
                           rows["previous"]["release"]),
                          ("restored", "frozen", "old-previous"))
         self.assertFalse(marker.exists())
+
+    def test_legacy_projection_and_markers_migrate_into_one_state(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = tmp / "assets"
+        generation = root / "web-views/g1"
+        old_bindings = generation / "bindings"
+        old_bindings.mkdir(parents=True)
+        legacy = raw(dict(schema=1, default="stable", datasets=[]))
+        (generation / "versions.json").write_bytes(legacy)
+        (old_bindings / "previous").write_bytes(b"legacy-marker")
+        out = generation / "versions.json"
+        web.ensure_layout(out)
+        self.assertTrue(out.is_symlink())
+        self.assertEqual(os.readlink(out), "current/versions.json")
+        self.assertEqual(out.read_bytes(), legacy)
+        self.assertEqual((generation / "current/bindings/previous").read_bytes(), b"legacy-marker")
+        self.assertTrue(old_bindings.is_dir())
+        self.assertEqual(len(list((generation / "states").iterdir())), 1)
 
     def test_index_probe_rejects_corrupt_or_incomplete_responses(self):
         expected = entry(LARGE)
@@ -587,7 +621,9 @@ class WebTest(unittest.TestCase):
         self.assertEqual(get(model, 206, Range="bytes=0-3")[0], b"glTF")
         # Lost projection rolls both the catalog and the root dataset back together.
         g2_view_path = self.root / "web-views/g2/versions.json"
-        g2_view_path.unlink()
+        g2_current = self.root / "web-views/g2/current"
+        g2_state = os.readlink(g2_current)
+        g2_current.unlink()
         fallback_catalog = json.loads(get("/versions.json")[0])
         self.assertEqual(fallback_catalog, self.catalog)
         fallback_row = web.entries(fallback_catalog)["supertest"]
@@ -595,7 +631,7 @@ class WebTest(unittest.TestCase):
         self.assertEqual((fallback_row["release"], fallback_stamp["release"]), ("old", "old"))
         self.assertEqual(get(model)[0], b"old")
         get("/web/g2/versions.json", 503)
-        g2_view_path.write_bytes(g2_view)
+        g2_current.symlink_to(g2_state)
         self.assertEqual(get("/versions.json")[0], g2_view)
         self.assertEqual(get(model)[0], MODEL)
         self.assertEqual(get("/web/g2/index.json")[0], b"stable")
@@ -645,9 +681,11 @@ class WebTest(unittest.TestCase):
         (gateway.small_origin.root / key[:2] / (key + ".gz")).unlink()
         get("/web/g1/v/supertest/bases.json", 502)
         get("/web/g1/v/supertest/bases.json", 502, method="HEAD")
-        self.out.unlink()
+        g1_current = self.root / "web-views/g1/current"
+        g1_state = os.readlink(g1_current)
+        g1_current.unlink()
         get("/web/g1/versions.json", 503)
-        self.out.write_bytes(raw(web.project(self.catalog, gateway.snapshot.read()["row"])))
+        g1_current.symlink_to(g1_state)
         self.index.with_suffix(".sha256").write_text("0"*64)
         get(path, 503)
         self.index.with_suffix(".sha256").write_text(web.checksum(self.index))

@@ -1,7 +1,10 @@
 """Load the primary Web generation binding and optional sibling generation.d/*.env bindings."""
+from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 
 from cloud_assets import DATASET, DIGEST
@@ -21,7 +24,7 @@ def binding(raw):
     require(("WEB_PREVIOUS_DATASET" in pin) == ("WEB_PREVIOUS_ACTIVATION" in pin), "invalid Web binding")
     if "WEB_PREVIOUS_DATASET" in pin:
         require(DATASET.fullmatch(pin["WEB_PREVIOUS_DATASET"])
-                and re.fullmatch(r"/web-views/(?:g1|g2)/bindings/[a-z0-9][a-z0-9._-]*",
+                and re.fullmatch(r"/web-views/(?:g1|g2)/current/bindings/[a-z0-9][a-z0-9._-]*",
                                  pin["WEB_PREVIOUS_ACTIVATION"]), "invalid Web binding")
     return pin
 
@@ -52,12 +55,8 @@ def web_bindings(pin_path):
         require(primary["WEB_PREVIOUS_DATASET"] in extras, "missing Web binding file")
         extra_path = extras[primary["WEB_PREVIOUS_DATASET"]]
         require(primary["WEB_PREVIOUS_ACTIVATION"]
-                == f"/web-views/{pin_path.stem}/bindings/{extra_path.stem}", "invalid Web activation")
+                == f"/web-views/{pin_path.stem}/current/bindings/{extra_path.stem}", "invalid Web activation")
     return result
-
-
-def marker_path(out, binding_path):
-    return out.parent / "bindings" / binding_path.stem
 
 
 def marker_payload(row, index_sha=None):
@@ -67,35 +66,76 @@ def marker_payload(row, index_sha=None):
     return (json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n").encode()
 
 
-def write_atomic(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        temp = Path(tmp.name)
+def existing_markers(out, names):
+    result = {}
+    for name in names:
+        path = out.parent / "current" / "bindings" / name
+        if path.is_file():
+            result[name] = path.read_bytes()
+    return result
+
+
+def write_state(out, payload, markers):
+    digest = sha256(payload)
+    for name in sorted(markers):
+        digest.update(name.encode() + b"\0" + markers[name])
+    state_id = digest.hexdigest()
+    states = out.parent / "states"
+    states.mkdir(parents=True, exist_ok=True)
+    state = states / state_id
+    if not state.exists():
+        tmp = Path(tempfile.mkdtemp(prefix=".state-", dir=states))
         try:
-            tmp.write(data)
-            tmp.close()
-            temp.chmod(0o644)
-            temp.replace(path)
+            bindings = tmp / "bindings"
+            bindings.mkdir()
+            bindings.chmod(0o755)
+            (tmp / "versions.json").write_bytes(payload)
+            (tmp / "versions.json").chmod(0o644)
+            for name, data in sorted(markers.items()):
+                item = bindings / name
+                item.write_bytes(data)
+                item.chmod(0o644)
+            tmp.chmod(0o755)
+            try:
+                tmp.rename(state)
+            except OSError:
+                if not state.is_dir():
+                    raise
         finally:
-            temp.unlink(missing_ok=True)
+            if tmp.exists():
+                shutil.rmtree(tmp, ignore_errors=True)
+    return state_id
 
 
-def commit_markers(out, previous, plan):
-    old = {path: path.read_bytes() if path.exists() else None for path in plan}
+def activate_state(out, state_id):
+    current = out.parent / "current"
+    tmp = out.parent / f".current-{os.getpid()}"
     try:
-        for path, data in plan.items():
-            if data is None:
-                path.unlink(missing_ok=True)
-            else:
-                write_atomic(path, data)
-    except BaseException:
-        if previous is None:
-            out.unlink(missing_ok=True)
-        else:
-            write_atomic(out, previous)
-        for path, data in old.items():
-            if data is None:
-                path.unlink(missing_ok=True)
-            else:
-                write_atomic(path, data)
-        raise
+        tmp.unlink(missing_ok=True)
+        os.symlink(f"states/{state_id}", tmp)
+        os.replace(tmp, current)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def ensure_layout(out):
+    out.parent.mkdir(parents=True, exist_ok=True)
+    active = out.parent / "current" / "versions.json"
+    if not active.is_file() and out.is_file() and not out.is_symlink():
+        markers = {}
+        legacy = out.parent / "bindings"
+        if legacy.is_dir() and not legacy.is_symlink():
+            for path in sorted(legacy.iterdir()):
+                if path.is_file() and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", path.name):
+                    markers[path.name] = path.read_bytes()
+        activate_state(out, write_state(out, out.read_bytes(), markers))
+    if not (out.is_symlink() and os.readlink(out) == "current/versions.json"):
+        if out.is_dir() and not out.is_symlink():
+            raise ValueError("Web projection directory blocks state link")
+        tmp = out.parent / f".{out.name}-{os.getpid()}"
+        try:
+            tmp.unlink(missing_ok=True)
+            os.symlink("current/versions.json", tmp)
+            os.replace(tmp, out)
+        finally:
+            tmp.unlink(missing_ok=True)
