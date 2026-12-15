@@ -86,9 +86,14 @@ test('软件交互按 Job 成员核验父子关系，CIM 不可用时仍可采�
       $partial = Get-RunTopology @($PID, [int]::MaxValue) $true $true
       $child = $live.Rows | Where-Object ProcessId -eq $PID
       $birth = $child.CreationDate.ToFileTimeUtc()
+      $usage = [ReplayJob]::MeasureMember($PID)
+      $invalid = try { [ReplayJob]::MeasureMember([int]::MaxValue); $false } catch { $true }
       $metric = @{ pid=$PID; creationTime=($birth - 116444736000000000L) / 10000.0; type='Tab' }
       [pscustomobject]@{
         sources=@($solo.Source, $live.Source, $cached.Source, $fresh.Source)
+        sameInstance=($usage.CreationTime -eq $birth)
+        memory=($usage.PrivateBytes -gt 0 -and $usage.WorkingSetBytes -gt 0)
+        invalid=$invalid
         hardware=$hardware
         external=$solo.Rows[0].ParentProcessId
         ownParent=$child.ParentProcessId
@@ -107,6 +112,7 @@ test('软件交互按 Job 成员核验父子关系，CIM 不可用时仍可采�
     })
     assert.deepEqual(JSON.parse(output), {
       sources: ['job-snapshot', 'job-snapshot', 'verified-members', 'job-snapshot'],
+      sameInstance: true, memory: true, invalid: true,
       hardware: 'process-query', external: 0, ownParent: process.pid, count: 2, missing: true,
       role: 'renderer', stale: 'unknown', unrelated: 'unknown',
       fields: ['ProcessId', 'ParentProcessId', 'CreationDate'],

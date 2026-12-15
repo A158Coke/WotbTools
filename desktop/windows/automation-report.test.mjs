@@ -106,6 +106,30 @@ function fixture(t, manual = false, assetEvent) {
   return dir
 }
 
+test('故障未命中仍失败，报告保留停止时的采样超时且不改变旧记录', async t => {
+  const dir = fixture(t)
+  assert.equal(Object.hasOwn(await analyze(dir), 'sampling'), false)
+  const file = join(dir, 'events.ndjson')
+  const rows = readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  const done = rows.find(row => row.event === 'run.finished')
+  Object.assign(done.payload, { outcome: 'failed', code: 2, reason: 'fault-not-hit',
+    sampling: { stopReason: 'sampler-unresponsive', sampleAgeAtStopMs: 15001,
+      hostAgeAtStopMs: 900, maxTickGapMs: 470, extra: 'private' } })
+  writeFileSync(file, rows.map(row => JSON.stringify(row) + '\n').join(''))
+  const os = join(dir, 'process-samples.ndjson')
+  const samples = readFileSync(os, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  samples[0].payload.durationMs = 12.5
+  samples[1].payload.durationMs = 3
+  writeFileSync(os, samples.map(row => JSON.stringify(row) + '\n').join(''))
+  const result = await analyze(dir)
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.reason, 'fault-not-hit')
+  assert.deepEqual(result.sampling, {
+    stopReason: 'sampler-unresponsive', sampleAgeAtStopMs: 15001, maxSampleMs: 12.5,
+    hostAgeAtStopMs: 900, maxTickGapMs: 470, samplerPriority: null,
+  })
+})
+
 test('可选资源警告在离线报告中保留，只有实际降级才标记场次降级', async t => {
   for (const [event, outcome, label] of [
     ['scene.assetWarning', 'completed', '可选资源警告'],

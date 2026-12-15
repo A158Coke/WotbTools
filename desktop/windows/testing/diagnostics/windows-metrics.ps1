@@ -54,15 +54,25 @@ function Measure-RunTree {
   $processes = foreach ($id in $ids) {
     $process = $null
     try {
-      $process = [Diagnostics.Process]::GetProcessById($id)
-      $creation = $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
+      if ($software) {
+        $usage = [ReplayJob]::MeasureMember($id)
+        $creation = $usage.CreationTime.ToString()
+        if ($usage.CreationTime -ne $tree[$id].CreationDate.ToFileTimeUtc()) { throw 'identity' }
+        $private = $usage.PrivateBytes
+        $working = $usage.WorkingSetBytes
+      } else {
+        $process = [Diagnostics.Process]::GetProcessById($id)
+        $creation = $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
+        $private = $process.PrivateMemorySize64
+        $working = $process.WorkingSet64
+      }
       if ($id -eq $RootId -and $creation -ne $RootCreated) { throw 'identity' }
       $role = if ($id -eq $clientId) { 'browser' }
         elseif ($software) { Get-ElectronRole $active.processes $id $creation }
         else { $tree[$id].Role }
       $item = [ordered]@{
-        pid=$id; role=$role; creationTime=$creation; privateCommitBytes=$process.PrivateMemorySize64
-        workingSetBytes=$process.WorkingSet64; gpu=$null; gpuReason=$null
+        pid=$id; role=$role; creationTime=$creation; privateCommitBytes=$private
+        workingSetBytes=$working; gpu=$null; gpuReason=$null
       }
       $privateBytes += $item.privateCommitBytes
       $workingBytes += $item.workingSetBytes
@@ -124,7 +134,8 @@ function Measure-RunTree {
     return [ordered]@{
       topologyObservedAt=$then; topologySource=$layout.Source; durationMs=($clock.Elapsed.TotalMilliseconds - $then); processes=@($processes)
       treeTotal=$(if ($complete) { $known } else { $null }); knownSubtotal=$known; complete=$complete
-      samplerPrivateBytes=$self.PrivateMemorySize64; samplerCpuMs=$self.TotalProcessorTime.TotalMilliseconds
+      samplerPrivateBytes=$(if ($software) { [ReplayJob]::MeasureMember($PID).PrivateBytes } else { $self.PrivateMemorySize64 })
+      samplerCpuMs=$self.TotalProcessorTime.TotalMilliseconds
     }
   } finally { $self.Dispose() }
 }
@@ -134,7 +145,18 @@ try {
   Add-Type -Path "$PSScriptRoot\..\ReplayJob.cs"
   $drivers = @(Get-CimInstance Win32_VideoController -OperationTimeoutSec 4 -ErrorAction SilentlyContinue |
     ForEach-Object { @{name=$_.Name; driver=$_.DriverVersion} })
-  Send-Observation 'windows.environment' @{drivers=$drivers} $clock.Elapsed.TotalMilliseconds $null
+  $environment = @{drivers=$drivers}
+  if ($task.interaction.software) {
+    # Keep the short-lived telemetry work schedulable during SwiftShader loads.
+    # Only this isolated sampler changes priority, never Electron or its workers.
+    $sampler = [Diagnostics.Process]::GetCurrentProcess()
+    try {
+      $sampler.PriorityClass = [Diagnostics.ProcessPriorityClass]::AboveNormal
+      $sampler.Refresh()
+      $environment.samplerPriority = $sampler.PriorityClass.ToString()
+    } finally { $sampler.Dispose() }
+  }
+  Send-Observation 'windows.environment' $environment $clock.Elapsed.TotalMilliseconds $null
   $next = 0
   $pulse = ''
   $sample = 0
