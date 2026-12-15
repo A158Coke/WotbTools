@@ -45,7 +45,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   // A fast native sample can arrive before the renderer clock mapping. The
   // sampler already waits for clientPid, so publish it only once we can align.
   let samplerReady = !interaction?.software
-  let processes
+  let processes, sampleAgeAtStopMs
   let stageDeadline = now() + timeouts.startupMs
   let playing = false, pausedAt = null, degraded = false, hit = false
   let cleanup = false, disposedAt, exited, boundary = 0, imported = false
@@ -88,6 +88,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   function stop(outcome, reason = null, code = 1) {
     if (terminal) return
     terminal = { outcome, reason, code }
+    if (lastSample !== undefined) sampleAgeAtStopMs = now() - lastSample
     shutdownDeadline = now() + timeouts.shutdownMs
     status.state = 'stopping'
     status.reason = reason
@@ -336,6 +337,10 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
     try {
       if (!terminal) terminal = job ? { outcome: 'crashed', reason: 'host-gone', code: 1 }
         : { outcome: 'failed', reason: 'job-preflight', code: 2 }
+      // Preserve the cause before the mandatory fault-hit check replaces the verdict.
+      const sampling = interaction ? {
+        stopReason: terminal.reason, sampleAgeAtStopMs: sampleAgeAtStopMs ?? null,
+      } : undefined
       if (job && task.fault && !hit && terminal.code !== 3) {
         terminal = { outcome: 'failed', reason: 'fault-not-hit', code: 2 }
       }
@@ -347,7 +352,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       writer.local(interaction ? 'worker.gone' : 'host.gone', { exitCode: exited ?? null, reason, cleanup })
       Object.assign(status, { runExitCode: terminal.code, reason: terminal.reason })
       transition(terminal.outcome, 'run.finished')
-      writer.local('run.finished', { ...terminal, completed: status.completed, cleanup, hit, capabilities: [...seenCapabilities] })
+      writer.local('run.finished', { ...terminal, sampling, completed: status.completed, cleanup, hit, capabilities: [...seenCapabilities] })
       snapshot()
       done.resolve({ dir, ...status })
     } catch (error) { done.reject(error) } finally { writer.close() }

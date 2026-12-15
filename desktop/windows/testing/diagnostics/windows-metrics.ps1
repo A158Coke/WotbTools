@@ -54,15 +54,25 @@ function Measure-RunTree {
   $processes = foreach ($id in $ids) {
     $process = $null
     try {
-      $process = [Diagnostics.Process]::GetProcessById($id)
-      $creation = $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
+      if ($software) {
+        $usage = [ReplayJob]::MeasureMember($id)
+        $creation = $usage.CreationTime.ToString()
+        if ($usage.CreationTime -ne $tree[$id].CreationDate.ToFileTimeUtc()) { throw 'identity' }
+        $private = $usage.PrivateBytes
+        $working = $usage.WorkingSetBytes
+      } else {
+        $process = [Diagnostics.Process]::GetProcessById($id)
+        $creation = $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
+        $private = $process.PrivateMemorySize64
+        $working = $process.WorkingSet64
+      }
       if ($id -eq $RootId -and $creation -ne $RootCreated) { throw 'identity' }
       $role = if ($id -eq $clientId) { 'browser' }
         elseif ($software) { Get-ElectronRole $active.processes $id $creation }
         else { $tree[$id].Role }
       $item = [ordered]@{
-        pid=$id; role=$role; creationTime=$creation; privateCommitBytes=$process.PrivateMemorySize64
-        workingSetBytes=$process.WorkingSet64; gpu=$null; gpuReason=$null
+        pid=$id; role=$role; creationTime=$creation; privateCommitBytes=$private
+        workingSetBytes=$working; gpu=$null; gpuReason=$null
       }
       $privateBytes += $item.privateCommitBytes
       $workingBytes += $item.workingSetBytes
@@ -124,7 +134,8 @@ function Measure-RunTree {
     return [ordered]@{
       topologyObservedAt=$then; topologySource=$layout.Source; durationMs=($clock.Elapsed.TotalMilliseconds - $then); processes=@($processes)
       treeTotal=$(if ($complete) { $known } else { $null }); knownSubtotal=$known; complete=$complete
-      samplerPrivateBytes=$self.PrivateMemorySize64; samplerCpuMs=$self.TotalProcessorTime.TotalMilliseconds
+      samplerPrivateBytes=$(if ($software) { [ReplayJob]::MeasureMember($PID).PrivateBytes } else { $self.PrivateMemorySize64 })
+      samplerCpuMs=$self.TotalProcessorTime.TotalMilliseconds
     }
   } finally { $self.Dispose() }
 }
