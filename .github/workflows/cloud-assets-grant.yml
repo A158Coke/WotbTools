@@ -17,13 +17,13 @@ jobs:
           umask 077
           cat > "$RUNNER_TEMP/recipient.pem" <<'KEY'
           -----BEGIN PUBLIC KEY-----
-          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx/1GyUFUtwkmAJpIl98R
-          2khXG6Tywy5cjO8uRrfqjp3CCWnPdOwWt3OQ/Nofj2RQPzYBWqqget+l7QOTmVBX
-          YZEgkqYCq8ZmRAXYEp4xgVEXBQwexscg/gNbqL+oAjsSpgN32XOxuL/ozY+9cGgg
-          828J29l4UM55AbnXrxkEOAbLIgYHneQ7R6NQ5KC3mrgpU4YIuls+gEZZKVMiAlZ4
-          H1iB6HQXHaBCOYu6KvM1QuVGHsRIXKKEMBBcOjcjvFKQxsrNO7GRdhzeyJJpmQGU
-          EqAAVCt9RROAfpRWU7K4nzcZppWGG7RaXuKxyglGUa+b7m8Tur7zWD5oN2fYd1EB
-          JQIDAQAB
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtgLV7vVljPRToCKSR9Q7
+          KXTKy+XFb2Vs2dn4yL++kWOVDNBbB3F1aiDkAth58/r+dzUPyudbKPCxVxi59CMM
+          oNt0DqO4AS9Nvo/iXtbmZxVbsaRCC4djs3C27dw7xA7FJ9LAzJRKNebF3UyFRJi0
+          JrKyFnlTHSO6DKMIwch6PjDxdHpWlFRY8WfWh/uznMS1GusA3xBZ0No4PWd4YH3d
+          UkrgXer8fyuAZ+r+Npjd9VBBVJs4RFIROO2zH5IgixPQ8e/PurfWQgN0xM0Lnsj7
+          xTB6vvaGCEQZj2sNUgUI80Dg1cJTsLLW8yvRXOMkr7lDn4EpNMh7otsD7dScbbSj
+          tQIDAQAB
           -----END PUBLIC KEY-----
           KEY
           python3 - <<'PY'
