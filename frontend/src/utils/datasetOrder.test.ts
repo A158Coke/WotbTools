@@ -21,7 +21,7 @@ describe('datasetVersionKey', () => {
   })
 })
 
-describe('orderDatasetsForDisplay：最新超测 → 最新现行版本 → 其余版本递降', () => {
+describe('orderDatasetsForDisplay：全部超测（递降）→ 全部常规版本（递降）', () => {
   const entries = [
     { id: '11.4.0.130', variant: 't11p2' },
     { id: '11.21.0' },
@@ -29,9 +29,9 @@ describe('orderDatasetsForDisplay：最新超测 → 最新现行版本 → 其�
     { id: '11.21.0_1' },
   ]
 
-  it('生产目录现状：11.4.0.138-r5 → 11.21.0_1 → 11.21.0 → 11.4.0.130', () => {
+  it('超测统一排在常规版本上方，组内按版本号递降', () => {
     expect(orderDatasetsForDisplay(entries).map(e => e.id)).toEqual([
-      '11.4.0.138-r5', '11.21.0_1', '11.21.0', '11.4.0.130',
+      '11.4.0.138-r5', '11.4.0.130', '11.21.0_1', '11.21.0',
     ])
   })
 
@@ -39,9 +39,21 @@ describe('orderDatasetsForDisplay：最新超测 → 最新现行版本 → 其�
     const shuffled = [entries[2], entries[0], entries[3], entries[1]]
     const snapshot = JSON.stringify(shuffled)
     expect(orderDatasetsForDisplay(shuffled).map(e => e.id)).toEqual([
-      '11.4.0.138-r5', '11.21.0_1', '11.21.0', '11.4.0.130',
+      '11.4.0.138-r5', '11.4.0.130', '11.21.0_1', '11.21.0',
     ])
     expect(JSON.stringify(shuffled)).toBe(snapshot)
+  })
+
+  it('当前超测与上一版超测都在常规版本上方', () => {
+    expect(orderDatasetsForDisplay([
+      { id: '11.22.0_2' }, { id: '11.21.0' },
+      { id: '11.4.0.138-r5-previous', variant: 't11r3' },
+      { id: '11.4.0.138-r5', variant: 'ot12' },
+      { id: '11.21.0_1' }, { id: '11.22.0' },
+    ]).map(e => e.id)).toEqual([
+      '11.4.0.138-r5', '11.4.0.138-r5-previous',
+      '11.22.0_2', '11.22.0', '11.21.0_1', '11.21.0',
+    ])
   })
 
   it('无超测：最新现行版本在最上（SmartDLC 槽位按版本号高于基础版本）', () => {

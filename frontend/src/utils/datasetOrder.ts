@@ -32,18 +32,8 @@ function isRelease(entry: DatasetOrderEntry): boolean {
 
 export function orderDatasetsForDisplay<T extends DatasetOrderEntry>(entries: readonly T[]): T[] {
   const sorted = [...entries].sort(compareDatasetVersionDesc)
-  const latestSupertest = sorted.find(entry => Boolean(entry.variant)) ?? null
-  const latestRelease = sorted.find(isRelease) ?? null
-  const picked = new Set<DatasetOrderEntry>()
-  const out: T[] = []
-  for (const head of [latestSupertest, latestRelease]) {
-    if (head && !picked.has(head)) {
-      picked.add(head)
-      out.push(head)
-    }
-  }
-  for (const entry of sorted) {
-    if (!picked.has(entry)) out.push(entry)
-  }
-  return out
+  return [
+    ...sorted.filter(entry => !isRelease(entry)),
+    ...sorted.filter(isRelease),
+  ]
 }
