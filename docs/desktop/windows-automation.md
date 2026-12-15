@@ -178,7 +178,9 @@ npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$ro
 
 `process-samples.ndjson` 中的 `topologySource` 区分软件交互快照 `job-snapshot`、现场查询 `cim` 与复用 `verified-members`。`result.json` 的 `topology` 分别汇总为 `jobSnapshots`、`queried`、`reused`，另用 `incomplete` 统计无法提供完整合计的样本数。
 
-新版交互报告的 `sampling` 记录停止前的原因 `stopReason`、请求停止时距离上次收到样本的毫秒数 `sampleAgeAtStopMs`，以及已收到样本中最长的采集耗时 `maxSampleMs`。没有对应观测时为 `null`。最长耗时不包含未回传的采集，不能单凭它推断卡住的调用。故障注入没有命中时仍按 `fault-not-hit` 判失败，可同时查阅停止原因。旧报告没有此字段。
+软件渲染交互仅将独立的 Windows 采样进程设为 `AboveNormal`。Electron 和 Playwright 的进程优先级不变，采样周期和无响应判据不变。
+
+新版交互报告的 `sampling` 记录停止前的原因 `stopReason`、请求停止时距离上次收到样本的毫秒数 `sampleAgeAtStopMs`，以及已收到样本中最长的采集耗时 `maxSampleMs`。另记采样器实际优先级 `samplerPriority`、停止时距最后宿主消息的毫秒数 `hostAgeAtStopMs` 及停止前监督器相邻检查的最大间隔 `maxTickGapMs`。没有对应观测时为 `null`。最长耗时不包含未回传的采集，不能单凭它推断卡住的调用。故障注入没有命中时仍按 `fault-not-hit` 判失败，可同时查阅停止原因。旧报告没有此字段。
 
 正常交互和受控超时完成后，监督器依次核实页面清理、Windows 最后一次采样完成和宿主退出。可在 `events.ndjson` 中查找 `cleanup.finished`、`sampler.finished` 和 `host.closing`。确认缺失或顺序错误会留下诊断缺口。Job 关闭后，监督器再检查 Electron 的回环监听已经消失。查询失败同样会使测试失败。
 

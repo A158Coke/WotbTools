@@ -113,7 +113,8 @@ test('故障未命中仍失败，报告保留停止时的采样超时且不改�
   const rows = readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line))
   const done = rows.find(row => row.event === 'run.finished')
   Object.assign(done.payload, { outcome: 'failed', code: 2, reason: 'fault-not-hit',
-    sampling: { stopReason: 'sampler-unresponsive', sampleAgeAtStopMs: 15001, extra: 'private' } })
+    sampling: { stopReason: 'sampler-unresponsive', sampleAgeAtStopMs: 15001,
+      hostAgeAtStopMs: 900, maxTickGapMs: 470, extra: 'private' } })
   writeFileSync(file, rows.map(row => JSON.stringify(row) + '\n').join(''))
   const os = join(dir, 'process-samples.ndjson')
   const samples = readFileSync(os, 'utf8').trim().split('\n').map(line => JSON.parse(line))
@@ -125,6 +126,7 @@ test('故障未命中仍失败，报告保留停止时的采样超时且不改�
   assert.equal(result.reason, 'fault-not-hit')
   assert.deepEqual(result.sampling, {
     stopReason: 'sampler-unresponsive', sampleAgeAtStopMs: 15001, maxSampleMs: 12.5,
+    hostAgeAtStopMs: 900, maxTickGapMs: 470, samplerPriority: null,
   })
 })
 

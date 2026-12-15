@@ -45,7 +45,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   // A fast native sample can arrive before the renderer clock mapping. The
   // sampler already waits for clientPid, so publish it only once we can align.
   let samplerReady = !interaction?.software
-  let processes, sampleAgeAtStopMs
+  let processes, sampleAgeAtStopMs, hostAgeAtStopMs, lastTick, maxTickGapMs
   let stageDeadline = now() + timeouts.startupMs
   let playing = false, pausedAt = null, degraded = false, hit = false
   let cleanup = false, disposedAt, exited, boundary = 0, imported = false
@@ -88,7 +88,9 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   function stop(outcome, reason = null, code = 1) {
     if (terminal) return
     terminal = { outcome, reason, code }
-    if (lastSample !== undefined) sampleAgeAtStopMs = now() - lastSample
+    const stoppedAt = now()
+    if (lastSample !== undefined) sampleAgeAtStopMs = stoppedAt - lastSample
+    if (lastHost !== undefined) hostAgeAtStopMs = stoppedAt - lastHost
     shutdownDeadline = now() + timeouts.shutdownMs
     status.state = 'stopping'
     status.reason = reason
@@ -304,6 +306,9 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
         if (now() >= shutdownDeadline) { shutdownDeadline = Infinity; closeJob() }
         return
       }
+      const tickAt = now()
+      if (lastTick !== undefined) maxTickGapMs = Math.max(maxTickGapMs ?? 0, tickAt - lastTick)
+      lastTick = tickAt
       readCommands()
       if (interaction && existsSync(path('control/ui-result.json'))) {
         const result = readJson(path('control/ui-result.json'), 16384)
@@ -340,6 +345,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       // Preserve the cause before the mandatory fault-hit check replaces the verdict.
       const sampling = interaction ? {
         stopReason: terminal.reason, sampleAgeAtStopMs: sampleAgeAtStopMs ?? null,
+        hostAgeAtStopMs: hostAgeAtStopMs ?? null, maxTickGapMs: maxTickGapMs ?? null,
       } : undefined
       if (job && task.fault && !hit && terminal.code !== 3) {
         terminal = { outcome: 'failed', reason: 'fault-not-hit', code: 2 }

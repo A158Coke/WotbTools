@@ -212,7 +212,7 @@ export async function analyze(dir) {
     total: targets.length, completed: 0, gapCount: 0, gaps: [], scenes: [], requests: [], pending: [], parsePending: [],
   }
   const scenes = new Map(), requests = new Map(), parsing = new Map(), queued = new Map(), samples = new Map()
-  let maxSampleMs = null
+  let maxSampleMs = null, samplerPriority
   let terminal, stopping, environmentChecked = false, firstVersion = true
   const gap = detail => { result.gapCount++; if (result.gaps.length < 32) result.gaps.push(detail) }
   const pending = () => [...requests.values()].filter(r => r.outcome === 'pending').map(r => ({ ...r }))
@@ -237,7 +237,10 @@ export async function analyze(dir) {
       })
       environmentChecked = !!p.sandbox && !!p.isolated && p.electron === build.electronVersion
     }
-    if (event === 'windows.environment') result.machine.drivers = p.drivers.map(d => ({ name: device(d.name), driver: code(d.driver) }))
+    if (event === 'windows.environment') {
+      result.machine.drivers = p.drivers.map(d => ({ name: device(d.name), driver: code(d.driver) }))
+      samplerPriority = code(p.samplerPriority)
+    }
     if (event === 'heartbeat' && producer === 'host') {
       result.windows.samples++
       for (const name of ['visible', 'minimized', 'focused']) if (p[name]) result.windows[name]++
@@ -312,6 +315,11 @@ export async function analyze(dir) {
         stopReason: code(terminal.sampling.stopReason),
         sampleAgeAtStopMs: numeric(terminal.sampling.sampleAgeAtStopMs),
         maxSampleMs,
+      }
+      if ('maxTickGapMs' in terminal.sampling) {
+        Object.assign(result.sampling, fields(terminal.sampling, 'hostAgeAtStopMs maxTickGapMs'), {
+          samplerPriority: samplerPriority ?? null,
+        })
       }
     }
   }

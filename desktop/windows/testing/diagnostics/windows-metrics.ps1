@@ -145,7 +145,18 @@ try {
   Add-Type -Path "$PSScriptRoot\..\ReplayJob.cs"
   $drivers = @(Get-CimInstance Win32_VideoController -OperationTimeoutSec 4 -ErrorAction SilentlyContinue |
     ForEach-Object { @{name=$_.Name; driver=$_.DriverVersion} })
-  Send-Observation 'windows.environment' @{drivers=$drivers} $clock.Elapsed.TotalMilliseconds $null
+  $environment = @{drivers=$drivers}
+  if ($task.interaction.software) {
+    # Keep the short-lived telemetry work schedulable during SwiftShader loads.
+    # Only this isolated sampler changes priority, never Electron or its workers.
+    $sampler = [Diagnostics.Process]::GetCurrentProcess()
+    try {
+      $sampler.PriorityClass = [Diagnostics.ProcessPriorityClass]::AboveNormal
+      $sampler.Refresh()
+      $environment.samplerPriority = $sampler.PriorityClass.ToString()
+    } finally { $sampler.Dispose() }
+  }
+  Send-Observation 'windows.environment' $environment $clock.Elapsed.TotalMilliseconds $null
   $next = 0
   $pulse = ''
   $sample = 0
