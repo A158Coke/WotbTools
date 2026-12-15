@@ -5,7 +5,7 @@ export interface DatasetOrderEntry {
 }
 
 export function datasetVersionKey(id: string): number[] {
-  const match = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:_(\d+))?(?:-r(\d+))?$/.exec(id)
+  const match = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:_(\d+))?(?:-r(\d+))?(?:-previous)?$/.exec(id)
   if (!match) return []
   return [match[1], match[2], match[3], match[4], match[5], match[6]].map(
     part => (part == null ? 0 : Number(part)),

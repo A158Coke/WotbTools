@@ -75,7 +75,7 @@ dataset（删除持久化选择）。
 ```
 
 - 前端在侧边栏顶部 logo 下方提供显式下拉选择（移动端在「更多 → 显示设置」）；切换写入 `?data=` 并整页重载
-- `versions.json` 是选择器唯一数据源；`default` 对应 `current`，旧客户端继续读根路径；选择器把所有带 `variant` 的超测/预览通道统一排在常规版本上方，每组内部按版本号降序
+- `versions.json` 是选择器唯一数据源；`default` 对应 `current`，旧客户端继续读根路径；选择器把所有带 `variant` 的超测/预览通道统一排在常规版本上方，每组内部按版本号降序（`<id>-previous` 与当前同版本项相邻且当前项在前）
 - 发布/回滚/目录重建由 `deploy/assets/dataset.sh` 完成（`flock` + 原子符号链接 +
   上游 `WoT-Blitz-Agent` 仓 `tools/asset_release.py` 校验），详见 `deploy/assets/README.md`
 - 存储去重：`objects/<sha[:2]>/<sha256>` 保存唯一内容，release 树为对象硬链接（Caddy
