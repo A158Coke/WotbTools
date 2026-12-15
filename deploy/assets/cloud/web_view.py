@@ -16,6 +16,7 @@ from cloud_assets import (
     AssetServer, CLOUD_HEADERS, DATASET, DIGEST, HOST, parse_index, SmallAssetOrigin,
     PROBE_LIMIT, SMALL_LIMIT, Snapshot, small_image, valid_path,
 )
+from web_bindings import binding, commit_markers, marker_path, marker_payload, web_bindings
 
 SITE = "https://wotbtools.com"
 DIRECT = SITE + "/cloud"
@@ -31,40 +32,6 @@ def require(ok, message):
 
 def digest(data):
     return sha256(data).hexdigest()
-
-
-def binding(raw):
-    pin = dict(line.split("=", 1) for line in raw.decode().splitlines() if line)
-    require(DATASET.fullmatch(pin["WEB_DATASET"]) and pin["WEB_RELEASE"] and pin["WEB_LABEL"]
-            and DIGEST.fullmatch(pin["WEB_MANIFEST_SHA256"]) and DIGEST.fullmatch(pin["WEB_VERSION_SHA256"])
-            and pin["WEB_CONTENT_DIGEST"].startswith("sha256:")
-            and DIGEST.fullmatch(pin["WEB_CONTENT_DIGEST"][7:]), "invalid Web binding")
-    if "WEB_PREVIOUS_DATASET" in pin: require(DATASET.fullmatch(pin["WEB_PREVIOUS_DATASET"]), "invalid Web binding")
-    return pin
-
-
-def web_bindings(pin_path):
-    """Load the primary generation binding and optional sibling generation.d/*.env bindings."""
-    pin_path = Path(pin_path)
-    require(pin_path.name in ("g1.env", "g2.env"), "unknown Web generation")
-    paths = [pin_path]
-    extra_dir = pin_path.parent / (pin_path.stem + ".d")
-    if extra_dir.exists():
-        require(extra_dir.is_dir(), "invalid Web binding directory")
-        for path in sorted(extra_dir.iterdir(), key=lambda item: item.name):
-            require(path.is_file() and path.suffix == ".env"
-                    and re.fullmatch(r"[a-z0-9][a-z0-9._-]*\.env", path.name),
-                    "invalid Web binding file")
-            paths.append(path)
-    result, datasets = [], set()
-    for path in paths:
-        raw = path.read_bytes()
-        pin = binding(raw)
-        key = pin["WEB_DATASET"]
-        require(key not in datasets, "duplicate Web binding dataset")
-        datasets.add(key)
-        result.append((path, raw, pin))
-    return result
 
 
 def entries(catalog):
@@ -168,8 +135,17 @@ class MultiFrozenSnapshot(Snapshot):
             signatures.append((prefix, signature))
         return tuple(signatures)
 
+    def read(self):
+        with self.lock:
+            signature = self.signature_for_files()
+            # Retry while any binding is failed instead of caching a transient aggregate error.
+            if self.signature != signature or (self.data and self.data.get("failed_prefixes")):
+                self.data = self.load()
+                self.signature = signature
+            return self.data
+
     def load(self):
-        files, prefixes, image_prefixes, failed_prefixes, rows, fingerprints = {}, [], [], [], {}, []
+        files, prefixes, image_prefixes, failed_prefixes, rows = {}, [], [], [], {}
         share = None
         for expected_prefix, child in self.children:
             try:
@@ -190,12 +166,9 @@ class MultiFrozenSnapshot(Snapshot):
             row = part["row"]
             require(row["id"] not in rows, "duplicate Web binding")
             rows[row["id"]] = row
-            fingerprints.append(part["fingerprint"])
         return {"schema": 2, "share": share, "files": files,
                 "web_prefixes": prefixes, "image_prefixes": image_prefixes,
-                "failed_prefixes": failed_prefixes,
-                "local_images": bool(image_prefixes), "rows": rows,
-                "fingerprint": tuple(fingerprints)}
+                "failed_prefixes": failed_prefixes, "local_images": bool(image_prefixes), "rows": rows}
 
 
 def project(local, rows):
@@ -241,16 +214,23 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
                 bound_rows[key] = bound
             else:
                 require(key in local_rows and bound == local_rows[key], "generation already bound")
+    markers = {}
     if rollback_default is not None:
-        # Reproject the published bindings only. The gateway still verifies its own snapshots.
-        require(not expected and rollback_default == catalog["default"]
-                and len(bound_rows) == len(bindings)
-                and all(bound_rows[pin["WEB_DATASET"]]["status"] == "active"
-                        and bound_rows[pin["WEB_DATASET"]]["label"] == pin["WEB_LABEL"]
-                        for _, _, pin, _ in bindings),
+        # Reproject the published bindings only. New, unprojected bindings stay inactive.
+        primary = bindings[0][2]["WEB_DATASET"]
+        require(not expected and rollback_default == catalog["default"] and primary in bound_rows,
                 "cannot retain Web binding on rollback")
-        rows = [bound_rows[pin["WEB_DATASET"]] for _, _, pin, _ in bindings]
+        kept = [(pin, bound_rows[pin["WEB_DATASET"]]) for _, _, pin, _ in bindings
+                if pin["WEB_DATASET"] in bound_rows]
+        require(all(row["status"] == "active" and row["label"] == pin["WEB_LABEL"]
+                    for pin, row in kept), "cannot retain Web binding on rollback")
+        rows = [row for _, row in kept]
         index_shas = [None] * len(bindings)
+        for path, _, pin, _ in bindings[1:]:
+            active = pin["WEB_DATASET"] in bound_rows
+            marker = marker_path(out, path)
+            markers[marker] = (marker.read_bytes() if marker.exists() else
+                               marker_payload(bound_rows[pin["WEB_DATASET"]])) if active else None
     else:
         rows = []
         index_shas = []
@@ -258,6 +238,8 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
             snapshot = FrozenSnapshot(index_path, SmallAssetOrigin(root), pin).read()
             rows.append(snapshot["row"])
             index_shas.append(snapshot["fingerprint"])
+        for (path, _, _, _), index_sha, row in zip(bindings[1:], index_shas[1:], rows[1:]):
+            markers[marker_path(out, path)] = marker_payload(row, index_sha)
         if expected:
             guards = [before]
             for (_, raw, _, _), index_sha in zip(bindings, index_shas):
@@ -292,6 +274,7 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
             with (root / "release-log.jsonl").open("a", encoding="utf-8") as log:
                 log.write(json.dumps({**record, "phase": "prepared"}) + "\n")
             path.replace(out)  # Caller restores local state on any earlier failure.
+            commit_markers(out, previous, markers)
         except BaseException:
             path.unlink(missing_ok=True)
             raise

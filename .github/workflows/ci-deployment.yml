@@ -128,6 +128,8 @@ jobs:
                       previous = dict(line.strip().split("=", 1) for line in f if line.strip())
                   assert previous["WEB_DATASET"] == pin["WEB_PREVIOUS_DATASET"]
                   assert previous["WEB_DATASET"] == services["caddy"]["environment"]["WEB_PREVIOUS_DATASET"]
+                  assert pin["WEB_PREVIOUS_ACTIVATION"] == "/web-views/g2/bindings/previous"
+                  assert pin["WEB_PREVIOUS_ACTIVATION"] == services["caddy"]["environment"]["WEB_PREVIOUS_ACTIVATION"]
           caddy = services["caddy"]
           assert caddy["image"] == "caddy:2.10.2-alpine", caddy.get("image")
           assert caddy.get("restart") == "unless-stopped", caddy.get("restart")

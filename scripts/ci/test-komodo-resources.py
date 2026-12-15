@@ -167,6 +167,7 @@ ASSET_STACK_CONFIG = {
         {"path": "cloud/g2.d/previous.env", "services": ["cloud-assets-g2"], "requires": "redeploy"},
         {"path": "cloud/cloud_assets.py", "services": ["cloud-assets", "cloud-assets-g2"], "requires": "redeploy"},
         {"path": "cloud/web_view.py", "services": ["cloud-assets", "cloud-assets-g2"], "requires": "redeploy"},
+        {"path": "cloud/web_bindings.py", "services": ["cloud-assets", "cloud-assets-g2"], "requires": "redeploy"},
     ],
     "env_file_path": ".env",
     "send_alerts": True,
