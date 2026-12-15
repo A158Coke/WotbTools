@@ -267,8 +267,8 @@ bash deploy/assets/verify.sh https://assets.wotbtools.com
 
 | 路径 | 含义 |
 |---|---|
-| `/v/<dataset-id>/...` | 指定游戏版本的 dataset；g2 绑定的 ID 由 g2 网关提供冻结快照 |
-| `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`）；优先返回已发布 g2 合并目录，否则回退本机目录 |
+| `/v/<dataset-id>/...` | 指定游戏版本的 dataset；`web-views/g2/versions.json` 存在时 g2 绑定的 ID 由 g2 网关提供冻结快照，否则回退本机数据集 |
+| `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`）；优先返回已发布 g2 合并目录，否则回退本机目录（与根 `/v/<g2 ID>/*` 使用同一启用条件） |
 | `/v/<dataset-id>/version.json` | 不可变的 release 身份 |
 | `/compare/v1/...` | 退役后返回 410 和客户端更新提示，`Cache-Control: no-store` |
 | `/diffs/...` | 旧版客户端兼容的静态差异目录 |

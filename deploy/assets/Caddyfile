@@ -145,10 +145,15 @@ assets.wotbtools.com {
 	}
 
 	# The g2-bound Web dataset serves the same frozen snapshot at the origin root too.
-	# Native Android/Windows clients use the root paths, so a same-ID local dataset must
-	# not shadow it. A missing generation fails closed here instead of falling through.
+	# Native Android/Windows clients use the root paths, so once the g2 projection is
+	# published a same-ID local dataset must not shadow it. The projection file is the
+	# activation signal shared with root /versions.json; after activation a missing or
+	# broken gateway fails closed instead of falling back to the legacy dataset.
 	@web_bound_root {
-		expression `"{$WEB_DATASET}" != ""`
+		# Only take over the bound ID after the g2 Web projection exists, the
+		# same activation condition root /versions.json uses. Otherwise the
+		# legacy catalog and legacy local dataset stay paired.
+		expression `"{$WEB_DATASET}" != "" && file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g2/versions.json']})`
 		path /v/{$WEB_DATASET} /v/{$WEB_DATASET}/*
 	}
 	handle @web_bound_root {

@@ -34,7 +34,7 @@ assetBase()  ← 解析出的 asset origin
 | Web 资源基址 | `https://wotbtools.com/cloud`，见[发布、验证、缓存与回滚](../../deploy/assets/cloud/README.md) |
 | 版本目录 | Web 使用 `https://assets.wotbtools.com/web/g2/versions.json`；阿里根 `https://assets.wotbtools.com/versions.json` 优先返回同一份已发布的 g2 合并目录（未激活 g2 时回退磁盘 `versions.json`），供原生客户端选择版本；每个游戏版本在 `/v/<dataset-id>/` 下 |
 | Dataset 通道与别名 | 本机 dataset 列表与正式默认以磁盘 `/srv/wotb-assets/versions.json` 为发布基准；对外根目录优先投影 g2 绑定行。`current` 指向默认 dataset（根路径与未选择 dataset 的客户端继续读取它），超测等预览通道仅在显式选择时使用。旧 dataset ID 可通过 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 指向最新规范 ID 以保持旧书签兼容，并避免多层别名链 |
-| Dataset 路由 | `deploy/assets/Caddyfile` 提供 `/versions.json`（`max-age=60`）与 `/v/<dataset-id>/...`（`max-age=300`），根路径继续服务 `current`；`g2.env` 绑定的超测 ID 在根 `/v/<id>/*` 也交给 g2 网关，根 `/versions.json` 优先返回 g2 合并目录。该配置是 Stack 的 tracked 依赖：合并后经 `asset-origin` 指针分支 → Komodo Stack redeploy 生效；验证用 `deploy/assets/verify.sh https://assets.wotbtools.com` 与 `python3 deploy/assets/cloud/web_view.py check --base https://assets.wotbtools.com/web/g2` |
+| Dataset 路由 | `deploy/assets/Caddyfile` 提供 `/versions.json`（`max-age=60`）与 `/v/<dataset-id>/...`（`max-age=300`），根路径继续服务 `current`；`g2.env` 绑定的超测 ID 只在已发布 `web-views/g2/versions.json` 时于根 `/v/<id>/*` 交给 g2 网关，根 `/versions.json` 也优先返回同一份 g2 合并目录，投影缺失时两者一起回退本机目录数据集。该配置是 Stack 的 tracked 依赖：合并后经 `asset-origin` 指针分支 → Komodo Stack redeploy 生效；验证用 `deploy/assets/verify.sh https://assets.wotbtools.com` 与 `python3 deploy/assets/cloud/web_view.py check --base https://assets.wotbtools.com/web/g2` |
 | Web 资产包位置 | 浏览器直连阿里 g2 读取 JSON、PB、车辆和地图封面、UI 图标。TX1 按私有快照将其他普通 GET 跳转到清华云盘，Range 由 TX1 转发。云盘保留完整备份 |
 | Android 新版本 origin | Native `AgentAssetProxy` 直连 `https://assets.wotbtools.com`；`/agent-assets` 本机路径保持不变，`/agent-assets/v/<id>/...` 原样透传 |
 | COS legacy origin | `https://wotbtools-assets-1478073677.cos.ap-shanghai.myqcloud.com`；旧 APK 与临时回滚使用，桶和对象暂不删除 |
@@ -130,7 +130,7 @@ OTA）解析**；禁止直接读 `ANDROID_ASSET_BASE` / `VITE_ASSET_BASE_URL`，
 
 ## 部署：接线
 
-官网按包内路径分流。Android 使用阿里资产域名根路径；根路径上的 g2 绑定 ID 与目录由阿里 Caddy 转给 g2 网关及已发布的 g2 目录，因此未更新的旧 APK 也能读取当前 OT12。仅变更 Web 视图时不改原生配置。Web 由 tracked workflow 配置；Android publish readiness 从已验证 immutable release tag 的 `AgentAssetProxy.kt` 解析候选 origin，并由 `android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS` 做 allowlist 校验。下列步骤用于**更换生产 origin**：
+官网按包内路径分流。Android 使用阿里资产域名根路径；已发布 g2 投影时，根路径上的绑定 ID 与目录由阿里 Caddy 转给 g2 网关及 g2 目录，因此未更新的旧 APK 也能读取当前 OT12；投影缺失时两者一起回退本机目录数据集。仅变更 Web 视图时不改原生配置。Web 由 tracked workflow 配置；Android publish readiness 从已验证 immutable release tag 的 `AgentAssetProxy.kt` 解析候选 origin，并由 `android_contract.py` 的 `REVIEWED_REMOTE_ASSET_ORIGINS` 做 allowlist 校验。下列步骤用于**更换生产 origin**：
 
 1. 在 `.github/workflows/frontend.yml` 与 `.github/workflows/frontend-replica.yml` 中将 `ASSET_BASE_URL` 更新为同一公开 origin：
 
