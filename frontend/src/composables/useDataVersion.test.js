@@ -220,6 +220,31 @@ describe('useDataVersion', () => {
     }
   })
 
+  it('选择器把所有带 variant 的超测/预览通道排在常规版本上方', async () => {
+    const catalog = {
+      schema: 1,
+      default: '11.22.0_2',
+      datasets: [
+        { id: '11.22.0_2', label: '11.22.0_2', content_digest: 'sha256:a', status: 'active' },
+        { id: '11.21.0', label: '11.21.0', content_digest: 'sha256:b', status: 'active' },
+        { id: '11.4.0.138-r5-previous', label: '超测服 11.4.0.138（上一版）', variant: 't11r3', content_digest: 'sha256:c', status: 'active' },
+        { id: '11.21.0_1', label: '11.21.0_1', content_digest: 'sha256:d', status: 'active' },
+        { id: '11.4.0.138-r5', label: '超测 OT12', variant: 'ot12', content_digest: 'sha256:e', status: 'active' },
+      ],
+    }
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => catalog }))
+    const mod = await load({ fetchImpl: fetchMock })
+    await mod.loadDataVersionCatalog()
+    const { options } = mod.useDataVersion()
+    expect(options.value.map((option) => [option.value, option.preview])).toEqual([
+      ['11.4.0.138-r5', true],
+      ['11.4.0.138-r5-previous', true],
+      ['11.22.0_2', false],
+      ['11.21.0_1', false],
+      ['11.21.0', false],
+    ])
+  })
+
   it('真实生产 catalog（无 preview 字段）也用 variant 标记预览通道', async () => {
     expect('preview' in PRODUCTION_CATALOG.datasets[1]).toBe(false)
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => PRODUCTION_CATALOG }))
