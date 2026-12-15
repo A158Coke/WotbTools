@@ -44,6 +44,7 @@ const TURRET_ARMOR_NAME = /^(turret_\d+)(?:_state_\d+)?_armor_/
 export function plateThickness(tankData: TankArmorData, cfg: TankArmorConfig | null | undefined, section: string, plateId: string | number): number {
   const am = tankData.armor_model || {}
   const id = String(plateId)
+  // 客户端碰撞网格用 armor id -1 表示未分配板号（装甲不存在）；tagArmorPlates 必须将其按 deco 跳过，不得当作 0mm 主装甲。
   if (section === 'hull') return am.hull?.plates?.[id] ?? 0
   if (section === 'turret') return cfg?.turret_plates?.[id] ?? 0
   if (section === 'gun') return cfg?.gun_plates?.[id] ?? 0
@@ -92,9 +93,15 @@ export function tagArmorPlates(model: Object3D, thicknessOf: (section: string, p
       n.userData.armorThickness = 0
       return
     }
-    const m = name.match(/(hull|turret|gun)_\w*?_?armor_(\d+)/)
+    const m = name.match(/(hull|turret|gun)_\w*?_?armor_(-?\d+)/)
     if (m) {
       const section = m[1], plateId = m[2]
+      if (Number(plateId) < 0) {
+        node.userData.armorSection = 'deco'
+        n.userData.armorPlateId = plateId
+        n.userData.armorThickness = 0
+        return
+      }
       const t = thicknessOf(section, plateId)
       if (!isRealArmorThickness(t)) {
         n.userData.armorSection = 'deco'
