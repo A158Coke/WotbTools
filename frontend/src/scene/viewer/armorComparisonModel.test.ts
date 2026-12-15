@@ -63,7 +63,7 @@ describe('armor version comparison', () => {
       armor: { model: { plates: [{ module: 'hull', plate: '2', old: 90, new: 100 }] } },
     })[0]
     const collision = new Group()
-    for (const name of ['hull_armor_1', 'hull_armor_2', 'hull_armor_99']) {
+    for (const name of ['hull_armor_1', 'hull_armor_2', 'hull_armor_-1', 'hull_armor_99']) {
       const mesh = new Mesh(new BoxGeometry())
       mesh.name = name
       collision.add(mesh)
