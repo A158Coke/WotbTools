@@ -251,7 +251,7 @@ python3 scripts/android-release/check_agent_diffs_ready.py https://assets.wotbto
 
 超测目录可同时保留当前规范超测频道和上一版快照（当前为 `11.4.0.138-r5` 与 `11.4.0.138-r5-previous`），各行的公开 ID 与 release 身份均以 `https://assets.wotbtools.com/versions.json` 实时目录为准；更早的 release 目录保留在源站供回退。
 
-为旧超测 release 提供独立可选项时，用硬链接克隆旧 release 并写入新的 `version.json`（`dataset_id`/`release` 与目录一致），再用 `dataset.sh link` 注册为新的稳定 dataset ID；不得把当前规范 ID 改绑到旧 release。
+为旧超测 release 提供独立可选项时，用硬链接克隆旧 release；克隆中的 `version.json` 必须先解除硬链接再以独立临时文件原子替换（临时文件 + rename/`os.replace`），严禁原地覆盖或截断，以免破坏源 release 的身份文件。新的 `version.json` 的 `dataset_id`/`release` 须与目录一致，注册新 ID 前核对原 release 的 `version.json` 摘要未变，再用 `dataset.sh link` 注册为新的稳定 dataset ID；不得把当前规范 ID 改绑到旧 release。
 
 预览或超测换代时，先使用 `dataset.sh link` 发布并校验新规范 ID，再用 `dataset.sh unlink --dataset <旧 ID> --redirect-to <新 ID>` 将旧路径转为指向最新规范 ID 的同级相对符号链接，使旧书签无缝访问最新数据。既有旧别名也应直接指向最新规范 ID，避免形成多跳别名链；`asset_release.py` 在重建 `versions.json` 时会核查这些路径及对应 release 身份。
 
