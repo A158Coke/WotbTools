@@ -295,7 +295,8 @@ def readiness(base, pin):
             return body
 
     asset_base = FALLBACK if direct else base
-    legacy = json.loads(get(asset_base.rsplit("/web/", 1)[0] + "/versions.json"))
+    native = asset_base.rsplit("/web/", 1)[0]
+    legacy = json.loads(get(native + "/versions.json"))
     web = json.loads(get(asset_base + "/versions.json"))
     if direct:
         check_direct_catalog(json.loads(get(base + "/versions.json")), web)
@@ -325,6 +326,23 @@ def readiness(base, pin):
         path = pin["WEB_INDEX_PROBE"]
         require(path == "attachments/index.json", "unexpected g2 index probe")
         get(url + path, index=objects[path])
+        # Native clients read the origin root, not /web/g2. Its catalog and files must
+        # serve this same binding instead of a legacy local dataset with the same ID.
+        native_url = native + "/v/" + key + "/"
+        native_objects = validate_release(pin, local[key], get(native_url + "version.json"),
+                                          get(native_url + "manifest.json"))
+        require(native_objects == objects, "native manifest differs from Web binding")
+        for name in ("WEB_SMALL_PROBE", "WEB_BINARY_PROBE"):
+            path = pin[name]
+            item = objects[path]
+            body = get(native_url + path)
+            require(len(body) == item["bytes"] and digest(body) == item["sha256"],
+                    f"wrong native object: {path}")
+        if "WEB_IMAGE_PROBE" in pin:
+            path = pin["WEB_IMAGE_PROBE"]
+            image = get(native_url + path, image=True)
+            require(len(image) == objects[path]["bytes"] and digest(image) == objects[path]["sha256"],
+                    "wrong native Web image")
     return {"ready": True, "default": default, "release": rows[key]["release"]}
 
 
