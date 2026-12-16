@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { readdirSync, existsSync } from 'node:fs'
-import { platform, release, cpus, totalmem } from 'node:os'
+import { platform, release, cpus, totalmem, availableParallelism } from 'node:os'
 import { schedule, readJson, loadConfig } from './config.mjs'
 import { validCommand, validStatus } from './contracts.mjs'
 import { collector, identity } from './diagnostics/collector.mjs'
@@ -30,6 +30,8 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   atomicJson(path('task.private.json'), setup)
   atomicJson(path('manifest.json'), {
     schemaVersion: 1, runId, caseId, task, build, targets, started: utc(), synthetic: !!task.fault,
+    interactionDiagnostics: interaction ? { version: 1, availableProcessors: availableParallelism(),
+      image: process.env.ImageOS, imageVersion: process.env.ImageVersion } : undefined,
     environment: { platform: platform(), os: release(), cpu: cpus()[0]?.model, ramBytes: totalmem(), power: 'unknown' },
     transport: 'wotbtools://app/agent-assets/', webWriteQueue: 'not-applicable', appLoadWatchdogMs: 120000,
     cache: 'fresh-profile; OS, driver and CDN caches uncontrolled',
@@ -49,6 +51,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   let stageDeadline = now() + timeouts.startupMs
   let playing = false, pausedAt = null, degraded = false, hit = false
   let cleanup = false, disposedAt, exited, boundary = 0, imported = false
+  let exitAcknowledged = false
   let drainPhase = null
   const commands = new Map()
   const capabilities = new Set()
@@ -97,7 +100,9 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
     writer.local('run.stopping', { ...terminal, lastProgress: status.lastProgress }, selected?.owner)
     snapshot()
     pulse(reason === 'host-disconnected' || reason === 'sample-target-exited')
-    channel?.send({ action: 'shutdown', reason: reason ?? outcome, waitForSampler: !!drainPhase })
+    if (reason !== 'worker-exit') {
+      channel?.send({ action: 'shutdown', reason: reason ?? outcome, waitForSampler: !!drainPhase })
+    }
   }
   function fatal(error) {
     if (finalizing) return
@@ -154,7 +159,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
           (!manual && (target.selectionId !== row.selectionId || row.attempt !== 1 || row.inputId !== target.inputId))) {
         return stop('failed', 'wrong-selection')
       }
-      selected = new Selection(target, identity(row), task)
+      selected = new Selection(target, identity(row), task, interaction?.name)
       capabilities.clear()
       status.selectionId = row.selectionId
       status.lastProgress = null
@@ -313,8 +318,11 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       if (interaction && existsSync(path('control/ui-result.json'))) {
         const result = readJson(path('control/ui-result.json'), 16384)
         if (result.runId !== runId || result.name !== caseId || result.schemaVersion !== 1) return stop('failed', 'invalid-ui-receipt')
-        writer.local('interaction.finished', { outcome: result.outcome, phase: result.phase, category: result.category })
-        if (result.outcome !== 'passed') return stop('failed', result.category ?? 'ui-failure')
+        writer.local('interaction.finished', { outcome: result.outcome, phase: result.phase, category: result.category,
+          primaryFailure: result.primaryFailure, diagnosis: result.diagnosis, assetCheck: result.assetCheck })
+        if (result.outcome !== 'passed') {
+          return stop('failed', result.primaryFailure?.code ?? result.primaryFailure?.assertionId ?? result.category ?? 'ui-failure')
+        }
         if (!lastSample) return stop('incomplete-evidence', 'missing-job-sample')
         if (task.fault && !hit) return stop('failed', 'fault-not-hit', 2)
         drainPhase = 'sampler'
@@ -342,13 +350,15 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
     try {
       if (!terminal) terminal = job ? { outcome: 'crashed', reason: 'host-gone', code: 1 }
         : { outcome: 'failed', reason: 'job-preflight', code: 2 }
-      // Preserve the cause before the mandatory fault-hit check replaces the verdict.
       const sampling = interaction ? {
         stopReason: terminal.reason, sampleAgeAtStopMs: sampleAgeAtStopMs ?? null,
         hostAgeAtStopMs: hostAgeAtStopMs ?? null, maxTickGapMs: maxTickGapMs ?? null,
       } : undefined
-      if (job && task.fault && !hit && terminal.code !== 3) {
+      if (job && task.fault && !hit && terminal.code === 0) {
         terminal = { outcome: 'failed', reason: 'fault-not-hit', code: 2 }
+      }
+      if (interaction?.name === 'worker-exit' && (!exitAcknowledged || reason !== 'job-closed')) {
+        writer.local('diagnostic.gap', { reason: 'worker-job-close-unconfirmed' })
       }
       if (drainPhase) writer.local('diagnostic.gap', { reason: drainPhase + '-stop-unconfirmed' })
       if (!terminal.code && (!cleanup || exited !== 0 || reason !== 'job-closed' || writer.hasGap())) {
@@ -378,7 +388,18 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       job = message
       writer.local('job.started', message)
       ready({ runId, dir, status: path('status.json') })
-    } else if (message.kind === 'exited') exited = message.exitCode
-  }, finish, !!interaction)
+    } else if (message.kind === 'exit-acknowledged') {
+      exitAcknowledged = Number.isInteger(exited) && message.exitCode === exited
+      writer.local('worker.acknowledged', { exitCode: message.exitCode })
+    } else if (message.kind === 'exited') {
+      exited = message.exitCode
+      if (interaction?.name === 'worker-exit') {
+        // Preserve any earlier failure. Acknowledge before Job teardown can
+        // turn the expected nonzero exit into a sampler disconnect.
+        if (!terminal && exited !== 0) stop('crashed', 'worker-exit')
+        closeJob()
+      }
+    }
+  }, finish, interaction)
   return done.promise
 }

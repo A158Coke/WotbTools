@@ -99,3 +99,134 @@
 本机 `timeout-evidence` 运行 `e3ee2a19-7c38-4b93-b890-7e988b0873c0` 在 `2026-12-13T17:02:20.882Z` 记录等待响应头。来源 `r0`，选择、尝试及会话序号均为 1，预期与实测 SHA-256 都是 `917d99b36273805a13dbd9e7199f2e9388a39b398390c16e654b33859a661477`。原生请求超时后，系统回退请求 `1-22:2` 仍在等待 `/map/rift/scenery.glb` 的响应头，已收 0 字节。应用处于 `map-assets`。外层用例核对了停滞证据和回收结果，受测任务本身保留 `stalled`。
 
 ![受控请求停滞时的地图资源加载进度卡](timeout-evidence.png)
+
+## 2026-12-16 加载中切场复核（#1272）
+
+[技术方案及三份历史诊断包摘要](https://github.com/A158Coke/WotbTools/issues/1272#issuecomment-7760920471)与下载文件逐一核对相符。8a7b0dc 的第一场在 replay-parse 约 120.25 秒触发 LOAD_TIMEOUT，未到达注入点。44f6423 已释放旧请求，第二场首帧耗时 33.79 秒。失败时已播 1.27 秒，最终记录 4.03 秒。历史材料缺少原始序列和具体断言，无法确认当时的失败条件。af10baa 属于另一构建。
+
+本机首次启动受限于 Windows PowerShell 默认脚本策略，Job 未启动。随后仅给测试进程及采样子进程传入 RemoteSigned。修改前同一场景通过（`a7fc9feb-751d-4025-97c0-2ab82e1b18bb`）。内部包均从 `e5fc0a3088a8d53268affa62644d8ab2ab964703` 的工作树构建，记录为 modified。基线安装依赖时锁文件有工具生成的变动，未纳入提交。两包前端、WASM、Electron 摘要相同。受控请求回退间隙的 5 项新增负例在原实现失败，修正后通过。无法从这些负例推断历史 CI 也出现过同一交错。
+
+- Windows 10.0.26300，Intel Core Ultra 5 225H，可用逻辑处理器 14。内部版 0.9.3，Electron 45.6.1，Playwright 1.66.0，实际渲染器 SwiftShader。low、background、continuous-test、passive、fixed-default、1×、1280×720、DPR 1，采样周期 2 秒，每轮独立 Job 和新 profile。
+- 修正包 SHA-256 为 `88454fca0011570e9343b03997c7d545e369c6cf8baa6022ae2f43946873ca8d`，宿主 `0960afd05f761804e81e14f01193db765fd37b92258f9fd93047074a76f10d4d`，前端 `fecad520c142a0ae6ee792a2515b15e472e9033f5a6d6ac9e9529dd0b8dd5880`。
+- Electron ZIP 为 `e7677a96d51a3c6f4eb6b3d9fc68600f50720e31b9d9ce2f5afab1bbe091348d`，WASM v0.5.8 为 `6dbc1ddfb54201f6fbb94fd2ab17688552c954ac2030af5ca02a0ecc4616a28b`。
+- 第 3 份 `replay-001/r0` 摘要为 `917d99b36273805a13dbd9e7199f2e9388a39b398390c16e654b33859a661477`，第 5 份 `replay-002/r1` 为 `35dceae9278e9e9ffae41525b8ee66ecfec484cefd54a52f3b61ee7d73d58b14`。资产版本 `11.22.0_2`，摘要 `sha256:5cb5380d57284bdf6631e7a0201f8f0c008fa6b6c60fac135fbc62f49cd1bfd7`。
+
+首组五轮定向用例均命中 `1-23`，A 取消后按 `selection-released` 释放一次。A/B 的选择序号和会话代次分别是 1/2，两场尝试和渲染器代次均为 1。下表按原始顺序列出 B 的首次提交耗时、窗口内的回放秒数及对应提交序号。五轮首个 worker 往返为 1.29～7.23 秒，未复现前置解析超时。没有据此调整产品、采样器或看门狗，也未覆盖独显性能。
+
+| 轮次 | runId | B 首帧 ms | 回放秒数 / 提交序号 |
+| --- | --- | ---: | --- |
+| 1 | `6452c491-82a8-449e-a1ed-6065b9bbcca9` | 21538.2 | 0.000/1、0.329/6、0.658/11 |
+| 2 | `cc08e075-bd28-4a15-a975-789652d818fe` | 23912.1 | 0.315/5、0.642/10、0.866/14 |
+| 3 | `9d49f18d-c540-48b0-bd20-3ca38fd98811` | 21483.9 | 0.000/1、0.323/6、0.652/11 |
+| 4 | `5de4c8bf-5ae9-4e81-8282-c9b145b036c6` | 19913.5 | 0.316/5、0.640/10、0.740/11 |
+| 5 | `31621a0f-1393-4c75-83a3-ed1e5c54a42c` | 18641.1 | 0.000/1、0.427/7、0.527/8 |
+
+首组无故障对照 `3efeca23-5b5c-4a62-bac3-4ae6be11737a` 退出 1，整组未通过。A 播放验证已完成，在选 B 时 A 的时间范围从 21.309305–301.309305 恢复为 21.31–301.51 秒。渲染端序号 141 为 `timeline.changed`，142 为 ready 阶段撤销，143 刷出变化前已提交的帧，144 为会话取消，145 才进入 B。按原有全程时间轴规则，监督器在 141 就停止。仅对这个无故障对照的 A 允许上述退出顺序，动作前变化、跨变更拼接、新帧或缺失撤销仍失败。实际重测 `99df74e4-c380-4c0e-8ef1-7d7ca3143bbc` 通过，渲染器时间依次为动作前 60330.8 ms、范围变化 60934.6 ms、取消 60957.7 ms，B 首帧耗时 25286.4 ms。
+
+默认九项短套件通过。worker-exit 故意退出，底层任务为 crashed，未执行应用正常清理，Job 与监听回收另核对。正文停滞如期触发 map-assets 阶段 LOAD_TIMEOUT，经 UI 重试成功。timeout-evidence（`f76ef68d-7320-4a6c-8f5a-b77b768d8c27`）保留 stalled 和退出码 1。Edge 打开报告及其事件链接，确认可查 `headers`、系统回退请求 `1-23:2`、收取 0 字节及 shutdown 释放。首帧前没有有效播放进度。复核发现快照按场匹配遗漏 runId，修正后独立复跑 `a2a18404-ab3b-4bf1-9c85-9808b61196a1`。快照中的请求 `1-23:2` 为 pending，任务在关闭时释放，应用清理完成，原始材料复算通过。
+
+### 最终组
+
+同一内部包先做上述无注入对照，再完整跑五轮。六轮均退出 0，应用清理完成，监听关闭，版本首尾和跨轮一致。五次注入均命中 `1-23`，旧场取消后按 `selection-released` 释放一次。两场输入、来源与代次同首组。另从共享摘录逐项核对真实提交、有效画面、下载和解码、推进点及 UI 读数，五轮的 B 画面都有变化。表中 UI 为左值整数秒，B 的右值均为 267 秒。
+
+| 轮次 | runId | B 首帧 ms | 回放秒数 / 提交序号 | UI |
+| --- | --- | ---: | --- | --- |
+| 1 | `a0f5958d-2c23-4885-b862-b204eae27c7d` | 26706.5 | 0.367/6、0.932/14、1.168/18 | 1 → 2 |
+| 2 | `75d6b04d-5d14-42e4-a27a-3490b1bdae14` | 21110.2 | 0.000/1、0.331/6、0.431/7 | 0 → 1 |
+| 3 | `602b128c-2a91-43f6-908b-c39ee25d7583` | 42337.7 | 0.000/1、0.529/8、0.664/11 | 0 → 2 |
+| 4 | `f89095ea-ce69-4ce2-8758-5a3dbfb47365` | 19809.6 | 0.000/1、0.424/7、0.654/11 | 0 → 1 |
+| 5 | `7310ea5a-09a3-430a-84b0-d3c328c34522` | 18664.3 | 0.000/1、0.423/7、0.691/11 | 0 → 1 |
+
+### 独立审阅后的定向验证
+
+收紧 UI 时钟取样为读取时刻紧邻的两条同场记录，旧场专属请求在收尾开始时就必须结束。补齐监督器先停止时的首发原因与进度。49 项自动化测试通过。重新检查九项套件和最终组原始数据，结论不变。以下三项使用同一内部包和最新外部脚本重新验证。
+
+| 用例 | runId | 实际结果 |
+| --- | --- | --- |
+| timeout-evidence | `000cde75-da28-4ab5-91f4-df7a44181937` | headers，系统回退请求仍为 pending，底层退出 1，按预期留证和清理 |
+| select-while-loading | `1ba94089-07f1-4b54-b128-257ca715c8c6` | 退出 0，清理完成 |
+| select-after-ready | `7277ba9b-62b5-484a-828c-2594e4de0e9b` | 退出 0，清理完成 |
+
+### 首发失败边界复核
+
+PR 审查指出同批日志中故障之后的推进可能进入失败快照。新增回归先在旧实现复现了快照取到 2 秒而非 1 秒，再将快照截到首条失败信号，捕获异常时不再刷新日志。即使接收时刻相同，也用渲染器序号区分后续进展。51 项自动化测试通过。另跑 `timeout-evidence`（`e9f0622d-4e17-4f16-9e3d-9150e606cc50`），快照记录序号 86 和 `1-23:2` 等待响应头，保留底层退出 1。
+
+### 托管 Windows 的时钟读数复核
+
+[7761eb7 的 Windows 作业](https://github.com/A158Coke/WotbTools/actions/runs/49738094226/job/153220469721) 在 import-and-play 的 clock-label 失败。原始窗口取得 0.211/4、0.311/5、0.411/6，末点核验期间又观察到 0.631/9，已跨 0.5 秒边界。15 秒预算内未取得下一次 UI 读数，后续事件达到 4.125/47。没有足够证据判断当时页面显示值或调度延迟的根因。
+
+将可见标签和末点年龄合为一次页面读取，若左值已变就复用这次观测。仍需跨界、紧邻时间样本与总时长一致。未取得读数、等待后续采样与边界未到分别记录。保留 30 秒原始时钟和 15 秒 UI 预算。52 项自动化测试通过。用同一内部包定向实跑 import-and-play（`5f9d2871-f813-4d40-a83b-52c3a82cf8d6`）和 select-while-loading（`48198154-d91d-4175-b476-8988a4f13b90`），均退出 0 且清理完成。本机结果不替代最新提交的托管 Windows 作业。
+
+### 进入 3D 的点击回执
+
+[73d629d8 的 Windows 作业](https://github.com/A158Coke/WotbTools/actions/runs/49740668488/job/153229839666) 在 import-and-play 的 open-3d 阶段超时。最后一次已读事件为渲染器序号 12。其后写入的 31、32、40 分别记录第 5 份的选择请求、提交和摘要一致，监督器在动作前最后一次已读心跳之后约 19.3 秒就收到了这三条记录。旧脚本仍等待点击回执，未进入选场核验。停止时仍在 replay-parse，不能据此判断当时首帧或播放能否成功，也未确定回执延迟的底层原因。
+
+本机以合入 main 的 73d629d8 重建内部包，前端和 WASM 摘要与该作业一致，内部包摘要为 `6ae661f20567d45a3b9f380b4353f347135bef53a5664b9b0ec84051f895987a`。原脚本一次未复现。用上述事件顺序构造回执超时，原逻辑失败，修正后通过。迟到、重复、错误身份、缺少提交、取消、加载失败及其它异常仍拒绝通过。
+
+- 同包实跑导入播放 `9ddb4889-5c57-4632-aaef-88955e01acbe` 和加载中切场 `e44e3727-a42a-47cc-9b20-419c648b339b` 均退出 0。
+- 另做一次受控验证 `f33291e3-8905-40aa-b3c2-46c61904171d`。真实点击一次并取得实测摘要后，由临时测试探针模拟点击回执超时。序号 8、9、17 满足条件，实际模式、选场、地图、首帧、时钟、暂停恢复和清理均通过。探针已移除，此项只证明判定分支，未复现托管机器的调度延迟。
+
+### 受控退出与采样通道
+
+[c5268d9 的 Windows 作业](https://github.com/A158Coke/WotbTools/actions/runs/49744208047/job/153240115464) 在 worker-exit 收到 windows-disconnected，约 38 ms 后任务结束，Playwright 进程退出码 1，监听已关闭。未执行后续导入和切场。旧诊断包没有退出标记原件，无法单靠退出码追认本次通过。
+
+在进程测试中延后确认，旧助手已提前关闭 Job。关闭 Job 会终止采样器，监督器可能先收到采样管道断开。仅在 worker-exit 用例中加入有界确认，保留先前的异常和非预期采样中断，未确认 Job 正常关闭时拒绝通过。新增摘录保留退出码和管道断开事件。修正后进程测试通过。本机同包三轮 worker-exit 均保留 crashed、退出码 1 和 job-closed，三轮均是 host-disconnected 先到，正常 startup 另测通过。
+
+### 软件窗口合成对照
+
+[0cb3b9f 的 Windows 作业](https://github.com/A158Coke/WotbTools/actions/runs/49746722767/job/153248327563) 通过启动、worker-exit 与导入播放，在加载中切场等待注入约 90 秒后失败。第一场仍为 replay-parse，未到达地图注入点。随后发生 LOAD_TIMEOUT，距离选择约 120.2 秒。此前导入播放的首次 worker 往返约 23.7 秒，pitchLimits 等待约 31.2 秒，第二次 worker 往返约 16.3 秒。未查明其中各因素对第一场超时的贡献。
+
+用前述 `6ae661f2` 内部包和相同公开回放做两次新 profile 对照。启动进程分配四个逻辑处理器，实测 GPU 进程独立使用全部 14 个逻辑处理器，优先级 AboveNormal。故障命中所在秒采到的 GPU 进程累计 CPU 时间如下。两轮实际 WebGL 均为 SwiftShader，B 画布 944×593，均完成切场和清理。
+
+| 窗口合成 | runId | GPU 进程累计 CPU 秒 |
+| --- | --- | ---: |
+| 默认 | `4fa6e731-f417-41a5-98f1-6c1c71df20a7` | 19.59 |
+| `--disable-gpu-compositing` | `b556bea8-956c-4b68-8e43-a4eb9de53f76` | 0.58 |
+
+这是两次本机阶段观测，不可推及整场性能。另试过强制限制整个 Job 的处理器范围，默认组启动截图失败，软件合成组在首帧阶段无响应，已撤销这一实验限制。仅在内部交互的 `--software` 模式切换窗口合成方式，保留真实 WebGL、产品加载保护、采样和所有期限。诊断另保留断言之后才到达的加载错误。新旧合成设置分组记录。
+
+以 `73d629d8` 内部包、不限制 CPU、启用软件窗口合成重新执行一组。六轮都核对合成开关、实际 SwiftShader、相同资产首尾摘要、监听关闭和清理，退出码均为 0。五次注入都命中 1-23 并以 selection-released 释放一次，A/B 的来源、输入及代次与首组相同。
+
+| 用例 | runId | B 首帧 ms | 回放秒数 / 提交序号 |
+| --- | --- | ---: | --- |
+| 无故障对照 | `b88d34e7-4bd4-4fec-bf85-b7a2d0353a33` | 19158.0 | 0.500/5、1.000/10、1.400/14 |
+| 1 | `dd19aa3d-2bb0-499a-8dae-2b0ffc846a5a` | 19352.1 | 0.400/5、0.800/9、1.200/13 |
+| 2 | `42127c77-31fd-4b34-a795-221f295ac208` | 19908.2 | 0.800/9、1.200/13、1.600/17 |
+| 3 | `cd2ea2ba-9b46-41de-828a-6ebb427cbdac` | 20450.4 | 0.800/9、1.200/13、1.700/18 |
+| 4 | `9b8cf7de-e365-4f94-b095-408828dd06ce` | 20345.5 | 0.600/7、1.000/11、1.400/15 |
+| 5 | `77ec2b90-f899-4808-88b4-f7f0b963284e` | 23292.6 | 0.500/6、1.000/11、1.400/15 |
+
+[28750b6 的 Windows 作业](https://github.com/A158Coke/WotbTools/actions/runs/49750770176/job/153261615756) 在构建前的 worker 进程测试超过 30 秒，未启动回放。旧测试将 PowerShell 冷启动和退出检查放在同一计时内，没有记录具体耗时阶段。修正后与其他系统进程测试串行执行，分开设置启动和退出预算。直接断言启动、退出码和助手收到确认的回执顺序，取消固定半秒等待。实跑 worker-exit（`098f8f46-4614-4ceb-812e-4b3dad5d3c35`）收到退出码 1 的确认和 job-closed，桌面测试 122 项通过。
+
+### 本次复跑命令
+
+按[准备环境](../../../desktop/windows-automation.md#准备环境)构建一次。常规 CI 保持九项单跑、零自动重试。以下是本次修正后 PowerShell 7 的一次性验收，先做无故障对照，再跑固定五轮。保留失败轮和各轮退出码，所有轮次共用一台机器。每次独立实验使用新的目录。
+
+```powershell
+npm --prefix desktop/windows run test:e2e -- --build "$root/internal" --out "$root/suite1" --software
+if ($LASTEXITCODE) { throw "Short suite failed" }
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$group = Join-Path $root '1272-final'
+New-Item -ItemType Directory $group | Out-Null
+$rows = foreach ($i in 6,1,2,3,4,5) {
+  $case = if ($i -eq 6) { 'select-after-ready' } else { 'select-while-loading' }
+  $out = Join-Path $group "round-$i"
+  npm --prefix desktop/windows run test:e2e -- --build "$root/internal" --out $out --case $case --software *> "$group/$i.log"
+  $exitCode = $LASTEXITCODE
+  $r = $s = $config = $null
+  try {
+    $r = Get-Content "$out/evidence/$case/*/result.json" -Raw | ConvertFrom-Json
+    $s = Get-Content "$out/evidence/$case/*/summary.json" -Raw | ConvertFrom-Json
+    $config = @($s.build, $s.settings, $s.timeouts, $s.machine.cpu, $s.machine.availableProcessors,
+      $s.assets, $r.renderer, $r.selections.replaySha256) | ConvertTo-Json -Depth 6 -Compress
+  } catch { $config = $null }
+  [pscustomobject]@{ round=$i; case=$case; runId=$r.runId; exitCode=$exitCode; config=$config
+    ok=($exitCode -eq 0 -and $r.ok -and $r.cleanup -and $r.renderer -match 'SwiftShader' -and
+      $s.assets.digest -and $s.build.packageSha256 -and $config -and $r.selections.Count -eq 2 -and
+      ($i -eq 6 -or ($r.faultStatus.hit -and $r.faultStatus.released))) }
+}
+$rows | ConvertTo-Json | Set-Content "$group/rounds.json"
+if ($rows.Where({ !$_.ok }).Count -or ($rows.config | Sort-Object -Unique).Count -ne 1 -or
+    ($rows.runId | Sort-Object -Unique).Count -ne 6) { throw 'Unverified switch group' }
+```

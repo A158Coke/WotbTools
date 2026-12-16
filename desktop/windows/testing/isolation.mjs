@@ -81,10 +81,11 @@ export function isolatedEnv(dir) {
   return env
 }
 
-export function launchJob(dir, executable, entry, onMessage, onExit, playwright = false) {
+export function launchJob(dir, executable, entry, onMessage, onExit, interaction = null) {
   const helper = spawn(winps, [...flags, '-File', join(import.meta.dirname, 'windows-job.ps1'),
     '-Supervisor', String(process.pid), '-Executable', executable, '-Entry', entry, '-TaskFile', join(dir, 'task.private.json'),
-    ...(playwright ? ['-Playwright'] : [])],
+    ...(interaction ? ['-Playwright'] : []),
+    ...(interaction?.name === 'worker-exit' ? ['-WaitForExitAck'] : [])],
   { stdio: 'pipe', cwd: dir, windowsHide: true, env: isolatedEnv(dir) })
   const lines = createInterface({ input: helper.stdout })
   helper.stdin.on('error', () => {}) // A closed pipe is independently handled by 'close'.
@@ -95,6 +96,7 @@ export function launchJob(dir, executable, entry, onMessage, onExit, playwright 
   helper.once('error', () => onExit('job-start'))
   helper.once('close', code => onExit(code === 0 ? 'job-closed' : 'job-error'))
   return () => {
+    if (helper.stdin.writableEnded) return
     helper.stdin.end('close\n')
     const deadline = setTimeout(() => helper.kill(), 3000)
     deadline.unref()
