@@ -16,7 +16,7 @@ from cloud_assets import (
     PROBE_LIMIT, SMALL_LIMIT, Snapshot, small_image, valid_path,
 )
 from web_bindings import (
-    activate_state, binding, ensure_layout, existing_markers, marker_payload, web_bindings, write_state,
+    activate_state, binding, ensure_layout, existing_markers, marker_payload, PublishedBinding, web_bindings, write_state,
 )
 
 SITE = "https://wotbtools.com"
@@ -76,13 +76,13 @@ def validate_manifest(stamp, manifest_bytes):
 
 
 class FrozenSnapshot(Snapshot):
-    def __init__(self, index, objects, pin):
+    def __init__(self, index, objects, pin, activation=None):
         super().__init__(index)
-        self.objects = objects
-        self.pin = pin
+        self.objects, self.pin, self.activation = objects, pin, activation
 
     def signature_for_files(self):
-        return super().signature_for_files(), self.index.with_suffix(".sha256").read_bytes()
+        state = self.activation.signature() if self.activation else None
+        return super().signature_for_files(), self.index.with_suffix(".sha256").read_bytes(), state
 
     def load(self):
         raw = self.index.read_bytes()
@@ -115,6 +115,8 @@ class FrozenSnapshot(Snapshot):
         version = json.loads(stamp)
         public = {k: version[k] for k in (*IDENTITY, "game_version", "variant", "tank_count", "generated", "status")}
         public.update(id=key, label=self.pin["WEB_LABEL"], min_client=version.get("min_client"))
+        if self.activation:
+            self.activation.validate(public, fingerprint)
         return {"schema": 2, "share": data["share"], "web_prefix": prefix, "row": public,
                 "local_images": image is not None,
                 "fingerprint": fingerprint, "files": {prefix + k: v for k, v in objects.items()}}
@@ -123,10 +125,13 @@ class FrozenSnapshot(Snapshot):
 class MultiFrozenSnapshot(Snapshot):
     """Serve several independently pinned frozen releases through one generation gateway."""
 
-    def __init__(self, bindings, objects):
+    def __init__(self, bindings, objects, activations=None):
         super().__init__(bindings[0][1])
-        self.children = [(f"v/{pin['WEB_DATASET']}/", FrozenSnapshot(index, objects, pin))
-                         for pin, index in bindings]
+        activations = activations or {}
+        self.children = [
+            (f"v/{pin['WEB_DATASET']}/", FrozenSnapshot(index, objects, pin, activations.get(pin["WEB_DATASET"])))
+            for pin, index in bindings
+        ]
 
     def signature_for_files(self):
         signatures = []
@@ -439,6 +444,16 @@ def readiness(base, pin):
             "bindings": {key: rows[key]["release"] for key in keys}}
 
 
+def serve_snapshot(root, pin_path, index, objects):
+    primary, *extras = web_bindings(pin_path)
+    if not extras:
+        return FrozenSnapshot(index, objects, primary[2])
+    bindings = [(primary[2], index)]
+    bindings.extend((pin, index.parent / path.stem / "index.json") for path, _, pin in extras)
+    activations = {pin["WEB_DATASET"]: PublishedBinding(root, pin_path.stem, path.stem) for path, _, pin in extras}
+    return MultiFrozenSnapshot(bindings, objects, activations)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("serve", "publish", "check", "migrate"))
@@ -472,13 +487,9 @@ def main():
         fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
         publish(args.root, args.index, args.pin, args.expect, args.previous_local, args.rollback_default)
     else:
-        bindings = [(pin, args.index if path == args.pin else args.index.parent / path.stem / "index.json")
-                    for path, raw, pin in web_bindings(args.pin)]
         with AssetServer(("0.0.0.0", 8136), args.index, 16) as server:
             server.small_origin = SmallAssetOrigin(args.root)
-            server.snapshot = (FrozenSnapshot(bindings[0][1], server.small_origin, bindings[0][0])
-                               if len(bindings) == 1 else
-                               MultiFrozenSnapshot(bindings, server.small_origin))
+            server.snapshot = serve_snapshot(args.root, args.pin, args.index, server.small_origin)
             server.serve_forever()
 
 

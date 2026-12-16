@@ -25,6 +25,7 @@ services:
     volumes:
       - ./cloud:/opt/cloud:ro
       - /srv/wotb-cloud-assets/g2:/srv/wotb-cloud-assets/g2:ro
+      - /srv/wotb-assets/web-views:/srv/wotb-assets/web-views:ro
       - /srv/wotb-assets/diffs/input-objects/v1:/srv/wotb-assets/diffs/input-objects/v1:ro
     restart: unless-stopped
     logging:

@@ -256,6 +256,35 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.out.read_bytes(), original)
         self.assertEqual(marker.read_bytes(), activation)
 
+    def test_gateway_refuses_restarted_extra_with_unpublished_identity(self):
+        private = self.index.parent
+        index, pin, _ = extra_fixture(self.root, private)
+        objects = web.SmallAssetOrigin(self.root)
+        gateway = web.serve_snapshot(self.root, self.pin, self.index, objects)
+        self.assertIn("v/previous/", gateway.read()["failed_prefixes"])
+
+        web.publish(self.root, self.index, self.pin, "", "")
+        self.assertEqual(gateway.read()["rows"]["previous"]["release"], "frozen-previous")
+        current_index, current_pin = index.read_bytes(), pin.read_bytes()
+
+        next_index, next_pin, _ = extra_fixture(self.root, private / "replacement", release="next")
+        index.write_bytes(next_index.read_bytes())
+        index.with_suffix(".sha256").write_text(web.checksum(index))
+        pin.write_bytes(next_pin.read_bytes())
+        restarted = web.serve_snapshot(self.root, self.pin, self.index, objects)
+        view = restarted.read()
+        self.assertNotIn("previous", view["rows"])
+        self.assertNotIn("v/previous/model.glb", view["files"])
+        self.assertIn("v/previous/", view["failed_prefixes"])
+        self.assertEqual(view["rows"]["supertest"]["release"], "frozen")
+
+        index.write_bytes(current_index)
+        index.with_suffix(".sha256").write_text(web.checksum(index))
+        pin.write_bytes(current_pin)
+        recovered = web.serve_snapshot(self.root, self.pin, self.index, objects).read()
+        self.assertEqual(recovered["rows"]["previous"]["release"], "frozen-previous")
+        self.assertNotIn("v/previous/", recovered["failed_prefixes"])
+
     def test_rollback_cannot_retain_a_different_or_revoked_binding(self):
         self.index.unlink()
         published = json.loads(self.out.read_bytes())

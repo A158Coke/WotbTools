@@ -66,6 +66,29 @@ def marker_payload(row, index_sha=None):
     return (json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n").encode()
 
 
+class PublishedBinding:
+    def __init__(self, root, generation, name):
+        self.view = root / "web-views" / generation
+        self.name = name
+
+    def signature(self):
+        # One resolved state supplies both the catalog and its marker.
+        current = (self.view / "current").resolve(strict=True)
+        require(current.parent == (self.view / "states").resolve(), "invalid Web activation state")
+        return current
+
+    def validate(self, snapshot, index_sha):
+        state = self.signature()
+        catalog = json.loads((state / "versions.json").read_bytes())
+        selected = [row for row in catalog["datasets"] if row["id"] == snapshot["id"]]
+        require(catalog["schema"] == 1 and len(selected) == 1, "published Web binding missing")
+        marker = json.loads((state / "bindings" / self.name).read_bytes())
+        for field in ("release", "manifest_sha256", "content_digest", "label", "status"):
+            require(marker[field] == selected[0][field] == snapshot[field], "published Web binding differs")
+        if "index_sha256" in marker:
+            require(marker["index_sha256"] == index_sha, "published Web index differs")
+
+
 def existing_markers(out):
     bindings = out.parent / "current" / "bindings"
     return {path.name: path.read_bytes() for path in bindings.glob("*") if path.is_file()}
