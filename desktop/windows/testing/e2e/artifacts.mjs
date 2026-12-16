@@ -30,6 +30,7 @@ export async function capture(page, dir, name) {
   for (const selector of [
     '[data-testid=scene3d-error] .scene-status-card', '[data-testid=scene3d-loading] .scene-status-progress',
     '[data-testid=replay3d-root] [data-test=pb-controls]', '.workspace-capabilities', '[data-testid=file-uploader-empty]',
+    '[data-testid=analysis-failure]', '#armor-model-btn', '[data-testid=map-back]', '.vd-state button',
   ]) {
     const element = page.locator(selector)
     if (!(await element.isVisible().catch(() => false))) continue
@@ -48,11 +49,13 @@ export async function capture(page, dir, name) {
 
 export function failureContext(events) {
   const latest = name => events.findLast(row => row.event === name)
-  const current = latest('selection.requested')
+  const current = latest('subject.started') ?? latest('selection.requested')
   const belongs = current ? belongsTo(current) : () => false
   const observed = name => events.findLast(row => row.event === name && belongs(row))
   return {
     lastEvent: events.at(-1)?.event ?? null, at: events.at(-1)?.utc ?? null,
+    ...(current?.subjectId && { subjectId: current.subjectId, subjectKind: current.subjectKind,
+      lastStage: events.findLast(r => r.producer === 'renderer' && r.sessionEpoch === current.sessionEpoch)?.event }),
     selectionId: current?.selectionId ?? null, sourceId: current?.sourceId ?? null, attempt: current?.attempt ?? null,
     sessionEpoch: current?.sessionEpoch ?? null, rendererEpoch: current?.rendererEpoch ?? null,
     expectedSha256: current?.payload.expectedReplaySha256 ?? null,

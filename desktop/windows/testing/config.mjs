@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { openSync, readFileSync, closeSync, fstatSync, statSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { validateReplaySelection, MAX_REPLAY_FILE_BYTES } from '../../../frontend/src/utils/replayUpload.ts'
-import { validConfig } from './contracts.mjs'
+import { validConfig, validateScenario } from './contracts.mjs'
+import scenarios from './scenarios/registry.cjs'
 
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 export function readJson(file, limit = 1024 * 1024) {
@@ -22,8 +23,27 @@ function inspect(file) {
   }
 }
 
+function scenarioConfig(config, base) {
+  validateScenario(config)
+  const { runRoot, internalBuild, ...task } = config
+  const inputs = (task.files ?? []).map(item => {
+    const file = { ...item, path: resolve(base, item.path) }
+    const metadata = inspect(file)
+    if (metadata.size !== item.size) throw new Error('input-size')
+    return { ...file, ...metadata }
+  })
+  if (!validateReplaySelection(inputs).valid) throw new Error('invalid-replay-selection')
+  if (inputs.length) {
+    const keys = inputs.map(f => JSON.stringify([f.name, f.size, f.lastModified]))
+    if (new Set(keys).size !== inputs.length) throw new Error('ambiguous-import')
+    task.files = inputs.map(({ inputId, size, sha256 }) => ({ inputId, size, sha256 }))
+  }
+  return { runRoot: resolve(base, runRoot), internalBuild: resolve(base, internalBuild), inputs, task }
+}
+
 export function loadConfig(filename) {
   const config = readJson(filename)
+  if (config.schemaVersion === 2) return scenarioConfig(config, dirname(resolve(filename)))
   if (!validConfig(config)) {
     const { instancePath, keyword } = validConfig.errors[0]
     throw new Error('invalid-config ' + instancePath + ' ' + keyword)
@@ -65,6 +85,7 @@ export function loadConfig(filename) {
 }
 
 export function schedule(task) {
+  if (task.schemaVersion === 2) return scenarios.subjects(task).map((t, i) => ({ subjectId: t.id, selectionId: i + 1 }))
   return Array.from({ length: task.rounds * task.order.length }, (_, index) => {
     const position = index % task.order.length
     const inputId = task.order[position]

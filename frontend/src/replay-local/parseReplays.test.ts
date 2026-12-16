@@ -48,6 +48,32 @@ describe('parseReplayFiles', () => {
     expect(w.terminate).toHaveBeenCalled()
   })
 
+  it.each(['unknown', 'early', 'duplicate', 'bad-index', 'done-twice'])('rejects malformed worker sequence %s', async mode => {
+    const item: ParseMessage = { type: 'file', index: mode === 'bad-index' ? 1 : 0,
+      file: { name: 'a.wotbreplay', result: null, error: 'bad' } }
+    const done: ParseMessage = { type: 'done' }
+    const worker = stubWorker(() => {
+      if (mode === 'unknown') return [{ type: 'progress' } as unknown as ParseMessage]
+      if (mode === 'early') return [done]
+      if (mode === 'duplicate') return [item, item, done]
+      return [item, done, done]
+    })
+    __setParseWorkerFactoryForTest(() => worker as unknown as Worker)
+    await expect(parseReplayFiles([file('a.wotbreplay')])).rejects.toThrow('worker-protocol')
+    expect(worker.terminate).toHaveBeenCalledOnce()
+  })
+
+  it('does not create a worker after cancellation during File.arrayBuffer', async () => {
+    const input = file('a.wotbreplay')
+    const factory = vi.fn()
+    __setParseWorkerFactoryForTest(factory)
+    const controller = new AbortController()
+    const pending = parseReplayFiles([input], { signal: controller.signal })
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(factory).not.toHaveBeenCalled()
+  })
+
   it('已取消的 signal 不启动 Worker', async () => {
     const factory = vi.fn()
     __setParseWorkerFactoryForTest(factory)

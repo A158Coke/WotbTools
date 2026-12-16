@@ -13,7 +13,8 @@ function checkPublicApp(app) {
   }
   const assets = join(app, 'ui', 'assets')
   for (const file of readdirSync(assets)) {
-    if (file.endsWith('.js') && /wotbReplayLab|local-replay-test-capability|replay-lab:/.test(readFileSync(join(assets, file), 'utf8'))) {
+    const internal = /wotbReplayLab|local-replay-test-capability|replay-lab:|subject\.terminal|holdWorker|worker\.terminated|compare\.stopped|map\.settled|armor\.settled/
+    if (file.endsWith('.js') && internal.test(readFileSync(join(assets, file), 'utf8'))) {
       throw new Error('Internal bridge found in public UI: ' + file)
     }
   }

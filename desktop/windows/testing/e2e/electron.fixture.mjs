@@ -4,6 +4,7 @@ import { join, dirname } from 'node:path'
 import { once } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { readJson } from '../config.mjs'
+import scenarios from '../scenarios/registry.cjs'
 import { atomicJson, isolatedEnv } from '../isolation.mjs'
 import { journal, ownsElectron } from './journal.mjs'
 import { capture, diagnostics, failureContext, listening } from './artifacts.mjs'
@@ -15,7 +16,9 @@ async function startup(app, page, dir, events, setup, receipt) {
   const { build } = readJson(join(dir, 'manifest.json'))
   const { internalBuild } = setup.interaction
   receipt.phase = 'workspace-url'
-  await expect(page).toHaveURL(/^wotbtools:\/\/app\/\?view=replay/)
+  const { schemaVersion } = setup.task
+  const { view } = scenarios.route(setup.task)
+  await expect(page).toHaveURL(url => url.protocol === 'wotbtools:' && url.host === 'app' && url.searchParams.get('view') === view)
   receipt.phase = 'runtime-identity'
   const runtime = await app.evaluate(({ app, BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().startsWith('wotbtools://app/'))
@@ -44,16 +47,19 @@ async function startup(app, page, dir, events, setup, receipt) {
   expect(listeners.every(item => ['127.0.0.1', '::1'].includes(item.LocalAddress))).toBe(true)
   receipt.phase = 'frontend-entry'
   await expect(page.locator('script[type=module][src]')).toHaveAttribute('src', '/' + build.frontendEntryFile)
-  receipt.phase = 'file-input'
-  await expect(page.getByTestId('select-files-input')).toHaveAttribute('type', 'file')
+  if (view === 'replay') {
+    receipt.phase = 'file-input'
+    await expect(page.getByTestId('select-files-input')).toHaveAttribute('type', 'file')
+  }
   receipt.phase = 'workspace-ready'
   const ready = await events.wait(0, 'workspace.ready', row => row.payload.manual)
-  expect(ready.payload.authenticated).toBe(false)
+  if (schemaVersion === 1) expect(ready.payload.authenticated).toBe(false)
+  else expect(ready.payload.scenario).toBe(setup.task.scenario)
   receipt.phase = 'startup-image'
   const image = await capture(page, dir, 'startup')
-  expect(image.sha256).toBeTruthy()
+  if (view === 'replay') expect(image.sha256).toBeTruthy()
   const contract = {
-    schemaVersion: 1, runId: setup.runId, launchMode: '_electron.launch', electronPid: runtime.pid,
+    schemaVersion, runId: setup.runId, launchMode: '_electron.launch', electronPid: runtime.pid,
     creationMs: runtime.creationMs, workerPid: process.pid,
     playwright: require('@playwright/test/package.json').version, node: runtime.node, chromium: runtime.chromium,
     electron: runtime.electron, version: runtime.version, source: build.source, packageSha256: build.packageSha256,
@@ -64,7 +70,7 @@ async function startup(app, page, dir, events, setup, receipt) {
   }
   // A fast startup must not finish the test before the cold CIM sampler has identified the client.
   receipt.phase = 'job-sample'
-  const os = journal(dir, setup.runId, 'process-samples.ndjson')
+  const os = journal(dir, setup.runId, 'process-samples.ndjson', schemaVersion)
   await os.wait(0, 'process.sample', row => ownsElectron(row.payload, contract), 60000)
   atomicJson(join(dir, 'startup-contract.json'), contract)
   return contract
@@ -82,8 +88,8 @@ export async function withElectron(perform) {
   const dir = dirname(taskFile)
   const setup = readJson(taskFile)
   const { internalBuild, name, software } = setup.interaction
-  const events = journal(dir, setup.runId)
-  const receipt = { schemaVersion: 1, runId: setup.runId, name, outcome: 'failed', phase: 'startup' }
+  const events = journal(dir, setup.runId, 'events.ndjson', setup.task.schemaVersion)
+  const receipt = { schemaVersion: setup.task.schemaVersion, runId: setup.runId, name, outcome: 'failed', phase: 'startup' }
   let app, page, contract, logs = []
   try {
     app = await electron.launch({
@@ -103,7 +109,7 @@ export async function withElectron(perform) {
       process.exit(86)
     }
     const files = readJson(join(dir, 'input-map.private.json'))
-    await perform({ page, events, receipt, files, dir, software })
+    await perform({ page, events, receipt, files, dir, software, task: setup.task })
     receipt.outcome = 'passed'
   } catch (error) {
     const records = events.since(0)

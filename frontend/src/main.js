@@ -33,7 +33,8 @@ async function bootstrap() {
   if (import.meta.env.MODE === 'windows-testing') {
     const { connectReplayLab } = await import('./testing/bridge.js')
     const { createReplayAutomation } = await import('./testing/replayAutomation.js')
-    await connectReplayLab(createReplayAutomation)
+    const { start } = await import('./testing/scenarios/lab.js')
+    await connectReplayLab(createReplayAutomation, start)
   }
   if (!isAndroidApp() && hasAuthReturn()) await useAuth().initPromise
 

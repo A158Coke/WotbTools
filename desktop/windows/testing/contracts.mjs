@@ -1,4 +1,5 @@
 import Ajv from 'ajv'
+import scenarios from './scenarios/registry.cjs'
 
 // JSON Schema shared by the CLI, the external writer, and offline recovery.
 const object = (properties, required = Object.keys(properties)) => ({
@@ -71,7 +72,44 @@ export const statusSchema = object({
   completed: integer(0, 10000), total: count, heartbeatMs: integer(1000, 86400000),
 })
 const ajv = new Ajv({ useDefaults: true, ownProperties: true })
+const v2 = { const: 2 }
+const commonOptions = Object.fromEntries(['runRoot', 'internalBuild', 'mode', 'activityPolicy', 'authMode',
+  'cachePolicy', 'viewport', 'sampleMs', 'telemetryMiB', 'cacheMiB'].map(key => [key, configSchema.properties[key]]))
+const requestFault = object({
+  kind: { enum: ['headers-pending', 'body-stalled', 'fail-once'] },
+  selectionId: count, attempt: integer(1, 100, 1), assetPath: configSchema.properties.fault.properties.assetPath,
+  side: { enum: ['from', 'to'] },
+}, ['kind', 'selectionId', 'assetPath'])
+const scenarioValidators = new Map(Object.entries(scenarios.registry).map(([scenario, spec]) => {
+  const options = scenario === 'batch-parse' ? {} : scenario === 'version-compare' ? { fault: requestFault } : {
+    ...(scenario === 'map-viewer' && { quality: choice('high', 'low', 'mid', 'ultra') }),
+    staticMs: integer(1000, 60000, 5000), fault: requestFault,
+  }
+  const schema = object({
+    ...commonOptions, ...options, ...spec.properties,
+    schemaVersion: v2, scenario: { const: scenario }, controlMode: choice('automatic', 'ui'),
+    timeouts: { default: {}, ...object({ startupMs: budget(120000), loadHardMs: budget(180000),
+      hostHeartbeatMs: budget(30000), shutdownMs: budget(15000) }, []) },
+  }, ['schemaVersion', 'scenario', 'runRoot', 'internalBuild', ...spec.required])
+  return [scenario, ajv.compile(schema)]
+}))
+export function validateScenario(config) {
+  const validate = scenarioValidators.get(config.scenario)
+  if (!validate) throw new Error('unsupported-scenario')
+  if (!validate(config)) throw new Error('invalid-config ' + validate.errors[0].instancePath + ' ' + validate.errors[0].keyword)
+  const subjects = scenarios.subjects(config)
+  if (new Set(subjects.map(t => t.id)).size !== subjects.length) throw new Error('duplicate-subject')
+  const fault = config.fault
+  if (fault?.assetPath && (fault.assetPath.includes('..') || fault.selectionId > subjects.length ||
+      (config.scenario === 'version-compare') !== !!fault.side)) throw new Error('invalid-fault')
+  scenarios.registry[config.scenario].validate?.(config)
+}
+const v2Owner = {
+  subjectKind: maybe({ enum: Object.keys(scenarios.registry) }), subjectId: maybe(id),
+  side: maybe({ enum: ['from', 'to'] }),
+}
+export const validScenarioEvent = ajv.compile(object({ ...eventSchema.properties, schemaVersion: v2, ...v2Owner }))
 export const validConfig = ajv.compile(configSchema)
-export const validCommand = ajv.compile(commandSchema)
+export const validCommand = ajv.compile(object({ ...commandSchema.properties, schemaVersion: { enum: [1, 2] } }))
 export const validEvent = ajv.compile(eventSchema)
-export const validStatus = ajv.compile(statusSchema)
+export const validStatus = ajv.compile(object({ ...statusSchema.properties, schemaVersion: { enum: [1, 2] } }))

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 2,
+  "internalBuild": "./internal",
+  "runRoot": "./runs",
+  "targets": [
+    {
+      "id": "summary",
+      "kind": "summary"
+    }
+  ],
+  "timeouts": {
+    "loadHardMs": 480000
+  },
+  "from": {
+    "manifestSha256": "d1bae5b92bb826225d10e78bad70550388de91331821d74b50bc1ecb7bde6942",
+    "release": "11.22.0_1-20261211-modelparts1",
+    "dataset": "11.22.0_1",
+    "contentDigest": "sha256:284e0e2a622ebc2b652044987d1bf8707cbbd8d83ee75438dfeaa9694100d0cb"
+  },
+  "scenario": "version-compare",
+  "to": {
+    "manifestSha256": "621c78c7c1400b4a9b3a4d5a014379350bd27aaea0d8510996cec54ad5d28c71",
+    "release": "11.22.0_2-20261211-modelparts1",
+    "dataset": "11.22.0_2",
+    "contentDigest": "sha256:5cb5380d57284bdf6631e7a0201f8f0c008fa6b6c60fac135fbc62f49cd1bfd7"
+  }
+}

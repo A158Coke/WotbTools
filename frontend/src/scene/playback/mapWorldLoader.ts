@@ -11,6 +11,7 @@ import { assembleMapScenery } from './mapAssets.js'
 import { ASSET_CONCURRENCY, createAssetSlots, mapLimit } from './util.js'
 import { assetProvider } from '../assetProvider.js'
 import { replayLab } from '../../testing/bridge.js'
+import { mapObserver } from '../../testing/scenarios/mapObserver.js'
 import { createLoadProgress, readAssetBuffer, withAssetProgress } from '../loadProgress.js'
 import { disposeTexture } from '../materialDispose.js'
 import { decodeTextureFromResponse } from '../textureDecode.js'
@@ -54,6 +55,8 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
     const combinedSignal = anyAbortSignal([current.signal, parentSignal])
     disposeCombinedSignal = combinedSignal.dispose
     const signal = combinedSignal.signal
+    const observation = import.meta.env.MODE === 'windows-testing'
+      ? mapObserver?.world(store, signal, deps.sessionEpoch(), st, slots.counts) : undefined
     const diag = getLoadDiagnostics(parentSignal)
     let sceneryConsumed = false
     let sceneryGltfPromise: Promise<{ gltf: Awaited<ReturnType<typeof parsePlaybackGltf>> | null; error: unknown }> | null = null
@@ -274,6 +277,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
         : Promise.resolve()
 
       const eagerMapPromise = !deferMapTexture ? loadMapTexture() : Promise.resolve()
+      observation?.track(eagerMapPromise, basesPromise, lightingPromise, decalsPromise, iblPromise, destructDocPromise)
 
       const terrainTrackKeys: string[] = []
       try {
@@ -305,6 +309,7 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
       } catch (e) { if (perf && !stale()) perf.event({ stage: 'terrain.load', status: 'fallback' }, diagnosticEpoch); noteAsset('terrain', 'failed', errorMessage(e)) }
       finally { for (const tk of terrainTrackKeys) diag?.finish(tk) }
       if (stale()) return
+      observation?.terrain()
       progress.complete('terrain')
 
       if (Q.groundLayers) try {
@@ -427,8 +432,10 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
         if (grassLoad) await grassLoad
       }
       if (stale()) return
+      observation?.scenery()
       progress.complete('scenery')
     } finally {
+      observation?.done()
       if (!sceneryConsumed && sceneryGltfPromise) {
         void sceneryGltfPromise.then((res) => { if (!sceneryConsumed && res.gltf) deps.disposeObject3D(res.gltf.scene) })
       }

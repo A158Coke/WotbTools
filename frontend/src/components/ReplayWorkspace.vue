@@ -11,6 +11,7 @@ import { useAuth } from '../composables/useAuth.js'
 import { useConfirm } from '../composables/useConfirm.js'
 import { useReplayWorkspace } from '../composables/useReplayWorkspace.js'
 import { replayLab } from '../testing/bridge.js'
+import { batch } from '../testing/scenarios/batch-parse.js'
 import { useNativeReplayImport } from '../composables/useNativeReplayImport.js'
 import { useReplayReloadRestore } from '../composables/useReplayReloadRestore.js'
 import { useReplayKeyMoment } from '../composables/useReplayKeyMoment.js'
@@ -211,13 +212,20 @@ const onboardingWorkspace = {
 
 const SCROLLBAR_RESERVE_CLASS = 'replay-scrollbar-reserve'
 function activateWorkspace() {
+  if (import.meta.env.MODE === 'windows-testing') {
+    batch?.mount({ ingest: files => sourcePicker.value.addDropped(files), clear: onCancelLoading })
+  }
   onboarding?.registerWorkspace(onboardingWorkspace)
   document.documentElement.classList.add(SCROLLBAR_RESERVE_CLASS)
 }
 onMounted(activateWorkspace)
 onActivated(activateWorkspace)
-onDeactivated(() => document.documentElement.classList.remove(SCROLLBAR_RESERVE_CLASS))
+onDeactivated(() => {
+  if (import.meta.env.MODE === 'windows-testing') batch?.leave()
+  document.documentElement.classList.remove(SCROLLBAR_RESERVE_CLASS)
+})
 onUnmounted(() => {
+  if (import.meta.env.MODE === 'windows-testing') batch?.leave()
   releaseShell()
   markDisposed()
   abortDemo()

@@ -1,4 +1,5 @@
 import type { CompareIdentity, CompareMessage, CompareRequest, CompareResponse } from './protocol'
+import { comparisonLab, type ComparisonStage } from '../testing/scenarios/compareObserver.js'
 
 type Resolver = { resolve(value: unknown): void; reject(error: Error): void }
 interface Comparison {
@@ -16,6 +17,7 @@ function stop(comparison: Comparison, error: Error) {
   comparison.worker.terminate()
   for (const { reject } of comparison.pending.values()) reject(error)
   comparison.pending.clear()
+  if (import.meta.env.MODE === 'windows-testing') comparisonLab?.stopped(comparison.worker, comparison.pending.size)
 }
 
 export function cancelVersionComparison() {
@@ -27,6 +29,7 @@ function request(comparison: Comparison, payload: CompareRequest) {
     const id = ++nextId
     const message: CompareMessage = { id, request: payload }
     comparison.pending.set(id, { resolve, reject })
+    if (import.meta.env.MODE === 'windows-testing') comparisonLab?.request(comparison.worker, id, payload)
     comparison.worker.postMessage(message)
   })
 }
@@ -43,6 +46,10 @@ export function computeVersionSummary(origin: string, sides: [CompareIdentity, C
   const worker = new Worker(new URL('./compare.worker.ts', import.meta.url), { type: 'module' })
   const comparison: Comparison = { key, worker, pending: new Map(), summary: Promise.resolve() }
   worker.addEventListener('message', ({ data }: MessageEvent<CompareResponse>) => {
+    if (import.meta.env.MODE === 'windows-testing' && 'stage' in data && typeof data.stage === 'string') {
+      if (comparison.pending.has(data.id)) comparisonLab?.stage(worker, data as ComparisonStage)
+      return
+    }
     const callbacks = comparison.pending.get(data.id)
     if (!callbacks) return
     comparison.pending.delete(data.id)

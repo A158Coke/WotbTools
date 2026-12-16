@@ -3,6 +3,7 @@ import type { installSceneState } from './sceneState.js'
 import * as THREE from 'three'
 import { applySupremacyPointsToStore } from '../supremacyPoints.js'
 import { createFrameMeter } from '../frameMeter.js'
+import { mapObserver } from '../../testing/scenarios/mapObserver.js'
 import { advancePlaybackTime } from '../../utils/playbackClock'
 import { createPerfProbe } from './perfProbe.ts'
 import { addPerfStage } from './perfStages.ts'
@@ -196,6 +197,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       if (S.PERF && S.session.isReadySession()) S.perfProbe.perfFrame(perfT1 - perfT0, perfR0 - terrainFinished, perfR1 - perfR0, S.cameraRuntime.armorStats(), { ...(S.perfStages || {}), cpuFrameMs: perfR1 - cpuStarted, tickMs: tickFinished - cpuStarted, cameraMs: cameraFinished - tickFinished, terrainCheckInclusiveMs: terrainFinished - perfT1, reflectionUpdateMs: mainStarted - reflectionStarted, mainSubmitMs: perfR0 - mainStarted, gpuFrameId, gpu_total_ms: null });
       S.gpu?.recorded(gpuFrameId);
       replayLab?.submitted(S, naturalEnd);
+      if (import.meta.env.MODE === 'windows-testing' && mapMode) mapObserver?.submit(S);
     } catch (error) {
       if (!S.session.handleFirstRenderError(error)) throw error;
     } finally {

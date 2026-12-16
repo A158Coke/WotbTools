@@ -8,6 +8,7 @@ const { createInterface } = require('node:readline')
 const { start } = require('../hosted.cjs')
 const { production } = require('../desktop-config.cjs')
 const { createTransport } = require('./diagnostics/transport.cjs')
+const { route, capabilities } = require('./scenarios/registry.cjs')
 
 const fail = () => app.exit(1)
 process.on('uncaughtException', fail)
@@ -47,7 +48,7 @@ function emit(event, payload = {}, owner = null) {
   send({ producerSeq: ++sequence, producerMonoMs: performance.now(), utc: new Date().toISOString(), event, owner, payload })
 }
 emit('clock.sync')
-const transport = createTransport(task.fault, emit, observations.owner)
+const transport = createTransport(task.fault, emit, observations.owner, task)
 if (task.fault) emit('fault.armed', { ...task.fault })
 
 function close() {
@@ -85,12 +86,16 @@ function attach(siteWindow) {
     if (connected || !owns(event)) throw new Error('unavailable')
     connected = true
     if (pendingCommand) command(pendingCommand)
-    return { runId, task, targets }
+    // File metadata remains inside this instance. It disambiguates identical bytes after FileDrop sorting.
+    const pageTask = task.files ? { ...task, files: inputs.map(({ inputId, size, sha256, name, lastModified }) =>
+      ({ inputId, size, sha256, name, lastModified })) } : task
+    return { runId, task: pageTask, targets, capabilities }
   })
   let reading = false
   ipcMain.handle('replay-lab:read', async (event, inputId) => {
     const input = inputs.find(file => file.inputId === inputId)
-    if (!owns(event) || !connected || stopping || reading || !input || seen.has(inputId) || task.scenario === 'manual') {
+    if (!owns(event) || !connected || stopping || reading || !input || seen.has(inputId) ||
+        task.scenario === 'manual' || task.controlMode === 'ui') {
       throw new Error('unavailable')
     }
     reading = true
@@ -116,7 +121,7 @@ function attach(siteWindow) {
     }
     send(observation)
     const { owner } = observation
-    if (owner && ['session.released', 'selection.cancelled'].includes(observation.event)) {
+    if (owner && ['session.released', 'selection.cancelled', 'subject.terminal', 'map.released', 'armor.released'].includes(observation.event)) {
       transport.abort('selection-released', owner.sessionEpoch)
     }
     const fault = task.fault
@@ -160,7 +165,7 @@ function attach(siteWindow) {
 start({
   desktop: production, visible: task.mode === 'foreground', dataPath: join(dir, 'profile'),
   instance: {
-    appId, ...task.viewport, offscreen: task.mode === 'offscreen',
+    appId, route: route(task), ...task.viewport, offscreen: task.mode === 'offscreen',
     backgroundThrottling: task.activityPolicy === 'product-default',
     preload: join(__dirname, 'preload.cjs'), attach, transport,
   },

@@ -1,9 +1,9 @@
 import { createReadStream } from 'node:fs'
 import { join } from 'node:path'
 import { rawFiles } from './collector.mjs'
-import { validEvent } from '../contracts.mjs'
+import { validEvent, validScenarioEvent } from '../contracts.mjs'
 
-async function* rows(file, gaps) {
+async function* rows(file, gaps, validate) {
   let tail = '', lineNumber = 0
   try {
     for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
@@ -14,7 +14,7 @@ async function* rows(file, gaps) {
         lineNumber++
         let record
         try { record = JSON.parse(line) } catch { /* counted below */ }
-        if (!validEvent(record)) {
+        if (!validate(record)) {
           gaps.add('invalid-record', { lineNumber })
           continue
         }
@@ -33,7 +33,7 @@ export async function* observations(dir, manifest, gap) {
   const cursors = new Map()
   const streams = rawFiles.map(name => rows(join(dir, name), {
     add: (reason, detail) => gap({ reason, name, ...detail }),
-  }))
+  }, manifest.schemaVersion === 2 ? validScenarioEvent : validEvent))
   const pending = await Promise.all(streams.map(stream => stream.next()))
   try {
     for (;;) {

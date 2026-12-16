@@ -4,6 +4,7 @@
  */
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { cancelVersionComparison } from '../version-compare/compareClient.js'
+import { comparisonLab } from '../testing/scenarios/compareObserver.js'
 import { useRoute, useRouter } from 'vue-router'
 import { navigateToDataset } from './useDataVersion.js'
 import { useVersionDiffSelection } from './useVersionDiffSelection.js'
@@ -305,6 +306,7 @@ export function useVersionDiffPage() {
       summaryState.value = 'ready'
       await releaseCheck
       if (request !== loadSummary.seq) return
+      if (import.meta.env.MODE === 'windows-testing') comparisonLab?.summary(data, !releaseMismatch.value.length)
       if (changedTanks.value.length && !releaseMismatch.value.some(identity => identity.side === 'to')) {
         void fetchDatasetParamsFormat(next.to.dataset).then(format => {
           if (request === loadSummary.seq) paramFormat.value = format
@@ -320,6 +322,7 @@ export function useVersionDiffPage() {
       if (request !== loadSummary.seq) return
       summaryError.value = error instanceof Error ? error.message : String(error)
       summaryState.value = 'error'
+      if (import.meta.env.MODE === 'windows-testing') comparisonLab?.failed('comparison-summary')
     }
   }
   loadSummary.seq = 0
@@ -384,6 +387,7 @@ export function useVersionDiffPage() {
       const onlyConfig = onlyPairedConfig(detail.configs)
       if (onlyConfig) topConfigs.value[row.id] = onlyConfig
       statStates.value[row.id] = 'ready'
+      if (import.meta.env.MODE === 'windows-testing') comparisonLab?.detail('tank', detail)
       if (!onlyConfig && needsTopConfig(detail)) {
         await releaseCheck
         if (request !== loadSummary.seq || armorVerification.value !== 'verified') return
@@ -391,7 +395,10 @@ export function useVersionDiffPage() {
         if (request === loadSummary.seq && identity) topConfigs.value[row.id] = identity
       }
     } catch {
-      if (request === loadSummary.seq && statStates.value[row.id] === 'loading') statStates.value[row.id] = 'error'
+      if (request === loadSummary.seq && statStates.value[row.id] === 'loading') {
+        statStates.value[row.id] = 'error'
+        if (import.meta.env.MODE === 'windows-testing') comparisonLab?.failed('comparison-tank')
+      }
     }
   }
 
@@ -428,10 +435,12 @@ export function useVersionDiffPage() {
       .then((detail) => {
         if (request !== mapRequest) return
         mapDialog.value = { ...mapDialog.value, detail: detail as Record<string, unknown>, loading: false }
+        if (import.meta.env.MODE === 'windows-testing') comparisonLab?.detail('map', detail)
       })
       .catch((error) => {
         if (request !== mapRequest) return
         mapDialog.value = { ...mapDialog.value, loading: false, error: error instanceof Error ? error.message : String(error) }
+        if (import.meta.env.MODE === 'windows-testing') comparisonLab?.failed('comparison-map')
       })
   }
 

@@ -7,6 +7,7 @@ import { schedule, readJson, loadConfig } from './config.mjs'
 import { validCommand, validStatus } from './contracts.mjs'
 import { collector, identity } from './diagnostics/collector.mjs'
 import { checkBuild } from './build.mjs'
+import { proof } from './scenarios/proof.mjs'
 import { atomicJson, launchJob, openChannel, prepareDirectory, sharingConflict } from './isolation.mjs'
 import { playbackBudget, sameOwner, Selection } from './evidence.mjs'
 
@@ -15,10 +16,13 @@ const utc = () => new Date().toISOString()
 
 export async function supervise(filename, ready = () => {}, interaction = null) {
   const { runRoot, internalBuild, inputs, task } = loadConfig(filename)
-  const build = checkBuild(internalBuild)
+  const build = checkBuild(internalBuild, task)
+  const { schemaVersion } = task
+  const scenario = schemaVersion === 2 ? proof(task) : null
+  let awaitingSample = false, finalBoundary = null
   const { timeouts } = task
   const caseId = interaction?.name ?? task.scenario
-  const manual = task.scenario === 'manual'
+  const manual = task.scenario === 'manual' || task.controlMode === 'ui'
   if (interaction && !manual) throw new Error('expected-manual-ui')
   const targets = schedule(task)
   const runId = randomUUID()
@@ -29,16 +33,16 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   atomicJson(path('input-map.private.json'), inputs)
   atomicJson(path('task.private.json'), setup)
   atomicJson(path('manifest.json'), {
-    schemaVersion: 1, runId, caseId, task, build, targets, started: utc(), synthetic: !!task.fault,
+    schemaVersion, runId, caseId, task, build, targets, started: utc(), synthetic: !!(task.fault || task.fixture),
     environment: { platform: platform(), os: release(), cpu: cpus()[0]?.model, ramBytes: totalmem(), power: 'unknown' },
     transport: 'wotbtools://app/agent-assets/', webWriteQueue: 'not-applicable', appLoadWatchdogMs: 120000,
     cache: 'fresh-profile; OS, driver and CDN caches uncontrolled',
   })
 
-  const writer = collector(dir, { runId, caseId, telemetryMiB: task.telemetryMiB })
+  const writer = collector(dir, { runId, caseId, schemaVersion, telemetryMiB: task.telemetryMiB })
   const status = {
-    schemaVersion: 1, runId, state: 'preparing', updated: utc(), lastEvent: 'run.started', lastProgress: null,
-    selectionId: null, completed: 0, total: interaction ? 1 : targets.length, reason: null, runExitCode: null, heartbeatMs: timeouts.hostHeartbeatMs,
+    schemaVersion, runId, state: 'preparing', updated: utc(), lastEvent: 'run.started', lastProgress: null,
+    selectionId: null, completed: 0, total: interaction && !scenario ? 1 : targets.length, reason: null, runExitCode: null, heartbeatMs: timeouts.hostHeartbeatMs,
   }
   let selected, job, channel, closeJob, interval, terminal, shutdownDeadline, finalizing = false
   let lastStatus = 0, lastHost, lastRenderer, lastChange, lastSample, clientPid, snapshotBlocked = false
@@ -88,6 +92,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   function stop(outcome, reason = null, code = 1) {
     if (terminal) return
     terminal = { outcome, reason, code }
+    if (scenario && lastRenderer && lastHost && !['crashed', 'stalled'].includes(outcome)) drainPhase = 'sampler'
     const stoppedAt = now()
     if (lastSample !== undefined) sampleAgeAtStopMs = stoppedAt - lastSample
     if (lastHost !== undefined) hostAgeAtStopMs = stoppedAt - lastHost
@@ -117,6 +122,31 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
     status.lastEvent = event
   }
 
+  function completeScenario() {
+    if (!lastSample) { awaitingSample = true; return }
+    const verdict = scenario.result()
+    stop(verdict.outcome, verdict.reason, verdict.code)
+  }
+
+  function acceptScenario(row) {
+    if (scenario.invalid) return stop('incomplete-evidence', scenario.invalid)
+    if (row.event === 'workspace.ready' || row.event === 'subject.started') {
+      transition('loading', row.event)
+      stageDeadline = now() + timeouts.loadHardMs
+    }
+    if (row.subjectId) {
+      if (row.event === 'subject.started') {
+        selected = { owner: identity(row) }
+        status.selectionId = row.selectionId
+        pulse()
+      }
+      status.completed = [...scenario.latest.values()].filter(v => v.terminal).length
+      status.lastEvent = row.event
+      status.lastProgress = { subjectId: row.subjectId, attempt: row.attempt, sessionEpoch: row.sessionEpoch, side: row.side }
+    }
+    if (row.event === 'task.finished' && !manual) completeScenario()
+  }
+
   function acceptRenderer(row) {
     const { event, payload: p } = row
     lastRenderer = now()
@@ -124,8 +154,18 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       samplerReady = true
       pulse()
     }
-    if (event === 'cleanup.disposed') { disposedAt = now(); pulse(); return }
-    if (event === 'cleanup.finished') { cleanup = true; pulse(true); return }
+    scenario?.accept(row)
+    if (event === 'cleanup.disposed') {
+      disposedAt = now()
+      pulse()
+      if (scenario && drainPhase === 'sampler') finalBoundary = boundary
+      return
+    }
+    if (event === 'cleanup.finished') {
+      cleanup = true
+      if (!finalBoundary) pulse(true)
+      return
+    }
     if (event === 'command.applied') {
       const command = commands.get(p.commandId)
       if (!command) return
@@ -143,6 +183,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       return
     }
     if (terminal) return
+    if (scenario) return acceptScenario(row)
     if (event === 'import.started') transition('importing', event)
     if (event === 'import.finished') {
       imported = true
@@ -268,6 +309,12 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       }
       if (event === 'process.sample') {
         lastSample = now()
+        if (finalBoundary && p.boundary >= finalBoundary) {
+          finalBoundary = null
+          disposedAt = null
+          if (cleanup) pulse(true)
+        }
+        if (awaitingSample && !terminal) completeScenario()
         if (!sameOwner(row, selected?.owner)) return
         if (p.complete && Number.isSafeInteger(p.treeTotal?.privateCommitBytes)) available('privateCommit')
         if (p.processes.some(item => item.role === 'gpu-process' && item.gpu?.length)) available('gpuMemory')
@@ -286,11 +333,11 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       if (commands.has(commandId) || existsSync(path('control/' + commandId + '.ack.json'))) continue
       let c
       try { c = readJson(path('control/' + file), 1024) } catch { c = null }
-      if (!validCommand(c) || c.runId !== runId || c.commandId !== commandId) {
+      if (!validCommand(c) || c.schemaVersion !== schemaVersion || c.runId !== runId || c.commandId !== commandId) {
         atomicJson(path('control/' + commandId + '.ack.json'), { commandId, runId, result: 'rejected' })
         continue
       }
-      if (terminal || (c.action !== 'stop' && (!lastRenderer || commands.size))) { ack(c, 'rejected'); continue }
+      if (terminal || (c.action !== 'stop' && (scenario || !lastRenderer || commands.size))) { ack(c, 'rejected'); continue }
       commands.set(commandId, c)
       ack(c, 'accepted')
       if (c.action === 'stop') {
@@ -302,7 +349,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   function tick() {
     try {
       if (terminal) {
-        if (disposedAt && now() - disposedAt >= 2000 && !cleanup) { pulse(); disposedAt = null }
+        if (disposedAt && now() - disposedAt >= 2000 && !cleanup && !scenario) { pulse(); disposedAt = null }
         if (now() >= shutdownDeadline) { shutdownDeadline = Infinity; closeJob() }
         return
       }
@@ -312,12 +359,13 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       readCommands()
       if (interaction && existsSync(path('control/ui-result.json'))) {
         const result = readJson(path('control/ui-result.json'), 16384)
-        if (result.runId !== runId || result.name !== caseId || result.schemaVersion !== 1) return stop('failed', 'invalid-ui-receipt')
+        if (result.runId !== runId || result.name !== caseId || result.schemaVersion !== schemaVersion) return stop('failed', 'invalid-ui-receipt')
         writer.local('interaction.finished', { outcome: result.outcome, phase: result.phase, category: result.category })
         if (result.outcome !== 'passed') return stop('failed', result.category ?? 'ui-failure')
         if (!lastSample) return stop('incomplete-evidence', 'missing-job-sample')
         if (task.fault && !hit) return stop('failed', 'fault-not-hit', 2)
         drainPhase = 'sampler'
+        if (scenario) return completeScenario()
         if (result.expectedStall) return stop('stalled', 'ui-timeout')
         status.completed = 1
         return stop(degraded ? 'completed-degraded' : 'completed', null, 0)
@@ -351,7 +399,9 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
         terminal = { outcome: 'failed', reason: 'fault-not-hit', code: 2 }
       }
       if (drainPhase) writer.local('diagnostic.gap', { reason: drainPhase + '-stop-unconfirmed' })
-      if (!terminal.code && (!cleanup || exited !== 0 || reason !== 'job-closed' || writer.hasGap())) {
+      if (scenario && (!terminal.code || terminal.reason === 'subject-failed')) terminal = scenario.result(true)
+      if ((!terminal.code || (scenario && terminal.reason === 'subject-failed')) &&
+          (!cleanup || exited !== 0 || reason !== 'job-closed' || writer.hasGap())) {
         terminal = { outcome: 'incomplete-evidence', reason: 'unclean-exit', code: 1 }
       }
       for (const command of commands.values()) ack(command, 'rejected')

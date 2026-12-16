@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "internalBuild": "./internal",
+  "runRoot": "./runs",
+  "scenario": "batch-parse",
+  "files": [
+    {
+      "inputId": "onboarding",
+      "path": "../../../../common/assets/onboarding/replay-2.wotbreplay",
+      "size": 1772807,
+      "sha256": "35dceae9278e9e9ffae41525b8ee66ecfec484cefd54a52f3b61ee7d73d58b14"
+    },
+    {
+      "inputId": "example",
+      "path": "../../../../common/fixtures/replays/random-battle-example.wotbreplay",
+      "size": 1632348,
+      "sha256": "917d99b36273805a13dbd9e7199f2e9388a39b398390c16e654b33859a661477"
+    }
+  ]
+}

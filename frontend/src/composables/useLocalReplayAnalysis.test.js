@@ -164,6 +164,30 @@ describe('useLocalReplayAnalysis', () => {
     expect(events).toHaveLength(4)
   })
 
+  it('preserves a dependency failure and waits for the aborted parser to terminate', async () => {
+    const draining = deferred()
+    const original = new Error('tankopedia unavailable')
+    let signal, late
+    local.loadTankopedia.mockRejectedValueOnce(original)
+    local.parseReplayFiles.mockImplementationOnce((_files, options) => {
+      signal = options.signal
+      late = options.onProgress
+      return draining.promise
+    })
+    const { session, updateFiles, analyze } = setup()
+    updateFiles([replayFile('a.wotbreplay')])
+    const result = analyze()
+    await vi.waitFor(() => expect(signal.aborted).toBe(true))
+    late(1, 1)
+    expect(session.analysis.value.done).toBe(0)
+    expect(session.loading.value).toBe(true)
+    draining.reject(new DOMException('Cancelled', 'AbortError'))
+    await expect(result).resolves.toEqual({ completed: true })
+    expect(session.analysis.value).toMatchObject({ phase: 'failed', failure: 'UNKNOWN' })
+    expect(console.error).toHaveBeenCalledWith('[replay-local] analysis failed', original)
+    expect(session.loading.value).toBe(false)
+  })
+
   it('engine unavailable → ENGINE_UNAVAILABLE failure and NOT completed (Android must not ACK)', async () => {
     local.parseReplayFiles.mockRejectedValue(new ReplayEngineUnavailableError('wasm missing'))
     const { session, updateFiles, analyze } = setup()

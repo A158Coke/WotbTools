@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 
 // Consume only complete writer records. Capture a cursor before the corresponding UI action.
-export function journal(dir, runId, shard = 'events.ndjson') {
+export function journal(dir, runId, shard = 'events.ndjson', schemaVersion = 1) {
   const rows = []
   const chunk = Buffer.allocUnsafe(65536)
   let offset = 0, tail = Buffer.alloc(0)
@@ -18,7 +18,7 @@ export function journal(dir, runId, shard = 'events.ndjson') {
         let start = 0, end
         while ((end = data.indexOf(10, start)) !== -1) {
           const row = JSON.parse(data.toString('utf8', start, end))
-          if (row.runId !== runId || row.schemaVersion !== 1) throw new Error('Unexpected observation source')
+          if (row.runId !== runId || row.schemaVersion !== schemaVersion) throw new Error('Unexpected observation source')
           rows.push(row)
           start = end + 1
         }

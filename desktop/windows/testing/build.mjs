@@ -6,6 +6,7 @@ import { verifyPreviewDist } from '../verify-preview-dist.mjs'
 import { stageSecurity } from '../build-security-manifest.mjs'
 import runtime from '../release/runtime.cjs'
 import { hash, readJson } from './config.mjs'
+import scenarios from './scenarios/registry.cjs'
 
 const { electronVersion, runtimeHash } = runtime
 const host = resolve(import.meta.dirname, '..')
@@ -24,7 +25,12 @@ function treeDigest(directory, include = () => true) {
   return digest.digest('hex')
 }
 
-export function checkBuild(directory) {
+export function checkCapabilities(build, task) {
+  if (task?.schemaVersion === 2 && (!build.capabilities?.taskSchemas?.includes(2) ||
+      !build.capabilities.scenarios?.includes(task.scenario))) throw new Error('unsupported-internal-build')
+}
+
+export function checkBuild(directory, task) {
   const client = join(directory, 'client')
   const build = readJson(join(directory, 'internal-build.json'))
   const pkg = readJson(join(client, 'package.json'))
@@ -33,6 +39,7 @@ export function checkBuild(directory) {
       treeDigest(join(directory, 'runtime')) !== build.runtimeSha256 || treeDigest(client) !== build.packageSha256) {
     throw new Error('invalid-internal-build')
   }
+  checkCapabilities(build, task)
   return build
 }
 
@@ -64,6 +71,8 @@ function buildClient(archive, destination) {
   for (const name of ['entry.cjs', 'preload.cjs', 'observations.cjs', 'diagnostics/transport.cjs']) {
     copyFileSync(join(import.meta.dirname, name), join(client, 'testing', name))
   }
+  cpSync(join(import.meta.dirname, 'scenarios'), join(client, 'testing/scenarios'),
+    { recursive: true, filter: path => !path.endsWith('.mjs') })
   copyFileSync(join(root, 'common/assets/icon.ico'), join(client, 'icon.ico'))
   cpSync(dist, join(client, 'ui'), { recursive: true })
   const pkg = {
@@ -73,7 +82,7 @@ function buildClient(archive, destination) {
   writeFileSync(join(client, 'package.json'), JSON.stringify(pkg))
   stageSecurity(dist, client, 'windows-login', source)
   const build = {
-    schemaVersion: 1, source, modified, version: pkg.version, electronVersion, runtimeHash, ...identity,
+    schemaVersion: 1, capabilities: scenarios.capabilities, source, modified, version: pkg.version, electronVersion, runtimeHash, ...identity,
     runtimeSha256: treeDigest(runtime), hostSha256: treeDigest(client, file => file.endsWith('.cjs')),
     frontendSha256: treeDigest(dist), packageSha256: treeDigest(client),
   }

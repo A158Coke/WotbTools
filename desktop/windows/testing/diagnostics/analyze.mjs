@@ -193,6 +193,10 @@ function buildScene(row, task, target) {
 
 export async function analyze(dir) {
   const manifest = readJson(join(dir, 'manifest.json'), 8 * 1048576)
+  if (manifest.schemaVersion === 2) {
+    const { analyzeScenario } = await import('./scenario.mjs')
+    return analyzeScenario(dir, manifest, requestDetail)
+  }
   if (manifest.schemaVersion !== 1) throw new Error('unsupported-schema')
   const { task, build, environment } = manifest
   const targets = schedule(task)

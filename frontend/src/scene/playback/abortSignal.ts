@@ -1,4 +1,4 @@
-import { replayLab } from '../../testing/bridge.js'
+import { replayLab, scenarioLab } from '../../testing/bridge.js'
 
 export interface ManagedAbortSignal {
   signal: AbortSignal
@@ -27,6 +27,7 @@ export function anyAbortSignal(signals: readonly (AbortSignal | null | undefined
   }
   const controller = new AbortController()
   replayLab?.bindSignals(active, controller.signal)
+  if (import.meta.env.MODE === 'windows-testing') scenarioLab?.bindSignals(active, controller.signal)
   const cleanups: Array<() => void> = []
   const dispose = (): void => {
     for (const off of cleanups) off()

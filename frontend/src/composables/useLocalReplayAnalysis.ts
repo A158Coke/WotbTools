@@ -1,4 +1,5 @@
 import { onUnmounted, toRaw } from 'vue'
+import { batch } from '../testing/scenarios/batch-parse.js'
 import { recordUsage } from './useUsageTelemetry.js'
 import { isOfficialDemo } from '../replay-local/demo.js'
 import type { Composer } from 'vue-i18n'
@@ -129,30 +130,50 @@ export function useLocalReplayAnalysis(session: ReplaySession, { t }: I18nContex
     }
     analysis.value = { phase: 'parsing', done: 0, total: missing.length, failure: null }
     const stale = () => controller.signal.aborted || selectionRevision.value !== revision
+    let observer: Awaited<ReturnType<NonNullable<typeof batch>['start']>> | undefined
+    let committed: ProcessedDataset | null = null
 
     try {
+      if (import.meta.env.MODE === 'windows-testing' && batch) observer = await batch.start(selection, parsedByFile)
+      if (stale()) return { completed: false, reason: 'SUPERSEDED' }
       let tankopedia = lastTankopedia
       if (missing.length || !tankopedia) {
-        const [parsed, loaded]: [ParsedReplayFile[], Tankopedia] = await Promise.all([
-          missing.length ? parseReplayFiles(missing, {
-            signal: controller.signal,
-            onFile: (index, file) => {
-              parsedByFile.set(missing[index], file)
-              if (!stale()) settle(index, file.result ? 'success' : 'failure', file.result ? undefined : 'PARSE_FAILED')
-            },
-            onProgress: (done, total) => {
-              if (!stale()) analysis.value = { phase: 'parsing', done, total, failure: null }
-            },
-          }) : [],
-          loadTankopedia(),
-        ])
+        // A failed dependency must stop just this parser without turning the primary error into SUPERSEDED.
+        const parser = new AbortController()
+        const abortParser = () => parser.abort()
+        controller.signal.addEventListener('abort', abortParser, { once: true })
+        const parsing = missing.length ? parseReplayFiles(missing, {
+          signal: parser.signal, observer,
+          onFile: (index, file) => {
+            if (parser.signal.aborted || stale()) return
+            parsedByFile.set(missing[index], file)
+            settle(index, file.result ? 'success' : 'failure', file.result ? undefined : 'PARSE_FAILED')
+          },
+          onProgress: (done, total) => {
+            if (!parser.signal.aborted && !stale()) analysis.value = { phase: 'parsing', done, total, failure: null }
+          },
+        }) : Promise.resolve([])
+        let parsed: ParsedReplayFile[], loaded: Tankopedia
+        try {
+          const at = observer ? performance.now() : 0
+          const dependency = loadTankopedia()
+          if (observer) void dependency.then(() => observer?.dependency(performance.now() - at), () => {})
+          ;[parsed, loaded] = await Promise.all([parsing, dependency])
+        } catch (error) {
+          parser.abort()
+          await parsing.catch(() => {})
+          throw error
+        } finally {
+          controller.signal.removeEventListener('abort', abortParser)
+        }
+        if (stale()) return { completed: false, reason: 'SUPERSEDED' }
         parsed.forEach((file, index) => parsedByFile.set(missing[index], file))
         tankopedia = loaded
         lastTankopedia = loaded
-        if (stale()) return { completed: false, reason: 'SUPERSEDED' }
         parsed.forEach((file, index) => settle(index, file.result ? 'success' : 'failure', file.result ? undefined : 'PARSE_FAILED'))
       }
       commitResult(selection, tankopedia)
+      committed = lastDataset?.dataset ?? null
       analysis.value = { phase: 'ready', done: selection.length, total: selection.length, failure: null }
       return { completed: true }
     } catch (e) {
@@ -174,6 +195,7 @@ export function useLocalReplayAnalysis(session: ReplaySession, { t }: I18nContex
       analysis.value = { phase: 'failed', done: analysis.value.done, total: selection.length, failure }
       return failure === 'ENGINE_UNAVAILABLE' ? { completed: false, reason: 'ENGINE_UNAVAILABLE' } : { completed: true }
     } finally {
+      observer?.complete(analysis.value, committed, stale())
       if (inFlight === controller) inFlight = null
       if (selectionRevision.value === revision) loading.value = false
     }

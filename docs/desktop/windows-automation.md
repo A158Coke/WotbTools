@@ -1,4 +1,4 @@
-# Windows 3D 回放自动化
+# Windows 客户端自动化与诊断
 
 开发与验收使用独立的 Windows x64 内部客户端。它在包内工作台导入真实回放，调用同一套 WASM 解析器、资产代理和 WebGL 渲染器。普通客户端、安装器、真实登录和发布验收见 [Windows 发行说明](windows.md)。
 
@@ -28,6 +28,40 @@ Copy-Item desktop/windows/testing/example.json "$root\full.json"
 ```
 
 构建脚本在解包前核对发行工具锁定的 ZIP SHA-256，使用 Vite 的 `windows-testing` 模式和 `frontend/dist-desktop`，验证 WASM、前端及安全清单。`internal-build.json` 记录主线或分支提交、工作树是否有改动、宿主、前端、运行时及包目录摘要。运行前复查文件树。只使用自己从可信源码生成的目录，摘要用于核对一致性，不提供签名信任。
+
+## P2 场景快速开始
+
+完成上面的准备后，在仓库根目录使用同一个内部包。请把输出留在单独的本地工作盘，运行账号需要能执行仓库中的 Windows PowerShell 脚本。若在 Job 启动前失败，请检查 Windows PowerShell 5.1 的 `Get-ExecutionPolicy -List` 和工作盘权限。对已核验的本地脚本，可在本次终端设置 `$env:PSExecutionPolicyPreference = 'RemoteSigned'`。启动器只向 Job 继承这一显式值，保留系统和组织策略。
+
+| 配置文件 | 自动流程和验证依据 |
+| --- | --- |
+| [batch-parse.json](../../desktop/windows/testing/examples/batch-parse.json) | 两份公开样本按真实 FileDrop 规则排序，用实际字节摘要、文件大小和本地文件元数据关联输入，分别核对解析、汇总参与状态和 worker 退出 |
+| [armor-viewer.json](../../desktop/windows/testing/examples/armor-viewer.json) | 冻结数据集 11.22.0_2。T-34 的两套配置后切换到第二辆车，核对两个模型、模块、实际提交、画面和销毁 |
+| [map-viewer.json](../../desktop/windows/testing/examples/map-viewer.json) | 同一数据集的 karelia、fort，low 画质俯视，核对地图、变体、地形、场景、提交、画面与旧任务清理 |
+| [version-compare.json](../../desktop/windows/testing/examples/version-compare.json) | 内部合成包 compare-v1，按固定 manifest 和内容摘要读取，缺文件返回 404。真实计算摘要、车辆 42 和地图 9001 的 100 → 120 字段变化，并验证左右画面 |
+| [compare-live.json](../../desktop/windows/testing/examples/compare-live.json) | 线上冻结版本 11.22.0_1 → 11.22.0_2 的摘要。两份版本都须可读，身份变化需要重新审查样本 |
+
+示例的输入路径相对配置文件。以下命令把示例复制到工作盘时同时转换相对路径。将 `$name` 换成表中不含扩展名的文件名即可串行运行其他场景。
+
+~~~powershell
+$name = 'batch-parse'
+$source = Resolve-Path "desktop/windows/testing/examples/$name.json"
+$config = Get-Content $source -Raw | ConvertFrom-Json
+foreach ($item in $config.files) {
+    $item.path = (Resolve-Path (Join-Path (Split-Path $source) $item.path)).Path
+}
+$config | ConvertTo-Json -Depth 12 | Set-Content "$root\$name.json" -Encoding utf8
+$run = node desktop/windows/testing/cli.mjs run --config "$root\$name.json" --detach | ConvertFrom-Json
+node desktop/windows/testing/cli.mjs status --run $run.dir
+# 任务结束后复算
+node desktop/windows/testing/cli.mjs report --input $run.dir --verify
+~~~
+
+v2 只用于上表四种场景。默认 `controlMode=automatic`，交互测试使用 `ui` 并由 Playwright 操作真实控件。仅支持 `status` 和 `stop`，暂停及恢复会收到 rejected。旧包仅支持 v1。旧回放任务、回放性能对照和归档复算继续走 v1。v2 不支持跨运行 `report --compare`。每次切换单独记录 selectionId、attempt 和 sessionEpoch，真实加载或配置代次在阶段明细中。批量任务遵守产品文件限制，文件标识与输入元数据须可区分。相同文件名、大小、修改时间的输入会在导入前被拒绝。
+
+每份 v2 报告保留逐次尝试的 `entries`，包括失败后恢复的第一次失败。`execution` 是运行终态，`outcome` 还核对证据完整性，`validation` 表示用例断言结果。受控失败或取消时可以同时看到失败的工作负载和通过的 UI 断言。真实错误、缺失必要证据或未命中故障均不能作为正常完成。最终以外层命令退出码和 `result.json` 为准，它还检查 Job 成员和回环监听是否关闭。每份报告包含 `requests.csv`，另按任务生成 `per-input.csv`、`per-target.csv` 或 `comparison-cases.csv`。
+
+装甲与地图在有效画面后观察 `staticMs`（默认 5000 毫秒）。静态画面无需变化。采样口径为进程树，不能将内存分摊给同一画布的左右两侧。采样不足三次时标注 insufficient-samples，保留实际读数。批量任务的 GPU 和帧率不适用。清理后读数取自业务释放与进程退出之间，不能据此判断泄漏。
 
 ## 一次导入十份公开样本
 
@@ -145,10 +179,22 @@ node $cli report --compare $singleRun $quickRun $fullRun --out "$root\comparison
 按上方准备步骤构建内部客户端。短测试直接使用仓库中的公开清单第 3 份和第 5 份，无需下载其余八份。首次运行建议选择新的输出目录。
 
 ```powershell
-npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$root\ui"
+npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$root\ui" --suite replay
+npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$root\p2-ui" --suite p2 --software
 ```
 
-默认顺序执行下表全部用例，每例重新创建工作进程、客户端和用户目录。追加 `--case startup` 可单跑启动预检，其他用例使用同名参数。追加 `--software` 请求 SwiftShader，与普通 Windows CI 的配置一致。报告保存 WebGL 实际渲染器，软件渲染只验证功能。
+默认 `--suite all` 顺序执行回放和 P2，每例重新创建工作进程、客户端和用户目录。追加 `--case startup` 可单跑启动预检，其他用例使用同名参数。追加 `--software` 请求 SwiftShader，与普通 Windows CI 的配置一致。报告保存 WebGL 实际渲染器，软件渲染只验证功能。
+
+P2 的十个 UI 用例可用 `--suite p2 --case <名称>` 单独复跑。
+
+| 场景 | 用例 |
+| --- | --- |
+| 批量解析 | `batch-success`、`batch-mixed`、`batch-invalid`、`batch-cancel`。取消等 WASM 已初始化再触发，并验证回到空状态及同进程重导入 |
+| 装甲 | `armor-config-switch`、`armor-loading-switch`。校验原位换配置和延迟加载中切车 |
+| 地图 | `map-switch`、`map-recovery`。分别验证旧地图取消和必需资源失败后恢复 |
+| 版本比较 | `compare-details`、`compare-retry`。合成输入触发真实计算，后者检查单侧 404 后重试 |
+
+下表为 `--suite replay` 的 v1 用例。
 
 显式请求软件渲染的交互任务仍采集进程树、内存和实际画面，不轮询物理显存，原始读数记为 `null`，原因是 `software-requested`。硬件交互和独立连播仍逐次读取可用的 GPU 计数器。
 
@@ -166,7 +212,7 @@ npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$ro
 | `quality-apply` | 在真实设置中由 low 改到 mid 并保存，核对 UI、渲染器配置、分辨率策略、新场景代次和画面 |
 | `timeout-evidence` | 原生请求超时后系统回退仍在等响应头，保存对应请求编号、阶段、局部截图和诊断材料 |
 
-测试仅以 `manual` 模式运行。真实控件产生动作，断言从点击前记录的事件位置向后查找，核对输入、来源、实际解析摘要、尝试、场景代次、真实地图下载与解码、时钟和提交序号。清空后界面可能保留 3D 模式，此时直接以重新选场的点击为准。无账户的本地实例通常会自动起播；如果显示开始按钮，则通过按钮启动。
+表中的回放测试以 `manual` 模式运行。真实控件产生动作，断言从点击前记录的事件位置向后查找，核对输入、来源、实际解析摘要、尝试、场景代次、真实地图下载与解码、时钟和提交序号。清空后界面可能保留 3D 模式，此时直接以重新选场的点击为准。无账户的本地实例通常会自动起播；如果显示开始按钮，则通过按钮启动。
 
 使用 `@playwright/test` 的 [Electron 接口](https://playwright.dev/docs/api/class-electron) 和已校验的发行 Electron。启动入口必须为 `npm run test:e2e`，由监督器先将测试进程纳入 Windows Job。Playwright 的启动器进程和 Electron 主进程可能不同，结合宿主握手、PID 与创建时间核实采样归属。仅内部交互测试允许临时回环调试连接。普通包不依赖 Playwright，不对安装向导或原生文件对话框作本套测试的覆盖声明。
 
