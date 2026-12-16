@@ -39,15 +39,23 @@ export function comparableGunHealth(change: { old?: unknown; new?: unknown }) {
   return Number.isFinite(change.old) && Number.isFinite(change.new)
 }
 
-// Only the raw diff retains placement metadata and one-sided exports.
+export function isModelGeometryPath(path: string) {
+  return /^(?:model_origins|collision_boxes|gun_collision|gun_node|turret_node|model_has_turret|model_mapping_error|model_gun_count|model_turret_count|gun_origin)(?:\.|$)/.test(path)
+    || /^(?:research\.)?(?:bbox|turretOrigin|(?:module|turret|gun):.+\.stats\.(?:bbox|hullPosition))(?:\.|$)/.test(path)
+}
+
+function isGeometryChange(change: DiffChange) {
+  return change.category === 'geometry' || isModelGeometryPath(change.displayPath || change.changePath || change.path || '')
+}
+
+// The comparison retains exact source records while the page summarizes geometry once.
 function displayChange(change: DiffChange) {
   const path = change.displayPath || change.changePath || change.path || ''
   if (/^research\.gun:.+\.stats\.maxHealth$/.test(path)) return comparableGunHealth(change)
-  return !/^(?:model_origins|collision_boxes|gun_collision|gun_node|turret_node|model_has_turret)(?:\.|$)/.test(path)
-    && !/^research\.(?:bbox|turretOrigin|(?:module|turret|gun):.+\.stats\.(?:bbox|hullPosition))(?:\.|$)/.test(path)
+  return !isGeometryChange(change)
 }
 
-export function tankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
+function collectTankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
   const rows: DiffChange[] = []
   const source = (detail ?? {}) as {
     changes?: DiffChange[]
@@ -62,8 +70,7 @@ export function tankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
   for (const change of categoryChanges(source.changes || [], source.schema, flags)) {
     rows.push({ ...change, scope: 'summary', displayPath: change.path })
   }
-  const detailSource = (detail ?? {}) as { configs?: { configs?: Array<{ key?: DiffConfigKey; changes?: DiffChange[] }> } }
-  for (const config of detailSource.configs?.configs || []) {
+  for (const config of source.configs?.configs || []) {
     const configName = config.key?.gun || config.key?.turret || ''
     for (const change of config.changes || []) {
       rows.push({
@@ -106,7 +113,22 @@ export function tankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
       })
     }
   }
-  return rows.filter(displayChange)
+  return rows
+}
+
+export function tankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
+  return collectTankRows(detail, flags).filter(displayChange)
+}
+
+export function hasVehicleModelChange(detail: unknown) {
+  const { artifacts, schema, research } = (detail ?? {}) as {
+    artifacts?: { glb?: boolean; suspension?: boolean; tread?: boolean }
+    schema?: DiffSchema
+    research?: { schema?: DiffSchema }
+  }
+  if (artifacts?.glb || artifacts?.suspension || artifacts?.tread || collectTankRows(detail).some(isGeometryChange)) return true
+  return [schema, research?.schema].some(fields =>
+    [fields?.added, fields?.removed].some(side => Object.keys(side ?? {}).some(isModelGeometryPath)))
 }
 
 // Both sides must resolve to the same exported turret/gun pair before replacing a summary projection.

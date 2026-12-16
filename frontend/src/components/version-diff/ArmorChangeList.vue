@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import VersionDiffReading from './VersionDiffReading.vue'
 import {
-  armorFaceLabel, armorRows, deltaDiffValue, faceLabel, fmtDiffValue, moduleLabel,
+  armorFaceLabel, armorRows, armorThicknessDelta, armorThicknessReading, faceLabel, fmtDiffValue, formatArmorThickness, moduleLabel,
 } from './versionDiffFormat.js'
 import type { ArmorRow } from './versionDiffFormat.js'
 import type { DiffPair } from '../../composables/useVersionDiff.js'
@@ -104,18 +104,18 @@ function sideValue(row: ArmorRow, side: 0 | 1): unknown {
 
 function sideText(row: ArmorRow, side: 0 | 1): string {
   const value = sideValue(row, side)
-  return value === null || value === undefined ? '—' : fmtDiffValue(value)
+  return formatArmorThickness(value)
 }
 
 function rowDelta(row: ArmorRow): string {
   if (row.kind === 'configSpaced') return row.added ? t('versionDiff.added') : t('versionDiff.removed')
   if (row.kind === 'addedPlate') {
-    return row.thickness != null ? `+${fmtDiffValue(row.thickness)}` : t('versionDiff.added')
+    return row.thickness != null ? `+${formatArmorThickness(row.thickness)}` : t('versionDiff.added')
   }
   if (row.kind === 'removedPlate') {
-    return row.thickness != null ? `-${fmtDiffValue(row.thickness)}` : t('versionDiff.removed')
+    return row.thickness != null ? `-${formatArmorThickness(row.thickness)}` : t('versionDiff.removed')
   }
-  return deltaDiffValue(row.old, row.new)
+  return armorThicknessDelta(row.old, row.new)
 }
 </script>
 
@@ -128,8 +128,8 @@ function rowDelta(row: ArmorRow): string {
       <dl class="vd-param-list">
         <div v-for="row in directionRows" :key="row.path">
           <dt>{{ armorFaceLabel((row.path || '').slice(6), t, te) }}</dt>
-          <dd><VersionDiffReading :before="fmtDiffValue(row.old)" :value="fmtDiffValue(row.new)"
-            :unit="t('agentTanks.units.MILLIMETER')" :delta="deltaDiffValue(row.old, row.new)" /></dd>
+          <dd><VersionDiffReading v-bind="armorThicknessReading(row.old, row.new)"
+            :unit="t('agentTanks.units.MILLIMETER')" /></dd>
         </div>
       </dl>
     </section>
@@ -165,7 +165,8 @@ function rowDelta(row: ArmorRow): string {
                   </span>
                 </td>
                 <td class="is-num">
-                  <VersionDiffReading :before="sideText(row, 0)" :value="sideText(row, 1)"
+                  <VersionDiffReading :before="sideText(row, 0) === sideText(row, 1) ? undefined : sideText(row, 0)"
+                    :value="sideText(row, 1)"
                     :unit="t('agentTanks.units.MILLIMETER')" :delta="rowDelta(row)" />
                 </td>
               </tr>
@@ -204,8 +205,8 @@ function rowDelta(row: ArmorRow): string {
                 :aria-pressed="rowActive(row)" @click.stop="selectRow(row)">{{ chassisLabel(row.field) }}</button>
               <template v-else>{{ chassisLabel(row.field) }}</template>
             </dt>
-            <dd><VersionDiffReading :before="fmtDiffValue(row.old)" :value="fmtDiffValue(row.new)"
-              :unit="t('agentTanks.units.MILLIMETER')" :delta="deltaDiffValue(row.old, row.new)" /></dd>
+            <dd><VersionDiffReading v-bind="armorThicknessReading(row.old, row.new)"
+              :unit="t('agentTanks.units.MILLIMETER')" /></dd>
           </div>
         </dl>
       </section>

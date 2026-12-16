@@ -21,6 +21,25 @@ export function fmtDiffValue(value: unknown): string {
   return String(value)
 }
 
+export function formatArmorThickness(value: unknown): string {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? String(Number(value.toFixed(1))) : fmtDiffValue(value)
+}
+
+export function armorThicknessDelta(oldValue: unknown, newValue: unknown): string {
+  if (typeof oldValue !== 'number' || typeof newValue !== 'number') return ''
+  const delta = newValue - oldValue
+  if (!Number.isFinite(delta) || delta === 0) return ''
+  const amount = formatArmorThickness(Math.abs(delta))
+  return (delta > 0 ? '+' : '−') + (amount === '0' ? '<0.1' : amount)
+}
+
+export function armorThicknessReading(oldValue: unknown, newValue: unknown) {
+  const before = formatArmorThickness(oldValue)
+  const value = formatArmorThickness(newValue)
+  return { before: before === value ? undefined : before, value, delta: armorThicknessDelta(oldValue, newValue) }
+}
+
 export function deltaDiffValue(oldValue: unknown, newValue: unknown): string {
   if (typeof oldValue !== 'number' || typeof newValue !== 'number') return ''
   const delta = newValue - oldValue
@@ -84,7 +103,6 @@ function measurementForPath(path: string): DiffMeasurement | undefined {
     if (edge === 'min') return { ...degrees, scale: -1 }
     if (edge === 'max' || pitch === 'front.range' || pitch === 'back.range' || pitch === 'transition') return degrees
   }
-  if (/^armor\.(hull|turret)\.(front|sides|rear)$/.test(path)) return millimeters
   const shell = /^shells\.[^.]+\.([^.]+)$/.exec(path)
   if (shell) return Object.hasOwn(SHELL_MEASUREMENTS, shell[1]) ? SHELL_MEASUREMENTS[shell[1]] : undefined
   const engine = /^engines\..+\.(power|fire_chance)$/.exec(path)
@@ -195,6 +213,10 @@ export function diffStatValues(path: string, oldValue: unknown, newValue: unknow
   const after = structuredValue(path, newValue, t)
   if (before !== undefined || after !== undefined) {
     return { old: before ?? fmtDiffValue(oldValue), new: after ?? fmtDiffValue(newValue), delta: '', unit: '', good: null }
+  }
+  if (/^armor\.(hull|turret)\.(front|sides|rear)$/.test(path)) {
+    return { old: formatArmorThickness(oldValue), new: formatArmorThickness(newValue),
+      delta: armorThicknessDelta(oldValue, newValue), unit: t('agentTanks.units.MILLIMETER'), good: null }
   }
   const spec = measurementForPath(path)
   const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)

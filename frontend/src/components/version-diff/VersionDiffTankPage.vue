@@ -17,21 +17,17 @@ const matches = computed(() => {
 })
 const pages = computed(() => Math.ceil(matches.value.length / pageSize))
 const rows = computed(() => matches.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-const selected = ref<number | null>(null)
+const expanded = ref(new Set<number>())
 
-watch(query, () => {
-  page.value = 1
-  selected.value = null
-})
+watch(query, () => { page.value = 1 })
 
 function toggle(id: number, open: boolean) {
-  if (open) selected.value = id
-  else if (selected.value === id) selected.value = null
+  if (open) expanded.value.add(id)
+  else expanded.value.delete(id)
 }
 
 function go(target: number) {
   if (target < 1 || target > pages.value) return
-  selected.value = null
   page.value = target
 }
 </script>
@@ -50,7 +46,7 @@ function go(target: number) {
     <span v-else-if="!matches.length" class="vd-muted" role="status">{{ t('versionDiff.empty') }}</span>
   </div>
   <div :class="gridClass">
-    <slot :rows="rows" :selected="selected" :toggle="toggle" />
+    <slot :rows="rows" :expanded="expanded" :toggle="toggle" />
   </div>
 </template>
 
