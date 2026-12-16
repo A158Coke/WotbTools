@@ -1,4 +1,5 @@
 import type { TankHost } from './sceneHost.js'
+import { armorObserver } from '../../testing/scenarios/armorObserver.js'
 import type { AppearanceSelection } from './appearance.js'
 
 type TankApiHost = Pick<TankHost, 'destroy' | 'retry' | 'isContextLost' | 'setCameraPreset' | 'setDistance'
@@ -19,7 +20,9 @@ export function createTankApi(S: TankApiHost) {
     setCameraPreset: S.setCameraPreset,
     setDistance: S.setDistance,
     setAppearance: async (selection: AppearanceSelection) => {
-      const result = await S.appearance.select(selection)
+      const request = S.appearance.select(selection)
+      if (import.meta.env.MODE === 'windows-testing') armorObserver?.appearance(request)
+      const result = await request
       S.appearance.show()
       return result
     },

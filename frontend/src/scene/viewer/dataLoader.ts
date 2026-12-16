@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { armorObserver } from '../../testing/scenarios/armorObserver.js'
 import { fetchTankData, fetchShells, fetchTankEncyclopedia } from '../agentData.js'
 import { normalizeTankCache } from '../../utils/tankopediaQuery.js'
 import { romanLevel } from '../../utils/tierFormat.js'
@@ -127,6 +128,7 @@ export interface DataLoaderDeps {
 export interface DataLoaderHandle {
     updateInfoPanel(): void
     loadTarget(tid: number | string): Promise<boolean>
+    cancelTarget(): void
     loadShooter(tid: number | string): Promise<void>
     selectTank(mode: 'shooter' | 'target' | string, id: number | string): boolean
     canPick(): boolean
@@ -171,6 +173,7 @@ export function createDataLoader(deps: DataLoaderDeps): DataLoaderHandle {
         clearShotState,
     } = deps
 
+        let targetRequest: AbortController | undefined;
         let initDone = false;
         let shooterLoadGen = 0;
         let shooterLoading = false;
@@ -193,6 +196,11 @@ function updateInfoPanel(): void {
             document.getElementById('info-panel')!.style.display = 'block';
         }
 
+function cancelTarget(): void {
+            targetRequest?.abort();
+            ml.cancelModels();
+        }
+
 async function loadTarget(tid: number | string, useTopConfig = false): Promise<boolean> {
             if (isDestroyed() || isContextLost()) return false;
             const q = new URLSearchParams(location.search);
@@ -203,14 +211,22 @@ async function loadTarget(tid: number | string, useTopConfig = false): Promise<b
                 : !isReplay && differentTank ? null : q.get('config');
             const gen = targetLoadGen.bump();
             loadGen.bump();
+            cancelTarget();
+            targetRequest = new AbortController();
+            const { signal } = targetRequest;
             jcRef().bumpPenSeq();
             setUrlApplied(false);
             tcRef().tidyTrajectory();
             jcRef().clearLastClickNdc();
             clearShotState?.();
             reportLoad({ state: 'loading', progress: null });
-            const nextTankData = await fetchTankData(tid, getUpgradeOptions('target'));
-            if (isDestroyed() || gen !== targetLoadGen.get()) return false;
+            const request = fetchTankData(tid, getUpgradeOptions('target'), signal);
+            if (import.meta.env.MODE === 'windows-testing') armorObserver?.target(Number(tid), signal, request);
+            const nextTankData = await request.catch((error: unknown) => {
+                if (!signal.aborted && !isDestroyed() && gen === targetLoadGen.get()) throw error;
+                return null;
+            });
+            if (signal.aborted || isDestroyed() || gen !== targetLoadGen.get()) return false;
             setTankData(nextTankData);
             cvsRef().resolveArmorStateDecl(tid);
             const configs = getTankData().configs || [];
@@ -295,6 +311,7 @@ function applyConfig(idx: number): void {
             if (deps.getCollisionMode() && !deps.getPenetrationMode() && ml.models.armorModel) cvsRef().applyArmorViewStyle(true);
             if (deps.getPenetrationMode() && ml.models.armorModel) hmRef().rebuildHeatmapScenes();
             else if (hmRef().getPrimaryArmorScene()) { hmRef().disposePenetrationResources(); hmRef().syncHeatOverlay(); }
+            if (import.meta.env.MODE === 'windows-testing') armorObserver?.applied();
         }
 
 function populateShellSelector(shells: ShellSpec[], requestedIndex = 0): void {
@@ -453,7 +470,13 @@ function selectTank(mode: 'shooter' | 'target' | string, id: number | string): b
             } else {
                 currentTargetId = id;
                 updateTankLabels();
-                loadTarget(id, !!changedSide).catch((e) => reportLoad({ state: 'error', message: loadFailed('tank data', errorMessage(e)) }));
+                const target = loadTarget(id, !!changedSide);
+                const generation = targetLoadGen.get();
+                target.catch((e) => {
+                    if (!isDestroyed() && generation === targetLoadGen.get()) {
+                        reportLoad({ state: 'error', message: loadFailed('tank data', errorMessage(e)) });
+                    }
+                });
             }
             onTankSelection?.({ shooter: currentShooterId, target: currentTargetId, changedSide });
             return true;
@@ -474,7 +497,7 @@ async function populateTankLists(initTargetId: number | null, initShooterId: num
             onTankSelection?.({ shooter: currentShooterId, target: currentTargetId });
         }
     return {
-        updateInfoPanel, loadTarget, loadShooter, selectTank, canPick, populateTankLists,
+        updateInfoPanel, loadTarget, cancelTarget, loadShooter, selectTank, canPick, populateTankLists,
         updateTankLabels, applyConfig, setupConfigSelect, populateShellSelector,
         setShellUiVisible, setConfigUiVisible,
         bumpShooterLoadGen: () => { shooterLoadGen++; return shooterLoadGen; },

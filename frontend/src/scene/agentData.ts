@@ -190,8 +190,8 @@ function fetchRawTankData(id: TankId) {
   return req
 }
 
-export function fetchTankData(id: TankId, options: TankUpgradeOptions = {}) {
-  const raw = fetchRawTankData(id)
+export function fetchTankData(id: TankId, options: TankUpgradeOptions = {}, signal?: AbortSignal) {
+  const raw = signal ? fetchTankJsonCached(id, signal) : fetchRawTankData(id)
   if (options.upgrade !== 'top' && options.upgrade !== 'custom') return raw
   return raw.then(async (detail: Record<string, unknown>) => {
     if (Number(detail?.tier) !== 11) return detail
