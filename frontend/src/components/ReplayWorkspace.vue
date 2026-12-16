@@ -487,22 +487,4 @@ watch(() => props.initialCapability, (val) => {
   </div>
 </template>
 
-<style scoped>
-.replay-workspace { padding-right: var(--pd-drawer-offset, 0px); }
-.workspace-rotate-prompt { position: fixed; inset: calc(var(--header-block) + env(safe-area-inset-top)) 0 0; z-index: var(--z-sticky); background: var(--color-canvas); }
-.workspace-head { display: grid; gap: var(--space-2); margin-bottom: var(--space-4); }
-.workspace-head > .showcase-hero-host { margin-block-end: 0; }
-.workspace-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
-.workspace-source { display: grid; gap: var(--space-3); margin-bottom: var(--space-4); }
-.workspace-demo-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.workspace-demo-label { color: var(--color-text-secondary); font: var(--type-caption); }
-.capability-pane { margin-top: var(--space-1); scroll-margin-top: calc(var(--header-h, 0px) + env(safe-area-inset-top)); }
-.workspace-file-controls:has(.dropzone, .banner) { margin-bottom: var(--space-4); }
-.workspace-sessionbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
-.single-battle-picker { flex: 1; min-width: 0; }
-@media (width < 768px) {
-  .single-battle-picker { flex-basis: 100%; }
-  .workspace-toolbar { justify-content: flex-start; }
-  .workspace-capabilities { flex-basis: 100%; order: -1; }
-}
-</style>
+<style scoped src="./replay-workspace.css"></style>

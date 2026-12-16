@@ -12,7 +12,8 @@ import {
   fetchDatasetParamsFormat, fetchDatasetTank, fetchDatasetTankCrops, fetchMapDiff, fetchMatchingTopConfig, fetchPairSummary,
   fetchTankDiff,
 } from './useVersionDiff.js'
-import type { DiffPair } from './useVersionDiff.js'
+import type { DiffCounts, DiffItemFile, DiffPair } from './useVersionDiff.js'
+export type { DiffCounts, DiffItemFile } from './useVersionDiff.js'
 import { findComparisonReleaseMismatches } from './versionDiffReleaseCheck.js'
 import type { ComparisonReleaseMismatch } from './versionDiffReleaseCheck.js'
 import { needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
@@ -43,24 +44,6 @@ export interface DiffMapRow {
   display?: string; status?: string; detail?: string
   categories?: string[]
   counts?: Record<string, number | null | undefined>
-  [key: string]: unknown
-}
-
-export interface DiffItemFile {
-  name: string
-  added?: number
-  removed?: number
-  changed?: number
-  schema?: { added?: Record<string, unknown>; removed?: Record<string, unknown> }
-  [key: string]: unknown
-}
-
-export interface DiffCounts {
-  items?: { files?: Record<string, Omit<DiffItemFile, 'name'>>; techTree?: Record<string, boolean | number> }
-  schema?: { added?: Record<string, number>; removed?: Record<string, number> }
-  presentation?: Record<string, unknown>
-  artifacts?: Record<string, unknown>
-  tanks?: { technicalOnly?: number; [key: string]: unknown }
   [key: string]: unknown
 }
 

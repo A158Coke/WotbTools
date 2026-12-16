@@ -167,6 +167,8 @@ windows:
   - 'frontend/src/composables/useLocalReplayAnalysis.ts'
   - 'frontend/src/composables/useMapPreview*.ts'
   - 'frontend/src/composables/useVersionDiffPage.ts'
+  - 'frontend/src/composables/useVersionDiff.ts'
+  - 'frontend/src/components/replay-workspace.css'
   - 'frontend/src/scene/agentData.ts'
   - 'frontend/src/scene/viewer/**'
   - 'frontend/src/scene/tankViewer/**'

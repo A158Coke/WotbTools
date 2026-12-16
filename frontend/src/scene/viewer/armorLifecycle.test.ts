@@ -33,8 +33,8 @@ it.each(['resolve', 'reject'] as const)('superseded tank JSON cannot %s over a n
   document.body.innerHTML = '<button id="shooter-select"></button><button id="target-select"></button>' +
     '<div id="tank-selection-status"></div><div id="tank-name"></div><div id="tank-tier"></div>' +
     '<div id="tank-type"></div><div id="tank-nation"></div><div id="info-panel"></div>'
-  const previous = deferred<unknown>()
-  const next = { tank_id: 257, configs: [{ id: 0 }], name: 'SU-85' }
+  const previous = deferred<Awaited<ReturnType<typeof fetchTankData>>>()
+  const next = { tank_id: 257, configs: [{ id: 0 }], name: 'SU-85', visual_model_url: '/glb/257/model.glb' }
   vi.mocked(fetchTankData).mockReturnValueOnce(previous.promise).mockResolvedValueOnce(next)
   const reportLoad = vi.fn(), loadModels = vi.fn(), setTankData = vi.fn()
   const loader = createDataLoader({
@@ -53,7 +53,8 @@ it.each(['resolve', 'reject'] as const)('superseded tank JSON cannot %s over a n
   loader.selectTank('target', 257)
   expect(signal.aborted).toBe(true)
   await vi.waitFor(() => expect(loadModels).toHaveBeenCalledOnce())
-  previous[result](result === 'reject' ? new Error('stale') : { tank_id: 1 })
+  if (result === 'reject') previous.reject(new Error('stale'))
+  else previous.resolve({ tank_id: 1, visual_model_url: '/glb/1/model.glb' })
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(setTankData).toHaveBeenCalledExactlyOnceWith(next)
   expect(loader.getCurrentTargetId()).toBe(257)

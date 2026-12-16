@@ -10,6 +10,24 @@ import type { CompareIdentity } from '../version-compare/protocol.js'
 /** The comparison worker uses the versions and manifests published by the asset origin. */
 const CATALOG_SCHEMA = 1
 
+export interface DiffItemFile {
+  name: string
+  added?: number
+  removed?: number
+  changed?: number
+  schema?: { added?: Record<string, unknown>; removed?: Record<string, unknown> }
+  [key: string]: unknown
+}
+
+export interface DiffCounts {
+  items?: { files?: Record<string, Omit<DiffItemFile, 'name'>>; techTree?: Record<string, boolean | number> }
+  schema?: { added?: Record<string, number>; removed?: Record<string, number> }
+  presentation?: Record<string, unknown>
+  artifacts?: Record<string, unknown>
+  tanks?: { technicalOnly?: number; [key: string]: unknown }
+  [key: string]: unknown
+}
+
 export interface DiffPairSide { dataset: string; release?: string; label?: string; manifestSha256?: string; contentDigest?: string; [key: string]: unknown }
 export interface DiffPair {
   id: string

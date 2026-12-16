@@ -12,7 +12,11 @@ import type { TankArmorConfig } from './armorPlateModel.js'
 import type { ModelLifecycleHandle } from './modelLifecycle.js'
 import type { TurretRigHandle } from './turretRig.js'
 import type { CollisionViewHandle } from './collisionView.js'
-import type { ShellSpec, TankConfig, TankData } from './viewerContracts.js'
+import type {
+    ShellSpec, TankConfig, TankData,
+    PendingShooterConfig, TankListEntry, DataLoaderHeatmapHandle, DataLoaderJudgmentHandle, DataLoaderTrajectoryHandle,
+} from './viewerContracts.js'
+export type { PendingShooterConfig, TankListEntry, DataLoaderHeatmapHandle, DataLoaderJudgmentHandle, DataLoaderTrajectoryHandle } from './viewerContracts.js'
 
 export interface LoadReportState {
     state: 'loading' | 'ready' | 'error'
@@ -48,39 +52,6 @@ export function withShellGlobalIds(
             : s;
         return Object.assign({}, base, { global_id: ids ? ids[i] : null });
     });
-}
-
-export interface PendingShooterConfig {
-    tankId: number | null
-    index: number
-}
-
-export interface TankListEntry {
-    id: number | string
-    name?: string
-    [key: string]: unknown
-}
-
-export interface DataLoaderHeatmapHandle {
-    rebuildHeatmapScenes(): void
-    getPrimaryArmorScene(): THREE.Scene | null
-    disposePenetrationResources(): void
-    syncHeatOverlay(): void
-    updatePenetrationUniforms(shell: ShellSpec): void
-    updateSpacedUniforms(shell: ShellSpec): void
-}
-
-export interface DataLoaderJudgmentHandle {
-    bumpPenSeq(): void
-    clearLastClickNdc(): void
-    doPenetrationCheck(ndcX: number, ndcY: number): void
-    setShotRay(origin: THREE.Vector3, target: THREE.Vector3): void
-    clearShotRay(): void
-    resolveShotCaliber(): number
-}
-
-export interface DataLoaderTrajectoryHandle {
-    tidyTrajectory(): void
 }
 
 export interface DataLoaderDeps {
@@ -226,7 +197,7 @@ async function loadTarget(tid: number | string, useTopConfig = false): Promise<b
                 if (!signal.aborted && !isDestroyed() && gen === targetLoadGen.get()) throw error;
                 return null;
             });
-            if (signal.aborted || isDestroyed() || gen !== targetLoadGen.get()) return false;
+            if (!nextTankData || signal.aborted || isDestroyed() || gen !== targetLoadGen.get()) return false;
             setTankData(nextTankData);
             cvsRef().resolveArmorStateDecl(tid);
             const configs = getTankData().configs || [];

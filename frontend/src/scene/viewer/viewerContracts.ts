@@ -125,6 +125,39 @@ export interface YawLimits {
   max: number
 }
 
+export interface PendingShooterConfig {
+  tankId: number | null
+  index: number
+}
+
+export interface TankListEntry {
+  id: number | string
+  name?: string
+  [key: string]: unknown
+}
+
+export interface DataLoaderHeatmapHandle {
+  rebuildHeatmapScenes(): void
+  getPrimaryArmorScene(): THREE.Scene | null
+  disposePenetrationResources(): void
+  syncHeatOverlay(): void
+  updatePenetrationUniforms(shell: ShellSpec): void
+  updateSpacedUniforms(shell: ShellSpec): void
+}
+
+export interface DataLoaderJudgmentHandle {
+  bumpPenSeq(): void
+  clearLastClickNdc(): void
+  doPenetrationCheck(ndcX: number, ndcY: number): void
+  setShotRay(origin: THREE.Vector3, target: THREE.Vector3): void
+  clearShotRay(): void
+  resolveShotCaliber(): number
+}
+
+export interface DataLoaderTrajectoryHandle {
+  tidyTrajectory(): void
+}
+
 export interface TankConfig extends TankArmorConfig {
   label?: string
   turret_name?: string
