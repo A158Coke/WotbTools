@@ -15,6 +15,8 @@ on:
       - deploy/agent/source.json
       - deploy/assets/cloud/g2.env
       - deploy/assets/cloud/g2.d/previous.env
+      - deploy/assets/cloud/g3.env
+      - deploy/assets/cloud/g3.d/previous.env
       - deploy/assets/cloud/web_view.py
       - deploy/assets/cloud/web_bindings.py
       - deploy/assets/cloud/cloud_assets.py
@@ -58,6 +60,8 @@ env:
     deploy/agent/source.json
     deploy/assets/cloud/g2.env
     deploy/assets/cloud/g2.d/previous.env
+    deploy/assets/cloud/g3.env
+    deploy/assets/cloud/g3.d/previous.env
     deploy/assets/cloud/web_view.py
     deploy/assets/cloud/web_bindings.py
     deploy/assets/cloud/cloud_assets.py
