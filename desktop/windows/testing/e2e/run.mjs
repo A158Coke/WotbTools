@@ -84,7 +84,7 @@ async function runCase(name, build, root, software) {
       primaryFailure: report.primaryFailure?.assertionId === 'supervisor' ? report.primaryFailure : ui?.primaryFailure,
       diagnosis: report.diagnosis ?? ui?.diagnosis, faultStatus: report.faultStatus,
       evidenceCoverage: report.evidenceCoverage, assetCheck: ui?.assetCheck ?? { end: 'not-applicable' },
-      selections: ui?.selections, switchAt: ui?.switchAt, cleanup: report.cleanup, runExitCode: status.runExitCode,
+      modeClick: ui?.modeClick, selections: ui?.selections, switchAt: ui?.switchAt, cleanup: report.cleanup, runExitCode: status.runExitCode,
       sampling: report.sampling,
       topology: {
         jobSnapshots: samples.filter(s => s.payload.topologySource === 'job-snapshot').length,

@@ -1,9 +1,41 @@
 import { expect } from '@playwright/test'
 import { verifyClock } from './clock.mjs'
 import { identity } from '../diagnostics/collector.mjs'
-import { belongsTo, bounded } from './journal.mjs'
+import { belongsTo, bounded, failureSignal } from './journal.mjs'
 
 const oldTest = name => '[data-test="' + name + '"]'
+
+export async function clickFor3D({ control, options, events, cursor, target, receipt, anchor }) {
+  try {
+    await control.click(options)
+  } catch (error) {
+    // In software mode the pointer can reach the app long before Playwright
+    // acknowledges it. Never click again or extend the original deadline.
+    if (error.name !== 'TimeoutError' || !options.timeout || !Number.isFinite(anchor)) throw error
+    const rows = events.since(cursor)
+    const requests = rows.filter(row => row.event === 'selection.requested')
+    const [owner] = requests
+    receipt.modeClick = { acknowledgment: 'timeout', anchor, timeoutMs: options.timeout, requests: requests.length }
+    if (requests.length !== 1 || owner.runId !== receipt.runId || owner.inputId !== target.inputId ||
+        owner.sourceId !== target.sourceId || owner.payload.expectedReplaySha256 !== target.sha256) throw error
+    receipt.owner = identity(owner)
+    const interrupted = failureSignal(rows, owner)
+    if (interrupted) throw Object.assign(error, { signal: interrupted })
+    const belongs = belongsTo(owner)
+    const committed = rows.find(r => r.event === 'selection.committed' && belongs(r))
+    const verified = rows.find(r => r.event === 'identity.verified' && belongs(r))
+    if (!committed || !verified || committed.payload.sourceId !== target.sourceId ||
+        verified.replaySha256 !== target.sha256 || verified.payload.expectedReplaySha256 !== target.sha256 ||
+        verified.payload.observedReplaySha256 !== target.sha256 ||
+        ![owner, committed, verified].every(r => r.producer === 'renderer' &&
+          r.producerMonoMs > anchor && r.producerMonoMs <= anchor + options.timeout) ||
+        !(owner.producerSeq < committed.producerSeq && committed.producerSeq < verified.producerSeq)) throw error
+    Object.assign(receipt.modeClick, { requestedSeq: owner.producerSeq, committedSeq: committed.producerSeq,
+      identitySeq: verified.producerSeq, verifiedAt: verified.producerMonoMs })
+    return true
+  }
+  return false
+}
 
 export function replayPage({ page, receipt, events, files, software }) {
   const byId = name => page.getByTestId(name)
@@ -88,9 +120,22 @@ export function replayPage({ page, receipt, events, files, software }) {
     let cursor = await pick(id)
     const mode = byId('viewer-mode-3d')
     const budget = actionBudget()
-    if (await mode.getAttribute('aria-checked') !== 'true') {
+    const { checked, at } = await mode.evaluate(el => ({
+      checked: el.getAttribute('aria-checked'), at: performance.now(),
+    }))
+    expect(['true', 'false']).toContain(checked)
+    if (checked === 'false') {
       cursor = before('open-3d')
-      await mode.click(budget())
+      const target = inputs.get(id)
+      const options = budget()
+      begin('open-3d', options.timeout ?? 15000, { inputId: target.inputId, sourceId: target.sourceId })
+      const confirmed = await clickFor3D({ control: mode, options, events, cursor, target, receipt, anchor: at })
+      if (confirmed) {
+        const view = await selection(id, cursor)
+        begin('mode-confirmed', 15000, { checked: true })
+        await expect(mode).toHaveAttribute('aria-checked', 'true')
+        return view
+      }
     }
     receipt.phase = 'wait-3d-start'
     const start = page.locator(oldTest('replay3d-start'))

@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { belongsTo, journal, ownsElectron, failureSignal, bounded } from './testing/e2e/journal.mjs'
 import { diagnostics, failureContext, listening, freezeFailure, sameAssets, checkpoint, reportFailure } from './testing/e2e/artifacts.mjs'
+import { clickFor3D } from './testing/e2e/replay.page.mjs'
 import { clockWindow, labelNeighbors, labelStatus, parseLabel, verifyClock } from './testing/e2e/clock.mjs'
 import { prepareDirectory } from './testing/isolation.mjs'
 
@@ -358,4 +359,56 @@ test('慢渲染复用末点读数，并等待其后同场进度，不额外发�
   assert.equal(receipt.clock.label.status, 'aligned')
   assert.equal(receipt.clock.label.before.producerSeq, 6)
   assert.equal(receipt.clock.label.after.producerSeq, 8)
+})
+
+function slowModeClick(change = rows => rows, errorName = 'TimeoutError', options = { timeout: 60000 }) {
+  const target = { id: 'case5', inputId: 'replay-002', sha256: 'a'.repeat(64), sourceId: 'r1', parseStatus: 'ready' }
+  const owner = { ...current, ...target, selectionId: 1, attempt: 1, sessionEpoch: 1, producer: 'renderer' }
+  const rows = []
+  const clicks = []
+  const receipt = { runId: current.runId }
+  const mode = {
+    async click() {
+      clicks.push('mode')
+      const proof = [
+        { ...owner, event: 'selection.requested', producerSeq: 31, producerMonoMs: 27396, payload: { expectedReplaySha256: target.sha256 } },
+        { ...owner, event: 'selection.committed', producerSeq: 32, producerMonoMs: 27397, payload: { sourceId: 'r1' } },
+        { ...owner, event: 'identity.verified', producerSeq: 40, producerMonoMs: 27606, replaySha256: target.sha256,
+          payload: { observedReplaySha256: target.sha256, expectedReplaySha256: target.sha256 } },
+      ]
+      rows.push(...change(proof))
+      throw Object.assign(new Error('click acknowledgment unavailable'), { name: errorName })
+    },
+  }
+  const run = () => clickFor3D({ control: mode, options,
+    cursor: 0, target, events: { since: cursor => rows.slice(cursor) }, receipt, anchor: 8312 })
+  return { clicks, receipt, run }
+}
+
+test('进入 3D 的点击回执超时，但同一动作窗口内已提交并核实唯一目标', async () => {
+  const slow = slowModeClick()
+  await slow.run()
+  assert.deepEqual(slow.clicks, ['mode'])
+  assert.equal(slow.receipt.modeClick.identitySeq, 40)
+})
+
+test('3D 模式回执缺失时，过期、身份不符、证据不全、重复切场和硬失败均不接纳', async () => {
+  for (const change of [
+    () => [], rows => rows.slice(0, 2), rows => [rows[0], rows[2]], rows => [...rows, rows[0]],
+    rows => [{ ...rows[0], producerMonoMs: 8000 }, ...rows.slice(1)],
+    rows => [...rows.slice(0, 2), { ...rows[2], producerMonoMs: 68313 }],
+    rows => rows.map(row => ({ ...row, inputId: 'replay-001' })),
+    rows => rows.map(row => ({ ...row, sourceId: 'r0' })),
+    rows => [rows[0], rows[1], { ...rows[2], replaySha256: 'other' }],
+    rows => [rows[0], { ...rows[1], sessionEpoch: 99 }, rows[2]],
+    rows => [...rows, { ...rows[0], event: 'load.stage', payload: { stage: 'failed', code: 'LOAD_TIMEOUT' } }],
+    rows => [...rows, { ...rows[0], event: 'selection.cancelled' }],
+    rows => [...rows, { ...rows[0], event: 'diagnostic.gap' }],
+  ]) {
+    const slow = slowModeClick(change)
+    await assert.rejects(slow.run(), /click acknowledgment unavailable/)
+    assert.deepEqual(slow.clicks, ['mode'])
+  }
+  await assert.rejects(slowModeClick(undefined, 'TimeoutError', {}).run(), /click acknowledgment unavailable/)
+  await assert.rejects(slowModeClick(undefined, 'TargetClosedError').run(), /click acknowledgment unavailable/)
 })
