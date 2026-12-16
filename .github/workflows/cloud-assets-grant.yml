@@ -61,3 +61,5 @@ jobs:
           printf 'SEALED_CLOUD_GRANT='
           base64 -w0 "$RUNNER_TEMP/grant.sealed"
           printf '\n'
+
+# Reissue the scoped upload grant for the previous-supertest full1 publication (2026-12-16).
