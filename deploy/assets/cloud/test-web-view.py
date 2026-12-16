@@ -689,6 +689,16 @@ class WebTest(unittest.TestCase):
         self.assertEqual(caddy_get("/web/g3/versions.json"), (200, new_view))
         self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"latest"))
         self.assertEqual(caddy_get("/web/g3/v/previous/model.glb"), (200, b"latest"))
+        for prefix in ("", "/web/g2", "/web/g3"):
+            request = Request(origin + prefix + "/v/previous/model.glb", method="OPTIONS", headers={
+                "Origin": web.SITE, "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "Range, If-None-Match",
+            })
+            with urlopen(request, timeout=4) as response:
+                self.assertEqual(response.status, 204)
+                self.assertEqual(response.headers["Access-Control-Allow-Origin"], web.SITE)
+                self.assertEqual(response.headers["Access-Control-Max-Age"], "600")
+                self.assertIn("Range", response.headers["Access-Control-Allow-Headers"])
         self.assertEqual(caddy_get("/web/g2/versions.json"), (200, projection))
         self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, b"gateway"))
 

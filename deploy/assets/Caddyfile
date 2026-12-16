@@ -2,6 +2,17 @@
 	admin off
 }
 
+(asset_preflight) {
+	@preflight-{args[0]} {
+		method OPTIONS
+		header_regexp Origin ^https://(www\.)?wotbtools\.com$
+	}
+	handle @preflight-{args[0]} {
+		header Access-Control-Max-Age "600"
+		respond 204
+	}
+}
+
 (web_view) {
 	# The binding is deployment data. Missing configuration must never expose a shadowed ID.
 	handle_path /web/{args[0]}/* {
@@ -10,6 +21,7 @@
 				Cache-Control "no-store"
 				match status 4xx 5xx
 			}
+			import asset_preflight {args[0]}
 			@unconfigured expression `"{$WEB_DATASET}" == ""`
 			respond @unconfigured 503
 			handle /versions.json {
@@ -81,12 +93,7 @@ assets.wotbtools.com {
 		Access-Control-Expose-Headers "Accept-Ranges, Content-Length, Content-Range, Etag, Last-Modified"
 	}
 
-	@preflight {
-		method OPTIONS
-		header_regexp Origin ^https://(www\.)?wotbtools\.com$
-	}
-	header @preflight Access-Control-Max-Age "600"
-	respond @preflight 204
+	import asset_preflight root
 
 	# Current asset filenames are not content-addressed yet; do not use immutable or
 	# a year-long TTL until the package is moved behind a versioned path.
