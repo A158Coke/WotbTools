@@ -187,7 +187,7 @@ async function load(key, span = 600, mapId = null) {
   // 变体布景的俯视图永久发布为正常资产。
   const variantPrune = pruneForeignVariantsDetailed(gltf.scene, mapId)
   if (variantPrune.failClosed || gltf.scene.userData?.variantMappingIncomplete === true) {
-    throw new Error(`变体映射缺失/不完整（mapId=${String(mapId)}）：拒绝烘焙不完整俯视图`)
+    throw new Error('变体映射缺失/不完整（mapId=' + String(mapId) + '）：拒绝烘焙不完整俯视图')
   }
   // extras 贴图预解析（mask/lightmap/detail/env/water/decal）——共享装配模块同一实现
   const sceneryExtras = await resolveSceneryExtras(gltf)
