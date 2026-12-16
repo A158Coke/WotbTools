@@ -93,12 +93,14 @@ function sceneDetails(s, index) {
 function interactionDetails(run, link) {
   if (!run.evidenceCoverage) return run.interaction ? '<p>交互诊断为旧格式，未采集</p>' : ''
   const f = run.primaryFailure, fault = run.faultStatus, c = run.evidenceCoverage
+  const later = run.afterFailure?.loadFailure
   const progress = f ? f.lastValidProgress : run.scenes.at(-1)?.lastProgress
   return `<h3>交互诊断</h3>
     ${f ? `<p>首发失败　${esc(f.assertionId)} · ${esc(f.stage)} · ${esc(f.code)} · ${esc(f.observed)} · ${esc(run.diagnosis)}</p>` : ''}
     <p>故障　${esc(fault.reach)} · ${esc(fault.logicalRequestId)} · 释放来源 ${esc(fault.source)}</p>
     <p>最后有效推进　${num(progress?.elapsedReplaySec)} 秒 · 提交序号 ${esc(progress?.renderSequence)}
     ${f ? ' · 失败后观测 ' + num(run.afterFailure.elapsedReplaySec) + ' 秒' : ''}</p>
+    ${later ? `<p>断言失败后加载出错　${esc(later.stage)} · ${esc(later.code)} · 序号 ${esc(later.producerSeq)}</p>` : ''}
     <p>原始缺口 ${c.sourceGap ? '有' : '无'} · 白名单省略 ${c.projectionOmitted} · 预算裁剪 ${c.budgetDropped} · 关键记录 ${c.essentialAnchorMissing ? '缺失' : '已保留'}
     ${link ? '<a href="interaction.ndjson">查看事件摘录</a>' : ''}</p>`
 }

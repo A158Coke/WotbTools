@@ -208,6 +208,7 @@ export function replayPage({ page, receipt, events, files, software }) {
     begin('scene-environment', 90000, { mapKey: target.mapKey })
     const environment = await events.wait(cursor, 'scene.environment', belongs)
     expect(environment.payload.mapKey).toBe(receipt.assertion.expected.mapKey)
+    if (software) expect(environment.payload.renderer).toMatch(/SwiftShader/i)
     // An empty fallback grid can still produce a changing canvas. Require a real
     // scene transfer and decode for the selected public map, except during its deliberate 503.
     if (receipt.name !== 'degraded-retry' || owner.attempt !== 1) {

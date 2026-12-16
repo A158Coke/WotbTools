@@ -148,7 +148,7 @@ node $cli report --compare $singleRun $quickRun $fullRun --out "$root\comparison
 npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$root\ui"
 ```
 
-默认顺序执行下表全部用例，每例重新创建工作进程、客户端和用户目录。追加 `--case startup` 可单跑启动预检，其他用例使用同名参数。追加 `--software` 请求 SwiftShader，与普通 Windows CI 的配置一致。报告保存 WebGL 实际渲染器，软件渲染只验证功能。
+默认顺序执行下表全部用例，每例重新创建工作进程、客户端和用户目录。追加 `--case startup` 可单跑启动预检，其他用例使用同名参数。追加 `--software` 与普通 Windows CI 的配置一致。3D 画布仍由 SwiftShader 执行 WebGL，窗口另用软件合成，减少加载阶段的 CPU 争用。启动契约核对 `gpuCompositingDisabled`，每次实景播放核对实际渲染器包含 SwiftShader。普通客户端、硬件测试及独立连播不加这个窗口合成开关。软件渲染只验证功能。
 
 显式请求软件渲染的交互任务仍采集进程树、内存和实际画面，不轮询物理显存，原始读数记为 `null`，原因是 `software-requested`。硬件交互和独立连播仍逐次读取可用的 GPU 计数器。
 
@@ -180,7 +180,7 @@ npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$ro
 
 - `clock-progress` 在确认画面后用渲染器单调时钟定界。30 秒内，同一场、同一时间范围需要基线和两次回放时间、提交序号同时递增的观测。重复记录不计进展。基线和末点最大年龄为 `progressIdleMs`，默认 30 秒。暂停、跳转、重置或范围变化会中断验证。
 - `clock-label` 另有 15 秒。校验原始进度末点年龄时，同一次页面读取也取可见时钟的显示值。若左值已前进，直接用紧邻读取时刻的两条同场观测核对，避免重复定位控件。以初始左值 n 为准，实际时间达到 n + 0.5 秒后，左值必须前进并落在读取前后两次观测的舍入范围内，右值须符合总时长。选中值和场景环境分别见 `selected-value`、`scene-environment`。
-- 先读 `result.json` 的 `primaryFailure`、`diagnosis`、`faultStatus` 和各场 `selections`。例如解析超时会保留 `LOAD_TIMEOUT`，另列故障未命中。失败快照截到首次失败信号或抛出断言时已读的位置，按渲染器序号区分同批后续进度，后续推进和清理单列在 `afterFailure`。原因未定仍会失败。预期异常用例另核对异常种类和退出条件。
+- 先读 `result.json` 的 `primaryFailure`、`diagnosis`、`faultStatus` 和各场 `selections`。例如解析超时会保留 `LOAD_TIMEOUT`，另列故障未命中。失败快照截到首次失败信号或抛出断言时已读的位置，按渲染器序号区分同批后续进度，后续推进、加载错误和清理单列在 `afterFailure`。原因未定仍会失败。预期异常用例另核对异常种类和退出条件。
 - 从离线报告打开 `interaction.ndjson`。这是白名单摘录，保留关键事件与至多 128 条近期样本，总计不超过 256 KiB。`sourceGap` 表示原始记录有缺口，`projectionOmitted` 和 `budgetDropped` 分别统计筛选与预算省略，`essentialAnchorMissing` 会阻止通过。摘录的序号允许跳跃，完整复算仍使用私有目录。旧报告不补造新字段。
 
 交互测试需要用当前版本重新构建内部包。每次采样都检查 Job 成员和创建时间。只有全部进程身份保持一致，交互任务才复用已核对的父子关系。成员变化时重新查询，身份不可确认时不提供完整合计。内存和启用的 GPU 读数仍逐次采集。

@@ -387,3 +387,21 @@ test('相同接收时间也按失败时已观察的 renderer 序号区分后续�
   assert.equal(result.primaryFailure.lastValidProgress.elapsedReplaySec, 2)
   assert.equal(result.afterFailure.elapsedReplaySec, 4)
 })
+
+test('等待故障先超时，收尾才出现的加载保护必须保留为后续事实', () => {
+  const projection = interactionEvidence({ task, caseId: 'select-while-loading' })
+  const send = (event, seq, payload, producer = 'renderer') => projection.accept({
+    ...owner, event, producer, producerSeq: seq, observedMonoMs: seq, payload,
+  })
+  send('interaction.finished', 175, { primaryFailure: {
+    owner, assertionId: 'fault-hit', observed: 'replay-parse', rendererCutoffSeq: 170,
+  } }, 'supervisor')
+  send('load.stage', 180, { stage: 'failed', stageAtFailure: 'replay-parse', code: 'LOAD_TIMEOUT' })
+  send('load.stage', 181, { stage: 'cancelled', code: 'AbortError' })
+  send('run.finished', 182, { cleanup: true }, 'supervisor')
+  const result = { scenes: [], requests: [], pending: [], gapCount: 0, cleanup: true }
+  projection.finish(result)
+  assert.equal(result.primaryFailure.assertionId, 'fault-hit')
+  assert.equal(result.faultStatus.hit, false)
+  assert.deepEqual(result.afterFailure.loadFailure, { stage: 'replay-parse', code: 'LOAD_TIMEOUT', producerSeq: 180 })
+})

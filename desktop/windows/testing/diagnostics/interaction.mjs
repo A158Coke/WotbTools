@@ -81,7 +81,7 @@ export function interactionEvidence(manifest) {
       reach: hit ? 'hit' : missed }
     failure ??= stopping
     const last = failure?.lastValidProgress
-    let lastAdvance
+    let lastAdvance, loadFailure
     if (failure) {
       result.primaryFailure = { assertionId: code(failure.assertionId), code: code(failure.code),
         stage: code(failure.stage), observed: code(failure.observed), cutoff: Number.isFinite(failure.cutoff) ? failure.cutoff : null }
@@ -90,10 +90,14 @@ export function interactionEvidence(manifest) {
       result.diagnosis = diagnosis ?? 'undetermined'
     }
     for (const safe of essential) {
-      if (safe.event === 'playback.progress' && sameOwner(safe, failure?.owner)) {
-        // Even equal receive timestamps can straddle the first failure in a single read.
-        const later = Number.isSafeInteger(failure.rendererCutoffSeq)
-          ? safe.producerSeq > failure.rendererCutoffSeq : safe.observedMonoMs > failure.cutoff
+      if (!sameOwner(safe, failure?.owner) || safe.producer !== 'renderer') continue
+      // Even equal receive timestamps can straddle the first failure in a single read.
+      const later = Number.isSafeInteger(failure.rendererCutoffSeq)
+        ? safe.producerSeq > failure.rendererCutoffSeq : safe.observedMonoMs > failure.cutoff
+      if (later && safe.event === 'load.stage' && safe.payload.stage === 'failed') {
+        loadFailure ??= { stage: safe.payload.stageAtFailure, code: safe.payload.code, producerSeq: safe.producerSeq }
+      }
+      if (safe.event === 'playback.progress') {
         if (later) afterFailure = safe.payload.elapsedReplaySec
         else if (safe.producerSeq === last?.producerSeq || (failure === stopping && advances(safe.payload, lastAdvance))) {
           lastAdvance = safe.payload
@@ -106,7 +110,7 @@ export function interactionEvidence(manifest) {
       essential.push(safe)
       bytes += size
     }
-    if (failure) result.afterFailure = { elapsedReplaySec: afterFailure ?? null, cleanup: result.cleanup }
+    if (failure) result.afterFailure = { elapsedReplaySec: afterFailure ?? null, cleanup: result.cleanup, loadFailure }
     const has = event => essential.some(r => r.event === event)
     if (!has('run.finished') || (task.fault && (hits.length !== 1 || releases.length !== 1 || !releases[0].payload.source))) {
       coverage.essentialAnchorMissing = true

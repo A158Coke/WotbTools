@@ -26,6 +26,7 @@ async function startup(app, page, dir, events, setup, receipt) {
       sandbox: preferences?.sandbox, contextIsolation: preferences?.contextIsolation,
       webSecurity: preferences?.webSecurity, nodeIntegration: preferences?.nodeIntegration,
       version: app.getVersion(), pid: process.pid, noSandbox: app.commandLine.hasSwitch('no-sandbox'),
+      gpuCompositingDisabled: app.commandLine.hasSwitch('disable-gpu-compositing'),
       creationMs: app.getAppMetrics().find(p => p.pid === process.pid)?.creationTime,
     }
   })
@@ -38,6 +39,7 @@ async function startup(app, page, dir, events, setup, receipt) {
   expect(sameDirectory(runtime.session, runtime.profile)).toBe(true)
   expect(runtime).toMatchObject({ sandbox: true, contextIsolation: true, webSecurity: true, nodeIntegration: false })
   expect(runtime.noSandbox).toBe(false)
+  if (setup.interaction.software) expect(runtime.gpuCompositingDisabled).toBe(true)
   receipt.phase = 'listener-startup'
   const listeners = await listening(runtime.pid, dir)
   expect(listeners.length).toBeGreaterThan(0)
@@ -54,7 +56,7 @@ async function startup(app, page, dir, events, setup, receipt) {
   expect(image.sha256).toBeTruthy()
   const contract = {
     schemaVersion: 1, runId: setup.runId, launchMode: '_electron.launch', electronPid: runtime.pid,
-    creationMs: runtime.creationMs, workerPid: process.pid,
+    creationMs: runtime.creationMs, workerPid: process.pid, gpuCompositingDisabled: runtime.gpuCompositingDisabled,
     playwright: require('@playwright/test/package.json').version, node: runtime.node, chromium: runtime.chromium,
     electron: runtime.electron, version: runtime.version, source: build.source, packageSha256: build.packageSha256,
     hostSha256: build.hostSha256, frontendSha256: build.frontendSha256, runtimeHash: build.runtimeHash,
@@ -88,9 +90,12 @@ export async function withElectron(perform) {
   receipt.assetCheck = { end: compare ? 'unavailable' : 'not-applicable' }
   let app, page, failure, logs = []
   try {
+    // Keep SwiftShader for the 3D canvas, without also scheduling the entire
+    // window compositor on its above-normal-priority process during parsing.
+    const softwareArgs = ['--use-angle=swiftshader', '--disable-gpu-compositing']
     app = await electron.launch({
       executablePath: join(internalBuild, 'runtime/electron.exe'),
-      args: [join(internalBuild, 'client'), '--task', taskFile, ...(software ? ['--use-angle=swiftshader'] : [])],
+      args: [join(internalBuild, 'client'), '--task', taskFile, ...(software ? softwareArgs : [])],
       cwd: internalBuild, env: isolatedEnv(dir), chromiumSandbox: true,
       artifactsDir: join(dir, 'pw-artifacts'), timeout: 60000,
     })
