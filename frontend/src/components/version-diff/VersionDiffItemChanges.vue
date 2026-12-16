@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { itemIconUrl } from '../../utils/researchCatalog.js'
 import type { DiffCatalogItemChange } from '../../composables/useVersionDiffPage.js'
+import { dataFieldLabel, structuredValue } from './versionDiffDataFields.js'
 import { diffItemName, fmtDiffValue } from './versionDiffStatValues.js'
 import VersionDiffReading from './VersionDiffReading.vue'
 
@@ -19,11 +20,12 @@ function fieldLabel(field: string) {
   if (field === 'filter.exclude') return t('versionDiff.items.excludeVehicles')
   const appearance = `versionDiff.items.appearanceFields.${field}`
   if (['attachments', 'camouflageAppearance', 'garages'].includes(props.kind) && te(appearance)) return t(appearance)
-  const key = `versionDiff.fields.${field.split('.').at(-1)}`
-  return te(key) ? t(key) : field
+  return dataFieldLabel(field, t, te)
 }
 
-function valueText(value: unknown) {
+function valueText(field: string, value: unknown) {
+  const text = structuredValue(field, value, t)
+  if (text !== undefined) return text
   return value != null && typeof value === 'object' ? JSON.stringify(value) : fmtDiffValue(value)
 }
 </script>
@@ -45,7 +47,7 @@ function valueText(value: unknown) {
             </span>
           </template>
         </template>
-        <VersionDiffReading v-else-if="change.old !== undefined || change.new !== undefined" :before="valueText(change.old)" :value="valueText(change.new)" />
+        <VersionDiffReading v-else-if="change.old !== undefined || change.new !== undefined" :before="valueText(change.field, change.old)" :value="valueText(change.field, change.new)" />
       </div>
     </li>
   </ul>

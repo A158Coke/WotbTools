@@ -2,7 +2,7 @@
 
 本目录声明由 Komodo 托管的静态资产源，承载 Agent 版本数据、3D 资产及 Android 和桌面下载文件。
 
-官网使用 [TX1 分流入口](cloud/README.md)，以阿里 g2 目录为发布基准和回滚入口。磁盘上的 `/versions.json` 和 datasets 继续作为发布与回滚基准保留；对外根 `/versions.json` 优先返回已发布的 g2 合并目录，根 `/v/<g2 ID>/*` 交给 g2 网关，旧原生客户端无需更新即可读取当前超测包。启用 g2 后必须用此版本的 dataset.sh 连同 cloud 目录发布，保留原验证和发布锁。资产 Stack 额外需要 Python 镜像、独立索引和小文件只读挂载。
+官网使用 [TX1 分流入口](cloud/README.md)。生产根路径与 `/web/g3` 提供上一版超测 `11.4.0.138-r5-previous-20261216-full1`，旧 `/web/g2` 固定使用 `11.4.0.138-r5-previous-20261215-complete1`。根目录优先读取已激活的 g3 投影，上一版超测路径按同一状态的附加标记接管。两代的正式默认和未绑定条目跟随同一发布状态。宿主 `/versions.json` 与 datasets 是发布基准，使用同版本的 `dataset.sh` 和 cloud 目录在发布锁内操作。
 
 ## 运行时归属
 
@@ -269,8 +269,8 @@ bash deploy/assets/verify.sh https://assets.wotbtools.com
 
 | 路径 | 含义 |
 |---|---|
-| `/v/<dataset-id>/...` | 指定游戏版本的 dataset；`web-views/g2/versions.json` 存在时 g2 绑定的 ID 由 g2 网关提供冻结快照，否则回退本机数据集 |
-| `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`）；优先返回已发布 g2 合并目录，否则回退本机目录（与根 `/v/<g2 ID>/*` 使用同一启用条件） |
+| `/v/<dataset-id>/...` | 指定游戏版本的 dataset；`web-views/g2/versions.json` 存在时 g2 主绑定由 g2 网关提供冻结快照；`g2.d/*.env` 附加绑定还须对应 `web-views/g2/bindings/<name>` 激活标记存在才交给 g2 网关，否则回退本机数据集；`web-views/g3/versions.json` 与 `web-views/g3/bindings/<name>` 存在时 g3 附加绑定优先接管对应 ID |
+| `/versions.json` | dataset 目录（`schema`、`default`、`datasets[]`）；优先返回已发布的最新一代合并目录（g3 优先于 g2），否则回退本机目录（主绑定与根 `/v/<g2 ID>/*` 共用投影启用条件；附加绑定另用各自激活标记） |
 | `/v/<dataset-id>/version.json` | 不可变的 release 身份 |
 | `/compare/v1/...` | 退役后返回 410 和客户端更新提示，`Cache-Control: no-store` |
 | `/diffs/...` | 旧版客户端兼容的静态差异目录 |
@@ -311,7 +311,7 @@ bash deploy/assets/dataset.sh unlink --dataset 11.21.0-t11-preview
 scp tools/asset_release.py admin@47.101.141.111:/srv/wotb-assets/bin/
 ```
 
-`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。`g2.env` 绑定的数据集在根 `/v/<id>/*` 与 `/web/g2/v/<id>/*` 使用同一网关；该代缺失时返回 502 或 503，不能由同名本地数据集接管。
+`versions.json` 响应头使用 `max-age=60`；版本化静态内容保持 `max-age=300`。`g2.env` 主绑定与已激活的 `g2.d/*.env` 附加绑定的数据集在根 `/v/<id>/*` 与 `/web/g2/v/<id>/*` 使用同一网关；g3 以独立索引、pin 和状态目录重复同一机制，`web-views/g3/bindings/<name>` 激活后优先承接根与 `/web/g3` 的对应 ID；投影与 `bindings/<name>` 标记同处不可变状态目录，公开路径 `versions.json` 与 `bindings/<name>` 均为经 `current` 指向状态目录的符号链接并由单次原子切换同时生效；附加绑定只在标记存在时接管，切换前继续读取旧本机数据集；激活后该代缺失时返回 502 或 503，不能由同名本地数据集接管。
 
 ## 内容寻址对象库（空间去重）
 
@@ -404,3 +404,5 @@ docker image inspect caddy:2.10.2-alpine \
 `/diffs/` 由宿主的 `/srv/wotb-assets/diffs/` 提供，版本对目录独立于默认 dataset 并沿用 300s 复验策略；发布时先写入含两端 release ID 的版本对目录，校验后再原子更新索引。
 
 浏览器 CORS 仅反射 `https://wotbtools.com` 与 `https://www.wotbtools.com`。所有可缓存响应均无条件附加 `Vary: Origin`，防止共享缓存把无 `Origin` 的响应复用给允许的浏览器请求。`*.json` 响应按 `Accept-Encoding` 协商 zstd/gzip，并显式附加 `Vary: Accept-Encoding`（未压缩的 identity 表示同样携带），避免共享缓存把无压缩响应复用给支持压缩的客户端；固定镜像的 identity/gzip/zstd 头与解压后字节一致性由 `test-json-compression.sh` 验证。Range 与条件请求由 Caddy 静态文件服务器原生处理；CI 使用真实 Caddy 容器执行请求级验证，`verify.sh` 以有界网络超时检查公网可见行为。
+
+根路径及各代 Web 资产路由都在读取目录或转发对象前处理允许来源的 CORS 预检，用于带 Range 或条件请求头的跨域读。生产回读同时运行根路径和现行 Web 路径的 `verify.sh`。

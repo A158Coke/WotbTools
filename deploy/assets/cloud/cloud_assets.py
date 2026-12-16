@@ -273,7 +273,10 @@ class AssetHandler(BaseHTTPRequestHandler):
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return self.empty(503)
 
-        if "web_prefix" in snapshot and not path.startswith(snapshot["web_prefix"]):
+        prefixes = snapshot.get("web_prefixes")
+        if any(path.startswith(prefix) for prefix in snapshot.get("failed_prefixes", ())): return self.empty(503)
+        if prefixes is not None and not any(path.startswith(prefix) for prefix in prefixes): return self.empty(404)
+        if prefixes is None and "web_prefix" in snapshot and not path.startswith(snapshot["web_prefix"]):
             return self.empty(404)
         if path.startswith("v/"):
             _, _, suffix = path.partition("/")
@@ -300,7 +303,10 @@ class AssetHandler(BaseHTTPRequestHandler):
             byte_range = parse_range(requested_range, size)
         except ValueError:
             return self.empty(416, content_range=f"bytes */{size}")
-        image = snapshot.get("local_images") and small_image(path.removeprefix(snapshot["web_prefix"]))
+        image_prefixes = snapshot.get("image_prefixes", ())
+        image = any(path.startswith(prefix) and small_image(path[len(prefix):]) for prefix in image_prefixes)
+        if not image_prefixes and snapshot.get("local_images") and snapshot.get("web_prefix"):
+            image = small_image(path.removeprefix(snapshot["web_prefix"]))
         if self.server.small_origin is not None and (image or path.endswith((".json", ".pb"))):
             # Optional Web images must not consume the budget that serves required JSON/PB.
             if image:

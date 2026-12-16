@@ -3,6 +3,7 @@
  * 不依赖 Vue / 网络，便于单测。
  */
 
+import { RESEARCH_FIELD_KEYS } from './versionDiffDataFields.js'
 import { encyclopediaParamKey, PITCH_LEAF } from './versionDiffStatValues.js'
 
 export { deltaDiffValue, diffStatValues, fmtDiffValue } from './versionDiffStatValues.js'
@@ -80,6 +81,8 @@ export function fieldLabel(field: string, t: Translate, te: Exists): string {
     standard_damage: 'agentTanks.params.baseShellAvgDamage',
     penetration: 'agentTanks.params.baseShellAvgPiercingPower',
     damage: 'agentTanks.params.baseShellAvgDamage',
+    damage_top: 'versionDiff.fields.damageTop',
+    penetration_top: 'versionDiff.fields.penetrationTop',
     velocity: 'agentTanks.velocity',
     module_damage: 'agentTanks.module_dmg',
     penetration_far: 'agentTanks.pen_far',
@@ -164,23 +167,6 @@ export function armorFaceLabel(path: string, t: Translate, te: Exists): string {
 // `bbox.chassis.max`、`tags`、`invisibility.moving` 这类扁平路径。字段名与百科参数同源。
 const RESEARCH_MODULE_PREFIX = /^(gun|turret|module):(.+?)(?::\d+)?$/
 
-const RESEARCH_FIELD_KEYS: Record<string, string> = {
-  'speedLimits.forward': 'agentTanks.params.maxFrontSpeed',
-  'speedLimits.backward': 'agentTanks.params.maxBackSpeed',
-  shotDispersionRadius: 'agentTanks.params.gunShotDispersionRadius',
-  circularVisionRadius: 'agentTanks.params.circularVisionRadius',
-  fireStartingChance: 'agentTanks.params.engineFireStartingChance',
-  reloadTime: 'agentTanks.params.gunShellReloadTime',
-  aimingTime: 'agentTanks.params.gunAimingTime',
-  power: 'agentTanks.params.enginePower',
-  maxHealth: 'agentTanks.params.maxHealth',
-  rotationSpeed: 'agentTanks.params.turretRotationSpeed',
-  hp: 'agentTanks.params.maxHealth',
-  weight: 'agentTanks.params.weight',
-  tags: 'versionDiff.fields.tags',
-  turretOrigin: 'versionDiff.fields.turretOrigin',
-}
-
 function researchFieldLabel(field: string, t: Translate, te: Exists): string {
   // 同一模块的多段字段（pitchLimits.back.max、bbox.max…）保留叶子限定词，避免表格里出现同名行。
   const qualifier = (prefix: string) => {
@@ -195,6 +181,7 @@ function researchFieldLabel(field: string, t: Translate, te: Exists): string {
   if (field.startsWith('bbox')) {
     return label(t, te, 'versionDiff.fields.bbox', field) + qualifier('bbox')
   }
+  if (field === 'invisibility.firePenalty') return label(t, te, 'versionDiff.fields.firePenalty', field)
   if (field.startsWith('invisibility.')) {
     return label(t, te, field.endsWith('moving')
       ? 'agentTanks.params.movingInvisibility'
@@ -236,6 +223,8 @@ function researchPathLabel(body: string, t: Translate, te: Exists): string {
     }
     return `${researchModuleName(module, t, te)} · ${field}`
   }
+  const armor = /^(turret:.+)\.primaryArmor\.(front|sides|rear)$/.exec(body)
+  if (armor) return [researchModuleName(armor[1], t, te), fieldLabel('primaryArmor', t, te), faceLabel(armor[2], t, te)].join(' · ')
   const [head, ...rest] = body.split('.')
   if (head === 'hull' && rest.length) {
     return `${moduleLabel('hull', t, te)} · ${researchFieldLabel(rest.join('.'), t, te)}`
@@ -313,10 +302,11 @@ export function diffPathLabel(path: string, t: Translate, te: Exists, shellLabel
       : match[3] === 'removed' ? ` (${label(t, te, 'versionDiff.removed', 'removed')})` : ''
     return `${module} · ${base} #${match[2]}${suffix}`
   }
-  match = path.match(/^engines\.([^.]+)\.(.+)$/)
+  match = path.match(/^engines\.(.+)\.(power|fire_chance)$/)
   if (match) {
     return `${label(t, te, 'versionDiff.fields.engine', 'Engine')} ${match[1]} · ${fieldLabel(match[2], t, te)}`
   }
+  if (path.startsWith('engines.')) return label(t, te, 'versionDiff.fields.engine', 'Engine')
   if (path.startsWith('research.')) return researchPathLabel(path.slice('research.'.length), t, te)
   // 裸字段（配置级 reload_time / dpm / aim_time / weight 等）与百科参数面板同源命名；
   // fieldLabel 未知字段原样返回，等价于旧 fallback。
