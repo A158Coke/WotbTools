@@ -82,11 +82,14 @@ export function isolatedEnv(dir) {
 }
 
 export function launchJob(dir, executable, entry, onMessage, onExit, interaction = null) {
+  const env = isolatedEnv(dir)
+  // Preserve an explicit process-scoped RemoteSigned opt-in for the two repository scripts only.
+  if (process.env.PSExecutionPolicyPreference === 'RemoteSigned') env.PSExecutionPolicyPreference = 'RemoteSigned'
   const helper = spawn(winps, [...flags, '-File', join(import.meta.dirname, 'windows-job.ps1'),
     '-Supervisor', String(process.pid), '-Executable', executable, '-Entry', entry, '-TaskFile', join(dir, 'task.private.json'),
     ...(interaction ? ['-Playwright'] : []),
     ...(interaction?.name === 'worker-exit' ? ['-WaitForExitAck'] : [])],
-  { stdio: 'pipe', cwd: dir, windowsHide: true, env: isolatedEnv(dir) })
+  { stdio: 'pipe', cwd: dir, windowsHide: true, env })
   const lines = createInterface({ input: helper.stdout })
   helper.stdin.on('error', () => {}) // A closed pipe is independently handled by 'close'.
   helper.stderr.resume()

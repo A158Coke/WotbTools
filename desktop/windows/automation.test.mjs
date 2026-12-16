@@ -83,6 +83,8 @@ test('普通产物检查拒绝测试入口、桥接与 Playwright 目录', t => 
   writeFileSync(pkg, JSON.stringify({ main: 'hosted-entry.cjs' }))
   writeFileSync(join(ui, 'index.js'), 'window.wotbReplayLab')
   assert.throws(() => runtime.checkPublicApp(app))
+  writeFileSync(join(ui, 'index.js'), 'subject.terminal')
+  assert.throws(() => runtime.checkPublicApp(app))
   writeFileSync(join(ui, 'index.js'), 'window.wotbWindowsAuth')
   runtime.checkPublicApp(app)
   mkdirSync(join(app, 'node_modules/playwright-core'), { recursive: true })

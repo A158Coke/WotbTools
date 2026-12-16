@@ -1,4 +1,5 @@
 import { defaultStateId } from '../../data/armorStates.js'
+import { armorObserver } from '../../testing/scenarios/armorObserver.js'
 import { dollyZoomFov } from '../viewer/viewerMath.js'
 import { updateOverlayResolution } from '../viewer/overlayStroke.js'
 import { invalidateJudgment } from './judgmentInvalidation.js'
@@ -43,6 +44,8 @@ function refreshEquipmentEffects(S: Host) {
 function setupEventHandlers(S: Host) {
             const { camera, renderer } = S;
             if (!camera || !renderer) return;
+            // A route query change can rebuild the viewer while retaining the same DOM controls.
+            const options = { signal: S.controlEvents.signal };
             const initialCal = document.getElementById('eq-calibrated') as HTMLInputElement | null;
             if (initialCal && S.eqs.equipmentOverride.calibrated != null) initialCal.checked = S.eqs.equipmentOverride.calibrated;
             const initialEnh = document.getElementById('eq-enhanced') as HTMLInputElement | null;
@@ -64,28 +67,28 @@ function setupEventHandlers(S: Host) {
                     S.hm.syncHeatOverlay();
                     S.onShellSelection?.(idx);
                 }
-            });
+            }, options);
 
             byId<HTMLInputElement>('eq-calibrated').addEventListener('change', function(this: HTMLInputElement) {
                 S.eqs.equipmentOverride.calibrated = null;
                 S.refreshEquipmentEffects();
                 S.onEquipmentSelection?.('calibrated', this.checked);
-            });
+            }, options);
             byId<HTMLInputElement>('eq-enhanced').addEventListener('change', function(this: HTMLInputElement) {
                 S.eqs.equipmentOverride.enhanced = null;
                 S.refreshEquipmentEffects();
                 S.onEquipmentSelection?.('enhanced', this.checked);
-            });
+            }, options);
             const pitchToggle = document.getElementById('eq-pitch-device') as HTMLInputElement | null;
             if (pitchToggle) pitchToggle.addEventListener('change', function(this: HTMLInputElement) {
                 S.eqs.equipmentOverride.pitch = null;
                 S.onEquipmentSelection?.('pitch', this.checked);
-            });
+            }, options);
             byId<HTMLInputElement>('armor-state-toggle').addEventListener('change', function(this: HTMLInputElement) {
                 const decl = S.cvs.getArmorStateDecl();
                 if (!decl) return;
                 S.cvs.setArmorState(this.checked ? S.cvs.nonDefaultStateId(decl) : defaultStateId(decl));
-            });
+            }, options);
 
             byId<HTMLSelectElement>('config-select').addEventListener('change', function(this: HTMLSelectElement) {
                 const idx = parseInt(this.value);
@@ -96,7 +99,7 @@ function setupEventHandlers(S: Host) {
                     this.value = String(S.dl.getCurrentConfigIdx());
                     S.reportLoad({ state: "error", message: S.loadFailed("model configuration", S.errorMessage(error)) });
                 }
-            });
+            }, options);
 
             const collisionButton = byId<HTMLButtonElement>('collision-btn');
             const modelButton = document.getElementById('armor-model-btn');
@@ -123,25 +126,25 @@ function setupEventHandlers(S: Host) {
                 S.cvs.applyArmorViewStyle(S.collisionMode);
                 S.hm.syncHeatOverlay();
             };
-            collisionButton.addEventListener('click', () => setCollisionMode(true));
+            collisionButton.addEventListener('click', () => setCollisionMode(true), options);
             modelButton?.addEventListener('click', () => {
                 if (S.collisionMode) setCollisionMode(false);
                 if (S.penetrationMode) S.setPenetrationMode(false);
-            });
+            }, options);
 
             ['primary', 'spaced', 'external'].forEach(function(name) {
                 const btn = document.getElementById('filter-' + name);
                 if (!btn) return;
                 btn.addEventListener('click', function() {
                     S.cvs.toggleCategory(name);
-                });
+                }, options);
             });
 
-            renderer.domElement.addEventListener('pointerdown', S.aim.aimPointerHandlers.down);
-            renderer.domElement.addEventListener('pointermove', S.aim.aimPointerHandlers.move);
-            renderer.domElement.addEventListener('pointerup', S.aim.aimPointerHandlers.up);
-            renderer.domElement.addEventListener('pointercancel', S.aim.aimPointerHandlers.cancel);
-            renderer.domElement.addEventListener('lostpointercapture', S.aim.aimPointerHandlers.lostCapture);
+            renderer.domElement.addEventListener('pointerdown', S.aim.aimPointerHandlers.down, options);
+            renderer.domElement.addEventListener('pointermove', S.aim.aimPointerHandlers.move, options);
+            renderer.domElement.addEventListener('pointerup', S.aim.aimPointerHandlers.up, options);
+            renderer.domElement.addEventListener('pointercancel', S.aim.aimPointerHandlers.cancel, options);
+            renderer.domElement.addEventListener('lostpointercapture', S.aim.aimPointerHandlers.lostCapture, options);
 
             byId('turret-controls').style.display = 'block';
 
@@ -298,18 +301,24 @@ function animate(S: Host) {
                 S.renderer.render(S.scene, S.camera);
                 S.renderFxPass();
             }
+            if (import.meta.env.MODE === 'windows-testing') armorObserver?.submit(S);
             if (S.tc.getTrajInfoPos()) S.tc.updateTrajInfoPos();
         }
 
 function destroy(S: Host) {
+            if (S.destroyed) return;
             S.destroyed = true;
+            S.controlEvents.abort();
             S.dl.bumpShooterLoadGen();
             S.jc.bumpPenSeq();
             S.targetLoadGen++;
             S.loadGen++;
+            S.dl.cancelTarget();
+            if (S.scene && S.fxScene) S.ml.clearModels();
             S.appearance.dispose();
             resetViewerGlobals();
             cancelAnimationFrame(S.rafId);
+            S.rafId = 0;
             while (S.cleanups.length) { try { S.cleanups.pop()?.(); } catch (_) {} }
             try { if (S.controls) S.controls.dispose(); } catch (_) {}
             if (S.renderer) {
@@ -320,6 +329,7 @@ function destroy(S: Host) {
                 }
             }
             try { S.hm.armorShaders.dispose(); } catch (_) {}
+            if (import.meta.env.MODE === 'windows-testing') armorObserver?.destroyed(S);
         }
 
 function isContextLost(S: Host) { return S.contextLost; }
@@ -342,6 +352,7 @@ export function bindTankShotCheck(host: () => Host) {
 }
 
 export function initTankShotCheck(S: Host) {
+  if (import.meta.env.MODE === 'windows-testing') armorObserver?.mount(S)
   S.init().catch((e: unknown) => {
     console.error('tank viewer init failed:', e)
     S.reportLoad({ state: 'error', message: S.loadFailed(S.initPhase, S.errorMessage(e)) })

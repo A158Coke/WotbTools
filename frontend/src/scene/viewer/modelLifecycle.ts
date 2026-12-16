@@ -1,6 +1,7 @@
 import type { LoadReportState } from './dataLoader.js'
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import { armorObserver } from '../../testing/scenarios/armorObserver.js'
 import { neutralizeDefaultMetalness, dropDuplicateGunMasks } from '../glbRig.js'
 import { assetProvider } from '../agentData.js'
 import {
@@ -72,6 +73,7 @@ export interface ModelLifecycleHandle {
     models: ModelReferences
     loadModels(): void
     clearModels(): void
+    cancelModels(): void
     disposeDetachedModel(root: THREE.Object3D | null | undefined): void
     syncTransforms(): void
     applyModelTransforms(model: THREE.Object3D): void
@@ -174,8 +176,15 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         });
     }
 
+    let controller: AbortController | undefined
+    function cancelModels(): void {
+        controller?.abort()
+    }
+
     function clearModels(): void {
+        cancelModels()
         const scene = getScene(), fxScene = getFxScene();
+        if (window.__DBG__?.scene === scene) delete window.__DBG__;
         deps.onClearVisual?.();
         if (models.tankModel) { scene.remove(models.tankModel); disposeDetachedModel(models.tankModel); models.tankModel = null; }
         if (models.armorModel) { scene.remove(models.armorModel); disposeDetachedModel(models.armorModel); models.armorModel = null; }
@@ -196,6 +205,7 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         if (staleClickInfo) staleClickInfo.style.display = 'none';
         moduleMeshes = [];
         rig.reset();
+        if (import.meta.env.MODE === 'windows-testing') armorObserver?.cleared();
     }
 
     function loadModels(): void {
@@ -207,15 +217,14 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         const scene = getScene();
         clearModels();
         const gen = loadGen.bump();
+        controller = new AbortController();
+        const { signal } = controller;
         let failed = false;
-        const current = () => !failed && !isDestroyed() && gen === loadGen.get();
+        const current = () => !failed && !signal.aborted && !isDestroyed() && gen === loadGen.get();
         const tankData = getTankData();
         modelProgress.reset();
         modelProgress.expect('armor');
         modelProgress.expect('visual');
-        const onBytes = (key: string) => (e: ProgressEvent | null) => {
-            if (current() && e) modelProgress.update(key, e.loaded, e.lengthComputable ? e.total : 0);
-        };
         const finish = (key: string) => {
             if (!current()) return;
             modelProgress.complete(key);
@@ -230,10 +239,23 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
             console.error('Failed to load ' + phase + ':', error);
             if (loadingEl) loadingEl.textContent = loadFailed(phase, msg);
             failed = true;
+            cancelModels();
             reportLoad({ state: 'error', message: loadFailed(phase, msg) });
         };
 
-        loader.load(assetProvider.url(tankData.model_url!), function(gltf) {
+        const load = (key: 'armor' | 'visual', path: string, assemble: (gltf: GLTF) => void) => {
+            const request = assetProvider.bytes(path, { signal }, (loaded, total) => {
+                if (current()) modelProgress.update(key, loaded, total);
+            }).then(bytes => {
+                signal.throwIfAborted();
+                const base = new URL('.', new URL(assetProvider.url(path), document.baseURI)).href;
+                return loader.parseAsync(bytes.buffer as ArrayBuffer, base);
+            }).then(assemble).catch(fail(key === 'armor' ? 'armor model' : 'tank model'));
+            // Parsing cannot be interrupted. Its callback still owns disposal of a superseded scene.
+            if (import.meta.env.MODE === 'windows-testing') armorObserver?.model(key, gen, signal, request);
+        };
+
+        load('armor', tankData.model_url!, function(gltf) {
             if (!current() || isDestroyed()) {
                 disposeDetachedModel(gltf?.scene);
                 return;
@@ -256,13 +278,13 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
             scene.add(armorModel);
             syncTransforms();
             try { applyConfig(getCurrentConfigIdx()); }
-            catch (error) { clearModels(); fail("armor configuration")(error); return; }
+            catch (error) { fail("armor configuration")(error); clearModels(); return; }
             applyArmorStateToModel();
             applyUrlOptionsOnce();
             finish('armor');
-        }, onBytes('armor'), fail('armor model'));
+        });
 
-        loader.load(assetProvider.url(tankData.visual_model_url), function(gltf) {
+        load('visual', tankData.visual_model_url, function(gltf) {
             if (!current() || isDestroyed()) {
                 disposeDetachedModel(gltf?.scene);
                 return;
@@ -318,17 +340,18 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
             }
             syncTransforms();
             try { applyConfig(getCurrentConfigIdx()); }
-            catch (error) { clearModels(); fail("visual configuration")(error); return; }
+            catch (error) { fail("visual configuration")(error); clearModels(); return; }
             applyUrlOptionsOnce();
             window.__DBG__ = { scene, tankModel, armorModel: models.armorModel, tankData, THREE, controls };
             finish('visual');
-        }, onBytes('visual'), fail('tank model'));
+        });
     }
 
     return {
         models,
         loadModels,
         clearModels,
+        cancelModels,
         disposeDetachedModel,
         syncTransforms,
         applyModelTransforms,

@@ -1,6 +1,7 @@
 /** 版本比较页的目录、摘要、发布版本校验与详情加载。 */
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { cancelVersionComparison } from '../version-compare/compareClient.js'
+import { comparisonLab } from '../testing/scenarios/compareObserver.js'
 import { useRoute, useRouter } from 'vue-router'
 import { navigateToDataset } from './useDataVersion.js'
 import { useVersionDiffSelection } from './useVersionDiffSelection.js'
@@ -8,7 +9,8 @@ import {
   fetchDatasetParamsFormat, fetchDatasetTank, fetchDatasetTankCrops, fetchMapDiff, fetchMatchingTopConfig, fetchPairSummary,
   fetchTankDiff,
 } from './useVersionDiff.js'
-import type { DiffPair } from './useVersionDiff.js'
+import type { DiffCounts, DiffItemFile, DiffPair } from './useVersionDiff.js'
+export type { DiffCounts, DiffItemFile } from './useVersionDiff.js'
 import { findComparisonReleaseMismatches } from './versionDiffReleaseCheck.js'
 import type { ComparisonReleaseMismatch } from './versionDiffReleaseCheck.js'
 import { comparableGunHealth, isModelGeometryPath, needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
@@ -42,24 +44,6 @@ export interface DiffMapRow {
   display?: string; status?: string; detail?: string
   categories?: string[]
   counts?: Record<string, number | null | undefined>
-  [key: string]: unknown
-}
-
-export interface DiffItemFile {
-  name: string
-  added?: number
-  removed?: number
-  changed?: number
-  schema?: { added?: Record<string, unknown>; removed?: Record<string, unknown> }
-  [key: string]: unknown
-}
-
-export interface DiffCounts {
-  items?: { files?: Record<string, Omit<DiffItemFile, 'name'>>; techTree?: Record<string, boolean | number> }
-  schema?: { added?: Record<string, number>; removed?: Record<string, number> }
-  presentation?: Record<string, unknown>
-  artifacts?: Record<string, unknown>
-  tanks?: { technicalOnly?: number; [key: string]: unknown }
   [key: string]: unknown
 }
 
@@ -307,6 +291,7 @@ export function useVersionDiffPage() {
       summaryState.value = 'ready'
       await releaseCheck
       if (request !== loadSummary.seq) return
+      if (import.meta.env.MODE === 'windows-testing') comparisonLab?.summary(data, !releaseMismatch.value.length)
       if (changedTanks.value.length && !releaseMismatch.value.some(identity => identity.side === 'to')) {
         void fetchDatasetParamsFormat(next.to.dataset).then(format => {
           if (request === loadSummary.seq) paramFormat.value = format
@@ -322,6 +307,7 @@ export function useVersionDiffPage() {
       if (request !== loadSummary.seq) return
       summaryError.value = error instanceof Error ? error.message : String(error)
       summaryState.value = 'error'
+      if (import.meta.env.MODE === 'windows-testing') comparisonLab?.failed('comparison-summary')
     }
   }
   loadSummary.seq = 0
@@ -386,6 +372,7 @@ export function useVersionDiffPage() {
       const onlyConfig = onlyPairedConfig(detail.configs)
       if (onlyConfig) topConfigs.value[row.id] = onlyConfig
       statStates.value[row.id] = 'ready'
+      if (import.meta.env.MODE === 'windows-testing') comparisonLab?.detail('tank', detail)
       if (!onlyConfig && needsTopConfig(detail)) {
         await releaseCheck
         if (request !== loadSummary.seq || armorVerification.value !== 'verified') return
@@ -393,7 +380,10 @@ export function useVersionDiffPage() {
         if (request === loadSummary.seq && identity) topConfigs.value[row.id] = identity
       }
     } catch {
-      if (request === loadSummary.seq && statStates.value[row.id] === 'loading') statStates.value[row.id] = 'error'
+      if (request === loadSummary.seq && statStates.value[row.id] === 'loading') {
+        statStates.value[row.id] = 'error'
+        if (import.meta.env.MODE === 'windows-testing') comparisonLab?.failed('comparison-tank')
+      }
     }
   }
 
@@ -430,10 +420,12 @@ export function useVersionDiffPage() {
       .then((detail) => {
         if (request !== mapRequest) return
         mapDialog.value = { ...mapDialog.value, detail: detail as Record<string, unknown>, loading: false }
+        if (import.meta.env.MODE === 'windows-testing') comparisonLab?.detail('map', detail)
       })
       .catch((error) => {
         if (request !== mapRequest) return
         mapDialog.value = { ...mapDialog.value, loading: false, error: error instanceof Error ? error.message : String(error) }
+        if (import.meta.env.MODE === 'windows-testing') comparisonLab?.failed('comparison-map')
       })
   }
 

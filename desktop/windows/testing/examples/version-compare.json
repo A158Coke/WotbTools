@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 2,
+  "internalBuild": "./internal",
+  "runRoot": "./runs",
+  "scenario": "version-compare",
+  "fixture": "compare-v1",
+  "from": {
+    "dataset": "lab-a",
+    "release": "lab-a-1",
+    "manifestSha256": "e867a643f1ea6cc102943bf590ba86500e01eea9b43eeaa9ef6128149c60ddb6",
+    "contentDigest": "sha256:57824517e80e747d59994a1ad4192a6bb7dfa052150ebd2cd11f8222dc048afc"
+  },
+  "to": {
+    "dataset": "lab-b",
+    "release": "lab-b-1",
+    "manifestSha256": "13f284f47fada32a4da7fde1271da99a641ae346859f24db3a6aefe54114a957",
+    "contentDigest": "sha256:7bbc9e889ec7fd283c14565b60b4060d3620d55e44ebb95212474b1dfbdcd38a"
+  },
+  "targets": [
+    {
+      "id": "summary",
+      "kind": "summary"
+    },
+    {
+      "id": "tank",
+      "kind": "tank",
+      "resourceId": 42
+    },
+    {
+      "id": "map",
+      "kind": "map",
+      "resourceId": 9001
+    },
+    {
+      "id": "armor",
+      "kind": "armor",
+      "resourceId": 42,
+      "configKey": "1/2"
+    }
+  ]
+}

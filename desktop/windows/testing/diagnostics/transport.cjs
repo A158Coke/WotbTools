@@ -19,7 +19,8 @@ function stalledBody(signal) {
   }), { headers: { 'content-type': 'application/octet-stream', 'content-length': '64' } })
 }
 
-function createTransport(fault, emit, resolveOwner) {
+function createTransport(fault, emit, resolveOwner, task = {}) {
+  const fixture = task.fixture === 'compare-v1' ? require('../scenarios/compareFixture.cjs').compareFixture : null
   const pending = new Map()
   let injected = false, lease
   const allowApi = request => request.method === 'GET' && new URL(request.url).pathname === '/api/health' &&
@@ -27,13 +28,16 @@ function createTransport(fault, emit, resolveOwner) {
   function request(request, target, systemFetch) {
     const token = request.headers.get('x-replay-trace')
     const match = /^(\d{1,6})-(\d{1,10})$/.exec(token)
-    const owner = match ? resolveOwner(Number(match[1])) : null
+    const bound = match ? resolveOwner(Number(match[1])) : task.schemaVersion === 2 ? resolveOwner() : null
+    const side = task.scenario === 'version-compare' &&
+      ['from', 'to'].find(key => target.pathname.startsWith('/v/' + task[key].dataset + '/'))
+    const owner = bound && side ? { ...bound, side } : bound
     const logicalRequestId = match ? token : randomUUID()
     const path = target.pathname
     const safeRelativePath = /^\/[a-zA-Z0-9._/-]{1,240}$/.test(path) ? path : null
     const shared = /^\/(?:v\/[^/]+\/)?(?:index\.json|version\.json|data\/)/.test(path)
     const inject = !injected && fault && owner && fault.selectionId === owner.selectionId &&
-      fault.attempt === owner.attempt && path === fault.assetPath
+      fault.attempt === owner.attempt && (!fault.side || fault.side === owner.side) && path === fault.assetPath
     const controller = new AbortController()
     // A native headers timeout ends one attempt. The injected logical request
     // still owns its cancellation until fallback finishes or the caller leaves.
@@ -90,7 +94,13 @@ function createTransport(fault, emit, resolveOwner) {
           let response
           if (inject && fault.kind === 'headers-pending') response = await waitForAbort(signal)
           else if (inject && fault.kind === 'body-stalled') response = stalledBody(signal)
-          else if (inject && fault.kind === 'fail-once') response = new Response(null, { status: 503 })
+          else if (inject && fault.kind === 'fail-once') response = new Response(null, { status: fixture ? 404 : 503 })
+          else if (fixture) {
+            const bytes = fixture(path)
+            response = bytes ? new Response(bytes, { headers: { 'content-length': String(bytes.length),
+              'content-type': path.endsWith('.json') ? 'application/json' : 'application/octet-stream' } })
+              : new Response(null, { status: 404 })
+          }
           else response = await send(url, { ...options, signal })
           trace.headersAt = now()
           trace.httpStatus = response.status

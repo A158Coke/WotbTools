@@ -126,7 +126,8 @@ function start({ visible = true, desktop = null, dataPath, configureTestSession,
     const siteWindow = createWindow(true)
     if (instance) instance.attach(siteWindow)
     else if (desktop) require('./desktop-ipc.cjs').attachDesktop(siteWindow, desktop, dataPath, send)
-    const onlineReady = siteWindow.loadURL(origin + '/?view=replay').catch(async error => {
+    const initial = new URLSearchParams(instance?.route ?? { view: 'replay' })
+    const onlineReady = siteWindow.loadURL(origin + '/?' + initial).catch(async error => {
       if (!visible || instance) throw error
       console.error('Website unavailable. Opening local replay.')
       await openOffline()

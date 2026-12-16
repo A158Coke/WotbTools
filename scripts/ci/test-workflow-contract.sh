@@ -235,6 +235,12 @@ assert affected("deploy/check-production-freshness.sh") == {
 assert affected("common/fixtures/replays/random-battle-example.wotbreplay") == {"frontend", "business_api", "windows"}
 for path in ("common/assets/onboarding/replay-2.wotbreplay", "frontend/src/components/ReplayWorkspace.vue",
              "frontend/src/scene/playback/renderLoop.ts", "frontend/src/testing/replayAutomation.ts",
+             "frontend/src/components/AgentArmorView.vue", "frontend/src/scene/tankViewer/tankLoop.ts",
+             "frontend/src/components/MapPreviewPage.vue", "frontend/src/composables/useMapPreview3DSession.ts",
+             "frontend/src/composables/useLocalReplayAnalysis.ts", "frontend/src/components/replay-workspace.css",
+             "frontend/src/components/AgentVersionDiff.vue", "frontend/src/composables/useVersionDiff.ts",
+             "frontend/src/version-compare/compare.worker.ts", "frontend/src/scene/viewer/armorComparisonScene.ts",
+             "desktop/windows/testing/e2e/p2-interaction.spec.mjs",
              "desktop/windows/testing/e2e/replay-interaction.spec.mjs"):
     assert "windows" in affected(path), path
 assert affected("common/fixtures/hall-of-fame/training-room-example.wotbreplay") == {"frontend"}

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { comparisonLab } from '../../testing/scenarios/compareObserver.js'
 import { viewerPowerPreference } from '../../platform/runtime.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { armorCompareWidth } from './armorComparisonModel.js'
@@ -111,6 +112,7 @@ export function mountArmorComparison(
   let isolatedKeys: string[] | null = null
   let chipRects: Array<{ key: string; x: number; y: number; w: number; h: number }> = []
   let layers: [ComparisonLayer, ComparisonLayer] | null = null
+  let applied: ArmorComparisonChoice | undefined
   let bounds = new THREE.Box3()
 
   // 旁注画布：与 WebGL 同一帧内同步绘制（旋转/缩放零延迟），DOM 只承载版本角标与悬停读数。
@@ -242,9 +244,13 @@ export function mountArmorComparison(
         renderer.setScissor(0, 0, split, height)
         renderer.render(layers[0].scene, camera)
       }
+      const left = import.meta.env.MODE === 'windows-testing' ? renderer.info.render.triangles : 0
       if (split < width) {
         renderer.setScissor(split, 0, width - split, height)
         renderer.render(layers[1].scene, camera)
+        if (import.meta.env.MODE === 'windows-testing' && applied && split > 0) {
+          comparisonLab?.frame(canvas, sources, applied, percent, [left, renderer.info.render.triangles], camera.position)
+        }
       }
     }
     drawAnnotations()
@@ -378,10 +384,12 @@ export function mountArmorComparison(
       }
       layers?.forEach(layer => layer.dispose())
       layers = [old, next]
+      if (import.meta.env.MODE === 'windows-testing') applied = undefined
       leave()
       bounds = old.bounds.clone().union(next.bounds)
       applyIsolation()
       fit()
+      if (import.meta.env.MODE === 'windows-testing') applied = choice
       return old.matched + next.matched
     },
     /** 选择指定板件。空选择恢复默认的变更板件高亮。 */
@@ -405,6 +413,7 @@ export function mountArmorComparison(
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()
+      if (import.meta.env.MODE === 'windows-testing') comparisonLab?.released(canvas)
     },
   }
 }

@@ -1,4 +1,5 @@
 import { assetProvider } from './assetProvider.js'
+import type { TankData, TankConfig, ShellSpec, PitchLimits } from './viewer/viewerContracts.js'
 import { isEqualizerMode } from './playback/equalizerMode.js'
 import { isTerrainBlast } from '../utils/shotResultClass.js'
 
@@ -6,7 +7,13 @@ export { assetProvider }
 
 type TankId = number | string
 type TankUpgradeOptions = { upgrade?: unknown; abilities?: unknown }
-type ShotTankConfig = { pitch_limits?: unknown; shell_global_ids?: Array<number | null> }
+type ShotTankConfig = { pitch_limits?: PitchLimits | null; shell_global_ids?: Array<number | null> }
+type AssetShell = ShellSpec & { type: string }
+interface TankDetail extends TankData {
+  configs?: (TankConfig & { shells?: AssetShell[] })[]
+  shells?: AssetShell[]
+  caliber?: number
+}
 export type ShotViewerInput = {
   index?: unknown
   shooter_tank_id?: number | null
@@ -26,7 +33,6 @@ export type ShotViewerInput = {
 }
 
 
-const tankDataInflight = new Map()
 export const READONLY_JSON_CACHE_MAX = 96
 
 interface ReadonlyJsonInflight {
@@ -61,14 +67,15 @@ function putReadonlyJsonCache(key: string, value: unknown): void {
   }
 }
 
-function fetchReadonlyJsonCached<T>(
+function fetchSharedJson<T>(
   cacheSuffix: string,
   load: (signal: AbortSignal) => Promise<T>,
   signal?: AbortSignal,
+  policy: 'cache' | 'inflight' = 'cache',
 ): Promise<T> {
   if (signal?.aborted) return Promise.reject(abortReasonOf(signal))
   const key = readonlyJsonCacheKey(cacheSuffix)
-  if (readonlyJsonCache.has(key)) {
+  if (policy === 'cache' && readonlyJsonCache.has(key)) {
     const hit = readonlyJsonCache.get(key)
     readonlyJsonCache.delete(key)
     readonlyJsonCache.set(key, hit)
@@ -86,7 +93,7 @@ function fetchReadonlyJsonCached<T>(
       (value) => {
         if (readonlyJsonInflight.get(key) === entry) {
           readonlyJsonInflight.delete(key)
-          putReadonlyJsonCache(key, value)
+          if (policy === 'cache') putReadonlyJsonCache(key, value)
         }
         return value
       },
@@ -145,7 +152,7 @@ export function fetchTankJsonCached<T = Record<string, unknown>>(
   tid: TankId,
   signal?: AbortSignal,
 ): Promise<T> {
-  return fetchReadonlyJsonCached<T>(
+  return fetchSharedJson<T>(
     `tank:${String(tid)}`,
     (sig) => assetProvider.json<T>(`/tank/${String(tid)}.json`, { signal: sig }),
     signal,
@@ -156,7 +163,7 @@ export function fetchSuspensionJsonCached<T = Record<string, unknown>>(
   tid: TankId,
   signal?: AbortSignal,
 ): Promise<T> {
-  return fetchReadonlyJsonCached<T>(
+  return fetchSharedJson<T>(
     `suspension:${String(tid)}`,
     (sig) => assetProvider.json<T>(`/suspension/${String(tid)}.json`, { signal: sig }),
     signal,
@@ -179,21 +186,15 @@ function isMissingTankModules(error: unknown, nation: unknown): boolean {
     && /HTTP 404\b/.test(message)
 }
 
-function fetchRawTankData(id: TankId) {
-  const key = String(id)
-  const pending = tankDataInflight.get(key)
-  if (pending) return pending
-  const req = assetProvider.json(`/tank/${key}.json`).finally(() => {
-    tankDataInflight.delete(key)
-  })
-  tankDataInflight.set(key, req)
-  return req
-}
-
-export function fetchTankData(id: TankId, options: TankUpgradeOptions = {}) {
-  const raw = fetchRawTankData(id)
+export function fetchTankData(id: TankId, options: TankUpgradeOptions = {}, signal?: AbortSignal) {
+  // The viewer must re-read on reselection and retry. Only simultaneous consumers share a request.
+  const raw = fetchSharedJson<TankDetail>(
+    `viewer:${id}`,
+    shared => assetProvider.json(`/tank/${id}.json`, { signal: shared }),
+    signal, 'inflight',
+  )
   if (options.upgrade !== 'top' && options.upgrade !== 'custom') return raw
-  return raw.then(async (detail: Record<string, unknown>) => {
+  return raw.then(async detail => {
     if (Number(detail?.tier) !== 11) return detail
     const [{ loadTankModules }, { findTankModules }, { projectTankUpgrades }] = await Promise.all([
       import('../utils/researchCatalog.js'),
@@ -286,7 +287,7 @@ export async function fetchShells(id: TankId, options: TankUpgradeOptions = {}) 
   const data = await fetchTankData(id, options)
   const cfgs = data.configs || []
   const cfg = cfgs.length ? cfgs[cfgs.length - 1] : null
-  const shells = (cfg && cfg.shells ? cfg.shells : data.shells || []).map((s: Record<string, unknown>, i: number) => ({
+  const shells = (cfg && cfg.shells ? cfg.shells : data.shells || []).map((s, i) => ({
     ...s,
     type: s.type,
     global_id: (cfg && cfg.shell_global_ids && cfg.shell_global_ids[i]) ?? null,
@@ -296,9 +297,9 @@ export async function fetchShells(id: TankId, options: TankUpgradeOptions = {}) 
     module_damage: s.module_damage,
     explosion_radius: s.explosion_radius,
   }))
-  const caliber = (cfg && Number.isFinite(cfg.caliber) && cfg.caliber > 0)
+  const caliber = (cfg && typeof cfg.caliber === 'number' && Number.isFinite(cfg.caliber) && cfg.caliber > 0)
     ? cfg.caliber
-    : ((Number.isFinite(data.caliber) && data.caliber > 0) ? data.caliber : 0)
+    : ((typeof data.caliber === 'number' && Number.isFinite(data.caliber) && data.caliber > 0) ? data.caliber : 0)
   return { caliber, shells }
 }
 

@@ -1,4 +1,5 @@
 import { nextTick, watch } from 'vue'
+import { mapObserver } from '../testing/scenarios/mapObserver.js'
 import type { ComputedRef, Ref } from 'vue'
 import { initPlayback } from '../scene/playbackScene.js'
 import { Feature } from '../app/featureCapabilities.js'
@@ -60,6 +61,7 @@ export function useMapPreview3DSession({
     fly.stopLoop()
     if (!sceneApi.value) return
     sceneApi.value.destroy?.()
+    if (import.meta.env.MODE === 'windows-testing') mapObserver?.release(store)
     sceneApi.value = null
   }
 
@@ -95,6 +97,7 @@ export function useMapPreview3DSession({
 
   function reloadMap() {
     if (!sceneApi.value || !props.mapId || !requireFeature(Feature.PLAYBACK_3D)) return
+    if (import.meta.env.MODE === 'windows-testing') mapObserver?.load(store, destroyScene)
     sceneApi.value.loadMapOnly({ mapId: props.mapId, mapName: props.mapName })
   }
 

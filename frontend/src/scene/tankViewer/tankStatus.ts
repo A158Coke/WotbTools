@@ -1,4 +1,5 @@
 import { createLoadProgress } from '../loadProgress.js'
+import { armorObserver } from '../../testing/scenarios/armorObserver.js'
 import { resetViewerGlobals } from './viewerGlobals.js'
 import type { TankHost as Host, TankState } from './sceneHost.js'
 import { bindHost } from '../hostBind.js'
@@ -77,6 +78,7 @@ export function initTankStatus<T extends TankState>(S: T) {
   const status = Object.assign(S, {
     QP: new URLSearchParams(location.search),
     cleanups: new Array<() => void>(),
+    controlEvents: new AbortController(),
     rafId: 0,
     destroyed: false,
     contextLost: false,
@@ -125,6 +127,7 @@ export function initTankStatus<T extends TankState>(S: T) {
   const reportLoad = (state: LoadReportState) => {
       if (status.destroyed || typeof S.onLoadState !== 'function') return;
       if (status.contextLost && !(state && state.contextLost)) return;
+      if (import.meta.env.MODE === 'windows-testing' && state.state === 'error') armorObserver?.error(!!state.contextLost);
       try { S.onLoadState(state); } catch (_) {}
   };
   const errorMessage = (error: unknown) => {

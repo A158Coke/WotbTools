@@ -16,7 +16,7 @@ import type { TankMechanic, TankMechanicsTable } from '../../scene/tankMechanics
  * }} ctx */
 type TankShell = { type: string; penetration?: number | null; penetration_far?: number | null; damage?: number | null; velocity?: number | null; module_damage?: number | null; range?: number | null; explosion_radius?: number | null }
 type TankDetail = { tank_id?: number; stem?: string; tier?: number; nation?: string; configs?: TankConfig[]; shells?: TankShell[]; mechanics?: TankMechanic[] | null; gun_depression?: number; gun_elevation?: number; equalizer?: { health: number; penetration: number; module_health: number; damage: number; armor: number } | null }
-type TankConfig = { turret_local?: number | null; shells?: TankShell[]; pitch_limits?: { min?: number; max?: number }; yaw_limits?: unknown; is_drum?: boolean; is_burst?: boolean; caliber?: number }
+type TankConfig = { turret_local?: number | null; shells?: TankShell[]; pitch_limits?: { min?: number; max?: number } | null; yaw_limits?: unknown; is_drum?: boolean; is_burst?: boolean; caliber?: number }
 type TankSummary = { gun_depression?: number; gun_elevation?: number }
 type DetailContext = { urlState: ComputedRef<ReturnType<typeof parseTankopediaQuery>>; detailId: ComputedRef<number | null>; writeState: (patch: Record<string, unknown>) => void }
 export function useTankopediaDetailData({ urlState, detailId, writeState }: DetailContext) {

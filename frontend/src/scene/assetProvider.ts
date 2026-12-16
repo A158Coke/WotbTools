@@ -1,6 +1,6 @@
 import { routeAssetUrl } from './assetRoute.js'
 import { isAndroidRuntime } from '../platform/runtime.js'
-import { replayLab } from '../testing/bridge.js'
+import { replayLab, scenarioLab } from '../testing/bridge.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { useFeatureGate } from '../composables/useFeatureGate.js'
 import { assetBase } from './assetBase.js'
@@ -66,6 +66,7 @@ function prepareRequestInit(init?: AssetFetchInit): {
 
 function doFetch(url: string, cleanInit: RequestInit | undefined, skipDiskCache: boolean): Promise<Response> {
   if (replayLab) return replayLab.asset(url, cleanInit, options => fetchAsset(url, options, skipDiskCache))
+  if (import.meta.env.MODE === 'windows-testing' && scenarioLab) cleanInit = scenarioLab.trace(cleanInit)
   return fetchAsset(url, cleanInit, skipDiskCache)
 }
 

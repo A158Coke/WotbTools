@@ -36,11 +36,13 @@ function result<T>(runtime: PyodideInterface, expression: string): T {
   return JSON.parse(runtime.runPython(`bridge.encode(${expression})`)) as T
 }
 
-async function compare(request: SummaryRequest) {
+async function compare(request: SummaryRequest, id: number) {
+  if (import.meta.env.MODE === 'windows-testing') self.postMessage({ id, stage: 'runtime' })
   const [runtime, snapshots] = await Promise.all([
     startRuntime(),
     Promise.all(request.sides.map(identity => loadPackIdentity(request.origin, identity))),
   ])
+  if (import.meta.env.MODE === 'windows-testing') self.postMessage({ id, stage: 'inputs' })
   const packs = request.sides.map((identity, side): InputPack => {
     const root = side === 0 ? '/datasets/from' : '/datasets/to'
     const { version, manifest } = snapshots[side]
@@ -55,6 +57,11 @@ async function compare(request: SummaryRequest) {
     writeFile(runtime, path, bytes)
     names.collect(path, bytes)
   })
+  if (import.meta.env.MODE === 'windows-testing') {
+    // stageInputs has verified each logical destination, including content shared across sides.
+    self.postMessage({ id, stage: 'compute', logicalFrom: packs[0].entries.length, logicalTo: packs[1].entries.length,
+      distinctInputs: new Set(packs.flatMap(p => p.entries.map(entry => entry.sha256))).size })
+  }
   runtime.runPython('resources = bridge.compare()')
   for (const pack of packs) {
     for (const entry of pack.entries) {
@@ -83,9 +90,9 @@ function summarize(runtime: PyodideInterface, names: ComparisonModuleNames) {
   return summary
 }
 
-async function handle(request: CompareRequest): Promise<unknown> {
+async function handle({ request, id }: CompareMessage): Promise<unknown> {
   if (request.kind === 'summary') {
-    context = await compare(request)
+    context = await compare(request, id)
     const summary = summarize(context.runtime, context.names)
     context.names.clear()
     return summary
@@ -114,11 +121,11 @@ async function handle(request: CompareRequest): Promise<unknown> {
 // Queue detail requests so they cannot overlap while fetching their inputs.
 let pending = Promise.resolve()
 self.addEventListener('message', (event: MessageEvent<CompareMessage>) => {
-  const { id, request } = event.data
+  const { id } = event.data
   const publish = (reply: CompareResponse) => self.postMessage(reply)
   pending = pending.then(async () => {
     try {
-      publish({ id, value: await handle(request) })
+      publish({ id, value: await handle(event.data) })
     } catch (error) {
       publish({ id, error: error instanceof Error ? error.message : String(error) })
     }

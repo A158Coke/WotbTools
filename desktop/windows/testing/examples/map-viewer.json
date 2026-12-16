@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 2,
+  "internalBuild": "./internal",
+  "runRoot": "./runs",
+  "scenario": "map-viewer",
+  "quality": "low",
+  "camera": "top",
+  "assets": {
+    "datasetId": "11.22.0_2",
+    "release": "11.22.0_2-20261211-modelparts1",
+    "contentDigest": "sha256:5cb5380d57284bdf6631e7a0201f8f0c008fa6b6c60fac135fbc62f49cd1bfd7",
+    "manifestSha256": "621c78c7c1400b4a9b3a4d5a014379350bd27aaea0d8510996cec54ad5d28c71"
+  },
+  "targets": [
+    {
+      "id": "rockfield",
+      "mapKey": "karelia",
+      "mapId": 1,
+      "variantId": 1,
+      "requiredLayers": [
+        "terrain",
+        "scenery"
+      ],
+      "terrainSha256": "263bb3605e2e7965cb3a3ca0058e75f2400bbc61a1ab60ff4626591300e7aa83"
+    },
+    {
+      "id": "fort",
+      "mapKey": "fort",
+      "mapId": 8,
+      "variantId": 8,
+      "requiredLayers": [
+        "terrain",
+        "scenery"
+      ],
+      "terrainSha256": "c27b79a5f2b665cfd4f30c43cbcc8080c32e33da9e6ebc363813c0d2d6c226fd"
+    }
+  ]
+}

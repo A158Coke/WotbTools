@@ -17,6 +17,7 @@ import RotatePrompt from './RotatePrompt.vue'
 import ShowcaseHero from './ShowcaseHero.vue'
 import { useForcedLandscape } from '../composables/useForcedLandscape.js'
 import { useMapPreviewCatalog } from '../composables/useMapPreviewCatalog.js'
+import { mapObserver } from '../testing/scenarios/mapObserver.js'
 import { assaultSelectable, resolveBasesKind } from './mapBasesKind.js'
 
 const { t, locale } = useI18n()
@@ -52,6 +53,18 @@ watch(() => selected.value?.key, (key, _, onCleanup) => {
 }, { immediate: true })
 const selectedBases = computed(() => basesForVariant(geometry.value, selectedVariant.value?.variant))
 const mode = computed(() => (route.query.mode === '3d' ? '3d' : '2d'))
+if (import.meta.env.MODE === 'windows-testing') {
+  watch(indexLoaded, loaded => {
+    if (loaded) mapObserver?.catalog({
+      selected: () => ({ mapKey: selected.value?.key, mapId: selected.value?.mapId,
+        variantId: selectedVariant.value?.id, mode: mode.value }),
+      available: target => maps.value.some(m => m.key === target.mapKey && m.mapId === target.mapId &&
+        m.variants.some(v => v.id === (target.variantId ?? m.mapId))),
+      navigate: target => router.replace({ query: { ...route.query, map: target?.mapKey,
+        mode: target ? '3d' : undefined, variant: target?.variantId?.toString() } }),
+    })
+  }, { immediate: true })
+}
 
 const basesKind = computed(() => resolveBasesKind(selectedBases.value, route.query.bases))
 const spawnPoints = computed(() => {

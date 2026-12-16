@@ -18,7 +18,7 @@ function status(dir) {
 
 async function control(dir, action, commandId = randomUUID()) {
   const current = status(dir)
-  const command = { schemaVersion: 1, runId: current.runId, action, commandId }
+  const command = { schemaVersion: current.schemaVersion, runId: current.runId, action, commandId }
   if (!validCommand(command)) throw new Error('invalid-command')
   const base = join(dir, 'control', commandId)
   const request = base + '.command.json', ack = base + '.ack.json'

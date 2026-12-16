@@ -10,6 +10,17 @@ export function hex(bytes: ArrayBuffer) {
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
 
+export function signature(context: OffscreenCanvasRenderingContext2D, canvas: HTMLCanvasElement, left = 0, right = 1) {
+  if (left === 0 && right === 1) context.drawImage(canvas, 0, 0, 32, 24)
+  else context.drawImage(canvas, left * canvas.width, 0, (right - left) * canvas.width, canvas.height, 0, 0, 32, 24)
+  const pixels = context.getImageData(0, 0, 32, 24).data
+  const colors = new Set<number>()
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3]) colors.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2])
+  }
+  return { pixels, colors }
+}
+
 // Same 32×24 RGBA signature as capture-policy. Read the WebGL canvas immediately after submission,
 // before the browser discards its drawing buffer. No renderer redraw, HUD, video track or retained frame.
 export function frameProbe(owner: Owner, send: Emit) {
@@ -51,12 +62,7 @@ export function frameProbe(owner: Owner, send: Emit) {
     const unavailable = () => emit('frame.observed', { valid: false, reason: 'canvas-unavailable', renderSequence: submission })
     try {
       if (!context || !canvas.width || !canvas.height) return unavailable()
-      context.drawImage(canvas, 0, 0, 32, 24)
-      const pixels = context.getImageData(0, 0, 32, 24).data
-      const colors = new Set<number>()
-      for (let i = 0; i < pixels.length; i += 4) {
-        if (pixels[i + 3]) colors.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2])
-      }
+      const { pixels, colors } = signature(context, canvas)
       if (colors.size < 2) return unavailable()
       reading = true
       void crypto.subtle.digest('SHA-256', pixels).then(bytes => {

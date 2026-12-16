@@ -74,7 +74,7 @@ function hookRcClickRecorder(S: Host) {
             S.rcClickHooked = true;
             S.renderer.domElement.addEventListener('mouseup', function(e: MouseEvent) {
                 if (e.button === 0) S.rcLastClick = { x: e.clientX, y: e.clientY };
-            });
+            }, { signal: S.controlEvents.signal });
         }
 
 function setArmorFilterRowVisible(_S: Host, visible: boolean) {
@@ -147,7 +147,7 @@ export function initTankArmor(S: Host) {
                 
         byId('penetration-btn').addEventListener('click', function() {
             if (!S.penetrationMode) S.setPenetrationMode(true);
-        });
+        }, { signal: S.controlEvents.signal });
 
 
 

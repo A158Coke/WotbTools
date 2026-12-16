@@ -95,6 +95,7 @@ export async function reportCommand(args) {
   const projection = []
   for (const dir of dirs) runs.push(await analyze(resolve(dir), values.compare ? null : projection))
   if (new Set(runs.map(r => r.runId)).size !== runs.length) throw new Error('duplicate-run')
+  if (values.compare && runs.some(run => run.schemaVersion === 2)) throw new Error('unsupported-scenario-comparison')
   const comparisons = values.compare ? compare(runs) : []
   const summary = values.compare ? { schemaVersion: 1, comparisons } : runs[0]
   const file = join(out, values.compare ? 'comparison.json' : 'summary.json')
@@ -102,6 +103,14 @@ export async function reportCommand(args) {
     const existing = JSON.parse(readFileSync(file, 'utf8'))
     if (!isDeepStrictEqual(existing, JSON.parse(JSON.stringify(summary)))) throw new Error('summary-drift')
     console.log('Verified from raw records:', runs.length)
+  } else if (summary.schemaVersion === 2) {
+    mkdirSync(out, { recursive: true })
+    const { scenarioRows, scenarioHtml } = await import('./scenario.mjs')
+    const name = summary.scenario === 'batch-parse' ? 'per-input' : summary.from ? 'comparison-cases' : 'per-target'
+    atomicText(join(out, name + '.csv'), table(scenarioRows(summary), {}))
+    atomicText(join(out, 'requests.csv'), table(summary.requests, { requestId: '', outcome: '' }))
+    atomicText(join(out, 'report.html'), scenarioHtml(summary))
+    atomicJson(file, summary)
   } else {
     mkdirSync(out, { recursive: true })
     const sceneRows = runs.flatMap(run => run.scenes.map(scene => sceneRow(run, scene)))

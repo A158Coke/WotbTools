@@ -61,10 +61,10 @@ jobs:
         run: |
           $version = node -p "require('./desktop/windows/release/runtime.cjs').electronVersion"
           node desktop/windows/testing/build.mjs "$env:RUNNER_TEMP/electron-v$version-win32-x64.zip" "$env:RUNNER_TEMP/replay-client"
-      - name: Test real Windows replay interactions with a supervised worker
+      - name: Test Windows replay and P2 interactions with a supervised worker
         id: replay_ui
         shell: pwsh
-        run: npm --prefix desktop/windows run test:e2e -- --build "$env:RUNNER_TEMP/replay-client" --out "$env:RUNNER_TEMP/replay-e2e" --software
+        run: npm --prefix desktop/windows run test:e2e -- --build "$env:RUNNER_TEMP/replay-client" --out "$env:RUNNER_TEMP/replay-e2e" --suite all --software
       - name: Upload sanitized Windows interaction receipts
         if: ${{ !cancelled() && steps.replay_ui.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

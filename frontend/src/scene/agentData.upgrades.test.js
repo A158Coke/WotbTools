@@ -40,7 +40,7 @@ describe('explicit XI armor data selection', () => {
     const stockRequest = fetchTankData(15153)
     const topRequest = fetchTankData(15153, { upgrade: 'top', abilities: '101,201' })
     const [stock, top] = await Promise.all([stockRequest, topRequest])
-    expect(assetProvider.json).toHaveBeenCalledExactlyOnceWith('/tank/15153.json')
+    expect(assetProvider.json).toHaveBeenCalledExactlyOnceWith('/tank/15153.json', { signal: expect.any(AbortSignal) })
     expect(upgrades.modules).toHaveBeenCalledExactlyOnceWith('china')
     expect(upgrades.project).toHaveBeenCalledWith(raw, moduleData, 'top', '101,201')
     expect(stock).toBe(raw)
@@ -49,6 +49,22 @@ describe('explicit XI armor data selection', () => {
     expect(top.configs[0].pitch_limits.min).toBe(-9)
     expect(await fetchTankData(15153)).toBe(raw)
     expect(assetProvider.json).toHaveBeenCalledTimes(2)
+  })
+
+  it('a cancellable viewer shares only pending requests and retries with fresh data', async () => {
+    const owner = new AbortController()
+    const request = fetchTankData(15153, {}, owner.signal)
+    const peer = fetchTankData(15153)
+    const shared = assetProvider.json.mock.calls[0][1].signal
+    owner.abort()
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+    expect(shared.aborted).toBe(false)
+    expect(await peer).toBe(raw)
+    expect(assetProvider.json).toHaveBeenCalledTimes(1)
+    assetProvider.json.mockRejectedValueOnce(new Error('503'))
+    await expect(fetchTankData(15153, {}, new AbortController().signal)).rejects.toThrow('503')
+    expect(await fetchTankData(15153, {}, new AbortController().signal)).toBe(raw)
+    expect(assetProvider.json).toHaveBeenCalledTimes(3)
   })
 
   it('uses upgraded ammunition in the shell fallback too', async () => {

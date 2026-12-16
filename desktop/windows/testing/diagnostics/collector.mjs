@@ -1,18 +1,20 @@
 import { openSync, closeSync, writeSync, fsyncSync } from 'node:fs'
 import { join } from 'node:path'
-import { validEvent } from '../contracts.mjs'
+import { validEvent, validScenarioEvent } from '../contracts.mjs'
 
 export function identity(value) {
   const { selectionId = null, attempt = null, sourceId = null, inputId = null, replaySha256 = null,
     rendererEpoch = null, sessionEpoch = null } = value ?? {}
-  return { selectionId, attempt, sourceId, inputId, replaySha256, rendererEpoch, sessionEpoch }
+  const base = { selectionId, attempt, sourceId, inputId, replaySha256, rendererEpoch, sessionEpoch }
+  return value?.subjectId ? { ...base, subjectId: value.subjectId, subjectKind: value.subjectKind, side: value.side ?? null } : base
 }
 
 export const rawFiles = ['events.ndjson', 'process-samples.ndjson', 'render-samples.ndjson']
 
 // Synchronous writes keep a single bounded writer and avoid an unbounded stream queue.
 // Only boundary records request a durable flush.
-export function collector(dir, { runId, caseId, telemetryMiB }) {
+export function collector(dir, { runId, caseId, telemetryMiB, schemaVersion = 1 }) {
+  const validate = schemaVersion === 2 ? validScenarioEvent : validEvent
   const handles = rawFiles.map(name => openSync(join(dir, name), 'wx'))
   let bytes = 0
   let seq = 0, gap = false
@@ -21,10 +23,11 @@ export function collector(dir, { runId, caseId, telemetryMiB }) {
   function append(producer, record) {
     const { event, payload, producerSeq, producerMonoMs, utc } = record
     const value = {
-      schemaVersion: 1, runId, caseId, ...identity(record.owner),
+      schemaVersion, runId, caseId, ...(schemaVersion === 2 && { subjectKind: null, subjectId: null, side: null }),
+      ...identity(record.owner),
       producer, producerSeq, producerMonoMs, utc, observedMonoMs: performance.now(), event, payload,
     }
-    if (!validEvent(value)) throw new Error('event-contract')
+    if (!validate(value)) throw new Error('event-contract')
     if (event === 'diagnostic.gap') gap = true
     const expected = (cursor.get(producer) ?? 0) + 1
     if (producerSeq !== expected && producer !== 'supervisor') {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { comparisonLab } from '../../testing/scenarios/compareObserver.js'
 import { armorThicknessReading, formatArmorThickness } from './versionDiffStatValues.js'
 import { datasetTankModelUrl, fetchDatasetTank } from '../../composables/useVersionDiff.js'
 import { armorComparisonChoices } from '../../scene/viewer/armorComparisonModel.js'
@@ -96,6 +97,11 @@ function formatLabel(item: ArmorComparisonLabel) {
   return '±'
 }
 
+if (import.meta.env.MODE === 'windows-testing') {
+  watch(status, value => {
+    if (value === 'error' || value === 'configuration') comparisonLab?.failed('comparison-viewport')
+  })
+}
 watch(choiceKey, displayChoice)
 watch([() => props.isolateKeys, () => props.isolateConfigKey], ([keys, configKey]) => {
   // 配置级行来自别的配置：先切 3D 配置；displayChoice 在重建后按新配置应用隔离键。

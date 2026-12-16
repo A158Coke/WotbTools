@@ -35,6 +35,7 @@ function project(value, depth = 0) {
 }
 
 function observations(task) {
+  if (task.schemaVersion === 2) return require('./scenarios/events.cjs').scenarioEvents(task)
   const inputs = new Map(task.replays.map(input => [input.inputId, input]))
   const sources = new Map()
   const owners = new Map()

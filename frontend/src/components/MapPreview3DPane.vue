@@ -23,6 +23,7 @@ import { stripSurfaceAnchors } from '../utils/annotation.js'
 import { useSceneAnnotations } from '../composables/useSceneAnnotations.js'
 import { useMapPreviewAnnotationFile } from '../composables/useMapPreviewAnnotationFile.js'
 import { useMapPreview3DSession } from '../composables/useMapPreview3DSession.js'
+import { mapObserver } from '../testing/scenarios/mapObserver.js'
 
 const props = defineProps({
   mapId: { type: Number, required: true },
@@ -63,7 +64,8 @@ const { isFullscreen, fullscreenSupported, toggleFullscreen } = usePlaybackFulls
   isPhone,
   isActive: () => props.active,
 })
-const renderActive = useSceneActivity(() => props.active)
+const renderActive = import.meta.env.MODE === 'windows-testing' && mapObserver?.continuous
+  ? computed(() => props.active) : useSceneActivity(() => props.active)
 const fly = useSceneFlyControls({
   setFlySpeed: (n) => sceneApi.value?.setFlySpeed(n),
   isActive: () => renderActive.value,

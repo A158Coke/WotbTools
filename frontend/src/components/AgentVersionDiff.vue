@@ -227,7 +227,7 @@ function itemFileLabel(name: string): string {
             <p v-if="!mapRows.length" class="vd-muted">{{ t('versionDiff.empty') }}</p>
             <ul v-else class="vd-map-list">
               <li v-for="row in mapRows" :key="`${row.status}-${row.mapId}`">
-                <button type="button" class="vd-map-row" @click="openMap(row)">
+                <button type="button" class="vd-map-row" :data-map-id="row.mapId" @click="openMap(row)">
                   <span>
                     <strong>{{ row.display || row.key }}</strong>
                     <span class="vd-muted">

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { armorObserver } from '../../testing/scenarios/armorObserver.js'
 import { viewerPowerPreference } from '../../platform/runtime.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createTurretRig } from '../viewer/turretRig.js'
@@ -184,7 +185,7 @@ function initScene(S: Host) {
                 stage?.dispose();
                 defaultStage.removeFromParent();
             });
-            void (async () => {
+            const stageLoad = (async () => {
                 try {
                     const index = await assetProvider.json<Record<string, unknown>>('/garage/index.json');
                     const stageDescriptor = stageGarageScene(index);
@@ -206,8 +207,11 @@ function initScene(S: Host) {
                     if (!garageActive) setGarageLighting(false);
                 } catch {
                     // The authored default garage light stays active.
+                    return { garage: 'error' as const };
                 }
+                return;
             })();
+            if (import.meta.env.MODE === 'windows-testing') armorObserver?.appearance(stageLoad);
 
             S.textureAnisotropy = () => Math.min(16, renderer.capabilities.getMaxAnisotropy());
             S.raycaster = new THREE.Raycaster();
