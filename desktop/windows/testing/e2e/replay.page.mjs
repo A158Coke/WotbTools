@@ -157,7 +157,7 @@ export function replayPage({ page, receipt, events, files, software }) {
     await expect(toggle).toBeEnabled()
     begin('clock-visible', 15000)
     await expect(clock).toBeVisible()
-    await verifyClock({ page, clock, events, receipt, begin }, view)
+    await verifyClock({ page, events, receipt, begin }, view)
     begin('selected-value', 15000, { sourceId: target.sourceId })
     await expect(picker).toHaveAttribute('data-selected-value', target.sourceId)
     begin('scene-environment', 90000, { mapKey: target.mapKey })

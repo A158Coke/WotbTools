@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { belongsTo, journal, ownsElectron, failureSignal, bounded } from './testing/e2e/journal.mjs'
 import { diagnostics, failureContext, listening, freezeFailure, sameAssets, checkpoint, reportFailure } from './testing/e2e/artifacts.mjs'
-import { clockWindow, labelNeighbors, labelStatus, parseLabel } from './testing/e2e/clock.mjs'
+import { clockWindow, labelNeighbors, labelStatus, parseLabel, verifyClock } from './testing/e2e/clock.mjs'
 import { prepareDirectory } from './testing/isolation.mjs'
 
 const current = {
@@ -336,4 +336,26 @@ test('同批失败信号之后的推进和 catch 时的新写入不进入失败�
   assert.equal(receipt.primaryFailure.rendererCutoffSeq, 3)
   assert.equal(events.snapshot().length, 4)
   assert.equal(events.since(0).length, 5)
+})
+
+test('慢渲染复用末点读数，并等待其后同场进度，不额外发起第三次页面读取', async () => {
+  const rows = [point(1, 0.211, 4)]
+  const receipt = { idleMs: 30000 }
+  const events = { since: offset => rows.slice(offset), snapshot: () => rows.slice() }
+  const begin = (assertionId, budget) => ({ assertionId, startedAt: performance.now(), deadline: performance.now() + budget })
+  const page = { evaluate: async () => {
+    if (rows.length === 1) {
+      rows.push(point(3, 0.211, 4), point(4, 0.311, 5), point(5, 0.411, 6))
+      return { text: '00:00 / 01:40', at: 200 }
+    }
+    if (rows.length !== 4) throw new Error('extra DOM read')
+    rows.push(point(6, 0.631, 9), point(8, 0.85, 12))
+    return { text: '00:01 / 01:40', at: 700 }
+  } }
+  await verifyClock({ page, events, receipt, begin }, {
+    owner: current, target: { sha256: 'correct' }, belongs: belongsTo(current), cursor: 0,
+  })
+  assert.equal(receipt.clock.label.status, 'aligned')
+  assert.equal(receipt.clock.label.before.producerSeq, 6)
+  assert.equal(receipt.clock.label.after.producerSeq, 8)
 })

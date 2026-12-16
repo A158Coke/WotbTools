@@ -59,12 +59,17 @@ export function labelStatus(first, actual, before, after, duration) {
   return actual.elapsed >= Math.round(before) && actual.elapsed <= Math.round(after) ? 'aligned' : 'out-of-range'
 }
 
-export async function verifyClock({ page, clock, events, receipt, begin }, view) {
+export async function verifyClock({ page, events, receipt, begin }, view) {
   const { owner, target, belongs, cursor } = view
   const raw = begin('clock-progress', 30000, { points: 3, idleMs: receipt.idleMs })
-  const read = deadline => bounded(deadline, () => clock.evaluate(el => ({
-    at: performance.now(), text: el.innerText,
-  }), undefined, { timeout: Math.max(1, Math.ceil(deadline - performance.now())) }))
+  // One renderer round trip for both source time and the actual visible label.
+  // Resolving a locator again after the age check can consume the whole UI budget.
+  const read = deadline => bounded(deadline, () => page.evaluate(() => {
+    const labels = document.querySelectorAll('[data-testid="replay3d-root"] [data-test="pb-time"]')
+    const el = labels.length === 1 ? labels[0] : null
+    const text = el?.checkVisibility({ visibilityProperty: true }) ? el.innerText : null
+    return { at: performance.now(), text }
+  }))
   const initial = await read(raw.deadline)
   const first = parseLabel(initial.text)
   const { feed, proof } = clockWindow(owner, target.sha256, initial.at, receipt.idleMs)
@@ -92,27 +97,34 @@ export async function verifyClock({ page, clock, events, receipt, begin }, view)
       return await condition() && performance.now() < Math.min(deadline, idle)
     }, { timeout: Math.max(1, deadline - performance.now()), intervals: [100, 200, 300] }).toBe(true)
   }
+  let sample
   await wait(async () => {
     if (proof.points.length < 3) return false
-    const now = await bounded(raw.deadline, () => page.evaluate(() => performance.now()))
-    proof.ageMs = now - proof.lastValidProgress.producerMonoMs
+    const { at, text } = await read(raw.deadline)
+    proof.ageMs = at - proof.lastValidProgress.producerMonoMs
+    const actual = parseLabel(text)
+    if (first && actual && actual.elapsed > first.elapsed) sample = { at, actual }
     consume()
     return proof.ageMs >= 0 && proof.ageMs <= receipt.idleMs
   }, raw.deadline)
   const label = begin('clock-label', 15000, { boundary: first ? first.elapsed + 0.5 : null })
   proof.label = label
-  let sample
+  if (sample) Object.assign(label, sample, { status: 'waiting-for-progress' })
   await wait(async () => {
     const last = proof.lastValidProgress
-    if (!first) throw new Error('invalid-initial-label')
+    if (!first) {
+      label.status = 'invalid-initial-label'
+      throw new Error(label.status)
+    }
     if (last.elapsedReplaySec < first.elapsed + 0.5) {
       label.status = 'boundary-not-reached'
       return false
     }
     if (!sample) {
+      label.status = 'reading-label'
       const { at, text } = await read(label.deadline)
       sample = { at, actual: parseLabel(text) }
-      Object.assign(label, sample)
+      Object.assign(label, sample, { status: 'waiting-for-progress' })
     }
     if (proof.observed.producerMonoMs < sample.at) return false
     const { before, after } = labelNeighbors(events.snapshot().slice(cursor, offset), belongs, sample.at)
