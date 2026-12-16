@@ -112,8 +112,8 @@ jobs:
           compose = json.load(open(sys.argv[1], encoding="utf-8"))
           assert compose["name"] == "wotbtools-asset-origin", compose.get("name")
           services = compose.get("services", {})
-          assert set(services) == {"caddy", "cloud-assets", "cloud-assets-g2"}, sorted(services)
-          for name, generation in (("cloud-assets", "g1"), ("cloud-assets-g2", "g2")):
+          assert set(services) == {"caddy", "cloud-assets", "cloud-assets-g2", "cloud-assets-g3"}, sorted(services)
+          for name, generation in (("cloud-assets", "g1"), ("cloud-assets-g2", "g2"), ("cloud-assets-g3", "g3")):
               gateway = services[name]
               assert gateway["read_only"] and not gateway.get("ports")
               assert all(v["read_only"] for v in gateway["volumes"])
@@ -122,8 +122,15 @@ jobs:
               with open("deploy/assets/cloud/" + generation + ".env", encoding="utf-8") as f:
                   pin = dict(line.strip().split("=", 1) for line in f if line.strip())
               assert pin["WEB_DATASET"] == services["caddy"]["environment"]["WEB_DATASET"]
-              if generation == "g2":
+              if generation in ("g2", "g3"):
                   assert pin["WEB_RELEASE"] == services["caddy"]["environment"]["WEB_RELEASE"]
+                  with open("deploy/assets/cloud/" + generation + ".d/previous.env", encoding="utf-8") as f:
+                      previous = dict(line.strip().split("=", 1) for line in f if line.strip())
+                  assert previous["WEB_DATASET"] == pin["WEB_PREVIOUS_DATASET"]
+                  assert previous["WEB_DATASET"] == services["caddy"]["environment"]["WEB_PREVIOUS_DATASET"]
+                  assert pin["WEB_PREVIOUS_ACTIVATION"] == "/web-views/" + generation + "/bindings/previous"
+                  if generation == "g2":
+                      assert pin["WEB_PREVIOUS_ACTIVATION"] == services["caddy"]["environment"]["WEB_PREVIOUS_ACTIVATION"]
           caddy = services["caddy"]
           assert caddy["image"] == "caddy:2.10.2-alpine", caddy.get("image")
           assert caddy.get("restart") == "unless-stopped", caddy.get("restart")
@@ -243,6 +250,7 @@ jobs:
           docker rm "$container" >/dev/null
           python3 deploy/assets/cloud/test-cloud-assets.py
           CADDY="$work/caddy" python3 deploy/assets/cloud/test-web-view.py
+          python3 deploy/assets/cloud/test-web-projection-pair.py
           CADDY="$work/caddy" python3 deploy/test-wg-candidate.py "$agent"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:

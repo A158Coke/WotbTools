@@ -172,7 +172,7 @@ vi.mock('vue-i18n', async () => {
   return {
     useI18n: () => ({
       t: (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key),
-      te: () => false,
+      te: key => key.startsWith('versionDiff.categories.'),
       locale: ref('zh'),
     }),
   }
@@ -343,7 +343,7 @@ describe('AgentVersionDiff', () => {
     const item = (id, field, status, affectedVehicles, metadata) => ({
       id, field, status, affectedVehicles, item: { stem: id, ...metadata },
     })
-    const gunHealth = { ...TANK_ROW, gun: '85 mm test gun', old: null, new: 200 }
+    const gunHealth = { ...TANK_ROW, gun: '85 mm test gun', old: 180, new: 200 }
     mocks.fetchPairSummary.mockResolvedValueOnce({
       ...SUMMARY, tanks: [TANK_ROW], gunHealth: [gunHealth],
       appearanceTanks: { [TANK_ROW.id]: TANK_ROW, [second.id]: second },
@@ -363,7 +363,7 @@ describe('AgentVersionDiff', () => {
       ...TANK_DETAIL,
       changes: [
         ...TANK_DETAIL.changes,
-        { path: 'research.gun:t/85 mm test gun:8.stats.maxHealth', old: null, new: 200, category: 'survivability' },
+        { path: 'research.gun:t/85 mm test gun:8.stats.maxHealth', old: 180, new: 200, category: 'survivability' },
         { path: 'loadout.consumables.boost', old: null, new: { name_en: 'Reload Boost' }, category: 'loadout' },
         { path: 'loadout.devices.scope', old: { name_en: 'Test Scope' }, new: null, category: 'loadout' },
       ],
@@ -375,7 +375,7 @@ describe('AgentVersionDiff', () => {
     // 装甲改动独立成区，参数区内仍保留同一台车的非装甲字段。
     expect(wrapper.findAll('article[data-tank-id="3889"]')).toHaveLength(2)
     const card = wrapper.get('#vd-section-tanks [data-tank-id="3889"]')
-    for (const text of ['1100', '85 mm test gun', 'versionDiff.vehicleCard.notExported', '200',
+    for (const text of ['1100', '85 mm test gun', '180', '200',
       'Reload Boost', 'Test Scope', 'versionDiff.loadoutRemoved']) {
       expect(card.text()).toContain(text)
     }
@@ -732,6 +732,21 @@ describe('AgentVersionDiff', () => {
     expect(wrapper.get('#vd-section-armor').exists()).toBe(true)
     const order = wrapper.findAll('#vd-section-tanks [data-tank-id]').map(card => card.attributes('data-tank-id'))
     expect(order).toEqual(['3889', '9999'])
+  })
+
+  it('counts one-sided exports in the data section without restoring empty cards or stale topics', async () => {
+    const missing = { ...RESEARCH_ONLY, parameterContent: 'none' }
+    const mixed = { ...TANK_ROW, categories: ['survivability', 'geometry', 'firepower'], parameterCategories: ['firepower'] }
+    mocks.fetchPairSummary.mockResolvedValueOnce({
+      ...SUMMARY, tanks: [missing, mixed], modelOnly: [],
+      gunHealth: [{ ...missing, old: 90, new: null }, { ...mixed, old: null, new: 180 }],
+    })
+    const { wrapper } = await openAt()
+    await expand(wrapper.get('#vd-section-tanks'))
+    await expand(wrapper.get('#vd-section-data'))
+    expect(wrapper.findAll('#vd-section-tanks [data-tank-id]').map(card => card.attributes('data-tank-id'))).toEqual(['3889'])
+    expect(wrapper.get('.vd-data-body').text()).toContain('versionDiff.fields.missingGunHealth:{"count":2}')
+    expect(wrapper.get('#vd-section-tanks .vd-card-topics').text()).toBe('versionDiff.categories.firepower')
   })
 
   it('keeps raw research-only records out of the visible tank list', async () => {

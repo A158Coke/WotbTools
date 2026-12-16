@@ -16,6 +16,7 @@ import MapDiffDialog from './version-diff/MapDiffDialog.vue'
 import { datasetTankImageUrl } from '../composables/useVersionDiff.js'
 import { useVersionDiffPage } from '../composables/useVersionDiffPage.js'
 import type { DiffMapRow, DiffTankRow } from '../composables/useVersionDiffPage.js'
+import { dataFieldLabel } from './version-diff/versionDiffDataFields.js'
 import { fmtDiffValue, statusLabel } from './version-diff/versionDiffFormat.js'
 import { tankIconCropTransform } from '../utils/tankIconCrop.js'
 import { defaultShellIndex, gunCycleOf } from '../replay-local/compute/tankSetupHelpers.js'
@@ -31,7 +32,7 @@ const {
   appearanceMissing, appearanceResourceChanges, appearanceFileCounts, hasAppearance,
   selectVersion, swapVersions, tankDataset, loadLineupProfile, loadParameterDetail, armorDetailFor, openMap,
   setArmorSelection, armorSelectionKeys, armorSelectionConfigKey, openMapVersion,
-  retryCatalog, schemaEntries,
+  retryCatalog, schemaEntries, gunHealth, missingGunHealth,
 } = useVersionDiffPage()
 
 function tankIcon(row: DiffTankRow | null): string {
@@ -113,13 +114,15 @@ function profileStats(row: DiffTankRow): Array<{ key: string; value: unknown; un
 }
 
 function cardTopics(row: DiffTankRow, includeArmor = true): string {
-  const labels = (row.categories || [])
-    .filter(category => category !== 'research' && (includeArmor || category !== 'armor'))
+  const topics = row.parameterCategories ? [...row.parameterCategories] : [...(row.categories || [])]
+  if (includeArmor && row.categories?.includes('armor') && !topics.includes('armor')) topics.push('armor')
+  const labels = topics
+    .filter(category => !['research', 'geometry', 'other'].includes(category) && (includeArmor || category !== 'armor'))
     .map(category => {
       const key = 'versionDiff.categories.' + category
       return te(key) ? t(key) : ''
     }).filter(Boolean)
-  if (modelIds.value.has(row.id) || statDetails.value[row.id]?.artifacts?.glb) {
+  if (row.parameterContent === 'model' || modelIds.value.has(row.id) || statDetails.value[row.id]?.artifacts?.glb) {
     labels.push(t('versionDiff.categories.model'))
   }
   return labels.join(' · ')
@@ -301,7 +304,7 @@ function itemFileLabel(name: string): string {
                       <AppButton variant="secondary" @click="loadParameterDetail(row)">{{ t('versionDiff.retry') }}</AppButton>
                     </div>
                     <VersionDiffTankParameters v-else :row="row" :detail="statDetails[row.id]" :top-config="topConfigs[row.id]"
-                      :format="paramFormat" :gun-health="summary.gunHealth?.filter(change => change.id === row.id)" />
+                      :format="paramFormat" :gun-health="gunHealth.filter(change => change.id === row.id)" />
                     <p v-if="modelIds.has(row.id) || statDetails[row.id]?.artifacts?.glb" class="vd-field-hint">{{ t('versionDiff.vehicleCard.model') }}</p>
                   </div>
                 </VersionDiffDisclosure>
@@ -348,6 +351,7 @@ function itemFileLabel(name: string): string {
         <VersionDiffDisclosure v-if="hasData" id="vd-section-data" class="vd-disclosure ui-card">
           <template #summary><span>{{ t('versionDiff.log.moreChanges') }}</span><ChevronRight :size="16" aria-hidden="true" /></template>
           <div class="vd-data-body">
+            <p v-if="missingGunHealth" class="vd-muted">{{ t('versionDiff.fields.missingGunHealth', { count: missingGunHealth }) }}</p>
             <section v-if="gameplayItems.length || techTreeChanged" class="vd-block">
               <h3 class="vd-block-title">{{ t('versionDiff.items.title') }}</h3>
               <ul v-if="gameplayItems.length" class="vd-list">
@@ -375,13 +379,13 @@ function itemFileLabel(name: string): string {
             <div v-if="schemaEntries('added').length || schemaEntries('removed').length || itemSchemas.length" class="vd-block">
               <h3 class="vd-block-title">{{ t('versionDiff.data.schema') }}</h3>
               <div class="vd-chips">
-                <span v-for="[key, count] in schemaEntries('added')" :key="`sa-${key}`" class="vd-chip">{{ key === 'stats.maxHealth' ? t('versionDiff.vehicleCard.legacyGunHealth') : key }} ×{{ count }}</span>
-                <span v-for="[key, count] in schemaEntries('removed')" :key="`sr-${key}`" class="vd-chip is-warn">-{{ key === 'stats.maxHealth' ? t('versionDiff.vehicleCard.legacyGunHealth') : key }} ×{{ count }}</span>
+                <span v-for="[key, count] in schemaEntries('added')" :key="`sa-${key}`" class="vd-chip">{{ dataFieldLabel(key, t, te) }} ×{{ count }}</span>
+                <span v-for="[key, count] in schemaEntries('removed')" :key="`sr-${key}`" class="vd-chip is-warn">-{{ dataFieldLabel(key, t, te) }} ×{{ count }}</span>
               </div>
               <div v-for="file in itemSchemas" :key="file.name" class="vd-chips">
                 <strong>{{ itemFileLabel(file.name) }}</strong>
-                <span v-for="[key, count] in Object.entries(file.schema?.added || {})" :key="`a-${key}`" class="vd-chip">+ {{ key }} ×{{ count }}</span>
-                <span v-for="[key, count] in Object.entries(file.schema?.removed || {})" :key="`r-${key}`" class="vd-chip">− {{ key === 'stats.maxHealth' ? t('versionDiff.vehicleCard.legacyGunHealth') : key }} ×{{ count }}</span>
+                <span v-for="[key, count] in Object.entries(file.schema?.added || {})" :key="`a-${key}`" class="vd-chip">+ {{ dataFieldLabel(key, t, te) }} ×{{ count }}</span>
+                <span v-for="[key, count] in Object.entries(file.schema?.removed || {})" :key="`r-${key}`" class="vd-chip">− {{ dataFieldLabel(key, t, te) }} ×{{ count }}</span>
               </div>
             </div>
             <div v-if="Object.values(presentation).some(Boolean)" class="vd-block">

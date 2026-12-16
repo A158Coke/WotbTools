@@ -1,7 +1,4 @@
-/**
- * 版本变更页的数据层：catalog/summary 加载、release 校验、逐车详情与弹窗状态。
- * 与展示无关的部分集中在这里，组件只保留渲染辅助（AgentVersionDiff.vue ≤500 行）。
- */
+/** 版本比较页的目录、摘要、发布版本校验与详情加载。 */
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { cancelVersionComparison } from '../version-compare/compareClient.js'
 import { comparisonLab } from '../testing/scenarios/compareObserver.js'
@@ -16,7 +13,7 @@ import type { DiffCounts, DiffItemFile, DiffPair } from './useVersionDiff.js'
 export type { DiffCounts, DiffItemFile } from './useVersionDiff.js'
 import { findComparisonReleaseMismatches } from './versionDiffReleaseCheck.js'
 import type { ComparisonReleaseMismatch } from './versionDiffReleaseCheck.js'
-import { needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
+import { comparableGunHealth, needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
 import type { AppearanceChangeRow } from '../components/version-diff/versionDiffAppearance.js'
 import type { DiffEqualizerMeta, DiffEqualizerRow } from '../components/version-diff/equalizerTypes.js'
 import type { DiffChange } from '../components/version-diff/versionDiffFormat.js'
@@ -34,6 +31,8 @@ export interface DiffTankRow {
   collector?: boolean
   chips?: DiffChange[]
   detail?: string
+  moduleNames?: import('../version-compare/moduleNames.js').ModuleNames
+  parameterCategories?: string[]
   parameterContent?: 'parameters' | 'model' | 'none'
   [key: string]: unknown
 }
@@ -156,16 +155,16 @@ export function useVersionDiffPage() {
   const visibleAppearance = computed(() => appearanceRows.value
     .filter(row => !row.vehicleScoped || row.affectedVehicles?.length))
   const modelIds = computed(() => new Set((summary.value?.modelOnly || []).map(row => row.id)))
-  const gunHealthIds = computed(() => new Set((summary.value?.gunHealth || []).map(row => row.id)))
+  const gunHealth = computed(() => (summary.value?.gunHealth || []).filter(comparableGunHealth))
+  const gunHealthIds = computed(() => new Set(gunHealth.value.map(row => row.id)))
+  const missingGunHealth = computed(() => (summary.value?.gunHealth || []).length - gunHealth.value.length)
   const equalizerRows = computed(() => summary.value?.equalizer || [])
   // 空行不等于无变化：comparable=false（缺一侧表）或元数据缺失（旧 summary）要分开呈现。
   const equalizerMeta = computed(() => summary.value?.equalizerMeta ?? null)
   const changedTanks = computed(() => {
     const ids = new Map<number, DiffTankRow>()
     for (const row of summary.value?.modelOnly || []) ids.set(row.id, { ...row, status: 'modelOnly' })
-    for (const row of summary.value?.gunHealth || []) {
-      // 炮管 HP 是显式参数变化；即使同一台车还有模型变化，也应进入参数区，
-      // 不能因为先写入了 modelOnly 就丢掉参数身份。
+    for (const row of gunHealth.value) {
       ids.set(row.id, { ...(ids.get(row.id) || {}), ...row, status: 'changed' })
     }
     for (const row of tankRows.value) {
@@ -183,9 +182,11 @@ export function useVersionDiffPage() {
     .filter(section => section.rows.length))
 
   const parameterTanks = computed(() => {
-    const bySummary = changedTanks.value.filter(row => modelIds.value.has(row.id) || gunHealthIds.value.has(row.id)
-      || (row.parameterContent !== 'none'
-        && (!row.categories?.includes('armor') || row.categories.some(category => category !== 'armor'))))
+    const bySummary = changedTanks.value.filter(row => {
+      if (modelIds.value.has(row.id) || gunHealthIds.value.has(row.id)) return true
+      if (row.parameterContent) return row.parameterContent !== 'none'
+      return !row.categories?.includes('armor') || row.categories.some(category => category !== 'armor')
+    })
     // Keep the summary's tier/name order within each group. Opening a card must
     // not reorder the list or run every tank's parameter formatter again.
     const modelOnly = (row: DiffTankRow) => (row.status === 'modelOnly' || row.parameterContent === 'model')
@@ -249,7 +250,7 @@ export function useVersionDiffPage() {
   const hasAppearance = computed(() => Boolean(visibleAppearance.value.length || appearanceFileCounts.value.length
     || appearanceMissing.value.length || appearanceResourceChanges.value.length))
   const hasData = computed(() => Boolean(summary.value && (
-    gameplayItems.value.length || techTreeChanged.value
+    missingGunHealth.value || gameplayItems.value.length || techTreeChanged.value
     || summary.value.counts?.tanks?.technicalOnly || summary.value.meta?.pipelineChanged
     || unresolved.value.length || schemaEntries('added').length || schemaEntries('removed').length
     || itemSchemas.value.length || Object.values(presentation.value).some(Boolean)
@@ -470,14 +471,12 @@ export function useVersionDiffPage() {
   }
 
   function schemaEntries(kind: 'added' | 'removed'): Array<[string, number]> {
-    const bucket = kind === 'added' ? schemaCounts.value.added : schemaCounts.value.removed
-    return Object.entries(bucket || {})
-      .sort((a, b) => b[1] - a[1])
+    return Object.entries(schemaCounts.value[kind] || {}).sort((a, b) => b[1] - a[1])
   }
 
   return {
     catalog, versions, summary, summaryState, summaryError, releaseMismatch, armorVerification,
-    equalizerRows, equalizerMeta,
+    equalizerRows, equalizerMeta, gunHealth, missingGunHealth,
     paramFormat, statDetails, statStates, topConfigs, coverCrops, tankProfiles, mapQuery,
     armorSelection, mapDialog,
     pair, tankRows, armorTanks, lineup, parameterTanks, synopsis, visibleAppearance, modelIds,

@@ -5,6 +5,8 @@ common/data/
 !common/fixtures/leaderboard/*.wotbreplay
 !common/assets/onboarding/*.wotbreplay
 !common/fixtures/hall-of-fame/training-room-example.wotbreplay
+# Synthetic, non-replay text consumed by the internal Windows parser failure tests.
+!desktop/windows/testing/e2e/invalid.wotbreplay
 
 # 构建产物
 dist/
