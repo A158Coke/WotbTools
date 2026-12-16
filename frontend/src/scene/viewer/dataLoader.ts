@@ -191,8 +191,10 @@ async function loadTarget(tid: number | string, useTopConfig = false): Promise<b
             jcRef().clearLastClickNdc();
             clearShotState?.();
             reportLoad({ state: 'loading', progress: null });
+            // The asset provider stamps the trace header synchronously when the request starts.
+            const track = import.meta.env.MODE === 'windows-testing' ? armorObserver?.target(Number(tid), signal) : undefined;
             const request = fetchTankData(tid, getUpgradeOptions('target'), signal);
-            if (import.meta.env.MODE === 'windows-testing') armorObserver?.target(Number(tid), signal, request);
+            track?.(request);
             const nextTankData = await request.catch((error: unknown) => {
                 if (!signal.aborted && !isDestroyed() && gen === targetLoadGen.get()) throw error;
                 return null;

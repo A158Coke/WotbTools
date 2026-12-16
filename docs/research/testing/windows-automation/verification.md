@@ -65,6 +65,19 @@ Chrome 交互检查还发现同一车辆重新选择时误命中已完成的 JSO
 
 P2 十例从首份 manifest 到最后一次任务结束约 239 秒。上述十三份记录和旧版 v1 的 `import-and-play`（`27c50951`）均通过 `report --verify`。批量解析后依赖失败另用前端模拟和 Node 归档回归验证，未对真实依赖断网。
 
+### 装甲切车请求归属复验
+
+[审查意见](https://github.com/A158Coke/WotbTools/pull/1275#discussion_r4944994702)指出，旧包的切车断言只验证新车最终画面和旧车清理，未核验新车 JSON 的请求归属。上表两项装甲记录中，SU-85 请求均带有上一个目标的编号。修正后先登记新目标，再发起请求。两个 UI 用例都核对第一条匹配请求的目标、选择序号、尝试和会话代次。
+
+在 `0b50dd7a2` 的开发工作树重建内部包（`modified=true`，包目录 SHA-256 `4d23203c4c849de38d7d3e5d36448dae7a7ca32109aeb75216fdfa3f6b72013d`）。SwiftShader 加载中切车 `86b55b06` 和切配置后换车 `3c4f7608` 均通过，SU-85 请求分别属于第 2、3 个目标。
+
+另用同机 RTX 4060 Laptop GPU 后台运行自动任务。复跑时使用 `armor-viewer.json` 的首尾两个目标，设置 `staticMs=1000`，添加 `"fault":{"kind":"fail-once","selectionId":2,"attempt":1,"assetPath":"/v/11.22.0_2/tank/257.json"}`。
+
+- 旧包 `b73c5da9` 将请求 `1-9` 记到首车，结果为 `fault-not-hit`。
+- 新包 `adbf18e9` 在 SU-85 请求 `2-10` 命中受控 HTTP 503，保留 `viewer-load` 和 `subject-failed`，清理完成，证据缺口为 0。此处预期自动任务退出码为 1。
+
+上述四份记录均通过 `report --verify`。
+
 ## 3D 连播与诊断验收
 
 2026-12-13 至 14 日在同一台 Windows x64 笔记本上串行执行。[复跑步骤与数据口径](../../../desktop/windows-automation.md) · [公开样本及完整摘要](../3d-perf-728/issue-1138/corpus.md) · [脱敏的正文停滞示例](body-stalled.html)。

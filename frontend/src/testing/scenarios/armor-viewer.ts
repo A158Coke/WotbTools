@@ -137,10 +137,10 @@ function selection(lab: Lab<Task>, viewer: TankHost, target: Target, advance: ()
       handle.emit('armor.degraded', { reason: 'optional-appearance' })
     },
     ended: () => ended,
-    data(signal: AbortSignal, request: Promise<unknown>) {
+    bindTarget(signal: AbortSignal) {
       targetSignal = signal
       lab.bind(handle, signal)
-      track(request)
+      return track
     },
     model(key: 'armor' | 'visual', gen: number, signal: AbortSignal, request: Promise<void>) {
       recordData()
@@ -193,17 +193,20 @@ export function install(lab: Lab<Task>) {
       host = viewer
       begin(viewer)
     },
-    target(id, signal, request) {
+    target(id, signal) {
       if (!host || !current) return
       if (id !== current.target.tankId) {
-        if (id !== targets[index + 1]?.tankId) return lab.fail('unexpected-tank')
+        if (id !== targets[index + 1]?.tankId) {
+          lab.fail('unexpected-tank')
+          return
+        }
         // The old models stay mounted until the next JSON resolves or the viewer is destroyed.
         const cleared = new Promise<boolean>(resolve => previousModels.push(resolve))
         draining.push(current.release('tank', cleared))
         index++
         begin(host)
       }
-      current.data(signal, request)
+      return current.bindTarget(signal)
     },
     model(key, gen, signal, request) { current?.model(key, gen, signal, request) },
     cleared() {

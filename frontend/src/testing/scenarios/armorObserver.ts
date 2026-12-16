@@ -3,7 +3,7 @@ import type { AppearanceResult } from '../../scene/tankViewer/appearance.js'
 
 export interface ArmorObserver {
   mount(viewer: TankHost): void
-  target(tankId: number, signal: AbortSignal, request: Promise<unknown>): void
+  target(tankId: number, signal: AbortSignal): ((request: Promise<unknown>) => void) | undefined
   model(key: 'armor' | 'visual', generation: number, signal: AbortSignal, request: Promise<void>): void
   appearance(request: Promise<AppearanceResult | undefined>): void
   applied(): void

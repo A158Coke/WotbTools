@@ -74,6 +74,12 @@ export async function perform({ page, events, receipt, task }) {
     await events.wait(mark, 'armor.settled', row => row.subjectId === top.id)
     receipt.expectedFailure = true
   }
+  const owner = await events.wait(mark, 'subject.started', row => row.subjectId === next.id)
+  const path = `/v/${task.assets.datasetId}/tank/${next.tankId}.json`
+  const request = await events.wait(mark, 'request.start', row => row.payload.safeRelativePath === path)
+  expect(request).toMatchObject({ subjectId: next.id, selectionId: owner.selectionId,
+    attempt: owner.attempt, sessionEpoch: owner.sessionEpoch })
+  expect(request.payload.logicalRequestId).toMatch(new RegExp('^' + owner.sessionEpoch + '-[0-9]+$'))
   await verify(mark, next)
   await expect(card).toHaveAttribute('title', /SU-85/)
   receipt.verified = true
