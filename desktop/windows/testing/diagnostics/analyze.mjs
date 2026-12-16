@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { readJson, schedule } from '../config.mjs'
 import { outcomes } from '../contracts.mjs'
 import { Selection, sameOwner } from '../evidence.mjs'
+import { interactionEvidence } from './interaction.mjs'
 import { observations } from './records.mjs'
 import { algorithm, alignClock, frameStats, resources, systemValues, windowStats } from './statistics.mjs'
 
@@ -27,8 +28,8 @@ function requestDetail(row) {
   }
 }
 
-function buildScene(row, task, target) {
-  const proof = new Selection(target, row, task)
+function buildScene(row, task, target, caseId) {
+  const proof = new Selection(target, row, task, caseId)
   const state = {
     selectionId: row.selectionId, inputId: row.inputId, attempt: row.attempt, sourceId: row.sourceId,
     rendererEpoch: row.rendererEpoch, sessionEpoch: row.sessionEpoch, expectedReplaySha256: target.expectedReplaySha256,
@@ -152,8 +153,8 @@ function buildScene(row, task, target) {
     if (state.committedMs == null || problem || !state.scene) state.invalid ??= problem ?? 'missing-stage'
     if (task.scenario === 'manual') {
       // Manual timing is not comparable. Never let that label hide a broken identity or clock.
-      if (proof.invalid) {
-        state.invalid = proof.invalid
+      if (proof.invalid || proof.switchRange) {
+        state.invalid = problem
         state.outcome = 'incomplete-evidence'
       } else if (!state.outcome && !state.invalid && !gap && !problem) {
         state.outcome = state.degradedCount ? 'completed-degraded' : 'completed'
@@ -191,7 +192,7 @@ function buildScene(row, task, target) {
   return { state, accept, finish }
 }
 
-export async function analyze(dir) {
+export async function analyze(dir, lines) {
   const manifest = readJson(join(dir, 'manifest.json'), 8 * 1048576)
   if (manifest.schemaVersion !== 1) throw new Error('unsupported-schema')
   const { task, build, environment } = manifest
@@ -211,6 +212,12 @@ export async function analyze(dir) {
     evidenceQuality: 'partial', resourceTrend: 'inconclusive', cleanup: false,
     total: targets.length, completed: 0, gapCount: 0, gaps: [], scenes: [], requests: [], pending: [], parsePending: [],
   }
+  const meta = manifest.interactionDiagnostics
+  const evidence = meta?.version === 1 ? interactionEvidence(manifest) : null
+  if (evidence) {
+    Object.assign(result.machine, fields(meta, 'image imageVersion', code), fields(meta, 'availableProcessors'))
+    result.timeouts = fields(task.timeouts, 'startupMs loadHardMs progressIdleMs hostHeartbeatMs shutdownMs')
+  }
   const scenes = new Map(), requests = new Map(), parsing = new Map(), queued = new Map(), samples = new Map()
   let maxSampleMs = null, samplerPriority
   let terminal, stopping, environmentChecked = false, firstVersion = true
@@ -218,6 +225,7 @@ export async function analyze(dir) {
   const pending = () => [...requests.values()].filter(r => r.outcome === 'pending').map(r => ({ ...r }))
   for await (const row of observations(dir, manifest, gap)) {
     const { event, payload: p, producer } = row
+    evidence?.accept(row)
     const key = ownerKey(row)
     if (task.scenario === 'manual' && event === 'interaction.finished' && producer === 'supervisor') {
       result.interaction = { name: code(manifest.caseId), ...fields(p, 'phase outcome category', code) }
@@ -252,7 +260,7 @@ export async function analyze(dir) {
         gap({ reason: 'invalid-selection' })
         continue
       }
-      scenes.set(key, buildScene(row, task, target))
+      scenes.set(key, buildScene(row, task, target, evidence ? manifest.caseId : undefined))
     }
     const scene = scenes.get(key)
     if (scene && (!stopping || event === 'session.released')) scene.accept(row)
@@ -339,6 +347,10 @@ export async function analyze(dir) {
   } else if (success(result.execution) && (result.completed !== result.total || !result.cleanup ||
       !result.scenes.every((s, i) => s.selectionId === i + 1 && s.expectedReplaySha256 === s.observedReplaySha256 &&
       s.firstSubmittedMs != null && s.firstVisualMs != null))) gap({ reason: 'unproven-completion' })
+  if (evidence) {
+    evidence.finish(result, lines)
+    if (result.evidenceCoverage.essentialAnchorMissing) gap({ reason: 'missing-interaction-anchor' })
+  }
   if (result.synthetic && !result.faultHit) gap({ reason: 'fault-not-hit' })
   result.outcome = result.gapCount && success(result.execution) ? 'incomplete-evidence' : result.execution
   if (!result.gapCount && result.outcome !== 'incomplete-evidence') result.evidenceQuality = 'complete'

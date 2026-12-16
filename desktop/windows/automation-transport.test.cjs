@@ -94,3 +94,75 @@ test('只能发送明确许可的公共读取，外来会话不能触发故障',
   const blocked = new Request('wotbtools://app/api/health', { method: 'POST' })
   assert.equal((await serveOnline(null, blocked, null, production, fetch, trace)).status, 403)
 })
+
+for (const source of ['selection-released', 'client-abort', 'shutdown', 'teardown']) {
+  test('native 超时与 system 之间撤销只释放一次 ' + source, async () => {
+    const { trace, log, make } = setup('headers-pending')
+    const original = new AbortController()
+    const req = new Request(make(), { signal: original.signal })
+    const url = new URL('https://example.test/map/file.bin')
+    const wrappers = trace.request(req, url, fetch)
+    const timer = new AbortController()
+    const pending = wrappers.native(url, { signal: timer.signal })
+    timer.abort()
+    await assert.rejects(pending)
+    assert.equal(trace.pending(), 0)
+    assert.equal(log.at(-1).reason, 'native-timeout')
+    if (source === 'client-abort') original.abort()
+    else trace.abort(source, source === 'selection-released' ? 6 : undefined)
+    trace.abort('teardown')
+    assert.deepEqual(log.filter(r => r.event === 'fault.released').map(r => r.source), [source])
+    await assert.rejects(wrappers.system(url, { signal: req.signal }))
+    assert.equal(log.filter(r => r.event === 'request.start').length, 1)
+  })
+}
+
+test('已取消的源信号不能注册 attempt，正常超时仍能启动 system', async () => {
+  for (const aborted of [true, false]) {
+    const { trace, log, make } = setup('headers-pending')
+    const original = new AbortController()
+    const req = new Request(make(), { signal: original.signal })
+    if (aborted) original.abort()
+    const url = new URL('https://example.test/map/file.bin')
+    const wrappers = trace.request(req, url, fetch)
+    await assert.rejects(wrappers.native(url, { signal: AbortSignal.abort() }))
+    if (!aborted) {
+      const pending = wrappers.system(url, { signal: req.signal })
+      assert.equal(trace.pending(), 1)
+      original.abort()
+      await assert.rejects(pending)
+    }
+    assert.equal(trace.pending(), 0)
+    assert.equal(log.filter(r => r.event === 'request.start').length, aborted ? 0 : 2)
+    assert.deepEqual(log.filter(r => r.event === 'fault.released').map(r => r.source), ['client-abort'])
+  }
+})
+
+test('未注入的真实请求由原始 signal 取消，按场释放无权代替它', async t => {
+  const { trace, make, log } = setup()
+  const original = new AbortController()
+  const req = new Request(make(), { signal: original.signal })
+  t.mock.method(globalThis, 'fetch', async (_, { signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  }))
+  const pending = serveOnline(null, req, null, production, fetch, trace)
+  trace.abort('selection-released', 6)
+  assert.equal(trace.pending(), 1)
+  original.abort()
+  await pending
+  assert.equal(trace.pending(), 0)
+  assert.equal(log.at(-1).reason, 'client-abort')
+})
+
+test('真实代理在 native 超时后切场，system 不能重新挂起同一个故障', async t => {
+  const { trace, log, make } = setup('headers-pending')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const response = serveOnline(null, make(), null, production, fetch, trace)
+  t.mock.timers.tick(10000)
+  assert.equal(trace.pending(), 0)
+  assert.equal(log.at(-1).reason, 'native-timeout')
+  trace.abort('selection-released', 6)
+  assert.equal((await response).status, 502)
+  assert.deepEqual(log.filter(r => r.event === 'request.start').map(r => r.transport), ['native'])
+  assert.deepEqual(log.filter(r => r.event === 'fault.released').map(r => r.source), ['selection-released'])
+})
