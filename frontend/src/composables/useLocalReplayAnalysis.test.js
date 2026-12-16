@@ -169,21 +169,26 @@ describe('useLocalReplayAnalysis', () => {
     const original = new Error('tankopedia unavailable')
     let signal, late
     local.loadTankopedia.mockRejectedValueOnce(original)
-    local.parseReplayFiles.mockImplementationOnce((_files, options) => {
+    local.parseReplayFiles.mockImplementationOnce((files, options) => {
+      options.onFile(0, parsedOf(files)[0])
+      options.onProgress(1, files.length)
       signal = options.signal
       late = options.onProgress
       return draining.promise
     })
     const { session, updateFiles, analyze } = setup()
-    updateFiles([replayFile('a.wotbreplay')])
+    updateFiles([replayFile('a.wotbreplay'), replayFile('b.wotbreplay')])
     const result = analyze()
     await vi.waitFor(() => expect(signal.aborted).toBe(true))
-    late(1, 1)
-    expect(session.analysis.value.done).toBe(0)
+    late(2, 2)
+    expect(session.analysis.value.done).toBe(1)
     expect(session.loading.value).toBe(true)
     draining.reject(new DOMException('Cancelled', 'AbortError'))
     await expect(result).resolves.toEqual({ completed: true })
     expect(session.analysis.value).toMatchObject({ phase: 'failed', failure: 'UNKNOWN' })
+    const outcomes = local.recordUsage.mock.calls.map(([event]) => event.outcome)
+    expect(outcomes.filter(o => o === 'success')).toHaveLength(1)
+    expect(outcomes.filter(o => o === 'failure')).toHaveLength(1)
     expect(console.error).toHaveBeenCalledWith('[replay-local] analysis failed', original)
     expect(session.loading.value).toBe(false)
   })

@@ -28,16 +28,23 @@ function cleanup(task, target, rows) {
       input?.sha256 !== target.sha256 || input.size !== target.size || !terminal ||
       terminal.terminal !== one('subject.terminal')?.terminal || end?.pending !== 0 ||
       start.generation !== end.generation) return 'batch-ledger'
+  const result = one('batch.finalized')
+  const committed = result?.phase === 'ready'
+  const parsed = terminal.terminal === 'ready'
+  if (!result || !['ready', 'failed', 'cancelled'].includes(result.phase) ||
+      result.committed !== committed || (committed && result.failure) ||
+      (result.phase === 'failed' && (typeof result.failure !== 'string' || !result.failure)) ||
+      !['accepted', 'duplicate', 'excluded'].includes(result.participation) ||
+      ((!parsed || !committed) && result.participation !== 'excluded')) return 'analysis-result'
+
+  // The worker publishes each file before the shared dependency and batch commit settle.
   if (input.source === 'worker') {
     if (worker?.generation !== end.generation || stopped?.generation !== end.generation ||
-        (terminal.terminal === 'ready' && (!one('worker.ready') || stopped.reason !== 'done'))) return 'worker-unconfirmed'
+        (parsed && !one('worker.ready')) || (committed && stopped.reason !== 'done') ||
+        !['done', 'aborted', 'worker-error', 'worker-message-error', 'wasm-init', 'worker-protocol'].includes(stopped.reason)) {
+      return 'worker-unconfirmed'
+    }
   } else if (input.source !== 'cache' || worker || stopped) return 'wrong-parser'
-  const result = one('batch.finalized')
-  if (!result || !['ready', 'failed', 'cancelled'].includes(result.phase) ||
-      (result.phase === 'ready' && (!result.committed || result.failure)) ||
-      (result.phase === 'failed' && (result.committed || !result.failure)) ||
-      (terminal.terminal === 'ready' && (result.phase !== 'ready' ||
-        !['accepted', 'duplicate', 'excluded'].includes(result.participation)))) return 'analysis-result'
 }
 module.exports = { properties, required: ['files'], fields, problem: cleanup, cleanup,
   validate(task) {

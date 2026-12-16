@@ -188,10 +188,9 @@ function isMissingTankModules(error: unknown, nation: unknown): boolean {
 
 export function fetchTankData(id: TankId, options: TankUpgradeOptions = {}, signal?: AbortSignal) {
   // The viewer must re-read on reselection and retry. Only simultaneous consumers share a request.
-  const path = `/tank/${id}.json`
   const raw = fetchSharedJson<TankDetail>(
     `viewer:${id}`,
-    shared => signal ? assetProvider.json(path, { signal: shared }) : assetProvider.json(path),
+    shared => assetProvider.json(`/tank/${id}.json`, { signal: shared }),
     signal, 'inflight',
   )
   if (options.upgrade !== 'top' && options.upgrade !== 'custom') return raw

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { supervise } from '../supervisor.mjs'
 import { readJson } from '../config.mjs'
 import { reportCommand } from '../diagnostics/report.mjs'
-import { listening } from './artifacts.mjs'
+import { listening, sameAssets, reportFailure } from './artifacts.mjs'
 import { atomicJson } from '../isolation.mjs'
 import { ownsElectron } from './journal.mjs'
 import { p2, select } from './suites.mjs'
@@ -38,9 +38,16 @@ async function runCase(name, build, root, software) {
     fault: faults[name] ? { kind: faults[name], assetPath: '/map/rift/scenery.glb' } : undefined,
   }
   writeFileSync(configFile, JSON.stringify(config), { flag: 'wx' })
+  let status, ui, share
   try {
-    const status = await supervise(configFile, ({ runId }) => console.log(name, runId), { name, software })
+    status = await supervise(configFile, ({ runId, dir }) => {
+      status = { runId, dir }
+      console.log(name, runId)
+    }, { name, software })
     const file = path => join(status.dir, path)
+    share = join(root, 'evidence', name, status.runId)
+    mkdirSync(share, { recursive: true })
+    ui = existsSync(file('control/ui-result.json')) ? readJson(file('control/ui-result.json'), 16384) : null
     const contract = existsSync(file('startup-contract.json')) ? readJson(file('startup-contract.json')) : null
     const samples = readFileSync(file('process-samples.ndjson'), 'utf8').trim().split('\n').filter(Boolean).map(row => JSON.parse(row))
     const contained = contract && samples.some(({ payload }) => ownsElectron(payload, contract))
@@ -48,7 +55,7 @@ async function runCase(name, build, root, software) {
     const report = readJson(file('summary.json'), 16 * 1048576)
     const crash = existsSync(file('worker-exit.json')) ? readJson(file('worker-exit.json')) : null
     const expectedCrash = name === 'worker-exit' && status.state === 'crashed' && crash?.intentional &&
-      crash.workerPid === contract?.workerPid && Number.isInteger(report.workerExitCode) && report.workerExitCode !== 0
+      crash.runId === status.runId && crash.workerPid === contract?.workerPid && Number.isInteger(report.workerExitCode) && report.workerExitCode !== 0
     // Check from the supervisor after the Job is closed, including worker crashes.
     // A slow CIM query cannot consume the client's shutdown deadline.
     if (contract) {
@@ -61,7 +68,10 @@ async function runCase(name, build, root, software) {
       }
       atomicJson(file('startup-contract.json'), contract)
     }
-    const ui = existsSync(file('control/ui-result.json')) ? readJson(file('control/ui-result.json')) : null
+    const comparable = name === 'select-while-loading' || name === 'select-after-ready'
+    const consistent = !comparable || (!report.assetDrift && sameAssets(ui?.assetCheck?.start, ui?.assetCheck?.end) &&
+      sameAssets(ui?.assetCheck?.start, report.assets) && ui?.selections?.length === 2 &&
+      ui.selections[1].clock?.label?.status === 'aligned' && !!report.scenes.at(-1)?.scene?.renderer)
     const expectedStall = name === 'timeout-evidence' && status.state === 'stalled' &&
       status.reason === 'ui-timeout' && report.workerExitCode === 0 && report.cleanup && ui?.expectedStall &&
       report.pending.some(r => r.requestId === ui.requestId && r.phase === 'headers') && existsSync(file('failure.json'))
@@ -70,11 +80,18 @@ async function runCase(name, build, root, software) {
         status.runExitCode === 0 && ['completed', 'completed-degraded'].includes(report.outcome))
       : ui?.outcome === 'passed' && (status.runExitCode === 0 || expectedStall) &&
       (name === 'startup' || expectedStall || (ui?.verified && ui.dataset && ui.dataset === report.assets?.datasetId))
-    const ok = !!(contained && contract.listenersClosed && !reportCode && (expectedCrash || completed))
+    const records = p2[name] ? 'summary.json' : 'interaction.ndjson'
+    const projected = existsSync(file(records)) && existsSync(file('report.html'))
+    const ok = !!(projected && contained && contract.listenersClosed && consistent && !reportCode && (expectedCrash || completed))
     const result = { name, runId: status.runId, ok, contained: !!contained, state: status.state,
-      reason: contract?.listenerError ?? status.reason,
+      reason: status.reason ?? contract?.listenerError ?? (ok ? null : report.gaps?.[0]?.reason ?? 'unverified-interaction'),
+      listenerError: contract?.listenerError,
       category: status.state === 'incomplete-evidence' ? status.state : ui?.category ?? (ok ? null : 'incomplete-evidence'),
-      phase: contract?.listenerError ? 'listener-exit' : ui?.phase, verified: ui?.verified,
+      phase: ui?.primaryFailure?.assertionId ?? (contract?.listenerError ? 'listener-exit' : ui?.phase), verified: ui?.verified,
+      primaryFailure: report.primaryFailure?.assertionId === 'supervisor' ? report.primaryFailure : ui?.primaryFailure,
+      diagnosis: report.diagnosis ?? ui?.diagnosis, faultStatus: report.faultStatus,
+      evidenceCoverage: report.evidenceCoverage, assetCheck: ui?.assetCheck ?? { end: 'not-applicable' },
+      modeClick: ui?.modeClick, selections: ui?.selections, switchAt: ui?.switchAt, cleanup: report.cleanup, runExitCode: status.runExitCode,
       sampling: report.sampling,
       topology: {
         jobSnapshots: samples.filter(s => s.payload.topologySource === 'job-snapshot').length,
@@ -84,15 +101,29 @@ async function runCase(name, build, root, software) {
       },
       renderer: report.scenes?.at(-1)?.scene?.renderer ?? report.renderer ?? null, dataset: ui?.dataset, softwareRequested: software }
     // Only these projections and tightly cropped public-fixture controls can leave the private run.
-    const share = join(root, 'evidence', name, status.runId)
-    mkdirSync(share, { recursive: true })
-    atomicJson(join(share, 'result.json'), result)
-    for (const item of ['startup-contract.json', 'startup.png', 'failure.json', 'failure.png', 'report.html', 'summary.json',
+    for (const item of ['startup-contract.json', 'startup.png', 'failure.png', 'interaction.ndjson', 'report.html', 'summary.json',
       'per-input.csv', 'per-target.csv', 'comparison-cases.csv']) {
       if (existsSync(file(item))) copyFileSync(file(item), join(share, item))
     }
-    console.log(JSON.stringify(result))
+    if (existsSync(file('failure.json'))) {
+      atomicJson(join(share, 'failure.json'), { ...readJson(file('failure.json')),
+        records: projected ? records : null, report: projected ? 'report.html' : null,
+        unavailable: projected ? undefined : 'projection-missing',
+        faultStatus: report.faultStatus, afterFailure: report.afterFailure, evidenceCoverage: report.evidenceCoverage })
+    }
+    atomicJson(join(share, 'result.json'), result)
+    console.log(JSON.stringify({ ...result, selections: undefined }))
     return ok
+  } catch {
+    share ??= join(root, 'evidence', name, status?.runId ?? randomUUID())
+    mkdirSync(share, { recursive: true })
+    if (status && !ui) {
+      try { ui = readJson(join(status.dir, 'control/ui-result.json'), 16384) } catch { /* worker or receipt unavailable */ }
+    }
+    const result = reportFailure(name, status, ui)
+    atomicJson(join(share, 'result.json'), result)
+    console.error(JSON.stringify(result))
+    return false
   } finally { unlinkSync(configFile) }
 }
 

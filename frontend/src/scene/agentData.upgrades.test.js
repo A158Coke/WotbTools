@@ -40,7 +40,7 @@ describe('explicit XI armor data selection', () => {
     const stockRequest = fetchTankData(15153)
     const topRequest = fetchTankData(15153, { upgrade: 'top', abilities: '101,201' })
     const [stock, top] = await Promise.all([stockRequest, topRequest])
-    expect(assetProvider.json).toHaveBeenCalledExactlyOnceWith('/tank/15153.json')
+    expect(assetProvider.json).toHaveBeenCalledExactlyOnceWith('/tank/15153.json', { signal: expect.any(AbortSignal) })
     expect(upgrades.modules).toHaveBeenCalledExactlyOnceWith('china')
     expect(upgrades.project).toHaveBeenCalledWith(raw, moduleData, 'top', '101,201')
     expect(stock).toBe(raw)

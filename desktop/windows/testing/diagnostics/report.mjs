@@ -92,7 +92,8 @@ export async function reportCommand(args) {
     throw new Error('refusing-to-overwrite-another-run')
   }
   const runs = []
-  for (const dir of dirs) runs.push(await analyze(resolve(dir)))
+  const projection = []
+  for (const dir of dirs) runs.push(await analyze(resolve(dir), values.compare ? null : projection))
   if (new Set(runs.map(r => r.runId)).size !== runs.length) throw new Error('duplicate-run')
   if (values.compare && runs.some(run => run.schemaVersion === 2)) throw new Error('unsupported-scenario-comparison')
   const comparisons = values.compare ? compare(runs) : []
@@ -117,6 +118,7 @@ export async function reportCommand(args) {
       parseStartAt: r.parseStartAt, parseEndAt: r.parseEndAt, parseStatus: r.parseStatus })))
     atomicText(join(out, 'per-scene.csv'), table(sceneRows, { runId: '', selectionId: '', outcome: '' }))
     atomicText(join(out, 'requests.csv'), table(requests, { runId: '', requestId: '', outcome: '' }))
+    if (projection.length) atomicText(join(out, 'interaction.ndjson'), projection.join('\n') + '\n')
     atomicText(join(out, 'report.html'), renderReport(runs, comparisons))
     atomicJson(file, summary)
     console.log(JSON.stringify({ runs: runs.map(r => ({ runId: r.runId, outcome: r.outcome, gaps: r.gapCount })) }))

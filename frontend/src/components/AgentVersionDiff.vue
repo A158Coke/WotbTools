@@ -17,7 +17,7 @@ import { datasetTankImageUrl } from '../composables/useVersionDiff.js'
 import { useVersionDiffPage } from '../composables/useVersionDiffPage.js'
 import type { DiffMapRow, DiffTankRow } from '../composables/useVersionDiffPage.js'
 import { dataFieldLabel } from './version-diff/versionDiffDataFields.js'
-import { fmtDiffValue, statusLabel } from './version-diff/versionDiffFormat.js'
+import { formatArmorThickness, fmtDiffValue, statusLabel } from './version-diff/versionDiffFormat.js'
 import { tankIconCropTransform } from '../utils/tankIconCrop.js'
 import { defaultShellIndex, gunCycleOf } from '../replay-local/compute/tankSetupHelpers.js'
 import { calculateGunDamageRate } from '../replay-local/compute/gunCharacteristics.js'
@@ -50,13 +50,14 @@ function mapInstanceSummary(row: DiffMapRow): string[] {
   const lines = Object.entries(counts).filter(([, n]) => n)
     .map(([key, n]) => t('versionDiff.map.' + key, { n }))
   // 场景物件/草地实例计数（diff 侧逐实例统计，权威来自导出器契约）。
-  if (row.counts?.sceneryOld != null) {
+  if (row.counts?.sceneryOld != null &&
+    (row.counts.sceneryOld !== row.counts.sceneryNew || row.counts.sceneryAdded || row.counts.sceneryRemoved)) {
     lines.push(t('versionDiff.map.sceneryChange', {
       old: row.counts.sceneryOld, new: row.counts.sceneryNew,
     }) + (row.counts.sceneryAdded || row.counts.sceneryRemoved
       ? `（+${row.counts.sceneryAdded || 0} / −${row.counts.sceneryRemoved || 0}）` : ''))
   }
-  if (row.counts?.grassOld != null) {
+  if (row.counts?.grassOld != null && row.counts.grassOld !== row.counts.grassNew) {
     lines.push(t('versionDiff.map.grassChange', {
       old: row.counts.grassOld, new: row.counts.grassNew,
     }))
@@ -105,7 +106,7 @@ function profileStats(row: DiffTankRow): Array<{ key: string; value: unknown; un
     { key: 'agentTanks.params.gunCommonDamagePerMin', value: dpm },
     { key: 'agentTanks.pen', value: shell?.penetration, unit: 'MILLIMETER' },
     { key: 'versionDiff.log.hullArmor', value: hull && [hull.front, hull.sides, hull.rear].every(Number.isFinite)
-      ? [hull.front, hull.sides, hull.rear].join(' / ') : null, unit: 'MILLIMETER' },
+      ? [hull.front, hull.sides, hull.rear].map(formatArmorThickness).join(' / ') : null, unit: 'MILLIMETER' },
     { key: 'versionDiff.log.speed', value: data?.speed_forward != null && data?.speed_reverse != null
       ? [data.speed_forward, data.speed_reverse].join(' / ') : null, unit: 'KILOMETER_PER_HOUR' },
     { key: 'agentTanks.view_range', value: config?.view_range, unit: 'METER' },
@@ -123,7 +124,7 @@ function cardTopics(row: DiffTankRow, includeArmor = true): string {
       return te(key) ? t(key) : ''
     }).filter(Boolean)
   if (row.parameterContent === 'model' || modelIds.value.has(row.id) || statDetails.value[row.id]?.artifacts?.glb) {
-    labels.push(t('versionDiff.categories.model'))
+    labels.push(t('versionDiff.vehicleCard.model'))
   }
   return labels.join(' · ')
 }
@@ -193,9 +194,9 @@ function itemFileLabel(name: string): string {
             <span>{{ t(section.title) }} <small>{{ section.rows.length }}</small></span>
             <ChevronRight :size="16" aria-hidden="true" />
           </template>
-          <VersionDiffTankPage :items="section.rows" grid-class="vd-lineup vd-section-content" v-slot="{ rows }">
+          <VersionDiffTankPage :items="section.rows" grid-class="vd-lineup vd-section-content" v-slot="{ rows, expanded, toggle }">
             <article v-for="row in rows" :key="row.id" class="vd-lineup-card ui-card">
-              <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary" @open="loadLineupProfile(row)">
+              <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary" :expanded="expanded.has(row.id)" @update:expanded="value => toggle(row.id, value)" @open="loadLineupProfile(row)">
                 <template #summary>
                   <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
                   <ChevronRight :size="16" class="vd-card-chevron" aria-hidden="true" />
@@ -245,11 +246,11 @@ function itemFileLabel(name: string): string {
             <span>{{ t('versionDiff.summary.armorChanged') }} <small>{{ armorTanks.length }}</small></span>
             <ChevronRight :size="16" aria-hidden="true" />
           </template>
-          <VersionDiffTankPage :items="armorTanks" grid-class="vd-armor-previews vd-section-content" v-slot="{ rows, selected, toggle }">
+          <VersionDiffTankPage :items="armorTanks" grid-class="vd-armor-previews vd-section-content" v-slot="{ rows, expanded, toggle }">
             <article v-for="row in rows" :key="row.id" class="vd-armor-preview ui-card"
               :data-tank-id="row.id" :data-has-detail="row.detail ? true : undefined">
               <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary"
-                :expanded="selected === row.id" @update:expanded="value => toggle(row.id, value)">
+                :expanded="expanded.has(row.id)" @update:expanded="value => toggle(row.id, value)">
                 <template #summary>
                   <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
                   <ChevronRight :size="16" class="vd-card-chevron" aria-hidden="true" />
@@ -265,7 +266,6 @@ function itemFileLabel(name: string): string {
                     :isolate-keys="armorSelectionKeys(row)" :isolate-config-key="armorSelectionConfigKey(row)"
                     @select="keys => setArmorSelection(row, keys)"
                   />
-                  <p v-if="modelIds.has(row.id) || statDetails[row.id]?.artifacts?.glb" class="vd-field-hint">{{ t('versionDiff.vehicleCard.model') }}</p>
                 </div>
               </VersionDiffDisclosure>
             </article>
@@ -288,10 +288,15 @@ function itemFileLabel(name: string): string {
             <ChevronRight :size="16" aria-hidden="true" />
           </template>
           <div id="vd-section-parameters" class="vd-section-content">
-            <VersionDiffTankPage :items="parameterTanks" grid-class="vd-stat-grid" v-slot="{ rows }">
+            <VersionDiffTankPage :items="parameterTanks" grid-class="vd-stat-grid" v-slot="{ rows, expanded, toggle }">
               <article v-for="row in rows" :key="row.id" class="vd-vehicle ui-card"
                 :data-tank-id="row.id" :data-has-detail="row.detail ? true : undefined">
-                <VersionDiffDisclosure class="vd-card-disclosure" summary-class="vd-card-summary" @open="loadParameterDetail(row)">
+                <div v-if="row.parameterContent === 'model' && !gunHealth.some(change => change.id === row.id)" class="vd-card-summary vd-model-summary">
+                  <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
+                  <span class="vd-card-topics">{{ t('versionDiff.vehicleCard.model') }}</span>
+                </div>
+                <VersionDiffDisclosure v-else class="vd-card-disclosure" summary-class="vd-card-summary"
+                  :expanded="expanded.has(row.id)" @update:expanded="value => toggle(row.id, value)" @open="loadParameterDetail(row)">
                   <template #summary>
                     <VersionDiffVehicle v-bind="vehicleIdentity(row)" compact />
                     <ChevronRight :size="16" class="vd-card-chevron" aria-hidden="true" />
@@ -305,7 +310,6 @@ function itemFileLabel(name: string): string {
                     </div>
                     <VersionDiffTankParameters v-else :row="row" :detail="statDetails[row.id]" :top-config="topConfigs[row.id]"
                       :format="paramFormat" :gun-health="gunHealth.filter(change => change.id === row.id)" />
-                    <p v-if="modelIds.has(row.id) || statDetails[row.id]?.artifacts?.glb" class="vd-field-hint">{{ t('versionDiff.vehicleCard.model') }}</p>
                   </div>
                 </VersionDiffDisclosure>
               </article>

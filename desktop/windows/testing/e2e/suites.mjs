@@ -10,6 +10,7 @@ export const replay = ['startup', 'worker-exit', 'import-and-play', 'select-whil
 
 export function select(suite = 'all', name) {
   const cases = { replay, p2: Object.keys(p2), all: [...replay, ...Object.keys(p2)] }
+  if (name === 'select-after-ready' && (suite === 'all' || suite === 'replay')) return [name]
   if (!Object.hasOwn(cases, suite) || (name !== undefined && !cases[suite].includes(name))) {
     throw new Error('Unknown suite or case')
   }

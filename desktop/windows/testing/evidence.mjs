@@ -5,8 +5,14 @@ export function sameOwner(left, right) {
     left.inputId === right.inputId && left.sourceId === right.sourceId
 }
 
+export function publishedAfterCancel(row, cancel) {
+  return row.producer === 'renderer' && sameOwner(row, cancel) && row.producerSeq > cancel.producerSeq &&
+    ['frame.firstSubmitted', 'playback.progress', 'selection.committed', 'session.started'].includes(row.event)
+}
+
 export class Selection {
-  constructor(target, owner, task) {
+  constructor(target, owner, task, caseId) {
+    this.readySwitch = caseId === 'select-after-ready' && task.scenario === 'manual' && owner.selectionId === 1
     this.target = target
     this.owner = owner
     this.task = task
@@ -23,6 +29,19 @@ export class Selection {
     const { event, payload: p } = record
     const expected = this.target.expectedReplaySha256
     if (record.replaySha256 && record.replaySha256 !== expected) this.invalid = 'wrong-replay'
+    // Clearing the old canonical clock during a ready-to-ready UI switch can
+    // restore the stream range just before abort. Never bridge this change
+    // with another playback sample, or accept it without both abort receipts.
+    if (this.switchRange) {
+      if (event === 'load.stage' && p.stage === 'cancelled' && p.stageAtFailure === 'ready') {
+        this.switchRange.cancelled = true
+      } else if (event === 'selection.cancelled' && this.switchRange.cancelled) {
+        this.switchRange = null
+      } else if (event !== 'heartbeat' && !(event === 'render.samples' &&
+          p.samples.every(sample => sample[1] <= this.switchRange.at))) {
+        this.invalid ??= 'interrupted-timeline'
+      }
+    }
     switch (event) {
       case 'identity.verified':
         this.identified = record.replaySha256 === expected && p.observedReplaySha256 === expected &&
@@ -62,8 +81,14 @@ export class Selection {
           this.ended = p.reason === 'natural' && p.tailSubmitted && Math.abs(p.endRawSec - p.rawTimeSec) < 0.001
         }
         break
-      case 'playback.seek':
       case 'timeline.changed':
+        if (this.readySwitch && !this.problem()) {
+          this.switchRange = { at: record.producerMonoMs }
+          break
+        }
+        if (this.previous) this.invalid ??= 'interrupted-timeline'
+        break
+      case 'playback.seek':
       case 'context.lost':
         if (this.previous) this.invalid ??= 'interrupted-timeline'
         break
@@ -72,6 +97,7 @@ export class Selection {
 
   problem() {
     if (this.invalid) return this.invalid
+    if (this.switchRange) return 'interrupted-timeline'
     if (!this.identified) return 'identity-missing'
     if (!this.submitted || !this.observations) return 'visual-unavailable'
     if (this.progressions < 2) return 'progress-unproven'

@@ -52,7 +52,7 @@ export function proof(task) {
   }
   function result(final = false) {
     if (!invalid && task.files) {
-      const sources = new Set()
+      const sources = new Set(), batches = new Map()
       for (const { rows } of attempts.values()) {
         const start = rows.find(row => row.event === 'input.started')
         const gen = rows.find(row => row.event === 'batch.started')?.payload.generation
@@ -61,6 +61,11 @@ export function proof(task) {
         if (sources.has(key) || !source || Number(source.slice(1)) >= targets.length ||
             gen !== rows[0].attempt) reject('invalid-batch-source')
         sources.add(key)
+        const result = rows.find(row => row.event === 'batch.finalized')?.payload
+        if (!result) { reject('analysis-result'); continue }
+        const previous = batches.get(gen)
+        if (previous && (previous.phase !== result.phase || previous.failure !== result.failure)) reject('batch-mismatch')
+        batches.set(gen, result)
       }
     }
     if (final && !invalid) {
@@ -74,7 +79,10 @@ export function proof(task) {
     const incomplete = invalid || (!ready && 'missing-handshake') || (unresolved && 'unfinished-subjects') ||
       (task.controlMode === 'automatic' && !finished && 'missing-finish') || (final && !cleaned && 'missing-cleanup')
     if (incomplete) return { outcome: 'incomplete-evidence', reason: incomplete, code: 1 }
-    if (values.some(v => v.terminal !== 'ready')) return { outcome: 'failed', reason: 'subject-failed', code: 1 }
+    if (values.some(v => v.terminal !== 'ready' ||
+        (task.files && v.rows.some(r => r.event === 'batch.finalized' && !r.payload.committed)))) {
+      return { outcome: 'failed', reason: 'subject-failed', code: 1 }
+    }
     const degraded = values.some(v => v.rows.some(r => r.event.endsWith('.degraded') && r.payload.degraded !== false))
     return { outcome: degraded ? 'completed-degraded' : 'completed', reason: null, code: 0 }
   }

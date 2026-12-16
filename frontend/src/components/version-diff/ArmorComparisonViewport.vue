@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { comparisonLab } from '../../testing/scenarios/compareObserver.js'
+import { armorThicknessReading, formatArmorThickness } from './versionDiffStatValues.js'
 import { datasetTankModelUrl, fetchDatasetTank } from '../../composables/useVersionDiff.js'
 import { armorComparisonChoices } from '../../scene/viewer/armorComparisonModel.js'
 import type { ArmorDiffDetail, ComparisonTank } from '../../scene/viewer/armorComparisonModel.js'
@@ -85,9 +86,13 @@ function handleIsolateRequest(key: string | null) {
 function formatLabel(item: ArmorComparisonLabel) {
   const unit = t('agentTanks.units.MILLIMETER')
   // 只标注厚度变化，不带板号：`120 → 135 ${unit}`；单侧存在标 `+新值` / `−旧值`。
-  if (item.left != null && item.right != null) return `${item.left} → ${item.right} ${unit}`
-  if (item.right != null) return `+${item.right} ${unit}`
-  if (item.left != null) return `−${item.left} ${unit}`
+  if (item.left != null && item.right != null) {
+    const { before, value, delta } = armorThicknessReading(item.left, item.right)
+    if (before !== undefined) return `${before} → ${value} ${unit}`
+    return delta ? `${value} ${unit} (${delta})` : `${value} ${unit}`
+  }
+  if (item.right != null) return `+${formatArmorThickness(item.right)} ${unit}`
+  if (item.left != null) return `−${formatArmorThickness(item.left)} ${unit}`
   if (item.kind === 'spaced') return t('versionDiff.armor.spaced')
   return '±'
 }
@@ -175,7 +180,7 @@ watch([active, attempt], async ([enabled], _, onCleanup) => {
       <div ref="host" class="vd-armor-canvas" aria-hidden="true"></div>
       <template v-if="status === 'ready' && active">
         <output v-if="inspected" class="vd-armor-thickness">
-          {{ versions[inspected.side] }} · {{ inspected.thickness }} {{ t('agentTanks.units.MILLIMETER') }}
+          {{ versions[inspected.side] }} · {{ formatArmorThickness(inspected.thickness) }} {{ t('agentTanks.units.MILLIMETER') }}
         </output>
         <VersionCompareDivider
           :model-value="compare"

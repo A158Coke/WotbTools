@@ -13,7 +13,7 @@ import type { DiffCounts, DiffItemFile, DiffPair } from './useVersionDiff.js'
 export type { DiffCounts, DiffItemFile } from './useVersionDiff.js'
 import { findComparisonReleaseMismatches } from './versionDiffReleaseCheck.js'
 import type { ComparisonReleaseMismatch } from './versionDiffReleaseCheck.js'
-import { comparableGunHealth, needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
+import { comparableGunHealth, isModelGeometryPath, needsTopConfig, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
 import type { AppearanceChangeRow } from '../components/version-diff/versionDiffAppearance.js'
 import type { DiffEqualizerMeta, DiffEqualizerRow } from '../components/version-diff/equalizerTypes.js'
 import type { DiffChange } from '../components/version-diff/versionDiffFormat.js'
@@ -34,6 +34,7 @@ export interface DiffTankRow {
   moduleNames?: import('../version-compare/moduleNames.js').ModuleNames
   parameterCategories?: string[]
   parameterContent?: 'parameters' | 'model' | 'none'
+  modelChanged?: boolean
   [key: string]: unknown
 }
 
@@ -154,7 +155,8 @@ export function useVersionDiffPage() {
     .flatMap(([kind, rows]) => rows.map(row => ({ ...row, kind }))))
   const visibleAppearance = computed(() => appearanceRows.value
     .filter(row => !row.vehicleScoped || row.affectedVehicles?.length))
-  const modelIds = computed(() => new Set((summary.value?.modelOnly || []).map(row => row.id)))
+  const modelIds = computed(() => new Set([...(summary.value?.modelOnly || []),
+    ...tankRows.value.filter(row => row.modelChanged || row.categories?.includes('geometry'))].map(row => row.id)))
   const gunHealth = computed(() => (summary.value?.gunHealth || []).filter(comparableGunHealth))
   const gunHealthIds = computed(() => new Set(gunHealth.value.map(row => row.id)))
   const missingGunHealth = computed(() => (summary.value?.gunHealth || []).length - gunHealth.value.length)
@@ -180,7 +182,6 @@ export function useVersionDiffPage() {
     { status: 'removed', id: 'removed', title: 'versionDiff.summary.tanksRemoved' },
   ].map(section => ({ ...section, rows: tankRows.value.filter(row => row.status === section.status) }))
     .filter(section => section.rows.length))
-
   const parameterTanks = computed(() => {
     const bySummary = changedTanks.value.filter(row => {
       if (modelIds.value.has(row.id) || gunHealthIds.value.has(row.id)) return true
@@ -189,9 +190,9 @@ export function useVersionDiffPage() {
     })
     // Keep the summary's tier/name order within each group. Opening a card must
     // not reorder the list or run every tank's parameter formatter again.
-    const modelOnly = (row: DiffTankRow) => (row.status === 'modelOnly' || row.parameterContent === 'model')
-      && !gunHealthIds.value.has(row.id)
-    return [...bySummary.filter(row => !modelOnly(row)), ...bySummary.filter(modelOnly)]
+    const modelOnly = (row: DiffTankRow) => !gunHealthIds.value.has(row.id)
+      && (row.status === 'modelOnly' || row.parameterContent === 'model' || (row.parameterContent === 'none' && modelIds.value.has(row.id)))
+    return [...bySummary.filter(row => !modelOnly(row)), ...bySummary.filter(modelOnly).map(row => ({ ...row, parameterContent: 'model' as const }))]
   })
   const synopsis = computed(() => [
     ...lineup.value.map(section => ({ key: section.title, count: section.rows.length })),
@@ -471,7 +472,7 @@ export function useVersionDiffPage() {
   }
 
   function schemaEntries(kind: 'added' | 'removed'): Array<[string, number]> {
-    return Object.entries(schemaCounts.value[kind] || {}).sort((a, b) => b[1] - a[1])
+    return Object.entries(schemaCounts.value[kind] || {}).filter(([key]) => !isModelGeometryPath(key)).sort((a, b) => b[1] - a[1])
   }
 
   return {

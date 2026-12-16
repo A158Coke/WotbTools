@@ -29,6 +29,9 @@ function config(dir, input) {
 test('registered suites, route allowlist, isolated task shapes and old build rejection', t => {
   const dir = temporary(t)
   assert.equal(select().length, select('replay').length + select('p2').length)
+  assert.equal(select().includes('select-after-ready'), false)
+  assert.deepEqual(select('replay', 'select-after-ready'), ['select-after-ready'])
+  assert.throws(() => select('p2', 'select-after-ready'))
   assert.throws(() => select('other'))
   assert.throws(() => select('replay', 'batch-success'))
   assert.throws(() => select('p2', 'startup'))
@@ -100,24 +103,84 @@ test('missing, duplicated, cross-generation and wrong-side observations cannot p
   ]) assert.equal(result(change), 'incomplete-evidence')
 })
 
-test('v2 archive recovery checks producer gaps, cleanup and workload evidence independently of run.finished', async t => {
-  const dir = temporary(t)
-  const task = single(dir), runId = randomUUID(), caseId = task.scenario
+function archive(dir, task, rows, verdict) {
+  const runId = randomUUID(), caseId = task.scenario
   const meta = { schemaVersion: 2, runId, caseId, task, build: {} }
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(meta))
   const writer = collector(dir, { ...meta, telemetryMiB: 1 })
   const host = observations(task)
   const emit = (producer, event, payload, producerSeq = 1) => writer.append(producer,
     { event, payload, producerMonoMs: 0, producerSeq, utc: new Date().toISOString() })
-  for (const row of records(task)) {
+  for (const row of rows) {
     writer.append('renderer', host.receive({ ...row, owner: row.subjectId ? row : null }))
   }
   emit('windows', 'process.sample', { processes: [], complete: false })
   emit('windows', 'sampler.finished', {}, 2)
   emit('host', 'host.closing', { pending: 0, lost: 0 })
   writer.local('host.gone', { reason: 'job-closed', exitCode: 0 })
-  writer.local('run.finished', { outcome: 'completed', cleanup: true, code: 0 })
+  writer.local('run.finished', { ...verdict, cleanup: true })
   writer.close()
+}
+
+test('dependency failure after partial parsing retains completed files and the failed batch on recomputation', async t => {
+  const dir = temporary(t)
+  const task = config(dir, { ...p2['batch-success'], controlMode: 'automatic' })
+  const rows = records(task)
+  const second = task.files[1]
+  const other = structuredClone(rows.filter(row => row.subjectId))
+  for (const row of other) {
+    Object.assign(row, { subjectId: second.inputId, selectionId: 2, sessionEpoch: 2 })
+    if (row.event === 'input.started') Object.assign(row.payload, { sourceId: 'r1', size: second.size, sha256: second.sha256 })
+    if (row.payload.terminal) row.payload.terminal = 'failed'
+  }
+  rows.splice(rows.findIndex(r => r.event === 'task.finished'), 0, ...other)
+  rows.forEach(({ event, payload }, index) => {
+    Object.assign(rows[index], { producerSeq: index + 1, producerMonoMs: index })
+    if (event === 'batch.started') payload.count = 2
+    if (event === 'worker.terminated') payload.reason = 'aborted'
+    if (event === 'batch.finalized') Object.assign(payload, {
+      phase: 'failed', failure: 'UNKNOWN', committed: false, participation: 'excluded',
+    })
+  })
+  const verdict = { outcome: 'failed', reason: 'subject-failed', code: 1 }
+  const ledger = proof(task)
+  for (const row of rows) ledger.accept(row)
+  assert.deepEqual(ledger.result(), verdict)
+  archive(dir, task, rows, verdict)
+  const report = await analyze(dir)
+  assert.equal(report.outcome, 'failed')
+  assert.equal(report.gapCount, 0)
+  assert.deepEqual(report.entries.map(e => e.terminal), ['ready', 'failed'])
+  assert.equal(report.entries[0].stages.find(r => r.event === 'batch.finalized').failure, 'UNKNOWN')
+  assert.equal(await reportCommand(['--input', dir]), 0)
+  assert.equal(await reportCommand(['--input', dir, '--verify']), 0)
+})
+
+test('a failed batch cannot pass even if every file parsed before the dependency failed', t => {
+  const task = single(temporary(t))
+  const rows = records(task)
+  const result = rows.find(r => r.event === 'batch.finalized').payload
+  Object.assign(result, { phase: 'failed', committed: false, failure: 'UNKNOWN', participation: 'excluded' })
+  const check = () => {
+    const ledger = proof(task)
+    for (const row of rows) ledger.accept(row)
+    return ledger.result(true).outcome
+  }
+  assert.equal(check(), 'failed')
+  result.participation = 'accepted'
+  assert.equal(check(), 'incomplete-evidence')
+  result.participation = 'excluded'
+  result.failure = null
+  assert.equal(check(), 'incomplete-evidence')
+  result.failure = 'UNKNOWN'
+  rows.splice(rows.findIndex(r => r.event === 'worker.terminated'), 1)
+  assert.equal(check(), 'incomplete-evidence')
+})
+
+test('v2 archive recovery checks producer gaps, cleanup and workload evidence independently of run.finished', async t => {
+  const dir = temporary(t)
+  const task = single(dir)
+  archive(dir, task, records(task), { outcome: 'completed', code: 0 })
   assert.equal(await reportCommand(['--input', dir]), 0)
   assert.equal(await reportCommand(['--input', dir, '--verify']), 0)
   await assert.rejects(reportCommand(['--compare', dir, dir, '--out', join(dir, 'out')]), /duplicate-run/)

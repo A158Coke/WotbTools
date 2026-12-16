@@ -22,7 +22,7 @@ function stalledBody(signal) {
 function createTransport(fault, emit, resolveOwner, task = {}) {
   const fixture = task.fixture === 'compare-v1' ? require('../scenarios/compareFixture.cjs').compareFixture : null
   const pending = new Map()
-  let injected = false
+  let injected = false, lease
   const allowApi = request => request.method === 'GET' && new URL(request.url).pathname === '/api/health' &&
     !request.headers.has('authorization')
   function request(request, target, systemFetch) {
@@ -38,16 +38,33 @@ function createTransport(fault, emit, resolveOwner, task = {}) {
     const shared = /^\/(?:v\/[^/]+\/)?(?:index\.json|version\.json|data\/)/.test(path)
     const inject = !injected && fault && owner && fault.selectionId === owner.selectionId &&
       fault.attempt === owner.attempt && (!fault.side || fault.side === owner.side) && path === fault.assetPath
+    const controller = new AbortController()
+    // A native headers timeout ends one attempt. The injected logical request
+    // still owns its cancellation until fallback finishes or the caller leaves.
+    const sourceAbort = () => cancel('client-abort')
+    function release(source) {
+      if (lease?.controller !== controller) return
+      const record = lease
+      lease = undefined
+      request.signal.removeEventListener('abort', sourceAbort)
+      emit('fault.released', { logicalRequestId, source }, record.owner)
+    }
+    function cancel(source) {
+      controller.abort({ codeName: source })
+      release(source)
+    }
     if (inject) {
       injected = true
-      emit('fault.hit', { kind: fault.kind, logicalRequestId, safeRelativePath }, owner)
+      lease = { controller, cancel, owner: Object.freeze({ ...owner }), logicalRequestId }
+      emit('fault.hit', { kind: fault.kind, logicalRequestId, safeRelativePath }, lease.owner)
+      request.signal.addEventListener('abort', sourceAbort, { once: true })
+      if (request.signal.aborted) sourceAbort()
     }
-
-    const controller = new AbortController()
     function wrap(transport, send, attempt) {
       return async (url, options) => {
         // Releasing the logical request also covers the gap between native and system attempts.
         controller.signal.throwIfAborted()
+        if (inject && lease?.controller !== controller) throw new Error('fault-released')
         const signal = AbortSignal.any([controller.signal, options.signal])
         const trace = {
           logicalRequestId, requestId: logicalRequestId + ':' + attempt, transport, transportAttempt: attempt, safeRelativePath,
@@ -62,14 +79,14 @@ function createTransport(fault, emit, resolveOwner, task = {}) {
           if (!pending.delete(trace.requestId)) return
           signal.removeEventListener('abort', abort)
           emit('request.end', { ...trace, outcome, reason, endedAt: now() }, owner)
-          if (inject && !(transport === 'native' && outcome === 'timed-out')) emit('fault.released', { logicalRequestId }, owner)
+          if (inject && !(transport === 'native' && outcome === 'timed-out')) release(reason ?? outcome)
         }
         const abort = () => {
           const timeout = !controller.signal.aborted && !request.signal.aborted
           end(timeout ? 'timed-out' : 'cancelled', timeout ? 'native-timeout' : controller.signal.reason?.codeName ?? 'client-abort')
           void reader?.cancel().catch(() => {})
         }
-        pending.set(trace.requestId, { controller, owner, injected: !!inject })
+        pending.set(trace.requestId, controller)
         emit('request.start', { ...trace }, owner)
         signal.addEventListener('abort', abort, { once: true })
         try {
@@ -133,10 +150,9 @@ function createTransport(fault, emit, resolveOwner, task = {}) {
   }
 
   function abort(reason, sessionEpoch) {
-    for (const item of pending.values()) {
-      if (sessionEpoch === undefined || (item.injected && item.owner?.sessionEpoch === sessionEpoch)) {
-        item.controller.abort({ codeName: reason })
-      }
+    if (lease && (sessionEpoch === undefined || lease.owner.sessionEpoch === sessionEpoch)) lease.cancel(reason)
+    if (sessionEpoch === undefined) {
+      for (const controller of pending.values()) controller.abort({ codeName: reason })
     }
   }
   return { request, allowApi, abort, pending: () => pending.size }

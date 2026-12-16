@@ -299,6 +299,14 @@ try {
       await page.callWith(() => { document.querySelector('.vd-armor-preview > .vd-card-disclosure').open = true })
       await page.waitFor(() => document.querySelector('.vd-armor-preview > .vd-card-disclosure')?.open,
         { label: 'selected armor preview open' })
+      const armorCards = '.vd-armor-preview > .vd-card-disclosure'
+      await page.waitFor(() => document.querySelectorAll('.vd-armor-preview > .vd-card-disclosure').length >= 2,
+        { label: 'the pinned version pair renders at least two armor cards' })
+      await page.callWith(sel => { document.querySelectorAll(sel)[1].open = true }, armorCards)
+      await page.waitFor(() => Array.from(document.querySelectorAll('.vd-armor-preview > .vd-card-disclosure'))
+        .slice(0, 2).every(card => card.open && card.querySelector('.vd-card-content')),
+      { label: 'two armor comparisons can remain open' })
+      await page.callWith(sel => { document.querySelectorAll(sel)[1].open = false }, armorCards)
       await page.callWith(sel => document.querySelector(sel).scrollIntoView({block: 'center'}), '.vd-armor-preview .vd-armor-viewport')
       const selector = '.vd-armor-preview:first-child .vd-compare-handle'
       await page.waitFor(() => !!document.querySelector('.vd-armor-preview:first-child .vd-compare-handle'),
