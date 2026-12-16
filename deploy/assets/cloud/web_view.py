@@ -16,35 +16,17 @@ from cloud_assets import (
     PROBE_LIMIT, SMALL_LIMIT, Snapshot, small_image, valid_path,
 )
 from web_bindings import (
-    activate_state, binding, ensure_layout, existing_markers, marker_payload, PublishedBinding, web_bindings, write_state,
+    PublishedBinding, activate_state, binding, catalog_bytes, checksum, digest, ensure_layout,
+    entries, existing_markers, marker_payload, project, require, web_bindings, write_state,
 )
+
+from web_projection_pair import activate_pair, prepare_companion
 
 SITE = "https://wotbtools.com"
 DIRECT = SITE + "/cloud"
 FALLBACK = "https://assets.wotbtools.com/web/g2"
 PIN = Path(__file__).with_name("g2.env")
 IDENTITY = ("release", "manifest_sha256", "content_digest")
-
-
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-def digest(data):
-    return sha256(data).hexdigest()
-
-
-def entries(catalog):
-    require(catalog["schema"] == 1, "invalid catalog schema")
-    result = {}
-    for row in catalog["datasets"]:
-        key = row["id"]
-        require(DATASET.fullmatch(key) and key not in result and row["status"] in ("active", "deprecated", "revoked")
-                and row["label"] and row["content_digest"], "invalid or duplicate dataset")
-        result[key] = row
-    require(result[catalog["default"]]["status"] == "active", "invalid default")
-    return result
 
 
 def validate_release(pin, row, stamp_bytes, manifest_bytes):
@@ -177,20 +159,6 @@ class MultiFrozenSnapshot(Snapshot):
                 "failed_prefixes": failed_prefixes, "local_images": bool(image_prefixes), "rows": rows}
 
 
-def project(local, rows):
-    if isinstance(rows, dict):
-        rows = [rows]
-    datasets = entries(local)
-    for row in rows:
-        require(local["default"] != row["id"], "cannot shadow current")
-        datasets[row["id"]] = row
-    return {**local, "datasets": list(datasets.values())}
-
-
-def checksum(path):
-    return digest(path.read_bytes()) if path.exists() else "absent"
-
-
 def publish(root, index, pin_path, expected, previous_local, rollback_default=None):
     local = root / "versions.json"
     require(pin_path.name in ("g1.env", "g2.env", "g3.env"), "unknown Web generation")
@@ -256,8 +224,8 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
             for (_, raw, _, _), index_sha in zip(bindings, index_shas):
                 guards.extend([digest(raw), index_sha])
             require(expected.split(",") == [previous_local, *guards], "stale Web activation")
-    candidate = project(catalog, rows)
-    payload = (json.dumps(candidate, ensure_ascii=False, indent=1) + "\n").encode()
+    payload = catalog_bytes(project(catalog, rows))
+    companion = prepare_companion(root, pin_path, catalog, project, entries, checksum, catalog_bytes)
     if rollback_default is None:
         for (_, _, _, index_path), index_sha in zip(bindings, index_shas):
             require(checksum(index_path) == index_sha
@@ -277,8 +245,13 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
             for (_, raw, pin, _), index_sha in zip(bindings, index_shas)
         ]
     with (root / "release-log.jsonl").open("a", encoding="utf-8") as log:
+        if companion:
+            record["companion"] = {"generation": companion[0].parent.name, "state": companion[1]}
         log.write(json.dumps({**record, "phase": "prepared"}) + "\n")
-    activate_state(out, state_id)
+    if companion:
+        activate_pair(out, state_id, companion, digest, catalog_bytes)
+    else:
+        activate_state(out, state_id)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -359,7 +332,26 @@ def check_default(get, client, base, row):
     direct_model(client, url + probe, objects[probe])
 
 
-def readiness(base, pin):
+def probe_binding(get, client, url, pin, row, *, binary_url=None, indexed=False):
+    objects = validate_release(pin, row, get(url + "version.json"), get(url + "manifest.json"))
+    for name in ("WEB_SMALL_PROBE", "WEB_BINARY_PROBE", "WEB_IMAGE_PROBE"):
+        if name not in pin:
+            continue
+        path = pin[name]
+        item = objects[path]
+        if name == "WEB_BINARY_PROBE" and binary_url:
+            direct_model(client, binary_url + path, item)
+            continue
+        body = get(url + path, image=name == "WEB_IMAGE_PROBE")
+        require(len(body) == item["bytes"] and digest(body) == item["sha256"], f"wrong object: {path}")
+    if indexed:
+        path = pin["WEB_INDEX_PROBE"]
+        require(path == "attachments/index.json", "unexpected bound index probe")
+        get(url + path, index=objects[path])
+    return objects
+
+
+def readiness(base, pin, latest_pins=()):
     pins = [pin] if isinstance(pin, dict) else list(pin)
     require(pins, "missing Web bindings")
     direct = base == DIRECT
@@ -402,46 +394,36 @@ def readiness(base, pin):
     require({k: v for k, v in rows.items() if k not in bound}
             == {k: v for k, v in local.items() if k not in bound}, "unbound dataset mismatch")
     check_default(get, client, base, rows[default])
+    newest = {entry["WEB_DATASET"]: entry for entry in latest_pins}
+    latest_rows = None
+    if direct and newest:
+        latest = json.loads(get(native + "/web/g3/versions.json"))
+        latest_rows = entries(latest)
+        require(latest["default"] == default and latest_rows == local, "g3 projection differs from native catalog")
+        require(all(all(latest_rows[key][field] == pin["WEB_" + field.upper()] for field in IDENTITY)
+                    for key, pin in newest.items()), "g3 catalog differs from its binding pins")
+    indexed = direct or base.endswith(("/web/g2", "/web/g3"))
     for pin in pins:
         key = pin["WEB_DATASET"]
-        url = asset_base + "/v/" + key + "/"
-        objects = validate_release(pin, rows[key], get(url + "version.json"), get(url + "manifest.json"))
-        for name in ("WEB_SMALL_PROBE", "WEB_BINARY_PROBE"):
-            path = pin[name]
-            item = objects[path]
-            if direct and name == "WEB_BINARY_PROBE":
-                direct_model(client, base + "/v/" + key + "/" + path, item)
-                continue
-            body = get(url + path)
-            require(len(body) == item["bytes"] and digest(body) == item["sha256"], f"wrong object: {path}")
-        if "WEB_IMAGE_PROBE" in pin:
-            path = pin["WEB_IMAGE_PROBE"]
-            image = get(url + path, image=True)
-            require(len(image) == objects[path]["bytes"] and digest(image) == objects[path]["sha256"],
-                    "wrong Web image")
-        if direct or base.endswith(("/web/g2", "/web/g3")):
-            path = pin["WEB_INDEX_PROBE"]
-            require(path == "attachments/index.json", "unexpected bound index probe")
-            get(url + path, index=objects[path])
-            if not base.endswith("/web/g3") and local[key] != rows[key]:
-                latest = entries(json.loads(get(native + "/web/g3/versions.json")))
-                require(latest.get(key) == local[key], "native identity differs from g3")
-                continue
-            native_url = native + "/v/" + key + "/"
-            native_objects = validate_release(pin, local[key], get(native_url + "version.json"),
-                                              get(native_url + "manifest.json"))
-            require(native_objects == objects, "native manifest differs from Web binding")
-            for name in ("WEB_SMALL_PROBE", "WEB_BINARY_PROBE"):
-                path = pin[name]
-                item = objects[path]
-                body = get(native_url + path)
-                require(len(body) == item["bytes"] and digest(body) == item["sha256"],
-                        f"wrong native object: {path}")
-            if "WEB_IMAGE_PROBE" in pin:
-                path = pin["WEB_IMAGE_PROBE"]
-                image = get(native_url + path, image=True)
-                require(len(image) == objects[path]["bytes"] and digest(image) == objects[path]["sha256"],
-                        "wrong native Web image")
+        route = "/v/" + key + "/"
+        objects = probe_binding(get, client, asset_base + route, pin, rows[key],
+                                binary_url=base + route if direct else None, indexed=indexed)
+        if not indexed:
+            continue
+        native_pin = pin
+        if local[key] != rows[key]:
+            require(not base.endswith("/web/g3") and key in newest, "missing native generation pin")
+            if latest_rows is None:
+                latest_rows = entries(json.loads(get(native + "/web/g3/versions.json")))
+            require(latest_rows.get(key) == local[key], "native identity differs from g3")
+            native_pin = newest[key]
+            objects = probe_binding(get, client, native + "/web/g3" + route, native_pin, local[key],
+                                    indexed=True)
+            if direct:
+                part = native_pin["WEB_BINARY_PROBE"]
+                direct_model(client, base + "/v/" + native_pin["WEB_RELEASE"] + "/" + part, objects[part])
+        expected = probe_binding(get, client, native + route, native_pin, local[key])
+        require(expected == objects, "native manifest differs from Web binding")
     return {"ready": True, "default": default, "release": rows[keys[0]]["release"],
             "bindings": {key: rows[key]["release"] for key in keys}}
 
@@ -477,7 +459,9 @@ def main():
     elif args.command == "check":
         try:
             pins = [pin for _, _, pin in web_bindings(args.pin)]
-            print(json.dumps(readiness(args.base, pins)))
+            latest = args.pin.with_name("g3.env")
+            latest_pins = [pin for _, _, pin in web_bindings(latest)] if latest.is_file() else []
+            print(json.dumps(readiness(args.base, pins, latest_pins)))
         except Exception as error:
             reason = type(error).__name__ if args.base == DIRECT else str(error)
             print(json.dumps({"ready": False, "reason": reason}))

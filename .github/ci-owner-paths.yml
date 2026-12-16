@@ -92,6 +92,8 @@ frontend:
   - 'deploy/assets/cloud/g3.d/previous.env'
   - 'deploy/assets/cloud/web_view.py'
   - 'deploy/assets/cloud/web_bindings.py'
+  - 'deploy/assets/cloud/web_projection_pair.py'
+  - 'deploy/assets/cloud/test-web-projection-pair.py'
   - 'deploy/assets/cloud/cloud_assets.py'
   - 'scripts/fetch-agent-wasm.sh'
   # Agent 产物 ingest 校验与源码自建后备：改它们必须重跑 frontend CI（dist 契约 smoke）

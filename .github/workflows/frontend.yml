@@ -17,6 +17,7 @@ on:
       - deploy/assets/cloud/g2.d/previous.env
       - deploy/assets/cloud/web_view.py
       - deploy/assets/cloud/web_bindings.py
+      - deploy/assets/cloud/web_projection_pair.py
       - deploy/assets/cloud/cloud_assets.py
       - scripts/fetch-agent-wasm.sh
       - HISTORY.md
@@ -60,6 +61,7 @@ env:
     deploy/assets/cloud/g2.d/previous.env
     deploy/assets/cloud/web_view.py
     deploy/assets/cloud/web_bindings.py
+    deploy/assets/cloud/web_projection_pair.py
     deploy/assets/cloud/cloud_assets.py
     scripts/fetch-agent-wasm.sh
     HISTORY.md

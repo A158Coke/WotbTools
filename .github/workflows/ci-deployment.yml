@@ -250,6 +250,7 @@ jobs:
           docker rm "$container" >/dev/null
           python3 deploy/assets/cloud/test-cloud-assets.py
           CADDY="$work/caddy" python3 deploy/assets/cloud/test-web-view.py
+          python3 deploy/assets/cloud/test-web-projection-pair.py
           CADDY="$work/caddy" python3 deploy/test-wg-candidate.py "$agent"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:

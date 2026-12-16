@@ -170,6 +170,7 @@ ASSET_STACK_CONFIG = {
         {"path": "cloud/cloud_assets.py", "services": ["cloud-assets", "cloud-assets-g2", "cloud-assets-g3"], "requires": "redeploy"},
         {"path": "cloud/web_view.py", "services": ["cloud-assets", "cloud-assets-g2", "cloud-assets-g3"], "requires": "redeploy"},
         {"path": "cloud/web_bindings.py", "services": ["cloud-assets", "cloud-assets-g2", "cloud-assets-g3"], "requires": "redeploy"},
+        {"path": "cloud/web_projection_pair.py", "services": ["cloud-assets", "cloud-assets-g2", "cloud-assets-g3"], "requires": "redeploy"},
     ],
     "env_file_path": ".env",
     "send_alerts": True,

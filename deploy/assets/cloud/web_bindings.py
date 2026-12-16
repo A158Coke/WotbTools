@@ -175,3 +175,36 @@ def ensure_layout(out, names=()):
             os.replace(tmp, link)
         finally:
             tmp.unlink(missing_ok=True)
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def entries(catalog):
+    require(catalog["schema"] == 1, "invalid catalog schema")
+    result = {}
+    for row in catalog["datasets"]:
+        key = row["id"]
+        require(DATASET.fullmatch(key) and key not in result and row["status"] in ("active", "deprecated", "revoked")
+                and row["label"] and row["content_digest"], "invalid or duplicate dataset")
+        result[key] = row
+    require(result[catalog["default"]]["status"] == "active", "invalid default")
+    return result
+
+
+def project(local, rows):
+    if isinstance(rows, dict):
+        rows = [rows]
+    datasets = entries(local)
+    for row in rows:
+        require(local["default"] != row["id"], "cannot shadow current")
+        datasets[row["id"]] = row
+    return {**local, "datasets": list(datasets.values())}
+
+
+def checksum(path):
+    return digest(path.read_bytes()) if path.exists() else "absent"
+
+
+def catalog_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, indent=1) + "\n").encode()

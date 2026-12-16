@@ -2,7 +2,7 @@
 
 本目录声明由 Komodo 托管的静态资产源，承载 Agent 版本数据、3D 资产及 Android 和桌面下载文件。
 
-官网使用 [TX1 分流入口](cloud/README.md)，以阿里 g2 目录为发布基准和回滚入口；g3 是独立的附加代数，用独立私有索引承接上一版超测而不改动 g2。磁盘上的 `/versions.json` 和 datasets 继续作为发布与回滚基准保留；对外根 `/versions.json` 优先返回已发布的 g2 合并目录，根 `/v/<g2 ID>/*` 交给 g2 网关，旧原生客户端无需更新即可读取当前超测包。启用 g2 后必须用此版本的 dataset.sh 连同 cloud 目录发布，保留原验证和发布锁。资产 Stack 额外需要 Python 镜像、独立索引和小文件只读挂载。
+官网使用 [TX1 分流入口](cloud/README.md)。生产根路径与 `/web/g3` 提供上一版超测 `11.4.0.138-r5-previous-20261216-full1`，旧 `/web/g2` 固定使用 `11.4.0.138-r5-previous-20261215-complete1`。根目录优先读取已激活的 g3 投影，上一版超测路径按同一状态的附加标记接管。两代的正式默认和未绑定条目跟随同一发布状态。宿主 `/versions.json` 与 datasets 是发布基准，使用同版本的 `dataset.sh` 和 cloud 目录在发布锁内操作。
 
 ## 运行时归属
 
