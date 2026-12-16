@@ -299,7 +299,7 @@ assert_link "$root/datasets/11.21.0" "../releases/r1"
 (
   mkdir -p "$root/web-views/g2" "$tmp/host/deploy/assets/cloud"
   cp "$ROOT_DIR/deploy/assets/dataset.sh" "$tmp/host/deploy/assets/"
-  cp "$ROOT_DIR/deploy/assets/cloud/"{cloud_assets,web_view,web_bindings}.py "$tmp/host/deploy/assets/cloud/"
+  cp "$ROOT_DIR/deploy/assets/cloud/"{cloud_assets,web_view,web_bindings,web_projection_pair}.py "$tmp/host/deploy/assets/cloud/"
   ROOT_DIR="$tmp/host"
   unset WOTB_WEB_PIN
   for generation in g1 g2; do
