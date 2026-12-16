@@ -86,8 +86,10 @@ frontend:
   - 'common/assets/**'
   - 'deploy/agent/source.json'
   - 'deploy/assets/cloud/g1.env'
-  - 'deploy/assets/cloud/g2.env'
-  - 'deploy/assets/cloud/web_view.py'
+  - 'deploy/assets/cloud/g[23].env'
+  - 'deploy/assets/cloud/g[23].d/previous.env'
+  - 'deploy/assets/cloud/web_*.py'
+  - 'deploy/assets/cloud/test-web-projection-pair.py'
   - 'deploy/assets/cloud/cloud_assets.py'
   - 'scripts/fetch-agent-wasm.sh'
   # Agent 产物 ingest 校验与源码自建后备：改它们必须重跑 frontend CI（dist 契约 smoke）

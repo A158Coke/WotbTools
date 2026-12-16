@@ -25,6 +25,23 @@ services:
     volumes:
       - ./cloud:/opt/cloud:ro
       - /srv/wotb-cloud-assets/g2:/srv/wotb-cloud-assets/g2:ro
+      - /srv/wotb-assets/web-views:/srv/wotb-assets/web-views:ro
+      - /srv/wotb-assets/diffs/input-objects/v1:/srv/wotb-assets/diffs/input-objects/v1:ro
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  cloud-assets-g3:
+    image: python:3.13-slim
+    command: ["python", "-B", "/opt/cloud/web_view.py", "serve", "--pin", "/opt/cloud/g3.env", "--index", "/srv/wotb-cloud-assets/g3/index.json"]
+    user: "65534:65534"
+    read_only: true
+    volumes:
+      - ./cloud:/opt/cloud:ro
+      - /srv/wotb-cloud-assets/g3:/srv/wotb-cloud-assets/g3:ro
+      - /srv/wotb-assets/web-views:/srv/wotb-assets/web-views:ro
       - /srv/wotb-assets/diffs/input-objects/v1:/srv/wotb-assets/diffs/input-objects/v1:ro
     restart: unless-stopped
     logging:

@@ -50,7 +50,11 @@ try {
     // Compare the upstream engine JSON separately from the browser's presentation flags.
     delete actual.summary.meta.generated
     delete expected.summary.meta.generated
-    for (const row of actual.summary.tanks || []) delete row.parameterContent
+    for (const row of actual.summary.tanks || []) {
+      delete row.parameterContent
+      delete row.parameterCategories
+      delete row.moduleNames
+    }
     assert.deepEqual(actual.summary, expected.summary)
     assert.deepEqual(actual.tank, expected.tank)
     assert.deepEqual(actual.map, expected.map)

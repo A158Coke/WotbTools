@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { displayModuleName } from '../../version-compare/moduleNames.js'
 import { shellLabel } from '../../scene/tankMeta.js'
 import type { DiffTankDetail, DiffTankRow } from '../../composables/useVersionDiffPage.js'
 import { diffPathLabel, diffStatValues, researchModuleChangeLabel } from './versionDiffFormat.js'
 import type { DiffChange } from './versionDiffFormat.js'
 import VersionDiffReading from './VersionDiffReading.vue'
-import { encyclopediaParameterRows } from './versionDiffParameterRows.js'
+import { comparableGunHealth, encyclopediaParameterRows } from './versionDiffParameterRows.js'
 
 const props = defineProps<{
   row: DiffTankRow
@@ -26,10 +27,11 @@ function reading(change: DiffChange) {
     const raw = (added ? change.new : change.old) ?? {}
     const isCombo = change.scope === 'config-change'
     const combo = (isCombo ? raw : {}) as { turret?: string; gun?: string; gunLocal?: number }
+    const kind = /^module:(engines|chassis)\//.exec(String(raw))?.[1] || String(raw).split(':')[0]
     const name = isCombo
       ? [combo.turret, combo.gun].filter(Boolean).join(' · ')
         || (combo.gunLocal != null ? `#${combo.gunLocal}` : '')
-      : researchModuleChangeLabel(String(raw), t, te)
+      : researchModuleChangeLabel(displayModuleName(String(raw), kind, props.row.moduleNames, locale.value), t, te)
     return {
       path, unit: '', delta: '', good: null, icon: undefined,
       label: isCombo
@@ -40,15 +42,19 @@ function reading(change: DiffChange) {
       new: name,
     }
   }
-  const values = diffStatValues(path, change.old, change.new, t, props.format, te, locale.value)
+  function displayValue(value: unknown) {
+    if (path.startsWith('engines.') && value && typeof value === 'object' && 'name' in value && typeof value.name === 'string') {
+      return { ...value, name: displayModuleName(value.name, 'engines', props.row.moduleNames, locale.value) }
+    }
+    return value
+  }
+  const values = diffStatValues(path, displayValue(change.old), displayValue(change.new), t, props.format, te, locale.value)
   const gunHp = barrelHp.test(path)
   const hintKey = 'versionDiff.vehicleCard.hints.' + (gunHp ? 'gunHealth' : path.split('.')[0])
   const hint = te(hintKey) ? t(hintKey) : ''
   const label = values.label || diffPathLabel(path, t, te, type => shellLabel({ type }))
   return {
     ...values, path, label, hint,
-    old: gunHp && change.old == null ? t('versionDiff.vehicleCard.notExported') : values.old,
-    new: gunHp && change.new == null ? t('versionDiff.vehicleCard.notExported') : values.new,
   }
 }
 
@@ -66,7 +72,7 @@ const groups = computed(() => {
     groups.get(key)!.rows.push(reading(change))
   }
   if (!props.detail && props.gunHealth?.length && !changes.value.some(change => barrelHp.test(change.path || ''))) {
-    groups.set('gunHealth', { name: '', rows: props.gunHealth.map(change => reading({
+    groups.set('gunHealth', { name: '', rows: props.gunHealth.filter(comparableGunHealth).map(change => reading({
       path: `research.gun:${change.turret || ''}/${change.gun || ''}.stats.maxHealth`, old: change.old, new: change.new,
     })) })
   }

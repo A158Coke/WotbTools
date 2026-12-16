@@ -63,6 +63,21 @@ describe('assetProvider.imageUrl（装饰图无副作用 URL）', () => {
     }
   })
 
+  it('pairs the latest catalog and previous metadata with immutable previous binaries', () => {
+    state.android = false
+    const cloud = 'https://wotbtools.com/cloud'
+    const latest = 'https://assets.wotbtools.com/web/g3'
+    const previous = '/v/11.4.0.138-r5-previous'
+    state.base = cloud
+    expect(assetProvider.url('/versions.json?rev=2')).toBe(latest + '/versions.json?rev=2')
+    state.base += previous
+    expect(assetProvider.url('/manifest.json')).toBe(latest + previous + '/manifest.json')
+    expect(assetProvider.imageUrl('/tank_images/1.webp')).toBe(latest + previous + '/tank_images/1.webp')
+    expect(assetProvider.url('/glb/513/model.glb?rev=2')).toBe(
+      cloud + '/v/11.4.0.138-r5-previous-20261216-full1/glb/513/model.glb?rev=2',
+    )
+  })
+
   it('Android 离线时返回 null，且不触发 3D 门禁提示', () => {
     expect(assetProvider.imageUrl('/ui/flags/flag_tutor-tank_usa@2x.webp')).toBeNull()
     expect(notices.show).not.toHaveBeenCalled()
