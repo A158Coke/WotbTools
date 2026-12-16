@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { interactionEvidence } from './testing/diagnostics/interaction.mjs'
 import { collector } from './testing/diagnostics/collector.mjs'
 import { windowStats, frameStats, systemValues } from './testing/diagnostics/statistics.mjs'
 import { analyze } from './testing/diagnostics/analyze.mjs'
@@ -239,4 +240,94 @@ test('结束后可继续提交静态帧，但最后一帧播放记录必须与�
   const partial = await analyze(dir)
   assert.equal(partial.outcome, 'incomplete-evidence')
   assert.equal(partial.scenes[0].natural, false)
+})
+
+test('首发原因与未命中分列，失败后的推进不能改写失败位置或泄露原始字段', async t => {
+  const dir = fixture(t, true)
+  const manifest = readJson(join(dir, 'manifest.json'))
+  manifest.interactionDiagnostics = { version: 1 }
+  manifest.task.fault = { kind: 'headers-pending' }
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
+  const path = join(dir, 'events.ndjson')
+  const rows = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  const last = rows.find(r => r.event === 'playback.progress')
+  const finish = rows.find(r => r.event === 'interaction.finished')
+  finish.payload = { outcome: 'failed', phase: 'clock-label', diagnosis: 'undetermined',
+    primaryFailure: { assertionId: 'clock-label', observed: 'left-unchanged', owner, cutoff: last.observedMonoMs,
+      lastValidProgress: { producerSeq: last.producerSeq }, secret: 'PRIVATE_TOKEN' } }
+  rows.at(-1).payload = { outcome: 'failed', reason: 'clock-label', cleanup: true, code: 1 }
+  writeFileSync(path, rows.map(r => JSON.stringify(r) + '\n').join(''))
+  assert.equal(await reportCommand(['--input', dir]), 1)
+  const result = readJson(join(dir, 'summary.json'))
+  assert.equal(result.reason, 'clock-label')
+  assert.equal(result.primaryFailure.lastValidProgress.elapsedReplaySec, 4)
+  assert.equal(result.afterFailure.elapsedReplaySec, 6)
+  assert.equal(result.faultStatus.hit, false)
+  assert.equal(result.evidenceCoverage.essentialAnchorMissing, true)
+  assert.equal(result.evidenceCoverage.sourceGap, false)
+  const html = readFileSync(join(dir, 'report.html'), 'utf8')
+  assert.match(html, /left-unchanged/)
+  assert.match(html, /href="interaction.ndjson"/)
+  const data = readFileSync(join(dir, 'interaction.ndjson'), 'utf8')
+  assert.doesNotMatch(data + html + JSON.stringify(result), /PRIVATE_TOKEN|untrusted/)
+  assert.ok(data.trim().split('\n').map(s => JSON.parse(s)).every(row => row.projection === 1))
+  assert.equal(await reportCommand(['--input', dir, '--verify']), 1)
+})
+
+test('投影保留必需锚点，预算淘汰与原始序列缺口独立', () => {
+  for (const overflow of [false, true]) {
+    const projection = interactionEvidence({ task: {}, caseId: 'startup' })
+    const lines = []
+    const send = (event, seq) => projection.accept({ ...owner, event, producerSeq: seq, observedMonoMs: seq,
+      payload: { status: 'ok', safeRelativePath: '/map/foo/scenery.glb?token=PRIVATE', stack: 'PRIVATE' } })
+    send('selection.requested', 1)
+    for (let i = 2; i <= 1200; i++) send(overflow ? 'load.stage' : 'heartbeat', i)
+    send('run.finished', 1201)
+    const result = { gapCount: 0 }
+    projection.finish(result, lines)
+    assert.ok(Buffer.byteLength(lines.join('\n') + '\n') <= 256 * 1024)
+    assert.doesNotMatch(lines.join(''), /PRIVATE/)
+    assert.equal(result.evidenceCoverage.essentialAnchorMissing, overflow)
+    assert.equal(result.evidenceCoverage.sourceGap, false)
+    if (!overflow) {
+      assert.equal(result.evidenceCoverage.budgetDropped, 1071)
+      assert.equal(lines.length, 130)
+      assert.equal(JSON.parse(lines[0]).event, 'selection.requested')
+    }
+  }
+})
+
+test('仅允许无注入对照的已验证 A 恢复时间范围后直接撤销，不能拼接新进度', () => {
+  const ready = (caseId = 'select-after-ready', who = owner) => {
+    const proof = new Selection(target, who, { ...task, scenario: 'manual' }, caseId)
+    const emit = (event, payload = {}) => proof.accept({ ...who, event, payload, producerMonoMs: 100 })
+    emit('identity.verified', identity)
+    emit('frame.firstSubmitted', { renderSequence: 1 })
+    emit('frame.observed', { renderSequence: 1, valid: true })
+    emit('playback.started', state(0))
+    emit('playback.progress', state(1))
+    emit('playback.progress', state(2))
+    assert.equal(proof.problem(), null)
+    emit('timeline.changed', { startRawSec: 3.1, endRawSec: 19.2 })
+    assert.equal(proof.problem(), 'interrupted-timeline')
+    return { proof, emit }
+  }
+  const cancel = ({ emit }) => {
+    emit('load.stage', { stage: 'cancelled', stageAtFailure: 'ready' })
+    emit('render.samples', { samples: [[1, 90]] })
+    emit('selection.cancelled')
+  }
+  const valid = ready()
+  cancel(valid)
+  assert.equal(valid.proof.problem(), null)
+  for (const invalid of [ready('import-and-play'), ready('select-after-ready', { ...owner, selectionId: 2 })]) {
+    cancel(invalid)
+    assert.equal(invalid.proof.problem(), 'interrupted-timeline')
+  }
+  for (const [event, payload] of [['playback.progress', state(3)], ['playback.seek'], ['render.samples', { samples: [[2, 101]] }]]) {
+    const interrupted = ready()
+    interrupted.emit(event, payload)
+    cancel(interrupted)
+    assert.equal(interrupted.proof.problem(), 'interrupted-timeline')
+  }
 })

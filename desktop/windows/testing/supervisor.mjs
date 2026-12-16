@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { readdirSync, existsSync } from 'node:fs'
-import { platform, release, cpus, totalmem } from 'node:os'
+import { platform, release, cpus, totalmem, availableParallelism } from 'node:os'
 import { schedule, readJson, loadConfig } from './config.mjs'
 import { validCommand, validStatus } from './contracts.mjs'
 import { collector, identity } from './diagnostics/collector.mjs'
@@ -30,6 +30,8 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   atomicJson(path('task.private.json'), setup)
   atomicJson(path('manifest.json'), {
     schemaVersion: 1, runId, caseId, task, build, targets, started: utc(), synthetic: !!task.fault,
+    interactionDiagnostics: interaction ? { version: 1, availableProcessors: availableParallelism(),
+      image: process.env.ImageOS, imageVersion: process.env.ImageVersion } : undefined,
     environment: { platform: platform(), os: release(), cpu: cpus()[0]?.model, ramBytes: totalmem(), power: 'unknown' },
     transport: 'wotbtools://app/agent-assets/', webWriteQueue: 'not-applicable', appLoadWatchdogMs: 120000,
     cache: 'fresh-profile; OS, driver and CDN caches uncontrolled',
@@ -154,7 +156,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
           (!manual && (target.selectionId !== row.selectionId || row.attempt !== 1 || row.inputId !== target.inputId))) {
         return stop('failed', 'wrong-selection')
       }
-      selected = new Selection(target, identity(row), task)
+      selected = new Selection(target, identity(row), task, interaction?.name)
       capabilities.clear()
       status.selectionId = row.selectionId
       status.lastProgress = null
@@ -313,8 +315,11 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       if (interaction && existsSync(path('control/ui-result.json'))) {
         const result = readJson(path('control/ui-result.json'), 16384)
         if (result.runId !== runId || result.name !== caseId || result.schemaVersion !== 1) return stop('failed', 'invalid-ui-receipt')
-        writer.local('interaction.finished', { outcome: result.outcome, phase: result.phase, category: result.category })
-        if (result.outcome !== 'passed') return stop('failed', result.category ?? 'ui-failure')
+        writer.local('interaction.finished', { outcome: result.outcome, phase: result.phase, category: result.category,
+          primaryFailure: result.primaryFailure, diagnosis: result.diagnosis, assetCheck: result.assetCheck })
+        if (result.outcome !== 'passed') {
+          return stop('failed', result.primaryFailure?.code ?? result.primaryFailure?.assertionId ?? result.category ?? 'ui-failure')
+        }
         if (!lastSample) return stop('incomplete-evidence', 'missing-job-sample')
         if (task.fault && !hit) return stop('failed', 'fault-not-hit', 2)
         drainPhase = 'sampler'
@@ -342,12 +347,11 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
     try {
       if (!terminal) terminal = job ? { outcome: 'crashed', reason: 'host-gone', code: 1 }
         : { outcome: 'failed', reason: 'job-preflight', code: 2 }
-      // Preserve the cause before the mandatory fault-hit check replaces the verdict.
       const sampling = interaction ? {
         stopReason: terminal.reason, sampleAgeAtStopMs: sampleAgeAtStopMs ?? null,
         hostAgeAtStopMs: hostAgeAtStopMs ?? null, maxTickGapMs: maxTickGapMs ?? null,
       } : undefined
-      if (job && task.fault && !hit && terminal.code !== 3) {
+      if (job && task.fault && !hit && terminal.code === 0) {
         terminal = { outcome: 'failed', reason: 'fault-not-hit', code: 2 }
       }
       if (drainPhase) writer.local('diagnostic.gap', { reason: drainPhase + '-stop-unconfirmed' })

@@ -38,8 +38,15 @@ async function actions(context) {
     return
   }
 
-  receipt.phase = 'wait-fault'
+  if (name === 'select-after-ready') {
+    await ui.playing(first)
+    await switchReplay(ui, context, first)
+    return
+  }
+  ui.begin('fault-hit', 90000, { path: '/map/rift/scenery.glb', attempt: 1 })
   const hit = await events.wait(first.cursor, 'fault.hit', first.belongs)
+  expect(hit.attempt).toBe(1)
+  expect(hit.replaySha256).toBe(first.target.sha256)
   expect(hit.payload.safeRelativePath).toBe('/map/rift/scenery.glb')
   const matchesRequest = row => first.belongs(row) && row.payload.logicalRequestId === hit.payload.logicalRequestId
   if (name === 'degraded-retry') {
@@ -57,15 +64,7 @@ async function actions(context) {
   }
   await expect(ui.byId('scene3d-loading')).toBeVisible()
   if (name === 'select-while-loading') {
-    const cursor = await ui.pick('case5')
-    await events.wait(cursor, 'selection.cancelled', first.belongs)
-    await events.wait(cursor, 'fault.released', matchesRequest)
-    const next = await ui.selection('case5', cursor)
-    expect(next.owner.selectionId).toBeGreaterThan(first.owner.selectionId)
-    await ui.playing(next)
-    const after = events.since(cursor)
-    expect(after.some(row => first.belongs(row) && ['frame.firstSubmitted', 'playback.progress'].includes(row.event))).toBe(false)
-    await expect(ui.byId('scene3d-error')).toBeHidden()
+    await switchReplay(ui, context, first, matchesRequest)
     return
   }
   if (name === 'cancel-and-reopen') {
@@ -79,7 +78,8 @@ async function actions(context) {
   if (name === 'failure-and-retry') {
     // A failed optional texture can legitimately degrade. Hold a real in-flight scene body
     // until the product watchdog itself exposes the blocking error and retry action.
-    receipt.phase = 'error'
+    events.guard(null)
+    ui.begin('expected-load-timeout', 180000, { code: 'LOAD_TIMEOUT' })
     const failure = await events.wait(first.cursor, 'load.stage',
       row => first.belongs(row) && row.payload.stage === 'failed', 180000)
     expect(failure.payload.code).toBe('LOAD_TIMEOUT')
@@ -94,7 +94,7 @@ async function actions(context) {
     return
   }
   expect(name).toBe('timeout-evidence')
-  receipt.phase = 'headers'
+  ui.begin('headers', 90000, { phase: 'headers', transport: 'system' })
   const timeout = await events.wait(first.cursor, 'request.end', r => matchesRequest(r) && r.payload.reason === 'native-timeout')
   expect(timeout.payload.headersAt).toBeNull()
   const pending = await events.wait(first.cursor, 'request.start', r => matchesRequest(r) && r.payload.transport === 'system')
@@ -104,6 +104,31 @@ async function actions(context) {
   receipt.expectedStall = true
   receipt.failureType = 'headers-timeout'
   receipt.requestId = pending.payload.requestId
+}
+
+async function switchReplay(ui, { events, receipt }, first, matchesRequest) {
+  const cursor = await ui.pick('case5')
+  ui.begin('old-selection-cancelled', 90000)
+  const cancel = await events.wait(cursor, 'selection.cancelled', first.belongs)
+  if (!matchesRequest) {
+    const changes = events.since(first.cursor).filter(r => first.belongs(r) && r.event === 'timeline.changed')
+    for (const change of changes) {
+      expect(change.producerMonoMs).toBeGreaterThanOrEqual(receipt.switchAt)
+      expect(change.producerSeq).toBeLessThan(cancel.producerSeq)
+    }
+  } else {
+    ui.begin('fault-released', 90000)
+    const release = await events.wait(cursor, 'fault.released', matchesRequest)
+    expect(['selection-released', 'client-abort']).toContain(release.payload.source)
+  }
+  const next = await ui.selection('case5', cursor)
+  expect(next.owner.selectionId).toBeGreaterThan(first.owner.selectionId)
+  await ui.playing(next)
+  ui.begin('no-old-publication', 15000)
+  expect(events.since(cursor).some(row => first.belongs(row) && row.producer === 'renderer' &&
+    row.producerSeq > cancel.producerSeq && ['frame.firstSubmitted', 'playback.progress',
+      'selection.committed', 'session.started'].includes(row.event))).toBe(false)
+  await expect(ui.byId('scene3d-error')).toBeHidden()
 }
 
 async function retryAttempt(ui, first, cursor) {

@@ -1,0 +1,114 @@
+import { expect } from '@playwright/test'
+import { belongsTo, bounded } from './journal.mjs'
+
+export function parseLabel(text) {
+  const match = /^(\d{2,}):([0-5]\d) \/ (\d{2,}):([0-5]\d)$/.exec(text)
+  return match ? { elapsed: Number(match[1]) * 60 + Number(match[2]), total: Number(match[3]) * 60 + Number(match[4]) } : null
+}
+
+export function clockWindow(owner, sha, anchor, idleMs) {
+  const belongs = belongsTo(owner)
+  const proof = { anchor, idleMs, points: [] }
+  let previous, last
+  function feed(row, baseline = false) {
+    if (row.event === 'selection.requested' && !belongs(row)) throw new Error('selection-changed')
+    if (!belongs(row)) return
+    if (['playback.seek', 'playback.reset', 'timeline.changed', 'playback.paused', 'selection.cancelled',
+      'context.lost', 'playback.ended'].includes(row.event)) throw new Error('interrupted-clock')
+    if (row.event !== 'playback.progress') return
+    const { producerSeq, producerMonoMs, payload: p } = row
+    if (baseline ? producerMonoMs > anchor || anchor - producerMonoMs > idleMs : producerMonoMs <= anchor) return
+    const { startRawSec, endRawSec, rawTimeSec, elapsedReplaySec, renderSequence, rangeRevision } = p
+    if (row.replaySha256 !== sha || !p.playing || !p.sceneActive || !Number.isInteger(rangeRevision) ||
+        ![startRawSec, endRawSec, rawTimeSec, elapsedReplaySec, producerMonoMs].every(Number.isFinite) ||
+        !Number.isSafeInteger(renderSequence) || renderSequence < 1 || startRawSec >= endRawSec ||
+        rawTimeSec < startRawSec || rawTimeSec > endRawSec || Math.abs(rawTimeSec - startRawSec - elapsedReplaySec) > 0.001 ||
+        (previous && (startRawSec !== previous.startRawSec || endRawSec !== previous.endRawSec ||
+          rangeRevision !== previous.rangeRevision || rawTimeSec < previous.rawTimeSec ||
+          elapsedReplaySec < previous.elapsedReplaySec || renderSequence < previous.renderSequence))) {
+      throw new Error('invalid-clock')
+    }
+    previous = p
+    const point = { producerSeq, producerMonoMs, elapsedReplaySec, renderSequence, rawTimeSec }
+    proof.observed = point
+    if (last && producerMonoMs - last.producerMonoMs > idleMs) throw new Error('clock-idle')
+    if (last && (elapsedReplaySec <= last.elapsedReplaySec || rawTimeSec <= last.rawTimeSec || renderSequence <= last.renderSequence)) return
+    if (!last) Object.assign(proof, { startRawSec, endRawSec, rangeRevision, baselineAgeMs: Math.max(0, anchor - producerMonoMs) })
+    last = point
+    proof.lastValidProgress = point
+    if (proof.points.length < 3) proof.points.push(point)
+  }
+  return { feed, proof }
+}
+
+export function labelStatus(first, actual, before, after, duration) {
+  if (!first || !actual || first.total !== Math.round(duration) || actual.total !== first.total) return 'invalid-label'
+  if (after < first.elapsed + 0.5) return 'boundary-not-reached'
+  if (actual.elapsed <= first.elapsed) return 'left-unchanged'
+  return actual.elapsed >= Math.round(before) && actual.elapsed <= Math.round(after) ? 'aligned' : 'out-of-range'
+}
+
+export async function verifyClock({ page, clock, events, receipt, begin }, view) {
+  const { owner, target, belongs, cursor } = view
+  const raw = begin('clock-progress', 30000, { points: 3, idleMs: receipt.idleMs })
+  const read = deadline => bounded(deadline, () => clock.evaluate(el => ({
+    at: performance.now(), text: el.innerText,
+  }), undefined, { timeout: Math.max(1, Math.ceil(deadline - performance.now())) }))
+  const initial = await read(raw.deadline)
+  const first = parseLabel(initial.text)
+  const { feed, proof } = clockWindow(owner, target.sha256, initial.at, receipt.idleMs)
+  receipt.clock = proof
+  proof.first = first
+  proof.window = raw
+  const prior = events.since(cursor)
+  const base = prior.findLast(r => belongs(r) && r.event === 'playback.progress' && r.producerMonoMs <= initial.at)
+  if (base) feed(base, true)
+  let offset = cursor + (base ? prior.indexOf(base) + 1 : 0)
+  let idle = raw.startedAt + receipt.idleMs
+  function consume() {
+    const rows = events.since(offset)
+    offset += rows.length
+    for (const row of rows) {
+      const previous = proof.lastValidProgress
+      feed(row)
+      if (previous !== proof.lastValidProgress) idle = performance.now() + receipt.idleMs
+    }
+  }
+  async function wait(condition, deadline) {
+    await expect.poll(async () => {
+      if (performance.now() >= idle) throw new Error('clock-idle')
+      consume()
+      return await condition() && performance.now() < Math.min(deadline, idle)
+    }, { timeout: Math.max(1, deadline - performance.now()), intervals: [100, 200, 300] }).toBe(true)
+  }
+  await wait(async () => {
+    if (proof.points.length < 3) return false
+    const now = await bounded(raw.deadline, () => page.evaluate(() => performance.now()))
+    proof.ageMs = now - proof.lastValidProgress.producerMonoMs
+    consume()
+    return proof.ageMs >= 0 && proof.ageMs <= receipt.idleMs
+  }, raw.deadline)
+  const label = begin('clock-label', 15000, { boundary: first ? first.elapsed + 0.5 : null })
+  proof.label = label
+  let sample
+  await wait(async () => {
+    const last = proof.lastValidProgress
+    if (!first) throw new Error('invalid-initial-label')
+    if (last.elapsedReplaySec < first.elapsed + 0.5) {
+      label.status = 'boundary-not-reached'
+      return false
+    }
+    if (!sample) {
+      const { at, text } = await read(label.deadline)
+      sample = { at, before: last, actual: parseLabel(text) }
+      Object.assign(label, sample)
+    }
+    const after = proof.observed
+    if (after.producerMonoMs < sample.at) return false
+    label.after = after
+    label.status = labelStatus(first, sample.actual, sample.before.elapsedReplaySec, after.elapsedReplaySec,
+      proof.endRawSec - proof.startRawSec)
+    sample = null
+    return label.status === 'aligned'
+  }, label.deadline)
+}

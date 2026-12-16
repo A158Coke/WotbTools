@@ -1,6 +1,26 @@
 import { openSync, readSync, closeSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { sameOwner } from '../evidence.mjs'
+
+export async function bounded(deadline, read) {
+  let timer
+  try {
+    const ms = deadline - performance.now()
+    if (ms <= 0) throw new Error('deadline')
+    return await Promise.race([read(), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('deadline')), ms)
+    })])
+  } finally { clearTimeout(timer) }
+}
+
+export function failureSignal(rows, owner) {
+  const belongs = belongsTo(owner)
+  return rows.find(r => ['renderer.gone', 'gpu.gone', 'host.failed', 'diagnostic.gap', 'run.stopping'].includes(r.event) ||
+    (r.event === 'driver.failed' && (!r.selectionId || belongs(r))) ||
+    (belongs(r) && (r.event === 'selection.cancelled' ||
+      (r.event === 'load.stage' && ['failed', 'cancelled'].includes(r.payload.stage)))))
+}
 
 // Consume only complete writer records. Capture a cursor before the corresponding UI action.
 export function journal(dir, runId, shard = 'events.ndjson') {
@@ -28,7 +48,20 @@ export function journal(dir, runId, shard = 'events.ndjson') {
     } finally { closeSync(file) }
   }
   const mark = () => { refresh(); return rows.length }
-  const since = cursor => { refresh(); return rows.slice(cursor) }
+  let watch
+  const since = cursor => {
+    refresh()
+    if (watch) {
+      const signal = failureSignal(rows.slice(watch.cursor), watch.owner)
+      watch.cursor = rows.length
+      if (signal) {
+        watch = null
+        throw Object.assign(new Error('interrupted'), { signal })
+      }
+    }
+    return rows.slice(cursor)
+  }
+  function guard(owner, cursor) { watch = owner ? { owner, cursor } : null }
   async function wait(cursor, name, match = () => true, timeout = 90000) {
     let found
     await expect.poll(() => {
@@ -37,13 +70,11 @@ export function journal(dir, runId, shard = 'events.ndjson') {
     }, { timeout, message: 'Missing ' + name + ' after the UI action', intervals: [50, 100, 250, 400] }).toBe(true)
     return found
   }
-  return { mark, since, wait }
+  return { mark, since, wait, guard, snapshot: () => rows.slice() }
 }
 
 export const belongsTo = owner => row =>
-  row.runId === owner.runId && row.rendererEpoch === owner.rendererEpoch && row.sessionEpoch === owner.sessionEpoch &&
-  row.selectionId === owner.selectionId && row.attempt === owner.attempt &&
-  row.sourceId === owner.sourceId && row.inputId === owner.inputId
+  row.runId === owner.runId && sameOwner(row, owner)
 
 export function ownsElectron(sample, contract) {
   // Convert the sampler's Windows FILETIME to the same Unix milliseconds as Electron.

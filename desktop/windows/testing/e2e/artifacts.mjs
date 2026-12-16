@@ -46,9 +46,10 @@ export async function capture(page, dir, name) {
   return { unavailable: 'no-safe-surface-or-deadline' }
 }
 
-export function failureContext(events) {
+export function failureContext(events, owner) {
   const latest = name => events.findLast(row => row.event === name)
-  const current = latest('selection.requested')
+  const current = owner ? events.findLast(row => row.event === 'selection.requested' && belongsTo(owner)(row))
+    : latest('selection.requested')
   const belongs = current ? belongsTo(current) : () => false
   const observed = name => events.findLast(row => row.event === name && belongs(row))
   return {
@@ -60,7 +61,7 @@ export function failureContext(events) {
     lastLoadStage: observed('load.stage')?.payload.stage ?? null,
     elapsedReplaySec: observed('playback.progress')?.payload.elapsedReplaySec ?? null,
     fault: latest('fault.hit')?.payload.kind ?? null,
-    records: 'events.ndjson', report: 'report.html',
+    records: null, report: null,
   }
 }
 
@@ -87,4 +88,59 @@ export async function listening(pid, dir) {
     const code = error.killed || error.code === 'ETIMEDOUT' ? 'listener-timeout' : 'listener-query-failed'
     throw Object.assign(new Error(code), { code })
   }
+}
+
+export function checkpoint(value, checkpoint, utc) {
+  const { datasetId, digest } = value ?? {}
+  return typeof datasetId === 'string' && /^[\w.-]{1,128}$/.test(datasetId) &&
+    typeof digest === 'string' && /^sha256:[a-f0-9]{64}$/.test(digest)
+    ? { datasetId, digest, checkpoint, utc } : null
+}
+
+export function sameAssets(start, end) {
+  return !!checkpoint(start) && start.datasetId === end?.datasetId && start.digest === end?.digest
+}
+
+export function freezeFailure(receipt, rows, signal) {
+  const { owner, assertion, clock, expectedStall } = receipt
+  const scoped = owner && { ...owner, runId: receipt.runId }
+  const context = failureContext(rows, scoped)
+  const belongs = scoped ? belongsTo(scoped) : () => false
+  const progress = rows.findLast(r => belongs(r) && r.event === 'playback.progress')
+  const host = rows.findLast(r => r.producer === 'host' && r.event === 'heartbeat')?.payload
+  const renderer = rows.findLast(r => belongs(r) && r.event === 'heartbeat')?.payload
+  const fault = rows.findLast(r => r.event === 'fault.hit' && belongs(r))
+  const request = rows.findLast(r => belongs(r) && ['request.start', 'request.headers', 'request.bytes', 'request.end'].includes(r.event) &&
+    (!fault || r.payload.logicalRequestId === fault.payload.logicalRequestId))
+  const now = performance.now()
+  const code = signal?.event === 'load.stage' && /^[A-Z][A-Z0-9_]{0,60}$/.test(signal.payload.code)
+    ? signal.payload.code : undefined
+  const assertionId = receipt.phase
+  const active = assertion?.assertionId === assertionId ? assertion : null
+  receipt.diagnosis = 'undetermined'
+  if (expectedStall) receipt.diagnosis = 'controlled-stall'
+  else if (code) receipt.diagnosis = 'product'
+  else if (signal?.event === 'diagnostic.gap' || assertionId === 'load-stages') receipt.diagnosis = 'harness'
+  else if (['listener-startup', 'asset-start', 'asset-end', 'asset-availability'].includes(assertionId)) receipt.diagnosis = 'environment'
+  receipt.primaryFailure = {
+    assertionId, code, signal: signal?.event, stage: signal?.payload.stageAtFailure, owner,
+    at: new Date().toISOString(), cutoff: rows.at(-1)?.observedMonoMs,
+    elapsedMs: active ? now - active.startedAt : null, expected: active?.expected,
+    observed: signal?.event ?? (assertionId === 'clock-label' ? clock?.label?.status : context.lastLoadStage),
+    lastValidProgress: clock?.lastValidProgress ?? receipt.selections?.at(-1)?.clock?.lastValidProgress,
+  }
+  return { ...context, failureSnapshot: {
+    renderSequence: progress?.payload.renderSequence, playing: renderer?.playing ?? progress?.payload.playing,
+    sceneActive: renderer?.sceneActive ?? progress?.payload.sceneActive, visibility: renderer?.visibility,
+    focused: host?.focused, visible: host?.visible, minimized: host?.minimized,
+    requestId: request?.payload.requestId, requestStage: request?.event, outcome: request?.payload.outcome,
+    progressAgeMs: progress ? rows.at(-1).observedMonoMs - progress.observedMonoMs : null,
+  } }
+}
+
+export function reportFailure(name, status, ui) {
+  return { name, ok: false, runId: status?.runId, state: status?.state, primaryFailure: ui?.primaryFailure,
+    category: ui?.category ?? 'environment-failure', phase: ui?.phase, diagnosis: ui?.diagnosis,
+    reason: status?.reason ?? ui?.primaryFailure?.code ?? (status ? 'report-failed' : 'setup-failed'),
+    records: null, unavailable: 'export-failed' }
 }

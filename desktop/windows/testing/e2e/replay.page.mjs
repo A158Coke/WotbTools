@@ -1,5 +1,7 @@
 import { expect } from '@playwright/test'
-import { belongsTo } from './journal.mjs'
+import { verifyClock } from './clock.mjs'
+import { identity } from '../diagnostics/collector.mjs'
+import { belongsTo, bounded } from './journal.mjs'
 
 const oldTest = name => '[data-test="' + name + '"]'
 
@@ -12,7 +14,18 @@ export function replayPage({ page, receipt, events, files, software }) {
   const inputs = new Map()
   let actionId = 0
 
+  function begin(assertionId, timeout, expected) {
+    const observationCursor = events.mark()
+    const startedAt = performance.now()
+    receipt.phase = assertionId
+    receipt.assertion = { assertionId, actionId, actionCursor: receipt.cursor, observationCursor,
+      startedAt, deadline: startedAt + timeout, expected }
+    return receipt.assertion
+  }
+
   function before(phase) {
+    events.guard(null)
+    delete receipt.assertion
     const cursor = events.mark()
     receipt.phase = phase
     receipt.actionId = ++actionId
@@ -36,7 +49,7 @@ export function replayPage({ page, receipt, events, files, software }) {
       const matches = batch.payload.inputs.filter(r => r.sha256 === file.sha256 && r.inputId === file.inputId)
       expect(matches).toHaveLength(1)
       expect(matches[0].parseStatus).toBe('ready')
-      inputs.set(file.id, matches[0])
+      inputs.set(file.id, { ...matches[0], mapKey: file.id === 'case3' ? 'rift' : 'plant' })
     }
     await byId('collection-trigger').click()
     await expect(page.locator('[data-testid=collection-row][data-status=ready]')).toHaveCount(files.length)
@@ -57,6 +70,9 @@ export function replayPage({ page, receipt, events, files, software }) {
     const { sourceId } = inputs.get(id)
     await picker.click()
     const option = page.locator(`[data-testid=battle-picker-option][data-value="${sourceId}"]`)
+    if (receipt.name === 'select-after-ready' && id === 'case5') {
+      receipt.switchAt = await bounded(performance.now() + 15000, () => page.evaluate(() => performance.now()))
+    }
     const cursor = before('select')
     const budget = actionBudget()
     await option.click(budget())
@@ -91,27 +107,36 @@ export function replayPage({ page, receipt, events, files, software }) {
 
   async function selection(id, cursor) {
     const target = inputs.get(id)
+    begin('selection-identity', 90000, { inputId: target.inputId })
     const owner = await events.wait(cursor, 'selection.requested', row => row.inputId === target.inputId)
     expect(owner.sourceId).toBe(target.sourceId)
     expect(owner.payload.expectedReplaySha256).toBe(target.sha256)
+    delete receipt.clock
+    receipt.owner = { ...identity(owner), replaySha256: target.sha256 }
+    events.guard(owner, cursor)
     const belongs = belongsTo(owner)
+    begin('selection-committed', 90000)
     const committed = await events.wait(cursor, 'selection.committed', belongs)
     expect(committed.payload.sourceId).toBe(target.sourceId)
+    begin('identity-verified', 90000, { sha256: target.sha256 })
     const actual = await events.wait(cursor, 'identity.verified', belongs)
     expect(actual.replaySha256).toBe(target.sha256)
     expect(actual.payload.observedReplaySha256).toBe(target.sha256)
     expect(actual.payload.expectedReplaySha256).toBe(target.sha256)
+    begin('selected-value', 15000, { sourceId: target.sourceId })
     await expect(picker).toHaveAttribute('data-selected-value', target.sourceId)
+    receipt.selections ??= []
+    receipt.selections.push({ ...receipt.owner, actionId, actionCursor: cursor, identitySeq: actual.producerSeq })
     return { owner, cursor, belongs, target }
   }
 
   async function playing(view) {
     const { cursor, belongs, target, owner } = view
-    before('first-frame')
+    begin('new-first-frame', 160000)
     const first = await events.wait(cursor, 'frame.firstSubmitted', belongs, 160000)
     expect(first.replaySha256).toBe(target.sha256)
     // A rebuilt scene can draw correctly even if its load events still point to the previous attempt.
-    receipt.phase = 'load-stages'
+    begin('load-stages', 0)
     const stages = events.since(cursor)
       .filter(r => r.event === 'load.stage' && belongs(r) && r.producerSeq < first.producerSeq)
       .map(r => r.payload.stage)
@@ -120,35 +145,31 @@ export function replayPage({ page, receipt, events, files, software }) {
     expect(assets).toBeGreaterThanOrEqual(0)
     expect(drawing).toBeGreaterThan(assets)
     expect(stages.slice(drawing + 1).some(s => s === 'ready' || s === 'degraded')).toBe(true)
-    receipt.phase = 'first-frame'
+    begin('frame-observed', 90000)
     await events.wait(cursor, 'frame.observed', r => belongs(r) && r.payload.valid && r.payload.renderSequence >= first.payload.renderSequence)
+    begin('first-frame-ui', 15000)
     await expect(stage).toHaveAttribute('data-first-frame-ready', 'true')
     await expect(byId('scene3d-loading')).toBeHidden()
     await expect(byId('scene3d-error')).toBeHidden()
     await expect(toggle).toBeEnabled()
     await expect(clock).toBeVisible()
-    const firstText = await clock.innerText()
-    before('clock')
-    await expect.poll(() => {
-      const progress = events.since(cursor).filter(r => r.event === 'playback.progress' && belongs(r) && r.payload.playing)
-      const recent = progress.slice(-3)
-      return recent.length === 3 && recent.slice(1).every(({ payload }, i) =>
-        payload.elapsedReplaySec > recent[i].payload.elapsedReplaySec &&
-        payload.renderSequence > recent[i].payload.renderSequence)
-    }, { timeout: 30000, message: 'No continuous clock and render progress for current replay' }).toBe(true)
-    await expect(clock).not.toHaveText(firstText)
+    await verifyClock({ page, clock, events, receipt, begin }, view)
+    begin('selected-value', 15000, { sourceId: target.sourceId })
     await expect(picker).toHaveAttribute('data-selected-value', target.sourceId)
+    begin('scene-environment', 90000, { mapKey: target.mapKey })
     const environment = await events.wait(cursor, 'scene.environment', belongs)
+    expect(environment.payload.mapKey).toBe(receipt.assertion.expected.mapKey)
     // An empty fallback grid can still produce a changing canvas. Require a real
     // scene transfer and decode for the selected public map, except during its deliberate 503.
     if (receipt.name !== 'degraded-retry' || owner.attempt !== 1) {
-      receipt.phase = 'asset-availability'
+      begin('asset-availability', 10000)
       const asset = await events.wait(0, 'asset.version', row => !!row.payload.digest, 10000)
       const path = '/map/' + environment.payload.mapKey + '/scenery.glb'
+      begin('scene-transfer', 10000, { path })
       const transfer = await events.wait(cursor, 'request.end', row => belongs(row) &&
         row.payload.safeRelativePath === path && row.payload.outcome === 'completed' && row.payload.loadedBytes > 0, 10000)
       receipt.dataset = asset.payload.datasetId
-      receipt.phase = 'scene-decode'
+      begin('scene-decode', 10000, { logicalRequestId: transfer.payload.logicalRequestId })
       await events.wait(cursor, 'parse.finished', row => belongs(row) &&
         row.payload.logicalRequestId === transfer.payload.logicalRequestId && row.payload.status === 'complete', 10000)
     }
@@ -160,6 +181,10 @@ export function replayPage({ page, receipt, events, files, software }) {
       sessionEpoch: owner.sessionEpoch, rendererEpoch: owner.rendererEpoch, sha256: first.replaySha256,
       firstFrameSeq: first.producerSeq, quality: environment.payload.quality, hardware: environment.payload.hardware,
     }
+    Object.assign(receipt.selections.at(-1), { firstFrameSeq: first.producerSeq, clock: receipt.clock })
+    events.guard(null)
+    delete receipt.assertion
+    delete receipt.clock
     return environment.payload
   }
 
@@ -206,5 +231,5 @@ export function replayPage({ page, receipt, events, files, software }) {
     await expect(byId('settings-status')).toBeHidden()
     return cursor
   }
-  return { ingest, pick, started, selection, playing, pauseAndResume, clear, quality, before, byId }
+  return { begin, ingest, pick, started, selection, playing, pauseAndResume, clear, quality, before, byId }
 }

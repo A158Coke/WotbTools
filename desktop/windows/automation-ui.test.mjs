@@ -6,8 +6,9 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
-import { belongsTo, journal, ownsElectron } from './testing/e2e/journal.mjs'
-import { diagnostics, failureContext, listening } from './testing/e2e/artifacts.mjs'
+import { belongsTo, journal, ownsElectron, failureSignal, bounded } from './testing/e2e/journal.mjs'
+import { diagnostics, failureContext, listening, freezeFailure, sameAssets, checkpoint, reportFailure } from './testing/e2e/artifacts.mjs'
+import { clockWindow, labelStatus, parseLabel } from './testing/e2e/clock.mjs'
 import { prepareDirectory } from './testing/isolation.mjs'
 
 const current = {
@@ -189,4 +190,116 @@ test('只采集有限的日志类别，不复制控制台原文', () => {
   assert.equal(notes.length, 24)
   assert.equal(notes[0].category, 'webgl')
   assert.doesNotMatch(JSON.stringify(notes), /private-file|Bearer|secret/)
+})
+
+function point(seq, elapsed, frame, extras = {}) {
+  return { ...current, producerSeq: seq, producerMonoMs: seq * 100, event: 'playback.progress', replaySha256: 'correct',
+    payload: { startRawSec: 3, endRawSec: 103, rawTimeSec: elapsed + 3, elapsedReplaySec: elapsed, renderSequence: frame,
+      playing: true, sceneActive: true, rangeRevision: 2, ...extras } }
+}
+
+test('时钟基线加两个真实推进点，重复样本和排队的旧事件不计入', () => {
+  const { feed, proof } = clockWindow(current, 'correct', 300, 1000)
+  feed(point(2, 1, 10), true)
+  feed(point(3, 1.1, 11))
+  feed(point(4, 1.2, 12))
+  feed(point(5, 1.2, 12))
+  feed(point(6, 1.2, 12))
+  feed(point(7, 1.3, 13))
+  assert.deepEqual(proof.points.map(p => p.producerSeq), [2, 4, 7])
+  assert.equal(proof.baselineAgeMs, 100)
+  assert.throws(() => feed(point(18, 1.3, 13)), /clock-idle/)
+})
+
+test('时钟冻结、帧冻结、过期基线与旧 owner 不能贡献推进', () => {
+  for (const [time, frame] of [[2, 10], [1, 20]]) {
+    const { feed, proof } = clockWindow(current, 'correct', 1300, 1000)
+    feed(point(1, 0, 1), true)
+    feed(point(14, 1, 10))
+    for (const other of [old, { rendererEpoch: 2 }, { attempt: 99 }, { runId: 'foreign' }, { event: 'heartbeat' }]) {
+      feed({ ...point(15, 2, 15), ...other })
+    }
+    feed(point(16, time, frame))
+    feed(point(17, time, frame))
+    assert.deepEqual(proof.points.map(p => p.producerSeq), [14])
+  }
+})
+
+test('禁止跨暂停、时间轴或错误回放拼接，等待上限对无响应的页面也有效', async () => {
+  for (const bad of [
+    ...['playback.seek', 'playback.reset', 'timeline.changed', 'selection.cancelled'].map(event => ({ ...current, event })),
+    { ...old, event: 'selection.requested' }, { ...point(6, 2, 11), replaySha256: 'bad' },
+    ...[{ playing: false }, { sceneActive: false }, { endRawSec: 100 }, { rangeRevision: 3 }, { rawTimeSec: 6 }]
+      .map(payload => point(6, 2, 11, payload)),
+  ]) {
+    const { feed } = clockWindow(current, 'correct', 400, 1000)
+    feed(point(5, 1, 10))
+    assert.throws(() => feed(bad))
+  }
+  await assert.rejects(bounded(performance.now() + 10, () => new Promise(() => {})), /deadline/)
+})
+
+test('UI 时钟单独核对整秒边界、左右值以及同场观测范围', () => {
+  const first = parseLabel('00:02 / 01:40')
+  assert.equal(parseLabel('00:60 / 01:40'), null)
+  assert.equal(labelStatus(first, first, 1.8, 2.49, 100), 'boundary-not-reached')
+  assert.equal(labelStatus(first, first, 2.5, 3, 100), 'left-unchanged')
+  assert.equal(labelStatus(first, parseLabel('00:02 / 01:41'), 2.5, 3, 100), 'invalid-label')
+  assert.equal(labelStatus(first, parseLabel('00:06 / 01:40'), 2.5, 3, 100), 'out-of-range')
+  assert.equal(labelStatus(first, parseLabel('00:03 / 01:40'), 2.4, 2.5, 100), 'aligned')
+})
+
+test('前置解析超时与故障未到达并存，忽略其他场次的失败和后续恢复', () => {
+  const receipt = { runId: 'run', owner: current, phase: 'fault-hit' }
+  const error = { ...current, event: 'load.stage', payload: { stage: 'failed', stageAtFailure: 'replay-parse', code: 'LOAD_TIMEOUT' } }
+  const rows = [{ ...error, ...old }]
+  assert.equal(failureSignal(rows, current), undefined)
+  rows.push({ ...current, event: 'selection.requested', payload: {} }, error)
+  const snapshot = freezeFailure(receipt, rows, failureSignal(rows, current))
+  rows.push(point(100, 50, 60))
+  assert.equal(receipt.primaryFailure.code, 'LOAD_TIMEOUT')
+  assert.equal(receipt.primaryFailure.stage, 'replay-parse')
+  assert.equal(snapshot.fault, null)
+  assert.equal(snapshot.elapsedReplaySec, null)
+  assert.equal(receipt.diagnosis, 'product')
+  const minimal = reportFailure('select-while-loading', { runId: 'test' }, receipt)
+  assert.equal(minimal.ok, false)
+  assert.equal(minimal.records, null)
+  assert.equal(minimal.reason, 'LOAD_TIMEOUT')
+  assert.equal(minimal.primaryFailure.assertionId, 'fault-hit')
+})
+
+test('首尾资产摘要和版本都必须存在且一致', () => {
+  const start = { datasetId: '11.22.0_2', digest: 'sha256:' + 'a'.repeat(64) }
+  assert.ok(sameAssets(start, checkpoint(start, 'end')))
+  assert.ok(!sameAssets(start, { ...start, datasetId: 'other' }))
+  assert.ok(!sameAssets(start, { ...start, digest: 'sha256:' + 'b'.repeat(64) }))
+  assert.ok(!sameAssets(null, null))
+  assert.ok(!checkpoint({ ...start, datasetId: '/private' }))
+})
+
+test('失败快照记录本场的窗口状态和故障请求，收尾进度单列', () => {
+  const receipt = { runId: 'run', phase: 'headers', owner: { ...current, runId: undefined }, expectedStall: true }
+  const rows = [
+    { ...current, event: 'selection.requested', payload: {} },
+    { ...current, event: 'fault.hit', payload: { logicalRequestId: '4-1' } },
+    { ...current, event: 'request.start', payload: { logicalRequestId: '4-1', requestId: '4-1:2', outcome: 'pending' } },
+    { ...current, event: 'request.end', payload: { logicalRequestId: '4-2', requestId: '4-2:1', outcome: 'completed' } },
+    { ...current, producer: 'renderer', event: 'heartbeat', payload: { visibility: 'visible' } },
+  ]
+  const { failureSnapshot } = freezeFailure(receipt, rows)
+  assert.equal(failureSnapshot.visibility, 'visible')
+  assert.equal(failureSnapshot.requestId, '4-1:2')
+  assert.equal(failureSnapshot.outcome, 'pending')
+})
+
+test('等待注入期间出现同场解析失败会中断，不能等到外层超时或被迟到的命中覆盖', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ui-fault-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const failed = { ...current, event: 'load.stage', payload: { stage: 'failed', stageAtFailure: 'replay-parse', code: 'LOAD_TIMEOUT' } }
+  appendFileSync(join(dir, 'events.ndjson'), [failed, { ...current, event: 'fault.hit', payload: {} }]
+    .map(row => JSON.stringify(row) + '\n').join(''))
+  const events = journal(dir, current.runId)
+  events.guard(current, 0)
+  await assert.rejects(events.wait(0, 'fault.hit', belongsTo(current), 500), error => error.signal?.payload.code === 'LOAD_TIMEOUT')
 })

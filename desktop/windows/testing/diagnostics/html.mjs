@@ -90,7 +90,20 @@ function sceneDetails(s, index) {
   </details>`
 }
 
-function renderRun(run, index) {
+function interactionDetails(run, link) {
+  if (!run.evidenceCoverage) return run.interaction ? '<p>交互诊断为旧格式，未采集</p>' : ''
+  const f = run.primaryFailure, fault = run.faultStatus, c = run.evidenceCoverage
+  const progress = f ? f.lastValidProgress : run.scenes.at(-1)?.lastProgress
+  return `<h3>交互诊断</h3>
+    ${f ? `<p>首发失败　${esc(f.assertionId)} · ${esc(f.stage)} · ${esc(f.code)} · ${esc(f.observed)} · ${esc(run.diagnosis)}</p>` : ''}
+    <p>故障　${esc(fault.reach)} · ${esc(fault.logicalRequestId)} · 释放来源 ${esc(fault.source)}</p>
+    <p>最后有效推进　${num(progress?.elapsedReplaySec)} 秒 · 提交序号 ${esc(progress?.renderSequence)}
+    ${f ? ' · 失败后观测 ' + num(run.afterFailure.elapsedReplaySec) + ' 秒' : ''}</p>
+    <p>原始缺口 ${c.sourceGap ? '有' : '无'} · 白名单省略 ${c.projectionOmitted} · 预算裁剪 ${c.budgetDropped} · 关键记录 ${c.essentialAnchorMissing ? '缺失' : '已保留'}
+    ${link ? '<a href="interaction.ndjson">查看事件摘录</a>' : ''}</p>`
+}
+
+function renderRun(run, index, runs) {
   const cfg = run.settings, last = run.scenes.at(-1)
   const failed = run.requests.filter(r => r.outcome !== 'completed')
   const max = Math.max(1, ...run.scenes.map(s => s.metrics.privateCommitBytes.stable.p50 ?? 0))
@@ -102,6 +115,7 @@ function renderRun(run, index) {
     ['停止时在途请求', run.pending.length], ['降级资源', issues], ['事件记录缺口', run.gapCount]].map(([k, v]) => `<div><small>${k}</small><b>${label(v)}</b></div>`).join('')}</div>
   ${run.reason || run.gapCount ? `<div class="notice">${last ? '第 ' + last.selectionId + ' 场 · ' : ''}${label(run.reason ?? '记录不完整')}　${label(run.fault ?? '')}
     ${run.gaps.map(g => esc(g.reason)).join(' · ')}</div>` : ''}
+  ${interactionDetails(run, runs.length === 1)}
   ${run.pending.length ? requestTable(run.pending) : ''}
   <h3>逐场播放与资源趋势</h3>
   <p>稳定窗口取相对回放时钟 [5, 15) 秒。柱长表示进程树私有提交中位数，横向滚动可查看全部指标。</p>

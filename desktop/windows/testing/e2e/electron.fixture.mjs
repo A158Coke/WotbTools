@@ -5,8 +5,8 @@ import { once } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { readJson } from '../config.mjs'
 import { atomicJson, isolatedEnv } from '../isolation.mjs'
-import { journal, ownsElectron } from './journal.mjs'
-import { capture, diagnostics, failureContext, listening } from './artifacts.mjs'
+import { journal, ownsElectron, bounded } from './journal.mjs'
+import { capture, diagnostics, freezeFailure, listening, checkpoint, sameAssets } from './artifacts.mjs'
 
 const require = createRequire(import.meta.url)
 const sameDirectory = (actual, expected) => realpathSync.native(actual) === realpathSync.native(expected)
@@ -67,7 +67,6 @@ async function startup(app, page, dir, events, setup, receipt) {
   const os = journal(dir, setup.runId, 'process-samples.ndjson')
   await os.wait(0, 'process.sample', row => ownsElectron(row.payload, contract), 60000)
   atomicJson(join(dir, 'startup-contract.json'), contract)
-  return contract
 }
 
 async function confirmExit(app) {
@@ -84,7 +83,10 @@ export async function withElectron(perform) {
   const { internalBuild, name, software } = setup.interaction
   const events = journal(dir, setup.runId)
   const receipt = { schemaVersion: 1, runId: setup.runId, name, outcome: 'failed', phase: 'startup' }
-  let app, page, contract, logs = []
+  receipt.idleMs = setup.task.timeouts.progressIdleMs
+  const compare = ['select-while-loading', 'select-after-ready'].includes(name)
+  receipt.assetCheck = { end: compare ? 'unavailable' : 'not-applicable' }
+  let app, page, failure, logs = []
   try {
     app = await electron.launch({
       executablePath: join(internalBuild, 'runtime/electron.exe'),
@@ -96,31 +98,58 @@ export async function withElectron(perform) {
     page = await app.firstWindow({ timeout: 30000 })
     logs = diagnostics(page)
     page.setDefaultTimeout(15000)
-    contract = await startup(app, page, dir, events, setup, receipt)
+    await startup(app, page, dir, events, setup, receipt)
     receipt.phase = 'interaction'
     if (name === 'worker-exit') {
       atomicJson(join(dir, 'worker-exit.json'), { intentional: true, workerPid: process.pid })
       process.exit(86)
     }
     const files = readJson(join(dir, 'input-map.private.json'))
+    if (compare) {
+      receipt.phase = 'asset-start'
+      const event = await events.wait(0, 'asset.version', () => true, 10000)
+      receipt.assetCheck.start = checkpoint(event.payload, 'start', event.utc)
+      expect(receipt.assetCheck.start).toBeTruthy()
+    }
     await perform({ page, events, receipt, files, dir, software })
+    if (compare) {
+      receipt.phase = 'asset-end'
+      delete receipt.assertion
+      const version = await bounded(performance.now() + 8000, () => page.evaluate(async () => {
+        const response = await fetch('/agent-assets/version.json', { cache: 'no-store', signal: AbortSignal.timeout(6000) })
+        if (!response.ok) return null
+        const { dataset_id, content_digest } = await response.json()
+        return { datasetId: dataset_id, digest: content_digest }
+      }))
+      receipt.assetCheck.end = checkpoint(version, 'end', new Date().toISOString())
+      expect(sameAssets(receipt.assetCheck.start, receipt.assetCheck.end)).toBe(true)
+    }
     receipt.outcome = 'passed'
   } catch (error) {
-    const records = events.since(0)
-    receipt.category = !contract || receipt.phase === 'asset-availability' ? 'environment-failure' : 'product-failure'
+    events.guard(null)
+    let records
+    try { records = events.since(0) } catch { records = events.snapshot() }
+    failure = freezeFailure(receipt, records, error.signal)
+    receipt.category = receipt.diagnosis === 'undetermined' ? 'undetermined' : receipt.diagnosis + '-failure'
     const interrupted = records.some(r => r.event === 'diagnostic.gap' ||
       (r.producer === 'supervisor' && r.event === 'run.stopping' && r.payload.outcome === 'incomplete-evidence'))
     if (receipt.phase === 'load-stages' || interrupted) receipt.category = 'incomplete-evidence'
-    else if (page && await page.getByTestId('scene3d-unsupported').isVisible().catch(() => false)) receipt.category = 'unsupported'
-    else if (setup.task.fault && !records.some(r => r.event === 'fault.hit')) receipt.category = 'environment-failure'
+    else if (page && await bounded(performance.now() + 1000,
+      () => page.getByTestId('scene3d-unsupported').isVisible()).catch(() => false)) receipt.category = 'unsupported'
+
     receipt.failureType = error.name === 'TimeoutError' ? 'timeout' : 'assertion'
     if (['listener-timeout', 'listener-query-failed'].includes(error.code)) receipt.failureType = error.code
     throw error
   } finally {
     if (receipt.outcome !== 'passed' || receipt.expectedStall) {
-      const detail = { ...receipt, ...failureContext(events.since(0)), logs, image: await capture(page, dir, 'failure') }
+      const context = failure ?? freezeFailure(receipt, events.since(0))
+      const detail = { ...receipt, ...context, logs: logs.slice(), image: await bounded(performance.now() + 4000,
+        () => capture(page, dir, 'failure')).catch(() => ({ unavailable: 'capture-deadline' })) }
       if (receipt.expectedStall) detail.category = 'controlled-stall'
-      atomicJson(join(dir, 'failure.json'), detail)
+      try { atomicJson(join(dir, 'failure.json'), detail) } catch {
+        receipt.outcome = 'failed'
+        receipt.evidenceError = 'failure-write'
+      }
     }
     atomicJson(join(dir, 'control/ui-result.json'), receipt)
     if (app) await confirmExit(app)
