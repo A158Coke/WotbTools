@@ -165,9 +165,13 @@ describe('播放时钟与速度档位（对齐上游的纯函数入口）', () =
   })
 
   it('onResize 单画布取整尺寸 + 置脏重绘（#827 F3: Integration Contract（无注入点）；宿主闭包函数）', () => {
-    const resize = src.slice(src.indexOf('function onResize'), src.indexOf('function onScenePointerDown'))
+    const resizeStart = src.indexOf('function onResize')
+    const nextFunction = src.indexOf('\n  function ', resizeStart + 1)
+    const resize = src.slice(resizeStart, nextFunction === -1 ? undefined : nextFunction)
     expect(resize).toMatch(/const w = Math\.max\(1, Math\.round\(container\.clientWidth\)\);/)
     expect(resize).toMatch(/renderer\.setSize\(w, h\);/)
+    expect(resize).toMatch(/waterReflectionRefresh\.schedule\(\);/)
+    expect(resize).not.toMatch(/requestWaterReflectionRefresh\(\);/)
     expect(resize).toMatch(/invalidate\(\);/)
     expect(resize).not.toMatch(/labelRenderer/)
   })

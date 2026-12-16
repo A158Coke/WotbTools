@@ -37,7 +37,7 @@ vi.mock('vue-i18n', () => ({
 }))
 
 
-vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app' }))
+vi.mock('../platform/screenForm.js', () => ({ forcedLandscapeDevice: async () => 'android-phone-app', isIosDevice: () => false }))
 
 
 vi.mock('../data/mapImages', () => ({

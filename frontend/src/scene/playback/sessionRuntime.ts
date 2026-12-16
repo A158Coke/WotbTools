@@ -53,6 +53,7 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
     S.mapWorld.resetMapLighting();
     S.battle.dispose();
     S.pickReporter.dispose({ scene: S.scene, disposeObject3D });
+    S.cancelWaterReflectionRefresh?.();
     S.waterReflection.dispose();
     S.mapParticleDepth.dispose();
     disposeSunShadow(S.sunLight);
@@ -105,9 +106,11 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
     S.detachContextEvents?.()
     S.detachContextEvents = undefined
     S.gpu?.detach()
+    S.cancelWaterReflectionRefresh?.()
     ;(S.vehicles as { disposeCacheAll?: () => void }).disposeCacheAll?.()
     S.sizeObserver?.disconnect()
-    removeEventListener('resize', S.onResize)
+    if (S.resizeScheduler) removeEventListener('resize', S.resizeScheduler.schedule)
+    S.resizeScheduler?.dispose()
     const renderer = S.renderer
     if (renderer) {
       renderer.domElement.removeEventListener('pointerdown', S.cameraRuntime.onScenePointerDown)
@@ -121,7 +124,7 @@ export function installSessionRuntime(S: ReturnType<typeof installTransport>, re
     }
     Object.assign(S, { renderer: null, rendererCaps: null, scene: undefined, camera: undefined,
       controls: undefined, clock: undefined, raycaster: undefined, hemiLight: null, sunLight: null,
-      sizeObserver: null, dynResCtl: null })
+      sizeObserver: null, resizeScheduler: null, dynResCtl: null })
     clearSessionDebugGlobals(S.DEBUG)
     if (S.DEBUG && S.destroyed) {
       delete (window as Window & { __waterReflection?: unknown }).__waterReflection

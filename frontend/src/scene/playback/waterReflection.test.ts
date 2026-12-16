@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { createWaterReflection, mirrorCameraForPlane } from './waterReflection.js'
+import { createTrailingRefresh } from './resizeScheduler.js'
+import { createWaterReflectionRuntime } from './waterReflectionRuntime.js'
 import { QUALITY_PRESETS } from './quality.js'
 
 function camera(pos: THREE.Vector3, target: THREE.Vector3): THREE.PerspectiveCamera {
@@ -82,6 +84,54 @@ function sceneWith(meshes: THREE.Object3D[]) {
   for (const m of meshes) scene.add(m)
   return scene
 }
+
+describe('water target resizing', () => {
+  it.each(['high', 'ultra'])('retains %s targets through animated frames and replaces them once after settling', quality => {
+    vi.useFakeTimers()
+    const meshes = [waterMesh(true)]
+    const scene = sceneWith(meshes)
+    const cam = camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3())
+    const renderer = fakeRenderer()
+    const targets = new Set<{ height: number }>()
+    const disposed = vi.fn()
+    vi.mocked(renderer.setRenderTarget).mockImplementation(target => {
+      if (!target || targets.has(target)) return
+      targets.add(target)
+      target.addEventListener('dispose', disposed)
+    })
+    const refresh = createTrailingRefresh({ run: () => water.requestRefresh() })
+    const water = createWaterReflectionRuntime({
+      getWaterMeshes: () => meshes, getWaterLevel: () => 0, getExcludedRoots: () => [],
+      deferTargetResize: refresh.pending, qualityKey: () => quality, debug: false,
+    })
+    const passes = quality === 'ultra' ? 2 : 1
+    try {
+      water.update(renderer, scene, cam)
+      for (let h = 580; h >= 400; h -= 20) {
+        renderer.getDrawingBufferSize = v => v.set(800, h)
+        refresh.schedule()
+        vi.advanceTimersByTime(16)
+        water.update(renderer, scene, cam)
+      }
+      expect(renderer.render.mock.calls.length).toBeGreaterThan(passes)
+      expect(targets.size).toBe(passes)
+      expect(disposed).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(104)
+      water.update(renderer, scene, cam)
+      expect(targets.size).toBe(2 * passes)
+      expect([...targets].slice(passes).map(t => t.height)).toEqual(Array(passes).fill(200))
+      expect(disposed).toHaveBeenCalledTimes(passes)
+      refresh.schedule()
+      quality = 'low'
+      water.apply()
+      expect(disposed).toHaveBeenCalledTimes(2 * passes)
+    } finally {
+      refresh.cancel()
+      water.dispose()
+      vi.useRealTimers()
+    }
+  })
+})
 
 describe('Ultra water refraction', () => {
   it('captures scene color and depth from the main camera, switches to opaque water, and releases on downgrade', () => {

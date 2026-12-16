@@ -217,6 +217,7 @@ tbody tr.t2 td { background: color-mix(in oklab, var(--color-team-enemy) 8%, var
   .page-fill > * { flex: none; }
   .page-fill [data-scroll-id] { flex: 1 1 0; min-block-size: 0; min-inline-size: 0; overflow: auto; overscroll-behavior: contain; }
 
+  html.desktop-shell[data-pb-pseudo-fullscreen] #app > .app-main,
   html.desktop-shell:has(:is(.dialog, .sheet)[data-state="open"]) #app > .app-main,
   html.desktop-shell:has(:is(.dialog, .sheet)[data-state="open"]) .page-fill [data-scroll-id] { overflow: hidden; }
 }

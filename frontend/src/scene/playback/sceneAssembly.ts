@@ -20,6 +20,7 @@ import { createBaseMarkers } from './bases.js'
 import { createSpawnMarkers } from './spawns.js'
 import type { PlaybackHost as Host } from './sceneHost.js'
 import { requireSceneValue } from './sceneHost.js'
+import { createTrailingRefresh } from './resizeScheduler.ts'
 
 export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>, ready: () => Host) {
   const bindings = {
@@ -40,6 +41,14 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     clampOrbitCameraToTerrain,
     clampCameraTarget,
   }
+  const waterReflectionRefresh = createTrailingRefresh({
+    run: () => {
+      const host = ready()
+      if (!host.renderer) return
+      host.requestWaterReflectionRefresh()
+      host.invalidate()
+    },
+  })
 
   const logicalViewport = new THREE.Vector2();
   const getViewportSize = () => {
@@ -74,6 +83,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     S.controls = core.controls; S.clock = core.clock; S.raycaster = core.raycaster;
     S.rendererCaps = core.rendererCaps;
     S.sizeObserver = core.sizeObserver;
+    S.resizeScheduler = core.resizeScheduler;
     S.perfProbe?.attachRenderer?.(S.renderer);
     S.gpu?.attach(S.renderer);
     S.cameraRuntime.applyMobileTouchControls();
@@ -91,7 +101,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
     applyViewComposition(S.camera, w, h);
     S.renderer.setSize(w, h);
     S.session?.resumeSettings();
-    S.requestWaterReflectionRefresh();
+    waterReflectionRefresh.schedule();
     S.invalidate();
   }
   const pickReporter = createPickReporter();
@@ -139,6 +149,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
   });
 
   const waterReflection = createWaterReflectionRuntime({
+    deferTargetResize: waterReflectionRefresh.pending,
     getWaterMeshes: () => mapWorld.waterMeshes(),
     getWaterLevel: () => mapWorld.waterLevel(),
     getExcludedRoots: () => [
@@ -372,7 +383,9 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
 
   return Object.assign(S, bindings, {
     getViewportSize, pickReporter, pickCtx, mapWorld, waterReflection,
-    applyQualityFeatures, requestWaterReflectionRefresh, vehicles, battleMarkers, tread,
+    applyQualityFeatures, requestWaterReflectionRefresh,
+    cancelWaterReflectionRefresh: waterReflectionRefresh.cancel,
+    vehicles, battleMarkers, tread,
     battle, annotationScene, labels, bases, spawnMarkers,
     cameraTerrainClamp, cameraRuntime,
   })

@@ -3,6 +3,7 @@ import { createWaterReflection, type WaterReflection } from './waterReflection.j
 import { qualityFeatures } from './quality.js'
 
 export interface WaterReflectionRuntimeDeps {
+  deferTargetResize: () => boolean
   getWaterMeshes: () => Object3D[] | null | undefined
   getWaterLevel: () => number | null | undefined
   getExcludedRoots: () => Array<Object3D | null | undefined>
@@ -21,6 +22,7 @@ export interface WaterReflectionRuntime {
 export function createWaterReflectionRuntime(deps: WaterReflectionRuntimeDeps): WaterReflectionRuntime {
   const initial = qualityFeatures(deps.qualityKey()).water
   const reflection = createWaterReflection({
+    deferTargetResize: deps.deferTargetResize,
     getWaterMeshes: deps.getWaterMeshes,
     getWaterLevel: deps.getWaterLevel,
     getExcludedRoots: deps.getExcludedRoots,

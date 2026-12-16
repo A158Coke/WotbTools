@@ -395,6 +395,34 @@ async function main() {
       console.log(`[PASS] map-3d-${scenario.name} fullscreen and restore hit targets`)
     }
 
+    await page.emulate({ width: 844, height: 390, touch: true })
+    await page.client.send('Emulation.setUserAgentOverride', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+    }, page.sessionId)
+    await openMapPreview(page, origin)
+    const before = await page.probe(() => {
+      window.scrollTo(0, 180)
+      return window.scrollY
+    })
+    if (before <= 0) throw new Error('iOS scroll restoration requires a scrolled map')
+    await page.evaluate(`document.querySelector('[data-testid="map-2d-fullscreen"]').click()`)
+    await page.waitFor(() => {
+      const el = document.querySelector('.map2d.pb-pseudo-fullscreen')
+      return !!el && !document.fullscreenElement && getComputedStyle(el).position === 'fixed'
+        && Math.abs(el.getBoundingClientRect().height - innerHeight) <= 1
+        && Math.abs(el.getBoundingClientRect().top) <= 1
+    }, { label: 'iOS pseudo fullscreen covers the viewport' })
+    await page.evaluate(`document.querySelector('[data-testid="map-2d-fullscreen"]').click()`)
+    await page.animationsSettled()
+    const after = await page.probe(() => ({
+      locked: !!document.querySelector('[data-pb-pseudo-fullscreen], .pb-pseudo-fullscreen'),
+      offset: window.scrollY,
+    }))
+    if (after.locked || Math.abs(after.offset - before) > 1) {
+      throw new Error(`iOS scroll restoration failed from ${before}: ${JSON.stringify(after)}`)
+    }
+    console.log(`[PASS] iPhone UA pseudo fullscreen restored scrollY=${before}`)
+
     if (page.consoleErrors.length) {
       console.error('page console errors:', page.consoleErrors)
       failed++

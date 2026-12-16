@@ -13,7 +13,7 @@ vi.mock('../composables/usePlatformBridge.js', () => ({
   },
 }))
 
-import { __resetForcedLandscapeDeviceForTest, forcedLandscapeDevice, isIphoneSafari, setNativeOrientationLock } from './screenForm.js'
+import { __resetForcedLandscapeDeviceForTest, forcedLandscapeDevice, isIosDevice, isIphoneSafari, setNativeOrientationLock } from './screenForm.js'
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
 const IPAD = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
@@ -31,6 +31,13 @@ describe('forced landscape device', () => {
   it('only iPhone Safari counts on the web: iPad (both UAs), Android browsers and desktops never force', () => {
     expect(isIphoneSafari(IPHONE)).toBe(true)
     for (const ua of [IPAD, IPAD_DESKTOP, ANDROID_CHROME, DESKTOP]) expect(isIphoneSafari(ua)).toBe(false)
+  })
+
+  it('isIosDevice covers iPhone, iPad, iPod and iPadOS desktop UAs', () => {
+    for (const ua of [IPHONE, IPAD]) expect(isIosDevice(ua)).toBe(true)
+    expect(isIosDevice(IPAD_DESKTOP, 2)).toBe(true)
+    expect(isIosDevice(IPAD_DESKTOP, 1)).toBe(false)
+    for (const ua of [ANDROID_CHROME, DESKTOP]) expect(isIosDevice(ua, 5)).toBe(false)
   })
 
   it('iPhone Safari is detected from the UA, independent of the viewport', async () => {

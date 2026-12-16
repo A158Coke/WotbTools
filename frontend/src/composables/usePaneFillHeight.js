@@ -1,4 +1,5 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { isElementFullscreen } from '../shared/fullscreen.js'
 import { getScrollRoot } from '../shared/scrollRoot.js'
 
 export function bottomSafeAreaHeight(doc = typeof document !== 'undefined' ? document : null) {
@@ -18,7 +19,7 @@ export function usePaneFillHeight(targetRef) {
     const el = targetRef.value
     if (!el) return
     const viewportH = window.visualViewport?.height || window.innerHeight
-    if (typeof document !== 'undefined' && document.fullscreenElement === el) {
+    if (isElementFullscreen(el)) {
       height.value = `${Math.floor(viewportH)}px`
       return
     }
@@ -49,7 +50,8 @@ export function usePaneFillHeight(targetRef) {
     }
     window.addEventListener('resize', measure)
     document.addEventListener('fullscreenchange', measure)
-    window.visualViewport?.addEventListener?.('resize', measure)
+    window.visualViewport?.addEventListener?.('resize', scheduleMeasure)
+    window.visualViewport?.addEventListener?.('scroll', scheduleMeasure)
   })
   onBeforeUnmount(() => {
     cancelAnimationFrame(frame)
@@ -57,7 +59,8 @@ export function usePaneFillHeight(targetRef) {
     observer = null
     window.removeEventListener('resize', measure)
     document.removeEventListener('fullscreenchange', measure)
-    window.visualViewport?.removeEventListener?.('resize', measure)
+    window.visualViewport?.removeEventListener?.('resize', scheduleMeasure)
+    window.visualViewport?.removeEventListener?.('scroll', scheduleMeasure)
   })
 
   return { height, measure }

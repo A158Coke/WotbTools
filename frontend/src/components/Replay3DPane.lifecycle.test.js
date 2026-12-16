@@ -404,6 +404,7 @@ describe('Replay3DPane 3D annotation wiring', () => {
   it('统一回放面板：3D 根带 transport-docked，播放条在舞台下方通栏（源码守卫）', () => {
     const src = readFileSync(resolve(here, 'Replay3DPane.vue'), 'utf8')
     expect(src).toContain('class="pb-root playback-workspace transport-docked"')
+    expect(src).toContain("'pb-pseudo-fullscreen': pseudoFullscreen")
     const css = [
       readFileSync(resolve(here, '../styles/playback-workspace.css'), 'utf8'),
       readFileSync(resolve(here, '../styles/playback-workspace-3d.css'), 'utf8'),
@@ -416,6 +417,8 @@ describe('Replay3DPane 3D annotation wiring', () => {
     expect(docked).toContain('padding: 0')
     const collapsed = /\.pb-root\.playback-workspace\.transport-docked:not\(\.portrait-flow\) > \.controls\.controls-docked \{([\s\S]*?)\}/.exec(css)?.[1] ?? ''
     expect(collapsed).toContain('inline-size: fit-content')
+    expect(css).toContain('.pb-root.playback-workspace.pb-pseudo-fullscreen')
+    expect(css).toContain('100dvh')
   })
 
   it('非 3D Tab（active=false）切场 A → B → A 清理旧场并清空 startedFile，绝不后台暗中启动 3D 加载', async () => {

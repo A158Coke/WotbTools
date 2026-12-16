@@ -46,9 +46,6 @@ vi.mock('../scene/webglSupport.js', () => ({
 vi.mock('../composables/useSceneFlyControls.ts', () => ({
   useSceneFlyControls: () => ({ stopLoop: vi.fn(), flySpeedIndex: () => 1 }),
 }))
-vi.mock('../composables/usePlaybackFullscreen.ts', () => ({
-  usePlaybackFullscreen: () => ({ isFullscreen: ref(false), fullscreenSupported: false, toggleFullscreen: vi.fn() }),
-}))
 vi.mock('../composables/usePlaybackPhoneForm.ts', () => {
   const isPhone = ref(false)
   return { usePlaybackPhoneForm: () => ({ isPhone }), __phoneForm: { isPhone } }
@@ -63,6 +60,8 @@ vi.mock('../composables/usePlaybackTransport.ts', () => ({
 vi.mock('./Scene3DStatus.vue', () => ({ default: { template: '<div class="s3d-stub" />' } }))
 vi.mock('./AnnotationToolbar.vue', () => ({ default: { template: '<div class="at-stub" />' } }))
 
+import MapPreview2DPane from './MapPreview2DPane.vue'
+import { mapImages } from '../data/mapImages.js'
 import MapPreview3DPane from './MapPreview3DPane.vue'
 import { uiProfile } from '../composables/useUiProfile.js'
 import { afterEach } from 'vitest'
@@ -88,6 +87,47 @@ beforeEach(() => {
   scene.initPlayback.mockClear()
   scene.api.loadMapOnly.mockClear()
   scene.api.destroy.mockClear()
+})
+
+it('iOS 地图 2D → 3D → 2D 切换在保留两个 pane 时释放旧全屏并恢复滚动', async () => {
+  vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (iPhone)', maxTouchPoints: 5 })
+  vi.stubGlobal('scrollY', 180)
+  const restores = []
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation((x, y) => {
+    restores.push([x, y, !!document.querySelector('.pb-pseudo-fullscreen'),
+      document.documentElement.hasAttribute('data-pb-pseudo-fullscreen'), document.body.style.position])
+  })
+  let wrapper
+  try {
+    wrapper = mount({
+      components: { MapPreview2DPane, MapPreview3DPane },
+      props: ['mode'],
+      setup: () => ({ basemap: { kind: 'bundled', image: mapImages.erlenberg } }),
+      template: `<div>
+        <MapPreview3DPane v-show="mode === '3d'" :active="mode === '3d'" :map-id="6" map-key="erlenberg" />
+        <MapPreview2DPane v-show="mode === '2d'" :active="mode === '2d'" :basemap="basemap" map-key="erlenberg" />
+      </div>`,
+    }, {
+      props: { mode: '2d' }, attachTo: document.body,
+      global: { mocks: { $t: k => k }, stubs: { BattleMap: true } },
+    })
+    await flushPromises()
+    for (const mode of ['2d', '3d']) {
+      const pane = wrapper.get(`[data-testid="map-${mode}-pane"]`)
+      await pane.get(`[data-testid="map-${mode}-fullscreen"]`).trigger('click')
+      expect(pane.classes()).toContain('pb-pseudo-fullscreen')
+      expect(document.body.style.position).toBe('fixed')
+      await wrapper.setProps({ mode: mode === '2d' ? '3d' : '2d' })
+      await flushPromises()
+      expect(pane.classes()).not.toContain('pb-pseudo-fullscreen')
+      expect(document.body.style.position).toBe('')
+      expect(restores.splice(0)).toEqual([[0, 180, false, false, '']])
+    }
+  } finally {
+    wrapper?.unmount()
+    scrollTo.mockRestore()
+    vi.unstubAllGlobals()
+  }
 })
 
 describe('MapPreview3DPane 首次激活生命周期', () => {

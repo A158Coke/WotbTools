@@ -4,6 +4,7 @@ export const WATER_REFLECTION_SCALE = 0.5
 const CLIP_BIAS = 0.003
 
 export interface WaterReflectionOptions {
+  deferTargetResize?: () => boolean
   getWaterMeshes: () => THREE.Object3D[] | null | undefined
   getWaterLevel: () => number | null | undefined
   scale?: number
@@ -85,6 +86,7 @@ export function mirrorCameraForPlane(
 }
 
 export function createWaterReflection({
+  deferTargetResize,
   getWaterMeshes,
   getWaterLevel,
   getExcludedRoots,
@@ -98,6 +100,7 @@ export function createWaterReflection({
   let rtScale = scale
   let updateInterval = Math.max(1, Math.floor(intervalFrames) || 1)
   let target: THREE.WebGLRenderTarget | null = null
+  let targetScale = scale
   let targetW = 0
   let targetH = 0
   const virtualCamera = new THREE.PerspectiveCamera()
@@ -205,6 +208,10 @@ export function createWaterReflection({
   }
 
   function ensureTarget(renderer: THREE.WebGLRenderer): void {
+    // Scheduled renders and explicit refreshes can both run during the animation.
+    // Reuse both water passes' dimensions unless the quality scale changed.
+    if (target && targetScale === rtScale && deferTargetResize?.()) return
+    targetScale = rtScale
     const size = renderer.getDrawingBufferSize(_drawingSize)
     const factor = THREE.MathUtils.clamp(rtScale, 0.25, 1)
     const w = Math.max(64, Math.floor(size.x * factor))

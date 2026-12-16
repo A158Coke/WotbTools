@@ -8,6 +8,16 @@ export function isIphoneSafari(userAgent: string): boolean {
   return /\biPhone\b/.test(userAgent) && !/\biPad\b/.test(userAgent)
 }
 
+/**
+ * iPhone / iPad / iPod, including iPadOS desktop-mode UAs
+ * (`Macintosh` + touch points > 1). Choose the in-app overlay even when
+ * the browser exposes a native fullscreen API.
+ */
+export function isIosDevice(userAgent: string, maxTouchPoints = 0): boolean {
+  if (/\biPhone\b|\biPad\b|\biPod\b/.test(userAgent)) return true
+  return /\bMacintosh\b/.test(userAgent) && maxTouchPoints > 1
+}
+
 let cached: Promise<ForcedLandscapeDevice> | null = null
 
 async function detect(): Promise<ForcedLandscapeDevice> {

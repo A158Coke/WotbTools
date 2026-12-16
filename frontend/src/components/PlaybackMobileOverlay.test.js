@@ -94,6 +94,24 @@ describe('PlaybackMobileOverlay', () => {
     expect(wrapper.classes()).not.toContain('pb-mobile-overlay-visible')
   })
 
+  it('reveals transient controls from an in-app pseudo fullscreen root', async () => {
+    const root = document.createElement('div')
+    root.className = 'pb-pseudo-fullscreen'
+    document.body.appendChild(root)
+    const wrapper = mount(PlaybackMobileOverlay, {
+      props: { fullscreen: true },
+      slots: { default: '<button>Controls</button>' },
+    })
+    expect(wrapper.classes()).not.toContain('pb-mobile-overlay-visible')
+
+    root.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.classes()).toContain('pb-mobile-overlay-visible')
+    expect(wrapper.classes()).toContain('pb-mobile-overlay-transient')
+    wrapper.unmount()
+    root.remove()
+  })
+
   it('tracks mobile breakpoint changes during fullscreen and clears stale overlay state', async () => {
     Object.defineProperty(document, 'fullscreenElement', {
       configurable: true,

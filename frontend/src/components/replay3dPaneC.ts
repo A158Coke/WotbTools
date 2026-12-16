@@ -1,10 +1,12 @@
 import type { SceneHostOptions } from '../scene/playback/sceneHost.js'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { cumulativeStatsAtV2, healthDisplayAt, lifeAt, positionAtV2, positionCoveredAtV2 } from '../utils/battlePlaybackV2.ts'
 import { detailsDamageLogAtV2 } from '../utils/playbackDetails.js'
 import { Feature } from '../app/featureCapabilities.js'
 import { usePlaybackFullscreen } from '../composables/usePlaybackFullscreen.js'
+import { isElementFullscreen } from '../shared/fullscreen.js'
 import { SHELL_CHROME_KEY } from '../shared/shellChrome.js'
 import { getScrollRoot } from '../shared/scrollRoot.js'
 import { initPlayback } from '../scene/playbackScene.js'
@@ -319,7 +321,7 @@ function measurePresentationBounds(): void {
   if (!root) return
   const pageStyle = getComputedStyle(document.documentElement)
   const header = parseFloat(pageStyle.getPropertyValue('--header-h')) || 0
-  const full = document.fullscreenElement === root
+  const full = isElementFullscreen(root)
   const scrollRoot = full ? null : getScrollRoot()
   const scrollRootH = scrollRoot && scrollRoot.clientHeight > 0 ? scrollRoot.clientHeight : 0
   const viewportH = scrollRootH || window.visualViewport?.height || window.innerHeight
@@ -378,8 +380,9 @@ watch([rootEl, controlsEl, hudEl], (elements, previous) => {
   measurePresentationBounds()
 }, { flush: 'post' })
 
-const { isFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, exitOwnedFullscreen } = usePlaybackFullscreen({
+const { isFullscreen, pseudoFullscreen, fullscreenSupported, toggleFullscreen, unlockOrientation, exitOwnedFullscreen } = usePlaybackFullscreen({
   target: () => rootEl.value,
+  preferPseudo: true,
   hostsNav: true,
   isPhone: S.isPhone,
   isActive: () => props.active,
@@ -441,10 +444,9 @@ watch([() => props.active, () => props.autoStartUserId, () => autoStart.enabled.
 
 function onViewportResize(): void { syncScrollRootObserver(); measurePresentationBounds() }
 const shellChrome = inject(SHELL_CHROME_KEY, null)
-watch(() => shellChrome?.immersive.value, () => nextTick(() => { syncScrollRootObserver(); measurePresentationBounds() }))
-watch(isFullscreen, () => nextTick(() => { syncScrollRootObserver(); measurePresentationBounds() }))
-onMounted(() => window.addEventListener('resize', onViewportResize))
-onBeforeUnmount(() => window.removeEventListener('resize', onViewportResize))
+watch([() => shellChrome?.immersive.value, isFullscreen], () => nextTick(onViewportResize))
+useEventListener(window, 'resize', onViewportResize)
+useEventListener(() => window.visualViewport, ['resize', 'scroll'], onViewportResize)
   Object.assign(S, {
     selectedTrack,
     selectedLife,
@@ -481,6 +483,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', onViewportResize))
     measurePresentationBounds,
     observeLaneBounds,
     isFullscreen,
+    pseudoFullscreen,
     fullscreenSupported,
     toggleFullscreen,
     unlockOrientation,
