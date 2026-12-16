@@ -3,7 +3,8 @@ param(
   [Parameter(Mandatory)][string]$Executable,
   [Parameter(Mandatory)][string]$Entry,
   [Parameter(Mandatory)][string]$TaskFile,
-  [switch]$Playwright
+  [switch]$Playwright,
+  [switch]$WaitForExitAck
 )
 $ErrorActionPreference = 'Stop'
 $owner = [Diagnostics.Process]::GetProcessById($Supervisor)
@@ -29,6 +30,12 @@ try {
   while (-not $watch.IsCompleted -and -not $owner.HasExited) {
     if ($client.WaitForExit(100)) {
       [Console]::WriteLine((@{kind='exited'; exitCode=$client.ExitCode} | ConvertTo-Json -Compress))
+      # Closing a kill-on-close Job also tears down the sampler pipe. The
+      # controlled exit must reach the supervisor first, on a separate pipe.
+      if ($WaitForExitAck) {
+        [Console]::Out.Flush()
+        if (!$watch.Wait(5000) -or $watch.Result -ne 'close') { throw 'Missing worker exit acknowledgment' }
+      }
       break
     }
   }

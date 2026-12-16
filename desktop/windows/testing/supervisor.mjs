@@ -99,7 +99,9 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
     writer.local('run.stopping', { ...terminal, lastProgress: status.lastProgress }, selected?.owner)
     snapshot()
     pulse(reason === 'host-disconnected' || reason === 'sample-target-exited')
-    channel?.send({ action: 'shutdown', reason: reason ?? outcome, waitForSampler: !!drainPhase })
+    if (reason !== 'worker-exit') {
+      channel?.send({ action: 'shutdown', reason: reason ?? outcome, waitForSampler: !!drainPhase })
+    }
   }
   function fatal(error) {
     if (finalizing) return
@@ -354,6 +356,9 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       if (job && task.fault && !hit && terminal.code === 0) {
         terminal = { outcome: 'failed', reason: 'fault-not-hit', code: 2 }
       }
+      if (interaction?.name === 'worker-exit' && reason !== 'job-closed') {
+        writer.local('diagnostic.gap', { reason: 'worker-job-close-unconfirmed' })
+      }
       if (drainPhase) writer.local('diagnostic.gap', { reason: drainPhase + '-stop-unconfirmed' })
       if (!terminal.code && (!cleanup || exited !== 0 || reason !== 'job-closed' || writer.hasGap())) {
         terminal = { outcome: 'incomplete-evidence', reason: 'unclean-exit', code: 1 }
@@ -382,7 +387,15 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       job = message
       writer.local('job.started', message)
       ready({ runId, dir, status: path('status.json') })
-    } else if (message.kind === 'exited') exited = message.exitCode
-  }, finish, !!interaction)
+    } else if (message.kind === 'exited') {
+      exited = message.exitCode
+      if (interaction?.name === 'worker-exit') {
+        // Preserve any earlier failure. Acknowledge before Job teardown can
+        // turn the expected nonzero exit into a sampler disconnect.
+        if (!terminal && exited !== 0) stop('crashed', 'worker-exit')
+        closeJob()
+      }
+    }
+  }, finish, interaction)
   return done.promise
 }

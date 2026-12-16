@@ -5,12 +5,12 @@ const anchors = new Set([
   'asset.version', 'selection.requested', 'selection.committed', 'identity.verified', 'selection.cancelled',
   'fault.hit', 'fault.released', 'load.stage', 'frame.firstSubmitted', 'scene.environment', 'playback.started',
   'parse.started', 'parse.finished', 'timeline.changed', 'playback.seek', 'driver.failed', 'renderer.gone', 'run.stopping', 'interaction.finished',
-  'cleanup.disposed', 'cleanup.finished', 'sampler.finished', 'run.finished', 'diagnostic.gap',
+  'cleanup.disposed', 'cleanup.finished', 'sampler.finished', 'producer.disconnected', 'worker.gone', 'run.finished', 'diagnostic.gap',
 ])
 const recent = new Set(['heartbeat', 'load.span', 'frame.observed'])
-const codes = 'logicalRequestId stage stageAtFailure source reason kind status scope transport outcome mapKey visibility code datasetId'.split(' ')
-const numbers = 'renderSequence rangeRevision startRawSec endRawSec rawTimeSec elapsedReplaySec durationMs loadedBytes httpStatus transportAttempt capturedAt'.split(' ')
-const flags = 'playing sceneActive valid changed minimized visible focused cleanup hit'.split(' ')
+const codes = 'producer logicalRequestId stage stageAtFailure source reason kind status scope transport outcome mapKey visibility code datasetId'.split(' ')
+const numbers = 'exitCode renderSequence rangeRevision startRawSec endRawSec rawTimeSec elapsedReplaySec durationMs loadedBytes httpStatus transportAttempt capturedAt'.split(' ')
+const flags = 'partial playing sceneActive valid changed minimized visible focused cleanup hit'.split(' ')
 const hashes = 'expectedReplaySha256 observedReplaySha256 fingerprint digest'.split(' ')
 const code = value => typeof value === 'string' && /^[\w.-]{1,128}$/.test(value) ? value : null
 const sha = value => typeof value === 'string' && /^(?:sha256:)?[a-f0-9]{64}$/.test(value) ? value : null

@@ -10,7 +10,7 @@ import { hash, loadConfig, schedule } from './testing/config.mjs'
 import { validCommand } from './testing/contracts.mjs'
 import guards from './testing/observations.cjs'
 import runtime from './release/runtime.cjs'
-import { atomicJson } from './testing/isolation.mjs'
+import { atomicJson, launchJob } from './testing/isolation.mjs'
 
 test('按清单调度重复播放，公开任务只保留别名和摘要，启动前拒绝不完整输入', t => {
   const root = mkdtempSync(join(tmpdir(), 'automation-'))
@@ -168,3 +168,27 @@ test('Windows 读者持锁时写入有界失败，放锁后重试发布完整快
     assert.deepEqual(readdirSync(dir), ['status.json'])
     assert.equal((await exited)[0], 0)
   })
+
+test('受控 worker 退出后等待监督器确认，再关闭 Windows Job', { skip: process.platform !== 'win32', timeout: 30000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'worker-exit-'))
+  mkdirSync(join(dir, 'tmp'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const entry = join(dir, 'fixture.cjs')
+  writeFileSync(entry, `
+    const { existsSync } = require('node:fs')
+    setInterval(() => { if (existsSync('started')) process.exit(1) }, 25)
+    setTimeout(() => process.exit(2), 15000)
+  `)
+  const finished = Promise.withResolvers()
+  const exited = Promise.withResolvers()
+  const close = launchJob(dir, process.execPath, entry, message => {
+    if (message.kind === 'started') writeFileSync(join(dir, 'started'), '')
+    if (message.kind === 'exited') exited.resolve(message.exitCode)
+  }, reason => finished.resolve(reason), { name: 'worker-exit' })
+  try {
+    assert.equal(await Promise.race([exited.promise, finished.promise]), 1)
+    // Delay acknowledgment to expose closing the job immediately on child exit.
+    assert.equal(await Promise.race([finished.promise, new Promise(resolve => setTimeout(resolve, 500, 'held'))]), 'held')
+  } finally { close() }
+  assert.equal(await finished.promise, 'job-closed')
+})

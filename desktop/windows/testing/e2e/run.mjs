@@ -52,7 +52,7 @@ async function runCase(name, build, root, software) {
     const report = readJson(file('summary.json'), 16 * 1048576)
     const crash = existsSync(file('worker-exit.json')) ? readJson(file('worker-exit.json')) : null
     const expectedCrash = name === 'worker-exit' && status.state === 'crashed' && crash?.intentional &&
-      crash.workerPid === contract?.workerPid && Number.isInteger(report.workerExitCode) && report.workerExitCode !== 0
+      crash.runId === status.runId && crash.workerPid === contract?.workerPid && Number.isInteger(report.workerExitCode) && report.workerExitCode !== 0
     // Check from the supervisor after the Job is closed, including worker crashes.
     // A slow CIM query cannot consume the client's shutdown deadline.
     if (contract) {

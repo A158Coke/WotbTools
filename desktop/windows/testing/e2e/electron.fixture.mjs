@@ -101,7 +101,7 @@ export async function withElectron(perform) {
     await startup(app, page, dir, events, setup, receipt)
     receipt.phase = 'interaction'
     if (name === 'worker-exit') {
-      atomicJson(join(dir, 'worker-exit.json'), { intentional: true, workerPid: process.pid })
+      atomicJson(join(dir, 'worker-exit.json'), { runId: setup.runId, intentional: true, workerPid: process.pid })
       process.exit(86)
     }
     const files = readJson(join(dir, 'input-map.private.json'))
