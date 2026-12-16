@@ -1,3 +1,4 @@
+import { structuredValue } from './versionDiffDataFields.js'
 import { paramDeltaGood } from '../../replay-local/compute/tankSetupParameters.js'
 import { tankNationLabel, tankTypeLabel } from '../../scene/tankMeta.js'
 import { romanLevel } from '../../utils/tierFormat.js'
@@ -185,6 +186,15 @@ export function diffStatValues(path: string, oldValue: unknown, newValue: unknow
   }
   if (['vehicle_category', 'tier', 'type', 'nation'].includes(path)) {
     return { old: vehicleValue(path, oldValue, t, te), new: vehicleValue(path, newValue, t, te), delta: '', unit: '', good: null }
+  }
+  if (/^research\.turret:.+\.primaryArmor\.(front|sides|rear)$/.test(path)) {
+    const plate = (value: unknown) => fmtDiffValue(value).replace(/^armor_(\d+)$/, t('versionDiff.fields.armorPlate') + ' #$1')
+    return { old: plate(oldValue), new: plate(newValue), delta: '', unit: '', good: null }
+  }
+  const before = structuredValue(path, oldValue, t)
+  const after = structuredValue(path, newValue, t)
+  if (before !== undefined || after !== undefined) {
+    return { old: before ?? fmtDiffValue(oldValue), new: after ?? fmtDiffValue(newValue), delta: '', unit: '', good: null }
   }
   const spec = measurementForPath(path)
   const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)

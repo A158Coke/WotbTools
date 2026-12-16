@@ -35,6 +35,18 @@ function categoryChanges(changes: DiffChange[], schema?: DiffSchema, flags?: Veh
   })
 }
 
+export function comparableGunHealth(change: { old?: unknown; new?: unknown }) {
+  return Number.isFinite(change.old) && Number.isFinite(change.new)
+}
+
+// Only the raw diff retains placement metadata and one-sided exports.
+function displayChange(change: DiffChange) {
+  const path = change.displayPath || change.changePath || change.path || ''
+  if (/^research\.gun:.+\.stats\.maxHealth$/.test(path)) return comparableGunHealth(change)
+  return !/^(?:model_origins|collision_boxes|gun_collision|gun_node|turret_node|model_has_turret)(?:\.|$)/.test(path)
+    && !/^research\.(?:bbox|turretOrigin|(?:module|turret|gun):.+\.stats\.(?:bbox|hullPosition))(?:\.|$)/.test(path)
+}
+
 export function tankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
   const rows: DiffChange[] = []
   const source = (detail ?? {}) as {
@@ -94,7 +106,7 @@ export function tankRows(detail: unknown, flags?: VehicleFlags): DiffChange[] {
       })
     }
   }
-  return rows
+  return rows.filter(displayChange)
 }
 
 // Both sides must resolve to the same exported turret/gun pair before replacing a summary projection.
@@ -274,7 +286,7 @@ export function encyclopediaParameterRows(
   detail?: unknown,
   topConfig?: string,
 ): DiffChange[] {
-  return parameterRows(detail ? tankRows(detail, row) : row.chips || [], topConfig).filter(change => {
+  return parameterRows(detail ? tankRows(detail, row) : (row.chips || []).filter(displayChange), topConfig).filter(change => {
     const path = change.displayPath || change.changePath || change.path || ''
     if (change.category === 'armor' || /^(?:armor|armorModel)\./.test(path)) return false
     if (change.old === 'changed' && change.new === 'changed') return false

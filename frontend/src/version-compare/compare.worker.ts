@@ -1,4 +1,5 @@
 import type { PyodideInterface } from 'pyodide'
+import { ComparisonModuleNames } from './moduleNames.js'
 import { unzipSync } from 'fflate'
 import engineArchive from './engine/sources.zip?url'
 import bridgeSource from './worker_bridge.py?raw'
@@ -49,7 +50,11 @@ async function compare(request: SummaryRequest) {
     const entries = result<AssetEntry[]>(runtime, `bridge.snapshot_inputs(${side}, bridge.json.loads(identity_json))`)
     return { root, identity, entries }
   })
-  await stageInputs(request.origin, packs, (path, bytes) => writeFile(runtime, path, bytes))
+  const names = new ComparisonModuleNames()
+  await stageInputs(request.origin, packs, (path, bytes) => {
+    writeFile(runtime, path, bytes)
+    names.collect(path, bytes)
+  })
   runtime.runPython('resources = bridge.compare()')
   for (const pack of packs) {
     for (const entry of pack.entries) {
@@ -57,18 +62,22 @@ async function compare(request: SummaryRequest) {
     }
     pack.entries = []
   }
-  return { runtime, packs, origin: request.origin }
+  return { runtime, packs, origin: request.origin, names }
 }
 
 let context: Awaited<ReturnType<typeof compare>> | undefined
 
-function summarize(runtime: PyodideInterface) {
+function summarize(runtime: PyodideInterface, names: ComparisonModuleNames) {
   const summary = result<DiffSummary>(runtime, 'resources["summary.json"]')
   for (const row of summary.tanks || []) {
     if (row.status !== 'changed' || !row.detail) continue
     if (!Number.isSafeInteger(row.id) || row.id < 0) throw new Error('Invalid tank ID in comparison summary')
     const detail = result<DiffTankDetail>(runtime, `resources["tanks/${row.id}.json"]`)
-    if (encyclopediaParameterRows(row, detail, onlyPairedConfig(detail.configs)).length) row.parameterContent = 'parameters'
+    const fallback = names.forTank(row.id)
+    if (fallback) row.moduleNames = fallback
+    const parameters = encyclopediaParameterRows(row, detail, onlyPairedConfig(detail.configs))
+    row.parameterCategories = [...new Set(parameters.flatMap(change => change.category ? [change.category] : []))]
+    if (parameters.length) row.parameterContent = 'parameters'
     else row.parameterContent = detail.artifacts?.glb ? 'model' : 'none'
   }
   return summary
@@ -77,7 +86,9 @@ function summarize(runtime: PyodideInterface) {
 async function handle(request: CompareRequest): Promise<unknown> {
   if (request.kind === 'summary') {
     context = await compare(request)
-    return summarize(context.runtime)
+    const summary = summarize(context.runtime, context.names)
+    context.names.clear()
+    return summary
   }
   if (!context) throw new Error('Version comparison has not completed')
   const { runtime, origin, packs } = context
