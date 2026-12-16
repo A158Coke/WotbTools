@@ -70,7 +70,12 @@ export function journal(dir, runId, shard = 'events.ndjson') {
     }, { timeout, message: 'Missing ' + name + ' after the UI action', intervals: [50, 100, 250, 400] }).toBe(true)
     return found
   }
-  return { mark, since, wait, guard, snapshot: () => rows.slice() }
+  // Never refresh on failure. A single read may already contain later progress.
+  function snapshot(signal) {
+    const index = signal ? rows.indexOf(signal) : -1
+    return rows.slice(0, index < 0 ? rows.length : index + 1)
+  }
+  return { mark, since, wait, guard, snapshot }
 }
 
 export const belongsTo = owner => row =>

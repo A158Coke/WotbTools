@@ -127,8 +127,7 @@ export async function withElectron(perform) {
     receipt.outcome = 'passed'
   } catch (error) {
     events.guard(null)
-    let records
-    try { records = events.since(0) } catch { records = events.snapshot() }
+    const records = events.snapshot(error.signal)
     failure = freezeFailure(receipt, records, error.signal)
     receipt.category = receipt.diagnosis === 'undetermined' ? 'undetermined' : receipt.diagnosis + '-failure'
     const interrupted = records.some(r => r.event === 'diagnostic.gap' ||
@@ -142,7 +141,7 @@ export async function withElectron(perform) {
     throw error
   } finally {
     if (receipt.outcome !== 'passed' || receipt.expectedStall) {
-      const context = failure ?? freezeFailure(receipt, events.since(0))
+      const context = failure ?? freezeFailure(receipt, events.snapshot())
       const detail = { ...receipt, ...context, logs: logs.slice(), image: await bounded(performance.now() + 4000,
         () => capture(page, dir, 'failure')).catch(() => ({ unavailable: 'capture-deadline' })) }
       if (receipt.expectedStall) detail.category = 'controlled-stall'

@@ -85,12 +85,16 @@ export function interactionEvidence(manifest) {
     if (failure) {
       result.primaryFailure = { assertionId: code(failure.assertionId), code: code(failure.code),
         stage: code(failure.stage), observed: code(failure.observed), cutoff: Number.isFinite(failure.cutoff) ? failure.cutoff : null }
+      if (Number.isSafeInteger(failure.rendererCutoffSeq)) result.primaryFailure.rendererCutoffSeq = failure.rendererCutoffSeq
       if (failure === stopping) result.primaryFailure.owner = stopping.owner
       result.diagnosis = diagnosis ?? 'undetermined'
     }
     for (const safe of essential) {
       if (safe.event === 'playback.progress' && sameOwner(safe, failure?.owner)) {
-        if (safe.observedMonoMs > failure.cutoff) afterFailure = safe.payload.elapsedReplaySec
+        // Even equal receive timestamps can straddle the first failure in a single read.
+        const later = Number.isSafeInteger(failure.rendererCutoffSeq)
+          ? safe.producerSeq > failure.rendererCutoffSeq : safe.observedMonoMs > failure.cutoff
+        if (later) afterFailure = safe.payload.elapsedReplaySec
         else if (safe.producerSeq === last?.producerSeq || (failure === stopping && advances(safe.payload, lastAdvance))) {
           lastAdvance = safe.payload
           result.primaryFailure.lastValidProgress = { ...safe.payload, producerSeq: safe.producerSeq, producerMonoMs: safe.producerMonoMs }

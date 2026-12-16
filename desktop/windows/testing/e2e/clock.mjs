@@ -81,7 +81,7 @@ export async function verifyClock({ page, clock, events, receipt, begin }, view)
     offset += rows.length
     for (const row of rows) {
       const previous = proof.lastValidProgress
-      feed(row)
+      try { feed(row) } catch (error) { throw Object.assign(error, { signal: row }) }
       if (previous !== proof.lastValidProgress) idle = performance.now() + receipt.idleMs
     }
   }

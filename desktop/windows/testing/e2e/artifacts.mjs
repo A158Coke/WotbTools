@@ -125,6 +125,7 @@ export function freezeFailure(receipt, rows, signal) {
   receipt.primaryFailure = {
     assertionId, code, signal: signal?.event, stage: signal?.payload.stageAtFailure, owner,
     at: new Date().toISOString(), cutoff: rows.at(-1)?.observedMonoMs,
+    rendererCutoffSeq: rows.findLast(r => r.producer === 'renderer')?.producerSeq ?? 0,
     elapsedMs: active ? now - active.startedAt : null, expected: active?.expected,
     observed: signal?.event ?? (assertionId === 'clock-label' ? clock?.label?.status : context.lastLoadStage),
     lastValidProgress: clock?.lastValidProgress ?? receipt.selections?.at(-1)?.clock?.lastValidProgress,

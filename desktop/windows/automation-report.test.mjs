@@ -370,3 +370,20 @@ test('旧场专属请求拖到 shutdown 才结束时不能通过，共享请求�
     assert.equal(result.evidenceCoverage.essentialAnchorMissing, scope === 'selection')
   }
 })
+
+test('相同接收时间也按失败时已观察的 renderer 序号区分后续进展', () => {
+  const evidence = interactionEvidence({ task, caseId: 'import-and-play' })
+  for (const seq of [2, 4]) {
+    evidence.accept({ ...owner, event: 'playback.progress', producer: 'renderer', producerSeq: seq,
+      observedMonoMs: 200, payload: state(seq) })
+  }
+  evidence.accept({ event: 'interaction.finished', producer: 'supervisor', payload: {
+    primaryFailure: { assertionId: 'clock-progress', owner, cutoff: 200, rendererCutoffSeq: 3,
+      lastValidProgress: { producerSeq: 2 } },
+  } })
+  evidence.accept({ event: 'run.finished', payload: {} })
+  const result = { gapCount: 0 }
+  evidence.finish(result)
+  assert.equal(result.primaryFailure.lastValidProgress.elapsedReplaySec, 2)
+  assert.equal(result.afterFailure.elapsedReplaySec, 4)
+})

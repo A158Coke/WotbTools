@@ -180,7 +180,7 @@ npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$ro
 
 - `clock-progress` 在确认画面后用渲染器单调时钟定界。30 秒内，同一场、同一时间范围需要基线和两次回放时间、提交序号同时递增的观测。重复记录不计进展。基线和末点最大年龄为 `progressIdleMs`，默认 30 秒。暂停、跳转、重置或范围变化会中断验证。
 - `clock-label` 另有 15 秒。以初始左值 n 为准，实际时间达到 n + 0.5 秒后，左值必须前进并落在读取前后两次观测的舍入范围内，右值须符合总时长。选中值和场景环境分别见 `selected-value`、`scene-environment`。
-- 先读 `result.json` 的 `primaryFailure`、`diagnosis`、`faultStatus` 和各场 `selections`。例如解析超时会保留 `LOAD_TIMEOUT`，另列故障未命中。失败快照先于截图冻结，后续推进和清理单列在 `afterFailure`。原因未定仍会失败。预期异常用例另核对异常种类和退出条件。
+- 先读 `result.json` 的 `primaryFailure`、`diagnosis`、`faultStatus` 和各场 `selections`。例如解析超时会保留 `LOAD_TIMEOUT`，另列故障未命中。失败快照截到首次失败信号或抛出断言时已读的位置，按渲染器序号区分同批后续进度，后续推进和清理单列在 `afterFailure`。原因未定仍会失败。预期异常用例另核对异常种类和退出条件。
 - 从离线报告打开 `interaction.ndjson`。这是白名单摘录，保留关键事件与至多 128 条近期样本，总计不超过 256 KiB。`sourceGap` 表示原始记录有缺口，`projectionOmitted` 和 `budgetDropped` 分别统计筛选与预算省略，`essentialAnchorMissing` 会阻止通过。摘录的序号允许跳跃，完整复算仍使用私有目录。旧报告不补造新字段。
 
 交互测试需要用当前版本重新构建内部包。每次采样都检查 Job 成员和创建时间。只有全部进程身份保持一致，交互任务才复用已核对的父子关系。成员变化时重新查询，身份不可确认时不提供完整合计。内存和启用的 GPU 读数仍逐次采集。
