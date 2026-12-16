@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import AppDialog from '../AppDialog.vue'
 import AppButton from '../AppButton.vue'
 import {
-  armorFaceLabel, armorRows, deltaDiffValue, diffPathLabel, diffStatValues, fmtDiffValue,
+  armorFaceLabel, armorRows, armorThicknessReading, diffPathLabel, diffStatValues,
   diffConfigIdentity, parameterRows, statusLabel, tankRows,
 } from './versionDiffFormat.js'
 import type { DiffChange } from './versionDiffFormat.js'
@@ -172,8 +172,8 @@ function openVersion(dataset: string) {
           <dl v-if="armorSummaryRows.length" class="vd-param-list">
             <div v-for="row in armorSummaryRows" :key="row.path">
               <dt>{{ armorFaceLabel((row.path || '').slice(6), t, te) }}</dt>
-              <dd><VersionDiffReading :before="fmtDiffValue(row.old)" :value="fmtDiffValue(row.new)"
-                :unit="t('agentTanks.units.MILLIMETER')" :delta="deltaDiffValue(row.old, row.new)" /></dd>
+              <dd><VersionDiffReading v-bind="armorThicknessReading(row.old, row.new)"
+                :unit="t('agentTanks.units.MILLIMETER')" /></dd>
             </div>
           </dl>
           <p v-else class="vd-muted">{{ t('versionDiff.armor.noDirections') }}</p>

@@ -114,7 +114,12 @@ it('shows both verified versions in one inline comparison and releases the viewe
     .toEqual(['11.21.0_1/glb/42/collision.glb', '11.22.0/glb/42/collision.glb'])
   // 旁注文案回调（场景 2D 叠加画布逐帧绘制）与初始隔离键一起传入场景。
   expect(mocks.mount).toHaveBeenCalledTimes(1)
-  expect(typeof mocks.mount.mock.calls[0][5]).toBe('function')
+  const [, , , , inspectPlate, formatLabel] = mocks.mount.mock.calls[0]
+  expect(formatLabel({ kind: 'plate', left: 45.1234, right: 50.00001 }))
+    .toBe('45.1 → 50 agentTanks.units.MILLIMETER')
+  inspectPlate({ side: 1, thickness: 50.00001 })
+  await flushPromises()
+  expect(wrapper.get('.vd-armor-thickness').text()).toBe('11.22.0 · 50 agentTanks.units.MILLIMETER')
   expect(typeof mocks.mount.mock.calls[0][6]).toBe('function')
   expect(mocks.isolate).toHaveBeenCalledWith(null)
   // A canvas label focuses its plate and a tap outside any label restores the defaults.

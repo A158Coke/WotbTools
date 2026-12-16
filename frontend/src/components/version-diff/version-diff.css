@@ -448,6 +448,7 @@
   list-style: none;
   cursor: pointer;
 }
+.vd-card-summary.vd-model-summary { cursor: default; }
 .vd-card-summary::-webkit-details-marker { display: none; }
 .vd-card-summary:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-outline-offset); }
 .vd-card-disclosure[open] > summary .vd-card-chevron { rotate: 90deg; }

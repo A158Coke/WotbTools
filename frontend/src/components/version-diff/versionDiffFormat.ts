@@ -6,7 +6,7 @@
 import { RESEARCH_FIELD_KEYS } from './versionDiffDataFields.js'
 import { encyclopediaParamKey, PITCH_LEAF } from './versionDiffStatValues.js'
 
-export { deltaDiffValue, diffStatValues, fmtDiffValue } from './versionDiffStatValues.js'
+export { armorThicknessDelta, armorThicknessReading, deltaDiffValue, diffStatValues, fmtDiffValue, formatArmorThickness } from './versionDiffStatValues.js'
 export { diffConfigIdentity, isPitchChange, matchingTopConfig, needsTopConfig, onlyPairedConfig, parameterRows, tankRows } from './versionDiffParameterRows.js'
 
 export type Translate = (key: string, params?: Record<string, unknown>) => string

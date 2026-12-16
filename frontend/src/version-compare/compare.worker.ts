@@ -7,7 +7,7 @@ import { loadPackIdentity, stageInputs } from './assetInputs'
 import type { AssetEntry, InputPack } from './assetInputs'
 import type { CompareMessage, CompareRequest, CompareResponse } from './protocol'
 import type { DiffSummary, DiffTankDetail } from '../composables/useVersionDiffPage.js'
-import { encyclopediaParameterRows, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
+import { encyclopediaParameterRows, hasVehicleModelChange, onlyPairedConfig } from '../components/version-diff/versionDiffParameterRows.js'
 
 type SummaryRequest = Extract<CompareRequest, { kind: 'summary' }>
 
@@ -77,8 +77,8 @@ function summarize(runtime: PyodideInterface, names: ComparisonModuleNames) {
     if (fallback) row.moduleNames = fallback
     const parameters = encyclopediaParameterRows(row, detail, onlyPairedConfig(detail.configs))
     row.parameterCategories = [...new Set(parameters.flatMap(change => change.category ? [change.category] : []))]
-    if (parameters.length) row.parameterContent = 'parameters'
-    else row.parameterContent = detail.artifacts?.glb ? 'model' : 'none'
+    row.modelChanged = hasVehicleModelChange(detail)
+    row.parameterContent = parameters.length ? 'parameters' : row.modelChanged ? 'model' : 'none'
   }
   return summary
 }
