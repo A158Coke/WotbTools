@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { encyclopediaParameterRows, tankRows } from './versionDiffParameterRows.js'
-import { diffPathLabel, diffStatValues } from './versionDiffFormat.js'
+import { encyclopediaParameterRows, hasVehicleModelChange, tankRows } from './versionDiffParameterRows.js'
+import { armorThicknessReading, diffPathLabel, diffStatValues } from './versionDiffFormat.js'
 import { dataFieldLabel, structuredValue } from './versionDiffDataFields.js'
 import messages from '../../locales/feature-messages.json'
 
@@ -26,6 +26,25 @@ describe('version comparison presentation', () => {
     }
     expect(tankRows(detail).map(row => row.path)).toEqual(['armor.hull.front', ...paths.slice(-2)])
     expect(encyclopediaParameterRows({}, detail).map(row => row.path)).toEqual(paths.slice(-2))
+  })
+
+  it('recognizes model adjustments without a changed GLB or a visible parameter row', () => {
+    const detail = { artifacts: { glb: false }, research: { changes: [
+      { path: 'turret:IS-122:4.stats.bbox.max', category: 'research', old: [1, 2, 3], new: [1, 2, 4] },
+    ] } }
+    expect(hasVehicleModelChange(detail)).toBe(true)
+    expect(encyclopediaParameterRows({}, detail)).toEqual([])
+    expect(hasVehicleModelChange({ schema: { removed: { model_origins: {} } } })).toBe(true)
+    expect(hasVehicleModelChange({ research: { schema: { added: { 'bbox.hull.max': [1, 2, 3] } } } })).toBe(true)
+    expect(hasVehicleModelChange({ research: { schema: { added: { 'stats.bbox': 1 } } } })).toBe(true)
+    expect(hasVehicleModelChange({ changes: [{ path: 'hp', category: 'survivability' }] })).toBe(false)
+  })
+
+  it('shows at most one decimal for armor while keeping very small changes visible', () => {
+    expect(armorThicknessReading(50.000003814697266, 51.449998)).toEqual({ before: '50', value: '51.4', delta: '+1.4' })
+    expect(armorThicknessReading(20.012, 20.018)).toEqual({ before: undefined, value: '20', delta: '+<0.1' })
+    expect(armorThicknessReading(20.018, 20.012).delta).toBe('−<0.1')
+    expect(armorThicknessReading(18, 18).delta).toBe('')
   })
 
   it.each(['zh', 'en', 'ru'])('localizes the supertest fields in %s and keeps unknown keys', locale => {

@@ -216,7 +216,7 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
 ## 6. 自检探针（不看画面）
 
 - **版本比较**。用 Agent 静态资产服务提供两份已登记且有逐车、逐图变化的 dataset。从 WotbTools 的 `frontend/` 运行 `node scripts/browser-version-compare-compute.mjs`。可用 `WOTB_VERSION_DIFF_URL` 和 `WOTB_VERSION_DIFF_ASSETS` 指向实际端口。门禁确认旧比较接口不可用，再在浏览器 Worker 内算出摘要、逐车和逐图结果。
-- **车辆列表与模型负载**。用超过 12 辆车的差异展开新增、移除、参数和装甲分组，各组每页最多 12 辆，分组标题保留总数，超出一页可按名称或车辆 ID 搜索。翻页应卸载旧卡，装甲只保留当前展开的一辆，换车或切换版本应释放场景。快速换车时检查 GLB 下载和解析合计最多 2 个进行中，取消的解析完成后释放。摘要只取 JSON，按哈希去重后普通输入最多并发 8 个，大于 4 MiB 的索引与场景输入共用另外 2 个名额。前端保持同一资产基址，来源由网关按发布索引确定。
+- **车辆列表与模型负载**。用超过 12 辆车的差异展开新增、移除、参数和装甲分组，各组每页最多 12 辆，分组标题保留总数，超出一页可按名称或车辆 ID 搜索。各车辆卡片独立展开。翻页或筛选应卸载离开列表的卡片，返回时恢复各卡展开状态。装甲预览随视口加载，离开视口或切换版本应释放场景。快速换车时检查 GLB 下载和解析合计最多 2 个进行中，取消的解析完成后释放。摘要只取 JSON，按哈希去重后普通输入最多并发 8 个，大于 4 MiB 的索引与场景输入共用另外 2 个名额。前端保持同一资产基址，来源由网关按发布索引确定。
 - **更新版本比较器**。`frontend/src/version-compare/engine/sources.zip` 保留上游 Agent 的原始文件和相对路径。更新时从目标提交提取 `source.json` 列出的文件，在临时目录按原相对路径打包为 ZIP，并更新 `source.json` 的 `ref`、`archiveSha256` 与 `files` 逐文件 SHA-256。Vite 在构建时验证 ZIP 与逐文件哈希（失败即拒绝构建），浏览器门禁检查比较行为。Pyodide 运行时由锁定的 pnpm 依赖随 Web、Android 和桌面分发。
 
 - **资产面**：`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8123/index.json` → `200`。
@@ -298,16 +298,15 @@ Keycloak 配置是硬编码的生产（`auth.wotbtools.com` / realm `wotbtools` 
 
 首页和比较页默认从目录指定的正式版对比最新超测版。没有超测版时沿用相邻正式版。URL 明确指定的有效版本对优先，交换版本后保留用户选择的方向。
 
-从包含在线比较工具的 Agent 仓根目录运行两个服务。Python 服务从已登记数据版本的清单即时计算差异，Node 资产服务在 8129 端口提供目录、资产并代理比较请求。
+从 Agent 仓根目录启动静态资产服务，在 8129 端口提供版本目录与已登记资产。WotbTools 在浏览器 Worker 中运行随前端分发的比较引擎。
 
 ```sh
-python tools/serve_version_compare.py --datasets-root release/datasets
 node scripts/serve_asset_pack.mjs 8129 release/asset_pack release/datasets
 ```
 
 按 §4.1 启用免登录测试页并在 5199 端口运行 WotbTools，然后执行 `node scripts/browser-version-diff-mobile.mjs`。可通过 `WOTB_VERSION_DIFF_URL` 和 `WOTB_VERSION_DIFF_ASSETS` 指定这两个服务地址。
 
-检查使用 `11.21.0_1 → 11.22.0` 的真实本地资源，覆盖 320 × 667、390 × 844、844 × 390 和 1280 × 800，以及冬、春、秋、夏四个主题。检查首条导航及文件差异图标、卡片底色、版本控件同排、交换后即时更新，以及首屏仅显示摘要和分组。展开指定卡片后检查分界线手柄、触摸范围、装甲预览标注，以及 Lorraine、M47 和 TVP VTU 的实际参数行。门禁同时检查 Donnola 的金币车 → 收藏车和移动隐蔽变化。科技树布局由 `node scripts/browser-techtree-layout.mjs` 检查。
+检查使用 `11.21.0_1 → 11.22.0` 的真实本地资源，覆盖 320 × 667、390 × 844、844 × 390 和 1280 × 800，以及冬、春、秋、夏四个主题。检查首条导航及文件差异图标、卡片底色、版本控件同排、交换后即时更新，以及首屏仅显示摘要和分组。断言固定版本对至少有两张装甲卡片并检查两张卡片可同时展开，再检查分界线手柄、触摸范围、装甲预览标注，以及 Lorraine、M47 和 TVP VTU 的实际参数行。门禁同时检查 Donnola 的金币车 → 收藏车和移动隐蔽变化。科技树布局由 `node scripts/browser-techtree-layout.mjs` 检查。
 
 版本对比的逐车卡片按车辆 ID 汇总百科参数、装甲、研发配置和装配可用性。涂装、挂件、车库和语音按物品分组，
 适用车数只用于外观条目的范围摘要。使用 `11.22.0 → 11.22.0_1` 检查 Vickers Light 的新增涂装和预览更新

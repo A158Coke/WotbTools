@@ -537,7 +537,7 @@ describe('AgentVersionDiff', () => {
     expect(wrapper.get('#vd-section-maps').element.open).toBe(false)
   })
 
-  it('pages large tank lists independently and releases the previous 3D preview on switch', async () => {
+  it('keeps multiple armor previews open and restores them after pagination or filtering', async () => {
     const tanks = Array.from({ length: 29 }, (_, i) => ({ ...TANK_ROW, name: 'Test ' + i, id: i + 1 }))
     mocks.fetchPairSummary.mockResolvedValueOnce({
       ...SUMMARY, modelOnly: [],
@@ -557,9 +557,12 @@ describe('AgentVersionDiff', () => {
     const cards = section.findAll('.vd-card-disclosure')
     await expand(cards[0])
     await expand(cards[1])
-    expect(cards[0].element.open).toBe(false)
+    expect(cards[0].element.open).toBe(true)
     expect(cards[1].element.open).toBe(true)
-    expect(section.findAllComponents(ArmorComparisonViewport)).toHaveLength(1)
+    expect(section.findAllComponents(ArmorComparisonViewport).map(preview => preview.props('tankId'))).toEqual([1, 2])
+    cards[0].element.open = false
+    await cards[0].trigger('toggle')
+    expect(cards[1].element.open).toBe(true)
     expect(section.getComponent(ArmorComparisonViewport).props('tankId')).toBe(2)
     const buttons = section.findAll('.vd-pages button')
     expect(buttons[0].element.disabled).toBe(true)
@@ -575,9 +578,9 @@ describe('AgentVersionDiff', () => {
     expect(stats.findAll('.vd-pages button')[0].element.disabled).toBe(true)
     await buttons[0].trigger('click')
     await buttons[0].trigger('click')
-    expect(section.find('.vd-card-disclosure[open]').exists()).toBe(false)
+    expect(section.findAllComponents(ArmorComparisonViewport).map(preview => preview.props('tankId'))).toEqual([2])
     await expand(section.get('.vd-card-disclosure'))
-    expect(section.getComponent(ArmorComparisonViewport).props('tankId')).toBe(1)
+    expect(section.findAllComponents(ArmorComparisonViewport).map(preview => preview.props('tankId'))).toEqual([1, 2])
     await buttons[1].trigger('click')
     const search = section.get('input[type="search"]')
     await search.setValue('TEST 28')
@@ -589,11 +592,14 @@ describe('AgentVersionDiff', () => {
     expect(ids()).toEqual([])
     await search.setValue('')
     expect(ids()).toEqual(all.slice(0, 12))
-    expect(section.find('.vd-card-disclosure[open]').exists()).toBe(false)
+    expect(section.findAllComponents(ArmorComparisonViewport).map(preview => preview.props('tankId'))).toEqual([1, 2])
+    await buttons[1].trigger('click')
+    await buttons[1].trigger('click')
+    expect(section.getComponent(ArmorComparisonViewport).props('tankId')).toBe(29)
     wrapper.unmount()
   })
 
-  it('opens only the selected armor preview without the numeric change rows', async () => {
+  it('opens an armor preview without the numeric change rows', async () => {
     const { wrapper } = await openAt()
     await revealTank(wrapper, 'armor')
     const section = wrapper.get('#vd-section-armor')
@@ -726,12 +732,18 @@ describe('AgentVersionDiff', () => {
 
   it('sorts vehicles with only model changes after parameter changes', async () => {
     const modelOnly = { ...MODEL_ONLY, id: 9999, name: 'Model Only', tier: 10 }
-    mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, tanks: [TANK_ROW], modelOnly: [modelOnly] })
+    const bboxOnly = { ...TANK_ROW, id: 113, name: 'Vindicator UM', tier: 10, categories: ['geometry'],
+      parameterContent: 'model', modelChanged: true, chips: [{ path: 'collision_boxes', old: 'changed', new: 'changed' }] }
+    mocks.fetchPairSummary.mockResolvedValueOnce({ ...SUMMARY, tanks: [bboxOnly, TANK_ROW], modelOnly: [modelOnly] })
     const { wrapper } = await openAt()
     await expand(wrapper.get('#vd-section-tanks'))
     expect(wrapper.get('#vd-section-armor').exists()).toBe(true)
     const order = wrapper.findAll('#vd-section-tanks [data-tank-id]').map(card => card.attributes('data-tank-id'))
-    expect(order).toEqual(['3889', '9999'])
+    expect(order).toEqual(['3889', '9999', '113'])
+    const model = wrapper.get('#vd-section-tanks [data-tank-id="113"]')
+    expect(model.get('.vd-card-topics').text()).toBe('versionDiff.vehicleCard.model')
+    expect(model.find('details').exists()).toBe(false)
+    expect(model.text()).not.toContain('collision_boxes')
   })
 
   it('counts one-sided exports in the data section without restoring empty cards or stale topics', async () => {
@@ -746,7 +758,7 @@ describe('AgentVersionDiff', () => {
     await expand(wrapper.get('#vd-section-data'))
     expect(wrapper.findAll('#vd-section-tanks [data-tank-id]').map(card => card.attributes('data-tank-id'))).toEqual(['3889'])
     expect(wrapper.get('.vd-data-body').text()).toContain('versionDiff.fields.missingGunHealth:{"count":2}')
-    expect(wrapper.get('#vd-section-tanks .vd-card-topics').text()).toBe('versionDiff.categories.firepower')
+    expect(wrapper.get('#vd-section-tanks .vd-card-topics').text()).toBe('versionDiff.categories.firepower · versionDiff.vehicleCard.model')
   })
 
   it('keeps raw research-only records out of the visible tank list', async () => {
