@@ -593,7 +593,7 @@ class WebTest(unittest.TestCase):
 
         class Stub(BaseHTTPRequestHandler):
             def do_GET(self):
-                body = b"gateway"
+                body = self.server.response_asset
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -603,6 +603,12 @@ class WebTest(unittest.TestCase):
                 pass
 
         upstream = HTTPServer(("127.0.0.1", 0), Stub)
+        upstream.response_asset = b"gateway"
+        latest = HTTPServer(("127.0.0.1", 0), Stub)
+        latest.response_asset = b"latest"
+        Thread(target=latest.serve_forever, daemon=True).start()
+        self.addCleanup(latest.server_close)
+        self.addCleanup(latest.shutdown)
         Thread(target=upstream.serve_forever, daemon=True).start()
         self.addCleanup(upstream.server_close)
         self.addCleanup(upstream.shutdown)
@@ -615,6 +621,8 @@ class WebTest(unittest.TestCase):
                           .replace("/srv/wotb-assets", root.as_posix())
                           .replace("{args[1]}:8136", "{args[1]}")
                           .replace("cloud-assets-g2:8136", f"127.0.0.1:{upstream.server_port}")
+                          .replace("cloud-assets-g3:8136", f"127.0.0.1:{latest.server_port}")
+                          .replace("import web_view g3 cloud-assets-g3", f"import web_view g3 127.0.0.1:{latest.server_port}")
                           .replace("import web_view g1 cloud-assets", f"import web_view g1 127.0.0.1:{upstream.server_port}")
                           .replace("import web_view g2 cloud-assets-g2", f"import web_view g2 127.0.0.1:{upstream.server_port}"))
         proc = subprocess.Popen(
@@ -665,6 +673,23 @@ class WebTest(unittest.TestCase):
         self.assertEqual((gen / "bindings/previous").read_bytes(), marker_data)
         self.assertEqual(caddy_get("/versions.json"), (200, projection))
         self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"gateway"))
+        self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, b"gateway"))
+        newest = root / "web-views/g3/versions.json"
+        web.ensure_layout(newest, ["previous"])
+        new_rows = json.loads(projection)
+        for row in new_rows["datasets"]:
+            if row["id"] == "previous":
+                row["release"] = "frozen-previous-next"
+        new_view = raw(new_rows)
+        new_state = web.write_state(newest, new_view, {"previous": marker_data})
+        self.assertEqual(caddy_get("/web/g3/versions.json")[0], 503)
+        self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"gateway"))
+        web.activate_state(newest, new_state)
+        self.assertEqual(caddy_get("/versions.json"), (200, new_view))
+        self.assertEqual(caddy_get("/web/g3/versions.json"), (200, new_view))
+        self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"latest"))
+        self.assertEqual(caddy_get("/web/g3/v/previous/model.glb"), (200, b"latest"))
+        self.assertEqual(caddy_get("/web/g2/versions.json"), (200, projection))
         self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, b"gateway"))
 
     def test_index_probe_rejects_corrupt_or_incomplete_responses(self):

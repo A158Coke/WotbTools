@@ -94,6 +94,7 @@ assets.wotbtools.com {
 
 	import web_view g1 cloud-assets __none__ __none__
 	import web_view g2 cloud-assets-g2 {$WEB_PREVIOUS_DATASET:__none__} {$WEB_PREVIOUS_ACTIVATION:__none__}
+	import web_view g3 cloud-assets-g3 {$WEB_PREVIOUS_DATASET:__none__} /web-views/g3/bindings/previous
 	handle_errors {
 		header Cache-Control "no-store"
 		respond "" {err.status_code}
@@ -185,6 +186,24 @@ assets.wotbtools.com {
 
 	# An additional binding only takes over after publish wrote both its projection
 	# row and its per-binding activation marker.
+	@web_latest_previous {
+		expression `"{$WEB_PREVIOUS_DATASET}" != "" && "{$WEB_PREVIOUS_ACTIVATION}" != "" && file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g3/versions.json']}) && file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g3/bindings/previous']})`
+		path /v/{$WEB_PREVIOUS_DATASET} /v/{$WEB_PREVIOUS_DATASET}/*
+	}
+	handle @web_latest_previous {
+		header {
+			Cache-Control "no-store"
+			match status 4xx 5xx
+		}
+		reverse_proxy cloud-assets-g3:8136 {
+			header_up -Cookie
+			header_up -Authorization
+			transport http {
+				response_header_timeout 40s
+			}
+		}
+	}
+
 	@web_bound_root_previous {
 		expression `"{$WEB_PREVIOUS_DATASET}" != "" && "{$WEB_PREVIOUS_ACTIVATION}" != "" && file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g2/versions.json']}) && file({'root': '/srv/wotb-assets', 'try_files': ['{$WEB_PREVIOUS_ACTIVATION}']})`
 		path /v/{$WEB_PREVIOUS_DATASET} /v/{$WEB_PREVIOUS_DATASET}/*
@@ -234,9 +253,8 @@ assets.wotbtools.com {
 	# publish/rollback is visible without waiting for the content TTL.
 	handle /versions.json {
 		root * /srv/wotb-assets
-		# Prefer the published g2 view so native root clients see the same pinned
-		# dataset row as /web/g2; fall back to the legacy catalog before g2 activation.
-		try_files /web-views/g2/versions.json /versions.json =404
+		# Prefer the newest published generation for native root clients.
+		try_files /web-views/g3/versions.json /web-views/g2/versions.json /versions.json =404
 		header Cache-Control "public, max-age=60, must-revalidate"
 		file_server
 	}

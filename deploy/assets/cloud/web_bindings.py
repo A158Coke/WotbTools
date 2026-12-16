@@ -24,14 +24,14 @@ def binding(raw):
     require(("WEB_PREVIOUS_DATASET" in pin) == ("WEB_PREVIOUS_ACTIVATION" in pin), "invalid Web binding")
     if "WEB_PREVIOUS_DATASET" in pin:
         require(DATASET.fullmatch(pin["WEB_PREVIOUS_DATASET"])
-                and re.fullmatch(r"/web-views/(?:g1|g2)/bindings/[a-z0-9][a-z0-9._-]*",
+                and re.fullmatch(r"/web-views/(?:g1|g2|g3)/bindings/[a-z0-9][a-z0-9._-]*",
                                  pin["WEB_PREVIOUS_ACTIVATION"]), "invalid Web binding")
     return pin
 
 
 def web_bindings(pin_path):
     pin_path = Path(pin_path)
-    require(pin_path.name in ("g1.env", "g2.env"), "unknown Web generation")
+    require(pin_path.name in ("g1.env", "g2.env", "g3.env"), "unknown Web generation")
     paths = [pin_path]
     extra_dir = pin_path.parent / (pin_path.stem + ".d")
     if extra_dir.exists():

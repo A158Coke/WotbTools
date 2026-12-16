@@ -193,7 +193,7 @@ def checksum(path):
 
 def publish(root, index, pin_path, expected, previous_local, rollback_default=None):
     local = root / "versions.json"
-    require(pin_path.name in ("g1.env", "g2.env"), "unknown Web generation")
+    require(pin_path.name in ("g1.env", "g2.env", "g3.env"), "unknown Web generation")
     generation = pin_path.stem
     out = root / "web-views" / generation / "versions.json"
     bindings = [(path, raw, pin, index if path == pin_path else index.parent / path.stem / "index.json")
@@ -363,7 +363,7 @@ def readiness(base, pin):
     pins = [pin] if isinstance(pin, dict) else list(pin)
     require(pins, "missing Web bindings")
     direct = base == DIRECT
-    require(direct or base.endswith(("/web/g1", "/web/g2")), "unexpected Web base")
+    require(direct or base.endswith(("/web/g1", "/web/g2", "/web/g3")), "unexpected Web base")
     client = build_opener(NoRedirect)
 
     def get(url, *, index=None, image=False):
@@ -419,12 +419,14 @@ def readiness(base, pin):
             image = get(url + path, image=True)
             require(len(image) == objects[path]["bytes"] and digest(image) == objects[path]["sha256"],
                     "wrong Web image")
-        if direct or base.endswith("/web/g2"):
+        if direct or base.endswith(("/web/g2", "/web/g3")):
             path = pin["WEB_INDEX_PROBE"]
-            require(path == "attachments/index.json", "unexpected g2 index probe")
+            require(path == "attachments/index.json", "unexpected bound index probe")
             get(url + path, index=objects[path])
-            # Native clients read the origin root, not /web/g2. Its catalog and files must
-            # serve this same binding instead of a legacy local dataset with the same ID.
+            if not base.endswith("/web/g3") and local[key] != rows[key]:
+                latest = entries(json.loads(get(native + "/web/g3/versions.json")))
+                require(latest.get(key) == local[key], "native identity differs from g3")
+                continue
             native_url = native + "/v/" + key + "/"
             native_objects = validate_release(pin, local[key], get(native_url + "version.json"),
                                               get(native_url + "manifest.json"))
@@ -466,7 +468,7 @@ def main():
     parser.add_argument("--rollback-default")
     args = parser.parse_args()
     if args.command == "migrate":
-        require(args.pin.name in ("g1.env", "g2.env"), "unknown Web generation")
+        require(args.pin.name in ("g1.env", "g2.env", "g3.env"), "unknown Web generation")
         out = args.root / "web-views" / args.pin.stem / "versions.json"
         ensure_layout(out)
         projection = out.parent / "current" / "versions.json"

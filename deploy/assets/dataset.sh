@@ -17,8 +17,12 @@ verify_and_project() {
   "$PYTHON" "$TOOL" verify --root "$DATASETS" --catalog "$CATALOG" || return 1
   # Prior to first g2 activation keep the old installation functional. Once g2
   # exists, g1 is retained for already-open pages and rollback only.
-  local generation=g2
-  if [[ -z "$WEB_EXPECT" && ! -f "$ROOT/web-views/g2/versions.json" ]]; then
+  local generation=${WOTB_WEB_GENERATION:-g2}
+  if [[ -z "${WOTB_WEB_GENERATION:-}" && -f "$ROOT/web-views/g3/versions.json" ]]; then
+    generation=g3
+  fi
+  [[ "$generation" == g2 || "$generation" == g3 ]] || return 1
+  if [[ -z "$WEB_EXPECT" && "$generation" == g2 && ! -f "$ROOT/web-views/g2/versions.json" ]]; then
     [[ -f "$ROOT/web-views/g1/versions.json" ]] || return 0
     generation=g1
   fi
