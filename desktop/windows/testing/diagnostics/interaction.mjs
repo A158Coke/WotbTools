@@ -5,7 +5,7 @@ const anchors = new Set([
   'asset.version', 'selection.requested', 'selection.committed', 'identity.verified', 'selection.cancelled',
   'fault.hit', 'fault.released', 'load.stage', 'frame.firstSubmitted', 'scene.environment', 'playback.started',
   'parse.started', 'parse.finished', 'timeline.changed', 'playback.seek', 'driver.failed', 'renderer.gone', 'run.stopping', 'interaction.finished',
-  'cleanup.disposed', 'cleanup.finished', 'sampler.finished', 'producer.disconnected', 'worker.gone', 'run.finished', 'diagnostic.gap',
+  'cleanup.disposed', 'cleanup.finished', 'sampler.finished', 'producer.disconnected', 'worker.acknowledged', 'worker.gone', 'run.finished', 'diagnostic.gap',
 ])
 const recent = new Set(['heartbeat', 'load.span', 'frame.observed'])
 const codes = 'producer logicalRequestId stage stageAtFailure source reason kind status scope transport outcome mapKey visibility code datasetId'.split(' ')

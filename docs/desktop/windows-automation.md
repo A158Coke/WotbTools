@@ -157,7 +157,7 @@ npm --prefix desktop/windows run test:e2e -- --build "$root\internal" --out "$ro
 | 用例 | 必须观察到的结果 |
 | --- | --- |
 | `startup` | 包内主窗口、入口文件、独立 profile、文件控件、未登录状态、窄桥接、截图、回环监听及关闭 |
-| `worker-exit` | 启动契约已核对后主动退出 Playwright worker。Job 助手先报告退出码，等待监督器确认后才关闭 Job 并回收进程。确认上限为 5 秒，超时仍关闭 Job 并记为证据缺失。外层核对本次 runId、worker PID、非零退出、Job 关闭和监听消失 |
+| `worker-exit` | 启动契约已核对后主动退出 Playwright worker。Job 助手先报告退出码，等待监督器确认后才关闭 Job 并回收进程。助手回送带同一退出码的确认记录，确认上限为 5 秒，超时仍关闭 Job 并记为证据缺失。外层核对本次 runId、worker PID、非零退出、Job 关闭和监听消失 |
 | `import-and-play` | 点击选择文件按钮，经 HTML filechooser 导入两份回放，选择场次，切换 3D，核对画面和时钟，再点击暂停、恢复 |
 | `select-while-loading` | 第一场场景请求停在响应头前时点击另一场。旧会话取消，同一逻辑请求释放一次，第二场身份、地图、时钟、画面持续正确 |
 | `cancel-and-reopen` | 加载时打开文件管理并确认清空，然后重新导入和选场，等待新会话播放 |

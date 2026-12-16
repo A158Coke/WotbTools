@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,7 +10,7 @@ import { belongsTo, journal, ownsElectron, failureSignal, bounded } from './test
 import { diagnostics, failureContext, listening, freezeFailure, sameAssets, checkpoint, reportFailure } from './testing/e2e/artifacts.mjs'
 import { clickFor3D } from './testing/e2e/replay.page.mjs'
 import { clockWindow, labelNeighbors, labelStatus, parseLabel, verifyClock } from './testing/e2e/clock.mjs'
-import { prepareDirectory } from './testing/isolation.mjs'
+import { prepareDirectory, launchJob } from './testing/isolation.mjs'
 
 const current = {
   schemaVersion: 1, runId: 'run', rendererEpoch: 1, sessionEpoch: 4,
@@ -137,6 +137,36 @@ test('Windows 在进程存活时查实回环监听，关闭后重新查证', { s
   } finally {
     if (server.listening) server.close()
   }
+})
+
+// Serialize the real helper with the other Windows process probes. Cold
+// PowerShell/Add-Type startup is independent of the exit handshake.
+test('受控 worker 退出后等待监督器确认，再关闭 Windows Job', { skip: process.platform !== 'win32', timeout: 100000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'worker-exit-'))
+  mkdirSync(join(dir, 'tmp'))
+  const entry = join(dir, 'fixture.cjs')
+  writeFileSync(entry, `
+    const { existsSync } = require('node:fs')
+    setInterval(() => { if (existsSync('started')) process.exit(1) }, 25)
+    setTimeout(() => process.exit(2), 15000)
+  `)
+  const started = Promise.withResolvers()
+  const finished = Promise.withResolvers()
+  const messages = []
+  const close = launchJob(dir, process.execPath, entry, message => {
+    messages.push([message.kind, message.exitCode])
+    if (message.kind === 'started') started.resolve('started')
+    if (message.kind === 'exited') close()
+  }, reason => finished.resolve(reason), { name: 'worker-exit' })
+  t.after(async () => {
+    close()
+    await finished.promise
+    rmSync(dir, { recursive: true, force: true })
+  })
+  assert.equal(await bounded(performance.now() + 60000, () => Promise.race([started.promise, finished.promise])), 'started')
+  writeFileSync(join(dir, 'started'), '')
+  assert.equal(await bounded(performance.now() + 30000, () => finished.promise), 'job-closed')
+  assert.deepEqual(messages, [['started', undefined], ['exited', 1], ['exit-acknowledged', 1]])
 })
 
 test('动作游标忽略历史记录，跨写入的半行只能被消费一次', async t => {

@@ -51,6 +51,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
   let stageDeadline = now() + timeouts.startupMs
   let playing = false, pausedAt = null, degraded = false, hit = false
   let cleanup = false, disposedAt, exited, boundary = 0, imported = false
+  let exitAcknowledged = false
   let drainPhase = null
   const commands = new Map()
   const capabilities = new Set()
@@ -356,7 +357,7 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       if (job && task.fault && !hit && terminal.code === 0) {
         terminal = { outcome: 'failed', reason: 'fault-not-hit', code: 2 }
       }
-      if (interaction?.name === 'worker-exit' && reason !== 'job-closed') {
+      if (interaction?.name === 'worker-exit' && (!exitAcknowledged || reason !== 'job-closed')) {
         writer.local('diagnostic.gap', { reason: 'worker-job-close-unconfirmed' })
       }
       if (drainPhase) writer.local('diagnostic.gap', { reason: drainPhase + '-stop-unconfirmed' })
@@ -387,6 +388,9 @@ export async function supervise(filename, ready = () => {}, interaction = null) 
       job = message
       writer.local('job.started', message)
       ready({ runId, dir, status: path('status.json') })
+    } else if (message.kind === 'exit-acknowledged') {
+      exitAcknowledged = Number.isInteger(exited) && message.exitCode === exited
+      writer.local('worker.acknowledged', { exitCode: message.exitCode })
     } else if (message.kind === 'exited') {
       exited = message.exitCode
       if (interaction?.name === 'worker-exit') {

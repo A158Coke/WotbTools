@@ -35,6 +35,7 @@ try {
       if ($WaitForExitAck) {
         [Console]::Out.Flush()
         if (!$watch.Wait(5000) -or $watch.Result -ne 'close') { throw 'Missing worker exit acknowledgment' }
+        [Console]::WriteLine((@{kind='exit-acknowledged'; exitCode=$client.ExitCode} | ConvertTo-Json -Compress))
       }
       break
     }
