@@ -66,13 +66,9 @@ def marker_payload(row, index_sha=None):
     return (json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n").encode()
 
 
-def existing_markers(out, names):
-    result = {}
-    for name in names:
-        path = out.parent / "current" / "bindings" / name
-        if path.is_file():
-            result[name] = path.read_bytes()
-    return result
+def existing_markers(out):
+    bindings = out.parent / "current" / "bindings"
+    return {path.name: path.read_bytes() for path in bindings.glob("*") if path.is_file()}
 
 
 def write_state(out, payload, markers):

@@ -236,6 +236,26 @@ class WebTest(unittest.TestCase):
             web.publish(self.root, self.index, self.pin, "", "")
         self.assertEqual(original, self.out.read_bytes())
 
+    def test_live_extra_matching_local_catalog_cannot_change_release(self):
+        private = self.index.parent
+        extra_index, extra_pin, _ = extra_fixture(self.root, private)
+        objects = web.SmallAssetOrigin(self.root)
+        row = web.FrozenSnapshot(extra_index, objects, web.binding(extra_pin.read_bytes())).read()["row"]
+        self.local.write_bytes(raw(web.project(self.catalog, row)))
+        web.publish(self.root, self.index, self.pin, "", "")
+        marker = self.out.parent / "bindings/previous"
+        self.assertTrue(marker.is_file())
+        original, activation = self.out.read_bytes(), marker.read_bytes()
+        replacement = private / "replacement"
+        next_index, next_pin, _ = extra_fixture(self.root, replacement, release="next")
+        extra_index.write_bytes(next_index.read_bytes())
+        extra_index.with_suffix(".sha256").write_text(web.checksum(extra_index))
+        extra_pin.write_bytes(next_pin.read_bytes())
+        with self.assertRaisesRegex(ValueError, "generation already bound"):
+            web.publish(self.root, self.index, self.pin, "", "")
+        self.assertEqual(self.out.read_bytes(), original)
+        self.assertEqual(marker.read_bytes(), activation)
+
     def test_rollback_cannot_retain_a_different_or_revoked_binding(self):
         self.index.unlink()
         published = json.loads(self.out.read_bytes())

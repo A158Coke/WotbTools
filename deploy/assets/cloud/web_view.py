@@ -204,16 +204,19 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
         require(previous is not None, "initial activation needs explicit digests")
     prev_rows = entries(json.loads(previous)) if previous is not None else {}
     local_rows = entries(catalog)
+    old_markers = existing_markers(out)
+    marked = {tuple(row[field] for field in IDENTITY) for row in map(json.loads, old_markers.values())}
     bound_rows = {}
     if previous is not None:
         for path, raw, pin, index_path in bindings:
             key = pin["WEB_DATASET"]
             if key not in prev_rows:
-                require(path != pin_path, "generation already bound")
+                require(path != pin_path and path.stem not in old_markers, "generation already bound")
                 continue
             bound = prev_rows[key]
             matches = all(bound[k] == pin["WEB_" + k.upper()] for k in IDENTITY)
-            if path == pin_path or matches:
+            identity = tuple(bound[field] for field in IDENTITY)
+            if path == pin_path or path.stem in old_markers or identity in marked:
                 require(matches, "generation already bound")
                 bound_rows[key] = bound
             else:
@@ -230,8 +233,6 @@ def publish(root, index, pin_path, expected, previous_local, rollback_default=No
                     for pin, row in kept), "cannot retain Web binding on rollback")
         rows = [row for _, row in kept]
         index_shas = [None] * len(bindings)
-        names = [path.stem for path, _, _, _ in bindings[1:]]
-        old_markers = existing_markers(out, names)
         for path, _, pin, _ in bindings[1:]:
             key = pin["WEB_DATASET"]
             if key in bound_rows:
