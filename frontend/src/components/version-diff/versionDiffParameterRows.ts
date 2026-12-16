@@ -41,7 +41,7 @@ export function comparableGunHealth(change: { old?: unknown; new?: unknown }) {
 
 export function isModelGeometryPath(path: string) {
   return /^(?:model_origins|collision_boxes|gun_collision|gun_node|turret_node|model_has_turret|model_mapping_error|model_gun_count|model_turret_count|gun_origin)(?:\.|$)/.test(path)
-    || /^(?:research\.)?(?:bbox|turretOrigin|(?:module|turret|gun):.+\.stats\.(?:bbox|hullPosition))(?:\.|$)/.test(path)
+    || /^(?:research\.)?(?:bbox|turretOrigin|(?:(?:module|turret|gun):.+\.)?stats\.(?:bbox|hullPosition))(?:\.|$)/.test(path)
 }
 
 function isGeometryChange(change: DiffChange) {

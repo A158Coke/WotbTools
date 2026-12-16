@@ -36,6 +36,7 @@ describe('version comparison presentation', () => {
     expect(encyclopediaParameterRows({}, detail)).toEqual([])
     expect(hasVehicleModelChange({ schema: { removed: { model_origins: {} } } })).toBe(true)
     expect(hasVehicleModelChange({ research: { schema: { added: { 'bbox.hull.max': [1, 2, 3] } } } })).toBe(true)
+    expect(hasVehicleModelChange({ research: { schema: { added: { 'stats.bbox': 1 } } } })).toBe(true)
     expect(hasVehicleModelChange({ changes: [{ path: 'hp', category: 'survivability' }] })).toBe(false)
   })
 
