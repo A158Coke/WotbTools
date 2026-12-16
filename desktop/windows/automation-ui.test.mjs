@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { belongsTo, journal, ownsElectron, failureSignal, bounded } from './testing/e2e/journal.mjs'
 import { diagnostics, failureContext, listening, freezeFailure, sameAssets, checkpoint, reportFailure } from './testing/e2e/artifacts.mjs'
-import { clockWindow, labelStatus, parseLabel } from './testing/e2e/clock.mjs'
+import { clockWindow, labelNeighbors, labelStatus, parseLabel } from './testing/e2e/clock.mjs'
 import { prepareDirectory } from './testing/isolation.mjs'
 
 const current = {
@@ -302,4 +302,15 @@ test('等待注入期间出现同场解析失败会中断，不能等到外层�
   const events = journal(dir, current.runId)
   events.guard(current, 0)
   await assert.rejects(events.wait(0, 'fault.hit', belongsTo(current), 500), error => error.signal?.payload.code === 'LOAD_TIMEOUT')
+})
+
+test('慢 DOM 读取只用紧邻样本，不能把过期左值夹在整批事件的宽区间内', () => {
+  const rows = [point(10, 1, 10), point(20, 3.6, 20), { ...point(21, 2, 12), ...old }, point(22, 4.1, 22), point(30, 5, 30)]
+  const { before, after } = labelNeighbors(rows, belongsTo(current), 2150)
+  assert.equal(before.producerSeq, 20)
+  assert.equal(after.producerSeq, 22)
+  const check = elapsed => labelStatus({ elapsed: 1, total: 100 }, { elapsed, total: 100 },
+    before.elapsedReplaySec, after.elapsedReplaySec, 100)
+  assert.equal(check(2), 'out-of-range')
+  assert.equal(check(4), 'aligned')
 })

@@ -41,6 +41,17 @@ export function clockWindow(owner, sha, anchor, idleMs) {
   return { feed, proof }
 }
 
+// A slow DOM round trip can straddle several journal flushes. Only the
+// adjacent producer samples can bound the value actually on screen.
+export function labelNeighbors(rows, belongs, at) {
+  const current = r => r.event === 'playback.progress' && belongs(r)
+  const point = row => row && ({ producerSeq: row.producerSeq, producerMonoMs: row.producerMonoMs,
+    elapsedReplaySec: row.payload.elapsedReplaySec, renderSequence: row.payload.renderSequence })
+  const before = rows.findLast(r => current(r) && r.producerMonoMs < at)
+  const after = rows.find(r => current(r) && r.producerMonoMs >= at)
+  return { before: point(before), after: point(after) }
+}
+
 export function labelStatus(first, actual, before, after, duration) {
   if (!first || !actual || first.total !== Math.round(duration) || actual.total !== first.total) return 'invalid-label'
   if (after < first.elapsed + 0.5) return 'boundary-not-reached'
@@ -100,13 +111,14 @@ export async function verifyClock({ page, clock, events, receipt, begin }, view)
     }
     if (!sample) {
       const { at, text } = await read(label.deadline)
-      sample = { at, before: last, actual: parseLabel(text) }
+      sample = { at, actual: parseLabel(text) }
       Object.assign(label, sample)
     }
-    const after = proof.observed
-    if (after.producerMonoMs < sample.at) return false
-    label.after = after
-    label.status = labelStatus(first, sample.actual, sample.before.elapsedReplaySec, after.elapsedReplaySec,
+    if (proof.observed.producerMonoMs < sample.at) return false
+    const { before, after } = labelNeighbors(events.snapshot().slice(cursor, offset), belongs, sample.at)
+    if (!before || !after) throw new Error('missing-label-bracket')
+    Object.assign(label, { before, after })
+    label.status = labelStatus(first, sample.actual, before.elapsedReplaySec, after.elapsedReplaySec,
       proof.endRawSec - proof.startRawSec)
     sample = null
     return label.status === 'aligned'

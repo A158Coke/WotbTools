@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { readJson } from '../config.mjs'
 import { withElectron } from './electron.fixture.mjs'
+import { publishedAfterCancel } from '../evidence.mjs'
 import { replayPage } from './replay.page.mjs'
 
 const { interaction } = readJson(process.env.WOTB_E2E_TASK)
@@ -94,9 +95,10 @@ async function actions(context) {
     return
   }
   expect(name).toBe('timeout-evidence')
-  ui.begin('headers', 90000, { phase: 'headers', transport: 'system' })
+  ui.begin('native-headers-timeout', 90000, { reason: 'native-timeout' })
   const timeout = await events.wait(first.cursor, 'request.end', r => matchesRequest(r) && r.payload.reason === 'native-timeout')
   expect(timeout.payload.headersAt).toBeNull()
+  ui.begin('headers', 90000, { phase: 'headers', transport: 'system' })
   const pending = await events.wait(first.cursor, 'request.start', r => matchesRequest(r) && r.payload.transport === 'system')
   expect(pending.payload.headersAt).toBeNull()
   expect(events.since(first.cursor).some(r => first.belongs(r) && r.event === 'frame.firstSubmitted')).toBe(false)
@@ -125,9 +127,7 @@ async function switchReplay(ui, { events, receipt }, first, matchesRequest) {
   expect(next.owner.selectionId).toBeGreaterThan(first.owner.selectionId)
   await ui.playing(next)
   ui.begin('no-old-publication', 15000)
-  expect(events.since(cursor).some(row => first.belongs(row) && row.producer === 'renderer' &&
-    row.producerSeq > cancel.producerSeq && ['frame.firstSubmitted', 'playback.progress',
-      'selection.committed', 'session.started'].includes(row.event))).toBe(false)
+  expect(events.since(cursor).some(row => publishedAfterCancel(row, cancel))).toBe(false)
   await expect(ui.byId('scene3d-error')).toBeHidden()
 }
 

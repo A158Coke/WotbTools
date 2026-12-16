@@ -5,6 +5,11 @@ export function sameOwner(left, right) {
     left.inputId === right.inputId && left.sourceId === right.sourceId
 }
 
+export function publishedAfterCancel(row, cancel) {
+  return row.producer === 'renderer' && sameOwner(row, cancel) && row.producerSeq > cancel.producerSeq &&
+    ['frame.firstSubmitted', 'playback.progress', 'selection.committed', 'session.started'].includes(row.event)
+}
+
 export class Selection {
   constructor(target, owner, task, caseId) {
     this.readySwitch = caseId === 'select-after-ready' && task.scenario === 'manual' && owner.selectionId === 1

@@ -1,5 +1,5 @@
 import { identity } from './collector.mjs'
-import { sameOwner } from '../evidence.mjs'
+import { sameOwner, publishedAfterCancel } from '../evidence.mjs'
 
 const anchors = new Set([
   'asset.version', 'selection.requested', 'selection.committed', 'identity.verified', 'selection.cancelled',
@@ -28,6 +28,13 @@ function project(row) {
   return { projection: 1, producer, producerSeq, producerMonoMs, observedMonoMs, runId, ...identity(row), event, payload }
 }
 
+function advances(p, previous) {
+  return p.playing && p.sceneActive && Number.isFinite(p.elapsedReplaySec) && Number.isSafeInteger(p.renderSequence) &&
+    (!previous || (p.rangeRevision === previous.rangeRevision && p.startRawSec === previous.startRawSec &&
+      p.endRawSec === previous.endRawSec && p.elapsedReplaySec > previous.elapsedReplaySec &&
+      p.rawTimeSec > previous.rawTimeSec && p.renderSequence > previous.renderSequence))
+}
+
 export function interactionEvidence(manifest) {
   const essential = [], samples = [], visuals = new Set()
   const { task, caseId } = manifest
@@ -36,9 +43,7 @@ export function interactionEvidence(manifest) {
   function accept(row) {
     const { event, payload: p } = row
     if (event === 'selection.cancelled' && row.selectionId === 1) cancelled ??= row
-    if (cancelled && row.producer === 'renderer' && sameOwner(row, cancelled) &&
-        row.producerSeq > cancelled.producerSeq && ['frame.firstSubmitted', 'playback.progress',
-          'selection.committed', 'session.started'].includes(event)) stale = true
+    if (publishedAfterCancel(row, cancelled)) stale = true
     if (event === 'run.stopping' && row.producer === 'supervisor' && p.code && p.reason) {
       stopping = { assertionId: 'supervisor', code: code(p.reason), cutoff: row.observedMonoMs, owner: identity(row) }
     }
@@ -76,15 +81,18 @@ export function interactionEvidence(manifest) {
       reach: hit ? 'hit' : missed }
     failure ??= stopping
     const last = failure?.lastValidProgress
+    let lastAdvance
     if (failure) {
       result.primaryFailure = { assertionId: code(failure.assertionId), code: code(failure.code),
         stage: code(failure.stage), observed: code(failure.observed), cutoff: Number.isFinite(failure.cutoff) ? failure.cutoff : null }
+      if (failure === stopping) result.primaryFailure.owner = stopping.owner
       result.diagnosis = diagnosis ?? 'undetermined'
     }
     for (const safe of essential) {
       if (safe.event === 'playback.progress' && sameOwner(safe, failure?.owner)) {
         if (safe.observedMonoMs > failure.cutoff) afterFailure = safe.payload.elapsedReplaySec
-        else if (safe.producerSeq === last?.producerSeq) {
+        else if (safe.producerSeq === last?.producerSeq || (failure === stopping && advances(safe.payload, lastAdvance))) {
+          lastAdvance = safe.payload
           result.primaryFailure.lastValidProgress = { ...safe.payload, producerSeq: safe.producerSeq, producerMonoMs: safe.producerMonoMs }
         }
       }
@@ -110,7 +118,7 @@ export function interactionEvidence(manifest) {
         return version && version !== start?.datasetId
       })
       if (!known || result.assetDrift) coverage.essentialAnchorMissing = true
-      const pendingOld = result.requests.some(r => r.selectionId === a?.selectionId && r.scope === 'selection' &&
+      const pendingOld = result.pending.some(r => r.selectionId === a?.selectionId && r.scope === 'selection' &&
         r.outcome === 'pending')
       const transfer = result.requests.find(r => r.selectionId === b?.selectionId && r.sessionEpoch === b?.sessionEpoch &&
         r.safeRelativePath === '/map/plant/scenery.glb' && r.outcome === 'completed' && r.loadedBytes > 0 &&

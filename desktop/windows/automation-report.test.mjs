@@ -331,3 +331,42 @@ test('仅允许无注入对照的已验证 A 恢复时间范围后直接撤销�
     assert.equal(interrupted.proof.problem(), 'interrupted-timeline')
   }
 })
+
+test('监督器在回执之前停止，保留同场最后真实进展并分开收尾观测', () => {
+  const evidence = interactionEvidence({ task, caseId: 'import-and-play' })
+  const send = (event, seq, payload) => evidence.accept({ ...owner, event, producerSeq: seq,
+    producer: event.startsWith('run.') ? 'supervisor' : 'renderer', observedMonoMs: seq, producerMonoMs: seq, payload })
+  const progress = sec => ({ ...state(sec), rangeRevision: 1, playing: true, sceneActive: true })
+  send('playback.progress', 1, progress(1))
+  send('playback.progress', 2, progress(2))
+  send('playback.progress', 3, progress(2))
+  send('run.stopping', 4, { code: 1, reason: 'renderer-unresponsive' })
+  send('playback.progress', 5, progress(3))
+  send('run.finished', 6, { cleanup: true })
+  const result = { gapCount: 0, cleanup: true }
+  evidence.finish(result)
+  assert.equal(result.primaryFailure.code, 'renderer-unresponsive')
+  assert.equal(result.primaryFailure.owner.sessionEpoch, 8)
+  assert.equal(result.primaryFailure.lastValidProgress.producerSeq, 2)
+  assert.equal(result.afterFailure.elapsedReplaySec, 3)
+})
+
+test('旧场专属请求拖到 shutdown 才结束时不能通过，共享请求单独计算', () => {
+  const assets = { datasetId: 'sample', digest: 'sha256:' + 'a'.repeat(64) }
+  const scene = { ...owner, ...identity, firstSubmittedMs: 100 }
+  const next = { ...scene, selectionId: 2, sessionEpoch: 9, scene: { mapKey: 'plant' } }
+  for (const scope of ['selection', 'shared']) {
+    const evidence = interactionEvidence({ task, caseId: 'select-after-ready' })
+    evidence.accept({ ...owner, event: 'selection.cancelled', payload: {} })
+    evidence.accept({ ...next, event: 'frame.observed', payload: { valid: true } })
+    evidence.accept({ producer: 'supervisor', event: 'interaction.finished', payload: { assetCheck: { start: assets, end: assets } } })
+    evidence.accept({ event: 'run.finished', payload: {} })
+    const result = { assets, scenes: [scene, next], gapCount: 0,
+      pending: [{ selectionId: 1, scope, outcome: 'pending' }],
+      requests: [{ selectionId: 1, scope, outcome: 'cancelled', reason: 'shutdown' },
+        { selectionId: 2, sessionEpoch: 9, safeRelativePath: '/map/plant/scenery.glb',
+          outcome: 'completed', loadedBytes: 100, parseStatus: 'complete' }] }
+    evidence.finish(result)
+    assert.equal(result.evidenceCoverage.essentialAnchorMissing, scope === 'selection')
+  }
+})
