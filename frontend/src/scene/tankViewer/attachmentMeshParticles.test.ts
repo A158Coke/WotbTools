@@ -42,6 +42,36 @@ it('loads only selected flow mesh assets and budgets actual births in a short wi
   expect(result.materials.every(mat => mat.userData.startEvent === 'battleStart' && mat.uniforms.uStopAt.value === 6)).toBe(true)
 })
 
+it('renders authored 64-key mesh opacity curves and preserves hold bits beyond 32 bits', async () => {
+  const scene = new THREE.Group()
+  const alphaRamp = Array.from({ length: 64 }, (_, i) => [i / 63, i % 2, 0, 0])
+  const row = {
+    name: 'long opacity', mesh: 2, texture: 3, matrix: new THREE.Matrix4().toArray(), rect: [0, 0, 1, 1],
+    color: [1, 1, 1], blend: 'additive', alphaRamp, alphaSteps: 1 + 2 ** 39,
+    single: true, life: 1, rate: 1, start: 0, end: 1, duration: 1, offset: 0, playOnce: true,
+  }
+  const hold = alphaRamp.map((_, i) => Number(i === 62))
+  scene.userData.ambientMeshParticles = [
+    row,
+    { ...row, mesh: 4, alphaRamp: [[0, 1, 0, 0]], alphaSteps: 0, alphaSegments: { keys: alphaRamp, hold } },
+    { ...row, mesh: 98, alphaSteps: 2 ** 53 },
+    { ...row, mesh: 99, alphaRamp: [...alphaRamp, [2, 1, 0, 0]] },
+  ]
+  const dependency = vi.fn(async (kind: string) => kind === 'mesh'
+    ? new THREE.Mesh(new THREE.PlaneGeometry())
+    : new THREE.Texture())
+  const result = await buildAttachmentMeshParticles({ scene, parser: { getDependency: dependency } as never })
+
+  expect(dependency.mock.calls).toEqual([['mesh', 2], ['texture', 3], ['mesh', 4], ['texture', 3]])
+  expect(result.materials).toHaveLength(2)
+  const [material, segmented] = result.materials
+  expect(material.defines.ALPHA_SEGMENTS).toBe(64)
+  expect(material.uniforms.uSegmentAlpha.value.map((key: THREE.Vector4) => key.toArray())).toEqual(alphaRamp)
+  expect(material.uniforms.uSegmentHold.value).toEqual(alphaRamp.map((_, i) => Number(i === 0 || i === 39)))
+  expect(segmented.uniforms.uSegmentHold.value).toEqual(hold)
+  disposeObject3D(result.group)
+})
+
 it('registers texture dependencies, disposes unused source materials, and cleans up on failure or stale', async () => {
   const row = {
     name: 'flow', mesh: 2, texture: 3, matrix: new THREE.Matrix4().toArray(), rect: [0, 0, 1, 1],
