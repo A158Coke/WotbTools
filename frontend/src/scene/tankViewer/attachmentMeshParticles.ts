@@ -77,7 +77,7 @@ function isMeshParticle(value: unknown): value is MeshParticle {
   if (!value || typeof value !== 'object') return false
   const p = value as MeshParticle
   return typeof p.name === 'string'
-    && [p.mesh, p.texture, p.alphaSteps].every(n => Number.isInteger(n) && n >= 0)
+    && [p.mesh, p.texture, p.alphaSteps].every(n => Number.isSafeInteger(n) && n >= 0)
     && vector(p.matrix, 16) && vector(p.color, 3) && vector(p.rect, 4)
     && (p.sortOrigin === undefined || vector(p.sortOrigin, 3))
     && (p.single === undefined || typeof p.single === 'boolean')
@@ -129,7 +129,8 @@ function isMeshParticle(value: unknown): value is MeshParticle {
       && [9, 13].includes(p.motion.keys[0]?.length)
       && p.motion.keys.every(key => vector(key, p.motion!.keys[0].length))
       && (p.motion.facing === null || vector(p.motion.facing, 9))))
-    && Array.isArray(p.alphaRamp) && p.alphaRamp.length > 0 && p.alphaRamp.length <= 8
+    && Array.isArray(p.alphaRamp) && p.alphaRamp.length > 0 && p.alphaRamp.length <= 64
+    && p.alphaSteps < 2 ** (p.alphaRamp.length - 1)
     && p.alphaRamp.every((key, index) => vector(key, 4) && (index === 0 || p.alphaRamp[index - 1][0] < key[0]))
     && (p.lod === undefined || (p.lod && vector(p.lod.distances, 4)
       && Array.isArray(p.lod.active) && p.lod.active.length === 4 && p.lod.active.every(v => typeof v === 'boolean')))
@@ -138,14 +139,17 @@ function isMeshParticle(value: unknown): value is MeshParticle {
 export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture, mask: THREE.Texture | null = null,
   flow: THREE.Texture | null = null, noise: THREE.Texture | null = null,
   vertexTexture: THREE.Texture | null = null, slot = 0) {
-  const keys = p.alphaRamp.map(key => new THREE.Vector4(...key))
+  // Decode on the CPU: shader integer masks would truncate authored holds after 32 bits.
+  const opacity = p.alphaSegments ?? {
+    keys: p.alphaRamp,
+    hold: p.alphaRamp.map((_, i) => Math.floor(p.alphaSteps / 2 ** i) % 2),
+  }
   const frames = (p.frames ?? [p.rect]).map(rect => new THREE.Vector4(...rect))
   return new THREE.ShaderMaterial({
     name: 'AttachmentMeshParticle',
     defines: {
-      ALPHA_KEYS: keys.length,
       MAP_MESH_BIRTHS: p.lifeVariation !== undefined ? 1 : 0,
-      ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
+      ALPHA_SEGMENTS: opacity.keys.length,
       MESH_NOISE: p.noise && noise ? 1 : 0,
       MESH_VERTEX_ANIMATION: p.vertexAnimation && vertexTexture ? 1 : 0,
       MESH_VERTEX_ANIMATION_MASK: p.vertexAnimation?.masked ? 1 : 0,
@@ -167,7 +171,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       PLAY_ONCE: p.playOnce ? 1 : 0,
     },
     uniforms: {
-      ...alphaSegmentUniforms(p.alphaSegments),
+      ...alphaSegmentUniforms(opacity),
       ...softParticleUniforms(p.softDepthSlope),
       ...(p.nativeAtlas ? nativeParticleAtlasUniforms() : {}),
       uSprite: { value: texture },
@@ -198,8 +202,6 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       uMask: { value: mask },
       uMaskRects: { value: p.mask?.frames.map(rect => new THREE.Vector4(...rect)) ?? [] },
       uColor: { value: new THREE.Vector3(...p.color) },
-      uAlpha: { value: keys },
-      uAlphaSteps: { value: p.alphaSteps },
       uTiming: { value: new THREE.Vector4(p.start, Math.min(p.end, p.duration), p.life, p.rate) },
       uDuration: { value: p.duration },
       uRepeatCount: { value: p.repeatCount ?? 0 },

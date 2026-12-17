@@ -127,8 +127,6 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
         uniform vec4 uMaskRects[MASK_FRAMES];
       #endif
       uniform vec3 uColor;
-      uniform vec4 uAlpha[ALPHA_KEYS];
-      uniform int uAlphaSteps;
       uniform vec4 uTiming;
       uniform float uDuration;
       uniform float uRepeatCount;
@@ -149,24 +147,6 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
       #include <logdepthbuf_pars_fragment>
       ${softParticleFragment}
       ${alphaSegmentsGlsl}
-
-      float opacityAt(float t) {
-        if (t <= uAlpha[0].x) return uAlpha[0].y;
-        for (int i = 1; i < ALPHA_KEYS; i++) {
-          vec4 a = uAlpha[i - 1];
-          vec4 b = uAlpha[i];
-          if (t < b.x) {
-            if ((uAlphaSteps & (1 << (i - 1))) != 0) return a.y;
-            float d = b.x - a.x;
-            float u = (t - a.x) / d;
-            float p = a.y + d * a.z / 3.0;
-            float q = b.y - d * a.w / 3.0;
-            return mix(mix(mix(a.y, p, u), mix(p, q, u), u),
-                       mix(mix(p, q, u), mix(q, b.y, u), u), u);
-          }
-        }
-        return uAlpha[ALPHA_KEYS - 1].y;
-      }
 
       float birthsAt(float time) {
         return floor(max(0.0, min(time, uTiming.y) - uTiming.x) * uTiming.w);
@@ -261,11 +241,7 @@ float particleLife = uTiming.z;
             }
           #endif
         #endif
-        #if ALPHA_SEGMENTS > 0
-          float opacity = segmentedAlpha(age / particleLife);
-        #else
-          float opacity = opacityAt(age / particleLife);
-        #endif
+        float opacity = segmentedAlpha(age / particleLife);
         vec4 color = sprite * vec4(uColor, clamp(opacity, 0.0, 1.0));
         #if MESH_VERTEX_COLOR
           #if MESH_VERTEX_ANIMATION_MASK
