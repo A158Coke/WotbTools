@@ -218,6 +218,12 @@ describe('theme token contrast (WCAG 2.2 AA)', () => {
   })
 
 
+  it('战斗数据页不引用已移除的图表色 token', () => {
+    // 三段实色由浏览器验证，无法发现其他规则或未触发的回退值引用旧 token。
+    const component = readFileSync(resolve(HERE, '../../components/BattleDataAdminPage.vue'), 'utf8')
+    expect(component).not.toContain('--color-chart-series-2')
+  })
+
   it('寒冬是唯一的浅色主题，场景外壳在寒冬下仍是深色玻璃且同样达标', () => {
     expect(css).toMatch(/:root\[data-ui-profile="winter"\] \{\s*color-scheme: light;/)
     for (const name of ['spring', 'autumn']) expect(css).toMatch(new RegExp(`:root\\[data-ui-profile="${name}"\\] \\{\\s*color-scheme: dark;`))

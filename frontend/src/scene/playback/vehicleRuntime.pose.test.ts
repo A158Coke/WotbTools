@@ -401,6 +401,9 @@ describe(':1007 悬挂数据（包内 suspension/<id>.json）', () => {
     expect(sp).not.toBeNull()
     expect(Number.isFinite(sp.sides.L!.beltW)).toBe(true)
     expect(sp.sides.L!.beltW).toBeGreaterThan(0)
+    // 夹具的 UV 全为零，斜率不可测时应标明车型并只停滚花纹。
+    expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/UV.*tank=10001\b/))
+    expect(sp.sides.L!.tracks[0].dvPerM).toBe(0)
     expect(vs[0].def.suspReaction).toBe(5)
     rt.dispose()
   })
@@ -484,15 +487,23 @@ describe(':1035 关闭 GLB / 会话结束', () => {
   it('applyGlbToggle(false)：先释放悬挂 disposables 再清引用；GLB 摘出场景', async () => {
     const { rt, vs, scene } = await mountSuspension()
     const v = vs[0]
-    const disposables = v.suspParts!.disposables
-    const spies = disposables.map((g) => vi.spyOn(g, 'dispose'))
-    expect(scene.children).toContain(v.glb)
+    const mounted = v.glb
+    const suspension = v.suspParts!
+    expect(suspension.disposables.length).toBeGreaterThan(0)
+    const spies = suspension.disposables.map((g) => {
+      const dispose = g.dispose.bind(g)
+      return vi.spyOn(g, 'dispose').mockImplementationOnce(() => {
+        expect(v.suspParts).toBe(suspension)
+        dispose()
+      })
+    })
+    expect(scene.children).toContain(mounted)
     await rt.applyGlbToggle(false)
-    for (const s of spies) expect(s).toHaveBeenCalled()
+    for (const spy of spies) expect(spy).toHaveBeenCalledOnce()
     expect(v.glb).toBeNull()
     expect(v.glbParts).toBeNull()
     expect(v.suspParts).toBeNull()
-    expect(scene.children).not.toContain(v.glb)
+    expect(scene.children).not.toContain(mounted)
     rt.dispose()
   })
 })
