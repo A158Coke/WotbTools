@@ -84,6 +84,20 @@ async function runTheme(env, theme) {
     const file = join(SCREENSHOT_DIR, `${theme}.png`)
     await writeFile(file, Buffer.from(data, 'base64'))
     console.log(`[browser-battle-data] screenshot ${file}`)
+
+    // 主题中不同 token 可能同色。截图后用互异值验证三段的实际依赖。
+    const colors = {
+      '--color-danger': '#123456', '--color-border-strong': '#234567', '--color-info': '#345678',
+      '--color-accent': '#456789', '--color-chart-series-2': '#56789a',
+    }
+    await page.callWith((values) => {
+      for (const [name, color] of Object.entries(values)) document.documentElement.style.setProperty(name, color)
+    }, colors)
+    const changed = await page.probe(spawnBarProbe)
+    for (const [segment, token] of [['first', 'danger'], ['draw', 'border-strong'], ['second', 'info']]) {
+      check(failures, changed[segment].backgroundColor === hexToRgb(colors['--color-' + token]),
+        theme + ': ' + segment + ' must follow ' + token + ' after token change')
+    }
   } finally {
     await env.chrome.client.send('Target.closeTarget', { targetId })
   }

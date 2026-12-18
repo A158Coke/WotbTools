@@ -221,10 +221,11 @@ async function setPreferences(chrome, sessionId, features) {
 }
 
 async function checkGlassTokenDependencies(page, gate, scenario, checkBorder) {
+  const suffix = scenario === 'default' ? '-glass' : ''
   const tokens = {
-    '--color-surface-1': 'rgb(19, 41, 73)',
-    '--color-surface-2': 'rgb(31, 67, 107)',
-    '--color-surface-3': 'rgb(53, 89, 131)',
+    ['--color-surface-1' + suffix]: 'rgb(19, 41, 73)',
+    ['--color-surface-2' + suffix]: 'rgb(31, 67, 107)',
+    ['--color-surface-3' + suffix]: 'rgb(53, 89, 131)',
     '--color-border-strong': 'rgb(101, 149, 193)',
   }
   const saved = await page.callWith((values) => {
@@ -237,7 +238,7 @@ async function checkGlassTokenDependencies(page, gate, scenario, checkBorder) {
   try {
     function checkColors(state, phase) {
       for (const [index, glass] of state.glass.entries()) {
-        const name = '--color-surface-' + (index + 1)
+        const name = '--color-surface-' + (index + 1) + suffix
         gate(glass.background === tokens[name],
           scenario + ' ' + phase + ': glass background must follow ' + name + ' (got ' + glass.background + ')')
         if (checkBorder) {
@@ -248,10 +249,11 @@ async function checkGlassTokenDependencies(page, gate, scenario, checkBorder) {
     }
 
     checkColors(await page.probe(glassProbe), 'distinct tokens')
-    tokens['--color-surface-2'] = 'rgb(79, 113, 163)'
-    await page.callWith((value) => {
-      document.documentElement.style.setProperty('--color-surface-2', value)
-    }, tokens['--color-surface-2'])
+    const tier2 = '--color-surface-2' + suffix
+    tokens[tier2] = 'rgb(79, 113, 163)'
+    await page.callWith(([name, value]) => {
+      document.documentElement.style.setProperty(name, value)
+    }, [tier2, tokens[tier2]])
     checkColors(await page.probe(glassProbe), 'change only tier 2')
   } finally {
     await page.callWith((original) => {
@@ -277,6 +279,11 @@ async function runGlassAccessibility(env) {
     gate(state.media.reducedTransparency === false && state.media.contrastMore === false, 'default: emulation did not clear preferences')
     gate(rgbaAlpha(state.background) < 1, `default: glass background must stay translucent (got ${state.background})`)
     gate(state.backdrop.includes('blur(16px)'), `default: glass must keep backdrop blur (got ${state.backdrop})`)
+    for (const [index, glass] of state.glass.entries()) {
+      gate(glass.backdrop === 'blur(16px) saturate(1.2)',
+        'default: glass tier ' + (index + 1) + ' filter changed (got ' + glass.backdrop + ')')
+    }
+    await checkGlassTokenDependencies(page, gate, 'default', false)
     const defaultSummer = state
 
     await setPreferences(env.chrome, page.sessionId, P('prefers-reduced-transparency', 'reduce'))

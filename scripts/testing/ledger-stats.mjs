@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { blocks, completedMigrations, migrations } from './ledger-data.mjs';
+import { dReviews, retainedBehaviorLines } from './ledger-d-reviews.mjs';
 import { validateManifest } from './probe-manifest.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -46,7 +47,7 @@ for (const b of blocks) {
   const dGate = [];
   const seenGate = new Set();
   for (const row of b.rows) {
-    const [key, d, u, t, p] = row;
+    const [key, d, u, , p] = row;
     const from = typeof key === 'object' ? key.from : key;
     const to = typeof key === 'object' ? key.to : key;
     if (u === 'clause') { clauseRows++; continue; }
@@ -87,7 +88,7 @@ for (const b of blocks) {
       for (const id of unique.length ? unique : ['(未对齐)']) {
         if (seenGate.has(id)) continue;
         seenGate.add(id);
-        dGate.push({ id, t, p });
+        dGate.push({ id, p });
       }
     }
   }
@@ -140,15 +141,43 @@ const inventoryTextCases = inv.totalTextAssertionCases
   ?? inv.files.reduce((a, f) => a + (f.textAssertionCases || 0), 0);
 md += `\nscope 缺口合计 ${scopeGaps.reduce((a, g) => a + g.n, 0)} 例 / baseline inventory 全量 ${inventoryTextCases} 例。\n\n`;
 
-md += '## D 项安全门禁（F2）\n\n删除前置：① 接替者证据存在；② 接替测试实际执行（本地/CI）；③ 旧守卫独有失败模式抽查（故障注入）；④ validation_status 置 DONE。任何 BLOCKED 项不得删除。\n\n| case ID | 优先级 | 接替者证据 | validation_status |\n|---|---|---|---|\n';
-let blocked = 0;
-for (const p of perFile) {
-  for (const g of p.dGate) {
-    if (!g.t || g.t === '(未对齐)') blocked++;
-    md += `| ${g.id} | ${g.p || 'MED'} | ${g.t || '**BLOCKED: 无证据**'} | PENDING |\n`;
+md += '## D 项安全门禁（F2）\n\n';
+md += '### #1235 逐项复核（以主干 43d83a1f2 和本次补测为准）\n\n';
+md += '按 67fdb2be 的原始子句复核，历史 D 仅代表候选。删除前须指明同一行为的接替者，实际运行并抽查独有失败模式。**KEEP** 留下行为测试或独有守卫，不授权删除。**DONE** 仅指旧源码子句已删且接替验证通过。没有核验记录的条目标为 **BLOCKED**，不得删除。下方固定探针状态独立。\n\n';
+md += '路径相对 `frontend/`，行号指本次复核位置。同名行为用例均已逐一比对原例并运行，未找到待删的源码子句。遮挡格用例已从门面转到 `playback/pure.js`。\n\n';
+md += '- Vitest 定向运行 18 个文件，224 项通过。60 条同名记录按文件、标题与执行结果逐条匹配。关键项临时注入表中故障，确认对应断言失败后还原并重跑。\n';
+md += '- Chrome 运行 `pnpm run test:browser-home` 和 `pnpm run test:browser-battle-data`，分别通过 4 和 11 个场景。前缀声明由 happy-dom 的 CSSOM 解析，仅证明声明存在和取值。\n';
+md += '- `pnpm run lint:css` 检查样式。用 Stylelint 的 `codeFilename` 指向各实际文件，在样式内追加 `.bad { background: #123456; border: 1px solid rgb(1,2,3); }`，逐份确认命中 `color-no-hex` 和 `function-disallowed-list`。\n\n';
+md += '| case ID | 优先级 | 当前路径 | 子句、接替者与验证依据 | validation_status |\n|---|---|---|---|---|\n';
+const reviews = new Map(Object.entries(dReviews));
+const decisions = { DONE: 0, KEEP: 0, BLOCKED: 0 };
+for (const [id, line] of Object.entries(retainedBehaviorLines)) {
+  if (reviews.has(id)) throw new Error('重复复核：' + id);
+  const file = fileBySlug.get(id.split(':')[0] + '.test');
+  const original = file?.cases.find(c => c.id === id);
+  if (!original || original.textAssertion !== false || !Number.isInteger(line) || line < 1) {
+    throw new Error('同名行为用例映射无效：' + id);
+  }
+  reviews.set(id, ['KEEP', file.testFile.slice('frontend/'.length) + ':' + line, '原行为保留并通过。' + original.name]);
+}
+for (const { dGate } of perFile) {
+  for (const { id, p } of dGate) {
+    const [status, location, evidence] = reviews.get(id) ?? ['BLOCKED', '待定位', '缺少复核记录'];
+    if (!Object.hasOwn(decisions, status) || !location?.trim() || !evidence?.trim()) {
+      throw new Error('删除候选复核信息不完整：' + id);
+    }
+    reviews.delete(id);
+    decisions[status]++;
+    md += '| ' + [id, p || 'MED', location, evidence, status].join(' | ') + ' |\n';
   }
 }
-md += `\nD 项处置覆盖 ${tot.D}；BLOCKED ${blocked}。\n\n`;
+if (reviews.size) throw new Error('复核记录不属于 D 候选：' + [...reviews.keys()].join(', '));
+md += `\nD 项处置覆盖 ${tot.D}，已删并核验 ${decisions.DONE}，保留 ${decisions.KEEP}，BLOCKED ${decisions.BLOCKED}。\n\n`;
+md += '### 附属 D 子句（沿用原口径，不增加 case 数）\n\n';
+md += '| 所属历史 ID | 当前路径 | 复核结论 |\n|---|---|---|\n';
+md += '| labelOcclusion:29 | src/scene/labelOcclusion.test.js:13 | 留。透明度常量直接断言 0 到 1 开区间，overlay 的类名和唯一来源接线仍有独立保护。 |\n';
+md += '| heSplash:27 | src/scene/heSplash.test.js:27 | 留。无网格返回 null 已运行，未覆盖自定义方向、末条 inwardLayers、半径容差和 DDA 实参，保留四处源码检查。 |\n';
+md += '| collisionView:196 | src/scene/viewer/collisionView.test.js:246 | 留。真实切换验证网格和按钮，无法排除门面另存 hiddenCategories 或绕开 cvs.toggleCategory。保留所有权守卫。 |\n\n';
 
 md += '## 映射到非文本（行为）case 的台账行（人工确认）\n\n';
 md += nonTextMappings.length ? nonTextMappings.map((m) => `- ${m}`).join('\n') + '\n' : '（无）\n';

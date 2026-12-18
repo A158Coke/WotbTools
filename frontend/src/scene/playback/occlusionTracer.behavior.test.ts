@@ -55,6 +55,23 @@ afterEach(() => {
 })
 
 describe('tracer 折线生命周期（行为）', () => {
+  it('短直射不钳到 0.22s，折线以末段结束时间回收', () => {
+    const deps = makeDeps()
+    const shots = [
+      { ...DATA.shots[0], flight_secs: 0.02 },
+      { ...DATA.shots[1], flight_secs: 0.9, leg_secs: [0.125, 0.25] },
+    ]
+    deps.getData = () => ({ ...DATA, shots })
+    const handle = createBattleRuntime(deps)
+    handle.advanceShotsTo(1)
+    for (const [time, count] of [[1.019, 2], [1.02, 1], [1.374, 1], [1.375, 0]]) {
+      deps.getT = () => time
+      handle.updateTracers()
+      expect(handle.tracerCount(), 'T=' + time).toBe(count)
+    }
+    handle.dispose()
+  })
+
   it('折线点表镜像 x：弹着点/出射方向取镜像后的 pts3（直射 = 终点、跳弹 = via[0]）', () => {
     const deps = makeDeps()
     const handle = createBattleRuntime(deps)
