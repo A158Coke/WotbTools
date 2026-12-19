@@ -240,6 +240,21 @@
           ]
         },
         "identity_sha256": {"oneOf": [{"type": "null"}, {"type": "string", "pattern": "^[0-9a-f]{64}$"}]},
+        "approval": {
+          "type": "object",
+          "required": ["kind", "policy", "identity", "manifest", "records", "supplements", "distribution", "grant"],
+          "properties": {
+            "kind": {"const": "policy"},
+            "policy": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "identity": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "manifest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "records": {"type": "object", "required": ["wgc-acquisition"]},
+            "supplements": {"type": "object", "required": ["en", "ru", "zh-Hans"]},
+            "distribution": {"enum": ["private", "approved"]},
+            "grant": {"type": ["object", "null"]}
+          },
+          "additionalProperties": false
+        },
         "source_proof": {"type": ["null", "object"]},
         "validation": {
           "type": "object",

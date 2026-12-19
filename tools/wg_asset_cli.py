@@ -22,7 +22,8 @@ def parser():
     cli = Parser(description=__doc__)
     commands = cli.add_subparsers(dest="command", required=True)
     for name, options in (("build", ("game-data", "source", "sample-lock", "baseline")),
-                          ("verify", ("candidate",)), ("diff", ("base", "target"))):
+                          ("lock-source", ("game-data", "source")), ("verify", ("candidate",)),
+                          ("audit-archive", ("candidate", "archived-grant")), ("diff", ("base", "target"))):
         cmd = commands.add_parser(name)
         for option in (*options, "tool-lock", "tool-root", "out"):
             cmd.add_argument("--" + option, type=Path, required=True)
@@ -30,6 +31,11 @@ def parser():
             cmd.add_argument("--mode", choices=["probe", "candidate"], default="candidate")
             cmd.add_argument("--comparison", type=Path)
             cmd.add_argument("--development", action="store_true", help="私有开发演练，记录工作区摘要并禁止生产安装")
+        elif name == "audit-archive":
+            cmd.add_argument("--validated-at", required=True, type=datetime.fromisoformat)
+        elif name == "lock-source":
+            cmd.add_argument("--development", action="store_true")
+            cmd.set_defaults(mode="lock-source", baseline=Path("."), comparison=None)
     prep = commands.add_parser("prepare", help="独立准备已固定的解析器二进制")
     prep.add_argument("--agent-repo", type=Path, required=True)
     prep.add_argument("--out", type=Path, required=True)
@@ -37,8 +43,8 @@ def parser():
     return cli
 
 
-def validate_saved(candidate, scratch, tool_root):
-    receipt = verify_candidate(candidate)
+def validate_saved(candidate, scratch, tool_root, *, archive=None):
+    receipt = verify_candidate(candidate, archive=archive)
     binary = safe_path(tool_root, LOCK["runtime"]["agent_binary"]["path"])
     if binary_identity(binary) != receipt["recipe"]["tools"]["binary"]:
         raise ContractError(12, "TOOL_IDENTITY_MISMATCH", "实际 Agent 二进制与候选不符", path=binary)
@@ -190,10 +196,10 @@ def main(argv=None):
             result.update(state="prepared", stage="tool_preparation", exit_code=0)
             return 0
         result["mode"] = getattr(args, "mode", None)
-        args.stage = "source_preflight" if args.command == "build" else "verify"
+        args.stage = "source_preflight" if args.command in ("build", "lock-source") else "verify"
         args.out = args.out.resolve()
         roots = [getattr(args, key) for key in ("game_data", "baseline", "tool_root", "candidate", "base", "target", "comparison")
-                 if getattr(args, key, None)]
+                 if getattr(args, key, None) and not (args.command == "lock-source" and key == "baseline")]
         roots.append(Path(__file__).resolve().parents[1])
         for path in roots:
             root = path.resolve()
@@ -219,17 +225,32 @@ def main(argv=None):
         for key in ("LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE"):
             prior_environment[key] = os.environ.get(key)
             os.environ[key] = str(scratch / "isolated-profile")
-        if args.command == "build":
+        if args.command in ("build", "lock-source"):
             args.spec = read_schema(args.source, "wg-source-v1")
-            args.sample = read_schema(args.sample_lock, "wg-sample-lock-v1")
+            if args.command == "lock-source":
+                args.sample = {"schema": "wg-sample-lock-v1", "selection": args.spec["selection"],
+                               "sample_id": "wg-wgc-win-" + args.spec["selection"]["wgc_build"]}
+            else:
+                args.sample = read_schema(args.sample_lock, "wg-sample-lock-v1")
             path = build(args, scratch, run)
             result.update(candidate=str(path) if path else None, state="validated" if path else "probe_completed",
-                          publishable=path is not None)
-        elif args.command == "verify":
-            receipt = validate_saved(args.candidate, scratch, args.tool_root)
+                          publishable=bool(path and args.spec["distribution"] == "approved" and not args.development))
+            if args.command == "lock-source":
+                read_schema(run / "sample.lock.json", "wg-sample-lock-v1")
+                result.update(state="locked", sample_lock=str(run / "sample.lock.json"))
+        elif args.command in ("verify", "audit-archive"):
+            audit = args.command == "audit-archive"
+            archive = (args.archived_grant, args.validated_at) if audit else None
+            receipt = validate_saved(args.candidate, scratch, args.tool_root, archive=archive)
             write_json(run / "verification.json", {"candidate_id": receipt["candidate_id"], "saved_input_evidence": "pass",
                        "payload_and_references": "pass", "original_wg_bytes": "not_run"})
-            result.update(candidate=str(args.candidate.resolve()), publishable=True, state="verified")
+            if audit:
+                if "approval" not in receipt["recipe"] or receipt["distribution"] != "approved":
+                    raise ContractError(13, "HISTORICAL_VERIFICATION_UNAVAILABLE", "missing automatic grant")
+                result.update(state="audited", audit_mode="historical", current_promotion_eligible=False)
+            else:
+                result.update(candidate=str(args.candidate.resolve()), state="verified",
+                              publishable=receipt["distribution"] == "approved" and not receipt["recipe"]["generator"]["dirty"])
         else:
             result.update(state="diff_completed", has_changes=diff(args, scratch, run))
         result.update(exit_code=0, stage="complete")

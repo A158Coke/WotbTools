@@ -1,0 +1,50 @@
+{
+  "schema": "wg-auto-source-policy-v1",
+  "id": "wgc-win-vehicles-v1",
+  "reference": "A158Coke/WotbTools#1162",
+  "channel": "wgc-international-windows",
+  "profile": "wg-win-dvpl-v1",
+  "platform": "windows",
+  "roster": {
+    "exclusions_sha256": "3a063e156ec401d93cc150ebc57ab7520b9596874879d07e13864944e4f67d91",
+    "source_sha256": "1a216a4e4813e034fc2f251588f80ec8c477dcf26ab24e612f47692254605534",
+    "target_sha256": "d953372595c0e86ec27eccb17b8ee6e457b9b80a3d4719dab50672f8b71b6a93"
+  },
+  "exclusionsKey": "WOTB.WW.PRODUCTION/11.22.0.6639",
+  "approvedRemovals": {},
+  "visualRefresh": {
+    "19217": [
+      "3d/Tanks/German/images_pbr/G56_E_100_upd_track_BC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G56_E_100_upd_track_MASK.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G56_E_100_upd_track_MISC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G56_E_100_upd_track_NM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G56_E_100_upd_track_RM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/Grille_15_L63_BC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/Grille_15_L63_MASK.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/Grille_15_L63_MISC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/Grille_15_L63_NM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/Grille_15_L63_RM.dx11.dds.dvpl"
+    ],
+    "20497": [
+      "3d/Tanks/German/images_pbr/G115_VK10001P_BC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_MASK.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_MISC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_NM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_RM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_track_BC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_track_MASK.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_track_MISC.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_track_NM.dx11.dds.dvpl",
+      "3d/Tanks/German/images_pbr/G115_VK10001P_track_RM.dx11.dds.dvpl"
+    ]
+  },
+  "components": [
+    "chassis",
+    "engines",
+    "turrets",
+    "guns",
+    "radios",
+    "fuelTanks",
+    "shells"
+  ]
+}
