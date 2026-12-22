@@ -251,8 +251,22 @@ def isolate(node):
         for value in node: isolate(value)
 isolate(server)
 asset = {"listen": [":8081"], "routes": [{"handle": [{"handler": "static_response", "status_code": 200, "body": "asset:{http.request.uri}", "headers": {"X-Map-Meta": ["fixture-map-metadata"]}}]}]}
-cloud = {"listen": [":8083"], "routes": [{"handle": [{"handler": "static_response", "status_code": 200,
-    "body": "cloud:{http.request.uri}:{http.request.header.Authorization}:{http.request.header.Cookie}"}]}]}
+cloud_location = "https://cloud.example.invalid/files/fixture.glb"
+cloud_object = "/v/test/fixture.glb"
+cloud = {"listen": [":8083"], "routes": [
+    {"match": [{"path": [cloud_object], "method": ["GET"], "header": {"Range": ["bytes=1-2"]}}],
+     "handle": [{"handler": "static_response", "status_code": 206, "body": "lT",
+                 "headers": {"Content-Range": ["bytes 1-2/4"], "Accept-Ranges": ["bytes"]}}]},
+    {"match": [{"path": [cloud_object], "method": ["GET"]}],
+     "handle": [{"handler": "static_response", "status_code": 302,
+                 "headers": {"Location": [cloud_location], "Cache-Control": ["no-store"]}}]},
+    {"match": [{"path": [cloud_object], "method": ["HEAD"]}],
+     "handle": [{"handler": "static_response", "status_code": 200, "headers": {"Accept-Ranges": ["bytes"]}}]},
+    {"match": [{"path": ["/v/test/index.json"]}],
+     "handle": [{"handler": "static_response", "status_code": 200,
+                 "body": "cloud:{http.request.uri}:{http.request.header.Authorization}:{http.request.header.Cookie}"}]},
+    {"handle": [{"handler": "static_response", "status_code": 404}]}
+]}
 web = {"listen": [":8082"], "routes": [
     {"match": [{"path": ["/version.json"]}], "handle": [{"handler": "static_response", "status_code": 200, "body": "{\"fixture\":true}"}]},
     {"match": [{"path": ["/index.json"]}], "handle": [{"handler": "static_response", "status_code": 200, "body": "web:{http.request.uri}"}]},
@@ -307,9 +321,28 @@ try:
     status, headers, body = request(site, "GET", "/cloud/v/test/index.json", Authorization="private", Cookie="test=1")
     assert status == 200 and body == "cloud:/v/test/index.json::", (status, body)
     assert headers["referrer-policy"] == "no-referrer" and headers["access-control-allow-origin"] == site
-    assert request(site, "OPTIONS", "/cloud/index.json")[0] == 204
     assert request(site, "POST", "/cloud/index.json")[0] == 405
     assert "access-control-allow-origin" not in request("https://untrusted.example", "GET", "/cloud/index.json")[1]
+    cloud_path = "/cloud" + cloud_object
+    for allowed in (site, "https://www.wotbtools.com"):
+        status, headers, body = request(allowed, "GET", cloud_path)
+        assert status == 302 and body == "", (status, body)
+        assert headers["location"] == cloud_location and headers["cache-control"] == "no-store", headers
+        assert headers["referrer-policy"] == "no-referrer" and headers["access-control-allow-origin"] == allowed
+        assert "origin" in {v.strip().lower() for v in headers["vary"].split(",")}, headers
+        status, headers, body = request(allowed, "GET", cloud_path, Range="bytes=1-2")
+        assert status == 206 and body == "lT" and "location" not in headers, (status, headers, body)
+        assert headers["content-range"] == "bytes 1-2/4" and headers["access-control-allow-origin"] == allowed
+        assert "content-range" in {v.strip().lower() for v in headers["access-control-expose-headers"].split(",")}
+        status, headers, body = request(allowed, "HEAD", cloud_path)
+        assert status == 200 and not body and headers["accept-ranges"] == "bytes" and "location" not in headers
+        status, headers, _ = request(allowed, "OPTIONS", cloud_path,
+                                     **{"Access-Control-Request-Headers": "Range, If-Range"})
+        assert status == 204 and headers["access-control-allow-origin"] == allowed, (status, headers)
+        assert {"range", "if-range"} <= {v.strip().lower() for v in headers["access-control-allow-headers"].split(",")}
+    status, headers, _ = request("https://untrusted.example", "OPTIONS", cloud_path)
+    assert status == 405 and "access-control-allow-origin" not in headers
+    assert request(site, "GET", "/cloud/unknown")[0] == 404
     status, asset_headers, body = request(origin, "GET", "/agent-assets/index.json")
     assert status == 200 and body == "asset:/index.json", (status, body)
     assert asset_headers["x-map-meta"] == "fixture-map-metadata", asset_headers
