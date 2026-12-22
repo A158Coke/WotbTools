@@ -6,7 +6,7 @@ import {
 } from './armorPlateModel.js'
 import { createHeatmapMaterialDisposal } from './heatmapMaterialDisposal.js'
 import { createHeSplashVisual } from './heSplashVisual.js'
-import { createHePredictionView } from './hePredictionView.js'
+import { createHePredictionOverlay } from './hePredictionView.js'
 import { createHeatmapPasses } from './heatmapPasses.js'
 import { createHeatmapRicochet } from './heatmapRicochet.js'
 import { createSpacedSecondTargets } from './spacedSecondTargets.js'
@@ -82,36 +82,6 @@ export function createHeatmapPipeline(deps: HeatmapDeps) {
     let heHeatmapCenter: THREE.Vector3 | null = null;
     const { disposeSceneMaterials } = createHeatmapMaterialDisposal(emptySpacedTexture)
     const heVisual = createHeSplashVisual(deps)
-    let prediction: ReturnType<typeof createHePredictionView> | null = null
-    function releasePrediction() {
-        if (!prediction) return
-        document.getElementById('armor-result-legend')?.classList.remove('is-he')
-        prediction.dispose()
-        prediction = null
-    }
-
-    function preparePredictionScene() {
-        const sh = getSelectedShell()
-        if (!getPenetrationMode() || !sh || shellTypeOf(sh) !== 'he' || !primaryArmorScene) {
-            releasePrediction()
-            return null
-        }
-        if (!prediction) {
-            const meshes = [...primaryMeshes, ...spacedMeshes, ...externalMeshes]
-                .filter(mesh => !mesh.userData.armorStateHidden)
-            prediction = createHePredictionView(meshes, window.matchMedia?.('(pointer: coarse)').matches ?? false)
-            document.getElementById('armor-result-legend')?.classList.add('is-he')
-        }
-        computeGunClipPlane()
-        const { thickMul, penMul } = equipmentCoeffs()
-        prediction.update({
-            camera: getCamera(), grid: ricochet.getRicochetGrid(), plane: gunClipPlane,
-            damage: sh.damage ?? 0, explosionRadius: sh.explosion_radius ?? 0,
-            penetration: (sh.penetration ?? 0) * penMul, liningFactor: thickMul,
-            normalization: shellAngles(sh, true).norm, caliber: resolveCaliberFor(sh),
-        })
-        return prediction.scene
-    }
     const { disposeHeSplashVisual, updateHeSplashVisual } = heVisual
     let penetrationRT: THREE.WebGLRenderTarget | null = null;
     let spacedStateRT: THREE.WebGLRenderTarget | null = null;
@@ -129,6 +99,11 @@ export function createHeatmapPipeline(deps: HeatmapDeps) {
     let primaryArmorScene: THREE.Scene | null = null;
     let spacedStateScene: THREE.Scene | null = null;
     const ricochet = createHeatmapRicochet(deps, rcUniforms)
+    const { preparePredictionScene, releasePrediction } = createHePredictionOverlay({
+        ...deps, heatMeshes, hasPrimary: () => !!primaryArmorScene,
+        getGrid: ricochet.getRicochetGrid,
+        prepareClipPlane: () => { computeGunClipPlane(); return gunClipPlane },
+    })
     const { rebuildRicochetPack, prepareRicochetFrame, updateCollisionWorldMatrices, syncRicochetEnabled, collectRicochetEntries } = ricochet
     const omitMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthTest: true, depthWrite: true });
     const spacedOmitMaterial = new THREE.MeshBasicMaterial({

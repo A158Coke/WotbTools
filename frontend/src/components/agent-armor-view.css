@@ -65,9 +65,9 @@
 .armor-view .armor-legend-item.is-blocked i { background: var(--red); }
 .armor-view .armor-legend:not(.is-he) .he-scale,
 .armor-view .armor-legend.is-he .armor-legend-item:not(.he-scale) { display: none; }
-.armor-view .armor-legend-item.he-scale i { inline-size: 64px; box-shadow: 0 0 0 1px var(--border); }
-.armor-view .he-chance i { background: linear-gradient(to right, #ef7926, #fff); }
-.armor-view .he-damage i { background: linear-gradient(to right, #4d1b08, #a63a0e, #ef7926, #ffb45e, #ffda96); }
+.armor-view .armor-legend-item.he-scale i { inline-size: 64px; outline: 1px solid var(--border); }
+.armor-view .he-chance i { background: var(--armor-he-chance); }
+.armor-view .he-damage i { background: var(--armor-he-damage); }
 .armor-view :is(#view-toggle button, #armor-filters button, .armor-scene-button) { padding: var(--space-2) var(--space-3); background: var(--input-bg); color: var(--txt); border: 1px solid var(--border); border-radius: var(--radius-md); font: var(--type-caption); }
 .armor-view :is(#view-toggle, #armor-filters) button:hover { border-color: var(--accent); }
 .armor-view :is(#view-toggle button.active, #armor-filters button.active, .armor-scene-button[aria-pressed="true"]) { background: var(--color-accent); color: var(--color-on-accent); border-color: transparent; }

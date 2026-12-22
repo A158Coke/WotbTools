@@ -4,6 +4,50 @@ import type { PredictionInput } from './hePrediction.js'
 import type { Work, Result } from './hePrediction.worker.js'
 import { makeSurface } from './hePredictionSurface.js'
 import { visiblePoints } from './heVisiblePoints.js'
+import { shellAngles, shellTypeOf } from './armorPlateModel.js'
+import type { HeatmapDeps } from './heatmap.js'
+
+type OverlayDeps = Pick<HeatmapDeps, 'getSelectedShell' | 'getPenetrationMode' | 'getCamera'
+  | 'equipmentCoeffs' | 'equalizerDamageMul' | 'resolveCaliberFor'> & {
+  hasPrimary: () => boolean
+  heatMeshes: () => { primary: THREE.Mesh[]; spaced: THREE.Mesh[]; external: THREE.Mesh[] }
+  getGrid: () => RicochetGrid | null
+  prepareClipPlane: () => THREE.Plane | null
+}
+
+export function createHePredictionOverlay(deps: OverlayDeps) {
+  let prediction: ReturnType<typeof createHePredictionView> | null = null
+  function releasePrediction() {
+    if (!prediction) return
+    document.getElementById('armor-result-legend')?.classList.remove('is-he')
+    prediction.dispose()
+    prediction = null
+  }
+
+  function preparePredictionScene() {
+    const sh = deps.getSelectedShell()
+    if (!deps.getPenetrationMode() || !sh || shellTypeOf(sh) !== 'he' || !deps.hasPrimary()) {
+      releasePrediction()
+      return null
+    }
+    if (!prediction) {
+      const { primary, spaced, external } = deps.heatMeshes()
+      const meshes = [...primary, ...spaced, ...external].filter(mesh => !mesh.userData.armorStateHidden)
+      prediction = createHePredictionView(meshes, window.matchMedia?.('(pointer: coarse)').matches ?? false)
+      document.getElementById('armor-result-legend')?.classList.add('is-he')
+    }
+    const plane = deps.prepareClipPlane()
+    const { thickMul, penMul } = deps.equipmentCoeffs()
+    prediction.update({
+      camera: deps.getCamera(), grid: deps.getGrid(), plane,
+      damage: (sh.damage ?? 0) * deps.equalizerDamageMul(), explosionRadius: sh.explosion_radius ?? 0,
+      penetration: (sh.penetration ?? 0) * penMul, liningFactor: thickMul,
+      normalization: shellAngles(sh, true).norm, caliber: deps.resolveCaliberFor(sh),
+    })
+    return prediction.scene
+  }
+  return { preparePredictionScene, releasePrediction }
+}
 
 interface Frame {
   camera: THREE.Camera

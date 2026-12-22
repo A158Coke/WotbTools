@@ -4,7 +4,7 @@ import { buildPack, buildRicochetGrid } from '../armorCollisionPack.js'
 import { HE_SAMPLE_DIRECTIONS, sampleHeSplash } from '../heSplash.js'
 import { createPrediction, predictionDirections } from './hePrediction.js'
 import { HE_PREDICTION_FRAG, makeSurface } from './hePredictionSurface.js'
-import { createHePredictionView } from './hePredictionView.js'
+import { createHePredictionOverlay, createHePredictionView } from './hePredictionView.js'
 import { visiblePoints } from './heVisiblePoints.js'
 import { createHeatmapPasses } from './heatmapPasses.js'
 
@@ -124,6 +124,52 @@ describe('HE first-contact field', () => {
     expect(HE_PREDICTION_FRAG).toContain('gl_FragColor = mix(splash, vec4(0.95), p);')
     expect(HE_PREDICTION_FRAG).not.toContain('181.,201.,222.')
     expect(HE_PREDICTION_FRAG).not.toContain('heCenter')
+  })
+
+  it('resamples the same impact with the shooter Equalizer multiplier and rejects stale damage', () => {
+    const queue = []
+    let worker
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('document', { getElementById: () => null })
+    vi.stubGlobal('Worker', class {
+      constructor() { worker = this }
+      postMessage(m) { queue.push(structuredClone(m)) }
+      terminate() {}
+    })
+    const hull = plate('hull', 105)
+    const pack = buildPack([hull])
+    const grid = buildRicochetGrid(pack)
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 5
+    camera.updateMatrixWorld()
+    let multiplier = 1
+    const overlay = createHePredictionOverlay({
+      getSelectedShell: () => ({ type: 'he', damage: shell.damage, explosion_radius: shell.explosionRadius }),
+      getPenetrationMode: () => true, hasPrimary: () => true, getCamera: () => camera,
+      heatMeshes: () => ({ primary: [hull.mesh], spaced: [], external: [] }),
+      getGrid: () => grid, prepareClipPlane: () => null, resolveCaliberFor: () => 100,
+      equipmentCoeffs: () => ({ thickMul: shell.liningFactor, penMul: 1 }),
+      equalizerDamageMul: () => multiplier,
+    })
+    const attr = overlay.preparePredictionScene().children[0].geometry.getAttribute('heSample')
+    const reply = (epoch, value) => worker.onmessage({ data: { epoch, ids: [0], values: [value], done: true } })
+    expect(queue[0].input.damage).toBe(shell.damage)
+    multiplier = 1.25
+    overlay.preparePredictionScene()
+    reply(queue[0].epoch, .9)
+    expect(attr.getY(0)).toBe(0)
+    const { input, eye, epoch } = queue[1]
+    const damage = shell.damage * multiplier
+    expect(input.damage).toBe(damage)
+    const point = new THREE.Vector3().fromArray(input.points)
+    const click = sampleHeSplash(pack, point, { ...shell, damage, grid, originDir: camera.position.clone().sub(point) })
+    const full = createPrediction(input, eye)(0, 800)
+    expect(click.avg).toBeGreaterThan(0)
+    expect(full * damage / 2).toBeCloseTo(click.avg, 7)
+    reply(epoch, full)
+    expect(attr.getX(0)).toBeCloseTo(full)
+    expect(attr.getY(0)).toBe(1)
+    overlay.releasePrediction()
   })
 
   it('invalidates on pose/gear changes, refuses stale writes and fills current results including zero', () => {
