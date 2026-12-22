@@ -336,10 +336,15 @@ try:
         assert "content-range" in {v.strip().lower() for v in headers["access-control-expose-headers"].split(",")}
         status, headers, body = request(allowed, "HEAD", cloud_path)
         assert status == 200 and not body and headers["accept-ranges"] == "bytes" and "location" not in headers
-        status, headers, _ = request(allowed, "OPTIONS", cloud_path,
-                                     **{"Access-Control-Request-Headers": "Range, If-Range"})
-        assert status == 204 and headers["access-control-allow-origin"] == allowed, (status, headers)
-        assert {"range", "if-range"} <= {v.strip().lower() for v in headers["access-control-allow-headers"].split(",")}
+        assert headers["access-control-allow-origin"] == allowed, headers
+        for method in ("GET", "HEAD"):
+            status, headers, _ = request(allowed, "OPTIONS", cloud_path, **{
+                "Access-Control-Request-Method": method,
+                "Access-Control-Request-Headers": "Range, If-Range",
+            })
+            assert status == 204 and headers["access-control-allow-origin"] == allowed, (status, headers)
+            assert method in {v.strip() for v in headers["access-control-allow-methods"].split(",")}, headers
+            assert {"range", "if-range"} <= {v.strip().lower() for v in headers["access-control-allow-headers"].split(",")}
     status, headers, _ = request("https://untrusted.example", "OPTIONS", cloud_path)
     assert status == 405 and "access-control-allow-origin" not in headers
     assert request(site, "GET", "/cloud/unknown")[0] == 404
