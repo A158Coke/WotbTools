@@ -72,3 +72,20 @@ g3 保留 g2 的 OT12 主绑定，上一版使用独立的私有索引和发布�
 先验证同版候选包及公开对象，再安装 g3 的两个索引与摘要和网关配置。使用 `WOTB_WEB_GENERATION=g3 dataset.sh catalog --expect-web …` 在发布锁下校验两份绑定并切换投影。原生目录优先读取 g3，由同一状态内的附加标记接管上一版路径。上线后分别核对根和 g3 的目录、版本与 manifest，以及旧 g2 身份和 TX1 只追加的二进制路径。
 
 两代同时存在时，`dataset.sh` 从同一份本机目录生成两份投影，各自保留冻结绑定及索引标记。独立状态迁移先用旧状态接入共享指针，两个公开目录再通过 `web-views/current` 一次切换。TX1 就绪门禁校验 g2 本身；原生目录使用 g3 身份时，另外核对明确固定的 g3 与原生版本、清单、探针文件及 TX1 的 release 专用二进制路径。
+
+## 暂存并回读云盘对象
+
+`stage_objects.py` 只向指定资料库的 `/wotbtools-assets/public/objects` 补齐 schema 2 快照引用的对象，不激活索引或切换发布。使用前确认资料库 UUID 与公开分享指向同一个 public 目录，并在发布锁下执行。凭据由运行环境通过 `TSINGHUA_CLOUD_TOKEN` 注入。私有索引、分享标识和凭据均不入库。
+
+Agent 的 `prepare_cloud_origin_inventory.py` 生成冻结目录。以下命令优先读取 `upload/objects/<前两位>/<摘要>`。缺少本地文件时，只按 `sources.json` 中与索引同摘要的公开路径从 `assets.wotbtools.com` 读取。使用 `prepare_cloud_asset_snapshot.py --content-addressed` 生成完整本地副本时，省略 `--sources`。
+
+```sh
+python3 deploy/assets/cloud/stage_objects.py \
+  --library "$LIBRARY_UUID" --share "$PUBLIC_SHARE" \
+  --index "$SNAPSHOT/index.json" --objects-root "$SNAPSHOT/upload" \
+  --sources "$SNAPSHOT/sources.json"
+```
+
+工具按摘要去重，先核验来源，再从公开分享完整回读并核对长度和 SHA-256。已存在的对象只读。仅当查询明确返回 404 且上一次写入没有被明确拒绝时，才可重新请求上传链接，单个对象最多尝试 4 次。重试只改变 multipart 请求头长度。读取中断时最多读 3 次。内容不符、限流导致无法回读或对象状态不明时停止，先核对摘要和云盘状态再续跑。工具不会发出覆盖请求。并发写入仍可能导致云盘生成同名冲突副本，应避免同时运行多个上传任务。
+
+离线验证运行 `python3 deploy/assets/cloud/test-cloud-transport.py`。发布前仍需完成正式的目录校验、网关验证和切换流程。
