@@ -1,0 +1,195 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three'
+import { buildPack, buildRicochetGrid } from '../armorCollisionPack.js'
+import { HE_SAMPLE_DIRECTIONS, sampleHeSplash } from '../heSplash.js'
+import { createPrediction, predictionDirections } from './hePrediction.js'
+import { HE_PREDICTION_FRAG, makeSurface } from './hePredictionSurface.js'
+import { createHePredictionView } from './hePredictionView.js'
+import { visiblePoints } from './heVisiblePoints.js'
+import { createHeatmapPasses } from './heatmapPasses.js'
+
+function plate(section, thickness, z = 0) {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2))
+  mesh.userData = { armorSection: section, armorThickness: thickness }
+  mesh.position.z = z
+  mesh.updateMatrixWorld()
+  return { mesh, section, thickness, variant: null }
+}
+const shell = { damage: 600, explosionRadius: 3, liningFactor: 1.04 }
+afterEach(() => vi.unstubAllGlobals())
+
+describe('HE first-contact field', () => {
+  it('clears HE and AP to the same black and restores the theme for the normal blast view', () => {
+    const theme = new THREE.Color(0xeef3f8)
+    const color = theme.clone()
+    const clears = []
+    let alpha = 1, penetration = true
+    const renderer = {
+      getClearColor: out => out.copy(color),
+      getClearAlpha: () => alpha,
+      setClearColor(c, a) { color.set(c); alpha = a },
+      setRenderTarget: vi.fn(),
+      render: vi.fn(() => expect([color.getHex(), alpha]).toEqual([0, 0])),
+      clear: () => clears.push([color.getHex(), alpha]),
+    }
+    const { prepareHeatmapFrame } = createHeatmapPasses({
+      getRenderer: () => renderer, getCamera: () => ({}), getSelectedShell: () => null,
+      getPrimaryArmorScene: () => null, getSpacedArmorScene: () => ({}), getSpacedStateScene: () => ({}),
+      ensureSpacedSecondTargets: () => null,
+      syncPenetrationRT: () => ({}), ensureSpacedStateRT: () => ({}), syncCloneMatrices: vi.fn(),
+      computeGunClipPlane: vi.fn(), getGunClipPlane: () => null, spacedRTFloatCapable: () => true,
+      rcUniforms: { rcClipEnabled: { value: false } }, getPenetrationMode: () => penetration,
+    })
+    prepareHeatmapFrame(true)
+    expect(renderer.render).not.toHaveBeenCalled()
+    prepareHeatmapFrame(false)
+    expect(renderer.render).toHaveBeenCalledTimes(2)
+    prepareHeatmapFrame(true)
+    expect(clears).toEqual([[0, 1], [0, 1], [0, 1]])
+    expect(color.equals(theme)).toBe(true)
+    penetration = false
+    prepareHeatmapFrame(false)
+    expect(clears.at(-1)).toEqual([theme.getHex(), 1])
+    expect(color.equals(theme)).toBe(true)
+    expect(alpha).toBe(1)
+  })
+
+  it('schedules the first visible face, respects two-sided plates and clips the barrel', () => {
+    const points = new Float32Array([-.5,-.5,0, .5,-.5,0, 0,.5,0, -.5,-.5,-.3, .5,-.5,-.3, 0,.5,-.3])
+    const triangles = new Uint32Array([0,1,2, 3,5,4])
+    const schedule = (flag, plane = null) => [...visiblePoints(points, triangles,
+      new Uint8Array([0,flag]), new THREE.Matrix4(), plane, 32)].sort()
+    expect(schedule(0)).toEqual([0,1,2])
+    expect(schedule(1)).toEqual([3,4,5])
+    expect(schedule(3, [0,0,1,.1])).toEqual([0,1,2])
+    const deferred = []
+    visiblePoints(points, triangles, new Uint8Array([0,1]), new THREE.Matrix4(), null, 32, deferred)
+    expect(deferred).toEqual([0,1,2])
+  })
+
+  it('progressively visits the exact fixed directions and converges to click avg, including clipping', () => {
+    expect(new Set(predictionDirections)).toEqual(new Set(HE_SAMPLE_DIRECTIONS))
+    const pack = buildPack([plate('gunBarrel', 35, .1), plate('spaced', 22), plate('hull', 105, -.2)])
+    const grid = buildRicochetGrid(pack)
+    expect(grid.ok).toBe(true)
+    const points = new Float32Array([0, 0, .1, -.65, .3, .1, 10, 10, 0])
+    const eye = new THREE.Vector3(-2, .2, 5)
+    for (const clip of [null, [1,0,0,0]]) {
+      const refine = createPrediction({ grid, points, clip, ...shell }, eye.toArray())
+      for (let i = 0; i < points.length / 3; i++) {
+        const point = new THREE.Vector3().fromArray(points, i * 3)
+        const click = sampleHeSplash(pack, point, { ...shell, grid, originDir: eye.clone().sub(point),
+          clipPlane: clip && new THREE.Plane(new THREE.Vector3(1,0,0),0) })
+        const preview = refine(i, 32)
+        const medium = refine(i, 200)
+        const full = refine(i, 800)
+        expect(preview).toBeLessThanOrEqual(medium)
+        expect(medium).toBeLessThanOrEqual(full)
+        expect(full * shell.damage / 2).toBeCloseTo(click.avg, 7)
+        if (i === 2) expect(full).toBe(0)
+        else expect(full).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('keeps face boundaries, subdivides large plates and draws unbacked modules with depth', () => {
+    for (const section of ['hull','spaced','gunBarrel','chassis']) {
+      const { mesh } = plate(section, 80)
+      const surface = makeSurface(mesh, .4)
+      expect(surface.uniforms.primaryPlate.value).toBe(section === 'hull')
+      expect(surface.depth.geometry).toBe(surface.mesh.geometry)
+      expect(surface.depth.material.colorWrite).toBe(false)
+      expect(surface.depth.material.depthWrite).toBe(true)
+      expect(surface.depth.material.transparent).toBe(false)
+      expect(surface.depth.material.side).toBe(surface.mesh.material.side)
+      expect(surface.depth.material.uniforms.clipEquation).toBe(surface.uniforms.clipEquation)
+      expect(surface.depth.material.uniforms.clipBarrel).toBe(surface.uniforms.clipBarrel)
+      expect(surface.mesh.material.transparent).toBe(true)
+      expect(surface.mesh.material.premultipliedAlpha).toBe(true)
+      expect(surface.mesh.material.blending).toBe(THREE.NormalBlending)
+      expect(surface.mesh.material.depthWrite).toBe(false)
+      expect(surface.mesh.material.depthFunc).toBe(THREE.EqualDepth)
+      expect(surface.mesh.material.forceSinglePass).toBe(true)
+      expect(surface.mesh.material.side).toBe(section === 'spaced' ? THREE.DoubleSide : THREE.FrontSide)
+      expect(surface.points.some(p => p.lengthSq() === 0)).toBe(true)
+      expect(surface.mesh.geometry.getAttribute('normal').getZ(0)).toBeCloseTo(1)
+      expect(mesh.geometry.getAttribute('heSample')).toBeUndefined()
+    }
+    expect(HE_PREDICTION_FRAG).toContain('effective <= .95 * penetration')
+    expect(HE_PREDICTION_FRAG).toContain('effective < 1.05 * penetration')
+    expect(HE_PREDICTION_FRAG).toContain('aiNormalCdf')
+    expect(HE_PREDICTION_FRAG).toContain('vec4 splash = vec4(0.);')
+    expect(HE_PREDICTION_FRAG).toContain('if (vSplash.y > 0.)')
+    expect(HE_PREDICTION_FRAG).toContain('vec4(splashRamp(vSplash.x / vSplash.y), 1.) * 0.5')
+    expect(HE_PREDICTION_FRAG).toContain('gl_FragColor = mix(splash, vec4(0.95), p);')
+    expect(HE_PREDICTION_FRAG).not.toContain('181.,201.,222.')
+    expect(HE_PREDICTION_FRAG).not.toContain('heCenter')
+  })
+
+  it('invalidates on pose/gear changes, refuses stale writes and fills current results including zero', () => {
+    const queue = []
+    let worker
+    vi.stubGlobal('Worker', class {
+      constructor() { worker = this }
+      postMessage(m) { queue.push(structuredClone(m)) }
+      terminate = vi.fn()
+    })
+    const p = plate('hull', 110)
+    const view = createHePredictionView([p.mesh], true)
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 5
+    camera.updateMatrixWorld()
+    const frame = { camera, ...shell, plane: null, grid: null, penetration: 60, caliber: 100, normalization: 0 }
+    const surface = view.scene.children[0]
+    const depth = view.scene.children[1]
+    const disposeDepth = vi.spyOn(depth.material, 'dispose')
+    const attr = surface.geometry.getAttribute('heSample')
+    const reply = (epoch, value) => worker.onmessage({ data: { epoch, ids: [0], values: [value], end: 800, done: true } })
+    view.update(frame)
+    expect(surface.material.uniforms.unavailable.value).toBe(true)
+    expect(queue).toHaveLength(0)
+    frame.grid = buildRicochetGrid(buildPack([p]))
+    frame.grid.textures = { nonCloneable: () => {} }
+    view.update(frame)
+    expect(surface.material.uniforms.unavailable.value).toBe(false)
+    expect(queue).toHaveLength(1)
+    frame.liningFactor = 1
+    view.update(frame)
+    reply(queue[0].epoch, .9)
+    expect(attr.getY(0)).toBe(0)
+    expect(queue[1].input.liningFactor).toBe(1)
+    reply(queue[1].epoch, 0)
+    expect(attr.getY(0)).toBe(1)
+    expect(attr.getX(0)).toBe(0)
+    frame.penetration = 90
+    view.update(frame)
+    expect(queue).toHaveLength(2)
+    camera.position.x = 2
+    camera.updateMatrixWorld()
+    view.update(frame)
+    expect(queue[2].input).toBeUndefined()
+    const oldView = queue[2].epoch
+    camera.position.y = 1
+    camera.updateMatrixWorld()
+    view.update(frame)
+    worker.onmessage({ data: { epoch: oldView, ids: [0], values: [.2], initial: true, previewDone: true } })
+    expect(queue[3].eye).toEqual([2,1,5])
+    reply(oldView, .7)
+    expect(attr.getX(0)).toBeCloseTo(.2)
+    p.mesh.position.z = .2
+    p.mesh.updateMatrixWorld()
+    frame.grid = buildRicochetGrid(buildPack([p]))
+    view.update(frame)
+    expect(depth.matrix.equals(p.mesh.matrixWorld)).toBe(true)
+    expect(depth.matrix.equals(surface.matrix)).toBe(true)
+    reply(queue[3].epoch, .8)
+    expect(attr.getY(0)).toBe(0)
+    reply(queue[4].epoch, .5)
+    expect(attr.getX(0)).toBe(.5)
+    view.dispose()
+    expect(disposeDepth).toHaveBeenCalledOnce()
+    reply(queue[4].epoch, .2)
+    expect(attr.getX(0)).toBe(.5)
+    expect(worker.terminate).toHaveBeenCalledOnce()
+  })
+})

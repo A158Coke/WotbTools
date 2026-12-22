@@ -289,12 +289,15 @@ function animate(S: Host) {
                     S.heatFrames++;
                 }
                 S.hm.prepareRicochetFrame();
-                S.hm.updatePenetrationDistanceUniforms();
-                S.hm.renderSpacedArmorPass();
+                const prediction = S.hm.preparePredictionScene();
+                S.hm.prepareHeatmapFrame(!!prediction);
                 S.renderer.render(S.scene, S.camera);
                 S.renderer.clearDepth();
-                const primary = S.hm.getPrimaryArmorScene();
-                if (primary) { S.hm.syncCloneMatrices(primary); S.renderer.render(primary, S.camera); }
+                const primary = prediction ?? S.hm.getPrimaryArmorScene();
+                if (primary) {
+                    if (!prediction) S.hm.syncCloneMatrices(primary);
+                    S.renderer.render(primary, S.camera);
+                }
                 S.renderFxPass();
             } else {
                 S.renderer.autoClear = true;

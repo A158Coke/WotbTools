@@ -6,6 +6,7 @@ import {
 } from './armorPlateModel.js'
 import { createHeatmapMaterialDisposal } from './heatmapMaterialDisposal.js'
 import { createHeSplashVisual } from './heSplashVisual.js'
+import { createHePredictionView } from './hePredictionView.js'
 import { createHeatmapPasses } from './heatmapPasses.js'
 import { createHeatmapRicochet } from './heatmapRicochet.js'
 import { createSpacedSecondTargets } from './spacedSecondTargets.js'
@@ -81,6 +82,36 @@ export function createHeatmapPipeline(deps: HeatmapDeps) {
     let heHeatmapCenter: THREE.Vector3 | null = null;
     const { disposeSceneMaterials } = createHeatmapMaterialDisposal(emptySpacedTexture)
     const heVisual = createHeSplashVisual(deps)
+    let prediction: ReturnType<typeof createHePredictionView> | null = null
+    function releasePrediction() {
+        if (!prediction) return
+        document.getElementById('armor-result-legend')?.classList.remove('is-he')
+        prediction.dispose()
+        prediction = null
+    }
+
+    function preparePredictionScene() {
+        const sh = getSelectedShell()
+        if (!getPenetrationMode() || !sh || shellTypeOf(sh) !== 'he' || !primaryArmorScene) {
+            releasePrediction()
+            return null
+        }
+        if (!prediction) {
+            const meshes = [...primaryMeshes, ...spacedMeshes, ...externalMeshes]
+                .filter(mesh => !mesh.userData.armorStateHidden)
+            prediction = createHePredictionView(meshes, window.matchMedia?.('(pointer: coarse)').matches ?? false)
+            document.getElementById('armor-result-legend')?.classList.add('is-he')
+        }
+        computeGunClipPlane()
+        const { thickMul, penMul } = equipmentCoeffs()
+        prediction.update({
+            camera: getCamera(), grid: ricochet.getRicochetGrid(), plane: gunClipPlane,
+            damage: sh.damage ?? 0, explosionRadius: sh.explosion_radius ?? 0,
+            penetration: (sh.penetration ?? 0) * penMul, liningFactor: thickMul,
+            normalization: shellAngles(sh, true).norm, caliber: resolveCaliberFor(sh),
+        })
+        return prediction.scene
+    }
     const { disposeHeSplashVisual, updateHeSplashVisual } = heVisual
     let penetrationRT: THREE.WebGLRenderTarget | null = null;
     let spacedStateRT: THREE.WebGLRenderTarget | null = null;
@@ -291,6 +322,7 @@ function updateSpacedUniforms(sh: ShellSpec) {
         }
 
 function applyArmorStateToHeatmapClones(activeSet: ReadonlySet<string>) {
+            releasePrediction();
             const apply = (scene: THREE.Scene | null) => {
                 if (!scene) return;
                 scene.traverse(function(node) {
@@ -320,6 +352,7 @@ function applyArmorStateToHeatmapClones(activeSet: ReadonlySet<string>) {
         }                
 
 function disposePenetrationResources() {
+            releasePrediction();
             disposeSceneMaterials(primaryArmorScene);
             disposeSceneMaterials(spacedArmorScene);
             disposeSceneMaterials(spacedStateScene);
@@ -362,6 +395,7 @@ function heGradientWanted() {
 
 function syncHeatOverlay() {
             if (getPenetrationMode()) return;
+            releasePrediction();
             if (heGradientWanted()) {
                 if (primaryArmorScene) updateHeatMaskUniforms(false);
                 else rebuildHeatmapScenes();
@@ -420,6 +454,7 @@ function updatePenetrationUniforms(sh: ShellSpec) {
             };
             if (primaryArmorScene) primaryArmorScene.traverse(function(node){ if ((node as THREE.Mesh).isMesh) applyTo(node); });
             if (!isHE) {
+                releasePrediction();
                 heHeatmapCenter = null;
                 disposeHeSplashVisual();
                 updateHeHeatmapUniforms();
@@ -436,8 +471,8 @@ function updatePenetrationUniforms(sh: ShellSpec) {
             }
         }
 
-    const { refreshPenetrationResolution, updatePenetrationDistanceUniforms, renderSpacedArmorPass, updateHeatMaskUniforms } = createHeatmapPasses({
-        getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit,
+    const { prepareHeatmapFrame, refreshPenetrationResolution, updatePenetrationDistanceUniforms, renderSpacedArmorPass, updateHeatMaskUniforms } = createHeatmapPasses({
+        getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit, getPenetrationMode,
         getPrimaryArmorScene: () => primaryArmorScene, getSpacedArmorScene: () => spacedArmorScene,
         getSpacedStateScene: () => spacedStateScene, ensureSpacedSecondTargets: spacedSecond.ensure,
         syncPenetrationRT, ensureSpacedStateRT,
@@ -445,6 +480,7 @@ function updatePenetrationUniforms(sh: ShellSpec) {
     })
     return {
         armorShaders,
+        preparePredictionScene, prepareHeatmapFrame,
         rcUniforms,
         updateHeHeatmapUniforms, updateHeSplashVisual, disposeHeSplashVisual,
         updateHeatMaskUniforms, computeGunClipPlane, getGunClipPlane: () => gunClipPlane,

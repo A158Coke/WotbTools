@@ -406,7 +406,10 @@ onBeforeUnmount(() => {
         <div id="armor-display-panel">
             <ArmorCategoryFilters />
             <div id="armor-result-legend" class="armor-legend" hidden role="list" :aria-label="$t('armor.result_legend')"><span class="armor-legend-item is-pen" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_penetration') }}</span><span class="armor-legend-item is-may" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_may_penetrate') }}</span>
-                <span class="armor-legend-item is-rico" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_ricochet') }}</span><span class="armor-legend-item is-blocked" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_blocked') }}</span></div>
+                <span class="armor-legend-item is-rico" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_ricochet') }}</span><span class="armor-legend-item is-blocked" role="listitem"><i aria-hidden="true"></i>{{ $t('armor.legend_blocked') }}</span>
+                <span class="armor-legend-item he-scale he-chance" role="listitem">{{ $t('armor.penetration_chance') }} 0% <i aria-hidden="true"></i> 100%</span>
+                <span class="armor-legend-item he-scale he-damage" role="listitem">{{ $t('armor.splash_damage') }} 0 <i aria-hidden="true"></i> ½ × {{ $t('armor.shot_damage') }}</span>
+            </div>
             <div v-if="isShotPage" id="corner-br"></div>
             <div class="armor-bottom-row">
                 <ArmorSideCard side="shooter" select-id="shooter-select" :role-label="$t('armor.loadout_shooter')" :tank="shooterTank"

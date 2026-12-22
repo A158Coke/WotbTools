@@ -28,7 +28,9 @@ describe('HE 热力图投影到可见主装甲（源码级锁）', () => {
         expect(viewer).not.toContain('0.5 * damage * (1.0 - heDist');
         expect(viewer).toContain('float heAlpha = heActive ? mix(0.18, 0.95, heDamageNorm) : 0.0;');
     });
-    it('击穿视图 HE 白色遮罩 = 点击卡片的「击穿」判定（首层主装 + 100%），渐变两视图都保留', () => {
+    it('旧遮罩仅供复用材质的回放，查看器 HE 击穿视图改走独立首触面预测', () => {
+        expect(viewer).toContain('const prediction = hm.preparePredictionScene();');
+        expect(viewer).toContain('const primary = prediction ?? hm.getPrimaryArmorScene();');
         expect(viewer).toContain('uniform bool heatmapMask;');
         expect(viewer).toContain('heatmapMask: { value: false },');
         expect(viewer).toContain('if (canSplash && !underSpaced && penetration > 0.0 && finalThick <= pMin) {');
@@ -77,7 +79,7 @@ describe('HE 热力图投影到可见主装甲（源码级锁）', () => {
         expect(heVisual.replace('getFxScene().add(group);', '')).not.toMatch(/getFxScene\(\)\.add\(group\);\s*\n\s*heSplashGroup = group;/);
         expect(viewer).not.toContain('scene.add(trajGroup)');
         expect(viewer).not.toContain('scene.add(marker)');
-        expect(viewer).toMatch(/const primary = hm\.getPrimaryArmorScene\(\);\s*if \(primary\) \{ hm\.syncCloneMatrices\(primary\); renderer\.render\(primary, camera\); \}\s*renderFxPass\(\);/);
+        expect(viewer).toMatch(/if \(primary\) \{\s*if \(!prediction\) hm\.syncCloneMatrices\(primary\);\s*renderer\.render\(primary, camera\);\s*\}\s*renderFxPass\(\);/);
         expect(viewer).toMatch(/renderer\.render\(scene, camera\);\s*\n\s*renderFxPass\(\);/);
         expect(heVisual).toContain('sphere.renderOrder = 995;');
         expect(heVisual).not.toContain('group.renderOrder = 998;');
