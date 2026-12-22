@@ -10,6 +10,8 @@
 
 ## TX1 发布与核验（含旧页面兼容路径）
 
+运行 `bash deploy/test-caddy-route-inventory.sh` 可用 Docker 中的 Caddy 和本地模拟上游核验 TX1 的转发行为。测试覆盖主站与 www 的跨域预检、完整 GET 的空响应体 302、Range 的 206 与 Content-Range、HEAD、未知路径及非许可来源。测试不跟随重定向，也不读取线上资产。发布时仍需核对实际网关和云盘返回的内容。
+
 TX1 的 Caddy 去掉 `/cloud` 前缀并移除 Cookie 和 Authorization，再转给内网 `cloud-assets:8136`。保留独立服务 `wotbtools-cloud-assets-tx1` 和 `wotb_tx_internal` 网络。现役服务来自 WotbTools [固定提交](https://github.com/A158Coke/WotbTools/tree/1d3df562ba5e67435fdc97a260843fe85e0d2033/deploy/assets/cloud) 下的 `deploy/assets/cloud/tx1.compose.yaml`，在主机 `/opt/wotb-tx/deploy/assets/cloud` 管理。部署 Caddy 不会创建此服务。恢复时核对 Git 中 `cloud-assets.py` 的 SHA-256 为 `b587cfb4c1be3f66bc8a5b227480a5c66661a6b2157c3b985a5bdc417f39ddd7`（LF 换行），确认传输模式为 `redirect`，并在启动前检查 `/srv/wotb-cloud-assets/ali-small-v1.enabled` 存在。
 
 - `.json` 与 `.pb` 由 TX1 按快照从阿里 `diffs/input-objects/v1` 取 gzip，核对解压后的长度和 SHA-256。大挂件索引沿用此路径。
