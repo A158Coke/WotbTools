@@ -5,7 +5,7 @@ import type { HeatmapDeps } from './heatmap.js'
 import type { createArmorShaderContext } from './armorShaders.js'
 import type { createSpacedSecondTargets } from './spacedSecondTargets.js'
 
-type PassDeps = Pick<HeatmapDeps, 'getRenderer' | 'getCamera' | 'getSelectedShell' | 'equipmentCoeffs' | 'getWorldMetersPerUnit' | 'getPenetrationMode'> & {
+type PassDeps = Pick<HeatmapDeps, 'getRenderer' | 'getCamera' | 'getSelectedShell' | 'equipmentCoeffs' | 'getWorldMetersPerUnit'> & {
   getPrimaryArmorScene: () => THREE.Scene | null; getSpacedArmorScene: () => THREE.Scene | null; getSpacedStateScene: () => THREE.Scene | null
   ensureSpacedSecondTargets: ReturnType<typeof createSpacedSecondTargets>['ensure']
   syncPenetrationRT: () => THREE.WebGLRenderTarget; ensureSpacedStateRT: () => THREE.WebGLRenderTarget | null
@@ -184,26 +184,18 @@ function renderHeatSpacedArmor(aggregate: THREE.WebGLRenderTarget) {
     return targets;
 }
 
-  // Offscreen armor buffers require transparent black. Keep that state local
-  // so neither the shell order nor a previous RT controls the canvas color.
-  const stageColor = new THREE.Color()
   function prepareHeatmapFrame(predicting: boolean) {
     const renderer = getRenderer()
-    renderer.getClearColor(stageColor)
-    const alpha = renderer.getClearAlpha()
-    try {
-      if (!predicting) {
-        updatePenetrationDistanceUniforms()
-        renderSpacedArmorPass()
-      }
-      renderer.autoClear = false
-      renderer.setRenderTarget(null)
-      if (deps.getPenetrationMode()) renderer.setClearColor(0x000000, 1)
-      else renderer.setClearColor(stageColor, alpha)
-      renderer.clear(true, true, true)
-    } finally {
-      renderer.setClearColor(stageColor, alpha)
+    if (!predicting) {
+      updatePenetrationDistanceUniforms()
+      renderSpacedArmorPass()
     }
+    renderer.autoClear = false
+    renderer.setRenderTarget(null)
+    // Match the original spaced pass even when HE skips it. The opaque canvas
+    // and subsequent model/thickness frames share this black clear color.
+    renderer.setClearColor(0x000000, 0)
+    renderer.clear(true, true, true)
   }
 
 function renderSpacedArmorPass() {

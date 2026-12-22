@@ -31,11 +31,10 @@ describe('HE first-contact field', () => {
     expect(colors).toEqual(stops)
   })
 
-  it('clears HE and AP to the same black and restores the theme for the normal blast view', () => {
-    const theme = new THREE.Color(0xeef3f8)
-    const color = theme.clone()
+  it.each([true, false])('retains the original black clear for model and thickness after heatmap (prediction=%s)', predicting => {
+    const color = new THREE.Color(0xeef3f8)
     const clears = []
-    let alpha = 1, penetration = true
+    let alpha = 1
     const renderer = {
       getClearColor: out => out.copy(color),
       getClearAlpha: () => alpha,
@@ -50,20 +49,17 @@ describe('HE first-contact field', () => {
       ensureSpacedSecondTargets: () => null,
       syncPenetrationRT: () => ({}), ensureSpacedStateRT: () => ({}), syncCloneMatrices: vi.fn(),
       computeGunClipPlane: vi.fn(), getGunClipPlane: () => null, spacedRTFloatCapable: () => true,
-      rcUniforms: { rcClipEnabled: { value: false } }, getPenetrationMode: () => penetration,
+      rcUniforms: { rcClipEnabled: { value: false } },
     })
-    prepareHeatmapFrame(true)
-    expect(renderer.render).not.toHaveBeenCalled()
-    prepareHeatmapFrame(false)
-    expect(renderer.render).toHaveBeenCalledTimes(2)
-    prepareHeatmapFrame(true)
-    expect(clears).toEqual([[0, 1], [0, 1], [0, 1]])
-    expect(color.equals(theme)).toBe(true)
-    penetration = false
-    prepareHeatmapFrame(false)
-    expect(clears.at(-1)).toEqual([theme.getHex(), 1])
-    expect(color.equals(theme)).toBe(true)
-    expect(alpha).toBe(1)
+    prepareHeatmapFrame(predicting)
+    expect(renderer.render).toHaveBeenCalledTimes(predicting ? 0 : 2)
+    expect(renderer.setRenderTarget).toHaveBeenLastCalledWith(null)
+    expect(clears).toEqual([[0, 0]])
+    // Model and thickness use autoClear with the state left by the previous frame.
+    expect([color.getHex(), alpha]).toEqual([0, 0])
+    prepareHeatmapFrame(!predicting)
+    expect(clears).toEqual([[0, 0], [0, 0]])
+    expect([color.getHex(), alpha]).toEqual([0, 0])
   })
 
   it('schedules the first visible face, respects two-sided plates and clips the barrel', () => {
