@@ -127,7 +127,8 @@ def upload(endpoint, folder, digest, size, file, *, attempt):
         connection.send(file)
         connection.send(ending)
         with connection.getresponse() as response:
-            response.read(262_144)
+            # Readback verifies the stored bytes. Do not let a timeout reading
+            # the unused POST body turn a known rejection into an unknown result.
             return response.status
     finally:
         connection.close()

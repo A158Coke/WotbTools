@@ -173,6 +173,26 @@ class StagingTest(unittest.TestCase):
 
 
 class TransportTest(unittest.TestCase):
+    def test_rejection_survives_unreadable_post_body_and_missing_object(self):
+        connection = MagicMock()
+        response = connection.getresponse.return_value.__enter__.return_value
+        response.status = 403
+        response.read.side_effect = TimeoutError("body unavailable")
+        target = json.dumps(f"https://{cloud.HOST}/seafhttp/upload-api/fixture").encode()
+        replies = [(200, b"[]"), (404, b""), (404, b""), (200, target), (404, b"")]
+        with (
+            patch.object(staging, "api", side_effect=replies) as api,
+            patch.object(staging, "download", side_effect=lambda _, __, file: file.write(BODY)),
+            patch.object(staging, "HTTPSConnection", return_value=connection),
+            patch.object(staging, "sleep") as delay,
+            self.assertRaisesRegex(staging.StagingError, "403"),
+        ):
+            staging.stage(SNAPSHOT, {DIGEST: PATH}, [], 1, "fixture")
+        self.assertTrue(api.call_args.args[1].startswith("file/detail/"))
+        connection.putrequest.assert_called_once()
+        response.read.assert_not_called()
+        delay.assert_not_called()
+
     def test_public_read_restarts_after_truncation_but_not_digest_mismatch(self):
         with patch.object(staging, "sleep"), patch.object(cloud, "open_cloud", side_effect=[
             UpstreamBody(BODY[:-1]), UpstreamBody(BODY), UpstreamBody(b"x" * len(BODY)),
