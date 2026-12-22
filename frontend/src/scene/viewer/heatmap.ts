@@ -447,7 +447,7 @@ function updatePenetrationUniforms(sh: ShellSpec) {
         }
 
     const { prepareHeatmapFrame, refreshPenetrationResolution, updatePenetrationDistanceUniforms, renderSpacedArmorPass, updateHeatMaskUniforms } = createHeatmapPasses({
-        getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit, getPenetrationMode,
+        getRenderer, getCamera, getSelectedShell, equipmentCoeffs, getWorldMetersPerUnit,
         getPrimaryArmorScene: () => primaryArmorScene, getSpacedArmorScene: () => spacedArmorScene,
         getSpacedStateScene: () => spacedStateScene, ensureSpacedSecondTargets: spacedSecond.ensure,
         syncPenetrationRT, ensureSpacedStateRT,
