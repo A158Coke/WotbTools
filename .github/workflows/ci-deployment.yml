@@ -249,6 +249,7 @@ jobs:
           docker cp "$container:/usr/bin/caddy" "$work/caddy"
           docker rm "$container" >/dev/null
           python3 deploy/assets/cloud/test-cloud-assets.py
+          python3 deploy/assets/cloud/test-cloud-transport.py
           CADDY="$work/caddy" python3 deploy/assets/cloud/test-web-view.py
           python3 deploy/assets/cloud/test-web-projection-pair.py
           CADDY="$work/caddy" python3 deploy/test-wg-candidate.py "$agent"
