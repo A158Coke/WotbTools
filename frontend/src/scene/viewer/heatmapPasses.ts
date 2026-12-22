@@ -5,7 +5,7 @@ import type { HeatmapDeps } from './heatmap.js'
 import type { createArmorShaderContext } from './armorShaders.js'
 import type { createSpacedSecondTargets } from './spacedSecondTargets.js'
 
-type PassDeps = Pick<HeatmapDeps, 'getRenderer' | 'getCamera' | 'getSelectedShell' | 'equipmentCoeffs' | 'getWorldMetersPerUnit'> & {
+type PassDeps = Pick<HeatmapDeps, 'getRenderer' | 'getCamera' | 'getSelectedShell' | 'equipmentCoeffs' | 'getWorldMetersPerUnit' | 'getPenetrationMode'> & {
   getPrimaryArmorScene: () => THREE.Scene | null; getSpacedArmorScene: () => THREE.Scene | null; getSpacedStateScene: () => THREE.Scene | null
   ensureSpacedSecondTargets: ReturnType<typeof createSpacedSecondTargets>['ensure']
   syncPenetrationRT: () => THREE.WebGLRenderTarget; ensureSpacedStateRT: () => THREE.WebGLRenderTarget | null
@@ -184,6 +184,28 @@ function renderHeatSpacedArmor(aggregate: THREE.WebGLRenderTarget) {
     return targets;
 }
 
+  // Offscreen armor buffers require transparent black. Keep that state local
+  // so neither the shell order nor a previous RT controls the canvas color.
+  const stageColor = new THREE.Color()
+  function prepareHeatmapFrame(predicting: boolean) {
+    const renderer = getRenderer()
+    renderer.getClearColor(stageColor)
+    const alpha = renderer.getClearAlpha()
+    try {
+      if (!predicting) {
+        updatePenetrationDistanceUniforms()
+        renderSpacedArmorPass()
+      }
+      renderer.autoClear = false
+      renderer.setRenderTarget(null)
+      if (deps.getPenetrationMode()) renderer.setClearColor(0x000000, 1)
+      else renderer.setClearColor(stageColor, alpha)
+      renderer.clear(true, true, true)
+    } finally {
+      renderer.setClearColor(stageColor, alpha)
+    }
+  }
+
 function renderSpacedArmorPass() {
   const primaryArmorScene = getPrimaryArmorScene(), spacedArmorScene = getSpacedArmorScene(), spacedStateScene = getSpacedStateScene()
             if (!spacedArmorScene) return;
@@ -217,7 +239,7 @@ function renderSpacedArmorPass() {
             }
             getRenderer().autoClear = false;
             getRenderer().setRenderTarget(null);
-            getRenderer().clear(true, true, true);
+
             const inject = (obj: THREE.Object3D) => { obj.traverse(function(node){
                 const mesh = node as THREE.Mesh;
                 const mat = mesh.material as THREE.ShaderMaterial | undefined;
@@ -248,5 +270,5 @@ function updateHeatMaskUniforms(on: boolean) {
             });
         }
 
-  return { updateHeatMaskUniforms, refreshPenetrationResolution, updatePenetrationDistanceUniforms, renderSpacedArmorPass }
+  return { prepareHeatmapFrame, updateHeatMaskUniforms, refreshPenetrationResolution, updatePenetrationDistanceUniforms, renderSpacedArmorPass }
 }

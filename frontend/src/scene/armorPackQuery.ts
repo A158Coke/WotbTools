@@ -133,6 +133,7 @@ export function raycastGridAll(
     tMin: number = 0,
     tMax: number = RC.FAR,
     twoSidedSpaced = false,
+    stopAtPrimary = false,
 ): GridCollisionHit[] | null {
     if (!grid || !grid.ok) return null;
     const { dims, cellSize, gridMin, cellsData, entriesData, worldTrisData } = grid;
@@ -208,6 +209,11 @@ export function raycastGridAll(
             if (v < 0 || u + v > 1) continue;
             const tHit = (e2x * qvx + e2y * qvy + e2z * qvz) * inv;
             if (tHit <= tMin || tHit > t1) continue;
+            // HE cannot use any intersection beyond the first main plate.
+            // Continue walking up to that distance: cell entries are unordered.
+            if (stopAtPrimary && (secCode === RC.SECTION.hull || secCode === RC.SECTION.turret || secCode === RC.SECTION.gun)) {
+                t1 = tHit;
+            }
             seen.add(slot);
             const nLen = Math.hypot(nx, ny, nz);
             const normal = nLen > 1e-12
