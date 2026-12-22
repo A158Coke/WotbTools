@@ -43,8 +43,8 @@ export const HE_PREDICTION_FRAG = `
   #include <logdepthbuf_pars_fragment>
   ${AI_NORMAL_CDF_GLSL}
   vec3 splashRamp(float s) {
-    vec3 a = vec3(77.,27.,8.), b = vec3(166.,58.,14.), c = vec3(239.,121.,38.);
-    vec3 d = vec3(255.,180.,94.), e = vec3(255.,218.,150.);
+    vec3 a = vec3(32.,6.,0.), b = vec3(144.,42.,0.), c = vec3(248.,110.,0.);
+    vec3 d = vec3(255.,179.,52.), e = vec3(255.,241.,184.);
     float t = clamp(s, 0., 1.) * 4.;
     return (t < 1. ? mix(a,b,t) : t < 2. ? mix(b,c,t-1.) :
             t < 3. ? mix(c,d,t-2.) : mix(d,e,t-3.)) / 255.;

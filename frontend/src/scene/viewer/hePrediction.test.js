@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { buildPack, buildRicochetGrid } from '../armorCollisionPack.js'
@@ -19,6 +20,17 @@ const shell = { damage: 600, explosionRadius: 3, liningFactor: 1.04 }
 afterEach(() => vi.unstubAllGlobals())
 
 describe('HE first-contact field', () => {
+  it('keeps the high-contrast splash stops and both legend gradients in sync', () => {
+    const stops = ['#200600', '#902a00', '#f86e00', '#ffb334', '#fff1b8']
+    const css = readFileSync(new URL('../../styles/tokens/color.css', import.meta.url), 'utf8')
+    expect(css).toContain(`--armor-he-damage: linear-gradient(to right, ${stops.join(', ')});`)
+    expect(css).toContain(`--armor-he-chance: linear-gradient(to right, ${stops[2]}, #ffffff);`)
+    const ramp = HE_PREDICTION_FRAG.split('vec3 splashRamp(float s) {')[1].split('float t =')[0]
+    const colors = [...ramp.matchAll(/vec3\(([^)]+)\)/g)].map(([, rgb]) =>
+      '#' + rgb.split(',').map(channel => Number(channel).toString(16).padStart(2, '0')).join(''))
+    expect(colors).toEqual(stops)
+  })
+
   it('clears HE and AP to the same black and restores the theme for the normal blast view', () => {
     const theme = new THREE.Color(0xeef3f8)
     const color = theme.clone()

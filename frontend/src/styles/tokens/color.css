@@ -15,8 +15,8 @@
     --color-playback-damage-text: #ffb340;
     --color-map-playable-boundary: #ff2f2f;
     --color-ricochet: #ff00ff;
-    --armor-he-chance: linear-gradient(to right, #ef7926, #ffffff);
-    --armor-he-damage: linear-gradient(to right, #4d1b08, #a63a0e, #ef7926, #ffb45e, #ffda96);
+    --armor-he-chance: linear-gradient(to right, #f86e00, #ffffff);
+    --armor-he-damage: linear-gradient(to right, #200600, #902a00, #f86e00, #ffb334, #fff1b8);
     --text-shadow-playback-damage: 0 0 2px rgb(0 0 0), 0 0 4px rgb(0 0 0 / .95), 0 1px 0 rgb(0 0 0 / .95), 0 -1px 0 rgb(0 0 0 / .95), 1px 0 0 rgb(0 0 0 / .95), -1px 0 0 rgb(0 0 0 / .95);
     --pb-label-reload-outline: 0 0 0 1.5px rgb(0 0 0 / .7);
     --pb-reticle-ink: #33ff33;
