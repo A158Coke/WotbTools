@@ -31,6 +31,99 @@ function stripe() {
 }
 
 describe('attachment particle stripes', () => {
+  it('reconstructs a socket cone through prewarm, a force window and a pose change', async () => {
+    const model = new THREE.Group(), joint = new THREE.Group()
+    model.add(joint)
+    const original = stripe()
+    const wind = { ...original.parent.forces[1], window: [0, 1.5], world: true, turbulence: flat(0) }
+    const row = { ...original, opacity: flat(1), opacityDuration: 2, prewarm: 1, offset: 2,
+      parent: { ...original.parent, cone: Math.PI / 10, radius: 0, forces: [wind] } }
+    joint.userData.wotbPathStripes = { schema: 1, layers: [row] }
+    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const effect = (await setupParticleEffects(model, parser))!
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 6
+    const geometry = (effect.roots[0].children[0] as THREE.Mesh).geometry
+    function sample(time: number) {
+      const pose = (at: number) => { joint.rotation.y = at * 0.3 }
+      pose(time)
+      effect.update(time, pose)
+      effect.prepare(camera)
+      const count = geometry.drawRange.count
+      return count ? Array.from(geometry.getAttribute('position').array.slice(0, count + 6)) : []
+    }
+    expect(effect.partial).toBe(false)
+    expect(sample(0)).toEqual([])
+    for (let i = 0; i < 180; i++) sample(i / 60)
+    const reference = sample(3)
+    expect(reference.length).toBeGreaterThan(0)
+    sample(5)
+    expect(sample(3)).toEqual(reference)
+    effect.restart()
+    sample(0)
+    expect(sample(3)).toEqual(reference)
+    effect.dispose()
+  })
+
+  it('follows the finite parent path and rewinds the remaining tail without sharing blend state', async () => {
+    const scene = new THREE.Scene()
+    const layer = { ...stripe(), start: 0, end: 1, prewarm: 0, offset: 2, duration: 1.5, life: 0.5,
+      repeatCount: 1, perspective: false, parent: null, opacity: flat(0.75),
+      parentPath: Array.from({ length: 60 }, (_, tick) => [tick / 10, 0, 0]) }
+    scene.userData.wotbPathStripes = { schema: 1, layers: [
+      layer, { ...layer, blend: 'additive', noise: { texture: 1, strength: 0.15 } },
+    ] }
+    const textures = [new THREE.Texture(), new THREE.Texture()]
+    const parser = { getDependency: async (_: string, i: number) => textures[i] } as unknown as GLTF['parser']
+    const effect = (await setupParticleEffects(scene, parser))!
+    expect(effect.partial).toBe(false)
+    const [alpha, fire] = effect.roots[0].children as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[]
+    expect(alpha.material.blending).toBe(THREE.NormalBlending)
+    expect(fire.material.blending).toBe(THREE.AdditiveBlending)
+    expect(fire.material.uniforms.uNoise.value).toBe(textures[1])
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 6
+    const sample = (time: number) => {
+      effect.update(time)
+      effect.prepare(camera)
+      const count = fire.geometry.drawRange.count
+      expect(alpha.geometry.drawRange.count).toBe(count)
+      const points = fire.geometry.getAttribute('position')
+      return { count, x: (points.getX(0) + points.getX(1)) / 2 }
+    }
+    sample(0)
+    expect(sample(1.999).count).toBe(0)
+    const active = sample(2.5)
+    expect(active.count).toBeGreaterThan(0)
+    expect(active.x).toBeCloseTo(3)
+    const tail = sample(3.2)
+    expect(tail.count).toBeGreaterThan(0)
+    expect(tail.count).toBeLessThan(active.count)
+    expect(sample(3.5).count).toBe(0)
+    expect(sample(3.2)).toEqual(tail)
+    expect(sample(2.5)).toEqual(active)
+    effect.dispose()
+  })
+
+  it('keeps valid siblings and flags an invalid path, missing texture or unknown envelope', async () => {
+    const good = { ...stripe(), parent: null, prewarm: 0, end: 1, duration: 2, repeatCount: 1,
+      opacity: flat(1), parentPath: Array.from({ length: 60 }, () => [0, 0, 0]) }
+    const parser = { getDependency: async (_: string, index: number) =>
+      index === 0 ? new THREE.Texture() : null } as unknown as GLTF['parser']
+    for (const bad of [{ ...good, texture: 1 }, { ...good, parentPath: [] }, { ...good, blend: 'unknown' },
+      { ...good, noise: { strength: 1, texture: 1 }, perspective: false }, { ...good, opacity: null }]) {
+      const scene = new THREE.Scene()
+      scene.userData.wotbPathStripes = { schema: 1, layers: [good, bad] }
+      const effect = (await setupParticleEffects(scene, parser))!
+      expect(effect.partial).toBe(true)
+      expect(effect.roots[0].children).toHaveLength(1)
+      effect.dispose()
+    }
+    const unknown = new THREE.Scene()
+    unknown.userData.wotbPathStripes = { schema: 2, layers: [good] }
+    expect((await setupParticleEffects(unknown, parser))?.partial).toBe(true)
+  })
+
   it('applies U scroll after the atlas rectangle and repeats V scroll with a distance offset', () => {
     const rect: [number, number, number, number] = [0.125, 0, 0.625, 1]
     expect(stripeAtlasUv(rect, 0, 2, 0.5, 0.125, -0.25, 0)).toEqual([0.25, 0.75])

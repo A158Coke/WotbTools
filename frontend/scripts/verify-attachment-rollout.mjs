@@ -240,7 +240,7 @@ export async function verifyRollout(baseline, candidate, browser = false) {
   }
   const limited = Object.keys(newPartial).length || Object.keys(addedPartial).length
   const missingDraws = [rendering, rollbackRendering].some(result =>
-    result && (result.noDraw.length || result.missingRates.length || result.nested.some(row => !row.changed) || result.history.some(row => !row.indices)))
+    result && (result.noDraw.length || result.missingRates.length || [...result.nested, ...result.paths].some(row => !row.changed) || result.history.some(row => !row.indices)))
   return {
     status: limited || missingDraws ? 'review' : 'compatible',
     rollback: { release: version.release, ...before.counts, ...prior?.verified, rendering: rollbackRendering },

@@ -1,16 +1,8 @@
 import * as THREE from 'three'
 import { disposeObject3D } from '../../src/scene/materialDispose.ts'
 import { createAppearanceScene } from '../../src/scene/tankViewer/appearanceScene.ts'
+import { stripePlan } from '../../src/scene/tankViewer/attachmentStripeContract.ts'
 import { nestedRateCounts } from '../../src/scene/playback/ambientParticleSchema.ts'
-
-// Each sample isolates one exported part on a synthetic mount, including parts
-// normally restricted to the garage. Do not depend on a random variant roll.
-function isolate({ part, file, scene }) {
-  const mount = { ...part, hangarOnly: false }
-  if (part.variants) mount.variants = [file]
-  if (part.variantScenes) mount.variantScenes = [scene]
-  return mount
-}
 
 function instance(sample) {
   const scene = new THREE.Scene()
@@ -25,7 +17,8 @@ function instance(sample) {
   })
   const select = () => host.select({
     tankId: 1, garage: null, paint: null, attachmentState: sample.state,
-    attachment: { key: 'probe', names: {}, placements: { 1: { parts: [isolate(sample)] } } },
+    attachmentVariant: sample.part.variantScenes?.indexOf(sample.scene) ?? sample.part.variants?.indexOf(sample.file),
+    attachment: { key: 'probe', names: {}, placements: { 1: { parts: [{ ...sample.part, hangarOnly: false }] } } },
   })
   return { scene, host, select }
 }
@@ -125,9 +118,7 @@ function measureRateLayers(model) {
 
 // Isolate actual nested draws from simultaneous body animation and other
 // particles. Read back a live frame, rewind across the end, then reproduce it.
-function verifyNested(renderer, view, camera, label) {
-  const layers = []
-  view.scene.traverse(node => { if (node.userData.nestedRate) layers.push(node) })
+function comparePixels(renderer, view, camera, label, layers, times) {
   const gl = renderer.getContext()
   function frame(t, enabled) {
     view.host.show(t)
@@ -137,16 +128,11 @@ function verifyNested(renderer, view, camera, label) {
     gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, buffer)
     return buffer
   }
-  const times = new Map(layers.map(layer => {
-    const u = layer.material.uniforms
-    return [u.uOffset.value + layer.geometry.getAttribute('aState').getX(0) + 0.08, layer]
-  }))
   let changed = 0
-  for (const [time, layer] of times) {
+  for (const [time, focus] of times) {
     view.host.show(time)
     view.scene.updateMatrixWorld(true)
-    const spawn = layer.geometry.getAttribute('aSpawn')
-    const point = new THREE.Vector3().fromBufferAttribute(spawn, 0).applyMatrix4(layer.matrixWorld)
+    const point = focus()
     camera.position.copy(point).add(new THREE.Vector3(0.6, 0.4, 1.2))
     camera.lookAt(point)
     camera.updateMatrixWorld()
@@ -158,6 +144,82 @@ function verifyNested(renderer, view, camera, label) {
     if (live.some((v, i) => v !== without[i])) changed++
   }
   return { label, samples: times.size, changed }
+}
+
+function verifyNested(renderer, view, camera, label) {
+  const layers = []
+  view.scene.traverse(node => { if (node.userData.nestedRate) layers.push(node) })
+  const times = new Map(layers.map(layer => {
+    const birth = layer.geometry.getAttribute('aState').getX(0)
+    const focus = () => new THREE.Vector3().fromBufferAttribute(layer.geometry.getAttribute('aSpawn'), 0)
+      .applyMatrix4(layer.matrixWorld)
+    return [layer.material.uniforms.uOffset.value + birth + 0.08, focus]
+  }))
+  return comparePixels(renderer, view, camera, label, layers, times)
+}
+
+function verifyPaths(renderer, view, camera, label) {
+  const groups = new Map()
+  let sockets = 0
+  view.scene.traverse(node => {
+    if (node.userData.wotbPathStripes === undefined) return
+    const { rows, invalid } = stripePlan(node.userData)
+    const paths = rows.filter(row => row.parentPath)
+    const emitted = node.children.filter(group => group.name === 'AttachmentParticleStripes').flatMap(group => group.children)
+    const meshes = emitted.filter(mesh => mesh.userData.parentPath)
+    const attached = emitted.filter(mesh => mesh.userData.socketStripe).length
+    if (invalid || paths.length !== meshes.length || attached !== rows.filter(row => row.parent?.cone !== undefined).length) {
+      throw new Error('父轨迹层未完整构建 ' + label)
+    }
+    sockets += attached
+    paths.forEach((row, i) => {
+      const mesh = meshes[i]
+      const group = groups.get(row.blend) ?? { layers: [], times: new Map() }
+      group.layers.push(mesh)
+      const tick = Math.floor(row.parentPath.length / 3)
+      group.times.set(row.offset + tick / 60, () => {
+        const q = new THREE.Quaternion()
+        const origin = new THREE.Vector3()
+        mesh.matrixWorld.decompose(origin, q, new THREE.Vector3())
+        return new THREE.Vector3(...row.parentPath[tick]).applyQuaternion(q).add(origin)
+      })
+      groups.set(row.blend, group)
+    })
+  })
+  const paths = Array.from(groups, ([blend, { layers, times }]) => ({
+    ...comparePixels(renderer, view, camera, label, layers, times), blend, layers: layers.length,
+  }))
+  return { paths, sockets }
+}
+
+function verifySwitches(host, model, label) {
+  const tracks = []
+  const times = new Set()
+  model.traverse(node => {
+    const frames = node.userData.wotbAttachmentVisibility
+    if (!Array.isArray(frames)) return
+    tracks.push({ node, frames })
+    for (const [at] of frames) {
+      if (at > 0) times.add(at)
+    }
+  })
+  if (!times.size) return undefined
+  function check(time) {
+    host.show(time)
+    for (const { node, frames } of tracks) {
+      const cue = frames.findLast(([at]) => at <= time)
+      if (node.visible !== (cue?.[1] ?? false)) throw new Error('状态分支时间不一致 ' + label)
+    }
+  }
+  for (const t of times) {
+    const before = Math.max(0, t - 0.001)
+    check(before)
+    check(t)
+    check(t + 0.001)
+    check(before)
+  }
+  check(0)
+  return { label, tracks: tracks.length, transitions: times.size }
 }
 
 async function renderPart(renderer, sample) {
@@ -188,7 +250,9 @@ async function renderPart(renderer, sample) {
     host.renderScene(renderer, camera)
     const firstFrame = { ...rates }
     const draws = renderer.info.render.calls
+    const switches = verifySwitches(host, model, label)
     const nested = rates.nested ? verifyNested(renderer, view, camera, label) : undefined
+    const { paths, sockets } = verifyPaths(renderer, view, camera, label)
     let history
     if (snapshot(scene).values.length) {
       // Keep the first-frame framing above. A close view can disable the
@@ -199,7 +263,8 @@ async function renderPart(renderer, sample) {
       history = await compareHistory(renderer, sample, view, camera, label)
     }
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
-    return { file, state, scene: sample.scene, partial: result.attachment === 'unsupported', draws, history, nested, rates: firstFrame }
+    return { file, state, scene: sample.scene, partial: result.attachment === 'unsupported',
+      draws, history, nested, paths, sockets, switches, rates: firstFrame }
   } finally {
     host.dispose()
     if (scene.children.length !== 2) throw new Error('卸载后仍有残留 ' + label)

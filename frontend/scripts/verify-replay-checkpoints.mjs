@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { unzipSync, strFromU8 } from 'fflate'
 import { createServer } from 'vite'
 import { readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -7,7 +9,7 @@ import { loadPinnedReplayWasm } from './pinned-replay-wasm.mjs'
 
 const here = import.meta.dirname
 const repo = resolve(here, '../..')
-const { mod } = await loadPinnedReplayWasm(repo)
+
 
 
 const fixtures = [
@@ -99,8 +101,27 @@ function sampleTimes(api, data, file, empty) {
   return [...times].sort((a, b) => a - b)
 }
 
-function check(api, file) {
-  const data = JSON.parse(mod.parsePlayback(readFileSync(join(repo, 'common', file))))
+// Inventory only named fields. Unparsed binary payloads cannot be excluded
+// and a field name alone does not establish the client RNG contract.
+function randomFields(value, path = '', out = new Set()) {
+  if (!value || typeof value !== 'object') return out
+  if (Array.isArray(value)) {
+    for (const row of value) randomFields(row, path + '[]', out)
+    return out
+  }
+  for (const [name, child] of Object.entries(value)) {
+    const key = path + '.' + name
+    if (/random|seed|rng/i.test(name)) out.add(key)
+    randomFields(child, key, out)
+  }
+  return out
+}
+
+function check(api, file, mod) {
+  const bytes = readFileSync(join(repo, 'common', file))
+  const entries = unzipSync(bytes, { filter: entry => entry.name === 'meta.json' })
+  const meta = JSON.parse(strFromU8(entries['meta.json']))
+  const data = JSON.parse(mod.parsePlayback(bytes))
   const empty = file === 'fixtures/hall-of-fame/training-room-example.wotbreplay'
   const live = session(api, data)
   const times = sampleTimes(api, live.sources, file, empty)
@@ -119,6 +140,7 @@ function check(api, file) {
     assert.equal(visible === 0, empty, 'Unexpected ribbon visibility in ' + file)
     const { damage, bursts, destruction } = live.sources
     return { file: basename(file), shots: data.shots.length, samples: times.length, visible,
+      randomFields: [...randomFields(meta, 'meta'), ...randomFields(data, 'playback')],
       kills: data.kills.length, damage: damage.length, bursts: bursts.length, destruction: destruction.length }
   } finally {
     live.dispose()
@@ -133,7 +155,34 @@ try {
   for (const path of ['battleFx', 'playback/sceneCheckpoints', 'playback/vehicleLife', 'playback/mapEffectClock', 'playback/shotHistory', 'playback/battleRuntime']) {
     Object.assign(api, await server.ssrLoadModule('/src/scene/' + path + '.ts'))
   }
-  console.log(JSON.stringify(fixtures.map(file => check(api, file)), null, 2))
+  const args = process.argv.slice(2)
+  if (!args.length) {
+    const { mod } = await loadPinnedReplayWasm(repo)
+    console.log(JSON.stringify(fixtures.map(file => check(api, file, mod)), null, 2))
+  } else {
+    assert(args.length === 3 && args[0] === '--scenario', 'Expected --scenario <scene.json> <trace-result.json>')
+    const { createScenarioTrace } = await server.ssrLoadModule('/src/scene/playback/scenarioTrace.ts')
+    const digest = createHash('sha256').update(readFileSync(args[1])).digest('hex')
+    const trace = JSON.parse(readFileSync(args[2]))
+    const at = createScenarioTrace(trace, digest)
+    const times = [...new Set([0, ...trace.events.map(event => event.at), trace.until])].sort((a, b) => a - b)
+    const targets = new Set(trace.events.flatMap(event => event.commands.map(([, target]) => target)))
+    function snapshot(t) {
+      const state = at(t)
+      const commands = []
+      for (const target of targets) {
+        for (const channel of ['switch', 'motion', 'particle', 'rate', 'frame', 'rotation']) {
+          const row = state.latest(channel, target)
+          if (row) commands.push(row)
+        }
+      }
+      return { t, draws: state.draws, commands }
+    }
+    const snapshots = times.map(snapshot)
+    for (const expected of snapshots.slice().reverse()) assert.deepEqual(snapshot(expected.t), expected)
+    assert.equal(at(trace.until).draws, trace.used)
+    console.log(JSON.stringify({ scene: digest, snapshots }, null, 2))
+  }
 } finally {
   await server.close()
 }
