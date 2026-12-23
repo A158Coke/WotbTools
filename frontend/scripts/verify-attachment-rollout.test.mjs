@@ -19,7 +19,7 @@ function sceneDoc() {
   }
 }
 
-function fixture(states) {
+function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPartial } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'attachment-rollout-'))
   roots.push(root)
   const candidate = join(root, 'candidate')
@@ -30,11 +30,11 @@ function fixture(states) {
     writeFileSync(join(dir, path), bytes)
     return { path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
   }
-  function index(file, selectors) {
-    const part = { file, slot: 'slot', anchor: null, source: 'example.sc2', matrix: Array(16).fill(0), states: selectors }
-    return { schema: 1, gameVersion: 'fixture', items: [{ key: 'prop', placements: { 1: { parts: [part] } } }] }
+  function index(file, selectors, partial, placementFlag) {
+    const part = { file, slot: 'slot', anchor: null, source: 'example.sc2', matrix: Array(16).fill(0), states: selectors, partial }
+    return { schema: 1, gameVersion: 'fixture', items: [{ key: 'prop', placements: { 1: { parts: [part], partial: placementFlag } } }] }
   }
-  const legacy = index('parts/old.glb', { battle: { file: 'parts/old.glb' } })
+  const legacy = index('parts/old.glb', legacyStatic ? undefined : { battle: { file: 'parts/old.glb' } }, legacyPartial)
   const manifest = write(root, 'manifest.json', { files: [
     write(root, 'attachments/index.json', legacy), { path: 'attachments/parts/old.glb' },
   ] })
@@ -48,7 +48,7 @@ function fixture(states) {
   glb.write('JSON', 16)
   json.copy(glb, 20)
   write(candidate, 'inventory.json', { files: [
-    write(candidate, 'index.json', index('parts/next.glb', states)), write(candidate, 'parts/next.glb', glb),
+    write(candidate, 'index.json', index('parts/next.glb', states, partPartial, placementPartial)), write(candidate, 'parts/next.glb', glb),
   ] })
   return { root, candidate, run: () => verifyRollout(root, candidate) }
 }
@@ -71,6 +71,31 @@ it('flags newly partial entries and refuses lost, ambiguous or misdirected selec
   await expect(fixture({ shoot: { scene: 1 } }).run()).rejects.toThrow('Lost selectable state')
   await expect(fixture({ battle: { file: 'a.glb', scene: 1 } }).run()).rejects.toThrow('Ambiguous')
   await expect(fixture({ battle: { scene: 2 } }).run()).rejects.toThrow('Invalid scene index')
+})
+
+it('compares every selectable replacement against the legacy default, without counting that default twice', async () => {
+  const states = { battle: { scene: 0, partial: true }, garage: { scene: 1, partial: false } }
+  for (const partPartial of [undefined, true]) {
+    const report = await fixture(states, { legacyStatic: true, partPartial }).run()
+    expect(report.status).toBe('review')
+    expect(report.newPartial).toEqual({ 'prop/battle': 1 })
+  }
+  const inherited = await fixture(states, { legacyStatic: true, legacyPartial: true }).run()
+  expect(inherited.status).toBe('compatible')
+  expect(inherited.newPartial).toEqual({})
+  const placement = await fixture(states, { legacyStatic: true, placementPartial: true }).run()
+  expect(placement.newPartial).toEqual({ 'prop/battle': 1, 'prop/garage': 1 })
+})
+
+it('distinguishes new limited states from regressions and respects explicit full support', async () => {
+  const states = { battle: { scene: 0, partial: false }, shoot: { scene: 1, partial: true } }
+  const report = await fixture(states, { partPartial: true }).run()
+  expect(report.status).toBe('review')
+  expect(report.newPartial).toEqual({})
+  expect(report.addedPartial).toEqual({ 'prop/shoot': 1 })
+  states.shoot.partial = false
+  const restored = await fixture(states, { legacyStatic: true, partPartial: true }).run()
+  expect(restored.status).toBe('compatible')
 })
 
 it('matches clip targets by node identity and rejects a second owner or a missing list', () => {

@@ -4,7 +4,8 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { NodeIO } from '@gltf-transform/core'
 import {
-  ATTACHMENT_STATES, attachmentOptions, attachmentPreviewStates, cosmeticPath, previewAnimations,
+  ATTACHMENT_STATES, attachmentInGarage, attachmentOptions, attachmentPartial, attachmentPreviewStates,
+  cosmeticPath, previewAnimations,
 } from '../src/scene/tankViewer/appearance.ts'
 
 const digest = data => createHash('sha256').update(data).digest('hex')
@@ -115,7 +116,7 @@ function catalogue(index) {
         const id = JSON.stringify([key, tank, part.slot, part.anchor])
         assert(!mounts.has(id), `Duplicate slot: ${id}`)
         inspectPart(part, files)
-        mounts.set(id, { key, part, partial: placement.partial })
+        mounts.set(id, { key, part, choices, partial: placement.partial })
       }
     }
   }
@@ -123,30 +124,43 @@ function catalogue(index) {
   return { counts, files, mounts, states }
 }
 
-function compare(before, after) {
+function verifyExistingEntries(before, after) {
   for (const entry of before.states) assert(after.states.has(entry), `Lost selectable state: ${entry}`)
-  const changes = new Map()
   const placement = p => [p.source, p.matrix, !!p.hangarOnly]
   const variants = p => p.variantScenes?.length ?? p.variants?.length ?? 0
-  function record(key, selector) {
-    const name = key + '/' + selector
-    changes.set(name, (changes.get(name) ?? 0) + 1)
-  }
   for (const [id, old] of before.mounts) {
     const next = after.mounts.get(id)
     assert(next, `Lost mount: ${id}`)
     assert.deepEqual(placement(old.part), placement(next.part), `Changed mount: ${id}`)
     assert(variants(next.part) >= variants(old.part), `Lost variants: ${id}`)
-    if (!old.part.states && !(old.partial || old.part.partial) && (next.partial || next.part.partial)) {
-      record(old.key, 'default')
-    }
     for (const state of Object.keys(old.part.states ?? {})) {
       assert(next.part.states?.[state], `Lost state: ${id} / ${state}`)
-      const partial = item => item.partial || (item.part.states[state].partial ?? item.part.partial)
-      if (!partial(old) && partial(next)) record(old.key, state)
     }
   }
-  return Object.fromEntries(changes)
+}
+
+function limitedStates(mount) {
+  const selectable = mount.part.states ? mount.choices : [undefined]
+  return selectable.filter(state => (!mount.part.hangarOnly || attachmentInGarage(state, true))
+    && attachmentPartial([mount.part], state, mount.partial))
+}
+
+function compare(before, after) {
+  verifyExistingEntries(before, after)
+  const changes = new Map()
+  const additions = new Map()
+  for (const [id, next] of after.mounts) {
+    const old = before.mounts.get(id)
+    // Compare a previously static part's one default to each selectable replacement.
+    for (const state of limitedStates(next)) {
+      const added = !old || (old.part.states && !old.choices.includes(state))
+      if (!added && attachmentPartial([old.part], state, old.partial)) continue
+      const counts = added ? additions : changes
+      const name = next.key + '/' + (state ?? 'default')
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+  }
+  return { newPartial: Object.fromEntries(changes), addedPartial: Object.fromEntries(additions) }
 }
 
 // Check the pinned rollback index against its release manifest. Candidate files
@@ -166,7 +180,7 @@ export async function verifyRollout(baseline, candidate, browser = false) {
   for (const file of pack.files.keys()) {
     if (file.startsWith('parts/') && file.endsWith('.glb')) assert(after.files.has(file), `Unreferenced GLB: ${file}`)
   }
-  const newPartial = compare(before, after)
+  const { newPartial, addedPartial } = compare(before, after)
   const io = new NodeIO()
   const verified = { bytes: 0, scenes: 0, clips: 0 }
   const samples = []
@@ -192,10 +206,11 @@ export async function verifyRollout(baseline, candidate, browser = false) {
     rendering = await renderAttachments(samples, pack.verified)
   }
   return {
-    status: Object.keys(newPartial).length || rendering?.noDraw.length ? 'review' : 'compatible',
+    status: Object.keys(newPartial).length || Object.keys(addedPartial).length || rendering?.noDraw.length ? 'review' : 'compatible',
     rollback: { release: version.release, ...before.counts },
     candidate: { client: index.gameVersion, index: pack.files.get('index.json').sha256, ...after.counts, ...verified },
     newPartial,
+    addedPartial,
     rendering,
   }
 }

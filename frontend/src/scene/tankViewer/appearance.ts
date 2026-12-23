@@ -98,7 +98,19 @@ export function camouflageChoices(items: CamoChoice[], tankId: number): CamoChoi
   return choices
 }
 
-type PreviewAsset = { file: string; scene?: number; partial?: boolean }
+type PreviewAsset = { file: string; scene?: number }
+
+export function attachmentPartial(parts: AttachmentPart[], state: AttachmentState | undefined, placementPartial?: boolean) {
+  return placementPartial === true || parts.some(part => {
+    const override = state ? part.states?.[state]?.partial : undefined
+    return (override ?? part.partial) === true
+  })
+}
+
+export function attachmentInGarage(state: AttachmentState | undefined, hasGarage: boolean) {
+  return state === 'garage' || (hasGarage && (state === undefined || state === 'idle' || state === 'alarm-clock'))
+}
+
 const isScene = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const isFile = (value: unknown): value is string => typeof value === 'string' && value.length > 0
 
@@ -106,8 +118,8 @@ function stateAsset(file: string, entry: unknown): PreviewAsset | null {
   if (!entry || typeof entry !== 'object' || ('file' in entry) === ('scene' in entry)) return null
   const partial = 'partial' in entry ? entry.partial : undefined
   if (partial !== undefined && typeof partial !== 'boolean') return null
-  if ('file' in entry && isFile(entry.file)) return { file: entry.file, partial }
-  if ('scene' in entry && isScene(entry.scene)) return { file, scene: entry.scene, partial }
+  if ('file' in entry && isFile(entry.file)) return { file: entry.file }
+  if ('scene' in entry && isScene(entry.scene)) return { file, scene: entry.scene }
   return null
 }
 

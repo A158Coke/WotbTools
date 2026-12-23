@@ -1,8 +1,10 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { assetProvider } from '../assetProvider.js'
-import { assetBase } from '../assetBase.js'
-import { attachmentPreviewStates, attachmentVariants, camouflagePreviewStates, cosmeticPath, previewAnimations, selectAppearancePreviewState } from './appearance.js'
+import {
+  attachmentInGarage, attachmentPartial, attachmentPreviewStates, attachmentVariants, camouflagePreviewStates,
+  cosmeticPath, previewAnimations, selectAppearancePreviewState,
+} from './appearance.js'
 import type { AppearanceResult, AppearanceSelection, GarageChoice } from './appearance.js'
 import { createProjectedPaintLoader } from './projectedPaint.js'
 import { setupAttachmentAnimation, setupCosmeticMotion } from './cosmeticMotion.js'
@@ -71,6 +73,14 @@ function legendaryPose(tank: THREE.Object3D, skin: THREE.Object3D) {
   }
 }
 
+function paintPreview(selection: AppearanceSelection) {
+  const preset = selection.paint?.presets?.[selection.tankId]
+  const state = selectAppearancePreviewState(camouflagePreviewStates(preset), !!selection.garage, selection.paintState)
+  const stateEntry = state ? preset?.preview.states?.[state] : undefined
+  const sceneIndex = preset?.preview.states === undefined ? 0 : stateEntry?.scene
+  return { preset, stateEntry, sceneIndex, file: preset?.preview.file }
+}
+
 export function createAppearanceScene(deps: {
   getScene: () => THREE.Scene
   getTank: () => THREE.Object3D | null
@@ -81,7 +91,7 @@ export function createAppearanceScene(deps: {
   textureAnisotropy?: () => number
   setGarageLighting?: (active: boolean, lighting?: GarageLightRig) => void
 }) {
-  let base = assetBase()
+  let base = assetProvider.datasetKey()
   let paintLoader = createProjectedPaintLoader(deps.textureAnisotropy)
   const loader = new GLTFLoader()
   const particleDepth = createParticleDepth()
@@ -285,7 +295,7 @@ export function createAppearanceScene(deps: {
     const { tankId, garage: garageChoice, paint: paintChoice, attachment: attachmentChoice } = selection
     if (!tank || Number(deps.getTankId()) !== tankId) return {}
     const work: [keyof AppearanceResult, Promise<Outcome>][] = []
-    const nextBase = assetBase()
+    const nextBase = assetProvider.datasetKey()
     if (nextBase !== base) {
       // Projected paint keeps a per-loader catalogue and texture path table.
       base = nextBase
@@ -315,11 +325,7 @@ export function createAppearanceScene(deps: {
       })])
     } else garage.clear()
     if (paintChoice) {
-      const preset = paintChoice.presets?.[tankId]
-      const state = selectAppearancePreviewState(camouflagePreviewStates(preset), !!garageChoice, selection.paintState)
-      const stateEntry = state ? preset?.preview.states?.[state] : undefined
-      const file = preset?.preview.file
-      const sceneIndex = preset?.preview.states === undefined ? 0 : stateEntry?.scene
+      const { preset, stateEntry, sceneIndex, file } = paintPreview(selection)
       work.push(['paint', paint.select(JSON.stringify([base, tankId, paintChoice.key, file]), async () => {
         if (!preset) {
           const projected = await paintLoader(tank, tankId, paintChoice.key)
@@ -340,8 +346,7 @@ export function createAppearanceScene(deps: {
       const placement = attachmentChoice.placements[tankId]
       const states = attachmentPreviewStates(placement?.parts ?? [])
       const state = selectAppearancePreviewState(states, !!garageChoice, selection.attachmentState)
-      const keepsSelectedGarage = state === undefined || state === 'idle' || state === 'alarm-clock'
-      const inGarage = state === 'garage' || (keepsSelectedGarage && !!garageChoice)
+      const inGarage = attachmentInGarage(state, !!garageChoice)
       const identity = JSON.stringify([base, tankId, attachmentChoice.key, state, inGarage, selection.attachmentReplay ?? 0, placement])
       work.push(['attachment', attachment.select(identity, async (isCurrent) => {
         if (!placement || placement.error || !placement.parts?.length) return null
@@ -440,7 +445,7 @@ export function createAppearanceScene(deps: {
             effects.forEach(effect => effect.update(now))
           },
           dispose: rollback,
-        }, partial: placement.partial || parts.some((part, index) => (variants[index].partial ?? part.partial) === true) }
+        }, partial: attachmentPartial(parts, state, placement.partial) }
       })])
     } else attachment.clear()
     const results: AppearanceResult = {}

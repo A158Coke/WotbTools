@@ -26,8 +26,7 @@ vi.mock('three/addons/loaders/GLTFLoader.js', () => ({
     }
   },
 }))
-vi.mock('../assetBase.js', () => ({ assetBase }))
-vi.mock('../assetProvider.js', () => ({ assetProvider: { url: (path: string) => assetBase() + path } }))
+vi.mock('../assetProvider.js', () => ({ assetProvider: { datasetKey: assetBase, url: (path: string) => assetBase() + path } }))
 
 describe('armor appearance scene', () => {
   const origin: GarageChoice['anchor'] = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }
