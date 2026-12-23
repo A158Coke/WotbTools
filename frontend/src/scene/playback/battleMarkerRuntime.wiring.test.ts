@@ -167,7 +167,7 @@ describe('暂停按需重绘的标记帧顺序（恢复被删的 markerFrame 回
       camera,
       controls: { update: () => false, target: new THREE.Vector3(), enabled: true, minDistance: 0 },
       store,
-      mapWorld: { animLayerMats: () => [], mapScenery: () => null, hasDynamicFog: () => false, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
+      mapWorld: { animLayerMats: () => [], mapScenery: () => null, dynamicFog: () => null, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
       cameraRuntime: {
         cam: () => 'free', cameraDriven: () => false, cameraBlend: () => false, fovRestore: () => false,
         flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => { passes.push('armor') }, armorStats: () => ({}),

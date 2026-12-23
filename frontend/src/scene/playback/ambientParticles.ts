@@ -1,4 +1,3 @@
-import { registerMapDestructionParticle } from './mapParticleDestruction.js'
 import { makeNestedBirths, prepareNestedGeometry, type NestedSource, type OverLifeForce, type NestedPaths } from './mapNestedParticles.js'
 import { windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
 import { mapParticleLoopBirths, type MapParticleLoop } from './mapParticleLoops.js'
@@ -442,7 +441,10 @@ export async function buildAmbientParticles(
         }, texture, particleCycle(entry, instances), nestedPaths)
         createdMaterials.push(material)
         material.userData.startEvent = entry.startEvent
-        if (entry.destructibleId !== undefined) registerMapDestructionParticle(material, entry.destructibleId, offset)
+        if (entry.destructibleId !== undefined) {
+          material.userData.destructibleId = entry.destructibleId
+          material.uniforms.uTime.value = -1
+        }
         if (entry.mapSingleCycle && entry.birthWindow) {
           material.userData.mapSoftDepthEnd = entry.birthWindow[1] + (entry.nestedSource?.source.birthWindow[1] ?? 0) + entry.life + entry.lifeVariation
         }

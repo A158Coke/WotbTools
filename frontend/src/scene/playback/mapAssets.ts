@@ -1,4 +1,3 @@
-import { bindMapDestructionParticles } from './mapParticleDestruction.js'
 import * as THREE from 'three'
 import { collectMaterialTextures, registerTextureDependency } from '../materialDispose.js'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
@@ -413,8 +412,7 @@ export async function assembleMapScenery(gltf: ParsedGltf, ctx: MapAssemblyConte
   mapScenery.matrixAutoUpdate = false;
   const destructionTimes = new Map(destruct?.states.filter(state => state.prop !== 3)
     .map(state => [String(state.inst.id), state.clock]));
-  bindMapDestructionParticles(particles.materials, destructionTimes);
-  installMapMotion(mapScenery, gltf, destructionTimes);
+  installMapMotion(mapScenery, gltf, destructionTimes, particles.materials);
   writes.variantLabel = activeVariant;
   return { stale: false, writes };
 }

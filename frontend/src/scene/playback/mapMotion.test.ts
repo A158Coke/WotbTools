@@ -104,6 +104,34 @@ it('fails closed if the clip target was pruned from the active map variant', () 
   expect(mapMotionFor(scene)).toBeUndefined()
 })
 
+it('toggles the marked parent mount of a rigid wreck without detaching its animated joint', () => {
+  const scene = new THREE.Group()
+  const mount = new THREE.Group()
+  mount.userData.mapInitiallyHidden = true
+  const joint = new THREE.Group()
+  joint.userData.mapMotionJoint = true
+  joint.name = 'rigid'
+  mount.add(joint)
+  scene.add(mount)
+  const clip = new THREE.AnimationClip(joint.name, 5, [
+    new THREE.VectorKeyframeTrack('rigid.position', [0, 5], [0, 0, 0, 5, 0, 0]),
+  ])
+  scene.userData.mapMotions = [{ clip: joint.name, delay: 0, duration: 5, playbackRate: 1, repeats: 0,
+    rewindOnFinish: false, destructibleId: 7, showAfterDestruction: true }]
+  installMapMotion(scene, { scene, animations: [clip] }, new Map([['7', 12]]))
+  for (const t of [11, 12, 14, 9]) {
+    mapMotionFor(scene)!(t)
+    expect(mount.visible && joint.visible).toBe(t >= 12)
+    expect(joint.position.x).toBeCloseTo(t % 5)
+  }
+  const stale = mapMotionFor(scene)!
+  installMapMotion(scene, { scene: new THREE.Group() })
+  expect(mapMotionFor(scene)).toBeUndefined()
+  stale(12)
+  expect(mount.visible).toBe(false)
+  expect(joint.position.x).toBe(0)
+})
+
 it('keeps wrecks hidden without a battle anchor and switches both branches when seeking across completion', () => {
   const scene = new THREE.Group()
   const flight = new THREE.Group()

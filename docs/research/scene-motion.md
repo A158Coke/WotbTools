@@ -31,6 +31,14 @@
 | 节日加特林 | Shoot 是状态 3，DVAF 时长 6.333333492279053 秒。线上挂件索引只有车库和战斗，两个 GLB 的 JSON 均只列出 Idle 动画 | 显式进入 Shoot 后回到 0。原始片段可读取，[上游候选的九个入口](https://github.com/fanypcd/WoT-Blitz-Agent/blob/2969352/docs/tank-camouflage-client-re.md#L178) 在这份发布索引中不可选 |
 | 驯鹿 | `skin_f_amx-12bp` 通过 `F_AMX-12BP_deer` 引用。事件 4 的 `TankAliveInHangar` 挂接动作 13、14。动作延迟均为 0，组件延迟分别约 1.3 和 14.5 秒，持续 2 和 1 秒 | 宿主明确触发后仅标识等待、时间窗内、已结束。保留初始透明度和结束后时长供核对，未推断插值、重入、最终透明度或动作 15 |
 
+## 矿山与荒原的调度验证
+
+用同一发布清单核对了 `map/rudniki/destructibles.json` 和 `map/holmeisk/lighting.json` 的 SHA-256。通过 HTTP Range 读取两个 `scenery.glb` 的时间轨道元数据。下列时刻和位姿用于构造可重复的输入，未将实验时间写入生产调度。
+
+- 矿山的 23 条动作包含 9 对船体和残骸，均从进场起循环 5 秒。18 条撞毁粒子层通过实体 ID 绑定。[装配测试](../../frontend/src/scene/playback/mapAssets.test.js) 采用格 `[-3, 1]` 中的槽位 14 和 16（实体 8011 和 8014），给第一个槽位先后输入第 19 和第 12 秒的记录。按时间取最早记录，在 12 秒切换分支，残骸的局部动画处于第 2 秒。两套骨骼使用同名挂点、不同曲线，第二艘船不切换。测试同时检查尘土和软粒子深度在事件前、当刻、过期和倒带时的状态。
+- 荒原的雾曲线来自 [Agent 的动态属性导出](https://github.com/fanypcd/WoT-Blitz-Agent/blob/2969352/tools/export_map_dynamic_fog.py)，阶段剩余时间字段见 [PERIOD 解析](https://github.com/fanypcd/WoT-Blitz-Agent/blob/2969352/crates/replay-core/src/replay/combat/arena.rs#L478-L513)。用固定的 Agent v0.5.8 读取仓库内 4 份回放，均只有一条战斗阶段记录，剩余时间均为 420 秒。[雾测试](../../frontend/src/scene/playback/dynamicMapFog.test.ts) 用合成重发验证倒计时校正。原始时刻 30 秒开战，100 秒收到 315 秒剩余时间，此时雾曲线在第 105 秒，近远距为 −325 和 475，开战动作仍在第 70 秒。
+- Chrome WebGL 读回使用发布包的 18 条船只调度、荒原雾和光照参数，配合简化几何。第 12、17 秒分别触发两艘船，按 11.99、12、12、17、13、1 秒采样，9 列色块中残骸数依次为 0、1、1、2、1、0。使用上述倒计时输入，在视距约 150 米的黑色平面上按 29、30、99、100、115、100、99、29 秒采样，中心像素红色通道依次为 108、128、128、152、205、152、128、108。重复时刻的 RGBA 一致。检查未覆盖真实游戏几何、客户端逐帧输出或移动端性能。
+
 ## 复跑
 
 准备 Python 3.12、NumPy、Pillow、PyYAML、lz4，将上述 Agent 检出的 `tools` 加入 `PYTHONPATH`。在仓库根目录用 UTF-8 运行。发布目录按原路径存放 `version.json`、`manifest.json`、`index.json` 和 `{garage,camouflage,attachments,attachments/effects}/index.json`。先校验版本文件中的清单摘要及清单中的各索引摘要，再比较。

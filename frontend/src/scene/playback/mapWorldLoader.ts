@@ -406,7 +406,6 @@ export function createMapWorldLoader(deps: MapWorldDeps, st: MapWorldLoaderState
           if ('animLayerMats' in w) st.animLayerMats = w.animLayerMats!
           if ('variantLabel' in w) st.currentMapBases = basesForVariant(geometry, w.variantLabel)
           if ('mapScenery' in w) st.mapScenery = w.mapScenery!
-          configureDynamicFog(gltf.scene.userData.dynamicFog, fogLighting)
           if ('waterMeshes' in w) st.waterMeshes = w.waterMeshes || []
           if ('waterLevel' in w) st.waterLevel = w.waterLevel ?? null
           if ('terrainRefineMask' in w) st.terrainRefineMask = w.terrainRefineMask
