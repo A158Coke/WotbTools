@@ -2,6 +2,8 @@
 
 import { describe, it, expect } from 'vitest'
 import { playbackSceneSource } from './__tests__/sceneSource.ts'
+import { applyMapEffects, replayMapTime } from './playback/mapEffectClock.ts'
+import { makeBlendLayerMaterial, makeWaterMaterial } from './sceneryMaterials.ts'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
@@ -62,7 +64,7 @@ describe('场景 GLB 材质管线（对齐上游的渲染实现）', () => {
 
 
 
-  it('动画混合层：双采样器（albedo 走 UV0+位移 / 掩码走 UV1）+ 回放时钟驱动', () => {
+  it('动画混合层：双采样器（albedo 走 UV0+位移 / 掩码走 UV1）', () => {
     const matStart = matSrc.indexOf('export function makeBlendLayerMaterial');
     const fn = matSrc.slice(matStart, matSrc.indexOf('export function', matStart + 10));
     expect(fn).toMatch(/attribute vec2 uv1;/);
@@ -72,11 +74,25 @@ describe('场景 GLB 材质管线（对齐上游的渲染实现）', () => {
     expect(fn).toMatch(/a \*= texture2D\(mask, vUv1\)\.a;/);
     expect(fn).toMatch(/depthWrite: !transparent,/)
     expect(fn).toMatch(/USE_INSTANCING/)
-    expect(src).toMatch(/material\.uniforms\.uTime\.value = material\.userData\.startEvent === 'battleStart'\s*\? battleSeconds\s*: mapSeconds/)
-    expect(src).toMatch(/const replaySeconds = T;/)
   })
 
-
+  it('混合层和水面跟随回放秒数，开战效果在倒带或缺少开战记录时停用', () => {
+    const layer = makeBlendLayerMaterial({ userData: { tex0ShiftPerSecond: [0.25, 0] } }, null)
+    const water = makeWaterMaterial({}, {})
+    const effect = makeBlendLayerMaterial({}, null)
+    effect.userData.startEvent = 'battleStart'
+    const materials = [layer, water, effect]
+    const periods = [{ period: 3, clock: 30 }]
+    function sample(seconds, records) {
+      applyMapEffects(replayMapTime(seconds, records), materials, undefined, null)
+      return materials.map(material => material.uniforms.uTime.value)
+    }
+    expect(sample(42, periods)).toEqual([42, 42, 12])
+    expect(sample(29, periods)).toEqual([29, 29, -1])
+    expect(sample(30, periods)).toEqual([30, 30, 0])
+    expect(sample(42, [])).toEqual([42, 42, -1])
+    for (const material of materials) material.dispose()
+  })
 
   it('自定义材质的 varying 必须在顶点着色器里被赋值（"只声明不写"会让整材质链接失败）', () => {
     const shaders = [...matSrc.matchAll(/vertexShader:\s*`([^`]*)`/g)].map((m) => m[1]);
@@ -140,7 +156,6 @@ describe('场景 GLB 材质管线（对齐上游的渲染实现）', () => {
     expect(asmSrc).toMatch(/makeWaterMaterial\(m, \{/)
     expect(asmSrc).toMatch(/coast: waterCoast, wro: ud\.water,/)
     expect(asmSrc).toMatch(/if \(mm && u\?\.uTime\)/)
-    expect(src).toMatch(/material\.uniforms\.uTime\.value = material\.userData\.startEvent === 'battleStart'\s*\? battleSeconds\s*: mapSeconds/);
   })
 
 
