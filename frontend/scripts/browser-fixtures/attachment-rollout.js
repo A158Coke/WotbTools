@@ -84,6 +84,31 @@ async function compareHistory(renderer, sample, reference, camera, label) {
   }
 }
 
+// Rate layers can produce more than one mesh (one per enabled orientation).
+// Submission measures the first color pass, not non-transparent pixel coverage.
+function measureRateLayers(model) {
+  const counts = { expected: 0, built: 0, hidden: 0, submitted: 0 }
+  model.traverse(node => {
+    if (!Array.isArray(node.userData.ambientParticles)) return
+    for (const row of node.userData.ambientParticles) {
+      counts.expected += [1, 2, 4, 8].filter(bit => (row.orientation ?? 1) & bit).length
+    }
+    for (const group of node.children) {
+      if (group.name !== 'AmbientParticles') continue
+      for (const mesh of group.children) {
+        counts.built++
+        for (let parent = mesh; parent; parent = parent.parent) {
+          if (!parent.visible) { counts.hidden++; break }
+        }
+        mesh.onAfterRender = (_renderer, scene) => {
+          if (!scene.overrideMaterial) counts.submitted++
+        }
+      }
+    }
+  })
+  return counts
+}
+
 async function renderPart(renderer, sample) {
   const view = instance(sample)
   const { host, scene } = view
@@ -108,7 +133,9 @@ async function renderPart(renderer, sample) {
     camera.position.copy(center).addScaledVector(new THREE.Vector3(1, 0.5, 1), span * 1.3)
     camera.lookAt(center)
     camera.updateMatrixWorld()
+    const rates = measureRateLayers(model)
     host.renderScene(renderer, camera)
+    const firstFrame = { ...rates }
     const draws = renderer.info.render.calls
     let history
     if (snapshot(scene).values.length) {
@@ -120,7 +147,7 @@ async function renderPart(renderer, sample) {
       history = await compareHistory(renderer, sample, view, camera, label)
     }
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
-    return { file, state, scene: sample.scene, partial: result.attachment === 'unsupported', draws, history }
+    return { file, state, scene: sample.scene, partial: result.attachment === 'unsupported', draws, history, rates: firstFrame }
   } finally {
     host.dispose()
     if (scene.children.length !== 2) throw new Error('卸载后仍有残留 ' + label)

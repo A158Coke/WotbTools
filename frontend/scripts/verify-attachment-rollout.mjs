@@ -163,9 +163,33 @@ function compare(before, after) {
   return { newPartial: Object.fromEntries(changes), addedPartial: Object.fromEntries(additions) }
 }
 
+// Optional on legacy GLBs. Count each sampled scene once rather than
+// multiplying exporter diagnostics by the number of vehicle mounts.
+export function collectSupport(summary, support, part, state) {
+  if (support === undefined) return
+  assert(support?.schema === 1 && typeof support.source === 'string' && support.source === part.source,
+    'Invalid preview support source or version')
+  assert(typeof support.partial === 'boolean' && typeof support.actionPartial === 'boolean'
+    && Number.isSafeInteger(support.unboundChannels) && support.unboundChannels >= 0, 'Invalid preview support flags')
+  const counts = support.particles
+  assert(counts && typeof counts === 'object' && !Array.isArray(counts), 'Invalid particle diagnostics')
+  let limited = support.actionPartial || support.unboundChannels > 0
+  for (const [name, count] of Object.entries(counts)) {
+    assert(Number.isSafeInteger(count) && count >= 0, 'Invalid particle count')
+    if (!name.startsWith('rendered') && count > 0) limited = true
+    summary.particles[name] = (summary.particles[name] ?? 0) + count
+  }
+  assert.equal(support.partial, limited, 'Inconsistent preview support')
+  assert(!limited || attachmentPartial([part], state), 'Missing index support flag')
+  summary.scenes++
+  summary.unboundChannels += support.unboundChannels
+  if (limited) summary.partial++
+}
+
 async function inspectPackage(files, readFile) {
   const io = new NodeIO()
-  const verified = { bytes: 0, scenes: 0, clips: 0 }
+  const support = { scenes: 0, partial: 0, unboundChannels: 0, particles: Object.create(null) }
+  const verified = { bytes: 0, scenes: 0, clips: 0, support }
   const samples = []
   for (const [file, references] of files) {
     const bytes = readFile(file)
@@ -174,6 +198,7 @@ async function inspectPackage(files, readFile) {
       const result = verifySceneBindings(json, references.keys())
       for (const [scene, { part, state }] of references) {
         const selected = json.scenes[scene ?? json.scene ?? 0]
+        collectSupport(support, selected.extras?.wotbPreviewSupport, part, state)
         samples.push({ file, scene, part, state, clips: selected.extras?.wotbPreviewAnimations })
       }
       verified.bytes += bytes.length
@@ -215,7 +240,7 @@ export async function verifyRollout(baseline, candidate, browser = false) {
   }
   const limited = Object.keys(newPartial).length || Object.keys(addedPartial).length
   const missingDraws = [rendering, rollbackRendering].some(result =>
-    result && (result.noDraw.length || result.history.some(row => !row.indices)))
+    result && (result.noDraw.length || result.missingRates.length || result.history.some(row => !row.indices)))
   return {
     status: limited || missingDraws ? 'review' : 'compatible',
     rollback: { release: version.release, ...before.counts, ...prior?.verified, rendering: rollbackRendering },

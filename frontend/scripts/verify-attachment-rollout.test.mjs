@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { verifyRollout, verifySceneBindings } from './verify-attachment-rollout.mjs'
+import { collectSupport, verifyRollout, verifySceneBindings } from './verify-attachment-rollout.mjs'
 
 const roots = []
 afterEach(() => {
@@ -112,4 +112,21 @@ it('matches clip targets by node identity and rejects a second owner or a missin
   expect(() => verifySceneBindings(doc, scenes)).toThrow('shared across scenes')
   delete doc.scenes[1].extras.wotbPreviewAnimations
   expect(() => verifySceneBindings(doc, scenes)).toThrow('Invalid animation list')
+})
+
+it('reports optional source diagnostics without treating unsupported layers as supported', () => {
+  const support = { schema: 1, source: 'a.sc2', partial: true, actionPartial: false, unboundChannels: 0,
+    particles: { rendered_inherited_socket: 4, unsupported_nested_emitter: 2 } }
+  const part = { source: 'a.sc2', states: { battle: { partial: true } } }
+  const collect = (row, state = 'battle') => {
+    const summary = { scenes: 0, partial: 0, unboundChannels: 0, particles: Object.create(null) }
+    collectSupport(summary, row, part, state)
+    return summary
+  }
+  expect(collect(undefined).scenes).toBe(0)
+  expect(collect(support)).toMatchObject({ scenes: 1, partial: 1, particles: support.particles })
+  expect(() => collect(support, 'garage')).toThrow('Missing index')
+  expect(() => collect({ ...support, partial: false })).toThrow('Inconsistent')
+  expect(() => collect({ ...support, source: 'other' })).toThrow('source')
+  expect(() => collect({ ...support, particles: { bad: -1 } })).toThrow('count')
 })

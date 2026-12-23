@@ -8,6 +8,7 @@ import {
 import type { TrailState, TreadParams, TreadTextureMeta } from '../treadMarks.js'
 import { writeTreadBuffer, ageTreadBuffer } from './treadBufferWriter.js'
 import type { TreadBufferInput } from './treadBufferWriter.js'
+import { createTreadHistory } from './treadHistory.js'
 import { GRID_DT } from './util.js'
 import { assetProvider } from '../assetProvider.js'
 import { anyAbortSignal } from './abortSignal.js'
@@ -237,6 +238,7 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
   }
 
   const tmpV = new THREE.Vector3();
+  const history = createTreadHistory();
 
   /**
    * 采样 [t0,T] 的两侧接地点序列并推进路径态（coverage 空洞断链；阵亡后静止不再出段）。
@@ -290,9 +292,11 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
       pendL.push({ x: tmpV.x - rx * hwL, z: tmpV.z - rz * hwL, t: tt, yaw });
       pendR.push({ x: tmpV.x + rx * hwR, z: tmpV.z + rz * hwR, t: tt, yaw });
     };
-    pushPoint(t0);
     const START = deps.getStart();
     const k0 = Math.round((t0 - START) / GRID_DT);
+    // A completed slice owns its right endpoint, including the first
+    // anchor after a teleport. Never re-feed it on checkpoint restoration.
+    if (k0 === 0) pushPoint(t0);
     const kEnd = Math.floor((deps.getT() - START) / GRID_DT + 1e-9);
     let fedTo = t0;
     for (let k = Math.max(0, k0); k < kEnd; k++) {
@@ -304,12 +308,18 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
         flush();
         resetTrailState(tr.L);
         resetTrailState(tr.R);
-        fedTo = tB2;
-        continue;
+        pushPoint(tB2);
+      } else {
+        const nSub = Math.min(6, Math.max(1, Math.ceil(segLen / 0.6)));
+        for (let s = 1; s < nSub; s++) pushPoint(tA2 + (GRID_DT * s) / nSub);
+        pushPoint(tB2);
       }
-      const nSub = Math.min(6, Math.max(1, Math.ceil(segLen / 0.6)));
-      for (let s = 1; s <= nSub; s++) pushPoint(tA2 + (GRID_DT * s) / nSub);
       fedTo = tB2;
+      // Commit only complete five-second blocks on the original sample grid.
+      if ((k + 1) % 50 === 0) {
+        flush();
+        history.save(tr, fedTo);
+      }
     }
     flush();
     return fedTo;
@@ -370,10 +380,8 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
           tr.builtT = -Infinity;
         }
       }
-      if (deps.getT() < tr.builtT) {
-        resetTrailState(tr.L); resetTrailState(tr.R);
-        tr.builtT = -Infinity;
-      }
+      history.restore(tr, deps.getT(), { start: deps.getStart(), left: trailHalfGauge(v, 'L'),
+        right: trailHalfGauge(v, 'R'), spacing: v.tread.space, width: v.tread.width });
       const t0 = Math.max(tr.builtT, deps.getStart());
       tr.builtT = feedTrail(v, tr, t0);
       writeTrailQuads(v, tr);
