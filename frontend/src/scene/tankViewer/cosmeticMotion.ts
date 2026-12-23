@@ -89,11 +89,7 @@ diffuseColor.a *= pow(wotbAngle, wotbAngleBlend.w);
 }
 
 export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.AnimationClip[]): RestartableMotion | null {
-  const previewClips: unknown = model.userData.wotbPreviewAnimations
-  const selectedClips = Array.isArray(previewClips)
-    ? previewClips.flatMap(index => Number.isInteger(index) && clips[index] ? [clips[index]] : [])
-    : clips
-  const playable = selectedClips.flatMap(clip => {
+  const playable = clips.flatMap(clip => {
     const tracks = clip.tracks.filter(track => {
       const { nodeName } = THREE.PropertyBinding.parseTrackName(track.name)
       return !!THREE.PropertyBinding.findNode(model, nodeName)

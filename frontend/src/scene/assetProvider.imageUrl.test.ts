@@ -39,6 +39,14 @@ describe('assetProvider.imageUrl（装饰图无副作用 URL）', () => {
     notices.show.mockClear()
   })
 
+  it('tracks the dataset for cache identity without requesting network access while offline', () => {
+    for (const base of ['', '/agent-assets/v/old', '/agent-assets/v/next', '/agent-assets/v/old']) {
+      state.base = base
+      expect(assetProvider.datasetKey()).toBe(base)
+    }
+    expect(notices.show).not.toHaveBeenCalled()
+  })
+
   it('routes only production metadata and small artwork to Ali, including pinned datasets', () => {
     state.android = false
     const cloud = 'https://wotbtools.com/cloud'
