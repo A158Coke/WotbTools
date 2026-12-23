@@ -3,12 +3,13 @@ import * as THREE from 'three'
 import { createAppearanceScene, garageViewMatrix } from './appearanceScene.js'
 import { particleMotion } from './cosmeticParticles.js'
 import { makeParticleMaterial } from '../playback/ambientParticleShaders.js'
-import { attachmentVariants, camouflageChoices, camouflagePreviewStates, cosmeticPath } from './appearance.js'
+import { attachmentVariants, camouflageChoices, camouflagePreviewStates, cosmeticPath, previewAnimations } from './appearance.js'
 import type { AppearanceSelection, AttachmentState, CamoChoice, GarageChoice } from './appearance.js'
 import type { AmbientParticles } from '../playback/ambientParticles.js'
 
 const models = vi.hoisted(() => new Map<string, unknown>())
 const loadModel = vi.hoisted(() => vi.fn())
+const assetBase = vi.hoisted(() => vi.fn(() => ''))
 const paintUpdate = vi.hoisted(() => vi.fn())
 vi.mock('./projectedPaint.js', () => ({
   createProjectedPaintLoader: () => async () => ({
@@ -25,7 +26,8 @@ vi.mock('three/addons/loaders/GLTFLoader.js', () => ({
     }
   },
 }))
-vi.mock('../assetProvider.js', () => ({ assetProvider: { url: (path: string) => path } }))
+vi.mock('../assetBase.js', () => ({ assetBase }))
+vi.mock('../assetProvider.js', () => ({ assetProvider: { url: (path: string) => assetBase() + path } }))
 
 describe('armor appearance scene', () => {
   const origin: GarageChoice['anchor'] = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }
@@ -577,6 +579,48 @@ describe('armor appearance scene', () => {
     }
   })
 
+  function rolloutHost() {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    scene.add(tank)
+    const release = vi.fn()
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 5,
+      paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: release,
+    })
+    return { host, scene, tank, release }
+  }
+
+  it('switches one registration from a legacy state file to a shared scene and back without changing the replay counter', async () => {
+    const { host, scene, tank } = rolloutHost()
+    const old = new THREE.Group()
+    const idle = new THREE.Group()
+    const active = new THREE.Group()
+    models.set('/attachments/parts/legacy-battle.glb', old)
+    models.set('/attachments/parts/combined.glb', { scene: idle, scenes: [idle, active] })
+    const select = (file: string, battle: { file: string } | { scene: number }) => host.select({
+      tankId: 5, garage: null, paint: null, attachmentState: 'battle',
+      attachment: { key: 'unchanged', names: {}, placements: { 5: { parts: [{
+        file, anchor: null, matrix: new THREE.Matrix4().toArray(), states: { battle },
+      }] } } },
+    })
+    const legacy = () => select('parts/legacy.glb', { file: 'parts/legacy-battle.glb' })
+    const mounted = (model: THREE.Group) => scene.getObjectById(model.id) === model
+    try {
+      expect(await legacy()).toEqual({})
+      expect(mounted(old)).toBe(true)
+      expect(await select('parts/combined.glb', { scene: 1 })).toEqual({})
+      expect([old, idle, active].map(mounted)).toEqual([false, false, true])
+      expect(await legacy()).toEqual({})
+      expect([old, idle, active].map(mounted)).toEqual([true, false, false])
+      expect(await select('parts/combined.glb', { file: 'parts/legacy-battle.glb', scene: 1 }))
+        .toEqual({ attachment: 'unsupported' })
+      expect(scene.children).toEqual([tank])
+    } finally {
+      host.dispose()
+    }
+  })
+
   it('uses the same variant index for file and consolidated scene representations', () => {
     const parts = [
       { file: 'parts/shared.glb', variantScenes: [0, 1], anchor: 'turret_01', matrix: [] },
@@ -585,6 +629,84 @@ describe('armor appearance scene', () => {
     expect(attachmentVariants(parts, () => 0.99)).toEqual([
       { file: 'parts/shared.glb', scene: 1 }, { file: 'parts/old1.glb' },
     ])
+  })
+
+  it('keeps scene clip ownership exclusive and distinguishes legacy from empty lists', () => {
+    const clips = ['idle', 'fire']
+    expect(previewAnimations(clips, undefined)).toBe(clips)
+    expect(previewAnimations(clips, [], true)).toEqual([])
+    expect(previewAnimations(clips, [1], true)).toEqual(['fire'])
+    for (const indices of [undefined, null, '1', [1, 1], [1, 2], [-1], [0.5]]) {
+      expect(previewAnimations(clips, indices, true)).toBeNull()
+    }
+  })
+
+  it('scopes identical attachment paths to the dataset and detaches invalid shared scenes', async () => {
+    const { host, scene, tank } = rolloutHost()
+    const path = '/attachments/parts/fixed.glb'
+    const first = new THREE.Group()
+    const second = new THREE.Group()
+    const broken = new THREE.Group()
+    const clips = [new THREE.AnimationClip('foreign', 1, [])]
+    models.set('/v/one' + path, first)
+    models.set('/v/two' + path, second)
+    models.set('/v/broken' + path, { scene: first, scenes: [first, broken], animations: clips })
+    const select = (base: string, index = 0) => {
+      assetBase.mockReturnValue(base)
+      return host.select({
+        tankId: 5, garage: null, paint: null, attachment: { key: 'fixed', names: {}, placements: {
+          5: { parts: [{ file: 'parts/fixed.glb', anchor: null, matrix: new THREE.Matrix4().toArray(),
+            states: { battle: { scene: index } } }] },
+        } },
+      })
+    }
+    try {
+      expect(await select('/v/one')).toEqual({})
+      expect(scene.getObjectById(first.id)).toBe(first)
+      expect(await select('/v/two')).toEqual({})
+      expect(scene.getObjectById(first.id)).toBeUndefined()
+      expect(scene.getObjectById(second.id)).toBe(second)
+      expect(await select('/v/broken', 1)).toEqual({ attachment: 'unsupported' })
+      expect(scene.children).toEqual([tank])
+      expect(await select('/v/two', 4)).toEqual({ attachment: 'unsupported' })
+      expect(scene.children).toEqual([tank])
+    } finally {
+      assetBase.mockReturnValue('')
+      host.dispose()
+    }
+  })
+
+  it('does not combine two variant selectors or fall back to a default on invalid indices', () => {
+    const part = { file: 'shared.glb', anchor: null, matrix: [] }
+    expect(attachmentVariants([{ ...part, variants: ['a.glb'], variantScenes: [0] }])).toEqual([])
+    expect(attachmentVariants([{ ...part, variantScenes: [0, -1] }])).toEqual([])
+    expect(attachmentVariants([{ ...part, states: { battle: { scene: 0.5 } } }], Math.random, 'battle')).toEqual([])
+    expect(attachmentVariants([{ ...part, states: { shoot: { file: 'fire.glb' } } }], Math.random, 'battle')).toEqual([])
+  })
+
+  it('drops a candidate still loading when the previous placement is restored under the same key', async () => {
+    const { host, scene, release } = rolloutHost()
+    const old = new THREE.Group()
+    const candidate = new THREE.Group()
+    let finish!: (value: { scene: THREE.Group }) => void
+    models.set('/attachments/slow-candidate.glb', new Promise(resolve => { finish = resolve }))
+    models.set('/attachments/rollback.glb', old)
+    const select = (file: string) => host.select({
+      tankId: 5, garage: null, paint: null, attachment: { key: 'same', names: {}, placements: {
+        5: { parts: [{ file, anchor: null, matrix: new THREE.Matrix4().toArray() }] },
+      } },
+    })
+    try {
+      const pending = select('slow-candidate.glb')
+      expect(await select('rollback.glb')).toEqual({})
+      finish({ scene: candidate })
+      await pending
+      expect(scene.getObjectById(old.id)).toBe(old)
+      expect(scene.getObjectById(candidate.id)).toBeUndefined()
+      expect(release).toHaveBeenCalledOnce()
+    } finally {
+      host.dispose()
+    }
   })
 
   it('selects one attachment state for every anchor of the same item', () => {

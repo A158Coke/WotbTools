@@ -1,0 +1,85 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it } from 'vitest'
+import { verifyRollout, verifySceneBindings } from './verify-attachment-rollout.mjs'
+
+const roots = []
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+function sceneDoc() {
+  return {
+    asset: { version: '2.0' },
+    scenes: [0, 1].map(i => ({ nodes: [i], extras: { wotbPreviewAnimations: [i] } })),
+    nodes: [{ name: 'socket' }, { name: 'socket' }],
+    animations: [0, 1].map(node => ({ name: 'same', channels: [{ target: { node } }] })),
+  }
+}
+
+function fixture(states) {
+  const root = mkdtempSync(join(tmpdir(), 'attachment-rollout-'))
+  roots.push(root)
+  const candidate = join(root, 'candidate')
+  mkdirSync(join(root, 'attachments'))
+  mkdirSync(join(candidate, 'parts'), { recursive: true })
+  function write(dir, path, data) {
+    const bytes = Buffer.isBuffer(data) ? data : Buffer.from(JSON.stringify(data))
+    writeFileSync(join(dir, path), bytes)
+    return { path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
+  }
+  function index(file, selectors) {
+    const part = { file, slot: 'slot', anchor: null, source: 'example.sc2', matrix: Array(16).fill(0), states: selectors }
+    return { schema: 1, gameVersion: 'fixture', items: [{ key: 'prop', placements: { 1: { parts: [part] } } }] }
+  }
+  const legacy = index('parts/old.glb', { battle: { file: 'parts/old.glb' } })
+  const manifest = write(root, 'manifest.json', { files: [
+    write(root, 'attachments/index.json', legacy), { path: 'attachments/parts/old.glb' },
+  ] })
+  write(root, 'version.json', { release: 'previous', manifest_sha256: manifest.sha256 })
+  const json = Buffer.from(JSON.stringify(sceneDoc()))
+  const glb = Buffer.alloc(20 + Math.ceil(json.length / 4) * 4, 32)
+  glb.write('glTF')
+  glb.writeUInt32LE(2, 4)
+  glb.writeUInt32LE(glb.length, 8)
+  glb.writeUInt32LE(glb.length - 20, 12)
+  glb.write('JSON', 16)
+  json.copy(glb, 20)
+  write(candidate, 'inventory.json', { files: [
+    write(candidate, 'index.json', index('parts/next.glb', states)), write(candidate, 'parts/next.glb', glb),
+  ] })
+  return { root, candidate, run: () => verifyRollout(root, candidate) }
+}
+
+it('checks the rollback manifest and every scene of a consolidated replacement', async () => {
+  const { run, candidate } = fixture({ battle: { scene: 0 }, shoot: { scene: 1 } })
+  expect(await run()).toMatchObject({
+    status: 'compatible', rollback: { release: 'previous', states: 1 },
+    candidate: { files: 1, states: 2, scenes: 2, clips: 2 },
+  })
+  writeFileSync(join(candidate, 'parts/next.glb'), 'wrong file')
+  await expect(run()).rejects.toThrow('Inventory mismatch')
+})
+
+it('flags newly partial entries and refuses lost, ambiguous or misdirected selectors', async () => {
+  const { run, root } = fixture({ battle: { scene: 0, partial: true }, shoot: { scene: 1 } })
+  expect(await run()).toMatchObject({ status: 'review', newPartial: { 'prop/battle': 1 } })
+  writeFileSync(join(root, 'attachments/index.json'), '{}')
+  await expect(run()).rejects.toThrow('Inventory mismatch')
+  await expect(fixture({ shoot: { scene: 1 } }).run()).rejects.toThrow('Lost selectable state')
+  await expect(fixture({ battle: { file: 'a.glb', scene: 1 } }).run()).rejects.toThrow('Ambiguous')
+  await expect(fixture({ battle: { scene: 2 } }).run()).rejects.toThrow('Invalid scene index')
+})
+
+it('matches clip targets by node identity and rejects a second owner or a missing list', () => {
+  const doc = sceneDoc()
+  const scenes = new Set([0, 1])
+  doc.animations[1].channels[0].target.node = 0
+  expect(() => verifySceneBindings(doc, scenes)).toThrow('outside scene')
+  doc.scenes[1].extras.wotbPreviewAnimations = [0]
+  expect(() => verifySceneBindings(doc, scenes)).toThrow('shared across scenes')
+  delete doc.scenes[1].extras.wotbPreviewAnimations
+  expect(() => verifySceneBindings(doc, scenes)).toThrow('Invalid animation list')
+})

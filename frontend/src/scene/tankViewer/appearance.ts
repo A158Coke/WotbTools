@@ -98,19 +98,54 @@ export function camouflageChoices(items: CamoChoice[], tankId: number): CamoChoi
   return choices
 }
 
-// One attachment item can occupy several anchors (turret_01/turret_02/...).
-// The client state script switches the whole item, so every part must use the
-// same variant index instead of rolling independently per mesh.
-export function attachmentVariants(parts: AttachmentPart[], random = Math.random): { file: string; scene?: number }[] {
-  const counts = parts
-    .map(part => part.variantScenes?.length ?? part.variants?.length ?? 0)
-    .filter(count => count > 0)
+type PreviewAsset = { file: string; scene?: number; partial?: boolean }
+const isScene = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const isFile = (value: unknown): value is string => typeof value === 'string' && value.length > 0
+
+function stateAsset(file: string, entry: unknown): PreviewAsset | null {
+  if (!entry || typeof entry !== 'object' || ('file' in entry) === ('scene' in entry)) return null
+  const partial = 'partial' in entry ? entry.partial : undefined
+  if (partial !== undefined && typeof partial !== 'boolean') return null
+  if ('file' in entry && isFile(entry.file)) return { file: entry.file, partial }
+  if ('scene' in entry && isScene(entry.scene)) return { file, scene: entry.scene, partial }
+  return null
+}
+
+// Legacy state files and consolidated scenes are alternative representations.
+// An explicit but invalid selector cannot fall back to the GLB default scene.
+export function attachmentOptions(part: AttachmentPart, state?: AttachmentState): PreviewAsset[] {
+  const { file, states, variants, variantScenes } = part
+  if (!isFile(file) || [states, variants, variantScenes].filter(value => value !== undefined).length > 1) return []
+  if (states !== undefined) {
+    const selected = state && stateAsset(file, states?.[state])
+    return selected ? [selected] : []
+  }
+  if (variantScenes !== undefined) {
+    return Array.isArray(variantScenes) && variantScenes.every(isScene) ? variantScenes.map(scene => ({ file, scene })) : []
+  }
+  if (variants !== undefined) {
+    return Array.isArray(variants) && variants.every(isFile) ? variants.map(file => ({ file })) : []
+  }
+  return [{ file }]
+}
+
+// Roll once for all variant-bearing anchors. Static parts impose no limit.
+export function attachmentVariants(parts: AttachmentPart[], random = Math.random, state?: AttachmentState): PreviewAsset[] {
+  const options = parts.map(part => attachmentOptions(part, state))
+  if (options.some(list => !list.length)) return []
+  const counts = options.flatMap((list, i) => parts[i].variants || parts[i].variantScenes ? [list.length] : [])
   const variants = counts.length ? Math.min(...counts) : 1
   const index = variants > 1 ? Math.min(variants - 1, Math.floor(random() * variants)) : 0
-  return parts.map(part => ({
-    file: part.variants?.[index] ?? part.file,
-    scene: part.variantScenes?.[index],
-  }))
+  return options.map(list => list[index] ?? list[0])
+}
+
+// A missing list is the old single-file contract. An empty list explicitly
+// owns no clips, even if other scenes animate identically named joints.
+export function previewAnimations<T>(clips: T[], indices: unknown, sharedAttachment = false): T[] | null {
+  if (indices === undefined) return sharedAttachment && clips.length ? null : clips
+  if (!Array.isArray(indices) || new Set(indices).size !== indices.length
+      || !indices.every(index => isScene(index) && index < clips.length)) return null
+  return indices.map(index => clips[index])
 }
 
 export function cosmeticPath(directory: string, file: string): string {

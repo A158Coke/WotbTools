@@ -298,6 +298,23 @@ CORS 未覆盖 `http://localhost:*`，本地 dev 直连该 origin 时 GLB/JSON �
   需提前约定更换窗口。
 - 上传脚本从环境变量读取凭据（`COS_SECRET_ID` / `COS_SECRET_KEY`），不落盘、不入库。
 
+## 挂件候选包验证
+
+按数据集分批启用挂件前，先上线能读取两种入口的消费端。保留原发布的完整索引和对象。对每个拟切换的数据集单独核对以下两份输入。
+
+- 回退基线目录包含已核实发布身份的 `version.json`、`manifest.json` 和 `attachments/index.json`。检查清单摘要、索引摘要和旧文件的清单引用。该检查不回读旧包的每份 GLB。
+- 候选目录是 Agent 导出的 `attachments` 目录，包含 `inventory.json`、`index.json` 和 `parts/`。保留导出的原始字节。检查索引与所有引用的 GLB 摘要、装配位置、已有状态及变体、场景与动画的归属。
+
+用 Node 24 和已安装依赖的 `frontend` 在仓库根目录运行。加 `--browser` 时需要本机 Chrome 或 Chromium。
+
+```sh
+node frontend/scripts/verify-attachment-rollout.mjs /path/to/previous-dataset /path/to/candidate/attachments --browser
+```
+
+退出码 1 表示输入、兼容性检查或浏览器执行失败。退出码 2 表示报告为 `review`，需核对新增的 `partial` 和浏览器首帧零绘制记录。退出码 0 表示所选检查通过。命令只做本地验证，不上传文件或改动版本目录。浏览器按文件和场景去重，在合成挂点上单独加载每个部件，逐个指定变体并显式展示车库专用部件。此步骤不验证车辆所有模块组合、完整车库或真实命中。
+
+核对[验证记录](../research/scene-motion.md#挂件资源包切换与回退)和产品验收结果后，按已有资产发布流程切换已验收的数据集。索引和 GLB 必须属于同一份发布。回退时将对应数据集恢复到保留的旧发布，重新打开查看器并核对版本、状态列表、播放和卸载。不要单独替换某个共享 GLB 或让两个版本同时驱动同一部件。
+
 ## 覆盖与回滚
 
 - 单浏览器覆盖：`https://wotbtools.com/?assets=https://other-origin/`
