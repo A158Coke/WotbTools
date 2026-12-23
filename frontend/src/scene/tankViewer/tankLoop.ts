@@ -258,8 +258,8 @@ function renderFxPass(S: Host) {
             if (!S.fxScene || S.fxScene.children.length === 0) return;
             const prevAutoClear = S.renderer.autoClear;
             S.renderer.autoClear = false;
-            S.renderer.render(S.fxScene, S.camera);
-            S.renderer.autoClear = prevAutoClear;
+            try { S.renderer.render(S.fxScene, S.camera); }
+            finally { S.renderer.autoClear = prevAutoClear; }
         }
 
 function syncOverlayResolution(S: Host) {
@@ -283,7 +283,6 @@ function animate(S: Host) {
             S.trackCameraMotion();
             S.reportDistance();
             S.appearance.show();
-            S.appearance.captureAttachmentDepth(S.renderer, S.camera);
             if ((S.penetrationMode || (!!S.hm.getPrimaryArmorScene() && S.hm.heGradientWanted())) && S.ml.models.armorModel) {
                 if (S.SESS && S.heatFrames < 5) {
                     S.heatFrames++;
@@ -291,7 +290,7 @@ function animate(S: Host) {
                 S.hm.prepareRicochetFrame();
                 const prediction = S.hm.preparePredictionScene();
                 S.hm.prepareHeatmapFrame(!!prediction);
-                S.renderer.render(S.scene, S.camera);
+                S.appearance.renderScene(S.renderer, S.camera);
                 S.renderer.clearDepth();
                 const primary = prediction ?? S.hm.getPrimaryArmorScene();
                 if (primary) {
@@ -301,7 +300,7 @@ function animate(S: Host) {
                 S.renderFxPass();
             } else {
                 S.renderer.autoClear = true;
-                S.renderer.render(S.scene, S.camera);
+                S.appearance.renderScene(S.renderer, S.camera);
                 S.renderFxPass();
             }
             if (import.meta.env.MODE === 'windows-testing') armorObserver?.submit(S);

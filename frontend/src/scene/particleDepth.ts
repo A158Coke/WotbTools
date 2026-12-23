@@ -1,6 +1,7 @@
 import * as THREE from 'three'
+import { withOffscreenPass } from './offscreenPass.js'
 
-type SoftMaterials = readonly THREE.ShaderMaterial[]
+type SoftMaterials = ReadonlySet<THREE.ShaderMaterial>
 const DEPTH_SCALE = 0.5
 
 function spriteSoftDepthActive(
@@ -49,21 +50,47 @@ function meshParticleSoftDepthActive(
   return birthsAt(phase) - birthsAt(phase - life) >= 1
 }
 
-export function activeMapSoftDepthMaterials(materials: SoftMaterials) {
-  return materials.filter(({ uniforms, defines, userData }) => {
-    if (!uniforms.uSoftDepth) return false
-    const time = uniforms.uTime?.value ?? 0
-    const offset = uniforms.uOffset?.value ?? 0
-    const stop = uniforms.uStopAt?.value ?? -1
-    if (time < offset || (stop >= 0 && time >= stop)) return false
-    const elapsed = time - offset + (uniforms.uPrewarm?.value ?? 0)
-    const duration = uniforms.uDuration?.value ?? 0
-    const repeats = uniforms.uRepeatCount?.value ?? 0
-    if (repeats > 0 && elapsed >= duration * repeats) return false
-    if (userData.mapSoftDepthEnd !== undefined && elapsed >= userData.mapSoftDepthEnd) return false
-    if (!spriteSoftDepthActive(uniforms, defines, elapsed, duration)) return false
-    return meshParticleSoftDepthActive(uniforms, defines, elapsed, duration)
-  })
+function clockValue(uniform: THREE.IUniform<number> | undefined, fallback = 0): number {
+  return uniform?.value ?? fallback
+}
+
+export function isSoftParticleActive(material: THREE.ShaderMaterial) {
+  const { uniforms, defines, userData } = material
+  if (!material.visible || !uniforms.uSoftDepth) return false
+  const time = clockValue(uniforms.uTime)
+  const offset = clockValue(uniforms.uOffset)
+  const stop = clockValue(uniforms.uStopAt, -1)
+  if (time < offset || (stop >= 0 && time >= stop)) return false
+  const elapsed = time - offset + clockValue(uniforms.uPrewarm)
+  const duration = clockValue(uniforms.uDuration)
+  const repeats = clockValue(uniforms.uRepeatCount)
+  if (repeats > 0 && elapsed >= duration * repeats) return false
+  if (userData.mapSoftDepthEnd !== undefined && elapsed >= userData.mapSoftDepthEnd) return false
+  if (!spriteSoftDepthActive(uniforms, defines, elapsed, duration)) return false
+  return meshParticleSoftDepthActive(uniforms, defines, elapsed, duration)
+}
+
+function visibleInScene(root: THREE.Object3D, scene: THREE.Scene) {
+  for (let node: THREE.Object3D | null = root; node; node = node.parent) {
+    if (!node.visible) return false
+    if (node === scene) return true
+  }
+  return false
+}
+
+// Only inspect the effect groups supplied by their builders. A hidden mount or
+// a detached preview may still own live simulation data, but cannot draw here.
+function activeMaterials(scene: THREE.Scene, camera: THREE.Camera, roots: readonly THREE.Object3D[]) {
+  const active = new Set<THREE.ShaderMaterial>()
+  function collect(node: THREE.Object3D) {
+    if (!(node instanceof THREE.Mesh) || !node.layers.test(camera.layers) || node.geometry.drawRange.count === 0) return
+    const materials = Array.isArray(node.material) ? node.material : [node.material]
+    for (const material of materials) {
+      if (material instanceof THREE.ShaderMaterial && isSoftParticleActive(material)) active.add(material)
+    }
+  }
+  for (const root of roots) if (visibleInScene(root, scene)) root.traverseVisible(collect)
+  return active
 }
 
 function bindDepth(
@@ -88,33 +115,28 @@ function isAlphaCutoutMaterial(material: THREE.Material): boolean {
   return typeof alphaCutoff === 'number' && alphaCutoff > 0
 }
 
-function shouldHideMeshForDepth(mats: readonly (THREE.Material | null | undefined)[]): boolean {
-  if (!mats.length) return false
-  if (mats.every(m => !m || m.transparent || m.depthWrite === false)) return true
-  // Plain MeshDepthMaterial override has neither alpha-test maps nor custom shader discard
-  // (e.g. billboard foliage uAlphaCut / grass uAlphaCutoff / standard alphaTest), so skip cutout
-  // meshes here to prevent solid card-shaped depth from occluding soft particles behind holes.
-  return mats.some(m => !!m && !m.transparent && m.depthWrite !== false && isAlphaCutoutMaterial(m))
+function writesSolidDepth(material: THREE.Material) {
+  return !material.transparent && material.depthWrite && !isAlphaCutoutMaterial(material)
 }
 
-function hideNonDepthObjects(node: THREE.Object3D, hidden: THREE.Object3D[]) {
+function hideNonDepthObjects(node: THREE.Object3D, hidden: THREE.Object3D[], skipped: THREE.Material[]) {
   if (!node.visible) return
-  if (node.userData?.isSky || (node as THREE.Points).isPoints
-      || (node as THREE.Line).isLine || (node as THREE.Sprite).isSprite) {
+  if (node.userData.isSky || node instanceof THREE.Points || node instanceof THREE.Line || node instanceof THREE.Sprite) {
     node.visible = false
     hidden.push(node)
     return
   }
-  const mesh = node as THREE.Mesh
-  if (mesh.material) {
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    if (shouldHideMeshForDepth(mats)) {
-      node.visible = false
-      hidden.push(node)
-      return
+  if (node instanceof THREE.Mesh) {
+    // The depth override cannot reproduce alpha discard. Filter individual
+    // draw groups so solid siblings and child meshes still contribute depth.
+    const materials = Array.isArray(node.material) ? node.material : [node.material]
+    for (const material of materials) {
+      if (!material?.visible || writesSolidDepth(material)) continue
+      material.visible = false
+      skipped.push(material)
     }
   }
-  for (const child of node.children) hideNonDepthObjects(child, hidden)
+  for (const child of node.children) hideNonDepthObjects(child, hidden, skipped)
 }
 
 export function createParticleDepth() {
@@ -122,17 +144,7 @@ export function createParticleDepth() {
   let target: THREE.WebGLRenderTarget | null = null
   let depthOnlyMaterial: THREE.MeshDepthMaterial | null = null
 
-  let bound: SoftMaterials = []
-  function unbind() {
-    for (const { uniforms } of bound) {
-      uniforms.uSoftDepth.value = null
-      uniforms.uSoftDepthSize.value.set(0, 0)
-    }
-    bound = []
-  }
-
   function dispose() {
-    unbind()
     target?.dispose()
     target = null
     depthOnlyMaterial?.dispose()
@@ -140,19 +152,9 @@ export function createParticleDepth() {
   }
 
   function capture(
-    renderer: THREE.WebGLRenderer,
-    scene: THREE.Scene,
-    camera: THREE.PerspectiveCamera,
-    materials: SoftMaterials,
-    excludedRoots: readonly THREE.Object3D[] = [],
+    renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
+    excludedRoots: readonly THREE.Object3D[],
   ) {
-    unbind()
-    if (!materials.length) {
-      dispose()
-      return
-    }
-    renderer.getDrawingBufferSize(size)
-    if (!size.x || !size.y) return
     const width = Math.max(1, Math.round(size.x * DEPTH_SCALE))
     const height = Math.max(1, Math.round(size.y * DEPTH_SCALE))
     if (!target) {
@@ -165,44 +167,55 @@ export function createParticleDepth() {
       target.setSize(width, height)
     }
     depthOnlyMaterial ??= new THREE.MeshDepthMaterial({ colorWrite: false, side: THREE.DoubleSide })
-    const previousTarget = renderer.getRenderTarget()
-    const previousFace = renderer.getActiveCubeFace()
-    const previousMipmap = renderer.getActiveMipmapLevel()
-    const previousClear = renderer.autoClear
-    const previousShadowUpdate = renderer.shadowMap.autoUpdate
-    const previousShadowNeedsUpdate = renderer.shadowMap.needsUpdate
     const previousOverride = scene.overrideMaterial
-    const visibleRoots = excludedRoots.filter(root => root.visible)
-    const hiddenNodes: THREE.Object3D[] = []
-    const gl = renderer.getContext?.() as WebGLRenderingContext | null | undefined
-    const hasColorMask = typeof gl?.colorMask === 'function'
-    // Never bind the depth image to a sampler while that same image is attached.
-    bindDepth(materials, null, camera, size)
-    try {
-      renderer.autoClear = false
-      renderer.shadowMap.autoUpdate = false
-      renderer.shadowMap.needsUpdate = false
-      for (const root of visibleRoots) root.visible = false
-      hideNonDepthObjects(scene, hiddenNodes)
-      scene.overrideMaterial = depthOnlyMaterial
-      renderer.setRenderTarget(target)
-      renderer.clear(false, true, false)
-      if (hasColorMask) gl.colorMask(false, false, false, false)
-      renderer.render(scene, camera)
-    } finally {
-      if (hasColorMask) gl.colorMask(true, true, true, true)
-      renderer.state?.buffers?.color?.setMask?.(true)
-      scene.overrideMaterial = previousOverride
-      renderer.setRenderTarget(previousTarget, previousFace, previousMipmap)
-      renderer.autoClear = previousClear
-      renderer.shadowMap.autoUpdate = previousShadowUpdate
-      renderer.shadowMap.needsUpdate = previousShadowNeedsUpdate
-      for (const node of hiddenNodes) node.visible = true
-      for (const root of visibleRoots) root.visible = true
-    }
-    bindDepth(materials, target, camera, size)
-    bound = materials
+    const hidden: THREE.Object3D[] = []
+    const skipped: THREE.Material[] = []
+    const gl = renderer.getContext()
+    // Never leave the target bound as a sampler during a recapture.
+    const destination = target
+    const override = depthOnlyMaterial
+    withOffscreenPass(renderer, () => {
+      try {
+        renderer.autoClear = false
+        for (const root of excludedRoots) {
+          if (!root.visible) continue
+          root.visible = false
+          hidden.push(root)
+        }
+        hideNonDepthObjects(scene, hidden, skipped)
+        scene.overrideMaterial = override
+        renderer.setRenderTarget(destination)
+        renderer.clear(false, true, false)
+        gl.colorMask(false, false, false, false)
+        renderer.render(scene, camera)
+      } finally {
+        gl.colorMask(true, true, true, true)
+        renderer.state.buffers.color.setMask(true)
+        scene.overrideMaterial = previousOverride
+        for (const material of skipped) material.visible = true
+        for (const node of hidden) node.visible = true
+      }
+    })
   }
 
-  return { capture, unbind, dispose }
+  function render(
+    renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
+    roots: readonly THREE.Object3D[], draw: () => void, shadowRoot?: THREE.Object3D | null,
+  ) {
+    const materials = roots.length ? activeMaterials(scene, camera, roots) : null
+    if (!materials?.size) {
+      dispose()
+      draw()
+      return
+    }
+    renderer.getDrawingBufferSize(size)
+    bindDepth(materials, null, camera, size)
+    if (size.x > 0 && size.y > 0) {
+      capture(renderer, scene, camera, shadowRoot ? [...roots, shadowRoot] : roots)
+      bindDepth(materials, target, camera, size)
+    }
+    try { draw() } finally { bindDepth(materials, null, camera, size) }
+  }
+
+  return { render, dispose }
 }

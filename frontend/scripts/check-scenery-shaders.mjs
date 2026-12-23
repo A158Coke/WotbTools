@@ -72,12 +72,20 @@ async function main() {
       ({ samples }) => samples.length === 2 && samples.every(({ passed }) => passed),
     )
     console.log('HEIGHT_BLEND 像素：', JSON.stringify({ scenarios: data.heightBlend, platform: data.platform }))
+    const depthPassed = data.particleDepth.length === 2 && data.particleDepth.every(
+      samples => samples.length === 6 && samples.every(sample => sample.passed),
+    )
+    console.log('软粒子深度（常规 / 对数）：', JSON.stringify(data.particleDepth))
+    const failures = []
+    if (!heightBlendPassed) failures.push('HEIGHT_BLEND 的离屏颜色与独立期望不一致')
+    if (!depthPassed) failures.push('软粒子像素、预绘次数或采样器解绑状态不符合预期')
+    for (const failure of failures) console.error(failure)
     writeBrowserProbe(import.meta.url, 'ground-height-blend', {
-      failures: heightBlendPassed ? [] : ['HEIGHT_BLEND 的离屏颜色与独立期望不一致'],
+      failures,
       infrastructureErrors: failed || data.log?.length ? ['WebGL 编译或运行产生诊断'] : [],
-      observations: { scenarios: data.heightBlend, platform: data.platform },
+      observations: { scenarios: data.heightBlend, particleDepth: data.particleDepth, platform: data.platform },
     })
-    process.exitCode = (failed || (data.log || []).length || !heightBlendPassed) ? 1 : 0
+    process.exitCode = (failed || (data.log || []).length || failures.length) ? 1 : 0
   } finally {
     await env.close?.()
     await server.close()

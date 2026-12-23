@@ -376,7 +376,7 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
         cameraRuntime: { cam: () => 'free', cameraDriven: () => false, cameraBlend: () => false, fovRestore: () => false, flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => {}, armorStats: () => ({}) },
         clampOrbitCameraToTerrain: () => {}, clampCameraTarget: () => {},
         labels: { updateLabels: () => {} }, updateBases: () => {}, tick: vi.fn(), setPlaying: vi.fn(),
-        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleDepth: () => ({ root: new THREE.Group(), materials: [] }) },
+        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleRoot: new THREE.Group() },
         vehicles: { frameTiming: () => {}, getVehicles: () => [] },
         session: {
           isReadySession: () => true,
@@ -386,7 +386,7 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
         waterReflection: { update: vi.fn() },
       }
       const loop = installRenderLoop(host as never, () => host as never)
-      const disposeDepth = vi.spyOn(loop.mapParticleDepth, 'dispose')
+      const drawWithDepth = vi.spyOn(loop.mapParticleDepth, 'render')
 
       // 1. 加载中（map-assets）：完全停帧，不推进 T、不渲染
       loop.animate()
@@ -401,13 +401,13 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
       expect(host.T).toBe(10)
       expect(render).not.toHaveBeenCalled()
 
-      // 3. first-frame 放行：渲染首帧、无软粒子时释放 RT、提交后经 session.tryMarkFirstReadyFrame 完成首帧
+      // 3. first-frame 放行：渲染首帧、主绘制仅提交一次、提交后经 session.tryMarkFirstReadyFrame 完成首帧
       contextLost = false
       store.loading = true
       store.loadStage = 'first-frame'
       loop.animate()
       expect(render).toHaveBeenCalledTimes(1)
-      expect(disposeDepth).toHaveBeenCalledTimes(1)
+      expect(drawWithDepth).toHaveBeenCalledTimes(1)
       expect(tryMarkFirstReadyFrame).toHaveBeenCalledTimes(1)
     } finally {
       rafStub.unstubAllGlobals()
@@ -536,7 +536,7 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
         cameraRuntime: { cam: () => 'free', cameraDriven: () => false, cameraBlend: () => false, fovRestore: () => false, flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => {}, armorStats: () => ({}) },
         clampOrbitCameraToTerrain: () => {}, clampCameraTarget: () => {},
         labels: { updateLabels: () => {} }, updateBases: () => {}, tick: vi.fn(), setPlaying: vi.fn(),
-        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleDepth: () => ({ root: new THREE.Group(), materials: [] }) },
+        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleRoot: new THREE.Group() },
         vehicles: { frameTiming: () => {}, getVehicles: () => [] },
         session: { isReadySession: () => true, tryMarkFirstReadyFrame: vi.fn(), handleFirstRenderError: () => false },
         waterReflection: { update: reflection },

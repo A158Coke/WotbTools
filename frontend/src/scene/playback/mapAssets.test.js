@@ -30,7 +30,7 @@ vi.mock('../pickDebug.ts', () => ({ buildMeshOwnerMap: () => new Map() }))
 import { assembleMapScenery } from './mapAssets.js'
 import { mapMotionFor } from './mapMotion.js'
 import { applyMapEffects, replayMapTime } from './mapEffectClock.js'
-import { activeMapSoftDepthMaterials } from '../particleDepth.js'
+import { isSoftParticleActive } from '../particleDepth.js'
 
 const makeCtx = (over = {}) => {
   const scene = new THREE.Scene()
@@ -110,7 +110,7 @@ describe('assembleMapScenery 会话竞态（评审 P1/P2）', () => {
       expect(boat.joint.position.x).toBeCloseTo(t % 5)
       expect(wreck.joint.position.x).toBeCloseTo(2 * (t % 5))
       expect(materials.map(m => m.uniforms.uTime.value)).toEqual([t < 12 ? -1 : t - 12, -1])
-      expect(activeMapSoftDepthMaterials(materials)).toHaveLength(t >= 12 && t < 12.7 ? 1 : 0)
+      expect(materials.filter(isSoftParticleActive)).toHaveLength(t >= 12 && t < 12.7 ? 1 : 0)
     }
   })
 

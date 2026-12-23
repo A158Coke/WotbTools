@@ -226,34 +226,47 @@ describe('armor appearance scene', () => {
       host.show()
       host.show()
       expect(joint.position.x).toBeCloseTo(0.5)
+      const roots = [skinEffect, particle].map(node => node.getObjectByName('AmbientSprites')!)
+      const materials = roots.map(root => (root.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material)
+      // Group labels are diagnostic only. A same-named model node is not a particle root.
+      const unrelated = new THREE.Group()
+      unrelated.name = 'AmbientSprites'
+      skin.add(unrelated)
+      roots[0].name = 'renamed'
+      const previous = scene.onAfterRender
+      const passes: string[] = []
       const renderer = {
         getDrawingBufferSize: (size: THREE.Vector2) => size.set(300, 200),
         getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+        getContext: () => ({ colorMask: vi.fn() }), state: { buffers: { color: { setMask: vi.fn() } } },
         setRenderTarget: vi.fn(), clear: vi.fn(),
-        render: vi.fn(() => {
-          // Particle roots are excluded from the depth prepass so particles never self-occlude.
-          expect(skinEffect.getObjectByName('AmbientSprites')?.visible).toBe(false)
-          expect(particle.getObjectByName('AmbientSprites')?.visible).toBe(false)
-        }),
+        render() {
+          passes.push(scene.overrideMaterial ? 'depth' : 'main')
+          expect(unrelated.visible).toBe(true)
+          expect(scene.onAfterRender).toBe(previous)
+          for (const [i, root] of roots.entries()) {
+            expect(root.visible).toBe(!scene.overrideMaterial)
+            const u = materials[i].uniforms
+            expect(u.uTime.value).toBeCloseTo(0.5)
+            if (scene.overrideMaterial || !root.parent!.visible) {
+              expect(u.uSoftDepth.value).toBeNull()
+            } else {
+              expect(u.uSoftDepth.value).toBeInstanceOf(THREE.DepthTexture)
+              expect(u.uSoftDepthSize.value.toArray()).toEqual([300, 200])
+            }
+          }
+        },
         autoClear: true, shadowMap: { autoUpdate: true },
       }
-      host.captureAttachmentDepth(renderer as unknown as THREE.WebGLRenderer, new THREE.PerspectiveCamera())
-      expect(renderer.render).toHaveBeenCalledOnce()
-      for (const node of [skinEffect, particle]) {
-        const sprites = node.getObjectByName('AmbientSprites')
-        const sprite = sprites?.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
-        expect(sprites?.visible).toBe(true)
-        expect(sprite.material.uniforms.uTime.value).toBeCloseTo(0.5)
-        expect(sprite.material.uniforms.uSoftDepth.value).toBeInstanceOf(THREE.DepthTexture)
-        expect(sprite.material.uniforms.uSoftDepthSize.value.toArray()).toEqual([300, 200])
-      }
-      // After the main scene render completes, scene.onAfterRender unbinds uSoftDepth automatically.
-      scene.onAfterRender(renderer as unknown as THREE.WebGLRenderer, scene, new THREE.PerspectiveCamera(), null as never, null as never, null as never)
-      for (const node of [skinEffect, particle]) {
-        const sprites = node.getObjectByName('AmbientSprites')
-        const sprite = sprites?.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
-        expect(sprite.material.uniforms.uSoftDepth.value).toBeNull()
-      }
+      const render = () => host.renderScene(renderer as unknown as THREE.WebGLRenderer, new THREE.PerspectiveCamera())
+      render()
+      for (const material of materials) expect(material.uniforms.uSoftDepth.value).toBeNull()
+      particle.visible = false
+      render()
+      skinEffect.visible = false
+      render()
+      expect(passes).toEqual(['depth', 'main', 'depth', 'main', 'main'])
+      expect(scene.onAfterRender).toBe(previous)
     } finally {
       now.mockRestore()
       host.dispose()
