@@ -58,7 +58,8 @@ export interface TransientFeedback3dDeps<V extends TransientVehicle = TransientV
 export interface TransientFeedback3d {
   rebuildSources: () => void
   resyncBursts: (t: number) => void
-  rewind: (t: number) => void
+  sources(): { damage: readonly DamageEvent[]; bursts: readonly BurstEvent[] }
+  rewind: (t: number, cursors?: { damage: number; bursts: number }) => void
   rewindBursts: (t: number) => void
   advanceTo: (t: number) => void
   updateNow: () => boolean
@@ -168,9 +169,9 @@ export function createTransientFeedback3d<V extends TransientVehicle>(deps: Tran
     burstPtr = firstIndexAfter(burstEvents, t)
   }
 
-  function rewind(t: number): void {
-    dmgPtr = firstIndexAfter(dmgEvents, t)
-    burstPtr = firstIndexAfter(burstEvents, t)
+  function rewind(t: number, cursors?: { damage: number; bursts: number }): void {
+    dmgPtr = cursors?.damage ?? firstIndexAfter(dmgEvents, t)
+    burstPtr = cursors?.bursts ?? firstIndexAfter(burstEvents, t)
   }
 
   function rewindBursts(t: number): void {
@@ -178,6 +179,7 @@ export function createTransientFeedback3d<V extends TransientVehicle>(deps: Tran
   }
 
   return {
+    sources: () => ({ damage: dmgEvents, bursts: burstEvents }),
     rebuildSources,
     resyncBursts,
     rewind,

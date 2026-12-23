@@ -30,9 +30,10 @@ async function probe(origin, samples) {
       checked: results.length,
       partial: results.filter(row => row.partial).length,
       draws: results.reduce((total, row) => total + row.draws, 0),
-      rates: Object.fromEntries(['expected', 'built', 'hidden', 'submitted'].map(key =>
+      rates: Object.fromEntries(['expected', 'built', 'hidden', 'submitted', 'nested', 'children'].map(key =>
         [key, results.reduce((total, row) => total + row.rates[key], 0)])),
       missingRates: results.filter(({ rates }) => rates.built !== rates.expected || rates.built !== rates.hidden + rates.submitted),
+      nested: results.flatMap(row => row.nested ?? []),
       history: results.flatMap(row => row.history ?? []),
       noDraw: results.filter(row => !row.draws),
     }

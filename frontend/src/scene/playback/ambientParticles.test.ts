@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { disposeObject3D } from '../materialDispose.js'
 import { bucketForceSteps, makeParticleMaterial } from './ambientParticleShaders.js'
 import { buildAmbientParticles, buildParticleGeometry, particleCycle, particleInstanceCount } from './ambientParticles.js'
+import { setupParticleEffects } from '../tankViewer/cosmeticParticles.js'
 
 type Entry = Parameters<typeof buildParticleGeometry>[0]
 const entry = (value: object) => value as Entry
@@ -24,6 +25,45 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('freezes a spherical child at the parent birth position, then outlives the parent', async () => {
+    const scene = new THREE.Group()
+    const child = { ...base, shape: 'sphere', radius: 0, count: 4, speed: 0, speedVariation: 0,
+      life: 1, lifeVariation: 0, offset: 2, duration: 1, mapSingleCycle: true, birthWindow: [0, 1],
+      parentPath: Array.from({ length: 60 }, (_, i) => [i, 0, -i]) }
+    const parser = { getDependency: vi.fn(async () => new THREE.Texture()) }
+    scene.userData.wotbNestedRates = { schema: 1, layers: [child] }
+    const { group, materials } = await buildAmbientParticles({ scene, parser } as never)
+    expect(materials).toHaveLength(1)
+    const mesh = group.children[0] as THREE.Mesh
+    const spawn = mesh.geometry.getAttribute('aSpawn')
+    expect(Array.from(spawn.array)).toEqual([15, 0, -15, 30, 0, -30, 45, 0, -45, 59, 0, -59])
+    expect(materials[0].uniforms.uOffset.value).toBe(2)
+    expect(materials[0].uniforms.uMapSingleCycle.value).toBe(1)
+    expect(materials[0].uniforms.uRepeatCount.value).toBe(0)
+    disposeObject3D(group)
+    for (const bad of [{ schema: 2, layers: [child] },
+      { schema: 1, layers: [{ ...child, parentPath: [[0, 0, 0]] }] },
+      { schema: 1, layers: [{ ...child, nestedSource: {} }] }]) {
+      scene.userData.wotbNestedRates = bad
+      const result = await buildAmbientParticles({ scene, parser } as never)
+      expect(result.materials).toHaveLength(0)
+    }
+    expect(parser.getDependency).toHaveBeenCalledTimes(1)
+    const parserArg = parser as never
+    scene.userData.ambientParticles = [base]
+    const limited = await setupParticleEffects(scene, parserArg)
+    expect(limited?.partial).toBe(true)
+    expect(limited?.roots[0].children).toHaveLength(1)
+    limited?.dispose()
+    disposeObject3D(scene)
+    const fresh = new THREE.Group()
+    fresh.userData.wotbNestedRates = { schema: 1, layers: [child] }
+    const supported = await setupParticleEffects(fresh, parserArg)
+    expect(supported?.partial).toBe(false)
+    expect(supported?.roots[0].children).toHaveLength(1)
+    supported?.dispose()
+    disposeObject3D(fresh)
+  })
   it('uses the socket position and rotation at each finite birth', async () => {
     const scene = new THREE.Group()
     const half = Math.SQRT1_2

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { createSceneCheckpoints } from './sceneCheckpoints.js'
 import * as muzzleModule from './authoredMuzzle.js'
 import { describe, expect, it, vi } from 'vitest'
 import { createBattleRuntime } from './battleRuntime.js'
@@ -63,6 +64,7 @@ function mountTransport(shots = DATA.shots) {
   battle.transients.rebuildSources()
   const host = {
     DATA: data, START: 0, END: 35, T: 0, store: {},
+    mapWorld: { destruct: () => null }, restoreWorld: vi.fn(),
     battle, vehicles: { getVehicles: () => [], markSeekSnap: () => {}, clearSnap: () => {} },
     labels: { rebuildFeed: () => {}, resetScore: () => {}, publishLabels: () => {}, updateRoster: () => {} },
     cameraRuntime: { recorderModeUnknown: () => false, recorderViewAvailable: () => false },
@@ -76,8 +78,24 @@ function mountTransport(shots = DATA.shots) {
     host.T = time
     host.tick()
   }
-  return { battle, spawnDamage, seekTo: transport.seekTo, advanceTo }
+  return { battle, spawnDamage, seekTo: transport.seekTo, advanceTo, host }
 }
+
+it('stages only a coherent target for the map and HUD during rapid scrubbing', () => {
+  const { seekTo, host, battle } = mountTransport()
+  const score = vi.spyOn(host.labels, 'resetScore')
+  const feed = vi.spyOn(host.labels, 'rebuildFeed')
+  for (const time of [29, 7, 12, 28, NaN]) seekTo(time)
+  expect(host.restoreWorld).toHaveBeenCalledTimes(4)
+  const frames = host.restoreWorld.mock.calls.map(([frame]) => frame)
+  expect(frames.map(f => [f.time, f.shotPtr, f.kills, f.damage, f.bursts])).toEqual([
+    [29, 2, 1, 3, 1], [7, 0, 0, 1, 0], [12, 1, 0, 2, 0], [28, 2, 1, 3, 1],
+  ])
+  expect(score.mock.calls).toEqual(frames.map(frame => [frame]))
+  expect(feed.mock.calls).toEqual(frames.map(frame => [frame.kills]))
+  expect(host.T).toBe(28)
+  battle.dispose()
+})
 
 describe('battleRuntime seek 游标语义（行为测试，接替 seekPointer 源码文本守卫）', () => {
   it('seek 编排（clearEffects → resetShotsTo → transients.rewind）后不补播历史：壁钟反馈清空', () => {
@@ -198,7 +216,8 @@ it.each([true, false])('keeps the fire-time muzzle cutoff when shooter visibilit
     if (restore) {
       battle.clearEffects()
       battle.resetShotsTo(1)
-      battle.restoreShots(time)
+      const frame = createSceneCheckpoints()({ ...data, periods: [], kills: [], damage: [], bursts: [], destruction: [] }, time)
+      battle.restoreShots(frame.shots)
     }
     battle.advanceShotsTo(time)
     battle.flushMuzzles()

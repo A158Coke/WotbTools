@@ -1,7 +1,7 @@
 import type { ShaderMaterial } from 'three'
 import { createReplayActions } from './replayActions.js'
 
-type MapBattlePeriod = { period: number; clock: number; remaining_s?: number }
+export type MapBattlePeriod = { period: number; clock: number; remaining_s?: number }
 type Periods = readonly MapBattlePeriod[] | null | undefined
 
 export interface MapEffectTime {
@@ -29,9 +29,13 @@ function schedulePeriods(periods: Periods) {
   }))
   return (sceneSeconds: number): MapEffectTime => {
     const timer = timeline(sceneSeconds).get('timer')
-    if (!timer) return { sceneSeconds, battleSeconds: -1 }
-    return { sceneSeconds, battleSeconds: sceneSeconds - start, remainingSeconds: remainingAt(timer, sceneSeconds) }
+    return mapTimeAt(sceneSeconds, start, timer)
   }
+}
+
+export function mapTimeAt(sceneSeconds: number, start: number, timer?: MapBattlePeriod): MapEffectTime {
+  if (!timer) return { sceneSeconds, battleSeconds: -1 }
+  return { sceneSeconds, battleSeconds: sceneSeconds - start, remainingSeconds: remainingAt(timer, sceneSeconds) }
 }
 
 export function replayMapTime(sceneSeconds: number, periods: Periods): MapEffectTime {

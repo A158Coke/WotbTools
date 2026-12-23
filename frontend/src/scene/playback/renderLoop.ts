@@ -14,10 +14,12 @@ import { createParticleDepth } from '../particleDepth.js'
 import { replayLab } from '../../testing/bridge.js'
 import { applyMapEffects, createMapEffectClock } from './mapEffectClock.js'
 import { mapMotionFor } from './mapMotion.js'
+import type { SceneCheckpoint } from './sceneCheckpoints.js'
 
 export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready: () => Host) {
   const bindings = {
     invalidate: bind(S, invalidate),
+    restoreWorld,
     animate,
   }
 
@@ -31,6 +33,22 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
   const mapParticleDepth = createParticleDepth();
   let fpsIdle = false;
   const mapClock = createMapEffectClock();
+  let pending: { epoch: number; frame: SceneCheckpoint } | undefined;
+  function restoreWorld(frame: SceneCheckpoint) {
+    const host = ready();
+    pending = { epoch: host.session.sessionEpoch(), frame };
+    host.mapWorld.restoreDestruction(frame.time, frame.destruction);
+  }
+
+  function sceneTime(host: Host, preview: boolean, dt: number) {
+    const restored = pending;
+    pending = undefined;
+    if (preview) return mapClock.preview(host.session.sessionEpoch(), dt);
+    if (restored && restored.epoch === host.session.sessionEpoch() && restored.frame.time === host.T) {
+      return restored.frame.mapTime;
+    }
+    return mapClock.replay(host.T, host.DATA?.periods);
+  }
   let lastShadowT = Number.NaN;
 
   function animate() {
@@ -103,7 +121,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     }
     if (fpsIdle) { S.frameMeter.reset(); fpsIdle = false; }
     if (animLayerMats.length || mapMotion || fog) {
-      const time = mapMode ? mapClock.preview(S.session.sessionEpoch(), dt) : mapClock.replay(S.T, S.DATA?.periods);
+      const time = sceneTime(S, mapMode, dt);
       applyMapEffects(time, animLayerMats, mapMotion, fog);
       if (S.DEBUG && animLayerMats.length) {
         const frames = (window.__ambient?.frames || 0) + 1;

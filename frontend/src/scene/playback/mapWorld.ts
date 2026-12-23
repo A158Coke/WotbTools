@@ -196,7 +196,7 @@ export function createMapWorld(deps: MapWorldDeps) {
   const _tmpFallAxis = new THREE.Vector3();
   const _tmpInstM = new THREE.Matrix4();
   const _tmpFallQ = new THREE.Quaternion();
-  function updateDestructibles(T: number) {
+  function setDestructionTime(T: number) {
     if (!destruct) return;
     const states = destruct.states as DestructState[];
     if (T < destruct.lastT) {
@@ -204,50 +204,68 @@ export function createMapWorld(deps: MapWorldDeps) {
       for (const st of states) if (st.prop === 3) st.settled = false;
     }
     destruct.lastT = T;
+  }
+
+  type MarkDirty = (mesh: THREE.InstancedMesh) => void;
+
+  function sampleTree(st: DestructState, active: boolean, time: number, mark: MarkDirty) {
+    if (!st.slots) return false;
+    if (!active) {
+      if (!st.upright) {
+        for (const s of st.slots) { s.mesh.setMatrixAt(s.idx, s.base); mark(s.mesh); }
+        st.fallQuat.w = 1;
+        st.upright = true;
+      }
+      return false;
+    }
+    const frame = treeFrame(st, true, time);
+    if (!frame) return false;
+    _tmpFallAxis.set(frame.axis[0], frame.axis[1], frame.axis[2]);
+    for (const s of st.slots) {
+      fallMatrix(s.base, st.pivotPos.x, st.pivotPos.y, st.pivotPos.z, _tmpFallAxis, frame.angle, _tmpInstM);
+      s.mesh.setMatrixAt(s.idx, _tmpInstM);
+      mark(s.mesh);
+    }
+    _tmpFallQ.setFromAxisAngle(_tmpFallAxis, frame.angle);
+    st.fallQuat.w = _tmpFallQ.w;
+    st.upright = false;
+    return frame.animating;
+  }
+
+  function applyBranch(st: DestructState, active: boolean, mark: MarkDirty) {
+    if (active === !!st.applied) return;
+    st.applied = active;
+    for (const s of st.intactSlots || []) {
+      if (active) writeHiddenInstance(s.mesh, s.idx); else s.mesh.setMatrixAt(s.idx, s.base);
+      mark(s.mesh);
+    }
+    for (const s of st.deadSlots || []) {
+      if (!active) writeHiddenInstance(s.mesh, s.idx); else s.mesh.setMatrixAt(s.idx, s.base);
+      mark(s.mesh);
+    }
+  }
+
+  function updateDestructibles(T: number) {
+    if (!destruct) return;
+    const states = destruct.states as DestructState[];
+    setDestructionTime(T);
     while (destruct.ptr < states.length && states[destruct.ptr].clock <= T) destruct.ptr++;
     destruct.animating = false;
     let dirty = null as Set<THREE.InstancedMesh> | null;
-    const mark = (mesh: THREE.InstancedMesh) => { (dirty || (dirty = new Set())).add(mesh); };
+    const mark: MarkDirty = mesh => { (dirty || (dirty = new Set())).add(mesh); };
     for (let i = 0; i < states.length; i++) {
       const st = states[i];
       const active = i < destruct.ptr;
-      if (st.prop === 3) {
-        if (!st.slots) continue;
-        if (!active) {
-          if (!st.upright) {
-            for (const s of st.slots) { s.mesh.setMatrixAt(s.idx, s.base); mark(s.mesh); }
-            st.fallQuat.w = 1;
-            st.upright = true;
-          }
-          continue;
-        }
-        const f = treeFrame(st, true, T);
-        if (f) {
-          if (f.animating) destruct.animating = true;
-          _tmpFallAxis.set(f.axis[0], f.axis[1], f.axis[2]);
-          for (const s of st.slots) {
-            fallMatrix(s.base, st.pivotPos.x, st.pivotPos.y, st.pivotPos.z, _tmpFallAxis, f.angle, _tmpInstM);
-            s.mesh.setMatrixAt(s.idx, _tmpInstM);
-            mark(s.mesh);
-          }
-          _tmpFallQ.setFromAxisAngle(_tmpFallAxis, f.angle);
-          st.fallQuat.w = _tmpFallQ.w;
-          st.upright = false;
-        }
-      } else {
-        if (active === !!st.applied) continue;
-        st.applied = active;
-        for (const s of st.intactSlots || []) {
-          if (active) writeHiddenInstance(s.mesh, s.idx); else s.mesh.setMatrixAt(s.idx, s.base);
-          mark(s.mesh);
-        }
-        for (const s of st.deadSlots || []) {
-          if (!active) writeHiddenInstance(s.mesh, s.idx); else s.mesh.setMatrixAt(s.idx, s.base);
-          mark(s.mesh);
-        }
-      }
+      if (st.prop !== 3) applyBranch(st, active, mark);
+      else if (sampleTree(st, active, T, mark)) destruct.animating = true;
     }
     if (dirty) for (const mesh of dirty) mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  function restoreDestruction(time: number, cursor: number) {
+    if (!destruct) return;
+    setDestructionTime(time);
+    destruct.ptr = cursor;
   }
 
   function applyMapLighting(L: MapLightingData | null) {
@@ -293,6 +311,7 @@ export function createMapWorld(deps: MapWorldDeps) {
     rebuildGround,
     groundY,
     updateDestructibles,
+    restoreDestruction,
     applyMapLighting,
     resetMapLighting,
     dispose,

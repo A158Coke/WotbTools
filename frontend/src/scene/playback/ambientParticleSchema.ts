@@ -43,11 +43,20 @@ export function windEntry(value: unknown): value is Wind {
     && w.power >= 0 && w.scale >= 0 && w.window > 0 && w.step > 0
 }
 
+function validParentPath(p: AmbientParticles) {
+  const path = p.parentPath
+  if (path === undefined) return true
+  return p.shape === 'sphere' && p.mapSingleCycle === true && p.nestedSource === undefined
+    && p.socketBirthPoses === undefined && p.layerLoop === undefined && p.singleParticle === undefined
+    && !p.prewarm && p.duration > 0 && p.duration <= 6
+    && Array.isArray(path) && path.length === Math.ceil(p.duration * 60) && path.every(triple)
+}
+
 export function particlesEntry(value: unknown): value is AmbientParticles {
   if (!value || typeof value !== 'object') return false
   const p = value as AmbientParticles
   const winds = p.winds === undefined ? (p.wind ? [p.wind] : []) : p.winds
-  return SHAPES.has(p.shape)
+  return SHAPES.has(p.shape) && validParentPath(p)
     && triple(p.position)
     && Array.isArray(p.frames) && p.frames.length >= 1 && p.frames.length <= MAX_FRAMES
     && p.frames.every(f => Array.isArray(f) && f.length === 8 && f.every(Number.isFinite))

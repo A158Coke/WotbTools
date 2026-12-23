@@ -5,7 +5,7 @@ import type { Vec3Tuple } from '../shotPath.js'
 import { impactKind } from '../impactKind.js'
 import { TRACER_STREAK_M, createBattleFx, muzzleTipOf, trailOpacityAt } from '../battleFx.js'
 import { FLASH_MS, FLOAT_DMG_MS, GHOST_MS } from '../../utils/battlePlayback.js'
-import { shotHistory, shotLegEnds, trailEnd } from './shotHistory.js'
+import { shotLegEnds, trailEnd } from './shotHistory.js'
 import { createGunfireAudio } from './gunfireAudio.js'
 import { createAuthoredMuzzle } from './authoredMuzzle.js'
 import { createTransientFeedback3d } from './transientFeedback3d.js'
@@ -71,7 +71,7 @@ export interface BattleRuntimeHandle {
   onFirstFrameReady?(): void
   updateGunfire(): void
   prepareMuzzle(path: string): void
-  restoreShots(time: number): void
+  restoreShots(active: ReadonlyMap<number, number[]>): void
   restoreMuzzles(): void
   readonly muzzleRoot: THREE.Group
   dispose(): void
@@ -317,19 +317,16 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     clearEffects();
     battleFx?.dispose();
     battleFx = null;
-    history = undefined;
     gunfire.dispose();
     authoredMuzzle.dispose();
     if (deps.debug) delete debugWindow.__battleFx;
   }
 
   let shotPtr = 0;
-  let history: { shots: AgentPlaybackShot[]; sample: ReturnType<typeof shotHistory> } | undefined;
-  function restoreShots(time: number) {
+  function restoreShots(active: ReadonlyMap<number, number[]>) {
     const shots = deps.getData()?.shots;
     if (!shots) return;
-    if (history?.shots !== shots) history = { shots, sample: shotHistory(shots) };
-    for (const [index, ends] of history.sample(time)) spawnShot(shots[index], index, ends);
+    for (const [index, ends] of active) spawnShot(shots[index], index, ends);
   }
 
   const seekFrom = new THREE.Vector3(), seekDirection = new THREE.Vector3();
@@ -361,7 +358,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
       if (!shots) return;
       while (shotPtr < shots.length && shots[shotPtr].t_fire <= t) { spawnShot(shots[shotPtr], shotPtr); shotPtr++; }
     },
-    resetShotPtr() { shotPtr = 0; history = undefined; },
+    resetShotPtr() { shotPtr = 0; },
     resetShotsTo(index: number) { shotPtr = index; gunfire.invalidatePending(); },
     flushMuzzles,
     updateTracers,
