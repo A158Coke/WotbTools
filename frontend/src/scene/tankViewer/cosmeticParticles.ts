@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { buildAmbientParticles } from '../playback/ambientParticles.js'
+import { nestedRateCounts } from '../playback/ambientParticleSchema.js'
 import { buildAmbientSprites } from '../playback/ambientSprites.js'
 import { buildAttachmentMeshParticles } from './attachmentMeshParticles.js'
 import { buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
@@ -34,13 +35,8 @@ export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number 
 function missingNestedRates(target: THREE.Object3D, group: THREE.Group) {
   const data = target.userData.wotbNestedRates
   if (data === undefined) return false
-  if (data?.schema !== 1 || !Array.isArray(data.layers) || !data.layers.length) return true
-  let expected = 0
-  for (const row of data.layers) {
-    if (!Array.isArray(row?.parentPath)) return true
-    expected += [1, 2, 4, 8].filter(bit => (row.orientation ?? 1) & bit).length
-  }
-  return !expected || expected !== group.children.filter(mesh => mesh.userData.nestedRate).length
+  const { expected, invalid } = nestedRateCounts(data)
+  return invalid > 0 || expected !== group.children.filter(mesh => mesh.userData.nestedRate).length
 }
 
 export async function setupParticleEffects(model: THREE.Object3D, parser: Awaited<ReturnType<GLTFLoader['loadAsync']>>['parser']) {

@@ -52,6 +52,25 @@ function validParentPath(p: AmbientParticles) {
     && Array.isArray(path) && path.length === Math.ceil(p.duration * 60) && path.every(triple)
 }
 
+// Invalid orientations can have zero low bits. Count invalid records
+// separately so they cannot disappear beside successfully built siblings.
+export function nestedRateCounts(data: unknown) {
+  if (data === undefined) return { expected: 0, invalid: 0 }
+  if (!data || typeof data !== 'object' || !('schema' in data) || data.schema !== 1
+      || !('layers' in data) || !Array.isArray(data.layers) || !data.layers.length) {
+    return { expected: 0, invalid: 1 }
+  }
+  let expected = 0, invalid = 0
+  for (const row of data.layers) {
+    if (!particlesEntry(row) || !row.parentPath) {
+      invalid++
+      continue
+    }
+    expected += [1, 2, 4, 8].filter(bit => (row.orientation ?? 1) & bit).length
+  }
+  return { expected, invalid }
+}
+
 export function particlesEntry(value: unknown): value is AmbientParticles {
   if (!value || typeof value !== 'object') return false
   const p = value as AmbientParticles

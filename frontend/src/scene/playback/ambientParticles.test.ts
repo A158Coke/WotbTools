@@ -6,6 +6,7 @@ import { disposeObject3D } from '../materialDispose.js'
 import { bucketForceSteps, makeParticleMaterial } from './ambientParticleShaders.js'
 import { buildAmbientParticles, buildParticleGeometry, particleCycle, particleInstanceCount } from './ambientParticles.js'
 import { setupParticleEffects } from '../tankViewer/cosmeticParticles.js'
+import { nestedRateCounts } from './ambientParticleSchema.js'
 
 type Entry = Parameters<typeof buildParticleGeometry>[0]
 const entry = (value: object) => value as Entry
@@ -25,6 +26,21 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it.each([0, 16, 1.5, null])('keeps a valid sibling but reports invalid nested orientation %s', async orientation => {
+    const scene = new THREE.Group()
+    const row = { ...base, shape: 'sphere', mapSingleCycle: true, duration: 1,
+      birthWindow: [0, 1], parentPath: Array.from({ length: 60 }, () => [0, 0, 0]) }
+    const parser = { getDependency: async () => new THREE.Texture() }
+    scene.userData.wotbNestedRates = { schema: 1, layers: [{ ...row, orientation: 1 }, { ...row, orientation }] }
+    const effect = await setupParticleEffects(scene, parser as never)
+    expect(effect?.roots[0].children).toHaveLength(1)
+    expect(effect?.partial).toBe(true)
+    expect(nestedRateCounts(scene.userData.wotbNestedRates)).toEqual({ expected: 1, invalid: 1 })
+    expect(nestedRateCounts({ schema: 1, layers: [{ ...row, orientation: 3 }] })).toEqual({ expected: 2, invalid: 0 })
+    effect?.dispose()
+    disposeObject3D(scene)
+  })
+
   it('freezes a spherical child at the parent birth position, then outlives the parent', async () => {
     const scene = new THREE.Group()
     const child = { ...base, shape: 'sphere', radius: 0, count: 4, speed: 0, speedVariation: 0,

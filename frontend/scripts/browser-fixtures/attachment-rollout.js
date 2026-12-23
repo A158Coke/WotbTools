@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { disposeObject3D } from '../../src/scene/materialDispose.ts'
 import { createAppearanceScene } from '../../src/scene/tankViewer/appearanceScene.ts'
+import { nestedRateCounts } from '../../src/scene/playback/ambientParticleSchema.ts'
 
 // Each sample isolates one exported part on a synthetic mount, including parts
 // normally restricted to the garage. Do not depend on a random variant roll.
@@ -104,14 +105,14 @@ function observeRateMesh(mesh, counts) {
 }
 
 function measureRateLayers(model) {
-  const counts = { expected: 0, built: 0, hidden: 0, submitted: 0, nested: 0, children: 0 }
+  const counts = { expected: 0, built: 0, hidden: 0, submitted: 0, nested: 0, children: 0, invalid: 0 }
   model.traverse(node => {
     const { ambientParticles, wotbNestedRates } = node.userData
-    if (!ambientParticles && !wotbNestedRates) return
-    if (wotbNestedRates && (wotbNestedRates.schema !== 1 || !Array.isArray(wotbNestedRates.layers))) {
-      throw new Error('无法识别的嵌套粒子契约')
-    }
-    for (const row of [...(ambientParticles ?? []), ...(wotbNestedRates?.layers ?? [])]) {
+    if (!ambientParticles && wotbNestedRates === undefined) return
+    const nested = nestedRateCounts(wotbNestedRates)
+    counts.expected += nested.expected
+    counts.invalid += nested.invalid
+    for (const row of ambientParticles ?? []) {
       counts.expected += [1, 2, 4, 8].filter(bit => (row.orientation ?? 1) & bit).length
     }
     for (const group of node.children) {
