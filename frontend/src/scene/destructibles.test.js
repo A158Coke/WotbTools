@@ -164,6 +164,7 @@ describe('foldDestructibleStates', () => {
     const idx = buildDestructibleIndex(doc)
     const areas = new Map([[11, { eid: 11, x: -150.2, z: -254.5 }], [12, { eid: 12, x: -160, z: -240 }]])
     const states = foldDestructibleStates([
+      { clock: NaN, area_eid: 11, slot: 17, prop: 1, fall_dir: 5 },
       { clock: 20, area_eid: 11, slot: 17, prop: 1, fall_dir: 5 },
       { clock: 12.68, area_eid: 11, slot: 17, prop: 1, fall_dir: 5 },
       { clock: 24.88, area_eid: 12, slot: 99, prop: 3, fall_dir: 1 },

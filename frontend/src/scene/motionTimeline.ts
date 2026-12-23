@@ -1,4 +1,4 @@
-import type { AnimationClip, AnimationMixer } from 'three'
+import type { AnimationClip, AnimationMixer, Object3D } from 'three'
 import { firstIndexAfter } from './seekPointer.js'
 
 // Host adapters resolve the clock and sort cues once. A stop releases the
@@ -14,13 +14,27 @@ export function sampleVisibility(frames: readonly VisibilityFrame[], seconds: nu
   return index < 0 ? initial : frames[index][1]
 }
 
+type ScalarKey = readonly [seconds: number, value: number]
+const keyTime = (key: ScalarKey) => key[0]
+
+// Validated nonempty, strictly increasing property track. Hold the end keys.
+export function sampleLinearTrack(keys: readonly ScalarKey[], seconds: number) {
+  const right = firstIndexAfter(keys, seconds, keyTime)
+  if (right === 0) return keys[0][1]
+  const [at, value] = keys[right - 1]
+  if (right === keys.length) return value
+  const [end, next] = keys[right]
+  return value + (next - value) * ((seconds - at) / (end - at))
+}
+
 // Each mixer belongs to one scene instance. The caller commits all its samples
 // together with update(0), including on rewind and repeated camera passes.
 export function bindMotionClip(
   mixer: AnimationMixer, clip: AnimationClip, cues: readonly MotionCue[],
   { duration = clip.duration, playbackRate = 1, rewindOnFinish = false } = {},
+  bindingRoot?: Object3D,
 ) {
-  const action = mixer.clipAction(clip).play()
+  const action = mixer.clipAction(clip, bindingRoot).play()
   action.paused = true
   return (seconds: number) => {
     const cue = cues[firstIndexAfter(cues, seconds, cueTime) - 1]

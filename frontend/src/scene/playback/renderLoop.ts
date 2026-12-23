@@ -12,7 +12,7 @@ import { bind } from '../hostBind.js'
 import { updateSunShadowFocus } from './sunShadow.js'
 import { activeMapSoftDepthMaterials, createParticleDepth } from '../particleDepth.js'
 import { replayLab } from '../../testing/bridge.js'
-import { battleEffectTime, mapBattleStart } from './mapEffectClock.js'
+import { applyMapEffects, createMapEffectClock } from './mapEffectClock.js'
 import { mapMotionFor } from './mapMotion.js'
 
 export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready: () => Host) {
@@ -30,8 +30,7 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
   const frameMeter = createFrameMeter();
   const mapParticleDepth = createParticleDepth();
   let fpsIdle = false;
-  let previewClock = 0;
-  let previewEpoch: number | undefined;
+  const mapClock = createMapEffectClock();
   let lastShadowT = Number.NaN;
 
   function animate() {
@@ -57,31 +56,8 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
     const mapMode = !!S.store.mapReady && !S.store.hasData;
     const mapScenery = S.mapWorld.mapScenery();
     const mapMotion = mapMotionFor(mapScenery);
-    const hasDynamicFog = S.mapWorld.hasDynamicFog();
-    const mapAnimating = mapMode && (animLayerMats.length > 0 || !!mapMotion || hasDynamicFog);
-    if (mapAnimating) {
-      const epoch = S.session.sessionEpoch();
-      if (previewEpoch !== epoch) {
-        previewEpoch = epoch;
-        previewClock = 0;
-      }
-      previewClock += dt;
-    }
-    const replaySeconds = S.T;
-    const mapSeconds = mapMode ? previewClock : replaySeconds;
-    const battleSeconds = mapMode ? previewClock : battleEffectTime(replaySeconds, mapBattleStart(S.DATA?.periods));
-    if (animLayerMats.length) {
-      for (const material of animLayerMats) {
-        material.uniforms.uTime.value = material.userData.startEvent === 'battleStart'
-          ? battleSeconds
-          : mapSeconds;
-      }
-      if (S.DEBUG) {
-        const frames = ((window.__ambient?.frames) || 0) + 1;
-        window.__ambient = { mapMode, frozen: false, mats: animLayerMats.length,
-          frames, paused: S.paused, dtMs: Math.round(dt * 1000 * 100) / 100 };
-      }
-    }
+    const fog = S.mapWorld.dynamicFog();
+    const mapAnimating = mapMode && (animLayerMats.length > 0 || !!mapMotion || !!fog);
     if (S.DATA && S.cameraRuntime.cam() === 'follow' && S.cameraRuntime.followEid()) {
       const v = S.vehicles.getVehicles().find(x => x.def.eid === S.cameraRuntime.followEid());
       if (v && v.group.visible) {
@@ -126,8 +102,15 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       return;
     }
     if (fpsIdle) { S.frameMeter.reset(); fpsIdle = false; }
-    mapMotion?.(mapSeconds, battleSeconds);
-    if (hasDynamicFog) S.mapWorld.updateDynamicFog(S.T, S.DATA?.periods, mapMode ? previewClock : undefined);
+    if (animLayerMats.length || mapMotion || fog) {
+      const time = mapMode ? mapClock.preview(S.session.sessionEpoch(), dt) : mapClock.replay(S.T, S.DATA?.periods);
+      applyMapEffects(time, animLayerMats, mapMotion, fog);
+      if (S.DEBUG && animLayerMats.length) {
+        const frames = (window.__ambient?.frames || 0) + 1;
+        window.__ambient = { mapMode, frozen: false, mats: animLayerMats.length,
+          frames, paused: S.paused, dtMs: Math.round(dt * 1000 * 100) / 100 };
+      }
+    }
     S.mapWorld.tickDynamicLights?.(S.camera.position);
     const shadowDynamic = S.PLAYING || S.T !== lastShadowT || S.frameDirty
       || S.store.loadStage === 'first-frame' || !!S.mapWorld.destruct()?.animating;

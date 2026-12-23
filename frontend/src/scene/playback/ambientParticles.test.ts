@@ -1,4 +1,5 @@
-import { bindMapDestructionParticles } from './mapParticleDestruction.js'
+import { applyMapEffects, replayMapTime } from './mapEffectClock.js'
+import { installMapMotion, mapMotionFor } from './mapMotion.js'
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { disposeObject3D } from '../materialDispose.js'
@@ -111,12 +112,18 @@ describe('scene-add particle effects', () => {
     scene.userData.ambientParticles = [impact, { ...impact, destructibleId: 8014 }]
     const built = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
     expect(built.materials).toHaveLength(2)
-    const offset = () => built.materials.map(mat => mat.uniforms.uOffset.value)
-    expect(offset()).toEqual([Infinity, Infinity])
-    bindMapDestructionParticles(built.materials, new Map([['8014', 13]]))
-    expect(offset()).toEqual([Infinity, 13.25])
-    bindMapDestructionParticles(built.materials, new Map())
-    expect(offset()).toEqual([Infinity, Infinity])
+    const clocks = () => built.materials.map(mat => mat.uniforms.uTime.value)
+    expect(clocks()).toEqual([-1, -1])
+    installMapMotion(scene, { scene }, new Map([['8014', 13]]), built.materials)
+    const sample = (time: number) => applyMapEffects(replayMapTime(time, []), built.materials, mapMotionFor(scene), null)
+    sample(13.25)
+    expect(clocks()).toEqual([-1, 0.25])
+    expect(built.materials.map(mat => mat.uniforms.uOffset.value)).toEqual([0.25, 0.25])
+    sample(12)
+    expect(clocks()).toEqual([-1, -1])
+    installMapMotion(scene, { scene }, new Map(), built.materials)
+    sample(14)
+    expect(clocks()).toEqual([-1, -1])
     const particle = buildParticleGeometry(entry(impact)).geometry
     expect(particle.instanceCount).toBe(1)
     expect(particle.getAttribute('aState').getX(0)).toBeCloseTo(1 / 60)

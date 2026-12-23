@@ -1,9 +1,9 @@
 import * as THREE from 'three'
-import { mapBattleStart } from './mapEffectClock.js'
+import type { MapEffectTime } from './mapEffectClock.js'
+import { sampleLinearTrack } from '../motionTimeline.js'
 import { isParticleBlend, type ParticleBlend } from './particleBlending.js'
 
 type FogKey = readonly [seconds: number, value: number]
-type FogPeriod = { period: number; clock: number }
 type FogRange = readonly [start: number, end: number]
 
 interface DynamicFogProfile {
@@ -56,17 +56,6 @@ function fogKeys(value: unknown): FogKey[] | null {
   return keys[0][0] === 0 ? keys : null
 }
 
-function sampleTrack(keys: FogKey[], elapsed: number): number {
-  for (let i = 1; i < keys.length; i++) {
-    const [bTime, bValue] = keys[i]
-    if (elapsed <= bTime) {
-      const [aTime, aValue] = keys[i - 1]
-      return aValue + (bValue - aValue) * ((elapsed - aTime) / (bTime - aTime))
-    }
-  }
-  return keys[keys.length - 1][1]
-}
-
 function parseProfile(track: unknown, config: unknown): DynamicFogProfile | null {
   const timeline = record(track)
   const lighting = record(config)
@@ -82,7 +71,7 @@ function parseProfile(track: unknown, config: unknown): DynamicFogProfile | null
   const fogStart = fogKeys(timeline.fogStart)
   const fogEnd = fogKeys(timeline.fogEnd)
   if (!fogStart || !fogEnd || [...fogStart, ...fogEnd].some(([time]) =>
-    time > countdownStart || sampleTrack(fogStart, time) >= sampleTrack(fogEnd, time))) return null
+    time > countdownStart || sampleLinearTrack(fogStart, time) >= sampleLinearTrack(fogEnd, time))) return null
   return { countdownStart, fogStart, fogEnd, idle: [start, end], limit, color: new THREE.Color(color[0], color[1], color[2]) }
 }
 
@@ -154,15 +143,17 @@ export function createDynamicMapFog(track: unknown, lighting: unknown) {
         for (const material of materials) bindMaterial(material)
       })
     },
-    update(rawTime: number, periods: readonly FogPeriod[] | null | undefined, previewElapsed?: number) {
-      const battleStart = mapBattleStart(periods)
-      const elapsed = previewElapsed ?? (battleStart === undefined ? NaN : rawTime - battleStart)
+    update({ battleSeconds, remainingSeconds }: MapEffectTime) {
+      // The client drives DynamicPropertySystem from the remaining battle timer.
+      // Preview and legacy records without a timer retain the elapsed-time path.
+      const elapsed = remainingSeconds === undefined ? battleSeconds
+        : remainingSeconds === null ? NaN : profile.countdownStart - remainingSeconds
       if (!finite(elapsed) || elapsed < 0) {
         uniforms.uMapFogRange.value.set(...profile.idle)
         return
       }
       const at = Math.min(profile.countdownStart, elapsed)
-      uniforms.uMapFogRange.value.set(sampleTrack(profile.fogStart, at), sampleTrack(profile.fogEnd, at))
+      uniforms.uMapFogRange.value.set(sampleLinearTrack(profile.fogStart, at), sampleLinearTrack(profile.fogEnd, at))
     },
     dispose() {
       for (const reset of restore.values()) reset()

@@ -13,6 +13,7 @@ import {
 import { buildDecalMeshes } from './deferredDecals.js'
 import { createMapWorldTerrain } from './mapWorldTerrain.js'
 import { createDynamicMapFog } from './dynamicMapFog.js'
+import { releaseMapMotion } from './mapMotion.js'
 import { createMapWorldLoader, type MapWorldLoaderState } from './mapWorldLoader.js'
 import type { MapLightingData } from '../mapLighting.js'
 import type { GroundLayersField } from '../sceneryAssembly.js'
@@ -150,6 +151,7 @@ export function createMapWorld(deps: MapWorldDeps) {
     bindDynamicFog(terrainMesh ?? mapPlane)
   }
   function clearMapAssets(released = new Set<object>()) {
+    releaseMapMotion(mapScenery)
     const scene = deps.getScene()
     const disposeObject3D = deps.disposeObject3D
     if (terrainMesh?.geometry?.userData) terrainMesh.geometry.userData.terrainBuild = null
@@ -319,10 +321,7 @@ export function createMapWorld(deps: MapWorldDeps) {
     worldCenter: () => WORLD_CENTER,
     animLayerMats: () => animLayerMats,
     bindDynamicFog,
-    hasDynamicFog: () => dynamicFog !== null,
-    updateDynamicFog(rawTime: number, periods: readonly { period: number; clock: number }[] | null | undefined, previewElapsed?: number) {
-      dynamicFog?.update(rawTime, periods, previewElapsed)
-    },
+    dynamicFog: () => dynamicFog,
     tickDynamicLights: (camPos: { x: number; y: number; z: number } | null | undefined) => {
       const scene = deps.getScene();
       if (scene) updateDynamicLightsCore(scene, camPos);

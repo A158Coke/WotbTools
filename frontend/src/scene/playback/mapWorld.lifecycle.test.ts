@@ -51,6 +51,7 @@ import { createPerf } from './perf.ts'
 import { disposeObject3D } from '../materialDispose.ts'
 import { clearOptionalAssetMissingCache } from '../replayMapAssets.ts'
 import { createMapWorld } from './mapWorld.js'
+import { installMapMotion, mapMotionFor } from './mapMotion.js'
 import type { MapWorldDeps } from './mapWorld.js'
 import { assembleMapScenery } from './mapAssets.js'
 import type { MapAssemblyContext } from './mapAssets.js'
@@ -152,7 +153,17 @@ describe('mapWorld dispose（会话 teardown 资源卫生）', () => {
     expect(handle.destruct()).not.toBeNull()
     expect(handle.destructPickList()).not.toBeNull()
     expect(handle.mapScenery()).toBe(group)
+    const branch = new THREE.Group()
+    branch.name = 'branch'
+    branch.userData.mapVisibilityTarget = true
+    group.add(branch)
+    group.userData.mapVisibility = [{ node: 'branch', at: 2, before: true, after: false }]
+    installMapMotion(group, { scene: group })
+    const oldFrame = mapMotionFor(group)!
     handle.dispose()
+    expect(mapMotionFor(group)).toBeUndefined()
+    oldFrame(3, 3)
+    expect(branch.visible).toBe(true)
     expect(handle.meshOwner()).toBeNull()
     expect(handle.destruct()).toBeNull()
     expect(handle.destructPickList()).toBeNull()
