@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { bindMotionClip, sampleVisibility } from '../motionTimeline.js'
+import type { VisibilityFrame } from '../motionTimeline.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
 
 interface MotionSchedule {
@@ -103,13 +105,15 @@ export function installMapMotion(
     track.push(row)
     visibility.set(node, track)
   }
+  const branches: { node: THREE.Object3D; frames: VisibilityFrame[]; initial: boolean }[] = []
   for (const [node, track] of visibility) {
     track.sort((a, b) => a.at - b.at)
-    if (!visibilityTrack(track, node.userData.mapInitiallyHidden === true)) visibility.delete(node)
+    if (!visibilityTrack(track, node.userData.mapInitiallyHidden === true)) continue
+    branches.push({ node, frames: track.map(row => [row.at, row.after]), initial: track[0].before })
   }
   const mixer = new THREE.AnimationMixer(gltf.scene)
   const actions = new Map<string, {
-    schedule: MotionSchedule; action: THREE.AnimationAction; target: THREE.Object3D; destroyedAt?: number
+    schedule: MotionSchedule; sample: (seconds: number) => void; target: THREE.Object3D; destroyedAt?: number
   }>()
   for (const schedule of Array.isArray(rows) ? rows : []) {
     if (!motionSchedule(schedule) || actions.has(schedule.clip)) continue
@@ -121,30 +125,20 @@ export function installMapMotion(
     const joints = animatedJoints(target, clip)
     if (!joints) continue
     for (const joint of joints) joint.matrixAutoUpdate = true
-    const action = mixer.clipAction(clip).play()
-    action.paused = true
+    // Map extras encode unlimited playback as zero. In attachment cues zero means stop.
+    const sample = bindMotionClip(mixer, clip, [{ at: schedule.delay, repeats: schedule.repeats || -1 }], schedule)
     const destroyedAt = schedule.destructibleId === undefined ? undefined : destructionTimes.get(String(schedule.destructibleId))
-    actions.set(schedule.clip, { schedule, action, target, destroyedAt: finite(destroyedAt) ? destroyedAt : undefined })
+    actions.set(schedule.clip, { schedule, sample, target, destroyedAt: finite(destroyedAt) ? destroyedAt : undefined })
   }
-  if (!actions.size && !visibility.size) return
+  if (!actions.size && !branches.length) return
   motionByRoot.set(root, (sceneSeconds, battleSeconds = -1) => {
-    for (const [node, track] of visibility) {
-      node.visible = track[0].before
-      for (const row of track) {
-        if (battleSeconds < row.at) break
-        node.visible = row.after
-      }
+    for (const { node, frames, initial } of branches) {
+      node.visible = sampleVisibility(frames, battleSeconds, initial)
     }
-    for (const { schedule, action, target, destroyedAt } of actions.values()) {
+    for (const { schedule, sample, target, destroyedAt } of actions.values()) {
       if (schedule.showAfterDestruction) target.visible = destroyedAt !== undefined && sceneSeconds >= destroyedAt
       else if (destroyedAt !== undefined) target.visible = sceneSeconds < destroyedAt
-      const seconds = schedule.startEvent === 'battleStart' ? battleSeconds : sceneSeconds
-      const elapsed = (seconds - schedule.delay) * schedule.playbackRate
-      action.setEffectiveWeight(elapsed < 0 ? 0 : 1)
-      if (elapsed < 0) continue
-      const finished = schedule.repeats > 0 && elapsed >= schedule.duration * schedule.repeats
-      action.time = finished ? (schedule.rewindOnFinish ? 0 : schedule.duration)
-        : elapsed % schedule.duration
+      sample(schedule.startEvent === 'battleStart' ? battleSeconds : sceneSeconds)
     }
     mixer.update(0)
   })

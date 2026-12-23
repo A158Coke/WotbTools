@@ -1,6 +1,6 @@
 import type { Object3D } from 'three'
-
-type VisibilityFrame = [at: number, visible: boolean]
+import { sampleVisibility } from '../motionTimeline.js'
+import type { VisibilityFrame } from '../motionTimeline.js'
 
 export function setupCosmeticVisibility(root: Object3D, rigVisible?: (node: Object3D) => boolean) {
   const tracks: { node: Object3D; frames: VisibilityFrame[] }[] = []
@@ -14,12 +14,7 @@ export function setupCosmeticVisibility(root: Object3D, rigVisible?: (node: Obje
   })
   function apply(elapsed: number) {
     for (const { node, frames } of tracks) {
-      let visible = false
-      for (const [at, active] of frames) {
-        if (at > elapsed) break
-        visible = active
-      }
-      node.visible = visible && (rigVisible?.(node) ?? true)
+      node.visible = sampleVisibility(frames, elapsed) && (rigVisible?.(node) ?? true)
     }
   }
   apply(0)
