@@ -54,11 +54,16 @@ function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPa
 }
 
 it('checks the rollback manifest and every scene of a consolidated replacement', async () => {
-  const { run, candidate } = fixture({ battle: { scene: 0 }, shoot: { scene: 1 } })
+  const { run, candidate, root } = fixture({ battle: { scene: 0 }, shoot: { scene: 1 } })
   expect(await run()).toMatchObject({
     status: 'compatible', rollback: { release: 'previous', states: 1 },
     candidate: { files: 1, states: 2, scenes: 2, clips: 2 },
   })
+  // Index-only checks allow a manifest without local rollback binaries.
+  // Comparing both renderers must validate the old bytes before opening Chrome.
+  mkdirSync(join(root, 'attachments/parts'))
+  writeFileSync(join(root, 'attachments/parts/old.glb'), 'wrong rollback')
+  await expect(verifyRollout(root, candidate, 'both')).rejects.toThrow('Inventory mismatch')
   writeFileSync(join(candidate, 'parts/next.glb'), 'wrong file')
   await expect(run()).rejects.toThrow('Inventory mismatch')
 })

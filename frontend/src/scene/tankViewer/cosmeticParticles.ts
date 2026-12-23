@@ -4,17 +4,17 @@ import { buildAmbientParticles } from '../playback/ambientParticles.js'
 import { buildAmbientSprites } from '../playback/ambientSprites.js'
 import { buildAttachmentMeshParticles } from './attachmentMeshParticles.js'
 import { buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
-import type { Motion } from './cosmeticMotion.js'
 
-export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null): Motion & { restart(): void } {
+export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null) {
   let begin: number | undefined
   return {
     restart() { begin = undefined },
-    update(now) {
+    update(now: number) {
       begin ??= now
       const elapsed = now - begin
       const time = cycle === null ? elapsed : elapsed % cycle
       for (const material of materials) material.uniforms.uTime.value = time
+      return cycle === null ? 0 : Math.floor(elapsed / cycle) * cycle
     },
     dispose() {
       // Per-material data textures (frame rects, sprite frame rows, nested
@@ -56,9 +56,9 @@ export async function setupParticleEffects(model: THREE.Object3D, parser: Awaite
     typeof cycle === 'number' && Number.isFinite(cycle) && cycle > 0 ? cycle : null)
   return {
     roots: active.map(effect => effect.group),
-    update(now: number) {
-      motion.update(now)
-      for (const stripe of stripes) stripe.advance()
+    update(now: number, samplePose?: (elapsed: number) => void) {
+      const loopStart = motion.update(now)
+      for (const stripe of stripes) stripe.advance(samplePose, loopStart)
     },
     prepare(camera: THREE.Camera) {
       for (const stripe of stripes) stripe.prepare(camera)

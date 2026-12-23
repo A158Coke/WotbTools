@@ -30,6 +30,7 @@ async function probe(origin, samples) {
       checked: results.length,
       partial: results.filter(row => row.partial).length,
       draws: results.reduce((total, row) => total + row.draws, 0),
+      history: results.flatMap(row => row.history ?? []),
       noDraw: results.filter(row => !row.draws),
     }
   } finally {

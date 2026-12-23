@@ -163,6 +163,29 @@ function compare(before, after) {
   return { newPartial: Object.fromEntries(changes), addedPartial: Object.fromEntries(additions) }
 }
 
+async function inspectPackage(files, readFile) {
+  const io = new NodeIO()
+  const verified = { bytes: 0, scenes: 0, clips: 0 }
+  const samples = []
+  for (const [file, references] of files) {
+    const bytes = readFile(file)
+    try {
+      const { json } = await io.binaryToJSON(bytes)
+      const result = verifySceneBindings(json, references.keys())
+      for (const [scene, { part, state }] of references) {
+        const selected = json.scenes[scene ?? json.scene ?? 0]
+        samples.push({ file, scene, part, state, clips: selected.extras?.wotbPreviewAnimations })
+      }
+      verified.bytes += bytes.length
+      verified.scenes += result.scenes
+      verified.clips += result.clips
+    } catch (error) {
+      throw new Error(`${file}: ${error.message}`, { cause: error })
+    }
+  }
+  return { verified, samples }
+}
+
 // Check the pinned rollback index against its release manifest. Candidate files
 // are local Agent outputs; verify their bytes and animation ownership in full.
 export async function verifyRollout(baseline, candidate, browser = false) {
@@ -181,33 +204,21 @@ export async function verifyRollout(baseline, candidate, browser = false) {
     if (file.startsWith('parts/') && file.endsWith('.glb')) assert(after.files.has(file), `Unreferenced GLB: ${file}`)
   }
   const { newPartial, addedPartial } = compare(before, after)
-  const io = new NodeIO()
-  const verified = { bytes: 0, scenes: 0, clips: 0 }
-  const samples = []
-  for (const [file, references] of after.files) {
-    const bytes = pack.verified(file)
-    try {
-      const { json } = await io.binaryToJSON(bytes)
-      const result = verifySceneBindings(json, references.keys())
-      for (const [scene, { part, state }] of references) {
-        const selected = json.scenes[scene ?? json.scene ?? 0]
-        samples.push({ file, scene, part, state, clips: selected.extras?.wotbPreviewAnimations })
-      }
-      verified.bytes += bytes.length
-      verified.scenes += result.scenes
-      verified.clips += result.clips
-    } catch (error) {
-      throw new Error(`${file}: ${error.message}`, { cause: error })
-    }
-  }
-  let rendering
+  const readPrevious = file => previous.verified('attachments/' + file)
+  const prior = browser === 'both' ? await inspectPackage(before.files, readPrevious) : null
+  const { verified, samples } = await inspectPackage(after.files, pack.verified)
+  let rendering, rollbackRendering
   if (browser) {
     const { renderAttachments } = await import('./browser-attachment-rollout.mjs')
+    if (prior) rollbackRendering = await renderAttachments(prior.samples, readPrevious)
     rendering = await renderAttachments(samples, pack.verified)
   }
+  const limited = Object.keys(newPartial).length || Object.keys(addedPartial).length
+  const missingDraws = [rendering, rollbackRendering].some(result =>
+    result && (result.noDraw.length || result.history.some(row => !row.indices)))
   return {
-    status: Object.keys(newPartial).length || Object.keys(addedPartial).length || rendering?.noDraw.length ? 'review' : 'compatible',
-    rollback: { release: version.release, ...before.counts },
+    status: limited || missingDraws ? 'review' : 'compatible',
+    rollback: { release: version.release, ...before.counts, ...prior?.verified, rendering: rollbackRendering },
     candidate: { client: index.gameVersion, index: pack.files.get('index.json').sha256, ...after.counts, ...verified },
     newPartial,
     addedPartial,
@@ -217,10 +228,10 @@ export async function verifyRollout(baseline, candidate, browser = false) {
 
 if (import.meta.main) {
   const [, , baseline, candidate, option] = process.argv
-  if (!baseline || !candidate || (option && option !== '--browser')) {
-    throw new Error('Usage: node verify-attachment-rollout.mjs <release root> <candidate attachments> [--browser]')
+  if (!baseline || !candidate || (option && !['--browser', '--compare-browser'].includes(option))) {
+    throw new Error('Usage: node verify-attachment-rollout.mjs <release root> <candidate attachments> [--browser | --compare-browser]')
   }
-  const report = await verifyRollout(baseline, candidate, option === '--browser')
+  const report = await verifyRollout(baseline, candidate, option === '--compare-browser' ? 'both' : option === '--browser')
   console.log(JSON.stringify(report, null, 2))
   if (report.status === 'review') process.exitCode = 2
 }
