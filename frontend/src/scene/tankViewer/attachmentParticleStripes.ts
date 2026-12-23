@@ -280,101 +280,140 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
     origin = new THREE.Vector3(), head = new THREE.Vector3(), forward = new THREE.Vector3()
   const originQuat = new THREE.Quaternion(), originScale = new THREE.Vector3()
   const nodeVelocity = new THREE.Vector3().fromArray(p.nodeVelocity ?? [0, 0, 0])
-  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+  let now = 0
+  geometry.setDrawRange(0, 0)
+
+  function reset() {
+    tick = 0; serial = 0; births = 0; trails = []; cycle = -1
     geometry.setDrawRange(0, 0)
-    const elapsed = material.uniforms.uTime.value - p.offset + p.prewarm
-    if (elapsed < p.prewarm || (p.repeatCount && elapsed >= p.duration * p.repeatCount)) return
-    const nextCycle = Math.floor(elapsed / p.duration)
-    const now = elapsed - nextCycle * p.duration
-    const goal = Math.floor(now / dt)
-    if (nextCycle !== cycle || goal < tick) {
-      tick = 0; serial = 0; births = 0; trails = []; cycle = nextCycle
+  }
+
+  function emit(time: number) {
+    if (parent && parent.start < time && time <= parent.end) {
+      births += (parent.rate + parent.rateVariation * random01(tick, 8)) * dt
+      while (births >= 1) {
+        births--
+        trails.push(trailAt(p, serial++, time))
+      }
+    } else if (!parent && trails.length === 0 && p.start < time && time <= p.end) {
+      trails.push(trailAt(p, serial++, time))
     }
+  }
+
+  function sampleHead(trail: Trail, time: number) {
+    head.copy(trail.position).applyQuaternion(originQuat).add(origin)
+    const previous = trail.points.at(-1)
+    if (previous && head.distanceToSquared(previous.position) <= p.step * p.step) return
+    trail.points.push({ position: head.clone(), at: time,
+      speed: nodeVelocity.lengthSq() > 0 ? nodeVelocity.clone().applyQuaternion(originQuat) : undefined })
+  }
+
+  // The tail keeps drifting after the emitter stops. Its lifetime belongs to
+  // each sampled point, independent of the parent particle's lifetime.
+  function agePoints(points: Point[], time: number) {
+    while (points.length && time - points[0].at >= p.life) points.shift()
+    for (const point of points) if (point.speed) point.position.addScaledVector(point.speed, dt)
+  }
+
+  function updateTrail(trail: Trail, time: number) {
+    const age = time - trail.born
+    if (parent && !trail.completed && age > 0 && age < trail.limit) {
+      trail.completed = advanceParent(trail, parent, time, age, scratch)
+    }
+    if (age >= trail.limit || time > p.end) trail.completed = true
+    if (!trail.completed) sampleHead(trail, time)
+    agePoints(trail.points, time)
+    return !trail.completed || trail.points.length > 0
+  }
+
+  // Advance emitter history after the host has sampled its skeleton. Neither
+  // the active camera nor the number of draw passes changes the simulation.
+  function advance() {
+    const elapsed = material.uniforms.uTime.value - p.offset + p.prewarm
+    if (!finite(elapsed) || elapsed < p.prewarm || (p.repeatCount && elapsed >= p.duration * p.repeatCount)) {
+      reset()
+      return
+    }
+    const nextCycle = Math.floor(elapsed / p.duration)
+    now = elapsed - nextCycle * p.duration
+    const goal = Math.floor(now / dt)
+    if (nextCycle !== cycle || goal < tick) reset()
+    cycle = nextCycle
+    mesh.updateWorldMatrix(true, false)
     mesh.matrixWorld.decompose(origin, originQuat, originScale)
     for (; tick < goal; ) {
       const time = ++tick * dt
-      if (parent && parent.start < time && time <= parent.end) {
-        births += (parent.rate + parent.rateVariation * random01(tick, 8)) * dt
-        while (births >= 1) {
-          births--
-          trails.push(trailAt(p, serial++, time))
-        }
-      } else if (!parent && trails.length === 0 && p.start < time && time <= p.end) {
-        trails.push(trailAt(p, serial++, time))
-      }
-      trails = trails.filter(trail => {
-        const age = time - trail.born
-        if (parent && !trail.completed && age > 0 && age < trail.limit) {
-          trail.completed = advanceParent(trail, parent, time, age, scratch)
-        }
-        if (!trail.completed && age < trail.limit && time <= p.end) {
-          head.copy(trail.position).applyQuaternion(originQuat).add(origin)
-          const previous = trail.points.at(-1)
-          if (!previous || head.distanceToSquared(previous.position) > p.step * p.step) {
-            trail.points.push({ position: head.clone(), at: time,
-              speed: nodeVelocity.lengthSq() > 0 ? nodeVelocity.clone().applyQuaternion(originQuat) : undefined })
-          }
-        } else {
-          trail.completed = true
-        }
-        while (trail.points.length && time - trail.points[0].at >= p.life) trail.points.shift()
-        for (const point of trail.points) if (point.speed) point.position.addScaledVector(point.speed, dt)
-        return !trail.completed || trail.points.length > 0
-      })
+      emit(time)
+      trails = trails.filter(trail => updateTrail(trail, time))
     }
+  }
+
+  function drawPoints(trail: Trail) {
+    const points = trail.points.slice().reverse()
+    if (!trail.completed) {
+      head.copy(trail.position).applyQuaternion(originQuat).add(origin)
+      if (points.length && !points[0].position.equals(head)) points.unshift({ position: head, at: now })
+    }
+    return points
+  }
+
+  let vertex = 0, indices = 0
+  function writeTrail(trail: Trail, points: Point[], camera: THREE.Camera) {
+    const distance = [0]
+    for (let i = 1; i < points.length; i++) {
+      distance.push(distance[i - 1] + points[i].position.distanceTo(points[i - 1].position))
+    }
+    const length = distance[distance.length - 1]
+    const start = vertex
+    const age = now - trail.born
+    for (const [i, point] of points.entries()) {
+      if (p.basis & 32) {
+        along.subVectors(points[Math.max(0, i - 1)].position, points[Math.min(points.length - 1, i + 1)].position)
+        across.crossVectors(forward, along).normalize()
+      } else {
+        across.setFromMatrixColumn(camera.matrixWorld, 0)
+      }
+      const phase = clamp((now - point.at) / p.life, 0, 1)
+      const width = Math.max(0, p.width * curveValue(p.widthCurve, phase))
+      const fromFront = p.fadeFront > 0 ? clamp(distance[i] / p.fadeFront, 0, 1) : 1
+      const fromBack = p.fadeBack > 0 ? clamp((length - distance[i]) / p.fadeBack, 0, 1) : 1
+      const rgba = p.color.map((curve, j) => curveValue(curve, phase) * trail.tint[j])
+      const alpha = nativeColor(rgba[3] * p.alpha * fromFront * fromBack)
+      for (const side of [0, 1]) {
+        scratch.copy(point.position).addScaledVector(across, (0.5 - side) * width)
+        position.setXYZ(vertex, scratch.x, scratch.y, scratch.z)
+        const q = p.perspective ? width : 1
+        const [u, v] = stripeAtlasUv(p.rect, side, distance[i], p.tile, age * p.scrollU, age * p.scrollV, trail.distanceOffset)
+        uv.setXYZ(vertex, u * q, v * q, q)
+        color.setXYZW(vertex++, nativeColor(rgba[0]), nativeColor(rgba[1]), nativeColor(rgba[2]), alpha)
+      }
+    }
+    for (let a = start; a + 3 < vertex; a += 2) {
+      index.array.set([a, a + 3, a + 1, a, a + 2, a + 3], indices)
+      indices += 6
+    }
+  }
+
+  // Set drawRange before Three builds the render list and uploads attributes.
+  function prepare(camera: THREE.Camera) {
+    geometry.setDrawRange(0, 0)
+    if (!trails.length) return
+    camera.getWorldDirection(forward)
     if (p.lod) {
       const distance = scratch.setFromMatrixPosition(camera.matrixWorld).distanceTo(origin)
       const first = p.lod.distances.slice(0, 3).findIndex(d => distance < d)
       if (!p.lod.active[first < 0 ? 3 : first]) return
     }
-    camera.getWorldDirection(forward)
-    let vertex = 0, indices = 0
+    vertex = indices = 0
     for (const trail of trails) {
-      const points = trail.points.slice().reverse()
-      if (!trail.completed) {
-        head.copy(trail.position).applyQuaternion(originQuat).add(origin)
-        if (points.length && !points[0].position.equals(head)) points.unshift({ position: head, at: now })
-      }
+      const points = drawPoints(trail)
       if (points.length < 2 || (vertex + points.length * 2) > position.count) continue
-      const distance = [0]
-      for (let i = 1; i < points.length; i++) {
-        distance.push(distance[i - 1] + points[i].position.distanceTo(points[i - 1].position))
-      }
-      const length = distance[distance.length - 1]
-      const start = vertex
-      const age = now - trail.born
-      for (const [i, point] of points.entries()) {
-        if (p.basis & 32) {
-          along.subVectors(points[Math.max(0, i - 1)].position, points[Math.min(points.length - 1, i + 1)].position)
-          across.crossVectors(forward, along).normalize()
-        } else {
-          across.setFromMatrixColumn(camera.matrixWorld, 0)
-        }
-        const phase = clamp((now - point.at) / p.life, 0, 1)
-        const width = Math.max(0, p.width * curveValue(p.widthCurve, phase))
-        const fromFront = p.fadeFront > 0 ? clamp(distance[i] / p.fadeFront, 0, 1) : 1
-        const fromBack = p.fadeBack > 0 ? clamp((length - distance[i]) / p.fadeBack, 0, 1) : 1
-        const rgba = p.color.map((curve, j) => curveValue(curve, phase) * trail.tint[j])
-        const alpha = nativeColor(rgba[3] * p.alpha * fromFront * fromBack)
-        for (const side of [0, 1]) {
-          scratch.copy(point.position).addScaledVector(across, (0.5 - side) * width)
-          position.setXYZ(vertex, scratch.x, scratch.y, scratch.z)
-          const q = p.perspective ? width : 1
-          const [u, v] = stripeAtlasUv(p.rect, side, distance[i], p.tile, age * p.scrollU, age * p.scrollV, trail.distanceOffset)
-          uv.setXYZ(vertex, u * q, v * q, q)
-          color.setXYZW(vertex++, nativeColor(rgba[0]), nativeColor(rgba[1]), nativeColor(rgba[2]), alpha)
-        }
-        if (i > 0) {
-          const a = start + (i - 1) * 2
-          index.array.set([a, a + 3, a + 1, a, a + 2, a + 3], indices)
-          indices += 6
-        }
-      }
+      writeTrail(trail, points, camera)
     }
     position.needsUpdate = uv.needsUpdate = color.needsUpdate = index.needsUpdate = true
     geometry.setDrawRange(0, indices)
   }
-  return mesh
+  return { mesh, advance, prepare, reset }
 }
 
 export async function buildAttachmentParticleStripes({ scene, parser }: { scene: THREE.Object3D; parser?: GLTF['parser'] }) {
@@ -382,15 +421,18 @@ export async function buildAttachmentParticleStripes({ scene, parser }: { scene:
   group.name = 'AttachmentParticleStripes'
   const materials: THREE.ShaderMaterial[] = []
   const rows: unknown = scene.userData.attachmentStripes
-  if (!parser || !Array.isArray(rows)) return { group, materials }
-  const meshes = await Promise.all(rows.filter(isStripe).map(async p => {
-    const texture = await parser.getDependency('texture', p.texture).catch(() => null)
-    return texture instanceof THREE.Texture ? buildStripe(p, texture) : null
-  }))
-  for (const mesh of meshes) {
-    if (!mesh) continue
-    group.add(mesh)
-    materials.push(mesh.material)
+  const stripes: ReturnType<typeof buildStripe>[] = []
+  if (parser && Array.isArray(rows)) {
+    const built = await Promise.all(rows.filter(isStripe).map(async p => {
+      const texture = await parser.getDependency('texture', p.texture).catch(() => null)
+      return texture instanceof THREE.Texture ? buildStripe(p, texture) : null
+    }))
+    for (const stripe of built) {
+      if (!stripe) continue
+      group.add(stripe.mesh)
+      materials.push(stripe.mesh.material)
+      stripes.push(stripe)
+    }
   }
-  return { group, materials }
+  return { group, materials, stripes }
 }

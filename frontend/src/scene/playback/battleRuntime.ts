@@ -70,7 +70,7 @@ export interface BattleRuntimeHandle {
   updateGunfire(): void
   prepareMuzzle(path: string): void
   restoreMuzzles(): void
-  muzzleDepth(): { root: THREE.Group; materials: THREE.ShaderMaterial[] }
+  readonly muzzleRoot: THREE.Group
   dispose(): void
 }
 
@@ -372,7 +372,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     updateGunfire: () => gunfire.update(),
     prepareMuzzle: (path) => authoredMuzzle.prepare(path, restoreMuzzles),
     restoreMuzzles,
-    muzzleDepth: () => ({ root: authoredMuzzle.root, materials: authoredMuzzle.softMaterials() }),
+    muzzleRoot: authoredMuzzle.root,
     dispose() {
       deferredGunfireDefs = null;
       firstFrameReady = !deps.deferGunfire;

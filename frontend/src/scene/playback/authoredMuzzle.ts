@@ -188,15 +188,11 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
     presets.clear()
     root.removeFromParent()
   }
-  function softMaterials() {
-    return Array.from(active.values()).flatMap(entry => entry.instance.materials)
-  }
-
   function maxDuration() {
     let end = 0
     for (const preset of presets.values()) end = Math.max(end, preset?.end ?? 0)
     return end
   }
 
-  return { root, prepare, canSpawn, spawn, update, clear, dispose, softMaterials, maxDuration }
+  return { root, prepare, canSpawn, spawn, update, clear, dispose, maxDuration }
 }

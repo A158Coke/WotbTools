@@ -6,10 +6,9 @@ import { buildAttachmentMeshParticles } from './attachmentMeshParticles.js'
 import { buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
 import type { Motion } from './cosmeticMotion.js'
 
-export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null): Motion & { softMaterials: THREE.ShaderMaterial[]; restart(): void } {
+export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null): Motion & { restart(): void } {
   let begin: number | undefined
   return {
-    softMaterials: materials.filter(material => !!material.uniforms.uSoftDepthSlope),
     restart() { begin = undefined },
     update(now) {
       begin ??= now
@@ -38,19 +37,36 @@ export async function setupParticleEffects(model: THREE.Object3D, parser: Awaite
     if (Array.isArray(node.userData.ambientParticles) || Array.isArray(node.userData.ambientSprites)
         || Array.isArray(node.userData.ambientMeshParticles) || Array.isArray(node.userData.attachmentStripes)) targets.push(node)
   })
-  const materials = await Promise.all(targets.map(async target => {
-    const effects = await Promise.all([
+  const layers = await Promise.all(targets.map(async target => {
+    const [particles, sprites, meshes, ribbons] = await Promise.all([
       buildAmbientParticles({ scene: target, parser }),
       buildAmbientSprites({ scene: target, parser }),
       buildAttachmentMeshParticles({ scene: target, parser }),
       buildAttachmentParticleStripes({ scene: target, parser }),
     ])
-    for (const effect of effects) {
-      if (effect.materials.length) target.add(effect.group)
-    }
-    return effects.flatMap(effect => effect.materials)
+    const built = [particles, sprites, meshes, ribbons].filter(effect => effect.materials.length)
+    for (const effect of built) target.add(effect.group)
+    return { built, stripes: ribbons.stripes }
   }))
-  const active = materials.flat()
+  const active = layers.flatMap(layer => layer.built)
+  const stripes = layers.flatMap(layer => layer.stripes)
+  if (!active.length) return null
   const cycle = model.userData.wotbAttachmentParticleLoop
-  return active.length ? particleMotion(active, typeof cycle === 'number' && Number.isFinite(cycle) && cycle > 0 ? cycle : null) : null
+  const motion = particleMotion(active.flatMap(effect => effect.materials),
+    typeof cycle === 'number' && Number.isFinite(cycle) && cycle > 0 ? cycle : null)
+  return {
+    roots: active.map(effect => effect.group),
+    update(now: number) {
+      motion.update(now)
+      for (const stripe of stripes) stripe.advance()
+    },
+    prepare(camera: THREE.Camera) {
+      for (const stripe of stripes) stripe.prepare(camera)
+    },
+    restart() {
+      motion.restart()
+      for (const stripe of stripes) stripe.reset()
+    },
+    dispose: motion.dispose,
+  }
 }

@@ -10,7 +10,7 @@ import { addPerfStage } from './perfStages.ts'
 import type { PlaybackHost as Host } from './sceneHost.js'
 import { bind } from '../hostBind.js'
 import { updateSunShadowFocus } from './sunShadow.js'
-import { activeMapSoftDepthMaterials, createParticleDepth } from '../particleDepth.js'
+import { createParticleDepth } from '../particleDepth.js'
 import { replayLab } from '../../testing/bridge.js'
 import { applyMapEffects, createMapEffectClock } from './mapEffectClock.js'
 import { mapMotionFor } from './mapMotion.js'
@@ -154,22 +154,15 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       const reflectionStarted = S.PERF ? performance.now() : 0;
       S.waterReflection.update(S.renderer, S.scene, S.camera, S.gpu);
       const mainStarted = S.PERF ? performance.now() : 0;
-      const muzzleDepth = S.battle.muzzleDepth();
-      const softParticles = activeMapSoftDepthMaterials([...animLayerMats, ...muzzleDepth.materials]);
-      if (softParticles.length) {
-        const ambientRoots = mapScenery?.children.filter(root => root.userData.mapAmbientEffect === true) ?? [];
-        if (muzzleDepth.materials.length) ambientRoots.push(muzzleDepth.root);
-        const shadowRoot = S.contactShadowCtl.handle()?.shadowRoot;
-        if (shadowRoot) ambientRoots.push(shadowRoot);
-        mapParticleDepth.capture(S.renderer, S.scene, S.camera, softParticles, ambientRoots);
-      } else {
-        mapParticleDepth.dispose();
-      }
-      const gpuMainStarted = S.gpu?.begin('main') ?? false;
-      try { S.renderer.render(S.scene, S.camera); } finally {
-        mapParticleDepth.unbind();
-        if (gpuMainStarted) S.gpu?.end();
-      }
+      const roots = mapScenery?.children.filter(root => root.userData.mapAmbientEffect === true) ?? [];
+      if (S.battle.muzzleRoot.children.length) roots.push(S.battle.muzzleRoot);
+      const { renderer, scene, camera } = S;
+      mapParticleDepth.render(renderer, scene, camera, roots, () => {
+        const gpuMainStarted = S.gpu?.begin('main') ?? false;
+        try { renderer.render(scene, camera); } finally {
+          if (gpuMainStarted) S.gpu?.end();
+        }
+      }, roots.length ? S.contactShadowCtl.handle()?.shadowRoot : null);
       const perfR0 = S.PERF ? performance.now() : 0;
       S.cameraRuntime.renderArmorHighlight();
       if (S.store.loadStage === 'first-frame' && !S.renderer.getContext?.()?.isContextLost?.()) {

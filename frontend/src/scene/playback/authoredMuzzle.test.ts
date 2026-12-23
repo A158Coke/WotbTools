@@ -40,10 +40,11 @@ it('loads a preset once and samples each active shot independently on replay tim
   expect(direction.distanceTo(ahead)).toBeCloseTo(0)
   fx.update(5.1)
   expect(fx.root.children).toHaveLength(1)
-  expect(fx.softMaterials()[0].uniforms.uTime.value).toBeCloseTo(.85)
+  const activeMaterial = () => (fx.root.children[0].children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material
+  expect(activeMaterial().uniforms.uTime.value).toBeCloseTo(.85)
   fx.clear()
   expect(fx.spawn('fire.glb', 10, 4, 4.1, point, ahead)).toBe(true)
-  expect(fx.softMaterials()[0].uniforms.uTime.value).toBeCloseTo(.1)
+  expect(activeMaterial().uniforms.uTime.value).toBeCloseTo(.1)
   fx.dispose()
   expect(fx.root.parent).toBeNull()
 })

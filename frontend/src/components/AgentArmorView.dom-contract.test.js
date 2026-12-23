@@ -166,8 +166,10 @@ describe('dolly-zoom world-overview scope guard', () => {
   it('逐帧推进外观和深度软化，并按车库边界伸展远裁剪面', () => {
     const loop = read('../scene/tankViewer/tankLoop.ts')
     const frame = loop.slice(loop.indexOf('function animate('), loop.indexOf('function destroy('))
-    expect(frame).toMatch(/S\.appearance\.show\(\);\s*S\.appearance\.captureAttachmentDepth\(S\.renderer, S\.camera\);/)
-    expect(frame.indexOf('captureAttachmentDepth')).toBeLessThan(frame.indexOf('S.renderer.render('))
+    expect(frame.indexOf('S.appearance.show();')).toBeGreaterThan(-1)
+    expect(frame.indexOf('S.appearance.renderScene(')).toBeGreaterThan(frame.indexOf('S.appearance.show();'))
+    expect(frame.indexOf('S.appearance.renderScene(')).toBeLessThan(frame.indexOf('S.renderer.clearDepth();'))
+    expect(frame).not.toContain('S.renderer.render(S.scene, S.camera)')
     expect(loop).toMatch(/far = S\.appearance\.garageFarPlane\(S\.camera, 30\);/)
   })
   it('worldOverviewMode 在每发重置，脱靶和地形爆炸进入轨迹视图', () => {

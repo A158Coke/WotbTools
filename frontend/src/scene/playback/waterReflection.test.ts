@@ -56,6 +56,8 @@ function fakeRenderer(width = 800, height = 600) {
     setRenderTarget,
     shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false },
     getRenderTarget: () => null,
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
     getDrawingBufferSize: (v: THREE.Vector2) => v.set(width, height),
   } as unknown as THREE.WebGLRenderer & { render: ReturnType<typeof vi.fn> }
 }
@@ -105,7 +107,7 @@ describe('Ultra water refraction', () => {
     expect(renderer.render).toHaveBeenCalledTimes(2)
     expect(renderer.render.mock.calls[0][1]).not.toBe(cam)
     expect(renderer.render.mock.calls[1][1]).toBe(cam)
-    expect(vi.mocked(renderer.setRenderTarget).mock.lastCall).toEqual([null])
+    expect(vi.mocked(renderer.setRenderTarget).mock.lastCall).toEqual([null, 0, 0])
     expect(renderer.shadowMap).toMatchObject({ enabled: true, autoUpdate: true, needsUpdate: false })
     expect(upgraded.visible).toBe(true)
     expect(upgraded.material.transparent).toBe(false)
@@ -201,9 +203,15 @@ describe('Ultra water refraction', () => {
   it('restores an explicitly requested main shadow update even if an offscreen render throws', () => {
     const mesh = waterMesh()
     const renderer = fakeRenderer()
+    const previousTarget = new THREE.WebGLRenderTarget(16, 16)
+    renderer.getRenderTarget = () => previousTarget
+    renderer.getActiveCubeFace = () => 3
+    renderer.getActiveMipmapLevel = () => 2
+    renderer.autoClear = false
     renderer.shadowMap.autoUpdate = false
     renderer.shadowMap.needsUpdate = true
     renderer.render.mockImplementation(() => {
+      expect(renderer.autoClear).toBe(true)
       expect(renderer.shadowMap.needsUpdate).toBe(false)
       throw new Error('failed offscreen pass')
     })
@@ -212,6 +220,9 @@ describe('Ultra water refraction', () => {
     expect(() => refl.update(renderer, sceneWith([mesh]),
       camera(new THREE.Vector3(0, 60, 40), new THREE.Vector3()))).toThrow('failed offscreen pass')
     expect(renderer.shadowMap).toMatchObject({ enabled: true, autoUpdate: false, needsUpdate: true })
+    expect(renderer.setRenderTarget).toHaveBeenLastCalledWith(previousTarget, 3, 2)
+    expect(renderer.autoClear).toBe(false)
+    previousTarget.dispose()
     expect(mesh.visible).toBe(true)
     refl.dispose()
   })

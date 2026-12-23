@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { withOffscreenPass } from '../offscreenPass.js'
 
 export const WATER_REFLECTION_SCALE = 0.5
 const CLIP_BIAS = 0.003
@@ -275,44 +276,38 @@ export function createWaterReflection({
         }
       }
       let refractionHidden: Set<THREE.Material> | undefined
-      const prevTarget = renderer.getRenderTarget()
-      const shadowMap = renderer.shadowMap
-      const { autoUpdate, needsUpdate } = shadowMap
       const refraction = refractionEnabled && [...materials].some((mat) => mat.uniforms.uHasRefractionProps?.value)
         ? ensureRefractionTarget(target.width, target.height) : null
       const activeTimer = timer?.begin('reflection') ? timer : null
       try {
         hide(meshes)
         hide(getExcludedRoots?.() ?? [])
-        // The main render owns shadow-map updates. Water passes sample the existing map.
-        shadowMap.autoUpdate = false
-        shadowMap.needsUpdate = false
-        renderer.setRenderTarget(target)
-        renderer.render(scene, virtualCamera)
-        if (refraction) {
-          hide(getRefractionExcludedRoots?.() ?? [])
-          // A translucent draw without depth would be composited here and again over the water.
-          const excludedMaterials = new Set<THREE.Material>()
-          refractionHidden = excludedMaterials
-          scene.traverseVisible(object => {
-            const material = (object as THREE.Mesh).material
-            const assigned = Array.isArray(material) ? material : (material ? [material] : [])
-            for (const mat of assigned) {
-              if (!mat?.visible || !mat.transparent || mat.depthWrite) continue
-              excludedMaterials.add(mat)
-              mat.visible = false
-            }
-          })
-          renderer.setRenderTarget(refraction)
-          renderer.render(scene, camera)
-        }
+        withOffscreenPass(renderer, () => {
+          renderer.autoClear = true
+          renderer.setRenderTarget(target)
+          renderer.render(scene, virtualCamera)
+          if (refraction) {
+            hide(getRefractionExcludedRoots?.() ?? [])
+            // A translucent draw without depth would be composited here and again over the water.
+            const excludedMaterials = new Set<THREE.Material>()
+            refractionHidden = excludedMaterials
+            scene.traverseVisible(object => {
+              const material = (object as THREE.Mesh).material
+              const assigned = Array.isArray(material) ? material : (material ? [material] : [])
+              for (const mat of assigned) {
+                if (!mat?.visible || !mat.transparent || mat.depthWrite) continue
+                excludedMaterials.add(mat)
+                mat.visible = false
+              }
+            })
+            renderer.setRenderTarget(refraction)
+            renderer.render(scene, camera)
+          }
+        })
       } finally {
-        shadowMap.autoUpdate = autoUpdate
-        shadowMap.needsUpdate = needsUpdate
         for (const [object, visible] of hidden) object.visible = visible
         if (refractionHidden) for (const mat of refractionHidden) mat.visible = true
         activeTimer?.end()
-        renderer.setRenderTarget(prevTarget)
       }
       for (const mat of materials) {
         mat.uniforms.uReflectionTex.value = target.texture

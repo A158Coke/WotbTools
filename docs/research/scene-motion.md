@@ -39,6 +39,23 @@
 - 荒原的雾曲线来自 [Agent 的动态属性导出](https://github.com/fanypcd/WoT-Blitz-Agent/blob/2969352/tools/export_map_dynamic_fog.py)，阶段剩余时间字段见 [PERIOD 解析](https://github.com/fanypcd/WoT-Blitz-Agent/blob/2969352/crates/replay-core/src/replay/combat/arena.rs#L478-L513)。用固定的 Agent v0.5.8 读取仓库内 4 份回放，均只有一条战斗阶段记录，剩余时间均为 420 秒。[雾测试](../../frontend/src/scene/playback/dynamicMapFog.test.ts) 用合成重发验证倒计时校正。原始时刻 30 秒开战，100 秒收到 315 秒剩余时间，此时雾曲线在第 105 秒，近远距为 −325 和 475，开战动作仍在第 70 秒。
 - Chrome WebGL 读回使用发布包的 18 条船只调度、荒原雾和光照参数，配合简化几何。第 12、17 秒分别触发两艘船，按 11.99、12、12、17、13、1 秒采样，9 列色块中残骸数依次为 0、1、1、2、1、0。使用上述倒计时输入，在视距约 150 米的黑色平面上按 29、30、99、100、115、100、99、29 秒采样，中心像素红色通道依次为 108、128、128、152、205、152、128、108。重复时刻的 RGBA 一致。检查未覆盖真实游戏几何、客户端逐帧输出或移动端性能。
 
+## 软粒子深度和条带验证
+
+在 `frontend` 运行 `pnpm run test:shader-check`。浏览器分别使用常规深度和对数深度，调用 [实际的软粒子渲染路径](../../frontend/src/scene/particleDepth.ts) 和 [精灵着色器](../../frontend/src/scene/playback/ambientSpriteShaders.ts)。[像素夹具](../../frontend/scripts/shader-check-particle-depth.js) 把纯白精灵放在黑色平面前，深度坡度取 2。两者间距为 0.5 时，红色通道按 `round(255 × (1 − exp(−2 × 0.5²)))` 应为 100，间距为 2 时应为 255。允许偏差为 1 个字节值。
+
+Windows 桌面 Chrome 的两种深度模式得到相同结果。每个样本完成后都确认采样器解绑，深度尺寸归零。
+
+| 采样状态 | 时间（秒） | 间距 | 深度预绘次数 | 红色通道 |
+| --- | ---: | ---: | ---: | ---: |
+| 触发前 | 0 | 0.5 | 0 | 0 |
+| 正常播放 | 1.5 | 0.5 | 1 | 100 |
+| 暂停时改变表面间距 | 1.5 | 2 | 1 | 255 |
+| 隐藏效果根节点 | 1.5 | 0.5 | 0 | 0 |
+| 有限播放结束 | 3 | 0.5 | 0 | 0 |
+| 倒带回有效区间 | 1.5 | 0.5 | 1 | 100 |
+
+[条带回归](../../frontend/src/scene/tankViewer/attachmentParticleStripes.test.ts) 使用带风力、阻力和预热的父发射器，交替从两个相机准备顶点。回到首个机位后对比索引数量与顶点坐标，并验证延迟、细节层级、停止、倒带和重播。该测试使用合成运动输入，未验证丢失的历史挂点姿态、原局随机数或真实设备的帧率。
+
 ## 复跑
 
 准备 Python 3.12、NumPy、Pillow、PyYAML、lz4，将上述 Agent 检出的 `tools` 加入 `PYTHONPATH`。在仓库根目录用 UTF-8 运行。发布目录按原路径存放 `version.json`、`manifest.json`、`index.json` 和 `{garage,camouflage,attachments,attachments/effects}/index.json`。先校验版本文件中的清单摘要及清单中的各索引摘要，再比较。

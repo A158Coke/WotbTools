@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { sampleHeightBlend } from './shader-check-height-blend.js'
+import { sampleParticleDepth } from './shader-check-particle-depth.js'
 import {
   makeLightmappedMaterial, makeBlendLayerMaterial, makeSkyMaterial,
   makeBillboardMaterial, makeBlendByAngleMaterial, makeSpeedtreeStaticMaterial, makeWaterMaterial,
@@ -276,7 +277,7 @@ try {
     raw: { fogColor: [1.006211, 0.869946, 0.597432, 1] },
   })
   if (!dynamicFog) throw new Error('Invalid dynamic fog fixture')
-  dynamicFog.update(0, [], 105)
+  dynamicFog.update({ sceneSeconds: 105, battleSeconds: 105 })
   function verifyFogPrograms(webgl, root) {
     for (const mesh of root.children) {
       const program = webgl.properties.get(mesh.material).currentProgram
@@ -455,6 +456,7 @@ ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh)
   waterLogScene.add(new THREE.Mesh(ultraWaterGeometry, makeUltraWater()))
   logRenderer.render(waterLogScene, camera)
   built.push('water(ULTRA WRO, logdepth)')
+  const particleDepth = [sampleParticleDepth(renderer), sampleParticleDepth(logRenderer)]
   const heightBlend = [
     { scenario: 'height-blend', samples: sampleHeightBlend(renderer) },
     { scenario: 'height-blend-scaled-logdepth', samples: sampleHeightBlend(logRenderer, true) },
@@ -475,7 +477,7 @@ ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh)
       fragmentLog: String((p.diagnostics.fragmentShader && p.diagnostics.fragmentShader.log) || '').slice(0, 3000),
     } : null,
   }))
-  window.__shaderCheck = { cases: built, programs, log, heightBlend, platform }
+  window.__shaderCheck = { cases: built, programs, log, heightBlend, particleDepth, platform }
 } catch (e) {
   window.__shaderCheck = { error: (e && e.stack) ? e.stack : String(e), log }
 }
