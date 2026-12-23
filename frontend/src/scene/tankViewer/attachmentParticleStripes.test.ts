@@ -230,7 +230,7 @@ describe('attachment particle stripes', () => {
     effect.dispose()
   })
 
-  it('replays a moving socket at each birth tick and restores the sampled skeleton', async () => {
+  it.each(['legacy', 'parentPath'])('replays a moving socket and restores the sampled skeleton (%s)', async kind => {
     const camera = new THREE.PerspectiveCamera()
     camera.position.z = 7
     camera.updateMatrixWorld()
@@ -239,7 +239,12 @@ describe('attachment particle stripes', () => {
       const joint = new THREE.Group()
       joint.name = 'socket'
       model.add(joint)
-      joint.userData.attachmentStripes = [{ ...stripe(), prewarm: 0, parent: null, offset: 0.25 }]
+      const base = { ...stripe(), prewarm: 0, parent: null, offset: 0.25 }
+      if (kind === 'legacy') joint.userData.attachmentStripes = [base]
+      else joint.userData.wotbPathStripes = { schema: 1, layers: [{
+        ...base, end: 3, duration: 3.7, repeatCount: 1, opacity: flat(1),
+        parentPath: Array.from({ length: 180 }, (_, i) => [0, i / 120, 0]),
+      }] }
       const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
       const effect = (await setupParticleEffects(model, parser))!
       const track = new THREE.VectorKeyframeTrack('socket.position', [0, 4], [0, 0, 0, 4, 0, 0])

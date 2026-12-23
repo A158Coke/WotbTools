@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { collectSupport, verifyRollout, verifySceneBindings } from './verify-attachment-rollout.mjs'
 
 const roots = []
+const render = vi.hoisted(() => vi.fn())
+vi.mock('./browser-attachment-rollout.mjs', () => ({ renderAttachments: render }))
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
@@ -66,6 +68,15 @@ it('checks the rollback manifest and every scene of a consolidated replacement',
   await expect(verifyRollout(root, candidate, 'both')).rejects.toThrow('Inventory mismatch')
   writeFileSync(join(candidate, 'parts/next.glb'), 'wrong file')
   await expect(run()).rejects.toThrow('Inventory mismatch')
+})
+
+it.each(['nested', 'paths'])('requires visible contributions at every %s sampling time', async kind => {
+  const { root, candidate } = fixture({ battle: { scene: 0 }, shoot: { scene: 1 } })
+  for (const [samples, changed, status] of [[3, 1, 'review'], [0, 0, 'review'], [3, 3, 'compatible']]) {
+    render.mockResolvedValueOnce({ noDraw: [], missingRates: [], nested: [], paths: [], history: [],
+      [kind]: [{ samples, changed }] })
+    expect((await verifyRollout(root, candidate, true)).status).toBe(status)
+  }
 })
 
 it('flags newly partial entries and refuses lost, ambiguous or misdirected selectors', async () => {

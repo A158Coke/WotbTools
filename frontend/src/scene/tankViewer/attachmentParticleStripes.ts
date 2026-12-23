@@ -252,7 +252,8 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
     else if (goal < tick) rewind(goal)
     cycle = nextCycle
     loop = loopStart
-    if (p.parentPath || !samplePose || tick === goal) {
+    // Baked keys are local displacements. Their host can still be animated.
+    if (!samplePose || tick === goal) {
       readOrigin()
       while (tick < goal) step(++tick * dt)
       return
