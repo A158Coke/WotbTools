@@ -71,6 +71,34 @@ function makeRuntime(vehicles: RuntimeVehicle[], opts: { treadOn?: boolean; anis
 
 const flushAttach = () => new Promise((r) => setTimeout(r, 0))
 
+it('keeps the post-teleport anchor identical at an exact checkpoint boundary', async () => {
+  const run = async (times: number[]) => {
+    const vehicle = makeVehicle(1)
+    const { rt, setT, deps } = makeRuntime([vehicle])
+    deps.vehicles.posAt = (_v, t, out) => out.set(3 * t + (t >= 5 ? 5 : 0), 0, 0)
+    rt.attachVehicle(vehicle)
+    await flushAttach()
+    for (const t of times) {
+      setT(t)
+      rt.updateTrails()
+    }
+    const geo = vehicle.treadMesh!.geometry
+    const state = vehicle.trail!
+    const colors = geo.getAttribute('color').array
+    const positions = geo.getAttribute('position').array
+    const active = []
+    for (let i = 0; i < colors.length; i += 4) {
+      if (colors[i + 3] > 0) active.push([colors[i + 3], ...positions.slice(i / 4 * 3, i / 4 * 3 + 3)])
+    }
+    rt.dispose()
+    return { state, active }
+  }
+  const reference = await run([6])
+  expect(reference.active.length).toBeGreaterThan(0)
+  expect(await run([12, 6])).toEqual(reference)
+  expect(await run([4.9, 5, 5, 6])).toEqual(reference)
+})
+
 it('restores visible stamp buffers after ring wrap, visibility gaps and a start time correction', async () => {
   const vehicle = makeVehicle(1)
   const { rt, setT, deps } = makeRuntime([vehicle])

@@ -25,6 +25,7 @@ export interface BattleRuntimeDeps {
   getData(): BattleRuntimeData | null
   getT(): number
   playing?(): boolean
+  muzzleVisibleAt?(v: RuntimeVehicle, time: number): boolean
   getScene(): Scene | null
   getCamera(): PerspectiveCamera
   getViewportHeight(): number
@@ -167,7 +168,10 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
   let hasAuthoredPose = false;
   function muzzleAt(v: RuntimeVehicle | undefined, t: number, from: THREE.Vector3, dir: THREE.Vector3) {
     hasAuthoredPose = false;
-    const parts = v && v.group.visible && v.glb && v.glb.visible ? v.glbParts : null;
+    // The host has already posed the vehicle at the target time. Its visible
+    // flags cannot tell us whether the shooter was visible when it fired.
+    const visible = v?.glb && (deps.muzzleVisibleAt?.(v, t) ?? (v.group.visible && v.glb.visible));
+    const parts = visible ? v.glbParts : null;
     if (v && parts) {
       deps.vehicles.poseGlbRig(v, t, deps.vehicles.posAt(v, t, _firePos));
       v.glb!.updateMatrixWorld(true);

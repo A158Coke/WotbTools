@@ -292,9 +292,11 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
       pendL.push({ x: tmpV.x - rx * hwL, z: tmpV.z - rz * hwL, t: tt, yaw });
       pendR.push({ x: tmpV.x + rx * hwR, z: tmpV.z + rz * hwR, t: tt, yaw });
     };
-    pushPoint(t0);
     const START = deps.getStart();
     const k0 = Math.round((t0 - START) / GRID_DT);
+    // A completed slice owns its right endpoint, including the first
+    // anchor after a teleport. Never re-feed it on checkpoint restoration.
+    if (k0 === 0) pushPoint(t0);
     const kEnd = Math.floor((deps.getT() - START) / GRID_DT + 1e-9);
     let fedTo = t0;
     for (let k = Math.max(0, k0); k < kEnd; k++) {
@@ -306,9 +308,11 @@ export function createTreadRuntime(deps: TreadRuntimeDeps): TreadRuntimeHandle {
         flush();
         resetTrailState(tr.L);
         resetTrailState(tr.R);
+        pushPoint(tB2);
       } else {
         const nSub = Math.min(6, Math.max(1, Math.ceil(segLen / 0.6)));
-        for (let s = 1; s <= nSub; s++) pushPoint(tA2 + (GRID_DT * s) / nSub);
+        for (let s = 1; s < nSub; s++) pushPoint(tA2 + (GRID_DT * s) / nSub);
+        pushPoint(tB2);
       }
       fedTo = tB2;
       // Commit only complete five-second blocks on the original sample grid.

@@ -175,3 +175,43 @@ it('restores only live authored muzzle particles with the original shot id and a
     spy.mockRestore()
   }
 })
+
+it.each([true, false])('keeps the fire-time muzzle cutoff when shooter visibility changes (%s)', visibleAtFire => {
+  const { deps } = makeDeps()
+  const shot = { ...DATA.shots[0], flight_secs: 1, to: [0, 1, 20] as [number, number, number] }
+  const data = { ...DATA, shots: [shot] }
+  deps.getData = () => data
+  const vehicle = deps.vehicles.vehicleByEid(7)!
+  const root = new THREE.Group()
+  const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 4), new THREE.MeshBasicMaterial())
+  barrel.position.set(0, 1, 2)
+  root.add(barrel)
+  Object.assign(vehicle, { group: new THREE.Group(), glb: root, glbParts: { gunNodes: [barrel] } })
+  deps.muzzleVisibleAt = (_, time) => time < 10.25 ? visibleAtFire : !visibleAtFire
+  deps.vehicles.poseGlbRig = (_vehicle, time) => { root.position.z = (time - 10) * 2 }
+  const battle = createBattleRuntime(deps)
+  const trail = vi.spyOn(battle.ensureBattleFx(), 'setTrail')
+  const sample = (time: number, restore = false) => {
+    deps.getT = () => time
+    root.visible = vehicle.group.visible = deps.muzzleVisibleAt!(vehicle, time)
+    deps.vehicles.poseGlbRig(vehicle, time, vehicle.group.position)
+    if (restore) {
+      battle.clearEffects()
+      battle.resetShotsTo(1)
+      battle.restoreShots(time)
+    }
+    battle.advanceShotsTo(time)
+    battle.flushMuzzles()
+    battle.updateTracers()
+    return trail.mock.calls.at(-1)?.[1].z
+  }
+  sample(10)
+  const continuous = sample(10.5)
+  expect(continuous).toBe(visibleAtFire ? 4 : 0)
+  expect(sample(10.5, true)).toBe(continuous)
+  expect(root.position.z).toBe(1)
+  expect(root.visible).toBe(!visibleAtFire)
+  battle.dispose()
+  barrel.geometry.dispose()
+  barrel.material.dispose()
+})

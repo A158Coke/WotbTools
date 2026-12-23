@@ -215,6 +215,8 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
   const battle = createBattleRuntime({
     bindMuzzleFog: mapWorld.bindDynamicFog,
     playing: () => S.PLAYING,
+    muzzleVisibleAt: (v, time) => !labels.classIconsVisible()
+      && (S.visibleAt(v, time) || S.sceneLifeAt(v, time)?.lifeState === 'DESTROYED'),
     getData: () => S.DATA,
     getT: () => S.T,
     getScene: () => S.scene ?? null,
