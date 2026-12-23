@@ -11,26 +11,88 @@ function isolate({ part, file, scene }) {
   return mount
 }
 
-async function renderPart(renderer, sample) {
+function instance(sample) {
   const scene = new THREE.Scene()
   const tank = new THREE.Group()
   const anchor = new THREE.Group()
   anchor.name = sample.part.anchor ?? ''
   tank.add(anchor)
   scene.add(tank, new THREE.HemisphereLight(0xffffff, 0xffffff, 1))
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 150)
   const host = createAppearanceScene({
     getScene: () => scene, getTank: () => tank, getTankId: () => 1,
     paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: root => disposeObject3D(root),
   })
+  const select = () => host.select({
+    tankId: 1, garage: null, paint: null, attachmentState: sample.state,
+    attachment: { key: 'probe', names: {}, placements: { 1: { parts: [isolate(sample)] } } },
+  })
+  return { scene, host, select }
+}
+
+// Compare only indexed vertices in the active draw range. Trailing buffer
+// capacity can contain the previous frame and is never submitted to the GPU.
+function snapshot(scene) {
+  const values = []
+  let indices = 0
+  scene.traverse(node => {
+    if (node.material?.name !== 'AttachmentParticleStripe') return
+    const { index, attributes, drawRange } = node.geometry
+    values.push(drawRange.count)
+    indices += drawRange.count
+    for (let i = 0; i < drawRange.count; i++) {
+      for (const key of ['position', 'ribbonUv', 'ribbonColor']) {
+        const attr = attributes[key]
+        const start = index.array[i] * attr.itemSize
+        for (let j = 0; j < attr.itemSize; j++) values.push(attr.array[start + j])
+      }
+    }
+  })
+  if (!values.every(Number.isFinite)) throw new Error('条带顶点包含非有限数值')
+  return { values, indices }
+}
+
+async function compareHistory(renderer, sample, reference, camera, label) {
+  const other = instance(sample)
+  const frame = (view, time) => {
+    view.host.show(time)
+    view.host.renderScene(renderer, camera)
+    return snapshot(view.scene)
+  }
+  try {
+    const result = await other.select()
+    if (result.attachment === 'error') throw new Error('第二个实例加载失败 ' + label)
+    other.host.show(0)
+    for (let tick = 1; tick < 150; tick++) reference.host.show(tick / 60)
+    const expected = frame(reference, 2.5)
+    const compare = ({ values }) => {
+      if (values.length !== expected.values.length || values.some((v, i) => v !== expected.values[i])) {
+        throw new Error('跳转后条带顶点不一致 ' + label)
+      }
+    }
+    compare(frame(other, 2.5))
+    other.host.show(3.75)
+    compare(frame(other, 2.5))
+    const alternate = camera.clone()
+    alternate.position.x += 1
+    alternate.updateMatrixWorld()
+    other.host.renderScene(renderer, alternate)
+    compare(frame(other, 2.5))
+    compare(frame(reference, 2.5))
+    return { file: sample.file, scene: sample.scene, state: sample.state, indices: expected.indices }
+  } finally {
+    other.host.dispose()
+  }
+}
+
+async function renderPart(renderer, sample) {
+  const view = instance(sample)
+  const { host, scene } = view
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 150)
   const { file, state, clips } = sample
   const label = file + '#' + (sample.scene ?? 'default')
   try {
-    const result = await host.select({
-      tankId: 1, garage: null, paint: null, attachmentState: state,
-      attachment: { key: 'probe', names: {}, placements: { 1: { parts: [isolate(sample)] } } },
-    })
-    host.show()
+    const result = await view.select()
+    host.show(0)
     scene.updateMatrixWorld(true)
     const layer = scene.children[2]
     const model = layer?.children[0]?.children[0]
@@ -45,9 +107,20 @@ async function renderPart(renderer, sample) {
     const span = Math.max(0.5, bounds.getSize(new THREE.Vector3()).length())
     camera.position.copy(center).addScaledVector(new THREE.Vector3(1, 0.5, 1), span * 1.3)
     camera.lookAt(center)
+    camera.updateMatrixWorld()
     host.renderScene(renderer, camera)
+    const draws = renderer.info.render.calls
+    let history
+    if (snapshot(scene).values.length) {
+      // Keep the first-frame framing above. A close view can disable the
+      // entire ribbon LOD, so exercise history from a separate mid-range view.
+      camera.position.copy(center).add(new THREE.Vector3(4, 2, 4))
+      camera.lookAt(center)
+      camera.updateMatrixWorld()
+      history = await compareHistory(renderer, sample, view, camera, label)
+    }
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
-    return { file, state, scene: sample.scene, partial: result.attachment === 'unsupported', draws: renderer.info.render.calls }
+    return { file, state, scene: sample.scene, partial: result.attachment === 'unsupported', draws, history }
   } finally {
     host.dispose()
     if (scene.children.length !== 2) throw new Error('卸载后仍有残留 ' + label)
@@ -59,7 +132,20 @@ export async function renderPreviews(samples) {
   renderer.setSize(128, 128)
   const results = []
   try {
-    for (const sample of samples) results.push(await renderPart(renderer, sample))
+    // Populate the renderer's shared DFG lookup texture before measuring
+    // per-model allocations. The probe mesh itself owns no retained resources.
+    const warmup = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 3
+    renderer.render(new THREE.Scene().add(warmup), camera)
+    disposeObject3D(warmup)
+    for (const sample of samples) {
+      const { textures, geometries } = renderer.info.memory
+      results.push(await renderPart(renderer, sample))
+      if (textures !== renderer.info.memory.textures || geometries !== renderer.info.memory.geometries) {
+        throw new Error('卸载后纹理或几何体计数未恢复 ' + sample.file)
+      }
+    }
     return results
   } finally {
     renderer.dispose()

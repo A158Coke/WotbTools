@@ -302,20 +302,24 @@ CORS 未覆盖 `http://localhost:*`，本地 dev 直连该 origin 时 GLB/JSON �
 
 按数据集分批启用挂件前，先上线能读取两种入口的消费端。保留原发布的完整索引和对象。对每个拟切换的数据集单独核对以下两份输入。
 
-- 回退基线目录包含已核实发布身份的 `version.json`、`manifest.json` 和 `attachments/index.json`。检查清单摘要、索引摘要和旧文件的清单引用。该检查不回读旧包的每份 GLB。
+- 回退基线目录包含已核实发布身份的 `version.json`、`manifest.json` 和 `attachments/index.json`。检查清单摘要、索引摘要和旧文件的清单引用。默认只查旧包引用。双包检查还需要旧包原始的 `attachments/parts/`。
 - 候选目录是 Agent 导出的 `attachments` 目录，包含 `inventory.json`、`index.json` 和 `parts/`。保留导出的原始字节。检查索引与所有引用的 GLB 摘要、装配位置、已有状态及变体、场景与动画的归属。
 
-用 Node 24 和已安装依赖的 `frontend` 在仓库根目录运行。加 `--browser` 时需要本机 Chrome 或 Chromium。
+用 Node 24 和已安装依赖的 `frontend` 在仓库根目录运行。两种浏览器模式都需要本机 Chrome 或 Chromium。
 
 ```sh
 node frontend/scripts/verify-attachment-rollout.mjs /path/to/previous-dataset /path/to/candidate/attachments --browser
+node frontend/scripts/verify-attachment-rollout.mjs /path/to/previous-dataset /path/to/candidate/attachments --compare-browser
 ```
 
-退出码 1 表示输入、兼容性检查或浏览器执行失败。退出码 2 表示报告为 `review`，需核对新增的部分支持标记和浏览器首帧零绘制记录。退出码 0 表示所选检查通过。命令只做本地验证，不上传文件或改动版本目录。
+`--browser` 只渲染候选。`--compare-browser` 额外按旧发布清单核对每份回退 GLB 的大小、摘要、场景和动画归属，再分开渲染两包。两份报告分别位于 `rollback.rendering` 和 `rendering`。相同相对路径可能对应不同字节，禁止把两包放进同一个目录。
+
+退出码 1 表示输入、兼容性检查或浏览器执行失败。退出码 2 表示报告为 `review`，需核对新增的部分支持标记、首帧零绘制或条带采样无有效索引的记录。退出码 0 表示所选检查通过。命令只做本地验证，不上传文件或改动版本目录。
 
 - `newPartial` 按挂点统计原有入口从完整支持变为部分支持的次数。旧部件没有状态时，以旧默认入口与候选各可选状态逐一比较，不重复计算默认入口。装配级 `partial: true` 对整套生效，状态级布尔值优先于部件级标记。
 - `addedPartial` 统计新增挂点或原有状态列表之外新增的受限状态。两组任一非空均需复核。已存在且未变化的部分支持不计入这两组。
 - 浏览器按文件和场景去重，在合成挂点上单独加载每个部件，逐个指定变体并显式展示车库专用部件。此步骤不验证车辆所有模块组合、完整车库或真实命中。
+- 按场景检查卸载后渲染器统计的几何体和纹理数是否恢复。对包含条带的场景，`history` 记录中距离机位的绘制索引数。脚本按相同目标时刻核对两个实例在连续播放、前跳、倒带和换相机后的条带顶点。空索引需要检查细节层级和发射时间。两包分别检查各自的时序一致性，画面等价仍须人工确认。
 
 核对[验证记录](../research/scene-motion.md#挂件资源包切换与回退)和产品验收结果后，按已有资产发布流程切换已验收的数据集。索引和 GLB 必须属于同一份发布。回退时将对应数据集恢复到保留的旧发布，重新打开查看器并核对版本、状态列表、播放和卸载。不要单独替换某个共享 GLB 或让两个版本同时驱动同一部件。
 

@@ -19,7 +19,7 @@ type Binding = { texture: THREE.Texture; scroll: TextureScroll }
 // neighbouring parts never pick up this texture's scrolling offset.
 type Swap = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>; original: THREE.Material; material: THREE.Material }
 export type Motion = { update(now: number): void; dispose(): void }
-type RestartableMotion = Motion & { restart(): void }
+type RestartableMotion = Motion & { restart(): void; sample(elapsed: number): void }
 
 const pair = (value: unknown): value is [number, number] =>
   Array.isArray(value) && value.length === 2 && value.every(item => Number.isFinite(item))
@@ -122,16 +122,19 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
   const start = model.userData.wotbAttachmentLoopStart
   const loopStart = !scheduled && !once.size && typeof start === 'number' && start >= 0 && start < duration ? start : null
   let begin: number | undefined
+  function sample(elapsed: number) {
+    const seconds = loopStart !== null && elapsed >= duration
+      ? loopStart + (elapsed - duration) % (duration - loopStart) : elapsed
+    for (const apply of samples) apply(seconds)
+    mixer.update(0)
+  }
   return {
+    sample,
     restart() { begin = undefined },
     update(now) {
       if (!Number.isFinite(now)) return
       begin ??= now
-      const elapsed = now - begin
-      const seconds = loopStart !== null && elapsed >= duration
-        ? loopStart + (elapsed - duration) % (duration - loopStart) : elapsed
-      for (const sample of samples) sample(seconds)
-      mixer.update(0)
+      sample(now - begin)
     },
     dispose() {
       mixer.stopAllAction()

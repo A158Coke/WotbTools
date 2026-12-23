@@ -169,6 +169,15 @@ type Trail = {
   completed: boolean
 }
 
+type Checkpoint = { tick: number; births: number; serial: number; trails: Trail[] }
+
+function checkpoint(tick: number, births: number, serial: number, trails: Trail[]): Checkpoint {
+  return { tick, births, serial, trails: trails.map(trail => ({
+    ...trail, position: trail.position.clone(), speed: trail.speed.clone(),
+    points: trail.points.map(point => ({ ...point, position: point.position.clone() })),
+  })) }
+}
+
 function trailAt(p: Stripe, serial: number, time: number) {
   const parent = p.parent
   const orbit = direction(vanDerCorput(serial + 1, 3) * Math.PI * 2, vanDerCorput(serial + 1, 5) * 2 - 1)
@@ -276,6 +285,8 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
   mesh.userData.attachmentParticleSortOrigin = new THREE.Vector3().setFromMatrixPosition(mesh.matrix)
   let tick = 0, serial = 0, births = 0, cycle = -1
   let trails: Trail[] = []
+  const history: Checkpoint[] = []
+  let loop = 0
   const scratch = new THREE.Vector3(), along = new THREE.Vector3(), across = new THREE.Vector3(),
     origin = new THREE.Vector3(), head = new THREE.Vector3(), forward = new THREE.Vector3()
   const originQuat = new THREE.Quaternion(), originScale = new THREE.Vector3()
@@ -285,6 +296,7 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
 
   function reset() {
     tick = 0; serial = 0; births = 0; trails = []; cycle = -1
+    history.length = 0
     geometry.setDrawRange(0, 0)
   }
 
@@ -326,9 +338,32 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
     return !trail.completed || trail.points.length > 0
   }
 
-  // Advance emitter history after the host has sampled its skeleton. Neither
-  // the active camera nor the number of draw passes changes the simulation.
-  function advance() {
+  function rewind(goal: number) {
+    while (history.length && history.at(-1)!.tick > goal) history.pop()
+    // Consume the snapshot so simulation never mutates a retained checkpoint.
+    const saved = history.pop()
+    if (saved) ({ tick, births, serial, trails } = saved)
+    else reset()
+  }
+
+  function readOrigin() {
+    // The stripe has a fixed local matrix, but its parent joint can move.
+    mesh.matrixWorldNeedsUpdate = true
+    mesh.updateWorldMatrix(true, false)
+    mesh.matrixWorld.decompose(origin, originQuat, originScale)
+  }
+
+  function step(time: number) {
+    emit(time)
+    trails = trails.filter(trail => updateTrail(trail, time))
+    // Retain at most six seconds of checkpoints. Dense emitters can always
+    // replay from an earlier tick instead of retaining an unbounded copy.
+    if (tick % 60 || trails.reduce((n, t) => n + 1 + t.points.length, 0) > 2048) return
+    if (history.length === 6) history.shift()
+    history.push(checkpoint(tick, births, serial, trails))
+  }
+
+  function advance(samplePose?: (elapsed: number) => void, loopStart = 0) {
     const elapsed = material.uniforms.uTime.value - p.offset + p.prewarm
     if (!finite(elapsed) || elapsed < p.prewarm || (p.repeatCount && elapsed >= p.duration * p.repeatCount)) {
       reset()
@@ -337,14 +372,28 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
     const nextCycle = Math.floor(elapsed / p.duration)
     now = elapsed - nextCycle * p.duration
     const goal = Math.floor(now / dt)
-    if (nextCycle !== cycle || goal < tick) reset()
+    if (nextCycle !== cycle || loop !== loopStart) reset()
+    else if (goal < tick) rewind(goal)
     cycle = nextCycle
-    mesh.updateWorldMatrix(true, false)
-    mesh.matrixWorld.decompose(origin, originQuat, originScale)
-    for (; tick < goal; ) {
-      const time = ++tick * dt
-      emit(time)
-      trails = trails.filter(trail => updateTrail(trail, time))
+    loop = loopStart
+    if (!samplePose || tick === goal) {
+      readOrigin()
+      while (tick < goal) step(++tick * dt)
+      return
+    }
+    // Prewarm before the first available pose holds that pose. Render and
+    // sibling particle layers must always see the caller's target time.
+    const start = cycle * p.duration + p.offset - p.prewarm
+    try {
+      while (tick < goal) {
+        const time = ++tick * dt
+        samplePose(loopStart + Math.max(0, start + time))
+        readOrigin()
+        step(time)
+      }
+    } finally {
+      samplePose(loopStart + material.uniforms.uTime.value)
+      readOrigin()
     }
   }
 

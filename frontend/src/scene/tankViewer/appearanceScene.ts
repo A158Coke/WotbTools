@@ -200,7 +200,7 @@ export function createAppearanceScene(deps: {
         },
         restart() { begin = undefined; particles?.restart(); skeleton?.restart() },
         update(now: number) {
-          begin ??= now; skeleton?.update(now); particles?.update(now)
+          begin ??= now; skeleton?.update(now); particles?.update(now, skeleton?.sample)
           const elapsed = now - begin
           motion?.update(elapsed); applyVisibility(elapsed)
           const hideAt = skin.userData.wotbAttachmentHideAt
@@ -268,9 +268,8 @@ export function createAppearanceScene(deps: {
       },
     }
   }
-  function show() {
+  function show(now = performance.now() / 1000) {
     const visual = deps.paintAllowed()
-    const now = performance.now() / 1000
     paint.show(visual, now)
     attachment.show(visual, now)
     const showGarage = deps.garageAllowed()
@@ -387,11 +386,11 @@ export function createAppearanceScene(deps: {
         const inactive = loaded.flatMap(part => part.inactive)
         let motion: Motion | null = null
         let effects: ParticleEffects[] = []
-        let skeletons: NonNullable<ReturnType<typeof setupAttachmentAnimation>>[] = []
+        const animations: { skeleton: ReturnType<typeof setupAttachmentAnimation>; effect: ParticleEffects | null }[] = []
         let applyVisibility!: ReturnType<typeof setupCosmeticVisibility>
         let layer: Layer | null = null
         const rollback = () => {
-          skeletons.forEach(animation => animation.dispose())
+          animations.forEach(({ skeleton }) => skeleton?.dispose())
           motion?.dispose()
           effects.forEach(effect => effect.dispose())
           if (layer) layer.dispose()
@@ -404,9 +403,10 @@ export function createAppearanceScene(deps: {
           effects = settled.flatMap(entry => entry.status === 'fulfilled' && entry.value ? [entry.value] : [])
           const failed = settled.find(entry => entry.status === 'rejected')
           if (failed) throw failed.reason
-          skeletons = loaded.flatMap(({ model, animations }) => {
-            const animation = setupAttachmentAnimation(model, animations)
-            return animation ? [animation] : []
+          loaded.forEach(({ model, animations: clips }, index) => {
+            const result = settled[index]
+            const effect = result.status === 'fulfilled' ? result.value : null
+            animations.push({ skeleton: setupAttachmentAnimation(model, clips), effect })
           })
           applyVisibility = setupCosmeticVisibility(scene)
           if (!isCurrent()) { rollback(); return null }
@@ -441,8 +441,10 @@ export function createAppearanceScene(deps: {
               }
             }
             applyVisibility(now - begin)
-            skeletons.forEach(animation => animation.update(now))
-            effects.forEach(effect => effect.update(now))
+            for (const { skeleton, effect } of animations) {
+              skeleton?.update(now)
+              effect?.update(now, skeleton?.sample)
+            }
           },
           dispose: rollback,
         }, partial: attachmentPartial(parts, state, placement.partial) }
