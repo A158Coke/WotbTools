@@ -71,6 +71,7 @@
 
 - **同一战斗时钟**：播放条、顶栏计时与 Details 都以开战（canonical `clock.startRaw`）为 0、总长 `durationSec`；同一时刻在 2D / 3D 显示同一个时间。顶栏计时是已过时间，不是游戏内剩余倒计时。
 - **2D**：`currentTime` 是 battle-relative 秒；所有 canonical 查询、事件、标记、炮线与 Details 都用这一时间。拖动、事件行跳转、±5s、倍速都只改变这一时钟。
+- **3D 跳转检查点**。每个回放会话按同一目标时刻定位射击、光迹到期、伤害、击毁、比分、地图破坏和战斗倒计时。游标越过该时刻的全部同刻事件，击杀列表只回填最近六条。动画和粒子按各自时间域采样，旧会话的待渲染状态不能覆盖新会话。更换权威死亡记录或地图破坏记录后，下次跳转会重新编译检查点。详见[回放联调记录](../research/scene-motion.md#会话级检查点与动作链)。
 - **3D**：战斗时间轴 `[START, END]` 由场景引擎唯一持有（发布为 `store.startTime` / `store.duration`）；会话从开战时刻开始，`seekTo` / `seekBy`（±5）/ `seekFraction`、进度比例与自动停止全部夹在里面，准备 / 倒计时阶段回不去。时钟来源按优先级：工作台 canonical clock（`Replay3DPane` 在 canonical 就绪 / 失败 / 换会话时经 `setBattleClock` 交给引擎，引擎重定范围并把当前 T 夹回去、越过新终点即停播）→ 场景按同一 `resolveReplayClock` 从自身 periods 推出的时钟 → 数据范围（`t_start` → `battleEnd.js`）。
 - **时长契约**（`TimelineClockResolver.resolveDurationSec`）：playback `durationSec` 四优先级 = battle_results root5 `settlementDurationSec`（finite > 0，权威）→ `RoundFinishedEvent`（method4 / AFTERBATTLE）rawClock − battle 开始 rawClock（finite > 0）→ `battle.durationS`（无 settlement 时即 `meta.json#battleDuration`，不可靠，常比真实战斗长）→ 最后有限事件时刻；前三档均 cap 420s。round-finished 严格优先于 meta，因此 meta 偏长时进度条按真实结束时刻收尾。全部 event / interval / wire 时间字段由 producer 保证为 finite 且位于 `[0, durationSec]`。
 - **显示格式**：`formatClock` 先对总秒数统一取整再分解分钟/秒（杜绝 59.6s 显示为 00:60）；3D 的绝对时间轴由 `PlaybackTransport` 统一换算为「已播放 / 总时长」，从 00:00 起算。

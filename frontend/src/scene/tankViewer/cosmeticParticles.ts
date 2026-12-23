@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { buildAmbientParticles } from '../playback/ambientParticles.js'
+import { nestedRateCounts } from '../playback/ambientParticleSchema.js'
 import { buildAmbientSprites } from '../playback/ambientSprites.js'
 import { buildAttachmentMeshParticles } from './attachmentMeshParticles.js'
 import { buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
@@ -31,10 +32,17 @@ export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number 
   }
 }
 
+function missingNestedRates(target: THREE.Object3D, group: THREE.Group) {
+  const data = target.userData.wotbNestedRates
+  if (data === undefined) return false
+  const { expected, invalid } = nestedRateCounts(data)
+  return invalid > 0 || expected !== group.children.filter(mesh => mesh.userData.nestedRate).length
+}
+
 export async function setupParticleEffects(model: THREE.Object3D, parser: Awaited<ReturnType<GLTFLoader['loadAsync']>>['parser']) {
   const targets: THREE.Object3D[] = []
   model.traverse(node => {
-    if (Array.isArray(node.userData.ambientParticles) || Array.isArray(node.userData.ambientSprites)
+    if (node.userData.wotbNestedRates !== undefined || Array.isArray(node.userData.ambientParticles) || Array.isArray(node.userData.ambientSprites)
         || Array.isArray(node.userData.ambientMeshParticles) || Array.isArray(node.userData.attachmentStripes)) targets.push(node)
   })
   const layers = await Promise.all(targets.map(async target => {
@@ -46,16 +54,18 @@ export async function setupParticleEffects(model: THREE.Object3D, parser: Awaite
     ])
     const built = [particles, sprites, meshes, ribbons].filter(effect => effect.materials.length)
     for (const effect of built) target.add(effect.group)
-    return { built, stripes: ribbons.stripes }
+    return { built, stripes: ribbons.stripes, partial: missingNestedRates(target, particles.group) }
   }))
   const active = layers.flatMap(layer => layer.built)
   const stripes = layers.flatMap(layer => layer.stripes)
-  if (!active.length) return null
+  const partial = layers.some(layer => layer.partial)
+  if (!active.length && !partial) return null
   const cycle = model.userData.wotbAttachmentParticleLoop
   const motion = particleMotion(active.flatMap(effect => effect.materials),
     typeof cycle === 'number' && Number.isFinite(cycle) && cycle > 0 ? cycle : null)
   return {
     roots: active.map(effect => effect.group),
+    partial,
     update(now: number, samplePose?: (elapsed: number) => void) {
       const loopStart = motion.update(now)
       for (const stripe of stripes) stripe.advance(samplePose, loopStart)

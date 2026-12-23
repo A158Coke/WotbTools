@@ -172,6 +172,26 @@ function hasHiddenInstance(im: THREE.InstancedMesh): boolean {
 }
 
 describe('updateDestructibles：逐实例矩阵倒伏 + 倒带复位 + needsUpdate 按帧合并（行为）', () => {
+  it('restores intact and broken slots together at the exact checkpoint time', async () => {
+    const intact = new THREE.Matrix4().makeTranslation(5, 1, 2)
+    const broken = new THREE.Matrix4().makeTranslation(6, 2, 3)
+    const states = [{ prop: 1, clock: 10 }, { prop: 1, clock: 20 }]
+    const { handle, mesh } = makeWorldWithDestruct(states)
+    Object.assign(states[0], { intactSlots: [{ mesh, idx: 0, base: intact }],
+      deadSlots: [{ mesh, idx: 1, base: broken }] })
+    await handle.loadMapImage()
+    for (const [time, cursor] of [[21, 2], [10, 1], [9, 0], [10, 1]]) {
+      handle.restoreDestruction(time, cursor)
+      handle.updateDestructibles(time)
+      expect(handle.destruct()?.ptr).toBe(cursor)
+      const visible = new THREE.Matrix4(), hidden = new THREE.Matrix4()
+      mesh.getMatrixAt(cursor ? 1 : 0, visible)
+      mesh.getMatrixAt(cursor ? 0 : 1, hidden)
+      expect(visible.equals(cursor ? broken : intact)).toBe(true)
+      expect(hidden.elements[13]).toBeLessThan(-1e5)
+    }
+  })
+
   function makeWorldWithDestruct(states: unknown[]) {
     const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), states.length)
     const { handle, deps } = makeMapWorld()

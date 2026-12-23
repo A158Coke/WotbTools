@@ -246,7 +246,8 @@ export function createAppearanceScene(deps: {
             active.attach()
           }
           active.restart()
-          return preview.partial || skin.userData.wotbCosmeticsPartial === true ? 'unsupported' : undefined
+          return preview.partial || value.effects.some(effect => effect.partial)
+            || skin.userData.wotbCosmeticsPartial === true ? 'unsupported' : undefined
         }).catch(() => {
           if (requested !== preview) return undefined
           requested = undefined
@@ -447,7 +448,7 @@ export function createAppearanceScene(deps: {
             }
           },
           dispose: rollback,
-        }, partial: attachmentPartial(parts, state, placement.partial) }
+        }, partial: effects.some(effect => effect.partial) || attachmentPartial(parts, state, placement.partial) }
       })])
     } else attachment.clear()
     const results: AppearanceResult = {}

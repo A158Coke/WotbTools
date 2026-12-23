@@ -69,8 +69,8 @@ export interface LabelsRuntimeDeps {
 
 export interface LabelsRuntimeHandle {
   advanceKills(): void
-  rebuildFeed(): void
-  resetScore(): void
+  rebuildFeed(next: number): void
+  resetScore(frame?: import('./sceneCheckpoints.js').SceneCheckpoint): void
   updateScore(): void
   buildRoster(): void
   updateRoster(): void
@@ -360,8 +360,8 @@ export function createLabelsRuntime(deps: LabelsRuntimeDeps): LabelsRuntimeHandl
   return {
     reloadStateAt: (eid: number, t: number, size?: number) => reloadStateAt(eid, t, size),
     advanceKills: () => hudFeed.advanceKills(),
-    rebuildFeed: () => hudFeed.rebuildFeed(),
-    resetScore: () => hudFeed.resetScore(),
+    rebuildFeed: hudFeed.rebuildFeed,
+    resetScore: hudFeed.resetScore,
     updateScore: () => hudFeed.updateScore(),
     buildRoster: () => hudFeed.buildRoster(),
     updateRoster: () => hudFeed.updateRoster(),
