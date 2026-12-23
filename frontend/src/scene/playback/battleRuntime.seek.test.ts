@@ -1,3 +1,5 @@
+import * as THREE from 'three'
+import * as muzzleModule from './authoredMuzzle.js'
 import { describe, expect, it, vi } from 'vitest'
 import { createBattleRuntime } from './battleRuntime.js'
 import type { BattleRuntimeData, BattleRuntimeDeps } from './battleRuntime.js'
@@ -52,17 +54,20 @@ function makeDeps() {
   return { deps, spawnDamage }
 }
 
-function mountTransport() {
+function mountTransport(shots = DATA.shots) {
   const { deps, spawnDamage } = makeDeps()
+  const data = { ...DATA, shots }
+  deps.getData = () => data
+  deps.playing = () => false
   const battle = createBattleRuntime(deps)
   battle.transients.rebuildSources()
   const host = {
-    DATA, START: 0, END: 35, T: 0, store: {},
+    DATA: data, START: 0, END: 35, T: 0, store: {},
     battle, vehicles: { getVehicles: () => [], markSeekSnap: () => {}, clearSnap: () => {} },
     labels: { rebuildFeed: () => {}, resetScore: () => {}, publishLabels: () => {}, updateRoster: () => {} },
     cameraRuntime: { recorderModeUnknown: () => false, recorderViewAvailable: () => false },
     requestWaterReflectionRefresh: () => {}, invalidate: () => {},
-    tick: () => { battle.advanceShotsTo(host.T); battle.transients.advanceTo(host.T) },
+    tick: () => { battle.advanceShotsTo(host.T); battle.flushMuzzles(); battle.updateTracers(); battle.transients.advanceTo(host.T) },
   }
   deps.getT = () => host.T
   const ready = () => host as unknown as PlaybackHost
@@ -110,4 +115,63 @@ describe('battleRuntime seek 游标语义（行为测试，接替 seekPointer �
     expect(handle.fxStats()?.bursts).toBe(1)
     expect(handle.tracerCount()).toBe(1)
   })
+})
+
+it('restores in-flight ricochets and fading trails without repeating historical feedback', () => {
+  const shot = { ...DATA.shots[0], via: [[3, 4, 5] as [number, number, number]], leg_secs: [0.25, 0.75], target_eid: 8, hit_flags: 8, is_author: true }
+  const { battle, seekTo, advanceTo } = mountTransport([shot])
+  const fx = battle.ensureBattleFx()
+  const muzzle = vi.spyOn(fx, 'spawnMuzzle')
+  const impact = vi.spyOn(fx, 'spawnImpact')
+  seekTo(10.25)
+  expect(battle.tracerCount()).toBe(1)
+  expect(battle.isActive()).toBe(false)
+  expect(battle.trajLineCount()).toBe(2)
+  advanceTo(10.4)
+  expect(impact).not.toHaveBeenCalled()
+  seekTo(11)
+  expect(battle.tracerCount()).toBe(0)
+  expect(battle.trajLineCount()).toBe(2)
+  seekTo(14.75)
+  expect(battle.trajLineCount()).toBe(2)
+  seekTo(15)
+  expect(battle.trajLineCount()).toBe(0)
+  seekTo(10.1)
+  advanceTo(10.25)
+  advanceTo(10.25)
+  expect(impact).toHaveBeenCalledTimes(1)
+  expect(muzzle).not.toHaveBeenCalled()
+  seekTo(9)
+  advanceTo(10)
+  expect(muzzle).toHaveBeenCalledTimes(1)
+  battle.dispose()
+})
+
+it('restores only live authored muzzle particles with the original shot id and absolute age', () => {
+  const { deps } = makeDeps()
+  const vehicle = deps.vehicles.vehicleByEid(7)!
+  const root = new THREE.Group()
+  const gun = new THREE.Group()
+  root.add(gun)
+  Object.assign(vehicle, { glb: root, gunEffect: 'flash.glb', muzzlePoint: [0, 1, 0],
+    glbParts: { gunNodes: [gun], poseG: new THREE.Matrix4() } })
+  const create = muzzleModule.createAuthoredMuzzle
+  const spawn = vi.fn(() => true)
+  const spy = vi.spyOn(muzzleModule, 'createAuthoredMuzzle').mockImplementationOnce((...args) => ({
+    ...create(...args), maxDuration: () => 2, canSpawn: (_, age) => age >= 0 && age < 1, spawn,
+  }))
+  const battle = createBattleRuntime(deps)
+  try {
+    deps.getT = () => 20.25
+    battle.resetShotsTo(2)
+    battle.restoreMuzzles()
+    expect(spawn).toHaveBeenCalledWith('flash.glb', 1, 20, 20.25,
+      expect.any(THREE.Vector3), expect.any(THREE.Vector3), expect.any(THREE.Vector3))
+    deps.getT = () => 21
+    battle.restoreMuzzles()
+    expect(spawn).toHaveBeenCalledTimes(1)
+  } finally {
+    battle.dispose()
+    spy.mockRestore()
+  }
 })

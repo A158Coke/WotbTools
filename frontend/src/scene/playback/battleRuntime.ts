@@ -1,11 +1,11 @@
 import * as THREE from 'three'
 import type { PerspectiveCamera, Scene } from 'three'
-import { pathPointsOf, legSecsOf, legEndTimes, pointAtInto, legArcEnds, arcAtTime, pointAtArcInto } from '../shotPath.js'
+import { pathPointsOf, pointAtInto, legArcEnds, arcAtTime, pointAtArcInto } from '../shotPath.js'
 import type { Vec3Tuple } from '../shotPath.js'
 import { impactKind } from '../impactKind.js'
 import { TRACER_STREAK_M, createBattleFx, muzzleTipOf, trailOpacityAt } from '../battleFx.js'
 import { FLASH_MS, FLOAT_DMG_MS, GHOST_MS } from '../../utils/battlePlayback.js'
-import { tracerSpanSecs } from './pure.js'
+import { shotHistory, shotLegEnds, trailEnd } from './shotHistory.js'
 import { createGunfireAudio } from './gunfireAudio.js'
 import { createAuthoredMuzzle } from './authoredMuzzle.js'
 import { createTransientFeedback3d } from './transientFeedback3d.js'
@@ -24,6 +24,7 @@ export interface BattleRuntimeData {
 export interface BattleRuntimeDeps {
   getData(): BattleRuntimeData | null
   getT(): number
+  playing?(): boolean
   getScene(): Scene | null
   getCamera(): PerspectiveCamera
   getViewportHeight(): number
@@ -69,6 +70,7 @@ export interface BattleRuntimeHandle {
   onFirstFrameReady?(): void
   updateGunfire(): void
   prepareMuzzle(path: string): void
+  restoreShots(time: number): void
   restoreMuzzles(): void
   readonly muzzleRoot: THREE.Group
   dispose(): void
@@ -126,15 +128,15 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
   interface PendingMuzzle {
     eid: number; tFire: number;
     from: THREE.Vector3; dir: THREE.Vector3; seed: number;
-    tracer: TracerRuntime; firstTrail: TrajLine | null;
+    tracer: TracerRuntime; firstTrail: TrajLine | null; restored: boolean;
   }
 
-  function spawnShot(s: AgentPlaybackShot, seed: number) {
+  function spawnShot(s: AgentPlaybackShot, seed: number, restoredEnds?: number[]) {
     const color = shotTeamColor(s);
     const fx = ensureBattleFx();
     const pts3: Vec3Tuple[] = pathPointsOf(s).map(([x, y, z]) => [-x, y, z]);
-    const legSecs = legSecsOf(s, tracerSpanSecs(s.flight_secs));
-    const legEnds = legEndTimes(legSecs, s.t_fire);
+    const restored = restoredEnds !== undefined;
+    const legEnds = restoredEnds ?? shotLegEnds(s);
     const t1 = legEnds[legEnds.length - 1];
     const from = new THREE.Vector3().fromArray(pts3[0]);
     const impactPos = new THREE.Vector3().fromArray(pts3[1]);
@@ -142,10 +144,10 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     if (dir.lengthSq() > 1e-8) dir.normalize(); else dir.set(0, 0, 1);
     const out = pts3.length > 2 ? new THREE.Vector3().fromArray(pts3[2]).sub(impactPos) : null;
     const tracer: TracerRuntime = { mesh: fx.takeRibbon('tracer'), points: pts3, legEnds, arcEnds: legArcEnds(pts3),
-      t0: s.t_fire, t1, shot: s, color, seed, impactPos, dir, out, head: from.clone(), hit: false,
+      t0: s.t_fire, t1, shot: s, color, seed, impactPos, dir, out, head: from.clone(), hit: restored && deps.getT() >= legEnds[0],
       s0: 0, inBarrel: false };
     tracers.push(tracer);
-    gunfire.onShot(s, from);
+    if (!restored) gunfire.onShot(s, from);
     let firstTrail: TrajLine | null = null;
     for (let k = 0; k + 1 < pts3.length; k++) {
       const a = new THREE.Vector3().fromArray(pts3[k]);
@@ -158,7 +160,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
       trajLines.push(tl);
       if (k === 0) firstTrail = tl;
     }
-    pendingMuzzles.push({ eid: s.shooter_eid, tFire: s.t_fire, from, dir, seed, tracer, firstTrail });
+    pendingMuzzles.push({ eid: s.shooter_eid, tFire: s.t_fire, from, dir, seed, tracer, firstTrail, restored });
   }
   const _muzzleTip = new THREE.Vector3(), _firePos = new THREE.Vector3();
   const authoredPoint = new THREE.Vector3(), authoredForward = new THREE.Vector3(), authoredUp = new THREE.Vector3();
@@ -192,6 +194,9 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
       const s0 = Math.min(at.distanceTo(m.from), m.tracer.arcEnds[0] || 0);
       m.tracer.s0 = s0;
       if (m.firstTrail) m.firstTrail.s0 = s0;
+      // Restored ribbons still need the muzzle cutoff. Authored particles
+      // are sampled by restoreMuzzles, never retrigger wall-clock flashes.
+      if (m.restored) continue;
       const authored = v?.gunEffect && hasAuthoredPose && authoredMuzzle.spawn(
         v.gunEffect, m.seed, m.tFire, deps.getT(), authoredPoint, authoredForward, authoredUp);
       if (!authored) battleFx!.spawnMuzzle(at, m.dir, performance.now(), m.seed);
@@ -231,7 +236,9 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     }
     for (let i = trajLines.length - 1; i >= 0; i--) {
       const tl = trajLines[i];
-      const opacity = trailOpacityAt(T - tl.t1);
+      // Use the same absolute boundary as the queue even when subtraction
+      // would leave a tiny positive opacity at the exact expiry tick.
+      const opacity = T >= trailEnd(tl.t1) ? 0 : trailOpacityAt(T - tl.t1);
       if (opacity <= 0) {
         battleFx!.giveRibbon(tl.mesh);
         trajLines.splice(i, 1); continue;
@@ -306,30 +313,41 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     clearEffects();
     battleFx?.dispose();
     battleFx = null;
+    history = undefined;
     gunfire.dispose();
     authoredMuzzle.dispose();
     if (deps.debug) delete debugWindow.__battleFx;
   }
 
   let shotPtr = 0;
+  let history: { shots: AgentPlaybackShot[]; sample: ReturnType<typeof shotHistory> } | undefined;
+  function restoreShots(time: number) {
+    const shots = deps.getData()?.shots;
+    if (!shots) return;
+    if (history?.shots !== shots) history = { shots, sample: shotHistory(shots) };
+    for (const [index, ends] of history.sample(time)) spawnShot(shots[index], index, ends);
+  }
 
   const seekFrom = new THREE.Vector3(), seekDirection = new THREE.Vector3();
+  function restoreMuzzle(shot: AgentPlaybackShot, cursor: number, now: number) {
+    const v = deps.vehicles.vehicleByEid(shot.shooter_eid);
+    if (!v?.gunEffect || !authoredMuzzle.canSpawn(v.gunEffect, now - shot.t_fire)) return;
+    const [from, to] = pathPointsOf(shot);
+    seekFrom.set(-from[0], from[1], from[2]);
+    seekDirection.set(-to[0], to[1], to[2]).sub(seekFrom).normalize();
+    if (seekDirection.lengthSq() === 0) seekDirection.set(0, 0, 1);
+    muzzleAt(v, shot.t_fire, seekFrom, seekDirection);
+    if (hasAuthoredPose) authoredMuzzle.spawn(
+      v.gunEffect, cursor, shot.t_fire, now, authoredPoint, authoredForward, authoredUp);
+  }
+
   function restoreMuzzles() {
     const shots = deps.getData()?.shots;
     if (!shots) return;
     const now = deps.getT();
     const start = now - authoredMuzzle.maxDuration();
     for (let cursor = shotPtr - 1; cursor >= 0 && shots[cursor].t_fire > start; cursor--) {
-      const shot = shots[cursor];
-      const v = deps.vehicles.vehicleByEid(shot.shooter_eid);
-      if (!v?.gunEffect || !authoredMuzzle.canSpawn(v.gunEffect, now - shot.t_fire)) continue;
-      const [from, to] = pathPointsOf(shot);
-      seekFrom.set(-from[0], from[1], from[2]);
-      seekDirection.set(-to[0], to[1], to[2]).sub(seekFrom).normalize();
-      if (seekDirection.lengthSq() === 0) seekDirection.set(0, 0, 1);
-      muzzleAt(v, shot.t_fire, seekFrom, seekDirection);
-      if (hasAuthoredPose) authoredMuzzle.spawn(
-        v.gunEffect, cursor, shot.t_fire, now, authoredPoint, authoredForward, authoredUp);
+      restoreMuzzle(shots[cursor], cursor, now);
     }
   }
 
@@ -339,13 +357,18 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
       if (!shots) return;
       while (shotPtr < shots.length && shots[shotPtr].t_fire <= t) { spawnShot(shots[shotPtr], shotPtr); shotPtr++; }
     },
-    resetShotPtr() { shotPtr = 0; },
+    resetShotPtr() { shotPtr = 0; history = undefined; },
     resetShotsTo(index: number) { shotPtr = index; gunfire.invalidatePending(); },
     flushMuzzles,
     updateTracers,
     updateBattleFx,
     advanceWreckClock(dt: number) { wreckClock += dt; },
-    isActive() { return visibleWreckSmoke || tracers.length > 0 || (battleFx && battleFx.active()) || transients.hasActive(); },
+    isActive() {
+      // A paused seek can leave a ribbon on screen. It needs no new frame
+      // until time or the camera moves, unlike wall-clock combat feedback.
+      if (tracers.length && deps.playing?.() !== false) return true;
+      return visibleWreckSmoke || !!battleFx?.active() || transients.hasActive();
+    },
     clearEffects,
     ensureBattleFx,
     transients,
@@ -371,6 +394,7 @@ export function createBattleRuntime(deps: BattleRuntimeDeps): BattleRuntimeHandl
     },
     updateGunfire: () => gunfire.update(),
     prepareMuzzle: (path) => authoredMuzzle.prepare(path, restoreMuzzles),
+    restoreShots,
     restoreMuzzles,
     muzzleRoot: authoredMuzzle.root,
     dispose() {

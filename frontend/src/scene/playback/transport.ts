@@ -120,6 +120,7 @@ export function installTransport(S: ReturnType<typeof installRenderLoop>, ready:
     S.battle.clearEffects();
     S.battle.resetShotsTo(firstIndexAfter(S.DATA.shots, S.T, (x: { t_fire: number }) => x.t_fire));
     S.battle.transients.rewind(S.T);
+    S.battle.restoreShots(S.T);
     S.labels.rebuildFeed();
     S.labels.resetScore();
     S.winnerShown = false; S.store.banner = null;

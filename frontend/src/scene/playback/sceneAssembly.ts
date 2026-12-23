@@ -214,6 +214,7 @@ export function installSceneAssembly(S: ReturnType<typeof installSessionRuntime>
 
   const battle = createBattleRuntime({
     bindMuzzleFog: mapWorld.bindDynamicFog,
+    playing: () => S.PLAYING,
     getData: () => S.DATA,
     getT: () => S.T,
     getScene: () => S.scene ?? null,

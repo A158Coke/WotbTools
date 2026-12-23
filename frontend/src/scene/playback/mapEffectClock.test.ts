@@ -34,3 +34,14 @@ it('isolates preview epochs, paused frames and replay time', () => {
   expect(a.preview(2, 0.02).sceneSeconds).toBe(0.02)
   expect(b.preview(1, 0.05).sceneSeconds).toBe(0.1)
 })
+
+it('rebuilds a session schedule when timer evidence arrives late or the session changes', () => {
+  const clock = createMapEffectClock()
+  const rows = [{ period: 3, clock: 4, remaining_s: 90 }]
+  expect(clock.replay(8, rows).remainingSeconds).toBe(86)
+  rows.push({ period: 3, clock: 8, remaining_s: 60 }, { period: 3, clock: 8, remaining_s: 55 })
+  expect(clock.replay(8, rows)).toEqual({ sceneSeconds: 8, battleSeconds: 4, remainingSeconds: 55 })
+  expect(clock.replay(7, rows).remainingSeconds).toBe(87)
+  expect(clock.replay(8, [])).toEqual({ sceneSeconds: 8, battleSeconds: -1 })
+  expect(clock.replay(8, rows).remainingSeconds).toBe(55)
+})

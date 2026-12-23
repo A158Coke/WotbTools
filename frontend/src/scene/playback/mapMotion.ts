@@ -1,6 +1,6 @@
 import * as THREE from 'three'
-import { bindMotionClip, sampleVisibility } from '../motionTimeline.js'
-import type { VisibilityFrame } from '../motionTimeline.js'
+import { bindMotionClip, visibilityActions } from '../motionTimeline.js'
+import type { ReplayAction } from './replayActions.js'
 import { createDestructionTrack } from './mapDestruction.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
 
@@ -31,6 +31,12 @@ interface MapMotion {
 const motionByRoot = new WeakMap<THREE.Object3D, MapMotion>()
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
+function validTrigger(row: MotionSchedule) {
+  return (row.startEvent === undefined || row.startEvent === 'battleStart')
+    && (row.destructibleId === undefined || (Number.isSafeInteger(row.destructibleId) && row.destructibleId > 0))
+    && (row.showAfterDestruction === undefined || (row.showAfterDestruction === true && row.destructibleId !== undefined))
+}
+
 function motionSchedule(raw: unknown): raw is MotionSchedule {
   if (!raw || typeof raw !== 'object') return false
   const row = raw as MotionSchedule
@@ -38,9 +44,7 @@ function motionSchedule(raw: unknown): raw is MotionSchedule {
     && (row.root === undefined || (typeof row.root === 'string' && row.root.length > 0))
     && finite(row.delay) && row.delay >= 0 && finite(row.duration) && row.duration > 0
     && finite(row.playbackRate) && row.playbackRate > 0
-    && (row.startEvent === undefined || row.startEvent === 'battleStart')
-    && (row.destructibleId === undefined || (Number.isSafeInteger(row.destructibleId) && row.destructibleId > 0))
-    && (row.showAfterDestruction === undefined || (row.showAfterDestruction === true && row.destructibleId !== undefined))
+    && validTrigger(row)
     && Number.isSafeInteger(row.repeats) && row.repeats >= 0 && typeof row.rewindOnFinish === 'boolean'
 }
 
@@ -110,13 +114,15 @@ function visibilityBranches(scene: THREE.Object3D, visibilityRows: unknown) {
     track.push(row)
     visibility.set(node, track)
   }
-  const branches: { node: THREE.Object3D; frames: VisibilityFrame[]; initial: boolean }[] = []
+  const branches = new Map<THREE.Object3D, boolean>()
+  const events: ReplayAction<THREE.Object3D, boolean>[] = []
   for (const [node, track] of visibility) {
     track.sort((a, b) => a.at - b.at)
     if (!visibilityTrack(track, node.userData.mapInitiallyHidden === true)) continue
-    branches.push({ node, frames: track.map(row => [row.at, row.after]), initial: track[0].before })
+    branches.set(node, track[0].before)
+    for (const row of track) events.push({ at: row.at, key: node, value: row.after })
   }
-  return branches
+  return { size: branches.size, apply: visibilityActions(branches, events) }
 }
 
 function destructionMount(schedule: MotionSchedule, target: THREE.Object3D, scene: THREE.Object3D) {
@@ -172,14 +178,12 @@ export function installMapMotion(
   const branches = visibilityBranches(gltf.scene, visibilityRows)
   const mixer = new THREE.AnimationMixer(gltf.scene)
   const actions = bindMapClips(gltf, rows, mixer, destruction)
-  if (!actions.size && !branches.length && !destruction.size) return
+  if (!actions.size && !branches.size && !destruction.size) return
   let released = false
   motionByRoot.set(root, {
     sample(sceneSeconds, battleSeconds = -1) {
       if (released) return
-      for (const { node, frames, initial } of branches) {
-        node.visible = sampleVisibility(frames, battleSeconds, initial)
-      }
+      branches.apply(battleSeconds)
       destruction.sample(sceneSeconds)
       // Hidden branches retain their local phase and keep their sockets current.
       for (const { battle, sample } of actions.values()) sample(battle ? battleSeconds : sceneSeconds)

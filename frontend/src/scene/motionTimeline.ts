@@ -1,17 +1,20 @@
 import type { AnimationClip, AnimationMixer, Object3D } from 'three'
+import { createReplayActions, type ReplayAction } from './playback/replayActions.js'
 import { firstIndexAfter } from './seekPointer.js'
 
 // Host adapters resolve the clock and sort cues once. A stop releases the
 // binding, -1 loops indefinitely, and a positive count plays that many times.
 export type MotionCue = { at: number; repeats: number }
-export type VisibilityFrame = [at: number, visible: boolean]
 
-const cueTime = (cue: MotionCue) => cue.at
-const frameTime = (frame: VisibilityFrame) => frame[0]
-
-export function sampleVisibility(frames: readonly VisibilityFrame[], seconds: number, initial = false) {
-  const index = firstIndexAfter(frames, seconds, frameTime) - 1
-  return index < 0 ? initial : frames[index][1]
+export function visibilityActions(initial: Map<Object3D, boolean>, events: ReplayAction<Object3D, boolean>[],
+  rigVisible?: (node: Object3D) => boolean) {
+  const sample = createReplayActions(events)
+  return (seconds: number) => {
+    const state = sample(seconds)
+    for (const [node, fallback] of initial) {
+      node.visible = (state.get(node) ?? fallback) && (rigVisible?.(node) ?? true)
+    }
+  }
 }
 
 type ScalarKey = readonly [seconds: number, value: number]
@@ -36,9 +39,14 @@ export function bindMotionClip(
 ) {
   const action = mixer.clipAction(clip, bindingRoot).play()
   action.paused = true
+  // The map's common one-cue case needs no queue. Re-entrant bindings
+  // use the same cursor and stop semantics as the other discrete actions.
+  const timeline = cues.length > 1 ? createReplayActions(cues.map(cue => ({
+    key: clip, at: cue.at, value: cue.repeats === 0 ? null : cue,
+  }))) : null
   return (seconds: number) => {
-    const cue = cues[firstIndexAfter(cues, seconds, cueTime) - 1]
-    if (!cue || cue.repeats === 0) {
+    const cue = timeline ? timeline(seconds).get(clip) : cues[0]
+    if (!cue || seconds < cue.at || cue.repeats === 0) {
       action.enabled = false
       return
     }

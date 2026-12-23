@@ -63,13 +63,47 @@ function makeRuntime(vehicles: RuntimeVehicle[], opts: { treadOn?: boolean; anis
   }
   const rt = createTreadRuntime(deps)
   return {
-    rt, scene,
+    rt, scene, deps,
     setT: (v: number) => { t = v },
     setTreadOn: (v: boolean) => { deps.store.treadOn = v },
   }
 }
 
 const flushAttach = () => new Promise((r) => setTimeout(r, 0))
+
+it('restores visible stamp buffers after ring wrap, visibility gaps and a start time correction', async () => {
+  const vehicle = makeVehicle(1)
+  const { rt, setT, deps } = makeRuntime([vehicle])
+  const position = vi.fn<typeof deps.vehicles.posAt>((_v, t, out) => out.set(t * 3, 0, 2 * Math.sin(t)))
+  deps.vehicles.posAt = position
+  deps.vehicles.yawAt = (_v, t) => t / 2
+  deps.visibleAt = (_v, t) => t < 17 || t >= 19
+  rt.attachVehicle(vehicle)
+  await flushAttach()
+  const sample = (t: number) => {
+    setT(t)
+    rt.updateTrails()
+    const geo = vehicle.treadMesh!.geometry
+    const colors = geo.getAttribute('color').array
+    const points = geo.getAttribute('position').array
+    const visible = []
+    for (let i = 0; i < colors.length; i += 4) {
+      if (colors[i + 3] > 0) visible.push([i, colors[i + 3], ...points.slice(i / 4 * 3, i / 4 * 3 + 3)])
+    }
+    return visible
+  }
+  const baseline = sample(27.5)
+  expect(baseline.length).toBeGreaterThan(0)
+  sample(42.5)
+  position.mockClear()
+  expect(sample(27.5)).toEqual(baseline)
+  expect(position.mock.calls.length).toBeLessThan(150)
+  sample(92)
+  expect(sample(27.5)).toEqual(baseline)
+  deps.getStart = () => 27
+  expect(sample(27.5).length).toBeLessThan(baseline.length)
+  rt.dispose()
+})
 
 beforeEach(() => {
   __resetTreadParamCacheForTest()

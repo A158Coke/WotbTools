@@ -1,4 +1,5 @@
 import type { ShaderMaterial } from 'three'
+import { createReplayActions } from './replayActions.js'
 
 type MapBattlePeriod = { period: number; clock: number; remaining_s?: number }
 type Periods = readonly MapBattlePeriod[] | null | undefined
@@ -19,22 +20,29 @@ function remainingAt(timer: MapBattlePeriod, seconds: number) {
 
 // Repeated PERIOD messages correct the countdown without restarting a clip or
 // revealing a future correction when the user seeks back across it.
-export function replayMapTime(sceneSeconds: number, periods: Periods): MapEffectTime {
+function schedulePeriods(periods: Periods) {
   let start = Infinity
-  let timer: MapBattlePeriod | undefined
-  for (const point of periods ?? []) {
-    if (point?.period !== 3 || !Number.isFinite(point.clock) || point.clock > sceneSeconds) continue
+  const timeline = createReplayActions((periods ?? []).flatMap(point => {
+    if (point?.period !== 3 || !Number.isFinite(point.clock)) return []
     start = Math.min(start, point.clock)
-    if (!timer || point.clock >= timer.clock) timer = point
+    return [{ key: 'timer', at: point.clock, value: point }]
+  }))
+  return (sceneSeconds: number): MapEffectTime => {
+    const timer = timeline(sceneSeconds).get('timer')
+    if (!timer) return { sceneSeconds, battleSeconds: -1 }
+    return { sceneSeconds, battleSeconds: sceneSeconds - start, remainingSeconds: remainingAt(timer, sceneSeconds) }
   }
-  if (!timer) return { sceneSeconds, battleSeconds: -1 }
-  return { sceneSeconds, battleSeconds: sceneSeconds - start, remainingSeconds: remainingAt(timer, sceneSeconds) }
+}
+
+export function replayMapTime(sceneSeconds: number, periods: Periods): MapEffectTime {
+  return schedulePeriods(periods)(sceneSeconds)
 }
 
 // Each render loop owns its preview. Only the preview host simulates battle start.
 export function createMapEffectClock() {
   let epoch: number | undefined
   let elapsed = 0
+  let clock: { periods: Periods; length: number; sample: ReturnType<typeof schedulePeriods> } | undefined
   return {
     preview(session: number, dt: number): MapEffectTime {
       if (epoch !== session) {
@@ -44,7 +52,13 @@ export function createMapEffectClock() {
       elapsed += dt
       return { sceneSeconds: elapsed, battleSeconds: elapsed }
     },
-    replay: replayMapTime,
+    replay(seconds: number, periods: Periods) {
+      const length = periods?.length ?? 0
+      if (!clock || clock.periods !== periods || clock.length !== length) {
+        clock = { periods, length, sample: schedulePeriods(periods) }
+      }
+      return clock.sample(seconds)
+    },
   }
 }
 
