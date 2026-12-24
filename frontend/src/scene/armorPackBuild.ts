@@ -216,12 +216,15 @@ export function buildRicochetGrid(pack: CollisionPack | CollisionPackFailure | n
                 if (y < ty0) ty0 = y; if (y > ty1) ty1 = y;
                 if (z < tz0) tz0 = z; if (z > tz1) tz1 = z;
             }
-            const cx0 = Math.min(dims[0] - 1, Math.max(0, Math.floor((tx0 - minX) / cellSize)));
-            const cx1 = Math.min(dims[0] - 1, Math.max(0, Math.floor((tx1 - minX) / cellSize)));
-            const cy0 = Math.min(dims[1] - 1, Math.max(0, Math.floor((ty0 - minY) / cellSize)));
-            const cy1 = Math.min(dims[1] - 1, Math.max(0, Math.floor((ty1 - minY) / cellSize)));
-            const cz0 = Math.min(dims[2] - 1, Math.max(0, Math.floor((tz0 - minZ) / cellSize)));
-            const cz1 = Math.min(dims[2] - 1, Math.max(0, Math.floor((tz1 - minZ) / cellSize)));
+            // 浮点 GPU 边界与 double 建网格边界可能相差 ~1e-6：将 bbox 边界 pad 后同时
+            // 收录到相邻 cell，使 GPU 以浮点 cell 区间 (lo, hi] 归属边界命中时不重不漏
+            const binPad = 1e-5;
+            const cx0 = Math.min(dims[0] - 1, Math.max(0, Math.floor((tx0 - binPad - minX) / cellSize)));
+            const cx1 = Math.min(dims[0] - 1, Math.max(0, Math.floor((tx1 + binPad - minX) / cellSize)));
+            const cy0 = Math.min(dims[1] - 1, Math.max(0, Math.floor((ty0 - binPad - minY) / cellSize)));
+            const cy1 = Math.min(dims[1] - 1, Math.max(0, Math.floor((ty1 + binPad - minY) / cellSize)));
+            const cz0 = Math.min(dims[2] - 1, Math.max(0, Math.floor((tz0 - binPad - minZ) / cellSize)));
+            const cz1 = Math.min(dims[2] - 1, Math.max(0, Math.floor((tz1 + binPad - minZ) / cellSize)));
             for (let cz = cz0; cz <= cz1; cz++)
                 for (let cy = cy0; cy <= cy1; cy++)
                     for (let cx = cx0; cx <= cx1; cx++) {

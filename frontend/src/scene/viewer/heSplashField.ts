@@ -59,9 +59,10 @@ export const HE_FIELD_COMMON = `
 
 // 双面命中变体：spaced 板按点击链 twoSidedSpaced=true 口径双面计入，
 // 其余 section 保持绕序正面剔除（Raycaster FrontSide 同口径）。
-// 全局严格跳过 t <= RC_TSKIP（CPU tMin）；tLo/tHi 可按 cell 区间边界控制包含性。
+// 全局严格跳过 t <= RC_TSKIP（CPU tMin）；cell 区间严格下界、包含上界 (tLo, tHi]，
+// 与 CPU raycastGridAll 的 tHit <= tMin || tHit > t1 过滤同口径。
 bool heTriHit(int slot, vec3 ro, vec3 rd, float tLo, float tHi,
-              bool loInc, bool hiInc, bool twoSided, out float tHit) {
+              bool twoSided, out float tHit) {
     vec3 a = rcVertW(slot * 3), b = rcVertW(slot * 3 + 1), c = rcVertW(slot * 3 + 2);
     vec3 e1 = b - a, e2 = c - a;
     float side = dot(cross(e1, e2), rd);
@@ -77,17 +78,14 @@ bool heTriHit(int slot, vec3 ro, vec3 rd, float tLo, float tHi,
     float v = dot(rd, qv) * invD;
     if (v < 0.0 || u + v > 1.0) return false;
     float t = dot(e2, qv) * invD;
-    if (t <= RC_TSKIP) return false;
-    if (loInc ? (t < tLo) : (t <= tLo)) return false;
-    if (hiInc ? (t > tHi) : (t >= tHi)) return false;
+    if (t <= RC_TSKIP || t <= tLo || t > tHi) return false;
     tHit = t;
     return true;
 }
 
 // 命中 + gun_mask 裁切过滤（裁切只过滤 gunBarrel，与点击链 isClippedModuleHit 同口径）。
-bool heCubeHit(int slot, int sec, vec3 ro, vec3 rd, float tLo, float tHi,
-               bool loInc, bool hiInc, out float tHit) {
-    if (!heTriHit(slot, ro, rd, tLo, tHi, loInc, hiInc, sec == RC_SEC_SPACED, tHit)) return false;
+bool heCubeHit(int slot, int sec, vec3 ro, vec3 rd, float tLo, float tHi, out float tHit) {
+    if (!heTriHit(slot, ro, rd, tLo, tHi, sec == RC_SEC_SPACED, tHit)) return false;
     if (rcClipEnabled && sec == RC_SEC_GUN_BARREL) {
         vec3 clipPoint = ro + rd * tHit;
         if (dot(rcClipPlane.xyz, clipPoint) + rcClipPlane.w < 0.0) return false;
@@ -97,9 +95,10 @@ bool heCubeHit(int slot, int sec, vec3 ro, vec3 rd, float tLo, float tHi,
 
 // 单方向 HE 采样（口径 = heSplash.ts sampleHeSplash → raycastGridAll →
 // heLayersFromHits → computeHeSplash）：
-// - DDA 按射线 t 区间分段拥有命中：cell 区间 [cellLow, cellHi)（末端/网格出口
-//   包含高界），相邻 cell 在边界处不重不漏；三角形只在其命中点所在 cell 被消费，
-//   因此不需要跨 cell 槽位 seen 集合，也不会因 cell 推进跳过同距/近距层。
+// - DDA 按射线 t 区间分段拥有命中：cell 区间 (cellLow, cellHi]（严格下界、
+//   包含上界；末端/网格出口亦含高界），建网时 bbox 边界 pad 收录相邻 cell，
+//   使浮点边界误差下边界命中仍不重不漏；无需跨 cell 槽位 seen，也不会因 cell
+//   推进跳过同距/近距层。
 // - 每个 cell 一次性扫描全部条目（每条目仅扣 1 点预算），把本 cell 命中按 t
 //   稳定升序插入（同 t 保持条目遍历顺序），扫描完整个 cell 后再按 CPU
 //   heLayersFromHits 口径消费：同 section 且 |Δt|<1e-6 只计一层、半径守卫、
@@ -144,17 +143,6 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
     for (int s = 0; s < RC_MAX_STEPS; s++) {
         float tExit = min(min(tMax.x, tMax.y), tMax.z);
         float cellHi = min(tExit, tEnd);
-        // 高界归属匹配建网格 floor：坐标较高一侧 cell 拥有边界平面。
-        // 射线沿正轴出 cell 时高界属于下一 cell（排除）；沿负轴出 cell 时
-        // 边界坐标是当前 cell 的下界（floor 仍为当前 cell，包含）。
-        bool hiInc = (tExit >= tEnd);
-        if (!hiInc) {
-            bool negOnly = true;
-            if (tMax.x == tExit && stp.x > 0) negOnly = false;
-            if (tMax.y == tExit && stp.y > 0) negOnly = false;
-            if (tMax.z == tExit && stp.z > 0) negOnly = false;
-            hiInc = negOnly;
-        }
         vec4 cel = rcCellAt(cell.x + dims.x * (cell.y + dims.y * cell.z));
         int cnt = int(cel.y + 0.5);
         int off = int(cel.x + 0.5);
@@ -167,7 +155,7 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
             int slot = int(ent.x + 0.5);
             int sec = int(ent.y + 0.5);
             float tHit;
-            if (!heCubeHit(slot, sec, ro, rd, cellLow, cellHi, true, hiInc, tHit)) continue;
+            if (!heCubeHit(slot, sec, ro, rd, cellLow, cellHi, tHit)) continue;
             int ins = hitCount;
             for (int j = 0; j < hitCount; j++) {
                 if (tHit < hit[j].x) { ins = j; break; }
