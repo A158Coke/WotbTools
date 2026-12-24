@@ -811,7 +811,38 @@ describe('HE first-contact field', () => {
     expect(precCpu.armorSum).toBeCloseTo(100, 6)
     expect(precGpu).toEqual(precCpu)
 
-    // 12) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
+    // 12) 跨格斜三角 + 同距不同 section：三角形同时注册于 z-cell0/1，射线 -Z
+    //     在边界 z=0.5 命中 t=0.15；边界命中只应由先到的 cell1 消费一次，
+    //     cell0 严格下界排除重复，累计 spaced20+chassis30+hull100=150（非 200）
+    const makeTri = (section, thickness, pts) => {
+      const geom = new THREE.BufferGeometry()
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(pts.flat(), 3))
+      geom.computeVertexNormals()
+      const mesh = new THREE.Mesh(geom)
+      mesh.userData = { armorSection: section, armorThickness: thickness }
+      mesh.updateMatrixWorld()
+      return { mesh, section, thickness, variant: null }
+    }
+    const slant = [[0, 0, 0.375], [0.5, 0, 0.625], [0, 0.5, 0.375]]
+    const slantUnits = [
+      makeTri('spaced', 20, slant), makeTri('chassis', 30, slant),
+      quad('hull', 100, 0.25, 0.25, 0.1, false, 0.5),
+      quad('hull', 10, 0, 12, 0, true, 24),
+    ]
+    const slantGrid = buildRicochetGrid(buildPack(slantUnits))
+    expect(slantGrid.ok).toBe(true)
+    expect(slantGrid.cellSize).toBeCloseTo(0.5, 6)
+    expect(slantGrid.gridMin[2]).toBeCloseTo(0)
+    const slantRo = roPoint(0.25, 0.1, 0.65)
+    const slantRd = new THREE.Vector3(0, 0, -1)
+    const slantGpu = gpuWalk(slantGrid, slantRo, slantRd, 3)
+    const slantCpu = cpuWalk(slantGrid, slantRo, slantRd, 3)
+    expect(slantCpu.hitPrimary).toBe(1)
+    expect(slantCpu.armorSum).toBeCloseTo(150, 6)
+    expect(slantCpu.distOut).toBeCloseTo(0.4, 6)
+    expect(slantGpu).toEqual(slantCpu)
+
+    // 13) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
     for (const origin of [crossRo, roPoint(0.3, -0.2, 0.3)]) {
       for (const dir of heFieldDirections.slice(0, 64)) {
         const g = gpuWalk(crossGrid, origin, dir, 3)
