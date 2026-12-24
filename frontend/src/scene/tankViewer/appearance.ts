@@ -66,6 +66,9 @@ export type AppearanceSelection = {
   paintReplay?: number
   attachmentState?: AttachmentState
   attachmentReplay?: number
+  // Omitted for random previews. Null means a recorded choice was required
+  // but unavailable, so no replacement roll is allowed.
+  attachmentVariant?: number | null
   garage: GarageChoice | null
 }
 export type AppearanceResult = Partial<Record<'paint' | 'attachment' | 'garage', 'unsupported' | 'error'>>
@@ -142,12 +145,14 @@ export function attachmentOptions(part: AttachmentPart, state?: AttachmentState)
 }
 
 // Roll once for all variant-bearing anchors. Static parts impose no limit.
-export function attachmentVariants(parts: AttachmentPart[], random = Math.random, state?: AttachmentState): PreviewAsset[] {
+export function attachmentVariants(parts: AttachmentPart[], random = Math.random, state?: AttachmentState,
+  recorded?: number | null): PreviewAsset[] {
   const options = parts.map(part => attachmentOptions(part, state))
   if (options.some(list => !list.length)) return []
   const counts = options.flatMap((list, i) => parts[i].variants || parts[i].variantScenes ? [list.length] : [])
   const variants = counts.length ? Math.min(...counts) : 1
-  const index = variants > 1 ? Math.min(variants - 1, Math.floor(random() * variants)) : 0
+  if (recorded !== undefined && (recorded === null || !isScene(recorded) || recorded >= variants || !counts.length)) return []
+  const index = recorded ?? (variants > 1 ? Math.min(variants - 1, Math.floor(random() * variants)) : 0)
   return options.map(list => list[index] ?? list[0])
 }
 
