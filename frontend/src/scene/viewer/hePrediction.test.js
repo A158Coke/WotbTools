@@ -183,6 +183,7 @@ describe('HE first-contact field', () => {
     expect(HE_FIELD_COMMON).toContain('if (t <= RC_TSKIP) return false;')
     expect(HE_FIELD_COMMON).toContain('if (hiInc ? (t > tHi) : (t >= tHi)) return false;')
     expect(HE_FIELD_COMMON).toContain('heCubeHit(slot, sec, ro, rd, cellLow, cellHi, true, hiInc, tHit)')
+    expect(HE_FIELD_COMMON).toContain('if (tMax.z == tExit && stp.z > 0) negOnly = false;')
     // 每 cell 独立收集本区间命中后按最终 t 顺序消费：无全局固定命中容量/提前压缩
     expect(HE_FIELD_COMMON).not.toContain('HE_HIT_CAP')
     expect(HE_FIELD_COMMON).not.toContain('compacted')
@@ -596,7 +597,14 @@ describe('HE first-contact field', () => {
       for (let step = 0; step < RC.MAX_STEPS; step++) {
         const tExit = Math.min(tMax[0], tMax[1], tMax[2])
         const cellHi = Math.min(tExit, tEnd)
-        const hiInc = tExit >= tEnd
+        let hiInc = tExit >= tEnd
+        if (!hiInc) {
+          let negOnly = true
+          if (tMax[0] === tExit && stp[0] > 0) negOnly = false
+          if (tMax[1] === tExit && stp[1] > 0) negOnly = false
+          if (tMax[2] === tExit && stp[2] > 0) negOnly = false
+          hiInc = negOnly
+        }
         const ci = cell[0] + dims[0] * (cell[1] + dims[1] * cell[2])
         const off = cellsData[ci * 4] | 0, cnt = cellsData[ci * 4 + 1] | 0
         const hits = []
@@ -781,7 +789,24 @@ describe('HE first-contact field', () => {
     expect(farCpu.armorSum).toBeCloseTo(100, 6)
     expect(farGpu).toEqual(farCpu)
 
-    // 10) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
+    // 10) 负向穿过 cell 边界的边界平面：cellSize=0.5、gridMin z=0，z=0.5 平面归属
+    //     z-cell1；起点 z=0.65 方向 -Z，命中 t=0.15=tExit 不得被高界排除
+    const bigDummy = quad('hull', 10, 0, 12, 0, true, 23.8)
+    const negBoundaryUnits = [quad('hull', 100, 0.5, 0, 0, false, 0.2), bigDummy]
+    const negGrid = buildRicochetGrid(buildPack(negBoundaryUnits))
+    expect(negGrid.ok).toBe(true)
+    expect(negGrid.cellSize).toBeCloseTo(0.5, 6)
+    expect(negGrid.gridMin[2]).toBeCloseTo(0)
+    const negRo = roPoint(0, 0, 0.65)
+    const negRd = new THREE.Vector3(0, 0, -1)
+    const negGpu = gpuWalk(negGrid, negRo, negRd, 3)
+    const negCpu = cpuWalk(negGrid, negRo, negRd, 3)
+    expect(negCpu.hitPrimary).toBe(1)
+    expect(negCpu.distOut).toBeCloseTo(0.15, 6)
+    expect(negCpu.armorSum).toBeCloseTo(100, 6)
+    expect(negGpu).toEqual(negCpu)
+
+    // 11) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
     for (const origin of [crossRo, roPoint(0.3, -0.2, 0.3)]) {
       for (const dir of heFieldDirections.slice(0, 64)) {
         const g = gpuWalk(crossGrid, origin, dir, 3)

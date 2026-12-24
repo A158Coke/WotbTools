@@ -144,7 +144,17 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
     for (int s = 0; s < RC_MAX_STEPS; s++) {
         float tExit = min(min(tMax.x, tMax.y), tMax.z);
         float cellHi = min(tExit, tEnd);
+        // 高界归属匹配建网格 floor：坐标较高一侧 cell 拥有边界平面。
+        // 射线沿正轴出 cell 时高界属于下一 cell（排除）；沿负轴出 cell 时
+        // 边界坐标是当前 cell 的下界（floor 仍为当前 cell，包含）。
         bool hiInc = (tExit >= tEnd);
+        if (!hiInc) {
+            bool negOnly = true;
+            if (tMax.x == tExit && stp.x > 0) negOnly = false;
+            if (tMax.y == tExit && stp.y > 0) negOnly = false;
+            if (tMax.z == tExit && stp.z > 0) negOnly = false;
+            hiInc = negOnly;
+        }
         vec4 cel = rcCellAt(cell.x + dims.x * (cell.y + dims.y * cell.z));
         int cnt = int(cel.y + 0.5);
         int off = int(cel.x + 0.5);
