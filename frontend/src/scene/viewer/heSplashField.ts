@@ -55,7 +55,6 @@ export const HE_FIELD_COMMON = `
 #define HE_ORIGIN_OFFSET ${HE_SAMPLE.ORIGIN_OFFSET.toFixed(6)}
 #define HE_UPPER ${HE_SAMPLE.UPPER.toFixed(3)}
 #define HE_LOWER ${HE_SAMPLE.LOWER.toFixed(3)}
-#define HE_MAX_LAYERS 16
 #define HE_HIT_CAP 24
 #define HE_INVALID ${HE_INVALID.toFixed(1)}
 
@@ -207,7 +206,6 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
     int prevSec = -1;
     float prevT = -1.0;
     float lastDist = 0.0;
-    int layers = 0;
     for (int i = 0; i < hitCount; i++) {
         vec4 ent = rcEntryAt(int(hit[i].y + 0.5));
         int sec = int(ent.y + 0.5);
@@ -223,8 +221,6 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
             hitPrimary = 1.0;
             return;
         }
-        layers++;
-        if (layers >= HE_MAX_LAYERS) return;
     }
 }
 

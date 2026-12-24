@@ -633,7 +633,7 @@ describe('HE first-contact field', () => {
         if (primaryT < Infinity && tExit > primaryT + 1e-6) break
       }
       if (incomplete) return { armorSum: 0, distOut: radius, hitPrimary: 0 }
-      let prevSec = -1, prevT = -1, lastDist = 0, layers = 0
+      let prevSec = -1, prevT = -1, lastDist = 0
       for (const h of hits) {
         const { sec, th } = entAt(h.ei)
         if (sec === prevSec && Math.abs(h.t - prevT) < 1e-6) continue
@@ -641,8 +641,6 @@ describe('HE first-contact field', () => {
         armorSum += th * thickMul
         prevSec = sec; prevT = h.t; lastDist = h.t
         if (sec <= RC.SECTION.gun) { distOut = h.t; hitPrimary = 1; return { armorSum, distOut, hitPrimary } }
-        layers++
-        if (layers >= 16) return { armorSum, distOut, hitPrimary }
       }
       return { armorSum, distOut, hitPrimary }
     }
@@ -755,7 +753,19 @@ describe('HE first-contact field', () => {
     expect(denseGpu.armorSum).toBeCloseTo(160, 6) // 12 × 5 + 100
     expect(denseGpu).toEqual(denseCpu)
 
-    // 7) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
+    // 7) 16 个不同距离非主装甲层后才遇到 hull：不得在第 16 层提前终止丢弃主装甲
+    const manyUnits = []
+    for (let i = 0; i < 16; i++) manyUnits.push(quad('spaced', 5, 0.1 + i * 0.01))
+    manyUnits.push(quad('hull', 100, 0.3, 0, 0, true))
+    const manyGrid = buildRicochetGrid(buildPack(manyUnits))
+    expect(manyGrid.ok).toBe(true)
+    const manyGpu = gpuWalk(manyGrid, budgetRo, entryRd, 3)
+    const manyCpu = cpuWalk(manyGrid, budgetRo, entryRd, 3)
+    expect(manyGpu.hitPrimary).toBe(1)
+    expect(manyGpu.armorSum).toBeCloseTo(180, 6) // 16 × 5 + 100
+    expect(manyGpu).toEqual(manyCpu)
+
+    // 8) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
     for (const origin of [crossRo, roPoint(0.3, -0.2, 0.3)]) {
       for (const dir of heFieldDirections.slice(0, 64)) {
         const g = gpuWalk(crossGrid, origin, dir, 3)
