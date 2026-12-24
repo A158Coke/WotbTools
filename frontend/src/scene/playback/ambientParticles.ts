@@ -1,4 +1,5 @@
-import { makeNestedBirths, prepareNestedGeometry, type NestedSource, type OverLifeForce, type NestedPaths } from './mapNestedParticles.js'
+import { hash, vanDerCorput, mapBurstBirths, planBurst, prepareBurst, type ParentBurst } from './attachmentParticleBirths.js'
+import { makeNestedBirths, prepareNestedGeometry, sampleParticleLine, type NestedSource, type OverLifeForce, type NestedPaths } from './mapNestedParticles.js'
 import { windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
 import { mapParticleLoopBirths, type MapParticleLoop } from './mapParticleLoops.js'
 import { makeParticleMaterial } from './ambientParticleShaders.js'
@@ -19,6 +20,10 @@ type Shape = 'point' | 'disc' | 'ring' | 'rect' | 'sphere'
 export interface AmbientParticles {
   /** Finite parent displacement in emitter space, sampled at 60 Hz. */
   parentPath?: Vec3[]
+  parentBurst?: ParentBurst
+  distanceRate?: number
+  turbulenceCurve?: AlphaSegments
+  environmentFog?: true
   texture: number
   shape: Shape
   position: Vec3
@@ -102,36 +107,6 @@ export interface AmbientParticles {
   lod?: { distances: number[]; active: boolean[] }
 }
 
-function birthChannel(keys: Pair[], t: number): number {
-  const next = keys.findIndex(([time]) => time > t)
-  if (next < 0) return keys[keys.length - 1][1]
-  if (next === 0) return keys[0][1]
-  const a = keys[next - 1], b = keys[next]
-  return THREE.MathUtils.lerp(a[1], b[1], (t - a[0]) / (b[0] - a[0]))
-}
-
-// Van der Corput radical inverse, digit-reversed in the given base — mirrors
-// ParticlesRandom::VanDerCorputRnd so shared spawn indices share randoms.
-function vanDerCorput(n: number, base: number) {
-  let result = 0
-  let denom = base
-  while (n > 0) {
-    result += (n % base) / denom
-    n = Math.floor(n / base)
-    denom *= base
-  }
-  return result
-}
-
-// Deterministic replacement for the client's global-RNG draws.
-function hash(n: number) {
-  let state = (n + 1) * 0x9e3779b1
-  state = Math.imul(state ^ (state >>> 15), 0x85ebca6b)
-  state = Math.imul(state ^ (state >>> 13), 0xc2b2ae35)
-  return ((state ^ (state >>> 16)) >>> 0) / 4294967296
-}
-
-
 // Cap buffer memory and draw work before allocating any emitter data.
 const MAX_EMITTER_INSTANCES = 8192
 const MAX_SCENE_INSTANCES = 65536
@@ -150,38 +125,8 @@ function windowInstances(p: AmbientParticles, window: number): number {
   return Math.max(1, Math.round(p.count + p.countVariation * hash(window)))
 }
 
-/** The archive omits the global RNG state. Integrate the authored rate on
- * deterministic 60 Hz steps so a finite burst can be sought in either direction. */
-function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation' | 'singleParticle'>
-  & Partial<Pick<AmbientParticles, 'singleReplenish' | 'life'>>, limit: number): number[] | null {
-  const [start, end] = p.birthWindow!
-  if (p.singleParticle) {
-    const first = start + 1 / 60
-    if (first > end) return []
-    if (!p.singleReplenish || !p.life) return [first]
-    const spacing = Math.ceil(p.life * 60) / 60
-    const count = Math.floor((end - first) / spacing) + 1
-    return count <= limit ? Array.from({ length: count }, (_, index) => first + index * spacing) : null
-  }
-  if (Math.floor(p.count * (end - start)) > limit) return null
-  const births: number[] = []
-  const steps = Math.ceil((end - start) * 60)
-  // A stalled or malicious asset cannot spend an unbounded number of simulation steps.
-  if (!Number.isSafeInteger(steps) || steps > 60 * 1024) return null
-  let pending = 0
-  for (let step = 0; step < steps; step++) {
-    const from = start + step / 60
-    const to = Math.min(end, start + (step + 1) / 60)
-    pending += (p.count + p.countVariation * hash(step)) * (to - from)
-    const born = Math.floor(pending + 1e-9)
-    if (births.length + born > limit) return null
-    pending -= born
-    for (let index = 0; index < born; index++) births.push(to)
-  }
-  return births
-}
-
 export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_INSTANCES): number {
+  if (p.parentBurst) return planBurst(p, limit)?.length ?? limit + 1
   if (p.nestedSource) return makeNestedBirths(p, mapBurstBirths, limit)?.length ?? limit + 1
   if (p.layerLoop) return mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, limit, hash)?.length ?? limit + 1
   if (p.mapSingleCycle) return mapBurstBirths(p, limit)?.length ?? limit + 1
@@ -198,20 +143,22 @@ export function particleInstanceCount(p: AmbientParticles, limit = MAX_EMITTER_I
 }
 
 export function particleCycle(p: AmbientParticles, instances: number): number {
-  if (p.spawnWindow) return p.duration
+  if (p.spawnWindow || p.distanceRate) return p.duration
   if (p.countVariation && !p.birthWindow) return particleWindows(p)
   return instances / p.count
 }
 
 export function buildParticleGeometry(p: AmbientParticles) {
+  const planned = p.parentBurst ? planBurst(p, MAX_EMITTER_INSTANCES) : null
   const childBirths = p.nestedSource ? makeNestedBirths(p, mapBurstBirths, MAX_EMITTER_INSTANCES) : null
   const burstBirths = p.layerLoop
     ? mapParticleLoopBirths(p.birthWindow!, p.layerLoop, p.count, p.countVariation, MAX_EMITTER_INSTANCES, hash)
-    : p.mapSingleCycle && !p.nestedSource ? mapBurstBirths(p, MAX_EMITTER_INSTANCES) : null
-  const instances = childBirths?.length ?? burstBirths?.length ?? particleInstanceCount(p)
+    : p.mapSingleCycle && !p.nestedSource && !p.parentBurst ? mapBurstBirths(p, MAX_EMITTER_INSTANCES) : null
+  const instances = planned?.length ?? childBirths?.length ?? burstBirths?.length ?? particleInstanceCount(p)
   if (!Number.isSafeInteger(instances) || instances <= 0 || instances > MAX_EMITTER_INSTANCES) {
     throw new RangeError('Ambient particle emitter instance budget exceeded')
   }
+  const free = planned && prepareBurst(p, planned)
   const nested = childBirths && prepareNestedGeometry(p, childBirths, hash)
   const spawn = new Float32Array(instances * 3)
   const motion = new Float32Array(instances * 4)
@@ -229,6 +176,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
   let windowStart = 0
   // Calls walk the geometry slots in order, so each age window is visited once.
   function birthPhase(i: number): number {
+    if (free) return free[i].at
     if (nested) return nested.time(i)
     if (burstBirths) return burstBirths[i]
     if (p.spawnWindow) return p.spawnWindow[0] + (i + 1) / p.count
@@ -275,7 +223,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
     }
     radial.copy(vector).normalize()
     vector.applyQuaternion(quaternion)
-    const pose = p.socketBirthPoses?.[i]
+    const pose = free?.[i].pose ?? p.socketBirthPoses?.[i]
     if (pose) {
       birthRotation.fromArray(pose, 3).normalize()
       vector.applyQuaternion(birthRotation)
@@ -315,7 +263,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
     state.set([
       born,
       p.life + p.lifeVariation * hash(i),
-      (p.size[0] + p.sizeVariation[0] * hash(i)) * (nested?.sizeMultiplier(i, 0) ?? 1),
+      (p.size[0] + p.sizeVariation[0] * hash(i)) * (free?.[i].size[0] ?? nested?.sizeMultiplier(i, 0) ?? 1),
       p.rotation + p.rotationVariation * hash(i),
     ], i * 4)
     let spinValue = p.spinVariation === undefined
@@ -323,9 +271,9 @@ export function buildParticleGeometry(p: AmbientParticles) {
       : p.spin + p.spinVariation * hash(i)
     if (p.randomSpinDirection && hash(i + 0.5) < 0.5) spinValue = -spinValue
     spin[i] = spinValue
-    sizeY[i] = (p.size[1] + p.sizeVariation[1] * hash(i)) * (nested?.sizeMultiplier(i, 1) ?? 1)
+    sizeY[i] = (p.size[1] + p.sizeVariation[1] * hash(i)) * (free?.[i].size[1] ?? nested?.sizeMultiplier(i, 1) ?? 1)
     if (windColumns) windColumns[i] = Math.floor(hash(i + 0.73) * windNoiseSize)
-    if (tint && p.birthTint) tint.set(p.birthTint.map(channel => Math.trunc(birthChannel(channel, hash(i + 0.31)) * 255) / 255), i * 4)
+    if (tint && p.birthTint) tint.set(p.birthTint.map(channel => Math.trunc(sampleParticleLine(channel, hash(i + 0.31)) * 255) / 255), i * 4)
     frame[i] = p.randomFrameOnStart ? Math.floor(hash(i + 0.25) * p.frames.length) : 0
   }
   const geometry = new THREE.InstancedBufferGeometry()
@@ -390,9 +338,9 @@ export async function buildAmbientParticles(
 ) {
   const { ambientParticles, wotbNestedRates } = gltf.scene.userData
   const entries: unknown[] = Array.isArray(ambientParticles)
-    ? ambientParticles.filter(entry => entry?.parentPath === undefined) : []
+    ? ambientParticles.filter(entry => entry?.parentPath === undefined && entry?.parentBurst === undefined) : []
   if (wotbNestedRates?.schema === 1 && Array.isArray(wotbNestedRates.layers)) {
-    for (const row of wotbNestedRates.layers) if (row?.parentPath !== undefined) entries.push(row)
+    for (const row of wotbNestedRates.layers) if (row?.parentPath !== undefined || row?.parentBurst !== undefined) entries.push(row)
   }
   const group = new THREE.Group()
   group.name = 'AmbientParticles'
@@ -465,10 +413,11 @@ export async function buildAmbientParticles(
           material.uniforms.uTime.value = -1
         }
         if (entry.mapSingleCycle && entry.birthWindow) {
-          material.userData.mapSoftDepthEnd = entry.birthWindow[1] + (entry.nestedSource?.source.birthWindow[1] ?? 0) + entry.life + entry.lifeVariation
+          material.userData.mapSoftDepthEnd = entry.birthWindow[1] + (entry.parentBurst?.parents.at(-1)?.at ?? entry.nestedSource?.source.birthWindow[1] ?? 0) + entry.life + entry.lifeVariation
         }
         const mesh = new THREE.Mesh(geometry, material)
-        if (entry.parentPath) mesh.userData.nestedRate = true
+        if (entry.parentPath || entry.parentBurst) mesh.userData.nestedRate = true
+        if (entry.parentBurst) mesh.userData.parentBurst = true
         mesh.position.set(...entry.position)
         // The vertex shader owns spawn placement and motion.
         mesh.frustumCulled = false

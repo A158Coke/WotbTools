@@ -52,26 +52,37 @@ export function isOverLifeForce(force: OverLifeForce): boolean {
   return !!force && vector(force.vector, 3) && validCurve(force.curve) && typeof force.world === 'boolean'
 }
 
+function validSourceForces(forces: SourceForce[]) {
+  return Array.isArray(forces) && forces.length <= 4 && forces.every(f => !!f && vector(f.window, 2)
+    && 0 <= f.window[0] && f.window[0] < f.window[1]
+    && ((f.kind === 'drag' || f.kind === 'grav') ? vector(f.power, 3)
+      : f.kind === 'wind' && vector(f.direction, 3) && Number.isFinite(f.power)
+        && Number.isFinite(f.frequency) && f.frequency > 0 && Number.isFinite(f.bias)))
+}
+
 export function isNestedSource(value: NestedSource): boolean {
   const source = value?.source
   if (!source || typeof value.inheritPosition !== 'boolean'
       || (value.basis !== undefined && !vector(value.basis, 4))) return false
-  const { count, life, birthWindow, shape, size, sizeVariation, forces, simple } = source
+  return validSourceWindow(source) && validSourceShape(source)
+}
+
+function validSourceWindow({ count, life, birthWindow, shape, size, sizeVariation }: NestedSource['source']) {
   return (shape === 'disc' || shape === 'point') && vector(birthWindow, 2)
     && birthWindow[0] >= 0 && birthWindow[0] < birthWindow[1]
     && Number.isFinite(count) && count > 0 && (birthWindow[1] - birthWindow[0]) * count <= MAX_PARENTS
     && Number.isFinite(life) && life > 0 && life <= 6 && vector(size, 2) && vector(sizeVariation, 2)
     && [...size, ...sizeVariation].every(v => v >= 0)
-    && [source.radius, source.innerRadius, source.angleBase, source.angleVariation, source.range,
+}
+
+function validSourceShape(source: NestedSource['source']) {
+  const { simple, forces } = source
+  return [source.radius, source.innerRadius, source.angleBase, source.angleVariation, source.range,
       source.speed, source.speedVariation].every(v => Number.isFinite(v) && v >= 0)
     && source.innerRadius <= source.radius
     && (source.emissionBasis === undefined || vector(source.emissionBasis, 4))
     && validCurve(source.velocity) && (simple === undefined || isOverLifeForce(simple))
-    && Array.isArray(forces) && forces.length <= 4 && forces.every(f => !!f && vector(f.window, 2)
-      && 0 <= f.window[0] && f.window[0] < f.window[1]
-      && ((f.kind === 'drag' || f.kind === 'grav') ? vector(f.power, 3)
-        : f.kind === 'wind' && vector(f.direction, 3) && Number.isFinite(f.power)
-          && Number.isFinite(f.frequency) && f.frequency > 0 && Number.isFinite(f.bias)))
+    && validSourceForces(forces)
 }
 
 const sourceBirths = (row: NestedSource, plan: BirthPlan) =>
@@ -87,7 +98,7 @@ export function makeNestedBirths(p: AmbientParticles, plan: BirthPlan, limit: nu
   return { parents, children, length: parents.length * children.length }
 }
 
-function evaluate(keys: Pair[], t: number) {
+export function sampleParticleLine(keys: Pair[], t: number) {
   const next = keys.findIndex(([time]) => time > t)
   if (next < 0) return keys[keys.length - 1][1]
   if (next === 0) return keys[0][1]
@@ -122,7 +133,7 @@ function makeParentPaths(p: AmbientParticles, parents: number[], draw: Draw) {
       const age = step * STEP
       const phase = age / source.life
       if (step) {
-        position.addScaledVector(speed, STEP * evaluate(source.velocity, phase))
+        position.addScaledVector(speed, STEP * sampleParticleLine(source.velocity, phase))
         const time = born + age - source.birthWindow[0]
         for (const force of source.forces) {
           if (time < force.window[0] || time > force.window[1]) continue
@@ -133,7 +144,7 @@ function makeParentPaths(p: AmbientParticles, parents: number[], draw: Draw) {
             speed.addScaledVector(scratch.fromArray(force.direction), force.power * 100 * STEP * STEP * multiplier)
           }
         }
-        if (simple && source.simple) speed.addScaledVector(simple, STEP * evaluate(source.simple.curve, phase))
+        if (simple && source.simple) speed.addScaledVector(simple, STEP * sampleParticleLine(source.simple.curve, phase))
       }
       const i = (index * samples + step) * 4
       position.toArray(data, i)

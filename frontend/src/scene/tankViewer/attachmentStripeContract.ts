@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { validParentBurst } from '../playback/ambientParticleSchema.js'
+import { flightPath, type ParentBurst } from '../playback/attachmentParticleBirths.js'
 import { validAlphaSegments, type AlphaSegments } from '../playback/attachmentAlphaCurve.js'
 import { softParticleDistance, softParticleFragment, softParticleOutput, softParticleUniforms, softParticleVertex } from '../playback/softParticleShader.js'
 import { particleBlendState } from '../playback/particleBlending.js'
@@ -45,10 +47,15 @@ export type Stripe = {
   matrix: number[]
   blend: 'alpha' | 'additive'
   parentPath?: number[][]
+  socketHead?: true
+  flight?: ParentBurst
+  flightIndex?: number
+  widthSamples?: number[]
+  scrollCurve?: AlphaSegments
   opacity?: AlphaSegments
   opacityDuration?: number
   noise?: { texture: number; strength: number }
-  basis: 1 | 17 | 32 | 48
+  basis: 1 | 17 | 32 | 33 | 48
   start: number
   end: number
   duration: number
@@ -116,7 +123,7 @@ function validTiming(p: Stripe) {
 }
 
 function validGeometry(p: Stripe) {
-  return typeof p.name === 'string' && [1, 17, 32, 48].includes(p.basis)
+  return typeof p.name === 'string' && [1, 17, 32, 33, 48].includes(p.basis)
     && Number.isSafeInteger(p.texture) && p.texture >= 0 && vec(p.rect, 4) && vec(p.matrix, 16)
     && (p.nodeVelocity === undefined || vec(p.nodeVelocity, 3))
     && [p.alpha, p.width, p.step, p.tile, p.scrollU, p.scrollV, p.fadeFront, p.fadeBack].every(finite)
@@ -146,13 +153,38 @@ function validBakedPath(p: Stripe) {
   if (noise !== undefined && (!noise || !Number.isSafeInteger(noise.texture) || noise.texture < 0
       || !finite(noise.strength) || p.perspective)) return false
   return p.start === 0 && p.prewarm === 0 && p.repeatCount === 1 && p.end <= 6 && p.duration >= p.end
-    && p.opacityDuration === undefined && Array.isArray(p.parentPath)
+    && (p.opacityDuration === undefined || (finite(p.opacityDuration) && p.opacityDuration >= p.end && p.opacityDuration <= 6))
+    && Array.isArray(p.parentPath)
     && p.parentPath.length === Math.ceil(p.end * 60) && p.parentPath.every(key => vec(key, 3))
 }
 
+function standaloneHead(p: Stripe) {
+  return p.parent === null && p.parentPath === undefined && !p.noise
+    && p.start === 0 && p.end <= p.duration && typeof p.opacityDuration === 'number'
+    && finite(p.opacityDuration) && p.opacityDuration >= p.end && p.opacityDuration <= 6
+}
+
+function validFlight(p: Stripe) {
+  const { flight, flightIndex, widthSamples, scrollCurve } = p
+  if (!standaloneHead(p) || p.socketHead !== undefined || p.basis !== 32 || p.prewarm !== 0 || p.repeatCount !== 1) return false
+  return !!flight && validParentBurst(flight) && flight.parents.length === 1 && flight.parents[0].life === p.end
+    && flight.parents[0].position.every((v, i) => v === p.matrix[12 + i])
+    && typeof flightIndex === 'number' && Number.isInteger(flightIndex) && flightIndex >= 0 && flightIndex < 128
+    && vec(widthSamples, Math.ceil(p.end * 60)) && widthSamples.every(width => width > 0)
+    && validAlphaSegments(scrollCurve) && p.scrollV === 0
+}
+
 function validPath(p: Stripe, path: boolean) {
-  if (!path) return p.blend === 'alpha' && p.parentPath === undefined && !p.noise && !p.opacity && p.parent?.cone === undefined
+  const flight = [p.flight, p.widthSamples, p.scrollCurve, p.flightIndex].some(x => x !== undefined)
+  if (!path) return !flight && p.socketHead === undefined && p.basis !== 33 && p.blend === 'alpha'
+    && p.parentPath === undefined && !p.noise && !p.opacity && p.parent?.cone === undefined
   if (!validAlphaSegments(p.opacity) || !['alpha', 'additive'].includes(p.blend)) return false
+  if (flight) return validFlight(p)
+  if (p.socketHead !== undefined) {
+    return p.socketHead === true && standaloneHead(p) && [32, 33].includes(p.basis)
+      && !p.nodeVelocity?.some(speed => speed !== 0)
+  }
+  if (p.basis === 33) return false
   return p.parent ? validSocket(p, p.parent) : validBakedPath(p)
 }
 
@@ -163,7 +195,17 @@ export function stripePlan(data: Record<string, unknown>) {
   if (envelope === undefined) return { rows, invalid: 0 }
   if (envelope?.schema !== 1 || !Array.isArray(envelope.layers) || !envelope.layers.length) return { rows, invalid: 1 }
   const accepted = envelope.layers.filter((entry): entry is Stripe => isStripe(entry, true))
-  return { rows: rows.concat(accepted), invalid: envelope.layers.length - accepted.length }
+  for (const row of accepted) {
+    if (!row.flight) {
+      rows.push(row)
+      continue
+    }
+    const { parents, forces } = row.flight
+    const origin = new THREE.Vector3(...parents[0].position)
+    const parentPath = flightPath(parents[0], forces, row.flightIndex!).map(v => v.sub(origin).toArray())
+    rows.push({ ...row, parentPath })
+  }
+  return { rows, invalid: envelope.layers.length - accepted.length }
 }
 
 export function makeMaterial(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | null) {

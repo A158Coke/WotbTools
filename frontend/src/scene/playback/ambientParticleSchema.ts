@@ -43,12 +43,44 @@ export function windEntry(value: unknown): value is Wind {
     && w.power >= 0 && w.scale >= 0 && w.window > 0 && w.step > 0
 }
 
+export function validParentBurst(value: NonNullable<AmbientParticles['parentBurst']>) {
+  return !!value && Array.isArray(value.parents) && value.parents.length > 0 && value.parents.length <= 128
+    && value.parents.every((row, i, list) => row && finite(row.at) && row.at >= 0 && row.at <= 6
+      && (!i || row.at >= list[i - 1].at) && finite(row.life) && row.life > 0 && row.life <= 6
+      && triple(row.position) && triple(row.velocity) && pair(row.size) && row.size.every(v => v >= 0)
+      && Array.isArray(row.basis) && row.basis.length === 4 && row.basis.every(finite)
+      && Math.abs(Math.hypot(...row.basis) - 1) < 1e-5)
+    && (value.scale === undefined || (Array.isArray(value.scale) && value.scale.length === 2 && value.scale.every(validAlphaSegments)))
+    && Array.isArray(value.forces) && value.forces.length <= 4 && value.forces.every(f => f
+      && (f.kind === 'wind' ? frequencyWind(f) : (f.kind === 'drag' || f.kind === 'grav')
+        && pair(f.window) && f.window[0] >= 0 && f.window[1] > f.window[0] && triple(f.power)))
+}
+
+function validDistance(p: AmbientParticles) {
+  if (p.distanceRate !== undefined) {
+    if (!p.parentPath || !finite(p.distanceRate) || p.distanceRate <= 0 || p.count !== 0 || p.countVariation !== 0
+      || p.birthWindow?.[0] !== 0 || p.birthWindow[1] !== p.duration
+      || (p.environmentFog !== undefined && p.environmentFog !== true)) return false
+    if (p.turbulenceCurve !== undefined && (!validAlphaSegments(p.turbulenceCurve)
+      || p.frequencyWinds?.length !== 1 || !p.frequencyWinds[0]?.turbulence)) return false
+  } else if (p.environmentFog !== undefined || p.turbulenceCurve !== undefined) return false
+  return true
+}
+
+function finiteParent(p: AmbientParticles) {
+  return p.mapSingleCycle === true && p.nestedSource === undefined && p.socketBirthPoses === undefined
+    && p.layerLoop === undefined && !p.prewarm && p.duration > 0 && p.duration <= 6
+}
+
 function validParentPath(p: AmbientParticles) {
-  const path = p.parentPath
+  if (!validDistance(p)) return false
+  const { parentPath: path, parentBurst: burst } = p
+  if (burst !== undefined) {
+    return path === undefined && p.shape === 'point' && finiteParent(p) && p.singleReplenish === undefined
+      && p.countVariation === 0 && validParentBurst(burst) && burst.parents.at(-1)!.at <= p.duration
+  }
   if (path === undefined) return true
-  return p.shape === 'sphere' && p.mapSingleCycle === true && p.nestedSource === undefined
-    && p.socketBirthPoses === undefined && p.layerLoop === undefined && p.singleParticle === undefined
-    && !p.prewarm && p.duration > 0 && p.duration <= 6
+  return p.shape === 'sphere' && finiteParent(p) && p.singleParticle === undefined
     && Array.isArray(path) && path.length === Math.ceil(p.duration * 60) && path.every(triple)
 }
 
@@ -62,7 +94,7 @@ export function nestedRateCounts(data: unknown) {
   }
   let expected = 0, invalid = 0
   for (const row of data.layers) {
-    if (!particlesEntry(row) || !row.parentPath) {
+    if (!particlesEntry(row) || (!row.parentPath && !row.parentBurst)) {
       invalid++
       continue
     }
@@ -90,7 +122,7 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && [p.count, p.life, p.radius, p.innerRadius, p.angleBase, p.angleVariation, p.range,
       p.speed, p.speedVariation, p.rotation, p.rotationVariation, p.spin,
       p.alpha, p.duration, p.offset].every(finite)
-    && p.count > 0 && p.life > 0 && p.radius >= 0 && p.innerRadius >= 0 && p.innerRadius <= p.radius
+    && (p.count > 0 || p.distanceRate !== undefined) && p.life > 0 && p.radius >= 0 && p.innerRadius >= 0 && p.innerRadius <= p.radius
     && p.angleVariation >= 0 && p.range >= 0 && p.speed >= 0 && p.speedVariation >= 0
     && p.duration > 0 && p.offset >= 0 && p.alpha >= 0 && p.alpha <= 1
     && [p.countVariation, p.lifeVariation].every(finite) && p.countVariation >= 0 && p.lifeVariation >= 0

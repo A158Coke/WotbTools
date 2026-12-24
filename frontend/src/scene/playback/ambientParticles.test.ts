@@ -6,7 +6,7 @@ import { disposeObject3D } from '../materialDispose.js'
 import { bucketForceSteps, makeParticleMaterial } from './ambientParticleShaders.js'
 import { buildAmbientParticles, buildParticleGeometry, particleCycle, particleInstanceCount } from './ambientParticles.js'
 import { setupParticleEffects } from '../tankViewer/cosmeticParticles.js'
-import { nestedRateCounts } from './ambientParticleSchema.js'
+import { nestedRateCounts, particlesEntry } from './ambientParticleSchema.js'
 
 type Entry = Parameters<typeof buildParticleGeometry>[0]
 const entry = (value: object) => value as Entry
@@ -26,6 +26,61 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('sizes a short recurring burst by its birth window even with a long particle life', () => {
+    const input = entry({ ...base, shape: 'point', count: 22, life: 10000, lifeVariation: 0,
+      duration: 10000, spawnWindow: [0, .1], orientation: 4, wind: undefined })
+    expect(particleInstanceCount(input)).toBe(2)
+    const { geometry, instances } = buildParticleGeometry(input)
+    expect(geometry.attributes.aState.getX(0)).toBeCloseTo(1 / 22)
+    expect(geometry.attributes.aState.getX(1)).toBeCloseTo(2 / 22)
+    expect(particleCycle(input, instances)).toBe(10000)
+    geometry.dispose()
+  })
+
+  it('emits by distance with a carried fractional remainder and no births at rest', () => {
+    const points = [0, .25, .25, .625, 1.25, 2]
+    const row = entry({ ...base, shape: 'sphere', radius: 0, mapSingleCycle: true, count: 0, duration: .1,
+      life: 1., birthWindow: [0, .1], distanceRate: 2, parentPath: points.map(x => [x, 0, 0]) })
+    expect(particleInstanceCount(row)).toBe(4)
+    const { geometry } = buildParticleGeometry(row)
+    const { aSpawn } = geometry.attributes
+    expect(aSpawn.getX(0)).toBeCloseTo(.625)
+    expect(aSpawn.getX(1)).toBeCloseTo(1.25)
+    expect(aSpawn.getX(2)).toBeCloseTo(1.625)
+    expect(aSpawn.getX(3)).toBeCloseTo(2.)
+    expect(particleInstanceCount({ ...row, distanceRate: 1e9 }, 100)).toBeGreaterThan(100)
+    expect(particleInstanceCount({ ...row, parentPath: points.map(() => [0, 0, 0]) })).toBe(0)
+    for (const change of [{ count: 2 }, { distanceRate: -1 }, { parentPath: undefined }, { turbulenceCurve: {} }]) {
+      expect(nestedRateCounts({ schema: 1, layers: [{ ...row, ...change }] }).invalid).toBe(1)
+    }
+    geometry.dispose()
+  })
+
+  it('batches free children with different parent lives, forces, sizes and joint rotations', () => {
+    const first = { at: .5, position: [0, 0, 0], velocity: [60, 0, 0], life: 2/60, size: [2, 1], basis: [0, 1, 0, 0] }
+    const second = { ...first, at: 1, life: .5, size: [1, 1], basis: [0, 0, 0, 1] }
+    const row = entry({ ...base, position: [0, 0, 0], shape: 'point', radius: 0, speed: 1, range: 0, wind: undefined,
+      sizeVariation: [0, 0], mapSingleCycle: true, birthWindow: [0, 3/60], duration: 2, life: .5, lifeVariation: 0,
+      parentBurst: { parents: [first, second], forces: [{ kind: 'grav', window: [0, 3], power: [60, 0, 0] }] } })
+    const { geometry, instances } = buildParticleGeometry(row)
+    expect(instances).toBe(6)
+    const { aSpawn, aState, aMotion } = geometry.attributes
+    expect([0, 1, 2, 3, 4, 5].map(i => aSpawn.getX(i))).toEqual([1, 1, 1, 1, 2, 3])
+    expect(aSpawn.getZ(4)).toBeCloseTo(-1/60)
+    expect(aMotion.getZ(0)).toBe(-1)
+    expect(aMotion.getZ(3)).toBe(1)
+    expect(aState.getX(0)).toBeCloseTo(.5 + 1/60)
+    expect(aState.getX(5)).toBeCloseTo(1.05)
+    expect(aState.getZ(0)).toBe(2)
+    expect(aState.getZ(3)).toBe(1)
+    const counts = (parentBurst: unknown) => nestedRateCounts({ schema: 1, layers: [{ ...row, parentBurst }] })
+    expect(counts(row.parentBurst)).toEqual({ expected: 1, invalid: 0 })
+    for (const parents of [[], [second, first], [{ ...first, life: Infinity }], [null], Array(129).fill(first)]) {
+      expect(counts({ parents, forces: [] })).toEqual({ expected: 0, invalid: 1 })
+    }
+    geometry.dispose()
+  })
+
   it.each([0, 16, 1.5, null])('keeps a valid sibling but reports invalid nested orientation %s', async orientation => {
     const scene = new THREE.Group()
     const row = { ...base, shape: 'sphere', mapSingleCycle: true, duration: 1,
@@ -227,6 +282,17 @@ describe('scene-add particle effects', () => {
         speed: 2, speedVariation: 0, velocity: [[0, 1]], forces: [],
       } },
     })
+    expect(particlesEntry(row)).toBe(true)
+    const nested = row.nestedSource!
+    const wind = { kind: 'wind', direction: [0, 0, 1], power: 1, frequency: 1, bias: 1, window: [0, 1] }
+    const withSource = (overrides: object) => particlesEntry({
+      ...row, nestedSource: { ...nested, source: { ...nested.source, ...overrides } },
+    })
+    expect(withSource({ forces: [wind, { kind: 'grav', power: [1, 0, 0], window: [0, 1] }] })).toBe(true)
+    for (const invalid of [{ count: 2000 }, { life: 0 }, { velocity: [[0, 1], [0, 0]] },
+      { forces: [{ ...wind, frequency: 0 }] }, { forces: [null] }, { shape: 'unknown' }]) {
+      expect(withSource(invalid)).toBe(false)
+    }
     const result = buildParticleGeometry(row)
     expect(result.instances).toBe(90)
     expect(particleInstanceCount(row, 80)).toBe(81)
