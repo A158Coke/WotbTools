@@ -100,7 +100,8 @@ bool heCubeHit(int slot, int sec, vec3 ro, vec3 rd, float tLo, float tHi, out fl
 //   使浮点边界误差下边界命中仍不重不漏；无需跨 cell 槽位 seen，也不会因 cell
 //   推进跳过同距/近距层。
 // - 每个 cell 一次性扫描全部条目（每条目仅扣 1 点预算），把本 cell 命中按 t
-//   稳定升序插入（同 t 保持条目遍历顺序），扫描完整个 cell 后再按 CPU
+//   稳定升序插入（条目按 slot 升序存储在 cell 内，同 t 保持 slot 升序，与
+//   raycastGridAll 的 (t, slot) 确定性 tie-break 一致），扫描完整个 cell 后再按 CPU
 //   heLayersFromHits 口径消费：同 section 且 |Δt|<1e-6 只计一层、半径守卫、
 //   名义厚度×rcThickMul 累加到首个主装甲（hull/turret/gun，含自身厚度）终止。
 //   先完整收集本 cell 再消费，非距离序条目（如 A, A', ... , B 且 tA<tB<tA'）

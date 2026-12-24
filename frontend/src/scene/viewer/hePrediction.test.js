@@ -842,7 +842,28 @@ describe('HE first-contact field', () => {
     expect(slantCpu.distOut).toBeCloseTo(0.4, 6)
     expect(slantGpu).toEqual(slantCpu)
 
-    // 13) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
+    // 13) 跨 cell 同 t tie-break：slot0 hull(z=.75, 仅 cell1) 与 slot1 spaced
+    //     斜三角(z=.375/1.125) 在 t=.625 同距；CPU 与 GPU 均按 (t, slot) 升序
+    //     确定性处理，hull 先到终止累计 100，不因 CPU 先扫 cell0 收集 slant 而变 120
+    const tieHull = makeTri('hull', 100, [[0, 0, 0.75], [0, 0.5, 0.75], [0.5, 0, 0.75]])
+    const tieSlant = makeTri('spaced', 20, [[0, 0, 0.375], [0.5, 0, 1.125], [0, 0.5, 0.375]])
+    const tieCellDummy = quad('hull', 10, 0, 12, 0, true, 24)
+    const tieCellGrid = buildRicochetGrid(buildPack([tieHull, tieSlant, tieCellDummy]))
+    expect(tieCellGrid.ok).toBe(true)
+    expect(tieCellGrid.cellSize).toBeCloseTo(0.5, 6)
+    expect(tieCellGrid.gridMin[2]).toBeCloseTo(0)
+    const tieCellRo = roPoint(0.25, 0.1, 0.125)
+    const tieCellHits = raycastGridAll(tieCellGrid, tieCellRo, entryRd, RC.MIN_CONTINUATION_T, 3, true)
+    const tie625 = tieCellHits.filter(h => Math.abs(h.t - 0.625) < 1e-6)
+    expect(tie625.map(h => h.slot)).toEqual([0, 1])
+    const tieCellGpu = gpuWalk(tieCellGrid, tieCellRo, entryRd, 3)
+    const tieCellCpu = cpuWalk(tieCellGrid, tieCellRo, entryRd, 3)
+    expect(tieCellCpu.hitPrimary).toBe(1)
+    expect(tieCellCpu.armorSum).toBeCloseTo(100, 6)
+    expect(tieCellCpu.distOut).toBeCloseTo(0.625, 6)
+    expect(tieCellGpu).toEqual(tieCellCpu)
+
+    // 14) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
     for (const origin of [crossRo, roPoint(0.3, -0.2, 0.3)]) {
       for (const dir of heFieldDirections.slice(0, 64)) {
         const g = gpuWalk(crossGrid, origin, dir, 3)
