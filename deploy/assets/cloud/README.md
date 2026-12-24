@@ -10,6 +10,8 @@
 
 ## TX1 发布与核验（含旧页面兼容路径）
 
+前端替换前，`web_view.py check --base https://wotbtools.com/cloud` 先验证目录、默认版本和已配置的 g3 投影。完成后最多同时检查三个独立的数据集。每个数据集使用自己的 HTTP 客户端，依次核对 Web 资源、适用的 g3 资源与原生清单。单次检查同时只读取一个大索引，给其他请求留出容量。任一数据集失败，检查命令退出并阻止替换。单独检查 g1、g2 或 g3 时仍按顺序执行。
+
 运行 `bash deploy/test-caddy-route-inventory.sh` 可用 Docker 中的 Caddy 和本地模拟上游核验 TX1 的转发行为。测试覆盖主站与 www 的跨域预检、完整 GET 的空响应体 302、Range 的 206 与 Content-Range、HEAD、未知路径及非许可来源。测试不跟随重定向，也不读取线上资产。发布时仍需核对实际网关和云盘返回的内容。
 
 TX1 的 Caddy 去掉 `/cloud` 前缀并移除 Cookie 和 Authorization，再转给内网 `cloud-assets:8136`。保留独立服务 `wotbtools-cloud-assets-tx1` 和 `wotb_tx_internal` 网络。现役服务来自 WotbTools [固定提交](https://github.com/A158Coke/WotbTools/tree/1d3df562ba5e67435fdc97a260843fe85e0d2033/deploy/assets/cloud) 下的 `deploy/assets/cloud/tx1.compose.yaml`，在主机 `/opt/wotb-tx/deploy/assets/cloud` 管理。部署 Caddy 不会创建此服务。恢复时核对 Git 中 `cloud-assets.py` 的 SHA-256 为 `b587cfb4c1be3f66bc8a5b227480a5c66661a6b2157c3b985a5bdc417f39ddd7`（LF 换行），确认传输模式为 `redirect`，并在启动前检查 `/srv/wotb-cloud-assets/ali-small-v1.enabled` 存在。

@@ -175,6 +175,8 @@ Frontend 镜像在 **TX2** 上由本机构建脚本 `deploy/tx/build-frontend-fr
    （见 `docs/operations/ci-supply-chain.md` §5）；frontend 不再发布或依赖 `latest`
    （旧 GitHub runner 构建与 `crane cp -> :latest` 流程已退役，不作为当前流程描述）。
 
+主站和副站在替换前都用 `web_view.py check` 核对官网资产，时限为 90 秒。直连检查在目录、默认版本和 g3 身份通过后，并行检查至多三个绑定。每条链仍验证重定向、实际模型、Range 及清单一致性。每个检查进程同时只下载一个挂件索引。任何异常或超时都阻止替换。排查时先对照工作流中的失败步骤和公网版本，再按[官网资产分流说明](../../deploy/assets/cloud/README.md)复测。
+
 ### TX2 本机构建车道（build-frontend-from-gitee.sh）
 
 - GitHub 是 release authority，不再承担 Frontend Docker build / TCR 大镜像上传；
