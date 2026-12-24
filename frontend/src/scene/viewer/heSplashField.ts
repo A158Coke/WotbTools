@@ -136,6 +136,7 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
     float primaryT = 1e30;
     int budget = RC_BUDGET;
     bool stop = false;
+    bool incomplete = false;
     for (int s = 0; s < RC_MAX_STEPS && !stop; s++) {
         vec4 cel = rcCellAt(cell.x + dims.x * (cell.y + dims.y * cell.z));
         int cnt = int(cel.y + 0.5);
@@ -143,7 +144,7 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
         for (int e = 0; e < RC_MAX_CELL; e++) {
             if (e >= cnt) break;
             budget -= 1;
-            if (budget < 0) { stop = true; break; }
+            if (budget < 0) { stop = true; incomplete = true; break; }
             vec4 ent = rcEntryAt(off + e);
             int slot = int(ent.x + 0.5);
             int sec = int(ent.y + 0.5);
@@ -156,29 +157,32 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
             }
             if (seen) continue;
             if (sec <= 2 && tHit < primaryT) primaryT = tHit;
-            // 稳定插入升序表（相等 t 保持遍历先后），只保留最早 HE_HIT_CAP 条
-            int ins = -1;
+            // 满表时先按 heLayersFromHits 语义压缩重合层（同 section 且 |Δt|<1e-6），
+            // 避免 quad 对角双三角/重合面占满容量把后方主装甲挤出表外
+            if (hitCount >= HE_HIT_CAP) {
+                int compacted = 1;
+                for (int j = 1; j < hitCount; j++) {
+                    vec4 prevEnt = rcEntryAt(int(hit[compacted - 1].y + 0.5));
+                    vec4 curEnt = rcEntryAt(int(hit[j].y + 0.5));
+                    if (int(curEnt.y + 0.5) == int(prevEnt.y + 0.5) &&
+                        abs(hit[j].x - hit[compacted - 1].x) < 1e-6) continue;
+                    hit[compacted] = hit[j];
+                    compacted++;
+                }
+                hitCount = compacted;
+            }
+            // 稳定插入升序表（相等 t 保持遍历先后）
             if (hitCount < HE_HIT_CAP) {
-                ins = hitCount;
+                int ins = hitCount;
                 for (int j = 0; j < hitCount; j++) {
                     if (tHit < hit[j].x) { ins = j; break; }
                 }
                 for (int j = hitCount; j > ins; j--) hit[j] = hit[j - 1];
+                hit[ins] = vec2(tHit, float(off + e));
                 hitCount++;
-            } else if (tHit <= hit[HE_HIT_CAP - 1].x) {
-                if (tHit < hit[0].x) ins = 0;
-                else if (tHit < hit[HE_HIT_CAP - 1].x) {
-                    ins = HE_HIT_CAP - 1;
-                    for (int j = 0; j < HE_HIT_CAP - 1; j++) {
-                        if (tHit < hit[j].x) { ins = j; break; }
-                    }
-                }
-                if (ins >= 0) {
-                    for (int j = HE_HIT_CAP - 1; j > ins; j--) hit[j] = hit[j - 1];
-                    // 仅替换/插入不改变数量
-                }
+            } else {
+                incomplete = true;
             }
-            if (ins >= 0) hit[ins] = vec2(tHit, float(off + e));
         }
         if (stop) break;
         float tExit = min(min(tMax.x, tMax.y), tMax.z);
@@ -198,6 +202,7 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
         if (primaryT < 1e30 && tExit > primaryT + 1e-6) break;
     }
 
+    if (incomplete) return;                        // 表溢出/截断：fail-closed 视为无效方向
     // 与 heLayersFromHits → computeHeSplash 相同的消费顺序
     int prevSec = -1;
     float prevT = -1.0;
