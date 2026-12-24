@@ -105,7 +105,13 @@ export function createHePredictionView(sources: THREE.Mesh[], mobile: boolean) {
   // 首轮（直接写入，负值也要落盘）；仅相机变化的重启不携带输入，其 12/200 方向
   // 粗值绝不能覆盖已收敛的高方向值——否则每次轻转相机都会把场打暗数秒再慢慢
   // 恢复（实测 15° 后 1.5–4s 均值 −24%、零值顶点 +1.8k）。
+  // 仅相机变化的重启（不携带新输入）在**粗估档**保留旧显示：采样起点依赖 eye
+  //（0.1m 外移），跨视角真值可升可降，单调性只在同一视角同一梯子内成立。
+  // 旧视角已收敛顶点在粗估档（order<800、deferred<200）不回写，避免转动瞬间
+  // 整场打暗；当前视角到达该点类的终档（order=800 / deferred=200）后必须
+  // 无条件回写，否则场会累积历史最大值、偏离当前视角结果（评审 2026-12-24）。
   let monotoneReplies = false
+  let finalEndById: Map<number, number> | null = null
 
   function send() {
     if (!nextCamera || failed || disposed) return
@@ -117,6 +123,14 @@ export function createHePredictionView(sources: THREE.Mesh[], mobile: boolean) {
     const work: Work = { epoch: ++epoch, mobile, order, deferred: Uint32Array.from(deferred),
       eye: submitted.toArray(), input: nextInput }
     monotoneReplies = !carriesInput
+    if (monotoneReplies) {
+      // 每点类的终档：deferred 点 200、order 点 800；低于终档的回写按单调处理。
+      finalEndById = new Map<number, number>()
+      for (const id of work.deferred) finalEndById.set(id, 200)
+      for (const id of order) if (!finalEndById.has(id)) finalEndById.set(id, 800)
+    } else {
+      finalEndById = null
+    }
     sentEpoch = epoch
     nextInput = undefined
     nextCamera = undefined
@@ -132,11 +146,11 @@ export function createHePredictionView(sources: THREE.Mesh[], mobile: boolean) {
           data.ids.forEach((id, i) => {
             const { surface, offsets } = targets[id]
             const values = surface.splash.array as Float32Array
+            // 粗估档对已有值顶点单调；终档无条件回写当前视角结果（可升可降）。
+            const atFinal = !monotoneReplies || data.end >= (finalEndById?.get(id) ?? 800)
             for (const vertex of offsets) {
               const v = data.values[i]
-              // 单调上移只约束已有值的顶点（y>0）；未采样顶点（y=0）任何首个
-              // 估计都直接落盘，保持负伤害点显示为深棕而非透明。
-              if (monotoneReplies && values[vertex * 2 + 1] > 0 && values[vertex * 2] > v) continue
+              if (!atFinal && values[vertex * 2 + 1] > 0 && values[vertex * 2] > v) continue
               surface.splash.setXY(vertex, v, 1)
             }
             surface.splash.needsUpdate = true

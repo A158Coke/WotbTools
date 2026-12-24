@@ -149,7 +149,7 @@ describe('HE first-contact field', () => {
     expect(Math.max(...endsFor(1))).toBeGreaterThanOrEqual(200)
   })
 
-  it('never downgrades valued vertices on camera-only refinement restarts', () => {
+  it('keeps old display in coarse stages but converges to the current view at final ends', () => {
     const queue = []
     let worker
     vi.stubGlobal('Worker', class {
@@ -169,29 +169,52 @@ describe('HE first-contact field', () => {
     view.update(frame)
     const first = queue[queue.length - 1]
     expect(first.input).not.toBeUndefined()
-    const reply = (epoch, ids, value) => worker.onmessage({ data: { epoch, ids, values: ids.map(() => value), end: 800, done: true } })
-    reply(first.epoch, [0], .8)
+    const reply = (epoch, ids, value, end) => worker.onmessage({ data: { epoch, ids, values: ids.map(() => value), end, done: true } })
+    // 旧视角终值（order 点终档 800）
+    reply(first.epoch, [0], .8, 800)
     expect(attr.getX(0)).toBeCloseTo(.8)
     camera.position.x = 2
     camera.updateMatrixWorld()
     view.update(frame)
     const camSend = queue[queue.length - 1]
     expect(camSend.input).toBeUndefined()
-    // 相机-only 重启的粗值不得覆盖已收敛值
-    reply(camSend.epoch, [0], .3)
+    const orderIds = Array.from(camSend.order)
+    const deferredIds = Array.from(camSend.deferred)
+    const idOf = (clazz, n) => (clazz === 'order' ? orderIds : deferredIds)[n]
+    // 评审场景：新视角粗估 0.1 不得覆盖旧终值 0.8
+    reply(camSend.epoch, [0], .1, 12)
     expect(attr.getX(0)).toBeCloseTo(.8)
-    // 更高估计照常上移
-    reply(camSend.epoch, [0], .9)
-    expect(attr.getX(0)).toBeCloseTo(.9)
-    // 未采样顶点（y=0）接受首个负值估计（深棕），不落回透明
+    // 新视角中档（200 < order 终档 800）同样保留旧显示
+    reply(camSend.epoch, [0], .3, 200)
+    expect(attr.getX(0)).toBeCloseTo(.8)
+    // 新视角终档（800）即使更低也必须回写——收敛到当前视角，不累积历史最大值
+    reply(camSend.epoch, [0], .4, 800)
+    expect(attr.getX(0)).toBeCloseTo(.4)
+    // 新视角终档更高时照常上移
     camera.position.y = 1
     camera.updateMatrixWorld()
     view.update(frame)
-    const next = queue[queue.length - 1]
-    reply(next.epoch, [1], -.2)
+    const camSend2 = queue[queue.length - 1]
+    reply(camSend2.epoch, [0], .6, 800)
+    expect(attr.getX(0)).toBeCloseTo(.6)
+    // deferred 点类：粗估档（12）跳过已值顶点、终档（200）双向回写
+    const deferredId = deferredIds[0]
+    if (deferredId !== undefined) {
+      reply(camSend2.epoch, [deferredId], .2, 12)
+      let sawCoarse = false
+      const arr = attr.array
+      for (let i = 0; i < arr.length; i += 2) if (Math.abs(arr[i] - .2) < 1e-6 && arr[i + 1] === 1) sawCoarse = true
+      expect(sawCoarse).toBe(false)
+      reply(camSend2.epoch, [deferredId], .15, 200)
+      let sawFinal = false
+      for (let i = 0; i < arr.length; i += 2) if (Math.abs(arr[i] - .15) < 1e-6 && arr[i + 1] === 1) sawFinal = true
+      expect(sawFinal).toBe(true)
+    }
+    // 未采样顶点（y=0）接受首个负值估计（深棕），不落回透明
+    reply(camSend2.epoch, [idOf('order', orderIds.length - 1)], -.2, 12)
     let found = false
-    const arr = attr.array
-    for (let i = 0; i < arr.length; i += 2) if (Math.abs(arr[i] + .2) < 1e-6 && arr[i + 1] === 1) found = true
+    const arr2 = attr.array
+    for (let i = 0; i < arr2.length; i += 2) if (Math.abs(arr2[i] + .2) < 1e-6 && arr2[i + 1] === 1) found = true
     expect(found).toBe(true)
     view.dispose()
   })
