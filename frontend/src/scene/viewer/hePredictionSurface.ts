@@ -5,13 +5,12 @@ import { PBR_VERT } from './armorPrimaryShader.js'
 
 // 击穿视图 HE 预测面：GPU 逐顶点溅射场。
 // - 场计算 pass（片元管线，按需，见 hePredictionView）：所有装甲面的细分唯一顶点
-//   拼成全局顶点表，经各自面矩阵转到世界系后跑 heSplashField 的 K 方向 DDA，
+//   拼成全局顶点表，经各自面矩阵转到世界系后跑 heSplashField 的单射线 DDA + 归约，
 //   输出 (value*valid, valid) 到 HalfFloat 场 RT
 // - 主装甲颜色 pass：顶点着色器按 aFieldUv 采样场 RT → vSplash 光栅化插值进片元，
 //   片元保留逐像素白色击穿概率 p + splashRamp + EqualDepth 混合
-// 与旧 CPU worker 版的差异：方向集采样（K=32）在 GPU 上完成——无 worker、无渐进
-// 梯子、无调度/回写；场值只依赖几何位姿（表面法向外移起测，与相机无关），
-// 相机移动不重算，炮塔/弹种变化下一帧按签名失效重算。
+// 与旧 CPU worker 版的差异：全方向集在 GPU 上完成（预览子集→分块精确收敛）——
+// 无 worker/Object 回写；起测方向与点击判定同口径（相机点击=顶点→相机，弹道=射线反向）。
 // 细分几何（最长边二分）沿用旧版：它只服务顶点插值精度，几何与装甲模型同位姿。
 
 // 与旧版一致：无色深度 pass 先写首触面，颜色 pass 仅在相同深度混合，
@@ -135,6 +134,7 @@ export interface FieldSurface {
     points: THREE.Vector3[]
     normals: THREE.Vector3[]
     ids: number[]
+    doubleSided: boolean
 }
 
 // 原始装甲网格 → 预测面（细分几何归预测面所有，dispose 释放）：
@@ -179,7 +179,7 @@ export function makeFieldSurface(
         node.matrixAutoUpdate = false
         node.userData._src = src
     }
-    return { src, depth, mesh, uniforms, points, normals, ids }
+    return { src, depth, mesh, uniforms, points, normals, ids, doubleSided: side === THREE.DoubleSide }
 }
 
 interface Subdivided {

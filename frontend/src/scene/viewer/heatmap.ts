@@ -63,6 +63,8 @@ export interface HeatmapDeps {
     getFxScene: () => THREE.Scene;
     getScene: () => THREE.Scene;
     applyCategoryFilters: () => void;
+    /** 弹道/分段射线激活时返回其外向方向（-射线方向），与点击判定 heOutsideDir 同口径；相机点击返回 null。 */
+    getFieldOriginDir?: () => THREE.Vector3 | null;
 }
 
 export function createHeatmapPipeline(deps: HeatmapDeps) {

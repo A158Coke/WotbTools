@@ -3,55 +3,59 @@ import { RC_GLSL_CONST, RC_GLSL_FUNCS } from '../armorCollisionPack.js'
 import { HE_SAMPLE, HE_SAMPLE_DIRECTIONS } from '../heSplash.js'
 
 // ==== GPU 逐顶点 HE 溅射场 ====
-// 替代 CPU worker 逐顶点渐进方案（hePrediction.worker 梯子）：片元计算 pass 对
-// 每个细分唯一顶点沿 K 个方向做网格 DDA 累加（heSampleFromHits 口径），得到该顶点
-// 的着色值，颜色 pass 按顶点属性 aFieldUv 采样后光栅化插值进片元——无 worker、
-// 无调度/收敛；值只随几何位姿与弹种变化（表面法向外移起测，与相机/eye 无关），
-// 仅在输入变化时重算（见 hePredictionView.update）。方向集 = HE_SAMPLE_DIRECTIONS
-// (20×40=800) 的远点采样子集（与原 CPU 梯子同序），实测 K=32 对 800 全量 max
-// 在类坦克几何上最大偏差 ~5% 满刻度（均值 ~1%）；起测点 = 表面法向外移
-// HE_SAMPLE.ORIGIN_OFFSET（0.1m）。
-export const RC_HE_DIRS = 32
-
-// 远点采样排序：与 CPU 渐进梯子同一算法（farthest remaining），保证前 K 个方向
-// 是对整球覆盖最均匀的子集（K 实验数据见上）。
+// 口径与点击判定（heSplash.ts sampleHeSplash → computeHeSplash）逐项对齐：
+// - 方向集：完整 HE_SAMPLE_DIRECTIONS（20×40 网格）去重后的全部唯一方向；
+//   极点重复方向对 max/min 无影响（按 1e-5 量化去重后仍覆盖 800 方向集合）。
+//   仅靠远点子集（K=32/400）在薄炮管与遮挡缝隙处会漏掉窄方向峰（实测误差最高
+//   ~17% 满刻度）。方向按远点序排列，前 HE_PREVIEW_DIRS 个是均匀预览子集。
+// - 起测点：命中外向方向（点击射线反向；相机点击 = 顶点指向相机）外移
+//   HE_SAMPLE.ORIGIN_OFFSET（0.1m），与点击判定 heOutsideDir 同口径。
+// - 单方向 heSampleDir：网格 DDA + 名义厚度累加（heSampleFromHits 口径），
+//   gun_mask 裁切只过滤 gunBarrel，首个主装甲终止并记录距离。
+// - 聚合：maxLower/maxUpper 各自取最大并截零后相加 / damage，与点击
+//   avg/(½×damage) 一致（场值归一到图例 0 … ½×伤害）。
+// 计算管线（hePredictionView）：每个片元只算 1 个（顶点, 方向）射线 → 归约片元
+// 对每个顶点求全部方向 max，输出 (value*valid, valid) 到 HalfFloat 场 RT；
+// 颜色 pass 顶点着色器按 aFieldUv 采样场 RT 插值进片元。完整方向集单帧开销大
+// （iGPU ~0.2s），视图按“预览子集 → 分块精确”渐进收敛，交互期间不阻塞。
 export const heFieldDirections = (() => {
-    const distance = new Float64Array(HE_SAMPLE_DIRECTIONS.length).fill(Infinity)
+    const unique: THREE.Vector3[] = []
+    const seen = new Set<string>()
+    for (const d of HE_SAMPLE_DIRECTIONS) {
+        const key = `${Math.round(d.x * 1e5)},${Math.round(d.y * 1e5)},${Math.round(d.z * 1e5)}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        unique.push(d)
+    }
+    const distance = new Float64Array(unique.length).fill(Infinity)
     const order: THREE.Vector3[] = []
     let next = 0
-    while (order.length < HE_SAMPLE_DIRECTIONS.length) {
-        const current = HE_SAMPLE_DIRECTIONS[next]
+    while (order.length < unique.length) {
+        const current = unique[next]
         order.push(current)
         distance[next] = -1
         let farthest = -1
-        for (let i = 0; i < HE_SAMPLE_DIRECTIONS.length; i++) {
-            distance[i] = Math.min(distance[i], current.distanceToSquared(HE_SAMPLE_DIRECTIONS[i]))
+        for (let i = 0; i < unique.length; i++) {
+            distance[i] = Math.min(distance[i], current.distanceToSquared(unique[i]))
             if (distance[i] > farthest) { next = i; farthest = distance[i] }
         }
     }
     return order
-})().slice(0, RC_HE_DIRS)
+})()
+export const RC_HE_DIRS = heFieldDirections.length
+export const HE_PREVIEW_DIRS = Math.min(32, RC_HE_DIRS)
+export const HE_DIRECTION_TEX_W = RC_HE_DIRS
+export const HE_INVALID = -30000
 
-const fmt = (v: number) => v.toFixed(7)
-const dirLiteral = (v: { x: number; y: number; z: number }) => `vec3(${fmt(v.x)}, ${fmt(v.y)}, ${fmt(v.z)})`
-
-export const HE_FIELD_DIR_GLSL = `
-#define RC_HE_DIRS ${RC_HE_DIRS}
-const vec3 HE_DIRS[RC_HE_DIRS] = vec3[RC_HE_DIRS](
-${heFieldDirections.map(dirLiteral).join(',\n')}
-);
-`
-
-// 击穿视图溅射 RT pass 的片元主体：对当前装甲像素取 K 方向溅射最大值。
-// 调用方须先声明：uniform float damage; uniform float explosionRadius;
-// 以及 RC_GLSL_FUNCS 引用的 caliber/normalization/ricochet（语义未用，占位），
-// 和 varyings vWorldPos / vWorldNormal。输出 = (value, valid, 0, 1)。
-export const HE_FIELD_FRAG = `
-${HE_FIELD_DIR_GLSL}
+// 单方向采样与命中测试（共享给单射线 pass）。调用方须先声明：
+// uniform float damage/explosionRadius/caliber/normalization/ricochet、
+// highp sampler2D RC 网格纹理与 rcGrid* uniforms。
+export const HE_FIELD_COMMON = `
 #define HE_ORIGIN_OFFSET ${HE_SAMPLE.ORIGIN_OFFSET.toFixed(6)}
 #define HE_UPPER ${HE_SAMPLE.UPPER.toFixed(3)}
 #define HE_LOWER ${HE_SAMPLE.LOWER.toFixed(3)}
 #define HE_MAX_LAYERS 16
+#define HE_INVALID ${HE_INVALID.toFixed(1)}
 
 // 双面命中变体：spaced 板按点击链 twoSidedSpaced=true 口径双面计入，
 // 其余 section 保持绕序正面剔除（Raycaster FrontSide 同口径）。
@@ -166,44 +170,27 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
         if (cell.x < 0 || cell.x >= dims.x || cell.y < 0 || cell.y >= dims.y || cell.z < 0 || cell.z >= dims.z || tCur >= tEnd) return;
     }
 }
-
-// K 方向聚合：value = (maxLower + maxUpper) / damage（heSampleFromHits 双 roll 上界
-// 各自取最大；无有效方向的点保持 value=0 → 深棕 = 零伤害端）。
-vec4 heFieldSample(vec3 worldPos, vec3 worldNormal, float damage, float explosionRadius) {
-    vec3 origin = worldPos + normalize(worldNormal) * HE_ORIGIN_OFFSET;
-    float maxLower = 0.0;
-    float maxUpper = 0.0;
-    float valid = 0.0;
-    for (int i = 0; i < RC_HE_DIRS; i++) {
-        float armor = 0.0;
-        float dist = 0.0;
-        float hit = 0.0;
-        heSampleDir(origin, HE_DIRS[i], explosionRadius, armor, dist, hit);
-        if (hit < 0.5) continue;
-        valid = 1.0;
-        float falloff = 1.0 - dist / max(explosionRadius, 1e-3);
-        float upper = 0.5 * damage * HE_UPPER * falloff - armor;
-        float lower = 0.5 * damage * HE_LOWER * falloff - armor;
-        maxUpper = max(maxUpper, upper);
-        maxLower = max(maxLower, lower);
-    }
-    return vec4((maxLower + maxUpper) / max(damage, 1e-3), valid, 0.0, 1.0);
-}
 `
 
-// 场计算 pass 片元着色器：所有装甲面的细分唯一顶点拼成一张全局顶点表
-// （hePredictionSurface/hePredictionView 提供位置+法线+所属面索引与面矩阵表），
-// 用 heFieldSample 在片元管线里批量算场值（片元吞吐远高于顶点管线）。
-// 输出 (value*valid, valid, 0, 1)。只在位姿/弹种/网格等输入变化时由视图重算
-// （见 hePredictionView.update）。
-export const HE_FIELD_COMPUTE_FRAG = `
+// 单射线 pass：每个片元算 1 个 (顶点, 方向)。x = 点表局部索引（+heChunkStart），
+// y = 方向索引（heDirTex 行）。输出 (upper, lower)；无主装命中写 HE_INVALID 哨兵。
+export const HE_FIELD_RAY_FRAG = `
 precision highp float;
 uniform highp sampler2D hePointPos;     // (x,y,z, surfaceIndex)
 uniform highp sampler2D hePointNormal;  // (x,y,z)
 uniform highp sampler2D heMatrixTex;    // 4 texels/面 = 列主序 matrixWorld 四列
-uniform float fieldW;
-uniform float fieldH;
-uniform float pointCount;
+uniform highp sampler2D heDirTex;       // 方向表（xyz, row 0）
+uniform int heFieldW;
+uniform int heChunkStart;
+uniform int hePointCount;
+uniform int heDirCount;
+uniform highp sampler2D heVisibleTex;  // 可见顶点列表（R = 全局顶点索引；每行 heVisibleW）
+uniform int heVisibleW;
+uniform int heVisibleCount;
+uniform float heUseVisibleMap;         // 1 = 精确 pass（按可见列表压紧，x 为可见槽位）
+uniform vec3 heCamPos;
+uniform vec3 heRayOutDir;
+uniform float heOriginFromCamera;       // 1 = 顶点→相机视图方向，0 = heRayOutDir
 uniform float caliber;
 uniform float normalization;
 uniform float ricochet;
@@ -211,8 +198,8 @@ uniform float damage;
 uniform float explosionRadius;
 ${RC_GLSL_CONST}
 ${RC_GLSL_FUNCS}
-${HE_FIELD_FRAG}
-mat4 heSurfaceMatrix(int si) {
+${HE_FIELD_COMMON}
+mat4 heRaySurfaceMatrix(int si) {
     return mat4(
         texelFetch(heMatrixTex, ivec2(0, si), 0),
         texelFetch(heMatrixTex, ivec2(1, si), 0),
@@ -220,15 +207,90 @@ mat4 heSurfaceMatrix(int si) {
         texelFetch(heMatrixTex, ivec2(3, si), 0));
 }
 void main() {
-    ivec2 c = ivec2(gl_FragCoord.xy);
-    if (float(c.x) + float(c.y) * fieldW >= pointCount) discard;
-    vec4 pt = texelFetch(hePointPos, c, 0);
-    vec3 ln = texelFetch(hePointNormal, c, 0).xyz;
-    mat4 mm = heSurfaceMatrix(int(pt.w + 0.5));
+    int di = int(gl_FragCoord.y);
+    if (di >= heDirCount) discard;
+    int p;
+    if (heUseVisibleMap > 0.5) {
+        int s = int(gl_FragCoord.x) + heChunkStart;
+        if (s >= heVisibleCount) discard;
+        p = int(texelFetch(heVisibleTex, ivec2(s % heVisibleW, s / heVisibleW), 0).r + 0.5);
+    } else {
+        p = int(gl_FragCoord.x) + heChunkStart;
+        if (p >= hePointCount) discard;
+    }
+    ivec2 pc = ivec2(p % heFieldW, p / heFieldW);
+    vec4 pt = texelFetch(hePointPos, pc, 0);
+    vec3 ln = texelFetch(hePointNormal, pc, 0).xyz;
+    mat4 mm = heRaySurfaceMatrix(int(pt.w + 0.5));
     vec3 wp = (mm * vec4(pt.xyz, 1.0)).xyz;
     vec3 wn = normalize(mat3(mm) * ln);
-    vec4 f = heFieldSample(wp, wn, damage, explosionRadius);
-    gl_FragColor = vec4(f.x * f.y, f.y, 0.0, 1.0);
+    vec3 dir = texelFetch(heDirTex, ivec2(di, 0), 0).xyz;
+    vec3 od = normalize(wn);
+    if (heOriginFromCamera > 0.5) {
+        vec3 rel = heCamPos - wp;
+        float rl = length(rel);
+        if (rl > 1e-6) od = rel / rl;
+    } else {
+        od = heRayOutDir;
+    }
+    vec3 origin = wp + od * HE_ORIGIN_OFFSET;
+    float armor = 0.0;
+    float dist = 0.0;
+    float hit = 0.0;
+    heSampleDir(origin, dir, explosionRadius, armor, dist, hit);
+    vec2 v = vec2(HE_INVALID);
+    if (hit > 0.5) {
+        float falloff = 1.0 - dist / max(explosionRadius, 1e-3);
+        v = vec2(0.5 * damage * HE_UPPER * falloff - armor,
+                 0.5 * damage * HE_LOWER * falloff - armor);
+    }
+    gl_FragColor = vec4(v, 0.0, 1.0);
+}
+`
+
+// 归约 pass：每个顶点读入该 chunk 的所有方向结果，求 maxUpper/maxLower、各自截零
+// 后相加归一到 damage，写出 (value*valid, valid)。无有效方向 valid=0（不叠色）。
+export const HE_FIELD_REDUCE_FRAG = `
+precision highp float;
+uniform highp sampler2D heRayTex;
+uniform highp sampler2D heSlotTex;     // 与场 RT 同布局：R = 可见槽位+1（0 = 不可见/不写）
+uniform float heUseSlotMap;            // 1 = 精确 pass（块范围按可见槽位）
+uniform int heDirCount;
+uniform int heChunkStart;
+uniform int heChunkSize;
+uniform int heFieldW;
+uniform int hePointCount;
+uniform float damage;
+#define HE_REDUCE_INVALID ${HE_INVALID.toFixed(1)}
+void main() {
+    ivec2 c = ivec2(gl_FragCoord.xy);
+    int local;
+    if (heUseSlotMap > 0.5) {
+        int raw = int(texelFetch(heSlotTex, c, 0).r + 0.5);
+        if (raw <= 0) discard;
+        int s = raw - 1;
+        if (s < heChunkStart || s >= heChunkStart + heChunkSize) discard;
+        local = s - heChunkStart;
+    } else {
+        int p = c.x + c.y * heFieldW;
+        if (p >= hePointCount) discard;
+        local = p - heChunkStart;
+        if (local < 0 || local >= heChunkSize) discard;
+    }
+    float maxU = HE_REDUCE_INVALID;
+    float maxL = HE_REDUCE_INVALID;
+    float valid = 0.0;
+    for (int i = 0; i < ${RC_HE_DIRS}; i++) {
+        if (i >= heDirCount) break;
+        vec2 v = texelFetch(heRayTex, ivec2(local, i), 0).rg;
+        if (v.x > -29000.0) {
+            valid = 1.0;
+            maxU = max(maxU, v.x);
+            maxL = max(maxL, v.y);
+        }
+    }
+    float value = (max(maxL, 0.0) + max(maxU, 0.0)) / max(damage, 1e-3);
+    gl_FragColor = vec4(valid > 0.5 ? value : 0.0, valid, 0.0, 1.0);
 }
 `
 
