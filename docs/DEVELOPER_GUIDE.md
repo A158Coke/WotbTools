@@ -169,6 +169,8 @@ HTTP shape 变更遵循 `OpenAPI → generated FE transport → backend mapper/s
 
 另有 `frontend-replica.yml`、`zero-debt.yml`（可复用 Zero-Debt workflow，与 `ci-gate.yml` 无条件调用的 `.github/actions/zero-debt` 一致）、`android-repair-replica.yml`、`asset-origin.yml`、`tx-runtime-check.yml`、`database-backup.yml`、`cleanup-images.yml`、`prod-diagnostics.yml` 与 `android-offload-probe.yml` 等独立发布、门禁、运维与诊断入口，职责以其 workflow 定义与 [`ci-owner-paths.yml`](../.github/ci-owner-paths.yml) 为准。
 
+主站和副站发布前都会运行只读的 [Web 资产校验](operations/agent-asset-origin.md)。各绑定可以并行核验，全部通过后才允许替换前端。核验失败时保留当前线上版本。
+
 ---
 
 ## 后端架构速览

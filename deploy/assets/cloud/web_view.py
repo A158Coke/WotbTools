@@ -1,12 +1,15 @@
 """Validate a frozen Web binding, publish its catalog under dataset.sh's lock, or probe it."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import gzip
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
+from threading import Lock
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
@@ -351,11 +354,7 @@ def probe_binding(get, client, url, pin, row, *, binary_url=None, indexed=False)
     return objects
 
 
-def readiness(base, pin, latest_pins=()):
-    pins = [pin] if isinstance(pin, dict) else list(pin)
-    require(pins, "missing Web bindings")
-    direct = base == DIRECT
-    require(direct or base.endswith(("/web/g1", "/web/g2", "/web/g3")), "unexpected Web base")
+def probe_reader(direct, index_lock):
     client = build_opener(NoRedirect)
 
     def get(url, *, index=None, image=False):
@@ -363,7 +362,9 @@ def readiness(base, pin, latest_pins=()):
         if direct:
             headers["Accept-Encoding"] = "gzip"
         req = Request(url, headers=headers)
-        with client.open(req, timeout=10) as res:
+        # Large indices have a separate two-request origin budget. Leave
+        # one slot available to other clients, including during decompression.
+        with (index_lock if index is not None else nullcontext()), client.open(req, timeout=10) as res:
             require(res.status == 200 and not res.headers.get("Location")
                     and res.headers.get("Access-Control-Allow-Origin") == SITE, "HTTP or CORS")
             if image:
@@ -377,7 +378,16 @@ def readiness(base, pin, latest_pins=()):
             body = stream.read(PROBE_LIMIT + 1)
             require(len(body) <= PROBE_LIMIT, "probe too large")
             return body
+    return get, client
 
+
+def readiness(base, pin, latest_pins=()):
+    pins = [pin] if isinstance(pin, dict) else list(pin)
+    require(pins, "missing Web bindings")
+    direct = base == DIRECT
+    require(direct or base.endswith(("/web/g1", "/web/g2", "/web/g3")), "unexpected Web base")
+    index_lock = Lock()
+    get, client = probe_reader(direct, index_lock)
     asset_base = FALLBACK if direct else base
     native = asset_base.rsplit("/web/", 1)[0]
     legacy = json.loads(get(native + "/versions.json"))
@@ -390,31 +400,31 @@ def readiness(base, pin, latest_pins=()):
     local, rows = entries(legacy), entries(web)
     require(default == web["default"] and default not in keys and rows[default] == local[default],
             "default mismatch")
-    bound = set(keys)
-    require({k: v for k, v in rows.items() if k not in bound}
-            == {k: v for k, v in local.items() if k not in bound}, "unbound dataset mismatch")
+    require({k: v for k, v in rows.items() if k not in keys}
+            == {k: v for k, v in local.items() if k not in keys}, "unbound dataset mismatch")
     check_default(get, client, base, rows[default])
     newest = {entry["WEB_DATASET"]: entry for entry in latest_pins}
-    latest_rows = None
-    if direct and newest:
+    indexed = direct or base.endswith(("/web/g2", "/web/g3"))
+    latest_rows = {}
+    if indexed and newest and (direct or any(key in newest and local[key] != rows[key] for key in keys)):
         latest = json.loads(get(native + "/web/g3/versions.json"))
         latest_rows = entries(latest)
-        require(latest["default"] == default and latest_rows == local, "g3 projection differs from native catalog")
-        require(all(all(latest_rows[key][field] == pin["WEB_" + field.upper()] for field in IDENTITY)
-                    for key, pin in newest.items()), "g3 catalog differs from its binding pins")
-    indexed = direct or base.endswith(("/web/g2", "/web/g3"))
-    for pin in pins:
+        if direct:
+            require(latest["default"] == default and latest_rows == local, "g3 projection differs from native catalog")
+            require(all(all(latest_rows[key][field] == pin["WEB_" + field.upper()] for field in IDENTITY)
+                        for key, pin in newest.items()), "g3 catalog differs from its binding pins")
+
+    def check_binding(pin):
+        get, client = probe_reader(direct, index_lock)
         key = pin["WEB_DATASET"]
         route = "/v/" + key + "/"
         objects = probe_binding(get, client, asset_base + route, pin, rows[key],
                                 binary_url=base + route if direct else None, indexed=indexed)
         if not indexed:
-            continue
+            return
         native_pin = pin
         if local[key] != rows[key]:
             require(not base.endswith("/web/g3") and key in newest, "missing native generation pin")
-            if latest_rows is None:
-                latest_rows = entries(json.loads(get(native + "/web/g3/versions.json")))
             require(latest_rows.get(key) == local[key], "native identity differs from g3")
             native_pin = newest[key]
             objects = probe_binding(get, client, native + "/web/g3" + route, native_pin, local[key],
@@ -422,8 +432,15 @@ def readiness(base, pin, latest_pins=()):
             if direct:
                 part = native_pin["WEB_BINARY_PROBE"]
                 direct_model(client, base + "/v/" + native_pin["WEB_RELEASE"] + "/" + part, objects[part])
-        expected = probe_binding(get, client, native + route, native_pin, local[key])
-        require(expected == objects, "native manifest differs from Web binding")
+        require(probe_binding(get, client, native + route, native_pin, local[key]) == objects,
+                "native manifest differs from Web binding")
+
+    if direct and len(pins) > 1:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(check_binding, pins))
+    else:
+        for pin in pins:
+            check_binding(pin)
     return {"ready": True, "default": default, "release": rows[keys[0]]["release"],
             "bindings": {key: rows[key]["release"] for key in keys}}
 
