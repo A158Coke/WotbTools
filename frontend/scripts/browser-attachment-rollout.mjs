@@ -30,9 +30,11 @@ async function probe(origin, samples) {
     }
     assert.deepEqual(page.consoleErrors, [])
     assert.equal(results.length, samples.length)
+    const partialScenes = results.filter(row => row.partial).map(({ file, scene, state }) => ({ file, scene, state }))
     return {
       checked: results.length,
-      partial: results.filter(row => row.partial).length,
+      partial: partialScenes.length,
+      partialScenes,
       draws: results.reduce((total, row) => total + row.draws, 0),
       rates: Object.fromEntries(['expected', 'built', 'hidden', 'submitted', 'nested', 'children', 'invalid'].map(key =>
         [key, results.reduce((total, row) => total + row.rates[key], 0)])),

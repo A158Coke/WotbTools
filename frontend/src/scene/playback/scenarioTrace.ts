@@ -110,17 +110,29 @@ function checkHost(trace: Trace, expected?: ScenarioHostInput) {
     at === expected.events[i].at && owner === expected.events[i].owner && custom === expected.events[i].custom))
 }
 
-type Clock = { at: number; duration: number; rate: number; rewind: boolean; offset: number; repeats: number; seek?: number }
+type Clock = { at: number; duration: number; rate: number; rewind: boolean; offset: number; repeats: number; seek?: number; held?: boolean }
 
 function elapsed(clock: Clock, time: number) {
   return clock.offset + (time - clock.at) * clock.rate
 }
 
 function clockAt(clock: Clock | undefined, time: number) {
-  if (!clock?.repeats) return null
+  if (!clock) return null
+  if (!clock.repeats) return clock.held ? clock.offset : null
   const t = elapsed(clock, time)
   if (clock.repeats > 0 && t >= clock.duration * clock.repeats) return clock.rewind ? 0 : clock.duration
   return t % clock.duration
+}
+
+// End a finite run before applying a later control. Holding a requested
+// pose and scheduling a start are independent operations.
+function advanceClock(clock: Clock, at: number): Clock {
+  if (!clock.repeats) return { ...clock, at }
+  const offset = elapsed(clock, at)
+  if (clock.repeats > 0 && offset >= clock.duration * clock.repeats) {
+    return { ...clock, at, offset: clock.rewind ? 0 : clock.duration, repeats: 0, held: true, seek: undefined }
+  }
+  return { ...clock, at, offset }
 }
 
 function motionClocks(rows: Trace['motionClocks']) {
@@ -136,15 +148,16 @@ function motionClocks(rows: Trace['motionClocks']) {
   return ({ target, value, channel, at }: Command) => {
     const prior = clocks.get(target)
     if (!prior || typeof value !== 'number') return
-    const next = { ...prior, at }
+    const next = advanceClock(prior, at)
     if (channel === 'frame') {
       next.offset = Math.min(next.duration, value)
+      next.held = next.repeats === 0
       next.seek = at
     } else if (channel === 'rate') {
-      next.offset = elapsed(prior, at)
       next.rate = value
     } else if (channel === 'motion') {
-      next.offset = prior.seek === at ? prior.offset : 0
+      if (next.seek === undefined || (!next.held && next.seek !== at)) next.offset = 0
+      next.held = false
       next.repeats = value
       next.seek = undefined
     } else return

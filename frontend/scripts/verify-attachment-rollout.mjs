@@ -295,6 +295,43 @@ async function renderPackage(samples, mounts, readFile) {
   return rendering
 }
 
+const sceneKey = ({ file, scene }) => JSON.stringify([file, scene ?? null])
+
+function baselineFor(sample, previous, rolledBack) {
+  const prior = previous.get(sample.part)
+  if (!prior) return null
+  const index = attachmentOptions(sample.part, sample.state).findIndex(row => sceneKey(row) === sceneKey(sample))
+  const asset = attachmentOptions(prior.part, sample.state)[index]
+  if (!asset) return null
+  return {
+    ...asset,
+    declared: attachmentPartial([prior.part], sample.state, prior.partial),
+    partial: rolledBack?.has(sceneKey(asset)) ?? null,
+  }
+}
+
+function compareRuntime(rendering, rollback, samples, before, after) {
+  if (!rendering) return
+  const previous = new Map()
+  for (const [key, mount] of after.mounts) previous.set(mount.part, before.mounts.get(key))
+  const tested = new Map(samples.map(sample => [sceneKey(sample), sample]))
+  const limited = rendering.partialScenes ?? []
+  const rolledBack = rollback ? new Set((rollback.partialScenes ?? []).map(sceneKey)) : undefined
+  const scenes = limited.map(row => {
+    const sample = tested.get(sceneKey(row))
+    assert(sample && row.state === sample.state, 'Unknown runtime scene')
+    const prior = baselineFor(sample, previous, rolledBack)
+    // The isolated browser fixture selects just this part, without the
+    // containing placement's flag. An undeclared limitation always matters.
+    const declared = attachmentPartial([sample.part], sample.state)
+    const review = !declared || !prior?.declared || prior.partial === false
+    return { ...row, declared, rollback: prior, review }
+  })
+  const unaccounted = (rendering.partial ?? 0) !== new Set(limited.map(sceneKey)).size
+    || !!rollback && (rollback.partial ?? 0) !== rolledBack.size
+  return { scenes, unaccounted, review: unaccounted || scenes.some(row => row.review) }
+}
+
 // Check the pinned rollback index against its release manifest. Candidate files
 // are local Agent outputs; verify their bytes and animation ownership in full.
 export async function verifyRollout(baseline, candidate, browser = false) {
@@ -321,13 +358,15 @@ export async function verifyRollout(baseline, candidate, browser = false) {
     if (prior) rollbackRendering = await renderPackage(prior.samples, before.mounts, readPrevious)
     rendering = await renderPackage(samples, after.mounts, pack.verified)
   }
-  const limited = Object.keys(newPartial).length || Object.keys(addedPartial).length
+  const runtime = compareRuntime(rendering, rollbackRendering, samples, before, after)
+  const limited = Object.keys(newPartial).length || Object.keys(addedPartial).length || runtime?.review
   return {
     status: limited || [rendering, rollbackRendering].some(missingDraws) ? 'review' : 'compatible',
     rollback: { release: version.release, ...before.counts, ...prior?.verified, rendering: rollbackRendering },
     candidate: { client: index.gameVersion, index: pack.files.get('index.json').sha256, ...after.counts, ...verified },
     newPartial,
     addedPartial,
+    runtime,
     rendering,
   }
 }

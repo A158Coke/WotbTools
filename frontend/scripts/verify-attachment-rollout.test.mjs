@@ -201,3 +201,19 @@ it('renders a consolidated preset once and includes browser-only limitations', a
     expect(render.mock.lastCall[0].map(sample => sample.state)).toEqual(['garage', 'battle'])
   }
 })
+
+it('requires review for undeclared or unaccounted runtime limitations even with all draws present', async () => {
+  const output = { partial: 1, noDraw: [], missingRates: [], nested: [], paths: [], history: [] }
+  const partialScenes = [{ file: 'parts/next.glb', scene: 0, state: 'battle' }]
+  for (const runtime of [output, { ...output, partialScenes }]) {
+    const { root, candidate } = fixture({ battle: { scene: 0 }, shoot: { scene: 1 } })
+    render.mockResolvedValueOnce(runtime)
+    expect((await verifyRollout(root, candidate, true)).status).toBe('review')
+  }
+  const { root, candidate } = fixture({ battle: { scene: 0, partial: true }, shoot: { scene: 1 } },
+    { legacyPartial: true })
+  render.mockResolvedValueOnce({ ...output, partialScenes })
+  const inherited = await verifyRollout(root, candidate, true)
+  expect(inherited.status).toBe('compatible')
+  expect(inherited.rendering.partialScenes).toEqual(partialScenes)
+})

@@ -92,3 +92,21 @@ it('samples overlapping fades and recovers the local clip clock across frame-set
   expect(() => createScenarioTrace({ ...trace, motionClocks: [[2, 0, 1, true]] }, digest)).toThrow('Scenario')
   expect(() => createScenarioTrace({ ...trace, events: [row(0, 0, [[13, 2, [0, -1, 0]]])] }, digest)).toThrow('Scenario')
 })
+
+it.each([false, true])('holds a frame positioned after natural completion (rewind=%s) until an explicit start', rewind => {
+  const row = (at: number, ordinal: number, ...commands: unknown[][]) =>
+    ({ at, owner: 7, entry: 'play', ordinal, commands, draws: [] })
+  const sample = createScenarioTrace({ ...fixture(), used: 0, motionClocks: [[7, 5, 1, rewind]], events: [
+    row(0, 0, [6, 7, 1]), row(7, 1, ['MotionSetFrame', 7, 2]), row(9, 2, ['MotionUpdateSpeed', 7, .5]),
+    row(11, 3, [6, 7, 1]), row(20, 4, [6, 7, 1]), row(21, 5, [7, 7, 0]), row(22, 6, ['MotionSetFrame', 7, 12]),
+  ] }, digest)
+  for (const t of [6, 5]) expect(sample(t).motionTime(7)).toBe(rewind ? 0 : 5)
+  for (const t of [7, 8, 10, 11]) expect(sample(t).motionTime(7)).toBe(2)
+  expect(sample(13).motionTime(7)).toBe(3)
+  expect(sample(17).motionTime(7)).toBe(rewind ? 0 : 5)
+  expect(sample(20).motionTime(7)).toBe(0)
+  expect(sample(21).motionTime(7)).toBeNull()
+  expect(sample(24).motionTime(7)).toBe(5)
+  expect(sample(8).motionTime(7)).toBe(2)
+  expect(sample(4).motionTime(7)).toBe(4)
+})
