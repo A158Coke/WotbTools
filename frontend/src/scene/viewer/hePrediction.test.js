@@ -708,7 +708,32 @@ describe('HE first-contact field', () => {
     expect(crossGpu).toEqual(crossCpu)
     expect(crossGpu.distOut).toBeCloseTo(crossCpu.distOut, 6)
 
-    // 5) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
+    // 5) 满 256 条目单 cell（两个 spaced 四边形 + hull + 250 条离射线三角形）：
+    //    单次扫描收集（不再为同距/组扫描重复消耗 256 条预算）仍能到达 hull 并匹配 CPU
+    const quad = (section, thickness, z, x = 0, y = 0, facingNegZ = false, size = 0.2) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size))
+      mesh.userData = { armorSection: section, armorThickness: thickness }
+      mesh.position.set(x, y, z)
+      if (facingNegZ) mesh.rotation.y = Math.PI
+      mesh.updateMatrixWorld()
+      return { mesh, section, thickness, variant: null }
+    }
+    const budgetUnits = [
+      quad('spaced', 20, 0.1), quad('spaced', 20, 0.2), quad('hull', 100, 0.3, 0, 0, true),
+    ]
+    for (let i = 0; i < 125; i++) budgetUnits.push(quad('chassis', 10, 0.15, 0.18, 0.18, false, 0.05))
+    const budgetGrid = buildRicochetGrid(buildPack(budgetUnits))
+    expect(budgetGrid.ok).toBe(true)
+    expect(budgetGrid.dims).toEqual([1, 1, 1])
+    expect(budgetGrid.cellsData[1]).toBe(256)
+    const budgetRo = roPoint(0, 0, -0.1)
+    const budgetGpu = gpuWalk(budgetGrid, budgetRo, entryRd, 3)
+    const budgetCpu = cpuWalk(budgetGrid, budgetRo, entryRd, 3)
+    expect(budgetGpu.hitPrimary).toBe(1)
+    expect(budgetGpu.armorSum).toBeCloseTo(140, 6)
+    expect(budgetGpu).toEqual(budgetCpu)
+
+    // 6) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
     for (const origin of [crossRo, roPoint(0.3, -0.2, 0.3)]) {
       for (const dir of heFieldDirections.slice(0, 64)) {
         const g = gpuWalk(crossGrid, origin, dir, 3)
