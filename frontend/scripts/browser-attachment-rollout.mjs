@@ -34,6 +34,9 @@ async function probe(origin, samples) {
         [key, results.reduce((total, row) => total + row.rates[key], 0)])),
       missingRates: results.filter(({ rates }) =>
         rates.invalid > 0 || rates.built !== rates.expected || rates.built !== rates.hidden + rates.submitted),
+      switches: results.flatMap(row => row.switches ?? []),
+      socketStripes: results.reduce((sum, row) => sum + row.sockets, 0),
+      paths: results.flatMap(row => row.paths),
       nested: results.flatMap(row => row.nested ?? []),
       history: results.flatMap(row => row.history ?? []),
       noDraw: results.filter(row => !row.draws),

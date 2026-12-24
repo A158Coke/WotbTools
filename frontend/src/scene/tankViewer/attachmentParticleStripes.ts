@@ -1,118 +1,10 @@
 import * as THREE from 'three'
 import { windNoise } from '../particleWindNoise.js'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
-import { validAlphaSegments, type AlphaSegments } from '../playback/attachmentAlphaCurve.js'
-import { softParticleDistance, softParticleFragment, softParticleOutput, softParticleUniforms, softParticleVertex } from '../playback/softParticleShader.js'
-
-type Force = {
-  kind: 'drag' | 'wind' | 'pointgr'
-  timing: 'const' | 'ovr_prt' | 'ovr_layer' | 'seconds'
-  power: AlphaSegments[]
-  turbulence: AlphaSegments
-  kill: boolean
-  direction: number[]
-  center: number[]
-  radius: number
-  randomTarget: boolean
-  frequency: number
-  turbulenceFrequency: number
-  bias: number
-  backward: number
-  velocityTurbulence: boolean
-}
-
-type Parent = {
-  rate: number
-  rateVariation: number
-  life: number
-  lifeVariation: number
-  speed: number
-  speedVariation: number
-  start: number
-  end: number
-  radius: number
-  basis: number[]
-  power: number
-  forces: Force[]
-}
-
-type Stripe = {
-  name: string
-  texture: number
-  rect: [number, number, number, number]
-  matrix: number[]
-  blend: 'alpha'
-  basis: 1 | 17 | 32 | 48
-  start: number
-  end: number
-  duration: number
-  offset: number
-  repeatCount?: number
-  prewarm: number
-  alpha: number
-  life: number
-  width: number
-  step: number
-  tile: number
-  scrollU: number
-  scrollV: number
-  fadeFront: number
-  fadeBack: number
-  perspective: boolean
-  randomOffset: boolean
-  softDepthSlope: number | null
-  widthCurve: AlphaSegments
-  color: AlphaSegments[]
-  tint: AlphaSegments[]
-  parent: Parent | null
-  nodeVelocity?: number[]
-  lod?: { distances: number[]; active: boolean[] }
-}
+import type { AlphaSegments } from '../playback/attachmentAlphaCurve.js'
+import { stripePlan, makeMaterial, type Stripe, type Parent } from './attachmentStripeContract.js'
 
 const finite = Number.isFinite
-const vec = (value: unknown, count: number): value is number[] =>
-  Array.isArray(value) && value.length === count && value.every(finite)
-const curves = (value: unknown, count: number): value is AlphaSegments[] =>
-  Array.isArray(value) && value.length === count && value.every(validAlphaSegments)
-
-function validForce(force: Force) {
-  return force && ['drag', 'wind', 'pointgr'].includes(force.kind)
-    && ['const', 'ovr_prt', 'ovr_layer', 'seconds'].includes(force.timing)
-    && curves(force.power, 3) && validAlphaSegments(force.turbulence)
-    && vec(force.direction, 3) && vec(force.center, 3)
-    && [force.radius, force.frequency, force.turbulenceFrequency,
-      force.bias, force.backward].every(finite)
-    && force.radius >= 0 && force.frequency >= 0 && force.turbulenceFrequency >= 0
-    && typeof force.kill === 'boolean' && typeof force.randomTarget === 'boolean' && typeof force.velocityTurbulence === 'boolean'
-}
-
-function validParent(value: Parent | null) {
-  return value === null || (!!value && vec(value.basis, 4)
-    && [value.rate, value.rateVariation, value.life, value.lifeVariation, value.speed,
-      value.speedVariation, value.start, value.end, value.radius, value.power].every(n => finite(n) && n >= 0)
-    && value.life > 0 && value.life + value.lifeVariation <= 6 && value.end > value.start
-    && value.rate + value.rateVariation <= 120
-    && Array.isArray(value.forces) && value.forces.length <= 4 && value.forces.every(validForce))
-}
-
-function isStripe(value: unknown): value is Stripe {
-  if (!value || typeof value !== 'object') return false
-  const p = value as Stripe
-  return typeof p.name === 'string' && p.blend === 'alpha' && [1, 17, 32, 48].includes(p.basis)
-    && Number.isInteger(p.texture) && p.texture >= 0 && vec(p.rect, 4) && vec(p.matrix, 16)
-    && (p.nodeVelocity === undefined || vec(p.nodeVelocity, 3))
-    && [p.alpha, p.life, p.width, p.step, p.tile, p.scrollU, p.scrollV, p.fadeFront, p.fadeBack,
-      p.start, p.end, p.duration, p.offset, p.prewarm].every(finite)
-    && p.life > 0 && p.life <= 6 && p.width > 0 && p.step > 0 && p.duration > 0
-    && p.start >= 0 && p.end > p.start && p.prewarm >= 0 && p.prewarm <= p.duration && p.offset >= 0
-    && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
-    && (p.softDepthSlope === null || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
-    && typeof p.perspective === 'boolean' && typeof p.randomOffset === 'boolean'
-    && validAlphaSegments(p.widthCurve) && curves(p.color, 4) && curves(p.tint, 4) && validParent(p.parent)
-    && (p.lod === undefined || (!!p.lod && vec(p.lod.distances, 4)
-      && Array.isArray(p.lod.active) && p.lod.active.length === 4 && p.lod.active.every(x => typeof x === 'boolean')))
-}
-
 const { clamp, lerp } = THREE.MathUtils
 const dt = 1 / 60
 const randomTableSize = 1024
@@ -180,7 +72,9 @@ function checkpoint(tick: number, births: number, serial: number, trails: Trail[
 
 function trailAt(p: Stripe, serial: number, time: number) {
   const parent = p.parent
-  const orbit = direction(vanDerCorput(serial + 1, 3) * Math.PI * 2, vanDerCorput(serial + 1, 5) * 2 - 1)
+  const orbit = parent?.cone === undefined
+    ? direction(vanDerCorput(serial + 1, 3) * Math.PI * 2, vanDerCorput(serial + 1, 5) * 2 - 1)
+    : direction(random01(serial, 8) * Math.PI * 2, Math.cos(random01(serial, 9) * parent.cone))
   if (parent) orbit.applyQuaternion(new THREE.Quaternion().fromArray(parent.basis))
   return {
     born: time, limit: parent ? parent.life + parent.lifeVariation * random01(serial, 1) : Infinity,
@@ -193,12 +87,14 @@ function trailAt(p: Stripe, serial: number, time: number) {
   } satisfies Trail
 }
 
-function advanceParent(trail: Trail, parent: Parent, time: number, age: number, scratch: THREE.Vector3) {
+function advanceParent(trail: Trail, parent: Parent, time: number, age: number, scratch: THREE.Vector3,
+  worldToLocal: THREE.Quaternion) {
   const { position, speed } = trail
   position.addScaledVector(speed, dt)
   const phase = age / trail.limit
   const layerTime = time - parent.start
   for (const f of parent.forces) {
+    if (f.window && (time < f.window[0] || time > f.window[1])) continue
     const t = f.timing === 'const' ? 0 : f.timing === 'ovr_prt' ? phase
       : f.timing === 'seconds' ? age : layerTime / (parent.end - parent.start)
     const power = f.power.map(curve => curveValue(curve, t))
@@ -218,6 +114,7 @@ function advanceParent(trail: Trail, parent: Parent, time: number, age: number, 
       speed.add(scratch.normalize().multiply(new THREE.Vector3().fromArray(power)).multiplyScalar(dt))
     } else {
       const wind = new THREE.Vector3().fromArray(f.direction)
+      if (f.world) wind.applyQuaternion(worldToLocal)
       const strength = curveValue(f.turbulence, t)
       if (strength !== 0) {
         windNoise(phase, f.turbulenceFrequency, trail.seed, scratch)
@@ -237,36 +134,7 @@ function advanceParent(trail: Trail, parent: Parent, time: number, age: number, 
   return false
 }
 
-function makeMaterial(p: Stripe, texture: THREE.Texture) {
-  return new THREE.ShaderMaterial({
-    name: 'AttachmentParticleStripe',
-    uniforms: { uSprite: { value: texture },
-      uTime: { value: 0 }, ...softParticleUniforms(p.softDepthSlope ?? undefined) },
-    defines: { SOFT_PARTICLES: p.softDepthSlope === null ? 0 : 1 },
-    vertexShader: [
-      'attribute vec3 ribbonUv; attribute vec4 ribbonColor;',
-      'varying vec3 vStripeUv; varying vec4 vStripeColor;',
-      '#include <common>', '#include <logdepthbuf_pars_vertex>', softParticleDistance,
-      'void main() {',
-      '  vec4 center = viewMatrix * vec4(position, 1.0);',
-      '  vStripeColor = ribbonColor; vStripeUv = ribbonUv;',
-      softParticleVertex, '  gl_Position = projectionMatrix * center;',
-      '#include <logdepthbuf_vertex>', '}',
-    ].join('\n'),
-    fragmentShader: [
-      'uniform sampler2D uSprite;',
-      'varying vec3 vStripeUv; varying vec4 vStripeColor;',
-      '#include <logdepthbuf_pars_fragment>', softParticleFragment,
-      'void main() {', '#include <logdepthbuf_fragment>',
-      '  vec2 uv = vStripeUv.xy / max(vStripeUv.z, 0.000001);',
-      '  gl_FragColor = texture2D(uSprite, uv) * vStripeColor;',
-      softParticleOutput('alpha'), '}',
-    ].join('\n'),
-    side: THREE.DoubleSide, transparent: true, depthWrite: false, depthFunc: THREE.LessDepth,
-  })
-}
-
-function buildStripe(p: Stripe, texture: THREE.Texture) {
+function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | null, root: THREE.Object3D) {
   const parent = p.parent
   const maxTrails = parent ? Math.ceil((parent.rate + parent.rateVariation) * (parent.life + parent.lifeVariation + p.life)) + 2 : 1
   const maxPoints = Math.ceil(p.life / dt) + 3
@@ -276,9 +144,11 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
   const color = new THREE.BufferAttribute(new Float32Array(maxTrails * maxPoints * 8), 4).setUsage(THREE.DynamicDrawUsage)
   const index = new THREE.BufferAttribute(new Uint32Array(maxTrails * (maxPoints - 1) * 6), 1).setUsage(THREE.DynamicDrawUsage)
   geometry.setAttribute('position', position).setAttribute('ribbonUv', uv).setAttribute('ribbonColor', color).setIndex(index)
-  const material = makeMaterial(p, texture)
+  const material = makeMaterial(p, texture, noise)
   const mesh = new THREE.Mesh(geometry, material)
   mesh.name = p.name
+  if (p.parentPath) mesh.userData.parentPath = true
+  if (p.parent?.cone !== undefined) mesh.userData.socketStripe = true
   mesh.matrixAutoUpdate = false
   mesh.matrix.fromArray(p.matrix)
   mesh.frustumCulled = false
@@ -290,6 +160,7 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
   const scratch = new THREE.Vector3(), along = new THREE.Vector3(), across = new THREE.Vector3(),
     origin = new THREE.Vector3(), head = new THREE.Vector3(), forward = new THREE.Vector3()
   const originQuat = new THREE.Quaternion(), originScale = new THREE.Vector3()
+  const worldToLocal = new THREE.Quaternion(), rootRotation = new THREE.Quaternion()
   const nodeVelocity = new THREE.Vector3().fromArray(p.nodeVelocity ?? [0, 0, 0])
   let now = 0
   geometry.setDrawRange(0, 0)
@@ -330,8 +201,9 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
   function updateTrail(trail: Trail, time: number) {
     const age = time - trail.born
     if (parent && !trail.completed && age > 0 && age < trail.limit) {
-      trail.completed = advanceParent(trail, parent, time, age, scratch)
+      trail.completed = advanceParent(trail, parent, time, age, scratch, worldToLocal)
     }
+    if (p.parentPath) trail.position.fromArray(p.parentPath[Math.min(tick, p.parentPath.length - 1)])
     if (age >= trail.limit || time > p.end) trail.completed = true
     if (!trail.completed) sampleHead(trail, time)
     agePoints(trail.points, time)
@@ -351,6 +223,10 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
     mesh.matrixWorldNeedsUpdate = true
     mesh.updateWorldMatrix(true, false)
     mesh.matrixWorld.decompose(origin, originQuat, originScale)
+    if (parent?.cone !== undefined) {
+      root.getWorldQuaternion(rootRotation)
+      worldToLocal.copy(originQuat).invert().multiply(rootRotation)
+    }
   }
 
   function step(time: number) {
@@ -376,6 +252,7 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
     else if (goal < tick) rewind(goal)
     cycle = nextCycle
     loop = loopStart
+    // Baked keys are local displacements. Their host can still be animated.
     if (!samplePose || tick === goal) {
       readOrigin()
       while (tick < goal) step(++tick * dt)
@@ -406,6 +283,12 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
     return points
   }
 
+  function pointOpacity(trail: Trail, point: Point) {
+    if (!p.opacity) return p.alpha
+    const fraction = p.opacityDuration ? (point.at - trail.born) / p.opacityDuration : point.at / p.end
+    return curveValue(p.opacity, clamp(fraction, 0, 1))
+  }
+
   let vertex = 0, indices = 0
   function writeTrail(trail: Trail, points: Point[], camera: THREE.Camera) {
     const distance = [0]
@@ -427,7 +310,7 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
       const fromFront = p.fadeFront > 0 ? clamp(distance[i] / p.fadeFront, 0, 1) : 1
       const fromBack = p.fadeBack > 0 ? clamp((length - distance[i]) / p.fadeBack, 0, 1) : 1
       const rgba = p.color.map((curve, j) => curveValue(curve, phase) * trail.tint[j])
-      const alpha = nativeColor(rgba[3] * p.alpha * fromFront * fromBack)
+      const alpha = nativeColor(rgba[3] * pointOpacity(trail, point) * fromFront * fromBack)
       for (const side of [0, 1]) {
         scratch.copy(point.position).addScaledVector(across, (0.5 - side) * width)
         position.setXYZ(vertex, scratch.x, scratch.y, scratch.z)
@@ -465,16 +348,20 @@ function buildStripe(p: Stripe, texture: THREE.Texture) {
   return { mesh, advance, prepare, reset }
 }
 
-export async function buildAttachmentParticleStripes({ scene, parser }: { scene: THREE.Object3D; parser?: GLTF['parser'] }) {
+export async function buildAttachmentParticleStripes({ scene, parser, root = scene }: {
+  scene: THREE.Object3D; parser?: GLTF['parser']; root?: THREE.Object3D
+}) {
   const group = new THREE.Group()
   group.name = 'AttachmentParticleStripes'
   const materials: THREE.ShaderMaterial[] = []
-  const rows: unknown = scene.userData.attachmentStripes
+  const { rows, invalid } = stripePlan(scene.userData)
   const stripes: ReturnType<typeof buildStripe>[] = []
-  if (parser && Array.isArray(rows)) {
-    const built = await Promise.all(rows.filter(isStripe).map(async p => {
+  if (parser && rows.length) {
+    const built = await Promise.all(rows.map(async p => {
       const texture = await parser.getDependency('texture', p.texture).catch(() => null)
-      return texture instanceof THREE.Texture ? buildStripe(p, texture) : null
+      const noise = p.noise ? await parser.getDependency('texture', p.noise.texture).catch(() => null) : null
+      if (!(texture instanceof THREE.Texture) || (p.noise && !(noise instanceof THREE.Texture))) return null
+      return buildStripe(p, texture, noise, root)
     }))
     for (const stripe of built) {
       if (!stripe) continue
@@ -483,5 +370,5 @@ export async function buildAttachmentParticleStripes({ scene, parser }: { scene:
       stripes.push(stripe)
     }
   }
-  return { group, materials, stripes }
+  return { group, materials, stripes, partial: invalid > 0 || rows.length !== stripes.length }
 }

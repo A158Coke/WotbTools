@@ -42,7 +42,7 @@ function missingNestedRates(target: THREE.Object3D, group: THREE.Group) {
 export async function setupParticleEffects(model: THREE.Object3D, parser: Awaited<ReturnType<GLTFLoader['loadAsync']>>['parser']) {
   const targets: THREE.Object3D[] = []
   model.traverse(node => {
-    if (node.userData.wotbNestedRates !== undefined || Array.isArray(node.userData.ambientParticles) || Array.isArray(node.userData.ambientSprites)
+    if (node.userData.wotbPathStripes !== undefined || node.userData.wotbNestedRates !== undefined || Array.isArray(node.userData.ambientParticles) || Array.isArray(node.userData.ambientSprites)
         || Array.isArray(node.userData.ambientMeshParticles) || Array.isArray(node.userData.attachmentStripes)) targets.push(node)
   })
   const layers = await Promise.all(targets.map(async target => {
@@ -50,11 +50,11 @@ export async function setupParticleEffects(model: THREE.Object3D, parser: Awaite
       buildAmbientParticles({ scene: target, parser }),
       buildAmbientSprites({ scene: target, parser }),
       buildAttachmentMeshParticles({ scene: target, parser }),
-      buildAttachmentParticleStripes({ scene: target, parser }),
+      buildAttachmentParticleStripes({ scene: target, parser, root: model }),
     ])
     const built = [particles, sprites, meshes, ribbons].filter(effect => effect.materials.length)
     for (const effect of built) target.add(effect.group)
-    return { built, stripes: ribbons.stripes, partial: missingNestedRates(target, particles.group) }
+    return { built, stripes: ribbons.stripes, partial: ribbons.partial || missingNestedRates(target, particles.group) }
   }))
   const active = layers.flatMap(layer => layer.built)
   const stripes = layers.flatMap(layer => layer.stripes)

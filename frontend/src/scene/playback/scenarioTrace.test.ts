@@ -1,0 +1,71 @@
+import { expect, it, vi } from 'vitest'
+import { createScenarioTrace } from './scenarioTrace.js'
+import { attachmentVariants } from '../tankViewer/appearance.js'
+
+const digest = 'a'.repeat(64)
+function fixture() {
+  const events = Array.from({ length: 90 }, (_, ordinal) => ({
+    at: ordinal + 0.5, ordinal, owner: 7, entry: 'start',
+    draws: [{ node: 'roll', n: 2, value: ordinal % 3 }],
+    commands: [[8, 7, ordinal % 3], [6, 11, 1], [1, 13, 1]],
+  }))
+  return { schema: 1, sceneSha256: digest, status: 'ok', until: 94,
+    used: events.length, events, unused: [], blocked: [] }
+}
+
+it('restores the draw cursor, switch, motion and children without rerolling on seek', () => {
+  const data = fixture()
+  const a = createScenarioTrace(data, digest)
+  const b = createScenarioTrace(data, digest)
+  const random = vi.fn(() => 0)
+  const parts = [
+    { file: 'base', variantScenes: [5, 6, 7], matrix: [], anchor: null },
+    { file: 'a', variants: ['a', 'b', 'c'], matrix: [], anchor: null },
+  ]
+  const first = b(1.5)
+  for (const time of [0, 0.5, 5.5, 88.5, 0, 2.5, 2.5, 2.499, 4, 90]) {
+    const state = a(time)
+    const count = Math.floor(time + 0.5)
+    expect(state.draws).toBe(count)
+    const choice = state.latest('switch', 7)?.value
+    const selected = attachmentVariants(parts, random, undefined, typeof choice === 'number' ? choice : null)
+    if (!count) expect(selected).toEqual([])
+    else {
+      expect(state.latest('particle', 13)?.at).toBe(count - 0.5)
+      expect(state.latest('motion', 11)?.value).toBe(1)
+      const index = (count - 1) % 3
+      expect(selected).toEqual([{ file: 'base', scene: index + 5 }, { file: 'abc'[index] }])
+    }
+  }
+  expect(first.draws).toBe(2)
+  expect(first.latest('switch', 7)?.value).toBe(1)
+  expect(attachmentVariants(parts, random, undefined, 3)).toEqual([])
+  expect(random).not.toHaveBeenCalled()
+})
+
+it('refuses a different scene, ambiguous draw, wrong event ordinal and incomplete trace', () => {
+  const data = fixture()
+  const row = data.events[0]
+  for (const bad of [
+    { schema: 2 }, { sceneSha256: 'b'.repeat(64) }, { used: 5 }, { until: 1 },
+    { blocked: [{}] }, { unused: [{}] }, { unusedHost: [{}] }, { status: 'review' },
+    { events: [{ ...row, ordinal: 1 }], used: 1 },
+    { events: [{ ...row, draws: [...row.draws, ...row.draws] }], used: 2 },
+    { events: [{ ...row, draws: [{ node: 'roll', n: 2, value: 3 }] }], used: 1 },
+    { events: [{ ...row, commands: [[15, 1, 5]] }], used: 1 },
+  ]) expect(() => createScenarioTrace({ ...data, ...bad }, digest)).toThrow('Scenario')
+  expect(() => createScenarioTrace(data, digest)(95)).toThrow()
+})
+
+it('keeps the source and command order when multiple triggers share a timestamp', () => {
+  const event = { owner: 1, entry: 'tick', at: 1, draws: [], ordinal: 0 }
+  const sample = createScenarioTrace({ ...fixture(), used: 0, events: [
+    { ...event, commands: [['MotionUpdateSpeed', 1, 0.8], ['MotionSetFrame', 1, 3], [6, 1, 1]] },
+    { ...event, ordinal: 1, commands: [['RotateAroundAxis', 1, [[0, 0, 1], 0.2]], [7, 1, 0]] },
+  ] }, digest)
+  expect(sample(1).latest('motion', 1)?.value).toBe(0)
+  expect(sample(.99).latest('motion', 1)).toBeNull()
+  expect(sample(1).latest('frame', 1)?.value).toBe(3)
+  expect(sample(1).latest('rate', 1)?.value).toBe(0.8)
+  expect(sample(1).latest('rotation', 1)?.value).toEqual([0, 0, 1, 0.2])
+})
