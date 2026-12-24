@@ -19,6 +19,13 @@ type OverlayDeps = Pick<HeatmapDeps, 'getSelectedShell' | 'getPenetrationMode' |
   prepareClipPlane: () => THREE.Plane | null
   rcUniforms: RcUniforms
   getFieldOriginDir?: () => THREE.Vector3 | null
+  /** 浮点颜色附件支持（复用 heatmap 的 spacedRTFloatCapable）；缺省按 renderer.extensions 判定。 */
+  rtFloatCapable?: () => boolean
+}
+
+function rendererFloatRT(renderer: THREE.WebGLRenderer): boolean {
+  const ext = renderer.extensions
+  return !!ext && (ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float'))
 }
 
 export function createHePredictionOverlay(deps: OverlayDeps) {
@@ -37,10 +44,12 @@ export function createHePredictionOverlay(deps: OverlayDeps) {
     }
     if (!view) {
       const { primary, spaced, external } = deps.heatMeshes()
+      const renderer = deps.getRenderer()
+      const fieldFloatRT = deps.rtFloatCapable ? deps.rtFloatCapable() : rendererFloatRT(renderer)
       view = createHePredictionView(
         [...primary, ...spaced, ...external].filter(mesh => !mesh.userData.armorStateHidden),
         window.matchMedia?.('(pointer: coarse)').matches ?? false,
-        deps.getRenderer(), deps.rcUniforms)
+        renderer, deps.rcUniforms, undefined, fieldFloatRT)
       document.getElementById('armor-result-legend')?.classList.add('is-he')
     }
     const plane = deps.prepareClipPlane()
@@ -98,6 +107,7 @@ export function createHePredictionView(
     renderer: THREE.WebGLRenderer,
     rcUniforms: RcUniforms,
     now: () => number = () => performance.now(),
+    fieldFloatRT: boolean = rendererFloatRT(renderer),
 ) {
   const scene = new THREE.Scene()
   const shared = makeFieldUniforms()
@@ -418,8 +428,8 @@ export function createHePredictionView(
       rayMaterial.uniforms.heOriginFromCamera.value = 1
       rayMaterial.uniforms.heCamPos.value.copy(frame.cameraPos)
     }
-    shared.unavailable.value = !frame.gridOk
-    if (!frame.gridOk || surfaces.length === 0) {
+    shared.unavailable.value = !frame.gridOk || !fieldFloatRT
+    if (!frame.gridOk || surfaces.length === 0 || !fieldFloatRT) {
       wasUnavailable = true
       pending = false
       return
