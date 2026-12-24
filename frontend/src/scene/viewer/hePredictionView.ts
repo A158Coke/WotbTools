@@ -1,27 +1,28 @@
 import * as THREE from 'three'
-import type { RicochetGrid } from '../armorCollisionPack.js'
-import type { PredictionInput } from './hePrediction.js'
-import type { Work, Result } from './hePrediction.worker.js'
-import { makeSurface } from './hePredictionSurface.js'
-import { visiblePoints } from './heVisiblePoints.js'
-import { shellAngles, shellTypeOf } from './armorPlateModel.js'
 import type { HeatmapDeps } from './heatmap.js'
+import type { createArmorShaderContext } from './armorShaders.js'
+import { shellAngles, shellTypeOf } from './armorPlateModel.js'
+import { HE_FIELD_COMPUTE_FRAG, HE_FIELD_QUAD_VERT } from './heSplashField.js'
+import { makeFieldSurface, makeFieldUniforms, HE_FIELD_TEX_W, type FieldSurface } from './hePredictionSurface.js'
 
-type OverlayDeps = Pick<HeatmapDeps, 'getSelectedShell' | 'getPenetrationMode' | 'getCamera'
-  | 'equipmentCoeffs' | 'equalizerDamageMul' | 'resolveCaliberFor'> & {
+type RcUniforms = ReturnType<typeof createArmorShaderContext>['rcUniforms']
+
+type OverlayDeps = Pick<HeatmapDeps, 'getSelectedShell' | 'getPenetrationMode' | 'getRenderer'
+  | 'equipmentCoeffs' | 'equalizerDamageMul' | 'resolveCaliberFor'>
+  & {
   hasPrimary: () => boolean
   heatMeshes: () => { primary: THREE.Mesh[]; spaced: THREE.Mesh[]; external: THREE.Mesh[] }
-  getGrid: () => RicochetGrid | null
+  getGrid: () => { ok?: boolean } | null
   prepareClipPlane: () => THREE.Plane | null
+  rcUniforms: RcUniforms
 }
 
 export function createHePredictionOverlay(deps: OverlayDeps) {
-  let prediction: ReturnType<typeof createHePredictionView> | null = null
+  let view: ReturnType<typeof createHePredictionView> | null = null
   function releasePrediction() {
-    if (!prediction) return
     document.getElementById('armor-result-legend')?.classList.remove('is-he')
-    prediction.dispose()
-    prediction = null
+    view?.dispose()
+    view = null
   }
 
   function preparePredictionScene() {
@@ -30,202 +31,232 @@ export function createHePredictionOverlay(deps: OverlayDeps) {
       releasePrediction()
       return null
     }
-    if (!prediction) {
+    if (!view) {
       const { primary, spaced, external } = deps.heatMeshes()
-      const meshes = [...primary, ...spaced, ...external].filter(mesh => !mesh.userData.armorStateHidden)
-      prediction = createHePredictionView(meshes, window.matchMedia?.('(pointer: coarse)').matches ?? false)
+      view = createHePredictionView(
+        [...primary, ...spaced, ...external].filter(mesh => !mesh.userData.armorStateHidden),
+        window.matchMedia?.('(pointer: coarse)').matches ?? false,
+        deps.getRenderer(), deps.rcUniforms)
       document.getElementById('armor-result-legend')?.classList.add('is-he')
     }
     const plane = deps.prepareClipPlane()
     const { thickMul, penMul } = deps.equipmentCoeffs()
-    prediction.update({
-      camera: deps.getCamera(), grid: deps.getGrid(), plane,
-      damage: (sh.damage ?? 0) * deps.equalizerDamageMul(), explosionRadius: sh.explosion_radius ?? 0,
-      penetration: (sh.penetration ?? 0) * penMul, liningFactor: thickMul,
-      normalization: shellAngles(sh, true).norm, caliber: deps.resolveCaliberFor(sh),
+    view.update({
+      gridOk: !!deps.getGrid()?.ok, plane,
+      damage: (sh.damage ?? 0) * deps.equalizerDamageMul(),
+      explosionRadius: sh.explosion_radius ?? 0,
+      penetration: (sh.penetration ?? 0) * penMul,
+      liningFactor: thickMul,
+      normalization: shellAngles(sh, true).norm,
+      caliber: deps.resolveCaliberFor(sh),
     })
-    return prediction.scene
+    return view.scene
   }
   return { preparePredictionScene, releasePrediction }
 }
 
-interface Frame {
-  camera: THREE.Camera
-  grid: RicochetGrid | null
+export interface FieldFrame {
+  gridOk: boolean
   plane: THREE.Plane | null
   damage: number
   explosionRadius: number
-  liningFactor: number
   penetration: number
+  liningFactor: number
   normalization: number
   caliber: number
 }
 
-export function createHePredictionView(sources: THREE.Mesh[], mobile: boolean) {
+// GPU 逐顶点溅射场视图：
+// - 所有装甲面的细分唯一顶点拼成全局顶点表（位置含所属面索引）+ 面矩阵表，
+//   场计算材质一次 draw 画满全局场 RT（片元并行跑 K 方向 DDA）
+// - update() 同步位姿/可见性/uniforms；仅当任一面位姿、弹种、裁切面或 RC 网格
+//   变化时（签名变化）重算场 —— 相机移动不重算（场只依赖几何位姿）
+// - 颜色 pass 顶点着色器按各面 aFieldUv 采样同一场 RT，插值进片元（与装甲模型
+//   同光栅化，逐像素对齐）
+export function createHePredictionView(
+    sources: THREE.Mesh[],
+    mobile: boolean,
+    renderer: THREE.WebGLRenderer,
+    rcUniforms: RcUniforms,
+) {
   const scene = new THREE.Scene()
-  const surfaces = sources.map(src => makeSurface(src, mobile ? .44 : .29))
-  const pointCount = surfaces.reduce((n, s) => n + s.points.length, 0)
-  const world = new Float32Array(pointCount * 3)
-  const faces: number[] = [], flags: number[] = []
-  const targets: { surface: typeof surfaces[number]; offsets: number[] }[] = []
-  for (const surface of surfaces) {
-    scene.add(surface.mesh, surface.depth)
-    const start = targets.length
-    for (const _ of surface.points) targets.push({ surface, offsets: [] })
-    surface.ids.forEach((id, vertex) => targets[start + id].offsets.push(vertex))
-    const side = (surface.mesh.material.side === THREE.DoubleSide ? 1 : 0) |
-      (surface.src.userData.armorSection === 'gunBarrel' ? 2 : 0)
-    for (let i = 0; i < surface.ids.length; i += 3) {
-      faces.push(start + surface.ids[i], start + surface.ids[i+1], start + surface.ids[i+2])
-      flags.push(side)
+  const shared = makeFieldUniforms()
+  const edge = mobile ? .44 : .29
+  const surfaces: FieldSurface[] = sources.map(src => makeFieldSurface(src, edge, shared))
+  for (const s of surfaces) scene.add(s.depth, s.mesh)
+
+  // 全局顶点表布局：各面唯一顶点按面序拼接 → (fieldW × fieldH) texel 网格
+  const W = HE_FIELD_TEX_W
+  const offsets: number[] = []
+  let totalPoints = 0
+  for (const s of surfaces) {
+    offsets.push(totalPoints)
+    totalPoints += s.points.length
+  }
+  const H = Math.max(1, Math.ceil(totalPoints / W))
+  const posData = new Float32Array(W * H * 4)
+  const normData = new Float32Array(W * H * 4)
+  for (let si = 0; si < surfaces.length; si++) {
+    const s = surfaces[si]
+    const off = offsets[si]
+    for (let i = 0; i < s.points.length; i++) {
+      const at = (off + i) * 4
+      const p = s.points[i], n = s.normals[i]
+      posData[at] = p.x; posData[at + 1] = p.y; posData[at + 2] = p.z; posData[at + 3] = si
+      normData[at] = n.x; normData[at + 1] = n.y; normData[at + 2] = n.z
     }
+    const uvs = new Float32Array(s.ids.length * 2)
+    for (let i = 0; i < s.ids.length; i++) {
+      const id = off + s.ids[i]
+      uvs[i * 2] = ((id % W) + 0.5) / W
+      uvs[i * 2 + 1] = (Math.floor(id / W) + 0.5) / H
+    }
+    s.mesh.geometry.setAttribute('aFieldUv', new THREE.Float32BufferAttribute(uvs, 2))
   }
-  const triangles = Uint32Array.from(faces), sides = Uint8Array.from(flags)
-  let worker: Worker | undefined
-  let busy = false, failed = false, disposed = false
-  let epoch = 0, sentEpoch = -1
-  let latestClip: number[] | null = null
-  const submittedProjection = new THREE.Matrix4(), projection = new THREE.Matrix4()
-  let previousGrid: RicochetGrid | null = null
-  let signature = ''
-  let nextInput: PredictionInput | undefined
-  let nextCamera: THREE.Camera | undefined
-  const submitted = new THREE.Vector3(Infinity, Infinity, Infinity)
-  const eye = new THREE.Vector3()
+  const posTex = new THREE.DataTexture(posData, W, H, THREE.RGBAFormat, THREE.FloatType)
+  const normTex = new THREE.DataTexture(normData, W, H, THREE.RGBAFormat, THREE.FloatType)
+  for (const tex of [posTex, normTex]) {
+    tex.minFilter = tex.magFilter = THREE.NearestFilter
+    tex.generateMipmaps = false
+    tex.needsUpdate = true
+  }
+  // 面矩阵表：DataTexture 4列 × surfaces.length 行（每行一个面 matrixWorld 的 4 列）
+  const matrixData = new Float32Array(surfaces.length * 4 * 4)
+  const matrixTex = new THREE.DataTexture(matrixData, 4, Math.max(1, surfaces.length), THREE.RGBAFormat, THREE.FloatType)
+  matrixTex.minFilter = matrixTex.magFilter = THREE.NearestFilter
+  matrixTex.generateMipmaps = false
+  matrixTex.needsUpdate = true
 
-  function fail(error: unknown) {
-    console.error('[HE] splash preview unavailable', error)
-    failed = true
-    worker?.terminate()
-    worker = undefined
-    for (const s of surfaces) s.uniforms.unavailable.value = true
+  const fieldRT = new THREE.WebGLRenderTarget(W, H, {
+    type: THREE.HalfFloatType,
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    depthBuffer: false,
+    stencilBuffer: false,
+    generateMipmaps: false,
+  })
+  shared.heFieldTex.value = fieldRT.texture
+
+  const compute = new THREE.ShaderMaterial({
+    uniforms: {
+      ...rcUniforms,
+      hePointPos: { value: posTex },
+      hePointNormal: { value: normTex },
+      heMatrixTex: { value: matrixTex },
+      fieldW: { value: W },
+      fieldH: { value: H },
+      pointCount: { value: totalPoints },
+      caliber: { value: 0 },
+      normalization: { value: 0 },
+      ricochet: { value: 0 },
+      damage: shared.damage,
+      explosionRadius: shared.explosionRadius,
+    },
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+    toneMapped: false,
+    vertexShader: HE_FIELD_QUAD_VERT,
+    fragmentShader: HE_FIELD_COMPUTE_FRAG,
+  })
+  const computeScene = new THREE.Scene()
+  const computeCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), compute)
+  quad.frustumCulled = false
+  computeScene.add(quad)
+  const clearColor = new THREE.Color()
+  const gridIds = (v: unknown) => (v as { id?: number } | null | undefined)?.id ?? 0
+  const lastMats = surfaces.map(() => new Float64Array(16))
+  let lastBaseSig = ''
+  let disposed = false
+
+  function baseSignature(frame: FieldFrame): string {
+    const u = rcUniforms as unknown as Record<string, { value: unknown }>
+    return [
+      gridIds(u.rcGridCells?.value), gridIds(u.rcGridEntries?.value), gridIds(u.rcWorldTris?.value),
+      (u.rcGridMin?.value as THREE.Vector3 | undefined)?.toArray().join('/') ?? '',
+      (u.rcGridDimsF?.value as THREE.Vector3 | undefined)?.toArray().join('/') ?? '',
+      (u.rcCell?.value as number | undefined) ?? 0,
+      (u.rcThickMul?.value as number | undefined) ?? 1,
+      (u.rcClipEnabled?.value as boolean | undefined) ? 1 : 0,
+      (u.rcClipPlane?.value as THREE.Vector4 | undefined)?.toArray().join('/') ?? '',
+      frame.damage, frame.explosionRadius,
+    ].join('|')
   }
 
-  // 在途发送的回写是否走单调上移：携带新输入的发送对应 changed 后的零填充
-  // 首轮（直接写入，负值也要落盘）；仅相机变化的重启不携带输入，其 12/200 方向
-  // 粗值绝不能覆盖已收敛的高方向值——否则每次轻转相机都会把场打暗数秒再慢慢
-  // 恢复（实测 15° 后 1.5–4s 均值 −24%、零值顶点 +1.8k）。
-  // 仅相机变化的重启（不携带新输入）在**粗估档**保留旧显示：采样起点依赖 eye
-  //（0.1m 外移），跨视角真值可升可降，单调性只在同一视角同一梯子内成立。
-  // 旧视角已收敛顶点在粗估档（order<800、deferred<200）不回写，避免转动瞬间
-  // 整场打暗；当前视角到达该点类的终档（order=800 / deferred=200）后必须
-  // 无条件回写，否则场会累积历史最大值、偏离当前视角结果（评审 2026-12-24）。
-  let monotoneReplies = false
-  let finalEndById: Map<number, number> | null = null
-
-  function send() {
-    if (!nextCamera || failed || disposed) return
-    submitted.setFromMatrixPosition(nextCamera.matrixWorld)
-    submittedProjection.copy(projection)
-    const deferred: number[] = []
-    const order = visiblePoints(world, triangles, sides, projection, latestClip, mobile ? 144 : 224, deferred)
-    const carriesInput = nextInput !== undefined
-    const work: Work = { epoch: ++epoch, mobile, order, deferred: Uint32Array.from(deferred),
-      eye: submitted.toArray(), input: nextInput }
-    monotoneReplies = !carriesInput
-    if (monotoneReplies) {
-      // 每点类的终档：deferred 点 200、order 点 800；低于终档的回写按单调处理。
-      finalEndById = new Map<number, number>()
-      for (const id of work.deferred) finalEndById.set(id, 200)
-      for (const id of order) if (!finalEndById.has(id)) finalEndById.set(id, 800)
+  function update(frame: FieldFrame) {
+    if (disposed) return
+    for (let si = 0; si < surfaces.length; si++) {
+      const s = surfaces[si]
+      const src = s.src
+      const visible = src.userData.armorStateHidden !== true && !src.userData.configHidden
+      s.depth.visible = s.mesh.visible = visible
+      s.mesh.matrix.copy(src.matrixWorld)
+      s.depth.matrix.copy(s.mesh.matrix)
+      s.depth.matrixWorldNeedsUpdate = s.mesh.matrixWorldNeedsUpdate = true
+      s.uniforms.thickness.value = src.userData.armorThickness * frame.liningFactor
+      s.uniforms.penetration.value = frame.penetration
+      s.uniforms.normalization.value = frame.normalization
+      s.uniforms.caliber.value = frame.caliber
+      s.uniforms.clipBarrel.value = !!frame.plane && src.userData.armorSection === 'gunBarrel'
+    }
+    shared.damage.value = frame.damage
+    shared.explosionRadius.value = frame.explosionRadius
+    if (frame.plane) {
+      const n = frame.plane.normal
+      shared.clipEquation.value.set(n.x, n.y, n.z, frame.plane.constant)
     } else {
-      finalEndById = null
+      shared.clipEquation.value.set(0, 0, 0, 1)
     }
-    sentEpoch = epoch
-    nextInput = undefined
-    nextCamera = undefined
-    try {
-      if (!worker) {
-        worker = new Worker(new URL('./hePrediction.worker.ts', import.meta.url), { type: 'module' })
-        worker.onerror = fail
-        worker.onmessageerror = fail
-        worker.onmessage = ({ data }: MessageEvent<Result>) => {
-          if (disposed || failed || data.epoch !== sentEpoch) return
-          busy = !data.done && !data.previewDone && data.initial
-          if (data.epoch !== epoch) { busy = false; send(); return }
-          data.ids.forEach((id, i) => {
-            const { surface, offsets } = targets[id]
-            const values = surface.splash.array as Float32Array
-            // 粗估档对已有值顶点单调；终档无条件回写当前视角结果（可升可降）。
-            const atFinal = !monotoneReplies || data.end >= (finalEndById?.get(id) ?? 800)
-            for (const vertex of offsets) {
-              const v = data.values[i]
-              if (!atFinal && values[vertex * 2 + 1] > 0 && values[vertex * 2] > v) continue
-              surface.splash.setXY(vertex, v, 1)
-            }
-            surface.splash.needsUpdate = true
-          })
-          // Finish a coherent coarse view during orbit. Interrupt expensive
-          // refinements at a batch boundary when the eye moves.
-          if (nextCamera && !busy) send()
-        }
-      }
-      busy = true
-      worker.postMessage(work)
-    } catch (error) { fail(error) }
-  }
-
-  function update(frame: Frame) {
-    const { grid, damage, explosionRadius, liningFactor, penetration, camera, plane } = frame
-    const clip = plane ? [...plane.normal.toArray(), plane.constant] : null
-    latestClip = clip
-    const key = [damage, explosionRadius, liningFactor, ...(clip ?? [])].join('/')
-    const changed = previousGrid !== grid || signature !== key
-    const valid = !!grid && [damage, explosionRadius, liningFactor].every(x => Number.isFinite(x) && x > 0)
-    let cursor = 0
-    const point = new THREE.Vector3()
-    for (const s of surfaces) {
-      const { src, uniforms, mesh, depth } = s
-      depth.visible = mesh.visible = src.userData.armorStateHidden !== true && !src.userData.configHidden
-      mesh.matrix.copy(src.matrixWorld)
-      depth.matrix.copy(mesh.matrix)
-      depth.matrixWorldNeedsUpdate = mesh.matrixWorldNeedsUpdate = true
-      uniforms.thickness.value = src.userData.armorThickness * liningFactor
-      uniforms.penetration.value = penetration
-      uniforms.normalization.value = frame.normalization
-      uniforms.caliber.value = frame.caliber
-      uniforms.unavailable.value = !valid || failed
-      uniforms.clipBarrel.value = !!clip && src.userData.armorSection === 'gunBarrel'
-      if (clip) uniforms.clipEquation.value.fromArray(clip)
-      if (changed) {
-        s.splash.array.fill(0)
-        s.splash.needsUpdate = true
-        for (const local of s.points) {
-          point.copy(local).applyMatrix4(mesh.matrix).toArray(world, cursor)
-          cursor += 3
-        }
+    shared.unavailable.value = !frame.gridOk
+    if (!frame.gridOk || surfaces.length === 0) return
+    const sig = baseSignature(frame)
+    let dirty = sig !== lastBaseSig
+    if (!dirty) {
+      for (let si = 0; si < surfaces.length && !dirty; si++) {
+        const e = surfaces[si].mesh.matrix.elements, last = lastMats[si]
+        for (let j = 0; j < 16; j++) if (e[j] !== last[j]) { dirty = true; break }
       }
     }
-    if (changed) {
-      epoch++
-      previousGrid = grid
-      signature = key
-      nextCamera = undefined
-      nextInput = undefined
-      submitted.setScalar(Infinity)
-      if (grid && valid) {
-        // Explicit allow-list: the live grid also owns non-cloneable GPU textures.
-        const { ok, dims, cellSize, gridMin, cellTotal, entryTotal, triRows, cellsData, entriesData, worldTrisData } = grid
-        nextInput = { grid: { ok, dims, cellSize, gridMin, cellTotal, entryTotal, triRows, cellsData, entriesData, worldTrisData },
-          points: world, clip, damage, explosionRadius, liningFactor }
-      }
+    if (!dirty) return
+    lastBaseSig = sig
+    for (let si = 0; si < surfaces.length; si++) {
+      const e = surfaces[si].mesh.matrix.elements
+      const last = lastMats[si]
+      const base = si * 16
+      for (let j = 0; j < 16; j++) { last[j] = e[j]; matrixData[base + j] = e[j] }
     }
-    if (!valid || failed || disposed || !pointCount) return
-    eye.setFromMatrixPosition(camera.matrixWorld)
-    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    nextCamera = eye.equals(submitted) && submittedProjection.equals(projection) ? undefined : camera
-    if (nextCamera && !busy) send()
+    matrixTex.needsUpdate = true
+    const prevTarget = renderer.getRenderTarget()
+    const prevAutoClear = renderer.autoClear
+    const prevAlpha = renderer.getClearAlpha()
+    renderer.getClearColor(clearColor)
+    renderer.autoClear = true
+    renderer.setClearColor(0x000000, 0)
+    renderer.setRenderTarget(fieldRT)
+    renderer.render(computeScene, computeCamera)
+    renderer.setClearColor(clearColor, prevAlpha)
+    renderer.autoClear = prevAutoClear
+    renderer.setRenderTarget(prevTarget)
   }
 
   function dispose() {
     disposed = true
-    worker?.terminate()
-    for (const { mesh, depth } of surfaces) {
-      depth.material.dispose()
-      mesh.material.dispose()
-      mesh.geometry.dispose()
+    for (const s of surfaces) {
+      (s.depth.material as THREE.Material).dispose();
+      (s.mesh.material as THREE.Material).dispose();
+      s.mesh.geometry.dispose()
     }
+    compute.dispose()
+    fieldRT.dispose()
+    posTex.dispose()
+    normTex.dispose()
+    matrixTex.dispose()
+    quad.geometry.dispose()
     scene.clear()
+    computeScene.clear()
+    shared.heFieldTex.value = null
   }
+
   return { scene, update, dispose }
 }

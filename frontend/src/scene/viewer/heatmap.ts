@@ -103,6 +103,7 @@ export function createHeatmapPipeline(deps: HeatmapDeps) {
         ...deps, heatMeshes, hasPrimary: () => !!primaryArmorScene,
         getGrid: ricochet.getRicochetGrid,
         prepareClipPlane: () => { computeGunClipPlane(); return gunClipPlane },
+        rcUniforms,
     })
     const { rebuildRicochetPack, prepareRicochetFrame, updateCollisionWorldMatrices, syncRicochetEnabled, collectRicochetEntries } = ricochet
     const omitMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthTest: true, depthWrite: true });
