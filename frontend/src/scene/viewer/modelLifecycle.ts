@@ -74,6 +74,7 @@ export interface ModelLifecycleHandle {
     models: ModelReferences
     loadModels(): void
     clearModels(): void
+    mountShooterModel(model: THREE.Object3D): void
     cancelModels(): void
     disposeDetachedModel(root: THREE.Object3D | null | undefined, released?: Set<object>): void
     syncTransforms(): void
@@ -169,6 +170,30 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         controller?.abort()
     }
 
+    // Each viewer owns the actual roots it adds. The window handles are
+    // only a mirror for the current panel and may have been overwritten.
+    const auxiliary = new Set<THREE.Object3D>();
+    function mountAuxiliary(object: THREE.Object3D): void {
+        getScene().add(object);
+        auxiliary.add(object);
+    }
+
+    function clearAuxiliary(scene: THREE.Scene): void {
+        const keys = ['__shooterModel', '__endMarker', '__dbgGroup'] as const;
+        for (const key of keys) {
+            const current = window[key];
+            if (current?.parent === scene) auxiliary.add(current);
+        }
+        const released = new Set<object>();
+        for (const root of auxiliary) {
+            if (root.parent && root.parent !== scene) continue;
+            for (const key of keys) if (window[key] === root) window[key] = null;
+            root.removeFromParent();
+            disposeDetachedModel(root, released);
+        }
+        auxiliary.clear();
+    }
+
     function clearModels(): void {
         cancelModels()
         const scene = getScene(), fxScene = getFxScene();
@@ -176,15 +201,7 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         deps.onClearVisual?.();
         if (models.tankModel) { scene.remove(models.tankModel); disposeDetachedModel(models.tankModel); models.tankModel = null; }
         if (models.armorModel) { scene.remove(models.armorModel); disposeDetachedModel(models.armorModel); models.armorModel = null; }
-        // These legacy handles can already point at the next viewer. Only
-        // release objects that were mounted in this scene.
-        for (const key of ['__shooterModel', '__endMarker', '__dbgGroup'] as const) {
-            const owned = window[key];
-            if (owned?.parent !== scene) continue;
-            scene.remove(owned);
-            disposeDetachedModel(owned);
-            window[key] = null;
-        }
+        clearAuxiliary(scene);
         rig.invalidatePrefixCache();
         clearTrajectory();
         clearHeBlast();
@@ -319,8 +336,8 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
                     const aC = new THREE.Box3().setFromObject(armorModel).getCenter(new THREE.Vector3());
                     const aM = mk(0x2b7bff); aM.position.copy(aC); aM.renderOrder = 997; dbg.add(aM);
                 }
+                mountAuxiliary(dbg);
                 window.__dbgGroup = dbg;
-                scene.add(dbg);
             }
             if (loadingEl) loadingEl.style.display = 'none';
             window.__LOAD__ = 'ok:' + tankData.tank_id;
@@ -342,6 +359,7 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         models,
         loadModels,
         clearModels,
+        mountShooterModel: mountAuxiliary,
         cancelModels,
         disposeDetachedModel,
         syncTransforms,

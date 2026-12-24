@@ -33,13 +33,12 @@ export interface ShooterModelFactoryDeps {
     isShooterLoading(): boolean
     getCurrentShooterId(): number | string | null
     currentShot(): boolean
-    ml: Pick<ModelLifecycleHandle, 'disposeDetachedModel'>
-    getScene(): THREE.Scene
+    ml: Pick<ModelLifecycleHandle, 'disposeDetachedModel' | 'mountShooterModel'>
 }
 
 export function createShooterModelFactory(deps: ShooterModelFactoryDeps):
     (tid: number, opts?: LoadShooterModelOptions) => Promise<LoadedShooterModel | null> {
-    const { getShooterData, getSelectedShell, ml, getScene, currentShot } = deps;
+    const { getShooterData, getSelectedShell, ml, currentShot } = deps;
     const cloneMaterial = (m: THREE.Material | THREE.Material[]): THREE.Material | THREE.Material[] =>
         Array.isArray(m) ? m.map((x) => x.clone()) : m.clone();
     return async function loadShooterModel(tid: number, opts?: LoadShooterModelOptions): Promise<LoadedShooterModel | null> {
@@ -91,7 +90,7 @@ export function createShooterModelFactory(deps: ShooterModelFactoryDeps):
             });
             neutralizeDefaultMetalness(sModel);
             sModel.updateMatrixWorld(true);
-            getScene().add(sModel);
+            ml.mountShooterModel(sModel);
             return { sd, sModel, gunNode, breechGunLocal };
     };
 }
@@ -248,7 +247,6 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         getCurrentShooterId: () => deps.getCurrentShooterId(),
                         currentShot,
                         ml,
-                        getScene,
                     });
                         getControls().maxDistance = 1e6;
                         getControls().minDistance = 0.5;

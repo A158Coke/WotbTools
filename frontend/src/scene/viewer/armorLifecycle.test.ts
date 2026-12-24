@@ -6,6 +6,7 @@ import { assetProvider, fetchTankData } from '../agentData.js'
 import { createDataLoader, type DataLoaderDeps } from './dataLoader.js'
 import { createModelLifecycle, type ModelLifecycleDeps } from './modelLifecycle.js'
 import { registerTextureDependency, markSharedResource } from '../materialDispose.js'
+import { createShooterModelFactory, type ShooterModelFactoryDeps } from './shotReplay.js'
 import { bindTankShotCheck } from '../tankViewer/tankLoop.js'
 import type { TankHost } from '../tankViewer/sceneHost.js'
 
@@ -85,13 +86,13 @@ it('releases the shared skin and effect resources of one detached layer without 
   expect(keep).not.toHaveBeenCalled()
 })
 
-it('mounts both current GLBs, refreshes plate values and releases the live selection including debug geometry', async () => {
+async function mountedViewer() {
   const scene = new THREE.Scene(), fxScene = new THREE.Scene()
   const visual = new THREE.Group(), collision = new THREE.Group()
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
   const plate = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
   plate.name = 'turret_01_armor_2'
-  const plateDisposed = vi.spyOn(plate.geometry, 'dispose')
+  const indexedDisposed = vi.spyOn(plate.geometry, 'dispose')
   const visualDisposed = vi.spyOn(mesh.geometry, 'dispose')
   collision.add(plate)
   visual.add(mesh)
@@ -118,6 +119,10 @@ it('mounts both current GLBs, refreshes plate values and releases the live selec
   expect(applyConfig).toHaveBeenCalledTimes(2)
   expect(mesh.castShadow && mesh.receiveShadow).toBe(true)
   expect(plate.userData.armorSection).toBe('spaced')
+  // useFaceNormals replaces and releases the indexed source during load.
+  // Observe the mounted geometry independently of that conversion.
+  expect(indexedDisposed).toHaveBeenCalledOnce()
+  const plateDisposed = vi.spyOn(plate.geometry, 'dispose')
   ml.setArmorModelResolver(() => collision)
   ml.retagSpacedSections()
   thickness = 23
@@ -126,22 +131,45 @@ it('mounts both current GLBs, refreshes plate values and releases the live selec
   expect(window.__dbgGroup?.parent).toBe(scene)
   const debugMesh = window.__dbgGroup!.children.find(node => node instanceof THREE.Mesh) as THREE.Mesh
   const debugDisposed = vi.spyOn(debugMesh.geometry, 'dispose')
-  const other = new THREE.Scene()
-  const shooter = new THREE.Mesh(new THREE.BoxGeometry())
-  const shooterDisposed = vi.spyOn(shooter.geometry, 'dispose')
-  other.add(shooter)
+  const shooter = new THREE.Group()
+  const gun = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+  const turret = new THREE.Group()
+  gun.name = 'gun_01'
+  turret.name = 'turret_01'
+  shooter.add(turret, gun)
+  const shooterDisposed = vi.spyOn(gun.geometry, 'dispose')
+  vi.spyOn(GLTFLoader.prototype, 'load').mockImplementationOnce((_url, load) => load({ scene: shooter } as GLTF))
+  const load = createShooterModelFactory({
+    ml, currentShot: () => true, isShooterLoading: () => false,
+    getCurrentShooterId: () => 1, getSelectedShell: () => ({}),
+    getShooterData: () => ({ ...tank, configs: [{ id: 0, turret_node: 1, gun_node: 1 }],
+      model_origins: { track: [0, 0, 0], turret: [0, 0, 0] } }),
+  } as unknown as ShooterModelFactoryDeps)
+  const loaded = await load(1, { configIndex: 0 })
+  expect(loaded?.sModel).toBe(shooter)
   window.__shooterModel = shooter
-  ml.clearModels()
-  expect(debugDisposed).toHaveBeenCalledOnce()
-  expect(window.__shooterModel).toBe(shooter)
-  expect(shooterDisposed).not.toHaveBeenCalled()
-  scene.add(shooter)
-  ml.clearModels()
-  expect(shooterDisposed).toHaveBeenCalledOnce()
+  expect(shooter.parent).toBe(scene)
+  return { scene, ml, shooter, debug: window.__dbgGroup, released: [debugDisposed, visualDisposed, plateDisposed, shooterDisposed] }
+}
+
+it('each viewer releases its own debug and shooter objects after the next viewer replaces global handles', async () => {
+  const first = await mountedViewer()
+  const second = await mountedViewer()
+  expect(first.debug).not.toBe(second.debug)
+  first.ml.clearModels()
+  first.ml.clearModels()
+  expect(first.scene.children).toHaveLength(0)
+  for (const disposed of first.released) expect(disposed).toHaveBeenCalledOnce()
+  expect(window.__dbgGroup).toBe(second.debug)
+  expect(window.__shooterModel).toBe(second.shooter)
+  expect(second.debug?.parent).toBe(second.scene)
+  expect(second.shooter.parent).toBe(second.scene)
+  for (const disposed of second.released) expect(disposed).not.toHaveBeenCalled()
+  second.ml.clearModels()
+  expect(second.scene.children).toHaveLength(0)
+  for (const disposed of second.released) expect(disposed).toHaveBeenCalledOnce()
   expect(window.__shooterModel).toBeNull()
-  expect(scene.children).toHaveLength(0)
-  expect(visualDisposed).toHaveBeenCalledOnce()
-  expect(plateDisposed).toHaveBeenCalledOnce()
+  expect(window.__dbgGroup).toBeNull()
   delete window.__LOAD__
 })
 

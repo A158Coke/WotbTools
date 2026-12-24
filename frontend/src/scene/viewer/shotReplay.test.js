@@ -104,6 +104,7 @@ function makeHarness(shot) {
     ml: {
       models: { tankModel, armorModel },
       disposeDetachedModel: vi.fn(),
+      mountShooterModel: model => scene.add(model),
     },
     QP: new URLSearchParams('shot=1&shooter=123'),
     loadGen: { get: () => loadGen.value },

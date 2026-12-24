@@ -124,8 +124,10 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
           int lod = dist < uLodDistances.x ? 0 : dist < uLodDistances.y ? 1 : dist < uLodDistances.z ? 2 : 3;
           vOpacity *= uLodMask[lod];
         #endif
+        // The cycle can be shorter than the authored lifetime. In that
+        // case the pre-birth sentinel age alone cannot hide a cleared slot.
         if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)
-            || (uAuthoredBirths > 0.5 && effectTime - age > uBirthEnd)) vOpacity = 0.0;
+            || (uAuthoredBirths > 0.5 && (effectTime < aState.x || effectTime - age > uBirthEnd))) vOpacity = 0.0;
         if (vOpacity <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         float velocityFactor = curveIntegral(uVelocityCurve, overLife);
         vec3 displacement = aMotion.xyz * (aMotion.w * aState.y * velocityFactor);
