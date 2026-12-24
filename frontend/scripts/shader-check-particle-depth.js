@@ -1,3 +1,5 @@
+import { buildParticleGeometry } from '../src/scene/playback/ambientParticles.js'
+import { makeParticleMaterial } from '../src/scene/playback/ambientParticleShaders.js'
 import * as THREE from 'three'
 import { createParticleDepth } from '../src/scene/particleDepth.js'
 import { makeSpriteMaterial } from '../src/scene/playback/ambientSprites.js'
@@ -54,5 +56,45 @@ export function sampleParticleDepth(renderer) {
     material.uniforms.uFrameData.value.dispose()
     material.dispose()
     white.dispose()
+  }
+}
+
+// Long-lived particles cannot borrow a previous cycle when the emitter
+// explicitly clears its group. Keep alpha constant so a leaked slot is white.
+export function verifyClearedBurst(renderer) {
+  const row = {
+    shape: 'point', count: 1, countVariation: 0, duration: 10, life: 20, lifeVariation: 0,
+    spawnWindow: [0, 1], clearOnRestart: true, offset: 0, speed: 0, speedVariation: 0, range: 0,
+    frames: [[0, 0, 1, 1, 0, 0, 1, 1]], size: [2, 2], sizeVariation: [0, 0],
+    rotation: 0, rotationVariation: 0, spin: 0, alpha: 1, color: [1, 1, 1], blend: 'alpha',
+    alphaOverLife: [[0, 1]], sizeOverLife: [[0, 1]],
+  }
+  const { geometry } = buildParticleGeometry(row)
+  const texture = new THREE.DataTexture(new Uint8Array(4).fill(255), 1, 1)
+  texture.needsUpdate = true
+  const material = makeParticleMaterial(row, texture, row.duration)
+  const scene = new THREE.Scene().add(new THREE.Mesh(geometry, material))
+  const camera = new THREE.PerspectiveCamera(55, 1, .1, 100)
+  camera.position.z = 3
+  const target = new THREE.WebGLRenderTarget(16, 16), pixel = new Uint8Array(4)
+  const previous = renderer.getRenderTarget()
+  try {
+    renderer.setRenderTarget(target)
+    for (const time of [.5, .999, 1, 9.999, 10, 10.5, 10.999, 11, 19.999, 20, 1, .5]) {
+      material.uniforms.uTime.value = time
+      renderer.render(scene, camera)
+      renderer.readRenderTargetPixels(target, 8, 8, 1, 1, pixel)
+      const expected = time % 10 >= 1 ? 255 : 0
+      if (pixel[0] !== expected) {
+        throw new Error(`Cleared burst at ${time}s expected red ${expected}, received ${pixel[0]}`)
+      }
+    }
+  } finally {
+    renderer.setRenderTarget(previous)
+    target.dispose()
+    geometry.dispose()
+    material.uniforms.uFrameRects.value.dispose()
+    material.dispose()
+    texture.dispose()
   }
 }

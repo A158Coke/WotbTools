@@ -1,9 +1,50 @@
 // Offline experiment. The host supplies an already resolved binding and local
-// time since the trigger. No clock, scene pointer or mutable state crosses calls.
+// time since the trigger. The batch ABI only holds input and output buffers.
 namespace {
 constexpr int unsupported = -2;
 constexpr int missingInput = -1;
 enum Window { pending, active, ended };
+constexpr unsigned capacity = 2048;
+struct Cue {
+    double at, duration, rate, repeats, rewind;
+};
+static_assert(sizeof(Cue) == 5 * sizeof(double), "Unexpected clock stride");
+Cue inputs[capacity];
+double results[capacity];
+
+double localTime(const Cue& c, double now) {
+    if (!__builtin_isfinite(c.at) || !__builtin_isfinite(c.rate) || c.rate <= 0 ||
+        !__builtin_isfinite(c.duration) || c.duration <= 0 ||
+        !(c.repeats == -1 || (c.repeats >= 1 && c.repeats <= 2147483647 &&
+          c.repeats == __builtin_floor(c.repeats))) ||
+        !(c.rewind == 0 || c.rewind == 1)) return unsupported;
+    if (now < c.at) return missingInput;
+    const double duration = c.duration;
+    if (c.repeats > 0 && now >= c.at + duration * c.repeats / c.rate)
+        return c.rewind ? 0 : duration;
+    const double seconds = (now - c.at) * c.rate;
+    if (!__builtin_isfinite(seconds) || seconds / duration > 2147483647) return unsupported;
+    // Bounded binary subtraction keeps exact cycle edges and needs no
+    // imported libc in the freestanding browser module.
+    double residual = seconds;
+    if (residual >= duration) {
+        double span = duration;
+        while (span <= residual * .5) span *= 2;
+        while (span >= duration) {
+            if (residual >= span) residual -= span;
+            span *= .5;
+        }
+    }
+    return residual;
+}
+}
+
+extern "C" Cue* clockInputs() { return inputs; }
+extern "C" double* clockOutputs() { return results; }
+extern "C" int phases(unsigned count, double now) {
+    if (count > capacity || !__builtin_isfinite(now)) return unsupported;
+    for (unsigned i = 0; i < count; ++i) results[i] = localTime(inputs[i], now);
+    return static_cast<int>(count);
 }
 
 extern "C" int sample(int event, int action, int hasTrigger, double elapsed,
@@ -29,7 +70,23 @@ extern "C" int sample(int event, int action, int hasTrigger, double elapsed,
 #ifndef __wasm__
 #include <stdio.h>
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2 && __builtin_strcmp(argv[1], "clocks") == 0) {
+        unsigned count;
+        if (scanf("%u", &count) != 1 || count > capacity) return 1;
+        for (unsigned i = 0; i < count; ++i) {
+            Cue& c = inputs[i];
+            if (scanf("%lf%lf%lf%lf%lf", &c.at, &c.duration, &c.rate, &c.repeats, &c.rewind) != 5)
+                return 1;
+        }
+        double now;
+        while (scanf("%lf", &now) == 1) {
+            if (phases(count, now) < 0) return 1;
+            for (unsigned i = 0; i < count; ++i) printf("%.17g\n", results[i]);
+        }
+        return feof(stdin) ? 0 : 1;
+    }
+    if (argc != 1) return 1;
     int event, action, known, initial, target;
     double elapsed, duration, rate, delay;
     while (true) {

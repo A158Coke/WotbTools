@@ -19,6 +19,34 @@ describe('attachment texture scroll extras', () => {
 })
 
 describe('attachment cosmetic motion', () => {
+  it('uses independent clip clocks including the hold after the last key and rejects an invalid sibling', () => {
+    const model = new THREE.Group()
+    const joint = (name: string, duration: number, playbackRate: number, rewindOnFinish: boolean) => {
+      const node = new THREE.Bone()
+      node.name = name
+      model.add(node)
+      const clip = new THREE.AnimationClip(name, 1, [
+        new THREE.VectorKeyframeTrack(name + '.position', [0, 1], [0, 0, 0, 2, 0, 0]),
+      ])
+      clip.userData.wotbMotionClock = { duration, playbackRate, rewindOnFinish }
+      return { node, clip }
+    }
+    const slow = joint('slow', 2, 0.5, false)
+    const fast = joint('fast', 1, 2, true)
+    const bad = joint('bad', .5, 1, false)
+    model.userData.wotbAttachmentMotion = { fast: [{ at: .5, repeats: 1 }] }
+    const motion = setupAttachmentAnimation(model, [slow.clip, fast.clip, bad.clip])!
+    expect(motion.partial).toBe(true)
+    for (const [time, x, y] of [[0, 0, 0], [.75, .75, 1], [1, 1, 0], [3, 2, 0], [4, 0, 0], [.75, .75, 1]]) {
+      motion.sample(time)
+      expect(slow.node.position.x).toBeCloseTo(x)
+      expect(fast.node.position.x).toBeCloseTo(y)
+      expect(bad.node.position.x).toBe(0)
+    }
+    motion.dispose()
+    expect(slow.node.position.x).toBe(0)
+  })
+
   it('plays the GLB joint track and restarts at the authored loop frame', () => {
     const model = new THREE.Group()
     model.userData.wotbAttachmentLoopStart = 3

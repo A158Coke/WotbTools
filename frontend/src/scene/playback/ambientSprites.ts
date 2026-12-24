@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { registerTextureDependency } from '../materialDispose.js'
 import { matchesMapVariant } from '../variantFilter.js'
-import { alphaSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
+import { alphaSegmentUniforms, spriteSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
+import { pulseClock, validSingleLoop, type SingleLoop } from './singleParticleLoop.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
 import { isFuseBlendEdges, isParticleBlend, particleBlendState, particleBlendUniforms } from './particleBlending.js'
@@ -49,8 +50,13 @@ interface AmbientSprite {
   nativeLife?: boolean
   sortOrigin?: Vec3
   fresnel?: Pair
+  uvScale?: Pair
+  uvScrollSpeed?: Pair
+  uvClamp?: Pair
+  stretchSpeed?: number
+  singleLoop?: SingleLoop
   flow?: { texture: number; rect: Vec4; speed: number; strength: number; uvScale: Pair; uvSpeed: Pair }
-  noise?: { texture: number; rect: Vec4; speed: Pair; strength: number }
+  noise?: { texture: number; rect: Vec4; speed: Pair; strength: number; offset?: Pair; strengthCurve?: AlphaSegments }
   mask?: { texture: number; rect: Vec4 }
   randomFrameOnStart?: boolean
   randomFrameSeed?: number
@@ -155,11 +161,19 @@ function ambientSprite(value: unknown): value is AmbientSprite {
     && (p.sortOrigin === undefined || (p.nativeLife === true && vector(p.sortOrigin, 3)))
     && (p.fresnel === undefined || (vector(p.fresnel, 2)
       && p.fresnel[0] >= 0 && p.fresnel[0] <= 1 && p.fresnel[1] > 0))
+    && (p.uvScale === undefined || (p.flow === undefined && vector(p.uvScale, 2)))
+    && (p.uvScrollSpeed === undefined || (p.flow === undefined && vector(p.uvScrollSpeed, 2)))
+    && (p.uvClamp === undefined || (p.flow === undefined && vector(p.uvClamp, 2) && p.uvClamp.every(v => v === 0 || v === 1)))
+    && (p.stretchSpeed === undefined || (p.nativeLife === true && p.axes === 'z' && !!p.nativeRotation && !!p.basis
+      && finite(p.stretchSpeed) && p.stretchSpeed >= 0))
+    && (p.singleLoop === undefined || (p.nativeLife === true && validSingleLoop(p)))
     && (p.flow === undefined || (Number.isSafeInteger(p.flow.texture) && p.flow.texture >= 0
       && vector(p.flow.rect, 4) && finite(p.flow.speed) && finite(p.flow.strength)
       && vector(p.flow.uvScale, 2) && vector(p.flow.uvSpeed, 2)))
     && (p.noise === undefined || (Number.isSafeInteger(p.noise.texture) && p.noise.texture >= 0
-      && vector(p.noise.rect, 4) && vector(p.noise.speed, 2) && finite(p.noise.strength)))
+      && vector(p.noise.rect, 4) && vector(p.noise.speed, 2) && finite(p.noise.strength)
+      && (p.noise.offset === undefined || vector(p.noise.offset, 2))
+      && (p.noise.strengthCurve === undefined || validAlphaSegments(p.noise.strengthCurve))))
     && (p.mask === undefined || (Number.isSafeInteger(p.mask.texture) && p.mask.texture >= 0
       && vector(p.mask.rect, 4)))
     && (p.rotation === undefined || finite(p.rotation))
@@ -238,6 +252,9 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       FRESNEL_ALPHA: p.fresnel ? 1 : 0, RANDOM_FRAME: p.randomFrameOnStart ? 1 : 0,
       SIZE_KEYS: p.sizeRamp ? 8 : 0, ALPHA_RAMP: p.alphaRamp ? 1 : 0,
       SPRITE_FLOW: p.flow && flowTexture ? 1 : 0, SPRITE_NOISE: p.noise && noiseTexture ? 1 : 0,
+      SPRITE_UV: p.flow || p.uvScale || p.uvScrollSpeed ? 1 : 0,
+      STRETCH_SINGLE: p.stretchSpeed !== undefined ? 1 : 0,
+      SINGLE_LOOP: p.singleLoop ? 1 : 0,
       SPRITE_MASK: p.mask && maskTexture ? 1 : 0,
       ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
       NATIVE_ROTATION: p.nativeRotation ? 1 : 0, PLAY_ONCE: p.playOnce ? 1 : 0,
@@ -247,6 +264,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
     uniforms: {
       ...softParticleUniforms(p.softDepthSlope),
       ...alphaSegmentUniforms(p.alphaSegments),
+      ...spriteSegmentUniforms('Noise', p.noise?.strengthCurve),
       ...(p.frameSpeed ? {
         uFrameSpeed: { value: p.frameSpeed.keys.map(key => new THREE.Vector4(...key)) },
         uFrameSpeedHold: { value: p.frameSpeed.hold },
@@ -259,11 +277,15 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       uFlow: { value: flowTexture ?? null },
       uFlowRect: { value: new THREE.Vector4(...(p.flow?.rect ?? [0, 0, 1, 1])) },
       uFlowRateAndStrength: { value: new THREE.Vector2(p.flow?.speed ?? 0, p.flow?.strength ?? 0) },
-      uFlowUvScale: { value: new THREE.Vector2(...(p.flow?.uvScale ?? [1, 1])) },
-      uFlowUvSpeed: { value: new THREE.Vector2(...(p.flow?.uvSpeed ?? [0, 0])) },
+      uFlowUvScale: { value: new THREE.Vector2(...(p.flow?.uvScale ?? p.uvScale ?? [1, 1])) },
+      uFlowUvSpeed: { value: new THREE.Vector2(...(p.flow?.uvSpeed ?? p.uvScrollSpeed ?? [0, 0])) },
+      uUvClamp: { value: new THREE.Vector2(...(p.uvClamp ?? [0, 0])) },
+      uStretchSpeed: { value: p.stretchSpeed ?? 0 },
+      uPulse: { value: pulseClock(p) },
       uNoise: { value: noiseTexture ?? null },
       uNoiseRect: { value: new THREE.Vector4(...(p.noise?.rect ?? [0, 0, 1, 1])) },
       uNoiseSpeed: { value: new THREE.Vector2(...(p.noise?.speed ?? [0, 0])) },
+      uNoiseOffset: { value: new THREE.Vector2(...(p.noise?.offset ?? [0, 0])) },
       uNoiseStrength: { value: p.noise?.strength ?? 0 },
       uMask: { value: maskTexture ?? null },
       uMaskRect: { value: new THREE.Vector4(...(p.mask?.rect ?? [0, 0, 1, 1])) },
@@ -302,7 +324,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       uLodMask: { value: new THREE.Vector4(...(p.lod?.active.map(Number) ?? [1, 1, 1, 1])) },
     },
     vertexShader: ambientSpriteVertex(),
-    fragmentShader: ambientSpriteFragment(p.blend),
+    fragmentShader: ambientSpriteFragment(p.blend, p.noise?.strengthCurve),
     ...particleBlendState(p.blend),
     userData: { mapFog: p.mapFog, curveBudgetDropped: p.curveBudgetDropped },
     transparent: true,

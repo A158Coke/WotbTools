@@ -45,7 +45,7 @@ describe('单级太阳阴影（回放内核）', () => {
     const on = configureSunShadow(renderer, sun, 'ultra', true)
     expect(on).toEqual({ enabled: true, range: 84 })
     expect(renderer.shadowMap.enabled).toBe(true)
-    expect(renderer.shadowMap.type).toBe(THREE.PCFSoftShadowMap)
+    expect(renderer.shadowMap.type).toBe(THREE.PCFShadowMap)
     expect(renderer.shadowMap.autoUpdate).toBe(false)
     expect(renderer.shadowMap.needsUpdate).toBe(true)
     expect(sun.castShadow).toBe(true)

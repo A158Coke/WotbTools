@@ -32,6 +32,44 @@ it('binds only authored replay signals for one vehicle and rejects invented sour
   expect(() => bindScenarioHost({ ...data, damage_events: undefined }, host)).toThrow()
 })
 
+it('uses authored client repair names and the exact activated consumable, preserving the recorded order', () => {
+  const signals = ['RightTrackRestored', 'LeftTrackRestored', 'ConsumableUsedAfterburning']
+  const restore = { vehicle_eid: 3, component_code: 34, broken_at: 1, clock: 4, state: 'auto_repaired_to_damaged' as const }
+  const activate = { eid: 3, wire_code: 10, clock: 4, state: 2 }
+  const inputs = { ...data, module_repair_events: [restore, { ...restore, vehicle_eid: 4 },
+    { ...restore, component_code: 35, state: 'full_repaired_clear' as const }],
+    track_repair_events: [restore], consumables: [activate, { ...activate, wire_code: 0x3d },
+      { ...activate, wire_code: 0xbd }, { ...activate, state: 3 }, { ...activate, state_name: 'INITIALIZED' },
+      { ...activate, eid: 4 }, { ...activate, logical_item_id: 'REPAIR_KIT' }] }
+  const stream = bindScenarioHost(inputs, { ...host, signals })
+  expect(stream.events.map(e => e.custom)).toEqual(signals)
+  expect(bindScenarioHost({ ...data, track_repair_events: [{ ...restore, state: undefined }] },
+    { ...host, signals: signals.slice(0, 2) }).events[0].custom).toBe('LeftTrackRestored')
+  for (const change of [{ broken_at: 4 }, { state: undefined }]) {
+    expect(() => bindScenarioHost({ ...inputs, module_repair_events: [{ ...restore, ...change }] },
+      { ...host, signals })).toThrow()
+  }
+})
+
+it('times supported primary hit outcomes at the viewer impact and excludes uncertain or friendly results', () => {
+  const signals = ['AttackerRichochetEmeny', 'AttackerDidNotPierceEnemy', 'AttackerDamagedEnemy']
+  const shot = { t_fire: 1, flight_secs: .5, shooter_eid: 3, target_eid: 4, hit: true, game_hit_result: 3 }
+  const shots = [0, 1, 2, 3, 4, 255].map((result, i) => ({
+    ...shot, t_fire: i / 4, game_hit_result: result, leg_secs: i ? [shot.flight_secs] : undefined,
+  }))
+  const trace = bindScenarioHost({ ...data, shots: [
+    ...shots, { ...shot, hit_flags: 2 }, { ...shot, hit: false }, { ...shot, target_eid: 5 },
+    { ...shot, via: [[1, 2, 3]] }, { ...shot, leg_secs: [.25, .25] }, { ...shot, leg_secs: [.25] },
+    { ...shot, via: [[1, 2, 3]], leg_secs: [.5, 0], game_hit_result: 0 },
+    { ...shot, via: [[1, 2, 3]], leg_secs: [.25, .25] }, { ...shot, via: [[1, 2, 3]], leg_secs: [.5, .01] },
+    { ...shot, t_fire: 10 }, { ...shot, game_hit_result: 4, is_kill: true },
+    { ...shot, game_hit_result: 4, t_fire: 4 }, { ...shot, shooter_eid: 4 }, { ...shot, flight_secs: NaN },
+  ] }, { ...host, signals })
+  expect(trace.events.map(e => [e.at, e.custom])).toEqual([
+    [.5, signals[0]], [.75, signals[1]], [1, signals[1]], [1.25, signals[2]], [1.5, signals[0]], [1.5, signals[2]],
+  ])
+})
+
 it('pairs a host trace with exactly the same replay, owner, event order and time range', () => {
   const bound = bindScenarioHost(data, { ...host, signals: ['OnShoot'] })
   const events = bound.events.map(({ at, owner, custom }, ordinal) => ({

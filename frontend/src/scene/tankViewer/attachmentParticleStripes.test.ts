@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { describe, expect, it } from 'vitest'
+import { disposeObject3D } from '../materialDispose.js'
 import { setupParticleEffects } from './cosmeticParticles.js'
 import { setupAttachmentAnimation } from './cosmeticMotion.js'
 import { buildAttachmentParticleStripes, stripeAtlasUv } from './attachmentParticleStripes.js'
@@ -62,7 +63,7 @@ describe('attachment particle stripes', () => {
     effect.restart()
     sample(0)
     expect(sample(3)).toEqual(reference)
-    effect.dispose()
+    disposeObject3D(model)
   })
 
   it('follows the finite parent path and rewinds the remaining tail without sharing blend state', async () => {
@@ -102,7 +103,7 @@ describe('attachment particle stripes', () => {
     expect(sample(3.5).count).toBe(0)
     expect(sample(3.2)).toEqual(tail)
     expect(sample(2.5)).toEqual(active)
-    effect.dispose()
+    disposeObject3D(scene)
   })
 
   it('separates child fade, path end and drifting edge expiry across a seek', async () => {
@@ -132,7 +133,7 @@ describe('attachment particle stripes', () => {
     expect(tail.alpha).toBeGreaterThan(.2)
     expect(sample(2).count).toBe(0)
     expect(sample(1.3)).toEqual(tail)
-    effect.dispose()
+    disposeObject3D(scene)
   })
 
   it('generates both authored bases for a moving joint without scaling width or moving old points', async () => {
@@ -166,7 +167,7 @@ describe('attachment particle stripes', () => {
     expect(sample(1.05).count).toBeGreaterThan(0)
     expect(sample(1.21).count).toBe(0)
     expect(sample(.8)).toEqual(frame)
-    effect.dispose()
+    disposeObject3D(root)
   })
 
   it('projects a moving source using per-point widths and integrated V scroll', async () => {
@@ -197,7 +198,7 @@ describe('attachment particle stripes', () => {
     expect(reference[2]).toBeCloseTo(.3)
     sample(2)
     expect(sample(.5)).toEqual(reference)
-    effects.dispose()
+    disposeObject3D(scene)
   })
 
   it('keeps valid siblings and flags an invalid path, missing texture or unknown envelope', async () => {
@@ -212,7 +213,7 @@ describe('attachment particle stripes', () => {
       const effect = (await setupParticleEffects(scene, parser))!
       expect(effect.partial).toBe(true)
       expect(effect.roots[0].children).toHaveLength(1)
-      effect.dispose()
+      disposeObject3D(scene)
     }
     const unknown = new THREE.Scene()
     unknown.userData.wotbPathStripes = { schema: 2, layers: [good] }
@@ -292,7 +293,7 @@ describe('attachment particle stripes', () => {
     expect(frame(main).count).toBe(0)
     effect.update(21)
     expect(frame(main)).toEqual(start)
-    effect.dispose()
+    disposeObject3D(scene)
   })
 
   it('restores the emitter remainder, parent motion and drifting points at a checkpoint', async () => {
@@ -322,7 +323,7 @@ describe('attachment particle stripes', () => {
     sample(11)
     expect(sample(2.5)).toEqual(expected)
     expect(samples).toBe(151)
-    effect.dispose()
+    disposeObject3D(scene)
   })
 
   it.each(['legacy', 'parentPath'])('replays a moving socket and restores the sampled skeleton (%s)', async kind => {
@@ -354,7 +355,7 @@ describe('attachment particle stripes', () => {
         return Array.from(mesh.geometry.getAttribute('position').array.slice(0, count ? count + 6 : 0))
       }
       sample(0)
-      return { sample, dispose() { effect.dispose(); pose.dispose() } }
+      return { sample, dispose() { pose.dispose(); disposeObject3D(model) } }
     }
     const continuous = await create()
     const seeking = await create()

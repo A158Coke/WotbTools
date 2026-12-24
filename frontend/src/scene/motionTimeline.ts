@@ -1,10 +1,11 @@
 import type { AnimationClip, AnimationMixer, Object3D } from 'three'
 import { createReplayActions, type ReplayAction } from './playback/replayActions.js'
 import { firstIndexAfter } from './seekPointer.js'
+import { motionSeconds, type MotionCue } from './motionClock.js'
 
 // Host adapters resolve the clock and sort cues once. A stop releases the
 // binding, -1 loops indefinitely, and a positive count plays that many times.
-export type MotionCue = { at: number; repeats: number }
+export type { MotionCue } from './motionClock.js'
 
 export function visibilityActions(initial: Map<Object3D, boolean>, events: ReplayAction<Object3D, boolean>[],
   rigVisible?: (node: Object3D) => boolean) {
@@ -48,6 +49,7 @@ export function bindMotionClip(
   bindingRoot?: Object3D,
 ) {
   const action = mixer.clipAction(clip, bindingRoot).play()
+  const clock = { duration, playbackRate, rewindOnFinish }
   action.paused = true
   // The map's common one-cue case needs no queue. Re-entrant bindings
   // use the same cursor and stop semantics as the other discrete actions.
@@ -63,8 +65,6 @@ export function bindMotionClip(
     action.enabled = true
     // A constant glTF channel can have a single key at t=0.
     if (duration === 0) return
-    const finished = cue.repeats > 0 && seconds >= cue.at + duration * cue.repeats / playbackRate
-    action.time = finished ? (rewindOnFinish ? 0 : duration)
-      : (seconds - cue.at) * playbackRate % duration
+    action.time = motionSeconds(seconds, cue, clock)
   }
 }

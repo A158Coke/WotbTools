@@ -13,6 +13,18 @@ function fixture() {
     used: events.length, events, unused: [], blocked: [] }
 }
 
+it('rewinds exactly on the queued deadline even when elapsed times rate rounds below the duration', () => {
+  const start = { owner: 1, at: 1, entry: 'start', ordinal: 0, commands: [[6, 1, 1]], draws: [] }
+  const end = 1 + 3 / .7
+  expect((end - 1) * .7).toBeLessThan(3)
+  const sample = createScenarioTrace({ ...fixture(), used: 0, events: [start],
+    motionClocks: [[1, 3, .7, true]] }, digest)
+  expect(sample(end - .001).motionTime(1)).toBeCloseTo(2.9993)
+  expect(sample(end).motionTime(1)).toBe(0)
+  expect(sample(end + .001).motionTime(1)).toBe(0)
+  expect(sample(1.5).motionTime(1)).toBeCloseTo(.35)
+})
+
 it('restores the draw cursor, switch, motion and children without rerolling on seek', () => {
   const data = fixture()
   const a = createScenarioTrace(data, digest)

@@ -1,3 +1,4 @@
+import { disposeModelScenes, type DisposeModel } from '../materialDispose.js'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { assetProvider } from '../assetProvider.js'
@@ -5,7 +6,7 @@ import {
   attachmentInGarage, attachmentPartial, attachmentPreviewStates, attachmentVariants, camouflagePreviewStates,
   cosmeticPath, previewAnimations, selectAppearancePreviewState,
 } from './appearance.js'
-import type { AppearanceResult, AppearanceSelection, GarageChoice } from './appearance.js'
+import type { AppearanceResult, AppearanceSelection } from './appearance.js'
 import { createProjectedPaintLoader } from './projectedPaint.js'
 import { setupAttachmentAnimation, setupCosmeticMotion } from './cosmeticMotion.js'
 import { setupParticleEffects } from './cosmeticParticles.js'
@@ -15,21 +16,8 @@ import { setupAttachmentMaterials } from './attachmentMaterials.js'
 import type { Motion } from './cosmeticMotion.js'
 import { createParticleDepth } from '../particleDepth.js'
 import { applyMaterialTextureAnisotropy } from '../sceneryMaterials.js'
-import { configureGarageLighting, loadGarageLightRig } from './garageLighting.js'
+import { prepareGarageScene } from './garageScene.js'
 import type { GarageLightRig } from './garageLighting.js'
-
-export function garageViewMatrix(anchor: GarageChoice['anchor']): THREE.Matrix4 {
-  const { translation, rotation, scale } = anchor
-  if (translation.length !== 3 || rotation.length !== 4 || scale.length !== 3
-      || ![...translation, ...rotation, ...scale].every(Number.isFinite)
-      || !rotation.some(Boolean) || scale.some(value => value === 0)) {
-    throw new Error('Invalid garage placement')
-  }
-  const quaternion = new THREE.Quaternion().fromArray(rotation).normalize()
-  return new THREE.Matrix4().compose(
-    new THREE.Vector3().fromArray(translation), quaternion, new THREE.Vector3().fromArray(scale),
-  ).invert()
-}
 
 type ParticleEffects = NonNullable<Awaited<ReturnType<typeof setupParticleEffects>>>
 type PaintPreview = { scene: number; replay: number; partial?: boolean }
@@ -86,7 +74,7 @@ export function createAppearanceScene(deps: {
   getScene: () => THREE.Scene
   getTank: () => THREE.Object3D | null
   getTankId: () => number | null
-  disposeDetachedModel: (scene: THREE.Object3D) => void
+  disposeDetachedModel: DisposeModel
   paintAllowed: () => boolean
   garageAllowed: () => boolean
   textureAnisotropy?: () => number
@@ -132,16 +120,14 @@ export function createAppearanceScene(deps: {
   const attachment = slot()
   const garage = slot()
   let activeLegendary: THREE.Object3D | null = null
-  function sceneLayer(scene: THREE.Object3D, lighting?: GarageLightRig, inactive: THREE.Object3D[] = []): Layer {
+  function sceneLayer(scene: THREE.Object3D, inactive: THREE.Object3D[]): Layer {
     scene.visible = false
     deps.getScene().add(scene)
     return {
       show(active) { scene.visible = active },
       dispose() {
         scene.removeFromParent()
-        lighting?.dispose()
-        deps.disposeDetachedModel(scene)
-        inactive.forEach(deps.disposeDetachedModel)
+        disposeModelScenes([scene, ...inactive], deps.disposeDetachedModel)
       },
     }
   }
@@ -151,14 +137,7 @@ export function createAppearanceScene(deps: {
     const scenes = gltf.scenes?.length ? gltf.scenes : [model]
     const anisotropy = deps.textureAnisotropy?.() ?? 1
     if (deps.textureAnisotropy) for (const scene of scenes) applyMaterialTextureAnisotropy(scene, anisotropy)
-    if (dir === 'garage') {
-      try {
-        await configureGarageLighting(model, index => parser.getDependency('texture', index), anisotropy)
-      } catch (error) {
-        deps.disposeDetachedModel(model)
-        throw error
-      }
-    } else for (const scene of scenes) scene.traverse(node => {
+    if (dir !== 'garage') for (const scene of scenes) scene.traverse(node => {
       const mesh = node as THREE.Mesh
       if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true
     })
@@ -189,7 +168,7 @@ export function createAppearanceScene(deps: {
       let begin: number | undefined
       return {
         skin,
-        partial: fades.partial,
+        partial: fades.partial || skeleton?.partial,
         effects: particles ? [particles] : [],
         attach() { skin.visible = false; deps.getScene().add(skin) },
         detach() { restoreTank(); skin.removeFromParent() },
@@ -209,13 +188,13 @@ export function createAppearanceScene(deps: {
           const hideAt = skin.userData.wotbAttachmentHideAt
           if (typeof hideAt === 'number' && Number.isFinite(hideAt) && hideAt >= 0) skin.visible &&= elapsed < hideAt
         },
-        dispose() { skeleton?.dispose(); fades.dispose(); motion?.dispose(); particles?.dispose() },
+        dispose() { skeleton?.dispose(); fades.dispose(); motion?.dispose() },
       }
     }
 
     function release() {
       for (const frame of prepared.values()) frame.dispose()
-      for (const scene of asset.scenes) deps.disposeDetachedModel(scene)
+      disposeModelScenes(asset.scenes, deps.disposeDetachedModel)
     }
 
     return {
@@ -225,6 +204,7 @@ export function createAppearanceScene(deps: {
             && requested.partial === preview.partial) return selection
         requested = preview
         const skin = Number.isSafeInteger(preview.scene) ? asset.scenes[preview.scene] : undefined
+        // Older multi-scene paints have per-node names but no explicit clip list.
         const clips = skin && previewAnimations(asset.animations, skin.userData.wotbPreviewAnimations)
         if (!skin || !clips) {
           active?.detach()
@@ -277,7 +257,7 @@ export function createAppearanceScene(deps: {
     paint.show(visual, now)
     attachment.show(visual, now)
     const showGarage = deps.garageAllowed()
-    garage.show(showGarage)
+    garage.show(showGarage, now)
     deps.setGarageLighting?.(showGarage && !!garage.getBounds(), showGarage ? garage.getLighting() : undefined)
   }
   function clearTank() {
@@ -293,6 +273,26 @@ export function createAppearanceScene(deps: {
     garage.clear()
     particleDepth.dispose()
   }
+  function selectPaint(selection: AppearanceSelection, tank: THREE.Object3D, paintChoice: NonNullable<AppearanceSelection['paint']>) {
+    const { tankId } = selection
+    const { preset, stateEntry, sceneIndex, file } = paintPreview(selection)
+    return paint.select(JSON.stringify([base, tankId, paintChoice.key, file]), async () => {
+      if (!preset) {
+        const projected = await paintLoader(tank, tankId, paintChoice.key)
+        return projected
+          ? { layer: { show: projected.setActive, update: projected.update, dispose: projected.dispose },
+              partial: projected.partial }
+          : null
+      }
+      if (!file) return null
+      return { layer: legendaryLayer(tank, await load('camouflage', file)) }
+    }, file ? {
+      scene: sceneIndex ?? -1,
+      replay: selection.paintReplay ?? 0,
+      partial: stateEntry?.partial ?? preset?.preview.partial,
+    } : undefined)
+  }
+
   async function select(selection: AppearanceSelection): Promise<AppearanceResult> {
     const tank = deps.getTank()
     const { tankId, garage: garageChoice, paint: paintChoice, attachment: attachmentChoice } = selection
@@ -306,44 +306,12 @@ export function createAppearanceScene(deps: {
     }
     if (garageChoice) {
       work.push(['garage', garage.select(JSON.stringify([base, garageChoice.id, garageChoice.file]), async (isCurrent) => {
-        const matrix = garageViewMatrix(garageChoice.anchor)
-        const { model: scene, parser } = await load('garage', garageChoice.file)
-        let lighting: GarageLightRig | undefined
-        try {
-          const data = parser?.json.asset?.extras?.wotbGarageLighting
-          lighting = await loadGarageLightRig(scene, data, index => parser.getDependency('texture', index),
-            garageChoice.anchor.translation, matrix)
-        } catch (error) {
-          deps.disposeDetachedModel(scene)
-          throw error
-        }
-        if (!isCurrent()) { lighting?.dispose(); deps.disposeDetachedModel(scene); return null }
-        scene.applyMatrix4(matrix)
-        const box = new THREE.Box3().setFromObject(scene)
-        return {
-          layer: sceneLayer(scene, lighting),
-          bounds: box.isEmpty() ? undefined : box.getBoundingSphere(new THREE.Sphere()),
-          lighting,
-        }
+        const asset = await load('garage', garageChoice.file)
+        return prepareGarageScene(asset, garageChoice.anchor, deps, isCurrent)
       })])
     } else garage.clear()
     if (paintChoice) {
-      const { preset, stateEntry, sceneIndex, file } = paintPreview(selection)
-      work.push(['paint', paint.select(JSON.stringify([base, tankId, paintChoice.key, file]), async () => {
-        if (!preset) {
-          const projected = await paintLoader(tank, tankId, paintChoice.key)
-          return projected
-            ? { layer: { show: projected.setActive, update: projected.update, dispose: projected.dispose },
-                partial: projected.partial }
-            : null
-        }
-        if (!file) return null
-        return { layer: legendaryLayer(tank, await load('camouflage', file)) }
-      }, file ? {
-        scene: sceneIndex ?? -1,
-        replay: selection.paintReplay ?? 0,
-        partial: stateEntry?.partial,
-      } : undefined)])
+      work.push(['paint', selectPaint(selection, tank, paintChoice)])
     } else paint.clear()
     if (attachmentChoice) {
       const placement = attachmentChoice.placements[tankId]
@@ -370,7 +338,7 @@ export function createAppearanceScene(deps: {
           const indices = selected?.userData.wotbPreviewAnimations
           const clips = previewAnimations(animations, indices, slot!.scene !== undefined && scenes.length > 1)
           if (!selected || !clips) {
-            scenes.forEach(deps.disposeDetachedModel)
+            disposeModelScenes(scenes, deps.disposeDetachedModel)
             return null
           }
           const mount = new THREE.Group()
@@ -381,8 +349,7 @@ export function createAppearanceScene(deps: {
         const loaded = attached.flatMap(entry => entry.status === 'fulfilled' && entry.value ? [entry.value] : [])
         if (loaded.length !== slots.length) {
           for (const { mount, inactive } of loaded) {
-            deps.disposeDetachedModel(mount)
-            inactive.forEach(deps.disposeDetachedModel)
+            disposeModelScenes([mount, ...inactive], deps.disposeDetachedModel)
           }
           if (attached.some(entry => entry.status === 'rejected')) throw new Error('Attachment load failed')
           return null
@@ -400,9 +367,8 @@ export function createAppearanceScene(deps: {
           animations.forEach(({ skeleton }) => skeleton?.dispose())
           fades?.dispose()
           motion?.dispose()
-          effects.forEach(effect => effect.dispose())
           if (layer) layer.dispose()
-          else { deps.disposeDetachedModel(scene); inactive.forEach(deps.disposeDetachedModel) }
+          else disposeModelScenes([scene, ...inactive], deps.disposeDetachedModel)
         }
         try {
           motion = setupCosmeticMotion(scene)
@@ -419,7 +385,7 @@ export function createAppearanceScene(deps: {
           })
           applyVisibility = setupCosmeticVisibility(scene)
           if (!isCurrent()) { rollback(); return null }
-          layer = sceneLayer(scene, undefined, inactive)
+          layer = sceneLayer(scene, inactive)
         } catch (error) { rollback(); throw error }
         const attachedLayer = layer
         let begin: number | undefined
@@ -457,7 +423,8 @@ export function createAppearanceScene(deps: {
             }
           },
           dispose: rollback,
-        }, partial: fades.partial || effects.some(effect => effect.partial) || attachmentPartial(parts, state, placement.partial) }
+        }, partial: fades.partial || animations.some(item => item.skeleton?.partial || item.effect?.partial)
+          || attachmentPartial(parts, state, placement.partial) }
       })])
     } else attachment.clear()
     const results: AppearanceResult = {}
@@ -472,6 +439,7 @@ export function createAppearanceScene(deps: {
     renderScene(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       const scene = deps.getScene()
       const effects = deps.paintAllowed() ? [...paint.getEffects(), ...attachment.getEffects()] : []
+      if (deps.garageAllowed()) effects.push(...garage.getEffects())
       for (const effect of effects) effect.prepare(camera)
       particleDepth.render(renderer, scene, camera, effects.flatMap(effect => effect.roots), () => renderer.render(scene, camera))
     },

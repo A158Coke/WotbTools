@@ -1,5 +1,6 @@
-import { alphaSegmentsGlsl } from './attachmentAlphaCurve.js'
+import { alphaSegmentsGlsl, spriteSegmentCode, type AlphaSegments } from './attachmentAlphaCurve.js'
 import { particleBlendOutput } from './particleBlending.js'
+import { singlePulseShader } from './singleParticleLoop.js'
 import type { ParticleBlend } from './particleBlending.js'
 import { softParticleDistance, softParticleFragment, softParticleOutput,
   softParticleVertex } from './softParticleShader.js'
@@ -50,6 +51,10 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
       uniform float uOffset;
       uniform float uStopAt;
       uniform vec2 uInterval;
+      ${singlePulseShader}
+      #if STRETCH_SINGLE
+        uniform float uStretchSpeed;
+      #endif
       uniform float uFps;
       uniform int uFrameCount;
       uniform float uLoopFrames;
@@ -163,6 +168,11 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
           float effectTime = mod(elapsed, uDuration);
         #endif
         float layerTime = max(effectTime - uInterval.x, 0.0);
+        #if SINGLE_LOOP
+          vec2 pulse = singlePulse(effectTime);
+          float birth = pulse.x;
+          layerTime = max(0.0, effectTime - birth);
+        #endif
         float age = mod(layerTime, uLife);
         vAge = age;
         vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
@@ -172,7 +182,9 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
           center.xyz += viewBasis * uEmitterOffset;
         #endif
         center.xyz += viewBasis * uFollowOffset;
-        #if NATIVE_LIFE
+        #if SINGLE_LOOP
+          bool activeLayer = effectTime >= birth && birth <= uPulse.w && layerTime < uLife;
+        #elif NATIVE_LIFE
           // The layer end time gates births. Its last live particle completes its life.
           bool activeLayer = uInterval.x + floor(layerTime / uLife) * uLife < min(uInterval.y, uDuration);
         #else
@@ -214,6 +226,9 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
           // The client picks one random starting frame per birth. A seeded
           // draw gives each preview a reproducible frame when it is replayed.
           float spawn = floor(layerTime / uLife);
+          #if SINGLE_LOOP
+            spawn = pulse.y;
+          #endif
           float effectCycle = floor(max(uTime - uOffset, 0.0) / uDuration);
           float frameRandom = fract(sin(dot(vec3(uFrameSeed, spawn, effectCycle), vec3(12.9898, 78.233, 23.014))) * 43758.5453);
           frameNumber += floor(frameRandom * float(uFrameCount));
@@ -244,6 +259,16 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
           mat3 basis = uNativeBasis;
           vec2 pos = (trimPosition - 0.5 * uPivot) * size;
           if (uAxis != 0) {
+            #if STRETCH_SINGLE
+              // The exported Z basis swaps X/Y. Keep the emitted long
+              // axis and derive width for the current camera on every pass.
+              vec3 along = normalize(viewBasis[0]);
+              vec3 across = cross(along, vec3(0.0, 0.0, -1.0));
+              float width = length(across);
+              if (width > 0.0) across /= width;
+              center.xyz += along * (age * uStretchSpeed);
+              viewBasis = mat3(along, across, cross(along, across));
+            #endif
             basis = viewBasis * basis;
             // Native fixed sprites add the X pivot to the left extent and
             // subtract the Y pivot from the first V edge.
@@ -280,7 +305,7 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
       }`
 }
 
-export function ambientSpriteFragment(blend: ParticleBlend) {
+export function ambientSpriteFragment(blend: ParticleBlend, noiseScale?: AlphaSegments) {
   return `
       uniform sampler2D uSprite;
       uniform vec3 uColor;
@@ -300,6 +325,9 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
         uniform sampler2D uFlow;
         uniform vec4 uFlowRect;
         uniform vec2 uFlowRateAndStrength;
+      #endif
+      #if SPRITE_UV
+        uniform vec2 uUvClamp;
         uniform vec2 uFlowUvScale;
         uniform vec2 uFlowUvSpeed;
       #endif
@@ -307,7 +335,10 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
         uniform sampler2D uNoise;
         uniform vec4 uNoiseRect;
         uniform vec2 uNoiseSpeed;
+        uniform vec2 uNoiseOffset;
         uniform float uNoiseStrength;
+        uniform float uLife;
+        ${spriteSegmentCode('Noise', noiseScale)}
       #endif
       #if SPRITE_MASK
         uniform sampler2D uMask;
@@ -326,15 +357,19 @@ export function ambientSpriteFragment(blend: ParticleBlend) {
         // atlas cell as soon as scaling, scrolling or distortion leaves the
         // rect, and the atlas wrap mode cannot protect a sub-rectangle.
         vec2 frameLocal = local;
-        #if SPRITE_FLOW
+        #if SPRITE_UV
           frameLocal = fract(local * uFlowUvScale + vAge * uFlowUvSpeed);
+          frameLocal = mix(frameLocal, clamp(local * uFlowUvScale + vAge * uFlowUvSpeed, 0.0, 1.0), uUvClamp);
         #endif
         #if SPRITE_NOISE
           // Scroll inside the noise sub-rectangle, then map into the atlas:
           // adding the offset in atlas space would sample the neighbouring cell.
           vec2 noiseUv = fract(local + vAge * uNoiseSpeed);
+          noiseUv = fract(noiseUv + uNoiseOffset);
           float noise = texture2D(uNoise, uNoiseRect.xy + noiseUv * uNoiseRect.zw).r;
-          frameLocal = fract(frameLocal + vec2((noise * 2.0 - 1.0) * uNoiseStrength));
+          float strength = uNoiseStrength;
+          ${noiseScale ? 'if (vAge > 0.0) strength *= segmentedNoise(vAge / uLife);' : ''}
+          frameLocal = fract(frameLocal + vec2((noise * 2.0 - 1.0) * strength));
         #endif
         vec4 sprite;
         #if SPRITE_FLOW
