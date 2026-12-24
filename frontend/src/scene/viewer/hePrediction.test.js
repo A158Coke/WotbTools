@@ -769,7 +769,19 @@ describe('HE first-contact field', () => {
     expect(interCpu.armorSum).toBeCloseTo(195, 6)
     expect(interGpu).toEqual(interCpu)
 
-    // 9) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
+    // 9) 近处 hull 后跟 24 个更远层：消费按排序在首个主装甲处终止，远端命中不挤出 hull
+    const farUnits = [quad('hull', 100, 0.1, 0, 0, true)]
+    for (let i = 0; i < 24; i++) farUnits.push(quad('chassis', 10, 0.15 + i * 0.003, 0, 0, true))
+    const farGrid = buildRicochetGrid(buildPack(farUnits))
+    expect(farGrid.ok).toBe(true)
+    const farRo = roPoint(0, 0, -0.1)
+    const farGpu = gpuWalk(farGrid, farRo, entryRd, 3)
+    const farCpu = cpuWalk(farGrid, farRo, entryRd, 3)
+    expect(farCpu.hitPrimary).toBe(1)
+    expect(farCpu.armorSum).toBeCloseTo(100, 6)
+    expect(farGpu).toEqual(farCpu)
+
+    // 10) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
     for (const origin of [crossRo, roPoint(0.3, -0.2, 0.3)]) {
       for (const dir of heFieldDirections.slice(0, 64)) {
         const g = gpuWalk(crossGrid, origin, dir, 3)
