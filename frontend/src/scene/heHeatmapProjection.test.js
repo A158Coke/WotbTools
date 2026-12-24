@@ -80,7 +80,7 @@ describe('HE 热力图投影到可见主装甲（源码级锁）', () => {
         expect(viewer).not.toContain('scene.add(trajGroup)');
         expect(viewer).not.toContain('scene.add(marker)');
         expect(viewer).toMatch(/if \(primary\) \{\s*if \(!prediction\) hm\.syncCloneMatrices\(primary\);\s*renderer\.render\(primary, camera\);\s*\}\s*renderFxPass\(\);/);
-        expect(viewer).toMatch(/renderer\.render\(scene, camera\);\s*\n\s*renderFxPass\(\);/);
+        expect(viewer).toMatch(/appearance\.renderScene\(renderer, camera\);\s*\n\s*renderFxPass\(\);/);
         expect(heVisual).toContain('sphere.renderOrder = 995;');
         expect(heVisual).not.toContain('group.renderOrder = 998;');
         expect(viewer).toContain('getFxScene().add(trajGroup);');
@@ -90,7 +90,25 @@ describe('HE 热力图投影到可见主装甲（源码级锁）', () => {
         expect(trajectoryGeometry).not.toMatch(/new THREE\.SphereGeometry/);
         expect(viewer).not.toContain('RingGeometry');
         expect(viewer).toContain('createScreenSpaceDot(');
-        expect(viewer).toMatch(/const prevAutoClear = renderer\.autoClear;\s*\n\s*renderer\.autoClear = false;\s*\n\s*renderer\.render\(fxScene, camera\);\s*\n\s*renderer\.autoClear = prevAutoClear;/);
+    });
+    it('弹道叠加绘制保留主画面，异常时也恢复原清屏设置', async () => {
+        const { bindTankShotCheck } = await import('./tankViewer/tankLoop.ts');
+        const fxScene = { children: [{}] };
+        const camera = {};
+        for (const initial of [true, false]) {
+            const renderer = {
+                autoClear: initial,
+                render(scene, view) {
+                    expect(scene).toBe(fxScene);
+                    expect(view).toBe(camera);
+                    expect(renderer.autoClear).toBe(false);
+                    throw new Error('overlay failed');
+                },
+            };
+            const loop = bindTankShotCheck(() => ({ renderer, camera, fxScene }));
+            expect(() => loop.renderFxPass()).toThrow('overlay failed');
+            expect(renderer.autoClear).toBe(initial);
+        }
     });
     it('800 射线采样走空间网格，不在 UI 线程全扫三角形', () => {
         expect(splash).toContain('raycastGridAll');

@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { bindMotionClip } from '../motionTimeline.js'
+import type { MotionCue } from '../motionTimeline.js'
 
 // Client attachment motion (client materials-vp.sl 224-231 / pbr-vp.sl 247-253):
 // with TEXTURE0_SHIFT_ENABLED uv0 += texture0Shift and with TEXTURE0_ANIMATION_SHIFT
@@ -17,7 +19,7 @@ type Binding = { texture: THREE.Texture; scroll: TextureScroll }
 // neighbouring parts never pick up this texture's scrolling offset.
 type Swap = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>; original: THREE.Material; material: THREE.Material }
 export type Motion = { update(now: number): void; dispose(): void }
-type RestartableMotion = Motion & { restart(): void }
+type RestartableMotion = Motion & { restart(): void; sample(elapsed: number): void }
 
 const pair = (value: unknown): value is [number, number] =>
   Array.isArray(value) && value.length === 2 && value.every(item => Number.isFinite(item))
@@ -87,11 +89,7 @@ diffuseColor.a *= pow(wotbAngle, wotbAngleBlend.w);
 }
 
 export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.AnimationClip[]): RestartableMotion | null {
-  const previewClips: unknown = model.userData.wotbPreviewAnimations
-  const selectedClips = Array.isArray(previewClips)
-    ? previewClips.flatMap(index => Number.isInteger(index) && clips[index] ? [clips[index]] : [])
-    : clips
-  const playable = selectedClips.flatMap(clip => {
+  const playable = clips.flatMap(clip => {
     const tracks = clip.tracks.filter(track => {
       const { nodeName } = THREE.PropertyBinding.parseTrackName(track.name)
       return !!THREE.PropertyBinding.findNode(model, nodeName)
@@ -103,79 +101,40 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
   if (!playable.length) return null
   const mixer = new THREE.AnimationMixer(model)
   const previewMotion = model.userData.wotbAttachmentMotion
-  if (previewMotion && typeof previewMotion === 'object' && !Array.isArray(previewMotion)) {
-    const scheduled = playable.map(clip => {
-      const raw: unknown = Object.hasOwn(previewMotion, clip.name) ? previewMotion[clip.name] : undefined
-      const events: { at: number; repeats: number }[] = Array.isArray(raw) ? raw.filter(event => event && Number.isFinite(event.at)
-        && event.at >= 0 && Number.isInteger(event.repeats) && event.repeats >= -1)
-        .sort((a, b) => a.at - b.at) : [{ at: 0, repeats: -1 }]
-      const action = mixer.clipAction(clip)
-      action.play()
-      action.paused = true
-      return { action, duration: clip.duration, events }
-    })
-    let begin: number | undefined
-    return {
-      restart() { begin = undefined },
-      update(now) {
-        begin ??= now
-        const previewTime = now - begin
-        for (const { action, duration, events } of scheduled) {
-          let event: typeof events[number] | undefined
-          for (const next of events) {
-            if (next.at > previewTime) break
-            event = next
-          }
-          if (!event || event.repeats === 0) {
-            // A native stop cue releases this track back to the exported rest pose.
-            action.enabled = false
-            continue
-          }
-          action.enabled = true
-          if (duration <= 0) continue
-          const elapsed = previewTime - event.at
-          action.time = event.repeats > 0 && elapsed >= duration * event.repeats ? duration : elapsed % duration
-        }
-        mixer.update(0)
-      },
-      dispose() {
-        mixer.stopAllAction()
-        mixer.uncacheRoot(model)
-      },
-    }
-  }
-
+  const scheduled = previewMotion && typeof previewMotion === 'object' && !Array.isArray(previewMotion)
   const once = new Set<string>(Array.isArray(model.userData.wotbAttachmentOnce) ? model.userData.wotbAttachmentOnce : [])
-  const actions = playable.map(clip => {
-    const action = mixer.clipAction(clip)
-    if (once.has(clip.name)) {
-      action.setLoop(THREE.LoopOnce, 1)
-      action.clampWhenFinished = true
+  const samples = playable.map(clip => {
+    let cues: MotionCue[]
+    if (scheduled && Object.hasOwn(previewMotion, clip.name)) {
+      const raw: unknown = previewMotion[clip.name]
+      cues = Array.isArray(raw) ? raw.filter(event => event && Number.isFinite(event.at)
+        && event.at >= 0 && Number.isSafeInteger(event.repeats) && event.repeats >= -1)
+        .sort((a, b) => a.at - b.at) : []
+    } else {
+      // Unscheduled clips in a cue-based export loop from the start. Older
+      // exports instead identify one-shot clips by name.
+      cues = [{ at: 0, repeats: !scheduled && once.has(clip.name) ? 1 : -1 }]
     }
-    return action.play()
+    return bindMotionClip(mixer, clip, cues)
   })
+  // A legacy intro + loop wraps the whole preview before each clip is sampled.
   const duration = Math.max(...playable.map(clip => clip.duration))
   const start = model.userData.wotbAttachmentLoopStart
-  const loopStart = typeof start === 'number' && start >= 0 && start < duration ? start : null
+  const loopStart = !scheduled && !once.size && typeof start === 'number' && start >= 0 && start < duration ? start : null
   let begin: number | undefined
-  let previousElapsed = 0
+  function sample(elapsed: number) {
+    const seconds = loopStart !== null && elapsed >= duration
+      ? loopStart + (elapsed - duration) % (duration - loopStart) : elapsed
+    for (const apply of samples) apply(seconds)
+    mixer.update(0)
+  }
   return {
-    restart() {
-      begin = undefined
-      previousElapsed = 0
-      mixer.setTime(0)
-      for (const action of actions) action.reset().play()
-    },
+    sample,
+    restart() { begin = undefined },
     update(now) {
+      if (!Number.isFinite(now)) return
       begin ??= now
-      const elapsed = now - begin
-      if (once.size) {
-        mixer.update(Math.max(0, elapsed - previousElapsed))
-        previousElapsed = elapsed
-      } else {
-        mixer.setTime(loopStart !== null && elapsed >= duration
-          ? loopStart + (elapsed - duration) % (duration - loopStart) : elapsed)
-      }
+      sample(now - begin)
     },
     dispose() {
       mixer.stopAllAction()

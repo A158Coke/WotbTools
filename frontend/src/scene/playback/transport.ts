@@ -1,6 +1,6 @@
 import type { installRenderLoop } from './renderLoop.js'
 import { battleEndTime } from '../battleEnd.js'
-import { firstIndexAfter } from '../seekPointer.js'
+import { createSceneCheckpoints } from './sceneCheckpoints.js'
 import { teamHpTotals } from '../teamHpTotals.js'
 import { isPlaybackSpeed } from '../../composables/usePlaybackTransport.js'
 import type { PlaybackHost as Host } from './sceneHost.js'
@@ -112,16 +112,27 @@ export function installTransport(S: ReturnType<typeof installRenderLoop>, ready:
     S.requestWaterReflectionRefresh();
     S.invalidate();
   }
+  const sessions = new WeakMap<object, ReturnType<typeof createSceneCheckpoints>>();
+  const empty: never[] = [];
   function seekTo(t: number) {
     const S = ready();
-    if (!S.DATA) return;
-    S.T = Math.max(S.START, Math.min(S.END, t));
+    const data = S.DATA;
+    if (!data || !Number.isFinite(t)) return;
+    let sample = sessions.get(data);
+    if (!sample) { sample = createSceneCheckpoints(); sessions.set(data, sample); }
+    const frame = sample({
+      shots: data.shots, kills: data.kills ?? empty, vehicles: data.vehicles, periods: data.periods ?? empty,
+      destruction: S.mapWorld.destruct()?.states ?? empty, ...S.battle.transients.sources(),
+    }, Math.max(S.START, Math.min(S.END, t)));
+    S.T = frame.time;
     replayLab?.seek(S);
     S.battle.clearEffects();
-    S.battle.resetShotsTo(firstIndexAfter(S.DATA.shots, S.T, (x: { t_fire: number }) => x.t_fire));
-    S.battle.transients.rewind(S.T);
-    S.labels.rebuildFeed();
-    S.labels.resetScore();
+    S.battle.resetShotsTo(frame.shotPtr);
+    S.battle.transients.rewind(S.T, frame);
+    S.battle.restoreShots(frame.shots);
+    S.labels.rebuildFeed(frame.kills);
+    S.labels.resetScore(frame);
+    S.restoreWorld(frame);
     S.winnerShown = false; S.store.banner = null;
     S.vehicles.markSeekSnap();
     S.tick();

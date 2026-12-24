@@ -1,4 +1,7 @@
 import * as THREE from 'three'
+import { bindMotionClip, visibilityActions } from '../motionTimeline.js'
+import type { ReplayAction } from './replayActions.js'
+import { createDestructionTrack } from './mapDestruction.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
 
 interface MotionSchedule {
@@ -21,8 +24,18 @@ interface VisibilitySchedule {
   after: boolean
 }
 
-const motionByRoot = new WeakMap<THREE.Object3D, (sceneSeconds: number, battleSeconds?: number) => void>()
+interface MapMotion {
+  sample(sceneSeconds: number, battleSeconds?: number): void
+  dispose(): void
+}
+const motionByRoot = new WeakMap<THREE.Object3D, MapMotion>()
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+function validTrigger(row: MotionSchedule) {
+  return (row.startEvent === undefined || row.startEvent === 'battleStart')
+    && (row.destructibleId === undefined || (Number.isSafeInteger(row.destructibleId) && row.destructibleId > 0))
+    && (row.showAfterDestruction === undefined || (row.showAfterDestruction === true && row.destructibleId !== undefined))
+}
 
 function motionSchedule(raw: unknown): raw is MotionSchedule {
   if (!raw || typeof raw !== 'object') return false
@@ -31,9 +44,7 @@ function motionSchedule(raw: unknown): raw is MotionSchedule {
     && (row.root === undefined || (typeof row.root === 'string' && row.root.length > 0))
     && finite(row.delay) && row.delay >= 0 && finite(row.duration) && row.duration > 0
     && finite(row.playbackRate) && row.playbackRate > 0
-    && (row.startEvent === undefined || row.startEvent === 'battleStart')
-    && (row.destructibleId === undefined || (Number.isSafeInteger(row.destructibleId) && row.destructibleId > 0))
-    && (row.showAfterDestruction === undefined || (row.showAfterDestruction === true && row.destructibleId !== undefined))
+    && validTrigger(row)
     && Number.isSafeInteger(row.repeats) && row.repeats >= 0 && typeof row.rewindOnFinish === 'boolean'
 }
 
@@ -60,7 +71,13 @@ export function bakeMapMotionLightmap(mesh: THREE.Mesh) {
 }
 
 export function mapMotionFor(root: THREE.Object3D | null) {
-  return root ? motionByRoot.get(root) : undefined
+  return root ? motionByRoot.get(root)?.sample : undefined
+}
+
+export function releaseMapMotion(root: THREE.Object3D | null) {
+  if (!root) return
+  motionByRoot.get(root)?.dispose()
+  motionByRoot.delete(root)
 }
 
 const motionProperty = /^(.*)\.(position|quaternion|scale)$/
@@ -87,65 +104,96 @@ export function hideInitialMapMotionBranches(root: THREE.Object3D): void {
   })
 }
 
-export function installMapMotion(
-  root: THREE.Object3D, gltf: ParsedGltf, destructionTimes: ReadonlyMap<string, number> = new Map(),
-): void {
-  const rows: unknown = gltf.scene.userData.mapMotions
-  const visibilityRows: unknown = gltf.scene.userData.mapVisibility
-  hideInitialMapMotionBranches(gltf.scene)
-  if (!Array.isArray(rows) && !Array.isArray(visibilityRows)) return
+function visibilityBranches(scene: THREE.Object3D, visibilityRows: unknown) {
   const visibility = new Map<THREE.Object3D, VisibilitySchedule[]>()
   for (const row of Array.isArray(visibilityRows) ? visibilityRows : []) {
     if (!visibilitySchedule(row)) continue
-    const node = gltf.scene.getObjectByName(row.node)
+    const node = scene.getObjectByName(row.node)
     if (node?.userData.mapVisibilityTarget !== true) continue
     const track = visibility.get(node) ?? []
     track.push(row)
     visibility.set(node, track)
   }
+  const branches = new Map<THREE.Object3D, boolean>()
+  const events: ReplayAction<THREE.Object3D, boolean>[] = []
   for (const [node, track] of visibility) {
     track.sort((a, b) => a.at - b.at)
-    if (!visibilityTrack(track, node.userData.mapInitiallyHidden === true)) visibility.delete(node)
+    if (!visibilityTrack(track, node.userData.mapInitiallyHidden === true)) continue
+    branches.set(node, track[0].before)
+    for (const row of track) events.push({ at: row.at, key: node, value: row.after })
   }
-  const mixer = new THREE.AnimationMixer(gltf.scene)
+  return { size: branches.size, apply: visibilityActions(branches, events) }
+}
+
+function destructionMount(schedule: MotionSchedule, target: THREE.Object3D, scene: THREE.Object3D) {
+  // Rigid exports mark the single-joint mount. Skinned clips identify it through root.
+  const parent = target.parent
+  if (schedule.root || !schedule.showAfterDestruction || !parent || parent === scene) return target
+  return parent.userData.mapInitiallyHidden === true && parent.children.length === 1 ? parent : target
+}
+
+function resolveMapClip(gltf: ParsedGltf, schedule: MotionSchedule) {
+  const target = gltf.scene.getObjectByName(schedule.root ?? schedule.clip)
+  const clips = gltf.animations?.filter(clip => clip.name === schedule.clip)
+  if (!target || clips?.length !== 1) return null
+  const [clip] = clips
+  if (!finite(clip.duration) || clip.duration > schedule.duration + 1e-4) return null
+  const joints = animatedJoints(target, clip)
+  return joints && { target, clip, joints }
+}
+
+function bindMapClips(
+  gltf: ParsedGltf, rows: unknown, mixer: THREE.AnimationMixer, destruction: ReturnType<typeof createDestructionTrack>,
+) {
   const actions = new Map<string, {
-    schedule: MotionSchedule; action: THREE.AnimationAction; target: THREE.Object3D; destroyedAt?: number
+    clip: THREE.AnimationClip; battle: boolean; sample: (seconds: number) => void
   }>()
   for (const schedule of Array.isArray(rows) ? rows : []) {
     if (!motionSchedule(schedule) || actions.has(schedule.clip)) continue
-    const target = gltf.scene.getObjectByName(schedule.root ?? schedule.clip)
-    const clips = gltf.animations?.filter(clip => clip.name === schedule.clip) ?? []
-    if (!target || clips.length !== 1) continue
-    const clip = clips[0]
-    if (clip.duration > schedule.duration + 1e-4) continue
-    const joints = animatedJoints(target, clip)
-    if (!joints) continue
+    const binding = resolveMapClip(gltf, schedule)
+    if (!binding) continue
+    const { target, clip, joints } = binding
     for (const joint of joints) joint.matrixAutoUpdate = true
-    const action = mixer.clipAction(clip).play()
-    action.paused = true
-    const destroyedAt = schedule.destructibleId === undefined ? undefined : destructionTimes.get(String(schedule.destructibleId))
-    actions.set(schedule.clip, { schedule, action, target, destroyedAt: finite(destroyedAt) ? destroyedAt : undefined })
+    // Map extras encode unlimited playback as zero. In attachment cues zero means stop.
+    const sample = bindMotionClip(mixer, clip, [{ at: schedule.delay, repeats: schedule.repeats || -1 }], schedule, target)
+    if (schedule.destructibleId !== undefined) {
+      const mount = destructionMount(schedule, target, gltf.scene)
+      destruction.bind(schedule.destructibleId, mount, !!schedule.showAfterDestruction)
+    }
+    actions.set(schedule.clip, { clip, battle: schedule.startEvent === 'battleStart', sample })
   }
-  if (!actions.size && !visibility.size) return
-  motionByRoot.set(root, (sceneSeconds, battleSeconds = -1) => {
-    for (const [node, track] of visibility) {
-      node.visible = track[0].before
-      for (const row of track) {
-        if (battleSeconds < row.at) break
-        node.visible = row.after
-      }
-    }
-    for (const { schedule, action, target, destroyedAt } of actions.values()) {
-      if (schedule.showAfterDestruction) target.visible = destroyedAt !== undefined && sceneSeconds >= destroyedAt
-      else if (destroyedAt !== undefined) target.visible = sceneSeconds < destroyedAt
-      const seconds = schedule.startEvent === 'battleStart' ? battleSeconds : sceneSeconds
-      const elapsed = (seconds - schedule.delay) * schedule.playbackRate
-      action.setEffectiveWeight(elapsed < 0 ? 0 : 1)
-      if (elapsed < 0) continue
-      const finished = schedule.repeats > 0 && elapsed >= schedule.duration * schedule.repeats
-      action.time = finished ? (schedule.rewindOnFinish ? 0 : schedule.duration)
-        : elapsed % schedule.duration
-    }
-    mixer.update(0)
+  return actions
+}
+
+export function installMapMotion(
+  root: THREE.Object3D, gltf: ParsedGltf, destructionTimes: ReadonlyMap<string, number> = new Map(),
+  particles: readonly THREE.ShaderMaterial[] = [],
+): void {
+  releaseMapMotion(root)
+  const rows: unknown = gltf.scene.userData.mapMotions
+  const visibilityRows: unknown = gltf.scene.userData.mapVisibility
+  hideInitialMapMotionBranches(gltf.scene)
+  const destruction = createDestructionTrack(destructionTimes, particles)
+  if (!Array.isArray(rows) && !Array.isArray(visibilityRows) && !destruction.size) return
+  const branches = visibilityBranches(gltf.scene, visibilityRows)
+  const mixer = new THREE.AnimationMixer(gltf.scene)
+  const actions = bindMapClips(gltf, rows, mixer, destruction)
+  if (!actions.size && !branches.size && !destruction.size) return
+  let released = false
+  motionByRoot.set(root, {
+    sample(sceneSeconds, battleSeconds = -1) {
+      if (released) return
+      branches.apply(battleSeconds)
+      destruction.sample(sceneSeconds)
+      // Hidden branches retain their local phase and keep their sockets current.
+      for (const { battle, sample } of actions.values()) sample(battle ? battleSeconds : sceneSeconds)
+      mixer.update(0)
+    },
+    dispose() {
+      released = true
+      mixer.stopAllAction()
+      for (const { clip } of actions.values()) mixer.uncacheClip(clip)
+      actions.clear()
+    },
   })
 }

@@ -142,6 +142,7 @@ export interface PlaybackHost extends SceneState, Required<Pick<SessionLifecycle
   setBattleClock(clock: BattleClock | null): void
   rebuildMarkersWithIdentitySnapshot(): void
   seekTo(time: number): void
+  restoreWorld(frame: import('./sceneCheckpoints.js').SceneCheckpoint): void
   setSpeed(speed: number): void
   disposeCore(): void
   ensureRenderer(replaceLostContext?: boolean): void

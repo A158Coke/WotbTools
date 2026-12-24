@@ -172,6 +172,26 @@ function hasHiddenInstance(im: THREE.InstancedMesh): boolean {
 }
 
 describe('updateDestructibles：逐实例矩阵倒伏 + 倒带复位 + needsUpdate 按帧合并（行为）', () => {
+  it('restores intact and broken slots together at the exact checkpoint time', async () => {
+    const intact = new THREE.Matrix4().makeTranslation(5, 1, 2)
+    const broken = new THREE.Matrix4().makeTranslation(6, 2, 3)
+    const states = [{ prop: 1, clock: 10 }, { prop: 1, clock: 20 }]
+    const { handle, mesh } = makeWorldWithDestruct(states)
+    Object.assign(states[0], { intactSlots: [{ mesh, idx: 0, base: intact }],
+      deadSlots: [{ mesh, idx: 1, base: broken }] })
+    await handle.loadMapImage()
+    for (const [time, cursor] of [[21, 2], [10, 1], [9, 0], [10, 1]]) {
+      handle.restoreDestruction(time, cursor)
+      handle.updateDestructibles(time)
+      expect(handle.destruct()?.ptr).toBe(cursor)
+      const visible = new THREE.Matrix4(), hidden = new THREE.Matrix4()
+      mesh.getMatrixAt(cursor ? 1 : 0, visible)
+      mesh.getMatrixAt(cursor ? 0 : 1, hidden)
+      expect(visible.equals(cursor ? broken : intact)).toBe(true)
+      expect(hidden.elements[13]).toBeLessThan(-1e5)
+    }
+  })
+
   function makeWorldWithDestruct(states: unknown[]) {
     const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), states.length)
     const { handle, deps } = makeMapWorld()
@@ -372,11 +392,11 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
         controls: { update: () => false, target: new THREE.Vector3(), enabled: true, minDistance: 0 },
         sunLight: null,
         store,
-        mapWorld: { animLayerMats: () => [], mapScenery: () => null, hasDynamicFog: () => false, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
+        mapWorld: { animLayerMats: () => [], mapScenery: () => null, dynamicFog: () => null, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
         cameraRuntime: { cam: () => 'free', cameraDriven: () => false, cameraBlend: () => false, fovRestore: () => false, flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => {}, armorStats: () => ({}) },
         clampOrbitCameraToTerrain: () => {}, clampCameraTarget: () => {},
         labels: { updateLabels: () => {} }, updateBases: () => {}, tick: vi.fn(), setPlaying: vi.fn(),
-        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleDepth: () => ({ root: new THREE.Group(), materials: [] }) },
+        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleRoot: new THREE.Group() },
         vehicles: { frameTiming: () => {}, getVehicles: () => [] },
         session: {
           isReadySession: () => true,
@@ -386,7 +406,7 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
         waterReflection: { update: vi.fn() },
       }
       const loop = installRenderLoop(host as never, () => host as never)
-      const disposeDepth = vi.spyOn(loop.mapParticleDepth, 'dispose')
+      const drawWithDepth = vi.spyOn(loop.mapParticleDepth, 'render')
 
       // 1. 加载中（map-assets）：完全停帧，不推进 T、不渲染
       loop.animate()
@@ -401,13 +421,13 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
       expect(host.T).toBe(10)
       expect(render).not.toHaveBeenCalled()
 
-      // 3. first-frame 放行：渲染首帧、无软粒子时释放 RT、提交后经 session.tryMarkFirstReadyFrame 完成首帧
+      // 3. first-frame 放行：渲染首帧、主绘制仅提交一次、提交后经 session.tryMarkFirstReadyFrame 完成首帧
       contextLost = false
       store.loading = true
       store.loadStage = 'first-frame'
       loop.animate()
       expect(render).toHaveBeenCalledTimes(1)
-      expect(disposeDepth).toHaveBeenCalledTimes(1)
+      expect(drawWithDepth).toHaveBeenCalledTimes(1)
       expect(tryMarkFirstReadyFrame).toHaveBeenCalledTimes(1)
     } finally {
       rafStub.unstubAllGlobals()
@@ -511,13 +531,17 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
       configureSunShadow(renderer as unknown as THREE.WebGLRenderer, sunLight, 'high', true)
       sunLight.shadow.map = {} as THREE.WebGLRenderTarget
       let cameraMoved = false
+      const battleLayer = new THREE.ShaderMaterial({ uniforms: { uTime: { value: -1 } } })
+      battleLayer.userData.startEvent = 'battleStart'
+      const fog = { update: vi.fn() }
+      const reflection = vi.fn()
       const store: Record<string, unknown> = {
         loading: false, loadStage: 'ready', mapReady: false, hasData: true,
         fps: 0, frameMs: 0, framePeakMs: 0,
       }
       const host: Record<string, unknown> = {
         destroyed: false, paused: false, rafId: 0,
-        T: 10, END: 100, SPEED: 1, DATA: { periods: [] }, PLAYING: false,
+        T: 10, END: 100, SPEED: 1, DATA: { periods: [{ period: 3, clock: 5, remaining_s: 400 }] }, PLAYING: false,
         frameDirty: true, lastRenderAt: 0, followAnchor: null,
         PERF: false, DEBUG: false,
         container: { clientWidth: 100, clientHeight: 100 },
@@ -528,19 +552,22 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
         controls: { update: () => cameraMoved, target: new THREE.Vector3(0, 0, 0), enabled: true, minDistance: 0 },
         sunLight,
         store,
-        mapWorld: { animLayerMats: () => [], mapScenery: () => null, hasDynamicFog: () => false, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
+        mapWorld: { animLayerMats: () => [battleLayer], mapScenery: () => null, dynamicFog: () => fog, tickDynamicLights: () => {}, destruct: () => null, maybeRebuildTerrainLod: () => {} },
         cameraRuntime: { cam: () => 'free', cameraDriven: () => false, cameraBlend: () => false, fovRestore: () => false, flyMode: () => false, zoomTick: () => {}, renderArmorHighlight: () => {}, armorStats: () => ({}) },
         clampOrbitCameraToTerrain: () => {}, clampCameraTarget: () => {},
         labels: { updateLabels: () => {} }, updateBases: () => {}, tick: vi.fn(), setPlaying: vi.fn(),
-        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleDepth: () => ({ root: new THREE.Group(), materials: [] }) },
+        battle: { isActive: () => false, transients: { updateNow: () => {} }, updateBattleFx: () => {}, updateGunfire: () => {}, advanceWreckClock: () => {}, muzzleRoot: new THREE.Group() },
         vehicles: { frameTiming: () => {}, getVehicles: () => [] },
         session: { isReadySession: () => true, tryMarkFirstReadyFrame: vi.fn(), handleFirstRenderError: () => false },
-        waterReflection: { update: vi.fn() },
+        waterReflection: { update: reflection },
       }
       const loop = installRenderLoop(host as never, () => host as never)
 
       // 首帧初始化焦点与阴影后清掉 needsUpdate
       loop.animate()
+      expect(fog.update).toHaveBeenCalledExactlyOnceWith({ sceneSeconds: 10, battleSeconds: 5, remainingSeconds: 395 })
+      expect(fog.update).toHaveBeenCalledBefore(reflection)
+      expect(battleLayer.uniforms.uTime.value).toBe(5)
       expect(shadowMap.needsUpdate).toBe(true)
       shadowMap.needsUpdate = false
       expect(host.frameDirty).toBe(false)
@@ -548,6 +575,9 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
       // 1. 仅绕同一焦点旋转相机（frameDirty=false, T 未变, target 未变）：不重绘太阳阴影图
       cameraMoved = true
       loop.animate()
+      expect(fog.update).toHaveBeenCalledTimes(2)
+      expect(fog.update).toHaveBeenLastCalledWith({ sceneSeconds: 10, battleSeconds: 5, remainingSeconds: 395 })
+      expect(battleLayer.uniforms.uTime.value).toBe(5)
       expect(shadowMap.needsUpdate).toBe(false)
 
       // 2. 延迟几何变更（如受损履带挂入触发 invalidate() -> frameDirty=true）：立即刷新太阳阴影图
@@ -556,6 +586,9 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
       loop.animate()
       expect(shadowMap.needsUpdate).toBe(true)
       expect(host.frameDirty).toBe(false)
+      loop.animate()
+      expect(fog.update).toHaveBeenCalledTimes(3)
+      battleLayer.dispose()
     } finally {
       rafStub.unstubAllGlobals()
     }

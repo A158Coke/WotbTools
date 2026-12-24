@@ -1,4 +1,3 @@
-import { registerMapDestructionParticle } from './mapParticleDestruction.js'
 import { makeNestedBirths, prepareNestedGeometry, type NestedSource, type OverLifeForce, type NestedPaths } from './mapNestedParticles.js'
 import { windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
 import { mapParticleLoopBirths, type MapParticleLoop } from './mapParticleLoops.js'
@@ -18,6 +17,8 @@ type Frame = number[] // [atlasU, atlasV, atlasW, atlasH, trimX, trimY, trimW, t
 type Shape = 'point' | 'disc' | 'ring' | 'rect' | 'sphere'
 
 export interface AmbientParticles {
+  /** Finite parent displacement in emitter space, sampled at 60 Hz. */
+  parentPath?: Vec3[]
   texture: number
   shape: Shape
   position: Vec3
@@ -282,6 +283,18 @@ export function buildParticleGeometry(p: AmbientParticles) {
       vector.y += pose[1]
       vector.z += pose[2]
     }
+    const born = birthPhase(i)
+    if (p.parentPath) {
+      // A free child inherits only the displacement at birth. Once the
+      // parent retires, the last valid sample remains available.
+      const path = p.parentPath
+      const frame = Math.min(born * 60, path.length - 1)
+      const left = Math.floor(frame)
+      const a = path[left], b = path[Math.min(left + 1, path.length - 1)]
+      vector.x += THREE.MathUtils.lerp(a[0], b[0], frame - left)
+      vector.y += THREE.MathUtils.lerp(a[1], b[1], frame - left)
+      vector.z += THREE.MathUtils.lerp(a[2], b[2], frame - left)
+    }
     spawn.set([vector.x, vector.y, vector.z], i * 3)
     if (p.velocityDirection === 'radial') {
       vector.copy(radial)
@@ -300,7 +313,7 @@ export function buildParticleGeometry(p: AmbientParticles) {
     if (pose) vector.applyQuaternion(birthRotation)
     motion.set([vector.x, vector.y, vector.z, p.speed + p.speedVariation * hash(i)], i * 4)
     state.set([
-      birthPhase(i),
+      born,
       p.life + p.lifeVariation * hash(i),
       (p.size[0] + p.sizeVariation[0] * hash(i)) * (nested?.sizeMultiplier(i, 0) ?? 1),
       p.rotation + p.rotationVariation * hash(i),
@@ -375,12 +388,17 @@ export async function buildAmbientParticles(
   activeVariant: string | null = null,
   options: AmbientParticleBuildOptions = {},
 ) {
-  const entries: unknown = gltf.scene.userData.ambientParticles
+  const { ambientParticles, wotbNestedRates } = gltf.scene.userData
+  const entries: unknown[] = Array.isArray(ambientParticles)
+    ? ambientParticles.filter(entry => entry?.parentPath === undefined) : []
+  if (wotbNestedRates?.schema === 1 && Array.isArray(wotbNestedRates.layers)) {
+    for (const row of wotbNestedRates.layers) if (row?.parentPath !== undefined) entries.push(row)
+  }
   const group = new THREE.Group()
   group.name = 'AmbientParticles'
   const materials: THREE.ShaderMaterial[] = []
   const parser = gltf.parser
-  if (!parser || !Array.isArray(entries) || options.stale?.()) return { group, materials }
+  if (!parser || !entries.length || options.stale?.()) return { group, materials }
   const candidates: { entry: AmbientParticles; orientations: number[] }[] = []
   for (const entry of entries) {
     if (!matchesMapVariant(entry, activeVariant) || !particlesEntry(entry)) continue
@@ -442,11 +460,15 @@ export async function buildAmbientParticles(
         }, texture, particleCycle(entry, instances), nestedPaths)
         createdMaterials.push(material)
         material.userData.startEvent = entry.startEvent
-        if (entry.destructibleId !== undefined) registerMapDestructionParticle(material, entry.destructibleId, offset)
+        if (entry.destructibleId !== undefined) {
+          material.userData.destructibleId = entry.destructibleId
+          material.uniforms.uTime.value = -1
+        }
         if (entry.mapSingleCycle && entry.birthWindow) {
           material.userData.mapSoftDepthEnd = entry.birthWindow[1] + (entry.nestedSource?.source.birthWindow[1] ?? 0) + entry.life + entry.lifeVariation
         }
         const mesh = new THREE.Mesh(geometry, material)
+        if (entry.parentPath) mesh.userData.nestedRate = true
         mesh.position.set(...entry.position)
         // The vertex shader owns spawn placement and motion.
         mesh.frustumCulled = false

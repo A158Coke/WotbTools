@@ -167,6 +167,8 @@ ASSET_STACK_CONFIG = {
         {"path": "cloud/g3.env", "services": ["cloud-assets-g3"], "requires": "redeploy"},
         {"path": "cloud/g2.d/previous.env", "services": ["cloud-assets-g2"], "requires": "redeploy"},
         {"path": "cloud/g3.d/previous.env", "services": ["cloud-assets-g3"], "requires": "redeploy"},
+        {"path": "cloud/g2.d/wg20.env", "services": ["cloud-assets-g2"], "requires": "redeploy"},
+        {"path": "cloud/g3.d/wg20.env", "services": ["cloud-assets-g3"], "requires": "redeploy"},
         {"path": "cloud/cloud_assets.py", "services": ["cloud-assets", "cloud-assets-g2", "cloud-assets-g3"], "requires": "redeploy"},
         {"path": "cloud/web_view.py", "services": ["cloud-assets", "cloud-assets-g2", "cloud-assets-g3"], "requires": "redeploy"},
         {"path": "cloud/web_bindings.py", "services": ["cloud-assets", "cloud-assets-g2", "cloud-assets-g3"], "requires": "redeploy"},

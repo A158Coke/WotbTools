@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
-import { activeMapSoftDepthMaterials, createParticleDepth } from './particleDepth.js'
+import { isSoftParticleActive, createParticleDepth } from './particleDepth.js'
 import { softParticleUniforms } from './playback/softParticleShader.js'
 
 function fixture() {
@@ -27,9 +27,12 @@ function fixture() {
     render: vi.fn(),
   }
   const scene = new THREE.Scene()
-  const capture = () => depth.capture(renderer as unknown as THREE.WebGLRenderer,
-    scene, camera, activeMapSoftDepthMaterials([material]), [particles, hidden])
-  return { depth, scene, particles, hidden, material, renderer, previousTarget, colorMask, setMask, capture }
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(), material)
+  particles.add(mesh)
+  scene.add(particles, hidden)
+  const capture = (draw = () => {}) => depth.render(renderer as unknown as THREE.WebGLRenderer,
+    scene, camera, [particles, hidden], draw)
+  return { depth, scene, mesh, camera, particles, hidden, material, renderer, previousTarget, colorMask, setMask, capture }
 }
 
 describe('scene particle depth', () => {
@@ -44,7 +47,7 @@ describe('scene particle depth', () => {
       expect(particles.visible).toBe(false)
       expect(hidden.visible).toBe(false)
       expect(opaque.visible).toBe(true)
-      expect(transparent.visible).toBe(false)
+      expect(transparent.material.visible).toBe(false)
       expect(sky.visible).toBe(false)
       expect(scene.overrideMaterial).toBeInstanceOf(THREE.MeshDepthMaterial)
       expect((scene.overrideMaterial as THREE.MeshDepthMaterial).colorWrite).toBe(false)
@@ -53,7 +56,12 @@ describe('scene particle depth', () => {
       expect(renderer.shadowMap).toEqual({ autoUpdate: false, needsUpdate: false })
       expect(material.uniforms.uSoftDepth.value).toBeNull()
     })
-    capture()
+    capture(() => {
+      expect(material.uniforms.uSoftDepth.value).toBeInstanceOf(THREE.DepthTexture)
+      // gl_FragCoord is in full drawing buffer pixels despite half-res depth.
+      expect(material.uniforms.uSoftDepthSize.value.toArray()).toEqual([64, 32])
+      expect(material.uniforms.uSoftDepthClip.value.toArray()).toEqual([0.5, 1000])
+    })
     const targetArg = renderer.setRenderTarget.mock.calls[0][0] as THREE.WebGLRenderTarget
     expect([targetArg.width, targetArg.height]).toEqual([32, 16])
     expect(renderer.clear).toHaveBeenCalledWith(false, true, false)
@@ -61,15 +69,10 @@ describe('scene particle depth', () => {
     expect(scene.overrideMaterial).toBeNull()
     expect(colorMask).toHaveBeenLastCalledWith(true, true, true, true)
     expect(setMask).toHaveBeenLastCalledWith(true)
-    expect(material.uniforms.uSoftDepth.value).toBeInstanceOf(THREE.DepthTexture)
-    // uSoftDepthSize stays full drawingBuffer size so gl_FragCoord.xy / uSoftDepthSize maps [0,1]
-    expect(material.uniforms.uSoftDepthSize.value.toArray()).toEqual([64, 32])
-    expect(material.uniforms.uSoftDepthClip.value.toArray()).toEqual([0.5, 1000])
     expect(particles.visible).toBe(true)
     expect(hidden.visible).toBe(false)
-    expect(transparent.visible).toBe(true)
+    expect(transparent.material.visible).toBe(true)
     expect(sky.visible).toBe(true)
-    depth.unbind()
     expect(material.uniforms.uSoftDepth.value).toBeNull()
     expect(material.uniforms.uSoftDepthSize.value.toArray()).toEqual([0, 0])
     depth.dispose()
@@ -86,11 +89,11 @@ describe('scene particle depth', () => {
       },
     })
     sprite.uniforms.uTime.value = 1.2
-    expect(activeMapSoftDepthMaterials([sprite])).toEqual([])
+    expect(isSoftParticleActive(sprite)).toBe(false)
     sprite.uniforms.uTime.value = 1.6
-    expect(activeMapSoftDepthMaterials([sprite])).toEqual([sprite])
+    expect(isSoftParticleActive(sprite)).toBe(true)
     sprite.uniforms.uTime.value = 3.1
-    expect(activeMapSoftDepthMaterials([sprite])).toEqual([])
+    expect(isSoftParticleActive(sprite)).toBe(false)
 
     const meshParticle = new THREE.ShaderMaterial({
       defines: { PLAY_ONCE: 1, MESH_NATIVE_ATLAS: 1 },
@@ -102,11 +105,11 @@ describe('scene particle depth', () => {
       },
     })
     meshParticle.uniforms.uTime.value = 2.4
-    expect(activeMapSoftDepthMaterials([meshParticle])).toEqual([])
+    expect(isSoftParticleActive(meshParticle)).toBe(false)
     meshParticle.uniforms.uTime.value = 2.8
-    expect(activeMapSoftDepthMaterials([meshParticle])).toEqual([meshParticle])
+    expect(isSoftParticleActive(meshParticle)).toBe(true)
     meshParticle.uniforms.uTime.value = 3.6
-    expect(activeMapSoftDepthMaterials([meshParticle])).toEqual([])
+    expect(isSoftParticleActive(meshParticle)).toBe(false)
   })
 
   it('skips inactive battle layers and recaptures depth when seeking back into their window', () => {
@@ -155,6 +158,54 @@ describe('scene particle depth', () => {
     depth.dispose()
   })
 
+  it('draws without depth for detached, hidden, camera-masked or empty batches and releases the last target', () => {
+    const { capture, particles, hidden, material, mesh, camera, renderer, scene, depth } = fixture()
+    const draw = vi.fn()
+    capture(draw)
+    const target = renderer.setRenderTarget.mock.calls[0][0] as THREE.WebGLRenderTarget
+    const released = vi.fn()
+    target.addEventListener('dispose', released)
+    hidden.add(particles)
+    capture(draw)
+    expect(released).toHaveBeenCalledOnce()
+    particles.removeFromParent()
+    capture(draw)
+    scene.add(particles)
+    material.visible = false
+    capture(draw)
+    material.visible = true
+    mesh.layers.set(1)
+    capture(draw)
+    camera.layers.enable(1)
+    mesh.geometry.setDrawRange(0, 0)
+    capture(draw)
+    expect(renderer.render).toHaveBeenCalledOnce()
+    expect(draw).toHaveBeenCalledTimes(6)
+    mesh.geometry.setDrawRange(0, 6)
+    capture(draw)
+    expect(renderer.render).toHaveBeenCalledTimes(2)
+    depth.dispose()
+  })
+
+  it('unbinds on main draw failure and recaptures with a new camera and drawing size', () => {
+    const { capture, material, camera, renderer, depth } = fixture()
+    expect(() => capture(() => {
+      expect(material.uniforms.uSoftDepth.value).toBeInstanceOf(THREE.DepthTexture)
+      throw new Error('main render failed')
+    })).toThrow('main render failed')
+    expect(material.uniforms.uSoftDepth.value).toBeNull()
+    expect(material.uniforms.uSoftDepthSize.value.toArray()).toEqual([0, 0])
+    camera.near = 1
+    camera.far = 250
+    renderer.getDrawingBufferSize = size => size.set(101, 41)
+    capture(() => {
+      expect(material.uniforms.uSoftDepthSize.value.toArray()).toEqual([101, 41])
+      expect(material.uniforms.uSoftDepthClip.value.toArray()).toEqual([1, 250])
+      expect(renderer.setRenderTarget.mock.calls[2][0]).toMatchObject({ width: 51, height: 21 })
+    })
+    depth.dispose()
+  })
+
   it('excludes opaque alpha-cutout materials from the override depth pass and keeps solid shaders', () => {
     const { depth, scene, renderer, capture } = fixture()
     const solidShader = new THREE.Mesh(
@@ -182,23 +233,24 @@ describe('scene particle depth', () => {
       new THREE.MeshBasicMaterial({ alphaTest: 0.5 }),
     )
     alreadyHiddenCutout.visible = false
-    scene.add(solidShader, billboardCutout, grassCutout, alphaTestMesh, multiMatCutout, alreadyHiddenCutout)
+    billboardCutout.add(solidShader)
+    scene.add(billboardCutout, grassCutout, alphaTestMesh, multiMatCutout, alreadyHiddenCutout)
 
     renderer.render.mockImplementationOnce(() => {
-      expect(solidShader.visible).toBe(true)
-      expect(billboardCutout.visible).toBe(false)
-      expect(grassCutout.visible).toBe(false)
-      expect(alphaTestMesh.visible).toBe(false)
-      expect(multiMatCutout.visible).toBe(false)
+      expect(solidShader.visible && solidShader.material.visible && billboardCutout.visible).toBe(true)
+      expect(billboardCutout.material.visible).toBe(false)
+      expect(grassCutout.material.visible).toBe(false)
+      expect(alphaTestMesh.material.visible).toBe(false)
+      expect(multiMatCutout.material.map(m => m.visible)).toEqual([true, false])
       expect(alreadyHiddenCutout.visible).toBe(false)
     })
 
     capture()
     expect(solidShader.visible).toBe(true)
-    expect(billboardCutout.visible).toBe(true)
-    expect(grassCutout.visible).toBe(true)
-    expect(alphaTestMesh.visible).toBe(true)
-    expect(multiMatCutout.visible).toBe(true)
+    expect(billboardCutout.material.visible).toBe(true)
+    expect(grassCutout.material.visible).toBe(true)
+    expect(alphaTestMesh.material.visible).toBe(true)
+    expect(multiMatCutout.material.map(m => m.visible)).toEqual([true, true])
     expect(alreadyHiddenCutout.visible).toBe(false)
     depth.dispose()
   })

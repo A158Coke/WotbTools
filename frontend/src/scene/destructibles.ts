@@ -184,6 +184,7 @@ export function foldDestructibleStates(
 ): DestructibleFoldState[] {
   const byKey = new Map<string, DestructibleFoldState>()
   for (const ev of events || []) {
+    if (!Number.isFinite(ev.clock)) continue
     const inst = resolveDestructibleEvent(ev, areasByEid, index)
     if (!inst) continue
     const prev = byKey.get(inst.id)

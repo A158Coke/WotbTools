@@ -9,6 +9,20 @@
 
 地图预览从进入当前地图开始推进场景动作，回放使用原始回放秒数，暂停与跳转可以直接复现该时间点。依赖开战的效果只在回放记录真实战斗阶段时启动。地图预览用打开场景的时刻模拟开战。
 
+每次绘制前，`playback/mapEffectClock.ts` 为当前地图确定一次场景时间、开战时间和战斗剩余秒数。水面反射、粒子深度和主相机共用该帧。回放只读取目标时刻及以前的有效记录。首次进入战斗阶段（`period=3`）启动开战动作，同阶段重发的倒计时只校正动态属性。暂停移动镜头不会累加时间。预览时钟按会话重置，切场时解除旧动画绑定。
+
+地图、炮口、涂装和挂件共用 `scene/particleDepth.ts`。粒子构建器提供实际效果节点。每次主相机绘制只检查仍挂在当前场景、祖先可见、相机图层匹配且有绘制范围的粒子。按材质声明的延迟、预热、停止、重复次数和已支持的发射窗口筛选，必要时最多绘制一次半分辨率深度。只有主画面绘制期间绑定深度纹理。没有符合条件的软粒子时释放目标。最终像素仍受纹理透明度、着色器和遮挡影响。
+
+深度预绘排除粒子自身、接地阴影、天空、透明材质、不写深度的材质和无法用通用深度着色器复现的镂空材质。同一网格上的不透明材质组仍写入深度。水面反射、折射和软粒子使用不同的绘制目标，离屏绘制结束或异常时恢复原目标、立方图面、纹理层级、清屏设置和阴影更新标记。
+
+挂件条带在宿主采样骨骼后推进发射和力场历史。每个相机在提交绘制前根据同一份轨迹准备朝向和细节层级。重复绘制不增加出生次数。重播、跨循环和倒退到更早的模拟步时重建条带历史。装甲主层和弹道叠加仍独立绘制。
+
+矿山和荷兰的船只用 `destructibleId` 关联折叠后的首条有效破坏事件。完整船体和隐藏残骸按场景时间分别采样，骨骼轨道在各自的根节点下查找挂点。到达破坏时刻，完整分支隐藏、残骸显现，撞毁粒子的局部时间从零开始，保留发射器延迟。倒退到事件之前或缺少匹配记录时，残骸、尘土和对应的软粒子深度采样都关闭。船只切换不需要开战时间。
+
+荒原动态雾读取最近一条战斗阶段记录的 `remaining_s`，扣除从记录到目标时刻的回放秒数，再用资源中的 `countdownStart` 减去剩余时间得到曲线位置。预览和缺少剩余秒字段的旧记录沿用开战后的秒数。未开战、没有开战记录或该倒计时无效时使用静态雾。
+
+地图、涂装和挂件的 GLB 骨骼动画与分支显隐共用 `scene/motionTimeline.ts`。各场景实例独立持有动画混合器。地图传入场景或开战相对时间，外观预览传入本次启动或重播后的秒数。采样包含目标时刻的指令，倒退时还原当时的姿态与显隐。地图的重复次数 0 表示循环，外观指令的 0 表示停止并恢复静止姿态，−1 表示循环。仅声明单次动作的旧包在片段结束后保持末帧。预览动作不写入回放事件或装甲碰撞模型。
+
 11.22.0 诺曼底和矿山各有四个场景进场的飞机动作。数据包用 glTF 骨骼轨道保存位移、旋转和比例。被本局变体过滤掉的节点无动作。飞机从静态网格批次和地面遮挡采样中移除。诺曼底坠机在开战约 12.125 秒随动作完成切到作者的残骸网格。地面扬尘和碎屑在 11.6 秒启动，动作完成和第 12.25 秒各启动一次空爆，后一次清除前一次仍在存活的粒子。地面火光在第 13 秒启动。矿山也按开战作者延迟播放已经支持的炮击精灵。
 
 荒原按资源 `blitz/dynamic_fog.yaml` 的分段时间更新雾近距和远距。开战前使用该图的静态雾，雾在 90–120、150–180、210–240 秒之间过渡，240 秒后保持最后一组值。采用客户端的视空间欧氏距离和雾上限，应用到地形、布景光照图、树、草和地图粒子。荷兰的八个常驻发光精灵保留颜色、透明度曲线和深度柔化，柔化在主相机画面采样。荷兰另接入五层客户端网格流图，各生存槽按作者发射速率和寿命独立更新。
@@ -57,6 +71,7 @@
 
 - **同一战斗时钟**：播放条、顶栏计时与 Details 都以开战（canonical `clock.startRaw`）为 0、总长 `durationSec`；同一时刻在 2D / 3D 显示同一个时间。顶栏计时是已过时间，不是游戏内剩余倒计时。
 - **2D**：`currentTime` 是 battle-relative 秒；所有 canonical 查询、事件、标记、炮线与 Details 都用这一时间。拖动、事件行跳转、±5s、倍速都只改变这一时钟。
+- **3D 跳转检查点**。每个回放会话按同一目标时刻定位射击、光迹到期、伤害、击毁、比分、地图破坏和战斗倒计时。游标越过该时刻的全部同刻事件，击杀列表只回填最近六条。动画和粒子按各自时间域采样，旧会话的待渲染状态不能覆盖新会话。更换权威死亡记录或地图破坏记录后，下次跳转会重新编译检查点。详见[回放联调记录](../research/scene-motion.md#会话级检查点与动作链)。
 - **3D**：战斗时间轴 `[START, END]` 由场景引擎唯一持有（发布为 `store.startTime` / `store.duration`）；会话从开战时刻开始，`seekTo` / `seekBy`（±5）/ `seekFraction`、进度比例与自动停止全部夹在里面，准备 / 倒计时阶段回不去。时钟来源按优先级：工作台 canonical clock（`Replay3DPane` 在 canonical 就绪 / 失败 / 换会话时经 `setBattleClock` 交给引擎，引擎重定范围并把当前 T 夹回去、越过新终点即停播）→ 场景按同一 `resolveReplayClock` 从自身 periods 推出的时钟 → 数据范围（`t_start` → `battleEnd.js`）。
 - **时长契约**（`TimelineClockResolver.resolveDurationSec`）：playback `durationSec` 四优先级 = battle_results root5 `settlementDurationSec`（finite > 0，权威）→ `RoundFinishedEvent`（method4 / AFTERBATTLE）rawClock − battle 开始 rawClock（finite > 0）→ `battle.durationS`（无 settlement 时即 `meta.json#battleDuration`，不可靠，常比真实战斗长）→ 最后有限事件时刻；前三档均 cap 420s。round-finished 严格优先于 meta，因此 meta 偏长时进度条按真实结束时刻收尾。全部 event / interval / wire 时间字段由 producer 保证为 finite 且位于 `[0, durationSec]`。
 - **显示格式**：`formatClock` 先对总秒数统一取整再分解分钟/秒（杜绝 59.6s 显示为 00:60）；3D 的绝对时间轴由 `PlaybackTransport` 统一换算为「已播放 / 总时长」，从 00:00 起算。
@@ -279,7 +294,7 @@ KILL / DAMAGE / DESTROYED 事件多重集（含 `observedHpLoss`）与掉血明�
 外观、档位预算与 GPU 资源唯一 owner 是 `scene/battleFx.ts`；回放时序（事件泵、seek 语义、生命判据）在 `scene/playback/battleRuntime.ts`。所有 billboard 粒子每帧按「特效年龄 → 外观」纯函数写进两个实例化批次（加色一批、普通混合一批且按视深从远到近排序），火星拖尾一个 `LineSegments`，曳光与光迹是相机朝向条带；自定义 shader 手挂 logdepthbuf 代码块、`toneMapped=false`、保留深度测试、不写深度。图集为 4×2 程序化 alpha 贴图（火焰 / 烟 / 光晕 / 星芒 / 碎片），不引入外部资产。
 
 - **飞行中炮弹 = 阵营色曳光**：白热弹头 + 阵营色渐隐尾迹（14m，沿折线弧长回退）+ 弹头光晕；颜色取自 `PLAYBACK_ROLES.friendly/enemy.tracer`（未知 / 中立为 neutral；Three.js 侧经 `TRACER_FRIENDLY / TRACER_ENEMY` numeric adapter 消费）。飞行段时长仍是真实 `flight_secs`（只做 1 帧下限，不加最小显示时长）。
-- **弹道光迹**：阵营色细线、柔边、整段等宽（不透明度 0.62），弹头飞过才显现（折线逐段显现），弹头走完全程后停留 2.5s、再 1.5s 淡出（回放时钟：暂停时一直留着，seek 清空）。曳光与光迹都有屏幕像素宽度下限（弹头 2.4px / 光迹 1.6px），拉远看全场不会细到消失。
+- **弹道光迹**：阵营色细线、柔边、整段等宽（不透明度 0.62），弹头飞过才显现（折线逐段显现），弹头走完全程后停留 2.5s、再 1.5s 淡出（回放时钟，暂停冻结。跳转时按每一段的飞行时间恢复仍在飞行的弹头和未到期的光迹，只对随后越过的首次命中触发一次反馈）。曳光与光迹都有屏幕像素宽度下限（弹头 2.4px / 光迹 1.6px），拉远看全场不会细到消失。
 - **开火**：炮口前喷火光 + 星芒；均衡及以上加制退器侧焰，高清 / 极致加炮口烟（3 / 6 团）。回放记录的开火起点在火炮枢轴，炮口特效放在炮管末端：把射手车模临时摆到开火时刻 `t_fire` 的姿态（`poseGlbRig`：根位姿 + 炮塔 / 炮管，纯时间函数，不碰悬挂积分），取炮管节点（`gun_NN`）网格包围盒沿弹道方向的最远投影（`muzzleTipOf`），把起点沿弹道推过去，量完摆回本帧 T。没有可见车模（代理车 / 兵种图标）或投影不在 0.3–15m 内时用记录起点。同一段距离也是曳光与第一段光迹的可见起点：弹头没出炮口时不画曳光和弹头光晕，曳光尾部、光迹起点都不早于炮口；弹道折线与计时不变，贴脸射击（抵达点在炮管长度以内）整段不画。
 - **命中**（按 `impactKind` 分型；脱靶 / 未知结果不生成）：击穿 = 小火光 + 橙色余火 + 暗烟；未击穿 = 亮白火花回溅 + 中灰烟；跳弹 = 火花沿出射段方向划过 + 淡烟。命中在弹头抵达命中点（`legEnds[0]`）时触发一次，跳弹弹头继续沿出射段飞。命中特效有屏幕尺寸下限：参考尺寸 2m 至少占 56px，镜头拉远时火光、余火、烟、火星的大小与散布等比放大，最多 3 倍；离得近时保持世界尺寸。命中火光、余火与烟沿视线朝相机挪半个粒子尺寸，避免四边形插进车体被深度测试裁掉；每团命中烟叠一层 0.6 倍的同心烟芯（击穿深灰 / 未击穿、跳弹中灰）。
 - **击毁爆炸**：权威死亡触发一次（`buildBurstSources`，不要求击杀归属；先投影当前位姿和可见性，coverage 结束后也不跳过）。强闪光（0.22s）+ 压扁的地面光斑、湍流火球（约 0.3s 胀到约 6–7m，1s 内由白热转暗红）、带火光的浓黑烟柱上升、抛物线火星；高清 / 极致加碎片，均衡及以上加贴地尘浪（柔边团块，不是硬圆环）。壁钟寿命 4.2s，暂停后自然播完；seek 清空、不补播，canonical 晚到只安排未来事件。
@@ -385,7 +400,7 @@ KILL / DAMAGE / DESTROYED 事件多重集（含 `observedHpLoss`）与掉血明�
 - **无空间去重**：重复碾压在淡出窗内的短暂 alpha 重叠是既定行为，随既有戳淡出自然收敛；不引入自创的 segRelation / 足迹包含 / 回压重占去重层——反汇编只证明 50 槽环 + 槽位时间随落锚刷新 + 淡出窗，没有“同地带重占 / 几何去重”的提交规则。
 - **断链与重建**：`resetTrailState` 只置 `breakPending`，不动已有 `segs`；下一个 anchor 时刻晚于最后一段（AoI 空洞 / pose 大跳恢复，必然向前）⇒ 保留既有段、仅重锚；anchor 时刻不晚于最后一段（seek 后退 / 关断重开 / 宽度变化都从 START 重喂）⇒ 清空既有段后重放。DESTROYED 期间同属“向前的不连续”：flush + 双侧 `resetTrailState`，复活后从新锚开始，不跨阵亡期桥接。
 - **呈现**：每车一个动态合并几何 Mesh（槽位 = 环 50 槽 / 侧含活戳，左右交错 ⇒ `TRAIL_SLOTS = 100` 个四边形；绘制窗口恒为全部槽位，无效槽显式 alpha=0）。戳四边形经 `trailStampCorners` 逐角独立贴地（四角各自采样真值场高度 + 12cm 抬升，随坡双向弯折）。`MeshBasicMaterial` 不受光 + alpha blend + `depthWrite=false` + `DoubleSide`（倒车时位移反向，固定索引会产生朝下法线）。材质透明度 = 贴图 alpha × 淡出系数 × per-stem alpha，无全局压暗。
-- **生命周期与开关**：游标增量泵（`tick → updateTrails`）；seek 后退从 START 全量重算；喂样走固定 0.1s 网格片（片界按 START 对齐），首锚 = 窗口起点 t0 的横截面，不足整片的尾巴留待下次——seek 重算与逐帧连续播放逐值一致。显示面板「地面履带印」（`store.treadOn`，唯一 owner = 场景；`setTreadMarks` API，会话级不持久化）；setter 内直接驱动游标泵，暂停态也立即生效。**已知缺口**：客户端相机距离淡出（`treadsNear/FarFadeDistance`）与 GLOBAL_TINT 贴花调色分支尚未复刻；缺 authored 参数时的模型测宽与通用贴图 / 间距回落是产品回落，不是客户端事实。
+- **生命周期与开关**：游标增量泵（`tick → updateTrails`）；倒带优先恢复最近的左右履带检查点，缺失时从 START 重算。每 5 秒保留一次完整网格片末尾的轨迹状态，每车最多 12 份，起点、轮距、宽度或间距变化时作废；喂样走固定 0.1s 网格片（片界按 START 对齐），首锚 = 窗口起点 t0 的横截面，不足整片的尾巴留待下次——seek 重算与逐帧连续播放逐值一致。显示面板「地面履带印」（`store.treadOn`，唯一 owner = 场景；`setTreadMarks` API，会话级不持久化）；setter 内直接驱动游标泵，暂停态也立即生效。**已知缺口**：客户端相机距离淡出（`treadsNear/FarFadeDistance`）与 GLOBAL_TINT 贴花调色分支尚未复刻；缺 authored 参数时的模型测宽与通用贴图 / 间距回落是产品回落，不是客户端事实。
 - **回归**：`treadMarks.test.js`（槽位模型、0.3m 激活、锚点时间、淡出、无有序假设、停车再起步、原地转向）、`playbackScene.*.test.js`（履带印断链、阵亡期断链、倒车命中、暂停态开关、开关重开不重复）；接线守卫锁 tick 泵 / API→store owner / teardown 释放。
 
 ## 当前协议边界与已知限制
@@ -450,7 +465,7 @@ Display 的「血量显示方式」提供横条 / 环形，默认横条；偏好
 - **canonical 事实 / 时间**：`playback.golden.test.ts` 对冻结 Java golden（`__golden__/java-playback.json`）比对 KILL / DAMAGE / DESTROYED 事件多重集（含 `observedHpLoss`）与掉血明细；`battlePlaybackV2.test.js` 锁定 query-at-time、anti-future-leak、HP 选择器与 `friendlyHealthAt` 聚合；`canonical/facts.hpTerminal.test.ts` 与 `lifeTransitions.test.ts` 锁定终态哨兵、复活后未知边界、每次死亡 DESTROYED。
 - **位姿同源**：`vehiclePose.parity.test.ts` 锁定 game 系到 2D / 3D 的帧变换；`vehiclePose.canonical-parity.test.ts` 锁定观测区间内亚米级、区间外 ≤20m 冻结差；`BattlePlayback.integration` 套件（part01–03，共享 harness）覆盖失察即冻结、多实体账号、实体身份证据早于位姿覆盖、履带印断链。
 - **地形 / 场景**：`terrainMesh.test.js` 锁定终止补片判据、单元格尺寸、走廊掩码、morph、单向滞回与 FOV / LOD 口径；`terrainMesh.geometry.test.js` 锁定细分判据的几何后果、终止补片参考对照、无裂缝 / 无空洞、三角形朝上与网格预算；`terrainMesh.field.test.js` 锁定高度场布局解码、坐标 / 米制换算、世界边界与 SHA 缓存键 / 字节配对；`sceneryMaterials.*.test.{js,ts}` 锁定 sky / water / decal / alphaBlend / 变体 fail-closed、地面 pass 接线、uniform 类型、sRGB、logdepth 与资源卫生；`frontend/scripts/check-scenery-shaders.mjs` 编译全部场景着色器程序。
-- **3D 特效 / 履带**：`battleFx.test.js` 锁定档位预算单调、各元素按档出现、确定性、容量与优先级、批次排序、条带屏幕像素下限、材质直出与 logdepth、资源只释放一次；`playbackScene.*.test.js` 覆盖开火 / 抵达命中 / 光迹回放时钟停留与淡出 / seek 清空 / 跳弹抵达即命中 / 残骸烟随生命事实出现与倒带消失 / 暂停不额外重绘；`treadMarks.test.js` 覆盖槽位 / 激活 / 锚点 / 淡出 / 断链 / 重建。
+- **3D 特效 / 履带**：`battleFx.test.js` 锁定档位预算单调、各元素按档出现、确定性、容量与优先级、批次排序、条带屏幕像素下限、材质直出与 logdepth、资源只释放一次；`playbackScene.*.test.js` 覆盖开火 / 抵达命中 / 光迹回放时钟停留与淡出 / seek 恢复有效光迹并清空壁钟反馈 / 跳弹抵达即命中 / 残骸烟随生命事实出现与倒带消失 / 暂停不额外重绘；`treadMarks.test.js` 覆盖槽位 / 激活 / 锚点 / 淡出 / 断链 / 重建。
 - **2D UI / 交互**：`BattlePlayback.test.js`、`BattlePlayback.integration` 套件（part01–03 / hud）、`BattlePlayback.annot.test.js`、`BattlePlayback.i18n.test.js` 覆盖编排、标注、真实三语 i18n；`test:browser-layout` 与 `test:browser-interaction` 用真实 Chrome 几何与交互断言覆盖桌面、平板、手机横竖屏与原生 fullscreen。
 - **研究证据**：基地协议见 [assault-base-state.md](../research/replay/assault-base-state.md) 与 [supremacy-base-state.md](../research/replay/supremacy-base-state.md)；可见性 / 点亮见 [visibility.md](../research/replay/visibility.md)；炮塔方向见 [turret-direction.md](../research/replay/turret-direction.md)；3D 地图 / 渲染研究见 [3d-playback-client-map-research.md](../research/maps/3d-playback-client-map-research.md)；时间轴模型见 [battle-timeline.md](../architecture/battle-timeline.md)。地图目录、底图来源与对齐约定见 [reference/maps.md](../reference/maps.md)。
 

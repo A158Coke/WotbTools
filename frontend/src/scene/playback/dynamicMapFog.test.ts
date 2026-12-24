@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
+import { createMapEffectClock, replayMapTime } from './mapEffectClock.js'
 import { createDynamicMapFog } from './dynamicMapFog.js'
 
 const timeline = {
@@ -27,25 +28,48 @@ describe('dynamic map fog', () => {
     const range = () => shader.uniforms.uMapFogRange.value.toArray()
     const periods = [{ period: 2, clock: 20 }, { period: 3, clock: 50 }]
     expect(range()).toEqual([-250, 700])
-    fog.update(49, periods)
+    fog.update(replayMapTime(49, periods))
     expect(range()).toEqual([-250, 700])
-    fog.update(50, periods)
+    fog.update(replayMapTime(50, periods))
     expect(range()).toEqual([-400, 700])
-    fog.update(155, periods)
+    fog.update(replayMapTime(155, periods))
     expect(range()).toEqual([-325, 475])
-    fog.update(1000, periods)
+    fog.update(replayMapTime(1000, periods))
     expect(range()).toEqual([-250, 250])
-    fog.update(125, periods)
+    fog.update(replayMapTime(125, periods))
     expect(range()).toEqual([-400, 700])
-    fog.update(155, [{ period: 2, clock: 20 }])
+    fog.update(replayMapTime(155, [{ period: 2, clock: 20 }]))
     expect(range()).toEqual([-250, 700])
-    fog.update(0, [], 105)
+    fog.update(createMapEffectClock().preview(1, 105))
     expect(range()).toEqual([-325, 475])
     expect(shader.vertexShader).toContain('length(distanceFromCamera)')
     expect(shader.vertexShader).toContain('vMapFog = mapFogAmount(mvPosition.xyz);')
     expect(shader.fragmentShader).toContain('#include <colorspace_fragment>\ngl_FragColor.rgb = mix')
     expect(shader.uniforms.uMapFogLimit.value).toBe(0.97)
     expect(shader.uniforms.uMapFogColor.value.toArray()).toEqual(lighting.raw.fogColor.slice(0, 3))
+    fog.dispose()
+  })
+
+  it('samples the corrected countdown and restores the previous fog on rewind', () => {
+    const fog = createDynamicMapFog(timeline, lighting)!
+    const material = new THREE.MeshLambertMaterial()
+    fog.bind(new THREE.Mesh(new THREE.BoxGeometry(), material))
+    const { uniforms } = compile(material, THREE.ShaderLib.lambert)
+    const periods = [
+      { period: 3, clock: 30, remaining_s: 420 },
+      { period: 3, clock: 100, remaining_s: 315 },
+      { period: 3, clock: 130, remaining_s: NaN },
+    ]
+    const range = (time: number) => {
+      fog.update(replayMapTime(time, periods))
+      return uniforms.uMapFogRange.value.toArray()
+    }
+    expect(range(99)).toEqual([-400, 700])
+    expect(range(100)).toEqual([-325, 475])
+    expect(range(115)).toEqual([-250, 250])
+    expect(range(130)).toEqual([-250, 700])
+    expect(range(100)).toEqual([-325, 475])
+    expect(range(29)).toEqual([-250, 700])
     fog.dispose()
   })
 

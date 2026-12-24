@@ -1,9 +1,12 @@
-import { bindMapDestructionParticles } from './mapParticleDestruction.js'
+import { applyMapEffects, replayMapTime } from './mapEffectClock.js'
+import { installMapMotion, mapMotionFor } from './mapMotion.js'
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { disposeObject3D } from '../materialDispose.js'
 import { bucketForceSteps, makeParticleMaterial } from './ambientParticleShaders.js'
 import { buildAmbientParticles, buildParticleGeometry, particleCycle, particleInstanceCount } from './ambientParticles.js'
+import { setupParticleEffects } from '../tankViewer/cosmeticParticles.js'
+import { nestedRateCounts } from './ambientParticleSchema.js'
 
 type Entry = Parameters<typeof buildParticleGeometry>[0]
 const entry = (value: object) => value as Entry
@@ -23,6 +26,60 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it.each([0, 16, 1.5, null])('keeps a valid sibling but reports invalid nested orientation %s', async orientation => {
+    const scene = new THREE.Group()
+    const row = { ...base, shape: 'sphere', mapSingleCycle: true, duration: 1,
+      birthWindow: [0, 1], parentPath: Array.from({ length: 60 }, () => [0, 0, 0]) }
+    const parser = { getDependency: async () => new THREE.Texture() }
+    scene.userData.wotbNestedRates = { schema: 1, layers: [{ ...row, orientation: 1 }, { ...row, orientation }] }
+    const effect = await setupParticleEffects(scene, parser as never)
+    expect(effect?.roots[0].children).toHaveLength(1)
+    expect(effect?.partial).toBe(true)
+    expect(nestedRateCounts(scene.userData.wotbNestedRates)).toEqual({ expected: 1, invalid: 1 })
+    expect(nestedRateCounts({ schema: 1, layers: [{ ...row, orientation: 3 }] })).toEqual({ expected: 2, invalid: 0 })
+    effect?.dispose()
+    disposeObject3D(scene)
+  })
+
+  it('freezes a spherical child at the parent birth position, then outlives the parent', async () => {
+    const scene = new THREE.Group()
+    const child = { ...base, shape: 'sphere', radius: 0, count: 4, speed: 0, speedVariation: 0,
+      life: 1, lifeVariation: 0, offset: 2, duration: 1, mapSingleCycle: true, birthWindow: [0, 1],
+      parentPath: Array.from({ length: 60 }, (_, i) => [i, 0, -i]) }
+    const parser = { getDependency: vi.fn(async () => new THREE.Texture()) }
+    scene.userData.wotbNestedRates = { schema: 1, layers: [child] }
+    const { group, materials } = await buildAmbientParticles({ scene, parser } as never)
+    expect(materials).toHaveLength(1)
+    const mesh = group.children[0] as THREE.Mesh
+    const spawn = mesh.geometry.getAttribute('aSpawn')
+    expect(Array.from(spawn.array)).toEqual([15, 0, -15, 30, 0, -30, 45, 0, -45, 59, 0, -59])
+    expect(materials[0].uniforms.uOffset.value).toBe(2)
+    expect(materials[0].uniforms.uMapSingleCycle.value).toBe(1)
+    expect(materials[0].uniforms.uRepeatCount.value).toBe(0)
+    disposeObject3D(group)
+    for (const bad of [{ schema: 2, layers: [child] },
+      { schema: 1, layers: [{ ...child, parentPath: [[0, 0, 0]] }] },
+      { schema: 1, layers: [{ ...child, nestedSource: {} }] }]) {
+      scene.userData.wotbNestedRates = bad
+      const result = await buildAmbientParticles({ scene, parser } as never)
+      expect(result.materials).toHaveLength(0)
+    }
+    expect(parser.getDependency).toHaveBeenCalledTimes(1)
+    const parserArg = parser as never
+    scene.userData.ambientParticles = [base]
+    const limited = await setupParticleEffects(scene, parserArg)
+    expect(limited?.partial).toBe(true)
+    expect(limited?.roots[0].children).toHaveLength(1)
+    limited?.dispose()
+    disposeObject3D(scene)
+    const fresh = new THREE.Group()
+    fresh.userData.wotbNestedRates = { schema: 1, layers: [child] }
+    const supported = await setupParticleEffects(fresh, parserArg)
+    expect(supported?.partial).toBe(false)
+    expect(supported?.roots[0].children).toHaveLength(1)
+    supported?.dispose()
+    disposeObject3D(fresh)
+  })
   it('uses the socket position and rotation at each finite birth', async () => {
     const scene = new THREE.Group()
     const half = Math.SQRT1_2
@@ -111,12 +168,18 @@ describe('scene-add particle effects', () => {
     scene.userData.ambientParticles = [impact, { ...impact, destructibleId: 8014 }]
     const built = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
     expect(built.materials).toHaveLength(2)
-    const offset = () => built.materials.map(mat => mat.uniforms.uOffset.value)
-    expect(offset()).toEqual([Infinity, Infinity])
-    bindMapDestructionParticles(built.materials, new Map([['8014', 13]]))
-    expect(offset()).toEqual([Infinity, 13.25])
-    bindMapDestructionParticles(built.materials, new Map())
-    expect(offset()).toEqual([Infinity, Infinity])
+    const clocks = () => built.materials.map(mat => mat.uniforms.uTime.value)
+    expect(clocks()).toEqual([-1, -1])
+    installMapMotion(scene, { scene }, new Map([['8014', 13]]), built.materials)
+    const sample = (time: number) => applyMapEffects(replayMapTime(time, []), built.materials, mapMotionFor(scene), null)
+    sample(13.25)
+    expect(clocks()).toEqual([-1, 0.25])
+    expect(built.materials.map(mat => mat.uniforms.uOffset.value)).toEqual([0.25, 0.25])
+    sample(12)
+    expect(clocks()).toEqual([-1, -1])
+    installMapMotion(scene, { scene }, new Map(), built.materials)
+    sample(14)
+    expect(clocks()).toEqual([-1, -1])
     const particle = buildParticleGeometry(entry(impact)).geometry
     expect(particle.instanceCount).toBe(1)
     expect(particle.getAttribute('aState').getX(0)).toBeCloseTo(1 / 60)

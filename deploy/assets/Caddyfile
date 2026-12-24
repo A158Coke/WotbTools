@@ -54,6 +54,19 @@
 					}
 				}
 			}
+			# The 2.0 preview has no local fallback. Each generation owns its activation.
+			@wg20 path /v/{$WEB_WG20_DATASET:__none__} /v/{$WEB_WG20_DATASET:__none__}/*
+			handle @wg20 {
+				@inactive expression `"{args[0]}" == "g1" || "{$WEB_WG20_DATASET}" == "" || !file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/{args[0]}/versions.json']}) || !file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/{args[0]}/bindings/wg20']})`
+				respond @inactive 404
+				reverse_proxy {args[1]}:8136 {
+					header_up -Cookie
+					header_up -Authorization
+					transport http {
+						response_header_timeout 40s
+					}
+				}
+			}
 			handle_path /v/* {
 				root * /srv/wotb-assets/datasets
 				file_server
@@ -183,6 +196,24 @@ assets.wotbtools.com {
 			match status 4xx 5xx
 		}
 		reverse_proxy cloud-assets-g2:8136 {
+			header_up -Cookie
+			header_up -Authorization
+			transport http {
+				response_header_timeout 40s
+			}
+		}
+	}
+
+	# The native catalog prefers g3. Require its own activation even when g2 is ready.
+	@wg20_native path /v/{$WEB_WG20_DATASET:__none__} /v/{$WEB_WG20_DATASET:__none__}/*
+	handle @wg20_native {
+		header {
+			Cache-Control "no-store"
+			match status 4xx 5xx
+		}
+		@inactive_native expression `"{$WEB_WG20_DATASET}" == "" || !file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g3/versions.json']}) || !file({'root': '/srv/wotb-assets', 'try_files': ['/web-views/g3/bindings/wg20']})`
+		respond @inactive_native 404
+		reverse_proxy cloud-assets-g3:8136 {
 			header_up -Cookie
 			header_up -Authorization
 			transport http {

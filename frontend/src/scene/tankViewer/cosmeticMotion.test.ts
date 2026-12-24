@@ -108,6 +108,34 @@ describe('attachment cosmetic motion', () => {
     motion.update(11)
     expect(first.position.x).toBe(0)
     expect(second.position.x).toBeCloseTo(0.25)
+    motion.update(10.75)
+    expect([first.position.x, second.position.x]).toEqual([0, 0])
+    motion.update(10.5)
+    expect([first.position.x, second.position.x]).toEqual([0.5, 0])
+    motion.dispose()
+  })
+
+  it('rejects malformed cues while an omitted and a constant track still play', () => {
+    const model = new THREE.Group()
+    const joints = ['invalid', 'loop', 'constant'].map(name => {
+      const joint = new THREE.Group()
+      joint.name = name
+      return joint
+    })
+    model.add(...joints)
+    model.userData.wotbAttachmentMotion = { invalid: { at: 0 }, constant: [{ at: 1, repeats: -1 }] }
+    const clips = joints.map(({ name }) => {
+      const track = name === 'constant'
+        ? new THREE.VectorKeyframeTrack(name + '.position', [0], [3, 0, 0])
+        : new THREE.VectorKeyframeTrack(name + '.position', [0, 1], [0, 0, 0, 1, 0, 0])
+      return new THREE.AnimationClip(name, -1, [track])
+    })
+    const motion = setupAttachmentAnimation(model, clips)!
+    motion.update(0)
+    motion.update(1.5)
+    expect(joints.map(joint => joint.position.x)).toEqual([0, 0.5, 3])
+    motion.update(0.5)
+    expect(joints.map(joint => joint.position.x)).toEqual([0, 0.5, 0])
     motion.dispose()
   })
 
@@ -130,6 +158,16 @@ describe('attachment cosmetic motion', () => {
     motion.update(13.5)
     expect(firing.position.x).toBeCloseTo(1)
     expect(base.position.x).toBeCloseTo(0.5)
+    motion.update(10.25)
+    expect(firing.position.x).toBeCloseTo(0.25)
+    expect(base.position.x).toBeCloseTo(0.25)
+    motion.update(11)
+    expect(firing.position.x).toBeCloseTo(1)
+    expect(base.position.x).toBeCloseTo(1)
+    motion.restart()
+    motion.update(99)
+    expect(firing.position.x).toBe(0)
+    expect(base.position.x).toBe(0)
     motion.dispose()
   })
 

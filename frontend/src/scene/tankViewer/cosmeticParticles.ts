@@ -1,21 +1,21 @@
 import * as THREE from 'three'
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { buildAmbientParticles } from '../playback/ambientParticles.js'
+import { nestedRateCounts } from '../playback/ambientParticleSchema.js'
 import { buildAmbientSprites } from '../playback/ambientSprites.js'
 import { buildAttachmentMeshParticles } from './attachmentMeshParticles.js'
 import { buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
-import type { Motion } from './cosmeticMotion.js'
 
-export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null): Motion & { softMaterials: THREE.ShaderMaterial[]; restart(): void } {
+export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null) {
   let begin: number | undefined
   return {
-    softMaterials: materials.filter(material => !!material.uniforms.uSoftDepthSlope),
     restart() { begin = undefined },
-    update(now) {
+    update(now: number) {
       begin ??= now
       const elapsed = now - begin
       const time = cycle === null ? elapsed : elapsed % cycle
       for (const material of materials) material.uniforms.uTime.value = time
+      return cycle === null ? 0 : Math.floor(elapsed / cycle) * cycle
     },
     dispose() {
       // Per-material data textures (frame rects, sprite frame rows, nested
@@ -32,25 +32,51 @@ export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number 
   }
 }
 
+function missingNestedRates(target: THREE.Object3D, group: THREE.Group) {
+  const data = target.userData.wotbNestedRates
+  if (data === undefined) return false
+  const { expected, invalid } = nestedRateCounts(data)
+  return invalid > 0 || expected !== group.children.filter(mesh => mesh.userData.nestedRate).length
+}
+
 export async function setupParticleEffects(model: THREE.Object3D, parser: Awaited<ReturnType<GLTFLoader['loadAsync']>>['parser']) {
   const targets: THREE.Object3D[] = []
   model.traverse(node => {
-    if (Array.isArray(node.userData.ambientParticles) || Array.isArray(node.userData.ambientSprites)
+    if (node.userData.wotbNestedRates !== undefined || Array.isArray(node.userData.ambientParticles) || Array.isArray(node.userData.ambientSprites)
         || Array.isArray(node.userData.ambientMeshParticles) || Array.isArray(node.userData.attachmentStripes)) targets.push(node)
   })
-  const materials = await Promise.all(targets.map(async target => {
-    const effects = await Promise.all([
+  const layers = await Promise.all(targets.map(async target => {
+    const [particles, sprites, meshes, ribbons] = await Promise.all([
       buildAmbientParticles({ scene: target, parser }),
       buildAmbientSprites({ scene: target, parser }),
       buildAttachmentMeshParticles({ scene: target, parser }),
       buildAttachmentParticleStripes({ scene: target, parser }),
     ])
-    for (const effect of effects) {
-      if (effect.materials.length) target.add(effect.group)
-    }
-    return effects.flatMap(effect => effect.materials)
+    const built = [particles, sprites, meshes, ribbons].filter(effect => effect.materials.length)
+    for (const effect of built) target.add(effect.group)
+    return { built, stripes: ribbons.stripes, partial: missingNestedRates(target, particles.group) }
   }))
-  const active = materials.flat()
+  const active = layers.flatMap(layer => layer.built)
+  const stripes = layers.flatMap(layer => layer.stripes)
+  const partial = layers.some(layer => layer.partial)
+  if (!active.length && !partial) return null
   const cycle = model.userData.wotbAttachmentParticleLoop
-  return active.length ? particleMotion(active, typeof cycle === 'number' && Number.isFinite(cycle) && cycle > 0 ? cycle : null) : null
+  const motion = particleMotion(active.flatMap(effect => effect.materials),
+    typeof cycle === 'number' && Number.isFinite(cycle) && cycle > 0 ? cycle : null)
+  return {
+    roots: active.map(effect => effect.group),
+    partial,
+    update(now: number, samplePose?: (elapsed: number) => void) {
+      const loopStart = motion.update(now)
+      for (const stripe of stripes) stripe.advance(samplePose, loopStart)
+    },
+    prepare(camera: THREE.Camera) {
+      for (const stripe of stripes) stripe.prepare(camera)
+    },
+    restart() {
+      motion.restart()
+      for (const stripe of stripes) stripe.reset()
+    },
+    dispose: motion.dispose,
+  }
 }

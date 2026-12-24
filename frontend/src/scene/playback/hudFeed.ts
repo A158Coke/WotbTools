@@ -1,4 +1,5 @@
 import { perspectiveScore } from '../teamHpTotals.js'
+import type { SceneCheckpoint } from './sceneCheckpoints.js'
 import { ROSTER_GROUPS, applyRosterRuntime, buildRosterRows, projectRoster } from '../rosterState.js'
 import type { ShellState } from '../reloadBar.js'
 
@@ -91,15 +92,16 @@ function advanceKills() {
     killPtr++;
   }
 }
-function rebuildFeed() {
+function rebuildFeed(next: number) {
   store.killfeed = [];
-  const recent = getData().kills.filter((k) => k.t <= getT()).slice(-6);
+  const recent = getData().kills.slice(Math.max(0, next - 6), next);
   for (const k of recent) feedEntry(k);
-  killPtr = 0;
-  while (killPtr < getData().kills.length && getData().kills[killPtr].t <= getT()) killPtr++;
+  killPtr = next;
 }
 let scorePtr = 0, score1 = 0, score2 = 0;
-function resetScore() { scorePtr = 0; score1 = 0; score2 = 0; }
+function resetScore(frame?: SceneCheckpoint) {
+  scorePtr = frame?.kills ?? 0; score1 = frame?.team1 ?? 0; score2 = frame?.team2 ?? 0;
+}
 function updateScore() {
   while (scorePtr < getData().kills.length && getData().kills[scorePtr].t <= getT()) {
     const k = getData().kills[scorePtr++];

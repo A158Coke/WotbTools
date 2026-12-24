@@ -1,0 +1,31 @@
+{
+  "client": "11.22.0.30_7407179 release/11.22.0 WOTB_Win7_WGC",
+  "fragments": [
+    {
+      "source": "3d/Maps/33_neptune_nt/33_neptune_nt.sc2.dvpl",
+      "entity": "env_nt_heinkel_assembly.sc2",
+      "clip": "objects/env_nt_heinkel_05.anim",
+      "event": 3, "action": 9, "initial": 0, "target": 1,
+      "duration": 9.699999809265137, "rate": 0.800000011920929, "delay": 0,
+      "finish": 12.124999580904849
+    },
+    {
+      "source": "3d/Tanks/Customization/set_festive_gatling.sc2.dvpl",
+      "entity": "set_festive_gatling_Shoot",
+      "clip": "../Animations/set_festive_gatling_Shoot.anim",
+      "event": 3, "action": 9, "initial": 3, "target": 0,
+      "duration": 6.333333492279053, "rate": 1, "delay": 0,
+      "finish": 6.333333492279053
+    }
+  ],
+  "material": {
+    "source": "3d/Tanks/Customization/Deer_ny22_v4_cutkeys.sc2.dvpl",
+    "entity": "Deer",
+    "event": 4,
+    "userEventId": "TankAliveInHangar",
+    "windows": [
+      { "action": 13, "delay": 1.2999999523162842, "duration": 2, "initialAlpha": 0, "end": 3.299999952316284 },
+      { "action": 14, "delay": 14.5, "duration": 1, "afterFinishDuration": 60, "end": 15.5 }
+    ]
+  }
+}

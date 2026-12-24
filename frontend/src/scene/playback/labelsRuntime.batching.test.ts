@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
+import { occlusionCells } from './pure.js'
 import * as THREE from 'three'
 import { createLabelsRuntime } from './labelsRuntime.js'
 import type { LabelsOverlay, LabelsRuntimeDeps } from './labelsRuntime.js'
@@ -89,4 +90,28 @@ describe('labelsRuntime 锚点批处理（R3）', () => {
     rt.updateLabels()
     expect(overlay.setAnchor).toHaveBeenCalledTimes(2)
   })
+})
+
+it('rechecks label occlusion against restored scenery without carrying the previous ray limit', () => {
+  const deps = makeDeps({ setLabels: vi.fn(), setAnchor: vi.fn(), clear: vi.fn() })
+  const v = deps.getVehicles()[0]
+  deps.getVehicles = () => [v]
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(5, 6, 1), new THREE.MeshBasicMaterial())
+  const ray = new THREE.Raycaster()
+  ray.far = 100
+  const grid = new Map<string, THREE.Mesh[]>()
+  for (const key of occlusionCells(0, 0, -1, -10)) grid.set(key, [mesh, mesh])
+  deps.mapScenery = () => mesh
+  deps.occlGrid = () => grid
+  deps.getRaycaster = () => ray
+  const runtime = createLabelsRuntime(deps)
+  for (const z of [-5, -20, -5]) {
+    mesh.position.z = z
+    mesh.updateMatrixWorld()
+    for (let i = 0; i < 16; i++) runtime.updateLabels()
+    expect(v.labelOccluded).toBe(z === -5)
+    expect(ray.far).toBe(100)
+  }
+  mesh.geometry.dispose()
+  mesh.material.dispose()
 })

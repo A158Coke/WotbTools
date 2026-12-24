@@ -76,6 +76,8 @@ function fetchAsset(url: string, cleanInit: RequestInit | undefined, skipDiskCac
 }
 
 export const assetProvider = {
+  // Cache identity only. Reading it must not request feature access or require a configured origin.
+  datasetKey: assetBase,
   fetch(url: string, init?: AssetFetchInit): Promise<Response> {
     requireBase()
     const { cleanInit, skipDiskCache, dispose } = prepareRequestInit(init)

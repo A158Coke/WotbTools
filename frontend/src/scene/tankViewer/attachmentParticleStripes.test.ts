@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { describe, expect, it } from 'vitest'
+import { setupParticleEffects } from './cosmeticParticles.js'
+import { setupAttachmentAnimation } from './cosmeticMotion.js'
 import { buildAttachmentParticleStripes, stripeAtlasUv } from './attachmentParticleStripes.js'
 
 const flat = (value: number) => ({ keys: [[0, value, 0, 0]], hold: [0] })
@@ -39,7 +41,7 @@ describe('attachment particle stripes', () => {
     const scene = new THREE.Scene()
     scene.userData.attachmentStripes = [stripe()]
     const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
-    const { group, materials } = await buildAttachmentParticleStripes({ scene, parser })
+    const { group, materials, stripes } = await buildAttachmentParticleStripes({ scene, parser })
     scene.add(group)
     scene.updateMatrixWorld(true)
     expect(materials).toHaveLength(1)
@@ -51,7 +53,8 @@ describe('attachment particle stripes', () => {
       camera.position.z = distance
       camera.updateMatrixWorld(true)
       materials[0].uniforms.uTime.value = time
-      Reflect.apply(mesh.onBeforeRender, mesh, [null, scene, camera])
+      stripes[0].advance()
+      stripes[0].prepare(camera)
       const position = mesh.geometry.getAttribute('position').array
       const alpha = mesh.geometry.getAttribute('ribbonColor').array
       const count = mesh.geometry.drawRange.count
@@ -64,6 +67,114 @@ describe('attachment particle stripes', () => {
     expect(sample(6, 0.15).coordinates).not.toEqual(first.coordinates)
     expect(sample(2, 0.15).count).toBe(0)
     expect(sample(6, 0.15).count).toBeGreaterThan(30)
+  })
+
+  it('samples history without drawing and rebuilds only the camera projection on repeated passes', async () => {
+    const scene = new THREE.Scene()
+    scene.userData.attachmentStripes = [{ ...stripe(), offset: 1, repeatCount: 1, duration: 4, end: 4 }]
+    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const effect = (await setupParticleEffects(scene, parser))!
+    const mesh = effect.roots[0].children[0] as THREE.Mesh
+    const main = new THREE.PerspectiveCamera()
+    const other = new THREE.PerspectiveCamera()
+    main.position.z = 6
+    other.position.x = 6
+    other.lookAt(0, 0, 0)
+    function frame(camera: THREE.Camera) {
+      effect.prepare(camera)
+      const count = mesh.geometry.drawRange.count
+      return { count, positions: Array.from(mesh.geometry.getAttribute('position').array.slice(0, 12)) }
+    }
+    effect.update(10)
+    expect(frame(main).count).toBe(0)
+    effect.update(11)
+    const start = frame(main)
+    expect(start.count).toBeGreaterThan(0)
+    effect.update(11.15)
+    const later = frame(main)
+    expect(later.positions).not.toEqual(start.positions)
+    expect(frame(other).positions).not.toEqual(later.positions)
+    expect(frame(main)).toEqual(later)
+    effect.update(14)
+    expect(frame(main).count).toBe(0)
+    effect.update(11.15)
+    expect(frame(main)).toEqual(later)
+    effect.restart()
+    effect.update(20)
+    expect(frame(main).count).toBe(0)
+    effect.update(21)
+    expect(frame(main)).toEqual(start)
+    effect.dispose()
+  })
+
+  it('restores the emitter remainder, parent motion and drifting points at a checkpoint', async () => {
+    const scene = new THREE.Scene()
+    scene.userData.attachmentStripes = [{ ...stripe(), nodeVelocity: [0.1, 0.3, 0], prewarm: 0 }]
+    const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+    const effect = (await setupParticleEffects(scene, parser))!
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 6
+    const mesh = effect.roots[0].children[0] as THREE.Mesh
+    let samples = 0
+    function sample(time: number) {
+      samples = 0
+      effect.update(time, elapsed => { samples++; scene.position.x = Math.sin(elapsed) })
+      effect.prepare(camera)
+      const { attributes, index, drawRange } = mesh.geometry
+      const used = index!.array.slice(0, drawRange.count)
+      expect(used.length).toBeGreaterThan(0)
+      const vertices = Math.max(...used) + 1
+      return Object.values(attributes).map(attr => Array.from(attr.array.slice(0, vertices * attr.itemSize)))
+    }
+    effect.update(0)
+    const expected = sample(2.5)
+    sample(3.5)
+    expect(sample(2.5)).toEqual(expected)
+    expect(samples).toBe(31)
+    sample(11)
+    expect(sample(2.5)).toEqual(expected)
+    expect(samples).toBe(151)
+    effect.dispose()
+  })
+
+  it('replays a moving socket at each birth tick and restores the sampled skeleton', async () => {
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 7
+    camera.updateMatrixWorld()
+    const create = async () => {
+      const model = new THREE.Group()
+      const joint = new THREE.Group()
+      joint.name = 'socket'
+      model.add(joint)
+      joint.userData.attachmentStripes = [{ ...stripe(), prewarm: 0, parent: null, offset: 0.25 }]
+      const parser = { getDependency: async () => new THREE.Texture() } as unknown as GLTF['parser']
+      const effect = (await setupParticleEffects(model, parser))!
+      const track = new THREE.VectorKeyframeTrack('socket.position', [0, 4], [0, 0, 0, 4, 0, 0])
+      const pose = setupAttachmentAnimation(model, [new THREE.AnimationClip('move', 4, [track])])!
+      const mesh = effect.roots[0].children[0] as THREE.Mesh
+      const sample = (time: number) => {
+        pose.update(time)
+        effect.update(time, pose.sample)
+        effect.prepare(camera)
+        expect(joint.position.x).toBeCloseTo(time % 4, 6)
+        const count = mesh.geometry.drawRange.count
+        return Array.from(mesh.geometry.getAttribute('position').array.slice(0, count ? count + 6 : 0))
+      }
+      sample(0)
+      return { sample, dispose() { effect.dispose(); pose.dispose() } }
+    }
+    const continuous = await create()
+    const seeking = await create()
+    for (let i = 1; i < 150; i++) continuous.sample(i / 60)
+    const expected = continuous.sample(2.5)
+    expect(expected.length).toBeGreaterThan(100)
+    expect(seeking.sample(2.5)).toEqual(expected)
+    seeking.sample(3.7)
+    expect(seeking.sample(2.5)).toEqual(expected)
+    expect(seeking.sample(0.25)).toEqual([])
+    seeking.dispose()
+    expect(continuous.sample(2.5)).toEqual(expected)
+    continuous.dispose()
   })
 
   it('declines malformed force payloads', async () => {

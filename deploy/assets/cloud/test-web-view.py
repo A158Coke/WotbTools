@@ -630,6 +630,7 @@ class WebTest(unittest.TestCase):
             env={**os.environ, "WEB_DATASET": "supertest", "WEB_RELEASE": "frozen",
                  "WEB_LABEL": "Preview", "WEB_PREVIOUS_DATASET": "previous",
                  "WEB_PREVIOUS_ACTIVATION": "/web-views/g2/bindings/previous",
+                 "WEB_WG20_DATASET": "12.0.0.20",
                  "WEB_PREVIOUS_LEGACY_ACTIVATION": "/web-views/g2/bindings/previous",
                  "HOME": str(root.parent)},
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -701,6 +702,37 @@ class WebTest(unittest.TestCase):
                 self.assertIn("Range", response.headers["Access-Control-Allow-Headers"])
         self.assertEqual(caddy_get("/web/g2/versions.json"), (200, projection))
         self.assertEqual(caddy_get("/web/g2/v/previous/model.glb"), (200, b"gateway"))
+
+        # Do not serve a stale local tree before activation. g2 alone must not take over native.
+        wg20 = "/v/12.0.0.20/model.glb"
+        stale = root / "datasets/12.0.0.20/model.glb"
+        stale.parent.mkdir()
+        stale.write_bytes(b"stale")
+        for prefix in ("", "/web/g1", "/web/g2", "/web/g3"):
+            self.assertEqual(caddy_get(prefix + wg20)[0], 404)
+        for view, body in ((g2out, projection), (newest, new_view)):
+            web.ensure_layout(view, ["previous", "wg20"])
+            markers = {"previous": marker_data, "wg20": marker_data}
+            web.activate_state(view, web.write_state(view, body, markers))
+            self.assertEqual(caddy_get("/web/g2" + wg20), (200, b"gateway"))
+            for prefix in ("", "/web/g3"):
+                if view == g2out:
+                    self.assertEqual(caddy_get(prefix + wg20)[0], 404)
+                else:
+                    self.assertEqual(caddy_get(prefix + wg20), (200, b"latest"))
+            self.assertEqual(caddy_get("/web/g1" + wg20)[0], 404)
+            self.assertEqual(caddy_get("/v/previous/model.glb"), (200, b"latest"))
+
+    def test_wg20_pins_share_one_non_default_release(self):
+        pins = []
+        for gen in ("g2", "g3"):
+            primary, *extras = web.web_bindings(HERE / f"{gen}.env")
+            pin, = [p for path, _, p in extras if path.stem == "wg20"]
+            self.assertEqual(primary[2]["WEB_WG20_DATASET"], pin["WEB_DATASET"])
+            self.assertEqual(pin["WEB_DATASET"], "12.0.0.20")
+            self.assertTrue(pin["WEB_RELEASE"].startswith("12.0.0.20-"))
+            pins.append(pin)
+        self.assertEqual(*pins)
 
     def test_index_probe_rejects_corrupt_or_incomplete_responses(self):
         expected = entry(LARGE)

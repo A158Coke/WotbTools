@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { createHudFeed } from './hudFeed.js'
+import { createSceneCheckpoints } from './sceneCheckpoints.js'
 import type { HudFeedStore } from './hudFeed.js'
 
 function makeRig() {
@@ -40,6 +41,26 @@ beforeEach(() => {
 })
 
 describe(':1150 击杀/比分游标（增量而非全量扫描）', () => {
+  it('restores the score and feed together before advancing to new kills', () => {
+    const { feed, store, setT, kills } = makeRig()
+    const sample = createSceneCheckpoints()
+    const sources = { kills, vehicles: [{ eid: 1, team: 1 }, { eid: 3, team: 2 }, { eid: 4, team: 2 }],
+      periods: [], damage: [], destruction: [], bursts: [], shots: [] }
+    for (const t of [5, 0, 2]) {
+      setT(t)
+      const frame = sample(sources, t)
+      feed.rebuildFeed(frame.kills)
+      feed.resetScore(frame)
+      feed.advanceKills()
+      feed.updateScore()
+      expect(store.killfeed.length).toBe(frame.kills)
+      expect([store.scoreFriend, store.scoreEnemy]).toEqual([frame.team1, frame.team2])
+    }
+    setT(5)
+    feed.advanceKills()
+    feed.updateScore()
+    expect([store.scoreFriend, store.scoreEnemy, store.killfeed.length]).toEqual([3, 1, 4])
+  })
   it('advanceKills：按 t 升序消费（乱序数组由事件源升序保证）；未到期不消费', () => {
     const { feed, store, setT } = makeRig()
     setT(2)
