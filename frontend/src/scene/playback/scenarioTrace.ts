@@ -1,6 +1,7 @@
 import { createReplayActions, type ReplayAction } from './replayActions.js'
 
 import { fadeFactor } from '../motionTimeline.js'
+import { motionEnded, motionSeconds, validMotionClock, type MotionClock, type MotionCue } from '../motionClock.js'
 import type { ScenarioHostInput } from './scenarioHost.js'
 
 type Channel = 'switch' | 'motion' | 'particle' | 'rate' | 'frame' | 'rotation' | 'fadeIn' | 'fadeOut'
@@ -110,28 +111,22 @@ function checkHost(trace: Trace, expected?: ScenarioHostInput) {
     at === expected.events[i].at && owner === expected.events[i].owner && custom === expected.events[i].custom))
 }
 
-type Clock = { at: number; duration: number; rate: number; rewind: boolean; offset: number; repeats: number; seek?: number; held?: boolean }
-
-function elapsed(clock: Clock, time: number) {
-  return clock.offset + (time - clock.at) * clock.rate
-}
+type Clock = MotionClock & MotionCue & { offset: number; seek?: number; held?: boolean }
 
 function clockAt(clock: Clock | undefined, time: number) {
   if (!clock) return null
   if (!clock.repeats) return clock.held ? clock.offset : null
-  const t = elapsed(clock, time)
-  if (clock.repeats > 0 && t >= clock.duration * clock.repeats) return clock.rewind ? 0 : clock.duration
-  return t % clock.duration
+  return motionSeconds(time, clock, clock, clock.offset)
 }
 
 // End a finite run before applying a later control. Holding a requested
 // pose and scheduling a start are independent operations.
 function advanceClock(clock: Clock, at: number): Clock {
   if (!clock.repeats) return { ...clock, at }
-  const offset = elapsed(clock, at)
-  if (clock.repeats > 0 && offset >= clock.duration * clock.repeats) {
-    return { ...clock, at, offset: clock.rewind ? 0 : clock.duration, repeats: 0, held: true, seek: undefined }
+  if (motionEnded(at, clock, clock, clock.offset)) {
+    return { ...clock, at, offset: clock.rewindOnFinish ? 0 : clock.duration, repeats: 0, held: true, seek: undefined }
   }
+  const offset = clock.offset + (at - clock.at) * clock.playbackRate
   return { ...clock, at, offset }
 }
 
@@ -140,10 +135,10 @@ function motionClocks(rows: Trace['motionClocks']) {
   check(rows === undefined || Array.isArray(rows))
   for (const row of rows ?? []) {
     check(Array.isArray(row) && row.length === 4)
-    const [id, duration, rate, rewind] = row
-    check(Number.isSafeInteger(id) && !clocks.has(id) && Number.isFinite(duration) && duration > 0
-      && Number.isFinite(rate) && rate > 0 && typeof rewind === 'boolean')
-    clocks.set(id, { at: 0, duration, rate, rewind, offset: 0, repeats: 0 })
+    const [id, duration, playbackRate, rewindOnFinish] = row
+    const clock = { duration, playbackRate, rewindOnFinish }
+    check(Number.isSafeInteger(id) && !clocks.has(id) && validMotionClock(clock))
+    clocks.set(id, { ...clock, at: 0, offset: 0, repeats: 0 })
   }
   return ({ target, value, channel, at }: Command) => {
     const prior = clocks.get(target)
@@ -154,7 +149,7 @@ function motionClocks(rows: Trace['motionClocks']) {
       next.held = next.repeats === 0
       next.seek = at
     } else if (channel === 'rate') {
-      next.rate = value
+      next.playbackRate = value
     } else if (channel === 'motion') {
       if (next.seek === undefined || (!next.held && next.seek !== at)) next.offset = 0
       next.held = false

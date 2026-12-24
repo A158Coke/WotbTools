@@ -4,6 +4,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { registerTextureDependency } from '../materialDispose.js'
 import { particleBlendState } from '../playback/particleBlending.js'
 import { alphaSegmentUniforms, validAlphaSegments, type AlphaSegments } from '../playback/attachmentAlphaCurve.js'
+import { pulseBirth, pulseClock, validSingleLoop, type SingleLoop } from '../playback/singleParticleLoop.js'
 import { softParticleUniforms } from '../playback/softParticleShader.js'
 import { applyNativeParticleAtlas, isNativeParticleAtlas, nativeParticleAtlasUniforms, type NativeParticleAtlas } from './nativeParticleAtlas.js'
 
@@ -26,6 +27,7 @@ type MeshParticle = {
   sortOrigin?: Vec3
   rect: Vec4
   single?: boolean
+  singleLoop?: SingleLoop
   fps?: number
   loopFrames?: boolean
   nativeAtlas?: NativeParticleAtlas
@@ -81,6 +83,8 @@ function isMeshParticle(value: unknown): value is MeshParticle {
     && vector(p.matrix, 16) && vector(p.color, 3) && vector(p.rect, 4)
     && (p.sortOrigin === undefined || vector(p.sortOrigin, 3))
     && (p.single === undefined || typeof p.single === 'boolean')
+    && (p.singleLoop === undefined || (p.single === true && !p.nativeAtlas && !p.vertexAnimation
+      && validSingleLoop(p)))
     && (p.fps === undefined || (Number.isFinite(p.fps) && p.fps >= 0))
     && (p.frames === undefined || (Array.isArray(p.frames) && p.frames.length >= 1
       && p.frames.length <= 64 && p.frames.every(frame => vector(frame, 4))))
@@ -165,6 +169,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       MESH_NATIVE_MASK: p.nativeAtlas?.maskTexture !== undefined && mask ? 1 : 0,
       MESH_CAMERA_FACING: p.motion?.facing === null ? 1 : 0,
       FRAME_COUNT: frames.length,
+      SINGLE_LOOP: p.singleLoop ? 1 : 0,
       SINGLE_MESH_PARTICLE: p.single ? 1 : 0,
       MASK_FRAMES: mask ? p.mask?.frames.length ?? 0 : 0,
       MESH_PREMULTIPLIED: p.blend === 'premultiplied' ? 1 : 0,
@@ -203,6 +208,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       uMaskRects: { value: p.mask?.frames.map(rect => new THREE.Vector4(...rect)) ?? [] },
       uColor: { value: new THREE.Vector3(...p.color) },
       uTiming: { value: new THREE.Vector4(p.start, Math.min(p.end, p.duration), p.life, p.rate) },
+      uPulse: { value: pulseClock(p) },
       uDuration: { value: p.duration },
       uRepeatCount: { value: p.repeatCount ?? 0 },
       uPrewarm: { value: p.prewarm ?? 0 },
@@ -247,6 +253,17 @@ export function sampleMeshVertexAnimation(curve: AlphaSegments, age: number, lif
   return { amplitude, frame: loop ? frame % frameCount : Math.min(frame, frameCount - 1) }
 }
 
+// Match the fragment shader for both replenished single particles and
+// stationary, non-overlapping rate meshes. A hidden interval has no pose.
+function meshAge(p: MeshParticle, phase: number, pulse: THREE.Vector4 | null) {
+  if (pulse) return THREE.MathUtils.clamp(phase - pulseBirth(phase, pulse), 0, p.life)
+  if (p.nativeAtlas || phase < p.start) return THREE.MathUtils.clamp(phase - p.start, 0, p.life)
+  const birth = p.single
+    ? p.start + Math.floor((phase - p.start) / p.life) * p.life
+    : p.start + Math.floor((Math.min(phase, p.end) - p.start) * p.rate) / p.rate
+  return THREE.MathUtils.clamp(phase - birth, 0, p.life)
+}
+
 function bindMeshMotion(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>, p: MeshParticle) {
   if (!p.motion && !p.nativeAtlas) return
   const motion = p.motion
@@ -269,7 +286,7 @@ function bindMeshMotion(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMater
   mesh.onBeforeRender = () => {
     const elapsed = Math.max(0, uniforms.uTime.value - p.offset) + (p.prewarm ?? 0)
     const phase = p.playOnce ? elapsed : elapsed % p.duration
-    const age = THREE.MathUtils.clamp(phase - p.start, 0, p.life)
+    const age = meshAge(p, phase, uniforms.uPulse.value)
     if (atlas && atlasFrames) applyNativeParticleAtlas(uniforms, atlas, atlasFrames, age, p.loopFrames === true)
     if (motion) {
       const { step, keys } = motion
@@ -386,5 +403,5 @@ export async function buildAttachmentMeshParticles(
       materials.push(mesh.material)
     }
   }
-  return { group, materials }
+  return { group, materials, builtEntries: meshes.filter(rows => rows?.length).length }
 }

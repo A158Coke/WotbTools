@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { disposeObject3D } from '../materialDispose.js'
+import { isSoftParticleActive } from '../particleDepth.js'
 import { buildAttachmentMeshParticles, sampleMeshVertexAnimation } from './attachmentMeshParticles.js'
 import type { AlphaSegments } from '../playback/attachmentAlphaCurve.js'
 
@@ -70,6 +71,38 @@ it('renders authored 64-key mesh opacity curves and preserves hold bits beyond 3
   expect(material.uniforms.uSegmentHold.value).toEqual(alphaRamp.map((_, i) => Number(i === 0 || i === 39)))
   expect(segmented.uniforms.uSegmentHold.value).toEqual(hold)
   disposeObject3D(result.group)
+})
+
+it('shares mesh birth time across UV motion, soft depth, repeated windows and rewinds', async () => {
+  const scene = new THREE.Scene()
+  const keys = [0, 1].map(x => [0, 0, 0, 0, 0, 0, 1, 1, 1, x, 0, 0, 0])
+  const row = {
+    name: 'pulse', mesh: 2, texture: 3, matrix: new THREE.Matrix4().toArray(), rect: [0, 0, 1, 1],
+    color: [1, 1, 1], blend: 'alpha', alphaRamp: [[0, 1, 0, 0]], alphaSteps: 0,
+    single: true, life: 1, rate: 1, start: 0, end: .1, duration: 12, offset: .5, playOnce: false,
+    motion: { step: 1, keys, facing: null }, softDepthSlope: 1, doubleSided: true,
+  }
+  const pulse = { ...row, singleLoop: { gap: 2, finish: 4 } }
+  scene.userData.ambientMeshParticles = [pulse, { ...row, end: 5 }, { ...row, end: 5, single: false },
+    { ...pulse, single: false }, { ...pulse, singleLoop: { gap: .5, finish: 4 } }]
+  const dependency = async (kind: string) => kind === 'mesh' ? new THREE.Mesh(new THREE.PlaneGeometry()) : new THREE.Texture()
+  const { group, materials } = await buildAttachmentMeshParticles({ scene, parser: { getDependency: dependency } as never })
+  expect(materials).toHaveLength(3)
+  function at(i: number, t: number) {
+    const material = materials[i], particle = group.children[i] as THREE.Mesh
+    material.uniforms.uTime.value = row.offset + t
+    particle.onBeforeRender({} as THREE.WebGLRenderer, scene, new THREE.Camera(), particle.geometry, material, group)
+    return [isSoftParticleActive(material), material.uniforms.uUvMotion.value.x]
+  }
+  const start = 7 / 60 + 121 / 60
+  expect(materials[0].side).toBe(THREE.DoubleSide)
+  expect(at(0, 1.2)[0]).toBe(false)
+  expect(at(0, start + .25)).toEqual([true, .25])
+  expect(at(0, start + 2.3)[0]).toBe(false)
+  expect(at(0, start + .25)).toEqual([true, .25])
+  expect(at(1, 3.25)).toEqual([true, .25])
+  expect(at(2, 2.25)).toEqual([true, .25])
+  disposeObject3D(group)
 })
 
 it('registers texture dependencies, disposes unused source materials, and cleans up on failure or stale', async () => {

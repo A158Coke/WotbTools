@@ -51,7 +51,8 @@ function distanceBirths(path: Vec3[], rate: number, limit: number) {
 /** The archive omits the global RNG state. Integrate the authored rate on
  * deterministic 60 Hz steps so a finite burst can be sought in either direction. */
 export function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation' | 'singleParticle'>
-  & Partial<Pick<AmbientParticles, 'singleReplenish' | 'life' | 'parentPath' | 'distanceRate'>>, limit: number): number[] | null {
+  & Partial<Pick<AmbientParticles, 'singleReplenish' | 'life' | 'parentPath' | 'distanceRate'>>,
+  limit: number, birthSteps?: number[]): number[] | null {
   if (p.parentPath && p.distanceRate) return distanceBirths(p.parentPath, p.distanceRate, limit)
   const [start, end] = p.birthWindow!
   if (p.singleParticle) return singleBirths(p, start, end, limit)
@@ -68,7 +69,10 @@ export function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count'
     const born = Math.floor(pending + 1e-9)
     if (births.length + born > limit) return null
     pending -= born
-    for (let index = 0; index < born; index++) births.push(to)
+    for (let index = 0; index < born; index++) {
+      births.push(to)
+      birthSteps?.push(step)
+    }
   }
   return births
 }

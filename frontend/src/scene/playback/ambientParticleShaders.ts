@@ -2,7 +2,7 @@ import { mapParticleLoopCycle } from './mapParticleLoops.js'
 import { nestedSourceGlsl, nestedUniforms, type NestedPaths } from './mapNestedParticles.js'
 import { frequencyWindGlsl, frequencyWindUniforms } from '../particleWindNoise.js'
 import * as THREE from 'three'
-import { alphaSegmentsGlsl, alphaSegmentUniforms, type AlphaSegments } from './attachmentAlphaCurve.js'
+import { alphaSegmentsGlsl, alphaSegmentUniforms, spriteSegmentCode, spriteSegmentUniforms } from './attachmentAlphaCurve.js'
 import { particleBlendState, particleBlendUniforms } from './particleBlending.js'
 import { softParticleDistance, softParticleUniforms, softParticleVertex } from './softParticleShader.js'
 import { BIRTH_TINT_VARYING, CURVE_GLSL, CURVE_KEYS, ambientParticleFragment } from './ambientParticleFragment.js'
@@ -21,15 +21,6 @@ export function bucketForceSteps(steps: number): number {
   }
   return Math.ceil(steps / 256) * 256
 }
-function spriteSegmentCode(name: string, curve?: AlphaSegments) {
-  if (!curve) return ''
-  return alphaSegmentsGlsl.replaceAll('ALPHA_SEGMENTS', String(curve.keys.length))
-    .replaceAll('uSegmentAlpha', 'uSegment' + name)
-    .replaceAll('uSegmentHold', 'uSegment' + name + 'Hold')
-    .replaceAll('segmentedAlpha', 'segmented' + name)
-}
-
-
 export const ambientParticleVertex = (p: AmbientParticles) => `
       #include <common>
       #include <logdepthbuf_pars_vertex>
@@ -312,15 +303,6 @@ function curveUniform(keys: Pair[]) {
   return filled
 }
 
-// Expand the existing native cubic curve evaluator for each property.
-function spriteSegmentUniforms(name: string, curve?: AlphaSegments): Record<string, THREE.IUniform> {
-  if (!curve) return {}
-  return {
-    ['uSegment' + name]: { value: curve.keys.map(key => new THREE.Vector4(...key)) },
-    ['uSegment' + name + 'Hold']: { value: curve.hold },
-  }
-}
-
 function frameTexture(frames: AmbientParticles['frames']) {
   const rowLength = frames.length * 4
   const data = new Float32Array(rowLength * 2)
@@ -417,7 +399,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uLoopFrames: { value: p.loopFrames === false ? 0 : 1 },
       uHasBlendFrames: { value: p.blendFrames ? 1 : 0 },
       uCycle: { value: cycle },
-      uAuthoredBirths: { value: p.layerLoop ? 2 : p.mapSingleCycle || ((p.birthWindow || p.spawnWindow) && p.repeatCount) ? 1 : 0 },
+      uAuthoredBirths: { value: p.layerLoop ? 2 : p.mapSingleCycle || p.clearOnRestart || ((p.birthWindow || p.spawnWindow) && p.repeatCount) ? 1 : 0 },
       uMapSingleCycle: { value: p.mapSingleCycle || p.layerLoop ? 1 : 0 },
       uBirthEnd: { value: (p.layerLoop?.finish ?? p.birthWindow?.[1] ?? p.spawnWindow?.[1] ?? p.duration) + (p.parentBurst?.parents.at(-1)?.at ?? p.nestedSource?.source.birthWindow[1] ?? 0) },
       uStopAt: { value: p.stopAt ?? -1 },

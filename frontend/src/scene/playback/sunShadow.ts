@@ -56,7 +56,9 @@ export function configureSunShadow(
   const on = range > 0 && !!renderer && !!sunLight
   if (renderer) {
     renderer.shadowMap.enabled = on
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    // Match the comparison sampler during prewarm and the first water
+    // pass. Three normalizes the old soft alias only on a shadow update.
+    renderer.shadowMap.type = THREE.PCFShadowMap
     renderer.shadowMap.autoUpdate = false
     renderer.shadowMap.needsUpdate = on
   }

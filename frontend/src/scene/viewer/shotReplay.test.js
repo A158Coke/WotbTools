@@ -207,6 +207,61 @@ afterEach(() => {
 })
 
 describe('runShotReplay branch dispatch (P1-C)', () => {
+  it('preserves input poses and applies the latest scrub to a late shooter without crossing sessions', async () => {
+    const sample = (dt, x) => ({ dt, pos: [x, 0, 0], yaw: 0, pitch: 0, roll: 0 })
+    const shot = makeShot({
+      target_render_timeline: [sample(-.5, 10), sample(.5, 16)],
+      shooter_render_timeline: [sample(-1, 1), sample(1, 5)],
+    })
+    const original = structuredClone(shot)
+    agentMocks.fetchReplayShots.mockResolvedValue({ shots: [shot] })
+    loaderState.manual = true
+    const { deps, tankModel, armorModel, loadGen, jc } = makeHarness()
+    runShotReplay(deps)
+    await vi.waitFor(() => expect(loaderState.onLoads).toHaveLength(1))
+    const slider = document.getElementById('time-scrub')
+    const move = ms => { slider.value = String(ms); slider.dispatchEvent(new Event('input')) }
+    const firstCheck = jc.doPenetrationCheck.mock.calls.length
+    vi.useFakeTimers()
+    try {
+      move(-500)
+      move(500)
+      expect(armorModel.position.toArray()).toEqual(tankModel.position.toArray())
+      const shooter = makeShooterScene()
+      const source = new THREE.MeshStandardMaterial({ opacity: .85 })
+      const surface = new THREE.Mesh(new THREE.BoxGeometry(), source)
+      shooter.add(surface)
+      loaderState.onLoads[0]({ scene: shooter })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(window.__shooterModel).toBe(shooter)
+      expect(surface.material).not.toBe(source)
+      expect(surface.material.opacity).toBe(.6)
+      expect(source.opacity).toBe(.85)
+      const initial = shooter.position.x
+      move(-500)
+      expect(shooter.position.x - initial).toBeCloseTo(2)
+      await vi.advanceTimersByTimeAsync(101)
+      expect(jc.doPenetrationCheck).toHaveBeenCalledTimes(firstCheck + 1)
+      move(200)
+      move(900)
+      expect(armorModel.visible).toBe(false)
+      expect(shooter.visible).toBe(true)
+      await vi.advanceTimersByTimeAsync(101)
+      expect(jc.doPenetrationCheck).toHaveBeenCalledTimes(firstCheck + 1)
+      move(100)
+      expect(armorModel.visible).toBe(true)
+      const final = tankModel.position.clone()
+      loadGen.value++
+      move(-500)
+      await vi.advanceTimersByTimeAsync(101)
+      expect(tankModel.position.toArray()).toEqual(final.toArray())
+      expect(jc.doPenetrationCheck).toHaveBeenCalledTimes(firstCheck + 1)
+      expect(shot).toEqual(original)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('hit shot keeps the target visible and loads the shooter exactly once', async () => {
     agentMocks.fetchReplayShots.mockResolvedValue({ shots: [makeShot()] })
     const { deps, tankModel, armorModel, jc } = makeHarness()

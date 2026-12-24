@@ -115,6 +115,16 @@ function protectRetainedTextureSources(released: Set<object>): void {
   }
 }
 
+export type DisposeModel = (root: Object3D, released?: Set<object>) => void
+
+// GLTF scenes can share GPU buffers, skeletons and decoded texture sources.
+// Release every scene of one asset in a single ownership scope.
+export function disposeModelScenes(scenes: readonly Object3D[], dispose: DisposeModel) {
+  if (scenes.length === 1) return dispose(scenes[0])
+  const released = new Set<object>()
+  for (const scene of scenes) dispose(scene, released)
+}
+
 export function disposeObject3D(root: Object3D, released = new Set<object>()): void {
   if (released.size > 0) protectRetainedTextureSources(released)
   const geos = new Set<{ dispose(): void }>()

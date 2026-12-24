@@ -2,6 +2,7 @@ import { applyMapEffects, replayMapTime } from './mapEffectClock.js'
 import { installMapMotion, mapMotionFor } from './mapMotion.js'
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
+import { makeWindNoiseTexture } from '../particleWindNoise.js'
 import { disposeObject3D } from '../materialDispose.js'
 import { bucketForceSteps, makeParticleMaterial } from './ambientParticleShaders.js'
 import { buildAmbientParticles, buildParticleGeometry, particleCycle, particleInstanceCount } from './ambientParticles.js'
@@ -26,6 +27,96 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('carries authored pivot and velocity stretch through steady and recurring births', () => {
+    const row = { ...base, stretchVelocity: [1, 2], pivot: [.5, -.25] }
+    expect(particlesEntry(row)).toBe(true)
+    expect(particlesEntry({ ...row, spawnWindow: [0, .1] })).toBe(true)
+    expect(particlesEntry({ ...row, pivot: [0, 0, 1] })).toBe(false)
+    expect(particlesEntry({ ...row, stretchVelocity: [null, 1] })).toBe(false)
+  })
+
+  it('clears short garage bursts on effect restart without treating a long life as a continuous stream', async () => {
+    const glow = entry({ ...base, shape: 'point', count: 15, life: 10000, lifeVariation: 0,
+      duration: 10000, spawnWindow: [0, .1], clearOnRestart: true, wind: undefined })
+    expect(particlesEntry(glow)).toBe(true)
+    expect(particleInstanceCount(glow)).toBe(1)
+    expect(particlesEntry({ ...glow, spawnWindow: undefined })).toBe(false)
+    expect(particlesEntry({ ...glow, clearOnRestart: 1 })).toBe(false)
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = [{ ...glow, count: -1 }, glow, { ...glow, orientation: 3, startEvent: 'battleStart' }]
+    const parser = { getDependency: async () => new THREE.Texture() }
+    const effects = await setupParticleEffects(scene, parser as never, true)
+    expect(effects?.partial).toBe(true)
+    const meshes = effects!.roots[0].children as THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>[]
+    expect(meshes).toHaveLength(3)
+    expect(meshes[0].geometry.attributes.aState.getX(0)).toBeCloseTo(1 / 15)
+    expect(meshes[0].material.uniforms.uAuthoredBirths.value).toBe(1)
+    effects!.update(10)
+    effects!.update(15)
+    expect(meshes.map(mesh => mesh.material.uniforms.uTime.value)).toEqual([5, -1, -1])
+    const table = vi.spyOn(meshes[0].material.uniforms.uFrameRects.value, 'dispose')
+    disposeObject3D(scene)
+    expect(table).toHaveBeenCalledOnce()
+  })
+
+  it('preserves every live fixed birth through rewind while bounding GPU slots across a whole map', async () => {
+    const scene = new THREE.Group()
+    const row = entry({ ...base, shape: 'point', range: 0, speed: 0, speedVariation: 0, life: 2, lifeVariation: 0,
+      count: 3, offset: .25, prewarm: .125, wind: undefined, duration: 1000, mapSingleCycle: true,
+      birthWindow: [0, 1000], rotationVariation: 0, spin: 0, sizeVariation: [0, 0], orientation: 6 })
+    const full = buildParticleGeometry(row)
+    expect(full.instances).toBe(3000)
+    scene.userData.ambientParticles = Array.from({ length: 120 }, () => row)
+    const texture = new THREE.Texture()
+    const { group, materials } = await buildAmbientParticles({ scene, parser: { getDependency: async () => texture } },
+      null, { mapParticles: true })
+    expect(materials).toHaveLength(240)
+    const mesh = group.children[0] as THREE.Mesh<THREE.InstancedBufferGeometry>
+    const state = mesh.geometry.getAttribute('aState')
+    expect(state.count).toBe(7)
+    function live(geometry: THREE.BufferGeometry, t: number) {
+      const samples = geometry.getAttribute('aState')
+      const result = []
+      const elapsed = Math.fround(Math.max(0, Math.fround(Math.fround(t) - .25)) + .125)
+      for (let i = 0; i < samples.count; i++) {
+        const age = Math.fround(elapsed - samples.getX(i))
+        if (age >= 0 && age < samples.getY(i)) result.push(samples.getX(i))
+      }
+      return result
+    }
+    for (const t of [0, 1 / 3, 7 / 3, 15.125, 500, 999.9, 1000, 1002, 1003, 600, 42, 0]) {
+      for (const edge of [t - .0001, t, t + .0001]) {
+        applyMapEffects({ sceneSeconds: edge, battleSeconds: -1 }, materials, undefined, null)
+        expect(live(mesh.geometry, edge)).toEqual(live(full.geometry, edge))
+      }
+    }
+    full.geometry.dispose()
+    disposeObject3D(group)
+  })
+
+  it('keeps the expanded reference for non-map effects, variable births and history-dependent motion', async () => {
+    const scene = new THREE.Group()
+    const row = { ...base, shape: 'point', range: 0, speedVariation: 0, life: 1, lifeVariation: 0,
+      count: 3, wind: undefined, duration: 10, mapSingleCycle: true, birthWindow: [0, 10],
+      rotationVariation: 0, spin: 0, sizeVariation: [0, 0] }
+    const texture = new THREE.Texture()
+    const parser = { getDependency: async () => texture }
+    scene.userData.ambientParticles = [row]
+    const ordinary = await buildAmbientParticles({ scene, parser })
+    expect((ordinary.group.children[0] as THREE.Mesh).geometry.getAttribute('aState').count).toBe(30)
+    scene.userData.ambientParticles = [{ ...row, destructibleId: 2 }, { ...row, rotationVariation: 1 },
+      { ...row, randomFrameOnStart: true }, { ...row, countVariation: 1 }, { ...row, lifeVariation: 1 },
+      { ...row, sizeVariation: [1, 0] }, { ...row, range: 1 }, { ...row, count: 1000 }]
+    const expanded = await buildAmbientParticles({ scene, parser }, null, { mapParticles: true })
+    expect(expanded.group.children).toHaveLength(7)
+    for (const mesh of expanded.group.children) {
+      expect((mesh as THREE.Mesh).geometry.getAttribute('aState').count).toBeGreaterThanOrEqual(30)
+    }
+    const released = new Set<object>()
+    disposeObject3D(ordinary.group, released)
+    disposeObject3D(expanded.group, released)
+  })
+
   it('sizes a short recurring burst by its birth window even with a long particle life', () => {
     const input = entry({ ...base, shape: 'point', count: 22, life: 10000, lifeVariation: 0,
       duration: 10000, spawnWindow: [0, .1], orientation: 4, wind: undefined })
@@ -92,7 +183,6 @@ describe('scene-add particle effects', () => {
     expect(effect?.partial).toBe(true)
     expect(nestedRateCounts(scene.userData.wotbNestedRates)).toEqual({ expected: 1, invalid: 1 })
     expect(nestedRateCounts({ schema: 1, layers: [{ ...row, orientation: 3 }] })).toEqual({ expected: 2, invalid: 0 })
-    effect?.dispose()
     disposeObject3D(scene)
   })
 
@@ -125,14 +215,12 @@ describe('scene-add particle effects', () => {
     const limited = await setupParticleEffects(scene, parserArg)
     expect(limited?.partial).toBe(true)
     expect(limited?.roots[0].children).toHaveLength(1)
-    limited?.dispose()
     disposeObject3D(scene)
     const fresh = new THREE.Group()
     fresh.userData.wotbNestedRates = { schema: 1, layers: [child] }
     const supported = await setupParticleEffects(fresh, parserArg)
     expect(supported?.partial).toBe(false)
     expect(supported?.roots[0].children).toHaveLength(1)
-    supported?.dispose()
     disposeObject3D(fresh)
   })
   it('uses the socket position and rotation at each finite birth', async () => {
@@ -154,6 +242,30 @@ describe('scene-add particle effects', () => {
     expect(direction.getX(1)).toBeCloseTo(1)
     expect(direction.getZ(1)).toBeCloseTo(0)
     expect(materials[0].uniforms.uVelocityCurve.value[1].y).toBe(-0.2)
+  })
+
+  it('shares each moving socket step across variable births and samples the final fraction', () => {
+    const poses = [1, 2, 3].map(x => [x, 0, 0, 0, 0, 0, 1])
+    const row = { ...base, shape: 'point', count: 120, countVariation: 60, duration: 2, repeatCount: 1,
+      birthWindow: [0, 1 / 24], mapSingleCycle: true, socketStepPoses: poses }
+    expect(particlesEntry(row)).toBe(true)
+    const build = () => {
+      const g = buildParticleGeometry(entry(row)).geometry
+      const time = g.getAttribute('aState'), spawn = g.getAttribute('aSpawn')
+      const pairs = Array.from({ length: time.count }, (_, i) => [time.getX(i), spawn.getX(i)])
+      g.dispose()
+      return pairs
+    }
+    const births = build()
+    expect(births.length).toBeGreaterThanOrEqual(5)
+    expect(births.at(-1)).toEqual([Math.fround(1 / 24), 3])
+    for (const [t, x] of births) expect(t).toBe(Math.fround(Math.min(x / 60, 1 / 24)))
+    expect(build()).toEqual(births)
+    for (const bad of [{ socketStepPoses: poses.slice(1) }, { socketStepPoses: [poses[0], Array(7).fill(0), poses[2]] },
+      { singleParticle: true }, { repeatCount: 2 }, { countVariation: 0 }, { mapSingleCycle: undefined },
+      { birthWindow: undefined }, { prewarm: 1 }, { socketBirthPoses: poses }]) {
+      expect(particlesEntry({ ...row, ...bad })).toBe(false)
+    }
   })
 
   it('repeats steady map force windows on the effect cycle', async () => {
@@ -700,7 +812,11 @@ describe('scene-add particle effects', () => {
 
   it('registers fetched textures, supports stale cancellation, and disposes built data textures on failure', async () => {
     const scene = new THREE.Group()
-    scene.userData.ambientParticles = [base, { ...base, texture: 8 }]
+    const wind = makeWindNoiseTexture()
+    const disposeWind = vi.spyOn(wind, 'dispose')
+    scene.userData.ambientParticles = [{ ...base, wind: undefined, frequencyWinds: [
+      { window: [0, 15], direction: [0, 0, .3], power: 15, frequency: 5, bias: 1 },
+    ] }, { ...base, texture: 8 }]
     const tex7 = new THREE.Texture()
     const tex8 = new THREE.Texture()
     const dispose7 = vi.spyOn(tex7, 'dispose')
@@ -718,8 +834,13 @@ describe('scene-add particle effects', () => {
     expect(onProgress).toHaveBeenCalledTimes(1)
     expect(built.materials).toHaveLength(0)
     expect(built.group.children).toHaveLength(0)
-    // Registered textures on gltf.scene are released when disposing the scene root.
+    // Cancelling a partially built layer may drop its frame table, but
+    // neither the root-owned atlas nor the renderer-owned wind table.
+    expect(dispose7).not.toHaveBeenCalled()
+    expect(disposeWind).not.toHaveBeenCalled()
     disposeObject3D(scene)
     expect(dispose7).toHaveBeenCalledTimes(1)
+    expect(disposeWind).not.toHaveBeenCalled()
+    disposeWind.mockRestore()
   })
 })

@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { createAppearanceScene, garageViewMatrix } from './appearanceScene.js'
-import { particleMotion } from './cosmeticParticles.js'
+import { createAppearanceScene } from './appearanceScene.js'
+import { garageViewMatrix } from './garageScene.js'
+import { mapMotionFor } from '../playback/mapMotion.js'
+import { disposeObject3D, disposeModelScenes } from '../materialDispose.js'
 import { makeParticleMaterial } from '../playback/ambientParticleShaders.js'
 import { attachmentVariants, camouflageChoices, camouflagePreviewStates, cosmeticPath, previewAnimations } from './appearance.js'
 import type { AppearanceSelection, AttachmentState, CamoChoice, GarageChoice } from './appearance.js'
@@ -30,6 +32,80 @@ vi.mock('../assetProvider.js', () => ({ assetProvider: { datasetKey: assetBase, 
 
 describe('armor appearance scene', () => {
   const origin: GarageChoice['anchor'] = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }
+
+  it('keeps a garage session independent of the tank, waits for a visible frame and releases it on switch', async () => {
+    const scene = new THREE.Scene()
+    const tank = new THREE.Group()
+    const garage = new THREE.Group()
+    const rotor = new THREE.Bone()
+    rotor.name = 'rotor'
+    rotor.userData.mapMotionJoint = true
+    garage.add(rotor)
+    const clips = [new THREE.AnimationClip('motion', 2, [
+      new THREE.VectorKeyframeTrack('rotor.position', [0, 2], [0, 0, 0, 8, 0, 0]),
+    ])]
+    garage.userData.mapMotions = [{ clip: 'motion', root: rotor.name, duration: 2, playbackRate: 0.5,
+      delay: 1, repeats: 1, rewindOnFinish: false }]
+    models.set('/garage/moving.glb', { scene: garage, animations: clips })
+    const release = vi.fn()
+    let visible = false
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 1,
+      paintAllowed: () => false, garageAllowed: () => visible, disposeDetachedModel: release,
+    })
+    const selection = { tankId: 1, paint: null, attachment: null,
+      garage: { id: 'moving', names: {}, file: 'moving.glb', anchor: origin } }
+    expect(await host.select(selection)).toEqual({})
+    host.show(0)
+    visible = true
+    host.show(100)
+    expect(rotor.position.x).toBe(0)
+    host.show(102)
+    expect(rotor.position.x).toBe(2)
+    host.clearTank()
+    expect(await host.select(selection)).toEqual({})
+    host.show(106)
+    expect(rotor.position.x).toBe(8)
+    host.show(102)
+    expect(rotor.position.x).toBe(2)
+    const sample = mapMotionFor(garage)
+    await host.select({ ...selection, garage: null })
+    expect(mapMotionFor(garage)).toBeUndefined()
+    expect(garage.parent).toBeNull()
+    expect(release).toHaveBeenCalledTimes(1)
+    sample!(5)
+    expect(rotor.position.x).toBe(0)
+    host.dispose()
+  })
+
+  it('reports a rejected garage schedule and discards stale loads without removing the new garage', async () => {
+    const scene = new THREE.Scene()
+    const latest = new THREE.Group()
+    const prior = new THREE.Group()
+    const tank = new THREE.Group()
+    let finish!: (model: unknown) => void
+    models.set('/garage/prior.glb', new Promise(resolve => { finish = resolve }))
+    latest.userData.mapMotions = [{ startEvent: 'unknown' }]
+    models.set('/garage/latest.glb', latest)
+    const release = vi.fn()
+    const host = createAppearanceScene({
+      getScene: () => scene, getTank: () => tank, getTankId: () => 1,
+      paintAllowed: () => false, garageAllowed: () => true, disposeDetachedModel: release,
+    })
+    const choose = (id: string) => host.select({ tankId: 1, paint: null, attachment: null,
+      garage: { id, names: {}, file: id + '.glb', anchor: origin } })
+    const old = choose('prior')
+    expect(await choose('latest')).toEqual({ garage: 'unsupported' })
+    finish({ scene: prior })
+    expect(await old).toEqual({})
+    host.show(0)
+    expect(prior.parent).toBeNull()
+    expect(latest.parent).toBe(scene)
+    expect(latest.visible).toBe(true)
+    expect(release).toHaveBeenCalledTimes(1)
+    host.dispose()
+    expect(release).toHaveBeenCalledTimes(2)
+  })
 
   it('uses the inverse garage spawn transform and rejects degenerate anchors', () => {
     const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2)
@@ -438,8 +514,11 @@ describe('armor appearance scene', () => {
       add.mockRestore()
       host.dispose()
     }
-    expect(disposeDetachedModel).toHaveBeenCalledWith(first)
-    expect(disposeDetachedModel).toHaveBeenCalledWith(latest)
+    const releaseSet = disposeDetachedModel.mock.calls[0][1]
+    expect(releaseSet).toBeInstanceOf(Set)
+    expect(disposeDetachedModel).toHaveBeenCalledWith(first, releaseSet)
+    expect(disposeDetachedModel).toHaveBeenCalledWith(latest, releaseSet)
+    expect(disposeDetachedModel).toHaveBeenCalledTimes(2)
   })
 
   it('restarts a finished camouflage animation in place and ignores attachment replay', async () => {
@@ -823,7 +902,18 @@ describe('armor appearance scene', () => {
       uSprite: { value: shared }, uFrameData: { value: frameData },
       uNestedPaths: { value: nestedPaths }, uWindNoise: { value: windNoise }, uTime: { value: 0 },
     } })
-    particleMotion([...materials, spriteMaterial], null).dispose()
+    const scenes = [new THREE.Group(), new THREE.Group()]
+    const geometry = new THREE.PlaneGeometry(), skeleton = new THREE.Skeleton()
+    const skeletonSpy = vi.spyOn(skeleton, 'dispose')
+    const geometrySpy = vi.spyOn(geometry, 'dispose')
+    for (const [index, scene] of scenes.entries()) {
+      const model = new THREE.SkinnedMesh(geometry, materials[index])
+      model.skeleton = skeleton
+      scene.add(model, new THREE.Mesh(geometry, spriteMaterial))
+    }
+    disposeModelScenes(scenes, disposeObject3D)
+    expect(geometrySpy).toHaveBeenCalledOnce()
+    expect(skeletonSpy).toHaveBeenCalledOnce()
     for (const spy of frameSpies) expect(spy.mock.calls).toHaveLength(1)
     expect(frameDataSpy.mock.calls).toHaveLength(1)
     expect(nestedSpy.mock.calls).toHaveLength(1)

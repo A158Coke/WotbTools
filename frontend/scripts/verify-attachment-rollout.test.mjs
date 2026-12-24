@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { collectSupport, companionSamples, verifyRollout, verifySceneBindings, verifyCamouflage } from './verify-attachment-rollout.mjs'
+import { verifyGarages } from './verify-garage-rollout.mjs'
+import { collectSupport, openMapExamples, verifySceneBindings } from './verify-scene-assets.mjs'
+import { companionSamples, verifyRollout, verifyCamouflage } from './verify-attachment-rollout.mjs'
 
 const roots = []
 const render = vi.hoisted(() => vi.fn())
@@ -21,7 +23,21 @@ function sceneDoc() {
   }
 }
 
-function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPartial, shared } = {}) {
+it('checks clock metadata against actual sampler endpoints and accepts legacy clips', () => {
+  const doc = sceneDoc()
+  doc.accessors = [{ max: [1] }]
+  const clip = doc.animations[0]
+  clip.samplers = [{ input: 0 }]
+  const clock = { duration: 1.125, playbackRate: .25, rewindOnFinish: false }
+  clip.extras = { wotbMotionClock: clock }
+  expect(verifySceneBindings(doc, [0, 1]).clips).toBe(2)
+  for (const edit of [{ duration: .5 }, { playbackRate: 0 }, { rewindOnFinish: 'true' }]) {
+    clip.extras.wotbMotionClock = { ...clock, ...edit }
+    expect(() => verifySceneBindings(doc, [0, 1])).toThrow('Invalid source motion clock')
+  }
+})
+
+function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPartial, shared, doc } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'attachment-rollout-'))
   roots.push(root)
   const candidate = join(root, 'candidate')
@@ -37,8 +53,12 @@ function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPa
     const parts = shared ? shared.map(slot => ({ ...part, slot, partial: slot === 'A' })) : [part]
     return { schema: 1, gameVersion: 'fixture', items: [{ key: 'prop', placements: { 1: { parts, partial: placementFlag } } }] }
   }
-  const legacy = index('parts/old.glb', shared ? { battle: { scene: 0 }, shoot: { scene: 1, partial: false } } : legacyStatic ? undefined : { battle: { file: 'parts/old.glb' } }, legacyPartial)
-  const json = Buffer.from(JSON.stringify(sceneDoc()))
+  function previousSelectors() {
+    if (shared) return { battle: { scene: 0 }, shoot: { scene: 1, partial: false } }
+    if (!legacyStatic) return { battle: { file: 'parts/old.glb' } }
+  }
+  const legacy = index('parts/old.glb', previousSelectors(), legacyPartial)
+  const json = Buffer.from(JSON.stringify(doc ?? sceneDoc()))
   const glb = Buffer.alloc(20 + Math.ceil(json.length / 4) * 4, 32)
   glb.write('glTF')
   glb.writeUInt32LE(2, 4)
@@ -55,10 +75,13 @@ function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPa
   write(candidate, 'inventory.json', { files: [
     write(candidate, 'index.json', index('parts/next.glb', states, partPartial, placementPartial)), write(candidate, 'parts/next.glb', glb),
   ] })
-  return { root, candidate, run: () => verifyRollout(root, candidate), writePresetIndex(items) {
+  function writePreview(index) {
     write(candidate, 'inventory.json', { files: [
-      write(candidate, 'index.json', { schema: 1, items }), write(candidate, 'parts/next.glb', glb),
+      write(candidate, 'index.json', index), write(candidate, 'parts/next.glb', glb),
     ] })
+  }
+  return { root, candidate, writePreview, run: () => verifyRollout(root, candidate), writePresetIndex(items) {
+    writePreview({ schema: 1, items })
   } }
 }
 
@@ -192,6 +215,27 @@ it('rechecks empty garage parts on the same anchor and keeps the actual companio
   expect(companionSamples([{ ...row, scene: 2 }], mounts)).toEqual([])
 })
 
+it('verifies each shared preset declaration against the same source and counts physical diagnostics once', async () => {
+  const doc = sceneDoc()
+  const states = { garage: { scene: 0, partial: true }, battle: { scene: 1 } }
+  for (const [i, scene] of doc.scenes.entries()) {
+    scene.extras.wotbCosmeticsPartial = i === 0
+    scene.extras.wotbPreviewSupport = { schema: 1, source: 'body.sc2', partial: i === 0,
+      actionPartial: false, unboundChannels: 0, particles: { rendered: 8, unsupported: i === 0 ? 2 : 0 } }
+  }
+  const { candidate, writePresetIndex } = fixture(states, { doc })
+  const preview = { file: 'parts/next.glb', source: 'body.sc2', states }
+  const write = other => writePresetIndex([{ key: 'A', presets: { 1: { preview }, 2: { preview: other } } }])
+  write(preview)
+  expect(await verifyCamouflage(candidate)).toMatchObject({
+    registrations: 2, partial: 2, support: { partial: 1, scenes: 2, particles: { rendered: 16, unsupported: 2 } },
+  })
+  write({ ...preview, source: 'other.sc2' })
+  await expect(verifyCamouflage(candidate)).rejects.toThrow('Invalid preset support source')
+  write({ ...preview, states: { ...states, garage: { scene: 0 } } })
+  await expect(verifyCamouflage(candidate)).rejects.toThrow('Inconsistent preset index')
+})
+
 it('renders a consolidated preset once and includes browser-only limitations', async () => {
   const { candidate, writePresetIndex } = fixture({ garage: { scene: 0 }, battle: { scene: 1 } })
   const preview = { file: 'parts/next.glb', states: { garage: { scene: 0 }, battle: { scene: 1 } } }
@@ -239,4 +283,36 @@ it.each(['AB', 'BA'])('audits every registration of the same scene in order %s',
   expect(scene.registrations.find(r => r.slot === 'B')).toMatchObject({
     declared: false, review: true, rollback: { file: 'parts/old.glb', partial: true, declared: false },
   })
+})
+
+it('keeps one scenery digest per shared map, rejects swapped content and unregistered IDs', () => {
+  const { candidate } = fixture({})
+  const directory = join(candidate, 'parts')
+  const input = join(candidate, 'maps.json')
+  writeFileSync(input, JSON.stringify({ client: 'fixture', maps: { 2: 'next/one.sc2', 3: 'next/two.sc2', 4: '../other.sc2' } }))
+  const { previous, samples } = openMapExamples(directory, [input, '2', '3'])
+  expect(previous.files.size).toBe(1)
+  expect(samples.map(s => s.id)).toEqual([2, 3])
+  expect(samples[0].sha256).toBe(samples[1].sha256)
+  for (const ids of [['4'], ['5'], ['3', '3']]) expect(() => openMapExamples(directory, [input, ...ids])).toThrow()
+  writeFileSync(join(directory, 'next.glb'), 'wrong')
+  expect(() => previous.verified('next.glb')).toThrow('Inventory mismatch')
+})
+
+it('checks garage anchor, effect ownership, coverage diagnostics and old static scenes', async () => {
+  const anchor = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }
+  const doc = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0], extras: { garageId: 'main', anchor } }],
+    nodes: [{ extras: { ambientSprites: [{ name: 'sky' }] } }] }
+  const { candidate, writePreview } = fixture({}, { doc })
+  const change = edit => writePreview({ schema: 1, default: 'main', scenes: [{ id: 'main', file: 'parts/next.glb', anchor, ...edit }] })
+  change({})
+  expect((await verifyGarages(candidate)).status).toBe('verified')
+  change({ missingTextures: ['missing'] })
+  expect((await verifyGarages(candidate)).status).toBe('review')
+  change({ scenePlayback: { clips: 0, effects: { ambientSprites: 1 }, visibleMotions: 1 } })
+  expect((await verifyGarages(candidate)).status).toBe('review')
+  change({ scenePlayback: { clips: 0, effects: {} } })
+  await expect(verifyGarages(candidate)).rejects.toThrow()
+  change({ anchor: { ...anchor, scale: [1, 2, 3] } })
+  await expect(verifyGarages(candidate)).rejects.toThrow()
 })

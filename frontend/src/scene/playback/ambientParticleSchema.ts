@@ -67,6 +67,20 @@ function validDistance(p: AmbientParticles) {
   return true
 }
 
+function validSocketPoses(poses: number[][], count: number) {
+  return Array.isArray(poses) && count > 0 && count <= 8192 && poses.length === count
+    && poses.every(pose => Array.isArray(pose) && pose.length === 7 && pose.every(Number.isFinite)
+      && pose.slice(3).some(value => value !== 0))
+}
+
+function validSocketSteps(p: AmbientParticles) {
+  const window = p.birthWindow
+  return p.socketStepPoses !== undefined && p.mapSingleCycle === true && p.repeatCount === 1 && pair(window)
+    && p.countVariation > 0 && !p.prewarm && !p.singleParticle
+    && !p.nestedSource && !p.parentPath && !p.parentBurst && !p.socketBirthPoses
+    && validSocketPoses(p.socketStepPoses, Math.ceil((window[1] - window[0]) * 60))
+}
+
 function finiteParent(p: AmbientParticles) {
   return p.mapSingleCycle === true && p.nestedSource === undefined && p.socketBirthPoses === undefined
     && p.layerLoop === undefined && !p.prewarm && p.duration > 0 && p.duration <= 6
@@ -147,12 +161,13 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.forceCycle === undefined || (finite(p.forceCycle) && p.forceCycle > 0))
     && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
     && (p.mapSingleCycle === undefined || (p.mapSingleCycle === true && p.birthWindow !== undefined
-      && p.repeatCount === undefined && p.spawnWindow === undefined))
+      && (p.repeatCount === undefined || p.socketStepPoses !== undefined) && p.spawnWindow === undefined))
+    && (p.socketStepPoses === undefined || validSocketSteps(p))
     && (p.singleParticle === undefined || (p.singleParticle === true && p.mapSingleCycle === true && p.nestedSource === undefined))
     && (p.singleReplenish === undefined || (p.singleReplenish === true && p.singleParticle === true && p.lifeVariation === 0))
     && (p.layerLoop === undefined || (p.birthWindow !== undefined && p.mapSingleCycle === undefined
       && p.spawnWindow === undefined && p.repeatCount === undefined && isMapParticleLoop(p.layerLoop, p.duration)))
-    && (p.pivot === undefined || (p.mapSingleCycle === true && pair(p.pivot)))
+    && (p.pivot === undefined || pair(p.pivot))
     && (p.nestedSource === undefined || (p.mapSingleCycle === true && isNestedSource(p.nestedSource)))
     && (p.overLifeForce === undefined || (p.nestedSource !== undefined && isOverLifeForce(p.overLifeForce)))
     && (p.frequencyWinds === undefined || (p.life + p.lifeVariation <= 6
@@ -162,17 +177,17 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
       && p.birthTint.length === 4 && p.birthTint.every(keys => curve(keys, 1) && keys[keys.length - 1][0] <= 1)))
     && (p.particleGravity === undefined || (p.life + p.lifeVariation <= 6
       && curve(p.particleGravity, Infinity, -Infinity)))
-    && (p.stretchVelocity === undefined || (p.mapSingleCycle === true && pair(p.stretchVelocity)))
+    && (p.stretchVelocity === undefined || pair(p.stretchVelocity))
     && (p.birthWindow === undefined || (pair(p.birthWindow) && p.birthWindow[0] >= 0
       && p.birthWindow[1] > p.birthWindow[0] && p.birthWindow[1] <= p.duration))
+    && (p.clearOnRestart === undefined || (p.clearOnRestart === true && p.spawnWindow !== undefined
+      && p.birthWindow === undefined && p.repeatCount === undefined && p.duration > 0))
     && (p.spawnWindow === undefined || (pair(p.spawnWindow) && p.spawnWindow[0] >= 0
       && p.spawnWindow[1] > p.spawnWindow[0] && p.spawnWindow[1] <= p.duration
       && (p.socketBirthPoses !== undefined || p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation)))
     && (p.socketBirthPoses === undefined || (Array.isArray(p.socketBirthPoses) && p.spawnWindow !== undefined
       && p.birthWindow === undefined && p.repeatCount === 1
-      && p.socketBirthPoses.length === Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
-      && p.socketBirthPoses.every(pose => Array.isArray(pose) && pose.length === 7 && pose.every(Number.isFinite)
-        && pose.slice(3).some(value => value !== 0))))
+      && validSocketPoses(p.socketBirthPoses, Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0])))))
     && (p.velocityOverLife === undefined || curve(p.velocityOverLife, 1e6, -1e6))
     && (p.animSpeedOverLife === undefined || curve(p.animSpeedOverLife, 1e6))
     && (p.colorOverLife === undefined

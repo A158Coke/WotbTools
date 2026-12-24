@@ -53,7 +53,7 @@ export interface ReplayShot {
   target_pos?: Vec3 | null
   target_ang?: Vec3 | null
   target_render?: RenderPose | null
-  target_render_timeline?: Array<PoseTickSample & Record<number, number>> | null
+  target_render_timeline?: PoseTickSample[] | null
   target_tick_samples?: PoseTickSample[] | null
   target_turret_yaw?: number | null
   target_gun_pitch?: number | null
@@ -62,7 +62,7 @@ export interface ReplayShot {
   shooter_pos?: Vec3 | null
   shooter_ang?: Vec3 | null
   shooter_render?: RenderPose | null
-  shooter_render_timeline?: Array<PoseTickSample & Record<number, number>> | null
+  shooter_render_timeline?: PoseTickSample[] | null
   target_turret_timeline?: TimelineTuple[] | null
   target_gun_timeline?: TimelineTuple[] | null
   shooter_turret_timeline?: TimelineTuple[] | null

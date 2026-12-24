@@ -334,6 +334,20 @@ node frontend/scripts/browser-attachment-rollout.mjs /path/to/sample/sample.json
 
 核对[验证记录](../research/scene-motion.md#挂件资源包切换与回退)和产品验收结果后，按已有资产发布流程切换已验收的数据集。索引和 GLB 必须属于同一份发布。回退时将对应数据集恢复到保留的旧发布，重新打开查看器并核对版本、状态列表、播放和卸载。不要单独替换某个共享 GLB 或让两个版本同时驱动同一部件。
 
+### 车库、地图及外观包的交叉验证
+
+车库目录应包含 Agent 原始导出的 `index.json`、`inventory.json` 和每个场景的 GLB。涂装包可以使用完整导出或由同一次导出生成的 runtime 目录。正式切换前，单独核对模型文件、索引和数据集来源，运行包不得混用其他版本的纹理。地图使用同一客户端生成的源盘点和 `export_map_glb.py --scenery-only` 目录。
+
+```sh
+node frontend/scripts/verify-garage-rollout.mjs /path/to/candidate/garage --browser
+node frontend/scripts/browser-scene-playback.mjs /path/to/scenery --maps /path/to/source.json
+```
+
+- 车库先对照索引锚点和进场片段，按通道在延时、终点前后和回看位置独立插值。报告的 `visibleMotions` 只统计可见运动组件，不能由这个数推算全部场景的可启动片段。运行阶段检查动画网格是否实际提交。
+- `--maps` 由源盘点取得每个地图 ID 对应的文件。第一次登记时冻结本地 GLB 摘要，所有复用的变体都核对同一份字节。该摘要不替代发布清单。单独装配场景不会加载地形，也不生成破坏证据。用 `pool.expanded` 和 `pool.slots` 对照展开与复用数量。核验比较使用同一时钟、纹理和着色器。
+- 外观报告分别列出 `rates`、`sprites`、`meshes` 的预期、构建、隐藏和提交数量。`missingRates` 或 `missingLayers` 不为空时仍需复核。`pulses` 记录首次与后续发射的开关像素对照，区分有颜色贡献和透明样本。显式设置 `WOTB_BROWSER_GPU=1` 可在本机 Chrome 使用硬件加速。
+- 新的 `wotbMotionClock`、`socketStepPoses`、`singleLoop` 和车库动效均要求消费端先具备对应能力。未携带字段的历史文件继续走兼容路径。候选验证只读，退出码 2 或未归因的限制均需复核。不能用某一层的成功证明整包可以发布。复跑和已知限制见[场景验收](../research/scene-motion.md#共享场景时钟与真实资源对照)。
+
 ## 覆盖与回滚
 
 - 单浏览器覆盖：`https://wotbtools.com/?assets=https://other-origin/`

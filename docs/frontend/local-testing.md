@@ -148,6 +148,22 @@ Agent 深链不再有 admin route gate：匿名个人回放的 3D / shots 保留
 
 网格粒子会读取导出器支持的最多 64 个透明度关键帧。旧包的 `alphaSteps` 用安全整数表示阶跃，包含无法精确读取的掩码时跳过该粒子层。`alphaSegments` 使用逐段阶跃标志，不受位掩码宽度限制。验收时检查挂件的粒子层是否完整出现，以及透明度是否在声明的关键帧处阶跃。
 
+### 真实场景与多实例验收
+
+用同版资产的 `version.json`、`manifest.json` 及实际文件作为当前和对照目录。装甲对照所选的车辆在两侧都应有 `tank/<id>.json`、`glb/<id>/model.glb` 与 `collision.glb`。挂件和涂装目录分别提供同一客户端候选包、各自的索引及本地清单。例子中的四个车型用于演示参数，实际验收可追加更多 ID。
+
+```sh
+node frontend/scripts/browser-scene-playback.mjs /current high 5
+node frontend/scripts/browser-scene-playback.mjs /current --armor /previous /candidate/attachments /candidate/camouflage 10785 15697 19009 19537
+node frontend/scripts/browser-scene-playback.mjs /current --isolation /previous /candidate/attachments /candidate/camouflage 10785 15697 19009 19537
+```
+
+第一条命令使用五份仓库回放，画质可选 `mid`、`high`、`ultra`。均衡画质先加载简模，再用播放器开关加载精细模型。报告中的 `loadingMs` 与 `optionalModelsMs` 分别计时。后两条命令使用高画质。隔离检查要求每份有射击记录的回放至少有一发能同时确定双方配置和姿态时间线，目标还须有可预览的挂件与涂装。无射击记录时仅核对主回放。工具使用本地固定版本 WASM 和按清单校验的资源，不访问个人回放账户。
+
+断言失败或 WebGL 异常以非零退出。退出码 2 还包括回放降级、未核实的资源、控制台错误、部分支持和缺少对应配置。`absent` 列出不在该发布清单中的请求，和清单中存在但本机文件缺失或损坏的 `missing` 分开看。独立场景与车库命令见[候选包检查](../operations/agent-asset-origin.md#车库地图及外观包的交叉验证)。
+
+人工核对时，先在暂停的回放里移动相机、切图观察水面，再在射击页快速拖动，确认迟到的射手不跳回旧帧。用外观预览对照驯鹿的车库淡入淡出、加特林开火后回到待机、无人机的跳弹与未击穿状态、切换车库后旧粒子不残留。逐项标明客户端版本、数据集和画质。自动检查不替代客户端画面对照。
+
 ### 4.1 本机免登录测试页（本地测试要求；**本机自备，不入库**）
 
 **要求**：本地前端测试（本仓）**必须给出免登录的测试页形态**——个人回放的 3D / 射击不再卡

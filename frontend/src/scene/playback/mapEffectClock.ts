@@ -66,6 +66,12 @@ export function createMapEffectClock() {
   }
 }
 
+const particleWindows = new WeakMap<ShaderMaterial, (time: number) => void>()
+
+export function bindParticleWindow(material: ShaderMaterial, sample: (time: number) => void) {
+  particleWindows.set(material, sample)
+}
+
 // Commit a single frame before reflection, soft depth and main rendering.
 // Impact layers belong to their state switch and must not get a second clock.
 export function applyMapEffects(
@@ -76,8 +82,9 @@ export function applyMapEffects(
   motion?.(time.sceneSeconds, time.battleSeconds)
   for (const material of materials) {
     if (material.userData.destructibleId !== undefined) continue
-    material.uniforms.uTime.value = material.userData.startEvent === 'battleStart'
-      ? time.battleSeconds : time.sceneSeconds
+    const seconds = material.userData.startEvent === 'battleStart' ? time.battleSeconds : time.sceneSeconds
+    material.uniforms.uTime.value = seconds
+    particleWindows.get(material)?.(seconds)
   }
   fog?.update(time)
 }

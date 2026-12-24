@@ -1,3 +1,4 @@
+import { singlePulseShader } from '../playback/singleParticleLoop.js'
 import { alphaSegmentsGlsl } from '../playback/attachmentAlphaCurve.js'
 import type { ParticleBlend } from '../playback/particleBlending.js'
 import { softParticleDistance, softParticleFragment, softParticleOutput } from '../playback/softParticleShader.js'
@@ -128,6 +129,7 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
       #endif
       uniform vec3 uColor;
       uniform vec4 uTiming;
+      ${singlePulseShader}
       uniform float uDuration;
       uniform float uRepeatCount;
       uniform float uPrewarm;
@@ -160,7 +162,7 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
         #else
           float phase = mod(elapsed, uDuration);
         #endif
-float particleLife = uTiming.z;
+        float particleLife = uTiming.z;
         #if MESH_NATIVE_ATLAS
           // One already-born particle: the emission end only rejects an empty
           // window; the authored lifetime, not the emission end, cuts it off.
@@ -175,6 +177,11 @@ float particleLife = uTiming.z;
           float randomLife = fract(sin(birthIndex * 12.9898) * 43758.5453);
           particleLife += randomLife * uMeshBirth.z;
           if (age < 0.0 || age >= particleLife) discard;
+          float count = 1.0;
+        #elif SINGLE_LOOP
+          float birth = singlePulse(phase).x;
+          float age = phase - birth;
+          if (age < 0.0 || age >= particleLife || birth > uPulse.w) discard;
           float count = 1.0;
         #elif SINGLE_MESH_PARTICLE
           if (phase < uTiming.x) discard;

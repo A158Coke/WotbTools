@@ -59,3 +59,20 @@ export const alphaSegmentsGlsl = `
     }
   #endif
 `
+
+export function spriteSegmentCode(name: string, curve?: AlphaSegments) {
+  if (!curve) return ''
+  return alphaSegmentsGlsl.replaceAll('ALPHA_SEGMENTS', String(curve.keys.length))
+    .replaceAll('uSegmentAlpha', 'uSegment' + name)
+    .replaceAll('uSegmentHold', 'uSegment' + name + 'Hold')
+    .replaceAll('segmentedAlpha', 'segmented' + name)
+}
+
+// Expand the existing native cubic curve evaluator for each property.
+export function spriteSegmentUniforms(name: string, curve?: AlphaSegments): Record<string, THREE.IUniform> {
+  if (!curve) return {}
+  return {
+    ['uSegment' + name]: { value: curve.keys.map(key => new THREE.Vector4(...key)) },
+    ['uSegment' + name + 'Hold']: { value: curve.hold },
+  }
+}

@@ -3,6 +3,21 @@ import { createScreenSpacePolyline } from './overlayStroke.js'
 import { ANNOTATION_COLORS, cssHex } from './shotResultPalette.js'
 import type { ReplayShot, Vec3 } from './viewerContracts.js'
 
+const armorParts: Record<string, number> = { chassis: 0, hull: 1, turret: 2, gun: 2, gunBarrel: 3 }
+
+// The impact ray follows the shot chord, independently of the camera.
+// A matching decoded part takes precedence over the nearest non-decorative hit.
+export function raycastImpact(armor: THREE.Object3D, launch: THREE.Vector3, direction: THREE.Vector3,
+    far: number, part?: number | null) {
+    const ray = new THREE.Raycaster(launch, direction, 0, far)
+    const hits = ray.intersectObject(armor, true).filter(hit => hit.object.userData.armorSection !== 'deco')
+    const match = part == null ? undefined : hits.find(({ object }) => {
+        const data = object.userData
+        return armorParts[data.armorSectionOrig || data.armorSection] === part
+    })
+    return { point: (match ?? hits[0])?.point, part: match ? part : null }
+}
+
 export interface ShotReplayAnnotationCtx {
     s: ReplayShot
     cx: number
@@ -192,33 +207,19 @@ export function buildTrajectoryAnnotation(
         window.__worldAnno!.add(emk);
             if (showTrajAnno) dbgInfo('dbg-end', cssHex(ANNOTATION_COLORS.endpoint), '服务器终点', fmt3(bb[0], bb[1], bb[2]));
         if (armorModel) {
-            const sPart = (typeof s.server_part_index === 'number') ? s.server_part_index : null;
-            const partOf = (o: THREE.Object3D): number => { const u = o.userData || {}; const sec = u.armorSectionOrig || u.armorSection;
-                return sec === 'chassis' ? 0 : sec === 'hull' ? 1 : (sec === 'turret' || sec === 'gun') ? 2 : sec === 'gunBarrel' ? 3 : -1; };
-            const rc2 = new THREE.Raycaster();
-            // 弹着点求交与命中判定共用命中几何方向（端点弦），相机方向另走
-            // camDir；两者不能互相替换。
-            rc2.set(lpM.position.clone(), ctxLvDir ?? chordDir);
-            rc2.far = Math.max(chordLen * 1.1, 20);
-            const allHits = rc2.intersectObject(armorModel, true)
-                .filter(h => h.object.userData.armorSection !== 'deco');
-            let iHits = allHits;
-            let partConstrained = false;
-            if (sPart != null) {
-                const inPart = allHits.filter(h => partOf(h.object) === sPart);
-                if (inPart.length) { iHits = inPart; partConstrained = true; }
-            }
-            if (iHits.length > 0) {
+            const { point, part } = raycastImpact(armorModel, lpM.position, ctxLvDir ?? chordDir,
+                Math.max(chordLen * 1.1, 20), s.server_part_index)
+            if (point) {
                 const imk = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10),
                     new THREE.MeshBasicMaterial({ color: ANNOTATION_COLORS.impact, transparent: true, opacity: 0.95, depthTest: false, toneMapped: false }));
-                imk.position.copy(iHits[0].point);
+                imk.position.copy(point);
                 imk.renderOrder = 998;
                 imk.visible = !!window.__debugOn; // 红色弹着点标记仅调试模式可见
                 window.__worldAnno!.add(imk);
                 window.__worldImpactMk = imk;
                 dbgInfo('dbg-impact', cssHex(ANNOTATION_COLORS.impact), '弹着点',
-                    fmt3(iHits[0].point.x + cx, iHits[0].point.y + cy, iHits[0].point.z + cz)
-                    + (partConstrained ? ' · 部件P' + sPart : ''));
+                    fmt3(point.x + cx, point.y + cy, point.z + cz)
+                    + (part != null ? ' · 部件P' + part : ''));
             } else {
                 console.warn('[world] impact raycast: 0 hits（弹道未交装甲——几何/位姿错位）');
             }

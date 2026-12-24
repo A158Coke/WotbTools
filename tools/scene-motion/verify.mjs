@@ -3,11 +3,14 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { findChrome, launchChromeForCdp } from '../../frontend/scripts/browser-chrome.mjs'
-import { callPageFunction } from '../../frontend/scripts/browser-page.mjs'
+import { callPageFunction, Page } from '../../frontend/scripts/browser-page.mjs'
+import { startFixtureServer } from '../../frontend/scripts/browser-fixtures/fixture-server.mjs'
+import { openPreviewPackage } from '../../frontend/scripts/verify-scene-assets.mjs'
+import { motionSeconds, validMotionClock } from '../../frontend/src/scene/motionClock.ts'
 import evidence from '../../frontend/src/scene/__tests__/motionEvidence.json' with { type: 'json' }
 
-const [, , executable, modulePath] = process.argv
-if (!executable || !modulePath) throw new Error('Usage: node verify.mjs <native executable> <wasm file>')
+const [, , executable, modulePath, garage] = process.argv
+if (!executable || !modulePath) throw new Error('Usage: node verify.mjs <native executable> <wasm file> [garage root]')
 const cases = []
 function check(binding, t, expected, known = 1) {
   const { event, action, duration, rate = 1, delay, initial = -1, target = -1 } = binding
@@ -38,9 +41,83 @@ const input = cases.map(row => row.args.join(' ')).join('\n')
 const output = execFileSync(resolve(executable), { input, encoding: 'utf8' })
 assert.deepEqual(output.trim().split(/\s+/).map(Number), expected, 'native vs evidence')
 
+function clockCases() {
+  const clocks = evidence.fragments.map(({ duration, rate }) =>
+    ({ duration, playbackRate: rate, at: 0, repeats: 1, rewindOnFinish: false }))
+  if (garage) {
+    const pack = openPreviewPackage(garage)
+    for (const { file } of JSON.parse(pack.verified('index.json')).scenes) {
+      const bytes = pack.verified(file)
+      const doc = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)))
+      for (const row of doc.scenes[0].extras?.mapMotions ?? []) {
+        assert(validMotionClock(row) && !row.startEvent)
+        clocks.push({ ...row, at: row.delay, repeats: row.repeats || -1 })
+      }
+    }
+  }
+  clocks.push({ duration: 3, playbackRate: .7, at: 1, repeats: 1, rewindOnFinish: true },
+    { duration: .125, playbackRate: 2, at: .25, repeats: 4, rewindOnFinish: false },
+    { duration: .125, playbackRate: .5, at: 0, repeats: -1, rewindOnFinish: false })
+  const times = new Set([0, .25, 3, 60, 420, 10000])
+  for (const row of clocks) {
+    const edge = row.at + row.duration * Math.max(1, row.repeats) / row.playbackRate
+    for (const t of [row.at, edge - 1e-7, edge, edge + 1e-7]) times.add(t)
+  }
+  const forward = [...times].sort((a, b) => a - b)
+  return { clocks, times: [...forward, ...forward.toReversed()] }
+}
+
+const batch = clockCases()
+assert(batch.clocks.length <= 512, 'Too many source clocks for the comparison batch')
+const fields = ({ at, duration, playbackRate, repeats, rewindOnFinish }) => [at, duration, playbackRate, repeats, +rewindOnFinish]
+const predictions = batch.times.flatMap(t => batch.clocks.map(c => t < c.at ? -1 : motionSeconds(t, c, c)))
+const native = execFileSync(resolve(executable), ['clocks'], {
+  input: [batch.clocks.length, ...batch.clocks.flatMap(fields), ...batch.times].join(' '), encoding: 'utf8',
+})
+assert.deepEqual(native.trim().split(/\s+/).map(Number), predictions, 'native vs application clock')
+
+async function timeBatch(exports, batch) {
+  const { motionSeconds } = await import('/src/scene/motionClock.ts')
+  const { phases, clockInputs, clockOutputs, memory } = exports
+  const rows = Array.from({ length: 512 }, (_, i) => batch.clocks[i % batch.clocks.length])
+  const data = Float64Array.from(rows.flatMap(c => [c.at, c.duration, c.playbackRate, c.repeats, +c.rewindOnFinish]))
+  const inputs = new Float64Array(memory.buffer, clockInputs(), data.length)
+  const outputs = new Float64Array(memory.buffer, clockOutputs(), rows.length)
+  const destination = new Float64Array(rows.length)
+  inputs.set(data)
+  if (phases(2049, 0) !== -2 || phases(1, NaN) !== -2) throw new Error('Invalid batch accepted')
+  const observed = batch.times.flatMap(t => {
+    if (phases(batch.clocks.length, t) !== batch.clocks.length) throw new Error('Short batch')
+    return [...outputs.subarray(0, batch.clocks.length)]
+  })
+  function measure(run) {
+    const samples = []
+    let checksum = 0
+    for (let r = 0; r < 9; r++) {
+      const began = performance.now()
+      for (let tick = 0; tick < 1024; tick++) {
+        run(batch.times[tick % batch.times.length])
+        checksum += destination[tick % rows.length]
+      }
+      samples.push(performance.now() - began)
+    }
+    return { medianMs: samples.slice(2).sort((a, b) => a - b)[3], checksum }
+  }
+  const js = measure(t => {
+    for (let i = 0; i < rows.length; i++) {
+      const c = rows[i]
+      destination[i] = t < c.at ? -1 : motionSeconds(t, c, c)
+    }
+  })
+  const resident = measure(t => { phases(rows.length, t); destination.set(outputs) })
+  const copied = measure(t => { inputs.set(data); phases(rows.length, t); destination.set(outputs) })
+  return { observed, js, resident, copied, inputBytes: data.byteLength, outputBytes: outputs.byteLength,
+    memoryBytes: memory.buffer.byteLength }
+}
+
 // This runs inside Chromium. Time the same prebound, one-shot switch in JS
 // and through the scalar ABI. No network fetch, mixer or GPU is timed.
-async function probe(bytes, rows, clips) {
+async function probe(bytes, rows, clips, batch) {
   const start = performance.now()
   const { instance } = await WebAssembly.instantiate(Uint8Array.from(bytes))
   const loaded = performance.now() - start
@@ -62,17 +139,37 @@ async function probe(bytes, rows, clips) {
   const js = measure((_event, _action, known, t, duration, rate, delay, initial, target) =>
     known ? (t < duration / rate + delay ? initial : target) : -1)
   const wasm = measure(sample)
-  return { values, bytes: bytes.length, loaded, js, wasm, browser: navigator.userAgent }
+  const { timeBatch } = await import('/clock-probe.js')
+  const { observed, ...timing } = await timeBatch(instance.exports, batch)
+  return { values, observed, timing, bytes: bytes.length, loaded, js, wasm, browser: navigator.userAgent }
 }
 
-const chrome = await launchChromeForCdp(findChrome())
+const { server, origin } = await startFixtureServer({
+  plugins: [{ name: 'clock-probe', config: () => ({ optimizeDeps: { noDiscovery: true } }) }],
+  middleware(req, res, next) {
+    if (req.url === '/clock-probe.js') {
+      res.setHeader('Content-Type', 'text/javascript')
+      res.end('export ' + timeBatch.toString())
+    } else if (req.url === '/probe') res.end('<title>Motion probe</title>')
+    else next()
+  },
+})
+let chrome
 try {
+  chrome = await launchChromeForCdp(findChrome())
   const { sessionId } = await chrome.openPage()
-  const { values, ...report } = await callPageFunction(chrome.client, sessionId, probe,
-    [...readFileSync(modulePath)], cases, evidence.fragments)
+  const page = new Page(chrome.client, sessionId)
+  await page.enable()
+  await page.goto(origin + '/probe')
+  const { values, observed, ...report } = await callPageFunction(chrome.client, sessionId, probe,
+    [...readFileSync(modulePath)], cases, evidence.fragments, batch)
   assert.deepEqual(values, expected, 'browser WASM vs evidence')
+  assert.deepEqual(observed, predictions, 'browser WASM vs application clock')
+  assert.equal(report.timing.resident.checksum, report.timing.js.checksum)
+  assert.equal(report.timing.copied.checksum, report.timing.js.checksum)
   assert.equal(report.wasm.checksum, report.js.checksum)
-  console.log(JSON.stringify({ passed: values.length, ...report }, null, 2))
+  console.log(JSON.stringify({ passed: values.length, clockChecks: observed.length, ...report }, null, 2))
 } finally {
-  await chrome.close()
+  await chrome?.close()
+  await server.close()
 }

@@ -12,6 +12,59 @@ from export_tank_camouflage import declared_path, load_catalog
 from wotb_sc2 import Sc2ParseError, read_sc2
 
 
+def declarations(scene):
+    """Count definitions once, before visibility, instance cloning or LOD filtering."""
+    fields = ("dataNodes", "emitters", "layers", "forces", "materials", "flags",
+              "textures", "scenarioNodes", "scenarioEvents", "scenarioFunctions", "links")
+    counts = {name: Counter() for name in fields}
+
+    def emitter(node, depth):
+        if node.get("clone"):
+            counts["links"]["emitterClone"] += 1
+            return
+        counts["emitters"][str(node.get("type", "?"))] += 1
+        for layer in node.get("layers", []):
+            counts["layers"][str(layer.get("layerType", "?"))] += 1
+            counts["links"]["nestedLayers"] += int(depth > 0)
+            counts["links"]["disabledLayers"] += int(bool(layer.get("isDisabled")))
+            counts["links"]["simplifiedForces"] += len(layer.get("simplifiedForces", []))
+            for force in layer.get("forces", []):
+                counts["forces"][str(force.get("forceType", "?"))] += 1
+            child = layer.get("innerEmitter")
+            if isinstance(child, dict):
+                emitter(child, depth + 1)
+
+    for node in scene.get("#dataNodes", []):
+        kind = node.get("##name", "?")
+        counts["dataNodes"][kind] += 1
+        if kind == "ParticleEmitterNode":
+            emitter(node, 0)
+        if kind == "NMaterial":
+            if "fxName" in node:
+                counts["materials"][node["fxName"]] += 1
+            if "parentMaterialKey" in node:
+                counts["links"]["parentMaterials"] += 1
+            counts["flags"].update(node.get("flags", {}).keys())
+            counts["textures"].update(node.get("textures", {}).keys())
+    for key, component in scene.get("#sceneComponents", {}).items():
+        if key == "count":
+            continue
+        if not isinstance(component, dict):
+            counts["links"]["unknownSceneComponents"] += 1
+            continue
+        for script in component.get("ssc.scripts", {}).values():
+            counts["links"]["scripts"] += 1
+            for definition in script.get("nodes", {}).values():
+                counts["scenarioNodes"][definition.get("type", "?")] += 1
+                counts["links"]["connections"] += len(definition.get("connections", {}))
+                for key, value in definition.get("node", {}).items():
+                    if key.endswith(".eventName"):
+                        counts["scenarioEvents"][str(value)] += 1
+                    if key.endswith(".functionName"):
+                        counts["scenarioFunctions"][str(value)] += 1
+    return counts
+
+
 def inspect_scene(path):
     try:
         scene = read_sc2(load_payload(path))
@@ -29,7 +82,8 @@ def inspect_scene(path):
                         actions[f"{row.get('act.event', '?')}/{row['act.type']}"] += 1
             elif kind == "RenderComponent":
                 batches += len(component.get("rc.renderObj", {}).get("ro.batches", {}))
-    return {"components": components, "event/type": actions, "batches": batches}
+    return {"components": components, "event/type": actions, "batches": batches,
+            "declarations": declarations(scene)}
 
 
 def inventory(data, workers):
@@ -97,11 +151,14 @@ def compare(source, release):
             "requested": len(paths), "missing": sorted(paths - source["scenes"].keys()),
             "parsed": sum("error" not in row for row in rows),
             "batches": sum(row.get("batches", 0) for row in rows),
-            "components": Counter(), "event/type": Counter(),
+            "components": Counter(), "event/type": Counter(), "declarations": {},
+            "unscannedDeclarations": sum("error" not in row and "declarations" not in row for row in rows),
         }
         for row in rows:
             for key in ("components", "event/type"):
                 summary[name][key].update(row.get(key, {}))
+            for key, counts in row.get("declarations", {}).items():
+                summary[name]["declarations"].setdefault(key, Counter()).update(counts)
 
     previews = {}
     for group, assets in (

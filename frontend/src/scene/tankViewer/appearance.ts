@@ -8,6 +8,7 @@ export type CamoChoice = CosmeticChoice & {
   presets?: Record<string, { preview: {
     file?: string
     error?: string
+    partial?: boolean
     states?: Partial<Record<AttachmentState, { scene: number; partial?: boolean }>>
   } }>
 }

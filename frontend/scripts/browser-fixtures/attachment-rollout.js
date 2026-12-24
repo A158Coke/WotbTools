@@ -1,8 +1,9 @@
 import * as THREE from 'three'
+import { makeWindNoiseTexture } from '../../src/scene/particleWindNoise.ts'
 import { disposeObject3D } from '../../src/scene/materialDispose.ts'
 import { createAppearanceScene } from '../../src/scene/tankViewer/appearanceScene.ts'
 import { stripePlan } from '../../src/scene/tankViewer/attachmentStripeContract.ts'
-import { nestedRateCounts } from '../../src/scene/playback/ambientParticleSchema.ts'
+import { comparePixels, measureParticleLayers, verifyPulses } from './particle-submission.js'
 
 function instance(sample) {
   const scene = new THREE.Scene()
@@ -13,9 +14,11 @@ function instance(sample) {
   scene.add(tank, new THREE.HemisphereLight(0xffffff, 0xffffff, 1))
   const host = createAppearanceScene({
     getScene: () => scene, getTank: () => tank, getTankId: () => 1,
-    paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: root => disposeObject3D(root),
+    paintAllowed: () => true, garageAllowed: () => !!sample.garage, disposeDetachedModel: disposeObject3D,
   })
-  const select = () => sample.preset ? host.select({
+  const select = () => sample.garage ? host.select({
+    tankId: 1, garage: sample.garage, attachment: null, paint: null,
+  }) : sample.preset ? host.select({
     tankId: 1, garage: null, attachment: null, paintState: sample.state,
     paint: { key: 'probe', names: {}, kind: [], presets: { 1: { preview: sample.preset } } },
   }) : host.select({
@@ -101,91 +104,6 @@ async function compareHistory(renderer, sample, reference, camera, label) {
 }
 
 // Rate layers can produce more than one mesh (one per enabled orientation).
-// Submission measures the first color pass, not non-transparent pixel coverage.
-function hidden(mesh) {
-  for (let parent = mesh; parent; parent = parent.parent) if (!parent.visible) return true
-  return false
-}
-
-function observeRateMesh(mesh, counts) {
-  counts.built++
-  if (mesh.userData.nestedRate) {
-    counts.nested++
-    counts.children += mesh.geometry.instanceCount
-  }
-  if (hidden(mesh)) counts.hidden++
-  mesh.onAfterRender = (_renderer, scene) => {
-    if (!scene.overrideMaterial) counts.submitted++
-  }
-}
-
-function measureRateLayers(model) {
-  const counts = { expected: 0, built: 0, hidden: 0, submitted: 0, nested: 0, children: 0, invalid: 0 }
-  model.traverse(node => {
-    const { ambientParticles, wotbNestedRates } = node.userData
-    if (!ambientParticles && wotbNestedRates === undefined) return
-    const nested = nestedRateCounts(wotbNestedRates)
-    counts.expected += nested.expected
-    counts.invalid += nested.invalid
-    for (const row of ambientParticles ?? []) {
-      counts.expected += [1, 2, 4, 8].filter(bit => (row.orientation ?? 1) & bit).length
-    }
-    for (const group of node.children) {
-      if (group.name !== 'AmbientParticles') continue
-      for (const mesh of group.children) observeRateMesh(mesh, counts)
-    }
-  })
-  return counts
-}
-
-// Isolate actual nested draws from simultaneous body animation and other
-// particles. Read back a live frame, rewind across the end, then reproduce it.
-function hasRibbonAlpha(mesh) {
-  if (hidden(mesh)) return false
-  const { index, attributes, drawRange } = mesh.geometry
-  for (let i = 0; i < drawRange.count; i++) {
-    if (attributes.ribbonColor.getW(index.array[i]) > 0) return true
-  }
-  return false
-}
-
-function comparePixels(renderer, view, camera, label, layers, times, jointHead = false) {
-  const gl = renderer.getContext()
-  function frame(t, enabled) {
-    view.host.show(t)
-    for (const layer of layers) layer.visible = enabled
-    view.host.renderScene(renderer, camera)
-    const buffer = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4)
-    gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, buffer)
-    return buffer
-  }
-  let changed = 0
-  const transparent = []
-  for (const [time, focus] of times) {
-    view.host.show(time)
-    view.scene.updateMatrixWorld(true)
-    const point = focus()
-    const eye = new THREE.Vector3(0.6, 0.4, 1.2)
-    const lod = layers[0].material.uniforms?.uLodMask?.value.toArray()
-    const level = lod?.indexOf(1) ?? -1
-    if (level > 0) eye.setLength(layers[0].material.uniforms.uLodDistances.value.getComponent(level - 1) + eye.length())
-    camera.position.copy(point).add(eye)
-    camera.lookAt(point)
-    camera.updateMatrixWorld()
-    const without = frame(time, false)
-    const live = frame(time, true)
-    frame(time + 10, true)
-    const replay = frame(time, true)
-    if (live.some((v, i) => v !== replay[i])) throw new Error('嵌套粒子倒带后像素不一致 ' + label)
-    const contributed = live.some((v, i) => v !== without[i])
-    if (jointHead && !layers.some(hasRibbonAlpha)) {
-      if (contributed) throw new Error('全透明条带改变了颜色缓冲 ' + label)
-      transparent.push(time)
-    } else if (contributed) changed++
-  }
-  return { label, samples: times.size - transparent.length, changed, ...(jointHead ? { transparent } : {}) }
-}
-
 function verifyNested(renderer, view, camera, label) {
   const groups = new Map()
   view.scene.traverse(node => {
@@ -353,36 +271,92 @@ function verifyFades(renderer, view, camera, bases, label) {
   return { ...check, batches: bases.size, checks: sequence.length * 2 }
 }
 
+function verifyGarage(renderer, view, camera, model, sample) {
+  const { host, scene } = view
+  const { id, anchor } = sample.garage
+  if (model.userData.garageId !== id) throw new Error('车库身份不符 ' + id)
+  const origin = new THREE.Vector3().fromArray(anchor.translation).applyMatrix4(model.matrixWorld)
+  if (origin.length() > 1e-5) throw new Error('车辆出生点未对齐 ' + id)
+  const moving = []
+  model.traverse(node => {
+    if (node.isMesh && node.userData.mapMotion) moving.push(node)
+  })
+  const drawn = new Set()
+  for (const mesh of moving) mesh.onAfterRender = (_, pass) => {
+    if (!pass.overrideMaterial) drawn.add(mesh)
+  }
+  let checks = 0
+  for (const { at, poses } of [...sample.frames, ...sample.frames.toReversed()]) {
+    host.show(at)
+    for (const [name, prop, expected] of poses) {
+      const actual = model.getObjectByName(name)?.[prop]?.toArray()
+      const close = sign => expected.every((x, i) => Math.abs(sign * actual[i] - x) <= 2e-5 * Math.max(1, Math.abs(x)))
+      if (!actual || !(close(1) || (prop === 'quaternion' && close(-1)))) {
+        throw new Error(`车库关节姿态不符 ${id}/${name}.${prop} @ ${at} ${actual} / ${expected}`)
+      }
+      checks++
+    }
+  }
+  const gl = renderer.getContext()
+  function pixels(t) {
+    host.show(t)
+    host.renderScene(renderer, camera)
+    const data = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4)
+    gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, data)
+    return data
+  }
+  camera.position.set(4, 2, 4)
+  camera.lookAt(0, 1, 0)
+  const first = pixels(1.5)
+  const later = pixels(7.25)
+  camera.position.x *= -1
+  host.renderScene(renderer, camera)
+  camera.position.x *= -1
+  const repeat = pixels(1.5)
+  if (first.some((v, i) => v !== repeat[i])) throw new Error('车库倒带像素不一致 ' + id)
+  return { id, checks, moving: moving.length, submitted: drawn.size, changed: first.some((v, i) => v !== later[i]) }
+}
+
+function mountedModel(sample, scene, result, label) {
+  const layer = scene.children[2]
+  const single = sample.preset || sample.garage
+  const model = single || sample.assembly ? layer : layer?.children[0]?.children[0]
+  const status = sample.garage ? result.garage : sample.preset ? result.paint : result.attachment
+  if (status === 'error' || !model || scene.children.length !== 3 || (!single && layer.children.length !== (sample.assembly?.length ?? 1))) {
+    throw new Error('挂载失败或出现多个挂件 ' + label)
+  }
+  if (!single && !sample.assembly && JSON.stringify(model.userData.wotbPreviewAnimations) !== JSON.stringify(sample.clips)) {
+    throw new Error('动画归属不一致 ' + label)
+  }
+  return { model, status }
+}
+
 async function renderPart(renderer, sample) {
   const view = instance(sample)
   const { host, scene } = view
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 150)
-  const { file, state, clips } = sample
+  const { file, state } = sample
   const label = file + '#' + (sample.scene ?? 'default')
   try {
     const result = await view.select()
     const bases = fadeBases(scene)
     host.show(0)
     scene.updateMatrixWorld(true)
-    const layer = scene.children[2]
-    const model = sample.preset || sample.assembly ? layer : layer?.children[0]?.children[0]
-    const status = sample.preset ? result.paint : result.attachment
-    if (status === 'error' || !model || scene.children.length !== 3 || (!sample.preset && layer.children.length !== (sample.assembly?.length ?? 1))) {
-      throw new Error('挂载失败或出现多个挂件 ' + label)
-    }
-    if (!sample.preset && !sample.assembly && JSON.stringify(model.userData.wotbPreviewAnimations) !== JSON.stringify(clips)) {
-      throw new Error('动画归属不一致 ' + label)
-    }
+    const { model, status } = mountedModel(sample, scene, result, label)
     const bounds = new THREE.Box3().setFromObject(model)
     const center = bounds.getCenter(new THREE.Vector3())
     const span = Math.max(0.5, bounds.getSize(new THREE.Vector3()).length())
     camera.position.copy(center).addScaledVector(new THREE.Vector3(1, 0.5, 1), span * 1.3)
     camera.lookAt(center)
+    camera.far = host.garageFarPlane(camera, camera.far) * 1.01
+    camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
-    const rates = measureRateLayers(model)
+    const { rates, sprites, meshes, pulses } = measureParticleLayers(model)
     host.renderScene(renderer, camera)
-    const firstFrame = { ...rates }
+    const firstFrame = { rates: { ...rates }, sprites: { ...sprites }, meshes: { ...meshes } }
     const draws = renderer.info.render.calls
+    const garage = sample.garage ? verifyGarage(renderer, view, camera, model, sample) : undefined
+    const pulseReads = verifyPulses(renderer, view, camera, label, pulses)
     const fades = verifyFades(renderer, view, camera, bases, label)
     const switches = verifySwitches(host, model, label)
     const nested = rates.nested ? verifyNested(renderer, view, camera, label) : undefined
@@ -398,7 +372,7 @@ async function renderPart(renderer, sample) {
     }
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
     return { file, state, scene: sample.scene, partial: status === 'unsupported',
-      draws, fades, history, nested, paths, sockets, switches, rates: firstFrame }
+      draws, fades, history, nested, paths, sockets, switches, ...firstFrame, pulseReads, garage }
   } finally {
     host.dispose()
     if (scene.children.length !== 2) throw new Error('卸载后仍有残留 ' + label)
@@ -409,7 +383,13 @@ export async function renderPreviews(samples) {
   const renderer = new THREE.WebGLRenderer({ antialias: false })
   renderer.setSize(128, 128)
   const results = []
+  const wind = makeWindNoiseTexture()
+  let windDisposals = 0
+  const disposed = () => { windDisposals++ }
+  wind.addEventListener('dispose', disposed)
   try {
+    // The shared wind table belongs to the renderer lifetime, not to any GLB.
+    renderer.initTexture(wind)
     // Populate the renderer's shared DFG lookup texture before measuring
     // per-model allocations. The probe mesh itself owns no retained resources.
     const warmup = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
@@ -420,12 +400,15 @@ export async function renderPreviews(samples) {
     for (const sample of samples) {
       const { textures, geometries } = renderer.info.memory
       results.push(await renderPart(renderer, sample))
-      if (textures !== renderer.info.memory.textures || geometries !== renderer.info.memory.geometries) {
-        throw new Error('卸载后纹理或几何体计数未恢复 ' + sample.file)
+      if (windDisposals) throw new Error('卸载模型误释放共享风场纹理 ' + sample.file)
+      const memory = renderer.info.memory
+      if (textures !== memory.textures || geometries !== memory.geometries) {
+        throw new Error(`卸载后资源计数未恢复 ${sample.file} 纹理 ${textures}→${memory.textures} 几何 ${geometries}→${memory.geometries}`)
       }
     }
     return results
   } finally {
+    wind.removeEventListener('dispose', disposed)
     renderer.dispose()
     renderer.forceContextLoss()
   }
