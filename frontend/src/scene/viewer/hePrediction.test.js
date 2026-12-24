@@ -149,6 +149,53 @@ describe('HE first-contact field', () => {
     expect(Math.max(...endsFor(1))).toBeGreaterThanOrEqual(200)
   })
 
+  it('never downgrades valued vertices on camera-only refinement restarts', () => {
+    const queue = []
+    let worker
+    vi.stubGlobal('Worker', class {
+      constructor() { worker = this }
+      postMessage(m) { queue.push(structuredClone(m)) }
+      terminate = vi.fn()
+    })
+    const p = plate('hull', 110)
+    const view = createHePredictionView([p.mesh], true)
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.z = 5
+    camera.updateMatrixWorld()
+    const frame = { camera, ...shell, plane: null, grid: null, penetration: 60, caliber: 100, normalization: 0 }
+    const attr = view.scene.children[0].geometry.getAttribute('heSample')
+    frame.grid = buildRicochetGrid(buildPack([p]))
+    frame.grid.textures = { nonCloneable: () => {} }
+    view.update(frame)
+    const first = queue[queue.length - 1]
+    expect(first.input).not.toBeUndefined()
+    const reply = (epoch, ids, value) => worker.onmessage({ data: { epoch, ids, values: ids.map(() => value), end: 800, done: true } })
+    reply(first.epoch, [0], .8)
+    expect(attr.getX(0)).toBeCloseTo(.8)
+    camera.position.x = 2
+    camera.updateMatrixWorld()
+    view.update(frame)
+    const camSend = queue[queue.length - 1]
+    expect(camSend.input).toBeUndefined()
+    // 相机-only 重启的粗值不得覆盖已收敛值
+    reply(camSend.epoch, [0], .3)
+    expect(attr.getX(0)).toBeCloseTo(.8)
+    // 更高估计照常上移
+    reply(camSend.epoch, [0], .9)
+    expect(attr.getX(0)).toBeCloseTo(.9)
+    // 未采样顶点（y=0）接受首个负值估计（深棕），不落回透明
+    camera.position.y = 1
+    camera.updateMatrixWorld()
+    view.update(frame)
+    const next = queue[queue.length - 1]
+    reply(next.epoch, [1], -.2)
+    let found = false
+    const arr = attr.array
+    for (let i = 0; i < arr.length; i += 2) if (Math.abs(arr[i] + .2) < 1e-6 && arr[i + 1] === 1) found = true
+    expect(found).toBe(true)
+    view.dispose()
+  })
+
   it('keeps face boundaries, subdivides large plates and draws unbacked modules with depth', () => {
     for (const section of ['hull','spaced','gunBarrel','chassis']) {
       const { mesh } = plate(section, 80)

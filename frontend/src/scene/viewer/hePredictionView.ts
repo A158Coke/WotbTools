@@ -101,14 +101,22 @@ export function createHePredictionView(sources: THREE.Mesh[], mobile: boolean) {
     for (const s of surfaces) s.uniforms.unavailable.value = true
   }
 
+  // 在途发送的回写是否走单调上移：携带新输入的发送对应 changed 后的零填充
+  // 首轮（直接写入，负值也要落盘）；仅相机变化的重启不携带输入，其 12/200 方向
+  // 粗值绝不能覆盖已收敛的高方向值——否则每次轻转相机都会把场打暗数秒再慢慢
+  // 恢复（实测 15° 后 1.5–4s 均值 −24%、零值顶点 +1.8k）。
+  let monotoneReplies = false
+
   function send() {
     if (!nextCamera || failed || disposed) return
     submitted.setFromMatrixPosition(nextCamera.matrixWorld)
     submittedProjection.copy(projection)
     const deferred: number[] = []
     const order = visiblePoints(world, triangles, sides, projection, latestClip, mobile ? 144 : 224, deferred)
+    const carriesInput = nextInput !== undefined
     const work: Work = { epoch: ++epoch, mobile, order, deferred: Uint32Array.from(deferred),
       eye: submitted.toArray(), input: nextInput }
+    monotoneReplies = !carriesInput
     sentEpoch = epoch
     nextInput = undefined
     nextCamera = undefined
@@ -123,7 +131,14 @@ export function createHePredictionView(sources: THREE.Mesh[], mobile: boolean) {
           if (data.epoch !== epoch) { busy = false; send(); return }
           data.ids.forEach((id, i) => {
             const { surface, offsets } = targets[id]
-            for (const vertex of offsets) surface.splash.setXY(vertex, data.values[i], 1)
+            const values = surface.splash.array as Float32Array
+            for (const vertex of offsets) {
+              const v = data.values[i]
+              // 单调上移只约束已有值的顶点（y>0）；未采样顶点（y=0）任何首个
+              // 估计都直接落盘，保持负伤害点显示为深棕而非透明。
+              if (monotoneReplies && values[vertex * 2 + 1] > 0 && values[vertex * 2] > v) continue
+              surface.splash.setXY(vertex, v, 1)
+            }
             surface.splash.needsUpdate = true
           })
           // Finish a coherent coarse view during orbit. Interrupt expensive
