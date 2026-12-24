@@ -21,7 +21,7 @@ function sceneDoc() {
   }
 }
 
-function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPartial } = {}) {
+function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPartial, shared } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'attachment-rollout-'))
   roots.push(root)
   const candidate = join(root, 'candidate')
@@ -34,13 +34,10 @@ function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPa
   }
   function index(file, selectors, partial, placementFlag) {
     const part = { file, slot: 'slot', anchor: null, source: 'example.sc2', matrix: Array(16).fill(0), states: selectors, partial }
-    return { schema: 1, gameVersion: 'fixture', items: [{ key: 'prop', placements: { 1: { parts: [part], partial: placementFlag } } }] }
+    const parts = shared ? shared.map(slot => ({ ...part, slot, partial: slot === 'A' })) : [part]
+    return { schema: 1, gameVersion: 'fixture', items: [{ key: 'prop', placements: { 1: { parts, partial: placementFlag } } }] }
   }
-  const legacy = index('parts/old.glb', legacyStatic ? undefined : { battle: { file: 'parts/old.glb' } }, legacyPartial)
-  const manifest = write(root, 'manifest.json', { files: [
-    write(root, 'attachments/index.json', legacy), { path: 'attachments/parts/old.glb' },
-  ] })
-  write(root, 'version.json', { release: 'previous', manifest_sha256: manifest.sha256 })
+  const legacy = index('parts/old.glb', shared ? { battle: { scene: 0 }, shoot: { scene: 1, partial: false } } : legacyStatic ? undefined : { battle: { file: 'parts/old.glb' } }, legacyPartial)
   const json = Buffer.from(JSON.stringify(sceneDoc()))
   const glb = Buffer.alloc(20 + Math.ceil(json.length / 4) * 4, 32)
   glb.write('glTF')
@@ -49,6 +46,12 @@ function fixture(states, { legacyStatic, legacyPartial, partPartial, placementPa
   glb.writeUInt32LE(glb.length - 20, 12)
   glb.write('JSON', 16)
   json.copy(glb, 20)
+  mkdirSync(join(root, 'attachments/parts'))
+  const manifest = write(root, 'manifest.json', { files: [
+    write(root, 'attachments/index.json', legacy),
+    shared ? write(root, 'attachments/parts/old.glb', glb) : { path: 'attachments/parts/old.glb' },
+  ] })
+  write(root, 'version.json', { release: 'previous', manifest_sha256: manifest.sha256 })
   write(candidate, 'inventory.json', { files: [
     write(candidate, 'index.json', index('parts/next.glb', states, partPartial, placementPartial)), write(candidate, 'parts/next.glb', glb),
   ] })
@@ -67,7 +70,6 @@ it('checks the rollback manifest and every scene of a consolidated replacement',
   })
   // Index-only checks allow a manifest without local rollback binaries.
   // Comparing both renderers must validate the old bytes before opening Chrome.
-  mkdirSync(join(root, 'attachments/parts'))
   writeFileSync(join(root, 'attachments/parts/old.glb'), 'wrong rollback')
   await expect(verifyRollout(root, candidate, 'both')).rejects.toThrow('Inventory mismatch')
   writeFileSync(join(candidate, 'parts/next.glb'), 'wrong file')
@@ -216,4 +218,25 @@ it('requires review for undeclared or unaccounted runtime limitations even with 
   const inherited = await verifyRollout(root, candidate, true)
   expect(inherited.status).toBe('compatible')
   expect(inherited.rendering.partialScenes).toEqual(partialScenes)
+})
+
+it.each(['AB', 'BA'])('audits every registration of the same scene in order %s', async order => {
+  const { root, candidate } = fixture({ battle: { scene: 0 }, shoot: { scene: 1, partial: false } },
+    { shared: [...order] })
+  const response = file => ({
+    partial: 1, noDraw: [], missingRates: [], nested: [], paths: [], history: [],
+    partialScenes: [{ file, scene: 0, state: 'battle' }],
+  })
+  render.mockResolvedValueOnce(response('parts/old.glb')).mockResolvedValueOnce(response('parts/next.glb'))
+  const report = await verifyRollout(root, candidate, 'both')
+  expect(report.status).toBe('review')
+  expect(report.newPartial).toEqual({})
+  expect(report.addedPartial).toEqual({})
+  expect(render.mock.lastCall[0]).toHaveLength(2)
+  const [scene] = report.runtime.scenes
+  expect(scene.references).toBe(2)
+  expect(scene.registrations.find(r => r.slot === 'A')).toMatchObject({ declared: true, review: false })
+  expect(scene.registrations.find(r => r.slot === 'B')).toMatchObject({
+    declared: false, review: true, rollback: { file: 'parts/old.glb', partial: true, declared: false },
+  })
 })

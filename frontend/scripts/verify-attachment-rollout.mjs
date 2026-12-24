@@ -118,7 +118,19 @@ export function verifySceneBindings(doc, references) {
   return { scenes: scenes.length, clips: clips.length, motion }
 }
 
-function inspectPart(part, files) {
+function registerReference(entries, scene, { id, part, state, variant }) {
+  if (!entries.has(scene)) entries.set(scene, { part, state, references: [] })
+  const sample = entries.get(scene)
+  // One physical draw, many declarations. A known partial on one mount
+  // must not mask actual execution on another, complete registration.
+  if (attachmentPartial([sample.part], sample.state) && !attachmentPartial([part], state)) {
+    sample.part = part
+    sample.state = state
+  }
+  sample.references.push({ id, state, variant })
+}
+
+function inspectPart(part, files, id) {
   assert(Array.isArray(part.matrix) && part.matrix.length === 16 && part.matrix.every(Number.isFinite), 'Invalid mount matrix')
   const states = part.states === undefined ? [undefined] : Object.keys(part.states)
   assert(states.length, 'Empty state declaration')
@@ -126,11 +138,11 @@ function inspectPart(part, files) {
     assert(state === undefined || ATTACHMENT_STATES.includes(state), `Unsupported preview state: ${state}`)
     const options = attachmentOptions(part, state)
     assert(options.length, `Ambiguous or invalid preview entry: ${part.file} / ${state}`)
-    for (const { file, scene } of options) {
+    for (const [variant, { file, scene }] of options.entries()) {
       cosmeticPath('attachments', file)
       if (!files.has(file)) files.set(file, new Map())
       const entries = files.get(file)
-      if (!entries.has(scene)) entries.set(scene, { part, state })
+      registerReference(entries, scene, { id, part, state, variant })
     }
   }
 }
@@ -155,7 +167,7 @@ function catalogue(index) {
       for (const part of parts) {
         const id = JSON.stringify([key, tank, part.slot, part.anchor])
         assert(!mounts.has(id), `Duplicate slot: ${id}`)
-        inspectPart(part, files)
+        inspectPart(part, files, id)
         mounts.set(id, { key, tank, parts, part, choices, partial: placement.partial })
       }
     }
@@ -297,36 +309,40 @@ async function renderPackage(samples, mounts, readFile) {
 
 const sceneKey = ({ file, scene }) => JSON.stringify([file, scene ?? null])
 
-function baselineFor(sample, previous, rolledBack) {
-  const prior = previous.get(sample.part)
-  if (!prior) return null
-  const index = attachmentOptions(sample.part, sample.state).findIndex(row => sceneKey(row) === sceneKey(sample))
-  const asset = attachmentOptions(prior.part, sample.state)[index]
-  if (!asset) return null
-  return {
+function runtimeRegistration(reference, before, after, rolledBack) {
+  const { id, state, variant } = reference
+  const { part, key, tank } = after.mounts.get(id)
+  const prior = before.mounts.get(id)
+  const asset = prior && attachmentOptions(prior.part, state)[variant]
+  const rollback = asset ? {
     ...asset,
-    declared: attachmentPartial([prior.part], sample.state, prior.partial),
+    declared: attachmentPartial([prior.part], state),
     partial: rolledBack?.has(sceneKey(asset)) ?? null,
-  }
+  } : null
+  const declared = attachmentPartial([part], state)
+  const review = !declared || !rollback?.declared || rollback.partial === false
+  return { tank, record: { key, slot: part.slot, anchor: part.anchor, state, variant, declared, rollback, review } }
 }
 
-function compareRuntime(rendering, rollback, samples, before, after) {
+function runtimeScene(row, before, after, rolledBack) {
+  const sample = after.files.get(row.file)?.get(row.scene ?? undefined)
+  assert(sample && row.state === sample.state, 'Unknown runtime scene')
+  const groups = new Map()
+  for (const reference of sample.references) {
+    const { tank, record } = runtimeRegistration(reference, before, after, rolledBack)
+    const signature = JSON.stringify(record)
+    if (!groups.has(signature)) groups.set(signature, { ...record, tanks: [] })
+    groups.get(signature).tanks.push(tank)
+  }
+  const registrations = [...groups.values()]
+  return { ...row, references: sample.references.length, registrations, review: registrations.some(r => r.review) }
+}
+
+function compareRuntime(rendering, rollback, before, after) {
   if (!rendering) return
-  const previous = new Map()
-  for (const [key, mount] of after.mounts) previous.set(mount.part, before.mounts.get(key))
-  const tested = new Map(samples.map(sample => [sceneKey(sample), sample]))
   const limited = rendering.partialScenes ?? []
   const rolledBack = rollback ? new Set((rollback.partialScenes ?? []).map(sceneKey)) : undefined
-  const scenes = limited.map(row => {
-    const sample = tested.get(sceneKey(row))
-    assert(sample && row.state === sample.state, 'Unknown runtime scene')
-    const prior = baselineFor(sample, previous, rolledBack)
-    // The isolated browser fixture selects just this part, without the
-    // containing placement's flag. An undeclared limitation always matters.
-    const declared = attachmentPartial([sample.part], sample.state)
-    const review = !declared || !prior?.declared || prior.partial === false
-    return { ...row, declared, rollback: prior, review }
-  })
+  const scenes = limited.map(row => runtimeScene(row, before, after, rolledBack))
   const unaccounted = (rendering.partial ?? 0) !== new Set(limited.map(sceneKey)).size
     || !!rollback && (rollback.partial ?? 0) !== rolledBack.size
   return { scenes, unaccounted, review: unaccounted || scenes.some(row => row.review) }
@@ -358,7 +374,7 @@ export async function verifyRollout(baseline, candidate, browser = false) {
     if (prior) rollbackRendering = await renderPackage(prior.samples, before.mounts, readPrevious)
     rendering = await renderPackage(samples, after.mounts, pack.verified)
   }
-  const runtime = compareRuntime(rendering, rollbackRendering, samples, before, after)
+  const runtime = compareRuntime(rendering, rollbackRendering, before, after)
   const limited = Object.keys(newPartial).length || Object.keys(addedPartial).length || runtime?.review
   return {
     status: limited || [rendering, rollbackRendering].some(missingDraws) ? 'review' : 'compatible',
