@@ -29,6 +29,10 @@ self.onmessage = ({ data }: MessageEvent<Work>) => {
     { points: order, from: 12, end: preview },
     { points: data.deferred, from: 0, end: 12 },
     { points: order, from: preview, end: 200 },
+    // 薄面/被遮挡 fallback 点同样要爬满精化梯子：12 方向粗值在真实车体上会系统性
+    // 偏低（实测背板 v12=0 vs v800=0.58 满刻度），且相机不动就永远停在粗值——
+    // 用户看到"刚加载一套着色、转一下变另一套"。200 方向与精化值差距 <0.3% 满刻度。
+    { points: data.deferred, from: 12, end: 200 },
     { points: order, from: 200, end: 800 },
   ]
   let pass = 0, offset = 0

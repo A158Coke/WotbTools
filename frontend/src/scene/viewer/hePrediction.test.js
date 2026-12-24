@@ -100,6 +100,55 @@ describe('HE first-contact field', () => {
     }
   })
 
+  it('walks deferred fallback points up the same refinement ladder as visible points', async () => {
+    // 薄面/被遮挡点此前停在 12 方向粗值且相机不动就不再刷新：车体背板等位置
+    // 实测 v12=0 vs v200=0.58 满刻度，加载后是深棕、轻转相机才跳成正确橙色。
+    const posted = []
+    class FakePort {
+      constructor() { this.onmessage = null }
+      postMessage(m) { queueMicrotask(() => this.onmessage?.({ data: m })) }
+    }
+    vi.stubGlobal('self', { postMessage: m => posted.push(m), onmessage: null })
+    vi.stubGlobal('MessageChannel', class {
+      constructor() {
+        this.port1 = new FakePort()
+        this.port2 = new FakePort()
+        this.port2.postMessage = m => queueMicrotask(() => this.port1.onmessage?.({ data: m }))
+      }
+    })
+    const worker = await import('./hePrediction.worker.js')
+    void worker
+    const pack = buildPack([
+      plate('gunBarrel', 35, .1), plate('spaced', 22), plate('hull', 105, -.2),
+      (() => {
+        const box = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1, 6))
+        box.position.set(0, .9, 0)
+        box.updateMatrixWorld()
+        return { mesh: box, section: 'turret', thickness: 150, variant: null }
+      })(),
+    ])
+    const grid = buildRicochetGrid(pack)
+    expect(grid.ok).toBe(true)
+    const input = {
+      grid, clip: null, damage: 600, explosionRadius: 3, liningFactor: 1.04,
+      points: new Float32Array([0, 2.26, -.6, 0, 1.2, -3.1]),
+    }
+    // id 0 = 首触命中点（order）；id 1 = 薄面 fallback 点（deferred）
+    const work = { epoch: 1, input, eye: [-5, 3, 6], order: Uint32Array.from([0]),
+      deferred: Uint32Array.from([1]), mobile: false }
+    self.onmessage({ data: work })
+    for (let i = 0; i < 200 && !posted.some(m => m.done); i++) {
+      await new Promise(resolve => setTimeout(resolve, 1))
+    }
+    const done = posted.find(m => m.done)
+    expect(done, 'worker ladder must finish').toBeTruthy()
+    expect(done.epoch).toBe(1)
+    const endsFor = id => posted.filter(m => m.ids.includes(id)).map(m => m.end)
+    expect(Math.max(...endsFor(0))).toBe(800)
+    // 回归锁：fallback 点必须精化到 ≥200 方向；旧实现只给 12 方向粗值。
+    expect(Math.max(...endsFor(1))).toBeGreaterThanOrEqual(200)
+  })
+
   it('keeps face boundaries, subdivides large plates and draws unbacked modules with depth', () => {
     for (const section of ['hull','spaced','gunBarrel','chassis']) {
       const { mesh } = plate(section, 80)
