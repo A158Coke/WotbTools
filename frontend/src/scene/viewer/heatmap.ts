@@ -6,7 +6,7 @@ import {
 } from './armorPlateModel.js'
 import { createHeatmapMaterialDisposal } from './heatmapMaterialDisposal.js'
 import { createHeSplashVisual } from './heSplashVisual.js'
-import { createHePredictionOverlay } from './hePredictionView.js'
+import { createHePredictionOverlay } from './hePredictionOverlay.js'
 import { createHeatmapPasses } from './heatmapPasses.js'
 import { createHeatmapRicochet } from './heatmapRicochet.js'
 import { createSpacedSecondTargets } from './spacedSecondTargets.js'

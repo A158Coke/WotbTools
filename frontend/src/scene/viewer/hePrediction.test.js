@@ -8,7 +8,8 @@ import {
   RC_HE_DIRS, HE_PREVIEW_DIRS, HE_FIELD_COMMON, HE_FIELD_RAY_FRAG, HE_FIELD_REDUCE_FRAG,
   HE_FIELD_QUAD_VERT, heFieldDirections,
 } from './heSplashField.js'
-import { createHePredictionView, createHePredictionOverlay } from './hePredictionView.js'
+import { createHePredictionView } from './hePredictionView.js'
+import { createHePredictionOverlay } from './hePredictionOverlay.js'
 import { createHeatmapPasses } from './heatmapPasses.js'
 
 function plate(section, thickness, z = 0, facingNegZ = false) {
@@ -178,27 +179,26 @@ describe('HE first-contact field', () => {
     expect(HE_FIELD_COMMON).not.toContain('aiNormalCdf((')
     expect(HE_FIELD_COMMON).not.toContain('acos(')
     expect(HE_FIELD_COMMON).toContain('tEnd = min(tEnd, radius + RC_ADV_EPS);')
-    expect(HE_FIELD_COMMON).toContain('if (bestSec <= 2) {')
-    expect(HE_FIELD_COMMON).toContain('if (candSec <= 2) {')
-    expect(HE_FIELD_COMMON).toContain('heCubeHit(slot, sec, ro, rd, tFloor, hi, false, tHit)')
-    // 网格入口平面命中：命中下界与 DDA 入口距离 tStart 分离，且全局 t <= RC_TSKIP 才拒绝
-    expect(HE_FIELD_COMMON).toContain('float tFloor = RC_TSKIP;')
-    expect(HE_FIELD_COMMON).toContain('if (t <= RC_TSKIP || t > tHi) return false;')
-    expect(HE_FIELD_COMMON).toContain('if (includeLo ? (t < tLo) : (t <= tLo)) return false;')
-    // 同距离不同装甲层：按 [bestT, bestT+1e-6] 分组处理后才推进 tFloor，不再用 RC_ADV_EPS 跳过
-    expect(HE_FIELD_COMMON).toContain('float groupEnd = bestT + 1e-6;')
-    expect(HE_FIELD_COMMON).toContain('if (secondT <= groupEnd)')
-    expect(HE_FIELD_COMMON).toContain('heCubeHit(slot, sec, ro, rd, bestT, groupEnd, true, tHit)')
-    expect(HE_FIELD_COMMON).toContain('tFloor = groupEnd;')
-    expect(HE_FIELD_COMMON).toContain('(tHit > lastT || (tHit == lastT && e > lastE))')
-    expect(HE_FIELD_COMMON).not.toContain('tCur = bestT + RC_ADV_EPS')
-    // CPU raycastGridAll tMax = radius + 1e-4 与 computeHeSplash 半径守卫
-    expect(HE_FIELD_COMMON).toContain('tEnd = min(tEnd, radius + RC_ADV_EPS);')
-    expect(HE_FIELD_COMMON).toContain('if (!(lastDist < radius)) return;')
+    // 网格入口平面命中：严格下界只拒绝 t <= RC_TSKIP，不随 DDA 入口距离变化
+    expect(HE_FIELD_COMMON).toContain('if (t <= tLo || t > tHi) return false;')
+    expect(HE_FIELD_COMMON).toContain('heCubeHit(slot, sec, ro, rd, RC_TSKIP, tEnd, tHit)')
+    // 跨 cell 收集排序：不再使用局部 tFloor/groupEnd 推进跳过邻近 cell 的近距层；
+    // 同 t 稳定插入（相等保持遍历先后）与 CPU hits.sort 稳定排序一致
+    expect(HE_FIELD_COMMON).not.toContain('tFloor =')
+    expect(HE_FIELD_COMMON).not.toContain('groupEnd')
+    expect(HE_FIELD_COMMON).toContain('vec2 hit[HE_HIT_CAP];')
+    expect(HE_FIELD_COMMON).toContain('if (tHit < hit[j].x) { ins = j; break; }')
+    expect(HE_FIELD_COMMON).toContain('float tExit = min(min(tMax.x, tMax.y), tMax.z);')
+    expect(HE_FIELD_COMMON).toContain('if (!(tExit <= tEnd)) break;')
+    expect(HE_FIELD_COMMON).toContain('if (primaryT < 1e30 && tExit > primaryT + 1e-6) break;')
+    expect(HE_FIELD_COMMON).toContain('for (int i = 0; i < hitCount; i++) {')
+    // CPU computeHeSplash 半径守卫、首主装甲终止、同 section 1e-6 去重
+    expect(HE_FIELD_COMMON).toContain('if (!(lastDist < radius)) break;')
     expect(HE_FIELD_COMMON).toContain('sec == RC_SEC_GUN_BARREL')
-    expect(HE_FIELD_COMMON).toContain('abs(bestT - prevT) < 1e-6')
+    expect(HE_FIELD_COMMON).toContain('abs(tHit - prevT) < 1e-6')
+    expect(HE_FIELD_COMMON).toContain('if (sec <= 2) {')
     expect(HE_FIELD_COMMON).toContain('int budget = RC_BUDGET;')
-    expect(HE_FIELD_COMMON).toContain('RC_MAX_STEPS; s++')
+    expect(HE_FIELD_COMMON).toContain('s < RC_MAX_STEPS && !stop; s++')
     expect(HE_FIELD_COMMON).toContain('#define HE_ORIGIN_OFFSET 0.100000')
     expect(HE_FIELD_COMMON).toContain('#define HE_UPPER 1.250')
     expect(HE_FIELD_COMMON).toContain('#define HE_LOWER 0.750')
@@ -530,10 +530,10 @@ describe('HE first-contact field', () => {
     o5.overlay.releasePrediction()
   })
 
-  it('keeps GPU walk parity with click chain at grid entry plane, same-distance layers and close layers', () => {
+  it('keeps GPU walk parity with click chain at grid entry plane, same-distance/close layers and across cell boundaries', () => {
     // 参考实现：按 heSplashField.ts heSampleDir 的新算法（JS 镜像）在 grid 数据上单射线采样，
     // 与 CPU raycastGridAll → heLayersFromHits → computeHeSplash 对齐。
-    const triHit = (grid, slot, sec, ro, rd, tLo, tHi, includeLo, clip) => {
+    const triHit = (grid, slot, sec, ro, rd, tLo, tHi, clip) => {
       const { worldTrisData } = grid
       const b = slot * 12
       const ax = worldTrisData[b], ay = worldTrisData[b + 1], az = worldTrisData[b + 2]
@@ -558,8 +558,7 @@ describe('HE first-contact field', () => {
       const v = (rd.x * qvx + rd.y * qvy + rd.z * qvz) * inv
       if (v < 0 || u + v > 1) return null
       const t = (e2x * qvx + e2y * qvy + e2z * qvz) * inv
-      if (t <= RC.MIN_CONTINUATION_T || t > tHi) return null
-      if (includeLo ? t < tLo : t <= tLo) return null
+      if (t <= tLo || t > tHi) return null
       if (clip && sec === RC.SECTION.gunBarrel) {
         const cp = { x: ro.x + rd.x * t, y: ro.y + rd.y * t, z: ro.z + rd.z * t }
         if (clip.normal.x * cp.x + clip.normal.y * cp.y + clip.normal.z * cp.z + clip.constant < 0) return null
@@ -567,7 +566,9 @@ describe('HE first-contact field', () => {
       return t
     }
     const gpuWalk = (grid, ro, rd, radius, thickMul = 1, clip = null) => {
+      // 镜像 heSplashField.ts heSampleDir：跨 cell 收集命中 → 稳定升序 → 同 CPU 口径消费
       const { dims, cellSize, gridMin, cellsData, entriesData } = grid
+      const CAP = 24
       let armorSum = 0, distOut = radius, hitPrimary = 0
       const gMax = gridMin.map((v, i) => v + dims[i] * cellSize)
       const ginv = [1 / rd.x, 1 / rd.y, 1 / rd.z]
@@ -575,87 +576,74 @@ describe('HE first-contact field', () => {
       const gb = gMax.map((v, i) => (v - [ro.x, ro.y, ro.z][i]) * ginv[i])
       const gsm = ga.map((v, i) => Math.min(v, gb[i]))
       const gbg = ga.map((v, i) => Math.max(v, gb[i]))
-      let tEnd = Math.min(gbg[0], gbg[1], gbg[2], radius + RC.ADVANCE_EPSILON)
-      let tStart = Math.max(gsm[0], gsm[1], gsm[2])
+      const tEnd = Math.min(gbg[0], gbg[1], gbg[2], radius + RC.ADVANCE_EPSILON)
+      const tStart = Math.max(Math.max(gsm[0], gsm[1], gsm[2]), RC.MIN_CONTINUATION_T)
       if (tEnd <= RC.MIN_CONTINUATION_T || tStart >= tEnd) return { armorSum, distOut, hitPrimary }
-      tStart = Math.max(tStart, RC.MIN_CONTINUATION_T)
-      const p0 = { x: ro.x + rd.x * (tStart + RC.ADVANCE_EPSILON * 4), y: ro.y + rd.y * (tStart + RC.ADVANCE_EPSILON * 4), z: ro.z + rd.z * (tStart + RC.ADVANCE_EPSILON * 4) }
-      const cell = [0, 1, 2].map(i => Math.min(dims[i] - 1, Math.max(0, Math.floor(([p0.x, p0.y, p0.z][i] - gridMin[i]) / cellSize))))
+      const p0d = tStart + Math.min(1e-7, (tEnd - tStart) * 0.5)
+      const p0 = [ro.x + rd.x * p0d, ro.y + rd.y * p0d, ro.z + rd.z * p0d]
+      const cell = [0, 1, 2].map(i => Math.min(dims[i] - 1, Math.max(0, Math.floor((p0[i] - gridMin[i]) / cellSize))))
       const rdA = [rd.x, rd.y, rd.z]
       const stp = rdA.map(v => v > 0 ? 1 : v < 0 ? -1 : 0)
       const nb = [0, 1, 2].map(i => gridMin[i] + (cell[i] + Math.max(stp[i], 0)) * cellSize)
       const tMax = [0, 1, 2].map(i => stp[i] !== 0 ? (nb[i] - [ro.x, ro.y, ro.z][i]) / rdA[i] : 1e30)
       const tDelta = rdA.map(v => Math.abs(cellSize / v))
-      let tCur = tStart, tFloor = RC.MIN_CONTINUATION_T, lastDist = 0
-      let prevSec = -1, prevT = -1, layers = 0
-      for (let step = 0; step < RC.MAX_STEPS; step++) {
-        const tCell = Math.min(tMax[0], tMax[1], tMax[2])
-        const hi = Math.min(tCell + RC.ADVANCE_EPSILON, tEnd)
-        if (hi > tFloor) {
-          const ci = cell[0] + dims[0] * (cell[1] + dims[1] * cell[2])
-          const off = cellsData[ci * 4] | 0, cnt = cellsData[ci * 4 + 1] | 0
-          for (let l = 0; l < 16; l++) {
-            if (!(lastDist < radius)) return { armorSum, distOut, hitPrimary }
-            let bestT = 1e30, secondT = 1e30, bestE = -1, bestSec = 0, bestTh = 0
-            for (let e = 0; e < cnt; e++) {
-              const ei = (off + e) * 4
-              const slot = entriesData[ei] | 0, sec = entriesData[ei + 1] | 0
-              const tHit = triHit(grid, slot, sec, ro, rd, tFloor, hi, false, clip)
-              if (tHit == null) continue
-              if (bestE < 0 || tHit < bestT) {
-                secondT = Math.min(secondT, bestT)
-                bestT = tHit; bestE = e; bestSec = sec; bestTh = entriesData[ei + 2]
-              } else if (tHit < secondT) secondT = tHit
+      const entAt = ei => ({ slot: entriesData[ei * 4] | 0, sec: entriesData[ei * 4 + 1] | 0, th: entriesData[ei * 4 + 2] })
+      const hits = []
+      let primaryT = Infinity, budget = RC.FETCH_BUDGET, stop = false
+      for (let step = 0; step < RC.MAX_STEPS && !stop; step++) {
+        const ci = cell[0] + dims[0] * (cell[1] + dims[1] * cell[2])
+        const off = cellsData[ci * 4] | 0, cnt = cellsData[ci * 4 + 1] | 0
+        for (let e = 0; e < cnt; e++) {
+          if (--budget < 0) { stop = true; break }
+          const ei = off + e
+          const { slot, sec } = entAt(ei)
+          const tHit = triHit(grid, slot, sec, ro, rd, RC.MIN_CONTINUATION_T, tEnd, clip)
+          if (tHit == null) continue
+          if (hits.some(h => entAt(h.ei).slot === slot)) continue
+          if (sec <= RC.SECTION.gun && tHit < primaryT) primaryT = tHit
+          let ins = -1
+          if (hits.length < CAP) {
+            ins = hits.length
+            for (let j = 0; j < hits.length; j++) if (tHit < hits[j].t) { ins = j; break }
+            hits.splice(ins, 0, { t: tHit, ei })
+          } else if (tHit <= hits[CAP - 1].t) {
+            if (tHit < hits[0].t) ins = 0
+            else if (tHit < hits[CAP - 1].t) {
+              ins = CAP - 1
+              for (let j = 0; j < CAP - 1; j++) if (tHit < hits[j].t) { ins = j; break }
             }
-            if (bestE < 0) break
-            if (!(bestSec === prevSec && Math.abs(bestT - prevT) < 1e-6)) {
-              armorSum += bestTh * thickMul
-              prevSec = bestSec; prevT = bestT; lastDist = bestT
-              if (bestSec <= RC.SECTION.gun) { distOut = bestT; hitPrimary = 1; return { armorSum, distOut, hitPrimary } }
-              layers++
-              if (layers >= 16) return { armorSum, distOut, hitPrimary }
-            }
-            const groupEnd = bestT + 1e-6
-            if (secondT <= groupEnd) {
-              let lastT = bestT, lastE = bestE
-              for (let g = 0; g < 16; g++) {
-                let candT = 1e30, candE = -1, candSec = 0, candTh = 0
-                for (let e = 0; e < cnt; e++) {
-                  const ei = (off + e) * 4
-                  const slot = entriesData[ei] | 0, sec = entriesData[ei + 1] | 0
-                  const tHit = triHit(grid, slot, sec, ro, rd, bestT, groupEnd, true, clip)
-                  if (tHit == null) continue
-                  if (!(tHit > lastT || (tHit === lastT && e > lastE))) continue
-                  if (candE < 0 || tHit < candT) { candT = tHit; candE = e; candSec = sec; candTh = entriesData[ei + 2] }
-                }
-                if (candE < 0) break
-                lastT = candT; lastE = candE
-                if (!(lastDist < radius)) return { armorSum, distOut, hitPrimary }
-                if (candSec === prevSec && Math.abs(candT - prevT) < 1e-6) continue
-                armorSum += candTh * thickMul
-                prevSec = candSec; prevT = candT; lastDist = candT
-                if (candSec <= RC.SECTION.gun) { distOut = candT; hitPrimary = 1; return { armorSum, distOut, hitPrimary } }
-                layers++
-                if (layers >= 16) return { armorSum, distOut, hitPrimary }
-              }
-            }
-            tFloor = groupEnd
+            if (ins >= 0) { hits.splice(ins, 0, { t: tHit, ei }); hits.length = CAP }
           }
         }
-        if (tMax[0] <= tMax[1] && tMax[0] <= tMax[2]) { cell[0] += stp[0]; tCur = Math.max(tCur, tMax[0]); tMax[0] += tDelta[0] }
-        else if (tMax[1] <= tMax[2]) { cell[1] += stp[1]; tCur = Math.max(tCur, tMax[1]); tMax[1] += tDelta[1] }
-        else { cell[2] += stp[2]; tCur = Math.max(tCur, tMax[2]); tMax[2] += tDelta[2] }
-        if (cell[0] < 0 || cell[0] >= dims[0] || cell[1] < 0 || cell[1] >= dims[1] || cell[2] < 0 || cell[2] >= dims[2] || tCur >= tEnd) break
+        if (stop) break
+        const tExit = Math.min(tMax[0], tMax[1], tMax[2])
+        if (!(tExit <= tEnd)) break
+        if (tMax[0] <= tMax[1] && tMax[0] <= tMax[2]) { if (!stp[0]) break; cell[0] += stp[0]; tMax[0] += tDelta[0] }
+        else if (tMax[1] <= tMax[2]) { if (!stp[1]) break; cell[1] += stp[1]; tMax[1] += tDelta[1] }
+        else { if (!stp[2]) break; cell[2] += stp[2]; tMax[2] += tDelta[2] }
+        if (cell[0] < 0 || cell[0] >= dims[0] || cell[1] < 0 || cell[1] >= dims[1] || cell[2] < 0 || cell[2] >= dims[2]) break
+        if (primaryT < Infinity && tExit > primaryT + 1e-6) break
+      }
+      let prevSec = -1, prevT = -1, lastDist = 0, layers = 0
+      for (const h of hits) {
+        const { sec, th } = entAt(h.ei)
+        if (sec === prevSec && Math.abs(h.t - prevT) < 1e-6) continue
+        if (!(lastDist < radius)) break
+        armorSum += th * thickMul
+        prevSec = sec; prevT = h.t; lastDist = h.t
+        if (sec <= RC.SECTION.gun) { distOut = h.t; hitPrimary = 1; return { armorSum, distOut, hitPrimary } }
+        layers++
+        if (layers >= 16) return { armorSum, distOut, hitPrimary }
       }
       return { armorSum, distOut, hitPrimary }
     }
     const cpuWalk = (grid, ro, rd, radius, thickMul = 1) => {
       const hits = raycastGridAll(grid, ro, rd, RC.MIN_CONTINUATION_T, radius + 1e-4, true) || []
       const layers = heLayersFromHits(hits)
-      const splash = computeHeSplash([layers], { damage: shell.damage, explosionRadius: radius, liningFactor: thickMul })
+      const splash = computeHeSplash([layers], { damage: shell.damage, explosionRadius: radius, liningFactor: 1 })
       const best = splash && splash.best
       if (!best) return { armorSum: 0, distOut: radius, hitPrimary: 0 }
-      // computeHeSplash 输出的 best.armor 是未乘 liningFactor 的原始累计厚度
+      // 与 GPU 一致：按 liningFactor 乘子缩放名义厚度后再累计
       return { armorSum: best.armor * thickMul, distOut: best.distance, hitPrimary: 1 }
     }
     const roPoint = (x, y, z) => new THREE.Vector3(x, y, z)
@@ -697,5 +685,37 @@ describe('HE first-contact field', () => {
     expect(closeGpu.hitPrimary).toBe(1)
     expect(closeGpu.armorSum).toBeCloseTo(150, 6)
     expect(closeGpu).toEqual(closeCpu)
+
+    // 4) 跨 cell 近距层：cell 0.45m 边界 z=0.45 两侧各一层（相距约 0.6µm），
+    //    旧实现只扫当前 cell 后推进局部下界会把下一 cell 的 chassis 跳过；
+    //    网格入口收集排序后应与 CPU 一致累计 20 + 30 + 100 = 150
+    const dummy = plate('hull', 10, 0, true)
+    dummy.mesh.position.x = 5
+    dummy.mesh.updateMatrixWorld()
+    const crossGrid = buildRicochetGrid(buildPack([
+      dummy, plate('hull', 100, 0.7, true),
+      plate('spaced', 20, 0.4499997, true), plate('chassis', 30, 0.4500003, true),
+    ]))
+    expect(crossGrid.ok).toBe(true)
+    expect(crossGrid.cellSize).toBeCloseTo(0.45, 6)
+    expect(crossGrid.gridMin[2]).toBeCloseTo(0)
+    expect(crossGrid.dims[2]).toBe(2)
+    const crossRo = roPoint(0, 0, 0.35)
+    const crossGpu = gpuWalk(crossGrid, crossRo, entryRd, 3)
+    const crossCpu = cpuWalk(crossGrid, crossRo, entryRd, 3)
+    expect(crossGpu.hitPrimary).toBe(1)
+    expect(crossGpu.armorSum).toBeCloseTo(150, 6)
+    expect(crossGpu).toEqual(crossCpu)
+    expect(crossGpu.distOut).toBeCloseTo(crossCpu.distOut, 6)
+
+    // 5) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
+    for (const origin of [crossRo, roPoint(0.3, -0.2, 0.3)]) {
+      for (const dir of heFieldDirections.slice(0, 64)) {
+        const g = gpuWalk(crossGrid, origin, dir, 3)
+        const c = cpuWalk(crossGrid, origin, dir, 3)
+        expect(g.hitPrimary).toBe(c.hitPrimary)
+        if (g.hitPrimary) expect(g).toEqual(c)
+      }
+    }
   })
 })

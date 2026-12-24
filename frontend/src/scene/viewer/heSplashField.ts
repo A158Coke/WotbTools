@@ -10,8 +10,9 @@ import { HE_SAMPLE, HE_SAMPLE_DIRECTIONS } from '../heSplash.js'
 //   ~17% 满刻度）。方向按远点序排列，前 HE_PREVIEW_DIRS 个是均匀预览子集。
 // - 起测点：命中外向方向（点击射线反向；相机点击 = 顶点指向相机）外移
 //   HE_SAMPLE.ORIGIN_OFFSET（0.1m），与点击判定 heOutsideDir 同口径。
-// - 单方向 heSampleDir：网格 DDA + 名义厚度累加（heSampleFromHits 口径），
-//   gun_mask 裁切只过滤 gunBarrel，首个主装甲终止并记录距离。
+// - 单方向 heSampleDir：网格 DDA 收集全部命中后按 t 稳定升序排序（跨 cell 同距/
+//   近距层不漏），再按 heLayersFromHits 口径去重/累加；gun_mask 裁切只过滤
+//   gunBarrel，首个主装甲终止并记录距离。
 // - 聚合：maxLower/maxUpper 各自取最大并截零后相加 / damage，与点击
 //   avg/(½×damage) 一致（场值归一到图例 0 … ½×伤害）。
 // 计算管线（hePredictionView）：每个片元只算 1 个（顶点, 方向）射线 → 归约片元
@@ -55,13 +56,13 @@ export const HE_FIELD_COMMON = `
 #define HE_UPPER ${HE_SAMPLE.UPPER.toFixed(3)}
 #define HE_LOWER ${HE_SAMPLE.LOWER.toFixed(3)}
 #define HE_MAX_LAYERS 16
+#define HE_HIT_CAP 24
 #define HE_INVALID ${HE_INVALID.toFixed(1)}
 
 // 双面命中变体：spaced 板按点击链 twoSidedSpaced=true 口径双面计入，
 // 其余 section 保持绕序正面剔除（Raycaster FrontSide 同口径）。
-// tLo 可为包含（同距离层分组扫描）或不包含（推进到下一距离组）；t <= RC_TSKIP
-// 永远拒绝（与 CPU raycastGridAll 的 tMin=RC.MIN_CONTINUATION_T 严格下界一致）。
-bool heTriHit(int slot, vec3 ro, vec3 rd, float tLo, float tHi, bool twoSided, bool includeLo, out float tHit) {
+// 命中区间与 CPU raycastGridAll 一致：tLo 为严格下界（RC_TSKIP），tHi 为包含上界（tEnd）。
+bool heTriHit(int slot, vec3 ro, vec3 rd, float tLo, float tHi, bool twoSided, out float tHit) {
     vec3 a = rcVertW(slot * 3), b = rcVertW(slot * 3 + 1), c = rcVertW(slot * 3 + 2);
     vec3 e1 = b - a, e2 = c - a;
     float side = dot(cross(e1, e2), rd);
@@ -77,15 +78,14 @@ bool heTriHit(int slot, vec3 ro, vec3 rd, float tLo, float tHi, bool twoSided, b
     float v = dot(rd, qv) * invD;
     if (v < 0.0 || u + v > 1.0) return false;
     float t = dot(e2, qv) * invD;
-    if (t <= RC_TSKIP || t > tHi) return false;
-    if (includeLo ? (t < tLo) : (t <= tLo)) return false;
+    if (t <= tLo || t > tHi) return false;
     tHit = t;
     return true;
 }
 
 // 命中 + gun_mask 裁切过滤（裁切只过滤 gunBarrel，与点击链 isClippedModuleHit 同口径）。
-bool heCubeHit(int slot, int sec, vec3 ro, vec3 rd, float tLo, float tHi, bool includeLo, out float tHit) {
-    if (!heTriHit(slot, ro, rd, tLo, tHi, sec == RC_SEC_SPACED, includeLo, tHit)) return false;
+bool heCubeHit(int slot, int sec, vec3 ro, vec3 rd, float tLo, float tHi, out float tHit) {
+    if (!heTriHit(slot, ro, rd, tLo, tHi, sec == RC_SEC_SPACED, tHit)) return false;
     if (rcClipEnabled && sec == RC_SEC_GUN_BARREL) {
         vec3 clipPoint = ro + rd * tHit;
         if (dot(rcClipPlane.xyz, clipPoint) + rcClipPlane.w < 0.0) return false;
@@ -93,16 +93,16 @@ bool heCubeHit(int slot, int sec, vec3 ro, vec3 rd, float tLo, float tHi, bool i
     return true;
 }
 
-// 单方向 HE 采样（口径 = heSplash.ts sampleHeSplash → heLayersFromHits →
-// computeHeSplash）：名义厚度累加（thickness*rcThickMul，无转正/CDF），同 section
-// 且在 1e-6 内重合的命中只计一层（quad 对角线口径），gun_mask 裁切只作用于
-// gunBarrel，tEnd = min(网格出口, 溅射半径 + 1e-4)（CPU raycastGridAll tMax），
-// 首个主装甲（hull/turret/gun，含其自身厚度）终止并记录 dist。
-// 同距离分组：先取最小 t 命中，再把 [bestT, bestT+1e-6] 内其余不同层全部按入口
-// 顺序计入，之后才把下界推进到 groupEnd（不再用 RC_ADV_EPS 跳过相距 <0.1mm 的
-// 不同装甲层）。半径守卫与 CPU computeHeSplash 相同：上一层已接受距离 >= radius
-// 时不再处理后续层，但可见层的首个命中可到 radius + 1e-4。
-// 取数预算 RC_BUDGET、步数 RC_MAX_STEPS（每次调用自包含）。
+// 单方向 HE 采样（口径 = heSplash.ts sampleHeSplash → raycastGridAll →
+// heLayersFromHits → computeHeSplash）：
+// - 遍历覆盖 [max(网格入口, RC_TSKIP), min(网格出口, radius + 1e-4)] 的 DDA cell，
+//   逐条目求交（同条目跨 cell 只收一次；spaced 双面；裁切过滤 gunBarrel）；
+// - 命中按 t 稳定升序收集（同 t 保持 cell/条目遍历顺序），与 CPU 收集后
+//   hits.sort((a,b)=>a.t-b.t) 的稳定排序等价；跨 cell 的近距层不会因 cell
+//   推进而漏计；首个主装甲命中后可提前停止遍历更远 cell；
+// - 按排序命中消费：同 section 且 |Δt|<1e-6 重合只计一层；半径守卫逐层检查；
+//   名义厚度累加 thickness*rcThickMul；首个主装甲（hull/turret/gun）终止并记录 dist。
+// 取数预算 RC_BUDGET、步数 RC_MAX_STEPS；预算耗尽以已收集命中 fail-soft 收敛。
 void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float distOut, out float hitPrimary) {
     armorSum = 0.0;
     distOut = radius;
@@ -114,11 +114,11 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
     vec3 gb = (gMax - ro) * ginv;
     vec3 gsm = min(ga, gb), gbg = max(ga, gb);
     float tEnd = min(min(gbg.x, gbg.y), gbg.z);
-    float tStart = max(max(gsm.x, gsm.y), gsm.z);
-    tEnd = min(tEnd, radius + RC_ADV_EPS);          // CPU raycast tMax = radius + 1e-4
+    tEnd = min(tEnd, radius + RC_ADV_EPS);              // CPU raycast tMax = radius + 1e-4
+    float tStart = max(max(max(gsm.x, gsm.y), gsm.z), RC_TSKIP);
     if (tEnd <= RC_TSKIP || tStart >= tEnd) return;
-    tStart = max(tStart, RC_TSKIP);
-    vec3 p0 = ro + rd * (tStart + RC_ADV_EPS * 4.0);
+    // 与 CPU raycastGridAll startT = t0 + min(1e-7, (t1-t0)*0.5) 同口径
+    vec3 p0 = ro + rd * (tStart + min(1e-7, (tEnd - tStart) * 0.5));
     ivec3 cell = clamp(ivec3(floor((p0 - rcGridMin) / rcCell)), ivec3(0), dims - ivec3(1));
     ivec3 stp = ivec3(rd.x > 0.0 ? 1 : (rd.x < 0.0 ? -1 : 0),
                       rd.y > 0.0 ? 1 : (rd.y < 0.0 ? -1 : 0),
@@ -129,111 +129,97 @@ void heSampleDir(vec3 ro, vec3 rd, float radius, out float armorSum, out float d
     if (stp.y != 0) tMax.y = (nb.y - ro.y) / rd.y;
     if (stp.z != 0) tMax.z = (nb.z - ro.z) / rd.z;
     vec3 tDelta = abs(rcCell / rd);
-    float tCur = tStart;
-    float tFloor = RC_TSKIP;                        // 起始命中下界独立于网格入口（入口平面可命中）
-    float lastDist = 0.0;                           // 上一层已接受距离（CPU computeHeSplash 半径守卫）
+
+    // 排序命中表：x = t，y = 条目下标（用于回读 slot/section/thickness）
+    vec2 hit[HE_HIT_CAP];
+    int hitCount = 0;
+    float primaryT = 1e30;
+    int budget = RC_BUDGET;
+    bool stop = false;
+    for (int s = 0; s < RC_MAX_STEPS && !stop; s++) {
+        vec4 cel = rcCellAt(cell.x + dims.x * (cell.y + dims.y * cell.z));
+        int cnt = int(cel.y + 0.5);
+        int off = int(cel.x + 0.5);
+        for (int e = 0; e < RC_MAX_CELL; e++) {
+            if (e >= cnt) break;
+            budget -= 1;
+            if (budget < 0) { stop = true; break; }
+            vec4 ent = rcEntryAt(off + e);
+            int slot = int(ent.x + 0.5);
+            int sec = int(ent.y + 0.5);
+            float tHit;
+            if (!heCubeHit(slot, sec, ro, rd, RC_TSKIP, tEnd, tHit)) continue;
+            bool seen = false;
+            for (int j = 0; j < hitCount; j++) {
+                vec4 old = rcEntryAt(int(hit[j].y + 0.5));
+                if (int(old.x + 0.5) == slot) { seen = true; break; }
+            }
+            if (seen) continue;
+            if (sec <= 2 && tHit < primaryT) primaryT = tHit;
+            // 稳定插入升序表（相等 t 保持遍历先后），只保留最早 HE_HIT_CAP 条
+            int ins = -1;
+            if (hitCount < HE_HIT_CAP) {
+                ins = hitCount;
+                for (int j = 0; j < hitCount; j++) {
+                    if (tHit < hit[j].x) { ins = j; break; }
+                }
+                for (int j = hitCount; j > ins; j--) hit[j] = hit[j - 1];
+                hitCount++;
+            } else if (tHit <= hit[HE_HIT_CAP - 1].x) {
+                if (tHit < hit[0].x) ins = 0;
+                else if (tHit < hit[HE_HIT_CAP - 1].x) {
+                    ins = HE_HIT_CAP - 1;
+                    for (int j = 0; j < HE_HIT_CAP - 1; j++) {
+                        if (tHit < hit[j].x) { ins = j; break; }
+                    }
+                }
+                if (ins >= 0) {
+                    for (int j = HE_HIT_CAP - 1; j > ins; j--) hit[j] = hit[j - 1];
+                    // 仅替换/插入不改变数量
+                }
+            }
+            if (ins >= 0) hit[ins] = vec2(tHit, float(off + e));
+        }
+        if (stop) break;
+        float tExit = min(min(tMax.x, tMax.y), tMax.z);
+        if (!(tExit <= tEnd)) break;
+        if (tMax.x <= tMax.y && tMax.x <= tMax.z) {
+            if (stp.x == 0) break;
+            cell.x += stp.x; tMax.x += tDelta.x;
+        } else if (tMax.y <= tMax.z) {
+            if (stp.y == 0) break;
+            cell.y += stp.y; tMax.y += tDelta.y;
+        } else {
+            if (stp.z == 0) break;
+            cell.z += stp.z; tMax.z += tDelta.z;
+        }
+        if (cell.x < 0 || cell.x >= dims.x || cell.y < 0 || cell.y >= dims.y || cell.z < 0 || cell.z >= dims.z) break;
+        // 新 cell 入口已越过首个主装甲 + 同距去重窗 → 更远 cell 不会影响层链
+        if (primaryT < 1e30 && tExit > primaryT + 1e-6) break;
+    }
+
+    // 与 heLayersFromHits → computeHeSplash 相同的消费顺序
     int prevSec = -1;
     float prevT = -1.0;
+    float lastDist = 0.0;
     int layers = 0;
-    int budget = RC_BUDGET;
-    for (int s = 0; s < RC_MAX_STEPS; s++) {
-        if (budget <= 0) return;                    // 预算耗尽 → 保留已累计部分（fail-soft）
-        float tCell = min(min(tMax.x, tMax.y), tMax.z);
-        float hi = min(tCell + RC_ADV_EPS, tEnd);
-        if (hi > tFloor) {
-            vec4 cel = rcCellAt(cell.x + dims.x * (cell.y + dims.y * cell.z));
-            int cnt = int(cel.y + 0.5);
-            int off = int(cel.x + 0.5);
-            for (int l = 0; l < HE_MAX_LAYERS; l++) {
-                if (!(lastDist < radius)) return;
-                float bestT = 1e30;
-                float secondT = 1e30;
-                vec4 bestEnt = vec4(0.0);
-                int bestE = -1;
-                for (int e = 0; e < RC_MAX_CELL; e++) {
-                    if (e >= cnt) break;
-                    budget -= 1;
-                    if (budget < 0) return;
-                    vec4 ent = rcEntryAt(off + e);
-                    int slot = int(ent.x + 0.5);
-                    int sec = int(ent.y + 0.5);
-                    float tHit;
-                    if (!heCubeHit(slot, sec, ro, rd, tFloor, hi, false, tHit)) continue;
-                    if (bestE < 0 || tHit < bestT) {
-                        secondT = min(secondT, bestT);
-                        bestT = tHit;
-                        bestEnt = ent;
-                        bestE = e;
-                    } else if (tHit < secondT) {
-                        secondT = tHit;
-                    }
-                }
-                if (bestE < 0) break;
-                int bestSec = int(bestEnt.y + 0.5);
-                float bestTh = bestEnt.z * rcThickMul;
-                if (!(bestSec == prevSec && abs(bestT - prevT) < 1e-6)) {
-                    armorSum += bestTh;
-                    prevSec = bestSec;
-                    prevT = bestT;
-                    lastDist = bestT;
-                    if (bestSec <= 2) {              // 首个主装甲（含自身厚度）终止
-                        distOut = bestT;
-                        hitPrimary = 1.0;
-                        return;
-                    }
-                    layers++;
-                    if (layers >= HE_MAX_LAYERS) return;
-                }
-                float groupEnd = bestT + 1e-6;
-                if (secondT <= groupEnd) {
-                    // 同距离（1e-6 内）其余层：按 (t, 入口序号) 升序逐个取出，
-                    // 与 CPU 稳定排序后的层序一致（不同 section 均计入；同 section
-                    // 且 |dt|<1e-6 仍只计一层）。
-                    float lastT = bestT;
-                    int lastE = bestE;
-                    for (int g = 0; g < HE_MAX_LAYERS; g++) {
-                        float candT = 1e30;
-                        int candE = -1;
-                        vec4 candEnt = vec4(0.0);
-                        for (int e = 0; e < RC_MAX_CELL; e++) {
-                            if (e >= cnt) break;
-                            budget -= 1;
-                            if (budget < 0) return;
-                            vec4 ent = rcEntryAt(off + e);
-                            int slot = int(ent.x + 0.5);
-                            int sec = int(ent.y + 0.5);
-                            float tHit;
-                            if (!heCubeHit(slot, sec, ro, rd, bestT, groupEnd, true, tHit)) continue;
-                            if (!(tHit > lastT || (tHit == lastT && e > lastE))) continue;
-                            if (candE < 0 || tHit < candT) { candT = tHit; candE = e; candEnt = ent; }
-                        }
-                        if (candE < 0) break;
-                        lastT = candT;
-                        lastE = candE;
-                        if (!(lastDist < radius)) return;
-                        int candSec = int(candEnt.y + 0.5);
-                        if (candSec == prevSec && abs(candT - prevT) < 1e-6) continue;
-                        armorSum += candEnt.z * rcThickMul;
-                        prevSec = candSec;
-                        prevT = candT;
-                        lastDist = candT;
-                        if (candSec <= 2) {
-                            distOut = candT;
-                            hitPrimary = 1.0;
-                            return;
-                        }
-                        layers++;
-                        if (layers >= HE_MAX_LAYERS) return;
-                    }
-                }
-                tFloor = groupEnd;
-            }
+    for (int i = 0; i < hitCount; i++) {
+        vec4 ent = rcEntryAt(int(hit[i].y + 0.5));
+        int sec = int(ent.y + 0.5);
+        float tHit = hit[i].x;
+        if (sec == prevSec && abs(tHit - prevT) < 1e-6) continue;
+        if (!(lastDist < radius)) break;               // CPU computeHeSplash 半径守卫
+        armorSum += ent.z * rcThickMul;
+        prevSec = sec;
+        prevT = tHit;
+        lastDist = tHit;
+        if (sec <= 2) {                                // 首个主装甲（含自身厚度）终止
+            distOut = tHit;
+            hitPrimary = 1.0;
+            return;
         }
-        // 前进到下一 cell（与 rcSegment 同步进结构）
-        if (tMax.x <= tMax.y && tMax.x <= tMax.z) { cell.x += stp.x; tCur = max(tCur, tMax.x); tMax.x += tDelta.x; }
-        else if (tMax.y <= tMax.z) { cell.y += stp.y; tCur = max(tCur, tMax.y); tMax.y += tDelta.y; }
-        else { cell.z += stp.z; tCur = max(tCur, tMax.z); tMax.z += tDelta.z; }
-        if (cell.x < 0 || cell.x >= dims.x || cell.y < 0 || cell.y >= dims.y || cell.z < 0 || cell.z >= dims.z || tCur >= tEnd) return;
+        layers++;
+        if (layers >= HE_MAX_LAYERS) return;
     }
 }
 
