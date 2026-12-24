@@ -179,29 +179,27 @@ describe('HE first-contact field', () => {
     expect(HE_FIELD_COMMON).not.toContain('aiNormalCdf((')
     expect(HE_FIELD_COMMON).not.toContain('acos(')
     expect(HE_FIELD_COMMON).toContain('tEnd = min(tEnd, radius + RC_ADV_EPS);')
-    // 网格入口平面命中：严格下界只拒绝 t <= RC_TSKIP，不随 DDA 入口距离变化
-    expect(HE_FIELD_COMMON).toContain('if (t <= tLo || t > tHi) return false;')
-    expect(HE_FIELD_COMMON).toContain('heCubeHit(slot, sec, ro, rd, RC_TSKIP, tEnd, tHit)')
-    // 跨 cell 收集排序：不再使用局部 tFloor/groupEnd 推进跳过邻近 cell 的近距层；
-    // 同 t 稳定插入（相等保持遍历先后）与 CPU hits.sort 稳定排序一致
+    // 网格入口/区间边界：全局仅拒绝 t <= RC_TSKIP，cell 区间由 loInc/hiInc 控制边界归属
+    expect(HE_FIELD_COMMON).toContain('if (t <= RC_TSKIP) return false;')
+    expect(HE_FIELD_COMMON).toContain('if (hiInc ? (t > tHi) : (t >= tHi)) return false;')
+    expect(HE_FIELD_COMMON).toContain('heCubeHit(slot, sec, ro, rd, cellLow, cellHi, true, hiInc, tHit)')
+    // 每 cell 独立收集本区间命中后按最终 t 顺序消费：无全局固定命中容量/提前压缩
+    expect(HE_FIELD_COMMON).not.toContain('HE_HIT_CAP')
+    expect(HE_FIELD_COMMON).not.toContain('compacted')
+    expect(HE_FIELD_COMMON).not.toContain('primaryT')
     expect(HE_FIELD_COMMON).not.toContain('tFloor =')
-    expect(HE_FIELD_COMMON).not.toContain('groupEnd')
-    expect(HE_FIELD_COMMON).toContain('vec2 hit[HE_HIT_CAP];')
+    expect(HE_FIELD_COMMON).toContain('vec2 hit[RC_MAX_CELL];')
+    expect(HE_FIELD_COMMON).toContain('float cellLow = RC_TSKIP;')
+    expect(HE_FIELD_COMMON).toContain('cellLow = tExit;')
     expect(HE_FIELD_COMMON).toContain('if (tHit < hit[j].x) { ins = j; break; }')
-    expect(HE_FIELD_COMMON).toContain('float tExit = min(min(tMax.x, tMax.y), tMax.z);')
-    expect(HE_FIELD_COMMON).toContain('if (!(tExit <= tEnd)) break;')
-    expect(HE_FIELD_COMMON).toContain('if (primaryT < 1e30 && tExit > primaryT + 1e-6) break;')
-    expect(HE_FIELD_COMMON).toContain('int compacted = 1;')
-    expect(HE_FIELD_COMMON).toContain('abs(hit[j].x - hit[compacted - 1].x) < 1e-6')
-    expect(HE_FIELD_COMMON).toContain('if (incomplete) return;')
     expect(HE_FIELD_COMMON).toContain('for (int i = 0; i < hitCount; i++) {')
     // CPU computeHeSplash 半径守卫、首主装甲终止、同 section 1e-6 去重
-    expect(HE_FIELD_COMMON).toContain('if (!(lastDist < radius)) break;')
+    expect(HE_FIELD_COMMON).toContain('if (!(lastDist < radius)) return;')
     expect(HE_FIELD_COMMON).toContain('sec == RC_SEC_GUN_BARREL')
-    expect(HE_FIELD_COMMON).toContain('abs(tHit - prevT) < 1e-6')
+    expect(HE_FIELD_COMMON).toContain('if (sec == prevSec && abs(tHit - prevT) < 1e-6) continue;')
     expect(HE_FIELD_COMMON).toContain('if (sec <= 2) {')
     expect(HE_FIELD_COMMON).toContain('int budget = RC_BUDGET;')
-    expect(HE_FIELD_COMMON).toContain('s < RC_MAX_STEPS && !stop; s++')
+    expect(HE_FIELD_COMMON).toContain('s < RC_MAX_STEPS; s++')
     expect(HE_FIELD_COMMON).toContain('#define HE_ORIGIN_OFFSET 0.100000')
     expect(HE_FIELD_COMMON).toContain('#define HE_UPPER 1.250')
     expect(HE_FIELD_COMMON).toContain('#define HE_LOWER 0.750')
@@ -533,10 +531,10 @@ describe('HE first-contact field', () => {
     o5.overlay.releasePrediction()
   })
 
-  it('keeps GPU walk parity with click chain at grid entry plane, same-distance/close layers and across cell boundaries', () => {
+  it('keeps GPU walk parity with click chain across entry plane, same-distance/close layers, cells and non-distance-order entries', () => {
     // 参考实现：按 heSplashField.ts heSampleDir 的新算法（JS 镜像）在 grid 数据上单射线采样，
     // 与 CPU raycastGridAll → heLayersFromHits → computeHeSplash 对齐。
-    const triHit = (grid, slot, sec, ro, rd, tLo, tHi, clip) => {
+    const triHit = (grid, slot, sec, ro, rd, tLo, tHi, loInc, hiInc, clip) => {
       const { worldTrisData } = grid
       const b = slot * 12
       const ax = worldTrisData[b], ay = worldTrisData[b + 1], az = worldTrisData[b + 2]
@@ -561,7 +559,9 @@ describe('HE first-contact field', () => {
       const v = (rd.x * qvx + rd.y * qvy + rd.z * qvz) * inv
       if (v < 0 || u + v > 1) return null
       const t = (e2x * qvx + e2y * qvy + e2z * qvz) * inv
-      if (t <= tLo || t > tHi) return null
+      if (t <= RC.MIN_CONTINUATION_T) return null
+      if (loInc ? t < tLo : t <= tLo) return null
+      if (hiInc ? t > tHi : t >= tHi) return null
       if (clip && sec === RC.SECTION.gunBarrel) {
         const cp = { x: ro.x + rd.x * t, y: ro.y + rd.y * t, z: ro.z + rd.z * t }
         if (clip.normal.x * cp.x + clip.normal.y * cp.y + clip.normal.z * cp.z + clip.constant < 0) return null
@@ -569,9 +569,8 @@ describe('HE first-contact field', () => {
       return t
     }
     const gpuWalk = (grid, ro, rd, radius, thickMul = 1, clip = null) => {
-      // 镜像 heSplashField.ts heSampleDir：跨 cell 收集命中 → 稳定升序 → 同 CPU 口径消费
+      // 镜像 heSplashField.ts heSampleDir：DDA cell 区间拥有命中，每 cell 收齐排序后消费
       const { dims, cellSize, gridMin, cellsData, entriesData } = grid
-      const CAP = 24
       let armorSum = 0, distOut = radius, hitPrimary = 0
       const gMax = gridMin.map((v, i) => v + dims[i] * cellSize)
       const ginv = [1 / rd.x, 1 / rd.y, 1 / rd.z]
@@ -591,56 +590,41 @@ describe('HE first-contact field', () => {
       const tMax = [0, 1, 2].map(i => stp[i] !== 0 ? (nb[i] - [ro.x, ro.y, ro.z][i]) / rdA[i] : 1e30)
       const tDelta = rdA.map(v => Math.abs(cellSize / v))
       const entAt = ei => ({ slot: entriesData[ei * 4] | 0, sec: entriesData[ei * 4 + 1] | 0, th: entriesData[ei * 4 + 2] })
-      const hits = []
-      let primaryT = Infinity, budget = RC.FETCH_BUDGET, stop = false, incomplete = false
-      for (let step = 0; step < RC.MAX_STEPS && !stop; step++) {
+      let prevSec = -1, prevT = -1, lastDist = 0
+      let budget = RC.FETCH_BUDGET
+      let cellLow = RC.MIN_CONTINUATION_T
+      for (let step = 0; step < RC.MAX_STEPS; step++) {
+        const tExit = Math.min(tMax[0], tMax[1], tMax[2])
+        const cellHi = Math.min(tExit, tEnd)
+        const hiInc = tExit >= tEnd
         const ci = cell[0] + dims[0] * (cell[1] + dims[1] * cell[2])
         const off = cellsData[ci * 4] | 0, cnt = cellsData[ci * 4 + 1] | 0
+        const hits = []
         for (let e = 0; e < cnt; e++) {
-          if (--budget < 0) { stop = true; incomplete = true; break }
+          if (--budget < 0) return { armorSum, distOut, hitPrimary }
           const ei = off + e
           const { slot, sec } = entAt(ei)
-          const tHit = triHit(grid, slot, sec, ro, rd, RC.MIN_CONTINUATION_T, tEnd, clip)
+          const tHit = triHit(grid, slot, sec, ro, rd, cellLow, cellHi, true, hiInc, clip)
           if (tHit == null) continue
-          if (hits.some(h => entAt(h.ei).slot === slot)) continue
-          if (sec <= RC.SECTION.gun && tHit < primaryT) primaryT = tHit
-          if (hits.length >= CAP) {
-            const compacted = []
-            for (const h of hits) {
-              const curSec = entAt(h.ei).sec
-              const prev = compacted[compacted.length - 1]
-              if (prev && prev.sec === curSec && Math.abs(h.t - prev.t) < 1e-6) continue
-              compacted.push({ t: h.t, ei: h.ei, sec: curSec })
-            }
-            hits.length = 0
-            for (const h of compacted) hits.push({ t: h.t, ei: h.ei })
-          }
-          if (hits.length < CAP) {
-            let ins = hits.length
-            for (let j = 0; j < hits.length; j++) if (tHit < hits[j].t) { ins = j; break }
-            hits.splice(ins, 0, { t: tHit, ei })
-          } else {
-            incomplete = true
-          }
+          let ins = hits.length
+          for (let j = 0; j < hits.length; j++) if (tHit < hits[j].t) { ins = j; break }
+          hits.splice(ins, 0, { t: tHit, ei })
         }
-        if (stop) break
-        const tExit = Math.min(tMax[0], tMax[1], tMax[2])
+        for (const h of hits) {
+          const { sec, th } = entAt(h.ei)
+          if (sec === prevSec && Math.abs(h.t - prevT) < 1e-6) continue
+          if (!(lastDist < radius)) return { armorSum, distOut, hitPrimary }
+          armorSum += th * thickMul
+          prevSec = sec; prevT = h.t; lastDist = h.t
+          if (sec <= RC.SECTION.gun) { distOut = h.t; hitPrimary = 1; return { armorSum, distOut, hitPrimary } }
+        }
+        if (!(lastDist < radius)) return { armorSum, distOut, hitPrimary }
         if (!(tExit <= tEnd)) break
         if (tMax[0] <= tMax[1] && tMax[0] <= tMax[2]) { if (!stp[0]) break; cell[0] += stp[0]; tMax[0] += tDelta[0] }
         else if (tMax[1] <= tMax[2]) { if (!stp[1]) break; cell[1] += stp[1]; tMax[1] += tDelta[1] }
         else { if (!stp[2]) break; cell[2] += stp[2]; tMax[2] += tDelta[2] }
         if (cell[0] < 0 || cell[0] >= dims[0] || cell[1] < 0 || cell[1] >= dims[1] || cell[2] < 0 || cell[2] >= dims[2]) break
-        if (primaryT < Infinity && tExit > primaryT + 1e-6) break
-      }
-      if (incomplete) return { armorSum: 0, distOut: radius, hitPrimary: 0 }
-      let prevSec = -1, prevT = -1, lastDist = 0
-      for (const h of hits) {
-        const { sec, th } = entAt(h.ei)
-        if (sec === prevSec && Math.abs(h.t - prevT) < 1e-6) continue
-        if (!(lastDist < radius)) break
-        armorSum += th * thickMul
-        prevSec = sec; prevT = h.t; lastDist = h.t
-        if (sec <= RC.SECTION.gun) { distOut = h.t; hitPrimary = 1; return { armorSum, distOut, hitPrimary } }
+        cellLow = tExit
       }
       return { armorSum, distOut, hitPrimary }
     }
@@ -765,7 +749,27 @@ describe('HE first-contact field', () => {
     expect(manyGpu.armorSum).toBeCloseTo(180, 6) // 16 × 5 + 100
     expect(manyGpu).toEqual(manyCpu)
 
-    // 8) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
+    // 8) 非距离序条目交错：A(spaced z=0.1)、A'(spaced z=0.1000008) 先于 B(chassis
+    //    z=0.1000004) 与 11 个 spaced quad 入表；最终排序 A,B,A' 应保留两条 A 层
+    //    （CPU 195），不得在收集完成前压缩掉 A'
+    const interUnits = [
+      quad('spaced', 5, 0.1), quad('spaced', 5, 0.1000008),
+    ]
+    for (let i = 0; i < 11; i++) interUnits.push(quad('spaced', 5, 0.2 + i * 0.005))
+    interUnits.push(quad('chassis', 30, 0.1000004, 0, 0, true), quad('hull', 100, 0.3, 0, 0, true))
+    const interDummy = quad('hull', 10, 0, 5, 0, true, 0.2)
+    interUnits.push(interDummy)
+    const interGrid = buildRicochetGrid(buildPack(interUnits))
+    expect(interGrid.ok).toBe(true)
+    expect(interGrid.gridMin[2]).toBeCloseTo(0)
+    const interRo = roPoint(0, 0, -0.2)
+    const interGpu = gpuWalk(interGrid, interRo, entryRd, 3)
+    const interCpu = cpuWalk(interGrid, interRo, entryRd, 3)
+    expect(interCpu.hitPrimary).toBe(1)
+    expect(interCpu.armorSum).toBeCloseTo(195, 6)
+    expect(interGpu).toEqual(interCpu)
+
+    // 9) 随机方向/起点扫描：跨 cell 排序收集实现整体与 CPU 点击链保持逐字段一致
     for (const origin of [crossRo, roPoint(0.3, -0.2, 0.3)]) {
       for (const dir of heFieldDirections.slice(0, 64)) {
         const g = gpuWalk(crossGrid, origin, dir, 3)
