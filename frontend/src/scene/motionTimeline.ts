@@ -30,6 +30,16 @@ export function sampleLinearTrack(keys: readonly ScalarKey[], seconds: number) {
   return value + (next - value) * ((seconds - at) / (end - at))
 }
 
+export type FadeTrack = { start: number; duration: number; hold: number }
+
+export function fadeFactor(track: FadeTrack | undefined, t: number, outgoing: boolean) {
+  if (!track) return 1
+  const end = track.start + track.duration
+  if (t > end + track.hold) return 1
+  const progress = t >= end ? 1 : Math.max(0, (t - track.start) / track.duration)
+  return outgoing ? 1 - progress : progress
+}
+
 // Each mixer belongs to one scene instance. The caller commits all its samples
 // together with update(0), including on rewind and repeated camera passes.
 export function bindMotionClip(

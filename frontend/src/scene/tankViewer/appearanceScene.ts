@@ -9,6 +9,7 @@ import type { AppearanceResult, AppearanceSelection, GarageChoice } from './appe
 import { createProjectedPaintLoader } from './projectedPaint.js'
 import { setupAttachmentAnimation, setupCosmeticMotion } from './cosmeticMotion.js'
 import { setupParticleEffects } from './cosmeticParticles.js'
+import { setupCosmeticFades } from './cosmeticFades.js'
 import { setupCosmeticVisibility } from './cosmeticVisibility.js'
 import { setupAttachmentMaterials } from './attachmentMaterials.js'
 import type { Motion } from './cosmeticMotion.js'
@@ -175,6 +176,7 @@ export function createAppearanceScene(deps: {
       const particles = await setupParticleEffects(skin, asset.parser)
       const skeleton = setupAttachmentAnimation(skin, clips)
       const motion = setupCosmeticMotion(skin)
+      const fades = setupCosmeticFades(skin)
       setupAttachmentMaterials(skin, materials)
       const pose = legendaryPose(tank, skin)
       const applyVisibility = setupCosmeticVisibility(skin, pose.anchorVisible)
@@ -187,6 +189,7 @@ export function createAppearanceScene(deps: {
       let begin: number | undefined
       return {
         skin,
+        partial: fades.partial,
         effects: particles ? [particles] : [],
         attach() { skin.visible = false; deps.getScene().add(skin) },
         detach() { restoreTank(); skin.removeFromParent() },
@@ -202,11 +205,11 @@ export function createAppearanceScene(deps: {
         update(now: number) {
           begin ??= now; skeleton?.update(now); particles?.update(now, skeleton?.sample)
           const elapsed = now - begin
-          motion?.update(elapsed); applyVisibility(elapsed)
+          motion?.update(elapsed); fades.update(elapsed); applyVisibility(elapsed)
           const hideAt = skin.userData.wotbAttachmentHideAt
           if (typeof hideAt === 'number' && Number.isFinite(hideAt) && hideAt >= 0) skin.visible &&= elapsed < hideAt
         },
-        dispose() { skeleton?.dispose(); motion?.dispose(); particles?.dispose() },
+        dispose() { skeleton?.dispose(); fades.dispose(); motion?.dispose(); particles?.dispose() },
       }
     }
 
@@ -246,7 +249,7 @@ export function createAppearanceScene(deps: {
             active.attach()
           }
           active.restart()
-          return preview.partial || value.effects.some(effect => effect.partial)
+          return preview.partial || value.partial || value.effects.some(effect => effect.partial)
             || skin.userData.wotbCosmeticsPartial === true ? 'unsupported' : undefined
         }).catch(() => {
           if (requested !== preview) return undefined
@@ -388,12 +391,14 @@ export function createAppearanceScene(deps: {
         loaded.forEach(({ mount }) => scene.add(mount))
         const inactive = loaded.flatMap(part => part.inactive)
         let motion: Motion | null = null
+        let fades: ReturnType<typeof setupCosmeticFades> | undefined
         let effects: ParticleEffects[] = []
         const animations: { skeleton: ReturnType<typeof setupAttachmentAnimation>; effect: ParticleEffects | null }[] = []
         let applyVisibility!: ReturnType<typeof setupCosmeticVisibility>
         let layer: Layer | null = null
         const rollback = () => {
           animations.forEach(({ skeleton }) => skeleton?.dispose())
+          fades?.dispose()
           motion?.dispose()
           effects.forEach(effect => effect.dispose())
           if (layer) layer.dispose()
@@ -401,6 +406,7 @@ export function createAppearanceScene(deps: {
         }
         try {
           motion = setupCosmeticMotion(scene)
+          fades = setupCosmeticFades(scene)
           setupAttachmentMaterials(scene)
           const settled = await Promise.allSettled(loaded.map(({ model, parser }) => setupParticleEffects(model, parser)))
           effects = settled.flatMap(entry => entry.status === 'fulfilled' && entry.value ? [entry.value] : [])
@@ -443,6 +449,7 @@ export function createAppearanceScene(deps: {
                 model.visible = now - begin < hideAt
               }
             }
+            fades?.update(now - begin)
             applyVisibility(now - begin)
             for (const { skeleton, effect } of animations) {
               skeleton?.update(now)
@@ -450,7 +457,7 @@ export function createAppearanceScene(deps: {
             }
           },
           dispose: rollback,
-        }, partial: effects.some(effect => effect.partial) || attachmentPartial(parts, state, placement.partial) }
+        }, partial: fades.partial || effects.some(effect => effect.partial) || attachmentPartial(parts, state, placement.partial) }
       })])
     } else attachment.clear()
     const results: AppearanceResult = {}

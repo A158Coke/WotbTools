@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
 import { callPageFunction, Page } from './browser-page.mjs'
@@ -20,9 +22,11 @@ async function probe(origin, samples) {
     await page.waitForValue('document.title', value => value === 'attachment-rollout')
     const results = []
     // Bound the lifetime of a WebGL context and the size of each CDP message.
-    for (let i = 0; i < samples.length; i += 24) {
-      const batch = await callPageFunction(chrome.client, sessionId, draw, samples.slice(i, i + 24))
+    const size = 6
+    for (let i = 0; i < samples.length; i += size) {
+      const batch = await callPageFunction(chrome.client, sessionId, draw, samples.slice(i, i + size))
       results.push(...batch)
+      if (results.length % 120 === 0) console.error('已核对 %d / %d 个预览场景', results.length, samples.length)
     }
     assert.deepEqual(page.consoleErrors, [])
     assert.equal(results.length, samples.length)
@@ -34,6 +38,7 @@ async function probe(origin, samples) {
         [key, results.reduce((total, row) => total + row.rates[key], 0)])),
       missingRates: results.filter(({ rates }) =>
         rates.invalid > 0 || rates.built !== rates.expected || rates.built !== rates.hidden + rates.submitted),
+      fades: results.flatMap(row => row.fades ?? []),
       switches: results.flatMap(row => row.switches ?? []),
       socketStripes: results.reduce((sum, row) => sum + row.sockets, 0),
       paths: results.flatMap(row => row.paths),
@@ -47,7 +52,8 @@ async function probe(origin, samples) {
 }
 
 export async function renderAttachments(samples, verified) {
-  const assets = new Map(samples.map(({ file }) => [cosmeticPath('attachments', file), file]))
+  const assets = new Map(samples.flatMap(({ file, preset, files }) =>
+    (files ?? [file]).map(path => [cosmeticPath(preset ? 'camouflage' : 'attachments', path), path])))
   const { server, origin } = await startFixtureServer({
     middleware(request, response, next) {
       const path = request.url.split('?')[0]
@@ -65,4 +71,19 @@ export async function renderAttachments(samples, verified) {
   } finally {
     await server.close()
   }
+}
+
+if (import.meta.main) {
+  const manifest = process.argv[2]
+  assert(manifest, 'Expected an exported camouflage sample.json')
+  const { preview } = JSON.parse(readFileSync(manifest))
+  assert.equal(preview.model, 'model.glb')
+  const preset = { file: preview.model, states: preview.previewStates }
+  const states = preset.states ? Object.entries(preset.states) : [[undefined, { scene: 0 }]]
+  const samples = states.map(([state, entry]) => ({
+    file: preset.file, scene: entry.scene, state, preset,
+  }))
+  assert(samples.length)
+  const model = readFileSync(join(dirname(manifest), preset.file))
+  console.log(JSON.stringify(await renderAttachments(samples, () => model), null, 2))
 }

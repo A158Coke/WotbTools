@@ -75,6 +75,28 @@ export type FrequencyWind = {
   velocityTurbulence?: boolean
 }
 
+// One fixed step, in the same frame as the supplied wind direction.
+// Turbulence either perturbs the heading at constant speed or displaces the particle.
+export function applyParticleWind(
+  state: { position: THREE.Vector3; speed: THREE.Vector3; seed: number },
+  wind: THREE.Vector3, power: number, strength: number, phase: number, scratch: THREE.Vector3,
+  f: Pick<FrequencyWind, 'turbulenceFrequency' | 'backward' | 'velocityTurbulence' | 'bias' | 'frequency'>,
+) {
+  const { position, speed, seed } = state
+  const dt = 1 / 60
+  if (strength !== 0) {
+    windNoise(phase, f.turbulenceFrequency ?? 0, seed, scratch)
+    if (seed % 100 < 100 - (f.backward ?? 0) && wind.dot(scratch) < 0) scratch.negate()
+    scratch.multiplyScalar(strength * dt)
+    if (f.velocityTurbulence) {
+      const length = speed.length()
+      speed.add(scratch).normalize().multiplyScalar(length)
+    } else position.addScaledVector(scratch, dt)
+  }
+  const multiplier = f.frequency === 0 ? 1 : f.bias + windNoise(phase, f.frequency, seed, scratch).x
+  speed.addScaledVector(wind, power * 100 * dt * dt * multiplier)
+}
+
 export const frequencyWindGlsl = /* glsl */ `
   #if FREQUENCY_WINDS > 0
     attribute float aWindColumn;

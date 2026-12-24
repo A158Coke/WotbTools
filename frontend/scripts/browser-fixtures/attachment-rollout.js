@@ -8,17 +8,20 @@ function instance(sample) {
   const scene = new THREE.Scene()
   const tank = new THREE.Group()
   const anchor = new THREE.Group()
-  anchor.name = sample.part.anchor ?? ''
+  anchor.name = sample.part?.anchor ?? ''
   tank.add(anchor)
   scene.add(tank, new THREE.HemisphereLight(0xffffff, 0xffffff, 1))
   const host = createAppearanceScene({
     getScene: () => scene, getTank: () => tank, getTankId: () => 1,
     paintAllowed: () => true, garageAllowed: () => false, disposeDetachedModel: root => disposeObject3D(root),
   })
-  const select = () => host.select({
+  const select = () => sample.preset ? host.select({
+    tankId: 1, garage: null, attachment: null, paintState: sample.state,
+    paint: { key: 'probe', names: {}, kind: [], presets: { 1: { preview: sample.preset } } },
+  }) : host.select({
     tankId: 1, garage: null, paint: null, attachmentState: sample.state,
     attachmentVariant: sample.part.variantScenes?.indexOf(sample.scene) ?? sample.part.variants?.indexOf(sample.file),
-    attachment: { key: 'probe', names: {}, placements: { 1: { parts: [{ ...sample.part, hangarOnly: false }] } } },
+    attachment: { key: 'probe', names: {}, placements: { 1: { parts: sample.assembly ?? [{ ...sample.part, hangarOnly: false }] } } },
   })
   return { scene, host, select }
 }
@@ -54,9 +57,16 @@ async function compareHistory(renderer, sample, reference, camera, label) {
   }
   try {
     const result = await other.select()
-    if (result.attachment === 'error') throw new Error('第二个实例加载失败 ' + label)
+    if (result.attachment === 'error' || result.paint === 'error') throw new Error('第二个实例加载失败 ' + label)
     other.host.show(0)
-    for (let tick = 1; tick < 150; tick++) reference.host.show(tick / 60)
+    reference.host.show(0)
+    const times = []
+    for (let tick = 1; tick < 150; tick++) {
+      const start = performance.now()
+      reference.host.show(tick / 60)
+      times.push(performance.now() - start)
+    }
+    times.sort((a, b) => a - b)
     const expected = frame(reference, 2.5)
     const compare = ({ values }) => {
       if (values.length !== expected.values.length || values.some((v, i) => v !== expected.values[i])) {
@@ -72,7 +82,19 @@ async function compareHistory(renderer, sample, reference, camera, label) {
     other.host.renderScene(renderer, alternate)
     compare(frame(other, 2.5))
     compare(frame(reference, 2.5))
-    return { file: sample.file, scene: sample.scene, state: sample.state, indices: expected.indices }
+    const seek = []
+    for (const at of [0.25, 3.25, 1.75, 2.5, 0, 2.5]) {
+      const start = performance.now()
+      other.host.show(at)
+      seek.push(performance.now() - start)
+    }
+    compare(frame(other, 2.5))
+    compare(frame(reference, 2.5))
+    return {
+      file: sample.file, scene: sample.scene, state: sample.state, indices: expected.indices,
+      updateMs: { samples: times.length, median: times[Math.floor(times.length / 2)], p95: times[Math.ceil(times.length * .95) - 1] },
+      seekMs: seek, twoInstances: { ...renderer.info.memory },
+    }
   } finally {
     other.host.dispose()
   }
@@ -118,7 +140,16 @@ function measureRateLayers(model) {
 
 // Isolate actual nested draws from simultaneous body animation and other
 // particles. Read back a live frame, rewind across the end, then reproduce it.
-function comparePixels(renderer, view, camera, label, layers, times) {
+function hasRibbonAlpha(mesh) {
+  if (hidden(mesh)) return false
+  const { index, attributes, drawRange } = mesh.geometry
+  for (let i = 0; i < drawRange.count; i++) {
+    if (attributes.ribbonColor.getW(index.array[i]) > 0) return true
+  }
+  return false
+}
+
+function comparePixels(renderer, view, camera, label, layers, times, jointHead = false) {
   const gl = renderer.getContext()
   function frame(t, enabled) {
     view.host.show(t)
@@ -129,11 +160,16 @@ function comparePixels(renderer, view, camera, label, layers, times) {
     return buffer
   }
   let changed = 0
+  const transparent = []
   for (const [time, focus] of times) {
     view.host.show(time)
     view.scene.updateMatrixWorld(true)
     const point = focus()
-    camera.position.copy(point).add(new THREE.Vector3(0.6, 0.4, 1.2))
+    const eye = new THREE.Vector3(0.6, 0.4, 1.2)
+    const lod = layers[0].material.uniforms?.uLodMask?.value.toArray()
+    const level = lod?.indexOf(1) ?? -1
+    if (level > 0) eye.setLength(layers[0].material.uniforms.uLodDistances.value.getComponent(level - 1) + eye.length())
+    camera.position.copy(point).add(eye)
     camera.lookAt(point)
     camera.updateMatrixWorld()
     const without = frame(time, false)
@@ -141,21 +177,61 @@ function comparePixels(renderer, view, camera, label, layers, times) {
     frame(time + 10, true)
     const replay = frame(time, true)
     if (live.some((v, i) => v !== replay[i])) throw new Error('嵌套粒子倒带后像素不一致 ' + label)
-    if (live.some((v, i) => v !== without[i])) changed++
+    const contributed = live.some((v, i) => v !== without[i])
+    if (jointHead && !layers.some(hasRibbonAlpha)) {
+      if (contributed) throw new Error('全透明条带改变了颜色缓冲 ' + label)
+      transparent.push(time)
+    } else if (contributed) changed++
   }
-  return { label, samples: times.size, changed }
+  return { label, samples: times.size - transparent.length, changed, ...(jointHead ? { transparent } : {}) }
 }
 
 function verifyNested(renderer, view, camera, label) {
-  const layers = []
-  view.scene.traverse(node => { if (node.userData.nestedRate) layers.push(node) })
-  const times = new Map(layers.map(layer => {
-    const birth = layer.geometry.getAttribute('aState').getX(0)
-    const focus = () => new THREE.Vector3().fromBufferAttribute(layer.geometry.getAttribute('aSpawn'), 0)
-      .applyMatrix4(layer.matrixWorld)
-    return [layer.material.uniforms.uOffset.value + birth + 0.08, focus]
-  }))
-  return comparePixels(renderer, view, camera, label, layers, times)
+  const groups = new Map()
+  view.scene.traverse(node => {
+    if (!node.userData.nestedRate) return
+    const kind = node.userData.parentBurst ? 'burst' : 'path'
+    if (!groups.has(kind)) groups.set(kind, [])
+    groups.get(kind).push(node)
+  })
+  return Array.from(groups, ([kind, layers]) => {
+    const times = new Map(layers.map(layer => {
+      const state = layer.geometry.getAttribute('aState')
+      const focus = () => new THREE.Vector3().fromBufferAttribute(layer.geometry.getAttribute('aSpawn'), 0)
+        .applyMatrix4(layer.matrixWorld)
+      return [layer.material.uniforms.uOffset.value + state.getX(0) + Math.min(.08, state.getY(0) / 2), focus]
+    }))
+    return { ...comparePixels(renderer, view, camera, label, layers, times), kind, layers: layers.length }
+  })
+}
+
+function visibilityWindows(mesh, start, end) {
+  const switches = []
+  for (let node = mesh; node; node = node.parent) {
+    if (Array.isArray(node.userData.wotbAttachmentVisibility)) switches.push(node.userData.wotbAttachmentVisibility)
+  }
+  if (end <= start) return []
+  const edges = new Set([start, end])
+  for (const keys of switches) for (const [at] of keys) if (at > start && at < end) edges.add(at)
+  const ordered = [...edges].sort((a, b) => a - b)
+  return ordered.slice(0, -1).flatMap((from, i) => {
+    const visible = switches.every(keys => keys.findLast(([t]) => t <= from)?.[1])
+    return visible ? [{ from, duration: ordered[i + 1] - from }] : []
+  })
+}
+
+function socketSamples(mesh, row) {
+  const start = Math.max(row.offset, row.offset + (row.parent?.start ?? row.start) - row.prewarm)
+  const end = row.offset + row.end - row.prewarm
+  const times = []
+  for (const { from, duration } of visibilityWindows(mesh, start, end)) {
+    if (row.socketHead) {
+      // A detached tail can have no interior point between the two fully
+      // faded ends, especially near a pause. Cover its whole active window.
+      for (let step = 1; step < 8; step++) times.push(from + duration * step / 8)
+    } else times.push(from + Math.min(.75, duration / 2))
+  }
+  return times
 }
 
 function verifyPaths(renderer, view, camera, label) {
@@ -167,15 +243,23 @@ function verifyPaths(renderer, view, camera, label) {
     const paths = rows.filter(row => row.parentPath)
     const emitted = node.children.filter(group => group.name === 'AttachmentParticleStripes').flatMap(group => group.children)
     const meshes = emitted.filter(mesh => mesh.userData.parentPath)
-    const attached = emitted.filter(mesh => mesh.userData.socketStripe).length
-    if (invalid || paths.length !== meshes.length || attached !== rows.filter(row => row.parent?.cone !== undefined).length) {
+    const attached = emitted.filter(mesh => mesh.userData.socketStripe)
+    const jointRows = rows.filter(row => row.socketHead || row.parent?.cone !== undefined)
+    if (invalid || paths.length !== meshes.length || attached.length !== jointRows.length) {
       throw new Error('父轨迹层未完整构建 ' + label)
     }
-    sockets += attached
-    paths.forEach((row, i) => {
-      const mesh = meshes[i]
-      const group = groups.get(row.blend) ?? { layers: [], times: new Map() }
+    sockets += attached.length
+    function observe(row, mesh, kind) {
+      const key = kind + ':' + row.blend
+      const group = groups.get(key) ?? { kind, blend: row.blend, layers: [], times: new Map() }
+      groups.set(key, group)
       group.layers.push(mesh)
+      if (!row.parentPath) {
+        for (const at of socketSamples(mesh, row)) {
+          group.times.set(at, () => new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld))
+        }
+        return
+      }
       const tick = Math.floor(row.parentPath.length / 3)
       group.times.set(row.offset + tick / 60, () => {
         const q = new THREE.Quaternion()
@@ -183,11 +267,12 @@ function verifyPaths(renderer, view, camera, label) {
         mesh.matrixWorld.decompose(origin, q, new THREE.Vector3())
         return new THREE.Vector3(...row.parentPath[tick]).applyQuaternion(q).add(origin)
       })
-      groups.set(row.blend, group)
-    })
+    }
+    paths.forEach((row, i) => observe(row, meshes[i], row.flight ? 'flight' : row.opacityDuration ? 'drift' : 'path'))
+    jointRows.forEach((row, i) => observe(row, attached[i], row.socketHead ? 'head' : 'socket'))
   })
-  const paths = Array.from(groups, ([blend, { layers, times }]) => ({
-    ...comparePixels(renderer, view, camera, label, layers, times), blend, layers: layers.length,
+  const paths = Array.from(groups.values(), ({ kind, blend, layers, times }) => ({
+    ...comparePixels(renderer, view, camera, label, layers, times, kind === 'head'), kind, blend, layers: layers.length,
   }))
   return { paths, sockets }
 }
@@ -222,6 +307,52 @@ function verifySwitches(host, model, label) {
   return { label, tracks: tracks.length, transitions: times.size }
 }
 
+function fadeBases(scene) {
+  const bases = new Map()
+  scene.traverse(node => {
+    if (node.userData.wotbMaterialFade) bases.set(node, node.material.opacity)
+  })
+  return bases
+}
+
+function expectedOpacity(cues, original, t) {
+  let alpha = original
+  for (const kind of [13, 14]) {
+    const cue = cues.findLast(([at, id]) => id === kind && at <= t)
+    if (!cue || t > cue[0] + cue[2] + cue[3] + cue[4]) continue
+    const progress = THREE.MathUtils.clamp((t - cue[0] - cue[2]) / cue[3], 0, 1)
+    alpha *= kind === 13 ? progress : 1 - progress
+  }
+  return alpha
+}
+
+function verifyFades(renderer, view, camera, bases, label) {
+  if (!bases.size) return undefined
+  const times = new Map()
+  const checks = new Set()
+  for (const [node] of bases) {
+    for (const [at, , delay, duration, hold] of node.userData.wotbMaterialFade.cues) {
+      const start = at + delay, middle = start + duration / 2
+      for (const t of [at, start, middle, start + duration, start + duration + hold + .001]) checks.add(t)
+      times.set(middle, () => new THREE.Box3().setFromObject(node, true).getCenter(new THREE.Vector3()))
+    }
+  }
+  // Evaluate the raw event list independently of the viewer's cursor. A
+  // retrigger can coincide with the end of a previous fade or overlap it.
+  const sequence = [...checks].sort((a, b) => a - b)
+  for (const t of [...sequence, ...sequence.toReversed()]) {
+    view.host.show(t)
+    for (const [node, original] of bases) {
+      const alpha = expectedOpacity(node.userData.wotbMaterialFade.cues, original, t)
+      if (!(Math.abs(node.material.opacity - alpha) < 1e-5)) throw new Error('透明度时间线不一致 ' + label + ' @ ' + t)
+    }
+  }
+  const check = comparePixels(renderer, view, camera, label, [...bases.keys()], times)
+  if (!check.samples || check.changed !== check.samples) throw new Error('渐变批次缺少可见绘制 ' + label + ' ' + JSON.stringify(check))
+  view.host.show(0)
+  return { ...check, batches: bases.size, checks: sequence.length * 2 }
+}
+
 async function renderPart(renderer, sample) {
   const view = instance(sample)
   const { host, scene } = view
@@ -230,14 +361,16 @@ async function renderPart(renderer, sample) {
   const label = file + '#' + (sample.scene ?? 'default')
   try {
     const result = await view.select()
+    const bases = fadeBases(scene)
     host.show(0)
     scene.updateMatrixWorld(true)
     const layer = scene.children[2]
-    const model = layer?.children[0]?.children[0]
-    if (result.attachment === 'error' || !model || scene.children.length !== 3 || layer.children.length !== 1) {
+    const model = sample.preset || sample.assembly ? layer : layer?.children[0]?.children[0]
+    const status = sample.preset ? result.paint : result.attachment
+    if (status === 'error' || !model || scene.children.length !== 3 || (!sample.preset && layer.children.length !== (sample.assembly?.length ?? 1))) {
       throw new Error('挂载失败或出现多个挂件 ' + label)
     }
-    if (JSON.stringify(model.userData.wotbPreviewAnimations) !== JSON.stringify(clips)) {
+    if (!sample.preset && !sample.assembly && JSON.stringify(model.userData.wotbPreviewAnimations) !== JSON.stringify(clips)) {
       throw new Error('动画归属不一致 ' + label)
     }
     const bounds = new THREE.Box3().setFromObject(model)
@@ -250,6 +383,7 @@ async function renderPart(renderer, sample) {
     host.renderScene(renderer, camera)
     const firstFrame = { ...rates }
     const draws = renderer.info.render.calls
+    const fades = verifyFades(renderer, view, camera, bases, label)
     const switches = verifySwitches(host, model, label)
     const nested = rates.nested ? verifyNested(renderer, view, camera, label) : undefined
     const { paths, sockets } = verifyPaths(renderer, view, camera, label)
@@ -263,8 +397,8 @@ async function renderPart(renderer, sample) {
       history = await compareHistory(renderer, sample, view, camera, label)
     }
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
-    return { file, state, scene: sample.scene, partial: result.attachment === 'unsupported',
-      draws, history, nested, paths, sockets, switches, rates: firstFrame }
+    return { file, state, scene: sample.scene, partial: status === 'unsupported',
+      draws, fades, history, nested, paths, sockets, switches, rates: firstFrame }
   } finally {
     host.dispose()
     if (scene.children.length !== 2) throw new Error('卸载后仍有残留 ' + label)

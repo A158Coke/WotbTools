@@ -1,11 +1,11 @@
 import * as THREE from 'three'
-import { windNoise } from '../particleWindNoise.js'
+import { applyParticleWind } from '../particleWindNoise.js'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
-import type { AlphaSegments } from '../playback/attachmentAlphaCurve.js'
+import { curveValue } from '../playback/attachmentAlphaCurve.js'
 import { stripePlan, makeMaterial, type Stripe, type Parent } from './attachmentStripeContract.js'
 
 const finite = Number.isFinite
-const { clamp, lerp } = THREE.MathUtils
+const { clamp } = THREE.MathUtils
 const dt = 1 / 60
 const randomTableSize = 1024
 const f32 = Math.fround
@@ -17,17 +17,6 @@ export function stripeAtlasUv(rect: [number, number, number, number], side: numb
   // with V scroll added a second time whenever the stripe has a longitudinal offset.
   return [rect[0] + rect[2] * side + scrollU,
     distance * tile + scrollV + (Math.abs(distanceOffset) > 1.1920928955078125e-7 ? distanceOffset * tile + scrollV : 0)]
-}
-
-function curveValue(curve: AlphaSegments, time: number) {
-  const { keys, hold } = curve
-  const next = keys.findIndex(key => time < key[0])
-  const a = keys[next < 0 ? keys.length - 1 : Math.max(0, next - 1)]
-  if (next <= 0 || hold[next - 1]) return a[1]
-  const b = keys[next], d = b[0] - a[0], t = (time - a[0]) / d
-  const p = a[1] + d * a[2] / 3, q = b[1] - d * a[3] / 3
-  const mid = lerp(p, q, t)
-  return lerp(lerp(lerp(a[1], p, t), mid, t), lerp(mid, lerp(q, b[1], t), t), t)
 }
 
 function random01(index: number, salt: number) {
@@ -115,20 +104,7 @@ function advanceParent(trail: Trail, parent: Parent, time: number, age: number, 
     } else {
       const wind = new THREE.Vector3().fromArray(f.direction)
       if (f.world) wind.applyQuaternion(worldToLocal)
-      const strength = curveValue(f.turbulence, t)
-      if (strength !== 0) {
-        windNoise(phase, f.turbulenceFrequency, trail.seed, scratch)
-        if (trail.seed % 100 < 100 - f.backward && wind.dot(scratch) < 0) scratch.negate()
-        scratch.multiplyScalar(strength * dt)
-        if (f.velocityTurbulence) {
-          const length = speed.length()
-          speed.add(scratch).normalize().multiplyScalar(length)
-        } else {
-          position.addScaledVector(scratch, dt)
-        }
-      }
-      const multiplier = f.frequency === 0 ? 1 : f.bias + windNoise(phase, f.frequency, trail.seed, scratch).x
-      speed.addScaledVector(wind, power[0] * 100 * dt * dt * multiplier)
+      applyParticleWind(trail, wind, power[0], curveValue(f.turbulence, t), phase, scratch, f)
     }
   }
   return false
@@ -137,7 +113,7 @@ function advanceParent(trail: Trail, parent: Parent, time: number, age: number, 
 function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | null, root: THREE.Object3D) {
   const parent = p.parent
   const maxTrails = parent ? Math.ceil((parent.rate + parent.rateVariation) * (parent.life + parent.lifeVariation + p.life)) + 2 : 1
-  const maxPoints = Math.ceil(p.life / dt) + 3
+  const maxPoints = (Math.ceil(p.life / dt) + 3) * (p.basis === 33 ? 2 : 1)
   const geometry = new THREE.BufferGeometry()
   const position = new THREE.BufferAttribute(new Float32Array(maxTrails * maxPoints * 6), 3).setUsage(THREE.DynamicDrawUsage)
   const uv = new THREE.BufferAttribute(new Float32Array(position.array.length), 3).setUsage(THREE.DynamicDrawUsage)
@@ -148,7 +124,7 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
   const mesh = new THREE.Mesh(geometry, material)
   mesh.name = p.name
   if (p.parentPath) mesh.userData.parentPath = true
-  if (p.parent?.cone !== undefined) mesh.userData.socketStripe = true
+  if (p.parent?.cone !== undefined || p.socketHead) mesh.userData.socketStripe = true
   mesh.matrixAutoUpdate = false
   mesh.matrix.fromArray(p.matrix)
   mesh.frustumCulled = false
@@ -156,6 +132,12 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
   let tick = 0, serial = 0, births = 0, cycle = -1
   let trails: Trail[] = []
   const history: Checkpoint[] = []
+  const scroll = [0]
+  if (p.scrollCurve && p.opacityDuration) {
+    for (let i = 1; i <= Math.ceil((p.end + p.life) / dt); i++) {
+      scroll.push(scroll[i - 1] + dt * curveValue(p.scrollCurve, Math.min(1, i * dt / p.opacityDuration)))
+    }
+  }
   let loop = 0
   const scratch = new THREE.Vector3(), along = new THREE.Vector3(), across = new THREE.Vector3(),
     origin = new THREE.Vector3(), head = new THREE.Vector3(), forward = new THREE.Vector3()
@@ -290,7 +272,18 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
   }
 
   let vertex = 0, indices = 0
-  function writeTrail(trail: Trail, points: Point[], camera: THREE.Camera) {
+  function edgeWidth(at: number) {
+    const width = p.widthSamples ? p.widthSamples[Math.min(p.widthSamples.length - 1, Math.round(at / dt))] : p.width
+    return Math.max(0, width * curveValue(p.widthCurve, clamp((now - at) / p.life, 0, 1)))
+  }
+
+  function edgeAlpha(alpha: number, distance: number, length: number) {
+    const front = p.fadeFront > 0 ? clamp(distance / p.fadeFront, 0, 1) : 1
+    const back = p.fadeBack > 0 ? clamp((length - distance) / p.fadeBack, 0, 1) : 1
+    return nativeColor(alpha * front * back)
+  }
+
+  function writeTrail(trail: Trail, points: Point[], camera: THREE.Camera, spherical: boolean) {
     const distance = [0]
     for (let i = 1; i < points.length; i++) {
       distance.push(distance[i - 1] + points[i].position.distanceTo(points[i - 1].position))
@@ -298,24 +291,23 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
     const length = distance[distance.length - 1]
     const start = vertex
     const age = now - trail.born
+    const vScroll = p.scrollCurve ? scroll[Math.min(scroll.length - 1, tick)] : age * p.scrollV
     for (const [i, point] of points.entries()) {
-      if (p.basis & 32) {
+      if (spherical) {
         along.subVectors(points[Math.max(0, i - 1)].position, points[Math.min(points.length - 1, i + 1)].position)
         across.crossVectors(forward, along).normalize()
       } else {
         across.setFromMatrixColumn(camera.matrixWorld, 0)
       }
       const phase = clamp((now - point.at) / p.life, 0, 1)
-      const width = Math.max(0, p.width * curveValue(p.widthCurve, phase))
-      const fromFront = p.fadeFront > 0 ? clamp(distance[i] / p.fadeFront, 0, 1) : 1
-      const fromBack = p.fadeBack > 0 ? clamp((length - distance[i]) / p.fadeBack, 0, 1) : 1
+      const width = edgeWidth(point.at)
       const rgba = p.color.map((curve, j) => curveValue(curve, phase) * trail.tint[j])
-      const alpha = nativeColor(rgba[3] * pointOpacity(trail, point) * fromFront * fromBack)
+      const alpha = edgeAlpha(rgba[3] * pointOpacity(trail, point), distance[i], length)
       for (const side of [0, 1]) {
         scratch.copy(point.position).addScaledVector(across, (0.5 - side) * width)
         position.setXYZ(vertex, scratch.x, scratch.y, scratch.z)
         const q = p.perspective ? width : 1
-        const [u, v] = stripeAtlasUv(p.rect, side, distance[i], p.tile, age * p.scrollU, age * p.scrollV, trail.distanceOffset)
+        const [u, v] = stripeAtlasUv(p.rect, side, distance[i], p.tile, age * p.scrollU, vScroll, trail.distanceOffset)
         uv.setXYZ(vertex, u * q, v * q, q)
         color.setXYZW(vertex++, nativeColor(rgba[0]), nativeColor(rgba[1]), nativeColor(rgba[2]), alpha)
       }
@@ -326,21 +318,26 @@ function buildStripe(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | n
     }
   }
 
+  function inRange(camera: THREE.Camera) {
+    if (!p.lod) return true
+    const distance = scratch.setFromMatrixPosition(camera.matrixWorld).distanceTo(origin)
+    const first = p.lod.distances.slice(0, 3).findIndex(d => distance < d)
+    return p.lod.active[first < 0 ? 3 : first]
+  }
+
   // Set drawRange before Three builds the render list and uploads attributes.
   function prepare(camera: THREE.Camera) {
     geometry.setDrawRange(0, 0)
     if (!trails.length) return
+    // getWorldDirection also refreshes matrixWorld for a moved camera.
     camera.getWorldDirection(forward)
-    if (p.lod) {
-      const distance = scratch.setFromMatrixPosition(camera.matrixWorld).distanceTo(origin)
-      const first = p.lod.distances.slice(0, 3).findIndex(d => distance < d)
-      if (!p.lod.active[first < 0 ? 3 : first]) return
-    }
+    if (!inRange(camera)) return
     vertex = indices = 0
     for (const trail of trails) {
       const points = drawPoints(trail)
-      if (points.length < 2 || (vertex + points.length * 2) > position.count) continue
-      writeTrail(trail, points, camera)
+      if (points.length < 2 || vertex + points.length * (p.basis === 33 ? 4 : 2) > position.count) continue
+      if (p.basis & 1) writeTrail(trail, points, camera, false)
+      if (p.basis & 32) writeTrail(trail, points, camera, true)
     }
     position.needsUpdate = uv.needsUpdate = color.needsUpdate = index.needsUpdate = true
     geometry.setDrawRange(0, indices)
