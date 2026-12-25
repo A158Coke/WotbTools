@@ -1,12 +1,13 @@
 import * as THREE from 'three'
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { buildAmbientParticles } from '../playback/ambientParticles.js'
+import { applyMapEffects } from '../playback/mapEffectClock.js'
 import { nestedRateCounts } from '../playback/ambientParticleSchema.js'
 import { buildAmbientSprites } from '../playback/ambientSprites.js'
 import { buildAttachmentMeshParticles } from './attachmentMeshParticles.js'
 import { buildAttachmentParticleStripes } from './attachmentParticleStripes.js'
 
-export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null) {
+function particleMotion(materials: THREE.ShaderMaterial[], cycle: number | null) {
   let begin: number | undefined
   return {
     restart() { begin = undefined },
@@ -14,20 +15,8 @@ export function particleMotion(materials: THREE.ShaderMaterial[], cycle: number 
       begin ??= now
       const elapsed = now - begin
       const time = cycle === null ? elapsed : elapsed % cycle
-      for (const material of materials) material.uniforms.uTime.value = time
+      applyMapEffects({ sceneSeconds: time, battleSeconds: -1 }, materials, undefined, null)
       return cycle === null ? 0 : Math.floor(elapsed / cycle) * cycle
-    },
-    dispose() {
-      // Per-material data textures (frame rects, sprite frame rows, nested
-      // paths and wind noise) are rebuilt for every model; the atlas textures
-      // stay shared and are deduped. The soft-depth render target is owned by
-      // the renderer, not this model.
-      const atlases = new Set<THREE.Texture>(materials.flatMap(({ uniforms }) =>
-        [uniforms.uSprite.value, uniforms.uFrameRects?.value, uniforms.uFrameData?.value,
-          uniforms.uNestedPaths?.value, uniforms.uWindNoise?.value, uniforms.uMask?.value,
-          uniforms.uFlow?.value, uniforms.uNoise?.value, uniforms.uVertexTexture?.value]
-          .filter(texture => texture instanceof THREE.Texture)))
-      atlases.forEach(atlas => atlas.dispose())
     },
   }
 }
@@ -39,22 +28,34 @@ function missingNestedRates(target: THREE.Object3D, group: THREE.Group) {
   return invalid > 0 || expected !== group.children.filter(mesh => mesh.userData.nestedRate).length
 }
 
-export async function setupParticleEffects(model: THREE.Object3D, parser: Awaited<ReturnType<GLTFLoader['loadAsync']>>['parser']) {
+function expectedRows(rows: unknown) {
+  return rows === undefined ? 0 : Array.isArray(rows) ? rows.length : -1
+}
+
+export async function setupParticleEffects(
+  model: THREE.Object3D, parser: Awaited<ReturnType<GLTFLoader['loadAsync']>>['parser'], mapParticles = false,
+) {
   const targets: THREE.Object3D[] = []
   model.traverse(node => {
-    if (node.userData.wotbPathStripes !== undefined || node.userData.wotbNestedRates !== undefined || Array.isArray(node.userData.ambientParticles) || Array.isArray(node.userData.ambientSprites)
-        || Array.isArray(node.userData.ambientMeshParticles) || Array.isArray(node.userData.attachmentStripes)) targets.push(node)
+    const data = node.userData
+    if (data.wotbPathStripes !== undefined || data.wotbNestedRates !== undefined || data.ambientParticles !== undefined
+        || data.ambientSprites !== undefined || data.ambientMeshParticles !== undefined || data.attachmentStripes !== undefined) targets.push(node)
   })
   const layers = await Promise.all(targets.map(async target => {
     const [particles, sprites, meshes, ribbons] = await Promise.all([
-      buildAmbientParticles({ scene: target, parser }),
+      buildAmbientParticles({ scene: target, parser }, null, { mapParticles }),
       buildAmbientSprites({ scene: target, parser }),
       buildAttachmentMeshParticles({ scene: target, parser }),
       buildAttachmentParticleStripes({ scene: target, parser, root: model }),
     ])
     const built = [particles, sprites, meshes, ribbons].filter(effect => effect.materials.length)
     for (const effect of built) target.add(effect.group)
-    return { built, stripes: ribbons.stripes, partial: ribbons.partial || missingNestedRates(target, particles.group) }
+    const { ambientParticles, ambientSprites, ambientMeshParticles, wotbNestedRates } = target.userData
+    const partial = ribbons.partial || missingNestedRates(target, particles.group)
+      || expectedRows(ambientParticles) + expectedRows(wotbNestedRates?.layers) !== (particles.builtEntries ?? 0)
+      || expectedRows(ambientSprites) !== sprites.materials.length
+      || expectedRows(ambientMeshParticles) !== (meshes.builtEntries ?? 0)
+    return { built, stripes: ribbons.stripes, partial }
   }))
   const active = layers.flatMap(layer => layer.built)
   const stripes = layers.flatMap(layer => layer.stripes)
@@ -77,6 +78,5 @@ export async function setupParticleEffects(model: THREE.Object3D, parser: Awaite
       motion.restart()
       for (const stripe of stripes) stripe.reset()
     },
-    dispose: motion.dispose,
   }
 }

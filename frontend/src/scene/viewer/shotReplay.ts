@@ -33,13 +33,12 @@ export interface ShooterModelFactoryDeps {
     isShooterLoading(): boolean
     getCurrentShooterId(): number | string | null
     currentShot(): boolean
-    ml: Pick<ModelLifecycleHandle, 'disposeDetachedModel'>
-    getScene(): THREE.Scene
+    ml: Pick<ModelLifecycleHandle, 'disposeDetachedModel' | 'mountShooterModel'>
 }
 
 export function createShooterModelFactory(deps: ShooterModelFactoryDeps):
     (tid: number, opts?: LoadShooterModelOptions) => Promise<LoadedShooterModel | null> {
-    const { getShooterData, getSelectedShell, ml, getScene, currentShot } = deps;
+    const { getShooterData, getSelectedShell, ml, currentShot } = deps;
     const cloneMaterial = (m: THREE.Material | THREE.Material[]): THREE.Material | THREE.Material[] =>
         Array.isArray(m) ? m.map((x) => x.clone()) : m.clone();
     return async function loadShooterModel(tid: number, opts?: LoadShooterModelOptions): Promise<LoadedShooterModel | null> {
@@ -91,7 +90,7 @@ export function createShooterModelFactory(deps: ShooterModelFactoryDeps):
             });
             neutralizeDefaultMetalness(sModel);
             sModel.updateMatrixWorld(true);
-            getScene().add(sModel);
+            ml.mountShooterModel(sModel);
             return { sd, sModel, gunNode, breechGunLocal };
     };
 }
@@ -197,7 +196,9 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                     const recordedShot: ReplayShot | undefined = (Array.isArray(shots) ? shots : [])
                         .find((x: ReplayShot) => x.index === parseInt(shotQuery, 10));
                     if (!recordedShot) { showShotError('shot #' + parseInt(shotQuery, 10) + ' 不存在（接口返回 ' + (Array.isArray(shots) ? shots.length : 0) + ' 发）'); return; }
-                    const s = { ...recordedShot, shooter_config_idx: deps.getShooterConfigIdx() };
+                    // Mirroring touches nested poses and projectile vertices.
+                    const s = structuredClone(recordedShot);
+                    s.shooter_config_idx = deps.getShooterConfigIdx();
                     const ta = s.target_ang || [0, 0, 0];
                     const isWorld = true;
                     if (isWorld) mirrorShotData(s);
@@ -246,7 +247,6 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         getCurrentShooterId: () => deps.getCurrentShooterId(),
                         currentShot,
                         ml,
-                        getScene,
                     });
                         getControls().maxDistance = 1e6;
                         getControls().minDistance = 0.5;
@@ -298,6 +298,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         window.__fireGunDegT = (s.target_gun_pitch || 0) * 180 / Math.PI;
                         rig.updateTurretGun(turretDegT, window.__fireGunDegT);
 
+                        let restoreScrub: (() => void) | undefined;
                         const shooterTid = parseInt(QP.get('shooter') || '', 10);
                         if (shooterTid > 0) {
                             loadShooterModel(shooterTid, {
@@ -329,6 +330,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                                 window.__shooterModel = sModel;
                                 window.__shooterData = sd;
                                 if (window.__updateAnchorMarkers) window.__updateAnchorMarkers();
+                                restoreScrub?.();
                             }).catch(error => {
                                 if (currentShot()) showShotError(String(error));
                             });
@@ -385,7 +387,7 @@ export function runShotReplay(deps: ShotReplayDeps): void {
                         if (QP.get('debug') === '1') window.__debugSetVisible?.(true);
                         installViewSwitch({ QP, L, tankModel, armorModel, getCamera, getControls,
                             setWorldOverviewMode: (on) => deps.setWorldOverviewMode(on) });
-                        installTimeScrubHandler({
+                        restoreScrub = installTimeScrubHandler({
                             s, QP, L, cx, cy, cz, tPos, tankModel, armorModel, rig, jc,
                             getScene, getCamera, getControls, currentShot, dbgInfo, fmt3,
                         });

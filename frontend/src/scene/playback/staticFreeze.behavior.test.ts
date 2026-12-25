@@ -588,6 +588,23 @@ describe('renderLoop 加载期停帧、软粒子 RT 自释放与首帧钩子；s
       expect(host.frameDirty).toBe(false)
       loop.animate()
       expect(fog.update).toHaveBeenCalledTimes(3)
+      // A new scene has no comparison texture yet. Only the full scene
+      // may populate it. The next paused frame must refresh the water.
+      sunLight.shadow.map = null
+      const updateWater = vi.fn()
+      host.requestWaterReflectionRefresh = updateWater
+      Object.assign(host.mapWorld as object, { waterMeshes: () => [new THREE.Object3D()] })
+      Object.assign(host, { invalidate: loop.invalidate })
+      renderer.render.mockImplementationOnce(() => { sunLight.shadow.map = {} as THREE.WebGLRenderTarget })
+      reflection.mockClear()
+      host.frameDirty = true
+      loop.animate()
+      expect(reflection).not.toHaveBeenCalled()
+      expect(updateWater).toHaveBeenCalledOnce()
+      expect(host.frameDirty).toBe(true)
+      loop.animate()
+      expect(reflection).toHaveBeenCalledOnce()
+      expect(host.frameDirty).toBe(false)
       battleLayer.dispose()
     } finally {
       rafStub.unstubAllGlobals()

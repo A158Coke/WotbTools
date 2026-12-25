@@ -5,6 +5,8 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { assetProvider, fetchTankData } from '../agentData.js'
 import { createDataLoader, type DataLoaderDeps } from './dataLoader.js'
 import { createModelLifecycle, type ModelLifecycleDeps } from './modelLifecycle.js'
+import { registerTextureDependency, markSharedResource } from '../materialDispose.js'
+import { createShooterModelFactory, type ShooterModelFactoryDeps } from './shotReplay.js'
 import { bindTankShotCheck } from '../tankViewer/tankLoop.js'
 import type { TankHost } from '../tankViewer/sceneHost.js'
 
@@ -60,6 +62,115 @@ it.each(['resolve', 'reject'] as const)('superseded tank JSON cannot %s over a n
   expect(loader.getCurrentTargetId()).toBe(257)
   expect(document.getElementById('tank-name')?.textContent).toBe(next.name)
   expect(reportLoad).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'error' }))
+})
+
+it('releases the shared skin and effect resources of one detached layer without touching process textures', () => {
+  const ml = createModelLifecycle({} as ModelLifecycleDeps)
+  const root = new THREE.Group()
+  const effect = new THREE.Texture(), atlas = new THREE.Texture()
+  const retained = markSharedResource(new THREE.Texture())
+  const material = new THREE.ShaderMaterial({ uniforms: { uEffect: { value: effect }, uShared: { value: retained } } })
+  const geometry = new THREE.BoxGeometry()
+  const skeleton = new THREE.Skeleton([new THREE.Bone()])
+  skeleton.computeBoneTexture()
+  registerTextureDependency(root, atlas)
+  for (let i = 0; i < 2; i++) {
+    const mesh = new THREE.SkinnedMesh(geometry, material)
+    mesh.bind(skeleton)
+    root.add(mesh)
+  }
+  const disposed = [geometry, skeleton, skeleton.boneTexture!, material, effect, atlas].map(item => vi.spyOn(item, 'dispose'))
+  const keep = vi.spyOn(retained, 'dispose')
+  ml.disposeDetachedModel(root)
+  for (const drop of disposed) expect(drop).toHaveBeenCalledTimes(1)
+  expect(keep).not.toHaveBeenCalled()
+})
+
+async function mountedViewer() {
+  const scene = new THREE.Scene(), fxScene = new THREE.Scene()
+  const visual = new THREE.Group(), collision = new THREE.Group()
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+  plate.name = 'turret_01_armor_2'
+  const indexedDisposed = vi.spyOn(plate.geometry, 'dispose')
+  const visualDisposed = vi.spyOn(mesh.geometry, 'dispose')
+  collision.add(plate)
+  visual.add(mesh)
+  const tank = { tank_id: 1, model_url: 'collision.glb', visual_model_url: 'model.glb', armor_model: {} }
+  let thickness = 15
+  const reportLoad = vi.fn(), complete = vi.fn(), applyConfig = vi.fn()
+  vi.mocked(assetProvider.bytes).mockResolvedValue(new Uint8Array(2))
+  vi.spyOn(GLTFLoader.prototype, 'parseAsync')
+    .mockResolvedValueOnce({ scene: collision } as GLTF)
+    .mockResolvedValueOnce({ scene: visual } as GLTF)
+  const ml = createModelLifecycle({
+    rig: { invalidatePrefixCache: nop, reset: nop, collectConfigNodes: nop, alignArmorModules: nop },
+    modelProgress: { reset: nop, expect: nop, complete, snapshot: () => ({ done: complete.mock.calls.length, total: 2 }) },
+    loadGen: generation(), getTankData: () => tank, getCurrentConfigIdx: () => 0, applyConfig,
+    getCurrentConfig: () => ({ turret_spaced: [2] }), getPlateThickness: () => thickness,
+    isDestroyed: () => false, isContextLost: () => false, getScene: () => scene, getFxScene: () => fxScene,
+    getControls: () => null, getQP: () => new URLSearchParams('debug=1'), textureAnisotropy: () => 1,
+    applyArmorStateToModel: nop, applyUrlOptionsOnce: nop, clearTrajectory: nop, clearHeBlast: nop,
+    disposePenetrationResources: nop, releaseModuleMaterialCaches: nop, clearHighlight: nop, reportLoad,
+    errorMessage: String, loadFailed: (_phase: string, message: string) => message,
+  } as unknown as ModelLifecycleDeps)
+  ml.loadModels()
+  await vi.waitFor(() => expect(reportLoad).toHaveBeenCalledWith({ state: 'ready', progress: 1 }))
+  expect(applyConfig).toHaveBeenCalledTimes(2)
+  expect(mesh.castShadow && mesh.receiveShadow).toBe(true)
+  expect(plate.userData.armorSection).toBe('spaced')
+  // useFaceNormals replaces and releases the indexed source during load.
+  // Observe the mounted geometry independently of that conversion.
+  expect(indexedDisposed).toHaveBeenCalledOnce()
+  const plateDisposed = vi.spyOn(plate.geometry, 'dispose')
+  ml.setArmorModelResolver(() => collision)
+  ml.retagSpacedSections()
+  thickness = 23
+  ml.refreshConfigArmorThickness()
+  expect(plate.userData.armorThickness).toBe(23)
+  expect(window.__dbgGroup?.parent).toBe(scene)
+  const debugMesh = window.__dbgGroup!.children.find(node => node instanceof THREE.Mesh) as THREE.Mesh
+  const debugDisposed = vi.spyOn(debugMesh.geometry, 'dispose')
+  const shooter = new THREE.Group()
+  const gun = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+  const turret = new THREE.Group()
+  gun.name = 'gun_01'
+  turret.name = 'turret_01'
+  shooter.add(turret, gun)
+  const shooterDisposed = vi.spyOn(gun.geometry, 'dispose')
+  vi.spyOn(GLTFLoader.prototype, 'load').mockImplementationOnce((_url, load) => load({ scene: shooter } as GLTF))
+  const load = createShooterModelFactory({
+    ml, currentShot: () => true, isShooterLoading: () => false,
+    getCurrentShooterId: () => 1, getSelectedShell: () => ({}),
+    getShooterData: () => ({ ...tank, configs: [{ id: 0, turret_node: 1, gun_node: 1 }],
+      model_origins: { track: [0, 0, 0], turret: [0, 0, 0] } }),
+  } as unknown as ShooterModelFactoryDeps)
+  const loaded = await load(1, { configIndex: 0 })
+  expect(loaded?.sModel).toBe(shooter)
+  window.__shooterModel = shooter
+  expect(shooter.parent).toBe(scene)
+  return { scene, ml, shooter, debug: window.__dbgGroup, released: [debugDisposed, visualDisposed, plateDisposed, shooterDisposed] }
+}
+
+it('each viewer releases its own debug and shooter objects after the next viewer replaces global handles', async () => {
+  const first = await mountedViewer()
+  const second = await mountedViewer()
+  expect(first.debug).not.toBe(second.debug)
+  first.ml.clearModels()
+  first.ml.clearModels()
+  expect(first.scene.children).toHaveLength(0)
+  for (const disposed of first.released) expect(disposed).toHaveBeenCalledOnce()
+  expect(window.__dbgGroup).toBe(second.debug)
+  expect(window.__shooterModel).toBe(second.shooter)
+  expect(second.debug?.parent).toBe(second.scene)
+  expect(second.shooter.parent).toBe(second.scene)
+  for (const disposed of second.released) expect(disposed).not.toHaveBeenCalled()
+  second.ml.clearModels()
+  expect(second.scene.children).toHaveLength(0)
+  for (const disposed of second.released) expect(disposed).toHaveBeenCalledOnce()
+  expect(window.__shooterModel).toBeNull()
+  expect(window.__dbgGroup).toBeNull()
+  delete window.__LOAD__
 })
 
 it('destroy aborts the viewer requests and disposes both mounted and late-decoded resources', async () => {

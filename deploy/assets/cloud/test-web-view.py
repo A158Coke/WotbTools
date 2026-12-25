@@ -12,7 +12,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from threading import Thread
+from threading import Barrier, Lock, Thread
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -110,6 +110,89 @@ WEB_INDEX_PROBE=attachments/index.json
 WEB_BINARY_PROBE=model.glb
 """)
     return index, pin, row
+
+
+class ReadinessTest(unittest.TestCase):
+    def run_checks(self, *, broken=None, mismatch=False):
+        # Three independent releases. Each Web manifest must be followed
+        # by the corresponding native read on the same, isolated client.
+        keys = ["one", "two", "three"]
+        rows = [dict(id=key, label=key, release=key, status="active",
+                     content_digest="sha256:" + "a"*64, manifest_sha256="b"*64)
+                for key in ["stable", *keys]]
+        catalog = raw(dict(schema=1, default="stable", datasets=rows))
+        barrier = Barrier(len(keys), timeout=5)
+        calls = {key: [] for key in keys}
+        clients = {}
+        lock = Lock()
+        locks = []
+
+        def reader(direct, index_lock):
+            self.assertTrue(direct)
+            with lock:
+                locks.append(index_lock)
+            return lambda url: catalog, object()
+
+        def probe(get, client, url, pin, row, *, binary_url=None, indexed=False):
+            key = pin["WEB_DATASET"]
+            self.assertEqual(row["id"], key)
+            self.assertTrue(url.endswith(f"/v/{key}/"))
+            calls[key].append(indexed)
+            if indexed:
+                self.assertEqual(binary_url, f"{web.DIRECT}/v/{key}/")
+                with lock:
+                    clients[key] = client
+                barrier.wait()
+            else:
+                self.assertIs(clients[key], client)
+                if key == broken:
+                    if mismatch:
+                        return {"bad": True}
+                    raise TimeoutError("native probe")
+            return {key: True}
+
+        with patch.object(web, "probe_reader", side_effect=reader), patch.object(web, "check_default") as default, \
+                patch.object(web, "probe_binding", side_effect=probe):
+            result = web.readiness(web.DIRECT, [{"WEB_DATASET": key} for key in keys])
+        default.assert_called_once()
+        self.assertEqual(len(set(clients.values())), len(keys))
+        self.assertEqual(len(set(locks)), 1)
+        self.assertEqual(calls, {key: [True, False] for key in keys})
+        self.assertEqual(result["bindings"], {key: key for key in keys})
+
+    def test_independent_direct_checks_overlap_and_propagate_later_failures(self):
+        self.run_checks()
+        with self.assertRaisesRegex(TimeoutError, "native probe"):
+            self.run_checks(broken="two")
+        with self.assertRaisesRegex(ValueError, "native manifest differs"):
+            self.run_checks(broken="three", mismatch=True)
+
+    def test_large_index_slot_spans_open_and_read_and_is_released_on_error(self):
+        lock = Lock()
+        get, client = web.probe_reader(True, lock)
+        index = entry(LARGE)
+
+        def open_stream(req, timeout):
+            self.assertTrue(lock.locked())
+            stream = io.BytesIO(LARGE)
+            stream.status = 200
+            stream.headers = {"Access-Control-Allow-Origin": web.SITE}
+            return stream
+
+        verify_stream = web.verify_index_stream
+
+        def locked_read(stream, item):
+            self.assertTrue(lock.locked())
+            return verify_stream(stream, item)
+
+        with patch.object(client, "open", side_effect=open_stream), \
+                patch.object(web, "verify_index_stream", side_effect=locked_read) as verify:
+            with self.assertRaisesRegex(ValueError, "wrong index"):
+                get(web.DIRECT, index=dict(index, sha256="a"*64))
+            self.assertFalse(lock.locked())
+            get(web.DIRECT, index=index)
+            self.assertEqual(verify.call_count, 2)
+            self.assertFalse(lock.locked())
 
 
 class WebTest(unittest.TestCase):

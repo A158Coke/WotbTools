@@ -2,7 +2,7 @@ import { mapParticleLoopCycle } from './mapParticleLoops.js'
 import { nestedSourceGlsl, nestedUniforms, type NestedPaths } from './mapNestedParticles.js'
 import { frequencyWindGlsl, frequencyWindUniforms } from '../particleWindNoise.js'
 import * as THREE from 'three'
-import { alphaSegmentsGlsl, alphaSegmentUniforms, type AlphaSegments } from './attachmentAlphaCurve.js'
+import { alphaSegmentsGlsl, alphaSegmentUniforms, spriteSegmentCode, spriteSegmentUniforms } from './attachmentAlphaCurve.js'
 import { particleBlendState, particleBlendUniforms } from './particleBlending.js'
 import { softParticleDistance, softParticleUniforms, softParticleVertex } from './softParticleShader.js'
 import { BIRTH_TINT_VARYING, CURVE_GLSL, CURVE_KEYS, ambientParticleFragment } from './ambientParticleFragment.js'
@@ -21,15 +21,6 @@ export function bucketForceSteps(steps: number): number {
   }
   return Math.ceil(steps / 256) * 256
 }
-function spriteSegmentCode(name: string, curve?: AlphaSegments) {
-  if (!curve) return ''
-  return alphaSegmentsGlsl.replaceAll('ALPHA_SEGMENTS', String(curve.keys.length))
-    .replaceAll('uSegmentAlpha', 'uSegment' + name)
-    .replaceAll('uSegmentHold', 'uSegment' + name + 'Hold')
-    .replaceAll('segmentedAlpha', 'segmented' + name)
-}
-
-
 export const ambientParticleVertex = (p: AmbientParticles) => `
       #include <common>
       #include <logdepthbuf_pars_vertex>
@@ -110,6 +101,7 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       ${spriteSegmentCode('SizeX', p.sizeXSegments)}
       ${spriteSegmentCode('SizeY', p.sizeYSegments)}
       ${spriteSegmentCode('Spin', p.spinSegments)}
+      ${spriteSegmentCode('Turbulence', p.turbulenceCurve)}
       void main() {
         vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float elapsed = max(uTime - uOffset, 0.0) + uPrewarm;
@@ -132,8 +124,10 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
           int lod = dist < uLodDistances.x ? 0 : dist < uLodDistances.y ? 1 : dist < uLodDistances.z ? 2 : 3;
           vOpacity *= uLodMask[lod];
         #endif
+        // The cycle can be shorter than the authored lifetime. In that
+        // case the pre-birth sentinel age alone cannot hide a cleared slot.
         if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)
-            || (uAuthoredBirths > 0.5 && effectTime - age > uBirthEnd)) vOpacity = 0.0;
+            || (uAuthoredBirths > 0.5 && (effectTime < aState.x || effectTime - age > uBirthEnd))) vOpacity = 0.0;
         if (vOpacity <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         float velocityFactor = curveIntegral(uVelocityCurve, overLife);
         vec3 displacement = aMotion.xyz * (aMotion.w * aState.y * velocityFactor);
@@ -167,7 +161,9 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
                 vec3 worldWind = mat3(modelMatrix) * wind.xyz;
                 vec4 turbulence = uFrequencyWindTurbulence[i];
                 if (turbulence.x != 0.0) {
-                  vec3 noise = particleWindNoise3(particleTime / aState.y, turbulence.y);
+                  float phase = particleTime / aState.y;
+                  float frequency = ${p.turbulenceCurve ? 'max(0.0, segmentedTurbulence(phase))' : 'turbulence.y'};
+                  vec3 noise = particleWindNoise3(phase, frequency);
                   // aWindColumn spans only 0..58; hash it with the spawn phase
                   // so the authored backward percentage stays uniform.
                   float windSeed = fract(sin(aWindColumn * 12.9898 + aState.x * 78.233) * 43758.5453) * 100.0;
@@ -309,15 +305,6 @@ function curveUniform(keys: Pair[]) {
   return filled
 }
 
-// Expand the existing native cubic curve evaluator for each property.
-function spriteSegmentUniforms(name: string, curve?: AlphaSegments): Record<string, THREE.IUniform> {
-  if (!curve) return {}
-  return {
-    ['uSegment' + name]: { value: curve.keys.map(key => new THREE.Vector4(...key)) },
-    ['uSegment' + name + 'Hold']: { value: curve.hold },
-  }
-}
-
 function frameTexture(frames: AmbientParticles['frames']) {
   const rowLength = frames.length * 4
   const data = new Float32Array(rowLength * 2)
@@ -385,6 +372,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       ...spriteSegmentUniforms('SizeX', p.sizeXSegments),
       ...spriteSegmentUniforms('SizeY', p.sizeYSegments),
       ...spriteSegmentUniforms('Spin', p.spinSegments),
+      ...spriteSegmentUniforms('Turbulence', p.turbulenceCurve),
       uForceSteps: { value: rawForceSteps },
       uLocalFacing: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(
         p.basis ? new THREE.Quaternion().fromArray(p.basis).normalize() : new THREE.Quaternion())) },
@@ -413,9 +401,9 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uLoopFrames: { value: p.loopFrames === false ? 0 : 1 },
       uHasBlendFrames: { value: p.blendFrames ? 1 : 0 },
       uCycle: { value: cycle },
-      uAuthoredBirths: { value: p.layerLoop ? 2 : p.mapSingleCycle || ((p.birthWindow || p.spawnWindow) && p.repeatCount) ? 1 : 0 },
+      uAuthoredBirths: { value: p.layerLoop ? 2 : p.mapSingleCycle || p.clearOnRestart || ((p.birthWindow || p.spawnWindow) && p.repeatCount) ? 1 : 0 },
       uMapSingleCycle: { value: p.mapSingleCycle || p.layerLoop ? 1 : 0 },
-      uBirthEnd: { value: (p.layerLoop?.finish ?? p.birthWindow?.[1] ?? p.spawnWindow?.[1] ?? p.duration) + (p.nestedSource?.source.birthWindow[1] ?? 0) },
+      uBirthEnd: { value: (p.layerLoop?.finish ?? p.birthWindow?.[1] ?? p.spawnWindow?.[1] ?? p.duration) + (p.parentBurst?.parents.at(-1)?.at ?? p.nestedSource?.source.birthWindow[1] ?? 0) },
       uStopAt: { value: p.stopAt ?? -1 },
       uOffset: { value: p.offset },
       uDuration: { value: p.layerLoop ? mapParticleLoopCycle(p.duration) : p.duration },

@@ -14,6 +14,18 @@ export function validAlphaSegments(value: unknown): value is AlphaSegments {
     && Array.isArray(hold) && hold.length === keys.length && hold.every(v => v === 0 || v === 1)
 }
 
+export function curveValue(curve: AlphaSegments, time: number) {
+  const { lerp } = THREE.MathUtils
+  const { keys, hold } = curve
+  const next = keys.findIndex(key => time < key[0])
+  const a = keys[next < 0 ? keys.length - 1 : Math.max(0, next - 1)]
+  if (next <= 0 || hold[next - 1]) return a[1]
+  const b = keys[next], d = b[0] - a[0], t = (time - a[0]) / d
+  const p = a[1] + d * a[2] / 3, q = b[1] - d * a[3] / 3
+  const mid = lerp(p, q, t)
+  return lerp(lerp(lerp(a[1], p, t), mid, t), lerp(mid, lerp(q, b[1], t), t), t)
+}
+
 export function alphaSegmentUniforms(curve?: AlphaSegments): Record<string, THREE.IUniform> {
   return curve ? {
     uSegmentAlpha: { value: curve.keys.map(key => new THREE.Vector4(...key)) },
@@ -47,3 +59,20 @@ export const alphaSegmentsGlsl = `
     }
   #endif
 `
+
+export function spriteSegmentCode(name: string, curve?: AlphaSegments) {
+  if (!curve) return ''
+  return alphaSegmentsGlsl.replaceAll('ALPHA_SEGMENTS', String(curve.keys.length))
+    .replaceAll('uSegmentAlpha', 'uSegment' + name)
+    .replaceAll('uSegmentHold', 'uSegment' + name + 'Hold')
+    .replaceAll('segmentedAlpha', 'segmented' + name)
+}
+
+// Expand the existing native cubic curve evaluator for each property.
+export function spriteSegmentUniforms(name: string, curve?: AlphaSegments): Record<string, THREE.IUniform> {
+  if (!curve) return {}
+  return {
+    ['uSegment' + name]: { value: curve.keys.map(key => new THREE.Vector4(...key)) },
+    ['uSegment' + name + 'Hold']: { value: curve.hold },
+  }
+}

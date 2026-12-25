@@ -148,6 +148,15 @@ function check(api, file, mod) {
   }
 }
 
+async function replayHost(api, file, index, source) {
+  const { mod } = await loadPinnedReplayWasm(repo)
+  const bytes = readFileSync(file)
+  const data = JSON.parse(mod.parsePlayback(bytes))
+  const replaySha256 = createHash('sha256').update(bytes).digest('hex')
+  const effectsSha256 = createHash('sha256').update(readFileSync(index)).digest('hex')
+  return api.bindScenarioHost(data, { ...source, replaySha256, effectsSha256 })
+}
+
 const server = await createServer({ root: resolve(here, '..'), configFile: false,
   server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true } })
 try {
@@ -159,29 +168,49 @@ try {
   if (!args.length) {
     const { mod } = await loadPinnedReplayWasm(repo)
     console.log(JSON.stringify(fixtures.map(file => check(api, file, mod)), null, 2))
+  } else if (args[0] === '--bind-replay') {
+    assert(args.length >= 7, 'Expected --bind-replay <scene.json> <replay> <effects/index.json> <vehicle eid> <owner id> <signals...>')
+    const [, scene, replay, index, vehicle, owner, ...signals] = args
+    const host = await server.ssrLoadModule('/src/scene/playback/scenarioHost.ts')
+    const source = await replayHost(host, replay, index, { vehicle: Number(vehicle), owner: Number(owner), signals })
+    const sceneSha256 = createHash('sha256').update(readFileSync(scene)).digest('hex')
+    console.log(JSON.stringify({ schema: 1, sceneSha256, ...source }, null, 2))
   } else {
-    assert(args.length === 3 && args[0] === '--scenario', 'Expected --scenario <scene.json> <trace-result.json>')
+    assert([3, 4, 5].includes(args.length) && args[0] === '--scenario',
+      'Expected --scenario <scene.json> <trace-result.json> [[replay] effects/index.json]')
     const { createScenarioTrace } = await server.ssrLoadModule('/src/scene/playback/scenarioTrace.ts')
     const digest = createHash('sha256').update(readFileSync(args[1])).digest('hex')
     const trace = JSON.parse(readFileSync(args[2]))
-    const at = createScenarioTrace(trace, digest)
-    const times = [...new Set([0, ...trace.events.map(event => event.at), trace.until])].sort((a, b) => a - b)
+    if (args.length > 3 || trace.effectsSha256 !== undefined) {
+      assert(args.length > 3, 'Missing effects index')
+      assert.equal(createHash('sha256').update(readFileSync(args.at(-1))).digest('hex'), trace.effectsSha256)
+    }
+    const expected = args.length === 5 ? await replayHost(await server.ssrLoadModule('/src/scene/playback/scenarioHost.ts'),
+      args[3], args[4], trace.host) : undefined
+    const at = createScenarioTrace(trace, digest, expected)
+    const edges = trace.events.flatMap(({ at }) => [at - 0.000001, at, at + 0.000001])
+    const times = [...new Set([0, ...edges, trace.until])].filter(t => t >= 0 && t <= trace.until).sort((a, b) => a - b)
     const targets = new Set(trace.events.flatMap(event => event.commands.map(([, target]) => target)))
     function snapshot(t) {
       const state = at(t)
-      const commands = []
+      const commands = [], local = []
       for (const target of targets) {
-        for (const channel of ['switch', 'motion', 'particle', 'rate', 'frame', 'rotation']) {
+        const motion = state.motionTime(target), opacity = state.opacity(target)
+        if (motion !== null || opacity !== 1) local.push({ target, motion, opacity })
+        for (const channel of ['switch', 'motion', 'particle', 'rate', 'frame', 'rotation', 'fadeIn', 'fadeOut']) {
           const row = state.latest(channel, target)
           if (row) commands.push(row)
         }
       }
-      return { t, draws: state.draws, commands }
+      if (expected) assert.equal(state.signals, expected.events.filter(e => e.at <= t).length)
+      return { t, signals: state.signals, draws: state.draws, commands, local }
     }
     const snapshots = times.map(snapshot)
     for (const expected of snapshots.slice().reverse()) assert.deepEqual(snapshot(expected.t), expected)
-    assert.equal(at(trace.until).draws, trace.used)
-    console.log(JSON.stringify({ scene: digest, snapshots }, null, 2))
+    const final = at(trace.until)
+    assert.equal(final.draws, trace.used)
+    const draws = Array.from({ length: final.draws }, (_, i) => final.draw(i))
+    console.log(JSON.stringify({ scene: digest, host: trace.host, draws, snapshots }, null, 2))
   }
 } finally {
   await server.close()

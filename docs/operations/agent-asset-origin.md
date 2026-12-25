@@ -175,6 +175,8 @@ Frontend 镜像在 **TX2** 上由本机构建脚本 `deploy/tx/build-frontend-fr
    （见 `docs/operations/ci-supply-chain.md` §5）；frontend 不再发布或依赖 `latest`
    （旧 GitHub runner 构建与 `crane cp -> :latest` 流程已退役，不作为当前流程描述）。
 
+主站和副站在替换前都用 `web_view.py check` 核对官网资产，时限为 90 秒。直连检查在目录、默认版本和 g3 身份通过后，并行检查至多三个绑定。每条链仍验证重定向、实际模型、Range 及清单一致性。每个检查进程同时只下载一个挂件索引。任何异常或超时都阻止替换。排查时先对照工作流中的失败步骤和公网版本，再按[官网资产分流说明](../../deploy/assets/cloud/README.md)复测。
+
 ### TX2 本机构建车道（build-frontend-from-gitee.sh）
 
 - GitHub 是 release authority，不再承担 Frontend Docker build / TCR 大镜像上传；
@@ -310,6 +312,8 @@ CORS 未覆盖 `http://localhost:*`，本地 dev 直连该 origin 时 GLB/JSON �
 ```sh
 node frontend/scripts/verify-attachment-rollout.mjs /path/to/previous-dataset /path/to/candidate/attachments --browser
 node frontend/scripts/verify-attachment-rollout.mjs /path/to/previous-dataset /path/to/candidate/attachments --compare-browser
+node frontend/scripts/verify-attachment-rollout.mjs --camouflage /path/to/candidate/camouflage --browser
+node frontend/scripts/browser-attachment-rollout.mjs /path/to/sample/sample.json
 ```
 
 `--browser` 只渲染候选。`--compare-browser` 额外按旧发布清单核对每份回退 GLB 的大小、摘要、场景和动画归属，再分开渲染两包。两份报告分别位于 `rollback.rendering` 和 `rendering`。相同相对路径可能对应不同字节，禁止把两包放进同一个目录。
@@ -321,9 +325,28 @@ node frontend/scripts/verify-attachment-rollout.mjs /path/to/previous-dataset /p
 - 对可选的 `wotbNestedRates`，只接受版本 1。先部署支持该字段的消费端，再分数据集启用资源。浏览器报告中的 `rates.nested` 统计已构建的子发射网格，`rates.children` 是各场景累计的子粒子实例数。每个不同出生时刻选择一层，镜头对准首个出生点，开关子发射器并比较颜色缓冲，再从 10 秒后倒带读回。检查 `nested[].samples` 与 `changed`，没有像素差异的场景需要复核。该检查不能证明逐粒子视觉等价。`rates.invalid` 单列不符合契约的嵌套层或容器数量。即使非法朝向无法产生预期网格，也必须出现在 `missingRates` 并触发复核，其他有效层继续显示。
 - `addedPartial` 统计新增挂点或原有状态列表之外新增的受限状态。两组任一非空均需复核。已存在且未变化的部分支持不计入这两组。
 - 浏览器按文件和场景去重，在合成挂点上单独加载每个部件，逐个指定变体并显式展示车库专用部件。此步骤不验证车辆所有模块组合、完整车库或真实命中。
+- `rendering.partialScenes` 记录浏览器报告为受限的文件、场景和状态。挂件的 `runtime.scenes[].registrations` 逐挂点、状态和变体核对登记声明与回退状态。相同判断按车辆归组。共用同一文件和场景的登记只绘制一次，有完整声明时优先用它实测。回退未实跑时 `rollback.partial` 为 `null`。未声明的限制、相对回退新增的限制，或受限总数与逐场景明细不符时都要求复核。已有声明且回退不变的限制保留记录。
+- 对单件首帧零绘制，`companions` 按登记、状态、挂点和文件组合选择真实装配复测。只组合入口唯一的同挂点部件。即使组合有绘制也保留单件记录，按源开关解释，不能直接据此启用。
+- `--camouflage` 读取完整涂装导出目录中的 `inventory.json` 和 `index.json`。逐登记检查预设的全部选择器，按文件和场景去重绘制。单独的 `sample.json` 模式适用于 Agent 的 `--sample` 导出。检查含定时透明度变化的 `fades`，覆盖重入、重叠、淡出保持及倒带。此时不使用生产资产服务。
+- `motion` 根据每个动画的 `extras.wotbMotionBinding` 核对源轨道、目标节点和通道。缺失目标和完全没有绑定的骨架分开统计，未声明该字段的旧动画不计入。独立核验所有 glTF 动画与场景的归属。
+- `wotbPathStripes`、`wotbNestedRates` 与 `wotbMaterialFade` 的扩展需配套查看器。前两者分别在 `paths` 和 `nested` 中按来源及材质分组读回像素。单次关节拖尾使用整个有效窗口内的七个等分内点，`transparent` 单列所有有效顶点透明度均为零或没有顶点的时刻，仍校验开关前后及倒带结果。任何组没有可见样本，或任一可见样本无像素差异，均需复核。
 - 按场景检查卸载后渲染器统计的几何体和纹理数是否恢复。对包含条带的场景，`history` 记录中距离机位的绘制索引数。脚本按相同目标时刻核对两个实例在连续播放、前跳、倒带和换相机后的条带顶点。空索引需要检查细节层级和发射时间。两包分别检查各自的时序一致性，画面等价仍须人工确认。
 
 核对[验证记录](../research/scene-motion.md#挂件资源包切换与回退)和产品验收结果后，按已有资产发布流程切换已验收的数据集。索引和 GLB 必须属于同一份发布。回退时将对应数据集恢复到保留的旧发布，重新打开查看器并核对版本、状态列表、播放和卸载。不要单独替换某个共享 GLB 或让两个版本同时驱动同一部件。
+
+### 车库、地图及外观包的交叉验证
+
+车库目录应包含 Agent 原始导出的 `index.json`、`inventory.json` 和每个场景的 GLB。涂装包可以使用完整导出或由同一次导出生成的 runtime 目录。正式切换前，单独核对模型文件、索引和数据集来源，运行包不得混用其他版本的纹理。地图使用同一客户端生成的源盘点和 `export_map_glb.py --scenery-only` 目录。
+
+```sh
+node frontend/scripts/verify-garage-rollout.mjs /path/to/candidate/garage --browser
+node frontend/scripts/browser-scene-playback.mjs /path/to/scenery --maps /path/to/source.json
+```
+
+- 车库先对照索引锚点和进场片段，按通道在延时、终点前后和回看位置独立插值。报告的 `visibleMotions` 只统计可见运动组件，不能由这个数推算全部场景的可启动片段。运行阶段检查动画网格是否实际提交。
+- `--maps` 由源盘点取得每个地图 ID 对应的文件。第一次登记时冻结本地 GLB 摘要，所有复用的变体都核对同一份字节。该摘要不替代发布清单。单独装配场景不会加载地形，也不生成破坏证据。用 `pool.expanded` 和 `pool.slots` 对照展开与复用数量。核验比较使用同一时钟、纹理和着色器。
+- 外观报告分别列出 `rates`、`sprites`、`meshes` 的预期、构建、隐藏和提交数量。`missingRates` 或 `missingLayers` 不为空时仍需复核。`pulses` 记录首次与后续发射的开关像素对照，区分有颜色贡献和透明样本。显式设置 `WOTB_BROWSER_GPU=1` 可在本机 Chrome 使用硬件加速。
+- 新的 `wotbMotionClock`、`socketStepPoses`、`singleLoop` 和车库动效均要求消费端先具备对应能力。未携带字段的历史文件继续走兼容路径。候选验证只读，退出码 2 或未归因的限制均需复核。不能用某一层的成功证明整包可以发布。复跑和已知限制见[场景验收](../research/scene-motion.md#共享场景时钟与真实资源对照)。
 
 ## 覆盖与回滚
 

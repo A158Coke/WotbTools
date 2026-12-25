@@ -170,7 +170,12 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       if (S.PERF) { S.renderer.info.autoReset = false; S.renderer.info.reset(); }
       const gpuFrameId = S.session.isReadySession() ? S.gpu?.beginFrame() ?? null : null;
       const reflectionStarted = S.PERF ? performance.now() : 0;
-      S.waterReflection.update(S.renderer, S.scene, S.camera, S.gpu);
+      // An offscreen pass cannot initialize the directional shadow texture
+      // with a filtered scene. PCF needs a real comparison texture before
+      // the first reflection, including immediately after a scene switch.
+      const firstShadow = S.sunLight?.castShadow && !S.sunLight.shadow.map
+        && S.renderer.shadowMap.enabled && S.mapWorld.waterMeshes()?.length;
+      if (!firstShadow) S.waterReflection.update(S.renderer, S.scene, S.camera, S.gpu);
       const mainStarted = S.PERF ? performance.now() : 0;
       const roots = mapScenery?.children.filter(root => root.userData.mapAmbientEffect === true) ?? [];
       if (S.battle.muzzleRoot.children.length) roots.push(S.battle.muzzleRoot);
@@ -183,7 +188,10 @@ export function installRenderLoop(S: ReturnType<typeof installSceneState>, ready
       }, roots.length ? S.contactShadowCtl.handle()?.shadowRoot : null);
       const perfR0 = S.PERF ? performance.now() : 0;
       S.cameraRuntime.renderArmorHighlight();
-      if (S.store.loadStage === 'first-frame' && !S.renderer.getContext?.()?.isContextLost?.()) {
+      if (firstShadow && S.sunLight?.shadow.map) {
+        S.requestWaterReflectionRefresh();
+        S.invalidate();
+      } else if (S.store.loadStage === 'first-frame' && !S.renderer.getContext?.()?.isContextLost?.()) {
         S.session.tryMarkFirstReadyFrame(performance.now());
       }
       S.gpu?.submitFrame();

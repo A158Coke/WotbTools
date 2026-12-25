@@ -1,17 +1,15 @@
 import * as THREE from 'three'
 import { bindMotionClip, visibilityActions } from '../motionTimeline.js'
+import { validMotionClock, type MotionClock } from '../motionClock.js'
 import type { ReplayAction } from './replayActions.js'
 import { createDestructionTrack } from './mapDestruction.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
 
-interface MotionSchedule {
+interface MotionSchedule extends MotionClock {
   clip: string
   root?: string
   delay: number
-  duration: number
-  playbackRate: number
   repeats: number
-  rewindOnFinish: boolean
   startEvent?: 'battleStart'
   destructibleId?: number
   showAfterDestruction?: true
@@ -42,10 +40,8 @@ function motionSchedule(raw: unknown): raw is MotionSchedule {
   const row = raw as MotionSchedule
   return typeof row.clip === 'string' && row.clip.length > 0
     && (row.root === undefined || (typeof row.root === 'string' && row.root.length > 0))
-    && finite(row.delay) && row.delay >= 0 && finite(row.duration) && row.duration > 0
-    && finite(row.playbackRate) && row.playbackRate > 0
-    && validTrigger(row)
-    && Number.isSafeInteger(row.repeats) && row.repeats >= 0 && typeof row.rewindOnFinish === 'boolean'
+    && finite(row.delay) && row.delay >= 0 && validMotionClock(row) && validTrigger(row)
+    && Number.isSafeInteger(row.repeats) && row.repeats >= 0
 }
 
 function visibilitySchedule(raw: unknown): raw is VisibilitySchedule {
@@ -168,17 +164,17 @@ function bindMapClips(
 export function installMapMotion(
   root: THREE.Object3D, gltf: ParsedGltf, destructionTimes: ReadonlyMap<string, number> = new Map(),
   particles: readonly THREE.ShaderMaterial[] = [],
-): void {
+): number {
   releaseMapMotion(root)
   const rows: unknown = gltf.scene.userData.mapMotions
   const visibilityRows: unknown = gltf.scene.userData.mapVisibility
   hideInitialMapMotionBranches(gltf.scene)
   const destruction = createDestructionTrack(destructionTimes, particles)
-  if (!Array.isArray(rows) && !Array.isArray(visibilityRows) && !destruction.size) return
+  if (!Array.isArray(rows) && !Array.isArray(visibilityRows) && !destruction.size) return 0
   const branches = visibilityBranches(gltf.scene, visibilityRows)
   const mixer = new THREE.AnimationMixer(gltf.scene)
   const actions = bindMapClips(gltf, rows, mixer, destruction)
-  if (!actions.size && !branches.size && !destruction.size) return
+  if (!actions.size && !branches.size && !destruction.size) return 0
   let released = false
   motionByRoot.set(root, {
     sample(sceneSeconds, battleSeconds = -1) {
@@ -196,4 +192,5 @@ export function installMapMotion(
       actions.clear()
     },
   })
+  return actions.size
 }

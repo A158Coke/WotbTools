@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { pulseBirth } from './playback/singleParticleLoop.js'
 import { withOffscreenPass } from './offscreenPass.js'
 
 type SoftMaterials = ReadonlySet<THREE.ShaderMaterial>
@@ -66,6 +67,13 @@ export function isSoftParticleActive(material: THREE.ShaderMaterial) {
   const repeats = clockValue(uniforms.uRepeatCount)
   if (repeats > 0 && elapsed >= duration * repeats) return false
   if (userData.mapSoftDepthEnd !== undefined && elapsed >= userData.mapSoftDepthEnd) return false
+  if (defines?.SINGLE_LOOP) {
+    const pulse = uniforms.uPulse.value as THREE.Vector4
+    const phase = defines.PLAY_ONCE ? elapsed : elapsed % duration
+    const birth = pulseBirth(phase, pulse)
+    const life = uniforms.uLife?.value ?? uniforms.uTiming.value.z
+    return phase >= birth && birth <= pulse.w && phase - birth < life
+  }
   if (!spriteSoftDepthActive(uniforms, defines, elapsed, duration)) return false
   return meshParticleSoftDepthActive(uniforms, defines, elapsed, duration)
 }

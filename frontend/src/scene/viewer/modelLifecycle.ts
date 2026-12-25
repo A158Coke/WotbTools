@@ -12,6 +12,7 @@ import {
 import { replaceArmorMaterial } from './armorMeshState.js'
 import { disposeHitMarker } from './overlayStroke.js'
 import { applyMaterialTextureAnisotropy } from '../sceneryMaterials.js'
+import { disposeObject3D } from '../materialDispose.js'
 
 import type { TankArmorConfig } from './armorPlateModel.js'
 import type { TankData } from './viewerContracts.js'
@@ -73,8 +74,9 @@ export interface ModelLifecycleHandle {
     models: ModelReferences
     loadModels(): void
     clearModels(): void
+    mountShooterModel(model: THREE.Object3D): void
     cancelModels(): void
-    disposeDetachedModel(root: THREE.Object3D | null | undefined): void
+    disposeDetachedModel(root: THREE.Object3D | null | undefined, released?: Set<object>): void
     syncTransforms(): void
     applyModelTransforms(model: THREE.Object3D): void
     tagArmorPlates(model: THREE.Object3D): void
@@ -159,26 +161,37 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         rig.alignArmorModules();
     }
 
-    function disposeDetachedModel(root: THREE.Object3D | null | undefined): void {
-        if (!root) return;
-        root.traverse(function(node: THREE.Object3D) {
-            const mesh = node as THREE.Mesh;
-            if (mesh.geometry && typeof mesh.geometry.dispose === 'function') mesh.geometry.dispose();
-            const materials: THREE.Material[] = Array.isArray(mesh.material) ? mesh.material : (mesh.material ? [mesh.material] : []);
-            materials.forEach(function(material: THREE.Material) {
-                if (!material) return;
-                for (const value of Object.values(material)) {
-                    const texture = value as THREE.Texture;
-                    if (texture && texture.isTexture && typeof texture.dispose === 'function') texture.dispose();
-                }
-                if (typeof material.dispose === 'function') material.dispose();
-            });
-        });
+    function disposeDetachedModel(root: THREE.Object3D | null | undefined, released?: Set<object>): void {
+        if (root) disposeObject3D(root, released);
     }
 
     let controller: AbortController | undefined
     function cancelModels(): void {
         controller?.abort()
+    }
+
+    // Each viewer owns the actual roots it adds. The window handles are
+    // only a mirror for the current panel and may have been overwritten.
+    const auxiliary = new Set<THREE.Object3D>();
+    function mountAuxiliary(object: THREE.Object3D): void {
+        getScene().add(object);
+        auxiliary.add(object);
+    }
+
+    function clearAuxiliary(scene: THREE.Scene): void {
+        const keys = ['__shooterModel', '__endMarker', '__dbgGroup'] as const;
+        for (const key of keys) {
+            const current = window[key];
+            if (current?.parent === scene) auxiliary.add(current);
+        }
+        const released = new Set<object>();
+        for (const root of auxiliary) {
+            if (root.parent && root.parent !== scene) continue;
+            for (const key of keys) if (window[key] === root) window[key] = null;
+            root.removeFromParent();
+            disposeDetachedModel(root, released);
+        }
+        auxiliary.clear();
     }
 
     function clearModels(): void {
@@ -188,17 +201,12 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         deps.onClearVisual?.();
         if (models.tankModel) { scene.remove(models.tankModel); disposeDetachedModel(models.tankModel); models.tankModel = null; }
         if (models.armorModel) { scene.remove(models.armorModel); disposeDetachedModel(models.armorModel); models.armorModel = null; }
-        if (window.__shooterModel) {
-            scene.remove(window.__shooterModel); disposeDetachedModel(window.__shooterModel);
-            window.__shooterModel = null;
-        }
+        clearAuxiliary(scene);
         rig.invalidatePrefixCache();
         clearTrajectory();
         clearHeBlast();
         disposePenetrationResources();
         disposeHitMarker(fxScene);
-        if (window.__endMarker) { scene.remove(window.__endMarker); window.__endMarker = null; }
-        if (window.__dbgGroup) { scene.remove(window.__dbgGroup); window.__dbgGroup = null; }
         releaseModuleMaterialCaches();
         clearHighlight();
         const staleClickInfo = document.getElementById('click-info');
@@ -328,8 +336,8 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
                     const aC = new THREE.Box3().setFromObject(armorModel).getCenter(new THREE.Vector3());
                     const aM = mk(0x2b7bff); aM.position.copy(aC); aM.renderOrder = 997; dbg.add(aM);
                 }
+                mountAuxiliary(dbg);
                 window.__dbgGroup = dbg;
-                scene.add(dbg);
             }
             if (loadingEl) loadingEl.style.display = 'none';
             window.__LOAD__ = 'ok:' + tankData.tank_id;
@@ -351,6 +359,7 @@ export function createModelLifecycle(deps: ModelLifecycleDeps): ModelLifecycleHa
         models,
         loadModels,
         clearModels,
+        mountShooterModel: mountAuxiliary,
         cancelModels,
         disposeDetachedModel,
         syncTransforms,

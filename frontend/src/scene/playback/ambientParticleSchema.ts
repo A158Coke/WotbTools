@@ -43,12 +43,58 @@ export function windEntry(value: unknown): value is Wind {
     && w.power >= 0 && w.scale >= 0 && w.window > 0 && w.step > 0
 }
 
+export function validParentBurst(value: NonNullable<AmbientParticles['parentBurst']>) {
+  return !!value && Array.isArray(value.parents) && value.parents.length > 0 && value.parents.length <= 128
+    && value.parents.every((row, i, list) => row && finite(row.at) && row.at >= 0 && row.at <= 6
+      && (!i || row.at >= list[i - 1].at) && finite(row.life) && row.life > 0 && row.life <= 6
+      && triple(row.position) && triple(row.velocity) && pair(row.size) && row.size.every(v => v >= 0)
+      && Array.isArray(row.basis) && row.basis.length === 4 && row.basis.every(finite)
+      && Math.abs(Math.hypot(...row.basis) - 1) < 1e-5)
+    && (value.scale === undefined || (Array.isArray(value.scale) && value.scale.length === 2 && value.scale.every(validAlphaSegments)))
+    && Array.isArray(value.forces) && value.forces.length <= 4 && value.forces.every(f => f
+      && (f.kind === 'wind' ? frequencyWind(f) : (f.kind === 'drag' || f.kind === 'grav')
+        && pair(f.window) && f.window[0] >= 0 && f.window[1] > f.window[0] && triple(f.power)))
+}
+
+function validDistance(p: AmbientParticles) {
+  if (p.distanceRate !== undefined) {
+    if (!p.parentPath || !finite(p.distanceRate) || p.distanceRate <= 0 || p.count !== 0 || p.countVariation !== 0
+      || p.birthWindow?.[0] !== 0 || p.birthWindow[1] !== p.duration
+      || (p.environmentFog !== undefined && p.environmentFog !== true)) return false
+    if (p.turbulenceCurve !== undefined && (!validAlphaSegments(p.turbulenceCurve)
+      || p.frequencyWinds?.length !== 1 || !p.frequencyWinds[0]?.turbulence)) return false
+  } else if (p.environmentFog !== undefined || p.turbulenceCurve !== undefined) return false
+  return true
+}
+
+function validSocketPoses(poses: number[][], count: number) {
+  return Array.isArray(poses) && count > 0 && count <= 8192 && poses.length === count
+    && poses.every(pose => Array.isArray(pose) && pose.length === 7 && pose.every(Number.isFinite)
+      && pose.slice(3).some(value => value !== 0))
+}
+
+function validSocketSteps(p: AmbientParticles) {
+  const window = p.birthWindow
+  return p.socketStepPoses !== undefined && p.mapSingleCycle === true && p.repeatCount === 1 && pair(window)
+    && p.countVariation > 0 && !p.prewarm && !p.singleParticle
+    && !p.nestedSource && !p.parentPath && !p.parentBurst && !p.socketBirthPoses
+    && validSocketPoses(p.socketStepPoses, Math.ceil((window[1] - window[0]) * 60))
+}
+
+function finiteParent(p: AmbientParticles) {
+  return p.mapSingleCycle === true && p.nestedSource === undefined && p.socketBirthPoses === undefined
+    && p.layerLoop === undefined && !p.prewarm && p.duration > 0 && p.duration <= 6
+}
+
 function validParentPath(p: AmbientParticles) {
-  const path = p.parentPath
+  if (!validDistance(p)) return false
+  const { parentPath: path, parentBurst: burst } = p
+  if (burst !== undefined) {
+    return path === undefined && p.shape === 'point' && finiteParent(p) && p.singleReplenish === undefined
+      && p.countVariation === 0 && validParentBurst(burst) && burst.parents.at(-1)!.at <= p.duration
+  }
   if (path === undefined) return true
-  return p.shape === 'sphere' && p.mapSingleCycle === true && p.nestedSource === undefined
-    && p.socketBirthPoses === undefined && p.layerLoop === undefined && p.singleParticle === undefined
-    && !p.prewarm && p.duration > 0 && p.duration <= 6
+  return p.shape === 'sphere' && finiteParent(p) && p.singleParticle === undefined
     && Array.isArray(path) && path.length === Math.ceil(p.duration * 60) && path.every(triple)
 }
 
@@ -62,7 +108,7 @@ export function nestedRateCounts(data: unknown) {
   }
   let expected = 0, invalid = 0
   for (const row of data.layers) {
-    if (!particlesEntry(row) || !row.parentPath) {
+    if (!particlesEntry(row) || (!row.parentPath && !row.parentBurst)) {
       invalid++
       continue
     }
@@ -90,7 +136,7 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && [p.count, p.life, p.radius, p.innerRadius, p.angleBase, p.angleVariation, p.range,
       p.speed, p.speedVariation, p.rotation, p.rotationVariation, p.spin,
       p.alpha, p.duration, p.offset].every(finite)
-    && p.count > 0 && p.life > 0 && p.radius >= 0 && p.innerRadius >= 0 && p.innerRadius <= p.radius
+    && (p.count > 0 || p.distanceRate !== undefined) && p.life > 0 && p.radius >= 0 && p.innerRadius >= 0 && p.innerRadius <= p.radius
     && p.angleVariation >= 0 && p.range >= 0 && p.speed >= 0 && p.speedVariation >= 0
     && p.duration > 0 && p.offset >= 0 && p.alpha >= 0 && p.alpha <= 1
     && [p.countVariation, p.lifeVariation].every(finite) && p.countVariation >= 0 && p.lifeVariation >= 0
@@ -115,12 +161,13 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.forceCycle === undefined || (finite(p.forceCycle) && p.forceCycle > 0))
     && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
     && (p.mapSingleCycle === undefined || (p.mapSingleCycle === true && p.birthWindow !== undefined
-      && p.repeatCount === undefined && p.spawnWindow === undefined))
+      && (p.repeatCount === undefined || p.socketStepPoses !== undefined) && p.spawnWindow === undefined))
+    && (p.socketStepPoses === undefined || validSocketSteps(p))
     && (p.singleParticle === undefined || (p.singleParticle === true && p.mapSingleCycle === true && p.nestedSource === undefined))
     && (p.singleReplenish === undefined || (p.singleReplenish === true && p.singleParticle === true && p.lifeVariation === 0))
     && (p.layerLoop === undefined || (p.birthWindow !== undefined && p.mapSingleCycle === undefined
       && p.spawnWindow === undefined && p.repeatCount === undefined && isMapParticleLoop(p.layerLoop, p.duration)))
-    && (p.pivot === undefined || (p.mapSingleCycle === true && pair(p.pivot)))
+    && (p.pivot === undefined || pair(p.pivot))
     && (p.nestedSource === undefined || (p.mapSingleCycle === true && isNestedSource(p.nestedSource)))
     && (p.overLifeForce === undefined || (p.nestedSource !== undefined && isOverLifeForce(p.overLifeForce)))
     && (p.frequencyWinds === undefined || (p.life + p.lifeVariation <= 6
@@ -130,17 +177,17 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
       && p.birthTint.length === 4 && p.birthTint.every(keys => curve(keys, 1) && keys[keys.length - 1][0] <= 1)))
     && (p.particleGravity === undefined || (p.life + p.lifeVariation <= 6
       && curve(p.particleGravity, Infinity, -Infinity)))
-    && (p.stretchVelocity === undefined || (p.mapSingleCycle === true && pair(p.stretchVelocity)))
+    && (p.stretchVelocity === undefined || pair(p.stretchVelocity))
     && (p.birthWindow === undefined || (pair(p.birthWindow) && p.birthWindow[0] >= 0
       && p.birthWindow[1] > p.birthWindow[0] && p.birthWindow[1] <= p.duration))
+    && (p.clearOnRestart === undefined || (p.clearOnRestart === true && p.spawnWindow !== undefined
+      && p.birthWindow === undefined && p.repeatCount === undefined && p.duration > 0))
     && (p.spawnWindow === undefined || (pair(p.spawnWindow) && p.spawnWindow[0] >= 0
       && p.spawnWindow[1] > p.spawnWindow[0] && p.spawnWindow[1] <= p.duration
       && (p.socketBirthPoses !== undefined || p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation)))
     && (p.socketBirthPoses === undefined || (Array.isArray(p.socketBirthPoses) && p.spawnWindow !== undefined
       && p.birthWindow === undefined && p.repeatCount === 1
-      && p.socketBirthPoses.length === Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0]))
-      && p.socketBirthPoses.every(pose => Array.isArray(pose) && pose.length === 7 && pose.every(Number.isFinite)
-        && pose.slice(3).some(value => value !== 0))))
+      && validSocketPoses(p.socketBirthPoses, Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0])))))
     && (p.velocityOverLife === undefined || curve(p.velocityOverLife, 1e6, -1e6))
     && (p.animSpeedOverLife === undefined || curve(p.animSpeedOverLife, 1e6))
     && (p.colorOverLife === undefined

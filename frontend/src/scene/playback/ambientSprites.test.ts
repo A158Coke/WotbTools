@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { disposeObject3D } from '../materialDispose.js'
+import { isSoftParticleActive } from '../particleDepth.js'
 import { buildAmbientSprites, makeSpriteMaterial } from './ambientSprites.js'
 
 type Sprite = Parameters<typeof makeSpriteMaterial>[0]
@@ -15,6 +16,17 @@ const sprite = {
 }
 
 describe('scene-add sprite effects', () => {
+  it('applies scroll and scale in the current frame when the material has no flow texture', async () => {
+    const scene = new THREE.Group()
+    const uv = { ...sprite, uvScale: [1, 2], uvScrollSpeed: [0, -2] }
+    scene.userData.ambientSprites = [uv, { ...uv, uvScale: [1] }, { ...uv, uvScrollSpeed: [0, NaN] }]
+    const { materials } = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(materials).toHaveLength(1)
+    expect(materials[0].defines).toMatchObject({ SPRITE_UV: 1, SPRITE_FLOW: 0 })
+    expect(materials[0].uniforms.uFlowUvScale.value.toArray()).toEqual([1, 2])
+    expect(materials[0].uniforms.uFlowUvSpeed.value.toArray()).toEqual([0, -2])
+  })
+
   it('requests only shared and matching map-variant atlases', async () => {
     const scene = new THREE.Group()
     scene.userData.ambientSprites = [
@@ -157,8 +169,34 @@ describe('scene-add sprite effects', () => {
     const shader = material.fragmentShader
     expect(shader).toContain('vec2 noiseUv = fract(local + vAge * uNoiseSpeed)')
     expect(shader).toContain('texture2D(uNoise, uNoiseRect.xy + noiseUv * uNoiseRect.zw)')
-    expect(shader).toContain('fract(frameLocal + vec2((noise * 2.0 - 1.0) * uNoiseStrength))')
+    expect(shader).toContain('float strength = uNoiseStrength')
+    expect(shader).toContain('fract(frameLocal + vec2((noise * 2.0 - 1.0) * strength))')
     expect(shader).toContain('frameRect.xy + clamp(frameLocal, 0.0, 1.0) * frameRect.zw')
+  })
+
+  it('keeps the first pulse and repeat cadence distinct with frame-local animated noise', async () => {
+    const noise = { texture: 8, rect: [0, 0, 1, 1], speed: [0, -.25], offset: [0, -.5],
+      strength: .25, strengthCurve: { keys: [[0, 1, -1, -1], [1, 0, 0, 0]], hold: [0, 0] } }
+    const pulse = { ...sprite, start: .1, end: .2, singleLoop: { gap: 3, finish: 99 }, nativeLife: true, softDepthSlope: 1,
+      axes: 'z', nativeRotation: [0, 0, 0], stretchSpeed: 1, basis: [0, 0, 0, 1], noise }
+    const scene = new THREE.Group()
+    scene.userData.ambientSprites = [pulse, { ...pulse, singleLoop: { gap: 1, finish: 99 } },
+      { ...pulse, noise: { ...noise, strengthCurve: {} } }, { ...pulse, axes: 'camera' }]
+    const { materials, group } = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(materials).toHaveLength(1)
+    const [material] = materials
+    expect(material.defines).toMatchObject({ STRETCH_SINGLE: 1, SINGLE_LOOP: 1, SPRITE_NOISE: 1 })
+    expect(material.uniforms.uPulse.value.toArray().map((x: number) => Math.round(x * 60))).toEqual([7, 194, 187, 5940])
+    expect(material.uniforms.uNoiseOffset.value.toArray()).toEqual([0, -.5])
+    expect(material.uniforms.uSegmentNoise.value[1].y).toBe(0)
+    expect(material.fragmentShader).toContain('segmentedNoise(vAge / uLife)')
+    const active = (t: number) => {
+      material.uniforms.uTime.value = t
+      return isSoftParticleActive(material)
+    }
+    expect([.1, 7 / 60, 2.2, 194 / 60, 5.3, 6.4, 99.99, 3.3].map(active))
+      .toEqual([false, true, false, true, false, true, false, true])
+    disposeObject3D(group)
   })
 
   it('converges variable size-ramp lengths onto fixed-capacity uniform arrays with count uniforms', async () => {
