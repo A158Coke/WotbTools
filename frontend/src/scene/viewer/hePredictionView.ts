@@ -208,7 +208,7 @@ export function createHePredictionView(
   const lastCamPos = new THREE.Vector3()
 
   function baseSignature(frame: FieldFrame): string {
-    const u = rcUniforms as unknown as Record<string, { value: unknown }>
+    const u = rcUniforms
     const camSig = 'cam:' + frame.cameraPos.toArray().map(v => v.toFixed(4)).join('/')
     const originSig = frame.originOutDir
       ? 'ray:' + frame.originOutDir.toArray().map(v => v.toFixed(5)).join('/')
