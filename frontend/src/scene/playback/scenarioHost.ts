@@ -126,7 +126,7 @@ function eventTimes(data: Playback, vehicle: number, custom: string, opponent: (
   }
 }
 
-export function bindScenarioHost(data: Playback, source: Host) {
+export function probeScenarioHost(data: Playback, source: Host) {
   const { replaySha256, effectsSha256, vehicle, owner, signals } = source
   const until = data.meta.duration
   validateSource(source, until)
@@ -145,8 +145,14 @@ export function bindScenarioHost(data: Playback, source: Host) {
       events.push({ at, owner, custom })
     }
   }
-  requireInput(events.length)
+  if (!events.length) return null
   return { until, host: { replaySha256, effectsSha256, vehicle, owner, signals: [...signals] }, events: events.sort((a, b) => a.at - b.at) }
+}
+
+export function bindScenarioHost(data: Playback, source: Host) {
+  const result = probeScenarioHost(data, source)
+  requireInput(result)
+  return result
 }
 
 export type ScenarioHostInput = ReturnType<typeof bindScenarioHost>

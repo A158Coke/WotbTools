@@ -1,5 +1,9 @@
 import { attachmentMeshParticleVertex, attachmentMeshParticleFragment } from './attachmentMeshParticleShaders.js'
 import * as THREE from 'three'
+import { bindEffectCues, validEffectCues, type EffectCues } from '../playback/mapEffectClock.js'
+import { registerSoftParticleClock } from '../particleDepth.js'
+import { createParticleBirthClock } from '../playback/particleTimeline.js'
+import { bindMeshTimeline, validMeshTimeline, type MeshTimeline } from './meshParticleTimeline.js'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { registerTextureDependency } from '../materialDispose.js'
 import { particleBlendState } from '../playback/particleBlending.js'
@@ -40,6 +44,7 @@ type MeshParticle = {
   uvScale?: number[]
   softDepthSlope?: number
   doubleSided?: boolean
+  backSide?: boolean
   vertexColors?: boolean
   fresnel?: number[]
   ignoreWorldScale?: boolean
@@ -59,11 +64,12 @@ type MeshParticle = {
   offset: number
   startEvent?: 'battleStart'
   stopAt?: number
+  effectCues?: EffectCues
   playOnce: boolean
   repeatCount?: number
   prewarm?: number
-  motion?: { step: number; keys: number[][]; facing: number[] | null }
-  blend: 'additive' | 'premultiplied' | 'alpha'
+  motion?: MeshTimeline | { schema?: undefined; step: number; keys: number[][]; facing: number[] | null }
+  blend: 'additive' | 'premultiplied' | 'alpha' | 'rgb-add'
   lod?: { distances: Vec4; active: [boolean, boolean, boolean, boolean] }
 }
 
@@ -73,6 +79,27 @@ const vector = (value: unknown, length: number): value is number[] =>
 function meshBirthSlots(p: MeshParticle) {
   const seconds = Math.min(p.life + (p.lifeVariation ?? 0), Math.min(p.end, p.duration) - p.start)
   return Math.ceil(p.rate * seconds)
+}
+
+function validTimelineLayer(p: MeshParticle, m: MeshTimeline) {
+  return p.single === true && !p.singleLoop && !p.nativeAtlas && !p.vertexAnimation && !p.fixedBasis
+    && p.lifeVariation === undefined && p.ignoreWorldScale === true
+    && (p.blendFrames === undefined || typeof p.blendFrames === 'boolean')
+    && typeof p.backSide === 'boolean' && !(p.backSide && p.doubleSided)
+    && Boolean(m.noise) === Boolean(p.noise) && (!(m.maskUvScale || m.maskUvScrollSpeed) || !!p.mask)
+    && validMeshTimeline(m, p)
+}
+
+function validMotion(p: MeshParticle) {
+  const m = p.motion
+  if (m?.schema === 2) return validTimelineLayer(p, m)
+  if (p.backSide !== undefined || p.blend === 'rgb-add') return false
+  if (m === undefined) return true
+  return !!m && m.schema === undefined && Number.isFinite(m.step) && m.step > 0
+    && Array.isArray(m.keys) && m.keys.length >= 2 && m.keys.length <= 361
+    && [9, 13].includes(m.keys[0]?.length)
+    && m.keys.every(key => vector(key, m.keys[0].length))
+    && (m.facing === null || vector(m.facing, 9))
 }
 
 function isMeshParticle(value: unknown): value is MeshParticle {
@@ -122,17 +149,14 @@ function isMeshParticle(value: unknown): value is MeshParticle {
     && [p.rate, p.life, p.start, p.end, p.duration, p.offset].every(Number.isFinite)
     && p.rate > 0 && p.life > 0 && p.duration > 0 && p.offset >= 0 && p.start >= 0 && p.start < p.end
     && (p.startEvent === undefined || p.startEvent === 'battleStart')
+    && validEffectCues(p)
     && (p.stopAt === undefined || (p.startEvent === 'battleStart' && Number.isFinite(p.stopAt) && p.stopAt > p.offset))
     && (p.lifeVariation === undefined || (Number.isFinite(p.lifeVariation) && p.lifeVariation >= 0
       && p.single === false && !p.motion && meshBirthSlots(p) > 0 && meshBirthSlots(p) <= 64))
     && (p.prewarm === undefined || (Number.isFinite(p.prewarm) && p.prewarm >= 0))
     && (p.repeatCount === undefined || (Number.isSafeInteger(p.repeatCount) && p.repeatCount > 0))
-    && typeof p.playOnce === 'boolean' && (p.blend === 'additive' || p.blend === 'premultiplied' || p.blend === 'alpha')
-    && (p.motion === undefined || (p.motion && Number.isFinite(p.motion.step) && p.motion.step > 0
-      && Array.isArray(p.motion.keys) && p.motion.keys.length >= 2 && p.motion.keys.length <= 361
-      && [9, 13].includes(p.motion.keys[0]?.length)
-      && p.motion.keys.every(key => vector(key, p.motion!.keys[0].length))
-      && (p.motion.facing === null || vector(p.motion.facing, 9))))
+    && typeof p.playOnce === 'boolean' && ['additive', 'premultiplied', 'alpha', 'rgb-add'].includes(p.blend)
+    && validMotion(p)
     && Array.isArray(p.alphaRamp) && p.alphaRamp.length > 0 && p.alphaRamp.length <= 64
     && p.alphaSteps < 2 ** (p.alphaRamp.length - 1)
     && p.alphaRamp.every((key, index) => vector(key, 4) && (index === 0 || p.alphaRamp[index - 1][0] < key[0]))
@@ -163,6 +187,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       MESH_WORLD_FACING: p.worldFacing ? 1 : 0,
       SOFT_PARTICLES: p.softDepthSlope === undefined ? 0 : 1,
       MESH_MOTION: p.motion ? 1 : 0,
+      MESH_TIMELINE: p.motion?.schema === 2 ? 1 : 0,
       MESH_FIXED_BASIS: p.fixedBasis ? 1 : 0,
       MESH_FLOW: p.flow && flow ? 1 : 0,
       MESH_NATIVE_ATLAS: p.nativeAtlas && flow ? 1 : 0,
@@ -190,6 +215,8 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
       uVertexFrame: { value: 0 },
       uNoise: { value: noise },
       uNoiseRect: { value: new THREE.Vector4(...(p.noise?.rect ?? [0, 0, 1, 1])) },
+      uMeshTimeline: { value: new THREE.Vector3(-1, 1, 0) },
+      uNoiseOffset: { value: new THREE.Vector2() },
       uNoiseSpeed: { value: new THREE.Vector2().fromArray(p.noise?.speed ?? [0, 0]) },
       uNoiseStrength: { value: p.noise?.strength ?? 0 },
       uFixedBasis: { value: new THREE.Matrix3().fromArray(p.fixedBasis ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]) },
@@ -223,7 +250,7 @@ export function makeMeshParticleMaterial(p: MeshParticle, texture: THREE.Texture
     vertexShader: attachmentMeshParticleVertex(),
     fragmentShader: attachmentMeshParticleFragment(p.blend),
     ...particleBlendState(p.blend),
-    side: p.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+    side: p.doubleSided ? THREE.DoubleSide : p.backSide ? THREE.BackSide : THREE.FrontSide,
     vertexColors: p.vertexColors === true,
     transparent: true,
     depthWrite: false,
@@ -264,9 +291,25 @@ function meshAge(p: MeshParticle, phase: number, pulse: THREE.Vector4 | null) {
   return THREE.MathUtils.clamp(phase - birth, 0, p.life)
 }
 
+function meshPhase(p: MeshParticle, time: number) {
+  const elapsed = Math.max(0, time - p.offset) + (p.prewarm ?? 0)
+  return p.playOnce ? elapsed : elapsed % p.duration
+}
+
 function bindMeshMotion(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>, p: MeshParticle) {
   if (!p.motion && !p.nativeAtlas) return
   const motion = p.motion
+  mesh.frustumCulled = false
+  if (motion?.schema === 2) {
+    const clock = createParticleBirthClock(p, motion)
+    const update = bindMeshTimeline(motion, clock, mesh.material.uniforms, p.frames?.length ?? 1)
+    registerSoftParticleClock(mesh.material, phase => clock(phase) !== null)
+    mesh.onBeforeRender = () => {
+      update(meshPhase(p, mesh.material.uniforms.uTime.value), !!p.worldFacing)
+      mesh.material.uniformsNeedUpdate = true
+    }
+    return
+  }
   const facing = motion?.facing
   const atlas = p.nativeAtlas
   const atlasFrames = atlas && (p.frames ?? [p.rect])
@@ -282,10 +325,8 @@ function bindMeshMotion(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMater
   const frameCount = p.frames?.length ?? 1
   const initialFrame = animation?.randomFrameOnStart && birth ? birth.frameSeed % frameCount : 0
   if (p.mask && birth) uniforms.uMaskUvScale.value.add(new THREE.Vector2().fromArray(birth.maskScaleVariation))
-  mesh.frustumCulled = false
   mesh.onBeforeRender = () => {
-    const elapsed = Math.max(0, uniforms.uTime.value - p.offset) + (p.prewarm ?? 0)
-    const phase = p.playOnce ? elapsed : elapsed % p.duration
+    const phase = meshPhase(p, uniforms.uTime.value)
     const age = meshAge(p, phase, uniforms.uPulse.value)
     if (atlas && atlasFrames) applyNativeParticleAtlas(uniforms, atlas, atlasFrames, age, p.loopFrames === true)
     if (motion) {
@@ -377,6 +418,7 @@ export async function buildAttachmentMeshParticles(
     return Array.from({ length: slots }, (_, slot) => {
       const material = makeMeshParticleMaterial(p, texture, mask, flow, noise, vertex, slot)
       material.userData.startEvent = p.startEvent
+      bindEffectCues(material, p)
       const mesh = new THREE.Mesh(source.geometry, material)
       mesh.name = p.name
       mesh.matrixAutoUpdate = false

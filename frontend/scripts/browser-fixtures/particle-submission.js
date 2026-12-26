@@ -25,16 +25,43 @@ function slotCount(row) {
   return Math.ceil(row.rate * Math.min(window, row.life + row.lifeVariation))
 }
 
+function timedPlanes(group, meshLayer, entries, timed) {
+  const bound = group.children.filter(mesh => mesh.material.defines[meshLayer ? 'MESH_TIMELINE' : 'SPRITE_TIMELINE'])
+  const timedRows = entries.filter(row => (meshLayer ? row.motion : row.follow)?.schema === 2)
+  if (bound.length !== timedRows.length) throw new Error('粒子时间轴绑定数量不符')
+  for (const [i, mesh] of bound.entries()) if (!hidden(mesh)) timed.push([mesh, timedRows[i]])
+}
+
+function rateOrientations(ambientParticles, matches) {
+  const orientations = []
+  for (const row of ambientParticles ?? []) {
+    if (!matches(row)) continue
+    const count = [1, 2, 4, 8].filter(bit => (row.orientation ?? 1) & bit).length
+    for (let i = 0; i < count; i++) orientations.push(row)
+  }
+  return orientations
+}
+
 export function measureParticleLayers(model, map) {
   const sprites = { expected: 0, built: 0, hidden: 0, submitted: 0 }
   const meshes = { ...sprites }
   const pulses = []
+  const timelines = [], timedSprites = [], effects = []
   const counts = { expected: 0, built: 0, hidden: 0, submitted: 0, nested: 0, children: 0, invalid: 0 }
   const matches = map?.matches ?? (() => true)
-  function observePlanes(group, totals) {
-    for (const mesh of group.children) {
+  function observePlanes(group, totals, entries, timed) {
+    const meshLayer = totals === meshes
+    timedPlanes(group, meshLayer, entries, timed)
+    let entryIndex = 0, nextSlot = 0
+    for (const [index, mesh] of group.children.entries()) {
       observeMesh(mesh, totals)
       if (mesh.material.defines.SINGLE_LOOP && !hidden(mesh)) pulses.push(mesh)
+      if (index === nextSlot && entryIndex < entries.length) {
+        nextSlot += meshLayer ? slotCount(entries[entryIndex]) : 1
+        entryIndex++
+      }
+      const cues = entries[entryIndex - 1]?.effectCues
+      if (cues) effects.push([mesh, cues.keys])
     }
   }
   function collectMeshLayers(groups, ambientSprites, ambientMeshParticles) {
@@ -42,8 +69,10 @@ export function measureParticleLayers(model, map) {
     sprites.expected += ambientSprites?.filter(matches).length ?? 0
     for (const row of ambientMeshParticles ?? []) if (matches(row)) meshes.expected += slotCount(row)
     for (const group of groups) {
-      if (group.name === 'AmbientSprites') observePlanes(group, sprites)
-      if (group.name === 'AttachmentMeshParticles') observePlanes(group, meshes)
+      if (group.name === 'AmbientSprites') observePlanes(group, sprites, (ambientSprites ?? []).filter(matches), timedSprites)
+      if (group.name === 'AttachmentMeshParticles') {
+        observePlanes(group, meshes, (ambientMeshParticles ?? []).filter(matches), timelines)
+      }
     }
   }
   function collect(node) {
@@ -54,18 +83,19 @@ export function measureParticleLayers(model, map) {
     const nested = nestedRateCounts(wotbNestedRates)
     counts.expected += nested.expected
     counts.invalid += nested.invalid
-    for (const row of ambientParticles ?? []) {
-      if (!matches(row)) continue
-      counts.expected += [1, 2, 4, 8].filter(bit => (row.orientation ?? 1) & bit).length
-    }
+    const orientations = rateOrientations(ambientParticles, matches)
+    counts.expected += orientations.length
     for (const group of groups) {
       if (group.name !== 'AmbientParticles') continue
-      for (const mesh of group.children) observeMesh(mesh, counts)
+      for (const [i, mesh] of group.children.entries()) {
+        observeMesh(mesh, counts)
+        if (orientations[i]?.effectCues) effects.push([mesh, orientations[i].effectCues.keys])
+      }
     }
   }
   if (map) collect(model)
   else model.traverse(collect)
-  return { rates: counts, sprites, meshes, pulses }
+  return { rates: counts, sprites, meshes, pulses, timelines, timedSprites, effects }
 }
 
 // Isolate actual nested draws from simultaneous body animation and other

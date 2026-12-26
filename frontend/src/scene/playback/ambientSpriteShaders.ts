@@ -44,6 +44,9 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
       uniform float uTime;
       uniform vec3 uEmitterOffset;
       uniform vec3 uFollowOffset;
+      #if SPRITE_TIMELINE
+        uniform vec2 uSpriteBirth;
+      #endif
       uniform float uDuration;
       uniform float uRepeatCount;
       uniform float uPrewarm;
@@ -173,7 +176,11 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
           float birth = pulse.x;
           layerTime = max(0.0, effectTime - birth);
         #endif
-        float age = mod(layerTime, uLife);
+        #if SPRITE_TIMELINE
+          float age = max(uSpriteBirth.x, 0.0);
+        #else
+          float age = mod(layerTime, uLife);
+        #endif
         vAge = age;
         vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         mat3 viewBasis = mat3(modelViewMatrix);
@@ -182,7 +189,9 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
           center.xyz += viewBasis * uEmitterOffset;
         #endif
         center.xyz += viewBasis * uFollowOffset;
-        #if SINGLE_LOOP
+        #if SPRITE_TIMELINE
+          bool activeLayer = uSpriteBirth.x >= 0.0;
+        #elif SINGLE_LOOP
           bool activeLayer = effectTime >= birth && birth <= uPulse.w && layerTime < uLife;
         #elif NATIVE_LIFE
           // The layer end time gates births. Its last live particle completes its life.
@@ -226,7 +235,9 @@ export function ambientSpriteVertex(_sizeXKeys?: number, _sizeYKeys?: number, _a
           // The client picks one random starting frame per birth. A seeded
           // draw gives each preview a reproducible frame when it is replayed.
           float spawn = floor(layerTime / uLife);
-          #if SINGLE_LOOP
+          #if SPRITE_TIMELINE
+            spawn = uSpriteBirth.y;
+          #elif SINGLE_LOOP
             spawn = pulse.y;
           #endif
           float effectCycle = floor(max(uTime - uOffset, 0.0) / uDuration);

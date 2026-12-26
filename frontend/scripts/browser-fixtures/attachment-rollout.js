@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { verifyEffectCues, verifyTimedBirths } from './particle-birth-audit.js'
 import { makeWindNoiseTexture } from '../../src/scene/particleWindNoise.ts'
 import { disposeObject3D } from '../../src/scene/materialDispose.ts'
 import { createAppearanceScene } from '../../src/scene/tankViewer/appearanceScene.ts'
@@ -317,6 +318,30 @@ function verifyGarage(renderer, view, camera, model, sample) {
   return { id, checks, moving: moving.length, submitted: drawn.size, changed: first.some((v, i) => v !== later[i]) }
 }
 
+function verifyMotionPoses(host, model, poses, label) {
+  if (!poses?.length) return
+  const joints = new Map()
+  model.traverse(node => {
+    if (!node.isBone) return
+    const name = node.userData.name
+    joints.set(name, joints.has(name) ? null : node)
+  })
+  let checks = 0
+  for (const { at, expected } of [...poses, ...poses.toReversed()]) {
+    host.show(at)
+    for (const [name, property, value] of expected) {
+      const actual = joints.get(name)?.[property].toArray()
+      const near = sign => actual?.every((v, i) => Math.abs(sign * v - value[i]) <= 2e-5 * Math.max(1, Math.abs(v)))
+      if (!near(1) && (property !== 'quaternion' || !near(-1))) {
+        throw new Error('动画重入姿态不符 ' + JSON.stringify({ label, at, name, property, actual, value }))
+      }
+      checks++
+    }
+  }
+  host.show(0)
+  return { label, checks, samples: poses.length * 2 }
+}
+
 function mountedModel(sample, scene, result, label) {
   const layer = scene.children[2]
   const single = sample.preset || sample.garage
@@ -348,15 +373,23 @@ async function renderPart(renderer, sample) {
     const span = Math.max(0.5, bounds.getSize(new THREE.Vector3()).length())
     camera.position.copy(center).addScaledVector(new THREE.Vector3(1, 0.5, 1), span * 1.3)
     camera.lookAt(center)
-    camera.far = host.garageFarPlane(camera, camera.far) * 1.01
+    // Raw mesh particles can be much larger than their shader-scaled
+    // poses. Cover the same bounds used for framing, including the back
+    // of the enclosing sphere, before checking first-pass submissions.
+    const far = Math.max(camera.far, camera.position.distanceTo(center) + span / 2)
+    camera.far = host.garageFarPlane(camera, far) * 1.01
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
-    const { rates, sprites, meshes, pulses } = measureParticleLayers(model)
+    const { rates, sprites, meshes, pulses, timelines, timedSprites, effects } = measureParticleLayers(model)
     host.renderScene(renderer, camera)
     const firstFrame = { rates: { ...rates }, sprites: { ...sprites }, meshes: { ...meshes } }
     const draws = renderer.info.render.calls
     const garage = sample.garage ? verifyGarage(renderer, view, camera, model, sample) : undefined
+    const effectCues = verifyEffectCues(view, label, effects)
+    const motionPoses = verifyMotionPoses(host, model, sample.motionPoses, label)
     const pulseReads = verifyPulses(renderer, view, camera, label, pulses)
+    const meshBirths = verifyTimedBirths(renderer, view, camera, label, timelines)
+    const spriteBirths = verifyTimedBirths(renderer, view, camera, label, timedSprites)
     const fades = verifyFades(renderer, view, camera, bases, label)
     const switches = verifySwitches(host, model, label)
     const nested = rates.nested ? verifyNested(renderer, view, camera, label) : undefined
@@ -372,7 +405,7 @@ async function renderPart(renderer, sample) {
     }
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
     return { file, state, scene: sample.scene, partial: status === 'unsupported',
-      draws, fades, history, nested, paths, sockets, switches, ...firstFrame, pulseReads, garage }
+      draws, fades, history, nested, paths, sockets, switches, ...firstFrame, pulseReads, meshBirths, spriteBirths, motionPoses, effectCues, garage }
   } finally {
     host.dispose()
     if (scene.children.length !== 2) throw new Error('卸载后仍有残留 ' + label)

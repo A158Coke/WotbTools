@@ -1,0 +1,59 @@
+[
+  {
+    "file": "scenes/3d/Tanks/Customization/EmoBox.sc2.json",
+    "owner": 1,
+    "signals": [
+      "AttackerRichochetEmeny",
+      "AttackerDidNotPierceEnemy",
+      "AttackerDamagedEnemy"
+    ]
+  },
+  {
+    "file": "scenes/3d/Tanks/Customization/EmoProjector.sc2.json",
+    "owner": 2,
+    "signals": [
+      "AttackerRichochetEmeny",
+      "AttackerDidNotPierceEnemy",
+      "AttackerDamagedEnemy"
+    ]
+  },
+  {
+    "file": "scenes/3d/Tanks/Customization/set_flashlights.sc2.json",
+    "owner": 27,
+    "signals": [
+      "ConsumableUsedAfterburning"
+    ]
+  },
+  {
+    "file": "scenes/3d/Tanks/Customization/set_foliant_hw25.sc2.json",
+    "owner": 84,
+    "signals": [
+      "LeftTrackRestored",
+      "RightTrackRestored"
+    ]
+  },
+  {
+    "file": "scenes/3d/Tanks/Customization/set_foliant_hw25.sc2.json",
+    "owner": 88,
+    "signals": [
+      "LeftTrackRestored",
+      "RightTrackRestored"
+    ]
+  },
+  {
+    "file": "scenes/3d/Tanks/Customization/Set_Retro_Drone.sc2.json",
+    "owner": 51,
+    "signals": [
+      "AttackerRichochetEmeny",
+      "AttackerDidNotPierceEnemy"
+    ]
+  },
+  {
+    "file": "scenes/3d/Tanks/Customization/set_pot_of_gold.sc2.json",
+    "owner": 39,
+    "signals": [
+      "AttackerRichochetEmeny",
+      "AttackerDidNotPierceEnemy"
+    ]
+  }
+]

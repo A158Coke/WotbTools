@@ -1,3 +1,4 @@
+import { validEffectCues } from './mapEffectClock.js'
 import type { AmbientParticles } from './ambientParticles.js'
 import type { FrequencyWind } from '../particleWindNoise.js'
 import { isFuseBlendEdges, isParticleBlend } from './particleBlending.js'
@@ -50,6 +51,9 @@ export function validParentBurst(value: NonNullable<AmbientParticles['parentBurs
       && triple(row.position) && triple(row.velocity) && pair(row.size) && row.size.every(v => v >= 0)
       && Array.isArray(row.basis) && row.basis.length === 4 && row.basis.every(finite)
       && Math.abs(Math.hypot(...row.basis) - 1) < 1e-5)
+    && (value.sameTick === undefined || (value.sameTick === true && value.parents.length === 1
+      && value.parents[0].at === 0 && value.parents[0].velocity.every(n => n === 0)
+      && value.scale !== undefined && Array.isArray(value.forces) && value.forces.length === 0))
     && (value.scale === undefined || (Array.isArray(value.scale) && value.scale.length === 2 && value.scale.every(validAlphaSegments)))
     && Array.isArray(value.forces) && value.forces.length <= 4 && value.forces.every(f => f
       && (f.kind === 'wind' ? frequencyWind(f) : (f.kind === 'drag' || f.kind === 'grav')
@@ -73,6 +77,17 @@ function validSocketPoses(poses: number[][], count: number) {
       && pose.slice(3).some(value => value !== 0))
 }
 
+function validSocketForces(p: AmbientParticles) {
+  const f = p.socketForces
+  if (!f || !p.socketBirthPoses || !p.spawnWindow || p.countVariation || p.prewarm || p.forceCycle
+    || !p.simpleForce || p.simpleForce.world || p.simpleForce.axes.some(axis => axis.length !== 1)
+    || (p.orientation ?? 1) !== 1 || !Number.isSafeInteger(p.count)
+    || !Number.isSafeInteger(f.frequency) || f.frequency <= 0 || f.frequency % 60 || f.frequency % p.count) return false
+  const ticks = p.socketBirthPoses.length * (f.frequency / p.count)
+    + Math.ceil((p.life + p.lifeVariation) * 60) * (f.frequency / 60)
+  return ticks < 2048 && Array.isArray(f.values) && f.values.length === ticks + 1 && f.values.every(triple)
+}
+
 function validSocketSteps(p: AmbientParticles) {
   const window = p.birthWindow
   return p.socketStepPoses !== undefined && p.mapSingleCycle === true && p.repeatCount === 1 && pair(window)
@@ -92,6 +107,7 @@ function validParentPath(p: AmbientParticles) {
   if (burst !== undefined) {
     return path === undefined && p.shape === 'point' && finiteParent(p) && p.singleReplenish === undefined
       && p.countVariation === 0 && validParentBurst(burst) && burst.parents.at(-1)!.at <= p.duration
+      && (!burst.sameTick || (p.birthWindow?.[0] === 0 && p.duration === burst.parents[0].life))
   }
   if (path === undefined) return true
   return p.shape === 'sphere' && finiteParent(p) && p.singleParticle === undefined
@@ -138,6 +154,7 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
       p.alpha, p.duration, p.offset].every(finite)
     && (p.count > 0 || p.distanceRate !== undefined) && p.life > 0 && p.radius >= 0 && p.innerRadius >= 0 && p.innerRadius <= p.radius
     && p.angleVariation >= 0 && p.range >= 0 && p.speed >= 0 && p.speedVariation >= 0
+    && validEffectCues(p)
     && p.duration > 0 && p.offset >= 0 && p.alpha >= 0 && p.alpha <= 1
     && [p.countVariation, p.lifeVariation].every(finite) && p.countVariation >= 0 && p.lifeVariation >= 0
     && (p.spinVariation === undefined || finite(p.spinVariation))
@@ -186,8 +203,10 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
       && p.spawnWindow[1] > p.spawnWindow[0] && p.spawnWindow[1] <= p.duration
       && (p.socketBirthPoses !== undefined || p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation)))
     && (p.socketBirthPoses === undefined || (Array.isArray(p.socketBirthPoses) && p.spawnWindow !== undefined
-      && p.birthWindow === undefined && p.repeatCount === 1
+      && p.birthWindow === undefined && (p.repeatCount === 1 || (p.clearOnRestart === true && !p.countVariation
+        && !p.prewarm && p.spawnWindow[1] + p.life + p.lifeVariation <= p.duration))
       && validSocketPoses(p.socketBirthPoses, Math.floor(p.count * (p.spawnWindow[1] - p.spawnWindow[0])))))
+    && (p.socketForces === undefined || validSocketForces(p))
     && (p.velocityOverLife === undefined || curve(p.velocityOverLife, 1e6, -1e6))
     && (p.animSpeedOverLife === undefined || curve(p.animSpeedOverLife, 1e6))
     && (p.colorOverLife === undefined

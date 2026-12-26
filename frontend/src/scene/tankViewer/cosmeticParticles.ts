@@ -49,7 +49,13 @@ export async function setupParticleEffects(
       buildAttachmentParticleStripes({ scene: target, parser, root: model }),
     ])
     const built = [particles, sprites, meshes, ribbons].filter(effect => effect.materials.length)
-    for (const effect of built) target.add(effect.group)
+    for (const effect of built) {
+      // The aim picker traverses the visual model as well as armor. Particle
+      // quads and meshes exist even between births and move in the shader.
+      // Only the host geometry can identify a turret or gun for dragging.
+      effect.group.traverse(node => { node.raycast = () => {} })
+      target.add(effect.group)
+    }
     const { ambientParticles, ambientSprites, ambientMeshParticles, wotbNestedRates } = target.userData
     const partial = ribbons.partial || missingNestedRates(target, particles.group)
       || expectedRows(ambientParticles) + expectedRows(wotbNestedRates?.layers) !== (particles.builtEntries ?? 0)

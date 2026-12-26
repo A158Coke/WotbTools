@@ -19,6 +19,36 @@ describe('attachment texture scroll extras', () => {
 })
 
 describe('attachment cosmetic motion', () => {
+  it('samples the first offset, repeated completion pairs and same-instant reentry in clip seconds', () => {
+    const root = new THREE.Group()
+    const node = new THREE.Bone()
+    node.name = 'arm'
+    root.add(node)
+    const clip = new THREE.AnimationClip('intro', 5, [
+      new THREE.VectorKeyframeTrack('arm.position', [0, 5], [0, 0, 0, 5, 0, 0]),
+    ])
+    clip.userData.wotbMotionClock = { duration: 5, playbackRate: 2, rewindOnFinish: true }
+    const start = { at: .5, repeats: 1, frameOffset: 2, restartFrame: 1 }
+    root.userData.wotbAttachmentMotion = {
+      intro: [start, { at: 5, repeats: 1, restartFrame: 1 }, { at: 10, repeats: 0 }],
+    }
+    const player = setupAttachmentAnimation(root, [clip])!
+    expect(player.partial).toBe(false)
+    for (const [t, x] of [[0, 0], [.5, 2], [1.999, 4.998], [2, 1], [4, 1], [5, 0], [7.5, 1], [10, 0], [2, 1]]) {
+      player.sample(t)
+      expect(node.position.x).toBeCloseTo(x)
+    }
+    player.dispose()
+    for (const bad of [{ frameOffset: NaN }, { restartFrame: 5 }, { repeats: -1 }, { restartFrame: -1 }]) {
+      root.userData.wotbAttachmentMotion = { intro: [{ ...start, ...bad }] }
+      const blocked = setupAttachmentAnimation(root, [clip])!
+      expect(blocked.partial).toBe(true)
+      blocked.sample(1)
+      expect(node.position.x).toBe(0)
+      blocked.dispose()
+    }
+  })
+
   it('uses independent clip clocks including the hold after the last key and rejects an invalid sibling', () => {
     const model = new THREE.Group()
     const joint = (name: string, duration: number, playbackRate: number, rewindOnFinish: boolean) => {

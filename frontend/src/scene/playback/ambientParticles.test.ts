@@ -27,6 +27,65 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('lets aim rays reach a gun behind inactive and visible effect geometry', async () => {
+    const model = new THREE.Group()
+    const gun = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial())
+    gun.name = 'gun_01'
+    model.add(gun)
+    const effect = {
+      texture: 1, frames: [[0, 0, 1, 1, 0, 0, 1, 1]], blend: 'alpha',
+      duration: 10, life: 1, start: 0, end: 4, offset: .5, color: [1, 1, 1],
+    }
+    model.userData.ambientSprites = [{ ...effect, position: [0, 0, 1], size: [1, 1], alpha: 1, axes: 'camera',
+      fps: 0, loopFrames: false, blendFrames: false }]
+    model.userData.ambientMeshParticles = [{ ...effect, frames: [[0, 0, 1, 1]], name: 'spark', mesh: 3,
+      matrix: new THREE.Matrix4().makeTranslation(0, 0, 2).toArray(), rect: [0, 0, 1, 1],
+      rate: 1, single: true, playOnce: false, alphaRamp: [[0, 1, 0, 0]], alphaSteps: 0 }]
+    const dependency = async (kind: string) => kind === 'mesh' ? new THREE.Mesh(new THREE.PlaneGeometry()) : new THREE.Texture()
+    const effects = await setupParticleEffects(model, { getDependency: dependency } as never)
+    expect(effects?.roots).toHaveLength(2)
+    const ray = new THREE.Raycaster(new THREE.Vector3(.1, 0, 4), new THREE.Vector3(0, 0, -1))
+    for (const t of [0, 1, 8, 1]) {
+      effects!.update(t)
+      model.updateMatrixWorld(true)
+      expect(ray.intersectObject(model).map(hit => hit.object.name)).toEqual(['gun_01'])
+    }
+    disposeObject3D(model)
+  })
+
+  it('samples a rotating source force on the common tick grid and releases its GPU table', async () => {
+    const scene = new THREE.Group()
+    const force = { world: false, axes: [[[0, 1]], [[0, 2]], [[0, 0]]] }
+    const values = Array.from({ length: 67 }, (_, tick) => [tick, 0, 3])
+    const socketForces = { frequency: 60, values }
+    const row = {
+      ...base, shape: 'point', count: 2, life: .1, lifeVariation: 0,
+      spawnWindow: [0, 1], duration: 2, simpleForce: force, socketForces, repeatCount: 1,
+      socketBirthPoses: [[1, 2, 3, 0, 0, 0, 1], [4, 5, 6, 0, 0, 0, 1]],
+    }
+    const steady = { ...row, repeatCount: undefined, clearOnRestart: true }
+    for (const bad of [{ socketForces: { ...socketForces, values: values.slice(1) } },
+      { socketForces: { ...socketForces, frequency: 55 } }, { countVariation: 1 }, { prewarm: .1 },
+      { simpleForce: { ...force, world: true } }, { socketBirthPoses: undefined }, { orientation: 2 }]) {
+      expect(particlesEntry({ ...row, ...bad })).toBe(false)
+    }
+    expect(particlesEntry(steady)).toBe(true)
+    expect(particlesEntry({ ...steady, duration: 1 })).toBe(false)
+    scene.userData.ambientParticles = [row, steady]
+    const { group, materials } = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(materials).toHaveLength(2)
+    const disposals = materials.map(material => {
+      const table = material.uniforms.uSocketForces.value as THREE.DataTexture
+      expect(material.defines.SOCKET_FORCE).toBe(1)
+      expect(material.uniforms.uSocketFrequency.value).toBe(60)
+      expect(table.image.width).toBe(67)
+      expect(table.image.data?.[4 * 31]).toBe(31)
+      return vi.spyOn(table, 'dispose')
+    })
+    disposeObject3D(group)
+    for (const spy of disposals) expect(spy).toHaveBeenCalledOnce()
+  })
+
   it('carries authored pivot and velocity stretch through steady and recurring births', () => {
     const row = { ...base, stretchVelocity: [1, 2], pivot: [.5, -.25] }
     expect(particlesEntry(row)).toBe(true)
@@ -115,6 +174,25 @@ describe('scene-add particle effects', () => {
     const released = new Set<object>()
     disposeObject3D(ordinary.group, released)
     disposeObject3D(expanded.group, released)
+  })
+
+  it('uses the parent birth size on the first inner update and samples each later birth independently', () => {
+    const scale = { keys: [[0, 0, 1, 1], [1, 1, 0, 0]], hold: [0, 0] }
+    const parent = { at: 0, life: .1, position: [1, 2, 3], velocity: [0, 0, 0], size: [3, 4], basis: [0, 0, 0, 1] }
+    const burst = { sameTick: true, parents: [parent], forces: [], scale: [scale, scale] }
+    const row = entry({ ...base, shape: 'point', position: parent.position, count: 60, size: [2, 3], sizeVariation: [0, 0],
+      duration: .1, birthWindow: [0, .1], mapSingleCycle: true, parentBurst: burst })
+    expect(particlesEntry(row)).toBe(true)
+    const { geometry } = buildParticleGeometry(row)
+    const state = geometry.getAttribute('aState')
+    expect(state.count).toBe(6)
+    for (let i = 0; i < 6; i++) {
+      expect(state.getX(i)).toBeCloseTo(i / 60)
+      expect(state.getZ(i)).toBeCloseTo(i)
+    }
+    expect(particlesEntry({ ...row, birthWindow: [.01, .1] })).toBe(false)
+    expect(particlesEntry({ ...row, parentBurst: { ...burst, parents: [{ ...parent, velocity: [0, 1, 0] }] } })).toBe(false)
+    geometry.dispose()
   })
 
   it('sizes a short recurring burst by its birth window even with a long particle life', () => {

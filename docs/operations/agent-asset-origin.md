@@ -328,7 +328,7 @@ node frontend/scripts/browser-attachment-rollout.mjs /path/to/sample/sample.json
 - `rendering.partialScenes` 记录浏览器报告为受限的文件、场景和状态。挂件的 `runtime.scenes[].registrations` 逐挂点、状态和变体核对登记声明与回退状态。相同判断按车辆归组。共用同一文件和场景的登记只绘制一次，有完整声明时优先用它实测。回退未实跑时 `rollback.partial` 为 `null`。未声明的限制、相对回退新增的限制，或受限总数与逐场景明细不符时都要求复核。已有声明且回退不变的限制保留记录。
 - 对单件首帧零绘制，`companions` 按登记、状态、挂点和文件组合选择真实装配复测。只组合入口唯一的同挂点部件。即使组合有绘制也保留单件记录，按源开关解释，不能直接据此启用。
 - `--camouflage` 读取完整涂装导出目录中的 `inventory.json` 和 `index.json`。逐登记检查预设的全部选择器，按文件和场景去重绘制。单独的 `sample.json` 模式适用于 Agent 的 `--sample` 导出。检查含定时透明度变化的 `fades`，覆盖重入、重叠、淡出保持及倒带。此时不使用生产资产服务。
-- `motion` 根据每个动画的 `extras.wotbMotionBinding` 核对源轨道、目标节点和通道。缺失目标和完全没有绑定的骨架分开统计，未声明该字段的旧动画不计入。独立核验所有 glTF 动画与场景的归属。
+- `motion` 根据每个动画的 `extras.wotbMotionBinding` 核对源轨道、目标节点和通道。缺失目标和完全没有绑定的骨架分开统计，未声明该字段的旧动画不计入。独立核验所有 glTF 动画与场景的归属。schema 2 还要用当前场景网格实际引用的蒙皮和 `skins[].extras.wotbJointUids` 逐关节重建预期目标。只有在完整核对后才能将当前骨架之外的通道计入 `outsideSkinChannels`。其中的非有限值另列 `nonFiniteOutside`，不能流入动画采样器。
 - `wotbPathStripes`、`wotbNestedRates` 与 `wotbMaterialFade` 的扩展需配套查看器。前两者分别在 `paths` 和 `nested` 中按来源及材质分组读回像素。单次关节拖尾使用整个有效窗口内的七个等分内点，`transparent` 单列所有有效顶点透明度均为零或没有顶点的时刻，仍校验开关前后及倒带结果。任何组没有可见样本，或任一可见样本无像素差异，均需复核。
 - 按场景检查卸载后渲染器统计的几何体和纹理数是否恢复。对包含条带的场景，`history` 记录中距离机位的绘制索引数。脚本按相同目标时刻核对两个实例在连续播放、前跳、倒带和换相机后的条带顶点。空索引需要检查细节层级和发射时间。两包分别检查各自的时序一致性，画面等价仍须人工确认。
 
@@ -346,7 +346,8 @@ node frontend/scripts/browser-scene-playback.mjs /path/to/scenery --maps /path/t
 - 车库先对照索引锚点和进场片段，按通道在延时、终点前后和回看位置独立插值。报告的 `visibleMotions` 只统计可见运动组件，不能由这个数推算全部场景的可启动片段。运行阶段检查动画网格是否实际提交。
 - `--maps` 由源盘点取得每个地图 ID 对应的文件。第一次登记时冻结本地 GLB 摘要，所有复用的变体都核对同一份字节。该摘要不替代发布清单。单独装配场景不会加载地形，也不生成破坏证据。用 `pool.expanded` 和 `pool.slots` 对照展开与复用数量。核验比较使用同一时钟、纹理和着色器。
 - 外观报告分别列出 `rates`、`sprites`、`meshes` 的预期、构建、隐藏和提交数量。`missingRates` 或 `missingLayers` 不为空时仍需复核。`pulses` 记录首次与后续发射的开关像素对照，区分有颜色贡献和透明样本。显式设置 `WOTB_BROWSER_GPU=1` 可在本机 Chrome 使用硬件加速。
-- 新的 `wotbMotionClock`、`socketStepPoses`、`singleLoop` 和车库动效均要求消费端先具备对应能力。未携带字段的历史文件继续走兼容路径。候选验证只读，退出码 2 或未归因的限制均需复核。不能用某一层的成功证明整包可以发布。复跑和已知限制见[场景验收](../research/scene-motion.md#共享场景时钟与真实资源对照)。
+- 预览能力按包核对。除了 `wotbMotionClock`、`socketStepPoses`、`singleLoop` 和车库动效，片段的 `frameOffset`、`restartFrame`，粒子的 `motion.schema=2`、`follow.schema=2`、`effectCues`、`socketForces` 和 `parentBurst.sameTick` 也要求实际消费端具备对应能力。核实 Web 和安装包覆盖范围后再决定能否启用候选。未携带字段的历史文件继续走兼容路径。候选验证只读，退出码 2 或未归因的限制均需复核。不能用某一层的成功证明整包可以发布。复跑和已知限制见[场景验收](../research/scene-motion.md#片段重入与粒子出生时间)。
+- `rendering.motionPoses` 对照原始访问器插值和实际骨骼。按 `effectCues` 核对启停前、当刻、之后和倒带。`meshBirths` 和 `spriteBirths` 的 `checks` 统计有逐步参考的时钟比较，`samples` 是同机位开关对照次数，`changed` 是影响颜色的次数。可提交但受遮挡、透明或不在当前 LOD 的层不会保证改变像素。按场景检查样本覆盖，不能仅凭总提交数判断画面正确。
 
 ## 覆盖与回滚
 

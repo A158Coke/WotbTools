@@ -6,11 +6,11 @@ import { findChrome, launchChromeForCdp } from '../../frontend/scripts/browser-c
 import { callPageFunction, Page } from '../../frontend/scripts/browser-page.mjs'
 import { startFixtureServer } from '../../frontend/scripts/browser-fixtures/fixture-server.mjs'
 import { openPreviewPackage } from '../../frontend/scripts/verify-scene-assets.mjs'
-import { motionSeconds, validMotionClock } from '../../frontend/src/scene/motionClock.ts'
+import { motionSeconds, validMotionClock, validMotionCue } from '../../frontend/src/scene/motionClock.ts'
 import evidence from '../../frontend/src/scene/__tests__/motionEvidence.json' with { type: 'json' }
 
-const [, , executable, modulePath, garage] = process.argv
-if (!executable || !modulePath) throw new Error('Usage: node verify.mjs <native executable> <wasm file> [garage root]')
+const [, , executable, modulePath, garage, camouflage] = process.argv
+if (!executable || !modulePath) throw new Error('Usage: node verify.mjs <native executable> <wasm file> [garage root] [camouflage root]')
 const cases = []
 function check(binding, t, expected, known = 1) {
   const { event, action, duration, rate = 1, delay, initial = -1, target = -1 } = binding
@@ -41,6 +41,31 @@ const input = cases.map(row => row.args.join(' ')).join('\n')
 const output = execFileSync(resolve(executable), { input, encoding: 'utf8' })
 assert.deepEqual(output.trim().split(/\s+/).map(Number), expected, 'native vs evidence')
 
+function restartCases(folder) {
+  const pack = openPreviewPackage(folder)
+  const files = new Set()
+  for (const item of JSON.parse(pack.verified('index.json')).items) {
+    for (const { preview } of Object.values(item.presets ?? {})) if (preview?.file) files.add(preview.file)
+  }
+  const cases = []
+  for (const file of files) {
+    const bytes = pack.verified(file)
+    const doc = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)))
+    for (const { extras } of doc.scenes) {
+      for (const index of extras?.wotbPreviewAnimations ?? []) {
+        const clip = doc.animations[index], clock = clip.extras?.wotbMotionClock
+        for (const cue of extras.wotbAttachmentMotion?.[clip.name] ?? []) {
+          if (cue.restartFrame === undefined && cue.frameOffset === undefined) continue
+          assert(validMotionCue(cue, clock))
+          cases.push({ ...clock, ...cue })
+        }
+      }
+    }
+  }
+  assert(cases.length, 'No source frame/restart pairs')
+  return cases
+}
+
 function clockCases() {
   const clocks = evidence.fragments.map(({ duration, rate }) =>
     ({ duration, playbackRate: rate, at: 0, repeats: 1, rewindOnFinish: false }))
@@ -58,18 +83,25 @@ function clockCases() {
   clocks.push({ duration: 3, playbackRate: .7, at: 1, repeats: 1, rewindOnFinish: true },
     { duration: .125, playbackRate: 2, at: .25, repeats: 4, rewindOnFinish: false },
     { duration: .125, playbackRate: .5, at: 0, repeats: -1, rewindOnFinish: false })
+  const restarts = camouflage ? restartCases(camouflage) : []
+  clocks.push(...restarts, { duration: 5, playbackRate: 2, at: .5, repeats: 1,
+    rewindOnFinish: false, frameOffset: 2, restartFrame: 1 })
   const times = new Set([0, .25, 3, 60, 420, 10000])
   for (const row of clocks) {
-    const edge = row.at + row.duration * Math.max(1, row.repeats) / row.playbackRate
-    for (const t of [row.at, edge - 1e-7, edge, edge + 1e-7]) times.add(t)
+    const edge = row.at + (row.duration * Math.max(1, row.repeats) - (row.frameOffset ?? 0)) / row.playbackRate
+    times.add(row.at)
+    for (const i of row.restartFrame === undefined ? [0] : [0, 1, 2, 11]) {
+      const at = edge + i * (row.duration - (row.restartFrame ?? 0)) / row.playbackRate
+      for (const t of [at - 1e-7, at, at + 1e-7]) times.add(t)
+    }
   }
   const forward = [...times].sort((a, b) => a - b)
-  return { clocks, times: [...forward, ...forward.toReversed()] }
+  return { clocks, sourceRestarts: restarts.length, times: [...forward, ...forward.toReversed()] }
 }
 
 const batch = clockCases()
 assert(batch.clocks.length <= 512, 'Too many source clocks for the comparison batch')
-const fields = ({ at, duration, playbackRate, repeats, rewindOnFinish }) => [at, duration, playbackRate, repeats, +rewindOnFinish]
+const fields = c => [c.at, c.duration, c.playbackRate, c.repeats, +c.rewindOnFinish, c.frameOffset ?? 0, c.restartFrame ?? -1]
 const predictions = batch.times.flatMap(t => batch.clocks.map(c => t < c.at ? -1 : motionSeconds(t, c, c)))
 const native = execFileSync(resolve(executable), ['clocks'], {
   input: [batch.clocks.length, ...batch.clocks.flatMap(fields), ...batch.times].join(' '), encoding: 'utf8',
@@ -80,7 +112,7 @@ async function timeBatch(exports, batch) {
   const { motionSeconds } = await import('/src/scene/motionClock.ts')
   const { phases, clockInputs, clockOutputs, memory } = exports
   const rows = Array.from({ length: 512 }, (_, i) => batch.clocks[i % batch.clocks.length])
-  const data = Float64Array.from(rows.flatMap(c => [c.at, c.duration, c.playbackRate, c.repeats, +c.rewindOnFinish]))
+  const data = Float64Array.from(rows.flatMap(fields))
   const inputs = new Float64Array(memory.buffer, clockInputs(), data.length)
   const outputs = new Float64Array(memory.buffer, clockOutputs(), rows.length)
   const destination = new Float64Array(rows.length)
@@ -149,7 +181,7 @@ const { server, origin } = await startFixtureServer({
   middleware(req, res, next) {
     if (req.url === '/clock-probe.js') {
       res.setHeader('Content-Type', 'text/javascript')
-      res.end('export ' + timeBatch.toString())
+      res.end('const fields = ' + fields.toString() + '\nexport ' + timeBatch.toString())
     } else if (req.url === '/probe') res.end('<title>Motion probe</title>')
     else next()
   },
@@ -168,7 +200,7 @@ try {
   assert.equal(report.timing.resident.checksum, report.timing.js.checksum)
   assert.equal(report.timing.copied.checksum, report.timing.js.checksum)
   assert.equal(report.wasm.checksum, report.js.checksum)
-  console.log(JSON.stringify({ passed: values.length, clockChecks: observed.length, ...report }, null, 2))
+  console.log(JSON.stringify({ passed: values.length, clockChecks: observed.length, sourceRestarts: batch.sourceRestarts, ...report }, null, 2))
 } finally {
   await chrome?.close()
   await server.close()

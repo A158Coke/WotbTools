@@ -113,12 +113,14 @@ export async function exerciseMap(sample) {
       onRefineMaskBuilt() {}, destructDocPromise: Promise.resolve(null),
     })
     if (!owner || owner !== writes.mapScenery) throw new Error('Scenery did not mount')
-    const { pulses, ...counts } = measureParticleLayers(gltf.scene, {
+    // Only count draw families. The other fields hold probe handles, which
+    // need not be serializable and have no expected/submitted counters.
+    const { pulses, rates, sprites, meshes } = measureParticleLayers(gltf.scene, {
       root: owner, matches: row => matchesMapVariant(row, writes.variantLabel),
     })
     const first = sampleFrame(scene, writes, 2.5)
     const draws = renderer.info.render.calls
-    const layers = structuredClone(counts)
+    const layers = structuredClone({ rates, sprites, meshes })
     sampleFrame(scene, writes, 15)
     sampleFrame(scene, writes, 0)
     const again = sampleFrame(scene, writes, 2.5)

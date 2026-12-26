@@ -171,6 +171,25 @@ it('reports optional source diagnostics without treating unsupported layers as s
   expect(() => collect({ ...support, particles: { bad: -1 } })).toThrow('count')
 })
 
+it('requires an unambiguous cue and the source duration for frame restart pairs', () => {
+  const doc = sceneDoc()
+  const clip = doc.animations[0]
+  clip.extras = { wotbMotionClock: { duration: 3, playbackRate: 2, rewindOnFinish: false } }
+  clip.samplers = [{ input: 0 }]
+  doc.accessors = [{ max: [2] }]
+  const cue = { at: 0, repeats: 1, frameOffset: .5, restartFrame: 1 }
+  doc.scenes[0].extras.wotbAttachmentMotion = { same: [cue] }
+  const verify = () => verifySceneBindings(doc, [0, 1]).motion
+  expect(verify()).toMatchObject({ located: 1, restarted: 1 })
+  cue.restartFrame = 3
+  expect(verify).toThrow('Invalid motion cue')
+  cue.restartFrame = 1
+  delete clip.extras.wotbMotionClock
+  expect(verify).toThrow('Invalid motion cue')
+  clip.name = 'other'
+  expect(verify).toThrow('missing motion cue owner')
+})
+
 it('matches every declared DVAF target and channel to actual glTF writes', () => {
   const doc = sceneDoc()
   const scenes = new Set([0, 1])
@@ -188,6 +207,43 @@ it('matches every declared DVAF target and channel to actual glTF writes', () =>
   }
   clip.extras.wotbMotionBinding.tracks = [track, { uid: 'missing', paths: ['scale'], targets: [] }]
   expect(verifySceneBindings(doc, scenes).motion.unboundChannels).toBe(1)
+})
+
+it('derives unused tracks from complete owner skins, refusing a consistent but misdirected channel', () => {
+  const doc = sceneDoc()
+  doc.scenes[0].nodes.push(2, 3, 4)
+  doc.nodes.push({ mesh: 0, skin: 0 }, { mesh: 0, skin: 1 }, { name: 'unanimated' })
+  doc.meshes = [{}]
+  doc.skins = [{ joints: [0, 4], extras: { wotbJointUids: ['arm', 'rest'] } },
+    { joints: [3], extras: { wotbJointUids: ['arm'] } }]
+  const clip = doc.animations[0]
+  const tracks = [{ uid: 'arm', targets: [0, 3], paths: ['rotation'] },
+    { uid: 'inactive', targets: [], paths: ['scale', 'translation'] }]
+  clip.extras = { wotbMotionBinding: { schema: 2, owners: 2, unboundOwners: 0, skins: [0, 1], tracks } }
+  clip.channels = tracks[0].targets.map(node => ({ target: { node, path: 'rotation' } }))
+  const verify = () => verifySceneBindings(doc, [0, 1]).motion
+  expect(verify()).toMatchObject({ outsideSkinChannels: 2, unboundChannels: 0, boundChannels: 2 })
+  tracks[1].nonFiniteOutside = ['scale']
+  expect(verify().nonFiniteOutside).toBe(1)
+  tracks[0].nonFiniteOutside = ['rotation']
+  expect(verify).toThrow('Invalid excluded motion samples')
+  delete tracks[0].nonFiniteOutside
+  delete tracks[1].nonFiniteOutside
+  const uids = doc.skins[0].extras.wotbJointUids
+  for (const bad of [undefined, ['arm'], ['arm', 'arm'], ['rest', 'arm'], ['arm', 'inactive'], ['a', 'b']]) {
+    doc.skins[0].extras.wotbJointUids = bad
+    expect(verify).toThrow()
+  }
+  doc.skins[0].extras.wotbJointUids = uids
+  doc.skins[0].joints[1] = 1
+  expect(verify).toThrow('Invalid motion joint')
+  doc.skins[0].joints[1] = 4
+  doc.nodes[3].skin = 0
+  expect(verify).toThrow('inventory')
+  doc.nodes[3].skin = 1
+  tracks[0].targets[0] = 4
+  clip.channels[0].target.node = 4
+  expect(verify).toThrow('Wrong motion joint binding')
 })
 
 it('validates the scene set of every shared camouflage registration and keeps export errors visible', async () => {

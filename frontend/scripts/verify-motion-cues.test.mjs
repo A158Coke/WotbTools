@@ -1,0 +1,49 @@
+import { GLB_BUFFER } from '@gltf-transform/core'
+import { expect, it } from 'vitest'
+import { motionPoseSamples } from './verify-motion-cues.mjs'
+
+function fixture() {
+  const values = new Float32Array([0, 5, 0, 0, 0, 5, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0])
+  const clip = {
+    name: 'cue', samplers: [{ input: 0, output: 1 }, { input: 0, output: 2 }],
+    channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }, { sampler: 1, target: { node: 0, path: 'rotation' } }],
+    extras: { wotbMotionBinding: { schema: 2 }, wotbMotionClock: { duration: 5, playbackRate: 2, rewindOnFinish: false } },
+  }
+  const bufferViews = [[0, 8], [8, 24], [32, 32]].map(([byteOffset, byteLength]) => ({ byteOffset, byteLength, buffer: 0 }))
+  const accessors = ['SCALAR', 'VEC3', 'VEC4'].map((type, bufferView) => ({ bufferView, count: 2, componentType: 5126, type }))
+  const doc = { json: { nodes: [{ name: 'arm' }], bufferViews, accessors, animations: [clip] },
+    resources: { [GLB_BUFFER]: new Uint8Array(values.buffer) } }
+  const scene = { extras: { wotbPreviewAnimations: [0], wotbAttachmentMotion: { cue: [
+    { at: 0, repeats: 1, frameOffset: 3, restartFrame: 1 }, { at: 0, repeats: 1, restartFrame: 1 },
+  ] } } }
+  return { doc, scene, values, clip }
+}
+
+it('walks the first and later restart boundaries and interpolates binary glTF channels', () => {
+  const { doc, scene } = fixture()
+  const rows = motionPoseSamples(doc, scene)
+  expect(rows).toHaveLength(9)
+  expect(rows[0].expected[0]).toEqual(['arm', 'position', [0, 0, 0]])
+  expect(rows[1].expected[1][2][2]).toBeCloseTo(Math.SQRT1_2)
+  expect(rows[3]).toMatchObject({ at: 2.5 })
+  expect(rows[6].at).toBe(4.5)
+  expect(rows[6].expected[0][2]).toEqual([1, 0, 0])
+  scene.extras.wotbAttachmentMotion.cue = [{ at: 0, repeats: 1, frameOffset: 3 }]
+  expect(motionPoseSamples(doc, scene)).toHaveLength(3)
+})
+
+it('checks actual samples even when there is no frame cue to exercise', () => {
+  for (const corrupt of [
+    ({ values }) => { values[1] = 0 },
+    ({ values }) => { values[2] = Infinity },
+    ({ values }) => { values[11] = 0 },
+    ({ doc }) => { doc.json.bufferViews[2].byteLength-- },
+    ({ clip }) => { clip.samplers[1].interpolation = 'STEP' },
+  ]) {
+    const item = fixture()
+    delete item.scene.extras.wotbAttachmentMotion
+    expect(motionPoseSamples(item.doc, item.scene)).toEqual([])
+    corrupt(item)
+    expect(() => motionPoseSamples(item.doc, item.scene)).toThrow()
+  }
+})

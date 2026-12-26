@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+import { openPreviewPackage } from './verify-scene-assets.mjs'
+import { loadPinnedReplayWasm } from './pinned-replay-wasm.mjs'
+
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+const channels = new Map([
+  [1, 'particle'], [4, 'particle'], [6, 'motion'], [7, 'motion'], [8, 'switch'], [13, 'fadeIn'], [14, 'fadeOut'],
+  ['MotionUpdateSpeed', 'rate'], ['MotionSetFrame', 'frame'], ['RotateAroundAxis', 'rotation'],
+])
+
+function readInputs(root) {
+  const pack = openPreviewPackage(root)
+  const index = pack.verified('effects/index.json')
+  const scenes = Object.create(null)
+  for (const { sceneData } of Object.values(JSON.parse(index).scenes)) {
+    assert(typeof sceneData === 'string' && sceneData.startsWith('scenes/') && sceneData.endsWith('.sc2.json'))
+    assert(!Object.hasOwn(scenes, sceneData), 'Duplicate Scenario input')
+    scenes[sceneData] = digest(pack.verified('effects/' + sceneData))
+  }
+  return { effectsSha256: digest(index), scenes }
+}
+
+// Select one stress case per external signal and fixture. An explicit fixture
+// names the owner and the allowed signals. Never infer original equipment.
+export function hostCases(data, source, probe) {
+  const trials = data.vehicles.map(({ eid }) => probe(data, { ...source, vehicle: eid })).filter(Boolean)
+  const selected = new Set()
+  for (const signal of source.signals) {
+    let best, peak = 0
+    for (const trial of trials) {
+      const count = trial.events.filter(event => event.custom === signal).length
+      if (count > peak) {
+        peak = count
+        best = trial
+      }
+    }
+    if (best) selected.add(best)
+  }
+  return [...selected]
+}
+
+async function bindFixtures(repo, fixtures, input, probe) {
+  const { mod } = await loadPinnedReplayWasm(repo)
+  const cases = JSON.parse(readFileSync(join(repo, 'tools/scene-motion/host-cases.json')))
+  const hosts = [], unavailable = []
+  for (const fixture of fixtures) {
+    const raw = readFileSync(join(repo, 'common', fixture))
+    const data = JSON.parse(mod.parsePlayback(raw))
+    for (const { file, owner, signals } of cases) {
+      const sceneSha256 = input.scenes[file]
+      assert(sceneSha256, 'Missing host fixture scene ' + file)
+      const needsRepair = signals.some(s => s === 'LeftTrackRestored' || s === 'RightTrackRestored')
+      if (needsRepair && data.module_repair_events === undefined && data.track_repair_events === undefined) {
+        unavailable.push({ fixture: basename(fixture), file, owner, reason: 'Missing repair events' })
+        continue
+      }
+      const source = { owner, signals, replaySha256: digest(raw), effectsSha256: input.effectsSha256 }
+      for (const stream of hostCases(data, source, probe)) {
+        hosts.push({ file, fixture: basename(fixture), trace: { schema: 1, sceneSha256, ...stream } })
+      }
+    }
+  }
+  assert(hosts.length, 'No matching host events')
+  return { hosts, unavailable }
+}
+
+function compile(repo, root, request) {
+  const proc = spawnSync('python', ['-B', '-X', 'utf8', join(repo, 'tools/scene-motion/compile_traces.py'),
+    resolve(root, 'effects')], { input: JSON.stringify(request), encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 })
+  if (proc.error) throw proc.error
+  assert.equal(proc.status, 0, proc.stderr)
+  return JSON.parse(proc.stdout)
+}
+
+export function eventTimes(trace, epsilon = 1e-7) {
+  const edges = trace.events.flatMap(({ at }) => [at - epsilon, at, at + epsilon])
+  return [...new Set([0, ...edges, trace.until])].filter(t => t >= 0 && t <= trace.until).sort((a, b) => a - b)
+}
+
+// Independent left-to-right reduction, including same-time last writes.
+// Check absent channels as well so a seek cannot leave stale effects behind.
+function reduce(trace, t) {
+  const commands = new Map()
+  let draws = 0
+  for (const event of trace.events) {
+    if (event.at > t) break
+    draws += event.draws.length
+    for (const [kind, target, raw] of event.commands) {
+      const channel = channels.get(kind)
+      assert(channel, 'Unexpected Scenario command ' + kind)
+      const value = Array.isArray(raw) ? raw.flat() : raw
+      commands.set(channel + ':' + target, { at: event.at, target, channel, value })
+    }
+  }
+  return { commands, draws }
+}
+
+const all = new Set(channels.values())
+
+function checkCommands(frame, expected, targets) {
+  const pose = []
+  for (const id of targets) {
+    for (const channel of all) assert.deepEqual(frame.latest(channel, id), expected.get(channel + ':' + id) ?? null)
+    const motion = frame.motionTime(id), opacity = frame.opacity(id)
+    assert((motion === null || Number.isFinite(motion)) && Number.isFinite(opacity))
+    pose.push([motion, opacity])
+  }
+  return pose
+}
+
+export function compareScenario(trace, sceneSha256, create, expected) {
+  assert.equal(trace.sceneSha256, sceneSha256)
+  if (expected) assert.equal(trace.effectsSha256, expected.host.effectsSha256)
+  if (trace.status === 'review') {
+    assert(trace.blocked.length && trace.blocked.every(item => item.reason), 'Missing rejection evidence')
+    assert.throws(() => create(trace, sceneSha256, expected))
+    return { reason: trace.blocked[0].reason, samples: 0 }
+  }
+  assert.equal(trace.status, 'ok')
+  const sample = create(trace, sceneSha256, expected)
+  const times = eventTimes(trace, expected ? 1e-6 : 1e-7)
+  const targets = new Set(trace.events.flatMap(e => e.commands.map(c => c[1])))
+  const poses = new Map()
+  for (const t of [...times, ...times.slice().reverse()]) {
+    const frame = sample(t)
+    const direct = reduce(trace, t)
+    assert.equal(frame.draws, direct.draws)
+    if (expected) assert.equal(frame.signals, expected.events.filter(e => e.at <= t).length)
+    const pose = checkCommands(frame, direct.commands, targets)
+    if (poses.has(t)) assert.deepEqual(pose, poses.get(t))
+    else poses.set(t, pose)
+  }
+  return { samples: times.length, commands: trace.events.reduce((n, e) => n + e.commands.length, 0) }
+}
+
+function tally(rows) {
+  const accepted = rows.filter(row => !row.reason)
+  const diagnostics = rows.filter(row => row.reason)
+  return {
+    total: rows.length, accepted: accepted.length, rejected: diagnostics.length,
+    inputs: accepted.reduce((n, row) => n + row.inputs, 0),
+    samples: accepted.reduce((n, row) => n + row.samples, 0),
+    commands: accepted.reduce((n, row) => n + row.commands, 0),
+    diagnostics,
+  }
+}
+
+export async function auditScenarios(repo, root, fixtures, server) {
+  const input = readInputs(root)
+  const { probeScenarioHost } = await server.ssrLoadModule('/src/scene/playback/scenarioHost.ts')
+  const { createScenarioTrace } = await server.ssrLoadModule('/src/scene/playback/scenarioTrace.ts')
+  const { hosts, unavailable } = await bindFixtures(repo, fixtures, input, probeScenarioHost)
+  const output = compile(repo, root, { ...input, hosts })
+  assert.equal(output.hosts.length, hosts.length)
+  assert(output.cases.length > 0)
+  const entries = tally(output.cases.map(({ result, ...row }) => ({
+    ...row, ...compareScenario(result, input.scenes[row.file], createScenarioTrace),
+  })))
+  const replays = tally(hosts.map(({ trace, file, fixture }, i) => ({
+    file, fixture, owner: trace.host.owner, vehicle: trace.host.vehicle, inputs: trace.events.length,
+    ...compareScenario(output.hosts[i], input.scenes[file], createScenarioTrace, trace),
+  })))
+  return {
+    status: entries.rejected || replays.rejected || unavailable.length ? 'review' : 'verified',
+    effectsSha256: input.effectsSha256, unavailable,
+    scenes: Object.keys(input.scenes).length, fixtures: fixtures.length, entries, replays,
+  }
+}

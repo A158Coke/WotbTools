@@ -44,6 +44,11 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       uniform float uTime;
       uniform vec3 uEmitterOffset;
       uniform mat3 uLocalFacing;
+      #if SOCKET_FORCE
+        uniform sampler2D uSocketForces;
+        uniform int uSocketFrequency;
+        uniform int uSocketBirthStep;
+      #endif
       uniform vec2 uStretchVelocity;
       uniform vec2 uPivot;
       #if PARTICLE_GRAVITY
@@ -184,9 +189,18 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
               worldSpeed.y -= curveAt(uParticleGravity, particleTime / aState.y) * dt;
             #endif
             #if SIMPLE_FORCE
-              vec3 acceleration = vec3(curveAt(uSimpleX, forceTime), curveAt(uSimpleY, forceTime), curveAt(uSimpleZ, forceTime));
-              worldSpeed += (uSimpleIsWorldAligned == 1 ? vec3(acceleration.x, acceleration.z, -acceleration.y)
-                : mat3(modelMatrix) * uLocalFacing * acceleration) * (dt * curveAt(uSimpleOverLife, particleTime / aState.y));
+              #if SOCKET_FORCE
+                // Position and velocity detach at birth. The acceleration
+                // continues to follow the joint at each integration tick.
+                int birth = (gl_InstanceID + 1) * uSocketBirthStep;
+                int tick = birth + (step + 1) * (uSocketFrequency / 60);
+                vec3 acceleration = mat3(modelMatrix) * texelFetch(uSocketForces, ivec2(tick, 0), 0).xyz;
+              #else
+                vec3 local = vec3(curveAt(uSimpleX, forceTime), curveAt(uSimpleY, forceTime), curveAt(uSimpleZ, forceTime));
+                vec3 acceleration = uSimpleIsWorldAligned == 1 ? vec3(local.x, local.z, -local.y)
+                  : mat3(modelMatrix) * uLocalFacing * local;
+              #endif
+              worldSpeed += acceleration * (dt * curveAt(uSimpleOverLife, particleTime / aState.y));
             #endif
             #if OVER_LIFE_FORCE
               worldSpeed += mat3(modelMatrix) * uOverLifeForce * (dt * curveAt(uOverLifeAcceleration, particleTime / aState.y));
@@ -305,6 +319,14 @@ function curveUniform(keys: Pair[]) {
   return filled
 }
 
+function socketForceTexture(values: number[][]) {
+  const data = new Float32Array(values.length * 4)
+  values.forEach((value, i) => data.set(value, i * 4))
+  const texture = new THREE.DataTexture(data, values.length, 1, THREE.RGBAFormat, THREE.FloatType)
+  texture.needsUpdate = true
+  return texture
+}
+
 function frameTexture(frames: AmbientParticles['frames']) {
   const rowLength = frames.length * 4
   const data = new Float32Array(rowLength * 2)
@@ -353,7 +375,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       SIZE_Y_SEGMENTS: p.sizeYSegments?.keys.length ?? 0,
       SPIN_SEGMENTS: p.spinSegments?.keys.length ?? 0,
       FORCE_COUNT: p.constantForces?.length ?? 0,
-      SIMPLE_FORCE: p.simpleForce ? 1 : 0,
+      SIMPLE_FORCE: p.simpleForce ? 1 : 0, SOCKET_FORCE: p.socketForces ? 1 : 0,
       RATE_FRESNEL: p.fresnel ? 1 : 0,
       FORCE_STEPS: forceStepsBucket,
       STRETCH_VELOCITY: p.stretchVelocity ? 1 : 0,
@@ -381,6 +403,11 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uStretchVelocity: { value: new THREE.Vector2(...(p.stretchVelocity ?? [0, 0])) },
       uPlaneAxis: { value: p.orientation ?? 1 },
       uRateFresnel: { value: new THREE.Vector2(...(p.fresnel ?? [0, 1])) },
+      ...(p.socketForces ? {
+        uSocketForces: { value: socketForceTexture(p.socketForces.values) },
+        uSocketFrequency: { value: p.socketForces.frequency },
+        uSocketBirthStep: { value: p.socketForces.frequency / p.count },
+      } : {}),
       uSimpleX: { value: curveUniform(p.simpleForce?.axes[0] ?? identity) },
       uSimpleY: { value: curveUniform(p.simpleForce?.axes[1] ?? identity) },
       uSimpleZ: { value: curveUniform(p.simpleForce?.axes[2] ?? identity) },
