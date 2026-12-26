@@ -288,3 +288,35 @@ it('flags channel conflicts and missing old vehicle evidence, but accepts identi
   rmSync(join(unchanged.root, 'camouflage/vehicles/42.json'))
   expect(unchanged.run().review).toBe(false)
 })
+
+function projection(index, files) {
+  painted(index, files)
+  Object.assign(files['vehicles/42.json'], {
+    vehicle: 'uk:test',
+    vehicleTiling: [{ owner: 'root', values: ['1', '1', '0', '0'] }],
+    textureTransform: { hull: { scale: [1, 1] } },
+  })
+}
+
+it.each([
+  ['vehicle', 'ussr:other'],
+  ['vehicleTiling', [{ owner: 'root', values: ['2', '1', '0', '0'] }]],
+  ['textureTransform', { hull: { scale: [2, 1] } }],
+  ['textureTransform', undefined],
+])('flags changed %s even with intact material masks and a stable tank ID', (field, value) => {
+  const { run } = fixture((index, files) => {
+    projection(index, files)
+    files['vehicles/42.json'][field] = value
+  }, projection)
+  expect(run()).toMatchObject({ review: true, changes: {
+    changedVehicleInputs: [{ tank: 42, fields: [field] }], changedMaskBindings: [], unverifiedVehicles: [],
+  } })
+})
+
+it('ignores unrelated slot metadata when all paint inputs match', () => {
+  const { run } = fixture((index, files) => {
+    projection(index, files)
+    files['vehicles/42.json'].slots = [{ node: 'turret' }]
+  }, projection)
+  expect(run().review).toBe(false)
+})

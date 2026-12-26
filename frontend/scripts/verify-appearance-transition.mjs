@@ -186,6 +186,11 @@ function compareVehicle(previous, path, row, changes) {
     return
   }
   assert.equal(before.tankId, row.tankId, 'Rollback vehicle binding mismatch: ' + path)
+  // Keep the non-mask inputs of projectedPaint's Vehicle together. A new
+  // nation can select a different override even when the same mask resolves.
+  const fields = ['vehicle', 'vehicleTiling', 'textureTransform']
+    .filter(field => !isDeepStrictEqual(before[field], row[field]))
+  if (fields.length) changes.changedVehicleInputs.push({ tank: row.tankId, fields })
   const next = maskBindings(row)
   for (const [material, masks] of maskBindings(before)) {
     if (!isDeepStrictEqual(masks, next.get(material))) {
@@ -196,7 +201,8 @@ function compareVehicle(previous, path, row, changes) {
 
 function checkVehicles(previous, pack) {
   const paths = vehiclePaths(pack.files, '')
-  const changes = { changedMaskBindings: [], unverifiedVehicles: [],
+  const changes = {
+    changedVehicleInputs: [], changedMaskBindings: [], unverifiedVehicles: [],
     lostVehicles: [...vehiclePaths(previous.files, 'camouflage/')].filter(path => !paths.has(path)) }
   for (const path of paths) {
     const row = JSON.parse(pack.verified(path))
