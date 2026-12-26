@@ -52,3 +52,9 @@ export function requireBakeTerrain({ field, metaStatus, binStatus }) {
   if (!httpOk(binStatus)) throw new Error(`terrain 不完整: terrain.json 存在但 terrain.u16.bin 缺失（HTTP ${binStatus}）`)
   throw new Error('terrain 不完整: terrain.u16.bin 与 terrain.json 不配对（terrainBinSha256 不符或尺寸/布局无法解码）')
 }
+
+// Match Three's transparent ordering, leaving exact ties in scene traversal
+// order. Asynchronous GLTFLoader object IDs can vary between identical bakes.
+export function bakeTransparentOrder(a, b) {
+  return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || b.z - a.z
+}

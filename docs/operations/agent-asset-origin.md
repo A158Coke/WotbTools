@@ -351,6 +351,24 @@ node frontend/scripts/verify-appearance-transition.mjs /release garage /candidat
 - 返回 1 表示输入或检查出错，2 表示需要复核。返回 0 只说明本次所选检查通过。`sameBuild` 比较发布清单的 `data_version.client_build` 和新旧索引的 `gameVersion`，不证明补丁、动态本地化或素材来源一致。`oversized` 只检查候选 JSON、PB 和清单的 20 MiB 单文件限制。还要对最终完整数据集跑发布校验，检查总清单是否超过 4 MiB。
 - 实际切换前保留旧 release、目录和 Web 快照，在隔离环境复演发布、回读和回滚。对照根路径、版本化入口与原生客户端实际读取的版本。涉及旧客户端无法消费的新字段时，先确认旧端仍能拿到兼容包。对当前默认 ID 执行 `dataset.sh link` 会立即改变默认内容，即使省略 `--default` 也不能用于隔离演练。
 
+### 独立预览整包的本地验收
+
+替换现有数据集时，外观包的客户端构建必须与目标发布一致。若只有另一渠道的同版本客户端，先用该客户端的独立冻结快照、对应补丁和本地化完整重建所有模块。另选未使用的数据集 ID、非空 `variant` 和新 release。不能只改版本字段或把新外观塞进旧目录。
+
+在 Agent 导出工具版本与整包一致的环境中，将其 `tools` 和 `tools/wotbtools` 放入 `PYTHONPATH`。由 Agent `export_data_version.py full` 生成带 `version.json` 的本地整包后，使用 Node 24、安装好依赖的前端和下列命令。参数依次为冻结的版本目录、该目录的默认回退包、新预览包、导出时使用的快照清单。
+
+```sh
+python tools/scene-motion/verify_preview_release.py \
+  /frozen/versions.json /release /work/pack /frozen/snapshot.json \
+  --also-catalog /frozen/g2.json --also-catalog /frozen/g3.json --browser
+```
+
+- 脚本只读文件，在内存中向每一份目录加入候选。保留当前默认项和所有原有条目，拒绝已占用的 ID、release、缺失预览标记或与默认发布不一致的回退基线。`--also-catalog` 可重复，用于额外核对不同入口的目录。运行前分别获取原生、Web 和云端的实际目录，不能用同一份文件代替不同入口的回读。
+- Agent 按完整模式核对候选文件和模块。再由 Web 端校验清单格式、总清单及每个小对象的容量。脚本比对候选记录与所给 `snapshot.json` 的原始字节摘要。快照本身的客户端来源、文件验证和补丁适配仍由采集和导出阶段负责。
+- 三类外观分别运行上节检查，核对报告对应的回退发布、候选客户端、索引和清单。加 `--browser` 时回退包须备齐旧挂件模型。完整 JSON 报告中的 `review` 和退出码 2 保留需要复核的差异，包括跨构建对照。即使目录模拟成功，也不能据此替换同 ID 的旧包。校验错误或报告不完整时不得使用结果。
+- `presets` 按模型文件读取导出器生成的 `model.json`，单列缺少说明及跳过的挂装记录。无匹配挂点时，场景本身可能未标为受限。说明缺失或出现跳过记录时需回看原始场景。
+- 该命令不写版本目录、不发布、不改变线上缓存或现有指针。实际开放预览前还要验证候选所在的真实资源入口、版本选择与下线回退、旧安装包兼容、画面和性能。
+
 ### 车库、地图及外观包的交叉验证
 
 车库目录应包含 Agent 原始导出的 `index.json`、`inventory.json` 和每个场景的 GLB。涂装包可以使用完整导出或由同一次导出生成的 runtime 目录。正式切换前，单独核对模型文件、索引和数据集来源，运行包不得混用其他版本的纹理。地图使用同一客户端生成的源盘点和 `export_map_glb.py --scenery-only` 目录。
