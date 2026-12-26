@@ -44,7 +44,7 @@ function fixture(edit = () => {}, editPrevious = () => {}) {
       ? write(root, prefix + path, value) : write(candidate, path, value))
   }
   const previous = example()
-  editPrevious(previous['index.json'])
+  editPrevious(previous['index.json'], previous)
   const stamp = write(root, 'manifest.json', {
     data_version: { client_build: 'base' }, files: pack('camouflage/', previous),
   })
@@ -249,4 +249,42 @@ it('distinguishes lost localization from a valid translation change', () => {
   expect(run().changes.lostLabels).toEqual([
     { key: 'paint', locale: 'en', field: 'description' }, { key: 'paint', locale: 'ru', field: 'name' },
   ])
+})
+
+function painted(_, files) {
+  files['masks.json'] = { hull: { file: 'mask.png', pngChannels: { decalmask: 'R' } } }
+  files['mask.png'] = 'alpha'
+  files['vehicles/42.json'].masks = [{ name: 'hull', masks: { decalmask: { file: 'mask.png', pngChannel: 'R' } } }]
+}
+
+it('detects dropped masks on a retained vehicle even when the media are still present', () => {
+  const { run } = fixture((index, files) => {
+    painted(index, files)
+    files['vehicles/42.json'].masks = []
+  }, painted)
+  expect(run()).toMatchObject({ review: true, changes: {
+    lostVehicles: [], lostMasks: [], changedMaskBindings: [{ tank: 42, material: 'hull' }],
+  } })
+  expect(fixture(undefined, painted).run()).toMatchObject({ review: true, changes: {
+    lostMasks: ['hull'], changedMaskBindings: [{ tank: 42, material: 'hull' }],
+  } })
+})
+
+it('flags channel conflicts and missing old vehicle evidence, but accepts identical manifests', () => {
+  const { root, run } = fixture((index, files) => {
+    painted(index, files)
+    const [original] = files['vehicles/42.json'].masks
+    const conflict = structuredClone(original)
+    conflict.masks.decalmask.pngChannel = 'G'
+    files['vehicles/42.json'].masks.push(conflict)
+  }, painted)
+  expect(run().changes.changedMaskBindings).toEqual([{ tank: 42, material: 'hull' }])
+  const old = join(root, 'camouflage/vehicles/42.json')
+  writeFileSync(old, '{}')
+  expect(run).toThrow('Inventory mismatch')
+  rmSync(old)
+  expect(run()).toMatchObject({ review: true, changes: { unverifiedVehicles: ['vehicles/42.json'] } })
+  const unchanged = fixture(painted, painted)
+  rmSync(join(unchanged.root, 'camouflage/vehicles/42.json'))
+  expect(unchanged.run().review).toBe(false)
 })

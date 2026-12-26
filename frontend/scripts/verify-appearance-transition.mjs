@@ -100,11 +100,12 @@ function inspectPaint(index, read, requireFile) {
   assert.equal(ids.size, index.items.length, 'Catalog size mismatch')
   const patterns = read('patterns.json')
   imageFiles(patterns, requireFile)
-  imageFiles(read('masks.json'), requireFile)
+  const masks = read('masks.json')
+  imageFiles(masks, requireFile)
   const icons = read('icons.json')
   for (const icon of Object.values(icons)) if (icon.file) requireFile(icon.file)
   const vehicles = paintVehicles(index.items, ids, requireFile)
-  return { vehicles, patterns, icons, ids }
+  return { vehicles, patterns, masks, icons, ids }
 }
 
 function compareChoices(before, after, tanks) {
@@ -159,8 +160,44 @@ function vehiclePaths(files, prefix) {
   return paths
 }
 
-function checkVehicles(pack) {
+// Compare the inputs of projectedPaint.resolvedMask, not just file names.
+// Only decalmask rows participate, but all same-name instances must agree.
+// Preserve the whole group so a newly conflicting row cannot hide a loss.
+function maskBindings(vehicle) {
+  const bindings = new Map()
+  for (const { name, masks, decalTileCoordScale } of vehicle.masks) {
+    if (!masks.decalmask) continue
+    const group = bindings.get(name) ?? []
+    group.push({ masks, decalTileCoordScale })
+    bindings.set(name, group)
+  }
+  return bindings
+}
+
+function compareVehicle(previous, path, row, changes) {
+  let before
+  try {
+    before = JSON.parse(previous.verified('camouflage/' + path))
+  } catch (error) {
+    // A sparse rollback mirror is allowed. Never downgrade a corrupt file
+    // or an invalid path into a missing-evidence diagnostic.
+    if (error.code !== 'ENOENT') throw error
+    changes.unverifiedVehicles.push(path)
+    return
+  }
+  assert.equal(before.tankId, row.tankId, 'Rollback vehicle binding mismatch: ' + path)
+  const next = maskBindings(row)
+  for (const [material, masks] of maskBindings(before)) {
+    if (!isDeepStrictEqual(masks, next.get(material))) {
+      changes.changedMaskBindings.push({ tank: row.tankId, material })
+    }
+  }
+}
+
+function checkVehicles(previous, pack) {
   const paths = vehiclePaths(pack.files, '')
+  const changes = { changedMaskBindings: [], unverifiedVehicles: [],
+    lostVehicles: [...vehiclePaths(previous.files, 'camouflage/')].filter(path => !paths.has(path)) }
   for (const path of paths) {
     const row = JSON.parse(pack.verified(path))
     assert.equal('vehicles/' + row.tankId + '.json', path, 'Vehicle binding mismatch: ' + path)
@@ -169,8 +206,10 @@ function checkVehicles(pack) {
         if (mask.file) assert(pack.files.has(mask.file), 'Missing vehicle mask: ' + mask.file)
       }
     }
+    const old = previous.files.get('camouflage/' + path)
+    if (old && old.sha256 !== pack.files.get(path).sha256) compareVehicle(previous, path, row, changes)
   }
-  return paths
+  return changes
 }
 
 function comparePaint(before, after, previous, pack, old, entries) {
@@ -178,12 +217,12 @@ function comparePaint(before, after, previous, pack, old, entries) {
     path => assert(previous.files.has('camouflage/' + path), 'Missing rollback asset: ' + path))
   const to = inspectPaint(after, path => JSON.parse(pack.verified(path)),
     path => assert(pack.files.has(path), 'Missing candidate asset: ' + path))
-  const vehicles = checkVehicles(pack)
   const changes = {
     changedLooks: [...from.ids].filter(([key, item]) => to.ids.has(key)
       && !isDeepStrictEqual(item.appearance, to.ids.get(key).appearance)).map(([key]) => key),
     lostIcons: Object.keys(from.icons).filter(key => from.icons[key].file && !to.icons[key]?.file),
-    lostVehicles: [...vehiclePaths(previous.files, 'camouflage/')].filter(path => !vehicles.has(path)),
+    ...checkVehicles(previous, pack),
+    lostMasks: Object.keys(from.masks).filter(key => !Object.hasOwn(to.masks, key)),
     vehicleErrors: Object.keys(after.vehicleErrors ?? {}),
     lostChoices: compareChoices(before, after, from.vehicles),
     lostPatterns: Object.keys(from.patterns).filter(key => !Object.hasOwn(to.patterns, key)),
