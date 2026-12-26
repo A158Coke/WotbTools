@@ -22,8 +22,25 @@ export interface ParticleWindow {
 }
 
 const hz = 60
-const after = (seconds: number) => Math.floor(seconds * hz) + 1
-const death = (seconds: number) => Math.ceil(seconds * hz)
+// Multiplication is only an estimate. Compare in the same units as the
+// update loop so 123 / 60 is still exactly the start, and 249 / 60
+// retires a 4.15 s particle, without swallowing adjacent float values.
+function after(seconds: number) {
+  const tick = Math.round(seconds * hz)
+  return tick / hz > seconds ? tick : tick + 1
+}
+
+function death(seconds: number) {
+  const tick = Math.round(seconds * hz)
+  return tick / hz >= seconds ? tick : tick + 1
+}
+
+function stillAlive(phase: number, born: number, age: number, life: number) {
+  const retired = born + death(life)
+  // At exact ticks compare integral tick indices. Between ticks retain
+  // the continuous lifetime cutoff used for interpolation.
+  return phase < retired / hz && (phase <= (retired - 1) / hz || age < life)
+}
 export const vector = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every(Number.isFinite)
 export const curves = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every(validAlphaSegments)
 
@@ -45,7 +62,7 @@ function validLoop(loop: BirthTimeline['loop'], p: ParticleWindow) {
 
 function validWindow(p: ParticleWindow) {
   return [p.start, p.end, p.life, p.duration].every(Number.isFinite) && p.start >= 0 && p.life > 0
-    && p.end <= 1e6 && p.duration <= 1e6 && after(p.start) <= Math.min(p.end, p.duration) * hz
+    && p.end <= 1e6 && p.duration <= 1e6 && after(p.start) / hz <= Math.min(p.end, p.duration)
 }
 
 export function validBirthTimeline(m: BirthTimeline, p: ParticleWindow) {
@@ -54,7 +71,7 @@ export function validBirthTimeline(m: BirthTimeline, p: ParticleWindow) {
     || !validWindow(p)) return false
   if (m.birthTick !== undefined) {
     return Number.isSafeInteger(m.birthTick) && m.loop === undefined && m.birthTick >= after(p.start)
-      && m.birthTick <= Math.min(p.end, p.duration) * hz
+      && m.birthTick / hz <= Math.min(p.end, p.duration)
   }
   const loop = m.loop
   if (!validLoop(loop, p)) return false
@@ -140,7 +157,7 @@ export function createParticleBirthClock(p: ParticleWindow, m: BirthTimeline) {
     result.index = index
     result.age = phase - tick / hz
     result.life = lifeAt(index)
-    return result.age >= 0 && phase < (tick + result.life * hz) / hz ? result : null
+    return result.age >= 0 && stillAlive(phase, tick, result.age, result.life) ? result : null
   }
 }
 

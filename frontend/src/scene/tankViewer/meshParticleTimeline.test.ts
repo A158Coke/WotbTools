@@ -59,6 +59,53 @@ describe('mesh birth windows', () => {
     },
   )
 
+  it.each([
+    { start: 2.05, end: 4, life: .2, first: 124, stride: 12 },
+    { start: 0, end: 18, life: 4.15, first: 1, stride: 249 },
+  ])('compares exact tick times at the first birth and every refill for $life seconds', p => {
+    const layer = { ...p, duration: 20 }
+    const clock = createParticleBirthClock(layer, basic())
+    const times = Array.from({ length: 1201 }, (_, i) => i / 60)
+    const ref = []
+    let born = -1, index = -1
+    for (const [i, t] of times.entries()) {
+      if (born >= 0 && (i - born) / 60 >= p.life) born = -1
+      if (born < 0 && t > p.start && t <= p.end) {
+        born = i
+        index++
+      }
+      ref.push(born < 0 ? null : { age: t - born / 60, index, life: p.life })
+    }
+    for (const i of [...times.keys(), ...Array.from(times.keys()).reverse()]) {
+      expect(clock(times[i]), 'tick ' + i).toEqual(ref[i])
+    }
+    expect(clock(p.first / 60)).toMatchObject({ index: 0, age: 0 })
+    expect(clock((p.first + 2 * p.stride) / 60)).toMatchObject({ index: 2, age: 0 })
+  })
+
+  it('keeps the exact end tick and never rounds away a real gap or a longer life', () => {
+    const p = { start: 2, end: 2.05, duration: 12, life: 4.15 }
+    const fixed = { ...basic(), birthTick: 123 }
+    expect(validMeshTimeline(fixed, p)).toBe(true)
+    expect(validMeshTimeline(fixed, { ...p, duration: 2.05 })).toBe(true)
+    expect(validMeshTimeline(fixed, { ...p, end: 2.05 - 2 ** -51 })).toBe(false)
+    expect(validMeshTimeline(fixed, { ...p, start: 2.05, end: 3 })).toBe(false)
+    expect(validMeshTimeline({ ...basic(), birthTick: 124 }, p)).toBe(false)
+    expect(createParticleBirthClock(p, fixed)((123 + 249) / 60)).toBeNull()
+    expect(createParticleBirthClock({ ...p, life: 4.15 + 2 ** -50 }, fixed)((123 + 249) / 60)).not.toBeNull()
+    const shorter = createParticleBirthClock({ ...p, start: 2.05 - 2 ** -51 }, basic())
+    expect(shorter(2.05)?.age).toBe(0)
+  })
+
+  it('resets strictly after the last tick and waits for the entire loop gap', () => {
+    const layer = { start: 0, end: 2.05, life: .1, duration: 14 }
+    const clock = createParticleBirthClock(layer, { ...basic(), loop: { gap: 2.05, finish: 14 } })
+    for (const start of [124, 371, 618]) {
+      expect(clock((start + 123) / 60)).toBeNull()
+      expect(clock((start + 124) / 60)?.age).toBe(0)
+    }
+  })
+
   it('preserves long constant lifetimes, finite births and the first strict start tick', () => {
     const clock = createParticleBirthClock({ ...row, life: 10000, duration: 100000 }, basic())
     expect(clock(.1)).toBeNull()

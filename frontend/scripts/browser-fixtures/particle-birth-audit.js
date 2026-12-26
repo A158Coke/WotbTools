@@ -10,7 +10,7 @@ function reference(row) {
   const births = []
   let origin = 0, start = row.start, end = row.end, active, windowIndex = 0
   const until = Math.min(30, m.loop?.finish ?? row.end, row.duration)
-  for (let frame = 1; frame <= until * 60; frame++) {
+  for (let frame = 1; frame / 60 <= until; frame++) {
     if (active && (frame - active.frame) / 60 >= active.life) active = null
     const local = (frame - origin) / 60
     if (local > end && m.loop) {
@@ -54,7 +54,10 @@ function check(mesh, row, births, label) {
   const phase = row.playOnce ? local : local % row.duration
   if (phase < 0 || phase > 30 || uTime.value < row.offset) return false
   const birth = births.findLast(b => b.frame / 60 <= phase)
-  const alive = birth && phase < (birth.frame + birth.life * 60) / 60
+  const tick = Math.round(phase * 60)
+  const alive = birth && (tick / 60 === phase
+    ? (tick - birth.frame) / 60 < birth.life
+    : phase - birth.frame / 60 < birth.life)
   const [age, life] = uMeshTimeline ? uMeshTimeline.value.toArray() : [uSpriteBirth.value.x, uLife.value]
   const pose = uMeshTimeline ? [uMotionBasis.value, uUvMotion.value, uNoiseOffset.value]
     : [uNativeBasis.value, uFollowOffset.value, uSize.value]
