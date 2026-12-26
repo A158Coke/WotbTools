@@ -1,0 +1,101 @@
+name: WG assets update
+on:
+  schedule:
+    - cron: '17 2 * * *' # 10:17 Asia/Shanghai
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [check, dry-run, publish, recover]
+        default: dry-run
+        required: true
+      official_build:
+        description: Optional exact current WGC component build
+        type: string
+      operation:
+        description: Existing operation ID for recovery
+        type: string
+      reason:
+        description: Required for recovery
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: wg-assets-update
+  cancel-in-progress: false
+
+jobs:
+  mode:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.WG_RUNNER_READY == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      value: ${{ steps.select.outputs.mode }}
+    steps:
+      - id: select
+        env:
+          REQUESTED: ${{ inputs.mode }}
+          DOWNLOAD: ${{ vars.WG_DOWNLOAD_ENABLED }}
+          PROMOTE: ${{ vars.WG_PUBLISH_ENABLED }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            REQUESTED=check
+            if [[ "$DOWNLOAD" == true ]]; then
+              REQUESTED=dry-run
+              if [[ "$PROMOTE" == true ]]; then REQUESTED=publish; fi
+            fi
+          fi
+          case "$REQUESTED" in check|dry-run|publish|recover) ;; *) exit 2 ;; esac
+          echo "mode=$REQUESTED" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: mode
+    runs-on: [self-hosted, linux, x64, wg-assets]
+    environment: wg-${{ needs.mode.outputs.value }}
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run WG update
+        shell: bash
+        env:
+          MODE: ${{ needs.mode.outputs.value }}
+          BUILD: ${{ inputs.official_build }}
+          OPERATION: ${{ inputs.operation }}
+          REASON: ${{ inputs.reason }}
+          STATUS_KEY: ${{ needs.mode.outputs.value != 'recover' && secrets.WG_STATUS_KEY || '' }}
+          WRITE_KEY: ${{ (needs.mode.outputs.value == 'publish' || needs.mode.outputs.value == 'recover') && secrets.WG_ROLE_KEY || '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          keys="$(mktemp -d)"
+          trap 'rm -f "$keys/status" "$keys/role"; rmdir "$keys"' EXIT
+          if [[ "$MODE" != recover ]]; then
+            export WG_STATUS_KEY="$keys/status"
+            printf '%s\n' "$STATUS_KEY" > "$WG_STATUS_KEY"
+          fi
+          if [[ "$MODE" == publish || "$MODE" == recover ]]; then
+            printf '%s\n' "$WRITE_KEY" > "$keys/role"
+            if [[ "$MODE" == publish ]]; then
+              export WG_PUBLISH_KEY="$keys/role"
+            else
+              export WG_RECOVER_KEY="$keys/role"
+            fi
+          fi
+          unset WRITE_KEY STATUS_KEY
+          timeout -k 60 340m /opt/wotb-wg/venv/bin/python tools/wg_update.py "$MODE" \
+            --official-build="$BUILD" --operation="$OPERATION" --reason="$REASON" \
+            --report "$RUNNER_TEMP/wg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wg-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/wg-${{ github.run_id }}-${{ github.run_attempt }}.json
+          retention-days: 30
+          if-no-files-found: error
