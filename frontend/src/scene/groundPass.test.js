@@ -50,7 +50,8 @@ describe('地面 pass SSOT（groundPass.js）：两侧消费同一份，本地�
   it('烘焙侧：消费共享入口，本地不得复辟地面代码', () => {
     expect(bakeSrc).toMatch(/from '\/src\/scene\/groundPass\.js'/)
     expect(bakeSrc).toMatch(/loadTerrain\(\{/)
-    expect(bakeSrc).toMatch(/import \{ loadBakeGroundLayers, requireBakeTerrain \} from '\/scripts\/bake-ground-layers\.js'/)
+    expect(bakeSrc).toMatch(/import \{ bakeTransparentOrder, loadBakeGroundLayers, requireBakeTerrain \} from '\/scripts\/bake-ground-layers\.js'/)
+    expect(bakeSrc).toContain('renderer.setTransparentSort(bakeTransparentOrder)')
     expect(bakeLayersSrc).toMatch(/import \{ groundLayerKeys \} from '\.\.\/src\/scene\/groundPass\.js'/)
     expect(bakeLayersSrc).toMatch(/for \(const k of groundLayerKeys\(layers\)\) \{/)
     expect(bakeLayersSrc).not.toMatch(/'tile0'|'mask0'|'hmap0'/)

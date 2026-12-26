@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as THREE from 'three'
 import { createHash } from 'node:crypto'
-import { loadBakeGroundLayers, requireBakeTerrain } from './bake-ground-layers.js'
+import { bakeTransparentOrder, loadBakeGroundLayers, requireBakeTerrain } from './bake-ground-layers.js'
 import { buildGroundGeometry, groundLayerKeys, loadTerrain, makeGroundMaterial } from '../src/scene/groundPass.js'
 import { CLIENT_NORMAL_CAMERA_FOV_H } from '../src/scene/terrainMesh.js'
 
@@ -178,4 +178,18 @@ describe('烘焙地形配对 fail-closed（真实 loadTerrain → requireBakeTer
     const t = await terrainOf({ json: 500 })
     expect(() => requireBakeTerrain(t)).toThrow(/terrain\.json 读取失败（HTTP 500）/)
   })
+})
+
+it('preserves transparent submission order only at equal group, render order and depth', () => {
+  for (const ids of [[5, 1], [1, 5]]) {
+    const layers = [
+      { id: ids[0], name: 'first', groupOrder: 1, renderOrder: 1, z: .4 },
+      { id: ids[1], name: 'second', groupOrder: 1, renderOrder: 1, z: .4 },
+      { id: 3, name: 'far', groupOrder: 1, renderOrder: 1, z: .8 },
+      { id: 4, name: 'early', groupOrder: 1, renderOrder: 0, z: .1 },
+      { id: 2, name: 'group', groupOrder: 0, renderOrder: 2, z: .2 },
+    ]
+    expect(layers.sort(bakeTransparentOrder).map(item => item.name))
+      .toEqual(['group', 'early', 'far', 'first', 'second'])
+  }
 })

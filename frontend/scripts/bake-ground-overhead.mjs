@@ -74,7 +74,7 @@ import { collectInstanceEntries, groupInstanceBatches, buildInstancedMesh, build
 import { loadTerrain, buildGroundGeometry, makeGroundMaterial, makeWaterCoast,
          setupGroundTextures, buildCorridorRefineMask } from '/src/scene/groundPass.js'
 // 分层地表读取 = fail-closed（缺/坏任一份即抛出；键集仍是 groundPass.groundLayerKeys）
-import { loadBakeGroundLayers, requireBakeTerrain } from '/scripts/bake-ground-layers.js'
+import { bakeTransparentOrder, loadBakeGroundLayers, requireBakeTerrain } from '/scripts/bake-ground-layers.js'
 import { CLIENT_NORMAL_CAMERA_FOV_H } from '/src/scene/terrainMesh.js'
 
 const SIZE = ${SIZE}
@@ -89,6 +89,7 @@ let groundMesh = null, groundTexs = null, waterCoast = null, waterCoastTex = nul
 // 证据见 playbackScene 文件头 A2 注释；此前本页用 ACES 1.15 属旧基线）。
 async function init() {
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+  renderer.setTransparentSort(bakeTransparentOrder)
   renderer.setSize(SIZE, SIZE)
   renderer.setPixelRatio(1)
   renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -354,7 +355,9 @@ async function startServer() {
     root: frontendRoot,
     logLevel: 'error',
     // 内联页的裸导入（three / GLTFLoader 深路径）需预打包才能被改写成浏览器可解析的 URL
-    optimizeDeps: { include: ['three', 'three/examples/jsm/loaders/GLTFLoader.js'] },
+    // Only the inline bake page runs here. Scanning the application entry
+    // would also require its unrelated virtual locale modules.
+    optimizeDeps: { noDiscovery: true, include: ['three', 'three/examples/jsm/loaders/GLTFLoader.js'] },
     plugins: [{
       name: 'bake-pack-server',
       configureServer(server) {
