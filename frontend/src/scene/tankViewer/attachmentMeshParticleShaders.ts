@@ -136,6 +136,10 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
       uniform float uOffset;
       uniform float uStopAt;
       uniform vec3 uMeshBirth;
+      #if MESH_TIMELINE
+        uniform vec3 uMeshTimeline;
+        uniform vec2 uNoiseOffset;
+      #endif
       uniform float uTime;
       varying vec2 vAtlasUv;
       varying float vLodActive;
@@ -163,7 +167,12 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
           float phase = mod(elapsed, uDuration);
         #endif
         float particleLife = uTiming.z;
-        #if MESH_NATIVE_ATLAS
+        #if MESH_TIMELINE
+          float age = uMeshTimeline.x;
+          particleLife = uMeshTimeline.y;
+          if (age < 0.0) discard;
+          float count = 1.0;
+        #elif MESH_NATIVE_ATLAS
           // One already-born particle: the emission end only rejects an empty
           // window; the authored lifetime, not the emission end, cuts it off.
           float age = phase - uTiming.x;
@@ -211,6 +220,9 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
                             texture2D(uSprite, nextUv + nextDirection * (1.0 - fraction) * strength), fraction);
         #else
           float frameAt = age * uFps;
+          #if MESH_TIMELINE
+            frameAt = uMeshTimeline.z;
+          #endif
           float frameNumber = floor(frameAt);
           int frame = int(uLoopFrames > 0.5 ? mod(frameNumber, float(FRAME_COUNT))
             : min(frameNumber, float(FRAME_COUNT - 1)));
@@ -221,7 +233,11 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
           vec2 albedoUv = rect.xy + vAtlasUv * rect.zw * uMeshUvScale + uUvMotion.xy;
           #if MESH_NOISE
             // Keep the animated noise sample inside its atlas rectangle.
-            vec2 noiseUv = fract(vAtlasUv + age * uNoiseSpeed);
+            #if MESH_TIMELINE
+              vec2 noiseUv = fract(vAtlasUv + uNoiseOffset);
+            #else
+              vec2 noiseUv = fract(vAtlasUv + age * uNoiseSpeed);
+            #endif
             float rawNoise = texture2D(uNoise, uNoiseRect.xy + noiseUv * uNoiseRect.zw).r;
           #endif
           #if MESH_FLOW
@@ -244,7 +260,8 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
             if (uBlendFrames > 0.5) {
               int nextFrame = uLoopFrames > 0.5 ? (frame + 1) % FRAME_COUNT : min(frame + 1, FRAME_COUNT - 1);
               vec4 nextRect = uRects[nextFrame];
-              sprite = mix(sprite, texture2D(uSprite, nextRect.xy + vAtlasUv * nextRect.zw), fract(frameAt));
+              vec2 nextUv = nextRect.xy + vAtlasUv * nextRect.zw * uMeshUvScale + uUvMotion.xy;
+              sprite = mix(sprite, texture2D(uSprite, nextUv), fract(frameAt));
             }
           #endif
         #endif

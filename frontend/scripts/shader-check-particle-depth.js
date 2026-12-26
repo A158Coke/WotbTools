@@ -59,42 +59,98 @@ export function sampleParticleDepth(renderer) {
   }
 }
 
-// Long-lived particles cannot borrow a previous cycle when the emitter
-// explicitly clears its group. Keep alpha constant so a leaked slot is white.
-export function verifyClearedBurst(renderer) {
+function drawBurst(renderer, params, camera, width, height, verify) {
   const row = {
-    shape: 'point', count: 1, countVariation: 0, duration: 10, life: 20, lifeVariation: 0,
+    shape: 'point', countVariation: 0, lifeVariation: 0,
     spawnWindow: [0, 1], clearOnRestart: true, offset: 0, speed: 0, speedVariation: 0, range: 0,
-    frames: [[0, 0, 1, 1, 0, 0, 1, 1]], size: [2, 2], sizeVariation: [0, 0],
+    frames: [[0, 0, 1, 1, 0, 0, 1, 1]], sizeVariation: [0, 0],
     rotation: 0, rotationVariation: 0, spin: 0, alpha: 1, color: [1, 1, 1], blend: 'alpha',
-    alphaOverLife: [[0, 1]], sizeOverLife: [[0, 1]],
+    alphaOverLife: [[0, 1]], sizeOverLife: [[0, 1]], ...params,
   }
   const { geometry } = buildParticleGeometry(row)
   const texture = new THREE.DataTexture(new Uint8Array(4).fill(255), 1, 1)
   texture.needsUpdate = true
   const material = makeParticleMaterial(row, texture, row.duration)
   const scene = new THREE.Scene().add(new THREE.Mesh(geometry, material))
-  const camera = new THREE.PerspectiveCamera(55, 1, .1, 100)
   camera.position.z = 3
-  const target = new THREE.WebGLRenderTarget(16, 16), pixel = new Uint8Array(4)
+  const target = new THREE.WebGLRenderTarget(width, height)
   const previous = renderer.getRenderTarget()
   try {
     renderer.setRenderTarget(target)
-    for (const time of [.5, .999, 1, 9.999, 10, 10.5, 10.999, 11, 19.999, 20, 1, .5]) {
-      material.uniforms.uTime.value = time
+    verify(target, seconds => {
+      material.uniforms.uTime.value = seconds
       renderer.render(scene, camera)
+    })
+  } finally {
+    renderer.setRenderTarget(previous)
+    target.dispose()
+    geometry.dispose()
+    material.uniforms.uFrameRects.value.dispose()
+    material.uniforms.uSocketForces?.value.dispose()
+    material.dispose()
+    texture.dispose()
+  }
+}
+
+// Long-lived particles cannot borrow a previous cycle when the emitter
+// explicitly clears its group. Keep alpha constant so a leaked slot is white.
+export function verifyClearedBurst(renderer) {
+  verifySocketForce(renderer)
+  const row = { count: 1, duration: 10, life: 20, size: [2, 2] }
+  const camera = new THREE.PerspectiveCamera(55, 1, .1, 100)
+  const pixel = new Uint8Array(4)
+  drawBurst(renderer, row, camera, 16, 16, (target, render) => {
+    for (const time of [.5, .999, 1, 9.999, 10, 10.5, 10.999, 11, 19.999, 20, 1, .5]) {
+      render(time)
       renderer.readRenderTargetPixels(target, 8, 8, 1, 1, pixel)
       const expected = time % 10 >= 1 ? 255 : 0
       if (pixel[0] !== expected) {
         throw new Error(`Cleared burst at ${time}s expected red ${expected}, received ${pixel[0]}`)
       }
     }
-  } finally {
-    renderer.setRenderTarget(previous)
-    target.dispose()
-    geometry.dispose()
-    material.uniforms.uFrameRects.value.dispose()
-    material.dispose()
-    texture.dispose()
+  })
+}
+
+// A detached particle starts at its bone's sampled position. Its local
+// acceleration flips while in flight. Compare both births to a direct
+// integration and seek across the clear and the force change.
+function verifySocketForce(renderer) {
+  const values = Array.from({ length: 151 }, (_, tick) => [tick <= 60 ? 2 : -2, 0, 0])
+  const row = {
+    count: 2, duration: 3, life: 1.5, size: [.09, .09],
+    simpleForce: { world: false, axes: [[[0, 2]], [[0, 0]], [[0, 0]]] },
+    socketBirthPoses: [[-.8, .25, 0, 0, 0, 0, 1], [.8, -.25, 0, 0, 0, 0, 1]],
+    socketForces: { frequency: 60, values },
+  }
+  const camera = new THREE.OrthographicCamera(-1, 1, .5, -.5, .1, 100)
+  const pixels = new Uint8Array(128 * 64 * 4)
+  drawBurst(renderer, row, camera, 128, 64, (target, render) => {
+    for (const frame of [0, 30, 60, 75, 90, 105, 120, 150, 180, 210, 270, 90, 30, 0]) {
+      render(frame / 60)
+      renderer.readRenderTargetPixels(target, 0, 0, 128, 64, pixels)
+      for (let slot = 0; slot < 2; slot++) {
+        const birth = 30 * (slot + 1), phase = frame % 180
+        let x = row.socketBirthPoses[slot][0], speed = 0
+        for (let tick = birth + 1; tick <= phase; tick++) {
+          x += speed / 60
+          speed += values[tick][0] / 60
+        }
+        checkTrajectory(pixels, slot, frame, x, phase >= birth && phase < birth + 90)
+      }
+    }
+  })
+}
+
+function checkTrajectory(pixels, slot, frame, x, alive) {
+  const y = slot ? 16 : 48
+  const visible = alive && Math.abs(x) < 1
+  let count = 0, sum = 0
+  for (let i = 0; i < 128; i++) {
+    if (!pixels[(y * 128 + i) * 4]) continue
+    count++
+    sum += i + .5
+  }
+  if (visible !== (count > 0) || (visible && Math.abs(sum / count - 64 * (1 + x)) > 1)) {
+    throw new Error('Unexpected socket trajectory ' + JSON.stringify({ slot, frame, x, count, sum }))
   }
 }

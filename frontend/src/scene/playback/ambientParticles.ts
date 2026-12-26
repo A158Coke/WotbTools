@@ -1,5 +1,5 @@
 import { fixedBirthWindow } from './mapParticleWindow.js'
-import { bindParticleWindow } from './mapEffectClock.js'
+import { bindEffectCues, bindParticleWindow, type EffectCues } from './mapEffectClock.js'
 import { hash, vanDerCorput, mapBurstBirths, planBurst, prepareBurst, type ParentBurst } from './attachmentParticleBirths.js'
 import { makeNestedBirths, prepareNestedGeometry, sampleParticleLine, type NestedSource, type OverLifeForce, type NestedPaths } from './mapNestedParticles.js'
 import { windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
@@ -69,6 +69,7 @@ export interface AmbientParticles {
   clearOnRestart?: true
   // One mount-space translation and quaternion per birth in a finite window.
   socketBirthPoses?: number[][]
+  socketForces?: { frequency: number; values: Vec3[] }
   socketStepPoses?: number[][]
   birthWindow?: Pair
   mapSingleCycle?: true
@@ -96,6 +97,7 @@ export interface AmbientParticles {
   animSpeedOverLife?: Pair[]
   duration: number
   offset: number
+  effectCues?: EffectCues
   basis?: number[]
   emissionBasis?: number[]
   singleParticle?: true
@@ -317,7 +319,7 @@ function mapForceCycle(entry: AmbientParticles, mapParticles: boolean): number |
 }
 
 function disposeParticleMaterial(material: THREE.ShaderMaterial, released: Set<object>) {
-  for (const key of ['uFrameRects', 'uWindNoise', 'uNestedPaths'] as const) {
+  for (const key of ['uFrameRects', 'uWindNoise', 'uNestedPaths', 'uSocketForces'] as const) {
     const tex = material.uniforms[key]?.value
     if (tex instanceof THREE.Texture) disposeTexture(tex, released)
   }
@@ -415,6 +417,7 @@ export async function buildAmbientParticles(
           ...entry, orientation, offset,
           forceCycle: mapForceCycle(entry, options.mapParticles === true),
         }, texture, particleCycle(entry, instances), nestedPaths)
+        bindEffectCues(material, entry)
         if (sample) bindParticleWindow(material, sample)
         createdMaterials.push(material)
         material.userData.startEvent = entry.startEvent

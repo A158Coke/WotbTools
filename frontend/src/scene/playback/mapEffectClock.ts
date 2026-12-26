@@ -1,4 +1,5 @@
 import type { ShaderMaterial } from 'three'
+import { firstIndexAfter } from '../seekPointer.js'
 import { createReplayActions } from './replayActions.js'
 
 export type MapBattlePeriod = { period: number; clock: number; remaining_s?: number }
@@ -66,6 +67,43 @@ export function createMapEffectClock() {
   }
 }
 
+export type EffectCues = { schema: 1; keys: [at: number, active: boolean][] }
+
+interface ParticleClock {
+  effectCues?: EffectCues
+  startEvent?: string
+  stopAt?: number
+  offset?: number
+  destructibleId?: number
+}
+
+export function validEffectCues(p: ParticleClock) {
+  const cues = p.effectCues
+  if (cues === undefined) return true
+  return cues?.schema === 1 && p.startEvent === undefined && p.stopAt === undefined && p.destructibleId === undefined
+    && Array.isArray(cues.keys) && cues.keys.length >= 2 && cues.keys.length <= 256
+    && cues.keys.every((row, i) => Array.isArray(row) && row.length === 2
+      && Number.isFinite(row[0]) && row[0] >= 0 && typeof row[1] === 'boolean'
+      && (i ? row[0] > cues.keys[i - 1][0] && (row[1] || cues.keys[i - 1][1]) : row[1] && row[0] <= (p.offset ?? 0)))
+}
+
+const actionCues = new WeakMap<ShaderMaterial, EffectCues>()
+const cueTime = (row: [number, boolean]) => row[0]
+
+export function bindEffectCues(material: ShaderMaterial, p: ParticleClock) {
+  if (p.effectCues) actionCues.set(material, p.effectCues)
+}
+
+// Keep the original row offset (including child delays). Stop immediately,
+// or move the material clock back to its first epoch on a clearing restart.
+function particleSeconds(material: ShaderMaterial, time: MapEffectTime) {
+  const cues = actionCues.get(material)
+  if (!cues) return material.userData.startEvent === 'battleStart' ? time.battleSeconds : time.sceneSeconds
+  const index = firstIndexAfter(cues.keys, time.sceneSeconds, cueTime) - 1
+  const action = cues.keys[index]
+  return action?.[1] ? cues.keys[0][0] + (time.sceneSeconds - action[0]) : -1
+}
+
 const particleWindows = new WeakMap<ShaderMaterial, (time: number) => void>()
 
 export function bindParticleWindow(material: ShaderMaterial, sample: (time: number) => void) {
@@ -82,7 +120,7 @@ export function applyMapEffects(
   motion?.(time.sceneSeconds, time.battleSeconds)
   for (const material of materials) {
     if (material.userData.destructibleId !== undefined) continue
-    const seconds = material.userData.startEvent === 'battleStart' ? time.battleSeconds : time.sceneSeconds
+    const seconds = particleSeconds(material, time)
     material.uniforms.uTime.value = seconds
     particleWindows.get(material)?.(seconds)
   }

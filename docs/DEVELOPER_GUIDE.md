@@ -323,6 +323,8 @@ Replay/管理宽表必须保持高 information density；允许横向滚动，�
 
 ### 回放能力
 
+候选场景包的验证分为原始资源、离线事件、浏览器绘制和碰撞数据四项。先按[场景动效复跑说明](research/scene-motion.md#片段重入与粒子出生时间)准备同版本客户端、Agent 导出工具和资源清单。`verify-replay-checkpoints.mjs --audit` 通过 Python 调用离线编译器，只用于本地验证。Web、Android 和 Windows 运行时继续使用各自的查看器时钟和已锁定的回放 WASM。查看器升级和资源启用分开执行，详见[候选包检查](operations/agent-asset-origin.md#挂件候选包验证)。
+
 `?view=replay` 专注批量解析、结果预览和汇总；`?view=battle-playback` 是同一工作台的 2D 模式，`?view=ai-review` 为 AI 复盘。工作台持有唯一一份文件选择与本机分析结果（`useReplaySession` + `useLocalReplayAnalysis`）：共享 selection/session，但不保证所有能力只解析一次。3D-first 时 scene playback facet 可被 canonical projection 复用；2D-first 后首次打开 3D 仍会重新加载/解码 scene facet；数据/导出/2D/3D/射击/AI 共享选择，但按各自 facet 边界加载。
 
 规则：

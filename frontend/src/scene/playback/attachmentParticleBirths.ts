@@ -79,7 +79,7 @@ export function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count'
 
 type Flight = { at: number; life: number; position: Vec3; velocity: Vec3; size: Pair; basis: [number, number, number, number] }
 type Force = { kind: 'drag' | 'grav'; power: Vec3; window: Pair } | ({ kind: 'wind' } & FrequencyWind)
-export type ParentBurst = { parents: Flight[]; scale?: [AlphaSegments, AlphaSegments]; forces: Force[] }
+export type ParentBurst = { sameTick?: true; parents: Flight[]; scale?: [AlphaSegments, AlphaSegments]; forces: Force[] }
 
 const dt = 1 / 60
 const zero = new THREE.Vector3()
@@ -112,13 +112,16 @@ export function flightPath(flight: Flight, forces: Force[], index: number) {
 }
 
 export function planBurst(p: AmbientParticles, limit: number) {
-  const parents = p.parentBurst!.parents
+  const { parents, sameTick } = p.parentBurst!
+  // New groups appended during the parent update run later in that
+  // same iteration. Their first 60 Hz update sees the parent's age zero.
+  const relative = (age: number) => sameTick ? Math.max(0, age - dt) : age
   const times = mapBurstBirths(p, Math.floor(limit / parents.length))
   if (!times?.length) return null
   const rows: { parent: number; age: number }[] = []
   for (let parent = 0; parent < parents.length; parent++) {
     if (!p.singleParticle) {
-      for (const age of times) rows.push({ parent, age })
+      for (const age of times) rows.push({ parent, age: relative(age) })
     } else {
       // A single expires before it can be replaced. Use the same lifetime
       // draw as aState.y, including when a short-lived child is replenished.
@@ -126,7 +129,7 @@ export function planBurst(p: AmbientParticles, limit: number) {
       while (age <= p.birthWindow![1]) {
         if (rows.length >= limit) return null
         const life = p.life + p.lifeVariation * hash(rows.length)
-        rows.push({ parent, age })
+        rows.push({ parent, age: relative(age) })
         age += Math.ceil(life * 60) * dt
       }
     }
@@ -140,7 +143,8 @@ export function prepareBurst(p: AmbientParticles, rows: NonNullable<ReturnType<t
   const origin = new THREE.Vector3(...p.position)
   return rows.map(({ parent, age }) => {
     const source = parents[parent], path = paths[parent]
-    const step = Math.min(Math.floor(age * 60), path.length - 1)
+    const frame = p.parentBurst!.sameTick ? Math.round(age * 60) : Math.floor(age * 60)
+    const step = Math.min(frame, path.length - 1)
     const phase = step * dt / source.life
     const position = path[step].clone().sub(origin)
     const size = source.size.map((v, i) => scale ? v * curveValue(scale[i], phase) : v)

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { validMotionClock } from '../motionClock.js'
+import { validMotionClock, validMotionCue } from '../motionClock.js'
 import { bindMotionClip } from '../motionTimeline.js'
 import type { MotionCue } from '../motionTimeline.js'
 
@@ -116,9 +116,12 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
     let cues: MotionCue[]
     if (scheduled && Object.hasOwn(previewMotion, clip.name)) {
       const raw: unknown = previewMotion[clip.name]
-      cues = Array.isArray(raw) ? raw.filter(event => event && Number.isFinite(event.at)
-        && event.at >= 0 && Number.isSafeInteger(event.repeats) && event.repeats >= -1)
-        .sort((a, b) => a.at - b.at) : []
+      if (Array.isArray(raw) && raw.every(event => validMotionCue(event, clock))) {
+        cues = raw.slice().sort((a, b) => a.at - b.at)
+      } else {
+        partial = true
+        cues = []
+      }
     } else {
       // Unscheduled clips in a cue-based export loop from the start. Older
       // exports instead identify one-shot clips by name.

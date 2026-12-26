@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { validMotionClock } from '../src/scene/motionClock.ts'
+import { validMotionClock, validMotionCue } from '../src/scene/motionClock.ts'
 import {
   attachmentPartial, cosmeticPath, previewAnimations,
 } from '../src/scene/tankViewer/appearance.ts'
@@ -74,7 +74,8 @@ function sceneNodes(doc, scene) {
 }
 
 function motionCounts() {
-  return { clocks: 0, scaled: 0, rewinding: 0, clips: 0, owners: 0, unboundOwners: 0, tracks: 0, boundChannels: 0, unboundChannels: 0 }
+  return { clocks: 0, located: 0, restarted: 0, scaled: 0, rewinding: 0, clips: 0, owners: 0, unboundOwners: 0, tracks: 0, boundChannels: 0,
+    unboundChannels: 0, outsideSkinChannels: 0, nonFiniteOutside: 0 }
 }
 
 function verifyTrack(track, possibleOwners, seen, emitted) {
@@ -90,7 +91,48 @@ function verifyTrack(track, possibleOwners, seen, emitted) {
   return track.targets.length ? 0 : track.paths.length
 }
 
-function verifyMotionTargets(clip, counts, accessors) {
+function skinInventory(doc, index, used) {
+  const skin = doc.skins?.[index]
+  const uids = skin?.extras?.wotbJointUids
+  assert(Number.isSafeInteger(index) && used.has(index) && Array.isArray(skin?.joints)
+    && Array.isArray(uids) && uids.length && uids.length === skin.joints.length
+    && uids.length === new Set(uids).size, 'Invalid motion skin inventory')
+  return { skin, uids }
+}
+
+// DAVA SimpleMotion visits every joint of the owner and looks up its exact
+// UID in the DVAF. A prop shared by several skins can carry other tracks.
+// Reconstruct this relation from the scene's drawn skins, independently
+// of both the per-track target list and the emitted animation channels.
+function skinTargets(proof, doc, nodes) {
+  assert(proof.unboundOwners === 0 && Array.isArray(proof.skins) && proof.skins.length === proof.owners
+    && new Set(proof.skins).size === proof.owners, 'Invalid motion skins')
+  const used = new Set()
+  for (const node of nodes) {
+    const { skin, mesh } = doc.nodes[node]
+    if (Number.isSafeInteger(mesh) && doc.meshes?.[mesh]) used.add(skin)
+  }
+  const expected = new Map()
+  const source = new Set(proof.tracks.map(track => track?.uid))
+  const owned = new Set()
+  for (const index of proof.skins) {
+    const { skin, uids } = skinInventory(doc, index, used)
+    let bound = false
+    for (const [i, uid] of uids.entries()) {
+      const target = skin.joints[i]
+      assert(typeof uid === 'string' && uid && nodes.has(target) && !owned.has(target), 'Invalid motion joint')
+      owned.add(target)
+      if (!source.has(uid)) continue
+      bound = true
+      if (!expected.has(uid)) expected.set(uid, [])
+      expected.get(uid).push(target)
+    }
+    assert(bound, 'Unbound motion skin')
+  }
+  return expected
+}
+
+function verifyClock(clip, counts, accessors) {
   const clock = clip.extras?.wotbMotionClock
   if (clock !== undefined) {
     assert(validMotionClock(clock) && clip.samplers?.length && clip.samplers.every(({ input }) => {
@@ -101,17 +143,37 @@ function verifyMotionTargets(clip, counts, accessors) {
     if (clock.playbackRate !== 1) counts.scaled++
     if (clock.rewindOnFinish) counts.rewinding++
   }
+}
+
+function excludedSamples(track, outside) {
+  const paths = track.nonFiniteOutside
+  if (paths === undefined) return 0
+  assert(outside && Array.isArray(paths) && paths.length > 0 && paths.length === new Set(paths).size
+    && paths.every(path => track.paths.includes(path)), 'Invalid excluded motion samples')
+  return paths.length
+}
+
+function verifyMotionTargets(clip, counts, doc, nodes) {
+  verifyClock(clip, counts, doc.accessors)
   const proof = clip.extras?.wotbMotionBinding
   if (proof === undefined) return
-  assert(proof?.schema === 1 && Array.isArray(proof.tracks) && proof.tracks.length > 0
+  assert((proof?.schema === 1 || proof?.schema === 2) && Array.isArray(proof.tracks) && proof.tracks.length > 0
     && Number.isSafeInteger(proof.owners) && proof.owners > 0
     && Number.isSafeInteger(proof.unboundOwners) && proof.unboundOwners >= 0 && proof.unboundOwners < proof.owners,
   'Invalid motion ownership')
   const emitted = new Set(clip.channels.map(({ target }) => target.node + ':' + target.path))
   assert.equal(emitted.size, clip.channels.length, 'Duplicate animation writes')
+  const expected = proof.schema === 2 ? skinTargets(proof, doc, nodes) : null
   const seen = new Set()
   for (const track of proof.tracks) {
-    counts.unboundChannels += verifyTrack(track, proof.owners - proof.unboundOwners, seen, emitted)
+    const missing = verifyTrack(track, proof.owners - proof.unboundOwners, seen, emitted)
+    counts.nonFiniteOutside += excludedSamples(track, expected && missing)
+    if (expected) {
+      assert.deepEqual(track.targets, expected.get(track.uid) ?? [], 'Wrong motion joint binding')
+      counts.outsideSkinChannels += missing
+    } else {
+      counts.unboundChannels += missing
+    }
   }
   assert.equal(emitted.size, 0, 'Motion channels with no source')
   counts.clips++
@@ -119,6 +181,20 @@ function verifyMotionTargets(clip, counts, accessors) {
   counts.unboundOwners += proof.unboundOwners
   counts.tracks += proof.tracks.length
   counts.boundChannels += clip.channels.length
+}
+
+function verifySchedule(schedule, active, motion) {
+  if (schedule === undefined) return
+  assert(schedule && typeof schedule === 'object' && !Array.isArray(schedule), 'Invalid motion schedule')
+  for (const [name, cues] of Object.entries(schedule)) {
+    const matches = active.filter(clip => clip.name === name)
+    assert(matches.length === 1 && Array.isArray(cues), 'Ambiguous or missing motion cue owner')
+    for (const cue of cues) {
+      assert(validMotionCue(cue, matches[0].extras?.wotbMotionClock), 'Invalid motion cue')
+      if (cue.frameOffset !== undefined) motion.located++
+      if (cue.restartFrame !== undefined) motion.restarted++
+    }
+  }
 }
 
 // The browser selects by index, not animation name. Names can repeat across scenes.
@@ -139,11 +215,12 @@ export function verifySceneBindings(doc, references) {
     const nodes = sceneNodes(doc, scene)
     const active = previewAnimations(clips, scene.extras?.wotbPreviewAnimations, scenes.length > 1)
     assert(active, `Invalid animation list in scene ${id}`)
+    verifySchedule(scene.extras?.wotbAttachmentMotion, active, motion)
     for (const clip of active) {
       assert(!owners.has(clip), `Animation shared across scenes: ${id}`)
       owners.add(clip)
       assert(clip.channels?.length, `Empty animation in scene ${id}`)
-      verifyMotionTargets(clip, motion, doc.accessors)
+      verifyMotionTargets(clip, motion, doc, nodes)
       for (const channel of clip.channels) {
         assert(nodes.has(channel.target.node), `Animation target outside scene ${id}`)
       }

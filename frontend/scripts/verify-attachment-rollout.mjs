@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { NodeIO } from '@gltf-transform/core'
+import { motionPoseSamples } from './verify-motion-cues.mjs'
 import {
   ATTACHMENT_STATES, attachmentInGarage, attachmentOptions, attachmentPartial, attachmentPreviewStates, cosmeticPath,
 } from '../src/scene/tankViewer/appearance.ts'
@@ -111,12 +112,14 @@ async function inspectPackage(files, readFile) {
   for (const [file, references] of files) {
     const bytes = readFile(file)
     try {
-      const { json } = await io.binaryToJSON(bytes)
+      const doc = await io.binaryToJSON(bytes)
+      const { json } = doc
       const result = verifySceneBindings(json, references.keys())
       for (const [scene, { part, state }] of references) {
         const selected = json.scenes[scene ?? json.scene ?? 0]
         collectSupport(verified.support, selected.extras?.wotbPreviewSupport, part, state)
-        samples.push({ file, scene, part, state, clips: selected.extras?.wotbPreviewAnimations })
+        samples.push({ file, scene, part, state, clips: selected.extras?.wotbPreviewAnimations,
+          motionPoses: motionPoseSamples(doc, selected) })
       }
       verified.bytes += bytes.length
       addBindingProof(verified, result)
@@ -244,6 +247,7 @@ export async function verifyRollout(baseline, candidate, browser = false) {
 function missingDraws(result) {
   return result && (result.noDraw.length || result.missingRates.length || result.missingLayers?.length
     || [...result.nested, ...result.paths].some(row => !(row.samples > 0 && row.changed === row.samples))
+    || [...(result.meshBirths ?? []), ...(result.spriteBirths ?? [])].some(row => !row.checks)
     || result.history.some(row => !row.indices))
 }
 
@@ -306,7 +310,8 @@ async function inspectPresets(files, pack, report) {
   const samples = []
   const io = new NodeIO()
   for (const [file, registrations] of files) {
-    const { json } = await io.binaryToJSON(pack.verified(file))
+    const doc = await io.binaryToJSON(pack.verified(file))
+    const { json } = doc
     const seen = new Set()
     for (const { preset, states, key, tank } of registrations) {
       const proof = verifySceneBindings(json, states.map(([, row]) => row.scene))
@@ -318,7 +323,7 @@ async function inspectPresets(files, pack, report) {
         if (seen.has(row.scene)) continue
         seen.add(row.scene)
         collectSupport(report.support, support, preset, state)
-        samples.push({ file, scene: row.scene, state, preset })
+        samples.push({ file, scene: row.scene, state, preset, motionPoses: motionPoseSamples(doc, json.scenes[row.scene]) })
       }
     }
   }

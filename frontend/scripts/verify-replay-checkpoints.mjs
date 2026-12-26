@@ -6,6 +6,7 @@ import { createServer } from 'vite'
 import { readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { loadPinnedReplayWasm } from './pinned-replay-wasm.mjs'
+import { auditScenarios, eventTimes } from './verify-scenario-batch.mjs'
 
 const here = import.meta.dirname
 const repo = resolve(here, '../..')
@@ -168,6 +169,11 @@ try {
   if (!args.length) {
     const { mod } = await loadPinnedReplayWasm(repo)
     console.log(JSON.stringify(fixtures.map(file => check(api, file, mod)), null, 2))
+  } else if (args[0] === '--audit') {
+    assert(args.length === 2, 'Expected --audit <attachments root>')
+    const report = await auditScenarios(repo, args[1], fixtures, server)
+    console.log(JSON.stringify(report, null, 2))
+    if (report.status === 'review') process.exitCode = 2
   } else if (args[0] === '--bind-replay') {
     assert(args.length >= 7, 'Expected --bind-replay <scene.json> <replay> <effects/index.json> <vehicle eid> <owner id> <signals...>')
     const [, scene, replay, index, vehicle, owner, ...signals] = args
@@ -188,8 +194,7 @@ try {
     const expected = args.length === 5 ? await replayHost(await server.ssrLoadModule('/src/scene/playback/scenarioHost.ts'),
       args[3], args[4], trace.host) : undefined
     const at = createScenarioTrace(trace, digest, expected)
-    const edges = trace.events.flatMap(({ at }) => [at - 0.000001, at, at + 0.000001])
-    const times = [...new Set([0, ...edges, trace.until])].filter(t => t >= 0 && t <= trace.until).sort((a, b) => a - b)
+    const times = eventTimes(trace, 1e-6)
     const targets = new Set(trace.events.flatMap(event => event.commands.map(([, target]) => target)))
     function snapshot(t) {
       const state = at(t)

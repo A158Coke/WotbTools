@@ -1,9 +1,11 @@
 import * as THREE from 'three'
+import { bindEffectCues, validEffectCues, type EffectCues } from './mapEffectClock.js'
 import { registerTextureDependency } from '../materialDispose.js'
 import { matchesMapVariant } from '../variantFilter.js'
 import { alphaSegmentUniforms, spriteSegmentUniforms, validAlphaSegments } from './attachmentAlphaCurve.js'
 import { pulseClock, validSingleLoop, type SingleLoop } from './singleParticleLoop.js'
 import type { AlphaSegments } from './attachmentAlphaCurve.js'
+import { bindSpriteMotion, nativeSpriteBasis, validSpriteMotion, type SpriteMotion } from './singleSpriteMotion.js'
 import type { ParsedGltf } from '../sceneryAssembly.js'
 import { isFuseBlendEdges, isParticleBlend, particleBlendState, particleBlendUniforms } from './particleBlending.js'
 import type { ParticleBlend } from './particleBlending.js'
@@ -45,6 +47,7 @@ interface AmbientSprite {
   mapFog?: boolean
   startEvent?: "battleStart"
   stopAt?: number
+  effectCues?: EffectCues
   fuseBlendEdges?: [number, number]
   lod?: Lod
   nativeLife?: boolean
@@ -71,7 +74,7 @@ interface AmbientSprite {
   alphaSteps?: number
   sizeRamp?: [SizeKey[], SizeKey[]]
   colorRamp?: [number, number, number, number][]
-  follow?: { step: number; keys: Vec3[] }
+  follow?: SpriteMotion | { schema?: undefined; step: number; keys: Vec3[] }
   curveBudgetDropped?: string[]
 }
 
@@ -192,7 +195,10 @@ function ambientSprite(value: unknown): value is AmbientSprite {
     && (p.colorRamp === undefined || (Array.isArray(p.colorRamp) && p.colorRamp.length > 0
       && p.colorRamp.length <= 24 && p.colorRamp.every((key, i) =>
         vector(key, 4) && (i === 0 || key[0] > p.colorRamp![i - 1][0]))))
-    && (p.follow === undefined || (p.follow && Number.isFinite(p.follow.step) && p.follow.step > 0
+    && (p.follow === undefined || (p.follow?.schema === 2
+      ? p.nativeLife === true && !!p.nativeRotation && !p.singleLoop && p.stretchSpeed === undefined
+        && validSpriteMotion(p.follow, p)
+      : p.follow && p.follow.schema === undefined && Number.isFinite(p.follow.step) && p.follow.step > 0
       && Array.isArray(p.follow.keys) && p.follow.keys.length >= 2 && p.follow.keys.length <= 361
       && p.follow.keys.every(key => vector(key, 3))))
     && (p.pivot === undefined || vector(p.pivot, 2))
@@ -201,6 +207,7 @@ function ambientSprite(value: unknown): value is AmbientSprite {
     && (p.ignoreWorldScale === undefined || typeof p.ignoreWorldScale === 'boolean')
     && (p.fuseBlendEdges === undefined || (p.blend === 'fuse-add' && isFuseBlendEdges(p.fuseBlendEdges)))
     && (p.mapFog === undefined || typeof p.mapFog === 'boolean')
+    && validEffectCues(p)
     && (p.stopAt === undefined || (p.startEvent === "battleStart" && finite(p.stopAt) && p.stopAt > (p.offset ?? 0)))
     && (p.startEvent === undefined || p.startEvent === "battleStart")
     && (p.softDepthSlope === undefined || (finite(p.softDepthSlope) && p.softDepthSlope > 0))
@@ -208,24 +215,6 @@ function ambientSprite(value: unknown): value is AmbientSprite {
     && (p.lod === undefined || (!!p.lod && vector(p.lod.distances, 4)
       && Array.isArray(p.lod.active) && p.lod.active.length === 4
       && p.lod.active.every((active) => typeof active === 'boolean')))
-}
-
-function nativeSpriteBasis(axis: Axis, [x, y, z]: Vec3): THREE.Matrix3 {
-  const [cx, cy, cz] = [Math.cos(x), Math.cos(y), Math.cos(z)]
-  const [sx, sy, sz] = [Math.sin(x), Math.sin(y), Math.sin(z)]
-  const rotation = new THREE.Matrix3().set(
-    cx * cz, cy * sz + sy * cz * sx, sy * sz - cy * cz * sx,
-    -cx * sz, cy * cz - sy * sz * sx, sy * cz + cy * sz * sx,
-    sx, -sy * cx, cy * cx,
-  )
-  // AppendSimpleParticles uses the unswapped basis table. The mesh particle
-  // path requests the other order for Y and Z, so its basis cannot be reused.
-  const basis = new THREE.Matrix3()
-  if (axis === 'x') basis.set(0, 0, 1, 1, 0, 0, 0, 1, 0)
-  else if (axis === 'y') basis.set(1, 0, 0, 0, 0, -1, 0, 1, 0)
-  else if (axis === 'z') basis.set(0, 1, 0, 1, 0, 0, 0, 0, -1)
-  else basis.set(-1, 0, 0, 0, -1, 0, 0, 0, 1)
-  return basis.multiply(rotation)
 }
 
 export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
@@ -254,7 +243,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       SPRITE_FLOW: p.flow && flowTexture ? 1 : 0, SPRITE_NOISE: p.noise && noiseTexture ? 1 : 0,
       SPRITE_UV: p.flow || p.uvScale || p.uvScrollSpeed ? 1 : 0,
       STRETCH_SINGLE: p.stretchSpeed !== undefined ? 1 : 0,
-      SINGLE_LOOP: p.singleLoop ? 1 : 0,
+      SINGLE_LOOP: p.singleLoop ? 1 : 0, SPRITE_TIMELINE: p.follow?.schema === 2 ? 1 : 0,
       SPRITE_MASK: p.mask && maskTexture ? 1 : 0,
       ALPHA_SEGMENTS: p.alphaSegments?.keys.length ?? 0,
       NATIVE_ROTATION: p.nativeRotation ? 1 : 0, PLAY_ONCE: p.playOnce ? 1 : 0,
@@ -273,6 +262,7 @@ export function makeSpriteMaterial(p0: AmbientSprite, texture: THREE.Texture,
       uTime: { value: 0 },
       uEmitterOffset: { value: new THREE.Vector3(...(p.emitterOffset ?? [0, 0, 0])) },
       uFollowOffset: { value: new THREE.Vector3() },
+      uSpriteBirth: { value: new THREE.Vector2(-1, 0) },
       uSprite: { value: texture },
       uFlow: { value: flowTexture ?? null },
       uFlowRect: { value: new THREE.Vector4(...(p.flow?.rect ?? [0, 0, 1, 1])) },
@@ -404,11 +394,14 @@ export async function buildAmbientSprites(
     try {
       material = makeSpriteMaterial(entry, texture, flow, noise, mask)
       material.userData.startEvent = entry.startEvent
+      bindEffectCues(material, entry)
       geometry = new THREE.PlaneGeometry()
       const mesh = new THREE.Mesh(geometry, material)
       mesh.position.set(...entry.position)
       if (entry.basis) mesh.quaternion.fromArray(entry.basis)
-      if (entry.follow) {
+      if (entry.follow?.schema === 2) {
+        mesh.onBeforeRender = bindSpriteMotion(material, entry, entry.follow)
+      } else if (entry.follow) {
         const { step, keys } = entry.follow
         const { uTime, uFollowOffset } = material.uniforms
         mesh.onBeforeRender = () => {

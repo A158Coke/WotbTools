@@ -50,6 +50,10 @@ async function probe(origin, samples) {
       missingLayers: results.filter(row => missing(row.sprites) || missing(row.meshes))
         .map(({ file, scene, state, sprites, meshes }) => ({ file, scene, state, sprites, meshes })),
       pulses: results.flatMap(row => row.pulseReads),
+      motionPoses: results.flatMap(row => row.motionPoses ?? []),
+      effectCues: results.flatMap(row => row.effectCues ?? []),
+      meshBirths: results.flatMap(row => row.meshBirths ?? []),
+      spriteBirths: results.flatMap(row => row.spriteBirths ?? []),
       fades: results.flatMap(row => row.fades ?? []),
       switches: results.flatMap(row => row.switches ?? []),
       garages: results.flatMap(row => row.garage ?? []),

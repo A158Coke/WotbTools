@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { bindScenarioHost } from './scenarioHost.js'
+import { bindScenarioHost, probeScenarioHost } from './scenarioHost.js'
 import { createScenarioTrace } from './scenarioTrace.js'
 
 const digest = '8'.repeat(64)
@@ -14,6 +14,16 @@ const data = {
     { t: 8, killer_eid: 3, victim_eid: 4, cause: 2 }, { t: 9, killer_eid: 4, victim_eid: 3, cause: 0 }],
   damage_events: [4, 5, 6].map((source_eid, index) => ({ t: 6 + index * .01, source_eid, victim_eid: 3, cause: 0, damage: 1 })),
 }
+
+it('separates empty fixture channels from malformed host evidence during a batch audit', () => {
+  const probe = { ...host, signals: ['OnShoot'] }
+  const quiet = { ...data, shots: [] }
+  expect(probeScenarioHost(quiet, probe)).toBeNull()
+  expect(() => bindScenarioHost(quiet, probe)).toThrow()
+  expect(() => probeScenarioHost(quiet, { ...probe, vehicle: 87 })).toThrow()
+  expect(() => probeScenarioHost(quiet, { ...probe, signals: ['LeftTrackRestored'] })).toThrow()
+  expect(probeScenarioHost(data, probe)).toEqual(bindScenarioHost(data, probe))
+})
 
 it('binds only authored replay signals for one vehicle and rejects invented source identities', () => {
   const stream = bindScenarioHost(data, host)
