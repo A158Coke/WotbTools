@@ -334,6 +334,22 @@ node frontend/scripts/browser-attachment-rollout.mjs /path/to/sample/sample.json
 
 核对[验证记录](../research/scene-motion.md#挂件资源包切换与回退)和产品验收结果后，按已有资产发布流程切换已验收的数据集。索引和 GLB 必须属于同一份发布。回退时将对应数据集恢复到保留的旧发布，重新打开查看器并核对版本、状态列表、播放和卸载。不要单独替换某个共享 GLB 或让两个版本同时驱动同一部件。
 
+### 切换前核对旧版与候选
+
+同一版本号可能对应不同的商店构建和 SmartDLC 槽位。先固定待替换的发布身份和原始字节。三类资源分别运行，只读本地目录。每次只给一个完整的候选目录，不要在里面放报告。使用 Node 24、当前检出的前端依赖和本机 Chromium。
+
+```sh
+node frontend/scripts/verify-appearance-transition.mjs /release attachments /candidate/attachments --browser
+node frontend/scripts/verify-appearance-transition.mjs /release camouflage /candidate/camouflage --browser
+node frontend/scripts/verify-appearance-transition.mjs /release garage /candidate/garage --browser
+```
+
+- `/release` 需要已从目标发布核实的 `version.json`、`manifest.json` 与相应子目录的 `index.json`。涂装还要取同一发布的 `camouflage/{catalog,patterns,masks,icons}.json`。旧版媒体文件先检查清单引用。挂件使用 `--browser` 时还要提供全部旧版 `attachments/parts/*.glb`，两包都会实际读取、验证和绘制。涂装和车库只绘制候选。去掉 `--browser` 只做文件和场景检查。
+- 给 Agent 导出器传入匹配构建的常规本地化和匹配槽位的动态本地化目录，两者分别用 `--localizations` 指定。外观登记不变时也需要核实原有文案是否保留。候选必须保留原始 `inventory.json` 和全部登记文件。拒绝链接、漏列、多余文件和字节不符。涂装使用 Agent `--runtime-from` 生成的运行目录。完整源导出仅用于离线追溯。挂件检查完整 `effects/` 引用，含场景、几何、动画和图集。
+- `transition` 记录回退清单、双方索引、候选清单摘要，以及按相对路径统计的文件变化。文件计数和字节总量均不含清单自身。区分 `missingKeys` 与按真实选择器得出的 `lostChoices`。`lostLabels` 列出既有语言字段缺失或变空的条目，允许正常翻译更新。另查投影外观、车辆绑定、图案、缩小纹理、封面、图标、预设和状态。车库单独查入口、默认选择、锚点与既有缩略图。`newPartial` 对照已有状态，`addedPartial` 列出新增受限状态。`previousState` 为 `default` 时，旧版只有静态预览，为 `null` 时，旧版没有对应预览。挂件的装配差异、受限状态和运行时诊断见 `scenes`。`scenes.fromStatic` 是 `scenes.newPartial` 中用旧静态预览对照新状态的子集，不重复计数。
+- 返回 1 表示输入或检查出错，2 表示需要复核。返回 0 只说明本次所选检查通过。`sameBuild` 比较发布清单的 `data_version.client_build` 和新旧索引的 `gameVersion`，不证明补丁、动态本地化或素材来源一致。`oversized` 只检查候选 JSON、PB 和清单的 20 MiB 单文件限制。还要对最终完整数据集跑发布校验，检查总清单是否超过 4 MiB。
+- 实际切换前保留旧 release、目录和 Web 快照，在隔离环境复演发布、回读和回滚。对照根路径、版本化入口与原生客户端实际读取的版本。涉及旧客户端无法消费的新字段时，先确认旧端仍能拿到兼容包。对当前默认 ID 执行 `dataset.sh link` 会立即改变默认内容，即使省略 `--default` 也不能用于隔离演练。
+
 ### 车库、地图及外观包的交叉验证
 
 车库目录应包含 Agent 原始导出的 `index.json`、`inventory.json` 和每个场景的 GLB。涂装包可以使用完整导出或由同一次导出生成的 runtime 目录。正式切换前，单独核对模型文件、索引和数据集来源，运行包不得混用其他版本的纹理。地图使用同一客户端生成的源盘点和 `export_map_glb.py --scenery-only` 目录。

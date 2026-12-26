@@ -124,6 +124,7 @@ it('compares every selectable replacement against the legacy default, without co
     const report = await fixture(states, { legacyStatic: true, partPartial }).run()
     expect(report.status).toBe('review')
     expect(report.newPartial).toEqual({ 'prop/battle': 1 })
+    expect(report.fromStatic).toEqual({ 'prop/battle': 1 })
   }
   const inherited = await fixture(states, { legacyStatic: true, legacyPartial: true }).run()
   expect(inherited.status).toBe('compatible')
@@ -138,6 +139,7 @@ it('distinguishes new limited states from regressions and respects explicit full
   expect(report.status).toBe('review')
   expect(report.newPartial).toEqual({})
   expect(report.addedPartial).toEqual({ 'prop/shoot': 1 })
+  expect(report.fromStatic).toEqual({})
   states.shoot.partial = false
   const restored = await fixture(states, { legacyStatic: true, partPartial: true }).run()
   expect(restored.status).toBe('compatible')
