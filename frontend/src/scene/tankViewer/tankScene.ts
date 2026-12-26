@@ -307,6 +307,7 @@ export function initTankScene(S: TankPreparedHost) {
       getFxScene,
       getScene,
       applyCategoryFilters: (...a) => cvs.applyCategoryFilters(...a),
+      getFieldOriginDir: () => jc.getFieldOriginDir(),
   });
   const eqs = createEquipmentState({
       hmRef: () => hm,

@@ -6,7 +6,7 @@ import {
 } from './armorPlateModel.js'
 import { createHeatmapMaterialDisposal } from './heatmapMaterialDisposal.js'
 import { createHeSplashVisual } from './heSplashVisual.js'
-import { createHePredictionOverlay } from './hePredictionView.js'
+import { createHePredictionOverlay } from './hePredictionOverlay.js'
 import { createHeatmapPasses } from './heatmapPasses.js'
 import { createHeatmapRicochet } from './heatmapRicochet.js'
 import { createSpacedSecondTargets } from './spacedSecondTargets.js'
@@ -63,6 +63,8 @@ export interface HeatmapDeps {
     getFxScene: () => THREE.Scene;
     getScene: () => THREE.Scene;
     applyCategoryFilters: () => void;
+    /** 弹道/分段射线激活时返回其外向方向（-射线方向），与点击判定 heOutsideDir 同口径；相机点击返回 null。 */
+    getFieldOriginDir?: () => THREE.Vector3 | null;
 }
 
 export function createHeatmapPipeline(deps: HeatmapDeps) {
@@ -103,6 +105,8 @@ export function createHeatmapPipeline(deps: HeatmapDeps) {
         ...deps, heatMeshes, hasPrimary: () => !!primaryArmorScene,
         getGrid: ricochet.getRicochetGrid,
         prepareClipPlane: () => { computeGunClipPlane(); return gunClipPlane },
+        rcUniforms,
+        rtFloatCapable: spacedRTFloatCapable,
     })
     const { rebuildRicochetPack, prepareRicochetFrame, updateCollisionWorldMatrices, syncRicochetEnabled, collectRicochetEntries } = ricochet
     const omitMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthTest: true, depthWrite: true });

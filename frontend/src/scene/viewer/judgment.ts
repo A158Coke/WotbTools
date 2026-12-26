@@ -411,6 +411,14 @@ function doPenetrationCheck(ndcX: number, ndcY: number): void {
         resolveShotCaliber: () => resolveCaliberFor(getSelectedShell()),
         setShotRay(origin: THREE.Vector3 | null, target: THREE.Vector3 | null) { __shotRayOrigin = origin; __shotRayTarget = target; },
         clearShotRay() { __shotRayOrigin = null; __shotRayTarget = null; },
+        // HE 场起测外向方向（与点击判定 heOutsideDir 同口径）：有分段/弹道射线时
+        // 为其反向；纯相机点击返回 null（由场用 顶点→相机 视线方向）。
+        getFieldOriginDir(): THREE.Vector3 | null {
+            const segRay = window.__segRay
+            if (segRay && segRay.dir) return segRay.dir.clone().negate()
+            if (__shotRayOrigin && __shotRayTarget) return __shotRayOrigin.clone().sub(__shotRayTarget).normalize()
+            return null
+        },
         bumpPenSeq,
         getJudgmentCount: () => judgmentCount,
         getLastClickNdc, setLastClickNdc, clearLastClickNdc,

@@ -249,7 +249,9 @@ export function raycastGridAll(
             tMaxZ += tDeltaZ;
         }
     }
-    hits.sort((x, y) => x.t - y.t);
+    // 同 t 稳定排序改为确定性 slot 升序 tie-break，与 GPU HE 场（cell 内条目按
+    // slot 升序稳定插入）一致，避免跨 cell 收集顺序不同导致同距主装甲/层序分歧。
+    hits.sort((x, y) => x.t - y.t || x.slot - y.slot);
     return hits;
 }
 
