@@ -27,6 +27,13 @@ def catalog(default):
     return {"schema": 1, "default": "base", "datasets": [entry(default), entry(stamp("prior"))]}
 
 
+def routes(doc):
+    return {"catalogSha256": audit.digest(audit.catalog_bytes(doc)),
+        "datasets": [row["id"] for row in doc["datasets"]] + ["staged"],
+        "aliases": ["retired"], "releases": [row["release"] for row in doc["datasets"]] + ["retained"],
+    }
+
+
 class PreviewCatalogTests(unittest.TestCase):
     def test_only_admits_a_new_preview_and_preserves_the_prior_catalog(self):
         before = stamp()
@@ -39,6 +46,38 @@ class PreviewCatalogTests(unittest.TestCase):
                         {"id": "r-base"}, {"release": "prior"}, {"release": "r-prior"}, {"status": "revoked"}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 audit.simulate_catalog(current, before, {**entry(stamp("new")), **changes})
+
+    def test_alias_or_retained_release_cannot_be_reused_for_either_route(self):
+        before = stamp()
+        doc = catalog(before)
+        inventory = routes(doc)
+        preview = entry(stamp("new"))
+        for occupied in ("retired", "retained", "staged"):
+            for field in ("id", "release"):
+                with self.subTest(route=occupied, field=field), self.assertRaisesRegex(ValueError, "route"):
+                    audit.simulate_catalog(doc, before, {**preview, field: occupied}, inventory)
+        result = audit.simulate_catalog(doc, before, preview, inventory)
+        self.assertEqual(result["routeEvidence"], "checked")
+        self.assertEqual(result["entries"], 3)
+        self.assertEqual(result["default"], "base")
+
+    def test_catalog_only_is_not_evidence_of_unused_routes(self):
+        before = stamp()
+        doc = catalog(before)
+        preview = entry(stamp("retired"))
+        self.assertEqual(audit.simulate_catalog(doc, before, preview)["routeEvidence"], "missing")
+        for key in ("datasets", "aliases", "releases"):
+            incomplete = routes(doc)
+            incomplete.pop(key)
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                audit.simulate_catalog(doc, before, preview, incomplete)
+        incomplete = routes(doc)
+        incomplete["releases"] = []
+        with self.assertRaisesRegex(ValueError, "omits"):
+            audit.simulate_catalog(doc, before, preview, incomplete)
+        wrong = routes(doc)
+        doc["updated"] = "later"
+        self.assertEqual(audit.simulate_catalog(doc, before, preview, wrong)["routeEvidence"], "missing")
 
     def test_wrong_default_or_stale_rollback_identity_fails(self):
         for key in ("dataset_id", "manifest_sha256", "release", "content_digest", "status"):
@@ -131,6 +170,25 @@ class PreviewReleaseTests(unittest.TestCase):
         report = self.check()
         self.assertEqual(report["status"], "review")
         self.assertEqual(tuple(report["reports"]), audit.NAMESPACES)
+
+    def test_each_origin_needs_evidence_even_with_clean_scene_reports(self):
+        def clean(*args):
+            return dict(self.report(*args), status="verified")
+        doc = catalog(self.before)
+        other = dict(doc, updated="other")
+        with patch.dict(sys.modules, asset_release=self.agent), patch.object(audit, "transition", side_effect=clean):
+            def run(evidence):
+                return audit.verify_preview(doc, self.old, self.new, self.snapshot,
+                                            additional_catalogs=[other], routes=evidence)
+            self.assertEqual(run(None)["status"], "review")
+            self.assertEqual(run([routes(doc), None])["status"], "review")
+            self.assertEqual(run([routes(doc), routes(other)])["status"], "verified")
+            duplicate = routes(other)
+            duplicate["aliases"] = ["new"]
+            with self.assertRaisesRegex(ValueError, "route"):
+                run([routes(doc), duplicate])
+            with self.assertRaisesRegex(ValueError, "one route"):
+                run([routes(doc)])
 
     def test_existing_id_in_another_catalog_blocks_preview(self):
         other = catalog(self.before)
