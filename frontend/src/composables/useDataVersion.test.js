@@ -335,4 +335,41 @@ describe('useDataVersion', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('isolates the four-part WGC preview from the Steam default and returns to the default on removal', async () => {
+    const id = '11.22.0.30_2'
+    const steam = { ...CATALOG.datasets[0], id: '11.22.0_2' }
+    const preview = { ...steam, id, variant: 'wgc', content_digest: 'sha256:preview', label: 'WGC' }
+    const catalog = { ...CATALOG, default: steam.id, datasets: [steam, preview] }
+    const origin = 'https://wotbtools.com/cloud'
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => catalog })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ...catalog, datasets: [steam] }) })
+      .mockResolvedValueOnce({ ok: false, status: 410 })
+    const mod = await load({ url: '/?view=armor&data=' + id, origin, fetchImpl: fetchMock })
+    const api = await import('../scene/assetBase.ts')
+    const { routeAssetUrl } = await import('../scene/assetRoute.ts')
+    const replace = vi.spyOn(location, 'replace').mockImplementation(() => {})
+    try {
+      await mod.loadDataVersionCatalog()
+      const selection = mod.useDataVersion()
+      expect(selection.state.value.defaultId).toBe(steam.id)
+      expect(selection.currentDataset.value?.id).toBe(id)
+      expect(selection.options.value.map(item => [item.value, item.preview])).toEqual([[id, true], [steam.id, false]])
+      const base = api.assetBase()
+      expect(base).toBe(origin + '/v/' + id)
+      expect(routeAssetUrl(base + '/attachments/index.json')).toBe(
+        'https://assets.wotbtools.com/web/g2/v/' + id + '/attachments/index.json')
+      expect(routeAssetUrl(base + '/garage/a.glb')).toBe(base + '/garage/a.glb')
+      expect(api.androidAssetBase()).toMatch(/\/v\/11\.22\.0\.30_2$/)
+      await selection.reload()
+      await vi.waitFor(() => expect(replace).toHaveBeenCalledOnce())
+      expect(localStorage.getItem(api.DATA_VERSION_STORAGE)).toBeNull()
+      const url = new URL(replace.mock.calls[0][0])
+      expect(url.searchParams.has('data')).toBe(false)
+      expect(url.searchParams.get('view')).toBe('armor')
+    } finally {
+      replace.mockRestore()
+    }
+  })
 })
