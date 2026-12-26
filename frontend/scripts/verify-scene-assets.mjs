@@ -36,7 +36,8 @@ function inventory(root, rows) {
 
 export function openPreviewPackage(candidate) {
   const root = realpathSync(candidate)
-  return inventory(root, JSON.parse(read(root, 'inventory.json')).files)
+  const bytes = read(root, 'inventory.json')
+  return { ...inventory(root, JSON.parse(bytes).files), inventoryDigest: digest(bytes), inventoryBytes: bytes.length }
 }
 
 // Standalone map exports have no release manifest. Snapshot each local
@@ -265,8 +266,9 @@ export function openRelease(baseline) {
   const version = JSON.parse(read(oldRoot, 'version.json'))
   const manifest = read(oldRoot, 'manifest.json')
   assert.equal(digest(manifest), version.manifest_sha256, 'Release manifest mismatch')
-  const previous = inventory(oldRoot, JSON.parse(manifest).files)
-  return { version, previous }
+  const { files, data_version: dataVersion } = JSON.parse(manifest)
+  const previous = inventory(oldRoot, files)
+  return { version, previous, dataVersion }
 }
 
 export function sceneReport() {

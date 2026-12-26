@@ -87,22 +87,24 @@ function limitedStates(mount) {
     && attachmentPartial([mount.part], state, mount.partial))
 }
 
+function compareMount(old, next, groups) {
+  // A previously static part supplies the baseline for each selectable
+  // replacement. Keep this subset separate from like-for-like state changes.
+  for (const state of limitedStates(next)) {
+    const added = !old || (old.part.states && !old.choices.includes(state))
+    if (!added && attachmentPartial([old.part], state, old.partial)) continue
+    const name = next.key + '/' + (state ?? 'default')
+    const count = table => table.set(name, (table.get(name) ?? 0) + 1)
+    count(added ? groups.addedPartial : groups.newPartial)
+    if (old && !old.part.states && state !== undefined) count(groups.fromStatic)
+  }
+}
+
 function compare(before, after) {
   verifyExistingEntries(before, after)
-  const changes = new Map()
-  const additions = new Map()
-  for (const [id, next] of after.mounts) {
-    const old = before.mounts.get(id)
-    // Compare a previously static part's one default to each selectable replacement.
-    for (const state of limitedStates(next)) {
-      const added = !old || (old.part.states && !old.choices.includes(state))
-      if (!added && attachmentPartial([old.part], state, old.partial)) continue
-      const counts = added ? additions : changes
-      const name = next.key + '/' + (state ?? 'default')
-      counts.set(name, (counts.get(name) ?? 0) + 1)
-    }
-  }
-  return { newPartial: Object.fromEntries(changes), addedPartial: Object.fromEntries(additions) }
+  const groups = { newPartial: new Map(), addedPartial: new Map(), fromStatic: new Map() }
+  for (const [id, next] of after.mounts) compareMount(before.mounts.get(id), next, groups)
+  return Object.fromEntries(Object.entries(groups).map(([name, counts]) => [name, Object.fromEntries(counts)]))
 }
 
 async function inspectPackage(files, readFile) {
@@ -222,7 +224,7 @@ export async function verifyRollout(baseline, candidate, browser = false) {
   for (const file of pack.files.keys()) {
     if (file.startsWith('parts/') && file.endsWith('.glb')) assert(after.files.has(file), `Unreferenced GLB: ${file}`)
   }
-  const { newPartial, addedPartial } = compare(before, after)
+  const { newPartial, addedPartial, fromStatic } = compare(before, after)
   const readPrevious = file => previous.verified('attachments/' + file)
   const prior = browser === 'both' ? await inspectPackage(before.files, readPrevious) : null
   const { verified, samples } = await inspectPackage(after.files, pack.verified)
@@ -239,6 +241,7 @@ export async function verifyRollout(baseline, candidate, browser = false) {
     candidate: { client: index.gameVersion, index: pack.files.get('index.json').sha256, ...after.counts, ...verified },
     newPartial,
     addedPartial,
+    fromStatic,
     runtime,
     rendering,
   }
@@ -253,12 +256,13 @@ function missingDraws(result) {
 
 // Registrations can share one GLB. Check each registration's selectors, but
 // load and render each distinct binary scene only once.
-function presetStates(preset) {
+export function presetStates(preset) {
+  assert(preset.partial === undefined || typeof preset.partial === 'boolean', 'Invalid preset partial flag')
   const states = preset.states === undefined ? [[undefined, { scene: 0, partial: preset.partial }]] : Object.entries(preset.states)
   assert(states.length && states.every(([name, row]) =>
     (name === undefined || ATTACHMENT_STATES.includes(name)) && Number.isSafeInteger(row?.scene)
       && (row.partial === undefined || typeof row.partial === 'boolean')), 'Invalid preset states')
-  return states
+  return states.map(([name, row]) => [name, { ...row, partial: row.partial ?? preset.partial }])
 }
 
 function presetFiles(index, report) {
