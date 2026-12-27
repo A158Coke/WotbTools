@@ -4,7 +4,9 @@ import { dirname, join } from 'node:path'
 import { findChrome, launchChromeForCdp } from './browser-chrome.mjs'
 import { startFixtureServer } from './browser-fixtures/fixture-server.mjs'
 import { callPageFunction, Page } from './browser-page.mjs'
-import { openRelease } from './verify-scene-assets.mjs'
+import { NodeIO } from '@gltf-transform/core'
+import { motionPoseSamples } from './verify-motion-cues.mjs'
+import { openRelease, verifySceneBindings } from './verify-scene-assets.mjs'
 import { cosmeticPath } from '../src/scene/tankViewer/appearance.ts'
 
 async function draw(samples) {
@@ -129,10 +131,13 @@ if (import.meta.main && process.argv[2] === '--muzzles') {
   assert.equal(preview.model, 'model.glb')
   const preset = { file: preview.model, states: preview.previewStates }
   const states = preset.states ? Object.entries(preset.states) : [[undefined, { scene: 0 }]]
+  const model = readFileSync(join(dirname(manifest), preset.file))
+  const doc = await new NodeIO().binaryToJSON(model)
+  verifySceneBindings(doc.json, states.map(([, row]) => row.scene))
   const samples = states.map(([state, entry]) => ({
     file: preset.file, scene: entry.scene, state, preset,
+    motionPoses: motionPoseSamples(doc, doc.json.scenes[entry.scene]),
   }))
   assert(samples.length)
-  const model = readFileSync(join(dirname(manifest), preset.file))
   console.log(JSON.stringify(await renderAttachments(samples, () => model), null, 2))
 }

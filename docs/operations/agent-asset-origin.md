@@ -338,6 +338,8 @@ node frontend/scripts/browser-attachment-rollout.mjs /path/to/sample/sample.json
 - 在挂件报告读 `candidate.limitations`，在涂装报告读 `limitations`。每条对应实际 GLB 文件和场景编号，附状态、来源、是否有未决动作、未绑定通道数和非零受限粒子计数。同一个场景可能叠加多种限制。按文件和场景去重后再统计，不能把原因次数或共用同一模型的车辆数当作场景数。旧包缺少源诊断时仍要单独查索引和实际绘制。
 - 先部署支持新字段的消费端。遇到 `wotbAttachmentRelayPeriod`，部件按首轮与重复段独立采样。周期和片段时刻须一致。遇到成对的 `countSegments` 和 `countVariationSegments` 时，按层时间计算每个完整步的发射数，不能将容量上界直接当作常量速率。`rendering.rateBirths` 记录可见曲线层的实际实例数，并核对首尾出生附近的像素贡献和倒带结果。缺少预期像素变化时要求复核。`unchanged` 列出没有像素差异的采样秒值，`detail` 同机位提高四倍分辨率重验，`isolated` 再排除其他网格。后两项只用于定位，不能清除原始组合画面的复核标记。该检查不提供原局的随机数或车速观测。
 - `rendering.droppedCurves` 按场景、父节点、层序号列出超出顶点着色器预算而舍弃的曲线。短尺寸曲线在常规表放不下时可换用每轴 8 键的表，两轴都不超过 8 键才可用。仍需降级的场景计入受限清单。`meshBirths` 与 `spriteBirths` 分层记录 `layerChecks`，任一被抽取的层没有回调观测时要求复核。
+- 调试曲线层时，如果放大后仍没有颜色变化而单独绘制有变化，检查 `rateBirths[].occlusion`。工具在同一时刻、机位和距离下，先找到能恢复颜色差异的不透明网格，再反向只加回该网格。两项对照均成立时记录网格、父节点和材质。另从水平相反方向等距复验，记录 `oppositeVisible`。该诊断不证明唯一因果，也不代替整车原机位的检查。
+- 用 `browser-attachment-rollout.mjs /path/to/sample/sample.json` 调试单个导出时，清单所列场景必须覆盖模型并通过轨道验证。带有蒙皮归属的单次延迟启动片段按实际时钟比对启动点、片段中部及结束前的姿态，再逆序采样。不会越过未知的片尾回调生成预期动作。
 - `rendering.partialScenes` 记录浏览器报告为受限的文件、场景和状态。挂件的 `runtime.scenes[].registrations` 逐挂点、状态和变体核对登记声明与回退状态。相同判断按车辆归组。共用同一文件和场景的登记只绘制一次，有完整声明时优先用它实测。回退未实跑时 `rollback.partial` 为 `null`。未声明的限制、相对回退新增的限制，或受限总数与逐场景明细不符时都要求复核。已有声明且回退不变的限制保留记录。
 - 对单件首帧零绘制，`companions` 按登记、状态、挂点和文件组合选择真实装配复测。只组合入口唯一的同挂点部件。即使组合有绘制也保留单件记录，按源开关解释，不能直接据此启用。
 - `--camouflage` 读取完整涂装导出目录中的 `inventory.json` 和 `index.json`。逐登记检查预设的全部选择器，按文件和场景去重绘制。单独的 `sample.json` 模式适用于 Agent 的 `--sample` 导出。检查含定时透明度变化的 `fades`，覆盖重入、重叠、淡出保持及倒带。此时不使用生产资产服务。

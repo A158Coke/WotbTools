@@ -1,3 +1,4 @@
+import { probeOcclusion } from './particle-occlusion.js'
 import * as THREE from 'three'
 import { hash } from '../../src/scene/playback/attachmentParticleBirths.ts'
 import { isSoftParticleActive } from '../../src/scene/particleDepth.ts'
@@ -141,23 +142,6 @@ function rateAt({ keys, hold }, time) {
     + (b - a) * t * (1 - t) * ((1 - t) * out - t * incoming)
 }
 
-// Keep the assembled result authoritative. Isolation answers a separate
-// question: can this layer contribute at that pose without other draws?
-function isolateRate(scene, mesh, read) {
-  const masks = new Map()
-  scene.traverse(node => {
-    if (node !== mesh && node.isMesh) {
-      masks.set(node, node.layers.mask)
-      node.layers.mask = 0
-    }
-  })
-  try {
-    return read()
-  } finally {
-    for (const [node, mask] of masks) node.layers.mask = mask
-  }
-}
-
 export function verifyRateBirths(renderer, view, camera, label, rows) {
   return rows.map(([mesh, row]) => {
     const state = mesh.geometry.getAttribute('aState')
@@ -182,14 +166,15 @@ export function verifyRateBirths(renderer, view, camera, label, rows) {
     }
     const size = renderer.getSize(new THREE.Vector2())
     try {
-      const read = () => comparePixels(renderer, view, camera, label, [mesh], times)
+      const read = (samples = times, opposite = false) =>
+        comparePixels(renderer, view, camera, label, [mesh], samples, { opposite })
       const report = { births: born.length, ...read() }
       if (report.changed !== report.samples) {
         // A thin sprite can miss every sample at the normal probe resolution.
         // Keep that result, and retest the identical pose and LOD at 4x.
         renderer.setSize(4 * size.x, 4 * size.y, false)
         report.detail = read()
-        report.isolated = isolateRate(view.scene, mesh, read)
+        Object.assign(report, probeOcclusion(view.scene, mesh, read, times, report.detail))
       }
       return report
     } finally {

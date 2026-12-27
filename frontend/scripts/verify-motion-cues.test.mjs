@@ -32,6 +32,23 @@ it('walks the first and later restart boundaries and interpolates binary glTF ch
   expect(motionPoseSamples(doc, scene)).toHaveLength(3)
 })
 
+it('checks the actual frame zero of one deferred start, without sampling an unresolved tail', () => {
+  const { doc, scene } = fixture()
+  const at = 5.166666507720947
+  scene.extras.wotbAttachmentMotion.cue = [{ at, repeats: 1 }]
+  const rows = motionPoseSamples(doc, scene)
+  expect(rows).toHaveLength(3)
+  expect(rows[0]).toMatchObject({ at })
+  expect(rows[0].expected[0]).toEqual(['arm', 'position', [0, 0, 0]])
+  expect(rows[1].expected[0]).toEqual(['arm', 'position', [2.5, 0, 0]])
+  expect(rows[2].at).toBeLessThan(at + 2.5)
+  for (const cues of [[{ at, repeats: -1 }], [{ at, repeats: 0 }],
+    [{ at, repeats: 1 }, { at: at + 1, repeats: 0 }]]) {
+    scene.extras.wotbAttachmentMotion.cue = cues
+    expect(motionPoseSamples(doc, scene)).toEqual([])
+  }
+})
+
 it('checks actual samples even when there is no frame cue to exercise', () => {
   for (const corrupt of [
     ({ values }) => { values[1] = 0 },
