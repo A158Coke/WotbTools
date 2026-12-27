@@ -328,7 +328,8 @@ it('keeps a curve with no visible pixel contribution in review even after submis
   const { root, candidate } = fixture({ battle: { scene: 0 }, shoot: { scene: 1 } })
   for (const changed of [0, 2]) {
     render.mockResolvedValueOnce({ partial: 0, noDraw: [], missingRates: [], nested: [], paths: [], history: [],
-      rateBirths: [{ samples: 2, changed, births: 6 }] })
+      rateBirths: [{ samples: 2, changed, births: 6, isolated: { changed: 2 },
+        occlusion: [{ at: .24, oppositeVisible: true }] }] })
     expect((await verifyRollout(root, candidate, true)).status).toBe(changed ? 'compatible' : 'review')
   }
 })

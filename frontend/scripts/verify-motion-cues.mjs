@@ -62,21 +62,28 @@ function channelAt(doc, clip, channel) {
   }
 }
 
+function appendInterval(poses, channels, start, span, frame, playbackRate) {
+  for (const at of [start, start + span / 2, start + span * .999]) {
+    const local = frame + (at - start) * playbackRate
+    poses.push({ at, expected: channels.map(sample => sample(local)) })
+  }
+}
+
 // Walk the authored finish callbacks explicitly. Never use the production
 // clock to predict the browser pose, and let the last same-time start win.
 function appendPoses(poses, cues, duration, playbackRate, channels) {
+  // A lone delayed start has no preceding clip to disambiguate, even
+  // when the scene still needs external input after its first play.
+  const delayed = cues.length === 1 && cues[0].at > 0 && cues[0].repeats === 1
   for (const [i, cue] of cues.entries()) {
-    if (cue.frameOffset === undefined && cue.restartFrame === undefined) continue
+    if (!delayed && cue.frameOffset === undefined && cue.restartFrame === undefined) continue
     let start = cue.at
     let frame = cue.frameOffset ?? 0
     const stop = cues[i + 1]?.at ?? Infinity
     for (let play = 0; play < 3 && start < stop; play++) {
       const end = start + (duration - frame) / playbackRate
       const span = Math.min(end, stop) - start
-      for (const at of [start, start + span / 2, start + span * .999]) {
-        const local = frame + (at - start) * playbackRate
-        poses.push({ at, expected: channels.map(sample => sample(local)) })
-      }
+      appendInterval(poses, channels, start, span, frame, playbackRate)
       if (cue.restartFrame === undefined) break
       frame = cue.restartFrame
       start = end
@@ -109,8 +116,7 @@ export function motionPoseSamples(doc, scene) {
     const channels = clip.channels.map(c => channelAt(doc, clip, c))
     const period = extras?.wotbAttachmentRelayPeriod
     if (period) appendRelayPoses(poses, period, cues[0], clip.extras.wotbMotionClock, channels)
-    if (!restart) continue
-    appendPoses(poses, cues, duration, playbackRate, channels)
+    if (cues) appendPoses(poses, cues, duration, playbackRate, channels)
   }
   return poses
 }

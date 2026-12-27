@@ -191,7 +191,7 @@ function verifyPaths(renderer, view, camera, label) {
     jointRows.forEach((row, i) => observe(row, attached[i], row.socketHead ? 'head' : 'socket'))
   })
   const paths = Array.from(groups.values(), ({ kind, blend, layers, times }) => ({
-    ...comparePixels(renderer, view, camera, label, layers, times, kind === 'head'), kind, blend, layers: layers.length,
+    ...comparePixels(renderer, view, camera, label, layers, times, { jointHead: kind === 'head' }), kind, blend, layers: layers.length,
   }))
   return { paths, sockets }
 }
