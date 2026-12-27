@@ -1,5 +1,5 @@
 import { Vector2, Vector4, type ShaderMaterial } from 'three'
-import { completedCycles, completedTicks, firstTickAfter, particleHz } from './particleTicks.js'
+import { completedCycles, completedTicks, firstTickAfter, particleHz, stillAlive } from './particleTicks.js'
 
 export interface SingleLoop {
   gap: number
@@ -57,11 +57,8 @@ export function pulseAge(material: ShaderMaterial, sample?: Vector2) {
   const birth = pulseBirth(time, pulse, sample, origin)
   if (time < origin + birth || birth > pulse.w) return -1
   const life = u.uLife?.value ?? u.uTiming.value.z
-  const ticks = Math.round(life * particleHz)
-  const death = ticks / particleHz === life
-    ? (Math.round(birth * particleHz) + ticks) / particleHz
-    : birth + life
-  return time < origin + death ? time - (origin + birth) : -1
+  const born = Math.round(birth * particleHz)
+  return stillAlive(time, born, life, origin) ? time - (origin + birth) : -1
 }
 
 export function bindSinglePulse(material: ShaderMaterial) {

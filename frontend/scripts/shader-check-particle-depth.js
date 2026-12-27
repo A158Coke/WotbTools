@@ -156,6 +156,30 @@ function checkTrajectory(pixels, slot, frame, x, alive) {
   }
 }
 
+function pulseSamples() {
+  const cases = [[0, false], [7 / 60, true], [127 / 60, false], [194 / 60, true]]
+  for (const i of [1, 2, 5, 15, 30]) {
+    const tick = 194 + i * 187
+    const t = tick / 60
+    const step = 2 ** (Math.floor(Math.log2(t)) - 52)
+    cases.push([t - step, false], [t, true], [t + step, true], [(tick + 120) / 60, false])
+  }
+  for (const origin of [3, 103]) {
+    const t = origin + 7 / 60
+    const step = 2 ** (Math.floor(Math.log2(t)) - 52)
+    const end = origin + 127 / 60
+    cases.push([t - step, false, 3], [t, true, 3], [end - 2 * step, true, 3], [end, false, 3])
+  }
+  const life = 8 / 60, ulp = 2 ** -55
+  for (const origin of [0, 3, 103]) {
+    const offset = origin === 0 ? 0 : 3
+    for (const value of [life - ulp, life, life + ulp]) {
+      cases.push([origin + 15 / 60, value > life, offset, value])
+    }
+  }
+  return [...cases, ...cases.toReversed()]
+}
+
 // Both adjacent doubles round to the same WebGL float. Sampling the
 // schedule in a shader would therefore miss one side of this boundary.
 export function verifyPulseSteps(renderer) {
@@ -185,29 +209,19 @@ export function verifyPulseSteps(renderer) {
   let checks = 0
   try {
     renderer.setRenderTarget(target)
+    const cases = pulseSamples()
     for (const material of [sprite, mesh]) {
       plane.material = material
-      const cases = [[0, false], [7 / 60, true], [127 / 60, false], [194 / 60, true]]
-      for (const i of [1, 2, 5, 15, 30]) {
-        const tick = 194 + i * 187
-        const t = tick / 60
-        const step = 2 ** (Math.floor(Math.log2(t)) - 52)
-        cases.push([t - step, false], [t, true], [t + step, true], [(tick + 120) / 60, false])
-      }
-      for (const origin of [3, 103]) {
-        const t = origin + 7 / 60
-        const step = 2 ** (Math.floor(Math.log2(t)) - 52)
-        const end = origin + 127 / 60
-        cases.push([t - step, false, 3], [t, true, 3], [end - 2 * step, true, 3], [end, false, 3])
-      }
-      for (const [time, active, offset = 0] of [...cases, ...cases.toReversed()]) {
+      for (const [time, active, offset = 0, life = clock.life] of cases) {
+        if (material === sprite) material.uniforms.uLife.value = life
+        else material.uniforms.uTiming.value.z = life
         material.uniforms.uOffset.value = offset
         material.uniforms.uTime.value = time
         captures = 0
         depth.render(renderer, scene, camera, [plane], () => renderer.render(scene, camera))
         renderer.readRenderTargetPixels(target, 16, 16, 1, 1, pixel)
         if (captures !== Number(active) || (active ? pixel[0] < 250 : pixel[0] !== 0)) {
-          throw new Error('Pulse mismatch ' + JSON.stringify({ sprite: material === sprite, time, active, captures, red: pixel[0] }))
+          throw new Error('Pulse mismatch ' + JSON.stringify({ sprite: material === sprite, time, life, active, captures, red: pixel[0] }))
         }
         checks++
       }

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { AmbientParticles } from './ambientParticles.js'
 import { flightPath, mapBurstBirths, planBurst, prepareBurst } from './attachmentParticleBirths.js'
 import { mapParticleLoopBirths, mapParticleLoopCycle } from './mapParticleLoops.js'
-import { pulseBirth, pulseClock } from './singleParticleLoop.js'
+import { ShaderMaterial } from 'three'
+import { isSoftParticleActive } from '../particleDepth.js'
+import { pulseAge, pulseBirth, pulseClock, validSingleLoop } from './singleParticleLoop.js'
 
 function neighbor(n: number, direction: bigint) {
   const value = new Float64Array([n])
@@ -60,6 +62,36 @@ describe('particle step boundaries', () => {
         expect(sampled[i].pose[0]).toBe(tick)
         expect(sampled[i].at).toBe(tick / 60)
       }
+    }
+  })
+
+  it('distinguishes adjacent lifetimes after a delay, a repeat and a rewind', () => {
+    const base = { start: 0, end: 1 / 60, duration: 1, singleLoop: { gap: .2, finish: 1 } }
+    const life = 2 / 60
+    for (const offset of [0, 3]) {
+      const material = new ShaderMaterial({
+        defines: { SINGLE_LOOP: 1, PLAY_ONCE: 1 },
+        uniforms: {
+          uPulse: { value: pulseClock({ ...base, life }) }, uDuration: { value: 1 },
+          uLife: { value: life }, uSoftDepth: { value: null }, uTime: { value: 0 },
+          uPrewarm: { value: 0 }, uOffset: { value: offset }, uStopAt: { value: -1 }, uRepeatCount: { value: 0 },
+        },
+      })
+      for (const cycle of [0, 1, 0]) {
+        material.defines.PLAY_ONCE = Number(cycle === 0)
+        for (const direction of [-1n, 0n, 1n]) {
+          const duration = neighbor(life, direction)
+          expect(validSingleLoop({ ...base, life: duration })).toBe(true)
+          material.uniforms.uLife.value = duration
+          for (const tick of [2, 3, 4, 3]) {
+            material.uniforms.uTime.value = offset + cycle + tick / 60
+            const alive = (tick - 1) / 60 < duration
+            expect(pulseAge(material) >= 0).toBe(alive)
+            expect(isSoftParticleActive(material)).toBe(alive)
+          }
+        }
+      }
+      material.dispose()
     }
   })
 
