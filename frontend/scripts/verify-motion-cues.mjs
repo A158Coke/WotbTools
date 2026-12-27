@@ -102,9 +102,36 @@ function appendRelayPoses(poses, period, cue, clock, channels) {
   }
 }
 
+// A synthetic observation sequence, separate from the preview's ordinary
+// cues. Compare actual joints to GLB channels in both directions. In
+// particular the second alarm reverses at the current frame, not the end.
+function turretPoses({ period: p, thresholdDeg: angle }, duration, channels) {
+  assert(Number.isFinite(p) && p > 0 && Number.isFinite(angle) && angle > 0 && angle <= 180)
+  const dt = Math.min(p, duration) / 2
+  const first = Math.min(p, duration), last = Math.min(2 * p, duration)
+  return [
+    [0, angle, 0], [p, angle, 0], [p + dt, 0, dt],
+    [2 * p, 0, first], [2 * p + dt, -angle, first - dt],
+    [3 * p, -angle, 0], [3 * p + dt, -angle, dt],
+    [4 * p, -angle, first], [5 * p, 0, last], [5 * p + dt, 0, last - dt],
+  ].map(([at, turretDeg, frame]) => ({ at, turretDeg, expected: channels.map(sample => sample(frame)) }))
+}
+
+function addTurretPoses(poses, driven, driver, clip, channels, cues, period) {
+  if (!driver || !Object.hasOwn(driver.bindings, clip.name)) return
+  const clock = clip.extras.wotbMotionClock
+  assert(!period && !cues && clock.playbackRate === 1 && clock.rewindOnFinish === false)
+  assert(!driven.has(clip.name), 'Ambiguous turret clip')
+  poses.unshift(...turretPoses(driver.bindings[clip.name], clock.duration, channels))
+  driven.add(clip.name)
+}
+
 export function motionPoseSamples(doc, scene) {
   const extras = scene.extras
   const schedule = extras?.wotbAttachmentMotion
+  const driver = extras?.wotbTurretMotion
+  if (driver !== undefined) assert(driver?.schema === 1 && Object.keys(driver.bindings).length > 0)
+  const driven = new Set()
   const poses = []
   const indices = extras?.wotbPreviewAnimations ?? doc.json.animations?.map((_, i) => i) ?? []
   for (const index of indices) {
@@ -115,8 +142,10 @@ export function motionPoseSamples(doc, scene) {
     const { duration, playbackRate } = clip.extras.wotbMotionClock
     const channels = clip.channels.map(c => channelAt(doc, clip, c))
     const period = extras?.wotbAttachmentRelayPeriod
+    addTurretPoses(poses, driven, driver, clip, channels, cues, period)
     if (period) appendRelayPoses(poses, period, cues[0], clip.extras.wotbMotionClock, channels)
     if (cues) appendPoses(poses, cues, duration, playbackRate, channels)
   }
+  assert.equal(driven.size, driver ? Object.keys(driver.bindings).length : 0, 'Missing turret clip')
   return poses
 }

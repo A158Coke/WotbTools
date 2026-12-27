@@ -13,7 +13,9 @@ function instance(sample) {
   anchor.name = sample.part?.anchor ?? ''
   tank.add(anchor)
   scene.add(tank, new THREE.HemisphereLight(0xffffff, 0xffffff, 1))
+  const observation = { angle: NaN }
   const host = createAppearanceScene({
+    getTurretDeg: () => observation.angle,
     getScene: () => scene, getTank: () => tank, getTankId: () => 1,
     paintAllowed: () => true, garageAllowed: () => !!sample.garage, disposeDetachedModel: disposeObject3D,
   })
@@ -27,7 +29,7 @@ function instance(sample) {
     attachmentVariant: sample.part.variantScenes?.indexOf(sample.scene) ?? sample.part.variants?.indexOf(sample.file),
     attachment: { key: 'probe', names: {}, placements: { 1: { parts: sample.assembly ?? [{ ...sample.part, hangarOnly: false }] } } },
   })
-  return { scene, host, select }
+  return { scene, host, select, observation }
 }
 
 // Compare only indexed vertices in the active draw range. Trailing buffer
@@ -328,7 +330,7 @@ function verifyGarage(renderer, view, camera, model, sample) {
   return { id, checks, moving: moving.length, submitted: drawn.size, changed: first.some((v, i) => v !== later[i]) }
 }
 
-function verifyMotionPoses(host, model, poses, label) {
+function verifyMotionPoses({ host, observation }, model, poses, label) {
   if (!poses?.length) return
   const joints = new Map()
   model.traverse(node => {
@@ -337,7 +339,8 @@ function verifyMotionPoses(host, model, poses, label) {
     joints.set(name, joints.has(name) ? null : node)
   })
   let checks = 0
-  for (const { at, expected } of [...poses, ...poses.toReversed()]) {
+  for (const { at, expected, turretDeg } of [...poses, ...poses.toReversed()]) {
+    observation.angle = turretDeg ?? NaN
     host.show(at)
     for (const [name, property, value] of expected) {
       const actual = joints.get(name)?.[property].toArray()
@@ -349,7 +352,7 @@ function verifyMotionPoses(host, model, poses, label) {
     }
   }
   host.show(0)
-  return { label, checks, samples: poses.length * 2 }
+  return { label, checks, samples: poses.length * 2, turretSamples: poses.filter(p => p.turretDeg !== undefined).length * 2 }
 }
 
 function mountedModel(sample, scene, result, label) {
@@ -395,8 +398,8 @@ async function renderPart(renderer, sample) {
     const firstFrame = { rates: { ...rates }, sprites: { ...sprites }, meshes: { ...meshes } }
     const draws = renderer.info.render.calls
     const garage = sample.garage ? verifyGarage(renderer, view, camera, model, sample) : undefined
+    const motionPoses = verifyMotionPoses(view, model, sample.motionPoses, label)
     const effectCues = verifyEffectCues(view, label, effects)
-    const motionPoses = verifyMotionPoses(host, model, sample.motionPoses, label)
     const pulseReads = verifyPulses(renderer, view, camera, label, pulses)
     const meshBirths = verifyTimedBirths(renderer, view, camera, label, timelines)
     const spriteBirths = verifyTimedBirths(renderer, view, camera, label, timedSprites)

@@ -50,6 +50,7 @@ export interface AmbientParticles {
   sizeVariation: Pair
   rotation: number
   rotationVariation: number
+  rotationVariationJitter?: number
   spin: number
   spinVariation?: number
   randomSpinDirection?: boolean
@@ -66,7 +67,7 @@ export interface AmbientParticles {
   orientation?: number
   fresnel?: Pair
   simpleForce?: { axes: [Pair[], Pair[], Pair[]]; world: boolean; overLife?: Pair[] }
-  constantForces?: { mode: number; power: Vec3; window: Pair }[]
+  constantForces?: { mode: number; power: Vec3; window: Pair; gravitySegments?: AlphaSegments }[]
   spawnWindow?: Pair
   clearOnRestart?: true
   // One mount-space translation and quaternion per birth in a finite window.
@@ -80,6 +81,8 @@ export interface AmbientParticles {
   pivot?: Pair
   particleGravity?: Pair[]
   frequencyWinds?: FrequencyWind[]
+  orderedWorldForces?: 1
+  birthSpeed?: Pair[]
   birthTint?: [Pair[], Pair[], Pair[], Pair[]]
   nestedSource?: NestedSource
   overLifeForce?: OverLifeForce
@@ -91,6 +94,7 @@ export interface AmbientParticles {
   sizeOverLifeY?: Pair[]
   spinOverLife?: Pair[]
   velocityOverLife?: Pair[]
+  velocitySegments?: AlphaSegments
   colorOverLife?: Pair[][]
   frameFPS?: number
   loopFrames?: boolean
@@ -177,6 +181,7 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
   const state = new Float32Array(instances * 4)
   const spin = new Float32Array(instances), frame = new Float32Array(instances)
   const windColumns = p.frequencyWinds && new Float32Array(instances)
+  const windPercent = p.orderedWorldForces && new Float32Array(instances)
   const tint = p.birthTint && new Float32Array(instances * 4)
   const sizeY = new Float32Array(instances)
   const windowed = !p.spawnWindow && !p.birthWindow && p.countVariation > 0
@@ -271,12 +276,16 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
     }
     vector.applyQuaternion(quaternion)
     if (pose) vector.applyQuaternion(birthRotation)
-    motion.set([vector.x, vector.y, vector.z, p.speed + p.speedVariation * hash(i)], i * 4)
+    const speed = p.birthSpeed ? sampleParticleLine(p.birthSpeed, born) : p.speed
+    motion.set([vector.x, vector.y, vector.z, speed + p.speedVariation * hash(i)], i * 4)
+    // Sample the signed property amplitude before the independent birth multiplier.
+    const variation = p.rotationVariationJitter === undefined ? p.rotationVariation
+      : p.rotationVariation + (2 * hash(i + 0.125) - 1) * p.rotationVariationJitter
     state.set([
       born,
       p.life + p.lifeVariation * hash(i),
       (p.size[0] + p.sizeVariation[0] * hash(i)) * (free?.[i].size[0] ?? nested?.sizeMultiplier(i, 0) ?? 1),
-      p.rotation + p.rotationVariation * hash(i),
+      p.rotation + variation * hash(i),
     ], i * 4)
     let spinValue = p.spinVariation === undefined
       ? p.spin * hash(i)
@@ -285,6 +294,9 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
     spin[i] = spinValue
     sizeY[i] = (p.size[1] + p.sizeVariation[1] * hash(i)) * (free?.[i].size[1] ?? nested?.sizeMultiplier(i, 1) ?? 1)
     if (windColumns) windColumns[i] = Math.floor(hash(i + 0.73) * windNoiseSize)
+    // The table has only 59 columns. Keep its legacy lookup and draw
+    // the ordered wind's backward probability separately on [0, 100).
+    if (windPercent) windPercent[i] = Math.floor(hash(i + 0.37) * 100)
     if (tint && p.birthTint) tint.set(p.birthTint.map(channel => Math.trunc(sampleParticleLine(channel, hash(i + 0.31)) * 255) / 255), i * 4)
     frame[i] = p.randomFrameOnStart ? Math.floor(hash(i + 0.25) * p.frames.length) : 0
   }
@@ -299,6 +311,7 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
   geometry.setAttribute('aSizeY', new THREE.InstancedBufferAttribute(sizeY, 1))
   geometry.setAttribute('aFrame', new THREE.InstancedBufferAttribute(frame, 1))
   if (windColumns) geometry.setAttribute('aWindColumn', new THREE.InstancedBufferAttribute(windColumns, 1))
+  if (windPercent) geometry.setAttribute('aWindPercent', new THREE.InstancedBufferAttribute(windPercent, 1))
   if (tint) geometry.setAttribute('aBirthTint', new THREE.InstancedBufferAttribute(tint, 4))
   geometry.instanceCount = instances
   if (nested) geometry.setAttribute('aNestedParent', new THREE.InstancedBufferAttribute(nested.childPath, 3))

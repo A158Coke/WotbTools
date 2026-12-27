@@ -112,7 +112,7 @@ function hasRibbonAlpha(mesh) {
   return false
 }
 
-export function comparePixels(renderer, view, camera, label, layers, times, { jointHead = false, opposite = false } = {}) {
+export function comparePixels(renderer, view, camera, label, layers, times, { jointHead = false, opposite = false, distance = 0 } = {}) {
   const gl = renderer.getContext()
   function frame(t, enabled) {
     view.host.show(t)
@@ -129,6 +129,7 @@ export function comparePixels(renderer, view, camera, label, layers, times, { jo
     view.scene.updateMatrixWorld(true)
     const point = focus()
     const eye = opposite ? new THREE.Vector3(-.6, .4, -1.2) : new THREE.Vector3(.6, .4, 1.2)
+    if (distance) eye.setLength(distance)
     const lod = layers[0].material.uniforms?.uLodMask?.value.toArray()
     const level = lod?.indexOf(1) ?? -1
     if (level > 0) eye.setLength(layers[0].material.uniforms.uLodDistances.value.getComponent(level - 1) + eye.length())

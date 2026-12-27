@@ -23,15 +23,16 @@ const SHAPES: ReadonlySet<string> = new Set(['point', 'disc', 'ring', 'rect', 's
 
 export function curve(keys: unknown, high = Infinity, low = 0): keys is Pair[] {
   return Array.isArray(keys) && keys.length >= 1 && keys.length <= CURVE_KEYS
-    && keys.every(key => pair(key) && key[0] >= 0 && key[1] >= low && key[1] <= high
-      && keys.every((next, i) => i === 0 || next[0] > keys[i - 1][0]))
+    && keys.every((key, i) => pair(key) && key[0] >= 0 && key[1] >= low && key[1] <= high
+      && (i === 0 || key[0] > keys[i - 1][0]))
 }
 
-export function frequencyWind(value: unknown): value is FrequencyWind {
+export function frequencyWind(value: unknown, ordered = false): value is FrequencyWind {
   const w = value as FrequencyWind | undefined
   return !!w && triple(w.direction) && pair(w.window) && 0 <= w.window[0] && w.window[0] < w.window[1]
     && finite(w.power) && finite(w.bias) && finite(w.frequency)
-    && (w.frequency > 0 || (finite(w.turbulence) && w.turbulence > 0))
+    && (ordered ? orderedWind(w) : w.turbulenceSegments === undefined
+      && (w.frequency > 0 || (finite(w.turbulence) && w.turbulence > 0)))
     && (w.turbulence === undefined || (finite(w.turbulence) && w.turbulence >= 0 && w.turbulence <= 100))
     && (w.turbulenceFrequency === undefined || (finite(w.turbulenceFrequency) && w.turbulenceFrequency >= 0))
     && (w.backward === undefined || (Number.isSafeInteger(w.backward) && w.backward >= 0 && w.backward <= 100))
@@ -136,15 +137,15 @@ export function nestedRateCounts(data: unknown) {
 
 // Counts on a curved layer bound its control points. They must never
 // silently replace the authored curves as constant emission rates.
-function boundedRate(curve: unknown, limit: number) {
+function boundedRate(curve: unknown, limit: number, minValue = 0, minControl = -limit) {
   if (!validAlphaSegments(curve)) return false
   return curve.keys.every(([time, value, outgoing, incoming], i, keys) => {
-    if (value < 0 || value > limit) return false
+    if (value < minValue || value > limit) return false
     const next = keys[i + 1]
     if (!next) return true
     const span = next[0] - time
-    return span > 0 && Math.abs(value + span * outgoing / 3) <= limit
-      && Math.abs(next[1] - span * incoming / 3) <= limit
+    const a = value + span * outgoing / 3, b = next[1] - span * incoming / 3
+    return span > 0 && a >= minControl && a <= limit && b >= minControl && b <= limit
   })
 }
 
@@ -153,13 +154,25 @@ function validRateWindow(p: AmbientParticles) {
   const window = p.birthWindow
   return pair(window) && window[0] === 0 && window[1] >= 1 / 60 && window[1] <= 1024
     && window[1] * (p.count + p.countVariation) <= MAX_EMITTER_INSTANCES
-    && p.repeatCount === 1 && !p.prewarm && !p.spawnWindow && !p.layerLoop && !p.mapSingleCycle
+    && (p.repeatCount === 1 || p.clearOnRestart === true)
+    && !p.prewarm && !p.spawnWindow && !p.layerLoop && !p.mapSingleCycle
     && !p.socketStepPoses && !p.singleParticle && !p.parentBurst && !p.parentPath && !p.nestedSource
     && boundedRate(p.countSegments, p.count) && boundedRate(p.countVariationSegments, p.countVariation)
 }
 
-function supportsBirthTint(p: AmbientParticles) {
-  if (p.mapSingleCycle || p.countSegments) return true
+function validClear(p: AmbientParticles) {
+  if (p.clearOnRestart === undefined) return true
+  if (p.clearOnRestart !== true || p.repeatCount !== undefined) return false
+  if (p.spawnWindow !== undefined) return p.birthWindow === undefined
+  const drag = p.constantForces?.[0]
+  if ([p.effectCues, p.forceCycle, p.wind, p.winds, p.frequencyWinds, p.simpleForce, p.particleGravity]
+    .some(v => v !== undefined)) return false
+  return !!p.countSegments && !!p.birthWindow
+    && p.duration <= 1024 && p.constantForces?.length === 1 && drag?.mode === 1 && drag.window[0] === 0
+    && p.birthWindow[1] + p.life + p.lifeVariation <= Math.min(p.duration, drag.window[1])
+}
+
+function validWindCycle(p: AmbientParticles) {
   if (!p.frequencyWinds?.length || p.forceCycle !== p.duration || p.spawnWindow || p.repeatCount || p.countVariation) return false
   if (!p.birthWindow) return !p.layerLoop
   const loop = p.layerLoop
@@ -167,6 +180,56 @@ function supportsBirthTint(p: AmbientParticles) {
   return !!loop && !p.prewarm && start === 0 && end === loop.finish && end >= 1 / 60
     && loop.gap === 0 && loop.gapVariation === 0 && loop.activeVariation === 0 && !loop.startJitter
     && end * p.count <= MAX_EMITTER_INSTANCES && end + p.life + p.lifeVariation <= p.duration
+}
+
+function orderedWind(w: FrequencyWind) {
+  const amplitude = w.turbulenceSegments
+  if (w.frequency < 0 || !finite(w.turbulenceFrequency) || !finite(w.turbulence)
+      || !Number.isInteger(w.backward) || typeof w.velocityTurbulence !== 'boolean') return false
+  return amplitude === undefined || (w.turbulence === 0 && boundedRate(amplitude, 100, 0, 0)
+    && amplitude.keys.length <= 16 && amplitude.keys.every(k => k[0] <= 1))
+}
+
+function signedLifeCurve(value: unknown) {
+  return validAlphaSegments(value) && value.keys.length <= CURVE_KEYS && value.keys.at(-1)![0] <= 1
+    && boundedRate(value, 1e6, -1e6)
+}
+
+function validGravity(p: AmbientParticles) {
+  const stack = p.constantForces ?? []
+  const curves = stack.filter(f => f.gravitySegments !== undefined)
+  if (!curves.length) return true
+  const [gravity] = curves
+  return p.orderedWorldForces === 1 && curves.length === 1 && gravity.mode === 2
+    && stack.filter(f => f.mode === 2).length === 1 && gravity.power.every(v => v === 0)
+    && signedLifeCurve(gravity.gravitySegments)
+}
+
+function validOrderedClock(p: AmbientParticles) {
+  if ([p.wind, p.winds, p.simpleForce, p.particleGravity, p.overLifeForce, p.turbulenceCurve,
+    p.socketBirthPoses, p.socketStepPoses, p.effectCues].some(v => v !== undefined) || p.prewarm) return false
+  if (p.countSegments) return p.forceCycle === undefined
+  return !!p.layerLoop && validWindCycle(p) && p.duration <= 1024
+    && p.count * (p.life + p.lifeVariation) <= MAX_EMITTER_INSTANCES
+}
+
+function validSpeed(p: AmbientParticles, end: number) {
+  const birth = p.birthSpeed, velocity = p.velocitySegments
+  if (birth !== undefined && (!p.countSegments || !curve(birth) || birth[0][0] !== 0
+      || birth[0][1] !== p.speed || birth.at(-1)![0] > end)) return false
+  return velocity === undefined || (p.velocityOverLife === undefined && signedLifeCurve(velocity))
+}
+
+function validForceStack(p: AmbientParticles) {
+  if (!validGravity(p)) return false
+  if (p.orderedWorldForces === undefined) return p.birthSpeed === undefined && p.velocitySegments === undefined
+  if (p.orderedWorldForces !== 1 || !p.constantForces?.length || !p.frequencyWinds?.length
+      || !pair(p.birthWindow) || !validOrderedClock(p)
+      || p.frequencyWinds.filter(w => w.turbulenceSegments).length > 1) return false
+  const [start, end] = p.birthWindow
+  const until = end + p.life + p.lifeVariation
+  return start === 0 && until <= p.duration && validSpeed(p, end)
+    && [...p.constantForces, ...p.frequencyWinds].every(f => f.window[0] === 0 && f.window[1] >= until)
 }
 
 export function particlesEntry(value: unknown): value is AmbientParticles {
@@ -188,6 +251,8 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && [p.count, p.life, p.radius, p.innerRadius, p.angleBase, p.angleVariation, p.range,
       p.speed, p.speedVariation, p.rotation, p.rotationVariation, p.spin,
       p.alpha, p.duration, p.offset].every(finite)
+    && (p.rotationVariationJitter === undefined || (finite(p.rotationVariationJitter) && p.rotationVariationJitter >= 0
+      && finite(Math.fround(Math.abs(p.rotation) + Math.abs(p.rotationVariation) + p.rotationVariationJitter))))
     && (p.count > 0 || p.distanceRate !== undefined) && p.life > 0 && p.radius >= 0 && p.innerRadius >= 0 && p.innerRadius <= p.radius
     && p.angleVariation >= 0 && p.range >= 0 && p.speed >= 0 && p.speedVariation >= 0
     && validEffectCues(p)
@@ -225,16 +290,16 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.overLifeForce === undefined || (p.nestedSource !== undefined && isOverLifeForce(p.overLifeForce)))
     && (p.frequencyWinds === undefined || (p.life + p.lifeVariation <= 6
       && Array.isArray(p.frequencyWinds) && p.frequencyWinds.length > 0 && p.frequencyWinds.length <= MAX_WINDS
-      && p.frequencyWinds.every(frequencyWind)))
-    && (p.birthTint === undefined || (supportsBirthTint(p) && Array.isArray(p.birthTint)
+      && p.frequencyWinds.every(w => frequencyWind(w, p.orderedWorldForces === 1))))
+    && validForceStack(p)
+    && (p.birthTint === undefined || ((p.mapSingleCycle || p.countSegments || validWindCycle(p)) && Array.isArray(p.birthTint)
       && p.birthTint.length === 4 && p.birthTint.every(keys => curve(keys, 1) && keys[keys.length - 1][0] <= 1)))
     && (p.particleGravity === undefined || (p.life + p.lifeVariation <= 6
       && curve(p.particleGravity, Infinity, -Infinity)))
     && (p.stretchVelocity === undefined || pair(p.stretchVelocity))
     && (p.birthWindow === undefined || (pair(p.birthWindow) && p.birthWindow[0] >= 0
       && p.birthWindow[1] > p.birthWindow[0] && p.birthWindow[1] <= p.duration))
-    && (p.clearOnRestart === undefined || (p.clearOnRestart === true && p.spawnWindow !== undefined
-      && p.birthWindow === undefined && p.repeatCount === undefined && p.duration > 0))
+    && validClear(p)
     && (p.spawnWindow === undefined || (pair(p.spawnWindow) && p.spawnWindow[0] >= 0
       && p.spawnWindow[1] > p.spawnWindow[0] && p.spawnWindow[1] <= p.duration
       && (p.socketBirthPoses !== undefined || p.spawnWindow[1] - p.spawnWindow[0] <= p.life + p.lifeVariation)))

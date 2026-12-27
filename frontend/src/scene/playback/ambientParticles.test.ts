@@ -27,6 +27,75 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('loops only explicitly cleared rate curves with no surviving particles', () => {
+    const row = entry({ ...base, wind: undefined, clearOnRestart: true, duration: 2, birthWindow: [0, .5],
+      constantForces: [{ mode: 1, power: [1, 1, 1], window: [0, 2] }],
+      countSegments: { keys: [[0, 60, 0, 0]], hold: [0] },
+      countVariationSegments: { keys: [[0, 0, 0, 0]], hold: [0] } })
+    expect(particlesEntry(row)).toBe(true)
+    const texture = new THREE.Texture()
+    const mat = makeParticleMaterial(row, texture, row.duration)
+    expect(mat.uniforms.uAuthoredBirths.value).toBe(2)
+    expect(mat.uniforms.uMapSingleCycle.value).toBe(1)
+    expect(mat.uniforms.uRepeatCount.value).toBe(0)
+    mat.uniforms.uFrameRects.value.dispose()
+    mat.dispose()
+    texture.dispose()
+    for (const bad of [{ life: .51 }, { repeatCount: 1 }, { clearOnRestart: undefined },
+      { prewarm: 1 }, { wind: base.wind }, { constantForces: [] }, { forceCycle: 2 }]) {
+      expect(particlesEntry({ ...row, ...bad })).toBe(false)
+    }
+  })
+
+  it('samples authored birth speeds, rejects incomplete stacks and preserves legacy opt-in', () => {
+    const force = { mode: 1, power: [.2, 1, 1], window: [0, 15] }
+    const signed = { keys: [[0, 1, 0, 0], [.5, -1, 0, 0]], hold: [1, 0] }
+    const gravity = { mode: 2, power: [0, 0, 0], window: [0, 15], gravitySegments: signed }
+    const wind = { window: [0, 15], direction: [.1, .1, .5], power: 0, frequency: 0, bias: 0,
+      turbulence: 0, turbulenceFrequency: 2, backward: 15, velocityTurbulence: true,
+      turbulenceSegments: { keys: [[0, .16, -4.4, -4.4], [.032, .016, 0, 0], [1, 0, 0, 0]], hold: [0, 0, 0] } }
+    const row = entry({ ...base, wind: undefined, orderedWorldForces: 1, frequencyWinds: [wind],
+      constantForces: [force, gravity], birthSpeed: [[0, 2], [.25, 1]], speed: 2, speedVariation: 0,
+      velocitySegments: signed, repeatCount: 1, birthWindow: [0, .25], duration: 2,
+      countSegments: { keys: [[0, 60, 0, 0]], hold: [0] },
+      countVariationSegments: { keys: [[0, 0, 0, 0]], hold: [0] } })
+    expect(particlesEntry(row)).toBe(true)
+    const { geometry } = buildParticleGeometry(row)
+    const motion = geometry.getAttribute('aMotion')
+    expect(motion.getW(0)).toBeCloseTo(2 - 4 / 60)
+    expect(motion.getW(motion.count - 1)).toBeCloseTo(1)
+    geometry.dispose()
+    const negative = { keys: [[0, .1, -2, 0], [1, 0, 0, 0]], hold: [0, 0] }
+    for (const invalid of [
+      { orderedWorldForces: undefined }, { orderedWorldForces: true }, { forceCycle: 2 },
+      { frequencyWinds: [wind, wind] }, { frequencyWinds: [{ ...wind, turbulenceSegments: negative }] },
+      { frequencyWinds: [{ ...wind, frequency: -1 }] }, { constantForces: [gravity, gravity] },
+      { constantForces: [{ ...force, window: [0, 1] }] }, { constantForces: [{ ...gravity, mode: 1 }] },
+      { constantForces: [{ ...gravity, power: [1, 0, 0] }] }, { simpleForce: {} },
+      { birthSpeed: [[.1, 2]] }, { birthSpeed: [[0, 3]] }, { birthSpeed: [[0, 2], [.35, 1]] },
+      { velocityOverLife: [[0, 1]] }, { velocitySegments: { keys: [[2, 0, 0, 0]], hold: [0] } },
+      { birthWindow: {} }, { duration: 1.5 }, { wind: base.wind },
+    ]) expect(particlesEntry({ ...row, ...invalid }), JSON.stringify(invalid)).toBe(false)
+    const cycle = { ...row, countSegments: undefined, countVariationSegments: undefined,
+      birthSpeed: undefined, repeatCount: undefined, forceCycle: 2,
+      layerLoop: { finish: .25, gap: 0, gapVariation: 0, activeVariation: 0 } }
+    expect(particlesEntry(cycle)).toBe(true)
+    expect(particlesEntry({ ...cycle, birthSpeed: row.birthSpeed })).toBe(false)
+
+    // Percentiles on both sides of the 15% threshold for one fixed column.
+    const instances = new Float32Array(8192)
+    const first = buildParticleGeometry(row, instances).geometry
+    const again = buildParticleGeometry(row, instances).geometry
+    const percent = first.getAttribute('aWindPercent')
+    expect(percent.array).toEqual(again.getAttribute('aWindPercent').array)
+    expect(new Set(percent.array)).toEqual(new Set(Array.from({ length: 100 }, (_, i) => i)))
+    const sameColumn = Array.from(percent.array).filter((_, i) => first.getAttribute('aWindColumn').getX(i) === 7)
+    expect(sameColumn.some(n => n >= 85)).toBe(true)
+    expect(sameColumn.some(n => n < 85)).toBe(true)
+    first.dispose()
+    again.dispose()
+  })
+
   it('integrates paired rate curves on completed emitter ticks and keeps the burst finite', async () => {
     const end = 0.3499999940395355
     const row = entry({ ...base, birthTint: Array.from({ length: 4 }, () => [[0, 1]]), repeatCount: 1, offset: 7.267, birthWindow: [0, end], count: 70, countVariation: 30,
@@ -598,6 +667,7 @@ describe('scene-add particle effects', () => {
     const first = buildParticleGeometry(burst).geometry
     const second = buildParticleGeometry(burst).geometry
     const columns = first.getAttribute('aWindColumn')
+    expect(first.getAttribute('aWindPercent')).toBeUndefined()
     const tint = first.getAttribute('aBirthTint')
     expect(columns.array).toEqual(second.getAttribute('aWindColumn').array)
     expect(tint.array).toEqual(second.getAttribute('aBirthTint').array)
@@ -1002,4 +1072,29 @@ describe('scene-add particle effects', () => {
     expect(disposeWind).not.toHaveBeenCalled()
     disposeWind.mockRestore()
   })
+})
+
+it('samples signed rotation variation independently from the birth multiplier and preserves legacy draws', async () => {
+  const { hash } = await import('./attachmentParticleBirths.js')
+  const jitter = 35 * Math.PI / 180
+  const row = entry({ ...base, count: 10, life: 1, lifeVariation: 0, wind: undefined,
+    spawnWindow: [0, 0.4], repeatCount: 1, rotationVariation: 0, rotationVariationJitter: jitter })
+  expect(particlesEntry(row)).toBe(true)
+  for (const invalid of [-1, '35', null, NaN, Infinity, Number.MAX_VALUE]) {
+    expect(particlesEntry({ ...row, rotationVariationJitter: invalid })).toBe(false)
+  }
+  function rotations(p: Entry) {
+    const { geometry } = buildParticleGeometry(p)
+    const state = geometry.getAttribute('aState')
+    const values = Array.from({ length: state.count }, (_, i) => state.getW(i))
+    geometry.dispose()
+    return values
+  }
+  const expected = [0, 1, 2, 3].map(i => Math.fround((2 * hash(i + 0.125) - 1) * jitter * hash(i)))
+  expect(rotations(row)).toEqual(expected)
+  expect(rotations({ ...row })).toEqual(expected)
+  const legacy = { ...row, rotation: 0.2, rotationVariation: -0.3, rotationVariationJitter: undefined }
+  expect(rotations(legacy)).toEqual([0, 1, 2, 3].map(i => Math.fround(0.2 - 0.3 * hash(i))))
+  expect(rotations({ ...legacy, rotationVariationJitter: jitter })).toEqual([0, 1, 2, 3]
+    .map(i => Math.fround(0.2 + (-0.3 + (2 * hash(i + 0.125) - 1) * jitter) * hash(i))))
 })

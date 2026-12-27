@@ -175,6 +175,14 @@ export function verifyRateBirths(renderer, view, camera, label, rows) {
         renderer.setSize(4 * size.x, 4 * size.y, false)
         report.detail = read()
         Object.assign(report, probeOcclusion(view.scene, mesh, read, times, report.detail))
+        if (row.orderedWorldForces && report.isolated.unchanged?.length) {
+          // Fast particles can leave the close-up even without any occluder.
+          // Keep both original measurements and compare the same instants
+          // from farther away. Probe the first burst separately as well.
+          report.wide = comparePixels(renderer, view, camera, label, [mesh], times, { distance: 32 })
+          const early = row.offset + born[0] / 60 + Math.min(1 / 60, state.getY(0) / 3)
+          report.early = read(new Map([[early, () => mesh.getWorldPosition(new THREE.Vector3())]]))
+        }
       }
       return report
     } finally {

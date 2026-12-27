@@ -73,8 +73,11 @@ export function isSoftParticleActive(material: THREE.ShaderMaterial) {
   const duration = clockValue(uniforms.uDuration)
   const repeats = clockValue(uniforms.uRepeatCount)
   if (repeats > 0 && elapsed >= duration * repeats) return false
-  if (elapsed >= (userData.mapSoftDepthEnd ?? Infinity)) return false
   const phase = effectPhase(elapsed, duration, Boolean(defines?.PLAY_ONCE))
+  // Cleared birth tables restart with the shader's effect phase. One-shot
+  // tables keep their absolute cutoff even when no repeat count is set.
+  const birthTime = clockValue(uniforms.uAuthoredBirths) > 1.5 ? phase : elapsed
+  if (birthTime >= (userData.mapSoftDepthEnd ?? Infinity)) return false
   const active = softClocks.get(material)
   if (active) return active(phase)
   return spriteSoftDepthActive(uniforms, defines, phase, duration)
