@@ -1,4 +1,5 @@
 import { curveValue, validAlphaSegments, type AlphaSegments } from './attachmentAlphaCurve.js'
+import { particleHz as hz, firstTickAfter as after, ticksUntil as death, stillAlive } from './particleTicks.js'
 import { hash } from './attachmentParticleBirths.js'
 
 export interface Property {
@@ -21,26 +22,6 @@ export interface ParticleWindow {
   duration: number
 }
 
-const hz = 60
-// Multiplication is only an estimate. Compare in the same units as the
-// update loop so 123 / 60 is still exactly the start, and 249 / 60
-// retires a 4.15 s particle, without swallowing adjacent float values.
-function after(seconds: number) {
-  const tick = Math.round(seconds * hz)
-  return tick / hz > seconds ? tick : tick + 1
-}
-
-function death(seconds: number) {
-  const tick = Math.round(seconds * hz)
-  return tick / hz >= seconds ? tick : tick + 1
-}
-
-function stillAlive(phase: number, born: number, age: number, life: number) {
-  const retired = born + death(life)
-  // At exact ticks compare integral tick indices. Between ticks retain
-  // the continuous lifetime cutoff used for interpolation.
-  return phase < retired / hz && (phase <= (retired - 1) / hz || age < life)
-}
 export const vector = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every(Number.isFinite)
 export const curves = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every(validAlphaSegments)
 
@@ -157,7 +138,7 @@ export function createParticleBirthClock(p: ParticleWindow, m: BirthTimeline) {
     result.index = index
     result.age = phase - tick / hz
     result.life = lifeAt(index)
-    return result.age >= 0 && stillAlive(phase, tick, result.age, result.life) ? result : null
+    return result.age >= 0 && stillAlive(phase, tick, result.life) ? result : null
   }
 }
 

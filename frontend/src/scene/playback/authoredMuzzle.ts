@@ -114,7 +114,8 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
         presets.set(path, { ...effects, end, complete, spare: [] })
         for (const cb of callbacks) {
           if (signal.aborted) break
-          cb()
+          // One detached owner must not prevent another from restoring its shots.
+          try { cb() } catch { /* Keep the preset available to the remaining owners. */ }
         }
         if (!signal.aborted) invalidate()
       } catch {
@@ -122,23 +123,29 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
           disposeObject3D(gltf.scene)
           gltf = null
         }
-        presets.delete(path)
-        /* Legacy datasets and unavailable presets retain the generic effect. */
+        // Only pending work belongs to this request. A later replay may
+        // already have published another preset at the same path.
       } finally {
         if (pending.get(path) === callbacks) pending.delete(path)
       }
     })()
   }
 
-  function canSpawn(path: string, elapsed: number) {
+  // Compare absolute deadlines. Subtracting a late fire time can turn
+  // the exact end of a 150 ms effect into a still-live 149.999... ms age.
+  function live(preset: Preset, start: number, time: number) {
+    return time >= start && time < start + preset.end
+  }
+
+  function canSpawn(path: string, start: number, time: number) {
     const preset = presets.get(path)
-    return !!preset && elapsed >= 0 && elapsed < preset.end
+    return !!preset && live(preset, start, time)
   }
 
   function spawn(path: string, shotId: number, start: number, time: number, position: THREE.Vector3, forward: THREE.Vector3, upAxis?: THREE.Vector3) {
     const scene = getScene()
     const preset = presets.get(path)
-    if (!scene || !preset || time < start || time - start >= preset.end) return false
+    if (!scene || !preset || !live(preset, start, time)) return false
     if (active.has(shotId)) return preset.complete
     const instance = instanceFor(preset)
     instance.group.position.copy(position)
@@ -161,13 +168,12 @@ export function createAuthoredMuzzle(getScene: () => THREE.Scene | null, invalid
   }
   function update(time: number) {
     for (const [shotId, entry] of active) {
-      const age = time - entry.start
-      if (age < 0 || age >= entry.preset.end) {
+      if (!live(entry.preset, entry.start, time)) {
         retire(entry)
         active.delete(shotId)
         continue
       }
-      for (const material of entry.instance.materials) material.uniforms.uTime.value = age
+      for (const material of entry.instance.materials) material.uniforms.uTime.value = time - entry.start
     }
   }
   function clear() {

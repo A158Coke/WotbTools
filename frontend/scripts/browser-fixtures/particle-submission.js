@@ -46,7 +46,7 @@ export function measureParticleLayers(model, map) {
   const sprites = { expected: 0, built: 0, hidden: 0, submitted: 0 }
   const meshes = { ...sprites }
   const pulses = []
-  const timelines = [], timedSprites = [], effects = []
+  const timelines = [], timedSprites = [], effects = [], droppedCurves = []
   const counts = { expected: 0, built: 0, hidden: 0, submitted: 0, nested: 0, children: 0, invalid: 0 }
   const matches = map?.matches ?? (() => true)
   function observePlanes(group, totals, entries, timed) {
@@ -55,6 +55,8 @@ export function measureParticleLayers(model, map) {
     let entryIndex = 0, nextSlot = 0
     for (const [index, mesh] of group.children.entries()) {
       observeMesh(mesh, totals)
+      const dropped = mesh.material.userData.curveBudgetDropped
+      if (dropped?.length) droppedCurves.push({ group: group.parent?.name, index, fields: dropped })
       if (mesh.material.defines.SINGLE_LOOP && !hidden(mesh)) pulses.push(mesh)
       if (index === nextSlot && entryIndex < entries.length) {
         nextSlot += meshLayer ? slotCount(entries[entryIndex]) : 1
@@ -95,7 +97,7 @@ export function measureParticleLayers(model, map) {
   }
   if (map) collect(model)
   else model.traverse(collect)
-  return { rates: counts, sprites, meshes, pulses, timelines, timedSprites, effects }
+  return { rates: counts, sprites, meshes, pulses, timelines, timedSprites, effects, droppedCurves }
 }
 
 // Isolate actual nested draws from simultaneous body animation and other

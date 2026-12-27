@@ -1,3 +1,5 @@
+import { completedTicks, firstTickAfter, particleHz as stepsPerSecond } from './particleTicks.js'
+
 export interface MapParticleLoop {
   finish: number
   gap: number
@@ -17,11 +19,9 @@ export function isMapParticleLoop(raw: unknown, duration: number): raw is MapPar
       && Number.isFinite(loop.startJitter[1]) && loop.startJitter[1] > 0))
 }
 
-const stepsPerSecond = 60
-
 export function mapParticleLoopCycle(duration: number): number {
   // The effect restarts on the first simulation step strictly after its duration.
-  return (Math.floor(duration * stepsPerSecond) + 1) / stepsPerSecond
+  return firstTickAfter(duration) / stepsPerSecond
 }
 
 export function mapParticleLoopBirths(
@@ -29,7 +29,7 @@ export function mapParticleLoopBirths(
   limit: number, random: (index: number) => number,
 ): number[] | null {
   const births: number[] = []
-  const last = Math.floor(loop.finish * stepsPerSecond)
+  const last = completedTicks(loop.finish)
   let startFrame = 0
   let start = window[0]
   let end = window[1]

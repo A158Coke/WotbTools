@@ -191,9 +191,11 @@ function validPath(p: Stripe, path: boolean) {
 export function stripePlan(data: Record<string, unknown>) {
   const legacy = Array.isArray(data.attachmentStripes) ? data.attachmentStripes : []
   const rows = legacy.filter((entry): entry is Stripe => isStripe(entry, false))
+  const invalid = data.attachmentStripes !== undefined && !Array.isArray(data.attachmentStripes)
+    ? 1 : legacy.length - rows.length
   const envelope = data.wotbPathStripes as { schema?: number; layers?: unknown[] } | undefined
-  if (envelope === undefined) return { rows, invalid: 0 }
-  if (envelope?.schema !== 1 || !Array.isArray(envelope.layers) || !envelope.layers.length) return { rows, invalid: 1 }
+  if (envelope === undefined) return { rows, invalid }
+  if (envelope?.schema !== 1 || !Array.isArray(envelope.layers) || !envelope.layers.length) return { rows, invalid: invalid + 1 }
   const accepted = envelope.layers.filter((entry): entry is Stripe => isStripe(entry, true))
   for (const row of accepted) {
     if (!row.flight) {
@@ -205,7 +207,7 @@ export function stripePlan(data: Record<string, unknown>) {
     const parentPath = flightPath(parents[0], forces, row.flightIndex!).map(v => v.sub(origin).toArray())
     rows.push({ ...row, parentPath })
   }
-  return { rows, invalid: envelope.layers.length - accepted.length }
+  return { rows, invalid: invalid + envelope.layers.length - accepted.length }
 }
 
 export function makeMaterial(p: Stripe, texture: THREE.Texture, noise: THREE.Texture | null) {

@@ -306,6 +306,17 @@ it('renders a consolidated preset once and includes browser-only limitations', a
   }
 })
 
+it('requires a birth observation for every layer even when another layer has many samples', async () => {
+  const { root, candidate } = fixture({ battle: { scene: 0 }, shoot: { scene: 1 } })
+  for (const key of ['meshBirths', 'spriteBirths']) {
+    for (const other of [0, 1]) {
+      render.mockResolvedValueOnce({ partial: 0, noDraw: [], missingRates: [], nested: [], paths: [], history: [],
+        [key]: [{ layers: 2, checks: 7 + other, layerChecks: [7, other] }] })
+      expect((await verifyRollout(root, candidate, true)).status).toBe(other ? 'compatible' : 'review')
+    }
+  }
+})
+
 it('requires review for undeclared or unaccounted runtime limitations even with all draws present', async () => {
   const output = { partial: 1, noDraw: [], missingRates: [], nested: [], paths: [], history: [] }
   const partialScenes = [{ file: 'parts/next.glb', scene: 0, state: 'battle' }]

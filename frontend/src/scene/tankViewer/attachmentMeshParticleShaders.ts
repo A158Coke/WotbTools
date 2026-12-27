@@ -160,7 +160,10 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
 
       void main() {
         float elapsed = uTime - uOffset + uPrewarm;
-        if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || vLodActive < 0.5 || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)) discard;
+        if (vLodActive < 0.5) discard;
+        #if !SINGLE_LOOP
+          if (uTime < uOffset || (uStopAt >= 0.0 && uTime >= uStopAt) || (uRepeatCount > 0.0 && elapsed >= uDuration * uRepeatCount)) discard;
+        #endif
         #if PLAY_ONCE
           float phase = elapsed;
         #else
@@ -188,9 +191,8 @@ export const attachmentMeshParticleFragment = (blend: ParticleBlend) => `
           if (age < 0.0 || age >= particleLife) discard;
           float count = 1.0;
         #elif SINGLE_LOOP
-          float birth = singlePulse(phase).x;
-          float age = phase - birth;
-          if (age < 0.0 || age >= particleLife || birth > uPulse.w) discard;
+          float age = uPulseSample.x;
+          if (age < 0.0) discard;
           float count = 1.0;
         #elif SINGLE_MESH_PARTICLE
           if (phase < uTiming.x) discard;

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { completedTicks, particleHz, ticksUntil } from './particleTicks.js'
 import { applyParticleWind, windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
 import { curveValue, type AlphaSegments } from './attachmentAlphaCurve.js'
 import type { AmbientParticles } from './ambientParticles.js'
@@ -26,12 +27,14 @@ export function hash(n: number) {
 }
 
 function singleBirths(p: Partial<Pick<AmbientParticles, 'singleReplenish' | 'life'>>, start: number, end: number, limit: number) {
-  const first = start + 1 / 60
-  if (first > end) return []
-  if (!p.singleReplenish || !p.life) return [first]
-  const spacing = Math.ceil(p.life * 60) / 60
-  const count = Math.floor((end - first) / spacing) + 1
-  return count <= limit ? Array.from({ length: count }, (_, index) => first + index * spacing) : null
+  const last = completedTicks(end, start)
+  if (last < 1) return []
+  if (limit < 1) return null
+  if (!p.singleReplenish || !p.life) return [start + 1 / particleHz]
+  const stride = ticksUntil(p.life)
+  const count = Math.floor((last - 1) / stride) + 1
+  if (!Number.isSafeInteger(count) || count > limit) return null
+  return Array.from({ length: count }, (_, index) => start + (1 + index * stride) / particleHz)
 }
 
 function distanceBirths(path: Vec3[], rate: number, limit: number) {
@@ -58,7 +61,7 @@ export function mapBurstBirths(p: Pick<AmbientParticles, 'birthWindow' | 'count'
   if (p.singleParticle) return singleBirths(p, start, end, limit)
   if (Math.floor(p.count * (end - start)) > limit) return null
   const births: number[] = []
-  const steps = Math.ceil((end - start) * 60)
+  const steps = ticksUntil(end, start)
   // A stalled or malicious asset cannot spend an unbounded number of simulation steps.
   if (!Number.isSafeInteger(steps) || steps > 60 * 1024) return null
   let pending = 0
@@ -81,7 +84,7 @@ type Flight = { at: number; life: number; position: Vec3; velocity: Vec3; size: 
 type Force = { kind: 'drag' | 'grav'; power: Vec3; window: Pair } | ({ kind: 'wind' } & FrequencyWind)
 export type ParentBurst = { sameTick?: true; parents: Flight[]; scale?: [AlphaSegments, AlphaSegments]; forces: Force[] }
 
-const dt = 1 / 60
+const dt = 1 / particleHz
 const zero = new THREE.Vector3()
 
 // The source survives at its last valid position after the parent is retired.
@@ -92,8 +95,8 @@ export function flightPath(flight: Flight, forces: Force[], index: number) {
   const seed = Math.floor(hash(index + .73) * windNoiseSize)
   const state = { position, speed: velocity, seed }
   const samples = [position.clone()]
-  for (let step = 1; step < Math.ceil(flight.life * 60); step++) {
-    const age = step * dt, time = flight.at + age
+  for (let step = 1, end = ticksUntil(flight.life); step < end; step++) {
+    const age = step / particleHz, time = flight.at + age
     const phase = age / flight.life
     position.addScaledVector(velocity, dt)
     for (const f of forces) {
@@ -111,41 +114,52 @@ export function flightPath(flight: Flight, forces: Force[], index: number) {
   return samples
 }
 
-export function planBurst(p: AmbientParticles, limit: number) {
+type BurstInput = Parameters<typeof mapBurstBirths>[0] & Pick<AmbientParticles, 'life' | 'lifeVariation' | 'parentBurst'>
+
+export function planBurst(p: BurstInput, limit: number) {
   const { parents, sameTick } = p.parentBurst!
-  // New groups appended during the parent update run later in that
-  // same iteration. Their first 60 Hz update sees the parent's age zero.
-  const relative = (age: number) => sameTick ? Math.max(0, age - dt) : age
+  if (p.singleParticle) return planSingleBurst(p, limit)
   const times = mapBurstBirths(p, Math.floor(limit / parents.length))
   if (!times?.length) return null
+  // A group appended during its parent update sees the parent's age zero.
+  const ages = sameTick ? times.map(age => Math.max(0, age - dt)) : times
   const rows: { parent: number; age: number }[] = []
   for (let parent = 0; parent < parents.length; parent++) {
-    if (!p.singleParticle) {
-      for (const age of times) rows.push({ parent, age: relative(age) })
-    } else {
-      // A single expires before it can be replaced. Use the same lifetime
-      // draw as aState.y, including when a short-lived child is replenished.
-      let age = times[0]
-      while (age <= p.birthWindow![1]) {
-        if (rows.length >= limit) return null
-        const life = p.life + p.lifeVariation * hash(rows.length)
-        rows.push({ parent, age: relative(age) })
-        age += Math.ceil(life * 60) * dt
-      }
+    for (const age of ages) rows.push({ parent, age })
+  }
+  return rows
+}
+
+// A single expires before it can be replaced. Use the same lifetime
+// draw as aState.y, including when a short-lived child is replenished.
+function planSingleBurst(p: BurstInput, limit: number) {
+  const { parents, sameTick } = p.parentBurst!
+  const rows: { parent: number; age: number }[] = []
+  const [start, end] = p.birthWindow!
+  const last = completedTicks(end, start)
+  if (last < 1) return null
+  const shift = sameTick ? 1 : 0
+  for (let parent = 0; parent < parents.length; parent++) {
+    let tick = 1
+    while (tick <= last) {
+      if (rows.length >= limit) return null
+      const life = p.life + p.lifeVariation * hash(rows.length)
+      rows.push({ parent, age: start + (tick - shift) / particleHz })
+      tick += ticksUntil(life)
     }
   }
   return rows
 }
 
-export function prepareBurst(p: AmbientParticles, rows: NonNullable<ReturnType<typeof planBurst>>) {
+export function prepareBurst(p: Pick<AmbientParticles, 'position' | 'parentBurst'>, rows: NonNullable<ReturnType<typeof planBurst>>) {
   const { parents, forces, scale } = p.parentBurst!
   const paths = parents.map((parent, i) => flightPath(parent, forces, i))
   const origin = new THREE.Vector3(...p.position)
   return rows.map(({ parent, age }) => {
     const source = parents[parent], path = paths[parent]
-    const frame = p.parentBurst!.sameTick ? Math.round(age * 60) : Math.floor(age * 60)
+    const frame = p.parentBurst!.sameTick ? Math.round(age * particleHz) : completedTicks(age)
     const step = Math.min(frame, path.length - 1)
-    const phase = step * dt / source.life
+    const phase = (step / particleHz) / source.life
     const position = path[step].clone().sub(origin)
     const size = source.size.map((v, i) => scale ? v * curveValue(scale[i], phase) : v)
     return { at: source.at + age, pose: [...position.toArray(), ...source.basis], size }

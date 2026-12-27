@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { sampleHeightBlend } from './shader-check-height-blend.js'
-import { sampleParticleDepth, verifyClearedBurst } from './shader-check-particle-depth.js'
+import { sampleParticleDepth, verifyClearedBurst, verifyPulseSteps } from './shader-check-particle-depth.js'
 import {
   makeLightmappedMaterial, makeBlendLayerMaterial, makeSkyMaterial,
   makeBillboardMaterial, makeBlendByAngleMaterial, makeSpeedtreeStaticMaterial, makeWaterMaterial,
@@ -457,6 +457,8 @@ ambientScene.add(spriteMesh, flowSpriteMesh, curveSpriteMesh, particleMesh)
   logRenderer.render(waterLogScene, camera)
   built.push('water(ULTRA WRO, logdepth)')
   const particleDepth = [sampleParticleDepth(renderer), sampleParticleDepth(logRenderer)]
+  const pulseChecks = verifyPulseSteps(renderer) + verifyPulseSteps(logRenderer)
+  built.push('single-pulse depth and pixels (' + pulseChecks + ')')
   verifyClearedBurst(renderer)
   verifyClearedBurst(logRenderer)
   built.push('clear-on-restart', 'clear-on-restart(logdepth)')

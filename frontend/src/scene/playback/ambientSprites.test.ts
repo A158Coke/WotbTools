@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { disposeObject3D } from '../materialDispose.js'
 import { isSoftParticleActive } from '../particleDepth.js'
+import { setupParticleEffects } from '../tankViewer/cosmeticParticles.js'
 import { buildAmbientSprites, makeSpriteMaterial } from './ambientSprites.js'
 
 type Sprite = Parameters<typeof makeSpriteMaterial>[0]
@@ -281,10 +282,39 @@ describe('scene-add sprite effects', () => {
     // both optional alpha tables fall back to scalar alpha while the 64-key
     // size curves and the 8-frame atlas are retained.
     expect(material.userData.curveBudgetDropped).toEqual(['frameSpeed', 'alphaSegments'])
+    const parser = { getDependency: async (_type: string, _index: number) => new THREE.Texture() } as Parameters<typeof setupParticleEffects>[1]
+    const effects = await setupParticleEffects(scene, parser)
+    expect(effects?.partial).toBe(true)
+    expect(effects?.roots[0].children).toHaveLength(1)
+    disposeObject3D(scene)
     expect(material.defines.SIZE_KEYS).toBe(8)
     expect(material.uniforms.uSizeRampX.value).toHaveLength(64)
     expect(material.defines.ALPHA_SEGMENTS).toBe(0)
     expect(material.defines.FRAME_SPEED_KEYS).toBe(0)
+  })
+
+  it('retains Minigun alpha and hold flags in the compact size variant without truncating longer ramps', async () => {
+    const keys = Array.from({ length: 59 }, (_, i) => [i / 58, i / 59, 0, 0])
+    const hold = keys.map((_, i) => i % 2)
+    const scene = new THREE.Group()
+    scene.userData.ambientSprites = [6, 8, 9].map(count => ({
+      ...sprite, sizeRamp: [keys.slice(0, count), keys.slice(0, 1)],
+      colorRamp: [[0, 1, 1, 1]], alphaSegments: { keys, hold },
+    }))
+    const { materials } = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(materials).toHaveLength(3)
+    for (const [i, material] of materials.slice(0, 2).entries()) {
+      expect(material.userData.curveBudgetDropped).toBeUndefined()
+      expect(material.uniforms.uSizeRampX.value).toHaveLength(8)
+      expect(material.uniforms.uSizeRampXCount.value).toBe(i ? 8 : 6)
+      expect(material.uniforms.uSizeRampYCount.value).toBe(1)
+      expect(material.vertexShader).toContain('uSizeRampY[8]')
+      expect(material.uniforms.uSegmentAlpha.value.map((v: THREE.Vector4) => v.toArray())).toEqual(keys)
+      expect(material.uniforms.uSegmentHold.value).toEqual(hold)
+    }
+    expect(materials[2].userData.curveBudgetDropped).toEqual(['alphaSegments'])
+    expect(materials[2].uniforms.uSizeRampXCount.value).toBe(9)
+    expect(materials[2].uniforms.uSizeRampX.value).toHaveLength(64)
   })
 
   it('counts segmented-alpha hold rows conservatively at the budget boundary', async () => {
@@ -372,4 +402,19 @@ describe('scene-add sprite effects', () => {
     disposeObject3D(scene)
     expect(dispose7).toHaveBeenCalledTimes(1)
   })
+})
+
+it('samples legacy sprite displacement on the prewarmed clock even with an omitted offset', async () => {
+  const scene = new THREE.Group()
+  scene.userData.ambientSprites = [{ ...sprite, duration: 2, end: 2, prewarm: .75,
+    follow: { step: .5, keys: [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0], [4, 0, 0]] } }]
+  const { materials, group } = await buildAmbientSprites({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+  const valueAt = (time: number) => {
+    materials[0].uniforms.uTime.value = time
+    const node = group.children[0]
+    node.onBeforeRender(...([] as unknown as Parameters<typeof node.onBeforeRender>))
+    return materials[0].uniforms.uFollowOffset.value.x
+  }
+  expect([0, .25, 1.25, .25, 0].map(valueAt)).toEqual([1.5, 2, 0, 2, 1.5])
+  disposeObject3D(group)
 })

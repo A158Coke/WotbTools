@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { particleHz, ticksUntil } from './particleTicks.js'
 import { windNoise, windNoiseSize, type FrequencyWind } from '../particleWindNoise.js'
 import type { AmbientParticles } from './ambientParticles.js'
 
@@ -38,7 +39,7 @@ export interface NestedSource {
 
 type BirthPlan = (p: Pick<AmbientParticles, 'birthWindow' | 'count' | 'countVariation'>, limit: number) => number[] | null
 type Draw = (index: number) => number
-const STEP = 1 / 60
+const STEP = 1 / particleHz
 const MAX_PARENTS = 64
 const vector = (value: unknown, length: number): value is number[] =>
   Array.isArray(value) && value.length === length && value.every(Number.isFinite)
@@ -113,7 +114,7 @@ function cone(theta: number, phi: number, out: THREE.Vector3) {
 function makeParentPaths(p: AmbientParticles, parents: number[], draw: Draw) {
   const source = p.nestedSource!.source
   // A parent is deleted before the step which reaches its lifespan. Its last source remains available.
-  const samples = Math.ceil(source.life / STEP)
+  const samples = ticksUntil(source.life)
   const data = new Float32Array(samples * parents.length * 4)
   const random = (index: number, salt: number) => draw(index + salt / 29)
   const basis = new THREE.Quaternion().fromArray(p.nestedSource!.basis ?? p.basis ?? [0, 0, 0, 1]).normalize()
@@ -130,7 +131,7 @@ function makeParentPaths(p: AmbientParticles, parents: number[], draw: Draw) {
     speed.applyQuaternion(emission).multiplyScalar(source.speed + source.speedVariation * random(index, 5))
     const seed = Math.floor(random(index, 6) * windNoiseSize)
     for (let step = 0; step < samples; step++) {
-      const age = step * STEP
+      const age = step / particleHz
       const phase = age / source.life
       if (step) {
         position.addScaledVector(speed, STEP * sampleParticleLine(source.velocity, phase))
