@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { NodeIO } from '@gltf-transform/core'
+import { verifyIgnoredActions } from './verify-ignored-actions.mjs'
 import { motionPoseSamples } from './verify-motion-cues.mjs'
 import {
   ATTACHMENT_STATES, attachmentInGarage, attachmentOptions, attachmentPartial, attachmentPreviewStates, cosmeticPath,
@@ -120,6 +121,10 @@ async function inspectPackage(files, readFile) {
       for (const [scene, { part, state }] of references) {
         const selected = json.scenes[scene ?? json.scene ?? 0]
         recordSupport(verified, selected.extras?.wotbPreviewSupport, part, state, file, scene ?? json.scene ?? 0)
+        for (const action of verifyIgnoredActions(selected.extras?.wotbPreviewSupport, readFile)) {
+          verified.ignoredActions ??= []
+          verified.ignoredActions.push({ file, scene, state, action })
+        }
         samples.push({ file, scene, part, state, clips: selected.extras?.wotbPreviewAnimations,
           motionPoses: motionPoseSamples(doc, selected) })
       }
@@ -249,7 +254,7 @@ export async function verifyRollout(baseline, candidate, browser = false) {
 
 function missingDraws(result) {
   return result && (result.noDraw.length || result.missingRates.length || result.missingLayers?.length
-    || [...result.nested, ...result.paths, ...(result.rateBirths ?? [])].some(row => !(row.samples > 0 && row.changed === row.samples))
+    || [...result.nested, ...result.paths, ...(result.rateBirths ?? []), ...(result.socketBursts ?? [])].some(row => !(row.samples > 0 && row.changed === row.samples))
     || [...(result.meshBirths ?? []), ...(result.spriteBirths ?? [])].some(row => !row.checks
       || row.layerChecks?.length !== row.layers || row.layerChecks?.some(count => !count))
     || result.history.some(row => !row.indices))

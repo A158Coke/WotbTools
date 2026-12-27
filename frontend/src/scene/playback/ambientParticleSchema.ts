@@ -1,3 +1,4 @@
+import { completedTicks, particleHz, ticksUntil } from './particleTicks.js'
 import { validEffectCues } from './mapEffectClock.js'
 import type { AmbientParticles } from './ambientParticles.js'
 import type { FrequencyWind } from '../particleWindNoise.js'
@@ -90,12 +91,23 @@ function validSocketForces(p: AmbientParticles) {
   return ticks < 2048 && Array.isArray(f.values) && f.values.length === ticks + 1 && f.values.every(triple)
 }
 
+function validSocketRate(p: AmbientParticles, [start, end]: Pair) {
+  if (p.orderedWorldForces === undefined) return p.countVariation > 0
+  if (start !== 0 || end < 1 / particleHz || end > 1024 || p.countVariation !== 0
+      || p.forceCycle !== undefined || p.birthSpeed !== undefined || p.ignoreWorldScale !== undefined
+      || (p.orientation ?? 1) !== 1) return false
+  const full = Math.floor(completedTicks(end) * p.count / particleHz)
+  // A fractional last step may carry a pose, but never an extra birth.
+  return full > 0 && full <= MAX_EMITTER_INSTANCES && (full + 1) / p.count > end
+}
+
 function validSocketSteps(p: AmbientParticles) {
   const window = p.birthWindow
   return p.socketStepPoses !== undefined && p.mapSingleCycle === true && p.repeatCount === 1 && pair(window)
-    && p.countVariation > 0 && !p.prewarm && !p.singleParticle
+    && !p.prewarm && !p.singleParticle && validSocketRate(p, window)
     && !p.nestedSource && !p.parentPath && !p.parentBurst && !p.socketBirthPoses
-    && validSocketPoses(p.socketStepPoses, Math.ceil((window[1] - window[0]) * 60))
+    && validSocketPoses(p.socketStepPoses, p.orderedWorldForces === 1
+      ? ticksUntil(window[1]) : Math.ceil((window[1] - window[0]) * particleHz))
 }
 
 function finiteParent(p: AmbientParticles) {
@@ -207,8 +219,8 @@ function validGravity(p: AmbientParticles) {
 
 function validOrderedClock(p: AmbientParticles) {
   if ([p.wind, p.winds, p.simpleForce, p.particleGravity, p.overLifeForce, p.turbulenceCurve,
-    p.socketBirthPoses, p.socketStepPoses, p.effectCues].some(v => v !== undefined) || p.prewarm) return false
-  if (p.countSegments) return p.forceCycle === undefined
+    p.socketBirthPoses, p.effectCues].some(v => v !== undefined) || p.prewarm) return false
+  if (p.countSegments || p.socketStepPoses) return p.forceCycle === undefined
   return !!p.layerLoop && validWindCycle(p) && p.duration <= 1024
     && p.count * (p.life + p.lifeVariation) <= MAX_EMITTER_INSTANCES
 }
@@ -223,13 +235,18 @@ function validSpeed(p: AmbientParticles, end: number) {
 function validForceStack(p: AmbientParticles) {
   if (!validGravity(p)) return false
   if (p.orderedWorldForces === undefined) return p.birthSpeed === undefined && p.velocitySegments === undefined
-  if (p.orderedWorldForces !== 1 || !p.constantForces?.length || !p.frequencyWinds?.length
+  if (p.orderedWorldForces !== 1 || !p.frequencyWinds?.length
       || !pair(p.birthWindow) || !validOrderedClock(p)
       || p.frequencyWinds.filter(w => w.turbulenceSegments).length > 1) return false
   const [start, end] = p.birthWindow
   const until = end + p.life + p.lifeVariation
+  if (!p.constantForces) {
+    const [wind] = p.frequencyWinds
+    if ((!p.socketStepPoses && !p.countSegments) || p.frequencyWinds.length !== 1
+        || !wind.velocityTurbulence || !(wind.turbulence || wind.turbulenceSegments)) return false
+  }
   return start === 0 && until <= p.duration && validSpeed(p, end)
-    && [...p.constantForces, ...p.frequencyWinds].every(f => f.window[0] === 0 && f.window[1] >= until)
+    && [...(p.constantForces ?? []), ...p.frequencyWinds].every(f => f.window[0] === 0 && f.window[1] >= until)
 }
 
 export function particlesEntry(value: unknown): value is AmbientParticles {

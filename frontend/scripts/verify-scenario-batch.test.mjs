@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { createScenarioTrace } from '../src/scene/playback/scenarioTrace.ts'
-import { compareScenario, eventTimes, hostCases } from './verify-scenario-batch.mjs'
+import { compareBoundCases, compareScenario, eventTimes, hostCases } from './verify-scenario-batch.mjs'
 
 const scene = 'a'.repeat(64)
 const event = (at, ordinal, commands) => ({ at, owner: 7, entry: 'custom', ordinal, commands, draws: [] })
@@ -37,4 +37,21 @@ it('picks a reproducible stress case per channel without masking malformed host 
   }
   expect(hostCases(data, source, probe).map(r => r.vehicle)).toEqual([2, 3])
   expect(() => hostCases(data, source, () => { throw new Error('malformed') })).toThrow('malformed')
+})
+
+it('keeps callback-only failures, recovered bindings and the exact missing observation distinct', () => {
+  const input = { effectsSha256: 'c'.repeat(64), scenes: { model: scene } }
+  const required = { kind: 'draw', owner: 7, entry: 'end', ordinal: 0, node: 'pick', n: 3 }
+  const missing = { ...trace, status: 'review', blocked: [{ reason: 'unobserved', required }] }
+  const cases = [trace, missing].map((result, i) => ({ result, file: 'model', owner: 7, inputs: i + 1 }))
+  const bound = [missing, trace].map((r, i) => ({ ...cases[i], result: { ...r, effectsSha256: input.effectsSha256 } }))
+  const read = value => compareBoundCases({ cases, bound: value }, input, createScenarioTrace)
+  const report = read(bound)
+  expect(report).toMatchObject({ total: 2, accepted: 1, rejected: 1,
+    callbacks: [{ inputs: 1, reason: 'unobserved', required }], resolved: [{ inputs: 2 }] })
+  expect(() => read(bound.slice(1))).toThrow()
+  expect(() => read(bound.toReversed())).toThrow(/Mismatched lifecycle case/)
+  const alter = patch => read([{ ...bound[0], result: { ...bound[0].result, ...patch } }, bound[1]])
+  expect(() => alter({ effectsSha256: 'b'.repeat(64) })).toThrow(/Changed lifecycle input/)
+  expect(() => alter({ until: 8 })).toThrow(/Mismatched horizon/)
 })

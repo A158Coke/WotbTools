@@ -82,3 +82,17 @@ it('probes turret poses from the binary track with an independent signed input s
   scene.extras.wotbAttachmentMotion = { cue: [] }
   expect(() => motionPoseSamples(doc, scene)).toThrow()
 })
+
+it('samples the idle from zero at its own activation deadline after a separate intro', () => {
+  const { doc, scene, clip } = fixture()
+  scene.extras.wotbAttachmentMotion = {
+    cue: [{ at: 0, repeats: 0 }, { at: 3, repeats: -1 }],
+    intro: [{ at: 0, repeats: 1 }],
+  }
+  doc.json.animations.push({ ...clip, name: 'intro' })
+  scene.extras.wotbPreviewAnimations.push(1)
+  const rows = motionPoseSamples(doc, scene)
+  expect(rows).toHaveLength(6)
+  expect(rows.map(row => row.at)).toEqual([3, 4.25, 3 + 2.5 * .999, 0, 1.25, 2.5 * .999])
+  for (const i of [0, 3]) expect(rows[i].expected[0][2][0]).toBe(0)
+})

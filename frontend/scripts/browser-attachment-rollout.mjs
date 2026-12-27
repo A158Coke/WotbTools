@@ -68,6 +68,8 @@ async function probe(origin, samples, render) {
       spriteBirths: results.flatMap(row => row.spriteBirths ?? []),
       fades: results.flatMap(row => row.fades ?? []),
       switches: results.flatMap(row => row.switches ?? []),
+      branches: results.flatMap(row => row.branches ?? []),
+      socketBursts: results.flatMap(row => row.socketBursts ?? []),
       garages: results.flatMap(row => row.garage ?? []),
       socketStripes: results.reduce((sum, row) => sum + row.sockets, 0),
       paths: results.flatMap(row => row.paths),
