@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { isSoftParticleActive, createParticleDepth } from './particleDepth.js'
+import { disposeObject3D } from './materialDispose.js'
+import { buildAmbientParticles } from './playback/ambientParticles.js'
 import { softParticleUniforms } from './playback/softParticleShader.js'
 
 function fixture() {
@@ -140,6 +142,54 @@ describe('scene particle depth', () => {
     capture()
     expect(renderer.render).toHaveBeenCalledTimes(2)
     depth.dispose()
+  })
+
+  it('recaptures soft depth for each cleared rate cycle without restarting one-shot siblings', async () => {
+    const { depth, particles, mesh, renderer, capture } = fixture()
+    const emitter = new THREE.Group()
+    const row = {
+      texture: 0, frames: [[0, 0, 1, 1, 0, 0, 1, 1]], position: [0, 0, 0], shape: 'point',
+      radius: 0, innerRadius: 0, range: 0, angleBase: 0, angleVariation: 0,
+      speed: 0, speedVariation: 0, size: [1, 1], sizeVariation: [0, 0], rotation: 0, rotationVariation: 0, spin: 0,
+      color: [1, 1, 1], alpha: 1, blend: 'alpha', alphaOverLife: [[0, 1]], sizeOverLife: [[0, 1]],
+      count: 60, countVariation: 0, life: .25, lifeVariation: .125, softDepthSlope: 2,
+      duration: 2, offset: 0, birthWindow: [0, .125],
+    }
+    const rate = { ...row, constantForces: [{ mode: 1, power: [1, 1, 1], window: [0, 2] }],
+      countSegments: { keys: [[0, 60, 0, 0]], hold: [0] },
+      countVariationSegments: { keys: [[0, 0, 0, 0]], hold: [0] } }
+    emitter.userData.ambientParticles = [
+      { ...rate, clearOnRestart: true }, { ...rate, repeatCount: 1 },
+      { ...rate, clearOnRestart: true, offset: 1 }, { ...row, mapSingleCycle: true, prewarm: .125 },
+    ]
+    const fx = await buildAmbientParticles({ scene: emitter, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(fx.materials).toHaveLength(4)
+    particles.remove(mesh).add(fx.group)
+    function sample(time: number, ...active: number[]) {
+      renderer.render.mockClear()
+      for (const material of fx.materials) material.uniforms.uTime.value = time
+      capture(() => {
+        const bound = fx.materials.flatMap((m, i) => m.uniforms.uSoftDepth.value ? [i] : [])
+        expect(bound, `depth at ${time}s`).toEqual(active)
+      })
+      expect(renderer.render).toHaveBeenCalledTimes(active.length ? 1 : 0)
+      for (const material of fx.materials) expect(material.uniforms.uSoftDepth.value).toBeNull()
+    }
+    try {
+      sample(.25, 0, 1, 3)
+      sample(.375, 0, 1)
+      sample(.5)
+      sample(1.25, 2)
+      sample(2.25, 0)
+      sample(2.5)
+      sample(3.25, 2)
+      sample(4.25, 0)
+      sample(2.25, 0)
+      sample(.25, 0, 1, 3)
+    } finally {
+      depth.dispose()
+      disposeObject3D(fx.group)
+    }
   })
 
   it('restores the renderer and leaves the previous sampler detached after a failed recapture', () => {

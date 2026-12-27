@@ -181,6 +181,7 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
   const state = new Float32Array(instances * 4)
   const spin = new Float32Array(instances), frame = new Float32Array(instances)
   const windColumns = p.frequencyWinds && new Float32Array(instances)
+  const windPercent = p.orderedWorldForces && new Float32Array(instances)
   const tint = p.birthTint && new Float32Array(instances * 4)
   const sizeY = new Float32Array(instances)
   const windowed = !p.spawnWindow && !p.birthWindow && p.countVariation > 0
@@ -293,6 +294,9 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
     spin[i] = spinValue
     sizeY[i] = (p.size[1] + p.sizeVariation[1] * hash(i)) * (free?.[i].size[1] ?? nested?.sizeMultiplier(i, 1) ?? 1)
     if (windColumns) windColumns[i] = Math.floor(hash(i + 0.73) * windNoiseSize)
+    // The table has only 59 columns. Keep its legacy lookup and draw
+    // the ordered wind's backward probability separately on [0, 100).
+    if (windPercent) windPercent[i] = Math.floor(hash(i + 0.37) * 100)
     if (tint && p.birthTint) tint.set(p.birthTint.map(channel => Math.trunc(sampleParticleLine(channel, hash(i + 0.31)) * 255) / 255), i * 4)
     frame[i] = p.randomFrameOnStart ? Math.floor(hash(i + 0.25) * p.frames.length) : 0
   }
@@ -307,6 +311,7 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
   geometry.setAttribute('aSizeY', new THREE.InstancedBufferAttribute(sizeY, 1))
   geometry.setAttribute('aFrame', new THREE.InstancedBufferAttribute(frame, 1))
   if (windColumns) geometry.setAttribute('aWindColumn', new THREE.InstancedBufferAttribute(windColumns, 1))
+  if (windPercent) geometry.setAttribute('aWindPercent', new THREE.InstancedBufferAttribute(windPercent, 1))
   if (tint) geometry.setAttribute('aBirthTint', new THREE.InstancedBufferAttribute(tint, 4))
   geometry.instanceCount = instances
   if (nested) geometry.setAttribute('aNestedParent', new THREE.InstancedBufferAttribute(nested.childPath, 3))

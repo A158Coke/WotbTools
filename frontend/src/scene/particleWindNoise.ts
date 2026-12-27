@@ -102,6 +102,9 @@ export function applyParticleWind(
 export const frequencyWindGlsl = /* glsl */ `
   #if FREQUENCY_WINDS > 0
     attribute float aWindColumn;
+    #if ORDERED_FORCES
+      attribute float aWindPercent;
+    #endif
     uniform sampler2D uWindNoise;
     uniform vec2 uFrequencyWindWindow[FREQUENCY_WINDS];
     uniform vec4 uFrequencyWindPower[FREQUENCY_WINDS];

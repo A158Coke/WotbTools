@@ -42,7 +42,7 @@ export function forceStep(p: AmbientParticles) {
         vec3 noise = particleWindNoise3(phase, frequency);
         #if ORDERED_FORCES
           noise = vec3(noise.x, noise.z, -noise.y);
-          float windSeed = aWindColumn;
+          float windSeed = aWindPercent;
         #else
           float windSeed = fract(sin(aWindColumn * 12.9898 + aState.x * 78.233) * 43758.5453) * 100.0;
         #endif

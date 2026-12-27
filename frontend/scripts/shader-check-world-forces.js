@@ -37,12 +37,15 @@ function fixture(frequency) {
   }
 }
 
-// Column zero contains a linear ramp. Interpolation at phase * frequency
+// Columns zero and seven contain phase-aligned ramps. Interpolation at phase * frequency
 // gives (1 - phase * frequency, .5, .35) in DAVA axes without wrapping.
 function controlledNoise() {
   const data = new Float32Array(windNoiseSize * windNoiseSize * 4)
   for (let i = 0; i < windNoiseSize; i++) {
-    data.set([1 - i / windNoiseSize, .5, .35, 1], i * windNoiseSize * 4)
+    for (const column of [0, 7]) {
+      const row = (i + column) % windNoiseSize
+      data.set([1 - i / windNoiseSize, .5, .35, 1], (row * windNoiseSize + column) * 4)
+    }
   }
   const texture = new THREE.DataTexture(data, windNoiseSize, windNoiseSize, THREE.RGBAFormat, THREE.FloatType)
   texture.needsUpdate = true
@@ -53,7 +56,7 @@ function controlledNoise() {
 // or time sampling code with the shader. The emitter rotates +Z to +X.
 // Turbulence steers the post-drag velocity before gravity, so the forces
 // would yield a different trajectory if gravity ran first.
-function reference(age, moving) {
+function reference(age, moving, flip) {
   const p = new THREE.Vector3()
   const v = new THREE.Vector3(1.2, 0, 0)
   const wind = new THREE.Vector3(-1, .2, -.6)
@@ -62,9 +65,10 @@ function reference(age, moving) {
     const t = tick / 75
     p.addScaledVector(v, (1 - 1.5 * t * t) / 60)
     v.multiply(drag)
-    // The wind dot product is negative throughout. Only the moving
-    // sample forbids backward turbulence, reversing all three axes.
-    const noise = moving ? new THREE.Vector3(-1 + .25 * t, -.35, .5) : new THREE.Vector3(1, .35, -.5)
+    // The dot product is negative throughout. Flip all axes only when
+    // the independent percentile is below the authored threshold.
+    const noise = new THREE.Vector3(moving ? 1 - .25 * t : 1, .35, -.5)
+    if (flip) noise.negate()
     noise.multiplyScalar(.12 + .16 * t * t)
     if (!moving) {
       const speed = v.length()
@@ -78,7 +82,7 @@ function reference(age, moving) {
   return p
 }
 
-function verifyPosition(pixels, age, frequency, side) {
+function verifyPosition(pixels, age, frequency, side, flip) {
   let count = 0, x = 0, y = 0
   for (let i = 0; i < width * height; i++) {
     if (!pixels[4 * i]) continue
@@ -86,7 +90,7 @@ function verifyPosition(pixels, age, frequency, side) {
     x += i % width + .5
     y += Math.floor(i / width) + .5
   }
-  const p = reference(age, frequency === .5)
+  const p = reference(age, frequency === .5, flip)
   const expectedX = width / 2 + scale * (side ? -p.z : p.x)
   const expectedY = height / 2 + scale * p.y
   const visible = age >= 0 && age < 75
@@ -155,11 +159,16 @@ export function verifyWorldForces(renderer) {
   try {
     renderer.setRenderTarget(target)
     checks += verifyCurvedRestart(renderer, target, camera, white)
-    for (const frequency of [0, 2 ** -23, .5]) {
+    for (const [frequency, column, percent, backward, flip] of [
+      [0, 0, 0, 100, false], [2 ** -23, 0, 0, 100, false], [.5, 0, 99, 0, true],
+      [.5, 7, 84, 15, true], [.5, 7, 85, 15, false],
+    ]) {
       const row = fixture(frequency)
+      row.frequencyWinds[0].backward = backward
       if (!particlesEntry(row)) throw new Error('Invalid ordered world force fixture')
       const { geometry } = buildParticleGeometry(row)
-      geometry.getAttribute('aWindColumn').setX(0, 0)
+      geometry.getAttribute('aWindColumn').setX(0, column)
+      geometry.getAttribute('aWindPercent').setX(0, percent)
       const material = makeParticleMaterial(row, white, row.duration)
       material.uniforms.uWindNoise.value = noise
       const mesh = new THREE.Mesh(geometry, material)
@@ -175,7 +184,7 @@ export function verifyWorldForces(renderer) {
             material.uniforms.uTime.value = (1 + age) / 60
             renderer.render(scene, camera)
             renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels)
-            verifyPosition(pixels, age, frequency, side)
+            verifyPosition(pixels, age, frequency, side, flip)
             checks++
           }
         }

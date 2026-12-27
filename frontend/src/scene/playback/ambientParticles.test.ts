@@ -81,6 +81,19 @@ describe('scene-add particle effects', () => {
       layerLoop: { finish: .25, gap: 0, gapVariation: 0, activeVariation: 0 } }
     expect(particlesEntry(cycle)).toBe(true)
     expect(particlesEntry({ ...cycle, birthSpeed: row.birthSpeed })).toBe(false)
+
+    // Percentiles on both sides of the 15% threshold for one fixed column.
+    const instances = new Float32Array(8192)
+    const first = buildParticleGeometry(row, instances).geometry
+    const again = buildParticleGeometry(row, instances).geometry
+    const percent = first.getAttribute('aWindPercent')
+    expect(percent.array).toEqual(again.getAttribute('aWindPercent').array)
+    expect(new Set(percent.array)).toEqual(new Set(Array.from({ length: 100 }, (_, i) => i)))
+    const sameColumn = Array.from(percent.array).filter((_, i) => first.getAttribute('aWindColumn').getX(i) === 7)
+    expect(sameColumn.some(n => n >= 85)).toBe(true)
+    expect(sameColumn.some(n => n < 85)).toBe(true)
+    first.dispose()
+    again.dispose()
   })
 
   it('integrates paired rate curves on completed emitter ticks and keeps the burst finite', async () => {
@@ -654,6 +667,7 @@ describe('scene-add particle effects', () => {
     const first = buildParticleGeometry(burst).geometry
     const second = buildParticleGeometry(burst).geometry
     const columns = first.getAttribute('aWindColumn')
+    expect(first.getAttribute('aWindPercent')).toBeUndefined()
     const tint = first.getAttribute('aBirthTint')
     expect(columns.array).toEqual(second.getAttribute('aWindColumn').array)
     expect(tint.array).toEqual(second.getAttribute('aBirthTint').array)
