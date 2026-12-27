@@ -59,11 +59,9 @@ export function validRelayPeriod(period: unknown, schedule: unknown): period is 
   })
 }
 
-// A relay repeats the second pass. Nested switches activated only on Added
-// must not rewind to their initial selection on every subsequent cycle.
-export function relaySeconds(elapsed: number, period: number | null) {
-  if (period === null || elapsed < 2 * period) return elapsed
-  // At an exact repeat, e.g. 5 * 0.1, % can land just before the boundary.
-  const boundary = Math.round(elapsed / period) * period
-  return (elapsed < boundary ? 2 * period : period) + (elapsed - boundary)
+// Decide the occurrence before subtracting any large time. The rounded
+// quotient is only an estimate, including at internal, nonzero cue times.
+export function relayCycle(now: number, origin: number, period: number, delay = 0) {
+  const n = Math.max(0, Math.round((now - origin - delay) / period))
+  return origin + (n * period + delay) > now ? n - 1 : n
 }

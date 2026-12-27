@@ -419,7 +419,7 @@ export function createAppearanceScene(deps: {
             }
             fades?.update(now - begin)
             for (const { skeleton, effect, visibility } of animations) {
-              visibility(now - begin)
+              visibility(now, begin)
               skeleton?.update(now)
               effect?.update(now, skeleton?.sample)
             }

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { expect, it } from 'vitest'
-import { relaySeconds } from './motionClock.js'
+import { relayCycle } from './motionClock.js'
 import { fragments } from './__tests__/motionEvidence.json'
 import { judgePenetration } from './agentData.js'
 import { penetrationChance } from './armorInspectorChance.js'
@@ -119,10 +119,9 @@ it('maps a non-binary relay period at, before and after a later restart', () => 
   for (const [period, n] of [[.1, 5], [.3, 3], [.7, 7], [18.5, 4]]) {
     const t = period * n
     const step = 2 ** (Math.floor(Math.log2(t)) - 52)
-    expect(relaySeconds(t, period)).toBe(period)
-    expect(relaySeconds(t - step, period)).toBeGreaterThan(1.9 * period)
-    expect(relaySeconds(t + step, period)).toBeGreaterThan(period)
-    expect(relaySeconds(t, null)).toBe(t)
+    expect(relayCycle(t, 0, period)).toBe(n)
+    expect(relayCycle(t - step, 0, period)).toBe(n - 1)
+    expect(relayCycle(t + step, 0, period)).toBe(n)
   }
 })
 
@@ -165,4 +164,36 @@ it('repeats a closed relay without resetting an Added-only branch or a neighbour
   }
   loop.motion.dispose()
   other.motion.dispose()
+})
+
+it('selects delayed relay events in the host clock at both adjacent doubles and on rewind', () => {
+  for (const [period, delay, origin] of [[18.5, .1, 0], [.3, .01, 0], [.7, .15, 16.5], [18.5, .1, 123.25]]) {
+    const { scene, joint } = jointScene()
+    const clip = translation(100)
+    const again = period + delay
+    scene.userData.wotbAttachmentRelayPeriod = period
+    scene.userData.wotbAttachmentMotion = { motion: [{ at: delay, repeats: -1 }, { at: again, repeats: -1 }] }
+    joint.userData.wotbAttachmentVisibility = [[0, false], [delay, true], [period, false], [again, true]]
+    const motion = setupAttachmentAnimation(scene, [clip])!
+    const show = setupCosmeticVisibility(scene)
+    motion.update(origin)
+    const checks = []
+    for (const n of [4, 8, 2, 1, 0, 4]) {
+      const deadline = origin + (n * period + delay)
+      const bits = new Float64Array([deadline])
+      const raw = new BigUint64Array(bits.buffer)
+      const exact = raw[0]
+      for (const step of [-1n, 0n, 1n, 0n, -1n]) {
+        raw[0] = exact + step
+        const t = bits[0]
+        motion.update(t)
+        show(t, origin)
+        checks.push([joint.visible, Math.abs(joint.position.x) < 1e-9])
+      }
+    }
+    expect(checks).toEqual(Array.from({ length: 6 }, () => [
+      [false, false], [true, true], [true, true], [true, true], [false, false],
+    ]).flat())
+    motion.dispose()
+  }
 })
