@@ -14,6 +14,7 @@ export type Wind = { direction: Vec3; power: number; scale: number; window: numb
 export const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 export const pair = (v: unknown): v is Pair => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)
 export const triple = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
+export const MAX_EMITTER_INSTANCES = 8192
 const MAX_FRAMES = 64
 // The map exporter recycles sentinel-lifetime single particles at 30 s so the
 // bounded force integration stays finite; allow that window in the contract.
@@ -133,11 +134,46 @@ export function nestedRateCounts(data: unknown) {
   return { expected, invalid }
 }
 
+// Counts on a curved layer bound its control points. They must never
+// silently replace the authored curves as constant emission rates.
+function boundedRate(curve: unknown, limit: number) {
+  if (!validAlphaSegments(curve)) return false
+  return curve.keys.every(([time, value, outgoing, incoming], i, keys) => {
+    if (value < 0 || value > limit) return false
+    const next = keys[i + 1]
+    if (!next) return true
+    const span = next[0] - time
+    return span > 0 && Math.abs(value + span * outgoing / 3) <= limit
+      && Math.abs(next[1] - span * incoming / 3) <= limit
+  })
+}
+
+function validRateWindow(p: AmbientParticles) {
+  if (p.countSegments === undefined && p.countVariationSegments === undefined) return true
+  const window = p.birthWindow
+  return pair(window) && window[0] === 0 && window[1] >= 1 / 60 && window[1] <= 1024
+    && window[1] * (p.count + p.countVariation) <= MAX_EMITTER_INSTANCES
+    && p.repeatCount === 1 && !p.prewarm && !p.spawnWindow && !p.layerLoop && !p.mapSingleCycle
+    && !p.socketStepPoses && !p.singleParticle && !p.parentBurst && !p.parentPath && !p.nestedSource
+    && boundedRate(p.countSegments, p.count) && boundedRate(p.countVariationSegments, p.countVariation)
+}
+
+function supportsBirthTint(p: AmbientParticles) {
+  if (p.mapSingleCycle || p.countSegments) return true
+  if (!p.frequencyWinds?.length || p.forceCycle !== p.duration || p.spawnWindow || p.repeatCount || p.countVariation) return false
+  if (!p.birthWindow) return !p.layerLoop
+  const loop = p.layerLoop
+  const [start, end] = p.birthWindow
+  return !!loop && !p.prewarm && start === 0 && end === loop.finish && end >= 1 / 60
+    && loop.gap === 0 && loop.gapVariation === 0 && loop.activeVariation === 0 && !loop.startJitter
+    && end * p.count <= MAX_EMITTER_INSTANCES && end + p.life + p.lifeVariation <= p.duration
+}
+
 export function particlesEntry(value: unknown): value is AmbientParticles {
   if (!value || typeof value !== 'object') return false
   const p = value as AmbientParticles
   const winds = p.winds === undefined ? (p.wind ? [p.wind] : []) : p.winds
-  return SHAPES.has(p.shape) && validParentPath(p)
+  return SHAPES.has(p.shape) && validParentPath(p) && validRateWindow(p)
     && triple(p.position)
     && Array.isArray(p.frames) && p.frames.length >= 1 && p.frames.length <= MAX_FRAMES
     && p.frames.every(f => Array.isArray(f) && f.length === 8 && f.every(Number.isFinite))
@@ -190,7 +226,7 @@ export function particlesEntry(value: unknown): value is AmbientParticles {
     && (p.frequencyWinds === undefined || (p.life + p.lifeVariation <= 6
       && Array.isArray(p.frequencyWinds) && p.frequencyWinds.length > 0 && p.frequencyWinds.length <= MAX_WINDS
       && p.frequencyWinds.every(frequencyWind)))
-    && (p.birthTint === undefined || (p.mapSingleCycle === true && Array.isArray(p.birthTint)
+    && (p.birthTint === undefined || (supportsBirthTint(p) && Array.isArray(p.birthTint)
       && p.birthTint.length === 4 && p.birthTint.every(keys => curve(keys, 1) && keys[keys.length - 1][0] <= 1)))
     && (p.particleGravity === undefined || (p.life + p.lifeVariation <= 6
       && curve(p.particleGravity, Infinity, -Infinity)))

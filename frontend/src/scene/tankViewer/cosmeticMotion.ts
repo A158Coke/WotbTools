@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { validMotionClock, validMotionCue } from '../motionClock.js'
+import { relayCycle, validMotionClock, validMotionCue, validRelayPeriod } from '../motionClock.js'
 import { bindMotionClip } from '../motionTimeline.js'
 import type { MotionCue } from '../motionTimeline.js'
 
@@ -90,7 +90,9 @@ diffuseColor.a *= pow(wotbAngle, wotbAngleBlend.w);
 }
 
 export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.AnimationClip[]): RestartableMotion | null {
-  let partial = false
+  const { wotbAttachmentRelayPeriod: period, wotbAttachmentMotion: previewMotion } = model.userData
+  const relay = validRelayPeriod(period, previewMotion) ? period : null
+  let partial = period !== undefined && (relay === null || !clips.length)
   const playable = clips.flatMap(clip => {
     const clock = clip.userData?.wotbMotionClock
     if (clock !== undefined && !validMotionClock(clock, clip.duration)) {
@@ -109,7 +111,6 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
   })
   if (!playable.length && !partial) return null
   const mixer = new THREE.AnimationMixer(model)
-  const previewMotion = model.userData.wotbAttachmentMotion
   const scheduled = previewMotion && typeof previewMotion === 'object' && !Array.isArray(previewMotion)
   const once = new Set<string>(Array.isArray(model.userData.wotbAttachmentOnce) ? model.userData.wotbAttachmentOnce : [])
   const samples = playable.map(({ clip, clock }) => {
@@ -123,21 +124,34 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
         cues = []
       }
     } else {
+      if (relay !== null) partial = true
       // Unscheduled clips in a cue-based export loop from the start. Older
       // exports instead identify one-shot clips by name.
       cues = [{ at: 0, repeats: !scheduled && once.has(clip.name) ? 1 : -1 }]
     }
-    return bindMotionClip(mixer, clip, cues, clock)
+    if (relay !== null && cues.length === 2) {
+      const { at, repeats } = cues[0]
+      const apply = bindMotionClip(mixer, clip, [{ at: 0, repeats }], clock)
+      return (now: number, origin: number) => {
+        const cycle = relayCycle(now, origin, relay, at)
+        apply(cycle < 0 ? -1 : now - (origin + (cycle * relay + at)))
+      }
+    }
+    const apply = bindMotionClip(mixer, clip, cues, clock)
+    return (now: number, origin: number) => apply(now - origin)
   })
   // A legacy intro + loop wraps the whole preview before each clip is sampled.
   const duration = Math.max(0, ...playable.map(({ clip, clock }) => clock ? clock.duration / clock.playbackRate : clip.duration))
   const start = model.userData.wotbAttachmentLoopStart
   const loopStart = !scheduled && !once.size && typeof start === 'number' && start >= 0 && start < duration ? start : null
   let begin: number | undefined
-  function sample(elapsed: number) {
-    const seconds = loopStart !== null && elapsed >= duration
-      ? loopStart + (elapsed - duration) % (duration - loopStart) : elapsed
-    for (const apply of samples) apply(seconds)
+  function sample(now: number, origin = 0) {
+    const elapsed = now - origin
+    if (loopStart !== null && elapsed >= duration) {
+      now = loopStart + (elapsed - duration) % (duration - loopStart)
+      origin = 0
+    }
+    for (const apply of samples) apply(now, origin)
     mixer.update(0)
   }
   return {
@@ -147,7 +161,7 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
     update(now) {
       if (!Number.isFinite(now)) return
       begin ??= now
-      sample(now - begin)
+      sample(now, begin)
     },
     dispose() {
       mixer.stopAllAction()

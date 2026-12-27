@@ -27,6 +27,82 @@ const base = {
 }
 
 describe('scene-add particle effects', () => {
+  it('integrates paired rate curves on completed emitter ticks and keeps the burst finite', async () => {
+    const end = 0.3499999940395355
+    const row = entry({ ...base, birthTint: Array.from({ length: 4 }, () => [[0, 1]]), repeatCount: 1, offset: 7.267, birthWindow: [0, end], count: 70, countVariation: 30,
+      countSegments: { keys: [[0, 70, -619.8377075195312, 0], [end, 0, 0, 0]], hold: [0, 0] },
+      countVariationSegments: { keys: [[0, 30, -290.0545959472656, -.03429095819592476], [end, 0, 0, 0]], hold: [0, 0] },
+    })
+    expect(particlesEntry(row)).toBe(true)
+    expect(particleInstanceCount(row)).toBe(6)
+    expect(particleInstanceCount(row, 4)).toBeGreaterThan(4)
+    const scene = new THREE.Group()
+    scene.userData.ambientParticles = [row]
+    const fx = await buildAmbientParticles({ scene, parser: { getDependency: async () => new THREE.Texture() } })
+    expect(fx.builtEntries).toBe(1)
+    const mesh = fx.group.children[0] as THREE.Mesh
+    const states = mesh.geometry.getAttribute('aState')
+    const times = () => Array.from({ length: states.count }, (_, i) => states.getX(i))
+    expect(mesh.geometry.getAttribute('aBirthTint').count).toBe(6)
+    const expected = [1, 2, 3, 5, 7, 11].map(step => Math.fround(step / 60))
+    expect(times()).toEqual(expected)
+    const u = fx.materials[0].uniforms
+    expect(u.uMapSingleCycle.value).toBe(1)
+    expect(u.uRepeatCount.value).toBe(1)
+    expect(u.uOffset.value).toBe(row.offset)
+    for (const time of [0, 7.3, 11, 7.3]) {
+      u.uTime.value = time
+      expect(times()).toEqual(expected)
+    }
+    disposeObject3D(fx.group)
+    for (const invalid of [
+      { countSegments: undefined }, { countVariationSegments: undefined }, { count: 69 },
+      { countSegments: { keys: [[0, 0, 1000, 0], [.3, 0, 0, 0]], hold: [0, 0] } },
+      { countVariationSegments: { keys: [[0, -1, 0, 0]], hold: [0] } },
+      { prewarm: .1 }, { repeatCount: 2 }, { birthWindow: [.1, end] }, { birthWindow: [0, 100] },
+      { count: Infinity }, { countSegments: null }, { countVariationSegments: {} },
+    ]) expect(particlesEntry({ ...row, ...invalid })).toBe(false)
+  })
+
+  it('keeps wind-layer birth colours deterministic across geometry rebuilds', () => {
+    const row = entry({ ...base, wind: undefined, prewarm: 15, forceCycle: base.duration,
+      frequencyWinds: [{ window: [0, 15], direction: [0, 0, .3], power: 15, frequency: 5, bias: 1 }],
+      birthTint: [[[0, 1]], [[0, .25], [1, 1]], [[0, 0]], [[0, 1]]],
+    })
+    expect(particlesEntry(row)).toBe(true)
+    for (const change of [{ forceCycle: 1 }, { frequencyWinds: [] }, { repeatCount: 2 },
+      { birthWindow: [0, .4] }, { birthTint: [] }]) expect(particlesEntry({ ...row, ...change })).toBe(false)
+    const layerLoop = { finish: 3, gap: 0, gapVariation: 0, activeVariation: 0 }
+    const finite = { ...row, prewarm: 0, birthWindow: [0, 3], layerLoop }
+    expect(particlesEntry(finite)).toBe(true)
+    expect(particleInstanceCount(entry(finite))).toBe(180)
+    for (const change of [{ layerLoop: { ...layerLoop, gap: 2 } }, { countVariation: .2 }, { prewarm: 1 },
+      { birthWindow: [0, 2] }, { duration: 4, forceCycle: 4 }]) expect(particlesEntry({ ...finite, ...change })).toBe(false)
+    const first = buildParticleGeometry(row).geometry
+    const again = buildParticleGeometry(row).geometry
+    expect(first.getAttribute('aBirthTint').array).toEqual(again.getAttribute('aBirthTint').array)
+    first.dispose()
+    again.dispose()
+  })
+
+  it('preserves signed emission remainder, clipped end times and held rate segments', () => {
+    const rates = (end: number, values: number[]) => entry({ ...base, duration: 1,
+      count: 120, repeatCount: 1, birthWindow: [0, end],
+      countSegments: { keys: values.map((value, i) => [(i + 1) / 60, value, 0, 0]), hold: values.map(() => 1) },
+      countVariationSegments: { keys: [[0, 0, 0, 0]], hold: [0] },
+    })
+    const gap = rates(3 / 60, [60, 0, 120])
+    expect(particleInstanceCount(gap)).toBe(3)
+    expect(particleInstanceCount(rates(3 / 60 - 2 ** -57, [60, 0, 120]))).toBe(1)
+    // A cubic can cross below zero between nonnegative keys. The negative
+    // fraction spent at tick 1 carries over into tick 2.
+    const signed = { ...gap, countSegments: {
+      keys: [[0, 0, -10800, 1800], [2 / 60, 60, 0, 0]], hold: [0, 0],
+    } }
+    expect(particlesEntry(signed)).toBe(true)
+    expect(particleInstanceCount(entry(signed))).toBe(1)
+  })
+
   it('lets aim rays reach a gun behind inactive and visible effect geometry', async () => {
     const model = new THREE.Group()
     const gun = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial())

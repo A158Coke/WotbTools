@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { expect, it } from 'vitest'
+import { relayCycle } from './motionClock.js'
 import { fragments } from './__tests__/motionEvidence.json'
 import { judgePenetration } from './agentData.js'
 import { penetrationChance } from './armorInspectorChance.js'
@@ -112,4 +113,87 @@ it('isolates shared clips, visual branches and a same-named armor plate across s
   b.motion.dispose()
   plate.geometry.dispose()
   plate.material.dispose()
+})
+
+it('maps a non-binary relay period at, before and after a later restart', () => {
+  for (const [period, n] of [[.1, 5], [.3, 3], [.7, 7], [18.5, 4]]) {
+    const t = period * n
+    const step = 2 ** (Math.floor(Math.log2(t)) - 52)
+    expect(relayCycle(t, 0, period)).toBe(n)
+    expect(relayCycle(t - step, 0, period)).toBe(n - 1)
+    expect(relayCycle(t + step, 0, period)).toBe(n)
+  }
+})
+
+it('repeats a closed relay without resetting an Added-only branch or a neighbouring model', () => {
+  const clip = translation(8)
+  function instance(period?: number) {
+    const { scene, joint } = jointScene()
+    const child = new THREE.Group()
+    child.userData.wotbAttachmentVisibility = [[0, false], [1.05, true]]
+    joint.add(child)
+    joint.userData.wotbAttachmentVisibility = [[0, true], [1.5, false], [18.5, true], [20, false]]
+    scene.userData.wotbAttachmentMotion = { motion: [{ at: 0, repeats: -1 }, { at: 18.5, repeats: -1 }] }
+    scene.userData.wotbAttachmentRelayPeriod = period
+    const visibility = setupCosmeticVisibility(scene)
+    const motion = setupAttachmentAnimation(scene, [clip])!
+    motion.update(0)
+    return { joint, child, motion, show(t: number) { motion.update(t); visibility(t) } }
+  }
+  const loop = instance(18.5)
+  const other = instance()
+  expect(loop.motion.partial).toBe(false)
+  for (const t of [0, 1.05, 1.5, 18.5, 20, 37 - 2 ** -47, 37, 37.5, 38.5, 74, 74.5, 37, 18.5, 0]) {
+    loop.show(t)
+    other.show(t)
+    const phase = t % 18.5
+    expect(loop.joint.visible).toBe(phase < 1.5)
+    expect(loop.joint.position.x).toBeCloseTo((phase % 8) / 8)
+    expect(loop.child.visible).toBe(t >= 1.05)
+    if (t >= 37) {
+      expect(other.joint.visible).toBe(false)
+      expect(other.joint.position.x).toBeCloseTo(((t - 18.5) % 8) / 8)
+    }
+  }
+  for (const bad of [0, -1, NaN, Infinity, 17]) {
+    const view = instance(bad)
+    expect(view.motion.partial).toBe(true)
+    view.show(37)
+    expect(view.joint.visible).toBe(false)
+    view.motion.dispose()
+  }
+  loop.motion.dispose()
+  other.motion.dispose()
+})
+
+it('selects delayed relay events in the host clock at both adjacent doubles and on rewind', () => {
+  for (const [period, delay, origin] of [[18.5, .1, 0], [.3, .01, 0], [.7, .15, 16.5], [18.5, .1, 123.25]]) {
+    const { scene, joint } = jointScene()
+    const clip = translation(100)
+    const again = period + delay
+    scene.userData.wotbAttachmentRelayPeriod = period
+    scene.userData.wotbAttachmentMotion = { motion: [{ at: delay, repeats: -1 }, { at: again, repeats: -1 }] }
+    joint.userData.wotbAttachmentVisibility = [[0, false], [delay, true], [period, false], [again, true]]
+    const motion = setupAttachmentAnimation(scene, [clip])!
+    const show = setupCosmeticVisibility(scene)
+    motion.update(origin)
+    const checks = []
+    for (const n of [4, 8, 2, 1, 0, 4]) {
+      const deadline = origin + (n * period + delay)
+      const bits = new Float64Array([deadline])
+      const raw = new BigUint64Array(bits.buffer)
+      const exact = raw[0]
+      for (const step of [-1n, 0n, 1n, 0n, -1n]) {
+        raw[0] = exact + step
+        const t = bits[0]
+        motion.update(t)
+        show(t, origin)
+        checks.push([joint.visible, Math.abs(joint.position.x) < 1e-9])
+      }
+    }
+    expect(checks).toEqual(Array.from({ length: 6 }, () => [
+      [false, false], [true, true], [true, true], [true, true], [false, false],
+    ]).flat())
+    motion.dispose()
+  }
 })

@@ -127,3 +127,74 @@ export function verifyEffectCues(view, label, effects) {
   view.host.show(0)
   return { label, layers: effects.length, checks }
 }
+
+// Independent Hermite polynomial and per-step accumulation, checked against
+// actual instance attributes. A submitted quad alone cannot prove a birth.
+function rateAt({ keys, hold }, time) {
+  const i = keys.findIndex(key => key[0] > time)
+  if (i < 0) return keys.at(-1)[1]
+  if (i === 0 || hold[i - 1]) return keys[Math.max(0, i - 1)][1]
+  const [a, y, out, incoming] = keys[i - 1]
+  const [b, z] = keys[i]
+  const t = (time - a) / (b - a)
+  return y + (z - y) * t * t * (3 - 2 * t)
+    + (b - a) * t * (1 - t) * ((1 - t) * out - t * incoming)
+}
+
+// Keep the assembled result authoritative. Isolation answers a separate
+// question: can this layer contribute at that pose without other draws?
+function isolateRate(scene, mesh, read) {
+  const masks = new Map()
+  scene.traverse(node => {
+    if (node !== mesh && node.isMesh) {
+      masks.set(node, node.layers.mask)
+      node.layers.mask = 0
+    }
+  })
+  try {
+    return read()
+  } finally {
+    for (const [node, mask] of masks) node.layers.mask = mask
+  }
+}
+
+export function verifyRateBirths(renderer, view, camera, label, rows) {
+  return rows.map(([mesh, row]) => {
+    const state = mesh.geometry.getAttribute('aState')
+    const born = []
+    let remainder = 0
+    for (let tick = 1; tick / 60 <= row.birthWindow[1]; tick++) {
+      const time = tick / 60
+      const rate = rateAt(row.countSegments, time) + rateAt(row.countVariationSegments, time) * hash(tick - 1)
+      remainder += rate / 60
+      const count = Math.trunc(remainder)
+      remainder -= count
+      for (let i = 0; i < count; i++) born.push(tick)
+    }
+    if (!born.length || state.count !== born.length || mesh.geometry.instanceCount !== born.length
+        || born.some((tick, i) => state.getX(i) !== Math.fround(tick / 60))) {
+      throw new Error('曲线发射时刻与实例不符 ' + label)
+    }
+    const times = new Map()
+    for (const index of [0, born.length - 1]) {
+      const t = row.offset + born[index] / 60 + state.getY(index) / 3
+      times.set(t, () => mesh.getWorldPosition(new THREE.Vector3()))
+    }
+    const size = renderer.getSize(new THREE.Vector2())
+    try {
+      const read = () => comparePixels(renderer, view, camera, label, [mesh], times)
+      const report = { births: born.length, ...read() }
+      if (report.changed !== report.samples) {
+        // A thin sprite can miss every sample at the normal probe resolution.
+        // Keep that result, and retest the identical pose and LOD at 4x.
+        renderer.setSize(4 * size.x, 4 * size.y, false)
+        report.detail = read()
+        report.isolated = isolateRate(view.scene, mesh, read)
+      }
+      return report
+    } finally {
+      renderer.setSize(size.x, size.y, false)
+      view.host.show(0)
+    }
+  })
+}

@@ -45,7 +45,7 @@ function rateOrientations(ambientParticles, matches) {
 export function measureParticleLayers(model, map) {
   const sprites = { expected: 0, built: 0, hidden: 0, submitted: 0 }
   const meshes = { ...sprites }
-  const pulses = []
+  const pulses = [], curvedRates = []
   const timelines = [], timedSprites = [], effects = [], droppedCurves = []
   const counts = { expected: 0, built: 0, hidden: 0, submitted: 0, nested: 0, children: 0, invalid: 0 }
   const matches = map?.matches ?? (() => true)
@@ -91,13 +91,14 @@ export function measureParticleLayers(model, map) {
       if (group.name !== 'AmbientParticles') continue
       for (const [i, mesh] of group.children.entries()) {
         observeMesh(mesh, counts)
+        if (orientations[i]?.countSegments && !hidden(mesh)) curvedRates.push([mesh, orientations[i]])
         if (orientations[i]?.effectCues) effects.push([mesh, orientations[i].effectCues.keys])
       }
     }
   }
   if (map) collect(model)
   else model.traverse(collect)
-  return { rates: counts, sprites, meshes, pulses, timelines, timedSprites, effects, droppedCurves }
+  return { rates: counts, sprites, meshes, pulses, timelines, timedSprites, effects, droppedCurves, curvedRates }
 }
 
 // Isolate actual nested draws from simultaneous body animation and other
@@ -122,7 +123,7 @@ export function comparePixels(renderer, view, camera, label, layers, times, join
     return buffer
   }
   let changed = 0
-  const transparent = []
+  const transparent = [], unchanged = []
   for (const [time, focus] of times) {
     view.host.show(time)
     view.scene.updateMatrixWorld(true)
@@ -144,8 +145,9 @@ export function comparePixels(renderer, view, camera, label, layers, times, join
       if (contributed) throw new Error('全透明条带改变了颜色缓冲 ' + label)
       transparent.push(time)
     } else if (contributed) changed++
+    else unchanged.push(time)
   }
-  return { label, samples: times.size - transparent.length, changed, ...(jointHead ? { transparent } : {}) }
+  return { label, samples: times.size - transparent.length, changed, ...(unchanged.length ? { unchanged } : {}), ...(jointHead ? { transparent } : {}) }
 }
 
 // Probe both windows. A submitted layer may still be transparent, occluded

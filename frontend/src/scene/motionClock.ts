@@ -45,3 +45,23 @@ export function motionSeconds(time: number, cue: MotionCue, clock: MotionClock, 
   const frame = offset + (time - cue.at) * clock.playbackRate
   return cue.repeats === 1 ? Math.min(frame, clock.duration) : frame % clock.duration
 }
+
+export function validRelayPeriod(period: unknown, schedule: unknown): period is number {
+  if (typeof period !== 'number' || !(period > 0) || !Number.isFinite(2 * period)
+      || !schedule || typeof schedule !== 'object' || Array.isArray(schedule)) return false
+  const tracks = Object.values(schedule)
+  return tracks.length > 0 && tracks.every(track => {
+    if (!Array.isArray(track) || track.length !== 2) return false
+    const [first, next] = track
+    return validMotionCue(first) && validMotionCue(next)
+      && first.at < period && next.at === period + first.at && next.at < 2 * period
+      && first.repeats !== 0 && first.repeats === next.repeats
+  })
+}
+
+// Decide the occurrence before subtracting any large time. The rounded
+// quotient is only an estimate, including at internal, nonzero cue times.
+export function relayCycle(now: number, origin: number, period: number, delay = 0) {
+  const n = Math.max(0, Math.round((now - origin - delay) / period))
+  return origin + (n * period + delay) > now ? n - 1 : n
+}

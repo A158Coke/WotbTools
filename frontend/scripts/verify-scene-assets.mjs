@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { validMotionClock, validMotionCue } from '../src/scene/motionClock.ts'
+import { validMotionClock, validMotionCue, validRelayPeriod } from '../src/scene/motionClock.ts'
 import {
   attachmentPartial, cosmeticPath, previewAnimations,
 } from '../src/scene/tankViewer/appearance.ts'
@@ -216,7 +216,12 @@ export function verifySceneBindings(doc, references) {
     const nodes = sceneNodes(doc, scene)
     const active = previewAnimations(clips, scene.extras?.wotbPreviewAnimations, scenes.length > 1)
     assert(active, `Invalid animation list in scene ${id}`)
-    verifySchedule(scene.extras?.wotbAttachmentMotion, active, motion)
+    const { wotbAttachmentRelayPeriod: period, wotbAttachmentMotion: schedule } = scene.extras ?? {}
+    verifySchedule(schedule, active, motion)
+    if (period !== undefined) {
+      assert(validRelayPeriod(period, schedule) && active.every(clip => Object.hasOwn(schedule, clip.name)),
+        'Invalid attachment relay or incomplete relay cues')
+    }
     for (const clip of active) {
       assert(!owners.has(clip), `Animation shared across scenes: ${id}`)
       owners.add(clip)

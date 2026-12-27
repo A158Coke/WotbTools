@@ -84,6 +84,17 @@ function appendPoses(poses, cues, duration, playbackRate, channels) {
   }
 }
 
+function appendRelayPoses(poses, period, cue, clock, channels) {
+  const { duration, playbackRate } = clock
+  const span = Math.min(period, duration / playbackRate)
+  for (const cycle of [1, 2, 4]) {
+    const start = cycle * period + cue.at
+    for (const delta of [0, span / 2]) {
+      poses.push({ at: start + delta, expected: channels.map(sample => sample(delta * playbackRate)) })
+    }
+  }
+}
+
 export function motionPoseSamples(doc, scene) {
   const extras = scene.extras
   const schedule = extras?.wotbAttachmentMotion
@@ -96,6 +107,8 @@ export function motionPoseSamples(doc, scene) {
     if (!restart && clip.extras?.wotbMotionBinding?.schema !== 2) continue
     const { duration, playbackRate } = clip.extras.wotbMotionClock
     const channels = clip.channels.map(c => channelAt(doc, clip, c))
+    const period = extras?.wotbAttachmentRelayPeriod
+    if (period) appendRelayPoses(poses, period, cues[0], clip.extras.wotbMotionClock, channels)
     if (!restart) continue
     appendPoses(poses, cues, duration, playbackRate, channels)
   }

@@ -429,7 +429,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uHasBlendFrames: { value: p.blendFrames ? 1 : 0 },
       uCycle: { value: cycle },
       uAuthoredBirths: { value: p.layerLoop ? 2 : p.mapSingleCycle || p.clearOnRestart || ((p.birthWindow || p.spawnWindow) && p.repeatCount) ? 1 : 0 },
-      uMapSingleCycle: { value: p.mapSingleCycle || p.layerLoop ? 1 : 0 },
+      uMapSingleCycle: { value: p.mapSingleCycle || p.layerLoop || p.countSegments ? 1 : 0 },
       uBirthEnd: { value: (p.layerLoop?.finish ?? p.birthWindow?.[1] ?? p.spawnWindow?.[1] ?? p.duration) + (p.parentBurst?.parents.at(-1)?.at ?? p.nestedSource?.source.birthWindow[1] ?? 0) },
       uStopAt: { value: p.stopAt ?? -1 },
       uOffset: { value: p.offset },

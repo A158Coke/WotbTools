@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { verifyEffectCues, verifyTimedBirths } from './particle-birth-audit.js'
+import { verifyEffectCues, verifyRateBirths, verifyTimedBirths } from './particle-birth-audit.js'
 import { makeWindNoiseTexture } from '../../src/scene/particleWindNoise.ts'
 import { disposeObject3D } from '../../src/scene/materialDispose.ts'
 import { createAppearanceScene } from '../../src/scene/tankViewer/appearanceScene.ts'
@@ -208,10 +208,10 @@ function verifySwitches(host, model, label) {
     }
   })
   if (!times.size) return undefined
-  function check(time) {
+  function check(time, reference = time) {
     host.show(time)
     for (const { node, frames } of tracks) {
-      const cue = frames.findLast(([at]) => at <= time)
+      const cue = frames.findLast(([at]) => at <= reference)
       if (node.visible !== (cue?.[1] ?? false)) throw new Error('状态分支时间不一致 ' + label)
     }
   }
@@ -221,6 +221,16 @@ function verifySwitches(host, model, label) {
     check(t)
     check(t + 0.001)
     check(before)
+  }
+  const period = model.userData.wotbAttachmentRelayPeriod
+  if (period) {
+    // Repeat the second pass at two later cycles, then rewind through it.
+    for (const cycle of [2, 4, 1]) {
+      for (const at of times) {
+        if (at < period) continue
+        for (const delta of [-.001, 0, .001]) check(at + (cycle - 1) * period + delta, at + delta)
+      }
+    }
   }
   check(0)
   return { label, tracks: tracks.length, transitions: times.size }
@@ -380,7 +390,7 @@ async function renderPart(renderer, sample) {
     camera.far = host.garageFarPlane(camera, far) * 1.01
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
-    const { rates, sprites, meshes, pulses, timelines, timedSprites, effects, droppedCurves } = measureParticleLayers(model)
+    const { rates, sprites, meshes, pulses, timelines, timedSprites, effects, droppedCurves, curvedRates } = measureParticleLayers(model)
     host.renderScene(renderer, camera)
     const firstFrame = { rates: { ...rates }, sprites: { ...sprites }, meshes: { ...meshes } }
     const draws = renderer.info.render.calls
@@ -390,6 +400,7 @@ async function renderPart(renderer, sample) {
     const pulseReads = verifyPulses(renderer, view, camera, label, pulses)
     const meshBirths = verifyTimedBirths(renderer, view, camera, label, timelines)
     const spriteBirths = verifyTimedBirths(renderer, view, camera, label, timedSprites)
+    const rateBirths = verifyRateBirths(renderer, view, camera, label, curvedRates)
     const fades = verifyFades(renderer, view, camera, bases, label)
     const switches = verifySwitches(host, model, label)
     const nested = rates.nested ? verifyNested(renderer, view, camera, label) : undefined
@@ -405,7 +416,7 @@ async function renderPart(renderer, sample) {
     }
     if (renderer.getContext().getError() !== 0) throw new Error('WebGL 错误 ' + label)
     return { file, state, scene: sample.scene, partial: status === 'unsupported',
-      draws, fades, history, nested, paths, sockets, switches, droppedCurves, ...firstFrame, pulseReads, meshBirths, spriteBirths, motionPoses, effectCues, garage }
+      draws, fades, history, nested, paths, sockets, switches, droppedCurves, ...firstFrame, pulseReads, meshBirths, spriteBirths, rateBirths, motionPoses, effectCues, garage }
   } finally {
     host.dispose()
     if (scene.children.length !== 2) throw new Error('卸载后仍有残留 ' + label)
