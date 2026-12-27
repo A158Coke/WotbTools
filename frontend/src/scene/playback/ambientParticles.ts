@@ -50,6 +50,7 @@ export interface AmbientParticles {
   sizeVariation: Pair
   rotation: number
   rotationVariation: number
+  rotationVariationJitter?: number
   spin: number
   spinVariation?: number
   randomSpinDirection?: boolean
@@ -66,7 +67,7 @@ export interface AmbientParticles {
   orientation?: number
   fresnel?: Pair
   simpleForce?: { axes: [Pair[], Pair[], Pair[]]; world: boolean; overLife?: Pair[] }
-  constantForces?: { mode: number; power: Vec3; window: Pair }[]
+  constantForces?: { mode: number; power: Vec3; window: Pair; gravitySegments?: AlphaSegments }[]
   spawnWindow?: Pair
   clearOnRestart?: true
   // One mount-space translation and quaternion per birth in a finite window.
@@ -80,6 +81,8 @@ export interface AmbientParticles {
   pivot?: Pair
   particleGravity?: Pair[]
   frequencyWinds?: FrequencyWind[]
+  orderedWorldForces?: 1
+  birthSpeed?: Pair[]
   birthTint?: [Pair[], Pair[], Pair[], Pair[]]
   nestedSource?: NestedSource
   overLifeForce?: OverLifeForce
@@ -91,6 +94,7 @@ export interface AmbientParticles {
   sizeOverLifeY?: Pair[]
   spinOverLife?: Pair[]
   velocityOverLife?: Pair[]
+  velocitySegments?: AlphaSegments
   colorOverLife?: Pair[][]
   frameFPS?: number
   loopFrames?: boolean
@@ -271,12 +275,16 @@ export function buildParticleGeometry(p: AmbientParticles, initial?: Float32Arra
     }
     vector.applyQuaternion(quaternion)
     if (pose) vector.applyQuaternion(birthRotation)
-    motion.set([vector.x, vector.y, vector.z, p.speed + p.speedVariation * hash(i)], i * 4)
+    const speed = p.birthSpeed ? sampleParticleLine(p.birthSpeed, born) : p.speed
+    motion.set([vector.x, vector.y, vector.z, speed + p.speedVariation * hash(i)], i * 4)
+    // Sample the signed property amplitude before the independent birth multiplier.
+    const variation = p.rotationVariationJitter === undefined ? p.rotationVariation
+      : p.rotationVariation + (2 * hash(i + 0.125) - 1) * p.rotationVariationJitter
     state.set([
       born,
       p.life + p.lifeVariation * hash(i),
       (p.size[0] + p.sizeVariation[0] * hash(i)) * (free?.[i].size[0] ?? nested?.sizeMultiplier(i, 0) ?? 1),
-      p.rotation + p.rotationVariation * hash(i),
+      p.rotation + variation * hash(i),
     ], i * 4)
     let spinValue = p.spinVariation === undefined
       ? p.spin * hash(i)

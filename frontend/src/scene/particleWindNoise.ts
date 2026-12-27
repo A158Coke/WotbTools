@@ -1,3 +1,4 @@
+import type { AlphaSegments } from './playback/attachmentAlphaCurve.js'
 import * as THREE from 'three'
 import { markSharedResource } from './materialDispose.js'
 
@@ -68,7 +69,8 @@ export type FrequencyWind = {
   power: number
   frequency: number
   bias: number
-  /** Constant ParticleForces.cpp turbulenceLine strength (0 = no turbulence). */
+  /** Only ordered world forces can carry a lifetime-dependent amplitude. */
+  turbulenceSegments?: AlphaSegments
   turbulence?: number
   turbulenceFrequency?: number
   backward?: number

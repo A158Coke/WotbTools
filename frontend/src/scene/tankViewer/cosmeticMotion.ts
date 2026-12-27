@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { relayCycle, validMotionClock, validMotionCue, validRelayPeriod } from '../motionClock.js'
+import { turretMotion } from './turretMotion.js'
 import { bindMotionClip } from '../motionTimeline.js'
 import type { MotionCue } from '../motionTimeline.js'
 
@@ -89,10 +90,14 @@ diffuseColor.a *= pow(wotbAngle, wotbAngleBlend.w);
   }
 }
 
-export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.AnimationClip[]): RestartableMotion | null {
+export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.AnimationClip[], getTurretDeg?: () => number): RestartableMotion | null {
   const { wotbAttachmentRelayPeriod: period, wotbAttachmentMotion: previewMotion } = model.userData
   const relay = validRelayPeriod(period, previewMotion) ? period : null
-  let partial = period !== undefined && (relay === null || !clips.length)
+  // A live viewer angle does not certify the original battle's history.
+  const controlled = model.userData.wotbTurretMotion !== undefined
+  const bindings = model.userData.wotbTurretMotion?.bindings
+  const drivers: NonNullable<ReturnType<typeof turretMotion>>[] = []
+  let partial = controlled || (period !== undefined && (relay === null || !clips.length))
   const playable = clips.flatMap(clip => {
     const clock = clip.userData?.wotbMotionClock
     if (clock !== undefined && !validMotionClock(clock, clip.duration)) {
@@ -123,6 +128,13 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
         partial = true
         cues = []
       }
+    } else if (controlled && (!bindings || !Object.keys(bindings).length || Object.hasOwn(bindings, clip.name))) {
+      // Missing evidence must not fall through to an unconditional loop.
+      const driver = getTurretDeg && turretMotion(model, clips, clip)
+      if (!driver) return () => {}
+      drivers.push(driver)
+      const apply = bindMotionClip(mixer, clip, [{ at: 0, repeats: 1 }], clock)
+      return (now: number) => apply(driver.frameAt(now))
     } else {
       if (relay !== null) partial = true
       // Unscheduled clips in a cue-based export loop from the start. Older
@@ -143,7 +155,7 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
   // A legacy intro + loop wraps the whole preview before each clip is sampled.
   const duration = Math.max(0, ...playable.map(({ clip, clock }) => clock ? clock.duration / clock.playbackRate : clip.duration))
   const start = model.userData.wotbAttachmentLoopStart
-  const loopStart = !scheduled && !once.size && typeof start === 'number' && start >= 0 && start < duration ? start : null
+  const loopStart = !controlled && !scheduled && !once.size && typeof start === 'number' && start >= 0 && start < duration ? start : null
   let begin: number | undefined
   function sample(now: number, origin = 0) {
     const elapsed = now - origin
@@ -156,11 +168,21 @@ export function setupAttachmentAnimation(model: THREE.Object3D, clips: THREE.Ani
   }
   return {
     partial,
-    sample,
-    restart() { begin = undefined },
+    sample(elapsed) {
+      if (drivers.length && begin !== undefined) sample(begin + elapsed, begin)
+      else sample(elapsed)
+    },
+    restart() {
+      begin = undefined
+      for (const driver of drivers) driver.reset()
+    },
     update(now) {
       if (!Number.isFinite(now)) return
       begin ??= now
+      if (drivers.length && getTurretDeg) {
+        const angle = getTurretDeg()
+        for (const driver of drivers) driver.observe(now, begin, angle)
+      }
       sample(now, begin)
     },
     dispose() {

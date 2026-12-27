@@ -279,6 +279,7 @@ export function initTankScene(S: TankPreparedHost) {
   const appearance = createAppearanceScene({
       getScene,
       getTank: () => models.tankModel,
+      getTurretDeg: rig.getLastAppliedTurretDeg,
       getTankId: () => S.tankData?.tank_id ?? null,
       disposeDetachedModel: ml.disposeDetachedModel,
       paintAllowed: () => !S.collisionMode && !S.worldOverviewMode,

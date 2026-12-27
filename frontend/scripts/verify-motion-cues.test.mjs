@@ -64,3 +64,21 @@ it('checks actual samples even when there is no frame cue to exercise', () => {
     expect(() => motionPoseSamples(item.doc, item.scene)).toThrow()
   }
 })
+
+it('probes turret poses from the binary track with an independent signed input sequence', () => {
+  const { doc, scene, clip } = fixture()
+  delete scene.extras.wotbAttachmentMotion
+  clip.extras.wotbMotionClock.playbackRate = 1
+  const cue = { period: .25, thresholdDeg: 72 }
+  scene.extras.wotbTurretMotion = { schema: 1, bindings: { cue } }
+  const poses = motionPoseSamples(doc, scene)
+  expect(poses.map(row => row.turretDeg)).toEqual([72, 72, 0, 0, -72, -72, -72, -72, 0, 0])
+  expect(poses.map(row => row.expected[0][2][0])).toEqual([0, 0, .125, .25, .125, 0, .125, .25, .5, .375])
+  for (const invalid of [{ cue: { ...cue, period: 0 } }, { unknown: cue }, { cue: { ...cue, thresholdDeg: 181 } }]) {
+    scene.extras.wotbTurretMotion.bindings = invalid
+    expect(() => motionPoseSamples(doc, scene)).toThrow()
+  }
+  scene.extras.wotbTurretMotion.bindings = { cue }
+  scene.extras.wotbAttachmentMotion = { cue: [] }
+  expect(() => motionPoseSamples(doc, scene)).toThrow()
+})

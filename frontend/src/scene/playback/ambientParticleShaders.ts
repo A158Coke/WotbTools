@@ -1,3 +1,4 @@
+import { forceStep, amplitudeCurve, gravityCurve } from './ambientParticleForces.js'
 import { mapParticleLoopCycle } from './mapParticleLoops.js'
 import { nestedSourceGlsl, nestedUniforms, type NestedPaths } from './mapNestedParticles.js'
 import { frequencyWindGlsl, frequencyWindUniforms } from '../particleWindNoise.js'
@@ -107,6 +108,9 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
       ${spriteSegmentCode('SizeY', p.sizeYSegments)}
       ${spriteSegmentCode('Spin', p.spinSegments)}
       ${spriteSegmentCode('Turbulence', p.turbulenceCurve)}
+      ${spriteSegmentCode('WindAmplitude', amplitudeCurve(p))}
+      ${spriteSegmentCode('Velocity', p.velocitySegments)}
+      ${spriteSegmentCode('Gravity', gravityCurve(p))}
       void main() {
         vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float elapsed = max(uTime - uOffset, 0.0) + uPrewarm;
@@ -145,46 +149,12 @@ export const ambientParticleVertex = (p: AmbientParticles) => `
             float dt = clamp(age - float(step) * stepTime, 0.0, stepTime);
             if (dt <= 0.0) break;
             float particleTime = float(step) * stepTime + dt;
-            worldDisplacement += worldSpeed * (dt * curveAt(uVelocityCurve, particleTime / aState.y));
+            worldDisplacement += worldSpeed * (dt * ${p.velocitySegments ? 'segmentedVelocity(' : 'curveAt(uVelocityCurve, '}particleTime / aState.y));
             float layerTime = effectTime - age - uBirthStart + particleTime;
             // Steady looping rows have no birthWindow/layerLoop clock of their
             // own; repeat the authored force/wind windows on the effect cycle.
             float forceTime = uForceCycle > 0.0 ? mod(layerTime, uForceCycle) : layerTime;
-            #if FORCE_COUNT > 0
-              for (int i = 0; i < FORCE_COUNT; i++) {
-                if (forceTime < uForceWindow[i].x || forceTime > uForceWindow[i].y) continue;
-                vec4 force = uNativeForces[i];
-                if (force.w == 1.0) worldSpeed *= max(vec3(0.0), vec3(1.0) - force.xyz * dt);
-                else worldSpeed.y -= force.x * dt;
-              }
-            #endif
-            #if FREQUENCY_WINDS > 0
-              for (int i = 0; i < FREQUENCY_WINDS; i++) {
-                if (forceTime < uFrequencyWindWindow[i].x || forceTime > uFrequencyWindWindow[i].y) continue;
-                vec4 wind = uFrequencyWindPower[i];
-                vec2 timing = uFrequencyWindTiming[i];
-                vec3 worldWind = mat3(modelMatrix) * wind.xyz;
-                vec4 turbulence = uFrequencyWindTurbulence[i];
-                if (turbulence.x != 0.0) {
-                  float phase = particleTime / aState.y;
-                  float frequency = ${p.turbulenceCurve ? 'max(0.0, segmentedTurbulence(phase))' : 'turbulence.y'};
-                  vec3 noise = particleWindNoise3(phase, frequency);
-                  // aWindColumn spans only 0..58; hash it with the spawn phase
-                  // so the authored backward percentage stays uniform.
-                  float windSeed = fract(sin(aWindColumn * 12.9898 + aState.x * 78.233) * 43758.5453) * 100.0;
-                  if (windSeed < 100.0 - turbulence.z && dot(worldWind, noise) < 0.0) noise = -noise;
-                  noise *= turbulence.x * dt;
-                  if (turbulence.w > 0.5) {
-                    float nativeSpeed = length(worldSpeed);
-                    worldSpeed = normalize(worldSpeed + noise) * nativeSpeed;
-                  } else {
-                    worldDisplacement += noise * dt;
-                  }
-                }
-                float multiplier = timing.y + particleWindNoise(particleTime / aState.y, timing.x);
-                worldSpeed += worldWind * (wind.w * 100.0 * dt * dt * multiplier);
-              }
-            #endif
+            ${forceStep(p)}
             #if PARTICLE_GRAVITY
               worldSpeed.y -= curveAt(uParticleGravity, particleTime / aState.y) * dt;
             #endif
@@ -375,6 +345,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       SIZE_Y_SEGMENTS: p.sizeYSegments?.keys.length ?? 0,
       SPIN_SEGMENTS: p.spinSegments?.keys.length ?? 0,
       FORCE_COUNT: p.constantForces?.length ?? 0,
+      ORDERED_FORCES: p.orderedWorldForces === 1 ? 1 : 0,
       SIMPLE_FORCE: p.simpleForce ? 1 : 0, SOCKET_FORCE: p.socketForces ? 1 : 0,
       RATE_FRESNEL: p.fresnel ? 1 : 0,
       FORCE_STEPS: forceStepsBucket,
@@ -395,6 +366,9 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       ...spriteSegmentUniforms('SizeY', p.sizeYSegments),
       ...spriteSegmentUniforms('Spin', p.spinSegments),
       ...spriteSegmentUniforms('Turbulence', p.turbulenceCurve),
+      ...spriteSegmentUniforms('WindAmplitude', amplitudeCurve(p)),
+      ...spriteSegmentUniforms('Velocity', p.velocitySegments),
+      ...spriteSegmentUniforms('Gravity', gravityCurve(p)),
       uForceSteps: { value: rawForceSteps },
       uLocalFacing: { value: new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(
         p.basis ? new THREE.Quaternion().fromArray(p.basis).normalize() : new THREE.Quaternion())) },
@@ -428,7 +402,7 @@ export function makeParticleMaterial(p: AmbientParticles, texture: THREE.Texture
       uLoopFrames: { value: p.loopFrames === false ? 0 : 1 },
       uHasBlendFrames: { value: p.blendFrames ? 1 : 0 },
       uCycle: { value: cycle },
-      uAuthoredBirths: { value: p.layerLoop ? 2 : p.mapSingleCycle || p.clearOnRestart || ((p.birthWindow || p.spawnWindow) && p.repeatCount) ? 1 : 0 },
+      uAuthoredBirths: { value: p.layerLoop || (p.countSegments && p.clearOnRestart) ? 2 : p.mapSingleCycle || p.clearOnRestart || ((p.birthWindow || p.spawnWindow) && p.repeatCount) ? 1 : 0 },
       uMapSingleCycle: { value: p.mapSingleCycle || p.layerLoop || p.countSegments ? 1 : 0 },
       uBirthEnd: { value: (p.layerLoop?.finish ?? p.birthWindow?.[1] ?? p.spawnWindow?.[1] ?? p.duration) + (p.parentBurst?.parents.at(-1)?.at ?? p.nestedSource?.source.birthWindow[1] ?? 0) },
       uStopAt: { value: p.stopAt ?? -1 },

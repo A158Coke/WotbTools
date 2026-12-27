@@ -74,6 +74,7 @@ export function createAppearanceScene(deps: {
   getScene: () => THREE.Scene
   getTank: () => THREE.Object3D | null
   getTankId: () => number | null
+  getTurretDeg?: () => number
   disposeDetachedModel: DisposeModel
   paintAllowed: () => boolean
   garageAllowed: () => boolean
@@ -153,7 +154,7 @@ export function createAppearanceScene(deps: {
 
     async function prepare(skin: THREE.Object3D, clips: THREE.AnimationClip[]) {
       const particles = await setupParticleEffects(skin, asset.parser)
-      const skeleton = setupAttachmentAnimation(skin, clips)
+      const skeleton = setupAttachmentAnimation(skin, clips, deps.getTurretDeg)
       const motion = setupCosmeticMotion(skin)
       const fades = setupCosmeticFades(skin)
       setupAttachmentMaterials(skin, materials)
